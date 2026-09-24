@@ -457,3 +457,32 @@ test("Die SLA-Wache meldet jedes Ticket genau einmal", async () => {
   const detail = await call("GET", `/api/tickets/${id}`);
   assert.equal(detail.data.events.filter((e) => e.kind === "sla_at_risk").length, 1);
 });
+
+// --- know (Ausbau-Runde 2026-09-24 "Rückverweise"): GET /api/internal/tickets/by-know-entry/:id -
+
+test("tickets/by-know-entry: falsches/fehlendes Secret und ungültige Kennung sind 404, nie 403/400", async () => {
+  assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/1", { headers: {} })).status, 404);
+  assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/1", { headers: { "X-Internal-Auth": "falsch" } })).status, 404);
+  assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/abc", { headers: CONSOLE_AUTH })).status, 404);
+  assert.equal((await call("GET", "/api/internal/tickets/by-know-entry/0", { headers: CONSOLE_AUTH })).status, 404);
+});
+
+test("tickets/by-know-entry: kein Ticket mit dieser know_entry_id liefert eine leere Liste", async () => {
+  const r = await call("GET", "/api/internal/tickets/by-know-entry/999999", { headers: CONSOLE_AUTH });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { tickets: [] });
+});
+
+test("tickets/by-know-entry: liefert Nummer/Titel/Status/URL des verknüpften Tickets", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Aus diesem Ticket entstand ein Artikel" } })).data.id;
+  const ticket = db.prepare("SELECT number FROM tickets WHERE id = ?").get(id);
+  db.prepare("UPDATE tickets SET know_entry_id = ?, know_entry_url = ? WHERE id = ?").run(42, "https://know.example.test/#/entries/42", id);
+  const r = await call("GET", "/api/internal/tickets/by-know-entry/42", { headers: CONSOLE_AUTH });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.tickets.length, 1);
+  assert.equal(r.data.tickets[0].id, id);
+  assert.equal(r.data.tickets[0].number, ticket.number);
+  assert.equal(r.data.tickets[0].title, "Aus diesem Ticket entstand ein Artikel");
+  assert.equal(r.data.tickets[0].statusWord, "Neu");
+  assert.ok(r.data.tickets[0].url.includes(`/#/tickets/${id}`));
+});

@@ -534,6 +534,11 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   den Durchlauf sonst keinem Kunden zuordnen); ist runbooks nicht erreichbar, meldet der Start
   einen Fehler statt eines halb angelegten Durchlaufs. Der Start trägt sich in den Verlauf ein
   (`runbook`).
+- **Wissensdatenbank — Rückverweis (Ausbau-Runde 2026-09-24 "Rückverweise")**: `GET
+  /api/internal/tickets/by-know-entry/<id>` (Auth wie oben) liefert die Ticket(s), deren
+  `know_entry_id` auf diesen Wissensartikel zeigt — know ruft das für den Abschnitt „Verwendet in
+  Tickets" der Artikelansicht ab. Heute 1:1 (nur das Ticket, aus dem der Artikel entstand), die
+  Route liefert trotzdem eine Liste.
 
 ### Automatisierungsregeln
 - Regel = Name + Auslöser + Bedingungen + Aktionen, gepflegt in der Verwaltung.

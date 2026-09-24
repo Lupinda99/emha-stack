@@ -64,6 +64,22 @@ test("validateRunCreate: Vorlage Pflicht, Frist als ISO oder Zahl", () => {
   }
 });
 
+test("validateRunCreate: optionales Gerät (Ausbau-Runde 2026-09-24 'Rückverweise') -- nur g<n>/r<n>, Name gekappt", () => {
+  const none = validateRunCreate({ templateId: 1 });
+  assert.equal(none.value.deviceKey, "");
+  assert.equal(none.value.deviceName, "");
+  const ok = validateRunCreate({ templateId: 1, deviceKey: " G5 ", deviceName: "Fileserver" });
+  assert.equal(ok.value.deviceKey, "g5");
+  assert.equal(ok.value.deviceName, "Fileserver");
+  assert.match(validateRunCreate({ templateId: 1, deviceKey: "unfug" }).error, /Gerät/);
+  assert.match(validateRunCreate({ templateId: 1, deviceKey: "x5" }).error, /Gerät/);
+  // Ohne deviceKey wird ein mitgeschickter deviceName ignoriert (kein Gerät gewählt).
+  const ignored = validateRunCreate({ templateId: 1, deviceName: "Sollte wegfallen" });
+  assert.equal(ignored.value.deviceName, "");
+  const long = validateRunCreate({ templateId: 1, deviceKey: "g9", deviceName: "x".repeat(300) });
+  assert.equal(long.value.deviceName.length, 200);
+});
+
 test("validateRunPatch: erledigt nicht von Hand, unbekannter Status, leer", () => {
   assert.match(validateRunPatch({ status: "erledigt" }).error, /automatisch/);
   assert.match(validateRunPatch({ status: "fertig" }).error, /Unbekannter Status/);

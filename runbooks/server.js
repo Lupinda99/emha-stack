@@ -19,6 +19,10 @@ const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABL
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const schedule = require("./lib/schedule");
 const { notifyAutoStart } = require("./lib/notify");
+// Geräteauswahl aus doku (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2) — Kopie des
+// Musters aus tickets/lib/doku-devices.js, nur die Leseseite (fetchDevices): runbooks kennt selbst
+// keine Geräte, die Auswahlliste beim Anlegen eines Durchlaufs kommt live aus doku.
+const dokuDevices = require("./lib/doku-devices");
 
 // Alle paar Minuten nachsehen, ob ein Zeitplan fällig ist — der "tägliche Job" aus dem Auftrag ist
 // technisch dieser Check (idempotent über schedule_runs, siehe startScheduledRun weiter unten), nur
@@ -366,6 +370,26 @@ function createApp() {
     res.json({ runs: rows });
   });
 
+  // Welche Durchläufe betreffen dieses Gerät (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag
+  // Punkt 2) — doku zeigt sie als Karte "Runbooks" der Geräteakte. Dieselbe Auth/Antwortregel wie
+  // oben (CUSTOMERS_INTERNAL_SECRET, 404 statt 403/400), `customer` ist die ZENTRALE Kundenkennung
+  // (doku kennt runbooks' lokale IDs nicht), `device` der Geräteakte-Schlüssel (g<id>/r<id>).
+  app.get("/api/internal/devices/runs", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    const centralId = String(req.query.customer || "").trim();
+    const deviceKey = String(req.query.device || "").trim().slice(0, 40);
+    if (!centralId || !deviceKey) return res.json({ runs: [] });
+    const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
+    if (!customer) return res.json({ runs: [] });
+    const now = Date.now();
+    const rows = q.runsByDeviceKey.all(customer.id, deviceKey).map((r) => {
+      const steps = q.stepsForRun.all(r.id);
+      const row = runRow(r, steps, now);
+      return { id: row.id, title: row.title, status: row.status, overdue: row.overdue, progress: row.progress, url: runUrl(row.id, row.customerCentralId) };
+    });
+    res.json({ runs: rows });
+  });
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     if (!internalAuthOk(req, INTERNAL_SECRET)) return res.status(403).type("text/plain").send("Forbidden");
@@ -436,8 +460,8 @@ function createApp() {
                 COALESCE(r.due_at, 9223372036854775807) ASC, r.created_at DESC`
     ),
     insertRun: db.prepare(
-      `INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, due_at, status, notes, created_by, created_at, source, schedule_id, ticket_id, ticket_ref)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, due_at, status, notes, created_by, created_at, source, schedule_id, ticket_id, ticket_ref, device_key, device_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
     deleteRun: db.prepare("DELETE FROM runs WHERE id = ?"),
     insertRunStep: db.prepare(
@@ -455,6 +479,18 @@ function createApp() {
        LEFT JOIN templates t ON t.id = r.template_id
        LEFT JOIN users_seen u ON u.username = r.assignee
        WHERE r.ticket_id = ? AND ${VISIBLE_CUSTOMER_SQL}
+       ORDER BY r.created_at DESC`
+    ),
+    // Durchläufe eines Geräts (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2): dieselbe
+    // Form wie runsByTicketId oben, nach Kunde UND Geräteschlüssel statt Ticket-ID -- ein
+    // device_key allein wäre nicht eindeutig (jeder Kunde zählt g1/r1 für sich).
+    runsByDeviceKey: db.prepare(
+      `SELECT r.*, c.name AS customer_name, c.central_id AS customer_central_id, t.name AS template_name, u.name AS assignee_name
+       FROM runs r
+       LEFT JOIN customers c ON c.id = r.customer_id
+       LEFT JOIN templates t ON t.id = r.template_id
+       LEFT JOIN users_seen u ON u.username = r.assignee
+       WHERE r.customer_id = ? AND r.device_key = ? AND ${VISIBLE_CUSTOMER_SQL}
        ORDER BY r.created_at DESC`
     ),
 
@@ -585,6 +621,20 @@ function createApp() {
     } catch (err) {
       sendCustomersError(res, err);
     }
+  });
+
+  // --- Gerät (doku, Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2) ---------------------
+  // runbooks kennt selbst keine Geräte; die Auswahlliste für "Durchlauf anlegen" kommt aus doku und
+  // braucht dessen ZENTRALE Kundenkennung. Fehlt sie (kein Kundenstamm angebunden), bleibt der
+  // Baustein aus (dasselbe Muster wie tickets' GET /api/customers/:id/devices).
+  app.get("/api/customers/:id/devices", async (req, res) => {
+    const customer = q.customerById.get(req.params.id);
+    if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
+    const result = await dokuDevices.fetchDevices(customer.central_id || null, {
+      baseUrl: process.env.DOKU_URL || "http://doku:3000",
+      secret: CUSTOMERS_INTERNAL_SECRET,
+    });
+    res.json(result);
   });
 
   // --- Vorlagen ----------------------------------------------------------------------------------
@@ -879,6 +929,8 @@ function createApp() {
       notes: r.notes,
       ticketRef: r.ticket_ref || "",
       ticketId: r.ticket_id ?? null,
+      deviceKey: r.device_key || "",
+      deviceName: r.device_name || "",
       source: r.source || "manual",
       scheduleId: r.schedule_id ?? null,
       customerCentralId: r.customer_central_id || null,
@@ -958,7 +1010,8 @@ function createApp() {
     const title = v.title || (v.subject ? `${template.name} – ${v.subject}` : template.name);
     const info = q.insertRun.run(
       template.id, template.version, v.customerId, title.slice(0, 200), v.subject, v.assignee, v.dueAt, v.notes, by, now,
-      extra.source || "manual", extra.scheduleId ?? null, extra.ticketId ?? null, extra.ticketRef || ""
+      extra.source || "manual", extra.scheduleId ?? null, extra.ticketId ?? null, extra.ticketRef || "",
+      v.deviceKey || "", v.deviceName || ""
     );
     const steps = parseSteps(template.steps_json);
     steps.forEach((s, i) => {

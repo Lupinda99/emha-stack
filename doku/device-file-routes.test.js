@@ -10,6 +10,8 @@ const assert = require("node:assert/strict");
 const {
   register,
   fetchDeviceTickets,
+  fetchDeviceRuns,
+  fetchEmergencySystem,
   fetchMonitorsByTarget,
   fetchTicketCountsByDevice,
   fetchKnowledge,
@@ -96,6 +98,58 @@ test("fetchDeviceTickets: 404/500/Ausfall enden in available=false, nie in einer
   assert.deepEqual(boom, { available: false, open: [], closed: [] });
 });
 
+// --- fetchDeviceRuns (Ausbau-Runde 2026-09-24 "Rückverweise") -------------------------------
+
+test("fetchDeviceRuns: ohne Secret/centralId/deviceKey wird gar nicht erst gefragt", async () => {
+  const impl = fakeFetch(() => json(200, { runs: [] }));
+  assert.equal((await fetchDeviceRuns({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false);
+  assert.equal((await fetchDeviceRuns({ secret: "s", centralId: "", deviceKey: "g1", fetchImpl: impl })).available, false);
+  assert.equal((await fetchDeviceRuns({ secret: "s", centralId: "c-1", deviceKey: "", fetchImpl: impl })).available, false);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("fetchDeviceRuns: richtiger Pfad, richtige Header, Durchläufe durchgereicht", async () => {
+  const impl = fakeFetch(() => json(200, { runs: [{ id: 1, title: "Wartung" }] }));
+  const r = await fetchDeviceRuns({ runbooksUrl: "http://runbooks:3000", secret: "s3cret", centralId: "c-7", deviceKey: "r5", fetchImpl: impl });
+  assert.equal(r.available, true);
+  assert.deepEqual(r.runs, [{ id: 1, title: "Wartung" }]);
+  assert.equal(impl.calls[0].url, "http://runbooks:3000/api/internal/devices/runs?customer=c-7&device=r5");
+  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+});
+
+test("fetchDeviceRuns: 404/500/Ausfall enden in available=false, nie in einer Ausnahme", async () => {
+  assert.equal((await fetchDeviceRuns({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(404, {})) })).available, false);
+  assert.equal((await fetchDeviceRuns({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(500, {})) })).available, false);
+  const boom = await fetchDeviceRuns({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => { throw new Error("ECONNREFUSED"); }) });
+  assert.deepEqual(boom, { available: false, runs: [] });
+});
+
+// --- fetchEmergencySystem (Ausbau-Runde 2026-09-24 "Rückverweise") --------------------------
+
+test("fetchEmergencySystem: ohne Secret/centralId/deviceKey wird gar nicht erst gefragt", async () => {
+  const impl = fakeFetch(() => json(200, { system: null }));
+  assert.equal((await fetchEmergencySystem({ secret: "", centralId: "c-1", deviceKey: "g1", fetchImpl: impl })).available, false);
+  assert.equal((await fetchEmergencySystem({ secret: "s", centralId: "", deviceKey: "g1", fetchImpl: impl })).available, false);
+  assert.equal((await fetchEmergencySystem({ secret: "s", centralId: "c-1", deviceKey: "", fetchImpl: impl })).available, false);
+  assert.equal(impl.calls.length, 0);
+});
+
+test("fetchEmergencySystem: richtiger Pfad, richtige Header, System durchgereicht", async () => {
+  const impl = fakeFetch(() => json(200, { system: { id: 3, name: "Fileserver", criticality: "hoch", restartOrder: 1, url: "https://emergency.example/#/kunden?customer=c-7" } }));
+  const r = await fetchEmergencySystem({ emergencyUrl: "http://emergency:3000", secret: "s3cret", centralId: "c-7", deviceKey: "g9", fetchImpl: impl });
+  assert.equal(r.available, true);
+  assert.equal(r.system.criticality, "hoch");
+  assert.equal(impl.calls[0].url, "http://emergency:3000/api/internal/customers/c-7/systems/by-source?key=g9");
+  assert.equal(impl.calls[0].options.headers["X-Internal-Auth"], "s3cret");
+});
+
+test("fetchEmergencySystem: kein System / 404 / Ausfall enden in system=null, nie in einer Ausnahme", async () => {
+  assert.equal((await fetchEmergencySystem({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(200, { system: null })) })).system, null);
+  assert.equal((await fetchEmergencySystem({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => json(404, {})) })).available, false);
+  const boom = await fetchEmergencySystem({ secret: "s", centralId: "c", deviceKey: "g1", fetchImpl: fakeFetch(() => { throw new Error("ECONNREFUSED"); }) });
+  assert.deepEqual(boom, { available: false, system: null });
+});
+
 // --- fetchMonitorsByTarget -------------------------------------------------------------------
 
 test("fetchMonitorsByTarget: ohne Secret oder ohne Ziele wird nicht gefragt", async () => {
@@ -179,6 +233,34 @@ test("device-file/:key/tickets: ohne central_id (unbekannter Kunde) trotzdem ein
   await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "999", key: "g1" } }, res);
   assert.equal(res.body.available, false);
   assert.equal(impl.calls.length, 0, "ohne central_id wird tickets gar nicht erst gefragt");
+});
+
+test("device-file/:key/runbooks: leitet centralId/deviceKey an fetchDeviceRuns weiter", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(200, { runs: [{ id: 5 }] }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/runbooks"]({ params: { id: "1", key: "g2" } }, res);
+  assert.equal(res.body.available, true);
+  assert.deepEqual(res.body.runs, [{ id: 5 }]);
+  assert.match(impl.calls[0].url, /customer=c-1&device=g2$/);
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+test("device-file/:key/emergency: leitet centralId/deviceKey an fetchEmergencySystem weiter", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch(() => json(200, { system: { id: 1, name: "Fileserver", criticality: "hoch", restartOrder: 2 } }));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/emergency"]({ params: { id: "1", key: "g2" } }, res);
+  assert.equal(res.body.available, true);
+  assert.equal(res.body.system.criticality, "hoch");
+  assert.equal(impl.calls[0].url, "http://emergency:3000/api/internal/customers/c-1/systems/by-source?key=g2");
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
 });
 
 test("device-file-monitors: targets aus der Query werden aufgesplittet und weitergereicht", async () => {

@@ -17,6 +17,10 @@
 //      Such-Endpunkt (Karte „Wissen" der Akte, Paket T2).
 //   7. GET /api/device-file-list-all — dieselbe kombinierte Liste, kundenübergreifend (Paket T2,
 //      „Alle Geräte" im Mehr-Menü der Startseite).
+//   8. GET /api/customers/:id/device-file/:key/runbooks — Fan-out zu runbooks' internem Endpunkt
+//      (Karte „Runbooks" der Akte, Ausbau-Runde 2026-09-24 "Rückverweise").
+//   9. GET /api/customers/:id/device-file/:key/emergency — Fan-out zu emergency's internem
+//      Endpunkt (Karte „Notfallplan" der Akte, Ausbau-Runde 2026-09-24 "Rückverweise").
 //
 // Eigene Datei statt eines Blocks in server.js (7000 Zeilen, lädt beim Erfordern sofort einen
 // Pool und ruft app.listen() auf — nicht `node --test`-fähig): dieselbe Begründung wie
@@ -107,6 +111,48 @@ async function createDeviceMonitor({ statusUrl, secret, host, deviceName, centra
     return { ok: true, monitor: data.monitor, existing: !!data.existing };
   } catch {
     return { ok: false, error: "status ist gerade nicht erreichbar." };
+  }
+}
+
+// Durchläufe eines Geräts über runbooks' `GET /api/internal/devices/runs` (Ausbau-Runde
+// 2026-09-24 "Rückverweise", Auftrag Punkt 2, Karte "Runbooks" der Akte). Dieselbe
+// Rückwärtsregel bei Ausfall wie fetchDeviceTickets oben — nie eine Ausnahme, die die Akte sprengt.
+async function fetchDeviceRuns({ runbooksUrl, secret, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  if (!secret || !centralId || !deviceKey) return { available: false, runs: [] };
+  try {
+    const res = await timeoutFetch(
+      `${runbooksUrl}/api/internal/devices/runs?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
+      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" } },
+      timeoutMs,
+      fetchImpl
+    );
+    if (!res.ok) return { available: false, runs: [] };
+    const data = await res.json().catch(() => null);
+    return { available: true, runs: Array.isArray(data && data.runs) ? data.runs : [] };
+  } catch {
+    return { available: false, runs: [] };
+  }
+}
+
+// Notfallplan-Status eines Geräts über emergency's `GET
+// /api/internal/customers/:centralId/systems/by-source` (Ausbau-Runde 2026-09-24 "Rückverweise",
+// Auftrag Punkt 4): emergency führt ein aus doku übernommenes System mit source_key = Geräteakte-
+// Schlüssel (siehe emergency/server.js "Aus doku übernehmen", Paket K). Dieselbe Rückwärtsregel
+// bei Ausfall wie oben -- { available: false, system: null }, nie eine Ausnahme.
+async function fetchEmergencySystem({ emergencyUrl, secret, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+  if (!secret || !centralId || !deviceKey) return { available: false, system: null };
+  try {
+    const res = await timeoutFetch(
+      `${emergencyUrl}/api/internal/customers/${encodeURIComponent(centralId)}/systems/by-source?key=${encodeURIComponent(deviceKey)}`,
+      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" } },
+      timeoutMs,
+      fetchImpl
+    );
+    if (!res.ok) return { available: false, system: null };
+    const data = await res.json().catch(() => null);
+    return { available: true, system: data && data.system ? data.system : null };
+  } catch {
+    return { available: false, system: null };
   }
 }
 
@@ -365,6 +411,34 @@ function register(app, { pool, fetchImpl }) {
     );
   });
 
+  // Karte "Runbooks" der Akte (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2).
+  app.get("/api/customers/:id/device-file/:key/runbooks", async (req, res) => {
+    const centralId = await centralIdFor(pool, req.params.id);
+    res.json(
+      await fetchDeviceRuns({
+        runbooksUrl: process.env.RUNBOOKS_URL || "http://runbooks:3000",
+        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
+        centralId,
+        deviceKey: req.params.key,
+        fetchImpl,
+      })
+    );
+  });
+
+  // Karte "Notfallplan" der Akte (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 4).
+  app.get("/api/customers/:id/device-file/:key/emergency", async (req, res) => {
+    const centralId = await centralIdFor(pool, req.params.id);
+    res.json(
+      await fetchEmergencySystem({
+        emergencyUrl: process.env.EMERGENCY_URL || "http://emergency:3000",
+        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
+        centralId,
+        deviceKey: req.params.key,
+        fetchImpl,
+      })
+    );
+  });
+
   app.get("/api/customers/:id/device-file-monitors", async (req, res) => {
     const targets = String(req.query.targets || "").split(",");
     res.json(
@@ -473,6 +547,8 @@ function register(app, { pool, fetchImpl }) {
 module.exports = {
   register,
   fetchDeviceTickets,
+  fetchDeviceRuns,
+  fetchEmergencySystem,
   fetchMonitorsByTarget,
   fetchTicketCountsByDevice,
   fetchKnowledge,

@@ -120,6 +120,7 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
 | --- | --- |
 | `GET/POST /api/customers`, `GET/PUT/DELETE /api/customers/:id` | Kunden (DELETE nur Admin; mit Kundenstamm ein Soft-Delete — `active` wird 0, Daten bleiben, siehe „Papierkorb“); Antworten tragen zusätzlich `centralId`, `number`, `active`; ein Kunde im Papierkorb liefert bei `:id`-Pfaden 404 `{ error: "Kunde im Papierkorb" }` (auch für `…/:id/contacts`, `…/systems`, `…/scenarios`, `…/handbook*`, `…/revisions`, `…/completeness` — alle laufen durch denselben `loadCustomer`-Helfer) |
 | `GET /api/internal/customers/:centralId/summary` | Cockpit-Kachel für `customers`; eigene Auth NUR über `X-Internal-Auth == CUSTOMERS_INTERNAL_SECRET`, davor registriert; ohne konfiguriertes Secret, unbekannte `centralId` oder Kunde im Papierkorb → 404 |
+| `GET /api/internal/customers/:centralId/systems/by-source?key=<Geräteschlüssel>` | Ausbau-Runde 2026-09-24 "Rückverweise": System, das mit diesem `source_key` (aus "Aus doku übernehmen") geführt wird — doku's Geräteakte fragt das für die Karte „Notfallplan" ab; `{ system: null }` ohne Treffer, dieselbe Auth wie oben |
 | `…/:id/contacts`, `…/:id/systems`, `…/:id/scenarios` (GET/POST, PUT/DELETE mit `/:cid`) | Kontakte, Systeme, Szenarien |
 | `PATCH …/:id/{contacts,systems,scenarios}/order` `{ ids: [...] }` | Reihenfolge; die Liste muss genau die vorhandenen Einträge enthalten |
 | `POST …/:id/scenarios/from-template` | fehlende Standard-Szenarien anlegen (idempotent) |

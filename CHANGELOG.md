@@ -9,6 +9,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Rückverweise** (Ausbau-Runde 2026-09-24, Paket U): fehlende Rückrichtungen bestehender
+  Verknüpfungen, über die vorhandenen internen Endpunkte (Fehler → Abschnitt/Karte blendet sich
+  aus, nie die Seite blockierend). know zeigt an einem aus einem Ticket entstandenen Artikel
+  „Entstanden aus Ticket T-<Nr>" (neue Spalten `ticket_number`/`ticket_url`, additiv) und
+  „Verwendet in Tickets" (live von tickets' neuem `GET /api/internal/tickets/by-know-entry/:id`).
+  runbooks-Durchläufe können jetzt optional ein Gerät aus doku tragen (`device_key`/`device_name`,
+  additiv); doku's Geräteakte bekommt dafür eine Karte „Runbooks" (`GET
+  /api/customers/:id/device-file/:key/runbooks` → runbooks' neuer `GET
+  /api/internal/devices/runs`). doku's Geräteakte zeigt außerdem „Im Notfallplan: Kritikalität …
+  (Wiederanlauf-Reihenfolge N)", wenn das Gerät dort als System geführt wird (emergency's neuer
+  `GET /api/internal/customers/:centralId/systems/by-source`).
 - **Geräteakte**: eine zentrale Seite je Gerät in doku (`#/kunden/<id>/geraet/<g<id>|r<id>>`), wie
   die Kundenakte für einen Kunden — Stammdaten (inkl. neuem Feld „Garantie bis"), Zugänge, RMM,
   Tickets, Überwachung, Wissen (know-Suche), Dokumente & Anhänge, Verlauf, mit Sprüngen in die

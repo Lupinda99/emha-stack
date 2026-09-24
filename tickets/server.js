@@ -285,6 +285,32 @@ function createApp() {
     res.json({ items: keys.map((k) => ({ device: k, open: counts.get(k) || 0 })) });
   });
 
+  // --- Wissensdatenbank (know, Ausbau-Runde 2026-09-24 "Rückverweise"): welche(s) Ticket(s) hat
+  // diesen Wissensartikel erzeugt ("Verwendet in Tickets" in der know-Artikelansicht) -----------
+  //
+  // Dieselbe Auth/Antwortregel wie oben (CUSTOMERS_INTERNAL_SECRET, immer 404 statt 403/400).
+  // know_entry_id ist heute 1:1 (ein Ticket erzeugt höchstens einen Artikel über
+  // POST /api/tickets/:id/know-entry, siehe unten) -- die Route liefert trotzdem eine Liste, damit
+  // sich daran künftig nichts ändern müsste, sollte ein Artikel einmal von mehreren Tickets aus
+  // referenziert werden können.
+  app.get("/api/internal/tickets/by-know-entry/:entryId", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    const entryId = Number(req.params.entryId);
+    if (!Number.isInteger(entryId) || entryId <= 0) return res.status(404).end();
+    logConsoleCaller(req, "tickets/by-know-entry");
+    const rows = db.prepare(`SELECT id, number, title, status FROM tickets WHERE know_entry_id = ?`).all(entryId);
+    const tickets = rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      label: ticketLabel(r.number),
+      title: r.title,
+      status: r.status,
+      statusWord: STATUS_WORDS[r.status] || r.status,
+      url: `${PUBLIC_BASE_URL}/#/tickets/${r.id}`,
+    }));
+    res.json({ tickets });
+  });
+
   // --- Zentraler E-Mail-Eingang (Vertrag Einstellungen 5.5) ----------------------------------------
   // settings holt das zentrale Postfach ab und reicht jede Nachricht geparst hierher. Wie die
   // Console-Endpunkte VOR der Internal-Auth-Sperre: settings kennt INTERNAL_SECRET nicht, es weist

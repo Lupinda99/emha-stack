@@ -191,6 +191,24 @@ function createApp() {
     res.json({ items });
   });
 
+  // doku-Geräteakte (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 4): "Im Notfallplan"
+  // für ein Gerät, das hier als System geführt wird -- source_key trägt genau den Geräteakte-
+  // Schlüssel (g<id>/r<id>), mit dem ein aus doku übernommenes System hier ankam ("Aus doku
+  // übernehmen", Paket K, oben). Dieselbe Auth/Antwortregel wie /summary oben.
+  app.get("/api/internal/customers/:centralId/systems/by-source", (req, res) => {
+    if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
+    const row = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
+    if (!row) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const sourceKey = String(req.query.key || "").trim();
+    if (!sourceKey) return res.json({ system: null });
+    const sys = db
+      .prepare("SELECT id, name, criticality, restart_order FROM systems WHERE customer_id = ? AND source_key = ?")
+      .get(row.id, sourceKey);
+    if (!sys) return res.json({ system: null });
+    const url = `https://emergency.${DOMAIN}/#/kunden?customer=${req.params.centralId}`;
+    res.json({ system: { id: sys.id, name: sys.name, criticality: sys.criticality, restartOrder: sys.restart_order, url } });
+  });
+
   app.get("/api/internal/search", (req, res) => {
     if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
     const qText = String(req.query.q || "").trim();

@@ -692,10 +692,14 @@ Stammdaten (inkl. „Garantie bis“, general_devices.warranty_until, Migration 
 `ablaufdatum` — reitet auf dem generischen `registerRecordType()`-String-Pfad mit), Verknüpfung,
 Zugänge (general_devices' eigene Benutzername/Passwort-Felder, dieselbe maskierte
 Auge/Kopieren-Komponente wie überall — `sensitiveWrapHtml`/`wireSensitiveDisplays`, `app.js`; KEIN
-Bezug zu `access_credentials`, das hat kein Gerätefeld), RMM (nur mit Agent), Tickets, Überwachung,
-Wissen (`know_url` des Schrankgeräts + bis zu 5 know-Treffer zur Modell-/Gerätebezeichnung),
-Dokumente & Anhänge, Verlauf. Eine Karte, deren Quelle nicht erreichbar ist, zeigt „nicht
-verfügbar“ statt die Seite zu blockieren (3 s Zeitlimit je Fremd-App).
+Bezug zu `access_credentials`, das hat kein Gerätefeld), RMM (nur mit Agent), Tickets, Runbooks
+(Ausbau-Runde 2026-09-24 "Rückverweise" — Durchläufe aus `runbooks`, die dieses Gerät tragen),
+Notfallplan (dieselbe Runde — nur sichtbar, wenn das Gerät in `emergency` als System geführt wird:
+„Im Notfallplan: Kritikalität … (Wiederanlauf-Reihenfolge N)" mit Link ins Notfallhandbuch),
+Überwachung, Wissen (`know_url` des Schrankgeräts + bis zu 5 know-Treffer zur Modell-/
+Gerätebezeichnung), Dokumente & Anhänge, Verlauf. Eine Karte, deren Quelle nicht erreichbar ist,
+zeigt „nicht verfügbar“ statt die Seite zu blockieren (3 s Zeitlimit je Fremd-App); die
+Notfallplan-Karte bleibt bei „kein System"/Ausfall ganz versteckt statt eine leere Karte zu zeigen.
 
 **Zentrale Geräteliste.** `#/kunden/<id>/geraete-alle` (je Kunde) und `#/geraete-alle`
 (kundenübergreifend, Mehr-Menü „Alle Geräte“ der Startseite — Papierkorb immer raus, inaktive
@@ -722,6 +726,8 @@ Verknüpfen-Formular).
 | `GET /api/internal/devices/tickets-by-device?customer=&devices=` | tickets | offene Tickets zu bis zu 200 Geräteschlüsseln (Geräteliste) |
 | `GET /api/internal/search?q=` | know | bis zu 5 Wissenstreffer (bestehender Endpunkt, wie in tickets' `lib/know-search.js`) |
 | `GET /api/internal/customers/:centralId/summary` | doku | Kachel „Geräte: N, davon M mit Problemen“ für customers (`central-customers.js` `buildSummary`) |
+| `GET /api/internal/devices/runs?customer=&device=` | runbooks | Durchläufe eines Geräts (Karte „Runbooks“, Ausbau-Runde 2026-09-24 "Rückverweise") |
+| `GET /api/internal/customers/:centralId/systems/by-source?key=` | emergency | System im Notfallplan mit diesem `source_key` (Karte „Notfallplan“, dieselbe Runde) |
 
 **Grenzen/offene Punkte:** tickets' Sammelendpunkt braucht eine `central_id` je Aufruf — die
 kundenübergreifende Liste kann die Tickets-Spalte deshalb nicht befüllen, ohne einen Aufruf je

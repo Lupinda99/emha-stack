@@ -987,6 +987,13 @@ function wireLinkAdd(entryId) {
   });
 }
 
+// "Entstanden aus Ticket T-<Nr>" (Ausbau-Runde 2026-09-24 "Rückverweise"): nur wenn beides -- Nummer
+// UND URL -- am Eintrag hängen (Altbestand vor diesem Feld hat keins von beiden, siehe schema.sql).
+function ticketOriginLine(e) {
+  if (!e.ticket_number || !e.ticket_url) return "";
+  return `<div class="meta">Entstanden aus <a href="${escapeHtml(e.ticket_url)}" target="_blank" rel="noopener">Ticket ${escapeHtml(e.ticket_number)}</a></div>`;
+}
+
 function visibilityLabel(e) {
   if (e.visibility === "kunde") return `Kunde: ${escapeHtml(e.customer || "?")}${e.customer_inactive ? " (inaktiv)" : ""}`;
   if (e.visibility === "alle") return "Gilt für alle Kunden";
@@ -1083,6 +1090,33 @@ function makeDialogKeydownHandler(container, onEscape) {
 let detailKeydownHandler = null;
 let detailPreviouslyFocused = null;
 
+// "Verwendet in Tickets" (Ausbau-Runde 2026-09-24 "Rückverweise"): eigener, nachgelagerter
+// Ladeaufruf wie "Ähnliche Lösungen" -- ein Fehlschlag (tickets nicht erreichbar, Zeitlimit)
+// blendet den ganzen Abschnitt aus statt einer Fehlermeldung (Vorgabe: Seite nie blockieren).
+async function loadUsedInTicketsCard(entryId) {
+  const section = document.getElementById("used-in-tickets-section");
+  const container = document.getElementById("used-in-tickets-list");
+  if (!section || !container) return;
+  try {
+    const res = await fetch(`/api/entries/${entryId}/tickets`);
+    const data = await res.json().catch(() => ({}));
+    const tickets = data && data.available !== false ? data.tickets || [] : [];
+    if (tickets.length === 0) {
+      section.hidden = true;
+      return;
+    }
+    container.innerHTML = tickets
+      .map(
+        (t) =>
+          `<div class="link-row"><a class="link-btn" href="${escapeHtml(t.url || "#")}">${escapeHtml(t.label || t.number || "Ticket")}</a> ${escapeHtml(t.title || "")}${t.statusWord ? ` <span class="muted">— ${escapeHtml(t.statusWord)}</span>` : ""}</div>`
+      )
+      .join("");
+    section.hidden = false;
+  } catch {
+    section.hidden = true;
+  }
+}
+
 // "Ähnliche Lösungen" (UX-Konzept Abschnitt 5): eigener, nachgelagerter Ladeaufruf statt Teil von
 // /api/entries/:id -- ein zusätzlicher Trigram-Scan muss die Detailansicht selbst nicht verzögern,
 // und ein Fehlschlag hier soll nicht die ganze Detailansicht als "kaputt" erscheinen lassen.
@@ -1136,6 +1170,7 @@ async function openDetail(id) {
     <h2>${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</h2>
     <div class="meta">${escapeHtml(e.category)} · erstellt von ${escapeHtml(e.created_by || "")} am ${new Date(e.created_at).toLocaleDateString("de-DE")}</div>
     <div class="meta">${visibilityLabel(e)}</div>
+    ${ticketOriginLine(e)}
     ${
       reviewOverdue
         ? `<div class="review-overdue-banner">${WARN_ICON}Prüfung überfällig (Intervall: ${e.review_interval_months} Monate)</div>`
@@ -1168,6 +1203,10 @@ async function openDetail(id) {
     <div class="links-section" id="similar-section">
       <label>Ähnliche Lösungen</label>
       <div id="similar-list" class="links-list"><p class="muted">Wird geladen…</p></div>
+    </div>
+    <div class="links-section" id="used-in-tickets-section" hidden>
+      <label>Verwendet in Tickets</label>
+      <div id="used-in-tickets-list" class="links-list"></div>
     </div>
     <div class="feedback-row">
       <span class="muted">War das hilfreich?</span>
@@ -1220,6 +1259,7 @@ async function openDetail(id) {
   });
   wireLinkAdd(e.id);
   loadSimilarEntries(e.id);
+  loadUsedInTicketsCard(e.id);
   ["feedback-yes", "feedback-no"].forEach((btnId, i) => {
     document.getElementById(btnId).addEventListener("click", async () => {
       await fetch(`/api/entries/${e.id}/feedback`, {
