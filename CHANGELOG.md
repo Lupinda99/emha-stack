@@ -25,6 +25,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   zu diesem Ticket" und „Datei sicher teilen" (Vorbelegung per Deep-Link), customers' Kundenakte
   die Zahl aktiver Freigaben. Die öffentlichen `/d`/`/u`-Pfade von share zeigen die Zuordnung
   nirgends (eigener Integrationstest).
+- **speak**: Musikbett unter eine Ansage mischen (eigene MP3/WAV-Bibliothek global oder je Kunde,
+  Ducking in dB, Vor-/Nachlauf, Ein-/Ausblenden, per ffmpeg — Hinweis auf GEMA/Lizenzen im
+  Formular); Pausen im Text (`[pause 1s]`, Schaltfläche „Pause einfügen“, bei allen drei Engines
+  über Segmente + Stille statt SSML, damit Azure/ElevenLabs/Piper gleich behandelt werden) und ein
+  Aussprache-Wörterbuch (global bzw. je Kunde, Wortgrenzen-sicher auch bei Umlauten, vor der
+  Synthese angewandt, in einer Vorschau „Wird gesprochen als“ sichtbar); neuer Reiter
+  „Zweisprachig“ für ein Ansagen-Set in Deutsch + Englisch in einem Rutsch (eigene Engine/Stimme je
+  Sprache, optionale KI-Übersetzung sofern `ANTHROPIC_API_KEY` gesetzt ist, Ausgabe als zwei
+  Dateien + ZIP oder eine Datei „Deutsch, dann Englisch“ mit Pause dazwischen).
 - **Geräteakte**: eine zentrale Seite je Gerät in doku (`#/kunden/<id>/geraet/<g<id>|r<id>>`), wie
   die Kundenakte für einen Kunden — Stammdaten (inkl. neuem Feld „Garantie bis"), Zugänge, RMM,
   Tickets, Überwachung, Wissen (know-Suche), Dokumente & Anhänge, Verlauf, mit Sprüngen in die
@@ -58,6 +67,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **doku**: Fristen-Erinnerungen mit Vorlaufstufen (Standard 60/30/7 Tage je Fristart, je Frist
   änderbar oder abschaltbar), täglich eine Sammelmail mit neu erreichten Stufen; der Wochen-Digest
   bleibt.
+- **status**: Monitor-Abhängigkeiten — ist der Eltern-Monitor (z. B. Firewall) gestört, laufen
+  Störungen dahinter als „Folge von …“ ohne eigene Alarmierung und gruppiert unter dem Eltern-Alarm;
+  im SLA-Bericht als Folge markiert. Öffentliche Statusseite mit Kundenlogo und optional „betreut
+  von“ mit Logo des IT-Betriebs.
+- **settings**: DMARC-Berichtsordner auch bei Microsoft 365 (Graph, Ordner per Name).
 - **runbooks**: Durchläufe nach Zeitplan (wöchentlich/monatlich/quartalsweise/jährlich, je
   Kundenauswahl, mit Zuständigen) automatisch starten, Mail „Runbook automatisch gestartet“;
   Regeln Ticket-Kategorie → Runbook, in der Ticketakte „Runbook starten“ per Klick, Durchlauf und

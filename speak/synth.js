@@ -4,8 +4,12 @@
 // Implementierungen des Formats driften.
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const { execFile } = require("child_process");
 const elevenlabsMod = require("./elevenlabs-voices");
+const pauses = require("./lib/pauses");
+const pronunciation = require("./lib/pronunciation");
+const mixing = require("./lib/mixing");
 
 const PIPER_BIN = "/opt/piper/piper";
 const VOICES_DIR = "/opt/voices";
@@ -180,23 +184,178 @@ function resolveEngine(body) {
   return ENGINES.includes(body.engine) ? body.engine : "azure";
 }
 
-async function synthesizePhoneAnnouncement(opts, finalPath) {
-  const { engine, text, voice, speed, volume, preset, bitDepth, model } = opts;
-  const rawPath = finalPath + (engine === "elevenlabs" ? ".raw.mp3" : ".raw.wav");
-  // finally: scheitert ffmpeg/ffprobe, blieb die Rohdatei vorher liegen — bei der Bibliothek
-  // dauerhaft im Volume (LIBRARY_DIR wird von keinem Aufräumjob erfasst).
-  try {
-    if (engine === "azure") {
-      fs.writeFileSync(rawPath, await synthesizeAzure(text, voice));
-    } else if (engine === "elevenlabs") {
-      fs.writeFileSync(rawPath, await synthesizeElevenLabs(text, voice, model));
-    } else {
-      await runPiper(text, voice, speed, rawPath);
+// Ein Sprachsegment in eine Rohdatei synthetisieren — der Engine-Zweig, den
+// synthesizePhoneAnnouncement schon vorher hatte, jetzt eigenständig, damit die Mehrsegment-Pfad
+// (Pausen, siehe unten) ihn je Textstück wiederverwenden kann.
+async function synthesizeRawSegment(engine, text, voice, speed, model, outPath) {
+  if (engine === "azure") {
+    fs.writeFileSync(outPath, await synthesizeAzure(text, voice));
+  } else if (engine === "elevenlabs") {
+    fs.writeFileSync(outPath, await synthesizeElevenLabs(text, voice, model));
+  } else {
+    await runPiper(text, voice, speed, outPath);
+  }
+}
+
+function probeDurationSeconds(filePath) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "ffprobe",
+      ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", filePath],
+      (err, stdout) => {
+        if (err) return reject(new Error("ffprobe fehlgeschlagen (Dauer)"));
+        const n = parseFloat(stdout);
+        if (!Number.isFinite(n) || n <= 0) return reject(new Error("Dauer der Audiodatei nicht lesbar"));
+        resolve(n);
+      }
+    );
+  });
+}
+
+function runFfmpeg(args) {
+  return new Promise((resolve, reject) => {
+    execFile("ffmpeg", args, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
+// Pausen im Text ("[pause 1s]", lib/pauses.js) -> jedes Textsegment einzeln synthetisiert, jede
+// Pause als Stille, alles per ffmpeg-Concat (lib/mixing.js#buildConcatArgs) zu einer Datei
+// zusammengefügt. tmpDir bekommt die Zwischendateien, die der Aufrufer im finally aufräumt.
+async function synthesizeWithPauses(segments, { engine, voice, speed, model }, tmpDir, tmpPrefix) {
+  const parts = [];
+  const cleanup = [];
+  let i = 0;
+  for (const seg of segments) {
+    if (seg.type === "pause") {
+      parts.push({ type: "silence", seconds: seg.seconds });
+      continue;
     }
-    await enforcePhoneFormat(rawPath, finalPath, preset, bitDepth, volume);
+    const text = seg.text.trim();
+    if (!text) continue;
+    const segPath = path.join(tmpDir, `${tmpPrefix}-seg${i}${engine === "elevenlabs" ? ".mp3" : ".wav"}`);
+    i += 1;
+    await synthesizeRawSegment(engine, text, voice, speed, model, segPath);
+    cleanup.push(segPath);
+    parts.push({ type: "audio", path: segPath });
+  }
+  try {
+    if (!parts.some((p) => p.type === "audio")) throw new Error("Text besteht nur aus Pausen");
+    const concatPath = path.join(tmpDir, `${tmpPrefix}-concat.wav`);
+    await runFfmpeg(mixing.buildConcatArgs(parts, concatPath));
+    return concatPath;
+  } finally {
+    for (const p of cleanup) if (fs.existsSync(p)) fs.unlinkSync(p);
+  }
+}
+
+// Musikbett unter die fertige Sprachdatei mischen (Ducking + Vor-/Nachlauf + Ein-/Ausblenden,
+// siehe lib/mixing.js#buildMixArgs). Braucht zuerst die Dauer der Sprachaufnahme (ffprobe), damit
+// das Musikbett exakt auf leadIn+Sprache+leadOut zugeschnitten werden kann.
+async function mixWithMusicBed(speechPath, music, outPath) {
+  const speechDurationSeconds = await probeDurationSeconds(speechPath);
+  await runFfmpeg(
+    mixing.buildMixArgs({
+      speechPath,
+      musicPath: music.bedPath,
+      outputPath: outPath,
+      speechDurationSeconds,
+      leadIn: music.leadIn,
+      leadOut: music.leadOut,
+      fadeSeconds: music.fade,
+      duckDb: music.duckDb,
+    })
+  );
+  return outPath;
+}
+
+// Text (nach Anwendung des Aussprache-Wörterbuchs) in EINE Rohdatei verwandeln: ohne Pausenmarker
+// ein einzelner Engine-Aufruf, mit Pausenmarkern Segmente + Stille per ffmpeg zusammengefügt
+// (lib/pauses.js, synthesizeWithPauses oben). Von synthesizePhoneAnnouncement UND
+// synthesizeBilingualCombined genutzt, damit "Text -> eine Sprachdatei" nur einmal implementiert
+// ist — bei Zweisprachig-Sets läuft diese Funktion zweimal (einmal je Sprache, mit ggf.
+// unterschiedlicher Engine/Stimme), danach werden beide Ergebnisse zusammengefügt.
+async function synthesizeTextToFile(rawText, { engine, voice, speed, model, pronunciationEntries }, tmpDir, tmpPrefix) {
+  const text = pronunciation.applyDictionary(rawText, pronunciationEntries || []);
+  const segments = pauses.parseSegments(text);
+  if (segments.length === 1 && segments[0].type === "text") {
+    const rawPath = path.join(tmpDir, `${tmpPrefix}-raw${engine === "elevenlabs" ? ".mp3" : ".wav"}`);
+    await synthesizeRawSegment(engine, segments[0].text.trim(), voice, speed, model, rawPath);
+    return rawPath;
+  }
+  return synthesizeWithPauses(segments, { engine, voice, speed, model }, tmpDir, tmpPrefix);
+}
+
+// opts.pronunciationEntries: vor der Synthese angewandtes Aussprache-Wörterbuch (bereits vom
+// Aufrufer für den passenden Kunden/global aufgelöst, siehe pronunciation-store.js).
+// opts.music: optionales Musikbett { bedPath, duckDb, leadIn, leadOut, fade } (lib/mixing.js).
+// Beides zusammen mit den Pausen im Text (lib/pauses.js) macht aus einem einzelnen Engine-Aufruf
+// im einfachen Fall (kein Pausenmarker, kein Musikbett — die weit überwiegende Mehrheit aller
+// Ansagen) im komplexeren Fall eine kleine ffmpeg-Pipeline: Segmente -> Concat -> Musikmischung ->
+// dieselbe Formatdurchsetzung wie bisher.
+async function synthesizePhoneAnnouncement(opts, finalPath) {
+  const { engine, text, voice, speed, volume, preset, bitDepth, model, pronunciationEntries, music } = opts;
+  const tmpDir = path.dirname(finalPath);
+  const tmpPrefix = path.basename(finalPath, path.extname(finalPath)) + "-" + crypto.randomUUID().slice(0, 8);
+
+  let speechPath = null;
+  let mixedPath = null;
+  try {
+    speechPath = await synthesizeTextToFile(text, { engine, voice, speed, model, pronunciationEntries }, tmpDir, tmpPrefix);
+
+    let sourcePath = speechPath;
+    if (music && music.bedPath) {
+      mixedPath = path.join(tmpDir, `${tmpPrefix}-mixed.wav`);
+      await mixWithMusicBed(speechPath, music, mixedPath);
+      sourcePath = mixedPath;
+    }
+
+    await enforcePhoneFormat(sourcePath, finalPath, preset, bitDepth, volume);
     return await verifyPhoneFormat(finalPath, preset, bitDepth);
   } finally {
-    if (fs.existsSync(rawPath)) fs.unlinkSync(rawPath);
+    if (speechPath && fs.existsSync(speechPath)) fs.unlinkSync(speechPath);
+    if (mixedPath && fs.existsSync(mixedPath)) fs.unlinkSync(mixedPath);
+  }
+}
+
+// Zweisprachiges Set, "eine Datei"-Modus (Paket O): Deutsch, Stille, Englisch — als EIN
+// zusammenhängendes Stück, danach dieselbe Musikmischung/Formatdurchsetzung wie überall sonst.
+// Jede Sprache bekommt ihre eigene Engine/Stimme (Piper kann nur Deutsch, siehe voices.js) und ihr
+// eigenes Pausen-Handling über synthesizeTextToFile.
+async function synthesizeBilingualCombined(opts, finalPath) {
+  const {
+    textDe, engineDe, voiceDe, modelDe,
+    textEn, engineEn, voiceEn, modelEn,
+    speed, volume, preset, bitDepth, pauseBetween, pronunciationEntries, music,
+  } = opts;
+  const tmpDir = path.dirname(finalPath);
+  const tmpPrefix = path.basename(finalPath, path.extname(finalPath)) + "-" + crypto.randomUUID().slice(0, 8);
+
+  let dePath = null, enPath = null, concatPath = null, mixedPath = null;
+  try {
+    dePath = await synthesizeTextToFile(textDe, { engine: engineDe, voice: voiceDe, speed, model: modelDe, pronunciationEntries }, tmpDir, `${tmpPrefix}-de`);
+    enPath = await synthesizeTextToFile(textEn, { engine: engineEn, voice: voiceEn, speed, model: modelEn, pronunciationEntries }, tmpDir, `${tmpPrefix}-en`);
+    concatPath = path.join(tmpDir, `${tmpPrefix}-concat.wav`);
+    await runFfmpeg(
+      mixing.buildConcatArgs(
+        [{ type: "audio", path: dePath }, { type: "silence", seconds: pauseBetween }, { type: "audio", path: enPath }],
+        concatPath
+      )
+    );
+
+    let sourcePath = concatPath;
+    if (music && music.bedPath) {
+      mixedPath = path.join(tmpDir, `${tmpPrefix}-mixed.wav`);
+      await mixWithMusicBed(sourcePath, music, mixedPath);
+      sourcePath = mixedPath;
+    }
+
+    await enforcePhoneFormat(sourcePath, finalPath, preset, bitDepth, volume);
+    return await verifyPhoneFormat(finalPath, preset, bitDepth);
+  } finally {
+    if (dePath && fs.existsSync(dePath)) fs.unlinkSync(dePath);
+    if (enPath && fs.existsSync(enPath)) fs.unlinkSync(enPath);
+    if (concatPath && fs.existsSync(concatPath)) fs.unlinkSync(concatPath);
+    if (mixedPath && fs.existsSync(mixedPath)) fs.unlinkSync(mixedPath);
   }
 }
 
@@ -207,6 +366,8 @@ module.exports = {
   runPiper,
   synthesizeAzure,
   synthesizeElevenLabs,
+  synthesizeRawSegment,
+  probeDurationSeconds,
   buildAudioFilter,
   codecForPreset,
   enforcePhoneFormat,
@@ -214,4 +375,5 @@ module.exports = {
   ENGINES,
   resolveEngine,
   synthesizePhoneAnnouncement,
+  synthesizeBilingualCombined,
 };

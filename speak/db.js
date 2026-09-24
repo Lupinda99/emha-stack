@@ -43,9 +43,30 @@ function createDb(dbPath) {
     );
     CREATE INDEX IF NOT EXISTS idx_library_customer ON library(customer_id);
     CREATE INDEX IF NOT EXISTS idx_library_parent ON library(parent_id);
+    CREATE TABLE IF NOT EXISTS pronunciation_dictionary (
+      id TEXT PRIMARY KEY,
+      customer_id TEXT REFERENCES customers(id) ON DELETE CASCADE,
+      word TEXT NOT NULL,
+      replacement TEXT NOT NULL,
+      case_sensitive INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      created_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_pronunciation_customer ON pronunciation_dictionary(customer_id);
+    CREATE TABLE IF NOT EXISTS music_beds (
+      id TEXT PRIMARY KEY,
+      customer_id TEXT REFERENCES customers(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      filename TEXT NOT NULL,
+      duration_seconds REAL,
+      created_at TEXT NOT NULL,
+      created_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_music_beds_customer ON music_beds(customer_id);
   `);
 
   migrateCustomersColumns(db);
+  migrateLibraryMixColumns(db);
 
   const seedTemplate = db.prepare(
     "INSERT INTO templates (id, category, name, body, builtin, created_at, created_by) VALUES (@id, @category, @name, @body, 1, @created_at, NULL) " +
@@ -73,6 +94,27 @@ function migrateCustomersColumns(db) {
   addColumn("active", "INTEGER NOT NULL DEFAULT 1");
   addColumn("central_version", "INTEGER");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_central_id ON customers(central_id)");
+}
+
+// Musikbett-Mischung (Paket O, 2026-09-24) + zweisprachige Sets: sieben zusätzliche Spalten an
+// library, alle NULL-fähig bzw. mit Default, damit bestehende Zeilen unverändert bleiben. Nur
+// ADD COLUMN, per PRAGMA table_info idempotent wie migrateCustomersColumns oben.
+function migrateLibraryMixColumns(db) {
+  const cols = db.prepare("PRAGMA table_info(library)").all().map((c) => c.name);
+  const addColumn = (name, def) => {
+    if (!cols.includes(name)) db.exec(`ALTER TABLE library ADD COLUMN ${name} ${def}`);
+  };
+  // "de" | "en" | "de+en" (eine Datei, beide Sprachen mit Pause dazwischen).
+  addColumn("language", "TEXT NOT NULL DEFAULT 'de'");
+  // Verknüpft die zwei Dateien eines zweisprachigen Sets (getrennter Modus) miteinander, für den
+  // gemeinsamen ZIP-Download. NULL bei allen anderen Ansagen.
+  addColumn("set_id", "TEXT");
+  addColumn("music_bed_id", "TEXT REFERENCES music_beds(id) ON DELETE SET NULL");
+  addColumn("music_db", "REAL");
+  addColumn("music_lead_in", "REAL");
+  addColumn("music_lead_out", "REAL");
+  addColumn("music_fade", "REAL");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_library_set ON library(set_id)");
 }
 
 // Einmalige Migration der bisherigen library.json in die neue SQLite-Tabelle — nur wenn die
@@ -112,4 +154,4 @@ function migrateJsonLibrary(db, jsonPath) {
   return items.length;
 }
 
-module.exports = { createDb, migrateJsonLibrary, migrateCustomersColumns };
+module.exports = { createDb, migrateJsonLibrary, migrateCustomersColumns, migrateLibraryMixColumns };

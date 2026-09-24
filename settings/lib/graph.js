@@ -58,12 +58,37 @@ async function readError(res) {
   return { code: null, message: text.slice(0, 200) || `HTTP ${res.status}` };
 }
 
-function createGraph({ tenantId, clientId, clientSecret, mailbox }, deps = {}) {
+// OData-Zeichenkettenliterale verdoppeln ein enthaltenes `'` (kein Escaping mit Backslash wie bei
+// JSON) — ein Ordnername mit Apostroph würde sonst den Filterausdruck vorzeitig beenden.
+function odataLiteral(v) {
+  return String(v).replace(/'/g, "''");
+}
+
+function createGraph({ tenantId, clientId, clientSecret, mailbox, folder }, deps = {}) {
   const fetchImpl = deps.fetch || ((...a) => globalThis.fetch(...a));
   const now = deps.now || (() => Date.now());
   const timeoutMs = deps.timeoutMs || 25000;
   const key = cacheKey(tenantId, clientId, clientSecret);
   const mb = encodeURIComponent(mailbox);
+  // Ordner per Anzeigename finden (DMARC-Sammelberichte, lib/dmarc.js' `dmarcFolder` — derselbe
+  // Gedanke wie bei IMAP, nur dass Graph keinen Pfad, sondern eine Ordner-ID kennt). "inbox" ist ein
+  // literaler Sonderpfad, den Graph immer versteht, deshalb ohne Auflösung. Das Ergebnis wird für
+  // die Lebensdauer dieses Clients gemerkt — ein neuer Poll-Durchlauf baut ohnehin einen neuen
+  // `createGraph(...)`-Aufruf, ein umbenannter Ordner wird also spätestens beim nächsten Durchlauf
+  // wieder gefunden (oder meldet sich klar als "nicht gefunden").
+  let cachedFolderId = null;
+  async function folderSegment() {
+    if (!folder || folder.toLowerCase() === "inbox") return "inbox";
+    if (cachedFolderId) return encodeURIComponent(cachedFolderId);
+    const filterExpr = `displayName eq '${odataLiteral(folder)}'`;
+    const res = await authed(`${GRAPH}/users/${mb}/mailFolders?$filter=${encodeURIComponent(filterExpr)}&$select=id&$top=1`);
+    await expectOk(res, "Postfach-Ordner suchen");
+    const data = await res.json();
+    const match = (data.value || [])[0];
+    if (!match || !match.id) throw new GraphError(`Ordner „${folder}“ wurde im Postfach nicht gefunden.`, 404, "folder_not_found");
+    cachedFolderId = match.id;
+    return encodeURIComponent(cachedFolderId);
+  }
 
   async function call(url, opts = {}) {
     return fetchImpl(url, { ...opts, signal: AbortSignal.timeout(timeoutMs) });
@@ -150,8 +175,9 @@ function createGraph({ tenantId, clientId, clientSecret, mailbox }, deps = {}) {
     // die Größe steht in der MAPI-Eigenschaft PR_MESSAGE_SIZE (Integer 0x0E08), die per
     // singleValueExtendedProperties mitgeliefert wird — so wird eine Riesenmail gar nicht erst geladen.
     async listUnread(top = 25) {
+      const seg = await folderSegment();
       const expand = encodeURIComponent(`singleValueExtendedProperties($filter=id eq '${PR_MESSAGE_SIZE}')`);
-      const url = `${GRAPH}/users/${mb}/mailFolders/inbox/messages?$filter=isRead%20eq%20false&$select=id&$expand=${expand}&$top=${Math.min(Number(top) || 25, 200)}`;
+      const url = `${GRAPH}/users/${mb}/mailFolders/${seg}/messages?$filter=isRead%20eq%20false&$select=id&$expand=${expand}&$top=${Math.min(Number(top) || 25, 200)}`;
       const res = await authed(url);
       await expectOk(res, "Posteingang lesen");
       const data = await res.json();

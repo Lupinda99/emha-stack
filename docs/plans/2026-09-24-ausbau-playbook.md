@@ -90,6 +90,6 @@ Dieses Dokument ist Plan UND Arbeitsanweisung für Agents. Stand und Haken werde
 
 - [x] Welle 1: A ✓ · B ✓ · C ✓ · D ✓ (live 545089b)
 - [x] Welle 2: E ✓ · F ✓ · G ✓ · H ✓
-- [ ] Welle 3: I ✓ · J ✓ · K ✓ · L · M ✓ · T ✓
+- [x] Welle 3: I ✓ · J ✓ · K ✓ · L ✓ · M ✓ · T ✓
 - [ ] Welle 4: N · O · P · Q · R
 - [ ] Welle 5: S (Konzept, dann Bau)

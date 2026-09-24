@@ -13,7 +13,9 @@ function fmtDuration(ms) {
   return rem ? `${h} h ${rem} min` : `${h} h`;
 }
 
-// report: { customerName, periodLabel, generatedAt, monitors: [{name, availabilityPercent, incidents:[{startedAt,resolvedAt,cause}]}] }
+// report: { customerName, periodLabel, generatedAt, monitors: [{name, availabilityPercent, incidents:[{startedAt,resolvedAt,cause,isConsequence}]}] }
+// `isConsequence`: der Vorfall war eine Folge eines gestörten Eltern-Monitors (lib/dependencies.js)
+// — zählt weiterhin als Ausfall in der Verfügbarkeit oben, wird im Bericht aber als „Folge" markiert.
 function renderSlaPdf(res, report, { branding = null, drawLogos = null } = {}) {
   const doc = new PDFDocument({ size: "A4", margin: 50 });
   res.setHeader("Content-Type", "application/pdf");
@@ -46,7 +48,7 @@ function renderSlaPdf(res, report, { branding = null, drawLogos = null } = {}) {
         const start = new Date(inc.startedAt).toLocaleString("de-DE");
         const end = inc.resolvedAt ? new Date(inc.resolvedAt).toLocaleString("de-DE") : "andauernd";
         const dur = inc.resolvedAt ? fmtDuration(inc.resolvedAt - inc.startedAt) : "—";
-        doc.text(`${start} – ${end}  (${dur})${inc.cause ? "  · " + inc.cause : ""}`);
+        doc.text(`${start} – ${end}  (${dur})${inc.isConsequence ? "  · Folge" : ""}${inc.cause ? "  · " + inc.cause : ""}`);
       }
       doc.fillColor("#000");
     }

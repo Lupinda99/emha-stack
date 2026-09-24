@@ -20,6 +20,7 @@ const { rateLimiter } = require("./lib/ratelimit");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { visibleCustomerSql, isCustomerVisible, inactiveCustomerIds, filterVisibleRows } = require("./lib/customer-visibility");
 const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attention");
+const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 
@@ -338,7 +339,15 @@ function createApp() {
       escalatedAt: row.escalated_at ?? null,
       escalatedTo: row.escalated_to || null,
       ticketRef: row.ticket_ref || null,
+      dependsOnId: row.depends_on_id ?? null,
     };
+  }
+  // `dependsOnId` allein sagt der Oberfläche nicht, WIE der Eltern-Monitor heißt — für eine
+  // einzelne Zeile lohnt keine JOIN-Abfrage, hier reicht ein kleiner Nachschlag je Aufruf.
+  function dependsOnName(id) {
+    if (id == null) return null;
+    const row = db.prepare("SELECT name FROM monitors WHERE id = ?").get(id);
+    return row ? row.name : null;
   }
   function stateRow(row) {
     if (!row) return { state: "unknown", lastCheckAt: null, lastOkAt: null, lastUp: null, lastLatencyMs: null, lastDetail: null, lastMeta: null };
@@ -409,9 +418,12 @@ function createApp() {
     if (req.query.locked != null) rows = rows.filter((r) => String(!!r.locked) === req.query.locked);
     if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === req.query.customerId);
     const getState = db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?");
+    // Einmal je Aufruf statt einmal je Zeile mit einer Abhängigkeit nachschlagen.
+    const nameById = new Map(db.prepare("SELECT id, name FROM monitors").all().map((r) => [r.id, r.name]));
     const out = rows.map((r) => {
       const m = monitorRow(r);
       m.config = redactConfig(m.kind, m.config, { dropBaseline: true });
+      m.dependsOnName = m.dependsOnId != null ? nameById.get(m.dependsOnId) || null : null;
       m.state = stateRow(getState.get(r.id));
       m.availability = summarizeMonitor(db, r.id);
       return m;
@@ -424,6 +436,7 @@ function createApp() {
     if (!row) return;
     const m = monitorRow(row);
     if (!authUser(req).isAdmin) m.config = redactConfig(m.kind, m.config);
+    m.dependsOnName = dependsOnName(m.dependsOnId);
     m.state = stateRow(db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?").get(row.id));
     m.availability = summarizeMonitor(db, row.id);
     m.recentChecks = db.prepare("SELECT ts, up, latency_ms as latencyMs FROM checks_raw WHERE monitor_id = ? ORDER BY ts DESC LIMIT 100").all(row.id).reverse();
@@ -458,6 +471,11 @@ function createApp() {
   app.post("/api/monitors", requireAdmin, async (req, res) => {
     const err = validateMonitorInput(req.body);
     if (err) return res.status(400).json({ error: err });
+    // Ablehnender Schritt vor dem Persistieren: kein Selbstbezug, kein Ringschluss, Tiefe begrenzt
+    // (lib/dependencies.js). Ein neuer Monitor hat noch keine ID — ein Ringschluss ist unmöglich,
+    // die Prüfung bleibt trotzdem hier, damit POST und PUT genau denselben Weg nehmen.
+    const dependsOnCheck = validateDependsOn(db, null, req.body.dependsOnId);
+    if (dependsOnCheck.error) return res.status(400).json({ error: dependsOnCheck.error });
     const now = Date.now();
     const kind = req.body.kind;
     // Ablehnender Schritt vor dem Persistieren: erst prüfen, dann auf die bekannten Schlüssel der
@@ -488,10 +506,10 @@ function createApp() {
     }
     const info = db
       .prepare(
-        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?)`
+        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?)`
       )
-      .run(kind, String(req.body.name).trim(), req.body.customerId || null, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), now, now);
+      .run(kind, String(req.body.name).trim(), req.body.customerId || null, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, now, now);
     db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
     res.status(201).json({ id: info.lastInsertRowid });
   });
@@ -502,6 +520,12 @@ function createApp() {
     if (row.locked) return res.status(403).json({ error: "Fest eingerichteter Monitor kann nicht bearbeitet werden" });
     const err = validateMonitorInput(req.body, row.kind);
     if (err) return res.status(400).json({ error: err });
+    // Wie bei `config` unten: ein PUT, das das Feld gar nicht mitschickt (z. B. „Pausieren“, das
+    // nur `active` ändert), lässt die bestehende Abhängigkeit unangetastet statt sie stillschweigend
+    // zu löschen. Ausdrücklich `null` löscht sie, eine ID setzt/ändert sie.
+    const dependsOnInput = req.body.dependsOnId !== undefined ? req.body.dependsOnId : row.depends_on_id;
+    const dependsOnCheck = validateDependsOn(db, row.id, dependsOnInput);
+    if (dependsOnCheck.error) return res.status(400).json({ error: dependsOnCheck.error });
     const existingConfig = JSON.parse(row.config || "{}");
     const configErr = validateKindConfig(row.kind, req.body.config);
     if (configErr) return res.status(400).json({ error: configErr });
@@ -531,7 +555,7 @@ function createApp() {
       }
     }
     db.prepare(
-      `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, updated_at = ? WHERE id = ?`
+      `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, depends_on_id = ?, updated_at = ? WHERE id = ?`
     ).run(
       String(req.body.name).trim(),
       req.body.customerId || null,
@@ -540,6 +564,7 @@ function createApp() {
       Math.round(Number(req.body.intervalSeconds) || row.interval_seconds),
       Math.min(Math.max(Number(req.body.retriesBeforeDown) || row.retries_before_down, 1), 10),
       req.body.active === false ? 0 : 1,
+      dependsOnCheck.value,
       Date.now(),
       row.id
     );
@@ -1063,13 +1088,20 @@ function createApp() {
     let rows = db.prepare("SELECT * FROM public_pages ORDER BY created_at DESC").all();
     rows = filterVisibleRows(rows, inactiveCustomerIds(db));
     const getMonitors = db.prepare("SELECT monitor_id as monitorId, display_name as displayName FROM public_page_monitors WHERE public_page_id = ?");
-    res.json({ pages: rows.map((r) => ({ id: r.id, customerId: r.customer_id, title: r.title, token: r.token, revoked: !!r.revoked_at, createdAt: r.created_at, url: `${PUBLIC_BASE_URL}/p/${r.token}`, monitors: getMonitors.all(r.id) })) });
+    res.json({
+      pages: rows.map((r) => ({
+        id: r.id, customerId: r.customer_id, title: r.title, token: r.token, revoked: !!r.revoked_at, createdAt: r.created_at,
+        url: `${PUBLIC_BASE_URL}/p/${r.token}`, monitors: getMonitors.all(r.id), showOperatorLogo: !!r.show_operator_logo,
+      })),
+    });
   });
   app.post("/api/public-pages", requireAdmin, (req, res) => {
     const b = req.body || {};
     if (!b.title) return res.status(400).json({ error: "Titel erforderlich" });
     const token = crypto.randomBytes(20).toString("hex");
-    const info = db.prepare("INSERT INTO public_pages (customer_id, token, title, created_at) VALUES (?, ?, ?, ?)").run(b.customerId || null, token, String(b.title).trim(), Date.now());
+    const info = db
+      .prepare("INSERT INTO public_pages (customer_id, token, title, show_operator_logo, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(b.customerId || null, token, String(b.title).trim(), b.showOperatorLogo === false ? 0 : 1, Date.now());
     const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
     for (const m of b.monitorIds || []) insertM.run(info.lastInsertRowid, m.monitorId ?? m, m.displayName || null);
     res.status(201).json({ id: info.lastInsertRowid, token });
@@ -1078,7 +1110,15 @@ function createApp() {
     const row = db.prepare("SELECT * FROM public_pages WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const b = req.body || {};
-    db.prepare("UPDATE public_pages SET title = ?, revoked_at = ? WHERE id = ?").run(String(b.title || row.title).trim(), b.revoked ? Date.now() : null, row.id);
+    // `revoked` unangetastet lassen, wenn dieser PUT es gar nicht mitschickt (z. B. ein Aufruf, der
+    // nur die Logo-Einstellung ändert) — sonst würde er eine widerrufene Seite nebenbei wieder
+    // freigeben.
+    db.prepare("UPDATE public_pages SET title = ?, revoked_at = ?, show_operator_logo = ? WHERE id = ?").run(
+      String(b.title || row.title).trim(),
+      b.revoked === undefined ? row.revoked_at : b.revoked ? Date.now() : null,
+      b.showOperatorLogo === undefined ? row.show_operator_logo : b.showOperatorLogo ? 1 : 0,
+      row.id
+    );
     if (b.monitorIds) {
       db.prepare("DELETE FROM public_page_monitors WHERE public_page_id = ?").run(row.id);
       const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
@@ -1117,10 +1157,45 @@ function createApp() {
     const maintenance = loadActiveWindows(db)
       .filter((w) => w.customerId === page.customer_id || monitorLinks.some((l) => l.monitorId === w.monitorId))
       .map((w) => ({ title: w.title, active: windowIsActive(w, Date.now()) }));
-    res.json({ title: page.title, monitors, incidents: customerIncidents, maintenance });
+    const customerCentral = page.customer_id ? db.prepare("SELECT central_id FROM customers WHERE id = ?").get(page.customer_id) : null;
+    res.json({
+      title: page.title,
+      monitors,
+      incidents: customerIncidents,
+      maintenance,
+      // Immer die Adresse mitgeben, nie ob wirklich ein Logo hinterlegt ist — das Bild bleibt schlicht
+      // weg, wenn keins da ist (404 auf der Bild-Route), aber die Existenz einer Kundenlogo-Route
+      // verrät für sich genommen nichts (jede Seite hat sie, ob mit oder ohne Logo).
+      logoUrl: customerCentral && customerCentral.central_id ? `${PUBLIC_BASE_URL}/p/${page.token}/logo` : null,
+      operatorLogoUrl: page.show_operator_logo ? `${PUBLIC_BASE_URL}/p/${page.token}/operator-logo` : null,
+    });
   });
   app.get("/p/:token", publicPageLimiter, (req, res) => {
     res.sendFile(path.join(__dirname, "public", "public.html"));
+  });
+
+  // Logos der öffentlichen Statusseite — NUR über den Token-Pfad, nie über eine Kunden-ID: eine
+  // Route wie `/api/branding/customer-logo/:centralId` (lib/stack-branding.js, für angemeldete
+  // Druckansichten gedacht) würde hier central_ids nach außen erraten lassen. Kurzer Cache (5 min,
+  // wie branding.load() selbst) statt lang — ein neu hochgeladenes Logo soll nicht tagelang alt
+  // aussehen, und die Bilddatei ist klein genug, dass häufiges Neuholen nicht ins Gewicht fällt.
+  function sendPublicLogo(res, logo) {
+    if (!logo) return res.status(404).end();
+    res.set("Content-Type", logo.type);
+    res.set("Cache-Control", "public, max-age=300");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(logo.data);
+  }
+  app.get("/p/:token/logo", publicPageLimiter, async (req, res) => {
+    const page = db.prepare("SELECT customer_id FROM public_pages WHERE token = ? AND revoked_at IS NULL").get(req.params.token);
+    if (!page || !isCustomerVisible(db, page.customer_id)) return res.status(404).end();
+    const customer = page.customer_id ? db.prepare("SELECT central_id FROM customers WHERE id = ?").get(page.customer_id) : null;
+    sendPublicLogo(res, customer && customer.central_id ? await branding.customerLogo(customer.central_id) : null);
+  });
+  app.get("/p/:token/operator-logo", publicPageLimiter, async (req, res) => {
+    const page = db.prepare("SELECT customer_id, show_operator_logo FROM public_pages WHERE token = ? AND revoked_at IS NULL").get(req.params.token);
+    if (!page || !isCustomerVisible(db, page.customer_id) || !page.show_operator_logo) return res.status(404).end();
+    sendPublicLogo(res, await branding.companyLogo());
   });
 
   // --- SLA reports ----------------------------------------------------------------------------
@@ -1131,8 +1206,9 @@ function createApp() {
       if (!m) continue;
       const availabilityPercent = require("./lib/availability").windowAvailability(db, id, fromTs, toTs);
       const incidents = db
-        .prepare("SELECT started_at as startedAt, resolved_at as resolvedAt, cause FROM incidents WHERE monitor_id = ? AND started_at < ? AND (resolved_at IS NULL OR resolved_at > ?) ORDER BY started_at ASC")
-        .all(id, toTs, fromTs);
+        .prepare("SELECT started_at as startedAt, resolved_at as resolvedAt, cause, consequence_of_id as consequenceOfId FROM incidents WHERE monitor_id = ? AND started_at < ? AND (resolved_at IS NULL OR resolved_at > ?) ORDER BY started_at ASC")
+        .all(id, toTs, fromTs)
+        .map((inc) => ({ startedAt: inc.startedAt, resolvedAt: inc.resolvedAt, cause: inc.cause, isConsequence: inc.consequenceOfId != null }));
       monitors.push({ name: m.name, availabilityPercent, incidents });
     }
     return monitors;

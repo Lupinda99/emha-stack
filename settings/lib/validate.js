@@ -256,6 +256,9 @@ function validateMailConfig(input, existing = {}) {
       clientId: line(m.clientId, 60).toLowerCase(),
       mailbox: line(m.mailbox, 254).toLowerCase(),
       inbound: m.inbound === true,
+      // Optionaler zweiter Ordner mit DMARC-Sammelberichten (lib/dmarc.js), über Microsoft Graph —
+      // dasselbe Feld wie `imap.dmarcFolder`, nur für den anderen Konnektor-Typ.
+      dmarcFolder: line(m.dmarcFolder, 200),
       secretSet: !!pm.clientSecretEnc,
     };
     if (!GUID_RE.test(m365.tenantId) && !TENANT_DOMAIN_RE.test(m365.tenantId)) {
@@ -263,6 +266,12 @@ function validateMailConfig(input, existing = {}) {
     }
     if (!GUID_RE.test(m365.clientId)) errors["m365.clientId"] = "Anwendungs-ID als GUID (aus der App-Registrierung).";
     if (!isEmail(m365.mailbox)) errors["m365.mailbox"] = "Postfach als E-Mail-Adresse (UPN oder freigegebenes Postfach).";
+    // Der Service-Desk-Eingang liest bei M365 immer den literalen Ordner "inbox" (lib/connector.js'
+    // `adapters()`, kein `folder` übergeben) — derselbe Name für den DMARC-Ordner würde zwei Abrufe
+    // dieselben Mails holen lassen, genau wie bei IMAP.
+    if (m365.dmarcFolder && m365.dmarcFolder.toLowerCase() === "inbox") {
+      errors["m365.dmarcFolder"] = "Nicht der Posteingang selbst — der Service-Desk-Eingang liest dort bereits.";
+    }
     const ms = takeSecret({ input: m.clientSecret, clear: m.clearSecret, prevEnc: pm.clientSecretEnc, prevSection: prev.m365, next: m365, bound: ["tenantId", "clientId"], field: "m365.clientSecret", max: 500, value, errors });
     m365.secretSet = ms.set;
     if (!m365.secretSet) {

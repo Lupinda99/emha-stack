@@ -242,6 +242,39 @@ const MIGRATIONS = [
     version: 6,
     up: (db) => require("./dmarc").ensureSchema(db),
   },
+  {
+    // Monitor-Abhängigkeiten (Ausbau-Playbook 2026-09-24, Paket L, lib/dependencies.js): „hängt ab
+    // von" wird eine echte Fremdschlüsselspalte statt der bisherigen freien Textangabe in
+    // `config.dependsOn` (nur Anzeige, leitete nichts ab). ON DELETE SET NULL: wird der Eltern-
+    // Monitor gelöscht, verliert das Kind nur die Angabe, nicht sich selbst.
+    version: 7,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE monitors ADD COLUMN depends_on_id INTEGER REFERENCES monitors(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS idx_monitors_depends_on ON monitors(depends_on_id);
+      `);
+    },
+  },
+  {
+    // Kundenlogo auf der öffentlichen Statusseite (Paket L, Teil 3): das Logo des IT-Betriebs
+    // ("betreut von …") ist je Seite abschaltbar, das Kundenlogo selbst nicht (kommt direkt aus
+    // dem Kundenstamm und ist ohnehin nur zu sehen, wenn dort eines hinterlegt ist). Vorgabe an:
+    // bestehende Seiten sollen mit der neuen Funktion nicht plötzlich stumm werden.
+    version: 8,
+    up: (db) => {
+      db.exec(`ALTER TABLE public_pages ADD COLUMN show_operator_logo INTEGER NOT NULL DEFAULT 1;`);
+    },
+  },
+  {
+    // Merkt sich an einem Vorfall, ob er beim Öffnen eine Folgestörung war (lib/dependencies.js) —
+    // nötig, damit die Erholung genauso still bleibt wie der Ausfall selbst: ob DIESER Vorfall eine
+    // Folge war, entscheidet sein eigener Anfang, nicht der (möglicherweise inzwischen andere)
+    // Zustand des Eltern-Monitors im Moment der Erholung.
+    version: 9,
+    up: (db) => {
+      db.exec(`ALTER TABLE incidents ADD COLUMN consequence_of_id INTEGER REFERENCES monitors(id) ON DELETE SET NULL;`);
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne

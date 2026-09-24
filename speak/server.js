@@ -3,6 +3,8 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const archiver = require("archiver");
+const multer = require("multer");
+const Anthropic = require("@anthropic-ai/sdk");
 
 const { createDb, migrateJsonLibrary } = require("./db");
 const libraryDb = require("./library");
@@ -10,11 +12,16 @@ const templatesDb = require("./templates");
 const holidaysMod = require("./holidays");
 const presetsMod = require("./presets");
 const pricingMod = require("./pricing");
+const pronunciationStore = require("./pronunciation-store");
+const musicBedsDb = require("./music-beds");
 const { CATEGORIES, fillTemplate } = require("./templates-data");
 const { PIPER_VOICES, isPiperVoice } = require("./voices");
 const elevenlabsMod = require("./elevenlabs-voices");
 const synth = require("./synth");
 const rateLimit = require("./lib/ratelimit");
+const pausesMod = require("./lib/pauses");
+const mixingMod = require("./lib/mixing");
+const anthropicGuard = require("./lib/anthropicGuard");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 
 // Whitelabel: Basisdomain und Produktname kommen aus der Umgebung (docker-compose reicht sie an
@@ -63,6 +70,20 @@ const DB_PATH = path.join(LIBRARY_DIR, "speak.db");
 const LEGACY_JSON_PATH = path.join(LIBRARY_DIR, "library.json");
 const db = createDb(DB_PATH);
 migrateJsonLibrary(db, LEGACY_JSON_PATH);
+
+// Musikbett-Bibliothek (Paket O): eigener Unterordner im selben Volume wie die Ansagen selbst,
+// damit ein Backup weiterhin nur EIN Volume sichern muss.
+const MUSIC_DIR = path.join(LIBRARY_DIR, "music");
+if (!fs.existsSync(MUSIC_DIR)) fs.mkdirSync(MUSIC_DIR, { recursive: true });
+const MUSIC_MIME_EXT = { "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav" };
+const MUSIC_MAX_BYTES = 20 * 1024 * 1024; // ~20 Minuten MP3 in guter Qualität, weit über jedem sinnvollen Musikbett
+const MUSIC_MAX_DURATION_SECONDS = 600; // Betten loopen beim Mischen ohnehin (lib/mixing.js) — länger als 10 Min. macht keinen Unterschied
+const musicUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MUSIC_MAX_BYTES } });
+
+// Übersetzung für zweisprachige Sets — derselbe Client wie know/server.js (lib/anthropicGuard.js
+// prüft vorher, ob überhaupt ein Key gesetzt ist; ohne Key bleibt "Automatisch übersetzen" in der
+// Oberfläche einfach aus).
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
 // --- Zentraler Kundenstamm (customers) -------------------------------------------------------
 // Jede App behält ihre lokale Kundentabelle als Cache und synchronisiert sie ausschließlich über
@@ -231,6 +252,10 @@ app.get("/api/me", (req, res) => {
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email"),
     isAdmin: groups.includes("admins"),
+    // Ob "Automatisch übersetzen" bei zweisprachigen Sets angeboten werden kann (ANTHROPIC_API_KEY
+    // gesetzt) — billig genug, um hier mitzuschicken statt einer eigenen Route, siehe
+    // lib/anthropicGuard.js.
+    translateAvailable: anthropicGuard.isConfigured(),
   });
 });
 
@@ -342,11 +367,46 @@ function validateSpeakInput(body, preset) {
   const text = String(body.text || "").trim();
   if (!text) return "Text fehlt";
   if (text.length > 2000) return "Text zu lang (max. 2000 Zeichen)";
+  if (!pausesMod.stripPauseMarkers(text)) return "Text besteht nur aus Pausen";
   const engine = synth.resolveEngine(body);
   if (engine === "piper" && !isPiperVoice(body.voice)) return "Ungültige Stimme";
   if ((engine === "azure" || engine === "elevenlabs") && !String(body.voice || "").trim()) return "Ungültige Stimme";
   if (body.bitDepth !== undefined && !["8", "16"].includes(String(body.bitDepth))) return "Ungültige Bit-Tiefe";
   return null;
+}
+
+// Aussprache-Wörterbuch, das für eine Synthese gilt: global + (falls ein Kunde gewählt ist)
+// dessen eigene Einträge, die gleichnamige globale überschreiben (pronunciation-store.js). Die
+// Vorschau-Route /api/speak kennt keinen Kunden — dort gilt nur das globale Wörterbuch, siehe
+// docs/module/speak.md.
+function resolvePronunciationEntries(customerId) {
+  return pronunciationStore.effectiveEntries(db, { customerId: customerId || null });
+}
+
+// Musikbett-Auswahl aus dem Request-Body auflösen: null, wenn keins gewählt wurde. Ein Bett, das
+// einem ANDEREN Kunden gehört, wird abgelehnt statt still ignoriert — sonst könnte man aus
+// Versehen ein fremdes Kundenbett unter eine Ansage mischen, nur weil man die ID erraten/kopiert
+// hat. Ein globales Bett (customer_id NULL) ist immer erlaubt.
+async function resolveMusicOptions(body, customerId) {
+  if (!body || !body.musicBedId) return null;
+  const bed = musicBedsDb.getMusicBed(db, body.musicBedId);
+  if (!bed) {
+    throw Object.assign(new Error("Musikbett nicht gefunden"), { code: "BAD_INPUT" });
+  }
+  if (bed.customer_id && bed.customer_id !== (customerId || null)) {
+    throw Object.assign(new Error("Musikbett gehört zu einem anderen Kunden"), { code: "BAD_INPUT" });
+  }
+  const bedPath = path.join(MUSIC_DIR, bed.filename);
+  if (!fs.existsSync(bedPath)) {
+    throw Object.assign(new Error("Musikbett-Datei fehlt"), { code: "BAD_INPUT" });
+  }
+  return {
+    bedPath,
+    duckDb: mixingMod.clamp(body.musicDb, mixingMod.MIN_DUCK_DB, mixingMod.MAX_DUCK_DB, -18),
+    leadIn: mixingMod.clamp(body.musicLeadIn, mixingMod.MIN_LEAD_SECONDS, mixingMod.MAX_LEAD_SECONDS, 1.5),
+    leadOut: mixingMod.clamp(body.musicLeadOut, mixingMod.MIN_LEAD_SECONDS, mixingMod.MAX_LEAD_SECONDS, 1.5),
+    fade: mixingMod.clamp(body.musicFade, mixingMod.MIN_FADE_SECONDS, mixingMod.MAX_FADE_SECONDS, 1),
+  };
 }
 
 // Everything not listed here (unreachable engine, ffmpeg/ffprobe failure, ...) is a server-side
@@ -378,6 +438,14 @@ app.post("/api/speak", ...speakLimits, async (req, res) => {
   if (error) return res.status(400).json({ error });
   const engine = synth.resolveEngine(req.body);
   const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
+  // Kein Kunde bekannt (die Vorschau hat noch keinen ausgewählt) -> nur globale Aussprache/nur
+  // globale Musikbetten, siehe resolvePronunciationEntries/resolveMusicOptions oben.
+  let music;
+  try {
+    music = await resolveMusicOptions(req.body, null);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
 
   const jobId = crypto.randomUUID();
   const outPath = path.join(TMP_DIR, `${jobId}.wav`);
@@ -392,6 +460,8 @@ app.post("/api/speak", ...speakLimits, async (req, res) => {
         preset,
         bitDepth,
         model: req.body.model,
+        pronunciationEntries: resolvePronunciationEntries(null),
+        music,
       },
       outPath
     );
@@ -475,6 +545,13 @@ app.post("/api/holiday-sets", ...speakLimits, async (req, res) => {
   if ((engine === "azure" || engine === "elevenlabs") && !String(voice || "").trim()) {
     return res.status(400).json({ error: "Ungültige Stimme" });
   }
+  let music;
+  try {
+    music = await resolveMusicOptions(req.body, customerId || null);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const pronunciationEntries = resolvePronunciationEntries(customerId || null);
 
   const tag = `feiertage-${year}`;
   const created = [];
@@ -485,7 +562,7 @@ app.post("/api/holiday-sets", ...speakLimits, async (req, res) => {
     const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
     try {
       await synth.synthesizePhoneAnnouncement(
-        { engine, text, voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth, model: req.body.model },
+        { engine, text, voice, speed: parseFloat(req.body.speed), volume: parseFloat(req.body.volume), preset, bitDepth, model: req.body.model, pronunciationEntries, music },
         finalPath
       );
     } catch (err) {
@@ -506,6 +583,11 @@ app.post("/api/holiday-sets", ...speakLimits, async (req, res) => {
       tags: [tag],
       customerId: customerId || null,
       createdBy: currentUser(req),
+      musicBedId: music ? req.body.musicBedId : null,
+      musicDb: music ? music.duckDb : null,
+      musicLeadIn: music ? music.leadIn : null,
+      musicLeadOut: music ? music.leadOut : null,
+      musicFade: music ? music.fade : null,
     });
     created.push(entry);
   }
@@ -642,6 +724,14 @@ app.post("/api/library", ...speakLimits, async (req, res) => {
   const tags = Array.isArray(req.body.tags)
     ? Array.from(new Set(req.body.tags.map((t) => String(t).trim()).filter(Boolean)))
     : [];
+  const customerId = req.body.customerId || null;
+  let music;
+  try {
+    music = await resolveMusicOptions(req.body, customerId);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const pronunciationEntries = resolvePronunciationEntries(customerId);
 
   const id = crypto.randomUUID();
   const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
@@ -656,6 +746,8 @@ app.post("/api/library", ...speakLimits, async (req, res) => {
         preset,
         bitDepth,
         model: req.body.model,
+        pronunciationEntries,
+        music,
       },
       finalPath
     );
@@ -678,9 +770,14 @@ app.post("/api/library", ...speakLimits, async (req, res) => {
       volume: parseFloat(req.body.volume),
       preset: preset.id,
       tags,
-      customerId: req.body.customerId || null,
+      customerId,
       parentId: req.body.parentId || null,
       createdBy: currentUser(req),
+      musicBedId: music ? req.body.musicBedId : null,
+      musicDb: music ? music.duckDb : null,
+      musicLeadIn: music ? music.leadIn : null,
+      musicLeadOut: music ? music.leadOut : null,
+      musicFade: music ? music.fade : null,
     });
   } catch (err) {
     if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
@@ -700,6 +797,27 @@ app.post("/api/library/:id/new-version", ...speakLimits, async (req, res) => {
   if (error) return res.status(400).json({ error });
   const engine = synth.resolveEngine(req.body);
   const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
+  // Musikbett der neuen Version: nur übernehmen, wenn der Aufrufer keine eigene Wahl mitschickt
+  // (musicBedId nicht im Body) — so wiederholt "Neue Version" automatisch dieselbe Mischung wie
+  // die Vorgängerversion, ohne dass die kleine Nachbearbeiten-Oberfläche dafür eigene
+  // Musikbett-Felder bräuchte.
+  const musicBody =
+    req.body.musicBedId !== undefined
+      ? req.body
+      : {
+          musicBedId: parent.music_bed_id,
+          musicDb: parent.music_db,
+          musicLeadIn: parent.music_lead_in,
+          musicLeadOut: parent.music_lead_out,
+          musicFade: parent.music_fade,
+        };
+  let music;
+  try {
+    music = await resolveMusicOptions(musicBody, parent.customer_id);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const pronunciationEntries = resolvePronunciationEntries(parent.customer_id);
 
   const id = crypto.randomUUID();
   const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
@@ -714,6 +832,8 @@ app.post("/api/library/:id/new-version", ...speakLimits, async (req, res) => {
         preset,
         bitDepth,
         model: req.body.model,
+        pronunciationEntries,
+        music,
       },
       finalPath
     );
@@ -736,6 +856,11 @@ app.post("/api/library/:id/new-version", ...speakLimits, async (req, res) => {
     customerId: parent.customer_id,
     parentId: parent.id,
     createdBy: currentUser(req),
+    musicBedId: music ? musicBody.musicBedId : null,
+    musicDb: music ? music.duckDb : null,
+    musicLeadIn: music ? music.leadIn : null,
+    musicLeadOut: music ? music.leadOut : null,
+    musicFade: music ? music.fade : null,
   });
   res.status(201).json({ item: entry });
 });
@@ -760,6 +885,311 @@ app.delete("/api/library/:id", (req, res) => {
   res.status(204).end();
 });
 
+// Zweisprachiges Set, getrennter Modus: beide Dateien (<name>_de.wav, <name>_en.wav) zusammen als
+// ZIP — dasselbe archiver-Muster wie /api/customers/:id/zip oben.
+app.get("/api/library/sets/:setId/zip", (req, res) => {
+  const items = libraryDb.listBySetId(db, req.params.setId);
+  if (items.length === 0) return res.status(404).json({ error: "Set nicht gefunden" });
+  const base = sanitizeFilename(items[0].name) || "ansage";
+  res.attachment(`${base}.zip`);
+  const archive = archiver("zip", { zlib: { level: 9 } });
+  archive.on("error", (err) => {
+    console.error("set zip error", err);
+    res.status(500).end();
+  });
+  archive.pipe(res);
+  for (const item of items) {
+    const filePath = path.join(LIBRARY_DIR, `${item.id}.wav`);
+    if (!fs.existsSync(filePath)) continue;
+    archive.file(filePath, { name: `${base}_${item.language || "de"}.wav` });
+  }
+  archive.finalize();
+});
+
+// --- Aussprache-Wörterbuch (global oder je Kunde, vor jeder Synthese angewandt) ---
+app.get("/api/pronunciation", (req, res) => {
+  const customerId = req.query.customerId || null;
+  res.json({
+    global: pronunciationStore.listGlobal(db),
+    customer: customerId ? pronunciationStore.listForCustomer(db, customerId) : [],
+  });
+});
+
+app.post("/api/pronunciation", (req, res) => {
+  try {
+    const entry = pronunciationStore.createEntry(db, {
+      customerId: req.body.customerId || null,
+      word: req.body.word,
+      replacement: req.body.replacement,
+      caseSensitive: !!req.body.caseSensitive,
+      createdBy: currentUser(req),
+    });
+    res.status(201).json({ item: entry });
+  } catch (err) {
+    const status = err.code === "DUPLICATE" ? 409 : err.code === "NOT_FOUND" ? 404 : 400;
+    res.status(status).json({ error: err.message });
+  }
+});
+
+app.delete("/api/pronunciation/:id", (req, res) => {
+  const ok = pronunciationStore.deleteEntry(db, req.params.id);
+  if (!ok) return res.status(404).json({ error: "Nicht gefunden" });
+  res.status(204).end();
+});
+
+// --- Musikbett-Bibliothek (global oder je Kunde, zum Mischen unter eine Ansage) ---
+app.get("/api/music-beds", (req, res) => {
+  res.json({ items: musicBedsDb.listMusicBeds(db, { customerId: req.query.customerId || null }) });
+});
+
+app.post("/api/music-beds", musicUpload.single("file"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Datei fehlt" });
+  const ext = MUSIC_MIME_EXT[req.file.mimetype];
+  if (!ext) return res.status(400).json({ error: "Nur MP3 oder WAV erlaubt" });
+  const customerId = req.body.customerId || null;
+  if (customerId && !libraryDb.isCustomerActive(db, customerId)) {
+    return res.status(400).json({ error: "Kunde nicht gefunden" });
+  }
+  const name = String(req.body.name || "").trim() || sanitizeFilename(req.file.originalname) || "Musikbett";
+
+  const id = crypto.randomUUID();
+  const tmpPath = path.join(TMP_DIR, `${id}-upload.${ext}`);
+  fs.writeFileSync(tmpPath, req.file.buffer);
+  let durationSeconds;
+  try {
+    durationSeconds = await synth.probeDurationSeconds(tmpPath);
+  } catch {
+    fs.unlinkSync(tmpPath);
+    return res.status(400).json({ error: "Datei ist keine gültige Audiodatei" });
+  }
+  if (durationSeconds > MUSIC_MAX_DURATION_SECONDS) {
+    fs.unlinkSync(tmpPath);
+    return res.status(400).json({ error: `Musikbett zu lang (max. ${Math.round(MUSIC_MAX_DURATION_SECONDS / 60)} Minuten)` });
+  }
+  const filename = `${id}.${ext}`;
+  fs.renameSync(tmpPath, path.join(MUSIC_DIR, filename));
+  try {
+    const bed = musicBedsDb.createMusicBed(db, { customerId, name, filename, durationSeconds, createdBy: currentUser(req) });
+    res.status(201).json({ item: bed });
+  } catch (err) {
+    if (fs.existsSync(path.join(MUSIC_DIR, filename))) fs.unlinkSync(path.join(MUSIC_DIR, filename));
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Zum Vorhören in der Oberfläche (<audio>) — inline, kein Download-Header nötig.
+app.get("/api/music-beds/:id/audio", (req, res) => {
+  const bed = musicBedsDb.getMusicBed(db, req.params.id);
+  if (!bed) return res.status(404).json({ error: "Nicht gefunden" });
+  const filePath = path.join(MUSIC_DIR, bed.filename);
+  if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Datei fehlt" });
+  res.sendFile(filePath);
+});
+
+app.delete("/api/music-beds/:id", (req, res) => {
+  const bed = musicBedsDb.getMusicBed(db, req.params.id);
+  if (!bed) return res.status(404).json({ error: "Nicht gefunden" });
+  musicBedsDb.deleteMusicBed(db, req.params.id);
+  const filePath = path.join(MUSIC_DIR, bed.filename);
+  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  res.status(204).end();
+});
+
+// --- Übersetzung (für zweisprachige Sets) ---
+app.post("/api/translate", rateLimit.perUser(10, "translate", rateLimitKey), async (req, res) => {
+  if (!anthropicGuard.requireConfigured(req, res)) return;
+  const text = String(req.body.text || "").trim();
+  const targetLang = req.body.targetLang === "de" ? "de" : "en";
+  if (!text) return res.status(400).json({ error: "Text fehlt" });
+  if (text.length > 2000) return res.status(400).json({ error: "Text zu lang (max. 2000 Zeichen)" });
+  try {
+    const msg = await anthropic.messages.create({
+      model: "claude-haiku-4-5-20251001",
+      max_tokens: 1024,
+      system:
+        targetLang === "en"
+          ? "Übersetze den folgenden deutschen Text einer Telefonansage ins Englische. Natürlicher, förmlicher Ansagenton für Geschäftskunden. Antworte AUSSCHLIESSLICH mit der Übersetzung, keine Erklärungen, keine Anführungszeichen."
+          : "Translate the following English phone-announcement text into German. Formal, natural announcement tone for business customers. Reply with ONLY the translation, no explanations, no quotation marks.",
+      messages: [{ role: "user", content: text }],
+    });
+    const translated = ((msg.content[0] && msg.content[0].text) || "").trim();
+    if (!translated) throw new Error("Leere Antwort");
+    res.json({ text: translated });
+  } catch (err) {
+    // Wie beim JSON-Parsen von KI-Antworten (Bauregel 17): ein eigener, degradierter Fehler statt
+    // eines rohen 500 — der Nutzer tippt den zweiten Text dann einfach von Hand.
+    console.error("translate error", err);
+    res.status(502).json({ error: "Übersetzung fehlgeschlagen, bitte Text von Hand eingeben." });
+  }
+});
+
+// --- Zweisprachige Sets: eine Ansage in Deutsch + Englisch in einem Rutsch ---
+app.post("/api/bilingual-sets", ...speakLimits, async (req, res) => {
+  const preset = presetsMod.resolvePreset(req.body.preset);
+  const name = String(req.body.name || "").trim();
+  if (!name) return res.status(400).json({ error: "Name fehlt" });
+
+  const textDe = String(req.body.textDe || "").trim();
+  if (!textDe) return res.status(400).json({ error: "Deutscher Text fehlt" });
+  if (textDe.length > 2000) return res.status(400).json({ error: "Deutscher Text zu lang (max. 2000 Zeichen)" });
+  if (!pausesMod.stripPauseMarkers(textDe)) return res.status(400).json({ error: "Deutscher Text besteht nur aus Pausen" });
+
+  const engineDe = synth.ENGINES.includes(req.body.engineDe) ? req.body.engineDe : "azure";
+  const voiceDe = req.body.voiceDe;
+  if (engineDe === "piper" && !isPiperVoice(voiceDe)) return res.status(400).json({ error: "Ungültige deutsche Stimme" });
+  if ((engineDe === "azure" || engineDe === "elevenlabs") && !String(voiceDe || "").trim()) {
+    return res.status(400).json({ error: "Ungültige deutsche Stimme" });
+  }
+
+  // Piper spricht nur Deutsch (voices.js) — für die englische Spur bleiben nur die Cloud-Engines.
+  const engineEn = req.body.engineEn === "elevenlabs" ? "elevenlabs" : "azure";
+  const voiceEn = req.body.voiceEn;
+  if (req.body.engineEn === "piper") {
+    return res.status(400).json({ error: "Piper bietet nur Deutsch — für Englisch Azure oder ElevenLabs wählen." });
+  }
+  if (!String(voiceEn || "").trim()) return res.status(400).json({ error: "Ungültige englische Stimme" });
+
+  let textEn = String(req.body.textEn || "").trim();
+  if (!textEn && req.body.translate) {
+    if (!anthropicGuard.isConfigured()) return res.status(503).json({ error: anthropicGuard.MESSAGE });
+    try {
+      const msg = await anthropic.messages.create({
+        model: "claude-haiku-4-5-20251001",
+        max_tokens: 1024,
+        system:
+          "Übersetze den folgenden deutschen Text einer Telefonansage ins Englische. Natürlicher, förmlicher Ansagenton für Geschäftskunden. Antworte AUSSCHLIESSLICH mit der Übersetzung, keine Erklärungen, keine Anführungszeichen.",
+        messages: [{ role: "user", content: textDe }],
+      });
+      textEn = ((msg.content[0] && msg.content[0].text) || "").trim();
+    } catch (err) {
+      console.error("bilingual translate error", err);
+      return res.status(502).json({ error: "Übersetzung fehlgeschlagen, bitte englischen Text von Hand eingeben." });
+    }
+  }
+  if (!textEn) return res.status(400).json({ error: "Englischer Text fehlt" });
+  if (textEn.length > 2000) return res.status(400).json({ error: "Englischer Text zu lang (max. 2000 Zeichen)" });
+  if (!pausesMod.stripPauseMarkers(textEn)) return res.status(400).json({ error: "Englischer Text besteht nur aus Pausen" });
+
+  const customerId = req.body.customerId || null;
+  if (customerId && !libraryDb.isCustomerActive(db, customerId)) return res.status(400).json({ error: "Kunde nicht gefunden" });
+
+  const bitDepth = preset.allowBitToggle && req.body.bitDepth === "8" ? "8" : "16";
+  const speed = Number.isFinite(parseFloat(req.body.speed)) ? parseFloat(req.body.speed) : 1;
+  const volume = Number.isFinite(parseFloat(req.body.volume)) ? parseFloat(req.body.volume) : 1;
+  const mode = req.body.mode === "combined" ? "combined" : "separate";
+  const pauseBetween = mixingMod.clamp(req.body.pauseBetween, 0.3, 5, 1.5);
+  const tags = Array.isArray(req.body.tags)
+    ? Array.from(new Set(req.body.tags.map((t) => String(t).trim()).filter(Boolean)))
+    : [];
+
+  let music;
+  try {
+    music = await resolveMusicOptions(req.body, customerId);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const pronunciationEntries = resolvePronunciationEntries(customerId);
+  const musicFields = music
+    ? { musicBedId: req.body.musicBedId, musicDb: music.duckDb, musicLeadIn: music.leadIn, musicLeadOut: music.leadOut, musicFade: music.fade }
+    : { musicBedId: null, musicDb: null, musicLeadIn: null, musicLeadOut: null, musicFade: null };
+
+  if (mode === "separate") {
+    const setId = crypto.randomUUID();
+    const created = [];
+    const languagePlan = [
+      { language: "de", text: textDe, engine: engineDe, voice: voiceDe, model: req.body.modelDe },
+      { language: "en", text: textEn, engine: engineEn, voice: voiceEn, model: req.body.modelEn },
+    ];
+    for (const plan of languagePlan) {
+      const id = crypto.randomUUID();
+      const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
+      try {
+        await synth.synthesizePhoneAnnouncement(
+          { engine: plan.engine, text: plan.text, voice: plan.voice, speed, volume, preset, bitDepth, model: plan.model, pronunciationEntries, music },
+          finalPath
+        );
+      } catch (err) {
+        console.error("bilingual-set error", plan.language, err);
+        if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
+        for (const c of created) {
+          const fp = path.join(LIBRARY_DIR, `${c.id}.wav`);
+          if (fs.existsSync(fp)) fs.unlinkSync(fp);
+          libraryDb.deleteLibraryItem(db, c.id);
+        }
+        const label = plan.language === "de" ? "Deutsch" : "Englisch";
+        return res.status(errorStatus(err)).json({ error: `${label}: ${err.message || "Erzeugung fehlgeschlagen"}` });
+      }
+      const entry = libraryDb.insertLibraryItem(db, {
+        id,
+        name,
+        text: plan.text,
+        engine: plan.engine,
+        voice: plan.voice,
+        bitDepth,
+        speed,
+        volume,
+        preset: preset.id,
+        tags,
+        customerId,
+        createdBy: currentUser(req),
+        language: plan.language,
+        setId,
+        ...musicFields,
+      });
+      created.push(entry);
+    }
+    return res.status(201).json({ items: created, setId });
+  }
+
+  // combined: eine Datei "Deutsch, dann Englisch" mit Pause dazwischen.
+  const id = crypto.randomUUID();
+  const finalPath = path.join(LIBRARY_DIR, `${id}.wav`);
+  try {
+    await synth.synthesizeBilingualCombined(
+      {
+        textDe,
+        engineDe,
+        voiceDe,
+        modelDe: req.body.modelDe,
+        textEn,
+        engineEn,
+        voiceEn,
+        modelEn: req.body.modelEn,
+        speed,
+        volume,
+        preset,
+        bitDepth,
+        pauseBetween,
+        pronunciationEntries,
+        music,
+      },
+      finalPath
+    );
+  } catch (err) {
+    console.error("bilingual-set combined error", err);
+    if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
+    return res.status(errorStatus(err)).json({ error: err.message || "Erzeugung fehlgeschlagen" });
+  }
+  const entry = libraryDb.insertLibraryItem(db, {
+    id,
+    name,
+    text: `${textDe}\n\n[EN]\n${textEn}`,
+    engine: engineDe,
+    voice: voiceDe,
+    bitDepth,
+    speed,
+    volume,
+    preset: preset.id,
+    tags,
+    customerId,
+    createdBy: currentUser(req),
+    language: "de+en",
+    setId: null,
+    ...musicFields,
+  });
+  res.status(201).json({ items: [entry], setId: null });
+});
+
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
@@ -772,6 +1202,15 @@ app.get("*", (req, res) => {
 app.use((err, req, res, next) => {
   console.error("Unhandled route error:", err);
   if (res.headersSent) return next(err);
+  // Upload-Grenzen von multer (Musikbett > 20 MB, unerwartetes Dateifeld) tragen kein err.status
+  // und landeten sonst als generisches "Ein interner Fehler ist aufgetreten" statt einer klaren,
+  // abgelehnten Eingabe (gleiche Falle wie doku/server.js, Audit 2026-09-23).
+  if (err && err.name === "MulterError") {
+    const tooLarge = err.code === "LIMIT_FILE_SIZE";
+    return res.status(tooLarge ? 413 : 400).json({
+      error: tooLarge ? `Datei ist zu groß (höchstens ${Math.round(MUSIC_MAX_BYTES / 1024 / 1024)} MB).` : "Upload abgelehnt.",
+    });
+  }
   const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
   const message = status === 500 ? "Ein interner Fehler ist aufgetreten." : "Ungültige Anfrage.";
   if (req.path.startsWith("/api") || (req.get("accept") || "").includes("application/json")) {

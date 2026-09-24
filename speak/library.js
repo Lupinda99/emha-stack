@@ -146,10 +146,23 @@ function insertLibraryItem(db, entry) {
     parent_id: entry.parentId || null,
     created_at: new Date().toISOString(),
     created_by: entry.createdBy || null,
+    // Zweisprachige Sets (Paket O): "de" | "en" | "de+en", plus set_id, das die getrennten
+    // Dateien eines Sets für den gemeinsamen ZIP-Download verbindet (siehe /api/library/sets/:id/zip).
+    language: entry.language || "de",
+    set_id: entry.setId || null,
+    // Musikbett-Mischung (Paket O): welches Bett + mit welchen Einstellungen, damit "Neue
+    // Version" dieselbe Mischung automatisch wiederholen kann (siehe /api/library/:id/new-version).
+    music_bed_id: entry.musicBedId || null,
+    music_db: Number.isFinite(entry.musicDb) ? entry.musicDb : null,
+    music_lead_in: Number.isFinite(entry.musicLeadIn) ? entry.musicLeadIn : null,
+    music_lead_out: Number.isFinite(entry.musicLeadOut) ? entry.musicLeadOut : null,
+    music_fade: Number.isFinite(entry.musicFade) ? entry.musicFade : null,
   };
   db.prepare(
-    `INSERT INTO library (id, customer_id, name, text, engine, voice, bit_depth, speed, volume, preset, tags, version, parent_id, created_at, created_by)
-     VALUES (@id, @customer_id, @name, @text, @engine, @voice, @bit_depth, @speed, @volume, @preset, @tags, @version, @parent_id, @created_at, @created_by)`
+    `INSERT INTO library (id, customer_id, name, text, engine, voice, bit_depth, speed, volume, preset, tags, version, parent_id, created_at, created_by,
+                           language, set_id, music_bed_id, music_db, music_lead_in, music_lead_out, music_fade)
+     VALUES (@id, @customer_id, @name, @text, @engine, @voice, @bit_depth, @speed, @volume, @preset, @tags, @version, @parent_id, @created_at, @created_by,
+             @language, @set_id, @music_bed_id, @music_db, @music_lead_in, @music_lead_out, @music_fade)`
   ).run(row);
   return parseRow(row);
 }
@@ -157,6 +170,21 @@ function insertLibraryItem(db, entry) {
 function deleteLibraryItem(db, id) {
   const info = db.prepare("DELETE FROM library WHERE id = ?").run(id);
   return info.changes > 0;
+}
+
+// Alle Dateien eines zweisprachigen Sets (getrennter Modus) — für den gemeinsamen ZIP-Download.
+// Kein Head/Version-Filter nötig: ein Set-Mitglied hat selbst nie eine eigene Versionshistorie
+// (parent_id bleibt NULL, "Neue Version" bricht die Set-Zugehörigkeit ohnehin ab dort).
+function listBySetId(db, setId) {
+  const rows = db
+    .prepare(
+      `SELECT l.*, c.name AS customerName, c.active AS customerActive
+       FROM library l LEFT JOIN customers c ON c.id = l.customer_id
+       WHERE l.set_id = ? AND ${VISIBLE_CUSTOMER_SQL} ORDER BY l.language`
+    )
+    .all(setId)
+    .map(parseRow);
+  return rows;
 }
 
 function distinctTags(db) {
@@ -183,6 +211,7 @@ module.exports = {
   getLibraryItem,
   insertLibraryItem,
   deleteLibraryItem,
+  listBySetId,
   distinctTags,
   isCustomerActive,
   visibleLibraryItem,

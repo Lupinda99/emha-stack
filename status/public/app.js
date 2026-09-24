@@ -331,8 +331,8 @@ function alertCardHtml(alert) {
     factRowHtml("Letzte erfolgreiche Prüfung", alert.lastOkAt ? escapeHtml(fmtDate(alert.lastOkAt)) : `<span class="muted">nicht bekannt</span>`),
     factRowHtml("Kunde", alert.customer ? escapeHtml(alert.customer.number ? `${alert.customer.number} – ${alert.customer.name}` : alert.customer.name) : `<span class="muted">stackintern</span>`),
   ];
-  // Abhängigkeiten nur, wenn der Monitor sie wirklich gepflegt hat — nichts erfinden.
-  if (alert.dependsOn) facts.push(factRowHtml("Abhängig von", escapeHtml(alert.dependsOn)));
+  // Abhängigkeit nur, wenn der Monitor sie wirklich gepflegt hat — nichts erfinden.
+  if (alert.dependsOn) facts.push(factRowHtml("Abhängig von", escapeHtml(alert.dependsOn.name || "?")));
   facts.push(factRowHtml("Wartungsfenster", alert.maintenanceActive ? `${signed("!", "aktiv", "badge-info")}` : `<span class="muted">keins aktiv</span>`));
   // Angezeigt wird immer der Anzeigename; der Username daneben ist das, wonach die Console
   // „Meine Arbeit" filtert, und gehört nicht in die Oberfläche.
@@ -365,8 +365,12 @@ function alertCardHtml(alert) {
     ? `<p class="alert-others">${alert.others.length === 1 ? "1 weiterer Alarm" : `${alert.others.length} weitere Alarme`} mit gleicher Ursache: ${alert.others.map((o) => escapeHtml(o.label)).join(", ")}</p>`
     : "";
 
+  // Zeichen UND Wort, nicht nur eine andere Farbe (Bauregel 20/status.md): eine Folgestörung ist
+  // ein echter Ausfall, nur ohne eigenen Alarm — das macht dieses Abzeichen sichtbar, ohne die
+  // Karte als weniger ernst wirken zu lassen als sie ist.
+  const consequenceBadge = alert.isConsequence && alert.causedBy ? ` ${signed("↳", `Folge von „${alert.causedBy.name}“`, "badge-info")}` : "";
   return `<article class="alert-card alert-${escapeHtml(alert.severity)}">
-    <h3>${severityBadge(alert.severity)} ${escapeHtml(alert.label)}</h3>
+    <h3>${severityBadge(alert.severity)} ${escapeHtml(alert.label)}${consequenceBadge}</h3>
     <p class="alert-problem">${escapeHtml(alert.problem)}</p>
     <dl class="facts">${facts.join("")}</dl>
     ${others}
@@ -1093,7 +1097,23 @@ async function openCustomersDialog() {
   });
 }
 
-function openMonitorDialog(monitor) {
+// Optionen für „Hängt ab von": jeder andere aktive Monitor außer dem gerade bearbeiteten selbst.
+// Ringschlüsse über mehrere Stufen prüft der Server verbindlich (lib/dependencies.js) — hier reicht
+// die einfache Vorauswahl, damit niemand versehentlich sich selbst wählt.
+function dependsOnOptionsHtml(monitors, excludeId, selectedId) {
+  const options = monitors.filter((m) => m.id !== excludeId);
+  return (
+    `<option value="">Keine Abhängigkeit</option>` +
+    options
+      .map((m) => `<option value="${m.id}" ${String(selectedId ?? "") === String(m.id) ? "selected" : ""}>${escapeHtml(m.name)}${m.customerId ? ` (${escapeHtml(customerName(m.customerId) || "")})` : ""}</option>`)
+      .join("")
+  );
+}
+
+async function openMonitorDialog(monitor) {
+  // Für „Hängt ab von" gebraucht — vor dem Öffnen laden, damit das Formular gleich vollständig
+  // dasteht statt nachträglich zu springen.
+  const allMonitors = (await api("/api/monitors")).monitors;
   const overlay = openDialog(`
     <h2>${monitor ? "Monitor bearbeiten" : "Neuer Monitor"}</h2>
     <form id="monitor-form" class="field-group">
@@ -1110,6 +1130,11 @@ function openMonitorDialog(monitor) {
          <p class="muted" id="mf-interval-hint"></p>`
       )}
       ${field(`<label for="mf-retries">Wiederholungen vor „gestört“</label>`, `<input id="mf-retries" type="number" min="1" max="10" value="${monitor?.retriesBeforeDown || 2}">`)}
+      ${field(
+        `<label for="mf-depends-on">Hängt ab von</label>`,
+        `<select id="mf-depends-on">${dependsOnOptionsHtml(allMonitors, monitor?.id ?? null, monitor?.dependsOnId ?? "")}</select>
+         <p class="muted">Ist der gewählte Monitor gestört, gilt eine Störung hier als Folge davon: kein eigener Alarm über Kanäle oder Mail, aber weiterhin ein Ausfall (zählt in die Verfügbarkeit, in Listen als „Folge von …“ zu sehen).</p>`
+      )}
       <p id="mf-test-result" class="muted"></p>
       <div class="actions">
         <button type="button" class="btn" id="mf-test-btn">Verbindung testen</button>
@@ -1165,6 +1190,7 @@ function openMonitorDialog(monitor) {
       config: collectMonitorConfig(kindSelect.value),
       intervalSeconds: Number(overlay.querySelector("#mf-interval").value) * 60,
       retriesBeforeDown: Number(overlay.querySelector("#mf-retries").value),
+      dependsOnId: overlay.querySelector("#mf-depends-on").value || null,
     };
     try {
       if (monitor) await api(`/api/monitors/${monitor.id}`, { method: "PUT", body });
@@ -1502,6 +1528,7 @@ const CHANNEL_TYPE_LABELS = { webhook_teams: "Microsoft Teams", webhook_slack: "
 const LOG_KIND_LABELS = {
   down: "Störung gemeldet",
   up: "Entwarnung gemeldet",
+  suppressed: "Alarm unterdrückt (Folge)",
   warn: "Warnung gemeldet",
   escalation: "Eskalationserinnerung",
   test: "Testalarm",
@@ -1841,15 +1868,18 @@ async function renderPublicPages() {
     .map(
       (p) => `<div class="card card-sm" style="margin-bottom:var(--space-3);">
       <div class="toolbar"><strong>${escapeHtml(p.title)}</strong>${p.revoked ? `<span class="badge">widerrufen</span>` : `<span class="badge badge-ok">aktiv</span>`}<span class="muted">${escapeHtml(customerName(p.customerId) || "")}</span><span class="spacer"></span>
-        ${me.isAdmin ? `<button class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button class="btn btn-sm page-delete-btn" data-id="${p.id}">Löschen</button>` : ""}
+        ${me.isAdmin ? `<button class="btn btn-sm page-logo-btn" data-id="${p.id}">Logo-Einstellungen</button><button class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button class="btn btn-sm page-delete-btn" data-id="${p.id}">Löschen</button>` : ""}
       </div>
       <div style="margin-top:var(--space-2); max-width:420px;">${maskedFieldHtml(`page-url-${p.id}`, p.url, `Adresse der Statusseite „${p.title}"`)}</div>
-      <p class="muted" style="margin-top:var(--space-2);">${p.monitors.length} Monitor(e) sichtbar</p>
+      <p class="muted" style="margin-top:var(--space-2);">${p.monitors.length} Monitor(e) sichtbar · IT-Betrieb-Logo ${p.showOperatorLogo ? "an" : "aus"}</p>
     </div>`
     )
     .join("");
   wireMaskedFields(body);
   if (me.isAdmin) {
+    body.querySelectorAll(".page-logo-btn").forEach((btn) =>
+      btn.addEventListener("click", () => openPageLogoDialog(pages.pages.find((p) => String(p.id) === btn.dataset.id)))
+    );
     body.querySelectorAll(".page-revoke-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
         await api(`/api/public-pages/${btn.dataset.id}`, { method: "PUT", body: { revoked: btn.dataset.revoked !== "true" } });
@@ -1876,6 +1906,7 @@ function openPageDialog(monitors) {
         `<label>Sichtbare Monitore</label>`,
         `<div class="chips" id="page-monitor-chips">${monitors.map((m) => `<label class="chip"><input type="checkbox" value="${m.id}" style="margin-right:5px;">${escapeHtml(m.name)}</label>`).join("")}</div>`
       )}
+      <label class="check"><input type="checkbox" id="page-operator-logo" checked> Logo des IT-Betriebs zeigen („betreut von …“)</label>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="page-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -1886,8 +1917,37 @@ function openPageDialog(monitors) {
   overlay.querySelector("#page-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const monitorIds = [...overlay.querySelectorAll('#page-monitor-chips input:checked')].map((el) => Number(el.value));
-    const body = { title: document.getElementById("page-title").value, customerId: document.getElementById("page-customer").value || null, monitorIds };
+    const body = {
+      title: document.getElementById("page-title").value,
+      customerId: document.getElementById("page-customer").value || null,
+      monitorIds,
+      showOperatorLogo: document.getElementById("page-operator-logo").checked,
+    };
     await api("/api/public-pages", { method: "POST", body });
+    overlay.remove();
+    renderPublicPages();
+  });
+}
+
+// Kundenlogo selbst ist nicht abschaltbar (es zeigt sich nur, wenn im Kundenstamm eines
+// hinterlegt ist) — hier lässt sich nur das Logo des IT-Betriebs je Seite an-/ausschalten.
+function openPageLogoDialog(page) {
+  if (!page) return;
+  const overlay = openDialog(`
+    <h2>Logo-Einstellungen — ${escapeHtml(page.title)}</h2>
+    <form id="page-logo-form" class="field-group">
+      <label class="check"><input type="checkbox" id="page-logo-operator" ${page.showOperatorLogo ? "checked" : ""}> Logo des IT-Betriebs zeigen („betreut von …“)</label>
+      <p class="muted small">Das Kundenlogo selbst kommt automatisch aus dem Kundenstamm und ist immer zu sehen, sobald dort eines hinterlegt ist.</p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="page-logo-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  `);
+  overlay.querySelector("#page-logo-cancel").addEventListener("click", () => overlay.remove());
+  overlay.querySelector("#page-logo-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    await api(`/api/public-pages/${page.id}`, { method: "PUT", body: { showOperatorLogo: overlay.querySelector("#page-logo-operator").checked } });
     overlay.remove();
     renderPublicPages();
   });

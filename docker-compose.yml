@@ -454,6 +454,8 @@ services:
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
       AZURE_SPEECH_KEY: ${AZURE_SPEECH_KEY}
       AZURE_SPEECH_REGION: ${AZURE_SPEECH_REGION}
+      # Optionale KI-Übersetzung für zweisprachige Sets; ohne Schlüssel bleibt der Zweittext von Hand.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       - speak_library:/data/library
     networks:
