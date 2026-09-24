@@ -305,6 +305,7 @@ const DEFAULT_LAYOUT_OPTS = {
   groupGapY: 64,
   padding: 32,
   unwiredGapY: 56,
+  unwiredPerRow: 6,
 };
 
 function pairKey(a, b) {
@@ -395,16 +396,27 @@ function layoutTopology(topology, opts) {
     if (unwiredHere.length > 0) {
       const rowY = cursorY + (maxLayer >= 0 ? o.unwiredGapY : 0);
       const sorted = [...unwiredHere].sort(byRackThenName);
-      sorted.forEach((n, i) => positions.set(n.id, { x: o.padding + i * (o.nodeWidth + o.gapX), y: rowY }));
-      const lastX = o.padding + (sorted.length - 1) * (o.nodeWidth + o.gapX);
+      // In Zeilen umbrechen statt einer endlosen Reihe: höchstens so breit wie die breiteste
+      // verkabelte Ebene, mindestens aber o.unwiredPerRow Kästchen je Zeile.
+      const widestLayer = Math.max(0, ...[0, 1, 2, 3].map((l) => wiredByLayer[l].length));
+      const perRow = Math.max(o.unwiredPerRow, widestLayer);
+      sorted.forEach((n, i) =>
+        positions.set(n.id, {
+          x: o.padding + (i % perRow) * (o.nodeWidth + o.gapX),
+          y: rowY + Math.floor(i / perRow) * (o.nodeHeight + o.gapX),
+        })
+      );
+      const cols = Math.min(perRow, sorted.length);
+      const rows = Math.ceil(sorted.length / perRow);
+      const blockHeight = rows * o.nodeHeight + (rows - 1) * o.gapX;
       unwiredBox = {
         x: o.padding - 12,
         y: rowY - 26,
-        width: lastX + o.nodeWidth - o.padding + 24,
-        height: o.nodeHeight + 38,
+        width: cols * o.nodeWidth + (cols - 1) * o.gapX + 24,
+        height: blockHeight + 38,
         label: "Nicht verkabelt dokumentiert",
       };
-      cursorY = rowY + o.nodeHeight;
+      cursorY = rowY + blockHeight;
     }
 
     const blockNodes = nodesHere.filter((n) => positions.has(n.id));
