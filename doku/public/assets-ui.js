@@ -136,6 +136,7 @@ async function renderAssetsView(customerId) {
         <h1>Assets</h1>
       </div>
       <div class="cluster">
+        ${rmmButtonHtml(customerId)}
         <a class="btn btn-ghost" href="#/ablauf?kunde=${customerId}">Abläufe</a>
         <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku">IT-Dokumentation</a>
       </div>

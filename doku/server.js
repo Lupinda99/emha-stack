@@ -2511,6 +2511,7 @@ app.get("/api/customers/:id/devices-overview", async (req, res) => {
               WHERE s.general_device_id = gd.id AND s.status = 'pending') AS pending_suggestions,
             (SELECT count(*)::int FROM rmm_alerts al
               WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) AS open_alerts,
+            (SELECT a.id FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status <> 'revoked' LIMIT 1) AS agent_id,
             count(*) OVER ()::int AS total
        FROM general_devices gd
        LEFT JOIN locations l ON l.id = gd.location_id

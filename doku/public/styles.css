@@ -1831,3 +1831,8 @@ a.tab-btn { display: inline-flex; align-items: center; }
   border-radius: var(--radius-sm);
   margin: 0;
 }
+
+/* RMM-Kennzeichen an Geräten (2026-09-24): kleines Monitor-Symbol, Klick öffnet das Gerät im RMM. */
+.dev-item-rmm { display: inline-flex; color: var(--accent); flex: none; }
+.rmm-device-link { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; }
+.rmm-device-link svg { flex: none; color: var(--accent); }
