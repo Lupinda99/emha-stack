@@ -1852,3 +1852,70 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .table-scroll { overflow-x: auto; }
 .rmm-device-link svg { flex: none; color: var(--accent); }
+
+/* Netzwerkplan (Paket R, Ausbau-Playbook 2026-09-24, network-plan-ui.js): selbst gerendertes SVG,
+   Zoom/Pan über das viewBox-Attribut. Alle Farben über Tokens statt fester Werte — hell/dunkel
+   passt sich automatisch an. Die heruntergeladenen Dateien (SVG-Export/PDF) benutzen dagegen feste
+   Farben (network-plan.js' EXPORT_COLORS): eine heruntergeladene Datei hat kein Stylesheet der
+   Seite mehr, an dem sie sich orientieren könnte. */
+.netplan-legend { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--fs-xs); }
+.netplan-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.netplan-canvas {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  height: min(72vh, 900px);
+  overflow: hidden;
+  touch-action: none;
+}
+.netplan-svg { width: 100%; height: 100%; display: block; cursor: grab; }
+.netplan-svg.is-dragging { cursor: grabbing; }
+.netplan-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.netplan-group-box { fill: none; stroke: var(--border); }
+.netplan-group-label { fill: var(--accent); font-size: 12px; font-weight: 700; }
+.netplan-unwired-box { fill: none; stroke: var(--warn); stroke-dasharray: 4 3; }
+.netplan-unwired-label { fill: var(--warn); font-size: 9.5px; }
+
+.netplan-edge-line { stroke: var(--text); stroke-width: 1.25px; }
+.netplan-edge-virtual .netplan-edge-line { stroke: var(--muted); stroke-dasharray: 3 3; }
+.netplan-edge-hit { stroke: transparent; stroke-width: 12px; cursor: pointer; }
+.netplan-edge-label {
+  fill: var(--text);
+  font-size: 9.5px;
+  opacity: 0;
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 3px;
+  transition: opacity var(--dur-1) var(--ease-out);
+}
+.netplan-edge:hover .netplan-edge-label,
+.netplan-edge:focus .netplan-edge-label,
+.netplan-edge:focus-within .netplan-edge-label { opacity: 1; }
+.netplan-edge:focus .netplan-edge-line,
+.netplan-edge:focus-within .netplan-edge-line { stroke: var(--accent); stroke-width: 2px; }
+
+.netplan-node-box { fill: var(--card); stroke: var(--border); stroke-width: 1.25px; }
+.netplan-node-internet .netplan-node-box { stroke: var(--accent); }
+.netplan-node[tabindex] { cursor: pointer; }
+.netplan-node:hover .netplan-node-box,
+.netplan-node:focus .netplan-node-box { stroke: var(--accent); stroke-width: 2px; }
+.netplan-node:focus { outline: none; }
+.netplan-node.is-unwired .netplan-node-box { stroke-dasharray: 4 3; }
+.netplan-node.is-highlighted .netplan-node-box { stroke: var(--accent); stroke-width: 2.5px; }
+.netplan-node.is-highlighted { animation: netplan-pulse 1.6s ease-in-out 2; }
+@keyframes netplan-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.netplan-icon { stroke: var(--accent); fill: none; stroke-width: 1.3px; stroke-linecap: round; stroke-linejoin: round; }
+.netplan-node-name { fill: var(--text); font-size: 10.5px; font-weight: 600; }
+.netplan-node-ip { fill: var(--muted); font-size: 9px; font-family: var(--font-mono); }
+.netplan-node-status, .netplan-node-type { fill: var(--muted); font-size: 9px; }
+.netplan-node-status.is-ok { fill: var(--ok); }
+.netplan-node-status.is-fail { fill: var(--danger); }
+.netplan-node-status.is-stale { fill: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .netplan-node.is-highlighted { animation: none; }
+}

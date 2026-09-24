@@ -198,6 +198,8 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
           ip ? { label: "In status überwachen", action: "monitor" } : null,
           detail.agent ? { label: "Im RMM öffnen", href: `#/kunden/${customerId}/geraete/${d.id}?tab=werkzeuge` } : null,
           { label: "Bearbeiten", href: `#/kunden/${customerId}/geraete/${d.id}` },
+          // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.
+          { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${key}` },
         ])}
       </div>
     </div>
@@ -354,6 +356,8 @@ async function renderRackDeviceFile(customerId, customer, key, detail) {
           { label: "Im Schrank ansehen", href: `#/schrank/${d.rack_id}` },
           { label: "Etikett drucken", href: centralId ? moduleUrlDF("labels", "", { doku: centralId, devices: key }) : null },
           { label: "Bearbeiten", href: `#/schrank/${d.rack_id}` },
+          // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.
+          { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${key}` },
         ])}
       </div>
     </div>
@@ -677,6 +681,13 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
         <h1>${crossCustomer ? "Alle Geräte" : "Geräte"}</h1>
         <p>${escapeHtml(intro)}</p>
       </div>
+      ${
+        // Netzwerkplan (Paket R, 2026-09-24): nur je Kunde sinnvoll (die Grafik gruppiert nach
+        // Standort/Schrank EINES Kunden), deshalb nicht in der kundenübergreifenden Liste.
+        !crossCustomer
+          ? `<div class="cluster"><a class="btn btn-secondary" href="#/kunden/${customerId}/netzwerkplan">Netzwerkplan</a></div>`
+          : ""
+      }
     </div>
     <div id="dfl-suggest-banner"></div>
     <div class="toolbar">

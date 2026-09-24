@@ -9,6 +9,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku**: Netzwerkplan je Kunde (und je Standort filterbar) — automatisch aus Schränken,
+  Verbindungen und Geräteliste erzeugte Grafik (Internet → Firewall/Router → Switch → Endgerät),
+  selbst gerendertes SVG mit Zoom/Pan (Mausrad/Ziehen/Tastatur, „Einpassen"), Klick auf ein Gerät
+  öffnet dessen Geräteakte; Geräte ohne dokumentierte Verbindung in einer eigenen Gruppe „Nicht
+  verkabelt dokumentiert" je Standort. Export als SVG-Datei und als PDF (A4/A3 quer) mit Logos.
+  Einstiege: Mehr-Menü der IT-Dokumentation, Geräteliste, und „Im Netzwerkplan zeigen" aus der
+  Geräteakte.
 - **speak**: Musikbett unter eine Ansage mischen (eigene MP3/WAV-Bibliothek global oder je Kunde,
   Ducking in dB, Vor-/Nachlauf, Ein-/Ausblenden, per ffmpeg — Hinweis auf GEMA/Lizenzen im
   Formular); Pausen im Text (`[pause 1s]`, Schaltfläche „Pause einfügen“, bei allen drei Engines
