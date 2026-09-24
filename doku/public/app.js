@@ -692,8 +692,11 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(renderCustomerAlerts(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete")
     return dispatchRoute(renderDevicesView(parts[1], null));
-  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete")
+  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete") {
+    // ?tab=werkzeuge (RMM-Symbol an Geräten): gleich im Reiter Werkzeuge landen.
+    if (query.get("tab")) { deviceTab = query.get("tab"); deviceTabFromLink = true; }
     return dispatchRoute(renderDevicesView(parts[1], parts[3]));
+  }
   // Kundendokumente (2026-09-21). Eigener Pfad statt nur eines Reiters: ein Dokument muss
   // verlinkbar sein — "schau dir mal das Backup-Konzept an" ist genau wie bei den Geräten der
   // häufigste Grund, diese Seite zu öffnen. Der Reiter "Dokumente" in der IT-Dokumentation zeigt
@@ -846,8 +849,24 @@ function customerRiskHtml(risk) {
     .join('<span class="muted" aria-hidden="true"> · </span>')}</div>`;
 }
 
+// RMM-Knopf oben rechts (Nutzerwunsch 2026-09-24): auf der Kundenliste zur RMM-Übersicht, in
+// einem Kunden direkt in dessen RMM (Agenten des Kunden). Ersetzt den früheren Reiter „Kunden · RMM".
+const RMM_BTN_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path><path d="M7 11l2-2 2 3 2-4 2 3h2"></path></svg>';
+function rmmButtonHtml(customerId) {
+  if (!can("rmm.view")) return "";
+  const href = customerId ? `#/kunden/${customerId}/agenten` : "#/rmm";
+  return `<a class="btn btn-secondary" href="${href}" title="${customerId ? "RMM dieses Kunden" : "RMM-Übersicht"}">${RMM_BTN_ICON} RMM</a>`;
+}
+
+// Kleines Symbol „im RMM" an Geräten mit Agent; Klick öffnet das Gerät mit seinen Werkzeugen.
+function rmmDeviceLinkHtml(customerId, deviceId, name, agentLabel) {
+  return `<a class="rmm-device-link" href="#/kunden/${customerId}/geraete/${deviceId}?tab=werkzeuge" title="Im RMM öffnen${agentLabel ? ` (${escapeHtml(agentLabel)})` : ""}">${RMM_BTN_ICON}<span class="sr-only">Im RMM: </span>${escapeHtml(name)}</a>`;
+}
+
 // Reiter der Startansicht (Übersicht-Runde 2026-09-22): „Kunden · RMM". Echte Links statt eines
 // role=tablist — jeder Reiter ist eine eigene Route mit eigener Adresse, kein umschaltbares Feld.
+// Seit 2026-09-24 nicht mehr eingebunden (RMM-Knopf oben rechts); bleibt für ältere Aufrufer.
 function dokuStartTabsHtml(active) {
   const tabs = [
     { key: "kunden", label: "Kunden", href: "#/kunden" },
@@ -916,10 +935,10 @@ async function renderCustomerList() {
       <h1>Kunden</h1>
       <div class="cluster">
         ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn">Kunde anbinden</button>` : ""}
+        ${rmmButtonHtml()}
         ${dokuStartMoreMenuHtml()}
       </div>
     </div>
-    ${dokuStartTabsHtml("kunden")}
     <div class="kunden-search-wrap">
       <svg class="kunden-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
       <label class="sr-only" for="kunden-search">Kunden und Dokumentation durchsuchen</label>
@@ -1571,6 +1590,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
              Bereichsknöpfe (Geräte, Standorte, Schränke, Assets, Dokumente, Verbindungen) stehen
              jetzt im Menü — die Kennzahlkacheln darunter führen ohnehin in dieselben Bereiche. -->
         <a class="btn btn-primary" href="#/kunden/${customerId}/it-doku">Zur Kundenseite</a>
+        ${rmmButtonHtml(customerId)}
         ${toolsMenuHtml([
           { group: "Bereiche" },
           { label: `Geräte (${counts.devices})`, href: `#/kunden/${customerId}/geraete` },
@@ -3251,6 +3271,7 @@ async function renderConnections(customerId) {
         <h1>Verbindungen</h1>
       </div>
       <div class="cluster no-print">
+        ${rmmButtonHtml(customerId)}
         ${toolsMenuHtml([
           { label: "CSV herunterladen", id: "conn-csv-btn" },
           { label: "Drucken", id: "conn-print-btn" },
@@ -3596,6 +3617,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
       </div>
       <div class="cluster">
         <span id="itdoku-primary"></span>
+        ${rmmButtonHtml(customerId)}
         ${toolsMenuHtml(
           [
             { group: "Kunde" },
@@ -4540,6 +4562,7 @@ async function renderVlansPage(customerId) {
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
         <h1>VLANs</h1>
       </div>
+      <div class="cluster">${rmmButtonHtml(customerId)}</div>
     </div>
     <div id="vlans-content"></div>
   `;
@@ -4961,6 +4984,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // below) — left empty/unused for every other record type.
   const tabToken = container.closest("#itdoku-content") && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
   let singleCustomerDomain = "";
+  const rmmAgentsByDevice = new Map();
   const needsLocations = rt.fields.some((f) => f.type === "location-select");
   const [{ items }] = await Promise.all([
     api(`/api/customers/${customerId}/${rt.key}`),
@@ -4981,6 +5005,12 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       ? api(`/api/customers/${customerId}/domains`).then((r) => {
           if (r.domains.length === 1) singleCustomerDomain = r.domains[0];
         })
+      : Promise.resolve(),
+    // Welche Geräte sind im RMM (haben einen Agenten)? Für das Symbol am Namen.
+    rt.key === "general-devices" && can("rmm.view")
+      ? api(`/api/customers/${customerId}/agents`).then((r) => {
+          for (const a of r.items || []) if (a.general_device_id && a.status !== "revoked") rmmAgentsByDevice.set(a.general_device_id, a);
+        }).catch(() => {})
       : Promise.resolve(),
   ]);
   // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
@@ -5105,6 +5135,10 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     if (f.type === "location-select") return `<td>${locationBadge(item[f.name])}</td>`;
     if (rt.key === "users" && f.name === rt.nameField) return `<td><a href="#" class="rt-row-open">${escapeHtml(item[f.name] || "")}</a></td>`;
     if (rt.key === "general-devices" && f.name === "username") return `<td>${escapeHtml(displayUsername(item[f.name]))}</td>`;
+    if (rt.key === "general-devices" && f.name === rt.nameField && rmmAgentsByDevice.has(item.id)) {
+      const a = rmmAgentsByDevice.get(item.id);
+      return `<td>${rmmDeviceLinkHtml(customerId, item.id, item[f.name] || "", `Agent ${a.agent_version || ""}`.trim())}</td>`;
+    }
     if (f.type === "url")
       return `<td>${
         item[f.name] ? `<a href="${escapeHtml(item[f.name])}" target="_blank" rel="noopener noreferrer" class="device-know-link">Öffnen</a>` : ""
@@ -7032,7 +7066,7 @@ async function renderDevicesView(customerId, deviceId) {
         <h1>Geräte</h1>
       </div>
       <div class="cluster">
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/agenten">Agenten</a>
+        ${rmmButtonHtml(customerId)}
         <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku?tab=general-devices">Als Tabelle</a>
       </div>
     </div>
@@ -7150,6 +7184,7 @@ function renderDeviceRail(selectedId) {
                        aria-current="${selected}" title="${escapeHtml(st.label)}">
             <span class="dot ${st.dot}" aria-hidden="true"></span>
             <span class="dev-item-name">${escapeHtml(d.name)}</span>
+            ${d.agent_id ? `<span class="dev-item-rmm" title="Im RMM (Agent)">${RMM_BTN_ICON}<span class="sr-only">im RMM</span></span>` : ""}
             ${d.geraetetyp ? `<span class="dev-item-type">${escapeHtml(d.geraetetyp)}</span>` : ""}
             ${d.pending_suggestions ? `<span class="dev-item-badge" title="${d.pending_suggestions} erkannte Änderungen">${d.pending_suggestions}</span>` : ""}
           </button></li>`;
@@ -7190,12 +7225,14 @@ function renderDeviceRail(selectedId) {
 // für Patching oder Software wären ein Versprechen, das die Oberfläche nicht halten kann.
 
 let deviceTab = "ueberblick";
+let deviceTabFromLink = false;   // Reiter kam über ?tab= — beim ersten Rendern nicht zurücksetzen
 
 async function renderDeviceDetail(deviceId, keepTab) {
   const target = document.getElementById("dev-detail");
   if (!target) return;
   target.innerHTML = loadingHtml("Lädt Gerät...");
-  if (!keepTab) deviceTab = "ueberblick";
+  if (!keepTab && !deviceTabFromLink) deviceTab = "ueberblick";
+  deviceTabFromLink = false;
 
   const data = await api(`/api/general-devices/${deviceId}/detail`);
   const { device } = data;
@@ -8095,10 +8132,9 @@ async function renderRmmOverview() {
   const worst = ["critical", "error", "warning", "info"].find((s) => o.alerts[s]);
   view.innerHTML = `
     <div class="view-header">
-      <h1>RMM</h1>
+      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>RMM</h1></div>
       <div class="cluster">${dokuStartMoreMenuHtml()}</div>
     </div>
-    ${dokuStartTabsHtml("rmm")}
     ${notausBannerHtml(flagState)}
     <div class="kpi-row">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/rmm", sub: `${a.online} online · ${a.service_mode} als Dienst` })}
@@ -8349,7 +8385,7 @@ async function renderCustomerAlerts(customerId) {
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div><h1>Alerts</h1></div>
-      <div class="cluster"><a class="btn btn-ghost" href="#/kunden/${customerId}/agenten">Agenten</a><a class="btn btn-ghost" href="#/rmm">RMM</a></div>
+      <div class="cluster">${rmmButtonHtml(customerId)}</div>
     </div>
     <section class="dash-card"><header class="dash-card-head"><h2>Offen</h2></header>
       ${live.items.length ? `<ul class="alert-list">${live.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="muted" style="margin:0;">Nichts offen.</p>`}</section>

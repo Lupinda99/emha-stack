@@ -158,6 +158,7 @@ async function renderDocumentsView(customerId) {
         <h1>Dokumente</h1>
       </div>
       <div class="cluster">
+        ${rmmButtonHtml(customerId)}
         <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku">IT-Dokumentation</a>
       </div>
     </div>
