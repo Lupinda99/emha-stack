@@ -40,7 +40,15 @@ internal static class UserSession
     private static extern bool WTSQuerySessionInformationW(IntPtr server, int sessionId, int infoClass, out IntPtr buffer, out int bytes);
 
     // Aktive Sitzungen (WTSActive = 0) mit angemeldetem Benutzer.
-    public static List<(int Id, string User)> ActiveSessions()
+    public static List<(int Id, string User)> ActiveSessions() => Sessions(active: true);
+
+    // Getrennte Sitzungen (WTSDisconnected = 4) mit Benutzer — auf Terminalservern häufig: da ist
+    // jemand angemeldet, sieht aber gerade keine Rückfrage. Offene Arbeit gibt es trotzdem.
+    public static List<(int Id, string User)> DisconnectedSessions() => Sessions(active: false);
+
+    public static string SessionUser(int sessionId) => QueryString(sessionId, 5 /* WTSUserName */);
+
+    private static List<(int Id, string User)> Sessions(bool active)
     {
         var list = new List<(int, string)>();
         if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out var info, out var count)) return list;
@@ -50,7 +58,7 @@ internal static class UserSession
             for (var i = 0; i < count; i++)
             {
                 var s = Marshal.PtrToStructure<WTS_SESSION_INFO>(info + i * size);
-                if (s.State != 0 || s.SessionId == 0) continue;
+                if (s.State != (active ? 0 : 4) || s.SessionId == 0) continue;
                 var user = QueryString(s.SessionId, 5 /* WTSUserName */);
                 if (user.Length > 0) list.Add((s.SessionId, user));
             }
@@ -82,7 +90,9 @@ internal static class UserSession
     public static (Answer Answer, string User) Ask(string title, string text, int timeoutSeconds)
     {
         var sessions = ActiveSessions();
-        if (sessions.Count == 0) return (Answer.Nobody, "");
+        // Niemand vor dem Bildschirm, aber getrennte Sitzungen mit offener Arbeit (Review 2026-09-24):
+        // das ist kein "niemand angemeldet" — gilt als keine Antwort, die Frist regelt den Rest.
+        if (sessions.Count == 0) return DisconnectedSessions().Count > 0 ? (Answer.Timeout, "") : (Answer.Nobody, "");
         var tasks = sessions.Select(s => Task.Run(() =>
         {
             var style = MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND | MB_SYSTEMMODAL;
@@ -125,6 +135,10 @@ internal static class UserSession
 
     private const int CREATE_UNICODE_ENVIRONMENT = 0x400, CREATE_NO_WINDOW = 0x08000000;
 
+    // Sitzungen, in denen wir das Tray schon gestartet haben. Beendet der Benutzer es ("Symbol
+    // ausblenden"), bleibt es bis zur nächsten Anmeldung aus — sonst käme es jede Minute zurück.
+    private static readonly HashSet<int> Started = new();
+
     // Startet das Tray dort, wo es fehlt. Gibt die Zahl der gestarteten Instanzen zurück.
     public static int EnsureTray()
     {
@@ -136,9 +150,13 @@ internal static class UserSession
             try { if (p.SessionId != 0) running.Add(p.SessionId); } catch { } finally { p.Dispose(); }
         }
         var started = 0;
-        foreach (var (id, _) in ActiveSessions())
+        var active = ActiveSessions();
+        var alive = active.Select(s => s.Id).Concat(DisconnectedSessions().Select(s => s.Id)).ToHashSet();
+        Started.RemoveWhere(id => !alive.Contains(id));   // abgemeldet → beim nächsten Mal wieder starten
+        foreach (var (id, _) in active)
         {
-            if (running.Contains(id)) continue;
+            if (running.Contains(id)) { Started.Add(id); continue; }
+            if (Started.Contains(id)) continue;
             if (!WTSQueryUserToken(id, out var token)) continue;
             IntPtr env = IntPtr.Zero;
             try
@@ -150,6 +168,7 @@ internal static class UserSession
                 {
                     CloseHandle(pi.hThread);
                     CloseHandle(pi.hProcess);
+                    Started.Add(id);
                     started++;
                 }
             }

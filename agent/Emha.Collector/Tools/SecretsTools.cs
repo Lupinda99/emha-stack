@@ -23,6 +23,8 @@ internal static class SecretsTools
 {
     private static string BitLockerHashFile => Path.Combine(Config.DataDir, "bitlocker.hash");
     private static string LapsStampFile => Path.Combine(Config.DataDir, "laps.stamp");
+    // Server-ID eines Kennworts, das lokal gesetzt, beim Server aber noch nicht bestätigt ist.
+    private static string LapsPendingFile => Path.Combine(Config.DataDir, "laps.pending");
 
     private const string BitLockerScript = @"
 Get-BitLockerVolume | ForEach-Object {
@@ -66,6 +68,7 @@ Get-BitLockerVolume | ForEach-Object {
     public static bool LapsDue()
     {
         if (!Policy.Bool("lapsEnabled")) return false;
+        if (File.Exists(LapsPendingFile)) return true;   // Bestätigung nachholen
         var days = Math.Clamp(Policy.Int("lapsRotateDays"), 1, 365);
         try
         {
@@ -94,9 +97,23 @@ Get-BitLockerVolume | ForEach-Object {
         }
         else account = "emha-admin";
 
-        var password = NewPassword();
         var api = new ApiClient(serverUrl);
         var credential = Config.LoadCredential();
+
+        // Erst eine offene Bestätigung nachholen (Review 2026-09-24): das lokal geltende Kennwort
+        // steht beim Server als "ausstehend" — ohne Bestätigung darf keine neue Rotation beginnen,
+        // sonst verlöre der Server das einzige gültige Kennwort.
+        if (File.Exists(LapsPendingFile))
+        {
+            var pendingId = int.TryParse(File.ReadAllText(LapsPendingFile).Trim(), out var pid) ? pid : 0;
+            var rc = await api.PostJsonAsync(credential, "/api/agent/v1/secrets/confirm", JsonSerializer.Serialize(new Dictionary<string, int> { ["id"] = pendingId }), ct);
+            if (!rc.Ok && rc.Status != System.Net.HttpStatusCode.NotFound) return new(false, 1, $"Bestätigung weiter offen: {ApiClient.Describe(rc)}");
+            File.Delete(LapsPendingFile);
+            File.WriteAllText(LapsStampFile, $"{DateTime.UtcNow:o}|{mode}");
+            return new(true, 0, "Ausstehendes Kennwort beim Server bestätigt");
+        }
+
+        var password = NewPassword();
         var body = JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["kind"] = "laps", ["items"] = new[] { new Dictionary<string, string> { ["label"] = account, ["keyId"] = "", ["secret"] = password } },
@@ -118,14 +135,17 @@ Get-BitLockerVolume | ForEach-Object {
             await api.PostJsonAsync(credential, "/api/agent/v1/secrets/discard", JsonSerializer.Serialize(new Dictionary<string, int> { ["id"] = id }), ct);
             return new(false, 1, $"Kennwort nicht gesetzt: {err}");
         }
+        Config.EnsureDataDir();
+        File.WriteAllText(LapsPendingFile, id.ToString());
         var c = await api.PostJsonAsync(credential, "/api/agent/v1/secrets/confirm", JsonSerializer.Serialize(new Dictionary<string, int> { ["id"] = id }), ct);
         if (!c.Ok)
         {
-            // Lokal gilt das neue Kennwort; der Server hat es als "ausstehend". Beim nächsten Versuch
-            // bestätigen wir erneut — bis dahin zeigt die Oberfläche es als unbestätigt an.
-            Config.Log($"LAPS: Bestätigung fehlgeschlagen ({ApiClient.Describe(c)}) — ausstehendes Kennwort gilt lokal");
+            // Lokal gilt das neue Kennwort; der Server hat es als "ausstehend" (und zeigt es so an).
+            // Die Bestätigung holt der nächste stündliche Lauf nach (LapsDue).
+            Config.Log($"LAPS: Bestätigung fehlgeschlagen ({ApiClient.Describe(c)}) — wird nachgeholt");
+            return new(true, 0, $"Kennwort für {account} neu gesetzt, Bestätigung folgt");
         }
-        Config.EnsureDataDir();
+        File.Delete(LapsPendingFile);
         File.WriteAllText(LapsStampFile, $"{DateTime.UtcNow:o}|{mode}");
         return new(true, 0, $"Kennwort für {account} neu gesetzt");
     }

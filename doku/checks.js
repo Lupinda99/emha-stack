@@ -215,6 +215,20 @@ function evaluateProbe(check, r) {
   }
 }
 
+// Zahlparameter, die als Text kommen ("445"), als Zahl speichern — der Agent liest in den Proben
+// nur JSON-Zahlen (Review 2026-09-24). Leeres bei optionalen Feldern fällt weg.
+function normalizeParams(type, params) {
+  const def = CHECK_TYPES[type];
+  const p = params && typeof params === "object" ? { ...params } : {};
+  if (!def) return p;
+  for (const [name, kind] of Object.entries(def.params)) {
+    const v = p[name];
+    if (kind.endsWith("?") && (v === "" || v === null)) { delete p[name]; continue; }
+    if (kind.startsWith("number") && typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))) p[name] = Number(v);
+  }
+  return p;
+}
+
 // Kap. 68: ein Alert erst nach threshold Fehlschlägen in Folge; Auflösung sobald ein Lauf
 // wieder gut ist — aber nur, wenn vorher wirklich ein Alert entstanden war.
 function nextState(prevFailures, failed, threshold) {
@@ -276,4 +290,4 @@ function validateCheck(check) {
   return null;
 }
 
-module.exports = { CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, evaluateSnmp, evaluateCheck, nextState, validateCheck, diskFree, probeKey, probeParams };
+module.exports = { CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, evaluateSnmp, normalizeParams, evaluateCheck, nextState, validateCheck, diskFree, probeKey, probeParams };

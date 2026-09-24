@@ -52,18 +52,26 @@ internal sealed class SnmpClient : IDisposable
         var binds = oids.SelectMany(o => Tlv(0x30, Tlv(0x06, EncodeOid(o)).Concat(new byte[] { 0x05, 0x00 }).ToArray())).ToArray();
         var pdu = Tlv(pduType, Tlv(0x02, EncodeInt(id)).Concat(Tlv(0x02, new byte[] { 0 })).Concat(Tlv(0x02, new byte[] { 0 })).Concat(Tlv(0x30, binds)).ToArray());
         var msg = Tlv(0x30, Tlv(0x02, new byte[] { 1 }).Concat(Tlv(0x04, _community)).Concat(pdu).ToArray());
-        await _udp.SendAsync(msg, msg.Length, _target);
-        for (var attempt = 0; attempt < 3; attempt++)
+        // UDP geht verloren: bis zu drei Mal senden, jeweils 1,5 s auf die passende Antwort warten.
+        Task<UdpReceiveResult>? pending = null;
+        for (var send = 0; send < 3; send++)
         {
-            var receive = _udp.ReceiveAsync();
-            if (await Task.WhenAny(receive, Task.Delay(1500)) != receive) throw new TimeoutException("Keine SNMP-Antwort");
-            var data = receive.Result.Buffer;
-            var parsed = Parse(data, out var respId, out var error);
-            if (respId != id) continue;   // verspätete Antwort auf eine frühere Anfrage
-            if (error != 0) throw new InvalidOperationException($"SNMP-Fehler {error}");
-            return parsed;
+            await _udp.SendAsync(msg, msg.Length, _target);
+            var deadline = DateTime.UtcNow.AddMilliseconds(1500);
+            while (DateTime.UtcNow < deadline)
+            {
+                pending ??= _udp.ReceiveAsync();
+                var left = deadline - DateTime.UtcNow;
+                if (left <= TimeSpan.Zero || await Task.WhenAny(pending, Task.Delay(left)) != pending) break;
+                var data = pending.Result.Buffer;
+                pending = null;
+                var parsed = Parse(data, out var respId, out var error);
+                if (respId != id) continue;   // verspätete Antwort auf eine frühere Anfrage
+                if (error != 0) throw new InvalidOperationException($"SNMP-Fehler {error}");
+                return parsed;
+            }
         }
-        throw new TimeoutException("Keine passende SNMP-Antwort");
+        throw new TimeoutException("Keine SNMP-Antwort");
     }
 
     // --- Kodierung --------------------------------------------------------------------------------
@@ -230,12 +238,18 @@ internal static class SnmpPoller
             r.UptimeSec = sys.FirstOrDefault(v => v.Oid == "1.3.6.1.2.1.1.3.0")?.Value is long ticks ? ticks / 100 : null;
             r.SysDescr = Short(sys.FirstOrDefault(v => v.Oid == "1.3.6.1.2.1.1.1.0")?.Value as string ?? "");
             r.Ok = true;
-            switch (t.Profile)
+            // Das Gerät antwortet — scheitert nur die Profilabfrage (eine Tabelle), bleibt es
+            // "erreichbar"; der Fehler geht getrennt mit.
+            try
             {
-                case "printer": await PrinterAsync(c, r); break;
-                case "ups": await UpsAsync(c, r); break;
-                case "switch": await SwitchAsync(c, r); break;
+                switch (t.Profile)
+                {
+                    case "printer": await PrinterAsync(c, r); break;
+                    case "ups": await UpsAsync(c, r); break;
+                    case "switch": await SwitchAsync(c, r); break;
+                }
             }
+            catch (Exception ex) { r.ProfileError = Short(ex.Message); }
         }
         catch (Exception ex)
         {
@@ -318,6 +332,7 @@ public sealed class SnmpResult
     [JsonPropertyName("id")] public int Id { get; set; }
     [JsonPropertyName("ok")] public bool Ok { get; set; }
     [JsonPropertyName("error")] public string? Error { get; set; }
+    [JsonPropertyName("profileError")] public string? ProfileError { get; set; }
     [JsonPropertyName("sysName")] public string SysName { get; set; } = "";
     [JsonPropertyName("sysDescr")] public string SysDescr { get; set; } = "";
     [JsonPropertyName("uptimeSec")] public long? UptimeSec { get; set; }

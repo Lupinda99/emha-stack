@@ -224,9 +224,18 @@ async function runCve(pool, { apiKey = process.env.NVD_API_KEY || "", maxRequest
         budget--;
         try {
           const match = `cpe:2.3:a:${p.vendor}:${p.product}:${ver}`;
-          const r = await fetchJson(`https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=${encodeURIComponent(match)}&resultsPerPage=200`, headers);
+          // Seitenweise (höchstens 5 × 2000): alte Versionen verbreiteter Programme haben mehr als
+          // eine Seite Treffer (Review 2026-09-24).
+          const vulns = [];
+          for (let start = 0, total = 1, page = 0; start < total && page < 5; page++) {
+            if (page > 0) { budget--; await wait(pause); }
+            const r = await fetchJson(`https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString=${encodeURIComponent(match)}&resultsPerPage=2000&startIndex=${start}`, headers);
+            vulns.push(...(r.vulnerabilities || []));
+            total = Number(r.totalResults) || 0;
+            start += Number(r.resultsPerPage) || 2000;
+          }
           await client.query(`DELETE FROM rmm_software_cves WHERE name_key = $1 AND version = $2`, [p.name_key, p.version]);
-          for (const v of r.vulnerabilities || []) {
+          for (const v of vulns) {
             const cve = v.cve || {};
             if (!/^CVE-\d{4}-\d{4,}$/.test(cve.id || "") || cve.vulnStatus === "Rejected") continue;
             const { score, severity } = cvssOf(cve);

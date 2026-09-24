@@ -75,7 +75,7 @@ internal static class CommandRunner
         ["NETWORK_SCAN"] = new("job", "toolsEnabled", "", TimeSpan.FromMinutes(20)),
         ["USER_MESSAGE"] = new("interactive", "toolsEnabled", "", TimeSpan.FromMinutes(1)),
         ["REBOOT_PROMPT"] = new("interactive", "", "", TimeSpan.FromMinutes(12)),
-        ["BITLOCKER_BACKUP"] = new("interactive", "", "", TimeSpan.FromMinutes(3)),
+        ["BITLOCKER_BACKUP"] = new("interactive", "bitlockerBackup", "", TimeSpan.FromMinutes(3)),
         ["LAPS_ROTATE"] = new("job", "lapsEnabled", "", TimeSpan.FromMinutes(3)),
     };
 

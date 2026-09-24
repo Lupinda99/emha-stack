@@ -7,7 +7,8 @@ namespace Emha.Collector.Tools;
 // Hardware- und Virtualisierungszustand für das Messwertpaket (seit 2.6):
 //   Festplatten  Zustand laut Storage-Subsystem (HealthStatus, entspricht SMART-Urteil), dazu
 //                Temperatur, Verschleiß und nicht korrigierbare Lesefehler, soweit die Platte sie meldet
-//   Hyper-V      VMs mit Zustand, Laufzeit und ob sie automatisch starten sollen — nur, wenn der
+//   Hyper-V      VMs mit Zustand, Laufzeit und ob sie IMMER automatisch starten (Start; nicht
+//                StartIfRunning — die sind bewusst mal aus) — nur, wenn der
 //                Hyper-V-Verwaltungsdienst (vmms) existiert
 // Beides über PowerShell (Storage- und Hyper-V-Module), gepuffert: Platten 15 min, VMs 4 min — das
 // Messwertpaket geht alle 5 min und soll nicht jedes Mal zwei PowerShell-Prozesse starten.
@@ -42,7 +43,7 @@ Get-VM | ForEach-Object {
     uptimeSec = [int64]$_.Uptime.TotalSeconds
     cpu = [int]$_.CPUUsage
     memMb = [int64]($_.MemoryAssigned / 1MB)
-    autoStart = ([string]$_.AutomaticStartAction -ne 'Nothing')
+    autoStart = ([string]$_.AutomaticStartAction -eq 'Start')
     heartbeat = [string]$_.Heartbeat
     replication = [string]$_.ReplicationHealth
   }

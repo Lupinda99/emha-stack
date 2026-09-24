@@ -102,6 +102,7 @@ async function ingestSnmp(pool, agent, list) {
     if (!own.has(id)) continue;
     const data = {
       sysName: str(r.sysName, 200), sysDescr: str(r.sysDescr, 200), uptimeSec: num(r.uptimeSec),
+      ...(r.profileError ? { profileError: str(r.profileError, 200) } : {}),
       supplies: Array.isArray(r.supplies) ? r.supplies.slice(0, 32).map((s) => ({ name: str(s?.name, 120), percent: num(s?.percent) })) : undefined,
       ups: r.ups && typeof r.ups === "object" ? { onBattery: r.ups.onBattery === true, batteryLow: r.ups.batteryLow === true, chargePercent: num(r.ups.chargePercent), minutesLeft: num(r.ups.minutesLeft) } : undefined,
       interfaces: Array.isArray(r.interfaces) ? r.interfaces.slice(0, 128).map((i) => ({ name: str(i?.name, 120), adminUp: i?.adminUp === true, operUp: i?.operUp === true })) : undefined,
@@ -172,7 +173,9 @@ function register(app, { pool, express, requireAgent, logAudit }) {
         }
       } else {
         const it = clean[0];
-        await client.query(`DELETE FROM rmm_device_secrets WHERE agent_id = $1 AND kind = 'laps' AND state = 'pending'`, [agent.id]);
+        // Ein älteres "ausstehend" NICHT löschen (Review 2026-09-24): es kann das Kennwort sein, das
+        // auf dem Gerät gilt, dessen Bestätigung nur nicht ankam. Es wird "früher" und bleibt abrufbar.
+        await client.query(`UPDATE rmm_device_secrets SET state = 'previous' WHERE agent_id = $1 AND kind = 'laps' AND state = 'pending'`, [agent.id]);
         ids.push((await client.query(
           `INSERT INTO rmm_device_secrets (agent_id, customer_id, kind, label, secret_enc, state) VALUES ($1, $2, 'laps', $3, $4, 'pending') RETURNING id`,
           [agent.id, agent.customer_id, it.label, encryptField(it.secret, secretAad(agent.customer_id))])).rows[0].id);
@@ -193,9 +196,11 @@ function register(app, { pool, express, requireAgent, logAudit }) {
   // LAPS: das ausstehende Kennwort gilt jetzt auf dem Gerät → aktuell; das bisherige wird "previous".
   app.post("/api/agent/v1/secrets/confirm", small, requireAgent(async (req, res, agent) => {
     const id = Number(req.body?.id);
-    const row = (await pool.query(`SELECT * FROM rmm_device_secrets WHERE id = $1 AND agent_id = $2 AND kind = 'laps' AND state = 'pending'`, [id, agent.id])).rows[0];
+    // Auch ein inzwischen als "früher" markiertes ausstehendes Kennwort darf bestätigt werden — der
+    // Agent bestätigt nur, was lokal gilt.
+    const row = (await pool.query(`SELECT * FROM rmm_device_secrets WHERE id = $1 AND agent_id = $2 AND kind = 'laps' AND confirmed_at IS NULL`, [id, agent.id])).rows[0];
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
-    await pool.query(`UPDATE rmm_device_secrets SET state = 'previous' WHERE agent_id = $1 AND kind = 'laps' AND state = 'current'`, [agent.id]);
+    await pool.query(`UPDATE rmm_device_secrets SET state = 'previous' WHERE agent_id = $1 AND kind = 'laps' AND state IN ('current', 'pending') AND id <> $2`, [agent.id, id]);
     await pool.query(`UPDATE rmm_device_secrets SET state = 'current', confirmed_at = now() WHERE id = $1`, [id]);
     // Nur die letzten fünf alten Kennwörter behalten.
     await pool.query(

@@ -193,7 +193,8 @@ const COMMAND_TYPES = {
   REBOOT_PROMPT:    { label: "Neustart mit Rückfrage", expiresMinutes: 30, permission: "rmm.command.reboot", lane: "interactive", dedicatedRoute: true, result: true,
                       runLimitSeconds: 12 * 60, minAgent: "2.6.0",
                       params: { text: { kind: "text", max: 1000, multiline: true }, timeoutSeconds: { kind: "int", min: 30, max: 600, optional: true } } },
-  BITLOCKER_BACKUP: { label: "BitLocker-Schlüssel sichern", expiresMinutes: 30, permission: "rmm.secrets.backup", lane: "interactive", minAgent: "2.6.0", params: {} },
+  BITLOCKER_BACKUP: { label: "BitLocker-Schlüssel sichern", expiresMinutes: 30, permission: "rmm.secrets.backup", lane: "interactive", capability: "bitlockerBackup",
+                      minAgent: "2.6.0", params: {} },
   LAPS_ROTATE:      { label: "Admin-Kennwort neu setzen (LAPS)", expiresMinutes: 60, permission: "rmm.secrets.backup", lane: "job", capability: "lapsEnabled",
                       minAgent: "2.6.0", params: {} },
 };

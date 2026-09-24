@@ -107,7 +107,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const b = req.body || {};
     return {
       name: String(b.name || "").trim().slice(0, 120), type: String(b.type || ""),
-      params: b.params && typeof b.params === "object" ? b.params : {},
+      params: checks.normalizeParams(String(b.type || ""), b.params && typeof b.params === "object" ? b.params : {}),
       severity: String(b.severity || "warning"),
       failure_threshold: Number.isInteger(Number(b.failure_threshold)) ? Number(b.failure_threshold) : 3,
       enabled: b.enabled !== false,

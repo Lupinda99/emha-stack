@@ -1222,6 +1222,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           if (cur.type === "REBOOT_PROMPT") await require("./reboot-requests").ingestResult(pool, agent, cur, next, b.data);
           if (cur.type === "SOFTWARE_LIST" && next === "success") await require("./software-inventory").ingestList(pool, agent, b.data);
           if (cur.type === "SOFTWARE_UPGRADES" && next === "success") await require("./software-inventory").ingestUpgrades(pool, agent, b.data);
+          // Ohne WinGet (Server, LTSC) scheitert die Abfrage dauerhaft — trotzdem als geprüft vermerken,
+          // sonst reiht der Tagestakt sie alle 6 Stunden neu ein.
+          if (cur.type === "SOFTWARE_UPGRADES" && next === "failed") await pool.query(`UPDATE rmm_agents SET upgrades_scanned_at = now() WHERE id = $1`, [agent.id]);
         } catch (err) {
           console.error("Patchergebnis übernehmen:", err.message);
         }

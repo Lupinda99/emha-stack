@@ -70,11 +70,18 @@ async function tick(pool, { logAudit } = {}) {
           done++;
         }
       }
-      // Verwaiste Rückfragen (Befehl abgelaufen, Agent weg): nach 20 min wieder auf pending.
+      // Neustart angekündigt, aber nach 2 Stunden nicht passiert (shutdown abgebrochen oder
+      // gescheitert): wieder fragen statt ewig "startet neu" (Review 2026-09-24). next_prompt_at
+      // trägt im Zustand rebooting die Frist dafür.
+      await client.query(
+        `UPDATE rmm_reboot_requests SET status = 'pending', next_prompt_at = now(), last_answer = 'Neustart ist nicht erfolgt — erneut'
+          WHERE status = 'rebooting' AND next_prompt_at < now()`);
+      // Verwaiste Rückfragen (Befehl abgelaufen, Agent weg): wieder auf pending — erst, wenn der
+      // Befehl selbst nicht mehr laufen kann (REBOOT_PROMPT verfällt nach 30 min, läuft höchstens 12).
       await client.query(
         `UPDATE rmm_reboot_requests r SET status = 'pending', next_prompt_at = now() + (r.defer_minutes || ' minutes')::interval
           WHERE r.status = 'prompting' AND NOT EXISTS (
-            SELECT 1 FROM rmm_commands c WHERE c.id = r.last_command_id AND c.status IN ('queued', 'delivered', 'running') AND c.created_at > now() - interval '20 minutes')`);
+            SELECT 1 FROM rmm_commands c WHERE c.id = r.last_command_id AND c.status IN ('queued', 'delivered', 'running') AND c.created_at > now() - interval '45 minutes')`);
 
       const due = (await client.query(
         `SELECT r.*, a.hostname, a.agent_version, a.status AS agent_status, a.service_mode, a.customer_id AS a_customer, a.location_id, a.general_device_id
@@ -110,17 +117,19 @@ async function tick(pool, { logAudit } = {}) {
 // Ergebnis von REBOOT_PROMPT (agent-api.js).
 async function ingestResult(db, agent, command, status, data) {
   const r = (await db.query(`SELECT * FROM rmm_reboot_requests WHERE last_command_id = $1`, [command.id])).rows[0];
-  if (!r || r.status !== "prompting") return;
+  // Auch "pending": eine späte Antwort auf eine schon als verwaist geltende Rückfrage zählt noch —
+  // hat der Benutzer "Ja" gesagt, startet das Gerät ja tatsächlich neu.
+  if (!r || !["prompting", "pending"].includes(r.status)) return;
   const answer = data && typeof data.answer === "string" ? data.answer : "";
   const final = r.deadline_at && new Date(r.deadline_at) <= new Date();
   if (status === "success" && (answer === "now" || answer === "nobody")) {
-    await db.query(`UPDATE rmm_reboot_requests SET status = 'rebooting', last_answer = $2 WHERE id = $1`, [r.id, answer === "now" ? `Zugestimmt${data.user ? ` (${String(data.user).slice(0, 80)})` : ""}` : "Niemand angemeldet"]);
+    await db.query(`UPDATE rmm_reboot_requests SET status = 'rebooting', next_prompt_at = now() + interval '2 hours', last_answer = $2 WHERE id = $1`, [r.id, answer === "now" ? `Zugestimmt${data.user ? ` (${String(data.user).slice(0, 80)})` : ""}` : "Niemand angemeldet"]);
     return;
   }
   if (final) {
     // Frist erreicht und kein "Ja": jetzt ohne weitere Rückfrage neu starten.
     const out = await commandQueue.enqueue(db, { agent, type: "REBOOT", params: {}, createdBy: "Neustart-Steuerung (Frist)", source: "reboot" });
-    await db.query(`UPDATE rmm_reboot_requests SET status = $2, last_answer = $3 WHERE id = $1`,
+    await db.query(`UPDATE rmm_reboot_requests SET status = $2, last_answer = $3, next_prompt_at = now() + interval '2 hours' WHERE id = $1`,
       [r.id, out.error ? "pending" : "rebooting", out.error ? `Neustart nicht möglich: ${out.error}`.slice(0, 200) : "Frist erreicht — Neustart erzwungen"]);
     return;
   }
@@ -156,7 +165,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   app.delete("/api/reboot-requests/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.command.reboot")) return;
     const r = (await pool.query(
-      `UPDATE rmm_reboot_requests SET status = 'cancelled', finished_at = now() WHERE id = $1 AND status IN ('pending', 'prompting') RETURNING *`,
+      `UPDATE rmm_reboot_requests SET status = 'cancelled', finished_at = now() WHERE id = $1 AND status IN ('pending', 'prompting', 'rebooting') RETURNING *`,
       [Number(req.params.id)])).rows[0];
     if (!r) return res.status(404).json({ error: "Keine offene Anfrage." });
     await logAudit(pool, { customerId: r.customer_id, entityType: "rmm_reboot_requests", entityName: `Agent ${r.agent_id}`, action: "reboot-cancelled", agentId: r.agent_id, actor: currentUser(req) });

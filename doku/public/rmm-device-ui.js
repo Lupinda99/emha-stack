@@ -96,7 +96,7 @@ function renderUserTool(panel, agent) {
         <h3 style="margin:0;">Neustart mit Rückfrage</h3>
         <p class="hint" style="margin:0;">Der Benutzer wird gefragt „Jetzt neu starten?“. Bei „Nein“ fragt der Agent nach der Aufschubzeit erneut; ist die Frist erreicht, startet der Rechner mit einer Minute Vorwarnung neu. Ohne angemeldeten Benutzer startet er sofort neu.</p>
         ${open ? `<p style="margin:0;">${rmmStatusBadge(...(STATUS[open.status] || ["info", open.status]))} ${escapeHtml(open.reason)} · ${open.prompts} Rückfrage(n)${open.last_answer ? ` · zuletzt: ${escapeHtml(open.last_answer)}` : ""}${open.deadline_at ? ` · Frist ${escapeHtml(new Date(open.deadline_at).toLocaleString("de-DE"))}` : ""}
-          ${can("rmm.command.reboot") && open.status !== "rebooting" ? `<button type="button" class="btn btn-ghost btn-sm" data-cancel-req="${open.id}">Abbrechen</button>` : ""}</p>`
+          ${can("rmm.command.reboot") ? `<button type="button" class="btn btn-ghost btn-sm" data-cancel-req="${open.id}">Abbrechen</button>` : ""}</p>`
           : can("rmm.command.reboot") ? `<form data-reboot class="cluster" style="align-items:flex-end;">
             <div class="field"><label for="rr-reason">Grund</label><input id="rr-reason" maxlength="200" value="Wartung"></div>
             <div class="field"><label for="rr-defer">Erneut fragen nach</label><select id="rr-defer">${[[30, "30 Minuten"], [60, "1 Stunde"], [120, "2 Stunden"], [240, "4 Stunden"]].map(([v, l]) => `<option value="${v}" ${v === 60 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
