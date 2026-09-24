@@ -32,6 +32,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **doku**: Fristen-Erinnerungen mit Vorlaufstufen (Standard 60/30/7 Tage je Fristart, je Frist
   änderbar oder abschaltbar), täglich eine Sammelmail mit neu erreichten Stufen; der Wochen-Digest
   bleibt.
+- **emergency**: Notfallplan aus doku befüllen (Kontakte, Systeme, Internet, Backup, M365,
+  Dienstleister — nie Passwörter) mit Vorschau und Auswahl, Hinweis bei neuen Daten in doku,
+  Offline-PDF mit beiden Logos und großen Telefonnummern; doku-Notfallblatt verlinkt auf den Plan.
+- **doku**: Geräteakte je Gerät (Stammdaten, RMM, Tickets, Überwachung, Dokumente, Verlauf,
+  Aktionen) und gemeinsame Geräteliste je Kunde; Tickets verlinken ihr Gerät auf die Akte.
 - **convert**: Videos verkleinern — höchstens 1080p/720p/480p/360p, Qualität hoch/mittel/klein,
   Bildrate, Ton entfernen.
 - **status/settings**: DMARC-Sammelberichte auswerten. settings liest einen eigenen IMAP-Ordner
