@@ -38,6 +38,34 @@ test("Zustandsübergänge folgen Kap. 103", () => {
   assert.equal(cs.canTransition("nonsense", "success"), false);
 });
 
+// --- Warnung als eigener Zustand (vorbereitet für die nächste signierte Agent-Version) --------
+
+test("Warnung ist ein eigener, finaler Zustand — erreichbar aus delivered/running, nichts geht danach weiter", () => {
+  assert.equal(cs.canTransition("delivered", "warning"), true);
+  assert.equal(cs.canTransition("running", "warning"), true);
+  assert.equal(cs.canTransition("warning", "running"), false);
+  assert.equal(cs.canTransition("warning", "success"), false);
+  assert.equal(cs.canTransition("queued", "warning"), false); // nur nach delivered/running, wie success/failed
+});
+
+test("normalizeResultStatus: ein altes 'failed' + Exitcode 1 bei einem Skript wird zur Warnung", () => {
+  assert.equal(cs.normalizeResultStatus("RUN_SCRIPT", "failed", 1), "warning");
+  // Exitcode 2 (Fehler laut Bibliothekskonvention) bleibt ein echter Fehlschlag.
+  assert.equal(cs.normalizeResultStatus("RUN_SCRIPT", "failed", 2), "failed");
+  // Ohne Exitcode (alte Zusatzinfo fehlt) nichts umbiegen — kein Rätselraten.
+  assert.equal(cs.normalizeResultStatus("RUN_SCRIPT", "failed", null), "failed");
+  // Andere Befehlstypen (von Hand eingegebenes PowerShell/CMD, Werkzeuge, ...): Exitcode 1 bleibt
+  // ein echter Fehlschlag, die Bibliothekskonvention gilt nur für RUN_SCRIPT.
+  assert.equal(cs.normalizeResultStatus("RUN_POWERSHELL", "failed", 1), "failed");
+  assert.equal(cs.normalizeResultStatus("RUN_CMD", "failed", 1), "failed");
+  assert.equal(cs.normalizeResultStatus("USER_MESSAGE", "failed", 1), "failed");
+  // Ein neuer Agent, der schon direkt "warning" meldet: reines Durchreichen.
+  assert.equal(cs.normalizeResultStatus("RUN_SCRIPT", "warning", 1), "warning");
+  // success/running bleiben unangetastet.
+  assert.equal(cs.normalizeResultStatus("RUN_SCRIPT", "success", 0), "success");
+  assert.equal(cs.normalizeResultStatus("RUN_SCRIPT", "running", null), "running");
+});
+
 test("Parameter werden gegen den Katalog geprüft", () => {
   assert.equal(cs.validateParams("REBOOT", {}), null);
   assert.equal(cs.validateParams("RUN_INVENTORY", undefined), null);

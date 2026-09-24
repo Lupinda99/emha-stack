@@ -1386,6 +1386,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 .cmd-row .cmd-output { grid-column: 1 / -1; font-size: var(--fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); }
 .cmd-failed .cmd-status, .cmd-expired .cmd-status { color: var(--danger); }
 .cmd-success .cmd-status { color: var(--success); }
+.cmd-warning .cmd-status { color: var(--warn); }
 .cmd-queued .cmd-status, .cmd-delivered .cmd-status, .cmd-running .cmd-status { color: var(--accent); }
 @media (max-width: 720px) { .cmd-row { grid-template-columns: 1fr; } }
 

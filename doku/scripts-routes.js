@@ -179,7 +179,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const wait = Math.min(30, Math.max(0, parseInt(req.body?.wait, 10) || 0));
     if (wait > 0) await commandBus.waitForCommand(out.id, wait * 1000);
     const c = (await pool.query(`SELECT id, type, status, exit_code, output, created_at, finished_at FROM rmm_commands WHERE id = $1`, [out.id])).rows[0];
-    res.json({ ...c, done: ["success", "failed", "expired", "cancelled"].includes(c.status) });
+    res.json({ ...c, done: ["success", "failed", "warning", "expired", "cancelled"].includes(c.status) });
   });
 
   // Letzte Skript- und Befehlsläufe eines Geräts, mit Ausgabe.

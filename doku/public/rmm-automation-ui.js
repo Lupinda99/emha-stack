@@ -8,8 +8,8 @@
 const SCRIPT_LANG = { powershell: "PowerShell", cmd: "CMD" };
 const RUN_STATUS = {
   queued: ["info", "wartet"], delivered: ["info", "zugestellt"], running: ["warn", "läuft"],
-  success: ["ok", "erfolgreich"], failed: ["danger", "fehlgeschlagen"], expired: ["warn", "abgelaufen"],
-  cancelled: ["info", "abgebrochen"], pending: ["info", "wartet"], skipped: ["warn", "übersprungen"],
+  success: ["ok", "erfolgreich"], failed: ["danger", "fehlgeschlagen"], warning: ["warn", "Warnung"],
+  expired: ["warn", "abgelaufen"], cancelled: ["info", "abgebrochen"], pending: ["info", "wartet"], skipped: ["warn", "übersprungen"],
 };
 const runBadge = (status) => { const [k, t] = RUN_STATUS[status] || ["info", status]; return rmmStatusBadge(k, t); };
 const fmtTime = (t) => (t ? new Date(t).toLocaleString("de-DE") : "–");
@@ -438,7 +438,7 @@ async function renderScriptEditor(view, script, base) {
 
 function countsText(counts) {
   if (!counts) return "–";
-  const order = ["success", "failed", "running", "pending", "skipped", "expired"];
+  const order = ["success", "warning", "failed", "running", "pending", "skipped", "expired"];
   return `<div class="cluster">${order.filter((k) => counts[k]).map((k) => `${runBadge(k)}<span class="num">${counts[k]}</span>`).join(" ")}</div>`;
 }
 

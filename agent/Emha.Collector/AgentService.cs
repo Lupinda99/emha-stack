@@ -397,10 +397,18 @@ internal sealed class AgentLoop
         using var runCts = new CancellationTokenSource(limit);
         var outcome = await CommandRunner.RunAsync(type, pars, command, _serverUrl, runCts.Token);
         var output = outcome.Output.Length > 16000 ? outcome.Output[..16000] : outcome.Output;
+        // Skriptbibliothekskonvention (docs/module/doku.md): ein Skript (RUN_SCRIPT), das mit
+        // Exitcode 1 endet, ist eine Warnung, kein Fehlschlag. Andere Befehlstypen (von Hand
+        // eingegebenes PowerShell/CMD, Werkzeuge, Patches, ...) bleiben bei "failed" — dort hat
+        // Exitcode 1 keine solche Bedeutung. Vorbereitet für die nächste signierte Version; der
+        // Server ordnet ein "failed" mit Exitcode 1 bei einem Skript serverseitig ohnehin schon
+        // richtig ein (Rückwärtskompatibilität für ältere Agenten), dieser Zweig meldet es nur
+        // schon direkt.
+        var status = outcome.Ok ? "success" : type == "RUN_SCRIPT" && outcome.ExitCode == 1 ? "warning" : "failed";
         await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new
         {
             resultId,
-            status = outcome.Ok ? "success" : "failed",
+            status,
             exitCode = outcome.ExitCode,
             output,
             data = outcome.Data,
@@ -408,7 +416,7 @@ internal sealed class AgentLoop
         // Gekürzt (Sicherheitsbericht 1.17c): die vollständige Ausgabe gehört nicht ins lokale
         // Protokoll, und strukturierte Listen erst recht nicht.
         var logged = outcome.Output.Length > 500 ? outcome.Output[..500] + "…" : outcome.Output;
-        Config.Log($"Befehl {type} ({Short(id)}): {(outcome.Ok ? "ok" : "fehlgeschlagen")} — {logged}");
+        Config.Log($"Befehl {type} ({Short(id)}): {(status == "success" ? "ok" : status == "warning" ? "Warnung" : "fehlgeschlagen")} — {logged}");
     }
 
     private static string Short(string id) => id.Length > 8 ? id[..8] : id;

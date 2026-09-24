@@ -203,4 +203,24 @@ Seit 2026-09-22 zusätzlich (Sicherheitsbericht 2026-09-22):
   (5 s Zeitlimit). Ohne Netz läuft die Deinstallation unverändert durch.
 
 Zum Zusehen: `EmhaCollector.exe --service-console` fährt dieselbe Schleife im Vordergrund.
+
+### Warnung statt Fehlschlag bei Skripten — ab der nächsten Version
+
+Vorbereitet, **noch nicht gebaut/signiert/veröffentlicht** (`Emha.Collector.csproj` steht weiter
+auf `2.6.0`, `agent/build.sh`/`agent/release` unverändert). `AgentService.ExecuteAsync` meldet für
+`RUN_SCRIPT` mit Exitcode 1 `status: "warning"` statt `"failed"` — nach der
+Skriptbibliothekskonvention (`doku/data/script-library`, `docs/module/doku.md`: Exit 0/1/2 =
+ok/Warnung/Fehler) ist das eine Warnung, kein echter Fehlschlag. Andere Befehlstypen (von Hand
+eingegebenes PowerShell/CMD, Werkzeuge, Patches, …) bleiben bei `failed` — dort hat Exitcode 1
+keine solche Bedeutung.
+
+Der Server versteht `warning` bereits jetzt und ordnet zusätzlich ein `failed` + `exitCode: 1`
+eines RUN_SCRIPT-Befehls selbst als `warning` ein — ein Rollout dieser Version ist also **nicht
+eilig**: jeder heute laufende Agent (2.0–2.6) wird schon richtig eingeordnet, die neue Version
+meldet es nur direkt statt über den serverseitigen Umweg.
+
+**Für den Betreiber beim nächsten Release:** `Emha.Collector.csproj` `<Version>` hochzählen (z. B.
+`2.7.0`), bauen/signieren/veröffentlichen wie gewohnt (`agent/build.sh`, `agent/release`), danach
+`rmm_agent_versions` (Kompatibilitätsmatrix, Oberfläche „Agent-Version") auf die neue Version
+setzen — sonst bleibt `warning` bei den ausgerollten Agenten nur der serverseitige Umweg.
 `--status` zeigt, ob der Dienst eingerichtet ist. `--uninstall` entfernt Dienst, Aufgaben und Daten.

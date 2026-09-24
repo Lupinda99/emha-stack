@@ -9,6 +9,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku** (RMM, vorbereitet — wirksam erst mit der nächsten signierten Agent-Version): eigener
+  Jobstatus **„! Warnung"** für Skripte aus der Skriptbibliothekskonvention (`doku/data/script-library`,
+  Exit 0/1/2 = ok/Warnung/Fehler). Server rückwärtskompatibel: ein RUN_SCRIPT-Befehl, den ein
+  älterer Agent weiterhin als `failed` + `exitCode: 1` meldet, wird serverseitig als `warning`
+  eingeordnet (`command-state.js` `normalizeResultStatus`); ein neuerer Agent meldet `warning`
+  direkt. Anzeige überall, wo Jobstatus erscheint (RMM-Oberfläche, Skript-/Befehlsverlauf,
+  Jobübersicht samt Lauf-Details). Ein `script_check` (Prüfskript als Check) löst bei `warning`
+  keinen Fehler-Alarm mehr aus — nur ein echter Fehlschlag zählt gegen die Fehlerschwelle; eine
+  eigene Alarmstufe für Warnungen ist bewusst (noch) nicht gebaut. Keine Migration nötig (die
+  Status-Spalten sind reines `TEXT` ohne CHECK-Constraint). Agent (C#) im Skript-Runner
+  vorbereitet, aber **nicht gebaut/signiert/veröffentlicht** — siehe `agent/README.md`.
 - **portal** (Kundenportal, Spec `docs/superpowers/specs/2026-09-24-kundenportal-design.md`,
   Schritt 1+2 von 4): neue, öffentlich erreichbare App `portal.<domain>`, ohne Authentik.
   Anmeldung per Magic-Link (256-Bit-Token, nur Hash gespeichert, 15 Minuten, einmalig, Bestätigung

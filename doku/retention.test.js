@@ -28,7 +28,7 @@ test("abgelaufene Credential-Zeilen werden nach 90 Tagen entfernt — das aktuel
 
 test("offene Vorschläge, wartende Befehle und ungeprüfte Eingänge bleiben", () => {
   assert.match(r.RETENTION.find((x) => x.table === "rmm_sync_suggestions").sql, /status <> 'pending'/);
-  assert.match(r.RETENTION.find((x) => x.table === "rmm_commands").sql, /status IN \('success','failed','expired','cancelled'\)/);
+  assert.match(r.RETENTION.find((x) => x.table === "rmm_commands").sql, /status IN \('success','failed','warning','expired','cancelled'\)/);
   assert.match(r.RETENTION.find((x) => x.table === "rmm_inventory_uploads").sql, /'reviewed','discarded'/);
 });
 

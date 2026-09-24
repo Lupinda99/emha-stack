@@ -3,7 +3,7 @@
 const RETENTION = [
   { table: "rmm_device_metrics",     days: 30,  sql: `DELETE FROM rmm_device_metrics WHERE collected_at < now() - interval '30 days'` },
   { table: "rmm_device_metrics_hourly", days: 365, sql: `DELETE FROM rmm_device_metrics_hourly WHERE hour < now() - interval '365 days'` },
-  { table: "rmm_commands",           days: 90,  sql: `DELETE FROM rmm_commands WHERE status IN ('success','failed','expired','cancelled') AND COALESCE(finished_at, created_at) < now() - interval '90 days'` },
+  { table: "rmm_commands",           days: 90,  sql: `DELETE FROM rmm_commands WHERE status IN ('success','failed','warning','expired','cancelled') AND COALESCE(finished_at, created_at) < now() - interval '90 days'` },
   { table: "rmm_inventory_uploads",  days: 90,  sql: `DELETE FROM rmm_inventory_uploads WHERE status IN ('reviewed','discarded') AND received_at < now() - interval '90 days'` },
   { table: "rmm_sync_suggestions",   days: 180, sql: `DELETE FROM rmm_sync_suggestions WHERE status <> 'pending' AND detected_at < now() - interval '180 days'` },
   { table: "rmm_alerts",             days: 365, sql: `DELETE FROM rmm_alerts WHERE status = 'resolved' AND resolved_at < now() - interval '365 days'` },

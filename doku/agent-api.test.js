@@ -190,6 +190,51 @@ if (!enabled) {
     assert.equal(back.status, 409);
   });
 
+  // --- Warnung als eigener Zustand (vorbereitet für die nächste signierte Agent-Version) -------
+  //
+  // Skriptbibliothekskonvention (docs/module/doku.md): Exit 0/1/2 = ok/Warnung/Fehler. Ein alter
+  // Agent kennt nur success/failed und meldet Exitcode 1 als "failed" — der Server ordnet das für
+  // RUN_SCRIPT-Befehle serverseitig als "warning" ein (normalizeResultStatus).
+
+  test("Skript, Exitcode 1, alter Agent meldet 'failed': der Server macht daraus 'warning'", async () => {
+    const c = await customer("W1");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId, "RUN_SCRIPT", "1 hour");
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    const r = await json("POST", `/api/agent/v1/commands/${id}/result`, a.credential,
+      { resultId: "w1", status: "failed", exitCode: 1, output: "ERGEBNIS: Warnung\nDetails: Speicher knapp" });
+    assert.equal(r.status, 200);
+    const row = (await db.pool.query(`SELECT status, exit_code, finished_at FROM rmm_commands WHERE id = $1`, [id])).rows[0];
+    assert.equal(row.status, "warning");
+    assert.equal(row.exit_code, 1);
+    assert.notEqual(row.finished_at, null); // ein finaler Zustand schließt den Befehl ab wie success/failed
+  });
+
+  test("Skript, Exitcode 1, neuer Agent meldet 'warning' direkt: reines Durchreichen", async () => {
+    const c = await customer("W2");
+    const a = await enroll(c);
+    const id = await queue(c, a.agentId, "RUN_SCRIPT", "1 hour");
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    const r = await json("POST", `/api/agent/v1/commands/${id}/result`, a.credential,
+      { resultId: "w2", status: "warning", exitCode: 1, output: "ERGEBNIS: Warnung" });
+    assert.equal(r.status, 200);
+    assert.equal((await db.pool.query(`SELECT status FROM rmm_commands WHERE id = $1`, [id])).rows[0].status, "warning");
+  });
+
+  test("Skript-Exitcode 2 bleibt 'failed'; ein von Hand eingegebener PowerShell-Befehl mit Exitcode 1 bleibt 'failed'", async () => {
+    const c = await customer("W3");
+    const a = await enroll(c);
+    const idScript = await queue(c, a.agentId, "RUN_SCRIPT", "1 hour");
+    const idShell = await queue(c, a.agentId, "RUN_POWERSHELL", "1 hour");
+    await json("GET", "/api/agent/v1/commands", a.credential);
+    await json("POST", `/api/agent/v1/commands/${idScript}/result`, a.credential,
+      { resultId: "w3a", status: "failed", exitCode: 2, output: "ERGEBNIS: Fehler" });
+    await json("POST", `/api/agent/v1/commands/${idShell}/result`, a.credential,
+      { resultId: "w3b", status: "failed", exitCode: 1, output: "kaputt" });
+    assert.equal((await db.pool.query(`SELECT status FROM rmm_commands WHERE id = $1`, [idScript])).rows[0].status, "failed");
+    assert.equal((await db.pool.query(`SELECT status FROM rmm_commands WHERE id = $1`, [idShell])).rows[0].status, "failed");
+  });
+
   test("Quarantäne: Heartbeat ja, Befehle nein", async () => {
     const c = await customer("H");
     const a = await enroll(c);

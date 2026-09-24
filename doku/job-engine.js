@@ -21,7 +21,7 @@ const schedule = require("./job-schedule");
 const scripts = require("./scripts");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 
-const FINAL = new Set(["success", "failed", "expired", "cancelled"]);
+const FINAL = new Set(["success", "failed", "warning", "expired", "cancelled"]);
 const LOCK_JOBS = 7743;
 const STEP_KEY = /^[a-z0-9]{6,16}$/;
 
@@ -150,15 +150,21 @@ async function onCommandFinished(db, command, { logAudit } = {}) {
   const run = (await db.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [claimed.run_id])).rows[0];
   const step = run.steps[claimed.step_index] || {};
   const ok = command.status === "success";
-  const goOn = ok || step.continueOnError === true;
+  // "warning" (Skriptbibliothekskonvention, docs/module/doku.md: Exitcode 1 = Warnung, kein
+  // Fehler): der Lauf macht damit weiter wie bei Erfolg — eine Warnung ist kein Grund, den Rest
+  // der Schrittfolge auf diesem Gerät abzubrechen.
+  const warned = command.status === "warning";
+  const goOn = ok || warned || step.continueOnError === true;
   const last = claimed.step_index >= run.steps.length - 1;
   if (!goOn || last) {
     // Ein Fehlschlag mit continueOnError im LETZTEN Schritt macht den Lauf trotzdem "failed" für
-    // dieses Gerät — continueOnError heißt "weitermachen", nicht "ignorieren".
-    const status = ok ? "success" : command.status === "expired" ? "expired" : "failed";
+    // dieses Gerät — continueOnError heißt "weitermachen", nicht "ignorieren". Eine Warnung im
+    // letzten Schritt macht den Lauf für dieses Gerät "warning", keinen Fehlschlag.
+    const status = ok ? "success" : warned ? "warning" : command.status === "expired" ? "expired" : "failed";
+    const detail = ok ? "" : warned ? `Schritt ${claimed.step_index + 1}: Warnung` : `Schritt ${claimed.step_index + 1}: ${command.status}`;
     await db.query(
       `UPDATE rmm_job_run_targets SET status = $3, detail = $4, updated_at = now() WHERE run_id = $1 AND agent_id = $2`,
-      [claimed.run_id, claimed.agent_id, status, ok ? "" : `Schritt ${claimed.step_index + 1}: ${command.status}`]);
+      [claimed.run_id, claimed.agent_id, status, detail]);
     await finishRunIfDone(db, claimed.run_id);
     return;
   }
@@ -199,7 +205,7 @@ async function tick(pool, { logAudit = null, groupMembers = null } = {}) {
       //    Befehl serverseitig abgelaufen oder abgebrochen).
       const stale = await client.query(
         `SELECT c.* FROM rmm_job_run_targets t JOIN rmm_commands c ON c.id = t.command_id
-          WHERE t.status = 'running' AND c.status IN ('success', 'failed', 'expired', 'cancelled')
+          WHERE t.status = 'running' AND c.status IN ('success', 'failed', 'warning', 'expired', 'cancelled')
           LIMIT 500`);
       for (const c of stale.rows) await onCommandFinished(client, c, { logAudit });
 

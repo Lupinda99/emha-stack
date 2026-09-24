@@ -243,11 +243,24 @@ eingegebenes Skript.
   (bool), `minWindowsVersion`.
 - `doku/data/script-library/*.ps1` — der eigentliche Text, referenziert über `file`. Jedes Skript:
   `#Requires -Version 5.1`, `$ErrorActionPreference = 'Stop'`, try/catch, eine kurze
-  `ERGEBNIS:`-Zeile gefolgt von `Details:`, Exit 0/1/2 (ok/Warnung/Fehler — der Agent kennt heute
-  nur `success`/`failed` als Endzustand, ein Exitcode ungleich 0 landet also so oder so als
-  „fehlgeschlagen"; 1 vs. 2 unterscheidet nur die Kurzausgabe/das Vorzeichen der Meldung, nicht
-  den gemeldeten Laufstatus). Kein Netzwerkzugriff, keine Geheimnisse, keine destruktive Aktion
-  ohne einen booleschen Parameter `Apply` (Standard `false` = nur melden). Parameter kommen wie
+  `ERGEBNIS:`-Zeile gefolgt von `Details:`, Exit 0/1/2 (ok/Warnung/Fehler). Server (`command-state.js`
+  `normalizeResultStatus`, `doku/agent-api.js`, `job-engine.js`, `checks.js`, `rmm-monitor.js`,
+  `retention.js`) und Oberfläche (`rmm-tools-ui.js`/`rmm-automation-ui.js` `runBadge`, `app.js`
+  `COMMAND_STATUS_LABELS`) kennen seit dieser Vorbereitung einen eigenen Endzustand `warning`
+  (Anzeige „! Warnung"): Exitcode 1 bei einem RUN_SCRIPT-Befehl gilt als Warnung, Exitcode ≥ 2
+  weiterhin als Fehlschlag. Ein `script_check` (Prüfskript als Check) löst bei `warning` KEINEN
+  Fehler-Alarm aus — nur `failed` zählt gegen die Fehlerschwelle; eine eigene Alarmstufe für
+  Warnungen ist bewusst nicht gebaut (Betreiberentscheidung, optional für später). **Wirksam wird
+  das erst mit der nächsten signierten Agent-Version** (`AgentService.cs`: `RUN_SCRIPT` mit
+  Exitcode 1 meldet dann direkt `status: "warning"` statt `"failed"`) — bis dahin (und für jeden
+  Agenten, der nicht aktualisiert wurde) meldet der Agent weiterhin `failed` + `exitCode: 1`, und
+  der Server ordnet das für RUN_SCRIPT-Befehle bereits jetzt serverseitig als `warning` ein
+  (Rückwärtskompatibilität, kein Warten auf den Rollout nötig). Für von Hand eingegebene
+  PowerShell-/CMD-Befehle (RUN_POWERSHELL/RUN_CMD) gilt die Konvention nicht — dort bleibt
+  Exitcode 1 ein echter Fehlschlag. 1 vs. 2 unterschied vorher nur die Kurzausgabe/das Vorzeichen
+  der Meldung, nicht den gemeldeten Laufstatus — das ist mit `warning` behoben. Kein
+  Netzwerkzugriff, keine Geheimnisse, keine destruktive Aktion ohne einen booleschen Parameter
+  `Apply` (Standard `false` = nur melden). Parameter kommen wie
   bei jedem übernommenen Skript als vorab gesetzte Variablen herein, kein `param()`-Block — ohne
   Übernahme (z. B. beim reinen Syntaxtest) sind sie leer, jedes Skript fällt dann auf einen
   sicheren Standardwert zurück.

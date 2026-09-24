@@ -3428,7 +3428,7 @@ async function commandForClient(id) {
   );
   const c = rows[0];
   if (!c) return null;
-  return { ...c, expiresAt: c.expires_at, done: ["success", "failed", "expired", "cancelled"].includes(c.status) };
+  return { ...c, expiresAt: c.expires_at, done: ["success", "failed", "warning", "expired", "cancelled"].includes(c.status) };
 }
 
 // Nachfragen, ob ein Befehl fertig ist (Oberfläche, nachdem `wait` abgelaufen war). Mit

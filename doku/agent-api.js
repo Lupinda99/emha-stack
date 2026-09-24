@@ -1168,12 +1168,19 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     requireAgent(async (req, res, agent) => {
       const b = req.body || {};
       const resultId = String(b.resultId || "").slice(0, 80);
-      const next = ["running", "success", "failed"].includes(b.status) ? b.status : null;
-      if (!resultId || !next) return res.status(400).json({ error: "resultId und status sind Pflicht." });
+      const rawStatus = ["running", "success", "failed", "warning"].includes(b.status) ? b.status : null;
+      if (!resultId || !rawStatus) return res.status(400).json({ error: "resultId und status sind Pflicht." });
       if (!/^[0-9a-f-]{8,64}$/i.test(req.params.id)) return res.status(404).json({ error: "Unbekannter Befehl." });
       // Fremder Agent sieht 404, nicht 403 — kein Orakel, ob eine Befehls-ID existiert.
       const cur = (await pool.query(`SELECT * FROM rmm_commands WHERE id = $1 AND agent_id = $2`, [req.params.id, agent.id])).rows[0];
       if (!cur) return res.status(404).json({ error: "Unbekannter Befehl." });
+      const exitCode = Number.isInteger(b.exitCode) ? b.exitCode : null;
+      // Warnung statt Fehlschlag (vorbereitet für die nächste signierte Agent-Version, siehe
+      // command-state.js normalizeResultStatus): ein alter Agent meldet ein Skript mit Exitcode 1
+      // weiterhin als "failed" — die Skriptbibliothekskonvention (docs/module/doku.md) macht
+      // daraus hier serverseitig "warning". Ein neuer Agent meldet "warning" schon selbst; das ist
+      // dann ein reines Durchreichen.
+      const next = commandState.normalizeResultStatus(cur.type, rawStatus, exitCode);
       // Gleiche resultId noch einmal (Wiederholung nach Timeout): nichts ändern, freundlich bestätigen.
       if (cur.result_id && cur.result_id === resultId && cur.status === next) return res.json({ ok: true, duplicate: true });
       if (!commandState.canTransition(cur.status, next)) {
@@ -1196,11 +1203,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       await pool.query(
         `UPDATE rmm_commands
             SET status = $1, exit_code = $2, output = $3, result_id = $4, result = COALESCE($6::jsonb, result),
-                finished_at = CASE WHEN $1 IN ('success', 'failed') THEN now() ELSE finished_at END,
+                finished_at = CASE WHEN $1 IN ('success', 'failed', 'warning') THEN now() ELSE finished_at END,
                 -- Geheime Parameter werden nach dem Abschluss nicht mehr gebraucht (Kap. 88).
-                secret_params = CASE WHEN $1 IN ('success', 'failed') THEN '' ELSE secret_params END
+                secret_params = CASE WHEN $1 IN ('success', 'failed', 'warning') THEN '' ELSE secret_params END
           WHERE id = $5`,
-        [next, Number.isInteger(b.exitCode) ? b.exitCode : null, (output + note).slice(0, MAX_OUTPUT_BYTES), resultId, cur.id, data]
+        [next, exitCode, (output + note).slice(0, MAX_OUTPUT_BYTES), resultId, cur.id, data]
       );
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
       if (next !== "running") {
@@ -1235,7 +1242,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         await logAudit(pool, {
           customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
           action: `command-${next}`, agentId: agent.id, deviceId: agent.general_device_id || undefined,
-          detail: `${cur.type} (${String(cur.id).slice(0, 8)}) exit=${Number.isInteger(b.exitCode) ? b.exitCode : "–"}`,
+          detail: `${cur.type} (${String(cur.id).slice(0, 8)}) exit=${exitCode ?? "–"}`,
+          // "warning" gilt für das Audit als "ok" (docs/module/doku.md: Warnung ist kein
+          // Fehlschlag) — nur "failed" ist hier "error".
           actor: "agent", result: next === "failed" ? "error" : "ok",
         });
       }

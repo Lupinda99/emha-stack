@@ -212,14 +212,32 @@ for (const [type, def] of Object.entries(COMMAND_TYPES)) {
 }
 
 // Kap. 103. Abgeschlossene Zustände sind final — ein "success" wird nie wieder "running".
+// "warning" (Agent-Ausbau, vorbereitet für die nächste signierte Version): ein Skript, das mit
+// Exitcode 1 endet, ist laut Skriptbibliothekskonvention (docs/module/doku.md) eine Warnung, kein
+// Fehlschlag — eigener finaler Zustand statt "failed".
 const TRANSITIONS = {
   queued:    ["delivered", "expired", "cancelled"],
-  delivered: ["running", "success", "failed", "expired"],
-  running:   ["success", "failed", "expired"],
-  success: [], failed: [], expired: [], cancelled: [],
+  delivered: ["running", "success", "failed", "warning", "expired"],
+  running:   ["success", "failed", "warning", "expired"],
+  success: [], failed: [], warning: [], expired: [], cancelled: [],
 };
 function canTransition(from, to) {
   return (TRANSITIONS[from] || []).includes(to);
+}
+
+// Rückwärtskompatibilität (Kap. 103/153): ein Agent vor der Warnung-Version kennt nur
+// success/failed und meldet ein Skript, das mit Exitcode 1 endet, als "failed" — nach der
+// Skriptbibliothekskonvention (docs/module/doku.md: Exit 0/1/2 = ok/Warnung/Fehler) ist das eine
+// Warnung, kein echter Fehlschlag. Ein neuerer Agent meldet das schon direkt als "warning"; dann
+// passiert hier nichts mehr (Bedingung greift nur bei status "failed").
+//
+// Bewusst NUR für RUN_SCRIPT: die Konvention gilt für Bausteine aus der Skriptbibliothek bzw.
+// daraus übernommene/eigene Skripte (RUN_SCRIPT), nicht für von Hand eingegebene PowerShell-/
+// CMD-Befehle (RUN_POWERSHELL/RUN_CMD) oder Werkzeuge — dort bleibt Exitcode 1 ein echter
+// Fehlschlag, wie bisher.
+function normalizeResultStatus(type, status, exitCode) {
+  if (status === "failed" && type === "RUN_SCRIPT" && exitCode === 1) return "warning";
+  return status;
 }
 
 // Windows-Dienstnamen: Buchstaben, Ziffern, Punkt, Unterstrich, Bindestrich. Kein Leerzeichen,
@@ -411,6 +429,6 @@ function versionStatus(agentVersion, matrix) {
 }
 
 module.exports = {
-  COMMAND_TYPES, commandDef, canTransition, validateParams, compareVersions, versionStatus,
+  COMMAND_TYPES, commandDef, canTransition, normalizeResultStatus, validateParams, compareVersions, versionStatus,
   MAX_PARAMS_BYTES, MAX_RESULT_BYTES, RUNNING_GRACE_MINUTES, redactOutput, redactData, publicCatalog,
 };

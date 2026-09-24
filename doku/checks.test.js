@@ -26,6 +26,19 @@ test("ohne Messwerte kein Fehlschlag — unbekannt ist nicht kaputt", () => {
   assert.equal(evaluateCheck({ type: "defender_off", params: {} }, { metrics: { defender_ok: null }, agent: null, now }).failed, false);
 });
 
+// Skriptbibliothekskonvention: Exitcode 1 = Warnung, kein Fehler (docs/module/doku.md). Eine
+// Warnung löst am script_check keinen Fehler-Alarm aus — nur "failed" zählt.
+test("script_check: eine Warnung ist kein Fehlschlag, nur 'failed' zählt gegen die Schwelle", () => {
+  const check = { type: "script_check", params: { versionId: 1, intervalMinutes: 60 } };
+  assert.equal(evaluateCheck(check, { scriptResult: { status: "success", exit_code: 0, output: "ok" } }).failed, false);
+  assert.equal(evaluateCheck(check, { scriptResult: { status: "warning", exit_code: 1, output: "Details: Speicher knapp" } }).failed, false);
+  assert.equal(evaluateCheck(check, { scriptResult: { status: "failed", exit_code: 2, output: "Details: Dienst fehlt" } }).failed, true);
+  // Ohne fertiges Ergebnis kein Urteil.
+  assert.deepEqual(evaluateCheck(check, { scriptResult: null }), { failed: false, value: "", pending: true });
+  // Der Exitcode bleibt im Wert sichtbar, auch bei einer Warnung.
+  assert.match(evaluateCheck(check, { scriptResult: { status: "warning", exit_code: 1, output: "Details: Speicher knapp" } }).value, /Exit 1/);
+});
+
 test("Sicherheits-Checks", () => {
   assert.equal(evaluateCheck({ type: "defender_off", params: {} }, { metrics: { defender_ok: false }, agent: null, now }).failed, true);
   assert.equal(evaluateCheck({ type: "pending_reboot", params: {} }, { metrics: { pending_reboot: true }, agent: null, now }).failed, true);

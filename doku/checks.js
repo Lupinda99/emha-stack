@@ -152,7 +152,11 @@ function evaluateCheck(check, { metrics, agent, now, scriptResult }) {
       const r = scriptResult;
       if (!r) return { failed: false, value: "", pending: true };
       const firstLine = String(r.output || "").split(/\r?\n/).find((l) => l.trim()) || "";
-      return { failed: r.status !== "success", value: `Exit ${r.exit_code ?? "–"}${firstLine ? `: ${firstLine.slice(0, 120)}` : ""}` };
+      // "warning" (Exitcode 1, Skriptbibliothekskonvention) löst KEINEN Fehler-Alarm aus — nur ein
+      // echter Fehlschlag (Exitcode ≥ 2, vom Agenten als "failed" gemeldet) zählt gegen die
+      // Fehlerschwelle. Der Exitcode bleibt trotzdem im Wert sichtbar, damit ein Techniker eine
+      // Warnung nicht mit einem sauberen Lauf verwechselt.
+      return { failed: r.status === "failed", value: `Exit ${r.exit_code ?? "–"}${firstLine ? `: ${firstLine.slice(0, 120)}` : ""}` };
     }
     case "eventlog_match": case "ping_host": case "tcp_port": case "http_check": case "cert_expiry":
       return evaluateProbe(check, metrics?.watch?.probes?.[probeKey(check)]);

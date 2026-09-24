@@ -11,7 +11,7 @@ const counters = {
   agent_heartbeats_total: 0,
   agent_inventory_total: 0,
   agent_inventory_failures_total: 0,
-  agent_command_results_total: new Map(), // key: success | failed
+  agent_command_results_total: new Map(), // key: success | failed | warning
   audit_denied_total: 0,
 };
 

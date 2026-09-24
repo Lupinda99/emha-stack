@@ -8649,7 +8649,7 @@ function agentActionsHtml(agent) {
 
 const COMMAND_STATUS_LABELS = {
   queued: "wartet", delivered: "zugestellt", running: "läuft", success: "erledigt", failed: "fehlgeschlagen",
-  expired: "abgelaufen", cancelled: "abgebrochen",
+  warning: "Warnung", expired: "abgelaufen", cancelled: "abgebrochen",
 };
 function commandHistoryHtml(items, types) {
   if (items.length === 0) return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">Noch keine Befehle.</p>`;

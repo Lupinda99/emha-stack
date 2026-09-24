@@ -137,15 +137,20 @@ async function runChecks(pool, { logAudit } = {}) {
           let scriptResult = null;
           if (check.type === "script_check") {
             const last = st?.last_command_id ? scriptRuns.get(st.last_command_id) : null;
-            const lastDone = last && ["success", "failed", "expired", "cancelled"].includes(last.status);
+            // "warning" ist ein finaler Zustand wie success/failed (Skriptbibliothekskonvention,
+            // docs/module/doku.md) — ohne sie hier stünde ein dauerhaft warnendes Skript nie wieder
+            // als "fertig" da, und der nächste Prüflauf würde nicht mehr eingereiht.
+            const lastDone = last && ["success", "failed", "warning", "expired", "cancelled"].includes(last.status);
             // Nächster Prüflauf fällig und keiner mehr unterwegs → einreihen (nach dem COMMIT).
             if ((!st?.next_due_at || new Date(st.next_due_at) <= now) && (!last || lastDone)) {
               actions.push({ kind: "script-check", check, dev });
             }
             // Urteilen nur über ein NEUES Ergebnis — sonst zählte derselbe Fehlschlag jede Minute
             // erneut gegen die Fehlerschwelle. Abgelaufene/abgebrochene Läufe sind kein Urteil
-            // über das Gerät (es war aus), nur über den Lauf.
-            if (!last || !lastDone || !["success", "failed"].includes(last.status)) continue;
+            // über das Gerät (es war aus), nur über den Lauf. "warning" gehört mit ins Urteil,
+            // sonst bliebe ein alter Fehler-Alarm für ein jetzt nur noch warnendes Skript offen
+            // stehen — checks.js entscheidet dann, dass eine Warnung keinen Fehler-Alarm ist.
+            if (!last || !lastDone || !["success", "failed", "warning"].includes(last.status)) continue;
             if (st?.last_evaluated_at && last.finished_at && new Date(last.finished_at) <= new Date(st.last_evaluated_at)) continue;
             scriptResult = last;
           }
@@ -193,7 +198,7 @@ async function runChecks(pool, { logAudit } = {}) {
             const fresh = check.type === "script_check" ||
               (dev.metrics && dev.metrics.collected_at && rem && rem.command_finished_at &&
                new Date(dev.metrics.collected_at) > new Date(rem.command_finished_at));
-            if (rem && fresh && !rem.escalated_at && ["success", "failed", "expired"].includes(rem.command_status) && next.failures >= check.failure_threshold + 2) {
+            if (rem && fresh && !rem.escalated_at && ["success", "failed", "warning", "expired"].includes(rem.command_status) && next.failures >= check.failure_threshold + 2) {
               await client.query(
                 `UPDATE rmm_alerts SET severity = 'critical', escalated_at = now(),
                         detail = detail || ' — automatische Behebung ohne Erfolg (' || $2 || ')' WHERE id = $1`,
