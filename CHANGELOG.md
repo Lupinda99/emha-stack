@@ -9,6 +9,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku** Papierkorb auch für Standort (mit Netzwerkdaten und WLANs samt Passwörtern),
+  WLAN, Schrank, Schrankgerät und Verbindung; Wiederherstellen mit derselben Kennung, 409 mit
+  Hinweis, wenn zuerst etwas anderes zurückmuss (Tiefen-Audit A1). Migration
+  `034_device_key_aliases.sql`: alte Geräteakte-Schlüssel zusammengeführter Geräte leiten weiter.
 - **know** Handbuch unter `know.<domain>/handbuch`: Anleitung für Mitarbeiter, Administratoren und
   Kunden, getrennt von den Wissenseinträgen (eigene Seite, eigene Suche, nicht im KI-Assistenten).
   25 Kapitel in fünf Teilen (Einstieg, Abläufe im Alltag, Apps, Verwaltung, Für Kunden) als
@@ -19,6 +23,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **doku** Gerätezusammenführung in einer Transaktion: Verknüpfungen, Dokumente, Anhänge und
+  RMM-Agent/-Richtlinie/-SNMP-Ziel wandern mit, die Dubletten liegen im Papierkorb, zwei Geräte
+  mit je eigenem Agenten ergeben 409. `doku.export` gilt jetzt für Notfallblatt, Netzwerkplan,
+  Asset-CSV und Dokument-Export, `doku.delete` für alle Löschwege (`lib/permission-gates.js`).
+  Datenschritte `034_dates_data.js` (TT.MM.JJJJ → ISO) und `034_orphan_links_data.js`.
 - **shared** `.view-header` auf schmalen Bildschirmen: kein Leerraum mehr zwischen Einleitung und
   Aktionsknopf (die Flex-Basis von 18rem wirkte in der Spalte als Höhe).
 
@@ -227,6 +236,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **doku** Ein ungültiges Datum (`2026-02-30`) in Ablaufdatum oder Garantie legte Fristen,
+  Kundenliste, Kunden-Dashboard und Cockpit für alle Kunden mit einem 500er lahm; jetzt beim
+  Speichern abgelehnt und in den Abfragen übergangen. `PUT …/network-overview` löschte fehlende
+  Felder samt Domänen-Admin-Passwort. Massenlöschen meldet Teilerfolge statt still abzubrechen.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte

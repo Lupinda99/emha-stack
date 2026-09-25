@@ -396,4 +396,23 @@ if (!enabled) {
       await frisch.drop();
     }
   });
+
+  test("safeDateSql: Altbestand mit 2026-02-30, Freitext und leer ergibt keinen Fehler, nur echte Daten zählen", async () => {
+    const { safeDateSql } = require("./lib/field-validate");
+    const frisch = await freshDb();
+    try {
+      const q = (sql, params) => frisch.pool.query(sql, params);
+      const c = (await q(`INSERT INTO customers (name) VALUES ('Fristen') RETURNING id`)).rows[0].id;
+      for (const v of ["2026-02-30", "demnächst", "", "2000-01-01", "2999-12-31"]) {
+        await q(`INSERT INTO licenses (customer_id, produkt, ablaufdatum) VALUES ($1, $2, $2)`, [c, v]);
+      }
+      await q(`INSERT INTO general_devices (customer_id, name, warranty_until) VALUES ($1, 'A', '2026-02-30'), ($1, 'B', '2001-05-05')`, [c]);
+      const lic = await q(`SELECT count(*)::int AS n FROM licenses l WHERE l.customer_id = $1 AND ${safeDateSql("l.ablaufdatum")} <= CURRENT_DATE`, [c]);
+      assert.equal(lic.rows[0].n, 1, "nur 2000-01-01 ist abgelaufen");
+      const gd = await q(`SELECT count(*)::int AS n FROM general_devices gd WHERE gd.customer_id = $1 AND ${safeDateSql("gd.warranty_until")} < CURRENT_DATE`, [c]);
+      assert.equal(gd.rows[0].n, 1);
+    } finally {
+      await frisch.drop();
+    }
+  });
 }

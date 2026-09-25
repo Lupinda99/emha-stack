@@ -24,7 +24,16 @@ Die IT-Dokumentation eines Kunden hat sechs Reiter:
 
 Für alle Datensätze gilt dasselbe: Tags, Datei-Anhänge, Verknüpfungen mit anderen Datensätzen,
 Änderungsverlauf und Papierkorb. Ein gelöschter Datensatz liegt 30 Tage im Papierkorb, bevor er
-endgültig verschwindet.
+endgültig verschwindet. Das gilt auch für Standorte (mit Netzwerkdaten und WLANs samt
+Passwörtern), einzelne WLANs, Schränke, Schrankgeräte und getrennte Verbindungen. Zurückholen:
+Werkzeuge → **Papierkorb**. Ein WLAN, dessen Standort selbst im Papierkorb liegt, kommt erst nach
+dem Standort zurück; der Papierkorb sagt dann, was zuerst dran ist.
+
+**Doppelte Geräte zusammenführen** (Werkzeuge → Doppel-Einträge): der behaltene Eintrag übernimmt
+fehlende Felder, Verknüpfungen, Dokumente, Anhänge, Tags und einen RMM-Agenten der anderen. Die
+anderen Einträge liegen danach im Papierkorb. Alte Links auf ihre Geräteakte (etwa aus einem
+Ticket) führen automatisch zum behaltenen Gerät. Haben zwei Geräte je einen eigenen Agenten, lässt
+sich die Gruppe erst nach dem Trennen eines Agenten zusammenführen.
 
 # Passwörter und Zugänge
 
@@ -65,6 +74,9 @@ Lizenzen, Verträge, Garantien und fällige Passwortwechsel haben Ablaufdaten. D
 über den Reitern zeigt, was in den nächsten 90 Tagen fällig ist. Die Ansicht **Abläufe** zeigt es
 über alle Kunden. Erinnerungen kommen gestaffelt vorher als Sammelmail.
 
+Ablaufdatum und Garantie nehmen `2026-12-31` oder `31.12.2026` an und speichern immer das erste
+Format. Ein Datum, das es nicht gibt (etwa der 30. Februar), wird beim Speichern abgelehnt.
+
 # Werkzeuge aus dem Bestand
 
 - **Doku-Reifegrad**: eine Kennzahl, wie vollständig die Dokumentation eines Kunden ist.
@@ -74,6 +86,9 @@ Lizenzen, Verträge, Garantien und fällige Passwortwechsel haben Ablaufdaten. D
 - **Off-/Onboarding-Checkliste** je Benutzer: erzeugt aus den Verknüpfungen eines Mitarbeiters
   (Konten, Geräte, Lizenzen) eine Aufgabenliste, nie mit Passwörtern.
 - **Alles exportieren**: der ganze Kunde als ZIP oder PDF.
+
+Notfallblatt, Netzwerkplan als SVG/PDF, Asset-CSV, Dokumente als PDF/Markdown und „Alles
+exportieren“ brauchen das Recht **Exportieren**. Ohne das Recht fehlen diese Menüeinträge.
 
 # Der Agent (Pilotbetrieb)
 
