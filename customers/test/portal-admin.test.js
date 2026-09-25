@@ -15,7 +15,7 @@ process.env.PORTAL_ADMIN_SECRET = "portal-admin-test-secret";
 process.env.CUSTOMERS_INTERNAL_SECRET = "customers-test-secret";
 process.env.PORTAL_INVITE_SECRET = "portal-invite-test-secret";
 
-const state = { inviteLinks: [], revokes: [], purges: [], activity: { lastLoginAt: 1700000000000, events: [{ ts: 1700000000000, kind: "login", label: "Anmeldung" }] }, invitesSent: [] };
+const state = { inviteLinks: [], revokes: [], purges: [], activity: { lastLoginAt: 1700000000000, events: [{ ts: 1700000000000, kind: "login", label: "Anmeldung" }] }, invitesSent: [], addressMails: [] };
 
 function readJson(req) {
   return new Promise((resolve) => {
@@ -73,6 +73,11 @@ async function startFakeSettings() {
       res.end();
       return;
     }
+    if (req.method === "POST" && url.pathname === "/api/internal/portal/address-changed-mail") {
+      state.addressMails.push(await readJson(req));
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/api/internal/portal/invite-mail") {
       const body = await readJson(req);
       state.invitesSent.push(body);
@@ -108,6 +113,7 @@ beforeEach(() => {
   state.revokes.length = 0;
   state.purges.length = 0;
   state.invitesSent.length = 0;
+  state.addressMails.length = 0;
 });
 
 let customer, contact;
@@ -202,4 +208,81 @@ test("DELETE /api/contacts/:id: ist das Portal gerade unerreichbar, landet der K
   // Für saubere Aufräumung in after() wieder ein erreichbares Portal (neuer Port -> URL nachziehen).
   portalSvc = await startFakePortal();
   process.env.PORTAL_URL = `http://127.0.0.1:${portalSvc.address().port}`;
+});
+
+// --- Tiefe-Audit A4 (customers, Befunde 1-5): Portal-Rechte an interner API, Adresse, Merge ------
+const INTERNAL = { "X-Internal-Auth": "test", "X-Origin-App": "doku", "X-Actor": "doku" };
+async function waitFor(fn, ms = 1000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (fn()) return true;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return fn();
+}
+
+test("interne API: Portal einschalten/ausschalten wird abgelehnt, unveränderter Wert bleibt erlaubt", async () => {
+  const off = await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: false }, headers: INTERNAL });
+  assert.equal(off.status, 400);
+  assert.match(off.data.error, /Kundenakte/);
+  const same = await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: true, city: "Ulm" }, headers: INTERNAL });
+  assert.equal(same.status, 200, "Rundreise eines gelesenen Datensatzes mit unverändertem Wert");
+  const created = await call("POST", "/api/internal/customers", { body: { name: "Fremdfirma Portal AG", portalEnabled: true }, headers: INTERNAL });
+  assert.equal(created.status, 400, "eine App legt keinen Kunden mit eingeschaltetem Portal an");
+});
+
+test("interne API: Portalzugang vergeben/ändern wird abgelehnt, Adresse eines Portal-Kontakts nicht änderbar", async () => {
+  const up = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { portalAccess: "own" }, headers: INTERNAL });
+  assert.equal(up.status, 400);
+  const add = await call("POST", `/api/internal/customers/${customer.id}/contacts`, { body: { name: "Mallory", email: "mallory@evil.example", portalAccess: "all" }, headers: INTERNAL });
+  assert.equal(add.status, 400);
+  const mail = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { email: "mallory@evil.example" }, headers: INTERNAL });
+  assert.equal(mail.status, 409);
+  const phone = await call("PUT", `/api/internal/contacts/${contact.id}`, { body: { phone: "0731 1", portalAccess: "all" }, headers: INTERNAL });
+  assert.equal(phone.status, 200, "andere Felder und ein unveränderter Zugang bleiben erlaubt");
+  const check = await call("GET", `/api/internal/customers/${customer.id}/contacts`, { headers: INTERNAL });
+  const c = check.data.contacts.find((x) => x.id === contact.id);
+  assert.equal(c.email, "petra@ostermann.example");
+  assert.equal(c.portalAccess, "all");
+});
+
+test("Kundenakte: Adresse eines Portal-Kontakts ändert nur customers.portal; danach Sitzungen beendet und alte Adresse benachrichtigt", async () => {
+  const asUser = await call("PUT", `/api/contacts/${contact.id}`, { body: { email: "neu@ostermann.example" }, headers: USER });
+  assert.equal(asUser.status, 403);
+  const phoneAsUser = await call("PUT", `/api/contacts/${contact.id}`, { body: { phone: "0731 2" }, headers: USER });
+  assert.equal(phoneAsUser.status, 200, "übrige Felder pflegt weiter jeder mit customers.kontakte");
+  const sameCase = await call("PUT", `/api/contacts/${contact.id}`, { body: { email: "Petra@Ostermann.example" }, headers: USER });
+  assert.equal(sameCase.status, 200, "nur Groß-/Kleinschreibung ist keine Änderung des Zugangs");
+  assert.equal(state.revokes.length, 0);
+
+  const r = await call("PUT", `/api/contacts/${contact.id}`, { body: { email: "neu@ostermann.example" }, headers: AUTH });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(await waitFor(() => state.revokes.length === 1 && state.addressMails.length === 1));
+  assert.equal(state.revokes[0], contact.id);
+  assert.equal(state.addressMails[0].to.toLowerCase(), "petra@ostermann.example", "die BISHERIGE Adresse bekommt den Hinweis");
+  assert.deepEqual(Object.keys(state.addressMails[0]), ["to"]);
+  const log = await call("GET", `/api/changes?customerId=${customer.id}`, { headers: AUTH });
+  const entries = (log.data.changes || []).map((e) => e.summary).join("\n");
+  assert.match(entries, /E-Mail-Adresse eines Portal-Kontakts geändert/);
+});
+
+test("Protokoll nennt Portalzugang-Änderungen ausdrücklich", async () => {
+  await call("PUT", `/api/contacts/${contact.id}`, { body: { portalAccess: "own" }, headers: AUTH });
+  const log = await call("GET", `/api/changes?customerId=${customer.id}`, { headers: AUTH });
+  const entries = (log.data.changes || []).map((e) => e.summary).join("\n");
+  assert.match(entries, /Portalzugang Alle Tickets → Eigene Tickets/);
+});
+
+test("Zusammenführen: Kontakte der Quelle verlieren den Portalzugang, die Vorschau nennt sie", async () => {
+  const src = await call("POST", "/api/customers", { body: { name: "Ostermann Bau Alt" }, headers: AUTH });
+  const k = await call("POST", `/api/customers/${src.data.customer.id}/contacts`, { body: { name: "Rita Alt", email: "rita@alt.example" }, headers: AUTH });
+  await call("PUT", `/api/contacts/${k.data.contact.id}`, { body: { portalAccess: "all" }, headers: AUTH });
+  const preview = await call("POST", `/api/customers/${src.data.customer.id}/merge-preview`, { body: { targetId: customer.id }, headers: AUTH });
+  assert.equal(preview.status, 200, JSON.stringify(preview.data));
+  assert.deepEqual(preview.data.preview.portalAccessRevoked, ["Rita Alt"]);
+  const merged = await call("POST", `/api/customers/${src.data.customer.id}/merge`, { body: { targetId: customer.id }, headers: AUTH });
+  assert.equal(merged.status, 200, JSON.stringify(merged.data));
+  const contacts = await call("GET", `/api/customers/${customer.id}/contacts`, { headers: AUTH });
+  const rita = contacts.data.contacts.find((x) => x.id === k.data.contact.id);
+  assert.equal(rita.portalAccess, "none");
 });
