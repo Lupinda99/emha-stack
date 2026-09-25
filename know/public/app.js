@@ -759,7 +759,15 @@ const reopenPreviewBtn = document.getElementById("reopen-preview-btn");
 let previewKeydownHandler = null;
 let previewPreviouslyFocused = null;
 
+// Die gerenderten Vorschauen unter Problem/Lösung hören nur auf "input" — nach dem Befüllen per
+// Skript (Strukturieren, Verwerfen) sonst stehen sie auf "(leer)".
+function refreshMarkdownPreviews() {
+  pContext.dispatchEvent(new Event("input"));
+  pSolution.dispatchEvent(new Event("input"));
+}
+
 function showPreview(note) {
+  refreshMarkdownPreviews();
   previewNote.textContent = note || "";
   previewNote.classList.toggle("hidden", !note);
   reopenPreviewBtn.classList.add("hidden");
@@ -799,6 +807,7 @@ function discardPreview() {
   pTags.value = "";
   pContext.value = "";
   pSolution.value = "";
+  refreshMarkdownPreviews();
   reopenPreviewBtn.classList.add("hidden");
 }
 
