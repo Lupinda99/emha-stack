@@ -195,6 +195,12 @@ Was sich am 22.09.2026 dafür geändert hat:
   `secret-exposure.test.js` hält das am Quelltext fest. Der Assistent bekam nie Passwörter
   (`buildAssistantContext` liest keine Geheimnis-Spalte) und liest Listen jetzt ohnehin maskiert.
   „Alles exportieren" schreibt „Export mit Passwörtern" bzw. „ohne Passwörter" in den Verlauf.
+  Nachzug Sicherheits-Review: ein geleertes Feld, das mit gespeichertem Passwort startete, gilt als
+  unverändert — Löschen nur über „Passwort entfernen" mit Rückfrage. WLAN-QR-Code und
+  BitLocker/LAPS-Abruf teilen den Zähler `secret-reveal` und senden `no-store`;
+  `device-secrets` steht im Papierkorb-Kundenschutz. Eine frühere Fassung eines endgültig
+  gelöschten Datensatzes ist sofort 404 (`parentExists`). Der Excel-Import prüft die VLAN-ID-
+  Eindeutigkeit (Bestand und innerhalb der Datei) vorab.
 - **Passwort-Historie** (Migration `036_secret_history.sql`, `lib/secret-history.js`): beim Ändern
   wandert das alte Chiffrat unverändert (gleiche AAD `table:field:customer`) nach
   `secret_history`, in derselben Transaktion wie das UPDATE; höchstens 10 Fassungen je Datensatz

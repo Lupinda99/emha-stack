@@ -404,13 +404,14 @@ function passwordInputHtml(id, name, value, opts = {}) {
   if (opts.revealUrl && opts.hasValue) {
     return `<div class="input-with-actions">
     <input id="${id}" name="${name}" type="password" class="mono" autocomplete="new-password" value=""
-           data-reveal-url="${escapeHtml(opts.revealUrl)}" data-pristine="true"
+           data-reveal-url="${escapeHtml(opts.revealUrl)}" data-pristine="true" data-had-value="true"
            placeholder="•••••••• (unverändert)" aria-describedby="${id}-hint">
     <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen" aria-label="Passwort anzeigen">${EYE_ICON}</button>
     <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button>
     <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Neues Passwort erzeugen" aria-label="Neues Passwort erzeugen">${KEY_ICON}</button>
   </div>
-  <p id="${id}-hint" class="muted" style="margin-top:4px">Leer lassen, um das gespeicherte Passwort zu behalten.</p>`;
+  <p id="${id}-hint" class="muted" style="margin-top:4px">Leer lassen, um das gespeicherte Passwort zu behalten.
+    <button type="button" class="btn btn-ghost btn-sm pw-clear-btn" data-target="${id}">Passwort entfernen</button></p>`;
   }
   if (isDecryptFailure(value)) {
     return `<div class="input-with-actions">
@@ -446,6 +447,10 @@ function secretBodyValue(form, name) {
   if (isPristineSecret(input)) return undefined;
   // Ohne Passwortrecht heißt leer weiterhin „nicht ändern".
   if (!meState.canViewSecrets && !input.value) return undefined;
+  // Ein Feld, das mit einem gespeicherten Passwort startete, wird durch Leeren NICHT gelöscht
+  // (versehentlich markiert und gelöscht, Browser-Autofill …) — nur über „Passwort entfernen"
+  // mit Rückfrage (Sicherheits-Review doku-passwort).
+  if (input.dataset.hadValue === "true" && !input.value) return input.dataset.clear === "true" ? "" : undefined;
   return input.value;
 }
 
@@ -463,6 +468,22 @@ function wirePasswordInputs(scopeEl) {
   scopeEl.querySelectorAll("input[data-pristine]").forEach((input) => {
     input.addEventListener("input", () => {
       input.dataset.pristine = "false";
+      if (input.value) delete input.dataset.clear;
+    });
+  });
+  // Echtes Löschen eines gespeicherten Passworts nur hier, mit Rückfrage.
+  scopeEl.querySelectorAll(".pw-clear-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const input = document.getElementById(btn.dataset.target);
+      const okClear = await stackDialog.confirm("Das gespeicherte Passwort wird beim Speichern entfernt. Die bisherige Fassung bleibt unter „Frühere Passwörter“ erhalten.", {
+        title: "Passwort entfernen?",
+        confirmLabel: "Entfernen",
+      });
+      if (!okClear) return;
+      input.value = "";
+      input.dataset.pristine = "false";
+      input.dataset.clear = "true";
+      input.placeholder = "wird beim Speichern entfernt";
     });
   });
   scopeEl.querySelectorAll(".pw-reveal-btn").forEach((btn) => {

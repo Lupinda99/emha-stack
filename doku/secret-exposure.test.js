@@ -135,3 +135,25 @@ test("Oberfläche: kein Passwort aus Listendaten, jedes Auge mit Abruf-URL", () 
     for (const c of calls) assert.match(c, /reveal/, `${file}: sensitiveWrapHtml ohne Abruf-URL: ${c.slice(0, 80)}`);
   }
 });
+
+test("Weitere Klartext-Wege: QR-Code und BitLocker/LAPS mit gemeinsamem Zähler und no-store", () => {
+  const qr = routeChunks(server).find((r) => r.path === "/api/wlans/:id/qrcode.svg");
+  assert.ok(qr, "QR-Route gefunden");
+  assert.match(qr.body, /rateLimit\.perUser\(secretRoutes\.REVEAL_PER_MINUTE, "secret-reveal"/);
+  assert.match(qr.body, /Cache-Control", "no-store"/);
+  const ds = read("device-secrets-routes.js");
+  assert.match(ds, /perUser\(REVEAL_PER_MINUTE, "secret-reveal"/);
+  assert.match(ds, /app\.post\("\/api\/device-secrets\/:id\/reveal", limiter,/);
+  assert.match(ds, /Cache-Control", "no-store"/);
+  const { lookupFor } = require("./lib/trashed-customer-guard");
+  assert.ok(lookupFor("POST", "/api/device-secrets/5/reveal"), "Papierkorb-Schutz kennt device-secrets");
+  assert.ok(lookupFor("POST", "/api/secret-history/5/reveal"), "Papierkorb-Schutz kennt secret-history");
+});
+
+test("Excel-Import prüft eindeutige Felder vorab (Bestand und innerhalb der Datei)", () => {
+  const route = routeChunks(server).find((r) => r.path === "/api/customers/:id/bulk-import/:urlSegment/commit" && r.method === "POST");
+  assert.ok(route, "Import-Route gefunden");
+  const pre = route.body.slice(0, route.body.indexOf("insertRecordRow("));
+  assert.match(pre, /seenUnique/);
+  assert.match(pre, /assertUniqueInCustomer\(target\.rt/);
+});

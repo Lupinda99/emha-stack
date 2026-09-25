@@ -84,22 +84,40 @@ async function get(db, id) {
 // endgültig geht — Papierkorb-Ablauf, Gerätezusammenführung, künftige Löschpfade — ohne dass
 // jeder davon an die Historie denken muss. WLANs und die Netzwerkübersicht liegen im Papierkorb
 // auch als Kind eines Standorts (payload.children), der Standort-Eintrag hält sie mit fest.
+// „Gibt es den Datensatz noch?" — live in der Fachtabelle ODER im Papierkorb (auch als Kind eines
+// Standorts). Dieselbe Bedingung für purgeOrphans und für den Einzelabruf einer früheren Fassung
+// (secret-routes.js): eine Fassung eines endgültig gelöschten Datensatzes ist sofort nicht mehr
+// aufdeckbar, nicht erst nach dem nächsten Aufräumlauf (Sicherheits-Review doku-passwort).
+// Liefert einen SQL-Ausdruck über den Alias h (h.table_name/h.record_id).
+function parentAliveSql(table) {
+  const t = TARGETS[table];
+  const locationChild =
+    table === "wlans"
+      ? `OR EXISTS (SELECT 1 FROM record_trash rt WHERE rt.table_name = 'locations'
+                      AND rt.payload->'children'->'wlans' @> jsonb_build_array(jsonb_build_object('id', h.record_id)))`
+      : table === "network_overview"
+        ? `OR EXISTS (SELECT 1 FROM record_trash rt WHERE rt.table_name = 'locations' AND rt.record_id = h.record_id)`
+        : "";
+  return `(EXISTS (SELECT 1 FROM ${table} x WHERE x.${t.key} = h.record_id)
+           OR EXISTS (SELECT 1 FROM record_trash rt WHERE rt.table_name = h.table_name AND rt.record_id = h.record_id)
+           ${locationChild})`;
+}
+
+async function parentExists(db, historyId) {
+  const h = await get(db, historyId);
+  if (!h || !TARGETS[h.table_name]) return false;
+  const { rows } = await db.query(
+    `SELECT ${parentAliveSql(h.table_name)} AS alive FROM secret_history h WHERE h.id = $1`,
+    [historyId]
+  );
+  return !!(rows[0] && rows[0].alive);
+}
+
 async function purgeOrphans(db) {
   let removed = 0;
-  for (const [table, t] of Object.entries(TARGETS)) {
-    const locationChild =
-      table === "wlans"
-        ? `OR EXISTS (SELECT 1 FROM record_trash rt WHERE rt.table_name = 'locations'
-                        AND rt.payload->'children'->'wlans' @> jsonb_build_array(jsonb_build_object('id', h.record_id)))`
-        : table === "network_overview"
-          ? `OR EXISTS (SELECT 1 FROM record_trash rt WHERE rt.table_name = 'locations' AND rt.record_id = h.record_id)`
-          : "";
+  for (const table of Object.keys(TARGETS)) {
     const { rowCount } = await db.query(
-      `DELETE FROM secret_history h
-        WHERE h.table_name = $1
-          AND NOT EXISTS (SELECT 1 FROM ${table} x WHERE x.${t.key} = h.record_id)
-          AND NOT (EXISTS (SELECT 1 FROM record_trash rt WHERE rt.table_name = $1 AND rt.record_id = h.record_id)
-                   ${locationChild})`,
+      `DELETE FROM secret_history h WHERE h.table_name = $1 AND NOT ${parentAliveSql(table)}`,
       [table]
     );
     removed += rowCount;
@@ -137,4 +155,4 @@ async function rekeyForTakeover(client, sourceId, targetId) {
   return { rekeyed, skipped };
 }
 
-module.exports = { KEEP, TARGETS, recordChange, prune, list, get, purgeOrphans, rekeyForTakeover };
+module.exports = { KEEP, TARGETS, recordChange, prune, list, get, parentExists, purgeOrphans, rekeyForTakeover };

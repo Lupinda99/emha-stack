@@ -189,6 +189,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, registr
     const h = await secretHistory.get(pool, Number(req.params.id));
     const kind = h ? kinds.get(h.table_name) : null;
     if (!h || !kind || h.field !== kind.field) return res.status(404).json({ error: "Nicht gefunden." });
+    // Datensatz endgültig weg (weder live noch im Papierkorb): die Fassung ist sofort tot, nicht
+    // erst nach dem nächsten purgeOrphans-Lauf.
+    if (!(await secretHistory.parentExists(pool, h.id))) return res.status(404).json({ error: "Nicht gefunden." });
     // Über den Datensatz laden, nicht nur über die Historienzeile: so gilt derselbe Kundenschutz
     // (Kunde im Papierkorb = nicht erreichbar). Liegt nur der Datensatz selbst im Papierkorb, bleibt
     // die Fassung lesbar — sie beschreibt dann den Namen aus der Historie.

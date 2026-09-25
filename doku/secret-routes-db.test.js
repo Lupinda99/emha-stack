@@ -327,6 +327,29 @@ if (!enabled) {
     assert.equal(await count(), 0);
   });
 
+  test("Historie: Datensatz endgültig gelöscht → Fassung sofort nicht mehr aufdeckbar (ohne purgeOrphans)", async () => {
+    const [{ id: lid }] = await q(
+      `INSERT INTO licenses (customer_id, produkt, bemerkung_user_passwort) VALUES ($1, 'Weg-Lizenz', $2) RETURNING id`,
+      [fx.kunde, encryptField("Weg-Alt", fieldAad("licenses", "bemerkung_user_passwort", fx.kunde))]
+    );
+    await changePassword("licenses", "bemerkung_user_passwort", lid, "Weg-Neu");
+    const [h] = await q(`SELECT id FROM secret_history WHERE table_name = 'licenses' AND record_id = $1`, [lid]);
+    // Im Papierkorb: weiter lesbar.
+    const [row] = await q(`SELECT * FROM licenses WHERE id = $1`, [lid]);
+    await q(`INSERT INTO record_trash (customer_id, table_name, record_id, payload) VALUES ($1, 'licenses', $2, $3)`, [fx.kunde, lid, JSON.stringify({ row })]);
+    await q(`DELETE FROM licenses WHERE id = $1`, [lid]);
+    let r = await call("POST", `/api/secret-history/${h.id}/reveal`, { body: {} });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.value, "Weg-Alt");
+    // Papierkorb-Eintrag weg (endgültig gelöscht), Aufräumlauf noch nicht gelaufen: 404.
+    await q(`DELETE FROM record_trash WHERE table_name = 'licenses' AND record_id = $1`, [lid]);
+    audit.length = 0;
+    r = await call("POST", `/api/secret-history/${h.id}/reveal`, { body: {} });
+    assert.equal(r.status, 404);
+    assert.ok(!r.text.includes("Weg-Alt"));
+    assert.equal(audit.length, 0);
+  });
+
   test("purgeOrphans: WLAN im Papierkorb eines Standorts behält seine Fassungen", async () => {
     const [{ id: loc2 }] = await q(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Außenstelle') RETURNING id`, [fx.kunde]);
     const [{ id: w2 }] = await q(

@@ -1821,7 +1821,10 @@ function wifiQrPayload(ssid, passwort, verschluesselung) {
   return `WIFI:T:${enc};S:${esc(ssid)};P:${enc === "nopass" ? "" : esc(passwort)};H:false;;`;
 }
 
-app.get("/api/wlans/:id/qrcode.svg", async (req, res) => {
+// Der QR-Code trägt das WLAN-Passwort im Klartext: derselbe Zähler wie der Einzelabruf (Topf
+// "secret-reveal") und no-store für jede Antwort (Sicherheits-Review doku-passwort).
+app.get("/api/wlans/:id/qrcode.svg", rateLimit.perUser(secretRoutes.REVEAL_PER_MINUTE, "secret-reveal", currentUser), async (req, res) => {
+  res.set("Cache-Control", "no-store");
   if (!getPermissions(req).canViewSecrets) return res.status(403).type("text/plain").send("Forbidden");
   const { rows } = await pool.query(`SELECT * FROM wlans WHERE id = $1`, [req.params.id]);
   if (rows.length === 0) return res.status(404).end();
@@ -5835,9 +5838,28 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) =
   const actor = currentUser(req);
   // Datumsfelder aller Zeilen VOR dem ersten INSERT prüfen (Tiefen-Audit A1, Befund 1): ein
   // unmögliches Datum in Zeile 40 soll nicht 39 geschriebene Zeilen hinterlassen.
+  // Eindeutige Felder (VLAN-ID) ebenso vorab: gegen den Bestand UND innerhalb der Datei — sonst
+  // bräche der Import an der zweiten „VLAN 10" mitten im Lauf ab (Sicherheits-Review doku-passwort).
+  const seenUnique = new Map();
   for (let i = 0; i < rows.length; i++) {
     try {
       validateRecordFields(target.rt, rows[i]);
+      const merged = { ...rows[i], ...target.defaults };
+      const uniqueValues = {};
+      for (const f of target.rt.uniqueFields || []) {
+        const kind = target.rt.fieldKinds[f];
+        const v = kind ? typedFieldValue(f, kind, merged[f]) : String(merged[f] ?? "").trim();
+        if (v === "") continue;
+        const key = `${f}:${v}`;
+        if (seenUnique.has(key)) {
+          const err = new Error(`${TYPED_FIELD_LABELS[f] || f} ${v} steht schon in Zeile ${seenUnique.get(key)} dieser Datei.`);
+          err.status = 400;
+          throw err;
+        }
+        seenUnique.set(key, i + 1);
+        uniqueValues[f] = v;
+      }
+      await assertUniqueInCustomer(target.rt, req.params.id, uniqueValues, null);
     } catch (err) {
       if (err && err.status === 400) return res.status(400).json({ error: `Zeile ${i + 1}: ${err.message}` });
       throw err;
