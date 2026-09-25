@@ -59,9 +59,6 @@
 .progress-lg + .progress-text { font-size: var(--fs-sm); color: var(--text); }
 
 /* --- Tabellenzeilen, die eine Detailansicht öffnen ------------------------------------------- */
-.data-table tr.row-link { cursor: pointer; }
-.data-table tr.row-link:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
-.data-table td .row-title { font-weight: var(--fw-semibold); }
 .data-table td .row-sub { display: block; font-size: var(--fs-xs); color: var(--muted); }
 .data-table td.actions { white-space: nowrap; text-align: right; }
 

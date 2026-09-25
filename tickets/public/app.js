@@ -889,16 +889,17 @@ function columnHeadHtml(c, sort) {
 // liegt in einer eigenen Zelle, damit es ein Fingerziel ist und nicht die Zeile öffnet.
 // `sort` ({ sort, dir }) macht die Spaltenköpfe zu Sortierknöpfen.
 function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste", sort = null } = {}) {
+  rememberTickets(tickets);
   const cols = visibleColumns({ showCustomer, showTime: selectable });
   const cls = `data-table is-cards${tablePrefs.compact ? " is-compact" : ""}`;
   return `<div class="table-wrap"><table class="${cls}">
     <caption class="sr-only">${escapeHtml(caption)}</caption>
     <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}${cols
       .map((c) => columnHeadHtml(c, sort))
-      .join("")}</tr></thead>
+      .join("")}<th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${tickets
       .map(
-        (t) => `<tr class="ticket-row" data-id="${t.id}">
+        (t) => `<tr class="ticket-row" data-id="${t.id}" data-row-menu="ticket">
       ${selectable ? `<td class="select-cell"><label class="sr-only" for="bulk-${t.id}">${escapeHtml(t.label)} auswählen</label><input type="checkbox" id="bulk-${t.id}" class="bulk-box" data-id="${t.id}"></td>` : ""}
       ${cols
         .map((c) => {
@@ -906,6 +907,7 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
           return `<td data-label="${escapeHtml(c.label)}"${classes ? ` class="${classes}"` : ""}${c.key === "title" ? ` title="${escapeHtml(t.title)}"` : ""}>${ticketCellHtml(c, t, { actions: selectable })}</td>`;
         })
         .join("")}
+      <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.label}`)}</td>
     </tr>`
       )
       .join("")}</tbody>
@@ -1298,26 +1300,11 @@ async function renderTickets() {
     : "";
   body.innerHTML = bulkBarHtml() + ticketTableHtml(data.tickets, { selectable: true, sort: { sort: ticketFilter.sort, dir: ticketFilter.dir } }) + pager;
   wireBulkBar(body);
-  body.querySelectorAll(".row-act").forEach((b) => b.addEventListener("click", async () => {
+  body.querySelectorAll(".row-act").forEach((b) => b.addEventListener("click", () => {
     const row = data.tickets.find((x) => String(x.id) === b.dataset.id);
     if (!row) return;
-    if (b.dataset.act === "add") {
-      openActivityDialog({ ticketId: row.id, ticketLabel: `${row.label} · ${row.title}`, onSaved: () => { flash(`Tätigkeit zu ${row.label} erfasst.`); render(); } });
-      return;
-    }
-    try {
-      if (timerState) {
-        if (!(await confirmDialog(`Es läuft schon eine Zeitmessung. Stoppen und für ${row.label} neu starten?`, "Neu starten"))) return;
-        // Beim Umstellen von der Liste aus nicht zum alten Ticket wegnavigieren — nur der Dialog
-        // dafür öffnet sich, das Umstellen selbst bleibt auf der Liste.
-        await stopTimerAndLog({ thenOpenTicket: false });
-      }
-      await api(`/api/tickets/${row.id}/timer/start`, { method: "POST" });
-      await refreshTimerBar();
-      flash(`Zeitmessung für ${row.label} läuft.`);
-    } catch (err) {
-      flash(err.message, "warn");
-    }
+    if (b.dataset.act === "add") addActivityFromList(row);
+    else startTimerFromList(row);
   }));
   body.querySelectorAll(".th-sort").forEach((b) => b.addEventListener("click", () => {
     const key = b.dataset.sort;
@@ -1438,22 +1425,20 @@ let boardFilter = { ...EMPTY_BOARD_FILTER };
 let boardPending = null;
 
 function boardCardHtml(t) {
+  rememberTickets([t]);
   return `<li>
-    <article class="board-card" tabindex="0" draggable="true" data-id="${t.id}" data-status="${t.status}"
+    <article class="board-card" tabindex="0" draggable="true" data-id="${t.id}" data-status="${t.status}" data-row-menu="ticket"
       aria-label="${escapeHtml(t.label)}, ${escapeHtml(t.title)}, Priorität ${PRIORITY_LABELS[t.priority] || t.priority}, Status ${STATUS_LABELS[t.status] || t.status}">
       <div class="board-card-head">
         <span class="ticket-number">${escapeHtml(t.label)}</span>
         ${priorityBadge(t.priority)}
+        <span class="no-print board-card-menu">${rowMenuButtonHtml(`Aktionen für ${t.label}`)}</span>
       </div>
-      <p class="board-card-title">${escapeHtml(t.title)}</p>
+      <p class="board-card-title"><a class="row-link" href="#/tickets/${t.id}" draggable="false" tabindex="-1">${escapeHtml(t.title)}</a></p>
       <p class="board-card-meta">${escapeHtml(t.customerName || "—")}</p>
       <p class="board-card-meta">Zuständig: ${escapeHtml(t.assigneeName || (t.teamName ? "" : "niemand"))}${teamBadgeHtml(t.teamName)}</p>
       <p class="board-card-meta">SLA-Rest: ${slaCell(t)}</p>
       ${tagListHtml(t.tags)}
-      <div class="board-card-actions no-print">
-        <button type="button" class="btn btn-ghost btn-sm board-open" data-id="${t.id}">Öffnen</button>
-        <button type="button" class="btn btn-ghost btn-sm board-move" data-id="${t.id}" data-status="${t.status}">Verschieben nach …</button>
-      </div>
       <p class="board-card-hint" hidden></p>
     </article>
   </li>`;
@@ -1564,9 +1549,6 @@ function wireBoard() {
   const live = document.getElementById("board-live");
   const cards = [...view.querySelectorAll(".board-card")];
   const statuses = meta.statuses;
-
-  view.querySelectorAll(".board-open").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); navigate(`#/tickets/${b.dataset.id}`); }));
-  view.querySelectorAll(".board-move").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); openMoveDialog(Number(b.dataset.id), b.dataset.status); }));
 
   cards.forEach((card) => {
     const id = Number(card.dataset.id);
@@ -1929,6 +1911,52 @@ function moduleUrl(slug, path, params = {}) {
   return `${base}${path}${qs ? (path.includes("?") ? "&" : "?") + qs : ""}`;
 }
 
+// --- Zeilenmenü (shared/row-menu.js): Rechtsklick und „⋯" in Liste, Übersicht und Board ---------
+// Öffnen / neuer Tab / Link kopieren kommen vom gemeinsamen Menü; hier nur, was ein Ticket
+// zusätzlich kann. Die Daten der zuletzt gezeichneten Tickets liegen in ticketsById, weil das Menü
+// nur die Zeile (data-id) bekommt.
+const ticketsById = new Map();
+function rememberTickets(list) {
+  for (const t of list) ticketsById.set(String(t.id), t);
+}
+function rowMenuButtonHtml(label) {
+  return window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : "";
+}
+function addActivityFromList(t) {
+  openActivityDialog({ ticketId: t.id, ticketLabel: `${t.label} · ${t.title}`, onSaved: () => { flash(`Tätigkeit zu ${t.label} erfasst.`); render(); } });
+}
+async function startTimerFromList(t) {
+  try {
+    if (timerState) {
+      if (!(await confirmDialog(`Es läuft schon eine Zeitmessung. Stoppen und für ${t.label} neu starten?`, "Neu starten"))) return;
+      // Beim Umstellen von der Liste aus nicht zum alten Ticket wegnavigieren — nur der Dialog
+      // dafür öffnet sich, das Umstellen selbst bleibt auf der Liste.
+      await stopTimerAndLog({ thenOpenTicket: false });
+    }
+    await api(`/api/tickets/${t.id}/timer/start`, { method: "POST" });
+    await refreshTimerBar();
+    flash(`Zeitmessung für ${t.label} läuft.`);
+  } catch (err) {
+    flash(err.message, "warn");
+  }
+}
+if (window.stackRowMenu) {
+  window.stackRowMenu.define("ticket", (row) => {
+    const t = ticketsById.get(row.dataset.id);
+    if (!t) return [];
+    const central = (customersCache.find((c) => c.id === t.customerId) || {}).centralId || null;
+    const deviceKey = t.deviceRef ? t.deviceRef.key || `g${t.deviceRef.deviceId}` : null;
+    return [
+      { label: "Tätigkeit erfassen", run: () => addActivityFromList(t) },
+      { label: "Zeit messen", run: () => startTimerFromList(t) },
+      { label: "Status ändern …", run: () => openMoveDialog(t.id, t.status) },
+      central && { label: "Kundenakte öffnen", href: moduleUrl("customers", `/#/kunden/${encodeURIComponent(central)}`) },
+      central && { label: "IT-Dokumentation des Kunden", href: moduleUrl("doku", "/#/it-doku", { customer: central }) },
+      central && deviceKey && { label: "Gerät in der Dokumentation", href: moduleUrl("doku", "/#/geraet", { customer: central, device: deviceKey }) },
+    ];
+  });
+}
+
 // Hinweis der Auto-Speicherung, der eine Neuzeichnung der Ticketakte überlebt (patch() ruft
 // render(), das die Ansicht neu baut — sonst wäre die Rückmeldung sofort wieder weg).
 let pendingAutosave = null;
@@ -2198,7 +2226,7 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
   const knowEntryItem = !isClosed
     ? ""
     : t.knowEntryId
-    ? `<a class="menu-item" role="menuitem" href="${escapeHtml(t.knowEntryUrl || "#")}" target="_blank" rel="noopener">Wissensartikel öffnen<span class="menu-hint">aus diesem Ticket</span></a>`
+    ? `<a class="menu-item" role="menuitem" href="${escapeHtml(t.knowEntryUrl || "#")}">Wissensartikel öffnen<span class="menu-hint">aus diesem Ticket</span></a>`
     : `<button type="button" class="menu-item" role="menuitem" id="m-know-entry">Als Wissensartikel übernehmen …<span class="menu-hint">KI-Entwurf in know</span></button>`;
   return `
     <button type="button" class="menu-item" role="menuitem" id="m-watch" aria-pressed="${t.watching}">${t.watching ? "Nicht mehr beobachten" : "Beobachten"}${t.watcherCount ? `<span class="menu-hint">${t.watcherCount} beobachten</span>` : ""}</button>
@@ -2866,7 +2894,7 @@ async function loadTicketShares(t) {
   } else {
     list.innerHTML = result.shares
       .map(
-        (s) => `<li><a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.title)}</a>
+        (s) => `<li><a href="${escapeHtml(s.url)}">${escapeHtml(s.title)}</a>
       <span class="badge ${s.status === "active" ? "badge-ok" : ""}">${escapeHtml(SHARE_STATUS_LABELS[s.status] || s.status)}</span></li>`
       )
       .join("");
@@ -2893,7 +2921,7 @@ async function loadRunbooks(t) {
   } else {
     list.innerHTML = linked.runs
       .map(
-        (r) => `<li><a href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.title)}</a>
+        (r) => `<li><a href="${escapeHtml(r.url)}">${escapeHtml(r.title)}</a>
       <span class="badge ${r.status === "erledigt" ? "badge-ok" : ""}">${escapeHtml(RUN_STATUS_LABELS[r.status] || r.status)}</span>
       <span class="muted">${r.progress.percent} %</span></li>`
       )
@@ -2956,7 +2984,7 @@ async function loadKnowledge(ticketId) {
     return;
   }
   list.innerHTML = data.items
-    .map((i) => `<li>${BOOK_ICON} ${i.url ? `<a href="${escapeHtml(i.url)}" target="_blank" rel="noopener">${escapeHtml(i.title)}</a>` : escapeHtml(i.title)}</li>`)
+    .map((i) => `<li>${BOOK_ICON} ${i.url ? `<a href="${escapeHtml(i.url)}">${escapeHtml(i.title)}</a>` : escapeHtml(i.title)}</li>`)
     .join("");
 }
 
@@ -3118,27 +3146,41 @@ async function renderCustomers() {
   }
   body.innerHTML = `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Kundenliste</caption>
     <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Kontakt</th><th scope="col" class="num">Offene Tickets</th><th scope="col" class="num">Aktive Verträge</th><th scope="col">Meldeformular</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-    <tbody>${rows.map((c) => `<tr>
+    <tbody>${rows.map((c) => `<tr data-row-menu="ticket-customer" data-id="${c.id}">
       <td class="mono">${c.number ? escapeHtml(c.number) : "—"}</td>
-      <td class="name-cell"><strong>${escapeHtml(c.name)}</strong>${c.active === false ? ` <span class="status-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted" style="font-size:var(--fs-xs)">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}" target="_blank" rel="noopener">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
+      <td class="name-cell"><button type="button" class="row-link customer-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.active === false ? ` <span class="status-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted" style="font-size:var(--fs-xs)">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
       <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail)}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
       <td class="num">${c.activeContracts}</td>
       <td>${c.formEnabled ? `<span class="status-ok">✓ aktiv</span>` : `<span class="status-unknown">– aus</span>`}</td>
-      <td><div class="cluster"><button type="button" class="btn btn-ghost btn-sm customer-edit-btn" data-id="${c.id}">Bearbeiten</button><button type="button" class="btn btn-ghost btn-sm customer-form-btn" data-id="${c.id}">Meldeformular</button><a class="btn btn-ghost btn-sm" href="#/monatsbericht?customer=${c.id}">Monatsbericht</a>${me.isAdmin ? `<button type="button" class="btn btn-danger btn-sm customer-delete-btn" data-id="${c.id}">Deaktivieren</button>` : ""}</div></td>
+      <td class="row-menu-cell">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}</td>
     </tr>`).join("")}</tbody>
   </table></div>`;
   body.querySelectorAll(".customer-edit-btn").forEach((b) => b.addEventListener("click", () => openCustomerDialog(customersCache.find((c) => c.id === Number(b.dataset.id)))));
-  body.querySelectorAll(".customer-form-btn").forEach((b) => b.addEventListener("click", () => openFormTokenDialog(Number(b.dataset.id))));
-  body.querySelectorAll(".customer-delete-btn").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog("Kunden wirklich deaktivieren? Das geht nur ohne Tickets. Er verschwindet aus Auswahlfeldern; seine Daten (Verträge, Leistungsnachweis) bleiben erhalten."))) return;
-    try {
-      await api(`/api/customers/${b.dataset.id}`, { method: "DELETE" });
-      render();
-    } catch (err) {
-      view.querySelector("#customers-body").insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
-    }
-  }));
+}
+// Zeilenmenü der Kundenverwaltung: was vorher als vier Knöpfe in jeder Zeile stand.
+async function deactivateCustomer(id) {
+  if (!(await confirmDialog("Kunden wirklich deaktivieren? Das geht nur ohne Tickets. Er verschwindet aus Auswahlfeldern; seine Daten (Verträge, Leistungsnachweis) bleiben erhalten."))) return;
+  try {
+    await api(`/api/customers/${id}`, { method: "DELETE" });
+    render();
+  } catch (err) {
+    view.querySelector("#customers-body")?.insertAdjacentHTML("afterbegin", `<p class="field-error">${escapeHtml(err.message)}</p>`);
+  }
+}
+if (window.stackRowMenu) {
+  window.stackRowMenu.define("ticket-customer", (row) => {
+    const c = customersCache.find((x) => String(x.id) === row.dataset.id);
+    if (!c) return [];
+    return [
+      { label: "Meldeformular", run: () => openFormTokenDialog(c.id) },
+      { label: "Monatsbericht", href: `#/monatsbericht?customer=${c.id}` },
+      { label: "Tickets dieses Kunden", href: `#/tickets?customer=${c.id}` },
+      c.centralId && { label: "Kundenakte öffnen", href: moduleUrl("customers", `/#/kunden/${encodeURIComponent(c.centralId)}`) },
+      c.centralId && { label: "IT-Dokumentation des Kunden", href: moduleUrl("doku", "/#/it-doku", { customer: c.centralId }) },
+      me.isAdmin && { label: "Deaktivieren", danger: true, run: () => deactivateCustomer(c.id) },
+    ];
+  });
 }
 
 function openCustomerDialog(existing) {

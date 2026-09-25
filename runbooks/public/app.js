@@ -341,8 +341,8 @@ function runsTableHtml(runs, { showAssignee = true } = {}) {
     <thead><tr><th scope="col">Titel</th><th scope="col">Vorlage</th><th scope="col">Kunde</th>${showAssignee ? '<th scope="col">Zuständig</th>' : ""}<th scope="col">Fällig</th><th scope="col">Fortschritt</th><th scope="col">Status</th></tr></thead>
     <tbody>${runs
       .map(
-        (r) => `<tr class="row-link" data-id="${r.id}">
-      <td><a class="row-title" href="#/runs/${r.id}">${escapeHtml(r.title)}</a>${r.subject ? `<span class="row-sub">${escapeHtml(r.subject)}</span>` : ""}</td>
+        (r) => `<tr data-id="${r.id}">
+      <td><a class="row-link" href="#/runs/${r.id}">${escapeHtml(r.title)}</a>${r.subject ? `<span class="row-sub">${escapeHtml(r.subject)}</span>` : ""}</td>
       <td>${escapeHtml(r.templateName || "—")} <span class="muted">v${r.templateVersion}</span></td>
       <td>${escapeHtml(r.customerName || "—")}</td>
       ${showAssignee ? `<td>${escapeHtml(r.assigneeName || "—")}</td>` : ""}
@@ -353,14 +353,6 @@ function runsTableHtml(runs, { showAssignee = true } = {}) {
       )
       .join("")}</tbody>
   </table></div>`;
-}
-function wireRowLinks(scope) {
-  scope.querySelectorAll("tr.row-link").forEach((row) => {
-    row.addEventListener("click", (e) => {
-      if (e.target.closest("a, button, input, select, textarea")) return;
-      navigate(`#/runs/${row.dataset.id}`);
-    });
-  });
 }
 
 // --- Übersicht ---------------------------------------------------------------------------------
@@ -419,7 +411,6 @@ async function renderOverview() {
     })
   );
   document.getElementById("ov-new-run").addEventListener("click", () => openNewRunDialog());
-  wireRowLinks(view);
 }
 
 // --- Durchläufe --------------------------------------------------------------------------------
@@ -501,7 +492,6 @@ async function renderRuns() {
   }
   body.innerHTML = runsTableHtml(data.runs);
   applyProgressWidths(body);
-  wireRowLinks(body);
 }
 
 async function openNewRunDialog(preset = {}) {
@@ -1106,7 +1096,7 @@ async function renderTemplates() {
     <tbody>${shown
       .map(
         (t) => `<tr>
-      <td><a class="row-title" href="#/templates/${t.id}">${escapeHtml(t.name)}</a>${t.description ? `<span class="row-sub">${escapeHtml(t.description.length > 90 ? t.description.slice(0, 90) + "…" : t.description)}</span>` : ""}</td>
+      <td><a class="row-link" href="#/templates/${t.id}">${escapeHtml(t.name)}</a>${t.description ? `<span class="row-sub">${escapeHtml(t.description.length > 90 ? t.description.slice(0, 90) + "…" : t.description)}</span>` : ""}</td>
       <td>${escapeHtml(t.category || "—")}</td>
       <td class="num">${t.stepCount}</td>
       <td class="num">${t.requiredCount}</td>

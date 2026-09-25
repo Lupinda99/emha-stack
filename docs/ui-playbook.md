@@ -104,12 +104,38 @@ eigene Seite zu haben. Erreichbar über Kontomenü, Dashboard unten links und Da
 Die Bereiche (Übersicht, Kunden, Service Desk …) stehen immer ausgeschrieben. Wird es eng, rücken
 sie in eine zweite Zeile — nie Zeichen ohne Wort. Unter 640 px übernimmt das Menü (Hamburger).
 
+## 7a. Listenzeilen: Klicken, Rechtsklick, Querverweise (seit 2026-09-25)
+
+Nutzerwunsch: in allen Apps dasselbe Klickverhalten. Deshalb gilt für jede Liste, deren Zeilen
+Objekte sind (Kunde, Ticket, Gerät, Zugang …):
+
+1. **Die ganze Zeile öffnet das Objekt.** Dafür steht im Namen ein `.row-link`: ein echter
+   `<a href>`, wenn das Objekt eine eigene Seite hat (Strg-Klick, Mittelklick und „Link in neuem
+   Tab" gehen dann von selbst), ein `<button class="row-link">`, wenn es im Dialog öffnet. Nie ein
+   Klick-Zuhörer auf `<tr>` und kein `tabindex` auf der Zeile. Karten außerhalb einer Tabelle
+   (Board-Karte) tragen `data-row-menu` und einen `.row-link`, dann gilt dieselbe Fläche.
+2. **Rechtsklick und „⋯" öffnen dasselbe Zeilenmenü** (`shared/row-menu.js`). Reihenfolge fest:
+   Öffnen · In neuem Tab öffnen · Link kopieren — Einträge der App (`stackRowMenu.define`) —
+   Gefährliches zuletzt (Papierkorb, Deaktivieren). Der „⋯"-Knopf steht als letzte Spalte
+   (`td.row-menu-cell`, `stackRowMenu.buttonHtml(label)`). Keine weiteren Einzelknöpfe
+   (Stift, ×, „Öffnen") in der Zeile — Ausnahme sind Schnellaktionen, die man in der Liste
+   ständig braucht (Zeit erfassen in tickets). Umschalt+Rechtsklick, Rechtsklick in Felder, auf
+   andere Links und auf markierten Text geben weiter das Browsermenü.
+3. **Querverweise im selben Tab.** Links in ein anderes Modul (Kundenakte, Tickets, Geräteakte,
+   Wissen …) öffnen im selben Tab; wer einen neuen will, nimmt Strg-Klick oder das Zeilenmenü.
+   Neuer Tab nur für Adressen nach außen (Kunden-Website, frei eingetragene URL), für Ausgaben
+   zum Drucken (Notfallblatt) und für Links aus einem offenen Dialog heraus (sonst ginge die
+   Eingabe verloren).
+4. **Jede Kundenansicht führt in die anderen Module:** Kundenakte, IT-Dokumentation, Tickets
+   dieses Kunden, Neues Ticket — im Mehr-Menü der Kopfzeile und im Zeilenmenü der Kundenliste.
+
 ## 8. Automatisch geprüft
 
 `scripts/test/ui-conventions.test.js` läuft in jeder CI (Abschnitt „Modulübergreifend") und
 lehnt ab: `alert/confirm/prompt` in Browser-Code, App-Seiten ohne `shared/dialog.js` vor
-`app-shell.js`, Apps mit Shell ohne `.view-header`, Ankreuzfeld-Gestaltung in App-CSS. Schlägt
-die Prüfung fehl, wird der Code angepasst, nicht die Prüfung.
+`app-shell.js`, Apps mit Shell ohne `.view-header`, Ankreuzfeld-Gestaltung in App-CSS,
+App-Seiten ohne `shared/row-menu.js`, klickbare Tabellenzeilen per `tabindex`/Klick-Zuhörer statt
+`.row-link` (7a). Schlägt die Prüfung fehl, wird der Code angepasst, nicht die Prüfung.
 
 ## 9. Ablauf für Änderungen
 

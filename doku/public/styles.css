@@ -633,25 +633,6 @@ button.summary-row:hover { background: var(--accent-wash); }
 .sortable-table th .th-sort:hover { color: var(--accent); }
 .sort-arrow { color: var(--accent); font-size: 0.8em; }
 
-/* Zeilenmenü "⋯": wird an <body> gehängt und per JS positioniert, deshalb
-   position:fixed — innerhalb der Zeile würde es vom waagerechten Bildlauf der
-   Tabelle abgeschnitten. */
-.row-more-menu {
-  position: fixed;
-  min-width: 220px;
-  max-width: 320px;
-  padding: var(--space-2) var(--space-3);
-}
-.row-more-menu .rmm-field { padding: var(--space-1) 0; border-bottom: 1px solid var(--border); }
-.row-more-menu .rmm-field:last-child { border-bottom: none; }
-.row-more-menu .rmm-label { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 1px; }
-.row-more-menu .rmm-value { font-size: var(--fs-sm); color: var(--text); word-break: break-word; }
-
-/* Ein Name in der Zeile, der ein Öffnen auslöst, soll nicht wie ein
-   Browserlink aussehen — das bricht die Tabelle optisch auf. */
-.rt-row-open { color: var(--text); font-weight: var(--fw-semibold); text-decoration: none; }
-.rt-row-open:hover { color: var(--accent); text-decoration: underline; }
-
 .rt-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
 .rt-result-count { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
 
@@ -967,6 +948,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 :root[data-theme="dark"] .dev-group { box-shadow: 0 4px 8px -4px rgba(0, 0, 0, 0.6); }
 
 .dev-item {
+  text-decoration: none;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1615,19 +1597,6 @@ tr.is-disabled td { opacity: .55; }
 }
 
 /* --- Runde 3, Paket C: IP-Plan, Reifegrad, Zeilenaktionen ------------------------------------ */
-
-/* Aktionen am Fuß des "⋯"-Zeilenmenüs (Off-/Onboarding-Checkliste). Abgesetzt von den
-   Detailfeldern darüber, damit ein Klick nicht versehentlich dort landet, wo sonst nur gelesen
-   wird. Die Trennlinie liefert die Unterkante des letzten Detailfelds — hier keine zweite. */
-.row-more-menu .rmm-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-1);
-  margin-top: var(--space-2);
-}
-.row-more-menu .rmm-actions:first-child { margin-top: 0; }
-.row-more-menu .rmm-action { justify-content: flex-start; text-align: left; }
 
 /* IP-Plan (Spec §6.1). Die Zusammenfassung ist eine Zeile aus Zahlen mit Trennpunkten; bei 390 px
    bricht sie um, statt die Seite breiter zu machen. */

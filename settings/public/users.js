@@ -31,8 +31,6 @@
 .su-section > h3 { margin: 0 0 var(--space-3); font-size: var(--fs-sm); }
 .su-toolbar .field { min-width: 0; }
 .su-search { flex: 1 1 220px; max-width: 480px; }
-.su-open { background: none; border: 0; padding: 0; margin: 0; font: inherit; font-weight: var(--fw-semibold); color: inherit; text-align: left; cursor: pointer; }
-.su-open:hover { color: var(--accent); text-decoration: underline; }
 .su-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .su-nowrap { white-space: nowrap; }
 .su-result:not(:empty) { margin-bottom: var(--space-4); }
@@ -237,7 +235,7 @@
               ${rows
                 .map(
                   (u) => `<tr data-pk="${esc(u.pk)}">
-                <th scope="row"><button type="button" class="su-open" data-pk="${esc(u.pk)}">${esc(u.name || u.username)}</button>${u.readonly ? ' <span class="badge">nur lesend</span>' : ""}</th>
+                <th scope="row"><button type="button" class="row-link su-open" data-pk="${esc(u.pk)}">${esc(u.name || u.username)}</button>${u.readonly ? ' <span class="badge">nur lesend</span>' : ""}</th>
                 <td class="mono su-col-user">${esc(u.username)}</td>
                 <td class="su-col-email">${esc(u.email) || '<span class="muted">–</span>'}</td>
                 <td class="su-nowrap">${statusCell(u)}</td>
@@ -249,11 +247,11 @@
             </tbody>
           </table>
         </div>`;
-      list.querySelectorAll("tbody tr").forEach((tr) => {
-        tr.addEventListener("click", (e) => {
-          if (e.target.closest("button") && !e.target.closest(".su-open")) return;
-          const u = state.data.users.find((x) => String(x.pk) === tr.dataset.pk);
-          if (u) openPanel(u, tr.querySelector(".su-open"));
+      // Die ganze Zeile öffnet über den Zeilen-Link (.row-link, Playbook 7a) — kein Zuhörer auf <tr>.
+      list.querySelectorAll(".su-open").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const u = state.data.users.find((x) => String(x.pk) === btn.dataset.pk);
+          if (u) openPanel(u, btn);
         });
       });
     }

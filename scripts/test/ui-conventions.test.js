@@ -99,3 +99,26 @@ test("Ankreuzfelder werden nur zentral gestaltet (Größe über --check-size)", 
   }
   assert.deepEqual(bad, [], "Ankreuzfelder nicht in App-CSS umgestalten; für eine andere Größe --check-size setzen");
 });
+
+test("jede App-Seite mit Shell lädt shared/row-menu.js (Zeilenmenü, Playbook 7a)", () => {
+  const bad = [];
+  for (const f of appPages) {
+    const s = fs.readFileSync(f, "utf8");
+    if (s.includes("/shared/app-shell.js") && !s.includes("/shared/row-menu.js")) bad.push(rel(f));
+  }
+  assert.deepEqual(bad, []);
+});
+
+test("Tabellenzeilen öffnen über .row-link, nicht über tabindex oder Klick-Zuhörer auf <tr> (Playbook 7a)", () => {
+  // Eine Zeile mit tabindex ist fast immer eine per Skript klickbare Zeile — ohne echten Link gehen
+  // Strg-Klick, Mittelklick und „In neuem Tab öffnen" nicht, und das Zeilenmenü findet kein Ziel.
+  const trTabindex = /<tr\b[^>]*\btabindex=/;
+  const rowClick = /\b(row|tr)\.addEventListener\(\s*["'](click|dblclick)["']/;
+  const hits = [];
+  for (const f of browserJs) {
+    for (const [n, line] of codeLines(f)) {
+      if (trTabindex.test(line) || rowClick.test(line)) hits.push(`${rel(f)}:${n}: ${line.trim().slice(0, 100)}`);
+    }
+  }
+  assert.deepEqual(hits, [], "Name der Zeile als <a class=\"row-link\" href> (eigene Seite) oder <button class=\"row-link\"> (Dialog)");
+});

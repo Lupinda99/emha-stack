@@ -567,17 +567,6 @@ function togglePortlessFields(typeSelect, portsFieldset) {
   portsFieldset.hidden = hide;
 }
 
-// A record-list row's "⋯" popover (see renderRecordListSection) is appended to <body>, not to
-// the table, so it survives its own container being torn down on the next render — close it on
-// every navigation, not just on outside-click, or it's left floating over the new page.
-let openRowMoreMenu = null;
-let openRowMoreMenuBtn = null;
-function closeRowMoreMenu() {
-  if (openRowMoreMenu) openRowMoreMenu.remove();
-  openRowMoreMenu = null;
-  openRowMoreMenuBtn = null;
-}
-
 // --- Router ---
 // Read by shared/assistant-widget.js on every message it sends, so the assistant backend can scope
 // its context down to "what the user is currently looking at" instead of always sending every
@@ -600,7 +589,6 @@ window.opsAssistantAllowedActions = [
 ];
 
 function route() {
-  closeRowMoreMenu();
   // Eine offene Portauswahl im Schrank-Editor gehört an die jeweilige Seite — beim Verlassen
   // (auch per Zurück-Link, nicht nur Esc) verfällt sie, statt unsichtbar hängen zu bleiben.
   if (pendingPortId !== null) pendingPortId = null;
@@ -788,6 +776,30 @@ function moreMenuItemHtml(it) {
   }
   return `<button type="button" class="${cls}" role="menuitem"${it.id ? ` id="${it.id}"` : ""}>${escapeHtml(it.label)}</button>`;
 }
+
+// Wege in die anderen Module für einen Kunden — dieselben Einträge im Mehr-Menü der Übersicht,
+// der Kundenseite und im Zeilenmenü der Kundenliste. Im selben Tab (Playbook „Listenzeilen":
+// Links innerhalb der Suite öffnen nie einen neuen Tab; wer einen will, nimmt Strg-Klick).
+function stackModuleUrl(slug, path, centralId) {
+  const base = window.stack && window.stack.url ? window.stack.url(slug) : "";
+  return base ? `${String(base).replace(/\/+$/, "")}${path}${centralId ? `?customer=${encodeURIComponent(centralId)}` : ""}` : "";
+}
+function customerModuleItems(centralId) {
+  if (!centralId) return [];
+  return [
+    { group: "In anderen Modulen" },
+    { label: "Kundenakte (Kundenstamm)", href: stackModuleUrl("customers", `/#/kunden/${encodeURIComponent(centralId)}`) },
+    { label: "Tickets dieses Kunden", href: stackModuleUrl("tickets", "/#/tickets", centralId) },
+    { label: "Neues Ticket", href: stackModuleUrl("tickets", "/#/new", centralId) },
+  ].filter((it) => it.group || it.href);
+}
+if (window.stackRowMenu) {
+  window.stackRowMenu.define("doku-customer", (row) => [
+    { label: "Übersicht (Kennzahlen, Standorte, Agent)", href: `#/kunden/${row.dataset.customerId}` },
+    { label: "Geräte", href: `#/kunden/${row.dataset.customerId}/geraete` },
+    ...customerModuleItems(row.dataset.central).filter((it) => !it.group),
+  ]);
+}
 function toolsMenuHtml(items, options) {
   const key = (options && options.id) || "tools";
   const label = (options && options.label) || "Mehr";
@@ -836,35 +848,6 @@ function notfallblattMenuItems(customerId) {
   ];
 }
 
-// Same outside-click/Escape-close pattern for the row "⋯" popover — registered once, not inside
-// renderRecordListSection (see closeRowMoreMenu above for why).
-document.addEventListener("click", (ev) => {
-  if (openRowMoreMenu && !openRowMoreMenu.contains(ev.target) && !ev.target.closest(".row-more-btn")) {
-    closeRowMoreMenu();
-  }
-});
-document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape") closeRowMoreMenu();
-});
-// Platzierung wie beim gemeinsamen Mehr-Menü (shared/more-menu.js): unter dem Knopf, oder darüber,
-// wenn unten nicht genug Platz ist; passt es nirgends ganz, begrenzt und scrollbar. Folgt beim
-// Scrollen (auch der Tabelle) und bei Größenänderung.
-function placeRowMoreMenu() {
-  if (!openRowMoreMenu) return;
-  if (!document.contains(openRowMoreMenuBtn)) return closeRowMoreMenu();
-  if (window.stackMoreMenu && window.stackMoreMenu.placeAt) {
-    window.stackMoreMenu.placeAt(openRowMoreMenuBtn, openRowMoreMenu);
-    return;
-  }
-  const rect = openRowMoreMenuBtn.getBoundingClientRect();
-  openRowMoreMenu.style.top = `${rect.bottom + 4}px`;
-  openRowMoreMenu.style.left = `${Math.max(8, rect.right - openRowMoreMenu.offsetWidth)}px`;
-}
-window.addEventListener("scroll", (ev) => {
-  if (openRowMoreMenu && !(ev.target instanceof Node && openRowMoreMenu.contains(ev.target))) placeRowMoreMenu();
-}, true);
-window.addEventListener("resize", placeRowMoreMenu);
-
 // --- Kundenliste ---
 // showInactive: modulweiter Zustand statt in localStorage — bewusst flüchtig (Kap. 21, Theme ist
 // die einzige Einstellung, die im Cookie überlebt); ein Neuladen zeigt wieder nur aktive Kunden.
@@ -900,9 +883,10 @@ function rmmButtonHtml(customerId) {
   return `<a class="btn btn-secondary" href="${href}" title="${customerId ? "RMM dieses Kunden" : "RMM-Übersicht"}">${RMM_BTN_ICON} RMM</a>`;
 }
 
-// Kleines Symbol „im RMM" an Geräten mit Agent; Klick öffnet das Gerät mit seinen Werkzeugen.
-function rmmDeviceLinkHtml(customerId, deviceId, name, agentLabel) {
-  return `<a class="rmm-device-link" href="#/kunden/${customerId}/geraete/${deviceId}?tab=werkzeuge" title="Im RMM öffnen${agentLabel ? ` (${escapeHtml(agentLabel)})` : ""}">${RMM_BTN_ICON}<span class="sr-only">Im RMM: </span>${escapeHtml(name)}</a>`;
+// Kleines Symbol „im RMM" an Geräten mit Agent; Klick öffnet das Gerät mit seinen Werkzeugen. Der
+// Name steht daneben als eigener Zeilen-Link (Geräteakte), deshalb hier nur das Symbol.
+function rmmDeviceLinkHtml(customerId, deviceId, agentLabel) {
+  return `<a class="rmm-device-link" href="#/kunden/${customerId}/geraete/${deviceId}?tab=werkzeuge" title="Im RMM öffnen${agentLabel ? ` (${escapeHtml(agentLabel)})` : ""}">${RMM_BTN_ICON}<span class="sr-only">Im RMM öffnen</span></a>`;
 }
 
 // Reiter der Startansicht (Übersicht-Runde 2026-09-22): „Kunden · RMM". Echte Links statt eines
@@ -960,7 +944,8 @@ async function renderCustomerList() {
   // Schränke, Beschreibung höchstens eine Zeile. Die ganze Karte führt auf die Kundenseite — vorher
   // standen dort zwei Knöpfe („Doku", „Schränke"); die Schränke sind jetzt ein Reiter der Kundenseite.
   const customerRowHtml = (c) => `
-        <a class="list-row kunde-karte" data-customer-row href="#/kunden/${c.id}/it-doku"
+        <a class="list-row kunde-karte" data-customer-row href="#/kunden/${c.id}/it-doku" data-row-menu="doku-customer"
+           data-customer-id="${c.id}" data-central="${escapeHtml(c.central_id || "")}"
            data-name="${escapeHtml((c.name + " " + (c.number || "")).toLowerCase())}">
           <span class="kunde-karte-kopf">
             <span class="name">${escapeHtml(c.name)}</span>
@@ -1658,15 +1643,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
           { label: "Abläufe", href: `#/ablauf?kunde=${customerId}` },
           { label: "Änderungsverlauf", href: `#/verlauf/${customerId}` },
           ...notfallblattMenuItems(customerId),
-          ...(customer.central_id
-            ? [
-                {
-                  label: "Im Kundenstamm öffnen",
-                  href: (window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id),
-                  newTab: true,
-                },
-              ]
-            : []),
+          ...customerModuleItems(customer.central_id),
           { group: "Werkzeuge" },
           { label: "Daten importieren", id: "dash-import-btn" },
           { label: "Alles exportieren", id: "dash-export-all-btn" },
@@ -3663,9 +3640,6 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
   // EINE kontextabhängige Hauptaktion (setzt der gerade offene Reiter, siehe setItDokuTabActions)
   // und EIN Mehr-Menü. Vorher standen hier sechs Einzelknöpfe (Schränke, Verbindungen, Verlauf,
   // Fristen, Drucken, Werkzeuge) — die Schränke sind jetzt ein Reiter, der Rest steht im Menü.
-  const kundenstammUrl = customer.central_id
-    ? (window.stack && window.stack.url ? window.stack.url("customers") : "") + "#/kunden/" + encodeURIComponent(customer.central_id)
-    : "";
   view.innerHTML = `
     <div class="view-header no-print">
       <div>
@@ -3688,6 +3662,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
             { label: "IP-Plan", id: "itdoku-ipplan-btn" },
             { label: "Doku-Reifegrad", id: "itdoku-reifegrad-btn" },
             { label: "Checklisten (On-/Offboarding)", id: "itdoku-checklists-btn" },
+            ...customerModuleItems(customer.central_id),
             { group: "Ausgeben" },
             { label: "Drucken / Exportieren", id: "itdoku-print-btn" },
             ...notfallblattMenuItems(customerId),
@@ -3696,7 +3671,6 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
             ...(meState.canWrite ? [{ label: "Daten importieren", id: "itdoku-import-btn" }] : []),
             ...(meState.canWrite ? [{ label: "Standort anlegen", id: "itdoku-new-location-btn" }] : []),
             { label: "Papierkorb", id: "itdoku-trash-btn" },
-            ...(kundenstammUrl ? [{ label: "Im Kundenstamm öffnen", href: kundenstammUrl, newTab: true }] : []),
             ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "itdoku-edit-customer-btn" }] : []),
             ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "itdoku-delete-customer-btn", danger: true }] : []),
           ],
@@ -5124,7 +5098,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   ];
   // Aktionen im "⋯"-Menü einer einzelnen Zeile (Spec §6.4). Seltene Handlungen, die genau EINEN
   // Datensatz betreffen — sie gehören nicht als weiterer Knopf in jede Zeile. `run` bekommt den
-  // Datensatz und schließt das Menü selbst nicht: das erledigt closeRowMoreMenu im Aufrufer.
+  // Datensatz; das Menü schließt shared/row-menu.js selbst.
   const rowActions =
     rt.key === "users" && meState.canWrite
       ? [
@@ -5209,6 +5183,20 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     });
   }
 
+  // Die Namensspalte ist der Zeilen-Link (Playbook „Listenzeilen"): ein Gerät hat mit der
+  // Geräteakte eine eigene Seite (echter Link, Strg-Klick = neuer Tab), ein IT-Benutzer seine
+  // Detailansicht, alles andere öffnet im Bearbeiten-Dialog. Ohne Schreibrecht gibt es dort nichts
+  // zu öffnen — die Felder, die in der Tabelle fehlen, zeigt das Zeilenmenü.
+  function recordNameHtml(item) {
+    const label = escapeHtml(item[rt.nameField] || rt.entityLabel || "—");
+    if (rt.key === "general-devices") {
+      const a = rmmAgentsByDevice.get(item.id);
+      const rmm = a ? ` ${rmmDeviceLinkHtml(customerId, item.id, `Agent ${a.agent_version || ""}`.trim())}` : "";
+      return `<a class="row-link" href="#/kunden/${customerId}/geraet/g${item.id}">${label}</a>${rmm}`;
+    }
+    if (rt.key === "users") return `<button type="button" class="row-link rt-row-open">${label}</button>`;
+    return meState.canWrite ? `<button type="button" class="row-link rt-row-edit">${label}</button>` : label;
+  }
   function cellHtml(f, item) {
     if (f.name === "__tags") return `<td>${tagBadgesHtml(item.tags)}</td>`;
     if (f.sensitive) return `<td class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!item[f.name])}</td>`;
@@ -5219,12 +5207,8 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     if (f.type === "device-select") return `<td>${linkedDeviceBadge(item[f.name])}</td>`;
     if (f.type === "general-device-select") return `<td>${linkedGeneralDeviceBadge(item[f.name], customerId)}</td>`;
     if (f.type === "location-select") return `<td>${locationBadge(item[f.name])}</td>`;
-    if (rt.key === "users" && f.name === rt.nameField) return `<td><a href="#" class="rt-row-open">${escapeHtml(item[f.name] || "")}</a></td>`;
+    if (f.name === rt.nameField) return `<td>${recordNameHtml(item)}</td>`;
     if (rt.key === "general-devices" && f.name === "username") return `<td>${escapeHtml(displayUsername(item[f.name]))}</td>`;
-    if (rt.key === "general-devices" && f.name === rt.nameField && rmmAgentsByDevice.has(item.id)) {
-      const a = rmmAgentsByDevice.get(item.id);
-      return `<td>${rmmDeviceLinkHtml(customerId, item.id, item[f.name] || "", `Agent ${a.agent_version || ""}`.trim())}</td>`;
-    }
     if (f.type === "url")
       return `<td>${
         item[f.name] ? `<a href="${escapeHtml(item[f.name])}" target="_blank" rel="noopener noreferrer" class="device-know-link">Öffnen</a>` : ""
@@ -5345,24 +5329,12 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     tbody.innerHTML = rows
       .map(
         (item) => `
-        <tr data-id="${item.id}">
+        <tr data-id="${item.id}" data-row-menu="doku-record-${rt.key}">
           ${meState.canWrite ? `<td class="select-cell"><input type="checkbox" class="rt-select"></td>` : ""}
           ${columns.map((c) => cellHtml(c.field, item)).join("")}
-          <td style="white-space:nowrap;">
-            ${
-              compactFields.length > 0 || rowActions.length > 0
-                ? `<button class="btn-icon row-more-btn" title="${
-                    rowActions.length > 0 ? "Weitere Details und Aktionen" : "Weitere Details"
-                  }">⋯</button>`
-                : ""
-            }
-            ${
-              meState.canWrite
-                ? `<button class="btn-icon rt-edit-btn" title="Bearbeiten"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></button>
-            <button class="btn-icon is-danger rt-delete-btn" title="Löschen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>`
-                : ""
-            }
-          </td>
+          <td class="row-menu-cell">${
+            window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${item[rt.nameField] || rt.entityLabel}`) : ""
+          }</td>
         </tr>`
       )
       .join("");
@@ -5746,76 +5718,58 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       const item = items.find((i) => String(i.id) === id);
       return item ? item[field] : "";
     });
-    table.querySelectorAll(".rt-edit-btn").forEach((btn) => {
+    const itemOf = (el) => items.find((i) => String(i.id) === el.closest("tr").dataset.id);
+    table.querySelectorAll(".rt-row-edit").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const id = btn.closest("tr").dataset.id;
-        openRecordDialog(items.find((i) => String(i.id) === id));
+        const item = itemOf(btn);
+        if (item) openRecordDialog(item);
       });
     });
-    table.querySelectorAll(".rt-delete-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const id = btn.closest("tr").dataset.id;
-        const item = items.find((i) => String(i.id) === id);
-        const label = item[rt.nameField] || rt.entityLabel;
-        if (!await stackDialog.confirm(`„${label}" in den Papierkorb legen? Der Eintrag lässt sich 30 Tage lang wiederherstellen.`)) return;
-        await api(`/api/${rt.key}/${id}`, { method: "DELETE" });
-        showTrashToast();
-        renderRecordListSection(container, customerId, rt);
-      });
-    });
-    table.querySelectorAll(".rt-row-open").forEach((a) => {
-      a.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        const id = a.closest("tr").dataset.id;
-        const item = items.find((i) => String(i.id) === id);
+    table.querySelectorAll(".rt-row-open").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const item = itemOf(btn);
         if (item) openUserDetail(item, customerId, () => openRecordDialog(item));
       });
     });
-    // "⋯" popover for the compact columns (see compactFieldValueHtml/closeRowMoreMenu) — appended
-    // to <body> and positioned via getBoundingClientRect so it never gets clipped by the table's
-    // own overflow-x:auto wrapper, which a CSS-only (position:absolute inside the row) popover would be.
-    table.querySelectorAll(".row-more-btn").forEach((btn) => {
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        const reopening = openRowMoreMenuBtn === btn;
-        closeRowMoreMenu();
-        if (reopening) return;
-        const id = btn.closest("tr").dataset.id;
-        const item = items.find((i) => String(i.id) === id);
-        if (!item) return;
-        const menu = document.createElement("div");
-        menu.className = "menu row-more-menu";
-        menu.innerHTML =
-          compactFields
-            .map(
-              (f) => `
-          <div class="rmm-field">
+    table.querySelectorAll(".rt-select").forEach((cb) => cb.addEventListener("change", updateBulkButtons));
+  }
+
+  // Zeilenmenü (shared/row-menu.js), gleich für Rechtsklick und „⋯": oben die Felder, die in der
+  // Tabelle keinen Platz haben, darunter Bearbeiten, die seltenen Einzelaktionen (rowActions) und
+  // zuletzt der Papierkorb. Je Datentyp eine eigene Art, damit das Menü die Daten dieser Liste sieht;
+  // beim nächsten Zeichnen wird sie mit den neuen Daten ersetzt.
+  async function trashRecord(item) {
+    const label = item[rt.nameField] || rt.entityLabel;
+    if (!(await stackDialog.confirm(`„${label}" in den Papierkorb legen? Der Eintrag lässt sich 30 Tage lang wiederherstellen.`))) return;
+    await api(`/api/${rt.key}/${item.id}`, { method: "DELETE" });
+    showTrashToast();
+    renderRecordListSection(container, customerId, rt);
+  }
+  if (window.stackRowMenu) {
+    window.stackRowMenu.define(`doku-record-${rt.key}`, (row) => {
+      const item = items.find((i) => String(i.id) === row.dataset.id);
+      if (!item) return [];
+      const details = compactFields
+        .map(
+          (f) => `<div class="rmm-field">
             <div class="rmm-label">${escapeHtml(f.label)}</div>
             <div class="rmm-value">${compactFieldValueHtml(f, item, customerId)}</div>
-          </div>
-        `
-            )
-            .join("") +
-          (rowActions.length === 0
-            ? ""
-            : `<div class="rmm-actions">${rowActions
-                .map((a, i) => `<button type="button" class="btn btn-ghost btn-sm rmm-action" data-action="${i}">${escapeHtml(a.label)}</button>`)
-                .join("")}</div>`);
-        document.body.appendChild(menu);
-        wireSensitiveDisplays(menu, (field) => item[field]);
-        menu.querySelectorAll(".rmm-action").forEach((b) => {
-          b.addEventListener("click", () => {
-            const action = rowActions[Number(b.dataset.action)];
-            closeRowMoreMenu();
-            if (action) action.run(item);
-          });
-        });
-        openRowMoreMenu = menu;
-        openRowMoreMenuBtn = btn;
-        placeRowMoreMenu();
-      });
+          </div>`
+        )
+        .join("");
+      // Wo die Zeile nicht selbst den Dialog öffnet (Gerät → Geräteakte, Benutzer → Detail),
+      // steht Bearbeiten als eigener Eintrag.
+      const editSeparately = rt.key === "general-devices" || rt.key === "users";
+      return {
+        details,
+        afterRender: (menu) => wireSensitiveDisplays(menu, (field) => item[field]),
+        items: [
+          meState.canWrite && editSeparately && { label: "Bearbeiten", run: () => openRecordDialog(item) },
+          ...rowActions.map((a) => ({ label: a.label, run: () => a.run(item) })),
+          meState.canWrite && { label: "In den Papierkorb", danger: true, run: () => trashRecord(item) },
+        ],
+      };
     });
-    table.querySelectorAll(".rt-select").forEach((cb) => cb.addEventListener("change", updateBulkButtons));
   }
 
   drawRows();
@@ -7107,6 +7061,19 @@ Promise.all([loadMe(), domReady]).then(() => route());
 
 let deviceViewState = { customerId: null, items: [], filter: "", total: 0 };
 const DEVICE_PAGE_SIZE = 100;
+// Zeilenmenü der Geräteliste links (shared/row-menu.js) — Öffnen / neuer Tab / Link kopieren
+// kommen vom gemeinsamen Menü.
+if (window.stackRowMenu) {
+  window.stackRowMenu.define("doku-rmm-device", (row) => {
+    const cid = deviceViewState.customerId;
+    const id = row.dataset.deviceId;
+    return [
+      { label: "Geräteakte", href: `#/kunden/${cid}/geraet/g${id}` },
+      { label: "Werkzeuge (Fernzugriff, Skripte)", href: `#/kunden/${cid}/geraete/${id}?tab=werkzeuge` },
+      { label: "In der Tabelle bearbeiten", href: `#/kunden/${cid}/it-doku?tab=general-devices&open=${id}` },
+    ];
+  });
+}
 
 // Wann gilt ein Gerät als "meldet sich"? Bis der Collector regelmäßig läuft
 // (Stufe 2) ist last_seen_at der Zeitpunkt des letzten Importlaufs, danach der
@@ -7283,14 +7250,15 @@ function renderDeviceRail(selectedId) {
         .map((d) => {
           const st = deviceStatus(d);
           const selected = String(d.id) === String(selectedId);
-          return `<li><button type="button" class="dev-item" data-device-id="${d.id}"
+          return `<li><a class="dev-item" data-device-id="${d.id}" data-row-menu="doku-rmm-device"
+                       href="#/kunden/${deviceViewState.customerId}/geraete/${d.id}"
                        aria-current="${selected}" title="${escapeHtml(st.label)}">
             <span class="dot ${st.dot}" aria-hidden="true"></span>
             <span class="dev-item-name">${escapeHtml(d.name)}</span>
             ${d.agent_id ? `<span class="dev-item-rmm" title="Im RMM (Agent)">${RMM_BTN_ICON}<span class="sr-only">im RMM</span></span>` : ""}
             ${d.geraetetyp ? `<span class="dev-item-type">${escapeHtml(d.geraetetyp)}</span>` : ""}
             ${d.pending_suggestions ? `<span class="dev-item-badge" title="${d.pending_suggestions} erkannte Änderungen">${d.pending_suggestions}</span>` : ""}
-          </button></li>`;
+          </a></li>`;
         })
         .join("");
       return `<li class="dev-group">${escapeHtml(location)}</li>${rows}`;
@@ -7310,11 +7278,6 @@ function renderDeviceRail(selectedId) {
     list.scrollTop = Math.max(0, top);
   }
 
-  for (const btn of list.querySelectorAll(".dev-item")) {
-    btn.addEventListener("click", () => {
-      window.location.hash = `/kunden/${deviceViewState.customerId}/geraete/${btn.dataset.deviceId}`;
-    });
-  }
 }
 
 // --- Detailansicht eines Geräts --------------------------------------------------------------

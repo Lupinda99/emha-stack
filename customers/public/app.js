@@ -373,21 +373,34 @@ async function loadCustomerList() {
   }
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
     <caption class="sr-only">Kundenliste, ${data.customers.length} Einträge — Zeile öffnet die Kundenakte</caption>
-    <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Ansprechpartner</th><th scope="col">Tags</th><th scope="col">Status</th></tr></thead>
-    <tbody>${data.customers.map((c) => `<tr class="customer-row" data-id="${escapeHtml(c.id)}" tabindex="0">
+    <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Ansprechpartner</th><th scope="col">Tags</th><th scope="col">Status</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <tbody>${data.customers.map((c) => `<tr class="customer-row" data-id="${escapeHtml(c.id)}" data-row-menu="customer">
       <td class="mono num-cell">${escapeHtml(c.number || "—")}</td>
-      <td><strong>${escapeHtml(c.name)}</strong>${c.shortName ? `<br><span class="muted small">${escapeHtml(c.shortName)}</span>` : ""}</td>
+      <td><a class="row-link" href="#/kunden/${encodeURIComponent(c.id)}">${escapeHtml(c.name)}</a>${c.shortName ? `<br><span class="muted small">${escapeHtml(c.shortName)}</span>` : ""}</td>
       <td>${escapeHtml(c.city || "—")}</td>
       <td>${c.primaryContact ? `${escapeHtml(c.primaryContact.name)}${c.contactCount > 1 ? ` <span class="muted small">+${c.contactCount - 1}</span>` : ""}` : '<span class="is-empty">—</span>'}</td>
       <td>${tagChips(c.tags)}</td>
       <td>${statusBadge(c.status)}</td>
+      <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}</td>
     </tr>`).join("")}</tbody>
   </table></div>`;
-  body.querySelectorAll(".customer-row").forEach((row) => {
-    const go = () => navigate(`#/kunden/${row.dataset.id}`);
-    row.addEventListener("click", go);
-    row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
-  });
+}
+
+// Zeilenmenü (shared/row-menu.js): Öffnen / neuer Tab / Link kopieren kommen vom gemeinsamen Menü,
+// hier die Wege in die anderen Module — dieselben, die die Kacheln der Kundenakte nehmen.
+function customerModuleLinks(centralId) {
+  const at = (slug, path) => {
+    const base = appUrl(slug);
+    return base ? `${String(base).replace(/\/+$/, "")}${path}?customer=${encodeURIComponent(centralId)}` : null;
+  };
+  return [
+    { label: "IT-Dokumentation", href: at("doku", "/#/it-doku") },
+    { label: "Tickets dieses Kunden", href: at("tickets", "/#/tickets") },
+    { label: "Neues Ticket", href: at("tickets", "/#/new") },
+  ];
+}
+if (window.stackRowMenu) {
+  window.stackRowMenu.define("customer", (row) => customerModuleLinks(row.dataset.id));
 }
 
 // --- Kundenakte -------------------------------------------------------------------------------------
@@ -476,7 +489,10 @@ async function renderCustomerDetail(id) {
     crumb: c.number || c.name,
     metaHtml: `<span class="head-meta">${statusBadge(c.status)}</span>`,
     secondary: c.purgedAt ? "" : `<button type="button" class="btn btn-secondary" data-action="edit">Bearbeiten</button>`,
-    groups: own.length ? [{ label: "Dieser Kunde", items: own }] : [],
+    groups: [
+      ...(own.length ? [{ label: "Dieser Kunde", items: own }] : []),
+      ...(c.deletedAt ? [] : [{ label: "In anderen Modulen", items: customerModuleLinks(c.id).filter((l) => l.href).map((l) => ({ href: l.href, text: l.label })) }]),
+    ],
     actions: {
       edit: () => openCustomerDialog(c),
       tags: () => openTagsDialog(c),
@@ -722,7 +738,7 @@ function rememberCustomer(c) {
 function cockpitRowHtml(item, { app = "" } = {}) {
   const r = cockpitRow(item);
   const label = r.url
-    ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.label)} ${EXTERNAL_ICON}</a>`
+    ? `<a href="${escapeHtml(r.url)}">${escapeHtml(r.label)}</a>`
     : escapeHtml(r.label);
   const signed = (text) => `${r.sign ? `<span aria-hidden="true">${r.sign}</span> ` : ""}${escapeHtml(text)}`;
   const badges = r.badges.map((b) => `<span class="badge${b.tone ? ` badge-${b.tone}` : ""}">${escapeHtml(b.text)}</span>`).join("");
@@ -861,7 +877,7 @@ async function loadEvents(id) {
   body.innerHTML = `<ul class="timeline">${data.events.map((e) => {
     const label = EVENT_LABELS[e.type] || e.type;
     const subject = e.subject && e.subject.label
-      ? (e.subject.url ? ` <a href="${escapeHtml(e.subject.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(e.subject.label)} ${EXTERNAL_ICON}</a>` : ` ${escapeHtml(e.subject.label)}`)
+      ? (e.subject.url ? ` <a href="${escapeHtml(e.subject.url)}">${escapeHtml(e.subject.label)}</a>` : ` ${escapeHtml(e.subject.label)}`)
       : "";
     const who = e.actor && e.actor.name ? ` <span class="muted">· ${escapeHtml(e.actor.name)}</span>` : "";
     return `<li><span class="when">${fmtDate(Date.parse(e.ts))}</span><span>${escapeHtml(label)}${subject}${who} <span class="muted">· ${escapeHtml(e.app)}</span></span></li>`;
@@ -1258,7 +1274,7 @@ function renderFindingRow(f) {
     <div class="cluster">
       ${cand.length === 2 && me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-merge" data-source="${escapeHtml(cand[0].id)}" data-target="${escapeHtml(cand[1].id)}">${MERGE_ICON} Zusammenführen</button>` : ""}
       ${cand.length >= 1 ? `<a class="btn btn-ghost btn-sm" href="#/kunden/${escapeHtml(cand[0].id)}">Kundenakte</a>` : ""}
-      ${target ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(target)}" target="_blank" rel="noopener noreferrer">In App öffnen ${EXTERNAL_ICON}</a>` : ""}
+      ${target ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(target)}">In App öffnen</a>` : ""}
       ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm rc-ignore" data-id="${escapeHtml(String(f.id))}" data-label="${escapeHtml(f.subjectLabel || f.kindLabel)}">Ignorieren</button>` : ""}
     </div>
   </li>`;

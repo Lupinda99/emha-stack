@@ -2203,6 +2203,37 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   position: relative;
   z-index: 1;
 }
+/* Ein Objekt ohne eigene Seite (öffnet im Dialog) bekommt einen Knopf als Zeilen-Link — sieht aus
+   wie der Link, nur ohne „neuer Tab". */
+button.row-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: var(--fw-semibold);
+  text-align: left;
+  cursor: pointer;
+}
+/* Dieselbe Fläche für Karten außerhalb einer Tabelle (Board-Karte, Kundenkarte): an data-row-menu
+   gebunden, damit ein .row-link ohne diesen Rahmen weiter keine Fläche aufspannt (siehe oben). */
+:where(.list-row, .board-card, .card)[data-row-menu]:has(.row-link) { position: relative; cursor: pointer; }
+:where(.list-row, .board-card, .card)[data-row-menu]:has(.row-link) .row-link::after { content: ""; position: absolute; inset: 0; }
+:where(.list-row, .board-card, .card)[data-row-menu]:has(.row-link) :where(button, input, select, a:not(.row-link)) { position: relative; z-index: 1; }
+
+/* --- Zeilenmenü (shared/row-menu.js) -----------------------------------------
+   Rechtsklick und „⋯" öffnen dasselbe Menü. Die Zeile, zu der es gehört, bleibt markiert, damit
+   klar ist, worauf sich „In den Papierkorb" bezieht. */
+.row-menu { position: fixed; min-width: 13rem; max-width: min(22rem, calc(100vw - 16px)); }
+.row-menu[hidden] { display: none; }
+.row-menu-btn { color: var(--muted); }
+.data-table tbody tr.is-menu-open > :is(td, th),
+.is-menu-open:where(.list-row, .board-card) { background: var(--accent-wash); }
+.row-menu-details { padding: 0 0.6rem var(--space-2); margin-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+.row-menu-details .rmm-field { padding: var(--space-1) 0; border-bottom: 1px solid var(--border); }
+.row-menu-details .rmm-field:last-child { border-bottom: none; }
+.row-menu-details .rmm-label { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 1px; }
+.row-menu-details .rmm-value { font-size: var(--fs-sm); color: var(--text); word-break: break-word; }
+.data-table td.row-menu-cell { width: 1%; white-space: nowrap; text-align: right; }
 
 /* --- Kartenliste -----------------------------------------------------------
    Der Ersatz für eine Tabelle auf einem Schirm, auf dem sie nicht lesbar ist.

@@ -631,23 +631,36 @@ window.stackShell.toast("Gespeichert", "ok|warn|danger")</code></pre>
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Kunden mit Nummer und offenen Vorgängen</caption>
         <thead>
-          <tr><th scope="col">Kunde</th><th scope="col">Nummer</th><th scope="col">Offen</th></tr>
+          <tr><th scope="col">Kunde</th><th scope="col">Nummer</th><th scope="col">Offen</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr>
         </thead>
         <tbody>
-          <tr>
+          <tr data-row-menu="demo">
             <th scope="row" data-label="Kunde"><a class="row-link" href="#konsole">Musterbau GmbH</a></th>
             <td data-label="Nummer" class="mono">K-1042</td>
             <td data-label="Offen" class="num">7</td>
+            <td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" data-row-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="Aktionen für Musterbau GmbH" title="Aktionen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg></button></td>
           </tr>
-          <tr>
+          <tr data-row-menu="demo">
             <th scope="row" data-label="Kunde"><a class="row-link" href="#konsole">Seeblick Hotel KG</a></th>
             <td data-label="Nummer" class="mono">K-1043</td>
             <td data-label="Offen" class="num">2</td>
+            <td class="row-menu-cell"><button type="button" class="btn-icon row-menu-btn" data-row-menu-btn aria-haspopup="menu" aria-expanded="false" aria-label="Aktionen für Seeblick Hotel KG" title="Aktionen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"></circle><circle cx="12" cy="12" r="1.5"></circle><circle cx="19" cy="12" r="1.5"></circle></svg></button></td>
           </tr>
         </tbody>
       </table>
       <pre><code>&lt;table class="data-table is-compact is-cards"&gt;
-  &lt;th scope="row" data-label="Kunde"&gt;&lt;a class="row-link" href="…"&gt;Musterbau GmbH&lt;/a&gt;&lt;/th&gt;</code></pre>
+  &lt;tr data-row-menu="kunde"&gt;
+  &lt;th scope="row" data-label="Kunde"&gt;&lt;a class="row-link" href="…"&gt;Musterbau GmbH&lt;/a&gt;&lt;/th&gt;
+  …
+  &lt;td class="row-menu-cell"&gt;${stackRowMenu.buttonHtml("Aktionen für Musterbau GmbH")}&lt;/td&gt;</code></pre>
+      <p><strong>Zeilenmenü</strong> (<code>/shared/row-menu.js</code>): Rechtsklick auf die Zeile und
+         der „⋯"-Knopf öffnen dasselbe Menü — Öffnen, In neuem Tab öffnen, Link kopieren, dann die
+         Einträge der App, zuletzt der Papierkorb. Umschalt+Rechtsklick gibt das Browsermenü.
+         Ausprobieren: Rechtsklick auf eine der beiden Zeilen.</p>
+      <pre><code>stackRowMenu.define("kunde", (row) =&gt; [
+  { label: "Neues Ticket", href: "…" },
+  { label: "In den Papierkorb", danger: true, run: () =&gt; … },
+]);</code></pre>
       <p>Der Zeilen-Link wirkt nur <strong>in</strong> einer Tabellenzeile — die Regel bindet die
          unsichtbare Fläche an <code>tr:has(&gt; :is(td, th) &gt; .row-link)</code>. Das ist kein
          Detail: ohne diese Bindung spannt <code>::after</code> seine Fläche am nächsten
@@ -821,6 +834,7 @@ document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder n
 
 </main>
 <script src="/shared/fold.js"></script>
+<script src="/shared/row-menu.js"></script>
 <script src="/shared/dialog.js"></script>
 <script src="/shared/combobox.js"></script>
 <script src="/shared/design.js"></script>

@@ -60,7 +60,6 @@
 .filter-bar .btn[hidden] { display: none; }
 
 /* Kundenliste: die ganze Zeile führt in die Akte. */
-.customer-row { cursor: pointer; }
 .customer-row .num-cell { white-space: nowrap; font-size: var(--fs-xs); }
 
 /* Kundenakte: Kacheln oben, darunter zwei Spalten (Ansprechpartner/Stammdaten links, Tätigkeiten

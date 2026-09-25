@@ -58,8 +58,10 @@
     const flags = [];
     if (h.is_bot) flags.push(window.go.badge(h.bot_reason || "Bot", "bot"));
     if (h.proxied) flags.push(window.go.badge("proxy", "proxied"));
+    // Die Zeit ist der Zeilen-Link (Playbook 7a): ein Knopf, der die Details aufklappt — die ganze
+    // Zeile bleibt über .row-link::after klickbar, ohne Zuhörer auf <tr>.
     const cells = [
-      window.go.formatDate(h.occurred_at), esc(h.event), esc(h.country || "—") + (h.city ? " · " + esc(h.city) : ""),
+      `<button type="button" class="row-link hit-toggle" aria-expanded="false">${window.go.formatDate(h.occurred_at)}</button>`, esc(h.event), esc(h.country || "—") + (h.city ? " · " + esc(h.city) : ""),
       esc(h.ip || "—"), esc(h.ip_org || "—"), esc((h.os || "—") + " · " + (h.browser || "")), esc(h.email_client || "—"),
       esc(h.recipient_id ? "#" + h.recipient_id : "—"), flags.join(" ") || "—",
     ];
@@ -75,7 +77,7 @@
         <span class="muted">${window.go.fmtNum(data.total)} Treffer</span>
         <a class="btn btn-ghost" id="csv-btn" href="#">CSV exportieren</a>
       </div>
-      <div class="table-scroll"><table class="hits-table">
+      <div class="table-scroll"><table class="data-table hits-table">
         <caption class="sr-only">Treffer</caption>
         <thead><tr><th scope="col">Zeit</th><th scope="col">Ereignis</th><th scope="col">Ort</th><th scope="col">IP</th><th scope="col">Provider</th><th scope="col">Gerät</th><th scope="col">Mail</th><th scope="col">Empf.</th><th scope="col">Flags</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="9" class="muted">Keine Treffer.</td></tr>`}</tbody>
@@ -86,13 +88,16 @@
 
   // Attach expand-on-click to hit rows within `root`, fetching full detail lazily.
   function wireHitRows(root) {
-    root.querySelectorAll(".hit-row").forEach((tr) =>
-      tr.addEventListener("click", async () => {
+    root.querySelectorAll(".hit-row .hit-toggle").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const tr = btn.closest("tr");
         const next = tr.nextElementSibling;
         if (next && next.classList.contains("hit-expand")) {
           next.remove();
+          btn.setAttribute("aria-expanded", "false");
           return;
         }
+        btn.setAttribute("aria-expanded", "true");
         const { item } = await window.go.api("GET", `/api/hits/${tr.dataset.id}`);
         const kv = Object.keys(LABELS)
           .filter((k) => item[k] != null && item[k] !== "")

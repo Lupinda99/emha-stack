@@ -13,7 +13,7 @@
 <!-- Shell der Ops-Console (Vertrag 2.5). Die Datei gehört dem Shell/Design-Agenten; fehlt sie,
      lädt der Browser sie einfach nicht und doku sieht aus wie bisher. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/styles.css?v=20260925-1">
 </head>
 <body>
   <!-- Erstes fokussierbares Element der Seite (Vertrag 2.5). Ziel ist die bestehende id des
@@ -72,6 +72,7 @@
        Beide gehören dem Shell/Design-Agenten und sind optional: app.js benutzt stackDialog nur,
        wenn es da ist, und fällt sonst auf die eigene Fokusfalle zurück. app-shell.js steht laut
        Vertrag 2.5 vor assistant-widget.js. -->
+  <script src="/shared/row-menu.js"></script>
   <script src="/shared/dialog.js"></script>
   <script src="/shared/print-brand.js"></script>
   <script src="/shared/app-shell.js"></script>
@@ -87,7 +88,7 @@
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
   <script src="/deep-link.js"></script>
-  <script src="/app.js?v=20260924-4"></script>
+  <script src="/app.js?v=20260925-1"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
   <script src="/documents-ui.js"></script>
@@ -138,7 +139,7 @@
   <!-- Geräteakte (Paket T, Ausbau-Playbook 2026-09-24): #/kunden/:id/geraet/:key und
        #/kunden/:id/geraete-alle. Eigene Datei statt eines Blocks in app.js (Merge-Trennung zu
        Paket „Fristen-Erinnerungen", das zeitgleich an app.js/server.js arbeitet). -->
-  <script src="/device-file-ui.js?v=20260924-3"></script>
+  <script src="/device-file-ui.js?v=20260925-1"></script>
   <!-- Netzwerkplan (Paket R, Ausbau-Playbook 2026-09-24): #/kunden/:id/netzwerkplan. Nach
        device-file-ui.js, weil ein Knoten dorthin verlinkt und weil beide Dateien dieselben
        globalen Bausteine aus app.js benutzen; aufgerufen wird sie erst aus dispatchRoute(). -->

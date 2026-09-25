@@ -633,7 +633,7 @@ async function loadKnowledgeCard(customerId, key, query) {
     el.innerHTML = `<p class="muted">Keine passenden Wissenseinträge gefunden.</p>`;
     return;
   }
-  el.innerHTML = `<ul class="plain-list">${items.map((i) => `<li><a href="${escapeHtml(i.url || "#")}" target="_blank" rel="noopener">${escapeHtml(i.title)}</a></li>`).join("")}</ul>`;
+  el.innerHTML = `<ul class="plain-list">${items.map((i) => `<li><a href="${escapeHtml(i.url || "#")}">${escapeHtml(i.title)}</a></li>`).join("")}</ul>`;
 }
 
 // --- Mehr-Menü: "In status überwachen" ----------------------------------------------------------
@@ -766,6 +766,7 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
           <th>Überwachung</th>
           <th>Tickets offen</th>
           <th class="col-desk">Garantie bis</th>
+          <th class="row-menu-cell"><span class="sr-only">Aktionen</span></th>
         </tr></thead>
         <tbody></tbody>
       </table>
@@ -853,7 +854,7 @@ function renderDeviceFileListTable() {
     if (s.onlyProblems && !deviceHasProblem(i)) return false;
     return true;
   });
-  const colCount = 9 + (s.crossCustomer ? 1 : 0);
+  const colCount = 10 + (s.crossCustomer ? 1 : 0);
   if (rows.length === 0) {
     tbody.innerHTML = `<tr><td colspan="${colCount}" class="muted">Kein Treffer.</td></tr>`;
     return;
@@ -869,8 +870,8 @@ function renderDeviceFileListTable() {
       );
       const ticketsCell = cell(() => (i.openTickets == null ? `<span class="muted">—</span>` : String(i.openTickets)));
       const warrantyExpired = i.warrantyUntil && new Date(i.warrantyUntil).getTime() < Date.now();
-      return `<tr>
-        <td data-label="Name"><a href="#/kunden/${i.customerId || s.customerId}/geraet/${i.key}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}</td>
+      return `<tr data-row-menu="doku-device" data-customer-id="${i.customerId || s.customerId}" data-key="${escapeHtml(i.key)}">
+        <td data-label="Name"><a class="row-link" href="#/kunden/${i.customerId || s.customerId}/geraet/${i.key}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}</td>
         ${s.crossCustomer ? `<td data-label="Kunde">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
         <td data-label="Typ">${escapeHtml(typeLabel(i.kind) || "—")}</td>
         <td data-label="Standort" class="col-desk">${escapeHtml(i.location || "—")}</td>
@@ -880,7 +881,21 @@ function renderDeviceFileListTable() {
         <td data-label="Überwachung">${monitorCell}</td>
         <td data-label="Tickets offen">${ticketsCell}</td>
         <td data-label="Garantie bis" class="col-desk">${i.warrantyUntil ? `${escapeHtml(formatDateDe(i.warrantyUntil))}${warrantyExpired ? ` ${stateBadge("bad", "abgelaufen")}` : ""}` : `<span class="muted">—</span>`}</td>
+        <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${i.name}`) : ""}</td>
       </tr>`;
     })
     .join("");
+}
+
+// Zeilenmenü der Geräteliste (shared/row-menu.js): Öffnen / neuer Tab / Link kopieren kommen vom
+// gemeinsamen Menü (Ziel ist die Geräteakte); hier die Wege, die ein Gerät zusätzlich hat.
+if (window.stackRowMenu) {
+  window.stackRowMenu.define("doku-device", (row) => {
+    const { customerId, key } = row.dataset;
+    return [
+      { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${encodeURIComponent(key)}` },
+      { label: "Alle Geräte dieses Kunden", href: `#/kunden/${customerId}/geraete-alle` },
+      { label: "Kundenseite", href: `#/kunden/${customerId}/it-doku` },
+    ];
+  });
 }
