@@ -96,7 +96,7 @@
     const base = type === "link" ? esc(it.target_url) : type === "site" ? esc(it.domain || "—") : `erstellt ${g.formatDate(it.created_at)}`;
     const sub = base + customerSuffix(it);
     const flags = type === "link" ? linkFlags(it) : "";
-    return `<a class="link-row" href="#/${type}/${it.id}"><div class="link-row-main"><div class="link-row-code">${title}</div><div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} unique</span></div></a>`;
+    return `<a class="link-row" href="#/${type}/${it.id}"><div class="link-row-main"><div class="link-row-code">${title}</div><div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} eindeutig</span></div></a>`;
   }
 
   // Eine Weiterleitungsregel-Zeile (device/country → eigene Ziel-URL). `country` in Grossbuchstaben
