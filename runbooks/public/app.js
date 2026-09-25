@@ -543,7 +543,7 @@ async function openNewRunDialog(preset = {}) {
     }
     const devices = data.devices || [];
     if (devices.length === 0) {
-      deviceHint.textContent = "Keine Geräte in doku hinterlegt.";
+      deviceHint.textContent = "Keine Geräte in der Dokumentation hinterlegt.";
       return;
     }
     deviceSelect.innerHTML += devices.map((d) => `<option value="${escapeHtml(d.key)}" data-name="${escapeHtml(d.name)}">${escapeHtml(d.name)}${d.location ? ` (${escapeHtml(d.location)})` : ""}</option>`).join("");
@@ -1558,7 +1558,7 @@ async function loadScheduleSection(tpl) {
 }
 
 function ruleTableHtml(rules) {
-  if (rules.length === 0) return `<p class="muted">Noch keine Regel. Eine Regel schlägt in tickets bei passender Kategorie an, einen Durchlauf zu starten.</p>`;
+  if (rules.length === 0) return `<p class="muted">Noch keine Regel. Eine Regel schlägt im Service Desk bei passender Kategorie an, einen Durchlauf zu starten.</p>`;
   return `<div class="table-wrap"><table class="data-table">
     <caption class="sr-only">Regeln Ticket-Kategorie → Vorlage</caption>
     <thead><tr><th scope="col">Ticket-Kategorie</th><th scope="col">Vorlage</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>

@@ -51,7 +51,7 @@ async function api(path, body) {
 // /shared/links.js aufgelöst. Weil er in dynamisch gerendertes Markup kommt, muss nach dem
 // innerHTML-Setzen applyStackLinks() laufen (links.js löst nur beim DOMContentLoaded von selbst).
 function monitoringHintHtml(reasonText) {
-  return `<p class="muted">${escapeHtml(reasonText)} Dauerhaft überwachen mit Alarm → <a href="#" data-link="app:status">status</a></p>`;
+  return `<p class="muted">${escapeHtml(reasonText)} Dauerhaft überwachen mit Alarm → <a href="#" data-link="app:status">Monitoring</a></p>`;
 }
 function applyStackLinks(scope) {
   if (window.stack && typeof window.stack.apply === "function") window.stack.apply(scope || document);
@@ -379,7 +379,7 @@ function statusAction(e) {
     return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener">&#10003; In status überwacht</a>`;
   }
   if (!watchlistMe || !watchlistMe.isAdmin) return "";
-  return `<button type="button" class="btn btn-ghost wl-digest-btn wl-to-status" data-id="${e.id}" title="Als Monitor in status anlegen — mit Warnung per Mail/Teams">Dauerhaft überwachen</button>`;
+  return `<button type="button" class="btn btn-ghost wl-digest-btn wl-to-status" data-id="${e.id}" title="Als Monitor im Monitoring anlegen — mit Warnung per Mail/Teams">Dauerhaft überwachen</button>`;
 }
 
 let watchlistShowInactive = false;

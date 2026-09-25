@@ -101,7 +101,7 @@ function scenarioKindLabel(kind) {
 // Rückverweis (Auftrag Punkt 1): jeder aus doku übernommene Kontakt/System behält seinen Link.
 function dokuSourceLinkHtml(row) {
   if (!row.source_url) return "";
-  return `<br><a href="${escapeHtml(row.source_url)}" target="_blank" rel="noopener" class="muted" style="font-size:var(--fs-xs)">aus doku ↗</a>`;
+  return `<br><a href="${escapeHtml(row.source_url)}" target="_blank" rel="noopener" class="muted" style="font-size:var(--fs-xs)">aus der Dokumentation ↗</a>`;
 }
 
 // --- Dialoge -----------------------------------------------------------------------------------
@@ -813,7 +813,7 @@ async function checkDokuFreshness(customerId, panel) {
     if (!banner.isConnected) return; // Reiter inzwischen gewechselt
     if (status.checked && status.changed) {
       banner.classList.remove("hidden");
-      banner.innerHTML = `<span class="status-warn">! Neue Daten in doku</span> <span class="muted">Die Fakten in doku haben sich ${status.everImported ? "seit der letzten Übernahme" : ""} geändert.</span>`;
+      banner.innerHTML = `<span class="status-warn">! Neue Daten in der Dokumentation</span> <span class="muted">Die Fakten in der Dokumentation haben sich ${status.everImported ? "seit der letzten Übernahme" : ""} geändert.</span>`;
     }
   } catch {
     // Kein Hinweis statt Blockade (Auftrag Punkt 2).
@@ -880,13 +880,13 @@ async function openDokuImportDialog(customerId) {
   const groups = groupDokuPreview(preview);
   const orphaned = preview.orphanedContacts || [];
   if (groups.length === 0 && orphaned.length === 0) {
-    stackDialog.notice("Keine neuen oder geänderten Fakten in doku gefunden.");
+    stackDialog.notice("Keine neuen oder geänderten Fakten in der Dokumentation gefunden.");
     return;
   }
   const overlay = openDialog(
     `<h2>Aus doku übernehmen</h2>
      <form id="doku-import-form">
-       <p class="muted">Vorschau der Fakten aus doku — nie Passwörter. Ausgewählte Einträge werden als Kontakt bzw. System angelegt oder aktualisiert; alles andere bleibt unverändert.</p>
+       <p class="muted">Vorschau der Fakten aus der Dokumentation — nie Passwörter. Ausgewählte Einträge werden als Kontakt bzw. System angelegt oder aktualisiert; alles andere bleibt unverändert.</p>
        ${groups.length > 0 ? `<div class="cluster" style="margin:var(--space-2) 0">
          <button type="button" class="btn btn-ghost" id="doku-select-all">Alle auswählen</button>
          <button type="button" class="btn btn-ghost" id="doku-select-none">Keine auswählen</button>

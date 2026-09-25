@@ -1711,7 +1711,7 @@ async function openGapsPanel() {
     .join("");
   detailContent.innerHTML = `
     <h2>Wissenslücken</h2>
-    <p class="muted">Fragen, auf die der KI-Assistent keine passende Antwort in euren Einträgen gefunden hat — zeigt, was in know noch fehlt.</p>
+    <p class="muted">Fragen, auf die der KI-Assistent keine passende Antwort in euren Einträgen gefunden hat — zeigt, was in den Einträgen noch fehlt.</p>
     ${rows || `<p class="muted">Keine offenen Lücken — der Assistent fand bisher zu jeder Frage etwas Passendes.</p>`}
   `;
   if (!wasOpen) {

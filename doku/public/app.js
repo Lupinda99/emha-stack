@@ -166,7 +166,7 @@ async function resolveCustomerDeepLink(hash, query) {
     setHeaderPath();
     view.innerHTML = `
       <div class="empty-state">
-        <h2>Dieser Kunde ist in doku nicht angebunden</h2>
+        <h2>Dieser Kunde ist in der Dokumentation nicht angebunden</h2>
         <p>Der Kundenstamm kennt ihn, die Dokumentation noch nicht. Über „Kunde anbinden“ auf der Kundenliste holen Sie ihn her.</p>
         <a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>
       </div>`;
@@ -420,7 +420,7 @@ function setHeaderPath(...segments) {
     return `<span class="sep">/</span>${body}`;
   });
   brandEl.innerHTML =
-    '<a href="#" data-link="dashboard" data-brand="wordmark"></a><span class="sep">/</span><a href="#/">doku</a>' +
+    '<a href="#" data-link="dashboard" data-brand="wordmark"></a><span class="sep">/</span><a href="#/" data-brand="app">Dokumentation</a>' +
     parts.join("");
   // Der Brand-Block wird hier neu gebaut, nachdem links.js beim DOMContentLoaded einmal ueber das
   // Markup gelaufen ist — ohne diesen Aufruf blieben Wortmarke und Dashboard-Ziel leer.
@@ -1101,7 +1101,7 @@ function openLinkCustomerDialog() {
     <h2>Kunde anbinden</h2>
     <p class="muted" style="font-size:var(--fs-sm); max-width:58ch;">
       Kunden werden im Kundenstamm gepflegt. Wählen Sie hier den Kunden aus, dessen IT-Dokumentation
-      Sie in doku führen möchten.
+      Sie in der Dokumentation führen möchten.
     </p>
     <label for="link-customer-search">Kunde suchen</label>
     <input id="link-customer-search" type="text" autofocus placeholder="Name oder Kundennummer">
@@ -1133,7 +1133,7 @@ function openLinkCustomerDialog() {
         (c) => `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
           <strong>${escapeHtml(c.name)}</strong>
           <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(c.number || "ohne Nummer")} · ${
-            c.device_count + c.rack_count > 0 ? `${c.device_count} Geräte, ${c.rack_count} Schränke in doku` : "noch nichts dokumentiert"
+            c.device_count + c.rack_count > 0 ? `${c.device_count} Geräte, ${c.rack_count} Schränke dokumentiert` : "noch nichts dokumentiert"
           }${c.active === false ? " · im Kundenstamm inaktiv" : ""}</span>
           <button type="button" class="btn btn-primary btn-sm link-customer-pick" data-central="${escapeHtml(c.central_id)}"
                   data-leer="${c.device_count + c.rack_count === 0 ? "1" : "0"}" style="margin-left:auto;">Anbinden</button>
@@ -1195,7 +1195,7 @@ function openCustomerDialog(customer, onSaved) {
             : ""
         }.
       </p>
-      <label for="c-notes">Notizen (nur in doku) <span class="muted">(optional)</span></label>
+      <label for="c-notes">Notizen (nur in der Dokumentation) <span class="muted">(optional)</span></label>
       <textarea id="c-notes" name="notes" rows="2">${escapeHtml(customer.notes || "")}</textarea>
       <div id="c-error" class="field-error"></div>
       <div class="actions">
@@ -1319,7 +1319,7 @@ async function renderReconcileView() {
   view.innerHTML = `
     <div class="view-header"><h1>Abgleich mit dem Kundenstamm</h1></div>
     <p class="muted" style="max-width:70ch;">
-      Führt der Kundenstamm zwei Kunden zusammen, bleiben die Datensätze in doku beim bisherigen
+      Führt der Kundenstamm zwei Kunden zusammen, bleiben die Datensätze in der Dokumentation beim bisherigen
       Kunden stehen. Das ist Absicht: hinter Geräten, Dokumenten und Zugangsdaten liegen echte
       Kundendaten, und ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was
       nachzuziehen ist.
@@ -1330,8 +1330,8 @@ async function renderReconcileView() {
       </header>
       ${
         data.unadopted === 0
-          ? `<p class="muted">Jeder Kunde in doku hat eine Entsprechung im Kundenstamm.</p>`
-          : `<p class="muted">Diese Kunden gibt es nur lokal in doku. Sie gehören einzeln geprüft — Namen wie „Test" oder „Kunde 1" dürfen nicht zentral angelegt werden.</p>
+          ? `<p class="muted">Jeder Kunde in der Dokumentation hat eine Entsprechung im Kundenstamm.</p>`
+          : `<p class="muted">Diese Kunden gibt es nur lokal in der Dokumentation. Sie gehören einzeln geprüft — Namen wie „Test" oder „Kunde 1" dürfen nicht zentral angelegt werden.</p>
              <ul class="rel-list">${(data.unadoptedNames || []).map((n) => `<li class="rel-item"><strong>${escapeHtml(n)}</strong></li>`).join("")}</ul>`
       }
     </section>
@@ -1348,7 +1348,7 @@ async function renderReconcileView() {
                 .map(
                   (f) => `<tr>
                     <td>${escapeHtml(f.name)}</td>
-                    <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="status-warn"><span aria-hidden="true">!</span> in doku nicht angebunden</span>`}</td>
+                    <td>${f.targetName ? escapeHtml(f.targetName) : `<span class="status-warn"><span aria-hidden="true">!</span> in der Dokumentation nicht angebunden</span>`}</td>
                     <td>${f.rows}</td>
                     <td>${f.seenAt ? escapeHtml(new Date(f.seenAt).toLocaleDateString("de-DE")) : "—"}</td>
                     <td>${

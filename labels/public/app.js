@@ -1076,7 +1076,7 @@ async function loadDokuDevices(centralId, preselectIds) {
       return;
     }
     if (data.notFound) {
-      dokuImportStatus.textContent = "Dieser Kunde ist in doku nicht angebunden oder liegt im Papierkorb.";
+      dokuImportStatus.textContent = "Dieser Kunde ist in der Dokumentation nicht angebunden oder liegt im Papierkorb.";
       return;
     }
     dokuLoadedDevices = Array.isArray(data.devices) ? data.devices : [];
@@ -1093,7 +1093,7 @@ async function loadDokuDevices(centralId, preselectIds) {
 }
 
 function dokuImportSkipReason() {
-  if (labelType === "url") return "ohne Link in doku";
+  if (labelType === "url") return "ohne Link in der Dokumentation";
   if (labelType === "device") return "";
   return "ohne Seriennummer";
 }
@@ -1152,7 +1152,7 @@ function applyDokuDevicesToRows(devices) {
     });
   });
   renumberRows();
-  formStatus.textContent = `${values.length} Gerät(e) aus doku übernommen${skipped > 0 ? `, ${skipped} übersprungen (${dokuImportSkipReason()})` : ""}.`;
+  formStatus.textContent = `${values.length} Gerät(e) aus der Dokumentation übernommen${skipped > 0 ? `, ${skipped} übersprungen (${dokuImportSkipReason()})` : ""}.`;
 }
 
 function openDokuImportPanel() {
