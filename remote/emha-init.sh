@@ -11,6 +11,11 @@
 #
 # Caddy terminiert TLS (tlsOffload); MeshCentral spricht intern HTTP auf 4430. Neue Konten gibt es
 # nicht: der einzige Benutzer ist das Dienstkonto, in dessen Namen doku Sitzungen öffnet.
+#
+# Wer an die Oberfläche darf, entscheidet NICHT diese Datei, sondern Caddy davor (SSO + Recht
+# "Fernsteuerung" über doku /api/remote/gate; öffentlich nur die Agent-Pfade). Laufzeit und
+# Einmal-Nutzung des Login-Tokens stehen im Token selbst (doku/remote-routes.js: expire + once) —
+# MeshCentral hat dafür keine Einstellung, seine feste Grenze von 60 Minuten greift nur ohne expire.
 set -euo pipefail
 
 CONFIG=/opt/meshcentral/meshcentral-data/config.json

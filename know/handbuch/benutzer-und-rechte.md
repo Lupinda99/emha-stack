@@ -59,6 +59,11 @@ exportieren, Kunden zusammenführen, Portalzugänge vergeben.
 - **„Was darf dieser Nutzer?“** am Benutzer zeigt das Ergebnis aller Rollen zusammen. Jeder sieht
   seine eigenen Rechte unter „Mein Konto“ → „Meine Rechte“.
 
+> [!hinweis] Das Recht **„Fernsteuerung (Remote Desktop)“** gilt doppelt: Es erlaubt, in der
+> Dokumentation eine Fernsitzung zu öffnen, und nur damit kommt man überhaupt auf die Seite der
+> Fernsteuerung. Der Link aus der Dokumentation gilt fünf Minuten und nur einmal. Jede Sitzung steht
+> am Gerät unter „Letzte Sitzungen“ und im Verlauf.
+
 # Passwort zurücksetzen
 
 Am Benutzer **„Passwort zurücksetzen“**: der Mitarbeiter bekommt einen Link zum Neusetzen. Eine

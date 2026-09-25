@@ -227,6 +227,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **remote/doku/caddy** Fernsteuerung (MeshCentral) war samt Login-Formular des Admin-Dienstkontos
+  ohne SSO öffentlich erreichbar (Tiefen-Audit A2, Paket A1, Sofortteil). `remote.<domain>` liegt
+  jetzt hinter Authentik (neue Anwendung `remote`, Richtlinie wie doku) und danach hinter
+  `GET /api/remote/gate` in doku, das das Recht „Fernsteuerung (Remote Desktop)“ aus dem
+  Rollen-Katalog prüft. Öffentlich bleiben nur die Agent-Pfade (`agent.ashx`, `meshrelay.ashx`,
+  `devicefile.ashx`, `agenttransfer.ashx`, `agentdownload.ashx`, `meshagents?id=…`); die Agenten
+  bleiben verbunden. Das Login-Token aus doku gilt 5 statt 60 Minuten und nur einmal; `?login=`,
+  `?auth=`, `?rauth=` stehen nicht mehr im Caddy-Zugriffsprotokoll. `scripts/remote-setup.sh`
+  braucht kein Kennwort des Dienstkontos mehr (meshctrl `--loginkey`). Tests:
+  `doku/remote-routes.test.js`, `scripts/test/remote-edge.test.js`.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte
