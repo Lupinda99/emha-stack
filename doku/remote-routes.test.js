@@ -1,37 +1,205 @@
-// Tests für remote-routes.js — Login-Token im Format von MeshCentral (encodeCookie) und die
-// Zuordnung Richtlinie → Gerätegruppe.
-const { test } = require("node:test");
+// Fernsteuerung (remote-routes.js): Login-Token für MeshCentral, Schranke /api/remote/gate vor der
+// MeshCentral-Oberfläche, Sitzungsstart mit Recht, Richtlinie und Protokoll (Paket remote-sicher).
+"use strict";
+const test = require("node:test");
 const assert = require("node:assert/strict");
-const crypto = require("crypto");
+const crypto = require("node:crypto");
 
-const KEY = crypto.randomBytes(80).toString("hex");
-process.env.REMOTE_LOGIN_KEY = KEY;
+const KEY_HEX = crypto.randomBytes(80).toString("hex");
 process.env.REMOTE_HOST = "remote.example.test";
-process.env.REMOTE_MESH_UNATTENDED = "abc";
-process.env.REMOTE_MESH_CONSENT = "def";
-const r = require("./remote-routes");
+process.env.REMOTE_LOGIN_KEY = KEY_HEX;
+process.env.REMOTE_MESH_UNATTENDED = "mesh-u";
+process.env.REMOTE_MESH_CONSENT = "mesh-c";
 
-// So entschlüsselt MeshCentral (decodeCookieAESGCM): @ → +, $ → /, IV 12, Tag 16, Rest Chiffrat.
-function decode(token) {
-  const buf = Buffer.from(token.replace(/@/g, "+").replace(/\$/g, "/"), "base64");
-  const d = crypto.createDecipheriv("aes-256-gcm", Buffer.from(KEY, "hex").subarray(0, 32), buf.subarray(0, 12));
-  d.setAuthTag(buf.subarray(12, 28));
-  return JSON.parse(Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8"));
+const policyStore = require("./policy-store");
+const remote = require("./remote-routes");
+
+// Nachbau von MeshCentral 1.2.5 meshcentral.js decodeCookieAESGCM + Einmal-Tabelle aus decodeCookie
+// (nur die Teile, die für ?login= gelten; Aufruf dort mit timeout 60).
+function meshDecode(cookie, key, timeout, onceTable) {
+  try {
+    const buf = Buffer.from(cookie.replace(/@/g, "+").replace(/\$/g, "/"), "base64");
+    const d = crypto.createDecipheriv("aes-256-gcm", key.subarray(0, 32), buf.subarray(0, 12));
+    d.setAuthTag(buf.subarray(12, 28));
+    const o = JSON.parse(d.update(buf.subarray(28), "binary", "utf8") + d.final("utf8"));
+    if (typeof o.time !== "number") return null;
+    o.time *= 1000;
+    o.dtime = Date.now() - o.time;
+    if (o.expire == null || typeof o.expire !== "number") {
+      if (o.dtime > timeout * 60000 || o.dtime < -30000) return null;
+    } else if (o.expire !== 0 && (o.dtime > o.expire * 60000 || o.dtime < -30000)) return null;
+    if (typeof o.once === "string" && o.once.length > 0) {
+      if (onceTable.has(o.once)) return null;
+      onceTable.add(o.once);
+    }
+    return o;
+  } catch {
+    return null;
+  }
 }
+const KEY = Buffer.from(KEY_HEX, "hex");
 
-test("Login-Token: MeshCentral-Format, Benutzer, Art 3, aktuelle Zeit", () => {
-  const t = r.loginToken();
-  assert.doesNotMatch(t, /[+/]/);
-  const o = decode(t);
+test("Login-Token: MeshCentral-Format, 5 Minuten, einmalig", () => {
+  const token = remote.loginToken();
+  assert.match(token, /^[A-Za-z0-9@$=]+$/, "Base64 mit @ und $ statt + und /");
+  const o = meshDecode(token, KEY, 60, new Set());
   assert.equal(o.u, "user//emha");
   assert.equal(o.a, 3);
-  assert.ok(Math.abs(o.time - Date.now() / 1000) < 5);
-  assert.notEqual(r.loginToken(), t, "jedes Token hat einen eigenen IV");
+  assert.ok(Math.abs(o.time / 1000 - Date.now() / 1000) < 5, "aktuelle Zeit");
+  assert.equal(o.expire, remote.TOKEN_MINUTES);
+  assert.ok(remote.TOKEN_MINUTES <= 5);
+  assert.match(o.once, /^[0-9a-f]{24}$/);
+  assert.notEqual(meshDecode(remote.loginToken(), KEY, 60, new Set()).once, o.once, "jedes Token hat eine eigene Einmal-Kennung");
+});
+
+test("Login-Token: zweites Einlösen und abgelaufenes Token werden abgelehnt", (t) => {
+  const once = new Set();
+  const token = remote.loginToken();
+  assert.ok(meshDecode(token, KEY, 60, once));
+  assert.equal(meshDecode(token, KEY, 60, once), null, "zweiter Aufruf derselben Adresse");
+
+  const real = Date.now();
+  t.mock.method(Date, "now", () => real - (remote.TOKEN_MINUTES + 1) * 60000);
+  const old = remote.loginToken();
+  t.mock.restoreAll();
+  assert.equal(meshDecode(old, KEY, 60, new Set()), null, "älter als TOKEN_MINUTES, obwohl MeshCentral sonst 60 min erlaubt");
 });
 
 test("Richtlinie → Gerätegruppe: nur 'ohne Rückfrage' landet in der Gruppe ohne Zustimmung", () => {
-  assert.equal(r.groupFor("unattended"), "unattended");
-  assert.equal(r.groupFor("user-consent"), "consent");
-  assert.equal(r.groupFor("user-consent-if-logged-in"), "consent");
-  assert.equal(r.configured(), true);
+  assert.equal(remote.groupFor("unattended"), "unattended");
+  assert.equal(remote.groupFor("user-consent"), "consent");
+  assert.equal(remote.groupFor("user-consent-if-logged-in"), "consent");
+  assert.equal(remote.configured(), true);
+});
+
+test("forwardedPath schneidet die Query (mit dem Token) ab", () => {
+  const req = (v) => ({ header: (n) => (n === "X-Forwarded-Uri" ? v : undefined) });
+  assert.equal(remote.forwardedPath(req("/?login=abc&gotonode=x")), "/");
+  assert.equal(remote.forwardedPath(req("/scripts/x.js?v=1")), "/scripts/x.js");
+  assert.equal(remote.forwardedPath(req(undefined)), "/");
+});
+
+// ---- Routen mit Attrappen ----------------------------------------------------------------------
+
+function harness({ perms = [], agent = null } = {}) {
+  const routes = {};
+  const app = {
+    get: (p, h) => { routes[`GET ${p}`] = h; },
+    post: (p, h) => { routes[`POST ${p}`] = h; },
+  };
+  const queries = [];
+  const audits = [];
+  const pool = {
+    query: async (sql, params) => {
+      queries.push({ sql, params });
+      if (/FROM rmm_agents/.test(sql)) return { rows: agent ? [agent] : [] };
+      return { rows: [] };
+    },
+  };
+  const hasPermission = (req, name) => perms.includes(name);
+  const requirePermission = (req, res, name) => {
+    if (hasPermission(req, name)) return true;
+    res.status(403).json({ error: "Dafür fehlt das Recht." });
+    return false;
+  };
+  const logAudit = async (_pool, entry) => { audits.push(entry); };
+  const currentUser = (req) => req.header("X-Authentik-Email") || "unbekannt";
+  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+  return { routes, queries, audits };
+}
+
+function call(handler, { headers = {}, params = {}, body = {} } = {}) {
+  return new Promise((resolve) => {
+    const res = {
+      statusCode: 200, headers: {}, body: undefined,
+      set(k, v) { this.headers[k.toLowerCase()] = v; return this; },
+      status(c) { this.statusCode = c; return this; },
+      type(v) { this.headers["content-type"] = v; return this; },
+      json(b) { this.body = b; resolve(this); return this; },
+      send(b) { this.body = b; resolve(this); return this; },
+      end() { resolve(this); return this; },
+    };
+    const req = { params, body, header: (n) => headers[n] };
+    Promise.resolve(handler(req, res)).then(() => {
+      if (res.body === undefined && res.statusCode !== 204) resolve(res);
+    });
+  });
+}
+
+const TECH = { "X-Authentik-Username": "tech", "X-Authentik-Email": "tech@example.test" };
+
+test("Schranke: ohne SSO-Benutzer 401, ohne Recht 403, mit Recht 204", async () => {
+  const none = harness();
+  assert.equal((await call(none.routes["GET /api/remote/gate"], { headers: { "X-Forwarded-Uri": "/" } })).statusCode, 401);
+  assert.equal(none.audits.length, 0);
+
+  const denied = await call(none.routes["GET /api/remote/gate"], { headers: { ...TECH, "X-Forwarded-Uri": "/" } });
+  assert.equal(denied.statusCode, 403);
+  assert.match(denied.body, /Fernsteuerung/);
+  assert.equal(denied.headers["cache-control"], "no-store");
+
+  const ok = harness({ perms: ["rmm.remote.desktop"] });
+  const allowed = await call(ok.routes["GET /api/remote/gate"], { headers: { ...TECH, "X-Forwarded-Uri": "/?login=x" } });
+  assert.equal(allowed.statusCode, 204);
+  assert.equal(ok.audits.length, 0);
+});
+
+test("Schranke: rmm.view allein (Operator) reicht nicht", async () => {
+  const h = harness({ perms: ["rmm.view", "rmm.service.read"] });
+  assert.equal((await call(h.routes["GET /api/remote/gate"], { headers: { ...TECH, "X-Forwarded-Uri": "/" } })).statusCode, 403);
+});
+
+test("Schranke: Ablehnung wird nur für den Seitenaufruf protokolliert, ohne Token", async () => {
+  const h = harness();
+  await call(h.routes["GET /api/remote/gate"], { headers: { ...TECH, "X-Forwarded-Uri": "/scripts/common-0.0.1.js" } });
+  assert.equal(h.audits.length, 0, "Dateien der Oberfläche erzeugen keinen Verlaufseintrag");
+  await call(h.routes["GET /api/remote/gate"], { headers: { ...TECH, "X-Forwarded-Uri": "/?login=GEHEIM" } });
+  assert.equal(h.audits.length, 1);
+  assert.equal(h.audits[0].action, "denied");
+  assert.equal(h.audits[0].actor, "tech@example.test");
+  assert.doesNotMatch(JSON.stringify(h.audits[0]), /GEHEIM/);
+});
+
+const AGENT = { id: 7, customer_id: 3, hostname: "PC-07", mesh_node_id: "node//abcdefghijklmnop", mesh_group: "consent", general_device_id: 11 };
+
+test("Sitzung: ohne Recht Fernsteuerung kein Token und kein Protokolleintrag", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: {} }));
+  const h = harness({ perms: ["rmm.view"], agent: AGENT });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.url, undefined);
+  assert.ok(!h.queries.some((q) => /rmm_remote_sessions/.test(q.sql)));
+});
+
+test("Sitzung: Richtlinie gesperrt → 403 ohne Token", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "disabled" }, sources: { remoteConsent: { label: "Kunde" } } }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: AGENT });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.url, undefined);
+  assert.ok(!h.queries.some((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql)));
+});
+
+test("Sitzung: mit Recht → Protokoll (wer, welches Gerät, Modus) und kurzlebiges Einmal-Token", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: {} }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: AGENT });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" }, body: { mode: "terminal" } });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers["cache-control"], "no-store");
+  assert.equal(res.body.expiresInMinutes, remote.TOKEN_MINUTES);
+
+  const ins = h.queries.find((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql));
+  assert.deepEqual(ins.params, [7, 3, "tech@example.test", "terminal", "user-consent"]);
+  assert.equal(h.audits.length, 1);
+  assert.equal(h.audits[0].action, "remote-session");
+  assert.equal(h.audits[0].agentId, 7);
+  assert.equal(h.audits[0].entityName, "PC-07");
+  assert.equal(h.audits[0].actor, "tech@example.test");
+
+  const url = new URL(res.body.url);
+  assert.equal(url.host, "remote.example.test");
+  assert.equal(url.searchParams.get("viewmode"), "12");
+  const o = meshDecode(url.searchParams.get("login"), KEY, 60, new Set());
+  assert.equal(o.expire, remote.TOKEN_MINUTES);
+  assert.ok(o.once);
 });

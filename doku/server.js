@@ -4215,7 +4215,7 @@ require("./terminal-routes").register(app, { pool, express, requirePermission, l
 const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
 });
-require("./remote-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
