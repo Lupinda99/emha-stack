@@ -24,6 +24,8 @@ const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
 const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-guard");
 const { createStatusLink } = require("./lib/status-link");
+const { createHistoryStore } = require("./lib/history-store");
+const { createDigestSchedule } = require("./lib/digest-schedule");
 const { createCustomersProxy } = require("./lib/customers-proxy");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
 
@@ -1383,6 +1385,16 @@ app.post("/api/watchlist", async (req, res) => {
   // Kundenstamm-Proxy (GET /api/customers) übernommen hat. Bleibt null bei Freitext oder wenn der
   // Kundenstamm nicht erreichbar war — dann funktioniert die Watchlist wie zuvor.
   const customerCentralId = String(req.body.customerCentralId || "").trim() || null;
+  // Ablehnend vor dem Speichern: eine mitgeschickte Kundenkennung muss im Kundenstamm existieren
+  // und darf nicht im Papierkorb liegen — sie wirkt bis in status (`to-status` gibt sie weiter).
+  // Ist der Kundenstamm nicht erreichbar, bleibt es beim bisherigen Verhalten (Freitext zählt).
+  if (customerCentralId) {
+    const known = await customersProxy.list();
+    if (known.available && !known.customers.some((c) => String(c.id) === customerCentralId)) {
+      return res.status(400).json({ error: "Unbekannter Kunde" });
+    }
+    if (isTrashed({ customerCentralId }, await customersProxy.trashedIds())) return res.status(400).json({ error: TRASH_MESSAGE });
+  }
   const list = readWatchlist();
   // Same host can appear once per type (SSL-Ablauf and Domain-Ablauf are independent things worth
   // watching separately), just not twice with the same type.
@@ -1427,7 +1439,10 @@ app.post("/api/watchlist", async (req, res) => {
 const watchlistStore = { readList: readWatchlist, saveList: saveWatchlist };
 const sslRefresh = { ...watchlistStore, refreshEntry: refreshWatchlistEntry, fields: watchlistMerge.CHECK_FIELDS };
 
-app.delete("/api/watchlist/:id", (req, res) => {
+app.delete("/api/watchlist/:id", async (req, res) => {
+  // Wie Prüfen/Bericht: ein Eintrag eines Kunden im Papierkorb ist nicht erreichbar (er kommt mit
+  // dem Kunden zurück oder geht beim endgültigen Löschen mit).
+  if (!(await guardTrashedEntry(req.params.id, res))) return;
   const list = readWatchlist();
   const next = list.filter((e) => e.id !== req.params.id);
   if (next.length === list.length) return res.status(404).json({ error: "Nicht gefunden" });
@@ -1471,9 +1486,13 @@ async function skipTrashed() {
   const trashed = await customersProxy.trashedIds();
   return (entry) => isTrashed(entry, trashed);
 }
-setInterval(async () => {
+async function runHourlyRefresh() {
   watchlistMerge.runRefreshPass({ ...sslRefresh, skip: await skipTrashed() }).catch((err) => console.error("watchlist refresh failed", err));
-}, 60 * 60 * 1000);
+}
+// Erster Lauf wenige Minuten nach dem Start statt erst nach einer Stunde — sonst verschob jeder
+// Deploy die Prüfung um eine volle Stunde.
+setTimeout(() => runHourlyRefresh().catch((err) => console.error("watchlist refresh failed", err)), 5 * 60 * 1000).unref();
+setInterval(() => runHourlyRefresh().catch((err) => console.error("watchlist refresh failed", err)), 60 * 60 * 1000).unref();
 
 // Weekly "domain health digest" — reuses the exact same Gesamt-Check logic the interactive tab
 // uses, run automatically for every watchlisted domain instead of only on demand. View-only, same
@@ -1495,8 +1514,12 @@ const digestRefresh = { ...watchlistStore, refreshEntry: refreshDigestEntry, fie
 async function runWeeklyDigests() {
   return watchlistMerge.runRefreshPass({ ...digestRefresh, skip: await skipTrashed() });
 }
-const WEEKLY_MS = 7 * 24 * 60 * 60 * 1000;
-setInterval(() => runWeeklyDigests().catch((err) => console.error("weekly digest failed", err)), WEEKLY_MS);
+// Der letzte Lauf steht auf dem Volume (lib/digest-schedule.js) — ein Neustart setzt die Woche
+// nicht mehr zurück. Stündlich (und kurz nach dem Start) wird geprüft, ob ein Lauf fällig ist.
+const digestSchedule = createDigestSchedule({ file: path.join(DATA_DIR, "digest-state.json"), run: runWeeklyDigests });
+const checkDigest = () => digestSchedule.checkAndRun().catch((err) => console.error("weekly digest failed", err));
+setTimeout(checkDigest, 10 * 60 * 1000).unref();
+setInterval(checkDigest, 60 * 60 * 1000).unref();
 
 app.post("/api/watchlist/:id/digest", async (req, res) => {
   if (!(await guardTrashedEntry(req.params.id, res))) return;
@@ -1510,27 +1533,17 @@ app.post("/api/watchlist/:id/digest", async (req, res) => {
 // here: who ran it, when, a short ampel summary, and the full result for later comparison. Same
 // flat-JSON-on-the-volume pattern as the watchlist — capped at the newest 500 entries so it can't
 // grow unbounded without needing a real retention job.
+// Seit 2026-09-26 im Speicher gehalten und gebündelt asynchron geschrieben (lib/history-store.js)
+// statt bei jeder Prüfung synchron komplett gelesen und geschrieben.
 const HISTORY_FILE = path.join(DATA_DIR, "history.json");
-if (!fs.existsSync(HISTORY_FILE)) fs.writeFileSync(HISTORY_FILE, "[]");
-const HISTORY_MAX_ENTRIES = 500;
-
-function readHistory() {
-  try {
-    return JSON.parse(fs.readFileSync(HISTORY_FILE, "utf8"));
-  } catch {
-    return [];
-  }
-}
-function saveHistory(list) {
-  const tmp = HISTORY_FILE + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(list));
-  fs.renameSync(tmp, HISTORY_FILE);
-}
-function appendHistory(entry) {
-  const list = readHistory();
-  list.unshift(entry);
-  if (list.length > HISTORY_MAX_ENTRIES) list.length = HISTORY_MAX_ENTRIES;
-  saveHistory(list);
+const historyStore = createHistoryStore({ file: HISTORY_FILE, maxEntries: 500 });
+const readHistory = () => historyStore.all();
+const appendHistory = (entry) => historyStore.append(entry);
+// Beim Herunterfahren (docker stop → SIGTERM) den gepufferten Stand noch schreiben.
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    historyStore.flush().finally(() => process.exit(0));
+  });
 }
 
 const HISTORY_TYPE_LABELS = {
@@ -1598,7 +1611,7 @@ app.get("/api/history", (req, res) => {
 });
 
 app.get("/api/history/:id", (req, res) => {
-  const entry = readHistory().find((e) => e.id === req.params.id);
+  const entry = historyStore.find(req.params.id);
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   res.json(entry);
 });
@@ -1726,7 +1739,7 @@ app.post("/api/report-pdf", async (req, res) => {
   doc.y = 40;
   doc.fontSize(18).fillColor("#111827").text(report.title, { align: "right" });
   doc.fontSize(11).fillColor("#4b5563").text(report.host, { align: "right" });
-  doc.fontSize(9).fillColor("#9ca3af").text(new Date(report.generatedAt).toLocaleString("de-DE"), { align: "right" });
+  doc.fontSize(9).fillColor("#9ca3af").text(new Date(report.generatedAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }), { align: "right" });
 
   doc.y = 100;
   doc.moveTo(50, doc.y).lineTo(545, doc.y).strokeColor("#e5e7eb").stroke();
