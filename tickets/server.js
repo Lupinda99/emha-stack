@@ -687,6 +687,7 @@ function createApp() {
       taxRateBp: row.tax_rate_bp,
       billingArticle: row.billing_article || null,
       quotaCarryover: !!row.quota_carryover,
+      slaPauseWaiting: !!row.sla_pause_waiting,
       slaResponseHours: parseHours(row.sla_response_hours),
       slaResolveHours: parseHours(row.sla_resolve_hours),
       active: !!row.active,
@@ -890,6 +891,8 @@ function createApp() {
       slaResponseDueAt: row.sla_response_due_at,
       slaResolveDueAt: row.sla_resolve_due_at,
       sla: ticketSla(row, now),
+      slaPausedAt: row.sla_paused_at || null,
+      slaPausedMs: row.sla_paused_ms || 0,
       deviceRef: parseJsonObject(row.device_ref_json),
       createdBy: row.created_by,
       createdAt: row.created_at,
@@ -911,8 +914,41 @@ function createApp() {
   // Statuswechsel an einer Stelle: „gelöst" hält resolved_at fest, „geschlossen" zusätzlich
   // closed_at, jeder andere Wechsel räumt beide wieder ab (Wiedereröffnung). Einzeländerung und
   // Massenaktion gehen denselben Weg — sonst driften die beiden Pfade auseinander.
+  // --- SLA-Pause bei „wartet auf Kunde" (Tiefe-Audit A3, Paket 5) ------------------------------------
+  // Nur bei Verträgen mit Schalter sla_pause_waiting (Vorgabe aus). Der Schalter wird beim
+  // PAUSENBEGINN aus dem aktuellen Vertrag gelesen; Umschalten am Vertrag wirkt auf künftige Pausen.
+  // Beim Ende werden die Fristen, die bei Pausenbeginn weder erfüllt noch schon überschritten waren,
+  // um die Pausendauer verschoben und gespeichert; eine schon verletzte Frist bleibt, wie sie war.
+  function startSlaPause(row, actor, now) {
+    if (row.sla_paused_at) return false;
+    const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
+    if (!contract || !contract.sla_pause_waiting) return false;
+    db.prepare("UPDATE tickets SET sla_paused_at = ? WHERE id = ?").run(now, row.id);
+    addEvent(row.id, actor, "sla_pause", { vertrag: contract.name }, now);
+    return true;
+  }
+  function endSlaPause(row, actor, now, grund = null) {
+    const pausedAt = row.sla_paused_at;
+    if (!pausedAt) return 0;
+    const delta = Math.max(0, now - pausedAt);
+    const shift = (due, done) => (due && !done && due > pausedAt ? due + delta : due);
+    const response = shift(row.sla_response_due_at, row.first_response_at || row.resolved_at);
+    const resolve = shift(row.sla_resolve_due_at, row.resolved_at || row.closed_at);
+    db.prepare("UPDATE tickets SET sla_paused_at = NULL, sla_paused_ms = COALESCE(sla_paused_ms, 0) + ?, sla_response_due_at = ?, sla_resolve_due_at = ? WHERE id = ?")
+      .run(delta, response, resolve, row.id);
+    addEvent(row.id, actor, "sla_resume", {
+      dauerMinuten: Math.round(delta / 60000),
+      reaktionBis: response !== row.sla_response_due_at ? response : undefined,
+      loesungBis: resolve !== row.sla_resolve_due_at ? resolve : undefined,
+      grund: grund || undefined,
+    }, now);
+    return delta;
+  }
+
   function setStatus(row, status, actor, now, extra = null) {
     if (status === row.status) return { changed: false, resolvedNow: false };
+    // Pause endet VOR dem Statuswechsel (verschiebt die Fristen), beginnt danach.
+    if (row.status === "wartet_kunde" && row.sla_paused_at) endSlaPause(row, actor, now);
     const sets = ["status = ?"];
     const params = [status];
     let resolvedNow = false;
@@ -929,6 +965,7 @@ function createApp() {
     sets.push("updated_at = ?"); params.push(now, row.id);
     db.prepare(`UPDATE tickets SET ${sets.join(", ")} WHERE id = ?`).run(...params);
     addEvent(row.id, actor, "status", { from: row.status, to: status, ...(extra || {}) }, now);
+    if (status === "wartet_kunde") startSlaPause({ ...row, sla_paused_at: null }, actor, now);
     // `ticket.closed` gilt für den endgültigen Abschluss — „gelöst" ist im Service Desk noch ein
     // offener Zustand (der Melder kann widersprechen, siehe lib/mail-inbound.js).
     if (status === "geschlossen") emitTicketEvent("ticket.closed", { ...row, status }, { actor, now });
@@ -1298,7 +1335,7 @@ function createApp() {
       }
       if (c.priority && c.priority !== ticket.priority) {
         const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
-        const due = computeDueDates({ createdAt: ticket.created_at, priority: c.priority, contract, defaults: slaDefaults() });
+        const due = computeDueDates({ createdAt: ticket.created_at, priority: c.priority, contract, defaults: slaDefaults(), pausedMs: ticket.sla_paused_ms });
         db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
           .run(c.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, ticketId);
         addEvent(ticketId, null, "priority", { from: ticket.priority, to: c.priority, auto: true, regel: result.name }, now);
@@ -1473,7 +1510,7 @@ function createApp() {
     const rows = db
       .prepare(
         `SELECT t.* FROM tickets t
-          WHERE t.status NOT IN ('geloest','geschlossen')
+          WHERE t.status NOT IN ('geloest','geschlossen') AND t.sla_paused_at IS NULL
             AND ${VIS.activeCustomerSql("t.customer_id")}`
       )
       .all();
@@ -1517,7 +1554,7 @@ function createApp() {
     const rows = db
       .prepare(
         `SELECT t.* FROM tickets t
-          WHERE t.status NOT IN ('geloest','geschlossen')
+          WHERE t.status NOT IN ('geloest','geschlossen') AND t.sla_paused_at IS NULL
             AND ${VIS.activeCustomerSql("t.customer_id")}`
       )
       .all();
@@ -2160,11 +2197,11 @@ function createApp() {
     const info = db
       .prepare(
         `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
-           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover, sla_pause_waiting)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now(),
-        c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover);
+        c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting);
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
@@ -2185,6 +2222,7 @@ function createApp() {
     if (body.taxRateBp === undefined) body.taxRateBp = row.tax_rate_bp;
     if (body.billingArticle === undefined) body.billingArticle = row.billing_article;
     if (body.quotaCarryover === undefined) body.quotaCarryover = !!row.quota_carryover;
+    if (body.slaPauseWaiting === undefined) body.slaPauseWaiting = !!row.sla_pause_waiting;
     const v = V.validateContract(body);
     if (v.error) return res.status(400).json({ error: v.error });
     const c = v.value;
@@ -2192,9 +2230,9 @@ function createApp() {
     if (typeErr) return res.status(400).json({ error: typeErr });
     db.prepare(
       `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ?, default_activity_type = ?,
-         hourly_rate_cents = ?, period_fee_cents = ?, overage_rate_cents = ?, tax_rate_bp = ?, billing_article = ?, quota_carryover = ? WHERE id = ?`
+         hourly_rate_cents = ?, period_fee_cents = ?, overage_rate_cents = ?, tax_rate_bp = ?, billing_article = ?, quota_carryover = ?, sla_pause_waiting = ? WHERE id = ?`
     ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType,
-      c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, row.id);
+      c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting, row.id);
     res.json({ ok: true });
   });
 
@@ -2546,11 +2584,14 @@ function createApp() {
     // Kunde/Vertrag geändert → SLA neu aus dem (neuen) Vertrag, Anlagezeit bleibt der Bezug. Sonst
     // bleiben die Fristen, wie sie sind.
     const contractChanged = val.customerId !== row.customer_id || contractId !== row.contract_id;
-    const due = contractChanged
-      ? computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults() })
-      : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at };
     const u = authUser(req);
     const moved = db.transaction(() => {
+      // Eine laufende SLA-Pause endet mit dem Vertrags-/Kundenwechsel (Paket 5); gilt die Pause
+      // auch am neuen Vertrag und wartet das Ticket weiter, beginnt sie unten neu.
+      const pausedMs = contractChanged && row.sla_paused_at ? (row.sla_paused_ms || 0) + endSlaPause(row, u.username, now, "Vertragswechsel") : row.sla_paused_ms || 0;
+      const due = contractChanged
+        ? computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults(), pausedMs })
+        : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at };
       db.prepare(
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
            sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?`
@@ -2560,6 +2601,7 @@ function createApp() {
       // Nachweise änderten sich rückwirkend (Tiefe-Audit A3). Jetzt gilt der neue Kunde/Vertrag nur
       // für NEUE Einträge; bestehende ziehen nur mit, wenn ausdrücklich gewählt (moveEntries), und
       // auch dann nur die noch nicht abgerechneten.
+      if (contractChanged && row.status === "wartet_kunde") startSlaPause({ ...row, contract_id: contractId, sla_paused_at: null }, u.username, now);
       const out = entryMoveOutcome(row.id, { customerId: val.customerId, contractId, customerChanged: val.customerId !== row.customer_id, contractChanged, move: req.body && req.body.moveEntries === true });
       addTicketChangedEvent(row, { ...val, contractId }, { actor: u.username, now, moved: out });
       return out;
@@ -2732,7 +2774,7 @@ function createApp() {
       }
       if (p.priority !== undefined && p.priority !== row.priority) {
         const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
-        const due = computeDueDates({ createdAt: row.created_at, priority: p.priority, contract, defaults: slaDefaults() });
+        const due = computeDueDates({ createdAt: row.created_at, priority: p.priority, contract, defaults: slaDefaults(), pausedMs: row.sla_paused_ms });
         db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?").run(p.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
         addEvent(row.id, u.username, "priority", { from: row.priority, to: p.priority }, now);
         notices.push({ kind: "priority", text: `Priorität geändert auf „${p.priority}“` });
@@ -2952,7 +2994,7 @@ function createApp() {
         }
         if (changes.priority !== undefined && changes.priority !== row.priority) {
           const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
-          const due = computeDueDates({ createdAt: row.created_at, priority: changes.priority, contract, defaults: slaDefaults() });
+          const due = computeDueDates({ createdAt: row.created_at, priority: changes.priority, contract, defaults: slaDefaults(), pausedMs: row.sla_paused_ms });
           db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
             .run(changes.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
           addEvent(row.id, u.username, "priority", { from: row.priority, to: changes.priority, bulk: true }, now);
@@ -2963,7 +3005,9 @@ function createApp() {
           // Kundenwechsel: der Vertrag fällt weg (er gehört dem alten Kunden), die SLA-Fristen
           // werden aus dem Standard neu gerechnet. Bestehende Zeiten und Material bleiben beim
           // bisherigen Kunden, außer moveEntries ist gewählt — dann nur die offenen (wie PUT).
-          const due = computeDueDates({ createdAt: row.created_at, priority: row.priority, contract: null, defaults: slaDefaults() });
+          // Eine laufende SLA-Pause endet mit dem Vertrag (Paket 5); die Pausendauer bleibt erhalten.
+          const pausedMs = (row.sla_paused_ms || 0) + (row.sla_paused_at ? endSlaPause(row, u.username, now, "Kundenwechsel") : 0);
+          const due = computeDueDates({ createdAt: row.created_at, priority: row.priority, contract: null, defaults: slaDefaults(), pausedMs });
           db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
             .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
           const out = entryMoveOutcome(row.id, { customerId: changes.customerId, contractId: null, customerChanged: true, contractChanged: true, move: !!changes.moveEntries });

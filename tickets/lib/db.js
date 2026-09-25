@@ -687,6 +687,19 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Tiefe-Audit A3, Paket 5: SLA-Pause bei „wartet auf Kunde" als Schalter je Vertrag (Vorgabe aus
+  // — bestehende Verträge verhalten sich unverändert). tickets.sla_paused_at = Beginn der laufenden
+  // Pause, sla_paused_ms = Summe der abgeschlossenen Pausen (für Neuberechnungen der Fristen).
+  {
+    version: 21,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contracts ADD COLUMN sla_pause_waiting INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE tickets ADD COLUMN sla_paused_at INTEGER;
+        ALTER TABLE tickets ADD COLUMN sla_paused_ms INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

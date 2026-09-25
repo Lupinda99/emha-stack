@@ -161,10 +161,10 @@ const STATUS_SIGN = { neu: "•", offen: "›", wartet_kunde: "…", geloest: "�
 const PRIORITY_LABELS = { niedrig: "Niedrig", normal: "Normal", hoch: "Hoch", kritisch: "Kritisch" };
 const PRIORITY_BADGE = { niedrig: "", normal: "", hoch: "badge-warn", kritisch: "badge-danger" };
 const PRIORITY_SIGN = { niedrig: "↓", normal: "–", hoch: "↑", kritisch: "!!" };
-const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig", ok: "✓ im Rahmen", erfuellt: "✓ erfüllt" };
-const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok" };
+const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig", ok: "✓ im Rahmen", erfuellt: "✓ erfüllt", pausiert: "‖ SLA pausiert" };
+const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok", pausiert: "" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
-const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓" };
+const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓", pausiert: "‖" };
 const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal" };
 // Bugfix 2026-09-24, Befund 5: die vier Anzeigezustaende des Schalters "Im Kundenportal
 // sichtbar" (server-seitig berechnet, siehe lib/portal-link.js portalVisibilityState()).
@@ -196,6 +196,8 @@ function slaCell(t) {
   if (!s || !s.worst) return "—";
   if (t.status === "geloest" || t.status === "geschlossen") return `<span class="badge ${SLA_BADGE[s.worst]}">${SLA_LABELS[s.worst]}</span>`;
   const rest = fmtRemaining(s.remainingMs);
+  // SLA-Pause (Vertragsschalter): Zeichen UND Wort, der Rest steht eingefroren daneben.
+  if (s.paused) return `<span class="badge ${SLA_BADGE[s.worst]}" title="Die SLA-Uhr steht, solange das Ticket auf den Kunden wartet">${SLA_SIGN[s.worst]} pausiert${s.remainingMs != null ? ` · ${rest}` : ""}</span>`;
   return `<span class="badge ${SLA_BADGE[s.worst]}" title="${SLA_LABELS[s.worst]}">${SLA_SIGN[s.worst] || "✓"} ${rest}</span>`;
 }
 function userLabel(username) {
@@ -2089,6 +2091,8 @@ function eventTextFor(e) {
   if (e.kind === "mail_unverified") return "E-Mail mit nicht verifiziertem Absender angehängt (keine Statusänderung)";
   if (e.kind === "portal_mode") return `Im Kundenportal: ${PORTAL_MODE_LABELS[p.from] || p.from} → ${PORTAL_MODE_LABELS[p.to] || p.to}`;
   if (e.kind === "folgevorgang") return p.neu ? `Kundenantwort nach Abschluss: Folgevorgang T-${p.neu} angelegt` : `Folgevorgang zu T-${p.von} (${p.grund || "Antwort des Kunden"})`;
+  if (e.kind === "sla_pause") return `‖ SLA-Uhr angehalten: Ticket wartet auf den Kunden${p.vertrag ? ` (Vertrag „${p.vertrag}“)` : ""}`;
+  if (e.kind === "sla_resume") return `SLA-Uhr läuft wieder nach ${fmtHm(p.dauerMinuten || 0)} Pause${p.loesungBis ? ` · Lösungsfrist jetzt ${fmtDate(p.loesungBis)}` : ""}${p.reaktionBis ? ` · Reaktionsfrist jetzt ${fmtDate(p.reaktionBis)}` : ""}${p.grund ? ` (${p.grund})` : ""}`;
   if (e.kind === "sla_reset") return `Lösungsfrist nach Wiedereröffnung neu berechnet (bis ${fmtDate(p.neu)})`;
   if (e.kind === "contact") return p.to ? `Ansprechpartner: ${p.name || "geändert"}` : "Ansprechpartner entfernt";
   if (e.kind === "attachment_visibility") return `Anhang „${p.filename}“ ${p.public ? "für den Kunden sichtbar gemacht" : "wieder intern gemacht"}`;
@@ -3386,6 +3390,7 @@ function contractMoneyHint(c) {
   if (c.periodFeeCents) parts.push(`Pauschale ${fmtEuroCents(c.periodFeeCents)}/${PERIOD_LABELS[c.period] || c.period}`);
   if (c.overageRateCents) parts.push(`Mehrstunden ${fmtEuroCents(c.overageRateCents)}/h`);
   if (c.quotaCarryover) parts.push("mit Übertrag");
+  if (c.slaPauseWaiting) parts.push("‖ SLA-Pause bei „Wartet auf Kunde“");
   return parts.length ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(parts.join(" · "))}</span>` : "";
 }
 
@@ -3422,6 +3427,8 @@ async function openContractDialog(existing) {
       ${field(`<label for="co-type">Vorgabe-Zeitart für Tätigkeiten</label>`, `<select id="co-type"><option value="">— keine (zuletzt benutzte, sonst AZ0) —</option>${activityOptionsHtml(c.defaultActivityType || "")}</select>`, `<span class="hint">Zum Beispiel MSP Level 2 bei einem MSP-Vertrag.</span>`)}
       <fieldset class="field-group"><legend>Reaktionszeit in Stunden (leer = Standard 1 / 4 / 8 / 24)</legend>${slaInputs("co-resp", c.slaResponseHours)}</fieldset>
       <fieldset class="field-group"><legend>Lösungszeit in Stunden (leer = Standard 8 / 24 / 72 / 168)</legend>${slaInputs("co-res", c.slaResolveHours)}</fieldset>
+      <label class="switch-line"><input type="checkbox" role="switch" id="co-sla-pause" aria-describedby="co-sla-pause-hint" ${c.slaPauseWaiting ? "checked" : ""}> <span>SLA-Uhr anhalten, solange das Ticket auf den Kunden wartet</span></label>
+      <p class="hint" id="co-sla-pause-hint">Aus (Standard): die Fristen laufen durch. An: bei „Wartet auf Kunde“ steht die Uhr; danach verschieben sich die offenen Fristen um die Wartezeit, beides steht im Verlauf. Gilt für Pausen, die nach dem Umschalten beginnen.</p>
       ${field(`<label for="co-notes">Notizen</label>`, `<textarea id="co-notes" rows="2" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
       <label class="check"><input type="checkbox" id="co-active" ${c.active === false ? "" : "checked"}> Aktiv</label>
       <p class="field-error form-error" hidden></p>
@@ -3454,6 +3461,7 @@ async function openContractDialog(existing) {
       notes: overlay.querySelector("#co-notes").value,
       active: overlay.querySelector("#co-active").checked,
       defaultActivityType: overlay.querySelector("#co-type").value || null,
+      slaPauseWaiting: overlay.querySelector("#co-sla-pause").checked,
     };
     // Beträge nur mit „Preise sehen" — sonst behält der Server die gespeicherten.
     if (can("preise.sehen")) {

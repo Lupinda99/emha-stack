@@ -212,6 +212,8 @@ function validateContract(body) {
       taxRateBp,
       billingArticle: optLine(b.billingArticle, 60),
       quotaCarryover: truthy(b.quotaCarryover) ? 1 : 0,
+      // SLA-Pause bei „wartet auf Kunde" (Paket 5), Vorgabe aus.
+      slaPauseWaiting: truthy(b.slaPauseWaiting) ? 1 : 0,
       slaResponseHours: resp.value,
       slaResolveHours: resolve.value,
       active: b.active === false || b.active === 0 ? 0 : 1,

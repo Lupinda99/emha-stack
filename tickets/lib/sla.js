@@ -1,6 +1,10 @@
 // SLA-Berechnung: Reaktions- und Lösungsfristen je Priorität, aus dem Vertrag oder aus dem
-// Standard. Ein Pausieren der Uhr bei "wartet_kunde" gibt es bewusst nicht — die Frist läuft
-// durch, das ist einfacher zu erklären und für kleine Systemhäuser ausreichend (siehe Doku).
+// Standard. Standard: die Uhr läuft auch bei „wartet auf Kunde" durch — einfach zu erklären.
+// Pro Vertrag lässt sich die SLA-Pause einschalten (contracts.sla_pause_waiting, Vorgabe aus,
+// Tiefe-Audit A3 Paket 5): dann steht die Uhr, solange das Ticket auf den Kunden wartet. Beim
+// Verlassen des Zustands werden die noch offenen Fristen um die Pausendauer VERSCHOBEN und
+// gespeichert (server.js setStatus) — Liste, Console, Portal, Berichte und Wachen rechnen danach
+// ohne Sonderlogik weiter. Während der Pause meldet ticketSla() den Zustand eingefroren.
 const PRIORITIES = ["niedrig", "normal", "hoch", "kritisch"];
 
 const DEFAULT_SLA = {
@@ -41,11 +45,14 @@ function slaHoursFor(contract, priority, defaults) {
   };
 }
 
-function computeDueDates({ createdAt, priority, contract, defaults }) {
+// `pausedMs`: bisher abgeschlossene SLA-Pausen des Tickets (tickets.sla_paused_ms) — bei einer
+// Neuberechnung (Priorität, Vertrag) bleibt die schon pausierte Zeit so erhalten.
+function computeDueDates({ createdAt, priority, contract, defaults, pausedMs = 0 }) {
   const { responseHours, resolveHours } = slaHoursFor(contract, priority, defaults);
+  const shift = Number(pausedMs) || 0;
   return {
-    slaResponseDueAt: createdAt + responseHours * HOUR,
-    slaResolveDueAt: createdAt + resolveHours * HOUR,
+    slaResponseDueAt: createdAt + responseHours * HOUR + shift,
+    slaResolveDueAt: createdAt + resolveHours * HOUR + shift,
   };
 }
 
@@ -67,7 +74,10 @@ const STATE_RANK = { verletzt: 3, bald_faellig: 2, ok: 1, erfuellt: 0 };
 
 // Beide Fristen eines Tickets plus ein "schlechtester" Gesamtzustand für die Liste. Bei
 // geschlossenen Tickets ohne resolved_at gilt closed_at als Erledigung.
-function ticketSla(ticket, now = Date.now()) {
+function ticketSla(ticket, realNow = Date.now()) {
+  // Pausiert: offene Fristen werden zum Zeitpunkt des Pausenbeginns bewertet (eingefroren).
+  const pausedAt = ticket.sla_paused_at || null;
+  const now = pausedAt && pausedAt < realNow ? pausedAt : realNow;
   const startAt = ticket.created_at;
   const resolvedAt = ticket.resolved_at || ticket.closed_at || null;
   const response = {
@@ -83,7 +93,14 @@ function ticketSla(ticket, now = Date.now()) {
   const states = [response.state, resolve.state].filter(Boolean);
   const worst = states.sort((a, b) => STATE_RANK[b] - STATE_RANK[a])[0] || null;
   const openDue = resolvedAt ? null : ticket.first_response_at ? ticket.sla_resolve_due_at : ticket.sla_response_due_at;
-  return { response, resolve, worst, remainingMs: openDue ? openDue - now : null };
+  const result = { response, resolve, worst, remainingMs: openDue ? openDue - now : null };
+  if (pausedAt && !resolvedAt) {
+    result.paused = true;
+    result.pausedAt = pausedAt;
+    // Eine schon vor der Pause verletzte Frist bleibt verletzt; sonst ist der Gesamtzustand „pausiert".
+    if (worst !== "verletzt") result.worst = "pausiert";
+  }
+  return result;
 }
 
 module.exports = { PRIORITIES, DEFAULT_SLA, slaHoursFor, computeDueDates, slaState, ticketSla, parseHours };

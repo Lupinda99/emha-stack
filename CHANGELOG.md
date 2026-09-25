@@ -14,6 +14,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Mehrstundensatz, Steuersatz, Artikel und optionaler Kontingent-Übertrag (eine Periode, Vorgabe
   aus). Eine Rechenstelle `lib/pricing.js` für Leistungsnachweis, Rechnungs-CSV (neue Zeilen
   `pauschale`/`mehrstunden`), Monatsbericht und Abrechnungslauf. Beträge nur mit „Preise sehen“.
+- **tickets** SLA-Pause bei „Wartet auf Kunde“ als Schalter je Vertrag (Vorgabe aus, Migration 21):
+  die Uhr steht, solange das Ticket auf den Kunden wartet; beim Verlassen werden die offenen,
+  noch nicht überschrittenen Fristen um die Pausendauer verschoben und gespeichert (Verlauf „SLA-Uhr
+  angehalten“/„läuft wieder“). Anzeige „‖ pausiert“, SLA-Wachen und Console-Hinweis „läuft bald
+  ab“ überspringen pausierte Tickets; Prioritäts- und Vertragswechsel behalten die Pausenzeit.
 - **doku** Papierkorb auch für Standort (mit Netzwerkdaten und WLANs samt Passwörtern),
   WLAN, Schrank, Schrankgerät und Verbindung; Wiederherstellen mit derselben Kennung, 409 mit
   Hinweis, wenn zuerst etwas anderes zurückmuss (Tiefen-Audit A1). Migration
