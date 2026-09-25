@@ -198,12 +198,34 @@ async function imagesToPdf(buffers) {
   return Buffer.from(await doc.save());
 }
 
+// A7-Audit (pdftools.js:206/223): ein Passwort direkt in argv steht fuer jeden mit Leserechten
+// auf den Prozess in /proc/<pid>/cmdline -- bei certs.js war das schon vermieden (Umgebungsvariable
+// statt argv). qpdf liest eine @datei zeilenweise als eigene Argumente (kein Shell dazwischen,
+// keine Escaping-Fallstricke, und ein Wert, der selbst mit "@" beginnt, wird NICHT nochmal als
+// Datei expandiert -- nur an der obersten Kommandozeile). Die Datei bekommt 0600 und wird sofort
+// danach geloescht, genau wie die PDF-Temp-Dateien.
+function assertNoNewline(password) {
+  if (/[\r\n]/.test(password)) {
+    const e = new Error("Passwort darf keinen Zeilenumbruch enthalten.");
+    e.userFacing = true;
+    throw e;
+  }
+}
+async function writeQpdfArgFile(lines) {
+  const p = tmpPath("txt");
+  await fsp.writeFile(p, lines.join("\n") + "\n", { mode: 0o600 });
+  return p;
+}
+
 async function protectPdf(buf, password) {
+  assertNoNewline(password);
   const inPath = tmpPath("pdf");
   const outPath = tmpPath("pdf");
+  let argFile;
   await fsp.writeFile(inPath, buf);
   try {
-    await runProcess("qpdf", ["--encrypt", password, password, "256", "--", inPath, outPath], { timeoutMs: 60000 });
+    argFile = await writeQpdfArgFile(["--encrypt", password, password, "256", "--", inPath, outPath]);
+    await runProcess("qpdf", [`@${argFile}`], { timeoutMs: 60000 });
     return await fsp.readFile(outPath);
   } catch (err) {
     const e = new Error("Passwort konnte nicht gesetzt werden.");
@@ -212,15 +234,19 @@ async function protectPdf(buf, password) {
   } finally {
     rmrf(inPath);
     rmrf(outPath);
+    rmrf(argFile);
   }
 }
 
 async function unprotectPdf(buf, password) {
+  assertNoNewline(password);
   const inPath = tmpPath("pdf");
   const outPath = tmpPath("pdf");
+  let argFile;
   await fsp.writeFile(inPath, buf);
   try {
-    await runProcess("qpdf", [`--password=${password}`, "--decrypt", "--", inPath, outPath], { timeoutMs: 60000 });
+    argFile = await writeQpdfArgFile([`--password=${password}`, "--decrypt", "--", inPath, outPath]);
+    await runProcess("qpdf", [`@${argFile}`], { timeoutMs: 60000 });
     return await fsp.readFile(outPath);
   } catch (err) {
     const e = new Error("Falsches Passwort oder Datei ist nicht verschlüsselt.");
@@ -229,6 +255,7 @@ async function unprotectPdf(buf, password) {
   } finally {
     rmrf(inPath);
     rmrf(outPath);
+    rmrf(argFile);
   }
 }
 
