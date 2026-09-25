@@ -1392,8 +1392,9 @@ async function purgeDeletedCustomers() {
     // Task 3, als Minor geparkt: hier nachgeholt.
     const trashRows = await pool.query(`SELECT payload FROM record_trash WHERE customer_id = $1`, [c.id]);
     for (const tr of trashRows.rows) {
-      for (const att of (tr.payload && tr.payload.attachments) || []) {
-        attachmentsRoutes.unlinkAttachmentFile(UPLOAD_DIR, att.filename);
+      // Auch die Anhänge der Rack-Geräte eines gelöschten Schranks (payload.children).
+      for (const filename of trash.payloadAttachmentFiles(tr.payload)) {
+        attachmentsRoutes.unlinkAttachmentFile(UPLOAD_DIR, filename);
       }
     }
 
@@ -1472,24 +1473,39 @@ app.patch("/api/locations/:id", async (req, res) => {
   res.json({ location: rows[0] });
 });
 
-// Racks referencing this location fall back to "kein Standort" (ON DELETE SET NULL) rather than
-// being deleted — a Standort is an organizational grouping, losing it shouldn't take the physical
-// racks down with it. The location's own Netzwerkübersicht/WLANs do cascade-delete, same trade-off
-// as every other "delete the parent, its owned detail data goes with it" pattern in this app (e.g.
-// deleting a rack takes its devices/ports with it).
-app.delete("/api/locations/:id", async (req, res) => {
-  const existing = await pool.query(
-    `SELECT l.name, l.customer_id, c.name AS customer_name FROM locations l JOIN customers c ON c.id = l.customer_id WHERE l.id = $1`,
+// Was beim Löschen eines Standorts mitgeht — für die Rückfrage im Frontend („2 WLANs, Netzwerkdaten
+// mit Domänen-Admin-Passwort, 3 Schränke verlieren ihren Standort"). Nur Zahlen, nie Werte.
+app.get("/api/locations/:id/delete-preview", async (req, res) => {
+  const loc = await locationInfo(req.params.id);
+  if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
+  const { rows } = await pool.query(
+    `SELECT (SELECT count(*)::int FROM wlans WHERE location_id = $1) AS wlans,
+            (SELECT count(*)::int FROM racks WHERE location_id = $1) AS racks,
+            (SELECT count(*)::int FROM general_devices WHERE location_id = $1) AS devices,
+            EXISTS (SELECT 1 FROM network_overview WHERE location_id = $1) AS network_overview,
+            EXISTS (SELECT 1 FROM network_overview WHERE location_id = $1 AND domaenen_admin_passwort <> '') AS domain_admin_password`,
     [req.params.id]
   );
-  if (existing.rows.length === 0) return res.status(204).end();
-  await pool.query(`DELETE FROM locations WHERE id = $1`, [req.params.id]);
+  res.json({ name: loc.name, ...rows[0] });
+});
+
+// Papierkorb statt endgültig (Tiefen-Audit A1, Befund 3): bisher löschte die Kaskade die
+// Netzwerkübersicht samt Domänen-Admin-Passwort und alle WLANs samt Passwörtern unwiderruflich.
+// Jetzt wandert der Standort mit diesen Kindern (Chiffrat unverändert, AAD bleibt der Kunde), den
+// Standort-Richtlinien des RMM und der Liste der Zeilen, die ihren Standort verlieren, in
+// record_trash (trash.js). Schränke und Geräte bleiben stehen ("kein Standort", ON DELETE SET NULL)
+// und bekommen ihn beim Wiederherstellen zurück.
+app.delete("/api/locations/:id", async (req, res) => {
+  const loc = await locationInfo(req.params.id);
+  if (!loc) return res.status(204).end();
+  await trash.moveToTrashTx(pool, { table: "locations", id: req.params.id, customerId: loc.customer_id, actor: currentUser(req) });
   await logAudit(pool, {
-    customerId: existing.rows[0].customer_id,
-    customerName: existing.rows[0].customer_name,
+    customerId: loc.customer_id,
+    customerName: loc.customer_name,
     entityType: "location",
-    entityName: existing.rows[0].name,
+    entityName: loc.name,
     action: "deleted",
+    detail: "In den Papierkorb verschoben (mit Netzwerkdaten und WLANs)",
     actor: currentUser(req),
   });
   res.status(204).end();
@@ -1699,7 +1715,11 @@ app.delete("/api/wlans/:id", async (req, res) => {
   if (existingRes.rows.length === 0) return res.status(204).end();
   const existing = existingRes.rows[0];
   const loc = await locationInfo(existing.location_id);
-  await pool.query(`DELETE FROM wlans WHERE id = $1`, [req.params.id]);
+  // Papierkorb statt endgültig (Tiefen-Audit A1, Befund 4) — das Passwort bleibt Chiffrat.
+  await trash.moveToTrashTx(pool, {
+    table: "wlans", id: req.params.id, customerId: loc.customer_id, actor: currentUser(req),
+    displayName: `${existing.ssid} (${loc.name})`,
+  });
   if (loc) {
     await logAudit(pool, {
       customerId: loc.customer_id,

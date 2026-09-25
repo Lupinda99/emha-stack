@@ -241,6 +241,48 @@ test("rekeyTrashForTakeover: Papierkorb-Chiffrate sind danach mit dem Zielkunden
   });
 });
 
+// Tiefen-Audit A1: Standort und WLAN liegen jetzt auch im Papierkorb — mit Chiffraten in den
+// Kind-Payloads (Netzwerkübersicht, WLANs) und in der WLAN-Zeile selbst (spec via "location").
+test("rekeyTrashForTakeover: Standort- und WLAN-Einträge samt Kind-Payloads ziehen mit um", async () => {
+  await withKey(async () => {
+    const trash = [
+      {
+        id: 21, customer_id: 7, table_name: "locations",
+        payload: {
+          row: { id: 5, customer_id: 7, name: "Zentrale" },
+          children: {
+            networkOverview: {
+              location_id: 5, customer_id: 7,
+              domaenen_admin_passwort: enc("dom-geheim", "network_overview", "domaenen_admin_passwort", 7),
+              wlan_passwort: "",
+            },
+            wlans: [{ id: 9, location_id: 5, ssid: "Büro", passwort: enc("wlan-geheim", "wlans", "passwort", 7) }],
+          },
+        },
+      },
+      { id: 22, customer_id: 7, table_name: "wlans", payload: { row: { id: 10, location_id: 6, ssid: "Gast", passwort: enc("gast", "wlans", "passwort", 7) } } },
+    ];
+    const client = {
+      async query(sql, params) {
+        if (/^SELECT id, table_name, payload FROM record_trash/.test(sql)) return { rows: trash.filter((t) => t.customer_id === params[0]) };
+        if (/^UPDATE record_trash SET payload/.test(sql)) {
+          trash.find((t) => t.id === params[1]).payload = JSON.parse(params[0]);
+          return { rows: [] };
+        }
+        throw new Error(`Kein Fixture für Abfrage: ${sql}`);
+      },
+    };
+    const r = await rekeyTrashForTakeover(client, SPECS, 7, 8);
+    assert.deepEqual(r, { rekeyed: 3, skipped: 0 });
+    const loc = trash[0].payload;
+    assert.equal(loc.row.customer_id, 8);
+    assert.equal(loc.children.networkOverview.customer_id, 8, "die Netzwerkübersicht landet beim Zielkunden");
+    assert.equal(dec(loc.children.networkOverview.domaenen_admin_passwort, "network_overview", "domaenen_admin_passwort", 8), "dom-geheim");
+    assert.equal(dec(loc.children.wlans[0].passwort, "wlans", "passwort", 8), "wlan-geheim");
+    assert.equal(dec(trash[1].payload.row.passwort, "wlans", "passwort", 8), "gast");
+  });
+});
+
 test("encryptedRowsForCustomer baut für wlans einen JOIN auf locations", async () => {
   // Kein Krypto — hier zählt allein, dass der Kunde bei `via: "location"` über den Standort
   // gesucht wird und nicht über eine Spalte, die es in wlans gar nicht gibt.

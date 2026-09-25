@@ -701,4 +701,216 @@ if (!enabled) {
 
     fs.rmSync(path.join(uploadsDir, "klemmt.txt"), { recursive: true, force: true });
   });
+
+  // --- Tiefen-Audit A1: Standort, WLAN, Schrank, Rack-Gerät, Verbindung --------------------------
+
+  async function trashIdOf(table, recordId) {
+    const { rows } = await db.pool.query(
+      `SELECT id FROM record_trash WHERE table_name = $1 AND record_id = $2 ORDER BY id DESC LIMIT 1`, [table, recordId]);
+    return rows[0] ? rows[0].id : null;
+  }
+  async function portsOf(deviceId) {
+    const { rows } = await db.pool.query(`SELECT id FROM ports WHERE device_id = $1 ORDER BY port_number`, [deviceId]);
+    return rows.map((r) => r.id);
+  }
+  async function rackDeviceWithPorts(rackId, name, positionU, ports) {
+    const { rows } = await db.pool.query(
+      `INSERT INTO devices (rack_id, name, type, position_u, port_count) VALUES ($1, $2, 'switch', $3, $4) RETURNING id`,
+      [rackId, name, positionU, ports]
+    );
+    await db.pool.query(`INSERT INTO ports (device_id, port_number) SELECT $1, n FROM generate_series(1, $2::int) n`, [rows[0].id, ports]);
+    return rows[0].id;
+  }
+  async function connect(portA, portB, note) {
+    const { rows } = await db.pool.query(
+      `INSERT INTO connections (port_a_id, port_b_id, vlan, note) VALUES ($1, $2, 20, $3) RETURNING id`, [portA, portB, note || ""]);
+    return rows[0].id;
+  }
+
+  test("Standort: Netzwerkdaten (Chiffrat), WLANs, Richtlinie und Standort-Bezüge kommen vollständig zurück", async () => {
+    const kunde = await customer("Kunde Standort");
+    const loc = await location(kunde, "Zentrale");
+    await db.pool.query(
+      `INSERT INTO network_overview (location_id, customer_id, domaene, domaenen_admin_passwort) VALUES ($1, $2, 'corp.local', 'v1:CHIFFRAT-DOM')`,
+      [loc, kunde]
+    );
+    const w1 = (await db.pool.query(`INSERT INTO wlans (location_id, ssid, passwort) VALUES ($1, 'Büro', 'v1:CHIFFRAT-WLAN') RETURNING id`, [loc])).rows[0].id;
+    await db.pool.query(`INSERT INTO rmm_policies (scope, location_id, settings) VALUES ('location', $1, '{"patch":"auto"}')`, [loc]);
+    const schrank = await rack(kunde, "Serverraum");
+    await db.pool.query(`UPDATE racks SET location_id = $1 WHERE id = $2`, [loc, schrank]);
+    const gd = await generalDevice(kunde, "PC-STANDORT");
+    await db.pool.query(`UPDATE general_devices SET location_id = $1 WHERE id = $2`, [loc, gd]);
+    const docId = (await db.pool.query(`INSERT INTO documents (customer_id, title, slug) VALUES ($1, 'Plan', 'plan') RETURNING id`, [kunde])).rows[0].id;
+    await db.pool.query(`INSERT INTO document_links (document_id, entity_type, entity_id) VALUES ($1, 'location', $2)`, [docId, loc]);
+    await relation(kunde, "location", loc, "general_device", gd, "steht in");
+
+    await trash.moveToTrashTx(db.pool, { table: "locations", id: loc, customerId: kunde, actor: "tester" });
+
+    assert.equal((await db.pool.query(`SELECT 1 FROM locations WHERE id = $1`, [loc])).rows.length, 0);
+    assert.equal((await db.pool.query(`SELECT 1 FROM wlans WHERE location_id = $1`, [loc])).rows.length, 0);
+    assert.equal((await db.pool.query(`SELECT 1 FROM relations WHERE a_type = 'location' AND a_id = $1`, [loc])).rows.length, 0, "keine verwaiste Kante");
+    assert.equal((await db.pool.query(`SELECT 1 FROM document_links WHERE entity_type = 'location' AND entity_id = $1`, [loc])).rows.length, 0);
+    assert.equal((await db.pool.query(`SELECT location_id FROM racks WHERE id = $1`, [schrank])).rows[0].location_id, null);
+
+    const liste = await json("GET", `/api/customers/${kunde}/trash`);
+    assert.equal(liste.body[0].entity_label, "Standort");
+    assert.equal(liste.body[0].name, "Zentrale");
+
+    const zurueck = await json("POST", `/api/trash/${await trashIdOf("locations", loc)}/restore`);
+    assert.equal(zurueck.status, 200);
+    assert.equal(zurueck.body.skipped, undefined, "nichts übersprungen");
+
+    const no = await db.pool.query(`SELECT domaene, domaenen_admin_passwort FROM network_overview WHERE location_id = $1`, [loc]);
+    assert.deepEqual(no.rows[0], { domaene: "corp.local", domaenen_admin_passwort: "v1:CHIFFRAT-DOM" }, "Chiffrat unverändert zurück");
+    const wl = await db.pool.query(`SELECT id, passwort FROM wlans WHERE location_id = $1`, [loc]);
+    assert.deepEqual(wl.rows, [{ id: w1, passwort: "v1:CHIFFRAT-WLAN" }], "WLAN mit derselben id und demselben Chiffrat");
+    const pol = await db.pool.query(`SELECT settings FROM rmm_policies WHERE location_id = $1`, [loc]);
+    assert.deepEqual(pol.rows[0].settings, { patch: "auto" });
+    assert.equal((await db.pool.query(`SELECT location_id FROM racks WHERE id = $1`, [schrank])).rows[0].location_id, loc);
+    assert.equal((await db.pool.query(`SELECT location_id FROM general_devices WHERE id = $1`, [gd])).rows[0].location_id, loc);
+    assert.equal((await db.pool.query(`SELECT 1 FROM document_links WHERE entity_type = 'location' AND entity_id = $1`, [loc])).rows.length, 1);
+    assert.equal((await db.pool.query(`SELECT 1 FROM relations WHERE a_type = 'location' AND a_id = $1`, [loc])).rows.length, 1);
+  });
+
+  test("Standort-Bezug: ein inzwischen anders gesetzter Standort wird beim Wiederherstellen nicht überschrieben", async () => {
+    const kunde = await customer("Kunde Bezug");
+    const loc = await location(kunde, "Alt");
+    const neu = await location(kunde, "Neu");
+    const gd = await generalDevice(kunde, "PC-UMZUG");
+    await db.pool.query(`UPDATE general_devices SET location_id = $1 WHERE id = $2`, [loc, gd]);
+    await trash.moveToTrashTx(db.pool, { table: "locations", id: loc, customerId: kunde, actor: "tester" });
+    await db.pool.query(`UPDATE general_devices SET location_id = $1 WHERE id = $2`, [neu, gd]);
+    assert.equal((await json("POST", `/api/trash/${await trashIdOf("locations", loc)}/restore`)).status, 200);
+    assert.equal((await db.pool.query(`SELECT location_id FROM general_devices WHERE id = $1`, [gd])).rows[0].location_id, neu);
+  });
+
+  test("WLAN: einzeln in den Papierkorb, ohne Standort 409, danach wiederherstellbar", async () => {
+    const kunde = await customer("Kunde WLAN");
+    const loc = await location(kunde, "Filiale");
+    const w = (await db.pool.query(`INSERT INTO wlans (location_id, ssid, passwort) VALUES ($1, 'Gast', 'v1:X') RETURNING id`, [loc])).rows[0].id;
+    await trash.moveToTrashTx(db.pool, { table: "wlans", id: w, customerId: kunde, actor: "tester", displayName: "Gast (Filiale)" });
+    await trash.moveToTrashTx(db.pool, { table: "locations", id: loc, customerId: kunde, actor: "tester" });
+
+    const liste = await json("GET", `/api/customers/${kunde}/trash`);
+    assert.ok(liste.body.some((t) => t.entity_label === "WLAN" && t.name === "Gast (Filiale)"));
+
+    const zuFrueh = await json("POST", `/api/trash/${await trashIdOf("wlans", w)}/restore`);
+    assert.equal(zuFrueh.status, 409);
+    assert.match(zuFrueh.body.error, /Standort/);
+
+    assert.equal((await json("POST", `/api/trash/${await trashIdOf("locations", loc)}/restore`)).status, 200);
+    assert.equal((await json("POST", `/api/trash/${await trashIdOf("wlans", w)}/restore`)).status, 200);
+    const { rows } = await db.pool.query(`SELECT ssid, passwort FROM wlans WHERE id = $1`, [w]);
+    assert.deepEqual(rows[0], { ssid: "Gast", passwort: "v1:X" });
+  });
+
+  test("Schrank: Geräte, Ports, Verbindungen (auch in einen anderen Schrank) und Anhänge kommen zurück", async () => {
+    const kunde = await customer("Kunde Schrank");
+    const s1 = await rack(kunde, "Rack A");
+    const s2 = await rack(kunde, "Rack B");
+    const sw = await rackDeviceWithPorts(s1, "SW-A", 1, 4);
+    const pp = await rackDeviceWithPorts(s1, "PP-A", 2, 4);
+    const fern = await rackDeviceWithPorts(s2, "SW-B", 1, 4);
+    const swPorts = await portsOf(sw);
+    const [ppP1] = await portsOf(pp);
+    const [fernP1] = await portsOf(fern);
+    const intern = await connect(swPorts[0], ppP1, "intern");
+    const uplink = await connect(swPorts[1], fernP1, "uplink");
+    writeUploadFile("rack-a.txt", "x");
+    writeUploadFile("sw-a.txt", "y");
+    await attachment("rack", s1, "rack-a.txt");
+    await attachment("device", sw, "sw-a.txt");
+    await relation(kunde, "device", sw, "device", pp, "gepatcht");
+
+    const payload = await trash.moveToTrashTx(db.pool, { table: "racks", id: s1, customerId: kunde, actor: "tester" });
+    assert.equal(payload.children.devices.length, 2);
+    assert.equal(payload.children.connections.length, 2);
+    assert.deepEqual(trash.payloadAttachmentFiles(payload).sort(), ["rack-a.txt", "sw-a.txt"]);
+    assert.equal((await db.pool.query(`SELECT 1 FROM devices WHERE rack_id = $1`, [s1])).rows.length, 0);
+    assert.equal((await db.pool.query(`SELECT 1 FROM attachments WHERE entity_type = 'device' AND entity_id = $1`, [sw])).rows.length, 0);
+    assert.equal((await db.pool.query(`SELECT 1 FROM relations WHERE a_type = 'device' AND a_id = $1`, [sw])).rows.length, 0);
+    assert.ok(fs.existsSync(path.join(uploadsDir, "sw-a.txt")), "Datei bleibt bis zum Ablauf liegen");
+
+    const r = await json("POST", `/api/trash/${await trashIdOf("racks", s1)}/restore`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.skipped, undefined, "nichts übersprungen");
+    assert.deepEqual((await db.pool.query(`SELECT id FROM devices WHERE rack_id = $1 ORDER BY id`, [s1])).rows.map((x) => x.id), [sw, pp]);
+    assert.deepEqual(await portsOf(sw), swPorts, "Ports mit denselben ids");
+    const conns = await db.pool.query(`SELECT id, note FROM connections WHERE id = ANY($1::int[]) ORDER BY id`, [[intern, uplink]]);
+    assert.deepEqual(conns.rows.map((c) => c.note), ["intern", "uplink"]);
+    assert.equal((await db.pool.query(`SELECT 1 FROM attachments WHERE entity_type = 'device' AND entity_id = $1`, [sw])).rows.length, 1);
+    assert.equal((await db.pool.query(`SELECT 1 FROM attachments WHERE entity_type = 'rack' AND entity_id = $1`, [s1])).rows.length, 1);
+    assert.equal((await db.pool.query(`SELECT 1 FROM relations WHERE a_type = 'device' AND a_id = $1`, [sw])).rows.length, 1, "Kante zwischen zwei Geräten desselben Schranks");
+  });
+
+  test("Schrank: eine inzwischen belegte Gegenstelle wird übersprungen und genannt, nicht umgesteckt", async () => {
+    const kunde = await customer("Kunde Belegt");
+    const s1 = await rack(kunde, "Rack C");
+    const s2 = await rack(kunde, "Rack D");
+    const sw = await rackDeviceWithPorts(s1, "SW-C", 1, 2);
+    const fern = await rackDeviceWithPorts(s2, "SW-D", 1, 2);
+    const [fernP1, fernP2] = await portsOf(fern);
+    await connect((await portsOf(sw))[0], fernP1, "uplink");
+    await trash.moveToTrashTx(db.pool, { table: "racks", id: s1, customerId: kunde, actor: "tester" });
+    await connect(fernP1, fernP2, "neu gesteckt");
+    const r = await json("POST", `/api/trash/${await trashIdOf("racks", s1)}/restore`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.skipped, ["Verbindung (Port inzwischen belegt)"]);
+    const restoreAudit = audit.filter((a) => a.action === "restored").pop();
+    assert.match(restoreAudit.detail, /Nicht wiederhergestellt: Verbindung/);
+  });
+
+  test("Rack-Gerät: Ports und Verbindungen zurück; ein belegter Platz ist ein 409", async () => {
+    const kunde = await customer("Kunde Gerät");
+    const s1 = await rack(kunde, "Rack E");
+    const sw = await rackDeviceWithPorts(s1, "SW-E", 5, 2);
+    const pp = await rackDeviceWithPorts(s1, "PP-E", 6, 2);
+    const conn = await connect((await portsOf(sw))[0], (await portsOf(pp))[0], "patch");
+    await relation(kunde, "device", sw, "general_device", await generalDevice(kunde, "NAS-E"), "hängt an");
+
+    await trash.moveToTrashTx(db.pool, { table: "devices", id: sw, customerId: kunde, actor: "tester", displayName: "SW-E (Rack E)" });
+    assert.equal((await db.pool.query(`SELECT 1 FROM connections WHERE id = $1`, [conn])).rows.length, 0);
+    assert.equal((await db.pool.query(`SELECT 1 FROM relations WHERE a_type = 'device' AND a_id = $1`, [sw])).rows.length, 0, "keine verwaiste Kante (Befund 5)");
+
+    const blocker = await rackDeviceWithPorts(s1, "BLOCK", 5, 0);
+    const belegt = await json("POST", `/api/trash/${await trashIdOf("devices", sw)}/restore`);
+    assert.equal(belegt.status, 409);
+    assert.match(belegt.body.error, /Platz/);
+
+    await db.pool.query(`DELETE FROM devices WHERE id = $1`, [blocker]);
+    assert.equal((await json("POST", `/api/trash/${await trashIdOf("devices", sw)}/restore`)).status, 200);
+    assert.equal((await portsOf(sw)).length, 2);
+    assert.equal((await db.pool.query(`SELECT 1 FROM connections WHERE id = $1`, [conn])).rows.length, 1);
+    assert.equal((await db.pool.query(`SELECT 1 FROM relations WHERE a_type = 'device' AND a_id = $1`, [sw])).rows.length, 1);
+  });
+
+  test("Verbindung: einzeln zurück; ist ein Port inzwischen belegt, 409", async () => {
+    const kunde = await customer("Kunde Verbindung");
+    const s1 = await rack(kunde, "Rack F");
+    const a = await rackDeviceWithPorts(s1, "A", 1, 2);
+    const b = await rackDeviceWithPorts(s1, "B", 2, 2);
+    const [a1, a2] = await portsOf(a);
+    const [b1] = await portsOf(b);
+    const conn = await connect(a1, b1, "wichtig");
+    await trash.moveToTrashTx(db.pool, { table: "connections", id: conn, customerId: kunde, actor: "tester", displayName: "A ↔ B" });
+    const neu = await connect(a1, a2, "dazwischen");
+    const r1 = await json("POST", `/api/trash/${await trashIdOf("connections", conn)}/restore`);
+    assert.equal(r1.status, 409);
+    await db.pool.query(`DELETE FROM connections WHERE id = $1`, [neu]);
+    assert.equal((await json("POST", `/api/trash/${await trashIdOf("connections", conn)}/restore`)).status, 200);
+    const { rows } = await db.pool.query(`SELECT note, vlan FROM connections WHERE id = $1`, [conn]);
+    assert.deepEqual(rows[0], { note: "wichtig", vlan: 20 });
+  });
+
+  test("purgeTrash entfernt auch die Anhang-Dateien der Rack-Geräte eines Schranks", async () => {
+    const kunde = await customer("Kunde Purge Schrank");
+    const s1 = await rack(kunde, "Rack G");
+    const sw = await rackDeviceWithPorts(s1, "SW-G", 1, 0);
+    writeUploadFile("sw-g.txt", "z");
+    await attachment("device", sw, "sw-g.txt");
+    await trash.moveToTrashTx(db.pool, { table: "racks", id: s1, customerId: kunde, actor: "tester" });
+    await db.pool.query(`UPDATE record_trash SET deleted_at = now() - interval '31 days' WHERE table_name = 'racks' AND record_id = $1`, [s1]);
+    await trash.purgeTrash(db.pool, 30, uploadsDir);
+    assert.ok(!fs.existsSync(path.join(uploadsDir, "sw-g.txt")));
+  });
 }

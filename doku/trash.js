@@ -7,6 +7,19 @@
 // device_relations-Kanten) und Anhang-Metadaten in eine eigene Ablage (record_trash), löscht sie
 // aus der Haupttabelle und stellt sie auf Zuruf wieder her — mit derselben id.
 //
+// Seit dem Tiefen-Audit A1 (2026-09-25, Befund 3–5, Paket „Papierkorb für Standort, WLAN, Schrank,
+// Rack-Gerät und Verbindung") gehen auch diese fünf Löschwege hierher. Vorher waren sie endgültig:
+// ein Standort nahm per CASCADE seine Netzwerkdaten samt Domänen-Admin-Passwort und alle WLANs samt
+// Passwörtern mit, ein Schrank alle Geräte, Ports, Verbindungen und die Anhang-DATEIEN. Diese
+// Typen tragen zusätzlich `children` im Payload (siehe CHILDREN unten):
+//   locations   → networkOverview (eine Zeile, verschlüsselt), wlans (verschlüsselt),
+//                 rmmPolicies (Richtlinien mit Standort-Geltung, CASCADE), backrefs (ids der Zeilen,
+//                 deren location_id per SET NULL geleert wird — Schränke, Geräte, Agenten …)
+//   racks       → devices (je Gerät Zeile, Ports, Anhänge, Kanten, Dokument-Links), connections
+//   devices     → dasselbe für ein einzelnes Rack-Gerät
+// Die verschlüsselten Werte bleiben Chiffrat mit ihrer AAD (Kunde), sie werden nie entschlüsselt;
+// eine Kundenübernahme schlüsselt sie über encryptedSlots() mit um (central-customers.js).
+//
 // Tabellenwissen (Namensfeld, relations-Typname, Tag-Kategorie, hängende Verweisspalten) lebt
 // bewusst HIER und nicht beim Aufrufer: der Payload (siehe payload-Form unten) trägt nur, was pro
 // Zeile unterschiedlich ist (die Spaltenwerte, die Tag-ids, die Kanten, die Anhang-Zeilen) — alles,
@@ -40,20 +53,25 @@ const fs = require("fs");
 const path = require("path");
 const { alive } = require("./lib/alive-customer");
 
-// Tabellenname → Tabellenwissen. Ausschließlich diese fünf — nie aus der Anfrage übernommen (weder
-// table_name aus record_trash noch ein Pfadparameter fließt ungeprüft in SQL-Text ein; jede Stelle
-// unten geht über TABLE_META/assertAllowedTable).
+// Tabellenname → Tabellenwissen. Ausschließlich diese Tabellen — nie aus der Anfrage übernommen
+// (weder table_name aus record_trash noch ein Pfadparameter fließt ungeprüft in SQL-Text ein; jede
+// Stelle unten geht über TABLE_META/assertAllowedTable).
 //
 // relationType ist der a_type/b_type-Wert aus relations (Migration 015) für diese Tabelle:
 // general_devices→general_device, access_credentials→credential (!), licenses→license,
-// it_users→it_user, vlans→ kein Eintrag (VLANs sind nicht Teil des relations-Systems).
-// taggable ist der entity_type-Wert aus tag_assignments (server.js TAGGABLE_TYPES) — vlans sind
-// auch dort nicht dabei.
+// it_users→it_user, locations→location, devices→device; vlans/wlans/racks/connections sind nicht
+// Teil des relations-Systems. documentLinkType ist derselbe Wert für document_links (Migration
+// 014, CHECK ohne it_user). taggable ist der entity_type-Wert aus tag_assignments (server.js
+// TAGGABLE_TYPES). attachmentType ist der entity_type der Anhänge — für die fünf Datensatztypen
+// kommt er vom Aufrufer (RECORD_TYPE_REGISTRY), für Schrank und Rack-Gerät steht er hier.
 //
 // fkRefs: echte Fremdschlüsselspalten (INTEGER REFERENCES ... ), deren Ziel beim Wiederherstellen
 // fehlen könnte — ein blindes INSERT verletzte sonst den Fremdschlüssel und risse die ganze
 // Wiederherstellung mit einem 500 ab (Review Runde 1, Befund wichtig 4). Wird das Ziel nicht
 // gefunden, wird die Spalte auf NULL gesetzt statt die Wiederherstellung abzulehnen.
+// requiredRefs: dieselbe Prüfung für NOT-NULL-Fremdschlüssel (WLAN → Standort, Rack-Gerät →
+// Schrank, Verbindung → Ports). Fehlt das Ziel, ist das ein 409 mit einer Meldung, was zuerst
+// wiederherzustellen ist — leeren geht dort nicht.
 // textRefs: dieselbe Vorsicht für die TEXT-Spalten, die eine andere Zeile als Zeichenkette
 // referenzieren (general_devices.linked_device_id → devices.id, it_users.linked_general_device_id →
 // general_devices.id) — kein Fremdschlüssel im Schema, also kein Datenbankfehler, aber ein toter
@@ -62,6 +80,7 @@ const TABLE_META = {
   general_devices: {
     nameField: "name",
     relationType: "general_device",
+    documentLinkType: "general_device",
     taggable: "general_device",
     fkRefs: [{ column: "location_id", table: "locations" }],
     textRefs: [{ column: "linked_device_id", table: "devices" }],
@@ -75,10 +94,33 @@ const TABLE_META = {
     textRefs: [{ column: "linked_general_device_id", table: "general_devices" }],
   },
   access_credentials: {
-    nameField: "anwendung", relationType: "credential", taggable: "access_credential", fkRefs: [], textRefs: [],
+    nameField: "anwendung", relationType: "credential", documentLinkType: "credential", taggable: "access_credential", fkRefs: [], textRefs: [],
   },
-  licenses: { nameField: "produkt", relationType: "license", taggable: "license", fkRefs: [], textRefs: [] },
+  licenses: { nameField: "produkt", relationType: "license", documentLinkType: "license", taggable: "license", fkRefs: [], textRefs: [] },
   vlans: { nameField: "vlan_id", relationType: null, taggable: null, fkRefs: [], textRefs: [] },
+  // Tiefen-Audit A1 (2026-09-25):
+  locations: {
+    nameField: "name", relationType: "location", documentLinkType: "location", taggable: null, fkRefs: [], textRefs: [],
+  },
+  wlans: {
+    nameField: "ssid", relationType: null, taggable: null, fkRefs: [], textRefs: [],
+    requiredRefs: [{ column: "location_id", table: "locations", message: "Der Standort dieses WLANs liegt im Papierkorb oder fehlt. Bitte zuerst den Standort wiederherstellen." }],
+  },
+  racks: {
+    nameField: "name", relationType: null, taggable: null, attachmentType: "rack",
+    fkRefs: [{ column: "location_id", table: "locations" }], textRefs: [],
+  },
+  devices: {
+    nameField: "name", relationType: "device", documentLinkType: "device", taggable: null, attachmentType: "device", fkRefs: [], textRefs: [],
+    requiredRefs: [{ column: "rack_id", table: "racks", message: "Der Schrank dieses Geräts liegt im Papierkorb oder fehlt. Bitte zuerst den Schrank wiederherstellen." }],
+  },
+  connections: {
+    nameField: null, relationType: null, taggable: null, fkRefs: [], textRefs: [],
+    requiredRefs: [
+      { column: "port_a_id", table: "ports", message: "Ein Port dieser Verbindung gibt es nicht mehr (Gerät gelöscht). Bitte zuerst das Gerät wiederherstellen." },
+      { column: "port_b_id", table: "ports", message: "Ein Port dieser Verbindung gibt es nicht mehr (Gerät gelöscht). Bitte zuerst das Gerät wiederherstellen." },
+    ],
+  },
 };
 const ALLOWED_TABLES = Object.keys(TABLE_META);
 const RELATION_TYPE_BY_TABLE = Object.fromEntries(
@@ -87,7 +129,7 @@ const RELATION_TYPE_BY_TABLE = Object.fromEntries(
 
 // a_type/b_type-Wert aus relations → Tabellenname, für die Prüfung "existiert das andere Ende noch"
 // beim Wiederherstellen (Review Runde 1, Befund wichtig 4). Deckt den vollen CHECK-Wertebereich aus
-// Migration 015 ab, nicht nur die fünf Papierkorb-Tabellen — die Gegenstelle einer Kante kann auch
+// Migration 015 ab, nicht nur die Papierkorb-Tabellen — die Gegenstelle einer Kante kann auch
 // ein Dokument, ein Asset, ein Standort oder ein Rack-Gerät sein.
 const TABLE_BY_RELATION_TYPE = {
   device: "devices",
@@ -98,6 +140,29 @@ const TABLE_BY_RELATION_TYPE = {
   document: "documents",
   asset: "assets",
   it_user: "it_users",
+};
+
+// Tabellen, deren location_id beim Löschen eines Standorts per ON DELETE SET NULL geleert wird
+// (Migrationen 001/003/007/013/028). Ihre ids wandern als `backrefs` in den Payload, beim
+// Wiederherstellen bekommen sie den Standort zurück — aber nur, solange niemand in der
+// Zwischenzeit einen anderen Standort gesetzt hat (location_id IS NULL).
+const LOCATION_BACKREF_TABLES = [
+  "racks",
+  "general_devices",
+  "rmm_agents",
+  "rmm_agent_reenrollments",
+  "rmm_enrollment_profiles",
+  "rmm_inventory_uploads",
+  "rmm_network_scans",
+  "rmm_sync_suggestions",
+];
+
+// Verschlüsselte Spalten in den Kind-Payloads, für die Kundenübernahme (encryptedSlots).
+// network_overview.wlan_passwort ist die Altspalte vor den WLAN-Zeilen (Migration 001), sie kann
+// noch Chiffrat tragen.
+const CHILD_ENCRYPTED = {
+  networkOverview: { table: "network_overview", columns: ["domaenen_admin_passwort", "wlan_passwort"] },
+  wlans: { table: "wlans", columns: ["passwort"] },
 };
 
 function assertAllowedTable(table) {
@@ -112,41 +177,309 @@ function assertAllowedTable(table) {
 class TrashNotFoundError extends Error {}
 class TrashConflictError extends Error {}
 
-// Löscht Zeile `id` aus `table` und legt sie vorher vollständig (samt Tags/Kanten/Anhang-Zeilen,
-// bei Geräten zusätzlich device_relations) in record_trash ab — alles in der Transaktion des
-// übergebenen `client` (der Aufrufer entscheidet über BEGIN/COMMIT, siehe server.js' DELETE-Route).
-// `taggable`/`entityType` kommen vom Aufrufer, weil sie dort ohnehin schon aus der
-// RECORD_TYPE_REGISTRY bekannt sind (taggable für tag_assignments, entityType für attachments) —
-// table-eigenes Wissen (nameField, relationType, device_relations) zieht dieses Modul selbst aus
-// TABLE_META.
+// --- Hilfen fürs Einsammeln -------------------------------------------------------------------
+
+async function collectRelations(client, relationType, id) {
+  if (!relationType) return [];
+  const { rows } = await client.query(
+    `SELECT a_type, a_id, b_type, b_id, label, created_by, created_at FROM relations
+      WHERE (a_type = $1 AND a_id = $2) OR (b_type = $1 AND b_id = $2)`,
+    [relationType, id]
+  );
+  return rows;
+}
+
+async function deleteRelations(client, relationType, id) {
+  if (!relationType) return;
+  await client.query(`DELETE FROM relations WHERE (a_type = $1 AND a_id = $2) OR (b_type = $1 AND b_id = $2)`, [relationType, id]);
+}
+
+async function collectDocumentLinks(client, linkType, id) {
+  if (!linkType) return [];
+  const { rows } = await client.query(
+    `SELECT document_id, entity_type, entity_id, created_at FROM document_links WHERE entity_type = $1 AND entity_id = $2`,
+    [linkType, id]
+  );
+  return rows;
+}
+
+async function deleteDocumentLinks(client, linkType, id) {
+  if (!linkType) return;
+  await client.query(`DELETE FROM document_links WHERE entity_type = $1 AND entity_id = $2`, [linkType, id]);
+}
+
+async function collectAttachments(client, entityType, id) {
+  if (!entityType) return [];
+  const { rows } = await client.query(
+    `SELECT entity_type, entity_id, filename, original_name, mime_type, size_bytes, created_at, created_by
+       FROM attachments WHERE entity_type = $1 AND entity_id = $2`,
+    [entityType, id]
+  );
+  return rows;
+}
+
+// Ein Rack-Gerät mit allem, was an ihm hängt und nicht per Fremdschlüssel mitverschwindet
+// (Kanten, Dokument-Links, Anhang-Zeilen) — plus seine Ports, die per CASCADE gehen.
+async function collectRackDevice(client, row) {
+  const [ports, attachments, relations, documentLinks] = await Promise.all([
+    client.query(`SELECT * FROM ports WHERE device_id = $1 ORDER BY port_number`, [row.id]).then((r) => r.rows),
+    collectAttachments(client, "device", row.id),
+    collectRelations(client, "device", row.id),
+    collectDocumentLinks(client, "device", row.id),
+  ]);
+  return { row, ports, attachments, relations, documentLinks };
+}
+
+async function removeRackDeviceSideData(client, deviceId) {
+  await deleteRelations(client, "device", deviceId);
+  await deleteDocumentLinks(client, "device", deviceId);
+  await client.query(`DELETE FROM attachments WHERE entity_type = 'device' AND entity_id = $1`, [deviceId]);
+}
+
+async function connectionsForDevices(client, deviceIds) {
+  if (deviceIds.length === 0) return [];
+  const { rows } = await client.query(
+    `SELECT DISTINCT c.* FROM connections c
+       JOIN ports p ON p.id = c.port_a_id OR p.id = c.port_b_id
+      WHERE p.device_id = ANY($1::int[])
+      ORDER BY c.id`,
+    [deviceIds]
+  );
+  return rows;
+}
+
+// Kind-Payloads je Tabelle. `collect` läuft VOR dem Löschen der Hauptzeile und räumt auch ab, was
+// nicht per Fremdschlüssel mitgeht (Kanten, Dokument-Links, Anhang-Zeilen der Kinder); was per
+// CASCADE verschwindet, wird nur eingesammelt. `restore` läuft NACH dem Einfügen der Hauptzeile.
+const CHILDREN = {
+  locations: {
+    async collect(client, id) {
+      const [overview, wlans, rmmPolicies] = await Promise.all([
+        client.query(`SELECT * FROM network_overview WHERE location_id = $1`, [id]).then((r) => r.rows[0] || null),
+        client.query(`SELECT * FROM wlans WHERE location_id = $1 ORDER BY id`, [id]).then((r) => r.rows),
+        client.query(`SELECT * FROM rmm_policies WHERE location_id = $1 ORDER BY id`, [id]).then((r) => r.rows),
+      ]);
+      const backrefs = {};
+      for (const t of LOCATION_BACKREF_TABLES) {
+        const { rows } = await client.query(`SELECT id FROM ${t} WHERE location_id = $1 ORDER BY id`, [id]);
+        if (rows.length) backrefs[t] = rows.map((r) => r.id);
+      }
+      return { networkOverview: overview, wlans, rmmPolicies, backrefs };
+    },
+    async restore(client, children, { recordId }) {
+      const skipped = [];
+      if (children.networkOverview) {
+        await insertRow(client, "network_overview", { ...children.networkOverview, location_id: recordId }, { keyless: true, onConflict: "(location_id) DO NOTHING" });
+      }
+      for (const w of children.wlans || []) {
+        await insertKeepingId(client, "wlans", { ...w, location_id: recordId });
+      }
+      if ((children.wlans || []).length) await restoreSequence(client, "wlans");
+      for (const p of children.rmmPolicies || []) {
+        const inserted = await insertKeepingId(client, "rmm_policies", { ...p, location_id: recordId }, { onConflict: "DO NOTHING" });
+        if (!inserted) skipped.push("Standort-Richtlinie (inzwischen neu angelegt)");
+      }
+      if ((children.rmmPolicies || []).length) await restoreSequence(client, "rmm_policies");
+      for (const [t, ids] of Object.entries(children.backrefs || {})) {
+        if (!LOCATION_BACKREF_TABLES.includes(t) || !Array.isArray(ids) || ids.length === 0) continue;
+        await client.query(`UPDATE ${t} SET location_id = $1 WHERE id = ANY($2::int[]) AND location_id IS NULL`, [recordId, ids.map(Number)]);
+      }
+      return skipped;
+    },
+    counts(children) {
+      const b = children.backrefs || {};
+      return {
+        wlans: (children.wlans || []).length,
+        networkOverview: !!children.networkOverview,
+        racks: (b.racks || []).length,
+        devices: (b.general_devices || []).length,
+      };
+    },
+  },
+
+  racks: {
+    async collect(client, id) {
+      const { rows } = await client.query(`SELECT * FROM devices WHERE rack_id = $1 ORDER BY position_u`, [id]);
+      const devices = [];
+      for (const d of rows) devices.push(await collectRackDevice(client, d));
+      const connections = await connectionsForDevices(client, rows.map((d) => d.id));
+      for (const d of rows) await removeRackDeviceSideData(client, d.id);
+      return { devices, connections };
+    },
+    async restore(client, children, { customerId }) {
+      const portMap = new Map();
+      // Erst alle Geräte, dann ihre Kanten: eine Kante zwischen zwei Geräten desselben Schranks
+      // fände ihre Gegenstelle sonst noch nicht vor.
+      const newIds = [];
+      for (const bundle of children.devices || []) newIds.push(await restoreRackDeviceBundle(client, bundle, portMap));
+      for (const [i, bundle] of (children.devices || []).entries()) {
+        await restoreRelations(client, bundle.relations || [], "device", Number(bundle.row.id), newIds[i], customerId);
+        await restoreDocumentLinks(client, bundle.documentLinks || [], "device", newIds[i]);
+      }
+      if ((children.devices || []).length) {
+        await restoreSequence(client, "devices");
+        await restoreSequence(client, "ports");
+      }
+      return restoreConnections(client, children.connections || [], portMap);
+    },
+    counts(children) {
+      return { devices: (children.devices || []).length, connections: (children.connections || []).length };
+    },
+  },
+
+  devices: {
+    async collect(client, id) {
+      // Kanten/Links/Anhänge der Hauptzeile räumt moveToTrash selbst ab (TABLE_META), hier nur
+      // die Ports und Verbindungen (für den Payload; beide gehen per CASCADE).
+      const { rows: ports } = await client.query(`SELECT * FROM ports WHERE device_id = $1 ORDER BY port_number`, [id]);
+      const connections = await connectionsForDevices(client, [Number(id)]);
+      return { ports, connections };
+    },
+    async restore(client, children, { recordId }) {
+      const portMap = new Map();
+      for (const p of children.ports || []) {
+        const newId = await insertKeepingId(client, "ports", { ...p, device_id: recordId });
+        portMap.set(Number(p.id), newId);
+      }
+      if ((children.ports || []).length) await restoreSequence(client, "ports");
+      return restoreConnections(client, children.connections || [], portMap);
+    },
+    counts(children) {
+      return { ports: (children.ports || []).length, connections: (children.connections || []).length };
+    },
+  },
+};
+
+// --- Hilfen fürs Wiederherstellen -------------------------------------------------------------
+
+// INSERT einer Zeile aus dem Payload mit genau ihren Spalten. `keyless`: Tabelle ohne id-Spalte
+// (network_overview). Gibt die id zurück (oder null, wenn ON CONFLICT nichts eingefügt hat).
+async function insertRow(client, table, row, { keyless = false, onConflict = "" } = {}) {
+  const columns = Object.keys(row);
+  const sql =
+    `INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")})` +
+    (onConflict ? ` ON CONFLICT ${onConflict}` : "") +
+    (keyless ? "" : " RETURNING id");
+  const { rows } = await client.query(sql, columns.map((c) => row[c]));
+  return keyless ? null : rows[0] ? rows[0].id : null;
+}
+
+// Kind-Zeile mit ihrer alten id zurück, wenn die frei ist, sonst mit einer neuen (die Kinder
+// selbst sind nie Ziel eines Verweises von außen — außer Ports, deren neue id portMap trägt).
+async function insertKeepingId(client, table, row, opts = {}) {
+  const taken = await client.query(`SELECT 1 FROM ${table} WHERE id = $1`, [row.id]);
+  const data = { ...row };
+  if (taken.rows.length > 0) delete data.id;
+  return insertRow(client, table, data, opts);
+}
+
+async function restoreRackDeviceBundle(client, bundle, portMap) {
+  const newId = await insertKeepingId(client, "devices", bundle.row);
+  for (const p of bundle.ports || []) {
+    const pid = await insertKeepingId(client, "ports", { ...p, device_id: newId });
+    portMap.set(Number(p.id), pid);
+  }
+  for (const att of bundle.attachments || []) {
+    await client.query(
+      `INSERT INTO attachments (entity_type, entity_id, filename, original_name, mime_type, size_bytes, created_at, created_by)
+       VALUES ('device', $1, $2, $3, $4, $5, $6, $7)`,
+      [newId, att.filename, att.original_name, att.mime_type, att.size_bytes, att.created_at, att.created_by]
+    );
+  }
+  return newId;
+}
+
+// Verbindungen zurück, soweit beide Ports existieren und frei sind. Ports aus portMap sind die eben
+// wiederhergestellten; alle anderen (Gegenstelle in einem anderen Schrank) müssen noch da sein.
+// Was nicht geht, wird übersprungen und gezählt — ein Port, der inzwischen neu gesteckt ist, wird
+// nicht still umgesteckt.
+async function restoreConnections(client, connections, portMap) {
+  const skipped = [];
+  for (const c of connections) {
+    const a = portMap.get(Number(c.port_a_id)) ?? Number(c.port_a_id);
+    const b = portMap.get(Number(c.port_b_id)) ?? Number(c.port_b_id);
+    const ports = await client.query(`SELECT id FROM ports WHERE id = ANY($1::int[])`, [[a, b]]);
+    if (ports.rows.length !== 2) {
+      skipped.push("Verbindung (Gegenstelle fehlt)");
+      continue;
+    }
+    const busy = await client.query(`SELECT 1 FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[])`, [[a, b]]);
+    if (busy.rows.length > 0) {
+      skipped.push("Verbindung (Port inzwischen belegt)");
+      continue;
+    }
+    await insertKeepingId(client, "connections", { ...c, port_a_id: a, port_b_id: b });
+  }
+  if (connections.length) await restoreSequence(client, "connections");
+  return skipped;
+}
+
+async function restoreRelations(client, relations, ownType, oldId, newId, customerId) {
+  for (const rel of relations) {
+    const isA = rel.a_type === ownType && Number(rel.a_id) === oldId;
+    const otherType = isA ? rel.b_type : rel.a_type;
+    const otherId = isA ? rel.b_id : rel.a_id;
+    const otherTable = TABLE_BY_RELATION_TYPE[otherType];
+    if (otherTable) {
+      const exists = await client.query(`SELECT 1 FROM ${otherTable} WHERE id = $1`, [otherId]);
+      if (exists.rows.length === 0) continue;
+    }
+    const aId = isA ? newId : rel.a_id;
+    const bId = isA ? rel.b_id : newId;
+    await client.query(
+      `INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id, label, created_by, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (a_type, a_id, b_type, b_id) DO NOTHING`,
+      [customerId, rel.a_type, aId, rel.b_type, bId, rel.label || "", rel.created_by || "", rel.created_at]
+    );
+  }
+}
+
+async function restoreDocumentLinks(client, links, linkType, newId) {
+  for (const l of links) {
+    const doc = await client.query(`SELECT 1 FROM documents WHERE id = $1`, [l.document_id]);
+    if (doc.rows.length === 0) continue;
+    await client.query(
+      `INSERT INTO document_links (document_id, entity_type, entity_id, created_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (document_id, entity_type, entity_id) DO NOTHING`,
+      [l.document_id, linkType, newId, l.created_at]
+    );
+  }
+}
+
+// --- Verschieben ------------------------------------------------------------------------------
+
+// Löscht Zeile `id` aus `table` und legt sie vorher vollständig (samt Tags/Kanten/Dokument-Links/
+// Anhang-Zeilen, bei Geräten zusätzlich device_relations, bei Standort/Schrank/Rack-Gerät die
+// Kinder aus CHILDREN) in record_trash ab — alles in der Transaktion des übergebenen `client` (der
+// Aufrufer entscheidet über BEGIN/COMMIT, siehe moveToTrashTx und server.js' DELETE-Route).
+// `taggable`/`entityType` kommen für die fünf Datensatztypen vom Aufrufer, weil sie dort ohnehin
+// schon aus der RECORD_TYPE_REGISTRY bekannt sind — table-eigenes Wissen zieht dieses Modul selbst
+// aus TABLE_META. `displayName` (optional) ist der Name in der Papierkorb-Liste, wenn die Zeile
+// selbst keinen sprechenden Namen hat (Verbindung) oder er ohne Zusammenhang nichts sagt (WLAN).
 //
 // Gibt `null` zurück, wenn die Zeile gar nicht (mehr) existiert (derselbe "204, nichts zu tun"-Fall
 // wie im bisherigen DELETE-Handler), sonst den geschriebenen Payload.
-async function moveToTrash(client, { table, id, customerId, taggable, entityType, actor }) {
+async function moveToTrash(client, { table, id, customerId, taggable, entityType, actor, displayName }) {
   const meta = assertAllowedTable(table);
+  const tagType = taggable === undefined ? meta.taggable : taggable;
+  const attType = entityType || meta.attachmentType || null;
 
-  const { rows } = await client.query(`SELECT * FROM ${table} WHERE id = $1`, [id]);
+  const { rows } = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
   if (rows.length === 0) return null;
   const row = rows[0];
 
   let tags = [];
-  if (taggable) {
+  if (tagType) {
     const tagRes = await client.query(
       `SELECT tag_id FROM tag_assignments WHERE entity_type = $1 AND entity_id = $2`,
-      [taggable, id]
+      [tagType, id]
     );
     tags = tagRes.rows.map((r) => r.tag_id);
   }
 
-  let relations = [];
-  if (meta.relationType) {
-    const relRes = await client.query(
-      `SELECT a_type, a_id, b_type, b_id, label, created_by, created_at FROM relations
-        WHERE (a_type = $1 AND a_id = $2) OR (b_type = $1 AND b_id = $2)`,
-      [meta.relationType, id]
-    );
-    relations = relRes.rows;
-  }
+  const relations = await collectRelations(client, meta.relationType, id);
+  const documentLinks = await collectDocumentLinks(client, meta.documentLinkType, id);
 
   // device_relations (Migration 001, general_devices-eigenes Beziehungssystem, unabhängig von
   // `relations`): beide Fremdschlüssel stehen auf ON DELETE CASCADE, das anschließende
@@ -162,17 +495,12 @@ async function moveToTrash(client, { table, id, customerId, taggable, entityType
     deviceRelations = drRes.rows;
   }
 
-  let attachments = [];
-  if (entityType) {
-    const attRes = await client.query(
-      `SELECT entity_type, entity_id, filename, original_name, mime_type, size_bytes, created_at, created_by
-         FROM attachments WHERE entity_type = $1 AND entity_id = $2`,
-      [entityType, id]
-    );
-    attachments = attRes.rows;
-  }
+  const attachments = await collectAttachments(client, attType, id);
+  const children = CHILDREN[table] ? await CHILDREN[table].collect(client, id, row) : undefined;
 
-  const payload = { row, tags, relations, deviceRelations, attachments, nameField: meta.nameField };
+  const payload = { row, tags, relations, deviceRelations, attachments, documentLinks, nameField: meta.nameField };
+  if (children) payload.children = children;
+  if (displayName) payload.displayName = String(displayName).slice(0, 300);
 
   // Einfaches INSERT, kein Upsert (siehe Kopfkommentar: kein UNIQUE mehr auf (table_name,
   // record_id) seit Review Runde 1, Befund kritisch 1).
@@ -182,21 +510,34 @@ async function moveToTrash(client, { table, id, customerId, taggable, entityType
     [customerId, table, id, JSON.stringify(payload), actor || ""]
   );
 
-  if (taggable) {
-    await client.query(`DELETE FROM tag_assignments WHERE entity_type = $1 AND entity_id = $2`, [taggable, id]);
+  if (tagType) {
+    await client.query(`DELETE FROM tag_assignments WHERE entity_type = $1 AND entity_id = $2`, [tagType, id]);
   }
-  if (meta.relationType) {
-    await client.query(
-      `DELETE FROM relations WHERE (a_type = $1 AND a_id = $2) OR (b_type = $1 AND b_id = $2)`,
-      [meta.relationType, id]
-    );
-  }
-  if (entityType) {
-    await client.query(`DELETE FROM attachments WHERE entity_type = $1 AND entity_id = $2`, [entityType, id]);
+  await deleteRelations(client, meta.relationType, id);
+  await deleteDocumentLinks(client, meta.documentLinkType, id);
+  if (attType) {
+    await client.query(`DELETE FROM attachments WHERE entity_type = $1 AND entity_id = $2`, [attType, id]);
   }
   await client.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
 
   return payload;
+}
+
+// Dasselbe in einer eigenen Transaktion — für die Routen, die sonst nichts in derselben
+// Transaktion schreiben (Standort, WLAN, Schrank, Rack-Gerät, Verbindung).
+async function moveToTrashTx(pool, opts) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const payload = await moveToTrash(client, opts);
+    await client.query("COMMIT");
+    return payload;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 // Setzt die SERIAL-Sequenz einer Tabelle nie NIEDRIGER, als sie gerade steht (Review Runde 1,
@@ -208,20 +549,41 @@ async function moveToTrash(client, { table, id, customerId, taggable, entityType
 async function restoreSequence(client, table) {
   const seqRes = await client.query(`SELECT pg_get_serial_sequence($1, 'id') AS seq`, [table]);
   const seqName = seqRes.rows[0].seq;
-  if (!seqName) return; // jede der fünf Tabellen hat eine id-SERIAL-Sequenz; nur zur Vorsicht.
+  if (!seqName) return; // jede der Tabellen hat eine id-SERIAL-Sequenz; nur zur Vorsicht.
   const maxRes = await client.query(`SELECT COALESCE(max(id), 0) AS max_id FROM ${table}`);
   const lastValRes = await client.query(`SELECT last_value FROM ${seqName}`);
   const target = Math.max(Number(maxRes.rows[0].max_id), Number(lastValRes.rows[0].last_value), 1);
   await client.query(`SELECT setval($1::regclass, $2)`, [seqName, target]);
 }
 
+// Tabellen-eigene Vorprüfungen vor dem Einfügen (409 statt eines Datenbankfehlers oder eines
+// still falschen Zustands).
+async function preflight(client, table, row) {
+  if (table === "devices") {
+    const { rows } = await client.query(
+      `SELECT 1 FROM devices WHERE rack_id = $1 AND position_u < ($2::int + $3::int) AND $2::int < position_u + height_u`,
+      [row.rack_id, row.position_u, row.height_u]
+    );
+    if (rows.length > 0) throw new TrashConflictError("Der Platz im Schrank ist inzwischen belegt. Bitte erst dort Platz schaffen.");
+  }
+  if (table === "connections") {
+    const { rows } = await client.query(
+      `SELECT 1 FROM connections WHERE port_a_id = ANY($1::int[]) OR port_b_id = ANY($1::int[])`,
+      [[row.port_a_id, row.port_b_id]]
+    );
+    if (rows.length > 0) throw new TrashConflictError("Mindestens ein Port dieser Verbindung ist inzwischen belegt.");
+  }
+}
+
 // Stellt einen Papierkorb-Eintrag wieder her — INSERT mit derselben id (SERIAL erlaubt das ohne
 // OVERRIDING SYSTEM VALUE, das wäre nur für GENERATED ALWAYS AS IDENTITY nötig), restoreSequence()
-// auf die Sequenz, Tags/Kanten/device_relations/Anhang-Zeilen zurück, Trash-Zeile weg. Läuft in der
-// Transaktion des übergebenen `client` — die Route (registerTrashRoutes) öffnet/schließt sie.
+// auf die Sequenz, Tags/Kanten/device_relations/Dokument-Links/Anhang-Zeilen und Kinder zurück,
+// Trash-Zeile weg. Läuft in der Transaktion des übergebenen `client` — die Route
+// (registerTrashRoutes) öffnet/schließt sie.
 //
 // Wirft TrashNotFoundError (→ 404) wenn der Eintrag fehlt oder sein Kunde inzwischen (soft-)gelöscht
-// ist, TrashConflictError (→ 409) wenn die id inzwischen neu vergeben wurde.
+// ist, TrashConflictError (→ 409) wenn die id inzwischen neu vergeben wurde oder ein Pflichtziel
+// (Standort, Schrank, Port) fehlt.
 async function restoreFromTrash(client, trashId) {
   const { rows } = await client.query(`SELECT * FROM record_trash WHERE id = $1 FOR UPDATE`, [trashId]);
   if (rows.length === 0) throw new TrashNotFoundError("Papierkorb-Eintrag nicht gefunden");
@@ -242,11 +604,17 @@ async function restoreFromTrash(client, trashId) {
   const relations = payload.relations || [];
   const deviceRelations = payload.deviceRelations || [];
   const attachments = payload.attachments || [];
+  const documentLinks = payload.documentLinks || [];
   const nameField = payload.nameField || meta.nameField;
 
   const collision = await client.query(`SELECT 1 FROM ${table} WHERE id = $1`, [recordId]);
   if (collision.rows.length > 0) {
     throw new TrashConflictError("Die Kennung ist inzwischen neu vergeben");
+  }
+
+  for (const ref of meta.requiredRefs || []) {
+    const exists = await client.query(`SELECT 1 FROM ${ref.table} WHERE id = $1`, [row[ref.column]]);
+    if (exists.rows.length === 0) throw new TrashConflictError(ref.message);
   }
 
   // Hängende Verweise dürfen die Wiederherstellung nicht mit einer Fremdschlüssel-Verletzung (oder
@@ -269,12 +637,9 @@ async function restoreFromTrash(client, trashId) {
     if (exists.rows.length === 0) row[ref.column] = "";
   }
 
-  const columns = Object.keys(row);
-  const placeholders = columns.map((_, i) => `$${i + 1}`);
-  await client.query(
-    `INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${placeholders.join(", ")})`,
-    columns.map((c) => row[c])
-  );
+  await preflight(client, table, row);
+
+  await insertRow(client, table, row);
   await restoreSequence(client, table);
 
   // Tags: nur noch existierende ids übernehmen — ein Tag kann gelöscht worden sein, während die
@@ -295,20 +660,11 @@ async function restoreFromTrash(client, trashId) {
   // relations-Kanten: nur wieder anlegen, wenn das ANDERE Ende noch existiert (Review Runde 1,
   // Befund wichtig 4) — die wiederhergestellte Zeile selbst existiert per Definition (sie steht
   // gerade erst wieder in der Tabelle).
-  for (const rel of relations) {
-    const isA = rel.a_type === meta.relationType && Number(rel.a_id) === Number(recordId);
-    const otherType = isA ? rel.b_type : rel.a_type;
-    const otherId = isA ? rel.b_id : rel.a_id;
-    const otherTable = TABLE_BY_RELATION_TYPE[otherType];
-    if (otherTable) {
-      const exists = await client.query(`SELECT 1 FROM ${otherTable} WHERE id = $1`, [otherId]);
-      if (exists.rows.length === 0) continue;
-    }
-    await client.query(
-      `INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id, label, created_by, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [trashRow.customer_id, rel.a_type, rel.a_id, rel.b_type, rel.b_id, rel.label || "", rel.created_by || "", rel.created_at]
-    );
+  if (meta.relationType) {
+    await restoreRelations(client, relations, meta.relationType, Number(recordId), Number(recordId), trashRow.customer_id);
+  }
+  if (meta.documentLinkType) {
+    await restoreDocumentLinks(client, documentLinks, meta.documentLinkType, Number(recordId));
   }
 
   // device_relations (nur general_devices): dieselbe Regel — die Gegenstelle muss noch existieren.
@@ -335,6 +691,11 @@ async function restoreFromTrash(client, trashId) {
     );
   }
 
+  let skipped = [];
+  if (CHILDREN[table] && payload.children) {
+    skipped = (await CHILDREN[table].restore(client, payload.children, { recordId: Number(recordId), customerId: trashRow.customer_id })) || [];
+  }
+
   await client.query(`DELETE FROM record_trash WHERE id = $1`, [trashId]);
 
   return {
@@ -342,7 +703,8 @@ async function restoreFromTrash(client, trashId) {
     record_id: recordId,
     customerId: trashRow.customer_id,
     customerName,
-    name: row[nameField] || "",
+    name: payload.displayName || (nameField ? row[nameField] : "") || "",
+    skipped,
   };
 }
 
@@ -353,13 +715,61 @@ async function restoreFromTrash(client, trashId) {
 async function listTrash(pool, customerId) {
   const { rows } = await pool.query(
     `SELECT id, table_name, record_id, deleted_at, deleted_by,
-            payload -> 'row' ->> (payload ->> 'nameField') AS name
+            COALESCE(NULLIF(payload ->> 'displayName', ''), payload -> 'row' ->> (payload ->> 'nameField')) AS name
        FROM record_trash
       WHERE customer_id = $1 AND ${alive("customer_id")}
       ORDER BY deleted_at DESC`,
     [customerId]
   );
   return rows;
+}
+
+// Alle Anhang-Dateinamen eines Payloads, auch die der Kinder (Rack-Geräte eines Schranks).
+function payloadAttachmentFiles(payload) {
+  const files = [];
+  const add = (list) => {
+    for (const att of list || []) if (att && att.filename) files.push(att.filename);
+  };
+  if (!payload) return files;
+  add(payload.attachments);
+  const children = payload.children || {};
+  for (const d of children.devices || []) add(d.attachments);
+  return files;
+}
+
+// Alle Stellen eines Payloads, die ein kundengebundenes Chiffrat tragen — für die Kundenübernahme
+// (central-customers.js rekeyTrashForTakeover). `rowColumnsByTable` sagt, welche Spalten der
+// Hauptzeile verschlüsselt sind (aus derselben Spaltenliste wie für die Fachtabellen); die Kinder
+// kennt dieses Modul selbst (CHILD_ENCRYPTED). Ergebnis: [{ table, obj, column }] — `obj[column]`
+// ist der Wert, der umgeschlüsselt und zurückgeschrieben wird.
+function encryptedSlots(tableName, payload, rowColumnsByTable) {
+  const slots = [];
+  if (!payload) return slots;
+  if (payload.row) {
+    for (const column of (rowColumnsByTable && rowColumnsByTable.get(tableName)) || []) {
+      slots.push({ table: tableName, obj: payload.row, column });
+    }
+  }
+  const children = payload.children || {};
+  if (children.networkOverview) {
+    for (const column of CHILD_ENCRYPTED.networkOverview.columns) {
+      slots.push({ table: CHILD_ENCRYPTED.networkOverview.table, obj: children.networkOverview, column });
+    }
+  }
+  for (const w of children.wlans || []) {
+    for (const column of CHILD_ENCRYPTED.wlans.columns) slots.push({ table: CHILD_ENCRYPTED.wlans.table, obj: w, column });
+  }
+  return slots;
+}
+
+// Objekte im Payload mit eigener customer_id-Spalte (bei einer Übernahme mit umzuhängen).
+function customerIdHolders(payload) {
+  if (!payload) return [];
+  const out = [];
+  if (payload.row) out.push(payload.row);
+  const children = payload.children || {};
+  if (children.networkOverview) out.push(children.networkOverview);
+  return out;
 }
 
 // Räumt Papierkorb-Einträge älter als `days` weg und entfernt dabei die im Payload mitgeführten
@@ -377,11 +787,9 @@ async function purgeTrash(pool, days = 30, uploadsDir) {
   );
   let purged = 0;
   for (const r of rows) {
-    const attachments = (r.payload && r.payload.attachments) || [];
-    for (const att of attachments) {
-      if (!att.filename) continue;
+    for (const filename of payloadAttachmentFiles(r.payload)) {
       try {
-        fs.unlinkSync(path.join(uploadsDir, path.basename(att.filename)));
+        fs.unlinkSync(path.join(uploadsDir, path.basename(filename)));
       } catch (err) {
         // Kein Wurf mehr (Review Runde 3): ein EACCES/EBUSY an EINER Datei ließ den ganzen Lauf
         // abbrechen — alle noch nicht besuchten Papierkorb-Einträge blieben dann über ihre 30 Tage
@@ -400,12 +808,22 @@ async function purgeTrash(pool, days = 30, uploadsDir) {
   return purged;
 }
 
+// Anzeige-Wissen für die Typen, die nicht aus RECORD_TYPE_REGISTRY kommen (server.js hängt diese
+// Liste an seine Registry an).
+const EXTRA_REGISTRY = [
+  { table: "locations", entityType: "location", entityLabel: "Standort" },
+  { table: "wlans", entityType: "wlan", entityLabel: "WLAN" },
+  { table: "racks", entityType: "rack", entityLabel: "Schrank" },
+  { table: "devices", entityType: "device", entityLabel: "Schrankgerät" },
+  { table: "connections", entityType: "connection", entityLabel: "Verbindung" },
+];
+
 // Routen. `deps.registry` ist eine vom Aufrufer (server.js) aus RECORD_TYPE_REGISTRY abgeleitete
 // Liste von { table, entityType, entityLabel, nameField, taggable, relationType } — dieses Modul
 // selbst kennt nur, was zum Wiederherstellen/Aufräumen nötig ist (TABLE_META oben); entityLabel für
 // die Anzeige lebt bewusst dort, wo auch die anderen Anzeige-Texte der Datensatztypen stehen.
 function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
-  const byTable = new Map((registry || []).map((r) => [r.table, r]));
+  const byTable = new Map([...EXTRA_REGISTRY, ...(registry || [])].map((r) => [r.table, r]));
 
   app.get("/api/customers/:id/trash", async (req, res) => {
     // Unbekannter oder (soft-)gelöschter Kunde → 404, nicht stillschweigend eine leere Liste
@@ -449,32 +867,46 @@ function registerTrashRoutes(app, { pool, logAudit, currentUser, registry }) {
       client.release();
     }
     const meta = byTable.get(result.table_name);
-    // Auditdetail trägt NUR den Namenswert und ggf. den kurzen RMM-Hinweis — nie das Chiffrat, nie
-    // die ganze Zeile (dieselbe Zurückhaltung wie bei "updated" im bisherigen registerRecordType).
+    const notes = [];
+    if (result.table_name === "general_devices") {
+      notes.push("RMM-Bezüge (Checks, Vorschläge, Agent-Zuordnung) werden dabei nicht wiederhergestellt.");
+    }
+    if (result.skipped.length > 0) notes.push(`Nicht wiederhergestellt: ${result.skipped.join(", ")}.`);
+    // Auditdetail trägt NUR den Namenswert und ggf. kurze Hinweise — nie das Chiffrat, nie die
+    // ganze Zeile (dieselbe Zurückhaltung wie bei "updated" im bisherigen registerRecordType).
     await logAudit(pool, {
       customerId: result.customerId,
       customerName: result.customerName,
       entityType: meta ? meta.entityType : result.table_name,
       entityName: result.name || (meta ? meta.entityLabel : ""),
       action: "restored",
-      detail:
-        result.table_name === "general_devices"
-          ? "RMM-Bezüge (Checks, Vorschläge, Agent-Zuordnung) werden dabei nicht wiederhergestellt."
-          : "",
+      detail: notes.join(" "),
       actor: currentUser(req),
     });
-    res.status(200).json({ table_name: result.table_name, record_id: result.record_id });
+    // `skipped` nur, wenn etwas fehlt — die bisherige Antwortform bleibt sonst unverändert.
+    res.status(200).json({
+      table_name: result.table_name,
+      record_id: result.record_id,
+      ...(result.skipped.length > 0 ? { skipped: result.skipped } : {}),
+    });
   });
 }
 
 module.exports = {
   ALLOWED_TABLES,
   RELATION_TYPE_BY_TABLE,
+  LOCATION_BACKREF_TABLES,
+  EXTRA_REGISTRY,
   TrashNotFoundError,
   TrashConflictError,
   moveToTrash,
+  moveToTrashTx,
   restoreFromTrash,
   listTrash,
   purgeTrash,
+  payloadAttachmentFiles,
+  encryptedSlots,
+  customerIdHolders,
+  childCounts: (table, children) => (CHILDREN[table] && children ? CHILDREN[table].counts(children) : {}),
   registerTrashRoutes,
 };

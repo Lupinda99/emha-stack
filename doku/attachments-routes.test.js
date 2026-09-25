@@ -116,5 +116,8 @@ test("purgeDeletedCustomers() räumt Anhänge über RECORD_TYPE_REGISTRY, Dokume
   assert.match(body, /FROM documents WHERE customer_id = \$1/, "Dokument-Anhänge fehlen im Aufräumen");
   assert.match(body, /FROM assets WHERE customer_id = \$1/, "Asset-Anhänge fehlen im Aufräumen");
   assert.match(body, /FROM record_trash WHERE customer_id = \$1/, "Papierkorb-Payload-Anhänge fehlen im Aufräumen");
-  assert.match(body, /attachmentsRoutes\.unlinkAttachmentFile\(UPLOAD_DIR, att\.filename\)/, "die Papierkorb-Dateien werden nicht entfernt");
+  // Seit dem Tiefen-Audit A1 auch die Anhänge der Rack-Geräte eines gelöschten Schranks
+  // (payload.children) — deshalb über trash.payloadAttachmentFiles statt payload.attachments.
+  assert.match(body, /trash\.payloadAttachmentFiles\(tr\.payload\)/, "die Papierkorb-Dateien (samt Kind-Payloads) fehlen");
+  assert.match(body, /attachmentsRoutes\.unlinkAttachmentFile\(UPLOAD_DIR, filename\)/, "die Papierkorb-Dateien werden nicht entfernt");
 });

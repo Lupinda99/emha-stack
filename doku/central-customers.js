@@ -18,6 +18,7 @@ const nodeCrypto = require("crypto");
 const { CustomersUnavailableError } = require("./lib/customers-sync");
 // Tiefen-Audit A1, Befund 18: die Garantie-Wache castete „2026-02-30" und lieferte einen 500er.
 const { safeDateSql } = require("./lib/field-validate");
+const trash = require("./trash");
 // Nur Node-Bordmittel darunter (crypto), kein node_modules — diese Datei muss auch im nackten
 // node:20-alpine ladbar bleiben (siehe Dateikopf).
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
@@ -980,16 +981,17 @@ async function rekeyEncryptedForTakeover(client, specs, sourceId, targetId) {
 
 // Papierkorb-Einträge des Quellkunden mitschlüsseln (offener Audit-Punkt, entschieden 2026-09-25:
 // ein nach der Übernahme wiederhergestellter Datensatz soll sein Passwort behalten). Das Chiffrat
-// steckt in `record_trash.payload.row[spalte]`; welche Spalten verschlüsselt sind, sagt dieselbe
-// Liste wie für die Fachtabellen (nur `via: "customer"` — in den Papierkorb kommen nur die
-// Datensatztypen aus trash.js, keine Standort-Tabellen). Anders als bei den Fachtabellen bricht ein
-// nicht entschlüsselbares Feld hier NICHT ab: ein Papierkorb-Eintrag, der schon vorher unlesbar
-// war (Übernahme vor diesem Stand), darf nicht jede weitere Übernahme blockieren. Er bleibt, wie er
-// ist, und wird als `skipped` gezählt.
+// steckt in `record_trash.payload.row[spalte]` und — seit Standort und WLAN in den Papierkorb gehen
+// (Tiefen-Audit A1) — auch in den Kind-Payloads (Netzwerkübersicht, WLANs eines Standorts). Welche
+// Stellen das sind, sagt trash.encryptedSlots(): für die Hauptzeile dieselbe Spaltenliste wie für
+// die Fachtabellen (jede `via`, auch wlans), für die Kinder trash.js selbst. Die AAD ist in allen
+// Fällen an den Kunden gebunden (fieldAad(tabelle, spalte, kunde)). Anders als bei den
+// Fachtabellen bricht ein nicht entschlüsselbares Feld hier NICHT ab: ein Papierkorb-Eintrag, der
+// schon vorher unlesbar war (Übernahme vor diesem Stand), darf nicht jede weitere Übernahme
+// blockieren. Er bleibt, wie er ist, und wird als `skipped` gezählt.
 async function rekeyTrashForTakeover(client, specs, sourceId, targetId) {
   const byTable = new Map();
   for (const spec of specs) {
-    if (spec.via !== "customer") continue;
     if (!byTable.has(spec.table)) byTable.set(spec.table, []);
     byTable.get(spec.table).push(spec.column);
   }
@@ -997,26 +999,27 @@ async function rekeyTrashForTakeover(client, specs, sourceId, targetId) {
   let rekeyed = 0;
   let skipped = 0;
   for (const tr of rows) {
-    const columns = byTable.get(tr.table_name) || [];
     const payload = typeof tr.payload === "string" ? JSON.parse(tr.payload) : tr.payload;
-    const row = payload && payload.row;
-    if (!row) continue;
+    if (!payload || !payload.row) continue;
     // Die Zeile selbst zieht mit um: beim Wiederherstellen wird payload.row 1:1 eingefügt — mit
     // der alten customer_id käme der Datensatz beim (inaktiven) Quellkunden heraus (Review 2026-09-25).
+    // Dasselbe für Kind-Zeilen mit eigener customer_id (Netzwerkübersicht eines Standorts).
     let changed = false;
-    if (Object.prototype.hasOwnProperty.call(row, "customer_id") && row.customer_id !== targetId) {
-      row.customer_id = targetId;
-      changed = true;
+    for (const holder of trash.customerIdHolders(payload)) {
+      if (Object.prototype.hasOwnProperty.call(holder, "customer_id") && holder.customer_id !== targetId) {
+        holder.customer_id = targetId;
+        changed = true;
+      }
     }
-    for (const column of columns) {
-      const v = row[column];
+    for (const { table, obj, column } of trash.encryptedSlots(tr.table_name, payload, byTable)) {
+      const v = obj[column];
       if (typeof v !== "string" || v === "") continue;
-      const plain = decryptField(v, fieldAad(tr.table_name, column, sourceId));
+      const plain = decryptField(v, fieldAad(table, column, sourceId));
       if (isDecryptFailure(plain)) {
         skipped += 1;
         continue;
       }
-      row[column] = encryptField(plain, fieldAad(tr.table_name, column, targetId));
+      obj[column] = encryptField(plain, fieldAad(table, column, targetId));
       changed = true;
       rekeyed += 1;
     }

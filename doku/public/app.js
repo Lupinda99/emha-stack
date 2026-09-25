@@ -2234,8 +2234,14 @@ function openPairConnectionsDialog(rack, devices, connections, templates, device
   document.getElementById("p-close").addEventListener("click", closeDialog);
   dialogContent.querySelectorAll("[data-disconnect-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await api(`/api/connections/${btn.dataset.disconnectId}`, { method: "DELETE" });
+      try {
+        await api(`/api/connections/${btn.dataset.disconnectId}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
+        return;
+      }
       closeDialog();
+      showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
       renderRackEditor(rack.id);
     });
   });
@@ -2466,9 +2472,10 @@ function renderRackView(rack, devices, connections, templates) {
           label: "Gerät löschen",
           danger: true,
           onClick: async () => {
-            if (!await stackDialog.confirm("Dieses Gerät inkl. aller Ports und Verbindungen wirklich löschen?")) return;
+            if (!await stackDialog.confirm(`„${device.name}" samt Ports und Verbindungen in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
             try {
               await api(`/api/devices/${device.id}`, { method: "DELETE" });
+              showTrashToast();
               renderRackEditor(rack.id);
             } catch (err) {
               stackDialog.error(err.message);
@@ -2493,9 +2500,10 @@ function renderRackView(rack, devices, connections, templates) {
   document.getElementById("add-device-btn")?.addEventListener("click", () => openAddDeviceDialog(rack, devices, templates));
   document.getElementById("edit-rack-btn")?.addEventListener("click", () => openEditRackDialog(rack));
   document.getElementById("delete-rack-btn")?.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`Schrank "${rack.name}" inkl. aller Geräte und Verbindungen wirklich löschen?`)) return;
+    if (!await stackDialog.confirm(`Schrank „${rack.name}" samt Geräten und Verbindungen in den Papierkorb legen? Er lässt sich 30 Tage lang wiederherstellen.`)) return;
     try {
       await api(`/api/racks/${rack.id}`, { method: "DELETE" });
+      showTrashToast();
       window.location.hash = `#/kunden/${rack.customer_id}/it-doku?tab=racks`;
     } catch (err) {
       stackDialog.error(err.message);
@@ -2919,8 +2927,14 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       if (labelChanged) renderRackEditor(rackId);
     });
     document.getElementById("p-disconnect")?.addEventListener("click", async () => {
-      await api(`/api/connections/${existingConn.id}`, { method: "DELETE" });
+      try {
+        await api(`/api/connections/${existingConn.id}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
+        return;
+      }
       closeDialog();
+      showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
       renderRackEditor(rackId);
     });
     return;
@@ -4230,13 +4244,34 @@ async function renderRacksSection(container, customerId) {
   container.querySelectorAll(".delete-location-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const loc = locations.find((l) => l.id === Number(btn.dataset.id));
-      if (
-        !await stackDialog.confirm(
-          `Standort "${loc.name}" wirklich löschen? Die Netzwerk-Übersicht und WLANs dieses Standorts gehen dabei verloren. Schränke bleiben erhalten (ohne Standort).`
-        )
-      )
+      // Die Rückfrage nennt, was mitgeht (Tiefen-Audit A1): Netzwerkdaten und WLANs wandern mit in
+      // den Papierkorb, Schränke und Geräte bleiben stehen und bekommen den Standort beim
+      // Wiederherstellen zurück.
+      let p = null;
+      try {
+        p = await api(`/api/locations/${loc.id}/delete-preview`);
+      } catch {
+        p = null;
+      }
+      const along = [];
+      if (p && p.network_overview) along.push(p.domain_admin_password ? "Netzwerkdaten mit Domänen-Admin-Passwort" : "Netzwerkdaten");
+      if (p && p.wlans) along.push(`${p.wlans} ${p.wlans === 1 ? "WLAN" : "WLANs"} mit Passwort`);
+      const stay = [];
+      if (p && p.racks) stay.push(`${p.racks} ${p.racks === 1 ? "Schrank" : "Schränke"}`);
+      if (p && p.devices) stay.push(`${p.devices} ${p.devices === 1 ? "Gerät" : "Geräte"}`);
+      const text =
+        `Standort „${loc.name}" in den Papierkorb legen?` +
+        (along.length ? ` Mit ihm gehen: ${along.join(", ")}.` : "") +
+        (stay.length ? ` ${stay.join(" und ")} bleiben ohne Standort erhalten.` : "") +
+        " Alles lässt sich 30 Tage lang wiederherstellen.";
+      if (!(await stackDialog.confirm(text))) return;
+      try {
+        await api(`/api/locations/${loc.id}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
         return;
-      await api(`/api/locations/${loc.id}`, { method: "DELETE" });
+      }
+      showTrashToast();
       redraw();
     });
   });
@@ -4426,8 +4461,14 @@ async function renderWlanSection(container, locationId) {
   container.querySelectorAll(".wlan-delete-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const w = items.find((x) => String(x.id) === btn.dataset.id);
-      if (!await stackDialog.confirm(`WLAN "${w.ssid}" wirklich löschen?`)) return;
-      await api(`/api/wlans/${btn.dataset.id}`, { method: "DELETE" });
+      if (!await stackDialog.confirm(`WLAN „${w.ssid}" in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
+      try {
+        await api(`/api/wlans/${btn.dataset.id}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
+        return;
+      }
+      showTrashToast();
       renderWlanSection(container, locationId);
     });
   });
@@ -5691,8 +5732,25 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       if (!await stackDialog.confirm(`${ids.length} Einträge in den Papierkorb legen? Sie lassen sich 30 Tage lang wiederherstellen.`)) return;
       bulkDeleteBtn.disabled = true;
       try {
-        await Promise.all(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
-        showTrashToast(`${ids.length} Einträge in den Papierkorb verschoben — Werkzeuge › Papierkorb`);
+        // Jede Zeile für sich (Tiefen-Audit A1, Befund 8): Promise.all brach beim ersten Fehler ab,
+        // ohne zu sagen, welche Einträge schon im Papierkorb lagen und welche nicht. Jetzt laufen
+        // alle, und ein Teilerfolg wird ausdrücklich gemeldet.
+        const results = await Promise.allSettled(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
+        const failed = results
+          .map((r, i) => ({ r, id: ids[i] }))
+          .filter(({ r }) => r.status === "rejected");
+        const done = ids.length - failed.length;
+        if (done > 0) showTrashToast(`${done} ${done === 1 ? "Eintrag" : "Einträge"} in den Papierkorb verschoben — Werkzeuge › Papierkorb`);
+        if (failed.length > 0) {
+          const byId = new Map(items.map((it) => [String(it.id), it]));
+          const parts = failed.slice(0, 3).map(({ r, id }) => {
+            const it = byId.get(String(id));
+            const name = (it && it[rt.nameField]) || `${rt.entityLabel} ${id}`;
+            return `„${name}": ${(r.reason && r.reason.message) || "Fehler"}`;
+          });
+          if (failed.length > 3) parts.push(`und ${failed.length - 3} weitere`);
+          stackDialog.error(`${failed.length} von ${ids.length} Einträgen nicht in den Papierkorb gelegt — ${parts.join("; ")}`);
+        }
         renderRecordListSection(container, customerId, rt);
       } finally {
         bulkDeleteBtn.disabled = false;
