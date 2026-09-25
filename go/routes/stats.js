@@ -86,7 +86,9 @@ function mount(app) {
       payload.top_carriers = top.slice(0, 10);
       res.json(payload);
     } catch (err) {
-      res.status(500).json({ error: String(err.message || err) });
+      // Nie err.message nach außen (SQL-Fragmente, Interna) — ins Log, dem Client eine feste Meldung.
+      console.error("stats overview failed", err);
+      res.status(500).json({ error: "Statistik konnte nicht berechnet werden." });
     }
   });
 
@@ -102,7 +104,8 @@ function mount(app) {
       const payload = await overviewPayload(req, { carrierType: type, carrierId: parseIntOrNull(req.params.id) });
       res.json(payload);
     } catch (err) {
-      res.status(500).json({ error: String(err.message || err) });
+      console.error("stats carrier failed", err);
+      res.status(500).json({ error: "Statistik konnte nicht berechnet werden." });
     }
   });
 

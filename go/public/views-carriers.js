@@ -57,14 +57,41 @@
         <div id="create-slot"></div>
         <div id="list"><p class="muted">Lade …</p></div>
       </div>`;
-    const reload = async () => {
+    // Serverseitig seitenweise (100 je Abruf); „Weitere laden" hängt die nächste Seite an.
+    const PAGE = 100;
+    let loaded = [];
+    const listUrl = (offset) => {
       const q = document.getElementById("q").value.trim();
       const sort = document.getElementById("sort").value;
       const archived = document.getElementById("show-archived").checked ? "&archived=1" : "";
       const inactive = document.getElementById("show-inactive").checked ? "&inactive=1" : "";
       const cust = customerCentralId ? `&customer_central_id=${encodeURIComponent(customerCentralId)}` : "";
-      const { items } = await g.api("GET", `/api/${c.api}?q=${encodeURIComponent(q)}&sort=${sort}${archived}${inactive}${cust}`);
-      document.getElementById("list").innerHTML = items.length ? items.map((it) => rowHtml(type, it)).join("") : `<p class="muted">Nichts gefunden.</p>`;
+      return `/api/${c.api}?q=${encodeURIComponent(q)}&sort=${sort}${archived}${inactive}${cust}&limit=${PAGE}&offset=${offset}`;
+    };
+    const renderList = (total) => {
+      const listEl = document.getElementById("list");
+      if (!loaded.length) {
+        listEl.innerHTML = `<p class="muted">Nichts gefunden.</p>`;
+        return;
+      }
+      const more = total > loaded.length
+        ? `<div class="list-more"><span class="muted">${g.fmtNum(loaded.length)} von ${g.fmtNum(total)}</span> <button type="button" class="btn btn-ghost" id="load-more">Weitere laden</button></div>`
+        : "";
+      listEl.innerHTML = loaded.map((it) => rowHtml(type, it)).join("") + more;
+      const btn = document.getElementById("load-more");
+      if (btn) {
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          const page = await g.api("GET", listUrl(loaded.length));
+          loaded = loaded.concat(page.items);
+          renderList(page.total);
+        });
+      }
+    };
+    const reload = async () => {
+      const page = await g.api("GET", listUrl(0));
+      loaded = page.items;
+      renderList(page.total);
     };
     document.getElementById("q").addEventListener("input", debounce(reload, 250));
     document.getElementById("sort").addEventListener("change", reload);
@@ -84,7 +111,7 @@
   // über Farbe, deshalb Wort + Zahl statt bloßem Punkt/Icon.
   function linkFlags(it) {
     const flags = [];
-    if (it.password_set) flags.push(`<span class="badge">🔒 Passwort</span>`);
+    if (it.password_set) flags.push(`<span class="badge">Passwort</span>`);
     if (it.click_limit) flags.push(`<span class="badge">Limit ${g.fmtNum(it.click_limit)}</span>`);
     if (Array.isArray(it.rules) && it.rules.length) flags.push(`<span class="badge">${it.rules.length} Regel${it.rules.length === 1 ? "" : "n"}</span>`);
     if (it.weekly_report) flags.push(`<span class="badge">Wochenbericht</span>`);
@@ -380,7 +407,7 @@
       window.renderCarrierDetail(type, id);
     });
     document.getElementById("delete-btn").addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`${c.singular} endgültig löschen?`)) return;
+      if (!await stackDialog.confirm(`${c.singular} endgültig löschen? Alle erfassten Treffer dazu werden mit gelöscht.`)) return;
       await g.api("DELETE", `/api/${c.api}/${id}`);
       window.location.hash = `#/${c.nav}`;
     });

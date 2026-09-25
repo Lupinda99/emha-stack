@@ -5,7 +5,9 @@ const assert = require("node:assert/strict");
 const { pool } = require("../lib/db");
 const BASE = "http://localhost:3000";
 const SECRET = process.env.INTERNAL_SECRET;
-const ADMIN = { "X-Internal-Auth": SECRET, "X-Authentik-Email": "itest@emha.app", "Content-Type": "application/json" };
+const ADMIN = { "X-Internal-Auth": SECRET, "X-Authentik-Email": "itest@emha.app", "X-Authentik-Groups": "admins", "Content-Type": "application/json" };
+// Mitglied von tool-go ohne admins: darf Einstellungen lesen, aber nicht ändern.
+const MEMBER = { "X-Internal-Auth": SECRET, "X-Authentik-Email": "member@emha.app", "X-Authentik-Groups": "tool-go", "Content-Type": "application/json" };
 const PUB = (extra = {}) => ({ "X-Internal-Auth": SECRET, ...extra });
 const results = [];
 async function t(name, fn) {
@@ -181,6 +183,8 @@ const created = { links: [], pixels: [], images: [], files: [], sites: [], maili
     const c = await api("GET", "/api/customers");
     assert.equal(c.status, 200);
     assert.ok(Array.isArray(c.json.customers));
+    const denied = await api("PUT", "/api/settings", { ip_retention_days: "90" }, MEMBER);
+    assert.equal(denied.status, 403);
     const put = await api("PUT", "/api/settings", { ip_retention_days: "90", privacy_text: "__itest__privacy" });
     assert.equal(put.json.ip_retention_days, "90");
     const ds = await fetch(BASE + "/datenschutz", { headers: PUB() });

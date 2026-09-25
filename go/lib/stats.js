@@ -64,9 +64,16 @@ function buildHitWhere({ carrierType, carrierId, event, range, bots, customerId,
   return { clause: where.length ? "WHERE " + where.join(" AND ") : "", params, next: i };
 }
 
+// CSV-Zelle für den Treffer-Export. Viele Spalten stammen aus fremden Anfragen (referrer_host,
+// city, bot_reason, user agent …): beginnt ein Text mit = + - @ Tab oder CR, wertet Excel/LibreOffice
+// ihn als Formel aus (CSV-Injektion). Solche Werte bekommen ein führendes Hochkomma. Reine Zahlen
+// (auch negative wie -33.86) bleiben unverändert.
+const FORMULA_START = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
 function csvEscape(v) {
   if (v == null) return "";
-  const s = String(v);
+  let s = v instanceof Date ? v.toISOString() : String(v);
+  if (typeof v !== "number" && FORMULA_START.test(s) && !PLAIN_NUMBER.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 

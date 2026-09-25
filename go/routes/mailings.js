@@ -154,16 +154,38 @@ function mount(app) {
     if (m.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
     if (!guardRow(m.rows[0], await sharedCustomersProxy().trashedIds(), res)) return;
     const { recipients, errors } = parseRecipientsCsv((req.body || {}).csv || "");
+    // „Bereits vorhanden" wird jetzt wirklich geprüft (gleiche Adresse schon im Mailing oder doppelt
+    // in der CSV) — vorher meldete jeder Insert-Fehler das, während echte Dubletten mangels
+    // Eindeutigkeitsregel still doppelt angelegt wurden (Audit A6).
+    const existing = await pool.query("SELECT lower(email) AS email FROM mailing_recipients WHERE mailing_id = $1", [req.params.id]);
+    const seen = new Set(existing.rows.map((row) => row.email));
     let added = 0;
     for (const r of recipients) {
-      try {
-        await pool.query(
-          "INSERT INTO mailing_recipients (mailing_id, email, name, fields, token) VALUES ($1,$2,$3,$4,$5)",
-          [req.params.id, r.email, r.name || null, JSON.stringify(r.fields || {}), randomCode(12)]
-        );
-        added++;
-      } catch {
+      const key = String(r.email).toLowerCase();
+      if (seen.has(key)) {
         errors.push({ line: 0, message: `Bereits vorhanden: ${r.email}` });
+        continue;
+      }
+      let saved = false;
+      // Zwei Versuche: ein 23505 kann hier nur noch eine Token-Kollision sein — dann neuer Token.
+      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+        try {
+          await pool.query(
+            "INSERT INTO mailing_recipients (mailing_id, email, name, fields, token) VALUES ($1,$2,$3,$4,$5)",
+            [req.params.id, r.email, r.name || null, JSON.stringify(r.fields || {}), randomCode(12)]
+          );
+          saved = true;
+        } catch (err) {
+          if (err && err.code === "23505" && attempt === 0) continue;
+          console.error("mailing recipient insert failed", err);
+          break;
+        }
+      }
+      if (saved) {
+        seen.add(key);
+        added++;
+      } else {
+        errors.push({ line: 0, message: `Konnte nicht gespeichert werden: ${r.email}` });
       }
     }
     res.status(201).json({ added, errors });
