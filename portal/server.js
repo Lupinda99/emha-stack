@@ -8,6 +8,7 @@ const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 const multer = require("multer");
+const { Readable } = require("stream");
 
 const { getDb } = require("./lib/db");
 const { normalizeEmail, randomToken, sha256Hex } = require("./lib/tokens");
@@ -15,6 +16,7 @@ const sessions = require("./lib/sessions");
 const redeem = require("./lib/redeem");
 const loginFlow = require("./lib/login-flow");
 const RL = require("./lib/ratelimit");
+const { bucketIp } = require("./lib/net");
 const audit = require("./lib/audit");
 const customersClient = require("./lib/customers-client");
 const ticketsClient = require("./lib/tickets-client");
@@ -274,10 +276,22 @@ function createApp(options = {}) {
       return null; // settings nicht erreichbar -- der Link bleibt einfach weg.
     }
   }
+  // Tiefe-Audit A4 (portal, Befund 7): ohne Sitzung erreichbar -- deshalb 60 s zwischengespeichert
+  // und je IP gebremst, damit sich settings darüber nicht unauthentifiziert anstoßen lässt.
+  const PUBLIC_CONFIG_TTL_MS = 60 * 1000;
+  const PUBLIC_CONFIG_LIMITS = [{ windowMs: 60 * 1000, limit: 30 }];
+  let publicConfigCache = null; // { at, value }
   app.get("/api/public-config", async (req, res) => {
     res.set("Cache-Control", "no-store");
-    res.json({ privacyUrl: await fetchPrivacyUrl() });
+    const now = Date.now();
+    if (publicConfigCache && now - publicConfigCache.at < PUBLIC_CONFIG_TTL_MS) return res.json(publicConfigCache.value);
+    if (!RL.allow(db, `public-config:${bucketIp(req.ip)}`, PUBLIC_CONFIG_LIMITS, now)) return res.status(429).json({ error: "Zu viele Anfragen. Bitte einen Moment warten." });
+    const value = { privacyUrl: await fetchPrivacyUrl() };
+    publicConfigCache = { at: now, value };
+    res.json(value);
   });
+  // Für Tests: eine in settings geänderte URL sofort sehen statt nach bis zu 60 s.
+  app.clearPublicConfigCache = () => { publicConfigCache = null; };
 
   app.post("/api/login", (req, res) => {
     const email = normalizeEmail((req.body || {}).email);
@@ -419,8 +433,12 @@ function createApp(options = {}) {
     res.set("Content-Type", r.response.headers.get("content-type") || "application/octet-stream");
     res.set("Content-Disposition", r.response.headers.get("content-disposition") || "attachment");
     res.set("X-Content-Type-Options", "nosniff");
-    const buf = Buffer.from(await r.response.arrayBuffer());
-    res.send(buf);
+    const length = r.response.headers.get("content-length");
+    if (length) res.set("Content-Length", length);
+    // Tiefe-Audit A4 (portal, Befund 8): durchreichen statt bis zu 10 MB je Download im Speicher
+    // zu puffern.
+    if (!r.response.body) return res.end();
+    Readable.fromWeb(r.response.body).on("error", () => res.destroy()).pipe(res);
   });
 
   // ================================================================================================
@@ -496,10 +514,20 @@ function createApp(options = {}) {
   }
   // Mengenbremsen §2.3 gegen den Upload-Anteil: je KUNDE (nicht je Kontakt), damit sich mehrere
   // Kontakte desselben Kunden das Tagesbudget teilen statt es zu vervielfachen.
+  //
+  // Tiefe-Audit A4 (portal, Befund 6): wie die Ticket-/Antwort-Kontingente erst NACH der Annahme
+  // durch tickets buchen -- vorher verbrauchte ein abgelehnter Versuch (400, falsche Endung oder
+  // falscher Inhalt) das Tagesbudget trotzdem. uploadBudgetOk() prüft nur, bookUpload() bucht.
+  const UPLOAD_LIMITS = [{ windowMs: 24 * 60 * 60 * 1000, limit: UPLOAD_BYTES_PER_DAY }];
+  const uploadBytes = (files) => files.reduce((sum, f) => sum + f.size, 0);
   function uploadBudgetOk(req, files) {
-    const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+    const totalBytes = uploadBytes(files);
     if (totalBytes === 0) return true;
-    return RL.allow(db, `portal-upload:${req.portalSession.customer_id}`, [{ windowMs: 24 * 60 * 60 * 1000, limit: UPLOAD_BYTES_PER_DAY }], Date.now(), totalBytes);
+    return RL.peekAll(db, `portal-upload:${req.portalSession.customer_id}`, UPLOAD_LIMITS, Date.now(), totalBytes);
+  }
+  function bookUpload(req, files) {
+    const totalBytes = uploadBytes(files);
+    if (totalBytes > 0) RL.allow(db, `portal-upload:${req.portalSession.customer_id}`, UPLOAD_LIMITS, Date.now(), totalBytes);
   }
 
   app.get("/api/meta", requireSession, async (req, res) => {
@@ -532,6 +560,7 @@ function createApp(options = {}) {
       return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
     }
     RL.allow(db, ticketBucket, TICKET_LIMITS);
+    bookUpload(req, files);
     audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_created", ip: req.ip });
     res.status(201).json(r.data);
   });
@@ -551,6 +580,7 @@ function createApp(options = {}) {
       return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
     }
     RL.allow(db, replyBucket, REPLY_LIMITS);
+    bookUpload(req, files);
     audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_reply", ip: req.ip });
     res.status(201).json(r.data);
   });

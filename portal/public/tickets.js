@@ -10,7 +10,11 @@
   const tabErledigt = document.getElementById("tab-erledigt");
   const numberFilter = document.getElementById("number-filter");
 
+  const moreWrap = document.getElementById("more-wrap");
+  const loadMoreBtn = document.getElementById("load-more");
+
   let state = "offen";
+  let page = 1;
   let filterTimer = null;
 
   function badgeClass(status) {
@@ -43,19 +47,27 @@
     return a;
   }
 
-  async function load() {
-    list.textContent = "";
+  // Tiefe-Audit A4 (portal, Befund 4): 50 je Seite, "Weitere Vorgänge laden" hängt die nächste
+  // Seite an -- vorher waren ältere Vorgänge ab dem 51. nicht mehr erreichbar.
+  async function load({ append = false } = {}) {
+    if (!append) {
+      page = 1;
+      list.textContent = "";
+    }
     empty.hidden = true;
-    const qs = new URLSearchParams({ state });
+    const qs = new URLSearchParams({ state, page: String(page) });
     const number = numberFilter.value.trim();
     if (number) qs.set("number", number);
+    loadMoreBtn.disabled = true;
     const r = await C.api("GET", `/api/tickets?${qs.toString()}`);
+    loadMoreBtn.disabled = false;
     if (!r.ok) {
       window.stackDialog.error(r.data.error || "Vorgänge sind gerade nicht erreichbar.");
       return;
     }
     const tickets = r.data.tickets || [];
-    if (!tickets.length) {
+    moreWrap.hidden = !r.data.hasMore;
+    if (!tickets.length && !append) {
       emptyText.textContent = state === "offen" ? "Aktuell liegt nichts Offenes vor." : "Es liegt noch nichts Erledigtes vor.";
       empty.hidden = false;
       return;
@@ -72,6 +84,10 @@
     load();
   }
 
+  loadMoreBtn.addEventListener("click", () => {
+    page += 1;
+    load({ append: true });
+  });
   tabOffen.addEventListener("click", () => setTab("offen"));
   tabErledigt.addEventListener("click", () => setTab("erledigt"));
   numberFilter.addEventListener("input", () => {

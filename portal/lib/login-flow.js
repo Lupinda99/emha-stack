@@ -13,6 +13,14 @@ const RL = require("./ratelimit");
 const TOKEN_TTL_MS = 15 * 60 * 1000;
 
 const LIMITS_IP = [{ windowMs: 15 * 60 * 1000, limit: 10 }];
+const LIMITS_NET24 = [{ windowMs: 15 * 60 * 1000, limit: 40 }];
+
+// "a.b.c.d" -> "a.b.c.0/24"; null für alles, was keine IPv4-Adresse ist (IPv6 fasst bucketIp()
+// schon auf /64 zusammen). Auch eine IPv4-in-IPv6-Adresse ("::ffff:a.b.c.d") zählt als IPv4.
+function ipv4Net24(ip) {
+  const m = /^(?:::ffff:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/i.exec(String(ip || ""));
+  return m ? `${m[1]}.${m[2]}.${m[3]}.0/24` : null;
+}
 const LIMITS_EMAIL = [
   { windowMs: 15 * 60 * 1000, limit: 3 },
   { windowMs: 24 * 60 * 60 * 1000, limit: 10 },
@@ -35,9 +43,15 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, log = cons
     // umgeht ein Provider-Netz die Bremse einfach mit der nächsten Adresse desselben /64.
     const ipKey = ip ? bucketIp(ip) : null;
     if (ipKey && !RL.allow(db, `login-ip:${ipKey}`, LIMITS_IP, now)) return;
+    // Tiefe-Audit A4 (portal, Befund 5): IPv4 zusätzlich je /24 -- wer aus einem Netz rotiert,
+    // umgeht die Bremse je Adresse sonst beliebig oft.
+    const net24 = ip ? ipv4Net24(ip) : null;
+    if (net24 && !RL.allow(db, `login-net:${net24}`, LIMITS_NET24, now)) return;
 
+    // Befund 5: der Adress-Bucket wird nur noch GEPRÜFT und erst bei einem echten Kandidaten
+    // gebucht -- Anfragen für unbekannte Adressen verbrauchen damit nichts mehr.
     const eHash = emailHash(normalized);
-    if (!RL.allow(db, `login-email:${eHash}`, LIMITS_EMAIL, now)) return;
+    if (!RL.peekAll(db, `login-email:${eHash}`, LIMITS_EMAIL, now)) return;
 
     // Nur PRÜFEN (nicht verbrauchen) -- ob überhaupt noch Luft im globalen Fenster ist, bevor
     // Kandidatensuche und Tokenerzeugung überhaupt anlaufen.
@@ -50,6 +64,7 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, log = cons
 
     const candidates = await customersClient.loginCandidates(normalized);
     if (!candidates.length) return;
+    if (!RL.allow(db, `login-email:${eHash}`, LIMITS_EMAIL, now)) return;
 
     const links = [];
     for (const c of candidates) {
@@ -85,4 +100,4 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, log = cons
   }
 }
 
-module.exports = { requestLogin, TOKEN_TTL_MS };
+module.exports = { requestLogin, ipv4Net24, TOKEN_TTL_MS };
