@@ -2,7 +2,7 @@
 // „so viel wie möglich einstellen, per Kippschalter oder Rechtegruppen").
 //
 // Original: settings/client/stack-perms.js. Byteidentische Kopien liegen in tickets/lib/,
-// doku/lib/ und customers/lib/; settings/test/client-copies.test.js wacht darüber. Nie eine Kopie
+// doku/lib/, customers/lib/ und know/lib/; settings/test/client-copies.test.js wacht darüber. Nie eine Kopie
 // allein ändern.
 //
 // Modell:
@@ -167,6 +167,18 @@ const CATALOG = [
           { key: "customers.import", label: "Kunden importieren (CSV)", standard: false },
           { key: "customers.deaktivieren", label: "Kunden deaktivieren und wiederherstellen (Papierkorb)", standard: false },
           { key: "customers.zusammenfuehren", label: "Kunden zusammenführen", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "know",
+    label: "Wissen",
+    groups: [
+      {
+        label: "Portal",
+        perms: [
+          { key: "know.portal-global", label: "Globale Portal-Bereiche anlegen und bearbeiten", hint: "Persönliche Bereiche baut sich jeder selbst", standard: false },
         ],
       },
     ],

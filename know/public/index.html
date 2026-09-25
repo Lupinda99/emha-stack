@@ -14,7 +14,7 @@
      Agenten geliefert (shared/*) -- Verweis hier ist der Vertrag, kein Beleg dass die Datei schon
      existiert. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260923-3">
+<link rel="stylesheet" href="/styles.css?v=20260925-1">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -73,6 +73,11 @@
           </div>
         </div>
       </div>
+    </div>
+    <!-- Reiter: Portal (lib/portal.js, public/portal.js) und Suche. -->
+    <div class="tabs" role="tablist" aria-label="Ansicht" id="know-tabs">
+      <button type="button" class="tab-btn" role="tab" id="tab-portal" data-tab="portal" aria-selected="false" aria-controls="portal-section">Portal</button>
+      <button type="button" class="tab-btn" role="tab" id="tab-suche" data-tab="suche" aria-selected="true" aria-controls="search-section">Suche</button>
     </div>
     <input type="file" id="import-file" accept=".csv,.xlsx,.xls,.pdf,.txt,.md" class="sr-only" tabindex="-1" aria-hidden="true">
     <!-- Eine Live-Region für alle Fehlermeldungen (app.js: announce/showError), damit Screenreader
@@ -140,7 +145,16 @@
       </div>
     </section>
 
-    <section class="search-section" aria-label="Suche">
+    <section class="portal-section" id="portal-section" role="tabpanel" aria-labelledby="tab-portal" hidden>
+      <p class="muted portal-intro">Dein Portal: Bereiche mit Einträgen, Links, Notizen und gespeicherten Suchen. „Nur ich“-Bereiche siehst nur du, globale Bereiche sehen alle.</p>
+      <div class="toolbar">
+        <button type="button" class="btn btn-secondary" id="portal-add-section" hidden>+ Bereich</button>
+      </div>
+      <div id="portal-grid" class="portal-grid" aria-live="polite"></div>
+      <p class="muted small portal-hidden" id="portal-hidden"></p>
+    </section>
+
+    <section class="search-section" id="search-section" role="tabpanel" aria-labelledby="tab-suche">
       <!-- Werkzeugleiste (Regel 3): Suche zuerst, „Mit KI fragen", zwei Filter, gespeicherte Suchen.
            Die Tag-Wolke ist eingeklappt („Tags (n)") und öffnet sich von selbst, wenn ein Tag-Filter
            aktiv ist. -->
@@ -221,6 +235,7 @@
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/more-menu.js"></script>
+  <script src="/shared/tablist.js"></script>
   <!-- Ops-Console-Vertrag 2.5: vor assistant-widget. know nutzt kein Ops-Assistent-Widget (eigener
        FAB oben), app-shell.js bleibt trotzdem für Navigation/Kundenchip/Command-Palette. -->
   <script src="/shared/row-menu.js"></script>
@@ -232,6 +247,7 @@
   <script src="/consoleLink.js"></script>
   <script src="/sensitiveData.js"></script>
   <script src="/feedbackDisplay.js"></script>
-  <script src="/app.js?v=20260924-3"></script>
+  <script src="/app.js?v=20260925-1"></script>
+  <script src="/portal.js?v=20260925-1"></script>
 </body>
 </html>

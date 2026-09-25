@@ -20,6 +20,8 @@ const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
+const { createPortalStore, validateSection, validateItem, canModify, canSee, LIMITS: PORTAL_LIMITS } = require("./lib/portal");
+const stackPerms = require("./lib/stack-perms");
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
@@ -521,6 +523,7 @@ app.get("/api/me", (req, res) => {
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email"),
     isAdmin: groups.includes("admins"),
+    username: headerUtf8(req, "X-Authentik-Username"),
   });
 });
 
@@ -2123,6 +2126,145 @@ app.post("/api/import/commit", async (req, res) => {
   }
 });
 
+// --- Wissensportal (lib/portal.js) -----------------------------------------------------------------
+// Bereiche global (alle sehen sie; ändern nur mit dem Recht „know.portal-global" aus den Rollen,
+// Admins immer) oder persönlich (nur der Besitzer). Besitzer ist der Authentik-Benutzername.
+const portal = createPortalStore(pool);
+function portalUser(req) {
+  return headerUtf8(req, "X-Authentik-Username") || currentUser(req);
+}
+async function canEditGlobalPortal(req) {
+  if (isAdminReq(req)) return true;
+  const perms = await stackPerms.permissionsFor(headerUtf8(req, "X-Authentik-Username"));
+  return perms.permissions.has("know.portal-global");
+}
+const portalRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
+// Lädt den Bereich und prüft, ob der Nutzer ihn sieht (sonst 404) bzw. ändern darf (sonst 403).
+async function portalSection(req, res, { modify }) {
+  const section = await portal.getSection(req.params.id);
+  const user = portalUser(req);
+  if (!section || !canSee(section, user)) {
+    res.status(404).json({ error: "Bereich nicht gefunden." });
+    return null;
+  }
+  if (modify && !canModify(section, user, await canEditGlobalPortal(req))) {
+    res.status(403).json({ error: "Globale Bereiche ändert nur, wer das Recht „Globale Portal-Bereiche“ hat (Einstellungen → Rollen)." });
+    return null;
+  }
+  return section;
+}
+
+app.get("/api/portal", portalRoute(async (req, res) => {
+  const user = portalUser(req);
+  const canGlobal = await canEditGlobalPortal(req);
+  const sections = await portal.load(user);
+  res.json({ canEditGlobal: canGlobal, user, sections: sections.map((s) => ({ ...s, mine: s.scope === "personal", editable: canModify(s, user, canGlobal) })) });
+}));
+
+app.post("/api/portal/sections", portalRoute(async (req, res) => {
+  const v = validateSection(req.body);
+  if (v.error) return res.status(400).json({ error: v.error });
+  const user = portalUser(req);
+  if (v.value.scope === "global" && !(await canEditGlobalPortal(req))) {
+    return res.status(403).json({ error: "Globale Bereiche legt nur an, wer das Recht „Globale Portal-Bereiche“ hat." });
+  }
+  if (v.value.scope === "personal" && (await portal.countOwn(user)) >= PORTAL_LIMITS.sectionsPerUser) {
+    return res.status(400).json({ error: `Höchstens ${PORTAL_LIMITS.sectionsPerUser} persönliche Bereiche.` });
+  }
+  res.status(201).json({ section: await portal.createSection(v.value, user) });
+}));
+
+app.patch("/api/portal/sections/:id", portalRoute(async (req, res) => {
+  const section = await portalSection(req, res, { modify: true });
+  if (!section) return;
+  const b = req.body || {};
+  if (b.title !== undefined) {
+    const v = validateSection({ title: b.title }, { partial: true });
+    if (v.error) return res.status(400).json({ error: v.error });
+    await portal.renameSection(section.id, v.value.title);
+  }
+  if (b.move === "up" || b.move === "down") await portal.moveSection(section, b.move, portalUser(req));
+  res.json({ ok: true });
+}));
+
+app.delete("/api/portal/sections/:id", portalRoute(async (req, res) => {
+  const section = await portalSection(req, res, { modify: true });
+  if (!section) return;
+  await portal.deleteSection(section.id);
+  res.status(204).end();
+}));
+
+// Persönlichen Bereich für alle freigeben (braucht das Recht für globale Bereiche).
+app.post("/api/portal/sections/:id/share", portalRoute(async (req, res) => {
+  const section = await portalSection(req, res, { modify: true });
+  if (!section) return;
+  if (section.scope !== "personal") return res.status(400).json({ error: "Der Bereich ist schon global." });
+  if (!(await canEditGlobalPortal(req))) return res.status(403).json({ error: "Für alle freigeben darf nur, wer das Recht „Globale Portal-Bereiche“ hat." });
+  await portal.makeGlobal(section, portalUser(req));
+  res.json({ ok: true });
+}));
+
+// Kopie als persönlicher Bereich — auch von einem globalen, den man selbst anpassen möchte.
+app.post("/api/portal/sections/:id/copy", portalRoute(async (req, res) => {
+  const section = await portalSection(req, res, { modify: false });
+  if (!section) return;
+  const user = portalUser(req);
+  if ((await portal.countOwn(user)) >= PORTAL_LIMITS.sectionsPerUser) {
+    return res.status(400).json({ error: `Höchstens ${PORTAL_LIMITS.sectionsPerUser} persönliche Bereiche.` });
+  }
+  res.status(201).json({ section: await portal.copyToPersonal(section, user) });
+}));
+
+// Globalen Bereich nur für sich aus- bzw. wieder einblenden.
+app.post("/api/portal/sections/:id/hide", portalRoute(async (req, res) => {
+  const section = await portalSection(req, res, { modify: false });
+  if (!section) return;
+  await portal.setHidden(section.id, portalUser(req), (req.body || {}).hidden !== false);
+  res.json({ ok: true });
+}));
+
+app.post("/api/portal/sections/:id/items", portalRoute(async (req, res) => {
+  const section = await portalSection(req, res, { modify: true });
+  if (!section) return;
+  const v = validateItem(req.body);
+  if (v.error) return res.status(400).json({ error: v.error });
+  if (v.value.kind === "entry" && !(await portal.entryExists(v.value.entryId))) return res.status(404).json({ error: "Eintrag nicht gefunden." });
+  if ((await portal.countItems(section.id)) >= PORTAL_LIMITS.itemsPerSection) {
+    return res.status(400).json({ error: `Höchstens ${PORTAL_LIMITS.itemsPerSection} Inhalte je Bereich.` });
+  }
+  res.status(201).json({ item: await portal.addItem(section.id, v.value, portalUser(req)) });
+}));
+
+// Inhalt über seinen Bereich prüfen (sehen/ändern wie beim Bereich).
+async function portalItem(req, res) {
+  const item = await portal.getItem(req.params.id);
+  if (!item) {
+    res.status(404).json({ error: "Nicht gefunden." });
+    return null;
+  }
+  req.params.id = String(item.sectionId);
+  const section = await portalSection(req, res, { modify: true });
+  return section ? item : null;
+}
+
+app.patch("/api/portal/items/:id", portalRoute(async (req, res) => {
+  const item = await portalItem(req, res);
+  if (!item) return;
+  const b = req.body || {};
+  const v = validateItem(b, { partial: true, kind: item.kind });
+  if (v.error) return res.status(400).json({ error: v.error });
+  await portal.updateItem(item.id, v.value);
+  if (b.move === "up" || b.move === "down") await portal.moveItem(item, b.move);
+  res.json({ ok: true });
+}));
+
+app.delete("/api/portal/items/:id", portalRoute(async (req, res) => {
+  const item = await portalItem(req, res);
+  if (!item) return;
+  await portal.deleteItem(item.id);
+  res.status(204).end();
+}));
+
 app.use(express.static(path.join(__dirname, "public"), {
   maxAge: "5m",
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
@@ -2156,6 +2298,7 @@ process.on("unhandledRejection", (err) => {
 
 const PORT = process.env.PORT || 3000;
 initDb()
+  .then(() => portal.ensureSchema())
   .then(() => {
     app.listen(PORT, () => console.log(`know listening on ${PORT}`));
   })

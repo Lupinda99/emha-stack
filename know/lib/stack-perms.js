@@ -1,0 +1,255 @@
+// stack-perms — Rechte-Katalog und Client für die Rollen aus `settings` (Nutzerwunsch 2026-09-25:
+// „so viel wie möglich einstellen, per Kippschalter oder Rechtegruppen").
+//
+// Original: settings/client/stack-perms.js. Byteidentische Kopien liegen in tickets/lib/,
+// doku/lib/, customers/lib/ und know/lib/; settings/test/client-copies.test.js wacht darüber. Nie eine Kopie
+// allein ändern.
+//
+// Modell:
+//   - Der KATALOG unten nennt jedes Recht jeder App mit Klartext. settings baut daraus die
+//     Kippschalter der Rollen; die Apps prüfen genau diese Schlüssel.
+//   - Eine ROLLE (in settings gepflegt) ist eine Menge dieser Schlüssel. Ein Nutzer hat keine,
+//     eine oder mehrere Rollen; seine Rechte sind die Vereinigung.
+//   - Ohne Rolle gelten die STANDARDRECHTE (`standard: true` im Katalog) — genau das, was ein
+//     Nutzer mit App-Zugang vor der Rollenverwaltung durfte. Die Einführung ändert also für
+//     niemanden etwas, bis der Admin Rollen vergibt.
+//   - Admins (Gruppe `admins`) dürfen immer alles; das prüfen die Apps selbst vorher.
+//   - Ob jemand eine App überhaupt öffnen darf, bleibt der App-Zugang (Authentik-Gruppe
+//     tool-<app>) — die Rollen regeln, was er darin tun darf.
+//
+// Keine npm-Abhängigkeiten. Umgebung: SETTINGS_INTERNAL_SECRET oder — für Apps, die das breite
+// Geheimnis nicht haben sollen (customers) — SETTINGS_PERMS_SECRET (= CUSTOMERS_INTERNAL_SECRET,
+// öffnet in settings nur diesen einen lesenden Pfad); ohne beide: Standardrechte.
+// SETTINGS_URL (Vorgabe http://settings:3000). Grundsatz: nie werfen.
+"use strict";
+
+const CATALOG = [
+  {
+    app: "tickets",
+    label: "Service Desk (Tickets)",
+    groups: [
+      {
+        label: "Tickets",
+        perms: [
+          { key: "tickets.alle-sehen", label: "Alle Tickets sehen", hint: "Aus: nur Tickets, die dem Nutzer zugewiesen sind oder die er angelegt hat", standard: true },
+          { key: "tickets.offene-pool-sehen", label: "Nicht zugewiesene Tickets sehen", hint: "Nur wirksam, wenn „Alle Tickets sehen“ aus ist", standard: true },
+          { key: "tickets.anlegen", label: "Tickets anlegen", standard: true },
+          { key: "tickets.bearbeiten", label: "Tickets bearbeiten", hint: "Status, Zuständigkeit, Felder, Tags, Verknüpfungen, Checkliste, Anhänge", standard: true },
+          { key: "tickets.kommentieren", label: "Kommentare und Antworten schreiben", standard: true },
+          { key: "tickets.massenaktionen", label: "Mehrere Tickets auf einmal ändern", standard: true },
+          { key: "tickets.zusammenfuehren", label: "Tickets zusammenführen", standard: true },
+          { key: "tickets.planen", label: "Termine planen", standard: true },
+          { key: "tickets.anhaenge-fremde", label: "Anhänge anderer freigeben oder löschen", standard: false },
+          { key: "tickets.protokolle-loeschen", label: "Einsatzprotokolle löschen", standard: false },
+        ],
+      },
+      {
+        label: "Zeiten und Material",
+        perms: [
+          { key: "zeiten.erfassen", label: "Tätigkeiten und Zeiten erfassen", standard: true },
+          { key: "zeiten.fremde-bearbeiten", label: "Zeiten und Material anderer Mitarbeiter ändern oder löschen", standard: false },
+          { key: "material.erfassen", label: "Material erfassen", standard: true },
+        ],
+      },
+      {
+        label: "Abrechnung",
+        perms: [
+          { key: "abrechnung.sehen", label: "Leistungsnachweis, Monatsberichte und Auswertungen sehen", standard: true },
+          { key: "abrechnung.export", label: "Abrechnung exportieren (CSV, ZIP der Monatsberichte)", standard: true },
+          { key: "preise.sehen", label: "Stundensätze und Materialpreise sehen", hint: "Aus: Beträge werden überall ausgeblendet", standard: true },
+          { key: "vertraege.verwalten", label: "Verträge anlegen und ändern", standard: true },
+          { key: "vertraege.loeschen", label: "Verträge löschen", standard: false },
+        ],
+      },
+      {
+        label: "Verwaltung",
+        perms: [
+          { key: "kunden.verwalten", label: "Kunden und Meldeformulare pflegen", standard: true },
+          { key: "kunden.deaktivieren", label: "Kunden deaktivieren", standard: false },
+          { key: "stammdaten.verwalten", label: "Kategorien, Tags, Vorlagen, Gruppen und Zeitarten verwalten", standard: false },
+          { key: "wartungsplaene.verwalten", label: "Wartungspläne verwalten", standard: false },
+          { key: "automatisierungen.verwalten", label: "Automatisierungsregeln verwalten", standard: false },
+          { key: "einstellungen.verwalten", label: "SLA, Signatur und automatische Monatsberichte einstellen", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "doku",
+    label: "IT-Dokumentation",
+    groups: [
+      {
+        label: "Dokumentation",
+        perms: [
+          { key: "doku.write", label: "Dokumentation bearbeiten", hint: "Aus: nur lesen", standard: true },
+          { key: "doku.secrets", label: "Passwörter und Zugangsdaten sehen", hint: "Auch Anhänge von Zugängen und das Notfallblatt mit Passwörtern", standard: true },
+          { key: "doku.secrets-edit", label: "Passwörter ändern", standard: true },
+          { key: "doku.delete", label: "Einträge in den Papierkorb legen", standard: true },
+          { key: "doku.export", label: "Alles exportieren (ZIP)", standard: true },
+        ],
+      },
+      {
+        label: "RMM — Grundlagen",
+        perms: [
+          { key: "rmm.view", label: "RMM ansehen", standard: true },
+          { key: "rmm.command.inventory", label: "Inventar und Messwerte abrufen", standard: false },
+          { key: "rmm.command.service", label: "Dienst-Neustart anstoßen", standard: false },
+          { key: "rmm.command.reboot", label: "Geräte neu starten", standard: false },
+          { key: "rmm.agent.link", label: "Agenten Geräten zuordnen", standard: false },
+          { key: "rmm.agent.revoke", label: "Agenten sperren", standard: false },
+          { key: "rmm.agent.quarantine", label: "Agenten unter Quarantäne stellen", standard: false },
+          { key: "rmm.agent.update", label: "Agenten aktualisieren", standard: false },
+          { key: "rmm.enrollment.manage", label: "Installationsprofile verwalten", standard: false },
+          { key: "rmm.alerts.ack", label: "Alarme bestätigen", standard: false },
+        ],
+      },
+      {
+        label: "RMM — Werkzeuge ansehen",
+        perms: [
+          { key: "rmm.service.read", label: "Dienste ansehen", standard: false },
+          { key: "rmm.process.read", label: "Prozesse ansehen", standard: false },
+          { key: "rmm.eventlog.read", label: "Ereignisanzeige lesen", standard: false },
+          { key: "rmm.files.read", label: "Dateien ansehen", standard: false },
+          { key: "rmm.registry.read", label: "Registry lesen", standard: false },
+          { key: "rmm.software.read", label: "Software-Bestand ansehen", standard: false },
+          { key: "rmm.patch.scan", label: "Nach Updates suchen", standard: false },
+        ],
+      },
+      {
+        label: "RMM — Werkzeuge ändern",
+        perms: [
+          { key: "rmm.service.control", label: "Dienste starten und stoppen", standard: false },
+          { key: "rmm.process.kill", label: "Prozesse beenden", standard: false },
+          { key: "rmm.files.write", label: "Dateien hochladen und ändern", standard: false },
+          { key: "rmm.files.delete", label: "Dateien löschen", standard: false },
+          { key: "rmm.registry.write", label: "Registry ändern", standard: false },
+          { key: "rmm.power.wake", label: "Geräte per Wake-on-LAN wecken", standard: false },
+          { key: "rmm.user.message", label: "Nachricht an angemeldete Nutzer", standard: false },
+          { key: "rmm.remote.desktop", label: "Fernsteuerung (Remote Desktop)", standard: false },
+          { key: "rmm.terminal.powershell", label: "PowerShell-Konsole", standard: false },
+          { key: "rmm.terminal.cmd", label: "Eingabeaufforderung (cmd)", standard: false },
+          { key: "rmm.script.run", label: "Skripte ausführen", standard: false },
+          { key: "rmm.patch.install", label: "Updates installieren", standard: false },
+          { key: "rmm.software.install", label: "Software installieren", standard: false },
+          { key: "rmm.secrets.backup", label: "BitLocker- und LAPS-Schlüssel sichern und ansehen", standard: false },
+          { key: "rmm.network.scan", label: "Netzwerk scannen", standard: false },
+        ],
+      },
+      {
+        label: "RMM — Verwaltung",
+        perms: [
+          { key: "rmm.scripts.edit", label: "Skriptbibliothek bearbeiten", standard: false },
+          { key: "rmm.policies.edit", label: "Richtlinien bearbeiten", standard: false },
+          { key: "rmm.patch.approve", label: "Updates freigeben", standard: false },
+          { key: "rmm.jobs.edit", label: "Jobs und Massenaktionen", standard: false },
+          { key: "rmm.automation.edit", label: "Automatisierung bearbeiten", standard: false },
+          { key: "rmm.software.catalog", label: "Softwarekatalog pflegen", standard: false },
+          { key: "rmm.checks.edit", label: "Checks und Gruppen bearbeiten", standard: false },
+          { key: "rmm.notifications.edit", label: "Benachrichtigungen bearbeiten", standard: false },
+          { key: "rmm.versions.edit", label: "Agent-Versionen verwalten", standard: false },
+          { key: "rmm.flags.edit", label: "Feature Flags", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "customers",
+    label: "Kunden",
+    groups: [
+      {
+        label: "Kundenstamm",
+        perms: [
+          { key: "customers.anlegen", label: "Kunden anlegen", standard: true },
+          { key: "customers.bearbeiten", label: "Stammdaten und Zusatzfelder bearbeiten", standard: true },
+          { key: "customers.kontakte", label: "Ansprechpartner pflegen", standard: true },
+          { key: "customers.tags-neu", label: "Neue Tags anlegen und vergeben", hint: "Vorhandene Tags aus dem Katalog vergibt jeder, der Stammdaten bearbeiten darf", standard: false },
+          { key: "customers.portal", label: "Kundenportal freischalten und Einladungen verschicken", standard: false },
+          { key: "customers.import", label: "Kunden importieren (CSV)", standard: false },
+          { key: "customers.deaktivieren", label: "Kunden deaktivieren und wiederherstellen (Papierkorb)", standard: false },
+          { key: "customers.zusammenfuehren", label: "Kunden zusammenführen", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "know",
+    label: "Wissen",
+    groups: [
+      {
+        label: "Portal",
+        perms: [
+          { key: "know.portal-global", label: "Globale Portal-Bereiche anlegen und bearbeiten", hint: "Persönliche Bereiche baut sich jeder selbst", standard: false },
+        ],
+      },
+    ],
+  },
+];
+
+const ALL_KEYS = CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => p.key)));
+const STANDARD_KEYS = CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.filter((p) => p.standard).map((p) => p.key)));
+
+function keysOfApp(app) {
+  const entry = CATALOG.find((a) => a.app === app);
+  return entry ? entry.groups.flatMap((g) => g.perms.map((p) => p.key)) : [];
+}
+
+const DEFAULT_URL = "http://settings:3000";
+const TIMEOUT_MS = 3000;
+const FRESH_MS = 60 * 1000;
+const STALE_MS = 24 * 60 * 60 * 1000;
+const cache = new Map(); // username → { at, value }
+let lastWarn = 0;
+
+function config() {
+  return {
+    secret: process.env.SETTINGS_INTERNAL_SECRET || process.env.SETTINGS_PERMS_SECRET || "",
+    baseUrl: String(process.env.SETTINGS_URL || DEFAULT_URL).replace(/\/+$/, ""),
+  };
+}
+
+function standardAnswer(reason) {
+  return { source: "standard", roles: [], permissions: new Set(STANDARD_KEYS), reason };
+}
+
+// Rechte eines Nutzers: { source: "rollen"|"standard", roles: [namen], permissions: Set }.
+// Frisch ist eine Antwort 60 s; ist settings nicht erreichbar, gilt die letzte Antwort bis zu 24 h,
+// danach (oder ohne jede Antwort) die Standardrechte — also nie weniger als vor den Rollen.
+async function permissionsFor(username) {
+  const user = String(username || "");
+  if (!user) return standardAnswer("kein-nutzer");
+  const hit = cache.get(user);
+  if (hit && Date.now() - hit.at < FRESH_MS) return hit.value;
+  const { secret, baseUrl } = config();
+  if (!secret || typeof fetch !== "function") return standardAnswer("kein-secret");
+  try {
+    const res = await fetch(`${baseUrl}/api/internal/permissions?user=${encodeURIComponent(user)}`, {
+      headers: { "X-Internal-Auth": secret, Accept: "application/json" },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`http-${res.status}`);
+    const data = await res.json();
+    const value = {
+      source: data.source === "rollen" ? "rollen" : "standard",
+      roles: Array.isArray(data.roles) ? data.roles.map(String) : [],
+      permissions: new Set((Array.isArray(data.permissions) ? data.permissions : []).filter((k) => ALL_KEYS.includes(k))),
+    };
+    cache.set(user, { at: Date.now(), value });
+    return value;
+  } catch (err) {
+    if (hit && Date.now() - hit.at < STALE_MS) return hit.value;
+    // Rückfall auf die eingebauten Standardrechte: nie weniger als vor den Rollen, aber auch nicht
+    // mehr als ab Werk. Sichtbar im Log, höchstens einmal je Minute.
+    if (Date.now() - lastWarn > 60 * 1000) {
+      lastWarn = Date.now();
+      console.warn(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — Standardrechte für ${user}`);
+    }
+    return standardAnswer("nicht-erreichbar");
+  }
+}
+
+// Für Tests und nach einer Rollenänderung im selben Prozess.
+function clearCache() {
+  cache.clear();
+}
+
+module.exports = { CATALOG, ALL_KEYS, STANDARD_KEYS, keysOfApp, permissionsFor, clearCache };

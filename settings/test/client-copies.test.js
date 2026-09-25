@@ -69,7 +69,7 @@ test("Kopien von stack-branding.js sind byteweise identisch", (t) => {
 });
 
 // Rechte-Katalog und Client der Rollen (Nutzerwunsch 2026-09-25): gleiche Regel wie stack-mail.
-const PERMS_APPS = ["tickets", "doku", "customers"];
+const PERMS_APPS = ["tickets", "doku", "customers", "know"];
 const PERMS_CANONICAL = path.join(__dirname, "..", "client", "stack-perms.js");
 
 test("client/stack-perms.js: Katalog ohne doppelte Schlüssel, Standardrechte Teil des Katalogs", () => {
@@ -79,7 +79,7 @@ test("client/stack-perms.js: Katalog ohne doppelte Schlüssel, Standardrechte Te
   assert.equal(typeof mod.permissionsFor, "function");
 });
 
-test("Kopien von stack-perms.js in tickets/doku/customers sind byteweise identisch", (t) => {
+test("Kopien von stack-perms.js in tickets/doku/customers/know sind byteweise identisch", (t) => {
   if (!repoAvailable()) {
     t.skip("Repo liegt nicht daneben (Image-Kontext)");
     return;

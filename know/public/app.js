@@ -1224,6 +1224,7 @@ async function openDetail(id) {
       <button class="btn btn-ghost" id="detail-history-btn">Verlauf</button>
       <button class="btn btn-ghost" id="detail-share-btn">Freigeben</button>
       <button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>
+      <button class="btn btn-ghost" id="detail-portal-btn">Zum Portal</button>
       ${canDelete ? `<button class="btn btn-ghost" style="color:var(--danger)" id="detail-delete-btn">Löschen</button>` : ""}
     </div>
   `;
@@ -1234,6 +1235,8 @@ async function openDetail(id) {
   document.getElementById("detail-history-btn").addEventListener("click", () => openHistory(e));
   document.getElementById("detail-share-btn").addEventListener("click", () => openSharePanel(e));
   document.getElementById("detail-pin-btn").addEventListener("click", () => togglePin(e.id, !e.pinned));
+  // Wissensportal (portal.js): Eintrag in einen eigenen oder globalen Bereich legen.
+  document.getElementById("detail-portal-btn").addEventListener("click", () => window.knowPortal && window.knowPortal.addEntry(e));
   document.getElementById("verify-btn").addEventListener("click", async () => {
     await fetch(`/api/entries/${e.id}/verify`, { method: "PATCH" });
     openDetail(e.id);
