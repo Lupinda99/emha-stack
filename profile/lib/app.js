@@ -9,6 +9,20 @@ const QRCode = require("qrcode");
 const MAX_FIELD_LEN = 200;
 const PROFILE_FIELDS = ["strasse", "plz", "ort", "telefon"];
 
+// A7-Audit (profile/lib/app.js:28-40): bislang wurde nur Typ und Länge geprüft — eine kaputte PLZ
+// oder Telefonnummer landete ungeprüft im vCard-QR. Nur für die Felder mit einem klaren, engen
+// Format gibt es ein Muster; Straße/Ort bleiben bewusst frei (zu viele gültige Schreibweisen).
+const FIELD_PATTERNS = {
+  plz: /^\d{5}$/,
+  // Grosszuegig genug fuer +49/0-Schreibweisen, Durchwahlen und Trenner, aber lehnt Buchstaben-
+  // Muell und Ein-Zeichen-Eingaben ab.
+  telefon: /^\+?[\d\s()/-]{6,20}$/,
+};
+const FIELD_PATTERN_HINTS = {
+  plz: "PLZ muss aus 5 Ziffern bestehen.",
+  telefon: "Telefonnummer sieht ungültig aus (nur Ziffern, Leerzeichen und + ( ) / - erlaubt).",
+};
+
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
 // re-decode to fix mangled umlauts etc. in names.
 function headerUtf8(req, name) {
@@ -23,8 +37,10 @@ function currentUsername(req) {
   return headerUtf8(req, "X-Authentik-Username");
 }
 
-// Validierung als eigener, ablehnender Schritt (Bauregel 16): ein zu langes oder nicht-textliches
-// Feld wird mit 400 zurueckgewiesen, nicht stillschweigend gekuerzt. Fehlende Felder gelten als leer.
+// Validierung als eigener, ablehnender Schritt (Bauregel 16): ein zu langes, nicht-textliches oder
+// (bei plz/telefon) falsch formatiertes Feld wird mit 400 zurueckgewiesen, nicht stillschweigend
+// gekuerzt oder unformatiert durchgelassen. Fehlende Felder gelten als leer und bleiben optional —
+// die Angaben sind freiwillig (siehe Hinweistext im Formular).
 function validateProfileBody(body) {
   const src = body && typeof body === "object" ? body : {};
   const values = {};
@@ -33,6 +49,8 @@ function validateProfileBody(body) {
     if (typeof raw !== "string") return { error: `Feld ${field} muss Text sein.` };
     const value = raw.trim();
     if (value.length > MAX_FIELD_LEN) return { error: `Feld ${field} darf höchstens ${MAX_FIELD_LEN} Zeichen haben.` };
+    const pattern = FIELD_PATTERNS[field];
+    if (value && pattern && !pattern.test(value)) return { error: FIELD_PATTERN_HINTS[field] };
     values[field] = value;
   }
   return { values };

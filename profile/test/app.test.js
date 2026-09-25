@@ -155,10 +155,49 @@ test("PUT /api/profile lehnt zu lange und nicht-textliche Felder mit 400 ab, ohn
   });
 });
 
+// A7-Audit (profile/lib/app.js:28-40): bisher wurden PLZ/Telefon nur auf Typ und Laenge geprueft,
+// eine kaputte Nummer landete ungeprueft im vCard-QR.
+test("PUT /api/profile lehnt eine falsch formatierte PLZ oder Telefonnummer mit 400 ab", async () => {
+  const pool = fakePool();
+  await withServer(pool, async (base) => {
+    const badPlz = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { plz: "89AB3" } });
+    assert.equal(badPlz.status, 400);
+    assert.match(badPlz.json.error, /PLZ/);
+
+    const shortPlz = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { plz: "890" } });
+    assert.equal(shortPlz.status, 400);
+
+    const badPhone = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { telefon: "ruf-mich-an" } });
+    assert.equal(badPhone.status, 400);
+    assert.match(badPhone.json.error, /Telefonnummer/);
+
+    assert.equal(pool.rows.size, 0, "abgelehnte PLZ/Telefon duerfen nicht persistiert werden");
+
+    const good = await call(base, "/api/profile", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: { plz: "89073", telefon: "+49 (731) 123-456" },
+    });
+    assert.equal(good.status, 200);
+
+    // Leere Werte bleiben erlaubt — die Felder sind freiwillig, kein Pflichtformat.
+    const empty = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { plz: "", telefon: "" } });
+    assert.equal(empty.status, 200);
+  });
+});
+
 test("validateProfileBody: fehlende Felder sind leer, Objekt-Fremdkoerper werden ignoriert", () => {
   assert.deepEqual(validateProfileBody(undefined), { values: { strasse: "", plz: "", ort: "", telefon: "" } });
   assert.deepEqual(validateProfileBody({ ort: "Ulm", evil: "x" }), { values: { strasse: "", plz: "", ort: "Ulm", telefon: "" } });
   assert.match(validateProfileBody({ telefon: ["1"] }).error, /telefon/);
+});
+
+test("validateProfileBody: PLZ und Telefon haben ein eigenes Format-Muster", () => {
+  assert.match(validateProfileBody({ plz: "1234" }).error, /PLZ/);
+  assert.match(validateProfileBody({ plz: "123456" }).error, /PLZ/);
+  assert.equal(validateProfileBody({ plz: "12345" }).values.plz, "12345");
+  assert.match(validateProfileBody({ telefon: "abc" }).error, /Telefonnummer/);
+  assert.equal(validateProfileBody({ telefon: "+49 731 12 34 56" }).values.telefon, "+49 731 12 34 56");
 });
 
 test("vCard: Sonderzeichen werden escaped, TEL nur mit Telefonnummer", () => {
