@@ -46,8 +46,8 @@ Abgleich und die Einstellungen des Kundenstamms bleiben Administratoren vorbehal
 
 Wurde ein Kunde doppelt angelegt, führt jemand mit dem Recht dazu die beiden zusammen. Das **Ziel** behält
 seine Nummer. Ansprechpartner, Tags, Notizen und leere Stammdaten wandern hinüber, und alle Apps
-hängen ihre Daten auf das Ziel um. Die Vorschau zeigt vorher, was passiert. Rückgängig machen geht
-nicht.
+hängen ihre Daten auf das Ziel um. Die Vorschau zeigt vorher, was passiert. Ansprechpartner mit
+Portalzugang verlieren ihn dabei (die Vorschau nennt sie). Rückgängig machen geht nicht.
 
 # Einstellungen
 

@@ -30,8 +30,12 @@ Ein Ticket durchläuft diese Zustände:
 **Neu** → **Offen** → **Wartet auf Kunde** → **Gelöst** → **Geschlossen**
 
 - Die erste Zuweisung setzt ein neues Ticket automatisch auf „Offen“.
-- Antwortet der Kunde auf ein gelöstes Ticket (per Mail, Statuslink oder Portal), geht es wieder
-  auf „Offen“.
+- Antwortet der Kunde (per Mail, Statuslink oder Portal) auf ein Ticket in „Wartet auf Kunde“
+  oder „Gelöst“, geht es wieder auf „Offen“. Bei einem gelösten Ticket läuft die Lösungsfrist ab
+  dann neu.
+- Antwortet er auf ein **geschlossenes** Ticket, wird es wieder geöffnet, solange das Schließen
+  höchstens 14 Tage zurückliegt. Danach entsteht ein neues Ticket „Folgevorgang zu T-…“, verknüpft
+  mit dem alten, und die Antwort steht dort. Die Frist stellst du unter Verwaltung → SLA ein.
 - Jeder Wechsel steht im Verlauf.
 
 Aus Vertrag und Priorität ergeben sich zwei **SLA-Fristen**: Reaktion und Lösung. Ohne eigenen
@@ -46,6 +50,10 @@ Vertrag gelten die Standardwerte:
 
 Die **Reaktion** ist erfüllt mit dem ersten **öffentlichen** Kommentar. Eine interne Notiz zählt
 nicht. Die Uhr läuft auch bei „Wartet auf Kunde“ weiter, das ist Absicht.
+
+Wird eine Frist knapp (weniger als zwei Stunden) oder überschritten, bekommt der Zuständige eine
+Mail, und zwar je Frist: erst zur Reaktion, später noch einmal zur Lösung. Ändert sich eine Frist
+(andere Priorität, Wiedereröffnung), meldet sie sich erneut.
 
 > [!warnung] „Bald fällig“ heißt: weniger als ein Viertel der Frist übrig. Die gespeicherte
 > Ansicht **„SLA kritisch“** zeigt alles, was schon überschritten ist.

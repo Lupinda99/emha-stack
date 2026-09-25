@@ -39,11 +39,19 @@ Zugang".
 Schaltet ein Techniker das Portal für einen Kunden ein, gilt das **ab diesem Zeitpunkt** — Tickets,
 die davor entstanden sind, tauchen im Portal nicht automatisch auf, nur solche, die danach neu
 entstehen (auch neu **im Portal** angelegte Tickets, da sie ja erst jetzt entstehen). Das schützt
-davor, dass mit einem Klick plötzlich der komplette alte Verlauf sichtbar wird. Ein einzelnes
-älteres Ticket lässt sich trotzdem freigeben: in der Ticketakte (tickets) steht dafür der Schalter
-„Im Kundenportal sichtbar" (nur sichtbar, wenn der Kunde überhaupt ein Portal hat; sein Statuswort
-aktualisiert sich sofort, kein Neuladen nötig). An nicht-internen Kommentaren eines so
-freigegebenen Tickets steht ein Hinweis „für den Kunden im Portal sichtbar". Wird das Portal
+davor, dass mit einem Klick plötzlich der komplette alte Verlauf sichtbar wird. Jedes Ticket hat in
+der Ticketakte (tickets) die Auswahl **„Im Kundenportal"** mit drei Zuständen (nur sichtbar, wenn
+der Kunde überhaupt ein Portal hat; das Statuswort aktualisiert sich sofort):
+
+- **Automatisch** (Vorgabe): sichtbar, wenn es nach dem Stichtag entstand.
+- **Freigegeben**: auch ein älteres Ticket ist sichtbar (`tickets.portal_visible`).
+- **Verborgen**: nie sichtbar, auch nicht nach dem Stichtag (`tickets.portal_hidden`, Migration 19
+  in tickets, Tiefe-Audit A4). **Verbergen schlägt Stichtag und Freigabe** — in Liste, Detail,
+  Anhang-Download, Antwort, Hinweismail und Portal-Link in Mails. Ein Folgevorgang eines verborgenen
+  Tickets bleibt verborgen.
+
+An nicht-internen Kommentaren eines sichtbaren Tickets steht ein Hinweis „für den Kunden im Portal
+sichtbar". Wird das Portal
 ausgeschaltet und später wieder eingeschaltet, bleibt der ursprüngliche Stichtag bestehen — er
 rückt nicht nach vorn.
 
@@ -87,9 +95,17 @@ antwortet das Portal mit einem Hinweis zum späteren erneuten Versuch — es lä
   kein Mapping nötig), optional Anhänge. Quelle `portal`, Ansprechpartner = anmeldender Kontakt,
   Kunde kommt ausschließlich aus der Sitzung. Neue Portal-Tickets sind automatisch im Portal
   sichtbar (der Stichtag deckt das ab).
-- **Antworten** auf ein sichtbares Ticket, mit Anhängen — außer bei „geschlossen"; bei „gelöst"
-  öffnet eine Antwort das Ticket wieder (wie eine Mail- oder Statuslink-Antwort). Autor ist der
+- **Antworten** auf ein sichtbares Ticket, mit Anhängen. Es gilt dieselbe Regel wie bei einer
+  Antwort per Mail oder Statuslink (tickets `onCustomerReply`, Tiefe-Audit A3 Paket 4): „Wartet auf
+  Kunde" und „gelöst" gehen auf „offen"; ein geschlossenes Ticket wird bis N Tage nach dem Schließen
+  (tickets-Verwaltung, Vorgabe 14) wieder geöffnet, danach entsteht ein verknüpfter
+  **Folgevorgang**, an dem die Antwort hängt — das Portal wechselt dann zu ihm. Autor ist der
   Kontaktname, nie sichtbar als Mitarbeiterantwort.
+- **Absender** je Nachricht: „Sie" nur für den lesenden Kontakt selbst, der Name eines Kollegen für
+  dessen Portal-Antwort, der Firmenname für Mitarbeiter; eine Mail von einer anderen Adresse zeigt
+  den Namen des passenden Kontakts des Kunden, sonst „Weitere Person" — nie eine Mailadresse.
+- **Ticketliste**: 50 je Seite, „Weitere Vorgänge laden" hängt die nächste Seite an
+  (`hasMore` von tickets).
 - Anhänge: dieselbe Typliste/Größe/Anzahl wie intern (kein SVG/HTML, 10 MB je Datei, höchstens 5
   je Anfrage), zusätzlich eine Tagesgrenze von 50 MB je Kunde. Ein Kunden-Upload ist sofort für den
   Kunden sichtbar (`public=1`); Download weiterhin nur `attachment` + `octet-stream` + `nosniff`.

@@ -349,8 +349,22 @@ Drei additive Spalten: `customers.portal_enabled` (Migration 8, Vorgabe aus),
 `customers.portal_enabled_at` (Migration 9, Zeitpunkt des ERSTEN Einschaltens — bleibt beim
 erneuten Aus-/Einschalten stehen, „Stichtag" für die Sichtbarkeit im Portal, siehe
 `docs/module/portal.md`) und `contacts.portal_access` (Migration 8, `none`/`own`/`all`, Vorgabe
-`none`). Gepflegt über die normale Kunden-/Kontakt-API (`portalEnabled`, `portalAccess`); jede
-Änderung landet wie gewohnt im Änderungsprotokoll der Kundenakte. Schaltet ein Techniker
+`none`). Gepflegt **nur über die Oberflächen-API** (`PUT /api/customers/:id {portalEnabled}`,
+`PUT /api/contacts/:id {portalAccess}`, Recht `customers.portal`); das Protokoll nennt jede Änderung
+am Portalzugang ausdrücklich („Portalzugang Kein Zugang → Alle Tickets").
+
+Tiefe-Audit A4 (customers, Befunde 1, 2, 5):
+- Die **interne API** (`/api/internal/customers|contacts`, `CUSTOMERS_INTERNAL_SECRET`, das viele
+  Container kennen) lehnt jede Änderung an `portalEnabled`/`portalAccess` mit 400 ab; ein
+  unveränderter Wert (Rundreise eines gelesenen Datensatzes) bleibt erlaubt. Die E-Mail-Adresse
+  eines Kontakts mit Portalzugang ist dort nicht änderbar (409).
+- In der Kundenakte ändert die Adresse eines Portal-Kontakts nur, wer `customers.portal` hat (sonst
+  403, das Feld ist dann schreibgeschützt). Nach der Änderung beendet customers alle Portal-Sitzungen
+  und Anmeldelinks (`portalAdmin.revoke`; die Sitzungen sind zusätzlich an den E-Mail-Hash gebunden)
+  und schickt der **bisherigen** Adresse einen festen Hinweis über settings
+  (`POST /api/internal/portal/address-changed-mail`, Rumpf nur `{to}`, `PORTAL_INVITE_SECRET`).
+- **Zusammenführen** setzt den Portalzugang aller Kontakte der Quelle auf `none`; die Vorschau nennt
+  sie (`portalAccessRevoked`), das Protokoll ebenfalls. Schaltet ein Techniker
 `portalEnabled` von aus auf ein, bekommt der Hauptansprechpartner (`is_primary`) automatisch
 `portalAccess = "all"` — alle anderen Kontakte bleiben bei der Vorgabe „kein Zugang".
 
