@@ -20,7 +20,7 @@ const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
-const { createPortalStore, validateSection, validateItem, canModify, canSee, LIMITS: PORTAL_LIMITS } = require("./lib/portal");
+const { createPortalStore, validateSection, validateItem, canModify, canReorder, canSee, LIMITS: PORTAL_LIMITS } = require("./lib/portal");
 const stackPerms = require("./lib/stack-perms");
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
@@ -2127,8 +2127,9 @@ app.post("/api/import/commit", async (req, res) => {
 });
 
 // --- Wissensportal (lib/portal.js) -----------------------------------------------------------------
-// Bereiche global (alle sehen sie; ändern nur mit dem Recht „know.portal-global" aus den Rollen,
-// Admins immer) oder persönlich (nur der Besitzer). Besitzer ist der Authentik-Benutzername.
+// Bereiche global = mit allen geteilt (alle sehen sie; ändern der Ersteller und wer das Recht
+// „know.portal-global" aus den Rollen hat, Admins immer) oder persönlich (nur der Besitzer). Beides
+// darf jeder anlegen. Besitzer/Ersteller ist der Authentik-Benutzername.
 const portal = createPortalStore(pool);
 function portalUser(req) {
   return headerUtf8(req, "X-Authentik-Username") || currentUser(req);
@@ -2148,7 +2149,7 @@ async function portalSection(req, res, { modify }) {
     return null;
   }
   if (modify && !canModify(section, user, await canEditGlobalPortal(req))) {
-    res.status(403).json({ error: "Globale Bereiche ändert nur, wer das Recht „Globale Portal-Bereiche“ hat (Einstellungen → Rollen)." });
+    res.status(403).json({ error: "Geteilte Bereiche anderer ändert nur, wer das Recht „Geteilte Portal-Bereiche verwalten“ hat (Einstellungen → Rollen)." });
     return null;
   }
   return section;
@@ -2158,18 +2159,24 @@ app.get("/api/portal", portalRoute(async (req, res) => {
   const user = portalUser(req);
   const canGlobal = await canEditGlobalPortal(req);
   const sections = await portal.load(user);
-  res.json({ canEditGlobal: canGlobal, user, sections: sections.map((s) => ({ ...s, mine: s.scope === "personal", editable: canModify(s, user, canGlobal) })) });
+  res.json({
+    canEditGlobal: canGlobal,
+    user,
+    sections: sections.map((s) => ({
+      ...s,
+      mine: s.scope === "personal" || s.createdBy === user,
+      editable: canModify(s, user, canGlobal),
+      reorderable: canReorder(s, user, canGlobal),
+    })),
+  });
 }));
 
 app.post("/api/portal/sections", portalRoute(async (req, res) => {
   const v = validateSection(req.body);
   if (v.error) return res.status(400).json({ error: v.error });
   const user = portalUser(req);
-  if (v.value.scope === "global" && !(await canEditGlobalPortal(req))) {
-    return res.status(403).json({ error: "Globale Bereiche legt nur an, wer das Recht „Globale Portal-Bereiche“ hat." });
-  }
-  if (v.value.scope === "personal" && (await portal.countOwn(user)) >= PORTAL_LIMITS.sectionsPerUser) {
-    return res.status(400).json({ error: `Höchstens ${PORTAL_LIMITS.sectionsPerUser} persönliche Bereiche.` });
+  if ((await portal.countOwn(user)) >= PORTAL_LIMITS.sectionsPerUser) {
+    return res.status(400).json({ error: `Höchstens ${PORTAL_LIMITS.sectionsPerUser} eigene Bereiche.` });
   }
   res.status(201).json({ section: await portal.createSection(v.value, user) });
 }));
@@ -2178,12 +2185,19 @@ app.patch("/api/portal/sections/:id", portalRoute(async (req, res) => {
   const section = await portalSection(req, res, { modify: true });
   if (!section) return;
   const b = req.body || {};
+  const move = b.move === "up" || b.move === "down" ? b.move : null;
+  // Erst alles prüfen, dann schreiben — sonst bliebe bei 403 eine halbe Änderung stehen.
+  if (move && !canReorder(section, portalUser(req), await canEditGlobalPortal(req))) {
+    return res.status(403).json({ error: "Die Reihenfolge der geteilten Bereiche ändert nur, wer das Recht „Geteilte Portal-Bereiche verwalten“ hat." });
+  }
+  let title = null;
   if (b.title !== undefined) {
     const v = validateSection({ title: b.title }, { partial: true });
     if (v.error) return res.status(400).json({ error: v.error });
-    await portal.renameSection(section.id, v.value.title);
+    title = v.value.title;
   }
-  if (b.move === "up" || b.move === "down") await portal.moveSection(section, b.move, portalUser(req));
+  if (title !== null) await portal.renameSection(section.id, title);
+  if (move) await portal.moveSection(section, move, portalUser(req));
   res.json({ ok: true });
 }));
 
@@ -2194,13 +2208,22 @@ app.delete("/api/portal/sections/:id", portalRoute(async (req, res) => {
   res.status(204).end();
 }));
 
-// Persönlichen Bereich für alle freigeben (braucht das Recht für globale Bereiche).
+// Eigenen persönlichen Bereich mit allen Kollegen teilen — darf jeder Besitzer.
 app.post("/api/portal/sections/:id/share", portalRoute(async (req, res) => {
   const section = await portalSection(req, res, { modify: true });
   if (!section) return;
-  if (section.scope !== "personal") return res.status(400).json({ error: "Der Bereich ist schon global." });
-  if (!(await canEditGlobalPortal(req))) return res.status(403).json({ error: "Für alle freigeben darf nur, wer das Recht „Globale Portal-Bereiche“ hat." });
+  if (section.scope !== "personal") return res.status(400).json({ error: "Der Bereich ist schon geteilt." });
   await portal.makeGlobal(section, portalUser(req));
+  res.json({ ok: true });
+}));
+
+// Geteilten Bereich wieder auf „nur ich“ zurücknehmen — nur, wer ihn angelegt hat.
+app.post("/api/portal/sections/:id/unshare", portalRoute(async (req, res) => {
+  const section = await portalSection(req, res, { modify: true });
+  if (!section) return;
+  if (section.scope !== "global") return res.status(400).json({ error: "Der Bereich ist nicht geteilt." });
+  if (section.createdBy !== portalUser(req)) return res.status(403).json({ error: "Nur wer den Bereich angelegt hat, kann das Teilen beenden." });
+  await portal.makePersonal(section);
   res.json({ ok: true });
 }));
 
@@ -2210,7 +2233,7 @@ app.post("/api/portal/sections/:id/copy", portalRoute(async (req, res) => {
   if (!section) return;
   const user = portalUser(req);
   if ((await portal.countOwn(user)) >= PORTAL_LIMITS.sectionsPerUser) {
-    return res.status(400).json({ error: `Höchstens ${PORTAL_LIMITS.sectionsPerUser} persönliche Bereiche.` });
+    return res.status(400).json({ error: `Höchstens ${PORTAL_LIMITS.sectionsPerUser} eigene Bereiche.` });
   }
   res.status(201).json({ section: await portal.copyToPersonal(section, user) });
 }));

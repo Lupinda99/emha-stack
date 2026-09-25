@@ -26,15 +26,26 @@ test("Inhalt: Link nur mit http(s), Notiz und Suche nicht leer, Eintrag mit ID",
   assert.deepEqual(P.validateItem({ label: "Neu" }, { partial: true, kind: "link" }).value, { label: "Neu" });
 });
 
-test("Rechte: persönlich nur der Besitzer, global nur mit Recht; sehen global alle", () => {
-  const mine = { scope: "personal", owner: "anna" };
-  const glob = { scope: "global", owner: null };
+test("Rechte: persönlich nur der Besitzer, geteilt der Ersteller oder mit Recht; sehen geteilt alle", () => {
+  const mine = { scope: "personal", owner: "anna", createdBy: "anna" };
+  const glob = { scope: "global", owner: null, createdBy: "carla" };
   assert.equal(P.canModify(mine, "anna", false), true);
   assert.equal(P.canModify(mine, "ben", true), false, "auch mit Globalrecht nicht fremde persönliche Bereiche");
   assert.equal(P.canModify(glob, "ben", false), false);
   assert.equal(P.canModify(glob, "ben", true), true);
+  assert.equal(P.canModify(glob, "carla", false), true, "wer teilt, pflegt seinen Bereich weiter");
+  assert.equal(P.canModify({ scope: "global", owner: null, createdBy: null }, "", false), false);
   assert.equal(P.canSee(mine, "ben"), false);
   assert.equal(P.canSee(glob, "ben"), true);
+});
+
+test("Reihenfolge der geteilten Bereiche ordnet nur, wer das Recht hat", () => {
+  const mine = { scope: "personal", owner: "anna", createdBy: "anna" };
+  const glob = { scope: "global", owner: null, createdBy: "carla" };
+  assert.equal(P.canReorder(mine, "anna", false), true);
+  assert.equal(P.canReorder(glob, "carla", false), false, "Ersteller ändert Inhalt, nicht die gemeinsame Reihenfolge");
+  assert.equal(P.canReorder(glob, "ben", true), true);
+  assert.equal(P.canReorder(glob, "ben", false), false);
 });
 
 test("Reihenfolge: nach oben/unten tauscht mit dem Nachbarn, Ränder bleiben stehen", () => {

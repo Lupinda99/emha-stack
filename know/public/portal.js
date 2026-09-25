@@ -1,6 +1,7 @@
 // Wissensportal (Server: lib/portal.js). Bereiche mit Einträgen, Links, Notizen und gespeicherten
-// Suchen — global (für alle, pflegt wer das Recht „Globale Portal-Bereiche“ hat) oder persönlich
-// (nur für mich, baut sich jeder selbst). Reiter „Portal“ neben „Suche“ im Kopf von know.
+// Suchen — „nur ich“ oder „mit allen Kollegen geteilt“ (API-Umfang personal/global), gewählt schon
+// beim Anlegen. Geteilte pflegt, wer sie angelegt hat, und wer das Recht „Geteilte Portal-Bereiche
+// verwalten“ hat. Reiter „Portal“ neben „Suche“ im Kopf von know.
 //
 // Stellt window.knowPortal bereit: { load(), addEntry(entry), selectTab(name) }. Braucht escapeHtml, renderMarkdown
 // und openDetail aus app.js/markdown.js (globale Funktionen, beim Aufruf schon geladen).
@@ -59,7 +60,9 @@
            <span class="muted small">${esc(it.entryCategory || "")}</span>`
         : `<span class="muted">– Eintrag gelöscht</span>`;
     } else if (it.kind === "link") {
-      const external = !String(it.url).startsWith(location.origin);
+      // Echter Origin-Vergleich — ein Präfix-Test ließe „https://<host>@fremd.example/“ als intern durch.
+      let external = true;
+      try { external = new URL(it.url).origin !== location.origin; } catch { /* ungültig = extern behandeln */ }
       main = `<a class="row-link" href="${esc(it.url)}"${external ? ' target="_blank" rel="noopener noreferrer"' : ""}>${esc(it.label)}${external ? ` ${ICON_EXT}` : ""}</a>
         <span class="muted small portal-url">${esc(it.url.replace(/^https?:\/\//, "").slice(0, 60))}</span>`;
     } else if (it.kind === "note") {
@@ -75,8 +78,10 @@
     const items = [];
     if (s.editable) {
       items.push(["add-entry", "Eintrag hinzufügen …"], ["add-link", "Link hinzufügen …"], ["add-note", "Notiz hinzufügen …"], ["add-search", "Gespeicherte Suche hinzufügen …"]);
-      items.push(["sep"], ["rename", "Umbenennen …"], ["up", "Nach oben"], ["down", "Nach unten"]);
-      if (s.scope === "personal" && state.data.canEditGlobal) items.push(["share", "Für alle freigeben"]);
+      items.push(["sep"], ["rename", "Umbenennen …"]);
+      if (s.reorderable) items.push(["up", "Nach oben"], ["down", "Nach unten"]);
+      if (s.scope === "personal") items.push(["share", "Mit allen Kollegen teilen"]);
+      else if (s.createdBy === state.data.user) items.push(["unshare", "Nicht mehr teilen (nur ich)"]);
     }
     if (s.scope === "global") items.push(["sep"], ["copy", "Als persönliche Kopie"], ["hide", "Für mich ausblenden"]);
     if (s.editable) items.push(["sep"], ["delete", "Bereich löschen", true]);
@@ -92,6 +97,24 @@
     </div>`;
   }
 
+  // Status nie nur per Farbe: das Wort sagt es, das Symbol (Personen/Schloss) hilft beim Überfliegen.
+  const ICON_SHARED = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>';
+  const ICON_PRIVATE = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>';
+  function scopeBadge(s) {
+    return s.scope === "global"
+      ? `<span class="badge badge-info" title="Alle Kollegen sehen diesen Bereich">${ICON_SHARED} Geteilt</span>`
+      : `<span class="badge" title="Nur du siehst diesen Bereich">${ICON_PRIVATE} Nur ich</span>`;
+  }
+
+  // Auswahl „Für wen?“ — im Formular „Bereich anlegen“ und beim neuen Bereich aus „Zum Portal“.
+  function scopeFieldHtml() {
+    return `<fieldset class="field"><legend>Für wen?</legend>
+        <label class="check"><input type="radio" name="pf-scope" value="personal" checked> <span>Nur für mich <span class="muted small">— privat, sieht niemand sonst</span></span></label>
+        <label class="check"><input type="radio" name="pf-scope" value="global"> <span>Mit allen Kollegen teilen <span class="muted small">— alle sehen ihn, ändern kannst du</span></span></label>
+      </fieldset>`;
+  }
+  const chosenScope = (form) => (form.querySelector('input[name="pf-scope"]:checked') || { value: "personal" }).value;
+
   function render() {
     const d = state.data;
     const list = visibleSections();
@@ -99,7 +122,7 @@
     if (!list.length) {
       grid.innerHTML = `<div class="empty-state portal-empty">
         <h2>Dein Portal ist noch leer</h2>
-        <p>Leg Bereiche an und sammle darin, was du oft brauchst: Einträge, Links, Notizen und gespeicherte Suchen. Persönliche Bereiche siehst nur du${d && d.canEditGlobal ? "; globale Bereiche sehen alle" : ""}.</p>
+        <p>Leg Bereiche an und sammle darin, was du oft brauchst: Einträge, Links, Notizen und gespeicherte Suchen. Beim Anlegen wählst du, ob ein Bereich nur für dich ist oder mit allen Kollegen geteilt wird.</p>
         <button type="button" class="btn btn-primary" id="portal-empty-add">+ Bereich anlegen</button>
       </div>`;
       document.getElementById("portal-empty-add").addEventListener("click", addSection);
@@ -109,7 +132,7 @@
           (s) => `<section class="card portal-card" data-id="${s.id}" aria-labelledby="portal-h-${s.id}">
             <div class="card-head">
               <h2 id="portal-h-${s.id}">${esc(s.title)}</h2>
-              <span class="badge ${s.scope === "global" ? "badge-info" : ""}">${s.scope === "global" ? "Global" : "Nur ich"}</span>
+              ${scopeBadge(s)}
               ${sectionMenuHtml(s)}
             </div>
             ${s.items.length ? `<ul class="portal-items">${s.items.map((it) => itemHtml(s, it)).join("")}</ul>` : `<p class="muted small">${s.editable ? "Noch leer — über „⋯“ Inhalte hinzufügen." : "Noch leer."}</p>`}
@@ -262,21 +285,13 @@
   }
 
   async function addSection() {
-    const canGlobal = state.data && state.data.canEditGlobal;
     openForm({
       title: "Bereich anlegen",
       fieldsHtml:
-        field("pf-title", "Name", '<input id="pf-title" maxlength="80" required placeholder="z. B. Meine Kunden, Telefonie, Checklisten">') +
-        (canGlobal
-          ? `<fieldset class="field"><legend>Für wen?</legend>
-              <label class="check"><input type="radio" name="pf-scope" value="personal" checked> <span>Nur für mich</span></label>
-              <label class="check"><input type="radio" name="pf-scope" value="global"> <span>Für alle (global)</span></label>
-            </fieldset>`
-          : '<p class="hint">Der Bereich ist nur für dich sichtbar. Globale Bereiche für alle legt an, wer das Recht dafür hat.</p>'),
+        field("pf-title", "Name", '<input id="pf-title" maxlength="80" required placeholder="z. B. Meine Kunden, Telefonie, Checklisten">') + scopeFieldHtml(),
       submitLabel: "Anlegen",
       onSubmit: async (form) => {
-        const scope = (form.querySelector('input[name="pf-scope"]:checked') || { value: "personal" }).value;
-        await api("/api/portal/sections", { method: "POST", body: { title: form.querySelector("#pf-title").value, scope } });
+        await api("/api/portal/sections", { method: "POST", body: { title: form.querySelector("#pf-title").value, scope: chosenScope(form) } });
       },
     });
   }
@@ -292,13 +307,17 @@
     }
     if (action === "up" || action === "down") return run(() => api(`/api/portal/sections/${id}`, { method: "PATCH", body: { move: action } }));
     if (action === "share") {
-      if (!(await window.stackDialog.confirm(`„${s.title}“ für alle freigeben? Der Bereich wird global — alle sehen ihn, ändern kann ihn nur, wer das Recht dafür hat.`, { confirmLabel: "Freigeben" }))) return;
-      return run(() => api(`/api/portal/sections/${id}/share`, { method: "POST" }), "Bereich ist jetzt global.");
+      if (!(await window.stackDialog.confirm(`„${s.title}“ mit allen Kollegen teilen? Alle sehen den Bereich, ändern kannst weiterhin du.`, { title: "Bereich teilen", confirmLabel: "Teilen" }))) return;
+      return run(() => api(`/api/portal/sections/${id}/share`, { method: "POST" }), "Bereich ist jetzt mit allen geteilt.");
+    }
+    if (action === "unshare") {
+      if (!(await window.stackDialog.confirm(`„${s.title}“ nicht mehr teilen? Der Bereich verschwindet bei allen Kollegen und ist wieder nur für dich.`, { title: "Teilen beenden", confirmLabel: "Nicht mehr teilen" }))) return;
+      return run(() => api(`/api/portal/sections/${id}/unshare`, { method: "POST" }), "Bereich ist wieder nur für dich.");
     }
     if (action === "copy") return run(() => api(`/api/portal/sections/${id}/copy`, { method: "POST" }), "Persönliche Kopie angelegt.");
     if (action === "hide") return run(() => api(`/api/portal/sections/${id}/hide`, { method: "POST", body: { hidden: true } }), "Ausgeblendet — unten wieder einblendbar.");
     if (action === "delete") {
-      const who = s.scope === "global" ? " Er verschwindet für alle." : "";
+      const who = s.scope === "global" ? " Er verschwindet bei allen Kollegen." : "";
       if (!(await window.stackDialog.confirm(`Bereich „${s.title}“ mit allen Inhalten löschen?${who}`))) return;
       return run(() => api(`/api/portal/sections/${id}`, { method: "DELETE" }), "Bereich gelöscht.");
     }
@@ -315,7 +334,7 @@
     }
   }
 
-  // Aus der Eintragsansicht: „Zum Portal“ — Bereich wählen (oder neuen persönlichen anlegen).
+  // Aus der Eintragsansicht: „Zum Portal“ — Bereich wählen (oder neuen anlegen, privat oder geteilt).
   async function addEntry(entry) {
     if (!state.data) await load();
     const targets = state.data.sections.filter((s) => s.editable);
@@ -326,9 +345,9 @@
         field(
           "pf-target",
           "In welchen Bereich?",
-          `<select id="pf-target">${targets.map((s) => `<option value="${s.id}">${esc(s.title)}${s.scope === "global" ? " (global)" : ""}</option>`).join("")}<option value="__new">+ Neuer persönlicher Bereich …</option></select>`
+          `<select id="pf-target">${targets.map((s) => `<option value="${s.id}">${esc(s.title)}${s.scope === "global" ? " (geteilt)" : ""}</option>`).join("")}<option value="__new">+ Neuer Bereich …</option></select>`
         ) +
-        `<div class="field" id="pf-new-row"${targets.length ? " hidden" : ""}><label for="pf-new">Name des neuen Bereichs</label><input id="pf-new" maxlength="80" placeholder="z. B. Favoriten"></div>`,
+        `<div id="pf-new-row"${targets.length ? " hidden" : ""}><div class="field"><label for="pf-new">Name des neuen Bereichs</label><input id="pf-new" maxlength="80" placeholder="z. B. Favoriten"></div>${scopeFieldHtml()}</div>`,
       submitLabel: "Hinzufügen",
       onOpen: (form) => {
         const sel = form.querySelector("#pf-target");
@@ -340,7 +359,7 @@
         let sectionId = form.querySelector("#pf-target").value;
         if (sectionId === "__new") {
           const title = form.querySelector("#pf-new").value.trim() || "Favoriten";
-          sectionId = (await api("/api/portal/sections", { method: "POST", body: { title, scope: "personal" } })).section.id;
+          sectionId = (await api("/api/portal/sections", { method: "POST", body: { title, scope: chosenScope(form) } })).section.id;
         }
         await api(`/api/portal/sections/${sectionId}/items`, { method: "POST", body: { kind: "entry", entryId: entry.id } });
         window.stackDialog.notice("Zum Portal hinzugefügt.");

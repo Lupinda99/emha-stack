@@ -142,7 +142,7 @@ composerToggleBtn.addEventListener("click", () => {
 });
 composerCollapseBtn.addEventListener("click", async () => {
   if (composerHasUnsavedInput() && !await stackDialog.confirm("Eingaben verwerfen und einklappen?")) return;
-  preview.classList.add("hidden");
+  discardPreview();
   rawInput.value = "";
   updateCharCount();
   closeComposer();
@@ -739,8 +739,8 @@ structureBtn.addEventListener("click", async () => {
       pendingComposerDeepLink = null;
     }
 
-    preview.classList.remove("hidden");
-    structureStatus.textContent = categoryNote;
+    structureStatus.textContent = "";
+    showPreview(categoryNote);
   } catch (err) {
     structureStatus.textContent = "Fehler: " + err.message;
     announce("Fehler: " + err.message);
@@ -749,8 +749,68 @@ structureBtn.addEventListener("click", async () => {
   }
 });
 
-cancelBtn.addEventListener("click", () => {
+// --- Vorschau-Dialog (Nutzerwunsch 2026-09-25): nach dem Strukturieren als eigener Dialog über der
+// Seite, nicht mehr unten im Erfassen-Bereich. Eigene Tastaturbehandlung am Element (wie beim
+// Detail-Dialog) statt stackDialog.trap: aus der Vorschau heraus öffnet „Ähnliche Einträge“ den
+// Detail-Dialog darüber, und dessen Escape soll nur ihn schließen, nicht die Vorschau.
+const previewCard = preview.querySelector(".preview-card");
+const previewNote = document.getElementById("preview-note");
+const reopenPreviewBtn = document.getElementById("reopen-preview-btn");
+let previewKeydownHandler = null;
+let previewPreviouslyFocused = null;
+
+function showPreview(note) {
+  previewNote.textContent = note || "";
+  previewNote.classList.toggle("hidden", !note);
+  reopenPreviewBtn.classList.add("hidden");
+  if (preview.classList.contains("hidden")) previewPreviouslyFocused = document.activeElement;
+  preview.classList.remove("hidden");
+  preview.scrollTop = 0;
+  if (!previewKeydownHandler) {
+    previewKeydownHandler = makeDialogKeydownHandler(previewCard, () => hidePreview());
+    preview.addEventListener("keydown", previewKeydownHandler);
+  }
+  pTitle.focus();
+  announce("Vorschau geöffnet. Bitte prüfen und speichern.");
+}
+
+// Schließt nur den Dialog — Text und Vorschau bleiben, „Vorschau wieder öffnen“ holt sie zurück.
+function hidePreview({ keep = true } = {}) {
+  const wasOpen = !preview.classList.contains("hidden");
   preview.classList.add("hidden");
+  if (previewKeydownHandler) {
+    preview.removeEventListener("keydown", previewKeydownHandler);
+    previewKeydownHandler = null;
+  }
+  reopenPreviewBtn.classList.toggle("hidden", !keep || !pTitle.value);
+  if (wasOpen) {
+    let back = previewPreviouslyFocused;
+    if (keep) back = reopenPreviewBtn.classList.contains("hidden") ? rawInput : reopenPreviewBtn;
+    if (back && document.contains(back) && back.offsetParent !== null) back.focus();
+    else rawInput.focus();
+  }
+  previewPreviouslyFocused = null;
+}
+
+// Verwerfen: Vorschau leeren, damit „Vorschau wieder öffnen“ nichts Altes zurückbringt.
+function discardPreview() {
+  hidePreview({ keep: false });
+  pTitle.value = "";
+  pTags.value = "";
+  pContext.value = "";
+  pSolution.value = "";
+  reopenPreviewBtn.classList.add("hidden");
+}
+
+document.getElementById("preview-close").addEventListener("click", () => hidePreview());
+document.getElementById("preview-back-btn").addEventListener("click", () => hidePreview());
+reopenPreviewBtn.addEventListener("click", () => showPreview(""));
+// Klick auf den Hintergrund schließt bewusst NICHT: in der Vorschau wird editiert, ein
+// Fehlklick neben den Dialog soll nichts verstecken.
+
+cancelBtn.addEventListener("click", async () => {
+  if (!await stackDialog.confirm("Text und Vorschau verwerfen?", { title: "Verwerfen", confirmLabel: "Verwerfen" })) return;
+  discardPreview();
   rawInput.value = "";
   updateCharCount();
   closeComposer();
@@ -790,7 +850,7 @@ saveBtn.addEventListener("click", async () => {
     body: JSON.stringify(payload),
   });
   if (res.ok) {
-    preview.classList.add("hidden");
+    discardPreview();
     rawInput.value = "";
     updateCharCount();
     closeComposer();

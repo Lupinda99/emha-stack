@@ -14,7 +14,7 @@
      Agenten geliefert (shared/*) -- Verweis hier ist der Vertrag, kein Beleg dass die Datei schon
      existiert. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260925-1">
+<link rel="stylesheet" href="/styles.css?v=20260925-2">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -104,49 +104,14 @@
           <button id="structure-btn" class="btn btn-primary">Strukturieren lassen</button>
           <span id="char-count" class="muted"></span>
           <span id="structure-status" class="muted"></span>
+          <button type="button" class="link-btn hidden" id="reopen-preview-btn">Vorschau wieder öffnen</button>
         </div>
 
-        <div id="preview" class="preview hidden">
-          <h3>Vorschau</h3>
-          <label>Titel</label>
-          <input id="p-title" type="text" maxlength="70">
-          <label>Kategorie</label>
-          <select id="p-category"></select>
-          <label>Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
-          <input id="p-tags" type="text">
-          <div id="p-tags-suggestions" class="tag-suggestions"></div>
-          <label id="p-context-label">Problem</label>
-          <textarea id="p-context" rows="2"></textarea>
-          <div class="md-preview" id="p-context-preview"></div>
-          <label id="p-solution-label">Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
-          <textarea id="p-solution" rows="5"></textarea>
-          <div class="md-preview" id="p-solution-preview"></div>
-          <label>Sichtbarkeit</label>
-          <select id="p-visibility">
-            <option value="intern">Intern (allgemein, kein Kundenbezug)</option>
-            <option value="kunde">Kundenspezifisch</option>
-            <option value="alle">Gilt für alle Kunden</option>
-          </select>
-          <div id="p-customer-row" class="hidden">
-            <label for="p-customer">Kunde</label>
-            <input id="p-customer" type="text" list="customer-datalist" placeholder="Kundenname">
-          </div>
-
-          <div id="duplicates" class="duplicates hidden">
-            <strong>Ähnliche Einträge gefunden:</strong>
-            <ul id="duplicates-list"></ul>
-          </div>
-
-          <div class="actions">
-            <button id="save-btn" class="btn btn-primary">Speichern</button>
-            <button id="cancel-btn" class="btn btn-ghost">Abbrechen</button>
-          </div>
-        </div>
       </div>
     </section>
 
     <section class="portal-section" id="portal-section" role="tabpanel" aria-labelledby="tab-portal" hidden>
-      <p class="muted portal-intro">Dein Portal: Bereiche mit Einträgen, Links, Notizen und gespeicherten Suchen. „Nur ich“-Bereiche siehst nur du, globale Bereiche sehen alle.</p>
+      <p class="muted portal-intro">Dein Portal: Bereiche mit Einträgen, Links, Notizen und gespeicherten Suchen. „Nur ich“-Bereiche siehst nur du, geteilte Bereiche sehen alle Kollegen.</p>
       <div class="toolbar">
         <button type="button" class="btn btn-secondary" id="portal-add-section" hidden>+ Bereich</button>
       </div>
@@ -206,6 +171,68 @@
     </section>
   </main>
 
+  <!-- Vorschau nach „Strukturieren lassen“: eigener Dialog über der Seite statt unten im Erfassen-
+       Bereich (Nutzerwunsch 2026-09-25 — dort verschwamm sie farblich mit dem Composer). Schließen/
+       Escape/„Zurück zum Text“ behält Text und Vorschau; „Verwerfen“ wirft beides weg. -->
+  <div id="preview" class="overlay hidden">
+    <div class="dialog-card preview-card" role="dialog" aria-modal="true" aria-labelledby="preview-heading" aria-describedby="preview-intro">
+      <button type="button" id="preview-close" class="close" aria-label="Vorschau schließen, zurück zum Text">×</button>
+      <h2 id="preview-heading">Vorschau prüfen</h2>
+      <p class="muted" id="preview-intro">Die KI hat deinen Text sortiert. Geh alles noch einmal durch, pass an, was nicht stimmt, und speichere dann.</p>
+      <p id="preview-note" class="muted small hidden" role="status"></p>
+      <div class="preview-grid">
+        <div class="field preview-wide">
+          <label for="p-title">Titel</label>
+          <input id="p-title" type="text" maxlength="70">
+        </div>
+        <div class="field">
+          <label for="p-category">Kategorie</label>
+          <select id="p-category"></select>
+        </div>
+        <div class="field">
+          <label for="p-tags">Tags (Komma-getrennt, erstes = Marke/Produkt)</label>
+          <input id="p-tags" type="text">
+          <div id="p-tags-suggestions" class="tag-suggestions"></div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="p-context" id="p-context-label">Problem</label>
+        <textarea id="p-context" rows="3"></textarea>
+        <div class="md-preview" id="p-context-preview"></div>
+      </div>
+      <div class="field">
+        <label for="p-solution" id="p-solution-label">Lösung (ein Schritt pro Zeile, **fett** für Hervorhebungen)</label>
+        <textarea id="p-solution" rows="7"></textarea>
+        <div class="md-preview" id="p-solution-preview"></div>
+      </div>
+      <div class="preview-grid">
+        <div class="field">
+          <label for="p-visibility">Sichtbarkeit</label>
+          <select id="p-visibility">
+            <option value="intern">Intern (allgemein, kein Kundenbezug)</option>
+            <option value="kunde">Kundenspezifisch</option>
+            <option value="alle">Gilt für alle Kunden</option>
+          </select>
+        </div>
+        <div id="p-customer-row" class="field hidden">
+          <label for="p-customer">Kunde</label>
+          <input id="p-customer" type="text" list="customer-datalist" placeholder="Kundenname">
+        </div>
+      </div>
+
+      <div id="duplicates" class="duplicates hidden">
+        <strong>Ähnliche Einträge gefunden:</strong>
+        <ul id="duplicates-list"></ul>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="cancel-btn" class="btn btn-ghost">Verwerfen</button>
+        <button type="button" id="preview-back-btn" class="btn btn-secondary">Zurück zum Text</button>
+        <button type="button" id="save-btn" class="btn btn-primary">Speichern</button>
+      </div>
+    </div>
+  </div>
+
   <div id="detail-overlay" class="overlay hidden">
     <div class="dialog-card detail-card" role="dialog" aria-modal="true" aria-label="Eintrag-Details">
       <button id="detail-close" class="close" aria-label="Schließen">×</button>
@@ -247,7 +274,7 @@
   <script src="/consoleLink.js"></script>
   <script src="/sensitiveData.js"></script>
   <script src="/feedbackDisplay.js"></script>
-  <script src="/app.js?v=20260925-1"></script>
-  <script src="/portal.js?v=20260925-1"></script>
+  <script src="/app.js?v=20260925-2"></script>
+  <script src="/portal.js?v=20260925-2"></script>
 </body>
 </html>

@@ -178,7 +178,7 @@ const CATALOG = [
       {
         label: "Portal",
         perms: [
-          { key: "know.portal-global", label: "Globale Portal-Bereiche anlegen und bearbeiten", hint: "Persönliche Bereiche baut sich jeder selbst", standard: false },
+          { key: "know.portal-global", label: "Geteilte Portal-Bereiche verwalten", hint: "Alle geteilten Bereiche ändern und ordnen. Eigene Bereiche (nur ich oder geteilt) pflegt jeder selbst", standard: false },
         ],
       },
     ],

@@ -1,8 +1,10 @@
 // Wissensportal (Nutzerwunsch 2026-09-25): eine Startseite aus Bereichen, die jeder selbst aufbaut.
-// Ein Bereich ist entweder GLOBAL (alle sehen ihn; anlegen/ändern nur mit dem Recht
-// „know.portal-global“ aus den Rollen der Einstellungen, Admins immer) oder PERSÖNLICH (nur der
-// Besitzer sieht und ändert ihn). Jeder kann einen globalen Bereich für sich ausblenden und
-// kopieren; einen persönlichen Bereich kann, wer das Recht hat, für alle freigeben.
+// Ein Bereich ist entweder GLOBAL („mit allen Kollegen geteilt“: alle sehen ihn) oder PERSÖNLICH
+// (nur der Besitzer sieht und ändert ihn). Welches von beiden, wählt jeder schon beim Anlegen
+// (Nutzerwunsch 2026-09-25, Nachtrag). Einen geteilten Bereich ändert, wer ihn angelegt hat, und wer
+// das Recht „know.portal-global“ aus den Rollen der Einstellungen hat (Admins immer) — nur diese
+// ordnen auch die gemeinsame Reihenfolge. Jeder kann einen geteilten Bereich für sich ausblenden und
+// kopieren; der Ersteller kann ihn wieder auf „nur ich“ zurücknehmen.
 //
 // Inhalt eines Bereichs (portal_items.kind):
 //   entry   Verweis auf einen Wissenseintrag (Titel kommt live aus entries)
@@ -81,11 +83,17 @@ function validateItem(body, { partial = false, kind: fixedKind = null } = {}) {
   return { value: out };
 }
 
-// Wer darf einen Bereich ändern? Persönlich: nur der Besitzer. Global: wer das Recht hat.
+// Wer darf einen Bereich ändern? Persönlich: nur der Besitzer. Global: der Ersteller und wer das
+// Recht hat.
 function canModify(section, user, canGlobal) {
   if (!section) return false;
   if (section.scope === "personal") return !!user && section.owner === user;
-  return !!canGlobal;
+  return !!canGlobal || (!!user && section.createdBy === user);
+}
+// Die Reihenfolge der geteilten Bereiche gilt für alle — die ordnet nur, wer das Recht hat.
+function canReorder(section, user, canGlobal) {
+  if (!canModify(section, user, canGlobal)) return false;
+  return section.scope === "personal" || !!canGlobal;
 }
 // Wer sieht ihn? Global: alle. Persönlich: nur der Besitzer.
 function canSee(section, user) {
@@ -190,8 +198,12 @@ function createPortalStore(pool) {
     return secRows.map((r) => ({ ...sectionRow(r), hidden: !!r.hidden, items: bySection.get(r.id) || [] }));
   }
 
+  // Eigene Bereiche: persönliche und selbst angelegte geteilte (gemeinsame Obergrenze).
   async function countOwn(user) {
-    const { rows } = await pool.query(`SELECT count(*)::int AS n FROM portal_sections WHERE scope = 'personal' AND owner = $1`, [user]);
+    const { rows } = await pool.query(
+      `SELECT count(*)::int AS n FROM portal_sections WHERE (scope = 'personal' AND owner = $1) OR (scope = 'global' AND created_by = $1)`,
+      [user]
+    );
     return rows[0].n;
   }
 
@@ -238,6 +250,13 @@ function createPortalStore(pool) {
   async function makeGlobal(section, user) {
     const position = await nextPosition("global", user);
     await pool.query(`UPDATE portal_sections SET scope = 'global', owner = NULL, position = $1, updated_at = now() WHERE id = $2`, [position, section.id]);
+  }
+
+  // Geteilt → nur ich (nur der Ersteller): gehört danach wieder ihm allein.
+  async function makePersonal(section) {
+    const position = await nextPosition("personal", section.createdBy);
+    await pool.query(`UPDATE portal_sections SET scope = 'personal', owner = created_by, position = $1, updated_at = now() WHERE id = $2`, [position, section.id]);
+    await pool.query(`DELETE FROM portal_hidden WHERE section_id = $1`, [section.id]);
   }
 
   // Kopie als persönlicher Bereich (auch von einem globalen) — mit allen Inhalten.
@@ -308,8 +327,8 @@ function createPortalStore(pool) {
 
   return {
     ensureSchema, getSection, load, countOwn, createSection, renameSection, moveSection, deleteSection,
-    makeGlobal, copyToPersonal, setHidden, countItems, entryExists, addItem, getItem, updateItem, moveItem, deleteItem,
+    makeGlobal, makePersonal, copyToPersonal, setHidden, countItems, entryExists, addItem, getItem, updateItem, moveItem, deleteItem,
   };
 }
 
-module.exports = { validateSection, validateItem, canModify, canSee, moveInOrder, safeUrl, createPortalStore, LIMITS, KINDS, SCOPES };
+module.exports = { validateSection, validateItem, canModify, canReorder, canSee, moveInOrder, safeUrl, createPortalStore, LIMITS, KINDS, SCOPES };

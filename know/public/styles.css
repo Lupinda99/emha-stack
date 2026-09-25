@@ -63,7 +63,17 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 
 .actions { margin-top: var(--space-4); display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 
-.preview { margin-top: var(--space-5); border-top: 1px solid var(--border); padding-top: var(--space-5); }
+/* Vorschau nach „Strukturieren lassen“ — eigener Dialog (#preview), breit genug für Problem und
+   Lösung nebeneinander lesbar; Titel/Kategorie/Tags und Sichtbarkeit/Kunde je in einem Raster. */
+.preview-card { max-width: 760px; padding: var(--space-6); }
+.preview-card > .field, .preview-card > .preview-grid { margin-top: var(--space-4); }
+.preview-card > .muted { margin: 0; }
+.preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.preview-grid .preview-wide { grid-column: 1 / -1; }
+@media (max-width: 600px) {
+  .preview-card { padding: var(--space-5) var(--space-4); }
+  .preview-grid { grid-template-columns: 1fr; }
+}
 
 /* Gefundene Doppelung beim Import — eine Warnung, kein Fehler: es ist noch
    nichts schiefgegangen, es soll nur jemand hinsehen. */
