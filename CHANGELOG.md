@@ -23,6 +23,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **settings** enger Pfad `POST /api/internal/portal/address-changed-mail` (nur `{to}`,
   `PORTAL_INVITE_SECRET`): Hinweis an die bisherige Adresse eines Portal-Kontakts.
 - Integrationstests „Kunde A sieht nichts von Kunde B“ über alle Portal-Routen (tickets und portal).
+- **settings** Schlüsselrotation für die gespeicherten Geheimnisse: neues Format `v2:<kid>:…` mit
+  Key-ID, frühere Schlüssel in `SETTINGS_ENCRYPTION_KEYS_RETIRED` (nur Lesen), Altwerte `v1:`
+  bleiben lesbar. Beim Start Selbsttest mit klarer Log-Meldung und, nach einer Rotation,
+  automatische Umschlüsselung (idempotent, in einer Transaktion, vorher Kopie der Datenbank mit
+  Zeitstempel, die letzten drei bleiben). Reine v1-Altwerte werden nicht von selbst gehoben, damit
+  ein Rückschritt auf den alten Code möglich bleibt. Dazu „Jetzt umschlüsseln“ und
+  Zustandsanzeige unter E-Mail → „Verschlüsselung der Geheimnisse“. Passt kein gespeicherter Wert
+  zum Schlüssel, ist das Speichern neuer Geheimnisse gesperrt, außer der Admin bestätigt das
+  Verwerfen ausdrücklich. Gemeinsame Schnittstelle `settings/lib/secrets.js` (`seal`/`open`,
+  `registerStore`) für kommende Geheimnisse (M365, Buchhaltung). Anleitung:
+  `docs/betrieb/schluesselrotation.md`.
+- **settings** Übersprungene („giftige“) Eingangsmails erscheinen unter E-Mail als Liste mit
+  Versuchen und letztem Fehler, „Erneut versuchen“ gibt ihnen drei neue Versuche. Vorher standen
+  sie nur als Protokollzeile da.
 - **know** Handbuch unter `know.<domain>/handbuch`: Anleitung für Mitarbeiter, Administratoren und
   Kunden, getrennt von den Wissenseinträgen (eigene Seite, eigene Suche, nicht im KI-Assistenten).
   25 Kapitel in fünf Teilen (Einstieg, Abläufe im Alltag, Apps, Verwaltung, Für Kunden) als
@@ -330,6 +344,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **portal** Upload-Tagesbudget erst nach Annahme gebucht; `/api/public-config` zwischengespeichert
   und gebremst; Anhänge gestreamt; Anmeldung bucht das Adress-Kontingent nur für bekannte Adressen
   und bremst IPv4 zusätzlich je /24.
+- **doku** `DOKU_ENCRYPTION_KEYS_RETIRED` wurde nie an den Container durchgereicht (fehlte in
+  `docker-compose.yml` und `.env.example`). Eine Rotation des doku-Schlüssels hätte alle alten
+  Werte unlesbar gemacht. Jetzt als `${DOKU_ENCRYPTION_KEYS_RETIRED:-}` ergänzt.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte

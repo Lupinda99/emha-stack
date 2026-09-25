@@ -27,6 +27,7 @@ const roles = require("./lib/roles");
 const { EVENTS, APP_LABELS, getEvent } = require("./lib/events");
 const V = require("./lib/validate");
 const connector = require("./lib/connector");
+const secrets = require("./lib/secrets");
 const notify = require("./lib/notify");
 const inbound = require("./lib/inbound");
 const dmarc = require("./lib/dmarc");
@@ -463,9 +464,29 @@ function createApp(options = {}) {
       inboundLockedByEnv: connector.inboundLockedByEnv(),
       ticketsInbound: connector.ticketsInboundState(),
       keyAvailable: connector.keyAvailable(),
+      encryption: encryptionView(),
+      inboundSkipped: inbound.skippedList(db),
       senderName: getCompany(db).senderName || "",
     };
   }
+  // Zustand der Verschlüsselung für die Oberfläche — Zahlen und Key-IDs, nie Schlüsselmaterial.
+  function encryptionView() {
+    const t = secrets.selfTest(db);
+    const { stores, ...inv } = t.inventory;
+    return {
+      level: t.level,
+      locked: t.locked,
+      keyAvailable: t.keyAvailable,
+      activeKid: t.activeKid,
+      retiredKids: t.retiredKids,
+      pending: t.pending,
+      rotationPending: t.rotationPending,
+      inventory: inv,
+      messages: t.messages,
+      lastRekey: secrets.lastRekey(db),
+    };
+  }
+  const backupDir = () => path.dirname(db.name);
   // Frisch bei tickets nachfragen, ob es den zentralen Eingang annimmt (Sperre „durch Umgebung
   // belegt"). In den Tests aus (SETTINGS_CHECK_TICKETS=0), dort gibt es kein tickets.
   async function refreshTickets() {
@@ -480,7 +501,14 @@ function createApp(options = {}) {
 
   app.put("/api/mail", requireAdmin, async (req, res) => {
     await refreshTickets();
-    const existing = connector.stored(db);
+    // Sperre wie in doku (Befund 7): passen gespeicherte Geheimnisse zu keinem Schlüssel, ist fast
+    // sicher der falsche SETTINGS_ENCRYPTION_KEY gesetzt. Neue Geheimnisse würden dann unter dem
+    // falschen Schlüssel landen und nach der Korrektur ihrerseits unlesbar. Nur mit ausdrücklicher
+    // Bestätigung („Schlüssel verloren") werden die unlesbaren Werte verworfen und ersetzt.
+    const check = secrets.selfTest(db);
+    const mailUnreadable = (check.inventory.stores.mail || {}).unreadableFields || [];
+    const discard = !!(req.body && req.body.discardUnreadable === true) && mailUnreadable.length > 0;
+    const existing = discard ? connector.withoutSecrets(connector.stored(db), mailUnreadable) : connector.stored(db);
     const v = V.validateMailConfig(req.body, existing);
     if (v.errors) return badRequest(res, v.errors);
     if (connector.inboundLockedByEnv() && v.value.inboundToTickets) {
@@ -490,14 +518,58 @@ function createApp(options = {}) {
     if (newSecrets.length && !connector.keyAvailable()) {
       return res.status(503).json({ error: "SETTINGS_ENCRYPTION_KEY fehlt auf dem Server — Geheimnisse können nicht gespeichert werden." });
     }
+    if (newSecrets.length && mailUnreadable.length && !discard) {
+      return res.status(409).json({
+        code: "key-mismatch",
+        unreadable: mailUnreadable.length,
+        error:
+          "Gespeicherte Geheimnisse lassen sich mit dem aktuellen Schlüssel nicht entschlüsseln. Es wurde nichts gespeichert — " +
+          "sonst lägen neue Geheimnisse unter einem vermutlich falschen Schlüssel. Bitte SETTINGS_ENCRYPTION_KEY prüfen " +
+          "(bzw. den alten Schlüssel in SETTINGS_ENCRYPTION_KEYS_RETIRED eintragen).",
+      });
+    }
     const before = connector.publicConfig(db);
-    const after = connector.saveConfig(db, v.value, actorOf(req));
+    // Verwerfen ist nicht umkehrbar: vorher eine Kopie (dieselbe Aufbewahrung wie beim Umschlüsseln).
+    if (discard) await secrets.backupDb(db, backupDir(), "verwerfen");
+    let dropped = [];
+    const after = db.transaction(() => {
+      if (discard) dropped = secrets.dropUnreadable(db, { actor: actorOf(req), only: "mail" });
+      return connector.saveConfig(db, v.value, actorOf(req));
+    })();
     audit(req, {
       action: "mail.update",
       target: "E-Mail-Konnektor",
       before,
-      after: { ...after, geaenderteGeheimnisse: Object.keys(v.value.secrets) },
+      after: { ...after, geaenderteGeheimnisse: Object.keys(v.value.secrets), ...(dropped.length ? { verworfeneUnlesbareGeheimnisse: dropped } : {}) },
     });
+    res.json(mailView());
+  });
+
+  // --- Verschlüsselung der Geheimnisse (Schlüsselrotation) ---------------------------------------
+  app.get("/api/secrets", requireAdmin, (req, res) => {
+    res.json({ encryption: encryptionView() });
+  });
+
+  // „Jetzt umschlüsseln": alle Geheimnisse unter den aktiven Schlüssel. Idempotent, transaktional,
+  // vorher eine Kopie der Datenbank (nur wenn es etwas zu tun gibt).
+  app.post("/api/secrets/rekey", requireAdmin, async (req, res) => {
+    if (!secrets.keyAvailable()) return res.status(503).json({ error: "SETTINGS_ENCRYPTION_KEY fehlt auf dem Server." });
+    const r = await secrets.rekeyWithBackup(db, { actor: actorOf(req), backupDir: backupDir() });
+    audit(req, {
+      action: "secrets.rekey",
+      target: "Geheimnisse",
+      after: { umgeschluesselt: r.rekeyed, unveraendert: r.unchanged, fehlgeschlagen: r.failed, schluessel: r.activeKid, sicherung: !!r.backup },
+    });
+    res.json({ result: { rekeyed: r.rekeyed, unchanged: r.unchanged, failed: r.failed, activeKid: r.activeKid, backup: !!r.backup }, encryption: encryptionView() });
+  });
+
+  // Übersprungene („giftige") Eingangsmail erneut versuchen: der Zähler wird gelöscht, der nächste
+  // Abruf (≤ 60 s) versucht die Mail wieder bis zu dreimal. Die Mail selbst lag die ganze Zeit
+  // ungelesen im Postfach.
+  app.post("/api/mail/inbound-skipped/retry", requireAdmin, (req, res) => {
+    const key = req.body && typeof req.body.key === "string" ? req.body.key : "";
+    if (!key || !inbound.retrySkipped(db, key)) return res.status(404).json({ error: "Diese übersprungene Mail ist nicht (mehr) vorhanden." });
+    audit(req, { action: "mail.inbound.retry", target: "Mail-Eingang", after: { nachricht: key } });
     res.json(mailView());
   });
 
@@ -642,11 +714,35 @@ function createApp(options = {}) {
   return app;
 }
 
+// Beim Start: Selbsttest der Verschlüsselung mit klarer Meldung im Log, danach die Umschlüsselung
+// ausstehender Werte (nach einer Rotation: alter Schlüssel in SETTINGS_ENCRYPTION_KEYS_RETIRED,
+// neuer in SETTINGS_ENCRYPTION_KEY, Neustart — fertig). Bei „error" (kein Schlüssel oder keiner
+// der gespeicherten Werte lesbar) wird nichts umgeschlüsselt; der Dienst läuft weiter, die
+// Oberfläche zeigt den Zustand und sperrt das Speichern neuer Geheimnisse.
+async function startupEncryption(db) {
+  const t = secrets.selfTest(db);
+  const inv = t.inventory;
+  const head = `Selbsttest Verschlüsselung: aktiver Schlüssel ${t.activeKid || "FEHLT"}, ${t.retiredKids.length} frühere, ` +
+    `${inv.total} Geheimniswert(e) (${inv.active} aktuell, ${inv.retired} früherer Schlüssel, ${inv.legacy} Altformat, ${inv.unreadable} unlesbar)`;
+  if (t.level === "ok") for (const m of [`${head} — in Ordnung.`, ...t.messages]) console.log(m);
+  else for (const m of [head, ...t.messages]) console.error(`VERSCHLUESSELUNG: ${m}`);
+  // Nur nach einer echten Rotation (Werte, die allein ein früherer Schlüssel öffnet). Reine
+  // v1-Altwerte unter dem aktiven Schlüssel bleiben stehen, bis rotiert oder der Knopf gedrückt
+  // wird — so kann ein Rückschritt auf den Code vor 2026-09-26 sie weiter lesen.
+  if (t.level === "error" || t.rotationPending === 0) return null;
+  const r = await secrets.rekeyWithBackup(db, { actor: "system:start", backupDir: path.dirname(db.name) });
+  const line = `Umschlüsselung beim Start: ${r.rekeyed} umgeschlüsselt, ${r.unchanged} unverändert, ${r.failed} nicht lesbar (aktiver Schlüssel ${r.activeKid}).`;
+  if (r.failed) console.error(`VERSCHLUESSELUNG: ${line}`);
+  else console.log(line);
+  return r;
+}
+
 function start() {
   process.on("unhandledRejection", (err) => {
     console.error("Unhandled rejection (request failed, service kept running):", err);
   });
   const app = createApp();
+  startupEncryption(app.locals.db).catch((err) => console.error("VERSCHLUESSELUNG: Startschritt fehlgeschlagen:", err.message));
   // Zentraler Mail-Eingang für den Service Desk (läuft nur, wenn in der Oberfläche eingeschaltet;
   // die Prüfung passiert in jedem Takt neu, ein Umschalten braucht keinen Neustart).
   inbound.startPolling(app.locals.db, { audit: app.locals.audit });
@@ -657,4 +753,4 @@ function start() {
 
 if (require.main === module) start();
 
-module.exports = { createApp, start, authUser, headerUtf8 };
+module.exports = { createApp, start, startupEncryption, authUser, headerUtf8 };

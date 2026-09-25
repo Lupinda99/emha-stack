@@ -382,6 +382,8 @@ services:
       PGDATABASE: doku
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       DOKU_ENCRYPTION_KEY: ${DOKU_ENCRYPTION_KEY}
+      # Fruehere Schluessel nur zum Lesen ("<keyId>:<hex>", kommagetrennt; doku/crypto-fields.js).
+      DOKU_ENCRYPTION_KEYS_RETIRED: ${DOKU_ENCRYPTION_KEYS_RETIRED:-}
       PUBLIC_BASE_URL: https://doku.${DOMAIN}
       # Fernsteuerung (remote-routes.js): Login-Token fuer MeshCentral und die beiden Gerätegruppen.
       # Leer = Fernsteuerung aus (Kundeninstallation ohne remote-Dienst).
@@ -895,9 +897,11 @@ services:
       PORTAL_INVITE_SECRET: ${PORTAL_INVITE_SECRET}
       # Weitergabe eingehender Mails an tickets (nur settings + tickets kennen es).
       TICKETS_INBOUND_SECRET: ${TICKETS_INBOUND_SECRET}
-      # AES-256-GCM fuer SMTP-/IMAP-Passwort und M365-Client-Secret (64 Hex). Nie wechseln, ohne die
-      # Geheimnisse danach neu einzugeben — mit anderem Schluessel gilt der Konnektor als nicht eingerichtet.
+      # AES-256-GCM fuer die Geheimnisse in settings (64 Hex). Wechsel nur per Rotation: alter
+      # Schluessel nach SETTINGS_ENCRYPTION_KEYS_RETIRED (nur Lesen), beim Start wird alles
+      # umgeschluesselt (docs/betrieb/schluesselrotation.md).
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY}
+      SETTINGS_ENCRYPTION_KEYS_RETIRED: ${SETTINGS_ENCRYPTION_KEYS_RETIRED:-}
       AUTHENTIK_SETTINGS_TOKEN: ${AUTHENTIK_SETTINGS_TOKEN:-}
       AUTHENTIK_API_URL: http://authentik-server:9000
       TICKETS_URL: http://tickets:3000
