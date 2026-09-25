@@ -10,7 +10,8 @@
 // Die *Enc-Felder verlassen dieses Modul nie; publicConfig() ersetzt sie durch { set: true }.
 "use strict";
 const { kvGet, kvSet } = require("./db");
-const { encrypt, decrypt, keyAvailable } = require("./crypto");
+const secrets = require("./secrets");
+const { keyAvailable } = secrets;
 const { createSmtp, createImap } = require("./smtp");
 const { createGraph } = require("./graph");
 
@@ -22,6 +23,8 @@ const SECRET_FIELDS = {
   "imap.password": ["imap", "passwordEnc"],
   "m365.clientSecret": ["m365", "clientSecretEnc"],
 };
+// Für Inventur, Selbsttest und Umschlüsselung (lib/secrets.js).
+secrets.registerStore("mail", secrets.kvSecretStore("mail", SECRET_FIELDS, "E-Mail-Konnektor"));
 
 function stored(db) {
   return kvGet(db, "mail", { kind: null }) || { kind: null };
@@ -70,7 +73,7 @@ function secret(cfg, field) {
   const enc = cfg[section] && cfg[section][key];
   if (!enc) return "";
   try {
-    return decrypt(enc, field);
+    return secrets.open(enc, field);
   } catch {
     // Falscher Schlüssel oder manipulierter Wert: wie „nicht gesetzt" behandeln, nie werfen.
     return null;
@@ -117,10 +120,21 @@ function saveConfig(db, value, actor) {
     const [section, key] = SECRET_FIELDS[field];
     next[section] = next[section] || {};
     if (plain === null) delete next[section][key];
-    else next[section][key] = encrypt(plain, field);
+    else next[section][key] = secrets.seal(plain, field);
   }
   kvSet(db, "mail", next, actor);
   return publicConfig(db);
+}
+
+// Kopie der gespeicherten Konfiguration ohne die genannten Geheimnisse (Feldnamen wie in
+// SECRET_FIELDS) — für die Prüfung einer Eingabe, bevor unlesbare Werte verworfen werden.
+function withoutSecrets(cfg, fields) {
+  const out = JSON.parse(JSON.stringify(cfg || {}));
+  for (const field of fields || []) {
+    const [section, key] = SECRET_FIELDS[field] || [];
+    if (section && out[section]) delete out[section][key];
+  }
+  return out;
 }
 
 function senderAddress(cfg) {
@@ -320,7 +334,7 @@ function inboundSource(db, deps = {}) {
 }
 
 module.exports = {
-  SECRET_FIELDS, stored, publicConfig, saveConfig, status, runtimeStatus, recordRuntime,
+  SECRET_FIELDS, stored, publicConfig, saveConfig, withoutSecrets, status, runtimeStatus, recordRuntime,
   send, verify, inboundSource, dmarcSource, inboundLockedByEnv, isConfigured, buildMessage, keyAvailable,
   ticketsInboundState, refreshTicketsInbound, setTicketsInbound,
 };

@@ -31,7 +31,13 @@ Einladungen und Benachrichtigungen verschicken darüber. Zwei Arten:
 
 Danach **„Verbindung testen“** und **„Testmail an mich“**.
 
-- Passwörter und Clientschlüssel werden verschlüsselt gespeichert und nie wieder angezeigt.
+- Passwörter und Clientschlüssel werden verschlüsselt gespeichert und nie wieder angezeigt. Unter
+  **„Verschlüsselung der Geheimnisse“** siehst du, ob alles in Ordnung ist. Nach einem
+  Schlüsseltausch durch den Betrieb bringt der Dienst beim Neustart alle Werte selbst unter den
+  neuen Schlüssel; „Jetzt umschlüsseln“ macht dasselbe von Hand.
+- Meldet die Seite **„Schlüssel passt nicht“**, gib nichts neu ein, sondern sag dem Betrieb
+  Bescheid: meist ist nur der falsche Schlüssel eingetragen. „Verwerfen und speichern“ ist nur für
+  den Fall gedacht, dass der alte Schlüssel wirklich verloren ist.
 - Änderst du Server, Port, Benutzer oder Verschlüsselung, musst du das Passwort neu eingeben. So
   kann niemand das gespeicherte Passwort durch einen Serverwechsel an einen fremden Server
   schicken.
@@ -39,6 +45,9 @@ Danach **„Verbindung testen“** und **„Testmail an mich“**.
 
 **Eingang für den Service Desk**: Mit „Eingehende Mails als Tickets übernehmen“ holt der Konnektor
 ungelesene Mails aus dem Postfach und macht Tickets daraus. Im Postfach wird nichts gelöscht.
+Lässt sich eine Mail dreimal nicht übernehmen, wird sie übersprungen und erscheint unter
+**„Übersprungene Eingangsmails“**. Sie bleibt ungelesen im Postfach; „Erneut versuchen“ gibt ihr
+beim nächsten Abruf drei neue Versuche.
 
 **DMARC-Berichte**: Ein eigener Ordner für die Sammelberichte der Mailanbieter, ausgewertet im
 Monitoring. Bei Microsoft 365 darf das nicht der Posteingang sein.

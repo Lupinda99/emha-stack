@@ -91,9 +91,9 @@ test("Konnektor: Geheimnisse nie an den Browser, nur {set:true}; verschlüsselt 
   assert.equal(r.data.config.smtp.passwordEnc, undefined);
   const row = getDb().prepare("SELECT value FROM kv WHERE key = 'mail'").get();
   assert.ok(!row.value.includes("Sehr-Geheim-123"));
-  assert.match(row.value, /"passwordEnc":"v1:/);
+  assert.match(row.value, /"passwordEnc":"v2:[0-9a-f]{8}:/);
   const g = await call("GET", "/api/mail");
-  assert.ok(!g.text.includes("Sehr-Geheim-123") && !g.text.includes("v1:"));
+  assert.ok(!g.text.includes("Sehr-Geheim-123") && !g.text.includes("v2:"));
   // Leer lassen = unverändert
   const again = await call("PUT", "/api/mail", { body: { kind: "smtp", smtp: { host: "smtp.firma.de", security: "starttls", user: "it@firma.de", password: "", from: "it@firma.de" } } });
   assert.equal(again.status, 200);

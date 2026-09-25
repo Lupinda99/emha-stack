@@ -417,7 +417,53 @@
       errLine("Letzter Sendefehler", rt.lastSendError, rt.lastSendErrorAt) +
       errLine("Letzter Abruffehler", rt.lastFetchError, rt.lastFetchErrorAt) +
       errLine("Letzter Testfehler", rt.lastVerifyError, rt.lastVerifyErrorAt) +
+      '<div class="fact"><dt>Verschlüsselung</dt><dd>' + encryptionBadge(v.encryption) + "</dd></div>" +
+      ((v.inboundSkipped || []).length
+        ? '<div class="fact"><dt>Übersprungene Eingangsmails</dt><dd><span class="badge badge-warn">! ' + v.inboundSkipped.length + ' übersprungen</span> <a href="#skipped-h">Liste ansehen</a></dd></div>'
+        : "") +
       '</dl><p class="test-result" role="status" aria-live="polite"></p></section>'
+    );
+  }
+  // Zustand der Verschlüsselung — Zeichen + Wort, nie nur Farbe.
+  function encryptionBadge(e) {
+    if (!e) return "—";
+    if (e.level === "error") return '<span class="badge badge-danger">! Problem</span>';
+    if (e.locked) return '<span class="badge badge-warn">! Werte unlesbar</span>';
+    if (e.pending) return '<span class="badge badge-warn">! Umschlüsselung ausstehend</span>';
+    return '<span class="badge badge-ok">✓ in Ordnung</span> <span class="muted small">Schlüssel ' + escapeHtml(e.activeKid || "") + "</span>";
+  }
+  function encryptionCallout(e) {
+    if (!e || e.level === "ok") return "";
+    const cls = e.level === "error" ? "callout-danger" : "callout-warn";
+    return '<div class="callout ' + cls + '">! ' + e.messages.map(escapeHtml).join("<br>") + "</div>";
+  }
+  function encryptionCard(e) {
+    if (!e) return "";
+    const inv = e.inventory || {};
+    const last = e.lastRekey;
+    return (
+      '<details class="fold card" id="encryption-card"' + (e.level === "ok" ? "" : " open") + '><summary>Verschlüsselung der Geheimnisse <span class="fold-count">' + encryptionBadge(e) + "</span></summary>" +
+      '<p class="muted small">Passwörter und Schlüssel werden mit AES-256-GCM verschlüsselt gespeichert. Nach einem Schlüsseltausch (Anleitung: Betriebshandbuch „Schlüsselrotation“) werden alle Werte beim Neustart automatisch unter den neuen Schlüssel gebracht — oder hier von Hand.</p>' +
+      '<dl class="facts">' +
+      '<div class="fact"><dt>Aktiver Schlüssel</dt><dd>' + (e.activeKid ? "<code>" + escapeHtml(e.activeKid) + "</code>" : '<span class="badge badge-danger">! fehlt</span>') + "</dd></div>" +
+      '<div class="fact"><dt>Frühere Schlüssel</dt><dd>' + (e.retiredKids.length ? e.retiredKids.map((k) => "<code>" + escapeHtml(k) + "</code>").join(" ") : "keine") + "</dd></div>" +
+      '<div class="fact"><dt>Gespeicherte Geheimnisse</dt><dd>' + (inv.total || 0) + " gesamt · " + (inv.active || 0) + " aktuell · " + ((inv.retired || 0) + (inv.legacy || 0)) + " ausstehend · " + (inv.unreadable || 0) + " unlesbar</dd></div>" +
+      '<div class="fact"><dt>Letzte Umschlüsselung</dt><dd>' + (last ? fmtDate(last.at) + " · " + last.rekeyed + " umgeschlüsselt" + (last.failed ? ", " + last.failed + " nicht lesbar" : "") + ' <span class="muted small">(' + escapeHtml(last.actor) + ")</span>" : "—") + "</dd></div>" +
+      "</dl>" +
+      '<div class="form-actions"><button type="button" class="btn btn-secondary" id="btn-rekey"' + (e.keyAvailable && e.pending ? "" : " disabled") + ">Jetzt umschlüsseln</button></div>" +
+      "</details>"
+    );
+  }
+  function skippedCard(list) {
+    if (!list || !list.length) return "";
+    return (
+      '<section class="card stack" aria-labelledby="skipped-h"><h2 id="skipped-h">Übersprungene Eingangsmails</h2>' +
+      '<p class="muted small">Diese Mails ließen sich nach drei Versuchen nicht an den Service Desk übergeben. Sie liegen weiter ungelesen im Postfach. „Erneut versuchen“ gibt ihnen beim nächsten Abruf (spätestens nach einer Minute) drei neue Versuche.</p>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Nachricht im Postfach</th><th scope="col">Versuche</th><th scope="col">Letzter Fehler</th><th scope="col">Zuletzt</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead><tbody>' +
+      list
+        .map((s) => "<tr><td><code>" + escapeHtml(s.key) + "</code></td><td>" + s.attempts + "</td><td>" + escapeHtml(s.lastError || "—") + '</td><td class="nowrap">' + fmtDate(s.lastAt) + '</td><td><button type="button" class="btn btn-ghost btn-sm" data-retry="' + escapeHtml(s.key) + '">Erneut versuchen</button></td></tr>')
+        .join("") +
+      "</tbody></table></div></section>"
     );
   }
   const M365_GUIDE =
@@ -527,12 +573,29 @@
       '<button type="button" class="btn btn-secondary" id="btn-testmail">' + ICON.mail + " Testmail an mich</button>";
     view.innerHTML =
       '<div class="stack-lg">' +
-      (v.keyAvailable ? "" : '<div class="callout callout-danger">! SETTINGS_ENCRYPTION_KEY fehlt auf dem Server. Passwörter und Schlüssel können erst gespeichert werden, wenn er gesetzt ist.</div>') +
+      encryptionCallout(v.encryption) +
       mailStatusCard(v) +
+      skippedCard(v.inboundSkipped) +
       mailForm(v) +
+      encryptionCard(v.encryption) +
       defaultsCard(d.events) +
       "</div>";
     wireMailForm();
+    const rekeyBtn = document.getElementById("btn-rekey");
+    if (rekeyBtn) rekeyBtn.addEventListener("click", runRekey);
+    view.querySelectorAll("[data-retry]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          await api("/api/mail/inbound-skipped/retry", { method: "POST", body: { key: b.dataset.retry } });
+          toast("Die Mail wird beim nächsten Abruf erneut versucht.");
+          await renderMail();
+        } catch (err) {
+          b.disabled = false;
+          stackDialog.error(err.message);
+        }
+      })
+    );
     document.getElementById("btn-verify").addEventListener("click", (ev) => runMailAction(ev.currentTarget, "/api/mail/verify", "Verbindung wird geprüft …"));
     document.getElementById("btn-testmail").addEventListener("click", (ev) => runMailAction(ev.currentTarget, "/api/mail/test-send", "Testmail wird gesendet …"));
     view.querySelectorAll("[data-default]").forEach((cb) =>
@@ -547,6 +610,25 @@
         }
       })
     );
+  }
+  async function runRekey(ev) {
+    const btn = ev.currentTarget;
+    const ok = await stackDialog.confirm(
+      "Alle gespeicherten Geheimnisse werden mit dem aktiven Schlüssel neu verschlüsselt. Vorher legt der Dienst eine Kopie der Datenbank an. Den alten Schlüssel erst aus SETTINGS_ENCRYPTION_KEYS_RETIRED entfernen, wenn keine Sicherung mehr ihn braucht.",
+      { title: "Geheimnisse umschlüsseln?", confirmLabel: "Umschlüsseln" }
+    );
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      const r = await api("/api/secrets/rekey", { method: "POST", body: {} });
+      const res = r.result;
+      if (res.failed) stackDialog.warn(res.rekeyed + " umgeschlüsselt, " + res.failed + " nicht lesbar — diese Werte blieben unverändert.");
+      else toast(res.rekeyed + " Geheimnis(se) umgeschlüsselt.");
+      await renderMail();
+    } catch (err) {
+      btn.disabled = false;
+      stackDialog.error(err.message);
+    }
   }
   async function runMailAction(btn, url, busyText) {
     const out = view.querySelector(".test-result");
@@ -600,7 +682,18 @@
       }
       formError(form, "");
       try {
-        await api("/api/mail", { method: "PUT", body });
+        try {
+          await api("/api/mail", { method: "PUT", body });
+        } catch (err) {
+          // Sperre bei falschem Schlüssel: nur nach ausdrücklicher Bestätigung verwerfen und ersetzen.
+          if (!(err.status === 409 && err.data && err.data.code === "key-mismatch")) throw err;
+          const discard = await stackDialog.confirm(
+            err.message + " Nur wenn der alte Schlüssel wirklich verloren ist: die unlesbaren Geheimnisse des Konnektors verwerfen und durch die eingegebenen ersetzen?",
+            { title: "Schlüssel passt nicht", confirmLabel: "Verwerfen und speichern" }
+          );
+          if (!discard) return;
+          await api("/api/mail", { method: "PUT", body: Object.assign({}, body, { discardUnreadable: true }) });
+        }
         toast("E-Mail-Konnektor gespeichert.");
         await renderMail();
       } catch (err) {

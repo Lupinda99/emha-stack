@@ -23,7 +23,10 @@ Dumps abgedeckt), `caddy_data`/`caddy_config` (Zertifikate werden neu ausgestell
 
 `.env` ist der wichtigste Teil des ganzen Backups: ohne `DOKU_ENCRYPTION_KEY` ist jedes
 verschlüsselte Kundenpasswort in doku dauerhaft unlesbar, auch bei perfekt wiederhergestellter
-Datenbank.
+Datenbank. Dasselbe gilt für `SETTINGS_ENCRYPTION_KEY` (Mail-Konnektor und weitere Geheimnisse in
+settings). Nach einer Rotation den alten Schlüssel mindestens so lange in
+`SETTINGS_ENCRYPTION_KEYS_RETIRED` lassen, wie Sicherungen aufbewahrt werden, siehe
+[schluesselrotation.md](schluesselrotation.md).
 
 ## Wann, wohin, wie lange
 

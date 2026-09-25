@@ -122,6 +122,21 @@ function failureStore(db) {
   };
 }
 
+// Für die Oberfläche (E-Mail → Status): die übersprungenen Mails mit Quelle-Schlüssel, Versuchen
+// und letztem Fehler. Absender/Betreff kennt die Tabelle nicht — dafür bräuchte es die geplante
+// Quarantäne (Audit A4, Paket 4); der Schlüssel reicht, um die Mail im Postfach zu finden.
+function skippedList(db, limit = 50) {
+  return db
+    .prepare("SELECT key, attempts, last_error AS lastError, first_at AS firstAt, last_at AS lastAt FROM inbound_failures WHERE skipped = 1 ORDER BY last_at DESC LIMIT ?")
+    .all(limit);
+}
+
+// „Erneut versuchen": Zähler löschen, der nächste Abruf versucht die Mail wieder. true, wenn es
+// die übersprungene Mail gab.
+function retrySkipped(db, key) {
+  return db.prepare("DELETE FROM inbound_failures WHERE key = ? AND skipped = 1").run(String(key)).changes > 0;
+}
+
 // Ein Durchlauf. options: { deps, fetch, ticketsUrl, secret, audit(entry), parse }
 async function pollOnce(db, options = {}) {
   const secret = options.secret !== undefined ? options.secret : process.env.TICKETS_INBOUND_SECRET || "";
@@ -263,4 +278,4 @@ function startPolling(db, options = {}) {
   return timer;
 }
 
-module.exports = { POLL_INTERVAL_MS, MAX_ATTEMPTS, toPayload, pollOnce, startPolling };
+module.exports = { POLL_INTERVAL_MS, MAX_ATTEMPTS, toPayload, pollOnce, startPolling, skippedList, retrySkipped };

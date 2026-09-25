@@ -11,6 +11,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Versionen & Auslieferung | [releases.md](releases.md) | Tag-Schema, `scripts/release.sh`, Übernahme per `update.sh <tag>` |
 | Produkt vs. emha-intern | [produkt-vs-emha.md](produkt-vs-emha.md) | was ins Produkt gehört, was nur emha's eigene Infrastruktur ist |
 | Staging | [staging.md](staging.md) | zweiter Stack, deploy.sh → prüfen → promote.sh |
+| Schlüsselrotation (settings) | [schluesselrotation.md](schluesselrotation.md) | `SETTINGS_ENCRYPTION_KEY` tauschen ohne Neueingabe: alter Schlüssel nach `_RETIRED`, Neustart, Selbsttest/Umschlüsselung im Log |
 | Backup & Restore | [backup.md](backup.md) | täglich 03:15, 14 Tage lokal, monatlicher Restore-Test — Off-Site offen |
 | Sicherheitsaudit | [../sicherheit-audit-2026-09-16.md](../sicherheit-audit-2026-09-16.md) | alle Befunde, Behebungen und was offen blieb |
 | Rechte | [rechte.md](rechte.md) | Gruppen `admins`, `doku-readonly`, `doku-no-secrets`, `rmm-operator`, `rmm-admin`; Matrix in `doku/permissions.js` |

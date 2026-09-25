@@ -40,8 +40,15 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 
 ## Funktionen
 
-- Geheimnisse (Passwörter, Clientschlüssel) verschlüsselt gespeichert (AES-256-GCM), nie wieder
-  angezeigt. Ändert sich Server, Port, Benutzer oder Verschlüsselung, wird das gespeicherte
+- Geheimnisse (Passwörter, Clientschlüssel) verschlüsselt gespeichert (AES-256-GCM, Format
+  `v2:<kid>:…` mit Key-ID; das Altformat `v1:` ohne Key-ID bleibt lesbar), nie wieder
+  angezeigt. Gemeinsame Schnittstelle für jedes Modul mit Geheimnissen: `lib/secrets.js`
+  (`seal`/`open`, `registerStore` + `kvSecretStore` für Inventur und Umschlüsselung).
+  Schlüsselrotation ohne Neueingabe: [../betrieb/schluesselrotation.md](../betrieb/schluesselrotation.md).
+  Selbsttest beim Start (Log `Selbsttest Verschlüsselung …` bzw. `VERSCHLUESSELUNG: …`), Zustand
+  und „Jetzt umschlüsseln“ unter E-Mail → „Verschlüsselung der Geheimnisse“. Passt kein
+  gespeicherter Wert zum Schlüssel, ist das Speichern neuer Geheimnisse gesperrt (409
+  `key-mismatch`), bis der Schlüssel stimmt oder der Admin das Verwerfen ausdrücklich bestätigt. Ändert sich Server, Port, Benutzer oder Verschlüsselung, wird das gespeicherte
   Passwort verworfen und muss neu eingegeben werden — so lässt es sich nicht per Serverwechsel an
   einen fremden Server schicken. Stack-interne Dienstnamen, localhost und Link-Local sind als
   Server gesperrt.
@@ -49,7 +56,10 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
   eigenem SMTP in ihrer Umgebung nutzen weiter ihren Versand.
 - Eingang (IMAP oder Microsoft 365): settings holt ungelesene Mails ab und übergibt sie an
   tickets; Mails, die dreimal scheitern, werden als „giftig" übersprungen. Gelöscht wird im
-  Postfach nichts.
+  Postfach nichts. Übersprungene Mails listet E-Mail → „Übersprungene Eingangsmails“ (Schlüssel
+  im Postfach, Versuche, letzter Fehler) mit „Erneut versuchen“ (`POST
+  /api/mail/inbound-skipped/retry`, protokolliert). Absender/Betreff und „verwerfen“ kommen mit
+  der Quarantäne (Audit A4, Paket 4).
 - Benutzerverwaltung über ein eigenes Authentik-Dienstkonto; kein Löschen, nur Deaktivieren; der
   letzte Administrator ist geschützt.
 - **Werkzeuge**: Kundenstamm-Einstellungen (Etiketten, Pflichtfelder) direkt hier, für die übrigen
@@ -86,7 +96,9 @@ Implementierung: `lib/portal-login-mail.js`, `lib/portal-reply-mail.js`, `lib/po
 
 ## Umgebungsvariablen
 
-`SETTINGS_ENCRYPTION_KEY` (Verschlüsselung der Geheimnisse), `SETTINGS_INTERNAL_SECRET` (für
+`SETTINGS_ENCRYPTION_KEY` (Verschlüsselung der Geheimnisse, aktiver Schlüssel),
+`SETTINGS_ENCRYPTION_KEYS_RETIRED` (optional, frühere Schlüssel nur zum Lesen, kommagetrennt
+`<hex>` oder `<etikett>:<hex>`), `SETTINGS_INTERNAL_SECRET` (für
 andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `PORTAL_API_SECRET` (Kundenportal-Pfade
 `login-mail`/Firmenlogo oben, siehe `docs/module/portal.md`), `PORTAL_NOTIFY_SECRET` (nur
 `reply-notify`, ausgelöst von tickets), `PORTAL_INVITE_SECRET` (nur `invite-mail`, ausgelöst von
@@ -98,6 +110,8 @@ customers), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 
 Volume `settings_data` (SQLite). Im stackweiten Backup. Ohne `SETTINGS_ENCRYPTION_KEY` sind die
 gespeicherten Geheimnisse im Backup nicht lesbar — der Schlüssel gehört gesondert gesichert.
+Vor jeder Umschlüsselung legt settings `settings.vor-umschluesselung.sqlite` im selben Volume an
+(die jeweils letzte; darf gelöscht werden, sobald die Rotation abgeschlossen ist).
 
 ## Demo-Daten
 

@@ -9,6 +9,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **settings** Schlüsselrotation für die gespeicherten Geheimnisse: neues Format `v2:<kid>:…` mit
+  Key-ID, frühere Schlüssel in `SETTINGS_ENCRYPTION_KEYS_RETIRED` (nur Lesen), Altwerte `v1:`
+  bleiben lesbar. Beim Start Selbsttest mit klarer Log-Meldung und automatische Umschlüsselung
+  (idempotent, in einer Transaktion, vorher Kopie der Datenbank), dazu „Jetzt umschlüsseln“ und
+  Zustandsanzeige unter E-Mail → „Verschlüsselung der Geheimnisse“. Passt kein gespeicherter Wert
+  zum Schlüssel, ist das Speichern neuer Geheimnisse gesperrt, außer der Admin bestätigt das
+  Verwerfen ausdrücklich. Gemeinsame Schnittstelle `settings/lib/secrets.js` (`seal`/`open`,
+  `registerStore`) für kommende Geheimnisse (M365, Buchhaltung). Anleitung:
+  `docs/betrieb/schluesselrotation.md`.
+- **settings** Übersprungene („giftige“) Eingangsmails erscheinen unter E-Mail als Liste mit
+  Versuchen und letztem Fehler, „Erneut versuchen“ gibt ihnen drei neue Versuche. Vorher standen
+  sie nur als Protokollzeile da.
 - **know** Handbuch unter `know.<domain>/handbuch`: Anleitung für Mitarbeiter, Administratoren und
   Kunden, getrennt von den Wissenseinträgen (eigene Seite, eigene Suche, nicht im KI-Assistenten).
   25 Kapitel in fünf Teilen (Einstieg, Abläufe im Alltag, Apps, Verwaltung, Für Kunden) als
