@@ -55,7 +55,7 @@ test("remote: öffentlich nur die Agent-Pfade von MeshCentral", () => {
 
 test("Zugriffsprotokoll: Login-Token und Relay-Cookies werden ersetzt, auch im Referer", () => {
   const log = block("(accesslog)");
-  for (const q of ["login", "auth", "rauth"]) assert.match(log, new RegExp(`replace ${q} REDACTED`));
+  for (const q of ["login", "auth", "rauth", "rd"]) assert.match(log, new RegExp(`replace ${q} REDACTED`));
   assert.match(log, /request>headers>Referer regexp/);
   assert.match(log, /resp_headers>Location regexp/);
 });

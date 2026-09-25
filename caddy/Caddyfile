@@ -117,9 +117,9 @@
 				request>headers>Authorization delete
 				request>headers>X-Internal-Auth delete
 				# Die Dateien der MeshCentral-Seite tragen deren Adresse (mit ?login=) als Referer.
-				request>headers>Referer regexp "([?&](login|auth|rauth)=)[^&]*" "${1}REDACTED"
+				request>headers>Referer regexp "([?&](login|auth|rauth|rd)=)[^&]*" "${1}REDACTED"
 				# ... und eine Weiterleitung von MeshCentral nimmt die Query mit.
-				resp_headers>Location regexp "([?&](login|auth|rauth)=)[^&]*" "${1}REDACTED"
+				resp_headers>Location regexp "([?&](login|auth|rauth|rd)=)[^&]*" "${1}REDACTED"
 				request>uri query {
 					replace _gk REDACTED
 					# Fernsteuerung (remote.<domain>): Login-Token aus doku und die Sitzungscookies
@@ -127,6 +127,8 @@
 					replace login REDACTED
 					replace auth REDACTED
 					replace rauth REDACTED
+					# Authentik-Umweg ohne Proxy-Sitzung: rd= trägt die Zieladresse samt ?login= URL-kodiert.
+					replace rd REDACTED
 				}
 			}
 		}
