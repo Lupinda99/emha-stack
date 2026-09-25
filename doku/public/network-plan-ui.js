@@ -355,11 +355,16 @@ async function renderNetworkPlan(customerId, query) {
             : ""
         }
         <button type="button" class="btn btn-secondary" id="netplan-fit">Einpassen</button>
-        ${moreMenuHtml([
-          { label: "Als SVG exportieren", href: `/api/customers/${customerId}/network-plan/export.svg${activeLocation ? `?location=${activeLocation}` : ""}` },
-          { label: "Als PDF exportieren (A4 quer)", href: `/api/customers/${customerId}/network-plan/export.pdf${activeLocation ? `?location=${activeLocation}` : ""}` },
-          { label: "Als PDF exportieren (A3 quer)", href: `/api/customers/${customerId}/network-plan/export.pdf?size=A3${activeLocation ? `&location=${activeLocation}` : ""}` },
-        ])}
+        ${
+          // Export braucht „doku.export" (lib/permission-gates.js) — ohne das Recht kein Menü.
+          can("doku.export")
+            ? moreMenuHtml([
+                { label: "Als SVG exportieren", href: `/api/customers/${customerId}/network-plan/export.svg${activeLocation ? `?location=${activeLocation}` : ""}` },
+                { label: "Als PDF exportieren (A4 quer)", href: `/api/customers/${customerId}/network-plan/export.pdf${activeLocation ? `?location=${activeLocation}` : ""}` },
+                { label: "Als PDF exportieren (A3 quer)", href: `/api/customers/${customerId}/network-plan/export.pdf?size=A3${activeLocation ? `&location=${activeLocation}` : ""}` },
+              ])
+            : ""
+        }
       </div>
     </div>
     <p class="netplan-legend">

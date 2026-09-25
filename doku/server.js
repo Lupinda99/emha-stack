@@ -352,18 +352,10 @@ const pool = new Pool({
 // Datensätze eines Kunden im Papierkorb sind auch per ID nicht erreichbar (lib/trashed-customer-guard.js).
 // Vor allen Routen, damit keine einzelne ID-Route die Prüfung vergessen kann.
 app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool));
-// „Einträge in den Papierkorb legen" (Rollen, 2026-09-25): ein Recht für alle Löschwege der
-// Datensätze, statt es an jeder DELETE-Route einzeln zu prüfen.
-app.use((req, res, next) => {
-  if (
-    req.method === "DELETE" &&
-    /^\/api\/(racks|devices|general-devices|access-credentials|licenses|users|vlans|documents|assets|locations|wlans|attachments)\/\d+$/.test(
-      req.path.toLowerCase().replace(/\/+$/, "")
-    ) &&
-    !requirePermission(req, res, "doku.delete")
-  ) return;
-  next();
-});
+// „Einträge in den Papierkorb legen" und „Exporte" (Rollen, 2026-09-25): je ein Recht für alle
+// Lösch- bzw. Exportwege, statt es an jeder Route einzeln zu prüfen. Die Pfadlisten stehen in
+// lib/permission-gates.js, permission-gates.test.js hält sie vollständig.
+app.use(require("./lib/permission-gates").permissionGates(requirePermission));
 
 // --- Datei-Anhänge (Racks, Rack-Geräte, die fünf registerRecordType()-Typen, Dokumente, Assets) ---
 // Ausgelagert nach attachments-routes.js (Review Runde 1, Important 2): server.js' eigene DB-Tests
@@ -5198,6 +5190,9 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
   if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const actor = currentUser(req);
   const body = req.body || {};
+  // Zusammenführen legt Geräte in den Papierkorb — dasselbe Recht wie der eigene Merge-Endpunkt
+  // (lib/permission-gates.js). Vor jedem Schreibschritt, damit kein halber Import entsteht.
+  if (Array.isArray(body.merges) && body.merges.length > 0 && !requirePermission(req, res, "doku.delete")) return;
   let locationId = null;
   if (body.networkOverview && body.networkOverview.include) {
     locationId = await pickImportLocation(req, res, req.params.id);

@@ -839,6 +839,8 @@ function wireToolsMenu(id) {
 // nur, wenn /api/me das Recht meldet — entscheiden tut die Route selbst (403 ohne Recht), das
 // Menü blendet nur aus, was ohnehin nicht ginge.
 function notfallblattMenuItems(customerId) {
+  // Beide Fassungen sind ein Export (Recht „doku.export", lib/permission-gates.js).
+  if (!can("doku.export")) return [];
   const base = `/api/customers/${encodeURIComponent(customerId)}/notfallblatt`;
   return [
     { label: "Notfallblatt", href: `${base}?passwoerter=0`, newTab: true },

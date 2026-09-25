@@ -581,8 +581,12 @@ function drawDocumentActions(doc, versionCount) {
       ${docPageMode === "verlauf" ? "Zurück zum Dokument" : `Versionen (${versionCount})`}
     </button>
     ${toolsMenuHtml([
-      { label: "Als PDF herunterladen", href: `/api/documents/${doc.id}/export.pdf` },
-      { label: "Als Markdown herunterladen", href: `/api/documents/${doc.id}/export.md` },
+      ...(can("doku.export")
+        ? [
+            { label: "Als PDF herunterladen", href: `/api/documents/${doc.id}/export.pdf` },
+            { label: "Als Markdown herunterladen", href: `/api/documents/${doc.id}/export.md` },
+          ]
+        : []),
       ...(canEdit ? [{ label: doc.pinned ? "Nicht mehr anpinnen" : "Anpinnen", id: "doc-pin-btn" }] : []),
       ...(canEdit ? [{ label: "Ablage ändern (Ordner, Schlagworte)", id: "doc-meta-btn" }] : []),
       ...(canEdit ? [{ label: "Löschen", id: "doc-delete-btn", danger: true }] : []),
