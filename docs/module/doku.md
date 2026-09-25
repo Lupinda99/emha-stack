@@ -179,6 +179,39 @@ Was sich am 22.09.2026 dafür geändert hat:
 - **Aufgedeckte Passwörter hinterlassen eine Spur**: jeder erfolgreiche Reveal schreibt
   `secret-revealed` in den Änderungsverlauf, mit Tabelle, Feld und Kunde — **nie** mit dem Wert.
   Entprellt je Anfrage, damit eine Listenansicht eine Zeile erzeugt statt dreißig.
+- **Passwort-Einzelabruf** (Paket doku-passwort, 2026-09-26, Tiefen-Audit A1 P1): keine Listen-,
+  Detail- oder Schreibantwort enthält mehr ein Passwort. Statt des Werts steht `has_secret`
+  (`secret-routes.js` `maskSecret`, für die Datensatztypen `publicRecord` in `server.js`). Den
+  Klartext liefert nur `POST <datensatz>/reveal` mit Rumpf `{ purpose: "reveal" | "copy" | "edit" }`
+  — für `/api/{access-credentials,general-devices,users,licenses,wlans}/:id` und
+  `/api/locations/:id/network-overview`. Recht `doku.secrets` (sonst 403 + Verlaufseintrag
+  „denied"), 60 Abrufe je Nutzer und Minute, `Cache-Control: no-store`, je Abruf ein
+  Verlaufseintrag `secret-revealed` bzw. `secret-copied` mit Datensatz und Feld (nie dem Wert),
+  bei Geräten mit `device_id`, bei WLAN/Netzwerkübersicht mit `location_id`. Die Schreibsperre für
+  `doku-readonly` lässt diese POSTs durch (`isRevealPath`), der Same-Origin-Schutz nicht.
+  Oberfläche: Auge/Kopieren laden per Klick nach; im Bearbeiten-Dialog bleibt das Feld leer
+  („unverändert") und wird nur mitgeschickt, wenn es angefasst wurde (`secretBodyValue`).
+  `decryptIfAllowed` gibt es nur noch in den Exporten (IT-Dokumentation-PDF, Notfallblatt);
+  `secret-exposure.test.js` hält das am Quelltext fest. Der Assistent bekam nie Passwörter
+  (`buildAssistantContext` liest keine Geheimnis-Spalte) und liest Listen jetzt ohnehin maskiert.
+  „Alles exportieren" schreibt „Export mit Passwörtern" bzw. „ohne Passwörter" in den Verlauf.
+- **Passwort-Historie** (Migration `036_secret_history.sql`, `lib/secret-history.js`): beim Ändern
+  wandert das alte Chiffrat unverändert (gleiche AAD `table:field:customer`) nach
+  `secret_history`, in derselben Transaktion wie das UPDATE; höchstens 10 Fassungen je Datensatz
+  und Feld. `GET <datensatz>/secret-history` liefert nur Zeitpunkt und Person,
+  `POST /api/secret-history/:id/reveal` den Wert (gleiche Regeln wie oben). Papierkorb: die
+  Fassungen bleiben, solange der Datensatz (oder sein Standort) im Papierkorb liegt;
+  `purgeOrphans()` im stündlichen Aufräumen entfernt sie, sobald beides weg ist. Kundenübernahme
+  schlüsselt sie um (`rekeyForTakeover`), endgültiges Löschen des Kunden nimmt sie per CASCADE mit.
+  Nebenbei: `last_rotated_at` stempelt nur noch ein wirklich geändertes Passwort.
+- **Feldprüfung** (`lib/field-validate.js` `validateField`): `general_devices.ip_adresse`
+  (IPv4/IPv6-Liste oder „DHCP"), `mac_adresse` (normalisiert `AA:BB:CC:DD:EE:FF`),
+  `vlans.vlan_id` (1–4094, eindeutig je Kunde), in der Netzwerkübersicht `oeffentliche_ip`,
+  `gateway` (genau eine IP), `ip_adressbereich` (CIDR, Hostbits abgelehnt mit Vorschlag), `dns`
+  (IP oder Hostname). Ablehnend vor dem Schreiben (400); ein unverändert zurückgeschickter Altwert
+  bleibt stehen. Die Maschinen-Importe (Windows-Server, kombinierter Geräte-Import) übernehmen eine
+  nicht prüfbare IP/MAC als Rohtext (`insertRecordRow(..., { lenient: true })`), statt mitten im
+  Lauf abzubrechen; der Excel-Import prüft alle Zeilen vorab.
 - **`rmm.view`** wird jetzt auch an den sechs zuvor ungeprüften Leserouten verlangt
   (`/api/agent/info`, `/api/agent/download/:kind`, `/api/customers/:id/agents`, `/api/rmm/flags`,
   `/api/agents/:id/commands`, `/api/rmm/agent-versions`). Heute ohne praktische Wirkung — jeder
