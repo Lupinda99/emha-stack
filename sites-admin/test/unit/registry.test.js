@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { isValidSlug, loadRegistry, getEntry, saveRegistry } = require("../../lib/registry");
+const { isValidSlug, loadRegistry, getEntry, saveRegistry, withRegistry, RegistryCorruptError } = require("../../lib/registry");
 
 test("isValidSlug accepts lowercase alnum and hyphen", () => {
   assert.equal(isValidSlug("kunde-xy"), true);
@@ -34,13 +34,32 @@ test("isValidSlug rejects __proto__; getEntry filters inherited keys like constr
   assert.equal(getEntry(registry, "fehlt"), null);
 });
 
-test("loadRegistry returns empty object when file is missing or invalid", () => {
+test("loadRegistry returns empty object only when the file is legitimately missing", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-admin-test-"));
   assert.deepEqual(loadRegistry(dir), {});
+});
+
+// A7-Audit (hohes Schadenspotenzial): loadRegistry gab frueher bei jedem Lese-/Parse-Fehler still
+// {} zurueck. Der naechste Schreibvorgang haette dann alle Kundenwebsites bis auf eine geloescht.
+// Ein kaputter Zustand muss AUFFALLEN (werfen), nicht als "leere Registry" durchgehen.
+test("loadRegistry throws RegistryCorruptError on invalid JSON, wrong shape, or unreadable file — never silently {}", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-admin-test-"));
   fs.writeFileSync(path.join(dir, "registry.json"), "not json");
-  assert.deepEqual(loadRegistry(dir), {});
+  assert.throws(() => loadRegistry(dir), RegistryCorruptError);
   fs.writeFileSync(path.join(dir, "registry.json"), "[]");
-  assert.deepEqual(loadRegistry(dir), {});
+  assert.throws(() => loadRegistry(dir), RegistryCorruptError);
+  fs.writeFileSync(path.join(dir, "registry.json"), "42");
+  assert.throws(() => loadRegistry(dir), RegistryCorruptError);
+  fs.writeFileSync(path.join(dir, "registry.json"), "null");
+  assert.throws(() => loadRegistry(dir), RegistryCorruptError);
+  // Eine RegistryCorruptError traegt .status = 503, damit Aufrufer "kaputt" von "fehlt"
+  // unterscheiden koennen, ohne die Fehlerklasse selbst zu kennen.
+  try {
+    loadRegistry(dir);
+    assert.fail("haette werfen muessen");
+  } catch (err) {
+    assert.equal(err.status, 503);
+  }
 });
 
 test("saveRegistry writes atomically and loadRegistry reads it back", () => {
@@ -50,4 +69,57 @@ test("saveRegistry writes atomically and loadRegistry reads it back", () => {
   assert.deepEqual(loadRegistry(dir), data);
   const leftoverTmp = fs.readdirSync(dir).filter((f) => f.includes(".tmp-"));
   assert.deepEqual(leftoverTmp, []);
+});
+
+// A7-Audit: Sperre gegen parallele Schreiber. Ohne sie kann ein "lost update" entstehen, wenn
+// zwei Schreibvorgaenge sich ueberlappen (laden, warten, speichern).
+test("withRegistry serializes overlapping read-modify-write cycles (no lost update)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-admin-test-"));
+  saveRegistry(dir, {});
+  // Zwei "gleichzeitige" Schreiber, die je einen eigenen Schluessel setzen. Ohne Sperre wuerde
+  // der zweite (schneller fertige) Schreiber den ersten beim Speichern ueberschreiben, weil beide
+  // von derselben, vor dem Warten geladenen Kopie ausgehen wuerden.
+  const slow = withRegistry(dir, async (registry) => {
+    await new Promise((r) => setTimeout(r, 30));
+    registry.langsam = { label: "Langsam" };
+  });
+  const fast = withRegistry(dir, (registry) => {
+    registry.schnell = { label: "Schnell" };
+  });
+  await Promise.all([slow, fast]);
+  const result = loadRegistry(dir);
+  assert.deepEqual(Object.keys(result).sort(), ["langsam", "schnell"]);
+});
+
+test("withRegistry does not save when the mutator throws", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-admin-test-"));
+  saveRegistry(dir, { vorhanden: { label: "V" } });
+  await assert.rejects(
+    withRegistry(dir, (registry) => {
+      registry.neu = { label: "wird nicht gespeichert" };
+      throw new Error("abgelehnt");
+    }),
+    /abgelehnt/
+  );
+  assert.deepEqual(loadRegistry(dir), { vorhanden: { label: "V" } });
+});
+
+test("withRegistry loads a FRESH registry for each mutator, never a stale snapshot from before a wait", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-admin-test-"));
+  saveRegistry(dir, {});
+  const first = withRegistry(dir, async (registry) => {
+    registry.a = { label: "A" };
+    await new Promise((r) => setTimeout(r, 20));
+    // Zum Zeitpunkt dieses Schreibens hat "second" laengst fertig gewartet und wartet in der
+    // Warteschlange -- es darf aber erst NACH diesem Speichern laden, nie vorher.
+  });
+  await first;
+  const second = await withRegistry(dir, (registry) => {
+    // Sieht "a" aus dem ersten Zyklus, weil es frisch von der Platte laedt statt eine alte
+    // In-Memory-Kopie zu benutzen.
+    assert.ok(Object.hasOwn(registry, "a"));
+    registry.b = { label: "B" };
+  });
+  const result = loadRegistry(dir);
+  assert.deepEqual(Object.keys(result).sort(), ["a", "b"]);
 });
