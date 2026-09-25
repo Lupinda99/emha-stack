@@ -6897,6 +6897,11 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
         result.vmLinks > 0 ? `${result.vmLinks} VMs mit ihrem Host verknüpft` : "",
         result.merges && result.merges.length > 0 ? `${result.merges.length} Doppel-Einträge zusammengeführt` : "",
       ].filter(Boolean);
+      // Eine Gruppe mit zwei RMM-Agenten o. ä. bleibt unzusammengeführt (device-merge.js) — gesagt,
+      // nicht verschwiegen.
+      if (Array.isArray(result.mergeErrors) && result.mergeErrors.length > 0) {
+        stackDialog.warn(`${result.mergeErrors.length} Doppel-Eintrag-Gruppe(n) nicht zusammengeführt: ${result.mergeErrors[0].error}`);
+      }
       renderImportSummaryScreen(container, customerId, rt, {
         title: `Import-Ergebnis: Geräte-Import${extras.length > 0 ? ` (${extras.join(", ")})` : ""}`,
         sections,
@@ -6910,6 +6915,22 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
 // --- Doppel-Einträge finden (eigenes Werkzeug, unabhängig vom Import) ---
 // Dieselbe Erkennung, die der Import-Abgleich benutzt (server-seitig in device-match.js), hier für
 // den Bestand allein — man muss also nicht erst etwas importieren, um aufzuräumen.
+// Was an einem Gerät hängt und beim Zusammenführen mitwandert (Vorschau, Tiefen-Audit A1).
+function dupCarriesText(c) {
+  if (!c) return "";
+  const parts = [];
+  const add = (n, one, many) => n > 0 && parts.push(`${n} ${n === 1 ? one : many}`);
+  add(c.agents, "RMM-Agent", "RMM-Agenten");
+  add(c.policies, "Richtlinie", "Richtlinien");
+  add(c.snmpTargets, "SNMP-Ziel", "SNMP-Ziele");
+  add(c.relations, "Verknüpfung", "Verknüpfungen");
+  add(c.documentLinks, "Dokument", "Dokumente");
+  add(c.attachments, "Anhang", "Anhänge");
+  add(c.linkedUsers, "Benutzer", "Benutzer");
+  add(c.tags, "Tag", "Tags");
+  return parts.join(", ");
+}
+
 async function renderDuplicatesScreen(container, customerId, rt) {
   container.innerHTML = loadingHtml("Suche Doppel-Einträge...");
   const { groups } = await api(`/api/customers/${customerId}/general-devices/duplicates`);
@@ -6927,18 +6948,29 @@ async function renderDuplicatesScreen(container, customerId, rt) {
              <p>Kein Gerät steht mit gleicher MAC-Adresse oder gleichem Namen mehrfach in der Doku.</p>
            </div>`
         : `<p class="muted">${groups.length} mögliche Doppel-Eintr${groups.length === 1 ? "ag" : "äge"}.
-           Zusammenführen behält den gewählten Eintrag mit seinen Tags, Verknüpfungen und Benutzern und übernimmt aus den anderen
-           jedes Feld, das dort ausgefüllt ist und beim behaltenen fehlt — danach werden die anderen gelöscht.</p>
+           Zusammenführen behält den gewählten Eintrag und übernimmt aus den anderen jedes Feld, das dort ausgefüllt ist und beim
+           behaltenen fehlt. Verknüpfungen, Dokumente, Anhänge, Benutzer, Tags und RMM-Agent wandern mit; die anderen Einträge
+           liegen danach 30 Tage im Papierkorb, alte Links auf ihre Geräteakte führen zum behaltenen Eintrag.</p>
       ${groups
         .map(
           (g, gi) => `
         <div class="dup-group" data-idx="${gi}">
           <div class="dup-group-head">
             <span class="muted">${escapeHtml(MATCH_REASON_LABELS[g.reason] || g.reason)}</span>
-            <button type="button" class="btn btn-ghost btn-sm dup-merge-btn" data-idx="${gi}">Zusammenführen</button>
+            ${
+              can("doku.delete") && !(g.conflicts || []).length
+                ? `<button type="button" class="btn btn-ghost btn-sm dup-merge-btn" data-idx="${gi}">Zusammenführen</button>`
+                : ""
+            }
           </div>
+          ${
+            (g.conflicts || []).length
+              ? `<div class="callout callout-warn" role="status"><p>! Nicht zusammenführbar: ${escapeHtml(g.conflicts.join(", "))}.
+                 Bitte zuerst im RMM trennen.</p></div>`
+              : ""
+          }
           <table class="data-table">
-            <thead><tr><th>Behalten</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Angelegt</th></tr></thead>
+            <thead><tr><th>Behalten</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Hängt daran</th><th>Angelegt</th></tr></thead>
             <tbody>
               ${g.rows
                 .map(
@@ -6950,6 +6982,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
                   <td class="mono">${escapeHtml(r.mac_adresse || "")}</td>
                   <td>${escapeHtml(r.geraetetyp || "")}</td>
                   <td>${escapeHtml(r.os || "")}</td>
+                  <td class="muted">${escapeHtml(dupCarriesText(r.carries)) || "–"}</td>
                   <td class="muted">${escapeHtml(formatDateDe(r.created_at))}</td>
                 </tr>`
                 )
@@ -6980,7 +7013,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
       const keepId = Number(document.querySelector(`input[name="dup-keep-${gi}"]:checked`).value);
       const dropIds = group.rows.map((r) => r.id).filter((id) => id !== keepId);
       const keeper = group.rows.find((r) => r.id === keepId);
-      if (!await stackDialog.confirm(`„${keeper.name}" behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen werden gelöscht.`))
+      if (!await stackDialog.confirm(`„${keeper.name}" behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen liegen danach 30 Tage im Papierkorb.`))
         return;
       btn.disabled = true;
       try {

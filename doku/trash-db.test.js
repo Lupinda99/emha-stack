@@ -913,4 +913,107 @@ if (!enabled) {
     await trash.purgeTrash(db.pool, 30, uploadsDir);
     assert.ok(!fs.existsSync(path.join(uploadsDir, "sw-g.txt")));
   });
+
+  // --- Gerätezusammenführung (device-merge.js, Tiefen-Audit A1 Befund 6) ------------------------
+  // Hier statt in einer eigenen Datei: die Zusammenführung legt die entfernten Zeilen in den
+  // Papierkorb, und diese Datei läuft in der CI schon gegen eine Wegwerf-Datenbank.
+
+  const deviceMerge = require("./device-merge");
+
+  async function agentFor(customerId, generalDeviceId, hash) {
+    const { rows } = await db.pool.query(
+      `INSERT INTO rmm_agents (customer_id, credential_hash, general_device_id) VALUES ($1, $2, $3) RETURNING id`,
+      [customerId, hash, generalDeviceId]
+    );
+    return rows[0].id;
+  }
+
+  test("Zusammenführen: alles wandert in einer Transaktion auf den Behalter, die Dublette liegt im Papierkorb", async () => {
+    const kunde = await customer("Kunde Merge");
+    const keep = await generalDevice(kunde, "SRV-01");
+    const drop = await generalDevice(kunde, "srv-01");
+    const other = await generalDevice(kunde, "NAS");
+    await db.pool.query(`UPDATE general_devices SET passwort = 'v1:CHIFFRAT-SRV', mac_adresse = 'AA:BB:CC:00:00:01' WHERE id = $1`, [drop]);
+    const docId = (await db.pool.query(`INSERT INTO documents (customer_id, title, slug) VALUES ($1, 'Handbuch', 'handbuch') RETURNING id`, [kunde])).rows[0].id;
+    await db.pool.query(`INSERT INTO document_links (document_id, entity_type, entity_id) VALUES ($1, 'general_device', $2)`, [docId, drop]);
+    await relation(kunde, "general_device", drop, "general_device", other, "sichert auf");
+    await relation(kunde, "general_device", keep, "general_device", drop, "selbst");
+    writeUploadFile("merge.txt", "m");
+    const att = await attachment("general_device", drop, "merge.txt");
+    await tag(kunde, "server", "general_device", drop);
+    await deviceRelation(drop, other, "hängt an");
+    const user = await itUser(kunde, "anna", drop);
+    const agent = await agentFor(kunde, drop, "hash-merge-1");
+    await db.pool.query(`INSERT INTO rmm_policies (scope, general_device_id, settings) VALUES ('device', $1, '{"x":1}')`, [drop]);
+    await db.pool.query(`INSERT INTO rmm_snmp_targets (customer_id, general_device_id, host, community_enc) VALUES ($1, $2, '10.0.0.9', 'v1:C')`, [kunde, drop]);
+    await db.pool.query(`INSERT INTO rmm_device_metrics (general_device_id, collected_at) VALUES ($1, now())`, [drop]);
+
+    const r = await deviceMerge.mergeDevicesTx(db.pool, { customerId: kunde, keepId: keep, dropIds: [drop], actor: "tester" });
+    assert.equal(r.merged, 1);
+    assert.ok(r.filled.includes("passwort"), "Passwort-Chiffrat füllt die Lücke am Behalter");
+    assert.equal(r.moved.agents, 1);
+
+    const q1 = async (sql, params) => (await db.pool.query(sql, params)).rows;
+    assert.equal((await q1(`SELECT passwort FROM general_devices WHERE id = $1`, [keep]))[0].passwort, "v1:CHIFFRAT-SRV");
+    assert.equal((await q1(`SELECT 1 FROM general_devices WHERE id = $1`, [drop])).length, 0);
+    assert.equal((await q1(`SELECT general_device_id FROM rmm_agents WHERE id = $1`, [agent]))[0].general_device_id, keep, "Agent bleibt verbunden");
+    assert.equal((await q1(`SELECT 1 FROM rmm_policies WHERE general_device_id = $1`, [keep])).length, 1, "Richtlinie nicht per CASCADE verloren");
+    assert.equal((await q1(`SELECT 1 FROM rmm_snmp_targets WHERE general_device_id = $1`, [keep])).length, 1, "SNMP-Ziel nicht per CASCADE verloren");
+    assert.equal((await q1(`SELECT 1 FROM rmm_device_metrics WHERE general_device_id = $1`, [keep])).length, 1);
+    assert.equal((await q1(`SELECT entity_id FROM document_links WHERE document_id = $1`, [docId]))[0].entity_id, keep);
+    assert.equal((await q1(`SELECT entity_id FROM attachments WHERE id = $1`, [att]))[0].entity_id, keep);
+    const rels = await q1(`SELECT a_id, b_id, label FROM relations WHERE customer_id = $1 ORDER BY id`, [kunde]);
+    assert.deepEqual(rels, [{ a_id: keep, b_id: other, label: "sichert auf" }], "umgebogen, Selbstkante entfällt");
+    assert.equal((await q1(`SELECT 1 FROM tag_assignments WHERE entity_type = 'general_device' AND entity_id = $1`, [keep])).length, 1);
+    assert.equal((await q1(`SELECT 1 FROM device_relations WHERE general_device_id = $1 AND related_device_id = $2`, [keep, other])).length, 1);
+    assert.equal((await q1(`SELECT linked_general_device_id FROM it_users WHERE id = $1`, [user]))[0].linked_general_device_id, String(keep));
+
+    const papierkorb = await q1(`SELECT payload FROM record_trash WHERE table_name = 'general_devices' AND record_id = $1`, [drop]);
+    assert.equal(papierkorb.length, 1, "die Dublette liegt im Papierkorb, nicht endgültig gelöscht");
+    assert.equal(papierkorb[0].payload.row.passwort, "v1:CHIFFRAT-SRV");
+
+    assert.equal(await deviceMerge.resolveDeviceKey(db.pool, kunde, `g${drop}`), `g${keep}`);
+    assert.deepEqual(await deviceMerge.aliasKeysFor(db.pool, kunde, `g${keep}`), [`g${drop}`]);
+    assert.equal(await deviceMerge.resolveDeviceKey(db.pool, kunde + 999, `g${drop}`), `g${drop}`, "nur im eigenen Kunden");
+  });
+
+  test("Zusammenführen: Ketten bleiben flach, und ein wiederhergestelltes Gerät gewinnt gegen die Weiterleitung", async () => {
+    const kunde = await customer("Kunde Kette");
+    const a = await generalDevice(kunde, "PC-A");
+    const b = await generalDevice(kunde, "PC-A (alt)");
+    const c = await generalDevice(kunde, "PC-A (uralt)");
+    await deviceMerge.mergeDevicesTx(db.pool, { customerId: kunde, keepId: b, dropIds: [c], actor: "tester" });
+    await deviceMerge.mergeDevicesTx(db.pool, { customerId: kunde, keepId: a, dropIds: [b], actor: "tester" });
+    const { rows } = await db.pool.query(`SELECT old_id, new_id FROM device_key_aliases WHERE customer_id = $1 ORDER BY old_id`, [kunde]);
+    assert.deepEqual(rows, [{ old_id: b, new_id: a }, { old_id: c, new_id: a }]);
+
+    const trashId = (await db.pool.query(`SELECT id FROM record_trash WHERE table_name = 'general_devices' AND record_id = $1`, [c])).rows[0].id;
+    assert.equal((await json("POST", `/api/trash/${trashId}/restore`)).status, 200);
+    assert.equal(await deviceMerge.resolveDeviceKey(db.pool, kunde, `g${c}`), `g${c}`);
+  });
+
+  test("Zusammenführen: zwei Geräte mit je eigenem Agenten → Konflikt, nichts wird verändert", async () => {
+    const kunde = await customer("Kunde Konflikt");
+    const keep = await generalDevice(kunde, "PC-K");
+    const drop = await generalDevice(kunde, "PC-K2");
+    await agentFor(kunde, keep, "hash-k1");
+    await agentFor(kunde, drop, "hash-k2");
+    await tag(kunde, "wichtig", "general_device", drop);
+    await assert.rejects(
+      deviceMerge.mergeDevicesTx(db.pool, { customerId: kunde, keepId: keep, dropIds: [drop], actor: "tester" }),
+      (err) => err instanceof deviceMerge.MergeConflictError && /RMM-Agenten/.test(err.message)
+    );
+    assert.equal((await db.pool.query(`SELECT 1 FROM general_devices WHERE id = $1`, [drop])).rows.length, 1);
+    assert.equal((await db.pool.query(`SELECT 1 FROM tag_assignments WHERE entity_type = 'general_device' AND entity_id = $1`, [drop])).rows.length, 1);
+    assert.equal((await db.pool.query(`SELECT 1 FROM device_key_aliases WHERE old_id = $1`, [drop])).rows.length, 0);
+  });
+
+  test("Zusammenführen: fremder Kunde → null, nichts passiert", async () => {
+    const k1 = await customer("Kunde M1");
+    const k2 = await customer("Kunde M2");
+    const a = await generalDevice(k1, "X");
+    const b = await generalDevice(k2, "X");
+    assert.equal(await deviceMerge.mergeDevicesTx(db.pool, { customerId: k1, keepId: a, dropIds: [b], actor: "tester" }), null);
+    assert.equal((await db.pool.query(`SELECT 1 FROM general_devices WHERE id = $1`, [b])).rows.length, 1);
+  });
 }

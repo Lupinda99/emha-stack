@@ -141,6 +141,15 @@ async function renderDeviceFile(customerId, key) {
         ? await api(`/api/general-devices/${parsed.id}/detail`)
         : await api(`/api/devices/${parsed.id}/detail`);
   } catch {
+    // Alter Link auf ein zusammengeführtes Gerät (g<alt>, z. B. aus einem Ticket): zur Akte des
+    // behaltenen Geräts weiterleiten (device_key_aliases, Tiefen-Audit A1).
+    if (parsed.source === "general") {
+      const resolved = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(parsed.key)}/resolve`).catch(() => null);
+      if (resolved && resolved.key && resolved.key !== parsed.key) {
+        window.location.hash = `/kunden/${customerId}/geraet/${resolved.key}`;
+        return;
+      }
+    }
     return renderDeviceFileNotFound(customerId, customer);
   }
 

@@ -12,6 +12,7 @@ const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./impor
 const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
 const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
+const deviceMerge = require("./device-merge");
 const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
 const stackPerms = require("./lib/stack-perms");
@@ -4808,80 +4809,27 @@ app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
 
 // --- Doppelte Geräte zusammenführen ---
 // Two rows describing one physical device is the normal end state of years of documentation from
-// different sources — and every import makes it likelier. Merging keeps the OLDEST row (see
-// device-match.js's pickKeeper for why: tags, Verknüpfungen, verknüpfte Benutzer and saved links
-// already point at that id) and moves everything hanging off the others onto it before deleting them.
+// different sources — and every import makes it likelier. Seit dem Tiefen-Audit A1 (Befund 6) in
+// device-merge.js: eine Transaktion, alles wird umgehängt (Verknüpfungen, Dokument-Links, Anhänge,
+// RMM-Agent/-Richtlinie/-SNMP-Ziel), die entfernten Zeilen gehen in den Papierkorb und
+// device_key_aliases leitet ihre Geräteakte-Schlüssel g<id> auf den Behalter weiter. Zwei Geräte
+// mit je eigenem Agenten (Richtlinie, SNMP-Ziel) ergeben einen MergeConflictError → 409.
 async function mergeDeviceRows(req, customerId, keepId, dropIds) {
-  const { rows } = await pool.query(`SELECT * FROM general_devices WHERE customer_id = $1 AND id = ANY($2::int[])`, [
-    customerId,
-    [keepId, ...dropIds],
-  ]);
-  const keeper = rows.find((r) => r.id === keepId);
-  const losers = rows.filter((r) => dropIds.includes(r.id));
-  if (!keeper || losers.length === 0) return null;
-
-  // 1. Blanks on the keeper filled from the rows about to disappear — including password and
-  //    Standort, which an import may never touch but a merge must not throw away.
-  const fills = deviceMatch.fillsFromDuplicates(keeper, losers, deviceMatch.MERGE_FIELDS);
-  const fillNames = Object.keys(fills);
-  if (fillNames.length > 0) {
-    await pool.query(
-      `UPDATE general_devices SET ${fillNames.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${fillNames.length + 1}`,
-      [...fillNames.map((f) => fills[f]), keepId]
-    );
-  }
-
-  // 2. Verknüpfte Benutzer (it_users.linked_general_device_id is TEXT, not a real FK — see schema).
-  await pool.query(
-    `UPDATE it_users SET linked_general_device_id = $1 WHERE customer_id = $2 AND linked_general_device_id = ANY($3::text[])`,
-    [String(keepId), customerId, dropIds.map(String)]
-  );
-
-  // 3. Geräte-Beziehungen: re-inserted rather than UPDATEd, because pointing them at the keeper can
-  //    collide with the (general_device_id, related_device_id, label) unique index or produce a
-  //    self-relation — neither of which an UPDATE can express.
-  const relRes = await pool.query(
-    `SELECT id, general_device_id, related_device_id, label, created_by FROM device_relations
-     WHERE general_device_id = ANY($1::int[]) OR related_device_id = ANY($1::int[])`,
-    [dropIds]
-  );
-  for (const rel of relRes.rows) {
-    const from = dropIds.includes(rel.general_device_id) ? keepId : rel.general_device_id;
-    const to = dropIds.includes(rel.related_device_id) ? keepId : rel.related_device_id;
-    if (from !== to) {
-      await pool.query(
-        `INSERT INTO device_relations (general_device_id, related_device_id, label, created_by) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (general_device_id, related_device_id, label) DO NOTHING`,
-        [from, to, rel.label, rel.created_by]
-      );
-    }
-  }
-
-  // 4. Tags — same reasoning: INSERT ... ON CONFLICT DO NOTHING, then drop the originals.
-  await pool.query(
-    `INSERT INTO tag_assignments (tag_id, entity_type, entity_id, created_by)
-     SELECT tag_id, 'general_device', $1, created_by FROM tag_assignments
-     WHERE entity_type = 'general_device' AND entity_id = ANY($2::int[])
-     ON CONFLICT (tag_id, entity_type, entity_id) DO NOTHING`,
-    [keepId, dropIds]
-  );
-  await pool.query(`DELETE FROM tag_assignments WHERE entity_type = 'general_device' AND entity_id = ANY($1::int[])`, [dropIds]);
-
-  // 5. The losers go (their own device_relations rows cascade away with them).
-  await pool.query(`DELETE FROM general_devices WHERE id = ANY($1::int[])`, [dropIds]);
-
+  const result = await deviceMerge.mergeDevicesTx(pool, { customerId: Number(customerId), keepId, dropIds, actor: currentUser(req) });
+  if (!result) return null;
+  const moved = deviceMerge.movedSummary(result.moved);
   await logAudit(pool, {
     customerId,
     customerName: await customerNameOf(customerId),
     entityType: "general_device",
-    entityName: keeper.name || "Gerät",
+    entityName: result.keeperName || "Gerät",
     action: "updated",
-    detail: `Zusammengeführt mit ${losers.map((l) => `„${l.name}"`).join(", ")}${
-      fillNames.length > 0 ? ` · übernommen: ${fillNames.join(", ")}` : ""
-    }`,
+    detail: `Zusammengeführt mit ${result.losers.map((l) => `„${l.name}"`).join(", ")} (in den Papierkorb)${
+      result.filled.length > 0 ? ` · übernommen: ${result.filled.join(", ")}` : ""
+    }${moved ? ` · umgehängt: ${moved}` : ""}`,
     actor: currentUser(req),
   });
-  return { keepId, merged: losers.length, filled: fillNames };
+  return { keepId: result.keepId, merged: result.merged, filled: result.filled, moved: result.moved };
 }
 
 // Gerätetypen für schon vorhandene Geräte aus dem MAC-Hersteller nachtragen. Gegenstück zu der
@@ -4927,13 +4875,20 @@ app.post("/api/customers/:id/general-devices/fill-types-from-mac", async (req, r
 // eigenes Werkzeug, damit die schon vorhandenen Geräte auch ohne neuen Import aufgeräumt werden können.
 app.get("/api/customers/:id/general-devices/duplicates", async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, name, ip_adresse, mac_adresse, geraetetyp, os, standort, bemerkungen, location_id, created_at, created_by
-     FROM general_devices WHERE customer_id = $1 ORDER BY id`,
+    `SELECT gd.id, gd.name, gd.ip_adresse, gd.mac_adresse, gd.geraetetyp, gd.os, gd.standort, gd.bemerkungen, gd.location_id,
+            gd.created_at, gd.created_by,
+            EXISTS (SELECT 1 FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.revoked_at IS NULL) AS has_agent
+     FROM general_devices gd WHERE gd.customer_id = $1 ORDER BY gd.id`,
     [req.params.id]
   );
-  const groups = deviceMatch.findDuplicateGroups(rows).map((g) => {
+  const found = deviceMatch.findDuplicateGroups(rows);
+  // Die Vorschau zeigt, was mitwandert (Tiefen-Audit A1): je Gerät Verknüpfungen, Dokument-Links,
+  // Anhänge, RMM-Agent … — und ob sich die Gruppe überhaupt zusammenführen lässt.
+  const counts = await deviceMerge.attachedCounts(pool, found.flatMap((g) => g.rows.map((r) => r.id)));
+  const groups = found.map((g) => {
     const keeper = deviceMatch.pickKeeper(g.rows);
     const others = g.rows.filter((r) => r.id !== keeper.id);
+    const groupCounts = new Map(g.rows.map((r) => [r.id, counts.get(r.id)]));
     return {
       reason: g.reason,
       keepId: keeper.id,
@@ -4941,7 +4896,8 @@ app.get("/api/customers/:id/general-devices/duplicates", async (req, res) => {
       // password/Standort across (see mergeDeviceRows), which are deliberately not shown in a list
       // that exists to compare devices, not to display credentials.
       fills: deviceMatch.fillsFromDuplicates(keeper, others, deviceMatch.IMPORT_FIELD_NAMES),
-      rows: g.rows,
+      rows: g.rows.map((r) => ({ ...r, carries: counts.get(r.id) })),
+      conflicts: deviceMerge.conflictsOf(groupCounts),
     };
   });
   res.json({ groups });
@@ -4953,7 +4909,13 @@ app.post("/api/customers/:id/general-devices/merge", async (req, res) => {
     .map((v) => parseInt(v, 10))
     .filter((n) => Number.isInteger(n) && n > 0 && n !== keepId);
   if (!Number.isInteger(keepId) || dropIds.length === 0) return res.status(400).json({ error: "Ungültige Auswahl." });
-  const result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
+  let result;
+  try {
+    result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
+  } catch (err) {
+    if (err instanceof deviceMerge.MergeConflictError) return res.status(409).json({ error: err.message });
+    throw err;
+  }
   if (!result) return res.status(404).json({ error: "Geräte nicht gefunden." });
   res.json(result);
 });
@@ -5354,14 +5316,22 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
   // Doppel-Einträge zuerst zusammenführen, dann importieren: sonst gleicht der Import gegen einen
   // Bestand ab, in dem dasselbe Gerät zweimal steht, und verteilt seine Korrekturen auf beide.
   const mergeResults = [];
+  const mergeErrors = [];
   for (const m of Array.isArray(body.merges) ? body.merges : []) {
     const keepId = parseInt(m.keepId, 10);
     const dropIds = (Array.isArray(m.dropIds) ? m.dropIds : [])
       .map((v) => parseInt(v, 10))
       .filter((n) => Number.isInteger(n) && n > 0 && n !== keepId);
     if (!Number.isInteger(keepId) || dropIds.length === 0) continue;
-    const result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
-    if (result) mergeResults.push(result);
+    // Ein Konflikt (zwei Geräte mit je eigenem Agenten …) hält den Import nicht auf: diese Gruppe
+    // bleibt unzusammengeführt und wird in der Antwort genannt.
+    try {
+      const result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
+      if (result) mergeResults.push(result);
+    } catch (err) {
+      if (!(err instanceof deviceMerge.MergeConflictError)) throw err;
+      mergeErrors.push({ keepId, error: err.message });
+    }
   }
 
   const devicesIn = Array.isArray(body.devices) ? body.devices : [];
@@ -5479,6 +5449,7 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
     devices: createdDevices,
     updatedDevices,
     merges: mergeResults,
+    mergeErrors,
     vmLinks,
     autoLinkedCount,
   });
