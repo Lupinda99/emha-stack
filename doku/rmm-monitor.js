@@ -113,23 +113,22 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
   return withLock(pool, LOCK_CHECKS, async (client) => {
     const started = Date.now();
     const now = nowOverride || new Date();
-    const [snapshots, checkRows, stateRows, aliveRows] = await Promise.all([
-      loadSnapshots(pool, null),
-      client.query(`SELECT * FROM rmm_checks WHERE enabled`),
-      client.query(`SELECT * FROM rmm_check_state`),
-      // Lebende Alarme (höchstens einer je Check×Gerät, idx_alerts_live_unique) samt Behebung —
-      // für Wiederöffnen, Auflösen und die Eskalation (Kap. 71) in EINER Abfrage.
-      client.query(
+    // Nacheinander: EIN Client verträgt keine parallelen Abfragen (pg reiht sie nur still ein).
+    const snapshots = await loadSnapshots(client, null);
+    const checkRows = await client.query(`SELECT * FROM rmm_checks WHERE enabled`);
+    const stateRows = await client.query(`SELECT * FROM rmm_check_state`);
+    // Lebende Alarme (höchstens einer je Check×Gerät, idx_alerts_live_unique) samt Behebung —
+    // für Wiederöffnen, Auflösen und die Eskalation (Kap. 71) in EINER Abfrage.
+    const aliveRows = await client.query(
         `SELECT al.id, al.check_id, al.general_device_id, al.status, al.suppressed_until, al.escalated_at,
                 al.remediation_command_id, c.status AS command_status, c.finished_at AS command_finished_at
            FROM rmm_alerts al LEFT JOIN rmm_commands c ON c.id = al.remediation_command_id
-          WHERE al.status IN ('open', 'acknowledged', 'suppressed') AND al.check_id IS NOT NULL`),
-    ]);
+          WHERE al.status IN ('open', 'acknowledged', 'suppressed') AND al.check_id IS NOT NULL`);
     const state = new Map(stateRows.rows.map((s) => [`${s.check_id}:${s.general_device_id}`, s]));
     const aliveAlerts = new Map(aliveRows.rows.map((a) => [`${a.check_id}:${a.general_device_id}`, a]));
     let opened = 0, reopened = 0, resolved = 0, evaluated = 0;
-    // Geänderte Zustände, je Check×Gerät höchstens einmal (zwei SNMP-Ziele können am selben
-    // dokumentierten Gerät hängen — ON CONFLICT darf dieselbe Zeile nicht zweimal treffen).
+    // Geänderte Zustände, je Check×Gerät höchstens einmal (ON CONFLICT darf dieselbe Zeile nicht
+    // zweimal treffen; SNMP-Ziele desselben Geräts werden vorher zu einem Urteil zusammengefasst).
     const dirty = new Map();
 
     // Skript-Checks (Kap. 66): die Ergebnisse der letzten Prüfläufe in EINER Abfrage.
@@ -247,11 +246,13 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
               actions.push({ kind: "script-check", check, dev });
             }
             // Abgelaufene/abgebrochene Läufe sind kein Urteil über das Gerät (es war aus), nur
-            // über den Lauf. Ob das Ergebnis neu ist, entscheidet stepCheck() über finished_at.
-            if (!last || !lastDone || !["success", "failed", "warning"].includes(last.status)) continue;
-            scriptResult = last;
+            // über den Lauf. Ob das Ergebnis neu ist, entscheidet stepCheck() über finished_at;
+            // bleibt es zu lange aus, wird der Zustand "unbekannt" (verdict, lastSampleAt).
+            if (lastDone && ["success", "failed", "warning"].includes(last.status)) scriptResult = last;
           }
-          const v = checks.verdict(check, { metrics: dev.metrics, agent: dev.agent, now, scriptResult });
+          const v = checks.verdict(check, { metrics: dev.metrics, agent: dev.agent, now, scriptResult,
+            lastSampleAt: st?.last_sample_at || st?.last_evaluated_at || null });
+          if (v.pending) continue;
           await apply(check, { deviceId: dev.id, customerId: dev.customer_id, name: dev.name, agentId: dev.agent.id, metrics: dev.metrics, dev }, v);
         }
       }
@@ -266,10 +267,17 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
              JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL
              LEFT JOIN rmm_snmp_status s ON s.target_id = t.id WHERE t.enabled`)).rows;
         for (const check of snmpChecks) {
+          // Je dokumentiertem Gerät EIN Urteil über alle seine Ziele (checks.combineVerdicts).
+          const byDevice = new Map();
           for (const t of targets) {
             if (check.customer_id !== null && check.customer_id !== t.customer_id) continue;
             const v = checks.snmpVerdict(check, t.collected_at ? { ok: t.ok, error: t.error, collected_at: t.collected_at, data: t.data } : null, now);
-            await apply(check, { deviceId: t.general_device_id, customerId: t.customer_id, name: t.device_name, agentId: null, metrics: null }, v);
+            if (!byDevice.has(t.general_device_id)) byDevice.set(t.general_device_id, { t, verdicts: [] });
+            byDevice.get(t.general_device_id).verdicts.push(v);
+          }
+          for (const { t, verdicts } of byDevice.values()) {
+            await apply(check, { deviceId: t.general_device_id, customerId: t.customer_id, name: t.device_name, agentId: null, metrics: null },
+              checks.combineVerdicts(verdicts));
           }
         }
       }

@@ -263,12 +263,18 @@ const SNMP_STALE_MS = 20 * 60000;
 // unknown_since.
 // Urteil samt Messzeitpunkt. sampleAt null = zeitbasiert (jeder Lauf zählt). unknown = kein
 // Urteil möglich (keine oder veraltete Messung). pending = Prüfskript ohne fertiges Ergebnis.
-function verdict(check, { metrics, agent, now, scriptResult }) {
+// lastSampleAt (nur Prüfskript): Zeitpunkt des zuletzt gezählten Ergebnisses aus rmm_check_state —
+// ohne neues Ergebnis (Gerät aus, Läufe verfallen) wird der Zustand daran gemessen.
+function verdict(check, { metrics, agent, now, scriptResult, lastSampleAt = null }) {
   if (check.type === "agent_offline_minutes") return { ...evaluateCheck(check, { metrics, agent, now }), sampleAt: null };
   if (check.type === "script_check") {
+    // Frische wie bei Messwerten: drei Prüfintervalle ohne neues Ergebnis = unbekannt.
+    const staleMs = 3 * Math.max(5, Number(check.params?.intervalMinutes) || 15) * 60000;
     const r = evaluateCheck(check, { scriptResult });
+    const at = r.pending ? (lastSampleAt ? new Date(lastSampleAt) : null) : scriptResult.finished_at ? new Date(scriptResult.finished_at) : now;
+    if (at && now - at > staleMs) return { failed: false, unknown: true, value: "unbekannt: kein aktuelles Prüfergebnis", sampleAt: null };
     if (r.pending) return r;
-    return { ...r, sampleAt: scriptResult.finished_at ? new Date(scriptResult.finished_at) : now };
+    return { ...r, sampleAt: at };
   }
   if (!metrics || !metrics.collected_at) return { failed: false, unknown: true, value: "unbekannt: keine Messwerte", sampleAt: null };
   const at = new Date(metrics.collected_at);
@@ -292,6 +298,23 @@ function snmpVerdict(check, status, now) {
 }
 
 const ms = (d) => (d ? new Date(d).getTime() : null);
+
+// Mehrere SNMP-Ziele am selben dokumentierten Gerät (Review 2026-09-26; heute verhindert das noch
+// der UNIQUE-Schlüssel rmm_snmp_targets.general_device_id, fällt der, stimmt es hier trotzdem): Zustand und Alarm hängen
+// am Gerät, also EIN Urteil je Check×Gerät statt "das zuletzt ausgewertete Ziel gewinnt" (das
+// ließ den Zustand zwischen den Zielen flattern, und ein krankes Ziel erreichte die Schwelle nie).
+// Ein fehlschlagendes Ziel reicht; unbekannt nur, wenn alle unbekannt sind. sampleAt ist die
+// neueste Messung (null, sobald ein beteiligtes Urteil zeitbasiert ist).
+function combineVerdicts(list) {
+  if (list.length === 1) return list[0];
+  const known = list.filter((v) => !v.unknown);
+  if (!known.length) return list[0];
+  const failing = known.filter((v) => v.failed);
+  const used = failing.length ? failing : known;
+  const value = [...new Set(used.map((v) => v.value).filter(Boolean))].join("; ").slice(0, 300);
+  const sampleAt = known.some((v) => !v.sampleAt) ? null : new Date(Math.max(...known.map((v) => v.sampleAt.getTime())));
+  return { failed: failing.length > 0, value, sampleAt };
+}
 
 // Ein Schritt je Check×Gerät. Rein: bekommt den bisherigen Zustand, das Urteil und den lebenden
 // Alarm (open/acknowledged/suppressed oder null) und sagt, was zu tun ist.
@@ -394,5 +417,5 @@ function validateCheck(check) {
 
 module.exports = {
   CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS,
-  evaluateSnmp, normalizeParams, evaluateCheck, verdict, snmpVerdict, stepCheck, validateCheck, diskFree, probeKey, probeParams,
+  evaluateSnmp, normalizeParams, evaluateCheck, verdict, snmpVerdict, combineVerdicts, stepCheck, validateCheck, diskFree, probeKey, probeParams,
 };

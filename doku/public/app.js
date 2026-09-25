@@ -8223,8 +8223,8 @@ async function renderRmmOverview() {
     </div>
     ${notausBannerHtml(flagState)}
     <div class="kpi-row">
-      ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst` })}
-      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: "länger als 30 min", subClass: a.offline ? "is-warn" : "" })}
+      ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
+      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, subClass: a.offline ? "is-warn" : "" })}
       ${kpiTileHtml({ label: "Alerts", value: alertTotal, href: "#/geraete-alle?alarme=1", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
       ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/geraete-alle?neustart=1", sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}

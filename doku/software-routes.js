@@ -71,6 +71,22 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     if (!requirePermission(req, res, "rmm.software.catalog")) return;
     const e = cleanEntry(req.body);
     if (e.error) return res.status(400).json({ error: e.error });
+    // Wird der Eintrag einem Kunden zugeordnet (oder einem anderen), dürfen gespeicherte Jobs und
+    // Check-Behebungen anderer Kunden bzw. für alle Kunden ihn nicht weiter nutzen (Review
+    // 2026-09-26). Ablehnen statt still ändern — die Verwendungen muss jemand bewusst anpassen.
+    if (e.customerId) {
+      const id = String(Number(req.params.id));
+      const used = (await pool.query(
+        `SELECT (SELECT count(*)::int FROM rmm_jobs j
+                  WHERE (j.customer_id IS NULL OR j.customer_id <> $2)
+                    AND EXISTS (SELECT 1 FROM jsonb_array_elements(j.steps) s WHERE s->>'catalogId' = $1)) AS jobs,
+                (SELECT count(*)::int FROM rmm_checks ck
+                  WHERE (ck.customer_id IS NULL OR ck.customer_id <> $2) AND ck.remediation->>'catalogId' = $1) AS checks`,
+        [id, e.customerId])).rows[0];
+      if (used.jobs || used.checks) {
+        return res.status(409).json({ error: `Das Paket wird noch von ${used.jobs} Job(s) und ${used.checks} Check-Behebung(en) anderer Kunden oder für alle Kunden genutzt. Passe diese zuerst an.` });
+      }
+    }
     try {
       const r = await pool.query(
         `UPDATE rmm_software_catalog SET customer_id = $2, name = $3, winget_id = $4, version = $5, description = $6

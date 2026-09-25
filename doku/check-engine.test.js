@@ -3,7 +3,7 @@
 // und führt den lebenden Alarm so, wie rmm-monitor.js ihn führt (öffnen, wieder öffnen, schließen).
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { verdict, snmpVerdict, stepCheck, UNKNOWN_RESOLVE_MS } = require("./checks");
+const { verdict, snmpVerdict, combineVerdicts, stepCheck, UNKNOWN_RESOLVE_MS } = require("./checks");
 
 const T0 = new Date("2026-09-26T08:00:00Z").getTime();
 const MIN = 60000;
@@ -148,4 +148,49 @@ test("SNMP: Gerät antwortet nicht → übrige Checks unbekannt statt 'in Ordnun
   const step = stepCheck({ failures: 3, value: "auf Batterie", sampleAt: new Date(T0 - 5 * MIN) }, snmpVerdict(ups, down, now),
     { threshold: 3, now, alive: { status: "open" } });
   assert.equal(step.action, null);
+});
+
+test("zwei SNMP-Ziele am selben Gerät: ein krankes Ziel erreicht die Schwelle, kein Flattern", () => {
+  const ups = { type: "ups_on_battery", params: {} };
+  let prev = null, alive = null;
+  const got = [];
+  for (let m = 0; m < 30; m++) {
+    const now = new Date(T0 + m * MIN);
+    const at = new Date(T0 + Math.floor(m / 5) * 5 * MIN).toISOString();
+    const sick = snmpVerdict(ups, { ok: true, collected_at: at, data: { ups: { onBattery: true } } }, now);
+    const fine = snmpVerdict(ups, { ok: true, collected_at: at, data: { ups: { onBattery: false } } }, now);
+    const step = stepCheck(prev, combineVerdicts([sick, fine]), { threshold: 2, now, alive });
+    prev = step.state;
+    if (step.action === "open") alive = { status: "open" };
+    if (step.action === "resolve") alive = null;
+    if (step.action && step.action !== "persist") got.push(`${m}:${step.action}`);
+  }
+  assert.deepEqual(got, ["5:open"]);
+  // Alle unbekannt → unbekannt; ein bekanntes gutes Ziel neben einem unbekannten → in Ordnung.
+  const unknown = snmpVerdict(ups, null, new Date(T0));
+  assert.equal(combineVerdicts([unknown, unknown]).unknown, true);
+  assert.equal(combineVerdicts([unknown, snmpVerdict(ups, { ok: true, collected_at: new Date(T0).toISOString(), data: { ups: { onBattery: false } } }, new Date(T0))]).failed, false);
+});
+
+test("Prüfskript bei dauerhaft ausgeschaltetem Gerät: unbekannt nach drei Intervallen, Alarm schließt nach 24 h", () => {
+  const check = { type: "script_check", params: { versionId: 1, intervalMinutes: 15 } };
+  const r = { status: "failed", exit_code: 2, output: "kaputt", finished_at: new Date(T0).toISOString() };
+  let step = stepCheck(null, verdict(check, { scriptResult: r, now: new Date(T0) }), { threshold: 1, now: new Date(T0) });
+  assert.equal(step.action, "open");
+  let prev = step.state;
+  const alive = { status: "open" };
+  // Danach verfallen alle Läufe (Gerät aus): kein neues Ergebnis, nur das zuletzt gezählte.
+  let unknownAt = null, closedAt = null;
+  for (let m = 1; m <= 26 * 60 && !closedAt; m++) {
+    const now = new Date(T0 + m * MIN);
+    const v = verdict(check, { scriptResult: null, lastSampleAt: prev.sampleAt, now });
+    step = stepCheck(prev, v, { threshold: 1, now, alive });
+    prev = step.state;
+    if (v.unknown && unknownAt === null) unknownAt = m;
+    if (step.action === "resolve-unknown") closedAt = m;
+  }
+  assert.equal(unknownAt, 46);   // > 3 × 15 min
+  assert.equal(closedAt, unknownAt + UNKNOWN_RESOLVE_MS / MIN);
+  // Frisches Ergebnis ohne gezähltes Vorher: weiter "wartet".
+  assert.equal(verdict(check, { scriptResult: null, lastSampleAt: null, now: new Date(T0) }).pending, true);
 });

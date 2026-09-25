@@ -715,7 +715,7 @@ function allDevicesFiltersFromQuery(query) {
     q: q.get("q") || "", type: q.get("typ") || "", location: q.get("standort") || "", customer: q.get("kunde") || "",
     agent: agentByHash[q.get("agent")] || "",
     alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1", problems: q.get("probleme") === "1",
-    page: Math.max(1, Number.parseInt(q.get("seite"), 10) || 1),
+    page: Math.min(999999, Math.max(1, Number.parseInt(q.get("seite"), 10) || 1)),
   };
 }
 
@@ -808,6 +808,10 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
   const types = server ? server.data.types : [...new Set(items.map((i) => i.kind).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
   const locations = server ? server.data.locations : [...new Set(items.map((i) => i.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
   const sel = (a, b) => (a === b ? " selected" : "");
+  // Ein Typ/Standort aus der Adresse, den es (nicht mehr) gibt: sichtbar als gewählter Eintrag,
+  // statt still eine leere Liste unter "Alle Typen" zu zeigen.
+  const missing = (list, value) => (value && !list.includes(value)
+    ? `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)} (nicht vorhanden)</option>` : "");
   const chk = (v) => (v ? " checked" : "");
 
   view.innerHTML = `
@@ -830,10 +834,12 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
       ${f ? `<input type="search" id="dfl-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, Seriennummer, Kunde" aria-label="Geräte suchen">` : ""}
       <select id="dfl-type" aria-label="Typ">
         <option value="">Alle Typen</option>
+        ${f ? missing(types, f.type) : ""}
         ${types.map((t) => `<option value="${escapeHtml(t)}"${sel(t, f?.type)}>${escapeHtml(typeLabel(t))}</option>`).join("")}
       </select>
       <select id="dfl-location" aria-label="Standort">
         <option value="">Alle Standorte</option>
+        ${f ? missing(locations, f.location) : ""}
         ${locations.map((l) => `<option value="${escapeHtml(l)}"${sel(l, f?.location)}>${escapeHtml(l)}</option>`).join("")}
       </select>
       ${f ? `<select id="dfl-agent" aria-label="Agent">

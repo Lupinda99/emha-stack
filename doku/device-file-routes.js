@@ -431,6 +431,13 @@ function register(app, { pool, fetchImpl }) {
   app.get("/api/device-file-list-all", async (req, res) => {
     const q = req.query || {};
     const flag = (v) => String(v || "") === "1";
+    // Unsinnige Seiten (Text, 0, riesig) als Anfragefehler statt eines Datenbankfehlers (500).
+    if (q.page !== undefined && q.page !== "" && !(/^\d{1,6}$/.test(String(q.page)) && Number(q.page) >= 1)) {
+      return res.status(400).json({ error: "Ungültige Seite." });
+    }
+    if (q.pageSize !== undefined && q.pageSize !== "" && !/^\d{1,4}$/.test(String(q.pageSize))) {
+      return res.status(400).json({ error: "Ungültige Seitengröße." });
+    }
     res.json(await queryDeviceFileItemsAllCustomers(pool, {
       activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer,
       agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),

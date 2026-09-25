@@ -12,6 +12,7 @@ const { enabled, freshDb } = require("./test-db");
 if (!enabled) {
   test("check-engine-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
+  process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
   const express = require("express");
   const rmmMonitor = require("./rmm-monitor");
   const { queryDeviceFileItemsAllCustomers } = require("./device-file-routes");
@@ -26,6 +27,9 @@ if (!enabled) {
       const original = app[method].bind(app);
       app[method] = (routePath, ...handlers) =>
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
+    });
+    require("./software-routes").register(app, {
+      pool: db.pool, requirePermission: () => true, logAudit: async () => {}, currentUser: () => "tester",
     });
     require("./rmm-routes").register(app, {
       pool: db.pool, requirePermission: () => true, hasPermission: () => true,
@@ -184,5 +188,28 @@ if (!enabled) {
     assert.deepEqual((await list({ type: "Switch" })).items.map((i) => i.source), ["rack"]);
     const problems = (await list({ problems: true })).items.map((i) => i.name).sort();
     assert.deepEqual(problems, ["LST-OFFLINE", "LST-OHNE", "LST-REBOOT"]);   // offline · Garantie abgelaufen · Alarm
+  });
+
+  test("Katalogpaket: Kundenwechsel bei Nutzung durch fremde Behebung → 409; WINGET_INSTALL fremder Katalogpakete gesperrt", async () => {
+    const a = (await q(`INSERT INTO customers (name) VALUES ('Paket A') RETURNING id`)).rows[0].id;
+    const b = (await q(`INSERT INTO customers (name) VALUES ('Paket B') RETURNING id`)).rows[0].id;
+    const cat = (await q(`INSERT INTO rmm_software_catalog (customer_id, name, winget_id) VALUES (NULL, '7-Zip', '7zip.7zip') RETURNING id`)).rows[0].id;
+    await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, remediation)
+             VALUES ($1, 'x', 'pending_reboot', '{}', 'info', 1, $2)`, [b, JSON.stringify({ type: "WINGET_INSTALL", params: { packageId: "7zip.7zip" }, catalogId: cat })]);
+    const put = (customerId) => fetch(`${base}/api/rmm/software-catalog/${cat}`, { method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ customerId, name: "7-Zip", wingetId: "7zip.7zip" }) });
+    let res = await put(a);
+    assert.equal(res.status, 409, await res.text());
+    res = await put(b);
+    assert.equal(res.status, 200, await res.text());
+
+    // Paket gehört jetzt nur Kunde B → nicht auf ein Gerät von A.
+    const commandQueue = require("./command-queue");
+    const devA = await device(a, "PC-PAKET-A");
+    await q(`UPDATE rmm_agents SET agent_version = '2.6.0' WHERE id = $1`, [devA.agentId]);
+    await q(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"softwareEnabled":true}')`, [a]);
+    const agent = (await q(`SELECT * FROM rmm_agents WHERE id = $1`, [devA.agentId])).rows[0];
+    const out = await commandQueue.enqueue(db.pool, { agent, type: "WINGET_INSTALL", params: { packageId: "7zip.7zip" }, createdBy: "t" });
+    assert.match(out.error || "", /Katalogpaket passt nicht/);
   });
 }

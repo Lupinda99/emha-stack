@@ -219,11 +219,16 @@ Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine F
   `written`. Lebende Alarme und Behebungsstand kommen in EINER Abfrage.
 - **SNMP** läuft durch dieselbe Funktion (Wiederöffnen, Frische, Audit beim Auflösen). Eine
   Behebung gibt es dort nicht (kein Agent).
+  Mehrere Ziele am selben Gerät ergeben EIN Urteil (`combineVerdicts`, ein krankes Ziel reicht).
+- **Prüfskript** wird ebenfalls „unbekannt“, wenn drei Prüfintervalle lang kein neues Ergebnis kommt
+  (Gerät aus, Läufe verfallen), mit derselben 24-h-Schließung.
 - **Behebung und Kunde.** PATCH `/api/rmm/checks/:id` mit neuem `customer_id` (auch `null`) lehnt
   mit 400 ab, wenn die gespeicherte Behebung ein kundeneigenes Skript oder Katalogpaket eines
   anderen Kunden nutzt (Meldung nennt Skript und Kunde); mit `remediation: null` im selben Aufruf
   geht der Wechsel. Zusätzlich verweigert `command-queue.enqueue()` jedes `RUN_SCRIPT` mit
-  kundeneigenem Skript auf dem Gerät eines anderen Kunden.
+  kundeneigenem Skript auf dem Gerät eines anderen Kunden. Dasselbe für `WINGET_INSTALL` mit einem Paket, das nur
+  in Katalogeinträgen anderer Kunden steht; ein Katalogeintrag lässt sich keinem Kunden zuordnen,
+  solange Jobs oder Behebungen anderer Kunden/aller Kunden ihn nutzen (409).
 - Tests: `check-engine.test.js` (Zeitreihen: Spitze, Dauerlast, Gerät aus, über Nacht aus,
   Wiederkehr, von Hand aufgelöst, Unterdrückung, Offline, Prüfskript, SNMP),
   `check-engine-db.test.js` (TEST_DB), `jobs-db.test.js` (Skript-Kundensperre).

@@ -328,6 +328,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 count(*) FILTER (WHERE general_device_id IS NULL)::int AS unlinked,
                 count(*) FILTER (WHERE COALESCE(CASE WHEN service_mode THEN last_heartbeat_at ELSE last_seen_at END, last_seen_at) > now() - interval '10 minutes')::int AS online,
                 count(*) FILTER (WHERE COALESCE(CASE WHEN service_mode THEN last_heartbeat_at ELSE last_seen_at END, last_seen_at) < now() - interval '30 minutes' OR last_seen_at IS NULL)::int AS offline,
+                -- Agenten ohne Gerät stehen in keiner Geräteliste; die Kachel nennt sie getrennt,
+                -- damit ihre Zahl zur verlinkten Liste "Alle Geräte" passt.
+                count(*) FILTER (WHERE general_device_id IS NULL AND (COALESCE(CASE WHEN service_mode THEN last_heartbeat_at ELSE last_seen_at END, last_seen_at) < now() - interval '30 minutes' OR last_seen_at IS NULL))::int AS offline_unlinked,
                 count(*) FILTER (WHERE heartbeat_state = 'pending_reboot')::int AS pending_reboot,
                 count(*) FILTER (WHERE service_mode)::int AS service_mode,
                 array_remove(array_agg(DISTINCT agent_version), NULL) AS versions
