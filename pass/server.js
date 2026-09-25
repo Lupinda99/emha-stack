@@ -51,7 +51,8 @@ app.use((req, res, next) => {
 });
 app.set("trust proxy", true);
 app.use(express.json({ limit: "256kb" }));
-app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+// HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
 // re-decode to fix mangled umlauts etc. in names (same fix as share/convert/server.js).

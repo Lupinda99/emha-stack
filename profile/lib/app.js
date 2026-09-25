@@ -106,7 +106,8 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", p
   });
   app.set("trust proxy", true);
   app.use(express.json({ limit: "16kb" }));
-  app.use(express.static(publicDir || path.join(__dirname, "..", "public"), { maxAge: "5m" }));
+  // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+  app.use(express.static(publicDir || path.join(__dirname, "..", "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
   // Consumed by the shared account-menu.js widget (avatar initial, name/email in the dropdown,
   // admin-link visibility) — every other backend-having app already has this route; profile was

@@ -227,7 +227,8 @@ const brandingUpload = multer({
   limits: { fileSize: 2 * 1024 * 1024 },
 });
 
-app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+// HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 app.use(express.json());
 // Needed for the zero-JS public forms' password/name fields (application/x-www-form-urlencoded
 // is the default enctype for a plain <form method="POST"> with no enctype attribute). Chunk

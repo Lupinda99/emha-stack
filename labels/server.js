@@ -79,7 +79,8 @@ app.set("trust proxy", true);
 // 1 MB statt der Voreinstellung 100 kB: ein Vorlagen-Export mit Logo (bis 500 kB, base64 ~670 kB)
 // liess sich sonst nicht wieder importieren (413).
 app.use(express.json({ limit: "1mb" }));
-app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+// HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
 function headerUtf8(req, name) {
   const val = req.header(name);

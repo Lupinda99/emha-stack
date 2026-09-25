@@ -1190,7 +1190,8 @@ app.post("/api/bilingual-sets", ...speakLimits, async (req, res) => {
   res.status(201).json({ items: [entry], setId: null });
 });
 
-app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+// HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 app.get("*", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
 });

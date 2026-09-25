@@ -593,6 +593,9 @@ main {
 }
 .view-header p { max-width: 60ch; margin: var(--space-2) 0 0; color: var(--muted); }
 .view-header :where(.actions, .toolbar) { margin-left: auto; }
+/* Der Textblock (H1 + Einleitung) darf schrumpfen: sonst nimmt die 60ch-Einleitung die ganze Zeile
+   und der Aktionsknopf rutscht auf schmalen Werkzeug-Seiten (--w-tool) unter den Text. */
+.view-header > :where(:first-child:not(:only-child)) { flex: 1 1 18rem; min-width: 0; }
 /* Direkt über Reitern nur EINE Linie (die der Reiterleiste), nicht zwei. */
 .view-header:has(+ .tabs) { border-bottom: 0; padding-bottom: 0; }
 @media (max-width: 640px) {

@@ -256,7 +256,8 @@ function createApp() {
   app.set("trust proxy", true);
   app.use(sameOriginGuard());
   app.use(express.json({ limit: "256kb" }));
-  app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+  // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+  app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
   function requireAdmin(req, res, next) {
     if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });

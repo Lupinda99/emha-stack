@@ -79,7 +79,8 @@ carriers.mount(app);
 mailings.mount(app);
 campaigns.mount(app);
 stats.mount(app);
-app.use("/app", express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+// HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+app.use("/app", express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
 // Short-code redirect + carrier delivery catch-alls (/:code) MUST be last so they never shadow
 // /app, /api or the static assets above.

@@ -262,7 +262,8 @@ function createApp() {
   const originGuard = sameOriginGuard();
   app.use((req, res, next) => (req.path.startsWith("/h/") ? next() : originGuard(req, res, next)));
   app.use(express.json({ limit: "256kb" }));
-  app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m" }));
+  // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
+  app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
   function headerUtf8(req, name) {
     const val = req.header(name);

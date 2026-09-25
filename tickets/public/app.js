@@ -605,7 +605,7 @@ function setHeader({ crumb = null, title, titleHtml = null, after = "", primary 
       ${headerButtonHtml(primary, "btn-primary")}
       ${menuHtml ? moreMenuHtml(menuHtml) : ""}
     </div>`;
-  document.title = `${title ? `${title} · ` : ""}${APP_TITLE}`;
+  document.title = title && title !== APP_TITLE ? `${title} · ${APP_TITLE}` : APP_TITLE;
 }
 
 // Kopf der Arbeitsansichten (Übersicht, Tickets, Board): Modulname, „Ticket anlegen", Mehr-Menü.
