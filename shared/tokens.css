@@ -2228,7 +2228,7 @@ button.row-link {
 .row-menu-btn { color: var(--muted); }
 .data-table tbody tr.is-menu-open > :is(td, th),
 .is-menu-open:where(.list-row, .board-card) { background: var(--accent-wash); }
-.row-menu-details { padding: 0 0.6rem var(--space-2); margin-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+.row-menu-details { padding: var(--space-2) 0.6rem 0; margin-top: var(--space-2); border-top: 1px solid var(--border); }
 .row-menu-details .rmm-field { padding: var(--space-1) 0; border-bottom: 1px solid var(--border); }
 .row-menu-details .rmm-field:last-child { border-bottom: none; }
 .row-menu-details .rmm-label { font-size: var(--fs-xs); color: var(--muted); margin-bottom: 1px; }

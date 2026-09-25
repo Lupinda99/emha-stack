@@ -15,8 +15,9 @@
 //     { label: "Kundenakte öffnen", href: "https://…" },
 //     { label: "In den Papierkorb", danger: true, run: () => … },
 //   ]);
-//   // oder mit Detailblock oben im Menü (doku: Felder, die in der Tabelle keinen Platz haben):
+//   // oder mit Detailblock im Menü (doku: Felder, die in der Tabelle keinen Platz haben):
 //   stackRowMenu.define("record", (row) => ({ details: "<div class=…>…</div>", afterRender(menu) {…}, items: […] }));
+//   (Die Detailfelder stehen unter den Einträgen.)
 //
 // Reihenfolge ist fest und nicht Sache der App: Öffnen-Gruppe · App-Einträge · gefährliche
 // Einträge (danger: true) zuletzt, jeweils durch eine Trennlinie getrennt.
@@ -133,7 +134,9 @@
           .join("")
       )
       .join('<div class="menu-sep" role="separator"></div>');
-    menu.innerHTML = (entry.details ? `<div class="row-menu-details">${entry.details}</div>` : "") + html;
+    // Einträge oben, Detailfelder darunter: so stehen Öffnen … Papierkorb immer an derselben Stelle,
+    // auch wenn eine Zeile viele Detailfelder hat und das Menü scrollen muss.
+    menu.innerHTML = html + (entry.details ? `<div class="row-menu-details">${entry.details}</div>` : "");
     return items;
   }
 

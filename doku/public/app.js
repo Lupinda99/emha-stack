@@ -5740,9 +5740,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     table.querySelectorAll(".rt-select").forEach((cb) => cb.addEventListener("change", updateBulkButtons));
   }
 
-  // Zeilenmenü (shared/row-menu.js), gleich für Rechtsklick und „⋯": oben die Felder, die in der
-  // Tabelle keinen Platz haben, darunter Bearbeiten, die seltenen Einzelaktionen (rowActions) und
-  // zuletzt der Papierkorb. Je Datentyp eine eigene Art, damit das Menü die Daten dieser Liste sieht;
+  // Zeilenmenü (shared/row-menu.js), gleich für Rechtsklick und „⋯": Bearbeiten, die seltenen
+  // Einzelaktionen (rowActions), zuletzt der Papierkorb, darunter die Felder, die in der Tabelle keinen
+  // Platz haben. Je Datentyp eine eigene Art, damit das Menü die Daten dieser Liste sieht;
   // beim nächsten Zeichnen wird sie mit den neuen Daten ersetzt.
   async function trashRecord(item) {
     const label = item[rt.nameField] || rt.entityLabel;
