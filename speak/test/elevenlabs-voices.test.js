@@ -31,7 +31,7 @@ test("isUsableElevenLabsVoice lehnt fehlende/kaputte Eingaben ab", () => {
 const RAW_VOICES = [
   // premade, curated, German-verified -> should appear, with the curated German label
   { voice_id: "nPczCjzI2devNBz1zQrb", name: "Brian - Deep, Resonant and Comforting", category: "premade", verified_languages: [{ language: "de" }, { language: "en" }] },
-  // premade, not in the curated list, no German verification -> appears, own name, not "verifiedGerman"
+  // premade, not in the curated list, no German verification -> left out (speaks German with an accent)
   { voice_id: "unknown-premade-id", name: "Zed - Test Voice", category: "premade", verified_languages: [{ language: "en" }] },
   // paid-tier voice pulled from the shared Library and added to the workspace: still listed by
   // GET /v1/voices, but 402s on synthesis — must be filtered out entirely, this is the bug fixed here
@@ -45,22 +45,21 @@ test("filterElevenLabsVoices schließt alles außer premade aus", () => {
   const ids = result.map((v) => v.id);
   assert.ok(!ids.includes("jdKpAe6rxAe99tFGbsAc"), "professional-Stimme (kostenpflichtig, 402 im Free-Tarif) darf nicht auftauchen");
   assert.ok(!ids.includes("some-cloned-id"), "cloned-Stimme darf nicht auftauchen");
-  assert.deepEqual(ids.sort(), ["nPczCjzI2devNBz1zQrb", "unknown-premade-id"].sort());
+  assert.deepEqual(ids, ["nPczCjzI2devNBz1zQrb"]);
 });
 
 test("filterElevenLabsVoices setzt das kuratierte deutsche Label, wo vorhanden", () => {
   const result = filterElevenLabsVoices(RAW_VOICES);
   const brian = result.find((v) => v.id === "nPczCjzI2devNBz1zQrb");
   assert.equal(brian.name, "Brian (männlich, tief, beruhigend)");
-  const zed = result.find((v) => v.id === "unknown-premade-id");
-  assert.equal(zed.name, "Zed - Test Voice", "ohne kuratiertes Label bleibt der Originalname stehen");
+  const helga = filterElevenLabsVoices([{ voice_id: "de-premade-id", name: "Helga - Test", category: "premade", verified_languages: [{ language: "de" }] }]);
+  assert.equal(helga[0].name, "Helga - Test", "ohne kuratiertes Label bleibt der Originalname stehen");
 });
 
-test("filterElevenLabsVoices sortiert deutsch-verifizierte/kuratierte Stimmen zuerst", () => {
+test("filterElevenLabsVoices lässt Stimmen ohne Deutsch weg", () => {
   const result = filterElevenLabsVoices(RAW_VOICES);
-  assert.equal(result[0].id, "nPczCjzI2devNBz1zQrb");
-  assert.equal(result[0].verifiedGerman, true);
-  assert.equal(result[1].verifiedGerman, false);
+  assert.ok(!result.some((v) => v.id === "unknown-premade-id"), "nur-englische Stimme darf nicht angeboten werden");
+  assert.ok(result.every((v) => v.verifiedGerman));
 });
 
 test("filterElevenLabsVoices verarbeitet leere/kaputte Eingaben ohne zu werfen", () => {

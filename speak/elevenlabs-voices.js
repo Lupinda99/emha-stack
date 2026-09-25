@@ -48,7 +48,12 @@ function isVerifiedGerman(voice) {
 }
 
 // Raw /v1/voices `voices` array -> what the frontend dropdown needs: usable voices only, with a
-// German corporate label where we have one curated, German-verified/curated voices sorted first.
+// German corporate label where we have one curated.
+//
+// Nur Stimmen, die Deutsch können (kuratiert oder von ElevenLabs für "de" verifiziert). Die übrigen
+// Standard-Stimmen (Adam, Alice, Callum, Harry …) liefern zwar Audio, sprechen Deutsch aber mit
+// englischem Akzent — für Telefonansagen unbrauchbar, der Nutzer hat sie am 2026-09-25 als
+// "funktionieren nicht" gemeldet. Alle 21 angebotenen Stimmen synthetisierten an dem Tag mit 200.
 function filterElevenLabsVoices(rawVoices) {
   return (Array.isArray(rawVoices) ? rawVoices : [])
     .filter(isUsableElevenLabsVoice)
@@ -57,6 +62,7 @@ function filterElevenLabsVoices(rawVoices) {
       const verifiedGerman = isVerifiedGerman(v) || !!curated;
       return { id: v.voice_id, name: curated ? curated.label : v.name, category: v.category, verifiedGerman };
     })
+    .filter((v) => v.verifiedGerman)
     .sort((a, b) => {
       if (a.verifiedGerman !== b.verifiedGerman) return a.verifiedGerman ? -1 : 1;
       return a.name.localeCompare(b.name, "de");
