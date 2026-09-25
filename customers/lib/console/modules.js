@@ -66,6 +66,15 @@ const MODULES = [
   { slug: "settings", label: "Einstellungen", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
 ];
 
+// Authentik-Anwendungen, die bewusst KEIN Console-Modul sind (nicht in der Navigation, nie
+// angefragt). Sie stehen trotzdem hier, damit console-modules.test.js auch für sie Gruppe und
+// Policy-Art gegen den Blueprint prüft.
+//   remote: die MeshCentral-Oberfläche der Fernsteuerung. Man kommt nur über doku hinein (Gerät →
+//   Fernsteuerung), die Richtlinie ist die von doku; das Recht prüft doku selbst (/api/remote/gate).
+const NON_CONSOLE_APPS = [
+  { slug: "remote", authGroup: "tool-doku", policy: "group" },
+];
+
 const GROUPS = ["kunden", "service", "infra", "toolbox"];
 const GROUP_LABELS = {
   kunden: "Kunden & Dokumentation",
@@ -147,7 +156,7 @@ function internalUrl(slug, pathname) {
 }
 
 module.exports = {
-  MODULES, GROUPS, GROUP_LABELS, SEARCH_GROUP_OF_MODULE,
+  MODULES, NON_CONSOLE_APPS, GROUPS, GROUP_LABELS, SEARCH_GROUP_OF_MODULE,
   bySlug, isAllowed, listModules, allowedWithCapability, allowedSlugs,
   moduleUrl, internalUrl, domainOf,
 };
