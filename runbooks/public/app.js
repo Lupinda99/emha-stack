@@ -94,10 +94,11 @@ function selectOptions(items, selected, { emptyLabel } = {}) {
   html += items.map((it) => `<option value="${escapeHtml(String(it.value))}" ${String(it.value) === String(selected ?? "") ? "selected" : ""}>${escapeHtml(it.label)}</option>`).join("");
   return html;
 }
-function assigneeOptions(selected) {
+function assigneeOptions(selected, group = "") {
   const items = usersCache.map((u) => ({ value: u.username, label: u.name ? `${u.name} (${u.username})` : u.username }));
   if (selected && !usersCache.some((u) => u.username === selected)) items.unshift({ value: selected, label: selected });
-  return selectOptions(items, selected, { emptyLabel: "— nicht zugewiesen —" });
+  // Gruppen-Durchlauf (Zeitplan mit Gruppe): ohne Person liegt er bei der Gruppe.
+  return selectOptions(items, selected, { emptyLabel: group ? `— Gruppe ${group} —` : "— nicht zugewiesen —" });
 }
 
 async function loadCustomers() {
@@ -691,7 +692,13 @@ function wireWorkMode(run, step, idx, total, locked) {
 
   document.getElementById("wm-done")?.addEventListener("click", async () => {
     const wasDone = step.done;
-    if (!(await patchThisStep({ done: !wasDone }))) return;
+    const body = { done: !wasDone };
+    if (wasDone) {
+      const reason = await askReopenReason(step);
+      if (reason == null) return;
+      body.reason = reason;
+    }
+    if (!(await patchThisStep(body))) return;
     // Erledigt → weiter zum nächsten offenen Schritt (letzter Schritt bleibt hier stehen und zeigt
     // den neuen Zustand); Wieder-öffnen bleibt auf demselben Schritt.
     if (!wasDone && idx < total - 1) navigate(`#/runs/${run.id}/step/${idx + 2}`);
@@ -784,7 +791,7 @@ async function renderRunDetail(id, { focusId } = {}) {
         <div class="run-head">
           <div>
             <h2>${escapeHtml(run.title)}</h2>
-            <div class="badges" style="margin-top:var(--space-2);">${statusBadge(run)} <span class="muted">Vorlage „${escapeHtml(run.templateName || "gelöscht")}“ v${run.templateVersion}</span></div>
+            <div class="badges" style="margin-top:var(--space-2);">${statusBadge(run)} ${report.changesAfterCompletion ? `<span class="badge badge-warn">! nach Abschluss geändert (${report.changesAfterCompletion})</span>` : ""} <span class="muted">Vorlage „${escapeHtml(run.templateName || "gelöscht")}“ v${run.templateVersion}</span></div>
           </div>
           <div class="actions-right">
             <button class="btn btn-ghost" id="rd-print" title="Nachweis drucken">${ICON_PRINT} Drucken</button>
@@ -796,7 +803,7 @@ async function renderRunDetail(id, { focusId } = {}) {
         <dl class="facts" style="margin-top:var(--space-4);">
           <div class="fact"><dt>Kunde</dt><dd>${escapeHtml(run.customerName || "—")}</dd></div>
           <div class="fact"><dt>Betreff</dt><dd>${escapeHtml(run.subject || "—")}</dd></div>
-          <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} style="max-width:260px;">${assigneeOptions(run.assignee)}</select></dd></div>
+          <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} style="max-width:260px;">${assigneeOptions(run.assignee, run.assigneeGroup)}</select>${run.assigneeGroup ? `<span class="hint">Gruppe ${escapeHtml(run.assigneeGroup)}${run.assignee ? " — von einer Person übernommen" : " — jede Person der Gruppe kann übernehmen"}</span>` : ""}</dd></div>
           <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} style="max-width:200px;"> ${run.overdue ? `<span class="status-warn">! überfällig</span>` : ""}</dd></div>
           <div class="fact"><dt>Ticket</dt><dd><input id="rd-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""} style="max-width:260px;">${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
           ${run.deviceKey ? `<div class="fact"><dt>Gerät</dt><dd><a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId || "")}&device=${escapeHtml(run.deviceKey)}#/geraet" target="_blank" rel="noopener">${escapeHtml(run.deviceName || run.deviceKey)}</a></dd></div>` : ""}
@@ -820,12 +827,53 @@ async function renderRunDetail(id, { focusId } = {}) {
           ${run.steps.map((s) => stepItemHtml(s, locked)).join("")}
         </ol>
       </section>
+
+      <section class="card" style="margin-top:var(--space-5);">
+        <details class="run-history">
+          <summary><h2 style="display:inline;">Verlauf</h2> <span class="muted">${report.events.length} ${report.events.length === 1 ? "Eintrag" : "Einträge"}</span></summary>
+          ${runHistoryHtml(report)}
+        </details>
+      </section>
     </div>
     ${reportHtml(report)}
   `;
   applyProgressWidths(view);
   wireRunDetail(run);
   if (focusId) document.getElementById(focusId)?.focus();
+}
+
+// Verlauf (R2): unveränderliches Ereignisprotokoll des Durchlaufs, älteste zuerst.
+function runHistoryHtml(report) {
+  if (!report.events.length) return `<p class="muted">Noch keine Einträge.</p>`;
+  return `<div class="table-wrap"><table class="data-table">
+    <caption class="sr-only">Verlauf des Durchlaufs</caption>
+    <thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Wer</th><th scope="col">Was</th><th scope="col">Begründung</th></tr></thead>
+    <tbody>${report.events
+      .map(
+        (e) => `<tr${report.run.firstCompletedAt && e.at > report.run.firstCompletedAt ? ' class="after-completion"' : ""}>
+      <td>${fmtDate(e.at)}</td>
+      <td>${escapeHtml(e.actor || "—")}</td>
+      <td>${escapeHtml(e.label)}${e.stepTitle ? ` — ${escapeHtml(e.stepTitle)}` : ""}${e.action === "run_completed" && e.after && e.after.sha256 ? `<span class="row-sub">Prüfsumme ${escapeHtml(e.after.sha256.slice(0, 16))}…</span>` : ""}${auditDiffHtml(e)}</td>
+      <td>${escapeHtml(e.reason || "")}</td>
+    </tr>`
+      )
+      .join("")}</tbody>
+  </table></div>`;
+}
+
+// Zurücksetzen eines abgehakten/übersprungenen Schritts nur mit Begründung (R2).
+async function askReopenReason(step) {
+  const reason = await stackDialog.prompt(
+    `Schritt „${step ? step.title : ""}“ zurücksetzen? Der bisherige Nachweis (wer, wann) bleibt im Verlauf erhalten. Bitte kurz begründen (mindestens 5 Zeichen).`,
+    { title: "Schritt zurücksetzen", confirmLabel: "Zurücksetzen", value: "" }
+  );
+  if (reason == null) return null;
+  const trimmed = String(reason).trim();
+  if (trimmed.length < 5) {
+    await stackDialog.warn("Die Begründung braucht mindestens 5 Zeichen — der Schritt bleibt abgehakt.");
+    return null;
+  }
+  return trimmed;
 }
 
 // Abgebrochen lässt sich wieder aufnehmen, Erledigtes weder abbrechen noch wieder aufnehmen.
@@ -841,8 +889,16 @@ function stepStateClass(s) {
   return "";
 }
 
+function proofLinkHtml(s) {
+  if (!s.proofUrl) return "";
+  // Nur echte Web-Links werden klickbar; alles andere (Ablagepfad, Ticketnummer) bleibt Text.
+  return /^https?:\/\//i.test(s.proofUrl)
+    ? ` — Nachweis: <a href="${escapeHtml(s.proofUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.proofUrl)}</a>`
+    : ` — Nachweis: ${escapeHtml(s.proofUrl)}`;
+}
+
 function stepProofHtml(s) {
-  if (s.done) return `<div class="step-proof">✓ Erledigt von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}</div>`;
+  if (s.done) return `<div class="step-proof">✓ Erledigt von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}${proofLinkHtml(s)}</div>`;
   if (s.skipped) return `<div class="step-proof">→ Übersprungen von <strong>${escapeHtml(s.doneBy || "—")}</strong> am ${fmtDate(s.doneAt)}${s.skipReason ? ` — Grund: ${escapeHtml(s.skipReason)}` : ""}</div>`;
   return "";
 }
@@ -886,8 +942,10 @@ function stepItemHtml(s, locked) {
 // Schrittstatus im Nachweis (server: /api/runs/:id/report liefert erledigt|übersprungen|offen).
 const PRINT_STEP_STATUS = { erledigt: "✓ erledigt", übersprungen: "→ übersprungen", offen: "– offen" };
 
+const SOURCE_LABELS = { manual: "von Hand angelegt", schedule: "Zeitplan", ticket: "aus Ticket" };
 function reportHtml(report) {
   const r = report.run;
+  const afterCompletion = report.events.filter((e) => r.firstCompletedAt && e.at > r.firstCompletedAt && e.action !== "run_status" && e.action !== "run_completed");
   return `<section class="print-only print-report" aria-hidden="true">
     <h1>Nachweis: ${escapeHtml(r.title)}</h1>
     <dl class="print-head">
@@ -895,21 +953,34 @@ function reportHtml(report) {
       <dt>Betreff</dt><dd>${escapeHtml(r.subject || "—")}</dd>
       <dt>Vorlage</dt><dd>${escapeHtml(r.templateName || "—")} (Version ${r.templateVersion})</dd>
       <dt>Zuständig</dt><dd>${escapeHtml(r.assigneeName || "—")}</dd>
+      <dt>Quelle</dt><dd>${escapeHtml(SOURCE_LABELS[report.source] || report.source || "—")}</dd>
+      ${report.ticketRef ? `<dt>Ticket</dt><dd>${escapeHtml(report.ticketRef)}</dd>` : ""}
+      ${report.deviceName ? `<dt>Gerät</dt><dd>${escapeHtml(report.deviceName)}</dd>` : ""}
       <dt>Status</dt><dd>${escapeHtml(STATUS_LABELS[r.status] || r.status)} — ${escapeHtml(r.progress.label)} Schritte abgeschlossen (${r.progress.percent} %)</dd>
       <dt>Fällig am</dt><dd>${fmtDay(r.dueAt)}</dd>
       <dt>Angelegt</dt><dd>${fmtDate(r.createdAt)} von ${escapeHtml(r.createdBy || "—")}</dd>
       <dt>Abgeschlossen</dt><dd>${r.completedAt ? fmtDate(r.completedAt) : "—"}</dd>
+      ${report.completionHash ? `<dt>Prüfsumme</dt><dd>SHA-256 ${escapeHtml(report.completionHash)}</dd>` : ""}
+      ${report.changesAfterCompletion ? `<dt>Hinweis</dt><dd>! Nach dem ersten Abschluss ${report.changesAfterCompletion} ${report.changesAfterCompletion === 1 ? "Änderung" : "Änderungen"} — siehe Protokoll unten</dd>` : ""}
       ${r.notes ? `<dt>Notizen</dt><dd>${escapeHtml(r.notes)}</dd>` : ""}
     </dl>
     <table>
       <caption class="sr-only">Schritte-Nachweis</caption>
-      <thead><tr><th scope="col">Nr.</th><th scope="col">Schritt</th><th scope="col">Status</th><th scope="col">Wer</th><th scope="col">Wann</th><th scope="col">Notiz</th></tr></thead>
+      <thead><tr><th scope="col">Nr.</th><th scope="col">Schritt</th><th scope="col">Status</th><th scope="col">Wer</th><th scope="col">Wann</th><th scope="col">Notiz</th><th scope="col">Nachweis</th></tr></thead>
       <tbody>${report.steps
         .map(
-          (s) => `<tr><td>${s.position}</td><td>${escapeHtml(s.title)}${s.required ? " *" : ""}</td><td>${PRINT_STEP_STATUS[s.status] || PRINT_STEP_STATUS.offen}</td><td>${escapeHtml(s.by || "")}</td><td>${s.at ? fmtDate(s.at) : ""}</td><td>${escapeHtml(s.note || "")}</td></tr>`
+          (s) => `<tr><td>${s.position}</td><td>${escapeHtml(s.title)}${s.required ? " *" : ""}</td><td>${PRINT_STEP_STATUS[s.status] || PRINT_STEP_STATUS.offen}</td><td>${escapeHtml(s.by || "")}</td><td>${s.at ? fmtDate(s.at) : ""}</td><td>${escapeHtml(s.note || "")}</td><td class="print-proof">${escapeHtml(s.proofUrl || "")}</td></tr>`
         )
         .join("")}</tbody>
     </table>
+    ${afterCompletion.length
+      ? `<h2>Änderungen nach Abschluss</h2>
+    <table>
+      <caption class="sr-only">Änderungen nach Abschluss</caption>
+      <thead><tr><th scope="col">Wann</th><th scope="col">Wer</th><th scope="col">Was</th><th scope="col">Begründung</th></tr></thead>
+      <tbody>${afterCompletion.map((e) => `<tr><td>${fmtDate(e.at)}</td><td>${escapeHtml(e.actor || "")}</td><td>${escapeHtml(e.label)}${e.stepTitle ? ` — ${escapeHtml(e.stepTitle)}` : ""}</td><td>${escapeHtml(e.reason || "")}</td></tr>`).join("")}</tbody>
+    </table>`
+      : ""}
     <p class="print-footer">* Pflichtschritt. Gedruckt am ${fmtDate(report.generatedAt)} von ${escapeHtml(report.generatedBy)} — ${escapeHtml(report.brandName)}</p>
     <div class="signature-row">
       <div>Datum, Unterschrift Bearbeiter</div>
@@ -987,13 +1058,31 @@ function wireRunDetail(run) {
     }
   });
 
+  const stepById = (id) => run.steps.find((s) => s.id === id);
   view.querySelectorAll(".step-check").forEach((cb) => {
     cb.addEventListener("change", async () => {
-      const ok = await patchStep(Number(cb.dataset.step), { done: cb.checked });
+      const stepId = Number(cb.dataset.step);
+      const step = stepById(stepId);
+      const body = { done: cb.checked };
+      if (!cb.checked && step && (step.done || step.skipped)) {
+        const reason = await askReopenReason(step);
+        if (reason == null) {
+          cb.checked = true;
+          return;
+        }
+        body.reason = reason;
+      }
+      const ok = await patchStep(stepId, body);
       if (!ok) cb.checked = !cb.checked;
     });
   });
-  view.querySelectorAll(".step-reopen").forEach((btn) => btn.addEventListener("click", () => patchStep(Number(btn.dataset.step), { done: false })));
+  view.querySelectorAll(".step-reopen").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const stepId = Number(btn.dataset.step);
+      const reason = await askReopenReason(stepById(stepId));
+      if (reason != null) patchStep(stepId, { done: false, reason });
+    })
+  );
   view.querySelectorAll(".step-skip").forEach((btn) =>
     btn.addEventListener("click", () => {
       const stepId = Number(btn.dataset.step);
@@ -1472,7 +1561,7 @@ function scheduleTableHtml(schedules, { showTemplate } = {}) {
   if (schedules.length === 0) return `<p class="muted">${showTemplate ? "Kein Zeitplan angelegt." : "Kein Zeitplan — dieser Durchlauf wird nur von Hand gestartet."}</p>`;
   return `<div class="table-wrap"><table class="data-table">
     <caption class="sr-only">Zeitpläne</caption>
-    <thead><tr>${showTemplate ? `<th scope="col">Vorlage</th>` : ""}<th scope="col">Takt</th><th scope="col">Kunden</th><th scope="col">Zuständig</th><th scope="col">Nächster Termin</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <thead><tr>${showTemplate ? `<th scope="col">Vorlage</th>` : ""}<th scope="col">Takt</th><th scope="col">Kunden</th><th scope="col">Zuständig</th><th scope="col">Frist</th><th scope="col">Nächster Termin</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${schedules
       .map(
         (s) => `<tr data-id="${s.id}">
@@ -1480,7 +1569,8 @@ function scheduleTableHtml(schedules, { showTemplate } = {}) {
       <td>${escapeHtml(s.rhythm)}</td>
       <td>${escapeHtml(s.customers.map((c) => c.name).join(", ") || "—")}</td>
       <td>${s.assignee ? `${s.assigneeKind === "group" ? "Gruppe " : ""}${escapeHtml(s.assignee)}` : "—"}</td>
-      <td>${fmtDay(s.nextRunAt)}</td>
+      <td>${s.dueDays} ${s.dueDays === 1 ? "Tag" : "Tage"}${s.skipIfOpen ? `<span class="row-sub">kein Start, solange der vorige offen ist</span>` : ""}</td>
+      <td>${fmtDay(s.nextRunAt)}${(s.skipped || []).map((k) => `<span class="row-sub status-warn">! ${escapeHtml(k.customerName)}: Termin ${fmtDay(k.dueAt)} übersprungen — <a href="#/runs/${k.runId}">vorheriger Durchlauf</a> noch offen</span>`).join("")}</td>
       <td>${s.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Pausiert</span>`}</td>
       <td class="actions">
         <button type="button" class="btn btn-ghost btn-sm sched-edit" data-id="${s.id}">Bearbeiten</button>
@@ -1593,23 +1683,78 @@ async function renderAutomation() {
       <p class="hint" style="margin-top:0;">Passt die Kategorie eines Tickets, schlägt tickets in der Ticketakte vor, diese Vorlage zu starten — nie von selbst, erst auf Klick.</p>
       <div id="auto-rules-body">${ruleTableHtml(ruleData.rules)}</div>
     </section>
+    ${me.isAdmin ? `<section class="card" style="margin-top:var(--space-5);">
+      <h2>Protokoll</h2>
+      <p class="hint" style="margin-top:0;">Wer hat Zeitpläne, Regeln und Vorlagen wann geändert — neueste zuerst.</p>
+      <div id="auto-log-body"><p class="muted">Wird geladen …</p></div>
+    </section>` : ""}
   `;
+  loadAutomationLog();
   const reloadSchedules = async () => {
     const data = await api("/api/schedules");
     const body = document.getElementById("auto-schedules-body");
     body.innerHTML = scheduleTableHtml(data.schedules, { showTemplate: true });
     wireScheduleActions(body, data.schedules, reloadSchedules);
+    loadAutomationLog();
   };
   const reloadRules = async () => {
     const data = await api("/api/rules");
     const body = document.getElementById("auto-rules-body");
     body.innerHTML = ruleTableHtml(data.rules);
     wireRuleActions(body, data.rules, reloadRules);
+    loadAutomationLog();
   };
   wireScheduleActions(document.getElementById("auto-schedules-body"), schedData.schedules, reloadSchedules);
   wireRuleActions(document.getElementById("auto-rules-body"), ruleData.rules, reloadRules);
   document.getElementById("auto-add-schedule").addEventListener("click", () => openScheduleDialog({ onSaved: reloadSchedules }));
   document.getElementById("auto-add-rule").addEventListener("click", () => openRuleDialog({ onSaved: reloadRules }));
+}
+
+const AUDIT_ENTITY_LABELS = { template: "Vorlage", schedule: "Zeitplan", rule: "Regel" };
+const AUDIT_ACTION_LABELS = {
+  template_updated: "geändert", template_archived: "archiviert", template_restored: "wiederhergestellt",
+  schedule_created: "angelegt", schedule_updated: "geändert", schedule_deleted: "gelöscht",
+  rule_created: "angelegt", rule_enabled: "aktiviert", rule_disabled: "deaktiviert", rule_deleted: "gelöscht",
+};
+async function loadAutomationLog() {
+  const body = document.getElementById("auto-log-body");
+  if (!body) return;
+  try {
+    const { events } = await api("/api/audit-log?limit=50");
+    body.innerHTML = events.length
+      ? `<div class="table-wrap"><table class="data-table">
+        <caption class="sr-only">Protokoll der Automatisierung</caption>
+        <thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Wer</th><th scope="col">Was</th></tr></thead>
+        <tbody>${events.map((e) => `<tr><td>${fmtDate(e.at)}</td><td>${escapeHtml(e.actor || "—")}</td><td>${escapeHtml(AUDIT_ENTITY_LABELS[e.entity] || e.entity)} #${e.entityId} ${escapeHtml(AUDIT_ACTION_LABELS[e.action] || e.action)}${auditDiffHtml(e)}</td></tr>`).join("")}</tbody>
+      </table></div>`
+      : `<p class="muted">Noch keine Änderungen protokolliert.</p>`;
+  } catch (err) {
+    body.innerHTML = `<p class="field-error">Protokoll konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+// Vorher/Nachher eines Protokolleintrags als kurze Liste „Feld: alt → neu“.
+const AUDIT_FIELD_LABELS = {
+  assignee: "Zuständig", dueAt: "Fällig", notes: "Notizen", subject: "Betreff", ticketRef: "Ticket", status: "Status",
+  note: "Notiz", proof_url: "Nachweis-Link", skip_reason: "Grund", dueDays: "Frist (Tage)", skipIfOpen: "Stapelschutz",
+  active: "Aktiv", customerIds: "Kunden", interval: "Takt", category: "Kategorie", name: "Name", version: "Version",
+};
+function auditValue(key, v) {
+  if (v == null || v === "") return "—";
+  if (key === "dueAt") return fmtDay(v);
+  if (typeof v === "boolean") return v ? "ja" : "nein";
+  if (Array.isArray(v)) return v.join(", ");
+  if (typeof v === "object") return "…";
+  return String(v);
+}
+function auditDiffHtml(e) {
+  const before = e.before && typeof e.before === "object" ? e.before : {};
+  const after = e.after && typeof e.after === "object" ? e.after : {};
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((k) => AUDIT_FIELD_LABELS[k] && JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+  if (!keys.length) return "";
+  return `<ul class="audit-diff">${keys
+    .map((k) => `<li>${escapeHtml(AUDIT_FIELD_LABELS[k])}: ${k in before ? `<del>${escapeHtml(auditValue(k, before[k]))}</del> → ` : ""}${k in after ? `<ins>${escapeHtml(auditValue(k, after[k]))}</ins>` : "entfernt"}</li>`)
+    .join("")}</ul>`;
 }
 
 function wireRuleActions(container, rules, onChanged) {
@@ -1702,6 +1847,11 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
           <input id="sd-assignee-group" maxlength="120" placeholder="z. B. tool-runbooks" value="${existing && existing.assigneeKind === "group" ? escapeHtml(existing.assignee) : ""}">
         </div>
       </div>
+      <div class="field-row">
+        ${field(`<label for="sd-due-days">Frist je Durchlauf (Tage) *</label>`, `<input id="sd-due-days" type="number" min="1" max="365" required value="${existing && existing.dueDays ? existing.dueDays : 7}" aria-describedby="sd-due-hint">`)}
+      </div>
+      <p class="hint" id="sd-due-hint">Ein gestarteter Durchlauf ist so viele Tage nach dem Termin fällig und wird danach als überfällig gemeldet.</p>
+      <label class="switch-line"><input type="checkbox" role="switch" id="sd-skip-open" ${!existing || existing.skipIfOpen ? "checked" : ""}> Nicht starten, solange der vorige Durchlauf desselben Kunden offen ist</label>
       <fieldset class="field-group">
         <legend>Kunden *</legend>
         <div class="pick-checks">
@@ -1743,6 +1893,8 @@ async function openScheduleDialog({ templateId, templateName, existing, onSaved 
       assigneeKind: kindValue,
       assignee: kindValue === "group" ? overlay.querySelector("#sd-assignee-group").value : overlay.querySelector("#sd-assignee-user").value,
       customerIds: [...overlay.querySelectorAll('input[name="sd-customer"]:checked')].map((el) => Number(el.value)),
+      dueDays: Number(overlay.querySelector("#sd-due-days").value),
+      skipIfOpen: overlay.querySelector("#sd-skip-open").checked,
     };
     const tplId = templateId || Number(overlay.querySelector("#sd-template").value);
     try {

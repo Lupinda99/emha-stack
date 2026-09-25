@@ -361,14 +361,41 @@ async function loadCustomers() {
   if (knownCustomers.length > 0) {
     const group = document.createElement("optgroup");
     group.label = "Kunde";
+    // K1: der Filter trägt die zentrale Kennung, nicht den Namen — Einträge bleiben nach
+    // Umbenennen/Zusammenführen im Kundenstamm zugeordnet (Name steht in data-name).
     for (const c of knownCustomers) {
       const opt = document.createElement("option");
-      opt.value = c.name;
+      opt.value = c.id;
+      opt.dataset.name = c.name;
       opt.textContent = c.number ? `${c.number} · ${c.name}` : c.name;
       group.appendChild(opt);
     }
     filterCustomer.appendChild(group);
   }
+}
+
+// Kundenfilter-Wert → Kennung (Option aus dem Kundenstamm) oder Freitextname (Altbestand,
+// gespeicherte Suchen von früher, Kundenstamm nicht erreichbar).
+function customerFilterId(v) {
+  return v && knownCustomers.some((c) => c.id === v) ? v : "";
+}
+function customerFilterLabel(v) {
+  const c = knownCustomers.find((k) => k.id === v);
+  return c ? c.name : v;
+}
+// Setzt den Filter auf einen Kunden — per Kennung oder (ältere gespeicherte Suchen, Links) per Namen.
+function setCustomerFilter(value) {
+  const v = String(value || "");
+  if (!v || [...filterCustomer.options].some((o) => o.value === v)) {
+    filterCustomer.value = v;
+    return true;
+  }
+  const byName = [...filterCustomer.options].find((o) => o.dataset.name && o.dataset.name.toLowerCase() === v.toLowerCase());
+  if (byName) {
+    filterCustomer.value = byName.value;
+    return true;
+  }
+  return false;
 }
 
 function toggleCustomerRow(visibilitySelect, customerRow) {
@@ -499,7 +526,8 @@ function renderActiveFilters() {
   const customerVal = filterCustomer.value;
   if (customerVal === "__intern__") chips.push({ key: "customer", label: "Nur intern" });
   else if (customerVal === "__alle__") chips.push({ key: "customer", label: "Nur für alle Kunden" });
-  else if (customerVal) chips.push({ key: "customer", label: `Kunde: ${customerVal}` });
+  else if (customerVal === "__inaktiv__") chips.push({ key: "customer", label: "Auch inaktive Kunden" });
+  else if (customerVal) chips.push({ key: "customer", label: `Kunde: ${customerFilterLabel(customerVal)}` });
 
   for (const { key, label } of chips) {
     const chip = document.createElement("span");
@@ -599,7 +627,7 @@ savedSearchSelect.addEventListener("change", () => {
   if (!entry) return;
   searchInput.value = entry.query.q || "";
   filterCategory.value = entry.query.category || "";
-  filterCustomer.value = entry.query.customer || "";
+  setCustomerFilter(entry.query.customer || "");
   runSearch();
   renderTagCloud();
   renderActiveFilters();
@@ -897,6 +925,7 @@ function applyCustomerFilterParam(params) {
   if (v === "__alle__") return params.set("visibility", "alle");
   // Einträge inaktiver Kunden blendet der Server sonst aus.
   if (v === "__inaktiv__") return params.set("inactive", "1");
+  if (customerFilterId(v)) return params.set("customerCentralId", v);
   if (v) return params.set("customer", v);
   if (deepLinkCustomerCentralId) {
     params.set("customerCentralId", deepLinkCustomerCentralId);
@@ -919,18 +948,24 @@ function applyDeepLinkFromLocation() {
   const legacyCentralId = params.get("customerCentralId");
   const entryId = params.get("entry");
   if (resolved && resolved.type === "name") {
-    const hasOption = [...filterCustomer.options].some((o) => o.value === resolved.value);
-    if (hasOption) filterCustomer.value = resolved.value;
+    setCustomerFilter(resolved.value);
   } else if (resolved && resolved.type === "central") {
-    deepLinkCustomerCentralId = resolved.value;
+    // Sichtbar im Filter, wenn der Kunde in der Liste steht; sonst einmaliger Filter wie bisher.
+    if (!setCustomerFilter(resolved.value)) deepLinkCustomerCentralId = resolved.value;
   } else if (legacyCentralId) {
     deepLinkCustomerCentralId = legacyCentralId;
   }
   if (entryId && /^\d+$/.test(entryId)) openDetail(Number(entryId));
 }
+// Kundenrahmen für KI-Suche und Assistent: zentrale Kennung, nur ohne sie der Freitextname.
+function currentCustomerScope() {
+  const v = filterCustomer.value;
+  if (!v || v === "__intern__" || v === "__alle__" || v === "__inaktiv__") return {};
+  return customerFilterId(v) ? { customerCentralId: v } : { customer: v };
+}
 function currentCustomerScopeName() {
   const v = filterCustomer.value;
-  return v && v !== "__intern__" && v !== "__alle__" ? v : "";
+  return v && v !== "__intern__" && v !== "__alle__" && v !== "__inaktiv__" ? customerFilterLabel(v) : "";
 }
 
 const ENTRIES_PAGE_SIZE = 50;
@@ -1514,11 +1549,21 @@ async function openSharePanel(entry) {
   });
   document.getElementById("share-create-btn").addEventListener("click", async () => {
     const raw = document.getElementById("share-expires-input").value.trim();
-    const createRes = await fetch(`/api/entries/${entry.id}/share`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ expires_in_days: raw === "" ? null : Number(raw) }),
-    });
+    const create = (confirmed) =>
+      fetch(`/api/entries/${entry.id}/share`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expires_in_days: raw === "" ? null : Number(raw), confirmed }),
+      });
+    let createRes = await create(false);
+    // Interne und kundenspezifische Einträge: ausdrücklich bestätigen lassen (Server liefert den Grund).
+    if (createRes.status === 409) {
+      const warn = await createRes.json().catch(() => ({}));
+      if (!warn.needsConfirm) return showError(warn.error || "Erstellen fehlgeschlagen");
+      const ok = await stackDialog.confirm(`${warn.error} Trotzdem einen Freigabelink erstellen?`, { title: "Freigabelink bestätigen", confirmLabel: "Trotzdem freigeben" });
+      if (!ok) return;
+      createRes = await create(true);
+    }
     if (createRes.ok) {
       openSharePanel(entry);
     } else {
@@ -1619,6 +1664,8 @@ function editEntry(e) {
       customer: customerName,
       customer_central_id: customerCentralId,
       template: document.getElementById("edit-template").value,
+      // Stand beim Öffnen — hat inzwischen jemand anderes gespeichert, antwortet der Server 409.
+      expected_updated_at: e.updated_at || null,
     };
     if (!payload.title || payload.solution_steps.length === 0) {
       showError("Titel und mindestens ein Lösungsschritt sind Pflicht.");
@@ -1641,6 +1688,13 @@ function editEntry(e) {
       loadCustomers();
       loadTags();
       runSearch();
+    } else if (res.status === 409) {
+      const data = await res.json().catch(() => ({}));
+      const reload = await stackDialog.confirm(`${data.error || "Der Eintrag wurde inzwischen geändert."} Deine Änderungen sind nicht gespeichert — kopiere sie bei Bedarf, bevor du die aktuelle Fassung lädst.`, {
+        title: "Bearbeitungskonflikt",
+        confirmLabel: "Aktuelle Fassung laden",
+      });
+      if (reload) openDetail(e.id);
     } else {
       const data = await res.json().catch(() => ({}));
       showError(data.error || "Speichern fehlgeschlagen");
@@ -1822,6 +1876,62 @@ document.getElementById("review-due-btn").addEventListener("click", () => {
   openReviewDuePanel();
 });
 
+// K1: Kundeneinträge ohne eindeutige Zuordnung zum Kundenstamm. know verknüpft Namen beim Start
+// automatisch, wenn genau ein Kunde passt; Mehrdeutiges/Unbekanntes landet hier zur Klärung (im
+// Eintrag den Kunden aus der Liste wählen und speichern).
+const LINK_REASON_LABELS = { mehrdeutig: "! mehrdeutig", unbekannt: "? unbekannt" };
+async function openCustomerLinksPanel() {
+  const wasOpen = !overlay.classList.contains("hidden");
+  const res = await fetch("/api/customer-links");
+  const data = await res.json().catch(() => ({ issues: [] }));
+  const rows = (data.issues || [])
+    .map(
+      (i) => `
+      <div class="result-row">
+        <span>
+          <button type="button" class="link-btn customer-link-open" data-id="${i.entry_id}">${escapeHtml(i.title)}</button>
+          <span class="muted"> · Kunde „${escapeHtml(i.customer)}“ · ${escapeHtml(LINK_REASON_LABELS[i.reason] || i.reason)}${
+            i.reason === "mehrdeutig" && Array.isArray(i.candidates) && i.candidates.length
+              ? ` (${i.candidates.map((c) => escapeHtml(c.name || c.id)).join(", ")})`
+              : ""
+          }</span>
+        </span>
+      </div>`
+    )
+    .join("");
+  detailContent.innerHTML = `
+    <h2>Kundenzuordnung prüfen</h2>
+    <p class="muted">Kundenspezifische Einträge, deren Kundenname keinem Kunden im Kundenstamm eindeutig zugeordnet werden konnte. Eintrag öffnen, bearbeiten und den Kunden aus der Liste wählen. ${data.autoLinked ? `${data.autoLinked} Einträge wurden per eindeutigem Namen automatisch verknüpft.` : ""}</p>
+    ${meState.isAdmin ? `<p><button type="button" class="btn btn-ghost" id="customer-links-run">Jetzt erneut abgleichen</button></p>` : ""}
+    ${rows || `<p class="muted">✓ Alle Kundeneinträge sind einem Kunden zugeordnet.</p>`}
+  `;
+  detailContent.querySelectorAll(".customer-link-open").forEach((btn) => {
+    btn.addEventListener("click", () => openDetail(Number(btn.dataset.id)));
+  });
+  document.getElementById("customer-links-run")?.addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    const r = await fetch("/api/customer-links/run", { method: "POST" });
+    const result = await r.json().catch(() => ({}));
+    if (!r.ok) showError(result.error || "Abgleich fehlgeschlagen");
+    else if (result.skipped) stackDialog.warn("Der Kundenstamm ist gerade nicht erreichbar — nichts geändert.");
+    else stackDialog.notice(`${result.linked} verknüpft, ${result.issues} weiterhin unklar.`);
+    openCustomerLinksPanel();
+    runSearch();
+  });
+  if (!wasOpen) {
+    detailPreviouslyFocused = document.activeElement;
+    overlay.classList.remove("hidden");
+  }
+  if (detailKeydownHandler) overlay.removeEventListener("keydown", detailKeydownHandler);
+  detailKeydownHandler = makeDialogKeydownHandler(overlay, closeDetailOverlay);
+  overlay.addEventListener("keydown", detailKeydownHandler);
+  detailClose.focus();
+}
+document.getElementById("customer-links-btn").addEventListener("click", () => {
+  closeToolsMenu();
+  openCustomerLinksPanel();
+});
+
 // Prüfintervalle je Kategorie -- fehlt eine Zeile serverseitig, kommt "12" als Vorgabe zurück
 // (siehe /api/review-intervals in server.js), kein separater "noch nicht konfiguriert"-Zustand hier.
 async function openReviewIntervalsPanel() {
@@ -1889,6 +1999,18 @@ function closeToolsMenu() {
   if (btn) btn.focus();
 }
 
+// Rückmeldung nach einem Import: auch fehlerhafte Zeilen mit Grund (Validierung vor dem Speichern).
+function importSummary(data) {
+  let text = `${data.imported} Einträge importiert.`;
+  if (data.skipped) text += ` ${data.skipped} übersprungen (Titel bereits vorhanden).`;
+  if (data.invalid) {
+    text += ` ${data.invalid} nicht übernommen (ungültig)`;
+    if (Array.isArray(data.errors) && data.errors.length) text += `: ${data.errors.slice(0, 5).map((e) => `${e.row} — ${e.error}`).join("; ")}`;
+    text += ".";
+  }
+  return text;
+}
+
 document.getElementById("import-trigger").addEventListener("click", () => {
   closeToolsMenu();
   importFile.click();
@@ -1909,7 +2031,7 @@ importFile.addEventListener("change", async () => {
     openImportPreview(data.candidates, data.truncated, data.cached);
     return;
   }
-  stackDialog.notice(`${data.imported} Einträge importiert.` + (data.skipped ? ` ${data.skipped} übersprungen (Titel bereits vorhanden).` : ""));
+  stackDialog.notice(importSummary(data));
   runSearch();
 });
 
@@ -1957,7 +2079,7 @@ function openImportPreview(candidates, truncated, cached) {
     });
     const data = await res.json();
     if (res.ok) {
-      stackDialog.notice(`${data.imported} Einträge importiert.` + (data.skipped ? ` ${data.skipped} übersprungen (Titel bereits vorhanden).` : ""));
+      stackDialog.notice(importSummary(data));
       closeDetailOverlay();
       runSearch();
     } else {
@@ -2010,7 +2132,7 @@ aiSearchBtn.addEventListener("click", async () => {
     const res = await fetch("/api/assistant", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, customer: currentCustomerScopeName() }),
+      body: JSON.stringify({ question, ...currentCustomerScope() }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -2162,7 +2284,7 @@ assistantForm.addEventListener("submit", async (ev) => {
     const res = await fetch("/api/assistant", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, history: chatHistory.slice(-6), customer: currentCustomerScopeName() }),
+      body: JSON.stringify({ question, history: chatHistory.slice(-6), ...currentCustomerScope() }),
     });
     const data = await res.json();
     typing.remove();

@@ -16,7 +16,8 @@ const path = require("path");
 // SETTINGS_INTERNAL_SECRET nicht mehr -- es darf nur noch den einen engen Pfad
 // POST /api/internal/portal/login-mail mit seinem eigenen PORTAL_API_SECRET ansprechen
 // (lib/login-mail-client.js, kein stack-mail.js mehr).
-const APPS = ["tickets", "status", "share", "doku", "go", "runbooks", "sites"];
+// emergency seit der Tiefe-Runde 2026-09-26 (monatliche Sammelmail emergency.review_due).
+const APPS = ["tickets", "status", "share", "doku", "go", "runbooks", "sites", "emergency"];
 const CANONICAL = path.join(__dirname, "..", "client", "stack-mail.js");
 const REPO = path.join(__dirname, "..", "..");
 

@@ -42,6 +42,14 @@ test("erster Lauf legt alles an, zweiter Lauf ändert nichts", () => {
   };
   const musterbau = computeCompleteness(load("Musterbau GmbH"));
   assert.equal(musterbau.percent, 100, "Musterbau ist vollständig");
+  // E1: Musterbau ist freigegeben, und die Freigabe entspricht dem angelegten Stand.
+  const releases = require("../lib/releases");
+  const mb = db.prepare("SELECT * FROM customers WHERE name = ?").get("Musterbau GmbH");
+  const rel = db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ?").all(mb.id);
+  assert.equal(rel.length, 1);
+  assert.equal(rel[0].version_label, "2.1");
+  const data = load("Musterbau GmbH");
+  assert.equal(releases.releaseStatus(rel[0], releases.contentHash({ customer: mb, ...data })).current, true);
   const praxis = computeCompleteness(load("Zahnarztpraxis Dr. Beispiel"));
   assert.ok(praxis.percent >= 50 && praxis.percent <= 70, `Praxis etwa 60 %, ist ${praxis.percent}`);
   const kanzlei = load("Kanzlei Muster & Partner");

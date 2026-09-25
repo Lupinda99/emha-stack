@@ -22,11 +22,15 @@ Ausführung für einen Kunden.
    geschätzte Minuten und ob er Pflicht ist.
 2. **Durchläufe** → „+ Durchlauf“: Vorlage, Kunde, Betreff (etwa der Name der neuen Mitarbeiterin),
    Zuständige Person, Fälligkeitsdatum.
-3. Im Durchlauf Schritte **abhaken**, Notizen je Schritt schreiben. Pflichtschritte lassen sich nur
-   mit Begründung überspringen.
-4. Sind alle Schritte erledigt oder übersprungen, ist der Durchlauf automatisch „Erledigt“.
-5. **Nachweis drucken**: Kunde, Betreff, Vorlagenversion und je Schritt wer, wann und welche Notiz,
-   mit Unterschriftszeilen.
+3. Im Durchlauf Schritte **abhaken**, Notizen und einen Nachweis-Link je Schritt eintragen.
+   Pflichtschritte lassen sich nur mit Begründung überspringen. Einen abgehakten Schritt wieder zu
+   öffnen geht nur mit Begründung; der vorige Stand bleibt im **Verlauf** stehen.
+4. Sind alle Schritte erledigt oder übersprungen, ist der Durchlauf automatisch „Erledigt“. Dieser
+   Stand wird festgeschrieben. Ändert danach noch jemand etwas, zeigt der Durchlauf „nach Abschluss
+   geändert“.
+5. **Nachweis drucken**: Kunde, Betreff, Vorlagenversion, Quelle, Ticket, Gerät und je Schritt wer,
+   wann, welche Notiz und welcher Nachweis-Link, dazu Änderungen nach Abschluss und
+   Unterschriftszeilen.
 
 Ein Durchlauf ist eine **Kopie** der Vorlage. Änderst du die Vorlage später, ändern sich laufende
 Durchläufe nicht.
@@ -38,7 +42,15 @@ Durchläufe nicht.
 
 - **Zeitplan** an einer Vorlage (wöchentlich, monatlich, quartalsweise, jährlich) mit einem oder
   mehreren Kunden: zum Termin entsteht je Kunde ein Durchlauf, die Zuständigen bekommen eine Mail.
-  Der Reiter **Automatisierung** zeigt alle Zeitpläne mit dem nächsten Termin.
+  Der Reiter **Automatisierung** zeigt alle Zeitpläne mit dem nächsten Termin und ein Protokoll,
+  wer daran etwas geändert hat.
+  - **Frist je Durchlauf** (Vorgabe 7 Tage): so lange nach dem Termin ist der Durchlauf fällig,
+    danach gilt er als überfällig.
+  - **Zuständig** ist eine Person oder eine Gruppe. Einen Gruppen-Durchlauf sieht jedes Mitglied
+    unter „Meine Durchläufe“, bis jemand ihn übernimmt.
+  - **„Nicht starten, solange der vorige Durchlauf offen ist“** (Vorgabe an): ist der letzte
+    Durchlauf für den Kunden noch offen, entsteht kein zweiter. Der Zeitplan zeigt den
+    übersprungenen Termin, die Übersicht meldet „Vorheriger Durchlauf noch offen“.
 - **Regel „Ticket-Kategorie → Vorlage“**: passt die Kategorie eines Tickets, schlägt der Service
   Desk in der Ticketakte vor, das Runbook zu starten. Gestartet wird nur auf Klick, der Durchlauf
   ist dann mit dem Ticket verknüpft.

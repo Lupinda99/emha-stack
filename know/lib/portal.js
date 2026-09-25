@@ -174,7 +174,9 @@ function createPortalStore(pool) {
   }
 
   // Alles, was der Nutzer sieht: globale Bereiche zuerst, dann die eigenen; mit Inhalt.
-  async function load(user) {
+  // `trashed`: Kennungen der Kunden im zentralen Papierkorb — deren Einträge fallen aus dem Portal
+  // (vorher blieb wenigstens der Titel sichtbar).
+  async function load(user, { trashed } = {}) {
     const { rows: secRows } = await pool.query(
       `SELECT s.*, (h.username IS NOT NULL) AS hidden
          FROM portal_sections s
@@ -186,7 +188,7 @@ function createPortalStore(pool) {
     const ids = secRows.map((r) => r.id);
     const { rows: itemRows } = ids.length
       ? await pool.query(
-          `SELECT i.*, e.title AS entry_title, e.category AS entry_category
+          `SELECT i.*, e.title AS entry_title, e.category AS entry_category, e.customer_central_id AS entry_customer_central_id
              FROM portal_items i LEFT JOIN entries e ON e.id = i.entry_id
             WHERE i.section_id = ANY($1::int[])
             ORDER BY i.position, i.id`,
@@ -194,7 +196,10 @@ function createPortalStore(pool) {
         )
       : { rows: [] };
     const bySection = new Map(ids.map((id) => [id, []]));
-    for (const r of itemRows) bySection.get(r.section_id).push(itemRow(r));
+    for (const r of itemRows) {
+      if (r.entry_customer_central_id && trashed && trashed.has(String(r.entry_customer_central_id))) continue;
+      bySection.get(r.section_id).push(itemRow(r));
+    }
     return secRows.map((r) => ({ ...sectionRow(r), hidden: !!r.hidden, items: bySection.get(r.id) || [] }));
   }
 

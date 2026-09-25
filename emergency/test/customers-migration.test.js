@@ -36,7 +36,7 @@ test("migrate() ist idempotent und ergänzt central_id/number/active/central_ver
   assert.equal(row.central_id, null);
 
   const versions = db.prepare("SELECT version FROM schema_version ORDER BY version").all().map((r) => r.version);
-  assert.deepEqual(versions, [1, 2, 3]);
+  assert.deepEqual(versions, [1, 2, 3, 4, 5]);
 });
 
 // Migration 3 (Paket K, 2026-09-24): source_key/source_url an contacts/systems, plus
@@ -98,4 +98,40 @@ test("Insert im Stil der Bibliothek (nur name/central_id/number/active/central_v
   const row = db.prepare("SELECT * FROM customers WHERE id = ?").get(info.lastInsertRowid);
   assert.equal(row.created_at, null);
   assert.equal(row.central_id, "central-9");
+});
+
+test("Migration v5: Altbestand mit „Freigegeben durch“ bekommt eine übernommene Alt-Freigabe, die aktuell ist", () => {
+  const Database = require("better-sqlite3");
+  const { migrate } = require("../lib/db");
+  const releases = require("../lib/releases");
+  const db = new Database(":memory:");
+  migrate(db);
+  db.prepare("DELETE FROM schema_version WHERE version = 5").run();
+  const now = Date.now();
+  const withApproval = db.prepare("INSERT INTO customers (name, address, created_at) VALUES ('Alt GmbH', 'Weg 1', ?)").run(now).lastInsertRowid;
+  const without = db.prepare("INSERT INTO customers (name, created_at) VALUES ('Ohne GmbH', ?)").run(now).lastInsertRowid;
+  db.prepare("INSERT INTO handbook_meta (customer_id, version, approved_by, last_reviewed_at, valid_until) VALUES (?, '2.1', 'GF Alt', ?, '2099-01-01')").run(withApproval, Date.UTC(2026, 5, 1));
+  db.prepare("INSERT INTO handbook_meta (customer_id, version, approved_by) VALUES (?, '1.0', '  ')").run(without);
+  db.prepare("INSERT INTO contacts (customer_id, role, name, phone, order_index, is_primary) VALUES (?, 'Bereitschaft', 'Anna', '0731 1', 0, 1)").run(withApproval);
+
+  migrate(db);
+  const rel = db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ?").all(withApproval);
+  assert.equal(rel.length, 1);
+  assert.equal(rel[0].version_label, "2.1");
+  assert.equal(rel[0].approved_by, "GF Alt");
+  assert.equal(rel[0].approved_on, "2026-06-01");
+  assert.match(rel[0].note, /übernommen/);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM handbook_releases WHERE customer_id = ?").get(without).n, 0);
+  // Dieselbe Prüfsumme wie der Server (loadAll: is_primary als Boolean) → Status „aktuell“.
+  const customer = db.prepare("SELECT * FROM customers WHERE id = ?").get(withApproval);
+  const data = {
+    contacts: db.prepare("SELECT * FROM contacts WHERE customer_id = ?").all(withApproval).map((c) => ({ ...c, is_primary: !!c.is_primary })),
+    systems: [],
+    scenarios: [],
+    meta: db.prepare("SELECT * FROM handbook_meta WHERE customer_id = ?").get(withApproval),
+  };
+  assert.equal(releases.releaseStatus(rel[0], releases.contentHash({ customer, ...data })).current, true);
+  // Idempotent: kein zweiter Lauf, keine doppelte Freigabe.
+  migrate(db);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM handbook_releases").get().n, 1);
 });

@@ -7,6 +7,7 @@
 
 const { getDb } = require("./lib/db");
 const { STANDARD_SCENARIOS } = require("./lib/templates");
+const releases = require("./lib/releases");
 
 const HELP = `Demo-Seed für emergency
 
@@ -106,6 +107,12 @@ function run({ dryRun = false } = {}) {
   const insertScenario = db.prepare("INSERT INTO scenarios (customer_id, kind, title, immediate_steps, dont_do, escalation, order_index) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const insertMeta = db.prepare("INSERT INTO handbook_meta (customer_id, version, valid_until, approved_by, last_reviewed_at, storage_note, custom_intro) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const insertRevision = db.prepare("INSERT INTO revisions (customer_id, actor, summary, created_at) VALUES (?, ?, ?, ?)");
+  // Demo-Kunden mit „Freigegeben durch“ bekommen eine echte Freigabe (E1), damit die Demo den
+  // Status „✓ freigegeben“ zeigt statt „noch nicht freigegeben“.
+  const insertRelease = db.prepare(
+    `INSERT INTO handbook_releases (customer_id, version_no, version_label, approved_by, approved_on, note, released_by, released_at, content_hash, snapshot_json, snapshot_sha256)
+     VALUES (?, 1, ?, ?, ?, 'Demo-Freigabe', 'Demo-Seed', ?, ?, ?, ?)`
+  );
 
   const tx = db.transaction(() => {
     for (const def of DEMO_CUSTOMERS) {
@@ -127,6 +134,18 @@ function run({ dryRun = false } = {}) {
       def.scenarios.forEach((s, i) => insertScenario.run(customerId, s.kind, s.title, s.immediate_steps, s.dont_do, s.escalation, i));
       insertMeta.run(customerId, def.meta.version, def.meta.valid_until, def.meta.approved_by, def.meta.last_reviewed_at, def.meta.storage_note, def.meta.custom_intro);
       insertRevision.run(customerId, "Demo-Seed", `Kunde „${def.name}“ mit Demo-Daten angelegt`, now);
+      if (def.meta.approved_by) {
+        const customer = db.prepare("SELECT * FROM customers WHERE id = ?").get(customerId);
+        const data = {
+          contacts: db.prepare("SELECT * FROM contacts WHERE customer_id = ? ORDER BY order_index, id").all(customerId),
+          systems: db.prepare("SELECT * FROM systems WHERE customer_id = ? ORDER BY restart_order, id").all(customerId),
+          scenarios: db.prepare("SELECT * FROM scenarios WHERE customer_id = ? ORDER BY order_index, id").all(customerId),
+          meta: db.prepare("SELECT * FROM handbook_meta WHERE customer_id = ?").get(customerId),
+        };
+        const snapshot = JSON.stringify({ customer: { name: customer.name, address: customer.address }, ...data, revisions: [] });
+        insertRelease.run(customerId, def.meta.version, def.meta.approved_by, new Date(def.meta.last_reviewed_at || now).toISOString().slice(0, 10), now,
+          releases.contentHash({ customer, ...data }), snapshot, releases.sha256(snapshot));
+      }
     }
   });
   tx();
