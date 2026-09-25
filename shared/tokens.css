@@ -2199,7 +2199,7 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   position: absolute;
   inset: 0;
 }
-.data-table tbody tr:has(> :is(td, th) > .row-link) :where(button, input, select, a:not(.row-link)) {
+.data-table tbody tr:has(> :is(td, th) > .row-link) :where(button:not(.row-link), input, select, a:not(.row-link)) {
   position: relative;
   z-index: 1;
 }
@@ -2218,7 +2218,7 @@ button.row-link {
    gebunden, damit ein .row-link ohne diesen Rahmen weiter keine Fläche aufspannt (siehe oben). */
 :where(.list-row, .board-card, .card)[data-row-menu]:has(.row-link) { position: relative; cursor: pointer; }
 :where(.list-row, .board-card, .card)[data-row-menu]:has(.row-link) .row-link::after { content: ""; position: absolute; inset: 0; }
-:where(.list-row, .board-card, .card)[data-row-menu]:has(.row-link) :where(button, input, select, a:not(.row-link)) { position: relative; z-index: 1; }
+:where(.list-row, .board-card, .card)[data-row-menu]:has(.row-link) :where(button:not(.row-link), input, select, a:not(.row-link)) { position: relative; z-index: 1; }
 
 /* --- Zeilenmenü (shared/row-menu.js) -----------------------------------------
    Rechtsklick und „⋯" öffnen dasselbe Menü. Die Zeile, zu der es gehört, bleibt markiert, damit

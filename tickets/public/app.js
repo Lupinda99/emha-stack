@@ -1563,6 +1563,8 @@ function wireBoard() {
     card.addEventListener("dragend", () => card.classList.remove("is-dragging"));
 
     card.addEventListener("keydown", (e) => {
+      // Tasten auf dem „⋯"-Knopf in der Karte gehören dem Knopf, nicht der Karte.
+      if (e.target !== card) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
         const base = boardPending && boardPending.ticketId === id ? boardPending.status : from;

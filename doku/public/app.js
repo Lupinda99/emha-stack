@@ -5187,6 +5187,10 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // Geräteakte eine eigene Seite (echter Link, Strg-Klick = neuer Tab), ein IT-Benutzer seine
   // Detailansicht, alles andere öffnet im Bearbeiten-Dialog. Ohne Schreibrecht gibt es dort nichts
   // zu öffnen — die Felder, die in der Tabelle fehlen, zeigt das Zeilenmenü.
+  // Ohne Schreibrecht, Detailfelder und Einzelaktionen hätte das Zeilenmenü nichts zu zeigen — dann
+  // auch kein „⋯", das ins Leere klickt.
+  const rowMenuHasEntries =
+    meState.canWrite || compactFields.length > 0 || rowActions.length > 0 || rt.key === "general-devices" || rt.key === "users";
   function recordNameHtml(item) {
     const label = escapeHtml(item[rt.nameField] || rt.entityLabel || "—");
     if (rt.key === "general-devices") {
@@ -5333,7 +5337,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
           ${meState.canWrite ? `<td class="select-cell"><input type="checkbox" class="rt-select"></td>` : ""}
           ${columns.map((c) => cellHtml(c.field, item)).join("")}
           <td class="row-menu-cell">${
-            window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${item[rt.nameField] || rt.entityLabel}`) : ""
+            window.stackRowMenu && rowMenuHasEntries
+              ? window.stackRowMenu.buttonHtml(`Aktionen für ${item[rt.nameField] || rt.entityLabel}`)
+              : ""
           }</td>
         </tr>`
       )
