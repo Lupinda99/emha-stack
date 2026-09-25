@@ -161,7 +161,7 @@ function render() {
   }
   const recent = getRecentHosts();
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerk-Diagnose</h1></div></div>
+    <div class="view-header"><div><h1>Netzwerkanalyse</h1></div></div>
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
@@ -390,7 +390,7 @@ let watchlistMe = null;
 
 async function renderWatchlistTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerk-Diagnose</h1></div></div>
+    <div class="view-header"><div><h1>Netzwerkanalyse</h1></div></div>
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
@@ -722,7 +722,7 @@ function buildBatchCsv(results, checks) {
 
 async function renderBatchTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerk-Diagnose</h1></div></div>
+    <div class="view-header"><div><h1>Netzwerkanalyse</h1></div></div>
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
@@ -846,7 +846,7 @@ function renderHistoryCompare(el, data) {
 
 async function renderHistoryTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerk-Diagnose</h1></div></div>
+    <div class="view-header"><div><h1>Netzwerkanalyse</h1></div></div>
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">

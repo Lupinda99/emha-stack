@@ -24,7 +24,7 @@ const EVENTS = [
   { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan)", audience: "Zuständige Person/Gruppe des Zeitplans, sonst tool-runbooks", mail: true },
 ];
 
-const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiübergabe", runbooks: "Prozessvorlagen" };
+const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks" };
 
 const BY_EVENT = new Map(EVENTS.map((e) => [e.event, e]));
 

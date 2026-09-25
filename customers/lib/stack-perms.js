@@ -26,7 +26,7 @@
 const CATALOG = [
   {
     app: "tickets",
-    label: "Service Desk (Tickets)",
+    label: "Service Desk",
     groups: [
       {
         label: "Tickets",
@@ -76,7 +76,7 @@ const CATALOG = [
   },
   {
     app: "doku",
-    label: "IT-Dokumentation",
+    label: "Dokumentation",
     groups: [
       {
         label: "Dokumentation",

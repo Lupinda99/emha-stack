@@ -38,7 +38,7 @@ const MODULES = [
   // know: die bestehende /api/internal/search ist bewusst OHNE Sichtbarkeitsfilter (nur für
   // tickets als Backend) — die Console benutzt die gefilterte Schwesterroute (Sicherheitsbericht 3.2).
   { slug: "know", label: "Wissen", group: "service", authGroup: "tool-know", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"], searchPath: "/api/internal/console-search" },
-  { slug: "emergency", label: "Notfallkarte", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
+  { slug: "emergency", label: "Notfallhandbuch", group: "service", authGroup: "tool-emergency", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
 
   { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
 
@@ -61,7 +61,7 @@ const MODULES = [
   { slug: "go", label: "Kampagnen", group: "toolbox", authGroup: "tool-go", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"] },
   { slug: "sites", label: "Websites", group: "toolbox", authGroup: "tool-sites", policy: "group", customerAware: false, capabilities: [] },
   // profile hat keinen Blueprint-Eintrag: die Selbstauskunft steht jedem offen.
-  { slug: "profile", label: "Profil", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
+  { slug: "profile", label: "Mein Profil", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
   // settings (2026-09-23): offen für alle (eigene Benachrichtigungen); Admin-Bereiche prüft die App.
   { slug: "settings", label: "Einstellungen", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
 ];

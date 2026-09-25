@@ -1,0 +1,83 @@
+// Eine App heißt überall gleich und trägt überall dasselbe Zeichen (Nutzerwunsch 2026-09-25:
+// Navigation oben und Dashboard nannten dieselbe App verschieden, mit anderem Symbol).
+//
+// Die eine Liste der Namen ist APP_NAMES in shared/links.js. Gegen sie geprüft:
+//   - Kacheln im Dashboard (Name, Favoriten-Beschriftung, Zeichen = ICONS["app-<slug>"] der Shell)
+//   - Servertabelle der Console (customers/lib/console/modules.js)
+//   - Kacheln der Kundenakte (customers/lib/apps.js), Modulgruppen in den Einstellungen
+//   - Kopfzeile „Marke / App“ jeder App: data-brand="app" mit dem Namen als Vorgabetext
+// Bei Rot den Namen an der abweichenden Stelle angleichen, nicht diese Prüfung.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const ROOT = path.join(__dirname, "..", "..");
+const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
+
+// links.js im Sandkasten ausführen und window.stack.appNames abgreifen.
+function appNames() {
+  const sandbox = {
+    window: {},
+    location: { hostname: "know.example.test" },
+    document: { documentElement: { hasAttribute: () => false, dataset: {} }, readyState: "loading", addEventListener() {} },
+  };
+  vm.runInNewContext(read("shared/links.js"), sandbox);
+  return sandbox.window.stack.appNames;
+}
+
+function shellIcons() {
+  const src = read("shared/app-shell.js");
+  const icons = {};
+  for (const m of src.matchAll(/^\s+"app-([\w-]+)": '(.*)',$/gm)) icons[m[1]] = m[2];
+  return icons;
+}
+
+const NAMES = appNames();
+
+test("Dashboard-Kacheln: Name und Zeichen wie in der Shell", () => {
+  const icons = shellIcons();
+  const cards = read("dashboard/index.html").split('<article class="app-card"').slice(1);
+  assert.ok(cards.length >= 15, "Kacheln gefunden");
+  for (const card of cards) {
+    const slug = card.match(/data-slug="([\w-]+)"/)[1];
+    assert.ok(NAMES[slug], `${slug} fehlt in APP_NAMES (shared/links.js)`);
+    const name = card.match(/<h3 class="name"[^>]*>([^<]*)<\/h3>/)[1];
+    assert.equal(name, NAMES[slug], `Kachel ${slug}`);
+    assert.ok(card.includes(`aria-label="${NAMES[slug]} als Favorit speichern"`), `Favoriten-Beschriftung ${slug}`);
+    const svg = card.match(/<span class="app-icon-box"><svg[^>]*>([\s\S]*?)<\/svg>/)[1];
+    assert.equal(icons[slug], svg, `Zeichen ${slug}: Dashboard und ICONS["app-${slug}"] in shared/app-shell.js`);
+  }
+});
+
+test("Servertabelle, Kundenakte und Einstellungen nennen die Apps wie APP_NAMES", () => {
+  const lists = {
+    "customers/lib/console/modules.js": read("customers/lib/console/modules.js"),
+    "customers/lib/apps.js": read("customers/lib/apps.js"),
+    "settings/lib/authentik/modules.js": read("settings/lib/authentik/modules.js"),
+  };
+  for (const [file, src] of Object.entries(lists)) {
+    const rows = [...src.matchAll(/\{ slug: "([\w-]+)", label: "([^"]+)"/g)];
+    assert.ok(rows.length > 3, `${file}: Einträge gefunden`);
+    for (const [, slug, label] of rows) assert.equal(label, NAMES[slug], `${file}: ${slug}`);
+  }
+});
+
+test("Kopfzeile jeder App: Name aus APP_NAMES über data-brand=\"app\"", () => {
+  const files = fs
+    .readdirSync(ROOT)
+    .map((d) => path.join(d, "public", "index.html"))
+    .filter((f) => fs.existsSync(path.join(ROOT, f)));
+  let checked = 0;
+  for (const f of files) {
+    const html = read(f);
+    const crumb = html.match(/<span class="brand">[\s\S]*?<span class="sep">\/<\/span>(<a[^>]*>[^<]*<\/a>)/);
+    if (!crumb) continue;
+    const slug = html.match(/data-app="([\w-]+)"/)[1];
+    assert.match(crumb[1], /data-brand="app"/, `${f}: App-Name in der Kopfzeile ohne data-brand="app"`);
+    assert.ok(crumb[1].includes(`>${NAMES[slug]}</a>`), `${f}: Vorgabetext „${NAMES[slug]}“`);
+    checked++;
+  }
+  assert.ok(checked >= 15, `Kopfzeilen geprüft: ${checked}`);
+});

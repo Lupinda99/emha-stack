@@ -62,23 +62,29 @@
   })();
 
   // --- Bereiche ------------------------------------------------------------
+  // Namen kommen aus der einen Liste in shared/links.js (window.stack.appNames) — dieselben wie
+  // auf den Dashboard-Kacheln und in der Kopfzeile jeder App. Zeichen: ICONS["app-<slug>"] unten,
+  // gleich den Kachel-Zeichen im Dashboard (scripts/test/app-names.test.js hält beides gleich).
+  function appLabel(slug) {
+    return window.stack && typeof window.stack.appName === "function" ? window.stack.appName(slug) : slug;
+  }
   // Die Reihenfolge ist der Arbeitstag: erst was anliegt (Übersicht), dann für
   // wen (Kunden), dann die Arbeit selbst. "Dokumentation" und nicht "doku/RMM":
   // in der Leiste steht der Fachbegriff, nicht der Name des Dienstes.
   const CORE = [
-    { slug: "dashboard", label: "Übersicht", customerAware: false, icon: "grid" },
-    { slug: "customers", label: "Kunden", customerAware: true, icon: "users" },
-    { slug: "tickets", label: "Service Desk", customerAware: true, icon: "inbox" },
-    { slug: "doku", label: "Dokumentation", customerAware: true, icon: "book" },
-    { slug: "status", label: "Monitoring", customerAware: true, icon: "activity" },
-    { slug: "runbooks", label: "Runbooks", customerAware: true, icon: "checklist" },
-    { slug: "know", label: "Wissen", customerAware: true, icon: "bulb" },
+    { slug: "dashboard", label: appLabel("dashboard"), customerAware: false, icon: "grid" },
+    { slug: "customers", label: appLabel("customers"), customerAware: true, icon: "app-customers" },
+    { slug: "tickets", label: appLabel("tickets"), customerAware: true, icon: "app-tickets" },
+    { slug: "doku", label: appLabel("doku"), customerAware: true, icon: "app-doku" },
+    { slug: "status", label: appLabel("status"), customerAware: true, icon: "app-status" },
+    { slug: "runbooks", label: appLabel("runbooks"), customerAware: true, icon: "app-runbooks" },
+    { slug: "know", label: appLabel("know"), customerAware: true, icon: "app-know" },
   ];
 
   // Diese Liste ist ein NOTVORRAT für den statischen Modus, keine Wahrheit.
-  // Sobald /api/console/nav antwortet, gelten Beschriftung, Adresse und
-  // customerAware von dort (`customers/lib/console/modules.js` ist die eine
-  // Quelle), und Module, die der Server kennt und diese Liste nicht, kommen
+  // Sobald /api/console/nav antwortet, gelten Adresse und customerAware von
+  // dort (`customers/lib/console/modules.js`); die Namen kommen immer aus
+  // shared/links.js (gleiche Werte, per Test gebunden). Module, die der Server kennt und diese Liste nicht, kommen
   // über extraServerModules() trotzdem ins Werkzeugmenü. Sonst verschwindet
   // beim nächsten neuen Modul wieder eine ganze App aus der Oberfläche — so
   // geschehen mit `emergency`, der Notfallkarte, die ausgerechnet im Notfall
@@ -90,17 +96,17 @@
   // statischen Modus ehrlich; im angereicherten Modus gewinnt weiterhin der
   // Server, die Angleichung dort ist ein eigener Punkt (Review 1, B9).
   const TOOLBOX = [
-    { slug: "emergency", label: "Notfallkarte", customerAware: true },
-    { slug: "lookup", label: "Netzabfrage", customerAware: false },
-    { slug: "pass", label: "Passwörter", customerAware: false },
-    { slug: "share", label: "Dateiübergabe", customerAware: false },
-    { slug: "speak", label: "Ansagen", customerAware: true },
-    { slug: "convert", label: "Umwandeln", customerAware: false },
-    { slug: "labels", label: "Etiketten", customerAware: true },
-    { slug: "go", label: "Kampagnen", customerAware: true },
-    { slug: "sites", label: "Websites", customerAware: false },
-    { slug: "profile", label: "Mein Profil", customerAware: false },
-    { slug: "settings", label: "Einstellungen", customerAware: false },
+    { slug: "emergency", label: appLabel("emergency"), customerAware: true },
+    { slug: "lookup", label: appLabel("lookup"), customerAware: false },
+    { slug: "pass", label: appLabel("pass"), customerAware: false },
+    { slug: "share", label: appLabel("share"), customerAware: false },
+    { slug: "speak", label: appLabel("speak"), customerAware: true },
+    { slug: "convert", label: appLabel("convert"), customerAware: false },
+    { slug: "labels", label: appLabel("labels"), customerAware: true },
+    { slug: "go", label: appLabel("go"), customerAware: true },
+    { slug: "sites", label: appLabel("sites"), customerAware: false },
+    { slug: "profile", label: appLabel("profile"), customerAware: false },
+    { slug: "settings", label: appLabel("settings"), customerAware: false },
   ];
 
   const GROUP_LABELS = {
@@ -135,6 +141,24 @@
     star: '<polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"></polygon>',
     warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>',
     close: '<line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>',
+    // Zeichen der Apps — wörtlich wie auf den Dashboard-Kacheln.
+    "app-customers": '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path>',
+    "app-tickets": '<path d="M22 12h-6l-2 3h-4l-2-3H2"></path><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>',
+    "app-doku": '<rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line>',
+    "app-know": '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>',
+    "app-runbooks": '<polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>',
+    "app-status": '<path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>',
+    "app-emergency": '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line>',
+    "app-pass": '<circle cx="7.5" cy="15.5" r="5.5"></circle><path d="M21 2l-9.6 9.6"></path><path d="M15.5 7.5l3 3L22 7l-3-3"></path>',
+    "app-share": '<circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>',
+    "app-convert": '<path d="M17 1l4 4-4 4"></path><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><path d="M7 23l-4-4 4-4"></path><path d="M21 13v2a4 4 0 0 1-4 4H3"></path>',
+    "app-lookup": '<circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>',
+    "app-speak": '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>',
+    "app-go": '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>',
+    "app-labels": '<rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><line x1="14" y1="14" x2="21" y2="14"></line><line x1="14" y1="21" x2="21" y2="21"></line><line x1="17.5" y1="14" x2="17.5" y2="21"></line>',
+    "app-sites": '<rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><circle cx="6.5" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle><circle cx="9" cy="6.5" r="0.6" fill="currentColor" stroke="none"></circle>',
+    "app-profile": '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>',
+    "app-settings": '<circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>',
   };
   function icon(name, size, filled) {
     const px = size || 16;
@@ -213,6 +237,9 @@
     return slug === "dashboard" ? stack.url() : stack.url(slug);
   }
   function moduleLabel(slug, fallback) {
+    if (window.stack && window.stack.appNames && Object.prototype.hasOwnProperty.call(window.stack.appNames, slug)) {
+      return window.stack.appNames[slug];
+    }
     if (nav && Array.isArray(nav.modules)) {
       const m = nav.modules.find((x) => x && x.slug === slug && typeof x.label === "string" && x.label);
       if (m) return m.label;
@@ -583,9 +610,9 @@
   }
 
   function toolboxRow(mod, isFav) {
-    const row = el('<div class="shell-menu-row"><a class="account-item"></a></div>');
+    const row = el('<div class="shell-menu-row"><a class="account-item shell-app-item">' + icon("app-" + mod.slug, 18) + "<span></span></a></div>");
     const a = row.querySelector(".account-item");
-    a.textContent = moduleLabel(mod.slug, mod.label);
+    a.querySelector("span").textContent = moduleLabel(mod.slug, mod.label);
     a.setAttribute("href", withCustomer(moduleUrl(mod.slug), moduleCustomerAware(mod.slug, mod.customerAware)));
     if (mod.slug === appSlug) a.setAttribute("aria-current", "page");
     // Favoriten gibt es nur mit Prefs-Speicher. Ohne API wäre der Stern ein
@@ -1383,9 +1410,9 @@
     releaseTrap();
   }
 
-  function sheetLink(label, href, current) {
-    const a = el('<a class="sheet-item"></a>');
-    a.textContent = label;
+  function sheetLink(label, href, current, slug) {
+    const a = el('<a class="sheet-item">' + (slug ? icon(slug === "dashboard" ? "grid" : "app-" + slug, 18) : "") + "<span></span></a>");
+    a.querySelector("span").textContent = label;
     a.setAttribute("href", href);
     if (current) a.setAttribute("aria-current", "page");
     return a;
@@ -1408,7 +1435,7 @@
     CORE.forEach((m) => {
       if (!moduleAllowed(m.slug)) return;
       coreSec.appendChild(
-        sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), m.slug === appSlug)
+        sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), m.slug === appSlug, m.slug)
       );
     });
     body.appendChild(coreSec);
@@ -1419,7 +1446,8 @@
       const link = sheetLink(
         moduleLabel(m.slug, m.label),
         withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)),
-        m.slug === appSlug
+        m.slug === appSlug,
+        m.slug
       );
       if (!apiAvailable) {
         toolSec.appendChild(link);
@@ -1442,7 +1470,7 @@
       const recSec = el('<div class="sheet-section"><div class="section-label">Zuletzt</div></div>');
       recent.forEach((m) => {
         recSec.appendChild(
-          sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), false)
+          sheetLink(moduleLabel(m.slug, m.label), withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)), false, m.slug)
         );
       });
       body.appendChild(recSec);

@@ -19,7 +19,7 @@ const MODULES = [
   { slug: "doku", label: "Dokumentation", open: false },
   { slug: "know", label: "Wissen", open: false },
   { slug: "runbooks", label: "Runbooks", open: true },
-  { slug: "emergency", label: "Notfallkarte", open: true },
+  { slug: "emergency", label: "Notfallhandbuch", open: true },
   { slug: "status", label: "Monitoring", open: true },
   { slug: "go", label: "Kampagnen", open: false },
   { slug: "speak", label: "Ansagen", open: false },

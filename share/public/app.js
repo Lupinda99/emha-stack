@@ -362,7 +362,7 @@ function currentQueueOptions() {
 
 function render() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Datei-Freigabe</h1><p>Dateien senden oder anfordern, Link erhalten, an Kunden schicken statt E-Mail-Anhang.</p></div></div>
+    <div class="view-header"><div><h1>Dateiversand</h1><p>Dateien senden oder anfordern, Link erhalten, an Kunden schicken statt E-Mail-Anhang.</p></div></div>
     <div class="card">
       ${createTabsHtml()}
       ${renderCreatePanel()}

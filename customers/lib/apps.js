@@ -17,7 +17,7 @@ const COCKPIT_APPS = [
   { slug: "doku", label: "Dokumentation" },
   { slug: "status", label: "Monitoring" },
   { slug: "runbooks", label: "Runbooks" },
-  { slug: "emergency", label: "Notfallkarte" },
+  { slug: "emergency", label: "Notfallhandbuch" },
   { slug: "know", label: "Wissen" },
   { slug: "go", label: "Kampagnen" },
   // speak hat seit dem 21.09. einen funktionierenden summary-Endpunkt (speak/server.js), war
@@ -25,7 +25,7 @@ const COCKPIT_APPS = [
   { slug: "speak", label: "Ansagen" },
   // Ausbau-Runde 2026-09-24 "Rückverweise": share bekam noch nie eine Kundenstamm-Anbindung --
   // die Kachel zeigt die Zahl aktiver Freigaben dieses Kunden (share/server.js summary-Route).
-  { slug: "share", label: "Freigaben" },
+  { slug: "share", label: "Dateiversand" },
 ];
 
 function summaryPath(centralId) {

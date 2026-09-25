@@ -29,7 +29,13 @@
 //   <span data-brand="wordmark-suffix">.app</span>→ Rest von BRAND_NAME hinter dem Wordmark
 //   <span data-brand="name">emha.app</span>       → BRAND_NAME
 //   <span data-brand="tagline">…</span>           → BRAND_TAGLINE
-//   <html data-app="doku">                         → document.title = "doku · BRAND_NAME"
+//   <span data-brand="app">know</span>            → Name der App aus APP_NAMES („Wissen“)
+//   <html data-app="doku">                         → document.title = "Dokumentation · BRAND_NAME"
+//
+// APP_NAMES ist die EINE Liste der Namen, wie sie überall erscheinen: Kopfzeile, Navigation,
+// Werkzeugmenü, Dashboard-Kacheln, Fenstertitel (Nutzerwunsch 2026-09-25: „überall gleich nennen“).
+// Die Servertabelle customers/lib/console/modules.js und die Kacheln in dashboard/index.html
+// müssen dieselben Namen tragen — scripts/test/app-names.test.js prüft das in jeder CI.
 (function () {
   const brandEnv = (window.stackBrand && typeof window.stackBrand === "object") ? window.stackBrand : {};
   const root = document.documentElement;
@@ -48,6 +54,30 @@
   const wordmark = (brandEnv.wordmark && String(brandEnv.wordmark).trim()) || name.split(".")[0];
   const tagline = brandEnv.tagline ? String(brandEnv.tagline) : "";
   const wordmarkSuffix = name.startsWith(wordmark) ? name.slice(wordmark.length) : "";
+
+  const APP_NAMES = Object.freeze({
+    dashboard: "Übersicht",
+    customers: "Kunden",
+    tickets: "Service Desk",
+    doku: "Dokumentation",
+    runbooks: "Runbooks",
+    know: "Wissen",
+    emergency: "Notfallhandbuch",
+    status: "Monitoring",
+    lookup: "Netzwerkanalyse",
+    pass: "Passwörter",
+    share: "Dateiversand",
+    speak: "Ansagen",
+    convert: "Umwandeln",
+    labels: "Etiketten",
+    go: "Kampagnen",
+    sites: "Websites",
+    profile: "Mein Profil",
+    settings: "Einstellungen"
+  });
+  function appName(slug) {
+    return Object.prototype.hasOwnProperty.call(APP_NAMES, slug) ? APP_NAMES[slug] : slug;
+  }
 
   function url(app) {
     return app ? `https://${app}.${domain}` : `https://${domain}`;
@@ -84,6 +114,7 @@
         case "wordmark-suffix": node.textContent = wordmarkSuffix; break;
         case "name": node.textContent = name; break;
         case "tagline": node.textContent = tagline; break;
+        case "app": node.textContent = appName(root.dataset.app); break;
         default: break;
       }
     });
@@ -93,10 +124,10 @@
     if (root.hasAttribute("data-no-title")) return;
     const app = root.dataset.app;
     if (isApex) document.title = name;
-    else if (app) document.title = `${app} · ${name}`;
+    else if (app) document.title = `${appName(app)} · ${name}`;
   }
 
-  window.stack = Object.freeze({ domain, name, wordmark, tagline, url, auth, links: LINKS, apply, applyTitle });
+  window.stack = Object.freeze({ domain, name, wordmark, tagline, url, auth, links: LINKS, apply, applyTitle, appNames: APP_NAMES, appName });
 
   function init() {
     apply(document);

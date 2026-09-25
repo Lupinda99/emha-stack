@@ -263,7 +263,7 @@ async function renderList() {
   const visible = showInactive ? customers : customers.filter((c) => c.active);
   view.innerHTML = `
     <div class="view-header">
-      <h1>IT-Notfallhandbuch</h1>
+      <h1>Notfallhandbuch</h1>
       <div class="cluster">
         ${hasInactive ? `<label class="cluster" style="font-size:var(--fs-sm)"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
         <button type="button" class="btn btn-primary" id="customer-new">Kunde anlegen</button>
