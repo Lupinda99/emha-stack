@@ -37,7 +37,8 @@ feinere Rechtestufe.
 
 - Aufbau nach UI-Playbook: fünf Reiter (Übersicht, Links, Kampagnen, Mailings, Live), Pixel,
   Bilder, Dateien, Websites und Einstellungen im Mehr-Menü.
-- Listen mit Suche, Sortierung (Neueste, Meiste Treffer, Name), Archiv und dem Schalter
+- Listen seitenweise (100 je Abruf, „Weitere laden"; API `limit`/`offset`, Antwort mit `total`)
+  mit Suche, Sortierung (Neueste, Meiste Treffer, Name), Archiv und dem Schalter
   „Inaktive Kunden" — Träger von Kunden mit Status „inaktiv" im Kundenstamm sind sonst
   ausgeblendet, Kunden im Papierkorb immer. Der Kundenname in der Zeile ist der aktuelle aus dem
   Kundenstamm (auch nach Umbenennen oder Zusammenführen).
@@ -49,7 +50,12 @@ feinere Rechtestufe.
   Links (nur mit Einwilligung des Besuchers).
 - Mailings: Platzhalter, Empfängerliste mit Status je Person, Hinweis „vermutlich weitergeleitet"
   (mehrere Nicht-Bot-Treffer mit unterschiedlichem Land/System/Browser), ZIP-Export.
-- CSV-Export der Treffer.
+- CSV-Export der Treffer. Zellen, die mit `=`, `+`, `-`, `@`, Tab oder CR beginnen, bekommen ein
+  führendes Hochkomma (Schutz vor Formel-Injektion aus Referrer, Stadt, Bot-Grund); reine Zahlen
+  bleiben unverändert.
+- Löschen eines Trägers entfernt seine Treffer mit (die Rückfrage sagt das), erst danach die
+  hochgeladene Datei. Kunde bei Anlage/Änderung gegen den Kundenstamm geprüft; Träger von Kunden im
+  Papierkorb lassen sich weder ändern noch archivieren oder löschen (404).
 
 ## Erweiterte Link-Einstellungen (Ausbau 2026-09-24)
 
@@ -114,6 +120,13 @@ Postgres-Datenbank `go` (Träger, `hits`, Besucher, Mailings) und Volume `go_upl
 Bilder und Dateien) — beides im stackweiten Backup. Gespeichert werden bewusst auch die rohe
 IP-Adresse und ein Besucher-Cookie `_gv` (400 Tage); das muss in der Datenschutzerklärung des
 Absenders stehen. Die Seite `/datenschutz` von go lässt sich in den Einstellungen anpassen.
+
+**Aufbewahrung** (Einstellungen, Standard „unbegrenzt"; 30/90/365 Tage): ein täglicher Lauf
+(`lib/retention.js`) leert bei älteren Treffern die rohe IP, die IP-Koordinaten, die
+GPS-Koordinaten und die Geräte-Merkmale des Browsers (`hits.client`), dazu `first_ip`/`last_ip`
+der Besucher nach erstem bzw. letztem Besuch. Land, Stadt, Provider, Browser und Betriebssystem
+bleiben. Einstellungen ändern dürfen nur Mitglieder von `admins` (`PUT /api/settings` → 403
+sonst); alle anderen sehen sie schreibgeschützt.
 
 ## Demo-Daten
 

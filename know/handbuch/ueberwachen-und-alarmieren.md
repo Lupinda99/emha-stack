@@ -74,28 +74,40 @@ fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des
 1. **Alarme** → Kanal anlegen: Microsoft Teams, Slack, Discord, Webhook oder E-Mail (E-Mail nur mit
    eingerichtetem Mailversand).
 2. Danach eine **Regel**: welcher Monitor (oder alle) an welchen Kanal meldet, auf Wunsch mit
-   Eskalationsfrist und Wiederholung.
-3. Mit einer echten Störung oder einem Test-Monitor prüfen, ob die Meldung ankommt. Das
-   **Änderungslog** im Reiter Alarme zeigt jeden gesendeten Alarm und jede Bedienhandlung.
+   Eskalationsfrist und Wiederholung. Regeln lassen sich über „Bearbeiten“ ändern.
+3. Mit einer echten Störung oder einem Test-Monitor prüfen, ob die Meldung ankommt. Jede Meldung
+   enthält einen Link direkt auf den Monitor. Das **Änderungslog** im Reiter Alarme zeigt jeden
+   gesendeten Alarm, jede Bedienhandlung und gelöschte Monitore.
+
+> [!hinweis] Sobald du einen Alarm **quittierst**, hören Wiederholung und Eskalation auf, bis die
+> Quittierung abläuft oder der Monitor wieder da ist. Im Wartungsfenster gilt dasselbe.
 
 # Geplante Arbeiten und Störungsmeldungen
 
 - **Wartungsfenster** (einmalig oder wöchentlich, je Monitor oder Kunde): in dieser Zeit gibt es
   keine Alarme, und die Zeit zählt nicht gegen die Verfügbarkeit. Vor jedem geplanten Neustart
-  anlegen.
+  anlegen. Die Uhrzeit wöchentlicher Fenster gibst du in deutscher Ortszeit ein, Sommer- und
+  Winterzeit werden berücksichtigt; ein Fenster darf über Mitternacht gehen. Ältere Fenster mit
+  dem Zusatz „UTC“ laufen noch in Weltzeit, bei Bedarf neu anlegen.
 - **Störungsmeldung**: für alles, was kein Monitor sieht. Sie erscheint mit Verlauf
   (untersucht → Ursache erkannt → wird beobachtet → behoben) auf der Statusseite des Kunden.
 
 # Statusseite für Kunden
 
 Unter **Kunden-Seiten** bekommt ein Kunde eine öffentliche Statusseite mit ausgewählten Monitoren,
-90 Tagen Verlauf, offenen Störungen und Wartungsfenstern, oben mit seinem Logo. Den Link geben wir
-dem Kunden. Wird er weitergereicht, lässt er sich zurückziehen und neu erzeugen.
+90 Tagen Verlauf, offenen Störungen und Wartungsfenstern, oben mit seinem Logo. Auswählen lassen
+sich nur Monitore dieses Kunden oder ohne Kunde. Den Link geben wir dem Kunden. Wird er
+weitergereicht, lässt er sich zurückziehen und neu erzeugen.
 
 # Berichte
 
 **Berichte** erstellt je Kunde und Zeitraum einen Verfügbarkeitsbericht als Vorschau oder PDF,
-etwa für das Quartalsgespräch.
+etwa für das Quartalsgespräch. Die Vorlagen sind der letzte abgeschlossene **Kalendermonat** und
+das letzte **Kalenderquartal**; beim freien Zeitraum zählt der Bis-Tag mit.
+
+> [!hinweis] Ein Gerät mit privater Adresse (192.168…, 10…) lässt sich nicht aus der
+> Dokumentation als Ping-Monitor anlegen — das Monitoring prüft aus dem Internet. Solche Geräte
+> überwacht der RMM-Agent.
 
 # DMARC-Berichte
 

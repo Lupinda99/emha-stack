@@ -170,14 +170,26 @@ Alarme aus. Jeder Wechsel nach „gestört" öffnet einen Vorfall, jede Erholung
 
 Kanäle: Microsoft Teams, Slack, Discord, allgemeiner Webhook, E-Mail (nur wenn SMTP konfiguriert
 ist). Regeln gelten für einen Monitor oder für alle; sie kennen eine Eskalationsfrist und eine
-Wiederholung. Das **Änderungslog** im Reiter „Alarme" zeigt gesendete Alarme *und* jede
+Wiederholung (ganze Minuten, 1 bis 10080) und lassen sich bearbeiten (`PUT /api/alert-rules/:id`).
+Kanal und Monitor einer Regel werden beim Speichern geprüft. **Quittierte Alarme und Alarme in
+einem aktiven Wartungsfenster werden weder wiederholt noch eskaliert**; eine befristete
+Quittierung zählt nur bis zu ihrem Ablauf. Jede Nachricht trägt den Deep-Link auf den Monitor
+(„Öffnen: …") und die Zeit in Europe/Berlin; der allgemeine Webhook bekommt zusätzlich
+`monitorId`, `customerCentralId`, `url` und `severity` (`critical`/`warning`/`ok`/`info`).
+Kanäle, Regeln und Wartungsfenster werden nur nach Rückfrage gelöscht.
+
+Das **Änderungslog** im Reiter „Alarme" zeigt gesendete Alarme *und* jede
 Bedienhandlung an einem Alarm (Quittieren, Quittierung aufheben, Zuständigkeit, Eskalation,
-Ticketbezug) mit Zeitpunkt, Person und Erfolg.
+Ticketbezug) mit Zeitpunkt, Person und Erfolg, dazu gelöschte Monitore (Name, Art, Ziel, wer).
 
 ### Wartungsfenster, Störungsmeldungen, Statusseiten, Berichte
 
 Wartungsfenster einmalig oder wöchentlich, je Monitor oder je Kunde; Prüfungen darin zählen nicht
-in die Verfügbarkeit und lösen keine Alarme aus. Manuelle Störungsmeldungen mit Statusverlauf
+in die Verfügbarkeit und lösen keine Alarme aus. Wöchentliche Fenster werden in Ortszeit
+eingegeben und in der Zeitzone des Fensters gerechnet (Spalte `tz`, neue Fenster
+`Europe/Berlin`, per `Intl` in `lib/maintenance.js` — der Container setzt kein `TZ`). Fenster, die
+vor dem 26.09.2026 angelegt wurden, rechnen weiter in UTC und tragen in der Liste den Zusatz
+„UTC". Ein Fenster darf über Mitternacht und über das Wochenende hinaus laufen. Manuelle Störungsmeldungen mit Statusverlauf
 (untersucht / Ursache erkannt / wird beobachtet / behoben) erscheinen auf der Kundenstatusseite.
 Öffentliche Statusseiten `/p/<Token>` zeigen nur ausgewählte Monitore, 90 Tage Verlaufsbalken und
 offene Störungen; der Token lässt sich zurückziehen. Oben steht — sofern hinterlegt — das Logo des
@@ -185,8 +197,15 @@ Kunden (aus dem Kundenstamm, folgt automatisch mit); unten optional „betreut v
 des IT-Betriebs (Einstellungen → Unternehmen), je Seite an-/abschaltbar
 („Logo-Einstellungen" im Reiter „Kunden-Seiten"). Beide Bilder kommen ausschließlich über den
 Token-Pfad (`/p/<Token>/logo`, `/p/<Token>/operator-logo`), nie über eine Kunden-ID — so verrät
-die öffentliche Seite nie, welcher zentrale Kunde dahintersteht. SLA-Berichte je Kunde und
-Zeitraum als Vorschau oder PDF, mit denselben Logos wie die anderen PDFs des Stacks.
+die öffentliche Seite nie, welcher zentrale Kunde dahintersteht. Eine Kundenseite zeigt nur
+Monitore dieses Kunden oder ohne Kunde (gemeinsame Infrastruktur) — andere werden beim Speichern
+abgelehnt; eine Seite ohne Kunde zeigt keine kundenweiten Wartungsfenster. SLA-Berichte je Kunde
+und Zeitraum als Vorschau oder PDF, mit denselben Logos wie die anderen PDFs des Stacks. Die
+Vorlagen sind **Kalendermonat** und **Kalenderquartal** (der jeweils letzte abgeschlossene), ein
+freier Zeitraum schließt den Bis-Tag ein; Zeiten im PDF stehen in Europe/Berlin.
+
+`customerId` und `monitorId` aus Formularen werden vor dem Speichern geprüft: unbekannt oder
+Kunde im Papierkorb ergibt 400 statt eines Datenbankfehlers.
 
 ### Kundenstamm
 
@@ -213,14 +232,22 @@ mehreren Zielen (IP/Hostname) auf einmal — für die Karte „Überwachung" der
 doku's Geräteliste (ein Sammelaufruf für alle Zeilen einer Seite statt eines Aufrufs je Zeile;
 höchstens 10 Ziele reichen für ein einzelnes Gerät, die Liste braucht mehr). `POST
 /api/internal/monitors/from-device` legt aus doku's „In status überwachen" einen Ping-Monitor auf
-die IP/den Hostnamen eines Geräts an — dieselbe Idempotenz wie `…/from-lookup` (gleiche Art +
-gleiches Ziel liefert den vorhandenen Monitor statt eines zweiten).
+die IP/den Hostnamen eines Geräts an. Private/LAN-Adressen und öffentlich nicht auflösbare Namen
+lehnt die Route mit **422** (`code: "private-target"`) und dem Hinweis auf den RMM-Agenten ab —
+status prüft aus dem Internet, ein solcher Monitor stünde sonst dauerhaft auf „gestört".
+Dubletten werden **je Kunde** erkannt (gleiche Art + gleiches Ziel + gleicher Kunde liefert den
+vorhandenen Monitor), bei `…/from-lookup` ebenso; ein Kunde im Papierkorb ergibt 409.
 
 **Ereignisse**: bei jedem Zustandswechsel legt status ein Ereignis nach `stack.event/1` in eine
 lokale Outbox und schickt es an den Kundenstamm — `monitor.failed`, `monitor.recovered` und
 `backup.heartbeat.missed` (letzteres für Heartbeat-Monitore). Ohne
 `CUSTOMERS_INTERNAL_SECRET` passiert nichts; ein Ereignis kann nie eine Prüfung oder eine
 Änderung scheitern lassen.
+
+**Monitorliste**: `GET /api/monitors` filtert in SQL (`kind`, `locked`, `customerId`, `q` für Name
+oder Ziel) und holt Zustand und Verfügbarkeit gesammelt (zwei gruppierte Abfragen statt acht je
+Monitor). Optional seitenweise mit `limit` (1–500) und `offset`, Antwort mit `total`;
+`summary=0` lässt die Verfügbarkeit weg (Auswahlfelder).
 
 **Deep-Links**: `#/monitors?customer=<centralId>` filtert die Monitorliste auf einen Kunden,
 `#/monitors?monitor=<id>` öffnet die Detailansicht. Der Kundenparameter wird auch aus
@@ -277,7 +304,13 @@ unterscheidbar von „gibt es nicht".
 
 SQLite unter `STATUS_DATA_DIR/status.db` (WAL). Schema und Migrationen in `lib/db.js`, nummeriert
 und idempotent; angewendete Migrationen werden nie geändert. Rohprüfungen (`checks_raw`) bleiben
-30 Tage und werden stündlich zu `checks_hourly` verdichtet (366 Tage). Vorfälle, Alarmprotokoll,
+30 Tage und werden stündlich zu `checks_hourly` verdichtet (366 Tage). Die Verdichtung merkt sich
+einen Wasserstand (`meta.compacted_until`): jede volle Stunde wird genau einmal verdichtet, und
+jede Rechnung trennt an diesem Wasserstand zwischen Stundenwerten und Rohzeilen — auch ein
+SLA-Bericht für einen längst vergangenen Monat stimmt. Migration 10 (26.09.2026) hat die zuvor
+mehrfach aufaddierten Stundenwerte repariert: Stunden mit noch vorhandenen Rohzeilen exakt neu
+aufgebaut, ältere auf höchstens 3600/Intervall Prüfungen je Stunde normiert (das Verhältnis
+gut/gesamt bleibt, nur das Gewicht wird korrigiert). Vorfälle, Alarmprotokoll,
 Wartungsfenster, Störungsmeldungen und Statusseiten bleiben unbegrenzt.
 
 Das Volume gehört ins Backup; ohne `status.db` sind Verlaufs- und Verfügbarkeitsdaten weg, die
