@@ -22,9 +22,10 @@ const EVENTS = [
   { event: "doku.rmm_report_monthly", app: "doku", label: "RMM-Monatsbericht (PDF)", audience: "Alle mit Zugriff auf die Dokumentation", mail: false },
   { event: "share.activity", app: "share", label: "Aktivität an meiner Freigabe", audience: "Ersteller der Freigabe", mail: true },
   { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan)", audience: "Zuständige Person/Gruppe des Zeitplans, sonst alle mit Zugriff auf Runbooks", mail: true },
+  { event: "emergency.review_due", app: "emergency", label: "Notfallhandbücher fällig (monatlich: abgelaufen, läuft bald ab, Prüfung überfällig)", audience: "Alle mit Zugriff auf das Notfallhandbuch", mail: false },
 ];
 
-const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks" };
+const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks", emergency: "Notfallhandbuch" };
 
 const BY_EVENT = new Map(EVENTS.map((e) => [e.event, e]));
 

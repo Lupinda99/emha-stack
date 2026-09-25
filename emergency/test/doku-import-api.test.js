@@ -255,6 +255,39 @@ test("doku-import/status: erste Prüfung ohne frühere Übernahme -> changed:tru
   assert.equal(after2.data.changed, true);
 });
 
+test("E2: Teilübernahme — abgewählte Einträge bleiben als offen gemeldet, lokale Nachbearbeitung eines übernommenen Eintrags nicht", async () => {
+  const created = await call("POST", "/api/customers", { name: "Teilübernahme GmbH" });
+  const id = created.data.id;
+  const preview = await call("GET", `/api/customers/${id}/doku-import/preview`);
+  const contactKeys = preview.data.contacts.map((c) => `contacts:${c.source_key}`);
+  const systemKeys = preview.data.systems.map((s) => `systems:${s.source_key}`);
+  assert.ok(systemKeys.length >= 2, "Stub liefert mehrere Systeme");
+
+  // Nur die Kontakte übernehmen, Systeme bewusst abwählen.
+  const applied = await call("POST", `/api/customers/${id}/doku-import/apply`, { keys: contactKeys });
+  assert.equal(applied.data.openCount, systemKeys.length);
+  const status = await call("GET", `/api/customers/${id}/doku-import/status`);
+  assert.equal(status.data.changed, true, "Hinweis verschwindet nicht nach Teilübernahme");
+  assert.equal(status.data.openCount, systemKeys.length);
+
+  // Lokale Nachbearbeitung eines übernommenen Kontakts: doku unverändert -> nicht offen.
+  const contact = (await call("GET", `/api/customers/${id}/contacts`)).data.contacts[0];
+  await call("PUT", `/api/customers/${id}/contacts/${contact.id}`, { role: contact.role, name: contact.name, phone: "0731 9999999", phone_alt: contact.phone_alt, email: contact.email });
+  const status2 = await call("GET", `/api/customers/${id}/doku-import/status`);
+  assert.equal(status2.data.openCount, systemKeys.length);
+
+  // Rest übernehmen -> nichts mehr offen.
+  const rest = await call("POST", `/api/customers/${id}/doku-import/apply`, { keys: systemKeys });
+  assert.equal(rest.data.openCount, 0);
+  const status3 = await call("GET", `/api/customers/${id}/doku-import/status`);
+  assert.equal(status3.data.changed, false);
+
+  // Das Protokoll nennt die übernommenen Einträge.
+  const revs = (await call("GET", `/api/customers/${id}/revisions`)).data.revisions;
+  const imp = revs.find((r) => r.entity === "import");
+  assert.ok(imp.after.eintraege.length >= 1);
+});
+
 test("doku-import/status: Fehler/Timeout bei doku -> kein Hinweis statt Blockade (checked:false, HTTP 200)", async () => {
   // Ein Kunde, dessen central_id nie erfolgreich als Pfad beim Stub landet, weil wir hier direkt
   // gegen den 500-Pfad des Stubs testen: eine eigene Kundenzeile mit central_id "kaputt" simulieren

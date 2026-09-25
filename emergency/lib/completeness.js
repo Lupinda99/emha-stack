@@ -29,7 +29,11 @@ function validUntilInFuture(validUntil, now) {
   return Number.isFinite(endOfDay) && endOfDay > now;
 }
 
-function computeCompleteness({ contacts = [], systems = [], scenarios = [], meta = null } = {}, now = Date.now()) {
+// `release` (optional, vom Server aus lib/releases.js releaseStatus()): { released, current }. Seit
+// der Freigabe mit festgeschriebenem Versionsstand (E1) zählt nicht mehr, dass „Freigegeben durch“
+// irgendwann eingetragen wurde, sondern dass die freigegebene Fassung dem aktuellen Stand entspricht.
+// Ohne `release` (Aufrufer ohne Freigabe-Daten) gilt die alte Regel „Freigegeben durch gesetzt“.
+function computeCompleteness({ contacts = [], systems = [], scenarios = [], meta = null, release = null } = {}, now = Date.now()) {
   const items = [];
   items.push({ key: "contacts_min", label: "Mindestens zwei Kontakte", ok: contacts.length >= 2 });
   items.push({ key: "contact_oncall", label: "Ein Kontakt mit Bereitschaft (Rolle enthält „Bereitschaft“)", ok: contacts.some((c) => isOnCallRole(c.role)) });
@@ -42,7 +46,15 @@ function computeCompleteness({ contacts = [], systems = [], scenarios = [], meta
     items.push({ key: `scenario_${req.kind}`, label: req.label, ok: scenarios.some((s) => s.kind === req.kind) });
   }
   items.push({ key: "valid_until", label: "Gültig bis liegt in der Zukunft", ok: validUntilInFuture(meta && meta.valid_until, now) });
-  items.push({ key: "approved_by", label: "Freigegeben durch ist gesetzt", ok: hasText(meta && meta.approved_by) });
+  if (release) {
+    items.push({
+      key: "release_current",
+      label: release.released ? "Freigegebene Fassung entspricht dem aktuellen Stand" : "Handbuch freigegeben",
+      ok: !!(release.released && release.current),
+    });
+  } else {
+    items.push({ key: "approved_by", label: "Freigegeben durch ist gesetzt", ok: hasText(meta && meta.approved_by) });
+  }
 
   const okCount = items.filter((i) => i.ok).length;
   const percent = Math.round((okCount / items.length) * 100);

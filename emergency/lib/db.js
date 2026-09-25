@@ -141,6 +141,52 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Tiefe-Runde 2026-09-26 (Pakete E1/E2), nur ADD COLUMN und neue Tabellen:
+  //   - revisions.entity/entity_id/before_json/after_json: Änderungsprotokoll mit alten und neuen
+  //     Werten (Alteinträge behalten nur ihren Satz, die neuen Spalten bleiben dort NULL).
+  //   - handbook_releases: festgeschriebene Freigaben (Inhalt als JSON + SHA-256, Prüfsumme des
+  //     Inhalts zum Vergleich mit dem aktuellen Stand). Kein UNIQUE(customer_id, version_no): eine
+  //     Kundenzusammenführung hängt die Freigaben beider Kunden an einen (customers-sync refs).
+  //   - doku_import_keys: übernommener doku-Stand je Eintrag (Hinweis „N Änderungen offen“).
+  //   - reminder_log: welche Sammelmail schon verschickt wurde (einmal je Monat).
+  {
+    version: 4,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE revisions ADD COLUMN entity TEXT NOT NULL DEFAULT '';
+        ALTER TABLE revisions ADD COLUMN entity_id INTEGER;
+        ALTER TABLE revisions ADD COLUMN before_json TEXT;
+        ALTER TABLE revisions ADD COLUMN after_json TEXT;
+        CREATE TABLE IF NOT EXISTS handbook_releases (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          version_no INTEGER NOT NULL,
+          version_label TEXT NOT NULL,
+          approved_by TEXT NOT NULL,
+          approved_on TEXT,
+          note TEXT NOT NULL DEFAULT '',
+          released_by TEXT NOT NULL DEFAULT '',
+          released_at INTEGER NOT NULL,
+          content_hash TEXT NOT NULL,
+          snapshot_json TEXT NOT NULL,
+          snapshot_sha256 TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_handbook_releases_customer ON handbook_releases(customer_id, released_at);
+        CREATE TABLE IF NOT EXISTS doku_import_keys (
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          key TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          imported_at INTEGER NOT NULL,
+          imported_by TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (customer_id, key)
+        );
+        CREATE TABLE IF NOT EXISTS reminder_log (
+          key TEXT PRIMARY KEY,
+          sent_at INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 function migrate(db) {
