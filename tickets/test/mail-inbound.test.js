@@ -210,7 +210,8 @@ test("mxAuthenticated(): dmarc=pass reicht; dkim=pass nur mit passender Domain; 
 test("Antwort auf ein gelöstes Ticket öffnet es wieder", async () => {
   const t0 = (await call("GET", "/api/tickets?q=Monitor flackert")).data.tickets[0];
   await call("PATCH", `/api/tickets/${t0.id}`, { body: { status: "geloest" } });
-  const result = await deliver({ subject: `[T-${t0.number}] Monitor flackert`, messageId: "<m5@x.example>", body: "Leider doch nicht gelöst." });
+  // Nur ein authentifizierter Absender darf den Status ändern (Opus-Review portal-rechte).
+  const result = await deliver({ subject: `[T-${t0.number}] Monitor flackert`, messageId: "<m5@x.example>", body: "Leider doch nicht gelöst.", extraHeaders: ["Authentication-Results: mx.example; dmarc=pass header.from=musterbau.example"] });
   assert.equal(result.action, "kommentar");
   const t = (await call("GET", `/api/tickets/${t0.id}`)).data;
   assert.equal(t.status, "offen");

@@ -39,6 +39,7 @@ const { createCustomersClient } = require("./lib/customers");
 const { loginMail, validLoginLink } = require("./lib/portal-login-mail");
 const { replyMail, validReplyLink } = require("./lib/portal-reply-mail");
 const { inviteMail, validInviteLink } = require("./lib/portal-invite-mail");
+const { addressChangedMail } = require("./lib/portal-address-mail");
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -148,6 +149,9 @@ function createApp(options = {}) {
     // 2026-09-24, Befund 6: EIGENES Geheimnis PORTAL_INVITE_SECRET -- NICHT CUSTOMERS_INTERNAL_SECRET
     // (das kennen mehrere Apps fürs Firmenlogo) und NICHT das breite SETTINGS_INTERNAL_SECRET.
     if (req.method === "POST" && p === "/api/internal/portal/invite-mail" && matches(inviteSecretOf())) return next();
+    // Tiefe-Audit A4 (customers, Befund 2): Hinweis an die bisherige Adresse eines Portal-Kontakts
+    // nach einer Adressänderung -- derselbe Aufrufer (customers) und dasselbe enge Geheimnis.
+    if (req.method === "POST" && p === "/api/internal/portal/address-changed-mail" && matches(inviteSecretOf())) return next();
     return res.status(403).type("text/plain").send("Forbidden");
   });
   app.set("trust proxy", true);
@@ -337,6 +341,26 @@ function createApp(options = {}) {
     const { domain, brandName } = brandInfo();
     if (!validInviteLink(body.link, domain)) return badRequest(res, { link: "Ungültiger Anmeldelink." });
     const mail = inviteMail({ brandName, link: body.link });
+    const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
+    if (r.ok) return res.json({ ok: true });
+    return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });
+  });
+
+  // Tiefe-Audit A4 (customers, Befund 2): die Adresse eines Portal-Kontakts wurde in der Kundenakte
+  // geändert -- die BISHERIGE Adresse erfährt davon (fester Text, kein Link, keine neue Adresse).
+  // Rumpf NUR {to}; eigene, enge Mengenbremse wie bei der Einladung.
+  const portalAddressMailLimiter = options.portalAddressMailLimiter || createLimiter({ perApp: 5, total: 100, windowMs: 60 * 60 * 1000 });
+  app.post("/api/internal/portal/address-changed-mail", async (req, res) => {
+    const body = req.body || {};
+    const to = typeof body.to === "string" ? body.to.trim().toLowerCase() : "";
+    if (!V.isEmail(to)) return badRequest(res, { to: "Ungültige Adresse." });
+    const wait = portalAddressMailLimiter.check("portal-address-mail", to);
+    if (wait) {
+      res.setHeader("Retry-After", String(wait));
+      return res.status(429).json({ error: `Zu viele Hinweise an diese Adresse — bitte in ${wait} s erneut versuchen.` });
+    }
+    const { brandName } = brandInfo();
+    const mail = addressChangedMail({ brandName });
     const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
     if (r.ok) return res.json({ ok: true });
     return res.status(r.status || 502).json({ error: "Versand fehlgeschlagen." });

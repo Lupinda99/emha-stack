@@ -260,6 +260,16 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   `geschlossen`; jeder Wechsel, jede Zuweisung und jede Prioritätsänderung landet im Verlauf.
 - Erste Zuweisung eines neuen Tickets setzt es automatisch auf `offen`.
 - `geloest` setzt `resolved_at`, `geschlossen` zusätzlich `closed_at`; Wiedereröffnen löscht beide.
+- **Kundenantwort** (Mail-Eingang, Statuslink, Kundenportal) läuft an EINER Stelle,
+  `onCustomerReply()` in `server.js`, über `setStatus()` (Tiefe-Audit A3 Paket 4):
+  `wartet_kunde` → `offen`, `geloest` → `offen`; `geschlossen` → wieder `offen`, solange das
+  Schließen höchstens N Tage zurückliegt (Verwaltung → SLA, „Kundenantwort auf erledigte Tickets",
+  Schlüssel `reopen_window_days`, Vorgabe 14, 0 = immer), sonst ein **Folgevorgang**
+  („Folgevorgang zu T-…", Verknüpfung `bezug`, Quelle nach Kanal, gleicher Kunde/Vertrag/Zuständiger,
+  Ereignis `folgevorgang` an beiden Tickets); die Antwort und ihre Anhänge hängen dann am
+  Folgevorgang. Beim Wiedereröffnen eines erledigten Tickets läuft die **Lösungsfrist ab jetzt neu**
+  (Ereignis `sla_reset`, die alte Verletzung bleibt im Verlauf); hatte das Ticket keine erste
+  Reaktion, gilt die Lösung als Reaktion. Eine Kundenantwort ist sonst keine Reaktion im SLA-Sinn.
 - Liste mit Filtern (Status, Kunde, Zuständig, Priorität, **Tag**, Volltext oder Nummer),
   Sortierung und Seiten zu 50 Einträgen.
 - Quelle je Ticket: `intern`, `formular` oder `email`.
@@ -477,8 +487,8 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   Meldung und die **öffentlichen** Kommentare. Sie zeigt **nicht**: interne Notizen, Zeiteinträge,
   Anhänge, Zuständige, Benutzernamen oder irgendetwas eines anderen Kunden.
 - „Antwort schreiben“ legt einen öffentlichen Kommentar mit Autor `melder` und Verlaufseintrag
-  `public_reply` an. Auf einem gelösten oder geschlossenen Ticket setzt das den Status wieder auf
-  `offen` — genau wie eine Antwort per E-Mail. Beobachter werden benachrichtigt.
+  `public_reply` an. Der Status folgt der Kundenantwort-Regel (`onCustomerReply`, siehe
+  „Tickets“) — genau wie eine Antwort per E-Mail. Beobachter werden benachrichtigt.
 - Honeypot wie beim Meldeformular (gefüllt → 200, aber ohne Kommentar), Rate-Limit 60/min für die
   Seite und 10/min für Antworten.
 - Ältere Tickets (aus der Zeit vor dieser Erweiterung) bekommen ihr Token einmalig durch die
@@ -546,9 +556,14 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   entsteht statt eines Kommentars ein **neues, nicht zugeordnetes** Ticket, die im Betreff genannte
   Nummer bleibt als Verlaufseintrag stehen — sonst könnte jeder mit einer erratenen oder aus einer
   weitergeleiteten Mail abgelesenen Ticketnummer einem fremden Kunden eine Nachricht
-  „unterschieben“, sichtbar über den Statuslink oder das Kundenportal. Steht das gefundene Ticket
-  auf `geloest` oder `geschlossen`, wird es beim Anhängen automatisch wieder geöffnet. Eine Antwort
-  des Kunden zählt **nicht** als Reaktion im SLA-Sinn.
+  „unterschieben“, sichtbar über den Statuslink oder das Kundenportal. „Dieselbe Domain“ zählt nur
+  bei einer Firmendomain, nie bei Freemail (`GENERIC_DOMAINS` aus `lib/customer-lookup.js`). Hat
+  der eigene Mail-Eingang den Absender **nicht** authentifiziert (`mxAuthenticated`), hängt die
+  Mail nur als markierter Kommentar an (`origin='mail_unverified'`, Wort „Absender nicht
+  verifiziert“, Ereignis `mail_unverified`, nach außen „Absender nicht bestätigt“) — ohne
+  Statusänderung, Wiedereröffnung, Folgevorgang oder Friständerung. Sonst folgt der
+  Kundenantwort-Regel (`onCustomerReply`, siehe „Tickets“); bei einem Folgevorgang hängen Kommentar
+  und Anhänge dort. Eine Antwort des Kunden zählt **nicht** als Reaktion im SLA-Sinn.
 - Sonst entsteht ein neues Ticket (Quelle `email`, Priorität normal, Kategorie „Störung“). Der
   Kunde wird über die Absenderadresse gesucht: exakte Kontakt-E-Mail → Melder-Adresse aus der
   Ticket-Historie → eindeutige Firmendomain. Findet sich nichts, gehört das Ticket dem
@@ -686,7 +701,7 @@ tickets meldet drei Ereignisse an den Kundenstamm, die dort die Zeitleiste eines
 |---|---|
 | `ticket.created` | ein Ticket entsteht — egal ob über die Oberfläche, das Meldeformular, eine E-Mail oder einen Wartungsplan |
 | `ticket.closed` | ein Ticket wird **geschlossen**. „Gelöst“ zählt bewusst nicht: der Melder kann widersprechen, und eine Antwort per E-Mail öffnet das Ticket wieder |
-| `ticket.sla_at_risk` | die laufende Frist eines offenen Tickets fällt unter zwei Stunden oder ist überschritten — **genau einmal je Ticket** |
+| `ticket.sla_at_risk` | eine Frist (Reaktion oder Lösung) eines offenen Tickets fällt unter zwei Stunden oder ist überschritten — einmal je Frist und Fälligkeit, höchstens ein Ereignis je Ticket und Lauf |
 
 `customer_id` ist die zentrale Kundenkennung. `data` trägt nur Nummer, Titel (auf 120 Zeichen
 gekürzt), Priorität und Status — keine Beschreibung, keine Melderdaten. Der Versand läuft über eine
@@ -699,9 +714,12 @@ Ticket und Ereignis oder keines von beiden. Ein Absturz zwischen Commit und Vers
 Ticket ohne Ereignis zurücklassen.
 
 Die SLA-Wache läuft im Minutenjob (derselbe Timer wie Wartungspläne und Automatisierungsregeln).
-Als Sperre gegen wiederholte Meldungen dient der Verlauf selbst: ein Eintrag `sla_at_risk` je
-Ticket. Damit braucht es weder eine neue Spalte noch eine Migration, und der Grund steht sichtbar
-am Ticket.
+Als Sperre gegen wiederholte Meldungen dient der Verlauf selbst: ein Eintrag `sla_at_risk` bzw.
+`sla_breached` je **Frist und Fälligkeit** (`{frist: "reaktion"|"loesung", dueAt}`, Tiefe-Audit A3
+Paket 4). Vorher kam je Ticket nur eine Warnung für immer — für die Lösungsfrist nach einer
+Reaktionswarnung, nach einer Prioritätserhöhung oder Wiedereröffnung nie wieder. Ändert sich eine
+Fälligkeit, darf erneut gemeldet werden. Alteinträge ohne `frist` sperren die Frist, die damals
+lief (keine Mailwelle nach dem Update). Der Mail-`dedupeKey` enthält Frist und Fälligkeit.
 
 ### Verwaltung (nur Administratoren)
 Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
@@ -750,8 +768,10 @@ sondern als kurzlebige, signierte Bestätigung (`X-Portal-Context`, Geheimnis
 ausstellt. Jede Abfrage filtert in SQL auf `customers.central_id` (→ lokale `customer_id`), bei
 Zugang „eigene Tickets" zusätzlich auf `tickets.contact_central_id`, und auf den **Stichtag**: nur
 Tickets ab dem Einschalten des Portals für diesen Kunden (`customers.portal_enabled_at`, kommt über
-denselben signierten Kontext) oder einzeln freigegebene (`tickets.portal_visible`, Schalter „Im
-Kundenportal sichtbar" in der Ticketakte, nur sichtbar, wenn der Kunde ein Portal hat). Ausgeliefert
+denselben signierten Kontext) oder einzeln freigegebene (`tickets.portal_visible`) — außer
+**verborgene** (`tickets.portal_hidden`, Migration 19; Auswahl „Im Kundenportal:
+automatisch/freigegeben/verborgen" in der Ticketakte, `PATCH … {portalMode}`), verborgen schlägt
+beides. Die Liste liefert je Seite 50 Einträge plus `page`/`hasMore`. Ausgeliefert
 wird ausschließlich eine feste Feldliste (nie Zuständige, Zeiten, interne Notizen/Anhänge, Verträge,
 `public_token`); nach außen zählen opake Kennungen (`tickets.portal_ref`, `attachments.portal_ref`,
 UUIDv4), nie die fortlaufende Ticketnummer. Implementierung: `lib/portal-internal.js`,
@@ -760,7 +780,8 @@ UUIDv4), nie die fortlaufende Ticketnummer. Implementierung: `lib/portal-interna
 Seit Schritt 3 auch **schreibend**: `GET /meta` (freigegebene Kategorien, Prioritäten,
 Anhang-Grenzen), `POST /tickets` (neues Ticket, `source='portal'`, Kunde/Kontakt ausschließlich aus
 dem signierten Kontext), `POST /tickets/:ref/replies` (Antwort, multipart mit Anhängen, nie
-`internal`, öffnet ein gelöstes Ticket wieder, nicht bei geschlossen). Kategorie nur aus der vom
+`internal`, Status nach der Kundenantwort-Regel, bei einem Folgevorgang `{followUp: true, ref, label}`
+in der Antwort). Kategorie nur aus der vom
 Betreiber freigegebenen Liste (`categories.portal_visible`, Schalter „Im Kundenportal wählbar" in
 der Verwaltung → Kategorien). Ein Kommentar aus dem Portal trägt `ticket_comments.origin='portal'`
 und als Autor den Kontaktnamen (aus dem signierten Kontext, Feld `name`) — die Herkunftsmarkierung

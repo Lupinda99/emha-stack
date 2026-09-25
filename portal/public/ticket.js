@@ -100,14 +100,10 @@
     messagesEl.textContent = "";
     for (const m of t.messages || []) messagesEl.appendChild(renderMessage(m));
     bodyEl.hidden = false;
-    // "nicht bei geschlossen; bei gelöst öffnet eine Antwort wieder" (Spec Schritt 3).
-    if (t.closed) {
-      replyCard.hidden = true;
-      replyClosedHint.hidden = false;
-    } else {
-      replyCard.hidden = false;
-      replyClosedHint.hidden = true;
-    }
+    // Tiefe-Audit A3 Paket 4: auch auf ein geschlossenes Ticket darf der Kunde antworten -- tickets
+    // öffnet es wieder oder legt einen verknüpften Folgevorgang an (dieselbe Regel wie per Mail).
+    replyCard.hidden = false;
+    replyClosedHint.hidden = !t.closed;
   }
 
   function setError(id, message) {
@@ -134,6 +130,11 @@
       if (!r.ok) throw new Error(r.data.error || `Fehler (${r.status})`);
       replyBody.value = "";
       replyFiles.value = "";
+      if (r.data.followUp && r.data.ref) {
+        await window.stackDialog.notice(`Ihre Nachricht ist als neuer Vorgang ${r.data.label || ""} eingegangen, verknüpft mit dem abgeschlossenen Vorgang.`.replace("  ", " "));
+        location.href = `/ticket.html?ref=${encodeURIComponent(r.data.ref)}`;
+        return;
+      }
       await load();
     } catch (err) {
       setError("reply-error", err.message);

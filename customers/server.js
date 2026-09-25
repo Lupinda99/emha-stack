@@ -329,6 +329,49 @@ function createApp(options = {}) {
     return "Den Portalzugang eines Ansprechpartners zu ändern braucht das Recht „Kundenportal freischalten“.";
   }
 
+  // Tiefe-Audit A4 (customers, Befund 2): Die E-Mail-Adresse IST der Portalzugang -- Anmeldelinks
+  // gehen an sie. Wer sie an einem Kontakt mit Portalzugang ändert, leitet den Zugang an ein anderes
+  // Postfach um; das braucht deshalb dasselbe Recht wie die Vergabe selbst.
+  function emailChanges(row, value) {
+    if (value.email === undefined) return false;
+    return normalizeEmail(value.email || "") !== normalizeEmail(row.email || "");
+  }
+  function hasPortalAccess(row) {
+    return !!row.portal_access && row.portal_access !== "none";
+  }
+  function rejectPortalEmailChange(req, row, value) {
+    if (!hasPortalAccess(row) || !emailChanges(row, value) || authUser(req).can("customers.portal")) return null;
+    return "Die E-Mail-Adresse eines Ansprechpartners mit Portalzugang ändert nur, wer das Recht „Kundenportal freischalten“ hat.";
+  }
+
+  // Tiefe-Audit A4 (customers, Befund 1): Die interne API (CUSTOMERS_INTERNAL_SECRET, das rund 15
+  // Container kennen) vergibt NIE Portalzugänge. Sonst könnte jede kompromittierte App das Portal
+  // eines Kunden einschalten, einem Kontakt "alle Tickets" geben, seine Adresse umbiegen und per
+  // Anmeldelink alle Tickets lesen. Ein unveränderter Wert (Rundreise eines gelesenen Datensatzes)
+  // bleibt erlaubt, nur eine ÄNDERUNG wird abgelehnt -- eigener, ablehnender Schritt vor dem Speichern.
+  const INTERNAL_PORTAL_ERROR = "Kundenportal und Portalzugang lassen sich nur in der Kundenakte ändern (Recht „Kundenportal freischalten“), nicht über die interne Schnittstelle.";
+  function rejectInternalPortalChange({ customerRow = null, contactRow = null, value }) {
+    if (value.portalEnabled !== undefined && value.portalEnabled !== (customerRow && customerRow.portal_enabled ? 1 : 0)) return INTERNAL_PORTAL_ERROR;
+    if (value.portalAccess !== undefined && value.portalAccess !== ((contactRow && contactRow.portal_access) || "none")) return INTERNAL_PORTAL_ERROR;
+    return null;
+  }
+
+  // Nach einer Adressänderung an einem Kontakt mit Portalzugang: alle Portal-Sitzungen und offenen
+  // Anmeldelinks sofort beenden und die BISHERIGE Adresse benachrichtigen (fester Text in settings,
+  // lib/portal-address-mail.js). Die Sitzungen sind zusätzlich an den E-Mail-Hash gebunden
+  // (portal/server.js requireSession, lib/redeem.js) und fallen beim nächsten Aufruf ohnehin weg --
+  // das hier ist der sofortige Weg, nicht der einzige. Läuft im Hintergrund und wirft nie.
+  function afterPortalEmailChange(row) {
+    portalAdmin.revoke(row.id)
+      .then((r) => { if (!r.ok && r.reason !== "kein-secret") console.warn("customers: Portal-Sitzungen nach Adressänderung nicht beendet:", r.reason); })
+      .catch(() => {});
+    if (row.email) {
+      settingsMail.sendAddressChangedMail({ to: row.email })
+        .then((r) => { if (!r.ok && r.reason !== "kein-secret") console.warn("customers: Hinweis an die bisherige Adresse nicht versendet:", r.reason); })
+        .catch(() => {});
+    }
+  }
+
   // --- Schreibpfade -------------------------------------------------------------------------------
   const insertCustomerStmt = db.prepare(
     `INSERT INTO customers (id, number, name, name_norm, short_name, status, industry, website, email, phone, street, zip, city,
@@ -547,7 +590,17 @@ function createApp(options = {}) {
       sets.push("updated_at = ?", "version = ?");
       params.push(now, nextVersion(db), row.id);
       db.prepare(`UPDATE contacts SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-      logChange(db, row.customer_id, { actor, app, ts: now, summary: `Ansprechpartner geändert: ${value.name || row.name}` });
+      // Tiefe-Audit A4 (customers, Befund 3): Portalzugang und Adresse eines Portal-Kontakts stehen
+      // ausdrücklich im Protokoll -- wer wann "alle Tickets" vergeben oder den Zugang an ein anderes
+      // Postfach gelegt hat, muss nachweisbar sein (ohne die Adressen selbst ins Protokoll zu kopieren).
+      const name = value.name || row.name;
+      const details = [];
+      const oldAccess = row.portal_access || "none";
+      if (value.portalAccess !== undefined && value.portalAccess !== oldAccess) {
+        details.push(`Portalzugang ${V.PORTAL_ACCESS_LABELS[oldAccess] || oldAccess} → ${V.PORTAL_ACCESS_LABELS[value.portalAccess] || value.portalAccess}`);
+      }
+      if (hasPortalAccess(row) && emailChanges(row, value)) details.push("E-Mail-Adresse eines Portal-Kontakts geändert, Portal-Sitzungen beendet");
+      logChange(db, row.customer_id, { actor, app, ts: now, summary: `Ansprechpartner geändert: ${name}${details.length ? ` (${details.join("; ")})` : ""}` });
       return q.contact.get(row.id);
     })();
   }
@@ -642,6 +695,8 @@ function createApp(options = {}) {
     const ctx = ctxOf(req);
     const v = V.validateCustomer(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    const portalError = rejectInternalPortalChange({ value: v.value });
+    if (portalError) return res.status(400).json({ error: portalError });
     const result = insertCustomer(v.value, { originApp: ctx.app, actor: ctx.actor, app: ctx.app });
     if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
     res.status(201).json({ customer: customerOut(result.customer) });
@@ -653,6 +708,8 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateCustomer(req.body, { partial: true });
     if (v.error) return res.status(400).json({ error: v.error });
+    const portalError = rejectInternalPortalChange({ customerRow: row, value: v.value });
+    if (portalError) return res.status(400).json({ error: portalError });
     const result = updateCustomer(row, v.value, { actor: ctx.actor, app: ctx.app });
     if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
     res.json({ customer: customerOut(result.customer) });
@@ -689,6 +746,8 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateContact(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    const portalError = rejectInternalPortalChange({ value: v.value });
+    if (portalError) return res.status(400).json({ error: portalError });
     res.status(201).json({ contact: contactOut(insertContact(row.id, v.value, { actor: ctx.actor, app: ctx.app })) });
   });
 
@@ -698,6 +757,13 @@ function createApp(options = {}) {
     if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateContact(req.body, { partial: true });
     if (v.error) return res.status(400).json({ error: v.error });
+    const portalError = rejectInternalPortalChange({ contactRow: row, value: v.value });
+    if (portalError) return res.status(400).json({ error: portalError });
+    // Befund 2 an der internen API: eine Adressänderung an einem Portal-Kontakt ist eine
+    // Zugangsänderung -- dafür gibt es hier keinen Nutzer mit Recht, also nie.
+    if (hasPortalAccess(row) && emailChanges(row, v.value)) {
+      return res.status(409).json({ error: "Die E-Mail-Adresse eines Ansprechpartners mit Portalzugang lässt sich nur in der Kundenakte ändern." });
+    }
     res.json({ contact: contactOut(updateContact(row, v.value, { actor: ctx.actor, app: ctx.app })) });
   });
 
@@ -902,9 +968,12 @@ function createApp(options = {}) {
     if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateContact(req.body, { partial: true });
     if (v.error) return res.status(400).json({ error: v.error });
-    const portalError = rejectPortalAccessChange(req, v.value);
+    const portalError = rejectPortalAccessChange(req, v.value) || rejectPortalEmailChange(req, row, v.value);
     if (portalError) return res.status(403).json({ error: portalError });
-    res.json({ contact: contactOut(updateContact(row, v.value, { actor: ctx.actor, app: "customers" })) });
+    const portalEmailChanged = hasPortalAccess(row) && emailChanges(row, v.value);
+    const updated = updateContact(row, v.value, { actor: ctx.actor, app: "customers" });
+    if (portalEmailChanged) afterPortalEmailChange(row);
+    res.json({ contact: contactOut(updated) });
   });
 
   app.delete("/api/contacts/:id", (req, res) => {

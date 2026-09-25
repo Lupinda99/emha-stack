@@ -308,7 +308,9 @@ app.use(async (req, res, next) => {
   try {
     req.rolePerms = await stackPerms.permissionsFor(headerUtf8(req, "X-Authentik-Username"));
   } catch {
-    req.rolePerms = null;
+    // Fail-closed (Opus-Review portal-rechte): ein Fehler beim Laden heißt "gesperrt", nie die
+    // offenere Gruppenlogik.
+    req.rolePerms = { source: "gesperrt", roles: [], permissions: new Set(), reason: "fehler" };
   }
   next();
 });
@@ -654,6 +656,12 @@ function getPermissions(req) {
   // Rückfall ohne Verbindung — dann bleibt es bei den Gruppen).
   if (req.rolePerms && req.rolePerms.source === "standard" && !req.rolePerms.reason && !groups.includes("admins")) {
     set = permissions.restrictByStandardRole(set, req.rolePerms.permissions);
+  }
+  // Fail-closed (Tiefe-Audit A4, settings Befund 1): settings nicht erreichbar und keine zuletzt
+  // bekannte Rolle -> nur lesen, ohne Passwörter, ohne RMM (lib/stack-perms.js, source "gesperrt").
+  // Vorher fiel das auf die Gruppenlogik zurück, eine einschränkende Rolle öffnete sich so.
+  if (req.rolePerms && req.rolePerms.source === "gesperrt" && !groups.includes("admins")) {
+    set = permissions.restrictByStandardRole(set, []);
   }
   return {
     isAdmin: groups.includes("admins"),

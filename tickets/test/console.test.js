@@ -458,7 +458,7 @@ test("tickets/:id/shares: unbekanntes Ticket ist 404, share nicht erreichbar erg
 
 // --- SLA-Wache ----------------------------------------------------------------------------------
 
-test("Die SLA-Wache meldet jedes Ticket genau einmal", async () => {
+test("Die SLA-Wache meldet jede Frist genau einmal (Reaktion und Lösung getrennt)", async () => {
   const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Läuft bald ab" } })).data.id;
   shiftTicket(id, { sla_response_due_at: Date.now() + 30 * 60 * 1000, sla_resolve_due_at: Date.now() + 30 * 60 * 1000 });
   const first = await app.runMinuteJob();
@@ -466,7 +466,31 @@ test("Die SLA-Wache meldet jedes Ticket genau einmal", async () => {
   const second = await app.runMinuteJob();
   assert.ok(!second.slaAtRisk.includes(id), "zweiter Durchlauf darf nicht erneut melden");
   const detail = await call("GET", `/api/tickets/${id}`);
-  assert.equal(detail.data.events.filter((e) => e.kind === "sla_at_risk").length, 1);
+  const risks = detail.data.events.filter((e) => e.kind === "sla_at_risk").map((e) => e.payload.frist).sort();
+  assert.deepEqual(risks, ["loesung", "reaktion"], "beide knappen Fristen je einmal");
+});
+
+// Tiefe-Audit A3 Paket 4: vorher kam nach der ersten Warnung nie wieder eine -- weder für die
+// Lösungsfrist noch nach einer neuen Fälligkeit (Priorität, Wiedereröffnung).
+test("SLA-Wache: Lösungsfrist warnt eigenständig, neue Fälligkeit warnt erneut", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Zwei Fristen" } })).data.id;
+  const now = Date.now();
+  shiftTicket(id, { sla_response_due_at: now + 30 * 60 * 1000, sla_resolve_due_at: now + 10 * 3600 * 1000 });
+  assert.ok((await app.runMinuteJob(now)).slaAtRisk.includes(id), "Reaktionsfrist knapp");
+  db.prepare("UPDATE tickets SET first_response_at = ? WHERE id = ?").run(now + 60 * 1000, id);
+  const later = now + 9 * 3600 * 1000;
+  assert.ok((await app.runMinuteJob(later)).slaAtRisk.includes(id), "Lösungsfrist meldet sich trotz früherer Reaktionswarnung");
+  assert.ok(!(await app.runMinuteJob(later + 60 * 1000)).slaAtRisk.includes(id));
+  shiftTicket(id, { sla_resolve_due_at: later + 90 * 60 * 1000 });
+  assert.ok((await app.runMinuteJob(later + 2 * 60 * 1000)).slaAtRisk.includes(id), "neue Fälligkeit ist ein neuer Schlüssel");
+});
+
+test("SLA-Wache: ein Alteintrag ohne Frist sperrt die damals laufende Frist (keine Mailwelle nach dem Update)", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Altbestand" } })).data.id;
+  const now = Date.now();
+  shiftTicket(id, { sla_response_due_at: now + 30 * 60 * 1000, sla_resolve_due_at: now + 10 * 3600 * 1000 });
+  db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, NULL, 'sla_at_risk', '{\"restMinuten\":40}', ?)").run(id, now - 10 * 60 * 1000);
+  assert.ok(!(await app.runMinuteJob(now)).slaAtRisk.includes(id));
 });
 
 // --- know (Ausbau-Runde 2026-09-24 "Rückverweise"): GET /api/internal/tickets/by-know-entry/:id -

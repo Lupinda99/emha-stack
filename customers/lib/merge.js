@@ -98,6 +98,10 @@ function mergePreview(db, sourceId, targetId) {
     .map(([key, value]) => ({ key, label: labels.get(key) || key, value }));
 
   const contacts = db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE customer_id = ? AND deleted_at IS NULL").get(source.id).n;
+  // Tiefe-Audit A4 (customers, Befund 5): Kontakte der Quelle mit Portalzugang verlieren ihn beim
+  // Zusammenführen -- sonst sähen sie nach einem Fehl-Merge alle Tickets des ZIELS. Die Vorschau
+  // nennt sie, damit niemand überrascht wird; neu vergeben geht danach in der Kundenakte.
+  const portalContacts = db.prepare("SELECT name FROM contacts WHERE customer_id = ? AND deleted_at IS NULL AND portal_access IN ('own','all') ORDER BY name COLLATE NOCASE").all(source.id).map((r) => r.name);
   const changes = db.prepare("SELECT COUNT(*) AS n FROM changes WHERE customer_id = ?").get(source.id).n;
 
   return {
@@ -105,6 +109,7 @@ function mergePreview(db, sourceId, targetId) {
       source: { id: source.id, name: source.name, number: source.number },
       target: { id: target.id, name: target.name, number: target.number },
       contactsMoved: contacts,
+      portalAccessRevoked: portalContacts,
       tagsAdded,
       fieldsAdopted,
       customFieldsAdopted,
@@ -149,7 +154,8 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     // 4. Ansprechpartner wandern. Einen zweiten Hauptkontakt gibt es nicht — das Ziel behält seinen.
     const targetHasPrimary = !!db.prepare("SELECT 1 FROM contacts WHERE customer_id = ? AND is_primary = 1 AND deleted_at IS NULL").get(target.id);
     const moving = db.prepare("SELECT * FROM contacts WHERE customer_id = ?").all(source.id);
-    const moveContact = db.prepare("UPDATE contacts SET customer_id = ?, is_primary = ?, updated_at = ?, version = ? WHERE id = ?");
+    // portal_access = 'none': siehe portalAccessRevoked in der Vorschau (Befund 5).
+    const moveContact = db.prepare("UPDATE contacts SET customer_id = ?, is_primary = ?, portal_access = 'none', updated_at = ?, version = ? WHERE id = ?");
     let primarySeen = targetHasPrimary;
     for (const c of moving) {
       let isPrimary = c.is_primary;
@@ -165,7 +171,7 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     // 7. Ziel bekommt eine neue Version, sonst holen die Apps die übernommenen Felder nie ab.
     db.prepare("UPDATE customers SET updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), target.id);
 
-    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s), ${plan.customFieldsAdopted.length} Zusatzfeld(er)` });
+    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s), ${plan.customFieldsAdopted.length} Zusatzfeld(er)${plan.portalAccessRevoked.length ? `; Portalzugang entzogen: ${plan.portalAccessRevoked.join(", ")}` : ""}` });
     return db.prepare("SELECT * FROM customers WHERE id = ?").get(target.id);
   })();
 

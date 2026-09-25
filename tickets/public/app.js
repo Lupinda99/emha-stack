@@ -168,7 +168,14 @@ const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓
 const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal" };
 // Bugfix 2026-09-24, Befund 5: die vier Anzeigezustaende des Schalters "Im Kundenportal
 // sichtbar" (server-seitig berechnet, siehe lib/portal-link.js portalVisibilityState()).
-const PORTAL_VISIBILITY_LABELS = { stichtag: "✓ sichtbar (neu seit Freischaltung)", freigegeben: "✓ sichtbar (freigegeben)", nicht_sichtbar: "– nicht sichtbar" };
+const PORTAL_VISIBILITY_LABELS = { stichtag: "✓ sichtbar (neu seit Freischaltung)", freigegeben: "✓ sichtbar (freigegeben)", nicht_sichtbar: "– nicht sichtbar", verborgen: "✕ verborgen" };
+// Tiefe-Audit A4 (portal, Befund 1): drei Einstellungen je Ticket; "verborgen" schlägt den Stichtag.
+const PORTAL_MODE_LABELS = { automatisch: "Automatisch (ab Freischaltung sichtbar)", freigegeben: "Freigegeben (auch ältere Tickets)", verborgen: "Verborgen (nie im Portal)" };
+function portalVisibilityFor(t) {
+  if (t.portalMode === "verborgen") return "verborgen";
+  if (t.portalAutoVisible) return "stichtag";
+  return t.portalMode === "freigegeben" ? "freigegeben" : "nicht_sichtbar";
+}
 const KIND_LABELS = { stundenpaket: "Stundenpaket", flatrate: "Flatrate", einzelabrechnung: "Einzelabrechnung" };
 const PERIOD_LABELS = { monat: "je Monat", quartal: "je Quartal", jahr: "je Jahr", einmalig: "einmalig" };
 const RENEWAL_LABELS = { abgelaufen: "✕ abgelaufen", laeuft_ab: "! läuft bald ab", ok: "✓ gültig" };
@@ -733,7 +740,7 @@ async function renderPage(tab, query) {
     await renderAdmin(["mail", "sig"]);
   } else {
     setPageHeader(tab);
-    await renderAdmin(["sla", "reportauto"]);
+    await renderAdmin(["sla", "reopen", "reportauto"]);
   }
 }
 
@@ -2035,6 +2042,10 @@ function eventTextFor(e) {
   if (e.kind === "mail_attachment_rejected") return `Anhang „${p.filename}“ nicht übernommen: Inhalt passt nicht zur Dateiendung`;
   if (e.kind === "portal_created") return `Über das Kundenportal angelegt${p.contactName ? ` von ${p.contactName}` : ""}`;
   if (e.kind === "portal_visible") return p.to ? "Im Kundenportal sichtbar gemacht" : "Im Kundenportal wieder unsichtbar gemacht";
+  if (e.kind === "mail_unverified") return "E-Mail mit nicht verifiziertem Absender angehängt (keine Statusänderung)";
+  if (e.kind === "portal_mode") return `Im Kundenportal: ${PORTAL_MODE_LABELS[p.from] || p.from} → ${PORTAL_MODE_LABELS[p.to] || p.to}`;
+  if (e.kind === "folgevorgang") return p.neu ? `Kundenantwort nach Abschluss: Folgevorgang T-${p.neu} angelegt` : `Folgevorgang zu T-${p.von} (${p.grund || "Antwort des Kunden"})`;
+  if (e.kind === "sla_reset") return `Lösungsfrist nach Wiedereröffnung neu berechnet (bis ${fmtDate(p.neu)})`;
   if (e.kind === "contact") return p.to ? `Ansprechpartner: ${p.name || "geändert"}` : "Ansprechpartner entfernt";
   if (e.kind === "attachment_visibility") return `Anhang „${p.filename}“ ${p.public ? "für den Kunden sichtbar gemacht" : "wieder intern gemacht"}`;
   if (e.kind === "time_added") return `Tätigkeit erfasst: ${fmtHm(p.minutes)}${p.zeitart ? ` ${p.zeitart}` : p.billable === false ? " ohne Berechnung" : ""}${p.fuer ? ` für ${userLabel(p.fuer)}` : ""}${p.viaAssistant ? " (über den Assistenten)" : ""}`;
@@ -2043,7 +2054,7 @@ function eventTextFor(e) {
   if (e.kind === "material_added") return `Material erfasst: ${fmtQty(p.quantity)} ${p.unit || ""} ${p.name || ""}`.replace(/\s+/g, " ").trim();
   if (e.kind === "material_changed") return `Material geändert${p.name ? `: ${p.name.from} → ${p.name.to}` : ""}${p.quantity ? ` (Menge ${p.quantity.from} → ${p.quantity.to})` : ""}`;
   if (e.kind === "material_deleted") return `Material gelöscht: ${fmtQty(p.quantity)} ${p.unit || ""} ${p.name || ""}`.replace(/\s+/g, " ").trim();
-  if (e.kind === "sla_at_risk") return "SLA-Frist wird knapp";
+  if (e.kind === "sla_at_risk") return p.frist === "reaktion" ? "SLA-Reaktionsfrist wird knapp" : p.frist === "loesung" ? "SLA-Lösungsfrist wird knapp" : "SLA-Frist wird knapp";
   if (e.kind === "sla_breached") return p.frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten";
   if (e.kind === "assistant") return "Änderung über den Assistenten";
   if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“`;
@@ -2350,10 +2361,11 @@ async function renderTicketDetail(id) {
     <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
     <datalist id="inline-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
     <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
-    ${t.customerPortalEnabled ? `<p class="no-print">
-      <label class="switch-line"><input type="checkbox" id="td-portal-visible" role="switch"${(t.portalVisibility === "stichtag" || t.portalVisible) ? " checked" : ""}${t.portalVisibility === "stichtag" ? " disabled" : ""}> Im Kundenportal sichtbar</label>
-      <span class="badge ${t.portalVisibility === "nicht_sichtbar" ? "" : "badge-ok"}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
-      <span class="muted small">${t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar — der Schalter wirkt nur bei älteren Tickets." : "Neu entstandene Tickets sind ab dem Einschalten des Portals ohnehin sichtbar — hiermit auch ein älteres, einzelnes freigeben."}</span>
+    ${t.customerPortalEnabled ? `<p class="no-print portal-mode-line">
+      <label for="td-portal-mode">Im Kundenportal</label>
+      <select id="td-portal-mode" class="fact-select">${Object.entries(PORTAL_MODE_LABELS).map(([v, label]) => `<option value="${v}" ${t.portalMode === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
+      <span class="badge ${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? "badge-ok" : ""}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
+      <span class="muted small">${t.portalVisibility === "verborgen" ? "Der Kunde sieht dieses Ticket nie, auch nicht nach dem Stichtag." : t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar. „Verborgen“ nimmt dieses Ticket heraus." : "Ältere Tickets sind erst sichtbar, wenn sie freigegeben werden."}</span>
     </p>` : ""}
 
     <div class="ticket-layout">
@@ -2382,7 +2394,7 @@ async function renderTicketDetail(id) {
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
-              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisible ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}${c.origin === "portal" ? ` <span class="badge badge-info">über Kundenportal</span>` : ""}</div>
+              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}${c.origin === "portal" ? ` <span class="badge badge-info">über Kundenportal</span>` : ""}${c.origin === "mail_unverified" ? ` <span class="badge badge-warn">! Absender nicht verifiziert</span>` : ""}</div>
               <div class="comment-body">${escapeHtml(c.body)}</div>
               ${c.attachments && c.attachments.length ? `<ul class="file-list file-list-sm">${c.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>` : ""}
             </div>`).join("")}
@@ -2573,14 +2585,13 @@ async function renderTicketDetail(id) {
   // ruft render() mit dem VORHANDENEN `t`-Objekt auf, ohne die Ticketakte neu zu laden — ohne den
   // Wert hier selbst vorab zu setzen, zeigte Statuswort/Badge den alten Zustand bis zum nächsten
   // manuellen Neuladen der Seite.
-  document.getElementById("td-portal-visible")?.addEventListener("change", async (e) => {
-    const checked = e.target.checked;
-    const previous = t.portalVisible;
+  document.getElementById("td-portal-mode")?.addEventListener("change", async (e) => {
+    const previous = t.portalMode;
     const previousState = t.portalVisibility;
-    t.portalVisible = checked;
-    t.portalVisibility = checked ? "freigegeben" : "nicht_sichtbar";
-    const ok = await patch({ portalVisible: checked });
-    if (!ok) { t.portalVisible = previous; t.portalVisibility = previousState; render(); }
+    t.portalMode = e.target.value;
+    t.portalVisibility = portalVisibilityFor(t);
+    const ok = await patch({ portalMode: t.portalMode });
+    if (!ok) { t.portalMode = previous; t.portalVisibility = previousState; render(); }
   });
 
   // --- Aktionsleiste unten ---
@@ -4113,22 +4124,22 @@ async function loadStats() {
 }
 
 // --- Verwaltung ---------------------------------------------------------------------------------
-async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "mail", "sig", "reportauto"]) {
+async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "mail", "sig", "reportauto"]) {
   // Je Abschnitt ein eigenes Recht (Einstellungen → „Rollen“); nur was erlaubt ist, wird geladen
   // und gezeigt.
-  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reportauto: "einstellungen.verwalten" };
+  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", reportauto: "einstellungen.verwalten" };
   sections = sections.filter((s) => can(SEC_PERM[s]));
   if (!sections.length) {
     view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Einstellungen fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
   const needs = (...secs) => secs.some((s) => sections.includes(s));
-  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false };
+  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14 };
   const [cats, tags, templates, cfg, plans, rules] = await Promise.all([
     needs("cat", "team", "tag", "tpl") ? api("/api/categories") : { categories: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/tags") : { tags: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/templates") : { templates: [] },
-    needs("sla", "mail", "sig", "reportauto") ? api("/api/settings") : noCfg,
+    needs("sla", "reopen", "mail", "sig", "reportauto") ? api("/api/settings") : noCfg,
     needs("rec") ? api("/api/recurring") : { recurring: [] },
     needs("aut") ? api("/api/automations") : { automations: [] },
   ]);
@@ -4283,6 +4294,16 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       </form>
     </section>
 
+    <section class="card admin-sec" data-sec="reopen">
+      <h2>Kundenantwort auf erledigte Tickets</h2>
+      <p class="muted">Antwortet der Kunde per E-Mail, Statuslink oder Kundenportal, geht ein Ticket in „Wartet auf Kunde“ oder „Gelöst“ wieder auf „Offen“. Ein geschlossenes Ticket wird bis zu dieser Frist wieder geöffnet, danach entsteht ein verknüpfter Folgevorgang. 0 heißt: immer ein Folgevorgang.</p>
+      <form id="reopen-form" class="stack">
+        ${field(`<label for="reopen-days">Wiedereröffnen bis (Tage nach dem Schließen)</label>`, `<input id="reopen-days" type="number" min="0" max="365" step="1" required value="${Number.isInteger(cfg.reopenWindowDays) ? cfg.reopenWindowDays : 14}">`, `<span class="hint">Vorgabe: 14 Tage.</span>`)}
+        <p class="field-error form-error" hidden></p>
+        <div class="actions"><button type="submit" class="btn btn-primary">Speichern</button></div>
+      </form>
+    </section>
+
     <section class="card admin-sec" data-sec="reportauto">
       <h2>Monatsbericht</h2>
       <p class="muted">Verschickt am 1. jedes Monats, 06:00–07:59 Uhr, automatisch den <a href="#/monatsbericht">Monatsbericht</a> jedes Kunden mit Aktivität im Vormonat an <code>tool-tickets</code> (PDF-Anhang). Vorgabe: aus.</p>
@@ -4381,6 +4402,15 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       flash("SLA-Standardwerte gespeichert. Sie gelten ab sofort für neue Tickets.");
       render();
     } catch (err) { showFormError(slaForm, err.message); }
+  });
+
+  const reopenForm = view.querySelector("#reopen-form");
+  reopenForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api("/api/settings/reopen-window", { method: "PUT", body: { days: Number(document.getElementById("reopen-days").value) } });
+      flash(`Gespeichert: geschlossene Tickets öffnen sich bis ${r.reopenWindowDays} Tage nach dem Schließen wieder.`);
+    } catch (err) { showFormError(reopenForm, err.message); }
   });
 
   const raSection = view.querySelector("#ra-enabled")?.closest("section");

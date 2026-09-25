@@ -13,6 +13,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   WLAN, Schrank, Schrankgerät und Verbindung; Wiederherstellen mit derselben Kennung, 409 mit
   Hinweis, wenn zuerst etwas anderes zurückmuss (Tiefen-Audit A1). Migration
   `034_device_key_aliases.sql`: alte Geräteakte-Schlüssel zusammengeführter Geräte leiten weiter.
+- **tickets/portal** Sichtbarkeit je Ticket steuerbar: Auswahl „Im Kundenportal“ in der Ticketakte
+  (automatisch/freigegeben/verborgen, Migration 19 `tickets.portal_hidden`). **Verborgen schlägt
+  Stichtag und Freigabe** in Liste, Detail, Anhang, Antwort, Hinweismail und Portal-Link.
+- **tickets** Einstellung „Kundenantwort auf erledigte Tickets“ (Verwaltung → SLA): bis N Tage nach
+  dem Schließen öffnet eine Kundenantwort das Ticket wieder, danach entsteht ein verknüpfter
+  Folgevorgang (Vorgabe 14 Tage, 0 = immer Folgevorgang).
+- **portal** Ticketliste mit „Weitere Vorgänge laden“ (50 je Seite).
+- **settings** enger Pfad `POST /api/internal/portal/address-changed-mail` (nur `{to}`,
+  `PORTAL_INVITE_SECRET`): Hinweis an die bisherige Adresse eines Portal-Kontakts.
+- Integrationstests „Kunde A sieht nichts von Kunde B“ über alle Portal-Routen (tickets und portal).
 - **know** Handbuch unter `know.<domain>/handbuch`: Anleitung für Mitarbeiter, Administratoren und
   Kunden, getrennt von den Wissenseinträgen (eigene Seite, eigene Suche, nicht im KI-Assistenten).
   25 Kapitel in fünf Teilen (Einstieg, Abläufe im Alltag, Apps, Verwaltung, Für Kunden) als
@@ -50,6 +60,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Alarm, Neustart ausstehend, nur mit Problemen) über den ganzen Bestand, in der Adresse
   gespeichert. Die KPI-Kacheln der RMM-Übersicht verlinken auf die passend gefilterte Liste statt
   auf sich selbst; die Kundentabelle bekommt die Spalte „Ohne Gerät“.
+- **tickets/portal** Kundenantwort an EINER Stelle (`onCustomerReply`): Mail-Eingang, Statuslink und
+  Kundenportal holen „Wartet auf Kunde“ und „Gelöst“ auf „Offen“ zurück, geschlossene Tickets nach
+  derselben Regel (wieder öffnen oder Folgevorgang); das Portal nimmt Antworten auf geschlossene
+  Tickets an. Wiedereröffnung rechnet die Lösungsfrist neu.
+- **tickets** SLA-Warnung und -Verletzung je Frist (Reaktion UND Lösung) und Fälligkeit statt einmal
+  je Ticket.
+- **shared** Rechte fail-closed (`stack-perms.js`, alle Kopien): Ist settings nicht erreichbar, gilt
+  die zuletzt bekannte Rolle höchstens 8 Stunden, danach nur Lesen (customers/tickets: 503 beim
+  Ändern, doku: ohne Passwörter/RMM) statt der Standardrechte.
 - **shared** `.view-header` auf schmalen Bildschirmen: kein Leerraum mehr zwischen Einleitung und
   Aktionsknopf (die Flex-Basis von 18rem wirkte in der Spalte als Höhe).
 
@@ -299,6 +318,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **doku** RMM: Ein Check mit kundeneigenem Behebungsskript lässt sich nicht mehr auf einen anderen
   Kunden oder „alle Kunden“ umstellen (klare Meldung, Behebung zuerst entfernen); zusätzlich reiht
   `command-queue` kein kundeneigenes Skript auf dem Gerät eines anderen Kunden ein.
+- **customers** Die interne API konnte Portal und Portalzugang ohne Recht vergeben; sie lehnt das
+  jetzt ab. Die Adresse eines Portal-Kontakts ändert nur `customers.portal`, danach enden alle
+  Portal-Sitzungen und die alte Adresse bekommt einen Hinweis. Zusammenführen entzieht den
+  Kontakten der Quelle den Portalzugang. Das Protokoll nennt Portalzugang-Änderungen.
+- **tickets** Mail-Eingang: „dieselbe Domain wie ein Kontakt“ gilt nicht mehr für Freemail;
+  eine Antwort mit nicht authentifiziertem Absender hängt nur markiert an, ohne Statuswirkung.
+  Ein im Portal verborgenes Ticket zeigt auch der Statuslink nicht.
+- **tickets/portal** Absender im Portal: „Sie“ nur für den lesenden Kontakt, Kollegen mit Namen,
+  Mail-Dritte als „Weitere Person“ statt unter dem Namen des Melders.
+- **portal** Upload-Tagesbudget erst nach Annahme gebucht; `/api/public-config` zwischengespeichert
+  und gebremst; Anhänge gestreamt; Anmeldung bucht das Adress-Kontingent nur für bekannte Adressen
+  und bremst IPv4 zusätzlich je /24.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte

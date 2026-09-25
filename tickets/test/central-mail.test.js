@@ -255,14 +255,14 @@ test("SLA: erst sla_at_risk an den Zuständigen, nach Ablauf sla_breached an Zus
   calls.length = 0;
   await app.runMinuteJob(t0 + 10 * 60 * 1000);
   await app.settleFollowUps();
-  const risk = notifies().filter((x) => x.event === "tickets.sla_at_risk" && x.dedupeKey === `tickets.sla_at_risk:${id}`);
+  const risk = notifies().filter((x) => x.event === "tickets.sla_at_risk" && x.dedupeKey.startsWith(`tickets.sla_at_risk:${id}:reaktion:`));
   assert.equal(risk.length, 1);
   assert.deepEqual(risk[0].recipients, { users: ["b.keller"] });
 
   calls.length = 0;
   await app.runMinuteJob(t0 + 90 * 60 * 1000);
   await app.settleFollowUps();
-  const breach = notifies().filter((x) => x.event === "tickets.sla_breached" && x.dedupeKey === `tickets.sla_breached:${id}`);
+  const breach = notifies().filter((x) => x.event === "tickets.sla_breached" && x.dedupeKey.startsWith(`tickets.sla_breached:${id}:reaktion:`));
   assert.equal(breach.length, 1);
   assert.deepEqual(breach[0].recipients, { users: ["b.keller"], groups: ["admins"] });
   assert.match(breach[0].subject, /Reaktionsfrist überschritten/);
@@ -270,7 +270,7 @@ test("SLA: erst sla_at_risk an den Zuständigen, nach Ablauf sla_breached an Zus
   calls.length = 0;
   await app.runMinuteJob(t0 + 120 * 60 * 1000);
   await app.settleFollowUps();
-  assert.equal(notifies().filter((x) => x.dedupeKey === `tickets.sla_breached:${id}` || x.dedupeKey === `tickets.sla_at_risk:${id}`).length, 0);
+  assert.equal(notifies().filter((x) => String(x.dedupeKey).startsWith(`tickets.sla_breached:${id}:`) || String(x.dedupeKey).startsWith(`tickets.sla_at_risk:${id}:`)).length, 0);
   const events = getDb().prepare("SELECT kind FROM ticket_events WHERE ticket_id = ? AND kind LIKE 'sla_%'").all(id).map((e) => e.kind);
   assert.deepEqual(events.sort(), ["sla_at_risk", "sla_breached"]);
 });
@@ -281,7 +281,7 @@ test("SLA: ein seit über einem Tag gerissenes Ticket bekommt nur den Verlaufsei
   calls.length = 0;
   await app.runMinuteJob(t0 + 3 * 24 * 3600 * 1000);
   await app.settleFollowUps();
-  assert.equal(notifies().filter((x) => x.dedupeKey === `tickets.sla_breached:${id}`).length, 0);
+  assert.equal(notifies().filter((x) => String(x.dedupeKey).startsWith(`tickets.sla_breached:${id}:`)).length, 0);
   assert.ok(getDb().prepare("SELECT 1 FROM ticket_events WHERE ticket_id = ? AND kind = 'sla_breached'").get(id));
 });
 

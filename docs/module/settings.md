@@ -56,6 +56,20 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
   Apps ein Sprung in deren eigene Einstellungen.
 - **Protokoll** aller Änderungen an Einstellungen, Konnektor und Benutzern.
 
+### Rechte aus Rollen: fail-closed
+
+`client/stack-perms.js` (byteidentische Kopien in tickets, customers, doku, know; Drift-Test
+`test/client-copies.test.js`) fragt die Rechte eines Nutzers hier ab (frisch 60 s). Ist settings
+nicht erreichbar, gilt die **zuletzt bekannte Antwort** dieses Nutzers noch höchstens **8 Stunden**
+(`CACHE_MAX_AGE_MS`), danach oder ohne jede Antwort der **gesperrte Zustand** (`source: "gesperrt"`,
+keine Rechte) — nie die Standardrechte (Tiefe-Audit A4, settings Befund 1). Begründung: eine
+einschränkende Rolle darf sich durch einen Ausfall nicht öffnen; die zuletzt bekannte Rolle ist
+genau das, was der Nutzer vor dem Ausfall durfte, und eine Rücknahme wirkt spätestens nach der
+begrenzten Lebensdauer. Wirkung gesperrt: customers und tickets antworten auf ändernde Anfragen mit
+**503** und Klartext, doku zeigt nur lesend ohne Passwörter und RMM, know-Portalbereiche nur für den
+Ersteller. Ohne Benutzernamen ebenfalls gesperrt. Nur ohne konfiguriertes Geheimnis (Entwicklung,
+Tests) gelten weiter die Standardrechte. Administratoren prüfen die Apps vorher selbst.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 Keine. `/api/internal/*` nur mit `SETTINGS_INTERNAL_SECRET` (Mailversand, Benachrichtigung,

@@ -32,7 +32,11 @@ Portalseite anmelden.
 > [!warnung] Sichtbar sind nur Tickets **ab dem Stichtag**, also ab dem ersten Einschalten des
 > Portals für diesen Kunden. Alte Tickets tauchen nicht plötzlich auf.
 
-- Ein einzelnes älteres Ticket gibst du in der Ticketakte mit **„Im Kundenportal sichtbar“** frei.
+- In der Ticketakte steuert **„Im Kundenportal“** jedes Ticket einzeln: **Automatisch** (sichtbar,
+  wenn es nach dem Stichtag entstand), **Freigegeben** (auch ein älteres Ticket) oder **Verborgen**
+  (nie sichtbar, auch nicht nach dem Stichtag und auch nicht über den Statuslink). Verborgen ist
+  richtig für Personalsachen,
+  Zugangsdaten in der Beschreibung oder interne Alarme.
 - Im Portal erscheinen nur **öffentliche** Kommentare, nie interne Notizen, Zeiten oder
   Zuständige. Mitarbeiter-Antworten stehen dort unter unserem Namen, nicht unter deinem.
 - Anhänge sieht der Kunde nur, wenn sie für ihn freigegeben sind. Eigene Uploads sieht er
@@ -53,6 +57,12 @@ Melder senden“, kommt nur **eine** Mail, und sie verlinkt aufs Portal.
 - **„Sitzungen beenden“** am Ansprechpartner beendet alle seine Anmeldungen sofort.
 - Zugang entziehen, Ansprechpartner löschen, Adresse ändern, Kunde deaktivieren oder Portal
   ausschalten wirkt **sofort**, auch in einer laufenden Sitzung.
+- Die **E-Mail-Adresse** eines Ansprechpartners mit Portalzugang ändert nur, wer das Portal
+  freischalten darf. Die bisherige Adresse bekommt dann einen Hinweis, alle Sitzungen enden.
+- Portal und Portalzugang lassen sich nur in der Kundenakte vergeben, nie von einer anderen App aus.
+  Jede Änderung am Portalzugang steht im Protokoll der Kundenakte.
+- Beim **Zusammenführen** zweier Kunden verlieren die Ansprechpartner des aufgelösten Kunden ihren
+  Portalzugang. Die Vorschau nennt sie; vergib ihn danach bei Bedarf neu.
 - Ob eine Adresse bei uns bekannt ist, verrät die Anmeldeseite nicht.
 - Es gibt Mengengrenzen für Anmeldungen, neue Tickets, Antworten und Uploads.
 

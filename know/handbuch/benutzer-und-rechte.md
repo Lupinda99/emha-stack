@@ -56,6 +56,10 @@ exportieren, Kunden zusammenführen, Portalzugänge vergeben.
 - Wer **keine** Rolle hat, bekommt die **Standard-Rolle** („Standard – alle ohne Rolle“). Sie lässt
   sich bearbeiten, aber nicht löschen.
 - Änderungen wirken nach spätestens einer Minute.
+- Sind die Einstellungen einmal nicht erreichbar, gilt für jeden seine zuletzt bekannte Rolle noch
+  bis zu 8 Stunden. Gibt es keine, kann er nur lesen (ohne Passwörter), bis die Einstellungen
+  wieder antworten. Eine Rolle mit wenigen Rechten öffnet sich so nie. Administratoren sind nicht
+  betroffen.
 - **„Was darf dieser Nutzer?“** am Benutzer zeigt das Ergebnis aller Rollen zusammen. Jeder sieht
   seine eigenen Rechte unter „Mein Konto“ → „Meine Rechte“.
 

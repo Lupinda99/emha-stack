@@ -61,7 +61,10 @@ function exportNeeds(path, query) {
   return isExport ? ["abrechnung.export", "preise.sehen"] : [];
 }
 
-function deny(res, key) {
+// `locked`: die Einstellungen waren nicht erreichbar (lib/stack-perms.js, fail-closed) -- ein
+// vorübergehender Zustand, kein fehlendes Recht, deshalb 503 mit Klartext statt 403.
+function deny(res, key, locked = false) {
+  if (locked) return res.status(503).json({ error: "Die Rechteverwaltung (Einstellungen) ist gerade nicht erreichbar. Ändern ist vorübergehend gesperrt, bitte gleich noch einmal versuchen.", permission: key });
   return res.status(403).json({ error: `Dafür fehlt das Recht „${LABELS.get(key) || key}“.`, permission: key });
 }
 
@@ -85,9 +88,11 @@ function permissionMiddleware(authUser) {
     if (!p.startsWith("/api/") || p.startsWith("/api/internal/") || p.startsWith("/api/public/")) return next();
     try {
       const u = authUser(req);
-      req.perms = u.isAdmin ? new Set(PERMS.ALL_KEYS) : (await PERMS.permissionsFor(u.username)).permissions;
-      for (const key of ruleFor(req.method, p)) if (!req.perms.has(key)) return deny(res, key);
-      for (const need of exportNeeds(p, req.query)) if (!req.perms.has(need)) return deny(res, need);
+      const answer = u.isAdmin ? null : await PERMS.permissionsFor(u.username);
+      req.perms = answer ? answer.permissions : new Set(PERMS.ALL_KEYS);
+      const locked = PERMS.isLocked(answer);
+      for (const key of ruleFor(req.method, p)) if (!req.perms.has(key)) return deny(res, key, locked);
+      for (const need of exportNeeds(p, req.query)) if (!req.perms.has(need)) return deny(res, need, locked);
       if (!req.perms.has("preise.sehen")) {
         const json = res.json.bind(res);
         res.json = (body) => json(stripPrices(body));

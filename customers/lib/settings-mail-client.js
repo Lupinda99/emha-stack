@@ -1,5 +1,6 @@
-// Client für den einen engen Endpunkt, den customers in `settings` benutzen darf (Kundenportal
-// Schritt 4, "Einladung senden"): POST /api/internal/portal/invite-mail — Rumpf NUR {to, link}.
+// Client für die zwei engen Endpunkte, die customers in `settings` benutzen darf (Kundenportal
+// Schritt 4, "Einladung senden"): POST /api/internal/portal/invite-mail — Rumpf NUR {to, link};
+// seit dem Tiefe-Audit A4 außerdem POST /api/internal/portal/address-changed-mail — Rumpf NUR {to}.
 // Betreff und Text baut settings selbst (settings/lib/portal-invite-mail.js); customers kann
 // darüber nie einen eigenen Betreff/Text unterschieben.
 //
@@ -25,14 +26,14 @@ function reasonFor(status) {
   return `http-${status}`;
 }
 
-async function sendInviteMail({ to, link }, { timeoutMs = 8000 } = {}) {
+async function post(path, body, { timeoutMs = 8000 } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const res = await fetch(`${baseUrl}/api/internal/portal/invite-mail`, {
+    const res = await fetch(`${baseUrl}${path}`, {
       method: "POST",
       headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ to, link }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status >= 200 && res.status < 300) return { ok: true };
@@ -43,4 +44,15 @@ async function sendInviteMail({ to, link }, { timeoutMs = 8000 } = {}) {
   }
 }
 
-module.exports = { sendInviteMail };
+function sendInviteMail({ to, link }, opts) {
+  return post("/api/internal/portal/invite-mail", { to, link }, opts);
+}
+
+// Tiefe-Audit A4 (customers, Befund 2): Hinweis an die BISHERIGE Adresse eines Portal-Kontakts,
+// nachdem sie in der Kundenakte geändert wurde. Rumpf NUR {to} -- Betreff und Text baut settings
+// (lib/portal-address-mail.js); die neue Adresse verrät die Mail nicht.
+function sendAddressChangedMail({ to }, opts) {
+  return post("/api/internal/portal/address-changed-mail", { to }, opts);
+}
+
+module.exports = { sendInviteMail, sendAddressChangedMail };

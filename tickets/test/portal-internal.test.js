@@ -541,16 +541,70 @@ test("POST /tickets/:ref/replies: leerer Text -> 400", async () => {
   assert.equal(r.status, 400);
 });
 
-test("POST /tickets/:ref/replies: oeffnet ein geloestes Ticket wieder, aber nicht ein geschlossenes", async () => {
-  db.prepare("UPDATE tickets SET status = 'geloest' WHERE id = ?").run(replyableTicket);
-  const reopen = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Doch nicht geloest." }, headers: PORTAL_ALL });
+// Tiefe-Audit A3 Paket 4: Kundenantwort an EINER Stelle -- dieselben Regeln wie Mail/Statuslink.
+test("POST /tickets/:ref/replies: 'wartet auf Kunde' und 'gelöst' gehen auf 'offen', gelöst mit neuer Lösungsfrist", async () => {
+  db.prepare("UPDATE tickets SET status = 'wartet_kunde' WHERE id = ?").run(replyableTicket);
+  const waiting = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Hier die Info." }, headers: PORTAL_ALL });
+  assert.equal(waiting.status, 201);
+  assert.equal(db.prepare("SELECT status FROM tickets WHERE id = ?").get(replyableTicket).status, "offen", "wartet auf Kunde -> offen");
+
+  const resolvedAt = Date.now() - 60 * 1000;
+  db.prepare("UPDATE tickets SET status = 'geloest', resolved_at = ?, first_response_at = NULL, sla_resolve_due_at = ? WHERE id = ?").run(resolvedAt, resolvedAt - 1000, replyableTicket);
+  const reopen = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Doch nicht gelöst." }, headers: PORTAL_ALL });
   assert.equal(reopen.status, 201);
+  const row = db.prepare("SELECT * FROM tickets WHERE id = ?").get(replyableTicket);
+  assert.equal(row.status, "offen");
+  assert.ok(row.sla_resolve_due_at > Date.now(), "Lösungsfrist läuft ab der Wiedereröffnung neu");
+  assert.equal(row.first_response_at, resolvedAt, "die Lösung gilt weiter als erste Reaktion");
+  const status = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'status' ORDER BY id DESC LIMIT 1").get(replyableTicket);
+  assert.match(JSON.parse(status.payload).grund, /Kundenportal/);
+  assert.ok(db.prepare("SELECT 1 FROM ticket_events WHERE ticket_id = ? AND kind = 'sla_reset'").get(replyableTicket));
+});
+
+test("POST /tickets/:ref/replies: kürzlich geschlossen -> wieder offen; lange geschlossen -> Folgevorgang mit Bezug", async () => {
+  db.prepare("UPDATE tickets SET status = 'geschlossen', closed_at = ?, resolved_at = ? WHERE id = ?").run(Date.now() - 60 * 1000, Date.now() - 60 * 1000, replyableTicket);
+  const recent = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Nochmal?" }, headers: PORTAL_ALL });
+  assert.equal(recent.status, 201);
+  assert.equal(recent.data.followUp, undefined);
   assert.equal(db.prepare("SELECT status FROM tickets WHERE id = ?").get(replyableTicket).status, "offen");
 
-  db.prepare("UPDATE tickets SET status = 'geschlossen' WHERE id = ?").run(replyableTicket);
-  const closed = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Nochmal?" }, headers: PORTAL_ALL });
-  assert.equal(closed.status, 404, "ein geschlossenes Ticket nimmt keine Portal-Antwort mehr an");
-  db.prepare("UPDATE tickets SET status = 'offen' WHERE id = ?").run(replyableTicket); // aufraeumen
+  const longAgo = Date.now() - 30 * 24 * 3600 * 1000;
+  db.prepare("UPDATE tickets SET status = 'geschlossen', closed_at = ?, resolved_at = ? WHERE id = ?").run(longAgo, longAgo, replyableTicket);
+  const before = db.prepare("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ?").get(replyableTicket).n;
+  const late = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, {
+    fields: { body: "Das Problem ist wieder da." }, headers: withContext({ name: "Petra Ostermann" }),
+  });
+  assert.equal(late.status, 201, JSON.stringify(late.data));
+  assert.equal(late.data.followUp, true);
+  assert.ok(late.data.ref && late.data.ref !== replyableRef, "das Portal bekommt die Kennung des neuen Vorgangs");
+  const original = db.prepare("SELECT * FROM tickets WHERE id = ?").get(replyableTicket);
+  assert.equal(original.status, "geschlossen", "das alte Ticket bleibt geschlossen");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ?").get(replyableTicket).n, before);
+  const followUp = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(late.data.ref);
+  assert.match(followUp.title, /^Folgevorgang zu T-/);
+  assert.equal(followUp.customer_id, original.customer_id);
+  assert.equal(followUp.source, "portal");
+  assert.equal(followUp.contact_central_id, "contact-petra");
+  const comment = db.prepare("SELECT * FROM ticket_comments WHERE ticket_id = ?").get(followUp.id);
+  assert.equal(comment.body, "Das Problem ist wieder da.");
+  assert.equal(comment.origin, "portal");
+  assert.ok(db.prepare("SELECT 1 FROM ticket_links WHERE a_id = ? AND b_id = ? AND kind = 'bezug'").get(followUp.id, replyableTicket));
+  // Der Folgevorgang ist für den Kontakt im Portal sichtbar (entstand nach dem Stichtag).
+  assert.equal((await call("GET", `/api/internal/portal/tickets/${late.data.ref}`, { headers: PORTAL_ALL })).status, 200);
+  db.prepare("UPDATE tickets SET status = 'offen', closed_at = NULL WHERE id = ?").run(replyableTicket); // aufräumen
+});
+
+test("Wiedereröffnungsfrist ist einstellbar (0 = immer Folgevorgang) und wird geprüft", async () => {
+  assert.equal((await call("PUT", "/api/settings/reopen-window", { body: { days: -1 } })).status, 400);
+  assert.equal((await call("PUT", "/api/settings/reopen-window", { body: { days: "7" } })).status, 400);
+  const r = await call("PUT", "/api/settings/reopen-window", { body: { days: 0 } });
+  assert.equal(r.status, 200);
+  assert.equal((await call("GET", "/api/settings")).data.reopenWindowDays, 0);
+  db.prepare("UPDATE tickets SET status = 'geschlossen', closed_at = ? WHERE id = ?").run(Date.now() - 1000, replyableTicket);
+  const res = await callMultipart("POST", `/api/internal/portal/tickets/${replyableRef}/replies`, { fields: { body: "Sofort Folgevorgang" }, headers: PORTAL_ALL });
+  assert.equal(res.data.followUp, true);
+  await call("PUT", "/api/settings/reopen-window", { body: { days: 14 } });
+  db.prepare("UPDATE tickets SET status = 'offen', closed_at = NULL WHERE id = ?").run(replyableTicket);
 });
 
 test("Ansprechpartner: PATCH contactCentralId lehnt einen Kontakt ab, der nicht zum Kunden gehoert", async () => {
@@ -584,4 +638,130 @@ test("PATCH /api/attachments/:id: Schalter 'fuer Kunden sichtbar' laesst sich um
   const events = db.prepare("SELECT * FROM ticket_events WHERE ticket_id = ? AND kind = 'attachment_visibility'").all(row.id);
   assert.ok(events.length >= 1, "die Sichtbarkeitsänderung muss im Verlauf stehen");
   assert.equal(db.prepare("SELECT public FROM attachments WHERE id = ?").get(att.id).public, 0);
+});
+
+// ====================================================================================================
+// Tiefe-Audit A4 (portal): Verbergen schlägt Stichtag, Absender korrekt, Paginierung, Mandantengrenze
+// ====================================================================================================
+
+test("Verbergen schlägt Stichtag und Freigabe: Liste, Detail, Anhang und Antwort sehen das Ticket nicht", async () => {
+  const created = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Personalsache", description: "vertraulich", category: "Störung", priority: "normal" },
+    files: [{ name: "vertrag.txt", mime: "text/plain", content: "geheim" }],
+    headers: PORTAL_ALL,
+  });
+  assert.equal(created.status, 201);
+  const ref = created.data.ref;
+  const row = db.prepare("SELECT * FROM tickets WHERE portal_ref = ?").get(ref);
+  const att = db.prepare("SELECT portal_ref FROM attachments WHERE ticket_id = ?").get(row.id);
+
+  const hide = await call("PATCH", `/api/tickets/${row.id}`, { body: { portalMode: "verborgen" } });
+  assert.equal(hide.status, 200, JSON.stringify(hide.data));
+  // Auch zusätzlich einzeln freigegeben: verborgen gewinnt.
+  db.prepare("UPDATE tickets SET portal_visible = 1 WHERE id = ?").run(row.id);
+  const list = await call("GET", "/api/internal/portal/tickets", { headers: PORTAL_ALL });
+  assert.ok(!list.data.tickets.some((t) => t.ref === ref), "nicht in der Liste");
+  assert.equal((await call("GET", `/api/internal/portal/tickets/${ref}`, { headers: PORTAL_ALL })).status, 404);
+  assert.equal((await call("GET", `/api/internal/portal/attachments/${att.portal_ref}`, { headers: PORTAL_ALL, raw: true })).status, 404);
+  assert.equal((await callMultipart("POST", `/api/internal/portal/tickets/${ref}/replies`, { fields: { body: "hallo" }, headers: PORTAL_ALL })).status, 404);
+
+  const detail = await call("GET", `/api/tickets/${row.id}`);
+  assert.equal(detail.data.portalMode, "verborgen");
+
+  const auto = await call("PATCH", `/api/tickets/${row.id}`, { body: { portalMode: "automatisch" } });
+  assert.equal(auto.status, 200);
+  assert.equal((await call("GET", `/api/internal/portal/tickets/${ref}`, { headers: PORTAL_ALL })).status, 200, "automatisch: nach dem Stichtag wieder sichtbar");
+  assert.equal((await call("PATCH", `/api/tickets/${row.id}`, { body: { portalMode: "irgendwas" } })).status, 400);
+  const events = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'portal_mode'").all(row.id).map((e) => JSON.parse(e.payload).to);
+  assert.deepEqual(events, ["verborgen", "automatisch"]);
+});
+
+test("Absender: 'Sie' nur für den lesenden Kontakt, Kollegen mit Namen, fremde Mailadresse als 'Weitere Person'", async () => {
+  const created = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Absendertest", description: "x", category: "Störung", priority: "normal" },
+    headers: withContext({ name: "Petra Ostermann", email: "petra@ostermann.example" }),
+  });
+  const ref = created.data.ref;
+  const id = db.prepare("SELECT id FROM tickets WHERE portal_ref = ?").get(ref).id;
+  const kolja = withContext({ contactCentralId: "contact-kolja", name: "Kolja Ostermann", email: "kolja@ostermann.example" });
+  assert.equal((await callMultipart("POST", `/api/internal/portal/tickets/${ref}/replies`, { fields: { body: "Kolja schreibt" }, headers: kolja })).status, 201);
+  const now = Date.now();
+  db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'petra@ostermann.example', 'Mail von Petra', 0, ?)").run(id, now + 1);
+  db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'lieferant@extern.example', 'Mail vom Lieferanten', 0, ?)").run(id, now + 2);
+
+  const asPetra = await call("GET", `/api/internal/portal/tickets/${ref}`, { headers: withContext({ name: "Petra Ostermann", email: "petra@ostermann.example" }) });
+  const byBody = (d) => Object.fromEntries(d.messages.map((m) => [m.body, m.von]));
+  const p = byBody(asPetra.data);
+  assert.equal(p["Kolja schreibt"], "Kolja Ostermann");
+  assert.equal(p["Mail von Petra"], "Sie");
+  assert.equal(p["Mail vom Lieferanten"], "Weitere Person");
+
+  const asKolja = byBody((await call("GET", `/api/internal/portal/tickets/${ref}`, { headers: kolja })).data);
+  assert.equal(asKolja["Kolja schreibt"], "Sie");
+  assert.equal(asKolja["Mail von Petra"], "Petra Ostermann");
+  for (const von of Object.values(asKolja)) assert.ok(!String(von).includes("@"), "nie eine Mailadresse");
+});
+
+test("Paginierung: 50 je Seite, hasMore und Seite 2 liefern den Rest", async () => {
+  const pagCustomer = (await call("POST", "/api/customers", { body: { name: "Viele Tickets GmbH" } })).data.id;
+  db.prepare("UPDATE customers SET central_id = ? WHERE id = ?").run("cust-central-pag", pagCustomer);
+  for (let i = 0; i < 53; i++) await call("POST", "/api/tickets", { body: { customerId: pagCustomer, title: `Ticket ${i}` } });
+  const ctx = withContext({ customerCentralId: "cust-central-pag", contactCentralId: "contact-pag" });
+  const p1 = await call("GET", "/api/internal/portal/tickets", { headers: ctx });
+  assert.equal(p1.data.tickets.length, 50);
+  assert.equal(p1.data.hasMore, true);
+  assert.equal(p1.data.page, 1);
+  const p2 = await call("GET", "/api/internal/portal/tickets?page=2", { headers: ctx });
+  assert.equal(p2.data.tickets.length, 3);
+  assert.equal(p2.data.hasMore, false);
+  const refs = new Set([...p1.data.tickets, ...p2.data.tickets].map((t) => t.ref));
+  assert.equal(refs.size, 53, "keine Dopplung, nichts fehlt");
+});
+
+// Integrationstest "Kunde A sieht nichts von Kunde B" -- jede Portal-Route in tickets mit einem
+// echten, gültig signierten Kontext des jeweils anderen Kunden.
+test("Mandantengrenze: Kunde B erreicht über keine Portal-Route etwas von Kunde A (und umgekehrt)", async () => {
+  const A = withContext({ customerCentralId: "cust-central-1", contactCentralId: "contact-petra", scope: "all", name: "Petra Ostermann", email: "petra@ostermann.example" });
+  const B = withContext({ customerCentralId: "cust-central-2", contactCentralId: "contact-fremd", scope: "all", name: "Fritz Fremd", email: "fritz@fremd.example" });
+  const aTicket = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Nur für A", description: "A-intern", category: "Störung", priority: "normal" },
+    files: [{ name: "a.txt", mime: "text/plain", content: "A" }], headers: A,
+  });
+  const bTicket = await callMultipart("POST", "/api/internal/portal/tickets", {
+    fields: { title: "Nur für B", description: "B-intern", category: "Störung", priority: "normal" },
+    files: [{ name: "b.txt", mime: "text/plain", content: "B" }], headers: B,
+  });
+  assert.equal(aTicket.status, 201);
+  assert.equal(bTicket.status, 201);
+  const aId = db.prepare("SELECT id, customer_id FROM tickets WHERE portal_ref = ?").get(aTicket.data.ref);
+  const bId = db.prepare("SELECT id, customer_id FROM tickets WHERE portal_ref = ?").get(bTicket.data.ref);
+  assert.notEqual(aId.customer_id, bId.customer_id, "jeder Kontext legt beim eigenen Kunden an");
+  const aAtt = db.prepare("SELECT portal_ref FROM attachments WHERE ticket_id = ?").get(aId.id).portal_ref;
+  const bAtt = db.prepare("SELECT portal_ref FROM attachments WHERE ticket_id = ?").get(bId.id).portal_ref;
+
+  for (const [who, mine, foreign, foreignAtt, foreignId] of [[B, bTicket.data.ref, aTicket.data.ref, aAtt, aId.id], [A, aTicket.data.ref, bTicket.data.ref, bAtt, bId.id]]) {
+    for (const state of ["offen", "erledigt"]) {
+      const list = await call("GET", `/api/internal/portal/tickets?state=${state}`, { headers: who });
+      assert.equal(list.status, 200);
+      assert.ok(!list.data.tickets.some((t) => t.ref === foreign), `Liste (${state}) zeigt kein fremdes Ticket`);
+    }
+    assert.ok((await call("GET", "/api/internal/portal/tickets", { headers: who })).data.tickets.some((t) => t.ref === mine), "das eigene ist da");
+    assert.equal((await call("GET", `/api/internal/portal/tickets/${foreign}`, { headers: who })).status, 404, "Detail");
+    assert.equal((await call("GET", `/api/internal/portal/attachments/${foreignAtt}`, { headers: who, raw: true })).status, 404, "Anhang");
+    const before = db.prepare("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ?").get(foreignId).n;
+    assert.equal((await callMultipart("POST", `/api/internal/portal/tickets/${foreign}/replies`, { fields: { body: "Einschleusen" }, headers: who })).status, 404, "Antwort");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ?").get(foreignId).n, before, "nichts angehängt");
+    // Ein Kunde im Rumpf wird nie übernommen: das neue Ticket landet beim eigenen Kunden.
+    const own = await callMultipart("POST", "/api/internal/portal/tickets", {
+      fields: { title: "Versuch", description: "x", category: "Störung", priority: "normal", customerId: String(db.prepare("SELECT customer_id FROM tickets WHERE id = ?").get(foreignId).customer_id) },
+      headers: who,
+    });
+    assert.equal(own.status, 201);
+    const ownRow = db.prepare("SELECT customer_id FROM tickets WHERE portal_ref = ?").get(own.data.ref);
+    assert.notEqual(ownRow.customer_id, db.prepare("SELECT customer_id FROM tickets WHERE id = ?").get(foreignId).customer_id);
+  }
+  // Kontext eines unbekannten Kunden: auch /meta ist dicht.
+  const ghost = withContext({ customerCentralId: "cust-gibt-es-nicht" });
+  assert.equal((await call("GET", "/api/internal/portal/meta", { headers: ghost })).status, 404);
+  assert.equal((await call("GET", "/api/internal/portal/tickets", { headers: ghost })).status, 404);
 });

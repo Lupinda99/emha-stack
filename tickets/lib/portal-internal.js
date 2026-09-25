@@ -22,7 +22,7 @@
 // Schritt 3 (Schreiben): der Kunde aus dem Rumpf wird NIE übernommen — jede Schreibaktion nutzt
 // ausschließlich ctx.localCustomerId/ctx.contactId aus dem signierten Kontext. Ein neues Ticket
 // trägt `source='portal'` und `contact_central_id = ctx.contactId`; eine Antwort ist nie `internal`
-// und öffnet ein gelöstes Ticket wieder (wie /t/, siehe VISIBLE_SQL-Kommentar unten). Ein Kommentar
+// und läuft über dieselbe Kundenantwort-Regel wie Mail und Statuslink (server.js onCustomerReply). Ein Kommentar
 // aus dem Portal bekommt `origin='portal'`, damit senderLabel() ihn nie mit einer
 // Mitarbeiterantwort verwechselt (Autor ist der lesbare Kontaktname, kein "@", kein "melder" —
 // ohne diese Markierung griffe die alte Heuristik "kein @, nicht 'melder' ⇒ Mitarbeiter").
@@ -84,6 +84,8 @@ function registerPortalRoutes(
     announceNewTicket,
     storeBuffer,
     portalCategories,
+    onCustomerReply,
+    customerContacts = () => [],
   }
 ) {
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
@@ -135,17 +137,38 @@ function registerPortalRoutes(
     };
   }
 
-  // Absender einer öffentlichen Nachricht aus Sicht des Kontakts, der gerade liest — dieselbe
-  // dreiwertige Logik wie /t/ (Statuslink für den Melder), nur um "Kollege derselben Firma"
-  // erweitert. Nie eine E-Mail-Adresse und nie einen Mitarbeiter-Benutzernamen ausliefern.
-  // `origin === "portal"` (Migration 17) überspringt die alte "kein @, nicht 'melder'"-Heuristik:
-  // ein Kontaktname wie "Max Mustermann" hätte sie sonst als Mitarbeiterantwort eingestuft.
-  function senderLabel(author, origin, ticket, ctx, staffNames) {
+  // Absender einer öffentlichen Nachricht aus Sicht des Kontakts, der gerade liest. Nie eine
+  // E-Mail-Adresse und nie einen Mitarbeiter-Benutzernamen ausliefern.
+  //
+  // Tiefe-Audit A4 (portal, Befund 2): "Sie" nur für den LESENDEN Kontakt selbst -- vorher sah A
+  // bei einer Antwort seines Kollegen B "Sie" und B As Namen, und Mailantworten Dritter (CC,
+  // Lieferant) erschienen unter dem Namen des Melders. Jetzt je Nachricht:
+  //   - Portal-Antwort (origin 'portal', Migration 17/18): "Sie", wenn origin_contact_id der Lesende
+  //     ist, sonst der gespeicherte Autorname (Kontaktname des Kollegen).
+  //   - Mitarbeiter: der Firmenname.
+  //   - Statuslink ('melder') bzw. Mail von der Melderadresse: der Melder -- "Sie", wenn der
+  //     Lesende der Melder ist, sonst sein Name.
+  //   - Mail von einer anderen Adresse: der Name des passenden Kontakts dieses Kunden ("Sie", wenn
+  //     es der Lesende ist), sonst "Weitere Person".
+  function senderLabel(c, ticket, ctx, staffNames, contacts) {
+    const author = c.author;
     const a = String(author || "").trim().toLowerCase();
-    const isStaff = origin !== "portal" && (staffNames.has(author) || (!a.includes("@") && a !== "melder"));
-    if (isStaff) return brandName;
-    if (ticket.contact_central_id && ticket.contact_central_id === ctx.contactId) return "Sie";
-    if (ticket.reporter_name) return ticket.reporter_name;
+    const me = String(ctx.email || "").trim().toLowerCase();
+    if (c.origin === "mail_unverified") return "Absender nicht bestätigt";
+    if (c.origin === "portal") {
+      if (c.origin_contact_id && String(c.origin_contact_id) === String(ctx.contactId)) return "Sie";
+      return String(author || "").trim().slice(0, 200) || "Weitere Person";
+    }
+    if (staffNames.has(author) || (!a.includes("@") && a !== "melder")) return brandName;
+    const reporter = String(ticket.reporter_email || "").trim().toLowerCase();
+    if (a === "melder" || (reporter && a === reporter)) {
+      const readerIsReporter = (ticket.contact_central_id && ticket.contact_central_id === ctx.contactId) || (me && reporter && me === reporter);
+      if (readerIsReporter) return "Sie";
+      return ticket.reporter_name || "Weitere Person";
+    }
+    if (me && a === me) return "Sie";
+    const contact = contacts().find((k) => k && k.email && String(k.email).trim().toLowerCase() === a);
+    if (contact) return String(contact.id) === String(ctx.contactId) ? "Sie" : (contact.name || "Weitere Person");
     return "Weitere Person";
   }
 
@@ -155,7 +178,11 @@ function registerPortalRoutes(
   // ohne Stichtag, sollte bei einem berechtigten Kontakt nicht vorkommen) — dann liefert der
   // Vergleich in SQLite NULL (nie wahr), also bleiben nur einzeln freigegebene Tickets sichtbar,
   // nie alle: fail closed, nicht fail open.
-  const VISIBLE_SQL = "(t.created_at >= ? OR t.portal_visible = 1)";
+  //
+  // Tiefe-Audit A4 (portal, Befund 1): "verborgen" (portal_hidden, Migration 19) schlägt beides --
+  // weder Stichtag noch Einzelfreigabe öffnen ein verborgenes Ticket; Liste, Detail, Anhang und
+  // Antwort sehen es alle nicht (404).
+  const VISIBLE_SQL = "(COALESCE(t.portal_hidden, 0) = 0 AND (t.created_at >= ? OR t.portal_visible = 1))";
 
   router.get("/tickets", (req, res) => {
     const ctx = portalCtx(req);
@@ -175,10 +202,12 @@ function registerPortalRoutes(
       sql += " AND CAST(t.number AS TEXT) LIKE ?";
       params.push(`%${number}%`);
     }
-    sql += " ORDER BY t.updated_at DESC LIMIT ? OFFSET ?";
-    params.push(PAGE_SIZE, (page - 1) * PAGE_SIZE);
+    // Tiefe-Audit A4 (portal, Befund 4): eine Zeile mehr lesen als gezeigt -- so weiß das Portal,
+    // ob es "Weitere laden" anbieten muss, ohne eine eigene Zählung.
+    sql += " ORDER BY t.updated_at DESC, t.id DESC LIMIT ? OFFSET ?";
+    params.push(PAGE_SIZE + 1, (page - 1) * PAGE_SIZE);
     const rows = db.prepare(sql).all(...params);
-    res.json({ tickets: rows.map((r) => ticketOut(r, ctx)) });
+    res.json({ tickets: rows.slice(0, PAGE_SIZE).map((r) => ticketOut(r, ctx)), page, pageSize: PAGE_SIZE, hasMore: rows.length > PAGE_SIZE });
   });
 
   function ticketByRef(ref, ctx) {
@@ -197,8 +226,10 @@ function registerPortalRoutes(
     const ticket = ticketByRef(req.params.ref, ctx);
     if (!ticket) return res.status(404).end();
     const staffNames = userDisplayNames();
+    let contactsCache = null;
+    const contacts = () => (contactsCache = contactsCache || customerContacts(ctx.localCustomerId) || []);
     const comments = db
-      .prepare("SELECT id, author, origin, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
+      .prepare("SELECT id, author, origin, origin_contact_id, body, created_at AS createdAt FROM ticket_comments WHERE ticket_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC")
       .all(ticket.id);
     const attStmt = db.prepare("SELECT portal_ref AS ref, filename, size FROM attachments WHERE comment_id = ? AND public = 1");
     // Review 2026-09-24, Befund 4: Anhänge, die DIREKT am Ticket hängen (comment_id IS NULL --
@@ -216,7 +247,7 @@ function registerPortalRoutes(
       closed: ticket.status === "geschlossen",
       attachments: ticketAttachments,
       messages: comments.map((c) => ({
-        von: senderLabel(c.author, c.origin, ticket, ctx, staffNames),
+        von: senderLabel(c, ticket, ctx, staffNames, contacts),
         body: c.body,
         createdAt: c.createdAt,
         attachments: attStmt.all(c.id),
@@ -379,9 +410,6 @@ function registerPortalRoutes(
     if (!ctx) return res.status(404).end();
     const ticket = ticketByRef(req.params.ref, ctx);
     if (!ticket) return res.status(404).end();
-    // "nicht bei geschlossen; bei gelöst öffnet eine Antwort wieder" (Spec Schritt 3) — dieselbe
-    // Regel wie eine Mail- oder Statuslink-Antwort des Melders.
-    if (ticket.status === "geschlossen") return res.status(404).end();
     // Befund 10 (Inhaltsprüfung): siehe filesPassContentCheck() oben.
     if (!filesPassContentCheck(req.files || [])) return res.status(400).json({ error: "Eine Datei passt inhaltlich nicht zu ihrer Endung." });
     const v = V.validatePortalReply(req.body);
@@ -391,39 +419,41 @@ function registerPortalRoutes(
     // portal-context.js) -- ohne ihn (sollte praktisch nie vorkommen) ein neutraler Rückfallwert,
     // der garantiert weder wie eine E-Mail-Adresse noch wie "melder" aussieht.
     const author = (ctx.name || "").trim().slice(0, 200) || "Kontakt im Kundenportal";
-    const commentId = db.transaction(() => {
-      // Nie `internal`: eine Antwort aus dem Portal ist immer ein öffentlicher Kommentar.
-      // Review 2026-09-24, Befund 2+8: origin_contact_id (Migration 18) trägt die zentrale
-      // Kontakt-Id des Verfassers mit -- server.js (senderLabel am Statuslink /t/) und die
-      // Mitarbeiter-Oberfläche nutzen sie, um eine Portal-Antwort korrekt als "Sie"/"Weitere
-      // Person" bzw. "über Kundenportal" auszuweisen, statt sie mit einer Mitarbeiterantwort zu
-      // verwechseln.
-      const info = db
+    // Tiefe-Audit A3 Paket 4: Kundenantwort und Wiedereröffnung an EINER Stelle (server.js
+    // onCustomerReply), dieselben Regeln wie Mail und Statuslink: "wartet auf Kunde" und "gelöst"
+    // gehen auf "offen", ein kürzlich geschlossenes Ticket wird wieder geöffnet, ein länger
+    // geschlossenes bekommt einen verknüpften Folgevorgang (dann hängt die Antwort dort).
+    // Nie `internal`; origin_contact_id (Migration 18) trägt die zentrale Kontakt-Id des Verfassers.
+    const reply = onCustomerReply(ticket, {
+      channel: "portal",
+      now,
+      contactCentralId: ctx.contactId,
+      insertComment: (ticketId) => db
         .prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 0, ?)")
-        .run(ticket.id, author, ctx.contactId, v.value.body, now);
-      if (ticket.status === "geloest") {
-        db.prepare("UPDATE tickets SET status = 'offen', resolved_at = NULL, closed_at = NULL, updated_at = ? WHERE id = ?").run(now, ticket.id);
-        addEvent(ticket.id, null, "status", { from: "geloest", to: "offen", auto: true, grund: "Antwort über das Kundenportal" }, now);
-      } else {
-        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticket.id);
-      }
-      addEvent(ticket.id, null, "public_reply", { quelle: "portal", author }, now);
-      return info.lastInsertRowid;
-    })();
+        .run(ticketId, author, ctx.contactId, v.value.body, now).lastInsertRowid,
+      eventPayload: { quelle: "portal", author },
+    });
+    const commentId = reply.commentId;
+    const targetId = reply.ticketId;
 
     const files = req.files || [];
     for (const f of files) {
       const verdict = A.checkFile({ filename: decodeFilename(f.originalname), mime: f.mimetype, size: f.size });
       if (verdict.error) continue;
-      const stored = storeBuffer({ ticketId: ticket.id, commentId, filename: verdict.filename, mime: verdict.mime, size: f.size, content: f.buffer, uploadedBy: null, now });
+      const stored = storeBuffer({ ticketId: targetId, commentId, filename: verdict.filename, mime: verdict.mime, size: f.size, content: f.buffer, uploadedBy: null, now });
       // Ein vom Kunden hochgeladener Anhang ist von Anfang an für den Kunden sichtbar (Spec §3:
       // "public=1 für Kunden-Uploads") — anders als ein Anhang eines Mitarbeiters (Vorgabe 0).
       if (stored && stored.id) db.prepare("UPDATE attachments SET public = 1 WHERE id = ?").run(stored.id);
     }
 
-    const updated = db.prepare("SELECT * FROM tickets WHERE id = ?").get(ticket.id);
+    const updated = db.prepare("SELECT * FROM tickets WHERE id = ?").get(targetId);
+    if (reply.followUp) {
+      // Ein neuer (Folge-)Vorgang meldet sich wie jedes neue Ticket (Zuständiger, sonst Gruppe).
+      announceNewTicket(targetId, null);
+      return res.status(201).json({ ok: true, followUp: true, ref: updated.portal_ref, label: ticketLabel(updated.number) });
+    }
     // kind "mail" + event customerReply -- dieselbe Zuordnung wie bei einer Antwort per E-Mail oder
-    // über den öffentlichen Statuslink (server.js mailHooks.addComment / POST /api/public/ticket/:token).
+    // über den öffentlichen Statuslink.
     N.notifyTicket(db, { ticket: updated, kind: "mail", event: N.EVENTS.customerReply, text: "Antwort über das Kundenportal", actor: null, url: ticketUrl(updated), now })
       .catch((err) => console.error("tickets: Benachrichtigung zur Portal-Antwort fehlgeschlagen:", err && err.message));
     res.status(201).json({ ok: true });

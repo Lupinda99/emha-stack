@@ -13,6 +13,17 @@
 //   - Ohne Rolle gelten die STANDARDRECHTE (`standard: true` im Katalog) — genau das, was ein
 //     Nutzer mit App-Zugang vor der Rollenverwaltung durfte. Die Einführung ändert also für
 //     niemanden etwas, bis der Admin Rollen vergibt.
+//   - FAIL-CLOSED (Tiefe-Audit A4, settings Befund 1): Ist settings nicht erreichbar, gilt die
+//     zuletzt bekannte Antwort dieses Nutzers noch bis zu 8 Stunden (CACHE_MAX_AGE_MS). Gibt es
+//     keine oder ist sie älter, gilt NICHT der Standard, sondern der gesperrte Zustand: keine
+//     Rechte (source "gesperrt", leere Menge) — Lesen, was ohne Recht lesbar ist; Ändern, Exporte
+//     und Passwörter sind gesperrt, bis settings wieder antwortet. Begründung: eine einschränkende
+//     Rolle (z. B. Azubi ohne Passwörter) darf sich durch einen Ausfall nie öffnen; die zuletzt
+//     bekannte Rolle ist genau das, was der Nutzer vor dem Ausfall durfte, und eine Rechte-
+//     Rücknahme wirkt spätestens nach der begrenzten Lebensdauer. Ohne Benutzernamen ebenfalls
+//     gesperrt. Nur ohne konfiguriertes Geheimnis (Entwicklung, Tests, Installation ohne
+//     Rollenverwaltung) gelten weiter die Standardrechte — das ist ein Einrichtungszustand, kein
+//     Ausfall.
 //   - Admins (Gruppe `admins`) dürfen immer alles; das prüfen die Apps selbst vorher.
 //   - Ob jemand eine App überhaupt öffnen darf, bleibt der App-Zugang (Authentik-Gruppe
 //     tool-<app>) — die Rollen regeln, was er darin tun darf.
@@ -20,7 +31,8 @@
 // Keine npm-Abhängigkeiten. Umgebung: SETTINGS_INTERNAL_SECRET oder — für Apps, die das breite
 // Geheimnis nicht haben sollen (customers) — SETTINGS_PERMS_SECRET (= CUSTOMERS_INTERNAL_SECRET,
 // öffnet in settings nur diesen einen lesenden Pfad); ohne beide: Standardrechte.
-// SETTINGS_URL (Vorgabe http://settings:3000). Grundsatz: nie werfen.
+// SETTINGS_URL (Vorgabe http://settings:3000). Grundsatz: nie werfen. Antwort-Form:
+// { source: "rollen"|"standard"|"gesperrt", roles, permissions: Set, reason?, cachedAt? }.
 "use strict";
 
 const CATALOG = [
@@ -196,7 +208,8 @@ function keysOfApp(app) {
 const DEFAULT_URL = "http://settings:3000";
 const TIMEOUT_MS = 3000;
 const FRESH_MS = 60 * 1000;
-const STALE_MS = 24 * 60 * 60 * 1000;
+// Wie lange die zuletzt bekannte Antwort bei einem Ausfall von settings noch gilt: ein Arbeitstag.
+const CACHE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 const cache = new Map(); // username → { at, value }
 let lastWarn = 0;
 
@@ -211,16 +224,29 @@ function standardAnswer(reason) {
   return { source: "standard", roles: [], permissions: new Set(STANDARD_KEYS), reason };
 }
 
-// Rechte eines Nutzers: { source: "rollen"|"standard", roles: [namen], permissions: Set }.
-// Frisch ist eine Antwort 60 s; ist settings nicht erreichbar, gilt die letzte Antwort bis zu 24 h,
-// danach (oder ohne jede Antwort) die Standardrechte — also nie weniger als vor den Rollen.
+// Der sichere Zustand: keine Rechte. `reason` sagt den Apps, warum (für eine verständliche
+// Meldung statt „Dafür fehlt das Recht").
+function lockedAnswer(reason) {
+  return { source: "gesperrt", roles: [], permissions: new Set(), reason };
+}
+
+function warnOnce(text) {
+  if (Date.now() - lastWarn > 60 * 1000) {
+    lastWarn = Date.now();
+    console.warn(text);
+  }
+}
+
+// Rechte eines Nutzers (Form siehe Kopf). Frisch ist eine Antwort 60 s; ist settings nicht
+// erreichbar, gilt die letzte Antwort bis zu CACHE_MAX_AGE_MS, danach (oder ohne jede Antwort) der
+// gesperrte Zustand — nie die Standardrechte (fail-closed, siehe Kopf).
 async function permissionsFor(username) {
   const user = String(username || "");
-  if (!user) return standardAnswer("kein-nutzer");
-  const hit = cache.get(user);
-  if (hit && Date.now() - hit.at < FRESH_MS) return hit.value;
   const { secret, baseUrl } = config();
   if (!secret || typeof fetch !== "function") return standardAnswer("kein-secret");
+  if (!user) return lockedAnswer("kein-nutzer");
+  const hit = cache.get(user);
+  if (hit && Date.now() - hit.at < FRESH_MS) return hit.value;
   try {
     const res = await fetch(`${baseUrl}/api/internal/permissions?user=${encodeURIComponent(user)}`, {
       headers: { "X-Internal-Auth": secret, Accept: "application/json" },
@@ -236,15 +262,19 @@ async function permissionsFor(username) {
     cache.set(user, { at: Date.now(), value });
     return value;
   } catch (err) {
-    if (hit && Date.now() - hit.at < STALE_MS) return hit.value;
-    // Rückfall auf die eingebauten Standardrechte: nie weniger als vor den Rollen, aber auch nicht
-    // mehr als ab Werk. Sichtbar im Log, höchstens einmal je Minute.
-    if (Date.now() - lastWarn > 60 * 1000) {
-      lastWarn = Date.now();
-      console.warn(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — Standardrechte für ${user}`);
+    if (hit && Date.now() - hit.at < CACHE_MAX_AGE_MS) {
+      warnOnce(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — zuletzt bekannte Rechte für ${user}`);
+      return { ...hit.value, cachedAt: hit.at };
     }
-    return standardAnswer("nicht-erreichbar");
+    warnOnce(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — ${user} ist bis zur nächsten Antwort gesperrt (nur lesen)`);
+    return lockedAnswer("nicht-erreichbar");
   }
+}
+
+// Für eine verständliche Meldung in den Apps: true, wenn die Antwort der gesperrte Rückfall ist
+// (settings nicht erreichbar oder kein Benutzer) und nicht eine echte Rolle ohne dieses Recht.
+function isLocked(answer) {
+  return !!answer && answer.source === "gesperrt";
 }
 
 // Für Tests und nach einer Rollenänderung im selben Prozess.
@@ -252,4 +282,4 @@ function clearCache() {
   cache.clear();
 }
 
-module.exports = { CATALOG, ALL_KEYS, STANDARD_KEYS, keysOfApp, permissionsFor, clearCache };
+module.exports = { CATALOG, ALL_KEYS, STANDARD_KEYS, CACHE_MAX_AGE_MS, keysOfApp, permissionsFor, isLocked, clearCache };

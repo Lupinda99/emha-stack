@@ -24,7 +24,8 @@ Sind Sie für mehrere Firmen bei uns eingetragen, bekommen Sie je Firma eine eig
 
 # Tickets ansehen
 
-Die Liste zeigt **Offen** und **Erledigt**, die Suche findet eine Ticketnummer. Im Ticket sehen Sie
+Die Liste zeigt **Offen** und **Erledigt**, die Suche findet eine Ticketnummer. Sind es mehr als
+50 Tickets, holt **„Weitere Vorgänge laden“** die nächsten. Im Ticket sehen Sie
 Ihre Meldung, unsere Antworten und die Dateien, die wir für Sie freigegeben haben.
 
 Je nach Freischaltung sehen Sie nur **Ihre eigenen** Tickets oder **alle Tickets** Ihres
@@ -39,9 +40,13 @@ Dateien (Bildschirmfotos, Fehlerprotokolle). Erlaubt sind bis zu fünf Dateien m
 
 # Antworten
 
-Unter einem offenen Ticket können Sie antworten und Dateien anhängen. Antworten Sie auf ein
-gelöstes Ticket, wird es wieder geöffnet. Geschlossene Tickets lassen keine Antwort mehr zu. Dann
-melden Sie bitte ein neues Anliegen.
+Unter jedem Ticket können Sie antworten und Dateien anhängen. Antworten Sie auf ein gelöstes oder
+kürzlich abgeschlossenes Ticket, öffnen wir es wieder. Liegt der Abschluss länger zurück, legen wir
+für Ihre Antwort einen neuen Vorgang an, der mit dem alten verknüpft ist; das Portal zeigt ihn
+Ihnen dann direkt an.
+
+Bei jeder Nachricht steht, von wem sie ist: „Sie“ für Ihre eigenen, der Name Ihrer Kollegin oder
+Ihres Kollegen für deren Antworten und unser Firmenname für unsere.
 
 Auf neue Antworten von uns weisen wir Sie per Mail hin. Der Inhalt steht aus Sicherheitsgründen
 nur im Portal.

@@ -959,14 +959,16 @@ function openCustomerDialog(existing) {
 
 function openContactDialog(customerId, existing) {
   const k = existing || {};
+  const portalContact = !!existing && !!k.portalAccess && k.portalAccess !== "none";
   const overlay = openDialog(`
     <h2>${existing ? "Ansprechpartner bearbeiten" : "Ansprechpartner hinzufügen"}</h2>
     <form id="contact-form" class="stack">
       ${field(`<label for="kf-name">Name <span aria-hidden="true">*</span></label>`, `<input id="kf-name" required maxlength="120" value="${escapeHtml(k.name || "")}">`)}
       <div class="field-row">
         ${field(`<label for="kf-role">Funktion</label>`, `<input id="kf-role" maxlength="80" value="${escapeHtml(k.role || "")}" placeholder="Verwaltungsleitung">`)}
-        ${field(`<label for="kf-email">E-Mail</label>`, `<input id="kf-email" type="email" maxlength="254" value="${escapeHtml(k.email || "")}">`)}
+        ${field(`<label for="kf-email">E-Mail</label>`, `<input id="kf-email" type="email" maxlength="254" value="${escapeHtml(k.email || "")}"${portalContact && !can("customers.portal") ? " readonly aria-describedby=\"kf-email-hint\"" : ""}>`)}
       </div>
+      ${portalContact ? `<p class="muted small" id="kf-email-hint">${can("customers.portal") ? "Dieser Ansprechpartner hat Portalzugang. Eine neue Adresse beendet alle Portal-Sitzungen, die bisherige Adresse bekommt einen Hinweis." : "Dieser Ansprechpartner hat Portalzugang. Die Adresse ändert nur, wer das Kundenportal freischalten darf."}</p>` : ""}
       <div class="field-row">
         ${field(`<label for="kf-phone">Telefon</label>`, `<input id="kf-phone" maxlength="40" value="${escapeHtml(k.phone || "")}">`)}
         ${field(`<label for="kf-mobile">Mobil</label>`, `<input id="kf-mobile" maxlength="40" value="${escapeHtml(k.mobile || "")}">`)}
@@ -992,6 +994,10 @@ function openContactDialog(customerId, existing) {
       notes: overlay.querySelector("#kf-notes").value,
       isPrimary: overlay.querySelector("#kf-primary").checked,
     };
+    if (portalContact && body.email.trim().toLowerCase() !== String(k.email || "").trim().toLowerCase()) {
+      const ok = await stackDialog.confirm(`Die Anmeldelinks für das Kundenportal gehen danach an „${body.email.trim() || "keine Adresse"}“. Alle Portal-Sitzungen von ${k.name} werden beendet, die bisherige Adresse bekommt einen Hinweis.`, { title: "Adresse eines Portal-Kontakts ändern?", confirmLabel: "Adresse ändern" });
+      if (!ok) return;
+    }
     try {
       if (existing) await api(`/api/contacts/${encodeURIComponent(existing.id)}`, { method: "PUT", body });
       else await api(`/api/customers/${encodeURIComponent(customerId)}/contacts`, { method: "POST", body });
@@ -1146,6 +1152,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
       const p = r.preview;
       preview.innerHTML = `<div class="callout"><strong>Was passiert:</strong><ul class="plain-list">
         <li>${p.contactsMoved} Ansprechpartner wandern zu „${escapeHtml(p.target.name)}“</li>
+        ${(p.portalAccessRevoked || []).length ? `<li>Portalzugang wird entzogen (bei Bedarf danach neu vergeben): ${p.portalAccessRevoked.map(escapeHtml).join(", ")}</li>` : ""}
         <li>${p.tagsAdded.length ? `Tags ergänzt: ${p.tagsAdded.map(escapeHtml).join(", ")}` : "Keine neuen Tags"}</li>
         <li>${p.fieldsAdopted.length ? `Leere Felder des Ziels gefüllt: ${p.fieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine leeren Felder zu füllen"}</li>
         <li>${p.customFieldsAdopted.length ? `Weitere Angaben übernommen: ${p.customFieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine Zusatzfelder zu übernehmen"}</li>

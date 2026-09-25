@@ -77,3 +77,24 @@ test("link wird streng geprüft wie bei der Anmeldemail -> 400 bei falschem Host
     assert.equal(r.status, 400);
   }
 });
+
+// Tiefe-Audit A4 (customers, Befund 2): Hinweis an die bisherige Adresse eines Portal-Kontakts.
+test("address-changed-mail: nur mit PORTAL_INVITE_SECRET, fester Text ohne Link, Rumpf nur {to}", async () => {
+  const withPortal = await call("POST", "/api/internal/portal/address-changed-mail", { headers: PORTAL, body: { to: "alt@example.com" } });
+  assert.equal(withPortal.status, 403, "das Portal selbst darf diesen Hinweis nie auslösen");
+  const withCustomersInternal = await call("POST", "/api/internal/portal/address-changed-mail", { headers: CUSTOMERS, body: { to: "alt@example.com" } });
+  assert.equal(withCustomersInternal.status, 403);
+  const bad = await call("POST", "/api/internal/portal/address-changed-mail", { headers: INVITE, body: { to: "keine-adresse" } });
+  assert.equal(bad.status, 400);
+  const before = nm.sent.length;
+  const ok = await call("POST", "/api/internal/portal/address-changed-mail", {
+    headers: INVITE, body: { to: "alt@example.com", subject: "Eingeschleust", text: "https://boese.example" },
+  });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal(nm.sent.length, before + 1);
+  const m = nm.sent.at(-1);
+  assert.match(m.subject, /Kundenportal/);
+  assert.ok(!m.subject.includes("Eingeschleust"));
+  assert.ok(!/https?:\/\//.test(m.text), "der Hinweis enthält keinen Link");
+  assert.match(m.text, /nicht veranlasst/);
+});

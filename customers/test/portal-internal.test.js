@@ -50,7 +50,7 @@ test("Vorbereitung: Kunde mit zwei Kontakten, Portal zunächst aus", async () =>
 });
 
 test("Portal aus: keine Login-Kandidaten, kein Live-Check, obwohl Zugang gesetzt wäre", async () => {
-  await call("PUT", `/api/internal/contacts/${primary.id}`, { body: { portalAccess: "all" }, headers: AUTH });
+  await call("PUT", `/api/contacts/${primary.id}`, { body: { portalAccess: "all" }, headers: AUTH });
   const cand = await call("POST", "/api/internal/portal/login-candidates", { body: { email: "petra@ostermann.example" }, headers: PORTAL });
   assert.equal(cand.status, 200);
   assert.deepEqual(cand.data.candidates, []);
@@ -59,7 +59,7 @@ test("Portal aus: keine Login-Kandidaten, kein Live-Check, obwohl Zugang gesetzt
 });
 
 test("Kundenportal einschalten setzt den Hauptansprechpartner automatisch auf 'alle Tickets'", async () => {
-  const r = await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
+  const r = await call("PUT", `/api/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
   assert.equal(r.status, 200);
   assert.equal(r.data.customer.portalEnabled, true);
   const contacts = await call("GET", `/api/internal/customers/${customer.id}/contacts`, { headers: AUTH });
@@ -131,9 +131,9 @@ test("Stichtag bleibt beim erneuten Aus-/Einschalten unverändert", async () => 
   const firstStichtag = before.data.customer.portalEnabledAt;
   assert.ok(Number.isFinite(firstStichtag));
 
-  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
+  await call("PUT", `/api/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
   await new Promise((r) => setTimeout(r, 5));
-  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
+  await call("PUT", `/api/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
 
   const after = await call("GET", `/api/internal/customers/${customer.id}`, { headers: AUTH });
   assert.equal(after.data.customer.portalEnabledAt, firstStichtag, "der ERSTE Einschaltzeitpunkt bleibt maßgeblich");
@@ -155,9 +155,9 @@ test("Live-Check sperrt sofort: Kunde in den Papierkorb, dann inaktiv, dann Port
   assert.equal((await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL })).status, 404);
   await call("PUT", `/api/internal/customers/${customer.id}`, { body: { status: "aktiv" }, headers: AUTH });
 
-  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
+  await call("PUT", `/api/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
   assert.equal((await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL })).status, 404);
-  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
+  await call("PUT", `/api/customers/${customer.id}`, { body: { portalEnabled: true }, headers: AUTH });
 });
 
 test("Live-Check sperrt sofort: Kontakt gelöscht", async () => {
@@ -180,7 +180,7 @@ test("Geheimnisse sind strikt getrennt: CUSTOMERS_INTERNAL_SECRET öffnet Portal
 test("Kundenlogo: 404 solange kein Logo hinterlegt und solange Portal aus ist", async () => {
   const enabled = await call("GET", `/api/internal/portal/customers/${customer.id}/logo`, { headers: PORTAL, raw: true });
   assert.equal(enabled.status, 404);
-  await call("PUT", `/api/internal/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
+  await call("PUT", `/api/customers/${customer.id}`, { body: { portalEnabled: false }, headers: AUTH });
   const disabled = await call("GET", `/api/internal/portal/customers/${customer.id}/logo`, { headers: PORTAL, raw: true });
   assert.equal(disabled.status, 404);
 });

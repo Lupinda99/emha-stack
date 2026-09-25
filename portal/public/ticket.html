@@ -45,6 +45,7 @@
 
     <div id="reply-card" class="card" hidden>
       <h2>Antwort schreiben</h2>
+      <p id="reply-closed-hint" class="muted" hidden>Dieser Vorgang ist abgeschlossen. Wenn Sie antworten, öffnen wir ihn wieder, oder, wenn der Abschluss länger zurückliegt, legen wir dafür einen neuen, verknüpften Vorgang an.</p>
       <form id="reply-form" class="stack" method="post" novalidate>
         <div class="field">
           <label for="rp-body">Ihre Nachricht <span aria-hidden="true">*</span></label>
@@ -61,7 +62,6 @@
         <div class="actions"><button type="submit" class="btn btn-primary" id="reply-submit">Antwort senden</button></div>
       </form>
     </div>
-    <p id="reply-closed-hint" class="muted" hidden>Dieser Vorgang ist geschlossen -- eine Antwort ist hier nicht mehr möglich.</p>
   </div>
 
   <div id="ticket-error" class="callout callout-danger" hidden>

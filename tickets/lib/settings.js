@@ -9,6 +9,7 @@ const KEYS = {
   slaResolve: "sla_default_resolve",
   signature: "mail_signature",
   reportMonthlyAuto: "report_monthly_auto",
+  reopenWindowDays: "reopen_window_days",
 };
 
 const SIGNATURE_MAX = 1000;
@@ -77,6 +78,21 @@ function setReportMonthlyAuto(db, enabled, actor) {
   writeRaw(db, KEYS.reportMonthlyAuto, enabled ? "1" : "0", actor);
 }
 
+// Kundenantwort auf ein geschlossenes Ticket (Tiefe-Audit A3, Paket 4): bis zu so vielen Tagen
+// nach dem Schließen öffnet sie es wieder, danach entsteht ein verknüpfter Folgevorgang.
+// Vorgabe 14, 0 = immer Folgevorgang. Kaputter Wert → Vorgabe.
+const REOPEN_WINDOW_DEFAULT = 14;
+const REOPEN_WINDOW_MAX = 365;
+function reopenWindowDays(db) {
+  const raw = readRaw(db, KEYS.reopenWindowDays);
+  const n = raw == null ? NaN : Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= REOPEN_WINDOW_MAX ? n : REOPEN_WINDOW_DEFAULT;
+}
+
+function setReopenWindowDays(db, days, actor) {
+  writeRaw(db, KEYS.reopenWindowDays, String(days), actor);
+}
+
 // Portal-Kategorien (Kundenportal Schritt 3, Spec §8): welche der internen Kategorien im
 // Portal-Formular zur Wahl stehen, pflegt der Reiter „Kategorien“ jetzt je Zeile mit einem
 // zusätzlichen Schalter (categories.portal_visible, Migration 16) — die Liste selbst braucht daher
@@ -87,5 +103,5 @@ function portalCategories(db) {
 
 module.exports = {
   KEYS, SIGNATURE_MAX, slaDefaults, setSlaDefaults, signature, setSignature, reportMonthlyAuto, setReportMonthlyAuto, readRaw, writeRaw,
-  portalCategories,
+  portalCategories, reopenWindowDays, setReopenWindowDays, REOPEN_WINDOW_DEFAULT, REOPEN_WINDOW_MAX,
 };

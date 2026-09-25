@@ -897,6 +897,7 @@ test("GET /api/public-config: ohne hinterlegte URL {privacyUrl:null}, ohne Anmel
 
 test("GET /api/public-config: liefert die von settings hinterlegte URL", async () => {
   state.privacyUrl = "https://www.muster.de/datenschutz";
+  app.clearPublicConfigCache();
   try {
     const r = await call("GET", "/api/public-config");
     assert.equal(r.status, 200);
@@ -937,4 +938,110 @@ test("alle fuenf Seiten laden footer.js und tragen das Fuss-Geruest (#app-footer
     assert.ok(html.includes('id="app-footer"') && html.includes("hidden"), `${f} hat das ausgeblendete Fuss-Geruest`);
     assert.ok(html.includes('id="app-footer-privacy"'), `${f} hat den Datenschutz-Link`);
   }
+});
+
+// --- Tiefe-Audit A4 (portal) -------------------------------------------------------------------
+
+test("GET /api/public-config: 60 s zwischengespeichert -- eine Änderung in settings stößt keinen neuen Abruf an", async () => {
+  app.clearPublicConfigCache();
+  state.privacyUrl = "https://www.muster.de/alt";
+  assert.deepEqual((await call("GET", "/api/public-config")).data, { privacyUrl: "https://www.muster.de/alt" });
+  state.privacyUrl = "https://www.muster.de/neu";
+  assert.deepEqual((await call("GET", "/api/public-config")).data, { privacyUrl: "https://www.muster.de/alt" }, "aus dem Zwischenspeicher");
+  state.privacyUrl = "";
+  app.clearPublicConfigCache();
+});
+
+test("Anmeldung: eine unbekannte Adresse verbraucht kein Adress-Kontingent", async () => {
+  await call("POST", "/api/login", { body: { email: "unbekannt@nirgends.example" } });
+  await new Promise((r) => setTimeout(r, 100));
+  const n = db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket = ?").get(`login-email:${emailHash("unbekannt@nirgends.example")}`).n;
+  assert.equal(n, 0);
+});
+
+test("Uploads: ein von tickets abgelehnter Upload verbraucht kein Tagesbudget", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  state.ticketCreateShouldFail = true;
+  try {
+    const r = await multipartCall("/api/tickets", {
+      fields: { title: "x", description: "y", category: "Störung", priority: "normal" },
+      files: [{ name: "datei.png", mime: "image/png", content: "x".repeat(1000) }],
+      cookie, csrfToken,
+    });
+    assert.equal(r.status, 400);
+  } finally {
+    state.ticketCreateShouldFail = false;
+  }
+  const used = db.prepare("SELECT COALESCE(SUM(value), 0) AS n FROM rate_events WHERE bucket = 'portal-upload:cust-1'").get().n;
+  assert.equal(used, 0);
+  const ok = await multipartCall("/api/tickets", {
+    fields: { title: "x", description: "y", category: "Störung", priority: "normal" },
+    files: [{ name: "datei.png", mime: "image/png", content: "x".repeat(1000) }],
+    cookie, csrfToken,
+  });
+  assert.equal(ok.status, 201);
+  assert.ok(db.prepare("SELECT COALESCE(SUM(value), 0) AS n FROM rate_events WHERE bucket = 'portal-upload:cust-1'").get().n >= 1000, "erst der angenommene Upload bucht");
+});
+
+// Integrationstest "Kunde A sieht nichts von Kunde B" über ALLE Portal-Routen: jede Sitzung trägt
+// nur den Kontext ihres eigenen Kunden; weder Pfad noch Rumpf können einen anderen Kunden wählen.
+test("Mandantengrenze: Kunde A erreicht über keine Portal-Route Vorgänge, Anhänge oder das Logo von Kunde B", async () => {
+  setupContact({ contactId: "contact-b", customerId: "cust-b", email: "bernd@fremdfirma.example", name: "Bernd Fremd", customerName: "Fremdfirma GmbH", access: "all" });
+  const summary = (ref, title) => ({ ref, label: "T-1", title, status: "offen", statusWord: "Offen", priorityWord: "Normal", category: null, createdAt: 1, updatedAt: 1, reporterName: "X", mine: false });
+  state.tickets.set("ref-a", { customerId: "cust-1", contactCentralId: "contact-1", summary: summary("ref-a", "Ticket A"), description: "A", messages: [] });
+  state.tickets.set("ref-b", { customerId: "cust-b", contactCentralId: "contact-b", summary: summary("ref-b", "Ticket B"), description: "B", messages: [] });
+  state.attachments.set("att-a", { customerId: "cust-1", filename: "a.txt", content: Buffer.from("A") });
+  state.attachments.set("att-b", { customerId: "cust-b", filename: "b.txt", content: Buffer.from("B") });
+
+  const sessionFor = async (email) => {
+    await loginFlow(email);
+    const token = state.sentMail[state.sentMail.length - 1].text.match(/#t=([A-Za-z0-9_-]+)/)[1];
+    const cookie = cookieFromResponse(await call("POST", "/api/session", { body: { token }, raw: true }));
+    const csrfToken = (await call("GET", "/api/me", { cookie })).data.csrfToken;
+    return { cookie, csrfToken };
+  };
+  const A = await sessionFor("petra@ostermann.example");
+  const B = await sessionFor("bernd@fremdfirma.example");
+
+  for (const [who, own, foreign, foreignAtt, ownCustomer] of [[A, "ref-a", "ref-b", "att-b", "cust-1"], [B, "ref-b", "ref-a", "att-a", "cust-b"]]) {
+    const me = await call("GET", "/api/me", { cookie: who.cookie });
+    assert.notEqual(me.data.customerName, undefined);
+    const list = await call("GET", "/api/tickets", { cookie: who.cookie });
+    const refs = list.data.tickets.map((t) => t.ref);
+    assert.ok(refs.includes(own) && !refs.includes(foreign), "Liste nur mit eigenen Vorgängen");
+    assert.equal((await call("GET", "/api/tickets?state=erledigt", { cookie: who.cookie })).data.tickets.some((t) => t.ref === foreign), false);
+    assert.equal((await call("GET", `/api/tickets/${foreign}`, { cookie: who.cookie })).status, 404, "Detail");
+    assert.equal((await call("GET", `/api/attachments/${foreignAtt}`, { cookie: who.cookie, raw: true })).status, 404, "Anhang");
+    assert.equal((await multipartCall(`/api/tickets/${foreign}/replies`, { fields: { body: "Einschleusen" }, cookie: who.cookie, csrfToken: who.csrfToken })).status, 404, "Antwort");
+    // Neues Ticket: ein Kunde im Rumpf wird nie übernommen, der Kontext bestimmt den Kunden.
+    state.createdTickets = [];
+    const created = await multipartCall("/api/tickets", {
+      fields: { title: "x", description: "y", category: "Störung", priority: "normal", customerId: ownCustomer === "cust-1" ? "cust-b" : "cust-1" },
+      cookie: who.cookie, csrfToken: who.csrfToken,
+    });
+    assert.equal(created.status, 201);
+    assert.equal(state.createdTickets[0].customerId, ownCustomer);
+    // Fremde Sitzung mit eigenem CSRF-Token des anderen: abgelehnt.
+    const other = who === A ? B : A;
+    assert.equal((await multipartCall(`/api/tickets/${own}/replies`, { fields: { body: "x" }, cookie: who.cookie, csrfToken: other.csrfToken })).status, 403, "CSRF-Token ist an die Sitzung gebunden");
+  }
+  // Das Kundenlogo kommt nur aus der eigenen Sitzung, einen Kunden-Parameter gibt es nicht.
+  assert.equal((await call("GET", "/logo/kunde?customer=cust-b", { cookie: A.cookie, raw: true })).status, 404);
+  state.tickets.delete("ref-a");
+  state.tickets.delete("ref-b");
+});
+
+test("Antwort, die bei tickets einen Folgevorgang anlegt, zählt auch als neuer Vorgang", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  state.tickets.set("closed-ref", { customerId: "cust-1", contactCentralId: "contact-1", summary: { ref: "closed-ref" }, description: "", messages: [] });
+  state.replyFollowUp = true;
+  try {
+    const r = await multipartCall("/api/tickets/closed-ref/replies", { fields: { body: "wieder kaputt" }, cookie, csrfToken });
+    assert.equal(r.status, 201);
+    assert.equal(r.data.followUp, true);
+  } finally {
+    state.replyFollowUp = false;
+    state.tickets.delete("closed-ref");
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket = 'portal-ticket:contact-1'").get().n, 1);
 });
