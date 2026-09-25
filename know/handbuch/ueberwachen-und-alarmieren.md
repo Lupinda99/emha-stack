@@ -114,3 +114,22 @@ das letzte **Kalenderquartal**; beim freien Zeitraum zählt der Bis-Tag mit.
 Ist in den Einstellungen ein Ordner für DMARC-Berichte hinterlegt, wertet das Monitoring die
 Sammelberichte der Mailanbieter aus: wer im Namen der Kundendomains Mails verschickt und ob SPF und
 DKIM dabei passen.
+
+# Checks auf Geräten mit Agent
+
+Neben den Monitoren prüft die [Dokumentation](app:doku) auf jedem Gerät mit Agent die
+eingerichteten **Checks** (RMM → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
+entsteht daraus ein Alarm:
+
+- Der Agent misst alle fünf Minuten. Die **Fehlerschwelle** zählt Messungen, nicht Minuten:
+  „3“ heißt drei Messungen hintereinander, also rund 15 Minuten. Eine einzelne CPU-Spitze löst
+  damit keinen Alarm aus.
+- Ist die letzte Messung älter als 15 Minuten (Gerät aus, Agent gestoppt), steht der Check auf
+  **unbekannt**. Ein offener Alarm bleibt dann erst einmal stehen und schließt sich nach 24 Stunden
+  ohne neue Messung von selbst. Ob ein Gerät offline ist, meldet der eigene Check „Agent offline“.
+- Löst du einen Alarm von Hand auf und der Fehler besteht weiter, öffnet die nächste Messung einen
+  neuen Alarm. Ein **unterdrückter** Alarm öffnet sich wieder, sobald die Frist abläuft und der
+  Fehler noch da ist.
+- Eine automatische Behebung mit einem kundeneigenen Skript gehört zu diesem Kunden. Soll der
+  Check für einen anderen Kunden oder für alle gelten, entferne zuerst die Behebung oder wähle ein
+  Skript, das allen Kunden gehört.

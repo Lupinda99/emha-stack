@@ -65,9 +65,22 @@ async function enqueue(db, {
   // darf sie nicht vorher abschneiden (Review 2026-09-23, Befund 9). Serverseitig verfiele ein
   // laufender Befehl sonst nach expires_at + Karenz, obwohl das Skript planmäßig noch arbeitet.
   let runSeconds = 0;
-  if (type === "RUN_SCRIPT" && scriptVersionId) {
-    const v = (await db.query(`SELECT timeout_seconds FROM rmm_script_versions WHERE id = $1`, [scriptVersionId])).rows[0];
+  if (type === "RUN_SCRIPT" && (scriptVersionId || params.versionId)) {
+    const v = (await db.query(
+      `SELECT v.timeout_seconds, s.customer_id FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
+      [Number(scriptVersionId || params.versionId)])).rows[0];
+    // Letzte Sperre (Tiefe-Runde R2): ein kundeneigenes Skript nie auf dem Gerät eines anderen
+    // Kunden — egal, welcher Weg (Job, Behebung, Prüfskript) den Befehl hierher gebracht hat.
+    if (v && v.customer_id && v.customer_id !== agent.customer_id) return { error: "Kundeneigenes Skript passt nicht zum Kunden des Geräts." };
     runSeconds = v ? v.timeout_seconds : 0;
+  } else if (type === "WINGET_INSTALL" && params.packageId) {
+    // Dasselbe für kundeneigene Katalogpakete: steht das Paket nur in Einträgen anderer Kunden im
+    // Katalog, geht es nicht auf dieses Gerät (Review 2026-09-26).
+    const entries = (await db.query(
+      `SELECT customer_id FROM rmm_software_catalog WHERE winget_id = $1 AND archived_at IS NULL`, [String(params.packageId)])).rows;
+    if (entries.length && !entries.some((e) => e.customer_id === null || e.customer_id === agent.customer_id)) {
+      return { error: "Kundeneigenes Katalogpaket passt nicht zum Kunden des Geräts." };
+    }
   } else if (type === "RUN_POWERSHELL" || type === "RUN_CMD") {
     runSeconds = Number(params.timeoutSeconds) || 300;
   }

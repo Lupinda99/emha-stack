@@ -194,6 +194,45 @@ Inventory/Commands `410 Gone` („Kunde gelöscht") statt weiter Daten anzunehme
 werden beim Löschen des Kunden automatisch geschlossen (`resolved_by = 'system-customer-deleted'`).
 Nach dem Wiederherstellen ist alles sofort wieder normal — keiner dieser Filter cacht etwas.
 
+## Check-Engine (Stand 26.09.2026, Tiefe-Runde R2)
+
+`doku/rmm-monitor.js` `runChecks()` läuft jede Minute (server.js), der Agent misst alle fünf
+Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine Funktion
+`checks.stepCheck()`, das Urteil samt Messzeitpunkt `checks.verdict()` bzw. `snmpVerdict()`:
+
+- **Messungen statt Minuten.** Messwert-Checks (alles außer `agent_offline_minutes` und dem
+  Prüfskript) zählen nur eine NEUE Messung: `rmm_device_metrics.collected_at` >
+  `rmm_check_state.last_sample_at` (Migration 035). Das Prüfskript zählt je `finished_at`.
+  `agent_offline_minutes` und `snmp_unreachable` ohne frisches Ergebnis bleiben zeitbasiert.
+- **Frische.** Messung älter als 3 Intervalle (15 min; SNMP 20 min) oder SNMP-Gerät antwortet
+  nicht → Zustand **unbekannt** (`unknown_since`, Wert „unbekannt: …“): Zähler bleibt stehen,
+  nichts öffnet sich, ein lebender Alarm bleibt zunächst (kein nächtliches Schließen/Öffnen) und
+  wird nach 24 h ohne Messung automatisch geschlossen (`resolved_by = 'auto'`, Detail-Zusatz,
+  Audit `alert-resolved`). Danach beginnt der Zähler bei 0.
+- **Wiederöffnen.** Zähler ≥ Schwelle und kein lebender Alarm (von Hand aufgelöst) → mit der
+  nächsten neuen Fehl-Messung ein neuer Alarm. Unterdrückt und Frist abgelaufen → derselbe Alarm
+  wieder `open` (`opened_at` neu, damit `lib/alert-notifier.js` ihn meldet), Audit
+  `alert-reopened`. Eine gute Messung schließt jeden lebenden Alarm, auch einen unterdrückten.
+- **Schreiben nur bei Änderung.** Geänderte Zustände gehen gesammelt als EIN UPSERT über
+  `unnest()` (Blöcke à 5000) in die Tabelle; Werte im Normalfall sind fest („erreichbar“ statt
+  „3 min“), damit ein unveränderter Zustand wirklich unverändert ist. `runChecks()` meldet
+  `written`. Lebende Alarme und Behebungsstand kommen in EINER Abfrage.
+- **SNMP** läuft durch dieselbe Funktion (Wiederöffnen, Frische, Audit beim Auflösen). Eine
+  Behebung gibt es dort nicht (kein Agent).
+  Mehrere Ziele am selben Gerät ergeben EIN Urteil (`combineVerdicts`, ein krankes Ziel reicht).
+- **Prüfskript** wird ebenfalls „unbekannt“, wenn drei Prüfintervalle lang kein neues Ergebnis kommt
+  (Gerät aus, Läufe verfallen), mit derselben 24-h-Schließung.
+- **Behebung und Kunde.** PATCH `/api/rmm/checks/:id` mit neuem `customer_id` (auch `null`) lehnt
+  mit 400 ab, wenn die gespeicherte Behebung ein kundeneigenes Skript oder Katalogpaket eines
+  anderen Kunden nutzt (Meldung nennt Skript und Kunde); mit `remediation: null` im selben Aufruf
+  geht der Wechsel. Zusätzlich verweigert `command-queue.enqueue()` jedes `RUN_SCRIPT` mit
+  kundeneigenem Skript auf dem Gerät eines anderen Kunden. Dasselbe für `WINGET_INSTALL` mit einem Paket, das nur
+  in Katalogeinträgen anderer Kunden steht; ein Katalogeintrag lässt sich keinem Kunden zuordnen,
+  solange Jobs oder Behebungen anderer Kunden/aller Kunden ihn nutzen (409).
+- Tests: `check-engine.test.js` (Zeitreihen: Spitze, Dauerlast, Gerät aus, über Nacht aus,
+  Wiederkehr, von Hand aufgelöst, Unterdrückung, Offline, Prüfskript, SNMP),
+  `check-engine-db.test.js` (TEST_DB), `jobs-db.test.js` (Skript-Kundensperre).
+
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
 PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats) aus vorhandenen
@@ -746,7 +785,18 @@ Notfallplan-Karte bleibt bei „kein System"/Ausfall ganz versteckt statt eine l
 
 **Zentrale Geräteliste.** `#/kunden/<id>/geraete-alle` (je Kunde) und `#/geraete-alle`
 (kundenübergreifend, Mehr-Menü „Alle Geräte“ der Startseite — Papierkorb immer raus, inaktive
-Kunden nur mit Schalter). Spalten: Name, [Kunde], Typ, Standort, IP, Online, Patches offen,
+Kunden nur mit Schalter). Kundenübergreifend seit 26.09.2026 serverseitig:
+`GET /api/device-file-list-all?page=&pageSize=&q=&type=&location=&customer=&agent=any|none|online|offline&alerts=1&reboot=1&problems=1&activeOnly=1`
+→ `{ items, total, page, pageSize, types, locations }` (EIN `UNION ALL` über `general_devices`
+und unverknüpfte Schrankgeräte, 100 je Seite, höchstens 500; vorher fester Deckel 500 mit
+Filtern nur auf den geladenen Zeilen). Die Filter stehen im Hash (`#/geraete-alle?agent=offline&
+alarme=1&neustart=1&probleme=1&typ=&standort=&kunde=&q=&seite=`); die KPI-Kacheln der
+RMM-Übersicht verlinken dorthin, „Nicht zugeordnet“ auf die Agentenseite des (ersten) Kunden mit
+Agenten ohne Gerät, die Kundentabelle der Übersicht verlinkt Offline/Alerts gefiltert und hat eine
+Spalte „Ohne Gerät“. „Nur mit Problemen“ serverseitig = Alarm, Agent nicht online (> 10 min),
+Patches offen oder Garantie abgelaufen — der Überwachungszustand aus status zählt dort nicht
+(liegt in einer anderen App). Offline = dieselbe Regel wie die Kachel (> 30 min oder nie).
+Spalten: Name, [Kunde], Typ, Standort, IP, Online, Patches offen,
 Überwachung, Tickets offen, Garantie bis; Standort/Garantie fallen unter 640 px weg
 (`.data-table.is-cards .col-desk`, wie tickets' Spaltenwahl). Überwachungszustand und offene
 Tickets kommen NICHT aus der Listen-Abfrage selbst, sondern aus je einem Sammelaufruf NACH dem

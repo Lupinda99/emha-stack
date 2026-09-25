@@ -1,6 +1,6 @@
 // Checks und Fehlerschwellen (Masterplan Kap. 66, 68). Rein: nimmt einen Schnappschuss eines
 // Geräts (letzte Messwerte + Agent) und ein Check-Objekt, gibt ein Urteil zurück. Was daraus wird
-// (Zähler, Alert), entscheidet der Auswertungsjob in server.js anhand von nextState().
+// (Zähler, Alert), entscheidet der Auswertungsjob in rmm-monitor.js anhand von stepCheck().
 const crypto = require("crypto");
 
 // Parameterarten: "string"/"number" Pflicht, "string?"/"number?" optional. example: Vorbelegung
@@ -125,7 +125,10 @@ function evaluateCheck(check, { metrics, agent, now, scriptResult }) {
       const stamp = agent?.service_mode ? agent.last_heartbeat_at || agent.last_seen_at : agent?.last_seen_at;
       if (!stamp || agent.status !== "active") return { failed: false, value: "" };
       const min = (now - new Date(stamp)) / 60000;
-      return { failed: min > Number(p.greaterThan), value: `${Math.round(min)} min` };
+      // Im Normalfall ein fester Wert: rmm-monitor.js schreibt den Zustand nur bei Änderung, und
+      // "3 min", "4 min", … wäre jede Minute eine Änderung je Gerät.
+      const failed = min > Number(p.greaterThan);
+      return { failed, value: failed ? `${Math.round(min)} min` : "erreichbar" };
     }
     case "pending_reboot":
       return { failed: metrics?.pending_reboot === true, value: metrics?.pending_reboot === true ? "ja" : "nein" };
@@ -233,13 +236,131 @@ function normalizeParams(type, params) {
   return p;
 }
 
-// Kap. 68: ein Alert erst nach threshold Fehlschlägen in Folge; Auflösung sobald ein Lauf
-// wieder gut ist — aber nur, wenn vorher wirklich ein Alert entstanden war.
-function nextState(prevFailures, failed, threshold) {
+// --- Frische und Zustandsübergänge (Tiefe-Runde R2, 2026-09-26) ---------------------------------
+//
+// Der Check-Lauf kommt jede Minute, Messwerte alle fünf (agent-api.js: metricsIntervalSeconds).
+// Bis R2 zählte jeder Lauf dieselbe Messung erneut gegen die Fehlerschwelle — "3 Fehlschläge in
+// Folge" hieß damit "3 Minuten" und eine einzelne CPU-Spitze reichte für einen Alarm. Und ein
+// ausgeschaltetes Gerät behielt den Alarm seiner letzten Messung für immer.
+//
+// Jetzt:
+//   - Messwert-Checks zählen nur eine NEUE Messung (collected_at > last_sample_at).
+//   - Ist die neueste Messung älter als 3 Intervalle, ist der Zustand "unbekannt": der Zähler
+//     bleibt stehen, es öffnet sich nichts, ein stehender Alarm bleibt zunächst stehen (ein über
+//     Nacht ausgeschalteter Rechner soll nicht jeden Abend schließen und jeden Morgen neu öffnen)
+//     und wird nach UNKNOWN_RESOLVE_MS ohne neue Messung automatisch geschlossen.
+//   - Zeitbasierte Checks (agent_offline_minutes, snmp_unreachable ohne frisches Ergebnis) zählen
+//     weiter je Lauf — dort IST die Zeit das Urteil.
+//   - Ein Alarm öffnet sich wieder, solange der Fehler besteht: nach abgelaufener Unterdrückung
+//     sofort, nach manuellem Auflösen mit der nächsten neuen Fehl-Messung.
+const METRICS_INTERVAL_MS = 5 * 60000;
+const STALE_AFTER_MS = 3 * METRICS_INTERVAL_MS;
+const UNKNOWN_RESOLVE_MS = 24 * 3600000;
+const SNMP_STALE_MS = 20 * 60000;
+
+// Der Wert bei "unbekannt" ist bewusst fest (kein "vor n min"): er landet in rmm_check_state, und
+// ein Text, der sich jede Minute ändert, wäre jede Minute ein Schreibvorgang. Seit wann, steht in
+// unknown_since.
+// Urteil samt Messzeitpunkt. sampleAt null = zeitbasiert (jeder Lauf zählt). unknown = kein
+// Urteil möglich (keine oder veraltete Messung). pending = Prüfskript ohne fertiges Ergebnis.
+// lastSampleAt (nur Prüfskript): Zeitpunkt des zuletzt gezählten Ergebnisses aus rmm_check_state —
+// ohne neues Ergebnis (Gerät aus, Läufe verfallen) wird der Zustand daran gemessen.
+function verdict(check, { metrics, agent, now, scriptResult, lastSampleAt = null }) {
+  if (check.type === "agent_offline_minutes") return { ...evaluateCheck(check, { metrics, agent, now }), sampleAt: null };
+  if (check.type === "script_check") {
+    // Frische wie bei Messwerten: drei Prüfintervalle ohne neues Ergebnis = unbekannt.
+    const staleMs = 3 * Math.max(5, Number(check.params?.intervalMinutes) || 15) * 60000;
+    const r = evaluateCheck(check, { scriptResult });
+    const at = r.pending ? (lastSampleAt ? new Date(lastSampleAt) : null) : scriptResult.finished_at ? new Date(scriptResult.finished_at) : now;
+    if (at && now - at > staleMs) return { failed: false, unknown: true, value: "unbekannt: kein aktuelles Prüfergebnis", sampleAt: null };
+    if (r.pending) return r;
+    return { ...r, sampleAt: at };
+  }
+  if (!metrics || !metrics.collected_at) return { failed: false, unknown: true, value: "unbekannt: keine Messwerte", sampleAt: null };
+  const at = new Date(metrics.collected_at);
+  if (now - at > STALE_AFTER_MS) {
+    return { failed: false, unknown: true, value: "unbekannt: keine aktuellen Messwerte", sampleAt: null };
+  }
+  return { ...evaluateCheck(check, { metrics, agent, now }), sampleAt: at };
+}
+
+// Dasselbe für SNMP-Ziele (rmm_snmp_status). Antwortet das Gerät nicht, wissen die übrigen
+// SNMP-Checks nichts — vorher galt das als "in Ordnung" und schloss z. B. den USV-Alarm.
+function snmpVerdict(check, status, now) {
+  if (!status || !status.collected_at) return { failed: false, unknown: true, value: "unbekannt: noch kein Ergebnis", sampleAt: null };
+  const at = new Date(status.collected_at);
+  const stale = now - at > SNMP_STALE_MS;
+  const r = evaluateSnmp(check, status, now);
+  if (check.type === "snmp_unreachable") return { ...r, sampleAt: stale ? null : at };
+  if (stale) return { failed: false, unknown: true, value: "unbekannt: kein aktuelles Ergebnis", sampleAt: null };
+  if (!status.ok) return { failed: false, unknown: true, value: "unbekannt: Gerät antwortet nicht", sampleAt: null };
+  return { ...r, sampleAt: at };
+}
+
+const ms = (d) => (d ? new Date(d).getTime() : null);
+
+// Mehrere SNMP-Ziele am selben dokumentierten Gerät (Review 2026-09-26; heute verhindert das noch
+// der UNIQUE-Schlüssel rmm_snmp_targets.general_device_id, fällt der, stimmt es hier trotzdem): Zustand und Alarm hängen
+// am Gerät, also EIN Urteil je Check×Gerät statt "das zuletzt ausgewertete Ziel gewinnt" (das
+// ließ den Zustand zwischen den Zielen flattern, und ein krankes Ziel erreichte die Schwelle nie).
+// Ein fehlschlagendes Ziel reicht; unbekannt nur, wenn alle unbekannt sind. sampleAt ist die
+// neueste Messung (null, sobald ein beteiligtes Urteil zeitbasiert ist).
+function combineVerdicts(list) {
+  if (list.length === 1) return list[0];
+  const known = list.filter((v) => !v.unknown);
+  if (!known.length) return list[0];
+  const failing = known.filter((v) => v.failed);
+  const used = failing.length ? failing : known;
+  const value = [...new Set(used.map((v) => v.value).filter(Boolean))].join("; ").slice(0, 300);
+  const sampleAt = known.some((v) => !v.sampleAt) ? null : new Date(Math.max(...known.map((v) => v.sampleAt.getTime())));
+  return { failed: failing.length > 0, value, sampleAt };
+}
+
+// Ein Schritt je Check×Gerät. Rein: bekommt den bisherigen Zustand, das Urteil und den lebenden
+// Alarm (open/acknowledged/suppressed oder null) und sagt, was zu tun ist.
+//   prev:  { failures, value, sampleAt, unknownSince } | null
+//   alive: { status, suppressedUntil } | null
+// Rückgabe: { state, changed, action } mit action ∈
+//   null | "open" (neuer Alarm) | "reopen" (Unterdrückung abgelaufen) | "persist" (Alarm steht,
+//   Fehler besteht — für die Eskalation) | "resolve" | "resolve-unknown"
+function stepCheck(prev, v, { threshold, now, alive = null, unknownResolveMs = UNKNOWN_RESOLVE_MS }) {
   const t = Math.max(1, Number(threshold) || 1);
-  if (!failed) return { failures: 0, openAlert: false, resolveAlert: prevFailures >= t };
-  const failures = prevFailures + 1;
-  return { failures, openAlert: failures === t, resolveAlert: false };
+  const p = {
+    failures: prev?.failures || 0, value: prev?.value ?? "",
+    sampleAt: prev?.sampleAt ? new Date(prev.sampleAt) : null,
+    unknownSince: prev?.unknownSince ? new Date(prev.unknownSince) : null,
+  };
+  const next = { ...p };
+  let action = null;
+  const suppressionOver = alive && alive.status === "suppressed" && (!alive.suppressedUntil || ms(alive.suppressedUntil) <= now.getTime());
+
+  if (v.pending) {
+    // nichts
+  } else if (v.unknown) {
+    next.unknownSince = p.unknownSince || now;
+    next.value = v.value;
+    if (alive && now - next.unknownSince >= unknownResolveMs) { action = "resolve-unknown"; next.failures = 0; }
+  } else {
+    next.unknownSince = null;
+    const isNew = !v.sampleAt || !p.sampleAt || v.sampleAt.getTime() > p.sampleAt.getTime();
+    if (isNew) {
+      next.value = v.value;
+      if (v.sampleAt) next.sampleAt = v.sampleAt;
+      if (v.failed) {
+        next.failures = p.failures + 1;
+        if (next.failures >= t) action = !alive ? "open" : suppressionOver ? "reopen" : "persist";
+      } else {
+        next.failures = 0;
+        if (alive) action = "resolve";
+      }
+    } else if (v.failed && p.failures >= t && suppressionOver) {
+      // Dieselbe Messung wie im letzten Lauf, aber die Unterdrückung ist inzwischen abgelaufen.
+      action = "reopen";
+    }
+  }
+  const changed = next.failures !== p.failures || next.value !== p.value ||
+    ms(next.sampleAt) !== ms(p.sampleAt) || ms(next.unknownSince) !== ms(p.unknownSince);
+  return { state: next, changed, action };
 }
 
 // Prüft ein Check-Objekt aus dem Request (Typ, Parameter, Schwere). Fehlertext oder null.
@@ -294,4 +415,7 @@ function validateCheck(check) {
   return null;
 }
 
-module.exports = { CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, evaluateSnmp, normalizeParams, evaluateCheck, nextState, validateCheck, diskFree, probeKey, probeParams };
+module.exports = {
+  CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS,
+  evaluateSnmp, normalizeParams, evaluateCheck, verdict, snmpVerdict, combineVerdicts, stepCheck, validateCheck, diskFree, probeKey, probeParams,
+};

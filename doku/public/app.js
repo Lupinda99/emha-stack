@@ -707,7 +707,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // "Alle Geräte" (Paket T2, Mehr-Menü der Startseite): dieselbe Liste kundenübergreifend, mit
   // Kundenspalte — kein Kundenpfad davor, deshalb ein eigener Top-Level-Ast statt einer weiteren
   // /kunden/…-Zeile oben.
-  if (parts[0] === "geraete-alle" && parts.length === 1) return dispatchRoute(renderAllDevicesList());
+  if (parts[0] === "geraete-alle" && parts.length === 1) return dispatchRoute(renderAllDevicesList(query));
   // Kundendokumente (2026-09-21). Eigener Pfad statt nur eines Reiters: ein Dokument muss
   // verlinkbar sein — "schau dir mal das Backup-Konzept an" ist genau wie bei den Geräten der
   // häufigste Grund, diese Seite zu öffnen. Der Reiter "Dokumente" in der IT-Dokumentation zeigt
@@ -8289,6 +8289,16 @@ function notausBannerHtml(flagState) {
   </div>`;
 }
 
+// Kachel "Nicht zugeordnet": Agenten ohne Gerät stehen in keiner Geräteliste, sondern auf der
+// Agentenseite ihres Kunden. Ein Kunde → direkt dorthin; mehrere → die Kundentabelle unten
+// (Spalte "Ohne Gerät") nennt sie, die Kachel führt zum ersten.
+function unlinkedTileHtml(count, customers) {
+  const withUnlinked = (customers || []).filter((c) => c.unlinked > 0);
+  const href = withUnlinked.length ? `#/kunden/${withUnlinked[0].id}/agenten` : "#/geraete-alle?agent=mit";
+  const sub = withUnlinked.length > 1 ? `Agenten ohne Gerät bei ${withUnlinked.length} Kunden` : "Agenten ohne Gerät";
+  return kpiTileHtml({ label: "Nicht zugeordnet", value: count, href, sub, subClass: count ? "is-warn" : "" });
+}
+
 async function renderRmmOverview() {
   view.innerHTML = loadingHtml("Lädt RMM-Übersicht...");
   const [o, alerts, flagState] = await Promise.all([
@@ -8307,11 +8317,11 @@ async function renderRmmOverview() {
     </div>
     ${notausBannerHtml(flagState)}
     <div class="kpi-row">
-      ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/rmm", sub: `${a.online} online · ${a.service_mode} als Dienst` })}
-      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/rmm", sub: "länger als 30 min", subClass: a.offline ? "is-warn" : "" })}
-      ${kpiTileHtml({ label: "Alerts", value: alertTotal, href: "#/rmm", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
-      ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/rmm", sub: "laut Heartbeat" })}
-      ${kpiTileHtml({ label: "Nicht zugeordnet", value: a.unlinked, href: "#/rmm", sub: "Agenten ohne Gerät" })}
+      ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
+      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, subClass: a.offline ? "is-warn" : "" })}
+      ${kpiTileHtml({ label: "Alerts", value: alertTotal, href: "#/geraete-alle?alarme=1", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
+      ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/geraete-alle?neustart=1", sub: "laut Heartbeat" })}
+      ${unlinkedTileHtml(a.unlinked, o.customers)}
       ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm", sub: `${o.groups.length} Gruppen` })}
     </div>
 
@@ -8323,8 +8333,11 @@ async function renderRmmOverview() {
     <div class="rmm-grid">
       <section class="dash-card">
         <header class="dash-card-head"><h2>Kunden</h2></header>
-        ${o.customers.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Kunde</th><th>Agenten</th><th>Offline</th><th>Alerts</th></tr></thead>
-          <tbody>${o.customers.map((c) => `<tr><td><a href="#/kunden/${c.id}/agenten">${escapeHtml(c.name)}</a></td><td>${c.agents}</td><td>${c.offline || ""}</td><td>${c.open_alerts || ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch kein Kunde mit Agent.</p>`}
+        ${o.customers.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Kunde</th><th>Agenten</th><th>Offline</th><th>Alerts</th><th>Ohne Gerät</th></tr></thead>
+          <tbody>${o.customers.map((c) => `<tr><td><a href="#/kunden/${c.id}/agenten">${escapeHtml(c.name)}</a></td><td>${c.agents}</td>
+            <td>${c.offline ? `<a href="#/geraete-alle?kunde=${c.id}&agent=offline">${c.offline}</a>` : ""}</td>
+            <td>${c.open_alerts ? `<a href="#/geraete-alle?kunde=${c.id}&alarme=1">${c.open_alerts}</a>` : ""}</td>
+            <td>${c.unlinked ? `<a href="#/kunden/${c.id}/agenten">${c.unlinked}</a>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch kein Kunde mit Agent.</p>`}
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>Gruppen</h2></header>

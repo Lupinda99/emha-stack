@@ -88,6 +88,17 @@ if (!enabled) {
     assert.match(out.error, /Richtlinie/);
   });
 
+  // Tiefe-Runde R2: letzte Sperre in enqueue — gleich, ob Job, Behebung oder Prüfskript.
+  test("Kundeneigenes Skript auf dem Gerät eines anderen Kunden wird nicht eingereiht", async () => {
+    const owner = await setup("S2a");
+    const other = await setup("S2b");
+    const v = await script(owner.customerId, "Write-Output 1");
+    const out = await commandQueue.enqueue(db.pool, { agent: other.agent, type: "RUN_SCRIPT", params: { versionId: v.id, sha256: v.sha256 }, scriptVersionId: v.id, createdBy: "t" });
+    assert.match(out.error || "", /Kundeneigenes Skript passt nicht/);
+    const own = await commandQueue.enqueue(db.pool, { agent: owner.agent, type: "RUN_SCRIPT", params: { versionId: v.id, sha256: v.sha256 }, scriptVersionId: v.id, createdBy: "t" });
+    assert.equal(own.error, undefined);
+  });
+
   test("Geheimer Parameter: verschlüsselt gespeichert, nur in der Zustellung, nach Abschluss gelöscht", async () => {
     const { customerId, agent, credential } = await setup("S3");
     const v = await script(customerId, "Write-Output $Kennwort", [{ name: "Kennwort", type: "secret" }, { name: "Ziel", type: "string" }]);
