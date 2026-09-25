@@ -83,6 +83,18 @@ function rateLimitKey(req) {
   return headerUtf8(req, "X-Authentik-Username") || currentUser(req);
 }
 
+// Ein Job gehört dem, der die Datei hochgeladen hat (Audit 2026-09-23, entschieden 2026-09-25):
+// die Job-ID allein reichte vorher, um die Datei eines anderen Nutzers umzuwandeln und
+// herunterzuladen. Ein fremder Job verhält sich wie ein unbekannter (404), damit die Antwort nicht
+// verrät, dass es die ID gibt.
+function jobOwner(req) {
+  return headerUtf8(req, "X-Authentik-Username") || currentUser(req);
+}
+function ownJob(req, id) {
+  const job = jobs.get(String(id));
+  return job && job.owner === jobOwner(req) ? job : null;
+}
+
 // Je Nutzer und Minute; steht VOR requireDiskSpace und multer, damit eine abgelehnte Anfrage gar
 // nicht erst auf die Platte geschrieben wird. Uploads sind billig (nur Speichern), die
 // Konvertierungen über LibreOffice/Tesseract nicht.
@@ -179,6 +191,7 @@ app.post("/api/upload", uploadLimit, requireDiskSpace, upload.single("file"), as
     ext,
     category,
     originalName: req.file.originalname,
+    owner: jobOwner(req),
     createdAt: Date.now(),
   });
   // Keep the source format itself in the list — with resize/quality (images) or
@@ -277,7 +290,7 @@ async function runConversion(job, target, body, outPath) {
 }
 
 app.post("/api/convert/:jobId", async (req, res) => {
-  const job = jobs.get(req.params.jobId);
+  const job = ownJob(req, req.params.jobId);
   if (!job || !fs.existsSync(job.path)) {
     return res.status(404).json({ error: "Job nicht gefunden oder abgelaufen — bitte erneut hochladen." });
   }
@@ -377,7 +390,7 @@ app.post("/api/upload-batch", uploadLimit, requireDiskSpace, uploadBatch.array("
 
   const batchJobs = categorized.map(({ file, ext }) => {
     const jobId = crypto.randomUUID();
-    jobs.set(jobId, { path: file.path, ext, category, originalName: file.originalname, createdAt: Date.now() });
+    jobs.set(jobId, { path: file.path, ext, category, originalName: file.originalname, owner: jobOwner(req), createdAt: Date.now() });
     return { jobId, originalName: file.originalname };
   });
 
@@ -390,7 +403,7 @@ app.post("/api/convert-batch", async (req, res) => {
   const target = String(req.body.target || "").toLowerCase();
   if (jobIds.length === 0) return res.status(400).json({ error: "Keine Jobs angegeben" });
 
-  const batchJobs = jobIds.map((id) => ({ id, job: jobs.get(id) })).filter((x) => x.job && fs.existsSync(x.job.path));
+  const batchJobs = jobIds.map((id) => ({ id, job: ownJob(req, id) })).filter((x) => x.job && fs.existsSync(x.job.path));
   if (batchJobs.length === 0) {
     return res.status(404).json({ error: "Jobs nicht gefunden oder abgelaufen — bitte erneut hochladen." });
   }

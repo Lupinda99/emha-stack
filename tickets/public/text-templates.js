@@ -129,12 +129,11 @@ async function renderTextTemplatesPage() {
       <p class="muted">${escapeHtml(k.hint)}</p>
       ${rows.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table is-cards tt-table"><caption class="sr-only">${escapeHtml(k.plural)}</caption>
         <thead><tr><th scope="col">Titel</th><th scope="col">Text</th><th scope="col">Angelegt von</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${rows.map((t) => `<tr>
-          <td data-label="Titel"><strong>${escapeHtml(t.title)}</strong></td>
+        <tbody>${rows.map((t) => `<tr data-row-menu="">
+          <td data-label="Titel">${t.canEdit ? `<button type="button" class="row-link tt-edit" data-id="${t.id}">${escapeHtml(t.title)}</button>` : `<strong>${escapeHtml(t.title)}</strong>`}</td>
           <td data-label="Text" class="tt-body">${escapeHtml(t.body.length > 160 ? `${t.body.slice(0, 160)}…` : t.body)}</td>
           <td data-label="Angelegt von">${escapeHtml(t.createdByName || "—")}</td>
-          <td>${t.canEdit ? `<div class="cluster">
-            <button type="button" class="btn btn-ghost btn-sm tt-edit" data-id="${t.id}">Bearbeiten</button>
+          <td class="row-menu-cell">${t.canEdit ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${t.title}`) : ""}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm tt-del" data-id="${t.id}">Löschen</button>
           </div>` : `<span class="muted">nur Ersteller/Admin</span>`}</td>
         </tr>`).join("")}</tbody>

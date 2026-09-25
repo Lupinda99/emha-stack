@@ -155,6 +155,18 @@ test("Zusammenführen: Kommentare, Zeiten und Anhänge wandern, Quelle wird gesc
   assert.equal(t.watching, true);
 });
 
+test("Zusammenführen über zwei Kunden: öffentliche Kommentare werden beim Ziel intern", async () => {
+  const source = (await call("POST", "/api/tickets", { body: { customerId: otherCustomerId, title: "Falsch zugeordnet" } })).data.id;
+  const target = (await call("POST", "/api/tickets", { body: { customerId, title: "Richtiges Ticket" } })).data.id;
+  await call("POST", `/api/tickets/${source}/comments`, { body: { body: "Antwort an Kunde A" } });
+  const r = await call("POST", `/api/tickets/${source}/merge`, { body: { targetId: target } });
+  assert.equal(r.status, 200);
+  const t = (await call("GET", `/api/tickets/${target}`)).data;
+  const moved = t.comments.find((c) => c.body === "Antwort an Kunde A");
+  assert.ok(moved);
+  assert.equal(moved.internal, true);
+});
+
 test("Zusammenführen: Ziel gleich Quelle, unbekanntes Ziel und zweiter Versuch werden abgelehnt", async () => {
   const source = (await call("POST", "/api/tickets", { body: { customerId, title: "Dublette zwei" } })).data.id;
   const target = (await call("POST", "/api/tickets", { body: { customerId, title: "Original zwei" } })).data.id;

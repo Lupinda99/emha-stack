@@ -27,17 +27,13 @@
 // automatisch mit — beim Wiederherstellen kommen sie bewusst NICHT zurück (ein Agent muss sich neu
 // zuordnen, Checks/Alerts fangen frisch an). Das steht kurz auch im Restore-Audit des Geräts.
 //
-// KUNDENÜBERNAHME (Review Runde 3, Befund I2): `payload.row` trägt das Chiffrat der gelöschten
-// Zeile — und dessen AAD ist an den QUELLkunden gebunden (fieldAad(tabelle, feld, kunde) in
-// crypto-fields.js). Die Umschlüsselung bei `POST /api/customers/:id/uebernehmen`
-// (rekeyEncryptedForTakeover in central-customers.js) läuft über die Fachtabellen, nicht über
-// record_trash; ein Papierkorb-Eintrag zieht per ON DELETE CASCADE/customer_id zwar mit um, sein
-// Chiffrat bleibt aber auf den alten Kunden geschlüsselt. Wiederhergestellt wird er danach zwar
-// ordentlich als Zeile, das Passwortfeld ist aber nicht mehr lesbar. Das ist bewusst so: ein
-// Papierkorb-Eintrag ist ein Ablaufdatum, kein Bestand, und ihn mitzuschlüsseln hieße, Chiffrate
-// anzufassen, die niemand mehr ansieht. Damit niemand davon überrascht wird, zählt
-// countEncryptedForTakeover() die Papierkorb-Zeilen des Quellkunden als eigene Zahl (`trashRows`)
-// mit, und die Übernahme-Vorschau nennt sie ausdrücklich.
+// KUNDENÜBERNAHME (Review Runde 3, Befund I2; geändert 2026-09-25): `payload.row` trägt das
+// Chiffrat der gelöschten Zeile — und dessen AAD ist an den Kunden gebunden (fieldAad(tabelle,
+// feld, kunde) in crypto-fields.js). Bei `POST /api/customers/:id/uebernehmen` schlüsselt
+// rekeyTrashForTakeover() (central-customers.js) diese Chiffrate mit um, damit ein später
+// wiederhergestellter Datensatz sein Passwort behält. Ein Eintrag, der schon vorher nicht lesbar
+// war, bleibt unverändert (blockiert die Übernahme nicht). countEncryptedForTakeover() nennt die
+// Zahl der Papierkorb-Zeilen weiterhin (`trashRows`) für die Vorschau.
 "use strict";
 
 const fs = require("fs");

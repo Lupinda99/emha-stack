@@ -3,7 +3,41 @@
 // Alles, was eine Verbindung aufbaut, bekommt seine Bibliothek über `deps` — die Tests reichen
 // Attrappen herein, im Betrieb sind es nodemailer und imapflow.
 "use strict";
-const { imapSecurity } = require("./validate");
+const dns = require("dns");
+const { imapSecurity, forbiddenHost, STACK_SERVICES } = require("./validate");
+
+// Die Namensprüfung in validate.js (forbiddenHost) sieht nur, was eingetippt wurde. Ein Name, der
+// per DNS auf 127.0.0.1, Link-Local oder die Adresse eines Containers dieses Stacks zeigt, käme
+// an ihr vorbei (Audit 2026-09-23, entschieden 2026-09-25). Deshalb vor JEDER Verbindung auflösen
+// und die Adressen prüfen. Die Adressen der Stack-Dienste kennt der Docker-DNS; sie werden fünf
+// Minuten gemerkt. Lässt sich der Name gar nicht auflösen, scheitert die Verbindung ohnehin mit
+// einer verständlichen Meldung der Bibliothek — hier wird dann nichts vorweggenommen.
+const STACK_IPS_TTL_MS = 5 * 60 * 1000;
+let stackIps = null;
+let stackIpsAt = 0;
+async function stackAddresses(lookup) {
+  if (stackIps && Date.now() - stackIpsAt < STACK_IPS_TTL_MS) return stackIps;
+  const found = await Promise.all(
+    [...STACK_SERVICES].map((name) => lookup(name, { all: true }).catch(() => []))
+  );
+  stackIps = new Set(found.flat().map((a) => a.address));
+  stackIpsAt = Date.now();
+  return stackIps;
+}
+async function assertHostAllowed(host, lookup = dns.promises.lookup) {
+  let addrs;
+  try {
+    addrs = await lookup(host, { all: true });
+  } catch {
+    return;
+  }
+  const own = await stackAddresses(lookup);
+  for (const { address } of addrs || []) {
+    if (forbiddenHost(address) || own.has(address)) {
+      throw new Error(`Der Server ${host} ist nicht erlaubt: er zeigt auf eine interne Adresse (${address}).`);
+    }
+  }
+}
 
 // Ohne Grenzen wartet nodemailer bei einem hängenden Server bis zu 10 Minuten.
 const TIMEOUTS = { connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 30000 };
@@ -24,13 +58,16 @@ function transportOptions(smtp, password) {
 function createSmtp(smtp, password, deps = {}) {
   const nodemailer = deps.nodemailer || require("nodemailer");
   const transporter = nodemailer.createTransport(transportOptions(smtp, password));
+  const checkHost = () => assertHostAllowed(smtp.host, deps.lookup);
   return {
     async verify() {
+      await checkHost();
       await transporter.verify();
       return { ok: true, detail: `Anmeldung an ${smtp.host}:${smtp.port} erfolgreich.` };
     },
     // `message` im nodemailer-Format (from, to, cc, subject, text, html, attachments, …).
     async send(message) {
+      await checkHost();
       const info = await transporter.sendMail(message);
       return { messageId: (info && info.messageId) || null };
     },
@@ -57,8 +94,10 @@ function imapOptions(imap, password) {
 function createImap(imap, password, deps = {}) {
   const { ImapFlow } = deps.imapflow || require("imapflow");
   const folder = imap.folder || "INBOX";
+  const checkHost = () => assertHostAllowed(imap.host, deps.lookup);
   return {
     async verify() {
+      await checkHost();
       const client = new ImapFlow(imapOptions(imap, password));
       await client.connect();
       try {
@@ -72,6 +111,7 @@ function createImap(imap, password, deps = {}) {
     // isSkipped(key): dauerhaft übersprungene („giftige") Nachrichten werden nicht erneut geladen
     // und zählen nicht gegen `limit`, damit sie neue Mails nicht verdrängen.
     async fetchUnread(handle, { maxBytes = 25 * 1024 * 1024, limit = 50, isSkipped = () => false } = {}) {
+      await checkHost();
       const client = new ImapFlow(imapOptions(imap, password));
       const summary = { seen: 0, done: 0, retry: 0, skip: 0 };
       await client.connect();
@@ -114,4 +154,4 @@ function createImap(imap, password, deps = {}) {
   };
 }
 
-module.exports = { createSmtp, createImap, transportOptions, imapOptions };
+module.exports = { createSmtp, createImap, transportOptions, imapOptions, assertHostAllowed };

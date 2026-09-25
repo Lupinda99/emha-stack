@@ -3095,7 +3095,7 @@ function openMergeDialog(t) {
     preview.innerHTML = `<strong>Vorschau:</strong> ${escapeHtml(previewData.source.label)} → ${escapeHtml(previewData.target.label)} „${escapeHtml(previewData.target.title)}“.
       Es wandern ${m.comments} Kommentar(e), ${m.times} Zeiteintrag/-einträge (${fmtMinutes(m.minutes)}), ${m.materials || 0} Material(ien), ${m.appointments || 0} Termin(e), ${m.attachments} Anhang/Anhänge, ${m.tags} Tag(s) und ${m.watchers} Beobachter.
       ${m.protocolsStay ? `<br>${m.protocolsStay} Einsatzprotokoll(e) bleiben an ${escapeHtml(previewData.source.label)} — sie sind unveränderliche Schnappschüsse.` : ""}
-      ${previewData.customerChanges ? `<br><strong>Achtung:</strong> Der Kunde wechselt von ${escapeHtml(previewData.source.customerName || "—")} zu ${escapeHtml(previewData.target.customerName || "—")} — die Zeiten landen im Leistungsnachweis des Ziels.` : ""}`;
+      ${previewData.customerChanges ? `<br><strong>Achtung:</strong> Der Kunde wechselt von ${escapeHtml(previewData.source.customerName || "—")} zu ${escapeHtml(previewData.target.customerName || "—")} — die Zeiten landen im Leistungsnachweis des Ziels, Kommentare und Anhänge werden intern (der Melder des Ziels sieht sie nicht).` : ""}`;
     preview.classList.remove("hidden");
   }
   overlay.querySelector("#mg-target").addEventListener("input", () => { clearTimeout(previewTimer); previewTimer = setTimeout(refreshPreview, 400); });
@@ -3281,14 +3281,14 @@ async function renderContracts() {
       <h3>${escapeHtml(customerName(cid))}</h3>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge</caption>
         <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Periode</th><th scope="col">Kontingent (laufende Periode)</th><th scope="col">Ablauf</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${list.map((c) => `<tr>
-          <td><strong>${escapeHtml(c.name)}</strong>${c.hourlyRate ? `<br><span class="muted" style="font-size:var(--fs-xs)">${c.hourlyRate.toLocaleString("de-DE")} €/h</span>` : ""}</td>
+        <tbody>${list.map((c) => `<tr data-row-menu="">
+          <td><button type="button" class="row-link contract-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.hourlyRate ? `<br><span class="muted" style="font-size:var(--fs-xs)">${c.hourlyRate.toLocaleString("de-DE")} €/h</span>` : ""}</td>
           <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted" style="font-size:var(--fs-xs)">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted" style="font-size:var(--fs-xs)">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
           <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : '<span class="muted">unbefristet</span>'}</td>
           <td>${c.active ? `<span class="status-ok">✓ aktiv</span>` : `<span class="status-unknown">– inaktiv</span>`}</td>
-          <td><div class="cluster"><button type="button" class="btn btn-ghost btn-sm contract-edit-btn" data-id="${c.id}">Bearbeiten</button>${me.isAdmin ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
+<td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${me.isAdmin ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table></div>
     </section>`).join("");
@@ -4114,14 +4114,13 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <p class="muted">Kategorien ordnen Tickets grob ein (Störung, Anfrage …). Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Kategorien</caption>
         <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col">Zustand</th><th scope="col">Kundenportal</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${cats.categories.map((c) => `<tr>
-          <td><strong>${escapeHtml(c.name)}</strong></td>
+        <tbody>${cats.categories.map((c) => `<tr data-row-menu="">
+          <td><button type="button" class="row-link cat-edit" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-sort="${c.sortOrder}" data-active="${c.active ? 1 : 0}" data-portal="${c.portalVisible ? 1 : 0}">${escapeHtml(c.name)}</button></td>
           <td class="num">${c.sortOrder}</td>
           <td class="num">${c.ticketCount}</td>
           <td>${c.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
           <td>${c.portalVisible ? '<span class="status-ok">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
-          <td><div class="cluster">
-            <button type="button" class="btn btn-ghost btn-sm cat-edit" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-sort="${c.sortOrder}" data-active="${c.active ? 1 : 0}" data-portal="${c.portalVisible ? 1 : 0}">Bearbeiten</button>
+          <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm cat-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-count="${c.ticketCount}">Löschen</button>
           </div></td>
         </tr>`).join("")}</tbody>
@@ -4141,12 +4140,11 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <p class="muted">Tags sind frei vergebbare Etiketten für die Ticketliste (z. B. „Hardware“, „Rückruf“). Die Farbe ist nur Verstärkung — der Name steht immer dabei.</p>
       ${tags.tags.length === 0 ? `<p class="muted">Noch keine Tags.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tags</caption>
         <thead><tr><th scope="col">Tag</th><th scope="col">Farbe</th><th scope="col" class="num">Tickets</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${tags.tags.map((t) => `<tr>
-          <td>${tagBadgeHtml(t)}</td>
+        <tbody>${tags.tags.map((t) => `<tr data-row-menu="">
+          <td><button type="button" class="row-link tag-edit" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-color="${escapeHtml(t.color)}">${tagBadgeHtml(t)}</button></td>
           <td>${escapeHtml(TAG_COLOR_LABELS[t.color] || t.color)}</td>
           <td class="num">${t.ticketCount}</td>
-          <td><div class="cluster">
-            <button type="button" class="btn btn-ghost btn-sm tag-edit" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-color="${escapeHtml(t.color)}">Bearbeiten</button>
+          <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm tag-del" data-id="${t.id}" data-name="${escapeHtml(t.name)}" data-count="${t.ticketCount}">Löschen</button>
           </div></td>
         </tr>`).join("")}</tbody>
@@ -4166,15 +4164,14 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <p class="muted">Eine Vorlage füllt ein neues Ticket vor: Titel, Beschreibung, Priorität, Kategorie, Tags und eine Checkliste. In der Ticketliste steht dafür „Neu aus Vorlage“.</p>
       ${templates.templates.length === 0 ? `<p class="muted">Noch keine Vorlagen.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorlagen</caption>
         <thead><tr><th scope="col">Vorlage</th><th scope="col">Titel</th><th scope="col">Priorität</th><th scope="col">Kategorie</th><th scope="col" class="num">Checkliste</th><th scope="col">Tags</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${templates.templates.map((t) => `<tr>
-          <td><strong>${escapeHtml(t.name)}</strong></td>
+        <tbody>${templates.templates.map((t) => `<tr data-row-menu="">
+          <td><button type="button" class="row-link tpl-edit" data-id="${t.id}">${escapeHtml(t.name)}</button></td>
           <td>${escapeHtml(t.title)}</td>
           <td>${priorityBadge(t.priority)}</td>
           <td>${t.category ? escapeHtml(t.category) : "—"}</td>
           <td class="num">${t.checklist.length}</td>
           <td>${t.tags.length ? tagListHtml(t.tags) : "—"}</td>
-          <td><div class="cluster">
-            <button type="button" class="btn btn-ghost btn-sm tpl-edit" data-id="${t.id}">Bearbeiten</button>
+          <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm tpl-del" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Löschen</button>
           </div></td>
         </tr>`).join("")}</tbody>
@@ -4187,16 +4184,15 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <p class="muted">Ein Wartungsplan legt in festem Takt ein Ticket an — etwa die monatliche Serverprüfung. Der Dienst sieht jede Minute nach, ob ein Plan fällig ist; ein verpasster Termin wird beim nächsten Start nachgeholt, aber nie mehrfach.</p>
       ${plans.recurring.length === 0 ? `<p class="muted">Noch keine Wartungspläne.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Wartungspläne</caption>
         <thead><tr><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Takt</th><th scope="col">Nächster Termin</th><th scope="col">Priorität</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${plans.recurring.map((p) => `<tr>
-          <td><strong>${escapeHtml(p.title)}</strong>${p.checklist.length ? `<br><span class="muted" style="font-size:var(--fs-xs)">${p.checklist.length} Checklistenpunkt(e)</span>` : ""}</td>
+        <tbody>${plans.recurring.map((p) => `<tr data-row-menu="">
+          <td><button type="button" class="row-link rec-edit" data-id="${p.id}">${escapeHtml(p.title)}</button>${p.checklist.length ? `<br><span class="muted" style="font-size:var(--fs-xs)">${p.checklist.length} Checklistenpunkt(e)</span>` : ""}</td>
           <td>${escapeHtml(p.customerName || "—")}</td>
           <td>${escapeHtml(p.rhythm)}</td>
           <td class="date-cell">${fmtDate(p.nextRunAt)}</td>
           <td>${priorityBadge(p.priority)}</td>
           <td>${p.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– pausiert</span>'}</td>
-          <td><div class="cluster">
-            <button type="button" class="btn btn-ghost btn-sm rec-run" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Ausführen</button>
-            <button type="button" class="btn btn-ghost btn-sm rec-edit" data-id="${p.id}">Bearbeiten</button>
+          <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${p.title}`)}<div data-row-actions hidden>
+            <button type="button" class="btn btn-ghost btn-sm rec-run" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Jetzt ausführen</button>
             <button type="button" class="btn btn-danger btn-sm rec-del" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Löschen</button>
           </div></td>
         </tr>`).join("")}</tbody>
@@ -4210,13 +4206,12 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <p class="muted">Eine Regel führt beim Anlegen eines Tickets oder bei längerer Inaktivität eine kleine Handlung aus — zuweisen, Priorität setzen, Tag vergeben, interne Notiz schreiben. Ohne Bedingung gilt sie für jedes Ticket.</p>
       ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${rules.automations.map((a) => `<tr>
-          <td><strong>${escapeHtml(a.name)}</strong>${a.customerName ? `<br><span class="muted" style="font-size:var(--fs-xs)">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
+        <tbody>${rules.automations.map((a) => `<tr data-row-menu="">
+          <td><button type="button" class="row-link aut-edit" data-id="${a.id}">${escapeHtml(a.name)}</button>${a.customerName ? `<br><span class="muted" style="font-size:var(--fs-xs)">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
           <td>${escapeHtml(a.summary)}</td>
           <td>${a.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– pausiert</span>'}</td>
-          <td><div class="cluster">
-            <button type="button" class="btn btn-ghost btn-sm aut-edit" data-id="${a.id}">Bearbeiten</button>
+          <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${a.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm aut-del" data-id="${a.id}" data-name="${escapeHtml(a.name)}">Löschen</button>
           </div></td>
         </tr>`).join("")}</tbody>
@@ -4397,13 +4392,12 @@ async function mountTeamsAdmin(afterEl) {
     <p class="muted">Gruppen sind Warteschlangen neben der Person (z. B. „Ad-hoc“, „Werkstatt“). Ein Ticket kann eine Gruppe und zusätzlich einen Bearbeiter haben. Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
     <div class="table-wrap"><table class="data-table"><caption class="sr-only">Gruppen</caption>
       <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
-      <tbody>${data.teams.map((g) => `<tr>
-        <td><strong>${escapeHtml(g.name)}</strong></td>
+      <tbody>${data.teams.map((g) => `<tr data-row-menu="">
+        <td><button type="button" class="row-link team-edit" data-id="${g.id}">${escapeHtml(g.name)}</button></td>
         <td class="num">${g.sortOrder}</td>
         <td class="num">${g.ticketCount}</td>
         <td>${g.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
-        <td><div class="cluster">
-          <button type="button" class="btn btn-ghost btn-sm team-edit" data-id="${g.id}">Bearbeiten</button>
+        <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${g.name}`)}<div data-row-actions hidden>
           <button type="button" class="btn btn-danger btn-sm team-del" data-id="${g.id}" ${g.ticketCount ? `disabled title="Hängt an ${g.ticketCount} Ticket(s) — deaktivieren statt löschen"` : ""}>Löschen</button>
         </div></td>
       </tr>`).join("")}</tbody>

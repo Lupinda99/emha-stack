@@ -97,9 +97,10 @@ test("registerRecordType() ruft registerAttachmentRoutes generisch mit urlSegmen
   // urlSegment/entityType (nicht irgendeine Zeichenkette), der ownerLookup baut die Abfrage aus
   // nameField/table zusammen, entityLabel ist der vierte, abschließende Parameter — genau das
   // macht diese eine Aufrufstelle für ALLE fünf Datensatztypen zugleich richtig oder falsch.
+  // Fünfter Parameter seit 2026-09-25: Anhänge von Zugängen nur mit dem Recht, Passwörter zu sehen.
   assert.match(
     serverSource,
-    /registerAttachmentRoutes\(\s*urlSegment,\s*entityType,\s*\(id\)\s*=>\s*pool\.query\(\s*`SELECT customer_id,\s*\$\{nameField\}\s*AS name FROM\s*\$\{table\}\s*WHERE id = \$1`,\s*\[id\]\s*\)\.then\(\(r\)\s*=>\s*r\.rows\[0\]\s*\|\|\s*null\),\s*entityLabel\s*\);/,
+    /registerAttachmentRoutes\(\s*urlSegment,\s*entityType,\s*\(id\)\s*=>\s*pool\.query\(\s*`SELECT customer_id,\s*\$\{nameField\}\s*AS name FROM\s*\$\{table\}\s*WHERE id = \$1`,\s*\[id\]\s*\)\.then\(\(r\)\s*=>\s*r\.rows\[0\]\s*\|\|\s*null\),\s*entityLabel,\s*\{\s*secretsOnly:\s*table === "access_credentials"\s*\}\s*\);/,
     "registerRecordType() muss registerAttachmentRoutes(urlSegment, entityType, ownerLookup-über-nameField/table, entityLabel) aufrufen"
   );
 });

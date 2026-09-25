@@ -1688,6 +1688,9 @@ a.tab-btn { display: inline-flex; align-items: center; }
 
 /* Kundenkarte: eine ganze, klickbare Karte in drei ruhigen Zeilen. */
 .kunde-karte { display: grid; gap: 2px; align-items: start; justify-content: stretch; }
+/* „⋯" oben rechts in der Karte (Zeilenmenü, Playbook 7a); der Kopf lässt ihm Platz. */
+.kunde-karte { padding-right: calc(var(--space-4) + 32px); }
+.kunde-karte-menu { position: absolute; top: var(--space-3); right: var(--space-2); }
 .kunde-karte-kopf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; }
 .kunde-karte-nr { font-size: var(--fs-sm); }
 .kunde-karte .kunden-reifegrad-slot { margin-left: auto; }

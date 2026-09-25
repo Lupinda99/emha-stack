@@ -436,13 +436,12 @@ async function openDocumentTemplatesDialog() {
           : items
               .map(
                 (t) => `
-        <div class="list-row">
+        <div class="list-row"${canEdit ? ' data-row-menu=""' : ""}>
           <div>
-            <strong>${escapeHtml(t.name)}</strong>
+            ${canEdit ? `<button type="button" class="row-link doc-tpl-edit" data-id="${t.id}">${escapeHtml(t.name)}</button>` : `<strong>${escapeHtml(t.name)}</strong>`}
             ${t.folder ? ` <span class="badge">${escapeHtml(t.folder)}</span>` : ""}
             ${t.description ? `<p class="muted" style="margin:0.15rem 0 0;">${escapeHtml(t.description)}</p>` : ""}
           </div>
-          ${canEdit ? `<button type="button" class="btn btn-ghost btn-sm doc-tpl-edit" data-id="${t.id}">Bearbeiten</button>` : ""}
         </div>`
               )
               .join("")

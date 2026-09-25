@@ -20,6 +20,7 @@ const path = require("path");
 const cryptoFields = require("./crypto-fields");
 const {
   rekeyEncryptedForTakeover,
+  rekeyTrashForTakeover,
   countEncryptedForTakeover,
   encryptedRowsForCustomer,
   encryptedColumnsFor,
@@ -206,6 +207,35 @@ test("countEncryptedForTakeover: Papierkorb-Zeilen als eigene Zahl, nicht in tot
     const { total, trashRows } = await countEncryptedForTakeover(pool, SPECS, 7);
     assert.equal(total, 1, "der Papierkorb zählt nicht als umgeschlüsseltes Feld mit");
     assert.equal(trashRows, 2, "nur die Einträge des Quellkunden");
+  });
+});
+
+// Papierkorb (entschieden 2026-09-25): die Chiffrate in payload.row ziehen mit um; ein schon
+// vorher unlesbarer Eintrag bleibt stehen und blockiert nichts.
+test("rekeyTrashForTakeover: Papierkorb-Chiffrate sind danach mit dem Zielkunden lesbar", async () => {
+  await withKey(async () => {
+    const trash = [
+      { id: 1, customer_id: 7, table_name: "access_credentials", payload: { row: { id: 11, passwort: enc("geheim", "access_credentials", "passwort", 7), name: "Router" } } },
+      { id: 2, customer_id: 7, table_name: "access_credentials", payload: { row: { id: 12, passwort: enc("alt", "access_credentials", "passwort", 99) } } },
+      { id: 3, customer_id: 7, table_name: "vlans", payload: { row: { id: 13, name: "VLAN 10" } } },
+    ];
+    const writes = [];
+    const client = {
+      async query(sql, params) {
+        if (/^SELECT id, table_name, payload FROM record_trash/.test(sql)) return { rows: trash.filter((t) => t.customer_id === params[0]) };
+        if (/^UPDATE record_trash SET payload/.test(sql)) {
+          writes.push(params[1]);
+          trash.find((t) => t.id === params[1]).payload = JSON.parse(params[0]);
+          return { rows: [] };
+        }
+        throw new Error(`Kein Fixture für Abfrage: ${sql}`);
+      },
+    };
+    const r = await rekeyTrashForTakeover(client, SPECS, 7, 8);
+    assert.deepEqual(r, { rekeyed: 1, skipped: 1 });
+    assert.deepEqual(writes, [1], "nur der lesbare Eintrag wird geschrieben");
+    assert.equal(dec(trash[0].payload.row.passwort, "access_credentials", "passwort", 8), "geheim");
+    assert.equal(trash[0].payload.row.name, "Router");
   });
 });
 

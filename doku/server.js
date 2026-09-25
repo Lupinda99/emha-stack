@@ -332,6 +332,10 @@ const pool = new Pool({
   database: process.env.PGDATABASE || "doku",
 });
 
+// Datensätze eines Kunden im Papierkorb sind auch per ID nicht erreichbar (lib/trashed-customer-guard.js).
+// Vor allen Routen, damit keine einzelne ID-Route die Prüfung vergessen kann.
+app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool));
+
 // --- Datei-Anhänge (Racks, Rack-Geräte, die fünf registerRecordType()-Typen, Dokumente, Assets) ---
 // Ausgelagert nach attachments-routes.js (Review Runde 1, Important 2): server.js' eigene DB-Tests
 // bauten die Registrierung bisher von Hand nach, ohne die echte Funktion zu laden — ein Tippfehler
@@ -341,6 +345,7 @@ const pool = new Pool({
 const UPLOAD_DIR = "/app/uploads";
 const registerAttachmentRoutes = attachmentsRoutes.makeAttachmentRoutes(app, {
   pool, uploadDir: UPLOAD_DIR, currentUser, logAudit, customerNameOf,
+  canViewSecrets: (req) => getPermissions(req).canViewSecrets,
 });
 // Weiterhin unter diesem Namen: deleteAttachmentsFor("device", id) usw. an den bestehenden
 // Aufrufstellen (racks/devices-DELETE, purgeDeletedCustomers) bleibt unverändert lesbar.
@@ -1050,6 +1055,10 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
     // ZUERST umschlüsseln (Review 1, Befund A1): die AAD jedes Chiffrats enthält die Kunden-ID.
     // Solange die Zeilen noch am Quellkunden hängen, sind sie auffindbar; danach nicht mehr.
     rekeyed = await centralCustomers.rekeyEncryptedForTakeover(client, takeoverEncryptedColumns(), sourceId, targetId);
+    // Papierkorb-Einträge ebenso, sonst hätte ein später wiederhergestellter Datensatz ein
+    // unlesbares Passwort (trash.js, Kopfkommentar „KUNDENÜBERNAHME").
+    const trashRekey = await centralCustomers.rekeyTrashForTakeover(client, takeoverEncryptedColumns(), sourceId, targetId);
+    rekeyed += trashRekey.rekeyed;
     // Zwei Kollisionen sind vorher aufzulösen, sonst bricht die ganze Übernahme an einem
     // partiellen UNIQUE-Index ab (Migration 014 bzw. 007):
     // 1. documents (customer_id, slug): gleicher Dokumentname bei beiden Kunden. Der Quellname
@@ -2310,7 +2319,8 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
   registerAttachmentRoutes(
     urlSegment, entityType,
     (id) => pool.query(`SELECT customer_id, ${nameField} AS name FROM ${table} WHERE id = $1`, [id]).then((r) => r.rows[0] || null),
-    entityLabel
+    entityLabel,
+    { secretsOnly: table === "access_credentials" }
   );
 
   app.get(`/api/customers/:id/${urlSegment}`, async (req, res) => {

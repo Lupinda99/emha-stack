@@ -735,7 +735,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "vlans") return dispatchRoute(renderVlansPage(parts[1]));
   if (parts[0] === "schrank" && parts.length === 2) {
     pendingPortId = null;
-    return dispatchRoute(renderRackEditor(parts[1]));
+    return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet") }));
   }
   setHeaderPath();
   view.innerHTML = `
@@ -944,11 +944,11 @@ async function renderCustomerList() {
   // Schränke, Beschreibung höchstens eine Zeile. Die ganze Karte führt auf die Kundenseite — vorher
   // standen dort zwei Knöpfe („Doku", „Schränke"); die Schränke sind jetzt ein Reiter der Kundenseite.
   const customerRowHtml = (c) => `
-        <a class="list-row kunde-karte" data-customer-row href="#/kunden/${c.id}/it-doku" data-row-menu="doku-customer"
+        <div class="list-row kunde-karte" data-customer-row data-row-menu="doku-customer"
            data-customer-id="${c.id}" data-central="${escapeHtml(c.central_id || "")}"
            data-name="${escapeHtml((c.name + " " + (c.number || "")).toLowerCase())}">
           <span class="kunde-karte-kopf">
-            <span class="name">${escapeHtml(c.name)}</span>
+            <a class="name row-link" href="#/kunden/${c.id}/it-doku">${escapeHtml(c.name)}</a>
             ${c.number ? `<span class="muted kunde-karte-nr">${escapeHtml(c.number)}</span>` : ""}
             ${c.active === false ? `<span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
             <span class="kunden-reifegrad-slot" data-completeness-for="${c.id}"></span>
@@ -958,7 +958,8 @@ async function renderCustomerList() {
             <span class="kunde-karte-schraenke">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}</span>
             ${c.notes ? `<span class="kunde-karte-notiz" title="${escapeHtml(c.notes)}">${escapeHtml(c.notes)}</span>` : ""}
           </span>
-        </a>
+          <span class="kunde-karte-menu">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}</span>
+        </div>
       `;
   view.innerHTML = `
     <div class="view-header">
@@ -1398,13 +1399,9 @@ async function openTakeoverDialog(sourceId, targetId) {
     ${
       data.encrypted && data.encrypted.trashRows > 0
         ? `<p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">
-             <strong>Achtung: ${data.encrypted.trashRows} ${
-               data.encrypted.trashRows === 1 ? "Eintrag im Papierkorb wird" : "Einträge im Papierkorb werden"
-             } nicht umgeschlüsselt.</strong>
-             Sie wechseln mit zum Zielkunden, ihre Passwortfelder bleiben aber auf den alten Kunden
-             verschlüsselt — ein daraus wiederhergestellter Datensatz hat danach ein unlesbares
-             Passwort. Wer einen dieser Einträge noch braucht, stellt ihn <em>vor</em> der Übernahme
-             wieder her.
+             ${data.encrypted.trashRows} ${
+               data.encrypted.trashRows === 1 ? "Eintrag im Papierkorb wechselt" : "Einträge im Papierkorb wechseln"
+             } mit zum Zielkunden und ${data.encrypted.trashRows === 1 ? "wird" : "werden"} mit umgeschlüsselt.
            </p>`
         : ""
     }
@@ -2111,7 +2108,11 @@ async function fillRackLocationSelect(rack) {
     </select>`;
 }
 
-async function renderRackEditor(rackId) {
+// `openDeviceId` (Deep-Link `#/schrank/<id>?geraet=<geräte-id>`): ein Schrankgerät hat keinen
+// eigenen Datensatz wie die Geräte der IT-Doku — „Bearbeiten" aus der Geräteakte führt deshalb in
+// den Schrank und öffnet dort gleich den Bearbeiten-Dialog dieses Geräts (ohne Schreibrecht nur den
+// Schrank).
+async function renderRackEditor(rackId, { openDeviceId = null } = {}) {
   view.innerHTML = loadingHtml("Lädt Schrank...");
   const [{ rack, devices, connections }, { templates }] = await Promise.all([
     api(`/api/racks/${rackId}`),
@@ -2132,6 +2133,9 @@ async function renderRackEditor(rackId) {
   if (autoOpenAddDeviceForRack === rack.id) {
     autoOpenAddDeviceForRack = null;
     openAddDeviceDialog(rack, devices, templates);
+  } else if (openDeviceId && meState.canWrite) {
+    const device = devices.find((d) => String(d.id) === String(openDeviceId));
+    if (device) openEditDeviceDialog(device, rack);
   }
 }
 
@@ -8254,14 +8258,14 @@ async function renderRmmChecks() {
       aufeinanderfolgender Fehlschläge entsteht ein Alert (Kap. 68); ist der Wert wieder gut, löst er sich von selbst auf.</p>
     <section class="dash-card">
       <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Typ</th><th>Parameter</th><th>Schwere</th><th>Schwelle</th><th>Gilt für</th><th>Behebung</th><th>Offen</th><th></th></tr></thead>
-      <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}">
+      <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}"${editable ? ' data-row-menu=""' : ""}>
         <td>${escapeHtml(c.name)}</td><td>${escapeHtml(types[c.type]?.label || c.type)}</td>
         <td class="mono">${escapeHtml(JSON.stringify(c.params))}</td><td>${severityBadgeHtml(c.severity)}</td>
         <td>${c.failure_threshold}×</td><td>${c.customer_name ? escapeHtml(c.customer_name) : "<span class='muted'>alle Kunden</span>"}</td>
         <td>${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : "<span class='muted'>–</span>"}</td>
         <td>${c.open_alerts || ""}</td>
-        <td style="text-align:right;">${editable ? `<button type="button" class="btn btn-ghost btn-sm check-toggle" data-id="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
-          <button type="button" class="btn btn-ghost btn-sm check-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}">Löschen</button>` : ""}</td>
+        <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-ghost btn-sm check-toggle" data-id="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
+          <button type="button" class="btn btn-danger btn-sm check-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}">Löschen</button></div>` : ""}</td>
       </tr>`).join("")}</tbody></table></div>
     </section>
     ${editable ? `<section class="dash-card" style="margin-top:var(--space-4); max-width:48rem;">
@@ -8351,9 +8355,9 @@ async function renderRmmGroups(groupId) {
     <div class="ov-grid">
       <section class="dash-card">
         <header class="dash-card-head"><h2>Gruppen</h2></header>
-        ${items.length ? `<ul class="rel-list">${items.map((g) => `<li class="rel-item"><a href="#/rmm/gruppen/${g.id}" ${selected && selected.id === g.id ? 'aria-current="true"' : ""}>${escapeHtml(g.name)}</a>
+        ${items.length ? `<ul class="rel-list">${items.map((g) => `<li class="rel-item" data-row-menu=""><a class="row-link" href="#/rmm/gruppen/${g.id}" ${selected && selected.id === g.id ? 'aria-current="true"' : ""}>${escapeHtml(g.name)}</a>
           <span class="muted">${escapeHtml(g.customer_name || "alle Kunden")}</span>
-          ${editable ? `<button type="button" class="btn btn-ghost btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}" style="margin-left:auto;">Löschen</button>` : ""}</li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Gruppe.</p>`}
+          ${editable ? `<span style="margin-left:auto;">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${g.name}`) : ""}<span data-row-actions hidden><button type="button" class="btn btn-danger btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}">Löschen</button></span></span>` : ""}</li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Gruppe.</p>`}
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>${selected ? escapeHtml(selected.name) : "Neue Gruppe"}</h2>${selected ? `<span class="muted">${members.total} Geräte</span>` : ""}</header>

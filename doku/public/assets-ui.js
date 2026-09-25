@@ -1014,16 +1014,15 @@ async function renderAssetTypesView() {
     <div class="list">
       ${data.items
         .map(
-          (t) => `<div class="list-row">
+          (t) => `<div class="list-row"${data.canEdit ? ' data-row-menu=""' : ""}>
         <div>
-          <div class="name">${assetIconHtml(t.icon, 15)} ${escapeHtml(t.name)}${t.archived ? ` <span class="badge">archiviert</span>` : ""}</div>
+          <div class="name">${assetIconHtml(t.icon, 15)} ${data.canEdit ? `<button type="button" class="row-link asset-type-edit" data-id="${t.id}">${escapeHtml(t.name)}</button>` : escapeHtml(t.name)}${t.archived ? ` <span class="badge">archiviert</span>` : ""}</div>
           <div class="meta">${escapeHtml(t.description || "Ohne Beschreibung")} · ${t.fields_json.length} ${
             t.fields_json.length === 1 ? "Feld" : "Felder"
           } · ${t.asset_count} ${t.asset_count === 1 ? "Asset" : "Assets"}${
             t.fields_json.some((f) => f.expires) ? " · mit Ablauf" : ""
           }</div>
         </div>
-        ${data.canEdit ? `<div class="actions"><button type="button" class="btn btn-ghost btn-sm asset-type-edit" data-id="${t.id}">Bearbeiten</button></div>` : ""}
       </div>`
         )
         .join("")}

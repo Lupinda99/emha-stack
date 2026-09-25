@@ -20,6 +20,7 @@ const MIN_FREE_DISK_ATTACH = 2 * 1024 * 1024 * 1024;
 // Fester, beliebiger Schlüssel für pg_advisory_xact_lock unten — muss nur innerhalb der
 // Advisory-Lock-Nutzung dieser App eindeutig sein (keine andere gibt es), nicht global.
 const ATTACHMENT_QUOTA_LOCK_KEY = 727001;
+const SECRETS_ERROR = "Anhänge von Zugängen sieht nur, wer Passwörter sehen darf.";
 
 function freeDiskBytes(uploadDir) {
   const stat = fs.statfsSync(uploadDir);
@@ -53,7 +54,7 @@ async function deleteAttachmentsFor(pool, uploadDir, entityType, entityId) {
   await pool.query(`DELETE FROM attachments WHERE entity_type = $1 AND entity_id = $2`, [entityType, entityId]);
 }
 
-function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, customerNameOf }) {
+function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, customerNameOf, canViewSecrets = () => true }) {
   // multer erst hier laden, nicht im Modulkopf: attachments-routes.test.js prüft
   // unlinkAttachmentFile() und die server.js-Aufrufstellen in der CI im nackten node:20-alpine
   // OHNE node_modules — ein Top-Level-require würde diese Tests mit MODULE_NOT_FOUND kippen.
@@ -98,10 +99,15 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
   // Zeile nicht gibt) und liefert im Erfolgsfall { customer_id, name } für Scoping und Verlauf.
   // entityLabel ist der Anzeigename des Datensatztyps, Rückfalltext für den Verlauf, wenn der
   // Datensatz (noch) keinen Namen trägt.
-  function registerAttachmentRoutes(urlPrefix, entityType, ownerLookup, entityLabel) {
-    byEntityType.set(entityType, { ownerLookup, entityLabel });
+  //
+  // `secretsOnly` (Audit 2026-09-23, entschieden 2026-09-25): Anhänge eines Zugangs sind so
+  // vertraulich wie sein Passwort (Screenshot mit Zugangsdaten, Wiederherstellungscodes …) —
+  // auflisten, hochladen, herunterladen und löschen nur mit dem Recht, Passwörter zu sehen.
+  function registerAttachmentRoutes(urlPrefix, entityType, ownerLookup, entityLabel, { secretsOnly = false } = {}) {
+    byEntityType.set(entityType, { ownerLookup, entityLabel, secretsOnly });
 
     app.get(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
+      if (secretsOnly && !canViewSecrets(req)) return res.status(403).json({ error: SECRETS_ERROR });
       const owner = await ownerLookup(req.params.id);
       if (!owner) return res.status(404).json({ error: "Nicht gefunden" });
       const { rows } = await pool.query(
@@ -113,6 +119,7 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
     });
 
     app.post(`/api/${urlPrefix}/:id/attachments`, async (req, res) => {
+      if (secretsOnly && !canViewSecrets(req)) return res.status(403).json({ error: SECRETS_ERROR });
       const owner = await ownerLookup(req.params.id);
       if (!owner) return res.status(404).json({ error: "Nicht gefunden" });
       const declaredSize = Number(req.header("content-length")) || 0;
@@ -178,10 +185,29 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
     });
   }
 
+  // Ein einzelner Anhang wird über seinen Datensatz geprüft: gibt es ihn noch, lebt sein Kunde (nicht
+  // im Papierkorb), und darf der Nutzer bei einem Zugang Geheimnisse sehen? Vorher reichte die
+  // Anhang-ID allein (Audit 2026-09-23).
+  async function checkAttachmentAccess(req, att) {
+    const meta = byEntityType.get(att.entity_type);
+    if (!meta) return { status: 404 };
+    if (meta.secretsOnly && !canViewSecrets(req)) return { status: 403 };
+    const owner = await meta.ownerLookup(att.entity_id).catch(() => null);
+    if (!owner) return { status: 404 };
+    if (owner.customer_id != null) {
+      const { rows } = await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [owner.customer_id]);
+      if (rows.length === 0) return { status: 404 };
+    }
+    return { meta, owner };
+  }
+
   app.get("/api/attachments/:id/download", async (req, res) => {
     const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
     if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
     const att = result.rows[0];
+    const access = await checkAttachmentAccess(req, att);
+    if (access.status === 403) return res.status(403).send(SECRETS_ERROR);
+    if (access.status) return res.status(404).send("nicht gefunden");
     // Ein Upload darf im Browser nie ausgeführt statt heruntergeladen werden. Content-Disposition:
     // attachment allein reicht nicht immer (manche Kombinationen leiten den Typ trotzdem aus dem
     // Inhalt her) — deshalb fest application/octet-stream + nosniff statt des gespeicherten
@@ -197,11 +223,12 @@ function makeAttachmentRoutes(app, { pool, uploadDir, currentUser, logAudit, cus
     const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
     if (result.rows.length === 0) return res.status(204).end();
     const att = result.rows[0];
+    const access = await checkAttachmentAccess(req, att);
+    if (access.status === 403) return res.status(403).json({ error: SECRETS_ERROR });
+    if (access.status) return res.status(404).json({ error: "Nicht gefunden" });
     unlinkAttachmentFile(uploadDir, att.filename);
     await pool.query(`DELETE FROM attachments WHERE id = $1`, [req.params.id]);
-    const meta = byEntityType.get(att.entity_type);
-    const owner = meta ? await meta.ownerLookup(att.entity_id).catch(() => null) : null;
-    await auditAttachment("detached", att.entity_type, owner, meta && meta.entityLabel, currentUser(req), att.original_name);
+    await auditAttachment("detached", att.entity_type, access.owner, access.meta.entityLabel, currentUser(req), att.original_name);
     res.status(204).end();
   });
 

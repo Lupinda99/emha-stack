@@ -2846,9 +2846,14 @@ function createApp() {
     const u = authUser(req);
     const now = Date.now();
 
+    // Zwei Kunden (Audit 2026-09-23, offene Nutzerentscheidung, entschieden 2026-09-25): was beim
+    // Quell-Kunden öffentlich war (Statuslink, Portal), darf beim Ziel-Kunden nicht öffentlich
+    // werden — sonst liest dessen Melder die Nachrichten eines fremden Kunden. Kommentare wandern
+    // deshalb als interne Notiz, Anhänge ohne Freigabe.
+    const otherCustomer = source.customer_id !== target.customer_id;
     const moved = db.transaction(() => {
-      const comments = db.prepare("UPDATE ticket_comments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id).changes;
-      const attachments = db.prepare("UPDATE attachments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id).changes;
+      const comments = db.prepare(`UPDATE ticket_comments SET ticket_id = ?${otherCustomer ? ", internal = 1" : ""} WHERE ticket_id = ?`).run(target.id, source.id).changes;
+      const attachments = db.prepare(`UPDATE attachments SET ticket_id = ?${otherCustomer ? ", public = 0" : ""} WHERE ticket_id = ?`).run(target.id, source.id).changes;
       // Zeiteinträge tragen Kunde und Vertrag denormalisiert; im Ziel gelten dessen Werte.
       const times = db.prepare("UPDATE time_entries SET ticket_id = ?, customer_id = ?, contract_id = ? WHERE ticket_id = ?")
         .run(target.id, target.customer_id, target.contract_id, source.id).changes;

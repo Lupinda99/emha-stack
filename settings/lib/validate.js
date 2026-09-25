@@ -427,5 +427,5 @@ function validateNotify(input, getEvent) {
 
 module.exports = {
   WEEKDAYS, WEEKDAY_LABELS, MAX_ATTACHMENT_TOTAL,
-  isEmail, defaultHours, validateCompany, validateMailConfig, validateSend, validateNotify, forbiddenHost, imapSecurity,
+  isEmail, defaultHours, validateCompany, validateMailConfig, validateSend, validateNotify, forbiddenHost, imapSecurity, STACK_SERVICES,
 };

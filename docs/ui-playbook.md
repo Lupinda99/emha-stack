@@ -117,7 +117,10 @@ Objekte sind (Kunde, Ticket, Gerät, Zugang …):
 2. **Rechtsklick und „⋯" öffnen dasselbe Zeilenmenü** (`shared/row-menu.js`). Reihenfolge fest:
    Öffnen · In neuem Tab öffnen · Link kopieren — Einträge der App (`stackRowMenu.define`) —
    Gefährliches zuletzt (Papierkorb, Deaktivieren). Der „⋯"-Knopf steht als letzte Spalte
-   (`td.row-menu-cell`, `stackRowMenu.buttonHtml(label)`). Keine weiteren Einzelknöpfe
+   (`td.row-menu-cell`, `stackRowMenu.buttonHtml(label)`). Für Verwaltungslisten reicht es, die
+   bisherigen Knöpfe in `<div data-row-actions hidden>` zu legen (Zeile mit `data-row-menu=""`):
+   das Menü macht daraus Einträge, `.btn-danger` landet unten, ein deaktivierter Knopf nennt
+   seinen `title` als Grund. Keine weiteren Einzelknöpfe
    (Stift, ×, „Öffnen") in der Zeile — Ausnahme sind Schnellaktionen, die man in der Liste
    ständig braucht (Zeit erfassen in tickets). Umschalt+Rechtsklick, Rechtsklick in Felder, auf
    andere Links und auf markierten Text geben weiter das Browsermenü.

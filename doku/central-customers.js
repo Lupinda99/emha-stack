@@ -976,6 +976,47 @@ async function rekeyEncryptedForTakeover(client, specs, sourceId, targetId) {
   return rekeyed;
 }
 
+// Papierkorb-Einträge des Quellkunden mitschlüsseln (offener Audit-Punkt, entschieden 2026-09-25:
+// ein nach der Übernahme wiederhergestellter Datensatz soll sein Passwort behalten). Das Chiffrat
+// steckt in `record_trash.payload.row[spalte]`; welche Spalten verschlüsselt sind, sagt dieselbe
+// Liste wie für die Fachtabellen (nur `via: "customer"` — in den Papierkorb kommen nur die
+// Datensatztypen aus trash.js, keine Standort-Tabellen). Anders als bei den Fachtabellen bricht ein
+// nicht entschlüsselbares Feld hier NICHT ab: ein Papierkorb-Eintrag, der schon vorher unlesbar
+// war (Übernahme vor diesem Stand), darf nicht jede weitere Übernahme blockieren. Er bleibt, wie er
+// ist, und wird als `skipped` gezählt.
+async function rekeyTrashForTakeover(client, specs, sourceId, targetId) {
+  const byTable = new Map();
+  for (const spec of specs) {
+    if (spec.via !== "customer") continue;
+    if (!byTable.has(spec.table)) byTable.set(spec.table, []);
+    byTable.get(spec.table).push(spec.column);
+  }
+  const { rows } = await client.query(`SELECT id, table_name, payload FROM record_trash WHERE customer_id = $1`, [sourceId]);
+  let rekeyed = 0;
+  let skipped = 0;
+  for (const tr of rows) {
+    const columns = byTable.get(tr.table_name) || [];
+    const payload = typeof tr.payload === "string" ? JSON.parse(tr.payload) : tr.payload;
+    const row = payload && payload.row;
+    if (!row || columns.length === 0) continue;
+    let changed = false;
+    for (const column of columns) {
+      const v = row[column];
+      if (typeof v !== "string" || v === "") continue;
+      const plain = decryptField(v, fieldAad(tr.table_name, column, sourceId));
+      if (isDecryptFailure(plain)) {
+        skipped += 1;
+        continue;
+      }
+      row[column] = encryptField(plain, fieldAad(tr.table_name, column, targetId));
+      changed = true;
+      rekeyed += 1;
+    }
+    if (changed) await client.query(`UPDATE record_trash SET payload = $1 WHERE id = $2`, [JSON.stringify(payload), tr.id]);
+  }
+  return { rekeyed, skipped };
+}
+
 async function buildReconcile(pool) {
   const [unadoptedRes, mergedRes] = await Promise.all([
     pool.query(
@@ -1179,6 +1220,7 @@ module.exports = {
   ENCRYPTED_SPECIAL_COLUMNS,
   countEncryptedForTakeover,
   rekeyEncryptedForTakeover,
+  rekeyTrashForTakeover,
   MERGE_COUNT_TABLES,
   CONSOLE_SEARCH_DENY_TYPES,
   CONSOLE_SEARCH_DENY_ENTITY_TYPES,

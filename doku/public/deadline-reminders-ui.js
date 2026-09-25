@@ -150,13 +150,13 @@ async function renderFristenEinstellungenView() {
       </div>
     </div>
     <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Fristart</th><th>Vorlaufstufen</th><th>Zustand</th><th></th></tr></thead>
+      <thead><tr><th>Fristart</th><th>Vorlaufstufen</th><th>Zustand</th></tr></thead>
       <tbody>
         ${data.items
           .map(
             (i) => `
           <tr>
-            <td>${assetIconHtml(i.icon, 15)} ${escapeHtml(i.label)}</td>
+            <td>${assetIconHtml(i.icon, 15)} <button type="button" class="row-link frist-edit" data-fristart="${escapeHtml(i.fristart)}">${escapeHtml(i.label)}</button></td>
             <td class="mono">${i.stages.length ? `${i.stages.join(" / ")} Tage` : "–"}${
               i.custom ? ` <span class="muted">(eigene Vorgabe)</span>` : ""
             }</td>
@@ -165,7 +165,6 @@ async function renderFristenEinstellungenView() {
                 ? `<span class="status-ok"><span aria-hidden="true">✓</span> aktiv</span>`
                 : `<span class="status-fail"><span aria-hidden="true">✕</span> abgeschaltet</span>`
             }</td>
-            <td><button type="button" class="btn btn-ghost btn-sm frist-edit" data-fristart="${escapeHtml(i.fristart)}">Bearbeiten</button></td>
           </tr>`
           )
           .join("")}

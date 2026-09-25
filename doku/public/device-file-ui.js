@@ -361,7 +361,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail) {
         ${moreMenuHtml([
           { label: "Im Schrank ansehen", href: `#/schrank/${d.rack_id}` },
           { label: "Etikett drucken", href: centralId ? moduleUrlDF("labels", "", { doku: centralId, devices: key }) : null },
-          { label: "Bearbeiten", href: `#/schrank/${d.rack_id}` },
+          { label: "Bearbeiten", href: `#/schrank/${d.rack_id}?geraet=${d.id}` },
           // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.
           { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${key}` },
         ])}

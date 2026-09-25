@@ -52,6 +52,23 @@
     return h && h !== "#" ? el.href : null;
   }
 
+  // Einfachster Weg für Verwaltungslisten: die bisherigen Zeilenknöpfe bleiben im Markup, nur
+  // unsichtbar in einem `<div data-row-actions hidden>` — ihre Klick-Handler bleiben, wie sie sind,
+  // und das Menü macht aus jedem Knopf einen Eintrag (Beschriftung = Knopftext, .btn-danger =
+  // gefährlich, ein deaktivierter Knopf bleibt deaktiviert und nennt seinen title als Grund).
+  function declaredActions(row) {
+    const box = row.querySelector("[data-row-actions]");
+    if (!box) return [];
+    return Array.from(box.querySelectorAll("button, a[href]"))
+      .map((el) => ({
+        label: el.textContent.trim(),
+        danger: el.classList.contains("btn-danger") || el.classList.contains("is-danger"),
+        disabled: !!el.disabled,
+        hint: el.disabled ? el.title || "" : "",
+        ...(el.tagName === "A" ? { href: el.getAttribute("href") } : { run: () => el.click() }),
+      }));
+  }
+
   function entriesFor(row) {
     const primary = primaryOf(row);
     const href = realHref(primary);
@@ -70,7 +87,10 @@
         console.error("row-menu:", err);
       }
     }
-    const items = (Array.isArray(extra) ? extra : (extra && extra.items) || []).filter((i) => i && (i.href || i.run));
+    const items = [
+      ...(Array.isArray(extra) ? extra : (extra && extra.items) || []),
+      ...declaredActions(row),
+    ].filter((i) => i && (i.href || i.run));
     const groups = [open, items.filter((i) => !i.danger), items.filter((i) => i.danger)].filter((g) => g.length);
     return {
       groups,
@@ -115,7 +135,7 @@
   }
 
   function itemEls() {
-    return menu ? Array.from(menu.querySelectorAll("[data-row-menu-item]")) : [];
+    return menu ? Array.from(menu.querySelectorAll("[data-row-menu-item]:not(:disabled)")) : [];
   }
 
   function render(entry) {
@@ -129,7 +149,7 @@
             const hint = it.hint ? `<span class="menu-hint">${esc(it.hint)}</span>` : "";
             return it.href && !it.run
               ? `<a class="${cls}" role="menuitem" href="${esc(it.href)}" data-row-menu-item="${i}">${esc(it.label)}${hint}</a>`
-              : `<button type="button" class="${cls}" role="menuitem" data-row-menu-item="${i}">${esc(it.label)}${hint}</button>`;
+              : `<button type="button" class="${cls}" role="menuitem" data-row-menu-item="${i}"${it.disabled ? " disabled aria-disabled=\"true\"" : ""}>${esc(it.label)}${hint}</button>`;
           })
           .join("")
       )
