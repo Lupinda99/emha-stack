@@ -839,6 +839,8 @@ function wireToolsMenu(id) {
 // nur, wenn /api/me das Recht meldet — entscheiden tut die Route selbst (403 ohne Recht), das
 // Menü blendet nur aus, was ohnehin nicht ginge.
 function notfallblattMenuItems(customerId) {
+  // Beide Fassungen sind ein Export (Recht „doku.export", lib/permission-gates.js).
+  if (!can("doku.export")) return [];
   const base = `/api/customers/${encodeURIComponent(customerId)}/notfallblatt`;
   return [
     { label: "Notfallblatt", href: `${base}?passwoerter=0`, newTab: true },
@@ -2232,8 +2234,14 @@ function openPairConnectionsDialog(rack, devices, connections, templates, device
   document.getElementById("p-close").addEventListener("click", closeDialog);
   dialogContent.querySelectorAll("[data-disconnect-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await api(`/api/connections/${btn.dataset.disconnectId}`, { method: "DELETE" });
+      try {
+        await api(`/api/connections/${btn.dataset.disconnectId}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
+        return;
+      }
       closeDialog();
+      showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
       renderRackEditor(rack.id);
     });
   });
@@ -2464,9 +2472,10 @@ function renderRackView(rack, devices, connections, templates) {
           label: "Gerät löschen",
           danger: true,
           onClick: async () => {
-            if (!await stackDialog.confirm("Dieses Gerät inkl. aller Ports und Verbindungen wirklich löschen?")) return;
+            if (!await stackDialog.confirm(`„${device.name}" samt Ports und Verbindungen in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
             try {
               await api(`/api/devices/${device.id}`, { method: "DELETE" });
+              showTrashToast();
               renderRackEditor(rack.id);
             } catch (err) {
               stackDialog.error(err.message);
@@ -2491,9 +2500,10 @@ function renderRackView(rack, devices, connections, templates) {
   document.getElementById("add-device-btn")?.addEventListener("click", () => openAddDeviceDialog(rack, devices, templates));
   document.getElementById("edit-rack-btn")?.addEventListener("click", () => openEditRackDialog(rack));
   document.getElementById("delete-rack-btn")?.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`Schrank "${rack.name}" inkl. aller Geräte und Verbindungen wirklich löschen?`)) return;
+    if (!await stackDialog.confirm(`Schrank „${rack.name}" samt Geräten und Verbindungen in den Papierkorb legen? Er lässt sich 30 Tage lang wiederherstellen.`)) return;
     try {
       await api(`/api/racks/${rack.id}`, { method: "DELETE" });
+      showTrashToast();
       window.location.hash = `#/kunden/${rack.customer_id}/it-doku?tab=racks`;
     } catch (err) {
       stackDialog.error(err.message);
@@ -2917,8 +2927,14 @@ async function onPortClick(portId, rack, devices, connections, templates) {
       if (labelChanged) renderRackEditor(rackId);
     });
     document.getElementById("p-disconnect")?.addEventListener("click", async () => {
-      await api(`/api/connections/${existingConn.id}`, { method: "DELETE" });
+      try {
+        await api(`/api/connections/${existingConn.id}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
+        return;
+      }
       closeDialog();
+      showTrashToast("Verbindung getrennt — sie liegt 30 Tage im Papierkorb (Werkzeuge › Papierkorb)");
       renderRackEditor(rackId);
     });
     return;
@@ -4228,13 +4244,34 @@ async function renderRacksSection(container, customerId) {
   container.querySelectorAll(".delete-location-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const loc = locations.find((l) => l.id === Number(btn.dataset.id));
-      if (
-        !await stackDialog.confirm(
-          `Standort "${loc.name}" wirklich löschen? Die Netzwerk-Übersicht und WLANs dieses Standorts gehen dabei verloren. Schränke bleiben erhalten (ohne Standort).`
-        )
-      )
+      // Die Rückfrage nennt, was mitgeht (Tiefen-Audit A1): Netzwerkdaten und WLANs wandern mit in
+      // den Papierkorb, Schränke und Geräte bleiben stehen und bekommen den Standort beim
+      // Wiederherstellen zurück.
+      let p = null;
+      try {
+        p = await api(`/api/locations/${loc.id}/delete-preview`);
+      } catch {
+        p = null;
+      }
+      const along = [];
+      if (p && p.network_overview) along.push(p.domain_admin_password ? "Netzwerkdaten mit Domänen-Admin-Passwort" : "Netzwerkdaten");
+      if (p && p.wlans) along.push(`${p.wlans} ${p.wlans === 1 ? "WLAN" : "WLANs"} mit Passwort`);
+      const stay = [];
+      if (p && p.racks) stay.push(`${p.racks} ${p.racks === 1 ? "Schrank" : "Schränke"}`);
+      if (p && p.devices) stay.push(`${p.devices} ${p.devices === 1 ? "Gerät" : "Geräte"}`);
+      const text =
+        `Standort „${loc.name}" in den Papierkorb legen?` +
+        (along.length ? ` Mit ihm gehen: ${along.join(", ")}.` : "") +
+        (stay.length ? ` ${stay.join(" und ")} bleiben ohne Standort erhalten.` : "") +
+        " Alles lässt sich 30 Tage lang wiederherstellen.";
+      if (!(await stackDialog.confirm(text))) return;
+      try {
+        await api(`/api/locations/${loc.id}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
         return;
-      await api(`/api/locations/${loc.id}`, { method: "DELETE" });
+      }
+      showTrashToast();
       redraw();
     });
   });
@@ -4424,8 +4461,14 @@ async function renderWlanSection(container, locationId) {
   container.querySelectorAll(".wlan-delete-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const w = items.find((x) => String(x.id) === btn.dataset.id);
-      if (!await stackDialog.confirm(`WLAN "${w.ssid}" wirklich löschen?`)) return;
-      await api(`/api/wlans/${btn.dataset.id}`, { method: "DELETE" });
+      if (!await stackDialog.confirm(`WLAN „${w.ssid}" in den Papierkorb legen? Es lässt sich 30 Tage lang wiederherstellen.`)) return;
+      try {
+        await api(`/api/wlans/${btn.dataset.id}`, { method: "DELETE" });
+      } catch (err) {
+        stackDialog.error(err.message);
+        return;
+      }
+      showTrashToast();
       renderWlanSection(container, locationId);
     });
   });
@@ -4448,8 +4491,9 @@ async function renderWlanSection(container, locationId) {
 // Übersicht-Runde (2026-09-22) zuerst eine kompakte LESEansicht (Definitionsliste, 2–3 Spalten) —
 // man liest die Netzwerkdaten viel öfter, als man sie ändert. „Bearbeiten" öffnet das Formular.
 //
-// ACHTUNG: PUT /api/locations/:id/network-overview ersetzt die ganze Zeile. Das Formular schickt
-// deshalb IMMER alle Felder (auch den Link der Telefonanlage) — nie nur die geänderten.
+// PUT /api/locations/:id/network-overview ist seit dem Tiefen-Audit A1 ein Teil-Update: ein nicht
+// mitgeschicktes Feld bleibt stehen. Das Formular schickt trotzdem alle Felder (auch den Link der
+// Telefonanlage) — wer ein Feld leert, schickt es leer mit.
 async function renderNetworkOverviewSection(container, locationId, opts = {}) {
   // Scheitert das Laden (auch nach dem Speichern oder beim Öffnen von „Bearbeiten"), bleibt ein
   // benannter Fehlerzustand mit „Erneut laden" stehen statt einer unbehandelten Ablehnung.
@@ -5689,8 +5733,25 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       if (!await stackDialog.confirm(`${ids.length} Einträge in den Papierkorb legen? Sie lassen sich 30 Tage lang wiederherstellen.`)) return;
       bulkDeleteBtn.disabled = true;
       try {
-        await Promise.all(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
-        showTrashToast(`${ids.length} Einträge in den Papierkorb verschoben — Werkzeuge › Papierkorb`);
+        // Jede Zeile für sich (Tiefen-Audit A1, Befund 8): Promise.all brach beim ersten Fehler ab,
+        // ohne zu sagen, welche Einträge schon im Papierkorb lagen und welche nicht. Jetzt laufen
+        // alle, und ein Teilerfolg wird ausdrücklich gemeldet.
+        const results = await Promise.allSettled(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
+        const failed = results
+          .map((r, i) => ({ r, id: ids[i] }))
+          .filter(({ r }) => r.status === "rejected");
+        const done = ids.length - failed.length;
+        if (done > 0) showTrashToast(`${done} ${done === 1 ? "Eintrag" : "Einträge"} in den Papierkorb verschoben — Werkzeuge › Papierkorb`);
+        if (failed.length > 0) {
+          const byId = new Map(items.map((it) => [String(it.id), it]));
+          const parts = failed.slice(0, 3).map(({ r, id }) => {
+            const it = byId.get(String(id));
+            const name = (it && it[rt.nameField]) || `${rt.entityLabel} ${id}`;
+            return `„${name}": ${(r.reason && r.reason.message) || "Fehler"}`;
+          });
+          if (failed.length > 3) parts.push(`und ${failed.length - 3} weitere`);
+          stackDialog.error(`${failed.length} von ${ids.length} Einträgen nicht in den Papierkorb gelegt — ${parts.join("; ")}`);
+        }
         renderRecordListSection(container, customerId, rt);
       } finally {
         bulkDeleteBtn.disabled = false;
@@ -6837,6 +6898,11 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
         result.vmLinks > 0 ? `${result.vmLinks} VMs mit ihrem Host verknüpft` : "",
         result.merges && result.merges.length > 0 ? `${result.merges.length} Doppel-Einträge zusammengeführt` : "",
       ].filter(Boolean);
+      // Eine Gruppe mit zwei RMM-Agenten o. ä. bleibt unzusammengeführt (device-merge.js) — gesagt,
+      // nicht verschwiegen.
+      if (Array.isArray(result.mergeErrors) && result.mergeErrors.length > 0) {
+        stackDialog.warn(`${result.mergeErrors.length} Doppel-Eintrag-Gruppe(n) nicht zusammengeführt: ${result.mergeErrors[0].error}`);
+      }
       renderImportSummaryScreen(container, customerId, rt, {
         title: `Import-Ergebnis: Geräte-Import${extras.length > 0 ? ` (${extras.join(", ")})` : ""}`,
         sections,
@@ -6850,6 +6916,22 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
 // --- Doppel-Einträge finden (eigenes Werkzeug, unabhängig vom Import) ---
 // Dieselbe Erkennung, die der Import-Abgleich benutzt (server-seitig in device-match.js), hier für
 // den Bestand allein — man muss also nicht erst etwas importieren, um aufzuräumen.
+// Was an einem Gerät hängt und beim Zusammenführen mitwandert (Vorschau, Tiefen-Audit A1).
+function dupCarriesText(c) {
+  if (!c) return "";
+  const parts = [];
+  const add = (n, one, many) => n > 0 && parts.push(`${n} ${n === 1 ? one : many}`);
+  add(c.agents, "RMM-Agent", "RMM-Agenten");
+  add(c.policies, "Richtlinie", "Richtlinien");
+  add(c.snmpTargets, "SNMP-Ziel", "SNMP-Ziele");
+  add(c.relations, "Verknüpfung", "Verknüpfungen");
+  add(c.documentLinks, "Dokument", "Dokumente");
+  add(c.attachments, "Anhang", "Anhänge");
+  add(c.linkedUsers, "Benutzer", "Benutzer");
+  add(c.tags, "Tag", "Tags");
+  return parts.join(", ");
+}
+
 async function renderDuplicatesScreen(container, customerId, rt) {
   container.innerHTML = loadingHtml("Suche Doppel-Einträge...");
   const { groups } = await api(`/api/customers/${customerId}/general-devices/duplicates`);
@@ -6867,18 +6949,29 @@ async function renderDuplicatesScreen(container, customerId, rt) {
              <p>Kein Gerät steht mit gleicher MAC-Adresse oder gleichem Namen mehrfach in der Doku.</p>
            </div>`
         : `<p class="muted">${groups.length} mögliche Doppel-Eintr${groups.length === 1 ? "ag" : "äge"}.
-           Zusammenführen behält den gewählten Eintrag mit seinen Tags, Verknüpfungen und Benutzern und übernimmt aus den anderen
-           jedes Feld, das dort ausgefüllt ist und beim behaltenen fehlt — danach werden die anderen gelöscht.</p>
+           Zusammenführen behält den gewählten Eintrag und übernimmt aus den anderen jedes Feld, das dort ausgefüllt ist und beim
+           behaltenen fehlt. Verknüpfungen, Dokumente, Anhänge, Benutzer, Tags und RMM-Agent wandern mit; die anderen Einträge
+           liegen danach 30 Tage im Papierkorb, alte Links auf ihre Geräteakte führen zum behaltenen Eintrag.</p>
       ${groups
         .map(
           (g, gi) => `
         <div class="dup-group" data-idx="${gi}">
           <div class="dup-group-head">
             <span class="muted">${escapeHtml(MATCH_REASON_LABELS[g.reason] || g.reason)}</span>
-            <button type="button" class="btn btn-ghost btn-sm dup-merge-btn" data-idx="${gi}">Zusammenführen</button>
+            ${
+              can("doku.delete") && !(g.conflicts || []).length
+                ? `<button type="button" class="btn btn-ghost btn-sm dup-merge-btn" data-idx="${gi}">Zusammenführen</button>`
+                : ""
+            }
           </div>
+          ${
+            (g.conflicts || []).length
+              ? `<div class="callout callout-warn" role="status"><p>! Nicht zusammenführbar: ${escapeHtml(g.conflicts.join(", "))}.
+                 Bitte zuerst im RMM trennen.</p></div>`
+              : ""
+          }
           <table class="data-table">
-            <thead><tr><th>Behalten</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Angelegt</th></tr></thead>
+            <thead><tr><th>Behalten</th><th>Name</th><th>IP-Adresse</th><th>MAC</th><th>Typ</th><th>Betriebssystem</th><th>Hängt daran</th><th>Angelegt</th></tr></thead>
             <tbody>
               ${g.rows
                 .map(
@@ -6890,6 +6983,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
                   <td class="mono">${escapeHtml(r.mac_adresse || "")}</td>
                   <td>${escapeHtml(r.geraetetyp || "")}</td>
                   <td>${escapeHtml(r.os || "")}</td>
+                  <td class="muted">${escapeHtml(dupCarriesText(r.carries)) || "–"}</td>
                   <td class="muted">${escapeHtml(formatDateDe(r.created_at))}</td>
                 </tr>`
                 )
@@ -6920,7 +7014,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
       const keepId = Number(document.querySelector(`input[name="dup-keep-${gi}"]:checked`).value);
       const dropIds = group.rows.map((r) => r.id).filter((id) => id !== keepId);
       const keeper = group.rows.find((r) => r.id === keepId);
-      if (!await stackDialog.confirm(`„${keeper.name}" behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen werden gelöscht.`))
+      if (!await stackDialog.confirm(`„${keeper.name}" behalten und ${dropIds.length} weitere(n) Eintrag/Einträge damit zusammenführen? Die anderen liegen danach 30 Tage im Papierkorb.`))
         return;
       btn.disabled = true;
       try {

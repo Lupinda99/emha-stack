@@ -172,6 +172,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
 
   app.get("/api/customers/:id/rmm-report", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
+    // Die CSV-Fassung ist ein Export (Review 2026-09-26): dasselbe Recht wie alle doku-Exporte.
+    if (req.query.format === "csv" && !requirePermission(req, res, "doku.export")) return;
     const report = await buildReport(pool, Number(req.params.id));
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden." });
     if (req.query.format === "csv") {

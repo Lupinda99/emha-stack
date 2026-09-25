@@ -178,6 +178,11 @@ test("beim Zusammenführen überlebt die älteste Zeile", () => {
   assert.equal(dm.pickKeeper([row({ id: 7 }), row({ id: 3 }), row({ id: 9 })]).id, 3);
 });
 
+test("beim Zusammenführen gewinnt die Zeile mit RMM-Agent, sonst die älteste (Tiefen-Audit A1)", () => {
+  assert.equal(dm.pickKeeper([row({ id: 3 }), row({ id: 9, has_agent: true }), row({ id: 7 })]).id, 9);
+  assert.equal(dm.pickKeeper([row({ id: 8, has_agent: true }), row({ id: 5, has_agent: true })]).id, 5);
+});
+
 test("Duplikate im Bestand werden über die Identität gefunden", () => {
   const a = row({ id: 1, name: "PC-01", mac_adresse: "AA:AA:AA:AA:AA:01" });
   const b = row({ id: 2, name: "PC-01-alt", mac_adresse: "BB:BB:BB:BB:BB:02" });

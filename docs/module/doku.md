@@ -842,6 +842,60 @@ Gerät, dessen einzige Verbindung zu einem durch den Standort-Filter ausgeblende
 erscheint in der gefilterten Ansicht als „nicht verkabelt dokumentiert“ (korrekt für das, was an
 diesem Standort dokumentiert ist, aber ohne Standort-Filter wäre dieselbe Verbindung sichtbar).
 
+## Tiefen-Runde A1: Papierkorb, Zusammenführung, Datumsprüfung, Rechte (seit 26.09.2026)
+
+Grundlage: Tiefen-Audit `A1-doku-itdoku.md` (Stand `c17e562`), Befunde 1, 3–8, 16–18.
+
+**Papierkorb für Standort, WLAN, Schrank, Rack-Gerät und Verbindung** (`trash.js`). Diese fünf
+Löschwege waren endgültig. Jetzt legen sie Zeile und Kinder in `record_trash` (Payload-Feld
+`children`), Wiederherstellen über denselben Dialog wie die übrigen Datensätze:
+
+| Typ | Kinder im Payload | Wiederherstellen |
+|---|---|---|
+| Standort | `networkOverview` (mit Domänen-Admin-Passwort), `wlans`, `rmmPolicies` (Geltung Standort), `backrefs` (ids von Schränken, Geräten, Agenten … mit `ON DELETE SET NULL`) | alles zurück; ein Bezug bekommt den Standort nur zurück, wenn er noch `NULL` ist |
+| WLAN | – | 409, solange der Standort fehlt |
+| Schrank | `devices` (je Gerät Zeile, Ports, Anhang-Zeilen, Kanten, Dokument-Links), `connections` (auch in andere Schränke) | Verbindung zu einem inzwischen belegten oder fehlenden Port wird übersprungen und genannt (`skipped` in der Antwort, Hinweis im Verlauf) |
+| Rack-Gerät | `ports`, `connections` | 409, wenn der Schrank fehlt oder der Platz belegt ist |
+| Verbindung | – | 409, wenn ein Port fehlt oder belegt ist |
+
+Chiffrate bleiben unverändert (AAD = Kunde). Bei einer Kundenübernahme schlüsselt
+`rekeyTrashForTakeover` auch die Kind-Payloads um (`trash.encryptedSlots`). Anhang-Dateien bleiben
+bis zum Ablauf liegen; `purgeTrash` und das endgültige Kundenlöschen räumen auch die Dateien der
+Rack-Geräte eines Schranks (`trash.payloadAttachmentFiles`). Dokument-Links wandern jetzt bei allen
+Papierkorb-Typen mit. `GET /api/locations/:id/delete-preview` liefert die Zahlen für die
+Rückfrage beim Standort.
+
+**Gerätezusammenführung** (`device-merge.js`, `POST /api/customers/:id/general-devices/merge`):
+eine Transaktion; Verknüpfungen, Dokument-Links, Anhänge, Tags, Geräte-Beziehungen, verknüpfte
+Benutzer, RMM-Agent, Geräte-Richtlinie, SNMP-Ziel, Alarme, Check-Zustände, Messwerte und
+Sync-Vorschläge/-Regeln wandern auf den Behalter. Zwei beteiligte Geräte mit je eigenem aktiven
+Agenten, eigener Geräte-Richtlinie oder eigenem SNMP-Ziel ergeben 409 vor dem ersten Schreibschritt.
+Die entfernten Zeilen liegen im Papierkorb. Migration `034_device_key_aliases.sql` leitet `g<alt>`
+auf `g<neu>` weiter: `GET /api/customers/:id/device-file/:key/resolve`, und die Karten Tickets,
+Runbooks und Notfallplan der Akte fragen die alten Schlüssel mit ab. Ein wiederhergestelltes Gerät
+gewinnt gegen die Weiterleitung. `pickKeeper` bevorzugt die Zeile mit RMM-Agent. Die Ansicht
+Doppel-Einträge zeigt je Gerät, was mitwandert (`carries`), und sperrt Gruppen mit Konflikt
+(`conflicts`).
+
+**Datumsfelder** (`lib/field-validate.js`): `licenses.ablaufdatum` und
+`general_devices.warranty_until` sind `dateFields` in `registerRecordType`. Angenommen werden ISO
+und `TT.MM.JJJJ`, gespeichert wird ISO, ein unmögliches Datum ist ein 400 (auch im Excel-Import,
+dort vor dem ersten INSERT mit Zeilennummer). Alle Fristen-Abfragen casten über `safeDateSql()`
+(CASE + `pg_input_is_valid`, Postgres ≥ 16), ein Altwert wie `2026-02-30` legt nichts mehr lahm.
+Datenschritt `034_dates_data.js` stellt echte `TT.MM.JJJJ`-Werte auf ISO um (Verlaufseintrag je
+Kunde), `034_orphan_links_data.js` entfernt verwaiste Kanten, Dokument-Links und Tag-Zuweisungen
+(Verweise auf Papierkorb-Einträge bleiben).
+
+**Netzwerkübersicht**: `PUT /api/locations/:id/network-overview` ist ein Teil-Update. Ein nicht
+mitgeschicktes Feld bleibt stehen, auch das Domänen-Admin-Passwort.
+
+**Rechte** (`lib/permission-gates.js`): `doku.delete` gilt für alle Löschwege, jetzt auch
+Verbindungen, Verknüpfungen, Dokument-Links, Geräte-Beziehungen, Tags, Sync-Regeln,
+Gerätevorlagen und die Zusammenführung (auch im kombinierten Import). `doku.export` gilt für
+Gesamt-ZIP, Notfallblatt (beide Fassungen), Netzwerkplan SVG/PDF, Asset-CSV und Dokument-Export
+PDF/MD; die Menüeinträge erscheinen nur mit dem Recht. `lib/permission-gates.test.js` hält die
+Listen vollständig (jede `app.delete`- und Export-Route).
+
 ## Öffentliche Pfade und was sie preisgeben
 
 - `/healthz`, `/readyz` — Betriebszustand, keine Daten.
@@ -980,7 +1034,7 @@ zu bemerken.
   Versionshistorie macht den überschriebenen Stand wiederherstellbar.
 - Im PDF fallen Fett, Kursiv und Inline-Code auf Klartext zurück; die Gliederung bleibt erhalten.
 - Ein endgültiges Löschen aus dem Papierkorb gibt es nicht — weder für Dokumente/Assets
-  (`deleted_at`) noch für die fünf über `record_trash` verwalteten Datensatztypen; beide räumen
+  (`deleted_at`) noch für die über `record_trash` verwalteten Typen; beide räumen
   automatisch nach 30 Tagen ab, von Hand geht es nicht vorzeitig.
 - Der Papierkorb-Eintrag „Papierkorb (n)" steht nur im Werkzeuge-Menü der IT-Dokumentation; ein
   VLAN, das von `#/kunden/:id/vlans` aus gelöscht wird, landet zwar genauso im Papierkorb, das

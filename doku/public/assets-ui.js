@@ -183,7 +183,7 @@ async function renderAssetsSection(container, customerId) {
           <span class="muted">${assetCountLabel(data, state)}</span>
           <span class="cluster"${itDokuHost ? ' style="display:none"' : ""}>
             ${
-              activeType && !state.showDeleted
+              activeType && !state.showDeleted && can("doku.export")
                 ? `<a class="btn btn-ghost btn-sm" href="/api/customers/${customerId}/assets/export.csv?type=${activeType.id}" download>CSV</a>`
                 : ""
             }
@@ -238,7 +238,7 @@ async function renderAssetsSection(container, customerId) {
       groupLabel: "Verträge & Dienste",
       items: [
         writable && { label: "Asset anlegen", run: () => openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload) },
-        activeType && !state.showDeleted && { label: `${activeType.name} als CSV`, href: `/api/customers/${customerId}/assets/export.csv?type=${activeType.id}`, download: true },
+        activeType && !state.showDeleted && can("doku.export") && { label: `${activeType.name} als CSV`, href: `/api/customers/${customerId}/assets/export.csv?type=${activeType.id}`, download: true },
         meState.isAdmin && { label: "Asset-Typen verwalten", href: "#/verwaltung/asset-typen" },
       ],
     });
@@ -506,7 +506,7 @@ function drawAssetPage(data) {
   const actions = document.getElementById("asset-page-actions");
   actions.innerHTML = `
     ${toolsMenuHtml([
-      { label: "Alle Assets dieser Art als CSV", href: `/api/customers/${asset.customer_id}/assets/export.csv?type=${type.id}` },
+      ...(can("doku.export") ? [{ label: "Alle Assets dieser Art als CSV", href: `/api/customers/${asset.customer_id}/assets/export.csv?type=${type.id}` }] : []),
       { label: "Abläufe dieses Kunden", href: `#/ablauf?kunde=${asset.customer_id}` },
       ...(canEdit ? [{ label: "Löschen", id: "asset-delete-btn", danger: true }] : []),
       ...(meState.canWrite && asset.deleted_at ? [{ label: "Wiederherstellen", id: "asset-restore-page-btn" }] : []),

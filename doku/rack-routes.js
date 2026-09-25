@@ -19,6 +19,9 @@ const QRCode = require("qrcode");
 // (`const documentsRoutes = require("./documents-routes")`), documents-routes.js braucht nur den
 // Pool, den jede Route hier ohnehin über das Modul-Closure hat.
 const documentsRoutes = require("./documents-routes");
+// Papierkorb für Schrank, Rack-Gerät und Verbindung (Tiefen-Audit A1, Befund 5): vorher endgültig,
+// samt Anhang-DATEIEN. Jetzt wandern Zeile und Kinder nach record_trash (siehe trash.js CHILDREN).
+const trash = require("./trash");
 
 // Befund 9: port_count kam ungeprueft aus dem Body und wurde in einer Schleife mit EINEM INSERT
 // je Port in einer offenen Transaktion umgesetzt. Ein Request mit port_count: 50000000 haette
@@ -278,20 +281,20 @@ module.exports = function registerRackRoutes(app, deps) {
       [req.params.id]
     );
     if (existing.rows.length === 0) return res.status(204).end();
-    // Devices cascade-delete with the rack at the DB level, but their attachments (no FK, since
-    // attachments can belong to either a device or a rack) need cleaning up explicitly first.
-    const devicesInRack = await pool.query(`SELECT id FROM devices WHERE rack_id = $1`, [req.params.id]);
-    for (const d of devicesInRack.rows) {
-      await deleteAttachmentsFor("device", d.id);
-    }
-    await deleteAttachmentsFor("rack", req.params.id);
-    await pool.query(`DELETE FROM racks WHERE id = $1`, [req.params.id]);
+    // Geräte, Ports und Verbindungen gehen per CASCADE mit, ihre Anhang-Zeilen, Kanten und
+    // Dokument-Links (kein Fremdschlüssel) räumt trash.moveToTrash ab — alles landet im Payload,
+    // die Anhang-DATEIEN bleiben bis zum Ablauf der 30 Tage liegen.
+    const payload = await trash.moveToTrashTx(pool, {
+      table: "racks", id: req.params.id, customerId: existing.rows[0].customer_id, actor: currentUser(req),
+    });
+    const counts = trash.childCounts("racks", payload && payload.children);
     await logAudit(pool, {
       customerId: existing.rows[0].customer_id,
       customerName: existing.rows[0].customer_name,
       entityType: "rack",
       entityName: existing.rows[0].name,
       action: "deleted",
+      detail: `In den Papierkorb verschoben (${counts.devices || 0} Geräte, ${counts.connections || 0} Verbindungen)`,
       actor: currentUser(req),
     });
     res.status(204).end();
@@ -568,18 +571,23 @@ module.exports = function registerRackRoutes(app, deps) {
     if (deviceRes.rows.length === 0) return res.status(204).end();
     const device = deviceRes.rows[0];
     const rackCtx = await rackCustomerContext(device.rack_id);
-    await deleteAttachmentsFor("device", req.params.id);
-    await pool.query(`DELETE FROM devices WHERE id = $1`, [req.params.id]);
-    if (rackCtx) {
-      await logAudit(pool, {
-        customerId: rackCtx.customer_id,
-        customerName: rackCtx.customer_name,
-        entityType: "device",
-        entityName: device.name,
-        action: "deleted",
-        actor: currentUser(req),
-      });
-    }
+    if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
+    const rackName = await pool.query(`SELECT name FROM racks WHERE id = $1`, [device.rack_id]).then((r) => (r.rows[0] ? r.rows[0].name : ""));
+    // Papierkorb statt endgültig (Tiefen-Audit A1, Befund 5): Ports, Verbindungen, Anhänge, Kanten
+    // und Dokument-Links des Geräts wandern mit, Anhang-Dateien bleiben bis zum Ablauf liegen.
+    await trash.moveToTrashTx(pool, {
+      table: "devices", id: req.params.id, customerId: rackCtx.customer_id, actor: currentUser(req),
+      displayName: rackName ? `${device.name} (${rackName})` : device.name,
+    });
+    await logAudit(pool, {
+      customerId: rackCtx.customer_id,
+      customerName: rackCtx.customer_name,
+      entityType: "device",
+      entityName: device.name,
+      action: "deleted",
+      detail: "In den Papierkorb verschoben",
+      actor: currentUser(req),
+    });
     res.status(204).end();
   });
 
@@ -914,9 +922,16 @@ module.exports = function registerRackRoutes(app, deps) {
        WHERE conn.id = $1`,
       [req.params.id]
     );
-    await pool.query(`DELETE FROM connections WHERE id = $1`, [req.params.id]);
-    if (ctxRes.rows.length > 0) {
+    // Papierkorb statt endgültig (Tiefen-Audit A1): eine versehentlich getrennte Verbindung samt
+    // VLAN, Kabeltyp und Notiz lässt sich 30 Tage lang zurückholen. Ohne Kontext (Verbindung gibt
+    // es nicht) 404 statt eines stillen Erfolgs.
+    if (ctxRes.rows.length === 0) return res.status(404).json({ error: "Verbindung nicht gefunden" });
+    {
       const ctx = ctxRes.rows[0];
+      await trash.moveToTrashTx(pool, {
+        table: "connections", id: req.params.id, customerId: ctx.customer_id, actor: currentUser(req),
+        displayName: `${ctx.device_a_name} ↔ ${ctx.device_b_name}`,
+      });
       await logAudit(pool, {
         customerId: ctx.customer_id,
         customerName: ctx.customer_name,

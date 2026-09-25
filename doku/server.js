@@ -12,9 +12,11 @@ const { parseScanFile, guessDeviceType, diffAgainstExisting } = require("./impor
 const { parseWindowsExport, mergeDeviceSources } = require("./windows-import");
 const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
+const deviceMerge = require("./device-merge");
 const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
 const stackPerms = require("./lib/stack-perms");
+const fieldValidate = require("./lib/field-validate");
 const commandState = require("./command-state");
 const commandBus = require("./lib/command-bus");
 const policyStore = require("./policy-store");
@@ -352,18 +354,10 @@ const pool = new Pool({
 // Datensätze eines Kunden im Papierkorb sind auch per ID nicht erreichbar (lib/trashed-customer-guard.js).
 // Vor allen Routen, damit keine einzelne ID-Route die Prüfung vergessen kann.
 app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool));
-// „Einträge in den Papierkorb legen" (Rollen, 2026-09-25): ein Recht für alle Löschwege der
-// Datensätze, statt es an jeder DELETE-Route einzeln zu prüfen.
-app.use((req, res, next) => {
-  if (
-    req.method === "DELETE" &&
-    /^\/api\/(racks|devices|general-devices|access-credentials|licenses|users|vlans|documents|assets|locations|wlans|attachments)\/\d+$/.test(
-      req.path.toLowerCase().replace(/\/+$/, "")
-    ) &&
-    !requirePermission(req, res, "doku.delete")
-  ) return;
-  next();
-});
+// „Einträge in den Papierkorb legen" und „Exporte" (Rollen, 2026-09-25): je ein Recht für alle
+// Lösch- bzw. Exportwege, statt es an jeder Route einzeln zu prüfen. Die Pfadlisten stehen in
+// lib/permission-gates.js, permission-gates.test.js hält sie vollständig.
+app.use(require("./lib/permission-gates").permissionGates(requirePermission));
 
 // --- Datei-Anhänge (Racks, Rack-Geräte, die fünf registerRecordType()-Typen, Dokumente, Assets) ---
 // Ausgelagert nach attachments-routes.js (Review Runde 1, Important 2): server.js' eigene DB-Tests
@@ -885,8 +879,8 @@ app.get("/api/customer-risks", async (req, res) => {
             (SELECT count(*)::int FROM rmm_sync_suggestions s
               WHERE s.customer_id = c.id AND s.status = 'pending')                                   AS pending_suggestions,
             (SELECT count(*)::int FROM licenses l
-              WHERE l.customer_id = c.id AND l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
-                AND l.ablaufdatum::date <= (now() + interval '30 days')::date)                       AS expiring_licenses,
+              WHERE l.customer_id = c.id
+                AND ${fieldValidate.safeDateSql("l.ablaufdatum")} <= (now() + interval '30 days')::date) AS expiring_licenses,
             (SELECT count(*)::int FROM access_credentials ac
               WHERE ac.customer_id = c.id AND ac.rotation_interval_days IS NOT NULL
                 AND (COALESCE(ac.last_rotated_at, ac.created_at)::date
@@ -1399,8 +1393,9 @@ async function purgeDeletedCustomers() {
     // Task 3, als Minor geparkt: hier nachgeholt.
     const trashRows = await pool.query(`SELECT payload FROM record_trash WHERE customer_id = $1`, [c.id]);
     for (const tr of trashRows.rows) {
-      for (const att of (tr.payload && tr.payload.attachments) || []) {
-        attachmentsRoutes.unlinkAttachmentFile(UPLOAD_DIR, att.filename);
+      // Auch die Anhänge der Rack-Geräte eines gelöschten Schranks (payload.children).
+      for (const filename of trash.payloadAttachmentFiles(tr.payload)) {
+        attachmentsRoutes.unlinkAttachmentFile(UPLOAD_DIR, filename);
       }
     }
 
@@ -1479,24 +1474,39 @@ app.patch("/api/locations/:id", async (req, res) => {
   res.json({ location: rows[0] });
 });
 
-// Racks referencing this location fall back to "kein Standort" (ON DELETE SET NULL) rather than
-// being deleted — a Standort is an organizational grouping, losing it shouldn't take the physical
-// racks down with it. The location's own Netzwerkübersicht/WLANs do cascade-delete, same trade-off
-// as every other "delete the parent, its owned detail data goes with it" pattern in this app (e.g.
-// deleting a rack takes its devices/ports with it).
-app.delete("/api/locations/:id", async (req, res) => {
-  const existing = await pool.query(
-    `SELECT l.name, l.customer_id, c.name AS customer_name FROM locations l JOIN customers c ON c.id = l.customer_id WHERE l.id = $1`,
+// Was beim Löschen eines Standorts mitgeht — für die Rückfrage im Frontend („2 WLANs, Netzwerkdaten
+// mit Domänen-Admin-Passwort, 3 Schränke verlieren ihren Standort"). Nur Zahlen, nie Werte.
+app.get("/api/locations/:id/delete-preview", async (req, res) => {
+  const loc = await locationInfo(req.params.id);
+  if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
+  const { rows } = await pool.query(
+    `SELECT (SELECT count(*)::int FROM wlans WHERE location_id = $1) AS wlans,
+            (SELECT count(*)::int FROM racks WHERE location_id = $1) AS racks,
+            (SELECT count(*)::int FROM general_devices WHERE location_id = $1) AS devices,
+            EXISTS (SELECT 1 FROM network_overview WHERE location_id = $1) AS network_overview,
+            EXISTS (SELECT 1 FROM network_overview WHERE location_id = $1 AND domaenen_admin_passwort <> '') AS domain_admin_password`,
     [req.params.id]
   );
-  if (existing.rows.length === 0) return res.status(204).end();
-  await pool.query(`DELETE FROM locations WHERE id = $1`, [req.params.id]);
+  res.json({ name: loc.name, ...rows[0] });
+});
+
+// Papierkorb statt endgültig (Tiefen-Audit A1, Befund 3): bisher löschte die Kaskade die
+// Netzwerkübersicht samt Domänen-Admin-Passwort und alle WLANs samt Passwörtern unwiderruflich.
+// Jetzt wandert der Standort mit diesen Kindern (Chiffrat unverändert, AAD bleibt der Kunde), den
+// Standort-Richtlinien des RMM und der Liste der Zeilen, die ihren Standort verlieren, in
+// record_trash (trash.js). Schränke und Geräte bleiben stehen ("kein Standort", ON DELETE SET NULL)
+// und bekommen ihn beim Wiederherstellen zurück.
+app.delete("/api/locations/:id", async (req, res) => {
+  const loc = await locationInfo(req.params.id);
+  if (!loc) return res.status(204).end();
+  await trash.moveToTrashTx(pool, { table: "locations", id: req.params.id, customerId: loc.customer_id, actor: currentUser(req) });
   await logAudit(pool, {
-    customerId: existing.rows[0].customer_id,
-    customerName: existing.rows[0].customer_name,
+    customerId: loc.customer_id,
+    customerName: loc.customer_name,
     entityType: "location",
-    entityName: existing.rows[0].name,
+    entityName: loc.name,
     action: "deleted",
+    detail: "In den Papierkorb verschoben (mit Netzwerkdaten und WLANs)",
     actor: currentUser(req),
   });
   res.status(204).end();
@@ -1600,24 +1610,27 @@ const NETWORK_OVERVIEW_FIELDS = [
 app.put("/api/locations/:id/network-overview", async (req, res) => {
   const loc = await locationInfo(req.params.id);
   if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
-  const vals = NETWORK_OVERVIEW_FIELDS.map((f) => (f === "telefonanlage_link" ? safeUrl(req.body[f]) : String(req.body[f] || "").trim()));
+  const body = req.body || {};
+  // Teil-Update (Tiefen-Audit A1, Befund 7): ein Feld, das gar nicht mitgeschickt wird, bleibt
+  // stehen — dieselbe Regel wie beim PATCH der Datensatztypen. Vorher wurde jedes fehlende Feld zu
+  // "" und ein Aufruf ohne `domaenen_admin_passwort` (Assistent, älteres Frontend, eigenes Skript)
+  // löschte das Domänen-Admin-Passwort. Wer leeren will, schickt "".
+  const curRes = await pool.query(`SELECT * FROM network_overview WHERE location_id = $1`, [req.params.id]);
+  const current = curRes.rows[0] || null;
+  const vals = NETWORK_OVERVIEW_FIELDS.map((f) => {
+    if (body[f] === undefined) return current ? current[f] ?? "" : "";
+    return f === "telefonanlage_link" ? safeUrl(body[f]) : String(body[f] || "").trim();
+  });
+  const aadNo = fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id);
+  const currentPw = current ? current.domaenen_admin_passwort : null;
+  if (denySecretChange(req, res, body.domaenen_admin_passwort, currentPw, aadNo)) return;
   // Same "blank means unchanged" rule as the record-type PATCH above — a "doku-no-secrets" user's
   // form starts this field blank (never pre-filled with a value they can't see), so a blank submit
   // here must not silently wipe the real password.
-  let existingPw = null;
-  {
-    const cur = await pool.query(`SELECT domaenen_admin_passwort FROM network_overview WHERE location_id = $1`, [req.params.id]);
-    const aadNo = fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id);
-    if (denySecretChange(req, res, req.body.domaenen_admin_passwort, cur.rows[0] ? cur.rows[0].domaenen_admin_passwort : null, aadNo)) return;
-  }
-  if (!getPermissions(req).canViewSecrets && !req.body.domaenen_admin_passwort) {
-    const { rows } = await pool.query(`SELECT domaenen_admin_passwort FROM network_overview WHERE location_id = $1`, [req.params.id]);
-    existingPw = rows[0] || { domaenen_admin_passwort: null };
-  }
-  const domainAdminPw =
-    existingPw && !String(req.body.domaenen_admin_passwort || "").trim()
-      ? existingPw.domaenen_admin_passwort
-      : encryptField(req.body.domaenen_admin_passwort, fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id));
+  const keepPw =
+    body.domaenen_admin_passwort === undefined ||
+    (!getPermissions(req).canViewSecrets && !String(body.domaenen_admin_passwort || "").trim());
+  const domainAdminPw = keepPw ? currentPw ?? encryptField("", aadNo) : encryptField(body.domaenen_admin_passwort, aadNo);
   await pool.query(
     `INSERT INTO network_overview (location_id, customer_id, ${NETWORK_OVERVIEW_FIELDS.join(", ")}, domaenen_admin_passwort, updated_at)
      VALUES ($1, $2, ${NETWORK_OVERVIEW_FIELDS.map((_, i) => `$${i + 3}`).join(", ")}, $${NETWORK_OVERVIEW_FIELDS.length + 3}, now())
@@ -1703,7 +1716,12 @@ app.delete("/api/wlans/:id", async (req, res) => {
   if (existingRes.rows.length === 0) return res.status(204).end();
   const existing = existingRes.rows[0];
   const loc = await locationInfo(existing.location_id);
-  await pool.query(`DELETE FROM wlans WHERE id = $1`, [req.params.id]);
+  if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
+  // Papierkorb statt endgültig (Tiefen-Audit A1, Befund 4) — das Passwort bleibt Chiffrat.
+  await trash.moveToTrashTx(pool, {
+    table: "wlans", id: req.params.id, customerId: loc.customer_id, actor: currentUser(req),
+    displayName: `${existing.ssid} (${loc.name})`,
+  });
   if (loc) {
     await logAudit(pool, {
       customerId: loc.customer_id,
@@ -2179,14 +2197,14 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
        FROM general_devices WHERE customer_id = $1 GROUP BY 1 ORDER BY n DESC, 1`,
       [customerId]
     ),
-    // Same regex guard as /api/licenses/expiring: ablaufdatum is free text, and one malformed value
-    // must not 500 the whole dashboard.
+    // Same guard as /api/licenses/expiring: ablaufdatum is free text in older rows, and one
+    // malformed value (even "2026-02-30", which passes a plain regex) must not 500 the dashboard.
     pool.query(
       `SELECT id, produkt, lizenz, ablaufdatum, installiert_auf,
-              (ablaufdatum::date - CURRENT_DATE) AS days_left
+              (${fieldValidate.safeDateSql("ablaufdatum")} - CURRENT_DATE) AS days_left
        FROM licenses
-       WHERE customer_id = $1 AND ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
-         AND ablaufdatum::date <= (CURRENT_DATE + INTERVAL '90 days')
+       WHERE customer_id = $1
+         AND ${fieldValidate.safeDateSql("ablaufdatum")} <= (CURRENT_DATE + INTERVAL '90 days')
        ORDER BY ablaufdatum ASC LIMIT 8`,
       [customerId]
     ),
@@ -2313,11 +2331,14 @@ async function insertRecordRow(req, rt, customerId, customerName, body, actor, d
   // Vor dem INSERT, nicht mittendrin: wirft enumFieldValue, ist noch nichts geschrieben.
   const enumValues = {};
   for (const f of rt.enumFields || []) enumValues[f] = enumFieldValue(f, body[f]);
+  const dateValues = {};
+  for (const f of rt.dateFields || []) dateValues[f] = dateFieldValue(f, body[f], DATE_FIELD_LABELS[f]);
   const values = rt.fields.map((f) => {
     if (f === rt.encryptedField) return encryptField(body[f], fieldAad(rt.table, rt.encryptedField, customerId));
     if (f === rt.urlField) return safeUrl(body[f]);
     if (f in fkValues) return fkValues[f];
     if (f in enumValues) return enumValues[f];
+    if (f in dateValues) return dateValues[f];
     if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
     return String(body[f] || "").trim();
   });
@@ -2355,7 +2376,26 @@ function sendFieldError(res, err) {
   return false;
 }
 
-function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, enumFields, rotationTracking }) {
+// Datumsfelder (Tiefen-Audit A1, Befund 1/18): ISO oder TT.MM.JJJJ, gespeichert wird immer ISO;
+// ein unmögliches Datum ist ein 400, bevor irgendetwas geschrieben wird (Bauregel 16). Wirft wie
+// enumFieldValue einen Fehler mit status 400 — sendFieldError beantwortet ihn.
+function dateFieldValue(field, raw, label) {
+  const r = fieldValidate.normalizeDate(raw);
+  if (r.ok) return r.value;
+  const err = new Error(`${label || field}: ${r.error}`);
+  err.status = 400;
+  throw err;
+}
+
+const DATE_FIELD_LABELS = { ablaufdatum: "Ablaufdatum", warranty_until: "Garantie bis" };
+
+// Alle Datumsfelder eines Datensatzes auf einmal prüfen — für den Excel-Import, der vor dem
+// ersten INSERT jede Zeile prüft, damit kein halber Import stehen bleibt.
+function validateRecordDates(rt, body) {
+  for (const f of rt.dateFields || []) dateFieldValue(f, (body || {})[f], DATE_FIELD_LABELS[f]);
+}
+
+function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, enumFields, dateFields, rotationTracking }) {
   const rt = {
     table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret: !!secret, urlField,
     intFields: intFields || [], taggable: taggable || null,
@@ -2364,12 +2404,17 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     // stempelt last_rotated_at, wenn ein neues Passwort ankommt (Auftrag Punkt 2), ohne dass jeder
     // andere Record-Typ diese Spalte hätte.
     numberFields: numberFields || [], enumFields: enumFields || [], rotationTracking: !!rotationTracking,
+    // dateFields: TEXT-Spalten mit Datum (dateFieldValue) — ISO gespeichert, Unmögliches abgelehnt.
+    dateFields: dateFields || [],
   };
   // Fail fast beim Start statt 500er im Betrieb: ein enumFields-Eintrag ohne Spezifikation wäre
   // ein Tippfehler, der sonst erst beim ersten Anlegen eines Datensatzes auffiele.
   for (const f of rt.enumFields) {
     if (!ENUM_FIELD_SPECS[f]) throw new Error(`registerRecordType(${table}): enumFields "${f}" hat keinen Eintrag in ENUM_FIELD_SPECS`);
     if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): enumFields "${f}" ist kein Feld dieses Datensatztyps`);
+  }
+  for (const f of rt.dateFields) {
+    if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): dateFields "${f}" ist kein Feld dieses Datensatztyps`);
   }
   RECORD_TYPE_REGISTRY.push(rt);
 
@@ -2431,6 +2476,7 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     const secretHidden = rt.secret && !getPermissions(req).canViewSecrets;
     const fkValues = {};
     const enumValues = {};
+    const dateValues = {};
     try {
       for (const f of rt.intFields) fkValues[f] = await fkFieldValue(f, body[f], existing.customer_id);
       // Ein PATCH, der das Feld gar nicht mitschickt (der Assistent, ein älteres Frontend), lässt
@@ -2439,6 +2485,16 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
       // ist dagegen ein 400, bevor irgendetwas geschrieben wird.
       for (const f of rt.enumFields) {
         enumValues[f] = body[f] === undefined ? existing[f] : enumFieldValue(f, body[f]);
+      }
+      // Nicht mitgeschickt oder unverändert zurückgeschickt = stehen lassen: ein alter, ungültiger
+      // Wert blockiert das Speichern der übrigen Felder nicht (das Formular schickt ihn mit).
+      // Nur ein geänderter Wert wird geprüft (Review 2026-09-26).
+      for (const f of rt.dateFields) {
+        if (body[f] === undefined) continue;
+        dateValues[f] =
+          String(body[f] ?? "").trim() === String(existing[f] ?? "").trim()
+            ? existing[f]
+            : dateFieldValue(f, body[f], DATE_FIELD_LABELS[f]);
       }
     } catch (err) {
       if (sendFieldError(res, err)) return;
@@ -2460,6 +2516,7 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
       if (f === rt.urlField) return safeUrl(body[f]);
       if (f in fkValues) return fkValues[f];
       if (f in enumValues) return enumValues[f];
+      if (f in dateValues) return dateValues[f];
       if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
       if (f !== encryptedField) return String(body[f] || "").trim();
       if (secretHidden && !newPasswordValue) return existing[encryptedField];
@@ -2552,10 +2609,11 @@ registerRecordType(app, {
     "bemerkungen",
     "linked_device_id",
     "location_id",
-    // Geräteakte (Paket T2, 2026-09-24): Migration 032. TEXT wie ablaufdatum, deshalb kein
-    // eigener dateFields-Mechanismus nötig — reitet auf dem generischen String-Pfad mit.
+    // Geräteakte (Paket T2, 2026-09-24): Migration 032. TEXT wie ablaufdatum; seit dem
+    // Tiefen-Audit (Befund 18) über dateFields geprüft und als ISO gespeichert.
     "warranty_until",
   ],
+  dateFields: ["warranty_until"],
   encryptedField: "passwort",
   entityType: "general_device",
   entityLabel: "Gerät",
@@ -4757,80 +4815,27 @@ app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
 
 // --- Doppelte Geräte zusammenführen ---
 // Two rows describing one physical device is the normal end state of years of documentation from
-// different sources — and every import makes it likelier. Merging keeps the OLDEST row (see
-// device-match.js's pickKeeper for why: tags, Verknüpfungen, verknüpfte Benutzer and saved links
-// already point at that id) and moves everything hanging off the others onto it before deleting them.
+// different sources — and every import makes it likelier. Seit dem Tiefen-Audit A1 (Befund 6) in
+// device-merge.js: eine Transaktion, alles wird umgehängt (Verknüpfungen, Dokument-Links, Anhänge,
+// RMM-Agent/-Richtlinie/-SNMP-Ziel), die entfernten Zeilen gehen in den Papierkorb und
+// device_key_aliases leitet ihre Geräteakte-Schlüssel g<id> auf den Behalter weiter. Zwei Geräte
+// mit je eigenem Agenten (Richtlinie, SNMP-Ziel) ergeben einen MergeConflictError → 409.
 async function mergeDeviceRows(req, customerId, keepId, dropIds) {
-  const { rows } = await pool.query(`SELECT * FROM general_devices WHERE customer_id = $1 AND id = ANY($2::int[])`, [
-    customerId,
-    [keepId, ...dropIds],
-  ]);
-  const keeper = rows.find((r) => r.id === keepId);
-  const losers = rows.filter((r) => dropIds.includes(r.id));
-  if (!keeper || losers.length === 0) return null;
-
-  // 1. Blanks on the keeper filled from the rows about to disappear — including password and
-  //    Standort, which an import may never touch but a merge must not throw away.
-  const fills = deviceMatch.fillsFromDuplicates(keeper, losers, deviceMatch.MERGE_FIELDS);
-  const fillNames = Object.keys(fills);
-  if (fillNames.length > 0) {
-    await pool.query(
-      `UPDATE general_devices SET ${fillNames.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${fillNames.length + 1}`,
-      [...fillNames.map((f) => fills[f]), keepId]
-    );
-  }
-
-  // 2. Verknüpfte Benutzer (it_users.linked_general_device_id is TEXT, not a real FK — see schema).
-  await pool.query(
-    `UPDATE it_users SET linked_general_device_id = $1 WHERE customer_id = $2 AND linked_general_device_id = ANY($3::text[])`,
-    [String(keepId), customerId, dropIds.map(String)]
-  );
-
-  // 3. Geräte-Beziehungen: re-inserted rather than UPDATEd, because pointing them at the keeper can
-  //    collide with the (general_device_id, related_device_id, label) unique index or produce a
-  //    self-relation — neither of which an UPDATE can express.
-  const relRes = await pool.query(
-    `SELECT id, general_device_id, related_device_id, label, created_by FROM device_relations
-     WHERE general_device_id = ANY($1::int[]) OR related_device_id = ANY($1::int[])`,
-    [dropIds]
-  );
-  for (const rel of relRes.rows) {
-    const from = dropIds.includes(rel.general_device_id) ? keepId : rel.general_device_id;
-    const to = dropIds.includes(rel.related_device_id) ? keepId : rel.related_device_id;
-    if (from !== to) {
-      await pool.query(
-        `INSERT INTO device_relations (general_device_id, related_device_id, label, created_by) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (general_device_id, related_device_id, label) DO NOTHING`,
-        [from, to, rel.label, rel.created_by]
-      );
-    }
-  }
-
-  // 4. Tags — same reasoning: INSERT ... ON CONFLICT DO NOTHING, then drop the originals.
-  await pool.query(
-    `INSERT INTO tag_assignments (tag_id, entity_type, entity_id, created_by)
-     SELECT tag_id, 'general_device', $1, created_by FROM tag_assignments
-     WHERE entity_type = 'general_device' AND entity_id = ANY($2::int[])
-     ON CONFLICT (tag_id, entity_type, entity_id) DO NOTHING`,
-    [keepId, dropIds]
-  );
-  await pool.query(`DELETE FROM tag_assignments WHERE entity_type = 'general_device' AND entity_id = ANY($1::int[])`, [dropIds]);
-
-  // 5. The losers go (their own device_relations rows cascade away with them).
-  await pool.query(`DELETE FROM general_devices WHERE id = ANY($1::int[])`, [dropIds]);
-
+  const result = await deviceMerge.mergeDevicesTx(pool, { customerId: Number(customerId), keepId, dropIds, actor: currentUser(req) });
+  if (!result) return null;
+  const moved = deviceMerge.movedSummary(result.moved);
   await logAudit(pool, {
     customerId,
     customerName: await customerNameOf(customerId),
     entityType: "general_device",
-    entityName: keeper.name || "Gerät",
+    entityName: result.keeperName || "Gerät",
     action: "updated",
-    detail: `Zusammengeführt mit ${losers.map((l) => `„${l.name}"`).join(", ")}${
-      fillNames.length > 0 ? ` · übernommen: ${fillNames.join(", ")}` : ""
-    }`,
+    detail: `Zusammengeführt mit ${result.losers.map((l) => `„${l.name}"`).join(", ")} (in den Papierkorb)${
+      result.filled.length > 0 ? ` · übernommen: ${result.filled.join(", ")}` : ""
+    }${moved ? ` · umgehängt: ${moved}` : ""}`,
     actor: currentUser(req),
   });
-  return { keepId, merged: losers.length, filled: fillNames };
+  return { keepId: result.keepId, merged: result.merged, filled: result.filled, moved: result.moved };
 }
 
 // Gerätetypen für schon vorhandene Geräte aus dem MAC-Hersteller nachtragen. Gegenstück zu der
@@ -4876,13 +4881,20 @@ app.post("/api/customers/:id/general-devices/fill-types-from-mac", async (req, r
 // eigenes Werkzeug, damit die schon vorhandenen Geräte auch ohne neuen Import aufgeräumt werden können.
 app.get("/api/customers/:id/general-devices/duplicates", async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, name, ip_adresse, mac_adresse, geraetetyp, os, standort, bemerkungen, location_id, created_at, created_by
-     FROM general_devices WHERE customer_id = $1 ORDER BY id`,
+    `SELECT gd.id, gd.name, gd.ip_adresse, gd.mac_adresse, gd.geraetetyp, gd.os, gd.standort, gd.bemerkungen, gd.location_id,
+            gd.created_at, gd.created_by,
+            EXISTS (SELECT 1 FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.revoked_at IS NULL) AS has_agent
+     FROM general_devices gd WHERE gd.customer_id = $1 ORDER BY gd.id`,
     [req.params.id]
   );
-  const groups = deviceMatch.findDuplicateGroups(rows).map((g) => {
+  const found = deviceMatch.findDuplicateGroups(rows);
+  // Die Vorschau zeigt, was mitwandert (Tiefen-Audit A1): je Gerät Verknüpfungen, Dokument-Links,
+  // Anhänge, RMM-Agent … — und ob sich die Gruppe überhaupt zusammenführen lässt.
+  const counts = await deviceMerge.attachedCounts(pool, found.flatMap((g) => g.rows.map((r) => r.id)));
+  const groups = found.map((g) => {
     const keeper = deviceMatch.pickKeeper(g.rows);
     const others = g.rows.filter((r) => r.id !== keeper.id);
+    const groupCounts = new Map(g.rows.map((r) => [r.id, counts.get(r.id)]));
     return {
       reason: g.reason,
       keepId: keeper.id,
@@ -4890,7 +4902,8 @@ app.get("/api/customers/:id/general-devices/duplicates", async (req, res) => {
       // password/Standort across (see mergeDeviceRows), which are deliberately not shown in a list
       // that exists to compare devices, not to display credentials.
       fills: deviceMatch.fillsFromDuplicates(keeper, others, deviceMatch.IMPORT_FIELD_NAMES),
-      rows: g.rows,
+      rows: g.rows.map((r) => ({ ...r, carries: counts.get(r.id) })),
+      conflicts: deviceMerge.conflictsOf(groupCounts),
     };
   });
   res.json({ groups });
@@ -4902,7 +4915,13 @@ app.post("/api/customers/:id/general-devices/merge", async (req, res) => {
     .map((v) => parseInt(v, 10))
     .filter((n) => Number.isInteger(n) && n > 0 && n !== keepId);
   if (!Number.isInteger(keepId) || dropIds.length === 0) return res.status(400).json({ error: "Ungültige Auswahl." });
-  const result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
+  let result;
+  try {
+    result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
+  } catch (err) {
+    if (err instanceof deviceMerge.MergeConflictError) return res.status(409).json({ error: err.message });
+    throw err;
+  }
   if (!result) return res.status(404).json({ error: "Geräte nicht gefunden." });
   res.json(result);
 });
@@ -5198,6 +5217,9 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
   if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const actor = currentUser(req);
   const body = req.body || {};
+  // Zusammenführen legt Geräte in den Papierkorb — dasselbe Recht wie der eigene Merge-Endpunkt
+  // (lib/permission-gates.js). Vor jedem Schreibschritt, damit kein halber Import entsteht.
+  if (Array.isArray(body.merges) && body.merges.length > 0 && !requirePermission(req, res, "doku.delete")) return;
   let locationId = null;
   if (body.networkOverview && body.networkOverview.include) {
     locationId = await pickImportLocation(req, res, req.params.id);
@@ -5300,14 +5322,22 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
   // Doppel-Einträge zuerst zusammenführen, dann importieren: sonst gleicht der Import gegen einen
   // Bestand ab, in dem dasselbe Gerät zweimal steht, und verteilt seine Korrekturen auf beide.
   const mergeResults = [];
+  const mergeErrors = [];
   for (const m of Array.isArray(body.merges) ? body.merges : []) {
     const keepId = parseInt(m.keepId, 10);
     const dropIds = (Array.isArray(m.dropIds) ? m.dropIds : [])
       .map((v) => parseInt(v, 10))
       .filter((n) => Number.isInteger(n) && n > 0 && n !== keepId);
     if (!Number.isInteger(keepId) || dropIds.length === 0) continue;
-    const result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
-    if (result) mergeResults.push(result);
+    // Ein Konflikt (zwei Geräte mit je eigenem Agenten …) hält den Import nicht auf: diese Gruppe
+    // bleibt unzusammengeführt und wird in der Antwort genannt.
+    try {
+      const result = await mergeDeviceRows(req, req.params.id, keepId, dropIds);
+      if (result) mergeResults.push(result);
+    } catch (err) {
+      if (!(err instanceof deviceMerge.MergeConflictError)) throw err;
+      mergeErrors.push({ keepId, error: err.message });
+    }
   }
 
   const devicesIn = Array.isArray(body.devices) ? body.devices : [];
@@ -5425,6 +5455,7 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
     devices: createdDevices,
     updatedDevices,
     merges: mergeResults,
+    mergeErrors,
     vmLinks,
     autoLinkedCount,
   });
@@ -5514,6 +5545,7 @@ registerRecordType(app, {
   table: "licenses",
   urlSegment: "licenses",
   fields: ["produkt", "lizenz", "ablaufdatum", "sonstiges", "installiert_auf", "bemerkung_user_passwort"],
+  dateFields: ["ablaufdatum"],
   encryptedField: "bemerkung_user_passwort",
   entityType: "license",
   entityLabel: "Lizenz",
@@ -5625,6 +5657,16 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) =
   const customerName = await customerNameOf(req.params.id);
   if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const actor = currentUser(req);
+  // Datumsfelder aller Zeilen VOR dem ersten INSERT prüfen (Tiefen-Audit A1, Befund 1): ein
+  // unmögliches Datum in Zeile 40 soll nicht 39 geschriebene Zeilen hinterlassen.
+  for (let i = 0; i < rows.length; i++) {
+    try {
+      validateRecordDates(target.rt, rows[i]);
+    } catch (err) {
+      if (err && err.status === 400) return res.status(400).json({ error: `Zeile ${i + 1}: ${err.message}` });
+      throw err;
+    }
+  }
   const items = [];
   try {
     for (const row of rows) {
@@ -5669,8 +5711,7 @@ async function expiringLicenseRows(days, customerId, activeOnly) {
   const { rows } = await pool.query(
     `SELECT l.id, l.produkt, l.lizenz, l.ablaufdatum, l.installiert_auf, c.id AS customer_id, c.name AS customer_name
      FROM licenses l JOIN customers c ON c.id = l.customer_id
-     WHERE l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
-       AND l.ablaufdatum::date <= (now() + ($1 || ' days')::interval)::date
+     WHERE ${fieldValidate.safeDateSql("l.ablaufdatum")} <= (now() + ($1 || ' days')::interval)::date
        AND c.deleted_at IS NULL${activeOnly ? " AND c.active" : ""}${filter}
      ORDER BY l.ablaufdatum ASC`,
     params

@@ -204,11 +204,97 @@ async function auditProKunde(client, deps, proKunde, entityName, detail) {
   }
 }
 
+// --- 034: verwaiste Verknüpfungen (Tiefen-Audit A1, Paket Papierkorb) ---------------------------
+//
+// Bis zu diesem Stand löschten Standort und Rack-Gerät endgültig, ohne ihre relations-Kanten,
+// Dokument-Links und Tag-Zuweisungen mitzunehmen (die haben keinen Fremdschlüssel, weil sie auf
+// mehrere Tabellen zeigen). Diese Waisen zeigen auf nichts und erscheinen als leere Kanten.
+// Entfernt wird nur, was auf eine Zeile zeigt, die es weder in ihrer Tabelle NOCH im Papierkorb
+// gibt — ein Verweis auf einen Datensatz im Papierkorb bleibt stehen, er kommt beim
+// Wiederherstellen wieder zu seinem Ziel. Nur feste Tabellennamen aus dieser Datei im SQL-Text.
+const LINK_TARGETS = {
+  device: "devices",
+  general_device: "general_devices",
+  credential: "access_credentials",
+  access_credential: "access_credentials",
+  license: "licenses",
+  location: "locations",
+  document: "documents",
+  asset: "assets",
+  it_user: "it_users",
+};
+
+function orphanSql(typeCol, idCol) {
+  return Object.entries(LINK_TARGETS)
+    .map(
+      ([type, table]) =>
+        `(${typeCol} = '${type}' AND NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.id = ${idCol})
+          AND NOT EXISTS (SELECT 1 FROM record_trash rt WHERE rt.table_name = '${table}' AND rt.record_id = ${idCol}))`
+    )
+    .join(" OR ");
+}
+
+async function removeOrphanLinks(client) {
+  const rel = await client.query(
+    `DELETE FROM relations WHERE ${orphanSql("a_type", "a_id")} OR ${orphanSql("b_type", "b_id")}`
+  );
+  const links = await client.query(`DELETE FROM document_links WHERE ${orphanSql("entity_type", "entity_id")}`);
+  const tags = await client.query(`DELETE FROM tag_assignments WHERE ${orphanSql("entity_type", "entity_id")}`);
+  console.log(
+    `Datenschritt 034_orphan_links_data.js: ${anzahl(rel.rowCount, "verwaiste Verknüpfung", "verwaiste Verknüpfungen")}, ` +
+      `${anzahl(links.rowCount, "Dokument-Link", "Dokument-Links")}, ${anzahl(tags.rowCount, "Tag-Zuweisung", "Tag-Zuweisungen")} entfernt.`
+  );
+}
+
+// --- 034: deutsche Datumsangaben vereinheitlichen (Tiefen-Audit A1, Befund 1) --------------------
+//
+// Ein Ablaufdatum „31.12.2026" fiel bisher still aus allen Fristen heraus (die Abfragen kennen nur
+// ISO). Neue Eingaben speichert die App seit diesem Stand immer als ISO (lib/field-validate.js).
+// Dieser Schritt stellt nur Bestandswerte der Form TT.MM.JJJJ um, die ein echtes Datum sind —
+// dieselbe Bedeutung, anderes Format. Alles andere (Freitext, unmögliche Daten) bleibt unverändert
+// stehen; die Fristen-Abfragen übergehen es seit diesem Stand gefahrlos (safeDateSql).
+async function normalizeGermanDates(client, deps) {
+  const { normalizeDate } = require("./lib/field-validate");
+  const targets = [
+    { table: "licenses", column: "ablaufdatum", nameField: "produkt", entityType: "license" },
+    { table: "general_devices", column: "warranty_until", nameField: "name", entityType: "general_device" },
+  ];
+  const perCustomer = new Map();
+  for (const t of targets) {
+    const { rows } = await client.query(
+      `SELECT x.id, x.customer_id, x.${t.column} AS v, c.name AS customer_name
+         FROM ${t.table} x JOIN customers c ON c.id = x.customer_id
+        WHERE x.${t.column} ~ '^\\s*\\d{1,2}\\.\\d{1,2}\\.\\d{4}\\s*$'`
+    );
+    for (const r of rows) {
+      const n = normalizeDate(r.v);
+      if (!n.ok || !n.value) continue;
+      await client.query(`UPDATE ${t.table} SET ${t.column} = $1 WHERE id = $2`, [n.value, r.id]);
+      const entry = perCustomer.get(r.customer_id) || { name: r.customer_name, n: 0 };
+      entry.n += 1;
+      perCustomer.set(r.customer_id, entry);
+    }
+  }
+  for (const [customerId, { name, n }] of perCustomer) {
+    await deps.logAudit(client, {
+      customerId,
+      customerName: name,
+      entityType: "migration",
+      entityName: "Datumsangaben",
+      action: "migrated",
+      detail: `${anzahl(n, "Datum", "Daten")} von TT.MM.JJJJ auf JJJJ-MM-TT umgestellt (Ablaufdatum/Garantie)`,
+      actor: "system",
+    });
+  }
+}
+
 // --- Ablauf --------------------------------------------------------------------------------------
 
 const STEPS = [
   { version: "021_providers_data.js", run: migrateProvidersToCredentials },
   { version: "021_notes_data.js", run: migrateNotesToDocuments },
+  { version: "034_orphan_links_data.js", run: removeOrphanLinks },
+  { version: "034_dates_data.js", run: normalizeGermanDates },
 ];
 
 // `steps` ist ausschließlich für Tests da (ein Schritt, der mitten in der Transaktion wirft, lässt
@@ -253,5 +339,7 @@ module.exports = {
   runDataMigrations,
   migrateProvidersToCredentials,
   migrateNotesToDocuments,
+  removeOrphanLinks,
+  normalizeGermanDates,
   STEPS,
 };

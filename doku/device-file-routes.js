@@ -27,6 +27,9 @@
 // rack-routes.js.
 "use strict";
 
+// Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
+const deviceMerge = require("./device-merge");
+
 const DEFAULT_TIMEOUT_MS = 3000;
 const LIST_TARGET_LIMIT = 200; // Sammelaufrufe für die Liste (status/tickets) — s. Punkt 3/4 oben.
 const CROSS_CUSTOMER_DEVICE_LIMIT = 500; // "Alle Geräte": Deckel, damit ein sehr großer Bestand die Seite nicht sprengt.
@@ -369,7 +372,39 @@ async function queryDeviceFileItemsAllCustomers(pool, { activeOnly = false, limi
   return items.slice(0, limit);
 }
 
+// Mehrere Fan-out-Antworten (Schlüssel + alte Schlüssel zusammengeführter Geräte, Migration 034)
+// zu einer: Listen aneinander, doppelte Einträge (gleiche id) nur einmal. Bei nur einem Schlüssel
+// genau die eine Antwort, unverändert.
+function combineFanout(results, listFields) {
+  if (results.length === 1) return results[0];
+  const out = { ...results[0], available: results.some((r) => r.available) };
+  for (const field of listFields) {
+    const seen = new Set();
+    out[field] = [];
+    for (const r of results) {
+      for (const item of r[field] || []) {
+        const id = item && item.id !== undefined ? String(item.id) : null;
+        if (id !== null && seen.has(id)) continue;
+        if (id !== null) seen.add(id);
+        out[field].push(item);
+      }
+    }
+  }
+  return out;
+}
+
 function register(app, { pool, fetchImpl }) {
+  // Der Schlüssel selbst plus alle alten Schlüssel, die nach einer Gerätezusammenführung auf ihn
+  // weiterleiten (device-merge.js) — Tickets, Runbook-Läufe und der Notfallplan-Eintrag, die noch
+  // unter g<alt> gespeichert sind, erscheinen so in der Akte des Behalters.
+  const keysWithAliases = async (customerId, key) => [key, ...(await deviceMerge.aliasKeysFor(pool, customerId, key))];
+
+  // Alter Link auf eine zusammengeführte Akte (g<alt>) → Schlüssel des Behalters. Die Oberfläche
+  // fragt das, wenn eine Akte nicht gefunden wird, und leitet dann um.
+  app.get("/api/customers/:id/device-file/:key/resolve", async (req, res) => {
+    res.json({ key: await deviceMerge.resolveDeviceKey(pool, req.params.id, req.params.key) });
+  });
+
   app.get("/api/customers/:id/device-file-list", async (req, res) => {
     res.json({ items: await queryDeviceFileItems(pool, req.params.id) });
   });
@@ -400,43 +435,56 @@ function register(app, { pool, fetchImpl }) {
 
   app.get("/api/customers/:id/device-file/:key/tickets", async (req, res) => {
     const centralId = await centralIdFor(pool, req.params.id);
-    res.json(
-      await fetchDeviceTickets({
-        ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000",
-        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
-        centralId,
-        deviceKey: req.params.key,
-        fetchImpl,
-      })
+    const keys = await keysWithAliases(req.params.id, req.params.key);
+    const results = await Promise.all(
+      keys.map((deviceKey) =>
+        fetchDeviceTickets({
+          ticketsUrl: process.env.TICKETS_URL || "http://tickets:3000",
+          secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
+          centralId,
+          deviceKey,
+          fetchImpl,
+        })
+      )
     );
+    res.json(combineFanout(results, ["open", "closed"]));
   });
 
   // Karte "Runbooks" der Akte (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2).
   app.get("/api/customers/:id/device-file/:key/runbooks", async (req, res) => {
     const centralId = await centralIdFor(pool, req.params.id);
-    res.json(
-      await fetchDeviceRuns({
-        runbooksUrl: process.env.RUNBOOKS_URL || "http://runbooks:3000",
-        secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
-        centralId,
-        deviceKey: req.params.key,
-        fetchImpl,
-      })
+    const keys = await keysWithAliases(req.params.id, req.params.key);
+    const results = await Promise.all(
+      keys.map((deviceKey) =>
+        fetchDeviceRuns({
+          runbooksUrl: process.env.RUNBOOKS_URL || "http://runbooks:3000",
+          secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
+          centralId,
+          deviceKey,
+          fetchImpl,
+        })
+      )
     );
+    res.json(combineFanout(results, ["runs"]));
   });
 
   // Karte "Notfallplan" der Akte (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 4).
   app.get("/api/customers/:id/device-file/:key/emergency", async (req, res) => {
     const centralId = await centralIdFor(pool, req.params.id);
-    res.json(
-      await fetchEmergencySystem({
+    // Erster Treffer gewinnt: zuerst der aktuelle Schlüssel, dann die alten.
+    let first = null;
+    for (const deviceKey of await keysWithAliases(req.params.id, req.params.key)) {
+      const r = await fetchEmergencySystem({
         emergencyUrl: process.env.EMERGENCY_URL || "http://emergency:3000",
         secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
         centralId,
-        deviceKey: req.params.key,
+        deviceKey,
         fetchImpl,
-      })
-    );
+      });
+      if (!first) first = r;
+      if (r.system) return res.json(r);
+    }
+    res.json(first);
   });
 
   app.get("/api/customers/:id/device-file-monitors", async (req, res) => {

@@ -223,12 +223,13 @@ function findDuplicateGroups(rows) {
   return groups;
 }
 
-// Which row survives a merge: the oldest one. Not an aesthetic choice — tags, device relations,
-// linked users and any deep link people already saved all point at that id, and keeping it means
-// none of those have to be repointed to stay correct (the merge still moves whatever hangs off the
-// other row; see mergeDeviceRows in server.js).
+// Which row survives a merge: a row with a connected RMM agent first (Tiefen-Audit A1 — the agent,
+// its checks, metrics and policies live on that id; `has_agent` comes from the duplicates query),
+// otherwise the oldest one. Not an aesthetic choice — tags, device relations, linked users and any
+// deep link people already saved point at the oldest id. The merge itself moves whatever hangs off
+// the other rows and leaves a forwarding entry for their keys (device-merge.js).
 function pickKeeper(rows) {
-  return [...rows].sort((a, b) => a.id - b.id)[0];
+  return [...rows].sort((a, b) => Number(!!b.has_agent) - Number(!!a.has_agent) || a.id - b.id)[0];
 }
 
 // Merging two rows is not an import: here the loser's row is about to be deleted, so EVERY column

@@ -219,9 +219,9 @@ if (!enabled) {
     const { rows } = await db.pool.query(
       `SELECT version, checksum FROM schema_migrations WHERE version LIKE '%.js' ORDER BY version`
     );
-    assert.deepEqual(rows.map((r) => r.version), ["021_notes_data.js", "021_providers_data.js"]);
+    assert.deepEqual(rows.map((r) => r.version), ["021_notes_data.js", "021_providers_data.js", "034_dates_data.js", "034_orphan_links_data.js"]);
     for (const r of rows) assert.match(r.checksum, /^[0-9a-f]{64}$/);
-    assert.deepEqual(fixture.firstRun.applied, ["021_providers_data.js", "021_notes_data.js"]);
+    assert.deepEqual(fixture.firstRun.applied, ["021_providers_data.js", "021_notes_data.js", "034_orphan_links_data.js", "034_dates_data.js"]);
   });
 
   // --- (b) Zweiter Lauf --------------------------------------------------------------------------
@@ -328,7 +328,7 @@ if (!enabled) {
       await frisch.pool.query(`DROP TABLE IF EXISTS providers_legacy`);
 
       const result = await runDataMigrations(frisch.pool, deps());
-      assert.deepEqual(result.applied, ["021_providers_data.js", "021_notes_data.js"]);
+      assert.deepEqual(result.applied, ["021_providers_data.js", "021_notes_data.js", "034_orphan_links_data.js", "034_dates_data.js"]);
 
       const { rows } = await frisch.pool.query(
         `SELECT (SELECT count(*)::int FROM access_credentials) AS zugaenge,
@@ -338,6 +338,79 @@ if (!enabled) {
 
       // Und beim nächsten Start passiert gar nichts mehr.
       assert.deepEqual((await runDataMigrations(frisch.pool, deps())).applied, []);
+    } finally {
+      await frisch.drop();
+    }
+  });
+
+  // --- 034: verwaiste Verknüpfungen und deutsche Datumsangaben (Tiefen-Audit A1) -----------------
+
+  test("034_orphan_links: Waisen weg, Verweise auf Papierkorb-Einträge und lebende Ziele bleiben", async () => {
+    const { removeOrphanLinks } = require("./data-migrations");
+    const frisch = await freshDb();
+    try {
+      const q = (sql, params) => frisch.pool.query(sql, params);
+      const c = (await q(`INSERT INTO customers (name) VALUES ('Waisen') RETURNING id`)).rows[0].id;
+      const gd = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'SRV') RETURNING id`, [c])).rows[0].id;
+      const doc = (await q(`INSERT INTO documents (customer_id, title, slug) VALUES ($1, 'Doku', 'doku') RETURNING id`, [c])).rows[0].id;
+      // Standort 9001 gibt es nicht (früher endgültig gelöscht); Gerät 9002 liegt im Papierkorb.
+      await q(`INSERT INTO record_trash (customer_id, table_name, record_id, payload) VALUES ($1, 'general_devices', 9002, '{"row":{}}')`, [c]);
+      await q(`INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id) VALUES ($1, 'general_device', $2, 'location', 9001)`, [c, gd]);
+      await q(`INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id) VALUES ($1, 'general_device', $2, 'general_device', 9002)`, [c, gd]);
+      await q(`INSERT INTO relations (customer_id, a_type, a_id, b_type, b_id) VALUES ($1, 'document', $2, 'general_device', $3)`, [c, doc, gd]);
+      await q(`INSERT INTO document_links (document_id, entity_type, entity_id) VALUES ($1, 'device', 9003)`, [doc]);
+      await q(`INSERT INTO document_links (document_id, entity_type, entity_id) VALUES ($1, 'general_device', $2)`, [doc, gd]);
+
+      await removeOrphanLinks(frisch.pool);
+
+      const rel = await q(`SELECT a_type, b_type, b_id FROM relations ORDER BY id`);
+      assert.deepEqual(rel.rows.map((r) => `${r.a_type}->${r.b_type}`), ["general_device->general_device", "document->general_device"]);
+      const links = await q(`SELECT entity_type FROM document_links ORDER BY id`);
+      assert.deepEqual(links.rows.map((r) => r.entity_type), ["general_device"]);
+    } finally {
+      await frisch.drop();
+    }
+  });
+
+  test("034_dates: TT.MM.JJJJ wird ISO, Unmögliches und Freitext bleiben stehen", async () => {
+    const { normalizeGermanDates } = require("./data-migrations");
+    const frisch = await freshDb();
+    const seen = [];
+    try {
+      const q = (sql, params) => frisch.pool.query(sql, params);
+      const c = (await q(`INSERT INTO customers (name) VALUES ('Daten') RETURNING id`)).rows[0].id;
+      for (const v of ["31.12.2026", "30.02.2026", "demnächst", "2026-05-01"]) {
+        await q(`INSERT INTO licenses (customer_id, produkt, ablaufdatum) VALUES ($1, $2, $2)`, [c, v]);
+      }
+      await q(`INSERT INTO general_devices (customer_id, name, warranty_until) VALUES ($1, 'NAS', ' 1.3.2027 ')`, [c]);
+
+      await normalizeGermanDates(frisch.pool, { logAudit: async (_db, e) => seen.push(e) });
+
+      const lic = await q(`SELECT produkt, ablaufdatum FROM licenses ORDER BY id`);
+      assert.deepEqual(lic.rows.map((r) => r.ablaufdatum), ["2026-12-31", "30.02.2026", "demnächst", "2026-05-01"]);
+      const gd = await q(`SELECT warranty_until FROM general_devices`);
+      assert.equal(gd.rows[0].warranty_until, "2027-03-01");
+      assert.equal(seen.length, 1, "ein Verlaufseintrag je Kunde");
+      assert.match(seen[0].detail, /2 Daten/);
+    } finally {
+      await frisch.drop();
+    }
+  });
+
+  test("safeDateSql: Altbestand mit 2026-02-30, Freitext und leer ergibt keinen Fehler, nur echte Daten zählen", async () => {
+    const { safeDateSql } = require("./lib/field-validate");
+    const frisch = await freshDb();
+    try {
+      const q = (sql, params) => frisch.pool.query(sql, params);
+      const c = (await q(`INSERT INTO customers (name) VALUES ('Fristen') RETURNING id`)).rows[0].id;
+      for (const v of ["2026-02-30", "demnächst", "", "2000-01-01", "2999-12-31"]) {
+        await q(`INSERT INTO licenses (customer_id, produkt, ablaufdatum) VALUES ($1, $2, $2)`, [c, v]);
+      }
+      await q(`INSERT INTO general_devices (customer_id, name, warranty_until) VALUES ($1, 'A', '2026-02-30'), ($1, 'B', '2001-05-05')`, [c]);
+      const lic = await q(`SELECT count(*)::int AS n FROM licenses l WHERE l.customer_id = $1 AND ${safeDateSql("l.ablaufdatum")} <= CURRENT_DATE`, [c]);
+      assert.equal(lic.rows[0].n, 1, "nur 2000-01-01 ist abgelaufen");
+      const gd = await q(`SELECT count(*)::int AS n FROM general_devices gd WHERE gd.customer_id = $1 AND ${safeDateSql("gd.warranty_until")} < CURRENT_DATE`, [c]);
+      assert.equal(gd.rows[0].n, 1);
     } finally {
       await frisch.drop();
     }

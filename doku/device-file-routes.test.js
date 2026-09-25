@@ -225,7 +225,7 @@ test("device-file-list: Schrank- und general_devices-Geräte zusammengeführt, e
 // --- register(): Fan-out-Routen -----------------------------------------------------------------
 
 test("device-file/:key/tickets: ohne central_id (unbekannter Kunde) trotzdem eine Antwort statt eines Absturzes", async () => {
-  const pool = fakePool([[/FROM customers/, []]]);
+  const pool = fakePool([[/FROM customers/, []], [/device_key_aliases/, []]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { open: [], closed: [] }));
   register(app, { pool, fetchImpl: impl });
@@ -237,7 +237,7 @@ test("device-file/:key/tickets: ohne central_id (unbekannter Kunde) trotzdem ein
 
 test("device-file/:key/runbooks: leitet centralId/deviceKey an fetchDeviceRuns weiter", async () => {
   process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
-  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]]]);
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, []]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { runs: [{ id: 5 }] }));
   register(app, { pool, fetchImpl: impl });
@@ -251,7 +251,7 @@ test("device-file/:key/runbooks: leitet centralId/deviceKey an fetchDeviceRuns w
 
 test("device-file/:key/emergency: leitet centralId/deviceKey an fetchEmergencySystem weiter", async () => {
   process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
-  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]]]);
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, []]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { system: { id: 1, name: "Fileserver", criticality: "hoch", restartOrder: 2 } }));
   register(app, { pool, fetchImpl: impl });
@@ -261,6 +261,59 @@ test("device-file/:key/emergency: leitet centralId/deviceKey an fetchEmergencySy
   assert.equal(res.body.system.criticality, "hoch");
   assert.equal(impl.calls[0].url, "http://emergency:3000/api/internal/customers/c-1/systems/by-source?key=g2");
   delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+// Tiefen-Audit A1: nach einer Gerätezusammenführung liegen Tickets/Läufe/Notfallplan-Einträge
+// noch unter dem alten Schlüssel g<alt> — die Akte des Behalters fragt ihn mit ab.
+test("device-file/:key/tickets: fragt auch alte Schlüssel zusammengeführter Geräte ab und entdoppelt", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, [{ old_id: 7 }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch((url) =>
+    /device=g2$/.test(url)
+      ? json(200, { open: [{ id: 1, title: "neu" }], closed: [] })
+      : json(200, { open: [{ id: 1, title: "neu" }, { id: 2, title: "alt" }], closed: [{ id: 3 }] })
+  );
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "1", key: "g2" } }, res);
+  assert.deepEqual(impl.calls.map((c) => new URL(c.url).searchParams.get("device")).sort(), ["g2", "g7"]);
+  assert.deepEqual(res.body.open.map((t) => t.id), [1, 2]);
+  assert.deepEqual(res.body.closed.map((t) => t.id), [3]);
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+test("device-file/:key/emergency: findet den Eintrag auch unter dem alten Schlüssel", async () => {
+  process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
+  const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, [{ old_id: 7 }]]]);
+  const app = fakeApp();
+  const impl = fakeFetch((url) => (/key=g7$/.test(url) ? json(200, { system: { id: 4, name: "Alt" } }) : json(200, { system: null })));
+  register(app, { pool, fetchImpl: impl });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/emergency"]({ params: { id: "1", key: "g2" } }, res);
+  assert.equal(res.body.system.name, "Alt");
+  delete process.env.CUSTOMERS_INTERNAL_SECRET;
+});
+
+test("device-file/:key/resolve: g<alt> leitet auf den Behalter weiter, eine existierende Zeile gewinnt", async () => {
+  const app = fakeApp();
+  const pool = {
+    async query(sql, params) {
+      if (/FROM general_devices/.test(sql)) return { rows: params[0] === 2 ? [{ 1: 1 }] : [] };
+      if (/FROM device_key_aliases/.test(sql)) return { rows: params[0] === 7 ? [{ new_id: 2 }] : [] };
+      throw new Error(sql);
+    },
+  };
+  register(app, { pool, fetchImpl: fakeFetch(() => json(200, {})) });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/resolve"]({ params: { id: "1", key: "g7" } }, res);
+  assert.equal(res.body.key, "g2");
+  const res2 = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/resolve"]({ params: { id: "1", key: "g2" } }, res2);
+  assert.equal(res2.body.key, "g2");
+  const res3 = mockRes();
+  await app.routes.get["/api/customers/:id/device-file/:key/resolve"]({ params: { id: "1", key: "r5" } }, res3);
+  assert.equal(res3.body.key, "r5");
 });
 
 test("device-file-monitors: targets aus der Query werden aufgesplittet und weitergereicht", async () => {
