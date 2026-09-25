@@ -571,6 +571,7 @@ module.exports = function registerRackRoutes(app, deps) {
     if (deviceRes.rows.length === 0) return res.status(204).end();
     const device = deviceRes.rows[0];
     const rackCtx = await rackCustomerContext(device.rack_id);
+    if (!rackCtx) return res.status(404).json({ error: "Schrank nicht gefunden" });
     const rackName = await pool.query(`SELECT name FROM racks WHERE id = $1`, [device.rack_id]).then((r) => (r.rows[0] ? r.rows[0].name : ""));
     // Papierkorb statt endgültig (Tiefen-Audit A1, Befund 5): Ports, Verbindungen, Anhänge, Kanten
     // und Dokument-Links des Geräts wandern mit, Anhang-Dateien bleiben bis zum Ablauf liegen.
@@ -922,8 +923,10 @@ module.exports = function registerRackRoutes(app, deps) {
       [req.params.id]
     );
     // Papierkorb statt endgültig (Tiefen-Audit A1): eine versehentlich getrennte Verbindung samt
-    // VLAN, Kabeltyp und Notiz lässt sich 30 Tage lang zurückholen.
-    if (ctxRes.rows.length > 0) {
+    // VLAN, Kabeltyp und Notiz lässt sich 30 Tage lang zurückholen. Ohne Kontext (Verbindung gibt
+    // es nicht) 404 statt eines stillen Erfolgs.
+    if (ctxRes.rows.length === 0) return res.status(404).json({ error: "Verbindung nicht gefunden" });
+    {
       const ctx = ctxRes.rows[0];
       await trash.moveToTrashTx(pool, {
         table: "connections", id: req.params.id, customerId: ctx.customer_id, actor: currentUser(req),

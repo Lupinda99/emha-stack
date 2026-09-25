@@ -4491,8 +4491,9 @@ async function renderWlanSection(container, locationId) {
 // Übersicht-Runde (2026-09-22) zuerst eine kompakte LESEansicht (Definitionsliste, 2–3 Spalten) —
 // man liest die Netzwerkdaten viel öfter, als man sie ändert. „Bearbeiten" öffnet das Formular.
 //
-// ACHTUNG: PUT /api/locations/:id/network-overview ersetzt die ganze Zeile. Das Formular schickt
-// deshalb IMMER alle Felder (auch den Link der Telefonanlage) — nie nur die geänderten.
+// PUT /api/locations/:id/network-overview ist seit dem Tiefen-Audit A1 ein Teil-Update: ein nicht
+// mitgeschicktes Feld bleibt stehen. Das Formular schickt trotzdem alle Felder (auch den Link der
+// Telefonanlage) — wer ein Feld leert, schickt es leer mit.
 async function renderNetworkOverviewSection(container, locationId, opts = {}) {
   // Scheitert das Laden (auch nach dem Speichern oder beim Öffnen von „Bearbeiten"), bleibt ein
   // benannter Fehlerzustand mit „Erneut laden" stehen statt einer unbehandelten Ablehnung.

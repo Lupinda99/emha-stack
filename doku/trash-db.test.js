@@ -992,6 +992,21 @@ if (!enabled) {
     assert.equal(await deviceMerge.resolveDeviceKey(db.pool, kunde, `g${c}`), `g${c}`);
   });
 
+  test("Zusammenführen: A←B, B wiederherstellen, dann B behalten und A entfernen (Review 2026-09-26)", async () => {
+    const kunde = await customer("Kunde Rückwärts");
+    const a = await generalDevice(kunde, "PC-R");
+    const b = await generalDevice(kunde, "PC-R2");
+    await deviceMerge.mergeDevicesTx(db.pool, { customerId: kunde, keepId: a, dropIds: [b], actor: "tester" });
+    const trashId = (await db.pool.query(`SELECT id FROM record_trash WHERE table_name = 'general_devices' AND record_id = $1`, [b])).rows[0].id;
+    assert.equal((await json("POST", `/api/trash/${trashId}/restore`)).status, 200);
+    assert.equal((await db.pool.query(`SELECT 1 FROM device_key_aliases WHERE old_id = $1`, [b])).rows.length, 0, "Weiterleitung weg nach Wiederherstellen");
+
+    const r = await deviceMerge.mergeDevicesTx(db.pool, { customerId: kunde, keepId: b, dropIds: [a], actor: "tester" });
+    assert.equal(r.merged, 1);
+    const { rows } = await db.pool.query(`SELECT old_id, new_id FROM device_key_aliases WHERE customer_id = $1`, [kunde]);
+    assert.deepEqual(rows, [{ old_id: a, new_id: b }]);
+  });
+
   test("Zusammenführen: zwei Geräte mit je eigenem Agenten → Konflikt, nichts wird verändert", async () => {
     const kunde = await customer("Kunde Konflikt");
     const keep = await generalDevice(kunde, "PC-K");

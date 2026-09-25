@@ -217,6 +217,10 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
   }
 
   // 9. Weiterleitung g<alt> → g<neu>, auch für ältere Weiterleitungen auf die entfernten Zeilen.
+  //    Zuerst eine Weiterleitung VOM Behalter weg (er war früher selbst zusammengeführt und ist
+  //    wiederhergestellt worden) — sonst machte das UPDATE daraus behalter → behalter
+  //    (CHECK old_id <> new_id, Review 2026-09-26).
+  await client.query(`DELETE FROM device_key_aliases WHERE old_id = $1`, [keepId]);
   await client.query(`UPDATE device_key_aliases SET new_id = $1 WHERE new_id = ANY($2::int[])`, [keepId, loserIds]);
   for (const loserId of loserIds) {
     await client.query(
@@ -225,7 +229,6 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
       [loserId, keepId, customerId, actor || ""]
     );
   }
-  await client.query(`DELETE FROM device_key_aliases WHERE old_id = $1`, [keepId]);
 
   // 10. Die entfernten Zeilen in den Papierkorb (mit dem, was noch an ihnen hängt — nach den
   //     Schritten oben ist das fast immer nichts mehr).

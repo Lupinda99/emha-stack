@@ -1716,6 +1716,7 @@ app.delete("/api/wlans/:id", async (req, res) => {
   if (existingRes.rows.length === 0) return res.status(204).end();
   const existing = existingRes.rows[0];
   const loc = await locationInfo(existing.location_id);
+  if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
   // Papierkorb statt endgültig (Tiefen-Audit A1, Befund 4) — das Passwort bleibt Chiffrat.
   await trash.moveToTrashTx(pool, {
     table: "wlans", id: req.params.id, customerId: loc.customer_id, actor: currentUser(req),
@@ -2485,10 +2486,15 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
       for (const f of rt.enumFields) {
         enumValues[f] = body[f] === undefined ? existing[f] : enumFieldValue(f, body[f]);
       }
-      // Nicht mitgeschickt = unverändert (auch ein alter, ungültiger Wert bleibt dann stehen und
-      // blockiert die übrigen Felder nicht); mitgeschickt wird er geprüft.
+      // Nicht mitgeschickt oder unverändert zurückgeschickt = stehen lassen: ein alter, ungültiger
+      // Wert blockiert das Speichern der übrigen Felder nicht (das Formular schickt ihn mit).
+      // Nur ein geänderter Wert wird geprüft (Review 2026-09-26).
       for (const f of rt.dateFields) {
-        if (body[f] !== undefined) dateValues[f] = dateFieldValue(f, body[f], DATE_FIELD_LABELS[f]);
+        if (body[f] === undefined) continue;
+        dateValues[f] =
+          String(body[f] ?? "").trim() === String(existing[f] ?? "").trim()
+            ? existing[f]
+            : dateFieldValue(f, body[f], DATE_FIELD_LABELS[f]);
       }
     } catch (err) {
       if (sendFieldError(res, err)) return;

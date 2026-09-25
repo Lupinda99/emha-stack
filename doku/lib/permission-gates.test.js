@@ -116,6 +116,26 @@ test("Befund 16: Notfallblatt, Netzwerkplan, Asset-CSV und Dokument-Export sind 
   assert.equal(gates.needsExportPermission("POST", "/api/customers/3/notfallblatt"), false);
 });
 
+test("URL-Kodierung umgeht die Sperren nicht (Review 2026-09-26)", () => {
+  // Express dekodiert `:id` — `/api/racks/%31` ist Schrank 1.
+  assert.equal(gates.needsDeletePermission("DELETE", "/api/racks/%31"), true);
+  assert.equal(gates.needsDeletePermission("DELETE", "/api/%72acks/1"), true);
+  assert.equal(gates.needsDeletePermission("DELETE", "/api/racks/%2531"), true, "doppelt kodiert");
+  assert.equal(gates.needsDeletePermission("DELETE", "/api/racks/1%2F"), true, "kodierter Schrägstrich");
+  assert.equal(gates.needsDeletePermission("DELETE", "/api/racks/%E0%A4%A"), true, "kaputte Kodierung");
+  assert.equal(gates.needsExportPermission("GET", "/api/customers/%31/notfallblatt"), true);
+  assert.equal(gates.needsExportPermission("GET", "/api/customers/1/notfallblat%74"), true);
+  assert.equal(gates.needsExportPermission("GET", "/api/documents/%2531/export.pdf"), true);
+  assert.equal(gates.needsDeletePermission("POST", "/api/customers/%37/general-devices/merge"), true);
+
+  const sent = [];
+  const res = { status(c) { sent.push(c); return this; }, json() { return this; } };
+  let nextCalled = false;
+  gates.permissionGates(() => true)({ method: "GET", path: "/api/racks/%E0%A4%A" }, res, () => (nextCalled = true));
+  assert.deepEqual(sent, [400]);
+  assert.equal(nextCalled, false);
+});
+
 test("Middleware: fehlt das Recht, antwortet requirePermission und next() läuft nicht", () => {
   const asked = [];
   const deny = (req, res, name) => {

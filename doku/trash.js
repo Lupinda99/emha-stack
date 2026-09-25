@@ -641,6 +641,11 @@ async function restoreFromTrash(client, trashId) {
 
   await insertRow(client, table, row);
   await restoreSequence(client, table);
+  // Ein zusammengeführtes Gerät, das zurückkommt, ist wieder es selbst: seine Weiterleitung auf
+  // den Behalter (device-merge.js, Migration 034) fällt weg (Review 2026-09-26).
+  if (table === "general_devices") {
+    await client.query(`DELETE FROM device_key_aliases WHERE old_id = $1`, [recordId]);
+  }
 
   // Tags: nur noch existierende ids übernehmen — ein Tag kann gelöscht worden sein, während die
   // Zeile im Papierkorb lag (Review Runde 1, Befund wichtig 4).
