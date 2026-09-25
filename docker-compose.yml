@@ -855,6 +855,9 @@ services:
       # doku prüft seine /api/internal/customers/*-Routen ebenfalls dagegen.
       DOKU_URL: http://doku:3000
       INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
+      # Zentraler Mail-Konnektor (settings), Client lib/stack-mail.js — Prüf-Erinnerungen.
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
       PUBLIC_BASE_URL: https://emergency.${DOMAIN}
     volumes:
       - emergency_data:/data
