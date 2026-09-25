@@ -1,0 +1,60 @@
+---
+titel: Dateien und Passwörter übergeben
+teil: ablaeufe
+reihenfolge: 9
+kurz: Passwörter per Einmal-Link, Dateien per Freigabe oder Datei-Anfrage, und was nie per Mail rausgeht.
+---
+
+> [!gefahr] Passwörter und Zugangsdaten gehen **nie** im Klartext per Mail, Teams oder SMS raus.
+> Auch nicht „nur kurz“. Dafür gibt es Einmal-Links.
+
+# Passwort übergeben: Einmal-Link
+
+In [Passwörter](app:pass) unter **Einmal-Link**:
+
+1. Geheimnis eintragen (Passwort, WLAN-Schlüssel, Wiederherstellungscode …).
+2. Gültigkeit (1 Stunde, 1 Tag, 7 Tage) und Anzahl der Abrufe (meist 1) wählen, optional eine
+   Passphrase.
+3. Link kopieren und dem Kunden schicken. Die Passphrase, falls gesetzt, auf einem anderen Weg
+   (Telefon).
+
+Das Geheimnis wird im Browser verschlüsselt. Der Schlüssel steckt nur im Link, unser Server kennt
+den Inhalt nie. Link-Vorschauen in Teams oder Outlook verbrauchen keinen Abruf, erst der Knopf
+„Anzeigen“. Nach dem letzten Abruf oder dem Ablauf ist das Geheimnis gelöscht. „Meine Links“ zeigt,
+ob er schon abgerufen wurde, und kann ihn vorher widerrufen.
+
+Außerdem in Passwörter:
+
+- **Erzeugen**: Zufallspasswort, Passphrase oder aussprechbar, auch mehrere auf einmal.
+- **Übergabe-Zettel**: Druckansicht mit Zugangsdaten für den Kunden, ohne dass etwas gespeichert
+  wird.
+- **Prüfen**: wie stark ein Passwort ist und ob es in bekannten Datenlecks vorkommt. Das Passwort
+  verlässt dabei den Browser nicht.
+
+# Dateien senden: Freigabe
+
+In [Dateiversand](app:share) → **Neue Freigabe**:
+
+1. Dateien hineinziehen, auch sehr große. Bricht der Upload ab, geht er weiter.
+2. Titel, Gültigkeit (1 Stunde bis 30 Tage), optional Passwort, Download-Obergrenze oder „nach dem
+   ersten Download löschen“.
+3. Optional **Kunde** und **Ticket** zuordnen. Die Freigabe erscheint dann im Cockpit des Kunden und
+   in der Ticketakte.
+4. Link oder QR-Code weitergeben.
+
+Aus einem Ticket geht es direkt: Karte „Hilfen“ → **„Datei sicher teilen“**.
+
+# Dateien empfangen: Datei-Anfrage
+
+**Neue Datei-Anfrage**: Titel und ein Hinweistext für den Kunden („Bitte die Rechnungen als PDF
+hochladen“), Gültigkeit, optional Passwort. Der Kunde lädt über den Link hoch, du bekommst eine
+Mail, sobald etwas angekommen ist.
+
+# Was der Kunde sieht
+
+Der Kunde braucht kein Konto. Er sieht eine Seite mit unserem Namen und Logo, eine Vorschau für
+Bilder und PDFs, Einzeldownload oder alles als ZIP. Was er dazu wissen muss, steht in
+[Sichere Übergabe](kapitel:kunden-sicher-uebergeben).
+
+> [!warnung] Dateien im Dateiversand werden derzeit nicht auf Viren geprüft. Dateien vom Kunden
+> nicht blind öffnen, erst prüfen.

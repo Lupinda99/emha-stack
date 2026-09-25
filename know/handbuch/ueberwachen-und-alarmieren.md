@@ -1,0 +1,104 @@
+---
+titel: Überwachen und alarmieren
+teil: ablaeufe
+reihenfolge: 5
+kurz: Monitore und Heartbeats anlegen, Alarme richtig zustellen, Alarmkarten abarbeiten, Wartungsfenster und Statusseiten für Kunden.
+---
+
+Das [Monitoring](app:status) prüft dauerhaft, ob die Dienste unserer Kunden und unser eigener
+Stack laufen, und meldet sich, wenn nicht. Für eine **einmalige** Prüfung („Stimmt der
+SPF-Eintrag?“) ist dagegen die [Netzwerkanalyse](app:lookup) da. Eine Prüfung von dort lässt sich
+als dauerhafter Monitor übernehmen.
+
+> [!hinweis] Ansehen darf jeder. Monitore anlegen und ändern, Alarme quittieren, zuweisen und
+> eskalieren dürfen Administratoren.
+
+# Die Übersicht lesen
+
+Die Übersicht ist nach Dringlichkeit sortiert, nicht nach Technik:
+
+1. **Störungen und Warnungen**, je Befund eine Alarmkarte. Zustand immer mit Zeichen und Wort:
+   `✕` kritisch, `!` Warnung, `i` Hinweis. Alarme mit gleicher Ursache stehen als eine Karte mit
+   „n weitere“.
+2. **Betroffene Kunden**: wer wie viele Störungen hat.
+3. **Backup & Heartbeat**: welche Jobs sich zuletzt gemeldet haben.
+4. **Zertifikate & Domains**: was als Nächstes abläuft.
+5. **Ohne Befund**: alles, was läuft, zugeklappt.
+
+# Einen Alarm abarbeiten
+
+Auf jeder Alarmkarte:
+
+- **Übernehmen**: du kümmerst dich.
+- **Quittieren** (auf Wunsch befristet, mit Notiz): der Alarm wird leiser, verschwindet aber nicht.
+  Erholt sich der Dienst, verfällt die Quittierung von selbst, damit der nächste Ausfall wieder
+  laut ist.
+- **Eskalieren**: an eine bestimmte Person weitergeben.
+- **Ticket anlegen**: öffnet den Service Desk mit Kunde und Titel vorbelegt.
+
+Hängt ein Monitor von einem anderen ab (etwa alle Dienste hinter einer Firewall), steht bei einem
+Ausfall der Firewall nur **eine** Karte da. Die Folgeausfälle hängen als „Folge von …“ darunter und
+alarmieren nicht einzeln.
+
+# Einen Monitor anlegen
+
+**Monitore** → „+ Monitor“:
+
+| Art | prüft |
+|---|---|
+| HTTP(S) | Webseite antwortet, optional mit erwartetem Inhalt |
+| TCP-Port, Ping | Server oder Dienst erreichbar |
+| DNS | Eintrag löst richtig auf |
+| TLS-Zertifikat | Zertifikat gültig und nicht bald abgelaufen |
+| Blacklist | Mailserver steht auf keiner Sperrliste |
+| Domain-Ablauf | Domain läuft nicht aus |
+| E-Mail-Sicherheit | SPF, DKIM und DMARC sind in Ordnung |
+| DNS-Änderung | DNS-Einträge haben sich nicht unbemerkt geändert |
+| Mailserver | SMTP antwortet |
+
+„Test“ prüft einmal, bevor du speicherst. Ordne jeden Monitor einem Kunden zu, sonst fehlt er in
+dessen Statusseite, Cockpit und Bericht.
+
+# Heartbeats für Backups und Skripte
+
+Ein **Heartbeat** ist ein Monitor andersherum: Der Backup-Job ruft nach jedem erfolgreichen Lauf
+eine geheime Adresse auf. Bleibt der Aufruf länger aus als eingestellt, gibt es Alarm.
+
+**Heartbeats** → „+ Heartbeat“. Die Adresse steht maskiert im Dialog, mit Kopieren-Knopf und
+fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des Backup-Skripts.
+
+# Damit Alarme ankommen
+
+> [!warnung] Ohne **Regel** wird nichts verschickt. Ein Kanal allein reicht nicht.
+
+1. **Alarme** → Kanal anlegen: Microsoft Teams, Slack, Discord, Webhook oder E-Mail (E-Mail nur mit
+   eingerichtetem Mailversand).
+2. Danach eine **Regel**: welcher Monitor (oder alle) an welchen Kanal meldet, auf Wunsch mit
+   Eskalationsfrist und Wiederholung.
+3. Mit einer echten Störung oder einem Test-Monitor prüfen, ob die Meldung ankommt. Das
+   **Änderungslog** im Reiter Alarme zeigt jeden gesendeten Alarm und jede Bedienhandlung.
+
+# Geplante Arbeiten und Störungsmeldungen
+
+- **Wartungsfenster** (einmalig oder wöchentlich, je Monitor oder Kunde): in dieser Zeit gibt es
+  keine Alarme, und die Zeit zählt nicht gegen die Verfügbarkeit. Vor jedem geplanten Neustart
+  anlegen.
+- **Störungsmeldung**: für alles, was kein Monitor sieht. Sie erscheint mit Verlauf
+  (untersucht → Ursache erkannt → wird beobachtet → behoben) auf der Statusseite des Kunden.
+
+# Statusseite für Kunden
+
+Unter **Kunden-Seiten** bekommt ein Kunde eine öffentliche Statusseite mit ausgewählten Monitoren,
+90 Tagen Verlauf, offenen Störungen und Wartungsfenstern, oben mit seinem Logo. Den Link geben wir
+dem Kunden. Wird er weitergereicht, lässt er sich zurückziehen und neu erzeugen.
+
+# Berichte
+
+**Berichte** erstellt je Kunde und Zeitraum einen Verfügbarkeitsbericht als Vorschau oder PDF,
+etwa für das Quartalsgespräch.
+
+# DMARC-Berichte
+
+Ist in den Einstellungen ein Ordner für DMARC-Berichte hinterlegt, wertet das Monitoring die
+Sammelberichte der Mailanbieter aus: wer im Namen der Kundendomains Mails verschickt und ob SPF und
+DKIM dabei passen.

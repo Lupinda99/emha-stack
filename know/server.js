@@ -22,6 +22,7 @@ const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
 const { createPortalStore, validateSection, validateItem, canModify, canReorder, canSee, LIMITS: PORTAL_LIMITS } = require("./lib/portal");
 const stackPerms = require("./lib/stack-perms");
+const { loadHandbook, tableOfContents, chapterPayload, searchHandbook } = require("./lib/handbook");
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
@@ -2317,6 +2318,33 @@ app.delete("/api/portal/items/:id", portalRoute(async (req, res) => {
   await portal.deleteItem(item.id);
   res.status(204).end();
 }));
+
+// --- Handbuch (lib/handbook.js) ---
+// Eigener Bereich neben den Wissenseinträgen: Kapitel aus know/handbuch/*.md, beim Start einmal
+// gerendert. Lesen darf jeder mit Zugang zu know; bearbeitet wird im Repo, nicht in der Oberfläche.
+const handbook = loadHandbook(path.join(__dirname, "handbuch"), { brandName: BRAND_NAME, domain: DOMAIN });
+for (const p of handbook.problems) console.warn("Handbuch:", p);
+
+app.get("/api/handbuch", (req, res) => {
+  res.json({ parts: tableOfContents(handbook) });
+});
+
+app.get("/api/handbuch/suche", (req, res) => {
+  const q = String(req.query.q || "").slice(0, 200);
+  res.json({ query: q, hits: searchHandbook(handbook, q) });
+});
+
+app.get("/api/handbuch/kapitel/:slug", (req, res) => {
+  const chapter = handbook.bySlug.get(String(req.params.slug));
+  if (!chapter) return res.status(404).json({ error: "Dieses Kapitel gibt es nicht." });
+  res.json(chapterPayload(chapter));
+});
+
+const HANDBOOK_PAGE = path.join(__dirname, "public", "handbuch.html");
+app.get(["/handbuch", "/handbuch/:slug"], (req, res) => {
+  res.setHeader("Cache-Control", "no-cache");
+  res.sendFile(HANDBOOK_PAGE);
+});
 
 app.use(express.static(path.join(__dirname, "public"), {
   maxAge: "5m",

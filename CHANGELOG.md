@@ -9,6 +9,19 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **know** Handbuch unter `know.<domain>/handbuch`: Anleitung für Mitarbeiter, Administratoren und
+  Kunden, getrennt von den Wissenseinträgen (eigene Seite, eigene Suche, nicht im KI-Assistenten).
+  25 Kapitel in fünf Teilen (Einstieg, Abläufe im Alltag, Apps, Verwaltung, Für Kunden) als
+  Markdown in `know/handbuch/*.md`, mit dem Image ausgeliefert und beim Start gerendert
+  (`know/lib/handbook.js`, `marked`). `{{MARKE}}`, `app:`- und `kapitel:`-Links statt fester Namen
+  und Adressen; `know/test/handbook.test.js` prüft Links, Anker, Whitelabel und du/Sie je
+  Zielgruppe. Kundenkapitel siezen und lassen sich drucken. Jedes Kontomenü bekommt den Eintrag
+  „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
+
+### Geändert
+- **shared** `.view-header` auf schmalen Bildschirmen: kein Leerraum mehr zwischen Einleitung und
+  Aktionsknopf (die Flex-Basis von 18rem wirkte in der Spalte als Höhe).
+
 - **doku** (RMM, vorbereitet — wirksam erst mit der nächsten signierten Agent-Version): eigener
   Jobstatus **„! Warnung"** für Skripte aus der Skriptbibliothekskonvention (`doku/data/script-library`,
   Exit 0/1/2 = ok/Warnung/Fehler). Server rückwärtskompatibel: ein RUN_SCRIPT-Befehl, den ein

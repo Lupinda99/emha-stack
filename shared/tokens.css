@@ -600,6 +600,8 @@ main {
 .view-header:has(+ .tabs) { border-bottom: 0; padding-bottom: 0; }
 @media (max-width: 640px) {
   .view-header { align-items: flex-start; flex-direction: column; }
+  /* In der Spalte wäre die 18rem-Basis von oben eine Höhe: großes Loch zwischen Text und Knopf. */
+  .view-header > :where(:first-child:not(:only-child)) { flex-basis: auto; }
   .view-header :where(.actions, .toolbar) { margin-left: 0; }
 }
 .view-header .crumb {

@@ -71,6 +71,19 @@ Anhänge liegen als Dateien im Container-Volume, nicht in der Datenbank.
 `node seed-demo.js` (`--dry-run`, `--help`) legt eine feste Menge allgemeiner IT-Support-Einträge
 an, idempotent nach Titel (case-insensitiv), kein Kundenbezug.
 
+## Handbuch (seit 2026-09-25)
+
+`/handbuch` ist ein eigener Bereich neben den Einträgen: das Handbuch des ganzen Stacks für
+Mitarbeiter, Administratoren und Kunden. Die Kapitel liegen als Markdown in `know/handbuch/*.md`
+(Kopf: `titel`, `teil`, `reihenfolge`, `kurz`, `zielgruppe` intern|admin|kunde), werden mit dem
+Image ausgeliefert und beim Start von `lib/handbook.js` gerendert — keine Datenbank, bearbeitet wird
+im Repo. Schreibweisen: `{{MARKE}}` für den Markennamen, `[Text](app:tickets#/board)` für Links in
+Apps, `[Text](kapitel:slug#anker)` für Querverweise, `> [!warnung]`/`[!tipp]`/`[!gefahr]` für
+Hinweiskästen. `test/handbook.test.js` lehnt tote Links/Anker, feste Hostnamen oder Markennamen und
+falsche Anrede (Kundenkapitel siezen, interne duzen) ab. API: `GET /api/handbuch`
+(Inhaltsverzeichnis), `/api/handbuch/kapitel/:slug`, `/api/handbuch/suche?q=` (umlautfest, alle
+Wörter müssen vorkommen). Der Wissens-Assistent durchsucht das Handbuch bewusst nicht.
+
 ## Grenzen / nicht enthalten
 
 Keine feingranulare Zugriffskontrolle über `visibility` hinaus, keine Freigabe-/Review-Workflows vor

@@ -1,0 +1,120 @@
+---
+titel: Eine Störung bearbeiten
+teil: ablaeufe
+reihenfolge: 2
+kurz: Der Weg eines Tickets von der Meldung über SLA, Zeiterfassung und Lösung bis zum Wissenseintrag.
+---
+
+# Wie Tickets entstehen
+
+Ein Ticket im [Service Desk](app:tickets) kann auf mehreren Wegen entstehen. Egal woher, es
+landet in derselben Liste:
+
+| Weg | Wie | Quelle am Ticket |
+|---|---|---|
+| Von Hand | „Ticket anlegen“ im Service Desk, auch per Strg+K oder über den Assistenten | intern |
+| Meldeformular | Der Kunde füllt den Formular-Link aus, den wir ihm gegeben haben | formular |
+| E-Mail | Mails an das Service-Desk-Postfach werden zu Tickets, Antworten hängen sich an das bestehende Ticket | email |
+| Kundenportal | Ein Ansprechpartner meldet im Portal | portal |
+| Wartungsplan | Wiederkehrende Tickets, zum Beispiel monatliche Serverwartung | wartungsplan |
+| Monitoring | „Ticket anlegen“ auf einer Alarmkarte, vorbelegt mit Kunde und Monitor | intern |
+| Geräteakte | „Ticket anlegen“ in der Dokumentation, Gerät schon zugeordnet | intern |
+
+> [!hinweis] Der E-Mail-Eingang braucht einen eingerichteten E-Mail-Konnektor in den
+> [Einstellungen](kapitel:einstellungen#e-mail-konnektor).
+
+# Status und Fristen
+
+Ein Ticket durchläuft diese Zustände:
+
+**Neu** → **Offen** → **Wartet auf Kunde** → **Gelöst** → **Geschlossen**
+
+- Die erste Zuweisung setzt ein neues Ticket automatisch auf „Offen“.
+- Antwortet der Kunde auf ein gelöstes Ticket (per Mail, Statuslink oder Portal), geht es wieder
+  auf „Offen“.
+- Jeder Wechsel steht im Verlauf.
+
+Aus Vertrag und Priorität ergeben sich zwei **SLA-Fristen**: Reaktion und Lösung. Ohne eigenen
+Vertrag gelten die Standardwerte:
+
+| Priorität | Reaktion | Lösung |
+|---|---|---|
+| Kritisch | 1 Stunde | 8 Stunden |
+| Hoch | 4 Stunden | 24 Stunden |
+| Normal | 8 Stunden | 72 Stunden |
+| Niedrig | 24 Stunden | 7 Tage |
+
+Die **Reaktion** ist erfüllt mit dem ersten **öffentlichen** Kommentar. Eine interne Notiz zählt
+nicht. Die Uhr läuft auch bei „Wartet auf Kunde“ weiter, das ist Absicht.
+
+> [!warnung] „Bald fällig“ heißt: weniger als ein Viertel der Frist übrig. Die gespeicherte
+> Ansicht **„SLA kritisch“** zeigt alles, was schon überschritten ist.
+
+# Die Ticketliste
+
+Oben stehen gespeicherte Ansichten als Chips: *Meine offenen*, *Nicht zugewiesen*,
+*SLA kritisch*, *Wartet auf Kunde*, *Heute fällig*, *Gelöst, nicht abgerechnet*. Eigene Ansichten
+legst du über „Ansicht speichern“ an. Unter „Weitere Filter“ gibt es Priorität, Tag, Kategorie,
+Vertrag, Quelle und Zeitraum.
+
+Das **Board** zeigt dieselben Tickets als Spalten je Status. Karten lassen sich mit der Maus, der
+Tastatur oder über das Menü verschieben. Für viele Tickets auf einmal (Status, Zuständig, Tags …)
+gibt es die **Mehrfachauswahl** in der Liste.
+
+> [!hinweis] Je nach Rolle siehst du nur Tickets, die dir oder deiner Gruppe zugewiesen sind oder
+> die du angelegt hast. Das stellt ein Administrator in den Rollen ein.
+
+# Die Ticketakte
+
+Oben stehen Nummer, Titel, Status und Priorität, darunter Kunde, Gerät, Vertrag mit Restkontingent
+und SLA-Rest. Status, Zuständigkeit und Priorität speichern sofort.
+
+**So gehst du vor:**
+
+1. **Zuständig**: dich eintragen. Damit beobachtest du das Ticket automatisch.
+2. **Gerät zuordnen**, wenn ein bestimmtes Gerät betroffen ist. Es kommt aus der Dokumentation und
+   wird verlinkt.
+3. In der Seitenspalte **„Passendes Wissen“** ansehen. Oft gibt es die Lösung schon.
+4. **Antworten**: *öffentlich* sieht der Kunde (und das stellt die Reaktion her), *intern* ist eine
+   Notiz fürs Team. Mit „An Melder senden“ geht der Kommentar zusätzlich per Mail raus.
+5. **Zeit erfassen**: Minuten, abrechenbar ja oder nein, kurze Beschreibung. Oder mit **„Zeit
+   messen“** die Stoppuhr starten. „Stoppen und erfassen“ öffnet nur den Dialog, gebucht wird erst
+   beim Absenden.
+6. **Lösen**: der Hauptknopf oben. Der Melder bekommt die Lösungsmeldung, sofern Mailversand
+   eingerichtet ist.
+
+Ein nicht abgeschickter Kommentar bleibt als Entwurf im Browser erhalten.
+
+# Was die Karte „Hilfen“ kann
+
+- **Runbook starten**, wenn in Runbooks eine Regel die Kategorie des Tickets mit einer Vorlage
+  verbindet. Das passiert nur auf deinen Klick.
+- **Freigaben zu diesem Ticket** und **„Datei sicher teilen“**: öffnet den Dateiversand mit Kunde
+  und Ticket vorbelegt, etwa um dem Kunden ein Treiberpaket zu schicken.
+
+# Nach der Lösung: Wissen festhalten
+
+War die Lösung nicht offensichtlich, gehört sie in die Wissensdatenbank. Im Menü **„⋯“** der
+Ticketakte:
+
+- **„Als Wissensartikel übernehmen …“** (nur an gelösten oder geschlossenen Tickets): die KI
+  schreibt aus dem Ticketverlauf einen Entwurf mit Problem und Lösung, du prüfst und speicherst.
+- **„Aus Ticket dokumentieren“**: öffnet einen neuen, leeren Eintrag mit Titel und Kunde.
+
+Der Eintrag zeigt danach „Entstanden aus Ticket T-…“, das Ticket verlinkt auf den Eintrag. Mehr
+dazu unter [Wissen festhalten](kapitel:wissen-festhalten).
+
+# Benachrichtigungen
+
+Wer ein Ticket anlegt, kommentiert oder zugewiesen bekommt, **beobachtet** es automatisch. Die
+**Glocke** oben im Service Desk sammelt, was sich an beobachteten Tickets tut. Zusätzlich kommt
+höchstens eine Mail je Ticket und zehn Minuten. Welche Mails du bekommst, stellst du in den
+Einstellungen unter „Mein Konto“ ein.
+
+# Zusammenführen und verknüpfen
+
+Hat ein Kunde dieselbe Störung zweimal gemeldet: **Zusammenführen** über das Menü „⋯“. Die
+Vorschau zeigt, was wandert (Kommentare, Zeiten, Anhänge …), bevor du bestätigst. Zusammenhängende,
+aber verschiedene Tickets werden stattdessen **verknüpft**.
+
+Tickets werden nicht gelöscht. Erledigtes wird geschlossen.

@@ -12,6 +12,7 @@ RUN npm ci --omit=dev
 COPY server.js schema.sql seed-demo.js ./
 COPY lib ./lib
 COPY public ./public
+COPY handbuch ./handbuch
 RUN mkdir -p /app/uploads && chown -R node:node /app
 USER node
 EXPOSE 3000

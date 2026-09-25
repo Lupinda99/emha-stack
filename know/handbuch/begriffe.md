@@ -1,0 +1,37 @@
+---
+titel: Begriffe
+teil: einstieg
+reihenfolge: 4
+kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch immer wieder vorkommen.
+---
+
+| Begriff | Bedeutung |
+|---|---|
+| Kundenstamm | Die zentrale Kundenliste in der App Kunden. Alle anderen Apps holen ihre Kunden von dort. |
+| Kundenakte | Die Seite eines Kunden im Kundenstamm: Stammdaten, Ansprechpartner, Cockpit, Änderungsprotokoll. |
+| Cockpit | Kacheln in der Kundenakte, je App eine, mit Zahlen und Link („Offene Tickets 3“). |
+| Hauptkontakt | Der eine Ansprechpartner je Kunde, der in Listen erscheint und beim Kundenportal automatisch Zugang bekommt. |
+| Kunde wählen | Die bewusste Auswahl eines Kunden oben in der Kopfzeile. Danach zeigen alle Apps nur diesen Kunden. |
+| Geräteakte | Die Seite eines Geräts in der Dokumentation, auf der Tickets, Überwachung, Runbooks, Notfallplan und Wissen zu diesem Gerät zusammenlaufen. |
+| Zugänge | Zugangsdaten und Provider eines Kunden in der Dokumentation. Passwörter sind verschlüsselt gespeichert und nur mit Recht sichtbar. |
+| Ticket | Eine Störung oder Anfrage im Service Desk, Nummer `T-1001` und folgende. |
+| SLA | Die vereinbarte Reaktions- und Lösungsfrist. Sie kommt aus dem Vertrag oder aus dem Standard. Reaktion gilt mit dem ersten öffentlichen Kommentar. |
+| Öffentlicher Kommentar / interne Notiz | Öffentlich sieht der Melder (Statuslink, Portal, Mail), intern nur das Team. |
+| Kontingent | Stundenpaket eines Vertrags. Erfasste abrechenbare Zeit läuft dagegen. |
+| Leistungsnachweis | Aufstellung der Arbeitszeit je Kunde und Zeitraum als Tabelle, CSV, PDF oder Rechnungsexport. |
+| Meldeformular | Öffentlicher Link je Kunde, über den Mitarbeiter des Kunden ohne Anmeldung ein Ticket melden. |
+| Statuslink | Öffentlicher Link je Ticket. Der Melder sieht darüber den Stand und kann antworten. |
+| Kundenportal | Bereich, in dem freigeschaltete Ansprechpartner eines Kunden ihre Tickets sehen, neue melden und antworten. Anmeldung per E-Mail-Link. |
+| Stichtag | Ab wann Tickets im Kundenportal sichtbar sind: ab dem ersten Einschalten des Portals für diesen Kunden. |
+| Runbook / Durchlauf | Vorlage einer wiederkehrenden Checkliste bzw. deren einzelne Ausführung mit Nachweis. |
+| Monitor | Eine dauerhafte Prüfung im Monitoring, zum Beispiel „Webseite antwortet“ oder „Zertifikat läuft nicht ab“. |
+| Heartbeat | Ein Monitor andersherum: ein Backup-Job oder Skript meldet sich regelmäßig. Bleibt die Meldung aus, gibt es Alarm. |
+| Quittieren | Einen Alarm als gesehen markieren. Er wird leiser, verschwindet aber nicht, bis das Problem behoben ist. |
+| Wartungsfenster | Zeitraum geplanter Arbeiten, in dem das Monitoring keine Alarme auslöst. |
+| Statusseite | Öffentliche Seite je Kunde mit dem Zustand seiner überwachten Dienste. |
+| Notfallkarte | Einseitiger Aushang für den Kunden mit Verhaltensregeln und Anrufliste. |
+| Freigabe / Datei-Anfrage | Link im Dateiversand zum Herunterladen bzw. zum Hochladen durch den Kunden. |
+| Einmal-Link | Link aus Passwörter, der ein Geheimnis genau so oft zeigt wie eingestellt und es danach löscht. |
+| Papierkorb | Gelöschte Kunden und Datensätze liegen dort 30 Tage, bevor sie endgültig verschwinden. |
+| Rolle | Bündel von Rechten („Techniker“, „Buchhaltung“ …), das ein Administrator Benutzern zuweist. |
+| Agent | Kleines Programm auf Windows-Geräten der Kunden, das Inventar und Messwerte an die Dokumentation meldet. Derzeit im Pilotbetrieb. |

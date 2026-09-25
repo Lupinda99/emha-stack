@@ -1,0 +1,62 @@
+---
+titel: Einstellungen
+teil: verwaltung
+reihenfolge: 2
+zielgruppe: admin
+kurz: Firmendaten und Logo, der E-Mail-Konnektor für Versand und Eingang, Benachrichtigungen und die Einstellungen der einzelnen Apps.
+---
+
+Die [Einstellungen](app:settings) sind die eine Stelle für alles, was einmal eingerichtet wird und
+dann für alle Apps gilt. Den Reiter **Mein Konto** sieht jeder, alle anderen nur Administratoren.
+
+# Unternehmen
+
+Firmenname, Anschrift, Kontaktdaten und Öffnungszeiten. Daraus kommen Absendername und Fußzeile
+aller Mails.
+
+- **Logo des IT-Betriebs** (PNG oder JPEG, bis 1 MB): steht links oben in allen PDFs und
+  Druckansichten. Rechts steht das Logo des jeweiligen Kunden aus der Kundenakte.
+- **Datenschutzhinweis**: die Adresse unserer Datenschutzerklärung, verlinkt im Fuß des
+  Kundenportals.
+
+# E-Mail-Konnektor
+
+Ein Konnektor für den ganzen Stack: Service Desk, Monitoring, Dateiversand, Kundenportal,
+Einladungen und Benachrichtigungen verschicken darüber. Zwei Arten:
+
+| Art | Was du brauchst |
+|---|---|
+| SMTP/IMAP (eigener Mailserver) | Server, Port, Verschlüsselung (SSL/TLS 465 oder STARTTLS 587), Benutzer, Passwort, Absender. Für den Eingang zusätzlich IMAP (SSL/TLS 993 oder STARTTLS 143) und Ordner. |
+| Microsoft 365 | Eine App-Registrierung mit der Berechtigung `Mail.Send`, für den Eingang zusätzlich `Mail.ReadWrite`: Verzeichnis-ID, Anwendungs-ID, geheimer Clientschlüssel, Postfach. |
+
+Danach **„Verbindung testen“** und **„Testmail an mich“**.
+
+- Passwörter und Clientschlüssel werden verschlüsselt gespeichert und nie wieder angezeigt.
+- Änderst du Server, Port, Benutzer oder Verschlüsselung, musst du das Passwort neu eingeben. So
+  kann niemand das gespeicherte Passwort durch einen Serverwechsel an einen fremden Server
+  schicken.
+- Über Microsoft 365 darf eine Mail samt Anhängen höchstens etwa 3 MB groß sein.
+
+**Eingang für den Service Desk**: Mit „Eingehende Mails als Tickets übernehmen“ holt der Konnektor
+ungelesene Mails aus dem Postfach und macht Tickets daraus. Im Postfach wird nichts gelöscht.
+
+**DMARC-Berichte**: Ein eigener Ordner für die Sammelberichte der Mailanbieter, ausgewertet im
+Monitoring. Bei Microsoft 365 darf das nicht der Posteingang sein.
+
+# Benachrichtigungen
+
+Unter **Mein Konto** legt jede Person selbst fest, bei welchen Ereignissen sie eine Mail bekommt,
+zum Beispiel „Ticket mir zugewiesen“, „Kunde hat geantwortet“, „SLA droht zu reißen“, „Monitor
+ausgefallen“, „Wöchentliche Fristen-Übersicht“ oder „Aktivität an meiner Freigabe“. Ohne
+eingerichteten Konnektor gibt es keine Mails, die Glocke im Service Desk funktioniert trotzdem.
+
+# Werkzeuge
+
+- **Kunden**: Nummernkreis, Papierkorb-Frist (7 bis 365 Tage, Vorgabe 30), Tag-Vorschläge und
+  Zusatzfelder für den Kundenstamm.
+- Für die übrigen Apps ein Sprung in deren eigene Einstellungen, etwa Kategorien, Vorlagen und
+  SLA-Standard im Service Desk oder Prüfintervalle in der Wissensdatenbank.
+
+# Protokoll
+
+Jede Änderung an Einstellungen, Konnektor, Benutzern und Rollen mit Zeitpunkt und Person.

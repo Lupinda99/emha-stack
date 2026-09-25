@@ -1,0 +1,71 @@
+---
+titel: Einen IT-Notfall vorbereiten
+teil: ablaeufe
+reihenfolge: 6
+kurz: Notfallhandbuch je Kunde pflegen, aus der Dokumentation übernehmen, Notfallkarte drucken und im Ernstfall richtig vorgehen.
+---
+
+Im Notfall hat niemand Zeit zu suchen. Das [Notfallhandbuch](app:emergency) hält je Kunde fest,
+**wer** in welcher Reihenfolge anzurufen ist, **welche Systeme** kritisch sind und wie sie wieder
+anlaufen, und **was sofort zu tun ist** bei Ransomware, Stromausfall, Internetausfall oder
+Datenverlust.
+
+Daraus entstehen zwei Druckstücke für den Kunden:
+
+- die **Notfallkarte**: eine Seite zum Aushängen (A4 oder DIN lang), fünf Verhaltensregeln und
+  eine Anrufliste mit großen Nummern,
+- das **Notfallhandbuch**: mehrseitig, mit Wiederanlaufplan, Szenarien und Änderungsprotokoll.
+
+Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
+
+# Ein Handbuch anlegen
+
+1. Den Kunden öffnen. Er kommt aus dem Kundenstamm, Anschrift und Hinweise für die Karte pflegst
+   du hier.
+2. Im Reiter **Handbuch** auf **„Aus doku übernehmen“** klicken. Das holt aus der
+   Dokumentation: Ansprechpartner aus dem Kundenstamm, kritische Systeme und Server, Firewall,
+   Internetanschluss, Backup, Microsoft 365 und Dienstleister. **Passwörter werden nie
+   übernommen.** Eine Vorschau zeigt neue und geänderte Einträge, übernommen wird nur, was du
+   anhakst. Von Hand gepflegte Angaben wie Wiederanlaufschritte bleiben dabei erhalten.
+3. **Kontakte**: mindestens zwei, davon einer mit Bereitschaft. Die Reihenfolge ist die
+   Anrufreihenfolge auf der Karte.
+4. **Systeme**: Kritikalität, Standort, Abhängigkeiten, Wiederanlaufschritte, RTO/RPO,
+   Sicherungsort. Die Reihenfolge ist die Wiederanlauf-Reihenfolge.
+5. **Szenarien**: „Standard-Szenarien einfügen“ legt Ransomware, Stromausfall, Internetausfall und
+   Datenverlust mit Sofortmaßnahmen an. Danach an den Kunden anpassen.
+6. **Handbuch**: Version, „Gültig bis“, „Freigegeben durch“, letzte Prüfung, Aufbewahrungsort der
+   gedruckten Fassung.
+
+Die **Vollständigkeits-Prüfliste** (acht Punkte) zeigt, was noch fehlt. In der Kundenliste steht
+je Kunde „vollständig“ oder „lückenhaft“ mit Prozentwert.
+
+# Drucken und übergeben
+
+- **„Notfallkarte drucken“**: A4 auf eine Seite, oder DIN lang doppelseitig (vorne Schritte,
+  hinten Anrufliste). Gedruckt wird immer schwarz auf weiß, nur „Sofort anrufen“ ist rot.
+- **„Handbuch drucken“**: das ganze Handbuch mit Deckblatt und Inhaltsverzeichnis. Es gibt auch
+  eine PDF-Fassung zum Ablegen beim Kunden.
+
+Die Karte gehört gut sichtbar neben Server oder Empfang. Was die Karte dem Kunden sagt, steht in
+[Die Notfallkarte](kapitel:kunden-notfallkarte).
+
+> [!tipp] Einmal im Jahr prüfen: Stimmen die Nummern, gibt es neue Systeme? „Heute geprüft“ im
+> Reiter Handbuch hält das fest, jede Änderung steht im Änderungsprotokoll.
+
+# Im Ernstfall
+
+1. **Notfallhandbuch** des Kunden öffnen. Kontakte, Systeme und Sofortmaßnahmen stehen dort.
+2. Im [Service Desk](app:tickets) ein Ticket mit Priorität **kritisch** anlegen, damit alle
+   Beteiligten Verlauf und Zeit an einer Stelle haben.
+3. Im [Monitoring](app:status) eine **Störungsmeldung** für den Kunden anlegen, wenn er eine
+   Statusseite hat. So sieht er den Stand, ohne anzurufen.
+4. Wiederanlauf in der Reihenfolge des Handbuchs. Zugangsdaten kommen aus den **Zugängen** der
+   Dokumentation.
+5. Danach: Handbuch nachziehen (was hat gefehlt?) und die Lösung in der Wissensdatenbank
+   festhalten.
+
+# Verbindung zur Geräteakte
+
+Steht ein Gerät im Notfallhandbuch als System, zeigt seine Geräteakte in der Dokumentation die
+Karte **„Notfallplan“** mit Kritikalität und Wiederanlauf-Position. Umgekehrt verlinkt das
+Notfallblatt der Dokumentation auf das Notfallhandbuch.

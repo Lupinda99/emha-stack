@@ -90,6 +90,8 @@
     password: `${auth}/if/flow/default-password-change/`,
     admin: `${auth}/if/admin/`,
     logout: `${auth}/logout`,
+    // Handbuch in der Wissensdatenbank (know/handbuch/*.md); account-menu.js hängt es in jedes Kontomenü.
+    help: `${url("know")}/handbuch`,
   };
 
   function resolveLink(key) {

@@ -28,6 +28,21 @@
     const accountEmail = document.getElementById("account-email");
     const adminLink = document.getElementById("admin-link");
 
+    // "Handbuch" steht in jedem Kontomenü, ohne dass jede App ihr Markup ändern muss: vor
+    // "Abmelden" einhängen, falls die Seite den Eintrag nicht schon selbst hat. links.js hat
+    // data-link hier schon aufgelöst (läuft vorher), deshalb die Adresse direkt setzen.
+    const helpHref = window.stack && window.stack.links && window.stack.links.help;
+    if (helpHref && !accountDropdown.querySelector('[data-link="help"]')) {
+      const help = document.createElement("a");
+      help.className = "account-item";
+      help.dataset.link = "help";
+      help.href = helpHref;
+      help.textContent = "Handbuch";
+      const logout = accountDropdown.querySelector('[data-link="logout"]');
+      if (logout) logout.before(help);
+      else accountDropdown.append(help);
+    }
+
     function render(data) {
       const displayName = (data.name && data.name.trim()) || data.email || "Unbekannt";
       accountBtn.textContent = displayName.slice(0, 1).toUpperCase();

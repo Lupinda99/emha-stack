@@ -1,0 +1,90 @@
+---
+titel: Kunden dokumentieren
+teil: ablaeufe
+reihenfolge: 3
+kurz: IT-Dokumentation mit sechs Reitern, verschlüsselten Zugängen, Geräteakte, Schränken, Netzwerkplan, Fristen und Export.
+---
+
+Die [Dokumentation](app:doku) ist das Gedächtnis zu jedem Kunden: was steht wo, wie ist es
+verbunden, wie kommt man drauf. Die Kundenliste zeigt oben je Kunde eine Risikozeile (Agenten
+nicht erreichbar, offene Alarme, bald ablaufende Lizenzen) und die letzte Aktivität.
+
+# Die sechs Reiter
+
+Die IT-Dokumentation eines Kunden hat sechs Reiter:
+
+| Reiter | Inhalt |
+|---|---|
+| Netzwerk | Standorte, Internetanschluss, IP-Plan, VLANs |
+| Geräte | Server, Clients, Netzwerkgeräte, Drucker … mit Geräteakte |
+| Benutzer | Mitarbeiter des Kunden, mit Off-/Onboarding-Checkliste |
+| Zugänge | Zugangsdaten und Provider in einer Liste, Kategorie Provider/Anwendung/Portal/Sonstiges |
+| Lizenzen & Verträge | Lizenzen mit Ablaufdatum, darunter Verträge und Dienste |
+| Dokumente | Fließtext wie Netzwerkübersicht, Backup-Konzept, Notizen |
+
+Für alle Datensätze gilt dasselbe: Tags, Datei-Anhänge, Verknüpfungen mit anderen Datensätzen,
+Änderungsverlauf und Papierkorb. Ein gelöschter Datensatz liegt 30 Tage im Papierkorb, bevor er
+endgültig verschwindet.
+
+# Passwörter und Zugänge
+
+Passwörter in den Zugängen werden **verschlüsselt** gespeichert. Angezeigt werden sie maskiert, das
+Auge deckt sie auf, der Knopf daneben kopiert.
+
+- Wer Passwörter sehen und ändern darf, legt die Rolle fest. Ohne das Recht bleibt das Feld
+  verdeckt.
+- Jedes Aufdecken und Ändern steht im Änderungsverlauf.
+- In **Dokumente** gehören keine Passwörter. Dafür sind die Zugänge da.
+
+> [!gefahr] Passwörter nie per Mail oder Chat weitergeben. Für die Übergabe an Kunden gibt es
+> Einmal-Links, siehe [Dateien und Passwörter übergeben](kapitel:dateien-und-passwoerter-uebergeben).
+
+# Geräte und Geräteakte
+
+Jedes Gerät hat eine **Geräteakte**, auf der Tickets, Überwachung, Runbooks, Notfallplan und
+passendes Wissen zu diesem Gerät zusammenlaufen (siehe [So hängt alles
+zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)). Von dort legst du ein Ticket
+an, druckst ein Etikett oder lässt das Gerät überwachen.
+
+**Alle Geräte** zeigt die Geräte eines Kunden oder aller Kunden in einer Liste, mit offenen
+Tickets, offenen Patches, Überwachung und Garantie.
+
+# Schränke und Netzwerkplan
+
+- **Schränke**: Höheneinheiten, Ports mit Beschriftung, Verbindungen auch zwischen Schränken,
+  Patchliste, Fotos und QR-Codes. Ein Gerät im Schrank lässt sich mit dem Eintrag in der
+  Geräteliste verknüpfen, dann gibt es nur eine Akte.
+- **Netzwerkplan**: wird aus Geräten und Verbindungen gezeichnet und lässt sich als SVG oder PDF
+  exportieren.
+- **IP-Plan**: je Standort, aus den erfassten Geräten abgeleitet, zeigt belegte und freie
+  Adressen.
+
+# Fristen im Blick
+
+Lizenzen, Verträge, Garantien und fällige Passwortwechsel haben Ablaufdaten. Die **Fristen-Leiste**
+über den Reitern zeigt, was in den nächsten 90 Tagen fällig ist. Die Ansicht **Abläufe** zeigt es
+über alle Kunden. Erinnerungen kommen gestaffelt vorher als Sammelmail.
+
+# Werkzeuge aus dem Bestand
+
+- **Doku-Reifegrad**: eine Kennzahl, wie vollständig die Dokumentation eines Kunden ist.
+- **Notfallblatt**: druckbare Übersicht mit oder ohne Passwörter. Wer es mit Passwörtern druckt,
+  steht im Verlauf. Das ausführliche Notfallhandbuch liegt in einer eigenen App (siehe
+  [IT-Notfall](kapitel:it-notfall)).
+- **Off-/Onboarding-Checkliste** je Benutzer: erzeugt aus den Verknüpfungen eines Mitarbeiters
+  (Konten, Geräte, Lizenzen) eine Aufgabenliste, nie mit Passwörtern.
+- **Alles exportieren**: der ganze Kunde als ZIP oder PDF.
+
+# Der Agent (Pilotbetrieb)
+
+Auf Windows-Geräten der Kunden kann ein **Agent** laufen, der Inventar, Messwerte und
+Prüfergebnisse an die Dokumentation meldet. Die Geräteakte zeigt dann Auslastung, installierte
+Software und Patches, und das Monitoring kann darauf alarmieren. Der Agent ist im
+**Pilotbetrieb** und noch nicht für die breite Verteilung an Kunden freigegeben. Befehle wie
+Dienst- oder Geräteneustart sind eigene Rechte.
+
+# Wer darf was
+
+Lesen darf jeder mit Zugang zur Dokumentation. Schreiben, Passwörter sehen, Passwörter ändern,
+Löschen und Exportieren sind einzelne Rechte in den Rollen. Näheres unter [Benutzer und
+Rechte](kapitel:benutzer-und-rechte).
