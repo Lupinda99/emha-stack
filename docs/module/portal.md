@@ -48,7 +48,8 @@ der Kunde überhaupt ein Portal hat; das Statuswort aktualisiert sich sofort):
 - **Verborgen**: nie sichtbar, auch nicht nach dem Stichtag (`tickets.portal_hidden`, Migration 19
   in tickets, Tiefe-Audit A4). **Verbergen schlägt Stichtag und Freigabe** — in Liste, Detail,
   Anhang-Download, Antwort, Hinweismail und Portal-Link in Mails. Ein Folgevorgang eines verborgenen
-  Tickets bleibt verborgen.
+  Tickets bleibt verborgen. Auch der öffentliche Statuslink `/t/` zeigt ein verborgenes Ticket
+  nicht: nur Nummer und einen neutralen Hinweis, kein Antwortformular (Antwort → 404).
 
 An nicht-internen Kommentaren eines sichtbaren Tickets steht ein Hinweis „für den Kunden im Portal
 sichtbar". Wird das Portal

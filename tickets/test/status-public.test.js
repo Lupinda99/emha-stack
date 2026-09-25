@@ -132,7 +132,7 @@ test("Statusseite: Mail einer fremden Adresse mit Ticketnummer landet NICHT im V
     from: { value: [{ address: from, name: "" }] },
     subject: "Re: [T-1001] Drucker",
     text,
-    headers: new Map(),
+    headers: new Map([["authentication-results", "mx.example.test; dmarc=pass header.from=musterbau.example"]]),
     attachments: [],
   });
   // Review 2026-09-24, Befund 3 (Spoofing über die Ticketnummer im Betreff): eine fremde Adresse,
@@ -181,13 +181,13 @@ test("/api/public/ticket/:token liefert portalAvailable (fail closed ohne Kunden
 const { getDb } = require("../lib/db");
 // Eigene Absender-IP: die Statuslink-Bremse (10/min je IP) haben die Tests oben schon ausgeschöpft.
 const OTHER_IP = { ...PUBLIC, "X-Forwarded-For": "203.0.113.7" };
-function replyMail(from, text, subjectNumber) {
+function replyMail(from, text, subjectNumber, { authenticated = true } = {}) {
   return {
     messageId: `<${Math.random().toString(36).slice(2)}@example.test>`,
     from: { value: [{ address: from, name: "" }] },
     subject: `Re: [T-${subjectNumber}] Drucker`,
     text,
-    headers: new Map(),
+    headers: new Map(authenticated ? [["authentication-results", "mx.example.test; dmarc=pass"]] : []),
     attachments: [],
   };
 }
@@ -229,4 +229,49 @@ test("Kundenantwort per Mail auf ein lange geschlossenes Ticket: Folgevorgang mi
   db.prepare("UPDATE tickets SET status = 'geschlossen', closed_at = ? WHERE id = ?").run(Date.now() - 60 * 1000, ticketId);
   assert.equal((await call("POST", `/api/public/ticket/${token}`, { headers: OTHER_IP, body: { body: "Noch eine Frage" } })).status, 201);
   assert.equal(db.prepare("SELECT status FROM tickets WHERE id = ?").get(ticketId).status, "offen");
+});
+
+// Opus-Review portal-rechte: gefälschter From mit Ticketnummer -- ohne bestandene Authentifizierung
+// nur ein markierter Kommentar, keine Statuswirkung; Freemail-Domain zählt nicht als "gehört dazu".
+test("Mail ohne bestandene Absender-Authentifizierung: markiert angehängt, aber keine Wiedereröffnung/kein Folgevorgang", async () => {
+  const db = getDb();
+  const number = db.prepare("SELECT number FROM tickets WHERE id = ?").get(ticketId).number;
+  for (const [status, closedAt] of [["geloest", null], ["wartet_kunde", null], ["geschlossen", Date.now() - 60 * 24 * 3600 * 1000]]) {
+    db.prepare("UPDATE tickets SET status = ?, closed_at = ?, sla_resolve_due_at = 12345 WHERE id = ?").run(status, closedAt, ticketId);
+    const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n;
+    const r = await app.processInboundMail(replyMail("klara@musterbau.example", `Gefälscht (${status})`, number, { authenticated: false }));
+    assert.equal(r.action, "kommentar");
+    assert.equal(r.ticketId, ticketId);
+    const row = db.prepare("SELECT status, sla_resolve_due_at FROM tickets WHERE id = ?").get(ticketId);
+    assert.equal(row.status, status, "keine Statusänderung");
+    assert.equal(row.sla_resolve_due_at, 12345, "keine Friständerung");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets").get().n, tickets, "kein Folgevorgang");
+    const c = db.prepare("SELECT origin FROM ticket_comments WHERE ticket_id = ? AND body = ?").get(ticketId, `Gefälscht (${status})`);
+    assert.equal(c.origin, "mail_unverified");
+  }
+  const page = await (await call("GET", `/api/public/ticket/${token}`, { headers: PUBLIC, raw: true })).json();
+  assert.equal(page.comments.find((c) => c.body === "Gefälscht (geloest)").von, "Absender nicht bestätigt");
+  db.prepare("UPDATE tickets SET status = 'offen', closed_at = NULL WHERE id = ?").run(ticketId);
+});
+
+test("Freemail-Domain eines Kontakts öffnet keinen Kommentarpfad für Fremde derselben Domain", async () => {
+  const db = getDb();
+  db.prepare("UPDATE tickets SET reporter_email = 'klara@gmail.com' WHERE id = ?").run(ticketId);
+  const number = db.prepare("SELECT number FROM tickets WHERE id = ?").get(ticketId).number;
+  const r = await app.processInboundMail(replyMail("fremder@gmail.com", "Fremd über Freemail", number));
+  assert.equal(r.action, "ticket", "fremde Freemail-Adresse legt ein eigenes Ticket an");
+  assert.notEqual(r.ticketId, ticketId);
+  db.prepare("UPDATE tickets SET reporter_email = 'klara@musterbau.example' WHERE id = ?").run(ticketId);
+});
+
+test("Statuslink eines im Portal verborgenen Tickets: nur Nummer und neutraler Hinweis, Antwort 404", async () => {
+  await call("PATCH", `/api/tickets/${ticketId}`, { body: { portalMode: "verborgen" } });
+  const r = await call("GET", `/api/public/ticket/${token}`, { headers: PUBLIC });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.hidden, true);
+  assert.equal(r.data.title, undefined);
+  assert.equal(r.data.comments, undefined);
+  assert.equal(r.data.description, undefined);
+  assert.equal((await call("POST", `/api/public/ticket/${token}`, { headers: OTHER_IP, body: { body: "x" } })).status, 404);
+  await call("PATCH", `/api/tickets/${ticketId}`, { body: { portalMode: "automatisch" } });
 });

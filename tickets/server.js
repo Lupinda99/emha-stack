@@ -32,7 +32,7 @@ const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddres
 const { leistungsnachweis, toCsv, validateRange, materialCents } = require("./lib/report");
 const settings = require("./lib/settings");
 const A = require("./lib/attachments");
-const { lookupCustomerByEmail } = require("./lib/customer-lookup");
+const { lookupCustomerByEmail, GENERIC_DOMAINS } = require("./lib/customer-lookup");
 const inbound = require("./lib/mail-inbound");
 const N = require("./lib/notify");
 const R = require("./lib/reports");
@@ -4135,6 +4135,13 @@ function createApp() {
   app.get("/api/public/ticket/:token", statusPageLimiter, async (req, res) => {
     const ticket = ticketByPublicToken(req.params.token);
     if (!ticket) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
+    // Opus-Review portal-rechte: ein im Portal VERBORGENES Ticket (tickets.portal_hidden) zeigt auch
+    // der Statuslink nicht -- nur Nummer und ein neutraler Hinweis, keine Inhalte, kein Formular.
+    if (ticket.portal_hidden) {
+      res.set("Cache-Control", "no-store");
+      res.set("X-Robots-Tag", "noindex, nofollow");
+      return res.json({ label: ticketLabel(ticket.number), hidden: true, brandName: BRAND_NAME, message: "Zu diesem Vorgang gibt es hier keine Details. Bei Fragen antworten Sie einfach auf unsere E-Mail oder rufen Sie uns an." });
+    }
     // Kundenportal Schritt 4 ("Verzahnung"): ein Hinweis aufs Portal, aber NUR "hat dieser KUNDE
     // ein Portal" -- ob dieser konkrete Kontakt selbst Zugang hat, verrät die Statusseite nie (wer
     // den Statuslink hat, muss noch lange kein Portal-Kontakt sein).
@@ -4163,6 +4170,7 @@ function createApp() {
     // Ticket hängt (contact_central_id) -- sonst „Weitere Person" (ein Kollege hat über das Portal
     // geantwortet, ist aber nicht der Melder dieses Vorgangs).
     const senderLabel = (author, origin, originContactId) => {
+      if (origin === "mail_unverified") return "Absender nicht bestätigt";
       if (origin === "portal") {
         if (originContactId && ticket.contact_central_id && String(originContactId) === String(ticket.contact_central_id)) return "Sie";
         return "Weitere Person";
@@ -4196,7 +4204,7 @@ function createApp() {
 
   app.post("/api/public/ticket/:token", statusPostLimiter, async (req, res) => {
     const ticket = ticketByPublicToken(req.params.token);
-    if (!ticket) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
+    if (!ticket || ticket.portal_hidden) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
     const b = req.body || {};
     // Honeypot wie im Meldeformular: gefüllt → freundliche 200, aber ohne Kommentar.
     if (typeof b.website === "string" && b.website.trim() !== "") return res.json({ ok: true });
@@ -4305,12 +4313,15 @@ function createApp() {
       if (ticket.reporter_email && String(ticket.reporter_email).trim().toLowerCase() === email) return true;
       const customer = q.customer.get(ticket.customer_id);
       if (!customer || !customer.central_id) return false;
+      // Opus-Review portal-rechte: dieselbe Domain zählt nur bei einer Firmendomain -- bei
+      // Freemail (gmail.com, web.de …, Liste aus lib/customer-lookup.js) wäre das jeder Fremde.
       const domain = email.split("@")[1] || "";
+      const domainCounts = !!domain && !GENERIC_DOMAINS.has(domain);
       const contacts = sync.listContacts(customer.central_id).filter((c) => c && !c.deletedAt && c.email);
       for (const c of contacts) {
         const cEmail = String(c.email).trim().toLowerCase();
         if (cEmail === email) return true;
-        if (domain && cEmail.split("@")[1] === domain) return true;
+        if (domainCounts && cEmail.split("@")[1] === domain) return true;
       }
       return false;
     },
@@ -4358,9 +4369,23 @@ function createApp() {
     // Tiefe-Audit A3 Paket 4: dieselbe Regel wie Statuslink und Portal (onCustomerReply). Die
     // Antwort kann an einem Folgevorgang landen -- lib/mail-inbound.js hängt die Anhänge deshalb an
     // das zurückgegebene ticketId, nicht an das aus dem Betreff.
-    addComment: ({ ticketId, body, author }) => {
+    addComment: ({ ticketId, body, author, verified = true }) => {
       const now = Date.now();
       const ticket = q.ticket.get(ticketId);
+      // Absender nicht authentifiziert (lib/mail-inbound.js mxAuthenticated): nur anhängen, als
+      // "nicht verifiziert" markiert (origin 'mail_unverified', Ereignis im Verlauf) -- keine
+      // Statusänderung, keine Wiedereröffnung, kein Folgevorgang, keine Friständerung.
+      if (ticket && verified === false) {
+        const id = db.transaction(() => {
+          const info = db.prepare("INSERT INTO ticket_comments (ticket_id, author, origin, body, internal, created_at) VALUES (?, ?, 'mail_unverified', ?, 0, ?)").run(ticketId, author, body, now);
+          db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticketId);
+          addEvent(ticketId, null, "mail_unverified", {}, now);
+          return info.lastInsertRowid;
+        })();
+        N.notifyTicket(db, { ticket: q.ticket.get(ticketId), kind: "mail", text: "Antwort per E-Mail eingegangen (Absender nicht verifiziert)", actor: null, url: ticketUrl(ticket), now })
+          .catch((err) => console.error("tickets: Benachrichtigung zur E-Mail fehlgeschlagen:", err.message));
+        return { id, ticketId };
+      }
       if (!ticket) {
         const info = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(ticketId, author, body, now);
         return { id: info.lastInsertRowid, ticketId };

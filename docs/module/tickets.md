@@ -556,7 +556,12 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   entsteht statt eines Kommentars ein **neues, nicht zugeordnetes** Ticket, die im Betreff genannte
   Nummer bleibt als Verlaufseintrag stehen — sonst könnte jeder mit einer erratenen oder aus einer
   weitergeleiteten Mail abgelesenen Ticketnummer einem fremden Kunden eine Nachricht
-  „unterschieben“, sichtbar über den Statuslink oder das Kundenportal. Der Status folgt der
+  „unterschieben“, sichtbar über den Statuslink oder das Kundenportal. „Dieselbe Domain“ zählt nur
+  bei einer Firmendomain, nie bei Freemail (`GENERIC_DOMAINS` aus `lib/customer-lookup.js`). Hat
+  der eigene Mail-Eingang den Absender **nicht** authentifiziert (`mxAuthenticated`), hängt die
+  Mail nur als markierter Kommentar an (`origin='mail_unverified'`, Wort „Absender nicht
+  verifiziert“, Ereignis `mail_unverified`, nach außen „Absender nicht bestätigt“) — ohne
+  Statusänderung, Wiedereröffnung, Folgevorgang oder Friständerung. Sonst folgt der
   Kundenantwort-Regel (`onCustomerReply`, siehe „Tickets“); bei einem Folgevorgang hängen Kommentar
   und Anhänge dort. Eine Antwort des Kunden zählt **nicht** als Reaktion im SLA-Sinn.
 - Sonst entsteht ein neues Ticket (Quelle `email`, Priorität normal, Kategorie „Störung“). Der

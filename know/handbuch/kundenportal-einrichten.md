@@ -34,7 +34,8 @@ Portalseite anmelden.
 
 - In der Ticketakte steuert **„Im Kundenportal“** jedes Ticket einzeln: **Automatisch** (sichtbar,
   wenn es nach dem Stichtag entstand), **Freigegeben** (auch ein älteres Ticket) oder **Verborgen**
-  (nie sichtbar, auch nicht nach dem Stichtag). Verborgen ist richtig für Personalsachen,
+  (nie sichtbar, auch nicht nach dem Stichtag und auch nicht über den Statuslink). Verborgen ist
+  richtig für Personalsachen,
   Zugangsdaten in der Beschreibung oder interne Alarme.
 - Im Portal erscheinen nur **öffentliche** Kommentare, nie interne Notizen, Zeiten oder
   Zuständige. Mitarbeiter-Antworten stehen dort unter unserem Namen, nicht unter deinem.

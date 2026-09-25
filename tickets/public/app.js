@@ -2042,6 +2042,7 @@ function eventTextFor(e) {
   if (e.kind === "mail_attachment_rejected") return `Anhang „${p.filename}“ nicht übernommen: Inhalt passt nicht zur Dateiendung`;
   if (e.kind === "portal_created") return `Über das Kundenportal angelegt${p.contactName ? ` von ${p.contactName}` : ""}`;
   if (e.kind === "portal_visible") return p.to ? "Im Kundenportal sichtbar gemacht" : "Im Kundenportal wieder unsichtbar gemacht";
+  if (e.kind === "mail_unverified") return "E-Mail mit nicht verifiziertem Absender angehängt (keine Statusänderung)";
   if (e.kind === "portal_mode") return `Im Kundenportal: ${PORTAL_MODE_LABELS[p.from] || p.from} → ${PORTAL_MODE_LABELS[p.to] || p.to}`;
   if (e.kind === "folgevorgang") return p.neu ? `Kundenantwort nach Abschluss: Folgevorgang T-${p.neu} angelegt` : `Folgevorgang zu T-${p.von} (${p.grund || "Antwort des Kunden"})`;
   if (e.kind === "sla_reset") return `Lösungsfrist nach Wiedereröffnung neu berechnet (bis ${fmtDate(p.neu)})`;
@@ -2393,7 +2394,7 @@ async function renderTicketDetail(id) {
           <div class="card-head"><h2 class="card-title" id="h-comm">Kommunikation <span class="muted">(${t.comments.length})</span></h2></div>
           <div class="stack stack-sm" id="comments-list">
             ${t.comments.length === 0 ? `<p class="muted">Noch keine Kommentare.</p>` : t.comments.map((c) => `<div class="comment ${c.internal ? "is-internal" : ""}">
-              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}${c.origin === "portal" ? ` <span class="badge badge-info">über Kundenportal</span>` : ""}</div>
+              <div class="comment-meta"><strong>${escapeHtml(c.authorName)}</strong><span>${fmtDate(c.createdAt)}</span>${c.internal ? `<span class="badge">intern</span>` : `<span class="badge badge-info">öffentlich</span>${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? ` <span class="muted small">— für den Kunden im Portal sichtbar</span>` : ""}`}${c.origin === "portal" ? ` <span class="badge badge-info">über Kundenportal</span>` : ""}${c.origin === "mail_unverified" ? ` <span class="badge badge-warn">! Absender nicht verifiziert</span>` : ""}</div>
               <div class="comment-body">${escapeHtml(c.body)}</div>
               ${c.attachments && c.attachments.length ? `<ul class="file-list file-list-sm">${c.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>` : ""}
             </div>`).join("")}

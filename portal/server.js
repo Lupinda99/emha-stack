@@ -580,6 +580,9 @@ function createApp(options = {}) {
       return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
     }
     RL.allow(db, replyBucket, REPLY_LIMITS);
+    // Legt tickets für die Antwort einen Folgevorgang an, zählt der auch als neuer Vorgang
+    // (Kontingent "neue Vorgänge", Opus-Review portal-rechte).
+    if (r.data && r.data.followUp) RL.allow(db, `portal-ticket:${req.portalSession.contact_id}`, TICKET_LIMITS);
     bookUpload(req, files);
     audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind: "ticket_reply", ip: req.ip });
     res.status(201).json(r.data);

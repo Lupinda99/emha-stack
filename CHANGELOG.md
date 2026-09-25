@@ -250,6 +250,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   jetzt ab. Die Adresse eines Portal-Kontakts ändert nur `customers.portal`, danach enden alle
   Portal-Sitzungen und die alte Adresse bekommt einen Hinweis. Zusammenführen entzieht den
   Kontakten der Quelle den Portalzugang. Das Protokoll nennt Portalzugang-Änderungen.
+- **tickets** Mail-Eingang: „dieselbe Domain wie ein Kontakt“ gilt nicht mehr für Freemail;
+  eine Antwort mit nicht authentifiziertem Absender hängt nur markiert an, ohne Statuswirkung.
+  Ein im Portal verborgenes Ticket zeigt auch der Statuslink nicht.
 - **tickets/portal** Absender im Portal: „Sie“ nur für den lesenden Kontakt, Kollegen mit Namen,
   Mail-Dritte als „Weitere Person“ statt unter dem Namen des Melders.
 - **portal** Upload-Tagesbudget erst nach Annahme gebucht; `/api/public-config` zwischengespeichert

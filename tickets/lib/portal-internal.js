@@ -154,6 +154,7 @@ function registerPortalRoutes(
     const author = c.author;
     const a = String(author || "").trim().toLowerCase();
     const me = String(ctx.email || "").trim().toLowerCase();
+    if (c.origin === "mail_unverified") return "Absender nicht bestätigt";
     if (c.origin === "portal") {
       if (c.origin_contact_id && String(c.origin_contact_id) === String(ctx.contactId)) return "Sie";
       return String(author || "").trim().slice(0, 200) || "Weitere Person";

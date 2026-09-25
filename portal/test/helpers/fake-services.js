@@ -184,7 +184,7 @@ async function startTickets(state) {
         return;
       }
       res.statusCode = 201;
-      res.end(JSON.stringify({ ok: true }));
+      res.end(JSON.stringify(state.replyFollowUp ? { ok: true, followUp: true, ref: "fake-follow-up-ref", label: "T-9002" } : { ok: true }));
       return;
     }
     res.statusCode = 404;

@@ -306,7 +306,9 @@ app.use(async (req, res, next) => {
   try {
     req.rolePerms = await stackPerms.permissionsFor(headerUtf8(req, "X-Authentik-Username"));
   } catch {
-    req.rolePerms = null;
+    // Fail-closed (Opus-Review portal-rechte): ein Fehler beim Laden heißt "gesperrt", nie die
+    // offenere Gruppenlogik.
+    req.rolePerms = { source: "gesperrt", roles: [], permissions: new Set(), reason: "fehler" };
   }
   next();
 });

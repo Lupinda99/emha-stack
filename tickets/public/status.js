@@ -19,6 +19,11 @@ const STATUS_SIGN = { neu: "•", offen: "›", wartet_kunde: "…", geloest: "�
 
 function render(data) {
   document.title = `${data.label} — Stand Ihrer Anfrage`;
+  // Verborgenes Ticket (tickets.portal_hidden): nur Nummer und ein neutraler Hinweis.
+  if (data.hidden) {
+    main.innerHTML = `<div class="empty-state"><h1>${escapeHtml(data.label)}</h1><p>${escapeHtml(data.message || "")}</p></div>`;
+    return;
+  }
   main.innerHTML = `
     <div class="card">
       <div class="status-head">

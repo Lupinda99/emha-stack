@@ -1030,3 +1030,18 @@ test("Mandantengrenze: Kunde A erreicht über keine Portal-Route Vorgänge, Anh�
   state.tickets.delete("ref-a");
   state.tickets.delete("ref-b");
 });
+
+test("Antwort, die bei tickets einen Folgevorgang anlegt, zählt auch als neuer Vorgang", async () => {
+  const { cookie, csrfToken } = await authedSession();
+  state.tickets.set("closed-ref", { customerId: "cust-1", contactCentralId: "contact-1", summary: { ref: "closed-ref" }, description: "", messages: [] });
+  state.replyFollowUp = true;
+  try {
+    const r = await multipartCall("/api/tickets/closed-ref/replies", { fields: { body: "wieder kaputt" }, cookie, csrfToken });
+    assert.equal(r.status, 201);
+    assert.equal(r.data.followUp, true);
+  } finally {
+    state.replyFollowUp = false;
+    state.tickets.delete("closed-ref");
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket = 'portal-ticket:contact-1'").get().n, 1);
+});
