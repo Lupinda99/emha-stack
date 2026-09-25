@@ -1,6 +1,7 @@
 // SLA-Bericht als PDF — "für den Monatsbericht an den Kunden" (Brief, Punkt 6). Ein Stream statt
 // eines Puffers im Speicher, gleiches Muster wie doku/know's pdfkit-Exporte.
 const PDFDocument = require("pdfkit");
+const { fmtDateTime } = require("./time");
 
 function fmtPct(v) {
   return v == null ? "—" : v.toFixed(2) + " %";
@@ -31,7 +32,7 @@ function renderSlaPdf(res, report, { branding = null, drawLogos = null } = {}) {
   doc.moveDown(0.3);
   doc.fontSize(11).fillColor("#555").text(report.customerName || "Gesamter Stack");
   doc.text(report.periodLabel);
-  doc.text(`Erstellt am ${new Date(report.generatedAt).toLocaleString("de-DE")}`);
+  doc.text(`Erstellt am ${fmtDateTime(report.generatedAt)}`);
   doc.fillColor("#000");
   doc.moveDown(1);
 
@@ -45,8 +46,8 @@ function renderSlaPdf(res, report, { branding = null, drawLogos = null } = {}) {
       doc.moveDown(0.2);
       doc.fontSize(9).fillColor("#555");
       for (const inc of m.incidents) {
-        const start = new Date(inc.startedAt).toLocaleString("de-DE");
-        const end = inc.resolvedAt ? new Date(inc.resolvedAt).toLocaleString("de-DE") : "andauernd";
+        const start = fmtDateTime(inc.startedAt);
+        const end = inc.resolvedAt ? fmtDateTime(inc.resolvedAt) : "andauernd";
         const dur = inc.resolvedAt ? fmtDuration(inc.resolvedAt - inc.startedAt) : "—";
         doc.text(`${start} – ${end}  (${dur})${inc.isConsequence ? "  · Folge" : ""}${inc.cause ? "  · " + inc.cause : ""}`);
       }

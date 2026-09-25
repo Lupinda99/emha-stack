@@ -20,7 +20,9 @@ Mitarbeitern zur Verfügung.
    und acht Blacklists parallel; oben die Befunde (kritisch/Warnung/Hinweis, immer mit Wort).
 3. Ergebnis als Text oder PDF-Bericht herunterladen und dem Kunden weitergeben.
 4. **SSL-Watchlist**: Domains mit Kunde hinterlegen; lookup prüft stündlich Zertifikat bzw.
-   Domain-Ablauf, „Bericht für Gruppe" erzeugt den Wochenbericht je Kunde.
+   Domain-Ablauf (erster Lauf 5 min nach dem Start), „Bericht für Gruppe" erzeugt den Bericht je
+   Kunde sofort. Der automatische Wochenbericht aller Einträge merkt sich seinen letzten Lauf in
+   `digest-state.json` und holt einen fälligen Lauf auch nach einem Neustart nach.
 
 ## Funktionen
 
@@ -38,11 +40,14 @@ Mitarbeitern zur Verfügung.
 - **SSL-Watchlist**: gruppiert nach Kunde; Kunden aus dem Kundenstamm per Auswahlfeld (Freitext
   bleibt möglich). Einträge von Kunden mit Status „inaktiv" sind ausgeblendet, bis „Inaktive
   Kunden zeigen" gesetzt ist; Kunden im Papierkorb erscheinen nicht. Der Gruppenname ist der
-  aktuelle Kundenname.
+  aktuelle Kundenname. Ein aus dem Kundenstamm gewählter Kunde wird beim Hinzufügen geprüft
+  (unbekannt oder im Papierkorb → abgelehnt). Entfernen nur nach Rückfrage; ein daraus angelegter
+  status-Monitor bleibt bestehen.
 - **Dauerhaft überwachen** (nur Administratoren): legt aus einem Watchlist-Eintrag in status einen
   Zertifikats- bzw. Domain-Ablauf-Monitor an (mit Kunde, falls aus dem Kundenstamm gewählt). Danach
   zeigt die Zeile „In status überwacht" mit Link auf den Monitor; Warnungen laufen dann über die
-  Alarmkanäle von status. Gibt es den Monitor schon, wird nur verknüpft.
+  Alarmkanäle von status. Gibt es den Monitor für denselben Kunden schon, wird nur verknüpft. Der
+  Knopf startet nur die Übernahme, keinen Bericht.
 
 Alle Prüfungen laufen einzeln und mit harter Zeitgrenze; keine Bereichs- oder Massen-Scans.
 DNS-Abfragen laufen über Node-Bordmittel, nie über eine Shell.
@@ -58,8 +63,12 @@ Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET
 
 ## Datenhaltung und Backup
 
-Volume `lookup_data`: Watchlist (`watchlist.json`) und Verlauf. Im stackweiten Backup. Die
-zuletzt geprüften Hosts merkt sich nur der Browser (nie an den Server gesendet).
+Volume `lookup_data`: Watchlist (`watchlist.json`), Verlauf (`history.json`, die neuesten 500
+Prüfungen) und der Zeitpunkt des letzten Wochenberichts (`digest-state.json`). Im stackweiten
+Backup. Der Verlauf wird im Speicher gehalten und gebündelt asynchron geschrieben (höchstens ca.
+2 s Verzug, beim Herunterfahren sofort) — ein harter Absturz kann die letzten Sekunden verlieren.
+Ein Umbau auf SQLite ist offen. Die zuletzt geprüften Hosts merkt sich nur der Browser (nie an
+den Server gesendet).
 
 ## Demo-Daten
 

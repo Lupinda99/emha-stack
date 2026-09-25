@@ -13,17 +13,20 @@
       return;
     }
     const opts = [["0", "Unbegrenzt (Standard)"], ["30", "Nach 30 Tagen"], ["90", "Nach 90 Tagen"], ["365", "Nach 365 Tagen"]];
+    // Nur Administratoren dürfen speichern (der Server prüft es ebenfalls) — alle anderen sehen die
+    // Werte schreibgeschützt mit Hinweis.
+    const ro = s.can_edit ? "" : " disabled";
     document.getElementById("d").innerHTML = `
       <div class="create-fields">
         <label for="s-retention">Roh-IP-Adressen löschen</label>
-        <select id="s-retention">${opts.map(([v, l]) => `<option value="${v}" ${s.ip_retention_days === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-        <p class="muted">Betrifft nur die rohe IP + exakte Koordinaten älterer Treffer. Land/Stadt/Provider bleiben erhalten.</p>
+        <select id="s-retention"${ro}>${opts.map(([v, l]) => `<option value="${v}" ${s.ip_retention_days === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+        <p class="muted">Leert bei älteren Treffern die rohe IP, exakte und GPS-Koordinaten sowie die Geräte-Merkmale des Browsers, dazu die IP-Adressen der Besucher. Land, Stadt, Provider, Browser und Betriebssystem bleiben für die Auswertung erhalten.</p>
         <label for="s-privacy">Datenschutztext (öffentlich unter /datenschutz)</label>
-        <textarea id="s-privacy" rows="8">${esc(s.privacy_text || "")}</textarea>
-        <div class="create-actions"><button type="button" class="btn btn-primary" id="s-save">Speichern</button></div>
+        <textarea id="s-privacy" rows="8"${ro}>${esc(s.privacy_text || "")}</textarea>
+        ${s.can_edit ? `<div class="create-actions"><button type="button" class="btn btn-primary" id="s-save">Speichern</button></div>` : `<p class="muted">Nur Administratoren können diese Einstellungen ändern.</p>`}
         <div id="s-result"></div>
       </div>`;
-    document.getElementById("s-save").addEventListener("click", async () => {
+    document.getElementById("s-save")?.addEventListener("click", async () => {
       try {
         await g.api("PUT", "/api/settings", { ip_retention_days: document.getElementById("s-retention").value, privacy_text: document.getElementById("s-privacy").value });
         document.getElementById("s-result").innerHTML = `<p class="muted">Gespeichert.</p>`;

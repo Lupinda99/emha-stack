@@ -973,23 +973,10 @@ function openDialog(html, options = {}) {
   return overlay;
 }
 
-// Never window.confirm()/alert() — those are native, block the whole tab (including any script
-// trying to read the page, browser automation included) until a human clicks them, and don't
-// match the rest of the app's look. Same .overlay/.dialog-card as every other dialog here.
-function confirmDialog(message) {
-  return new Promise((resolve) => {
-    const overlay = openDialog(`
-      <h2>Bestätigen</h2>
-      <p>${escapeHtml(message)}</p>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost" id="confirm-no">Abbrechen</button>
-        <button type="button" class="btn btn-danger" id="confirm-yes">Löschen</button>
-      </div>
-    `);
-    const finish = (result) => { overlay.remove(); resolve(result); };
-    overlay.querySelector("#confirm-no").addEventListener("click", () => finish(false));
-    overlay.querySelector("#confirm-yes").addEventListener("click", () => finish(true));
-  });
+// Rückfragen laufen über den zentralen Baustein /shared/dialog.js (Bauregel 22) — keine
+// app-eigene Kopie mehr. Die Hülle bleibt nur, damit die Aufrufstellen kurz bleiben.
+function confirmDialog(message, options = {}) {
+  return window.stackDialog.confirm(message, { title: "Bestätigen", confirmLabel: "Löschen", ...options });
 }
 
 // Every dialog across the app (monitor, heartbeat, maintenance window, incident, public page)
@@ -1113,7 +1100,7 @@ function dependsOnOptionsHtml(monitors, excludeId, selectedId) {
 async function openMonitorDialog(monitor) {
   // Für „Hängt ab von" gebraucht — vor dem Öffnen laden, damit das Formular gleich vollständig
   // dasteht statt nachträglich zu springen.
-  const allMonitors = (await api("/api/monitors")).monitors;
+  const allMonitors = (await api("/api/monitors?summary=0")).monitors;
   const overlay = openDialog(`
     <h2>${monitor ? "Monitor bearbeiten" : "Neuer Monitor"}</h2>
     <form id="monitor-form" class="field-group">
@@ -1537,11 +1524,12 @@ const LOG_KIND_LABELS = {
   assign: "Zuständigkeit geändert",
   escalate: "Eskaliert",
   ticket: "Ticketbezug geändert",
+  deleted: "Monitor gelöscht",
 };
 
 async function renderAlerts() {
   const [channels, rules, log, emailInfo, monitorsData] = await Promise.all([
-    api("/api/alert-channels"), api("/api/alert-rules"), api("/api/alert-log"), api("/api/alerts/email-available"), api("/api/monitors?locked=false"),
+    api("/api/alert-channels"), api("/api/alert-rules"), api("/api/alert-log"), api("/api/alerts/email-available"), api("/api/monitors?locked=false&summary=0"),
   ]);
   const monitors = monitorsData.monitors;
   view.innerHTML = `
@@ -1574,7 +1562,7 @@ async function renderAlerts() {
           .map((r) => {
             const monitor = monitors.find((m) => m.id === r.monitorId);
             const channel = channels.channels.find((c) => c.id === r.channelId);
-            return `<tr><td>${monitor ? escapeHtml(monitor.name) : "Alle Monitore"}</td><td>${channel ? escapeHtml(channel.name) : "—"}</td><td>${r.escalateAfterMinutes ? r.escalateAfterMinutes + " min" : "—"}</td><td>${r.repeatMinutes ? r.repeatMinutes + " min" : "—"}</td><td>${me.isAdmin ? `<button class="btn btn-sm rule-delete-btn" data-id="${r.id}">Löschen</button>` : ""}</td></tr>`;
+            return `<tr><td>${monitor ? escapeHtml(monitor.name) : "Alle Monitore"}</td><td>${channel ? escapeHtml(channel.name) : "—"}</td><td>${r.escalateAfterMinutes ? r.escalateAfterMinutes + " min" : "—"}</td><td>${r.repeatMinutes ? r.repeatMinutes + " min" : "—"}</td><td>${me.isAdmin ? `<button class="btn btn-sm rule-edit-btn" data-id="${r.id}">Bearbeiten</button> <button class="btn btn-sm rule-delete-btn" data-id="${r.id}">Löschen</button>` : ""}</td></tr>`;
           })
           .join("")}
       </tbody></table></div>`
@@ -1611,8 +1599,33 @@ async function renderAlerts() {
     })
   );
   if (me.isAdmin) {
-    view.querySelectorAll(".ch-delete-btn").forEach((btn) => btn.addEventListener("click", async () => { await api(`/api/alert-channels/${btn.dataset.id}`, { method: "DELETE" }); renderAlerts(); }));
-    view.querySelectorAll(".rule-delete-btn").forEach((btn) => btn.addEventListener("click", async () => { await api(`/api/alert-rules/${btn.dataset.id}`, { method: "DELETE" }); renderAlerts(); }));
+    // Löschen nur nach Rückfrage (Bauregel 22) — ein gelöschter Kanal nimmt seine Regeln mit.
+    view.querySelectorAll(".ch-delete-btn").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const ch = channels.channels.find((c) => String(c.id) === btn.dataset.id);
+        if (!(await confirmDialog(`Kanal „${ch ? ch.name : ""}“ löschen? Alle Regeln, die ihn benutzen, werden mit gelöscht.`))) return;
+        try {
+          await api(`/api/alert-channels/${btn.dataset.id}`, { method: "DELETE" });
+          renderAlerts();
+        } catch (err) {
+          announceError(err.message);
+        }
+      })
+    );
+    view.querySelectorAll(".rule-delete-btn").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (!(await confirmDialog("Alarmregel löschen? Der Kanal wird für diese Monitore dann nicht mehr benachrichtigt."))) return;
+        try {
+          await api(`/api/alert-rules/${btn.dataset.id}`, { method: "DELETE" });
+          renderAlerts();
+        } catch (err) {
+          announceError(err.message);
+        }
+      })
+    );
+    view.querySelectorAll(".rule-edit-btn").forEach((btn) =>
+      btn.addEventListener("click", () => openRuleDialog(monitors, channels.channels, rules.rules.find((r) => String(r.id) === btn.dataset.id)))
+    );
     const addChBtn = document.getElementById("add-channel-btn");
     if (addChBtn) addChBtn.addEventListener("click", () => openChannelDialog(emailInfo.available));
     const addRuleBtn = document.getElementById("add-rule-btn");
@@ -1660,17 +1673,22 @@ function openChannelDialog(emailAvailable) {
   });
 }
 
-function openRuleDialog(monitors, channels) {
+// Anlegen und Bearbeiten (PUT) im selben Dialog. Quittierte Alarme und Alarme im Wartungsfenster
+// werden weder wiederholt noch eskaliert — das steht als Hinweis im Formular.
+function openRuleDialog(monitors, channels, rule = null) {
+  const sel = (a, b) => (a != null && String(a) === String(b) ? " selected" : "");
   const overlay = openDialog(`
-    <h2>Neue Alarmregel</h2>
+    <h2>${rule ? "Alarmregel bearbeiten" : "Neue Alarmregel"}</h2>
     <form id="rule-form" class="field-group">
-      ${field(`<label for="rule-monitor">Monitor</label>`, `<select id="rule-monitor"><option value="">Alle Monitore</option>${monitors.map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("")}</select>`)}
-      ${field(`<label for="rule-channel">Kanal</label>`, `<select id="rule-channel">${channels.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>`)}
-      ${field(`<label for="rule-escalate">Eskalation nach (Minuten, optional)</label>`, `<input id="rule-escalate" type="number" min="1">`)}
-      ${field(`<label for="rule-repeat">Wiederholung alle (Minuten, optional)</label>`, `<input id="rule-repeat" type="number" min="1">`)}
+      ${field(`<label for="rule-monitor">Monitor</label>`, `<select id="rule-monitor"><option value="">Alle Monitore</option>${monitors.map((m) => `<option value="${m.id}"${sel(rule && rule.monitorId, m.id)}>${escapeHtml(m.name)}</option>`).join("")}</select>`)}
+      ${field(`<label for="rule-channel">Kanal</label>`, `<select id="rule-channel">${channels.map((c) => `<option value="${c.id}"${sel(rule && rule.channelId, c.id)}>${escapeHtml(c.name)}</option>`).join("")}</select>`)}
+      ${field(`<label for="rule-escalate">Eskalation nach (Minuten, optional)</label>`, `<input id="rule-escalate" type="number" min="1" max="10080" step="1" value="${rule && rule.escalateAfterMinutes ? rule.escalateAfterMinutes : ""}">`)}
+      ${field(`<label for="rule-repeat">Wiederholung alle (Minuten, optional)</label>`, `<input id="rule-repeat" type="number" min="1" max="10080" step="1" value="${rule && rule.repeatMinutes ? rule.repeatMinutes : ""}">`)}
+      <p class="muted">Quittierte Alarme und Alarme im Wartungsfenster werden weder wiederholt noch eskaliert.</p>
+      <p id="rule-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="rule-cancel">Abbrechen</button>
-        <button type="submit" class="btn btn-primary">Anlegen</button>
+        <button type="submit" class="btn btn-primary">${rule ? "Speichern" : "Anlegen"}</button>
       </div>
     </form>
   `);
@@ -1683,9 +1701,15 @@ function openRuleDialog(monitors, channels) {
       escalateAfterMinutes: document.getElementById("rule-escalate").value ? Number(document.getElementById("rule-escalate").value) : null,
       repeatMinutes: document.getElementById("rule-repeat").value ? Number(document.getElementById("rule-repeat").value) : null,
     };
-    await api("/api/alert-rules", { method: "POST", body });
-    overlay.remove();
-    renderAlerts();
+    try {
+      if (rule) await api(`/api/alert-rules/${rule.id}`, { method: "PUT", body });
+      else await api("/api/alert-rules", { method: "POST", body });
+      overlay.remove();
+      renderAlerts();
+    } catch (err) {
+      overlay.querySelector("#rule-error").textContent = err.message;
+      announceError(err.message);
+    }
   });
 }
 
@@ -1695,7 +1719,7 @@ const INCIDENT_STATUS_LABELS = { investigating: "Wird untersucht", identified: "
 
 async function renderMaintenance() {
   await loadCustomers();
-  const [windows, incidents, monitorsData] = await Promise.all([api("/api/maintenance"), api("/api/incidents/manual"), api("/api/monitors?locked=false")]);
+  const [windows, incidents, monitorsData] = await Promise.all([api("/api/maintenance"), api("/api/incidents/manual"), api("/api/monitors?locked=false&summary=0")]);
   view.innerHTML = `
     <section class="card">
       <div class="toolbar"><h2 style="margin:0;">Wartungsfenster</h2><span class="spacer"></span>${me.isAdmin ? `<button class="btn btn-primary" id="add-window-btn">+ Fenster</button>` : ""}</div>
@@ -1708,7 +1732,7 @@ async function renderMaintenance() {
             (w) => `<tr>
           <td>${escapeHtml(w.title)}</td>
           <td>${w.kind === "once" ? "Einmalig" : "Wöchentlich"}</td>
-          <td>${w.kind === "once" ? `${fmtDate(w.startTs)} – ${fmtDate(w.endTs)}` : `${WEEKDAYS[w.weekday]}, ${String(Math.floor(w.startMinute / 60)).padStart(2, "0")}:${String(w.startMinute % 60).padStart(2, "0")} (${w.durationMinutes} min)`}</td>
+          <td>${w.kind === "once" ? `${fmtDate(w.startTs)} – ${fmtDate(w.endTs)}` : `${WEEKDAYS[w.weekday]}, ${String(Math.floor(w.startMinute / 60)).padStart(2, "0")}:${String(w.startMinute % 60).padStart(2, "0")} (${w.durationMinutes} min)${w.tz === "UTC" ? " UTC" : ""}`}</td>
           <td>${w.active ? `<span class="badge badge-info">läuft</span>` : ""}</td>
           <td>${me.isAdmin ? `<button class="btn btn-sm win-delete-btn" data-id="${w.id}">Löschen</button>` : ""}</td>
         </tr>`
@@ -1736,7 +1760,17 @@ async function renderMaintenance() {
   if (me.isAdmin) {
     document.getElementById("add-window-btn")?.addEventListener("click", () => openWindowDialog(monitorsData.monitors));
     document.getElementById("add-incident-btn")?.addEventListener("click", () => openIncidentDialog());
-    view.querySelectorAll(".win-delete-btn").forEach((btn) => btn.addEventListener("click", async () => { await api(`/api/maintenance/${btn.dataset.id}`, { method: "DELETE" }); renderMaintenance(); }));
+    view.querySelectorAll(".win-delete-btn").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (!(await confirmDialog("Wartungsfenster löschen? Störungen in diesem Zeitraum lösen danach wieder Alarme aus."))) return;
+        try {
+          await api(`/api/maintenance/${btn.dataset.id}`, { method: "DELETE" });
+          renderMaintenance();
+        } catch (err) {
+          announceError(err.message);
+        }
+      })
+    );
     view.querySelectorAll(".inc-update-btn").forEach((btn) => btn.addEventListener("click", () => openIncidentUpdateDialog(Number(btn.dataset.id))));
   }
 }
@@ -1770,7 +1804,7 @@ function openWindowDialog(monitors) {
     } else {
       fieldsEl.innerHTML =
         field(`<label for="win-weekday">Wochentag</label>`, `<select id="win-weekday">${WEEKDAYS.map((d, i) => `<option value="${i}">${d}</option>`).join("")}</select>`) +
-        field(`<label for="win-time">Beginn (UTC)</label>`, `<input id="win-time" type="time" required value="02:00">`) +
+        field(`<label for="win-time">Beginn (Ortszeit Deutschland)</label>`, `<input id="win-time" type="time" required value="02:00">`) +
         field(`<label for="win-duration">Dauer (Minuten)</label>`, `<input id="win-duration" type="number" min="1" required value="60">`);
     }
   }
@@ -1788,6 +1822,7 @@ function openWindowDialog(monitors) {
       const [h, min] = document.getElementById("win-time").value.split(":").map(Number);
       body.startMinute = h * 60 + min;
       body.durationMinutes = Number(document.getElementById("win-duration").value);
+      body.tz = "Europe/Berlin";
     }
     try {
       await api("/api/maintenance", { method: "POST", body });
@@ -1849,7 +1884,7 @@ function openIncidentUpdateDialog(id) {
 // --- Kunden-Seiten -----------------------------------------------------------------------------
 async function renderPublicPages() {
   await loadCustomers();
-  const [pages, monitorsData] = await Promise.all([api("/api/public-pages"), api("/api/monitors")]);
+  const [pages, monitorsData] = await Promise.all([api("/api/public-pages"), api("/api/monitors?summary=0")]);
   view.innerHTML = `
     <div class="toolbar" style="margin-bottom:var(--space-4);"><span class="spacer"></span>${me.isAdmin ? `<button class="btn btn-primary" id="add-page-btn">+ Kunden-Statusseite</button>` : ""}</div>
     <div id="pages-body"></div>
@@ -1907,6 +1942,8 @@ function openPageDialog(monitors) {
         `<div class="chips" id="page-monitor-chips">${monitors.map((m) => `<label class="chip"><input type="checkbox" value="${m.id}" style="margin-right:5px;">${escapeHtml(m.name)}</label>`).join("")}</div>`
       )}
       <label class="check"><input type="checkbox" id="page-operator-logo" checked> Logo des IT-Betriebs zeigen („betreut von …“)</label>
+      <p class="muted">Nur Monitore dieses Kunden oder ohne Kunde (gemeinsame Infrastruktur) lassen sich zeigen.</p>
+      <p id="page-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="page-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">Anlegen</button>
@@ -1923,9 +1960,15 @@ function openPageDialog(monitors) {
       monitorIds,
       showOperatorLogo: document.getElementById("page-operator-logo").checked,
     };
-    await api("/api/public-pages", { method: "POST", body });
-    overlay.remove();
-    renderPublicPages();
+    try {
+      await api("/api/public-pages", { method: "POST", body });
+      overlay.remove();
+      renderPublicPages();
+    } catch (err) {
+      // z. B. „Monitor gehört zu einem anderen Kunden als die Statusseite"
+      overlay.querySelector("#page-error").textContent = err.message;
+      announceError(err.message);
+    }
   });
 }
 
@@ -1954,6 +1997,21 @@ function openPageLogoDialog(page) {
 }
 
 // --- Berichte (SLA) -----------------------------------------------------------------------------
+// Kalendermonat bzw. Kalenderquartal vor dem aktuellen, in Ortszeit — kein rollierender Zeitraum
+// (Audit A6). `to` ist exklusiv: der Erste des Folgemonats, 00:00.
+function slaPresetRange(preset, now = new Date()) {
+  if (preset === "quarter") {
+    const q = Math.floor(now.getMonth() / 3);
+    return { from: new Date(now.getFullYear(), (q - 1) * 3, 1).getTime(), to: new Date(now.getFullYear(), q * 3, 1).getTime() };
+  }
+  return { from: new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime(), to: new Date(now.getFullYear(), now.getMonth(), 1).getTime() };
+}
+function slaPresetLabel(preset) {
+  const { from } = slaPresetRange(preset);
+  const d = new Date(from);
+  return preset === "quarter" ? `Q${Math.floor(d.getMonth() / 3) + 1} ${d.getFullYear()}` : d.toLocaleDateString("de-DE", { month: "long", year: "numeric" });
+}
+
 async function renderReports() {
   await loadCustomers();
   view.innerHTML = `
@@ -1963,7 +2021,7 @@ async function renderReports() {
         ${field(`<label for="sla-customer">Kunde</label>`, `<select id="sla-customer">${customerOptionsHtml(null)}</select>`)}
         ${field(
           `<label for="sla-preset">Zeitraum</label>`,
-          `<select id="sla-preset"><option value="month">Letzter Monat</option><option value="quarter">Letztes Quartal</option><option value="custom">Frei wählen</option></select>`
+          `<select id="sla-preset"><option value="month">Letzter Kalendermonat (${escapeHtml(slaPresetLabel("month"))})</option><option value="quarter">Letztes Kalenderquartal (${escapeHtml(slaPresetLabel("quarter"))})</option><option value="custom">Frei wählen</option></select>`
         )}
         <div id="sla-custom-range" class="hidden">
           ${field(`<label for="sla-from">Von</label>`, `<input id="sla-from" type="date">`)}
@@ -1983,18 +2041,17 @@ async function renderReports() {
   presetSelect.addEventListener("change", () => customRange.classList.toggle("hidden", presetSelect.value !== "custom"));
 
   function computeRange() {
-    const now = new Date();
     if (presetSelect.value === "custom") {
-      return { from: new Date(document.getElementById("sla-from").value).getTime(), to: new Date(document.getElementById("sla-to").value).getTime() };
+      // "YYYY-MM-DD" als Ortszeit lesen (new Date("2026-08-01") wäre UTC-Mitternacht) und den
+      // Bis-Tag einschließen: `to` ist exklusiv, also Beginn des Folgetags.
+      const local = (value) => {
+        const [y, m, d] = String(value).split("-").map(Number);
+        return new Date(y, m - 1, d);
+      };
+      const toDay = local(document.getElementById("sla-to").value);
+      return { from: local(document.getElementById("sla-from").value).getTime(), to: new Date(toDay.getFullYear(), toDay.getMonth(), toDay.getDate() + 1).getTime() };
     }
-    if (presetSelect.value === "quarter") {
-      const to = now.getTime();
-      const from = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()).getTime();
-      return { from, to };
-    }
-    const to = now.getTime();
-    const from = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()).getTime();
-    return { from, to };
+    return slaPresetRange(presetSelect.value);
   }
 
   const slaError = document.getElementById("sla-error");

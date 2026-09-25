@@ -275,6 +275,26 @@ const MIGRATIONS = [
       db.exec(`ALTER TABLE incidents ADD COLUMN consequence_of_id INTEGER REFERENCES monitors(id) ON DELETE SET NULL;`);
     },
   },
+  {
+    // Tiefe-Runde 2026-09-26 (Audit A6): compact() hatte keinen Wasserstand und addierte stündlich
+    // alle Rohprüfungen der letzten 30 Tage erneut auf checks_hourly. Stunden mit vorhandenen
+    // Rohzeilen werden exakt neu aufgebaut, ältere auf die mögliche Prüfzahl normiert (Verhältnis
+    // bleibt), danach gilt der Wasserstand `meta.compacted_until` (lib/availability.js).
+    version: 10,
+    up: (db) => {
+      db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
+      require("./availability").repairHourly(db);
+    },
+  },
+  {
+    // Wöchentliche Wartungsfenster rechnen ab jetzt in einer Zeitzone (Standard Europe/Berlin statt
+    // UTC). Bestehende Fenster wurden in UTC eingegeben und behalten deshalb 'UTC' — nichts
+    // verschiebt sich still. Neue Fenster bekommen 'Europe/Berlin' (server.js).
+    version: 11,
+    up: (db) => {
+      db.exec(`ALTER TABLE maintenance_windows ADD COLUMN tz TEXT NOT NULL DEFAULT 'UTC';`);
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne

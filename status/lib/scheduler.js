@@ -28,7 +28,7 @@ function emitTransitionEvent(db, monitor, transition, detail, now) {
     type,
     ts: now,
     customerId: customer ? customer.central_id || null : null,
-    subject: { type: monitor.kind === "heartbeat" ? "backup" : "monitor", id: String(monitor.id), label: monitor.name, url: `${PUBLIC_BASE_URL}/#/monitors?monitor=${monitor.id}` },
+    subject: { type: monitor.kind === "heartbeat" ? "backup" : "monitor", id: String(monitor.id), label: monitor.name, url: monitorUrl(monitor.id) },
     // Gekappt, nicht durchgereicht: `validateEvent()` verwirft ein Ereignis, dessen `data` über
     // 4 KB liegt, komplett und still (docs/plans/2026-09-22-review1-sicherheit.md, A14). Ein
     // Checker-Detail kann lang werden (Whois-Antwort, DNS-Diff) — dann wäre ausgerechnet der
@@ -43,6 +43,17 @@ function shortDetail(detail) {
   const text = String(detail).trim();
   if (!text) return null;
   return text.length > 300 ? `${text.slice(0, 297)}…` : text;
+}
+
+function monitorUrl(monitorId) {
+  return `${PUBLIC_BASE_URL}/#/monitors?monitor=${monitorId}`;
+}
+
+// Eine gültige Quittierung (ohne Ablauf oder mit Ablauf in der Zukunft) — dieselbe Regel wie die
+// Attention Queue (lib/attention.js).
+function isAcked(db, monitorId, now) {
+  const row = db.prepare("SELECT until FROM alert_acks WHERE monitor_id = ?").get(monitorId);
+  return !!row && (row.until == null || row.until > now);
 }
 
 const TICK_MS = 20000;
@@ -130,12 +141,13 @@ function logSuppressed(db, monitor, consequence, now) {
 async function dispatchAlerts(db, monitor, kind, detail, now) {
   const rules = db.prepare("SELECT * FROM alert_rules WHERE monitor_id = ? OR monitor_id IS NULL").all(monitor.id);
   if (rules.length === 0) return;
-  let customerName = null;
-  if (monitor.customer_id) {
-    const c = db.prepare("SELECT name FROM customers WHERE id = ?").get(monitor.customer_id);
-    customerName = c ? c.name : null;
-  }
-  const event = { kind, monitorName: monitor.name, customerName, detail, ts: now };
+  const c = monitor.customer_id ? db.prepare("SELECT name, central_id FROM customers WHERE id = ?").get(monitor.customer_id) : null;
+  // Deep-Link und IDs in jede Nachricht (Alarm-Hygiene, Audit A6): aus Teams/Slack/Mail direkt in
+  // den Monitor springen, der generische Webhook bekommt dieselben Angaben maschinenlesbar.
+  const event = {
+    kind, monitorName: monitor.name, customerName: c ? c.name : null, detail, ts: now,
+    monitorId: monitor.id, customerCentralId: c ? c.central_id || null : null, url: monitorUrl(monitor.id),
+  };
   const logInsert = db.prepare("INSERT INTO alert_log (monitor_id, channel_id, kind, ts, success, detail) VALUES (?, ?, ?, ?, ?, ?)");
   for (const rule of rules) {
     const channel = db.prepare("SELECT * FROM alert_channels WHERE id = ? AND active = 1").get(rule.channel_id);
@@ -151,7 +163,7 @@ async function dispatchAlerts(db, monitor, kind, detail, now) {
 
 // Escalation/repeat reminders for incidents that are still open. Runs once per tick over all
 // currently-down/flapping monitors that have an escalate_after_minutes or repeat_minutes rule.
-async function runEscalations(db, now) {
+async function runEscalations(db, now, maintenanceWindows = loadActiveWindows(db)) {
   // Ein Kunde im Papierkorb bekommt keine Eskalationen mehr — offene Vorgänge bleiben stehen
   // (nichts wird gelöscht), aber es wird nichts Neues für sie gemeldet.
   const downMonitors = db
@@ -162,6 +174,11 @@ async function runEscalations(db, now) {
     // den man erinnern müsste. Ist der Eltern-Monitor inzwischen wieder da, zählt dieser Monitor ab
     // dem nächsten Tick wieder normal mit (kein Zustand hier gespeichert, jede Prüfung ist frisch).
     if (consequenceOf(db, monitor)) continue;
+    // Quittiert heißt: jemand kümmert sich — keine Wiederholung, keine Eskalation, bis die
+    // Quittierung abläuft oder der Monitor sich erholt (dann wird sie ohnehin gelöscht). Im
+    // Wartungsfenster ist die Störung erwartet und wird ebenfalls nicht weiter gemeldet.
+    if (isAcked(db, monitor.id, now)) continue;
+    if (isInMaintenance(maintenanceWindows, monitor.id, monitor.customer_id, now)) continue;
     const rules = db.prepare("SELECT * FROM alert_rules WHERE (monitor_id = ? OR monitor_id IS NULL) AND (escalate_after_minutes IS NOT NULL OR repeat_minutes IS NOT NULL)").all(monitor.id);
     if (rules.length === 0) continue;
     const incident = db.prepare("SELECT * FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id);
@@ -344,8 +361,10 @@ async function tick(db) {
   await runWithConcurrency(due, MAX_CONCURRENT, (m) =>
     evaluateMonitor(db, m, now, maintenanceWindows).catch((err) => console.error("check failed", m.id, err))
   );
-  await runEscalations(db, now).catch((err) => console.error("escalation sweep failed", err));
+  await runEscalations(db, now, maintenanceWindows).catch((err) => console.error("escalation sweep failed", err));
 
+  // compact() merkt sich selbst, bis zu welcher Stunde verdichtet ist (Wasserstand), und ist
+  // deshalb in jedem Tick unschädlich; der Stundentakt spart nur die Aufräum-DELETEs.
   const lastCompact = db.prepare("SELECT value FROM meta WHERE key = 'last_compact_at'").get();
   if (!lastCompact || now - Number(lastCompact.value) >= 60 * 60 * 1000) {
     compact(db, now);
@@ -358,4 +377,4 @@ function start(db) {
   return setInterval(() => tick(db).catch((err) => console.error("tick failed", err)), TICK_MS);
 }
 
-module.exports = { start, tick, evaluateMonitor, jitterMs, shouldAlertWarn, inFlight, acquire, release };
+module.exports = { start, tick, evaluateMonitor, runEscalations, jitterMs, shouldAlertWarn, inFlight, acquire, release };

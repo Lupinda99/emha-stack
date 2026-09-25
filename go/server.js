@@ -18,6 +18,7 @@ const { sameOriginGuard } = require("./lib/same-origin");
 const { BASE_URL, BRAND_NAME } = require("./lib/util");
 const { notify } = require("./lib/stack-mail");
 const { createDigestJob } = require("./lib/link-digest");
+const { runRetention: retentionPass } = require("./lib/retention");
 
 const app = express();
 
@@ -103,17 +104,9 @@ app.use((err, req, res, next) => {
 
 process.on("unhandledRejection", (err) => console.error("Unhandled rejection (request failed, service kept running):", err));
 
-// Daily IP-retention job (default off — user chose maximal retention): blanks ip/lat/lng on hits
-// older than N days while keeping the derived country/city/ASN.
-async function runRetention() {
-  const days = parseInt(await getSetting("ip_retention_days", "0"), 10);
-  if (!days) return;
-  const { rowCount } = await pool.query(
-    "UPDATE hits SET ip = NULL, lat = NULL, lng = NULL WHERE ip IS NOT NULL AND occurred_at < now() - ($1 || ' days')::interval",
-    [String(days)]
-  );
-  if (rowCount) console.log(`retention: cleared ip on ${rowCount} hits older than ${days}d`);
-}
+// Täglicher Aufbewahrungslauf (Standard aus): leert IP, Koordinaten, GPS und Geräte-Merkmale
+// älterer Treffer sowie die IPs der Besucher (lib/retention.js); Land/Stadt/ASN bleiben.
+const runRetention = () => retentionPass({ pool, getSetting }).catch((err) => console.error("retention failed", err));
 setInterval(runRetention, 24 * 3600 * 1000).unref();
 
 // Wöchentlicher Link-Bericht (Ausbau 2026-09-24, Paket H): kein eigener Sekret, nutzt
@@ -125,7 +118,7 @@ linkDigest.start();
 loadAsnDb();
 initDb()
   .then(() => {
-    runRetention().catch(() => {});
+    runRetention();
     app.listen(3000, () => console.log("go v2 listening on 3000"));
   })
   .catch((err) => {

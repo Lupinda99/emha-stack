@@ -54,6 +54,9 @@ speichern, eine Kalibrierseite hilft beim Ausrichten.
 [Kampagnen](app:go) macht Kurzlinks und QR-Codes und zählt, wer sie aufruft (Gerät, Land,
 UTM-Parameter), ohne fremde Tracking-Dienste. Kampagnen fassen Links zusammen, die Live-Ansicht
 zeigt Aufrufe in Echtzeit. Links können ein Passwort, ein Ablaufdatum oder ein Klick-Limit haben.
+Lange Listen lädst du mit „Weitere laden“ nach. Beim Löschen eines Links gehen seine Aufrufe mit.
+Wie lange IP-Adressen und genaue Standorte aufbewahrt werden und den Datenschutztext legen
+Administratoren in den Einstellungen fest.
 
 > [!hinweis] Der Reiter „Mailings“ legt nur Entwürfe an. Verschicken kann Kampagnen keine Mails.
 

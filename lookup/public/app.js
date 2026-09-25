@@ -516,7 +516,7 @@ async function renderWatchlistTab() {
             <button type="button" class="btn-icon wl-remove" data-id="${e.id}" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
           </div>
           <div class="wl-digest-row">
-            <button type="button" class="btn btn-ghost wl-digest-btn" data-id="${e.id}">
+            <button type="button" class="btn btn-ghost wl-digest-btn wl-report-btn" data-id="${e.id}">
               Bericht${e.digest ? ` (${new Date(e.digest.generatedAt).toLocaleDateString("de-DE")})` : " erzeugen"}
             </button>
             ${statusAction(e)}
@@ -560,19 +560,40 @@ async function renderWatchlistTab() {
     tableEl.querySelectorAll(".wl-recheck").forEach((btn) => {
       btn.addEventListener("click", async () => {
         btn.disabled = true;
-        await fetch(`/api/watchlist/${btn.dataset.id}/recheck`, { method: "POST" });
+        const res = await fetch(`/api/watchlist/${btn.dataset.id}/recheck`, { method: "POST" }).catch(() => null);
+        if (!res || !res.ok) {
+          const data = res ? await res.json().catch(() => ({})) : {};
+          btn.disabled = false;
+          window.stackDialog.error(data.error || "Prüfung fehlgeschlagen");
+          return;
+        }
         await loadList();
       });
     });
     tableEl.querySelectorAll(".wl-remove").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        await fetch(`/api/watchlist/${btn.dataset.id}`, { method: "DELETE" });
+        const entry = data.entries.find((x) => String(x.id) === btn.dataset.id);
+        const ok = await window.stackDialog.confirm(`„${entry ? entry.host : "Eintrag"}“ von der Watchlist entfernen? Ein daraus angelegter Monitor in status bleibt bestehen.`, {
+          title: "Watchlist-Eintrag entfernen",
+          confirmLabel: "Entfernen",
+        });
+        if (!ok) return;
+        const res = await fetch(`/api/watchlist/${btn.dataset.id}`, { method: "DELETE" }).catch(() => null);
+        if (!res || !res.ok) {
+          const body = res ? await res.json().catch(() => ({})) : {};
+          window.stackDialog.error(body.error || "Entfernen fehlgeschlagen");
+          return;
+        }
         await loadList();
       });
     });
-    tableEl.querySelectorAll(".wl-digest-btn").forEach((btn) => {
+    // Nur die Bericht-Knöpfe: `wl-digest-btn` ist auch die Stilklasse von „Dauerhaft überwachen"
+    // und dem Link „In status überwacht" — über sie gebunden, startete ein Klick dort zusätzlich den
+    // teuren Gesamt-Check (bzw. warf beim Link einen TypeError, weil `data-id` fehlt).
+    tableEl.querySelectorAll(".wl-report-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const contentEl = document.getElementById(`wl-digest-${btn.dataset.id}`);
+        if (!contentEl) return;
         if (!contentEl.classList.contains("hidden")) {
           contentEl.classList.add("hidden");
           return;

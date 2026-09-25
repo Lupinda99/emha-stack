@@ -7,7 +7,7 @@ const { pool, newToken } = require("../lib/db");
 const { CARRIER_TABLE } = require("../lib/hits");
 const { sniffImage, imageDimensions, saveUpload, deleteUpload, totalUploadBytes, MAX_IMAGE, MAX_FILE, QUOTA_BYTES } = require("../lib/uploads");
 const { sharedCustomersProxy } = require("../lib/customers");
-const { trashClause, guardRow, hiddenIds, presentRow } = require("../lib/customer-trash");
+const { trashClause, guardRow, hiddenIds, presentRow, TRASH_MESSAGE } = require("../lib/customer-trash");
 const { BASE_URL, RESERVED_CODES, CODE_RE, currentUser, isValidTargetUrl, isValidHttpsUrl, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
 const { hashPassword, sanitizeRules } = require("../lib/link-security");
 
@@ -28,13 +28,49 @@ function decorate(type, row) {
   return { ...rest, ...urlFor(type, row), password_set: Boolean(password_hash) };
 }
 
+// Ablehnender Schritt vor dem Speichern (Audit A6): eine mitgeschickte Kundenkennung muss im
+// Kundenstamm existieren und darf nicht im Papierkorb liegen. Ist der Kundenstamm nicht
+// erreichbar (exists() = null), bleibt es beim bisherigen Verhalten — sonst ließe sich ohne
+// Kundenstamm gar nichts mehr anlegen. Rückgabe: Fehlermeldung oder null.
+async function customerError(centralId) {
+  const id = trimOrNull(centralId);
+  if (!id) return null;
+  const proxy = sharedCustomersProxy();
+  if ((await proxy.trashedIds()).has(String(id))) return TRASH_MESSAGE;
+  const known = await proxy.exists(id);
+  if (known === false) return "Unbekannter Kunde.";
+  return null;
+}
+
+// Für ändernde Routen per :id (PATCH, archivieren, wiederherstellen, löschen): unbekannt → 404,
+// Kunde im Papierkorb → 404 mit Hinweis. Liefert die Zeile oder null (Antwort ist gesendet).
+async function loadGuarded(type, req, res) {
+  const { rows } = await pool.query(`SELECT * FROM ${CARRIER_TABLE[type]} WHERE id = $1`, [parseIntOrNull(req.params.id)]);
+  if (rows.length === 0) {
+    res.status(404).json({ error: "Nicht gefunden" });
+    return null;
+  }
+  if (!guardRow(rows[0], await sharedCustomersProxy().trashedIds(), res)) return null;
+  return rows[0];
+}
+
 async function campaignExists(id) {
   if (id == null) return true;
   const { rows } = await pool.query("SELECT 1 FROM campaigns WHERE id = $1", [id]);
   return rows.length > 0;
 }
 
+// Seitenbildung der Listen (Audit A6): Standard 100, höchstens 500 Zeilen je Abruf.
+function pageParams(query) {
+  const limit = Math.min(Math.max(parseIntOrNull(query.limit) || 100, 1), 500);
+  const offset = Math.max(parseIntOrNull(query.offset) || 0, 0);
+  return { limit, offset };
+}
+
 // Generic list with search (q), campaign/customer/creator filters, archived toggle, sort.
+// Serverseitig seitenweise; Trefferzahlen werden nur für die Zeilen der Seite gezählt (LATERAL),
+// nicht per LEFT JOIN über alle Treffer aller Träger — außer beim Sortieren nach Treffern, wo die
+// Zahl selbst die Reihenfolge bestimmt.
 async function listCarrier(type, req, res) {
   const table = CARRIER_TABLE[type];
   const where = [];
@@ -74,38 +110,77 @@ async function listCarrier(type, req, res) {
   where.push(trash.sql);
   params.push(...trash.params);
   i = trash.next;
-  const sort = req.query.sort === "hits" ? "hit_count DESC" : req.query.sort === "name" ? (type === "link" ? "c.short_code" : "c.name") : "c.created_at DESC";
-  const sql = `
-    SELECT c.*, COUNT(h.id)::int AS hit_count, COUNT(DISTINCT h.visitor_id)::int AS unique_count
-    FROM ${table} c
-    LEFT JOIN hits h ON h.carrier_type = $${i} AND h.carrier_id = c.id AND h.is_bot = false
-    ${where.length ? "WHERE " + where.join(" AND ") : ""}
-    GROUP BY c.id ORDER BY ${sort}`;
-  params.push(type);
-  const { rows } = await pool.query(sql, params);
-  res.json({ items: rows.map((r) => decorate(type, presentRow(r, dir))) });
+  const whereSql = where.length ? "WHERE " + where.join(" AND ") : "";
+  const { limit, offset } = pageParams(req.query);
+  const total = (await pool.query(`SELECT COUNT(*)::int AS n FROM ${table} c ${whereSql}`, params)).rows[0].n;
+  const typeIdx = i;
+  const limitIdx = i + 1;
+  const offsetIdx = i + 2;
+  let sql;
+  if (req.query.sort === "hits") {
+    sql = `
+      SELECT c.*, COUNT(h.id)::int AS hit_count, COUNT(DISTINCT h.visitor_id)::int AS unique_count
+      FROM ${table} c
+      LEFT JOIN hits h ON h.carrier_type = $${typeIdx} AND h.carrier_id = c.id AND h.is_bot = false
+      ${whereSql}
+      GROUP BY c.id ORDER BY hit_count DESC, c.id DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`;
+  } else {
+    const order = req.query.sort === "name" ? (type === "link" ? "c.short_code, c.id" : "c.name, c.id") : "c.created_at DESC, c.id DESC";
+    const pageOrder = req.query.sort === "name" ? (type === "link" ? "p.short_code, p.id" : "p.name, p.id") : "p.created_at DESC, p.id DESC";
+    sql = `
+      WITH p AS (SELECT c.* FROM ${table} c ${whereSql} ORDER BY ${order} LIMIT $${limitIdx} OFFSET $${offsetIdx})
+      SELECT p.*, COALESCE(h.hit_count, 0) AS hit_count, COALESCE(h.unique_count, 0) AS unique_count
+      FROM p
+      LEFT JOIN LATERAL (
+        SELECT COUNT(*)::int AS hit_count, COUNT(DISTINCT visitor_id)::int AS unique_count
+        FROM hits WHERE carrier_type = $${typeIdx} AND carrier_id = p.id AND is_bot = false
+      ) h ON true
+      ORDER BY ${pageOrder}`;
+  }
+  const { rows } = await pool.query(sql, [...params, type, limit, offset]);
+  res.json({ items: rows.map((r) => decorate(type, presentRow(r, dir))), total, limit, offset });
 }
 
 async function archiveCarrier(type, req, res) {
   const table = CARRIER_TABLE[type];
+  if (!(await loadGuarded(type, req, res))) return;
   const { rows } = await pool.query(`UPDATE ${table} SET archived_at = now() WHERE id = $1 AND archived_at IS NULL RETURNING *`, [req.params.id]);
   if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
   res.json({ item: decorate(type, rows[0]) });
 }
 async function restoreCarrier(type, req, res) {
   const table = CARRIER_TABLE[type];
+  if (!(await loadGuarded(type, req, res))) return;
   const { rows } = await pool.query(`UPDATE ${table} SET archived_at = NULL WHERE id = $1 RETURNING *`, [req.params.id]);
   if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
   res.json({ item: decorate(type, rows[0]) });
 }
+// Erst die Datenbank, dann die Datei (Audit A6): vorher verschwand die Upload-Datei auch dann,
+// wenn das DELETE scheiterte. Die Treffer des Trägers gehen in derselben Transaktion mit — sie
+// hingen sonst verwaist ohne Träger in der Tabelle (die Oberfläche sagt das in der Rückfrage).
 async function deleteCarrier(type, req, res) {
   const table = CARRIER_TABLE[type];
-  if (type === "image" || type === "file") {
-    const { rows } = await pool.query(`SELECT storage_path FROM ${table} WHERE id = $1`, [req.params.id]);
-    if (rows[0]) deleteUpload(rows[0].storage_path);
+  const row = await loadGuarded(type, req, res);
+  if (!row) return;
+  const client = await pool.connect();
+  let storagePath = null;
+  try {
+    await client.query("BEGIN");
+    await client.query("DELETE FROM hits WHERE carrier_type = $1 AND carrier_id = $2", [type, row.id]);
+    const del = await client.query(`DELETE FROM ${table} WHERE id = $1 RETURNING *`, [row.id]);
+    if (del.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "Nicht gefunden" });
+    }
+    storagePath = del.rows[0].storage_path || null;
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
-  const { rowCount } = await pool.query(`DELETE FROM ${table} WHERE id = $1`, [req.params.id]);
-  if (rowCount === 0) return res.status(404).json({ error: "Nicht gefunden" });
+  if ((type === "image" || type === "file") && storagePath) deleteUpload(storagePath);
   res.status(204).end();
 }
 
@@ -182,6 +257,8 @@ function mount(app) {
     if (!["redirect", "beacon", "gps"].includes(capture)) capture = "redirect";
     const campaignId = parseIntOrNull(b.campaign_id);
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
+    const custErr = await customerError(b.customer_central_id);
+    if (custErr) return res.status(400).json({ error: custErr });
     const expiresAt = b.expires_at ? new Date(b.expires_at) : null;
     const extras = parseLinkExtras(b, {});
     if (extras.error) return res.status(400).json({ error: extras.error });
@@ -206,9 +283,12 @@ function mount(app) {
 
   app.patch("/api/links/:id", async (req, res) => {
     const b = req.body || {};
-    const cur = await pool.query("SELECT * FROM links WHERE id = $1", [req.params.id]);
-    if (cur.rows.length === 0) return res.status(404).json({ error: "Nicht gefunden" });
-    const old = cur.rows[0];
+    const old = await loadGuarded("link", req, res);
+    if (!old) return;
+    if (b.customer_central_id !== undefined) {
+      const custErr = await customerError(b.customer_central_id);
+      if (custErr) return res.status(400).json({ error: custErr });
+    }
     if (b.target_url !== undefined && !isValidTargetUrl(String(b.target_url))) return res.status(400).json({ error: "Ziel-URL ungültig." });
     if (b.expires_at && Number.isNaN(new Date(b.expires_at).getTime())) return res.status(400).json({ error: "Ablaufdatum ungültig." });
     let code = old.short_code;
@@ -273,6 +353,8 @@ function mount(app) {
     if (!name) return res.status(400).json({ error: "Name ist erforderlich" });
     const campaignId = parseIntOrNull(req.body.campaign_id);
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
+    const custErr = await customerError(req.body.customer_central_id);
+    if (custErr) return res.status(400).json({ error: custErr });
     const { rows } = await pool.query(
       "INSERT INTO pixels (name, token, created_by, campaign_id, customer_central_id, customer_name) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
       [name, newToken(), currentUser(req), campaignId, trimOrNull(req.body.customer_central_id), trimOrNull(req.body.customer_name)]
@@ -296,6 +378,8 @@ function mount(app) {
     if (!name) return res.status(400).json({ error: "Name ist erforderlich" });
     const campaignId = parseIntOrNull(req.body.campaign_id);
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
+    const custErr = await customerError(req.body.customer_central_id);
+    if (custErr) return res.status(400).json({ error: custErr });
     const { rows } = await pool.query(
       "INSERT INTO sites (name, domain, site_key, created_by, campaign_id, customer_central_id, customer_name) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
       [name, trimOrNull(req.body.domain), randomCode(16), currentUser(req), campaignId, trimOrNull(req.body.customer_central_id), trimOrNull(req.body.customer_name)]
@@ -325,6 +409,8 @@ function mount(app) {
     const name = String(req.query.name || "").trim() || "Bild";
     const campaignId = parseIntOrNull(req.query.campaign_id);
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
+    const custErr = await customerError(req.query.customer_central_id);
+    if (custErr) return res.status(400).json({ error: custErr });
     const token = newToken();
     const p = saveUpload("image", token, buf, kind.ext);
     const dim = imageDimensions(buf, kind.mime) || {};
@@ -358,6 +444,8 @@ function mount(app) {
     const mime = String(req.headers["x-file-type"] || req.query.mime || "application/octet-stream").slice(0, 120);
     const campaignId = parseIntOrNull(req.query.campaign_id);
     if (!(await campaignExists(campaignId))) return res.status(400).json({ error: "Unbekannte Kampagne." });
+    const custErr = await customerError(req.query.customer_central_id);
+    if (custErr) return res.status(400).json({ error: custErr });
     const token = newToken();
     const ext = (path.extname(filename).replace(".", "") || "bin").toLowerCase();
     const p = saveUpload("file", token, buf, ext);
@@ -379,4 +467,4 @@ function mount(app) {
   app.delete("/api/files/:id", (req, res) => deleteCarrier("file", req, res));
 }
 
-module.exports = { mount, decorate, campaignExists, parseLinkExtras };
+module.exports = { mount, decorate, campaignExists, parseLinkExtras, pageParams, customerError };

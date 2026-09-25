@@ -19,6 +19,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **status** Alarm-Hygiene: quittierte Alarme und Alarme im Wartungsfenster werden weder
+  wiederholt noch eskaliert; jede Nachricht trägt den Deep-Link auf den Monitor und die Zeit in
+  Europe/Berlin, der allgemeine Webhook zusätzlich `monitorId`, `customerCentralId`, `url`,
+  `severity`. Alarmregeln sind bearbeitbar und werden validiert. Wöchentliche Wartungsfenster in
+  Ortszeit (Europe/Berlin per `Intl`, Migration 11, Altbestand bleibt UTC), auch über Mitternacht.
+  SLA-Vorlagen Kalendermonat/Kalenderquartal. `GET /api/monitors` mit gesammelter Verfügbarkeit
+  statt acht Abfragen je Monitor, optional seitenweise.
+- **lookup** Wochen-Digest merkt sich den letzten Lauf auf dem Volume und übersteht Neustarts;
+  der Verlauf wird gepuffert und asynchron geschrieben statt bei jeder Prüfung synchron.
+- **go** Aufbewahrung leert zusätzlich GPS-Koordinaten, Geräte-Merkmale (`hits.client`) und die
+  IP-Adressen der Besucher; Einstellungen ändern nur Administratoren; Listen serverseitig
+  seitenweise („Weitere laden"); Löschen eines Trägers nimmt seine Treffer mit.
 - **shared** `.view-header` auf schmalen Bildschirmen: kein Leerraum mehr zwischen Einleitung und
   Aktionsknopf (die Flex-Basis von 18rem wirkte in der Spalte als Höhe).
 
@@ -227,6 +239,26 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **status** Verfügbarkeit/SLA: `compact()` addierte stündlich den ganzen 30-Tage-Rohbestand erneut
+  auf die Stundenwerte, und ein SLA-Bericht für einen vergangenen Zeitraum las nur die noch
+  vorhandenen Rohzeilen. Jetzt mit Wasserstand (`meta.compacted_until`); Migration 10 repariert die
+  Stundenwerte (neu aufgebaut bzw. normiert). Tagesbalken der Statusseite zählten Rohzeilen doppelt.
+- **status** `from-device` legte Ping-Monitore auf private LAN-IPs an (dauerhaft „gestört") — jetzt
+  422 mit Hinweis auf den RMM-Agenten; Dubletten bei `from-device`/`from-lookup` je Kunde statt
+  kundenübergreifend. Statusseite ohne Kunde zeigte fremde Wartungsfenster (`null === null`),
+  Monitore anderer Kunden ließen sich auf eine Kundenseite legen. Unbekannte/Papierkorb-Kunden und
+  -Monitore in Formularen gaben 500 bzw. wurden angenommen; Updates von Störungsmeldungen prüften
+  den Papierkorb nicht. Löschen von Kanälen, Regeln und Wartungsfenstern ohne Rückfrage, app-eigene
+  Kopie des Bestätigungsdialogs entfernt. Gelöschte Monitore stehen im Änderungslog.
+- **lookup** „Dauerhaft überwachen" startete zusätzlich den teuren Gesamt-Check-Bericht, der Link
+  „In status überwacht" warf einen TypeError. Watchlist-Einträge wurden ohne Rückfrage gelöscht,
+  Fehler verschluckt; DELETE prüfte den Papierkorb nicht, `customerCentralId` wurde ungeprüft
+  übernommen. PDF-Zeit in Europe/Berlin.
+- **go** CSV-Export ohne Schutz vor Formel-Injektion; `PUT /api/settings` ohne Rechteprüfung;
+  Statistik-Routen gaben `err.message` zurück; Upload-Datei wurde vor dem DB-Delete entfernt;
+  `customer_central_id` ungeprüft, PATCH/Archiv/Löschen ohne Papierkorb-Prüfung; jeder
+  Insert-Fehler bei Mailing-Empfängern hieß „Bereits vorhanden", echte Dubletten wurden doppelt
+  angelegt.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte
