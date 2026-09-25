@@ -60,7 +60,7 @@ test("customerScopeClause: alle + eigene Kundeneinträge per Kennung, Name nur f
   const c = customerScopeClause({ ids: ["a", "b"], names: ["neu gmbh"] }, 3);
   assert.match(c.sql, /visibility = 'alle'/);
   assert.match(c.sql, /customer_central_id = ANY\(\$3::text\[\]\)/);
-  assert.match(c.sql, /customer_central_id IS NULL AND lower\(regexp_replace\(btrim\(customer\), '\\s\+', ' ', 'g'\)\) = ANY\(\$4::text\[\]\)/);
+  assert.match(c.sql, /customer_central_id IS NULL AND lower\(regexp_replace\(normalize\(btrim\(customer\), NFC\), '\\s\+', ' ', 'g'\)\) = ANY\(\$4::text\[\]\)/);
   assert.deepEqual(c.params, [["a", "b"], ["neu gmbh"]]);
   const prefixed = customerScopeClause({ ids: ["b"], names: [] }, 1, "e.");
   assert.equal(prefixed.sql, "(e.visibility = 'alle' OR (e.visibility = 'kunde' AND (e.customer_central_id = ANY($1::text[]))))");
@@ -92,6 +92,23 @@ test("planCustomerLinks: eindeutig verknüpfen, mehrdeutig/unbekannt melden, ohn
   assert.equal(off.skipped, true);
   assert.deepEqual(off.links, []);
   assert.deepEqual(off.issues, [], "ohne Kundenstamm nie alles als „unbekannt“ melden");
+});
+
+test("Review: gleichnamiger Kunde im Papierkorb macht den Namen mehrdeutig („Weg GmbH“ gelöscht + neu)", () => {
+  const d = directoryOf([
+    { id: "w-alt", name: "Weg GmbH", deletedAt: "2026-09-01" },
+    { id: "w-neu", name: "Weg GmbH" },
+    { id: "m-src", name: "Früher AG", mergedInto: "m-alt" },
+    { id: "m-alt", name: "Später AG", deletedAt: "2026-09-02" },
+    { id: "f", name: "Früher AG" },
+  ]);
+  assert.ok(d.trashedNames.has("weg gmbh"));
+  const plan = planCustomerLinks([{ id: 1, customer: "Weg GmbH" }, { id: 2, customer: "Früher AG" }], d);
+  assert.deepEqual(plan.links, [], "nie mit dem neuen gleichnamigen Kunden verknüpfen");
+  assert.deepEqual(plan.issues.map((i) => [i.id, i.reason]), [[1, "mehrdeutig"], [2, "mehrdeutig"]]);
+  assert.ok(plan.issues[0].candidates.some((c) => /Papierkorb/.test(c.name)));
+  assert.equal(centralIdForName("Weg GmbH", d), null);
+  assert.deepEqual(resolveCustomerScope({ name: "Weg GmbH" }, d, normalizeCustomerName), { centralId: null, ids: [], names: ["weg gmbh"] });
 });
 
 test("centralIdForName: nur bei eindeutigem Treffer", () => {

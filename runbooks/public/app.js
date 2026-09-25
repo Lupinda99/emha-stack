@@ -1683,11 +1683,11 @@ async function renderAutomation() {
       <p class="hint" style="margin-top:0;">Passt die Kategorie eines Tickets, schlägt tickets in der Ticketakte vor, diese Vorlage zu starten — nie von selbst, erst auf Klick.</p>
       <div id="auto-rules-body">${ruleTableHtml(ruleData.rules)}</div>
     </section>
-    <section class="card" style="margin-top:var(--space-5);">
+    ${me.isAdmin ? `<section class="card" style="margin-top:var(--space-5);">
       <h2>Protokoll</h2>
       <p class="hint" style="margin-top:0;">Wer hat Zeitpläne, Regeln und Vorlagen wann geändert — neueste zuerst.</p>
       <div id="auto-log-body"><p class="muted">Wird geladen …</p></div>
-    </section>
+    </section>` : ""}
   `;
   loadAutomationLog();
   const reloadSchedules = async () => {

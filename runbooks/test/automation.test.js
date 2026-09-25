@@ -349,6 +349,8 @@ test("R1: Stapelschutz — kein zweiter Durchlauf, solange der vorige offen ist;
   // Zeitplan-Änderung steht im Protokoll der Automatisierung.
   const auditLog = await call("GET", "/api/audit-log");
   assert.ok(auditLog.data.events.some((e) => e.action === "schedule_updated" && e.entityId === schedId && e.after.skipIfOpen === false));
+  const denied = await call("GET", "/api/audit-log", undefined, { user: { username: "normal", name: "Normal", groups: "tool-runbooks" } });
+  assert.equal(denied.status, 403, "Protokoll der Automatisierung nur für Administratoren");
 });
 
 test("app.runDueSchedules: fehlt SETTINGS_INTERNAL_SECRET, bleibt die Benachrichtigung aus, der Job schlägt deswegen nicht fehl", async () => {

@@ -157,3 +157,32 @@ test("getDb legt Datei im Datenverzeichnis an und schaltet Fremdschlüssel ein",
   db.prepare("DELETE FROM runs WHERE id = ?").run(r);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM run_steps").get().n, 0);
 });
+
+test("Migration v7: audit_log bekommt customer_id (Altbestand über run_id), ist unveränderlich und geht nur beim Purge mit", () => {
+  const db = openDb(":memory:");
+  for (const step of MIGRATIONS.filter((m) => m.version <= 6)) step.up(db);
+  db.prepare("INSERT INTO schema_version (version) VALUES (6)").run();
+  const now = Date.now();
+  const tpl = db.prepare("INSERT INTO templates (name, steps_json, created_at, updated_at) VALUES ('t', '[]', ?, ?)").run(now, now).lastInsertRowid;
+  const cust = db.prepare("INSERT INTO customers (name, created_at) VALUES ('K', ?)").run(now).lastInsertRowid;
+  const other = db.prepare("INSERT INTO customers (name, created_at) VALUES ('Ziel', ?)").run(now).lastInsertRowid;
+  const run = db.prepare("INSERT INTO runs (template_id, template_version, customer_id, title, created_at) VALUES (?, 1, ?, 'r', ?)").run(tpl, cust, now).lastInsertRowid;
+  const ev = db.prepare("INSERT INTO audit_log (run_id, entity, action, after_json, at) VALUES (?, 'step', 'step_done', '{\"note\":\"Kundendaten\"}', ?)").run(run, now).lastInsertRowid;
+  const tplEv = db.prepare("INSERT INTO audit_log (entity, entity_id, action, at) VALUES ('template', ?, 'template_archived', ?)").run(tpl, now).lastInsertRowid;
+
+  assert.equal(migrate(db), LATEST_VERSION);
+  assert.equal(db.prepare("SELECT customer_id FROM audit_log WHERE id = ?").get(ev).customer_id, cust);
+  assert.throws(() => db.prepare("UPDATE audit_log SET reason = 'x' WHERE id = ?").run(ev), /unveränderlich/);
+  assert.throws(() => db.prepare("DELETE FROM audit_log WHERE id = ?").run(ev), /endgültigen Löschen/, "aktiver Kunde: kein Löschen");
+  assert.throws(() => db.prepare("DELETE FROM audit_log WHERE id = ?").run(tplEv), /endgültigen Löschen/, "ohne Kundenbezug: kein Löschen");
+
+  // Zusammenführen hängt nur customer_id um — erlaubt.
+  const adapter = sqliteAdapter(db, { table: "customers", refs: [["runs", "customer_id"], ["audit_log", "customer_id"]] });
+  adapter.remapRefs(cust, other);
+  assert.equal(db.prepare("SELECT customer_id FROM audit_log WHERE id = ?").get(ev).customer_id, other);
+  // Endgültiges Löschen eines Kunden im Papierkorb nimmt das Protokoll mit.
+  db.prepare("UPDATE customers SET active = 0 WHERE id = ?").run(other);
+  adapter.purge(other);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE id = ?").get(ev).n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE id = ?").get(tplEv).n, 1);
+});

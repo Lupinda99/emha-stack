@@ -109,7 +109,8 @@ function createApp() {
         // sie beim Anlegen trotzdem mitschreiben (kein Tabellen-Rebuild nötig).
         adapter: sqliteAdapter(db, {
           table: "customers",
-          refs: [["runs", "customer_id"]],
+          // audit_log: Snapshots enthalten Kundendaten und gehen beim endgültigen Löschen mit.
+          refs: [["runs", "customer_id"], ["audit_log", "customer_id"]],
           defaults: () => ({ created_at: Date.now() }),
         }),
       })
@@ -516,8 +517,8 @@ function createApp() {
     ),
     // Ereignisprotokoll (R2) — nur INSERT, nie UPDATE/DELETE.
     insertEvent: db.prepare(
-      `INSERT INTO audit_log (run_id, step_id, entity, entity_id, action, reason, before_json, after_json, actor, at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO audit_log (run_id, step_id, entity, entity_id, action, reason, before_json, after_json, actor, at, customer_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
     eventsForRun: db.prepare("SELECT * FROM audit_log WHERE run_id = ? ORDER BY at ASC, id ASC"),
     openRunForSchedule: db.prepare(
@@ -602,11 +603,14 @@ function createApp() {
   // Jede Änderung an einem Durchlauf (Schritte, Kopfdaten, Status, Löschen) und an der
   // Automatisierung (Vorlagen archivieren, Zeitpläne, Regeln) landet mit Vorher-/Nachher-Werten in
   // audit_log. Nur INSERT — es gibt keinen Weg, eine Zeile zu ändern oder zu löschen.
-  function logEvent({ runId = null, stepId = null, entity = "run", entityId = null, action, reason = null, before = null, after = null, actor = "", at = Date.now() }) {
+  // customerId: Kundenbezug (für das endgültige Löschen). Ohne Angabe über den Durchlauf ermittelt.
+  const runCustomer = db.prepare("SELECT customer_id FROM runs WHERE id = ?");
+  function logEvent({ runId = null, stepId = null, entity = "run", entityId = null, action, reason = null, before = null, after = null, actor = "", at = Date.now(), customerId }) {
+    const cid = customerId !== undefined ? customerId : runId != null ? (runCustomer.get(runId) || {}).customer_id ?? null : null;
     q.insertEvent.run(
       runId, stepId, entity, entityId, action, reason ? String(reason).slice(0, LIMITS.eventReason) : null,
       before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after),
-      String(actor || "").slice(0, 200), at
+      String(actor || "").slice(0, 200), at, cid
     );
   }
   function actorName(req) {
@@ -1347,7 +1351,7 @@ function createApp() {
     const snapshot = completionSnapshot(run.id);
     db.transaction(() => {
       q.deleteRun.run(run.id);
-      logEvent({ runId: run.id, entityId: run.id, action: "run_deleted", actor: actorName(req), reason: reasonOf(req.body), before: snapshot });
+      logEvent({ runId: run.id, entityId: run.id, action: "run_deleted", actor: actorName(req), reason: reasonOf(req.body), before: snapshot, customerId: run.customer_id ?? null });
     })();
     res.json({ ok: true });
   });
@@ -1420,6 +1424,8 @@ function createApp() {
   // Protokoll der Automatisierung (Vorlagen archivieren, Zeitpläne, Regeln) für den Reiter
   // „Automatisierung“ — neueste zuerst.
   app.get("/api/audit-log", (req, res) => {
+    // Protokoll der Automatisierung nur für Administratoren (runbooks kennt noch keinen Rechte-Katalog).
+    if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
     const entities = ["template", "schedule", "rule"];
     const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
     const rows = db

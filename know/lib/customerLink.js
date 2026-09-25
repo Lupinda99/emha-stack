@@ -21,10 +21,12 @@ function planCustomerLinks(rows, dir) {
     const key = normalizeCustomerName(r.customer);
     if (!key) continue;
     const finals = dir.byName.get(key);
-    if (finals && finals.size === 1) {
+    const inTrash = !!(dir.trashedNames && dir.trashedNames.has(key));
+    if (finals && finals.size === 1 && !inTrash) {
       links.push({ id: r.id, centralId: [...finals][0] });
-    } else if (finals && finals.size > 1) {
+    } else if (finals && (finals.size > 1 || inTrash)) {
       const candidates = [...finals].map((id) => ({ id, name: ((dir.names && dir.names.get(id)) || {}).name || "" }));
+      if (inTrash) candidates.push({ id: null, name: `${r.customer.trim()} (im Papierkorb)` });
       issues.push({ id: r.id, customer: r.customer, reason: "mehrdeutig", candidates });
     } else {
       issues.push({ id: r.id, customer: r.customer, reason: "unbekannt", candidates: [] });
@@ -37,7 +39,9 @@ function planCustomerLinks(rows, dir) {
 // Treffer, sonst null (der Eintrag bleibt dann wie bisher ein Freitext-Kunde).
 function centralIdForName(name, dir) {
   if (!dir || !dir.byName) return null;
-  const finals = dir.byName.get(normalizeCustomerName(name));
+  const key = normalizeCustomerName(name);
+  if (dir.trashedNames && dir.trashedNames.has(key)) return null;
+  const finals = dir.byName.get(key);
   return finals && finals.size === 1 ? [...finals][0] : null;
 }
 

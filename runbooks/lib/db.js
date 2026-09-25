@@ -256,6 +256,33 @@ const MIGRATIONS = [
       db.exec(`UPDATE runs SET first_completed_at = completed_at WHERE completed_at IS NOT NULL AND first_completed_at IS NULL;`);
     },
   },
+  {
+    // Review feat/kre-tiefe: das Protokoll enthält Kundendaten (Snapshots der Schritte) und muss beim
+    // endgültigen Löschen eines Kunden mit verschwinden (customers-sync purge, refs in server.js).
+    //   - audit_log.customer_id, Altbestand über run_id befüllt (Protokolle gelöschter Durchläufe
+    //     haben keinen Durchlauf mehr — für sie bleibt der Kundenbezug leer).
+    //   - Trigger: Zeilen sind unveränderlich. Erlaubt ist nur das Umhängen von customer_id
+    //     (Kundenzusammenführung, remapRefs) und das Löschen von Zeilen eines Kunden, der lokal
+    //     nicht mehr aktiv ist oder fehlt (Purge-Pfad: erst refs, dann der Kunde).
+    version: 7,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE audit_log ADD COLUMN customer_id INTEGER;
+        UPDATE audit_log SET customer_id = (SELECT r.customer_id FROM runs r WHERE r.id = audit_log.run_id)
+          WHERE run_id IS NOT NULL AND customer_id IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_audit_log_customer ON audit_log(customer_id);
+        CREATE TRIGGER IF NOT EXISTS audit_log_immutable BEFORE UPDATE ON audit_log
+        WHEN NEW.id IS NOT OLD.id OR NEW.run_id IS NOT OLD.run_id OR NEW.step_id IS NOT OLD.step_id
+          OR NEW.entity IS NOT OLD.entity OR NEW.entity_id IS NOT OLD.entity_id OR NEW.action IS NOT OLD.action
+          OR NEW.reason IS NOT OLD.reason OR NEW.before_json IS NOT OLD.before_json OR NEW.after_json IS NOT OLD.after_json
+          OR NEW.actor IS NOT OLD.actor OR NEW.at IS NOT OLD.at
+        BEGIN SELECT RAISE(ABORT, 'audit_log ist unveränderlich'); END;
+        CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log
+        WHEN OLD.customer_id IS NULL OR COALESCE((SELECT active FROM customers WHERE id = OLD.customer_id), 0) = 1
+        BEGIN SELECT RAISE(ABORT, 'audit_log: Löschen nur beim endgültigen Löschen des Kunden'); END;
+      `);
+    },
+  },
 ];
 
 function migrate(db) {

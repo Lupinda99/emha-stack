@@ -2366,8 +2366,13 @@ app.post("/api/customer-links/run", async (req, res) => {
 app.get("/api/entry-events", async (req, res) => {
   if (!isAdminReq(req)) return res.status(403).json({ error: "Nur für Administratoren" });
   const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
-  const { rows } = await pool.query(`SELECT * FROM entry_events ORDER BY at DESC, id DESC LIMIT $1`, [limit]);
-  res.json({ events: rows });
+  try {
+    const { rows } = await pool.query(`SELECT * FROM entry_events ORDER BY at DESC, id DESC LIMIT $1`, [limit]);
+    res.json({ events: rows });
+  } catch (err) {
+    console.error("entry-events error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
 });
 
 // --- Wissensportal (lib/portal.js) -----------------------------------------------------------------
@@ -2597,8 +2602,11 @@ initDb()
   .then(() => {
     app.listen(PORT, () => console.log(`know listening on ${PORT}`));
     // Wartung (K1-Verknüpfung, Anonymisierung) im Hintergrund; hält den Prozess nicht am Leben.
-    runMaintenance();
-    setInterval(runMaintenance, MAINTENANCE_INTERVAL_MS).unref();
+    // Wartung wirft nie nach außen; ein unerwarteter Fehler landet trotzdem im Log statt als
+    // unbehandelte Ablehnung (die process.on("unhandledRejection") oben nur noch protokolliert).
+    const maintain = () => runMaintenance().catch((err) => console.error("know: Wartung fehlgeschlagen:", err && err.message));
+    maintain();
+    setInterval(maintain, MAINTENANCE_INTERVAL_MS).unref();
   })
   .catch((err) => {
     console.error("DB init failed", err);

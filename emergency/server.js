@@ -1076,7 +1076,12 @@ function createApp() {
   app.get("/api/customers/:id/releases/:rid/handbook.pdf", loadCustomer, async (req, res) => {
     const row = loadRelease(req, res);
     if (!row) return;
-    const snap = JSON.parse(row.snapshot_json);
+    let snap;
+    try {
+      snap = JSON.parse(row.snapshot_json);
+    } catch {
+      return res.status(500).json({ error: "Festgeschriebene Fassung ist nicht lesbar" });
+    }
     const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
       customer: { ...req.customer, name: snap.customer.name, address: snap.customer.address },

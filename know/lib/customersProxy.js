@@ -42,7 +42,11 @@ function trashedIdsOf(rows) {
 //   - aliasNames: Endkunde → alle bekannten Namen (aktueller + Namen der Quellen), für Alteinträge
 //     ohne Kennung;
 //   - byName: normalisierter Name → Menge der Endkunden (Namensabgleich beim Verknüpfen, mehrdeutig
-//     wenn mehr als einer). Kunden im Papierkorb (gelöscht, nicht zusammengeführt) zählen nicht.
+//     wenn mehr als einer). Kunden im Papierkorb (gelöscht, nicht zusammengeführt) sind kein Ziel,
+//   - trashedNames: ihre Namen (und die ihrer zusammengeführten Quellen) machen einen gleichnamigen
+//     lebenden Kunden aber MEHRDEUTIG — ein alter Eintrag „Weg GmbH“ kann dem gelöschten gehören,
+//     nicht dem neuen gleichnamigen. Endgültig gelöschte Kunden liefert der Kundenstamm nicht mehr;
+//     die sind hier nicht erkennbar.
 function normalizeCustomerName(name) {
   return String(name || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
 }
@@ -53,6 +57,7 @@ function directoryOf(rows) {
   const aliases = new Map();
   const aliasNames = new Map();
   const byName = new Map();
+  const trashedNames = new Set();
   for (const id of byId.keys()) {
     let cur = byId.get(id);
     for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
@@ -62,8 +67,15 @@ function directoryOf(rows) {
     if (cur.status === "inaktiv" && !cur.deletedAt) inactive.add(id);
     if (!aliases.has(finalId)) aliases.set(finalId, new Set());
     aliases.get(finalId).add(id);
-    if (cur.deletedAt) continue; // Papierkorb: kein Ziel für einen Namensabgleich
     const own = byId.get(id);
+    if (cur.deletedAt) {
+      // Papierkorb: kein Ziel für einen Namensabgleich, aber Grund für Mehrdeutigkeit.
+      for (const n of [own && own.name, cur.name]) {
+        const key = normalizeCustomerName(n);
+        if (key) trashedNames.add(key);
+      }
+      continue;
+    }
     for (const n of [own && own.name, cur.name]) {
       const key = normalizeCustomerName(n);
       if (!key) continue;
@@ -73,9 +85,9 @@ function directoryOf(rows) {
       byName.get(key).add(finalId);
     }
   }
-  return { names, inactive, aliases, aliasNames, byName, available: true };
+  return { names, inactive, aliases, aliasNames, byName, trashedNames, available: true };
 }
-const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set(), aliases: new Map(), aliasNames: new Map(), byName: new Map(), available: false };
+const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set(), aliases: new Map(), aliasNames: new Map(), byName: new Map(), trashedNames: new Set(), available: false };
 
 function createCustomersProxy({
   baseUrl = "http://customers:3000",

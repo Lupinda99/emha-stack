@@ -63,7 +63,8 @@ function centralIdFilterClause(centralId, paramOffset) {
 // ihn so nicht „erben“. `column` erlaubt einen Tabellen-Alias ("e.").
 function customerScopeClause(scope, paramOffset, prefix = "") {
   const ids = (scope && Array.isArray(scope.ids) ? scope.ids : []).map(String).filter(Boolean);
-  const names = (scope && Array.isArray(scope.names) ? scope.names : []).map((n) => String(n).trim().toLowerCase()).filter(Boolean);
+  // NFC wie normalizeCustomerName() — in der Datenbank normalisiert der Filter ebenso (normalize(…, NFC)).
+  const names = (scope && Array.isArray(scope.names) ? scope.names : []).map((n) => String(n).normalize("NFC").trim().toLowerCase()).filter(Boolean);
   if (ids.length === 0 && names.length === 0) return null;
   const parts = [];
   const params = [];
@@ -74,7 +75,7 @@ function customerScopeClause(scope, paramOffset, prefix = "") {
   if (names.length) {
     params.push(names);
     parts.push(
-      `(${prefix}customer_central_id IS NULL AND lower(regexp_replace(btrim(${prefix}customer), '\\s+', ' ', 'g')) = ANY($${paramOffset + params.length - 1}::text[]))`
+      `(${prefix}customer_central_id IS NULL AND lower(regexp_replace(normalize(btrim(${prefix}customer), NFC), '\\s+', ' ', 'g')) = ANY($${paramOffset + params.length - 1}::text[]))`
     );
   }
   return {
@@ -106,7 +107,8 @@ function resolveCustomerScope({ centralId, name } = {}, dir, normalize = (n) => 
   const n = typeof name === "string" ? name.trim() : "";
   if (!n) return null;
   const finals = byName.get(normalize(n));
-  if (finals && finals.size === 1) {
+  const inTrash = !!(directory.trashedNames && directory.trashedNames.has(normalize(n)));
+  if (finals && finals.size === 1 && !inTrash) {
     const scope = forFinal([...finals][0]);
     if (!scope.names.includes(normalize(n))) scope.names.push(normalize(n));
     return scope;

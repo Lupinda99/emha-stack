@@ -4,6 +4,7 @@
 const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
+const releases = require("./releases");
 
 const DATA_DIR = process.env.EMERGENCY_DATA_DIR || "/data";
 
@@ -185,6 +186,50 @@ const MIGRATIONS = [
           sent_at INTEGER NOT NULL
         );
       `);
+    },
+  },
+  // Review feat/kre-tiefe: Altbestand mit „Freigegeben durch“ (vor der Freigabe-Funktion von Hand
+  // eingetragen) bekommt eine Alt-Freigabe mit dem aktuellen Stand und der gespeicherten Version,
+  // markiert als „übernommen“ — sonst fiele die Vollständigkeit aller bisher freigegebenen
+  // Handbücher mit dem neuen Punkt „Freigabe aktuell“ zurück. Nur Kunden ohne jede Freigabe.
+  {
+    version: 5,
+    up: (db) => {
+      const legacy = db
+        .prepare(
+          `SELECT c.*, m.version AS meta_version, m.approved_by AS meta_approved_by, m.last_reviewed_at AS meta_reviewed
+             FROM customers c JOIN handbook_meta m ON m.customer_id = c.id
+            WHERE trim(m.approved_by) <> ''
+              AND NOT EXISTS (SELECT 1 FROM handbook_releases r WHERE r.customer_id = c.id)`
+        )
+        .all();
+      const insert = db.prepare(
+        `INSERT INTO handbook_releases (customer_id, version_no, version_label, approved_by, approved_on, note, released_by, released_at, content_hash, snapshot_json, snapshot_sha256)
+         VALUES (?, 1, ?, ?, ?, ?, 'Übernahme', ?, ?, ?, ?)`
+      );
+      const now = Date.now();
+      for (const c of legacy) {
+        const customer = { id: c.id, name: c.name, address: c.address };
+        // Gleiche Sortierung und Felder wie server.js loadAll() — sonst wiche die Prüfsumme ab.
+        const data = {
+          contacts: db.prepare("SELECT * FROM contacts WHERE customer_id = ? ORDER BY order_index ASC, id ASC").all(c.id),
+          systems: db.prepare("SELECT * FROM systems WHERE customer_id = ? ORDER BY restart_order ASC, id ASC").all(c.id),
+          scenarios: db.prepare("SELECT * FROM scenarios WHERE customer_id = ? ORDER BY order_index ASC, id ASC").all(c.id),
+          meta: db.prepare("SELECT * FROM handbook_meta WHERE customer_id = ?").get(c.id),
+        };
+        const approvedOn = c.meta_reviewed ? new Date(c.meta_reviewed).toISOString().slice(0, 10) : null;
+        const snapshot = JSON.stringify({
+          customer: { name: c.name, address: c.address },
+          ...data,
+          revisions: [],
+          release: { versionNo: 1, versionLabel: c.meta_version || "1.0", approvedBy: c.meta_approved_by, approvedOn, note: "übernommen", releasedBy: "Übernahme", releasedAt: now },
+        });
+        insert.run(
+          c.id, c.meta_version || "1.0", c.meta_approved_by, approvedOn,
+          "übernommen — vor der Freigabe-Funktion eingetragen, Stand zum Zeitpunkt der Umstellung",
+          now, releases.contentHash({ customer, ...data }), snapshot, releases.sha256(snapshot)
+        );
+      }
     },
   },
 ];
