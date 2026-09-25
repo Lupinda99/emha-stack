@@ -129,7 +129,7 @@ function apiGet(p, q) {
     };
   if ((m = /^\/api\/customers\/(\d+)\/assets$/.exec(p))) return { items: [], types: [], tags: [], deletedCount: 0 };
   if ((m = /^\/api\/locations\/(\d+)\/network-overview$/.exec(p))) return { overview };
-  if ((m = /^\/api\/locations\/(\d+)\/wlans$/.exec(p))) return { items: [{ id: 91, ssid: "Musterbau-Intern", verschluesselung: "WPA3", passwort: "demo-passwort" }] };
+  if ((m = /^\/api\/locations\/(\d+)\/wlans$/.exec(p))) return { items: [{ id: 91, ssid: "Musterbau-Intern", verschluesselung: "WPA3", passwort: "", has_secret: true }] };
   if ((m = /^\/api\/locations\/(\d+)\/ip-plan$/.exec(p)))
     return { plan: { ok: true, network: "10.30.0.0/24", total: 254, used: 6, free: 248, ranges: [], rows: [] } };
   if (p === "/api/ablauf") {
@@ -151,6 +151,8 @@ http
     const url = new URL(req.url, "http://localhost");
     const p = url.pathname;
     if (p.startsWith("/api/")) {
+      // Passwort-Einzelabruf (secret-routes.js): erfundener Demo-Wert, nie echte Daten.
+      if (req.method === "POST" && p.endsWith("/reveal")) return json(res, 200, { value: "demo-passwort" });
       if (req.method !== "GET") return json(res, 200, { ok: true });
       const out = apiGet(p, url.searchParams);
       return Array.isArray(out) && typeof out[0] === "number" ? json(res, out[0], out[1]) : json(res, 200, out);

@@ -42,8 +42,24 @@ Auge deckt sie auf, der Knopf daneben kopiert.
 
 - Wer Passwörter sehen und ändern darf, legt die Rolle fest. Ohne das Recht bleibt das Feld
   verdeckt.
-- Jedes Aufdecken und Ändern steht im Änderungsverlauf.
+- Das Passwort wird erst beim Klick auf das Auge oder auf Kopieren geladen, jedes Mal einzeln.
+  Im Änderungsverlauf steht dann, wer welches Passwort wann aufgedeckt oder kopiert hat. Das gilt
+  für Zugänge, Geräte, Benutzer, Lizenzen, WLANs und das Domänen-Admin-Passwort.
+- Beim **Bearbeiten** bleibt das Passwortfeld leer. Lässt du es leer, bleibt das gespeicherte
+  Passwort. Mit dem Auge lädst du es ins Feld, wenn du es ändern willst.
+- **Frühere Passwörter**: Wird ein Passwort geändert, bleibt die alte Fassung verschlüsselt
+  erhalten (die letzten 10). Du findest sie im Bearbeiten-Dialog unter „Frühere Passwörter“.
+  Auch das Aufdecken einer alten Fassung steht im Verlauf.
+- Der Ausdruck der IT-Dokumentation zeigt Passwörter nur als „hinterlegt“. Eine Fassung mit
+  Passwörtern gibt es über „Alles exportieren“ oder das Notfallblatt mit Passwörtern. Dafür brauchst
+  du das Exportrecht, und der Verlauf vermerkt „Export mit Passwörtern“.
 - In **Dokumente** gehören keine Passwörter. Dafür sind die Zugänge da.
+
+Beim Speichern prüft die Doku einige Felder: IP-Adressen (IPv4 oder IPv6, mehrere mit Komma,
+oder „DHCP“), MAC-Adressen (jede übliche Schreibweise, gespeichert als `AA:BB:CC:DD:EE:FF`),
+Netze in CIDR-Schreibweise (`192.168.10.0/24`), VLAN-IDs (1 bis 4094, je Kunde nur einmal) und
+Datumsangaben. Ein alter Eintrag, der die Prüfung nicht besteht, bleibt lesbar und blockiert das
+Speichern der übrigen Felder nicht — erst wenn du ihn änderst, muss er stimmen.
 
 > [!gefahr] Passwörter nie per Mail oder Chat weitergeben. Für die Übergabe an Kunden gibt es
 > Einmal-Links, siehe [Dateien und Passwörter übergeben](kapitel:dateien-und-passwoerter-uebergeben).

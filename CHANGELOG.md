@@ -9,6 +9,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku** Passwort-Einzelabruf: Listen, Detailansichten und Schreibantworten liefern kein
+  Passwort mehr, nur „hinterlegt ja/nein". Auge und Kopieren holen den Wert je Datensatz und Feld
+  (`POST …/reveal`, Recht „Passwörter sehen", Grenze je Nutzer, `no-store`), jeder Abruf steht mit
+  Datensatz, Feld und „aufgedeckt"/„kopiert" im Verlauf. Gilt für Zugänge, Geräte, Benutzer,
+  Lizenzen, WLANs und das Domänen-Admin-Passwort (Tiefen-Audit A1).
+- **doku** Passwort-Historie: ein geändertes Passwort bleibt als frühere Fassung verschlüsselt
+  erhalten (letzte 10, gleiche Schlüsselbindung), einsehbar im Bearbeiten-Dialog unter „Frühere
+  Passwörter" per Einzelabruf. Migration `036_secret_history.sql`.
+- **doku** Feldprüfung für IP (v4/v6), CIDR, MAC (normalisiert), VLAN-ID (1–4094, eindeutig je
+  Kunde) zusätzlich zum Datum; alte ungültige Werte bleiben lesbar und blockieren das Speichern
+  nicht.
 - **doku** Papierkorb auch für Standort (mit Netzwerkdaten und WLANs samt Passwörtern),
   WLAN, Schrank, Schrankgerät und Verbindung; Wiederherstellen mit derselben Kennung, 409 mit
   Hinweis, wenn zuerst etwas anderes zurückmuss (Tiefen-Audit A1). Migration
@@ -47,6 +58,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **doku** Der Ausdruck der IT-Dokumentation zeigt Passwörter nur noch als „hinterlegt"; mit
+  Passwörtern gibt es sie über „Alles exportieren" (Verlauf: „Export mit Passwörtern") oder das
+  Notfallblatt. „Erneuerung fällig" zählt nur noch ab einer echten Passwortänderung.
 - **status** Alarm-Hygiene: quittierte Alarme und Alarme im Wartungsfenster werden weder
   wiederholt noch eskaliert; jede Nachricht trägt den Deep-Link auf den Monitor und die Zeit in
   Europe/Berlin, der allgemeine Webhook zusätzlich `monitorId`, `customerCentralId`, `url`,
