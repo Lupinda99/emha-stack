@@ -101,6 +101,50 @@ test("Migration v4: schedules/schedule_customers/schedule_runs entstehen, runs b
   assert.equal(migrate(db), LATEST_VERSION);
 });
 
+test("Migration v6: Gruppen-Zeitpläne bekommen assignee_group, offene Zeitplan-Durchläufe eine Frist, audit_log entsteht", () => {
+  const db = openDb(":memory:");
+  // Stand v5 herstellen, Daten wie vor der Tiefe-Runde anlegen, dann auf den neuesten Stand heben.
+  for (const step of MIGRATIONS.filter((m) => m.version <= 5)) step.up(db);
+  db.prepare("INSERT INTO schema_version (version) VALUES (5)").run();
+  const now = Date.UTC(2026, 8, 1);
+  const tpl = db.prepare("INSERT INTO templates (name, steps_json, created_at, updated_at) VALUES ('t', '[]', ?, ?)").run(now, now).lastInsertRowid;
+  const cust = db.prepare("INSERT INTO customers (name, created_at) VALUES ('K', ?)").run(now).lastInsertRowid;
+  const groupSched = db
+    .prepare("INSERT INTO schedules (template_id, interval, day_of_month, assignee, assignee_kind, active, next_run_at, created_at) VALUES (?, 'monatlich', 1, 'tool-runbooks', 'group', 1, ?, ?)")
+    .run(tpl, now, now).lastInsertRowid;
+  const userSched = db
+    .prepare("INSERT INTO schedules (template_id, interval, day_of_month, assignee, assignee_kind, active, next_run_at, created_at) VALUES (?, 'monatlich', 1, 'mmustermann', 'user', 1, ?, ?)")
+    .run(tpl, now, now).lastInsertRowid;
+  const mkRun = (sched, assignee, status, completedAt = null) =>
+    db
+      .prepare("INSERT INTO runs (template_id, template_version, customer_id, title, assignee, status, created_at, completed_at, source, schedule_id) VALUES (?, 1, ?, 'r', ?, ?, ?, ?, 'schedule', ?)")
+      .run(tpl, cust, assignee, status, now, completedAt, sched).lastInsertRowid;
+  const openGroupRun = mkRun(groupSched, "tool-runbooks", "offen");
+  const handedOverRun = mkRun(groupSched, "mmustermann", "in_arbeit");
+  const doneUserRun = mkRun(userSched, "mmustermann", "erledigt", now + 5);
+  db.prepare("INSERT INTO schedule_runs (schedule_id, customer_id, due_at, run_id, created_at) VALUES (?, ?, ?, ?, ?)").run(groupSched, cust, now, openGroupRun, now);
+  db.prepare("INSERT INTO schedule_runs (schedule_id, customer_id, due_at, run_id, created_at) VALUES (?, ?, ?, ?, ?)").run(groupSched, cust, now - 1, handedOverRun, now);
+  db.prepare("INSERT INTO schedule_runs (schedule_id, customer_id, due_at, run_id, created_at) VALUES (?, ?, ?, ?, ?)").run(userSched, cust, now, doneUserRun, now);
+
+  assert.equal(migrate(db), LATEST_VERSION);
+  const g = db.prepare("SELECT * FROM runs WHERE id = ?").get(openGroupRun);
+  assert.equal(g.assignee, "");
+  assert.equal(g.assignee_group, "tool-runbooks");
+  assert.equal(g.due_at, now + 7 * 86400000, "offener Zeitplan-Durchlauf bekommt die Vorgabe-Frist");
+  const h = db.prepare("SELECT * FROM runs WHERE id = ?").get(handedOverRun);
+  assert.equal(h.assignee, "mmustermann", "von Hand übernommene Durchläufe bleiben bei der Person");
+  assert.equal(h.assignee_group, "");
+  const d = db.prepare("SELECT * FROM runs WHERE id = ?").get(doneUserRun);
+  assert.equal(d.due_at, null, "erledigte Durchläufe bekommen keine nachträgliche Frist");
+  assert.equal(d.first_completed_at, now + 5);
+  const s = db.prepare("SELECT due_days, skip_if_open FROM schedules WHERE id = ?").get(groupSched);
+  assert.deepEqual({ ...s }, { due_days: 7, skip_if_open: 1 });
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
+  assert.ok(tables.includes("audit_log"));
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(migrate(db), LATEST_VERSION);
+});
+
 test("getDb legt Datei im Datenverzeichnis an und schaltet Fremdschlüssel ein", () => {
   const db = getDb();
   assert.ok(fs.existsSync(path.join(process.env.RUNBOOKS_DATA_DIR, "runbooks.sqlite")));

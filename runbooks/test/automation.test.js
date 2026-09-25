@@ -262,7 +262,93 @@ test("app.runDueSchedules: legt je aktivem Kunden genau einen Durchlauf an, läs
 
   const run = db.prepare("SELECT * FROM runs WHERE schedule_id = ? AND customer_id = ?").get(schedRow.id, customerAId);
   assert.equal(run.source, "schedule");
-  assert.equal(run.assignee, "tool-runbooks");
+  // R1: eine Gruppe ist kein Benutzername — sie steht in assignee_group, assignee bleibt leer.
+  assert.equal(run.assignee, "");
+  assert.equal(run.assignee_group, "tool-runbooks");
+  // R1: Frist = geplanter Termin + Vorgabe 7 Tage.
+  assert.equal(run.due_at, now + 7 * 24 * 60 * 60 * 1000);
+});
+
+test("R1: Gruppen-Durchlauf erscheint unter „Meine Durchläufe“ für Mitglieder der Gruppe, nicht für andere", async () => {
+  const member = await call("GET", "/api/dashboard", undefined, { user: { username: "gmitglied", name: "G Mitglied", groups: "tool-runbooks" } });
+  assert.ok(member.data.mine.some((r) => r.assigneeGroup === "tool-runbooks"), "Gruppenmitglied sieht den Durchlauf");
+  assert.ok(member.data.mine.every((r) => r.assigneeName === "Gruppe tool-runbooks" || r.assignee === "gmitglied"));
+  const other = await call("GET", "/api/dashboard", undefined, { user: { username: "fremd", name: "Fremd", groups: "tool-doku" } });
+  assert.ok(!other.data.mine.some((r) => r.assigneeGroup === "tool-runbooks"));
+  const byGroup = member.data.byAssignee.find((a) => a.assignee === "group:tool-runbooks");
+  assert.ok(byGroup, "Zuständigen-Übersicht führt die Gruppe als eigene Zeile");
+  assert.equal(byGroup.assigneeName, "Gruppe tool-runbooks");
+  const filtered = await call("GET", "/api/runs?assignee=group:tool-runbooks");
+  assert.ok(filtered.data.runs.length >= 2);
+});
+
+test("R1: Frist je Zeitplan einstellbar, Zeitplan-Durchlauf wird überfällig und landet in der Attention-Liste", async () => {
+  const bad = await call("POST", `/api/templates/${templateId}/schedules`, { interval: "monatlich", dayOfMonth: 3, dueDays: 0, customerIds: [customerBId] });
+  assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /Frist/);
+  const created = await call("POST", `/api/templates/${templateId}/schedules`, {
+    interval: "monatlich", dayOfMonth: 3, dueDays: 2, assignee: "mmustermann", assigneeKind: "user", customerIds: [customerBId],
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.dueDays, 2);
+  assert.equal(created.data.skipIfOpen, true, "Stapelschutz ist Vorgabe");
+  const past = Date.now() - 5 * 24 * 60 * 60 * 1000;
+  db.prepare("UPDATE schedules SET next_run_at = ? WHERE id = ?").run(past, created.data.id);
+  const started = await app.runDueSchedules(Date.now());
+  const mine = started.find((s) => s.customerName === "Kunde B GmbH" && s.assignee === "mmustermann");
+  assert.ok(mine, "Durchlauf gestartet");
+  const run = db.prepare("SELECT * FROM runs WHERE id = ?").get(mine.runId);
+  assert.equal(run.due_at, past + 2 * 24 * 60 * 60 * 1000);
+  assert.equal(run.assignee, "mmustermann");
+  const att = await callInternal("GET", "/api/internal/attention");
+  const item = att.data.items.find((i) => i.id === `runbooks:run-overdue-${run.id}`);
+  assert.ok(item, "überfälliger Zeitplan-Durchlauf erscheint in der Attention-Liste");
+  assert.equal(item.owner, "mmustermann");
+  // Gruppen-Durchläufe: owner leer, ownerName nennt die Gruppe.
+  db.prepare("UPDATE runs SET due_at = ? WHERE assignee_group = 'tool-runbooks' AND status = 'offen'").run(Date.now() - 1000);
+  const att2 = await callInternal("GET", "/api/internal/attention");
+  const groupItem = att2.data.items.find((i) => i.ownerName === "Gruppe tool-runbooks");
+  assert.ok(groupItem);
+  assert.equal(groupItem.owner, null);
+});
+
+test("R1: Stapelschutz — kein zweiter Durchlauf, solange der vorige offen ist; Übersprung protokolliert und als Hinweis gemeldet", async () => {
+  const created = await call("POST", `/api/templates/${templateId}/schedules`, { interval: "woechentlich", weekday: 3, customerIds: [customerAId] });
+  const schedId = created.data.id;
+  const t1 = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  db.prepare("UPDATE schedules SET next_run_at = ? WHERE id = ?").run(t1, schedId);
+  await app.runDueSchedules(t1);
+  const first = db.prepare("SELECT * FROM runs WHERE schedule_id = ?").all(schedId);
+  assert.equal(first.length, 1);
+
+  const t2 = t1 + 7 * 24 * 60 * 60 * 1000;
+  db.prepare("UPDATE schedules SET next_run_at = ? WHERE id = ?").run(t2, schedId);
+  const second = await app.runDueSchedules(t2);
+  assert.equal(second.filter((s) => s.runId && db.prepare("SELECT schedule_id FROM runs WHERE id = ?").get(s.runId).schedule_id === schedId).length, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runs WHERE schedule_id = ?").get(schedId).n, 1, "kein gestapelter Durchlauf");
+  const claim = db.prepare("SELECT * FROM schedule_runs WHERE schedule_id = ? AND due_at = ?").get(schedId, t2);
+  assert.equal(claim.skipped_open_run_id, first[0].id, "Termin beansprucht und als übersprungen markiert");
+  const log = db.prepare("SELECT * FROM audit_log WHERE action = 'schedule_skipped' AND entity_id = ?").get(schedId);
+  assert.equal(log.run_id, first[0].id);
+
+  const att = await callInternal("GET", "/api/internal/attention");
+  const hint = att.data.items.find((i) => i.id === `runbooks:schedule-skipped-${schedId}-${customerAId}`);
+  assert.ok(hint);
+  assert.equal(hint.severity, "warning");
+  assert.match(hint.problem, /Vorheriger Durchlauf noch offen/);
+  const list = await call("GET", `/api/templates/${templateId}/schedules`);
+  assert.equal(list.data.schedules.find((s) => s.id === schedId).skipped.length, 1);
+
+  // Ohne Stapelschutz entsteht der nächste Durchlauf trotzdem.
+  const off = await call("PATCH", `/api/schedules/${schedId}`, { skipIfOpen: false });
+  assert.equal(off.data.skipIfOpen, false);
+  const t3 = t2 + 7 * 24 * 60 * 60 * 1000;
+  db.prepare("UPDATE schedules SET next_run_at = ? WHERE id = ?").run(t3, schedId);
+  await app.runDueSchedules(t3);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM runs WHERE schedule_id = ?").get(schedId).n, 2);
+  // Zeitplan-Änderung steht im Protokoll der Automatisierung.
+  const auditLog = await call("GET", "/api/audit-log");
+  assert.ok(auditLog.data.events.some((e) => e.action === "schedule_updated" && e.entityId === schedId && e.after.skipIfOpen === false));
 });
 
 test("app.runDueSchedules: fehlt SETTINGS_INTERNAL_SECRET, bleibt die Benachrichtigung aus, der Job schlägt deswegen nicht fehl", async () => {

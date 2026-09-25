@@ -14,7 +14,8 @@ const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
   validateScheduleCreate, validateSchedulePatch, validateRuleCreate,
 } = require("./lib/validate");
-const { computeProgress, deriveStatus, isOverdue, applyStepPatch, STATUSES } = require("./lib/progress");
+const { computeProgress, deriveStatus, isOverdue, applyStepPatch, describeStepChange, STATUSES } = require("./lib/progress");
+const { DEFAULT_DUE_DAYS, LIMITS } = require("./lib/validate");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const schedule = require("./lib/schedule");
@@ -132,10 +133,12 @@ function createApp() {
   // mit falschem Header antwortet die Route mit 404, nie mit 403 (sie verrät nicht, dass es sie gibt).
   app.get("/api/internal/customers/:centralId/summary", (req, res) => {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
-    const row = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
-    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const row = db.prepare("SELECT id, active FROM customers WHERE central_id = ?").get(req.params.centralId);
+    // Kunde im Papierkorb: keine Kennzahlen (wie emergency) — seine Durchläufe gelten als nicht vorhanden.
+    if (!row || !row.active) return res.status(404).json({ error: "Nicht gefunden" });
     const now = Date.now();
-    const runs = db.prepare("SELECT status, due_at FROM runs WHERE customer_id = ?").all(row.id);
+    // Abgebrochene Durchläufe zählen im Nenner nicht mit („3/5 laufend“ meint die gültigen).
+    const runs = db.prepare("SELECT status, due_at FROM runs WHERE customer_id = ? AND status <> 'abgebrochen'").all(row.id);
     const open = runs.filter((r) => r.status === "offen" || r.status === "in_arbeit").length;
     const overdue = runs.filter((r) => isOverdue(r, now)).length;
     // Deep-Link-Konvention (Z5): ?customer=<centralId>, nicht mehr die lokale ID.
@@ -161,6 +164,15 @@ function createApp() {
   // Parameter verliert die Shell beim Sprung den Kundenkontext.
   const runUrl = (id, centralId) => `${PUBLIC_BASE_URL}/#/runs/${id}${centralId ? `?customer=${encodeURIComponent(centralId)}` : ""}`;
 
+  // Zuständige Person ODER Gruppe (R1): eine Gruppe ist kein Benutzername — owner bleibt dann leer
+  // (nicht filterbar über X-Authentik-Username), ownerName nennt die Gruppe.
+  const ownerFields = (r) =>
+    r.assignee
+      ? { owner: r.assignee, ownerName: r.assignee_name || r.assignee }
+      : r.assignee_group
+        ? { owner: null, ownerName: `Gruppe ${r.assignee_group}` }
+        : { owner: null, ownerName: null };
+
   app.get("/api/internal/attention", (req, res) => {
     if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
     const now = Date.now();
@@ -172,7 +184,7 @@ function createApp() {
     // Überfällige Durchläufe: warning, ab 7 Tagen überfällig critical.
     const overdueRows = db
       .prepare(
-        `SELECT r.id, r.title, r.due_at, r.assignee, u.name AS assignee_name,
+        `SELECT r.id, r.title, r.due_at, r.assignee, r.assignee_group, u.name AS assignee_name,
                 c.name AS customer_name, c.central_id AS customer_central_id
          FROM runs r LEFT JOIN customers c ON c.id = r.customer_id LEFT JOIN users_seen u ON u.username = r.assignee
          WHERE r.due_at IS NOT NULL AND r.due_at < ? AND r.status IN ('offen','in_arbeit')
@@ -191,8 +203,7 @@ function createApp() {
         problem: `Durchlauf überfällig seit ${overdueDays} ${overdueDays === 1 ? "Tag" : "Tagen"}`,
         since: new Date(r.due_at).toISOString(),
         impact: null,
-        owner: r.assignee || null,
-        ownerName: r.assignee ? r.assignee_name || r.assignee : null,
+        ...ownerFields(r),
         action: { label: "Öffnen", url },
       });
     }
@@ -201,7 +212,7 @@ function createApp() {
     // noch nicht überfällig (die sind schon oben erfasst) — info.
     const maintenanceRows = db
       .prepare(
-        `SELECT r.id, r.title, r.due_at, r.assignee, u.name AS assignee_name,
+        `SELECT r.id, r.title, r.due_at, r.assignee, r.assignee_group, u.name AS assignee_name,
                 c.name AS customer_name, c.central_id AS customer_central_id
          FROM runs r LEFT JOIN customers c ON c.id = r.customer_id LEFT JOIN templates t ON t.id = r.template_id
          LEFT JOIN users_seen u ON u.username = r.assignee
@@ -220,8 +231,7 @@ function createApp() {
         problem: `Wartungs-Runbook fällig am ${new Date(r.due_at).toLocaleDateString("de-DE")}`,
         since: new Date(r.due_at).toISOString(),
         impact: null,
-        owner: r.assignee || null,
-        ownerName: r.assignee ? r.assignee_name || r.assignee : null,
+        ...ownerFields(r),
         action: { label: "Öffnen", url },
       });
     }
@@ -230,7 +240,7 @@ function createApp() {
     const skippedRows = db
       .prepare(
         `SELECT s.id AS step_id, s.title AS step_title, s.done_at, r.id AS run_id, r.title AS run_title,
-                r.assignee, u.name AS assignee_name, c.name AS customer_name, c.central_id AS customer_central_id
+                r.assignee, r.assignee_group, u.name AS assignee_name, c.name AS customer_name, c.central_id AS customer_central_id
          FROM run_steps s JOIN runs r ON r.id = s.run_id LEFT JOIN customers c ON c.id = r.customer_id
          LEFT JOIN users_seen u ON u.username = r.assignee
          WHERE s.required = 1 AND s.skipped = 1 AND (s.proof_url IS NULL OR s.proof_url = '')
@@ -248,8 +258,37 @@ function createApp() {
         problem: `Pflichtschritt „${s.step_title}“ übersprungen ohne Nachweis`,
         since: s.done_at ? new Date(s.done_at).toISOString() : null,
         impact: null,
-        owner: s.assignee || null,
-        ownerName: s.assignee ? s.assignee_name || s.assignee : null,
+        ...ownerFields(s),
+        action: { label: "Öffnen", url },
+      });
+    }
+
+    // Stapelschutz (R1): der letzte Termin eines Zeitplans wurde übersprungen, weil der vorige
+    // Durchlauf desselben Kunden noch offen ist — solange der offen bleibt, ein Hinweis (warning).
+    const skippedScheduleRows = db
+      .prepare(
+        `SELECT sr.schedule_id, sr.customer_id, sr.due_at, r.id AS run_id, r.title, r.assignee, r.assignee_group,
+                u.name AS assignee_name, c.name AS customer_name, c.central_id AS customer_central_id
+         FROM schedule_runs sr
+         JOIN runs r ON r.id = sr.skipped_open_run_id
+         JOIN customers c ON c.id = sr.customer_id
+         LEFT JOIN users_seen u ON u.username = r.assignee
+         WHERE r.status IN ('offen','in_arbeit') AND c.active = 1
+           AND sr.id = (SELECT MAX(sr2.id) FROM schedule_runs sr2 WHERE sr2.schedule_id = sr.schedule_id AND sr2.customer_id = sr.customer_id)`
+      )
+      .all();
+    for (const r of skippedScheduleRows) {
+      const url = runUrl(r.run_id, r.customer_central_id);
+      items.push({
+        id: `runbooks:schedule-skipped-${r.schedule_id}-${r.customer_id}`,
+        severity: "warning",
+        module: "runbooks",
+        customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
+        object: { type: "run", label: r.title, url },
+        problem: `Vorheriger Durchlauf noch offen — Termin vom ${new Date(r.due_at).toLocaleDateString("de-DE")} nicht gestartet`,
+        since: new Date(r.due_at).toISOString(),
+        impact: null,
+        ...ownerFields(r),
         action: { label: "Öffnen", url },
       });
     }
@@ -461,8 +500,8 @@ function createApp() {
                 COALESCE(r.due_at, 9223372036854775807) ASC, r.created_at DESC`
     ),
     insertRun: db.prepare(
-      `INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, due_at, status, notes, created_by, created_at, source, schedule_id, ticket_id, ticket_ref, device_key, device_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, assignee_group, due_at, status, notes, created_by, created_at, source, schedule_id, ticket_id, ticket_ref, device_key, device_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
     deleteRun: db.prepare("DELETE FROM runs WHERE id = ?"),
     insertRunStep: db.prepare(
@@ -472,7 +511,28 @@ function createApp() {
     stepsForRun: db.prepare("SELECT * FROM run_steps WHERE run_id = ? ORDER BY position ASC, id ASC"),
     stepById: db.prepare("SELECT * FROM run_steps WHERE id = ? AND run_id = ?"),
     stepProgressAll: db.prepare("SELECT run_id, done, skipped FROM run_steps"),
-    updateRunStatus: db.prepare("UPDATE runs SET status = ?, started_at = ?, completed_at = ? WHERE id = ?"),
+    updateRunStatus: db.prepare(
+      "UPDATE runs SET status = ?, started_at = ?, completed_at = ?, first_completed_at = COALESCE(first_completed_at, ?) WHERE id = ?"
+    ),
+    // Ereignisprotokoll (R2) — nur INSERT, nie UPDATE/DELETE.
+    insertEvent: db.prepare(
+      `INSERT INTO audit_log (run_id, step_id, entity, entity_id, action, reason, before_json, after_json, actor, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+    eventsForRun: db.prepare("SELECT * FROM audit_log WHERE run_id = ? ORDER BY at ASC, id ASC"),
+    openRunForSchedule: db.prepare(
+      `SELECT id FROM runs WHERE schedule_id = ? AND customer_id = ? AND status IN ('offen','in_arbeit')
+       ORDER BY created_at DESC LIMIT 1`
+    ),
+    markScheduleRunSkipped: db.prepare(
+      "UPDATE schedule_runs SET skipped_open_run_id = ? WHERE schedule_id = ? AND customer_id = ? AND due_at = ?"
+    ),
+    lastSkipForSchedule: db.prepare(
+      `SELECT sr.due_at, sr.customer_id, c.name AS customer_name, r.id AS run_id
+       FROM schedule_runs sr JOIN runs r ON r.id = sr.skipped_open_run_id JOIN customers c ON c.id = sr.customer_id
+       WHERE sr.schedule_id = ? AND r.status IN ('offen','in_arbeit')
+       ORDER BY sr.due_at DESC`
+    ),
     runsByTicketId: db.prepare(
       `SELECT r.*, c.name AS customer_name, t.name AS template_name, u.name AS assignee_name
        FROM runs r
@@ -497,8 +557,8 @@ function createApp() {
 
     // --- Zeitpläne -------------------------------------------------------------------------------
     insertSchedule: db.prepare(
-      `INSERT INTO schedules (template_id, interval, weekday, day_of_month, month, assignee, assignee_kind, active, next_run_at, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+      `INSERT INTO schedules (template_id, interval, weekday, day_of_month, month, assignee, assignee_kind, active, next_run_at, created_by, created_at, due_days, skip_if_open)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`
     ),
     scheduleById: db.prepare("SELECT * FROM schedules WHERE id = ?"),
     schedulesForTemplate: db.prepare("SELECT * FROM schedules WHERE template_id = ? ORDER BY created_at ASC"),
@@ -536,6 +596,92 @@ function createApp() {
     const u = authUser(req);
     if (u.username) q.upsertUser.run(u.username, u.name, u.email, Date.now());
     return u;
+  }
+
+  // --- Ereignisprotokoll (R2) ---------------------------------------------------------------------
+  // Jede Änderung an einem Durchlauf (Schritte, Kopfdaten, Status, Löschen) und an der
+  // Automatisierung (Vorlagen archivieren, Zeitpläne, Regeln) landet mit Vorher-/Nachher-Werten in
+  // audit_log. Nur INSERT — es gibt keinen Weg, eine Zeile zu ändern oder zu löschen.
+  function logEvent({ runId = null, stepId = null, entity = "run", entityId = null, action, reason = null, before = null, after = null, actor = "", at = Date.now() }) {
+    q.insertEvent.run(
+      runId, stepId, entity, entityId, action, reason ? String(reason).slice(0, LIMITS.eventReason) : null,
+      before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after),
+      String(actor || "").slice(0, 200), at
+    );
+  }
+  function actorName(req) {
+    const u = rememberUser(req);
+    return u.name || u.username || "unbekannt";
+  }
+  function reasonOf(body) {
+    const r = body && typeof body.reason === "string" ? body.reason.trim() : "";
+    return r ? r.slice(0, LIMITS.eventReason) : null;
+  }
+
+  const EVENT_LABELS = {
+    run_created: "Durchlauf angelegt",
+    run_changed: "Kopfdaten geändert",
+    run_status: "Status geändert",
+    run_cancelled: "Durchlauf abgebrochen",
+    run_completed: "Durchlauf abgeschlossen (Nachweis festgeschrieben)",
+    run_deleted: "Durchlauf gelöscht",
+    step_done: "Schritt erledigt",
+    step_skipped: "Schritt übersprungen",
+    step_reopened: "Schritt zurückgesetzt",
+    step_note: "Notiz geändert",
+    step_proof: "Nachweis-Link geändert",
+    step_changed: "Schritt geändert",
+    schedule_skipped: "Zeitplan-Termin übersprungen (dieser Durchlauf war noch offen)",
+  };
+  // Änderungen nach dem ersten Abschluss, die den Nachweis inhaltlich betreffen.
+  const CONTENT_ACTIONS = new Set(["run_changed", "step_done", "step_skipped", "step_reopened", "step_note", "step_proof", "step_changed"]);
+  function parseJson(text) {
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  }
+  function eventRow(e, stepTitles) {
+    const after = parseJson(e.after_json);
+    return {
+      id: e.id,
+      at: e.at,
+      actor: e.actor,
+      action: e.action,
+      label: EVENT_LABELS[e.action] || e.action,
+      reason: e.reason || "",
+      stepId: e.step_id,
+      stepTitle: e.step_id != null ? stepTitles.get(e.step_id) || "" : "",
+      before: parseJson(e.before_json),
+      // Der festgeschriebene Abschlussstand ist groß — für die Anzeige reicht die Prüfsumme.
+      after: e.action === "run_completed" && after ? { sha256: after.sha256 } : after,
+    };
+  }
+  function runEvents(run, steps) {
+    const stepTitles = new Map(steps.map((s) => [s.id, `${s.position}. ${s.title}`]));
+    return q.eventsForRun.all(run.id).map((e) => eventRow(e, stepTitles));
+  }
+  function changesAfterCompletion(run, events) {
+    if (!run.first_completed_at) return 0;
+    return events.filter((e) => e.at > run.first_completed_at && CONTENT_ACTIONS.has(e.action)).length;
+  }
+  // Festgeschriebener Abschlussstand: Kopfdaten + alle Schritte als JSON, dazu SHA-256 — eine
+  // spätere Änderung ist damit gegen den unterschriebenen Stand nachweisbar.
+  function completionSnapshot(runId) {
+    const r = q.runById.get(runId);
+    const steps = q.stepsForRun.all(runId).map(stepRow);
+    const snapshot = {
+      run: {
+        id: r.id, title: r.title, subject: r.subject, customer: r.customer_name || null, template: r.template_name || null,
+        templateVersion: r.template_version, assignee: r.assignee || null, assigneeGroup: r.assignee_group || null,
+        dueAt: r.due_at, ticketRef: r.ticket_ref || "", device: r.device_name || "", source: r.source, completedAt: r.completed_at,
+      },
+      steps: steps.map((s) => ({ position: s.position, title: s.title, required: s.required, done: s.done, skipped: s.skipped, skipReason: s.skipReason, doneBy: s.doneBy, doneAt: s.doneAt, note: s.note, proofUrl: s.proofUrl })),
+    };
+    const sha256 = crypto.createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
+    return { sha256, snapshot };
   }
 
   // --- Ich ---------------------------------------------------------------------------------------
@@ -714,7 +860,12 @@ function createApp() {
     if (row.archived) return res.status(400).json({ error: "Archivierte Vorlage kann nicht bearbeitet werden" });
     const v = validateTemplate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    updateTemplate(row, v.value);
+    const version = updateTemplate(row, v.value);
+    logEvent({
+      entity: "template", entityId: row.id, action: "template_updated", actor: actorName(req),
+      before: { name: row.name, category: row.category, version: row.version },
+      after: { name: v.value.name, category: v.value.category, version },
+    });
     res.json(templateRow(q.templateById.get(row.id)));
   });
 
@@ -732,6 +883,9 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const archived = req.body && req.body.archived === false ? 0 : 1;
     q.setArchived.run(archived, Date.now(), row.id);
+    if (archived !== row.archived) {
+      logEvent({ entity: "template", entityId: row.id, action: archived ? "template_archived" : "template_restored", actor: actorName(req), before: { name: row.name } });
+    }
     res.json(templateRow(q.templateById.get(row.id)));
   });
 
@@ -749,6 +903,17 @@ function createApp() {
   });
 
   // --- Zeitpläne (Paket J: Durchläufe automatisch starten) ----------------------------------------
+  function dedupeByCustomer(rows) {
+    const seen = new Set();
+    return rows.filter((r) => (seen.has(r.customer_id) ? false : seen.add(r.customer_id)));
+  }
+  function scheduleLogView(s) {
+    return {
+      templateId: s.template_id, interval: s.interval, weekday: s.weekday, dayOfMonth: s.day_of_month, month: s.month,
+      assignee: s.assignee, assigneeKind: s.assignee_kind, active: !!s.active, dueDays: s.due_days, skipIfOpen: !!s.skip_if_open,
+      customerIds: q.scheduleCustomerIds.all(s.id).map((c) => c.customer_id),
+    };
+  }
   function scheduleRow(s) {
     const tpl = q.templateById.get(s.template_id);
     const customers = q.scheduleCustomerNames.all(s.id);
@@ -766,6 +931,11 @@ function createApp() {
       assigneeKind: s.assignee_kind,
       active: !!s.active,
       nextRunAt: s.next_run_at,
+      dueDays: s.due_days,
+      skipIfOpen: !!s.skip_if_open,
+      // Stapelschutz-Protokoll: je Kunde der letzte übersprungene Termin, solange der vorige
+      // Durchlauf noch offen ist.
+      skipped: dedupeByCustomer(q.lastSkipForSchedule.all(s.id)).map((k) => ({ customerName: k.customer_name, dueAt: k.due_at, runId: k.run_id })),
       customerIds: customers.map((c) => c.id),
       customers: customers.map((c) => ({ id: c.id, name: c.name, active: !!c.active })),
       createdBy: s.created_by,
@@ -776,7 +946,7 @@ function createApp() {
   const createSchedule = db.transaction((v, by, now) => {
     const next = schedule.firstRunAt({ interval: v.interval, weekday: v.weekday, dayOfMonth: v.dayOfMonth, month: v.month }, now);
     if (next == null) return { error: "Termin konnte nicht berechnet werden" };
-    const info = q.insertSchedule.run(v.templateId, v.interval, v.weekday, v.dayOfMonth, v.month, v.assignee, v.assigneeKind, next, by, now);
+    const info = q.insertSchedule.run(v.templateId, v.interval, v.weekday, v.dayOfMonth, v.month, v.assignee, v.assigneeKind, next, by, now, v.dueDays, v.skipIfOpen);
     for (const cid of v.customerIds) q.insertScheduleCustomer.run(info.lastInsertRowid, cid);
     return { id: info.lastInsertRowid };
   });
@@ -804,7 +974,9 @@ function createApp() {
     const by = rememberUser(req).name;
     const result = createSchedule(v.value, by, Date.now());
     if (result.error) return res.status(400).json({ error: result.error });
-    res.status(201).json(scheduleRow(q.scheduleById.get(result.id)));
+    const created = q.scheduleById.get(result.id);
+    logEvent({ entity: "schedule", entityId: created.id, action: "schedule_created", actor: by, after: scheduleLogView(created) });
+    res.status(201).json(scheduleRow(created));
   });
 
   app.patch("/api/schedules/:id", (req, res) => {
@@ -829,13 +1001,18 @@ function createApp() {
     const next = rhythmChanged ? schedule.firstRunAt({ interval, weekday, dayOfMonth, month }, Date.now()) : row.next_run_at;
     if (next == null) return res.status(400).json({ error: "Termin konnte nicht berechnet werden" });
     const active = p.active !== undefined ? p.active : row.active;
+    const dueDays = p.hasDueDays ? p.dueDays : row.due_days;
+    const skipIfOpen = p.hasSkipIfOpen ? p.skipIfOpen : row.skip_if_open;
+    const before = scheduleLogView(row);
+    const actor = actorName(req);
     const tx = db.transaction(() => {
-      db.prepare("UPDATE schedules SET interval = ?, weekday = ?, day_of_month = ?, month = ?, assignee = ?, assignee_kind = ?, active = ?, next_run_at = ? WHERE id = ?")
-        .run(interval, weekday, dayOfMonth, month, assignee, assigneeKind, active, next, row.id);
+      db.prepare("UPDATE schedules SET interval = ?, weekday = ?, day_of_month = ?, month = ?, assignee = ?, assignee_kind = ?, active = ?, next_run_at = ?, due_days = ?, skip_if_open = ? WHERE id = ?")
+        .run(interval, weekday, dayOfMonth, month, assignee, assigneeKind, active, next, dueDays, skipIfOpen, row.id);
       if (p.hasCustomerIds) {
         q.deleteScheduleCustomers.run(row.id);
         for (const cid of p.customerIds) q.insertScheduleCustomer.run(row.id, cid);
       }
+      logEvent({ entity: "schedule", entityId: row.id, action: "schedule_updated", actor, before, after: scheduleLogView(q.scheduleById.get(row.id)) });
     });
     tx();
     res.json(scheduleRow(q.scheduleById.get(row.id)));
@@ -844,7 +1021,9 @@ function createApp() {
   app.delete("/api/schedules/:id", (req, res) => {
     const row = q.scheduleById.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const before = scheduleLogView(row);
     q.deleteSchedule.run(row.id);
+    logEvent({ entity: "schedule", entityId: row.id, action: "schedule_deleted", actor: actorName(req), before });
     res.json({ ok: true });
   });
 
@@ -874,6 +1053,7 @@ function createApp() {
     if (!tpl) return res.status(400).json({ error: "Vorlage nicht gefunden" });
     const by = rememberUser(req).name;
     const info = q.insertRule.run(v.value.category, v.value.templateId, by, Date.now());
+    logEvent({ entity: "rule", entityId: Number(info.lastInsertRowid), action: "rule_created", actor: by, after: { category: v.value.category, templateId: v.value.templateId } });
     res.status(201).json(ruleRow(q.ruleById.get(info.lastInsertRowid)));
   });
 
@@ -882,6 +1062,7 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const active = req.body && req.body.active === false ? 0 : 1;
     q.setRuleActive.run(active, row.id);
+    if (active !== row.active) logEvent({ entity: "rule", entityId: row.id, action: active ? "rule_enabled" : "rule_disabled", actor: actorName(req), before: { category: row.category, templateId: row.template_id } });
     res.json(ruleRow(q.ruleById.get(row.id)));
   });
 
@@ -889,6 +1070,7 @@ function createApp() {
     const row = q.ruleById.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     q.deleteRule.run(row.id);
+    logEvent({ entity: "rule", entityId: row.id, action: "rule_deleted", actor: actorName(req), before: { category: row.category, templateId: row.template_id, active: !!row.active } });
     res.json({ ok: true });
   });
 
@@ -923,7 +1105,9 @@ function createApp() {
       title: r.title,
       subject: r.subject,
       assignee: r.assignee,
-      assigneeName: r.assignee_name || r.assignee,
+      assigneeGroup: r.assignee_group || "",
+      // Anzeige: Person vor Gruppe — eine übernommene Gruppen-Aufgabe zeigt die Person.
+      assigneeName: r.assignee ? r.assignee_name || r.assignee : r.assignee_group ? `Gruppe ${r.assignee_group}` : "",
       dueAt: r.due_at,
       status: r.status,
       overdue: isOverdue(r, now),
@@ -939,8 +1123,14 @@ function createApp() {
       createdAt: r.created_at,
       startedAt: r.started_at,
       completedAt: r.completed_at,
+      firstCompletedAt: r.first_completed_at ?? null,
       progress: computeProgress(steps),
     };
+  }
+  // „Meine“ Durchläufe: mir persönlich zugewiesen oder — ohne Person — einer meiner Gruppen (R1).
+  function isMine(r, me) {
+    if (r.assignee) return r.assignee === me.username;
+    return !!r.assigneeGroup && me.groups.includes(r.assigneeGroup);
   }
 
   // Fortschritt aller Durchläufe in einem Rutsch (statt einer Abfrage je Zeile).
@@ -959,12 +1149,15 @@ function createApp() {
     let rows = q.runsAll.all();
     if (query.status && STATUSES.includes(query.status)) rows = rows.filter((r) => r.status === query.status);
     if (query.customerId) rows = rows.filter((r) => String(r.customer_id) === String(query.customerId));
-    if (query.assignee) rows = rows.filter((r) => r.assignee === String(query.assignee));
+    if (query.assignee) {
+      const a = String(query.assignee);
+      rows = a.startsWith("group:") ? rows.filter((r) => !r.assignee && r.assignee_group === a.slice(6)) : rows.filter((r) => r.assignee === a);
+    }
     if (query.templateId) rows = rows.filter((r) => String(r.template_id) === String(query.templateId));
     if (query.overdue === "true" || query.overdue === "1") rows = rows.filter((r) => isOverdue(r, now));
     if (query.q) {
       const needle = String(query.q).toLowerCase();
-      rows = rows.filter((r) => [r.title, r.subject, r.customer_name, r.template_name, r.assignee, r.assignee_name].some((v) => v && String(v).toLowerCase().includes(needle)));
+      rows = rows.filter((r) => [r.title, r.subject, r.customer_name, r.template_name, r.assignee, r.assignee_name, r.assignee_group].some((v) => v && String(v).toLowerCase().includes(needle)));
     }
     return rows.map((r) => runRow(r, steps.get(r.id) || [], now));
   }
@@ -987,8 +1180,8 @@ function createApp() {
       else counts.abgebrochen++;
       if (r.overdue) counts.ueberfaellig++;
       if (r.status === "offen" || r.status === "in_arbeit") {
-        const key = r.assignee || "";
-        if (!byAssignee.has(key)) byAssignee.set(key, { assignee: key, assigneeName: r.assignee ? r.assigneeName : "Nicht zugewiesen", offen: 0, inArbeit: 0, ueberfaellig: 0 });
+        const key = r.assignee || (r.assigneeGroup ? `group:${r.assigneeGroup}` : "");
+        if (!byAssignee.has(key)) byAssignee.set(key, { assignee: key, assigneeName: key ? r.assigneeName : "Nicht zugewiesen", offen: 0, inArbeit: 0, ueberfaellig: 0 });
         const a = byAssignee.get(key);
         if (r.status === "offen") a.offen++;
         else a.inArbeit++;
@@ -999,7 +1192,7 @@ function createApp() {
       counts,
       byAssignee: [...byAssignee.values()].sort((a, b) => b.ueberfaellig - a.ueberfaellig || b.inArbeit + b.offen - (a.inArbeit + a.offen) || a.assigneeName.localeCompare(b.assigneeName, "de")),
       overdue: rows.filter((r) => r.overdue),
-      mine: rows.filter((r) => r.assignee && r.assignee === me.username && (r.status === "offen" || r.status === "in_arbeit")),
+      mine: rows.filter((r) => isMine(r, me) && (r.status === "offen" || r.status === "in_arbeit")),
     });
   });
 
@@ -1010,7 +1203,7 @@ function createApp() {
     const now = Date.now();
     const title = v.title || (v.subject ? `${template.name} – ${v.subject}` : template.name);
     const info = q.insertRun.run(
-      template.id, template.version, v.customerId, title.slice(0, 200), v.subject, v.assignee, v.dueAt, v.notes, by, now,
+      template.id, template.version, v.customerId, title.slice(0, 200), v.subject, v.assignee, v.assigneeGroup || "", v.dueAt, v.notes, by, now,
       extra.source || "manual", extra.scheduleId ?? null, extra.ticketId ?? null, extra.ticketRef || "",
       v.deviceKey || "", v.deviceName || ""
     );
@@ -1018,7 +1211,12 @@ function createApp() {
     steps.forEach((s, i) => {
       q.insertRunStep.run(info.lastInsertRowid, i + 1, s.title, s.description || "", s.role || "", s.required ? 1 : 0, s.estimate_minutes == null ? null : s.estimate_minutes);
     });
-    return info.lastInsertRowid;
+    const runId = Number(info.lastInsertRowid);
+    logEvent({
+      runId, entityId: runId, action: "run_created", actor: by, at: now,
+      after: { source: extra.source || "manual", templateVersion: template.version, assignee: v.assignee || null, assigneeGroup: v.assigneeGroup || null, dueAt: v.dueAt },
+    });
+    return runId;
   });
 
   app.post("/api/runs", (req, res) => {
@@ -1068,13 +1266,20 @@ function createApp() {
     res.json(runDetail(run.id));
   });
 
-  // Schreibt den abgeleiteten Status samt started_at/completed_at zurück.
-  function syncRunStatus(run, steps, now) {
+  // Schreibt den abgeleiteten Status samt started_at/completed_at zurück und protokolliert den
+  // Wechsel. `prevStatus` ist der tatsächlich gespeicherte Status (bei der Wiederaufnahme ruft PATCH
+  // mit dem gewünschten Status auf). Beim Wechsel auf „erledigt“ wird der Stand festgeschrieben
+  // (JSON + SHA-256, R2).
+  function syncRunStatus(run, steps, now, actor, prevStatus = run.status) {
     const status = deriveStatus(run.status, steps);
     const p = computeProgress(steps);
     const startedAt = run.started_at || (p.finished > 0 || status === "in_arbeit" ? now : null);
     const completedAt = status === "erledigt" ? run.completed_at || now : null;
-    q.updateRunStatus.run(status, startedAt, completedAt, run.id);
+    q.updateRunStatus.run(status, startedAt, completedAt, completedAt, run.id);
+    if (status !== prevStatus) {
+      logEvent({ runId: run.id, entityId: run.id, action: "run_status", actor, at: now, before: { status: prevStatus }, after: { status } });
+      if (status === "erledigt") logEvent({ runId: run.id, entityId: run.id, action: "run_completed", actor, at: now, after: completionSnapshot(run.id) });
+    }
     return status;
   }
 
@@ -1092,22 +1297,40 @@ function createApp() {
     if (run.status === "erledigt" && p.status === "abgebrochen") {
       return res.status(400).json({ error: "Erledigter Durchlauf kann nicht abgebrochen werden" });
     }
+    const actor = actorName(req);
+    const reason = reasonOf(req.body);
     const tx = db.transaction(() => {
+      const now = Date.now();
       const sets = [];
       const args = [];
-      if (p.assignee !== undefined) { sets.push("assignee = ?"); args.push(p.assignee); }
-      if (p.dueAt !== undefined) { sets.push("due_at = ?"); args.push(p.dueAt); }
-      if (p.notes !== undefined) { sets.push("notes = ?"); args.push(p.notes); }
-      if (p.subject !== undefined) { sets.push("subject = ?"); args.push(p.subject); }
-      if (p.ticketRef !== undefined) { sets.push("ticket_ref = ?"); args.push(p.ticketRef); }
+      const before = {};
+      const after = {};
+      const change = (field, column, value) => {
+        if (value === undefined) return;
+        sets.push(`${column} = ?`);
+        args.push(value);
+        if ((run[column] ?? null) !== (value ?? null)) {
+          before[field] = run[column] ?? null;
+          after[field] = value ?? null;
+        }
+      };
+      change("assignee", "assignee", p.assignee);
+      change("dueAt", "due_at", p.dueAt);
+      change("notes", "notes", p.notes);
+      change("subject", "subject", p.subject);
+      change("ticketRef", "ticket_ref", p.ticketRef);
       if (sets.length) db.prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...args, run.id);
+      // Kopfdaten (auch fremder Durchläufe) nur mit Protokoll (R2).
+      if (Object.keys(after).length) logEvent({ runId: run.id, entityId: run.id, action: "run_changed", actor, at: now, reason, before, after });
       if (p.status !== undefined) {
-        const now = Date.now();
         if (p.status === "abgebrochen") {
-          q.updateRunStatus.run("abgebrochen", run.started_at, null, run.id);
+          q.updateRunStatus.run("abgebrochen", run.started_at, null, null, run.id);
+          if (run.status !== "abgebrochen") {
+            logEvent({ runId: run.id, entityId: run.id, action: "run_cancelled", actor, at: now, reason, before: { status: run.status }, after: { status: "abgebrochen" } });
+          }
         } else {
           // „offen“/„in_arbeit“ von Hand = Wiederaufnahme; der Schrittstand entscheidet dann mit.
-          syncRunStatus({ ...run, status: p.status }, q.stepsForRun.all(run.id), now);
+          syncRunStatus({ ...run, status: p.status }, q.stepsForRun.all(run.id), now, actor, run.status);
         }
       }
     });
@@ -1119,7 +1342,13 @@ function createApp() {
     if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
     const run = loadVisibleRun(req, res);
     if (!run) return;
-    q.deleteRun.run(run.id);
+    // Das Protokoll überlebt das Löschen (audit_log ohne Fremdschlüssel): wer hat welchen
+    // Durchlauf mit welchem Stand entfernt.
+    const snapshot = completionSnapshot(run.id);
+    db.transaction(() => {
+      q.deleteRun.run(run.id);
+      logEvent({ runId: run.id, entityId: run.id, action: "run_deleted", actor: actorName(req), reason: reasonOf(req.body), before: snapshot });
+    })();
     res.json({ ok: true });
   });
 
@@ -1130,13 +1359,19 @@ function createApp() {
     if (!step) return res.status(404).json({ error: "Schritt nicht gefunden" });
     if (run.status === "abgebrochen") return res.status(400).json({ error: "Durchlauf ist abgebrochen — erst wieder aufnehmen" });
     const me = rememberUser(req);
+    const actor = me.name || me.username;
     const now = Date.now();
-    const r = applyStepPatch(step, req.body, { by: me.name || me.username, now });
+    const r = applyStepPatch(step, req.body, { by: actor, now });
     if (r.error) return res.status(400).json({ error: r.error });
     const cols = Object.keys(r.value);
+    const change = describeStepChange(step, r.value);
     const tx = db.transaction(() => {
       db.prepare(`UPDATE run_steps SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...cols.map((c) => r.value[c]), step.id);
-      syncRunStatus(run, q.stepsForRun.all(run.id), now);
+      if (change.changed) {
+        const reason = change.action === "step_skipped" ? r.value.skip_reason : reasonOf(req.body);
+        logEvent({ runId: run.id, stepId: step.id, entity: "step", entityId: step.id, action: change.action, actor, at: now, reason, before: change.before, after: change.after });
+      }
+      syncRunStatus(run, q.stepsForRun.all(run.id), now, actor);
     });
     tx();
     res.json(runDetail(run.id));
@@ -1148,11 +1383,20 @@ function createApp() {
     if (!run) return;
     const out = runDetail(run.id);
     const me = rememberUser(req);
+    const events = runEvents(run, q.stepsForRun.all(run.id));
+    const completed = [...events].reverse().find((e) => e.action === "run_completed");
     res.json({
       run: out,
       generatedAt: Date.now(),
       generatedBy: me.name || me.username,
       brandName: BRAND_NAME,
+      // Herkunft und Verknüpfungen gehören auf den Nachweis (R2).
+      source: out.source,
+      ticketRef: out.ticketRef,
+      deviceName: out.deviceName,
+      changesAfterCompletion: changesAfterCompletion(run, events),
+      completionHash: completed && completed.after ? completed.after.sha256 : null,
+      events,
       steps: out.steps.map((s) => ({
         position: s.position,
         title: s.title,
@@ -1161,8 +1405,27 @@ function createApp() {
         by: s.doneBy,
         at: s.doneAt,
         note: [s.note, s.skipped && s.skipReason ? `Grund: ${s.skipReason}` : ""].filter(Boolean).join(" — "),
+        proofUrl: s.proofUrl,
       })),
     });
+  });
+
+  app.get("/api/runs/:id/events", (req, res) => {
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
+    const events = runEvents(run, q.stepsForRun.all(run.id));
+    res.json({ events, changesAfterCompletion: changesAfterCompletion(run, events) });
+  });
+
+  // Protokoll der Automatisierung (Vorlagen archivieren, Zeitpläne, Regeln) für den Reiter
+  // „Automatisierung“ — neueste zuerst.
+  app.get("/api/audit-log", (req, res) => {
+    const entities = ["template", "schedule", "rule"];
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
+    const rows = db
+      .prepare(`SELECT * FROM audit_log WHERE entity IN (${entities.map(() => "?").join(",")}) ORDER BY at DESC, id DESC LIMIT ?`)
+      .all(...entities, limit);
+    res.json({ events: rows.map((e) => ({ ...eventRow(e, new Map()), entity: e.entity, entityId: e.entity_id })) });
   });
 
   // --- Zeitplan-Job: fällige Zeitpläne automatisch starten (Auftrag Z1) ----------------------------
@@ -1171,16 +1434,36 @@ function createApp() {
   // zweiter, gleichzeitiger oder späterer Lauf des Jobs (Neustart, zwei Repliken, der 15-Minuten-
   // Takt kommt vor Ablauf der vorigen Fälligkeit erneut vorbei) sieht `changes === 0` und lässt die
   // Finger davon, statt einen zweiten Durchlauf für dieselbe Fälligkeit anzulegen.
+  //
+  // R1: Frist = geplanter Termin + due_days (Vorgabe 7 Tage), eine Gruppe landet in assignee_group
+  // statt als Scheinbenutzer in assignee, und mit skip_if_open (Vorgabe an) entsteht kein weiterer
+  // Durchlauf, solange der vorige desselben Zeitplans/Kunden offen ist — der Termin wird trotzdem
+  // beansprucht (kein erneuter Versuch alle 15 Minuten) und als übersprungen protokolliert.
+  const DAY_MS = 24 * 60 * 60 * 1000;
   const startScheduledRun = db.transaction((sched, customer, template, dueAt, now) => {
     const claim = q.claimScheduleRun.run(sched.id, customer.id, dueAt, now);
     if (claim.changes === 0) return null; // schon gestartet (frühere Ausführung)
+    if (sched.skip_if_open) {
+      const open = q.openRunForSchedule.get(sched.id, customer.id);
+      if (open) {
+        q.markScheduleRunSkipped.run(open.id, sched.id, customer.id, dueAt);
+        logEvent({ runId: open.id, entity: "schedule", entityId: sched.id, action: "schedule_skipped", actor: "Zeitplan", at: now, after: { dueAt } });
+        return { skippedFor: open.id };
+      }
+    }
+    const isGroup = sched.assignee_kind === "group";
+    const dueDays = Number.isInteger(sched.due_days) && sched.due_days > 0 ? sched.due_days : DEFAULT_DUE_DAYS;
     const title = `${template.name} – ${customer.name}`;
     const runId = createRun(
-      { customerId: customer.id, title, subject: "", assignee: sched.assignee, dueAt: null, notes: "" },
+      {
+        customerId: customer.id, title, subject: "", notes: "",
+        assignee: isGroup ? "" : sched.assignee, assigneeGroup: isGroup ? sched.assignee : "",
+        dueAt: dueAt + dueDays * DAY_MS,
+      },
       template, "Zeitplan", { source: "schedule", scheduleId: sched.id }
     );
     q.linkScheduleRun.run(runId, sched.id, customer.id, dueAt);
-    return runId;
+    return { runId };
   });
 
   // Ein Durchlauf des Zeitplan-Jobs. Exportiert (app.runDueSchedules), damit Tests ihn mit einer
@@ -1194,9 +1477,12 @@ function createApp() {
         console.warn(`runbooks: Zeitplan ${sched.id} übersprungen — Vorlage fehlt oder ist archiviert`);
       } else {
         for (const customer of q.scheduleActiveCustomers.all(sched.id)) {
-          const runId = startScheduledRun(sched, customer, template, dueAt, now);
-          if (runId == null) {
+          const result = startScheduledRun(sched, customer, template, dueAt, now);
+          const runId = result ? result.runId : null;
+          if (result == null) {
             console.log(`runbooks: für Zeitplan „${template.name}“, Kunde „${customer.name}“, Fälligkeit ${new Date(dueAt).toISOString()} schon gestartet`);
+          } else if (result.skippedFor) {
+            console.log(`runbooks: Zeitplan „${template.name}“, Kunde „${customer.name}“: Termin ${new Date(dueAt).toISOString()} übersprungen — Durchlauf ${result.skippedFor} ist noch offen`);
           } else {
             started.push({
               runId, templateName: template.name, customerName: customer.name, customerCentralId: customer.central_id || null,

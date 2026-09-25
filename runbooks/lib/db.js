@@ -200,6 +200,62 @@ const MIGRATIONS = [
         CREATE INDEX IF NOT EXISTS idx_runs_device_key ON runs(customer_id, device_key) WHERE device_key <> '';
       `),
   },
+  {
+    // Tiefe-Runde 2026-09-26 (R1 + R2). Nur ADD COLUMN/neue Tabelle plus Datenkorrekturen, die
+    // ausschließlich per Zeitplan entstandene Durchläufe betreffen:
+    //   - schedules.due_days / skip_if_open: Frist je Zeitplan (Vorgabe 7 Tage) und Stapelschutz
+    //     (Vorgabe an: kein neuer Durchlauf, solange der vorige desselben Kunden offen ist).
+    //   - runs.assignee_group: eine Gruppe als Zuständige — bisher landete der Gruppenname in
+    //     runs.assignee und wurde überall wie ein Benutzername behandelt.
+    //   - runs.first_completed_at: erster Abschluss, wird nie zurückgesetzt — Grundlage für
+    //     „nach Abschluss geändert“.
+    //   - schedule_runs.skipped_open_run_id: Termin wurde übersprungen, weil dieser Durchlauf noch
+    //     offen war (Protokoll des Stapelschutzes).
+    //   - audit_log: unveränderliches Ereignisprotokoll (Schritte, Kopfdaten, Status, Löschen,
+    //     Vorlagen/Zeitpläne/Regeln). run_id bewusst ohne Fremdschlüssel: das Protokoll überlebt
+    //     auch das Löschen eines Durchlaufs.
+    version: 6,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE schedules ADD COLUMN due_days INTEGER NOT NULL DEFAULT 7;
+        ALTER TABLE schedules ADD COLUMN skip_if_open INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE runs ADD COLUMN assignee_group TEXT NOT NULL DEFAULT '';
+        ALTER TABLE runs ADD COLUMN first_completed_at INTEGER;
+        ALTER TABLE schedule_runs ADD COLUMN skipped_open_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS idx_runs_schedule_open ON runs(schedule_id, customer_id, status);
+        CREATE TABLE IF NOT EXISTS audit_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id INTEGER,
+          step_id INTEGER,
+          entity TEXT NOT NULL,
+          entity_id INTEGER,
+          action TEXT NOT NULL,
+          reason TEXT,
+          before_json TEXT,
+          after_json TEXT,
+          actor TEXT NOT NULL DEFAULT '',
+          at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_log_run ON audit_log(run_id, at);
+        CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity, entity_id);
+      `);
+      // Gruppen-Zeitpläne: bisher stand der Gruppenname in runs.assignee. Nur Durchläufe, deren
+      // assignee genau dem Gruppennamen ihres Zeitplans entspricht (von Hand umgesetzte bleiben).
+      db.exec(`
+        UPDATE runs SET assignee_group = assignee, assignee = ''
+        WHERE source = 'schedule' AND assignee <> '' AND schedule_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM schedules s WHERE s.id = runs.schedule_id AND s.assignee_kind = 'group' AND s.assignee = runs.assignee);
+      `);
+      // Bisher entstanden Zeitplan-Durchläufe ohne Frist. Offene bekommen die Vorgabe-Frist ab dem
+      // geplanten Termin, damit sie überfällig werden können (erledigte/abgebrochene bleiben).
+      db.exec(`
+        UPDATE runs SET due_at = (SELECT sr.due_at FROM schedule_runs sr WHERE sr.run_id = runs.id) + 7 * 86400000
+        WHERE source = 'schedule' AND due_at IS NULL AND status IN ('offen', 'in_arbeit')
+          AND EXISTS (SELECT 1 FROM schedule_runs sr WHERE sr.run_id = runs.id);
+      `);
+      db.exec(`UPDATE runs SET first_completed_at = completed_at WHERE completed_at IS NOT NULL AND first_completed_at IS NULL;`);
+    },
+  },
 ];
 
 function migrate(db) {
