@@ -65,7 +65,10 @@ function authUser(req) {
   return {
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username"),
-    isAdmin: groups.includes("admins"),
+    // "admins" ist der globale Bypass; "pass-admins" erlaubt, das Verwalten aller Links gezielt
+    // an Techniker zu delegieren, ohne dass sie gleich globale admins werden. Ein echter
+    // Rechtekatalog (Memory: Rollen/Rechte 09-25, OFFEN) ersetzt das perspektivisch.
+    isAdmin: groups.includes("admins") || groups.includes("pass-admins"),
   };
 }
 

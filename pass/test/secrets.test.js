@@ -115,3 +115,75 @@ test("revoking an unknown id returns 404", () => {
   assert.equal(result.ok, false);
   assert.equal(result.status, 404);
 });
+
+// --- Abruf-Nachweis (A7 pass-Bug: letzter Abruf löschte bisher die Zeile ersatzlos) ---
+
+test("a fully consumed link keeps a proof-of-pickup row instead of vanishing", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "alice@emha.app" });
+  reveal(db, id);
+  const row = db.prepare("SELECT * FROM secrets WHERE id = ?").get(id);
+  assert.notEqual(row, undefined); // Zeile existiert weiter statt geloescht zu sein
+  assert.equal(row.ciphertext, null); // aber das Chiffrat ist weg
+  assert.equal(row.iv, null);
+  assert.ok(row.consumed_at > 0);
+  assert.equal(row.destroyed_reason, "consumed");
+  const listed = listActive(db, { createdBy: "alice@emha.app", isAdmin: false });
+  assert.equal(listed.length, 1);
+  assert.ok(listed[0].consumedAt > 0);
+});
+
+test("a link destroyed by too many wrong passphrases is marked distinctly from a normal pickup", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 5, passphrase: "sesam", createdBy: "alice@emha.app" });
+  for (let i = 0; i < MAX_PASSPHRASE_ATTEMPTS; i++) reveal(db, id, "falsch");
+  reveal(db, id, "sesam");
+  const row = db.prepare("SELECT * FROM secrets WHERE id = ?").get(id);
+  assert.equal(row.destroyed_reason, "passphrase_attempts");
+  assert.ok(row.consumed_at > 0);
+});
+
+test("a consumed link cannot be revealed or previewed again even though the row still exists", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "alice@emha.app" });
+  reveal(db, id);
+  assert.equal(preview(db, id), null);
+  assert.equal(reveal(db, id).ok, false);
+});
+
+test("getDb migrates a pre-existing database file that predates consumed_at/destroyed_reason", () => {
+  const path = require("node:path");
+  const os = require("node:os");
+  const fs = require("node:fs");
+  const Database = require("better-sqlite3");
+  const file = path.join(os.tmpdir(), `pass-migrate-test-${Date.now()}-${Math.random().toString(36).slice(2)}.db`);
+  const legacy = new Database(file);
+  legacy.exec(`
+    CREATE TABLE secrets (
+      id TEXT PRIMARY KEY,
+      ciphertext TEXT NOT NULL,
+      iv TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      max_reads INTEGER NOT NULL,
+      read_count INTEGER NOT NULL DEFAULT 0,
+      passphrase_hash TEXT,
+      passphrase_salt TEXT,
+      passphrase_attempts INTEGER NOT NULL DEFAULT 0,
+      revoked_at INTEGER,
+      created_by TEXT NOT NULL
+    );
+  `);
+  legacy.close();
+  try {
+    const migrated = getDb(file);
+    const cols = migrated.prepare("PRAGMA table_info(secrets)").all().map((c) => c.name);
+    assert.ok(cols.includes("consumed_at"));
+    assert.ok(cols.includes("destroyed_reason"));
+    migrated.close();
+  } finally {
+    fs.rmSync(file, { force: true });
+    fs.rmSync(`${file}-wal`, { force: true });
+    fs.rmSync(`${file}-shm`, { force: true });
+  }
+});

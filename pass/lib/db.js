@@ -11,8 +11,8 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS secrets (
   id TEXT PRIMARY KEY,
-  ciphertext TEXT NOT NULL,
-  iv TEXT NOT NULL,
+  ciphertext TEXT,
+  iv TEXT,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
   max_reads INTEGER NOT NULL,
@@ -21,11 +21,23 @@ CREATE TABLE IF NOT EXISTS secrets (
   passphrase_salt TEXT,
   passphrase_attempts INTEGER NOT NULL DEFAULT 0,
   revoked_at INTEGER,
+  consumed_at INTEGER,
+  destroyed_reason TEXT,
   created_by TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_secrets_expires ON secrets(expires_at);
 CREATE INDEX IF NOT EXISTS idx_secrets_created_by ON secrets(created_by);
 `;
+
+// Additiv: bestehende DBs (vor consumed_at/destroyed_reason) bekommen die Spalten nachgezogen.
+// ciphertext/iv verlieren dabei ihr NOT NULL nicht rückwirkend (SQLite kann Constraints nicht
+// per ALTER entfernen) — neu angelegte Zeilen laufen ohnehin über CREATE TABLE, betroffen sind
+// nur die beiden neuen, nullable Spalten.
+function migrate(db) {
+  const cols = db.prepare("PRAGMA table_info(secrets)").all().map((c) => c.name);
+  if (!cols.includes("consumed_at")) db.exec("ALTER TABLE secrets ADD COLUMN consumed_at INTEGER");
+  if (!cols.includes("destroyed_reason")) db.exec("ALTER TABLE secrets ADD COLUMN destroyed_reason TEXT");
+}
 
 let dbInstance = null;
 function getDb(file) {
@@ -33,6 +45,7 @@ function getDb(file) {
   const db = new Database(file || path.join(DATA_DIR, "pass.db"));
   db.pragma("journal_mode = WAL");
   db.exec(SCHEMA);
+  migrate(db);
   if (!file) dbInstance = db;
   return db;
 }
