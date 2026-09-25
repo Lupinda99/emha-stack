@@ -703,27 +703,112 @@ async function renderDeviceFileList(customerId) {
 }
 
 // "Alle Geräte" (offener Punkt 7): dieselbe Liste kundenübergreifend, Mehr-Menü der Startseite.
-async function renderAllDevicesList() {
+// Seit der Tiefe-Runde (2026-09-26) seitenweise vom Server: Suche und Filter gehen über den ganzen
+// Bestand und stehen in der Adresse (#/geraete-alle?agent=offline&seite=2), damit die Kacheln der
+// RMM-Übersicht direkt auf eine gefilterte Liste zeigen können.
+const ALL_DEVICES_AGENT_HASH = { any: "mit", none: "ohne", online: "online", offline: "offline" };
+
+function allDevicesFiltersFromQuery(query) {
+  const q = query || new URLSearchParams();
+  const agentByHash = Object.fromEntries(Object.entries(ALL_DEVICES_AGENT_HASH).map(([k, v]) => [v, k]));
+  return {
+    q: q.get("q") || "", type: q.get("typ") || "", location: q.get("standort") || "", customer: q.get("kunde") || "",
+    agent: agentByHash[q.get("agent")] || "",
+    alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1", problems: q.get("probleme") === "1",
+    page: Math.max(1, Number.parseInt(q.get("seite"), 10) || 1),
+  };
+}
+
+function allDevicesHash(f) {
+  const p = new URLSearchParams();
+  if (f.q) p.set("q", f.q);
+  if (f.type) p.set("typ", f.type);
+  if (f.location) p.set("standort", f.location);
+  if (f.customer) p.set("kunde", f.customer);
+  if (f.agent) p.set("agent", ALL_DEVICES_AGENT_HASH[f.agent]);
+  if (f.alerts) p.set("alarme", "1");
+  if (f.reboot) p.set("neustart", "1");
+  if (f.problems) p.set("probleme", "1");
+  if (f.page > 1) p.set("seite", String(f.page));
+  const qs = p.toString();
+  return `#/geraete-alle${qs ? `?${qs}` : ""}`;
+}
+
+function allDevicesApiUrl(f, activeOnly) {
+  const p = new URLSearchParams({ activeOnly: activeOnly ? "1" : "0", page: String(f.page) });
+  for (const k of ["q", "type", "location", "customer", "agent"]) if (f[k]) p.set(k, f[k]);
+  for (const k of ["alerts", "reboot", "problems"]) if (f[k]) p.set(k, "1");
+  return `/api/device-file-list-all?${p}`;
+}
+
+async function renderAllDevicesList(query) {
   view.innerHTML = loadingHtml("Lädt Geräte...");
   setShellCustomer(null);
-  const { items } = await api(`/api/device-file-list-all?activeOnly=${deviceFileListState.activeOnly ? "1" : "0"}`);
+  const filters = allDevicesFiltersFromQuery(query);
+  const data = await api(allDevicesApiUrl(filters, deviceFileListState.activeOnly));
   renderDeviceListShell({
-    customerId: null, crossCustomer: true, items,
-    crumb: `<div class="crumb"><a href="#/kunden">Kunden</a></div>`,
-    intro: "Alle Geräte aller Kunden in einer Liste. Kunden im Papierkorb sind ausgeblendet.",
+    customerId: null, crossCustomer: true, items: data.items, server: { filters, data },
+    crumb: `<div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/rmm">RMM</a></div>`,
+    intro: "Alle Geräte aller Kunden, seitenweise. Suche und Filter gelten für den ganzen Bestand; Kunden im Papierkorb sind ausgeblendet.",
     headerSegments: ["Alle Geräte"],
   });
 }
 
-function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro, headerSegments }) {
+// Neu laden nach einer Filteränderung, ohne die Werkzeugleiste neu zu bauen (die Suche behält den
+// Fokus). Die Adresse zieht per replaceState mit — kein hashchange, also kein zweites Rendern.
+let allDevicesSearchTimer = null;
+let allDevicesRequest = 0;
+async function reloadAllDevices() {
+  const s = deviceFileListState;
+  const f = s.server.filters;
+  history.replaceState(null, "", allDevicesHash(f));
+  const mine = ++allDevicesRequest;
+  let data;
+  try {
+    data = await api(allDevicesApiUrl(f, s.activeOnly));
+  } catch (err) {
+    if (window.stackDialog) window.stackDialog.error(err.message || "Geräte konnten nicht geladen werden.");
+    return;
+  }
+  if (mine !== allDevicesRequest || deviceFileListState !== s) return;   // überholt
+  s.server.data = data;
+  s.items = data.items;
+  s.extrasLoaded = false;
+  renderAllDevicesPager();
+  renderDeviceFileListTable();
+  loadDeviceListExtras();
+}
+
+function renderAllDevicesPager() {
+  const el = document.getElementById("dfl-pager");
+  const s = deviceFileListState;
+  if (!el || !s.server) return;
+  const { total, page, pageSize } = s.server.data;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total ? (page - 1) * pageSize + 1 : 0;
+  const to = Math.min(total, page * pageSize);
+  el.innerHTML = `
+    <span class="muted" role="status">${total ? `${from}–${to} von ${total} ${total === 1 ? "Gerät" : "Geräten"} · Seite ${page} von ${pages}` : "Kein Gerät"}</span>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-secondary btn-sm" id="dfl-prev"${page <= 1 ? " disabled" : ""}>Zurück</button>
+    <button type="button" class="btn btn-secondary btn-sm" id="dfl-next"${page >= pages ? " disabled" : ""}>Weiter</button>`;
+  const go = (delta) => { s.server.filters.page = page + delta; reloadAllDevices(); };
+  document.getElementById("dfl-prev").addEventListener("click", () => go(-1));
+  document.getElementById("dfl-next").addEventListener("click", () => go(1));
+}
+
+function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro, headerSegments, server = null }) {
   setHeaderPath(...headerSegments);
   deviceFileListState = {
     customerId, crossCustomer, activeOnly: deviceFileListState.activeOnly,
-    items, type: "", location: "", onlyProblems: false, extrasLoaded: false,
+    items, type: "", location: "", onlyProblems: false, extrasLoaded: false, server,
   };
 
-  const types = [...new Set(items.map((i) => i.kind).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
-  const locations = [...new Set(items.map((i) => i.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
+  const f = server ? server.filters : null;
+  const types = server ? server.data.types : [...new Set(items.map((i) => i.kind).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
+  const locations = server ? server.data.locations : [...new Set(items.map((i) => i.location).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
+  const sel = (a, b) => (a === b ? " selected" : "");
+  const chk = (v) => (v ? " checked" : "");
 
   view.innerHTML = `
     <div class="view-header">
@@ -742,15 +827,25 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
     </div>
     <div id="dfl-suggest-banner"></div>
     <div class="toolbar">
+      ${f ? `<input type="search" id="dfl-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, Seriennummer, Kunde" aria-label="Geräte suchen">` : ""}
       <select id="dfl-type" aria-label="Typ">
         <option value="">Alle Typen</option>
-        ${types.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(typeLabel(t))}</option>`).join("")}
+        ${types.map((t) => `<option value="${escapeHtml(t)}"${sel(t, f?.type)}>${escapeHtml(typeLabel(t))}</option>`).join("")}
       </select>
       <select id="dfl-location" aria-label="Standort">
         <option value="">Alle Standorte</option>
-        ${locations.map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join("")}
+        ${locations.map((l) => `<option value="${escapeHtml(l)}"${sel(l, f?.location)}>${escapeHtml(l)}</option>`).join("")}
       </select>
-      <label class="check"><input type="checkbox" id="dfl-problems"> Nur mit Problemen</label>
+      ${f ? `<select id="dfl-agent" aria-label="Agent">
+        <option value="">Mit und ohne Agent</option>
+        <option value="any"${sel("any", f.agent)}>Mit Agent</option>
+        <option value="online"${sel("online", f.agent)}>Agent online</option>
+        <option value="offline"${sel("offline", f.agent)}>Agent offline (über 30 min)</option>
+        <option value="none"${sel("none", f.agent)}>Ohne Agent</option>
+      </select>
+      <label class="check"><input type="checkbox" id="dfl-alerts"${chk(f.alerts)}> Mit offenem Alarm</label>
+      <label class="check"><input type="checkbox" id="dfl-reboot"${chk(f.reboot)}> Neustart ausstehend</label>` : ""}
+      <label class="check"><input type="checkbox" id="dfl-problems"${chk(f?.problems)}> Nur mit Problemen</label>
       ${crossCustomer ? `<label class="check"><input type="checkbox" id="dfl-active-only"${deviceFileListState.activeOnly ? " checked" : ""}> Nur aktive Kunden</label>` : ""}
     </div>
     <div class="table-scroll">
@@ -771,15 +866,32 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
         <tbody></tbody>
       </table>
     </div>
+    ${f ? `<div class="toolbar" id="dfl-pager"></div>` : ""}
   `;
-  const rerender = () => renderDeviceFileListTable();
-  document.getElementById("dfl-type").addEventListener("change", (e) => { deviceFileListState.type = e.target.value; rerender(); });
-  document.getElementById("dfl-location").addEventListener("change", (e) => { deviceFileListState.location = e.target.value; rerender(); });
-  document.getElementById("dfl-problems").addEventListener("change", (e) => { deviceFileListState.onlyProblems = e.target.checked; rerender(); });
-  const activeOnlyBox = document.getElementById("dfl-active-only");
-  if (activeOnlyBox) activeOnlyBox.addEventListener("change", (e) => { deviceFileListState.activeOnly = e.target.checked; renderAllDevicesList(); });
+  const byId = (id) => document.getElementById(id);
+  if (f) {
+    // Serverseitig: jede Änderung setzt auf Seite 1 zurück und lädt neu.
+    const set = (key, value) => { f[key] = value; f.page = 1; reloadAllDevices(); };
+    byId("dfl-search").addEventListener("input", (e) => {
+      clearTimeout(allDevicesSearchTimer);
+      allDevicesSearchTimer = setTimeout(() => set("q", e.target.value.trim()), 300);
+    });
+    byId("dfl-type").addEventListener("change", (e) => set("type", e.target.value));
+    byId("dfl-location").addEventListener("change", (e) => set("location", e.target.value));
+    byId("dfl-agent").addEventListener("change", (e) => set("agent", e.target.value));
+    byId("dfl-alerts").addEventListener("change", (e) => set("alerts", e.target.checked));
+    byId("dfl-reboot").addEventListener("change", (e) => set("reboot", e.target.checked));
+    byId("dfl-problems").addEventListener("change", (e) => set("problems", e.target.checked));
+    byId("dfl-active-only").addEventListener("change", (e) => { deviceFileListState.activeOnly = e.target.checked; f.page = 1; reloadAllDevices(); });
+    renderAllDevicesPager();
+  } else {
+    const rerender = () => renderDeviceFileListTable();
+    byId("dfl-type").addEventListener("change", (e) => { deviceFileListState.type = e.target.value; rerender(); });
+    byId("dfl-location").addEventListener("change", (e) => { deviceFileListState.location = e.target.value; rerender(); });
+    byId("dfl-problems").addEventListener("change", (e) => { deviceFileListState.onlyProblems = e.target.checked; rerender(); });
+  }
   renderSuggestBanner();
-  rerender();
+  renderDeviceFileListTable();
   loadDeviceListExtras();
 }
 
@@ -807,6 +919,7 @@ function renderSuggestBanner() {
 // Endpunkt nimmt bisher genau eine central_id je Aufruf, s. device-file-routes.js).
 async function loadDeviceListExtras() {
   const s = deviceFileListState;
+  const pageItems = s.items;
   const targets = [...new Set(s.items.flatMap((i) => [i.ip, i.name]).filter(Boolean).map((t) => t.toLowerCase()))].slice(0, 200);
   const keys = s.items.map((i) => i.key).slice(0, 200);
   const monitorsUrl = s.crossCustomer
@@ -826,6 +939,7 @@ async function loadDeviceListExtras() {
   if (ticketsData && ticketsData.available !== false) {
     for (const t of ticketsData.items || []) ticketsByKey.set(t.device, t.open);
   }
+  if (deviceFileListState !== s || s.items !== pageItems) return;   // inzwischen neu geladen
   for (const i of s.items) {
     const m = (i.ip && monitorByTarget.get(i.ip.toLowerCase())) || (i.name && monitorByTarget.get(i.name.toLowerCase())) || null;
     i.monitor = m ? { state: m.state, url: m.url, name: m.name } : monitorsData && monitorsData.available !== false ? null : undefined;
@@ -848,7 +962,8 @@ function renderDeviceFileListTable() {
   const tbody = document.querySelector("#dfl-table tbody");
   if (!tbody) return;
   const s = deviceFileListState;
-  const rows = s.items.filter((i) => {
+  // Serverseitig (Alle Geräte) ist die Seite schon gefiltert.
+  const rows = s.server ? s.items : s.items.filter((i) => {
     if (s.type && i.kind !== s.type) return false;
     if (s.location && i.location !== s.location) return false;
     if (s.onlyProblems && !deviceHasProblem(i)) return false;
@@ -871,7 +986,7 @@ function renderDeviceFileListTable() {
       const ticketsCell = cell(() => (i.openTickets == null ? `<span class="muted">—</span>` : String(i.openTickets)));
       const warrantyExpired = i.warrantyUntil && new Date(i.warrantyUntil).getTime() < Date.now();
       return `<tr data-row-menu="doku-device" data-customer-id="${i.customerId || s.customerId}" data-key="${escapeHtml(i.key)}">
-        <td data-label="Name"><a class="row-link" href="#/kunden/${i.customerId || s.customerId}/geraet/${i.key}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}</td>
+        <td data-label="Name"><a class="row-link" href="#/kunden/${i.customerId || s.customerId}/geraet/${i.key}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}${i.pendingReboot ? ` <span class="badge">Neustart ausstehend</span>` : ""}</td>
         ${s.crossCustomer ? `<td data-label="Kunde">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
         <td data-label="Typ">${escapeHtml(typeLabel(i.kind) || "—")}</td>
         <td data-label="Standort" class="col-desk">${escapeHtml(i.location || "—")}</td>

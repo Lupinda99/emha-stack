@@ -29,7 +29,6 @@
 
 const DEFAULT_TIMEOUT_MS = 3000;
 const LIST_TARGET_LIMIT = 200; // Sammelaufrufe für die Liste (status/tickets) — s. Punkt 3/4 oben.
-const CROSS_CUSTOMER_DEVICE_LIMIT = 500; // "Alle Geräte": Deckel, damit ein sehr großer Bestand die Seite nicht sprengt.
 
 async function timeoutFetch(url, opts, timeoutMs, fetchImpl) {
   const doFetch = fetchImpl || ((...args) => globalThis.fetch(...args));
@@ -213,11 +212,8 @@ async function centralIdFor(pool, customerId) {
 // nach dem Laden der Liste mit je EINEM Sammelaufruf (device-file-monitors/-tickets-batch unten),
 // über alle Zeilen der Seite auf einmal, statt eines Aufrufs je Zeile.
 //
-// `crossCustomer` (Paket T2, „Alle Geräte"): dieselben zwei Abfragen, zusätzlich über customers
-// verknüpft (Papierkorb raus, `activeOnly` optional) und mit `customerId`/`customerName` je Zeile,
-// gedeckelt auf CROSS_CUSTOMER_DEVICE_LIMIT — eine eigene kleine Funktion statt eines Parameters
-// an der bestehenden Abfrage oben, damit deren SQL (und die Tests, die exakt an ihrem Anfang
-// ansetzen) unverändert bleibt.
+// „Alle Geräte" kundenübergreifend hat eine eigene Funktion (queryDeviceFileItemsAllCustomers
+// unten, mit Seiten und Filtern auf dem Server), damit das SQL hier unverändert bleibt.
 async function queryDeviceFileItems(pool, customerId) {
   const [generalRes, rackRes] = await Promise.all([
     pool.query(
@@ -286,87 +282,141 @@ async function queryDeviceFileItems(pool, customerId) {
   return items;
 }
 
-// Dieselben zwei Abfragen, kundenübergreifend: customers verknüpft (Papierkorb immer raus,
-// `activeOnly` blendet zusätzlich inaktive Kunden aus — dieselbe Regel wie überall im Stack),
-// je Zeile `customerId`/`customerName`, gedeckelt auf `limit` (Vorgabe
-// CROSS_CUSTOMER_DEVICE_LIMIT). Zwei separate, kleine Abfragen statt eines UNION — general_devices
-// und devices haben zu unterschiedliche Spalten, ein UNION läse sich nur schwerer.
-async function queryDeviceFileItemsAllCustomers(pool, { activeOnly = false, limit = CROSS_CUSTOMER_DEVICE_LIMIT } = {}) {
+// "Alle Geräte" kundenübergreifend (Paket T2, serverseitig seit Tiefe-Runde R2/R3, 2026-09-26):
+// general_devices und unverknüpfte Schrankgeräte (devices) als EIN UNION ALL, damit Suche,
+// Filter, Sortierung und Seiten über den ganzen Bestand gehen — vorher lud die Oberfläche
+// höchstens 500 Zeilen und filterte nur die. Papierkorb-Kunden immer raus, `activeOnly` blendet
+// zusätzlich inaktive aus (Regel wie überall im Stack).
+//
+// Filter (alle optional):
+//   q         Name, IP, Seriennummer oder Kundenname (enthält, ohne Groß/klein)
+//   type      Gerätetyp (exakt), location (exakt), customer (Kunden-ID)
+//   agent     "any" mit Agent · "none" ohne · "online" (≤ 10 min) · "offline" (> 30 min oder nie —
+//             dieselbe Regel wie die Kachel "Offline" der RMM-Übersicht)
+//   alerts    nur mit offenem/bestätigtem Alarm · reboot  Neustart ausstehend (Heartbeat)
+//   problems  Alarm, Agent nicht online, Patches offen oder Garantie abgelaufen. Der
+//             Überwachungszustand aus status fehlt hier bewusst: er liegt in einer anderen App
+//             und kommt erst nach dem Laden je Seite dazu.
+const DEVICE_PAGE_SIZE = 100;
+const DEVICE_PAGE_SIZE_MAX = 500;
+const AGENT_SEEN_SQL = "COALESCE(CASE WHEN ra.service_mode THEN ra.last_heartbeat_at ELSE ra.last_seen_at END, ra.last_seen_at)";
+
+function allDevicesBaseSql(activeOnly) {
   const activeSql = activeOnly ? " AND c.active" : "";
-  const [generalRes, rackRes] = await Promise.all([
+  return `
+    SELECT 'g' || gd.id AS key, 'general' AS source, gd.id AS gid, gd.name,
+           NULLIF(btrim(gd.geraetetyp), '') AS kind,
+           COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location,
+           NULLIF(btrim(gd.ip_adresse), '') AS ip, NULLIF(btrim(gd.serial), '') AS serial,
+           COALESCE(a.seen, gd.last_seen_at) AS last_seen_at, a.seen AS agent_seen,
+           NULLIF(gd.warranty_until, '') AS warranty_until,
+           a.id AS agent_id, a.heartbeat_state,
+           c.id AS customer_id, c.name AS customer_name
+      FROM general_devices gd
+      JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL${activeSql}
+      LEFT JOIN locations l ON l.id = gd.location_id
+      LEFT JOIN LATERAL (SELECT ra.id, ra.heartbeat_state, ${AGENT_SEEN_SQL} AS seen FROM rmm_agents ra
+                  WHERE ra.general_device_id = gd.id AND ra.status <> 'revoked'
+                  ORDER BY ra.id DESC LIMIT 1) a ON true
+    UNION ALL
+    SELECT 'r' || d.id, 'rack', NULL, d.name,
+           COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät'), r.name,
+           NULL, NULL, NULL::timestamptz, NULL::timestamptz, NULL, NULL, NULL,
+           c.id, c.name
+      FROM devices d
+      JOIN racks r ON r.id = d.rack_id
+      JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL${activeSql}
+     WHERE NOT EXISTS (SELECT 1 FROM general_devices gd2
+                        WHERE gd2.customer_id = r.customer_id AND gd2.linked_device_id = d.id::text)`;
+}
+
+// Filter aus der Anfrage → WHERE-Teile und Parameter (ab $1). Unbekanntes wird ignoriert.
+function allDevicesFilter(f) {
+  const where = [];
+  const params = [];
+  const add = (v) => { params.push(v); return `$${params.length}`; };
+  const q = String(f.q || "").trim().slice(0, 100);
+  if (q) {
+    const p = add(`%${q.replace(/[\\%_]/g, (m) => "\\" + m)}%`);
+    where.push(`(e.name ILIKE ${p} OR e.ip ILIKE ${p} OR e.serial ILIKE ${p} OR e.customer_name ILIKE ${p})`);
+  }
+  if (f.type) where.push(`e.kind = ${add(String(f.type))}`);
+  if (f.location) where.push(`e.location = ${add(String(f.location))}`);
+  const cust = Number(f.customer);
+  if (Number.isInteger(cust) && cust > 0) where.push(`e.customer_id = ${add(cust)}`);
+  const online = "e.agent_seen > now() - interval '10 minutes'";
+  const offline = "(e.agent_seen IS NULL OR e.agent_seen < now() - interval '30 minutes')";
+  if (f.agent === "any") where.push("e.agent_id IS NOT NULL");
+  else if (f.agent === "none") where.push("e.agent_id IS NULL");
+  else if (f.agent === "online") where.push(`e.agent_id IS NOT NULL AND ${online}`);
+  else if (f.agent === "offline") where.push(`e.agent_id IS NOT NULL AND ${offline}`);
+  if (f.alerts) where.push("e.open_alerts > 0");
+  if (f.reboot) where.push("e.heartbeat_state = 'pending_reboot'");
+  if (f.problems) {
+    where.push(`(e.open_alerts > 0 OR e.patches_open > 0
+                 OR (e.agent_id IS NOT NULL AND (e.agent_seen IS NULL OR e.agent_seen <= now() - interval '10 minutes'))
+                 OR (e.warranty_until ~ '^\\d{4}-\\d{2}-\\d{2}' AND left(e.warranty_until, 10) < to_char(current_date, 'YYYY-MM-DD')))`);
+  }
+  return { where, params };
+}
+
+async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
+  const pageSize = Math.min(DEVICE_PAGE_SIZE_MAX, Math.max(1, Number.parseInt(opts.pageSize, 10) || DEVICE_PAGE_SIZE));
+  const page = Math.max(1, Number.parseInt(opts.page, 10) || 1);
+  const base = allDevicesBaseSql(!!opts.activeOnly);
+  const { where, params } = allDevicesFilter(opts);
+  const limitP = `$${params.length + 1}`;
+  const offsetP = `$${params.length + 2}`;
+  const listSql = `WITH base AS (${base}),
+            e AS (
+              SELECT b.*, COALESCE(al.n, 0) AS open_alerts, COALESCE(pt.n, 0) AS patches_open
+                FROM base b
+                LEFT JOIN (SELECT general_device_id, count(*)::int AS n FROM rmm_alerts
+                            WHERE status IN ('open', 'acknowledged') GROUP BY 1) al ON al.general_device_id = b.gid
+                LEFT JOIN (SELECT ra.general_device_id, count(*)::int AS n FROM rmm_device_patches dp
+                             JOIN rmm_agents ra ON ra.id = dp.agent_id AND ra.status <> 'revoked'
+                            WHERE dp.status IN ('detected', 'installing') GROUP BY 1) pt ON pt.general_device_id = b.gid)
+       SELECT e.*, count(*) OVER ()::int AS total_count FROM e
+        ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+        ORDER BY lower(e.name), e.key
+        LIMIT ${limitP} OFFSET ${offsetP}`;
+  const [listRes, facetRes] = await Promise.all([
+    pool.query(listSql, [...params, pageSize, (page - 1) * pageSize]),
+    // Auswahllisten für Typ und Standort über den GANZEN Bestand, nicht nur die Seite.
     pool.query(
-      `SELECT gd.id, 'g' || gd.id AS key, gd.name, NULLIF(btrim(gd.geraetetyp), '') AS kind,
-              COALESCE(l.name, NULLIF(btrim(gd.standort), '')) AS location,
-              NULLIF(btrim(gd.ip_adresse), '') AS ip, gd.last_seen_at,
-              NULLIF(gd.warranty_until, '') AS warranty_until,
-              a.id AS agent_id,
-              (SELECT count(*)::int FROM rmm_alerts al
-                WHERE al.general_device_id = gd.id AND al.status IN ('open', 'acknowledged')) AS open_alerts,
-              (SELECT count(*)::int FROM rmm_device_patches dp
-                WHERE dp.agent_id IN (SELECT ra2.id FROM rmm_agents ra2
-                                       WHERE ra2.general_device_id = gd.id AND ra2.status <> 'revoked')
-                  AND dp.status IN ('detected', 'installing')) AS patches_open,
-              c.id AS customer_id, c.name AS customer_name
-         FROM general_devices gd
-         JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL${activeSql}
-         LEFT JOIN locations l ON l.id = gd.location_id
-         LEFT JOIN LATERAL (SELECT ra.id FROM rmm_agents ra
-                     WHERE ra.general_device_id = gd.id AND ra.status <> 'revoked'
-                     ORDER BY ra.id DESC LIMIT 1) a ON true
-        ORDER BY lower(gd.name)
-        LIMIT $1`,
-      [limit]
-    ),
-    pool.query(
-      `SELECT d.id, 'r' || d.id AS key, d.name,
-              COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind, r.name AS location,
-              c.id AS customer_id, c.name AS customer_name
-         FROM devices d
-         JOIN racks r ON r.id = d.rack_id
-         JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL${activeSql}
-        WHERE NOT EXISTS (
-                SELECT 1 FROM general_devices gd2
-                 WHERE gd2.customer_id = r.customer_id AND gd2.linked_device_id = d.id::text
-              )
-        ORDER BY lower(d.name)
-        LIMIT $1`,
-      [limit]
+      `WITH base AS (${base})
+       SELECT array_remove(array_agg(DISTINCT kind), NULL) AS kinds, array_remove(array_agg(DISTINCT location), NULL) AS locations FROM base`
     ),
   ]);
-  const items = [
-    ...generalRes.rows.map((r) => ({
+  const rows = listRes.rows;
+  let total = rows.length ? rows[0].total_count : 0;
+  // Seite hinter dem Ende (z. B. nach einem engeren Filter): die Gesamtzahl trotzdem liefern.
+  if (!rows.length && page > 1) total = (await pool.query(listSql, [...params, 1, 0])).rows[0]?.total_count || 0;
+  const facets = facetRes.rows[0] || {};
+  const sortDe = (a) => (a || []).slice().sort((x, y) => x.localeCompare(y, "de"));
+  return {
+    items: rows.map((r) => ({
       key: r.key,
       name: r.name,
       kind: r.kind || "",
       location: r.location || "",
       ip: r.ip || "",
-      source: "general",
+      source: r.source,
       hasAgent: !!r.agent_id,
       lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
-      openAlerts: r.open_alerts,
+      pendingReboot: r.heartbeat_state === "pending_reboot",
+      openAlerts: r.open_alerts || 0,
       patchesOpen: r.patches_open || 0,
       warrantyUntil: r.warranty_until || null,
       customerId: r.customer_id,
       customerName: r.customer_name,
     })),
-    ...rackRes.rows.map((r) => ({
-      key: r.key,
-      name: r.name,
-      kind: r.kind || "",
-      location: r.location || "",
-      ip: "",
-      source: "rack",
-      hasAgent: false,
-      lastSeenAt: null,
-      openAlerts: 0,
-      patchesOpen: 0,
-      warrantyUntil: null,
-      customerId: r.customer_id,
-      customerName: r.customer_name,
-    })),
-  ];
-  items.sort((a, b) => a.name.localeCompare(b.name, "de"));
-  return items.slice(0, limit);
+    total,
+    page,
+    pageSize,
+    types: sortDe(facets.kinds),
+    locations: sortDe(facets.locations),
+  };
 }
 
 function register(app, { pool, fetchImpl }) {
@@ -376,10 +426,16 @@ function register(app, { pool, fetchImpl }) {
 
   // "Alle Geräte" (Paket T2, Mehr-Menü der doku-Startseite): dieselbe Liste kundenübergreifend.
   // `activeOnly=1` blendet inaktive Kunden aus (Regel wie überall im Stack: Schalter, Vorgabe an).
+  // Seiten und Filter serverseitig (s. queryDeviceFileItemsAllCustomers); Antwort
+  // { items, total, page, pageSize, types, locations }.
   app.get("/api/device-file-list-all", async (req, res) => {
-    const activeOnly = String(req.query.activeOnly || "") === "1";
-    const items = await queryDeviceFileItemsAllCustomers(pool, { activeOnly });
-    res.json({ items, limit: CROSS_CUSTOMER_DEVICE_LIMIT, truncated: items.length >= CROSS_CUSTOMER_DEVICE_LIMIT });
+    const q = req.query || {};
+    const flag = (v) => String(v || "") === "1";
+    res.json(await queryDeviceFileItemsAllCustomers(pool, {
+      activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer,
+      agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),
+      page: q.page, pageSize: q.pageSize,
+    }));
   });
 
   // Dieselbe Überwachungs-Sammelabfrage wie /api/customers/:id/device-file-monitors, aber ohne

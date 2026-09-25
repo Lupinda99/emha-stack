@@ -461,17 +461,31 @@ test("device-file-monitors-all: leitet Ziele weiter, ohne Kundenbezug in der Rou
   delete process.env.CUSTOMERS_INTERNAL_SECRET;
 });
 
-test("queryDeviceFileItemsAllCustomers: general/rack-Geräte tragen customerId/customerName, Papierkorb per WHERE ausgeschlossen", async () => {
+test("queryDeviceFileItemsAllCustomers: EIN UNION über general/rack, Papierkorb raus, Filter und Seite als Parameter", async () => {
   const pool = fakePool([
-    [
-      /SELECT gd\.id, 'g' \|\|/,
-      [{ id: 2, key: "g2", name: "PC-Buero1", kind: "Client", location: "Büro", ip: "10.0.0.5", customer_id: 3, customer_name: "Bäckerei Muster" }],
-    ],
-    [/SELECT d\.id, 'r' \|\|/, [{ id: 1, key: "r1", name: "SW-01", kind: "Switch", location: "Serverraum", customer_id: 3, customer_name: "Bäckerei Muster" }]],
+    [/array_agg\(DISTINCT kind\)/, [{ kinds: ["Switch", "Client"], locations: ["Büro"] }]],
+    [/count\(\*\) OVER/, [
+      { key: "g2", source: "general", name: "PC-Buero1", kind: "Client", location: "Büro", ip: "10.0.0.5", agent_id: 7, heartbeat_state: "pending_reboot",
+        open_alerts: 1, patches_open: 2, customer_id: 3, customer_name: "Bäckerei Muster", total_count: 42 },
+    ]],
   ]);
-  const items = await queryDeviceFileItemsAllCustomers(pool, { activeOnly: true });
-  assert.equal(items.length, 2);
-  assert.ok(items.every((i) => i.customerId === 3 && i.customerName === "Bäckerei Muster"));
-  assert.match(pool.calls[0].sql, /deleted_at IS NULL AND c\.active/);
-  assert.match(pool.calls[1].sql, /deleted_at IS NULL AND c\.active/);
+  const out = await queryDeviceFileItemsAllCustomers(pool, { activeOnly: true, q: "50%_x", agent: "offline", alerts: true, page: 2, pageSize: 10 });
+  assert.equal(out.total, 42);
+  assert.equal(out.page, 2);
+  assert.deepEqual(out.types, ["Client", "Switch"]);
+  assert.equal(out.items[0].pendingReboot, true);
+  assert.equal(out.items[0].customerName, "Bäckerei Muster");
+  const list = pool.calls.find((c) => /OVER/.test(c.sql));
+  assert.match(list.sql, /UNION ALL/);
+  assert.equal(list.sql.match(/deleted_at IS NULL AND c\.active/g).length, 2);
+  assert.match(list.sql, /e\.open_alerts > 0/);
+  assert.deepEqual(list.params, ["%50\\%\\_x%", 10, 10]);   // Platzhalter maskiert, LIMIT, OFFSET
+});
+
+test("queryDeviceFileItemsAllCustomers: Seitengröße gedeckelt, unbekannte Filter ignoriert", async () => {
+  const pool = fakePool([[/array_agg/, [{}]], [/OVER/, []]]);
+  const out = await queryDeviceFileItemsAllCustomers(pool, { pageSize: 99999, agent: "quatsch" });
+  assert.equal(out.pageSize, 500);
+  assert.equal(out.total, 0);
+  assert.doesNotMatch(pool.calls.find((c) => /OVER/.test(c.sql)).sql, /WHERE e\./);
 });
