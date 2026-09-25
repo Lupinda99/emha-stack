@@ -42,6 +42,15 @@
       animation: ops-panel-in 0.16s cubic-bezier(0.2, 0.7, 0.3, 1);
     }
     .ops-assistant-panel.hidden { display: none; }
+    /* Handy: fast bildschirmfüllend, mit Abstand zur Home-Leiste (safe-area) und dvh statt vh —
+       sonst liegt „Senden" hinter der Browserleiste. Knopf etwas kleiner und näher am Rand. */
+    @media (max-width: 640px) {
+      .ops-assistant-fab { width: 48px; height: 48px; right: 0.75rem; bottom: calc(0.75rem + env(safe-area-inset-bottom)); }
+      .ops-assistant-panel {
+        left: 0.5rem; right: 0.5rem; bottom: calc(0.5rem + env(safe-area-inset-bottom));
+        width: auto; height: calc(100dvh - 1rem - env(safe-area-inset-bottom));
+      }
+    }
     @keyframes ops-panel-in {
       from { opacity: 0; transform: translateY(10px) scale(0.97); }
       to { opacity: 1; transform: translateY(0) scale(1); }

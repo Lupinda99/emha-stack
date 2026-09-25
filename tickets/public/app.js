@@ -1165,7 +1165,7 @@ function respBarHtml(facets) {
   for (const username of Object.keys(f.assignees || {})) if (!people.some((p) => p.username === username)) people.push({ username, name: username });
   const others = people.filter((p) => p.username !== me.username);
   const teams = teamsCache.filter((t) => t.active || current.has(`team:${t.id}`));
-  return `<div class="bar-row resp-bar no-print" role="group" aria-label="Zuständigkeit (Mehrfachauswahl)">
+  return `<div class="bar-row resp-bar scroll-row no-print" role="group" aria-label="Zuständigkeit (Mehrfachauswahl)">
     <span class="chip-group-label">Zuständig</span>
     ${chip("all", "Alle", f.all)}
     ${me.username ? chip(`user:${me.username}`, "Meine", count(f.assignees, me.username)) : ""}
@@ -1184,7 +1184,7 @@ function statusBarHtml(facets) {
     const on = picked.includes(key);
     return `<button type="button" class="seg-btn status-seg${on ? " is-active" : ""}" data-key="${key}" aria-pressed="${on}">${label} <span class="chip-count">${n}</span></button>`;
   };
-  return `<div class="bar-row no-print"><div class="segmented status-bar" role="group" aria-label="Status">
+  return `<div class="bar-row no-print"><div class="segmented status-bar scroll-row" role="group" aria-label="Status">
     ${seg("open", "Aktiv", active)}
     ${meta.statuses.map((s) => seg(s, `${STATUS_SIGN[s]} ${STATUS_LABELS[s]}`, st[s] || 0)).join("")}
     ${seg("all", "Alle", (facets && facets.statusAll) || 0)}

@@ -89,7 +89,7 @@
         ${
           rows.length > 0
             ? `<div class="table-scroll">
-                 <table class="data-table">
+                 <table class="data-table no-cards">
                    <thead><tr><th>Name</th><th>Firma</th><th>E-Mail</th><th>Telefon</th></tr></thead>
                    <tbody>${rows.map((r) => `<tr><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.company)}</td><td>${escapeHtml(r.email)}</td><td>${escapeHtml(r.phone)}</td></tr>`).join("")}</tbody>
                  </table>

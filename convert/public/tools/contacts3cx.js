@@ -41,7 +41,7 @@
         ${
           data.preview.length > 0
             ? `<div class="table-scroll">
-                 <table class="data-table">
+                 <table class="data-table no-cards">
                    <thead><tr>${PREVIEW_COLS.map((c) => `<th>${escapeHtml(COL_LABELS[c])}</th>`).join("")}</tr></thead>
                    <tbody>
                      ${data.preview

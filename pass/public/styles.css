@@ -203,3 +203,8 @@ label[for="opt-count"] {
   .handout-preview { grid-template-columns: repeat(2, 1fr); gap: 0; }
   .handout-sheet { border: 1px dashed #999; border-radius: 0; break-inside: avoid; }
 }
+
+/* Handy (Mobile-Runde 2026-09-25): der lange Knopftext bricht um statt über den Rand zu ragen. */
+@media (max-width: 640px) {
+  #save-preset-btn { white-space: normal; max-width: 100%; text-align: left; }
+}

@@ -43,7 +43,7 @@
           ${
             info.preview.length > 0
               ? `<div class="table-scroll">
-                   <table class="data-table">
+                   <table class="data-table no-cards">
                      <thead><tr>${info.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr></thead>
                      <tbody>${info.preview
                        .slice(0, 5)

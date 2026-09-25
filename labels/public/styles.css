@@ -127,3 +127,13 @@
   .label-row select,
   .label-row .input-with-actions { min-width: 0; width: 100%; }
 }
+
+/* Handy (Mobile-Runde 2026-09-25): lange Beschriftungen („Schwarz-Weiß-Modus (für
+   Thermodrucker …)") dürfen umbrechen, Formatwahl und Vorlagen nehmen die ganze Breite. */
+@media (max-width: 640px) {
+  .format-picker .row-checkbox { white-space: normal; }
+  #format-select, #template-select { min-width: 0; width: 100%; flex: 1 1 100%; }
+}
+@media (max-width: 640px) {
+  #template-save-toggle-btn { white-space: normal; max-width: 100%; text-align: left; }
+}

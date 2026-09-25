@@ -52,13 +52,16 @@
   "use strict";
 
   // Gemeinsame Bausteine, die jede Seite braucht, ohne dass jede index.html sie einzeln einbinden
-  // muss: die gestaltete Vorschlagsliste für <input list> (shared/combobox.js).
+  // muss: die gestaltete Vorschlagsliste für <input list> (shared/combobox.js) und die
+  // Handy-Hilfen (shared/mobile.js; tut oberhalb von 640px nichts).
   (function loadCommon() {
-    if (document.querySelector('script[src^="/shared/combobox.js"]')) return;
-    const s = document.createElement("script");
-    s.src = "/shared/combobox.js";
-    s.defer = true;
-    document.head.appendChild(s);
+    ["/shared/combobox.js", "/shared/mobile.js"].forEach((src) => {
+      if (document.querySelector('script[src^="' + src + '"]')) return;
+      const s = document.createElement("script");
+      s.src = src;
+      s.defer = true;
+      document.head.appendChild(s);
+    });
   })();
 
   // --- Bereiche ------------------------------------------------------------
@@ -136,6 +139,8 @@
     bulb: '<path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"></path>',
     dots: '<circle cx="12" cy="12" r="1.6"></circle><circle cx="5" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle>',
     search: '<circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>',
+    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>',
+    sun: '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>',
     burger: '<line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line>',
     user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>',
     star: '<polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"></polygon>',
@@ -1474,6 +1479,25 @@
         );
       });
       body.appendChild(recSec);
+    }
+
+    // Hell/Dunkel: auf dem Telefon steht der Knopf nicht in der Kopfleiste (kein Platz, siehe
+    // app-shell.css), also hier. Er löst den vorhandenen #theme-toggle aus — theme.js bleibt die
+    // einzige Stelle, die das Thema setzt und im Cookie ablegt.
+    const themeBtn = document.getElementById("theme-toggle");
+    if (themeBtn) {
+      const dark = document.documentElement.getAttribute("data-theme") === "dark";
+      const sec = el('<div class="sheet-section"><div class="section-label">Darstellung</div></div>');
+      const item = el('<button type="button" class="sheet-item sheet-theme">' + icon(dark ? "sun" : "moon", 18) + "<span></span></button>");
+      item.querySelector("span").textContent = dark ? "Helles Design" : "Dunkles Design";
+      item.addEventListener("click", () => {
+        themeBtn.click();
+        renderSheetBody();
+        const again = sheetEl.querySelector(".sheet-theme");
+        if (again) again.focus();
+      });
+      sec.appendChild(item);
+      body.appendChild(sec);
     }
   }
 

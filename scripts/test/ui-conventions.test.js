@@ -122,3 +122,33 @@ test("Tabellenzeilen öffnen über .row-link, nicht über tabindex oder Klick-Zu
   }
   assert.deepEqual(hits, [], "Name der Zeile als <a class=\"row-link\" href> (eigene Seite) oder <button class=\"row-link\"> (Dialog)");
 });
+
+// Mobile-Runde 2026-09-25: der Handy-Abschnitt in tokens.css ist die Zusage an den Desktop —
+// alles darin steht in @media (max-width: 640px). Eine Regel ohne Media-Abfrage in diesem
+// Abschnitt würde die Desktop-Ansicht aller Apps verändern.
+test("tokens.css Abschnitt 7c (Handy) enthält nur Regeln unter @media (max-width: 640px)", () => {
+  const css = fs.readFileSync(path.join(ROOT, "shared/tokens.css"), "utf8");
+  const start = css.indexOf("7c  HANDY");
+  const end = css.indexOf("8  BEWEGUNG UND DRUCK");
+  assert.ok(start > 0 && end > start, "Abschnitt 7c HANDY vor Abschnitt 8 in shared/tokens.css erwartet");
+  let rest = css.slice(css.indexOf("*/", start) + 2, css.lastIndexOf("/*", end)).replace(/\/\*[\s\S]*?\*\//g, "");
+  // Jeden Block @media (max-width: 640px) { … } samt verschachtelter Klammern herausnehmen.
+  for (;;) {
+    const at = rest.indexOf("@media (max-width: 640px)");
+    if (at < 0) break;
+    let i = rest.indexOf("{", at);
+    let depth = 0;
+    for (; i < rest.length; i++) {
+      if (rest[i] === "{") depth++;
+      else if (rest[i] === "}" && --depth === 0) break;
+    }
+    rest = rest.slice(0, at) + rest.slice(i + 1);
+  }
+  assert.equal(rest.trim(), "", "Regeln außerhalb von @media (max-width: 640px) in Abschnitt 7c:\n" + rest.trim().slice(0, 300));
+});
+
+test("shared/mobile.js greift nur unter der Handy-Grenze (640px)", () => {
+  const js = fs.readFileSync(path.join(ROOT, "shared/mobile.js"), "utf8");
+  assert.match(js, /matchMedia\("\(max-width: 640px\)"\)/);
+  assert.match(js, /if \(mq\.matches\)/);
+});

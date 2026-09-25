@@ -268,3 +268,15 @@ textarea { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); 
 .rule-row .rule-target { flex: 1; min-width: 0; }
 .link-row-flags,
 .link-detail-flags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1); }
+
+/* Handy (Mobile-Runde 2026-09-25): Link-Zeilen stapeln Zahlen unter den Namen statt daneben,
+   die Heatmap teilt sich die Breite (24 Spalten à ~12px) statt über den Rand zu laufen. */
+@media (max-width: 640px) {
+  .link-row { flex-wrap: wrap; }
+  .link-row-main { flex: 1 1 100%; min-width: 0; }
+  .link-row-target { max-width: 100%; }
+  .link-row-stats { flex-direction: row; flex-wrap: wrap; gap: var(--space-3); text-align: left; }
+  .heatmap { grid-template-columns: auto repeat(24, minmax(0, 1fr)); gap: 1px; }
+  .heatmap-hour { overflow: hidden; }
+  .rule-row { flex-wrap: wrap; }
+}

@@ -401,10 +401,26 @@
 @media (max-width: 640px) {
   .app-header .shell-nav { display: none; }
   .shell-burger { display: inline-flex; }
+
+  /* Eine Zeile statt zwei (Mobile-Runde 2026-09-25). Vorher brach die Leiste um
+     — Glocke, Hell/Dunkel und Konto standen in einer zweiten Zeile, und mit der
+     Kundenzeile klebten rund 170px am oberen Rand. Jetzt: App-Name links (kürzt
+     mit „…"), rechts Konto-Knöpfe, Suche, Menü — das Menü ganz außen, wo der
+     Daumen es erwartet. Die Marke „emha /" entfällt hier, Übersicht steht im
+     Menü; Hell/Dunkel ebenfalls (app-shell.js, Abschnitt Darstellung). */
+  .app-header { flex-wrap: nowrap; gap: var(--space-1); }
+  .app-header .brand { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .app-header .brand > a:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .app-header .brand:has(> .sep) > a:first-child,
+  .app-header .brand:has(> .sep) > .sep:first-of-type { display: none; }
+  .app-header > nav { order: 2; flex: 0 0 auto; flex-wrap: nowrap; gap: var(--space-1); }
+  .app-header > .shell-bar { order: 3; }
+  .app-header #theme-toggle { display: none; }
   .shell-search { padding: 0; width: 44px; justify-content: center; }
-  /* Die Leiste darf hier schrumpfen. Mit flex:0 0 auto behielte sie die Breite
-     ihres Inhalts und schöbe die Konto-nav aus dem Bild. */
-  .shell-bar { flex: 1 1 auto; justify-content: flex-end; }
+  /* Die Leiste (hier nur Suche + Menü; der Kundenchip steht in eigener Zeile)
+     wächst nicht — den freien Platz bekommt der App-Name —, darf aber schrumpfen,
+     sonst schöbe sie die Konto-nav aus dem Bild. */
+  .shell-bar { flex: 0 1 auto; justify-content: flex-end; }
   .shell-tools { gap: var(--space-1); }
 
   /* top und nicht 0 — die Kopfleiste klebt selbst bei 0 und liegt mit z-index

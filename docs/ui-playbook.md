@@ -102,7 +102,9 @@ eigene Seite zu haben. Erreichbar über Kontomenü, Dashboard unten links und Da
 ## 7. Kopfleiste
 
 Die Bereiche (Übersicht, Kunden, Service Desk …) stehen immer ausgeschrieben. Wird es eng, rücken
-sie in eine zweite Zeile — nie Zeichen ohne Wort. Unter 640 px übernimmt das Menü (Hamburger).
+sie in eine zweite Zeile — nie Zeichen ohne Wort. Unter 640 px übernimmt das Menü (Hamburger):
+die Leiste ist dann eine Zeile (App-Name, Konto-Knöpfe, Suche, Menü ganz rechts), „emha /" und
+Hell/Dunkel stehen im Menü.
 
 ## 7a. Listenzeilen: Klicken, Rechtsklick, Querverweise (seit 2026-09-25)
 
@@ -132,13 +134,34 @@ Objekte sind (Kunde, Ticket, Gerät, Zugang …):
 4. **Jede Kundenansicht führt in die anderen Module:** Kundenakte, IT-Dokumentation, Tickets
    dieses Kunden, Neues Ticket — im Mehr-Menü der Kopfzeile und im Zeilenmenü der Kundenliste.
 
+## 7b. Handy (seit 2026-09-25)
+
+Die Handy-Grenze ist **640 px**. Alles, was nur auf dem Telefon gilt, steht in
+`@media (max-width: 640px)` — gemeinsames in `tokens.css` Abschnitt 7c, App-eigenes am Ende der
+App-CSS. Regeln oberhalb der Grenze fasst eine Handy-Änderung nicht an; Skriptverhalten nur hinter
+`matchMedia("(max-width: 640px)")`. Damit bleibt die Desktop-Ansicht pixelgleich.
+
+1. **Tabellen** werden auf dem Handy von selbst zu Karten, wenn sie nicht passen
+   (`shared/mobile.js` setzt `.is-cards` und `data-label` aus dem Tabellenkopf). Die Zelle mit
+   dem `.row-link` ist der Kartentitel, „⋯" sitzt oben rechts. Eine Tabelle, die Tabelle bleiben
+   muss (Matrix, Kalender), trägt `.no-cards` und steht in einem `.table-wrap`. Keine
+   `min-width` auf `.data-table` für das Handy.
+2. **Reiter** (`.tabs`) und Chip-Reihen mit `.scroll-row` sind eine Zeile zum Wischen; der
+   aktive Eintrag kommt ins Bild. Lange Filterleisten auf diese Weise flach halten.
+3. **Eingabefelder** haben auf dem Handy 16 px Schrift (sonst zoomt iOS beim Antippen),
+   Ankreuzfelder 20 px, Beschriftungen als Klickfläche 44 px hoch — zentral, nicht je App.
+4. **Unten rechts schwebt der Assistent.** `main` hat deshalb auf dem Handy unten Luft; eigene
+   feste Leisten unten müssen ihm ausweichen.
+5. Prüfen bei 375 px hell und dunkel; Desktop vorher/nachher vergleichen (Werkzeug
+   `emha-visual`: `desktop-check.sh`).
+
 ## 8. Automatisch geprüft
 
 `scripts/test/ui-conventions.test.js` läuft in jeder CI (Abschnitt „Modulübergreifend") und
 lehnt ab: `alert/confirm/prompt` in Browser-Code, App-Seiten ohne `shared/dialog.js` vor
 `app-shell.js`, Apps mit Shell ohne `.view-header`, Ankreuzfeld-Gestaltung in App-CSS,
 App-Seiten ohne `shared/row-menu.js`, klickbare Tabellenzeilen per `tabindex`/Klick-Zuhörer statt
-`.row-link` (7a). Schlägt die Prüfung fehl, wird der Code angepasst, nicht die Prüfung.
+`.row-link` (7a), Regeln außerhalb der Handy-Media-Abfrage in `tokens.css` Abschnitt 7c (7b). Schlägt die Prüfung fehl, wird der Code angepasst, nicht die Prüfung.
 
 ## 9. Ablauf für Änderungen
 

@@ -165,7 +165,7 @@ function savedViewsHtml() {
       </div>
     </div>`;
   const own = ownViews();
-  return `<div class="chips view-chips no-print" role="group" aria-label="Ansichten">
+  return `<div class="chips view-chips scroll-row no-print" role="group" aria-label="Ansichten">
     <span class="chip-group-label">Ansichten</span>
     ${builtinViews().map(chip).join("")}
     ${own.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Eigene</span>${own.map((v) => chip(v) + (v.key === active ? menu(v) : "")).join("")}` : ""}

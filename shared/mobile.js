@@ -1,0 +1,172 @@
+// ============================================================================
+// Handy-Hilfen — nur unter 640px (Mobile-Runde 2026-09-25)
+// ============================================================================
+//
+// Gegenstück zu Abschnitt 7c in tokens.css. Geladen von app-shell.js (loadCommon), also auf
+// jeder App-Seite, ohne eigenes <script>-Tag. Oberhalb der Handy-Grenze tut die Datei nichts:
+// kein Beobachter, keine Klasse, kein Attribut — die Desktop-Ansicht bleibt unberührt.
+//
+// 1. Tabellen als Karten. Eine .data-table, die auf dem Telefon nicht passt (breiter als ihr
+//    Behälter oder mit abgeschnittenen Zellen), bekommt .is-cards — dieselbe Kartenansicht, die
+//    Apps von Hand setzen können. Die Beschriftung jeder Zelle kommt aus dem Tabellenkopf
+//    (data-label), wenn die App keine eigene gesetzt hat. Tabellen, die als Tabelle bleiben
+//    sollen (Matrix, Kalender), tragen .no-cards; sie scrollen dann in ihrem .table-wrap.
+// 2. Reiterleisten und .scroll-row-Reihen wischt man waagerecht (tokens.css); der aktive
+//    Eintrag wird ins Bild geholt, sobald er wechselt.
+// ============================================================================
+(function () {
+  "use strict";
+  if (window.stackMobile || !window.matchMedia) return;
+  const mq = window.matchMedia("(max-width: 640px)");
+  const AUTO = "data-auto-cards";
+
+  // Spaltenname aus dem Kopf: sichtbarer Text ohne Zierzeichen (Sortierpfeil mit aria-hidden).
+  // Ein Kopf mit Eingabefeld („Alle auswählen") ist keine Spaltenbeschriftung.
+  function headText(th) {
+    if (th.querySelector("input, select")) return "";
+    const copy = th.cloneNode(true);
+    copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
+    return copy.textContent.replace(/s+/g, " ").trim();
+  }
+
+  function labelCells(table) {
+    const head = table.tHead && table.tHead.rows[0];
+    if (!head) return;
+    const labels = [];
+    for (const th of head.cells) {
+      const text = headText(th);
+      for (let i = 0; i < (th.colSpan || 1); i++) labels.push(text);
+    }
+    for (const body of table.tBodies) {
+      for (const row of body.rows) {
+        let col = 0;
+        for (const cell of row.cells) {
+          const span = cell.colSpan || 1;
+          if (span === 1 && !cell.hasAttribute("data-label") && labels[col]) cell.setAttribute("data-label", labels[col]);
+          col += span;
+        }
+      }
+    }
+  }
+
+  // Passt die Tabelle nicht? Breiter als der Behälter oder eine Zelle, die ihren Text mit „…"
+  // abschneidet (runbooks: „Zahnarztpr…"). Nur die ersten Zeilen prüfen — sie haben dieselben
+  // Spalten wie der Rest.
+  function tooWide(table) {
+    const box = table.parentElement;
+    if (!box || table.offsetWidth === 0) return false;
+    if (table.scrollWidth > box.clientWidth + 1) return true;
+    const rows = table.tBodies[0] ? [...table.tBodies[0].rows].slice(0, 15) : [];
+    for (const row of rows) {
+      for (const cell of row.cells) {
+        if (cell.scrollWidth > cell.clientWidth + 1 && getComputedStyle(cell).textOverflow === "ellipsis") return true;
+      }
+    }
+    return false;
+  }
+
+  // Messen erzwingt ein Layout. Deshalb je Tabelle nur, wenn sich etwas Grobes geändert hat
+  // (Zeilenzahl, Breite, neu gezeichnete Zeilen) — nicht bei jedem Klassenwechsel irgendwo.
+  const seen = new WeakMap();
+  function signature(table) {
+    let rows = 0;
+    for (const body of table.tBodies) rows += body.rows.length;
+    const box = table.parentElement;
+    return rows + "|" + (box ? box.clientWidth : 0) + "|" + table.offsetWidth;
+  }
+  function unchanged(table) {
+    const sig = signature(table);
+    const first = table.tBodies[0] && table.tBodies[0].rows[0];
+    const prev = seen.get(table);
+    seen.set(table, { sig, first });
+    return !!prev && prev.sig === sig && prev.first === first;
+  }
+  function fitTables() {
+    for (const table of document.querySelectorAll(".data-table:not(.no-cards)")) {
+      if (unchanged(table)) continue;
+      if (table.classList.contains("is-cards")) {
+        labelCells(table);
+      } else if (tooWide(table)) {
+        labelCells(table);
+        table.classList.add("is-cards");
+        table.setAttribute(AUTO, "");
+      }
+    }
+  }
+
+  function unfitTables() {
+    for (const table of document.querySelectorAll(".data-table[" + AUTO + "]")) {
+      table.classList.remove("is-cards");
+      table.removeAttribute(AUTO);
+      seen.delete(table);
+    }
+  }
+
+  // Reiter und Chip-Reihen. Der Behälter, der scrollt, ist die Leiste selbst oder ein reiner
+  // Wrapper um sie (status: .tabs-scroller). Der aktive Reiter kommt ins Bild, sobald er wechselt
+  // (nicht bei jedem Durchlauf — sonst spränge die Leiste zurück, während man sie wischt).
+  // Mehrfachauswahl-Reihen (aria-pressed) haben keinen „aktiven" Eintrag; wird so eine Reihe neu
+  // gezeichnet (tickets baut die Filter nach jedem Klick neu), behält sie ihre Scrollposition.
+  function scroller(row) {
+    const parent = row.parentElement;
+    if (parent && parent.children.length === 1 && getComputedStyle(parent).overflowX !== "visible") return parent;
+    return row;
+  }
+  function rowKey(row) {
+    return row.getAttribute("aria-label") || row.id || row.className;
+  }
+  const shown = new WeakMap();
+  const lastScroll = new Map();
+  const wired = new WeakSet();
+  function fitTabs() {
+    for (const row of document.querySelectorAll(".tabs:not(.is-pills), .scroll-row")) {
+      const el = scroller(row);
+      const key = rowKey(row);
+      if (!wired.has(el)) {
+        wired.add(el);
+        if (lastScroll.has(key)) el.scrollLeft = lastScroll.get(key);
+        el.addEventListener("scroll", () => lastScroll.set(key, el.scrollLeft), { passive: true });
+      }
+      const active = row.querySelector('.tab-btn.active, .tab-btn[aria-selected="true"], [aria-current="page"]');
+      if (!active || shown.get(row) === active) continue;
+      shown.set(row, active);
+      const a = active.getBoundingClientRect();
+      const b = el.getBoundingClientRect();
+      if (a.width && (a.right > b.right || a.left < b.left)) el.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+    }
+  }
+
+  // Apps bauen ihre Ansichten laufend neu (Hash-Routen, Filter, Nachladen). Ein Beobachter auf
+  // dem ganzen Dokument, gebündelt auf einen Durchlauf je Bild — und nur solange die Handy-Grenze
+  // gilt.
+  let pending = 0;
+  function schedule() {
+    if (pending) return;
+    pending = requestAnimationFrame(() => {
+      pending = 0;
+      fitTables();
+      fitTabs();
+    });
+  }
+  const observer = new MutationObserver(schedule);
+  function apply() {
+    if (mq.matches) {
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
+      schedule();
+    } else {
+      observer.disconnect();
+      unfitTables();
+    }
+  }
+
+  function start() {
+    apply();
+    if (mq.addEventListener) mq.addEventListener("change", apply);
+    else if (mq.addListener) mq.addListener(apply);
+    window.addEventListener("resize", () => mq.matches && schedule());
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+
+  window.stackMobile = { refresh: schedule };
+})();

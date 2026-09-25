@@ -2307,6 +2307,108 @@ button.row-link {
 
 
 /* ============================================================================
+   7c  HANDY — alles, was nur unter 640px gilt (Mobile-Runde 2026-09-25)
+   ----------------------------------------------------------------------------
+   Eine Stelle für die gemeinsamen Handy-Regeln, und ausschließlich innerhalb
+   von @media (max-width: 640px). Das ist die Zusage an den Desktop: oberhalb
+   der Grenze ändert dieser Abschnitt nichts. Wer hier etwas ergänzt, schreibt
+   es in diesen Block und nicht als Regel ohne Media-Abfrage daneben.
+   Gegenstück im Skript: shared/mobile.js (Tabellen als Karten, Reiter-Rand).
+   ========================================================================= */
+@media (max-width: 640px) {
+  /* iOS vergrößert die ganze Seite, sobald man ein Feld unter 16px antippt, und
+     zoomt danach nicht zurück. Die Basis ist 15px (--fs-base), viele Apps setzen
+     in Filterleisten --fs-sm. !important, weil es hier um eine Eigenheit der
+     Plattform geht und nicht um Gestaltung: jede spätere App-Regel mit höherem
+     Gewicht brächte den Sprung zurück. */
+  input:where(
+      [type="text"], [type="search"], [type="password"], [type="email"], [type="number"],
+      [type="tel"], [type="url"], [type="date"], [type="time"], [type="datetime-local"],
+      [type="month"], [type="week"], :not([type])
+    ),
+  textarea,
+  select { font-size: 16px !important; }
+
+  /* Ankreuzfelder etwas größer für den Finger. Über --check-size, wie es das
+     Playbook verlangt; Apps mit eigener Größe (24px) setzen sie am Feld und
+     behalten sie. Die Beschriftung als Klickfläche bekommt die volle Zielhöhe. */
+  :root { --check-size: 20px; }
+  .check { min-height: 44px; }
+  .switch-line { min-height: 44px; }
+
+  /* Reiter und Chip-Reihen (.scroll-row): eine Zeile, die man wischt, statt
+     drei Zeilen, die wie drei Navigationsebenen aussehen (settings) oder eine
+     halbe Bildschirmhöhe Filter vor der Liste (tickets). Dass es weitergeht,
+     zeigt der angeschnittene letzte Eintrag; mobile.js holt den aktiven Reiter
+     ins Bild. Bewusst keine mask-image-Blende: sie würde auch ein aufgeklapptes
+     Menü (position: fixed) innerhalb der Reihe ausblenden. */
+  .tabs:not(.is-pills),
+  .scroll-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .tabs:not(.is-pills)::-webkit-scrollbar,
+  .scroll-row::-webkit-scrollbar { display: none; }
+  .tabs:not(.is-pills) > .tab-btn,
+  .scroll-row > * { flex: 0 0 auto; white-space: nowrap; }
+  .tabs:not(.is-pills) > .tab-btn { padding-inline: var(--space-1); }
+
+  /* Karten aus Tabellen (.is-cards, von Hand oder von mobile.js gesetzt):
+     Die Zelle mit dem Zeilenlink ist der Titel der Karte — ohne Beschriftung,
+     über die volle Breite. Das Zeilenmenü sitzt oben rechts in der Karte statt
+     als eigene, leere Zeile am Ende. */
+  /* Manche Apps geben der Tabelle auf dem Handy eine Mindestbreite zum
+     waagerechten Scrollen (customers 680px, tickets 760px) — als Karten gilt die
+     nicht mehr, ebenso wenig Mindestbreiten einzelner Spalten. */
+  .data-table.is-cards { min-width: 0; width: 100%; }
+  .data-table.is-cards tbody :is(td, th) { min-width: 0; }
+  .data-table.is-cards tbody :is(td, th) .cluster { flex-wrap: wrap; justify-content: flex-end; }
+  .data-table.is-cards tbody tr { position: relative; }
+  .data-table.is-cards tbody :is(td, th):has(> .row-link) {
+    display: block;
+    font-weight: var(--fw-semibold);
+    padding-right: 44px;
+  }
+  .data-table.is-cards tbody :is(td, th):has(> .row-link)::before { content: none; }
+  .data-table.is-cards tbody td.row-menu-cell {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
+    width: auto;
+    padding: 0;
+  }
+  .data-table.is-cards tbody td.row-menu-cell::before { content: none; }
+  /* Werte rechtsbündig neben der Beschriftung; ein langer Wert bricht um statt
+     die Karte zu sprengen. */
+  .data-table.is-cards tbody :is(td, th)[data-label] > * { min-width: 0; }
+  .data-table.is-cards tbody :is(td, th)[data-label] { text-align: right; overflow-wrap: anywhere; }
+  .data-table.is-cards tbody :is(td, th)[data-label]::before { text-align: left; }
+  .data-table.is-cards tbody :is(td, th):has(> .row-link) { text-align: left; }
+  /* Das Menü oben rechts darf den Wert der ersten Zeile nicht überdecken. */
+  .data-table.is-cards tbody tr:has(> td.row-menu-cell) > :first-child { padding-right: 44px; }
+  /* Eine Zeile aus nur einer Zelle über alle Spalten — „Keine Einträge" oder eine
+     Gruppenüberschrift („Service Desk") — bleibt ein Satz, keine Karte mit Rahmen. */
+  .data-table.is-cards tbody tr:has(> :is(td, th)[colspan]:only-child) { border: 0; background: none; padding: var(--space-2) 0 0; }
+  .data-table.is-cards tbody tr > :is(td, th)[colspan]:only-child { background: none; text-align: left; }
+
+  /* Zeilenmenü „⋯": volle Zielgröße. */
+  .row-menu-btn { min-width: 44px; min-height: 44px; }
+
+  /* Der Assistent schwebt unten rechts (48px + 0.75rem, assistant-widget.js).
+     Ohne Luft unter dem Inhalt läge das letzte Feld einer Seite für immer unter
+     ihm. :root davor, damit eine App-Regel `main { padding: … }` die Luft nicht
+     wieder wegnimmt. */
+  :root main { padding-bottom: calc(0.75rem + 48px + var(--space-5) + env(safe-area-inset-bottom)); }
+
+  /* Tastenhinweise (Strg+K) gibt es auf dem Telefon nicht. */
+  .search-control > kbd { display: none; }
+}
+
+
+/* ============================================================================
    8  BEWEGUNG UND DRUCK
    ========================================================================= */
 

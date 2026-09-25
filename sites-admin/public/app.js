@@ -496,7 +496,7 @@
         <tr class="detail-row"><td colspan="6">${manageBlockHtml(c)}</td></tr>`;
       })
       .join("");
-    listBody.innerHTML = `<div class="table-wrap"><table class="table">
+    listBody.innerHTML = `<div class="table-wrap"><table class="table sites-list">
       <caption class="sr-only">Websites</caption>
       <thead><tr><th scope="col">Website</th><th scope="col">Link</th><th scope="col">Angelegt</th><th scope="col">Status</th><th scope="col">Passwort</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody>
