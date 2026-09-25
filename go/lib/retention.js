@@ -1,7 +1,8 @@
 // Aufbewahrung personenbezogener Rohdaten (Einstellung „ip_retention_days", Standard 0 = aus).
 // Tiefe-Runde 2026-09-26 (Audit A6): vorher wurden nur hits.ip/lat/lng geleert — die IP stand
 // aber weiter in visitors.first_ip/last_ip, GPS-Koordinaten in hits.gps_*, und die Geräte-
-// Merkmale aus dem Browser (Bildschirm, Zeitzone, Sprachen … — ein Fingerabdruck) in hits.client.
+// Merkmale aus dem Browser (Bildschirm, Zeitzone, Sprachen … — ein Fingerabdruck) in hits.client,
+// der rohe User-Agent in hits.user_agent.
 // Jetzt wird alles davon geleert, sobald es älter als die Frist ist. Abgeleitete, grobe Werte
 // (Land, Stadt, Provider/ASN, Browser, Betriebssystem) bleiben für die Auswertung erhalten.
 "use strict";
@@ -15,10 +16,10 @@ async function runRetention({ pool, getSetting, log = console }) {
   const hits = await pool.query(
     `UPDATE hits SET ip = NULL, lat = NULL, lng = NULL,
             gps_lat = NULL, gps_lng = NULL, gps_accuracy_m = NULL, gps_captured_at = NULL,
-            client = NULL
+            client = NULL, user_agent = NULL
       WHERE occurred_at < now() - ($1 || ' days')::interval
         AND (ip IS NOT NULL OR lat IS NOT NULL OR lng IS NOT NULL OR gps_lat IS NOT NULL OR gps_lng IS NOT NULL
-             OR gps_accuracy_m IS NOT NULL OR gps_captured_at IS NOT NULL OR client IS NOT NULL)`,
+             OR gps_accuracy_m IS NOT NULL OR gps_captured_at IS NOT NULL OR client IS NOT NULL OR user_agent IS NOT NULL)`,
     [interval]
   );
   // Erste bzw. letzte IP eines Besuchers gehören zum Zeitpunkt des ersten bzw. letzten Besuchs.

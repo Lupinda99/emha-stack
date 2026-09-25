@@ -13,6 +13,10 @@ const RAW_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const HOURLY_RETENTION_MS = 366 * 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Ticks können sich überlappen: eine langsame Prüfung aus dem vorigen Tick schreibt ihre Rohzeile
+// mit dessen Zeitstempel erst später. Verdichtet wird deshalb nur eine Stunde, die seit mindestens
+// dieser Zeit vorbei ist — sonst läge die späte Zeile unter dem Wasserstand und zählte nirgends.
+const COMPACT_GRACE_MS = 10 * 60 * 1000;
 const WATERMARK_KEY = "compacted_until";
 
 const floorHour = (ts) => Math.floor(ts / HOUR_MS) * HOUR_MS;
@@ -113,7 +117,7 @@ function summarizeMonitor(db, monitorId, now = Date.now()) {
 // Aufbewahrung. Idempotent: ein zweiter Lauf in derselben Stunde findet nichts Neues, und selbst
 // ein doppelt verdichteter Stundenwert würde ersetzt, nicht addiert.
 function compact(db, now = Date.now()) {
-  const currentHourStart = floorHour(now);
+  const currentHourStart = floorHour(now - COMPACT_GRACE_MS);
   ensureMeta(db);
   const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(WATERMARK_KEY);
   const from = row && Number.isFinite(Number(row.value)) ? Number(row.value) : 0;
@@ -144,11 +148,21 @@ function compact(db, now = Date.now()) {
 // Danach steht der Wasserstand auf der aktuellen Stunde.
 function repairHourly(db, now = Date.now()) {
   const currentHourStart = floorHour(now);
+  // Normierung zuerst: höchstens eine Prüfung je Intervall und Stunde (mindestens 1, höchstens 360
+  // bei 10 s). Die danach exakt aus checks_raw neu aufgebauten Stunden bleiben so unangetastet.
+  db.exec(`
+    UPDATE checks_hourly SET
+      up_count = CAST(ROUND(CAST(up_count AS REAL) * (
+        SELECT MAX(1, MIN(360, 3600 / MAX(m.interval_seconds, 10))) FROM monitors m WHERE m.id = checks_hourly.monitor_id
+      ) / total_count) AS INTEGER),
+      total_count = (SELECT MAX(1, MIN(360, 3600 / MAX(m.interval_seconds, 10))) FROM monitors m WHERE m.id = checks_hourly.monitor_id)
+    WHERE total_count > (SELECT MAX(1, MIN(360, 3600 / MAX(m.interval_seconds, 10))) FROM monitors m WHERE m.id = checks_hourly.monitor_id)
+  `);
   const firstRaw = db.prepare("SELECT monitor_id, MIN(ts) AS minTs FROM checks_raw GROUP BY monitor_id").all();
   const delHourly = db.prepare("DELETE FROM checks_hourly WHERE monitor_id = ? AND hour_ts >= ?");
   for (const r of firstRaw) {
     // Die erste Stunde mit Rohzeilen kann schon teilweise gekürzt sein — sie bleibt, wie sie war
-    // (normiert unten), neu aufgebaut werden nur die vollständig vorliegenden Stunden danach.
+    // (oben normiert), neu aufgebaut werden nur die vollständig vorliegenden Stunden danach.
     delHourly.run(r.monitor_id, floorHour(r.minTs) + HOUR_MS);
     db.prepare(
       `INSERT INTO checks_hourly (monitor_id, hour_ts, up_count, total_count, avg_latency_ms)
@@ -159,15 +173,6 @@ function repairHourly(db, now = Date.now()) {
          up_count = excluded.up_count, total_count = excluded.total_count, avg_latency_ms = excluded.avg_latency_ms`
     ).run(r.monitor_id, floorHour(r.minTs) + HOUR_MS, currentHourStart);
   }
-  // Normierung: höchstens eine Prüfung je Intervall und Stunde (mindestens 1, höchstens 360 bei 10 s).
-  db.exec(`
-    UPDATE checks_hourly SET
-      up_count = CAST(ROUND(CAST(up_count AS REAL) * (
-        SELECT MAX(1, MIN(360, 3600 / MAX(m.interval_seconds, 10))) FROM monitors m WHERE m.id = checks_hourly.monitor_id
-      ) / total_count) AS INTEGER),
-      total_count = (SELECT MAX(1, MIN(360, 3600 / MAX(m.interval_seconds, 10))) FROM monitors m WHERE m.id = checks_hourly.monitor_id)
-    WHERE total_count > (SELECT MAX(1, MIN(360, 3600 / MAX(m.interval_seconds, 10))) FROM monitors m WHERE m.id = checks_hourly.monitor_id)
-  `);
   setWatermark(db, currentHourStart);
 }
 

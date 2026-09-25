@@ -57,7 +57,8 @@ test("compact über viele Stunden: stündlich wiederholt bleibt jede Stunde einf
   const id = addMonitor(db);
   const start = Date.UTC(2026, 8, 1, 0, 0);
   addChecks(db, id, start, start + 48 * HOUR, 5 * 60 * 1000, (ts) => ts % (60 * 60 * 1000) !== 0);
-  for (let t = start + HOUR; t <= start + 48 * HOUR; t += HOUR) compact(db, t);
+  // Verdichtet wird erst 10 min nach Stundenende (späte Rohzeilen überlappender Ticks).
+  for (let t = start + HOUR; t <= start + 48 * HOUR; t += HOUR) compact(db, t + 15 * 60 * 1000);
   const rows = db.prepare("SELECT total_count, up_count FROM checks_hourly WHERE monitor_id = ?").all(id);
   assert.equal(rows.length, 48);
   for (const r of rows) {
