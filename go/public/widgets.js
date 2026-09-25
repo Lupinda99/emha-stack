@@ -33,7 +33,7 @@
     const tiles = `
       <div class="stat-grid">
         <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.hits)}</div><div class="muted">Treffer</div></div>
-        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.unique_visitors)}</div><div class="muted">Unique Besucher</div></div>
+        <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.unique_visitors)}</div><div class="muted">Eindeutige Besucher</div></div>
         <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.conversions)}</div><div class="muted">Conversions</div></div>
         <div class="stat-tile"><div class="stat-num">${window.go.fmtNum(t.bot_count)}</div><div class="muted">Bots/Scanner (gefiltert)</div></div>
       </div>`;

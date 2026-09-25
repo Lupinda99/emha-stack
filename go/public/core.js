@@ -60,6 +60,10 @@
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
   function pageHead(title, { actions = "", active = "", crumb = "" } = {}) {
     const current = (nav) => (nav === active ? ' aria-current="page"' : "");
+    // Auf den Hauptreitern steht der App-Name als Überschrift, der Reiter darunter zeigt den Bereich;
+    // Detail- und Mehr-Seiten (ohne aktiven Reiter) behalten ihren eigenen Titel.
+    const onTab = !crumb && TABS.some(([nav]) => nav === active);
+    const heading = onTab && window.stack && typeof window.stack.appName === "function" ? window.stack.appName("go") : title;
     const tabs = TABS.map(([nav, label]) => `<a class="tab-btn" href="#/${nav}"${current(nav)}>${label}</a>`).join("");
     const more =
       `<div class="more-menu"><button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="go-more">${MORE_ICON} Mehr</button>` +
@@ -69,7 +73,7 @@
       `<div class="menu-sep" role="separator"></div><a class="menu-item" role="menuitem" href="#/settings"${current("settings")}>Einstellungen</a>` +
       `</div></div>`;
     return (
-      `<div class="view-header"><div>${crumb ? `<div class="crumb">${crumb}</div>` : ""}<h1>${escapeHtml(title)}</h1></div>` +
+      `<div class="view-header"><div>${crumb ? `<div class="crumb">${crumb}</div>` : ""}<h1>${escapeHtml(heading)}</h1></div>` +
       `<div class="cluster">${actions}${more}</div></div>` +
       `<nav class="tabs" aria-label="Bereiche">${tabs}</nav>`
     );

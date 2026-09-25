@@ -143,8 +143,8 @@
     return new Promise((resolve) => {
       dialogPreviouslyFocused = document.activeElement;
       dialogContent.innerHTML = `
-        <h2>Kunde loeschen?</h2>
-        <p>Kunde <strong>${escapeHtml(label)}</strong> (<span class="mono">${escapeHtml(slug)}</span>) wird
+        <h2>Website löschen?</h2>
+        <p>Website <strong>${escapeHtml(label)}</strong> (<span class="mono">${escapeHtml(slug)}</span>) wird
         inklusive aller abgelegten Dateien endgueltig entfernt. Der Link funktioniert danach nicht mehr.</p>
         <p>Zum Bestaetigen Slug eintippen: <strong class="mono">${escapeHtml(slug)}</strong></p>
         <input type="text" id="confirm-slug-input" class="mono" autocomplete="off" style="width:100%">
@@ -475,7 +475,7 @@
       return;
     }
     if (!clients.length) {
-      listBody.innerHTML = `<div class="empty-state"><h2>Noch keine Kunden</h2><p>Oben den ersten Kunden anlegen.</p></div>`;
+      listBody.innerHTML = `<div class="empty-state"><h2>Noch keine Websites</h2><p>Oben die erste Website anlegen.</p></div>`;
       return;
     }
     const rows = clients
@@ -497,8 +497,8 @@
       })
       .join("");
     listBody.innerHTML = `<div class="table-wrap"><table class="table">
-      <caption class="sr-only">Kundenliste</caption>
-      <thead><tr><th scope="col">Kunde</th><th scope="col">Link</th><th scope="col">Angelegt</th><th scope="col">Status</th><th scope="col">Passwort</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <caption class="sr-only">Websites</caption>
+      <thead><tr><th scope="col">Website</th><th scope="col">Link</th><th scope="col">Angelegt</th><th scope="col">Status</th><th scope="col">Passwort</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
 

@@ -83,9 +83,7 @@ const TAB_LABELS = {
 // häufigsten gebraucht), Rest nach Themenbereich. Reine Anzeige-Reihenfolge; TAB_LABELS bleibt die
 // Quelle für den Text jeder Prüfung.
 const TAB_GROUPS = [
-  { label: "Schnellprüfung", modes: ["full"] },
-  { label: "Batch", modes: ["batch"] },
-  { label: "Verlauf", modes: ["history"] },
+  { label: "Schnellprüfung", modes: ["full", "batch", "history"] },
   { label: "E-Mail", modes: ["emailsec"] },
   { label: "DNS", modes: ["dns", "dnsprop", "ptr"] },
   { label: "Netzwerk", modes: ["port", "path", "geoip", "subnet", "mac"] },
@@ -103,13 +101,12 @@ function tabsHtml() {
     <div class="tabs is-pills" role="tablist" aria-label="Diagnoseart">
       ${TAB_GROUPS.map(
         (g) => `
-        <span class="tab-group-label">${escapeHtml(g.label)}</span>
-        ${g.modes
+        <div class="tab-group" role="none"><span class="tab-group-label">${escapeHtml(g.label)}</span><div class="tab-group-tabs" role="none">${g.modes
           .map(
             (m) => `<button type="button" role="tab" id="tab-${m}" aria-selected="${mode === m}" aria-controls="lookup-panel"
               class="tab-btn ${mode === m ? "active" : ""}" data-mode="${m}">${TAB_LABELS[m]}</button>`
           )
-          .join("")}`
+          .join("")}</div></div>`
       ).join("")}
     </div>`;
 }
@@ -161,7 +158,7 @@ function render() {
   }
   const recent = getRecentHosts();
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerkanalyse</h1></div></div>
+    <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
@@ -390,7 +387,7 @@ let watchlistMe = null;
 
 async function renderWatchlistTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerkanalyse</h1></div></div>
+    <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
@@ -722,7 +719,7 @@ function buildBatchCsv(results, checks) {
 
 async function renderBatchTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerkanalyse</h1></div></div>
+    <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
@@ -846,7 +843,7 @@ function renderHistoryCompare(el, data) {
 
 async function renderHistoryTab() {
   view.innerHTML = `
-    <div class="view-header"><div><h1>Netzwerkanalyse</h1></div></div>
+    <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">

@@ -157,3 +157,12 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Auswahl kompakt: je Fachgruppe eine Zeile "Beschriftung | Knöpfe" statt Beschriftung über den
+   Knöpfen — so steht das Eingabefeld ohne Scrollen im Bild. Die Knöpfe bleiben Kinder derselben
+   role="tablist" (Wrapper mit role="none"), Pfeiltasten laufen weiter über alle. */
+#view .tabs.is-pills { display: grid; gap: var(--space-2); }
+#view .tab-group { display: grid; grid-template-columns: 9.5rem 1fr; align-items: center; gap: var(--space-2) var(--space-3); }
+#view .tab-group .tab-group-label { margin: 0; }
+#view .tab-group-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+@media (max-width: 560px) { #view .tab-group { grid-template-columns: 1fr; } }

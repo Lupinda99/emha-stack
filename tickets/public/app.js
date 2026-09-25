@@ -605,7 +605,7 @@ function setHeader({ crumb = null, title, titleHtml = null, after = "", primary 
       ${headerButtonHtml(primary, "btn-primary")}
       ${menuHtml ? moreMenuHtml(menuHtml) : ""}
     </div>`;
-  document.title = `${title ? `${title} · ` : ""}tickets`;
+  document.title = `${title ? `${title} · ` : ""}${APP_TITLE}`;
 }
 
 // Kopf der Arbeitsansichten (Übersicht, Tickets, Board): Modulname, „Ticket anlegen", Mehr-Menü.
@@ -991,6 +991,19 @@ async function renderOverview() {
   const [dash] = await Promise.all([api(`/api/dashboard?${new URLSearchParams({ today: todayIso(), customerId: contextCustomerId || "" })}`), loadCustomers(), loadUsers()]);
   const scopeName = contextCustomerId ? customerName(Number(contextCustomerId)) : "";
   const total = Object.values(dash.byStatus).reduce((a, b) => a + b, 0);
+  if (total === 0 && contextCustomerId) {
+    // Kundenkontext gesetzt: "Noch keine Tickets … zuerst einen Kunden anlegen" wäre falsch — es gibt
+    // nur für DIESEN Kunden keine. Kontext aufheben oder direkt für ihn anlegen.
+    view.innerHTML = `<div class="empty-state">
+      <h2>Keine Tickets für ${escapeHtml(scopeName)}</h2>
+      <p>Oben ist dieser Kunde als Kontext gewählt, deshalb zeigt die Übersicht nur seine Tickets.</p>
+      <div class="cluster"><button type="button" class="btn btn-primary" id="empty-ticket-btn">Ticket anlegen</button>
+      <button type="button" class="btn btn-secondary" id="empty-clear-ctx">Alle Kunden anzeigen</button></div>
+    </div>`;
+    document.getElementById("empty-ticket-btn")?.addEventListener("click", () => openTicketDialog());
+    document.getElementById("empty-clear-ctx")?.addEventListener("click", () => window.stackShell?.setCustomer?.(null));
+    return;
+  }
   if (total === 0) {
     view.innerHTML = `<div class="empty-state">
       <h2>Noch keine Tickets</h2>
@@ -1081,6 +1094,8 @@ function saveListPrefs(filter) {
 let ticketFilter = { ...EMPTY_FILTER, ...loadListPrefs() };
 // Oben in der Shell gewählter Kunde (lokale Kennung) — gilt für Übersicht, Liste und Board gleich.
 let contextCustomerId = "";
+// Fenstertitel: derselbe App-Name wie in Navigation und Dashboard (shared/links.js).
+const APP_TITLE = (window.stack && typeof window.stack.appName === "function" && window.stack.appName("tickets")) || "Service Desk";
 let filterPanelOpen = false;
 let contractsCache = [];
 
@@ -2297,7 +2312,7 @@ async function renderTicketDetail(id) {
     secondary: { id: "hdr-timer", label: timerRunning ? "Stoppen" : "Zeit messen", icon: CLOCK_ICON, attrs: `aria-pressed="${timerRunning}"` },
     menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }),
   });
-  document.title = `${t.label} ${t.title} · tickets`;
+  document.title = `${t.label} ${t.title} · ${APP_TITLE}`;
 
   const slaRow = (label, s) => {
     if (!s || !s.dueAt) return "";
