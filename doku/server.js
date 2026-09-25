@@ -15,6 +15,7 @@ const deviceMatch = require("./device-match");
 const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
 const stackPerms = require("./lib/stack-perms");
+const fieldValidate = require("./lib/field-validate");
 const commandState = require("./command-state");
 const commandBus = require("./lib/command-bus");
 const policyStore = require("./policy-store");
@@ -877,8 +878,8 @@ app.get("/api/customer-risks", async (req, res) => {
             (SELECT count(*)::int FROM rmm_sync_suggestions s
               WHERE s.customer_id = c.id AND s.status = 'pending')                                   AS pending_suggestions,
             (SELECT count(*)::int FROM licenses l
-              WHERE l.customer_id = c.id AND l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
-                AND l.ablaufdatum::date <= (now() + interval '30 days')::date)                       AS expiring_licenses,
+              WHERE l.customer_id = c.id
+                AND ${fieldValidate.safeDateSql("l.ablaufdatum")} <= (now() + interval '30 days')::date) AS expiring_licenses,
             (SELECT count(*)::int FROM access_credentials ac
               WHERE ac.customer_id = c.id AND ac.rotation_interval_days IS NOT NULL
                 AND (COALESCE(ac.last_rotated_at, ac.created_at)::date
@@ -1592,24 +1593,27 @@ const NETWORK_OVERVIEW_FIELDS = [
 app.put("/api/locations/:id/network-overview", async (req, res) => {
   const loc = await locationInfo(req.params.id);
   if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
-  const vals = NETWORK_OVERVIEW_FIELDS.map((f) => (f === "telefonanlage_link" ? safeUrl(req.body[f]) : String(req.body[f] || "").trim()));
+  const body = req.body || {};
+  // Teil-Update (Tiefen-Audit A1, Befund 7): ein Feld, das gar nicht mitgeschickt wird, bleibt
+  // stehen — dieselbe Regel wie beim PATCH der Datensatztypen. Vorher wurde jedes fehlende Feld zu
+  // "" und ein Aufruf ohne `domaenen_admin_passwort` (Assistent, älteres Frontend, eigenes Skript)
+  // löschte das Domänen-Admin-Passwort. Wer leeren will, schickt "".
+  const curRes = await pool.query(`SELECT * FROM network_overview WHERE location_id = $1`, [req.params.id]);
+  const current = curRes.rows[0] || null;
+  const vals = NETWORK_OVERVIEW_FIELDS.map((f) => {
+    if (body[f] === undefined) return current ? current[f] ?? "" : "";
+    return f === "telefonanlage_link" ? safeUrl(body[f]) : String(body[f] || "").trim();
+  });
+  const aadNo = fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id);
+  const currentPw = current ? current.domaenen_admin_passwort : null;
+  if (denySecretChange(req, res, body.domaenen_admin_passwort, currentPw, aadNo)) return;
   // Same "blank means unchanged" rule as the record-type PATCH above — a "doku-no-secrets" user's
   // form starts this field blank (never pre-filled with a value they can't see), so a blank submit
   // here must not silently wipe the real password.
-  let existingPw = null;
-  {
-    const cur = await pool.query(`SELECT domaenen_admin_passwort FROM network_overview WHERE location_id = $1`, [req.params.id]);
-    const aadNo = fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id);
-    if (denySecretChange(req, res, req.body.domaenen_admin_passwort, cur.rows[0] ? cur.rows[0].domaenen_admin_passwort : null, aadNo)) return;
-  }
-  if (!getPermissions(req).canViewSecrets && !req.body.domaenen_admin_passwort) {
-    const { rows } = await pool.query(`SELECT domaenen_admin_passwort FROM network_overview WHERE location_id = $1`, [req.params.id]);
-    existingPw = rows[0] || { domaenen_admin_passwort: null };
-  }
-  const domainAdminPw =
-    existingPw && !String(req.body.domaenen_admin_passwort || "").trim()
-      ? existingPw.domaenen_admin_passwort
-      : encryptField(req.body.domaenen_admin_passwort, fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id));
+  const keepPw =
+    body.domaenen_admin_passwort === undefined ||
+    (!getPermissions(req).canViewSecrets && !String(body.domaenen_admin_passwort || "").trim());
+  const domainAdminPw = keepPw ? currentPw ?? encryptField("", aadNo) : encryptField(body.domaenen_admin_passwort, aadNo);
   await pool.query(
     `INSERT INTO network_overview (location_id, customer_id, ${NETWORK_OVERVIEW_FIELDS.join(", ")}, domaenen_admin_passwort, updated_at)
      VALUES ($1, $2, ${NETWORK_OVERVIEW_FIELDS.map((_, i) => `$${i + 3}`).join(", ")}, $${NETWORK_OVERVIEW_FIELDS.length + 3}, now())
@@ -2171,14 +2175,14 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
        FROM general_devices WHERE customer_id = $1 GROUP BY 1 ORDER BY n DESC, 1`,
       [customerId]
     ),
-    // Same regex guard as /api/licenses/expiring: ablaufdatum is free text, and one malformed value
-    // must not 500 the whole dashboard.
+    // Same guard as /api/licenses/expiring: ablaufdatum is free text in older rows, and one
+    // malformed value (even "2026-02-30", which passes a plain regex) must not 500 the dashboard.
     pool.query(
       `SELECT id, produkt, lizenz, ablaufdatum, installiert_auf,
-              (ablaufdatum::date - CURRENT_DATE) AS days_left
+              (${fieldValidate.safeDateSql("ablaufdatum")} - CURRENT_DATE) AS days_left
        FROM licenses
-       WHERE customer_id = $1 AND ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
-         AND ablaufdatum::date <= (CURRENT_DATE + INTERVAL '90 days')
+       WHERE customer_id = $1
+         AND ${fieldValidate.safeDateSql("ablaufdatum")} <= (CURRENT_DATE + INTERVAL '90 days')
        ORDER BY ablaufdatum ASC LIMIT 8`,
       [customerId]
     ),
@@ -2305,11 +2309,14 @@ async function insertRecordRow(req, rt, customerId, customerName, body, actor, d
   // Vor dem INSERT, nicht mittendrin: wirft enumFieldValue, ist noch nichts geschrieben.
   const enumValues = {};
   for (const f of rt.enumFields || []) enumValues[f] = enumFieldValue(f, body[f]);
+  const dateValues = {};
+  for (const f of rt.dateFields || []) dateValues[f] = dateFieldValue(f, body[f], DATE_FIELD_LABELS[f]);
   const values = rt.fields.map((f) => {
     if (f === rt.encryptedField) return encryptField(body[f], fieldAad(rt.table, rt.encryptedField, customerId));
     if (f === rt.urlField) return safeUrl(body[f]);
     if (f in fkValues) return fkValues[f];
     if (f in enumValues) return enumValues[f];
+    if (f in dateValues) return dateValues[f];
     if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
     return String(body[f] || "").trim();
   });
@@ -2347,7 +2354,26 @@ function sendFieldError(res, err) {
   return false;
 }
 
-function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, enumFields, rotationTracking }) {
+// Datumsfelder (Tiefen-Audit A1, Befund 1/18): ISO oder TT.MM.JJJJ, gespeichert wird immer ISO;
+// ein unmögliches Datum ist ein 400, bevor irgendetwas geschrieben wird (Bauregel 16). Wirft wie
+// enumFieldValue einen Fehler mit status 400 — sendFieldError beantwortet ihn.
+function dateFieldValue(field, raw, label) {
+  const r = fieldValidate.normalizeDate(raw);
+  if (r.ok) return r.value;
+  const err = new Error(`${label || field}: ${r.error}`);
+  err.status = 400;
+  throw err;
+}
+
+const DATE_FIELD_LABELS = { ablaufdatum: "Ablaufdatum", warranty_until: "Garantie bis" };
+
+// Alle Datumsfelder eines Datensatzes auf einmal prüfen — für den Excel-Import, der vor dem
+// ersten INSERT jede Zeile prüft, damit kein halber Import stehen bleibt.
+function validateRecordDates(rt, body) {
+  for (const f of rt.dateFields || []) dateFieldValue(f, (body || {})[f], DATE_FIELD_LABELS[f]);
+}
+
+function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, enumFields, dateFields, rotationTracking }) {
   const rt = {
     table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret: !!secret, urlField,
     intFields: intFields || [], taggable: taggable || null,
@@ -2356,12 +2382,17 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     // stempelt last_rotated_at, wenn ein neues Passwort ankommt (Auftrag Punkt 2), ohne dass jeder
     // andere Record-Typ diese Spalte hätte.
     numberFields: numberFields || [], enumFields: enumFields || [], rotationTracking: !!rotationTracking,
+    // dateFields: TEXT-Spalten mit Datum (dateFieldValue) — ISO gespeichert, Unmögliches abgelehnt.
+    dateFields: dateFields || [],
   };
   // Fail fast beim Start statt 500er im Betrieb: ein enumFields-Eintrag ohne Spezifikation wäre
   // ein Tippfehler, der sonst erst beim ersten Anlegen eines Datensatzes auffiele.
   for (const f of rt.enumFields) {
     if (!ENUM_FIELD_SPECS[f]) throw new Error(`registerRecordType(${table}): enumFields "${f}" hat keinen Eintrag in ENUM_FIELD_SPECS`);
     if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): enumFields "${f}" ist kein Feld dieses Datensatztyps`);
+  }
+  for (const f of rt.dateFields) {
+    if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): dateFields "${f}" ist kein Feld dieses Datensatztyps`);
   }
   RECORD_TYPE_REGISTRY.push(rt);
 
@@ -2423,6 +2454,7 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     const secretHidden = rt.secret && !getPermissions(req).canViewSecrets;
     const fkValues = {};
     const enumValues = {};
+    const dateValues = {};
     try {
       for (const f of rt.intFields) fkValues[f] = await fkFieldValue(f, body[f], existing.customer_id);
       // Ein PATCH, der das Feld gar nicht mitschickt (der Assistent, ein älteres Frontend), lässt
@@ -2431,6 +2463,11 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
       // ist dagegen ein 400, bevor irgendetwas geschrieben wird.
       for (const f of rt.enumFields) {
         enumValues[f] = body[f] === undefined ? existing[f] : enumFieldValue(f, body[f]);
+      }
+      // Nicht mitgeschickt = unverändert (auch ein alter, ungültiger Wert bleibt dann stehen und
+      // blockiert die übrigen Felder nicht); mitgeschickt wird er geprüft.
+      for (const f of rt.dateFields) {
+        if (body[f] !== undefined) dateValues[f] = dateFieldValue(f, body[f], DATE_FIELD_LABELS[f]);
       }
     } catch (err) {
       if (sendFieldError(res, err)) return;
@@ -2452,6 +2489,7 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
       if (f === rt.urlField) return safeUrl(body[f]);
       if (f in fkValues) return fkValues[f];
       if (f in enumValues) return enumValues[f];
+      if (f in dateValues) return dateValues[f];
       if (rt.numberFields.includes(f)) return parseNullableInt(body[f]);
       if (f !== encryptedField) return String(body[f] || "").trim();
       if (secretHidden && !newPasswordValue) return existing[encryptedField];
@@ -2544,10 +2582,11 @@ registerRecordType(app, {
     "bemerkungen",
     "linked_device_id",
     "location_id",
-    // Geräteakte (Paket T2, 2026-09-24): Migration 032. TEXT wie ablaufdatum, deshalb kein
-    // eigener dateFields-Mechanismus nötig — reitet auf dem generischen String-Pfad mit.
+    // Geräteakte (Paket T2, 2026-09-24): Migration 032. TEXT wie ablaufdatum; seit dem
+    // Tiefen-Audit (Befund 18) über dateFields geprüft und als ISO gespeichert.
     "warranty_until",
   ],
+  dateFields: ["warranty_until"],
   encryptedField: "passwort",
   entityType: "general_device",
   entityLabel: "Gerät",
@@ -5509,6 +5548,7 @@ registerRecordType(app, {
   table: "licenses",
   urlSegment: "licenses",
   fields: ["produkt", "lizenz", "ablaufdatum", "sonstiges", "installiert_auf", "bemerkung_user_passwort"],
+  dateFields: ["ablaufdatum"],
   encryptedField: "bemerkung_user_passwort",
   entityType: "license",
   entityLabel: "Lizenz",
@@ -5620,6 +5660,16 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) =
   const customerName = await customerNameOf(req.params.id);
   if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const actor = currentUser(req);
+  // Datumsfelder aller Zeilen VOR dem ersten INSERT prüfen (Tiefen-Audit A1, Befund 1): ein
+  // unmögliches Datum in Zeile 40 soll nicht 39 geschriebene Zeilen hinterlassen.
+  for (let i = 0; i < rows.length; i++) {
+    try {
+      validateRecordDates(target.rt, rows[i]);
+    } catch (err) {
+      if (err && err.status === 400) return res.status(400).json({ error: `Zeile ${i + 1}: ${err.message}` });
+      throw err;
+    }
+  }
   const items = [];
   try {
     for (const row of rows) {
@@ -5664,8 +5714,7 @@ async function expiringLicenseRows(days, customerId, activeOnly) {
   const { rows } = await pool.query(
     `SELECT l.id, l.produkt, l.lizenz, l.ablaufdatum, l.installiert_auf, c.id AS customer_id, c.name AS customer_name
      FROM licenses l JOIN customers c ON c.id = l.customer_id
-     WHERE l.ablaufdatum ~ '^\\d{4}-\\d{2}-\\d{2}$'
-       AND l.ablaufdatum::date <= (now() + ($1 || ' days')::interval)::date
+     WHERE ${fieldValidate.safeDateSql("l.ablaufdatum")} <= (now() + ($1 || ' days')::interval)::date
        AND c.deleted_at IS NULL${activeOnly ? " AND c.active" : ""}${filter}
      ORDER BY l.ablaufdatum ASC`,
     params

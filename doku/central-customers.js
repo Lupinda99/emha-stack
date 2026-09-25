@@ -16,6 +16,8 @@
 
 const nodeCrypto = require("crypto");
 const { CustomersUnavailableError } = require("./lib/customers-sync");
+// Tiefen-Audit A1, Befund 18: die Garantie-Wache castete „2026-02-30" und lieferte einen 500er.
+const { safeDateSql } = require("./lib/field-validate");
 // Nur Node-Bordmittel darunter (crypto), kein node_modules — diese Datei muss auch im nackten
 // node:20-alpine ladbar bleiben (siehe Dateikopf).
 const { encryptField, decryptField, isDecryptFailure, fieldAad } = require("./crypto-fields");
@@ -80,7 +82,7 @@ async function buildSummary(pool, centralId, { domain = "localhost", expiringAss
          ) AS n,
          (SELECT count(*)::int FROM general_devices gd WHERE gd.customer_id = $1 AND (
             (SELECT count(*) FROM rmm_alerts al WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) > 0
-            OR (gd.warranty_until <> '' AND gd.warranty_until ~ '^\\d{4}-\\d{2}-\\d{2}$' AND gd.warranty_until::date < CURRENT_DATE)
+            OR ${safeDateSql("gd.warranty_until")} < CURRENT_DATE
          )) AS problems`,
       [customerId]
     ),
