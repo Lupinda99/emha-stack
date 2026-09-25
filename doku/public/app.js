@@ -242,7 +242,10 @@ function escapeHtml(str) {
 // tell (i.e. it has the decrypted-or-placeholder value to check, same visibility rules as
 // everywhere else — a "doku-no-secrets" user's row still reads "kein Zugriff", not "leer", since
 // they can't tell the difference either way and "leer" would be a real information leak there).
-function sensitiveWrapHtml(fieldName, hasValue) {
+// revealUrl (Paket doku-passwort): Listen und Detailansichten bekommen den Wert nicht mehr mit
+// (nur `has_secret`), Auge und Kopieren holen ihn per POST <revealUrl> — je Klick ein
+// Verlaufseintrag auf dem Server (aufgedeckt bzw. kopiert).
+function sensitiveWrapHtml(fieldName, hasValue, revealUrl) {
   // A "doku-no-secrets" user never receives the real value at all (the backend sends a fixed
   // placeholder instead) — showing a reveal/copy button on top of that would just be pointless UI
   // pretending there's something to unlock, so it renders as a plain locked indicator instead.
@@ -254,35 +257,91 @@ function sensitiveWrapHtml(fieldName, hasValue) {
   if (hasValue === false) {
     return `<span class="sensitive-wrap sensitive-empty" data-field="${escapeHtml(fieldName)}">—</span>`;
   }
-  return `<span class="sensitive-wrap" data-field="${escapeHtml(fieldName)}">
+  return `<span class="sensitive-wrap" data-field="${escapeHtml(fieldName)}"${revealUrl ? ` data-reveal-url="${escapeHtml(revealUrl)}"` : ""}>
     <span class="sensitive-value" data-revealed="false">••••••••</span>
-    <button type="button" class="btn-icon reveal-btn" title="Anzeigen">${EYE_ICON}</button>
-    <button type="button" class="btn-icon copy-btn" title="Kopieren">${COPY_ICON}</button>
+    <button type="button" class="btn-icon reveal-btn" title="Anzeigen" aria-label="Passwort anzeigen">${EYE_ICON}</button>
+    <button type="button" class="btn-icon copy-btn" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button>
   </span>`;
 }
 
-// resolveValue(field, wrapEl) => the real plaintext string for that field/row.
+// Einzelabruf eines Geheimnisses (secret-routes.js). purpose: "reveal" | "copy" | "edit" — steht
+// so im Verlauf. Wirft mit der deutschen Meldung des Servers (403 ohne Recht, 409 nicht
+// entschlüsselbar, 429 zu viele Abrufe).
+async function revealSecret(url, purpose) {
+  const { value } = await api(url, { method: "POST", body: JSON.stringify({ purpose }) });
+  return value == null ? "" : String(value);
+}
+
+// Kopieren eines Werts, der erst noch geladen wird. ClipboardItem mit Promise hält die
+// Nutzergeste über den Abruf hinweg (Safari verlangt das); ohne ClipboardItem der einfache Weg.
+async function copyLazyValue(loadValue) {
+  if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+    const blob = loadValue().then((v) => new Blob([v], { type: "text/plain" }));
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+    return;
+  }
+  await navigator.clipboard.writeText(await loadValue());
+}
+
+function flashCopied(btn) {
+  btn.innerHTML = CHECK_ICON;
+  btn.title = "Kopiert";
+  setTimeout(() => {
+    btn.innerHTML = COPY_ICON;
+    btn.title = "Kopieren";
+  }, 1200);
+}
+
+// Auge/Kopieren an allen .sensitive-wrap eines Bereichs. Mit data-reveal-url holt ein Klick den Wert
+// vom Server (Auge: "reveal", Kopieren ohne vorheriges Aufdecken: "copy" — beides protokolliert);
+// ein einmal aufgedeckter Wert bleibt bis zum Neuzeichnen im Speicher dieses einen Elements, damit
+// Verbergen/Anzeigen nicht jedes Mal einen neuen Abruf auslöst. Ohne URL (Altaufrufer) liefert
+// resolveValue(field, wrapEl) den Wert.
 function wireSensitiveDisplays(scopeEl, resolveValue) {
   scopeEl.querySelectorAll(".sensitive-wrap").forEach((wrap) => {
     if (wrap.classList.contains("sensitive-locked") || wrap.classList.contains("sensitive-empty")) return; // no reveal/copy buttons to wire up
+    if (wrap.dataset.wired === "true") return;
+    wrap.dataset.wired = "true";
     const field = wrap.dataset.field;
+    const url = wrap.dataset.revealUrl;
     const valueEl = wrap.querySelector(".sensitive-value");
     const revealBtn = wrap.querySelector(".reveal-btn");
     const copyBtn = wrap.querySelector(".copy-btn");
-    revealBtn.addEventListener("click", () => {
+    let cached = null;
+    const load = async (purpose) => {
+      if (cached !== null) return cached;
+      if (!url) return String((resolveValue && resolveValue(field, wrap)) || "");
+      const value = await revealSecret(url, purpose);
+      if (purpose === "reveal") cached = value;
+      return value;
+    };
+    revealBtn.addEventListener("click", async () => {
       const revealed = valueEl.dataset.revealed === "true";
-      valueEl.textContent = revealed ? "••••••••" : resolveValue(field, wrap) || "(leer)";
+      if (revealed) {
+        valueEl.textContent = "••••••••";
+      } else {
+        revealBtn.disabled = true;
+        try {
+          valueEl.textContent = (await load("reveal")) || "(leer)";
+        } catch (err) {
+          stackDialog.error(err.message);
+          return;
+        } finally {
+          revealBtn.disabled = false;
+        }
+      }
       valueEl.dataset.revealed = String(!revealed);
       revealBtn.title = revealed ? "Anzeigen" : "Verbergen";
+      revealBtn.setAttribute("aria-label", revealed ? "Passwort anzeigen" : "Passwort verbergen");
       revealBtn.classList.toggle("active", !revealed);
     });
     copyBtn.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText(resolveValue(field, wrap) || "");
-        copyBtn.innerHTML = CHECK_ICON;
-        setTimeout(() => (copyBtn.innerHTML = COPY_ICON), 1200);
+        await copyLazyValue(() => load("copy"));
+        flashCopied(copyBtn);
       } catch (err) {
         copyBtn.title = "Kopieren fehlgeschlagen";
+        if (err && err.message && !/clipboard|Document is not focused/i.test(err.message)) stackDialog.error(err.message);
       }
     });
   });
@@ -337,7 +396,22 @@ function isDecryptFailure(v) {
   return typeof v === "string" && v.includes(DECRYPT_FAILED_MARK);
 }
 
-function passwordInputHtml(id, name, value) {
+// opts.revealUrl + opts.hasValue (Paket doku-passwort): beim Bearbeiten eines bestehenden
+// Passworts steht das Feld LEER („unverändert"); Auge/Kopieren laden den Wert erst auf Klick per
+// Einzelabruf (Zweck "edit" bzw. "copy", beides im Verlauf). Solange niemand das Feld anfasst,
+// schickt das Formular es gar nicht mit (secretBodyValue) — der Server lässt es dann stehen.
+function passwordInputHtml(id, name, value, opts = {}) {
+  if (opts.revealUrl && opts.hasValue) {
+    return `<div class="input-with-actions">
+    <input id="${id}" name="${name}" type="password" class="mono" autocomplete="new-password" value=""
+           data-reveal-url="${escapeHtml(opts.revealUrl)}" data-pristine="true"
+           placeholder="•••••••• (unverändert)" aria-describedby="${id}-hint">
+    <button type="button" class="btn-icon pw-reveal-btn" data-target="${id}" title="Anzeigen" aria-label="Passwort anzeigen">${EYE_ICON}</button>
+    <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button>
+    <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Neues Passwort erzeugen" aria-label="Neues Passwort erzeugen">${KEY_ICON}</button>
+  </div>
+  <p id="${id}-hint" class="muted" style="margin-top:4px">Leer lassen, um das gespeicherte Passwort zu behalten.</p>`;
+  }
   if (isDecryptFailure(value)) {
     return `<div class="input-with-actions">
       <input id="${id}" name="${name}" type="text" class="mono pw-undecryptable" readonly
@@ -359,13 +433,56 @@ function passwordInputHtml(id, name, value) {
   </div>`;
 }
 
+// Ein Feld im Zustand „unverändert, noch nicht geladen" (siehe passwordInputHtml opts).
+function isPristineSecret(input) {
+  return !!input && input.dataset.pristine === "true";
+}
+
+// Wert eines Passwortfelds für den Anfragerumpf: undefined = nicht mitschicken (unverändert).
+// Ein geladener, unveränderter Wert darf mit — der Server erkennt ihn als unverändert.
+function secretBodyValue(form, name) {
+  const input = form.querySelector(`[name="${name}"]`);
+  if (!input) return undefined;
+  if (isPristineSecret(input)) return undefined;
+  // Ohne Passwortrecht heißt leer weiterhin „nicht ändern".
+  if (!meState.canViewSecrets && !input.value) return undefined;
+  return input.value;
+}
+
+// Lädt ein noch nicht geladenes Passwortfeld (Einzelabruf) und hebt den Zustand „unverändert" auf.
+async function loadPristineSecret(input, purpose) {
+  const value = await revealSecret(input.dataset.revealUrl, purpose);
+  input.value = value;
+  input.dataset.pristine = "false";
+  input.placeholder = "";
+  return value;
+}
+
 function wirePasswordInputs(scopeEl) {
+  // Tippen, Einfügen oder Leeren eines unberührten Felds ist eine Änderung — ab dann geht es mit.
+  scopeEl.querySelectorAll("input[data-pristine]").forEach((input) => {
+    input.addEventListener("input", () => {
+      input.dataset.pristine = "false";
+    });
+  });
   scopeEl.querySelectorAll(".pw-reveal-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       const input = document.getElementById(btn.dataset.target);
       const showing = input.type === "text";
+      if (!showing && isPristineSecret(input)) {
+        btn.disabled = true;
+        try {
+          await loadPristineSecret(input, "edit");
+        } catch (err) {
+          stackDialog.error(err.message);
+          return;
+        } finally {
+          btn.disabled = false;
+        }
+      }
       input.type = showing ? "password" : "text";
       btn.title = showing ? "Anzeigen" : "Verbergen";
+      btn.setAttribute("aria-label", showing ? "Passwort anzeigen" : "Passwort verbergen");
       btn.classList.toggle("active", !showing);
     });
   });
@@ -373,11 +490,14 @@ function wirePasswordInputs(scopeEl) {
     btn.addEventListener("click", async () => {
       const input = document.getElementById(btn.dataset.target);
       try {
-        await navigator.clipboard.writeText(input.value || "");
-        btn.innerHTML = CHECK_ICON;
-        setTimeout(() => (btn.innerHTML = COPY_ICON), 1200);
+        // Kopieren ohne Aufdecken: der Wert kommt per Einzelabruf ("copy", protokolliert), das Feld
+        // bleibt dabei „unverändert" und zeigt nichts an.
+        if (isPristineSecret(input)) await copyLazyValue(() => revealSecret(input.dataset.revealUrl, "copy"));
+        else await navigator.clipboard.writeText(input.value || "");
+        flashCopied(btn);
       } catch (err) {
         btn.title = "Kopieren fehlgeschlagen";
+        if (err && err.message && !/clipboard|Document is not focused/i.test(err.message)) stackDialog.error(err.message);
       }
     });
   });
@@ -385,6 +505,10 @@ function wirePasswordInputs(scopeEl) {
     btn.addEventListener("click", () => {
       const input = document.getElementById(btn.dataset.target);
       input.value = generatePassword();
+      if (input.dataset.pristine) {
+        input.dataset.pristine = "false";
+        input.placeholder = "";
+      }
       // Reveal it immediately — a freshly generated value is exactly the one moment seeing it
       // plainly is actually useful, unlike an existing stored password.
       input.type = "text";
@@ -394,6 +518,49 @@ function wirePasswordInputs(scopeEl) {
         revealBtn.classList.add("active");
       }
       input.focus();
+    });
+  });
+}
+
+// „Frühere Passwörter" (Passwort-Historie, Migration 036): aufklappbar (shared/tokens.css `.fold`)
+// im Bearbeiten-Dialog. Die Liste zeigt nur Zeitpunkt und Person je Fassung, den Wert holt das
+// Auge bzw. Kopieren per Einzelabruf — jeder Abruf steht im Verlauf. Nur mit Passwortrecht.
+function secretHistoryHtml(historyUrl) {
+  if (!meState.canViewSecrets || !historyUrl) return "";
+  return `<details class="fold secret-history" data-url="${escapeHtml(historyUrl)}">
+    <summary>Frühere Passwörter</summary>
+    <div class="fold-body secret-history-body"></div>
+  </details>`;
+}
+
+function wireSecretHistory(scopeEl) {
+  scopeEl.querySelectorAll("details.secret-history").forEach((details) => {
+    details.addEventListener("toggle", async () => {
+      if (!details.open || details.dataset.loaded === "true") return;
+      details.dataset.loaded = "true";
+      const body = details.querySelector(".secret-history-body");
+      body.innerHTML = loadingTextHtml("Lädt frühere Passwörter …");
+      try {
+        const { items, keep } = await api(details.dataset.url);
+        body.innerHTML =
+          items.length === 0
+            ? `<p class="muted">Noch keine früheren Passwörter — eine Fassung entsteht, sobald das Passwort geändert wird.</p>`
+            : `<ul class="secret-history-list">
+                ${items
+                  .map(
+                    (h) => `<li>
+                      <span class="muted">bis ${escapeHtml(new Date(h.replaced_at).toLocaleString("de-DE"))} · geändert von ${escapeHtml(h.replaced_by || "—")}</span>
+                      <span class="mono sensitive-cell">${sensitiveWrapHtml(`hist_${h.id}`, true, `/api/secret-history/${h.id}/reveal`)}</span>
+                    </li>`
+                  )
+                  .join("")}
+              </ul>
+              <p class="muted">Aufbewahrt werden die letzten ${Number(keep) || 10} Fassungen.</p>`;
+        wireSensitiveDisplays(body);
+      } catch (err) {
+        details.dataset.loaded = "false";
+        body.innerHTML = `<p class="field-error" role="alert">${escapeHtml(err.message)}</p>`;
+      }
     });
   });
 }
@@ -3893,9 +4060,11 @@ function wireItDokuMoreMenu(customerId, customer, locations) {
 
 // Whole-customer printable export — everything the IT-Dokumentation page holds (every Standort's
 // network overview + WLANs + all 5 record types), not just whichever tab happens to be open, since
-// the point is a complete snapshot to hand to a customer. Password fields print in the clear, same
-// visibility the app itself already shows once revealed — the whole purpose of this export is a
-// usable handoff document, not a redacted one.
+// the point is a complete snapshot to hand to a customer.
+// Passwörter (Paket doku-passwort): die Listen liefern keinen Klartext mehr, der Druck zeigt nur
+// „hinterlegt". Eine Fassung mit Passwörtern gibt es über „Alles exportieren" bzw. das Notfallblatt
+// mit Passwörtern — beide mit Exportrecht und Verlaufseintrag „Export mit Passwörtern".
+const PRINT_SECRET_MASK = "•••••• (hinterlegt, nicht im Ausdruck)";
 async function printItDoku(customerId, customerName, locations) {
   // Independent of whether the "Geräte"-Tab was ever opened this session — printItDoku must not
   // rely on rackDevicesCache already being populated from a prior tab visit.
@@ -3924,7 +4093,7 @@ async function printItDoku(customerId, customerName, locations) {
         (g) => `
       <h3>${escapeHtml(g.label)}</h3>
       ${NETWORK_OVERVIEW_LAYOUT.filter((f) => f.group === g.key)
-        .map((f) => `<div class="print-row"><span>${escapeHtml(f.label)}</span><span>${escapeHtml(overview[f.name] || "—")}</span></div>`)
+        .map((f) => `<div class="print-row"><span>${escapeHtml(f.label)}</span><span>${f.sensitive ? (overview.has_secret ? PRINT_SECRET_MASK : "—") : escapeHtml(overview[f.name] || "—")}</span></div>`)
         .join("")}
     `
       ).join("");
@@ -3932,13 +4101,14 @@ async function printItDoku(customerId, customerName, locations) {
         wlans.length === 0
           ? ""
           : `<h3>WLAN</h3><table class="print-table"><thead><tr><th>SSID</th><th>Passwort</th><th>Verschlüsselung</th></tr></thead><tbody>
-             ${wlans.map((w) => `<tr><td>${escapeHtml(w.ssid)}</td><td>${escapeHtml(w.passwort || "—")}</td><td>${escapeHtml(w.verschluesselung || "—")}</td></tr>`).join("")}
+             ${wlans.map((w) => `<tr><td>${escapeHtml(w.ssid)}</td><td>${w.has_secret ? PRINT_SECRET_MASK : "—"}</td><td>${escapeHtml(w.verschluesselung || "—")}</td></tr>`).join("")}
              </tbody></table>`;
       return `${locations.length > 1 ? `<h2>Standort: ${escapeHtml(location.name)}</h2>` : ""}${groupsHtml}${wlanHtml}`;
     })
     .join("");
 
   function printCellHtml(f, item) {
+    if (f.sensitive) return `<td>${item.has_secret ? PRINT_SECRET_MASK : "—"}</td>`;
     if (f.type === "date") return `<td>${escapeHtml(formatDateDe(item[f.name]))}</td>`;
     if (f.type === "select") {
       const o = (f.options || []).find((x) => x.value === item[f.name]);
@@ -4391,7 +4561,8 @@ async function renderWlanSection(container, locationId) {
             <div class="name">${escapeHtml(w.ssid)}</div>
             <div class="meta">${escapeHtml(w.verschluesselung || "—")} · <span class="mono sensitive-cell wlan-pw" data-id="${w.id}">${sensitiveWrapHtml(
             `wlan_${w.id}`,
-            !!w.passwort
+            !!w.has_secret,
+            `/api/wlans/${w.id}/reveal`
           )}</span></div>
           </div>
           <div class="actions">
@@ -4410,10 +4581,7 @@ async function renderWlanSection(container, locationId) {
     </div>`
     }
   `;
-  wireSensitiveDisplays(container, (field) => {
-    const id = field.replace("wlan_", "");
-    return items.find((w) => String(w.id) === id)?.passwort || "";
-  });
+  wireSensitiveDisplays(container);
   function openWlanDialog(wlan) {
     const isEdit = !!wlan;
     openDialog(`
@@ -4424,9 +4592,10 @@ async function renderWlanSection(container, locationId) {
         <label for="wlan-passwort">Passwort</label>
         ${
           meState.canViewSecrets
-            ? passwordInputHtml("wlan-passwort", "passwort", wlan?.passwort || "")
+            ? passwordInputHtml("wlan-passwort", "passwort", "", { revealUrl: isEdit ? `/api/wlans/${wlan.id}/reveal` : "", hasValue: !!wlan?.has_secret })
             : `${passwordInputHtml("wlan-passwort", "passwort", "")}<p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern.</p>`
         }
+        ${isEdit ? secretHistoryHtml(`/api/wlans/${wlan.id}/secret-history`) : ""}
         <label for="wlan-verschluesselung">Verschlüsselung</label>
         <select id="wlan-verschluesselung" name="verschluesselung">
           ${selectOptions(["WPA2", "WPA3", "WEP", "Offen"], wlan?.verschluesselung || "")}
@@ -4439,11 +4608,13 @@ async function renderWlanSection(container, locationId) {
       </form>
     `);
     wirePasswordInputs(dialogContent);
+    wireSecretHistory(dialogContent);
     document.getElementById("wlan-cancel").addEventListener("click", closeDialog);
     document.getElementById("wlan-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
-      const body = JSON.stringify({ ssid: fd.get("ssid"), passwort: fd.get("passwort"), verschluesselung: fd.get("verschluesselung") });
+      // Passwort nur, wenn es angefasst wurde (secretBodyValue) — sonst bleibt es auf dem Server stehen.
+      const body = JSON.stringify({ ssid: fd.get("ssid"), passwort: secretBodyValue(ev.target, "passwort"), verschluesselung: fd.get("verschluesselung") });
       try {
         if (isEdit) await api(`/api/wlans/${wlan.id}`, { method: "PATCH", body });
         else await api(`/api/locations/${locationId}/wlans`, { method: "POST", body });
@@ -4511,7 +4682,8 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
     return;
   }
   const valueHtml = (f) => {
-    if (f.sensitive) return `<span class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!overview[f.name])}</span>`;
+    if (f.sensitive)
+      return `<span class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!overview.has_secret, `/api/locations/${locationId}/network-overview/reveal`)}</span>`;
     const v = String(overview[f.name] || "").trim();
     const link = f.linkField ? String(overview[f.linkField] || "").trim() : "";
     const text = v ? escapeHtml(v) : `<span class="muted">—</span>`;
@@ -4519,7 +4691,7 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
       ? `${text} <a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" class="netz-link">Öffnen<span class="sr-only"> (${escapeHtml(f.label)}, neues Fenster)</span></a>`
       : text;
   };
-  const filled = NETWORK_OVERVIEW_LAYOUT.filter((f) => String(overview[f.name] || "").trim()).length;
+  const filled = NETWORK_OVERVIEW_LAYOUT.filter((f) => (f.sensitive ? overview.has_secret : String(overview[f.name] || "").trim())).length;
   container.innerHTML = `
     <section class="netz-stamm" data-fold="netz-stamm" aria-labelledby="netz-stamm-title">
       <div class="netz-stamm-head card-head">
@@ -4541,7 +4713,7 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
         ).join("")}
       </div>
     </section>`;
-  wireSensitiveDisplays(container, (field) => overview[field] || "");
+  wireSensitiveDisplays(container);
   // Einklappbar wie WLAN/IP-Plan/VLANs (Nutzerwunsch 2026-09-23), Zustand je Browser.
   if (window.stackFold) window.stackFold.wire(container, { storageKey: "doku.folds" });
   if (opts.saved) {
@@ -4584,7 +4756,10 @@ function drawNetworkOverviewForm(container, locationId, overview) {
                 ${
                   f.sensitive
                     ? meState.canViewSecrets
-                      ? passwordInputHtml(`no-${f.name}`, f.name, overview[f.name] || "")
+                      ? `${passwordInputHtml(`no-${f.name}`, f.name, "", {
+                          revealUrl: `/api/locations/${locationId}/network-overview/reveal`,
+                          hasValue: !!overview.has_secret,
+                        })}${secretHistoryHtml(`/api/locations/${locationId}/network-overview/secret-history`)}`
                       : `${passwordInputHtml(`no-${f.name}`, f.name, "")}
                          <p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
                     : f.options
@@ -4610,6 +4785,7 @@ function drawNetworkOverviewForm(container, locationId, overview) {
       </div>
     </form>`;
   wirePasswordInputs(container);
+  wireSecretHistory(container);
   container.querySelector("#no-" + NETWORK_OVERVIEW_LAYOUT[0].name)?.focus();
   container.querySelector("#no-cancel").addEventListener("click", () => renderNetworkOverviewSection(container, locationId));
   container.querySelector("#network-overview-form").addEventListener("submit", async (ev) => {
@@ -4618,7 +4794,8 @@ function drawNetworkOverviewForm(container, locationId, overview) {
     // Voll-Ersatz: jedes Feld der Übersicht, immer.
     const body = {};
     NETWORK_OVERVIEW_LAYOUT.forEach((f) => {
-      body[f.name] = fd.get(f.name) ?? "";
+      // Das Passwort nur, wenn es angefasst wurde — sonst bleibt es auf dem Server stehen.
+      body[f.name] = f.sensitive ? secretBodyValue(ev.target, f.name) : fd.get(f.name) ?? "";
       if (f.linkField) body[f.linkField] = fd.get(f.linkField) ?? "";
     });
     try {
@@ -4988,8 +5165,8 @@ function rowSearchText(item, rt) {
 
 // Table columns for a compact field (see RECORD_TYPES) live in the row's "⋯" popover instead of
 // their own <th> — this builds just the value (no <td> wrapper) for that popover.
-function compactFieldValueHtml(f, item, customerId) {
-  if (f.sensitive) return sensitiveWrapHtml(f.name, !!item[f.name]);
+function compactFieldValueHtml(f, item, customerId, rtKey) {
+  if (f.sensitive) return sensitiveWrapHtml(f.name, !!item.has_secret, rtKey ? `/api/${rtKey}/${item.id}/reveal` : "");
   if (f.type === "date") return escapeHtml(formatDateDe(item[f.name]));
   if (f.type === "select") return escapeHtml((f.options || []).find((o) => o.value === item[f.name])?.label || item[f.name] || "—");
   if (f.type === "location-select") return locationBadge(item[f.name]);
@@ -5251,7 +5428,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   }
   function cellHtml(f, item) {
     if (f.name === "__tags") return `<td>${tagBadgesHtml(item.tags)}</td>`;
-    if (f.sensitive) return `<td class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!item[f.name])}</td>`;
+    if (f.sensitive) return `<td class="mono sensitive-cell">${sensitiveWrapHtml(f.name, !!item.has_secret, `/api/${rt.key}/${item.id}/reveal`)}</td>`;
     if (f.type === "date") return `<td class="${expiryClass(item[f.name])}">${escapeHtml(formatDateDe(item[f.name]))}</td>`;
     // Gespeichert wird der Schlüssel, in der Spalte steht die Beschriftung (Kategorie eines Zugangs).
     if (f.type === "select")
@@ -5469,7 +5646,10 @@ async function renderRecordListSection(container, customerId, rt, openId) {
           ${
             f.sensitive
               ? meState.canViewSecrets
-                ? passwordInputHtml(`rt-${f.name}`, f.name, (item && item[f.name]) || "")
+                ? passwordInputHtml(`rt-${f.name}`, f.name, "", {
+                    revealUrl: item ? `/api/${rt.key}/${item.id}/reveal` : "",
+                    hasValue: !!(item && item.has_secret),
+                  }) + (item ? secretHistoryHtml(`/api/${rt.key}/${item.id}/secret-history`) : "")
                 : `${passwordInputHtml(`rt-${f.name}`, f.name, "")}
                    <p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
               : f.type === "device-select"
@@ -5594,6 +5774,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       </form>
     `);
     wirePasswordInputs(dialogContent);
+    wireSecretHistory(dialogContent);
     const tagField = rt.taggable ? wireTagInput(dialogContent) : null;
     if (rt.key === "general-devices" && isEdit) renderDeviceRelations(document.getElementById("rt-relations"), item, customerId);
     if ((rt.key === "licenses" || rt.key === "users") && isEdit) {
@@ -5631,7 +5812,16 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       const body = {};
       // Versteckte Felder haben kein Eingabefeld — ihr bisheriger Wert wird unverändert
       // mitgeschickt, sonst würde ihn jedes Speichern leeren.
-      rt.fields.forEach((f) => (body[f.name] = f.hidden ? (item && item[f.name]) || "" : fd.get(f.name)));
+      // Passwortfelder nur, wenn sie angefasst wurden (secretBodyValue) — sonst fehlt das Feld im
+      // Rumpf und der Server lässt das gespeicherte Passwort stehen.
+      rt.fields.forEach((f) => {
+        if (f.sensitive) {
+          const v = secretBodyValue(ev.target, f.name);
+          if (v !== undefined) body[f.name] = v;
+          return;
+        }
+        body[f.name] = f.hidden ? (item && item[f.name]) || "" : fd.get(f.name);
+      });
       if (tagField) body.tags = tagField.values();
       try {
         if (isEdit) {
@@ -5784,11 +5974,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // time, so listeners bound to the old <tr>s would be gone with them.
   function wireRows() {
     if (!table) return;
-    wireSensitiveDisplays(table, (field, wrap) => {
-      const id = wrap.closest("tr").dataset.id;
-      const item = items.find((i) => String(i.id) === id);
-      return item ? item[field] : "";
-    });
+    wireSensitiveDisplays(table);
     const itemOf = (el) => items.find((i) => String(i.id) === el.closest("tr").dataset.id);
     table.querySelectorAll(".rt-row-edit").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -5824,7 +6010,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         .map(
           (f) => `<div class="rmm-field">
             <div class="rmm-label">${escapeHtml(f.label)}</div>
-            <div class="rmm-value">${compactFieldValueHtml(f, item, customerId)}</div>
+            <div class="rmm-value">${compactFieldValueHtml(f, item, customerId, rt.key)}</div>
           </div>`
         )
         .join("");
@@ -5833,7 +6019,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       const editSeparately = rt.key === "general-devices" || rt.key === "users";
       return {
         details,
-        afterRender: (menu) => wireSensitiveDisplays(menu, (field) => item[field]),
+        afterRender: (menu) => wireSensitiveDisplays(menu),
         items: [
           meState.canWrite && editSeparately && { label: "Bearbeiten", run: () => openRecordDialog(item) },
           ...rowActions.map((a) => ({ label: a.label, run: () => a.run(item) })),
@@ -5890,7 +6076,7 @@ async function openUserDetail(item, customerId, onEdit) {
     <h2>${escapeHtml(item.benutzer || "Benutzer")}</h2>
     <div class="field-grid">
       <div class="field"><label>E-Mail</label><div>${escapeHtml(item.email || "—")}</div></div>
-      <div class="field"><label>Passwort</label><div class="mono sensitive-cell">${sensitiveWrapHtml("passwort", !!item.passwort)}</div></div>
+      <div class="field"><label>Passwort</label><div class="mono sensitive-cell">${sensitiveWrapHtml("passwort", !!item.has_secret, `/api/users/${item.id}/reveal`)}</div></div>
       <div class="field" style="grid-column:1/-1;"><label>Sonstiges</label><div>${escapeHtml(item.sonstiges || "—")}</div></div>
     </div>
     ${
@@ -5903,7 +6089,7 @@ async function openUserDetail(item, customerId, onEdit) {
              ${USER_DETAIL_DEVICE_FIELDS.map(
                (f) => `
                <div class="field"><label>${escapeHtml(f.label)}</label><div class="${f.sensitive ? "mono sensitive-cell" : ""}">${
-                 f.sensitive ? sensitiveWrapHtml(`device_${f.name}`, !!device[f.name]) : escapeHtml(device[f.name] || "—")
+                 f.sensitive ? sensitiveWrapHtml(`device_${f.name}`, !!device.has_secret, `/api/general-devices/${device.id}/reveal`) : escapeHtml(device[f.name] || "—")
                }</div></div>`
              ).join("")}
            </div>`
@@ -5913,11 +6099,7 @@ async function openUserDetail(item, customerId, onEdit) {
       ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="ud-edit">Bearbeiten</button>` : ""}
     </div>
   `);
-  wireSensitiveDisplays(dialogContent, (field) => {
-    if (field === "passwort") return item.passwort;
-    if (device && field.startsWith("device_")) return device[field.slice("device_".length)];
-    return "";
-  });
+  wireSensitiveDisplays(dialogContent);
   document.getElementById("ud-close").addEventListener("click", closeDialog);
   document.getElementById("ud-edit")?.addEventListener("click", () => {
     closeDialog();
@@ -5934,6 +6116,9 @@ function recordTypeColumns(rt) {
   return rt.fields.map((f) => ({
     label: f.label,
     value: (item) => {
+      // Passwörter stehen in keiner Antwort mehr im Klartext (has_secret) — die Zusammenfassung
+      // sagt nur, ob eins hinterlegt ist.
+      if (f.sensitive) return item.has_secret ? "•••••• (hinterlegt)" : "";
       if (f.type === "date") return formatDateDe(item[f.name]);
       // Beschriftung statt Schlüssel — dieselbe Auflösung wie in der Liste und im Druck, sonst
       // stünde in der Import-Zusammenfassung „anwendung" und in der Tabelle daneben „Anwendung".
@@ -7043,7 +7228,7 @@ const AUDIT_ACTION_LABELS = { created: "angelegt", updated: "geändert", deleted
   // Neu 2026-09-22: der Agent meldet sich bei der Deinstallation selbst ab (AP-5), ein
   // aufgedecktes Passwort hinterlässt eine Spur (AP-7), und der Massenwiderruf eines
   // Enrollment-Profils ist eine eigene Handlung (AP-8).
-  deregistered: "abgemeldet", "secret-revealed": "Passwort angesehen", "revoke-agents": "Agenten gesperrt",
+  deregistered: "abgemeldet", "secret-revealed": "Passwort angesehen", "secret-copied": "Passwort kopiert", "revoke-agents": "Agenten gesperrt",
   revoked: "widerrufen" };
 // Ergebnis eines Eintrags (seit Migration 006). "ok" wird nicht angezeigt — das ist der Normalfall.
 const AUDIT_RESULT_LABELS = { denied: "abgelehnt", error: "Fehler" };

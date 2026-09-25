@@ -1894,3 +1894,9 @@ a.tab-btn { display: inline-flex; align-items: center; }
 @media (prefers-reduced-motion: reduce) {
   .netplan-node.is-highlighted { animation: none; }
 }
+
+/* Passwort-Historie im Bearbeiten-Dialog (Paket doku-passwort): Zeitpunkt/Person links, maskierter
+   Wert mit Auge/Kopieren rechts; auf dem Handy untereinander. Aufklappen über shared `.fold`. */
+.secret-history { margin-top: var(--space-2); }
+.secret-history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.secret-history-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }

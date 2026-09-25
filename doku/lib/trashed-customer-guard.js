@@ -29,6 +29,8 @@ const LOOKUPS = {
   "it-users": "SELECT customer_id FROM it_users WHERE id = $1",
   vlans: "SELECT customer_id FROM vlans WHERE id = $1",
   agents: "SELECT customer_id FROM rmm_agents WHERE id = $1",
+  // Passwort-Historie (Migration 036): eine frühere Fassung gehört zum Kunden ihres Datensatzes.
+  "secret-history": "SELECT customer_id FROM secret_history WHERE id = $1",
 };
 
 // Methode + Pfadrest nach /api/customers/:id, die für einen Papierkorb-Kunden erlaubt bleiben.
