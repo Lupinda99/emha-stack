@@ -33,11 +33,21 @@ Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
    Sicherungsort. Die Reihenfolge ist die Wiederanlauf-Reihenfolge.
 5. **Szenarien**: „Standard-Szenarien einfügen“ legt Ransomware, Stromausfall, Internetausfall und
    Datenverlust mit Sofortmaßnahmen an. Danach an den Kunden anpassen.
-6. **Handbuch**: Version, „Gültig bis“, „Freigegeben durch“, letzte Prüfung, Aufbewahrungsort der
-   gedruckten Fassung.
+6. **Handbuch**: „Gültig bis“, letzte Prüfung, Aufbewahrungsort der gedruckten Fassung.
+7. **Freigeben**: in der Karte „Freigabe“ den Namen des Freigebers beim Kunden und das Datum
+   eintragen. Das schreibt den aktuellen Stand als neue Version fest (1.0, 2.0 …) und setzt Version,
+   „Freigegeben durch“ und das Prüfdatum. Ändert sich danach etwas, steht beim Kunden
+   „geändert seit Freigabe“ mit der Zahl der Änderungen, bis du erneut freigibst. Frühere Fassungen
+   bleiben als PDF abrufbar, so ist belegbar, welche Fassung der Kunde wann bekommen hat.
 
-Die **Vollständigkeits-Prüfliste** (acht Punkte) zeigt, was noch fehlt. In der Kundenliste steht
-je Kunde „vollständig“ oder „lückenhaft“ mit Prozentwert.
+Die **Vollständigkeits-Prüfliste** (acht Punkte) zeigt, was noch fehlt. Dazu gehört, dass die
+freigegebene Fassung dem aktuellen Stand entspricht. In der Kundenliste steht je Kunde
+„vollständig“ oder „lückenhaft“ mit Prozentwert, der Freigabestatus und ob „Gültig bis“ abgelaufen
+ist oder bald abläuft.
+
+Ist in der Dokumentation seit der letzten Übernahme etwas neu oder anders, zeigt der Reiter
+Handbuch „N Änderungen in der Dokumentation offen“. Auch bewusst abgewählte Einträge zählen dazu,
+bis du sie übernimmst.
 
 # Drucken und übergeben
 
@@ -50,7 +60,10 @@ Die Karte gehört gut sichtbar neben Server oder Empfang. Was die Karte dem Kund
 [Die Notfallkarte](kapitel:kunden-notfallkarte).
 
 > [!tipp] Einmal im Jahr prüfen: Stimmen die Nummern, gibt es neue Systeme? „Heute geprüft“ im
-> Reiter Handbuch hält das fest, jede Änderung steht im Änderungsprotokoll.
+> Reiter Handbuch hält das fest. Jede Änderung steht mit altem und neuem Wert im
+> Änderungsprotokoll („Details“). Abgelaufene oder bald ablaufende Handbücher und überfällige
+> Prüfungen meldet die Übersicht; auf Wunsch kommt einmal im Monat eine Sammelmail
+> (Einstellungen → E-Mail, „Notfallhandbücher fällig“).
 
 # Im Ernstfall
 

@@ -9,6 +9,22 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **runbooks** Zeitplan-Durchläufe mit Frist (Termin + „Frist je Durchlauf“, Vorgabe 7 Tage) — sie
+  werden überfällig und lösen „Wartung fällig“ aus; Gruppen als Zuständige (`assignee_group`,
+  „Meine Durchläufe“ zeigt Durchläufe meiner Gruppen); Stapelschutz „Nicht starten, solange der
+  vorige offen ist“ (Vorgabe an, Übersprung protokolliert und als Hinweis gemeldet).
+- **runbooks** Revisionssicherer Nachweis: unveränderliches Ereignisprotokoll mit alten/neuen Werten
+  (Verlauf im Durchlauf, Protokoll im Reiter Automatisierung), Zurücksetzen erledigter Schritte nur
+  mit Begründung, festgeschriebener Abschlussstand (SHA-256), „nach Abschluss geändert“, Druck mit
+  Nachweis-Links, Quelle, Ticket, Gerät und Änderungen nach Abschluss.
+- **emergency** Freigabe mit festgeschriebenem Versionsstand (Version, Freigeber beim Kunden, JSON +
+  SHA-256, frühere Fassungen als PDF), Status „geändert seit Freigabe“ in Liste, Kopf, Druck und PDF.
+- **emergency** Erinnerungen: „Gültig bis“ abgelaufen (kritisch) / in ≤ 30 Tagen (Warnung) in der
+  Console, monatliche Sammelmail `emergency.review_due` (Vorgabe aus); Änderungsprotokoll mit alten
+  und neuen Werten.
+- **know** Kundenbezug über die zentrale Kunden-ID: Filter, Assistent, Console-Suche und Cockpit
+  bleiben nach Umbenennen/Zusammenführen korrekt; nachträgliche Verknüpfung per eindeutigem
+  Namensabgleich, Unklares unter Mehr → „Kundenzuordnung prüfen“. Protokoll `entry_events`.
 - **know** Handbuch unter `know.<domain>/handbuch`: Anleitung für Mitarbeiter, Administratoren und
   Kunden, getrennt von den Wissenseinträgen (eigene Seite, eigene Suche, nicht im KI-Assistenten).
   25 Kapitel in fünf Teilen (Einstieg, Abläufe im Alltag, Apps, Verwaltung, Für Kunden) als
@@ -19,6 +35,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **emergency** Vollständigkeit: „Freigegebene Fassung entspricht dem aktuellen Stand“ ersetzt
+  „Freigegeben durch ist gesetzt“; Version und Freigeber setzt nur noch die Freigabe.
+- **know** Kundenfilter trägt die Kennung statt des Namens (gespeicherte Suchen/Links per Name
+  werden abgebildet); Freigabelinks für interne/kundenspezifische Einträge nur nach Bestätigung;
+  Bearbeiten erkennt Konflikte (409 statt still überschreiben).
 - **shared** `.view-header` auf schmalen Bildschirmen: kein Leerraum mehr zwischen Einleitung und
   Aktionsknopf (die Flex-Basis von 18rem wirkte in der Spalte als Höhe).
 
@@ -227,6 +248,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **know** (Tiefen-Audit A5): CSV-/KI-Import umging die Eingabeprüfung und setzte nie die
+  Kunden-ID; Snapshot und Änderung liefen nicht in einer Transaktion; Löschen/Anhang-Entfernen
+  löschten Dateien vor der Datenbankzeile; Umlaute in Anhang-Dateinamen; Hilfreich-Feedback ohne
+  Mengenbremse; Assistenten-Protokoll ohne Löschfrist (jetzt 180 Tage bis zur Anonymisierung);
+  Wissensportal zeigte Titel von Einträgen eines Kunden im Papierkorb; Datei ohne Endung wurde als
+  CSV importiert.
+- **runbooks** (Tiefen-Audit A5): Cockpit-Zahlen für Kunden im Papierkorb und mit abgebrochenen
+  Durchläufen im Nenner; Nachweis-Links mit `javascript:`/`data:` wurden angenommen; Kopfdaten
+  fremder Durchläufe, Zeitpläne und Regeln änderten sich ohne Protokoll.
+- **emergency** (Tiefen-Audit A5): Hinweis „neue Daten in doku“ verschwand nach einer
+  Teilübernahme; Deep-Links fest auf `emergency.<DOMAIN>` statt `PUBLIC_BASE_URL`; Kommentar zum
+  Papierkorb-Verhalten widersprach dem Code.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte

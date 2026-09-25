@@ -114,6 +114,38 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
   Szenarien und Änderungsprotokoll als Anhang. Unabhängig vom Browser-Druck (`Strg+P`), der
   weiterhin für die einseitige Notfallkarte und als schnelle Alternative bestehen bleibt.
 
+### Freigabe mit festgeschriebenem Versionsstand (Tiefe-Runde 2026-09-26, E1)
+
+- Reiter „Handbuch“, Karte **Freigabe** → „Freigeben …“: Name des Freigebers beim Kunden,
+  Freigabedatum, Bemerkung. Die Freigabe zählt die Version hoch (1.0, 2.0, …), setzt Version,
+  „Freigegeben durch“ und „Letzte Prüfung“ und schreibt den ganzen Inhalt (Kontakte, Systeme,
+  Szenarien, Angaben, Anschrift, die letzten 50 Protokollzeilen) als JSON mit SHA-256 fest
+  (`handbook_releases`). Version und „Freigegeben durch“ sind danach nicht mehr frei editierbar.
+- Status überall (Kundenliste, Kopf, Druck, PDF-Deckblatt): „✓ freigegeben (Version x)“,
+  „! geändert seit Freigabe x (N Änderungen)“ oder „– noch nicht freigegeben“. Maßgeblich ist eine
+  Prüfsumme über den Inhalt (`lib/releases.js`); „Letzte Prüfung“, Version und Freigeber zählen
+  nicht dazu, eine reine Prüfung ohne Änderung macht die Freigabe also nicht ungültig.
+- Frühere Fassungen bleiben einsehbar: `GET /api/customers/:id/releases/:rid` (JSON, mit
+  Integritätsprüfung) und `…/releases/:rid/handbook.pdf` (PDF aus dem festgeschriebenen Stand).
+- Vollständigkeit: „Freigegebene Fassung entspricht dem aktuellen Stand“ ersetzt „Freigegeben durch
+  ist gesetzt“ — ein nur eingetragener Name ohne Freigabe zählt nicht mehr.
+
+### Erinnerungen und Änderungsprotokoll (Tiefe-Runde 2026-09-26, E2)
+
+- Console-Attention: „Notfallhandbuch abgelaufen“ (`critical`), „läuft ab am … (in N Tagen)“ bei
+  ≤ 30 Tagen (`warning`), „Geändert seit Freigabe …“ (`info`), Prüfung älter als 12 Monate bzw. nie
+  (`info`, wie bisher). Kundenliste und Kopf zeigen „✕ abgelaufen“/„! läuft in N Tagen ab“.
+- Monatliche Sammelmail an `tool-emergency` (Ereignis `emergency.review_due`, Vorgabe **aus** in
+  Einstellungen → E-Mail): einmal je Kalendermonat, sobald etwas fällig ist (`reminder_log`). Läuft
+  über `lib/stack-mail.js` (Kopie von `settings/client/`) und nur mit `SETTINGS_INTERNAL_SECRET`.
+- Änderungsprotokoll speichert zu Kontakten, Systemen, Szenarien, Angaben, Reihenfolge, Freigabe
+  und doku-Übernahme die geänderten Felder mit altem und neuem Wert (`revisions.entity`,
+  `before_json`, `after_json`); Anzeige als „Details“ je Zeile. Alteinträge haben nur ihren Satz.
+- doku-Übernahme merkt sich je Eintrag den übernommenen doku-Stand (`doku_import_keys`). Der Hinweis
+  zeigt „N Änderungen in der Dokumentation offen“ — abgewählte Einträge bleiben offen, eine lokale
+  Nachbearbeitung eines übernommenen Eintrags meldet nichts, eine spätere Änderung in doku öffnet
+  ihn wieder. Vorher verschwand der Hinweis nach jeder Teilübernahme.
+
 ### API (alle Pfade hinter der Internal-Auth-Sperre)
 
 | Pfad | Zweck |
