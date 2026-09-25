@@ -9,6 +9,11 @@
 // Tabellen (settings.sqlite, angelegt in ensureRolesSchema):
 //   roles       id, name (eindeutig), description, permissions_json, created_at, updated_at, updated_by
 //   user_roles  username, role_id — ein Nutzer, eine Rolle; fällt mit der Rolle weg
+//
+// Die Rolle mit is_default = 1 („Standard – alle ohne Rolle“) gilt für jeden Nutzer ohne Rolle.
+// Sie lässt sich bearbeiten, aber nicht löschen und nicht zuweisen (Review 2026-09-25: vorher
+// bekam ein Nutzer, dessen letzte Rolle gelöscht wurde, fest eingebaute Standardrechte — jetzt
+// entscheidet der Admin, was „ohne Rolle“ heißt).
 "use strict";
 
 const { CATALOG, ALL_KEYS, STANDARD_KEYS } = require("../client/stack-perms");
@@ -82,8 +87,28 @@ const TEMPLATES = [
   },
 ];
 
+const DEFAULT_ROLE = {
+  name: "Standard – alle ohne Rolle",
+  description: "Gilt für jeden Nutzer, dem keine Rolle zugewiesen ist. Ab Werk genau die Rechte von vor der Rollenverwaltung.",
+};
+
 function ensureRolesSchema(db) {
   db.exec(SCHEMA);
+  ensureTemplates(db);
+  if (!db.prepare("SELECT 1 FROM schema_version WHERE version = 3").get()) {
+    const now = Date.now();
+    db.transaction(() => {
+      const cols = db.prepare("PRAGMA table_info(roles)").all().map((c) => c.name);
+      if (!cols.includes("is_default")) db.exec("ALTER TABLE roles ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0");
+      db.prepare(
+        "INSERT INTO roles (name, description, permissions_json, created_at, updated_at, updated_by, is_default) VALUES (?, ?, ?, ?, ?, 'vorlage', 1)"
+      ).run(DEFAULT_ROLE.name, DEFAULT_ROLE.description, JSON.stringify(normalizeKeys(STANDARD_KEYS)), now, now);
+      db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (3, ?)").run(now);
+    })();
+  }
+}
+
+function ensureTemplates(db) {
   const has = db.prepare("SELECT 1 FROM schema_version WHERE version = 2").get();
   if (has) return;
   const now = Date.now();
@@ -114,6 +139,7 @@ function rowToRole(r, memberCount) {
     name: r.name,
     description: r.description,
     permissions,
+    isDefault: !!r.is_default,
     updatedAt: r.updated_at,
     updatedBy: r.updated_by,
     ...(memberCount !== undefined ? { memberCount } : {}),
@@ -122,7 +148,7 @@ function rowToRole(r, memberCount) {
 
 function listRoles(db) {
   const counts = new Map(db.prepare("SELECT role_id, count(*) AS n FROM user_roles GROUP BY role_id").all().map((r) => [r.role_id, r.n]));
-  return db.prepare("SELECT * FROM roles ORDER BY name COLLATE NOCASE").all().map((r) => rowToRole(r, counts.get(r.id) || 0));
+  return db.prepare("SELECT * FROM roles ORDER BY is_default DESC, name COLLATE NOCASE").all().map((r) => rowToRole(r, counts.get(r.id) || 0));
 }
 
 function getRole(db, id) {
@@ -160,7 +186,12 @@ function updateRole(db, id, value, actor) {
 }
 
 function deleteRole(db, id) {
-  return db.prepare("DELETE FROM roles WHERE id = ?").run(Number(id)).changes > 0;
+  return db.prepare("DELETE FROM roles WHERE id = ? AND is_default = 0").run(Number(id)).changes > 0;
+}
+
+function defaultRole(db) {
+  const r = db.prepare("SELECT * FROM roles WHERE is_default = 1 ORDER BY id LIMIT 1").get();
+  return r ? rowToRole(r) : null;
 }
 
 function rolesOfUser(db, username) {
@@ -181,7 +212,7 @@ function assignments(db) {
 function setUserRoles(db, username, roleIds) {
   const user = String(username || "").trim();
   const ids = [...new Set((Array.isArray(roleIds) ? roleIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
-  const known = new Set(db.prepare("SELECT id FROM roles").all().map((r) => r.id));
+  const known = new Set(db.prepare("SELECT id FROM roles WHERE is_default = 0").all().map((r) => r.id));
   const unknown = ids.filter((id) => !known.has(id));
   if (unknown.length) return { error: "Unbekannte Rolle." };
   db.transaction(() => {
@@ -192,15 +223,18 @@ function setUserRoles(db, username, roleIds) {
   return { roles: rolesOfUser(db, user) };
 }
 
-// Die eigentliche Auskunft: mit Rolle die Vereinigung, ohne Rolle die Standardrechte.
+// Die eigentliche Auskunft: mit Rolle die Vereinigung, ohne Rolle die Standard-Rolle.
 function effectivePermissions(db, username) {
-  const roles = rolesOfUser(db, username);
-  if (roles.length === 0) return { source: "standard", roles: [], permissions: [...STANDARD_KEYS] };
+  const roles = rolesOfUser(db, username).filter((r) => !r.isDefault);
+  if (roles.length === 0) {
+    const d = defaultRole(db);
+    return { source: "standard", roles: [], permissions: d ? d.permissions : [...STANDARD_KEYS] };
+  }
   const set = new Set(roles.flatMap((r) => r.permissions));
   return { source: "rollen", roles: roles.map((r) => r.name), permissions: ALL_KEYS.filter((k) => set.has(k)) };
 }
 
 module.exports = {
-  CATALOG, ensureRolesSchema, listRoles, getRole, validateRole, createRole, updateRole, deleteRole,
+  CATALOG, ensureRolesSchema, listRoles, getRole, defaultRole, validateRole, createRole, updateRole, deleteRole,
   rolesOfUser, assignments, setUserRoles, effectivePermissions, TEMPLATES,
 };

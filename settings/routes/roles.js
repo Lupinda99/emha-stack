@@ -58,6 +58,7 @@ module.exports = function rolesRouter({ db, requireAdmin, audit }) {
   router.delete("/:id", (req, res) => {
     const role = R.getRole(db, req.params.id);
     if (!role) return res.status(204).end();
+    if (role.isDefault) return res.status(400).json({ error: "Die Standard-Rolle gilt für alle ohne Rolle und lässt sich nicht löschen — nur bearbeiten." });
     R.deleteRole(db, role.id);
     log(req, { action: "roles.delete", target: `Rolle „${role.name}"` });
     res.status(204).end();

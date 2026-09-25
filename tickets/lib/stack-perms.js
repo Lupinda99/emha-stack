@@ -186,6 +186,7 @@ const TIMEOUT_MS = 3000;
 const FRESH_MS = 60 * 1000;
 const STALE_MS = 24 * 60 * 60 * 1000;
 const cache = new Map(); // username → { at, value }
+let lastWarn = 0;
 
 function config() {
   return {
@@ -224,6 +225,12 @@ async function permissionsFor(username) {
     return value;
   } catch (err) {
     if (hit && Date.now() - hit.at < STALE_MS) return hit.value;
+    // Rückfall auf die eingebauten Standardrechte: nie weniger als vor den Rollen, aber auch nicht
+    // mehr als ab Werk. Sichtbar im Log, höchstens einmal je Minute.
+    if (Date.now() - lastWarn > 60 * 1000) {
+      lastWarn = Date.now();
+      console.warn(`stack-perms: Rollen nicht abrufbar (${(err && err.message) || err}) — Standardrechte für ${user}`);
+    }
     return standardAnswer("nicht-erreichbar");
   }
 }

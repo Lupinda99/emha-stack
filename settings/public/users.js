@@ -307,7 +307,7 @@
       const catalog = (state.roles && state.roles.catalog) || [];
       const intro = eff.source === "rollen"
         ? `Rechte aus ${eff.roles.length === 1 ? "der Rolle" : "den Rollen"} ${eff.roles.map((n) => `„${esc(n)}“`).join(", ")}:`
-        : "Keine Rolle vergeben — es gelten die Standardrechte:";
+        : "Keine Rolle vergeben — es gelten die Rechte der Standard-Rolle:";
       const apps = catalog
         .map((a) => {
           const items = a.groups.flatMap((g) => g.perms.filter((p) => on.has(p.key)).map((p) => `<li>✓ ${esc(p.label)}</li>`));
@@ -321,6 +321,7 @@
       if (!state.roles) return '<p class="muted">Rollen konnten nicht geladen werden.</p>';
       const mine = new Set(state.roles.assignments[String(u.username).toLowerCase()] || []);
       const boxes = state.roles.roles
+        .filter((r) => !r.isDefault)
         .map((r) => `<label class="check"><input type="checkbox" name="role" value="${r.id}" ${mine.has(r.id) ? "checked" : ""} ${readonly ? "disabled" : ""}> <span>${esc(r.name)}${r.description ? `<span class="su-hint">${esc(r.description)}</span>` : ""}</span></label>`)
         .join("");
       return `<form class="su-section su-roles-form stack" novalidate>

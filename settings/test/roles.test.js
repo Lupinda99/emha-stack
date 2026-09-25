@@ -68,6 +68,17 @@ test("Rolle löschen: Nutzer fällt auf die Standardrechte zurück, Änderung st
   assert.ok(audit.data.entries.some((e) => e.action === "roles.delete"));
 });
 
+test("Standard-Rolle: gilt für alle ohne Rolle, bearbeitbar, nicht löschbar, nicht zuweisbar", async () => {
+  const def = (await call("GET", "/api/roles")).data.roles.find((r) => r.isDefault);
+  assert.ok(def, "Standard-Rolle angelegt");
+  assert.equal((await call("DELETE", `/api/roles/${def.id}`)).status, 400);
+  assert.equal((await call("PUT", "/api/roles/user/b.keller", { body: { roleIds: [def.id] } })).status, 400);
+  assert.equal((await call("PUT", `/api/roles/${def.id}`, { body: { name: def.name, permissions: ["tickets.alle-sehen"] } })).status, 200);
+  const eff = await call("GET", "/api/internal/permissions?user=niemand", { headers: H.INTERNAL });
+  assert.equal(eff.data.source, "standard");
+  assert.deepEqual(eff.data.permissions, ["tickets.alle-sehen"]);
+});
+
 test("interne Auskunft nur mit dem internen Geheimnis — customers mit seinem eigenen, nur lesend", async () => {
   assert.equal((await call("GET", "/api/internal/permissions?user=b.keller", { headers: H.ADMIN })).status, 403);
   const kunden = { "X-Internal-Auth": "kunden-test" };

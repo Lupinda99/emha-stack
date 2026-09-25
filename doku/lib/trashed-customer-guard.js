@@ -41,7 +41,8 @@ const PATH_RE = /^\/api\/([a-z-]+)\/(\d{1,9})(\/.*)?$/;
 
 // Reine Auswertung des Pfads, ohne Datenbank — für den Test.
 function lookupFor(method, path) {
-  const m = PATH_RE.exec(path);
+  // Express routet ohne Groß-/Kleinschreibung und mit Schrägstrich am Ende — dieselbe Sicht hier.
+  const m = PATH_RE.exec(String(path || "").toLowerCase().replace(/\/+$/, ""));
   if (!m) return null;
   const [, segment, id, rest = ""] = m;
   const sql = LOOKUPS[segment];

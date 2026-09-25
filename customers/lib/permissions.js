@@ -25,14 +25,21 @@ const RULES = [
   [/^POST$/, /^\/api\/import$/, "customers.import"],
 ];
 
+// Express routet ohne Groß-/Kleinschreibung und mit Schrägstrich am Ende — die Tabelle muss
+// denselben Pfad sehen (Review 2026-09-25). Groß-/Kleinschreibung einer uuid ist egal.
+function normPath(p) {
+  return String(p || "").toLowerCase().replace(/\/+$/, "") || "/";
+}
+
 function ruleFor(method, path) {
-  for (const [m, p, key] of RULES) if (m.test(method) && p.test(path)) return key;
+  const np = normPath(path);
+  for (const [m, p, key] of RULES) if (m.test(method) && p.test(np)) return key;
   return null;
 }
 
 function permissionMiddleware(authUser) {
   return async (req, res, next) => {
-    const p = req.path;
+    const p = normPath(req.path);
     if (!p.startsWith("/api/") || p.startsWith("/api/internal/") || p.startsWith("/api/console/")) return next();
     try {
       const u = authUser(req);

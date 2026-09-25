@@ -357,7 +357,9 @@ app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool)
 app.use((req, res, next) => {
   if (
     req.method === "DELETE" &&
-    /^\/api\/(racks|devices|general-devices|access-credentials|licenses|users|vlans|documents|assets|locations|wlans)\/\d+$/.test(req.path) &&
+    /^\/api\/(racks|devices|general-devices|access-credentials|licenses|users|vlans|documents|assets|locations|wlans|attachments)\/\d+$/.test(
+      req.path.toLowerCase().replace(/\/+$/, "")
+    ) &&
     !requirePermission(req, res, "doku.delete")
   ) return;
   next();
@@ -649,10 +651,16 @@ function getPermissions(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   // Seit D2 (2026-09-16) kommt alles aus der Matrix in permissions.js; die drei bekannten Flags
   // bleiben als Abkürzung erhalten, damit keine der bestehenden Aufrufstellen umgebaut werden muss.
-  const set =
+  let set =
     req.rolePerms && req.rolePerms.source === "rollen" && !groups.includes("admins")
       ? permissions.permissionsFromRoles(req.rolePerms.permissions)
       : permissions.permissionsFor(groups);
+  // Ohne Rolle: Gruppenlogik wie bisher, aber die Standard-Rolle der Einstellungen kann die
+  // doku-Grundrechte zusätzlich wegnehmen (nur mit echter Antwort von settings, nicht im Notfall-
+  // Rückfall ohne Verbindung — dann bleibt es bei den Gruppen).
+  if (req.rolePerms && req.rolePerms.source === "standard" && !req.rolePerms.reason && !groups.includes("admins")) {
+    set = permissions.restrictByStandardRole(set, req.rolePerms.permissions);
+  }
   return {
     isAdmin: groups.includes("admins"),
     canWrite: set.has("doku.write"),
@@ -676,6 +684,21 @@ function requirePermission(req, res, name) {
   }).catch((e) => console.error("audit:", e.message));
   res.status(403).json({ error: "Dafür fehlt das Recht." });
   return false;
+}
+
+// „Passwörter ändern" (Rollen, 2026-09-25) für JEDEN Schreibweg eines Geheimnisses: true heißt
+// abgelehnt, die Antwort ist dann schon gesendet. Ein unverändert zurückgeschicktes Passwort ist
+// keine Änderung (das Formular schickt es vorbefüllt mit); wer Passwörter nicht sehen darf, bekommt
+// ein leeres Feld, und leer heißt bei ihm „unverändert". Ein ausdrücklich geleertes Passwort ist
+// dagegen eine Änderung (Review 2026-09-25: sonst ließe es sich ohne das Recht löschen).
+function denySecretChange(req, res, submitted, currentEnc, aad) {
+  if (submitted === undefined || hasPermission(req, "doku.secrets-edit")) return false;
+  const value = String(submitted || "").trim();
+  const current = currentEnc ? String(decryptField(currentEnc, aad) || "").trim() : "";
+  const unchanged = getPermissions(req).canViewSecrets ? value === current : !value;
+  if (unchanged) return false;
+  requirePermission(req, res, "doku.secrets-edit");
+  return true;
 }
 
 const SECRET_PLACEHOLDER = "•••••• (kein Zugriff)";
@@ -1582,6 +1605,11 @@ app.put("/api/locations/:id/network-overview", async (req, res) => {
   // form starts this field blank (never pre-filled with a value they can't see), so a blank submit
   // here must not silently wipe the real password.
   let existingPw = null;
+  {
+    const cur = await pool.query(`SELECT domaenen_admin_passwort FROM network_overview WHERE location_id = $1`, [req.params.id]);
+    const aadNo = fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id);
+    if (denySecretChange(req, res, req.body.domaenen_admin_passwort, cur.rows[0] ? cur.rows[0].domaenen_admin_passwort : null, aadNo)) return;
+  }
   if (!getPermissions(req).canViewSecrets && !req.body.domaenen_admin_passwort) {
     const { rows } = await pool.query(`SELECT domaenen_admin_passwort FROM network_overview WHERE location_id = $1`, [req.params.id]);
     existingPw = rows[0] || { domaenen_admin_passwort: null };
@@ -1628,6 +1656,7 @@ app.post("/api/locations/:id/wlans", async (req, res) => {
   const ssid = (req.body.ssid || "").trim();
   if (!ssid) return res.status(400).json({ error: "SSID fehlt" });
   const aad = fieldAad("wlans", "passwort", loc.customer_id);
+  if (denySecretChange(req, res, req.body.passwort, null, null)) return;
   const { rows } = await pool.query(
     `INSERT INTO wlans (location_id, ssid, passwort, verschluesselung, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
     [req.params.id, ssid, encryptField(req.body.passwort, aad), (req.body.verschluesselung || "").trim(), currentUser(req)]
@@ -1652,6 +1681,7 @@ app.patch("/api/wlans/:id", async (req, res) => {
   if (!ssid) return res.status(400).json({ error: "SSID fehlt" });
   const aad = fieldAad("wlans", "passwort", loc.customer_id);
   const secretHidden = !getPermissions(req).canViewSecrets;
+  if (denySecretChange(req, res, req.body.passwort, existing.passwort, aad)) return;
   const passwort = secretHidden && !String(req.body.passwort || "").trim() ? existing.passwort : encryptField(req.body.passwort, aad);
   const { rows } = await pool.query(
     `UPDATE wlans SET ssid = $1, passwort = $2, verschluesselung = $3 WHERE id = $4 RETURNING *`,
@@ -2370,7 +2400,7 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
   });
 
   app.post(`/api/customers/:id/${urlSegment}`, async (req, res) => {
-    if (encryptedField && String((req.body || {})[encryptedField] || "").trim() && !requirePermission(req, res, "doku.secrets-edit")) return;
+    if (encryptedField && denySecretChange(req, res, (req.body || {})[encryptedField], null, null)) return;
     const customerName = await customerNameOf(req.params.id);
     if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
     let item;
@@ -2419,10 +2449,7 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     // secretHidden oben) sonst jedes Mal ein falscher Rotationszeitpunkt, ohne dass sich am
     // Passwort tatsächlich etwas geändert hätte.
     const newPasswordValue = String(body[encryptedField] || "").trim();
-    if (encryptedField && newPasswordValue && !hasPermission(req, "doku.secrets-edit")) {
-      const unchanged = !secretHidden && newPasswordValue === String(decryptField(existing[encryptedField], aad) || "").trim();
-      if (!unchanged && !requirePermission(req, res, "doku.secrets-edit")) return;
-    }
+    if (encryptedField && denySecretChange(req, res, body[encryptedField], existing[encryptedField], aad)) return;
     const rotates = rt.rotationTracking && !!newPasswordValue;
     const values = fields.map((f) => {
       // Audit 2026-09-23: ein Feld, das gar nicht mitgeschickt wird, bleibt stehen. Vorher wurde es
@@ -4461,8 +4488,11 @@ app.post("/api/customers/:id/general-devices/import-commit", async (req, res) =>
   // afterwards. Never a 409 here: a device import shouldn't be blocked by a question that only
   // affects a grouping.
   const deviceLocationId = await resolveLocationId(req.params.id, req.body.location_id);
+  // Ohne „Passwörter ändern" kommen importierte Geräte ohne Passwort an (der Rest des Imports läuft).
+  const mayImportSecrets = hasPermission(req, "doku.secrets-edit");
   let created = 0;
   for (const row of creates) {
+    if (!mayImportSecrets) row.passwort = "";
     const values = [
       String(row.ip_adresse || "").trim(),
       String(row.name || "").trim(),

@@ -15,8 +15,12 @@ const WRITE = /^(POST|PUT|PATCH|DELETE)$/;
 const RULES = [
   [WRITE, /^\/api\/(teams|categories|tags|templates|activity-types)(\/|$)/, "stammdaten.verwalten"],
   [/./, /^\/api\/settings(\/|$)/, "einstellungen.verwalten"],
-  [/^DELETE$/, /^\/api\/customers\/\d+$/, "kunden.deaktivieren"],
-  [/^(POST|PUT)$/, /^\/api\/customers(\/\d+(\/form-token)?)?$/, "kunden.verwalten"],
+  // Die Kundenrouten von tickets ändern über sync.rename/remove den zentralen Kundenstamm — dafür
+  // braucht es zusätzlich das passende Recht im Kundenstamm (Review 2026-09-25).
+  [/^DELETE$/, /^\/api\/customers\/\d+$/, ["kunden.deaktivieren", "customers.deaktivieren"]],
+  [/^PUT$/, /^\/api\/customers\/\d+$/, ["kunden.verwalten", "customers.bearbeiten"]],
+  [/^POST$/, /^\/api\/customers$/, ["kunden.verwalten", "customers.anlegen"]],
+  [/^POST$/, /^\/api\/customers\/\d+\/form-token$/, "kunden.verwalten"],
   [/^DELETE$/, /^\/api\/contracts\/\d+$/, "vertraege.loeschen"],
   [/^(POST|PUT)$/, /^\/api\/contracts(\/\d+)?$/, "vertraege.verwalten"],
   [WRITE, /^\/api\/recurring(\/|$)/, "wartungsplaene.verwalten"],
@@ -34,14 +38,24 @@ const RULES = [
   [WRITE, /^\/api\/(tickets\/\d+\/(tags|links|complaint|device|checklist|attachments|know-entry|runbook-start|protocols)(\/.*)?|checklist\/\d+)$/, "tickets.bearbeiten"],
 ];
 
+// Express vergleicht Pfade ohne Groß-/Kleinschreibung und ignoriert einen Schrägstrich am Ende —
+// die Tabelle muss denselben Pfad sehen, sonst ginge DELETE /api/contracts/5/ an ihr vorbei
+// (Review 2026-09-25).
+function normPath(p) {
+  return String(p || "").toLowerCase().replace(/\/+$/, "") || "/";
+}
+
+// Liefert die nötigen Rechte als Liste (leer = keins).
 function ruleFor(method, path) {
-  for (const [m, p, key] of RULES) if (m.test(method) && p.test(path)) return key;
-  return null;
+  const p = normPath(path);
+  for (const [m, re, key] of RULES) if (m.test(method) && re.test(p)) return Array.isArray(key) ? key : [key];
+  return [];
 }
 
 // Exporte mit Beträgen (PDF, CSV, ZIP der Monatsberichte) brauchen zusätzlich den Export und die
 // Preise — ein PDF lässt sich nicht teilweise schwärzen.
 function exportNeeds(path, query) {
+  path = normPath(path);
   if (!path.startsWith("/api/reports/")) return [];
   const isExport = path.endsWith(".zip") || (query && query.format);
   return isExport ? ["abrechnung.export", "preise.sehen"] : [];
@@ -67,13 +81,12 @@ function stripPrices(value) {
 // isAdmin } liefern.
 function permissionMiddleware(authUser) {
   return async (req, res, next) => {
-    const p = req.path;
+    const p = normPath(req.path);
     if (!p.startsWith("/api/") || p.startsWith("/api/internal/") || p.startsWith("/api/public/")) return next();
     try {
       const u = authUser(req);
       req.perms = u.isAdmin ? new Set(PERMS.ALL_KEYS) : (await PERMS.permissionsFor(u.username)).permissions;
-      const key = ruleFor(req.method, p);
-      if (key && !req.perms.has(key)) return deny(res, key);
+      for (const key of ruleFor(req.method, p)) if (!req.perms.has(key)) return deny(res, key);
       for (const need of exportNeeds(p, req.query)) if (!req.perms.has(need)) return deny(res, need);
       if (!req.perms.has("preise.sehen")) {
         const json = res.json.bind(res);
@@ -105,6 +118,31 @@ function visibilitySqlInline(req, username) {
   let i = 0;
   return ` AND ${v.sql.replace(/\?/g, () => lit(v.values[i++]))}`;
 }
+// Routen, die ein Kind-Objekt über dessen eigene ID ansprechen (Anhang, Protokoll, Termin …): die
+// Sichtbarkeit hängt am Ticket dahinter (Review 2026-09-25 — sonst ließen sich z. B. Anhänge und
+// unterschriebene Protokolle fremder Tickets über fortlaufende IDs abrufen).
+const CHILD_LOOKUPS = [
+  [/^\/api\/attachments\/(\d+)(\/|$)/, "SELECT ticket_id FROM attachments WHERE id = ?"],
+  [/^\/api\/protocols\/(\d+)(\/|$)/, "SELECT ticket_id FROM ticket_protocols WHERE id = ?"],
+  [/^\/api\/appointments\/(\d+)(\/|$)/, "SELECT ticket_id FROM ticket_appointments WHERE id = ?"],
+  [/^\/api\/checklist\/(\d+)(\/|$)/, "SELECT ticket_id FROM ticket_checklist WHERE id = ?"],
+  [/^\/api\/time-entries\/(\d+)(\/|$)/, "SELECT ticket_id FROM time_entries WHERE id = ?"],
+  [/^\/api\/materials\/(\d+)(\/|$)/, "SELECT ticket_id FROM ticket_materials WHERE id = ?"],
+];
+// Ticket-ID hinter einem Pfad (Ticket selbst oder Kind-Objekt), sonst null.
+function ticketIdForPath(db, path) {
+  const p = normPath(path);
+  const own = /^\/api\/tickets\/(\d+)(\/|$)/.exec(p);
+  if (own) return Number(own[1]);
+  for (const [re, sql] of CHILD_LOOKUPS) {
+    const m = re.exec(p);
+    if (m) {
+      const row = db.prepare(sql).get(Number(m[1]));
+      return row ? row.ticket_id : null;
+    }
+  }
+  return null;
+}
 function ticketVisible(req, row, username) {
   const perms = req.perms;
   if (!perms || perms.has("tickets.alle-sehen")) return true;
@@ -113,4 +151,4 @@ function ticketVisible(req, row, username) {
   return perms.has("tickets.offene-pool-sehen") && !row.assignee;
 }
 
-module.exports = { permissionMiddleware, visibilityCondition, visibilitySqlInline, ticketVisible, ruleFor, stripPrices, LABELS, PERMS };
+module.exports = { permissionMiddleware, visibilityCondition, visibilitySqlInline, ticketVisible, ticketIdForPath, ruleFor, normPath, stripPrices, LABELS, PERMS };

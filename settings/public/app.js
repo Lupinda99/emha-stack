@@ -266,7 +266,7 @@
         ? "Sie sind Administrator und dürfen in allen Apps alles."
         : p.source === "rollen"
           ? "Ihre Rollen: " + p.roles.map((n) => "„" + escapeHtml(n) + "“").join(", ") + ". Änderungen daran nimmt die Administration vor."
-          : "Ihnen ist keine Rolle zugewiesen — es gelten die Standardrechte.";
+          : "Ihnen ist keine Rolle zugewiesen — es gelten die Rechte der Standard-Rolle.";
       const apps = p.isAdmin
         ? ""
         : p.catalog
@@ -618,7 +618,7 @@
     if (!usersScript) {
       usersScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/users.js?v=20260925-2";
+        s.src = "/users.js?v=20260925-3";
         s.onload = () => resolve(!!window.settingsUsers);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -633,7 +633,7 @@
     if (!rolesScript) {
       rolesScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/roles.js?v=20260925-1";
+        s.src = "/roles.js?v=20260925-2";
         s.onload = () => resolve(!!window.settingsRoles);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);

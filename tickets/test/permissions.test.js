@@ -62,12 +62,15 @@ after(() => {
   settings.close();
 });
 
-test("Regeltabelle: Pfad und Methode ergeben das Recht", () => {
-  assert.equal(P.ruleFor("POST", "/api/tickets/5/comments"), "tickets.kommentieren");
-  assert.equal(P.ruleFor("PATCH", "/api/tickets/5"), "tickets.bearbeiten");
-  assert.equal(P.ruleFor("GET", "/api/reports/leistungsnachweis"), "abrechnung.sehen");
-  assert.equal(P.ruleFor("POST", "/api/categories"), "stammdaten.verwalten");
-  assert.equal(P.ruleFor("POST", "/api/tickets/5/watch"), null, "Beobachten braucht kein Recht");
+test("Regeltabelle: Pfad und Methode ergeben das Recht, auch mit Schrägstrich und Großbuchstaben", () => {
+  assert.deepEqual(P.ruleFor("POST", "/api/tickets/5/comments"), ["tickets.kommentieren"]);
+  assert.deepEqual(P.ruleFor("PATCH", "/api/tickets/5"), ["tickets.bearbeiten"]);
+  assert.deepEqual(P.ruleFor("GET", "/api/reports/leistungsnachweis"), ["abrechnung.sehen"]);
+  assert.deepEqual(P.ruleFor("POST", "/api/categories"), ["stammdaten.verwalten"]);
+  assert.deepEqual(P.ruleFor("DELETE", "/api/contracts/5/"), ["vertraege.loeschen"], "Schrägstrich am Ende");
+  assert.deepEqual(P.ruleFor("PUT", "/API/Settings/sla"), ["einstellungen.verwalten"], "Großbuchstaben");
+  assert.deepEqual(P.ruleFor("PUT", "/api/customers/3"), ["kunden.verwalten", "customers.bearbeiten"], "Kundenstamm-Recht zusätzlich");
+  assert.deepEqual(P.ruleFor("POST", "/api/tickets/5/watch"), [], "Beobachten braucht kein Recht");
   assert.deepEqual(P.stripPrices({ a: 1, hourlyRate: 9, x: [{ unitPriceCents: 3, n: "m" }] }), { a: 1, x: [{ n: "m" }] });
 });
 
@@ -89,6 +92,15 @@ test("Azubi: sieht nur eigene und nicht zugewiesene Tickets, keine Abrechnung", 
   assert.match(denied.data.error, /Leistungsnachweis/);
   assert.equal((await call("PATCH", `/api/tickets/${poolTicket}`, { body: { priority: "hoch" }, headers: u })).status, 403, "ohne „Tickets bearbeiten“");
   assert.equal((await call("POST", `/api/tickets/${poolTicket}/comments`, { body: { body: "Hallo" }, headers: u })).status, 201);
+  assert.equal((await call("GET", `/API/tickets/${foreignTicket}/`, { headers: u })).status, 404, "auch nicht über Großbuchstaben");
+});
+
+test("Kind-Objekte fremder Tickets (Zeiteintrag) sind auch über ihre eigene ID gesperrt", async () => {
+  const entry = (await call("POST", `/api/tickets/${foreignTicket}/time`, { body: { minutes: 15, description: "Geheime Arbeit" } })).data.id;
+  assert.ok(entry, "Zeiteintrag angelegt");
+  const u = who("c.azubi");
+  assert.equal((await call("PATCH", `/api/time-entries/${entry}`, { body: { minutes: 30 }, headers: u })).status, 404);
+  assert.equal((await call("DELETE", `/api/time-entries/${entry}/`, { headers: u })).status, 404);
 });
 
 test("ohne „Preise sehen“ fehlen Stundensätze; Exporte mit Beträgen sind gesperrt", async () => {

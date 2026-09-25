@@ -392,6 +392,9 @@ function registerAppointmentRoutes(app, deps) {
     const teamIds = listOf(f.teamId).map(Number).filter((n) => Number.isInteger(n) && n > 0);
     if (teamIds.length) { parts.push(`a.team_id IN (${teamIds.map(() => "?").join(",")})`); params.push(...teamIds); }
     if (parts.length) where.push(`(${parts.join(" OR ")})`);
+    // Ohne „Alle Tickets sehen" nur Termine sichtbarer Tickets (lib/permissions.js).
+    const vis = require("./permissions").visibilityCondition(req, deps.authUser(req).username);
+    if (vis) { where.push(vis.sql); params.push(...vis.values); }
     const rows = db
       .prepare(
         `SELECT a.*, tm.name AS team_name, t.number AS ticket_number, t.title AS ticket_title, t.status AS ticket_status,

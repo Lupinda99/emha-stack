@@ -10,7 +10,7 @@
 
     container.innerHTML = `
       <div class="stack">
-        <p class="muted roles-intro">Eine Rolle bündelt Rechte. Jeder Nutzer bekommt unter „Benutzer &amp; Rechte“ eine oder mehrere Rollen; er darf dann alles, was eine seiner Rollen erlaubt. Nutzer ohne Rolle behalten die Standardrechte (so wie bisher). Administratoren dürfen immer alles. Ob jemand eine App überhaupt öffnen darf, steuert weiterhin der App-Zugang beim Nutzer.</p>
+        <p class="muted roles-intro">Eine Rolle bündelt Rechte. Jeder Nutzer bekommt unter „Benutzer &amp; Rechte“ eine oder mehrere Rollen; er darf dann alles, was eine seiner Rollen erlaubt. Nutzer ohne Rolle bekommen die Rechte der Rolle „Standard – alle ohne Rolle“ (ab Werk: so wie bisher). Administratoren dürfen immer alles. Ob jemand eine App überhaupt öffnen darf, steuert weiterhin der App-Zugang beim Nutzer.</p>
         <div class="roles-layout">
           <section class="card roles-list-card" aria-labelledby="roles-list-h">
             <div class="card-head"><h2 id="roles-list-h">Rollen</h2><button type="button" class="btn btn-primary btn-sm" id="roles-new">+ Neue Rolle</button></div>
@@ -41,11 +41,11 @@
               (r) => `<li class="list-row roles-row${r.id === state.selectedId ? " is-current" : ""}" data-row-menu="" data-id="${r.id}">
                 <div>
                   <button type="button" class="row-link role-open" data-id="${r.id}"${r.id === state.selectedId ? ' aria-current="true"' : ""}>${esc(r.name)}</button>
-                  <div class="meta">${r.permissions.length} Rechte · ${r.memberCount} ${r.memberCount === 1 ? "Nutzer" : "Nutzer"}</div>
+                  <div class="meta">${r.permissions.length} Rechte · ${r.isDefault ? "gilt für alle ohne Rolle" : `${r.memberCount} Nutzer`}</div>
                 </div>
                 <span>${window.stackRowMenu ? window.stackRowMenu.buttonHtml("Aktionen für " + r.name) : ""}<span data-row-actions hidden>
                   <button type="button" class="role-copy" data-id="${r.id}">Kopieren</button>
-                  <button type="button" class="btn-danger role-delete" data-id="${r.id}">Löschen</button>
+                  ${r.isDefault ? "" : `<button type="button" class="btn-danger role-delete" data-id="${r.id}">Löschen</button>`}
                 </span></span>
               </li>`
             )
@@ -77,7 +77,7 @@
       state.selectedId = null;
       state.draft = {
         id: null,
-        name: from ? from.name + " (Kopie)" : "",
+        name: from ? from.name.replace(/^Standard – alle ohne Rolle$/, "Standard") + " (Kopie)" : "",
         description: from ? from.description : "",
         permissions: from ? [...from.permissions] : [],
       };
@@ -93,7 +93,7 @@
     async function deleteRole(id) {
       const r = state.roles.find((x) => x.id === id);
       if (!r) return;
-      const who = r.memberCount ? ` ${r.memberCount} Nutzer verlieren sie; wer danach keine Rolle mehr hat, bekommt die Standardrechte.` : "";
+      const who = r.memberCount ? ` ${r.memberCount} Nutzer verlieren sie; wer danach keine Rolle mehr hat, bekommt die Rechte der Standard-Rolle.` : "";
       if (!(await window.stackDialog.confirm(`Rolle „${r.name}“ löschen?${who}`))) return;
       try {
         await api("/api/roles/" + id, { method: "DELETE" });
@@ -122,6 +122,7 @@
       editorEl.innerHTML = `
         <form id="role-form" class="stack" novalidate>
           <div class="card-head"><h2>${d.id ? esc(d.name) : "Neue Rolle"}</h2><span class="muted" id="role-count">${d.permissions.length} von ${total} Rechten</span></div>
+          ${d.isDefault ? '<div class="callout" role="note">i Diese Rolle gilt für jeden Nutzer, dem keine Rolle zugewiesen ist. Sie lässt sich bearbeiten, aber nicht löschen.</div>' : ""}
           <div class="field-row">
             <div class="field"><label for="role-name">Name</label><input id="role-name" maxlength="60" required value="${esc(d.name)}"><p class="field-error" id="role-name-err"></p></div>
             <div class="field"><label for="role-desc">Beschreibung</label><input id="role-desc" maxlength="300" value="${esc(d.description)}"></div>

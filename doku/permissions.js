@@ -58,10 +58,9 @@ function permissionsFor(groups) {
   if (!list.includes("doku-readonly")) set.add("doku.write");
   else for (const p of [...set]) if (!READ_ONLY_SAFE.has(p)) set.delete(p);
   if (!list.includes("doku-no-secrets")) set.add("doku.secrets");
-  if (set.has("doku.write")) {
-    for (const p of WRITE_DERIVED) set.add(p);
-    if (set.has("doku.secrets")) set.add("doku.secrets-edit");
-  }
+  // Passwörter ändern durfte bisher jeder mit Schreibrecht, auch in doku-no-secrets (leer =
+  // unverändert) — das bleibt so (Review 2026-09-25).
+  if (set.has("doku.write")) for (const p of [...WRITE_DERIVED, "doku.secrets-edit"]) set.add(p);
   return set;
 }
 
@@ -74,4 +73,15 @@ function permissionsFromRoles(keys) {
   return set;
 }
 
-module.exports = { permissionsFor, permissionsFromRoles, GROUP_GRANTS, ALL_PERMISSIONS: [...ALL].sort() };
+// Standard-Rolle (Einstellungen, „alle ohne Rolle“): nimmt doku-Grundrechte weg, die dort aus sind.
+// RMM-Rechte aus den rmm-*-Gruppen bleiben — die Standard-Rolle kennt nur „RMM ansehen“.
+const BASE_KEYS = ["doku.write", "doku.secrets", "doku.secrets-edit", "doku.delete", "doku.export", "rmm.view"];
+function restrictByStandardRole(set, standardKeys) {
+  const allowed = new Set(standardKeys || []);
+  const out = new Set(set);
+  for (const k of BASE_KEYS) if (!allowed.has(k)) out.delete(k);
+  if (!out.has("doku.write")) for (const p of [...out]) if (!READ_ONLY_SAFE.has(p)) out.delete(p);
+  return out;
+}
+
+module.exports = { permissionsFor, permissionsFromRoles, restrictByStandardRole, GROUP_GRANTS, ALL_PERMISSIONS: [...ALL].sort() };

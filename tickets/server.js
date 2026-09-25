@@ -215,19 +215,38 @@ function createApp() {
     console.log(`tickets: ${what} für ${actor}${groups ? ` (${groups})` : ""}`);
   }
 
-  app.get("/api/internal/attention", (req, res) => {
+  // Seit den Rollen (2026-09-25) gibt es doch eine feinere Sichtbarkeit: ohne „Alle Tickets sehen"
+  // filtert die Console dieselben Tickets heraus wie die Liste (lib/permissions.js). Liefert eine
+  // Prüffunktion je Ticket-ID oder null (alles sichtbar).
+  async function consoleVisibility(req) {
+    const actor = headerUtf8(req, "X-Console-Actor");
+    const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+    if (!actor || groups.includes("admins")) return null;
+    const perms = (await PERMISSIONS.PERMS.permissionsFor(actor)).permissions;
+    if (perms.has("tickets.alle-sehen")) return null;
+    const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?");
+    return (id) => PERMISSIONS.ticketVisible({ perms }, row.get(Number(id)), actor);
+  }
+
+  app.get("/api/internal/attention", async (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
     logConsoleCaller(req, "attention");
-    res.json({ items: CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() }) });
+    const visible = await consoleVisibility(req);
+    let items = CONSOLE.attentionItems(db, { baseUrl: PUBLIC_BASE_URL, names: userDisplayNames() });
+    if (visible) items = items.filter((it) => { const m = /:ticket:(\d+)$/.exec(String(it.id || "")); return !m || visible(m[1]); });
+    res.json({ items });
   });
 
-  app.get("/api/internal/search", (req, res) => {
+  app.get("/api/internal/search", async (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
     logConsoleCaller(req, "search");
     const q = String(req.query.q || "").trim();
     if (q.length < 2) return res.json({ results: [] });
     const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 20));
-    res.json({ results: CONSOLE.searchResults(db, { q, limit, baseUrl: PUBLIC_BASE_URL }) });
+    const visible = await consoleVisibility(req);
+    let results = CONSOLE.searchResults(db, { q, limit, baseUrl: PUBLIC_BASE_URL });
+    if (visible) results = results.filter((r) => { const m = /#\/tickets\/(\d+)/.exec(String(r.url || "")); return !m || visible(m[1]); });
+    res.json({ results });
   });
 
   // Kundenportal (Spec §1.2, Schritt 1+2): nur lesende Endpunkte, eigenes Geheimnis
@@ -249,12 +268,15 @@ function createApp() {
     portalCategories: () => settings.portalCategories(db),
   });
 
-  app.get("/api/internal/customers/:centralId/summary", (req, res) => {
+  app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
     logConsoleCaller(req, "summary");
     const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
     if (!row) return res.status(404).end();
-    res.json({ items: CONSOLE.summaryItems(db, { customer: row, baseUrl: PUBLIC_BASE_URL }) });
+    const visible = await consoleVisibility(req);
+    let items = CONSOLE.summaryItems(db, { customer: row, baseUrl: PUBLIC_BASE_URL });
+    if (visible) items = items.filter((it) => { const m = /#\/tickets\/(\d+)/.exec(String(it.url || "")); return !m || visible(m[1]); });
+    res.json({ items });
   });
 
   // --- Geräteakte (doku, Paket T 2026-09-24): Tickets eines Geräts --------------------------------
@@ -457,9 +479,10 @@ function createApp() {
   // Ohne „Alle Tickets sehen" ist ein fremdes Ticket auch per ID nicht erreichbar (404 wie ein
   // unbekanntes, damit die Antwort nicht verrät, dass es die Nummer gibt).
   app.use((req, res, next) => {
-    const m = /^\/api\/tickets\/(\d+)(\/|$)/.exec(req.path);
-    if (!m || !req.perms || req.perms.has("tickets.alle-sehen")) return next();
-    const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?").get(Number(m[1]));
+    if (!req.perms || req.perms.has("tickets.alle-sehen")) return next();
+    const ticketId = PERMISSIONS.ticketIdForPath(db, req.path);
+    if (ticketId == null) return next();
+    const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?").get(ticketId);
     if (row && !PERMISSIONS.ticketVisible(req, row, authUser(req).username)) return res.status(404).json({ error: "Nicht gefunden" });
     next();
   });
@@ -1982,6 +2005,7 @@ function createApp() {
   }
 
   app.post("/api/contracts", (req, res) => {
+    if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, hourlyRate: null };
     const v = V.validateContract(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     if (!q.customer.get(v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -2004,6 +2028,8 @@ function createApp() {
     // Ein Client, der das Feld noch nicht kennt, soll die Vorgabe nicht versehentlich löschen.
     const body = { ...req.body, customerId: row.customer_id };
     if (body.defaultActivityType === undefined) body.defaultActivityType = row.default_activity_type;
+    // Ohne „Preise sehen" bleibt der Stundensatz, wie er ist (die Oberfläche kennt ihn nicht).
+    if (!authUser(req).can("preise.sehen")) body.hourlyRate = row.hourly_rate;
     const v = V.validateContract(body);
     if (v.error) return res.status(400).json({ error: v.error });
     const c = v.value;
@@ -2649,6 +2675,10 @@ function createApp() {
     const { ticketIds, changes } = v.value;
     const u = authUser(req);
     const now = Date.now();
+    // Ohne „Alle Tickets sehen" nur sichtbare Tickets (lib/permissions.js) — sonst ließen sich fremde
+    // Tickets über ihre Nummer blind ändern.
+    const invisible = ticketIds.filter((id) => !PERMISSIONS.ticketVisible(req, db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?").get(id), u.username));
+    if (invisible.length) return res.status(404).json({ error: "Ticket nicht gefunden", ids: invisible });
 
     if (changes.customerId != null && !q.customer.get(changes.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
     if (!VIS.guardCustomer(db, changes.customerId, res)) return undefined;
@@ -2788,7 +2818,7 @@ function createApp() {
     if (v.error) return res.status(400).json({ error: v.error });
     if (v.value.otherId === row.id) return res.status(400).json({ error: "Ein Ticket kann nicht mit sich selbst verknüpft werden" });
     const other = q.ticket.get(v.value.otherId);
-    if (!other) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    if (!other || !PERMISSIONS.ticketVisible(req, other, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
     const now = Date.now();
     const u = authUser(req);
     try {
@@ -2826,7 +2856,7 @@ function createApp() {
     if (!Number.isInteger(targetId) || targetId <= 0) return res.status(400).json({ error: "targetId erforderlich" });
     if (targetId === source.id) return res.status(400).json({ error: "Quelle und Ziel sind dasselbe Ticket" });
     const target = q.ticket.get(targetId);
-    if (!target) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    if (!target || !PERMISSIONS.ticketVisible(req, target, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
     if (!VIS.guardCustomer(db, target.customer_id, res)) return undefined;
     const count = (sql) => db.prepare(sql).get(source.id).n;
     res.json({
@@ -2855,7 +2885,7 @@ function createApp() {
     if (v.error) return res.status(400).json({ error: v.error });
     if (v.value.targetId === source.id) return res.status(400).json({ error: "Quelle und Ziel sind dasselbe Ticket" });
     const target = q.ticket.get(v.value.targetId);
-    if (!target) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
+    if (!target || !PERMISSIONS.ticketVisible(req, target, authUser(req).username)) return res.status(404).json({ error: "Ziel-Ticket nicht gefunden" });
     // Wie in der Vorschau: Tickets eines Kunden im Papierkorb werden nicht zusammengeführt.
     if (!VIS.guardCustomer(db, source.customer_id, res)) return undefined;
     if (!VIS.guardCustomer(db, target.customer_id, res)) return undefined;
@@ -3303,6 +3333,8 @@ function createApp() {
     if (req.query.from) { where.push("e.worked_on >= ?"); params.push(String(req.query.from)); }
     if (req.query.to) { where.push("e.worked_on <= ?"); params.push(String(req.query.to)); }
     where.push(VIS.activeCustomerSql("e.customer_id"));
+    const vis = PERMISSIONS.visibilityCondition(req, authUser(req).username);
+    if (vis) { where.push(vis.sql); params.push(...vis.values); }
     const rows = db
       .prepare(`SELECT e.*, t.number, t.title FROM time_entries e JOIN tickets t ON t.id = e.ticket_id ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY e.worked_on DESC, e.id DESC LIMIT 500`)
       .all(...params);
@@ -3493,9 +3525,10 @@ function createApp() {
     const row = q.ticket.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
+    const u = authUser(req);
+    if (!u.can("preise.sehen") && req.body) req.body = Object.fromEntries(Object.entries(req.body).filter(([k]) => k !== "unitPriceCents"));
     const v = V.validateMaterial(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    const u = authUser(req);
     const now = Date.now();
     const id = db.transaction(() => insertMaterial(row, v.value, { actor: u.username, now }))();
     res.status(201).json({ id });
@@ -3504,6 +3537,9 @@ function createApp() {
   // PATCH ändert: nicht gesendete Felder bleiben, wie sie sind (wie bei updateActivity).
   function updateMaterial(req, res, row) {
     const u = authUser(req);
+    // Ohne „Preise sehen" kennt die Oberfläche den Preis nicht und schickte ihn leer zurück — der
+    // gespeicherte Preis bleibt dann stehen (Review 2026-09-25).
+    if (!u.can("preise.sehen") && req.body) req.body = Object.fromEntries(Object.entries(req.body).filter(([k]) => k !== "unitPriceCents"));
     if (!mayEditMaterial(row, u)) return res.status(403).json({ error: "Nur wer das Material erfasst hat oder ein Administrator darf es ändern" });
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
