@@ -175,3 +175,58 @@ test("/api/public/ticket/:token liefert portalAvailable (fail closed ohne Kunden
   assert.equal(typeof r.data.portalAvailable, "boolean");
   assert.equal(r.data.portalAvailable, false);
 });
+
+// Tiefe-Audit A3 Paket 4: Mail-Eingang und Statuslink nutzen dieselbe Kundenantwort-Regel wie das
+// Portal (server.js onCustomerReply).
+const { getDb } = require("../lib/db");
+// Eigene Absender-IP: die Statuslink-Bremse (10/min je IP) haben die Tests oben schon ausgeschöpft.
+const OTHER_IP = { ...PUBLIC, "X-Forwarded-For": "203.0.113.7" };
+function replyMail(from, text, subjectNumber) {
+  return {
+    messageId: `<${Math.random().toString(36).slice(2)}@example.test>`,
+    from: { value: [{ address: from, name: "" }] },
+    subject: `Re: [T-${subjectNumber}] Drucker`,
+    text,
+    headers: new Map(),
+    attachments: [],
+  };
+}
+
+test("Kundenantwort: Mail und Statuslink holen 'Wartet auf Kunde' auf 'offen' zurück", async () => {
+  const db = getDb();
+  const number = db.prepare("SELECT number FROM tickets WHERE id = ?").get(ticketId).number;
+  await call("PATCH", `/api/tickets/${ticketId}`, { body: { status: "wartet_kunde" } });
+  assert.equal((await app.processInboundMail(replyMail("klara@musterbau.example", "Hier die Seriennummer", number))).action, "kommentar");
+  assert.equal(db.prepare("SELECT status FROM tickets WHERE id = ?").get(ticketId).status, "offen");
+
+  await call("PATCH", `/api/tickets/${ticketId}`, { body: { status: "wartet_kunde" } });
+  assert.equal((await call("POST", `/api/public/ticket/${token}`, { headers: OTHER_IP, body: { body: "Info nachgereicht" } })).status, 201);
+  const t = (await call("GET", `/api/tickets/${ticketId}`)).data;
+  assert.equal(t.status, "offen");
+  assert.ok(t.events.some((e) => e.kind === "status" && e.payload.from === "wartet_kunde" && e.payload.grund === "Antwort über den Statuslink"));
+});
+
+test("Kundenantwort per Mail auf ein lange geschlossenes Ticket: Folgevorgang mit Bezug, Anhang dort", async () => {
+  const db = getDb();
+  const number = db.prepare("SELECT number FROM tickets WHERE id = ?").get(ticketId).number;
+  const longAgo = Date.now() - 60 * 24 * 3600 * 1000;
+  db.prepare("UPDATE tickets SET status = 'geschlossen', closed_at = ?, resolved_at = ? WHERE id = ?").run(longAgo, longAgo, ticketId);
+  const m = replyMail("klara@musterbau.example", "Drucker streikt wieder", number);
+  m.attachments = [{ filename: "foto.txt", contentType: "text/plain", size: 5, content: Buffer.from("hallo") }];
+  const r = await app.processInboundMail(m);
+  assert.equal(r.action, "kommentar");
+  assert.notEqual(r.ticketId, ticketId, "die Antwort hängt am Folgevorgang");
+  const follow = db.prepare("SELECT * FROM tickets WHERE id = ?").get(r.ticketId);
+  assert.match(follow.title, new RegExp(`^Folgevorgang zu T-${number}`));
+  assert.equal(follow.source, "email");
+  assert.ok(db.prepare("SELECT 1 FROM ticket_links WHERE a_id = ? AND b_id = ? AND kind = 'bezug'").get(follow.id, ticketId));
+  assert.equal(db.prepare("SELECT status FROM tickets WHERE id = ?").get(ticketId).status, "geschlossen");
+  assert.ok(db.prepare("SELECT 1 FROM ticket_comments WHERE ticket_id = ? AND body = 'Drucker streikt wieder'").get(follow.id));
+  const att = db.prepare("SELECT ticket_id FROM attachments WHERE filename = 'foto.txt'").get();
+  if (att) assert.equal(att.ticket_id, follow.id, "Anhang folgt der Antwort");
+
+  // Kurz nach dem Schließen öffnet eine Antwort dagegen wieder -- auch über den Statuslink.
+  db.prepare("UPDATE tickets SET status = 'geschlossen', closed_at = ? WHERE id = ?").run(Date.now() - 60 * 1000, ticketId);
+  assert.equal((await call("POST", `/api/public/ticket/${token}`, { headers: OTHER_IP, body: { body: "Noch eine Frage" } })).status, 201);
+  assert.equal(db.prepare("SELECT status FROM tickets WHERE id = ?").get(ticketId).status, "offen");
+});

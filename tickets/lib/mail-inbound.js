@@ -234,7 +234,7 @@ function mxAuthenticated(mail, fromAddress) {
 //   findTicketByNumber(number) -> ticket | null
 //   senderBelongsToTicket(ticket, fromAddress) -> boolean (Review 2026-09-24, Befund 3)
 //   createTicketFromMail({ customerId, title, description, reporterName, reporterEmail, lookupSource, mxAuthenticated, mismatchedNumber })
-//   addComment({ ticketId, body, author }) -> { id }
+//   addComment({ ticketId, body, author }) -> { id, ticketId? }  (ticketId: wo die Antwort hängt)
 //   saveAttachment({ ticketId, commentId, filename, mime, size, content })
 //   noteAttachmentRejected({ ticketId, filename }) -- Nutzerentscheidung 2026-09-24 (Inhaltsprüfung):
 //     ein Anhang, dessen Bytes nicht zur Endung passen, fällt weg, ohne die Mail zu verwerfen; das
@@ -285,9 +285,12 @@ async function handleMail(mail, hooks) {
     if (ticket) {
       if (hooks.senderBelongsToTicket(ticket, from)) {
         const comment = hooks.addComment({ ticketId: ticket.id, body, author: from });
-        for (const a of attachments) hooks.saveAttachment({ ticketId: ticket.id, commentId: comment.id, ...a });
-        noteRejected(ticket.id);
-        return record("kommentar", { ticketId: ticket.id, commentId: comment.id, attachments: attachments.length });
+        // Die Antwort kann an einem Folgevorgang hängen (server.js onCustomerReply, Tiefe-Audit A3
+        // Paket 4) -- Anhänge und Protokoll folgen dem Ticket, das der Haken zurückgibt.
+        const target = comment.ticketId || ticket.id;
+        for (const a of attachments) hooks.saveAttachment({ ticketId: target, commentId: comment.id, ...a });
+        noteRejected(target);
+        return record("kommentar", { ticketId: target, commentId: comment.id, attachments: attachments.length });
       }
       mismatchedNumber = number;
     }

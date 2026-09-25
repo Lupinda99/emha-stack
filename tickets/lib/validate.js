@@ -51,6 +51,9 @@ const MAX_UNIT_PRICE_CENTS = 100000000;
 const LINK_KINDS = ["bezug", "duplikat", "blockiert", "reklamation"];
 
 // Quellen eines Tickets — Bedingung einer Automatisierungsregel.
+// Sichtbarkeit eines Tickets im Kundenportal: automatisch (Stichtag), freigegeben (auch ein älteres
+// Ticket), verborgen (nie, auch nicht nach dem Stichtag).
+const PORTAL_MODES = ["automatisch", "freigegeben", "verborgen"];
 const SOURCES = ["intern", "formular", "email", "wartungsplan", "portal"];
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]+$/;
@@ -261,6 +264,12 @@ function validateTicketPatch(body) {
   if (b.portalVisible !== undefined) {
     out.portalVisible = b.portalVisible === true || b.portalVisible === 1 || b.portalVisible === "1" ? 1 : 0;
   }
+  // Tiefe-Audit A4 (portal, Befund 1): drei Zustände statt eines Merkers. "verborgen" schlägt den
+  // Stichtag -- ein internes oder personenbezogenes Ticket landet so nie beim Kunden.
+  if (b.portalMode !== undefined) {
+    if (!PORTAL_MODES.includes(b.portalMode)) return { error: `Sichtbarkeit im Kundenportal muss ${PORTAL_MODES.join(", ")} sein` };
+    out.portalMode = b.portalMode;
+  }
   // Kundenportal Schritt 3: „Ansprechpartner" — die zentrale Kontakt-Id (aus customers), die im
   // Portal „eigene Tickets" bestimmt. Leer/null nimmt den Ansprechpartner wieder weg. Ob die
   // Kennung wirklich zu einem Kontakt DIESES Kunden gehört, prüft der Server (hier ist nur Form).
@@ -273,7 +282,7 @@ function validateTicketPatch(body) {
       return { error: "Ungültiger Ansprechpartner" };
     }
   }
-  if (Object.keys(out).length === 0) return { error: "Nichts zu ändern (status, priority, assignee, teamId, portalVisible oder contactCentralId angeben)" };
+  if (Object.keys(out).length === 0) return { error: "Nichts zu ändern (status, priority, assignee, teamId, portalMode oder contactCentralId angeben)" };
   return { value: out };
 }
 
@@ -785,7 +794,7 @@ function validatePublicReply(body) {
 }
 
 module.exports = {
-  STATUSES, PRIORITIES, CATEGORY_SUGGESTIONS, TAG_COLORS, LIMITS, LINK_KINDS, SOURCES,
+  STATUSES, PRIORITIES, CATEGORY_SUGGESTIONS, TAG_COLORS, LIMITS, LINK_KINDS, SOURCES, PORTAL_MODES,
   validateBulk, validateLink, validateMerge, validateRecurring, validateAutomation, validatePublicReply,
   validateCustomer, validateContract, validateTicket, validateTicketPatch, validateComment, validateTimeEntry, validatePublicForm,
   validateTag, validateCategory, validateTemplate, validateChecklistText, validateSlaDefaults, validateSignature, idList,

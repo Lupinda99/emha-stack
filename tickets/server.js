@@ -266,6 +266,13 @@ function createApp() {
     announceNewTicket: (...args) => announceNewTicket(...args),
     storeBuffer: (...args) => storeBuffer(...args),
     portalCategories: () => settings.portalCategories(db),
+    onCustomerReply: (...args) => onCustomerReply(...args),
+    // Kontakte des Kunden aus dem Sync-Cache (kein Netzaufruf) -- für den Absendernamen einer
+    // Mailantwort im Portal (Tiefe-Audit A4, portal Befund 2).
+    customerContacts: (localCustomerId) => {
+      const c = q.customer.get(localCustomerId);
+      return c && c.central_id ? sync.listContacts(c.central_id).filter((k) => k && !k.deletedAt) : [];
+    },
   });
 
   app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
@@ -895,7 +902,7 @@ function createApp() {
   // Statuswechsel an einer Stelle: „gelöst" hält resolved_at fest, „geschlossen" zusätzlich
   // closed_at, jeder andere Wechsel räumt beide wieder ab (Wiedereröffnung). Einzeländerung und
   // Massenaktion gehen denselben Weg — sonst driften die beiden Pfade auseinander.
-  function setStatus(row, status, actor, now) {
+  function setStatus(row, status, actor, now, extra = null) {
     if (status === row.status) return { changed: false, resolvedNow: false };
     const sets = ["status = ?"];
     const params = [status];
@@ -912,7 +919,7 @@ function createApp() {
     }
     sets.push("updated_at = ?"); params.push(now, row.id);
     db.prepare(`UPDATE tickets SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-    addEvent(row.id, actor, "status", { from: row.status, to: status }, now);
+    addEvent(row.id, actor, "status", { from: row.status, to: status, ...(extra || {}) }, now);
     // `ticket.closed` gilt für den endgültigen Abschluss — „gelöst" ist im Service Desk noch ein
     // offener Zustand (der Melder kann widersprechen, siehe lib/mail-inbound.js).
     if (status === "geschlossen") emitTicketEvent("ticket.closed", { ...row, status }, { actor, now });
@@ -929,6 +936,88 @@ function createApp() {
     }
     const c = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 ORDER BY id ASC LIMIT 1").get(customerId);
     return { contract: c || null };
+  }
+
+  // --- Kundenantwort an EINER Stelle (Tiefe-Audit A3, Paket 4) ------------------------------------
+  // Mail-Eingang, Statuslink und Kundenportal riefen vorher je eine eigene Kopie auf, am zentralen
+  // setStatus() vorbei, mit unterschiedlichen Regeln (Mail/Statuslink öffneten auch Monate alte
+  // geschlossene Tickets, das Portal gar keine; "wartet auf Kunde" blieb überall stehen). Jetzt für
+  // alle drei Kanäle gleich:
+  //   wartet_kunde → offen, geloest → offen,
+  //   geschlossen  → wieder offen, wenn es höchstens N Tage geschlossen ist (Einstellung
+  //                  settings.reopenWindowDays, Vorgabe 14), sonst ein NEUES Ticket "Folgevorgang
+  //                  zu T-…" mit Verknüpfung „Bezug"; die Antwort hängt dann dort.
+  // Bei einer Wiedereröffnung eines erledigten Tickets läuft die Lösungsfrist ab jetzt neu (die
+  // alte Verletzung bleibt als Ereignis im Verlauf). War die Lösung zugleich die erste Reaktion,
+  // gilt sie weiter als Reaktion -- sonst wäre die Reaktionsfrist rückwirkend verletzt.
+  // Eine Kundenantwort ist KEINE Reaktion im SLA-Sinn: first_response_at bleibt sonst unberührt.
+  const REPLY_REASONS = { mail: "Antwort per E-Mail", statuslink: "Antwort über den Statuslink", portal: "Antwort über das Kundenportal" };
+  const REPLY_SOURCES = { mail: "email", statuslink: "formular", portal: "portal" };
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  function reopenWindowExceeded(ticket, now) {
+    if (ticket.status !== "geschlossen") return false;
+    const closedAt = Number(ticket.closed_at || ticket.updated_at || 0);
+    return now - closedAt > settings.reopenWindowDays(db) * DAY_MS;
+  }
+
+  function reopenForCustomer(ticket, grund, now) {
+    const wasDone = ticket.status === "geloest" || ticket.status === "geschlossen";
+    setStatus(ticket, "offen", null, now, { auto: true, grund });
+    if (!wasDone) return;
+    const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
+    const { resolveHours } = slaHoursFor(contract, ticket.priority, slaDefaults());
+    const due = now + resolveHours * 60 * 60 * 1000;
+    const firstResponse = ticket.first_response_at || ticket.resolved_at || ticket.closed_at || null;
+    db.prepare("UPDATE tickets SET sla_resolve_due_at = ?, first_response_at = ? WHERE id = ?").run(due, firstResponse, ticket.id);
+    addEvent(ticket.id, null, "sla_reset", { frist: "loesung", alt: ticket.sla_resolve_due_at || null, neu: due, grund: "Wiedereröffnung" }, now);
+  }
+
+  function createFollowUp(ticket, { channel, now, contactCentralId }) {
+    const grund = REPLY_REASONS[channel] || "Antwort des Kunden";
+    const label = ticketLabel(ticket.number);
+    const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
+    const result = createTicket({
+      value: {
+        customerId: ticket.customer_id,
+        contractId: contract && contract.active ? contract.id : null,
+        title: `Folgevorgang zu ${label}: ${ticket.title}`.slice(0, V.LIMITS.title),
+        description: `Neue Kundenantwort zum abgeschlossenen Vorgang ${label} (${grund}). Die Nachricht steht im Verlauf.`,
+        priority: ticket.priority, category: ticket.category, assignee: ticket.assignee || null, teamId: ticket.team_id || null,
+        reporterName: ticket.reporter_name, reporterEmail: ticket.reporter_email, dueAt: null, tagIds: [], templateId: null,
+        contactCentralId: contactCentralId || ticket.contact_central_id || null,
+      },
+      source: REPLY_SOURCES[channel] || "email",
+      actor: null,
+      now,
+    });
+    if (result.error) return null;
+    const followUp = result.ticket;
+    // Ein verborgenes Ticket bleibt auch als Folgevorgang verborgen (Tiefe-Audit A4, portal).
+    if (ticket.portal_hidden) db.prepare("UPDATE tickets SET portal_hidden = 1 WHERE id = ?").run(followUp.id);
+    db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'bezug', NULL, ?)").run(followUp.id, ticket.id, now);
+    addEvent(followUp.id, null, "folgevorgang", { von: ticket.number, grund }, now);
+    addEvent(ticket.id, null, "folgevorgang", { neu: followUp.number, grund }, now);
+    return q.ticket.get(followUp.id);
+  }
+
+  // insertComment(ticketId) -> commentId legt die eigentliche Nachricht an (jeder Kanal hat seine
+  // eigenen Spalten). Liefert { ticketId, commentId, followUp } -- ticketId ist das Ticket, an dem
+  // die Nachricht jetzt hängt (bei einem Folgevorgang das neue). Alles in EINER Transaktion.
+  function onCustomerReply(ticket, { channel, now, insertComment, contactCentralId = null, eventPayload = null }) {
+    const grund = REPLY_REASONS[channel] || "Antwort des Kunden";
+    return db.transaction(() => {
+      const fresh = q.ticket.get(ticket.id) || ticket;
+      const followUp = reopenWindowExceeded(fresh, now) ? createFollowUp(fresh, { channel, now, contactCentralId }) : null;
+      const target = followUp || fresh;
+      const commentId = insertComment(target.id);
+      if (!followUp) {
+        if (fresh.status === "wartet_kunde" || fresh.status === "geloest" || fresh.status === "geschlossen") reopenForCustomer(fresh, grund, now);
+        else db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, fresh.id);
+      }
+      if (eventPayload) addEvent(target.id, null, "public_reply", eventPayload, now);
+      return { ticketId: target.id, commentId, followUp };
+    })();
   }
 
   // Standard-SLA aus der Verwaltung. Bewusst bei jedem Aufruf gelesen: eine Änderung im Reiter
@@ -1329,57 +1418,85 @@ function createApp() {
     return created;
   }
 
-  // SLA-Wache: meldet jedes offene Ticket GENAU EINMAL, sobald seine laufende Frist unter zwei
-  // Stunden fällt. Als Sperre dient der Verlauf selbst (ein `sla_at_risk`-Eintrag je Ticket) —
-  // damit braucht es weder eine neue Spalte noch eine Migration, und der Grund steht sichtbar am
-  // Ticket. Ein Prioritätswechsel setzt die Fristen neu; ein zweites Mal meldet die Wache trotzdem
-  // nicht, das wäre Lärm.
+  // SLA-Wachen (Tiefe-Audit A3, Paket 4): eine Meldung je FRIST und Fälligkeit, nicht mehr einmal
+  // je Ticket für immer. Vorher kam für die Lösungsfrist nie eine Warnung, wenn zuerst die
+  // Reaktionsfrist knapp wurde -- und nach einer Prioritätserhöhung oder Wiedereröffnung ebenfalls
+  // nicht. Als Sperre dient weiter der Verlauf: ein `sla_at_risk`/`sla_breached`-Eintrag mit
+  // {frist, dueAt}. Ändert sich die Fälligkeit (Priorität, Vertrag, Wiedereröffnung), ist das ein
+  // neuer Schlüssel und es darf erneut gemeldet werden. Alteinträge ohne `frist` (vor dieser
+  // Änderung) sperren die Frist, die damals lief -- sonst käme beim ersten Lauf eine Mailwelle.
   const SLA_WARN_MS = 2 * 60 * 60 * 1000;
+  const slaEventsOf = () => db.prepare("SELECT payload, created_at FROM ticket_events WHERE ticket_id = ? AND kind = ?");
+  function slaAlreadyReported(stmt, row, kind, frist, dueAt) {
+    for (const e of stmt.all(row.id, kind)) {
+      let p = {};
+      try { p = JSON.parse(e.payload || "{}") || {}; } catch { p = {}; }
+      if (!p.frist) {
+        // Alteintrag (nur sla_at_risk kannte keine Frist): galt der damals laufenden Frist.
+        const legacy = !row.first_response_at || e.created_at < row.first_response_at ? "reaktion" : "loesung";
+        if (legacy === frist) return true;
+        continue;
+      }
+      if (p.frist !== frist) continue;
+      const seen = p.dueAt != null ? p.dueAt : p.seit;
+      if (seen == null || Number(seen) === Number(dueAt)) return true;
+    }
+    return false;
+  }
+  // Offene Fristen eines Tickets: die Reaktionsfrist nur bis zur ersten Reaktion, die Lösungsfrist
+  // immer (das Ticket ist ja noch offen).
+  function openDeadlines(row) {
+    const out = [];
+    if (!row.first_response_at && row.sla_response_due_at) out.push({ frist: "reaktion", dueAt: row.sla_response_due_at });
+    if (row.sla_resolve_due_at) out.push({ frist: "loesung", dueAt: row.sla_resolve_due_at });
+    return out;
+  }
+  function fmtRest(minutes) {
+    return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
+  }
+
   function runSlaWatch(now) {
     const rows = db
       .prepare(
         `SELECT t.* FROM tickets t
           WHERE t.status NOT IN ('geloest','geschlossen')
-            AND ${VIS.activeCustomerSql("t.customer_id")}
-            AND NOT EXISTS (SELECT 1 FROM ticket_events e WHERE e.ticket_id = t.id AND e.kind = 'sla_at_risk')`
+            AND ${VIS.activeCustomerSql("t.customer_id")}`
       )
       .all();
+    const events = slaEventsOf();
     const flagged = [];
     for (const row of rows) {
       const sla = ticketSla(row, now);
-      const atRisk = sla.worst === "verletzt" || (sla.remainingMs != null && sla.remainingMs > 0 && sla.remainingMs < SLA_WARN_MS);
-      if (!atRisk) continue;
-      addEvent(row.id, null, "sla_at_risk", { restMinuten: sla.remainingMs == null ? 0 : Math.max(0, Math.round(sla.remainingMs / 60000)), zustand: sla.worst }, now);
-      emitTicketEvent("ticket.sla_at_risk", row, { now });
-      flagged.push(row.id);
-      // Mail nur für „wird knapp"; ist die Frist schon gerissen, meldet das die Verletzungswache
-      // unten mit ihrem eigenen Ereignis — sonst gingen zwei Mails zum selben Befund raus.
-      if (sla.worst !== "verletzt") {
-        const minutes = Math.max(1, Math.round(sla.remainingMs / 60000));
-        N.sendEvent({
-          event: N.EVENTS.slaAtRisk, ticket: row, url: ticketUrl(row),
-          text: `SLA-Frist wird knapp (noch ${minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`})`,
-          recipients: row.assignee ? { users: [row.assignee] } : { groups: ["tool-tickets"] },
-          dedupeKey: `${N.EVENTS.slaAtRisk}:${row.id}`,
-        });
+      for (const { frist, dueAt } of openDeadlines(row)) {
+        const remaining = dueAt - now;
+        if (remaining >= SLA_WARN_MS) continue;
+        if (slaAlreadyReported(events, row, "sla_at_risk", frist, dueAt)) continue;
+        addEvent(row.id, null, "sla_at_risk", { frist, dueAt, restMinuten: Math.max(0, Math.round(remaining / 60000)), zustand: remaining <= 0 ? "verletzt" : sla.worst }, now);
+        // Das Stack-Ereignis (Console, Timeline) höchstens einmal je Ticket und Lauf, auch wenn
+        // beide Fristen gleichzeitig knapp werden -- es sagt "dieses Ticket", nicht "diese Frist".
+        if (!flagged.includes(row.id)) {
+          flagged.push(row.id);
+          emitTicketEvent("ticket.sla_at_risk", row, { now });
+        }
+        // Mail nur für „wird knapp"; ist die Frist schon gerissen, meldet das die Verletzungswache
+        // unten mit ihrem eigenen Ereignis — sonst gingen zwei Mails zum selben Befund raus.
+        if (remaining > 0) {
+          const minutes = Math.max(1, Math.round(remaining / 60000));
+          N.sendEvent({
+            event: N.EVENTS.slaAtRisk, ticket: row, url: ticketUrl(row),
+            text: `${frist === "reaktion" ? "SLA-Reaktionsfrist" : "SLA-Lösungsfrist"} wird knapp (noch ${fmtRest(minutes)})`,
+            recipients: row.assignee ? { users: [row.assignee] } : { groups: ["tool-tickets"] },
+            dedupeKey: `${N.EVENTS.slaAtRisk}:${row.id}:${frist}:${dueAt}`,
+          });
+        }
       }
     }
     return flagged;
   }
 
-  // Zeitpunkt, zu dem die erste Frist eines Tickets gerissen ist (oder null). Reaktionsfrist gilt
-  // als gerissen, wenn bis zu ihr keine erste Antwort (bzw. Lösung) kam; Lösungsfrist analog.
-  function breachedAt(row, sla) {
-    const times = [];
-    if (sla.response.state === "verletzt" && sla.response.dueAt) times.push(sla.response.dueAt);
-    if (sla.resolve.state === "verletzt" && sla.resolve.dueAt) times.push(sla.resolve.dueAt);
-    return times.length ? Math.min(...times) : null;
-  }
-
-  // Verletzungswache: meldet jedes offene Ticket GENAU EINMAL, sobald eine Frist gerissen ist
-  // (Sperre wie oben über den Verlauf, Eintrag `sla_breached`). Mail an den Zuständigen und die
-  // Gruppe admins. Liegt der Riss länger als einen Tag zurück (Altbestand beim ersten Lauf nach
-  // dem Update, Dienst war lange aus), wird nur der Verlaufseintrag geschrieben — eine Mailflut
+  // Verletzungswache: je gerissener Frist GENAU EINE Meldung (Sperre wie oben, {frist, dueAt}).
+  // Mail an den Zuständigen und die Gruppe admins. Liegt der Riss länger als einen Tag zurück
+  // (Altbestand, Dienst war lange aus), wird nur der Verlaufseintrag geschrieben — eine Mailflut
   // über alte Kamellen hilft niemandem.
   const SLA_BREACH_MAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
   function runSlaBreachWatch(now) {
@@ -1387,25 +1504,28 @@ function createApp() {
       .prepare(
         `SELECT t.* FROM tickets t
           WHERE t.status NOT IN ('geloest','geschlossen')
-            AND ${VIS.activeCustomerSql("t.customer_id")}
-            AND NOT EXISTS (SELECT 1 FROM ticket_events e WHERE e.ticket_id = t.id AND e.kind = 'sla_breached')`
+            AND ${VIS.activeCustomerSql("t.customer_id")}`
       )
       .all();
+    const events = slaEventsOf();
     const flagged = [];
     for (const row of rows) {
       const sla = ticketSla(row, now);
-      if (sla.worst !== "verletzt") continue;
-      const at = breachedAt(row, sla);
-      const which = at != null && at === sla.response.dueAt && sla.response.state === "verletzt" ? "reaktion" : "loesung";
-      addEvent(row.id, null, "sla_breached", { frist: which, seit: at }, now);
-      flagged.push(row.id);
-      if (at != null && now - at > SLA_BREACH_MAIL_WINDOW_MS) continue;
-      N.sendEvent({
-        event: N.EVENTS.slaBreached, ticket: row, url: ticketUrl(row),
-        text: which === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten",
-        recipients: row.assignee ? { users: [row.assignee], groups: ["admins"] } : { groups: ["admins"] },
-        dedupeKey: `${N.EVENTS.slaBreached}:${row.id}`,
-      });
+      const breached = [];
+      if (sla.response.state === "verletzt" && sla.response.dueAt) breached.push({ frist: "reaktion", dueAt: sla.response.dueAt });
+      if (sla.resolve.state === "verletzt" && sla.resolve.dueAt) breached.push({ frist: "loesung", dueAt: sla.resolve.dueAt });
+      for (const { frist, dueAt } of breached) {
+        if (slaAlreadyReported(events, row, "sla_breached", frist, dueAt)) continue;
+        addEvent(row.id, null, "sla_breached", { frist, seit: dueAt, dueAt }, now);
+        if (!flagged.includes(row.id)) flagged.push(row.id);
+        if (now - dueAt > SLA_BREACH_MAIL_WINDOW_MS) continue;
+        N.sendEvent({
+          event: N.EVENTS.slaBreached, ticket: row, url: ticketUrl(row),
+          text: frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten",
+          recipients: row.assignee ? { users: [row.assignee], groups: ["admins"] } : { groups: ["admins"] },
+          dedupeKey: `${N.EVENTS.slaBreached}:${row.id}:${frist}:${dueAt}`,
+        });
+      }
     }
     return flagged;
   }
@@ -1824,6 +1944,7 @@ function createApp() {
       builtinSla: DEFAULT_SLA,
       signature: settings.signature(db),
       reportMonthlyAuto: settings.reportMonthlyAuto(db),
+      reopenWindowDays: settings.reopenWindowDays(db),
       mail: {
         // via: "umgebung" (TICKETS_SMTP_*), "zentral" (Konnektor in Einstellungen) oder null.
         outbound: { configured: emailAvailable(), via: mailRoute(), from: fromAddress() || null },
@@ -1856,6 +1977,15 @@ function createApp() {
     if (typeof req.body.enabled !== "boolean") return res.status(400).json({ error: "enabled muss ein Wahrheitswert sein" });
     settings.setReportMonthlyAuto(db, req.body.enabled, authUser(req).username);
     res.json({ ok: true, reportMonthlyAuto: settings.reportMonthlyAuto(db) });
+  });
+
+  // Kundenantwort auf ein geschlossenes Ticket (Tiefe-Audit A3, Paket 4): bis zu N Tage nach dem
+  // Schließen öffnet sie es wieder, danach entsteht ein Folgevorgang. 0 = immer Folgevorgang.
+  app.put("/api/settings/reopen-window", (req, res) => {
+    const days = req.body && req.body.days;
+    if (!Number.isInteger(days) || days < 0 || days > settings.REOPEN_WINDOW_MAX) return res.status(400).json({ error: `Tage müssen eine ganze Zahl von 0 bis ${settings.REOPEN_WINDOW_MAX} sein` });
+    settings.setReopenWindowDays(db, days, authUser(req).username);
+    res.json({ ok: true, reopenWindowDays: settings.reopenWindowDays(db) });
   });
 
   // --- Customers ------------------------------------------------------------------------------------
@@ -2285,6 +2415,8 @@ function createApp() {
     // sichtbar" in der Akte zeigt sich nur, wenn der Kunde das Portal überhaupt hat -- reine
     // Anzeigeentscheidung (Live-Abfrage, kein Zwischenspeicher, siehe lib/customer-portal-status.js).
     t.portalVisible = !!row.portal_visible;
+    t.portalHidden = !!row.portal_hidden;
+    t.portalMode = row.portal_hidden ? "verborgen" : row.portal_visible ? "freigegeben" : "automatisch";
     const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
     const u = authUser(req);
     t.contract = contract ? contractRow(contract, todayIso()) : null;
@@ -2319,6 +2451,9 @@ function createApp() {
       : { enabled: false, enabledAt: null };
     t.customerPortalEnabled = portalInfo.enabled;
     t.portalVisibility = PORTAL_LINK.portalVisibilityState(row, { portalEnabled: portalInfo.enabled, portalEnabledAt: portalInfo.enabledAt });
+    // Ob das Ticket ohne eigene Einstellung schon über den Stichtag sichtbar wäre -- braucht die
+    // Oberfläche, um nach einem Wechsel der Einstellung den Zustand ohne Neuladen zu zeigen.
+    t.portalAutoVisible = PORTAL_LINK.portalVisibilityState({ ...row, portal_hidden: 0, portal_visible: 0 }, { portalEnabled: portalInfo.enabled, portalEnabledAt: portalInfo.enabledAt }) === "stichtag";
     // Kundenportal Schritt 3: "Ansprechpartner" -- welcher Kontakt dieses Ticket im Portal als
     // "eigenes" sieht (Spec §3), plus die Auswahlliste (aktive Kontakte desselben Kunden) für die
     // Ticketakte. Aus dem Sync-Cache, kein zusätzlicher Netzaufruf je Ticketaufruf.
@@ -2527,6 +2662,17 @@ function createApp() {
       if (p.portalVisible !== undefined && p.portalVisible !== (row.portal_visible ? 1 : 0)) {
         db.prepare("UPDATE tickets SET portal_visible = ?, updated_at = ? WHERE id = ?").run(p.portalVisible, now, row.id);
         addEvent(row.id, u.username, "portal_visible", { to: !!p.portalVisible }, now);
+      }
+      // Tiefe-Audit A4 (portal, Befund 1): drei Zustände. "verborgen" setzt portal_hidden und
+      // schlägt Stichtag und Freigabe; "freigegeben" gibt auch ein Ticket vor dem Stichtag frei.
+      if (p.portalMode !== undefined) {
+        const hidden = p.portalMode === "verborgen" ? 1 : 0;
+        const visible = p.portalMode === "freigegeben" ? 1 : 0;
+        const before = row.portal_hidden ? "verborgen" : row.portal_visible ? "freigegeben" : "automatisch";
+        if (before !== p.portalMode) {
+          db.prepare("UPDATE tickets SET portal_hidden = ?, portal_visible = ?, updated_at = ? WHERE id = ?").run(hidden, visible, now, row.id);
+          addEvent(row.id, u.username, "portal_mode", { from: before, to: p.portalMode }, now);
+        }
       }
       if (p.contactCentralId !== undefined && p.contactCentralId !== row.contact_central_id) {
         db.prepare("UPDATE tickets SET contact_central_id = ?, updated_at = ? WHERE id = ?").run(p.contactCentralId, now, row.id);
@@ -4057,20 +4203,16 @@ function createApp() {
     const v = V.validatePublicReply(b);
     if (v.error) return res.status(400).json({ error: v.error });
     const now = Date.now();
-    db.transaction(() => {
-      db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'melder', ?, 0, ?)").run(ticket.id, v.value.body, now);
-      // Eine Antwort des Melders auf einem erledigten Ticket heißt: das Problem besteht weiter —
-      // genau wie eine Antwort per E-Mail (siehe mailHooks.addComment).
-      if (ticket.status === "geloest" || ticket.status === "geschlossen") {
-        db.prepare("UPDATE tickets SET status = 'offen', resolved_at = NULL, closed_at = NULL, updated_at = ? WHERE id = ?").run(now, ticket.id);
-        addEvent(ticket.id, null, "status", { from: ticket.status, to: "offen", auto: true, grund: "Antwort über den Statuslink" }, now);
-      } else {
-        db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticket.id);
-      }
-      addEvent(ticket.id, null, "public_reply", { quelle: "formular" }, now);
-    })();
-    const updated = q.ticket.get(ticket.id);
-    await N.notifyTicket(db, { ticket: updated, kind: "comment", event: N.EVENTS.customerReply, text: "Antwort des Melders über den Statuslink", actor: null, url: ticketUrl(updated), now });
+    // Tiefe-Audit A3 Paket 4: dieselbe Regel wie Mail und Portal (onCustomerReply oben).
+    const reply = onCustomerReply(ticket, {
+      channel: "statuslink",
+      now,
+      insertComment: (ticketId) => db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, 'melder', ?, 0, ?)").run(ticketId, v.value.body, now).lastInsertRowid,
+      eventPayload: { quelle: "formular" },
+    });
+    const updated = q.ticket.get(reply.ticketId);
+    if (reply.followUp) announceNewTicket(reply.ticketId, null);
+    else await N.notifyTicket(db, { ticket: updated, kind: "comment", event: N.EVENTS.customerReply, text: "Antwort des Melders über den Statuslink", actor: null, url: ticketUrl(updated), now });
     res.status(201).json({ ok: true });
   });
 
@@ -4213,28 +4355,30 @@ function createApp() {
       announceNewTicket(result.ticket.id, null);
       return result.ticket;
     },
+    // Tiefe-Audit A3 Paket 4: dieselbe Regel wie Statuslink und Portal (onCustomerReply). Die
+    // Antwort kann an einem Folgevorgang landen -- lib/mail-inbound.js hängt die Anhänge deshalb an
+    // das zurückgegebene ticketId, nicht an das aus dem Betreff.
     addComment: ({ ticketId, body, author }) => {
       const now = Date.now();
       const ticket = q.ticket.get(ticketId);
-      const id = db.transaction(() => {
+      if (!ticket) {
         const info = db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(ticketId, author, body, now);
-        // Eine Antwort des Kunden ist KEINE Reaktion im SLA-Sinn — first_response_at bleibt, wie
-        // es ist. Auf einem gelösten Ticket heißt sie dagegen: das Problem besteht weiter.
-        if (ticket && (ticket.status === "geloest" || ticket.status === "geschlossen")) {
-          db.prepare("UPDATE tickets SET status = 'offen', resolved_at = NULL, closed_at = NULL, updated_at = ? WHERE id = ?").run(now, ticketId);
-          addEvent(ticketId, null, "status", { from: ticket.status, to: "offen", auto: true, grund: "Antwort per E-Mail" }, now);
-        } else {
-          db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, ticketId);
-        }
-        return info.lastInsertRowid;
-      })();
+        return { id: info.lastInsertRowid, ticketId };
+      }
+      const reply = onCustomerReply(ticket, {
+        channel: "mail",
+        now,
+        insertComment: (id) => db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 0, ?)").run(id, author, body, now).lastInsertRowid,
+      });
       // Die Benachrichtigungszeilen schreibt notifyTicket noch synchron; nur der Mailversand
       // danach ist asynchron und darf den Abruf nicht aufhalten.
-      if (ticket) {
-        N.notifyTicket(db, { ticket: q.ticket.get(ticketId), kind: "mail", text: "Antwort per E-Mail eingegangen", actor: null, url: ticketUrl(ticket), now })
+      if (reply.followUp) {
+        announceNewTicket(reply.ticketId, null);
+      } else {
+        N.notifyTicket(db, { ticket: q.ticket.get(reply.ticketId), kind: "mail", text: "Antwort per E-Mail eingegangen", actor: null, url: ticketUrl(ticket), now })
           .catch((err) => console.error("tickets: Benachrichtigung zur E-Mail fehlgeschlagen:", err.message));
       }
-      return { id };
+      return { id: reply.commentId, ticketId: reply.ticketId };
     },
     saveAttachment: ({ ticketId, commentId, filename, mime, size, content }) =>
       storeBuffer({ ticketId, commentId, filename, mime, size, content, uploadedBy: null }),

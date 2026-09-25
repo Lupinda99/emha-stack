@@ -12,12 +12,14 @@
 //      falsch zugeordneten Ansprechpartner (z. B. eine allgemeine Poststelle als "Ansprechpartner"
 //      gesetzt, obwohl jemand anderes gemeldet hat) den Portal-Link an die falsche Person schicken.
 //   3. das Ticket ist im Portal überhaupt sichtbar -- derselbe Stichtag-/Freigabe-Filter wie
-//      VISIBLE_SQL in lib/portal-internal.js (t.created_at >= portalEnabledAt OR
-//      t.portal_visible = 1), sonst zeigt der Link/die Mail auf einen Vorgang, den der Kontakt im
-//      Portal (noch) gar nicht sehen kann.
+//      VISIBLE_SQL in lib/portal-internal.js (NOT portal_hidden AND (t.created_at >=
+//      portalEnabledAt OR t.portal_visible = 1)), sonst zeigt der Link/die Mail auf einen Vorgang,
+//      den der Kontakt im Portal (noch) gar nicht sehen kann.
 "use strict";
 
 function ticketVisibleInPortal(ticket, portalEnabledAt) {
+  // Tiefe-Audit A4 (portal, Befund 1): "verborgen" schlägt Stichtag und Einzelfreigabe.
+  if (ticket && ticket.portal_hidden) return false;
   if (ticket && ticket.portal_visible) return true;
   if (!portalEnabledAt) return false;
   const createdAt = Number(ticket && ticket.created_at);
@@ -52,6 +54,7 @@ function portalContactForTicket(ticket, { contacts, portalEnabled, portalEnabled
 // "freigegeben" und "nicht_sichtbar".
 function portalVisibilityState(ticket, { portalEnabled, portalEnabledAt } = {}) {
   if (!portalEnabled) return "kein_portal";
+  if (ticket && ticket.portal_hidden) return "verborgen";
   const createdAt = Number(ticket && ticket.created_at);
   if (portalEnabledAt != null && Number.isFinite(createdAt) && createdAt >= Number(portalEnabledAt)) return "stichtag";
   if (ticket && ticket.portal_visible) return "freigegeben";

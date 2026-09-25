@@ -659,6 +659,15 @@ const MIGRATIONS = [
       db.exec("ALTER TABLE ticket_comments ADD COLUMN origin_contact_id TEXT;");
     },
   },
+  // Tiefe-Audit A4 (portal, Befund 1): ein Ticket lässt sich für den Kunden VERBERGEN -- das wirkt
+  // vor Stichtag und Einzelfreigabe (lib/portal-internal.js VISIBLE_SQL, lib/portal-link.js).
+  // Additiv, 0 für allen Bestand (unverändertes Verhalten).
+  {
+    version: 19,
+    up: (db) => {
+      db.exec("ALTER TABLE tickets ADD COLUMN portal_hidden INTEGER NOT NULL DEFAULT 0;");
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
