@@ -354,14 +354,54 @@ app.get("/api/elevenlabs-quota", async (req, res) => {
 // Background sweep for any output file that, for whatever reason, didn't get cleaned up right
 // after its download (client disconnect mid-stream etc.) — same safety-net pattern as convert.
 // unref(): darf einen Testlauf, der server.js requirt, nicht am Beenden hindern.
+//
+// A7-Audit (Absturzrisiko): fs.statSync/unlinkSync liefen bisher ohne try/catch direkt im
+// setInterval-Callback. Löscht ein res.download-Callback dieselbe Datei zwischen readdirSync und
+// statSync/unlinkSync, wirft eine der beiden synchron ENOENT — ein synchroner Wurf in einem
+// Timer-Callback ist eine unbehandelte AUSNAHME (nicht "unhandledRejection"), die den Prozess
+// beendet; nur ein process.on("unhandledRejection", …)-Netz existierte bisher. Jede Datei läuft
+// jetzt einzeln in ihrem eigenen try/catch, ein verschwundenes Ziel (ENOENT) ist kein Fehler.
 const tmpSweepTimer = setInterval(() => {
   const cutoff = Date.now() - 30 * 60 * 1000;
-  for (const name of fs.readdirSync(TMP_DIR)) {
+  let names;
+  try {
+    names = fs.readdirSync(TMP_DIR);
+  } catch (err) {
+    console.error("speak: Temp-Sweep konnte das Verzeichnis nicht lesen:", err);
+    return;
+  }
+  for (const name of names) {
     const fp = path.join(TMP_DIR, name);
-    if (fs.statSync(fp).mtimeMs < cutoff) fs.unlinkSync(fp);
+    try {
+      if (fs.statSync(fp).mtimeMs < cutoff) fs.unlinkSync(fp);
+    } catch (err) {
+      if (err.code !== "ENOENT") console.error("speak: Temp-Sweep-Fehler bei", fp, err);
+    }
   }
 }, 10 * 60 * 1000);
 if (typeof tmpSweepTimer.unref === "function") tmpSweepTimer.unref();
+
+// Gleicher Sweep-Rhythmus für den Papierkorb der Bibliothek: abgelaufene Einträge (30 Tage, siehe
+// library.js LIBRARY_TRASH_DAYS) endgültig entfernen, inklusive WAV-Datei. Jede Datei einzeln in
+// ihrem eigenen try/catch — dieselbe Absturz-Lehre wie beim Temp-Sweep oben.
+const libraryTrashSweepTimer = setInterval(() => {
+  let purgedIds;
+  try {
+    purgedIds = libraryDb.purgeExpiredLibraryItems(db);
+  } catch (err) {
+    console.error("speak: Papierkorb-Sweep (DB) fehlgeschlagen:", err);
+    return;
+  }
+  for (const id of purgedIds) {
+    const fp = path.join(LIBRARY_DIR, `${id}.wav`);
+    try {
+      fs.unlinkSync(fp);
+    } catch (err) {
+      if (err.code !== "ENOENT") console.error("speak: Papierkorb-Sweep konnte Datei nicht löschen:", fp, err);
+    }
+  }
+}, 60 * 60 * 1000);
+if (typeof libraryTrashSweepTimer.unref === "function") libraryTrashSweepTimer.unref();
 
 function validateSpeakInput(body, preset) {
   const text = String(body.text || "").trim();
@@ -702,8 +742,8 @@ app.get("/api/library", (req, res) => {
 app.get("/api/library/tags", (req, res) => res.json({ items: libraryDb.distinctTags(db) }));
 
 app.get("/api/library/:id/versions", (req, res) => {
-  const { item: head, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
-  if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
+  const { item: head, trashed, reason } = libraryDb.visibleLibraryItem(db, req.params.id);
+  if (trashed) return res.status(404).json({ error: reason === "item" ? libraryDb.ITEM_TRASHED_MESSAGE : libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!head) return res.status(404).json({ error: "Nicht gefunden" });
   res.json({ items: libraryDb.listVersions(db, req.params.id) });
 });
@@ -789,8 +829,8 @@ app.post("/api/library", ...speakLimits, async (req, res) => {
 // Text geändert -> neue Version anlegen: die alte Zeile bleibt unverändert erhalten, die neue
 // referenziert sie per parent_id und wird zur neuen "Head"-Version in der Liste.
 app.post("/api/library/:id/new-version", ...speakLimits, async (req, res) => {
-  const { item: parent, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
-  if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
+  const { item: parent, trashed, reason } = libraryDb.visibleLibraryItem(db, req.params.id);
+  if (trashed) return res.status(404).json({ error: reason === "item" ? libraryDb.ITEM_TRASHED_MESSAGE : libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!parent) return res.status(404).json({ error: "Nicht gefunden" });
   const preset = presetsMod.resolvePreset(req.body.preset || parent.preset);
   const error = validateSpeakInput(req.body, preset);
@@ -866,8 +906,8 @@ app.post("/api/library/:id/new-version", ...speakLimits, async (req, res) => {
 });
 
 app.get("/api/library/:id/download", (req, res) => {
-  const { item: entry, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
-  if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
+  const { item: entry, trashed, reason } = libraryDb.visibleLibraryItem(db, req.params.id);
+  if (trashed) return res.status(404).json({ error: reason === "item" ? libraryDb.ITEM_TRASHED_MESSAGE : libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   const filePath = path.join(LIBRARY_DIR, `${entry.id}.wav`);
   if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Datei fehlt" });
@@ -875,12 +915,33 @@ app.get("/api/library/:id/download", (req, res) => {
   res.download(filePath, `${safeName}.wav`);
 });
 
+// A7-Audit (Papierkorb): "Löschen" legt den Eintrag jetzt in den Papierkorb (30 Tage, siehe
+// library.js LIBRARY_TRASH_DAYS) statt Zeile UND Datei sofort und ohne Rückweg zu entfernen.
 app.delete("/api/library/:id", (req, res) => {
-  const { item: entry, trashed } = libraryDb.visibleLibraryItem(db, req.params.id);
-  if (trashed) return res.status(404).json({ error: libraryDb.CUSTOMER_TRASHED_MESSAGE });
+  const { item: entry, trashed, reason } = libraryDb.visibleLibraryItem(db, req.params.id);
+  if (trashed) return res.status(404).json({ error: reason === "item" ? libraryDb.ITEM_TRASHED_MESSAGE : libraryDb.CUSTOMER_TRASHED_MESSAGE });
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
+  libraryDb.trashLibraryItem(db, entry.id);
+  res.status(204).end();
+});
+
+app.get("/api/library/trash", (req, res) => {
+  res.json({ items: libraryDb.listTrash(db) });
+});
+
+app.post("/api/library/:id/restore", (req, res) => {
+  const entry = libraryDb.getTrashedItem(db, req.params.id);
+  if (!entry) return res.status(404).json({ error: "Nicht im Papierkorb." });
+  libraryDb.restoreLibraryItem(db, req.params.id);
+  res.json({ item: libraryDb.getLibraryItem(db, req.params.id) });
+});
+
+// Endgültiges Löschen aus dem Papierkorb — erst hier verschwindet die WAV-Datei tatsächlich.
+app.delete("/api/library/:id/purge", (req, res) => {
+  const entry = libraryDb.getTrashedItem(db, req.params.id);
+  if (!entry) return res.status(404).json({ error: "Nicht im Papierkorb." });
   const filePath = path.join(LIBRARY_DIR, `${entry.id}.wav`);
-  libraryDb.deleteLibraryItem(db, entry.id);
+  libraryDb.purgeLibraryItem(db, entry.id);
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
   res.status(204).end();
 });

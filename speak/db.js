@@ -67,6 +67,7 @@ function createDb(dbPath) {
 
   migrateCustomersColumns(db);
   migrateLibraryMixColumns(db);
+  migrateLibraryTrashColumn(db);
 
   const seedTemplate = db.prepare(
     "INSERT INTO templates (id, category, name, body, builtin, created_at, created_by) VALUES (@id, @category, @name, @body, 1, @created_at, NULL) " +
@@ -117,6 +118,16 @@ function migrateLibraryMixColumns(db) {
   db.exec("CREATE INDEX IF NOT EXISTS idx_library_set ON library(set_id)");
 }
 
+// A7-Audit (Papierkorb): Bibliothekseinträge wurden bisher hart gelöscht (Zeile + WAV sofort, kein
+// Zurückholen). deleted_at (additiv, NULL solange aktiv) macht daraus ein Soft-Delete — die Datei
+// bleibt bis zum Purge liegen, siehe library.js trashLibraryItem/restoreLibraryItem/
+// purgeExpiredLibraryItems.
+function migrateLibraryTrashColumn(db) {
+  const cols = db.prepare("PRAGMA table_info(library)").all().map((c) => c.name);
+  if (!cols.includes("deleted_at")) db.exec("ALTER TABLE library ADD COLUMN deleted_at TEXT");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_library_deleted_at ON library(deleted_at)");
+}
+
 // Einmalige Migration der bisherigen library.json in die neue SQLite-Tabelle — nur wenn die
 // Tabelle noch leer ist, damit ein Neustart nach der Migration nichts doppelt einliest.
 function migrateJsonLibrary(db, jsonPath) {
@@ -154,4 +165,4 @@ function migrateJsonLibrary(db, jsonPath) {
   return items.length;
 }
 
-module.exports = { createDb, migrateJsonLibrary, migrateCustomersColumns, migrateLibraryMixColumns };
+module.exports = { createDb, migrateJsonLibrary, migrateCustomersColumns, migrateLibraryMixColumns, migrateLibraryTrashColumn };
