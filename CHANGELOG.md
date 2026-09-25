@@ -9,6 +9,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **tickets** Vertragsmodell für Geld (Tiefe-Audit A3, Paket 3, Migration 20): Beträge in ganzen
+  Cent (`hourly_rate_cents`, alter Euro-Wert bleibt als Abbild), Pauschale je Periode,
+  Mehrstundensatz, Steuersatz, Artikel und optionaler Kontingent-Übertrag (eine Periode, Vorgabe
+  aus). Eine Rechenstelle `lib/pricing.js` für Leistungsnachweis, Rechnungs-CSV (neue Zeilen
+  `pauschale`/`mehrstunden`), Monatsbericht und Abrechnungslauf. Beträge nur mit „Preise sehen“.
 - **doku** Papierkorb auch für Standort (mit Netzwerkdaten und WLANs samt Passwörtern),
   WLAN, Schrank, Schrankgerät und Verbindung; Wiederherstellen mit derselben Kennung, 409 mit
   Hinweis, wenn zuerst etwas anderes zurückmuss (Tiefen-Audit A1). Migration

@@ -46,6 +46,9 @@ const knowSearch = require("./lib/know-search");
 const sharesClient = require("./lib/shares-client");
 const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
+const PRICING = require("./lib/pricing");
+// Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
+const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null };
 const MR = require("./lib/monthly-report");
 const monthlyReportPdf = require("./lib/monthly-report-pdf");
 const { buildZip } = require("./lib/simple-zip");
@@ -677,7 +680,13 @@ function createApp() {
       periodStart: row.period_start,
       renewsAt: row.renews_at,
       renewalState: renewalState(row, today),
-      hourlyRate: row.hourly_rate,
+      hourlyRate: row.hourly_rate_cents != null ? row.hourly_rate_cents / 100 : row.hourly_rate,
+      hourlyRateCents: PRICING.money(row).hourlyRateCents,
+      periodFeeCents: row.period_fee_cents,
+      overageRateCents: row.overage_rate_cents,
+      taxRateBp: row.tax_rate_bp,
+      billingArticle: row.billing_article || null,
+      quotaCarryover: !!row.quota_carryover,
       slaResponseHours: parseHours(row.sla_response_hours),
       slaResolveHours: parseHours(row.sla_resolve_hours),
       active: !!row.active,
@@ -2140,7 +2149,7 @@ function createApp() {
   }
 
   app.post("/api/contracts", (req, res) => {
-    if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, hourlyRate: null };
+    if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, ...NO_PRICES };
     const v = V.validateContract(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     if (!q.customer.get(v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -2150,10 +2159,12 @@ function createApp() {
     if (typeErr) return res.status(400).json({ error: typeErr });
     const info = db
       .prepare(
-        `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
+           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now());
+      .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now(),
+        c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover);
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
@@ -2163,16 +2174,27 @@ function createApp() {
     // Ein Client, der das Feld noch nicht kennt, soll die Vorgabe nicht versehentlich löschen.
     const body = { ...req.body, customerId: row.customer_id };
     if (body.defaultActivityType === undefined) body.defaultActivityType = row.default_activity_type;
-    // Ohne „Preise sehen" bleibt der Stundensatz, wie er ist (die Oberfläche kennt ihn nicht).
-    if (!authUser(req).can("preise.sehen")) body.hourlyRate = row.hourly_rate;
+    // Ohne „Preise sehen" bleiben alle Beträge, wie sie sind (die Oberfläche kennt sie nicht).
+    if (!authUser(req).can("preise.sehen")) {
+      const m = PRICING.money(row);
+      Object.assign(body, { hourlyRate: undefined, hourlyRateCents: m.hourlyRateCents, periodFeeCents: m.periodFeeCents, overageRateCents: m.overageRateCents });
+    }
+    // Ein Client, der die neuen Felder noch nicht kennt, soll sie nicht versehentlich leeren.
+    if (body.periodFeeCents === undefined) body.periodFeeCents = row.period_fee_cents;
+    if (body.overageRateCents === undefined) body.overageRateCents = row.overage_rate_cents;
+    if (body.taxRateBp === undefined) body.taxRateBp = row.tax_rate_bp;
+    if (body.billingArticle === undefined) body.billingArticle = row.billing_article;
+    if (body.quotaCarryover === undefined) body.quotaCarryover = !!row.quota_carryover;
     const v = V.validateContract(body);
     if (v.error) return res.status(400).json({ error: v.error });
     const c = v.value;
     const typeErr = checkContractActivityType(c.defaultActivityType, row.default_activity_type);
     if (typeErr) return res.status(400).json({ error: typeErr });
     db.prepare(
-      `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ?, default_activity_type = ? WHERE id = ?`
-    ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, row.id);
+      `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ?, default_activity_type = ?,
+         hourly_rate_cents = ?, period_fee_cents = ?, overage_rate_cents = ?, tax_rate_bp = ?, billing_article = ?, quota_carryover = ? WHERE id = ?`
+    ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType,
+      c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, row.id);
     res.json({ ok: true });
   });
 

@@ -668,6 +668,25 @@ const MIGRATIONS = [
       db.exec("ALTER TABLE tickets ADD COLUMN portal_hidden INTEGER NOT NULL DEFAULT 0;");
     },
   },
+  // Tiefe-Audit A3, Paket 3 (Vertragsmodell für Geld): Beträge in ganzen Cent statt Euro-REAL,
+  // Pauschale je Periode, eigener Mehrstundensatz, Steuersatz (Basispunkte, 1900 = 19 %), Artikel
+  // für den Buchhaltungsexport und der Kontingent-Übertrag (Vorgabe aus). Rein additiv:
+  // hourly_rate bleibt als Abbild stehen (alte Leser, Rückschritt), hourly_rate_cents wird aus ihm
+  // übernommen.
+  {
+    version: 20,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contracts ADD COLUMN hourly_rate_cents INTEGER;
+        ALTER TABLE contracts ADD COLUMN period_fee_cents INTEGER;
+        ALTER TABLE contracts ADD COLUMN overage_rate_cents INTEGER;
+        ALTER TABLE contracts ADD COLUMN tax_rate_bp INTEGER NOT NULL DEFAULT 1900;
+        ALTER TABLE contracts ADD COLUMN billing_article TEXT;
+        ALTER TABLE contracts ADD COLUMN quota_carryover INTEGER NOT NULL DEFAULT 0;
+        UPDATE contracts SET hourly_rate_cents = CAST(ROUND(hourly_rate * 100) AS INTEGER) WHERE hourly_rate IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

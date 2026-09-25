@@ -13,6 +13,7 @@
 "use strict";
 const R = require("./reports");
 const CT = require("./contracts");
+const PRICING = require("./pricing");
 
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const MONTH_NAMES = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
@@ -175,10 +176,12 @@ function contractsSummary(db, customerId, days, today) {
   return rows.map((c) => {
     const minutesUsed = CT.minutesInWindow(db, c.id, { start: days.fromDay, end: days.toDayExcl });
     const usage = CT.usageFromMinutes(c, minutesUsed);
-    const amountInMonth = c.kind === "einzelabrechnung" && c.hourly_rate ? Math.round((minutesUsed / 60) * c.hourly_rate * 100) / 100 : null;
+    const m = PRICING.money(c);
+    const amountInMonthCents = c.kind === "einzelabrechnung" && m.hourlyRateCents ? PRICING.centsFor(minutesUsed, m.hourlyRateCents) : null;
+    const amountInMonth = PRICING.euro(amountInMonthCents);
     return {
       id: c.id, name: c.name, kind: c.kind, active: !!c.active,
-      hoursIncluded: c.hours_included, hourlyRate: c.hourly_rate,
+      hoursIncluded: c.hours_included, hourlyRate: PRICING.euro(m.hourlyRateCents), amountInMonthCents,
       renewsAt: c.renews_at, renewalState: CT.renewalState(c, today),
       usageInMonth: usage, amountInMonth,
     };

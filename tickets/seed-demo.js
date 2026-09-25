@@ -130,7 +130,7 @@ function demoCustomers(today) {
       contactEmail: "it@musterbau.example",
       notes: "Bauunternehmen in Ulm, 25 Arbeitsplätze, ein Server, Baustellen-Tablets.",
       formEnabled: true,
-      contract: { name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 200), hourlyRate: 95, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
+      contract: { name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 200), hourlyRate: 95, feeCents: 85000, overageCents: 11000, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
     },
     {
       name: "Zahnarztpraxis Dr. Beispiel",
@@ -139,7 +139,7 @@ function demoCustomers(today) {
       notes: "Praxis in Augsburg, Praxissoftware auf Terminalserver, Röntgen-PC.",
       formEnabled: false,
       // MSP-Flatrate: Tätigkeiten laufen standardmäßig als MSP Level 2 (pauschal, zählt aufs Kontingent).
-      contract: { name: "Rundum-sorglos Flatrate", kind: "flatrate", hoursIncluded: null, period: "jahr", periodStart: addDays(today, -100), renewsAt: addDays(today, 20), hourlyRate: null, defaultActivityType: "MSP2", sla: { response: { kritisch: 1, hoch: 2, normal: 4, niedrig: 24 }, resolve: { kritisch: 4, hoch: 8, normal: 24, niedrig: 72 } } },
+      contract: { name: "Rundum-sorglos Flatrate", kind: "flatrate", hoursIncluded: null, period: "jahr", periodStart: addDays(today, -100), renewsAt: addDays(today, 20), hourlyRate: null, feeCents: 1250000, defaultActivityType: "MSP2", sla: { response: { kritisch: 1, hoch: 2, normal: 4, niedrig: 24 }, resolve: { kritisch: 4, hoch: 8, normal: 24, niedrig: 72 } } },
     },
     {
       name: "Kanzlei Muster & Partner",
@@ -285,10 +285,12 @@ function run({ dryRun = false } = {}) {
         const c = def.contract;
         const info = db
           .prepare(
-            `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?)`
+            `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
+               hourly_rate_cents, period_fee_cents, overage_rate_cents)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?)`
           )
-          .run(customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.sla ? JSON.stringify(c.sla.response) : null, c.sla ? JSON.stringify(c.sla.resolve) : null, c.defaultActivityType || null, now);
+          .run(customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.sla ? JSON.stringify(c.sla.response) : null, c.sla ? JSON.stringify(c.sla.resolve) : null, c.defaultActivityType || null, now,
+            c.hourlyRate != null ? Math.round(c.hourlyRate * 100) : null, c.feeCents || null, c.overageCents || null);
         contract = db.prepare("SELECT * FROM contracts WHERE id = ?").get(info.lastInsertRowid);
       }
     }

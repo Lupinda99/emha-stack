@@ -236,7 +236,7 @@ function quotaHtml(usage) {
   const word = usage.exceeded ? "überschritten" : usage.percent >= 80 ? "fast aufgebraucht" : "verfügbar";
   return `<div class="quota" role="img" aria-label="${usage.percent} % des Kontingents verbraucht, ${word}">
     <div class="quota-bar"><div class="quota-fill ${cls}" style="width:${pct}%"></div></div>
-    <span class="quota-text">${usage.percent.toLocaleString("de-DE")} % · ${fmtHours(usage.minutesUsed)} von ${fmtHours(usage.includedMinutes)} · ${word}</span>
+    <span class="quota-text">${usage.percent.toLocaleString("de-DE")} % · ${fmtHours(usage.minutesUsed)} von ${fmtHours(usage.includedMinutes + (usage.carryoverMinutes || 0))}${usage.carryoverMinutes ? ` (davon ${fmtHours(usage.carryoverMinutes)} Übertrag)` : ""} · ${word}</span>
   </div>`;
 }
 
@@ -3357,7 +3357,7 @@ async function renderContracts() {
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge</caption>
         <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Periode</th><th scope="col">Kontingent (laufende Periode)</th><th scope="col">Ablauf</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${list.map((c) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link contract-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.hourlyRate ? `<br><span class="muted" style="font-size:var(--fs-xs)">${c.hourlyRate.toLocaleString("de-DE")} €/h</span>` : ""}</td>
+          <td><button type="button" class="row-link contract-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${contractMoneyHint(c)}</td>
           <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted" style="font-size:var(--fs-xs)">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted" style="font-size:var(--fs-xs)">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
@@ -3379,6 +3379,16 @@ async function renderContracts() {
   }));
 }
 
+// Kurzinfo unter dem Vertragsnamen: Stundensatz, Pauschale, Mehrstundensatz, Übertrag.
+function contractMoneyHint(c) {
+  const parts = [];
+  if (c.hourlyRateCents) parts.push(`${fmtEuroCents(c.hourlyRateCents)}/h`);
+  if (c.periodFeeCents) parts.push(`Pauschale ${fmtEuroCents(c.periodFeeCents)}/${PERIOD_LABELS[c.period] || c.period}`);
+  if (c.overageRateCents) parts.push(`Mehrstunden ${fmtEuroCents(c.overageRateCents)}/h`);
+  if (c.quotaCarryover) parts.push("mit Übertrag");
+  return parts.length ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(parts.join(" · "))}</span>` : "";
+}
+
 async function openContractDialog(existing) {
   await loadActivityTypes().catch(() => ({}));
   const c = existing || {};
@@ -3396,15 +3406,24 @@ async function openContractDialog(existing) {
         ${field(`<label for="co-period">Periode</label>`, `<select id="co-period">${Object.entries(PERIOD_LABELS).map(([v, l]) => `<option value="${v}" ${(c.period || "monat") === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
         ${field(`<label for="co-start">Periodenbeginn <span aria-hidden="true">*</span></label>`, `<input id="co-start" type="date" required value="${c.periodStart || todayIso().slice(0, 8) + "01"}">`)}
       </div>
-      <div class="field-row">
-        ${field(`<label for="co-renews">Ablaufdatum</label>`, `<input id="co-renews" type="date" value="${c.renewsAt || ""}">`)}
-        ${field(`<label for="co-rate">Stundensatz (€)</label>`, `<input id="co-rate" type="number" min="0" step="0.01" value="${c.hourlyRate ?? ""}" placeholder="95">`)}
-      </div>
+      ${field(`<label for="co-renews">Ablaufdatum</label>`, `<input id="co-renews" type="date" value="${c.renewsAt || ""}">`, `<span class="hint">Nach Ablauf wird der Vertrag neuen Tickets nicht mehr automatisch zugeordnet.</span>`)}
+      ${can("preise.sehen") ? `<fieldset class="field-group"><legend>Abrechnung (Beträge netto)</legend>
+        <div class="field-row">
+          ${field(`<label for="co-rate">Stundensatz (€)</label>`, `<input id="co-rate" inputmode="decimal" value="${centsToEuroInput(c.hourlyRateCents)}" placeholder="95,00">`, `<span class="hint">Einzelabrechnung: jede Stunde. Stundenpaket: Mehrstunden, wenn kein eigener Satz.</span>`)}
+          ${field(`<label for="co-fee">Pauschale je Periode (€)</label>`, `<input id="co-fee" inputmode="decimal" value="${centsToEuroInput(c.periodFeeCents)}" placeholder="leer = keine">`)}
+        </div>
+        <div class="field-row">
+          ${field(`<label for="co-overage">Mehrstundensatz (€)</label>`, `<input id="co-overage" inputmode="decimal" value="${centsToEuroInput(c.overageRateCents)}" placeholder="leer = Stundensatz">`, `<span class="hint">Nur Stundenpaket: Stunden über dem Kontingent.</span>`)}
+          ${field(`<label for="co-tax">Steuersatz</label>`, `<select id="co-tax">${[[1900, "19 %"], [700, "7 %"], [0, "0 % (steuerfrei/Reverse Charge)"]].map(([v, l]) => `<option value="${v}" ${(c.taxRateBp ?? 1900) === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+        </div>
+        ${field(`<label for="co-article">Artikel im Buchhaltungssystem</label>`, `<input id="co-article" maxlength="60" value="${escapeHtml(c.billingArticle || "")}" placeholder="optional, z. B. WARTUNG-10">`)}
+        <label class="switch-line"><input type="checkbox" role="switch" id="co-carry" ${c.quotaCarryover ? "checked" : ""}> <span>Kontingent-Übertrag: ungenutzte Stunden gehen eine Periode weiter</span></label>
+      </fieldset>` : ""}
       ${field(`<label for="co-type">Vorgabe-Zeitart für Tätigkeiten</label>`, `<select id="co-type"><option value="">— keine (zuletzt benutzte, sonst AZ0) —</option>${activityOptionsHtml(c.defaultActivityType || "")}</select>`, `<span class="hint">Zum Beispiel MSP Level 2 bei einem MSP-Vertrag.</span>`)}
       <fieldset class="field-group"><legend>Reaktionszeit in Stunden (leer = Standard 1 / 4 / 8 / 24)</legend>${slaInputs("co-resp", c.slaResponseHours)}</fieldset>
       <fieldset class="field-group"><legend>Lösungszeit in Stunden (leer = Standard 8 / 24 / 72 / 168)</legend>${slaInputs("co-res", c.slaResolveHours)}</fieldset>
       ${field(`<label for="co-notes">Notizen</label>`, `<textarea id="co-notes" rows="2" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
-      <label style="display:flex;gap:8px;align-items:center;font-size:var(--fs-sm)"><input type="checkbox" id="co-active" ${c.active === false ? "" : "checked"}> Aktiv</label>
+      <label class="check"><input type="checkbox" id="co-active" ${c.active === false ? "" : "checked"}> Aktiv</label>
       <p class="field-error form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
@@ -3430,13 +3449,23 @@ async function openContractDialog(existing) {
       period: overlay.querySelector("#co-period").value,
       periodStart: overlay.querySelector("#co-start").value,
       renewsAt: overlay.querySelector("#co-renews").value,
-      hourlyRate: overlay.querySelector("#co-rate").value,
       slaResponseHours: slaValues("co-resp"),
       slaResolveHours: slaValues("co-res"),
       notes: overlay.querySelector("#co-notes").value,
       active: overlay.querySelector("#co-active").checked,
       defaultActivityType: overlay.querySelector("#co-type").value || null,
     };
+    // Beträge nur mit „Preise sehen" — sonst behält der Server die gespeicherten.
+    if (can("preise.sehen")) {
+      for (const [id, key, label] of [["co-rate", "hourlyRateCents", "Stundensatz"], ["co-fee", "periodFeeCents", "Pauschale"], ["co-overage", "overageRateCents", "Mehrstundensatz"]]) {
+        const r = parseEuroToCents(overlay.querySelector(`#${id}`).value);
+        if (r.error) { showFormError(overlay, `${label}: ${r.error}`); overlay.querySelector(`#${id}`).focus(); return; }
+        body[key] = r.value;
+      }
+      body.taxRateBp = Number(overlay.querySelector("#co-tax").value);
+      body.billingArticle = overlay.querySelector("#co-article").value;
+      body.quotaCarryover = overlay.querySelector("#co-carry").checked;
+    }
     await saveRecord("/api/contracts", existing, body);
     overlay.remove();
     if (activeTab === "contracts") render();
