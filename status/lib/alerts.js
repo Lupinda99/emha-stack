@@ -12,6 +12,7 @@ const { Agent, fetch: undiciFetch } = require("undici");
 const { resolveGuardedTarget, isBlockedIp, isBlockedHostname, BlockedTargetError } = require("./ssrf");
 const { UserError } = require("./errors");
 const stackMail = require("./stack-mail");
+const { fmtDateTime } = require("./time");
 
 // STATUS_SMTP_ALLOW_PLAIN=true: opt-out for an internal relay that offers no STARTTLS at all.
 // Without it a non-465 port with credentials refuses to send unless the server upgrades to TLS —
@@ -198,16 +199,35 @@ async function postWebhook(rawUrl, body, deps = {}) {
   }
 }
 
-// event: { kind: 'down'|'up'|'warn'|'escalation'|'test', monitorName, customerName, detail, ts }
+// event: { kind: 'down'|'up'|'warn'|'escalation'|'test', monitorName, customerName, detail, ts,
+//          monitorId?, customerCentralId?, url? }
 // 'warn' = der Monitor ist erreichbar, meldet aber etwas, das bald zum Ausfall wird (Zertifikat
 // läuft ab, Domain läuft ab, DNSBL antwortet nicht, DMARC nur p=none).
+// `url` ist der Deep-Link auf den Monitor — jede Nachricht trägt ihn, damit man aus Teams, Slack
+// oder der Mail direkt in die Bearbeitung springt. Zeit immer in Europe/Berlin (lib/time.js).
 const STATE_WORDS = { down: "GESTÖRT", up: "WIEDER ERREICHBAR", warn: "WARNUNG", escalation: "WEITERHIN GESTÖRT" };
+const SEVERITY = { down: "critical", escalation: "critical", warn: "warning", up: "ok", test: "info" };
 function buildMessage(event) {
   const stateWord = STATE_WORDS[event.kind] || "TEST";
   const who = event.customerName ? `${event.customerName} — ${event.monitorName}` : event.monitorName;
   const title = `${stateWord}: ${who}`;
-  const text = `${title}\n${event.detail || ""}\n${new Date(event.ts).toLocaleString("de-DE")}`;
-  return { title, text };
+  const lines = [title, event.detail || "", fmtDateTime(event.ts)];
+  if (event.url) lines.push(`Öffnen: ${event.url}`);
+  return { title, text: lines.join("\n") };
+}
+
+function genericEvent(event) {
+  return {
+    event: event.kind,
+    severity: SEVERITY[event.kind] || "info",
+    monitor: event.monitorName,
+    monitorId: event.monitorId ?? null,
+    customer: event.customerName || null,
+    customerCentralId: event.customerCentralId || null,
+    detail: event.detail,
+    url: event.url || null,
+    ts: event.ts,
+  };
 }
 
 // deps ({ resolveTarget, fetchImpl }) is filled by tests only; production always takes the defaults.
@@ -223,7 +243,7 @@ async function sendToChannel(channel, event, deps = {}) {
     case "webhook_discord":
       return postWebhook(config.url, discordPayload(text), deps);
     case "webhook_generic":
-      return postWebhook(config.url, genericPayload({ event: event.kind, monitor: event.monitorName, customer: event.customerName || null, detail: event.detail, ts: event.ts }), deps);
+      return postWebhook(config.url, genericPayload(genericEvent(event)), deps);
     case "email":
       return sendEmail(config.to, title, text);
     default:
@@ -232,6 +252,6 @@ async function sendToChannel(channel, event, deps = {}) {
 }
 
 module.exports = {
-  sendToChannel, emailAvailable, buildMessage, smtpConfig, validateWebhookTarget, postWebhook, WEBHOOK_TIMEOUT_MS,
+  sendToChannel, emailAvailable, buildMessage, genericEvent, smtpConfig, validateWebhookTarget, postWebhook, WEBHOOK_TIMEOUT_MS,
   mailRoute, sendEmail, refreshCentralStatus, setCentralConfigured, startCentralStatusPolling,
 };

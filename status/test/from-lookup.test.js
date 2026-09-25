@@ -16,10 +16,11 @@ const { createApp } = require("../server");
 const db = getDb();
 
 async function withApp(fn) {
-  const server = createApp().listen(0, "127.0.0.1");
+  const app = createApp();
+  const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   try {
-    await fn(`http://127.0.0.1:${server.address().port}`);
+    await fn(`http://127.0.0.1:${server.address().port}`, app);
   } finally {
     server.close();
   }
@@ -52,7 +53,8 @@ test("SSL-Eintrag wird tls-Monitor mit Kunde, zweiter Aufruf liefert denselben",
     assert.equal(row.customer_id, custId);
     assert.equal(row.interval_seconds, 300);
     assert.ok(db.prepare("SELECT 1 FROM monitor_state WHERE monitor_id = ?").get(j1.monitor.id));
-    const r2 = await post(base, { host: "shop.example.org", type: "ssl" });
+    // Dubletten gelten je Kunde (Tiefe-Runde 2026-09-26) — derselbe Kunde bekommt denselben Monitor.
+    const r2 = await post(base, { host: "shop.example.org", type: "ssl", customerCentralId: "c-uuid-1" });
     assert.equal(r2.status, 200);
     const j2 = await r2.json();
     assert.equal(j2.existing, true);
@@ -100,17 +102,19 @@ test("from-device: legt einen ping-Monitor mit Kunde an, benennt ihn nach dem Ge
   // Eigener Name: "Muster GmbH" gehört schon dem SSL-Test oben (customers.name ist UNIQUE).
   const custId = db.prepare("INSERT INTO customers (name, central_id, active) VALUES ('Gerätekunde GmbH', 'c-uuid-2', 1)").run().lastInsertRowid;
   await withApp(async (base) => {
-    const r1 = await postDevice(base, { host: "10.0.0.9", deviceName: "SRV-01", customerCentralId: "c-uuid-2" });
+    // Öffentliche Adresse: private LAN-IPs lehnt die Route seit der Tiefe-Runde ab (a6-hygiene-routes.test.js).
+    const r1 = await postDevice(base, { host: "8.8.4.4", deviceName: "SRV-01", customerCentralId: "c-uuid-2" });
     assert.equal(r1.status, 201);
     const j1 = await r1.json();
     assert.equal(j1.monitor.name, "Ping SRV-01");
     const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(j1.monitor.id);
     assert.equal(row.kind, "ping");
-    assert.equal(row.target, "10.0.0.9");
+    assert.equal(row.target, "8.8.4.4");
     assert.equal(row.customer_id, custId);
     assert.ok(db.prepare("SELECT 1 FROM monitor_state WHERE monitor_id = ?").get(j1.monitor.id));
 
-    const r2 = await postDevice(base, { host: "10.0.0.9", deviceName: "SRV-01 (anders benannt)" });
+    // Dubletten gelten je Kunde — derselbe Kunde bekommt denselben Monitor zurück.
+    const r2 = await postDevice(base, { host: "8.8.4.4", deviceName: "SRV-01 (anders benannt)", customerCentralId: "c-uuid-2" });
     assert.equal(r2.status, 200);
     const j2 = await r2.json();
     assert.equal(j2.existing, true);
@@ -119,11 +123,12 @@ test("from-device: legt einen ping-Monitor mit Kunde an, benennt ihn nach dem Ge
 });
 
 test("from-device: ohne Gerätenamen heißt der Monitor nach dem Ziel, unbekannter Kunde bleibt leer", async () => {
-  await withApp(async (base) => {
-    const r = await postDevice(base, { host: "srv-02.intern", customerCentralId: "gibt-es-nicht" });
+  await withApp(async (base, app) => {
+    app.locals.resolveTarget = async () => "8.8.8.8"; // öffentlich auflösbar, ohne Netz im Test
+    const r = await postDevice(base, { host: "srv-02.example.org", customerCentralId: "gibt-es-nicht" });
     assert.equal(r.status, 201);
     const j = await r.json();
-    assert.equal(j.monitor.name, "Ping srv-02.intern");
+    assert.equal(j.monitor.name, "Ping srv-02.example.org");
     const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(j.monitor.id);
     assert.equal(row.customer_id, null);
   });

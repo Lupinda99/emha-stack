@@ -9,8 +9,11 @@ const { start: startScheduler, evaluateMonitor, acquire, release } = require("./
 const { runCheck, snapshotDns, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./lib/checkers");
 const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor, validateKindConfig, pickKnownConfigKeys } = require("./lib/kinds");
 const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
-const { summarizeMonitor, dailySeries } = require("./lib/availability");
-const { isInMaintenance, loadActiveWindows, windowIsActive } = require("./lib/maintenance");
+const { summarizeMonitor, summarizeMonitors, dailySeries, windowAvailability } = require("./lib/availability");
+const { loadActiveWindows, windowIsActive, isValidTimeZone, DEFAULT_TZ } = require("./lib/maintenance");
+const { fmtDateTime, fmtDate } = require("./lib/time");
+const { isBlockedIp, isBlockedHostname, resolveGuardedTarget, BlockedTargetError } = require("./lib/ssrf");
+const net = require("net");
 const { touchHeartbeat } = require("./lib/heartbeat");
 const { sendToChannel, emailAvailable, validateWebhookTarget, startCentralStatusPolling, mailRoute } = require("./lib/alerts");
 const { exposedMessage } = require("./lib/errors");
@@ -35,6 +38,25 @@ const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${DOMAIN}
 // speichert Hosts ohne Schema und Port. Ob das Ziel erlaubt ist, prüft der Checker beim Lauf.
 function isPlainHost(host) {
   return host.length > 0 && host.length <= 253 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host);
+}
+
+// Ein Ping-Ziel aus der Geräteakte: private/LAN-Adressen und intern-only Namen lassen sich vom
+// status-Server aus nicht anpingen (der Checker blockiert sie ohnehin, lib/checkers.js) — der
+// Monitor stünde dauerhaft auf „gestört". Ablehnend VOR dem Anlegen, mit klarer Meldung.
+// Liefert null (öffentlich erreichbar) oder die Meldung.
+const PRIVATE_TARGET_MESSAGE =
+  "Private oder nur intern erreichbare Adresse — status prüft aus dem Internet und kann dieses Gerät nicht anpingen. LAN-Geräte bitte über den RMM-Agenten überwachen.";
+async function privateTargetError(host, resolve = resolveGuardedTarget) {
+  const bare = host.replace(/^\[|\]$/g, "");
+  if (net.isIP(bare)) return isBlockedIp(bare) ? PRIVATE_TARGET_MESSAGE : null;
+  if (isBlockedHostname(bare.toLowerCase())) return PRIVATE_TARGET_MESSAGE;
+  try {
+    await resolve(bare);
+    return null;
+  } catch (err) {
+    if (err instanceof BlockedTargetError) return PRIVATE_TARGET_MESSAGE;
+    return `Ziel „${bare}“ ist öffentlich nicht auflösbar. LAN-Geräte bitte über den RMM-Agenten überwachen.`;
+  }
 }
 
 function createApp() {
@@ -88,6 +110,26 @@ function createApp() {
     next();
   }
 
+  // Kunde aus einer zentralen uuid für die internen Übernahme-Routen. Ohne Angabe oder ohne lokalen
+  // Treffer: null (Monitor ohne Kunde, wie bisher). Ein Kunde im Papierkorb wird abgelehnt statt
+  // still angenommen. `undefined` heißt: Antwort ist schon geschrieben.
+  function centralCustomer(raw, res) {
+    const centralId = String(raw || "").trim();
+    if (!centralId) return null;
+    const row = db.prepare("SELECT id, active FROM customers WHERE central_id = ?").get(centralId);
+    if (!row) return null;
+    if (!row.active) {
+      res.status(409).json({ error: "Kunde im Papierkorb" });
+      return undefined;
+    }
+    return row;
+  }
+  function findSameTarget(kind, target, customer) {
+    return db.prepare("SELECT id, name FROM monitors WHERE kind = ? AND lower(target) = ? AND customer_id IS ?").get(kind, target, customer ? customer.id : null) || null;
+  }
+  // Nur für Tests: ein Resolver ohne Netz (app.locals.resolveTarget = async () => "203.0.113.5").
+  app.locals.resolveTarget = undefined;
+
   // Übernahme aus der lookup-Watchlist (Ausbau-Playbook 2026-09-24, Paket F): ein Watchlist-Eintrag
   // wird zum dauerhaften Monitor. lookup prüft vorher, dass der Nutzer Admin ist (wie POST
   // /api/monitors hier). Doppelt anlegen gibt es nicht: gleiche Art + gleiches Ziel liefert den
@@ -99,10 +141,12 @@ function createApp() {
     if (!kind) return res.status(400).json({ error: "Unbekannter Typ" });
     const host = String(body.host || "").trim().toLowerCase();
     if (!isPlainHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
-    const existing = db.prepare("SELECT id, name FROM monitors WHERE kind = ? AND lower(target) = ?").get(kind, host);
+    const customer = centralCustomer(body.customerCentralId, res);
+    if (customer === undefined) return;
+    // Dubletten je Kunde, nicht kundenübergreifend: dieselbe Domain bei zwei Kunden sind zwei
+    // Monitore, sonst zeigte die Verknüpfung auf den Monitor des falschen Kunden.
+    const existing = findSameTarget(kind, host, customer);
     if (existing) return res.json({ monitor: existing, existing: true });
-    const centralId = String(body.customerCentralId || "").trim();
-    const customer = centralId ? db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId) : null;
     const name = `${kind === "tls" ? "Zertifikat" : "Domain-Ablauf"} ${host}`;
     const now = Date.now();
     const info = db
@@ -121,15 +165,18 @@ function createApp() {
   // `host` ist hier bewusst eine IP ODER ein Hostname (Ping-Monitore prüfen beides), anders als
   // …/from-lookup, das nur Hostnamen für TLS/Domain-Prüfungen kennt — deshalb keine isPlainHost-
   // Prüfung hier, nur "nicht leer, nicht zu lang".
-  app.post("/api/internal/monitors/from-device", requireConsoleSecret, express.json({ limit: "8kb" }), (req, res) => {
+  app.post("/api/internal/monitors/from-device", requireConsoleSecret, express.json({ limit: "8kb" }), async (req, res) => {
     const body = req.body || {};
     const host = String(body.host || "").trim();
-    if (!host || host.length > 253) return res.status(400).json({ error: "Ungültiges Ziel" });
+    if (!host || host.length > 253 || /\s/.test(host)) return res.status(400).json({ error: "Ungültiges Ziel" });
     const deviceName = String(body.deviceName || "").trim().slice(0, 200);
-    const existing = db.prepare("SELECT id, name FROM monitors WHERE kind = 'ping' AND lower(target) = ?").get(host.toLowerCase());
+    const customer = centralCustomer(body.customerCentralId, res);
+    if (customer === undefined) return;
+    // Dubletten je Kunde: 192.168.1.1 bei Kunde A und bei Kunde B sind zwei verschiedene Geräte.
+    const existing = findSameTarget("ping", host.toLowerCase(), customer);
     if (existing) return res.json({ monitor: existing, existing: true });
-    const centralId = String(body.customerCentralId || "").trim();
-    const customer = centralId ? db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId) : null;
+    const privateErr = await privateTargetError(host, app.locals.resolveTarget);
+    if (privateErr) return res.status(422).json({ error: privateErr, code: "private-target" });
     const name = `Ping ${deviceName || host}`;
     const now = Date.now();
     const info = db
@@ -230,7 +277,7 @@ function createApp() {
       items.push({
         kind: "backup",
         label: hb.name,
-        value: hb.last_beat_at ? `letztes Signal ${new Date(hb.last_beat_at).toLocaleString("de-DE")}` : "noch kein Signal",
+        value: hb.last_beat_at ? `letztes Signal ${fmtDateTime(hb.last_beat_at)}` : "noch kein Signal",
         url: `${PUBLIC_BASE_URL}/#/monitors?monitor=${hb.id}&customer=${encodeURIComponent(customer.central_id)}`,
         severity: hb.state === "down" ? "critical" : undefined,
       });
@@ -399,6 +446,36 @@ function createApp() {
   // geht hier durch — 404 "Nicht gefunden" bei unbekannter ID, 404 "Kunde im Papierkorb" bei einem
   // Monitor, dessen Kunde inzwischen inaktiv ist (ununterscheidbar von "existiert nicht" nach
   // außen wäre zwar denkbar, aber die eigene Meldung hilft der Oberfläche, es richtig zu erklären).
+  // Ablehnender Schritt für jede `customerId` aus einem Formular (Monitor, Wartungsfenster,
+  // Störungsmeldung, Statusseite): leer heißt „ohne Kunde", eine unbekannte ID ist 400 statt eines
+  // FK-Fehlers (500), ein Kunde im Papierkorb wird nicht angenommen. Rückgabe: Zahl, null oder
+  // undefined (Antwort ist geschrieben).
+  function checkedCustomerId(value, res) {
+    if (value == null || value === "") return null;
+    const id = Number(value);
+    const row = Number.isInteger(id) && id > 0 ? db.prepare("SELECT id, active FROM customers WHERE id = ?").get(id) : null;
+    if (!row) {
+      res.status(400).json({ error: "Unbekannter Kunde" });
+      return undefined;
+    }
+    if (!row.active) {
+      res.status(400).json({ error: "Kunde im Papierkorb" });
+      return undefined;
+    }
+    return row.id;
+  }
+  // Dasselbe für eine optionale Monitor-ID (Wartungsfenster, Alarmregeln).
+  function checkedMonitorId(value, res) {
+    if (value == null || value === "") return null;
+    const id = Number(value);
+    const row = Number.isInteger(id) && id > 0 ? db.prepare("SELECT id, customer_id FROM monitors WHERE id = ?").get(id) : null;
+    if (!row || !isCustomerVisible(db, row.customer_id)) {
+      res.status(400).json({ error: "Unbekannter Monitor" });
+      return undefined;
+    }
+    return row.id;
+  }
+
   function findVisibleMonitor(req, res) {
     const row = db.prepare("SELECT * FROM monitors WHERE id = ?").get(req.params.id);
     if (!row) {
@@ -412,24 +489,47 @@ function createApp() {
     return row;
   }
 
+  // Liste mit Filtern in SQL und optionaler Seitenbildung (`limit`/`offset`, dazu `q` für Name
+  // oder Ziel). Ohne `limit` kommen wie bisher alle Monitore — Auswahlfelder brauchen die ganze
+  // Liste; `summary=0` spart dort die Verfügbarkeit. Zustand und Verfügbarkeit werden gesammelt
+  // mit je einer Abfrage geholt, nicht acht Abfragen je Monitor (Audit A6, N+1).
   app.get("/api/monitors", (req, res) => {
-    let rows = db.prepare("SELECT * FROM monitors ORDER BY locked DESC, sort_order ASC, id ASC").all();
-    rows = filterVisibleRows(rows, inactiveCustomerIds(db));
-    if (req.query.kind) rows = rows.filter((r) => r.kind === req.query.kind);
-    if (req.query.locked != null) rows = rows.filter((r) => String(!!r.locked) === req.query.locked);
-    if (req.query.customerId) rows = rows.filter((r) => String(r.customer_id) === req.query.customerId);
-    const getState = db.prepare("SELECT * FROM monitor_state WHERE monitor_id = ?");
+    const where = [visibleCustomerSql("m.customer_id")];
+    const args = [];
+    if (req.query.kind) { where.push("m.kind = ?"); args.push(String(req.query.kind)); }
+    if (req.query.locked != null) where.push(req.query.locked === "true" ? "m.locked = 1" : "m.locked = 0");
+    if (req.query.customerId) { where.push("m.customer_id = ?"); args.push(Number(req.query.customerId)); }
+    const q = String(req.query.q || "").trim().toLowerCase().slice(0, 200);
+    if (q) {
+      const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      where.push("(lower(m.name) LIKE ? ESCAPE '\\' OR lower(COALESCE(m.target, '')) LIKE ? ESCAPE '\\')");
+      args.push(like, like);
+    }
+    const whereSql = where.join(" AND ");
+    const total = db.prepare(`SELECT COUNT(*) AS n FROM monitors m WHERE ${whereSql}`).get(...args).n;
+    const limit = req.query.limit != null ? Math.min(Math.max(Number(req.query.limit) || 50, 1), 500) : null;
+    const offset = limit != null ? Math.max(Number(req.query.offset) || 0, 0) : 0;
+    const rows = db
+      .prepare(`SELECT m.* FROM monitors m WHERE ${whereSql} ORDER BY m.locked DESC, m.sort_order ASC, m.id ASC${limit != null ? " LIMIT ? OFFSET ?" : ""}`)
+      .all(...args, ...(limit != null ? [limit, offset] : []));
+    const ids = rows.map((r) => r.id);
+    const stateById = new Map();
+    if (ids.length) {
+      for (const st of db.prepare(`SELECT * FROM monitor_state WHERE monitor_id IN (${ids.map(() => "?").join(",")})`).all(...ids)) stateById.set(st.monitor_id, st);
+    }
+    const withSummary = req.query.summary !== "0";
+    const availability = withSummary ? summarizeMonitors(db, ids) : new Map();
     // Einmal je Aufruf statt einmal je Zeile mit einer Abhängigkeit nachschlagen.
     const nameById = new Map(db.prepare("SELECT id, name FROM monitors").all().map((r) => [r.id, r.name]));
     const out = rows.map((r) => {
       const m = monitorRow(r);
       m.config = redactConfig(m.kind, m.config, { dropBaseline: true });
       m.dependsOnName = m.dependsOnId != null ? nameById.get(m.dependsOnId) || null : null;
-      m.state = stateRow(getState.get(r.id));
-      m.availability = summarizeMonitor(db, r.id);
+      m.state = stateRow(stateById.get(r.id));
+      m.availability = withSummary ? availability.get(r.id) : null;
       return m;
     });
-    res.json({ monitors: out });
+    res.json({ monitors: out, total, limit, offset });
   });
 
   app.get("/api/monitors/:id", (req, res) => {
@@ -477,6 +577,8 @@ function createApp() {
     // die Prüfung bleibt trotzdem hier, damit POST und PUT genau denselben Weg nehmen.
     const dependsOnCheck = validateDependsOn(db, null, req.body.dependsOnId);
     if (dependsOnCheck.error) return res.status(400).json({ error: dependsOnCheck.error });
+    const customerId = checkedCustomerId(req.body.customerId, res);
+    if (customerId === undefined) return;
     const now = Date.now();
     const kind = req.body.kind;
     // Ablehnender Schritt vor dem Persistieren: erst prüfen, dann auf die bekannten Schlüssel der
@@ -510,7 +612,7 @@ function createApp() {
         `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?)`
       )
-      .run(kind, String(req.body.name).trim(), req.body.customerId || null, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, now, now);
+      .run(kind, String(req.body.name).trim(), customerId, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, now, now);
     db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
     res.status(201).json({ id: info.lastInsertRowid });
   });
@@ -527,6 +629,8 @@ function createApp() {
     const dependsOnInput = req.body.dependsOnId !== undefined ? req.body.dependsOnId : row.depends_on_id;
     const dependsOnCheck = validateDependsOn(db, row.id, dependsOnInput);
     if (dependsOnCheck.error) return res.status(400).json({ error: dependsOnCheck.error });
+    const customerId = checkedCustomerId(req.body.customerId, res);
+    if (customerId === undefined) return;
     const existingConfig = JSON.parse(row.config || "{}");
     const configErr = validateKindConfig(row.kind, req.body.config);
     if (configErr) return res.status(400).json({ error: configErr });
@@ -559,7 +663,7 @@ function createApp() {
       `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, depends_on_id = ?, updated_at = ? WHERE id = ?`
     ).run(
       String(req.body.name).trim(),
-      req.body.customerId || null,
+      customerId,
       row.kind === "heartbeat" ? null : String(req.body.target).trim(),
       JSON.stringify(config),
       Math.round(Number(req.body.intervalSeconds) || row.interval_seconds),
@@ -576,7 +680,15 @@ function createApp() {
     const row = findVisibleMonitor(req, res);
     if (!row) return;
     if (row.locked) return res.status(403).json({ error: "Fest eingerichteter Monitor kann nicht gelöscht werden" });
-    db.prepare("DELETE FROM monitors WHERE id = ?").run(row.id);
+    // Ins Änderungslog, bevor die Zeile verschwindet — ohne Monitor-Bezug (monitor_id NULL), denn
+    // ON DELETE CASCADE nähme den Eintrag sonst gleich mit. Name, Art und Ziel stehen im Text.
+    const who = actor(req);
+    db.transaction(() => {
+      db.prepare("INSERT INTO alert_log (monitor_id, channel_id, kind, ts, success, detail) VALUES (NULL, NULL, 'deleted', ?, 1, ?)").run(
+        Date.now(), `Monitor „${row.name}“ (#${row.id}, ${row.kind}${row.target ? ` ${row.target}` : ""}) gelöscht von ${who.name} (${who.username})`
+      );
+      db.prepare("DELETE FROM monitors WHERE id = ?").run(row.id);
+    })();
     res.json({ ok: true });
   });
 
@@ -729,7 +841,7 @@ function createApp() {
        ON CONFLICT(monitor_id) DO UPDATE SET acked_by = excluded.acked_by, acked_by_name = excluded.acked_by_name,
          acked_at = excluded.acked_at, note = excluded.note, until = excluded.until`
     ).run(row.id, who.username, who.name, now, note, until);
-    logAlertAction(row.id, "ack", `quittiert von ${who.name} (${who.username})${until ? ` bis ${new Date(until).toISOString()}` : ""}${note ? ` — ${note}` : ""}`);
+    logAlertAction(row.id, "ack", `quittiert von ${who.name} (${who.username})${until ? ` bis ${fmtDateTime(until)}` : ""}${note ? ` — ${note}` : ""}`);
     res.json({ ok: true, ackedBy: who.username, ackedByName: who.name, ackedAt: now, until });
   });
 
@@ -921,8 +1033,8 @@ function createApp() {
     res.json({
       windows: rows.map((w) => ({
         id: w.id, monitorId: w.monitor_id, customerId: w.customer_id, title: w.title, kind: w.kind,
-        startTs: w.start_ts, endTs: w.end_ts, weekday: w.weekday, startMinute: w.start_minute, durationMinutes: w.duration_minutes,
-        active: windowIsActive({ kind: w.kind, startTs: w.start_ts, endTs: w.end_ts, weekday: w.weekday, startMinute: w.start_minute, durationMinutes: w.duration_minutes }, Date.now()),
+        startTs: w.start_ts, endTs: w.end_ts, weekday: w.weekday, startMinute: w.start_minute, durationMinutes: w.duration_minutes, tz: w.tz || "UTC",
+        active: windowIsActive({ kind: w.kind, startTs: w.start_ts, endTs: w.end_ts, weekday: w.weekday, startMinute: w.start_minute, durationMinutes: w.duration_minutes, tz: w.tz }, Date.now()),
       })),
     });
   });
@@ -936,12 +1048,19 @@ function createApp() {
     const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
     if (b.kind === "once" && (!Number.isFinite(b.startTs) || !Number.isFinite(b.endTs) || b.endTs <= b.startTs)) return res.status(400).json({ error: "Ungültiger Zeitraum" });
     if (b.kind === "weekly" && (!isInt(b.weekday, 0, 6) || !isInt(b.startMinute, 0, 1439) || !isInt(b.durationMinutes, 1, 7 * 24 * 60))) return res.status(400).json({ error: "Ungültige wöchentliche Angaben" });
+    // Wöchentliche Fenster in Ortszeit (Standard Europe/Berlin), per Intl gerechnet (lib/maintenance.js).
+    const tz = b.tz == null || b.tz === "" ? DEFAULT_TZ : String(b.tz);
+    if (!isValidTimeZone(tz)) return res.status(400).json({ error: "Unbekannte Zeitzone" });
+    const customerId = checkedCustomerId(b.customerId, res);
+    if (customerId === undefined) return;
+    const monitorId = checkedMonitorId(b.monitorId, res);
+    if (monitorId === undefined) return;
     const info = db
       .prepare(
-        `INSERT INTO maintenance_windows (monitor_id, customer_id, title, kind, start_ts, end_ts, weekday, start_minute, duration_minutes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO maintenance_windows (monitor_id, customer_id, title, kind, start_ts, end_ts, weekday, start_minute, duration_minutes, tz, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(b.monitorId || null, b.customerId || null, String(b.title).trim(), b.kind, b.startTs || null, b.endTs || null, b.weekday ?? null, b.startMinute ?? null, b.durationMinutes || null, Date.now());
+      .run(monitorId, customerId, String(b.title).trim(), b.kind, b.startTs || null, b.endTs || null, b.weekday ?? null, b.startMinute ?? null, b.durationMinutes || null, tz, Date.now());
     res.status(201).json({ id: info.lastInsertRowid });
   });
   app.delete("/api/maintenance/:id", requireAdmin, (req, res) => {
@@ -976,14 +1095,17 @@ function createApp() {
     const b = req.body || {};
     const inputErr = incidentInputError(b, { needsTitle: true });
     if (inputErr) return res.status(400).json({ error: inputErr });
+    const customerId = checkedCustomerId(b.customerId, res);
+    if (customerId === undefined) return;
     const now = Date.now();
-    const info = db.prepare("INSERT INTO manual_incidents (customer_id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(b.customerId || null, String(b.title).trim(), b.status, now, now);
+    const info = db.prepare("INSERT INTO manual_incidents (customer_id, title, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(customerId, String(b.title).trim(), b.status, now, now);
     db.prepare("INSERT INTO manual_incident_updates (incident_id, status, message, ts) VALUES (?, ?, ?, ?)").run(info.lastInsertRowid, b.status, b.message || null, now);
     res.status(201).json({ id: info.lastInsertRowid });
   });
   app.post("/api/incidents/manual/:id/updates", requireAdmin, (req, res) => {
     const incident = db.prepare("SELECT * FROM manual_incidents WHERE id = ?").get(req.params.id);
     if (!incident) return res.status(404).json({ error: "Nicht gefunden" });
+    if (!isCustomerVisible(db, incident.customer_id)) return res.status(404).json({ error: "Kunde im Papierkorb" });
     const b = req.body || {};
     const inputErr = incidentInputError(b, { needsTitle: false });
     if (inputErr) return res.status(400).json({ error: inputErr });
@@ -1068,11 +1190,45 @@ function createApp() {
   app.get("/api/alert-rules", requireAdmin, (req, res) => {
     res.json({ rules: db.prepare("SELECT id, monitor_id as monitorId, channel_id as channelId, escalate_after_minutes as escalateAfterMinutes, repeat_minutes as repeatMinutes FROM alert_rules ORDER BY id ASC").all() });
   });
+  // Ablehnender Schritt vor dem Speichern einer Regel (POST und PUT): Kanal muss existieren
+  // (sonst FK-Fehler/500), Monitor optional aber bekannt, Minuten ganzzahlig zwischen 1 und 7 Tagen
+  // (0 oder negativ hieße: Wiederholung in jedem Tick).
+  function ruleInput(b, res) {
+    const channelId = Number(b.channelId);
+    if (!Number.isInteger(channelId) || channelId <= 0 || !db.prepare("SELECT id FROM alert_channels WHERE id = ?").get(channelId)) {
+      res.status(400).json({ error: b.channelId ? "Unbekannter Kanal" : "Kanal erforderlich" });
+      return null;
+    }
+    const monitorId = checkedMonitorId(b.monitorId, res);
+    if (monitorId === undefined) return null;
+    const minutes = (value, label) => {
+      if (value == null || value === "") return null;
+      const n = Number(value);
+      if (!Number.isInteger(n) || n < 1 || n > 7 * 24 * 60) {
+        res.status(400).json({ error: `${label} muss eine ganze Zahl zwischen 1 und 10080 Minuten sein` });
+        return undefined;
+      }
+      return n;
+    };
+    const escalate = minutes(b.escalateAfterMinutes, "Eskalation");
+    if (escalate === undefined) return null;
+    const repeat = minutes(b.repeatMinutes, "Wiederholung");
+    if (repeat === undefined) return null;
+    return { channelId, monitorId, escalate, repeat };
+  }
   app.post("/api/alert-rules", requireAdmin, (req, res) => {
-    const b = req.body || {};
-    if (!b.channelId) return res.status(400).json({ error: "Kanal erforderlich" });
-    const info = db.prepare("INSERT INTO alert_rules (monitor_id, channel_id, escalate_after_minutes, repeat_minutes, created_at) VALUES (?, ?, ?, ?, ?)").run(b.monitorId || null, b.channelId, b.escalateAfterMinutes || null, b.repeatMinutes || null, Date.now());
+    const input = ruleInput(req.body || {}, res);
+    if (!input) return;
+    const info = db.prepare("INSERT INTO alert_rules (monitor_id, channel_id, escalate_after_minutes, repeat_minutes, created_at) VALUES (?, ?, ?, ?, ?)").run(input.monitorId, input.channelId, input.escalate, input.repeat, Date.now());
     res.status(201).json({ id: info.lastInsertRowid });
+  });
+  app.put("/api/alert-rules/:id", requireAdmin, (req, res) => {
+    const row = db.prepare("SELECT id FROM alert_rules WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const input = ruleInput(req.body || {}, res);
+    if (!input) return;
+    db.prepare("UPDATE alert_rules SET monitor_id = ?, channel_id = ?, escalate_after_minutes = ?, repeat_minutes = ? WHERE id = ?").run(input.monitorId, input.channelId, input.escalate, input.repeat, row.id);
+    res.json({ ok: true });
   });
   app.delete("/api/alert-rules/:id", requireAdmin, (req, res) => {
     db.prepare("DELETE FROM alert_rules WHERE id = ?").run(req.params.id);
@@ -1096,21 +1252,59 @@ function createApp() {
       })),
     });
   });
+  // Monitore einer Kunden-Statusseite: jeder muss existieren und darf keinem ANDEREN Kunden
+  // gehören als die Seite (Monitore ohne Kunde — gemeinsame Infrastruktur — sind erlaubt).
+  // Ablehnend vor dem Speichern; Rückgabe: bereinigte Liste oder null (Antwort ist geschrieben).
+  function pageMonitorsInput(list, pageCustomerId, res) {
+    if (list == null) return [];
+    if (!Array.isArray(list) || list.length > 200) {
+      res.status(400).json({ error: "Ungültige Monitorliste" });
+      return null;
+    }
+    const out = [];
+    const seen = new Set();
+    for (const entry of list) {
+      const id = Number(entry && typeof entry === "object" ? entry.monitorId : entry);
+      const m = Number.isInteger(id) && id > 0 ? db.prepare("SELECT id, customer_id FROM monitors WHERE id = ?").get(id) : null;
+      if (!m) {
+        res.status(400).json({ error: "Unbekannter Monitor" });
+        return null;
+      }
+      if (pageCustomerId != null && m.customer_id != null && m.customer_id !== pageCustomerId) {
+        res.status(400).json({ error: "Monitor gehört zu einem anderen Kunden als die Statusseite" });
+        return null;
+      }
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const displayName = entry && typeof entry === "object" && entry.displayName ? String(entry.displayName).trim().slice(0, 200) : null;
+      out.push({ id, displayName });
+    }
+    return out;
+  }
   app.post("/api/public-pages", requireAdmin, (req, res) => {
     const b = req.body || {};
     if (!b.title) return res.status(400).json({ error: "Titel erforderlich" });
+    const customerId = checkedCustomerId(b.customerId, res);
+    if (customerId === undefined) return;
+    const monitors = pageMonitorsInput(b.monitorIds, customerId, res);
+    if (!monitors) return;
     const token = crypto.randomBytes(20).toString("hex");
-    const info = db
-      .prepare("INSERT INTO public_pages (customer_id, token, title, show_operator_logo, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(b.customerId || null, token, String(b.title).trim(), b.showOperatorLogo === false ? 0 : 1, Date.now());
-    const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
-    for (const m of b.monitorIds || []) insertM.run(info.lastInsertRowid, m.monitorId ?? m, m.displayName || null);
-    res.status(201).json({ id: info.lastInsertRowid, token });
+    const pageId = db.transaction(() => {
+      const info = db
+        .prepare("INSERT INTO public_pages (customer_id, token, title, show_operator_logo, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(customerId, token, String(b.title).trim(), b.showOperatorLogo === false ? 0 : 1, Date.now());
+      const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
+      for (const m of monitors) insertM.run(info.lastInsertRowid, m.id, m.displayName);
+      return info.lastInsertRowid;
+    })();
+    res.status(201).json({ id: pageId, token });
   });
   app.put("/api/public-pages/:id", requireAdmin, (req, res) => {
     const row = db.prepare("SELECT * FROM public_pages WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const b = req.body || {};
+    const monitors = b.monitorIds ? pageMonitorsInput(b.monitorIds, row.customer_id, res) : null;
+    if (b.monitorIds && !monitors) return;
     // `revoked` unangetastet lassen, wenn dieser PUT es gar nicht mitschickt (z. B. ein Aufruf, der
     // nur die Logo-Einstellung ändert) — sonst würde er eine widerrufene Seite nebenbei wieder
     // freigeben.
@@ -1120,10 +1314,12 @@ function createApp() {
       b.showOperatorLogo === undefined ? row.show_operator_logo : b.showOperatorLogo ? 1 : 0,
       row.id
     );
-    if (b.monitorIds) {
-      db.prepare("DELETE FROM public_page_monitors WHERE public_page_id = ?").run(row.id);
-      const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
-      for (const m of b.monitorIds) insertM.run(row.id, m.monitorId ?? m, m.displayName || null);
+    if (monitors) {
+      db.transaction(() => {
+        db.prepare("DELETE FROM public_page_monitors WHERE public_page_id = ?").run(row.id);
+        const insertM = db.prepare("INSERT INTO public_page_monitors (public_page_id, monitor_id, display_name) VALUES (?, ?, ?)");
+        for (const m of monitors) insertM.run(row.id, m.id, m.displayName);
+      })();
     }
     res.json({ ok: true });
   });
@@ -1148,6 +1344,9 @@ function createApp() {
         // Ein einzeln verlinkter Monitor kann an einem anderen (inzwischen inaktiven) Kunden hängen
         // als die Seite selbst — auch der verschwindet, statt Daten eines Papierkorb-Kunden zu zeigen.
         if (!m || !isCustomerVisible(db, m.customer_id)) return null;
+        // Altbestand aus der Zeit vor der Prüfung beim Speichern: ein Monitor eines ANDEREN Kunden
+        // erscheint nie auf einer Kundenseite.
+        if (page.customer_id != null && m.customer_id != null && m.customer_id !== page.customer_id) return null;
         const s = getState.get(m.id);
         return { name: l.displayName || m.name, state: s ? s.state : "unknown", availability: summarizeMonitor(db, m.id), dailyBars: dailySeries(db, m.id, 90) };
       })
@@ -1155,8 +1354,10 @@ function createApp() {
     const customerIncidents = page.customer_id
       ? db.prepare("SELECT id, title, status, created_at as createdAt FROM manual_incidents WHERE customer_id = ? AND status != 'resolved' ORDER BY created_at DESC").all(page.customer_id)
       : [];
+    // Kundenweite Fenster nur bei einer Seite MIT Kunde — `null === null` hätte einer Seite ohne
+    // Kunde sonst alle monitorbezogenen Fenster aller Kunden gezeigt (Audit A6).
     const maintenance = loadActiveWindows(db)
-      .filter((w) => w.customerId === page.customer_id || monitorLinks.some((l) => l.monitorId === w.monitorId))
+      .filter((w) => (page.customer_id != null && w.monitorId == null && w.customerId === page.customer_id) || (w.monitorId != null && monitorLinks.some((l) => l.monitorId === w.monitorId)))
       .map((w) => ({ title: w.title, active: windowIsActive(w, Date.now()) }));
     const customerCentral = page.customer_id ? db.prepare("SELECT central_id FROM customers WHERE id = ?").get(page.customer_id) : null;
     res.json({
@@ -1205,7 +1406,7 @@ function createApp() {
     for (const id of monitorIds) {
       const m = db.prepare("SELECT * FROM monitors WHERE id = ?").get(id);
       if (!m) continue;
-      const availabilityPercent = require("./lib/availability").windowAvailability(db, id, fromTs, toTs);
+      const availabilityPercent = windowAvailability(db, id, fromTs, toTs);
       const incidents = db
         .prepare("SELECT started_at as startedAt, resolved_at as resolvedAt, cause, consequence_of_id as consequenceOfId FROM incidents WHERE monitor_id = ? AND started_at < ? AND (resolved_at IS NULL OR resolved_at > ?) ORDER BY started_at ASC")
         .all(id, toTs, fromTs)
@@ -1235,7 +1436,8 @@ function createApp() {
       return res.status(400).json({ error: "customerId oder monitorId erforderlich" });
     }
     const monitors = slaReportData(monitorIds, fromTs, toTs);
-    const periodLabel = `${new Date(fromTs).toLocaleDateString("de-DE")} – ${new Date(toTs).toLocaleDateString("de-DE")}`;
+    // `to` ist exklusiv (Beginn des Folgetags bzw. Folgemonats) — angezeigt wird der letzte Tag.
+    const periodLabel = `${fmtDate(fromTs)} – ${fmtDate(toTs - 1)}`;
     const report = { customerName, periodLabel, generatedAt: Date.now(), monitors };
     if (req.query.format === "pdf") return renderSlaPdf(res, report, { branding: await branding.load(customerCentralId).catch(() => null), drawLogos });
     res.json(report);

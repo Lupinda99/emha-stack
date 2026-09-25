@@ -7,6 +7,7 @@ const dns = require("dns").promises;
 const { Agent, request: undiciRequest } = require("undici");
 const { execFile } = require("child_process");
 const { resolveGuardedTarget, BlockedTargetError } = require("./ssrf");
+const { fmtDate } = require("./time");
 // Die fünf Domain-/Mail-Checker liegen je in einem eigenen Modul unter checkers/ — sie sind
 // deutlich umfangreicher als die fünf Basisprüfungen hier und laden bewusst keine npm-Pakete,
 // damit ihre Tests ohne node_modules laufen.
@@ -239,7 +240,7 @@ async function checkTls(target, config = {}) {
       const warnDays = config.tlsWarnDays ?? 21;
       const up = daysRemaining > 0;
       const detail = up
-        ? `gültig bis ${new Date(cert.valid_to).toLocaleDateString("de-DE")} (noch ${daysRemaining} Tage)`
+        ? `gültig bis ${fmtDate(cert.valid_to)} (noch ${daysRemaining} Tage)`
         : `abgelaufen seit ${Math.abs(daysRemaining)} Tagen`;
       resolve({ up, latencyMs: Date.now() - startedAt, detail, meta: { daysRemaining, warn: up && daysRemaining <= warnDays, validTo: cert.valid_to } });
     });
