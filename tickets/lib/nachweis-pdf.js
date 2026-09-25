@@ -309,6 +309,14 @@ function positionAmount(hours, hourlyRate, billable) {
   return Math.round(hours * hourlyRate * 100) / 100;
 }
 
+// Doppelabrechnung (Tiefe-Audit A3): Zeit unter einem Stundenpaket oder einer Flatrate ist mit dem
+// Vertrag bezahlt — sie steht mit Betrag 0 und „im Vertrag enthalten" im Export, auch wenn der
+// Vertrag einen Stundensatz (für Mehrstunden) trägt. Nur Einzelabrechnung bepreist jede Minute.
+// Ein Vertrag ohne Art (Altdaten, Testberichte) gilt wie bisher als Einzelabrechnung.
+function pricesTime(contract) {
+  return !!contract && (contract.kind == null || contract.kind === "einzelabrechnung");
+}
+
 function invoicePositions(report) {
   const contractsById = new Map((report.contracts || []).map((c) => [c.id, c]));
   const groups = [];
@@ -317,10 +325,11 @@ function invoicePositions(report) {
     const rates = new Set();
     for (const entry of g.entries) {
       const contract = entry.contractId != null ? contractsById.get(entry.contractId) : null;
-      const rate = contract && contract.hourlyRate ? contract.hourlyRate : null;
+      const included = !!contract && !pricesTime(contract);
+      const rate = !included && contract && contract.hourlyRate ? contract.hourlyRate : null;
       const billed = g.billable ? entry.billedMinutes : 0;
       const hours = billed / 60;
-      const amount = positionAmount(hours, rate, g.billable);
+      const amount = included ? 0 : positionAmount(hours, rate, g.billable);
       group.positions.push({
         activityType: g.code,
         contractId: contract ? contract.id : null,
@@ -336,6 +345,7 @@ function invoicePositions(report) {
         hourlyRate: g.billable ? rate : null,
         amount,
         billable: g.billable,
+        included: g.billable && included,
         km: entry.km != null ? entry.km : null,
       });
       if (g.billable && rate) rates.add(rate);
@@ -364,7 +374,7 @@ function invoiceCsv(report) {
         p.contractName,
         `T-${p.ticketNumber}`,
         fmtDay(p.workedOn),
-        p.description + (p.billable ? "" : " (ohne Berechnung)"),
+        p.description + (!p.billable ? " (ohne Berechnung)" : p.included ? " (im Vertrag enthalten)" : ""),
         p.subjectName,
         LOCATION_WORDS[p.location] || p.location,
         p.minutes,

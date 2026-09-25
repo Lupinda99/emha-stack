@@ -668,6 +668,8 @@ function validateBulk(body) {
     const customerId = posInt(b.customerId);
     if (customerId == null) return { error: "Ungültiger Kunde" };
     changes.customerId = customerId;
+    // Bestehende, nicht abgerechnete Zeiten/Material ziehen nur mit, wenn ausdrücklich gewählt.
+    if (b.moveEntries === true) changes.moveEntries = true;
   }
   for (const key of ["addTagId", "removeTagId"]) {
     if (!given(b[key])) continue;

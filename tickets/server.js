@@ -926,15 +926,20 @@ function createApp() {
     return { changed: true, resolvedNow };
   }
 
-  // Vertrag für ein neues Ticket: explizit gewählt (muss zum Kunden gehören) oder der erste
-  // aktive Vertrag des Kunden, sonst keiner (dann gilt der Standard-SLA).
-  function resolveContract(customerId, contractId) {
+  // Vertrag für ein neues Ticket: explizit gewählt (muss zum Kunden gehören) oder automatisch der
+  // erste GÜLTIGE aktive Vertrag des Kunden, sonst keiner (dann gilt der Standard-SLA). Gültig heißt:
+  // kein Ablaufdatum oder eines ab heute (Tiefe-Audit A3: vorher bekamen neue Tickets SLA und
+  // Kontingent eines abgelaufenen Vertrags). Bei mehreren gewinnt wie bisher der älteste.
+  // Ausdrücklich gewählt bleibt auch ein abgelaufener Vertrag möglich.
+  function resolveContract(customerId, contractId, now = Date.now()) {
     if (contractId) {
       const c = q.contract.get(contractId);
       if (!c || c.customer_id !== customerId) return { error: "Vertrag gehört nicht zu diesem Kunden" };
       return { contract: c };
     }
-    const c = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 ORDER BY id ASC LIMIT 1").get(customerId);
+    const c = db.prepare(
+      "SELECT * FROM contracts WHERE customer_id = ? AND active = 1 AND (renews_at IS NULL OR renews_at = '' OR renews_at >= ?) ORDER BY id ASC LIMIT 1"
+    ).get(customerId, todayIso(now));
     return { contract: c || null };
   }
 
@@ -2522,23 +2527,77 @@ function createApp() {
     const due = contractChanged
       ? computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults() })
       : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at };
-    db.transaction(() => {
+    const u = authUser(req);
+    const moved = db.transaction(() => {
       db.prepare(
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
            sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?`
       ).run(val.customerId, contractId, val.title, val.description, val.category, val.reporterName, val.reporterEmail, val.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
-      // Zeiteinträge tragen Kunde und Vertrag denormalisiert (Leistungsnachweis, Kontingent) — sie
-      // folgen dem Ticket, sonst zählte die Zeit beim alten Kunden weiter.
-      if (val.customerId !== row.customer_id || contractId !== row.contract_id) {
-        db.prepare("UPDATE time_entries SET customer_id = ?, contract_id = ? WHERE ticket_id = ?").run(val.customerId, contractId, row.id);
-      }
-      // Materialien tragen nur den Kunden denormalisiert (keinen Vertrag) — folgen genauso.
-      if (val.customerId !== row.customer_id) {
-        db.prepare("UPDATE ticket_materials SET customer_id = ? WHERE ticket_id = ?").run(val.customerId, row.id);
-      }
+      // Zeiteinträge und Material tragen Kunde (Zeiten auch den Vertrag) denormalisiert. Sie wurden
+      // früher bei jedem Wechsel ALLE umgeschrieben — auch vergangene Perioden, Kontingent und
+      // Nachweise änderten sich rückwirkend (Tiefe-Audit A3). Jetzt gilt der neue Kunde/Vertrag nur
+      // für NEUE Einträge; bestehende ziehen nur mit, wenn ausdrücklich gewählt (moveEntries), und
+      // auch dann nur die noch nicht abgerechneten.
+      const out = entryMoveOutcome(row.id, { customerId: val.customerId, contractId, customerChanged: val.customerId !== row.customer_id, contractChanged, move: req.body && req.body.moveEntries === true });
+      addTicketChangedEvent(row, { ...val, contractId }, { actor: u.username, now, moved: out });
+      return out;
     })();
-    res.json({ ok: true });
+    res.json({ ok: true, moved });
   });
+
+  // Bestehende Zeiten und Material bei einem Kunden-/Vertragswechsel: nur mit ausdrücklicher Wahl,
+  // nur offene (nicht abgerechnete). Liefert die Zahlen für Verlauf und Antwort. In der Transaktion
+  // des Aufrufers.
+  function entryMoveOutcome(ticketId, { customerId, contractId, customerChanged, contractChanged, move }) {
+    const open = entryOpenSql();
+    const count = (sql) => db.prepare(sql).get(ticketId).n;
+    const pending = {
+      times: customerChanged || contractChanged ? count(`SELECT COUNT(*) AS n FROM time_entries WHERE ticket_id = ?${open}`) : 0,
+      materials: customerChanged ? count(`SELECT COUNT(*) AS n FROM ticket_materials WHERE ticket_id = ?${open}`) : 0,
+    };
+    if (!move) return { times: 0, materials: 0, left: pending };
+    const times = customerChanged || contractChanged
+      ? db.prepare(`UPDATE time_entries SET customer_id = ?, contract_id = ? WHERE ticket_id = ?${open}`).run(customerId, contractId, ticketId).changes
+      : 0;
+    const materials = customerChanged
+      ? db.prepare(`UPDATE ticket_materials SET customer_id = ? WHERE ticket_id = ?${open}`).run(customerId, ticketId).changes
+      : 0;
+    return { times, materials, left: { times: 0, materials: 0 } };
+  }
+  // „Offen" = noch keinem Abrechnungslauf zugeordnet. Bis es Abrechnungsläufe gibt, ist alles offen.
+  function entryOpenSql() {
+    return "";
+  }
+
+  // Verlaufseintrag für PUT /api/tickets/:id (Tiefe-Audit A3: Änderungen an Kunde, Vertrag, Titel,
+  // Beschreibung, Melder und Fälligkeit waren nicht nachvollziehbar). Die Beschreibung steht nur als
+  // „geändert" drin — ihr Text kann lang sein und steht ohnehin in der Akte.
+  function addTicketChangedEvent(before, after, { actor, now, moved }) {
+    const changes = {};
+    const diff = (key, from, to) => {
+      if ((from ?? null) !== (to ?? null)) changes[key] = { from: from ?? null, to: to ?? null };
+    };
+    if (before.customer_id !== after.customerId) changes.kunde = { from: customerName(before.customer_id), to: customerName(after.customerId) };
+    if ((before.contract_id || null) !== (after.contractId || null)) {
+      const name = (id) => (id ? (q.contract.get(id) || {}).name || `#${id}` : null);
+      changes.vertrag = { from: name(before.contract_id), to: name(after.contractId) };
+    }
+    diff("titel", before.title, after.title);
+    if ((before.description || "") !== (after.description || "")) changes.beschreibung = true;
+    diff("kategorie", before.category || null, after.category || null);
+    diff("melder", before.reporter_name || null, after.reporterName || null);
+    diff("melderMail", before.reporter_email || null, after.reporterEmail || null);
+    diff("faellig", before.due_at || null, after.dueAt || null);
+    if (!Object.keys(changes).length) return;
+    const payload = { felder: changes };
+    if (changes.kunde || changes.vertrag) {
+      payload.zeitenMitgenommen = moved.times;
+      payload.materialMitgenommen = moved.materials;
+      payload.zeitenGeblieben = moved.left.times;
+      payload.materialGeblieben = moved.left.materials;
+    }
+    addEvent(before.id, actor, "ticket_changed", payload, now);
+  }
 
   // Folgen einer Änderung NACH dem Commit, für PATCH und „Schon erledigt" beim Anlegen gleich:
   // Gelöst-Mail an den Melder (nur wenn Versand eingerichtet und Melder-Adresse da — das prüft
@@ -2879,15 +2938,18 @@ function createApp() {
           touched = true;
         }
         if (changes.customerId != null && changes.customerId !== row.customer_id) {
-          // Kundenwechsel: wie in PUT /api/tickets/:id fällt der Vertrag weg (er gehört dem alten
-          // Kunden), die SLA-Fristen werden aus dem Standard neu gerechnet, und die Zeiteinträge
-          // ziehen mit — sonst zählte die Zeit weiter beim alten Kunden.
+          // Kundenwechsel: der Vertrag fällt weg (er gehört dem alten Kunden), die SLA-Fristen
+          // werden aus dem Standard neu gerechnet. Bestehende Zeiten und Material bleiben beim
+          // bisherigen Kunden, außer moveEntries ist gewählt — dann nur die offenen (wie PUT).
           const due = computeDueDates({ createdAt: row.created_at, priority: row.priority, contract: null, defaults: slaDefaults() });
           db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
             .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
-          db.prepare("UPDATE time_entries SET customer_id = ?, contract_id = NULL WHERE ticket_id = ?").run(changes.customerId, row.id);
-          db.prepare("UPDATE ticket_materials SET customer_id = ? WHERE ticket_id = ?").run(changes.customerId, row.id);
-          addEvent(row.id, u.username, "customer", { from: row.customer_id, to: changes.customerId, bulk: true }, now);
+          const out = entryMoveOutcome(row.id, { customerId: changes.customerId, contractId: null, customerChanged: true, contractChanged: true, move: !!changes.moveEntries });
+          addEvent(row.id, u.username, "customer", {
+            from: row.customer_id, to: changes.customerId, bulk: true,
+            von: customerName(row.customer_id), nach: customerName(changes.customerId),
+            zeitenMitgenommen: out.times, materialMitgenommen: out.materials, zeitenGeblieben: out.left.times, materialGeblieben: out.left.materials,
+          }, now);
           touched = true;
         }
         if (changes.addTagId) {

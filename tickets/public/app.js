@@ -1426,6 +1426,14 @@ function wireBulkBar(scope) {
       "Jetzt anwenden"
     );
     if (!ok) return;
+    // Kundenwechsel: bestehende Zeiten/Material bleiben ohne ausdrückliche Wahl beim bisherigen
+    // Kunden (abgerechnete ziehen nie mit).
+    if (customerId && window.stackDialog) {
+      body.moveEntries = await window.stackDialog.confirm(
+        "Sollen bestehende, noch nicht abgerechnete Tätigkeiten und Materialien zum neuen Kunden mitgehen? Ohne Mitnahme bleiben sie beim bisherigen Kunden; neue Einträge gehen immer auf den neuen.",
+        { title: "Tätigkeiten und Material", confirmLabel: "Mitnehmen", cancelLabel: "Beim bisherigen Kunden lassen" }
+      ) === true;
+    }
     try {
       const r = await api("/api/tickets/bulk", { method: "POST", body });
       flash(`${r.changed} von ${r.requested} Ticket(s) geändert.`, r.changed === 0 ? "warn" : "ok");
@@ -1730,6 +1738,10 @@ async function openTicketDialog(existing, template, prefill) {
           <p class="hint">Das Ticket wird mit dieser Tätigkeit angelegt und gleich auf „Gelöst“ gesetzt.</p>
         </div>
       </div>`}
+      ${existing ? `<div class="stack hidden" id="tf-move-wrap">
+        <label class="check"><input type="checkbox" id="tf-move"> Bestehende, noch nicht abgerechnete Tätigkeiten und Material mitnehmen</label>
+        <p class="hint">Ohne Haken bleiben sie beim bisherigen Kunden bzw. Vertrag (Kontingent und Nachweise vergangener Monate ändern sich nicht). Neue Einträge gehen immer auf den neuen.</p>
+      </div>` : ""}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
@@ -1744,6 +1756,15 @@ async function openTicketDialog(existing, template, prefill) {
   const typeSel = overlay.querySelector("#tfa-type");
   let typeTouched = false;
   typeSel?.addEventListener("change", () => { typeTouched = true; });
+  // Bearbeiten: die Mitnahme-Wahl erscheint erst, wenn Kunde oder Vertrag wirklich wechseln.
+  const moveWrap = overlay.querySelector("#tf-move-wrap");
+  const syncMoveChoice = () => {
+    if (!moveWrap) return;
+    const changed = String(customerSel.value) !== String(t.customerId) || (contractSel.value && String(contractSel.value) !== String(t.contractId || ""));
+    moveWrap.classList.toggle("hidden", !changed);
+  };
+  customerSel.addEventListener("change", syncMoveChoice);
+  contractSel.addEventListener("change", syncMoveChoice);
 
   async function loadContractOptions() {
     const cid = customerSel.value;
@@ -1874,6 +1895,8 @@ async function openTicketDialog(existing, template, prefill) {
       dueAt: dueVal ? new Date(dueVal + "T17:00:00").getTime() : null,
     };
     if (existing) {
+      const move = overlay.querySelector("#tf-move");
+      if (move && move.checked && !overlay.querySelector("#tf-move-wrap").classList.contains("hidden")) body.moveEntries = true;
       await api(`/api/tickets/${existing.id}`, { method: "PUT", body });
       overlay.remove();
       render();
@@ -2021,6 +2044,26 @@ function timelineHtml(t, mode, eventText) {
 // änderbar). Hauptspalte: Beschreibung → Tätigkeiten → Kommunikation → eingeklappt Checkliste,
 // Anhänge, Verknüpfte Tickets, Verlauf. Seitenspalte schmal: Melder/Details, SLA, Wissen, Runbook,
 // Statuslink.
+// Kunden-/Vertragswechsel: was an Zeiten und Material mitging oder beim bisherigen Kunden blieb.
+function entryMoveText(p) {
+  const parts = [];
+  if (p.zeitenMitgenommen) parts.push(`${p.zeitenMitgenommen} Tätigkeit(en) mitgenommen`);
+  if (p.materialMitgenommen) parts.push(`${p.materialMitgenommen} Material mitgenommen`);
+  if (p.zeitenGeblieben) parts.push(`${p.zeitenGeblieben} Tätigkeit(en) beim bisherigen Kunden/Vertrag geblieben`);
+  if (p.materialGeblieben) parts.push(`${p.materialGeblieben} Material beim bisherigen Kunden geblieben`);
+  return parts.length ? ` (${parts.join(", ")})` : "";
+}
+const TICKET_FIELD_LABELS = { kunde: "Kunde", vertrag: "Vertrag", titel: "Titel", kategorie: "Kategorie", melder: "Melder", melderMail: "Melder-E-Mail", faellig: "Fällig" };
+function ticketChangedText(p) {
+  const f = p.felder || {};
+  const parts = Object.keys(TICKET_FIELD_LABELS).filter((k) => f[k]).map((k) => {
+    const show = (v) => (v == null || v === "" ? "—" : k === "faellig" ? fmtDate(v) : String(v));
+    return `${TICKET_FIELD_LABELS[k]}: ${show(f[k].from)} → ${show(f[k].to)}`;
+  });
+  if (f.beschreibung) parts.push("Beschreibung geändert");
+  return `Ticket bearbeitet: ${parts.join("; ") || "ohne sichtbare Änderung"}${entryMoveText(p)}`;
+}
+
 function eventTextFor(e) {
   const p = e.payload || {};
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
@@ -2034,7 +2077,8 @@ function eventTextFor(e) {
   if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
   if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
   if (e.kind === "public_reply") return p.quelle === "portal" ? `Antwort über das Kundenportal${p.author ? ` (${p.author})` : ""}` : "Antwort des Melders über den Statuslink";
-  if (e.kind === "customer") return "Kunde geändert";
+  if (e.kind === "customer") return `Kunde geändert${p.von || p.nach ? `: ${p.von || "—"} → ${p.nach || "—"}` : ""}${entryMoveText(p)}`;
+  if (e.kind === "ticket_changed") return ticketChangedText(p);
   if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
   if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
   if (e.kind === "mail_in") return "Aus einer E-Mail angelegt";

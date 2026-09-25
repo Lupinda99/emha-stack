@@ -281,11 +281,11 @@ test("Unbekannte API-Pfade liefern JSON-404, unbekannte Seiten die App", async (
   assert.match(page.headers.get("content-type"), /text\/html/);
 });
 
-test("Ticket zu anderem Kunden verschieben: Zeiteinträge folgen (Leistungsnachweis, Kontingent)", async () => {
+test("Ticket zu anderem Kunden verschieben mit moveEntries: offene Zeiteinträge folgen (Leistungsnachweis, Kontingent)", async () => {
   const today = new Date().toISOString().slice(0, 10);
   const other = await call("POST", "/api/customers", { body: { name: "Umzug AG" } });
   const otherId = other.data.id;
-  const moved = await call("PUT", `/api/tickets/${ticketId}`, { body: { customerId: otherId, title: "Drucker druckt nicht" } });
+  const moved = await call("PUT", `/api/tickets/${ticketId}`, { body: { customerId: otherId, title: "Drucker druckt nicht", moveEntries: true } });
   assert.equal(moved.status, 200);
   let t = (await call("GET", `/api/tickets/${ticketId}`)).data;
   assert.equal(t.customerId, otherId);
@@ -297,7 +297,7 @@ test("Ticket zu anderem Kunden verschieben: Zeiteinträge folgen (Leistungsnachw
   assert.equal(repOld.totals.minutes, 0);
   assert.equal((await call("GET", `/api/contracts/${contractId}`)).data.usage.minutesUsed, 0);
   // Zurück: der erste aktive Vertrag des Kunden greift wieder, auch für die Zeiteinträge.
-  await call("PUT", `/api/tickets/${ticketId}`, { body: { customerId, title: "Drucker druckt nicht" } });
+  await call("PUT", `/api/tickets/${ticketId}`, { body: { customerId, title: "Drucker druckt nicht", moveEntries: true } });
   t = (await call("GET", `/api/tickets/${ticketId}`)).data;
   assert.equal(t.contractId, contractId);
   assert.equal((await call("GET", `/api/contracts/${contractId}`)).data.usage.minutesUsed, 90);

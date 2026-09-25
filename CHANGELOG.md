@@ -291,6 +291,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **tickets** Rechnungs-CSV bepreiste Zeit unter Stundenpaket und Flatrate mit dem Stundensatz des
+  Vertrags (Doppelabrechnung); jetzt Betrag 0 „im Vertrag enthalten“, nur Einzelabrechnung
+  bepreist Zeit (Tiefe-Audit A3).
+- **tickets** Kunden- oder Vertragswechsel am Ticket (Bearbeiten und Massenaktion) schrieb alle
+  bestehenden Zeiteinträge um, auch vergangener Perioden. Jetzt gilt der neue Kunde/Vertrag für neue
+  Einträge; bestehende, nicht abgerechnete ziehen nur mit, wenn im Dialog ausdrücklich gewählt
+  (`moveEntries`). Der Verlauf nennt, was mitging und was blieb.
+- **tickets** Neue Tickets bekommen keinen abgelaufenen Vertrag mehr automatisch (Ablaufdatum vor
+  heute); ausdrücklich gewählt bleibt es möglich.
+- **tickets** `PUT /api/tickets/:id` schreibt einen Verlaufseintrag „Ticket bearbeitet“ mit den
+  geänderten Feldern (Kunde, Vertrag, Titel, Beschreibung, Kategorie, Melder, Fälligkeit).
 - **status** Verfügbarkeit/SLA: `compact()` addierte stündlich den ganzen 30-Tage-Rohbestand erneut
   auf die Stundenwerte, und ein SLA-Bericht für einen vergangenen Zeitraum las nur die noch
   vorhandenen Rohzeilen. Jetzt mit Wasserstand (`meta.compacted_until`); Migration 10 repariert die

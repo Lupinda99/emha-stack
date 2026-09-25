@@ -88,10 +88,10 @@ test("Bulk: Tag hinzufügen und wieder entfernen", async () => {
   assert.equal((await call("GET", `/api/tickets/${ids[0]}`)).data.tags.length, 0);
 });
 
-test("Bulk: Kundenwechsel zieht Vertrag und Zeiteinträge mit, unbekannter Kunde ist 404", async () => {
+test("Bulk: Kundenwechsel mit moveEntries zieht Vertrag und offene Zeiteinträge mit, unbekannter Kunde ist 404", async () => {
   await call("POST", `/api/tickets/${ids[2]}/time`, { body: { minutes: 30, description: "Fernwartung" } });
   assert.equal((await call("POST", "/api/tickets/bulk", { body: { ticketIds: [ids[2]], customerId: 999999 } })).status, 404);
-  const r = await call("POST", "/api/tickets/bulk", { body: { ticketIds: [ids[2]], customerId: otherCustomerId } });
+  const r = await call("POST", "/api/tickets/bulk", { body: { ticketIds: [ids[2]], customerId: otherCustomerId, moveEntries: true } });
   assert.equal(r.status, 200);
   const t = (await call("GET", `/api/tickets/${ids[2]}`)).data;
   assert.equal(t.customerId, otherCustomerId);
