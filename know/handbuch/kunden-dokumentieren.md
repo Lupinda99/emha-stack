@@ -47,7 +47,11 @@ zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)). Von dort le
 an, druckst ein Etikett oder lässt das Gerät überwachen.
 
 **Alle Geräte** zeigt die Geräte eines Kunden oder aller Kunden in einer Liste, mit offenen
-Tickets, offenen Patches, Überwachung und Garantie.
+Tickets, offenen Patches, Überwachung und Garantie. Die Liste über alle Kunden kommt seitenweise
+(100 je Seite); Suche (Name, IP, Seriennummer, Kunde) und Filter (Typ, Standort, Agent online oder
+offline, offener Alarm, Neustart ausstehend, nur mit Problemen) gelten für den ganzen Bestand und
+stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen kannst. Die Kacheln
+der RMM-Übersicht (Agenten, Offline, Alerts, Neustart ausstehend) führen direkt dorthin.
 
 # Schränke und Netzwerkplan
 

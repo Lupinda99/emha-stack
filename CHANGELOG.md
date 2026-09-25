@@ -19,6 +19,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **doku** RMM-Check-Engine: Messwert-Checks zählen Messungen statt Minuten (eine CPU-Spitze
+  reicht nicht mehr für einen Alarm), veraltete Messwerte (älter als 15 min) ergeben den Zustand
+  „unbekannt“ statt eines Dauer-Alarms; ein Alarm bei unbekanntem Zustand schließt nach 24 h von
+  selbst. Zustände werden nur bei Änderung und gesammelt in einer Anweisung geschrieben
+  (Migration `035_check_state_samples.sql`: `rmm_check_state.last_sample_at`, `unknown_since`).
+- **doku** „Alle Geräte“ kundenübergreifend seitenweise vom Server statt fester 500 Zeilen: Suche
+  (Name, IP, Seriennummer, Kunde) und Filter (Typ, Standort, Agent online/offline/ohne, offener
+  Alarm, Neustart ausstehend, nur mit Problemen) über den ganzen Bestand, in der Adresse
+  gespeichert. Die KPI-Kacheln der RMM-Übersicht verlinken auf die passend gefilterte Liste statt
+  auf sich selbst; die Kundentabelle bekommt die Spalte „Ohne Gerät“.
 - **shared** `.view-header` auf schmalen Bildschirmen: kein Leerraum mehr zwischen Einleitung und
   Aktionsknopf (die Flex-Basis von 18rem wirkte in der Spalte als Höhe).
 
@@ -227,6 +237,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **doku** RMM: Alarme öffnen sich wieder, wenn der Fehler nach abgelaufener Unterdrückung oder
+  nach manuellem Auflösen weiter besteht (vorher erst nach einer Erholung); dasselbe in der
+  SNMP-Schleife, die beim Auflösen jetzt auch einen Verlaufseintrag schreibt und einen USV-Alarm
+  nicht mehr schließt, nur weil das Gerät gerade nicht antwortet.
+- **doku** RMM: Ein Check mit kundeneigenem Behebungsskript lässt sich nicht mehr auf einen anderen
+  Kunden oder „alle Kunden“ umstellen (klare Meldung, Behebung zuerst entfernen); zusätzlich reiht
+  `command-queue` kein kundeneigenes Skript auf dem Gerät eines anderen Kunden ein.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte
