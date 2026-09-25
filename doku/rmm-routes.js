@@ -160,6 +160,23 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     return { remediation: step };
   }
 
+  // Passt eine GESPEICHERTE Behebung (Schritt aus prepareRemediation) zum Kunden des Checks?
+  // Fehlertext oder null. customerId null = Check für alle Kunden.
+  async function remediationScopeError(step, customerId) {
+    let owner = null, what = "";
+    if (step.type === "RUN_SCRIPT") {
+      const v = (await pool.query(
+        `SELECT s.customer_id, s.name FROM rmm_script_versions v JOIN rmm_scripts s ON s.id = v.script_id WHERE v.id = $1`,
+        [Number(step.params?.versionId)])).rows[0];
+      if (v && v.customer_id) { owner = v.customer_id; what = `das kundeneigene Skript „${v.name}“`; }
+    }
+    if (!owner && step.catalogCustomerId) { owner = step.catalogCustomerId; what = "ein kundeneigenes Katalogpaket"; }
+    if (!owner || owner === customerId) return null;
+    const name = (await pool.query(`SELECT name FROM customers WHERE id = $1`, [owner])).rows[0]?.name || `#${owner}`;
+    return `Die Behebung nutzt ${what} von „${name}“. ${customerId === null ? "Für alle Kunden" : "Bei einem anderen Kunden"} ` +
+      `liefe es auf fremden Geräten. Entferne zuerst die Behebung oder wähle ein Skript, das allen Kunden gehört.`;
+  }
+
   app.post("/api/rmm/checks", async (req, res) => {
     if (!requirePermission(req, res, "rmm.checks.edit")) return;
     const c = checkBody(req);
@@ -198,6 +215,12 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       const rem = await prepareRemediation(req, c.remediation, c.customer_id);
       if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
       remediation = rem.remediation;
+    } else if (remediation && (cur.customer_id ?? null) !== (c.customer_id ?? null)) {
+      // Tiefe-Runde R2: der Kunde wechselt (auch auf "alle"), die gespeicherte Behebung bleibt.
+      // Ein kundeneigenes Skript oder Katalogpaket liefe danach auf fremden Geräten — ablehnen,
+      // nicht still entfernen: der Nutzer soll wissen, dass die Behebung dann fehlt.
+      const scopeErr = await remediationScopeError(remediation, c.customer_id);
+      if (scopeErr) return res.status(400).json({ error: scopeErr });
     }
     const { rows } = await pool.query(
       `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8, remediation=$9 WHERE id=$1 RETURNING *`,

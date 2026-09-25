@@ -88,30 +88,55 @@ async function withLock(pool, key, fn) {
   }
 }
 
+// Zustand je Check×Gerät nur schreiben, wenn er sich geändert hat, und dann gesammelt in EINER
+// Anweisung über unnest() (Tiefe-Runde R2): vorher ein UPSERT je Check×Gerät und Minute, bei
+// 1.500 Geräten × 15 Checks ~22.000 Anweisungen pro Minute — fast alle ohne Änderung.
+const STATE_BATCH = 5000;
+async function writeStates(db, rows) {
+  for (let i = 0; i < rows.length; i += STATE_BATCH) {
+    const part = rows.slice(i, i + STATE_BATCH);
+    await db.query(
+      `INSERT INTO rmm_check_state (check_id, general_device_id, consecutive_failures, last_value, last_evaluated_at, last_sample_at, unknown_since)
+       SELECT c, d, f, v, now(), s, u
+         FROM unnest($1::int[], $2::int[], $3::int[], $4::text[], $5::timestamptz[], $6::timestamptz[]) AS x(c, d, f, v, s, u)
+       ON CONFLICT (check_id, general_device_id) DO UPDATE
+         SET consecutive_failures = EXCLUDED.consecutive_failures, last_value = EXCLUDED.last_value,
+             last_evaluated_at = now(), last_sample_at = EXCLUDED.last_sample_at, unknown_since = EXCLUDED.unknown_since`,
+      [part.map((r) => r.checkId), part.map((r) => r.deviceId), part.map((r) => r.failures), part.map((r) => r.value),
+       part.map((r) => r.sampleAt), part.map((r) => r.unknownSince)]
+    );
+  }
+}
+
 // Ein Durchlauf: alle aktiven Checks gegen alle Geräte. Rückgabe: Zähler fürs Log.
-async function runChecks(pool, { logAudit } = {}) {
+async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
   return withLock(pool, LOCK_CHECKS, async (client) => {
     const started = Date.now();
-    const now = new Date();
-    const [snapshots, checkRows, stateRows] = await Promise.all([
+    const now = nowOverride || new Date();
+    const [snapshots, checkRows, stateRows, aliveRows] = await Promise.all([
       loadSnapshots(pool, null),
       client.query(`SELECT * FROM rmm_checks WHERE enabled`),
       client.query(`SELECT * FROM rmm_check_state`),
+      // Lebende Alarme (höchstens einer je Check×Gerät, idx_alerts_live_unique) samt Behebung —
+      // für Wiederöffnen, Auflösen und die Eskalation (Kap. 71) in EINER Abfrage.
+      client.query(
+        `SELECT al.id, al.check_id, al.general_device_id, al.status, al.suppressed_until, al.escalated_at,
+                al.remediation_command_id, c.status AS command_status, c.finished_at AS command_finished_at
+           FROM rmm_alerts al LEFT JOIN rmm_commands c ON c.id = al.remediation_command_id
+          WHERE al.status IN ('open', 'acknowledged', 'suppressed') AND al.check_id IS NOT NULL`),
     ]);
     const state = new Map(stateRows.rows.map((s) => [`${s.check_id}:${s.general_device_id}`, s]));
-    let opened = 0, resolved = 0, evaluated = 0;
+    const aliveAlerts = new Map(aliveRows.rows.map((a) => [`${a.check_id}:${a.general_device_id}`, a]));
+    let opened = 0, reopened = 0, resolved = 0, evaluated = 0;
+    // Geänderte Zustände, je Check×Gerät höchstens einmal (zwei SNMP-Ziele können am selben
+    // dokumentierten Gerät hängen — ON CONFLICT darf dieselbe Zeile nicht zweimal treffen).
+    const dirty = new Map();
 
     // Skript-Checks (Kap. 66): die Ergebnisse der letzten Prüfläufe in EINER Abfrage.
     const lastIds = stateRows.rows.map((s) => s.last_command_id).filter(Boolean);
     const scriptRuns = new Map(lastIds.length
       ? (await client.query(`SELECT id, status, exit_code, output, finished_at FROM rmm_commands WHERE id = ANY($1::uuid[])`, [lastIds])).rows.map((r) => [r.id, r])
       : []);
-    // Offene Alerts mit Behebung — für die Eskalation, wenn die Behebung nichts gebracht hat (Kap. 71).
-    const remediated = new Map((await client.query(
-      `SELECT al.id, al.check_id, al.general_device_id, al.escalated_at, c.status AS command_status, c.finished_at AS command_finished_at
-         FROM rmm_alerts al LEFT JOIN rmm_commands c ON c.id = al.remediation_command_id
-        WHERE al.status IN ('open', 'acknowledged') AND al.remediation_command_id IS NOT NULL`)).rows
-      .map((a) => [`${a.check_id}:${a.general_device_id}`, a]));
     // Was nach dem COMMIT passieren soll: Befehle einreihen (Prüfskripte, Behebungen). Erst nach
     // dem COMMIT, damit der geweckte Long-Poll des Agenten die Zeile auch sieht.
     const actions = [];
@@ -125,6 +150,82 @@ async function runChecks(pool, { logAudit } = {}) {
       expired = await expireStaleCommands(client);
     } catch (err) {
       console.error("Abgelaufene Befehle aufräumen fehlgeschlagen:", err.message);
+    }
+
+    // Ein Check×Gerät: Urteil → Schritt → Alarm. Gemeinsam für Agenten-Geräte und SNMP-Ziele.
+    // target: { deviceId, customerId, name, agentId, metrics } (agentId/metrics nur bei Agenten).
+    async function apply(check, target, v) {
+      evaluated++;
+      const key = `${check.id}:${target.deviceId}`;
+      const st = state.get(key);
+      const alive = aliveAlerts.get(key) || null;
+      // Ältere Zeilen (vor Migration 035) kennen last_sample_at nicht. Beim Prüfskript war bis
+      // dahin last_evaluated_at die Marke für "schon ausgewertet".
+      const prevSample = st?.last_sample_at || (check.type === "script_check" ? st?.last_evaluated_at : null);
+      const prev = st ? { failures: st.consecutive_failures, value: st.last_value, sampleAt: prevSample, unknownSince: st.unknown_since } : null;
+      const step = checks.stepCheck(prev, v, {
+        threshold: check.failure_threshold, now,
+        alive: alive ? { status: alive.status, suppressedUntil: alive.suppressed_until } : null,
+      });
+      if (step.changed || !st) {
+        dirty.set(key, { checkId: check.id, deviceId: target.deviceId, failures: step.state.failures, value: step.state.value,
+          sampleAt: step.state.sampleAt, unknownSince: step.state.unknownSince });
+      }
+      const audit = (action, detail) => logAudit && logAudit(client, { customerId: target.customerId, entityType: "rmm_alerts",
+        entityName: target.name, action, deviceId: target.deviceId, agentId: target.agentId || undefined, detail, actor: "system" });
+
+      if (step.action === "open" || step.action === "reopen") {
+        const res = step.action === "reopen"
+          // Unterdrückung abgelaufen, Fehler besteht: derselbe Alarm wird wieder offen (opened_at
+          // neu, damit die Benachrichtigung ihn als frisch erkennt, lib/alert-notifier.js).
+          ? await client.query(
+            `UPDATE rmm_alerts SET status = 'open', suppressed_until = NULL, opened_at = now(), detail = $2
+              WHERE id = $1 AND status = 'suppressed' RETURNING id`,
+            [alive.id, `Wert: ${v.value}`])
+          // Kein lebender Alarm (nie einer oder von Hand aufgelöst): ein neuer.
+          : await client.query(
+            `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (check_id, general_device_id) WHERE status IN ('open', 'acknowledged', 'suppressed') DO NOTHING
+             RETURNING id`,
+            [target.customerId, target.deviceId, target.name, check.id, check.name, `Wert: ${v.value}`, check.severity]);
+        if (res.rowCount > 0) {
+          if (step.action === "reopen") reopened++; else opened++;
+          await audit(step.action === "reopen" ? "alert-reopened" : "alert-opened",
+            `${check.name} (${check.severity}): ${v.value}${step.action === "reopen" ? " — Unterdrückung abgelaufen, Problem besteht weiter" : ""}`);
+          // Kap. 71: Check → Behebung. Ob sie läuft, entscheiden Feature Flag und Richtlinie des
+          // Geräts (nach dem COMMIT, in runActions). SNMP-Ziele haben keinen Agenten.
+          if (check.remediation && target.agentId) actions.push({ kind: "remediation", check, dev: target.dev, alertId: res.rows[0].id });
+        }
+      } else if (step.action === "persist" && alive && alive.remediation_command_id && alive.status !== "suppressed") {
+        // Alarm steht. Hat die Behebung ihr Ergebnis und der Check scheitert zwei Messungen
+        // später immer noch, wird eskaliert (Kap. 71: "fehlgeschlagen → escalation") — einmal.
+        // Nur auf eine Messung NACH der Behebung hin (Review 2026-09-23, Befund 7).
+        const fresh = check.type === "script_check" ||
+          (target.metrics?.collected_at && alive.command_finished_at &&
+           new Date(target.metrics.collected_at) > new Date(alive.command_finished_at));
+        if (fresh && !alive.escalated_at && ["success", "failed", "warning", "expired"].includes(alive.command_status) &&
+            step.state.failures >= check.failure_threshold + 2) {
+          await client.query(
+            `UPDATE rmm_alerts SET severity = 'critical', escalated_at = now(),
+                    detail = detail || ' — automatische Behebung ohne Erfolg (' || $2 || ')' WHERE id = $1`,
+            [alive.id, alive.command_status]);
+          alive.escalated_at = now;
+          await audit("alert-escalated", `${check.name}: Behebung ${alive.command_status}, Problem besteht weiter → kritisch`);
+        }
+      } else if (step.action === "resolve" || step.action === "resolve-unknown") {
+        const unknown = step.action === "resolve-unknown";
+        const upd = await client.query(
+          `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'auto'${unknown ? ", detail = detail || $2" : ""}
+            WHERE id = $1 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
+          unknown ? [alive.id, " — geschlossen: Zustand seit über 24 h unbekannt (keine aktuellen Messwerte)"] : [alive.id]);
+        if (upd.rowCount > 0) {
+          resolved++;
+          await audit("alert-resolved", unknown
+            ? `${check.name}: Zustand unbekannt (${v.value}) — automatisch geschlossen`
+            : `${check.name}: wieder in Ordnung (${v.value})`);
+        }
+      }
     }
 
     await client.query("BEGIN");
@@ -145,83 +246,18 @@ async function runChecks(pool, { logAudit } = {}) {
             if ((!st?.next_due_at || new Date(st.next_due_at) <= now) && (!last || lastDone)) {
               actions.push({ kind: "script-check", check, dev });
             }
-            // Urteilen nur über ein NEUES Ergebnis — sonst zählte derselbe Fehlschlag jede Minute
-            // erneut gegen die Fehlerschwelle. Abgelaufene/abgebrochene Läufe sind kein Urteil
-            // über das Gerät (es war aus), nur über den Lauf. "warning" gehört mit ins Urteil,
-            // sonst bliebe ein alter Fehler-Alarm für ein jetzt nur noch warnendes Skript offen
-            // stehen — checks.js entscheidet dann, dass eine Warnung keinen Fehler-Alarm ist.
+            // Abgelaufene/abgebrochene Läufe sind kein Urteil über das Gerät (es war aus), nur
+            // über den Lauf. Ob das Ergebnis neu ist, entscheidet stepCheck() über finished_at.
             if (!last || !lastDone || !["success", "failed", "warning"].includes(last.status)) continue;
-            if (st?.last_evaluated_at && last.finished_at && new Date(last.finished_at) <= new Date(st.last_evaluated_at)) continue;
             scriptResult = last;
           }
-          evaluated++;
-          const { failed, value } = checks.evaluateCheck(check, { metrics: dev.metrics, agent: dev.agent, now, scriptResult });
-          const prev = st?.consecutive_failures || 0;
-          const next = checks.nextState(prev, failed, check.failure_threshold);
-          await client.query(
-            `INSERT INTO rmm_check_state (check_id, general_device_id, consecutive_failures, last_value, last_evaluated_at)
-             VALUES ($1, $2, $3, $4, now())
-             ON CONFLICT (check_id, general_device_id) DO UPDATE
-               SET consecutive_failures = EXCLUDED.consecutive_failures, last_value = EXCLUDED.last_value, last_evaluated_at = now()`,
-            [check.id, dev.id, next.failures, value]
-          );
-          if (next.openAlert) {
-            // Ein unterdrückter Alert, dessen Frist abgelaufen ist, wird wieder geöffnet statt verdoppelt.
-            const reopened = await client.query(
-              `UPDATE rmm_alerts SET status = 'open', suppressed_until = NULL, opened_at = now(), detail = $3
-                WHERE check_id = $1 AND general_device_id = $2 AND status = 'suppressed' AND (suppressed_until IS NULL OR suppressed_until < now())
-                RETURNING id`,
-              [check.id, dev.id, `Wert: ${value}`]
-            );
-            const ins = reopened.rowCount > 0 ? reopened : await client.query(
-              `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity)
-               VALUES ($1, $2, $3, $4, $5, $6, $7)
-               ON CONFLICT (check_id, general_device_id) WHERE status IN ('open', 'acknowledged', 'suppressed') DO NOTHING
-               RETURNING id`,
-              [dev.customer_id, dev.id, dev.name, check.id, check.name, `Wert: ${value}`, check.severity]
-            );
-            if (ins.rowCount > 0) {
-              opened++;
-              if (logAudit) await logAudit(client, { customerId: dev.customer_id, entityType: "rmm_alerts", entityName: dev.name,
-                action: "alert-opened", deviceId: dev.id, agentId: dev.agent.id, detail: `${check.name} (${check.severity}): ${value}`, actor: "system" });
-              // Kap. 71: Check → Behebung. Ob sie läuft, entscheiden Feature Flag und Richtlinie
-              // des Geräts (nach dem COMMIT, in runActions).
-              if (check.remediation) actions.push({ kind: "remediation", check, dev, alertId: ins.rows[0].id });
-            }
-          } else if (failed && prev >= check.failure_threshold) {
-            // Alert steht schon. Hat die Behebung ihr Ergebnis und der Check scheitert zwei Runden
-            // später immer noch, wird eskaliert (Kap. 71: "fehlgeschlagen → escalation") — einmal.
-            const rem = remediated.get(`${check.id}:${dev.id}`);
-            // Nur auf FRISCHE Daten hin (Review 2026-09-23, Befund 7): Checks laufen jede Minute,
-            // Messwerte kommen alle fünf. Ohne diese Bedingung wurde ein Dienst, den die Behebung
-            // längst gestartet hatte, auf Grund des alten "Stopped" als kritisch eskaliert.
-            const fresh = check.type === "script_check" ||
-              (dev.metrics && dev.metrics.collected_at && rem && rem.command_finished_at &&
-               new Date(dev.metrics.collected_at) > new Date(rem.command_finished_at));
-            if (rem && fresh && !rem.escalated_at && ["success", "failed", "warning", "expired"].includes(rem.command_status) && next.failures >= check.failure_threshold + 2) {
-              await client.query(
-                `UPDATE rmm_alerts SET severity = 'critical', escalated_at = now(),
-                        detail = detail || ' — automatische Behebung ohne Erfolg (' || $2 || ')' WHERE id = $1`,
-                [rem.id, rem.command_status]);
-              if (logAudit) await logAudit(client, { customerId: dev.customer_id, entityType: "rmm_alerts", entityName: dev.name,
-                action: "alert-escalated", deviceId: dev.id, agentId: dev.agent.id, detail: `${check.name}: Behebung ${rem.command_status}, Problem besteht weiter → kritisch`, actor: "system" });
-            }
-          } else if (next.resolveAlert) {
-            const upd = await client.query(
-              `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'auto'
-                WHERE check_id = $1 AND general_device_id = $2 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
-              [check.id, dev.id]
-            );
-            if (upd.rowCount > 0) {
-              resolved++;
-              if (logAudit) await logAudit(client, { customerId: dev.customer_id, entityType: "rmm_alerts", entityName: dev.name,
-                action: "alert-resolved", deviceId: dev.id, agentId: dev.agent.id, detail: `${check.name}: wieder in Ordnung (${value})`, actor: "system" });
-            }
-          }
+          const v = checks.verdict(check, { metrics: dev.metrics, agent: dev.agent, now, scriptResult });
+          await apply(check, { deviceId: dev.id, customerId: dev.customer_id, name: dev.name, agentId: dev.agent.id, metrics: dev.metrics, dev }, v);
         }
       }
       // SNMP-Checks (Agent 2.6): je eingerichtetem SNMP-Ziel statt je Agenten-Gerät. Zustand und
-      // Alarm hängen am dokumentierten Gerät des Ziels — dieselbe Tabelle, dieselbe Schwellenlogik.
+      // Alarm hängen am dokumentierten Gerät des Ziels — dieselbe Tabelle, dieselbe Logik wie oben
+      // (Wiederöffnen, Frische, Audit beim Auflösen; Tiefe-Runde R2).
       const snmpChecks = checkRows.rows.filter((c) => checks.SNMP_TYPES.includes(c.type));
       if (snmpChecks.length) {
         const targets = (await client.query(
@@ -232,45 +268,19 @@ async function runChecks(pool, { logAudit } = {}) {
         for (const check of snmpChecks) {
           for (const t of targets) {
             if (check.customer_id !== null && check.customer_id !== t.customer_id) continue;
-            evaluated++;
-            const { failed, value } = checks.evaluateSnmp(check, t.collected_at ? { ok: t.ok, error: t.error, collected_at: t.collected_at, data: t.data } : null, now);
-            const st = state.get(`${check.id}:${t.general_device_id}`);
-            const prev = st?.consecutive_failures || 0;
-            const next = checks.nextState(prev, failed, check.failure_threshold);
-            await client.query(
-              `INSERT INTO rmm_check_state (check_id, general_device_id, consecutive_failures, last_value, last_evaluated_at)
-               VALUES ($1, $2, $3, $4, now())
-               ON CONFLICT (check_id, general_device_id) DO UPDATE
-                 SET consecutive_failures = EXCLUDED.consecutive_failures, last_value = EXCLUDED.last_value, last_evaluated_at = now()`,
-              [check.id, t.general_device_id, next.failures, value]);
-            if (next.openAlert) {
-              const ins = await client.query(
-                `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)
-                 ON CONFLICT (check_id, general_device_id) WHERE status IN ('open', 'acknowledged', 'suppressed') DO NOTHING RETURNING id`,
-                [t.customer_id, t.general_device_id, t.device_name, check.id, check.name, `Wert: ${value}`, check.severity]);
-              if (ins.rowCount > 0) {
-                opened++;
-                if (logAudit) await logAudit(client, { customerId: t.customer_id, entityType: "rmm_alerts", entityName: t.device_name,
-                  action: "alert-opened", deviceId: t.general_device_id, detail: `${check.name} (${check.severity}): ${value}`, actor: "system" });
-              }
-            } else if (next.resolveAlert) {
-              const upd = await client.query(
-                `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'auto'
-                  WHERE check_id = $1 AND general_device_id = $2 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
-                [check.id, t.general_device_id]);
-              if (upd.rowCount > 0) resolved++;
-            }
+            const v = checks.snmpVerdict(check, t.collected_at ? { ok: t.ok, error: t.error, collected_at: t.collected_at, data: t.data } : null, now);
+            await apply(check, { deviceId: t.general_device_id, customerId: t.customer_id, name: t.device_name, agentId: null, metrics: null }, v);
           }
         }
       }
+      await writeStates(client, [...dirty.values()]);
       await client.query("COMMIT");
     } catch (e) {
       await client.query("ROLLBACK").catch(() => {});
       throw e;
     }
     const enqueued = await runActions(client, actions, { logAudit, now });
-    return { evaluated, opened, resolved, expired, enqueued, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
+    return { evaluated, written: dirty.size, opened, reopened, resolved, expired, enqueued, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
   });
 }
 

@@ -1,0 +1,188 @@
+// Check-Engine und "Alle Geräte" gegen eine Wegwerf-Datenbank (Tiefe-Runde R2/R3, 2026-09-26):
+// runChecks() zählt Messungen statt Minuten, schreibt nur bei Änderung, öffnet Alarme wieder,
+// schließt sie bei "unbekannt" nach 24 h; PATCH eines Checks mit kundeneigener Behebung auf einen
+// anderen Kunden wird abgelehnt; die Geräteliste filtert und blättert auf dem Server.
+// Läuft nur mit TEST_DB=1 (siehe test-db.js).
+"use strict";
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { enabled, freshDb } = require("./test-db");
+
+if (!enabled) {
+  test("check-engine-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
+} else {
+  const express = require("express");
+  const rmmMonitor = require("./rmm-monitor");
+  const { queryDeviceFileItemsAllCustomers } = require("./device-file-routes");
+  let db, server, base;
+  const audit = [];
+
+  before(async () => {
+    db = await freshDb();
+    const app = express();
+    app.use(express.json());
+    ["get", "post", "put", "patch", "delete"].forEach((method) => {
+      const original = app[method].bind(app);
+      app[method] = (routePath, ...handlers) =>
+        original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
+    });
+    require("./rmm-routes").register(app, {
+      pool: db.pool, requirePermission: () => true, hasPermission: () => true,
+      logAudit: async () => {}, currentUser: () => "tester", isAdminReq: () => true,
+    });
+    await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
+    base = `http://127.0.0.1:${server.address().port}`;
+  });
+  after(async () => {
+    await new Promise((r) => server.close(r));
+    await db.drop();
+  });
+
+  const q = (sql, params) => db.pool.query(sql, params);
+  const logAudit = async (_db, e) => { audit.push(e); };
+  const run = () => rmmMonitor.runChecks(db.pool, { logAudit });
+
+  let seq = 0;
+  async function device(customerId, name, extra = {}) {
+    seq += 1;
+    const d = (await q(`INSERT INTO general_devices (customer_id, name, geraetetyp, ip_adresse, serial, warranty_until)
+                        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [customerId, name, extra.kind || "Client", extra.ip || "", extra.serial || "", extra.warranty || ""])).rows[0].id;
+    let agentId = null;
+    if (extra.agent !== false) {
+      agentId = (await q(
+        `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, service_mode, last_seen_at, last_heartbeat_at, heartbeat_state)
+         VALUES ($1, $2, $3, $4, 'active', true, $5, $5, $6) RETURNING id`,
+        [customerId, d, name, `hash-${seq}`, extra.seen === undefined ? new Date() : extra.seen, extra.heartbeatState || ""])).rows[0].id;
+    }
+    return { id: d, agentId };
+  }
+  const metric = (dev, cpu, minutesAgo = 0) => q(
+    `INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent) VALUES ($1, $2, now() - ($3 || ' minutes')::interval, $4)`,
+    [dev.id, dev.agentId, String(minutesAgo), cpu]);
+  // Nur die Alarme des eigenen Checks — Migration 011 legt globale Standard-Checks an, die hier mitlaufen.
+  const alerts = (dev, checkId) => q(`SELECT * FROM rmm_alerts WHERE general_device_id = $1 AND check_id = $2 ORDER BY id`, [dev.id, checkId]).then((r) => r.rows);
+  const stateOf = (checkId, dev) => q(`SELECT * FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [checkId, dev.id]).then((r) => r.rows[0]);
+
+  test("Messwert-Check: dieselbe Messung zählt einmal, Alarm nach zwei neuen Messungen, kein Schreiben ohne Änderung", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Zählen GmbH') RETURNING id`)).rows[0].id;
+    const dev = await device(c, "PC-ZAEHLEN");
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
+                            VALUES ($1, 'CPU hoch', 'cpu_percent', '{"greaterThan":90}', 'warning', 2) RETURNING id`, [c])).rows[0].id;
+    await metric(dev, 99, 2);
+    await run();
+    assert.equal((await stateOf(check, dev)).consecutive_failures, 1);
+    const r2 = await run();
+    await run();
+    assert.equal((await stateOf(check, dev)).consecutive_failures, 1, "keine neue Messung → kein Zählerschritt");
+    assert.equal(r2.written, 0, "nichts geändert → nichts geschrieben");
+    assert.equal((await alerts(dev, check)).length, 0);
+    await metric(dev, 99, 0);
+    await run();
+    const [a] = await alerts(dev, check);
+    assert.equal(a.status, "open");
+
+    // Von Hand auflösen: dieselbe Messung öffnet nichts, die nächste Fehl-Messung einen neuen Alarm.
+    await q(`UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'tester' WHERE id = $1`, [a.id]);
+    await run();
+    assert.equal((await alerts(dev, check)).filter((x) => x.status === "open").length, 0);
+    await q(`UPDATE rmm_device_metrics SET collected_at = collected_at - interval '1 minute' WHERE general_device_id = $1`, [dev.id]);
+    await metric(dev, 98, 0);
+    await run();
+    const after = await alerts(dev, check);
+    assert.equal(after.length, 2);
+    assert.equal(after[1].status, "open");
+
+    // Unterdrückung abgelaufen, Fehler besteht → derselbe Alarm wieder offen, mit Audit.
+    await q(`UPDATE rmm_alerts SET status = 'suppressed', suppressed_until = now() - interval '1 minute' WHERE id = $1`, [after[1].id]);
+    await run();
+    assert.equal((await alerts(dev, check))[1].status, "open");
+    assert.ok(audit.some((e) => e.action === "alert-reopened" && e.deviceId === dev.id));
+  });
+
+  test("Gerät aus: Zustand unbekannt, Alarm bleibt, nach 24 h unbekannt automatisch geschlossen", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Aus GmbH') RETURNING id`)).rows[0].id;
+    const dev = await device(c, "PC-AUS", { seen: new Date(Date.now() - 60 * 60000) });
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
+                            VALUES ($1, 'CPU hoch', 'cpu_percent', '{"greaterThan":90}', 'warning', 1) RETURNING id`, [c])).rows[0].id;
+    await metric(dev, 99, 40);   // älter als 15 min → unbekannt
+    await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, severity) VALUES ($1, $2, 'PC-AUS', $3, 'CPU hoch', 'warning')`, [c, dev.id, check]);
+    await run();
+    const st = await stateOf(check, dev);
+    assert.ok(st.unknown_since, "unknown_since gesetzt");
+    assert.match(st.last_value, /unbekannt/);
+    assert.equal((await alerts(dev, check))[0].status, "open");
+    await q(`UPDATE rmm_check_state SET unknown_since = now() - interval '25 hours' WHERE check_id = $1`, [check]);
+    await run();
+    const [a] = await alerts(dev, check);
+    assert.equal(a.status, "resolved");
+    assert.equal(a.resolved_by, "auto");
+    assert.match(a.detail, /unbekannt/);
+  });
+
+  test("PATCH: Check mit kundeneigenem Behebungsskript auf anderen Kunden oder alle → 400", async () => {
+    const a = (await q(`INSERT INTO customers (name) VALUES ('Eigner AG') RETURNING id`)).rows[0].id;
+    const b = (await q(`INSERT INTO customers (name) VALUES ('Fremd AG') RETURNING id`)).rows[0].id;
+    const s = (await q(`INSERT INTO rmm_scripts (customer_id, name, language) VALUES ($1, 'Aufräumen', 'powershell') RETURNING id`, [a])).rows[0].id;
+    const v = (await q(`INSERT INTO rmm_script_versions (script_id, version, body, sha256, parameters) VALUES ($1, 1, 'Write-Output 1', $2, '[]') RETURNING id`,
+      [s, "a".repeat(64)])).rows[0].id;
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, remediation)
+                            VALUES ($1, 'Platte', 'disk_free_percent', '{"drive":"C:","lessThan":10}', 'warning', 1, $2) RETURNING id`,
+      [a, JSON.stringify({ type: "RUN_SCRIPT", params: { versionId: v, sha256: "a".repeat(64) } })])).rows[0].id;
+    const patch = (body) => fetch(`${base}/api/rmm/checks/${check}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+    let res = await patch({ customer_id: b });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /kundeneigene Skript „Aufräumen“ von „Eigner AG“/);
+    res = await patch({ customer_id: null });
+    assert.equal(res.status, 400);
+    assert.equal((await q(`SELECT customer_id FROM rmm_checks WHERE id = $1`, [check])).rows[0].customer_id, a, "unverändert");
+    // Umschalten ohne Kundenwechsel geht weiter.
+    res = await patch({ enabled: false });
+    assert.equal(res.status, 200);
+    // Mit entfernter Behebung ist der Wechsel erlaubt.
+    res = await patch({ customer_id: b, remediation: null });
+    assert.equal(res.status, 200);
+    assert.equal((await q(`SELECT remediation FROM rmm_checks WHERE id = $1`, [check])).rows[0].remediation, null);
+  });
+
+  test("Alle Geräte: Suche, RMM-Filter und Seiten über den ganzen Bestand", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Liste KG') RETURNING id`)).rows[0].id;
+    const trash = (await q(`INSERT INTO customers (name, deleted_at) VALUES ('Weg KG', now()) RETURNING id`)).rows[0].id;
+    await device(trash, "LST-WEG");
+    for (let i = 0; i < 7; i++) await device(c, `LST-PC-${i}`, { ip: `10.9.0.${i}` });
+    const off = await device(c, "LST-OFFLINE", { seen: new Date(Date.now() - 2 * 3600000), kind: "Server", serial: "SN-4711" });
+    const reboot = await device(c, "LST-REBOOT", { heartbeatState: "pending_reboot" });
+    await device(c, "LST-OHNE", { agent: false, warranty: "2020-01-01" });
+    const r = (await q(`INSERT INTO racks (customer_id, name, height_u) VALUES ($1, 'Schrank 1', 42) RETURNING id`, [c])).rows[0].id;
+    await q(`INSERT INTO devices (rack_id, name, type, position_u) VALUES ($1, 'LST-SWITCH', 'Switch', 1)`, [r]);
+    await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity) VALUES ($1, $2, 'LST-REBOOT', 'x', 'warning')`, [c, reboot.id]);
+
+    const list = (o) => queryDeviceFileItemsAllCustomers(db.pool, { customer: c, ...o });
+    const all = await list({});
+    assert.equal(all.total, 11);   // 7 + offline + reboot + ohne + Schrankgerät; Papierkorb raus
+    assert.ok(!all.items.some((i) => i.name === "LST-WEG"));
+    assert.ok(all.types.includes("Switch") && all.types.includes("Server"));
+
+    const p1 = await list({ pageSize: 4, page: 1 });
+    const p3 = await list({ pageSize: 4, page: 3 });
+    assert.equal(p1.items.length, 4);
+    assert.equal(p3.items.length, 3);
+    assert.equal(p3.total, 11);
+    const past = await list({ pageSize: 4, page: 9 });
+    assert.equal(past.items.length, 0);
+    assert.equal(past.total, 11);
+
+    assert.deepEqual((await list({ agent: "offline" })).items.map((i) => i.name), ["LST-OFFLINE"]);
+    assert.deepEqual((await list({ agent: "none" })).items.map((i) => i.name), ["LST-OHNE", "LST-SWITCH"]);
+    assert.deepEqual((await list({ reboot: true })).items.map((i) => i.name), ["LST-REBOOT"]);
+    assert.deepEqual((await list({ alerts: true })).items.map((i) => i.openAlerts), [1]);
+    assert.deepEqual((await list({ q: "sn-47" })).items.map((i) => i.key), [`g${off.id}`]);
+    assert.deepEqual((await list({ q: "10.9.0.3" })).items.map((i) => i.name), ["LST-PC-3"]);
+    assert.equal((await list({ q: "100%_" })).total, 0, "Platzhalter werden maskiert");
+    assert.deepEqual((await list({ type: "Switch" })).items.map((i) => i.source), ["rack"]);
+    const problems = (await list({ problems: true })).items.map((i) => i.name).sort();
+    assert.deepEqual(problems, ["LST-OFFLINE", "LST-OHNE", "LST-REBOOT"]);   // offline · Garantie abgelaufen · Alarm
+  });
+}
