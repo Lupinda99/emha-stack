@@ -215,9 +215,9 @@ test("countEncryptedForTakeover: Papierkorb-Zeilen als eigene Zahl, nicht in tot
 test("rekeyTrashForTakeover: Papierkorb-Chiffrate sind danach mit dem Zielkunden lesbar", async () => {
   await withKey(async () => {
     const trash = [
-      { id: 1, customer_id: 7, table_name: "access_credentials", payload: { row: { id: 11, passwort: enc("geheim", "access_credentials", "passwort", 7), name: "Router" } } },
+      { id: 1, customer_id: 7, table_name: "access_credentials", payload: { row: { id: 11, customer_id: 7, passwort: enc("geheim", "access_credentials", "passwort", 7), name: "Router" } } },
       { id: 2, customer_id: 7, table_name: "access_credentials", payload: { row: { id: 12, passwort: enc("alt", "access_credentials", "passwort", 99) } } },
-      { id: 3, customer_id: 7, table_name: "vlans", payload: { row: { id: 13, name: "VLAN 10" } } },
+      { id: 3, customer_id: 7, table_name: "vlans", payload: { row: { id: 13, customer_id: 7, name: "VLAN 10" } } },
     ];
     const writes = [];
     const client = {
@@ -233,8 +233,10 @@ test("rekeyTrashForTakeover: Papierkorb-Chiffrate sind danach mit dem Zielkunden
     };
     const r = await rekeyTrashForTakeover(client, SPECS, 7, 8);
     assert.deepEqual(r, { rekeyed: 1, skipped: 1 });
-    assert.deepEqual(writes, [1], "nur der lesbare Eintrag wird geschrieben");
+    assert.deepEqual(writes, [1, 3], "lesbare Chiffrate und die customer_id werden geschrieben");
     assert.equal(dec(trash[0].payload.row.passwort, "access_credentials", "passwort", 8), "geheim");
+    assert.equal(trash[0].payload.row.customer_id, 8, "wiederhergestellt landet die Zeile beim Zielkunden");
+    assert.equal(trash[2].payload.row.customer_id, 8, "auch ohne verschlüsselte Spalte");
     assert.equal(trash[0].payload.row.name, "Router");
   });
 });

@@ -998,8 +998,14 @@ async function rekeyTrashForTakeover(client, specs, sourceId, targetId) {
     const columns = byTable.get(tr.table_name) || [];
     const payload = typeof tr.payload === "string" ? JSON.parse(tr.payload) : tr.payload;
     const row = payload && payload.row;
-    if (!row || columns.length === 0) continue;
+    if (!row) continue;
+    // Die Zeile selbst zieht mit um: beim Wiederherstellen wird payload.row 1:1 eingefügt — mit
+    // der alten customer_id käme der Datensatz beim (inaktiven) Quellkunden heraus (Review 2026-09-25).
     let changed = false;
+    if (Object.prototype.hasOwnProperty.call(row, "customer_id") && row.customer_id !== targetId) {
+      row.customer_id = targetId;
+      changed = true;
+    }
     for (const column of columns) {
       const v = row[column];
       if (typeof v !== "string" || v === "") continue;
