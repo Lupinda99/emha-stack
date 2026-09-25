@@ -51,7 +51,10 @@ verweisen, live von tickets abgefragt — Ausbau-Runde 2026-09-24 "Rückverweise
   abgebildet. `kunde:"Name"` im Suchfeld findet auch über einen früheren Namen.
 - Nachträgliche Verknüpfung beim Start und alle 6 Stunden: Einträge „kunde“ ohne Kennung werden per
   eindeutigem Namensabgleich verknüpft und mit `customer_link_source = 'auto-name'` markiert
-  (Import: `import-name`) — nachvollziehbar und umkehrbar. Mehrdeutige oder unbekannte Namen werden
+  (Import: `import-name`) — nachvollziehbar und umkehrbar. Ein gleichnamiger Kunde im Papierkorb
+  (auch über eine Zusammenführung) macht den Namen mehrdeutig; endgültig gelöschte Kunden liefert der
+  Kundenstamm nicht mehr und sind nicht erkennbar. Namen werden Unicode-normalisiert (NFC) verglichen,
+  auch im SQL-Filter. Mehrdeutige oder unbekannte Namen werden
   nicht geraten, sondern unter Mehr → **Kundenzuordnung prüfen** gelistet (Tabelle
   `customer_link_issues`); Admins können den Abgleich dort erneut anstoßen. Ohne erreichbaren
   Kundenstamm passiert nichts.

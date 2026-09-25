@@ -36,7 +36,14 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ### Geändert
 - **emergency** Vollständigkeit: „Freigegebene Fassung entspricht dem aktuellen Stand“ ersetzt
-  „Freigegeben durch ist gesetzt“; Version und Freigeber setzt nur noch die Freigabe.
+  „Freigegeben durch ist gesetzt“; Version und Freigeber setzt nur noch die Freigabe. Migration 5
+  legt für Altbestand mit „Freigegeben durch“ eine übernommene Alt-Freigabe (Version aus dem
+  gespeicherten Stand) an, damit die Vollständigkeit nicht zurückfällt.
+- **runbooks** Ereignisprotokoll mit Kundenbezug (Migration 7, `audit_log.customer_id`): geht beim
+  endgültigen Löschen eines Kunden mit, Trigger verhindern jede andere Änderung/Löschung; das
+  Protokoll der Automatisierung (`/api/audit-log`) sehen nur Administratoren.
+- **know** Gleichnamige Kunden im Papierkorb machen einen Namen mehrdeutig (Meldung statt
+  Verknüpfung); Namensfilter normalisiert Unicode (NFC).
 - **know** Kundenfilter trägt die Kennung statt des Namens (gespeicherte Suchen/Links per Name
   werden abgebildet); Freigabelinks für interne/kundenspezifische Einträge nur nach Bestätigung;
   Bearbeiten erkennt Konflikte (409 statt still überschreiben).

@@ -129,6 +129,10 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
   Integritätsprüfung) und `…/releases/:rid/handbook.pdf` (PDF aus dem festgeschriebenen Stand).
 - Vollständigkeit: „Freigegebene Fassung entspricht dem aktuellen Stand“ ersetzt „Freigegeben durch
   ist gesetzt“ — ein nur eingetragener Name ohne Freigabe zählt nicht mehr.
+- Migration 5: Kunden, bei denen vor der Umstellung „Freigegeben durch“ eingetragen war und die noch
+  keine Freigabe haben, bekommen einmalig eine Alt-Freigabe (Version und Freigeber aus dem
+  gespeicherten Stand, Datum = letzte Prüfung, Bemerkung „übernommen …“, erfasst von „Übernahme“)
+  über den Stand zum Zeitpunkt der Umstellung — ihr Status ist damit „aktuell“.
 
 ### Erinnerungen und Änderungsprotokoll (Tiefe-Runde 2026-09-26, E2)
 

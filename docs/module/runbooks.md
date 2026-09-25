@@ -201,7 +201,14 @@ Durchläufen, ohne in `refs` zu stehen. Da `runs` die einzige Tabelle mit `custo
   Abschluss“ mit Begründung.
 - API: `GET /api/runs/:id/report` (zusätzlich `source`, `ticketRef`, `deviceName`, `events`,
   `changesAfterCompletion`, `completionHash`, `proofUrl` je Schritt), `GET /api/runs/:id/events`,
-  `GET /api/audit-log` (Automatisierung), `PATCH …/steps/:stepId` mit `reason` beim Zurücksetzen.
+  `GET /api/audit-log` (Automatisierung, nur Administratoren), `PATCH …/steps/:stepId` mit `reason`
+  beim Zurücksetzen.
+- Migration 7: `audit_log.customer_id` (Altbestand über den Durchlauf befüllt; Protokolle bereits
+  gelöschter Durchläufe bleiben ohne Kundenbezug). `audit_log` steht in den Purge-refs des
+  Kundenstamm-Abgleichs — beim endgültigen Löschen eines Kunden gehen seine Protokollzeilen samt
+  Snapshots mit. SQLite-Trigger: Zeilen sind unveränderlich (erlaubt ist nur das Umhängen von
+  `customer_id` beim Zusammenführen), Löschen nur für Zeilen eines lokal nicht mehr aktiven oder
+  fehlenden Kunden (Purge-Pfad); Zeilen ohne Kundenbezug (Vorlagen, Zeitpläne, Regeln) bleiben.
 - Archivierte Vorlagen sind schreibgeschützt und starten keine neuen Durchläufe.
 
 ### Zuständigen-Liste
@@ -268,7 +275,8 @@ manual/schedule/ticket, `schedule_id`, `ticket_id`), `run_steps` (inkl. `proof_u
 `schedules` (Zeitplan je Vorlage), `schedule_customers` (Kundenauswahl je Zeitplan),
 `schedule_runs` (Protokoll „schon gestartet“, `UNIQUE(schedule_id, customer_id, due_at)`),
 `automation_rules` (Kategorie → Vorlage), `audit_log` (Ereignisprotokoll, seit Migration 6),
-`schema_version` (Migrationsstand). Migration 6 (2026-09-26) ergänzt `schedules.due_days`/
+`schema_version` (Migrationsstand). Migration 7 ergänzt `audit_log.customer_id` und die
+Schutz-Trigger (siehe „Revisionssicherer Nachweis“). Migration 6 (2026-09-26) ergänzt `schedules.due_days`/
 `skip_if_open`, `runs.assignee_group`/`first_completed_at`, `schedule_runs.skipped_open_run_id` und
 korrigiert Altbestand: Durchläufe aus Gruppen-Zeitplänen, deren `assignee` genau der Gruppenname
 ist, bekommen ihn als `assignee_group`; offene Zeitplan-Durchläufe ohne Frist bekommen Termin +
