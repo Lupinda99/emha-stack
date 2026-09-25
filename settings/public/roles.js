@@ -104,8 +104,10 @@
       }
     }
 
+    // Suche ohne Umlaut-Falle: „passwort“ findet auch „Passwörter“.
+    const fold = (t) => String(t || "").toLowerCase().replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u").replace(/ß/g, "ss");
     function switchHtml(p, on) {
-      return `<label class="switch-line role-switch" data-search="${esc((p.label + " " + (p.hint || "") + " " + p.key).toLowerCase())}">
+      return `<label class="switch-line role-switch" data-search="${esc(fold(p.label + " " + (p.hint || "") + " " + p.key))}">
         <input type="checkbox" role="switch" data-key="${esc(p.key)}"${on ? " checked" : ""}>
         <span><span class="role-switch-label">${esc(p.label)}</span>${p.standard ? ' <span class="badge">Standard</span>' : ""}${p.hint ? `<span class="hint">${esc(p.hint)}</span>` : ""}</span>
       </label>`;
@@ -176,7 +178,7 @@
         })
       );
       const applyFilter = () => {
-        const q = state.filter.trim().toLowerCase();
+        const q = fold(state.filter.trim());
         form.querySelectorAll(".role-switch").forEach((l) => { l.hidden = !!q && !l.dataset.search.includes(q); });
         form.querySelectorAll(".roles-group").forEach((g) => { g.hidden = !g.querySelector(".role-switch:not([hidden])"); });
         form.querySelectorAll(".roles-app").forEach((f) => { f.hidden = !f.querySelector(".roles-group:not([hidden])"); });
