@@ -16,11 +16,16 @@ Verfahren, siehe `doku/crypto-fields.js`.)
   dich, z. B. das Datum: `2026-09:0123…`).
 - Werte im Altformat `v1:` (vor 2026-09-26, ohne Key-ID) bleiben lesbar. Sie werden mit dem
   aktiven und danach mit jedem früheren Schlüssel probiert.
-- **Beim Start** macht settings einen Selbsttest und bringt danach alle Werte, die noch unter
-  einem früheren Schlüssel oder im Altformat liegen, unter den aktiven Schlüssel. Vorher legt es
-  eine Kopie der Datenbank an: `settings.vor-umschluesselung.sqlite` im Volume `settings_data`.
+- **Beim Start** macht settings einen Selbsttest. Gibt es Werte, die nur ein früherer Schlüssel
+  öffnet (also nach einer Rotation), bringt es danach ALLE ausstehenden Werte unter den aktiven
+  Schlüssel, auch Altwerte `v1:`. Vorher legt es eine Kopie der Datenbank an:
+  `settings.vor-umschluesselung-<JJJJMMTT-HHMMSSmmm>.sqlite` (UTC) im Volume `settings_data`.
   Der Lauf ist idempotent (ein zweiter Lauf ändert nichts) und läuft in einer Transaktion
   (alles oder nichts). Werte, die zu keinem Schlüssel passen, bleiben unverändert stehen.
+- Reine `v1:`-Altwerte unter dem aktiven Schlüssel hebt der Start **nicht** von selbst, siehe
+  „Rückschritt“ unten. Das Log nennt sie, die Oberfläche zählt sie als „ausstehend“.
+- Kopien entstehen vor jeder Umschlüsselung und vor dem Verwerfen unlesbarer Geheimnisse
+  (`settings.vor-verwerfen-…`). Die **letzten drei** bleiben, ältere löscht settings selbst.
 - Derselbe Lauf lässt sich in der Oberfläche anstoßen: Einstellungen → E-Mail →
   „Verschlüsselung der Geheimnisse“ → „Jetzt umschlüsseln“. Er wird im Protokoll
   vermerkt (`secrets.rekey`).
@@ -48,18 +53,51 @@ turnusmäßig.
    Umschlüsselung beim Start: 3 umgeschlüsselt, 0 unverändert, 0 nicht lesbar (aktiver Schlüssel <neu>).
    ```
    Die zweite Zeile ist hier nur eine Warnung und erwartet. Ein **Fehler** sähe so aus:
-   `… nicht lesbar` mit einer Zahl größer 0.
+   `… nicht lesbar` mit einer Zahl größer 0. Dann den Schlüssel in `_RETIRED` prüfen, die
+   Werte sind unverändert stehen geblieben.
 6. In der Oberfläche unter E-Mail: „Verschlüsselung der Geheimnisse“ zeigt „✓ in Ordnung“,
    0 ausstehend. „Verbindung testen“ klicken.
 7. Den alten Schlüssel **erst nach 14 Tagen** aus `SETTINGS_ENCRYPTION_KEYS_RETIRED` entfernen.
    So lange hebt `backup.sh` Sicherungen auf. Wer in der Zeit nur die settings-Datenbank aus einer
    älteren Sicherung zurückspielt (ohne die dazugehörige `.env`), braucht ihn noch. Danach
-   `docker compose up -d settings` und im Log `0 frühere` prüfen. Die Datei
-   `settings.vor-umschluesselung.sqlite` kann dann ebenfalls weg.
+   `docker compose up -d settings` und im Log `0 frühere` prüfen. Die Kopien
+   `settings.vor-*.sqlite` enthalten Werte unter dem alten Schlüssel und können dann ebenfalls weg.
 
 Wurde der alte Schlüssel kompromittiert, schützt die Rotation nur die Zukunft. Die Geheimnisse
 selbst (SMTP-Passwort, M365-Clientschlüssel …) beim Anbieter zusätzlich erneuern und in den
 Einstellungen neu eingeben.
+
+## Rückschritt auf den Code vor 2026-09-26
+
+Der alte Code (`settings/lib/crypto.js`) kennt nur `v1:` und liest `v2:` nicht. Ein `v2:`-Wert gilt
+dort als „nicht gesetzt“, der Konnektor als **nicht eingerichtet**. Dann versendet der Stack keine
+Mails mehr (Service Desk, Monitoring, Portal-Anmeldemails), und der Mail-Eingang ruht.
+
+Wann entsteht `v2:`?
+
+- **Nicht** durch das Deployment allein. Bestehende `v1:`-Werte unter dem aktiven Schlüssel bleiben
+  beim Start bewusst liegen. Ein Rückschritt direkt nach dem Deploy ist also folgenlos.
+- Sobald ein Admin ein Geheimnis neu speichert: neue Werte sind immer `v2:`.
+- Durch „Jetzt umschlüsseln“ oder den ersten Start nach einer Rotation: danach ist alles `v2:`.
+
+Warum nicht auch neue Werte zunächst als `v1:` schreiben: Ohne Key-ID lässt sich später nicht
+erkennen, unter welchem Schlüssel ein Wert liegt, und genau das braucht die Rotation. Das
+Rückschritt-Fenster „vom Deploy bis zur ersten Eingabe oder Rotation“ reicht, um einen Fehler im
+neuen Code zu bemerken.
+
+Liegen schon `v2:`-Werte vor und muss trotzdem zurück:
+
+1. **Vorwärts reparieren** ist fast immer besser: den Fehler im neuen Code beheben, denn die Daten
+   sind in Ordnung.
+2. Geht das nicht: nach dem Rückschritt die betroffenen Geheimnisse (SMTP-/IMAP-Passwort,
+   M365-Clientschlüssel) in den Einstellungen neu eingeben. Der alte Code schreibt sie als `v1:`.
+3. Oder die jüngste Kopie `settings.vor-umschluesselung-….sqlite` zurückspielen (settings stoppen,
+   Datei im Volume `settings_data` nach `settings.sqlite` kopieren, `settings.sqlite-wal`/`-shm`
+   entfernen, starten). **Folge**: alles, was in settings seit der Kopie geändert wurde, ist weg
+   (Firmendaten, Benachrichtigungs-Vorgaben, Rollen, Protokoll). Die Kopie enthält außerdem nur
+   `v1:`-Werte, wenn sie vor der allerersten Umschlüsselung entstand. Bei einer Rotation liegen
+   die Werte unter dem alten Schlüssel, dann muss auch `SETTINGS_ENCRYPTION_KEY` wieder der alte
+   sein.
 
 ## Fehlerbilder
 

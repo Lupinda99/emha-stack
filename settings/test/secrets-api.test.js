@@ -4,9 +4,10 @@
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("crypto");
+const fs = require("fs");
 const H = require("./helper");
 
-H.setup("settings-secrets-api-");
+const dataDir = H.setup("settings-secrets-api-");
 const { createApp, startupEncryption } = require("../server");
 const { getDb, kvGet } = require("../lib/db");
 const connector = require("../lib/connector");
@@ -73,7 +74,7 @@ test("Rotation über den Knopf: ausstehend → umgeschlüsselt, Konnektor bleibt
   assert.equal(m.data.encryption.level, "ok");
 });
 
-test("Start: Altwert v1 wird beim Start umgeschlüsselt", async () => {
+test("Start: Altwert v1 bleibt ohne Rotation stehen (Rückschritt möglich), nach Rotation wird umgeschlüsselt", async () => {
   // Altwert wie vom Code vor 2026-09-26 geschrieben.
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv("aes-256-gcm", Buffer.from(K1, "hex"), iv, { authTagLength: 16 });
@@ -84,9 +85,13 @@ test("Start: Altwert v1 wird beim Start umgeschlüsselt", async () => {
     JSON.stringify({ kind: "smtp", smtp: { host: "smtp.firma.de", from: "it@firma.de", user: "it", passwordEnc: v1 } })
   );
   assert.equal(connector.status(getDb()).configured, true, "v1 ist ohne Umschlüsselung lesbar");
+  assert.equal(await startupEncryption(getDb()), null, "ohne Rotation: nichts anfassen");
+  assert.equal(kvGet(getDb(), "mail").smtp.passwordEnc, v1);
+  useKeys(K2, `alt:${K1}`);
   const r = await startupEncryption(getDb());
   assert.equal(r.rekeyed, 1);
   assert.match(kvGet(getDb(), "mail").smtp.passwordEnc, /^v2:/);
+  assert.ok(r.backup && fs.existsSync(r.backup), "Kopie vor dem Lauf");
   assert.equal(await startupEncryption(getDb()), null, "zweiter Start: nichts zu tun");
 });
 
@@ -107,8 +112,11 @@ test("Sperre bei falschem Schlüssel: 409, nichts gespeichert; nur mit Bestätig
   assert.equal(plain.status, 200, JSON.stringify(plain.data));
   assert.equal(kvGet(getDb(), "mail").smtp.passwordEnc, before);
 
+  const copies = () => fs.readdirSync(dataDir).filter((f) => /^settings\.vor-verwerfen-/.test(f)).length;
+  assert.equal(copies(), 0);
   const d = await call("PUT", "/api/mail", { body: { ...SMTP("Pw-Neu"), discardUnreadable: true } });
   assert.equal(d.status, 200, JSON.stringify(d.data));
+  assert.equal(copies(), 1, "vor dem Verwerfen eine Kopie");
   assert.equal(d.data.encryption.locked, false);
   assert.equal(connector.status(getDb()).configured, true);
   const a = await call("GET", "/api/audit");

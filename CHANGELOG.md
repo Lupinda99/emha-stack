@@ -11,8 +11,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ### Hinzugefügt
 - **settings** Schlüsselrotation für die gespeicherten Geheimnisse: neues Format `v2:<kid>:…` mit
   Key-ID, frühere Schlüssel in `SETTINGS_ENCRYPTION_KEYS_RETIRED` (nur Lesen), Altwerte `v1:`
-  bleiben lesbar. Beim Start Selbsttest mit klarer Log-Meldung und automatische Umschlüsselung
-  (idempotent, in einer Transaktion, vorher Kopie der Datenbank), dazu „Jetzt umschlüsseln“ und
+  bleiben lesbar. Beim Start Selbsttest mit klarer Log-Meldung und, nach einer Rotation,
+  automatische Umschlüsselung (idempotent, in einer Transaktion, vorher Kopie der Datenbank mit
+  Zeitstempel, die letzten drei bleiben). Reine v1-Altwerte werden nicht von selbst gehoben, damit
+  ein Rückschritt auf den alten Code möglich bleibt. Dazu „Jetzt umschlüsseln“ und
   Zustandsanzeige unter E-Mail → „Verschlüsselung der Geheimnisse“. Passt kein gespeicherter Wert
   zum Schlüssel, ist das Speichern neuer Geheimnisse gesperrt, außer der Admin bestätigt das
   Verwerfen ausdrücklich. Gemeinsame Schnittstelle `settings/lib/secrets.js` (`seal`/`open`,
@@ -239,6 +241,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **doku** `DOKU_ENCRYPTION_KEYS_RETIRED` wurde nie an den Container durchgereicht (fehlte in
+  `docker-compose.yml` und `.env.example`). Eine Rotation des doku-Schlüssels hätte alle alten
+  Werte unlesbar gemacht. Jetzt als `${DOKU_ENCRYPTION_KEYS_RETIRED:-}` ergänzt.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte

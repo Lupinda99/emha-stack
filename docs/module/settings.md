@@ -110,8 +110,8 @@ customers), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 
 Volume `settings_data` (SQLite). Im stackweiten Backup. Ohne `SETTINGS_ENCRYPTION_KEY` sind die
 gespeicherten Geheimnisse im Backup nicht lesbar — der Schlüssel gehört gesondert gesichert.
-Vor jeder Umschlüsselung legt settings `settings.vor-umschluesselung.sqlite` im selben Volume an
-(die jeweils letzte; darf gelöscht werden, sobald die Rotation abgeschlossen ist).
+Vor jeder Umschlüsselung und vor dem Verwerfen unlesbarer Geheimnisse legt settings eine Kopie
+`settings.vor-<anlass>-<zeitstempel>.sqlite` im selben Volume an; die letzten drei bleiben.
 
 ## Demo-Daten
 

@@ -144,6 +144,15 @@ test("Umschlüsselung ist transaktional: bricht eine Ablage ab, bleibt auch die 
 
 test("Selbsttest: in Ordnung, ausstehend, falscher Schlüssel (gesperrt), fehlender Schlüssel", () => {
   assert.equal(S.selfTest(getDb()).level, "ok");
+  // v1 unter dem aktiven Schlüssel: kein Warngrund, keine Rotation nötig, aber per Knopf hebbar.
+  mailWith({ smtp: legacyV1("a", "smtp.password", K1) });
+  let v1 = S.selfTest(getDb());
+  assert.deepEqual([v1.level, v1.rotationPending, v1.pending], ["ok", 0, 1]);
+  assert.match(v1.messages.join(" "), /Altformat v1/);
+  useKeys(K2, K1); // v1 unter einem früheren Schlüssel: Rotation ausstehend
+  v1 = S.selfTest(getDb());
+  assert.deepEqual([v1.level, v1.rotationPending], ["warn", 1]);
+  useKeys(K1);
   mailWith({ smtp: S.seal("a", "smtp.password") });
   assert.equal(S.selfTest(getDb()).level, "ok");
 
@@ -165,19 +174,32 @@ test("Selbsttest: in Ordnung, ausstehend, falscher Schlüssel (gesperrt), fehlen
   assert.equal(t.keyAvailable, false);
 });
 
-test("rekeyWithBackup: Kopie der Datenbank vor dem Lauf, Ergebnis unter secrets.rekey; nichts zu tun → keine Kopie", async () => {
-  const backupPath = path.join(dir, "vorher.sqlite");
+test("rekeyWithBackup: Kopie mit Zeitstempel vor dem Lauf, Ergebnis unter secrets.rekey; nichts zu tun → keine Kopie", async () => {
+  const bdir = fs.mkdtempSync(path.join(dir, "bk-"));
+  const copies = () => fs.readdirSync(bdir).filter((f) => /^settings\.vor-umschluesselung-\d{8}-\d{9}\.sqlite$/.test(f));
   mailWith({ smtp: legacyV1("smtp-pw", "smtp.password", K1) });
-  const r = await S.rekeyWithBackup(getDb(), { actor: "system:start", backupPath });
+  const r = await S.rekeyWithBackup(getDb(), { actor: "system:start", backupDir: bdir });
   assert.equal(r.rekeyed, 1);
-  assert.ok(fs.existsSync(backupPath));
+  assert.equal(copies().length, 1);
+  assert.equal(r.backup, path.join(bdir, copies()[0]));
   const last = S.lastRekey(getDb());
   assert.equal(last.actor, "system:start");
   assert.equal(last.rekeyed, 1);
-  fs.unlinkSync(backupPath);
-  const r2 = await S.rekeyWithBackup(getDb(), { backupPath });
+  const r2 = await S.rekeyWithBackup(getDb(), { backupDir: bdir });
   assert.equal(r2.rekeyed, 0);
-  assert.equal(fs.existsSync(backupPath), false);
+  assert.equal(copies().length, 1, "nichts zu tun → keine weitere Kopie");
+});
+
+test("backupDb: nur die letzten drei Kopien bleiben (über alle Anlässe), fremde Dateien bleiben", async () => {
+  const bdir = fs.mkdtempSync(path.join(dir, "bk-"));
+  fs.writeFileSync(path.join(bdir, "settings.sqlite"), "");
+  fs.writeFileSync(path.join(bdir, "settings.vor-umschluesselung-20200101-000000000.sqlite"), "alt");
+  const made = [];
+  for (const reason of ["umschluesselung", "verwerfen", "umschluesselung", "verwerfen"]) made.push(path.basename(await S.backupDb(getDb(), bdir, reason)));
+  const left = fs.readdirSync(bdir).filter((f) => f.startsWith("settings.vor-")).sort();
+  assert.equal(left.length, S.BACKUP_KEEP);
+  assert.deepEqual(left, made.slice(-3).sort());
+  assert.ok(fs.existsSync(path.join(bdir, "settings.sqlite")));
 });
 
 test("dropUnreadable entfernt nur Unlesbares der genannten Ablage", () => {

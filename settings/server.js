@@ -456,12 +456,13 @@ function createApp(options = {}) {
       activeKid: t.activeKid,
       retiredKids: t.retiredKids,
       pending: t.pending,
+      rotationPending: t.rotationPending,
       inventory: inv,
       messages: t.messages,
       lastRekey: secrets.lastRekey(db),
     };
   }
-  const rekeyBackupPath = () => path.join(path.dirname(db.name), "settings.vor-umschluesselung.sqlite");
+  const backupDir = () => path.dirname(db.name);
   // Frisch bei tickets nachfragen, ob es den zentralen Eingang annimmt (Sperre „durch Umgebung
   // belegt"). In den Tests aus (SETTINGS_CHECK_TICKETS=0), dort gibt es kein tickets.
   async function refreshTickets() {
@@ -504,6 +505,8 @@ function createApp(options = {}) {
       });
     }
     const before = connector.publicConfig(db);
+    // Verwerfen ist nicht umkehrbar: vorher eine Kopie (dieselbe Aufbewahrung wie beim Umschlüsseln).
+    if (discard) await secrets.backupDb(db, backupDir(), "verwerfen");
     let dropped = [];
     const after = db.transaction(() => {
       if (discard) dropped = secrets.dropUnreadable(db, { actor: actorOf(req), only: "mail" });
@@ -527,7 +530,7 @@ function createApp(options = {}) {
   // vorher eine Kopie der Datenbank (nur wenn es etwas zu tun gibt).
   app.post("/api/secrets/rekey", requireAdmin, async (req, res) => {
     if (!secrets.keyAvailable()) return res.status(503).json({ error: "SETTINGS_ENCRYPTION_KEY fehlt auf dem Server." });
-    const r = await secrets.rekeyWithBackup(db, { actor: actorOf(req), backupPath: rekeyBackupPath() });
+    const r = await secrets.rekeyWithBackup(db, { actor: actorOf(req), backupDir: backupDir() });
     audit(req, {
       action: "secrets.rekey",
       target: "Geheimnisse",
@@ -697,13 +700,13 @@ async function startupEncryption(db) {
   const inv = t.inventory;
   const head = `Selbsttest Verschlüsselung: aktiver Schlüssel ${t.activeKid || "FEHLT"}, ${t.retiredKids.length} frühere, ` +
     `${inv.total} Geheimniswert(e) (${inv.active} aktuell, ${inv.retired} früherer Schlüssel, ${inv.legacy} Altformat, ${inv.unreadable} unlesbar)`;
-  if (t.level === "ok") console.log(`${head} — in Ordnung.`);
+  if (t.level === "ok") for (const m of [`${head} — in Ordnung.`, ...t.messages]) console.log(m);
   else for (const m of [head, ...t.messages]) console.error(`VERSCHLUESSELUNG: ${m}`);
-  if (t.level === "error" || t.pending === 0) return null;
-  const r = await secrets.rekeyWithBackup(db, {
-    actor: "system:start",
-    backupPath: path.join(path.dirname(db.name), "settings.vor-umschluesselung.sqlite"),
-  });
+  // Nur nach einer echten Rotation (Werte, die allein ein früherer Schlüssel öffnet). Reine
+  // v1-Altwerte unter dem aktiven Schlüssel bleiben stehen, bis rotiert oder der Knopf gedrückt
+  // wird — so kann ein Rückschritt auf den Code vor 2026-09-26 sie weiter lesen.
+  if (t.level === "error" || t.rotationPending === 0) return null;
+  const r = await secrets.rekeyWithBackup(db, { actor: "system:start", backupDir: path.dirname(db.name) });
   const line = `Umschlüsselung beim Start: ${r.rekeyed} umgeschlüsselt, ${r.unchanged} unverändert, ${r.failed} nicht lesbar (aktiver Schlüssel ${r.activeKid}).`;
   if (r.failed) console.error(`VERSCHLUESSELUNG: ${line}`);
   else console.log(line);

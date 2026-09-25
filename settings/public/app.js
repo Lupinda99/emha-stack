@@ -429,7 +429,7 @@
     if (!e) return "—";
     if (e.level === "error") return '<span class="badge badge-danger">! Problem</span>';
     if (e.locked) return '<span class="badge badge-warn">! Werte unlesbar</span>';
-    if (e.pending) return '<span class="badge badge-warn">! Umschlüsselung ausstehend</span>';
+    if (e.rotationPending) return '<span class="badge badge-warn">! Umschlüsselung ausstehend</span>';
     return '<span class="badge badge-ok">✓ in Ordnung</span> <span class="muted small">Schlüssel ' + escapeHtml(e.activeKid || "") + "</span>";
   }
   function encryptionCallout(e) {
@@ -450,6 +450,7 @@
       '<div class="fact"><dt>Gespeicherte Geheimnisse</dt><dd>' + (inv.total || 0) + " gesamt · " + (inv.active || 0) + " aktuell · " + ((inv.retired || 0) + (inv.legacy || 0)) + " ausstehend · " + (inv.unreadable || 0) + " unlesbar</dd></div>" +
       '<div class="fact"><dt>Letzte Umschlüsselung</dt><dd>' + (last ? fmtDate(last.at) + " · " + last.rekeyed + " umgeschlüsselt" + (last.failed ? ", " + last.failed + " nicht lesbar" : "") + ' <span class="muted small">(' + escapeHtml(last.actor) + ")</span>" : "—") + "</dd></div>" +
       "</dl>" +
+      (e.level === "ok" && e.messages.length ? '<p class="muted small">• ' + e.messages.map(escapeHtml).join("<br>• ") + "</p>" : "") +
       '<div class="form-actions"><button type="button" class="btn btn-secondary" id="btn-rekey"' + (e.keyAvailable && e.pending ? "" : " disabled") + ">Jetzt umschlüsseln</button></div>" +
       "</details>"
     );

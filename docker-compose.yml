@@ -382,6 +382,8 @@ services:
       PGDATABASE: doku
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       DOKU_ENCRYPTION_KEY: ${DOKU_ENCRYPTION_KEY}
+      # Fruehere Schluessel nur zum Lesen ("<keyId>:<hex>", kommagetrennt; doku/crypto-fields.js).
+      DOKU_ENCRYPTION_KEYS_RETIRED: ${DOKU_ENCRYPTION_KEYS_RETIRED:-}
       PUBLIC_BASE_URL: https://doku.${DOMAIN}
       # Fernsteuerung (remote-routes.js): Login-Token fuer MeshCentral und die beiden Gerätegruppen.
       # Leer = Fernsteuerung aus (Kundeninstallation ohne remote-Dienst).

@@ -199,17 +199,22 @@ function kvSecretStore(kvKey, fields, label) {
 
 // Bestandsaufnahme ohne Klartext nach draußen: je Ablage Zahlen, dazu die Summe.
 function inventory(db, ring = keyring()) {
-  const sum = { total: 0, active: 0, retired: 0, legacy: 0, unreadable: 0, byKid: {} };
+  // legacy = alle v1-Werte; legacyRetired = davon die, die nur ein früherer Schlüssel öffnet.
+  const KEYS = ["total", "active", "retired", "legacy", "legacyRetired", "unreadable"];
+  const sum = { total: 0, active: 0, retired: 0, legacy: 0, legacyRetired: 0, unreadable: 0, byKid: {} };
   const perStore = {};
   for (const [name, store] of stores) {
-    const s = { label: store.label, total: 0, active: 0, retired: 0, legacy: 0, unreadable: 0, unreadableFields: [] };
+    const s = { label: store.label, total: 0, active: 0, retired: 0, legacy: 0, legacyRetired: 0, unreadable: 0, unreadableFields: [] };
     for (const { aad, value } of store.entries(db)) {
       s.total += 1;
       const p = inspect(value);
       try {
         const { kid } = openWithKid(value, aad, ring);
-        if (p.format === "v1") s.legacy += 1;
-        else if (ring.active && kid === ring.active.kid) s.active += 1;
+        const onActive = !!ring.active && kid === ring.active.kid;
+        if (p.format === "v1") {
+          s.legacy += 1;
+          if (!onActive) s.legacyRetired += 1;
+        } else if (onActive) s.active += 1;
         else s.retired += 1;
         if (p.format === "v2") sum.byKid[kid] = (sum.byKid[kid] || 0) + 1;
       } catch {
@@ -218,9 +223,12 @@ function inventory(db, ring = keyring()) {
       }
     }
     perStore[name] = s;
-    for (const k of ["total", "active", "retired", "legacy", "unreadable"]) sum[k] += s[k];
+    for (const k of KEYS) sum[k] += s[k];
   }
-  return { ...sum, stores: perStore };
+  // rotationPending: Werte, die nur ein früherer Schlüssel öffnet — erst DIE machen eine
+  // Umschlüsselung beim Start nötig. v1-Werte unter dem aktiven Schlüssel bleiben bis zur nächsten
+  // Rotation oder bis zum Knopf, damit ein Rückschritt auf den alten Code sie noch lesen kann.
+  return { ...sum, rotationPending: sum.retired + sum.legacyRetired, stores: perStore };
 }
 
 // Alle Geheimnisse unter den aktiven Schlüssel bringen. Idempotent (was schon v2 unter dem
@@ -275,18 +283,47 @@ function dropUnreadable(db, { actor = "system", ring = keyring(), only = null } 
   return dropped;
 }
 
-// Umschlüsselung mit Vorlauf: nur wenn etwas ansteht, vorher eine Kopie der SQLite-Datei
-// (backupPath, überschreibt die vorige), danach das Ergebnis unter kv "secrets.rekey" für die
-// Oberfläche. Aufgerufen beim Start und vom Admin-Knopf.
-async function rekeyWithBackup(db, { actor = "system", backupPath = null, ring = keyring() } = {}) {
+// Sicherungskopie der SQLite-Datei vor jedem Eingriff in Geheimnisse (Umschlüsseln, Verwerfen):
+// settings.vor-<anlass>-<JJJJMMTT-HHMMSSmmm>.sqlite im Verzeichnis dir. Behalten werden die
+// letzten BACKUP_KEEP Kopien (über alle Anlässe), ältere werden gelöscht.
+const BACKUP_KEEP = 3;
+const BACKUP_RE = /^settings\.vor-[a-z-]+-(\d{8}-\d{9})\.sqlite$/;
+
+function stamp(d = new Date()) {
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  return `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}${p(d.getUTCMilliseconds(), 3)}`;
+}
+
+async function backupDb(db, dir, reason) {
+  const fs = require("fs");
+  const path = require("path");
+  let file = path.join(dir, `settings.vor-${reason}-${stamp()}.sqlite`);
+  for (let i = 1; fs.existsSync(file); i += 1) file = path.join(dir, `settings.vor-${reason}-${stamp(new Date(Date.now() + i))}.sqlite`);
+  await db.backup(file);
+  const all = fs
+    .readdirSync(dir)
+    .map((f) => ({ f, m: BACKUP_RE.exec(f) }))
+    .filter((x) => x.m)
+    .sort((a, b) => (a.m[1] < b.m[1] ? 1 : a.m[1] > b.m[1] ? -1 : 0));
+  for (const { f } of all.slice(BACKUP_KEEP)) {
+    try {
+      fs.unlinkSync(path.join(dir, f));
+    } catch {
+      /* eine liegengebliebene Kopie ist kein Grund, den Eingriff abzubrechen */
+    }
+  }
+  return file;
+}
+
+// Umschlüsselung mit Vorlauf: nur wenn etwas ansteht, vorher eine Kopie (backupDir, siehe
+// backupDb), danach das Ergebnis unter kv "secrets.rekey" für die Oberfläche. Aufgerufen beim
+// Start (nur bei rotationPending) und vom Admin-Knopf (alles Ausstehende, auch v1 → v2).
+async function rekeyWithBackup(db, { actor = "system", backupDir = null, ring = keyring() } = {}) {
   if (!ring.active) throw fail("NO_KEY", "SETTINGS_ENCRYPTION_KEY fehlt oder ist ungültig");
   const inv = inventory(db, ring);
   const pending = inv.retired + inv.legacy;
   let backup = null;
-  if (pending > 0 && backupPath) {
-    await db.backup(backupPath);
-    backup = backupPath;
-  }
+  if (pending > 0 && backupDir) backup = await backupDb(db, backupDir, "umschluesselung");
   const result = pending > 0 ? rekeyAll(db, { actor, ring }) : { rekeyed: 0, unchanged: inv.total - inv.unreadable, failed: inv.unreadable, failedFields: [], activeKid: ring.active.kid };
   const record = { at: Date.now(), actor, rekeyed: result.rekeyed, unchanged: result.unchanged, failed: result.failed, activeKid: result.activeKid, backup: !!backup };
   kvSet(db, "secrets.rekey", record, actor);
@@ -333,9 +370,15 @@ function selfTest(db, ring = keyring()) {
     raise("warn");
   }
   const pending = inv.retired + inv.legacy;
-  if (ring.active && pending > 0) {
-    messages.push(`${pending} Geheimniswert(e) liegen noch unter einem früheren Schlüssel oder im Altformat — Umschlüsselung ausstehend.`);
+  if (ring.active && inv.rotationPending > 0) {
+    messages.push(`${inv.rotationPending} Geheimniswert(e) liegen noch unter einem früheren Schlüssel — Umschlüsselung ausstehend.`);
     raise("warn");
+  }
+  const legacyActive = inv.legacy - inv.legacyRetired;
+  if (ring.active && legacyActive > 0) {
+    // Kein Warngrund: lesbar, nur ohne Key-ID. Absichtlich nicht automatisch gehoben (Rückschritt
+    // auf den alten Code bliebe sonst ohne Konnektor), siehe docs/betrieb/schluesselrotation.md.
+    messages.push(`${legacyActive} Geheimniswert(e) im Altformat v1 (ohne Key-ID) — werden bei der nächsten Rotation oder per „Jetzt umschlüsseln“ auf v2 gehoben.`);
   }
   return {
     level,
@@ -346,6 +389,7 @@ function selfTest(db, ring = keyring()) {
     activeKid: ring.active ? ring.active.kid : null,
     retiredKids: ring.retired.map((r) => r.kid),
     pending,
+    rotationPending: inv.rotationPending,
     inventory: inv,
     messages,
   };
@@ -353,5 +397,5 @@ function selfTest(db, ring = keyring()) {
 
 module.exports = {
   seal, open, openWithKid, inspect, needsRekey, keyAvailable, activeKid, keyring, kidOf, parseKey,
-  registerStore, unregisterStore, storeNames, kvSecretStore, inventory, rekeyAll, rekeyWithBackup, lastRekey, dropUnreadable, selfTest,
+  registerStore, unregisterStore, storeNames, kvSecretStore, inventory, rekeyAll, rekeyWithBackup, backupDb, BACKUP_KEEP, lastRekey, dropUnreadable, selfTest,
 };
