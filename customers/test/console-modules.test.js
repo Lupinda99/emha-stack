@@ -10,7 +10,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
-const { MODULES, bySlug, isAllowed, listModules, moduleUrl, allowedWithCapability, allowedSlugs, GROUPS } = require("../lib/console/modules");
+const { MODULES, NON_CONSOLE_APPS, bySlug, isAllowed, listModules, moduleUrl, allowedWithCapability, allowedSlugs, GROUPS } = require("../lib/console/modules");
 
 const BLUEPRINT = path.join(__dirname, "..", "..", "authentik", "blueprints", "access-control.yaml");
 
@@ -47,7 +47,8 @@ test("Jede Application aus dem Blueprint steht mit derselben Gruppe und Policy i
   assert.ok(parsed.size >= 15, `Blueprint-Parser hat nur ${parsed.size} Anwendungen gefunden — Regex prüfen`);
 
   for (const [slug, info] of parsed) {
-    const mod = bySlug(slug);
+    // Anwendungen ohne Console-Modul (NON_CONSOLE_APPS) werden genauso streng abgeglichen.
+    const mod = bySlug(slug) || NON_CONSOLE_APPS.find((m) => m.slug === slug);
     assert.ok(mod, `Application "${slug}" steht im Blueprint, aber nicht in lib/console/modules.js`);
     assert.ok(info.expression, `Application "${slug}": Policy-Ausdruck nicht gefunden`);
 

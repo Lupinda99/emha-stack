@@ -852,6 +852,43 @@ diesem Standort dokumentiert ist, aber ohne Standort-Filter wäre dieselbe Verbi
 Alles Übrige liegt hinter der Authentik-Anmeldung (`tool-doku`, Superuser-Bypass) und zusätzlich
 hinter der Internal-Auth-Prüfung (`X-Internal-Auth`).
 
+## Fernsteuerung (MeshCentral unter `remote.<domain>`, abgesichert seit 26.09.2026)
+
+doku entscheidet, wer ein Gerät fernsteuern darf (`doku/remote-routes.js`); die Sitzung selbst läuft
+zwischen Browser und MeshCentral. Drei Schranken:
+
+1. **Sitzungsstart in doku** (`POST /api/agents/:id/remote/session`): Recht
+   `rmm.remote.desktop` („Fernsteuerung (Remote Desktop)“ im Rollen-Katalog), Richtlinie
+   `remoteConsent` des Geräts nicht „gesperrt“. Jeder Start steht in `rmm_remote_sessions`
+   (Gerät, Kunde, Techniker, Modus, Einwilligung, Zeit) und im Verlauf (`remote-session`); die
+   letzten fünf zeigt der Reiter Fernsteuerung am Gerät.
+2. **Login-Token**: 5 Minuten gültig und nur einmal einlösbar (`expire` + `once` im Token,
+   MeshCentral 1.2.5 wertet beides aus; ohne `expire` gälten 60 Minuten). Caddy ersetzt `?login=`,
+   `?auth=`, `?rauth=` im Zugriffsprotokoll durch `REDACTED`, auch in Referer und Location.
+3. **Die MeshCentral-Oberfläche** liegt hinter SSO (Authentik-Anwendung `remote`, Richtlinie wie doku)
+   und danach hinter `GET /api/remote/gate`: Caddy fragt doku per zweitem `forward_auth`, ob der
+   angemeldete Nutzer `rmm.remote.desktop` hat (204, sonst 403 mit Klartext; eine Ablehnung beim
+   Seitenaufruf landet im Verlauf). Ohne dieses Recht bekommt niemand das Login-Formular zu sehen.
+
+Öffentlich bleiben nur die Pfade, die MeshCentral auch auf seinem reinen Agent-Port bedient:
+`/agent.ashx`, `/meshrelay.ashx`, `/devicefile.ashx`, `/agenttransfer.ashx`, `/agentdownload.ashx`
+und `/meshagents` mit `?id=` (Agent-/Kern-Update, Installer für `REMOTE_INSTALL`). Die Agenten
+merken von der Umstellung nichts. Geprüft wird das in `scripts/test/remote-edge.test.js` und
+`doku/remote-routes.test.js`.
+
+Das Dienstkonto `emha` (MeshCentral-Site-Admin) braucht kein Kennwort mehr: `scripts/remote-setup.sh`
+meldet meshctrl mit dem Login-Schlüssel an (`--loginkey`), neue Installationen legen das Konto mit
+einem nicht gespeicherten Zufallskennwort an. Ältere Installationen haben noch `REMOTE_ADMIN_PASS` in
+`.env`, das nirgends mehr gelesen wird. Das Kennwort bleibt in MeshCentral gültig, bis es geändert
+wird; hinter SSO und Recht ist das Formular aber nur noch für Techniker mit Fernsteuerungsrecht
+erreichbar. Wer es verwerfen will: `remote` kurz anhalten (Agenten verbinden sich danach von selbst
+neu), `node meshcentral/meshcentral --configfile meshcentral-data/config.json --resetaccount emha
+--pass <zufall>` im Container, starten, die Zeile aus `.env` löschen.
+
+Noch offen (Paket A1, zweiter Teil): alle Techniker teilen sich in MeshCentral das Dienstkonto;
+Aufzeichnungen und MeshCentral-Ereignisse lassen sich nur über `rmm_remote_sessions` einem Menschen
+zuordnen. Geplant ist je Techniker ein eigener, nicht administrativer MeshCentral-Benutzer.
+
 ## Umgebungsvariablen
 
 | Variable | Bedeutung |

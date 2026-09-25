@@ -97,7 +97,9 @@
 # nicht volläuft.
 #
 # Gefiltert wird, was ein Protokoll zur Gefahr machen würde: Cookies, Authorization und
-# X-Internal-Auth fliegen ganz raus, der Treffer-Token von go (?_gk=) wird ersetzt.
+# X-Internal-Auth fliegen ganz raus, der Treffer-Token von go (?_gk=) wird ersetzt, ebenso das
+# Login-Token der Fernsteuerung (?login=) und die Relay-Cookies von MeshCentral (?auth=, ?rauth=),
+# auch im Referer.
 # BEWUSST NICHT gefiltert sind Tokens im PFAD (share /d/<token>, pass /s/<id>, know /share/<token>)
 # — ohne sie ist das Protokoll für genau die öffentlichen Pfade wertlos, um die es hier geht.
 # Die Datei ist deshalb selbst schützenswert: sie liegt nur im Volume, nur root kommt heran.
@@ -114,8 +116,19 @@
 				request>headers>Cookie delete
 				request>headers>Authorization delete
 				request>headers>X-Internal-Auth delete
+				# Die Dateien der MeshCentral-Seite tragen deren Adresse (mit ?login=) als Referer.
+				request>headers>Referer regexp "([?&](login|auth|rauth|rd)=)[^&]*" "${1}REDACTED"
+				# ... und eine Weiterleitung von MeshCentral nimmt die Query mit.
+				resp_headers>Location regexp "([?&](login|auth|rauth|rd)=)[^&]*" "${1}REDACTED"
 				request>uri query {
 					replace _gk REDACTED
+					# Fernsteuerung (remote.<domain>): Login-Token aus doku und die Sitzungscookies
+					# der MeshCentral-Relays.
+					replace login REDACTED
+					replace auth REDACTED
+					replace rauth REDACTED
+					# Authentik-Umweg ohne Proxy-Sitzung: rd= trägt die Zieladresse samt ?login= URL-kodiert.
+					replace rd REDACTED
 				}
 			}
 		}
@@ -635,13 +648,66 @@ https:// {
 	reverse_proxy sites-gateway:3000
 }
 
-# Fernsteuerung (MeshCentral, Dienst "remote"). Kein SSO davor: die Agenten verbinden sich hierher
-# (agent.ashx) und haben kein Browser-Login; die Oberfläche selbst hat keine offenen Konten — ein
-# Techniker kommt nur über ein kurzlebiges Login-Token aus doku hinein (remote-routes.js).
-# WebSockets reicht reverse_proxy von selbst durch.
+# Fernsteuerung (MeshCentral, Dienst "remote"). Zwei Arten von Besuchern (Paket remote-sicher,
+# 2026-09-26; vorher hing der ganze Host ohne SSO im Netz, samt Login-Formular des Dienstkontos):
+#
+#   1. Agenten (MeshAgent auf Kundengeraeten) haben kein Browser-Login. Oeffentlich bleiben genau
+#      die Pfade, die MeshCentral 1.2.5 auch auf seinem reinen Agent-Port bedient (webserver.js,
+#      "Setup the alternative agent-only port"): agent.ashx, meshrelay.ashx, devicefile.ashx,
+#      agenttransfer.ashx, agentdownload.ashx und meshagents — letzteres nur mit ?id= (Kern-/Agent-
+#      Update und der Installer-Download von REMOTE_INSTALL); die Uebersichtsseite ohne id bleibt
+#      hinter SSO. apf.ashx (Intel AMT) fehlt bewusst, mpsPort ist 0. meshrelay.ashx nutzt auch der
+#      Browser, bringt dort aber MeshCentrals eigenes Sitzungs-Cookie mit.
+#   2. Alles andere (Oberflaeche, Login-Formular, control.ashx) nur fuer Techniker: erst SSO
+#      (Anwendung "remote" in authentik, Richtlinie wie doku), dann fragt Caddy doku unter
+#      /api/remote/gate, ob das Recht "Fernsteuerung" (rmm.remote.desktop, Rollen-Katalog) da ist.
+#      Hinein kommt man danach weiter nur mit dem Einmal-Token aus doku (remote-routes.js).
+#
+# Das Zugriffsprotokoll filtert ?login= (Token), ?auth=/?rauth= (MeshCentral-Sitzungscookies der
+# Relays) — siehe Snippet accesslog. WebSockets reicht reverse_proxy von selbst durch.
 remote.{$DOMAIN} {
 	import accesslog
-	reverse_proxy remote:4430
+
+	@remote_agent path /agent.ashx /meshrelay.ashx /devicefile.ashx /agenttransfer.ashx /agentdownload.ashx
+	handle @remote_agent {
+		import strip_client_identity
+		reverse_proxy remote:4430
+	}
+
+	@remote_agent_download {
+		path /meshagents
+		query id=*
+	}
+	handle @remote_agent_download {
+		import strip_client_identity
+		reverse_proxy remote:4430
+	}
+
+	handle {
+		route {
+			import strip_client_identity
+			reverse_proxy /outpost.goauthentik.io/* authentik-server:9000
+
+			forward_auth authentik-server:9000 {
+				uri /outpost.goauthentik.io/auth/caddy
+				copy_headers X-Authentik-Username X-Authentik-Groups X-Authentik-Email X-Authentik-Name X-Authentik-Uid X-Authentik-Jwt X-Authentik-Meta-Jwks X-Authentik-Meta-Outpost X-Authentik-Meta-Provider X-Authentik-Meta-App X-Authentik-Meta-Version
+				trusted_proxies private_ranges
+			}
+
+			# Zweite Schranke: das Recht aus dem Rollen-Katalog. doku antwortet 204 oder 401/403;
+			# eine Ablehnung reicht Caddy unveraendert an den Browser weiter.
+			forward_auth doku:3000 {
+				uri /api/remote/gate
+				header_up X-Internal-Auth {env.DOKU_INTERNAL_SECRET}
+				header_up X-Request-Id {http.request.uuid}
+				trusted_proxies private_ranges
+			}
+
+			# MeshCentral braucht die Identitaets-Header nicht (JWT nicht unnoetig weiterreichen).
+			import strip_client_identity
+			reverse_proxy remote:4430
+		}
+	}
 }
 
 sites.{$DOMAIN} {

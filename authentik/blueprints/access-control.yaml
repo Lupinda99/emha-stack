@@ -419,3 +419,18 @@ entries:
       policy: !KeyOf policy-settings
       order: 0
       enabled: true
+
+  # Fernsteuerung (MeshCentral unter remote.<domain>, Paket remote-sicher 2026-09-26): dieselbe
+  # Richtlinie wie doku (Superuser oder tool-doku) — bewusst keine Gruppe tool-remote, sonst erschiene
+  # sie als eigenes Modul in der Rechte-Matrix. Das eigentliche Recht "Fernsteuerung"
+  # (rmm.remote.desktop, Rollen-Katalog) prueft danach doku selbst: Caddy fragt nach dem SSO noch
+  # doku unter /api/remote/gate (caddy/Caddyfile, Block remote.{$DOMAIN}).
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !Find [authentik_core.application, [slug, remote]]
+      policy: !KeyOf policy-tool-doku
+    attrs:
+      target: !Find [authentik_core.application, [slug, remote]]
+      policy: !KeyOf policy-tool-doku
+      order: 0
+      enabled: true

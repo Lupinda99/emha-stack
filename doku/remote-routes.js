@@ -4,8 +4,15 @@
 // Kap. 74) — nie durch doku oder die Befehlswarteschlange (Kap. 75). doku entscheidet nur, OB:
 //   - Recht rmm.remote.desktop (Kap. 78)
 //   - Richtlinie remoteConsent des Geräts nicht "disabled" (Kap. 77)
-// und stellt dann ein kurzlebiges Login-Token aus. MeshCentral hat keine offenen Konten; ohne dieses
-// Token kommt niemand hinein. Jede Sitzung steht in rmm_remote_sessions und im Audit.
+// und stellt dann ein kurzlebiges Login-Token aus. Jede Sitzung steht in rmm_remote_sessions und im
+// Audit.
+//
+// Zweite Schranke (Paket remote-sicher, 2026-09-26): die MeshCentral-Oberfläche selbst liegt hinter
+// SSO (Caddy forward_auth, Anwendung "remote" in Authentik) und danach hinter GET /api/remote/gate
+// hier in doku, das dasselbe Recht rmm.remote.desktop aus dem Rollen-Katalog prüft. Öffentlich
+// bleiben nur die Agent-Pfade (agent.ashx, meshrelay.ashx, meshagents?id=…, …, siehe Caddyfile).
+// Wer kein Recht auf Fernsteuerung hat, sieht also weder das Login-Formular noch die Oberfläche,
+// selbst mit einem abgefangenen Token.
 const crypto = require("crypto");
 const policyStore = require("./policy-store");
 const commandQueue = require("./command-queue");
@@ -14,13 +21,23 @@ const HOST = process.env.REMOTE_HOST || "";
 const KEY = /^[0-9a-f]{160}$/i.test(process.env.REMOTE_LOGIN_KEY || "") ? Buffer.from(process.env.REMOTE_LOGIN_KEY, "hex") : null;
 const MESH = { unattended: process.env.REMOTE_MESH_UNATTENDED || "", consent: process.env.REMOTE_MESH_CONSENT || "" };
 
+// Laufzeit des Login-Tokens in Minuten. MeshCentral (1.2.5, meshcentral.js decodeCookieAESGCM)
+// nimmt ein `expire` im Token vor seiner festen 60-Minuten-Grenze; `once` trägt es beim ersten
+// Einlösen in seine Einmal-Tabelle ein, ein zweiter Aufruf derselben Adresse (Browser-Verlauf,
+// Protokoll, weitergereichter Link) meldet dann niemanden mehr an.
+const TOKEN_MINUTES = 5;
+
 // Dasselbe Format wie MeshCentrals encodeCookie (AES-256-GCM, erste 32 Byte des Schlüssels, IV 12,
-// Tag 16, Base64 mit + → @ und / → $). MeshCentral nimmt es als ?login=… an, prüft Alter (60 min)
-// und legt eine Sitzung für den genannten Benutzer an.
-function loginToken(userid = "user//emha") {
+// Tag 16, Base64 mit + → @ und / → $). MeshCentral nimmt es als ?login=… an und legt eine Sitzung
+// für den genannten Benutzer an.
+function loginToken(userid = "user//emha", key = KEY) {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", KEY.subarray(0, 32), iv);
-  const body = Buffer.concat([cipher.update(JSON.stringify({ u: userid, a: 3, time: Math.floor(Date.now() / 1000) }), "utf8"), cipher.final()]);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key.subarray(0, 32), iv);
+  const payload = {
+    u: userid, a: 3, time: Math.floor(Date.now() / 1000),
+    expire: TOKEN_MINUTES, once: crypto.randomBytes(12).toString("hex"),
+  };
+  const body = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64").replace(/\+/g, "@").replace(/\//g, "$");
 }
 
@@ -35,7 +52,31 @@ function groupFor(consent) {
   return consent === "unattended" ? "unattended" : "consent";
 }
 
-function register(app, { pool, requirePermission, logAudit, currentUser }) {
+// Pfad der Anfrage an MeshCentral, die Caddy gerade prüfen lässt (forward_auth setzt
+// X-Forwarded-Uri) — ohne Query, denn dort stünde das Login-Token.
+function forwardedPath(req) {
+  return String(req.header("X-Forwarded-Uri") || "").split("?")[0] || "/";
+}
+
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
+  // Schranke vor der MeshCentral-Oberfläche (Caddy: forward_auth nach Authentik, dann hierher).
+  // 204 = durchlassen, sonst antwortet Caddy dem Browser mit genau dieser Antwort. Kein
+  // requirePermission: die Oberfläche lädt Dutzende Dateien, ein Verlaufseintrag je Datei wäre
+  // Lärm. Protokolliert wird die Ablehnung nur für den Seitenaufruf selbst ("/").
+  app.get("/api/remote/gate", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const user = req.header("X-Authentik-Username") || "";
+    if (user && hasPermission(req, "rmm.remote.desktop")) return res.status(204).end();
+    if (user && forwardedPath(req) === "/") {
+      logAudit(pool, {
+        entityType: "request", entityName: "Fernsteuerung (remote)", action: "denied",
+        detail: "Recht rmm.remote.desktop fehlt", actor: currentUser(req), result: "denied",
+      }).catch((e) => console.error("audit:", e.message));
+    }
+    res.status(user ? 403 : 401).type("text/plain; charset=utf-8")
+      .send(user ? "Für die Fernsteuerung fehlt dir das Recht „Fernsteuerung (Remote Desktop)“." : "Nicht angemeldet.");
+  });
+
   const agentFor = async (req, res) => {
     const id = Number(req.params.id);
     const a = Number.isInteger(id) ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [id])).rows[0] : null;
@@ -111,8 +152,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
       detail: `Fernsteuerung (${mode}), Einwilligung: ${consent}`, actor: currentUser(req),
     });
     // hide=31: Kopf-, Tab- und Seitenleisten von MeshCentral aus — der Techniker sieht nur das Gerät.
+    // Das Token gilt TOKEN_MINUTES und nur einmal; Caddy schreibt ?login= nicht ins Zugriffsprotokoll.
     const url = `https://${HOST}/?login=${encodeURIComponent(loginToken())}&gotonode=${encodeURIComponent(agent.mesh_node_id)}&viewmode=${viewmode}&hide=31`;
-    res.json({ url });
+    res.set("Cache-Control", "no-store");
+    res.json({ url, expiresInMinutes: TOKEN_MINUTES });
   });
 }
 
@@ -127,4 +170,4 @@ async function ingestResult(pool, agent, command, status, data) {
   }
 }
 
-module.exports = { register, ingestResult, loginToken, groupFor, configured };
+module.exports = { register, ingestResult, loginToken, groupFor, configured, forwardedPath, TOKEN_MINUTES };
