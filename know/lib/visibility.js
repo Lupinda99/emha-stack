@@ -55,7 +55,68 @@ function centralIdFilterClause(centralId, paramOffset) {
   };
 }
 
+// K1 (Tiefe-Runde 2026-09-26): Kundenfilter über die ZENTRALE Kennung statt über den beim Anlegen
+// gespeicherten Namen. `scope` = { ids: [Kennungen inkl. zusammengeführter Quellen], names:
+// [normalisierte Namen für Alteinträge OHNE Kennung] }. Dieselbe Regel wie visibilityFilterClause:
+// "alle"-Einträge plus die "kunde"-Einträge genau dieses Kunden, nie die eines anderen. Ein
+// Eintrag MIT Kennung wird nur über die Kennung zugeordnet — ein gleichnamiger anderer Kunde kann
+// ihn so nicht „erben“. `column` erlaubt einen Tabellen-Alias ("e.").
+function customerScopeClause(scope, paramOffset, prefix = "") {
+  const ids = (scope && Array.isArray(scope.ids) ? scope.ids : []).map(String).filter(Boolean);
+  const names = (scope && Array.isArray(scope.names) ? scope.names : []).map((n) => String(n).trim().toLowerCase()).filter(Boolean);
+  if (ids.length === 0 && names.length === 0) return null;
+  const parts = [];
+  const params = [];
+  if (ids.length) {
+    params.push(ids);
+    parts.push(`${prefix}customer_central_id = ANY($${paramOffset + params.length - 1}::text[])`);
+  }
+  if (names.length) {
+    params.push(names);
+    parts.push(
+      `(${prefix}customer_central_id IS NULL AND lower(regexp_replace(btrim(${prefix}customer), '\\s+', ' ', 'g')) = ANY($${paramOffset + params.length - 1}::text[]))`
+    );
+  }
+  return {
+    sql: `(${prefix}visibility = 'alle' OR (${prefix}visibility = 'kunde' AND (${parts.join(" OR ")})))`,
+    params,
+  };
+}
+
+// Löst einen Kundenwunsch (zentrale Kennung ODER Name) über das Kundenverzeichnis
+// (customersProxy.directory()) in { ids, names, centralId } auf. Unbekannte Kennung: nur sie selbst.
+// Name: eindeutiger Treffer → dessen Kennungen + Namen; mehrdeutig/unbekannt → nur der Name
+// (Verhalten wie bisher, für Freitext-Kunden ohne Kundenstamm).
+function resolveCustomerScope({ centralId, name } = {}, dir, normalize = (n) => String(n || "").trim().toLowerCase()) {
+  const directory = dir || {};
+  const aliases = directory.aliases || new Map();
+  const aliasNames = directory.aliasNames || new Map();
+  const names = directory.names || new Map();
+  const byName = directory.byName || new Map();
+  const forFinal = (finalId) => ({
+    centralId: finalId,
+    ids: [...(aliases.get(finalId) || new Set([finalId]))],
+    names: [...(aliasNames.get(finalId) || [])],
+  });
+  const id = typeof centralId === "string" ? centralId.trim() : "";
+  if (id) {
+    const hit = names.get(id);
+    return forFinal(hit ? hit.id : id);
+  }
+  const n = typeof name === "string" ? name.trim() : "";
+  if (!n) return null;
+  const finals = byName.get(normalize(n));
+  if (finals && finals.size === 1) {
+    const scope = forFinal([...finals][0]);
+    if (!scope.names.includes(normalize(n))) scope.names.push(normalize(n));
+    return scope;
+  }
+  return { centralId: null, ids: [], names: [normalize(n)] };
+}
+
 module.exports = {
+  customerScopeClause,
+  resolveCustomerScope,
   VISIBILITIES,
   normalizeVisibility,
   visibilityFilterClause,

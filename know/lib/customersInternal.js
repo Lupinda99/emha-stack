@@ -36,7 +36,16 @@ function createInternalAuthMiddleware(secret) {
 // Freitextnamen -- ältere/nicht neu gespeicherte Einträge tragen central_id sonst nie. `name` ist
 // bewusst optional: der generische Cockpit-Aufruf aus dem Kundenstamm (design.md) schickt nur die
 // centralId, kein `name`-Query-Parameter -- ohne ihn zählt ausschließlich die central_id-Spalte.
+// `centralId` darf seit K1 (2026-09-26) auch eine Liste sein: der Kunde samt zusammengeführter
+// Quellkunden, deren Kennung ältere Einträge noch tragen.
 function buildSummaryWhere(centralId, name) {
+  if (Array.isArray(centralId)) {
+    const ids = centralId.map((v) => String(v || "").trim()).filter(Boolean);
+    const n = String(name || "").trim();
+    return n
+      ? { sql: "(customer_central_id = ANY($1::text[]) OR (customer_central_id IS NULL AND lower(trim(customer)) = lower(trim($2))))", params: [ids, n] }
+      : { sql: "customer_central_id = ANY($1::text[])", params: [ids] };
+  }
   const id = String(centralId || "").trim();
   const trimmedName = String(name || "").trim();
   if (!trimmedName) {

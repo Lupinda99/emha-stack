@@ -35,20 +35,47 @@ function trashedIdsOf(rows) {
 // Stand je Kundenkennung für Listen (2026-09-24): der Endkunde nach Zusammenführungen mit seinem
 // AKTUELLEN Namen (Datensätze tragen den Namen zum Anlagezeitpunkt als Freitext) und die Kennungen,
 // deren Endkunde den Status „inaktiv“ hat — deren Datensätze blenden Listen standardmäßig aus.
+//
+// K1 (Tiefe-Runde 2026-09-26): zusätzlich
+//   - aliases: Endkunde → alle Kennungen, die auf ihn zeigen (er selbst + zusammengeführte Quellen),
+//     damit ein Filter auf den Endkunden auch Einträge findet, die noch die alte Kennung tragen;
+//   - aliasNames: Endkunde → alle bekannten Namen (aktueller + Namen der Quellen), für Alteinträge
+//     ohne Kennung;
+//   - byName: normalisierter Name → Menge der Endkunden (Namensabgleich beim Verknüpfen, mehrdeutig
+//     wenn mehr als einer). Kunden im Papierkorb (gelöscht, nicht zusammengeführt) zählen nicht.
+function normalizeCustomerName(name) {
+  return String(name || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+}
 function directoryOf(rows) {
   const byId = new Map(rows.filter((c) => c && c.id).map((c) => [String(c.id), c]));
   const names = new Map();
   const inactive = new Set();
+  const aliases = new Map();
+  const aliasNames = new Map();
+  const byName = new Map();
   for (const id of byId.keys()) {
     let cur = byId.get(id);
     for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
     if (!cur || cur.mergedInto) continue;
-    names.set(id, { id: String(cur.id), name: cur.name || "" });
+    const finalId = String(cur.id);
+    names.set(id, { id: finalId, name: cur.name || "" });
     if (cur.status === "inaktiv" && !cur.deletedAt) inactive.add(id);
+    if (!aliases.has(finalId)) aliases.set(finalId, new Set());
+    aliases.get(finalId).add(id);
+    if (cur.deletedAt) continue; // Papierkorb: kein Ziel für einen Namensabgleich
+    const own = byId.get(id);
+    for (const n of [own && own.name, cur.name]) {
+      const key = normalizeCustomerName(n);
+      if (!key) continue;
+      if (!aliasNames.has(finalId)) aliasNames.set(finalId, new Set());
+      aliasNames.get(finalId).add(key);
+      if (!byName.has(key)) byName.set(key, new Set());
+      byName.get(key).add(finalId);
+    }
   }
-  return { names, inactive };
+  return { names, inactive, aliases, aliasNames, byName, available: true };
 }
-const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set() };
+const EMPTY_DIRECTORY = { names: new Map(), inactive: new Set(), aliases: new Map(), aliasNames: new Map(), byName: new Map(), available: false };
 
 function createCustomersProxy({
   baseUrl = "http://customers:3000",
@@ -158,4 +185,4 @@ function createCustomersProxy({
   };
 }
 
-module.exports = { createCustomersProxy, trashedIdsOf, directoryOf };
+module.exports = { createCustomersProxy, trashedIdsOf, directoryOf, normalizeCustomerName, EMPTY_DIRECTORY };
