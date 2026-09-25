@@ -23,6 +23,7 @@ const fs = require("fs");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
+const roles = require("./lib/roles");
 const { EVENTS, APP_LABELS, getEvent } = require("./lib/events");
 const V = require("./lib/validate");
 const connector = require("./lib/connector");
@@ -126,6 +127,9 @@ function createApp(options = {}) {
     if (matches(internal ? internalSecretOf() : proxySecretOf())) return next();
     // Nur lesend und nur das Firmenlogo: auch mit dem Kundenstamm-Geheimnis (alle Apps mit PDFs).
     if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return next();
+    // Rollen/Rechte (client/stack-perms.js): customers hat bewusst nicht das breite interne
+    // Geheimnis und fragt mit dem Kundenstamm-Geheimnis — nur lesend und nur dieser eine Pfad.
+    if (req.method === "GET" && p === "/api/internal/permissions" && matches(customersSecretOf())) return next();
     // Review 2026-09-24, Befund 3: das Kundenportal öffnet mit PORTAL_API_SECRET ausschließlich
     // diese zwei Pfade -- nie den allgemeinen internen Bereich (Mailversand, Benachrichtigungen,
     // Benutzer & Rechte). Dasselbe Firmenlogo wie oben (nur lesend), plus der eine enge
@@ -218,6 +222,15 @@ function createApp(options = {}) {
 
   // --- Interne API (nur Docker-Netz) ----------------------------------------------------------------
   app.get("/api/internal/mail/status", (req, res) => res.json(connector.status(db)));
+
+  // Rechte eines Nutzers aus seinen Rollen (lib/roles.js). Die Apps fragen hier über
+  // client/stack-perms.js nach; Admins prüfen sie selbst vorher.
+  roles.ensureRolesSchema(db);
+  app.get("/api/internal/permissions", (req, res) => {
+    const user = String(req.query.user || "").trim();
+    if (!user || user.length > 150) return res.status(400).json({ error: "user erforderlich" });
+    res.json(roles.effectivePermissions(db, user));
+  });
 
   // Mengenbremse je App und gesamt (lib/ratelimit.js), vor der Validierung: auch kaputte Anfragen
   // zählen, sonst ließe sich die Bremse mit Fehlversuchen umgehen.
@@ -359,6 +372,12 @@ function createApp(options = {}) {
       usersModule: fs.existsSync(path.join(__dirname, "routes", "users.js")),
       ...brandInfo(),
     });
+  });
+
+  // Eigene Rechte (Reiter „Mein Konto“): was darf ich, und aus welchen Rollen?
+  app.get("/api/me/permissions", async (req, res) => {
+    const u = await currentUserAsync(req);
+    res.json({ isAdmin: !!u.isAdmin, ...roles.effectivePermissions(db, u.username), catalog: roles.CATALOG });
   });
 
   app.get("/api/me/notifications", async (req, res) => {
@@ -576,6 +595,8 @@ function createApp(options = {}) {
     // (dessen volle Schnittstelle), lib/directory.js ist nur die schmale notify-Sicht.
     app.use("/api/users", factory({ db, requireAdmin, audit, mail, currentUser }));
   }
+  // Rollen (Rechtegruppen): Kippschalter je Recht, Zuordnung zu Nutzern.
+  app.use("/api/roles", require("./routes/roles")({ db, requireAdmin, audit }));
 
   app.get("*", (req, res) => {
     if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });

@@ -79,7 +79,7 @@
     const apiBase = ctx.apiBase || "/api/users";
     injectStyle();
 
-    const state = { data: null, q: "", status: "alle", module: "", internal: false, error: null };
+    const state = { data: null, roles: null, q: "", status: "alle", module: "", internal: false, error: null };
     let panel = null;
 
     function toast(text, kind) {
@@ -207,6 +207,12 @@
       if (u.admin) chips.push('<span class="badge badge-info">Administrator</span>');
       else if (u.superuser) chips.push('<span class="badge badge-info">Superuser</span>');
       for (const s of u.modules) chips.push(`<span class="badge">${esc(moduleLabel(s))}</span>`);
+      // Rollen (Rechtegruppen, Reiter „Rollen“) — nur die Namen; ohne Rolle gelten die Standardrechte.
+      const roleIds = (state.roles && state.roles.assignments[String(u.username).toLowerCase()]) || [];
+      for (const id of roleIds) {
+        const r = state.roles.roles.find((x) => x.id === id);
+        if (r) chips.push(`<span class="badge badge-ok">Rolle: ${esc(r.name)}</span>`);
+      }
       if (!chips.length) chips.push('<span class="muted">keine</span>');
       return `<div class="su-mods">${chips.join("")}</div>`;
     }
@@ -268,6 +274,7 @@
     async function load() {
       try {
         state.data = await api(state.internal ? "/?internal=1" : "/");
+        state.roles = await rolesApi("").catch(() => null);
         state.error = null;
         fillModuleFilter();
       } catch (err) {
@@ -277,6 +284,52 @@
       }
       renderCallouts();
       renderList();
+    }
+
+    // Rollen liegen unter /api/roles (routes/roles.js), nicht unter /api/users.
+    async function rolesApi(path, opts) {
+      opts = opts || {};
+      const res = await fetch("/api/roles" + path, {
+        method: opts.method || "GET",
+        headers: opts.body ? { "content-type": "application/json" } : undefined,
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        credentials: "same-origin",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || data.error || `Fehler (${res.status})`);
+      return data;
+    }
+
+    // Was darf dieser Nutzer? Aus der Auskunft von /api/roles/user/:name, nach App gruppiert.
+    function effectiveHtml(eff, isAdmin) {
+      if (isAdmin) return '<p class="su-effective">Administrator — darf in allen Apps alles, unabhängig von Rollen.</p>';
+      const on = new Set(eff.permissions);
+      const catalog = (state.roles && state.roles.catalog) || [];
+      const intro = eff.source === "rollen"
+        ? `Rechte aus ${eff.roles.length === 1 ? "der Rolle" : "den Rollen"} ${eff.roles.map((n) => `„${esc(n)}“`).join(", ")}:`
+        : "Keine Rolle vergeben — es gelten die Standardrechte:";
+      const apps = catalog
+        .map((a) => {
+          const items = a.groups.flatMap((g) => g.perms.filter((p) => on.has(p.key)).map((p) => `<li>✓ ${esc(p.label)}</li>`));
+          return `<div><strong>${esc(a.label)}</strong>${items.length ? `<ul>${items.join("")}</ul>` : '<p class="muted">– keine Rechte</p>'}</div>`;
+        })
+        .join("");
+      return `<details class="fold su-effective"><summary>Was darf dieser Nutzer?</summary><p>${intro}</p>${apps}</details>`;
+    }
+
+    function rolesFormHtml(u, readonly) {
+      if (!state.roles) return '<p class="muted">Rollen konnten nicht geladen werden.</p>';
+      const mine = new Set(state.roles.assignments[String(u.username).toLowerCase()] || []);
+      const boxes = state.roles.roles
+        .map((r) => `<label class="check"><input type="checkbox" name="role" value="${r.id}" ${mine.has(r.id) ? "checked" : ""} ${readonly ? "disabled" : ""}> <span>${esc(r.name)}${r.description ? `<span class="su-hint">${esc(r.description)}</span>` : ""}</span></label>`)
+        .join("");
+      return `<form class="su-section su-roles-form stack" novalidate>
+          <h3>Rollen</h3>
+          <p class="hint">Rollen regeln, was der Nutzer in den Apps tun darf (Abrechnung, Passwörter, RMM …). Die Rollen selbst stellst du im Reiter „Rollen“ ein.</p>
+          <div class="su-roles">${boxes || '<p class="muted">Noch keine Rollen angelegt.</p>'}</div>
+          <div class="su-effective-box"><p class="muted">Lädt …</p></div>
+          ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Rollen speichern</button></div>'}
+        </form>`;
     }
 
     // --- Panel: Nutzer anlegen / bearbeiten -------------------------------------------------
@@ -439,6 +492,7 @@
                   ${modulesHtml(user, readonly)}
                   ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Rechte speichern</button></div>'}
                 </form>
+                ${rolesFormHtml(user, readonly)}
                 ${
                   readonly
                     ? ""
@@ -534,6 +588,26 @@
             setResult('<div class="callout callout-ok" role="status">✓ Rechte gespeichert. Sie gelten ab der nächsten Anmeldung bzw. Sitzungserneuerung.</div>');
           });
         });
+      }
+      const rolesForm = el.querySelector(".su-roles-form");
+      if (rolesForm) {
+        const box = rolesForm.querySelector(".su-effective-box");
+        const showEffective = (eff) => { box.innerHTML = effectiveHtml(eff, user.admin || user.superuser); };
+        rolesApi(`/user/${encodeURIComponent(user.username)}`).then((r) => showEffective(r.effective)).catch(() => { box.innerHTML = ""; });
+        if (!readonly) {
+          rolesForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            busy(rolesForm.querySelector('button[type="submit"]'), async () => {
+              const roleIds = [...rolesForm.querySelectorAll('input[name="role"]:checked')].map((i) => Number(i.value));
+              const r = await rolesApi(`/user/${encodeURIComponent(user.username)}`, { method: "PUT", body: { roleIds } });
+              showEffective(r.effective);
+              state.roles = await rolesApi("").catch(() => state.roles);
+              renderList();
+              toast("Rollen gespeichert.");
+              setResult('<div class="callout callout-ok" role="status">✓ Rollen gespeichert. Die Apps übernehmen sie innerhalb einer Minute.</div>');
+            });
+          });
+        }
       }
       const resetBtn = el.querySelector(".su-reset-pw");
       if (resetBtn) {

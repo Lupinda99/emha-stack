@@ -1,0 +1,227 @@
+// Reiter „Rollen" (Rechtegruppen): Rollen anlegen und je Recht per Kippschalter einstellen.
+// Server: routes/roles.js, Modell lib/roles.js, Katalog client/stack-perms.js.
+// Geladen von app.js wie users.js; stellt window.settingsRoles.render(container, ctx) bereit.
+(function () {
+  "use strict";
+
+  function render(container, ctx) {
+    const { api, escapeHtml: esc, toast } = ctx;
+    const state = { roles: [], catalog: [], selectedId: null, draft: null, dirty: false, filter: "" };
+
+    container.innerHTML = `
+      <div class="stack">
+        <p class="muted roles-intro">Eine Rolle bündelt Rechte. Jeder Nutzer bekommt unter „Benutzer &amp; Rechte“ eine oder mehrere Rollen; er darf dann alles, was eine seiner Rollen erlaubt. Nutzer ohne Rolle behalten die Standardrechte (so wie bisher). Administratoren dürfen immer alles. Ob jemand eine App überhaupt öffnen darf, steuert weiterhin der App-Zugang beim Nutzer.</p>
+        <div class="roles-layout">
+          <section class="card roles-list-card" aria-labelledby="roles-list-h">
+            <div class="card-head"><h2 id="roles-list-h">Rollen</h2><button type="button" class="btn btn-primary btn-sm" id="roles-new">+ Neue Rolle</button></div>
+            <ul class="list roles-list" id="roles-list"></ul>
+          </section>
+          <section class="card roles-editor" id="roles-editor" aria-live="polite"></section>
+        </div>
+      </div>`;
+    const listEl = container.querySelector("#roles-list");
+    const editorEl = container.querySelector("#roles-editor");
+
+    async function load(selectId) {
+      const data = await api("/api/roles");
+      state.roles = data.roles;
+      state.catalog = data.catalog;
+      state.selectedId = selectId !== undefined ? selectId : state.selectedId || (state.roles[0] && state.roles[0].id) || null;
+      const sel = state.roles.find((r) => r.id === state.selectedId);
+      state.draft = sel ? { ...sel, permissions: [...sel.permissions] } : null;
+      state.dirty = false;
+      renderList();
+      renderEditor();
+    }
+
+    function renderList() {
+      listEl.innerHTML = state.roles.length
+        ? state.roles
+            .map(
+              (r) => `<li class="list-row roles-row${r.id === state.selectedId ? " is-current" : ""}" data-row-menu="" data-id="${r.id}">
+                <div>
+                  <button type="button" class="row-link role-open" data-id="${r.id}"${r.id === state.selectedId ? ' aria-current="true"' : ""}>${esc(r.name)}</button>
+                  <div class="meta">${r.permissions.length} Rechte · ${r.memberCount} ${r.memberCount === 1 ? "Nutzer" : "Nutzer"}</div>
+                </div>
+                <span>${window.stackRowMenu ? window.stackRowMenu.buttonHtml("Aktionen für " + r.name) : ""}<span data-row-actions hidden>
+                  <button type="button" class="role-copy" data-id="${r.id}">Kopieren</button>
+                  <button type="button" class="btn-danger role-delete" data-id="${r.id}">Löschen</button>
+                </span></span>
+              </li>`
+            )
+            .join("")
+        : '<li class="muted">Noch keine Rollen.</li>';
+      listEl.querySelectorAll(".role-open").forEach((b) => b.addEventListener("click", () => select(Number(b.dataset.id))));
+      listEl.querySelectorAll(".role-copy").forEach((b) => b.addEventListener("click", () => copyRole(Number(b.dataset.id))));
+      listEl.querySelectorAll(".role-delete").forEach((b) => b.addEventListener("click", () => deleteRole(Number(b.dataset.id))));
+    }
+
+    async function confirmDiscard() {
+      if (!state.dirty) return true;
+      return window.stackDialog.confirm("Die Änderungen an dieser Rolle sind noch nicht gespeichert. Verwerfen?", { title: "Ungespeicherte Änderungen", confirmLabel: "Verwerfen" });
+    }
+
+    async function select(id) {
+      if (id === state.selectedId) return;
+      if (!(await confirmDiscard())) return;
+      state.selectedId = id;
+      const r = state.roles.find((x) => x.id === id);
+      state.draft = r ? { ...r, permissions: [...r.permissions] } : null;
+      state.dirty = false;
+      renderList();
+      renderEditor();
+    }
+
+    async function newRole(from) {
+      if (!(await confirmDiscard())) return;
+      state.selectedId = null;
+      state.draft = {
+        id: null,
+        name: from ? from.name + " (Kopie)" : "",
+        description: from ? from.description : "",
+        permissions: from ? [...from.permissions] : [],
+      };
+      state.dirty = true;
+      renderList();
+      renderEditor();
+      editorEl.querySelector("#role-name").focus();
+    }
+    function copyRole(id) {
+      newRole(state.roles.find((r) => r.id === id));
+    }
+
+    async function deleteRole(id) {
+      const r = state.roles.find((x) => x.id === id);
+      if (!r) return;
+      const who = r.memberCount ? ` ${r.memberCount} Nutzer verlieren sie; wer danach keine Rolle mehr hat, bekommt die Standardrechte.` : "";
+      if (!(await window.stackDialog.confirm(`Rolle „${r.name}“ löschen?${who}`))) return;
+      try {
+        await api("/api/roles/" + id, { method: "DELETE" });
+        toast("Rolle gelöscht.");
+        await load(state.selectedId === id ? null : state.selectedId);
+      } catch (err) {
+        window.stackDialog.error(err.message);
+      }
+    }
+
+    function switchHtml(p, on) {
+      return `<label class="switch-line role-switch" data-search="${esc((p.label + " " + (p.hint || "") + " " + p.key).toLowerCase())}">
+        <input type="checkbox" role="switch" data-key="${esc(p.key)}"${on ? " checked" : ""}>
+        <span><span class="role-switch-label">${esc(p.label)}</span>${p.standard ? ' <span class="badge">Standard</span>' : ""}${p.hint ? `<span class="hint">${esc(p.hint)}</span>` : ""}</span>
+      </label>`;
+    }
+
+    function renderEditor() {
+      const d = state.draft;
+      if (!d) {
+        editorEl.innerHTML = '<div class="empty-state"><h2>Keine Rolle gewählt</h2><p>Links eine Rolle wählen oder eine neue anlegen.</p></div>';
+        return;
+      }
+      const on = new Set(d.permissions);
+      const total = state.catalog.reduce((n, a) => n + a.groups.reduce((m, g) => m + g.perms.length, 0), 0);
+      editorEl.innerHTML = `
+        <form id="role-form" class="stack" novalidate>
+          <div class="card-head"><h2>${d.id ? esc(d.name) : "Neue Rolle"}</h2><span class="muted" id="role-count">${d.permissions.length} von ${total} Rechten</span></div>
+          <div class="field-row">
+            <div class="field"><label for="role-name">Name</label><input id="role-name" maxlength="60" required value="${esc(d.name)}"><p class="field-error" id="role-name-err"></p></div>
+            <div class="field"><label for="role-desc">Beschreibung</label><input id="role-desc" maxlength="300" value="${esc(d.description)}"></div>
+          </div>
+          <div class="toolbar">
+            <label class="sr-only" for="role-filter">Rechte durchsuchen</label>
+            <input id="role-filter" type="search" placeholder="Rechte durchsuchen, z. B. „Passwort“ oder „Abrechnung“" value="${esc(state.filter)}" style="flex:1;">
+          </div>
+          ${state.catalog
+            .map(
+              (a) => `<fieldset class="roles-app" data-app="${esc(a.app)}">
+                <legend>${esc(a.label)}</legend>
+                <div class="roles-app-actions"><button type="button" class="btn btn-ghost btn-sm" data-all="${esc(a.app)}" data-on="1">Alle an</button><button type="button" class="btn btn-ghost btn-sm" data-all="${esc(a.app)}" data-on="0">Alle aus</button></div>
+                ${a.groups
+                  .map(
+                    (g) => `<div class="roles-group">
+                      <h3>${esc(g.label)}</h3>
+                      <div class="roles-switches">${g.perms.map((p) => switchHtml(p, on.has(p.key))).join("")}</div>
+                    </div>`
+                  )
+                  .join("")}
+              </fieldset>`
+            )
+            .join("")}
+          <p class="field-error form-error" id="role-error" hidden></p>
+          <div class="form-actions roles-actions">
+            <span class="muted" id="role-dirty">${state.dirty ? "Nicht gespeichert" : ""}</span>
+            ${d.id ? '<button type="button" class="btn btn-ghost" id="role-reset">Änderungen verwerfen</button>' : ""}
+            <button type="submit" class="btn btn-primary">${d.id ? "Speichern" : "Rolle anlegen"}</button>
+          </div>
+        </form>`;
+      const form = editorEl.querySelector("#role-form");
+      const markDirty = () => {
+        state.dirty = true;
+        editorEl.querySelector("#role-dirty").textContent = "Nicht gespeichert";
+      };
+      const syncCount = () => {
+        state.draft.permissions = [...form.querySelectorAll("input[data-key]:checked")].map((i) => i.dataset.key);
+        editorEl.querySelector("#role-count").textContent = `${state.draft.permissions.length} von ${total} Rechten`;
+      };
+      form.querySelectorAll("input[data-key]").forEach((i) => i.addEventListener("change", () => { syncCount(); markDirty(); }));
+      form.querySelector("#role-name").addEventListener("input", (e) => { state.draft.name = e.target.value; markDirty(); });
+      form.querySelector("#role-desc").addEventListener("input", (e) => { state.draft.description = e.target.value; markDirty(); });
+      form.querySelectorAll("[data-all]").forEach((b) =>
+        b.addEventListener("click", () => {
+          form.querySelectorAll(`fieldset[data-app="${b.dataset.all}"] input[data-key]`).forEach((i) => {
+            if (!i.closest(".role-switch").hidden) i.checked = b.dataset.on === "1";
+          });
+          syncCount();
+          markDirty();
+        })
+      );
+      const applyFilter = () => {
+        const q = state.filter.trim().toLowerCase();
+        form.querySelectorAll(".role-switch").forEach((l) => { l.hidden = !!q && !l.dataset.search.includes(q); });
+        form.querySelectorAll(".roles-group").forEach((g) => { g.hidden = !g.querySelector(".role-switch:not([hidden])"); });
+        form.querySelectorAll(".roles-app").forEach((f) => { f.hidden = !f.querySelector(".roles-group:not([hidden])"); });
+      };
+      form.querySelector("#role-filter").addEventListener("input", (e) => { state.filter = e.target.value; applyFilter(); });
+      applyFilter();
+      form.querySelector("#role-reset")?.addEventListener("click", async () => {
+        if (!(await confirmDiscard())) return;
+        state.dirty = false;
+        const r = state.roles.find((x) => x.id === state.selectedId);
+        state.draft = r ? { ...r, permissions: [...r.permissions] } : null;
+        renderEditor();
+      });
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const errEl = editorEl.querySelector("#role-error");
+        const nameErr = editorEl.querySelector("#role-name-err");
+        errEl.hidden = true;
+        nameErr.textContent = "";
+        const body = { name: state.draft.name.trim(), description: state.draft.description.trim(), permissions: state.draft.permissions };
+        if (!body.name) {
+          nameErr.textContent = "Bitte einen Namen angeben.";
+          form.querySelector("#role-name").focus();
+          return;
+        }
+        try {
+          const res = state.draft.id
+            ? await api("/api/roles/" + state.draft.id, { method: "PUT", body })
+            : await api("/api/roles", { method: "POST", body });
+          toast(state.draft.id ? "Rolle gespeichert. Die Apps übernehmen sie innerhalb einer Minute." : "Rolle angelegt.");
+          await load(res.role.id);
+        } catch (err) {
+          if (err.fields && err.fields.name) nameErr.textContent = err.fields.name;
+          else {
+            errEl.textContent = err.message;
+            errEl.hidden = false;
+          }
+        }
+      });
+    }
+
+    container.querySelector("#roles-new").addEventListener("click", () => newRole(null));
+    load().catch((err) => {
+      editorEl.innerHTML = `<p class="field-error">Rollen konnten nicht geladen werden: ${esc(err.message)}</p>`;
+    });
+  }
+
+  window.settingsRoles = { render };
+})();

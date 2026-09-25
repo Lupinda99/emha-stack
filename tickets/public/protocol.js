@@ -26,7 +26,7 @@ function protocolsTableHtml(list) {
         : `<span class="badge">${X_ICON} ohne Unterschrift</span>`}</td>
       <td class="no-print prot-actions">
         <a class="btn btn-ghost btn-sm" href="/api/protocols/${p.id}/pdf" download>${DOWNLOAD_ICON} PDF<span class="sr-only"> ${escapeHtml(p.label)}</span></a>
-        ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" data-prot-del="${p.id}">${TRASH_ICON} Löschen<span class="sr-only"> ${escapeHtml(p.label)}</span></button>` : ""}
+        ${can("tickets.protokolle-loeschen") ? `<button type="button" class="btn btn-ghost btn-sm" data-prot-del="${p.id}">${TRASH_ICON} Löschen<span class="sr-only"> ${escapeHtml(p.label)}</span></button>` : ""}
       </td>
     </tr>`).join("")}</tbody>
   </table></div>`;

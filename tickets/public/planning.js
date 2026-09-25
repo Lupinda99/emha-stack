@@ -98,7 +98,7 @@ function appointmentEventText(e) {
 
 // --- Karte „Planung" in der Ticketakte -----------------------------------------------------------
 function mayEditAppointment(a) {
-  return me.isAdmin || (a.createdBy && a.createdBy === me.username) || (a.username && a.username === me.username);
+  return can("tickets.planen") || (a.createdBy && a.createdBy === me.username) || (a.username && a.username === me.username);
 }
 
 function appointmentItemHtml(a) {

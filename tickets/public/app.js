@@ -1,5 +1,10 @@
 const view = document.getElementById("view");
-let me = { username: "", name: "", email: "", isAdmin: false, emailAvailable: false };
+let me = { username: "", name: "", email: "", isAdmin: false, permissions: [], emailAvailable: false };
+// Recht aus den Rollen der Einstellungen (Server: lib/permissions.js liefert sie über /api/me).
+// Nur zum Ausblenden — entscheiden tut der Server.
+function can(key) {
+  return me.isAdmin || (Array.isArray(me.permissions) && me.permissions.includes(key));
+}
 let customersCache = [];
 let usersCache = [];
 let teamsCache = [];
@@ -458,19 +463,19 @@ function drainFlash() {
 const DAILY_TABS = ["overview", "tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
 const PAGES = {
-  report: { title: "Leistungsnachweis", group: "Abrechnung" },
-  monatsbericht: { title: "Monatsberichte", group: "Abrechnung" },
-  stats: { title: "Berichte", group: "Abrechnung" },
+  report: { title: "Leistungsnachweis", group: "Abrechnung", perm: "abrechnung.sehen" },
+  monatsbericht: { title: "Monatsberichte", group: "Abrechnung", perm: "abrechnung.sehen" },
+  stats: { title: "Berichte", group: "Abrechnung", perm: "abrechnung.sehen" },
   contracts: { title: "Verträge", group: "Stammdaten" },
   customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
   textvorlagen: { title: "Textvorlagen", group: "Stammdaten" },
-  kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", adminOnly: true },
+  kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
   kalender: { title: "Wartungskalender", group: "System" },
-  automationen: { title: "Automationen", group: "System", adminOnly: true },
-  wartungsplaene: { title: "Wartungspläne", group: "System", adminOnly: true },
-  email: { title: "E-Mail-Eingang", group: "System", adminOnly: true },
-  admin: { title: "Einstellungen", group: "System", adminOnly: true },
+  automationen: { title: "Automationen", group: "System", perm: "automatisierungen.verwalten" },
+  wartungsplaene: { title: "Wartungspläne", group: "System", perm: "wartungsplaene.verwalten" },
+  email: { title: "E-Mail-Eingang", group: "System", perm: "einstellungen.verwalten" },
+  admin: { title: "Einstellungen", group: "System", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
 const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new"];
@@ -555,14 +560,14 @@ function moreMenuHtml(itemsHtml, { id = "hdr-more", label = "Mehr" } = {}) {
 // nur Administratoren öffnen dürfen, erscheinen gar nicht erst für andere.
 function moduleMenuItemsHtml() {
   const link = (hash, label, hint) => `<a class="menu-item" role="menuitem" href="${hash}"${activeTab === hash.slice(2).split("?")[0] ? ' aria-current="page"' : ""}>${escapeHtml(label)}${hint ? `<span class="menu-hint">${escapeHtml(hint)}</span>` : ""}</a>`;
-  const allowed = (key) => !PAGES[key].adminOnly || me.isAdmin;
+  const allowed = (key) => !PAGES[key].perm || can(PAGES[key].perm);
   const trashUrl = moduleUrl("customers", "/#/papierkorb");
   const groups = [
     ["Abrechnung", [
-      link("#/report", "Leistungsnachweis"),
-      link("#/report?export=invoice", "Rechnungs-Export (CSV)"),
-      link("#/stats", "Berichte"),
-      link("#/monatsbericht", "Monatsberichte", "SLA, Kennzahlen, PDF"),
+      allowed("report") ? link("#/report", "Leistungsnachweis") : "",
+      allowed("report") && can("abrechnung.export") && can("preise.sehen") ? link("#/report?export=invoice", "Rechnungs-Export (CSV)") : "",
+      allowed("stats") ? link("#/stats", "Berichte") : "",
+      allowed("monatsbericht") ? link("#/monatsbericht", "Monatsberichte", "SLA, Kennzahlen, PDF") : "",
     ]],
     ["Stammdaten", [
       link("#/contracts", "Verträge"),
@@ -605,8 +610,8 @@ function setHeader({ crumb = null, title, titleHtml = null, after = "", primary 
 
 // Kopf der Arbeitsansichten (Übersicht, Tickets, Board): Modulname, „Ticket anlegen", Mehr-Menü.
 function setModuleHeader() {
-  setHeader({ title: "Service Desk", primary: { id: "hdr-new-ticket", label: "Ticket anlegen", icon: PLUS_ICON } });
-  document.getElementById("hdr-new-ticket").addEventListener("click", () => openTicketDialog());
+  setHeader({ title: "Service Desk", primary: can("tickets.anlegen") ? { id: "hdr-new-ticket", label: "Ticket anlegen", icon: PLUS_ICON } : null });
+  document.getElementById("hdr-new-ticket")?.addEventListener("click", () => openTicketDialog());
 }
 
 // Kopf einer Seite aus dem Mehr-Menü: Brotkrume zurück zum Modul, H1 = Seitenname.
@@ -663,9 +668,9 @@ async function render() {
       else if (tab === "planung") await renderPlanning(); // planning.js
       else await renderOverview();
     } else if (PAGES[tab]) {
-      if (PAGES[tab].adminOnly && !me.isAdmin) {
+      if (PAGES[tab].perm && !can(PAGES[tab].perm)) {
         setPageHeader(tab);
-        view.innerHTML = `<div class="empty-state"><h2>Nur für Administratoren</h2><p>Diese Einstellungen pflegt die Administration.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
+        view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Seite fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
       } else await renderPage(tab, query);
     } else {
       setModuleHeader();
@@ -695,15 +700,15 @@ async function renderPage(tab, query) {
     setPageHeader(tab);
     await renderStats();
   } else if (tab === "contracts") {
-    setPageHeader(tab, { primary: { id: "hdr-new-contract", label: "Vertrag anlegen", icon: PLUS_ICON } });
-    document.getElementById("hdr-new-contract").addEventListener("click", () => openContractDialog(null));
+    setPageHeader(tab, can("vertraege.verwalten") ? { primary: { id: "hdr-new-contract", label: "Vertrag anlegen", icon: PLUS_ICON } } : {});
+    document.getElementById("hdr-new-contract")?.addEventListener("click", () => openContractDialog(null));
     await renderContracts();
   } else if (tab === "customers") {
-    setPageHeader(tab, { primary: { id: "hdr-new-customer", label: "Kunde anlegen", icon: PLUS_ICON } });
-    document.getElementById("hdr-new-customer").addEventListener("click", () => openCustomerDialog(null));
+    setPageHeader(tab, can("kunden.verwalten") ? { primary: { id: "hdr-new-customer", label: "Kunde anlegen", icon: PLUS_ICON } } : {});
+    document.getElementById("hdr-new-customer")?.addEventListener("click", () => openCustomerDialog(null));
     await renderCustomers();
   } else if (tab === "zeitarten") {
-    setPageHeader(tab, me.isAdmin ? { primary: { id: "hdr-new-type", label: "Zeitart anlegen", icon: PLUS_ICON } } : {});
+    setPageHeader(tab, can("stammdaten.verwalten") ? { primary: { id: "hdr-new-type", label: "Zeitart anlegen", icon: PLUS_ICON } } : {});
     document.getElementById("hdr-new-type")?.addEventListener("click", () => openActivityTypeDialog(null));
     await renderActivityTypesPage();
   } else if (tab === "textvorlagen") {
@@ -767,7 +772,7 @@ async function renderNewTicketRoute(query) {
 // Sichtbarkeitsstatus schon aus der Anlage (öffentlicher Kommentar ⇒ öffentlich) und zeigen den
 // Schalter deshalb nicht.
 function attachmentItemHtml(a, withPortalToggle) {
-  const mayDelete = a.uploadedBy === me.username || me.isAdmin;
+  const mayDelete = a.uploadedBy === me.username || can("tickets.anhaenge-fremde");
   return `<li class="file-item">
     <a href="${a.url}" download>${CLIP_ICON} ${escapeHtml(a.filename)}</a>
     <span class="muted">${fmtBytes(a.size)}${a.uploadedByName ? ` · ${escapeHtml(a.uploadedByName)}` : " · per E-Mail"} · ${fmtDate(a.createdAt)}</span>
@@ -1949,9 +1954,9 @@ if (window.stackRowMenu) {
     const central = (customersCache.find((c) => c.id === t.customerId) || {}).centralId || null;
     const deviceKey = t.deviceRef ? t.deviceRef.key || `g${t.deviceRef.deviceId}` : null;
     return [
-      { label: "Tätigkeit erfassen", run: () => addActivityFromList(t) },
-      { label: "Zeit messen", run: () => startTimerFromList(t) },
-      { label: "Status ändern …", run: () => openMoveDialog(t.id, t.status) },
+      can("zeiten.erfassen") && { label: "Tätigkeit erfassen", run: () => addActivityFromList(t) },
+      can("zeiten.erfassen") && { label: "Zeit messen", run: () => startTimerFromList(t) },
+      can("tickets.bearbeiten") && { label: "Status ändern …", run: () => openMoveDialog(t.id, t.status) },
       central && { label: "Kundenakte öffnen", href: moduleUrl("customers", `/#/kunden/${encodeURIComponent(central)}`) },
       central && { label: "IT-Dokumentation des Kunden", href: moduleUrl("doku", "/#/it-doku", { customer: central }) },
       central && deviceKey && { label: "Gerät in der Dokumentation", href: moduleUrl("doku", "/#/geraet", { customer: central, device: deviceKey }) },
@@ -2238,7 +2243,7 @@ function ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }) {
     <button type="button" class="menu-item" role="menuitem" id="m-material">Material hinzufügen</button>
     <button type="button" class="menu-item" role="menuitem" id="m-protocol">Protokoll anlegen …<span class="menu-hint">mit Unterschrift</span></button>
     <button type="button" class="menu-item" role="menuitem" id="m-link">Verknüpfen …</button>
-    <button type="button" class="menu-item" role="menuitem" id="m-merge">Zusammenführen …</button>
+    ${can("tickets.zusammenfuehren") ? '<button type="button" class="menu-item" role="menuitem" id="m-merge">Zusammenführen …</button>' : ""}
     <button type="button" class="menu-item" role="menuitem" id="m-complaint">Reklamation anlegen …<span class="menu-hint">neues Ticket, verknüpft</span></button>
     <div class="menu-sep" role="separator"></div>
     <button type="button" class="menu-item" role="menuitem" id="m-status-link"${t.statusUrl ? "" : " disabled"}>Statuslink kopieren</button>
@@ -2618,7 +2623,7 @@ async function renderTicketDetail(id) {
   document.getElementById("m-travel").addEventListener("click", openNewTravel);
   document.getElementById("m-material").addEventListener("click", () => openAddMaterialDialog(t, render));
   document.getElementById("m-protocol").addEventListener("click", () => openProtocolDialog(t, render));
-  document.getElementById("m-merge").addEventListener("click", () => openMergeDialog(t));
+  document.getElementById("m-merge")?.addEventListener("click", () => openMergeDialog(t));
   document.getElementById("m-complaint").addEventListener("click", () => openComplaintDialog(t));
   document.getElementById("m-plan").addEventListener("click", () => openAppointmentDialog({ ticket: t }));
   document.getElementById("m-link").addEventListener("click", () => {
@@ -3180,7 +3185,7 @@ if (window.stackRowMenu) {
       { label: "Tickets dieses Kunden", href: `#/tickets?customer=${c.id}` },
       c.centralId && { label: "Kundenakte öffnen", href: moduleUrl("customers", `/#/kunden/${encodeURIComponent(c.centralId)}`) },
       c.centralId && { label: "IT-Dokumentation des Kunden", href: moduleUrl("doku", "/#/it-doku", { customer: c.centralId }) },
-      me.isAdmin && { label: "Deaktivieren", danger: true, run: () => deactivateCustomer(c.id) },
+      can("kunden.deaktivieren") && { label: "Deaktivieren", danger: true, run: () => deactivateCustomer(c.id) },
     ];
   });
 }
@@ -3288,7 +3293,7 @@ async function renderContracts() {
           <td>${quotaHtml(c.usage)}</td>
           <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : '<span class="muted">unbefristet</span>'}</td>
           <td>${c.active ? `<span class="status-ok">✓ aktiv</span>` : `<span class="status-unknown">– inaktiv</span>`}</td>
-<td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${me.isAdmin ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
+<td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${can("vertraege.loeschen") ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table></div>
     </section>`).join("");
@@ -3679,7 +3684,7 @@ async function renderKalender(customerParam) {
 }
 
 async function openPlanFromCalendar(recurringId) {
-  if (!me.isAdmin) { navigate("#/wartungsplaene"); return; }
+  if (!can("wartungsplaene.verwalten")) { navigate("#/wartungsplaene"); return; }
   const list = await api("/api/recurring");
   const plan = list.recurring.find((p) => p.id === recurringId);
   if (plan) openRecurringDialog(plan);
@@ -4094,12 +4099,23 @@ async function loadStats() {
 
 // --- Verwaltung ---------------------------------------------------------------------------------
 async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "mail", "sig", "reportauto"]) {
-  if (!me.isAdmin) {
-    view.innerHTML = `<div class="empty-state"><h2>Nur für Administratoren</h2><p>Kategorien, Tags, Vorlagen, SLA-Standardwerte und das E-Mail-Konto pflegt die Administration.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
+  // Je Abschnitt ein eigenes Recht (Einstellungen → „Rollen“); nur was erlaubt ist, wird geladen
+  // und gezeigt.
+  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reportauto: "einstellungen.verwalten" };
+  sections = sections.filter((s) => can(SEC_PERM[s]));
+  if (!sections.length) {
+    view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Einstellungen fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
+  const needs = (...secs) => secs.some((s) => sections.includes(s));
+  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false };
   const [cats, tags, templates, cfg, plans, rules] = await Promise.all([
-    api("/api/categories"), api("/api/tags"), api("/api/templates"), api("/api/settings"), api("/api/recurring"), api("/api/automations"),
+    needs("cat", "team", "tag", "tpl") ? api("/api/categories") : { categories: [] },
+    needs("cat", "team", "tag", "tpl") ? api("/api/tags") : { tags: [] },
+    needs("cat", "team", "tag", "tpl") ? api("/api/templates") : { templates: [] },
+    needs("sla", "mail", "sig", "reportauto") ? api("/api/settings") : noCfg,
+    needs("rec") ? api("/api/recurring") : { recurring: [] },
+    needs("aut") ? api("/api/automations") : { automations: [] },
   ]);
   await Promise.all([loadCustomers(), loadUsers()]);
   tagsCache = tags.tags;
@@ -4735,7 +4751,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     const [m, mt] = await Promise.all([api("/api/me"), api("/api/meta")]);
     me = m;
     meta = { ...meta, ...mt };
-    if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
+    if (["stammdaten.verwalten", "wartungsplaene.verwalten", "automatisierungen.verwalten", "einstellungen.verwalten"].some(can)) document.getElementById("admin-link")?.classList.remove("hidden");
   } catch {}
   wireTabs();
   // Die App-Shell meldet einen Kundenwechsel. Die Ticketliste zieht dann mit; steht schon derselbe

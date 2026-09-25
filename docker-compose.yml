@@ -724,6 +724,9 @@ services:
       # breiteren CUSTOMERS_INTERNAL_SECRET (lib/settings-mail-client.js).
       PORTAL_INVITE_SECRET: ${PORTAL_INVITE_SECRET}
       SETTINGS_URL: http://settings:3000
+      # Rollen/Rechte (lib/stack-perms.js): settings lässt mit dem Kundenstamm-Geheimnis genau den
+      # lesenden Pfad GET /api/internal/permissions zu — nicht das breite SETTINGS_INTERNAL_SECRET.
+      SETTINGS_PERMS_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       # Sicherheitsreview 2026-09-24, Befund 6: Kundenportal Schritt 4 ("Sitzungen beenden",
       # Portal-Aktivitaet/CSV, DSGVO-Purge) -- EIGENES Geheimnis fuer die Verwaltungs-Endpunkte im
       # Portal selbst (lib/portal-admin-client.js), NICHT mehr PORTAL_API_SECRET (das oeffnet auch

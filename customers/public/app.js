@@ -2,7 +2,12 @@
 // Inline-Skripte (CSP script-src 'self'). Ansichten: Kundenliste, Kundenakte (#/kunden/:id),
 // Import/Export, Papierkorb. Die Einstellungen liegen zentral in settings (Reiter „Werkzeuge").
 const view = document.getElementById("view");
-let me = { username: "", name: "", email: "", isAdmin: false, brandName: "" };
+let me = { username: "", name: "", email: "", isAdmin: false, permissions: [], brandName: "" };
+// Recht aus den Rollen der Einstellungen (Server: lib/permissions.js, über /api/me). Nur zum
+// Ausblenden — entscheiden tut der Server.
+function can(key) {
+  return me.isAdmin || (Array.isArray(me.permissions) && me.permissions.includes(key));
+}
 let meta = { statuses: ["aktiv", "inaktiv", "interessent"], statusLabels: {}, tagColors: ["grau"], industries: [], apps: [], numberPrefix: "K-", trashDays: 30 };
 let tagsCache = [];
 // Zusatzfelder (Karte „Weitere Angaben" in der Kundenakte). Definitionen kommen von /api/fields
@@ -418,7 +423,7 @@ function portalCardHtml(c, contacts) {
           <span class="badge ${c.portalEnabled ? "badge-ok" : ""}">${c.portalEnabled ? "✓ eingeschaltet" : "– ausgeschaltet"}</span>
           ${c.portalEnabled && c.portalEnabledAt ? `<span class="muted small">freigeschaltet seit ${fmtDay(c.portalEnabledAt)}</span>` : ""}
         </div>
-        ${me.isAdmin ? `<label class="switch-line"><input type="checkbox" id="portal-toggle" role="switch" ${c.portalEnabled ? "checked" : ""}> Portal für diesen Kunden</label>` : ""}
+        ${can("customers.portal") ? `<label class="switch-line"><input type="checkbox" id="portal-toggle" role="switch" ${c.portalEnabled ? "checked" : ""}> Portal für diesen Kunden</label>` : ""}
       </div>
       ${c.portalEnabled
         ? `<div class="field">
@@ -429,10 +434,10 @@ function portalCardHtml(c, contacts) {
                   <span>${escapeHtml(k.name)}</span>
                   <span class="muted small" id="portal-lastlogin-${escapeHtml(k.id)}"></span>
                   <span class="spacer"></span>
-                  ${me.isAdmin
+                  ${can("customers.portal")
                     ? `<select class="portal-access-select" data-id="${escapeHtml(k.id)}" aria-label="Portalzugang für ${escapeHtml(k.name)}">${Object.entries(PORTAL_ACCESS_LABELS).map(([v, label]) => `<option value="${v}" ${(k.portalAccess || "none") === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>`
                     : `<span class="muted">${escapeHtml(PORTAL_ACCESS_LABELS[k.portalAccess] || PORTAL_ACCESS_LABELS.none)}</span>`}
-                  ${me.isAdmin && k.portalAccess && k.portalAccess !== "none"
+                  ${can("customers.portal") && k.portalAccess && k.portalAccess !== "none"
                     ? `<div class="cluster no-print">
                         <button type="button" class="btn btn-ghost btn-sm portal-invite-btn" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Einladung senden</button>
                         <button type="button" class="btn btn-ghost btn-sm portal-revoke-btn" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Sitzungen beenden</button>
@@ -473,14 +478,14 @@ async function renderCustomerDetail(id) {
   // (Tags, Zusammenführen, Deaktivieren, endgültig löschen) steht im Mehr-Menü unter „Dieser Kunde".
   const own = [];
   if (!c.purgedAt) {
-    own.push({ action: "tags", text: "Tags ändern" });
-    own.push({ action: "new-contact", text: "Ansprechpartner hinzufügen" });
+    if (can("customers.bearbeiten")) own.push({ action: "tags", text: "Tags ändern" });
+    if (can("customers.kontakte")) own.push({ action: "new-contact", text: "Ansprechpartner hinzufügen" });
   }
-  if (me.isAdmin && !c.purgedAt) {
+  if (!c.purgedAt) {
     if (!c.deletedAt) {
-      own.push({ action: "merge", text: "Zusammenführen …", hint: "mit Vorschau, nur Administratoren", danger: true });
-      own.push({ action: "delete", text: "Deaktivieren", hint: "in den Papierkorb, keine Daten gehen verloren", danger: true });
-    } else {
+      if (can("customers.zusammenfuehren")) own.push({ action: "merge", text: "Zusammenführen …", hint: "mit Vorschau", danger: true });
+      if (can("customers.deaktivieren")) own.push({ action: "delete", text: "Deaktivieren", hint: "in den Papierkorb, keine Daten gehen verloren", danger: true });
+    } else if (me.isAdmin) {
       own.push({ action: "purge", text: "Jetzt endgültig löschen", hint: "in allen Modulen, nicht umkehrbar", danger: true });
     }
   }
@@ -1004,7 +1009,7 @@ function openTagsDialog(customer) {
   // Nutzer sehen das Freitextfeld nur, damit vorhandene Sondertags nicht verloren gehen.
   const extras = (customer.tags || []).filter((t) => !tagsCache.some((x) => x.name.toLowerCase() === t.toLowerCase()));
   const adminHint = '<p class="hint">Fehlt ein Tag? Neue Tags legt die Administration unter Einstellungen → Werkzeuge → Kunden an.</p>';
-  const extraField = me.isAdmin
+  const extraField = can("customers.tags-neu")
     ? field(`<label for="tf-extra">Neue oder weitere Tags (mit Komma getrennt)</label>`, `<input id="tf-extra" maxlength="400" value="${escapeHtml(extras.join(", "))}">`)
     : extras.length
       ? field(`<label for="tf-extra">Bereits vergebene Sondertags</label>`, `<input id="tf-extra" maxlength="400" value="${escapeHtml(extras.join(", "))}">`) + adminHint
@@ -1012,7 +1017,7 @@ function openTagsDialog(customer) {
   const overlay = openDialog(`
     <h2>Tags von ${escapeHtml(customer.name)}</h2>
     <form id="tags-form" class="stack">
-      ${tagsCache.length === 0 ? (me.isAdmin ? '<p class="muted">Es gibt noch keine Tags. Unten eintragen oder zentral unter Einstellungen → Werkzeuge → Kunden anlegen.</p>' : '<p class="muted">Es gibt noch keine Tags.</p>') : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
+      ${tagsCache.length === 0 ? (can("customers.tags-neu") ? '<p class="muted">Es gibt noch keine Tags. Unten eintragen oder zentral unter Einstellungen → Werkzeuge → Kunden anlegen.</p>' : '<p class="muted">Es gibt noch keine Tags.</p>') : `<div class="field"><span class="field-label">Vorschläge</span><div class="chips">${tagsCache.map((t, i) => `<label class="chip chip-check tag-${escapeHtml(t.color || "grau")}"><input type="checkbox" id="tag-${i}" value="${escapeHtml(t.name)}" ${current.has(t.name.toLowerCase()) ? "checked" : ""}> ${escapeHtml(t.name)}</label>`).join("")}</div></div>`}
       ${extraField}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -1310,7 +1315,7 @@ async function renderImport() {
       <section class="card">
         <div class="card-head"><h2>CSV-Import</h2></div>
         <p class="muted">Eine Liste mit Kunden einlesen. Die Kopfzeile bestimmt die Spalten (Reihenfolge egal), Trennzeichen werden erkannt (Semikolon, Komma, Tabulator). Pflichtspalte ist <strong>Name</strong>. Kunden, die es dem Namen nach schon gibt, werden übersprungen — nie überschrieben.</p>
-        ${me.isAdmin ? `
+        ${can("customers.import") ? `
         <form id="import-form" class="stack">
           ${field(`<label for="im-file">CSV-Datei <span aria-hidden="true">*</span></label>`, `<input id="im-file" type="file" accept=".csv,text/csv" required>`)}
           <p class="field-error form-error" hidden></p>
@@ -1387,9 +1392,9 @@ async function renderTrash() {
           : `<span class="muted">wird endgültig gelöscht am ${fmtDay(purgeDueDate(c.deletedAt))}</span>`}</td>
         <td>${c.purgedAt
           ? '<span class="muted">—</span>'
-          : me.isAdmin
-          ? `<div class="cluster"><button type="button" class="btn btn-ghost btn-sm restore-btn" data-id="${escapeHtml(c.id)}">Wiederherstellen</button><button type="button" class="btn btn-ghost btn-sm purge-btn" data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}">Jetzt endgültig löschen</button></div>`
-          : '<span class="muted">nur Administratoren</span>'}</td>
+          : can("customers.deaktivieren")
+          ? `<div class="cluster"><button type="button" class="btn btn-ghost btn-sm restore-btn" data-id="${escapeHtml(c.id)}">Wiederherstellen</button>${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm purge-btn" data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}">Jetzt endgültig löschen</button>` : ""}</div>`
+          : '<span class="muted">– fehlendes Recht</span>'}</td>
       </tr>`).join("")}</tbody>
     </table></div>
   `;

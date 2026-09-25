@@ -145,6 +145,7 @@
     { id: "unternehmen", label: "Unternehmen", admin: true, render: renderCompany },
     { id: "email", label: "E-Mail", admin: true, render: renderMail },
     { id: "benutzer", label: "Benutzer & Rechte", admin: true, render: renderUsers },
+    { id: "rollen", label: "Rollen", admin: true, render: renderRoles },
     { id: "werkzeuge", label: "Werkzeuge", admin: true, render: renderTools },
     { id: "protokoll", label: "Protokoll", admin: true, render: renderAudit },
   ];
@@ -222,8 +223,10 @@
       rows +
       "</tbody></table></div>" +
       '<p class="small muted">Über Ihre eigenen Aktionen bekommen Sie keine Mail. Die Glocke in den Apps bleibt davon unberührt.</p>' +
-      "</section>";
+      "</section>" +
+      '<section class="card stack" id="my-perms"><h2>Meine Rechte</h2><p class="muted">Lädt …</p></section>';
     if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
+    renderMyPermissions();
     view.querySelectorAll("[data-event]").forEach((cb) =>
       cb.addEventListener("change", async () => {
         cb.disabled = true;
@@ -250,6 +253,32 @@
         }
       })
     );
+  }
+
+  // Was darf ich? Aus den Rollen (Reiter „Rollen“ der Admins), sonst die Standardrechte.
+  async function renderMyPermissions() {
+    const box = document.getElementById("my-perms");
+    if (!box) return;
+    try {
+      const p = await api("/api/me/permissions");
+      const on = new Set(p.permissions);
+      const intro = p.isAdmin
+        ? "Sie sind Administrator und dürfen in allen Apps alles."
+        : p.source === "rollen"
+          ? "Ihre Rollen: " + p.roles.map((n) => "„" + escapeHtml(n) + "“").join(", ") + ". Änderungen daran nimmt die Administration vor."
+          : "Ihnen ist keine Rolle zugewiesen — es gelten die Standardrechte.";
+      const apps = p.isAdmin
+        ? ""
+        : p.catalog
+            .map((a) => {
+              const items = a.groups.flatMap((g) => g.perms).map((x) => "<li>" + (on.has(x.key) ? "✓ " : "– ") + escapeHtml(x.label) + "</li>");
+              return '<details class="fold"><summary>' + escapeHtml(a.label) + " (" + a.groups.flatMap((g) => g.perms).filter((x) => on.has(x.key)).length + ")</summary><ul class=\"plain-list\">" + items.join("") + "</ul></details>";
+            })
+            .join("");
+      box.innerHTML = "<h2>Meine Rechte</h2><p>" + intro + "</p>" + apps;
+    } catch (err) {
+      box.innerHTML = "<h2>Meine Rechte</h2><p class=\"muted\">Konnte nicht geladen werden.</p>";
+    }
   }
 
   // --- Unternehmen ------------------------------------------------------------------------------
@@ -589,7 +618,7 @@
     if (!usersScript) {
       usersScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/users.js?v=20260925-1";
+        s.src = "/users.js?v=20260925-2";
         s.onload = () => resolve(!!window.settingsUsers);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
@@ -597,6 +626,29 @@
     }
     return usersScript;
   }
+  // Rollen (Rechtegruppen): eigene Datei wie users.js, erst beim Öffnen des Reiters geladen.
+  let rolesScript = null;
+  function loadRolesScript() {
+    if (window.settingsRoles) return Promise.resolve(true);
+    if (!rolesScript) {
+      rolesScript = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "/roles.js?v=20260925-1";
+        s.onload = () => resolve(!!window.settingsRoles);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+    return rolesScript;
+  }
+  async function renderRoles() {
+    if (!(await loadRolesScript())) {
+      view.innerHTML = '<p class="field-error">Die Rollenverwaltung konnte nicht geladen werden.</p>';
+      return;
+    }
+    window.settingsRoles.render(view, { api, escapeHtml, toast });
+  }
+
   async function renderUsers() {
     const ok = await loadUsersScript();
     if (!ok || !window.settingsUsers || typeof window.settingsUsers.render !== "function") {

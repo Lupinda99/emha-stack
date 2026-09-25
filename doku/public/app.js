@@ -1643,7 +1643,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
           ...customerModuleItems(customer.central_id),
           { group: "Werkzeuge" },
           { label: "Daten importieren", id: "dash-import-btn" },
-          { label: "Alles exportieren", id: "dash-export-all-btn" },
+          ...(can("doku.export") ? [{ label: "Alles exportieren", id: "dash-export-all-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Standort anlegen", id: "dash-new-location-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "dash-edit-customer-btn" }] : []),
           ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "dash-delete-customer-btn", danger: true }] : []),
@@ -3670,7 +3670,7 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
             { group: "Ausgeben" },
             { label: "Drucken / Exportieren", id: "itdoku-print-btn" },
             ...notfallblattMenuItems(customerId),
-            { label: "Alles exportieren (ZIP)", id: "itdoku-export-all-btn" },
+            ...(can("doku.export") ? [{ label: "Alles exportieren (ZIP)", id: "itdoku-export-all-btn" }] : []),
             { group: "Werkzeuge" },
             ...(meState.canWrite ? [{ label: "Daten importieren", id: "itdoku-import-btn" }] : []),
             ...(meState.canWrite ? [{ label: "Standort anlegen", id: "itdoku-new-location-btn" }] : []),
@@ -5776,7 +5776,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         items: [
           meState.canWrite && editSeparately && { label: "Bearbeiten", run: () => openRecordDialog(item) },
           ...rowActions.map((a) => ({ label: a.label, run: () => a.run(item) })),
-          meState.canWrite && { label: "In den Papierkorb", danger: true, run: () => trashRecord(item) },
+          can("doku.delete") && { label: "In den Papierkorb", danger: true, run: () => trashRecord(item) },
         ],
       };
     });

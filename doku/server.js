@@ -14,6 +14,7 @@ const { parseRmmExport } = require("./rmm-import");
 const deviceMatch = require("./device-match");
 const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
+const stackPerms = require("./lib/stack-perms");
 const commandState = require("./command-state");
 const commandBus = require("./lib/command-bus");
 const policyStore = require("./policy-store");
@@ -294,6 +295,22 @@ app.use((req, res, next) => {
 // writes anything, so gating it here would just make the assistant unusable for read-only users
 // without actually protecting any data — the real write, when confirmed, still goes through this
 // same gate at its own endpoint.
+// Rollen aus den Einstellungen (lib/stack-perms.js, Nutzerwunsch 2026-09-25): einmal je Anfrage
+// laden, getPermissions() liest sie dann synchron. Ohne Rolle gilt weiter die Gruppenlogik aus
+// permissions.js (doku-readonly, doku-no-secrets, rmm-operator/-admin). Die Agent-API und die
+// internen Pfade kennen keine Authentik-Nutzer.
+app.use(async (req, res, next) => {
+  if (!req.path.startsWith("/api/") || req.path.startsWith("/api/agent/v1/") || req.path.startsWith("/api/internal/")) return next();
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  if (groups.includes("admins")) return next();
+  try {
+    req.rolePerms = await stackPerms.permissionsFor(headerUtf8(req, "X-Authentik-Username"));
+  } catch {
+    req.rolePerms = null;
+  }
+  next();
+});
+
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 app.use((req, res, next) => {
   if (
@@ -335,6 +352,16 @@ const pool = new Pool({
 // Datensätze eines Kunden im Papierkorb sind auch per ID nicht erreichbar (lib/trashed-customer-guard.js).
 // Vor allen Routen, damit keine einzelne ID-Route die Prüfung vergessen kann.
 app.use(require("./lib/trashed-customer-guard").trashedCustomerGuard(() => pool));
+// „Einträge in den Papierkorb legen" (Rollen, 2026-09-25): ein Recht für alle Löschwege der
+// Datensätze, statt es an jeder DELETE-Route einzeln zu prüfen.
+app.use((req, res, next) => {
+  if (
+    req.method === "DELETE" &&
+    /^\/api\/(racks|devices|general-devices|access-credentials|licenses|users|vlans|documents|assets|locations|wlans)\/\d+$/.test(req.path) &&
+    !requirePermission(req, res, "doku.delete")
+  ) return;
+  next();
+});
 
 // --- Datei-Anhänge (Racks, Rack-Geräte, die fünf registerRecordType()-Typen, Dokumente, Assets) ---
 // Ausgelagert nach attachments-routes.js (Review Runde 1, Important 2): server.js' eigene DB-Tests
@@ -622,7 +649,10 @@ function getPermissions(req) {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   // Seit D2 (2026-09-16) kommt alles aus der Matrix in permissions.js; die drei bekannten Flags
   // bleiben als Abkürzung erhalten, damit keine der bestehenden Aufrufstellen umgebaut werden muss.
-  const set = permissions.permissionsFor(groups);
+  const set =
+    req.rolePerms && req.rolePerms.source === "rollen" && !groups.includes("admins")
+      ? permissions.permissionsFromRoles(req.rolePerms.permissions)
+      : permissions.permissionsFor(groups);
   return {
     isAdmin: groups.includes("admins"),
     canWrite: set.has("doku.write"),
@@ -2340,6 +2370,7 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
   });
 
   app.post(`/api/customers/:id/${urlSegment}`, async (req, res) => {
+    if (encryptedField && String((req.body || {})[encryptedField] || "").trim() && !requirePermission(req, res, "doku.secrets-edit")) return;
     const customerName = await customerNameOf(req.params.id);
     if (!customerName) return res.status(404).json({ error: "Kunde nicht gefunden" });
     let item;
@@ -2388,6 +2419,10 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     // secretHidden oben) sonst jedes Mal ein falscher Rotationszeitpunkt, ohne dass sich am
     // Passwort tatsächlich etwas geändert hätte.
     const newPasswordValue = String(body[encryptedField] || "").trim();
+    if (encryptedField && newPasswordValue && !hasPermission(req, "doku.secrets-edit")) {
+      const unchanged = !secretHidden && newPasswordValue === String(decryptField(existing[encryptedField], aad) || "").trim();
+      if (!unchanged && !requirePermission(req, res, "doku.secrets-edit")) return;
+    }
     const rotates = rt.rotationTracking && !!newPasswordValue;
     const values = fields.map((f) => {
       // Audit 2026-09-23: ein Feld, das gar nicht mitgeschickt wird, bleibt stehen. Vorher wurde es
@@ -6858,6 +6893,7 @@ function sanitizeExportFilename(name) {
 }
 
 app.get("/api/customers/:id/export-all", rateLimit.perUser(3, "export", currentUser), async (req, res) => {
+  if (!requirePermission(req, res, "doku.export")) return;
   const customerRes = await pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [req.params.id]);
   if (customerRes.rows.length === 0) return res.status(404).json({ error: "Kunde nicht gefunden" });
   const customer = customerRes.rows[0];

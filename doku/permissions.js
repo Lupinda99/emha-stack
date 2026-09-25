@@ -41,7 +41,10 @@ const GROUP_GRANTS = {
   ],
 };
 
-const ALL = new Set([...Object.values(GROUP_GRANTS).flat(), "doku.write", "doku.secrets"]);
+// Seit den Rollen (2026-09-25) gibt es drei feinere doku-Rechte. Im Gruppenmodell hängen sie am
+// Schreibrecht (bzw. Passwörter ändern zusätzlich am Passwort-Sehen) — also wie bisher.
+const WRITE_DERIVED = ["doku.delete", "doku.export"];
+const ALL = new Set([...Object.values(GROUP_GRANTS).flat(), "doku.write", "doku.secrets", "doku.secrets-edit", ...WRITE_DERIVED]);
 
 // Alles außer reinem Ansehen zählt als Schreibrecht und fällt mit doku-readonly weg.
 const READ_ONLY_SAFE = new Set(["rmm.view", "doku.secrets"]);
@@ -55,7 +58,20 @@ function permissionsFor(groups) {
   if (!list.includes("doku-readonly")) set.add("doku.write");
   else for (const p of [...set]) if (!READ_ONLY_SAFE.has(p)) set.delete(p);
   if (!list.includes("doku-no-secrets")) set.add("doku.secrets");
+  if (set.has("doku.write")) {
+    for (const p of WRITE_DERIVED) set.add(p);
+    if (set.has("doku.secrets")) set.add("doku.secrets-edit");
+  }
   return set;
 }
 
-module.exports = { permissionsFor, GROUP_GRANTS, ALL_PERMISSIONS: [...ALL].sort() };
+// Rechte aus Rollen (Einstellungen → „Rollen“): nur die doku-/RMM-Schlüssel zählen. Ohne
+// Schreibrecht fallen alle ändernden Rechte weg — wie bei doku-readonly —, damit eine Rolle nicht
+// „nur lesen“ und zugleich „Dateien löschen“ sein kann.
+function permissionsFromRoles(keys) {
+  const set = new Set((keys || []).filter((k) => ALL.has(k)));
+  if (!set.has("doku.write")) for (const p of [...set]) if (!READ_ONLY_SAFE.has(p)) set.delete(p);
+  return set;
+}
+
+module.exports = { permissionsFor, permissionsFromRoles, GROUP_GRANTS, ALL_PERMISSIONS: [...ALL].sort() };

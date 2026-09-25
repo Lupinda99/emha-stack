@@ -56,6 +56,7 @@ const VIS = require("./lib/visibility");
 const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
 const PROT = require("./lib/protocols");
+const PERMISSIONS = require("./lib/permissions");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
@@ -148,6 +149,8 @@ function authUser(req) {
     email,
     groups,
     isAdmin: groups.includes("admins"),
+    // Recht aus den Rollen (req.perms setzt lib/permissions.js vor allen Routen); Admins immer.
+    can: (key) => groups.includes("admins") || !!(req.perms && req.perms.has(key)),
   };
 }
 
@@ -447,6 +450,19 @@ function createApp() {
     if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
     next();
   }
+
+  // Rechte aus den Rollen der Einstellungen (lib/permissions.js): setzt req.perms und prüft die
+  // Tabelle Methode + Pfad → Recht, Exporte und Preise — vor allen Routen, auch denen aus lib/.
+  app.use(PERMISSIONS.permissionMiddleware(authUser));
+  // Ohne „Alle Tickets sehen" ist ein fremdes Ticket auch per ID nicht erreichbar (404 wie ein
+  // unbekanntes, damit die Antwort nicht verrät, dass es die Nummer gibt).
+  app.use((req, res, next) => {
+    const m = /^\/api\/tickets\/(\d+)(\/|$)/.exec(req.path);
+    if (!m || !req.perms || req.perms.has("tickets.alle-sehen")) return next();
+    const row = db.prepare("SELECT assignee, created_by FROM tickets WHERE id = ?").get(Number(m[1]));
+    if (row && !PERMISSIONS.ticketVisible(req, row, authUser(req).username)) return res.status(404).json({ error: "Nicht gefunden" });
+    next();
+  });
 
   // --- Statements ---------------------------------------------------------------------------------
   const q = {
@@ -781,7 +797,7 @@ function createApp() {
   // Ändern/Löschen darf, wer das Material erfasst hat, oder ein Admin — dieselbe Regel wie bei
   // Tätigkeiten (mayEditActivity), nur ohne die Zuschreibung „für einen Kollegen erfasst".
   function mayEditMaterial(row, u) {
-    return u.isAdmin || row.created_by === u.username;
+    return u.can("zeiten.fremde-bearbeiten") || row.created_by === u.username;
   }
 
   // Materialliste eines Tickets samt Netto-Summe — geteilt von Ticketakte und GET …/materials.
@@ -1476,7 +1492,7 @@ function createApp() {
   app.get("/api/me", (req, res) => {
     const u = authUser(req);
     if (u.username) q.touchUser.run(u.username, u.name || null, u.email || null, Date.now());
-    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, emailAvailable: emailAvailable(), brandName: BRAND_NAME });
+    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], emailAvailable: emailAvailable(), brandName: BRAND_NAME });
   });
 
   app.get("/api/users", (req, res) => {
@@ -1502,7 +1518,7 @@ function createApp() {
     res.json({ teams: rows.map((r) => ({ ...r, active: !!r.active })) });
   });
   // Dieselbe Form wie Kategorien (Name, Reihenfolge, aktiv) — also dieselbe Prüfung.
-  app.post("/api/teams", requireAdmin, (req, res) => {
+  app.post("/api/teams", (req, res) => {
     const v = V.validateCategory(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     try {
@@ -1513,7 +1529,7 @@ function createApp() {
       throw err;
     }
   });
-  app.put("/api/teams/:id", requireAdmin, (req, res) => {
+  app.put("/api/teams/:id", (req, res) => {
     const row = q.team.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateCategory(req.body);
@@ -1528,7 +1544,7 @@ function createApp() {
   });
   // Löschen nur, solange kein Ticket die Gruppe trägt — sonst verlören diese Tickets still ihre
   // Warteschlange. Für benutzte Gruppen gibt es „inaktiv".
-  app.delete("/api/teams/:id", requireAdmin, (req, res) => {
+  app.delete("/api/teams/:id", (req, res) => {
     const row = q.team.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE team_id = ?").get(row.id).n;
@@ -1578,7 +1594,7 @@ function createApp() {
     res.json({ categories: rows.map((r) => ({ ...r, active: !!r.active, portalVisible: !!r.portalVisible, ticketCount: counts.get(r.name) || 0 })) });
   });
 
-  app.post("/api/categories", requireAdmin, (req, res) => {
+  app.post("/api/categories", (req, res) => {
     const v = V.validateCategory(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     try {
@@ -1590,7 +1606,7 @@ function createApp() {
     }
   });
 
-  app.put("/api/categories/:id", requireAdmin, (req, res) => {
+  app.put("/api/categories/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM categories WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateCategory(req.body);
@@ -1609,7 +1625,7 @@ function createApp() {
     }
   });
 
-  app.delete("/api/categories/:id", requireAdmin, (req, res) => {
+  app.delete("/api/categories/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM categories WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const used = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE category = ?").get(row.name).n;
@@ -1630,7 +1646,7 @@ function createApp() {
     res.json({ tags: rows.map(tagRow), colors: V.TAG_COLORS });
   });
 
-  app.post("/api/tags", requireAdmin, (req, res) => {
+  app.post("/api/tags", (req, res) => {
     const v = V.validateTag(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     try {
@@ -1642,7 +1658,7 @@ function createApp() {
     }
   });
 
-  app.put("/api/tags/:id", requireAdmin, (req, res) => {
+  app.put("/api/tags/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM tags WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateTag(req.body);
@@ -1656,7 +1672,7 @@ function createApp() {
     }
   });
 
-  app.delete("/api/tags/:id", requireAdmin, (req, res) => {
+  app.delete("/api/tags/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM tags WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     db.prepare("DELETE FROM tags WHERE id = ?").run(row.id);
@@ -1675,7 +1691,7 @@ function createApp() {
     res.json(templateRow(row));
   });
 
-  app.post("/api/templates", requireAdmin, (req, res) => {
+  app.post("/api/templates", (req, res) => {
     const v = V.validateTemplate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const t = v.value;
@@ -1690,7 +1706,7 @@ function createApp() {
     }
   });
 
-  app.put("/api/templates/:id", requireAdmin, (req, res) => {
+  app.put("/api/templates/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateTemplate(req.body);
@@ -1706,7 +1722,7 @@ function createApp() {
     }
   });
 
-  app.delete("/api/templates/:id", requireAdmin, (req, res) => {
+  app.delete("/api/templates/:id", (req, res) => {
     const row = db.prepare("SELECT * FROM ticket_templates WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     db.prepare("DELETE FROM ticket_templates WHERE id = ?").run(row.id);
@@ -1731,7 +1747,7 @@ function createApp() {
     });
   });
 
-  app.post("/api/activity-types", requireAdmin, (req, res) => {
+  app.post("/api/activity-types", (req, res) => {
     const v = AT.validate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const t = v.value;
@@ -1756,10 +1772,10 @@ function createApp() {
     })();
     res.json(AT.get(db, existing.code));
   }
-  app.patch("/api/activity-types/:code", requireAdmin, patchActivityType);
-  app.put("/api/activity-types/:code", requireAdmin, patchActivityType);
+  app.patch("/api/activity-types/:code", patchActivityType);
+  app.put("/api/activity-types/:code", patchActivityType);
 
-  app.delete("/api/activity-types/:code", requireAdmin, (req, res) => {
+  app.delete("/api/activity-types/:code", (req, res) => {
     const existing = AT.get(db, String(req.params.code || "").toUpperCase());
     if (!existing) return res.status(404).json({ error: "Nicht gefunden" });
     // AZ0 und AZOB sind die Ziele, auf die Altaufrufer mit `billable` abgebildet werden
@@ -1778,7 +1794,7 @@ function createApp() {
   // --- Verwaltung: Einstellungen ------------------------------------------------------------------
   // Das E-Mail-Konto wird NICHT hier gepflegt, sondern in der Umgebung. Die Antwort sagt nur, ob
   // es eingerichtet ist — Zugangsdaten verlassen den Server nie.
-  app.get("/api/settings", requireAdmin, (req, res) => {
+  app.get("/api/settings", (req, res) => {
     const imap = inbound.imapStatus();
     res.json({
       slaDefaults: slaDefaults(),
@@ -1798,14 +1814,14 @@ function createApp() {
     });
   });
 
-  app.put("/api/settings/sla", requireAdmin, (req, res) => {
+  app.put("/api/settings/sla", (req, res) => {
     const v = V.validateSlaDefaults(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     settings.setSlaDefaults(db, v.value, authUser(req).username);
     res.json({ ok: true, slaDefaults: slaDefaults() });
   });
 
-  app.put("/api/settings/signature", requireAdmin, (req, res) => {
+  app.put("/api/settings/signature", (req, res) => {
     const v = V.validateSignature(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     settings.setSignature(db, v.value.signature, authUser(req).username);
@@ -1813,7 +1829,7 @@ function createApp() {
   });
 
   // Monatlicher Versand des Monatsberichts an tool-tickets — Vorgabe: aus (Paket Q).
-  app.put("/api/settings/report-monthly-auto", requireAdmin, (req, res) => {
+  app.put("/api/settings/report-monthly-auto", (req, res) => {
     if (typeof req.body.enabled !== "boolean") return res.status(400).json({ error: "enabled muss ein Wahrheitswert sein" });
     settings.setReportMonthlyAuto(db, req.body.enabled, authUser(req).username);
     res.json({ ok: true, reportMonthlyAuto: settings.reportMonthlyAuto(db) });
@@ -1905,7 +1921,7 @@ function createApp() {
     }
   });
 
-  app.delete("/api/customers/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/customers/:id", async (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const tickets = db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?").get(row.id).n;
@@ -1999,7 +2015,7 @@ function createApp() {
     res.json({ ok: true });
   });
 
-  app.delete("/api/contracts/:id", requireAdmin, (req, res) => {
+  app.delete("/api/contracts/:id", (req, res) => {
     const row = q.contract.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     db.prepare("DELETE FROM contracts WHERE id = ?").run(row.id);
@@ -2022,6 +2038,9 @@ function createApp() {
     // nicht gewählte Schaltfläche 0.
     const conds = [];
     const cond = (dim, sql, ...values) => conds.push({ dim, sql, values });
+    // Ohne „Alle Tickets sehen" nur die eigenen (lib/permissions.js) — gilt auch für die Zähler.
+    const vis = PERMISSIONS.visibilityCondition(req, authUser(req).username);
+    if (vis) cond("sichtbarkeit", vis.sql, ...vis.values);
     const f = req.query;
     if (f.status) {
       const list = String(f.status).split(",").filter((s) => V.STATUSES.includes(s));
@@ -3229,7 +3248,7 @@ function createApp() {
     // ein Administrator), vorher konnte JEDER angemeldete Mitarbeiter jeden internen Anhang jedes
     // Tickets freigeben.
     const u = authUser(req);
-    if (row.uploaded_by !== u.username && !u.isAdmin) return res.status(403).json({ error: "Nur der Ersteller oder ein Administrator darf die Sichtbarkeit ändern" });
+    if (row.uploaded_by !== u.username && !u.can("tickets.anhaenge-fremde")) return res.status(403).json({ error: "Nur der Ersteller oder wer das Recht „Anhänge anderer freigeben oder löschen“ hat, darf die Sichtbarkeit ändern" });
     const b = req.body || {};
     if (b.public === undefined) return res.status(400).json({ error: "Nichts zu ändern (public angeben)" });
     const isPublic = b.public === true || b.public === 1 || b.public === "1" ? 1 : 0;
@@ -3246,7 +3265,7 @@ function createApp() {
     const row = db.prepare("SELECT * FROM attachments WHERE id = ?").get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
-    if (row.uploaded_by !== u.username && !u.isAdmin) return res.status(403).json({ error: "Nur der Ersteller oder ein Administrator darf den Anhang löschen" });
+    if (row.uploaded_by !== u.username && !u.can("tickets.anhaenge-fremde")) return res.status(403).json({ error: "Nur der Ersteller oder wer das Recht „Anhänge anderer freigeben oder löschen“ hat, darf den Anhang löschen" });
     db.prepare("DELETE FROM attachments WHERE id = ?").run(row.id);
     A.removeFile(ATTACHMENTS_DIR, row.path);
     res.json({ ok: true });
@@ -3368,7 +3387,7 @@ function createApp() {
 
   // Ändern darf, wer die Tätigkeit erfasst hat, wem sie zugeschrieben ist, oder ein Admin.
   function mayEditActivity(row, u) {
-    return u.isAdmin || row.author === u.username || (row.created_by && row.created_by === u.username);
+    return u.can("zeiten.fremde-bearbeiten") || row.author === u.username || (row.created_by && row.created_by === u.username);
   }
 
   // PUT (bisherige Adresse) und PATCH ändern gleich: nicht gesendete Felder bleiben, wie sie sind.
@@ -3436,7 +3455,7 @@ function createApp() {
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
   APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
-  PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin, brandName: BRAND_NAME, todayIso, branding, drawLogos });
+  PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });
   // --- Gespeicherte Ansichten (je Benutzer) und Textvorlagen (für alle) ----------------------------
   VIEWS.registerSavedViewRoutes(app, { db, authUser });
   TXT.registerTextTemplateRoutes(app, { db, authUser, userDisplayNames });
@@ -3536,7 +3555,7 @@ function createApp() {
     res.json({ recurring: rows.map((r) => ({ ...recurringRow(r), assigneeName: r.assignee ? names.get(r.assignee) || r.assignee : null })) });
   });
 
-  app.post("/api/recurring", requireAdmin, (req, res) => {
+  app.post("/api/recurring", (req, res) => {
     const v = V.validateRecurring(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const p = v.value;
@@ -3560,7 +3579,7 @@ function createApp() {
     res.status(201).json({ id: info.lastInsertRowid, nextRunAt: next });
   });
 
-  app.put("/api/recurring/:id", requireAdmin, (req, res) => {
+  app.put("/api/recurring/:id", (req, res) => {
     const row = q.recurring.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateRecurring(req.body);
@@ -3585,7 +3604,7 @@ function createApp() {
     res.json({ ok: true, nextRunAt: next });
   });
 
-  app.delete("/api/recurring/:id", requireAdmin, (req, res) => {
+  app.delete("/api/recurring/:id", (req, res) => {
     const row = q.recurring.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     db.prepare("DELETE FROM recurring_tickets WHERE id = ?").run(row.id);
@@ -3595,7 +3614,7 @@ function createApp() {
   // „Jetzt ausführen": erzeugt das Ticket sofort und verschiebt den Termin regulär weiter. Für den
   // Probelauf nach dem Anlegen — sonst müsste man bis zum nächsten Stichtag warten. Der Plan wird
   // hier ausdrücklich übergeben, damit auch ein noch nicht aktivierter Plan probeweise laufen kann.
-  app.post("/api/recurring/:id/run", requireAdmin, async (req, res) => {
+  app.post("/api/recurring/:id/run", async (req, res) => {
     const row = q.recurring.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const created = await runDueRecurring(Date.now(), [row]);
@@ -3648,7 +3667,7 @@ function createApp() {
     res.json({ automations: rows.map(automationRow) });
   });
 
-  app.post("/api/automations", requireAdmin, (req, res) => {
+  app.post("/api/automations", (req, res) => {
     const v = V.validateAutomation(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const a = v.value;
@@ -3659,7 +3678,7 @@ function createApp() {
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
-  app.put("/api/automations/:id", requireAdmin, (req, res) => {
+  app.put("/api/automations/:id", (req, res) => {
     const row = q.automation.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateAutomation(req.body);
@@ -3676,7 +3695,7 @@ function createApp() {
     res.json({ ok: true });
   });
 
-  app.delete("/api/automations/:id", requireAdmin, (req, res) => {
+  app.delete("/api/automations/:id", (req, res) => {
     const row = q.automation.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     db.prepare("DELETE FROM automations WHERE id = ?").run(row.id);
@@ -3823,7 +3842,7 @@ function createApp() {
     // Shell ein Kunde gewählt, zählt die Übersicht nur dessen Tickets (ganze Zahl, also sicher
     // direkt in der Bedingung).
     const scopeCustomer = Number.isInteger(Number(req.query.customerId)) && Number(req.query.customerId) > 0 ? Number(req.query.customerId) : null;
-    const visible = `${VIS.activeCustomerSql("t.customer_id")}${scopeCustomer ? ` AND t.customer_id = ${scopeCustomer}` : ""}`;
+    const visible = `${VIS.activeCustomerSql("t.customer_id")}${scopeCustomer ? ` AND t.customer_id = ${scopeCustomer}` : ""}${PERMISSIONS.visibilitySqlInline(req, u.username)}`;
     for (const r of db.prepare(`SELECT status, COUNT(*) AS n FROM tickets t WHERE ${visible} GROUP BY status`).all()) byStatus[r.status] = r.n;
     const openRows = db.prepare(`SELECT t.*, c.name AS customer_name, tm.name AS team_name FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN teams tm ON tm.id = t.team_id WHERE t.status NOT IN ('geloest','geschlossen') AND ${visible} ORDER BY t.updated_at DESC`).all();
     const open = openRows.map((r) => ticketRow(r, now, names));

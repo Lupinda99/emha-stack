@@ -10,6 +10,7 @@
 //   /api/*           für die eigene Oberfläche hinter Authentik (Caddy setzt denselben Header).
 "use strict";
 const express = require("express");
+const PERMISSIONS = require("./lib/permissions");
 const crypto = require("crypto");
 const path = require("path");
 
@@ -71,6 +72,8 @@ function authUser(req) {
     email,
     groups,
     isAdmin: groups.includes("admins"),
+    // Recht aus den Rollen (req.perms setzt lib/permissions.js vor allen Routen); Admins immer.
+    can: (key) => groups.includes("admins") || !!(req.perms && req.perms.has(key)),
   };
 }
 
@@ -168,6 +171,8 @@ function createApp(options = {}) {
   // sein eigenes body-parser-Limit mit, kleiner als das der übrigen internen API.
   app.use("/api/internal/portal", createPortalInternalRouter({ db }));
   app.use(express.json({ limit: "256kb" }));
+  // Rechte aus den Rollen der Einstellungen (lib/permissions.js) — vor allen Routen.
+  app.use(PERMISSIONS.permissionMiddleware(authUser));
   app.use(express.static(path.join(__dirname, "public"), {
     maxAge: "5m",
     // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
@@ -301,7 +306,7 @@ function createApp(options = {}) {
   // trägt (Altbestand, per Import vergeben). Eigener, ablehnender Schritt VOR dem Speichern.
   const allTagNames = db.prepare("SELECT name FROM tags");
   function rejectUnknownTags(req, tags, row) {
-    if (tags === undefined || authUser(req).isAdmin) return null;
+    if (tags === undefined || authUser(req).can("customers.tags-neu")) return null;
     // Vergleich in JS: SQLite-NOCASE kennt nur ASCII („Büro" ≠ „BÜRO").
     const known = new Set(allTagNames.all().map((r) => r.name.toLowerCase()));
     for (const t of parseTags(row && row.tags_json)) known.add(t.toLowerCase());
@@ -316,12 +321,12 @@ function createApp(options = {}) {
   // können. Derselbe Aufbau wie rejectUnknownTags(): eigener, ablehnender Schritt VOR dem
   // Speichern, nicht nur in der Oberfläche versteckt.
   function rejectPortalChange(req, value) {
-    if (value.portalEnabled === undefined || authUser(req).isAdmin) return null;
-    return "Das Kundenportal ein-/auszuschalten ist Administratoren vorbehalten.";
+    if (value.portalEnabled === undefined || authUser(req).can("customers.portal")) return null;
+    return "Das Kundenportal ein-/auszuschalten braucht das Recht „Kundenportal freischalten“.";
   }
   function rejectPortalAccessChange(req, value) {
-    if (value.portalAccess === undefined || authUser(req).isAdmin) return null;
-    return "Den Portalzugang eines Ansprechpartners zu ändern ist Administratoren vorbehalten.";
+    if (value.portalAccess === undefined || authUser(req).can("customers.portal")) return null;
+    return "Den Portalzugang eines Ansprechpartners zu ändern braucht das Recht „Kundenportal freischalten“.";
   }
 
   // --- Schreibpfade -------------------------------------------------------------------------------
@@ -707,7 +712,7 @@ function createApp(options = {}) {
   // --- Oberfläche: Stammdaten -----------------------------------------------------------------------
   app.get("/api/me", (req, res) => {
     const u = authUser(req);
-    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, brandName: BRAND_NAME });
+    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], brandName: BRAND_NAME });
   });
 
   app.get("/api/meta", (req, res) => {
@@ -836,7 +841,7 @@ function createApp(options = {}) {
     res.json({ customer: customerOut(result.customer) });
   });
 
-  app.delete("/api/customers/:id", requireAdmin, (req, res) => {
+  app.delete("/api/customers/:id", (req, res) => {
     const ctx = ctxOf(req);
     const row = liveCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
@@ -844,7 +849,7 @@ function createApp(options = {}) {
     res.json({ customer: customerOut(softDeleteCustomer(row, { actor: ctx.actor, app: "customers" })) });
   });
 
-  app.post("/api/customers/:id/restore", requireAdmin, (req, res) => {
+  app.post("/api/customers/:id/restore", (req, res) => {
     const ctx = ctxOf(req);
     const row = liveCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
@@ -914,7 +919,7 @@ function createApp(options = {}) {
   // "Einladung senden": nur, wenn das Portal beim Kunden an ist UND der Kontakt Zugang hat -- die
   // Oberfläche blendet den Knopf sonst aus, hier steht dieselbe Regel serverseitig durchgesetzt
   // (Bauregel: nie nur in der Oberfläche geprüft).
-  app.post("/api/contacts/:id/invite", requireAdmin, async (req, res) => {
+  app.post("/api/contacts/:id/invite", async (req, res) => {
     const ctx = ctxOf(req);
     const row = q.contact.get(req.params.id);
     if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
@@ -932,7 +937,7 @@ function createApp(options = {}) {
 
   // "Sitzungen beenden": alle Portal-Sitzungen und offenen Anmelde-Token dieses Kontakts sofort
   // löschen -- wirkt beim nächsten Aufruf des Portals (Live-Check findet keine Sitzung mehr).
-  app.post("/api/contacts/:id/revoke-sessions", requireAdmin, async (req, res) => {
+  app.post("/api/contacts/:id/revoke-sessions", async (req, res) => {
     const ctx = ctxOf(req);
     const row = q.contact.get(req.params.id);
     if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
@@ -943,7 +948,7 @@ function createApp(options = {}) {
   });
 
   // Anzeige "zuletzt angemeldet" + Liste für die Kundenakte.
-  app.get("/api/contacts/:id/activity", requireAdmin, async (req, res) => {
+  app.get("/api/contacts/:id/activity", async (req, res) => {
     const row = q.contact.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const r = await portalAdmin.activity(row.id);
@@ -952,7 +957,7 @@ function createApp(options = {}) {
   });
 
   // DSGVO-Auskunft (Spec §6.4): CSV je Kontakt, "was hat der Kontakt im Portal getan".
-  app.get("/api/contacts/:id/activity.csv", requireAdmin, async (req, res) => {
+  app.get("/api/contacts/:id/activity.csv", async (req, res) => {
     const row = q.contact.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const r = await portalAdmin.activity(row.id);
@@ -1153,9 +1158,9 @@ function createApp(options = {}) {
 
   // Oberfläche: lesen darf jeder (Filter, Tag-Dialog), ändern nur admins.
   app.get("/api/tags", listTags);
-  app.post("/api/tags", requireAdmin, createTag);
-  app.put("/api/tags/:name", requireAdmin, updateTag);
-  app.delete("/api/tags/:name", requireAdmin, deleteTag);
+  app.post("/api/tags", createTag);
+  app.put("/api/tags/:name", updateTag);
+  app.delete("/api/tags/:name", deleteTag);
   app.get("/api/settings", getSettings);
   app.put("/api/settings", requireAdmin, putSettings);
   // Intern (settings, Reiter „Werkzeuge"): settings hat die Admin-Prüfung schon gemacht und
@@ -1190,13 +1195,13 @@ function createApp(options = {}) {
     res.json(result);
   });
 
-  app.post("/api/customers/:id/merge-preview", requireAdmin, (req, res) => {
+  app.post("/api/customers/:id/merge-preview", (req, res) => {
     const preview = mergePreview(db, req.params.id, String(req.body?.targetId || ""));
     if (preview.error) return res.status(400).json({ error: preview.error });
     res.json({ preview: preview.value });
   });
 
-  app.post("/api/customers/:id/merge", requireAdmin, (req, res) => {
+  app.post("/api/customers/:id/merge", (req, res) => {
     const ctx = ctxOf(req);
     const source = q.customer.get(req.params.id);
     const result = mergeCustomers(db, { sourceId: req.params.id, targetId: String(req.body?.targetId || ""), actor: ctx.actor, app: "customers" });
@@ -1266,7 +1271,7 @@ function createApp(options = {}) {
   // hier ein eigener Parser mit 2 MB statt der 256 kB des JSON-Parsers.
   const csvBody = express.text({ type: ["text/csv", "text/plain"], limit: "2mb" });
 
-  app.post("/api/import", requireAdmin, csvBody, (req, res) => {
+  app.post("/api/import", csvBody, (req, res) => {
     const ctx = ctxOf(req);
     const dryRun = req.query.dryRun === "1" || req.query.dryRun === "true";
     const text = typeof req.body === "string" ? req.body : (req.body && typeof req.body.csv === "string" ? req.body.csv : "");

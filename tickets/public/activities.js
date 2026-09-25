@@ -291,7 +291,7 @@ function activitySummaryHtml(t) {
 }
 
 function mayEditActivity(e) {
-  return me.isAdmin || e.author === me.username || e.createdBy === me.username;
+  return can("zeiten.fremde-bearbeiten") || e.author === me.username || e.createdBy === me.username;
 }
 
 const DOTS_ICON =
@@ -464,22 +464,22 @@ async function renderActivityTypesPage() {
   view.innerHTML = `
     <p class="muted page-intro">Die Zeitart einer Tätigkeit bestimmt, ob sie abgerechnet wird, ob sie das Vertragskontingent verbraucht und wie gerundet wird. Gespeichert wird immer die echte Dauer — Takt und Faktor gelten nur im Leistungsnachweis, in der Rechnungs-CSV und in den Berichten. Eine Zeitart mit Tätigkeiten lässt sich nur deaktivieren, nicht löschen.</p>
     <div class="table-wrap"><table class="data-table is-cards at-table"><caption class="sr-only">Zeitarten</caption>
-      <thead><tr><th scope="col">Zeitart</th><th scope="col">Abrechnung</th><th scope="col">Kontingent</th><th scope="col" class="num">Faktor</th><th scope="col" class="num">Takt</th><th scope="col" class="num">Tätigkeiten</th><th scope="col">Zustand</th>${me.isAdmin ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
+      <thead><tr><th scope="col">Zeitart</th><th scope="col">Abrechnung</th><th scope="col">Kontingent</th><th scope="col" class="num">Faktor</th><th scope="col" class="num">Takt</th><th scope="col" class="num">Tätigkeiten</th><th scope="col">Zustand</th>${can("stammdaten.verwalten") ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
       <tbody>${types.map((t) => `<tr data-row-menu=""${t.active ? "" : ' class="is-inactive"'}>
-        <td data-label="Zeitart">${me.isAdmin ? `<button type="button" class="row-link at-edit" data-code="${escapeHtml(t.code)}">${activityPillHtml(t.code, { label: t.label })}</button>` : activityPillHtml(t.code, { label: t.label })}</td>
+        <td data-label="Zeitart">${can("stammdaten.verwalten") ? `<button type="button" class="row-link at-edit" data-code="${escapeHtml(t.code)}">${activityPillHtml(t.code, { label: t.label })}</button>` : activityPillHtml(t.code, { label: t.label })}</td>
         <td data-label="Abrechnung">${yesNo(t.billable, "abrechenbar", "ohne Berechnung")}</td>
         <td data-label="Kontingent">${yesNo(t.countsQuota, "zählt", "zählt nicht")}</td>
         <td data-label="Faktor" class="num">${Number(t.factor).toLocaleString("de-DE")} ×</td>
         <td data-label="Takt" class="num">${t.roundMinutes ? `${t.roundMinutes} min` : '<span class="muted">keiner</span>'}</td>
         <td data-label="Tätigkeiten" class="num">${t.entryCount}</td>
         <td data-label="Zustand">${yesNo(t.active, "aktiv", "inaktiv")}</td>
-        ${me.isAdmin ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${t.label}`) : ""}<div data-row-actions hidden>
+        ${can("stammdaten.verwalten") ? `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${t.label}`) : ""}<div data-row-actions hidden>
           <button type="button" class="btn btn-ghost btn-sm at-toggle" data-code="${escapeHtml(t.code)}" data-active="${t.active ? 1 : 0}">${t.active ? "Deaktivieren" : "Aktivieren"}</button>
           ${t.entryCount === 0 && t.code !== "AZ0" && t.code !== "AZOB" ? `<button type="button" class="btn btn-danger btn-sm at-del" data-code="${escapeHtml(t.code)}">Löschen</button>` : ""}
         </div></td>` : ""}
       </tr>`).join("")}</tbody>
     </table></div>
-    ${me.isAdmin ? "" : `<p class="muted" style="margin-top:var(--space-3)">Zeitarten pflegt die Administration.</p>`}
+    ${can("stammdaten.verwalten") ? "" : `<p class="muted" style="margin-top:var(--space-3)">Zeitarten pflegt die Administration.</p>`}
     <p class="field-error" id="at-error" hidden></p>
   `;
   const error = document.getElementById("at-error");

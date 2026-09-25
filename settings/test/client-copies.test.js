@@ -67,3 +67,27 @@ test("Kopien von stack-branding.js sind byteweise identisch", (t) => {
     assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/stack-branding.js weicht ab — aus settings/client/stack-branding.js erneut kopieren`);
   }
 });
+
+// Rechte-Katalog und Client der Rollen (Nutzerwunsch 2026-09-25): gleiche Regel wie stack-mail.
+const PERMS_APPS = ["tickets", "doku", "customers"];
+const PERMS_CANONICAL = path.join(__dirname, "..", "client", "stack-perms.js");
+
+test("client/stack-perms.js: Katalog ohne doppelte Schlüssel, Standardrechte Teil des Katalogs", () => {
+  const mod = require(PERMS_CANONICAL);
+  assert.equal(new Set(mod.ALL_KEYS).size, mod.ALL_KEYS.length, "doppelter Rechte-Schlüssel");
+  for (const k of mod.STANDARD_KEYS) assert.ok(mod.ALL_KEYS.includes(k), k);
+  assert.equal(typeof mod.permissionsFor, "function");
+});
+
+test("Kopien von stack-perms.js in tickets/doku/customers sind byteweise identisch", (t) => {
+  if (!repoAvailable()) {
+    t.skip("Repo liegt nicht daneben (Image-Kontext)");
+    return;
+  }
+  const bytes = fs.readFileSync(PERMS_CANONICAL);
+  for (const app of PERMS_APPS) {
+    const copy = path.join(REPO, app, "lib", "stack-perms.js");
+    assert.ok(fs.existsSync(copy), `${app}/lib/stack-perms.js fehlt — aus settings/client/ kopieren`);
+    assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/stack-perms.js weicht vom Original ab`);
+  }
+});

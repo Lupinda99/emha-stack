@@ -1,0 +1,51 @@
+// Rechte im Kundenstamm aus den Rollen der Einstellungen (Nutzerwunsch 2026-09-25). Katalog und
+// Abfrage: lib/stack-perms.js (Kopie aus settings/client/). Admins dürfen immer alles.
+//
+// Wie in tickets: EINE Tabelle Methode + Pfad → Recht vor allen Routen. Was hier nicht steht,
+// bleibt wie es war (Lesen für alle mit App-Zugang; Papierkorb endgültig leeren, Abgleich,
+// Zusatzfeld-Katalog und Einstellungen weiter nur für Admins über requireAdmin).
+"use strict";
+
+const PERMS = require("./stack-perms");
+
+const LABELS = new Map(PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label]))));
+
+const RULES = [
+  [/^POST$/, /^\/api\/customers$/, "customers.anlegen"],
+  [/^(PUT|DELETE)$/, /^\/api\/customers\/[^/]+\/(logo|custom-fields)$/, "customers.bearbeiten"],
+  [/^PUT$/, /^\/api\/customers\/[^/]+$/, "customers.bearbeiten"],
+  [/^DELETE$/, /^\/api\/customers\/[^/]+$/, "customers.deaktivieren"],
+  [/^POST$/, /^\/api\/customers\/[^/]+\/restore$/, "customers.deaktivieren"],
+  [/^POST$/, /^\/api\/customers\/[^/]+\/merge(-preview)?$/, "customers.zusammenfuehren"],
+  [/^POST$/, /^\/api\/contacts\/[^/]+\/(invite|revoke-sessions)$/, "customers.portal"],
+  [/^GET$/, /^\/api\/contacts\/[^/]+\/activity(\.csv)?$/, "customers.portal"],
+  [/^POST$/, /^\/api\/customers\/[^/]+\/contacts$/, "customers.kontakte"],
+  [/^(PUT|DELETE)$/, /^\/api\/contacts\/[^/]+$/, "customers.kontakte"],
+  [/^(POST|PUT|DELETE)$/, /^\/api\/tags(\/[^/]+)?$/, "customers.tags-neu"],
+  [/^POST$/, /^\/api\/import$/, "customers.import"],
+];
+
+function ruleFor(method, path) {
+  for (const [m, p, key] of RULES) if (m.test(method) && p.test(path)) return key;
+  return null;
+}
+
+function permissionMiddleware(authUser) {
+  return async (req, res, next) => {
+    const p = req.path;
+    if (!p.startsWith("/api/") || p.startsWith("/api/internal/") || p.startsWith("/api/console/")) return next();
+    try {
+      const u = authUser(req);
+      req.perms = u.isAdmin ? new Set(PERMS.ALL_KEYS) : (await PERMS.permissionsFor(u.username)).permissions;
+      const key = ruleFor(req.method, p);
+      if (key && !req.perms.has(key)) {
+        return res.status(403).json({ error: `Dafür fehlt das Recht „${LABELS.get(key) || key}“.`, permission: key });
+      }
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+module.exports = { permissionMiddleware, ruleFor, PERMS };

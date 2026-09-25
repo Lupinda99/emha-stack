@@ -1,5 +1,13 @@
 # Rechte in doku.emha.app
 
+> **Seit 2026-09-25: Rollen.** Rechte werden jetzt in den Einstellungen unter „Rollen“ per
+> Kippschalter gepflegt (Katalog `settings/client/stack-perms.js`, Kopien in tickets/doku/customers)
+> und Nutzern unter „Benutzer & Rechte“ zugewiesen. Hat ein Nutzer mindestens eine Rolle, gelten
+> für doku, RMM, Tickets und Kundenstamm nur noch die Rechte seiner Rollen; die Gruppen unten
+> (`doku-readonly`, `doku-no-secrets`, `rmm-*`) wirken dann nicht mehr. Ohne Rolle gilt weiter
+> alles unten Beschriebene. Neu in doku: `doku.secrets-edit` (Passwörter ändern), `doku.delete`
+> (Papierkorb), `doku.export` (Alles exportieren) — im Gruppenmodell hängen sie am Schreibrecht.
+
 Stand 2026-09-16 (D2 aus dem Rundumschlag-Plan). Quelle der Wahrheit: `doku/permissions.js`,
 Tests in `doku/permissions.test.js`. Die Auswertung passiert **nur serverseitig** (Masterplan
 Kap. 124); das Frontend blendet damit lediglich Knöpfe aus.

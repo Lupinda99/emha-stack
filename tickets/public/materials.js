@@ -51,7 +51,7 @@ function materialUnitOptionsHtml(selected) {
 }
 
 function mayEditMaterial(m) {
-  return me.isAdmin || m.createdBy === me.username;
+  return can("zeiten.fremde-bearbeiten") || m.createdBy === me.username;
 }
 
 // --- Tabelle in der Ticketakte ---------------------------------------------------------------
