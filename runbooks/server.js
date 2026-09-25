@@ -555,7 +555,7 @@ function createApp() {
   app.get("/api/assistant/profile", (req, res) => {
     res.json({
       title: "Runbook-Assistent",
-      intro: "Fragen Sie nach dem nächsten Schritt, fehlenden Nachweisen oder lassen Sie den Abschlussbericht vorbereiten.",
+      intro: "Frag nach dem nächsten Schritt, fehlenden Nachweisen oder lass den Abschlussbericht vorbereiten.",
       placeholder: "z. B. Erkläre den nächsten Schritt",
       examples: ["Erkläre den nächsten Schritt", "Welche Nachweise fehlen im Durchlauf?", "Bereite den Abschlussbericht vor"],
       capabilities: [],

@@ -1,3 +1,12 @@
+-- Anzeigenamen der Autoren: created_by/changed_by speichern die Kennung (E-Mail bzw. Benutzername).
+-- Den Namen liefert Authentik nur im Kopf der jeweiligen Anfrage, deshalb merkt sich know ihn beim
+-- Öffnen der App (/api/me). Unbekannte Kennungen werden weiter so angezeigt, wie sie gespeichert sind.
+CREATE TABLE IF NOT EXISTS people (
+  key TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS entries (
   id SERIAL PRIMARY KEY,
   title TEXT NOT NULL,

@@ -388,7 +388,7 @@ async function renderOverview() {
 
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Meine Durchläufe</h2><button class="btn btn-primary btn-sm" id="ov-new-run">+ Durchlauf</button></div>
-      ${dash.mine.length ? runsTableHtml(dash.mine, { showAssignee: false }) : `<p class="muted">Kein offener Durchlauf ist ${escapeHtml(me.name || "Ihnen")} zugewiesen.</p>`}
+      ${dash.mine.length ? runsTableHtml(dash.mine, { showAssignee: false }) : `<p class="muted">Kein offener Durchlauf ist ${escapeHtml(me.name || "dir")} zugewiesen.</p>`}
     </section>
 
     <section class="card" style="margin-top:var(--space-5);">

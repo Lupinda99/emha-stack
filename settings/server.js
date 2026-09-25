@@ -485,7 +485,7 @@ function createApp(options = {}) {
 
   app.post("/api/mail/test-send", requireAdmin, async (req, res) => {
     const u = await currentUserAsync(req);
-    if (!V.isEmail(String(u.email || "").toLowerCase())) return res.status(400).json({ error: "Für Ihr Konto ist keine E-Mail-Adresse hinterlegt." });
+    if (!V.isEmail(String(u.email || "").toLowerCase())) return res.status(400).json({ error: "Für dein Konto ist keine E-Mail-Adresse hinterlegt." });
     const brand = brandInfo().brandName;
     const r = await sendValidated({
       app: "settings",

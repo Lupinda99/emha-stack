@@ -470,6 +470,29 @@ function currentUser(req) {
   return headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username") || "unbekannt";
 }
 
+// Name zur Kennung merken (siehe people in schema.sql). Nur wenn Authentik einen Namen schickt;
+// Fehler hier dürfen /api/me nicht stören.
+function rememberPerson(req) {
+  const key = currentUser(req);
+  const name = headerUtf8(req, "X-Authentik-Name").trim();
+  if (!name || key === "unbekannt") return;
+  pool.query(
+    `INSERT INTO people (key, name, updated_at) VALUES ($1, $2, now())
+     ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, updated_at = now() WHERE people.name IS DISTINCT FROM EXCLUDED.name`,
+    [key, name.slice(0, 200)]
+  ).catch((err) => console.error("people upsert failed:", err.message));
+}
+
+async function personName(key) {
+  if (!key) return "";
+  try {
+    const { rows } = await pool.query(`SELECT name FROM people WHERE key = $1`, [key]);
+    return rows[0] ? rows[0].name : key;
+  } catch {
+    return key;
+  }
+}
+
 function isAdminReq(req) {
   return headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean).includes("admins");
 }
@@ -518,6 +541,7 @@ const MAX_INPUT_LEN = 10000;
 branding.mountRoutes(app);
 app.get("/api/me", (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  rememberPerson(req);
   res.json({
     user: currentUser(req),
     name: headerUtf8(req, "X-Authentik-Name"),
@@ -525,6 +549,12 @@ app.get("/api/me", (req, res) => {
     isAdmin: groups.includes("admins"),
     username: headerUtf8(req, "X-Authentik-Username"),
   });
+});
+
+// Kennung → Anzeigename für "erstellt von" / Versionen (siehe rememberPerson).
+app.get("/api/people", async (req, res) => {
+  const { rows } = await pool.query(`SELECT key, name FROM people`);
+  res.json({ people: Object.fromEntries(rows.map((r) => [r.key, r.name])) });
 });
 
 // Profil für das je-Modul-Assistenten-Widget (Ops-Console-Vertrag 2.4). know hat einen eigenen
@@ -1701,7 +1731,7 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     doc.moveDown(0.4);
     const metaParts = [
       e.category,
-      `erstellt von ${e.created_by || "unbekannt"} am ${new Date(e.created_at).toLocaleDateString("de-DE")}`,
+      `erstellt von ${(await personName(e.created_by)) || "unbekannt"} am ${new Date(e.created_at).toLocaleDateString("de-DE")}`,
     ];
     if (e.last_verified_at) metaParts.push(`zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}`);
     doc.font("Body").fontSize(9).fillColor(PDF_MUTED).text(metaParts.join("   ·   "));

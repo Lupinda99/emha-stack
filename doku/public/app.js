@@ -167,7 +167,7 @@ async function resolveCustomerDeepLink(hash, query) {
     view.innerHTML = `
       <div class="empty-state">
         <h2>Dieser Kunde ist in der Dokumentation nicht angebunden</h2>
-        <p>Der Kundenstamm kennt ihn, die Dokumentation noch nicht. Über „Kunde anbinden“ auf der Kundenliste holen Sie ihn her.</p>
+        <p>Der Kundenstamm kennt ihn, die Dokumentation noch nicht. Über „Kunde anbinden“ auf der Kundenliste holst du ihn her.</p>
         <a class="btn btn-primary" href="#/kunden">Zur Kundenliste</a>
       </div>`;
     history.replaceState(null, "", window.location.pathname + window.location.hash);
@@ -1100,8 +1100,8 @@ function openLinkCustomerDialog() {
   openDialog(`
     <h2>Kunde anbinden</h2>
     <p class="muted" style="font-size:var(--fs-sm); max-width:58ch;">
-      Kunden werden im Kundenstamm gepflegt. Wählen Sie hier den Kunden aus, dessen IT-Dokumentation
-      Sie in der Dokumentation führen möchten.
+      Kunden werden im Kundenstamm gepflegt. Wähle hier den Kunden aus, dessen IT-Dokumentation
+      du hier führen möchtest.
     </p>
     <label for="link-customer-search">Kunde suchen</label>
     <input id="link-customer-search" type="text" autofocus placeholder="Name oder Kundennummer">
@@ -7207,7 +7207,7 @@ async function renderDevicesView(customerId, deviceId) {
   } else {
     document.getElementById("dev-detail").innerHTML = `
       <div class="dev-placeholder">
-        <p>Wählen Sie links ein Gerät aus.</p>
+        <p>Wähle links ein Gerät aus.</p>
       </div>`;
   }
 }
@@ -7956,7 +7956,7 @@ async function renderAgentsView(customerId) {
              </header>
              <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:62ch;">
                Diese Agenten konnten keinem dokumentierten Gerät sicher zugeordnet werden. Solange
-               das offen ist, kommen ihre Messwerte nirgends an. Ordnen Sie sie einem vorhandenen
+               das offen ist, kommen ihre Messwerte nirgends an. Ordne sie einem vorhandenen
                Gerät zu — dessen Identität wird dabei ergänzt, sodass künftige Läufe es von selbst
                wiedererkennen.
              </p>
@@ -8484,8 +8484,8 @@ function reenrollmentsSectionHtml(items) {
     <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:62ch;">
       Ein Rechner hat sich mit der Identität eines Agenten angemeldet, der sich noch meldet.
       Das ist der normale Fall nach einem Neuaufsetzen oder Hardwaretausch — solange bis jemand
-      freigibt, behält aber der bisherige Agent seinen Zugang. Geben Sie nur frei, wenn Sie
-      wissen, dass dieser Rechner neu aufgesetzt oder ersetzt wurde.
+      freigibt, behält aber der bisherige Agent seinen Zugang. Gib nur frei, wenn du
+      weißt, dass dieser Rechner neu aufgesetzt oder ersetzt wurde.
     </p>
     <ul class="rel-list">
       ${items
@@ -8968,8 +8968,8 @@ function showEnrollToken(token, profileId, onCreated) {
     <div class="dialog-card">
       <h2>Token erzeugt</h2>
       <p class="muted" style="font-size:var(--fs-sm); max-width:56ch;">
-        Dieser Token wird <strong>nicht noch einmal angezeigt</strong>. Kopieren Sie die Zeile, die
-        Sie brauchen — verloren heißt neu erzeugen, nicht nachschlagen.
+        Dieser Token wird <strong>nicht noch einmal angezeigt</strong>. Kopiere die Zeile, die
+        du brauchst — verloren heißt neu erzeugen, nicht nachschlagen.
       </p>
 
       ${agentDownloadWarnungHtml()}

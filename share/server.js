@@ -892,7 +892,7 @@ async function registerDownloadEvent(shareId, fileIds) {
   if (entry && entry.notifyOnDownload) {
     notifyCreator(entry, {
       subject: `Freigabe „${entry.title}“ wurde heruntergeladen`,
-      text: `Ihre Freigabe „${entry.title}“ wurde soeben heruntergeladen.`,
+      text: `Deine Freigabe „${entry.title}“ wurde soeben heruntergeladen.`,
       dedupeKey: `share.activity:${entry.id}:download:${Math.floor(Date.now() / ACTIVITY_BUCKET_MS)}`,
     });
   }
@@ -1134,7 +1134,7 @@ app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), 
   if (entry.notifyOnUpload) {
     notifyCreator(entry, {
       subject: `Neue Datei bei „${entry.title}“`,
-      text: `${file.uploaderName || "Jemand"} hat eine Datei zu Ihrer Anfrage „${entry.title}“ hochgeladen: ${file.filename}`,
+      text: `${file.uploaderName || "Jemand"} hat eine Datei zu deiner Anfrage „${entry.title}“ hochgeladen: ${file.filename}`,
       dedupeKey: `share.activity:${entry.id}:upload:${file.id}`,
     });
   }
@@ -1199,7 +1199,7 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => 
     if (entry.notifyOnUpload) {
       notifyCreator(entry, {
         subject: `Neue Datei(en) bei „${entry.title}“`,
-        text: `${senderName} hat ${accepted.length} Datei(en) zu Ihrer Anfrage „${entry.title}“ hochgeladen.`,
+        text: `${senderName} hat ${accepted.length} Datei(en) zu deiner Anfrage „${entry.title}“ hochgeladen.`,
         dedupeKey: `share.activity:${entry.id}:upload:${accepted[0].id}`,
       });
     }

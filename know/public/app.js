@@ -81,11 +81,21 @@ const MAX_LEN = 10000;
 
 let categories = [];
 let meState = { user: "", isAdmin: false };
+// Kennung (E-Mail/Benutzername) → Anzeigename; unbekannte Kennungen bleiben wie gespeichert.
+let people = {};
+function authorName(key) {
+  return (key && people[key]) || key || "";
+}
 
 async function loadMe() {
   const res = await fetch("/api/me");
   const data = await res.json();
   meState = { user: data.user || "", isAdmin: !!data.isAdmin };
+  // Erst nach /api/me: das trägt den eigenen Namen ein.
+  try {
+    const p = await fetch("/api/people");
+    if (p.ok) people = (await p.json()).people || {};
+  } catch { /* ohne Namen weiter — dann steht die Kennung da */ }
 }
 
 function updateCharCount() {
@@ -1098,7 +1108,7 @@ function renderResults(entries, hasMore) {
     // anderen Einträgen -- know hat kein Geräte-/Ticket-/Runbook-Datenmodell, anders als andere
     // Console-Module (UX-Konzept Abschnitt 5, "soweit Datenmodell es kennt").
     const linkCount = e.link_count || 0;
-    const metaParts = [escapeHtml(e.category), new Date(e.created_at).toLocaleDateString("de-DE"), escapeHtml(e.created_by || "")];
+    const metaParts = [escapeHtml(e.category), new Date(e.created_at).toLocaleDateString("de-DE"), escapeHtml(authorName(e.created_by))];
     if (linkCount > 0) metaParts.push(`${linkCount} Verknüpfung${linkCount === 1 ? "" : "en"}`);
     const reviewOverdue = isReviewDue(e.last_verified_at || e.created_at, reviewIntervalMonthsFor(e.category));
     const overdueBadge = reviewOverdue ? `<span class="badge badge-warn">${WARN_ICON}Prüfung fällig</span>` : "";
@@ -1237,7 +1247,7 @@ async function openDetail(id) {
     : "Noch nie geprüft";
   detailContent.innerHTML = `
     <h2>${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</h2>
-    <div class="meta">${escapeHtml(e.category)} · erstellt von ${escapeHtml(e.created_by || "")} am ${new Date(e.created_at).toLocaleDateString("de-DE")}</div>
+    <div class="meta">${escapeHtml(e.category)} · erstellt von ${escapeHtml(authorName(e.created_by))} am ${new Date(e.created_at).toLocaleDateString("de-DE")}</div>
     <div class="meta">${visibilityLabel(e)}</div>
     ${ticketOriginLine(e)}
     ${
@@ -1402,7 +1412,7 @@ async function openHistory(entry) {
     const tInfo = getTemplateInfo(newer.template);
     rowsHtml += `
       <div class="history-entry">
-        <div class="history-meta">${escapeHtml(older.changed_by || "unbekannt")} · ${new Date(older.changed_at).toLocaleString("de-DE")}</div>
+        <div class="history-meta">${escapeHtml(authorName(older.changed_by) || "unbekannt")} · ${new Date(older.changed_at).toLocaleString("de-DE")}</div>
         <div class="diff-block"><strong>Titel:</strong> ${titleDiff}</div>
         <div class="diff-block"><strong>${escapeHtml(tInfo.contextLabel)}:</strong> ${contextDiff || '<span class="muted">(leer)</span>'}</div>
         <div class="diff-block"><strong>${escapeHtml(tInfo.stepsLabel.replace(/ \(.*\)$/, ""))}:</strong><br>${stepsDiff}</div>
@@ -1413,7 +1423,7 @@ async function openHistory(entry) {
   detailContent.innerHTML = `
     <h2>Verlauf</h2>
     ${rowsHtml || '<p class="muted">Noch keine Bearbeitungen -- der Eintrag ist unverändert seit der Erstellung.</p>'}
-    <p class="muted">Ursprünglich erstellt von ${escapeHtml(entry.created_by || "unbekannt")} am ${new Date(entry.created_at).toLocaleDateString("de-DE")}.</p>
+    <p class="muted">Ursprünglich erstellt von ${escapeHtml(authorName(entry.created_by) || "unbekannt")} am ${new Date(entry.created_at).toLocaleDateString("de-DE")}.</p>
     <div class="actions"><button type="button" class="btn btn-ghost" id="history-back-btn">Zurück</button></div>
   `;
   document.getElementById("history-back-btn").addEventListener("click", () => openDetail(entry.id));

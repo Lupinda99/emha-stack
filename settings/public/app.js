@@ -216,13 +216,13 @@
       '<section class="card stack">' +
       "<h2>Benachrichtigungen per E-Mail</h2>" +
       (data.email
-        ? '<p class="muted">Mails gehen an <strong>' + escapeHtml(data.email) + '</strong> — die Adresse aus Ihrem Konto. <a href="#" data-link="profile">Profil bearbeiten</a></p>'
-        : '<div class="callout callout-warn">! Für Ihr Konto ist keine E-Mail-Adresse hinterlegt. <a href="#" data-link="profile">Profil bearbeiten</a></div>') +
-      (data.mailConfigured ? "" : '<div class="callout callout-warn">! Es ist noch kein E-Mail-Konnektor eingerichtet — bis dahin werden keine Mails verschickt. Ihre Auswahl bleibt gespeichert.</div>') +
+        ? '<p class="muted">Mails gehen an <strong>' + escapeHtml(data.email) + '</strong> — die Adresse aus deinem Konto. <a href="#" data-link="profile">Profil bearbeiten</a></p>'
+        : '<div class="callout callout-warn">! Für dein Konto ist keine E-Mail-Adresse hinterlegt. <a href="#" data-link="profile">Profil bearbeiten</a></div>') +
+      (data.mailConfigured ? "" : '<div class="callout callout-warn">! Es ist noch kein E-Mail-Konnektor eingerichtet — bis dahin werden keine Mails verschickt. Deine Auswahl bleibt gespeichert.</div>') +
       '<div class="table-wrap"><table class="data-table notify-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Wer bekommt es</th><th scope="col">Per E-Mail</th></tr></thead><tbody>' +
       rows +
       "</tbody></table></div>" +
-      '<p class="small muted">Über Ihre eigenen Aktionen bekommen Sie keine Mail. Die Glocke in den Apps bleibt davon unberührt.</p>' +
+      '<p class="small muted">Über deine eigenen Aktionen bekommst du keine Mail. Die Glocke in den Apps bleibt davon unberührt.</p>' +
       "</section>" +
       '<section class="card stack" id="my-perms"><h2>Meine Rechte</h2><p class="muted">Lädt …</p></section>';
     if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
@@ -263,10 +263,10 @@
       const p = await api("/api/me/permissions");
       const on = new Set(p.permissions);
       const intro = p.isAdmin
-        ? "Sie sind Administrator und dürfen in allen Apps alles."
+        ? "Du bist Administrator und darfst in allen Apps alles."
         : p.source === "rollen"
-          ? "Ihre Rollen: " + p.roles.map((n) => "„" + escapeHtml(n) + "“").join(", ") + ". Änderungen daran nimmt die Administration vor."
-          : "Ihnen ist keine Rolle zugewiesen — es gelten die Rechte der Standard-Rolle.";
+          ? "Deine Rollen: " + p.roles.map((n) => "„" + escapeHtml(n) + "“").join(", ") + ". Änderungen daran nimmt die Administration vor."
+          : "Dir ist keine Rolle zugewiesen — es gelten die Rechte der Standard-Rolle.";
       const apps = p.isAdmin
         ? ""
         : p.catalog

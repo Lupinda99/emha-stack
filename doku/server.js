@@ -5901,9 +5901,9 @@ app.get("/api/assistant/profile", (req, res) => {
   res.json({
     title: "Dokumentations-Assistent",
     intro:
-      "Fragen Sie nach Geräten, Standorten, Abhängigkeiten oder fehlender Dokumentation. " +
-      "Schreibende Schritte schlägt der Assistent nur vor — ausgeführt wird erst nach Ihrer Bestätigung.",
-    placeholder: "Was möchten Sie wissen oder vorbereiten?",
+      "Frag nach Geräten, Standorten, Abhängigkeiten oder fehlender Dokumentation. " +
+      "Schreibende Schritte schlägt der Assistent nur vor — ausgeführt wird erst nach deiner Bestätigung.",
+    placeholder: "Was möchtest du wissen oder vorbereiten?",
     examples: [
       "Finde das Gerät sw-core-01",
       "Erkläre die Abhängigkeiten von <Server>",

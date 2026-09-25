@@ -4705,7 +4705,7 @@ async function refreshNotifications({ open = false } = {}) {
 
   const list = document.getElementById("notif-list");
   list.innerHTML = data.notifications.length === 0
-    ? `<li class="notif-empty muted">Keine Benachrichtigungen. Tickets, die Sie beobachten, melden sich hier.</li>`
+    ? `<li class="notif-empty muted">Keine Benachrichtigungen. Tickets, die du beobachtest, melden sich hier.</li>`
     : data.notifications.map((n) => `<li class="notif-item${n.read ? "" : " is-unread"}">
         <button type="button" class="notif-link" data-ticket="${n.ticketId}" data-id="${n.id}">
           <span class="notif-text">${n.read ? "" : '<span class="badge badge-info">neu</span> '}${escapeHtml(n.text)}</span>

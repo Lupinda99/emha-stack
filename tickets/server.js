@@ -1030,7 +1030,7 @@ function createApp() {
         if (ticket.assignee === actor) return;
         N.sendEvent({
           event: N.EVENTS.assigned, ticket, url, actor,
-          text: "Neues Ticket wurde Ihnen zugewiesen",
+          text: "Neues Ticket wurde dir zugewiesen",
           recipients: { users: [ticket.assignee] },
           dedupeKey: `${N.EVENTS.assigned}:${ticket.id}:${ticket.assignee}:anlage`,
         });
