@@ -8,6 +8,7 @@
 
 const PERMS = require("./stack-perms");
 
+const LOCKED_MESSAGE = "Die Rechteverwaltung (Einstellungen) ist gerade nicht erreichbar. Ändern ist vorübergehend gesperrt, bitte gleich noch einmal versuchen.";
 const LABELS = new Map(PERMS.CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label]))));
 
 const RULES = [
@@ -43,9 +44,13 @@ function permissionMiddleware(authUser) {
     if (!p.startsWith("/api/") || p.startsWith("/api/internal/") || p.startsWith("/api/console/")) return next();
     try {
       const u = authUser(req);
-      req.perms = u.isAdmin ? new Set(PERMS.ALL_KEYS) : (await PERMS.permissionsFor(u.username)).permissions;
+      const answer = u.isAdmin ? null : await PERMS.permissionsFor(u.username);
+      req.perms = answer ? answer.permissions : new Set(PERMS.ALL_KEYS);
       const key = ruleFor(req.method, p);
       if (key && !req.perms.has(key)) {
+        // Fail-closed (lib/stack-perms.js): ohne Auskunft der Einstellungen ist Ändern gesperrt --
+        // das ist ein vorübergehender Zustand, kein fehlendes Recht, also 503 mit Klartext.
+        if (PERMS.isLocked(answer)) return res.status(503).json({ error: LOCKED_MESSAGE, permission: key });
         return res.status(403).json({ error: `Dafür fehlt das Recht „${LABELS.get(key) || key}“.`, permission: key });
       }
       return next();
