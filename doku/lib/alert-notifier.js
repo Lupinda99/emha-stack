@@ -264,7 +264,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
           WHERE al.status IN ('open', 'acknowledged')
              OR (al.status = 'resolved' AND al.resolved_at > now() - interval '12 hours')`)).rows;
       // Alarme erfundener Demo-Kunden gehen an niemanden (lib/demo-customers.js).
-      const demo = await demoCustomers.ids(client);
+      const demo = await demoCustomers.among(client, allAlerts.map((a) => a.customer_id));
       const alerts = allAlerts.filter((a) => !demo.has(a.customer_id));
       if (!alerts.length) return { sent: 0 };
       const logRows = (await client.query(

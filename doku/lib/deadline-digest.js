@@ -130,7 +130,7 @@ function buildDigest(items, { baseUrl, brandName, now = Date.now() }) {
 
 // Ein Durchlauf. `force` umgeht Fenster und Wochenmerker (für Tests und einen späteren
 // „jetzt senden"-Knopf). Liefert, was passiert ist; wirft nie.
-// `excludeCustomers()` (optional) liefert Kunden, die im Digest fehlen sollen — server.js gibt die
+// `excludeCustomers(ids)` (optional) liefert aus den Kunden-IDs die, die im Digest fehlen sollen — server.js gibt die
 // Demo-Kunden mit (lib/demo-customers.js), deren Fristen sind erfunden.
 function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = console, excludeCustomers = null }) {
   let lastWeek = null;
@@ -143,8 +143,9 @@ function createDigestJob({ collectDeps, notify, baseUrl, brandName, log = consol
     if (running) return { skipped: "laeuft" };
     running = true;
     try {
-      const skip = excludeCustomers ? await excludeCustomers() : new Set();
-      const items = (await collect({ ...collectDeps, now })).filter((i) => !skip.has(i.customerId));
+      const collected = await collect({ ...collectDeps, now });
+      const skip = excludeCustomers ? await excludeCustomers(collected.map((i) => i.customerId)) : new Set();
+      const items = collected.filter((i) => !skip.has(i.customerId));
       const digest = buildDigest(items, { baseUrl, brandName, now });
       if (!digest) {
         lastWeek = week;

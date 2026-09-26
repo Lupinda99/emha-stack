@@ -1108,6 +1108,12 @@ app.get("/api/customers/:id/uebernahme-vorschau", async (req, res) => {
     [[sourceId, targetId]]
   );
   if (rows.length !== 2) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  // Demo-Kunden (Marke von seed-demo.js, lib/demo-customers.js) nie übernehmen oder als Ziel nehmen:
+  // erfundene Agenten, Alarme und Fristen dürften sonst an einem echten Kunden landen — oder echte
+  // Daten an einem Kunden, den Check-Lauf und Benachrichtigungen überspringen.
+  if ((await require("./lib/demo-customers").among(pool, [sourceId, targetId])).size) {
+    return res.status(409).json({ error: "Demo-Kunden lassen sich weder übernehmen noch als Ziel einer Übernahme wählen." });
+  }
   const source = rows.find((r) => r.id === sourceId);
   const target = rows.find((r) => r.id === targetId);
   const { counts, total, encrypted } = await takeoverPreview(pool, sourceId, targetId);
@@ -1126,6 +1132,12 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
     [[sourceId, targetId]]
   );
   if (rows.length !== 2) return res.status(404).json({ error: "Kunde nicht gefunden" });
+  // Demo-Kunden (Marke von seed-demo.js, lib/demo-customers.js) nie übernehmen oder als Ziel nehmen:
+  // erfundene Agenten, Alarme und Fristen dürften sonst an einem echten Kunden landen — oder echte
+  // Daten an einem Kunden, den Check-Lauf und Benachrichtigungen überspringen.
+  if ((await require("./lib/demo-customers").among(pool, [sourceId, targetId])).size) {
+    return res.status(409).json({ error: "Demo-Kunden lassen sich weder übernehmen noch als Ziel einer Übernahme wählen." });
+  }
   const source = rows.find((r) => r.id === sourceId);
   const target = rows.find((r) => r.id === targetId);
   // Bestätigung mit dem Objekt selbst (Sicherheitsbericht 4, Punkt 4): der Name des QUELLkunden
@@ -4765,7 +4777,7 @@ const deadlineDigest = require("./lib/deadline-digest").createDigestJob({
   notify: require("./lib/stack-mail").notify,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
   brandName: BRAND_NAME,
-  excludeCustomers: () => require("./lib/demo-customers").ids(pool),
+  excludeCustomers: (ids) => require("./lib/demo-customers").among(pool, ids),
 });
 deadlineDigest.start();
 

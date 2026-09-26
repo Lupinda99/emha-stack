@@ -35,9 +35,21 @@ if (!enabled) {
     if (db) await db.drop();
   });
 
-  test("ids() kennt genau die Kunden mit Marke", async () => {
-    const ids = await demoCustomers.ids(db.pool);
-    assert.deepEqual([...ids], [demo]);
+  test("among() erkennt genau die Kunden mit Marke — auch eine erst später gesetzte", async () => {
+    assert.deepEqual([...(await demoCustomers.among(db.pool, [demo, real, 999999]))], [demo]);
+    // Ein anderer Prozess (Seed per docker exec) markiert einen weiteren Kunden: sofort sichtbar,
+    // kein zwischengespeichertes „nein".
+    const late = (await db.pool.query(`INSERT INTO customers (name) VALUES ('Spät-Demo') RETURNING id`)).rows[0].id;
+    assert.equal((await demoCustomers.among(db.pool, [late])).size, 0);
+    await db.pool.query(`INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+                         VALUES ($1, 'Spät-Demo', 'rmm_demo', 'RMM-Demo', 'created', '', 'seed-demo')`, [late]);
+    assert.deepEqual([...(await demoCustomers.among(db.pool, [late, real]))], [late]);
+    // Die Abfrage läuft über den Kunden-Index, nicht als Vollscan.
+    await db.pool.query("SET enable_seqscan = off");
+    const plan = (await db.pool.query(`EXPLAIN SELECT DISTINCT customer_id FROM audit_log
+      WHERE customer_id = ANY($1::int[]) AND actor = 'seed-demo' AND entity_type = 'rmm_demo'`, [[late]])).rows.map((r) => r["QUERY PLAN"]).join(" | ");
+    await db.pool.query("RESET enable_seqscan");
+    assert.match(plan, /idx_audit_customer/);
   });
 
   test("der Check-Lauf öffnet für Demo-Agenten keinen Offline-Alarm, für echte schon", async () => {
