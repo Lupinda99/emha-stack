@@ -13,7 +13,13 @@
 //   • „resolved" schreibt „Erholt um …" als interne Notiz. Lösen nur, wenn die Einstellung
 //     „automatisch lösen" an ist (Vorgabe: aus) und alle Alarme des Tickets erholt sind.
 //   • Sturmschutz: mehr als N neue Alarm-Tickets je Kunde in M Minuten → weitere Alarme landen in
-//     EINEM Sammelticket des Kunden (je Alarm eine Notiz), bis das Sammelticket erledigt ist.
+//     EINEM Sammelticket des Kunden (je Alarm eine Notiz). Solange es offen ist, gehen ALLE neuen
+//     Alarme des Kunden dorthin, auch nach dem Zeitfenster. Für den Sammelkunden „Unzugeordnet"
+//     zählt und sammelt jede Quelle getrennt (ein Sturm aus lookup legt status nicht still).
+//   • Kundenportal: Alarm-Tickets (auch das Sammelticket) entstehen verborgen (portal_hidden),
+//     außer die Einstellung „im Kundenportal zeigen" ist an. Interne Links stehen nie in der
+//     Beschreibung (die sieht der Kunde), nur in der Alarm-Tabelle und internen Notizen.
+//   • Deep-Links nur http(s) auf der eigenen Domain (DOMAIN bzw. *.DOMAIN).
 //   • Priorität aus der Schwere (in der Verwaltung einstellbar), Kategorie „Alarm", Quelle
 //     „monitoring"; Vertrag und SLA wie bei jedem Ticket (createTicket → resolveContract).
 const { PRIORITIES } = require("./sla");
@@ -33,6 +39,7 @@ const SETTINGS_KEY = "alert_rules";
 const DEFAULT_SETTINGS = Object.freeze({
   priorities: Object.freeze({ critical: "kritisch", error: "hoch", warning: "normal", info: "niedrig" }),
   autoResolve: false,
+  portalVisible: false,
   stormLimit: 5,
   stormWindowMin: 5,
 });
@@ -41,6 +48,17 @@ const STORM_WINDOW_MAX = 240;
 
 const LIMITS = { externalId: 200, title: 200, text: 4000, url: 500, ref: 200, centralId: 64 };
 const EXTERNAL_ID_RE = /^[A-Za-z0-9._:\-\/]+$/;
+const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
+
+// Deep-Link nur auf die eigene Domain: http(s), Host = DOMAIN oder *.DOMAIN.
+function allowedLink(url, domain) {
+  let parsed = null;
+  try { parsed = new URL(url); } catch { return false; }
+  if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) return false;
+  const d = String(domain || "").toLowerCase().replace(/^\.+|\.+$/g, "");
+  const host = parsed.hostname.toLowerCase();
+  return !!d && (host === d || host.endsWith(`.${d}`));
+}
 
 function str(v) {
   return typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim();
@@ -48,7 +66,7 @@ function str(v) {
 
 // Ablehnender Schritt vor jeder Verarbeitung (Bauregel 16). `sanitizeDevice` ist
 // lib/doku-devices.js sanitizeRef — dieselbe Form wie am normalen Ticket.
-function validateAlert(body, { sanitizeDevice } = {}) {
+function validateAlert(body, { sanitizeDevice, domain = process.env.DOMAIN || "localhost" } = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "Rumpf muss ein Objekt sein" };
   const source = str(body.source);
   if (!SOURCES.includes(source)) return { error: `source muss eine aus ${SOURCES.join(", ")} sein` };
@@ -67,9 +85,7 @@ function validateAlert(body, { sanitizeDevice } = {}) {
   let url = null;
   if (body.url != null && body.url !== "") {
     url = str(body.url);
-    let parsed = null;
-    try { parsed = new URL(url); } catch { parsed = null; }
-    if (!parsed || !["https:", "http:"].includes(parsed.protocol) || url.length > LIMITS.url) return { error: "url muss eine http(s)-Adresse sein" };
+    if (url.length > LIMITS.url || !allowedLink(url, domain)) return { error: "url muss eine http(s)-Adresse auf der eigenen Domain sein" };
   }
   const customerCentralId = str(body.customerCentralId) || null;
   if (customerCentralId && customerCentralId.length > LIMITS.centralId) return { error: "customerCentralId ist zu lang" };
@@ -95,7 +111,7 @@ function validateAlert(body, { sanitizeDevice } = {}) {
 // --- Einstellungen (Verwaltung → „Alarme") -------------------------------------------------------
 function readSettings(db) {
   const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(SETTINGS_KEY);
-  const out = { priorities: { ...DEFAULT_SETTINGS.priorities }, autoResolve: DEFAULT_SETTINGS.autoResolve, stormLimit: DEFAULT_SETTINGS.stormLimit, stormWindowMin: DEFAULT_SETTINGS.stormWindowMin };
+  const out = { priorities: { ...DEFAULT_SETTINGS.priorities }, autoResolve: DEFAULT_SETTINGS.autoResolve, portalVisible: DEFAULT_SETTINGS.portalVisible, stormLimit: DEFAULT_SETTINGS.stormLimit, stormWindowMin: DEFAULT_SETTINGS.stormWindowMin };
   if (!row) return out;
   let parsed;
   try { parsed = JSON.parse(row.value); } catch { return out; }
@@ -104,6 +120,7 @@ function readSettings(db) {
     for (const sev of SEVERITIES) if (PRIORITIES.includes(parsed.priorities[sev])) out.priorities[sev] = parsed.priorities[sev];
   }
   if (typeof parsed.autoResolve === "boolean") out.autoResolve = parsed.autoResolve;
+  if (typeof parsed.portalVisible === "boolean") out.portalVisible = parsed.portalVisible;
   if (Number.isInteger(parsed.stormLimit) && parsed.stormLimit >= 1 && parsed.stormLimit <= STORM_LIMIT_MAX) out.stormLimit = parsed.stormLimit;
   if (Number.isInteger(parsed.stormWindowMin) && parsed.stormWindowMin >= 1 && parsed.stormWindowMin <= STORM_WINDOW_MAX) out.stormWindowMin = parsed.stormWindowMin;
   return out;
@@ -118,11 +135,12 @@ function validateSettings(body) {
     priorities[sev] = p;
   }
   if (typeof body.autoResolve !== "boolean") return { error: "autoResolve muss ein Wahrheitswert sein" };
+  if (body.portalVisible !== undefined && typeof body.portalVisible !== "boolean") return { error: "portalVisible muss ein Wahrheitswert sein" };
   const stormLimit = Number(body.stormLimit);
   if (!Number.isInteger(stormLimit) || stormLimit < 1 || stormLimit > STORM_LIMIT_MAX) return { error: `Sturmschutz: Anzahl muss eine ganze Zahl von 1 bis ${STORM_LIMIT_MAX} sein` };
   const stormWindowMin = Number(body.stormWindowMin);
   if (!Number.isInteger(stormWindowMin) || stormWindowMin < 1 || stormWindowMin > STORM_WINDOW_MAX) return { error: `Sturmschutz: Zeitraum muss eine ganze Zahl von 1 bis ${STORM_WINDOW_MAX} Minuten sein` };
-  return { value: { priorities, autoResolve: body.autoResolve, stormLimit, stormWindowMin } };
+  return { value: { priorities, autoResolve: body.autoResolve, portalVisible: body.portalVisible === true, stormLimit, stormWindowMin } };
 }
 
 function writeSettings(db, value, actor) {
@@ -153,7 +171,8 @@ function ticketDescription(a) {
   if (a.ref) lines.push(`Betroffen: ${a.ref}`);
   lines.push(`Schwere: ${SEVERITY_LABELS[a.severity] || a.severity}`);
   lines.push(`Ausgelöst: ${fmtTime(a.at)}`);
-  if (a.url) lines.push(`Zum Alarm: ${a.url}`);
+  // Kein Deep-Link hier: die Beschreibung kann im Kundenportal stehen. Der Link steht in der
+  // Alarm-Tabelle (Ticketakte, nur intern).
   return lines.join("\n");
 }
 
@@ -163,9 +182,14 @@ function createAlertIntake(deps) {
   const q = {
     openFor: db.prepare(
       `SELECT a.*, t.status AS ticket_status FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
-        WHERE a.source = ? AND a.external_id = ? AND t.status NOT IN ('geloest', 'geschlossen')
+        WHERE a.source = ? AND a.external_id = ? AND a.active = 1 AND t.status NOT IN ('geloest', 'geschlossen')
         ORDER BY a.id DESC LIMIT 1`
     ),
+    // Eindeutig je (source, external_id) ist nur die AKTIVE Zeile (partieller UNIQUE-Index,
+    // Migration 23). Bevor ein neues Ticket für denselben Alarm entsteht, tritt die alte zurück.
+    deactivate: db.prepare("UPDATE ticket_alerts SET active = 0 WHERE source = ? AND external_id = ? AND active = 1"),
+    hide: db.prepare("UPDATE tickets SET portal_hidden = 1 WHERE id = ?"),
+    severity: db.prepare("UPDATE ticket_alerts SET severity = ?, last_at = ? WHERE id = ?"),
     lastFor: db.prepare("SELECT ticket_id FROM ticket_alerts WHERE source = ? AND external_id = ? ORDER BY id DESC LIMIT 1"),
     insert: db.prepare(
       `INSERT INTO ticket_alerts (ticket_id, source, external_id, grouped, severity, title, ref_label, url, state, fire_count, first_at, last_at)
@@ -182,6 +206,10 @@ function createAlertIntake(deps) {
     stormCount: db.prepare(
       `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
         WHERE t.customer_id = ? AND a.grouped = 0 AND a.source <> 'sammel' AND a.first_at >= ?`
+    ),
+    stormCountBySource: db.prepare(
+      `SELECT COUNT(*) AS n FROM ticket_alerts a JOIN tickets t ON t.id = a.ticket_id
+        WHERE t.customer_id = ? AND a.grouped = 0 AND a.source = ? AND a.first_at >= ?`
     ),
     ensureCategory: db.prepare("INSERT OR IGNORE INTO categories (name, sort_order, active, created_at) VALUES (?, 50, 1, ?)"),
     stillFiring: db.prepare("SELECT COUNT(*) AS n FROM ticket_alerts WHERE ticket_id = ? AND source <> 'sammel' AND state = 'firing'"),
@@ -230,13 +258,21 @@ function createAlertIntake(deps) {
       err.status = result.status || 400;
       throw err;
     }
+    // Kundenportal: Alarm-Tickets bleiben verborgen, außer die Verwaltung will es anders.
+    if (!settings.portalVisible) q.hide.run(result.ticket.id);
     return result.ticket;
   }
 
+  // Sammelticket-Schlüssel: je Kunde; beim Sammelkunden „Unzugeordnet" je Kunde UND Quelle.
+  function stormKey(customer, a) {
+    return customer.matched ? `kunde:${customer.id}` : `kunde:${customer.id}:${a.source}`;
+  }
+
   function stormTicketFor(customer, a, settings, now) {
-    const key = `kunde:${customer.id}`;
+    const key = stormKey(customer, a);
     const open = q.openFor.get(STORM_SOURCE, key);
     if (open) return { ticketId: open.ticket_id, markerId: open.id, created: false };
+    q.deactivate.run(STORM_SOURCE, key);
     const name = (q.customer.get(customer.id) || {}).name || "Kunde";
     const ticket = newTicket(a, customer, settings, now, {
       title: `Alarmsturm bei ${name}: weitere Alarme gesammelt`,
@@ -278,6 +314,13 @@ function createAlertIntake(deps) {
     if (open) {
       if (open.state === "firing") {
         q.bump.run(now, open.id);
+        // Schwere steigt (z. B. Zertifikat: Warnung → kritisch): als Notiz festhalten.
+        if ((SEVERITY_RANK[a.severity] || 0) > (SEVERITY_RANK[open.severity] || 0)) {
+          q.severity.run(a.severity, now, open.id);
+          addNote(open.ticket_id, `Schwere erhöht um ${fmtTime(at)}: ${SEVERITY_LABELS[open.severity] || open.severity} → ${SEVERITY_LABELS[a.severity]} · ${alertLine({ ...a, ref: a.ref || open.ref_label })}${a.text ? `\n${a.text}` : ""}`, now);
+          deps.addEvent(open.ticket_id, null, "alarm_schwere", { quelle: a.source, alarm: a.externalId, schwere: a.severity }, now);
+          return { action: "escalated", ticketId: open.ticket_id };
+        }
         return { action: "duplicate", ticketId: open.ticket_id };
       }
       q.refire.run(now, a.severity, a.url, open.id);
@@ -289,8 +332,13 @@ function createAlertIntake(deps) {
 
     const customer = customerFor(a);
     const windowStart = now - settings.stormWindowMin * 60000;
-    if (q.stormCount.get(customer.id, windowStart).n >= settings.stormLimit) {
+    // Ein offenes Sammelticket des Kunden gewinnt immer — auch wenn das Zeitfenster schon vorbei
+    // ist; erst wenn es erledigt ist, entstehen wieder Einzeltickets.
+    const openStorm = q.openFor.get(STORM_SOURCE, stormKey(customer, a));
+    const recent = customer.matched ? q.stormCount.get(customer.id, windowStart).n : q.stormCountBySource.get(customer.id, a.source, windowStart).n;
+    if (openStorm || recent >= settings.stormLimit) {
       const storm = stormTicketFor(customer, a, settings, now);
+      q.deactivate.run(a.source, a.externalId);
       q.insert.run(storm.ticketId, a.source, a.externalId, 1, a.severity, a.title, a.ref, a.url, now, now);
       q.bump.run(now, storm.markerId);
       addNote(storm.ticketId, `Weiterer Alarm um ${fmtTime(at)}: ${alertLine(a)}${a.url ? `\nZum Alarm: ${a.url}` : ""}${a.text ? `\n${a.text}` : ""}`, now);
@@ -305,6 +353,7 @@ function createAlertIntake(deps) {
       db.prepare("UPDATE tickets SET device_ref_json = ? WHERE id = ?").run(JSON.stringify(a.deviceRef), ticket.id);
       deps.addEvent(ticket.id, null, "device", { name: a.deviceRef.name }, now);
     }
+    q.deactivate.run(a.source, a.externalId);
     q.insert.run(ticket.id, a.source, a.externalId, 0, a.severity, a.title, a.ref, a.url, now, now);
     deps.addEvent(ticket.id, null, "alarm", { quelle: a.source, alarm: a.externalId, schwere: a.severity }, now);
     // Derselbe Alarm hatte schon ein (inzwischen erledigtes) Ticket: verknüpfen, damit die
@@ -335,5 +384,5 @@ function createAlertIntake(deps) {
 
 module.exports = {
   SOURCES, SOURCE_LABELS, SEVERITIES, SEVERITY_LABELS, CATEGORY, TICKET_SOURCE, DEFAULT_SETTINGS, SETTINGS_KEY,
-  validateAlert, readSettings, validateSettings, writeSettings, createAlertIntake, fmtTime,
+  validateAlert, readSettings, validateSettings, writeSettings, createAlertIntake, fmtTime, allowedLink,
 };

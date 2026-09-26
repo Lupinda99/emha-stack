@@ -4569,6 +4569,8 @@ function alertSettingsHtml(a) {
         </fieldset>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-auto-resolve" ${a.autoResolve ? "checked" : ""}> Ticket automatisch lösen, wenn sich alle seine Alarme erholt haben</label>
         <p class="hint">Vorgabe: aus — die Erholung steht dann nur als Notiz im Ticket, gelöst wird von Hand.</p>
+        <label class="switch-line"><input type="checkbox" role="switch" id="al-portal" ${a.portalVisible ? "checked" : ""}> Alarm-Tickets im Kundenportal zeigen</label>
+        <p class="hint">Vorgabe: aus — Alarm-Tickets (auch Sammeltickets) entstehen im Portal verborgen; einzeln freigeben geht in der Ticketakte.</p>
         <p class="field-error form-error" hidden></p>
         <div class="actions"><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>
@@ -4583,6 +4585,7 @@ function wireAlertSettings(root) {
       await api("/api/settings/alerts", { method: "PUT", body: {
         priorities,
         autoResolve: document.getElementById("al-auto-resolve").checked,
+        portalVisible: document.getElementById("al-portal").checked,
         stormLimit: Number(document.getElementById("al-storm-limit").value),
         stormWindowMin: Number(document.getElementById("al-storm-window").value),
       } });

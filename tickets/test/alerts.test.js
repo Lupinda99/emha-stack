@@ -11,6 +11,7 @@ process.env.TICKETS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "tickets-al
 process.env.INTERNAL_SECRET = "test";
 process.env.TICKETS_ALERTS_SECRET = "alerts-test-secret";
 process.env.PUBLIC_BASE_URL = "https://tickets.example.test";
+process.env.DOMAIN = "example.test";
 delete process.env.TICKETS_SMTP_HOST;
 
 const { createApp } = require("../server");
@@ -65,6 +66,10 @@ test("Eingang: ohne oder mit falschem Geheimnis 404, kaputter Rumpf 400", async 
   assert.equal((await alert({ ...body, state: "kaputt" })).status, 400);
   assert.equal((await alert({ ...body, severity: "egal" })).status, 400);
   assert.equal((await alert({ ...body, url: "javascript:alert(1)" })).status, 400);
+  // Deep-Link nur auf die eigene Domain.
+  assert.equal((await alert({ ...body, url: "https://evil.example.org/x" })).status, 400);
+  assert.equal((await alert({ ...body, url: "https://example.test.evil.org/x" })).status, 400);
+  assert.equal((await alert({ ...body, url: "https://user:pw@status.example.test/" })).status, 400);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_alerts").get().n, 0, "nichts gespeichert");
 });
 
@@ -94,7 +99,8 @@ test("firing legt ein Ticket an: Kunde, Kategorie Alarm, Quelle monitoring, Prio
   assert.ok(t.contract_id, "Vertrag des Kunden gezogen");
   assert.ok(t.sla_resolve_due_at, "SLA-Frist gesetzt");
   assert.equal(JSON.parse(t.device_ref_json).key, "g42");
-  assert.match(t.description, /Zum Alarm: https:\/\/doku\.example\.test/);
+  assert.doesNotMatch(t.description, /https?:\/\//, "kein interner Link in der (portalsichtbaren) Beschreibung");
+  assert.equal(t.portal_hidden, 1, "Alarm-Tickets sind im Portal standardmäßig verborgen");
   assert.ok(db.prepare("SELECT 1 FROM categories WHERE name = 'Alarm'").get(), "Kategorie beim ersten Alarm angelegt");
 
   const detail = await call("GET", `/api/tickets/${t.id}`);
@@ -102,6 +108,20 @@ test("firing legt ein Ticket an: Kunde, Kategorie Alarm, Quelle monitoring, Prio
   assert.equal(detail.data.alerts[0].sourceLabel, "RMM (doku)");
   assert.equal(detail.data.alerts[0].state, "firing");
   assert.equal(detail.data.alerts[0].url, "https://doku.example.test/#/rmm/alarme?alert=11");
+});
+
+test("Schwere steigt bei offenem Alarm: Notiz „Schwere erhöht“, kein neues Ticket", async () => {
+  const base = { source: "lookup", externalId: "watch:sev:expiry", customerCentralId: "cent-a", severity: "warning", title: "Zertifikat läuft ab" };
+  const first = await alert(base);
+  const up = await alert({ ...base, severity: "critical" });
+  assert.equal(up.data.action, "escalated");
+  assert.equal(up.data.ticket.id, first.data.ticket.id);
+  assert.match(comments(first.data.ticket.id)[0], /^Schwere erhöht .*Warnung → kritisch/);
+  assert.equal((await alert({ ...base, severity: "warning" })).data.action, "duplicate", "sinkende Schwere ohne Notiz");
+});
+
+test("Eindeutigkeit: höchstens eine aktive Zeile je (Quelle, externe ID)", () => {
+  assert.throws(() => db.prepare("INSERT INTO ticket_alerts (ticket_id, source, external_id, title, first_at, last_at) SELECT ticket_id, source, external_id, title, 0, 0 FROM ticket_alerts WHERE active = 1 LIMIT 1").run(), /UNIQUE/);
 });
 
 test("Dedupe: doppeltes firing zählt nur, resolved schreibt „Erholt um …“, erneutes firing „erneut ausgelöst (n×)“", async () => {
@@ -150,6 +170,8 @@ test("Auto-Lösen: löst das Ticket bei Erholung, ein neuer Alarm danach gibt ei
   assert.notEqual(second.data.ticket.id, first.data.ticket.id);
   const link = db.prepare("SELECT kind FROM ticket_links WHERE a_id = ? AND b_id = ?").get(second.data.ticket.id, first.data.ticket.id);
   assert.equal(link && link.kind, "bezug");
+  const rows = db.prepare("SELECT active FROM ticket_alerts WHERE source = 'lookup' AND external_id = 'watch:abc:expiry' ORDER BY id").all();
+  assert.deepEqual(rows.map((r) => r.active), [0, 1], "die alte Zeile tritt zurück");
   await call("PUT", "/api/settings/alerts", { body: { ...cur, autoResolve: false } });
 });
 
@@ -180,7 +202,41 @@ test("Sturmschutz: über der Grenze landen weitere Alarme im Sammelticket des Ku
   const detail = await call("GET", `/api/tickets/${storm.id}`);
   assert.equal(detail.data.alerts.length, 2);
   assert.ok(detail.data.alerts.every((x) => x.grouped));
+  assert.equal(storm.portal_hidden, 1, "auch das Sammelticket ist im Portal verborgen");
+
+  // Nächstes Zeitfenster: die Zählung wäre wieder frei, aber das offene Sammelticket gewinnt.
+  db.prepare("UPDATE ticket_alerts SET first_at = first_at - 3600000 WHERE ticket_id IN (?, ?, ?)").run(a1.data.ticket.id, a2.data.ticket.id, storm.id);
+  const a5 = await mk(5);
+  assert.equal(a5.data.action, "grouped");
+  assert.equal(a5.data.ticket.id, storm.id);
+  // Sammelticket erledigt → wieder Einzeltickets (Fenster ist leer).
+  db.prepare("UPDATE tickets SET status = 'geloest' WHERE id = ?").run(storm.id);
+  const a6 = await mk(6);
+  assert.equal(a6.data.action, "created");
+  assert.notEqual(a6.data.ticket.id, storm.id);
   await call("PUT", "/api/settings/alerts", { body: { ...cur } });
+});
+
+test("Sturmschutz beim Sammelkunden „Unzugeordnet“ zählt je Quelle", async () => {
+  const cur = ALERTS.readSettings(db);
+  await call("PUT", "/api/settings/alerts", { body: { ...cur, stormLimit: 1, stormWindowMin: 5 } });
+  db.prepare("UPDATE ticket_alerts SET first_at = 0").run();
+  const l1 = await alert({ source: "lookup", externalId: "watch:u1:expiry", title: "L1" });
+  const l2 = await alert({ source: "lookup", externalId: "watch:u2:expiry", title: "L2" });
+  assert.equal(l1.data.action, "created");
+  assert.equal(l2.data.action, "grouped");
+  const s1 = await alert({ source: "status", externalId: "monitor:u1", title: "S1" });
+  assert.equal(s1.data.action, "created", "ein Sturm aus lookup hält status nicht auf");
+  await call("PUT", "/api/settings/alerts", { body: { ...cur } });
+});
+
+test("Einstellung „im Kundenportal zeigen“: neue Alarm-Tickets nicht verborgen", async () => {
+  const cur = ALERTS.readSettings(db);
+  await call("PUT", "/api/settings/alerts", { body: { ...cur, portalVisible: true } });
+  const r = await alert({ source: "status", externalId: "monitor:portal", customerCentralId: "cent-a", title: "Sichtbar" });
+  assert.equal(db.prepare("SELECT portal_hidden FROM tickets WHERE id = ?").get(r.data.ticket.id).portal_hidden, 0);
+  await call("PUT", "/api/settings/alerts", { body: { ...cur, portalVisible: false } });
+  assert.equal(ALERTS.readSettings(db).portalVisible, false);
 });
 
 test("Unbekannter oder fehlender Kunde → Sammelkunde „Unzugeordnet“, Gerät wird nicht übernommen", async () => {
@@ -197,6 +253,8 @@ test("Einstellungen: lesen, prüfen, speichern", async () => {
   assert.equal(s.data.alerts.intake, true);
   assert.deepEqual(s.data.alerts.priorities, { critical: "kritisch", error: "hoch", warning: "normal", info: "niedrig" });
   assert.equal(s.data.alerts.autoResolve, false);
+  assert.equal(s.data.alerts.portalVisible, false);
+  assert.equal((await call("PUT", "/api/settings/alerts", { body: { ...s.data.alerts, portalVisible: "ja" } })).status, 400);
   const good = { priorities: { critical: "hoch", error: "hoch", warning: "normal", info: "niedrig" }, autoResolve: false, stormLimit: 10, stormWindowMin: 15 };
   assert.equal((await call("PUT", "/api/settings/alerts", { body: { ...good, stormLimit: 0 } })).status, 400);
   assert.equal((await call("PUT", "/api/settings/alerts", { body: { ...good, priorities: { ...good.priorities, info: "egal" } } })).status, 400);

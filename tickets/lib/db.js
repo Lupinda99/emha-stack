@@ -802,9 +802,13 @@ const MIGRATIONS = [
           fire_count INTEGER NOT NULL DEFAULT 1,
           first_at INTEGER NOT NULL,
           last_at INTEGER NOT NULL,
-          resolved_at INTEGER
+          resolved_at INTEGER,
+          active INTEGER NOT NULL DEFAULT 1
         );
         CREATE INDEX IF NOT EXISTS idx_ticket_alerts_key ON ticket_alerts(source, external_id);
+        -- Höchstens EINE aktive Zeile je Alarm: die neueste. Wird für denselben Alarm ein neues
+        -- Ticket nötig (das alte ist erledigt), tritt die alte Zeile zurück (active = 0).
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_alerts_active ON ticket_alerts(source, external_id) WHERE active = 1;
         CREATE INDEX IF NOT EXISTS idx_ticket_alerts_ticket ON ticket_alerts(ticket_id);
         CREATE INDEX IF NOT EXISTS idx_ticket_alerts_first ON ticket_alerts(first_at);
       `);
