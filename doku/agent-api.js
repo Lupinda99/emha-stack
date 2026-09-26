@@ -485,6 +485,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       `SELECT * FROM rmm_agents
         WHERE customer_id = $1
           AND ( (machine_guid <> '' AND machine_guid = $2) OR (smbios_uuid <> '' AND smbios_uuid = $3) )
+        -- Nicht gesperrte Identitäten zuerst (Review A2, M4): ein außer Betrieb genommener Klon mit
+        -- derselben MachineGuid darf die Wiederanmeldung des lebenden Geräts nicht blockieren.
+        ORDER BY status = 'revoked', id DESC
         LIMIT 1`,
       [profile.customer_id, identity.machine_guid, identity.smbios_uuid]
     );

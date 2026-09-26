@@ -781,6 +781,13 @@ tickets.{$DOMAIN} {
 	import shared_assets
 	import console_api
 
+	# Die interne API (/api/internal/*: Alarm-Eingang, Mail-Eingang, Portal, Console, Geraeteakte)
+	# ist nur fuer die App-Backends im Docker-Netz — am Rand: 404, wie bei settings/customers.
+	@tickets_internal path /api/internal/*
+	handle @tickets_internal {
+		respond 404
+	}
+
 	# /t/<token>: Statuslink fuer Melder (tickets Stufe 2), /f/<token>: Meldeformular.
 	@public path /f/* /t/* /api/public/* /form.css /form.js /status.css /status.js
 	handle @public {

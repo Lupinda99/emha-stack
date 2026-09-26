@@ -1,0 +1,217 @@
+// RMM-Alarm → Ticket gegen eine Wegwerf-Datenbank (Paket alarm-ticket): Migration 039, Auto-Regel
+// je Check im Check-Lauf (firing beim Öffnen, resolved bei der Erholung), Knopf am Alarm, Schalter
+// je Check. Der Aufruf an tickets ist per setFetch ersetzt. Läuft nur mit TEST_DB=1 (test-db.js).
+"use strict";
+
+const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
+const { enabled, freshDb } = require("./test-db");
+
+if (!enabled) {
+  test("alert-tickets-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
+} else {
+  process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
+  process.env.TICKETS_URL = "http://tickets.test:3000";
+  process.env.TICKETS_ALERTS_SECRET = "alerts-secret";
+  process.env.PUBLIC_BASE_URL = "https://doku.example.test";
+  const express = require("express");
+  const rmmMonitor = require("./rmm-monitor");
+  const alertTickets = require("./lib/alert-tickets");
+  let db, server, base;
+  let calls = [];
+  let nextNumber = 5000;
+
+  before(async () => {
+    db = await freshDb();
+    const app = express();
+    app.use(express.json());
+    ["get", "post", "put", "patch", "delete"].forEach((method) => {
+      const original = app[method].bind(app);
+      app[method] = (routePath, ...handlers) =>
+        original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
+    });
+    alertTickets.register(app, { pool: db.pool, requirePermission: () => true, logAudit: async () => {}, currentUser: () => "tester" });
+    await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
+    base = `http://127.0.0.1:${server.address().port}`;
+  });
+  after(async () => {
+    alertTickets.setFetch(null);
+    await new Promise((r) => server.close(r));
+    await db.drop();
+  });
+  beforeEach(() => {
+    calls = [];
+    alertTickets.setFetch(async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      calls.push({ url, headers: opts.headers, body });
+      const n = ++nextNumber;
+      const action = body.state === "resolved" ? "resolved" : "created";
+      return { ok: true, status: 200, json: async () => ({ ok: true, action, ticket: { id: n, number: n, label: `T-${n}`, url: `https://tickets.example.test/#/tickets/${n}` } }) };
+    });
+  });
+
+  const q = (sql, params) => db.pool.query(sql, params);
+  const run = () => rmmMonitor.runChecks(db.pool, { logAudit: async () => {} });
+  const http = (method, url, body) => fetch(base + url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+  let seq = 0;
+  async function device(customerId, name) {
+    seq += 1;
+    const d = (await q(`INSERT INTO general_devices (customer_id, name, geraetetyp) VALUES ($1, $2, 'Server') RETURNING id`, [customerId, name])).rows[0].id;
+    const agentId = (await q(
+      `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, service_mode, last_seen_at, last_heartbeat_at)
+       VALUES ($1, $2, $3, $4, 'active', true, now(), now()) RETURNING id`, [customerId, d, name, `hash-at-${seq}`])).rows[0].id;
+    return { id: d, agentId };
+  }
+  const metric = (dev, cpu, minutesAgo) => q(
+    `INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent) VALUES ($1, $2, now() - ($3 || ' minutes')::interval, $4)`,
+    [dev.id, dev.agentId, String(minutesAgo), cpu]);
+  const alertsOf = (dev, checkId) => q(`SELECT * FROM rmm_alerts WHERE general_device_id = $1 AND check_id = $2 ORDER BY id`, [dev.id, checkId]).then((r) => r.rows);
+  const mine = (checkId) => calls.filter((c) => c.body.externalId.startsWith(`check:${checkId}:`));
+
+  test("Migration 039: Auto-Regel standardmäßig aus, Ticketspalten leer", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Spalten GmbH') RETURNING id`)).rows[0].id;
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity) VALUES ($1, 'x', 'cpu_percent', '{"greaterThan":90}', 'warning') RETURNING *`, [c])).rows[0];
+    assert.equal(check.create_ticket, false);
+    const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_name = 'rmm_alerts' AND column_name LIKE 'ticket_%'`)).rows.map((r) => r.column_name).sort();
+    assert.deepEqual(cols, ["ticket_label", "ticket_url"]);
+  });
+
+  test("Auto-Regel: Öffnen meldet firing mit Gerät und Kunde, Erholung meldet resolved; Ticketnummer steht am Alarm", async () => {
+    const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Auto GmbH', 'cent-auto') RETURNING id`)).rows[0].id;
+    const dev = await device(c, "SRV-AUTO");
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, create_ticket)
+                            VALUES ($1, 'CPU hoch', 'cpu_percent', '{"greaterThan":90}', 'critical', 1, true) RETURNING id`, [c])).rows[0].id;
+    await metric(dev, 99, 2);
+    const r = await run();
+    const [a] = await alertsOf(dev, check);
+    assert.equal(a.status, "open");
+    const fired = mine(check);
+    assert.equal(fired.length, 1);
+    const b = fired[0].body;
+    assert.equal(fired[0].url, "http://tickets.test:3000/api/internal/alerts");
+    assert.equal(fired[0].headers["X-Internal-Auth"], "alerts-secret");
+    assert.equal(b.source, "doku-rmm");
+    assert.equal(b.state, "firing");
+    assert.equal(b.externalId, `check:${check}:device:${dev.id}`);
+    assert.equal(b.severity, "critical");
+    assert.equal(b.customerCentralId, "cent-auto");
+    assert.deepEqual(b.deviceRef, { deviceId: String(dev.id), key: `g${dev.id}`, name: "SRV-AUTO", source: "general" });
+    assert.equal(b.url, `https://doku.example.test/#/kunden/${c}/geraete/${dev.id}`);
+    assert.ok(r.tickets >= 1);
+    const [after1] = await alertsOf(dev, check);
+    assert.match(after1.ticket_label, /^T-\d+$/);
+    assert.match(after1.ticket_url, /^https:\/\/tickets\.example\.test\/#\/tickets\/\d+$/);
+
+    calls = [];
+    await run();
+    assert.equal(mine(check).length, 0, "Alarm steht weiter: keine zweite Meldung");
+
+    await metric(dev, 10, 0);
+    await run();
+    const resolved = mine(check);
+    assert.equal(resolved.length, 1);
+    assert.equal(resolved[0].body.state, "resolved");
+    assert.equal((await alertsOf(dev, check))[0].status, "resolved");
+  });
+
+  test("ohne Auto-Regel kein Ticket; Knopf am Alarm legt eins an, danach wird auch die Erholung gemeldet", async () => {
+    const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Knopf GmbH', 'cent-knopf') RETURNING id`)).rows[0].id;
+    const dev = await device(c, "PC-KNOPF");
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
+                            VALUES ($1, 'CPU Knopf', 'cpu_percent', '{"greaterThan":90}', 'warning', 1) RETURNING id`, [c])).rows[0].id;
+    await metric(dev, 99, 2);
+    await run();
+    const [a] = await alertsOf(dev, check);
+    assert.equal(a.status, "open");
+    assert.equal(mine(check).length, 0);
+
+    const res = await http("POST", `/api/rmm/alerts/${a.id}/ticket`, {});
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.action, "created");
+    assert.match(data.ticket.label, /^T-\d+$/);
+    assert.equal((await alertsOf(dev, check))[0].ticket_label, data.ticket.label);
+    assert.equal(mine(check)[0].body.state, "firing");
+
+    calls = [];
+    await metric(dev, 10, 0);
+    await run();
+    assert.equal(mine(check).length, 1);
+    assert.equal(mine(check)[0].body.state, "resolved");
+    // Aufgelöst: der Knopf lehnt ab.
+    assert.equal((await http("POST", `/api/rmm/alerts/${a.id}/ticket`, {})).status, 409);
+    assert.equal((await http("POST", `/api/rmm/alerts/999999/ticket`, {})).status, 404);
+  });
+
+  test("Schalter je Check: prüft den Wert, 404 für unbekannte Checks, speichert", async () => {
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params) VALUES (NULL, 'Global', 'cpu_percent', '{"greaterThan":95}') RETURNING id`)).rows[0].id;
+    assert.equal((await http("PUT", `/api/rmm/checks/${check}/ticket-rule`, { enabled: "ja" })).status, 400);
+    assert.equal((await http("PUT", `/api/rmm/checks/999999/ticket-rule`, { enabled: true })).status, 404);
+    const r = await http("PUT", `/api/rmm/checks/${check}/ticket-rule`, { enabled: true });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.create_ticket, true);
+    assert.equal(body.intake, true);
+    assert.equal((await q(`SELECT create_ticket FROM rmm_checks WHERE id = $1`, [check])).rows[0].create_ticket, true);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [check]);
+  });
+
+  test("Meldung erst nach Freigabe der Check-Sperre; bei Fehler Outbox, Wiederholung im nächsten Lauf", async () => {
+    const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Outbox GmbH', 'cent-ob') RETURNING id`)).rows[0].id;
+    const dev = await device(c, "SRV-OB");
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, create_ticket)
+                            VALUES ($1, 'CPU Outbox', 'cpu_percent', '{"greaterThan":90}', 'warning', 1, true) RETURNING id`, [c])).rows[0].id;
+    let lockFree = null;
+    alertTickets.setFetch(async (url, opts) => {
+      // Während der Meldung ist die Check-Sperre frei (M4).
+      const other = await db.pool.connect();
+      try {
+        lockFree = (await other.query(`SELECT pg_try_advisory_lock(7741) AS ok`)).rows[0].ok;
+        if (lockFree) await other.query(`SELECT pg_advisory_unlock(7741)`);
+      } finally { other.release(); }
+      calls.push({ url, body: JSON.parse(opts.body) });
+      throw new Error("ECONNREFUSED");
+    });
+    await metric(dev, 99, 2);
+    await run();
+    assert.equal(lockFree, true, "Check-Sperre ist beim Senden schon frei");
+    const key = `check:${check}:device:${dev.id}`;
+    let box = (await q(`SELECT * FROM rmm_ticket_outbox WHERE external_id = $1`, [key])).rows[0];
+    assert.equal(box.state, "firing");
+    assert.equal(box.attempts, 1);
+    assert.ok(new Date(box.next_at) > new Date(), "Backoff: noch nicht fällig");
+    calls = [];
+    await run();
+    assert.equal(mine(check).length, 0, "vor Ablauf des Backoffs kein neuer Versuch");
+
+    // Fällig und tickets wieder da: Zustellung, Outbox leer, Ticketnummer am Alarm.
+    await q(`UPDATE rmm_ticket_outbox SET next_at = now() - interval '1 second' WHERE external_id = $1`, [key]);
+    alertTickets.setFetch(async (url, opts) => {
+      calls.push({ url, body: JSON.parse(opts.body) });
+      return { ok: true, status: 200, json: async () => ({ ok: true, action: "created", ticket: { id: 1, number: 1, label: "T-OB", url: "https://tickets.example.test/#/tickets/1" } }) };
+    });
+    await run();
+    assert.equal(mine(check).length, 1);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_ticket_outbox WHERE external_id = $1`, [key])).rows[0].n, 0);
+    assert.equal((await alertsOf(dev, check))[0].ticket_label, "T-OB");
+  });
+
+  test("ohne TICKETS_ALERTS_SECRET: Knopf antwortet 409, der Check-Lauf meldet nichts", async () => {
+    const saved = process.env.TICKETS_ALERTS_SECRET;
+    delete process.env.TICKETS_ALERTS_SECRET;
+    try {
+      const c = (await q(`INSERT INTO customers (name) VALUES ('Ohne GmbH') RETURNING id`)).rows[0].id;
+      const dev = await device(c, "PC-OHNE");
+      const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, create_ticket)
+                              VALUES ($1, 'CPU ohne', 'cpu_percent', '{"greaterThan":90}', 'warning', 1, true) RETURNING id`, [c])).rows[0].id;
+      await metric(dev, 99, 1);
+      await run();
+      assert.equal(calls.length, 0);
+      const [a] = await alertsOf(dev, check);
+      assert.equal((await http("POST", `/api/rmm/alerts/${a.id}/ticket`, {})).status, 409);
+    } finally {
+      process.env.TICKETS_ALERTS_SECRET = saved;
+    }
+  });
+}

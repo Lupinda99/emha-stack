@@ -406,7 +406,7 @@ function rmmConfirmKill(name, pid) {
     <h2>Prozess beenden</h2>
     <form id="kill-form" class="stack">
       <p>„${escapeHtml(name)}" (PID ${pid}) wird sofort beendet. Nicht gespeicherte Daten in diesem Programm gehen verloren.</p>
-      <label class="checkbox"><input type="checkbox" id="kill-tree"> Untergeordnete Prozesse ebenfalls beenden</label>
+      <label class="check"><input type="checkbox" id="kill-tree"> Untergeordnete Prozesse ebenfalls beenden</label>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Beenden</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>

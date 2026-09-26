@@ -29,6 +29,7 @@
 
 // Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
 const deviceMerge = require("./device-merge");
+const { DEVICE_IN_MAINTENANCE_SQL } = require("./lib/maintenance");
 
 const DEFAULT_TIMEOUT_MS = 3000;
 const LIST_TARGET_LIMIT = 200; // Sammelaufrufe für die Liste (status/tickets) — s. Punkt 3/4 oben.
@@ -314,7 +315,8 @@ function allDevicesBaseSql(activeOnly) {
            COALESCE(a.seen, gd.last_seen_at) AS last_seen_at, a.seen AS agent_seen,
            NULLIF(gd.warranty_until, '') AS warranty_until,
            a.id AS agent_id, a.heartbeat_state,
-           c.id AS customer_id, c.name AS customer_name
+           c.id AS customer_id, c.name AS customer_name,
+           ${DEVICE_IN_MAINTENANCE_SQL("gd")} AS in_maintenance
       FROM general_devices gd
       JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL${activeSql}
       LEFT JOIN locations l ON l.id = gd.location_id
@@ -325,7 +327,7 @@ function allDevicesBaseSql(activeOnly) {
     SELECT 'r' || d.id, 'rack', NULL, d.name,
            COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät'), r.name,
            NULL, NULL, NULL::timestamptz, NULL::timestamptz, NULL, NULL, NULL,
-           c.id, c.name
+           c.id, c.name, false
       FROM devices d
       JOIN racks r ON r.id = d.rack_id
       JOIN customers c ON c.id = r.customer_id AND c.deleted_at IS NULL${activeSql}
@@ -406,6 +408,8 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
       ip: r.ip || "",
       source: r.source,
       hasAgent: !!r.agent_id,
+      agentId: r.agent_id || null,
+      inMaintenance: r.in_maintenance === true,
       lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
       pendingReboot: r.heartbeat_state === "pending_reboot",
       openAlerts: r.open_alerts || 0,

@@ -434,4 +434,23 @@ if (!enabled) {
     const hb = await (await call("POST", "/api/agent/v1/heartbeat", credential, { agentVersion: "2.1.0", serviceMode: true })).json();
     assert.ok(hb.watch.processes.includes("veeam.exe"));
   });
+
+  test("Wiederanmeldung: ein gesperrter Klon im Papierkorb blockiert das lebende Gerät nicht (M4)", async () => {
+    const c = (await db.pool.query(`INSERT INTO customers (name) VALUES ('Klon Papierkorb') RETURNING id`)).rows[0].id;
+    const token = agentApi.newToken();
+    await db.pool.query(`INSERT INTO rmm_enrollment_profiles (customer_id, name, token_hash) VALUES ($1, 'p', $2)`, [c, agentApi.sha256(token)]);
+    // Zuerst der außer Betrieb genommene Klon (kleinere id, liegt vorn), dann das lebende Gerät.
+    await db.pool.query(
+      `INSERT INTO rmm_agents (customer_id, hostname, credential_hash, status, machine_guid, smbios_uuid, revoked_at, retired_at)
+       VALUES ($1, 'KLON', 'klon-hash', 'revoked', 'G-KLON', '', now(), now())`, [c]);
+    const first = await call("POST", "/api/agent/v1/enroll", token, { hostname: "ECHT", machineGuid: "G-ECHT", smbiosUuid: "U-ECHT" });
+    assert.equal(first.status, 200);
+    const echt = await first.json();
+    await call("POST", "/api/agent/v1/heartbeat", echt.credential, { agentVersion: "2.2.0", serviceMode: true });
+    // Dieselbe Hardware (SMBIOS) meldet sich mit der MachineGuid des Klons: trifft beide Zeilen.
+    const again = await call("POST", "/api/agent/v1/enroll", token, { hostname: "ECHT", machineGuid: "G-KLON", smbiosUuid: "U-ECHT" });
+    assert.notEqual(again.status, 403, "nicht an der Sperre des Klons gescheitert");
+    const body = await again.json();
+    assert.equal(body.agentId, echt.agentId, "die lebende Identität wurde gefunden");
+  });
 }

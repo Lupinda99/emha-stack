@@ -36,6 +36,17 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     return { error: "Ziel: Geräte, Gruppe oder Kunde angeben." };
   }
 
+  // Stufenweise Ausrollung (R9) aus dem Request: null = alles auf einmal.
+  function readRollout(r) {
+    if (!r || typeof r !== "object") return { rollout: null };
+    const testCount = parseInt(r.testCount, 10);
+    const ids = Array.isArray(r.testAgentIds) ? r.testAgentIds.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 5000) : [];
+    if (!ids.length && !(testCount >= 1 && testCount <= 1000)) return { error: "Testgruppe: 1 bis 1000 Geräte." };
+    const max = r.maxFailPercent === undefined || r.maxFailPercent === "" ? 0 : Number(r.maxFailPercent);
+    if (!Number.isFinite(max) || max < 0 || max > 100) return { error: "Erlaubte Fehler in der Testgruppe: 0 bis 100 %." };
+    return { rollout: { ...(ids.length ? { testAgentIds: ids } : { testCount }), maxFailPercent: max, auto: r.auto === true } };
+  }
+
   // Liest und prüft einen Job aus dem Request. Liefert die Spalten oder {error, status}.
   // existing: {steps, secrets} des bisherigen Jobs beim Bearbeiten (siehe job-engine prepareSteps).
   async function readJob(req, body = req.body, existing = null) {
@@ -193,7 +204,10 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       const def = commandState.commandDef(s.type);
       if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}" fehlt das Recht.` });
     }
-    const out = await jobEngine.startRun(pool, job, { trigger: "manual", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers });
+    const ro = readRollout(req.body?.rollout);
+    if (ro.error) return res.status(400).json({ error: ro.error });
+    const out = await jobEngine.startRun(pool, job, { trigger: "manual", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers, rollout: ro.rollout });
+    if (out.error) return res.status(400).json({ error: out.error });
     res.json({ runId: out.run.id, targets: out.targets });
   });
 
@@ -211,12 +225,15 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (agents.length > MAX_TARGETS_WITHOUT_CONFIRM && b.confirm !== true) {
       return res.status(409).json({ error: `Das trifft ${agents.length} Geräte. Bitte ausdrücklich bestätigen.`, needsConfirm: true, total: agents.length });
     }
+    const ro = readRollout(b.rollout);
+    if (ro.error) return res.status(400).json({ error: ro.error });
     const def = commandState.commandDef(b.type);
     const job = {
       id: null, customer_id: customerId, name: `${j.name}: ${def.label}`, steps: j.steps, target: j.target,
       window_minutes: j.windowMinutes, secret_args: jobEngine.sealJobSecrets(customerId, j.secrets),
     };
-    const out = await jobEngine.startRun(pool, job, { trigger: "mass-action", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers });
+    const out = await jobEngine.startRun(pool, job, { trigger: "mass-action", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers, rollout: ro.rollout });
+    if (out.error) return res.status(400).json({ error: out.error });
     res.json({ runId: out.run.id, targets: out.targets });
   });
 
@@ -239,13 +256,91 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     res.json({ ...run, targets });
   });
 
+  // Laufliste (R9): seitenweise, gefiltert nach Zustand (open|finished) und Anlass.
   app.get("/api/rmm/job-runs", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+    const state = String(req.query.state || "");
+    const trigger = String(req.query.trigger || "");
     const { rows } = await pool.query(
       `SELECT r.id, r.job_id, r.job_name, r.trigger, r.started_by, r.started_at, r.expires_at, r.finished_at, r.customer_id,
-              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts
-         FROM rmm_job_runs r ORDER BY r.started_at DESC LIMIT 50`);
-    res.json({ items: rows });
+              r.cancelled_at, r.cancelled_by, r.rollout, r.retry_of,
+              (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS counts,
+              count(*) OVER ()::int AS total_count
+         FROM rmm_job_runs r
+        WHERE ($1 = '' OR ($1 = 'open' AND r.finished_at IS NULL) OR ($1 = 'finished' AND r.finished_at IS NOT NULL))
+          AND ($2 = '' OR r.trigger = $2)
+        ORDER BY r.started_at DESC, r.id DESC LIMIT $3 OFFSET $4`, [state, trigger, limit, offset]);
+    const total = rows.length ? rows[0].total_count : 0;
+    for (const r of rows) delete r.total_count;
+    res.json({ items: rows, total, offset, limit });
+  });
+
+  // Lauf abbrechen (R9).
+  app.post("/api/rmm/job-runs/:id/cancel", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const id = intId(req.params.id);
+    if (!id) return res.status(404).json({ error: "Lauf nicht gefunden." });
+    const out = await jobEngine.cancelRun(pool, id, { actor: currentUser(req), logAudit });
+    if (out.error) return res.status(409).json({ error: out.error });
+    res.json(out);
+  });
+
+  // Zweite Stufe einer stufenweisen Ausrollung freigeben (R9).
+  app.post("/api/rmm/job-runs/:id/release", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const id = intId(req.params.id);
+    const run = id ? (await pool.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [id])).rows[0] : null;
+    if (!run) return res.status(404).json({ error: "Lauf nicht gefunden." });
+    for (const s of run.steps) {
+      const def = commandState.commandDef(s.type);
+      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}" fehlt das Recht.` });
+    }
+    const out = await jobEngine.releaseHeld(pool, id, { logAudit, actor: currentUser(req) });
+    if (out.error) return res.status(409).json({ error: out.error });
+    res.json(out);
+  });
+
+  // Fehlgeschlagene erneut ausführen (R9): ein neuer Lauf mit denselben Schritten, nur für die
+  // Geräte, auf denen der Lauf fehlgeschlagen oder verfallen ist. Geheime Parameter sind nach dem
+  // Lauf gelöscht (Kap. 88) — sie kommen nur aus dem Job, wenn dessen Schritte unverändert sind.
+  app.post("/api/rmm/job-runs/:id/retry", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.jobs.edit")) return;
+    const id = intId(req.params.id);
+    const run = id ? (await pool.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [id])).rows[0] : null;
+    if (!run) return res.status(404).json({ error: "Lauf nicht gefunden." });
+    if (!run.finished_at) return res.status(409).json({ error: "Der Lauf ist noch nicht fertig." });
+    // Doppelklick-Schutz: derselbe Ursprungslauf höchstens einmal je Minute wiederholen.
+    const recent = (await pool.query(
+      `SELECT id FROM rmm_job_runs WHERE retry_of = $1 AND started_at > now() - interval '60 seconds' LIMIT 1`, [id])).rows[0];
+    if (recent) return res.status(409).json({ error: `Dieser Lauf wurde gerade erst wiederholt (Lauf #${recent.id}).`, runId: recent.id });
+    for (const s of run.steps) {
+      const def = commandState.commandDef(s.type);
+      if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}" fehlt das Recht.` });
+    }
+    const agentIds = (await pool.query(
+      `SELECT agent_id FROM rmm_job_run_targets WHERE run_id = $1 AND status IN ('failed', 'expired')`, [id])).rows.map((r) => r.agent_id);
+    if (!agentIds.length) return res.status(409).json({ error: "In diesem Lauf ist nichts fehlgeschlagen." });
+    const job = run.job_id ? (await pool.query(`SELECT * FROM rmm_jobs WHERE id = $1`, [run.job_id])).rows[0] : null;
+    const sameSteps = job && JSON.stringify(job.steps) === JSON.stringify(run.steps);
+    let secretArgs = sameSteps ? job.secret_args : "";
+    // Braucht ein Skript-Schritt geheime Werte, die es nicht mehr gibt? Dann lieber ablehnen als
+    // ohne Kennwort laufen lassen.
+    if (!secretArgs) {
+      for (const s of run.steps.filter((x) => x.type === "RUN_SCRIPT")) {
+        const v = await versionLookup(Number(s.params && s.params.versionId));
+        if ((v?.parameters || []).some((p) => p.type === "secret" && p.required)) {
+          return res.status(409).json({ error: "Ein Schritt braucht geheime Parameter, die nach dem Lauf gelöscht wurden. Bitte den Job neu starten." });
+        }
+      }
+      secretArgs = "";
+    }
+    const out = await jobEngine.startRun(pool, {
+      id: run.job_id && job ? run.job_id : null, customer_id: run.customer_id, name: run.job_name, steps: run.steps,
+      window_minutes: job ? job.window_minutes : 480, secret_args: secretArgs,
+    }, { trigger: "retry", startedBy: currentUser(req), logAudit, agentIds, retryOf: run.id });
+    res.json({ runId: out.run.id, targets: out.targets });
   });
 }
 

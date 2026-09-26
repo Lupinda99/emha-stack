@@ -10,7 +10,30 @@ const RUN_STATUS = {
   queued: ["info", "wartet"], delivered: ["info", "zugestellt"], running: ["warn", "läuft"],
   success: ["ok", "erfolgreich"], failed: ["danger", "fehlgeschlagen"], warning: ["warn", "Warnung"],
   expired: ["warn", "abgelaufen"], cancelled: ["info", "abgebrochen"], pending: ["info", "wartet"], skipped: ["warn", "übersprungen"],
+  held: ["info", "wartet auf Freigabe"],
 };
+const RUN_TRIGGER = { manual: "von Hand", schedule: "Zeitplan", onboarding: "Onboarding", "mass-action": "Massenaktion", retry: "Wiederholung" };
+
+// Stufenweise Ausrollung (Tiefe-Runde R9): Felder und Auslesen, gemeinsam für Job-Start und Massenaktion.
+function rolloutFieldsHtml(prefix) {
+  return `<details class="fold" id="${prefix}-rollout"><summary>Stufenweise ausrollen</summary>
+    <div class="stack" style="margin-top:var(--space-2);">
+      <label class="check"><input type="checkbox" id="${prefix}-ro-on"> Erst eine Testgruppe, dann der Rest</label>
+      <div class="field-row">
+        <div class="field"><label for="${prefix}-ro-n">Testgruppe (Geräte)</label><input id="${prefix}-ro-n" type="number" min="1" max="1000" value="3"><span class="hint">Die ersten Geräte nach Name.</span></div>
+        <div class="field"><label for="${prefix}-ro-max">Erlaubte Fehler in der Testgruppe (%)</label><input id="${prefix}-ro-max" type="number" min="0" max="100" value="0"><span class="hint">Mehr Fehler stoppen den Rest.</span></div>
+      </div>
+      <label class="check"><input type="checkbox" id="${prefix}-ro-auto"> Rest automatisch freigeben, wenn die Testgruppe gut durchläuft</label>
+    </div></details>`;
+}
+function readRolloutFields(root, prefix) {
+  if (!root.querySelector(`#${prefix}-ro-on`)?.checked) return null;
+  return {
+    testCount: Number(root.querySelector(`#${prefix}-ro-n`).value),
+    maxFailPercent: Number(root.querySelector(`#${prefix}-ro-max`).value || 0),
+    auto: root.querySelector(`#${prefix}-ro-auto`).checked,
+  };
+}
 const runBadge = (status) => { const [k, t] = RUN_STATUS[status] || ["info", status]; return rmmStatusBadge(k, t); };
 const fmtTime = (t) => (t ? new Date(t).toLocaleString("de-DE") : "–");
 
@@ -27,7 +50,7 @@ function scriptArgsFieldsHtml(parameters, prefix, values = {}, stored = []) {
     const v = values[p.name] !== undefined ? values[p.name] : p.default !== undefined ? p.default : "";
     const hint = `<p class="hint">Im Skript als <code>${p.type === "secret" ? "" : "$"}${escapeHtml(p.type === "secret" ? `$env:EMHA_${p.name.toUpperCase()}` : p.name)}</code>${p.type === "secret" ? " — wird verschlüsselt übertragen und nirgends angezeigt" : ""}</p>`;
     if (p.type === "boolean") {
-      return `<div class="field"><label class="checkbox"><input type="checkbox" id="${id}" data-arg="${escapeHtml(p.name)}" data-type="boolean" ${v === true ? "checked" : ""}> ${label}</label>${hint}</div>`;
+      return `<div class="field"><label class="check"><input type="checkbox" id="${id}" data-arg="${escapeHtml(p.name)}" data-type="boolean" ${v === true ? "checked" : ""}> ${label}</label>${hint}</div>`;
     }
     if (p.type === "choice") {
       return `<div class="field"><label for="${id}">${label}</label><select id="${id}" data-arg="${escapeHtml(p.name)}" data-type="choice">
@@ -377,7 +400,7 @@ async function renderScriptEditor(view, script, base) {
         <div class="field"><label for="p-type-${i}">Typ</label><select id="p-type-${i}" data-k="type">${Object.entries(types).map(([k, l]) => `<option value="${k}" ${p.type === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="field"><label for="p-extra-${i}">${p.type === "choice" ? "Auswahl (mit ; trennen)" : "Vorgabe"}</label>
           <input id="p-extra-${i}" data-k="${p.type === "choice" ? "choices" : "default"}" value="${escapeHtml(p.type === "choice" ? (p.choices || []).join(";") : p.default === undefined ? "" : String(p.default))}" ${p.type === "secret" ? "disabled placeholder='keine Vorgabe bei Geheimnissen'" : ""}></div>
-        <div class="field"><label class="checkbox"><input type="checkbox" data-k="required" ${p.required ? "checked" : ""}> Pflicht</label>
+        <div class="field"><label class="check"><input type="checkbox" data-k="required" ${p.required ? "checked" : ""}> Pflicht</label>
           <button type="button" class="btn btn-ghost btn-sm" data-del="${i}">Entfernen</button></div>
       </div>`).join("");
     box.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", () => {
@@ -438,7 +461,7 @@ async function renderScriptEditor(view, script, base) {
 
 function countsText(counts) {
   if (!counts) return "–";
-  const order = ["success", "warning", "failed", "running", "pending", "skipped", "expired"];
+  const order = ["success", "warning", "failed", "running", "pending", "held", "skipped", "expired", "cancelled"];
   return `<div class="cluster">${order.filter((k) => counts[k]).map((k) => `${runBadge(k)}<span class="num">${counts[k]}</span>`).join(" ")}</div>`;
 }
 
@@ -446,7 +469,10 @@ async function renderRmmJobs(id) {
   const view = document.getElementById("view");
   view.innerHTML = loadingHtml("Lädt Jobs …");
   if (id) return renderJobEditor(view, id === "neu" ? null : Number(id));
-  const [data, runs] = await Promise.all([api("/api/rmm/jobs"), api("/api/rmm/job-runs")]);
+  const runQuery = new URLSearchParams(location.hash.split("?")[1] || "");
+  const runState = runQuery.get("laeufe") || "";
+  const runPage = Math.max(1, parseInt(runQuery.get("seite"), 10) || 1);
+  const [data, runs] = await Promise.all([api("/api/rmm/jobs"), api(`/api/rmm/job-runs?limit=25&offset=${(runPage - 1) * 25}${runState ? `&state=${runState}` : ""}`)]);
   const mayEdit = can("rmm.jobs.edit");
   view.innerHTML = `
     <div class="view-header">
@@ -471,20 +497,31 @@ async function renderRmmJobs(id) {
       </table>`}
     </section>
     <section class="card" style="margin-top:var(--space-4);">
-      <h2 style="margin-top:0;">Letzte Läufe</h2>
+      <div class="toolbar" style="margin-bottom:var(--space-2);">
+        <h2 style="margin:0;">Läufe</h2>
+        <select id="runs-state" aria-label="Läufe filtern"><option value="">alle</option><option value="open"${runState === "open" ? " selected" : ""}>laufend</option><option value="finished"${runState === "finished" ? " selected" : ""}>beendet</option></select>
+        <span class="spacer"></span>
+        <span class="muted">${runs.total} ${runs.total === 1 ? "Lauf" : "Läufe"}</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="runs-prev"${runPage <= 1 ? " disabled" : ""}>Zurück</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="runs-next"${runPage * 25 >= runs.total ? " disabled" : ""}>Weiter</button>
+      </div>
       ${runs.items.length === 0 ? `<p class="muted" style="margin:0;">Noch keine Läufe.</p>` : `
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Letzte Läufe</caption>
         <thead><tr><th scope="col">Lauf</th><th scope="col">Anlass</th><th scope="col">Gestartet</th><th scope="col">Stand</th></tr></thead>
         <tbody>${runs.items.map((r) => `<tr>
           <th scope="row" data-label="Lauf"><a class="row-link" href="#/rmm/jobs/lauf/${r.id}">#${r.id} ${escapeHtml(r.job_name)}</a></th>
-          <td data-label="Anlass">${escapeHtml({ manual: "von Hand", schedule: "Zeitplan", onboarding: "Onboarding", "mass-action": "Massenaktion" }[r.trigger] || r.trigger)}</td>
+          <td data-label="Anlass">${escapeHtml(RUN_TRIGGER[r.trigger] || r.trigger)}${r.rollout ? " · stufenweise" : ""}</td>
           <td data-label="Gestartet" style="font-size:var(--fs-sm);">${escapeHtml(fmtTime(r.started_at))} · ${escapeHtml(r.started_by || "")}</td>
-          <td data-label="Stand">${countsText(r.counts)}${r.finished_at ? "" : ` ${rmmStatusBadge("warn", "läuft")}`}</td>
+          <td data-label="Stand">${countsText(r.counts)}${r.cancelled_at ? ` ${rmmStatusBadge("info", "abgebrochen")}` : r.finished_at ? "" : ` ${rmmStatusBadge("warn", "läuft")}`}</td>
         </tr>`).join("")}</tbody>
       </table>`}
     </section>`;
   view.querySelector("[data-mass]")?.addEventListener("click", () => openMassAction(data.catalog));
+  const goRuns = (state, page) => { location.hash = `#/rmm/jobs?${new URLSearchParams({ ...(state ? { laeufe: state } : {}), ...(page > 1 ? { seite: String(page) } : {}) })}`; };
+  view.querySelector("#runs-state")?.addEventListener("change", (e) => goRuns(e.target.value, 1));
+  view.querySelector("#runs-prev")?.addEventListener("click", () => goRuns(runState, runPage - 1));
+  view.querySelector("#runs-next")?.addEventListener("click", () => goRuns(runState, runPage + 1));
 }
 
 // Schritte, die als Arbeitsschritt taugen (keine reinen Anzeigen wie Dienstliste).
@@ -600,12 +637,12 @@ async function renderJobEditor(view, id) {
         </div>
         <div class="cluster" data-sk="weekly" role="group" aria-label="Wochentage">
           ${[["mon", "Mo"], ["tue", "Di"], ["wed", "Mi"], ["thu", "Do"], ["fri", "Fr"], ["sat", "Sa"], ["sun", "So"]]
-            .map(([k, l]) => `<label class="checkbox"><input type="checkbox" data-day="${k}" ${(sch.days || []).includes(k) ? "checked" : ""}> ${l}</label>`).join("")}
+            .map(([k, l]) => `<label class="check"><input type="checkbox" data-day="${k}" ${(sch.days || []).includes(k) ? "checked" : ""}> ${l}</label>`).join("")}
         </div>
         <div class="field-row">
           <div class="field"><label for="jb-window">Gültig für (Minuten)</label><input id="jb-window" type="number" min="5" max="10080" value="${job ? job.window_minutes : 480}">
             <p class="hint">Ein Gerät, das in dieser Zeit online kommt, holt den Lauf nach (Kap. 93).</p></div>
-          <div class="field"><label class="checkbox"><input type="checkbox" id="jb-enabled" ${!job || job.enabled ? "checked" : ""}> Eingeschaltet</label></div>
+          <div class="field"><label class="check"><input type="checkbox" id="jb-enabled" ${!job || job.enabled ? "checked" : ""}> Eingeschaltet</label></div>
         </div>
       </fieldset>
       <p class="field-error" id="jb-error" role="alert" hidden></p>
@@ -638,7 +675,7 @@ async function renderJobEditor(view, id) {
         <div class="field-row">
           <div class="field"><label for="st-type-${i}">Schritt ${i + 1}</label>
             <select id="st-type-${i}" data-type>${types.map(([k, d]) => `<option value="${k}" ${s.type === k ? "selected" : ""}>${escapeHtml(d.label)}</option>`).join("")}</select></div>
-          <div class="field"><label class="checkbox"><input type="checkbox" data-coe ${s.continueOnError ? "checked" : ""}> Bei Fehler weitermachen</label>
+          <div class="field"><label class="check"><input type="checkbox" data-coe ${s.continueOnError ? "checked" : ""}> Bei Fehler weitermachen</label>
             <div class="cluster">${i > 0 ? `<button type="button" class="btn btn-ghost btn-sm" data-up="${i}">Nach oben</button>` : ""}
               ${steps.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm" data-del="${i}">Entfernen</button>` : ""}</div></div>
         </div>
@@ -725,9 +762,16 @@ async function renderJobEditor(view, id) {
     }
   });
   view.querySelector("[data-run]")?.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`„${job.name}" jetzt auf allen Zielgeräten ausführen?`)) return;
+    const answer = await rmmDialog(`
+      <h2>„${escapeHtml(job.name)}" jetzt ausführen</h2>
+      <form id="jr-form" class="stack">
+        <p style="margin:0;">Der Job läuft auf allen Zielgeräten — oder erst auf einer Testgruppe.</p>
+        ${rolloutFieldsHtml("jr")}
+        <div class="cluster"><button type="submit" class="btn btn-primary">Ausführen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      </form>`, "jr-form", (form) => ({ rollout: readRolloutFields(form, "jr") }));
+    if (!answer) return;
     try {
-      const r = await api(`/api/rmm/jobs/${job.id}/run`, { method: "POST" });
+      const r = await api(`/api/rmm/jobs/${job.id}/run`, { method: "POST", body: JSON.stringify(answer) });
       location.hash = `#/rmm/jobs/lauf/${r.runId}`;
     } catch (ex) { stackDialog.error(ex.message); }
   });
@@ -743,15 +787,30 @@ async function renderRmmJobRun(id) {
   view.innerHTML = loadingHtml("Lädt Lauf …");
   const run = await api(`/api/rmm/job-runs/${id}`);
   const open = !run.finished_at;
+  const count = (st) => run.targets.filter((t) => t.status === st).length;
+  const mayEdit = can("rmm.jobs.edit");
+  const ro = run.rollout;
+  const roText = !ro ? "" : ro.stage === "test"
+    ? `Stufenweise: Testgruppe ${(ro.testAgentIds || []).length} ${(ro.testAgentIds || []).length === 1 ? "Gerät" : "Geräte"}, erlaubt ${ro.maxFailPercent} % Fehler, danach ${ro.auto ? "automatisch weiter" : "Freigabe von Hand"}${ro.waiting ? " — Testgruppe fertig, wartet auf Freigabe" : ""}.`
+    : ro.stage === "rest" ? "Stufenweise: Testgruppe fertig, der Rest ist freigegeben."
+    : "Stufenweise: gestoppt — zu viele Fehler in der Testgruppe.";
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/jobs">Jobs</a>${run.job_id ? ` / <a href="#/rmm/jobs/${run.job_id}">${escapeHtml(run.job_name)}</a>` : ""}</div>
         <h1>Lauf #${run.id}: ${escapeHtml(run.job_name)}</h1></div>
-      <div class="cluster"><button type="button" class="btn btn-ghost" data-reload>Aktualisieren</button></div>
+      <div class="cluster">
+        ${mayEdit && open && count("held") ? `<button type="button" class="btn btn-primary" data-release>Rest freigeben (${count("held")})</button>` : ""}
+        ${mayEdit && !open && (count("failed") + count("expired")) ? `<button type="button" class="btn btn-secondary" data-retry>Fehlgeschlagene erneut (${count("failed") + count("expired")})</button>` : ""}
+        ${mayEdit && open ? `<button type="button" class="btn btn-danger" data-cancel-run>Lauf abbrechen</button>` : ""}
+        <button type="button" class="btn btn-ghost" data-reload>Aktualisieren</button>
+      </div>
     </div>
     <section class="card stack">
       <p style="margin:0;">Gestartet ${escapeHtml(fmtTime(run.started_at))} von ${escapeHtml(run.started_by || "–")} · gültig bis ${escapeHtml(fmtTime(run.expires_at))}
-        · ${open ? rmmStatusBadge("warn", "läuft") : rmmStatusBadge("ok", `abgeschlossen ${fmtTime(run.finished_at)}`)}</p>
+        · ${open ? rmmStatusBadge("warn", "läuft") : run.cancelled_at ? rmmStatusBadge("info", `abgebrochen ${fmtTime(run.cancelled_at)} von ${run.cancelled_by || "–"}`) : rmmStatusBadge("ok", `abgeschlossen ${fmtTime(run.finished_at)}`)}
+        ${run.retry_of ? ` · Wiederholung von <a href="#/rmm/jobs/lauf/${run.retry_of}">Lauf #${run.retry_of}</a>` : ""}</p>
+      ${roText ? `<p style="margin:0;">${escapeHtml(roText)}</p>` : ""}
+      ${open ? `<p class="muted" style="margin:0; font-size:var(--fs-xs);">Aktualisiert sich alle 15 Sekunden.</p>` : ""}
       <p style="margin:0; font-size:var(--fs-sm);">${run.steps.map((s, i) => `${i + 1}. ${escapeHtml(s.label || s.type)}`).join(" → ")}</p>
     </section>
     <section class="card" style="margin-top:var(--space-4);">
@@ -767,34 +826,72 @@ async function renderRmmJobRun(id) {
       </table>
     </section>`;
   view.querySelector("[data-reload]").addEventListener("click", () => renderRmmJobRun(id));
+  view.querySelector("[data-cancel-run]")?.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm(`Lauf #${run.id} abbrechen? Wartende Befehle werden zurückgezogen; was auf einem Gerät gerade läuft, läuft zu Ende.`, { title: "Lauf abbrechen", confirmLabel: "Abbrechen", cancelLabel: "Weiterlaufen lassen", danger: true }))) return;
+    try { const r = await api(`/api/rmm/job-runs/${run.id}/cancel`, { method: "POST" }); stackDialog.notice(`Abgebrochen: ${r.withdrawn} Befehle zurückgezogen${r.running ? `, ${r.running} laufen zu Ende` : ""}.`); renderRmmJobRun(id); }
+    catch (ex) { stackDialog.error(ex.message); }
+  });
+  view.querySelector("[data-release]")?.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm(`Die übrigen ${count("held")} Geräte jetzt freigeben?`, { title: "Rest freigeben", confirmLabel: "Freigeben" }))) return;
+    try { await api(`/api/rmm/job-runs/${run.id}/release`, { method: "POST" }); renderRmmJobRun(id); }
+    catch (ex) { stackDialog.error(ex.message); }
+  });
+  view.querySelector("[data-retry]")?.addEventListener("click", async () => {
+    const n = count("failed") + count("expired");
+    if (!(await stackDialog.confirm(`Den Lauf auf den ${n} fehlgeschlagenen oder verfallenen Geräten wiederholen?`, { title: "Fehlgeschlagene erneut", confirmLabel: "Wiederholen" }))) return;
+    const btn = view.querySelector("[data-retry]");
+    btn.disabled = true;   // Doppelklick-Schutz; der Server lehnt eine zweite Wiederholung binnen 60 s ohnehin ab.
+    try { const r = await api(`/api/rmm/job-runs/${run.id}/retry`, { method: "POST" }); location.hash = `#/rmm/jobs/lauf/${r.runId}`; }
+    catch (ex) { btn.disabled = false; stackDialog.error(ex.message); }
+  });
+  // Auto-Aktualisierung, solange der Lauf offen ist und die Ansicht noch dieselbe ist.
+  if (open) {
+    const here = location.hash;
+    setTimeout(() => { if (location.hash === here && !document.querySelector("#dialog-overlay:not(.hidden)")) renderRmmJobRun(id); }, 15000);
+  }
 }
 
-// Massenaktion: ein Befehl an eine Gruppe oder einen ganzen Kunden (Kap. 65, 162).
-async function openMassAction(catalog) {
-  const [customers, groups] = await Promise.all([
-    api("/api/customers").then((r) => r.customers).catch(() => []),
-    api("/api/rmm/groups").then((r) => r.items).catch(() => []),
+// Massenaktion: ein Befehl an eine Gruppe, einen ganzen Kunden oder ausgewählte Geräte (Kap. 65,
+// 162). preset: { agentIds, label, customerId } aus der Mehrfachauswahl in "Alle Geräte" (R3).
+// Skripte aus der Bibliothek gehen seit der Tiefe-Runde (R9) auch hier.
+async function openMassAction(catalog, preset = null) {
+  const [customers, groups, scriptsData] = await Promise.all([
+    preset ? Promise.resolve([]) : api("/api/customers").then((r) => r.customers).catch(() => []),
+    preset ? Promise.resolve([]) : api("/api/rmm/groups").then((r) => r.items).catch(() => []),
+    can("rmm.script.run") ? api(`/api/rmm/scripts${preset && preset.customerId ? `?customerId=${preset.customerId}` : ""}`).catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
   ]);
-  const types = stepTypes(catalog).filter(([k]) => k !== "RUN_SCRIPT");
+  // Kundeneigene Skripte nur, wenn alle Geräte zu genau diesem Kunden gehören.
+  const scriptList = scriptsData.items.filter((x) => x.version_id && !x.archived_at && (!x.customer_id || (preset && preset.customerId === x.customer_id)));
+  const types = stepTypes(catalog).filter(([k]) => k !== "RUN_SCRIPT" || scriptList.length);
   await loadStepSoftware();
   const answer = await rmmDialog(`
     <h2>Massenaktion</h2>
     <form id="mass-form" class="stack">
       <div class="field"><label for="ma-type">Befehl</label><select id="ma-type">${types.map(([k, d]) => `<option value="${k}">${escapeHtml(d.label)}</option>`).join("")}</select></div>
       <div id="ma-params"></div>
-      <div class="field"><label for="ma-target">Ziel</label><select id="ma-target">
+      ${preset ? `<p style="margin:0;"><strong>Ziel:</strong> ${escapeHtml(preset.label)}</p>` : `<div class="field"><label for="ma-target">Ziel</label><select id="ma-target">
         ${groups.map((g) => `<option value="g${g.id}">Gruppe: ${escapeHtml(g.name)}</option>`).join("")}
-        ${customers.map((c) => `<option value="c${c.id}">Kunde: ${escapeHtml(c.name)}</option>`).join("")}</select></div>
+        ${customers.map((c) => `<option value="c${c.id}">Kunde: ${escapeHtml(c.name)}</option>`).join("")}</select></div>`}
+      ${rolloutFieldsHtml("ma")}
       <p class="muted" id="ma-count" role="status" style="margin:0;"></p>
       <p class="field-error" id="ma-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Ausführen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "mass-form", async (form) => {
-    const target = readMassTarget(form);
+    const target = preset ? { agentIds: preset.agentIds } : readMassTarget(form);
     const type = form.querySelector("#ma-type").value;
     const params = {};
     form.querySelectorAll("[data-p]").forEach((el) => { if (el.value !== "") params[el.dataset.p] = el.dataset.num ? Number(el.value) : el.value; });
     const err = form.querySelector("#ma-error");
-    const send = (confirmFlag) => api("/api/rmm/mass-action", { method: "POST", body: JSON.stringify({ type, params, target, confirm: confirmFlag }) });
+    const extra = {};
+    if (type === "RUN_SCRIPT") {
+      const sv = Number(form.querySelector("[data-script]")?.value);
+      if (!sv) { err.textContent = "Bitte ein Skript wählen."; err.hidden = false; return undefined; }
+      extra.scriptVersionId = sv;
+      extra.args = collectArgs(form.querySelector("[data-args]") || form);
+    }
+    const body = { type, params, target, rollout: readRolloutFields(form, "ma"), ...extra, ...(preset && preset.customerId ? { customerId: preset.customerId } : {}) };
+    if (preset && !(await stackDialog.confirm(`„${form.querySelector("#ma-type").selectedOptions[0].textContent}" auf ${preset.agentIds.length} ${preset.agentIds.length === 1 ? "Gerät" : "Geräten"} ausführen?`, { title: "Massenaktion", confirmLabel: "Ausführen" }))) return undefined;
+    const send = (confirmFlag) => api("/api/rmm/mass-action", { method: "POST", body: JSON.stringify({ ...body, confirm: confirmFlag }) });
     try {
       return await send(false);
     } catch (ex) {
@@ -807,9 +904,23 @@ async function openMassAction(catalog) {
     }
   }, (form) => {
     const typeSel = form.querySelector("#ma-type");
-    const drawParams = () => { form.querySelector("#ma-params").innerHTML = stepParamsHtml(typeSel.value, {}, "ma", []); };
+    const drawParams = () => {
+      form.querySelector("#ma-params").innerHTML = stepParamsHtml(typeSel.value, {}, "ma", scriptList);
+      const sel = form.querySelector("[data-script]");
+      if (sel) {
+        sel.addEventListener("change", () => {
+          const cur = scriptList.find((x) => x.version_id === Number(sel.value));
+          form.querySelector("[data-args]").innerHTML = cur ? scriptArgsFieldsHtml(cur.parameters || [], "ma-arg", {}, []) : "";
+          wireSecretButtons(form);
+        });
+      }
+    };
     typeSel.addEventListener("change", drawParams);
     drawParams();
+    if (preset) {
+      form.querySelector("#ma-count").textContent = `Trifft ${preset.agentIds.length} ${preset.agentIds.length === 1 ? "Gerät" : "Geräte"} mit Agent.`;
+      return;
+    }
     const count = async () => {
       const out = form.querySelector("#ma-count");
       out.textContent = "Zählt Geräte …";

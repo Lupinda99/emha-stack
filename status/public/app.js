@@ -348,7 +348,7 @@ function alertCardHtml(alert) {
     );
   }
   if (alert.escalatedAt) facts.push(factRowHtml("Eskaliert", `${escapeHtml(alert.escalatedTo || "—")} <span class="muted">${escapeHtml(fmtDate(alert.escalatedAt))}</span>`));
-  if (alert.ticketRef) facts.push(factRowHtml("Ticket", escapeHtml(alert.ticketRef)));
+  if (alert.ticketRef) facts.push(factRowHtml("Ticket", ticketRefHtml(alert.ticketRef, alert.ticketUrl)));
 
   const ticketUrl = ticketDraftUrl(alert);
   const actions = alert.monitorId
@@ -1124,6 +1124,8 @@ async function openMonitorDialog(monitor) {
         `<select id="mf-depends-on">${dependsOnOptionsHtml(allMonitors, monitor?.id ?? null, monitor?.dependsOnId ?? "")}</select>
          <p class="muted">Ist der gewählte Monitor gestört, gilt eine Störung hier als Folge davon: kein eigener Alarm über Kanäle oder Mail, aber weiterhin ein Ausfall (zählt in die Verfügbarkeit, in Listen als „Folge von …“ zu sehen).</p>`
       )}
+      <label class="switch-line"><input type="checkbox" role="switch" id="mf-create-ticket" ${monitor?.createTicket ? "checked" : ""}> Ticket anlegen bei Störung</label>
+      <p class="muted">Meldet eine Störung als Ticket im Service Desk und vermerkt dort die Erholung. Nicht im Wartungsfenster und nicht für Folgestörungen. Vorgabe: aus.</p>
       <p id="mf-test-result" class="muted"></p>
       <div class="actions">
         <button type="button" class="btn" id="mf-test-btn">Verbindung testen</button>
@@ -1180,6 +1182,7 @@ async function openMonitorDialog(monitor) {
       intervalSeconds: Number(overlay.querySelector("#mf-interval").value) * 60,
       retriesBeforeDown: Number(overlay.querySelector("#mf-retries").value),
       dependsOnId: overlay.querySelector("#mf-depends-on").value || null,
+      createTicket: overlay.querySelector("#mf-create-ticket").checked,
     };
     try {
       if (monitor) await api(`/api/monitors/${monitor.id}`, { method: "PUT", body });
@@ -1331,7 +1334,7 @@ async function openMonitorDetail(id) {
     <dl class="facts">
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
       <div><dt>Zuständig</dt><dd${m.ownerName ? "" : ' class="is-empty"'}>${m.ownerName ? escapeHtml(m.ownerName) : "nicht zugewiesen"}</dd></div>
-      <div><dt>Ticket</dt><dd${m.ticketRef ? "" : ' class="is-empty"'}>${m.ticketRef ? escapeHtml(m.ticketRef) : "nicht verknüpft"}</dd></div>
+      <div><dt>Ticket</dt><dd${m.ticketRef ? "" : ' class="is-empty"'}>${m.ticketRef ? ticketRefHtml(m.ticketRef, m.ticketUrl) : "nicht verknüpft"}${m.createTicket ? ' <span class="muted">· bei Störung automatisch</span>' : ""}</dd></div>
       <div><dt>Verfügbarkeit 24 h</dt><dd>${fmtPct(m.availability.h24)}</dd></div>
       <div><dt>Verfügbarkeit 7 Tage</dt><dd>${fmtPct(m.availability.d7)}</dd></div>
       <div><dt>Verfügbarkeit 30 Tage</dt><dd>${fmtPct(m.availability.d30)}</dd></div>
@@ -1510,6 +1513,12 @@ async function openHeartbeatUrlDialog(id) {
   overlay.querySelector("#hb-url-close").addEventListener("click", () => overlay.remove());
 }
 
+// Ticketbezug: automatisch gemeldete Tickets haben einen Link (gleicher Tab, Playbook 7a), von Hand
+// eingetragene nur den Text.
+function ticketRefHtml(ref, url) {
+  return url && /^https?:\/\//.test(url) ? `<a href="${escapeHtml(url)}">${escapeHtml(ref)}</a>` : escapeHtml(ref);
+}
+
 // --- Alarme ----------------------------------------------------------------------------------
 const CHANNEL_TYPE_LABELS = { webhook_teams: "Microsoft Teams", webhook_slack: "Slack", webhook_discord: "Discord", webhook_generic: "Webhook (allgemein)", email: "E-Mail" };
 // `alert_log.kind` trägt seit der Ops-Console-Runde nicht mehr nur gesendete Alarme, sondern auch
@@ -1526,6 +1535,7 @@ const LOG_KIND_LABELS = {
   assign: "Zuständigkeit geändert",
   escalate: "Eskaliert",
   ticket: "Ticketbezug geändert",
+  ticket_auto: "Ticket (automatisch)",
   deleted: "Monitor gelöscht",
 };
 
