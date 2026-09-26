@@ -124,6 +124,28 @@ function classify(row, now, bounds) {
   return null;
 }
 
+// Vertrag 2.3 (Heute-Runde 2026-09-26): WANN reißt es, und welche Art von Frist ist es? Getrennt
+// von classify(), damit die Regeln oben unverändert bleiben — hier wird nur der Zeitpunkt
+// abgelesen, den die gewinnende Regel ohnehin meint.
+//   sla_verletzt   die überschrittene SLA-Frist (liegt in der Vergangenheit)
+//   sla_bald       jetzt + Restzeit der offenen SLA-Frist
+//   unassigned     eine Stunde nach Anlage (ab da greift die Regel)
+//   faellig_*      das Fälligkeitsdatum des Tickets
+//   wartet_kunde   keine Frist — steht in der Queue, nicht in „Heute"
+function dueFor(key, row, now) {
+  if (key === "sla_verletzt") {
+    const due = row.sla_resolve_due_at && row.sla_resolve_due_at < now ? row.sla_resolve_due_at : row.sla_response_due_at;
+    return { dueAt: iso(due), kind: "sla" };
+  }
+  if (key === "sla_bald") {
+    const sla = ticketSla(row, now);
+    return { dueAt: sla.remainingMs != null ? iso(now + sla.remainingMs) : null, kind: "sla" };
+  }
+  if (key === "unassigned") return { dueAt: iso(row.created_at + HOUR), kind: "eingang" };
+  if (key === "faellig_ueberfaellig" || key === "faellig_heute") return { dueAt: iso(row.due_at), kind: "frist" };
+  return { dueAt: null, kind: null };
+}
+
 // Alle offenen Tickets aktiver Kunden, bewertet. Ohne Kundenfilter — die Console filtert selbst
 // (Vertrag 2.2). `names` ist die Anzeigenamen-Tabelle aus server.js (username -> Name).
 function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limit = 200 } = {}) {
@@ -158,6 +180,7 @@ function attentionItems(db, { now = Date.now(), baseUrl, names = new Map(), limi
       owner: row.assignee || null,
       ownerName: row.assignee ? names.get(row.assignee) || row.assignee : null,
       action: { label: "Ticket öffnen", url },
+      ...dueFor(hit.key, row, now),
       _rank: RULE_RANK[hit.key],
       _since: hit.since || row.created_at,
     });
@@ -324,4 +347,4 @@ function hmm(minutes) {
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 }
 
-module.exports = { MODULE, attentionItems, searchResults, summaryItems, classify, absUrl, dayBounds, hmm, SUMMARY_TICKET_LIMIT, SUMMARY_ACTIVITY_LIMIT, STATUS_WORDS, PRIORITY_WORDS };
+module.exports = { MODULE, attentionItems, searchResults, summaryItems, classify, dueFor, absUrl, dayBounds, hmm, SUMMARY_TICKET_LIMIT, SUMMARY_ACTIVITY_LIMIT, STATUS_WORDS, PRIORITY_WORDS };

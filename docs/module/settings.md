@@ -9,7 +9,8 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 
 ## Für wen
 
-- **Alle Nutzer**: Reiter „Mein Konto" (eigene Mail-Benachrichtigungen je Ereignis).
+- **Alle Nutzer**: Reiter „Mein Konto" (eigene Benachrichtigungen je Ereignis und Kanal: E-Mail
+  und „In der App" = Posteingang der Glocke).
 - **Administratoren** (Superuser in Authentik — frisch über die Authentik-API geprüft, nicht über
   den Gruppen-Header): Unternehmen, E-Mail, Benutzer & Rechte, Werkzeuge, Protokoll.
 
@@ -36,7 +37,8 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 3. **Service Desk**: „Eingehende Mails als Tickets übernehmen" leitet das Postfach an tickets.
 4. **Benutzer & Rechte**: Nutzer einladen (Link zum Passwortsetzen per Mail, ohne Konnektor
    einmalig angezeigt), Gruppen/Werkzeuge zuweisen, Passwort zurücksetzen, deaktivieren.
-5. **Mein Konto**: gewünschte Benachrichtigungen je Ereignis an- oder abschalten.
+5. **Mein Konto**: gewünschte Benachrichtigungen je Ereignis an- oder abschalten, getrennt für
+   E-Mail und „In der App".
 
 ## Funktionen
 
@@ -54,6 +56,17 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
   Server gesperrt.
 - Versand für andere Apps über `/api/internal/mail/send` und `/api/internal/notify`; Apps mit
   eigenem SMTP in ihrer Umgebung nutzen weiter ihren Versand.
+- **Kanal „In der App"** (seit 2026-09-26): jedes Ereignis im Katalog (`lib/events.js`) hat neben
+  `mail` eine Werksvorgabe `inapp` (an für Zuweisung, Kundenantwort, SLA droht/gerissen, Monitor
+  ausgefallen, RMM-Alarm, Freigabe-Aktivität, automatisch gestarteter Durchlauf). Vorgaben und
+  eigene Wahl liegen in eigenen Tabellen `notification_inapp_defaults`/`notification_inapp_prefs`;
+  in `PUT /api/me/notifications` und `PUT /api/notifications/defaults` heißt der Schlüssel
+  `inapp:<ereignis>` (ohne Präfix wie bisher = Mail). `/api/internal/notify` reicht die Empfänger
+  mit In-App an (aktiv, nicht der Auslöser; keine Adresse nötig, auch ohne Konnektor) im
+  Hintergrund an den Kundenstamm (`POST /api/internal/inbox`, `CUSTOMERS_INTERNAL_SECRET`); die
+  Antwort von notify bleibt unverändert, ein nicht erreichbarer Kundenstamm kostet nur den Eintrag. Der
+  `dedupeKey` eines notify-Aufrufs gilt dort 90 Tage (Mail-Dedupe hier: 1 h) — er muss also je
+  Ereignis für genau eine Meldung stehen, sonst fehlen spätere Einträge im Posteingang.
 - Eingang (IMAP oder Microsoft 365): settings holt ungelesene Mails ab und übergibt sie an
   tickets; Mails, die dreimal scheitern, werden als „giftig" übersprungen. Gelöscht wird im
   Postfach nichts. Übersprungene Mails listet E-Mail → „Übersprungene Eingangsmails“ (Schlüssel
@@ -84,6 +97,15 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
   lexoffice kommt ein Hinweis. „Verbindung testen“ im Reiter. Mit echten Zugangsdaten noch nicht
   live geprüft; AV-Vertrag mit dem Anbieter ist Sache des Betreibers (Positionen gehen an einen
   externen Dienst).
+- **Microsoft 365** (seit 26.09.2026): die eine mandantenfähige App-Registrierung (Client-ID,
+  Clientschlüssel oder Zertifikat über `lib/secrets.js`, Ablage „m365“), je zentralem Kunden
+  der Tenant nach Admin-Consent (`GET /m365/callback`, `state` = Einmalwert, 72 h, nur als
+  SHA-256 gespeichert; Zustimmung gilt erst, wenn ein Token im Kunden-Tenant kommt), Tenant-ID
+  von Hand, Verbindung prüfen/trennen, Demo-Modus (`lib/m365/fake.js`, Schalter oder
+  `M365_DEMO=1`). Token je Tenant per Client-Credentials (`lib/graph.js` `createTenantGraph`,
+  Zertifikat als Client-Assertion, Paging, 429-Retry-After). Interne API für doku
+  `/api/internal/m365/*` NUR mit `M365_SYNC_SECRET`. Anleitung:
+  [../betrieb/m365.md](../betrieb/m365.md).
 
 ### Rechte aus Rollen: fail-closed
 
@@ -137,11 +159,12 @@ andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `PORTAL_API_SECRET` (K
 `reply-notify`, ausgelöst von tickets), `PORTAL_INVITE_SECRET` (nur `invite-mail`, ausgelöst von
 customers), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 (Mail-Eingang an tickets), `AUTHENTIK_SETTINGS_TOKEN`/`AUTHENTIK_API_URL` (Benutzerverwaltung),
-`CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
+`M365_SYNC_SECRET` (nur `/api/internal/m365/*`, nur doku), `M365_DEMO` (1 = Microsoft-365-Demo-Daten), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
 
 ## Datenhaltung und Backup
 
-Volume `settings_data` (SQLite). Im stackweiten Backup. Ohne `SETTINGS_ENCRYPTION_KEY` sind die
+Volume `settings_data` (SQLite). Im stackweiten Backup. Die In-App-Tabellen entstehen beim
+Start (`CREATE TABLE IF NOT EXISTS`, rein additiv). Ohne `SETTINGS_ENCRYPTION_KEY` sind die
 gespeicherten Geheimnisse im Backup nicht lesbar — der Schlüssel gehört gesondert gesichert.
 Vor jeder Umschlüsselung und vor dem Verwerfen unlesbarer Geheimnisse legt settings eine Kopie
 `settings.vor-<anlass>-<zeitstempel>.sqlite` im selben Volume an; die letzten drei bleiben.
@@ -150,6 +173,8 @@ Vor jeder Umschlüsselung und vor dem Verwerfen unlesbarer Geheimnisse legt sett
 
 `node seed-demo.js` (`--dry-run`, `--help`) legt nur fiktive Firmendaten an, keine Geheimnisse und
 keinen Konnektor.
+Mit `--m365` zusätzlich den Microsoft-365-Demo-Modus und Demo-Tenants für bis zu drei Kunden
+(braucht den Kundenstamm).
 
 ## Grenzen / nicht enthalten
 

@@ -45,7 +45,7 @@ Die Suche versteht mehr als Stichwörter:
 | `"SIP Trunk"` | genau diese Wortfolge |
 | `kategorie:Netzwerk` | nur diese Kategorie |
 | `tag:3CX` | nur Einträge mit diesem Tag |
-| `kunde:Musterbau` | nur Einträge dieses Kunden |
+| `kunde:Musterbau` | nur Einträge dieses Kunden, auch unter einem früheren Namen |
 | `-Fritzbox` | ohne dieses Wort |
 
 **„Mit KI fragen“** beantwortet die Frage im Suchfeld direkt aus unseren Einträgen und nennt die
@@ -60,6 +60,14 @@ unseren Einträgen, nie aus allgemeinem Wissen, und sagen dazu, wie verlässlich
   bewertet) und *Wissenslücken* (Fragen an den Assistenten, zu denen es keinen Eintrag gab).
 - Jede Bearbeitung legt eine **Version** an. Die Versionsliste zeigt Wort für Wort, was sich
   geändert hat, und stellt alte Stände wieder her.
+- Hat jemand anderes den Eintrag gespeichert, während du ihn bearbeitet hast, speichert die
+  Wissensdatenbank nicht still darüber, sondern zeigt einen Hinweis und lädt auf Wunsch die aktuelle
+  Fassung.
+- Kundeneinträge hängen am Kunden aus dem Kundenstamm, nicht am Namen. Wird ein Kunde umbenannt
+  oder zusammengeführt, bleiben seine Einträge im Filter und im Assistenten. Ältere Einträge ohne
+  Verknüpfung ordnet die Wissensdatenbank über den Namen zu, wenn er eindeutig ist. Was sie nicht
+  eindeutig zuordnen kann, steht unter **Mehr** → *Kundenzuordnung prüfen*: Eintrag öffnen,
+  bearbeiten und den Kunden aus der Liste wählen.
 
 Bearbeiten darf jeder. Löschen darf nur, wer den Eintrag angelegt hat, oder ein Administrator.
 
@@ -78,11 +86,15 @@ oder „Kunde Musterbau“.
 # An Kunden weitergeben
 
 Einen einzelnen Eintrag kannst du über einen **Freigabelink** ohne Anmeldung lesbar machen, mit
-Ablaufdatum. Der Link lässt sich jederzeit widerrufen und zählt die Aufrufe. Alternativ gibt es
+Ablaufdatum. Der Link lässt sich jederzeit widerrufen und zählt die Aufrufe. Bei internen und
+kundenspezifischen Einträgen fragt die Wissensdatenbank vorher nach, ob der Link wirklich raus
+soll. Alternativ gibt es
 jeden Eintrag als **PDF** mit beiden Logos.
 
 # Import und Export
 
 Unter **Mehr** → Importieren nimmt die Wissensdatenbank CSV, Excel, PDF und Text an. Aus Excel,
-PDF und Text macht die KI Vorschläge, die du einzeln prüfst, bevor etwas gespeichert wird.
+PDF und Text macht die KI Vorschläge, die du einzeln prüfst, bevor etwas gespeichert wird. Zeilen,
+die die Prüfung nicht bestehen (etwa ein zu langer Titel), werden mit Grund gemeldet statt
+gespeichert.
 „Exportieren (CSV)“ gibt alle Einträge aus.

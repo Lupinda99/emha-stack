@@ -53,9 +53,10 @@
 
   // Gemeinsame Bausteine, die jede Seite braucht, ohne dass jede index.html sie einzeln einbinden
   // muss: die gestaltete Vorschlagsliste für <input list> (shared/combobox.js) und die
-  // Handy-Hilfen (shared/mobile.js; tut oberhalb von 640px nichts).
+  // Handy-Hilfen (shared/mobile.js; tut oberhalb von 640px nichts) und die Glocke mit „Heute" und
+  // Posteingang (shared/bell.js; erscheint erst, wenn die Console-API antwortet).
   (function loadCommon() {
-    ["/shared/combobox.js", "/shared/mobile.js"].forEach((src) => {
+    ["/shared/combobox.js", "/shared/mobile.js", "/shared/bell.js"].forEach((src) => {
       if (document.querySelector('script[src^="' + src + '"]')) return;
       const s = document.createElement("script");
       s.src = src;
@@ -538,6 +539,8 @@
       "</div></nav>" +
       '<div class="shell-tools">' +
       '<div class="shell-customer-slot"></div>' +
+      // Platz für die Glocke (shared/bell.js baut den Knopf hinein, sobald die API antwortet).
+      '<div class="shell-bell-slot"></div>' +
       '<button type="button" class="shell-search" aria-label="Suchen (Strg + K)">' +
       icon("search", 18) + '<span class="shell-search-label">Suche</span><kbd>Ctrl K</kbd></button>' +
       '<button type="button" class="icon-btn shell-burger" aria-label="Menü" aria-expanded="false">' +
@@ -1548,12 +1551,20 @@
       renderChip();
       placeChip();
       announceCustomer();
+      announceApi();
       return true;
     } catch (err) {
       // 401/403/404/Netzfehler: statischer Modus bleibt, nichts wird gemeldet.
       apiAvailable = false;
+      announceApi();
       return false;
     }
+  }
+
+  // Andere gemeinsame Bausteine (shared/bell.js) hängen an der Console-API und erscheinen nur, wenn
+  // sie antwortet — derselbe Grundsatz wie oben: fehlende Anreicherung zeigt sich durch Fehlen.
+  function announceApi() {
+    document.dispatchEvent(new CustomEvent("stack:shell-api", { detail: { available: apiAvailable } }));
   }
 
   // Ein Kunde aus der Adresse hat erst mal nur eine Kennung. Den Namen holt die
@@ -1611,6 +1622,12 @@
     toast: toast,
     refreshNav: refreshNav,
   };
+  Object.defineProperty(shellApi, "apiAvailable", {
+    enumerable: true,
+    get: function () {
+      return apiAvailable;
+    },
+  });
   Object.defineProperty(shellApi, "customer", {
     enumerable: true,
     get: function () {

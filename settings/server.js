@@ -101,6 +101,11 @@ function createApp(options = {}) {
   // verschicken.
   const notifySecretOf = () => (options.notifySecret !== undefined ? options.notifySecret : process.env.PORTAL_NOTIFY_SECRET || "");
   const inviteSecretOf = () => (options.inviteSecret !== undefined ? options.inviteSecret : process.env.PORTAL_INVITE_SECRET || "");
+  // M365-Import (2026-09-26): /api/internal/m365/* liefert Benutzer, Lizenzen und MFA-Stände fremder
+  // Tenants. Dafür reicht das breite SETTINGS_INTERNAL_SECRET (kennen tickets/status/share/doku)
+  // ausdrücklich NICHT — nur M365_SYNC_SECRET, das allein doku hat. Ohne gesetztes Geheimnis ist
+  // der Pfad zu (fail-closed).
+  const m365SecretOf = () => (options.m365Secret !== undefined ? options.m365Secret : process.env.M365_SYNC_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -128,6 +133,11 @@ function createApp(options = {}) {
       const want = Buffer.from(secret || "");
       return want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want);
     };
+    // Vor der allgemeinen Prüfung: hier gilt NUR das eigene Geheimnis, nie SETTINGS_INTERNAL_SECRET.
+    if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) {
+      if (req.method === "GET" && matches(m365SecretOf())) return next();
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
     if (matches(internal ? internalSecretOf() : proxySecretOf())) return next();
     // Nur lesend und nur das Firmenlogo: auch mit dem Kundenstamm-Geheimnis (alle Apps mit PDFs).
     if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return next();
@@ -262,11 +272,31 @@ function createApp(options = {}) {
     return res.status(r.status || 502).json({ error: r.error });
   });
 
+  // Kanal „In-App" (Glocke, Heute-Runde 2026-09-26): die Empfänger, die das Ereignis in der App
+  // sehen wollen, gehen an den Posteingang im Kundenstamm. Im Hintergrund und ohne Einfluss auf die
+  // Antwort — ein nicht erreichbarer Kundenstamm darf den Mailversand weder verzögern noch kippen.
+  const inboxPending = new Set();
+  function pushInbox(n, usernames) {
+    const body = notify.inboxPayload(n, usernames);
+    if (!body) return;
+    const p = Promise.resolve()
+      .then(() => customers.pushInbox(body))
+      .then((r) => {
+        // 503 = Kundenstamm nicht angebunden (kein Secret): dann gibt es keine Glocke, kein Grund zu warnen.
+        if (r && r.status >= 400 && r.status !== 503) console.warn(`settings: Posteingang nicht befüllt (${r.status}): ${(r.data && r.data.error) || "?"}`);
+      })
+      .catch((err) => console.warn("settings: Posteingang nicht befüllt:", err && err.message))
+      .finally(() => inboxPending.delete(p));
+    inboxPending.add(p);
+  }
+  app.settleInbox = () => Promise.all([...inboxPending]);
+
   app.post("/api/internal/notify", limit("notify"), async (req, res) => {
     const v = V.validateNotify(req.body, getEvent);
     if (v.errors) return badRequest(res, v.errors);
     const n = v.value;
     const planned = await notify.plan(db, n, { directory });
+    pushInbox(n, planned.inappTargets);
     const sendFn = (msg) => sendValidated(msg);
     if (planned.targets.length > 5) {
       res.status(202).json({ accepted: true, queued: true, recipients: planned.targets.length, sent: 0, skipped: planned.skipped });
@@ -602,20 +632,31 @@ function createApp(options = {}) {
     res.status(r.status === 503 ? 409 : 502).json({ ok: false, error: r.error === "kein-konnektor" ? "Der Konnektor ist nicht vollständig eingerichtet." : r.error, view: mailView() });
   });
 
+  // Vorgaben je Ereignis und Kanal: `mail` wie bisher, `inapp` für den Posteingang der Glocke.
+  function defaultsView() {
+    const d = notify.defaultsMap(db, "mail");
+    const di = notify.defaultsMap(db, "inapp");
+    return {
+      events: EVENTS.map((e) => ({
+        ...e, appLabel: APP_LABELS[e.app] || e.app,
+        catalogDefault: e.mail, mail: d[e.event],
+        catalogInapp: e.inapp, inapp: di[e.event],
+      })),
+    };
+  }
+
   app.get("/api/notifications/defaults", requireAdmin, (req, res) => {
-    const d = notify.defaultsMap(db);
-    res.json({ events: EVENTS.map((e) => ({ ...e, appLabel: APP_LABELS[e.app] || e.app, catalogDefault: e.mail, mail: d[e.event] })) });
+    res.json(defaultsView());
   });
 
   app.put("/api/notifications/defaults", requireAdmin, (req, res) => {
     const v = notify.validatePrefChanges(req.body, { allowNull: false });
     if (v.errors) return badRequest(res, v.errors);
-    const before = notify.defaultsMap(db);
+    const before = notify.defaultsSnapshot(db);
     notify.setDefaults(db, v.value, actorOf(req));
-    const after = notify.defaultsMap(db);
+    const after = notify.defaultsSnapshot(db);
     audit(req, { action: "notifications.defaults", target: "Benachrichtigungs-Vorgaben", before, after });
-    const d = after;
-    res.json({ events: EVENTS.map((e) => ({ ...e, appLabel: APP_LABELS[e.app] || e.app, catalogDefault: e.mail, mail: d[e.event] })) });
+    res.json(defaultsView());
   });
 
   // --- Werkzeuge: Kundenstamm (lib/customers.js) ---------------------------------------------------
@@ -720,6 +761,13 @@ function createApp(options = {}) {
   app.post("/api/internal/billing/cancel", async (req, res) => {
     const r = await billingPush.cancel({ runNo: String((req.body || {}).runNo || "") });
     res.json(r);
+  });
+
+  // Microsoft 365: App-Registrierung, Tenant je Kunde, Consent-Rücksprung, interne API für doku.
+  require("./routes/m365").register(app, {
+    db, requireAdmin, isAdmin, audit, actorOf, customers,
+    deps: options.m365Deps || {},
+    env: options.env || process.env,
   });
 
   app.get("*", (req, res) => {

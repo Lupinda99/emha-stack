@@ -4,6 +4,8 @@
 // Recht wie für Kennwörter in der Doku) — jeder Abruf mit Zeitpunkt und Person im Verlauf.
 const { decryptField } = require("./crypto-fields");
 const { secretAad } = require("./agent-extras");
+const rateLimit = require("./rate-limit");
+const { REVEAL_PER_MINUTE } = require("./secret-routes");
 
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   app.get("/api/agents/:id/secrets", async (req, res) => {
@@ -26,7 +28,12 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     res.json({ disks: row.disk_health, vms: row.vms, collectedAt: row.collected_at, agentVersion: row.agent_version });
   });
 
-  app.post("/api/device-secrets/:id/reveal", async (req, res) => {
+  // Derselbe Zähler wie der Passwort-Einzelabruf (secret-routes.js, Topf "secret-reveal") und
+  // no-store für jede Antwort (Sicherheits-Review doku-passwort). Kunde im Papierkorb → 404 über
+  // lib/trashed-customer-guard.js (LOOKUPS "device-secrets").
+  const limiter = rateLimit.perUser(REVEAL_PER_MINUTE, "secret-reveal", currentUser);
+  app.post("/api/device-secrets/:id/reveal", limiter, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     if (!requirePermission(req, res, "doku.secrets")) return;
     const row = (await pool.query(
       `SELECT s.*, a.hostname, a.general_device_id FROM rmm_device_secrets s JOIN rmm_agents a ON a.id = s.agent_id WHERE s.id = $1`,

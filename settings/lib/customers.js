@@ -48,6 +48,10 @@ function createCustomersClient({ baseUrl, secret, fetch: fetchImpl, timeoutMs = 
   }
 
   return {
+    // Kundenliste für die Auswahl „Microsoft 365 verbinden" (voller Abzug inkl. Tombstones; der
+    // Aufrufer blendet gelöschte und zusammengeführte Kunden aus) und ein einzelner Kunde.
+    list: () => request("GET", "/customers?since=0"),
+    get: (id) => request("GET", `/customers/${encodeURIComponent(id)}`),
     settings: () => request("GET", "/settings"),
     saveSettings: (body, actor) => request("PUT", "/settings", { body, actor }),
     tags: () => request("GET", "/tags"),
@@ -60,6 +64,9 @@ function createCustomersClient({ baseUrl, secret, fetch: fetchImpl, timeoutMs = 
     createField: (body, actor) => request("POST", "/fields", { body, actor }),
     updateField: (id, body, actor) => request("PUT", `/fields/${encodeURIComponent(id)}`, { body, actor }),
     deleteField: (id, actor) => request("DELETE", `/fields/${encodeURIComponent(id)}`, { actor }),
+    // Posteingang der Glocke (Kanal „In-App", lib/notify.js inboxPayload): Empfänger sind schon
+    // aufgelöst und gefiltert, customers prüft nur noch Form und Herkunft.
+    pushInbox: (body) => request("POST", "/inbox", { body }),
   };
 }
 

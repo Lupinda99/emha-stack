@@ -17,6 +17,9 @@ const syncSuggestions = require("./sync-suggestions");
 const permissions = require("./permissions");
 const stackPerms = require("./lib/stack-perms");
 const fieldValidate = require("./lib/field-validate");
+const secretRoutes = require("./secret-routes");
+const secretHistory = require("./lib/secret-history");
+const { maskSecret } = secretRoutes;
 const commandState = require("./command-state");
 const commandBus = require("./lib/command-bus");
 const policyStore = require("./policy-store");
@@ -321,6 +324,9 @@ app.use((req, res, next) => {
     WRITE_METHODS.has(req.method) &&
     req.path.startsWith("/api/") &&
     req.path !== "/api/assistant/interpret" &&
+    // Passwort-Einzelabruf (secret-routes.js): ein POST, der nichts schreibt — er prüft sein
+    // eigenes Recht (doku.secrets) und protokolliert jeden Abruf.
+    !secretRoutes.isRevealPath(req.path) &&
     // Die Agent-API hat ihre eigene Authentifizierung und kennt keine Authentik-Benutzer. Ohne
     // diese Ausnahme entschiede hier die Auswertung leerer Gruppen-Header darüber, ob ein Agent
     // schreiben darf — das ergibt zufällig das richtige Ergebnis und wäre trotzdem falsch.
@@ -705,6 +711,10 @@ function denySecretChange(req, res, submitted, currentEnc, aad) {
 
 const SECRET_PLACEHOLDER = "•••••• (kein Zugriff)";
 
+// Seit dem Paket doku-passwort NUR noch für die Exporte (IT-Dokumentation-PDF, Notfallblatt mit
+// Passwörtern): jede API-Antwort liefert statt des Werts has_secret (secret-routes.js maskSecret),
+// der Klartext kommt über den Einzelabruf. secret-exposure.test.js hält diese Liste fest.
+//
 // Only ever called on fields the caller has already identified as an actual secret (passwords,
 // not e.g. a VLAN's free-text "Bemerkung" that happens to reuse the same encryption pipeline) —
 // returns the real decrypted value when allowed, otherwise a fixed placeholder that still shows
@@ -1054,6 +1064,13 @@ async function takeoverPreview(db, sourceId, targetId) {
     total += wlanRows[0].n;
   }
   const encrypted = await centralCustomers.countEncryptedForTakeover(db, takeoverEncryptedColumns(), sourceId);
+  // Frühere Passwort-Fassungen werden mit umgeschlüsselt (lib/secret-history.js) — in der
+  // Vorschau als eigene Zeile, damit die Zahl der angefassten Chiffrate stimmt.
+  const { rows: histRows } = await db.query(`SELECT count(*)::int AS n FROM secret_history WHERE customer_id = $1`, [sourceId]);
+  if (histRows[0].n > 0) {
+    encrypted.perColumn.push({ column: "secret_history.value_enc", n: histRows[0].n });
+    encrypted.total += histRows[0].n;
+  }
   return { tables, counts, total, encrypted };
 }
 
@@ -1114,6 +1131,10 @@ app.post("/api/customers/:id/uebernehmen", async (req, res) => {
     // unlesbares Passwort (trash.js, Kopfkommentar „KUNDENÜBERNAHME").
     const trashRekey = await centralCustomers.rekeyTrashForTakeover(client, takeoverEncryptedColumns(), sourceId, targetId);
     rekeyed += trashRekey.rekeyed;
+    // Passwort-Historie (Migration 036) ebenso: ihre AAD hängt am Kunden. Die customer_id selbst
+    // hängt takeoverTables() weiter unten generisch um.
+    const historyRekey = await secretHistory.rekeyForTakeover(client, sourceId, targetId);
+    rekeyed += historyRekey.rekeyed;
     // Zwei Kollisionen sind vorher aufzulösen, sonst bricht die ganze Übernahme an einem
     // partiellen UNIQUE-Index ab (Migration 014 bzw. 007):
     // 1. documents (customer_id, slug): gleicher Dokumentname bei beiden Kunden. Der Quellname
@@ -1602,13 +1623,18 @@ app.get("/api/locations/:id/network-overview", async (req, res) => {
     dhcp_bereich: "", dns: "", gateway: "", domaene: "", domaenen_admin: "", domaenen_admin_passwort: "",
     backup: "", managed_service: "", cloud_bundle: "",
   };
-  res.json({
-    overview: {
-      ...row,
-      domaenen_admin_passwort: decryptIfAllowed(req, row.domaenen_admin_passwort, fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id)),
-    },
-  });
+  // Nur „gesetzt ja/nein" — der Wert kommt über POST …/network-overview/reveal (secret-routes.js).
+  res.json({ overview: maskSecret(row, "domaenen_admin_passwort") });
 });
+
+// Netzwerkfelder der Übersicht, die geprüft werden (lib/field-validate.js). DHCP-Bereich bleibt
+// Freitext (parseDhcpRange liest ihn nachsichtig), die übrigen Felder sind Beschreibungen.
+const NETWORK_OVERVIEW_FIELD_KINDS = {
+  oeffentliche_ip: ["ipList", "Öffentliche IP"],
+  ip_adressbereich: ["cidrList", "IP-Adressbereich"],
+  gateway: ["ip", "Gateway"],
+  dns: ["hostList", "DNS"],
+};
 
 const NETWORK_OVERVIEW_FIELDS = [
   "telefonanlage", "telefonanlage_link", "mailsystem", "azure_connect", "oeffentliche_ip", "ip_adressbereich",
@@ -1625,8 +1651,20 @@ app.put("/api/locations/:id/network-overview", async (req, res) => {
   // löschte das Domänen-Admin-Passwort. Wer leeren will, schickt "".
   const curRes = await pool.query(`SELECT * FROM network_overview WHERE location_id = $1`, [req.params.id]);
   const current = curRes.rows[0] || null;
+  // Netzwerkfelder prüfen — ein eigener, ablehnender Schritt vor dem Schreiben (Bauregel 16). Ein
+  // unverändert zurückgeschickter Altwert bleibt stehen, auch wenn er die Prüfung nicht bestünde.
+  const checked = {};
+  for (const [f, [kind, label]] of Object.entries(NETWORK_OVERVIEW_FIELD_KINDS)) {
+    if (body[f] === undefined) continue;
+    const prev = current ? String(current[f] ?? "").trim() : "";
+    if (String(body[f] ?? "").trim() === prev) continue;
+    const r = fieldValidate.validateField(kind, body[f]);
+    if (!r.ok) return res.status(400).json({ error: `${label}: ${r.error}` });
+    checked[f] = r.value;
+  }
   const vals = NETWORK_OVERVIEW_FIELDS.map((f) => {
     if (body[f] === undefined) return current ? current[f] ?? "" : "";
+    if (f in checked) return checked[f];
     return f === "telefonanlage_link" ? safeUrl(body[f]) : String(body[f] || "").trim();
   });
   const aadNo = fieldAad("network_overview", "domaenen_admin_passwort", loc.customer_id);
@@ -1639,15 +1677,32 @@ app.put("/api/locations/:id/network-overview", async (req, res) => {
     body.domaenen_admin_passwort === undefined ||
     (!getPermissions(req).canViewSecrets && !String(body.domaenen_admin_passwort || "").trim());
   const domainAdminPw = keepPw ? currentPw ?? encryptField("", aadNo) : encryptField(body.domaenen_admin_passwort, aadNo);
-  await pool.query(
-    `INSERT INTO network_overview (location_id, customer_id, ${NETWORK_OVERVIEW_FIELDS.join(", ")}, domaenen_admin_passwort, updated_at)
-     VALUES ($1, $2, ${NETWORK_OVERVIEW_FIELDS.map((_, i) => `$${i + 3}`).join(", ")}, $${NETWORK_OVERVIEW_FIELDS.length + 3}, now())
-     ON CONFLICT (location_id) DO UPDATE SET
-       ${NETWORK_OVERVIEW_FIELDS.map((f, i) => `${f} = $${i + 3}`).join(", ")},
-       domaenen_admin_passwort = $${NETWORK_OVERVIEW_FIELDS.length + 3},
-       updated_at = now()`,
-    [req.params.id, loc.customer_id, ...vals, domainAdminPw]
-  );
+  // Upsert und frühere Fassung in einer Transaktion: kein neues Passwort ohne abgelegtes altes.
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    if (!keepPw) {
+      await secretHistory.recordChange(client, {
+        customerId: loc.customer_id, table: "network_overview", recordId: Number(req.params.id),
+        field: "domaenen_admin_passwort", oldEnc: currentPw, newPlain: body.domaenen_admin_passwort, actor: currentUser(req),
+      });
+    }
+    await client.query(
+      `INSERT INTO network_overview (location_id, customer_id, ${NETWORK_OVERVIEW_FIELDS.join(", ")}, domaenen_admin_passwort, updated_at)
+       VALUES ($1, $2, ${NETWORK_OVERVIEW_FIELDS.map((_, i) => `$${i + 3}`).join(", ")}, $${NETWORK_OVERVIEW_FIELDS.length + 3}, now())
+       ON CONFLICT (location_id) DO UPDATE SET
+         ${NETWORK_OVERVIEW_FIELDS.map((f, i) => `${f} = $${i + 3}`).join(", ")},
+         domaenen_admin_passwort = $${NETWORK_OVERVIEW_FIELDS.length + 3},
+         updated_at = now()`,
+      [req.params.id, loc.customer_id, ...vals, domainAdminPw]
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
   await logAudit(pool, {
     customerId: loc.customer_id,
     customerName: loc.customer_name,
@@ -1667,8 +1722,8 @@ app.get("/api/locations/:id/wlans", async (req, res) => {
   const loc = await locationInfo(req.params.id);
   if (!loc) return res.status(404).json({ error: "Standort nicht gefunden" });
   const { rows } = await pool.query(`SELECT * FROM wlans WHERE location_id = $1 ORDER BY id`, [req.params.id]);
-  const aad = fieldAad("wlans", "passwort", loc.customer_id);
-  res.json({ items: rows.map((r) => ({ ...r, passwort: decryptIfAllowed(req, r.passwort, aad) })) });
+  // Passwort nur als „gesetzt ja/nein"; der Wert kommt über POST /api/wlans/:id/reveal.
+  res.json({ items: rows.map((r) => maskSecret(r, "passwort")) });
 });
 
 app.post("/api/locations/:id/wlans", async (req, res) => {
@@ -1690,7 +1745,7 @@ app.post("/api/locations/:id/wlans", async (req, res) => {
     action: "created",
     actor: currentUser(req),
   });
-  res.status(201).json({ item: { ...rows[0], passwort: decryptIfAllowed(req, rows[0].passwort, aad) } });
+  res.status(201).json({ item: maskSecret(rows[0], "passwort") });
 });
 
 app.patch("/api/wlans/:id", async (req, res) => {
@@ -1703,11 +1758,32 @@ app.patch("/api/wlans/:id", async (req, res) => {
   const aad = fieldAad("wlans", "passwort", loc.customer_id);
   const secretHidden = !getPermissions(req).canViewSecrets;
   if (denySecretChange(req, res, req.body.passwort, existing.passwort, aad)) return;
-  const passwort = secretHidden && !String(req.body.passwort || "").trim() ? existing.passwort : encryptField(req.body.passwort, aad);
-  const { rows } = await pool.query(
-    `UPDATE wlans SET ssid = $1, passwort = $2, verschluesselung = $3 WHERE id = $4 RETURNING *`,
-    [ssid, passwort, (req.body.verschluesselung || "").trim(), req.params.id]
-  );
+  // Nicht mitgeschickt = unverändert (das Formular schickt das Passwort nur, wenn es geändert
+  // wurde); leer bei jemandem ohne Passwortrecht ebenso.
+  const keepPw = req.body.passwort === undefined || (secretHidden && !String(req.body.passwort || "").trim());
+  const passwort = keepPw ? existing.passwort : encryptField(req.body.passwort, aad);
+  const verschluesselung = req.body.verschluesselung === undefined ? existing.verschluesselung : String(req.body.verschluesselung || "").trim();
+  const client = await pool.connect();
+  let rows;
+  try {
+    await client.query("BEGIN");
+    if (!keepPw) {
+      await secretHistory.recordChange(client, {
+        customerId: loc.customer_id, table: "wlans", recordId: existing.id, field: "passwort",
+        oldEnc: existing.passwort, newPlain: req.body.passwort, actor: currentUser(req),
+      });
+    }
+    ({ rows } = await client.query(
+      `UPDATE wlans SET ssid = $1, passwort = $2, verschluesselung = $3 WHERE id = $4 RETURNING *`,
+      [ssid, passwort, verschluesselung, req.params.id]
+    ));
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
   await logAudit(pool, {
     customerId: loc.customer_id,
     customerName: loc.customer_name,
@@ -1716,7 +1792,7 @@ app.patch("/api/wlans/:id", async (req, res) => {
     action: "updated",
     actor: currentUser(req),
   });
-  res.json({ item: { ...rows[0], passwort: decryptIfAllowed(req, rows[0].passwort, aad) } });
+  res.json({ item: maskSecret(rows[0], "passwort") });
 });
 
 app.delete("/api/wlans/:id", async (req, res) => {
@@ -1753,7 +1829,10 @@ function wifiQrPayload(ssid, passwort, verschluesselung) {
   return `WIFI:T:${enc};S:${esc(ssid)};P:${enc === "nopass" ? "" : esc(passwort)};H:false;;`;
 }
 
-app.get("/api/wlans/:id/qrcode.svg", async (req, res) => {
+// Der QR-Code trägt das WLAN-Passwort im Klartext: derselbe Zähler wie der Einzelabruf (Topf
+// "secret-reveal") und no-store für jede Antwort (Sicherheits-Review doku-passwort).
+app.get("/api/wlans/:id/qrcode.svg", rateLimit.perUser(secretRoutes.REVEAL_PER_MINUTE, "secret-reveal", currentUser), async (req, res) => {
+  res.set("Cache-Control", "no-store");
   if (!getPermissions(req).canViewSecrets) return res.status(403).type("text/plain").send("Forbidden");
   const { rows } = await pool.query(`SELECT * FROM wlans WHERE id = $1`, [req.params.id]);
   if (rows.length === 0) return res.status(404).end();
@@ -2194,7 +2273,14 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
          -- Standorte fehlten bisher als Zahl, obwohl sie eigene Ansichten haben.
          (SELECT count(*)::int FROM documents WHERE customer_id = $1 AND deleted_at IS NULL) AS documents,
          (SELECT count(*)::int FROM assets WHERE customer_id = $1 AND deleted_at IS NULL) AS assets,
-         (SELECT count(*)::int FROM locations WHERE customer_id = $1) AS locations`,
+         (SELECT count(*)::int FROM locations WHERE customer_id = $1) AS locations,
+         -- Kachel „MFA x/y" (M365-Import, Migration 037): aktive Mitgliedskonten verbundener Tenants.
+         (SELECT count(*)::int FROM m365_users u JOIN m365_tenants t ON t.id = u.tenant_row_id
+           WHERE u.customer_id = $1 AND t.connected AND u.removed_in_tenant_at IS NULL AND u.account_enabled AND u.user_type = 'Member') AS m365_members,
+         (SELECT count(*)::int FROM m365_users u JOIN m365_tenants t ON t.id = u.tenant_row_id
+           WHERE u.customer_id = $1 AND t.connected AND u.removed_in_tenant_at IS NULL AND u.account_enabled AND u.user_type = 'Member' AND u.mfa_state = 'registered') AS m365_mfa,
+         (SELECT count(*)::int FROM m365_users u JOIN m365_tenants t ON t.id = u.tenant_row_id
+           WHERE u.customer_id = $1 AND t.connected AND u.removed_in_tenant_at IS NULL AND u.account_enabled AND u.user_type = 'Member' AND u.mfa_state = 'unknown') AS m365_mfa_unknown`,
       [customerId]
     ),
     pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1 AND location_id IS NULL`, [customerId]),
@@ -2332,7 +2418,11 @@ function enumFieldValue(field, raw) {
 
 // Shared by the normal single-row POST route below and the Excel bulk-importer's commit step —
 // same INSERT + audit-log shape either way, only the audit `detail` text differs.
-async function insertRecordRow(req, rt, customerId, customerName, body, actor, detail) {
+// opts.lenient (nur die Maschinen-Importe: Windows-Server-Export, kombinierter Geräte-Import):
+// eine IP/MAC, die die Feldprüfung nicht besteht, bleibt als Rohtext stehen, statt den ganzen
+// Import mitten im Lauf mit 400 abzubrechen — sie stammt aus einem Scan, nicht aus einer Eingabe.
+// Datumsfelder bleiben auch dort streng (sie legen sonst die Fristen lahm).
+async function insertRecordRow(req, rt, customerId, customerName, body, actor, detail, opts = {}) {
   if (rt.table === "it_users") body = await autoLinkGeneralDevice(customerId, body);
   const fkValues = {};
   for (const f of rt.intFields || []) fkValues[f] = await fkFieldValue(f, body[f], customerId);
@@ -2340,7 +2430,15 @@ async function insertRecordRow(req, rt, customerId, customerName, body, actor, d
   const enumValues = {};
   for (const f of rt.enumFields || []) enumValues[f] = enumFieldValue(f, body[f]);
   const dateValues = {};
-  for (const f of rt.dateFields || []) dateValues[f] = dateFieldValue(f, body[f], DATE_FIELD_LABELS[f]);
+  for (const [f, kind] of Object.entries(rt.fieldKinds || {})) {
+    try {
+      dateValues[f] = typedFieldValue(f, kind, body[f]);
+    } catch (err) {
+      if (!(opts.lenient && kind !== "date" && err.status === 400)) throw err;
+      dateValues[f] = String(body[f] ?? "").trim();
+    }
+  }
+  await assertUniqueInCustomer(rt, customerId, dateValues, null);
   const values = rt.fields.map((f) => {
     if (f === rt.encryptedField) return encryptField(body[f], fieldAad(rt.table, rt.encryptedField, customerId));
     if (f === rt.urlField) return safeUrl(body[f]);
@@ -2355,12 +2453,7 @@ async function insertRecordRow(req, rt, customerId, customerName, body, actor, d
      VALUES ($1, ${rt.fields.map((_, i) => `$${i + 2}`).join(", ")}, $${rt.fields.length + 2}) RETURNING *`,
     [customerId, ...values, actor]
   );
-  const item = {
-    ...rows[0],
-    [rt.encryptedField]: rt.secret
-      ? decryptIfAllowed(req, rows[0][rt.encryptedField], fieldAad(rt.table, rt.encryptedField, customerId))
-      : decryptField(rows[0][rt.encryptedField], fieldAad(rt.table, rt.encryptedField, customerId)),
-  };
+  const item = publicRecord(rt, rows[0], customerId);
   await logAudit(pool, {
     customerId,
     customerName,
@@ -2397,13 +2490,54 @@ function dateFieldValue(field, raw, label) {
 
 const DATE_FIELD_LABELS = { ablaufdatum: "Ablaufdatum", warranty_until: "Garantie bis" };
 
-// Alle Datumsfelder eines Datensatzes auf einmal prüfen — für den Excel-Import, der vor dem
-// ersten INSERT jede Zeile prüft, damit kein halber Import stehen bleibt.
-function validateRecordDates(rt, body) {
-  for (const f of rt.dateFields || []) dateFieldValue(f, (body || {})[f], DATE_FIELD_LABELS[f]);
+// Weitere geprüfte Felder (Paket doku-passwort): IP, MAC, VLAN-ID — dieselbe Regel wie beim Datum,
+// nur mit der Feldart aus lib/field-validate.js. Ergebnis ist der normalisierte Wert.
+const TYPED_FIELD_LABELS = { ...DATE_FIELD_LABELS, ip_adresse: "IP-Adresse", mac_adresse: "MAC-Adresse", vlan_id: "VLAN-ID" };
+
+function typedFieldValue(field, kind, raw) {
+  if (kind === "date") return dateFieldValue(field, raw, DATE_FIELD_LABELS[field]);
+  const r = fieldValidate.validateField(kind, raw);
+  if (r.ok) return r.value;
+  const err = new Error(`${TYPED_FIELD_LABELS[field] || field}: ${r.error}`);
+  err.status = 400;
+  throw err;
 }
 
-function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, enumFields, dateFields, rotationTracking }) {
+// Alle geprüften Felder eines Datensatzes auf einmal — für den Excel-Import, der vor dem ersten
+// INSERT jede Zeile prüft, damit kein halber Import stehen bleibt.
+function validateRecordFields(rt, body) {
+  for (const [f, kind] of Object.entries(rt.fieldKinds || {})) typedFieldValue(f, kind, (body || {})[f]);
+}
+
+// Eindeutig je Kunde (bisher nur vlans.vlan_id): ein zweites VLAN 10 beim selben Kunden ist ein
+// Tippfehler, kein zweites Netz. Nur für einen neuen oder geänderten Wert geprüft (`values` enthält
+// nur solche), ein leerer Wert zählt nicht. Wirft wie typedFieldValue einen 400er.
+async function assertUniqueInCustomer(rt, customerId, values, ownId) {
+  for (const f of rt.uniqueFields || []) {
+    const v = values[f];
+    if (v === undefined || v === "" || v === null) continue;
+    const { rows } = await pool.query(
+      `SELECT 1 FROM ${rt.table} WHERE customer_id = $1 AND ${f} = $2 AND ($3::int IS NULL OR id <> $3) LIMIT 1`,
+      [customerId, v, ownId]
+    );
+    if (rows.length > 0) {
+      const err = new Error(`${TYPED_FIELD_LABELS[f] || f} ${v} gibt es bei diesem Kunden schon.`);
+      err.status = 400;
+      throw err;
+    }
+  }
+}
+
+// Antwortform eines Datensatzes: ein Geheimnis (rt.secret) nur als has_secret, der Klartext kommt
+// über POST /api/<segment>/:id/reveal (secret-routes.js). Ein verschlüsseltes Feld, das KEIN
+// Geheimnis ist (VLAN-Bemerkung), wird wie bisher entschlüsselt mitgeliefert.
+function publicRecord(rt, row, customerId) {
+  if (!rt.encryptedField) return { ...row };
+  if (rt.secret) return maskSecret(row, rt.encryptedField);
+  return { ...row, [rt.encryptedField]: decryptField(row[rt.encryptedField], fieldAad(rt.table, rt.encryptedField, customerId)) };
+}
+
+function registerRecordType(app, { table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret, urlField, intFields, taggable, numberFields, enumFields, dateFields, fieldTypes, uniqueFields, rotationTracking }) {
   const rt = {
     table, urlSegment, fields, encryptedField, entityType, entityLabel, nameField, secret: !!secret, urlField,
     intFields: intFields || [], taggable: taggable || null,
@@ -2414,6 +2548,11 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     numberFields: numberFields || [], enumFields: enumFields || [], rotationTracking: !!rotationTracking,
     // dateFields: TEXT-Spalten mit Datum (dateFieldValue) — ISO gespeichert, Unmögliches abgelehnt.
     dateFields: dateFields || [],
+    // fieldKinds: jedes geprüfte Feld mit seiner Feldart (lib/field-validate.js VALIDATORS) —
+    // Datumsfelder als "date", dazu fieldTypes als Paare [feld, art] (keine geschweiften Klammern im
+    // Registrierungsblock — attachments-routes.test.js liest ihn mit [^}]*).
+    fieldKinds: Object.fromEntries([...(dateFields || []).map((f) => [f, "date"]), ...(fieldTypes || [])]),
+    uniqueFields: uniqueFields || [],
   };
   // Fail fast beim Start statt 500er im Betrieb: ein enumFields-Eintrag ohne Spezifikation wäre
   // ein Tippfehler, der sonst erst beim ersten Anlegen eines Datensatzes auffiele.
@@ -2421,8 +2560,12 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     if (!ENUM_FIELD_SPECS[f]) throw new Error(`registerRecordType(${table}): enumFields "${f}" hat keinen Eintrag in ENUM_FIELD_SPECS`);
     if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): enumFields "${f}" ist kein Feld dieses Datensatztyps`);
   }
-  for (const f of rt.dateFields) {
-    if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): dateFields "${f}" ist kein Feld dieses Datensatztyps`);
+  for (const [f, kind] of Object.entries(rt.fieldKinds)) {
+    if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): geprüftes Feld "${f}" ist kein Feld dieses Datensatztyps`);
+    if (!fieldValidate.VALIDATORS[kind]) throw new Error(`registerRecordType(${table}): unbekannte Feldart "${kind}" für "${f}"`);
+  }
+  for (const f of rt.uniqueFields) {
+    if (!rt.fields.includes(f)) throw new Error(`registerRecordType(${table}): uniqueFields "${f}" ist kein Feld dieses Datensatztyps`);
   }
   RECORD_TYPE_REGISTRY.push(rt);
 
@@ -2438,15 +2581,14 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
 
   app.get(`/api/customers/:id/${urlSegment}`, async (req, res) => {
     const { rows } = await pool.query(`SELECT * FROM ${table} WHERE customer_id = $1 ORDER BY id`, [req.params.id]);
-    const aad = fieldAad(table, encryptedField, req.params.id);
     // Tags ride along with the rows themselves (one extra query for the whole list, not one per
     // row) so the list table can render badges and build its filter chips without a second
     // round trip per record type.
     const tagsByEntity = rt.taggable ? await tagsForEntities(rt.taggable, rows.map((r) => r.id)) : null;
     res.json({
+      // Geheimnisse nur als has_secret (publicRecord) — nie mehr alle Passwörter eines Typs auf einmal.
       items: rows.map((r) => ({
-        ...r,
-        [encryptedField]: rt.secret ? decryptIfAllowed(req, r[encryptedField], aad) : decryptField(r[encryptedField], aad),
+        ...publicRecord(rt, r, req.params.id),
         ...(tagsByEntity ? { tags: tagsByEntity.get(r.id) || [] } : {}),
       })),
     });
@@ -2496,14 +2638,18 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
       }
       // Nicht mitgeschickt oder unverändert zurückgeschickt = stehen lassen: ein alter, ungültiger
       // Wert blockiert das Speichern der übrigen Felder nicht (das Formular schickt ihn mit).
-      // Nur ein geänderter Wert wird geprüft (Review 2026-09-26).
-      for (const f of rt.dateFields) {
+      // Nur ein geänderter Wert wird geprüft (Review 2026-09-26). Gilt für Datum, IP, MAC, VLAN-ID.
+      const changedTyped = {};
+      for (const [f, kind] of Object.entries(rt.fieldKinds)) {
         if (body[f] === undefined) continue;
-        dateValues[f] =
-          String(body[f] ?? "").trim() === String(existing[f] ?? "").trim()
-            ? existing[f]
-            : dateFieldValue(f, body[f], DATE_FIELD_LABELS[f]);
+        if (String(body[f] ?? "").trim() === String(existing[f] ?? "").trim()) {
+          dateValues[f] = existing[f];
+          continue;
+        }
+        dateValues[f] = typedFieldValue(f, kind, body[f]);
+        changedTyped[f] = dateValues[f];
       }
+      await assertUniqueInCustomer(rt, existing.customer_id, changedTyped, existing.id);
     } catch (err) {
       if (sendFieldError(res, err)) return;
       throw err;
@@ -2514,7 +2660,10 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
     // Passwort tatsächlich etwas geändert hätte.
     const newPasswordValue = String(body[encryptedField] || "").trim();
     if (encryptedField && denySecretChange(req, res, body[encryptedField], existing[encryptedField], aad)) return;
-    const rotates = rt.rotationTracking && !!newPasswordValue;
+    // Wird das Geheimnis in diesem PATCH überhaupt geschrieben? Nicht mitgeschickt oder (ohne
+    // Passwortrecht) leer gelassen heißt: bleibt, wie es ist.
+    const writesSecret =
+      rt.secret && !!encryptedField && body[encryptedField] !== undefined && !(secretHidden && !newPasswordValue);
     const values = fields.map((f) => {
       // Audit 2026-09-23: ein Feld, das gar nicht mitgeschickt wird, bleibt stehen. Vorher wurde es
       // zu "" — ein Teil-PATCH (Assistent, älteres Frontend, Formular ohne dieses Feld) löschte so
@@ -2531,15 +2680,34 @@ function registerRecordType(app, { table, urlSegment, fields, encryptedField, en
       return encryptField(body[f], aad);
     });
     const setClauses = fields.map((f, i) => `${f} = $${i + 1}`);
-    if (rotates) setClauses.push("last_rotated_at = now()");
-    const { rows } = await pool.query(
-      `UPDATE ${table} SET ${setClauses.join(", ")} WHERE id = $${fields.length + 1} RETURNING *`,
-      [...values, req.params.id]
-    );
-    const item = {
-      ...rows[0],
-      [encryptedField]: rt.secret ? decryptIfAllowed(req, rows[0][encryptedField], aad) : decryptField(rows[0][encryptedField], aad),
-    };
+    // Frühere Fassung ablegen und Datensatz schreiben in EINER Transaktion (Passwort-Historie,
+    // lib/secret-history.js): kein neues Passwort ohne abgelegtes altes und umgekehrt.
+    const client = await pool.connect();
+    let rows;
+    try {
+      await client.query("BEGIN");
+      const secretChanged = writesSecret
+        ? await secretHistory.recordChange(client, {
+            customerId: existing.customer_id, table, recordId: existing.id, field: encryptedField,
+            oldEnc: existing[encryptedField], newPlain: body[encryptedField], actor: currentUser(req),
+          })
+        : false;
+      // Erneuerungs-Erinnerung: nur ein wirklich geändertes, nicht leeres Passwort stempelt
+      // last_rotated_at — ein unverändert zurückgeschicktes nicht mehr (vorher: jedes nicht leere).
+      const firstPassword = writesSecret && !existing[encryptedField] && !!newPasswordValue;
+      if (rt.rotationTracking && newPasswordValue && (secretChanged || firstPassword)) setClauses.push("last_rotated_at = now()");
+      ({ rows } = await client.query(
+        `UPDATE ${table} SET ${setClauses.join(", ")} WHERE id = $${fields.length + 1} RETURNING *`,
+        [...values, req.params.id]
+      ));
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+    const item = publicRecord(rt, rows[0], existing.customer_id);
     if (rt.taggable) {
       // Only when the client actually sent a tags array — a PATCH from somewhere that doesn't know
       // about tags (the assistant, an older cached frontend) must not silently strip them.
@@ -2596,6 +2764,9 @@ registerRecordType(app, {
   table: "vlans",
   urlSegment: "vlans",
   fields: ["vlan_id", "name", "bemerkung"],
+  // VLAN-ID 1–4094, eindeutig je Kunde (Paket doku-passwort, Tiefen-Audit A1 „Feldtypen").
+  fieldTypes: [["vlan_id", "vlanId"]],
+  uniqueFields: ["vlan_id"],
   encryptedField: "bemerkung",
   entityType: "vlan",
   entityLabel: "VLAN",
@@ -2622,6 +2793,8 @@ registerRecordType(app, {
     "warranty_until",
   ],
   dateFields: ["warranty_until"],
+  // IP-Adresse(n) v4/v6 oder „DHCP", MAC-Adresse(n) normalisiert auf AA:BB:CC:DD:EE:FF.
+  fieldTypes: [["ip_adresse", "ipList"], ["mac_adresse", "macList"]],
   encryptedField: "passwort",
   entityType: "general_device",
   entityLabel: "Gerät",
@@ -2714,17 +2887,11 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
     [req.params.id]
   );
   if (rows.length === 0) return res.status(404).json({ error: "Gerät nicht gefunden" });
-  const device = rows[0];
-
-  if (!perms.canViewSecrets) {
-    device.passwort = "";
-    device.username = "";
-  } else if (device.passwort) {
-    // decryptIfAllowed statt decryptField: die Rechteprüfung steht schon im if darüber, aber die
-    // Reveal-Auditierung (AP-7) hängt an decryptIfAllowed — ein direkter decryptField-Aufruf wäre
-    // genau die eine Stelle, an der ein aufgedecktes Passwort keine Spur hinterließe.
-    device.passwort = decryptIfAllowed(req, device.passwort, fieldAad("general_devices", "passwort", device.customer_id));
-  }
+  // Das Passwort nur als has_secret — der Wert kommt über POST /api/general-devices/:id/reveal
+  // (secret-routes.js, Recht + Verlaufseintrag je Abruf). Den Benutzernamen sieht weiterhin nur,
+  // wer Passwörter sehen darf.
+  const device = maskSecret(rows[0], "passwort");
+  if (!perms.canViewSecrets) device.username = "";
 
   const [relations, tags, audit, metrics, suggestions, liveInventory] = await Promise.all([
     // Beide Richtungen (Auftrag Punkt 6): „versorgt" sind die selbst erfassten Beziehungen,
@@ -4437,6 +4604,15 @@ setInterval(async () => {
   } catch (err) {
     console.error("Papierkorb aufräumen fehlgeschlagen:", err.message);
   }
+  // Passwort-Historie: frühere Fassungen eines endgültig gelöschten Datensatzes gehen mit
+  // (lib/secret-history.js purgeOrphans) — nach purgeTrash, damit ein eben abgelaufener
+  // Papierkorb-Eintrag seine Fassungen im selben Lauf mitnimmt.
+  try {
+    const removed = await secretHistory.purgeOrphans(pool);
+    if (removed) console.log(`Passwort-Historie aufgeräumt: ${removed} Fassung(en)`);
+  } catch (err) {
+    console.error("Passwort-Historie aufräumen fehlgeschlagen:", err.message);
+  }
   try {
     const out = await rmmMonitor.runRetention(pool);
     const purged = await purgeDeletedCustomers();
@@ -4734,7 +4910,7 @@ app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
         req.params.id,
       ]);
       if (rows.length > 0) {
-        serverItem = { ...rows[0], passwort: decryptIfAllowed(req, rows[0].passwort, fieldAad("general_devices", "passwort", req.params.id)) };
+        serverItem = maskSecret(rows[0], "passwort");
         serverDeviceId = String(rows[0].id);
       }
     } else {
@@ -4757,7 +4933,8 @@ app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
           location_id: deviceLocationId,
         },
         actor,
-        "Import via Windows-Server-Export"
+        "Import via Windows-Server-Export",
+        { lenient: true }
       );
       serverDeviceId = String(serverItem.id);
     }
@@ -4781,7 +4958,8 @@ app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
         linked_general_device_id: serverDeviceId,
       },
       actor,
-      "Import via Windows-Server-Export"
+      "Import via Windows-Server-Export",
+      { lenient: true }
     );
     createdUsers.push(item);
   }
@@ -4809,7 +4987,8 @@ app.post("/api/customers/:id/windows-import/commit", async (req, res) => {
         location_id: deviceLocationId,
       },
       actor,
-      "Import via Windows-Server-Export"
+      "Import via Windows-Server-Export",
+      { lenient: true }
     );
     createdComputers.push(item);
   }
@@ -5248,7 +5427,7 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
         req.params.id,
       ]);
       if (rows.length > 0) {
-        serverItem = { ...rows[0], passwort: decryptIfAllowed(req, rows[0].passwort, fieldAad("general_devices", "passwort", req.params.id)) };
+        serverItem = maskSecret(rows[0], "passwort");
         serverDeviceId = String(rows[0].id);
       }
     } else {
@@ -5271,7 +5450,8 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
           location_id: deviceLocationId,
         },
         actor,
-        "Import via kombinierten Geräte-Import"
+        "Import via kombinierten Geräte-Import",
+        { lenient: true }
       );
       serverDeviceId = String(serverItem.id);
     }
@@ -5305,7 +5485,8 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
         linked_general_device_id: "",
       },
       actor,
-      "Import via kombinierten Geräte-Import"
+      "Import via kombinierten Geräte-Import",
+      { lenient: true }
     );
     createdUsers.push(item);
   }
@@ -5397,7 +5578,8 @@ app.post("/api/customers/:id/combined-import/commit", async (req, res) => {
         location_id: d.location_id || deviceLocationId,
       },
       actor,
-      `Import via kombinierten Geräte-Import (${sourcesLabel})`
+      `Import via kombinierten Geräte-Import (${sourcesLabel})`,
+      { lenient: true }
     );
     createdDevices.push(item);
     touchedByName.set(String(item.name || "").toLowerCase(), item.id);
@@ -5562,6 +5744,10 @@ registerRecordType(app, {
   taggable: "license",
 });
 
+// Passwort-Einzelabruf + Passwort-Historie (secret-routes.js) — erst hier, weil die Routen je
+// geheimem Datensatztyp aus der jetzt gefüllten RECORD_TYPE_REGISTRY entstehen.
+secretRoutes.register(app, { pool, requirePermission, logAudit, currentUser, registry: RECORD_TYPE_REGISTRY, rateLimit });
+
 // Papierkorb-Routen (Migration 021, Spezifikation Runde 3 §4.2): einmal registriert, nachdem alle
 // fünf registerRecordType()-Aufrufe RECORD_TYPE_REGISTRY gefüllt haben — die relationType-Zuordnung
 // (a_type/b_type-Wert aus relations, z. B. access_credentials→"credential") lebt in trash.js selbst
@@ -5667,9 +5853,28 @@ app.post(`/api/customers/:id/bulk-import/:urlSegment/commit`, async (req, res) =
   const actor = currentUser(req);
   // Datumsfelder aller Zeilen VOR dem ersten INSERT prüfen (Tiefen-Audit A1, Befund 1): ein
   // unmögliches Datum in Zeile 40 soll nicht 39 geschriebene Zeilen hinterlassen.
+  // Eindeutige Felder (VLAN-ID) ebenso vorab: gegen den Bestand UND innerhalb der Datei — sonst
+  // bräche der Import an der zweiten „VLAN 10" mitten im Lauf ab (Sicherheits-Review doku-passwort).
+  const seenUnique = new Map();
   for (let i = 0; i < rows.length; i++) {
     try {
-      validateRecordDates(target.rt, rows[i]);
+      validateRecordFields(target.rt, rows[i]);
+      const merged = { ...rows[i], ...target.defaults };
+      const uniqueValues = {};
+      for (const f of target.rt.uniqueFields || []) {
+        const kind = target.rt.fieldKinds[f];
+        const v = kind ? typedFieldValue(f, kind, merged[f]) : String(merged[f] ?? "").trim();
+        if (v === "") continue;
+        const key = `${f}:${v}`;
+        if (seenUnique.has(key)) {
+          const err = new Error(`${TYPED_FIELD_LABELS[f] || f} ${v} steht schon in Zeile ${seenUnique.get(key)} dieser Datei.`);
+          err.status = 400;
+          throw err;
+        }
+        seenUnique.set(key, i + 1);
+        uniqueValues[f] = v;
+      }
+      await assertUniqueInCustomer(target.rt, req.params.id, uniqueValues, null);
     } catch (err) {
       if (err && err.status === 400) return res.status(400).json({ error: `Zeile ${i + 1}: ${err.message}` });
       throw err;
@@ -7009,7 +7214,10 @@ app.get("/api/customers/:id/export-all", rateLimit.perUser(3, "export", currentU
       entityType: "customer",
       entityName: customer.name,
       action: "exported",
-      detail: `Alles exportieren (IT-Dokumentation + ${rackBuffers.length} Schrank-PDF${rackBuffers.length === 1 ? "" : "s"})`,
+      // „mit Passwörtern" (Paket doku-passwort): der Export ist der einzige Weg, auf dem alle
+      // Passwörter eines Kunden auf einmal herauskommen — er braucht doku.export (permission-gates)
+      // und zeigt Klartext nur mit doku.secrets; der Verlauf sagt, welcher der beiden Fälle es war.
+      detail: `${getPermissions(req).canViewSecrets ? "Export mit Passwörtern" : "Export ohne Passwörter"}: Alles exportieren (IT-Dokumentation + ${rackBuffers.length} Schrank-PDF${rackBuffers.length === 1 ? "" : "s"})`,
       actor: currentUser(req),
     });
   } catch (err) {
@@ -7107,6 +7315,43 @@ assetsRoutes.register(app, {
 
 // --- Fristen-Erinnerungen: Fristart-Vorgaben + Frist-Überschreibungen (Welle 3, Paket I) -------
 require("./deadline-reminder-routes").register(app, { pool, logAudit, currentUser, isAdminReq });
+
+// --- Microsoft 365 (Tiefe-Runde, Paket M365): Abgleich über settings, nur Vorschläge -----------
+// createRecord legt über denselben Weg wie die Oberfläche an (insertRecordRow: Verschlüsselung,
+// Verlauf) — der Import schreibt it_users/licenses ausschließlich, wenn ein Mensch übernimmt.
+{
+  const m365 = require("./lib/m365-sync");
+  const settingsM365 = m365.createSettingsM365Client();
+  const m365Sync = m365.createM365Sync({ pool, settings: settingsM365, logAudit });
+  require("./m365-routes").register(app, {
+    pool, requirePermission, hasPermission, logAudit, currentUser, sync: m365Sync, settings: settingsM365,
+    createRecord: async (req, urlSegment, customerId, body, detail) => {
+      const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === urlSegment);
+      return insertRecordRow(req, rt, customerId, await customerNameOf(customerId), body, currentUser(req), detail);
+    },
+    // Ändern auf demselben Weg wie PATCH /api/<typ>/:id: nur Felder des Datensatztyps (nie das
+    // verschlüsselte), Datumsfelder über dateFieldValue, derselbe Verlaufseintrag "updated".
+    updateRecord: async (req, urlSegment, id, fields, detail) => {
+      const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === urlSegment);
+      const existing = (await pool.query(`SELECT * FROM ${rt.table} WHERE id = $1`, [id])).rows[0];
+      if (!existing) return null;
+      const keys = Object.keys(fields).filter((f) => rt.fields.includes(f) && f !== rt.encryptedField);
+      if (!keys.length) return existing;
+      const values = keys.map((f) => (rt.dateFields.includes(f) ? dateFieldValue(f, fields[f], DATE_FIELD_LABELS[f]) : String(fields[f] ?? "").trim()));
+      const { rows } = await pool.query(
+        `UPDATE ${rt.table} SET ${keys.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${keys.length + 1} RETURNING *`,
+        [...values, id]
+      );
+      await logAudit(pool, {
+        customerId: existing.customer_id, customerName: await customerNameOf(existing.customer_id),
+        entityType: rt.entityType, entityName: rows[0][rt.nameField] || rt.entityLabel,
+        action: "updated", detail, actor: currentUser(req),
+      });
+      return rows[0];
+    },
+  });
+  m365Sync.start();
+}
 
 // --- Werkzeuge: IP-Plan, Reifegrad, Notfallblatt, Checklisten (Spec Runde 3 §6) -----------------
 // Wie die beiden Router darüber: Rechte, Verlauf und Entschlüsselung kommen von hier herein, damit

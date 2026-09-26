@@ -14,7 +14,8 @@ const {
 const { OWNER_SQL } = require("./assets-routes");
 
 const FRISTART_RE = /^asset:(\d+)$/;
-const KNOWN_KINDS = new Set(["asset", "license", "credential"]);
+// m365: Verlängerung eines Microsoft-365-Abonnements (M365-Import, Migration 037).
+const KNOWN_KINDS = new Set(["asset", "license", "credential", "m365"]);
 
 function register(app, { pool, logAudit, currentUser, isAdminReq }) {
   // Wie requireAdmin in documents-routes.js: eine Fristart-Vorgabe wirkt bei allen Kunden, deshalb
@@ -48,6 +49,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq }) {
     const base = [
       { fristart: "license", label: "Lizenzen", icon: "file-text" },
       { fristart: "credential", label: "Zugangsdaten-Erneuerung", icon: "lock" },
+      { fristart: "m365", label: "Microsoft-365-Verlängerungen", icon: "file-text" },
       ...types.rows.map((t) => ({ fristart: fristartKey("asset", t.id), label: t.name, icon: t.icon })),
     ];
     const items = base.map((f) => {
@@ -67,7 +69,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq }) {
   app.put("/api/fristen/einstellungen/:fristart", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const fristart = String(req.params.fristart || "");
-    if (fristart !== "license" && fristart !== "credential" && !FRISTART_RE.test(fristart)) {
+    if (fristart !== "license" && fristart !== "credential" && fristart !== "m365" && !FRISTART_RE.test(fristart)) {
       return res.status(400).json({ error: "Unbekannte Fristart." });
     }
     const m = FRISTART_RE.exec(fristart);
@@ -118,7 +120,7 @@ function register(app, { pool, logAudit, currentUser, isAdminReq }) {
     const recordId = Number(req.body.recordId);
     if (!Number.isInteger(recordId) || recordId < 1) return res.status(400).json({ error: "Ungültiger Datensatz." });
     const fieldKey = String(req.body.fieldKey || "").trim().slice(0, 64) ||
-      (kind === "license" ? "ablaufdatum" : kind === "credential" ? "rotation" : "");
+      (kind === "license" ? "ablaufdatum" : kind === "credential" ? "rotation" : kind === "m365" ? "verlaengerung" : "");
     if (!fieldKey) return res.status(400).json({ error: "Feldschlüssel fehlt." });
 
     const owner = await pool.query(OWNER_SQL[kind], [recordId]);

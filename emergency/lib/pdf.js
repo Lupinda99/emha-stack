@@ -166,16 +166,23 @@ function numberedLines(doc, text, { fontSize = 9, gap = 2 } = {}) {
 // `branding`: { company, customer, companyName } — wie lib/stack-branding.js' load() liefert, plus
 // dem Firmennamen aus der Umgebung (emergency hat keine eigene Kopie von lib/stack-mail.js). Fehlt
 // beides (kein settings/customers erreichbar), bleibt das Kopfband trotzdem lesbar — nur ohne Logo.
-async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, revisions, scenarioKindLabel, branding }) {
+// `releaseNote` (E1): Freigabestatus auf dem Deckblatt — „Freigegebene Fassung v3 …“ oder
+// „Entwurf — geändert seit Freigabe …“. `standDate`: bei einer festgeschriebenen Fassung deren
+// Freigabezeitpunkt statt „heute“.
+async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, revisions, scenarioKindLabel, branding, releaseNote = "", standDate = null }) {
   const doc = pdfNewDoc();
   doc.stackBranding = branding || null;
   const bufferPromise = pdfToBuffer(doc);
-  const today = new Date().toLocaleDateString("de-DE");
+  const today = (standDate || new Date()).toLocaleDateString("de-DE");
 
   // --- Deckblatt ---
   pdfHeaderBand(doc, "IT-Notfallhandbuch", customer.name);
   doc.moveDown(1);
   doc.font("Body-Bold").fontSize(11).fillColor(PDF_TEXT).text(`Stand: ${today}`);
+  if (releaseNote) {
+    doc.x = PDF_MARGIN;
+    doc.font("Body").fontSize(9.5).fillColor(PDF_MUTED).text(releaseNote, { width: doc.page.width - PDF_MARGIN * 2 });
+  }
   doc.moveDown(0.6);
   const coverRows = [
     ["Version", meta.version || "—"],

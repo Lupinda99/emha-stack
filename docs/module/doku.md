@@ -179,6 +179,45 @@ Was sich am 22.09.2026 dafür geändert hat:
 - **Aufgedeckte Passwörter hinterlassen eine Spur**: jeder erfolgreiche Reveal schreibt
   `secret-revealed` in den Änderungsverlauf, mit Tabelle, Feld und Kunde — **nie** mit dem Wert.
   Entprellt je Anfrage, damit eine Listenansicht eine Zeile erzeugt statt dreißig.
+- **Passwort-Einzelabruf** (Paket doku-passwort, 2026-09-26, Tiefen-Audit A1 P1): keine Listen-,
+  Detail- oder Schreibantwort enthält mehr ein Passwort. Statt des Werts steht `has_secret`
+  (`secret-routes.js` `maskSecret`, für die Datensatztypen `publicRecord` in `server.js`). Den
+  Klartext liefert nur `POST <datensatz>/reveal` mit Rumpf `{ purpose: "reveal" | "copy" | "edit" }`
+  — für `/api/{access-credentials,general-devices,users,licenses,wlans}/:id` und
+  `/api/locations/:id/network-overview`. Recht `doku.secrets` (sonst 403 + Verlaufseintrag
+  „denied"), 60 Abrufe je Nutzer und Minute, `Cache-Control: no-store`, je Abruf ein
+  Verlaufseintrag `secret-revealed` bzw. `secret-copied` mit Datensatz und Feld (nie dem Wert),
+  bei Geräten mit `device_id`, bei WLAN/Netzwerkübersicht mit `location_id`. Die Schreibsperre für
+  `doku-readonly` lässt diese POSTs durch (`isRevealPath`), der Same-Origin-Schutz nicht.
+  Oberfläche: Auge/Kopieren laden per Klick nach; im Bearbeiten-Dialog bleibt das Feld leer
+  („unverändert") und wird nur mitgeschickt, wenn es angefasst wurde (`secretBodyValue`).
+  `decryptIfAllowed` gibt es nur noch in den Exporten (IT-Dokumentation-PDF, Notfallblatt);
+  `secret-exposure.test.js` hält das am Quelltext fest. Der Assistent bekam nie Passwörter
+  (`buildAssistantContext` liest keine Geheimnis-Spalte) und liest Listen jetzt ohnehin maskiert.
+  „Alles exportieren" schreibt „Export mit Passwörtern" bzw. „ohne Passwörter" in den Verlauf.
+  Nachzug Sicherheits-Review: ein geleertes Feld, das mit gespeichertem Passwort startete, gilt als
+  unverändert — Löschen nur über „Passwort entfernen" mit Rückfrage. WLAN-QR-Code und
+  BitLocker/LAPS-Abruf teilen den Zähler `secret-reveal` und senden `no-store`;
+  `device-secrets` steht im Papierkorb-Kundenschutz. Eine frühere Fassung eines endgültig
+  gelöschten Datensatzes ist sofort 404 (`parentExists`). Der Excel-Import prüft die VLAN-ID-
+  Eindeutigkeit (Bestand und innerhalb der Datei) vorab.
+- **Passwort-Historie** (Migration `036_secret_history.sql`, `lib/secret-history.js`): beim Ändern
+  wandert das alte Chiffrat unverändert (gleiche AAD `table:field:customer`) nach
+  `secret_history`, in derselben Transaktion wie das UPDATE; höchstens 10 Fassungen je Datensatz
+  und Feld. `GET <datensatz>/secret-history` liefert nur Zeitpunkt und Person,
+  `POST /api/secret-history/:id/reveal` den Wert (gleiche Regeln wie oben). Papierkorb: die
+  Fassungen bleiben, solange der Datensatz (oder sein Standort) im Papierkorb liegt;
+  `purgeOrphans()` im stündlichen Aufräumen entfernt sie, sobald beides weg ist. Kundenübernahme
+  schlüsselt sie um (`rekeyForTakeover`), endgültiges Löschen des Kunden nimmt sie per CASCADE mit.
+  Nebenbei: `last_rotated_at` stempelt nur noch ein wirklich geändertes Passwort.
+- **Feldprüfung** (`lib/field-validate.js` `validateField`): `general_devices.ip_adresse`
+  (IPv4/IPv6-Liste oder „DHCP"), `mac_adresse` (normalisiert `AA:BB:CC:DD:EE:FF`),
+  `vlans.vlan_id` (1–4094, eindeutig je Kunde), in der Netzwerkübersicht `oeffentliche_ip`,
+  `gateway` (genau eine IP), `ip_adressbereich` (CIDR, Hostbits abgelehnt mit Vorschlag), `dns`
+  (IP oder Hostname). Ablehnend vor dem Schreiben (400); ein unverändert zurückgeschickter Altwert
+  bleibt stehen. Die Maschinen-Importe (Windows-Server, kombinierter Geräte-Import) übernehmen eine
+  nicht prüfbare IP/MAC als Rohtext (`insertRecordRow(..., { lenient: true })`), statt mitten im
+  Lauf abzubrechen; der Excel-Import prüft alle Zeilen vorab.
 - **`rmm.view`** wird jetzt auch an den sechs zuvor ungeprüften Leserouten verlangt
   (`/api/agent/info`, `/api/agent/download/:kind`, `/api/customers/:id/agents`, `/api/rmm/flags`,
   `/api/agents/:id/commands`, `/api/rmm/agent-versions`). Heute ohne praktische Wirkung — jeder
@@ -946,6 +985,45 @@ Gesamt-ZIP, Notfallblatt (beide Fassungen), Netzwerkplan SVG/PDF, Asset-CSV und 
 PDF/MD; die Menüeinträge erscheinen nur mit dem Recht. `lib/permission-gates.test.js` hält die
 Listen vollständig (jede `app.delete`- und Export-Route).
 
+## Microsoft 365 / Entra-Import (seit 26.09.2026, Tiefe-Runde Paket M365)
+
+Benutzer, Lizenzen, MFA-Stand und Admin-Rollen je Kunde aus dessen Microsoft-365-Tenant.
+Einrichtung (App-Registrierung, Zustimmung je Kunde): [../betrieb/m365.md](../betrieb/m365.md).
+
+- **Quelle**: settings liefert über `GET /api/internal/m365/tenants` und
+  `…/tenants/<id>/snapshot` einen normalisierten Schnappschuss (Auth `M365_SYNC_SECRET`, nur
+  settings und doku). doku kennt keine Microsoft-Zugangsdaten.
+- **Ablage** (Migration `037_m365.sql`): `m365_tenants` (Kunde über `customers.central_id`,
+  `connected`, `mfa_source`, letzter Lauf/Fehler), `m365_users` (UPN, aktiv, Typ, MFA
+  `registered|not_registered|unknown`, Methoden, Rollen, letzte Anmeldung, `it_user_id`,
+  `removed_in_tenant_at`), `m365_subscriptions` (SKU, gekauft/zugewiesen, Verlängerung,
+  `license_id`), `m365_user_licenses`, `m365_sync_runs`, `m365_suggestions`. Die
+  CHECK-Bedingungen der Fristen-Erinnerungen kennen die Art `m365`.
+- **Nie still überschreiben**: der Abgleich (`lib/m365-sync.js`) schreibt nur in die
+  `m365_*`-Tabellen. `lib/m365-match.js` rechnet Vorschläge: `benutzer_neu` (aktiv +
+  lizenziert, nicht dokumentiert), `benutzer_verknuepfen` (gleiche Adresse),
+  `benutzer_offboarding` (verknüpft und im Tenant deaktiviert/gelöscht, schreibt nichts),
+  `lizenz_neu`, `lizenz_aenderung` (gekaufte Menge/Verlängerung, gleichnamige Lizenz
+  verknüpfen). Ignoriert bleibt ignoriert bis sich der Fingerabdruck ändert; nicht mehr
+  zutreffende offene Vorschläge werden `superseded`. Übernehmen legt über `insertRecordRow`
+  an (Verlauf, Verschlüsselung wie in der Oberfläche) und prüft vorher, ob die Lage noch stimmt
+  (sonst 409).
+- **Wann**: täglich ab 03:00 Berlin (Takt 15 min, Advisory-Lock 7757, Merker in
+  `m365_sync_runs`) und `POST /api/customers/:id/m365/sync`. Ein scheiternder Tenant hält die
+  übrigen nicht auf; Fehler stehen am Tenant und im Lauf. Ein in settings getrennter Tenant wird
+  `connected = false`, die Daten bleiben. Wechselt ein Tenant den Kunden, gehen seine Daten mit
+  der alten Tenant-Zeile.
+- **Oberfläche** (`public/m365-ui.js`): Reiter Benutzer mit Abschnitt „Microsoft 365
+  (synchronisiert)“ (Status, MFA, Lizenzen, Rollen, letzte Anmeldung, Filter ohne MFA /
+  deaktiviert aber lizenziert / Gäste / Admins / gelöscht, Vorschläge, Protokoll), Reiter
+  Lizenzen & Verträge mit den Abonnements, Kachel „MFA x/y“ in der Kunden-Übersicht,
+  Verlängerungen in `#/ablauf` (Art „nur Microsoft-365-Verlängerungen“) und in den
+  Fristen-Erinnerungen (Fristart `m365`).
+- **API**: `GET /api/customers/:id/m365` (ohne eigenes Recht), `POST
+  /api/customers/:id/m365/sync`, `POST /api/m365/suggestions/:id/accept|ignore` (Recht
+  `doku.m365`, im Gruppenmodell am Schreibrecht).
+- **Tests**: `lib/m365-match.test.js` (rein), `m365-db.test.js` (Wegwerf-Datenbank, `TEST_DB=1`).
+
 ## Öffentliche Pfade und was sie preisgeben
 
 - `/healthz`, `/readyz` — Betriebszustand, keine Daten.
@@ -1007,6 +1085,7 @@ zuordnen. Geplant ist je Techniker ein eigener, nicht administrativer MeshCentra
 | `CUSTOMERS_INTERNAL_SECRET` | Geheimnis für den Kundenstamm-Abgleich; fehlt es, ist der Abgleich komplett aus |
 | `TICKETS_URL`, `STATUS_URL`, `KNOW_URL` | Basisadressen für die Geräteakte-Karten Tickets/Überwachung/Wissen, Vorgabe `http://tickets:3000`/`http://status:3000`/`http://know:3000` — dasselbe `CUSTOMERS_INTERNAL_SECRET` dient hier als Header |
 | `ANTHROPIC_API_KEY` | Assistent-Widget |
+| `M365_SYNC_SECRET` | Geheimnis für settings' `/api/internal/m365/*` (Microsoft-365-Abgleich); leer = Abgleich aus |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `PORT` | Standard 3000 |
 

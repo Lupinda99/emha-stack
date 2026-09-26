@@ -376,6 +376,9 @@ services:
       # den woechentlichen Fristen-Digest (notify doku.deadlines_weekly).
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
+      # Microsoft-365-Abgleich (settings /api/internal/m365/*): EIGENES Geheimnis, nur settings + doku.
+      # Leer = Abgleich aus (fail-closed), siehe docs/betrieb/m365.md.
+      M365_SYNC_SECRET: ${M365_SYNC_SECRET:-}
       PGHOST: postgresql
       PGUSER: doku
       PGPASSWORD: ${DOKU_PG_PASS}
@@ -855,6 +858,9 @@ services:
       # doku prüft seine /api/internal/customers/*-Routen ebenfalls dagegen.
       DOKU_URL: http://doku:3000
       INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
+      # Zentraler Mail-Konnektor (settings), Client lib/stack-mail.js — Prüf-Erinnerungen.
+      SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
       PUBLIC_BASE_URL: https://emergency.${DOMAIN}
     volumes:
       - emergency_data:/data
@@ -903,6 +909,10 @@ services:
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY}
       SETTINGS_ENCRYPTION_KEYS_RETIRED: ${SETTINGS_ENCRYPTION_KEYS_RETIRED:-}
       AUTHENTIK_SETTINGS_TOKEN: ${AUTHENTIK_SETTINGS_TOKEN:-}
+      # Microsoft 365 (Einstellungen -> Microsoft 365): M365_SYNC_SECRET oeffnet NUR /api/internal/m365/*
+      # (kennt ausser settings nur doku), M365_DEMO=1 erzwingt Demo-Daten statt Microsoft.
+      M365_SYNC_SECRET: ${M365_SYNC_SECRET:-}
+      M365_DEMO: ${M365_DEMO:-0}
       AUTHENTIK_API_URL: http://authentik-server:9000
       TICKETS_URL: http://tickets:3000
       # Reiter „Werkzeuge": Kundenstamm-Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) ueber

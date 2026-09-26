@@ -832,6 +832,16 @@ button.summary-row:hover { background: var(--accent-wash); }
 .doku-subsection-hint { margin: 0 0 var(--space-3); max-width: 70ch; }
 .doku-subsection-foot { margin: var(--space-3) 0 0; }
 
+/* Microsoft 365 (synchronisiert, m365-ui.js) — steht in einem eigenen Mount unter der Liste, deshalb
+   die Trennlinie hier statt über `.doku-subsection + .doku-subsection`. */
+.m365-section { margin-top: var(--space-6); padding-top: var(--space-5); border-top: 1px solid var(--border); display: grid; gap: var(--space-3); }
+.m365-section .small { font-size: var(--fs-xs); }
+.m365-section .nowrap { white-space: nowrap; }
+.m365-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
+.m365-sub { font-size: var(--fs-base); margin: 0; }
+.m365-suggestion-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.m365-suggestion { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-subtle); }
+
 /* Kurzliste der VLANs im Netzwerk-Reiter. Gepflegt werden sie auf ihrer eigenen
    Seite — hier steht nur, welche es gibt. */
 .vlan-summary { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -1894,3 +1904,9 @@ a.tab-btn { display: inline-flex; align-items: center; }
 @media (prefers-reduced-motion: reduce) {
   .netplan-node.is-highlighted { animation: none; }
 }
+
+/* Passwort-Historie im Bearbeiten-Dialog (Paket doku-passwort): Zeitpunkt/Person links, maskierter
+   Wert mit Auge/Kopieren rechts; auf dem Handy untereinander. Aufklappen über shared `.fold`. */
+.secret-history { margin-top: var(--space-2); }
+.secret-history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.secret-history-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }

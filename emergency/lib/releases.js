@@ -1,0 +1,79 @@
+// Freigabe mit festgeschriebenem Versionsstand (Tiefe-Runde 2026-09-26, Paket E1). Reine Logik,
+// kein I/O: was zum Inhalt eines Notfallhandbuchs gehört (und damit eine Freigabe „veralten“
+// lässt), die Prüfsumme darüber und der Freigabestatus.
+//
+// Zum Inhalt zählt alles, was auf Karte und Handbuch steht — Kontakte, Systeme, Szenarien,
+// Kundenanschrift, „Gültig bis“, Aufbewahrungsort und Einleitung. NICHT dazu zählen die Felder,
+// die die Freigabe selbst beschreibt (Version, Freigegeben durch) und das Datum der letzten Prüfung:
+// eine Prüfung ohne Änderung macht eine Freigabe nicht ungültig.
+"use strict";
+
+const crypto = require("crypto");
+
+const CONTACT_FIELDS = ["role", "name", "phone", "phone_alt", "email", "availability", "is_primary"];
+const SYSTEM_FIELDS = ["name", "kind", "criticality", "location", "depends_on", "recovery_steps", "rto_hours", "rpo_hours", "backup_location", "notes"];
+const SCENARIO_FIELDS = ["kind", "title", "immediate_steps", "dont_do", "escalation"];
+const META_FIELDS = ["valid_until", "storage_note", "custom_intro"];
+
+function pick(row, fields) {
+  const out = {};
+  for (const f of fields) {
+    let v = row ? row[f] : null;
+    if (f === "is_primary") v = v ? 1 : 0;
+    out[f] = v === undefined || v === "" ? null : v;
+  }
+  return out;
+}
+
+// Reihenfolge zählt (Anrufliste, Wiederanlauf-Reihenfolge), deshalb in der geladenen Sortierung.
+function contentOf({ customer, contacts = [], systems = [], scenarios = [], meta = {} }) {
+  return {
+    customer: { name: customer ? customer.name : null, address: customer && customer.address ? customer.address : null },
+    contacts: contacts.map((c) => pick(c, CONTACT_FIELDS)),
+    systems: systems.map((s) => pick(s, SYSTEM_FIELDS)),
+    scenarios: scenarios.map((s) => pick(s, SCENARIO_FIELDS)),
+    meta: pick(meta, META_FIELDS),
+  };
+}
+
+function sha256(text) {
+  return crypto.createHash("sha256").update(text).digest("hex");
+}
+
+function contentHash(data) {
+  return sha256(JSON.stringify(contentOf(data)));
+}
+
+// latest: jüngste Freigabe-Zeile (oder null); currentHash: contentHash() des aktuellen Stands;
+// changesSince: Zahl der Protokolleinträge seit der Freigabe, die den Inhalt betreffen.
+function releaseStatus(latest, currentHash, changesSince = 0) {
+  if (!latest) return { released: false, current: false, latest: null, changesSince: 0 };
+  const current = latest.content_hash === currentHash;
+  return {
+    released: true,
+    current,
+    // Stimmt der Inhalt wieder mit der Freigabe überein (Änderung zurückgenommen), zählt nichts.
+    changesSince: current ? 0 : Math.max(1, changesSince),
+    latest: releaseRow(latest),
+  };
+}
+
+function releaseRow(r) {
+  return {
+    id: r.id,
+    versionNo: r.version_no,
+    versionLabel: r.version_label,
+    approvedBy: r.approved_by,
+    approvedOn: r.approved_on,
+    note: r.note,
+    releasedBy: r.released_by,
+    releasedAt: r.released_at,
+    sha256: r.snapshot_sha256,
+  };
+}
+
+function nextVersionLabel(versionNo) {
+  return `${versionNo}.0`;
+}
+
+module.exports = { contentOf, contentHash, releaseStatus, releaseRow, nextVersionLabel, sha256, CONTACT_FIELDS, SYSTEM_FIELDS, SCENARIO_FIELDS, META_FIELDS };

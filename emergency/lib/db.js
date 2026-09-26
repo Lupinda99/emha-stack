@@ -4,6 +4,7 @@
 const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3");
+const releases = require("./releases");
 
 const DATA_DIR = process.env.EMERGENCY_DATA_DIR || "/data";
 
@@ -139,6 +140,96 @@ const MIGRATIONS = [
           imported_by TEXT NOT NULL DEFAULT ''
         );
       `);
+    },
+  },
+  // Tiefe-Runde 2026-09-26 (Pakete E1/E2), nur ADD COLUMN und neue Tabellen:
+  //   - revisions.entity/entity_id/before_json/after_json: Änderungsprotokoll mit alten und neuen
+  //     Werten (Alteinträge behalten nur ihren Satz, die neuen Spalten bleiben dort NULL).
+  //   - handbook_releases: festgeschriebene Freigaben (Inhalt als JSON + SHA-256, Prüfsumme des
+  //     Inhalts zum Vergleich mit dem aktuellen Stand). Kein UNIQUE(customer_id, version_no): eine
+  //     Kundenzusammenführung hängt die Freigaben beider Kunden an einen (customers-sync refs).
+  //   - doku_import_keys: übernommener doku-Stand je Eintrag (Hinweis „N Änderungen offen“).
+  //   - reminder_log: welche Sammelmail schon verschickt wurde (einmal je Monat).
+  {
+    version: 4,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE revisions ADD COLUMN entity TEXT NOT NULL DEFAULT '';
+        ALTER TABLE revisions ADD COLUMN entity_id INTEGER;
+        ALTER TABLE revisions ADD COLUMN before_json TEXT;
+        ALTER TABLE revisions ADD COLUMN after_json TEXT;
+        CREATE TABLE IF NOT EXISTS handbook_releases (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          version_no INTEGER NOT NULL,
+          version_label TEXT NOT NULL,
+          approved_by TEXT NOT NULL,
+          approved_on TEXT,
+          note TEXT NOT NULL DEFAULT '',
+          released_by TEXT NOT NULL DEFAULT '',
+          released_at INTEGER NOT NULL,
+          content_hash TEXT NOT NULL,
+          snapshot_json TEXT NOT NULL,
+          snapshot_sha256 TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_handbook_releases_customer ON handbook_releases(customer_id, released_at);
+        CREATE TABLE IF NOT EXISTS doku_import_keys (
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          key TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          imported_at INTEGER NOT NULL,
+          imported_by TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (customer_id, key)
+        );
+        CREATE TABLE IF NOT EXISTS reminder_log (
+          key TEXT PRIMARY KEY,
+          sent_at INTEGER NOT NULL
+        );
+      `);
+    },
+  },
+  // Review feat/kre-tiefe: Altbestand mit „Freigegeben durch“ (vor der Freigabe-Funktion von Hand
+  // eingetragen) bekommt eine Alt-Freigabe mit dem aktuellen Stand und der gespeicherten Version,
+  // markiert als „übernommen“ — sonst fiele die Vollständigkeit aller bisher freigegebenen
+  // Handbücher mit dem neuen Punkt „Freigabe aktuell“ zurück. Nur Kunden ohne jede Freigabe.
+  {
+    version: 5,
+    up: (db) => {
+      const legacy = db
+        .prepare(
+          `SELECT c.*, m.version AS meta_version, m.approved_by AS meta_approved_by, m.last_reviewed_at AS meta_reviewed
+             FROM customers c JOIN handbook_meta m ON m.customer_id = c.id
+            WHERE trim(m.approved_by) <> ''
+              AND NOT EXISTS (SELECT 1 FROM handbook_releases r WHERE r.customer_id = c.id)`
+        )
+        .all();
+      const insert = db.prepare(
+        `INSERT INTO handbook_releases (customer_id, version_no, version_label, approved_by, approved_on, note, released_by, released_at, content_hash, snapshot_json, snapshot_sha256)
+         VALUES (?, 1, ?, ?, ?, ?, 'Übernahme', ?, ?, ?, ?)`
+      );
+      const now = Date.now();
+      for (const c of legacy) {
+        const customer = { id: c.id, name: c.name, address: c.address };
+        // Gleiche Sortierung und Felder wie server.js loadAll() — sonst wiche die Prüfsumme ab.
+        const data = {
+          contacts: db.prepare("SELECT * FROM contacts WHERE customer_id = ? ORDER BY order_index ASC, id ASC").all(c.id),
+          systems: db.prepare("SELECT * FROM systems WHERE customer_id = ? ORDER BY restart_order ASC, id ASC").all(c.id),
+          scenarios: db.prepare("SELECT * FROM scenarios WHERE customer_id = ? ORDER BY order_index ASC, id ASC").all(c.id),
+          meta: db.prepare("SELECT * FROM handbook_meta WHERE customer_id = ?").get(c.id),
+        };
+        const approvedOn = c.meta_reviewed ? new Date(c.meta_reviewed).toISOString().slice(0, 10) : null;
+        const snapshot = JSON.stringify({
+          customer: { name: c.name, address: c.address },
+          ...data,
+          revisions: [],
+          release: { versionNo: 1, versionLabel: c.meta_version || "1.0", approvedBy: c.meta_approved_by, approvedOn, note: "übernommen", releasedBy: "Übernahme", releasedAt: now },
+        });
+        insert.run(
+          c.id, c.meta_version || "1.0", c.meta_approved_by, approvedOn,
+          "übernommen — vor der Freigabe-Funktion eingetragen, Stand zum Zeitpunkt der Umstellung",
+          now, releases.contentHash({ customer, ...data }), snapshot, releases.sha256(snapshot)
+        );
+      }
     },
   },
 ];

@@ -2,7 +2,7 @@
 titel: Anmelden und bedienen
 teil: einstieg
 reihenfolge: 2
-kurz: Anmeldung mit zweitem Faktor, Kontomenü, Navigation, Suche mit Strg+K, Kundenauswahl und Zeilenmenüs.
+kurz: Anmeldung mit zweitem Faktor, Kontomenü, Navigation, Suche mit Strg+K, die Glocke mit „Heute“ und Posteingang, Kundenauswahl und Zeilenmenüs.
 ---
 
 # Anmelden
@@ -31,7 +31,7 @@ Oben rechts, der Kreis mit deinem Anfangsbuchstaben. Das Menü ist in jeder App 
 - **Profil bearbeiten**: Adresse, Telefonnummern und deine Visitenkarte mit QR-Code
   ([Mein Profil](app:profile)).
 - **Einstellungen**: dort legst du unter „Mein Konto“ fest, bei welchen Ereignissen du eine
-  E-Mail bekommst, und siehst unter „Meine Rechte“, was du darfst.
+  E-Mail bekommst und welche in der Glocke landen, und siehst unter „Meine Rechte“, was du darfst.
 - **Passwort ändern**
 - **Admin-Panel**: nur für Administratoren, die Benutzerverwaltung der Anmeldung selbst.
 - **Handbuch**: dieses Handbuch.
@@ -57,6 +57,43 @@ Suchfeld.
 die **globale Suche**. Sie findet Apps, Kunden und Treffer aus Tickets, Dokumentation, Wissen und
 den anderen angebundenen Apps. Mit den Pfeiltasten auswählen, mit <kbd>Enter</kbd> öffnen. Du
 findest nur, was du auch sehen darfst.
+
+# Glocke: Heute und Posteingang
+
+Neben der Suche sitzt in jeder App eine **Glocke**. Die Zahl daran zählt, was dich gerade angeht:
+ungelesene Meldungen plus alles, was überfällig oder heute fällig ist. Ist etwas überfällig, steht
+ein Ausrufezeichen vor der Zahl. Ein Klick (oder <kbd>Alt</kbd> + <kbd>Umschalt</kbd> +
+<kbd>N</kbd> aus jeder App) öffnet ein Fenster mit zwei Reitern:
+
+- **Heute**: alles, was fällig ist oder in den nächsten 48 Stunden fällig wird, quer über alle
+  Apps und nach Fälligkeit sortiert: gerissene oder bald reißende SLA-Fristen aus dem Service
+  Desk, ablaufende Lizenzen, Garantien und Zugangsdaten aus der Dokumentation, offene RMM- und
+  Monitoring-Alarme, überfällige Runbook-Durchläufe, fällige Prüfungen von Notfallkarten und
+  Wissenseinträgen. Gruppiert in *Überfällig*, *Heute fällig* und *Nächste 48 Stunden*. Oben
+  filterst du auf **Meine** (was dir zugewiesen ist) oder, wenn ein Kunde gewählt ist, auf diesen
+  Kunden.
+- **Posteingang**: persönliche Meldungen, etwa „Ticket mir zugewiesen“, „Kunde hat geantwortet“,
+  ein RMM-Alarm aus deinem Bereich oder Aktivität an deiner Freigabe. Neue Meldungen tragen
+  „● Neu“; ein Klick auf die Meldung öffnet sie und markiert sie als gelesen.
+
+Jeder Eintrag in „Heute“ hat drei Knöpfe:
+
+- **Öffnen** (bzw. „Ticket öffnen“, „Alarm öffnen“) führt direkt in die App. Erledigt wird dort,
+  zum Beispiel das Ticket beantworten oder den Alarm im RMM bestätigen. Manche Einträge bringen
+  weitere Sprungziele der App mit.
+- **Quittieren** heißt „gesehen, kümmere mich“. Der Eintrag verschwindet aus deiner Liste, nur aus
+  deiner. Wird er schlimmer (aus „SLA läuft bald ab“ wird „SLA überschritten“) oder verschiebt sich
+  die Frist, taucht er wieder auf.
+- **Zurückstellen** blendet ihn für **1 Stunde**, bis **morgen 8 Uhr** oder bis **nächste Woche**
+  (Montag 8 Uhr) aus.
+
+Quittierte und zurückgestellte Einträge stehen eingeklappt unter der Liste. Dort holst du sie mit
+einem Klick zurück.
+
+> [!hinweis] Welche Ereignisse im Posteingang landen, stellst du unter
+> [Einstellungen](app:settings) → Mein Konto in der Spalte „In der App“ ein. Zuweisungen,
+> Kundenantworten, SLA-Warnungen und Alarme sind von Anfang an eingeschaltet. Die Glocke im
+> Service Desk selbst (Meldungen zu beobachteten Tickets) gibt es weiterhin.
 
 # Kunde wählen
 

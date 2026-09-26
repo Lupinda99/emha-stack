@@ -49,6 +49,42 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   noch nicht überschrittenen Fristen um die Pausendauer verschoben und gespeichert (Verlauf „SLA-Uhr
   angehalten“/„läuft wieder“). Anzeige „‖ pausiert“, SLA-Wachen und Console-Hinweis „läuft bald
   ab“ überspringen pausierte Tickets; Prioritäts- und Vertragswechsel behalten die Pausenzeit.
+- **shared/customers** Glocke in der App-Shell (neben der Suche, `Alt+Umschalt+N`): Reiter
+  **„Heute"** mit allem, was überfällig, heute oder in den nächsten 48 h fällig ist, quer über alle
+  Apps und nach Fälligkeit sortiert (SLA, Fristen/Lizenzen/Garantien, RMM- und Monitoring-Alarme,
+  Runbook-Durchläufe, Prüfungen), mit Öffnen, Quittieren und Zurückstellen (1 h / morgen 8 Uhr /
+  nächste Woche) als Nutzerzustand; Reiter **„Posteingang"** mit persönlichen Meldungen,
+  gelesen/ungelesen. Zähler = ungelesen + überfällig + heute fällig. Neue Routen
+  `/api/console/today|bell|inbox|inbox/read|attention/state`, intern `POST /api/internal/inbox`
+  (nur settings). Migration customers 11 (`inbox_items`, `attention_state`).
+- **Vertrag 2.3** für Attention-Einträge: optionale Felder `dueAt`, `kind`, `actions[]`; geliefert
+  von tickets, doku, status, runbooks, emergency und know.
+- **settings** Kanal „In der App" je Ereignis neben E-Mail (Mein Konto und Vorgaben), Standard an
+  für Zuweisungen, Kundenantworten, SLA und Alarme; `/api/internal/notify` füllt den Posteingang.
+- **settings/doku** Microsoft-365-/Entra-Import je Kunde (Tiefe-Runde, Paket M365): eine
+  mandantenfähige App-Registrierung in **Einstellungen → Microsoft 365** (Client-ID, Zertifikat
+  oder Clientschlüssel verschlüsselt über `lib/secrets.js`), je Kunde „Microsoft 365 verbinden“
+  per Admin-Consent-Link (Einmal-`state`, Rücksprung `/m365/callback`, Tenant-ID auch von Hand),
+  Token je Tenant per Client-Credentials mit Paging und 429-Retry-After. doku holt täglich und per
+  „Jetzt abgleichen“ Benutzer, Lizenzen, MFA-Registrierung (ohne Entra ID P1: „unbekannt“) und
+  Admin-Rollen (Migration `037_m365.sql`), zeigt sie im Reiter Benutzer mit Filtern (ohne MFA,
+  deaktiviert aber lizenziert, Gäste, Admins), unter Lizenzen & Verträge, als Kachel „MFA x/y“
+  und Verlängerungen in Abläufen/Fristen-Erinnerungen (Art `m365`). Abweichungen zu Benutzern
+  und Lizenzen nur als Vorschläge (neu, verknüpfen, Offboarding prüfen, Lizenz neu/aktualisieren),
+  nie still überschrieben. Neues Recht `doku.m365`, Demo-Modus mit Beispieldaten (Schalter oder
+  `M365_DEMO=1`, `seed-demo.js --m365`). Neue Umgebungsvariable `M365_SYNC_SECRET` (nur settings
+  und doku). Anleitung: [docs/betrieb/m365.md](docs/betrieb/m365.md).
+- **doku** Passwort-Einzelabruf: Listen, Detailansichten und Schreibantworten liefern kein
+  Passwort mehr, nur „hinterlegt ja/nein". Auge und Kopieren holen den Wert je Datensatz und Feld
+  (`POST …/reveal`, Recht „Passwörter sehen", Grenze je Nutzer, `no-store`), jeder Abruf steht mit
+  Datensatz, Feld und „aufgedeckt"/„kopiert" im Verlauf. Gilt für Zugänge, Geräte, Benutzer,
+  Lizenzen, WLANs und das Domänen-Admin-Passwort (Tiefen-Audit A1).
+- **doku** Passwort-Historie: ein geändertes Passwort bleibt als frühere Fassung verschlüsselt
+  erhalten (letzte 10, gleiche Schlüsselbindung), einsehbar im Bearbeiten-Dialog unter „Frühere
+  Passwörter" per Einzelabruf. Migration `036_secret_history.sql`.
+- **doku** Feldprüfung für IP (v4/v6), CIDR, MAC (normalisiert), VLAN-ID (1–4094, eindeutig je
+  Kunde) zusätzlich zum Datum; alte ungültige Werte bleiben lesbar und blockieren das Speichern
+  nicht.
 - **doku** Papierkorb auch für Standort (mit Netzwerkdaten und WLANs samt Passwörtern),
   WLAN, Schrank, Schrankgerät und Verbindung; Wiederherstellen mit derselben Kennung, 409 mit
   Hinweis, wenn zuerst etwas anderes zurückmuss (Tiefen-Audit A1). Migration
@@ -77,6 +113,22 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **settings** Übersprungene („giftige“) Eingangsmails erscheinen unter E-Mail als Liste mit
   Versuchen und letztem Fehler, „Erneut versuchen“ gibt ihnen drei neue Versuche. Vorher standen
   sie nur als Protokollzeile da.
+- **runbooks** Zeitplan-Durchläufe mit Frist (Termin + „Frist je Durchlauf“, Vorgabe 7 Tage) — sie
+  werden überfällig und lösen „Wartung fällig“ aus; Gruppen als Zuständige (`assignee_group`,
+  „Meine Durchläufe“ zeigt Durchläufe meiner Gruppen); Stapelschutz „Nicht starten, solange der
+  vorige offen ist“ (Vorgabe an, Übersprung protokolliert und als Hinweis gemeldet).
+- **runbooks** Revisionssicherer Nachweis: unveränderliches Ereignisprotokoll mit alten/neuen Werten
+  (Verlauf im Durchlauf, Protokoll im Reiter Automatisierung), Zurücksetzen erledigter Schritte nur
+  mit Begründung, festgeschriebener Abschlussstand (SHA-256), „nach Abschluss geändert“, Druck mit
+  Nachweis-Links, Quelle, Ticket, Gerät und Änderungen nach Abschluss.
+- **emergency** Freigabe mit festgeschriebenem Versionsstand (Version, Freigeber beim Kunden, JSON +
+  SHA-256, frühere Fassungen als PDF), Status „geändert seit Freigabe“ in Liste, Kopf, Druck und PDF.
+- **emergency** Erinnerungen: „Gültig bis“ abgelaufen (kritisch) / in ≤ 30 Tagen (Warnung) in der
+  Console, monatliche Sammelmail `emergency.review_due` (Vorgabe aus); Änderungsprotokoll mit alten
+  und neuen Werten.
+- **know** Kundenbezug über die zentrale Kunden-ID: Filter, Assistent, Console-Suche und Cockpit
+  bleiben nach Umbenennen/Zusammenführen korrekt; nachträgliche Verknüpfung per eindeutigem
+  Namensabgleich, Unklares unter Mehr → „Kundenzuordnung prüfen“. Protokoll `entry_events`.
 - **know** Handbuch unter `know.<domain>/handbuch`: Anleitung für Mitarbeiter, Administratoren und
   Kunden, getrennt von den Wissenseinträgen (eigene Seite, eigene Suche, nicht im KI-Assistenten).
   25 Kapitel in fünf Teilen (Einstieg, Abläufe im Alltag, Apps, Verwaltung, Für Kunden) als
@@ -87,6 +139,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **doku** Der Ausdruck der IT-Dokumentation zeigt Passwörter nur noch als „hinterlegt"; mit
+  Passwörtern gibt es sie über „Alles exportieren" (Verlauf: „Export mit Passwörtern") oder das
+  Notfallblatt. „Erneuerung fällig" zählt nur noch ab einer echten Passwortänderung.
 - **status** Alarm-Hygiene: quittierte Alarme und Alarme im Wartungsfenster werden weder
   wiederholt noch eskaliert; jede Nachricht trägt den Deep-Link auf den Monitor und die Zeit in
   Europe/Berlin, der allgemeine Webhook zusätzlich `monitorId`, `customerCentralId`, `url`,
@@ -123,6 +178,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **shared** Rechte fail-closed (`stack-perms.js`, alle Kopien): Ist settings nicht erreichbar, gilt
   die zuletzt bekannte Rolle höchstens 8 Stunden, danach nur Lesen (customers/tickets: 503 beim
   Ändern, doku: ohne Passwörter/RMM) statt der Standardrechte.
+- **emergency** Vollständigkeit: „Freigegebene Fassung entspricht dem aktuellen Stand“ ersetzt
+  „Freigegeben durch ist gesetzt“; Version und Freigeber setzt nur noch die Freigabe. Migration 5
+  legt für Altbestand mit „Freigegeben durch“ eine übernommene Alt-Freigabe (Version aus dem
+  gespeicherten Stand) an, damit die Vollständigkeit nicht zurückfällt.
+- **runbooks** Ereignisprotokoll mit Kundenbezug (Migration 7, `audit_log.customer_id`): geht beim
+  endgültigen Löschen eines Kunden mit, Trigger verhindern jede andere Änderung/Löschung; das
+  Protokoll der Automatisierung (`/api/audit-log`) sehen nur Administratoren.
+- **know** Gleichnamige Kunden im Papierkorb machen einen Namen mehrdeutig (Meldung statt
+  Verknüpfung); Namensfilter normalisiert Unicode (NFC).
+- **know** Kundenfilter trägt die Kennung statt des Namens (gespeicherte Suchen/Links per Name
+  werden abgebildet); Freigabelinks für interne/kundenspezifische Einträge nur nach Bestätigung;
+  Bearbeiten erkennt Konflikte (409 statt still überschreiben).
 - **shared** `.view-header` auf schmalen Bildschirmen: kein Leerraum mehr zwischen Einleitung und
   Aktionsknopf (die Flex-Basis von 18rem wirkte in der Spalte als Höhe).
 
@@ -405,6 +472,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **doku** `DOKU_ENCRYPTION_KEYS_RETIRED` wurde nie an den Container durchgereicht (fehlte in
   `docker-compose.yml` und `.env.example`). Eine Rotation des doku-Schlüssels hätte alle alten
   Werte unlesbar gemacht. Jetzt als `${DOKU_ENCRYPTION_KEYS_RETIRED:-}` ergänzt.
+- **know** (Tiefen-Audit A5): CSV-/KI-Import umging die Eingabeprüfung und setzte nie die
+  Kunden-ID; Snapshot und Änderung liefen nicht in einer Transaktion; Löschen/Anhang-Entfernen
+  löschten Dateien vor der Datenbankzeile; Umlaute in Anhang-Dateinamen; Hilfreich-Feedback ohne
+  Mengenbremse; Assistenten-Protokoll ohne Löschfrist (jetzt 180 Tage bis zur Anonymisierung);
+  Wissensportal zeigte Titel von Einträgen eines Kunden im Papierkorb; Datei ohne Endung wurde als
+  CSV importiert.
+- **runbooks** (Tiefen-Audit A5): Cockpit-Zahlen für Kunden im Papierkorb und mit abgebrochenen
+  Durchläufen im Nenner; Nachweis-Links mit `javascript:`/`data:` wurden angenommen; Kopfdaten
+  fremder Durchläufe, Zeitpläne und Regeln änderten sich ohne Protokoll.
+- **emergency** (Tiefen-Audit A5): Hinweis „neue Daten in doku“ verschwand nach einer
+  Teilübernahme; Deep-Links fest auf `emergency.<DOMAIN>` statt `PUBLIC_BASE_URL`; Kommentar zum
+  Papierkorb-Verhalten widersprach dem Code.
 - **portal/tickets/customers/settings**: 13 Befunde eines Opus-Sicherheitsreviews von Kundenportal
   Schritt 3+4 behoben — Speicher-DoS über Uploads (Multer-Grenzen, Content-Length-Vorabprüfung,
   Upload-Semaphor je Sitzung, Caddy `request_body`-Grenze), `/t/`-Absenderanzeige verwechselte

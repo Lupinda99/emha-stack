@@ -5,6 +5,9 @@
 //                 filtern: Auslöser selbst, inaktiv, persönlich abgeschaltet, ohne Adresse,
 //                 bereits innerhalb 1 h mit demselben dedupeKey benachrichtigt.
 //   2. deliver(): jede Mail einzeln über den zentralen Konnektor senden.
+//   3. Posteingang (Kanal „In-App", seit 2026-09-26): plan() liefert zusätzlich `inappTargets`
+//      (aktiv, nicht der Auslöser, In-App für dieses Ereignis an); die Route reicht sie mit
+//      inboxPayload() an den Kundenstamm weiter. Unabhängig vom Mailweg — auch ohne Konnektor.
 // Die Route entscheidet dazwischen, ob sie wartet (≤ 5 Empfänger) oder sofort 202 antwortet.
 "use strict";
 const crypto = require("crypto");
@@ -13,31 +16,53 @@ const { EVENTS, APP_LABELS, getEvent } = require("./events");
 const DEDUPE_MS = 60 * 60 * 1000;
 
 // --- Vorgaben und persönliche Wahl ------------------------------------------------------------
-function defaultsMap(db) {
+// Zwei Kanäle, je Kanal dieselbe Schichtung: Katalog (lib/events.js) → Vorgabe des Admins →
+// eigene Wahl des Nutzers. Die Tabellen sind je Kanal getrennt (lib/db.js).
+const CHANNELS = {
+  mail: { prefs: "notification_prefs", defaults: "notification_defaults", col: "mail" },
+  inapp: { prefs: "notification_inapp_prefs", defaults: "notification_inapp_defaults", col: "inapp" },
+};
+const INAPP_PREFIX = "inapp:";
+
+function channelOf(name) {
+  return CHANNELS[name] || CHANNELS.mail;
+}
+
+function defaultsMap(db, channel = "mail") {
+  const c = channelOf(channel);
   const out = {};
-  for (const e of EVENTS) out[e.event] = e.mail;
-  for (const row of db.prepare("SELECT event, mail FROM notification_defaults").all()) {
-    if (row.event in out) out[row.event] = !!row.mail;
+  for (const e of EVENTS) out[e.event] = !!e[c.col];
+  for (const row of db.prepare(`SELECT event, ${c.col} AS v FROM ${c.defaults}`).all()) {
+    if (row.event in out) out[row.event] = !!row.v;
   }
   return out;
 }
 
-function prefsOf(db, username) {
+function prefsOf(db, username, channel = "mail") {
+  const c = channelOf(channel);
   const out = {};
-  for (const row of db.prepare("SELECT event, mail FROM notification_prefs WHERE username = ?").all(username)) out[row.event] = !!row.mail;
+  for (const row of db.prepare(`SELECT event, ${c.col} AS v FROM ${c.prefs} WHERE username = ?`).all(username)) out[row.event] = !!row.v;
   return out;
 }
 
-function effectiveMail(db, username, event) {
-  const row = db.prepare("SELECT mail FROM notification_prefs WHERE username = ? AND event = ?").get(username, event);
-  if (row) return !!row.mail;
-  return !!defaultsMap(db)[event];
+function effective(db, username, event, channel = "mail") {
+  const c = channelOf(channel);
+  const row = db.prepare(`SELECT ${c.col} AS v FROM ${c.prefs} WHERE username = ? AND event = ?`).get(username, event);
+  if (row) return !!row.v;
+  return !!defaultsMap(db, channel)[event];
 }
 
-// Liste für „Mein Konto": je Ereignis Vorgabe, eigene Wahl, wirksamer Wert.
+function effectiveMail(db, username, event) {
+  return effective(db, username, event, "mail");
+}
+
+// Liste für „Mein Konto": je Ereignis und Kanal Vorgabe, eigene Wahl, wirksamer Wert. Die Felder
+// ohne Präfix (`default`, `own`, `mail`) sind der Mailkanal wie bisher; `inapp*` ist neu.
 function listForUser(db, username) {
-  const defaults = defaultsMap(db);
-  const prefs = prefsOf(db, username);
+  const defaults = defaultsMap(db, "mail");
+  const prefs = prefsOf(db, username, "mail");
+  const inDefaults = defaultsMap(db, "inapp");
+  const inPrefs = prefsOf(db, username, "inapp");
   return EVENTS.map((e) => ({
     event: e.event,
     app: e.app,
@@ -47,42 +72,60 @@ function listForUser(db, username) {
     default: defaults[e.event],
     own: e.event in prefs ? prefs[e.event] : null,
     mail: e.event in prefs ? prefs[e.event] : defaults[e.event],
+    inappDefault: inDefaults[e.event],
+    inappOwn: e.event in inPrefs ? inPrefs[e.event] : null,
+    inapp: e.event in inPrefs ? inPrefs[e.event] : inDefaults[e.event],
   }));
 }
 
-// changes: { event: true|false|null } — null entfernt die eigene Wahl (zurück zur Vorgabe).
+// changes: { mail: { event: true|false|null }, inapp: { … } } — null entfernt die eigene Wahl
+// (zurück zur Vorgabe). Kommt aus validatePrefChanges().
 function setPrefs(db, username, changes) {
-  const up = db.prepare(
-    "INSERT INTO notification_prefs (username, event, mail, updated_at) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT(username, event) DO UPDATE SET mail = excluded.mail, updated_at = excluded.updated_at"
-  );
-  const del = db.prepare("DELETE FROM notification_prefs WHERE username = ? AND event = ?");
   db.transaction(() => {
-    for (const [event, val] of Object.entries(changes)) {
-      if (val === null) del.run(username, event);
-      else up.run(username, event, val ? 1 : 0, Date.now());
+    for (const [name, c] of Object.entries(CHANNELS)) {
+      const up = db.prepare(
+        `INSERT INTO ${c.prefs} (username, event, ${c.col}, updated_at) VALUES (?, ?, ?, ?) ` +
+          `ON CONFLICT(username, event) DO UPDATE SET ${c.col} = excluded.${c.col}, updated_at = excluded.updated_at`
+      );
+      const del = db.prepare(`DELETE FROM ${c.prefs} WHERE username = ? AND event = ?`);
+      for (const [event, val] of Object.entries((changes && changes[name]) || {})) {
+        if (val === null) del.run(username, event);
+        else up.run(username, event, val ? 1 : 0, Date.now());
+      }
     }
   })();
 }
 
 function setDefaults(db, changes, actor) {
-  const up = db.prepare(
-    "INSERT INTO notification_defaults (event, mail, updated_at, updated_by) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT(event) DO UPDATE SET mail = excluded.mail, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
-  );
   db.transaction(() => {
-    for (const [event, val] of Object.entries(changes)) up.run(event, val ? 1 : 0, Date.now(), actor);
+    for (const [name, c] of Object.entries(CHANNELS)) {
+      const up = db.prepare(
+        `INSERT INTO ${c.defaults} (event, ${c.col}, updated_at, updated_by) VALUES (?, ?, ?, ?) ` +
+          `ON CONFLICT(event) DO UPDATE SET ${c.col} = excluded.${c.col}, updated_at = excluded.updated_at, updated_by = excluded.updated_by`
+      );
+      for (const [event, val] of Object.entries((changes && changes[name]) || {})) up.run(event, val ? 1 : 0, Date.now(), actor);
+    }
   })();
 }
 
+// Vorgaben beider Kanäle in einer flachen Sicht fürs Protokoll: `event` = Mail, `inapp:event` = In-App.
+function defaultsSnapshot(db) {
+  const out = { ...defaultsMap(db, "mail") };
+  for (const [event, v] of Object.entries(defaultsMap(db, "inapp"))) out[INAPP_PREFIX + event] = v;
+  return out;
+}
+
 // Eingaben der beiden Schalter-Routen prüfen (Bauregel 16): nur bekannte Ereignisse, nur bool/null.
+// Schlüssel `event` meint den Mailkanal (wie bisher), `inapp:event` den Kanal „In-App".
 function validatePrefChanges(input, { allowNull }) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return { errors: { body: "Objekt { event: true|false } erwartet." } };
-  const value = {};
-  for (const [event, val] of Object.entries(input)) {
-    if (!getEvent(event)) return { errors: { [event]: "Unbekanntes Ereignis." } };
-    if (val === true || val === false || (allowNull && val === null)) value[event] = val;
-    else return { errors: { [event]: allowNull ? "true, false oder null." : "true oder false." } };
+  const value = { mail: {}, inapp: {} };
+  for (const [key, val] of Object.entries(input)) {
+    const inapp = key.startsWith(INAPP_PREFIX);
+    const event = inapp ? key.slice(INAPP_PREFIX.length) : key;
+    if (!getEvent(event)) return { errors: { [key]: "Unbekanntes Ereignis." } };
+    if (val === true || val === false || (allowNull && val === null)) value[inapp ? "inapp" : "mail"][event] = val;
+    else return { errors: { [key]: allowNull ? "true, false oder null." : "true oder false." } };
   }
   return { value };
 }
@@ -108,6 +151,14 @@ async function plan(db, n, { directory, now = Date.now() }) {
   db.prepare("DELETE FROM notify_dedupe WHERE ts < ?").run(now - DEDUPE_MS);
   const seenDedupe = db.prepare("SELECT 1 FROM notify_dedupe WHERE key = ? AND ts >= ?");
   const targets = [];
+  // Kanal „In-App": dieselben Kandidaten, eigene Filter — keine Adresse nötig, kein Mail-Dedupe
+  // (der Posteingang im Kundenstamm entdoppelt selbst über den dedupeKey).
+  const inappTargets = [];
+  for (const u of candidates.values()) {
+    if (n.actor && u.username === n.actor) continue;
+    if (!u.isActive) continue;
+    if (effective(db, u.username, n.event, "inapp")) inappTargets.push(u.username);
+  }
   for (const u of candidates.values()) {
     if (n.actor && u.username === n.actor) skipped.push({ username: u.username, reason: "selbst-ausgeloest" });
     else if (!u.isActive) skipped.push({ username: u.username, reason: "inaktiv" });
@@ -116,7 +167,7 @@ async function plan(db, n, { directory, now = Date.now() }) {
     else if (n.dedupeKey && seenDedupe.get(dedupeHash(n, u.username), now - DEDUPE_MS)) skipped.push({ username: u.username, reason: "dedupe" });
     else targets.push(u);
   }
-  return { targets, skipped };
+  return { targets, skipped, inappTargets };
 }
 
 function settingsUrl() {
@@ -165,7 +216,20 @@ async function deliver(db, n, targets, { sendFn, now = () => Date.now() }) {
   return out;
 }
 
+// Meldung für den Posteingang der Glocke (customers `POST /api/internal/inbox`). Dieselben Angaben
+// wie die Mail — Betreff, erste Zeile des Textes, Link —, nie Anhänge. Liefert null, wenn niemand
+// sie per In-App bekommen will.
+function inboxPayload(n, usernames) {
+  if (!Array.isArray(usernames) || usernames.length === 0) return null;
+  const ev = getEvent(n.event);
+  const firstLine = String(n.text || "").split(/\r?\n/).map((l) => l.trim()).find(Boolean) || "";
+  const body = { app: n.app, event: n.event, label: ev ? ev.label : n.event, title: n.subject, text: firstLine.slice(0, 300), users: usernames };
+  if (n.url) body.url = n.url;
+  if (n.dedupeKey) body.dedupeKey = n.dedupeKey;
+  return body;
+}
+
 module.exports = {
-  DEDUPE_MS, defaultsMap, prefsOf, effectiveMail, listForUser, setPrefs, setDefaults,
-  validatePrefChanges, plan, deliver, mailFor,
+  DEDUPE_MS, CHANNELS, INAPP_PREFIX, defaultsMap, defaultsSnapshot, prefsOf, effective, effectiveMail, listForUser,
+  setPrefs, setDefaults, validatePrefChanges, plan, deliver, mailFor, inboxPayload,
 };

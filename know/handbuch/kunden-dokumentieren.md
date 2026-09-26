@@ -42,8 +42,24 @@ Auge deckt sie auf, der Knopf daneben kopiert.
 
 - Wer Passwörter sehen und ändern darf, legt die Rolle fest. Ohne das Recht bleibt das Feld
   verdeckt.
-- Jedes Aufdecken und Ändern steht im Änderungsverlauf.
+- Das Passwort wird erst beim Klick auf das Auge oder auf Kopieren geladen, jedes Mal einzeln.
+  Im Änderungsverlauf steht dann, wer welches Passwort wann aufgedeckt oder kopiert hat. Das gilt
+  für Zugänge, Geräte, Benutzer, Lizenzen, WLANs und das Domänen-Admin-Passwort.
+- Beim **Bearbeiten** bleibt das Passwortfeld leer. Lässt du es leer, bleibt das gespeicherte
+  Passwort. Mit dem Auge lädst du es ins Feld, wenn du es ändern willst.
+- **Frühere Passwörter**: Wird ein Passwort geändert, bleibt die alte Fassung verschlüsselt
+  erhalten (die letzten 10). Du findest sie im Bearbeiten-Dialog unter „Frühere Passwörter“.
+  Auch das Aufdecken einer alten Fassung steht im Verlauf.
+- Der Ausdruck der IT-Dokumentation zeigt Passwörter nur als „hinterlegt“. Eine Fassung mit
+  Passwörtern gibt es über „Alles exportieren“ oder das Notfallblatt mit Passwörtern. Dafür brauchst
+  du das Exportrecht, und der Verlauf vermerkt „Export mit Passwörtern“.
 - In **Dokumente** gehören keine Passwörter. Dafür sind die Zugänge da.
+
+Beim Speichern prüft die Doku einige Felder: IP-Adressen (IPv4 oder IPv6, mehrere mit Komma,
+oder „DHCP“), MAC-Adressen (jede übliche Schreibweise, gespeichert als `AA:BB:CC:DD:EE:FF`),
+Netze in CIDR-Schreibweise (`192.168.10.0/24`), VLAN-IDs (1 bis 4094, je Kunde nur einmal) und
+Datumsangaben. Ein alter Eintrag, der die Prüfung nicht besteht, bleibt lesbar und blockiert das
+Speichern der übrigen Felder nicht — erst wenn du ihn änderst, muss er stimmen.
 
 > [!gefahr] Passwörter nie per Mail oder Chat weitergeben. Für die Übergabe an Kunden gibt es
 > Einmal-Links, siehe [Dateien und Passwörter übergeben](kapitel:dateien-und-passwoerter-uebergeben).
@@ -102,8 +118,34 @@ Software und Patches, und das Monitoring kann darauf alarmieren. Der Agent ist i
 **Pilotbetrieb** und noch nicht für die breite Verteilung an Kunden freigegeben. Befehle wie
 Dienst- oder Geräteneustart sind eigene Rechte.
 
+# Microsoft 365 abgleichen
+
+Ist der Kunde in den [Einstellungen](app:settings) mit Microsoft 365 verbunden, stehen im Reiter
+**Benutzer** unter der eigenen Liste die Konten aus seinem Tenant. Du siehst, ob ein Konto aktiv
+ist, ob MFA eingerichtet ist (**✓ MFA**, **! ohne MFA**, **? unbekannt**), welche Lizenzen es hat,
+welche Administratorrollen und wann es sich zuletzt angemeldet hat. Die Filter zeigen zum
+Beispiel „Ohne MFA“ oder „Deaktiviert, aber lizenziert“. „Unbekannt“ heißt: Der Tenant hat kein
+Entra ID P1, Microsoft liefert den MFA-Stand dann nicht.
+
+Unter **Lizenzen & Verträge** stehen die gekauften Abonnements mit Menge und Verlängerungsdatum.
+Die Übersicht des Kunden zeigt die Kachel **MFA x/y**, und Verlängerungen erscheinen unter
+**Abläufe** und in den Fristen-Erinnerungen.
+
+Der Abgleich läuft jede Nacht und auf Knopfdruck (**Jetzt abgleichen**). Er ändert deine
+Dokumentation nie von selbst. Was abweicht, steht als **Vorschlag** da:
+
+- **Neuer Benutzer**: Ein aktives, lizenziertes Konto ist noch nicht dokumentiert.
+- **Verknüpfen**: Ein dokumentierter Benutzer hat dieselbe Adresse wie ein Konto.
+- **Offboarding prüfen**: Ein verknüpftes Konto wurde im Tenant deaktiviert oder gelöscht.
+  „Checkliste öffnen“ springt zum Benutzer mit seiner Offboarding-Checkliste.
+- **Neue Lizenz** oder **Lizenz aktualisieren**: gekaufte Menge oder Verlängerung weicht ab.
+
+**Übernehmen** legt an bzw. ändert genau das Beschriebene, **Ignorieren** blendet den Befund aus,
+bis sich die Werte ändern. Mehrere neue Benutzer oder Lizenzen lassen sich auf einmal übernehmen.
+Wie jeder Lauf ausging, steht im aufklappbaren **Abgleich-Protokoll**.
+
 # Wer darf was
 
 Lesen darf jeder mit Zugang zur Dokumentation. Schreiben, Passwörter sehen, Passwörter ändern,
-Löschen und Exportieren sind einzelne Rechte in den Rollen. Näheres unter [Benutzer und
-Rechte](kapitel:benutzer-und-rechte).
+Löschen, Exportieren und Microsoft 365 abgleichen sind einzelne Rechte in den Rollen. Näheres
+unter [Benutzer und Rechte](kapitel:benutzer-und-rechte).

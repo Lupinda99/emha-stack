@@ -177,6 +177,13 @@ input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
   .work-mode { max-width: 720px; }
 }
 
+/* --- Verlauf / Protokoll (R2) ------------------------------------------------------------------ */
+.audit-diff { margin: var(--space-1) 0 0; padding-left: var(--space-4); font-size: var(--fs-sm); color: var(--muted); }
+.audit-diff del { color: var(--muted); }
+.audit-diff ins { text-decoration: none; font-weight: var(--fw-semibold); color: var(--text); }
+.run-history > summary { cursor: pointer; }
+.run-history .after-completion td:first-child { border-left: 3px solid var(--warn); }
+
 /* --- Druckansicht (Nachweis) ----------------------------------------------------------------- */
 .print-only { display: none; }
 @media print {
@@ -194,4 +201,6 @@ input[type="checkbox"].step-check:disabled { cursor: not-allowed; }
   .signature-row { display: flex; gap: 24pt; margin-top: 36pt; page-break-inside: avoid; }
   .signature-row > div { flex: 1; border-top: 1px solid #000; padding-top: 4pt; font-size: 9pt; }
   .print-footer { margin-top: 12pt; font-size: 8pt; color: #333; }
+  .print-report h2 { font-size: 12pt; margin: 12pt 0 4pt; }
+  .print-report .print-proof { word-break: break-all; font-size: 8.5pt; }
 }

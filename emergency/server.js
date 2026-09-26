@@ -10,7 +10,10 @@ const { getDb } = require("./lib/db");
 const { computeCompleteness } = require("./lib/completeness");
 const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./lib/templates");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
-const { DokuUnavailableError, fetchDokuFacts, checksumOf, buildPreview } = require("./lib/doku-import");
+const { DokuUnavailableError, fetchDokuFacts, checksumOf, buildPreview, openChanges, previewKeys } = require("./lib/doku-import");
+const releases = require("./lib/releases");
+const { validityState, reviewState, reminderLines, fmtDay } = require("./lib/reminders");
+const stackMail = require("./lib/stack-mail");
 const { buildHandbookPdf } = require("./lib/pdf");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const {
@@ -29,6 +32,12 @@ const DOMAIN = process.env.DOMAIN || "localhost";
 const { createBranding } = require("./lib/stack-branding");
 const branding = createBranding({ app: "emergency" });
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
+// Deep-Links (Console, Cockpit, Mail) — wie know/runbooks über PUBLIC_BASE_URL statt fest
+// „emergency.<DOMAIN>“, damit Staging/abweichende Hostnamen stimmen.
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `https://emergency.${DOMAIN}`).replace(/\/+$/, "");
+// Monatliche Sammelmail „Notfallhandbücher fällig“ (Ereignis in settings, Vorgabe aus).
+const REMINDER_EVENT = "emergency.review_due";
+const REMINDER_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -101,6 +110,7 @@ function createApp() {
           ["scenarios", "customer_id"],
           ["handbook_meta", "customer_id"],
           ["revisions", "customer_id"],
+          ["handbook_releases", "customer_id"],
         ],
       }),
       log: console,
@@ -134,7 +144,7 @@ function createApp() {
     const data = loadAll(row.id);
     const comp = computeCompleteness(data);
     // Deep-Link-Konvention (Z5): ?customer=<centralId>, nicht mehr die lokale ID.
-    const url = `https://emergency.${DOMAIN}/#/kunden?customer=${req.params.centralId}`;
+    const url = `${PUBLIC_BASE_URL}/#/kunden?customer=${req.params.centralId}`;
     res.json({
       items: [
         { kind: "count", label: "Notfallhandbuch", value: `${comp.percent} %`, url },
@@ -145,7 +155,6 @@ function createApp() {
   });
 
   // --- Console-Fan-out: attention/search (Auth: CUSTOMERS_INTERNAL_SECRET, wie summary) -----------
-  const STALE_REVIEW_MS = 365 * 24 * 60 * 60 * 1000;
   app.get("/api/internal/attention", (req, res) => {
     if (!customersAuthOk(req)) return res.status(404).json({ error: "Nicht gefunden" });
     const now = Date.now();
@@ -154,7 +163,7 @@ function createApp() {
     for (const c of rows) {
       const data = loadAll(c.id);
       const comp = computeCompleteness(data, now);
-      const url = `https://emergency.${DOMAIN}/#/kunden?customer=${c.central_id}`;
+      const url = `${PUBLIC_BASE_URL}/#/kunden?customer=${c.central_id}`;
       const customer = { id: c.central_id, name: c.name };
       if (!comp.complete) {
         items.push({
@@ -171,8 +180,45 @@ function createApp() {
           action: { label: "Öffnen", url },
         });
       }
+      // E2: „Gültig bis“ abgelaufen (critical) oder in ≤ 30 Tagen (warning) als eigener Punkt —
+      // vorher fiel ein abgelaufener Plan nur indirekt als „unvollständig“ (info) auf.
+      const validity = validityState(data.meta.valid_until, now);
+      if (validity.state === "expired" || validity.state === "expiring") {
+        const expired = validity.state === "expired";
+        items.push({
+          id: `emergency:${expired ? "expired" : "expiring"}-${c.id}`,
+          severity: expired ? "critical" : "warning",
+          module: "emergency",
+          customer,
+          object: { type: "handbook", label: `Notfallhandbuch ${c.name}`, url },
+          problem: expired
+            ? `Notfallhandbuch abgelaufen (gültig bis ${fmtDay(data.meta.valid_until)})`
+            : `Notfallhandbuch läuft ab am ${fmtDay(data.meta.valid_until)} (${validity.daysLeft === 0 ? "heute" : `in ${validity.daysLeft} ${validity.daysLeft === 1 ? "Tag" : "Tagen"}`})`,
+          since: null,
+          impact: null,
+          owner: null,
+          ownerName: null,
+          action: { label: "Öffnen", url },
+        });
+      }
+      // E1: Änderungen nach der letzten Freigabe — die Kundenfassung im Ordner ist nicht mehr aktuell.
+      if (data.release.released && !data.release.current) {
+        items.push({
+          id: `emergency:changed-since-release-${c.id}`,
+          severity: "info",
+          module: "emergency",
+          customer,
+          object: { type: "handbook", label: `Notfallhandbuch ${c.name}`, url },
+          problem: `Geändert seit Freigabe ${data.release.latest.versionLabel} — neue Freigabe nötig`,
+          since: new Date(data.release.latest.releasedAt).toISOString(),
+          impact: null,
+          owner: null,
+          ownerName: null,
+          action: { label: "Öffnen", url },
+        });
+      }
       const reviewedAt = data.meta.last_reviewed_at;
-      if (!reviewedAt || now - reviewedAt > STALE_REVIEW_MS) {
+      if (reviewState(reviewedAt, now) !== "ok") {
         items.push({
           id: `emergency:stale-${c.id}`,
           severity: "info",
@@ -185,6 +231,10 @@ function createApp() {
           owner: null,
           ownerName: null,
           action: { label: "Öffnen", url },
+          // Vertrag 2.3 (Heute-Runde 2026-09-26): die jährliche Prüfung war ein Jahr nach der
+          // letzten fällig. Nie geprüft hat keine Frist — der Eintrag bleibt in der Queue.
+          kind: "pruefung",
+          dueAt: reviewedAt ? new Date(reviewedAt + STALE_REVIEW_MS).toISOString() : null,
         });
       }
     }
@@ -216,7 +266,7 @@ function createApp() {
       )
       .get(row.id, ...keys);
     if (!sys) return res.json({ system: null });
-    const url = `https://emergency.${DOMAIN}/#/kunden?customer=${req.params.centralId}`;
+    const url = `${PUBLIC_BASE_URL}/#/kunden?customer=${req.params.centralId}`;
     res.json({ system: { id: sys.id, name: sys.name, criticality: sys.criticality, restartOrder: sys.restart_order, url } });
   });
 
@@ -230,7 +280,7 @@ function createApp() {
     const results = [];
     for (const c of rows) {
       if (!c.name.toLowerCase().includes(needle)) continue;
-      const url = c.central_id ? `https://emergency.${DOMAIN}/#/kunden?customer=${c.central_id}` : `https://emergency.${DOMAIN}/#/kunden/${c.id}`;
+      const url = c.central_id ? `${PUBLIC_BASE_URL}/#/kunden?customer=${c.central_id}` : `${PUBLIC_BASE_URL}/#/kunden/${c.id}`;
       results.push({
         type: "emergency-handbook",
         label: `Notfallhandbuch ${c.name}`,
@@ -293,8 +343,24 @@ function createApp() {
     scenarios: db.prepare("SELECT * FROM scenarios WHERE customer_id = ? ORDER BY order_index ASC, id ASC"),
     scenario: db.prepare("SELECT * FROM scenarios WHERE id = ? AND customer_id = ?"),
     meta: db.prepare("SELECT * FROM handbook_meta WHERE customer_id = ?"),
-    revisions: db.prepare("SELECT id, actor, summary, created_at FROM revisions WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 200"),
-    insertRevision: db.prepare("INSERT INTO revisions (customer_id, actor, summary, created_at) VALUES (?, ?, ?, ?)"),
+    revisions: db.prepare(
+      "SELECT id, actor, summary, created_at, entity, entity_id, before_json, after_json FROM revisions WHERE customer_id = ? ORDER BY created_at DESC, id DESC LIMIT 200"
+    ),
+    insertRevision: db.prepare(
+      "INSERT INTO revisions (customer_id, actor, summary, created_at, entity, entity_id, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ),
+    // Inhaltliche Änderungen (nicht: PDF-Export, Freigabe selbst) seit einem Zeitpunkt.
+    contentRevisionsSince: db.prepare(
+      "SELECT COUNT(*) AS n FROM revisions WHERE customer_id = ? AND created_at > ? AND entity IN ('customer','contact','system','scenario','meta','order','import')"
+    ),
+    latestRelease: db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ? ORDER BY version_no DESC, id DESC LIMIT 1"),
+    releases: db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ? ORDER BY version_no DESC, id DESC"),
+    release: db.prepare("SELECT * FROM handbook_releases WHERE id = ? AND customer_id = ?"),
+    maxReleaseNo: db.prepare("SELECT COALESCE(MAX(version_no), 0) AS n FROM handbook_releases WHERE customer_id = ?"),
+    insertRelease: db.prepare(
+      `INSERT INTO handbook_releases (customer_id, version_no, version_label, approved_by, approved_on, note, released_by, released_at, content_hash, snapshot_json, snapshot_sha256)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
   };
 
   function contactRow(r) {
@@ -305,16 +371,57 @@ function createApp() {
     return row || { customer_id: customerId, version: "1.0", valid_until: null, approved_by: "", last_reviewed_at: null, storage_note: "", custom_intro: "" };
   }
   function loadAll(customerId) {
-    return {
+    const data = {
       contacts: q.contacts.all(customerId).map(contactRow),
       systems: q.systems.all(customerId),
       scenarios: q.scenarios.all(customerId),
       meta: metaRow(customerId),
     };
+    data.release = releaseInfo(customerId, data);
+    return data;
   }
-  function logRevision(customerId, req, summary) {
-    q.insertRevision.run(customerId, actorOf(req), summary, Date.now());
+  // Freigabestatus (E1): stimmt der aktuelle Inhalt noch mit der zuletzt freigegebenen Fassung?
+  function releaseInfo(customerId, data) {
+    const latest = q.latestRelease.get(customerId);
+    if (!latest) return releases.releaseStatus(null);
+    const hash = releases.contentHash({ customer: q.customer.get(customerId), ...data });
+    return releases.releaseStatus(latest, hash, q.contentRevisionsSince.get(customerId, latest.released_at).n);
   }
+  // Protokollzeile mit altem und neuem Stand (E2): `entity` ordnet sie ein (contact/system/scenario/
+  // meta/customer/order/import/release/export), before/after sind die geänderten Felder.
+  function logRevision(customerId, req, summary, { entity = "", entityId = null, before = null, after = null } = {}) {
+    const actor = req ? actorOf(req) : "System";
+    q.insertRevision.run(
+      customerId, actor, summary, Date.now(), entity, entityId,
+      before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after)
+    );
+  }
+  // Nur die Felder, die sich wirklich geändert haben (bei Neuanlage/Löschung alles).
+  function diffFields(before, after, fields) {
+    const b = {};
+    const a = {};
+    for (const f of fields) {
+      const ov = before ? (before[f] ?? null) : null;
+      const nv = after ? (after[f] ?? null) : null;
+      if (before && after && String(ov ?? "") === String(nv ?? "")) continue;
+      if (before) b[f] = ov;
+      if (after) a[f] = nv;
+    }
+    return { before: before ? b : null, after: after ? a : null };
+  }
+  function revisionRow(r) {
+    const parse = (t) => {
+      if (!t) return null;
+      try {
+        return JSON.parse(t);
+      } catch {
+        return null;
+      }
+    };
+    return { id: r.id, actor: r.actor, summary: r.summary, created_at: r.created_at, entity: r.entity || "", before: parse(r.before_json), after: parse(r.after_json) };
+  }
+  const CUSTOMER_FIELDS = ["name", "address", "notes"];
+  const META_LOG_FIELDS = ["version", "valid_until", "approved_by", "last_reviewed_at", "storage_note", "custom_intro"];
   // Jede Änderung besteht aus dem Schreibvorgang plus der Protokollzeile; beides in EINER Transaktion,
   // damit nie eine Änderung ohne Protokoll (oder ein Protokoll ohne Änderung) stehen bleibt.
   function write(fn) {
@@ -377,6 +484,7 @@ function createApp() {
           completeness: { percent: completeness.percent, complete: completeness.complete },
           valid_until: data.meta.valid_until,
           last_reviewed_at: data.meta.last_reviewed_at,
+          release: { released: data.release.released, current: data.release.current, versionLabel: data.release.latest ? data.release.latest.versionLabel : null },
           counts: { contacts: data.contacts.length, systems: data.systems.length, scenarios: data.scenarios.length },
         };
       }),
@@ -443,7 +551,7 @@ function createApp() {
       }
       write(() => {
         db.prepare("UPDATE customers SET address = ?, notes = ? WHERE id = ?").run(v.value.address, v.value.notes, req.customer.id);
-        logRevision(req.customer.id, req, `Kundendaten ${quoted(v.value.name)} geändert`);
+        logRevision(req.customer.id, req, `Kundendaten ${quoted(v.value.name)} geändert`, { entity: "customer", entityId: req.customer.id, ...diffFields(req.customer, v.value, CUSTOMER_FIELDS) });
       });
       return res.json({ ok: true });
     }
@@ -451,7 +559,7 @@ function createApp() {
     try {
       write(() => {
         db.prepare("UPDATE customers SET name = ?, address = ?, notes = ? WHERE id = ?").run(v.value.name, v.value.address, v.value.notes, req.customer.id);
-        logRevision(req.customer.id, req, `Kundendaten ${quoted(v.value.name)} geändert`);
+        logRevision(req.customer.id, req, `Kundendaten ${quoted(v.value.name)} geändert`, { entity: "customer", entityId: req.customer.id, ...diffFields(req.customer, v.value, CUSTOMER_FIELDS) });
       });
     } catch (err) {
       if (String(err.message).includes("UNIQUE")) return res.status(409).json({ error: "Ein Kunde mit diesem Namen existiert bereits" });
@@ -460,10 +568,11 @@ function createApp() {
     res.json({ ok: true });
   });
 
-  // Mit angebundenem Kundenstamm ist Löschen ein Soft-Delete (sync.remove setzt nur active = 0,
-  // ohne die Bibliothek zu ändern bleiben Kontakte/Systeme/Szenarien/Protokoll erhalten — das
-  // Notfallhandbuch eines abgemeldeten Kunden bleibt einsehbar und druckbar). Ohne Kundenstamm
-  // bleibt es beim bisherigen harten Löschen samt ON DELETE CASCADE. Nur für Administratoren.
+  // Mit angebundenem Kundenstamm ist Löschen ein Soft-Delete (sync.remove setzt nur active = 0):
+  // Kontakte/Systeme/Szenarien/Freigaben/Protokoll bleiben erhalten, sind aber — wie überall im
+  // Papierkorb — nicht mehr einsehbar (loadCustomer antwortet 404 „Kunde im Papierkorb“), bis der
+  // Kunde im Kundenstamm wiederhergestellt wird. Ohne Kundenstamm bleibt es beim bisherigen harten
+  // Löschen samt ON DELETE CASCADE. Nur für Administratoren.
   app.delete("/api/customers/:id", requireAdmin, loadCustomer, async (req, res) => {
     if (customerSync) {
       try {
@@ -493,7 +602,7 @@ function createApp() {
       const info = db
         .prepare("INSERT INTO contacts (customer_id, role, name, phone, phone_alt, email, availability, order_index, is_primary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(req.customer.id, c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, next, c.is_primary);
-      logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} angelegt`);
+      logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} angelegt`, { entity: "contact", entityId: Number(info.lastInsertRowid), ...diffFields(null, c, releases.CONTACT_FIELDS) });
       return Number(info.lastInsertRowid);
     });
     res.status(201).json({ id });
@@ -506,7 +615,7 @@ function createApp() {
     write(() => {
       db.prepare("UPDATE contacts SET role = ?, name = ?, phone = ?, phone_alt = ?, email = ?, availability = ?, is_primary = ? WHERE id = ?")
         .run(c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, c.is_primary, req.child.id);
-      logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} geändert`);
+      logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} geändert`, { entity: "contact", entityId: req.child.id, ...diffFields(req.child, c, releases.CONTACT_FIELDS) });
     });
     res.json({ ok: true });
   });
@@ -514,7 +623,7 @@ function createApp() {
   app.delete("/api/customers/:id/contacts/:cid", loadCustomer, childOf(q.contact, "cid", "Kontakt"), (req, res) => {
     write(() => {
       db.prepare("DELETE FROM contacts WHERE id = ?").run(req.child.id);
-      logRevision(req.customer.id, req, `Kontakt ${quoted(req.child.name)} gelöscht`);
+      logRevision(req.customer.id, req, `Kontakt ${quoted(req.child.name)} gelöscht`, { entity: "contact", entityId: req.child.id, ...diffFields(req.child, null, releases.CONTACT_FIELDS) });
     });
     res.json({ ok: true });
   });
@@ -530,9 +639,14 @@ function createApp() {
         return res.status(400).json({ error: "ids: Liste passt nicht zu den vorhandenen Einträgen" });
       }
       const update = db.prepare(`UPDATE ${table} SET ${column} = ? WHERE id = ? AND customer_id = ?`);
+      const nameCol = table === "scenarios" ? "title" : "name";
+      const namesInOrder = (ids) => ids.map((id) => (db.prepare(`SELECT ${nameCol} AS n FROM ${table} WHERE id = ?`).get(id) || {}).n);
+      const oldOrder = db.prepare(`SELECT id FROM ${table} WHERE customer_id = ? ORDER BY ${column} ASC, id ASC`).all(req.customer.id).map((r) => r.id);
       write(() => {
         v.value.forEach((id, i) => update.run(i, id, req.customer.id));
-        logRevision(req.customer.id, req, `Reihenfolge der ${label} geändert`);
+        logRevision(req.customer.id, req, `Reihenfolge der ${label} geändert`, {
+          entity: "order", before: { reihenfolge: namesInOrder(oldOrder) }, after: { reihenfolge: namesInOrder(v.value) },
+        });
       });
       res.json({ ok: true });
     };
@@ -558,7 +672,7 @@ function createApp() {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(req.customer.id, s.name, s.kind, s.criticality, s.location, s.depends_on, s.restart_order, s.recovery_steps, s.rto_hours, s.rpo_hours, s.backup_location, s.notes);
-      logRevision(req.customer.id, req, `System ${quoted(s.name)} angelegt`);
+      logRevision(req.customer.id, req, `System ${quoted(s.name)} angelegt`, { entity: "system", entityId: Number(info.lastInsertRowid), ...diffFields(null, s, releases.SYSTEM_FIELDS) });
       return Number(info.lastInsertRowid);
     });
     res.status(201).json({ id });
@@ -573,7 +687,7 @@ function createApp() {
       db.prepare(
         `UPDATE systems SET name = ?, kind = ?, criticality = ?, location = ?, depends_on = ?, restart_order = ?, recovery_steps = ?, rto_hours = ?, rpo_hours = ?, backup_location = ?, notes = ? WHERE id = ?`
       ).run(s.name, s.kind, s.criticality, s.location, s.depends_on, s.restart_order, s.recovery_steps, s.rto_hours, s.rpo_hours, s.backup_location, s.notes, req.child.id);
-      logRevision(req.customer.id, req, `System ${quoted(s.name)} geändert`);
+      logRevision(req.customer.id, req, `System ${quoted(s.name)} geändert`, { entity: "system", entityId: req.child.id, ...diffFields(req.child, s, [...releases.SYSTEM_FIELDS, "restart_order"]) });
     });
     res.json({ ok: true });
   });
@@ -581,7 +695,7 @@ function createApp() {
   app.delete("/api/customers/:id/systems/:sid", loadCustomer, childOf(q.system, "sid", "System"), (req, res) => {
     write(() => {
       db.prepare("DELETE FROM systems WHERE id = ?").run(req.child.id);
-      logRevision(req.customer.id, req, `System ${quoted(req.child.name)} gelöscht`);
+      logRevision(req.customer.id, req, `System ${quoted(req.child.name)} gelöscht`, { entity: "system", entityId: req.child.id, ...diffFields(req.child, null, releases.SYSTEM_FIELDS) });
     });
     res.json({ ok: true });
   });
@@ -602,7 +716,7 @@ function createApp() {
       const info = db
         .prepare("INSERT INTO scenarios (customer_id, kind, title, immediate_steps, dont_do, escalation, order_index) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .run(req.customer.id, s.kind, s.title, s.immediate_steps, s.dont_do, s.escalation, next);
-      logRevision(req.customer.id, req, `Szenario ${quoted(s.title)} angelegt`);
+      logRevision(req.customer.id, req, `Szenario ${quoted(s.title)} angelegt`, { entity: "scenario", entityId: Number(info.lastInsertRowid), ...diffFields(null, s, releases.SCENARIO_FIELDS) });
       return Number(info.lastInsertRowid);
     });
     res.status(201).json({ id });
@@ -621,7 +735,7 @@ function createApp() {
         insert.run(req.customer.id, t.kind, t.title, t.immediate_steps, t.dont_do, t.escalation, next++);
         kinds.push(t.kind);
       }
-      if (kinds.length > 0) logRevision(req.customer.id, req, `Standard-Szenarien eingefügt (${kinds.length})`);
+      if (kinds.length > 0) logRevision(req.customer.id, req, `Standard-Szenarien eingefügt (${kinds.length})`, { entity: "scenario", after: { szenarien: kinds } });
       return kinds;
     });
     res.status(created.length > 0 ? 201 : 200).json({ created: created.length, kinds: created });
@@ -633,7 +747,7 @@ function createApp() {
     const s = v.value;
     write(() => {
       db.prepare("UPDATE scenarios SET kind = ?, title = ?, immediate_steps = ?, dont_do = ?, escalation = ? WHERE id = ?").run(s.kind, s.title, s.immediate_steps, s.dont_do, s.escalation, req.child.id);
-      logRevision(req.customer.id, req, `Szenario ${quoted(s.title)} geändert`);
+      logRevision(req.customer.id, req, `Szenario ${quoted(s.title)} geändert`, { entity: "scenario", entityId: req.child.id, ...diffFields(req.child, s, releases.SCENARIO_FIELDS) });
     });
     res.json({ ok: true });
   });
@@ -641,7 +755,7 @@ function createApp() {
   app.delete("/api/customers/:id/scenarios/:scid", loadCustomer, childOf(q.scenario, "scid", "Szenario"), (req, res) => {
     write(() => {
       db.prepare("DELETE FROM scenarios WHERE id = ?").run(req.child.id);
-      logRevision(req.customer.id, req, `Szenario ${quoted(req.child.title)} gelöscht`);
+      logRevision(req.customer.id, req, `Szenario ${quoted(req.child.title)} gelöscht`, { entity: "scenario", entityId: req.child.id, ...diffFields(req.child, null, releases.SCENARIO_FIELDS) });
     });
     res.json({ ok: true });
   });
@@ -657,6 +771,12 @@ function createApp() {
     const v = validateMeta(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const m = v.value;
+    const before = metaRow(req.customer.id);
+    // Version und „Freigegeben durch“ setzt seit E1 die Freigabe. Schickt die Oberfläche sie nicht
+    // mit, bleibt der gespeicherte Wert — nie still auf „1.0“/leer zurückfallen.
+    const body = req.body || {};
+    if (!("version" in body)) m.version = before.version || "1.0";
+    if (!("approved_by" in body)) m.approved_by = before.approved_by || "";
     write(() => {
       db.prepare(
         `INSERT INTO handbook_meta (customer_id, version, valid_until, approved_by, last_reviewed_at, storage_note, custom_intro)
@@ -664,7 +784,7 @@ function createApp() {
          ON CONFLICT(customer_id) DO UPDATE SET version = excluded.version, valid_until = excluded.valid_until, approved_by = excluded.approved_by,
            last_reviewed_at = excluded.last_reviewed_at, storage_note = excluded.storage_note, custom_intro = excluded.custom_intro`
       ).run(req.customer.id, m.version, m.valid_until, m.approved_by, m.last_reviewed_at, m.storage_note, m.custom_intro);
-      logRevision(req.customer.id, req, `Handbuch-Angaben geändert (Version ${m.version})`);
+      logRevision(req.customer.id, req, `Handbuch-Angaben geändert (Version ${m.version})`, { entity: "meta", ...diffFields(before, m, META_LOG_FIELDS) });
     });
     res.json({ ok: true });
   });
@@ -690,6 +810,11 @@ function createApp() {
     ),
     updateSystem: db.prepare("UPDATE systems SET name = ?, kind = ?, location = ?, notes = ?, backup_location = ?, source_url = ? WHERE id = ?"),
     importState: db.prepare("SELECT * FROM doku_import_state WHERE customer_id = ?"),
+    importKeys: db.prepare("SELECT key, fingerprint FROM doku_import_keys WHERE customer_id = ?"),
+    upsertImportKey: db.prepare(
+      `INSERT INTO doku_import_keys (customer_id, key, fingerprint, imported_at, imported_by) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(customer_id, key) DO UPDATE SET fingerprint = excluded.fingerprint, imported_at = excluded.imported_at, imported_by = excluded.imported_by`
+    ),
     upsertImportState: db.prepare(
       `INSERT INTO doku_import_state (customer_id, checksum, imported_at, imported_by) VALUES (?, ?, ?, ?)
        ON CONFLICT(customer_id) DO UPDATE SET checksum = excluded.checksum, imported_at = excluded.imported_at, imported_by = excluded.imported_by`
@@ -727,10 +852,16 @@ function createApp() {
       if (!facts) return res.json({ checked: false });
       const checksum = checksumOf(facts);
       const state = dokuImportQ.importState.get(req.customer.id);
+      // E2: offen ist, was sich vom lokalen Stand unterscheidet und so noch nicht übernommen wurde
+      // (lib/doku-import.js openChanges) — abgewählte Einträge bleiben also offen.
+      const preview = buildPreview(facts, q.contacts.all(req.customer.id), q.systems.all(req.customer.id));
+      const keyStates = new Map(dokuImportQ.importKeys.all(req.customer.id).map((r) => [r.key, r.fingerprint]));
+      const open = openChanges(preview, keyStates, { legacyAcknowledged: !!state && state.checksum === checksum });
       res.json({
         checked: true,
         everImported: !!state,
-        changed: !state || state.checksum !== checksum,
+        changed: open.length > 0,
+        openCount: open.length,
         importedAt: state ? state.imported_at : null,
       });
     } catch {
@@ -760,11 +891,17 @@ function createApp() {
     const existingSystems = q.systems.all(req.customer.id);
     const preview = buildPreview(facts, existingContacts, existingSystems);
     const wanted = new Set(keys);
+    const fingerprints = new Map(previewKeys(preview).map((k) => [k.key, k.fingerprint]));
     let added = 0;
     let updated = 0;
+    const now = Date.now();
+    const actor = actorOf(req);
     write(() => {
       for (const c of preview.contacts) {
-        if (!wanted.has(`contacts:${c.source_key}`) || c.status === "unveraendert") continue;
+        if (!wanted.has(`contacts:${c.source_key}`)) continue;
+        // Auch „unverändert“ ausgewählte Einträge gelten als übernommen (Fingerabdruck merken).
+        dokuImportQ.upsertImportKey.run(req.customer.id, `contacts:${c.source_key}`, fingerprints.get(`contacts:${c.source_key}`), now, actor);
+        if (c.status === "unveraendert") continue;
         if (c.existing) {
           dokuImportQ.updateContact.run(c.fields.role, c.fields.name, c.fields.phone || "", c.fields.phone_alt || "", c.fields.email || "", c.source_url, c.existing.id);
           updated++;
@@ -775,7 +912,9 @@ function createApp() {
         }
       }
       for (const s of preview.systems) {
-        if (!wanted.has(`systems:${s.source_key}`) || s.status === "unveraendert") continue;
+        if (!wanted.has(`systems:${s.source_key}`)) continue;
+        dokuImportQ.upsertImportKey.run(req.customer.id, `systems:${s.source_key}`, fingerprints.get(`systems:${s.source_key}`), now, actor);
+        if (s.status === "unveraendert") continue;
         if (s.existing) {
           dokuImportQ.updateSystem.run(s.fields.name, s.fields.kind, s.fields.location, s.fields.notes || "", s.fields.backup_location || "", s.source_url, s.existing.id);
           updated++;
@@ -785,10 +924,18 @@ function createApp() {
           added++;
         }
       }
-      if (added + updated > 0) logRevision(req.customer.id, req, `Fakten aus doku übernommen (${added} neu, ${updated} aktualisiert)`);
-      dokuImportQ.upsertImportState.run(req.customer.id, preview.checksum, Date.now(), actorOf(req));
+      if (added + updated > 0) {
+        logRevision(req.customer.id, req, `Fakten aus doku übernommen (${added} neu, ${updated} aktualisiert)`, {
+          entity: "import",
+          after: { eintraege: keys.filter((k) => fingerprints.has(k)) },
+        });
+      }
+      // Gesamtprüfsumme bleibt als „zuletzt übernommen am“, entscheidet aber nicht mehr über den Hinweis.
+      dokuImportQ.upsertImportState.run(req.customer.id, preview.checksum, now, actor);
     });
-    res.json({ added, updated });
+    const keyStates = new Map(dokuImportQ.importKeys.all(req.customer.id).map((r) => [r.key, r.fingerprint]));
+    const after = buildPreview(facts, q.contacts.all(req.customer.id), q.systems.all(req.customer.id));
+    res.json({ added, updated, openCount: openChanges(after, keyStates).length });
   });
 
   // --- Gesamtansicht für den Druck ---------------------------------------------------------------
@@ -797,7 +944,7 @@ function createApp() {
     res.json({
       customer: req.customer,
       ...data,
-      revisions: q.revisions.all(req.customer.id),
+      revisions: q.revisions.all(req.customer.id).map(revisionRow),
       completeness: computeCompleteness(data),
       brandName: BRAND_NAME,
       generatedAt: Date.now(),
@@ -820,20 +967,178 @@ function createApp() {
       revisions: q.revisions.all(req.customer.id),
       scenarioKindLabel: (kind) => SCENARIO_KIND_LABELS[kind] || kind,
       branding: { ...(stackBranding || {}), companyName: (stackBranding && stackBranding.companyName) || BRAND_NAME },
+      releaseNote: releaseNoteOf(data.release),
     });
-    write(() => logRevision(req.customer.id, req, "Notfallhandbuch als PDF exportiert"));
+    write(() => logRevision(req.customer.id, req, "Notfallhandbuch als PDF exportiert", { entity: "export" }));
     res.set("Content-Type", "application/pdf");
     res.set("Content-Disposition", `attachment; filename="Notfallhandbuch-${req.customer.name.replace(/[^\w.-]+/g, "_")}.pdf"`);
     res.send(pdf);
   });
 
   app.get("/api/customers/:id/revisions", loadCustomer, (req, res) => {
-    res.json({ revisions: q.revisions.all(req.customer.id) });
+    res.json({ revisions: q.revisions.all(req.customer.id).map(revisionRow) });
+  });
+
+  // --- Freigabe mit festgeschriebenem Versionsstand (E1) ------------------------------------------
+  // „Freigeben“ zählt die Version hoch, schreibt den ganzen Inhalt als JSON (+ SHA-256) fest und
+  // setzt Version/Freigegeben durch im Handbuch. Jede spätere inhaltliche Änderung macht den Status
+  // „geändert seit Freigabe“; die alte Fassung bleibt als Version abrufbar (JSON und PDF).
+  function releaseNoteOf(release) {
+    if (!release || !release.released) return "Entwurf — noch nicht freigegeben";
+    const l = release.latest;
+    const on = l.approvedOn ? fmtDay(l.approvedOn) : new Date(l.releasedAt).toLocaleDateString("de-DE");
+    return release.current
+      ? `Freigegebene Fassung ${l.versionLabel} (freigegeben am ${on} durch ${l.approvedBy})`
+      : `Entwurf — geändert seit Freigabe ${l.versionLabel} vom ${on}`;
+  }
+  function validateRelease(body) {
+    const b = body || {};
+    const approvedBy = String(b.approvedBy == null ? "" : b.approvedBy).trim();
+    if (!approvedBy) return { error: "Freigegeben durch (Name beim Kunden) erforderlich" };
+    if (approvedBy.length > 120) return { error: "Freigegeben durch darf höchstens 120 Zeichen lang sein" };
+    let approvedOn = String(b.approvedOn == null ? "" : b.approvedOn).trim();
+    if (approvedOn) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(approvedOn) || Number.isNaN(Date.parse(approvedOn + "T00:00:00Z"))) return { error: "Freigabedatum: JJJJ-MM-TT erwartet" };
+    } else {
+      approvedOn = new Date().toISOString().slice(0, 10);
+    }
+    const note = String(b.note == null ? "" : b.note).trim();
+    if (note.length > 1000) return { error: "Bemerkung darf höchstens 1000 Zeichen lang sein" };
+    return { value: { approvedBy, approvedOn, note } };
+  }
+
+  app.get("/api/customers/:id/releases", loadCustomer, (req, res) => {
+    const data = loadAll(req.customer.id);
+    res.json({ status: data.release, releases: q.releases.all(req.customer.id).map(releases.releaseRow) });
+  });
+
+  app.post("/api/customers/:id/releases", loadCustomer, (req, res) => {
+    const v = validateRelease(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const actor = actorOf(req);
+    const now = Date.now();
+    const row = write(() => {
+      const versionNo = q.maxReleaseNo.get(req.customer.id).n + 1;
+      const versionLabel = releases.nextVersionLabel(versionNo);
+      const before = metaRow(req.customer.id);
+      // Version/Freigegeben durch/letzte Prüfung gehören zur Freigabe, nicht zum Inhalt.
+      db.prepare(
+        `INSERT INTO handbook_meta (customer_id, version, approved_by, last_reviewed_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(customer_id) DO UPDATE SET version = excluded.version, approved_by = excluded.approved_by, last_reviewed_at = excluded.last_reviewed_at`
+      ).run(req.customer.id, versionLabel, v.value.approvedBy, now);
+      const customer = q.customer.get(req.customer.id);
+      const data = {
+        contacts: q.contacts.all(req.customer.id).map(contactRow),
+        systems: q.systems.all(req.customer.id),
+        scenarios: q.scenarios.all(req.customer.id),
+        meta: metaRow(req.customer.id),
+      };
+      const snapshot = {
+        customer: { name: customer.name, address: customer.address },
+        ...data,
+        revisions: q.revisions.all(req.customer.id).slice(0, 50).map(revisionRow),
+        release: { versionNo, versionLabel, approvedBy: v.value.approvedBy, approvedOn: v.value.approvedOn, note: v.value.note, releasedBy: actor, releasedAt: now },
+      };
+      const snapshotJson = JSON.stringify(snapshot);
+      const info = q.insertRelease.run(
+        req.customer.id, versionNo, versionLabel, v.value.approvedBy, v.value.approvedOn, v.value.note, actor, now,
+        releases.contentHash({ customer, ...data }), snapshotJson, releases.sha256(snapshotJson)
+      );
+      logRevision(req.customer.id, req, `Notfallhandbuch freigegeben als Version ${versionLabel} (Freigabe beim Kunden: ${v.value.approvedBy})`, {
+        entity: "release",
+        entityId: Number(info.lastInsertRowid),
+        ...diffFields(before, metaRow(req.customer.id), ["version", "approved_by", "last_reviewed_at"]),
+      });
+      return q.release.get(Number(info.lastInsertRowid), req.customer.id);
+    });
+    res.status(201).json(releases.releaseRow(row));
+  });
+
+  function loadRelease(req, res) {
+    const rid = Number(req.params.rid);
+    const row = Number.isInteger(rid) ? q.release.get(rid, req.customer.id) : null;
+    if (!row) {
+      res.status(404).json({ error: "Freigabe nicht gefunden" });
+      return null;
+    }
+    return row;
+  }
+
+  app.get("/api/customers/:id/releases/:rid", loadCustomer, (req, res) => {
+    const row = loadRelease(req, res);
+    if (!row) return;
+    let snapshot = null;
+    try {
+      snapshot = JSON.parse(row.snapshot_json);
+    } catch {
+      snapshot = null;
+    }
+    res.json({ ...releases.releaseRow(row), snapshot, verified: releases.sha256(row.snapshot_json) === row.snapshot_sha256 });
+  });
+
+  // Die freigegebene Fassung als PDF — gebaut aus dem festgeschriebenen Stand, nicht aus dem aktuellen.
+  app.get("/api/customers/:id/releases/:rid/handbook.pdf", loadCustomer, async (req, res) => {
+    const row = loadRelease(req, res);
+    if (!row) return;
+    let snap;
+    try {
+      snap = JSON.parse(row.snapshot_json);
+    } catch {
+      return res.status(500).json({ error: "Festgeschriebene Fassung ist nicht lesbar" });
+    }
+    const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
+    const pdf = await buildHandbookPdf({
+      customer: { ...req.customer, name: snap.customer.name, address: snap.customer.address },
+      contacts: snap.contacts,
+      systems: snap.systems,
+      scenarios: snap.scenarios,
+      meta: snap.meta,
+      revisions: snap.revisions || [],
+      scenarioKindLabel: (kind) => SCENARIO_KIND_LABELS[kind] || kind,
+      branding: { ...(stackBranding || {}), companyName: (stackBranding && stackBranding.companyName) || BRAND_NAME },
+      releaseNote: `Freigegebene Fassung ${row.version_label} (freigegeben am ${fmtDay(row.approved_on)} durch ${row.approved_by}) · SHA-256 ${row.snapshot_sha256.slice(0, 16)}…`,
+      standDate: new Date(row.released_at),
+    });
+    write(() => logRevision(req.customer.id, req, `Freigegebene Fassung ${row.version_label} als PDF exportiert`, { entity: "export", entityId: row.id }));
+    res.set("Content-Type", "application/pdf");
+    res.set("Content-Disposition", `attachment; filename="Notfallhandbuch-${req.customer.name.replace(/[^\w.-]+/g, "_")}-v${row.version_label}.pdf"`);
+    res.send(pdf);
   });
 
   app.get("/api/customers/:id/completeness", loadCustomer, (req, res) => {
     res.json(computeCompleteness(loadAll(req.customer.id)));
   });
+
+  // --- Monatliche Sammelmail (E2) --------------------------------------------------------------------
+  // Einmal je Kalendermonat, sobald etwas fällig ist: abgelaufene/bald ablaufende Handbücher und
+  // überfällige Prüfungen, an tool-emergency. Läuft nur mit SETTINGS_INTERNAL_SECRET; ob die Mail
+  // wirklich rausgeht, entscheidet settings (Ereignis emergency.review_due, Vorgabe aus). Wirft nie.
+  async function runReminders(now = Date.now()) {
+    if (!process.env.SETTINGS_INTERNAL_SECRET) return { sent: false, reason: "kein-secret" };
+    const month = new Date(now).toISOString().slice(0, 7);
+    const key = `${REMINDER_EVENT}:${month}`;
+    if (db.prepare("SELECT 1 FROM reminder_log WHERE key = ?").get(key)) return { sent: false, reason: "schon-verschickt" };
+    const rows = db
+      .prepare(
+        `SELECT c.id, c.name, m.valid_until, m.last_reviewed_at FROM customers c
+         LEFT JOIN handbook_meta m ON m.customer_id = c.id WHERE c.active = 1 ORDER BY c.name`
+      )
+      .all();
+    const lines = reminderLines(rows, now);
+    if (lines.length === 0) return { sent: false, reason: "nichts-faellig" };
+    const text = `Diese Notfallhandbücher brauchen Aufmerksamkeit:\n\n${lines.map((l) => `- ${l.text}`).join("\n")}`;
+    const result = await stackMail
+      .notify({
+        app: "emergency", event: REMINDER_EVENT, recipients: { groups: ["tool-emergency"] },
+        subject: `Notfallhandbücher: ${lines.length} ${lines.length === 1 ? "Handbuch" : "Handbücher"} fällig`,
+        text, url: `${PUBLIC_BASE_URL}/`, dedupeKey: key,
+      })
+      .catch((err) => ({ ok: false, reason: err.message }));
+    if (!result.ok) return { sent: false, reason: result.reason };
+    db.prepare("INSERT OR IGNORE INTO reminder_log (key, sent_at) VALUES (?, ?)").run(key, now);
+    return { sent: true, count: lines.length };
+  }
+  app.runReminders = runReminders;
 
   // Unbekannte API-Pfade antworten als JSON-404 — sonst bekäme ein Client die index.html mit 200.
   app.all("/api/*", (req, res) => res.status(404).json({ error: "Nicht gefunden" }));
@@ -867,7 +1172,12 @@ function start() {
   });
   // 3000 im Stack; PORT nur für die lokale Prüfung, wenn 3000 bereits belegt ist.
   const PORT = Number(process.env.PORT) || 3000;
-  createApp().listen(PORT, () => console.log(`emergency listening on ${PORT}`));
+  const app = createApp();
+  // Erinnerungs-Job: unref'd, hält den Prozess nicht am Leben; Fehler nur ins Log.
+  setInterval(() => {
+    app.runReminders().catch((err) => console.error("emergency: Erinnerungs-Job fehlgeschlagen:", err.message));
+  }, REMINDER_CHECK_INTERVAL_MS).unref();
+  app.listen(PORT, () => console.log(`emergency listening on ${PORT}`));
 }
 
 if (require.main === module) start();

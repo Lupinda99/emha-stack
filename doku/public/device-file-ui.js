@@ -267,22 +267,20 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
 // "Zugang" in RECORD_TYPES, server.js registerRecordType "general_devices"), maskiert bisher aber
 // nur im generischen Datensatz-Dialog, nicht in der Geräteakte. Diese Karte zeigt genau diese
 // Felder — dieselbe Komponente (sensitiveWrapHtml/wireSensitiveDisplays, app.js), keine neue
-// Entschlüsselung: `d.passwort` kommt aus /api/general-devices/:id/detail schon entschlüsselt
-// (oder als "" ohne canViewSecrets — server.js).
+// Entschlüsselung: /api/general-devices/:id/detail liefert nur `has_secret` (Paket doku-passwort),
+// Auge/Kopieren holen den Wert per POST /api/general-devices/:id/reveal (Recht + Verlaufseintrag).
 function renderAccessCard(d) {
   return `
     <dl class="def-list">
       ${defRow("Benutzername", d.username)}
-      <div class="def-row"><dt>Passwort</dt><dd class="mono">${sensitiveWrapHtml("passwort", !!d.passwort)}</dd></div>
+      <div class="def-row"><dt>Passwort</dt><dd class="mono">${sensitiveWrapHtml("passwort", !!d.has_secret, `/api/general-devices/${d.id}/reveal`)}</dd></div>
     </dl>
-    ${!d.username && !d.passwort ? `<p class="muted">Keine Zugangsdaten am Gerät hinterlegt.</p>` : ""}
+    ${!d.username && !d.has_secret ? `<p class="muted">Keine Zugangsdaten am Gerät hinterlegt.</p>` : ""}
   `;
 }
-// resolveValue schließt direkt über `d` — das entschlüsselte Passwort steht schon im JS-Kontext
-// dieses einen Renders, kein Umweg über ein Datenattribut im Markup nötig (anders als bei einer
-// Liste mit mehreren Zeilen, wo wireSensitiveDisplays sonst überall verdrahtet wird).
-function wireAccessCard(d) {
-  wireSensitiveDisplays(view, (field) => (field === "passwort" ? d.passwort || "" : ""));
+// Der Wert kommt über data-reveal-url am Element (wireSensitiveDisplays), nicht aus `d`.
+function wireAccessCard() {
+  wireSensitiveDisplays(view);
 }
 
 function renderRmmCard(customerId, d, detail) {

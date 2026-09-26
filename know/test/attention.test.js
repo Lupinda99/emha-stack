@@ -25,6 +25,9 @@ test("buildAttentionItems formt eine fällige Zeile in ein AttentionItem", () =>
     owner: null,
     ownerName: null,
     action: { label: "Prüfen", url: "https://know.example.test/?entry=7" },
+    // Vertrag 2.3: Fälligkeit für „Heute" (Glocke der Shell).
+    kind: "pruefung",
+    dueAt: "2026-01-01T00:00:00.000Z",
   });
 });
 

@@ -1,6 +1,7 @@
 // settings — Oberfläche der Einstellungen. Vanilla JS, kein Build-Schritt, keine Inline-Skripte
 // (CSP script-src 'self'). Reiter oben (Standardaufbau): Mein Konto (alle) · Unternehmen · E-Mail ·
-// Benutzer & Rechte · Werkzeuge · Abrechnung · Protokoll (nur Administratoren; der Server prüft jede Admin-Route
+// Benutzer & Rechte · Rollen · Werkzeuge · Abrechnung · Microsoft 365 (public/m365.js) · Protokoll (nur
+// Administratoren; der Server prüft jede Admin-Route
 // selbst). „Werkzeuge" bündelt die Einstellungen der Apps: den Kundenstamm direkt hier, die übrigen
 // als Karte mit Sprung in die Einstellungsseite der jeweiligen App.
 //
@@ -148,6 +149,7 @@
     { id: "rollen", label: "Rollen", admin: true, render: renderRoles },
     { id: "werkzeuge", label: "Werkzeuge", admin: true, render: renderTools },
     { id: "abrechnung", label: "Abrechnung", admin: true, render: renderBilling },
+    { id: "m365", label: "Microsoft 365", admin: true, render: renderM365 },
     { id: "protokoll", label: "Protokoll", admin: true, render: renderAudit },
   ];
   function visibleTabs() {
@@ -193,37 +195,50 @@
     const data = await api("/api/me/notifications");
     const groups = {};
     data.events.forEach((e) => { (groups[e.appLabel] = groups[e.appLabel] || []).push(e); });
+    // Eine Zelle je Kanal: Schalter, Wort (an/aus), Herkunft (Vorgabe/eigene Wahl) und bei eigener
+    // Wahl „Zurück zur Vorgabe". `key` ist der Schlüssel für PUT /api/me/notifications: das Ereignis
+    // selbst für E-Mail, „inapp:<Ereignis>" für die Glocke.
+    const channelCell = (e, channel) => {
+      const inapp = channel === "inapp";
+      const on = inapp ? e.inapp : e.mail;
+      const own = inapp ? e.inappOwn : e.own;
+      const key = (inapp ? "inapp:" : "") + e.event;
+      const id = (inapp ? "ni-" : "n-") + e.event.replace(/\W/g, "-");
+      const label = (inapp ? "In der App: " : "Per E-Mail: ") + e.label;
+      return (
+        '<td class="nowrap"><label class="check"><input type="checkbox" id="' + id + '" data-event="' + escapeHtml(key) + '" aria-label="' + escapeHtml(label) + '"' + (on ? " checked" : "") + '> <span class="state-word">' + (on ? "an" : "aus") + "</span></label>" +
+        ' <span class="small muted">(' + (own === null ? "Vorgabe" : "eigene Wahl") + ")</span>" +
+        (own !== null ? ' <button type="button" class="btn btn-ghost btn-sm" data-reset="' + escapeHtml(key) + '">Zurück zur Vorgabe</button>' : "") +
+        "</td>"
+      );
+    };
     const rows = Object.entries(groups)
       .map(([app, list]) =>
-        '<tr class="group-row"><th colspan="3" scope="colgroup">' + escapeHtml(app) + "</th></tr>" +
+        '<tr class="group-row"><th colspan="4" scope="colgroup">' + escapeHtml(app) + "</th></tr>" +
         list
-          .map((e) => {
-            const id = "n-" + e.event.replace(/\W/g, "-");
-            const hint = e.own === null ? "Vorgabe" : "eigene Wahl";
-            return (
-              "<tr>" +
-              '<td><label for="' + id + '">' + escapeHtml(e.label) + "</label></td>" +
-              '<td class="muted">' + escapeHtml(e.audience) + "</td>" +
-              '<td class="nowrap"><label class="check"><input type="checkbox" id="' + id + '" data-event="' + escapeHtml(e.event) + '"' + (e.mail ? " checked" : "") + '> <span class="state-word">' + (e.mail ? "an" : "aus") + "</span></label>" +
-              ' <span class="small muted">(' + hint + ")</span>" +
-              (e.own !== null ? ' <button type="button" class="btn btn-ghost btn-sm" data-reset="' + escapeHtml(e.event) + '">Zurück zur Vorgabe</button>' : "") +
-              "</td></tr>"
-            );
-          })
+          .map((e) =>
+            "<tr>" +
+            "<td>" + escapeHtml(e.label) + "</td>" +
+            '<td class="muted">' + escapeHtml(e.audience) + "</td>" +
+            channelCell(e, "mail") +
+            channelCell(e, "inapp") +
+            "</tr>"
+          )
           .join("")
       )
       .join("");
     view.innerHTML =
       '<section class="card stack">' +
-      "<h2>Benachrichtigungen per E-Mail</h2>" +
+      "<h2>Benachrichtigungen</h2>" +
+      '<p class="muted">Jedes Ereignis kann per E-Mail kommen und in der App — im Posteingang der Glocke oben rechts auf jeder Seite.</p>' +
       (data.email
         ? '<p class="muted">Mails gehen an <strong>' + escapeHtml(data.email) + '</strong> — die Adresse aus deinem Konto. <a href="#" data-link="profile">Profil bearbeiten</a></p>'
         : '<div class="callout callout-warn">! Für dein Konto ist keine E-Mail-Adresse hinterlegt. <a href="#" data-link="profile">Profil bearbeiten</a></div>') +
       (data.mailConfigured ? "" : '<div class="callout callout-warn">! Es ist noch kein E-Mail-Konnektor eingerichtet — bis dahin werden keine Mails verschickt. Deine Auswahl bleibt gespeichert.</div>') +
-      '<div class="table-wrap"><table class="data-table notify-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Wer bekommt es</th><th scope="col">Per E-Mail</th></tr></thead><tbody>' +
+      '<div class="table-wrap"><table class="data-table notify-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Wer bekommt es</th><th scope="col">Per E-Mail</th><th scope="col">In der App</th></tr></thead><tbody>' +
       rows +
       "</tbody></table></div>" +
-      '<p class="small muted">Über deine eigenen Aktionen bekommst du keine Mail. Die Glocke in den Apps bleibt davon unberührt.</p>' +
+      '<p class="small muted">Über deine eigenen Aktionen bekommst du keine Nachricht. Die Glocke im Service Desk (Meldungen zu beobachteten Tickets) bleibt davon unberührt.</p>' +
       "</section>" +
       '<section class="card stack" id="my-perms"><h2>Meine Rechte</h2><p class="muted">Lädt …</p></section>';
     if (window.stack && typeof window.stack.apply === "function") window.stack.apply(view);
@@ -554,15 +569,19 @@
     );
   }
   function defaultsCard(events) {
+    const cell = (e, inapp) => {
+      const on = inapp ? e.inapp : e.mail;
+      const id = (inapp ? "di-" : "d-") + e.event.replace(/\W/g, "-");
+      const key = (inapp ? "inapp:" : "") + e.event;
+      const label = (inapp ? "Vorgabe in der App: " : "Vorgabe per E-Mail: ") + e.label;
+      return '<td class="nowrap"><label class="check"><input type="checkbox" id="' + id + '" data-default="' + escapeHtml(key) + '" aria-label="' + escapeHtml(label) + '"' + (on ? " checked" : "") + '> <span class="state-word">' + (on ? "an" : "aus") + "</span></label></td>";
+    };
     return (
-      '<details class="fold card"><summary>Vorgaben für Benachrichtigungen <span class="fold-count">' + events.filter((e) => e.mail).length + " von " + events.length + " an</span></summary>" +
-      '<p class="muted small">Gilt für alle, die selbst nichts gewählt haben. Jeder kann es unter „Mein Konto“ für sich ändern.</p>' +
-      '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Modul</th><th scope="col">Vorgabe</th></tr></thead><tbody>' +
+      '<details class="fold card"><summary>Vorgaben für Benachrichtigungen <span class="fold-count">' + events.filter((e) => e.mail).length + " von " + events.length + " per E-Mail, " + events.filter((e) => e.inapp).length + " in der App</span></summary>" +
+      '<p class="muted small">Gilt für alle, die selbst nichts gewählt haben. Jeder kann es unter „Mein Konto“ für sich ändern. „In der App“ ist der Posteingang der Glocke oben rechts.</p>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Ereignis</th><th scope="col">Modul</th><th scope="col">Per E-Mail</th><th scope="col">In der App</th></tr></thead><tbody>' +
       events
-        .map((e) => {
-          const id = "d-" + e.event.replace(/\W/g, "-");
-          return '<tr><td><label for="' + id + '">' + escapeHtml(e.label) + '</label><div class="small muted">' + escapeHtml(e.audience) + "</div></td><td>" + escapeHtml(e.appLabel) + '</td><td class="nowrap"><label class="check"><input type="checkbox" id="' + id + '" data-default="' + escapeHtml(e.event) + '"' + (e.mail ? " checked" : "") + '> <span class="state-word">' + (e.mail ? "an" : "aus") + "</span></label></td></tr>";
-        })
+        .map((e) => "<tr><td>" + escapeHtml(e.label) + '<div class="small muted">' + escapeHtml(e.audience) + "</div></td><td>" + escapeHtml(e.appLabel) + "</td>" + cell(e, false) + cell(e, true) + "</tr>")
         .join("") +
       "</tbody></table></div></details>"
     );
@@ -765,6 +784,30 @@
       return;
     }
     window.settingsBilling.render(view, { api, escapeHtml, toast, secretField, showFieldErrors, formError, fmtDate });
+  }
+
+  // Microsoft 365 (App-Registrierung, Tenant je Kunde): eigene Datei wie roles.js.
+  let m365Script = null;
+  function loadM365Script() {
+    if (window.settingsM365) return Promise.resolve(true);
+    if (!m365Script) {
+      m365Script = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "/m365.js?v=20260926-1";
+        s.onload = () => resolve(!!window.settingsM365);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+    return m365Script;
+  }
+  async function renderM365() {
+    if (!(await loadM365Script())) {
+      view.innerHTML = '<p class="field-error">Der Bereich Microsoft 365 konnte nicht geladen werden.</p>';
+      return;
+    }
+    const rest = location.hash.replace(/^#\/?/, "").split("/").slice(1).join("/");
+    await window.settingsM365.render(view, { api, escapeHtml, toast, fmtDate, secretField, showFieldErrors }, rest);
   }
 
   async function renderUsers() {
@@ -1150,6 +1193,17 @@
 
   // --- Protokoll --------------------------------------------------------------------------------
   const ACTION_LABELS = {
+    "m365.app.update": "Microsoft 365: App-Registrierung geändert",
+    "m365.app.verify": "Microsoft 365: Anmeldung getestet",
+    "m365.demo": "Microsoft 365: Demo-Modus geschaltet",
+    "m365.connect.demo": "Microsoft 365: Demo-Tenant verbunden",
+    "m365.consent.link": "Microsoft 365: Zustimmungs-Link erzeugt",
+    "m365.consent": "Microsoft 365: Zustimmung erhalten",
+    "m365.consent.denied": "Microsoft 365: Zustimmung abgelehnt",
+    "m365.tenant.manual": "Microsoft 365: Tenant-ID eingetragen",
+    "m365.check": "Microsoft 365: Verbindung geprüft",
+    "m365.enabled": "Microsoft 365: Abgleich geschaltet",
+    "m365.disconnect": "Microsoft 365: Verbindung getrennt",
     "company.update": "Unternehmen geändert",
     "mail.update": "E-Mail-Konnektor geändert",
     "mail.verify": "Verbindung getestet",
@@ -1166,7 +1220,7 @@
     "tools.customers.field.update": "Kundenstamm: Zusatzfeld geändert",
     "tools.customers.field.delete": "Kundenstamm: Zusatzfeld gelöscht",
   };
-  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"]];
+  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"], ["m365", "Microsoft 365"]];
   function auditRows(entries) {
     return entries
       .map((e) => {

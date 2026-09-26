@@ -6,6 +6,7 @@
 // FRISTART. Der Schlüssel, unter dem Admins Vorlaufstufen einstellen (doku_reminder_settings):
 //   'license'          alle Lizenzen
 //   'credential'       alle Zugangsdaten-Erneuerungen
+//   'm365'             Verlängerungen der Microsoft-365-Abonnements (M365-Import, Migration 037)
 //   'asset:<type_id>'  alle Assets EINES Asset-Typs — ein SSL-Zertifikat braucht eine andere
 //                      Reaktionszeit als ein Wartungsvertrag, deshalb je Typ statt nur "asset".
 //                      Ein neu angelegter Typ ohne eigene Zeile läuft automatisch mit
@@ -141,6 +142,7 @@ function whenWord(daysLeft) {
 function typeLabel(kind, typeName) {
   if (kind === "license") return "Lizenz";
   if (kind === "credential") return "Zugangsdaten";
+  if (kind === "m365") return "Microsoft 365";
   return typeName || "Asset";
 }
 

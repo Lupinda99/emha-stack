@@ -49,11 +49,13 @@ Alternativ startet „Durchlauf starten" in der Vorlagenliste den Neu-Dialog mit
 ## Funktionen
 
 - **Übersicht**: Kacheln Offen / In Arbeit / Überfällig / Erledigt (Klick filtert die Liste),
-  Liste der überfälligen Durchläufe, „Meine Durchläufe" (Zuständigkeit = angemeldeter Benutzer),
-  offene Durchläufe je Zuständigem.
+  Liste der überfälligen Durchläufe, „Meine Durchläufe" (mir persönlich zugewiesen oder — ohne
+  Person — einer meiner Gruppen), offene Durchläufe je Zuständigem (Gruppen als eigene Zeile
+  „Gruppe …“).
 - **Durchläufe**: Filter nach Status, Kunde, Zuständigem, Vorlage, Freitext und „Überfällig";
   Tabelle mit Fortschrittsbalken inklusive Prozent und „n von m"; Detailansicht mit Schrittliste,
-  Zuständigkeit und Fälligkeit änderbar, Notizen, Abbrechen / Wieder aufnehmen, Drucken.
+  Zuständigkeit und Fälligkeit änderbar, Notizen, Abbrechen / Wieder aufnehmen, Drucken, Karte
+  **Verlauf** (unveränderliches Ereignisprotokoll, siehe „Revisionssicherer Nachweis“).
 - **Vorlagen**: Liste (Schritte, Pflichtschritte, geschätzte Dauer, Version, Anzahl Durchläufe),
   Editor mit Schritt-Tabelle, Versionshistorie, Duplizieren, Archivieren/Reaktivieren.
 - **Kunden**: Stammdaten kommen aus dem zentralen Kundenstamm (`customers`); runbooks hält davon
@@ -63,8 +65,9 @@ Alternativ startet „Durchlauf starten" in der Vorlagenliste den Neu-Dialog mit
   Kundenstamm öffnen“ (Wiederherstellen passiert dort). Kunden im Papierkorb sind in
   Auswahlfeldern ausgeblendet (eigener Filter „Auch inaktive anzeigen“ blendet sie im Kunden-Reiter
   wieder ein) und tragen das Wort „im Papierkorb“.
-- **Automatisierung** (Reiter, siehe unten): Zeitplan je Vorlage (Durchläufe automatisch starten)
-  und Regeln „Ticket-Kategorie → Vorlage“ für den Vorschlag in tickets.
+- **Automatisierung** (Reiter, siehe unten): Zeitplan je Vorlage (Durchläufe automatisch starten),
+  Regeln „Ticket-Kategorie → Vorlage“ für den Vorschlag in tickets und ein **Protokoll**, wer
+  Zeitpläne, Regeln und Vorlagen wann geändert hat.
 
 ## Automatisch gestartete Durchläufe (Zeitplan)
 
@@ -88,6 +91,22 @@ protokolliert „für Zeitplan …, Kunde …, Fälligkeit … schon gestartet�
 Anlegen und Markieren laufen in einer Transaktion, ein Absturz dazwischen kann also keine
 Halbzeile hinterlassen. War der Dienst länger aus, holt der Job pro Kunde nur den EINEN nächsten
 Termin nach, nicht die verpassten.
+
+**Frist, Zuständigkeit, Stapelschutz** (Tiefe-Runde 2026-09-26, R1):
+- Jeder Zeitplan hat eine **Frist in Tagen** (`schedules.due_days`, Vorgabe 7, 1–365). Ein
+  gestarteter Durchlauf ist am geplanten Termin + Frist fällig — er wird danach überfällig, zählt im
+  Cockpit und erscheint in der Console („Durchlauf überfällig“ bzw. vorher „Wartungs-Runbook fällig“
+  für Vorlagen der Kategorie Wartung). Vorher entstanden Zeitplan-Durchläufe ohne Frist und wurden
+  nie überfällig.
+- Ist der Zuständige eine **Gruppe**, steht sie in `runs.assignee_group` (nicht mehr als
+  Scheinbenutzer in `runs.assignee`). Der Durchlauf erscheint bei jedem Gruppenmitglied unter
+  „Meine Durchläufe“; übernimmt jemand ihn (Zuständig = Person), zeigt er die Person. In der Console
+  ist `owner` dann leer und `ownerName` „Gruppe …“.
+- **Stapelschutz** (`schedules.skip_if_open`, Vorgabe an, Schalter im Zeitplan-Dialog): ist der
+  vorige Durchlauf desselben Zeitplans und Kunden noch offen, entsteht kein weiterer. Der Termin
+  wird trotzdem beansprucht (`schedule_runs.skipped_open_run_id`), im Verlauf des offenen Durchlaufs
+  protokolliert („Zeitplan-Termin übersprungen“), in der Zeitplan-Tabelle angezeigt und in der
+  Console als Hinweis (`warning`) „Vorheriger Durchlauf noch offen“ gemeldet, solange der offen ist.
 
 Bei jedem automatisch gestarteten Durchlauf verschickt runbooks das Ereignis
 `runbooks.run_auto_started` an den zentralen Mail-Konnektor (`lib/stack-mail.js`, Kopie von
@@ -160,6 +179,36 @@ Durchläufen, ohne in `refs` zu stehen. Da `runs` die einzige Tabelle mit `custo
   sich nicht mehr abbrechen. „Erledigt" kann nicht von Hand gesetzt werden.
 - **Überfällig** = Fälligkeitsdatum überschritten und Status offen oder in Arbeit.
 - Erledigt-von/wann kommt aus der Anmeldung (Anzeigename aus Authentik), nie aus der Eingabe.
+- **Zurücksetzen** eines erledigten oder übersprungenen Schritts nur mit Begründung (mindestens
+  5 Zeichen); der vorige Stand (wer, wann) bleibt im Verlauf erhalten.
+- **Nachweis-Links** dürfen Web-Links, Ablagepfade oder Ticketnummern sein; Schemata, die im
+  Browser Code ausführen (`javascript:`, `data:`, `vbscript:`, `file:`), werden abgelehnt. Klickbar
+  sind nur `http(s)`-Links.
+
+### Revisionssicherer Nachweis (Tiefe-Runde 2026-09-26, R2)
+
+- Tabelle `audit_log`: jede Änderung an einem Durchlauf — Schritt erledigt/übersprungen/
+  zurückgesetzt, Notiz, Nachweis-Link, Kopfdaten (Zuständig, Frist, Notizen, Betreff, Ticket),
+  Statuswechsel, Abbruch, Löschen — mit Vorher-/Nachher-Werten, Begründung, Person und Zeitpunkt.
+  Ebenso Vorlagen (geändert/archiviert), Zeitpläne und Regeln. Nur INSERT; `run_id` ohne
+  Fremdschlüssel, das Protokoll überlebt das Löschen eines Durchlaufs (inkl. seines letzten Stands).
+- Beim ersten Wechsel auf `erledigt` wird der Stand festgeschrieben (Kopfdaten + alle Schritte als
+  JSON, SHA-256 im Protokoll; `runs.first_completed_at` wird nie zurückgesetzt). Jede inhaltliche
+  Änderung danach macht den Durchlauf „nach Abschluss geändert (N)“ — sichtbar im Kopf, im Verlauf
+  und auf dem Druck.
+- Der **Druck-Nachweis** enthält je Schritt den Nachweis-Link, dazu Quelle (von Hand/Zeitplan/aus
+  Ticket), Ticket, Gerät, die Prüfsumme des Abschlussstands und die Tabelle „Änderungen nach
+  Abschluss“ mit Begründung.
+- API: `GET /api/runs/:id/report` (zusätzlich `source`, `ticketRef`, `deviceName`, `events`,
+  `changesAfterCompletion`, `completionHash`, `proofUrl` je Schritt), `GET /api/runs/:id/events`,
+  `GET /api/audit-log` (Automatisierung, nur Administratoren), `PATCH …/steps/:stepId` mit `reason`
+  beim Zurücksetzen.
+- Migration 7: `audit_log.customer_id` (Altbestand über den Durchlauf befüllt; Protokolle bereits
+  gelöschter Durchläufe bleiben ohne Kundenbezug). `audit_log` steht in den Purge-refs des
+  Kundenstamm-Abgleichs — beim endgültigen Löschen eines Kunden gehen seine Protokollzeilen samt
+  Snapshots mit. SQLite-Trigger: Zeilen sind unveränderlich (erlaubt ist nur das Umhängen von
+  `customer_id` beim Zusammenführen), Löschen nur für Zeilen eines lokal nicht mehr aktiven oder
+  fehlenden Kunden (Purge-Pfad); Zeilen ohne Kundenbezug (Vorlagen, Zeitpläne, Regeln) bleiben.
 - Archivierte Vorlagen sind schreibgeschützt und starten keine neuen Durchläufe.
 
 ### Zuständigen-Liste
@@ -225,7 +274,13 @@ Volume `runbooks_data` → `/data`. Tabellen: `templates`, `template_versions`, 
 manual/schedule/ticket, `schedule_id`, `ticket_id`), `run_steps` (inkl. `proof_url`), `users_seen`,
 `schedules` (Zeitplan je Vorlage), `schedule_customers` (Kundenauswahl je Zeitplan),
 `schedule_runs` (Protokoll „schon gestartet“, `UNIQUE(schedule_id, customer_id, due_at)`),
-`automation_rules` (Kategorie → Vorlage), `schema_version` (Migrationsstand). Zeitstempel als
+`automation_rules` (Kategorie → Vorlage), `audit_log` (Ereignisprotokoll, seit Migration 6),
+`schema_version` (Migrationsstand). Migration 7 ergänzt `audit_log.customer_id` und die
+Schutz-Trigger (siehe „Revisionssicherer Nachweis“). Migration 6 (2026-09-26) ergänzt `schedules.due_days`/
+`skip_if_open`, `runs.assignee_group`/`first_completed_at`, `schedule_runs.skipped_open_run_id` und
+korrigiert Altbestand: Durchläufe aus Gruppen-Zeitplänen, deren `assignee` genau der Gruppenname
+ist, bekommen ihn als `assignee_group`; offene Zeitplan-Durchläufe ohne Frist bekommen Termin +
+7 Tage. Zeitstempel als
 Unix-Millisekunden. Löscht man einen Zeitplan, bleiben die von ihm gestarteten Durchläufe erhalten
 (`runs.schedule_id` fällt per `ON DELETE SET NULL` weg, nur `schedule_customers`/`schedule_runs`
 fallen per `CASCADE`).
@@ -281,7 +336,12 @@ Node 20/22 ausführen (`node --test "test/*.test.js"`).
 - Keine echten Datei-Anhänge an Schritten (kein Upload) — nur ein Nachweis-Link (`proof_url`) plus
   Notiz; Seriennummern o. Ä. ohne eigenen Link gehören weiter in die Notiz.
 - Keine PDF-Erzeugung auf dem Server; der Nachweis entsteht über den Browser-Druck.
-- Keine Rechte je Kunde: wer runbooks öffnen darf, sieht alle Durchläufe.
+- Keine Rechte je Kunde: wer runbooks öffnen darf, sieht alle Durchläufe. Ein Rechte-Katalog
+  (Vorlagen/Automatisierung pflegen, fremde Durchläufe ändern) fehlt noch — Änderungen sind aber
+  seit R2 lückenlos protokolliert.
+- Durchläufe aus Tickets übernehmen noch keinen Zuständigen, keine Frist und kein Gerät aus dem
+  Ticket, und es gibt noch keine Rückmeldung ins Ticket (eigenes Folgepaket R3).
+- Listen und Übersicht laden alle Durchläufe und filtern im Speicher (keine Seitenweise-Abfrage).
 - Vorlagen werden nicht gelöscht, nur archiviert (die Versionshistorie bleibt erhalten).
 - `GET /api/assistant/profile` liefert Titel/Beispiele („Runbook-Assistent") für das gemeinsame
   Assistent-Widget; eigene, ausführende Assistant-Aktionen gibt es (noch) nicht.

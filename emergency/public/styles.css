@@ -71,6 +71,13 @@
 .checklist .is-ok .check-word { color: var(--ok); }
 .checklist .is-missing .check-word { color: var(--danger); }
 
+/* --- Änderungsprotokoll mit alten/neuen Werten (E2) ------------------------------------------- */
+.revision-diff { margin-top: var(--space-1); font-size: var(--fs-xs); }
+.revision-diff > summary { cursor: pointer; color: var(--muted); }
+.revision-diff ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
+.revision-diff del { color: var(--muted); }
+.revision-diff ins { text-decoration: none; font-weight: var(--fw-semibold); }
+
 /* --- Szenario-Karten ------------------------------------------------------------------------ */
 .scenario-card ol, .scenario-card ul { margin: var(--space-2) 0 0; padding-left: 1.4em; }
 .scenario-card li { margin: 2px 0; font-size: var(--fs-sm); }
