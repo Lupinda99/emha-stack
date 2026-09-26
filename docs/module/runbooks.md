@@ -338,6 +338,12 @@ die App einmal aufgerufen haben.
   abhaken, überspringen noch ausfüllen (Server antwortet 403).
 - Abhängigkeiten „Schritt B erst nach A“ (ohne Feldbedingung) gibt es weiterhin nicht.
 
+### Quellenfilter (Feinschliff A, R11)
+
+Die Durchlaufliste filtert nach **Quelle**: von Hand angelegt, Zeitplan, aus Ticket und
+Notfallübung (Notfallhandbuch, `source = emergency`). Der Server nimmt nur diese Werte an
+(`lib/runs-query.js`, `SOURCES`); CSV-Export und „Mehr laden“ übernehmen den Filter.
+
 ## Öffentliche Pfade
 
 Keine. Jeder Pfad (auch `/api/*`) liegt hinter der Authentik-Anmeldung und dem internen Geheimnis.

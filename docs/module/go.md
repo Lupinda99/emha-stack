@@ -114,6 +114,15 @@ abgeschaltet ändert nichts am bisherigen Verhalten:
   `SETTINGS_INTERNAL_SECRET` — dasselbe wie bei tickets/status/share/doku, kein eigenes
   Geheimnis). Ohne dieses Secret in der Umgebung bleibt der Versand ein stiller No-Op.
 
+## „Treffer ganz löschen“ bewahrt Conversions (Feinschliff A, G-9)
+
+`conversions.hit_id` hängt per `ON DELETE CASCADE` am Treffer. Die Einstellung „Treffer ganz
+löschen“ (`hit_delete_days`) löscht deshalb nur Treffer **ohne** Conversion; Treffer mit Conversion
+werden anonymisiert (dieselben Rohdaten wie bei „Personenbezogene Rohdaten leeren“, zusätzlich
+`visitor_id = NULL`). Träger, Zeitpunkt und grobe Merkmale bleiben, damit Statistik und Berichte
+alte Conversions weiter zählen (`lib/retention.js`, Ergebnisfeld `anonymizedHits`). Kein
+Schemawechsel.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 Ohne Anmeldung erreichbar, weil Empfänger keinen Zugang haben:

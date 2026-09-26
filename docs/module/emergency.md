@@ -264,6 +264,27 @@ geladen — ein Eintrag von Kunde A ist über die URL von Kunde B nicht erreichb
 Änderung und ihre Protokollzeile werden in einer Transaktion geschrieben. Unbekannte `/api/*`-
 Pfade antworten mit JSON-404, kaputtes JSON mit 400 `{ error: "Ungültige Anfrage" }`.
 
+### Feinschliff A (Tiefe-Audit T1): Vorfall-Lebenszyklus, Zusammenführen, Einwilligung
+
+- **Vorfall-Abschluss (E11, Migration 9)**: `POST /api/internal/customers/:centralId/incidents/:source/:ref/close`
+  (`EMERGENCY_INCIDENT_SECRET`) mit `{ closedAt, continueDuties }` setzt `closed_at/closed_by/
+  duties_continue`; idempotent (`alreadyClosed`), legt nie an (unbekannt → 404). „Heute“ zeigt
+  abgeschlossene Vorfälle nur mit `duties_continue = 1` („Fristen laufen weiter“). Ohne
+  `continueDuties` (Nachzug aus doku) gilt: nach dem Abschluss angemeldet → 0, sonst vorsichtig 1.
+- **Zusammenführen ohne Dubletten (E12)**: `lib/merge-dedupe.js` hüllt den Adapter des
+  Kundenstamm-Abgleichs (`customers-sync.js` bleibt die unveränderte Kopie). Vor dem Umhängen gewinnt
+  der Zielkunde bei Einstufung, `handbook_meta`, Alarmierungsstufen/-ketten (je Stufe) und
+  Meldepflichten (je `key`, neue kommen hinten an); alles in einer Transaktion.
+- **Einwilligungs-Abgleich (E13, Migration 10)**: `contacts.source_username` merkt die Person aus
+  „Mein Profil“. Täglich (und 2 Minuten nach dem Start) vergleicht `runStaffConsentSync` mit
+  `profile:/api/internal/staff-contacts`: fehlt die Zustimmung, werden `phone/phone_alt` geleert,
+  `consent_revoked_at` gesetzt und die SHA-256-Fingerabdrücke der Nummern in `revoked_numbers`
+  abgelegt (nie die Nummer). Das Portal schwärzt diese Nummern in Anrufliste, Alarmierungskette und
+  PDF der freigegebenen Fassung; `release.revokedInRelease` erzeugt den Hinweis „neu freigeben“
+  (Freigabe-Karte, „Heute“ `emergency:consent-revoked-<id>`). Meldet profile niemanden, während mehr
+  als eine Person betroffen wäre, wird nichts entfernt (Ausfallschutz). Neue Nummer von Hand → normaler
+  Kontakt ohne Verknüpfung.
+
 ## Notfallkarte im Kundenportal (Tiefe-Runde portal-inhalte, A5 E3)
 
 - Schalter **„Im Kundenportal zeigen"** im Freigabe-Bereich (`PUT /api/customers/:id/portal`,

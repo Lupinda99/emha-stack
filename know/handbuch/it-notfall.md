@@ -30,7 +30,11 @@ Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
    übernommen.** Eine Vorschau zeigt neue und geänderte Einträge, übernommen wird nur, was du
    anhakst. Von Hand gepflegte Angaben wie Wiederanlaufschritte bleiben dabei erhalten.
 3. **Kontakte**: mindestens zwei, davon einer mit Bereitschaft. Die Reihenfolge ist die
-   Anrufreihenfolge auf der Karte.
+   Anrufreihenfolge auf der Karte. Kolleg:innen lassen sich „Aus Mitarbeiterprofil übernehmen“,
+   wenn sie in „Mein Profil“ zugestimmt haben. Nehmen sie die Zustimmung zurück, entfernt das
+   Notfallhandbuch ihre Nummern wieder („! Einwilligung entzogen — Kontakt prüfen“), das Kundenportal
+   zeigt sie auch in der alten Freigabe nicht mehr, und die Freigabe-Karte bittet um eine neue
+   Freigabe.
 4. **Systeme**: Kritikalität, Standort, Abhängigkeiten, Wiederanlaufschritte, RTO (Zeit bis zum
    Wiederanlauf), RPO (höchstens hinnehmbarer Datenverlust), Sicherungsintervall und Sicherungsort.
    Die Reihenfolge ist die Wiederanlauf-Reihenfolge.
@@ -118,7 +122,11 @@ Die Karte gehört gut sichtbar neben Server oder Empfang. Was die Karte dem Kund
    mit. Jede Meldung mit **„Protokollieren …“** festhalten: wer, wann, an wen, Aktenzeichen, oder
    begründet „nicht erforderlich“. Die Fristen stehen auch unter „Heute“ und in der Glocke. Vorfälle
    ohne Agent (Anruf, Phishing-Meldung, verlorenes Notebook) erfasst du direkt im Notfallhandbuch,
-   Reiter **Meldepflichten**, „Vorfall erfassen …“.
+   Reiter **Meldepflichten**, „Vorfall erfassen …“. Beim **Abschließen** eines Vorfalls zeigt doku
+   noch offene Meldefristen an: entfällt die Pflicht (etwa ein Fehlalarm ohne personenbezogene
+   Daten), zuerst einschätzen; sonst „Abschließen, Fristen laufen weiter“ — dann bleiben sie unter
+   „Heute“. Ohne offene Fristen verschwindet ein abgeschlossener Vorfall dort. Vorfälle, die schon
+   abgeschlossen waren, bevor das Notfallhandbuch sie kannte, zeigen „nicht erfasst“.
 3. Im [Service Desk](app:tickets) ein Ticket mit Priorität **kritisch** anlegen, damit alle
    Beteiligten Verlauf und Zeit an einer Stelle haben.
 4. Im [Monitoring](app:status) eine **Störungsmeldung** für den Kunden anlegen, wenn er eine

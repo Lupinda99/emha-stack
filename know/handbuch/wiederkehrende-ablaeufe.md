@@ -39,7 +39,8 @@ Ausführung für einen Kunden.
    Prüfsumme), dazu Änderungen nach Abschluss und Unterschriftszeilen.
 
 **Viele Durchläufe auf einmal**: in der Liste Durchläufe ankreuzen und dann **zuweisen**, eine
-**Frist setzen** oder **abbrechen** (mit Begründung). **CSV exportieren** liefert die gefilterte
+**Frist setzen** oder **abbrechen** (mit Begründung). Der Filter **Quelle** zeigt etwa nur
+Durchläufe aus einem Zeitplan, aus Tickets oder Notfallübungen. **CSV exportieren** liefert die gefilterte
 Liste für die Abrechnung oder einen Bericht. Die Liste lädt seitenweise („Mehr laden“).
 
 **Erinnerungen**: Durchläufe, die in den nächsten 24 Stunden fällig werden, stehen unter „Heute“ und
