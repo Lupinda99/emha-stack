@@ -980,7 +980,7 @@ function stepItemHtml(s, locked) {
 // Schrittstatus im Nachweis (server: /api/runs/:id/report liefert erledigt|übersprungen|offen).
 const PRINT_STEP_STATUS = { erledigt: "✓ erledigt", übersprungen: "→ übersprungen", offen: "– offen" };
 
-const SOURCE_LABELS = { manual: "von Hand angelegt", schedule: "Zeitplan", ticket: "aus Ticket" };
+const SOURCE_LABELS = { manual: "von Hand angelegt", schedule: "Zeitplan", ticket: "aus Ticket", emergency: "Notfallübung (Notfallhandbuch)" };
 function reportHtml(report) {
   const r = report.run;
   const afterCompletion = report.events.filter((e) => r.firstCompletedAt && e.at > r.firstCompletedAt && e.action !== "run_status" && e.action !== "run_completed");

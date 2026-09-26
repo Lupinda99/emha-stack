@@ -418,6 +418,13 @@ function createApp() {
     res.json({ runs: rows });
   });
 
+  // Notfallübungen aus emergency (emergency-tiefe E6): Vorlagen, Durchlauf anlegen, Stand abfragen.
+  // q/createRun/runDetail werden weiter unten definiert — deshalb als späte Aufrufe übergeben.
+  require("./lib/exercise-api").register(app, {
+    express, db, secret: CUSTOMERS_INTERNAL_SECRET, internalAuthOk, getQ: () => q,
+    createRun: (...a) => createRun(...a), runDetail: (id) => runDetail(id), runUrl,
+  });
+
   // Offboarding (doku, Paket rmm-p1-offboarding): offene Durchläufe und aktive Zeitpläne eines
   // Technikers (`user` = Anmeldename, wie runs.assignee). Nur lesend, dieselbe Auth/Antwortregel
   // wie oben; umgehängt wird in runbooks selbst (Link auf die gefilterte Liste).
