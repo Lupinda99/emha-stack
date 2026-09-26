@@ -95,6 +95,15 @@ Grund. Manche Aktionen erscheinen ohne Recht gar nicht erst (etwa „Löschen“
 > am Gerät unter „Letzte Sitzungen“ und im Verlauf. In der Fernsteuerung bist du mit deinem eigenen
 > Namen angemeldet und siehst nur das eine Gerät; das Recht darauf erlischt nach zwei Stunden (eine
 > offene Sitzung läuft weiter, für eine neue öffnest du sie einfach erneut aus der Dokumentation).
+>
+> **Konsole** und **Dateien** in der Fernsteuerung sind mehr als ein Bildschirm: die Konsole braucht
+> zusätzlich das Recht „PowerShell-Konsole“ und eine Geräterichtlinie mit Skripten und Live-Terminal,
+> die Dateien das Recht „Dateien hochladen und ändern“ und vollen Dateizugriff. Liegt ein Gerät in
+> Quarantäne oder ist der Notaus „alles“ gezogen, geht nur noch der Bildschirm — und nur mit dem
+> Recht „Vorfall-Modus“; dasselbe Recht braucht jede Fernsteuerung eines Geräts mit offenem Vorfall.
+> Beim Ziehen des Notaus und beim Sperren oder In-Quarantäne-Stellen eines Agenten werden laufende
+> Rechte entzogen, ein offener Bildschirm wird getrennt. Warum ein Knopf ausgegraut ist, steht im
+> Reiter Fernsteuerung darunter.
 
 # Passwort zurücksetzen
 

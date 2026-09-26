@@ -80,6 +80,15 @@ So verhält es sich:
 - Erholt sich der Dienst, steht „Erholt um …“ im Ticket. Gelöst wird von Hand, außer du schaltest
   im Service Desk unter Verwaltung → Einstellungen → „Alarme als Tickets“ das automatische Lösen
   ein.
+- Schließt sich ein RMM-Alarm nur, weil das Gerät sich 24 Stunden nicht gemeldet hat („Zustand
+  unbekannt“), ist das **keine** Erholung: im Ticket steht „Alarm ohne Erholung geschlossen“, und
+  es bleibt offen — die Platte kann immer noch voll sein.
+- Löst du einen RMM-Alarm in der Arbeitsliste von Hand auf, steht im Ticket „Aufgelöst um …“ mit
+  deinem Namen und deiner Notiz; beim Abschluss eines Vorfalls steht dort sein Ausgang.
+- Umgekehrt: Mit dem Schalter „RMM-Alarm auflösen, wenn das Ticket gelöst oder geschlossen wird“
+  (Vorgabe aus, an derselben Stelle) löst das Schließen eines Alarm-Tickets die noch offenen
+  RMM-Alarme dazu mit auf. Was dabei offen bleibt (siehe Sonderalarme unten), steht als Notiz im
+  Ticket.
 - Die Priorität folgt der Schwere des Alarms (einstellbar an derselben Stelle), Vertrag und SLA
   gelten wie bei jedem Ticket.
 - Fallen bei einem Kunden viele Dinge gleichzeitig aus (Vorgabe: mehr als 5 neue Alarm-Tickets in
@@ -90,6 +99,12 @@ So verhält es sich:
   oder für alle unter „Alarme als Tickets“ → „Alarm-Tickets im Kundenportal zeigen“.
 - Ist der Service Desk kurz nicht erreichbar, wird die Meldung später nachgeholt.
 - Am Monitor, am RMM-Alarm und am Watchlist-Eintrag steht danach die Ticketnummer als Link.
+
+> [!hinweis] **Sonderalarme** lassen sich in der Arbeitsliste nicht von Hand auflösen, weil sie einen
+> Zustand spiegeln: „Vorfall: …“ schließt mit dem Vorfall, „Update zurückgehalten“ (Gesundheits-Tor)
+> mit „Halt aufheben“ unter Windows Update, „Standort offline“ von selbst, sobald sich der Standort
+> meldet. Statt „Auflösen“ steht dort der passende Weg. Bestätigen und Unterdrücken gehen. Diese
+> internen Alarme erscheinen auch nicht im Monatsbericht für den Kunden.
 
 > [!hinweis] Die Anbindung braucht das Geheimnis `TICKETS_ALERTS_SECRET` in der Umgebung. Fehlt
 > es, zeigt der Service Desk unter „Alarme als Tickets“ „Eingang aus“, und die Schalter wirken
@@ -162,7 +177,8 @@ entsteht daraus ein Alarm:
   damit keinen Alarm aus.
 - Ist die letzte Messung älter als 15 Minuten (Gerät aus, Agent gestoppt), steht der Check auf
   **unbekannt**. Ein offener Alarm bleibt dann erst einmal stehen und schließt sich nach 24 Stunden
-  ohne neue Messung von selbst. Ob ein Gerät offline ist, meldet der eigene Check „Agent offline“.
+  ohne neue Messung von selbst — ein Ticket dazu bleibt aber offen (siehe „Alarme als Tickets“).
+  Ob ein Gerät offline ist, meldet der eigene Check „Agent offline“.
 - Maßgeblich ist unsere Uhr, nicht die des Geräts: die Messzeit wird um die übliche Abweichung
   des Geräts korrigiert. Geht die Uhr eines Geräts falsch, prüfen die Checks trotzdem weiter, und
   Messwerte, die ein Gerät nach einer Störung nachreicht, zählen als alt; der Check „Uhrzeit weicht ab" (in beiden
@@ -276,8 +292,15 @@ Beweise sichern“). Nach Eintippen des Gerätenamens passiert auf einmal:
 3. **Ticket** mit Priorität kritisch, darin der Link zum Vorfall und zum
    [Notfallhandbuch](kapitel:it-notfall) des Kunden.
 4. **Automatik angehalten**: für dieses Gerät starten keine Jobs, Patch-Installationen,
-   Prüfskripte, automatischen Behebungen und Neustart-Fristen mehr. Werkzeuge, Terminal und
-   Fernsteuerung von Hand gehen weiter.
+   Prüfskripte, automatischen Behebungen und Neustart-Fristen mehr. Was schon wartete (etwa die
+   Update-Installation des nächsten Wartungsfensters oder ein geplanter Neustart), wird storniert
+   und geht auch nicht mehr an das Gerät — ein Neustart würde Spuren vernichten. Werkzeuge,
+   Terminal und Fernsteuerung von Hand gehen weiter (die Fernsteuerung nur mit dem Recht
+   „Vorfall-Modus“).
+
+Liegt der Agent schon in **Quarantäne** (etwa weil er dir verdächtig vorkam), musst du sie dafür
+nicht aufheben: Isolieren und Beweise sichern kommen trotzdem an, sonst nichts. Nur ein Agent, der
+noch auf seine Freigabe wartet, bekommt gar nichts — den vor Ort vom Netz trennen.
 
 Die Geräteakte zeigt danach „Vorfall offen seit …“ und den Stand der Isolierung. Unter **RMM →
 Vorfälle** stehen alle Vorfälle; ein Vorfall zeigt eine **Zeitleiste** mit seinen Schritten,
@@ -287,11 +310,14 @@ der Vorfall abschließen. Abschließen verlangt ein kurzes Ergebnis und, solange
 ist, entweder erst das Aufheben oder den Haken „Gerät bleibt isoliert“ (etwa, wenn es neu
 aufgesetzt wird).
 
-> [!warnung] **Keine automatische Rücknahme.** Fällt unser Server später aus oder ändert sich
-> seine Adresse, bleibt ein isoliertes Gerät isoliert — auch für uns. Dann das **Rücknahme-Skript**
-> (Link im Vorfall-Dialog und in der Vorfall-Ansicht, Recht „Vorfall-Modus“) auf einen USB-Stick
-> laden und am Gerät als Administrator ausführen. Eine automatische Rücknahme kommt erst mit einer
-> neuen Agent-Version.
+> [!warnung] **Totmannschalter.** Fällt unser Server später aus oder ändert sich seine Adresse,
+> erreicht uns ein isoliertes Gerät nicht mehr. Damit es nicht für immer ausgesperrt bleibt, prüft
+> es alle 15 Minuten selbst, ob unser Server erreichbar ist. Ist er es länger als die eingestellte
+> Zeit nicht (Vorgabe 24 Stunden, im Vorfall-Dialog unter „Totmannschalter“ änderbar, 0 schaltet
+> ihn ab), hebt das Gerät die Isolierung selbst auf. Schneller geht es mit dem **Rücknahme-Skript**
+> (Link im Vorfall-Dialog und in der Vorfall-Ansicht, Recht „Vorfall-Modus“): auf einen USB-Stick
+> laden und am Gerät als Administrator ausführen. Hat der Totmannschalter schon aufgehoben, zeigt der
+> Vorfall das erst, wenn du dort „Isolierung aufheben“ wählst („war nicht isoliert“).
 
 > [!hinweis] Ein gezogener Notaus hält die Befehle eines Vorfalls nicht auf: Isolieren, Aufheben
 > und Beweise werden als Ausnahme trotzdem zugestellt (der Dialog sagt es dazu).

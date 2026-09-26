@@ -9,6 +9,14 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
+  `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
+  Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
+  24 h, 0 = aus, im Vorfall-Dialog einstellbar); die Rücknahme entfernt sie mit.
+- **Rückkanal Ticket → Alarm** (Re-Audit R1, N9): Einstellung in tickets „RMM-Alarm auflösen, wenn
+  das Ticket gelöst oder geschlossen wird“ (Vorgabe aus) über den neuen internen Endpunkt
+  `POST /api/internal/rmm/alert-ticket-closed` in doku (Geheimnis `TICKETS_ALERTS_SECRET`);
+  Ergebnis als interne Notiz im Ticket.
 - **Offboarding** (Tiefe-Runde rmm-p1-offboarding, Audit A8 P1-4, Szenarien 7/8, Migration 045):
   **„Techniker scheidet aus“** in doku (Verwaltung, verlinkt aus settings → Benutzer & Rechte, nur
   Admins): Authentik-Stand, Fernsteuerung entziehen (Rechte, Desktop-Sitzungen, MeshCentral-Konto),
@@ -304,6 +312,17 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
+  keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
+  noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
+  mit `rmm.terminal.powershell`, `scriptsEnabled` + `terminalEnabled` und ohne Notaus „Skripte“,
+  Dateien nur mit `rmm.files.write` und `filesAccess = full`. Notaus, Quarantäne und Sperren
+  entziehen laufende Rechte (Bildschirm wird bei „alles“ getrennt). Gesperrte Modi grau mit Grund.
+- **Vorfall-Befehle auch an Agenten in Quarantäne** (Re-Audit R1, N13): Isolieren und Beweise gehen,
+  ohne die Quarantäne aufzuheben; nie an Agenten, die auf Freigabe warten.
+- **Sonderalarme** (Vorfall, Gesundheits-Tor, Standort offline) lassen sich in der Arbeitsliste nicht
+  mehr von Hand auflösen; die Zeile zeigt die Folgeaktion (Re-Audit R1, N10). Von Hand aufgelöste
+  Alarme und der Vorfall-Abschluss melden sich mit Notiz im Ticket (N9).
 - **Fernsteuerung: eigener MeshCentral-Benutzer je Techniker** (rmm-p1-offboarding, Rest von A1):
   Sitzungen laufen nicht mehr als Dienstkonto `user//emha` (Site-Admin), sondern als
   `user//t-<Authentik-UID-Präfix>` ohne Admin-Rechte, von doku über den Steuerkanal angelegt, mit
@@ -609,6 +628,18 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **doku/RMM Vorfall**: die Automatikpause wirkte nur beim Anlegen — schon eingereihte Job-Schritte,
+  Update-Installationen eines Wartungsfensters und Massen-Neustarts gingen an das isolierte Gerät.
+  Jetzt storniert das Öffnen Wartendes, und der Zustellpfad hält Automatik zurück (Re-Audit R1, N3).
+- **doku Gerätezusammenführung** vergaß Vorfälle, Wartungsfenster, Check-Ausnahmen und Notaus je
+  Gerät (ein offener Vorfall ließ sich danach nicht mehr aufheben); zwei offene Vorfälle sind jetzt
+  ein Konflikt (Re-Audit R1, N4).
+- **Alarm → Ticket**: „Zustand seit 24 h unbekannt“ ging als Erholung an tickets und konnte das
+  Ticket automatisch lösen, obwohl das Problem weiter bestand — jetzt eigener Zustand `stale`, nur
+  Notiz (Re-Audit R1, N8; doku-Migration 047). Standort-Alarme bekommen eine stabile externe ID,
+  ein wieder geöffneter landet im offenen Ticket statt in einem zweiten (N10).
+- **RMM-Monatsbericht** zeigte interne Alarme (Vorfall, Gesundheits-Tor, Standort offline) als
+  kritische Alarme im Kunden-PDF (Re-Audit R1, N11).
 - **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
   `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
   jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt nur frisch
