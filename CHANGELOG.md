@@ -847,6 +847,10 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **doku: Unterressourcen von Kunden im Papierkorb per ID erreichbar** (Härtung 2026-09-26): die
+  Papierkorb-Sperre kannte nur einen Teil der ID-Routen — Dokumentfassungen, Tags, Verbindungen,
+  Alarme, Befehle, Dateiübertragungen, Enrollment-Profile u. a. gingen an einem gelöschten Kunden
+  durch. Jetzt einheitlich 404 außer über die Papierkorb-Routen; ein Test hält die Liste vollständig.
 - **doku/emergency: Ansehen eines alten Vorfalls startete Meldefristen** (E11): die Fristen-Karte
   meldete jeden in emergency unbekannten Vorfall nach, auch abgeschlossene und bei reinem Lesezugriff —
   mit sofort „überfälligen“ Art.-33-/NIS2-Fristen in „Heute“. Jetzt nur offene Vorfälle und nur mit
