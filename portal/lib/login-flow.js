@@ -4,6 +4,7 @@
 // Adresse verraten. Wirft nie -- ein Fehler hier darf höchstens bedeuten "keine Mail", nie einen
 // Absturz oder eine sichtbare Fehlermeldung.
 "use strict";
+const crypto = require("crypto");
 const { emailHash, normalizeEmail, randomToken, sha256Hex } = require("./tokens");
 const customersClient = require("./customers-client");
 const loginMailClient = require("./login-mail-client");
@@ -33,6 +34,15 @@ const LIMITS_EMAIL = [
 const LIMIT_GLOBAL = { windowMs: 60 * 60 * 1000, limit: 200 };
 // Der Schutzschalter selbst darf nicht in jeder Minute erneut eine Mail an die Admins schicken.
 const LIMITS_GLOBAL_NOTIFY = [{ windowMs: 60 * 60 * 1000, limit: 1 }];
+
+// 6 Ziffern, gleichverteilt (crypto.randomInt), führende Nullen bleiben.
+function loginCode() {
+  return String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+}
+// Hash des Codes, an genau diesen Token gebunden: derselbe Code an einem anderen Token passt nicht.
+function codeHash(tokenHash, code) {
+  return sha256Hex(`${tokenHash}:${code}`);
+}
 
 // `browserHash` (Re-Audit R2, R-P1): SHA-256 der Browser-Nonce aus POST /api/login — der Link
 // gilt dann nur in diesem Browser (lib/redeem.js).
@@ -75,11 +85,15 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, browserHas
       // der neue entsteht.
       db.prepare("UPDATE login_tokens SET used_at = ? WHERE contact_id = ? AND used_at IS NULL").run(now, c.contactId);
       const token = randomToken();
+      // Nahtstellen R3: an einen Browser gebundener Link bekommt zusätzlich einen 6-stelligen Code
+      // (Link am Handy geöffnet, Anmeldung am PC angefordert → Code am PC eingeben).
+      const code = browserHash ? loginCode() : null;
+      const tokenHash = sha256Hex(token);
       db.prepare(
-        `INSERT INTO login_tokens (hash, contact_id, customer_id, email_hash, created_at, expires_at, used_at, browser_hash)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`
-      ).run(sha256Hex(token), c.contactId, c.customerId, eHash, now, now + TOKEN_TTL_MS, browserHash || null);
-      links.push({ customerName: c.customerName || "Ihr Zugang", token });
+        `INSERT INTO login_tokens (hash, contact_id, customer_id, email_hash, created_at, expires_at, used_at, browser_hash, code_hash)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      ).run(tokenHash, c.contactId, c.customerId, eHash, now, now + TOKEN_TTL_MS, browserHash || null, code ? codeHash(tokenHash, code) : null);
+      links.push({ customerName: c.customerName || "Ihr Zugang", token, code });
     }
     if (!links.length) return;
 
@@ -90,7 +104,7 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, browserHas
     for (const l of links) {
       if (!RL.peek(db, "login-global", LIMIT_GLOBAL, now)) break;
       const link = `${publicBaseUrl}/anmelden#t=${l.token}`;
-      const sent = await loginMailClient.sendLoginMail({ to: normalized, link });
+      const sent = await loginMailClient.sendLoginMail({ to: normalized, link, code: l.code });
       if (sent.ok) {
         RL.allow(db, "login-global", [LIMIT_GLOBAL], now);
       } else {
@@ -102,4 +116,4 @@ async function requestLogin(db, { email, ip, publicBaseUrl, notifyFn, browserHas
   }
 }
 
-module.exports = { requestLogin, ipv4Net24, TOKEN_TTL_MS };
+module.exports = { requestLogin, ipv4Net24, loginCode, codeHash, TOKEN_TTL_MS };

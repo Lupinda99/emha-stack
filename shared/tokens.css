@@ -2373,6 +2373,13 @@ button.row-link {
   .check { min-height: 44px; }
   .switch-line { min-height: 44px; }
 
+  /* Knöpfe mit langer Beschriftung in Werkzeug- und Aktionsleisten brechen um,
+     statt die Seite waagerecht scrollen zu lassen (doku „Windows Update",
+     „Sicherheits- und kritische Updates des Monats freigeben …": 468px breit
+     auf einem 320px-Schirm). Chip- und Reiterreihen (.scroll-row unten) bleiben
+     einzeilig. */
+  :where(.toolbar, .cluster, .actions) > .btn { white-space: normal; max-width: 100%; }
+
   /* Reiter und Chip-Reihen (.scroll-row): eine Zeile, die man wischt, statt
      drei Zeilen, die wie drei Navigationsebenen aussehen (settings) oder eine
      halbe Bildschirmhöhe Filter vor der Liste (tickets). Dass es weitergeht,

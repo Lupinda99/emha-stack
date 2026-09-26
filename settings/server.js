@@ -368,6 +368,8 @@ function createApp(options = {}) {
     const n = v.value;
     const planned = await notify.plan(db, n, { directory });
     pushInbox(n, planned.inappTargets);
+    // Nur Posteingang (Nahtstellen R3): die App verschickt ihre Mails selbst.
+    if (n.inappOnly) return res.json({ ok: true, inappOnly: true, recipients: planned.inappTargets.length, sent: 0, skipped: planned.skipped });
     const sendFn = (msg) => sendValidated(msg);
     if (planned.targets.length > 5) {
       res.status(202).json({ accepted: true, queued: true, recipients: planned.targets.length, sent: 0, skipped: planned.skipped });
@@ -398,7 +400,9 @@ function createApp(options = {}) {
     }
     const { domain, brandName } = brandInfo();
     if (!validLoginLink(body.link, domain)) return badRequest(res, { link: "Ungültiger Anmeldelink." });
-    const mail = loginMail({ brandName, link: body.link });
+    // Optional der 6-stellige Code (Nahtstellen R3) — streng: genau 6 Ziffern, sonst 400.
+    if (body.code !== undefined && !(typeof body.code === "string" && /^\d{6}$/.test(body.code))) return badRequest(res, { code: "Ungültiger Code." });
+    const mail = loginMail({ brandName, link: body.link, code: body.code });
     const r = await sendValidated({ app: "portal", to: [to], subject: mail.subject, text: mail.text });
     if (r.ok) return res.json({ ok: true });
     // Review 2026-09-24, Befund 11: nie den rohen Fehlertext der Gegenstelle (kann von einem

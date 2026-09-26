@@ -4709,6 +4709,19 @@ async function runMeshCleanup() {
   }
 }
 setInterval(runMeshCleanup, 5 * 60 * 1000).unref();
+// Offboarding-Automatik (S1-Audit S6/N14): stündlich Jobs mit Zeitplan ausschalten, deren Besitzer
+// in Authentik deaktiviert ist (lib/job-owner-guard.js). Ohne Verzeichnis (settings nicht
+// erreichbar) passiert nichts.
+async function runJobOwnerGuard() {
+  try {
+    const directory = await require("./lib/settings-users").fetchUsers();
+    const r = await require("./lib/job-owner-guard").pauseJobsOfInactiveOwners(pool, directory, { logAudit });
+    if (r.paused.length) console.log(`Offboarding-Abgleich: ${r.paused.length} Job(s) ausgeschaltet (Besitzer deaktiviert)`);
+  } catch (err) {
+    console.error("Offboarding-Abgleich:", err.message);
+  }
+}
+setInterval(runJobOwnerGuard, 60 * 60 * 1000).unref();
 // Agent 2.7: Befehl abbrechen (auch laufend) und Agent deinstallieren.
 require("./agent-lifecycle").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
@@ -7765,6 +7778,7 @@ initDb()
     // Fernsteuerung: erster Aufräumlauf gleich nach dem Start — Abgelaufenes und Unbestätigtes aus
     // der Zeit vor einem Neustart soll nicht bis zu 5 Minuten in MeshCentral gelten.
     runMeshCleanup();
+    runJobOwnerGuard();
   })
   .catch((err) => {
     console.error("DB init failed", err);

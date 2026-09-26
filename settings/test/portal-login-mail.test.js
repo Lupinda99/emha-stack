@@ -66,6 +66,20 @@ test("gültige Anfrage: fester Betreff/Text, Link unverändert im Text, kein and
   assert.ok(!m.text.includes("Eingeschleuster"));
   assert.ok(m.text.includes(VALID_LINK), "der geprüfte Link muss im Text stehen");
   assert.match(m.subject, /Anmeldelink/);
+  assert.ok(!/Code ein/.test(m.text), "ohne Code kein Code-Absatz");
+});
+
+test("Nahtstellen R3: optionaler 6-stelliger Code steht im Text; alles andere als genau 6 Ziffern → 400, keine Mail", async () => {
+  const before = nm.sent.length;
+  const r = await call("POST", "/api/internal/portal/login-mail", { headers: PORTAL, body: { to: "code@example.com", link: VALID_LINK, code: "042917" } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.match(nm.sent.at(-1).text, /anderen Gerät[\s\S]*042 917/);
+  assert.match(nm.sent.at(-1).text, /diesen Link und diesen Code niemals weiter/);
+  for (const [i, code] of ["42917", "0429170", "04291a", 42917, "<a href=x>"].entries()) {
+    const bad = await call("POST", "/api/internal/portal/login-mail", { headers: PORTAL, body: { to: `code${i}@example.com`, link: VALID_LINK, code } });
+    assert.equal(bad.status, 400, String(code));
+  }
+  assert.equal(nm.sent.length, before + 1);
 });
 
 test("link wird streng geprüft: falscher Host, falscher Pfad, zweites Fragment, kein Token -> 400, keine Mail", async () => {

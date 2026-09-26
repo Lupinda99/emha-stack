@@ -139,8 +139,9 @@ function exportMenuHtml(run, templates) {
 async function confirmBillingExport(run, format) {
   const accounting = format === "csv" || format === "datev";
   const notes = [];
-  if (accounting && run.exportedAt && (run.lastExportFormat === "csv" || run.lastExportFormat === "datev")) {
-    notes.push(`Dieser Lauf wurde bereits am ${fmtDate(run.exportedAt)}${run.exportedBy ? ` von ${run.exportedBy}` : ""} für die Buchhaltung exportiert. Ein zweiter Import bucht doppelt.`);
+  // accountingExportedAt zählt nur CSV/DATEV — ein PDF dazwischen löscht die Warnung nicht mehr.
+  if (accounting && run.accountingExportedAt) {
+    notes.push(`Dieser Lauf wurde bereits am ${fmtDate(run.accountingExportedAt)}${run.accountingExportedBy ? ` von ${run.accountingExportedBy}` : ""} für die Buchhaltung exportiert. Ein zweiter Import bucht doppelt.`);
   }
   if (accounting && run.billingMissing) {
     notes.push("Beim Festschreiben lag kein Abrechnungsstamm aus dem Kundenstamm vor: Debitor ist die Kundennummer bzw. der Sammeldebitor der Vorlage. Bitte den Debitor vor dem Import prüfen.");

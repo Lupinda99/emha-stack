@@ -488,7 +488,7 @@ async function renderRmmJobs(id) {
         <thead><tr><th scope="col">Job</th><th scope="col">Schritte</th><th scope="col">Zeitplan</th><th scope="col">Nächster Lauf</th><th scope="col">Letzter Lauf</th></tr></thead>
         <tbody>${data.items.map((j) => `<tr>
           <th scope="row" data-label="Job"><a class="row-link" href="#/rmm/jobs/${j.id}">${escapeHtml(j.name)}</a>
-            <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${j.customer_name ? escapeHtml(j.customer_name) : "kundenübergreifend"}${j.enabled ? "" : " · ausgeschaltet"}</div></th>
+            <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${j.customer_name ? escapeHtml(j.customer_name) : "kundenübergreifend"}${j.enabled ? "" : " · ausgeschaltet"}${!j.enabled && j.paused_reason ? ` — ${escapeHtml(j.paused_reason)}` : ""}</div></th>
           <td data-label="Schritte" style="font-size:var(--fs-sm);">${j.steps.map((s) => escapeHtml(s.label || s.type)).join(" → ")}</td>
           <td data-label="Zeitplan">${escapeHtml(j.scheduleText)}</td>
           <td data-label="Nächster Lauf" style="font-size:var(--fs-sm);">${escapeHtml(fmtTime(j.next_run_at))}</td>

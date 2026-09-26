@@ -174,17 +174,28 @@ test("Richtlinie patchGateHours: nur Server, Vorgabe 24 Stunden", () => {
 });
 
 // --- Re-Audit R1, N5/N6 ---------------------------------------------------------------------------
-test("N6: Wartung neutralisiert nur das Alarm-Kriterium — gesunde Geräte bleiben im Nenner", () => {
+test("N6/B6: in Wartung zählt der Check-Zustand statt des Alarms — ohne Messung kein Urteil, nicht im Nenner", () => {
   const maint = [{ from: ago(200), to: ago(-60) }];
+  const measured = (failing) => ({ failing, lastEvaluatedAt: ago(5) });
   const rows = [
     { agent_id: 1, status: "failed", at: ago(120), last_contact: ago(1), maintenance: maint },   // gescheitert zählt weiter
     { agent_id: 2, status: "failed", at: ago(120), last_contact: ago(1) },
     ...Array.from({ length: 20 }, (_, i) => ({ agent_id: 10 + i, status: "installed", at: ago(120), last_contact: ago(1), maintenance: maint,
-      alert_times: i < 3 ? [ago(60)] : [] })),
+      alert_times: i < 3 ? [ago(60)] : [], check_signal: measured(0) })),
   ];
   const s = patches.gateStats(rows, now);
-  assert.deepEqual([s.considered, s.bad, s.alerts, s.unknown], [22, 2, 0, 0], "2 von 22, Alarme in Wartung zählen nicht");
+  assert.deepEqual([s.considered, s.bad, s.alerts, s.unknown], [22, 2, 0, 0], "2 von 22, Alarme in Wartung zählen nicht, gemessen gesund");
   assert.equal(patches.gateTripped(s), false);
+  // Checks über der Schwelle im Fenster zählen wie ein Alarm.
+  const failing = patches.gateStats(rows.map((r, i) => (i >= 2 && i < 5 ? { ...r, check_signal: measured(1) } : r)), now);
+  assert.deepEqual([failing.considered, failing.bad, failing.alerts], [22, 5, 3]);
+  assert.equal(patches.gateTripped(failing), true);
+  // Ohne Messung nach der Installation: kein Urteil — die Wartungsgeräte verdünnen die Schwelle nicht.
+  const blind = patches.gateStats(rows.map((r) => (r.check_signal ? { ...r, check_signal: { failing: 0, lastEvaluatedAt: ago(300) } } : r)), now);
+  assert.deepEqual([blind.considered, blind.bad, blind.unknown, blind.maintenance], [2, 2, 20, 20]);
+  assert.equal(patches.gateTripped(blind), true, "2 von 2 beurteilten Geräten gescheitert");
+  assert.match(patches.gateText(blind), /20 ohne Urteil: 20 in Wartung ohne Messung/);
+  assert.equal(patches.gateStats(rows.map((r) => ({ ...r, check_signal: null })), now).maintenance, 20);
   // Ohne Wartung zählen dieselben Alarme: 5 von 22.
   const plain = patches.gateStats(rows.map((r) => ({ ...r, maintenance: [] })), now);
   assert.deepEqual([plain.considered, plain.bad, plain.alerts], [22, 5, 3]);

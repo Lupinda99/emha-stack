@@ -153,7 +153,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // (lib/command-guard.js deliveryState), nach dem Abschluss liefe es aber sonst mitten in die
   // Aufräumarbeit. Hängende Installationen setzt der Patch-Takt zurück (releaseStuckInstalls).
   async function cancelAutomation(inc, deviceId) {
-    const n = await incidents.cancelQueuedAutomation(pool, deviceId);
+    const n = await incidents.cancelQueuedAutomation(pool, deviceId, {
+      onCancelled: (c) => require("./job-engine").onCommandFinished(pool, c, { logAudit, reason: "Wegen Vorfall abgebrochen" }),
+    });
     if (n) {
       await incidents.addEvent(pool, inc.id, { kind: "automation", title: `${n} wartende${n === 1 ? "r" : ""} Automatik-Befehl${n === 1 ? "" : "e"} storniert`,
         detail: "Schon eingereihte Jobs, Patch-Installationen, Neustarts und Prüfskripte gehen nicht mehr an das Gerät.", actor: "system" });
@@ -573,27 +575,48 @@ async function verifyAfterSilence(pool, agent, previousHeartbeat, { logAudit = n
     const inc = (await pool.query(
       `SELECT * FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' AND isolation = 'isolated' LIMIT 1`, [agent.general_device_id])).rows[0];
     if (!inc) return null;
-    const pending = (await pool.query(
-      `SELECT 1 FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
-        WHERE e.incident_id = $1 AND e.role = 'verify' AND c.status IN ('queued', 'delivered', 'running') LIMIT 1`, [inc.id])).rows.length > 0;
-    if (pending) return null;
-    const v = await ensureLibraryVersion(pool, "unisolate-device", { actor: "system", logAudit });
-    if (v.error) return null;
-    const out = await commandQueue.enqueue(pool, {
-      agent, type: "RUN_SCRIPT", params: { versionId: v.versionId, sha256: v.sha256, args: { Apply: false } },
-      createdBy: "Vorfall (nach Stille)", source: "incident", scriptVersionId: v.versionId, logAudit,
-      auditDetail: `Vorfall #${inc.id}: Stand der Isolierung vor Ort prüfen (Agent meldet sich nach Stille zurück)`,
-    });
-    await incidents.addEvent(pool, inc.id, {
-      kind: "command", role: "verify", title: incidents.COMMAND_ROLES.verify,
-      detail: out.error ? `Nicht beauftragt: ${out.error}` : "Agent meldet sich nach Stille zurück — der Totmannschalter könnte aufgehoben haben.",
-      commandId: out.error ? null : out.id, status: out.error ? "failed" : "queued", actor: "system",
-    });
-    return out;
+    // Atomar je Vorfall (Nahtstellen R3, B5): zwei Heartbeats kurz nacheinander (Wiederverbindung,
+    // Wiederholung) sähen sonst beide „kein Prüfbefehl offen" und reihten zwei ein. Wer die Sperre
+    // nicht bekommt, lässt es — der andere reiht gerade ein.
+    const client = await pool.connect();
+    try {
+      const got = (await client.query(`SELECT pg_try_advisory_lock($1, $2) AS ok`, [VERIFY_LOCK, inc.id])).rows[0].ok;
+      if (!got) return null;
+      try {
+        return await enqueueVerify(pool, agent, inc, { logAudit });
+      } finally {
+        await client.query(`SELECT pg_advisory_unlock($1, $2)`, [VERIFY_LOCK, inc.id]).catch(() => {});
+      }
+    } finally {
+      client.release();
+    }
   } catch (err) {
     console.error("Vorfall-Prüfung nach Stille:", err.message);
     return null;
   }
+}
+
+// Zwei-Schlüssel-Sperre (Klasse, Vorfall-ID) — getrennt vom Ein-Schlüssel-Raum der Takt-Sperren.
+const VERIFY_LOCK = 7761;
+
+async function enqueueVerify(pool, agent, inc, { logAudit = null } = {}) {
+  const pending = (await pool.query(
+    `SELECT 1 FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
+      WHERE e.incident_id = $1 AND e.role = 'verify' AND c.status IN ('queued', 'delivered', 'running') LIMIT 1`, [inc.id])).rows.length > 0;
+  if (pending) return null;
+  const v = await ensureLibraryVersion(pool, "unisolate-device", { actor: "system", logAudit });
+  if (v.error) return null;
+  const out = await commandQueue.enqueue(pool, {
+    agent, type: "RUN_SCRIPT", params: { versionId: v.versionId, sha256: v.sha256, args: { Apply: false } },
+    createdBy: "Vorfall (nach Stille)", source: "incident", scriptVersionId: v.versionId, logAudit,
+    auditDetail: `Vorfall #${inc.id}: Stand der Isolierung vor Ort prüfen (Agent meldet sich nach Stille zurück)`,
+  });
+  await incidents.addEvent(pool, inc.id, {
+    kind: "command", role: "verify", title: incidents.COMMAND_ROLES.verify,
+    detail: out.error ? `Nicht beauftragt: ${out.error}` : "Agent meldet sich nach Stille zurück — der Totmannschalter könnte aufgehoben haben.",
+    commandId: out.error ? null : out.id, status: out.error ? "failed" : "queued", actor: "system",
+  });
+  return out;
 }
 
 module.exports = { register, emergencyUrl, verifyAfterSilence, SILENCE_MINUTES };

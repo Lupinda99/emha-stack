@@ -57,6 +57,43 @@ function ownItems(db, { env = process.env, limit = 25 } = {}) {
   }));
 }
 
+// DSGVO-Anonymisierung im Service Desk offen (Nahtstellen R3, S2-Audit Bug 4): lib/ticket-scrub-
+// queue.js hält Aufträge, die tickets noch nicht bestätigt hat — ohne CONTACT_SCRUB_SECRET (etwa
+// Bestandsinstallation ohne den neuen .env-Eintrag) für immer und bisher ohne jeden Hinweis. Fällig
+// einen Tag nach dem ältesten Auftrag, damit es dann in „Heute" steht. Nur Anzahl und Alter, keine
+// Kennungen.
+const SCRUB_DUE_MS = 24 * 60 * 60 * 1000;
+function scrubItems(db, { env = process.env } = {}) {
+  let row;
+  try {
+    row = db.prepare("SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM pending_ticket_scrubs").get();
+  } catch {
+    return [];
+  }
+  if (!row || !row.n) return [];
+  const noSecret = !env.CONTACT_SCRUB_SECRET;
+  const days = Math.floor((Date.now() - row.oldest) / SCRUB_DUE_MS);
+  const base = moduleUrl("customers", env);
+  return [{
+    id: "customers:ticket-scrub",
+    severity: noSecret || days >= 1 ? "error" : "warning",
+    module: "customers",
+    customer: null,
+    object: { type: "datenschutz", label: `${row.n} Kontakt${row.n === 1 ? "" : "e"}`, url: `${base}/#/abgleich` },
+    problem: "Anonymisierung im Service Desk offen",
+    since: new Date(row.oldest).toISOString(),
+    impact: noSecret
+      ? "CONTACT_SCRUB_SECRET fehlt in der Umgebung von customers/tickets — die DSGVO-Löschung erreicht den Service Desk nicht."
+      : `Seit ${days < 1 ? "heute" : `${days} Tag${days === 1 ? "" : "en"}`} nicht bestätigt — Service Desk nicht erreichbar? Der tägliche Lauf versucht es erneut.`,
+    owner: null,
+    ownerName: null,
+    action: { label: "Abgleich öffnen", url: `${base}/#/abgleich` },
+    dueAt: new Date(row.oldest + SCRUB_DUE_MS).toISOString(),
+    kind: "frist",
+    actions: [],
+  }];
+}
+
 async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", secret, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const mods = allowedWithCapability("attention", groups);
   const { results, degraded } = await fanout(mods, {
@@ -68,7 +105,7 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
 
   let items = [];
   for (const r of results) items = items.concat(sanitizeAttentionItems(r.data, r.slug));
-  items = items.concat(ownItems(db, { env }));
+  items = items.concat(ownItems(db, { env }), scrubItems(db, { env }));
 
   if (customer) items = items.filter((i) => i.customer && i.customer.id === customer);
 
@@ -103,4 +140,4 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
   return result;
 }
 
-module.exports = { attention, ownItems, TTL_MS, FINDING_PROBLEM };
+module.exports = { attention, ownItems, scrubItems, TTL_MS, FINDING_PROBLEM };

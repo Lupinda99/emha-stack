@@ -200,4 +200,21 @@ test("Export: eigenes Recht, Hinweise auf fehlenden Abrechnungsstamm und letztes
   run = (await call("GET", `/api/billing/runs/${runId}`)).data;
   assert.equal(run.lastExportFormat, "csv");
   assert.ok(run.exportedAt);
+  assert.ok(run.accountingExportedAt, "CSV zählt als Buchhaltungsexport");
+});
+
+test("Nahtstellen R3, Bug 1: CSV → PDF zum Nachsehen → die Warnung vor dem zweiten Import bleibt", async () => {
+  const { runId } = await finalizedRun("2026-08");
+  const pdfOnly = (await finalizedRun("2026-07")).runId;
+  assert.equal((await call("GET", `/api/billing/runs/${runId}/export?format=csv`)).status, 200);
+  const first = (await call("GET", `/api/billing/runs/${runId}`)).data.accountingExportedAt;
+  assert.ok(first);
+  assert.equal((await call("GET", `/api/billing/runs/${runId}/export?format=pdf`)).status, 200);
+  const run = (await call("GET", `/api/billing/runs/${runId}`)).data;
+  assert.equal(run.lastExportFormat, "pdf", "letztes Format ist das PDF");
+  assert.equal(run.accountingExportedAt, first, "der Buchhaltungsexport bleibt stehen");
+  assert.equal(run.accountingExportedBy, "a.schmidt");
+  // Nur ein PDF: kein Buchhaltungsexport.
+  await call("GET", `/api/billing/runs/${pdfOnly}/export?format=pdf`);
+  assert.equal((await call("GET", `/api/billing/runs/${pdfOnly}`)).data.accountingExportedAt, null);
 });

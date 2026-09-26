@@ -404,7 +404,15 @@ function validateNotify(input, getEvent) {
     text: str(src.text, 20000).replace(/\r\n/g, "\n"),
     url: null,
     dedupeKey: line(src.dedupeKey, 200) || null,
+    // Nahtstellen R3: eine App mit eigenem Mailweg (tickets mit TICKETS_SMTP_HOST) will nur den
+    // Posteingang füllen — channels: ["inapp"]. Ohne Angabe: Mail und In-App wie bisher.
+    inappOnly: false,
   };
+  if (src.channels !== undefined) {
+    const ch = Array.isArray(src.channels) ? [...new Set(src.channels.map((c) => String(c)))] : null;
+    if (!ch || !ch.length || ch.some((c) => c !== "inapp" && c !== "mail")) errors.channels = "channels: Liste aus \"mail\" und/oder \"inapp\".";
+    else value.inappOnly = !ch.includes("mail");
+  }
   if (!/^[a-z][a-z0-9-]{0,39}$/.test(value.app)) errors.app = "app fehlt.";
   if (!getEvent(value.event)) errors.event = "Unbekanntes Ereignis.";
   if (!value.users.length && !value.groups.length) errors.recipients = "Keine Empfänger (users oder groups).";

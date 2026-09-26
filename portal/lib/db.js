@@ -96,6 +96,10 @@ const MIGRATIONS = [
   // SHA-256 der Zufalls-Nonce im Cookie __Host-portal_ln, das POST /api/login setzt. NULL (Bestand,
   // Einladungslinks aus dem Kundenstamm) = ungebunden wie bisher. Additiv.
   { version: 3, up: (db) => { db.exec("ALTER TABLE login_tokens ADD COLUMN browser_hash TEXT;"); } },
+  // Nahtstellen R3 (S2-Audit Bug 6): 6-stelliger Code aus der Anmeldemail für den Fall „Link auf
+  // einem anderen Gerät geöffnet" — im ursprünglichen Browser eingeben (lib/redeem.js consumeByCode).
+  // Nur der Hash (an den Token-Hash gebunden), nie der Code selbst.
+  { version: 4, up: (db) => { db.exec("ALTER TABLE login_tokens ADD COLUMN code_hash TEXT;"); } },
 ];
 
 function migrate(db) {

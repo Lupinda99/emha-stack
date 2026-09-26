@@ -121,3 +121,18 @@ test("Protokoll der Vorgaben trennt die Kanäle (inapp:-Präfix)", async () => {
   assert.equal(entry.after["status.recovered"], false);
   await call("PUT", "/api/notifications/defaults", { body: { "inapp:status.recovered": false } });
 });
+
+test("Nahtstellen R3: channels [\"inapp\"] füllt nur den Posteingang (App mit eigenem Mailweg), ungültige Kanäle → 400", async () => {
+  pushed.length = 0;
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ event: "tickets.assigned", recipients: { users: ["ben"] }, channels: ["inapp"], dedupeKey: "r3-inapp" }) });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.inappOnly, true);
+  assert.equal(r.data.sent, 0, "keine Mail");
+  await app.settleInbox();
+  assert.equal(pushed.length, 1);
+  assert.deepEqual(pushed[0].users, ["ben"]);
+  for (const channels of [[], ["fax"], "inapp"]) {
+    const bad = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ recipients: { users: ["ben"] }, channels }) });
+    assert.equal(bad.status, 400, JSON.stringify(channels));
+  }
+});

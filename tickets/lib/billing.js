@@ -498,6 +498,7 @@ function runRow(db, run, { withItems = false } = {}) {
     template: run.template_json ? parse(run.template_json, null) : null,
     externalId: run.external_id, externalUrl: run.external_url, transferredAt: run.transferred_at, transferredBy: run.transferred_by,
     exportedAt: run.exported_at, exportedBy: run.exported_by, lastExportFormat: run.last_export_format || null,
+    accountingExportedAt: run.accounting_exported_at || null, accountingExportedBy: run.accounting_exported_by || null,
     // Übertragung läuft gerade (Sperre, siehe PUSH_LOCK_MS) — die Oberfläche blendet Übertragen
     // und Storno so lange aus.
     pushPending: pushPending(run) ? { since: run.push_started_at, by: run.push_started_by || null } : null,

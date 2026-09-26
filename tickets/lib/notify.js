@@ -111,8 +111,16 @@ function settle() {
   return Promise.all([...pending]);
 }
 
+// Der zentrale Posteingang (Glocke im Kopf, seit shell-ux die einzige) wird über settings gefüllt.
+// Erreichbar, sobald das Geheimnis gesetzt ist — unabhängig vom Mailweg (Nahtstellen R3, S2-Audit
+// Bug 7): mit eigenem Umgebungs-SMTP verschickt tickets die Mails weiter selbst und meldet an
+// settings nur channels ["inapp"], sonst landete keine Meldung im Posteingang.
+function inboxReachable() {
+  return !!process.env.SETTINGS_INTERNAL_SECRET;
+}
+// Mail UND Posteingang über settings.
 function centralEnabled() {
-  return !envSmtpAvailable() && !!process.env.SETTINGS_INTERNAL_SECRET;
+  return !envSmtpAvailable() && inboxReachable();
 }
 
 function uniqueUsers(list, actor) {
@@ -155,9 +163,9 @@ function centralPlan(db, { ticket, kind, event, actor, now = Date.now() }) {
 }
 
 // Ein Ereignis an settings schicken. Liefert das Versprechen (für Tests), wirft nie. Ohne
-// zentralen Weg (eigener SMTP gesetzt oder kein Secret) passiert nichts.
+// Posteingang (kein Secret) passiert nichts; mit eigenem SMTP nur der Posteingang (channels inapp).
 function sendEvent({ event, ticket, text, url, actor, recipients, dedupeKey }) {
-  if (!centralEnabled()) return null;
+  if (!inboxReachable()) return null;
   const hasUsers = recipients && Array.isArray(recipients.users) && recipients.users.length > 0;
   const hasGroups = recipients && Array.isArray(recipients.groups) && recipients.groups.length > 0;
   if (!hasUsers && !hasGroups) return null;
@@ -166,22 +174,21 @@ function sendEvent({ event, ticket, text, url, actor, recipients, dedupeKey }) {
   if (actor) payload.actor = actor;
   if (url) payload.url = url;
   if (dedupeKey) payload.dedupeKey = dedupeKey;
+  if (envSmtpAvailable()) payload.channels = ["inapp"];
   return track(stackMail.notify(payload));
 }
 
 // Ein Aufruf für beides: Eintrag schreiben, danach (best effort) Mails verschicken.
 async function notifyTicket(db, { ticket, kind, text, actor, url, event, now = Date.now() }) {
   const targets = insertNotifications(db, { ticket, kind, text, actor, now });
-  if (centralEnabled()) {
-    const plan = centralPlan(db, { ticket, kind, event, actor, now });
-    if (plan) sendEvent({ ...plan, ticket, text, url, actor });
-    return { notified: targets, mailed: [], event: plan ? plan.event : null };
-  }
+  const plan = inboxReachable() ? centralPlan(db, { ticket, kind, event, actor, now }) : null;
+  if (plan) sendEvent({ ...plan, ticket, text, url, actor });
+  if (centralEnabled()) return { notified: targets, mailed: [], event: plan ? plan.event : null };
   const mails = mailTargets(db, ticket.id, targets, now);
   for (const target of mails) {
     await sendStaffNotice({ to: target.email, ticket, text, url });
   }
-  return { notified: targets, mailed: mails.map((m) => m.username), event: null };
+  return { notified: targets, mailed: mails.map((m) => m.username), event: plan ? plan.event : null };
 }
 
 function unreadCount(db, username) {
@@ -220,5 +227,5 @@ function markRead(db, username, ids) {
 module.exports = {
   MAIL_THROTTLE_MS, watchers, isWatching, addWatcher, removeWatcher, recipients,
   insertNotifications, mailTargets, notifyTicket, unreadCount, list, markRead,
-  EVENTS, centralEnabled, centralPlan, sendEvent, settle,
+  EVENTS, centralEnabled, inboxReachable, centralPlan, sendEvent, settle,
 };

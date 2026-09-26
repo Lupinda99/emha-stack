@@ -2,9 +2,9 @@
 
 Status: **Schritt 1–4 von 4 fertig** (Datenbasis, Anmeldung, Ticketliste/-detail, Schreiben,
 Verwaltung/DSGVO/Verzahnung), gebaut seit 2026-09-24. Go-Live-Gate (Re-Audit R2, R-P1): ZAP-Baseline
-gegen einen lokalen portal-Container gelaufen, Befunde behoben oder begründet (Abschnitt
-„Go-Live-Gate“ unten); offen bleibt der Durchlauf gegen Staging/Live hinter dem echten Caddy und
-die Playwright-E2E. Portal ist nach share die zweite öffentliche App mit Schreibrechten. Konzept:
+lokal und live (2026-09-26, 0 FAIL) und Playwright-Abnahme erledigt (Abschnitt „Go-Live-Gate“
+unten); offen sind nur noch das überwachte Sicherheitspostfach und ein echter Magic-Link-Test mit
+eigenem Testkontakt. Portal ist nach share die zweite öffentliche App mit Schreibrechten. Konzept:
 `docs/superpowers/specs/2026-09-24-kundenportal-design.md`.
 
 ## Zweck
@@ -73,7 +73,15 @@ Magic-Link, kein Passwort:
    Token speichert ihren SHA-256 (`login_tokens.browser_hash`, Migration 3). Vorschau und
    Einlösen in einem anderen Browser: 401 `anderer-browser` mit Hinweis, der Link wird dabei
    nicht verbraucht und zeigt keinen Namen. Einladungslinks aus dem Kundenstamm (ohne Nonce)
-   bleiben ungebunden. Ein Klick öffnet eine
+   bleiben ungebunden. **Code für ein anderes Gerät** (Nahtstellen R3): Wer die Mail am Handy
+   liest, die Anmeldung aber am PC angefordert hat, gibt am PC den 6-stelligen Code aus derselben
+   Mail ein (Startseite „Link auf einem anderen Gerät geöffnet? Code eingeben", `POST
+   /api/session/code`). Dieselbe Bindung (nur Token mit der Nonce dieses Browsers kommen in Frage)
+   und dieselbe Einmaligkeit wie der Link — Link und Code verbrauchen sich gegenseitig. Gespeichert
+   ist nur `login_tokens.code_hash` = SHA-256(Token-Hash + Code) (Migration 4). Bremse: 5 Versuche
+   je Browser und 20 je Adresse in 15 min; danach 429 und alle offenen Links dieses Browsers
+   verfallen. settings baut den Code in den Mailtext ein (`code` im Rumpf von
+   `/api/internal/portal/login-mail`, streng genau 6 Ziffern). Ein Klick öffnet eine
    Bestätigungsseite („Anmelden als … für …"); erst der Knopf meldet an — ein bloßes Öffnen des
    Links (z. B. durch einen Mail-Sicherheitsscanner) verbraucht ihn nicht.
 4. Fordert derselbe Kontakt einen neuen Link an, bevor der vorherige benutzt wurde, gilt **nur der
@@ -310,19 +318,25 @@ Perimeter `X-Internal-Auth` setzt; customers/tickets/settings bewusst nicht erre
 **0 FAIL**. Behoben: `X-Powered-By` (10037), `Permissions-Policy` fehlte (10063), `robots.txt`
 nur als 404. Begründet (bleiben WARN):
 
+Live-Lauf am 2026-09-26 gegen `https://portal.<domain>` hinter dem echten Caddy (HSTS): **0 FAIL /
+4 WARN / 63 PASS**, Bericht `/opt/work/tiefe-audit/zap-portal-live.html`. Die vier WARN sind die
+begründeten unten.
+
 | Befund | Begründung |
 |---|---|
 | Storable and Cacheable Content (10049) | Nur statische Dateien (CSS, SVG, robots.txt) und 404-Antworten ohne Personenbezug; alle `/api/*` tragen `no-store`, HTML `no-cache`. In Produktion liefert `/shared/*` der shared-Container mit denselben Headern. |
+| Re-examine Cache-Control Directives (10015) | Gleiche Begründung wie 10049: betrifft statische Dateien ohne Personenbezug; `/api/*` trägt `no-store`, HTML `no-cache`. |
 | Absence of Anti-CSRF Tokens (10202) | Das Anmeldeformular sendet per `fetch` JSON; jede schreibende Anfrage prüft Sec-Fetch-Site/Origin (403), angemeldete Schreibwege zusätzlich `X-Portal-CSRF`. Die Anmeldung selbst ist nicht CSRF-relevant (keine Sitzung, gleiche Antwort für jede Adresse). |
 | Sec-Fetch-Dest Header is Missing (90005) | Betrifft ZAPs eigene Anfragen, nicht die Antworten des Portals. |
 | Modern Web Application (10109) | Information. |
 
 Checkliste vor dem ersten echten Kunden:
 - [x] security.txt, robots.txt, Permissions-Policy, kein X-Powered-By
-- [x] Anmeldelink an den Browser gebunden
-- [ ] ZAP-Baseline gegen Staging/Live (`https://portal.<domain>`, echter Caddy mit HSTS)
-- [ ] Playwright-E2E: Magic-Link, Ticket, Antwort, Bestätigen/Bewerten, Inhalte, Abmelden, hell/dunkel, Handy
-- [ ] `SECURITY_CONTACT` gesetzt oder Postfach `security@<DOMAIN>` eingerichtet
+- [x] Anmeldelink an den Browser gebunden, dazu 6-stelliger Code für ein anderes Gerät (Nahtstellen R3)
+- [x] ZAP-Baseline gegen Live (`https://portal.<domain>`, echter Caddy mit HSTS) — 2026-09-26, 0 FAIL / 4 WARN / 63 PASS
+- [x] Playwright-Abnahme: Magic-Link, Ticket, Antwort, Bestätigen/Bewerten, Inhalte, Abmelden, hell/dunkel, Handy (2026-09-26)
+- [ ] `security@<DOMAIN>` muss ein überwachtes Postfach sein — oder `SECURITY_CONTACT` setzen
+- [ ] Echter Magic-Link-Test mit eigenem Testkontakt (Mail kommt an, Link und Code funktionieren)
 
 ## Datenhaltung und Backup
 

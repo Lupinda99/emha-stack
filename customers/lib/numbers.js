@@ -46,13 +46,18 @@ function nextNumber(db) {
   const prefix = numberPrefix(db);
   let seq = Number(getMeta(db, "number_seq"));
   if (!Number.isFinite(seq) || seq < START - 1) seq = seedSeq(db);
-  const taken = db.prepare("SELECT 1 FROM customers WHERE number = ?");
+  // Auch Debitorennummern und DATEV-Konten anderer Kunden sind tabu (Nahtstellen R3, S2-Audit
+  // Bug 3): mit leerem Präfix entstehen reine Ziffern wie bei Debitoren, und die Kundennummer ist
+  // der DATEV-Debitor, solange kein eigener gesetzt ist.
+  const taken = db.prepare(
+    "SELECT 1 FROM customers WHERE number = ? OR lower(debtor_number) = lower(?) OR lower(ext_datev_account) = lower(?) LIMIT 1"
+  );
   let candidate = "";
   // Die Schleife greift nur, wenn ein Import eine Nummer aus dem künftigen Bereich mitgebracht hat.
   for (let guard = 0; guard < 100000; guard++) {
     seq += 1;
     candidate = prefix + seq;
-    if (!taken.get(candidate)) break;
+    if (!taken.get(candidate, candidate, candidate)) break;
   }
   setMeta(db, "number_seq", seq);
   return candidate;

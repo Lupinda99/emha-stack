@@ -59,6 +59,13 @@ before(async () => {
   const mm = db().prepare("INSERT INTO mail_messages (message_id, ticket_id, direction, from_email, subject, created_at) VALUES (?, ?, 'in', ?, 'x', ?)");
   mm.run("<m1@x>", byMail, "Petra@Scrub.example", now);
   mm.run("<m2@x>", other, "klaus@scrub.example", now);
+  // Nahtstellen R3 (S2-Audit Bug 5): Betreffzeilen und lokaler Kundenspiegel.
+  const mo = db().prepare("INSERT INTO mail_messages (message_id, ticket_id, direction, from_email, subject, created_at) VALUES (?, ?, 'out', NULL, ?, ?)");
+  mo.run("<m3@x>", mine, "Re: Drucker — Petra Muster (Petra@Scrub.example)", now);
+  mo.run("<m4@x>", other, "Klaus Anders fragt nach Petra Muster", now);
+  db().prepare("UPDATE customers SET contact_name = 'Petra Muster', contact_email = 'petra@scrub.example' WHERE id = ?").run(customerId);
+  const klausAg = (await call("POST", "/api/customers", { body: { name: "Klaus AG" } })).data.id;
+  db().prepare("UPDATE customers SET contact_name = 'Klaus Anders', contact_email = 'klaus@scrub.example' WHERE id = ?").run(klausAg);
   db().prepare("INSERT INTO ticket_protocols (ticket_id, number, work_date, technician, content_json, signer_name, signature_png, signed_at, created_at) VALUES (?, 1, '2026-09-01', 'a.schmidt', '{}', 'Petra Muster', ?, ?, ?)")
     .run(mine, Buffer.from("png"), now, now);
 });
@@ -112,9 +119,20 @@ test("zweiter Aufruf ist harmlos (idempotent)", async () => {
 });
 
 test("Review M2: Mail-Absender und Protokoll-Unterzeichner — Unterschrift und Zeitpunkt bleiben", () => {
-  const mails = db().prepare("SELECT message_id, from_email FROM mail_messages ORDER BY id").all();
+  const mails = db().prepare("SELECT message_id, from_email FROM mail_messages WHERE message_id IN ('<m1@x>', '<m2@x>') ORDER BY id").all();
   assert.deepEqual(mails.map((m) => m.from_email), [null, "klaus@scrub.example"]);
   const p = db().prepare("SELECT signer_name, signature_png, signed_at FROM ticket_protocols WHERE ticket_id = ?").get(mine);
   assert.equal(p.signer_name, ANONYMIZED);
   assert.ok(p.signature_png && p.signed_at, "Nachweis bleibt");
+});
+
+test("Nahtstellen R3: Betreff im Mail-Protokoll und lokaler Kundenspiegel — Name und Adresse weg, Fremdes bleibt", () => {
+  const subj = (id) => db().prepare("SELECT subject FROM mail_messages WHERE message_id = ?").get(id).subject;
+  assert.equal(subj("<m3@x>"), `Re: Drucker — ${ANONYMIZED} (${ANONYMIZED})`);
+  assert.equal(subj("<m4@x>"), "Klaus Anders fragt nach Petra Muster", "fremdes Ticket bleibt unberührt");
+  const cust = db().prepare("SELECT name, contact_name, contact_email FROM customers WHERE name IN ('Scrub GmbH', 'Klaus AG') ORDER BY name").all();
+  assert.deepEqual(cust.map((c) => [c.name, c.contact_name, c.contact_email]), [
+    ["Klaus AG", "Klaus Anders", "klaus@scrub.example"],
+    ["Scrub GmbH", ANONYMIZED, null],
+  ]);
 });
