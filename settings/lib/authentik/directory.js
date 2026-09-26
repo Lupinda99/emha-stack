@@ -50,6 +50,9 @@ function createDirectory({ client, cacheMs = 60 * 1000, now = () => Date.now() }
     const names = (u.groups || []).map((pk) => (groupsByPk.get(pk) || {}).name).filter(Boolean);
     return {
       pk: u.pk,
+      // Authentik-UID (SHA-256-Hex je Nutzer): dieselbe Kennung, die Caddy als X-Authentik-Uid an
+      // die Apps weitergibt — doku leitet daraus den MeshCentral-Benutzer ab.
+      uid: u.uid || "",
       username: u.username,
       name: u.name || "",
       email: u.email || "",

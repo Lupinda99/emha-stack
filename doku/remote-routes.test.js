@@ -39,28 +39,36 @@ function meshDecode(cookie, key, timeout, onceTable) {
 }
 const KEY = Buffer.from(KEY_HEX, "hex");
 
-test("Login-Token: MeshCentral-Format, 5 Minuten, einmalig", () => {
-  const token = remote.loginToken();
+const TECH_MESH = "user//t-0123456789ab";
+
+test("Login-Token: MeshCentral-Format, 5 Minuten, einmalig, Technikerkonto", () => {
+  const token = remote.loginToken(TECH_MESH);
   assert.match(token, /^[A-Za-z0-9@$=]+$/, "Base64 mit @ und $ statt + und /");
   const o = meshDecode(token, KEY, 60, new Set());
-  assert.equal(o.u, "user//emha");
+  assert.equal(o.u, TECH_MESH);
   assert.equal(o.a, 3);
   assert.ok(Math.abs(o.time / 1000 - Date.now() / 1000) < 5, "aktuelle Zeit");
   assert.equal(o.expire, remote.TOKEN_MINUTES);
   assert.ok(remote.TOKEN_MINUTES <= 5);
   assert.match(o.once, /^[0-9a-f]{24}$/);
-  assert.notEqual(meshDecode(remote.loginToken(), KEY, 60, new Set()).once, o.once, "jedes Token hat eine eigene Einmal-Kennung");
+  assert.notEqual(meshDecode(remote.loginToken(TECH_MESH), KEY, 60, new Set()).once, o.once, "jedes Token hat eine eigene Einmal-Kennung");
+});
+
+test("Login-Token: nie für das Dienstkonto oder ohne Benutzer", () => {
+  assert.throws(() => remote.loginToken(), /Technikerkonten/);
+  assert.throws(() => remote.loginToken("user//emha"), /Technikerkonten/);
+  assert.throws(() => remote.loginToken("user//t-zz"), /Technikerkonten/);
 });
 
 test("Login-Token: zweites Einlösen und abgelaufenes Token werden abgelehnt", (t) => {
   const once = new Set();
-  const token = remote.loginToken();
+  const token = remote.loginToken(TECH_MESH);
   assert.ok(meshDecode(token, KEY, 60, once));
   assert.equal(meshDecode(token, KEY, 60, once), null, "zweiter Aufruf derselben Adresse");
 
   const real = Date.now();
   t.mock.method(Date, "now", () => real - (remote.TOKEN_MINUTES + 1) * 60000);
-  const old = remote.loginToken();
+  const old = remote.loginToken(TECH_MESH);
   t.mock.restoreAll();
   assert.equal(meshDecode(old, KEY, 60, new Set()), null, "älter als TOKEN_MINUTES, obwohl MeshCentral sonst 60 min erlaubt");
 });
@@ -81,7 +89,7 @@ test("forwardedPath schneidet die Query (mit dem Token) ab", () => {
 
 // ---- Routen mit Attrappen ----------------------------------------------------------------------
 
-function harness({ perms = [], agent = null } = {}) {
+function harness({ perms = [], agent = null, grantError = null } = {}) {
   const routes = {};
   const app = {
     get: (p, h) => { routes[`GET ${p}`] = h; },
@@ -89,11 +97,24 @@ function harness({ perms = [], agent = null } = {}) {
   };
   const queries = [];
   const audits = [];
+  const grants = [];
   const pool = {
     query: async (sql, params) => {
       queries.push({ sql, params });
       if (/FROM rmm_agents/.test(sql)) return { rows: agent ? [agent] : [] };
+      if (/INSERT INTO rmm_remote_sessions/.test(sql)) return { rows: [{ id: 55 }] };
       return { rows: [] };
+    },
+  };
+  // Attrappe für lib/mesh-users.js: die echte Logik prüft mesh-users-db.test.js gegen Postgres.
+  const realUsers = require("./lib/mesh-users");
+  const meshUsers = {
+    identityOf: realUsers.identityOf,
+    GRANT_MINUTES: realUsers.GRANT_MINUTES,
+    async openGrant(_pool, _mesh, args) {
+      grants.push(args);
+      if (grantError) throw grantError;
+      return { meshUser: TECH_MESH, grantId: 1, expiresAt: new Date(Date.now() + 7200000) };
     },
   };
   const hasPermission = (req, name) => perms.includes(name);
@@ -104,8 +125,8 @@ function harness({ perms = [], agent = null } = {}) {
   };
   const logAudit = async (_pool, entry) => { audits.push(entry); };
   const currentUser = (req) => req.header("X-Authentik-Email") || "unbekannt";
-  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
-  return { routes, queries, audits };
+  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, mesh: {}, meshUsers });
+  return { routes, queries, audits, grants };
 }
 
 function call(handler, { headers = {}, params = {}, body = {} } = {}) {
@@ -126,7 +147,7 @@ function call(handler, { headers = {}, params = {}, body = {} } = {}) {
   });
 }
 
-const TECH = { "X-Authentik-Username": "tech", "X-Authentik-Email": "tech@example.test" };
+const TECH = { "X-Authentik-Username": "tech", "X-Authentik-Email": "tech@example.test", "X-Authentik-Uid": "0123456789abcdef0123456789abcdef" };
 
 test("Schranke: ohne SSO-Benutzer 401, ohne Recht 403, mit Recht 204", async () => {
   const none = harness();
@@ -189,17 +210,46 @@ test("Sitzung: mit Recht → Protokoll (wer, welches Gerät, Modus) und kurzlebi
   assert.equal(res.body.expiresInMinutes, remote.TOKEN_MINUTES);
 
   const ins = h.queries.find((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql));
-  assert.deepEqual(ins.params, [7, 3, "tech@example.test", "terminal", "user-consent"]);
+  assert.deepEqual(ins.params, [7, 3, "tech@example.test", "terminal", "user-consent", TECH_MESH]);
+  assert.equal(h.grants.length, 1);
+  assert.equal(h.grants[0].mode, "terminal");
+  assert.equal(h.grants[0].sessionId, 55);
+  assert.equal(h.grants[0].identity.uid, TECH["X-Authentik-Uid"]);
   assert.equal(h.audits.length, 1);
   assert.equal(h.audits[0].action, "remote-session");
   assert.equal(h.audits[0].agentId, 7);
   assert.equal(h.audits[0].entityName, "PC-07");
   assert.equal(h.audits[0].actor, "tech@example.test");
+  assert.match(h.audits[0].detail, /user\/\/t-0123456789ab/);
 
   const url = new URL(res.body.url);
   assert.equal(url.host, "remote.example.test");
   assert.equal(url.searchParams.get("viewmode"), "12");
   const o = meshDecode(url.searchParams.get("login"), KEY, 60, new Set());
+  assert.equal(o.u, TECH_MESH, "Token nennt den Techniker, nicht das Dienstkonto");
   assert.equal(o.expire, remote.TOKEN_MINUTES);
   assert.ok(o.once);
+});
+
+test("Sitzung: ohne Authentik-UID kein Token und kein Sitzungseintrag", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: {} }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: AGENT });
+  const { "X-Authentik-Uid": _drop, ...noUid } = TECH;
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: noUid, params: { id: "7" } });
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.url, undefined);
+  assert.ok(!h.queries.some((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql)));
+  assert.equal(h.grants.length, 0);
+});
+
+test("Sitzung: MeshCentral scheitert → 502, Sitzung geschlossen, Fehler im Verlauf, kein Token", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: {} }));
+  const h = harness({ perms: ["rmm.remote.desktop"], agent: AGENT, grantError: new Error("MeshCentral ist nicht erreichbar.") });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.url, undefined);
+  assert.match(res.body.error, /nicht erreichbar/);
+  assert.ok(h.queries.some((q) => /UPDATE rmm_remote_sessions SET closed_at/.test(q.sql) && q.params[0] === 55));
+  assert.equal(h.audits.length, 1);
+  assert.equal(h.audits[0].result, "error");
 });

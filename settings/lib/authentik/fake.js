@@ -58,6 +58,8 @@ function createFakeAuthentik({ token = "test-token", perms = ALL_PERMS, recovery
   const isSuper = (u) => u.groups.some((pk) => (state.groups.find((g) => g.pk === pk) || {}).is_superuser);
   const serialize = (u) => ({
     pk: u.pk,
+    // Wie Authentik: SHA-256-Hex, hier aus dem pk abgeleitet (stabil je Nutzer).
+    uid: require("crypto").createHash("sha256").update(`fake-${u.pk}`).digest("hex"),
     username: u.username,
     name: u.name,
     email: u.email,

@@ -9,8 +9,11 @@
 #   REMOTE_HOST          remote.<DOMAIN>
 #   REMOTE_LOGIN_KEY     80 Byte hex — derselbe Schlüssel liegt bei doku (Sitzungen per Login-Token)
 #
-# Caddy terminiert TLS (tlsOffload); MeshCentral spricht intern HTTP auf 4430. Neue Konten gibt es
-# nicht: der einzige Benutzer ist das Dienstkonto, in dessen Namen doku Sitzungen öffnet.
+# Caddy terminiert TLS (tlsOffload); MeshCentral spricht intern HTTP auf 4430. Selbstregistrierung
+# gibt es nicht (newAccounts: false). Konten legt nur doku an: das Dienstkonto `emha` (Site-Admin,
+# scripts/remote-setup.sh) und je Techniker `t-<Authentik-UID-Präfix>` ohne Admin-Rechte, das doku
+# über den Steuerkanal ws://remote:4430/control.ashx beim Sitzungsstart anlegt und beim
+# Offboarding bzw. im Aufräumlauf wieder löscht (doku/lib/mesh-control.js, doku/lib/mesh-users.js).
 #
 # Wer an die Oberfläche darf, entscheidet NICHT diese Datei, sondern Caddy davor (SSO + Recht
 # "Fernsteuerung" über doku /api/remote/gate; öffentlich nur die Agent-Pfade). Laufzeit und
