@@ -737,6 +737,17 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
   den Durchlauf sonst keinem Kunden zuordnen); ist runbooks nicht erreichbar, meldet der Start
   einen Fehler statt eines halb angelegten Durchlaufs. Der Start trägt sich in den Verlauf ein
   (`runbook`).
+  **Rückkanal (Tiefe-Runde runbooks-tiefe, R3)**: der Start gibt Zuständigen, Frist (`due_at`, sonst
+  SLA-Lösungsfrist) und Gerät (`device_ref_json`) mit; das Häkchen „Bei Abschluss Ticket auf
+  ‚gelöst‘ setzen“ (Vorgabe aus) schickt `ticketStatusOnComplete: "geloest"`. runbooks meldet
+  Beginn, Abschluss, erneutes Öffnen, Wiederaufnahme und Abbruch über `POST
+  /api/internal/tickets/:id/runbook-note` (eigenes Geheimnis `TICKETS_RUNBOOKS_SECRET`, kennen nur
+  tickets und runbooks; ohne Secret 404, unbekanntes Ticket 410). Jede Meldung wird ein
+  **interner** Kommentar (Autor `runbooks`) plus Verlaufseintrag `runbook_update`; Wiederholungen
+  mit demselben `key` sind ein No-op. Beim Abschluss mit Option setzt tickets den Status auf
+  gelöst/geschlossen — nur vorwärts (schon gelöst/geschlossen bleibt), mit denselben Folgen wie
+  von Hand (Melder-Mail „gelöst“, Hinweis an Beobachter). Die Karte zeigt je Durchlauf Zeichen +
+  Status, „! Überfällig“, Zuständigen und Frist.
 - **Wissensdatenbank — Rückverweis (Ausbau-Runde 2026-09-24 "Rückverweise")**: `GET
   /api/internal/tickets/by-know-entry/<id>` (Auth wie oben) liefert die Ticket(s), deren
   `know_entry_id` auf diesen Wissensartikel zeigt — know ruft das für den Abschnitt „Verwendet in

@@ -814,3 +814,6 @@ textarea.inline-editor { resize: vertical; }
   .cal-grid { display: none; }
   .cal-list { display: block; }
 }
+
+/* Abwesenheit aus „Mein Konto" beim Zuweisen (Re-Audit S4). */
+.assign-absence { margin: var(--space-2) 0 0; font-size: var(--fs-sm); }

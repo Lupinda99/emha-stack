@@ -148,10 +148,15 @@ function listActive(db, { createdBy, createdByUid, isAdmin, status } = {}) {
 }
 
 function revoke(db, id, { createdBy, createdByUid, isAdmin }) {
-  const row = db.prepare("SELECT created_by, created_by_uid FROM secrets WHERE id = ?").get(id);
+  const row = db.prepare("SELECT * FROM secrets WHERE id = ?").get(id);
   if (!row) return { ok: false, status: 404 };
   const isOwner = row.created_by === createdBy || (createdByUid && row.created_by_uid && row.created_by_uid === createdByUid);
   if (!isAdmin && !isOwner) return { ok: false, status: 403 };
+  // Nur ein aktiver Link laesst sich widerrufen (Re-Audit S4): sonst ueberschriebe ein Aufruf auf
+  // einen abgerufenen Link den Nachweis mit "widerrufen" (statusOf rangiert revoked vor consumed)
+  // und verlaengerte bei jedem Aufruf die 30-Tage-Frist.
+  const current = statusOf(row, Date.now());
+  if (current !== "aktiv") return { ok: false, status: 409, current };
   // Widerrufen ist seit Paket pass-1 kein DELETE mehr: das Chiffrat verschwindet (nichts mehr
   // abzurufen), aber die Zeile bleibt als Nachweis stehen -- wer widerrufen hat (revoked_by kann
   // vom Ersteller abweichen: ein Admin mit pass.fremde-verwalten) und wann.
@@ -164,10 +169,14 @@ function revoke(db, id, { createdBy, createdByUid, isAdmin }) {
 // (bis 7 Tage) mit dem naechsten Sweep-Lauf (alle 10 Minuten), oft binnen Stunden. MAX(...) ist
 // hier die SKALARE SQLite-Funktion (mehrere Argumente = groesster Wert), nicht die Aggregatform.
 function sweepExpired(db) {
+  const now = Date.now();
+  // Abgelaufene, nie (vollstaendig) abgerufene Links: Chiffrat sofort leeren (Datensparsamkeit,
+  // Backups), die Nachweis-Metadaten bleiben die 30 Tage stehen.
+  db.prepare("UPDATE secrets SET ciphertext = NULL, iv = NULL WHERE expires_at <= ? AND ciphertext IS NOT NULL").run(now);
   db.prepare(
     `DELETE FROM secrets
       WHERE MAX(expires_at, COALESCE(consumed_at, 0), COALESCE(revoked_at, 0)) + ? <= ?`
-  ).run(RETENTION_MS, Date.now());
+  ).run(RETENTION_MS, now);
 }
 
 module.exports = { TTL_MS, MAX_READS_CAP, MAX_PASSPHRASE_ATTEMPTS, RETENTION_MS, LABEL_MAX, validateLabel, createSecret, preview, reveal, listActive, statusOf, revoke, sweepExpired };

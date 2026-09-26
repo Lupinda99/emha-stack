@@ -1043,6 +1043,39 @@ function createApp() {
     res.json({ ok: true });
   });
 
+  // --- Kolleg:innen aus „Mein Konto" (profile, Re-Audit S4) --------------------------------------
+  // Nur lesend und nur, wer in profile der Übernahme ins Notfallhandbuch zugestimmt hat
+  // (notfall_freigabe). Die Oberfläche kopiert die Werte in einen normalen Kontakt — es entsteht
+  // keine Verknüpfung, eine spätere Änderung im Profil wirkt hier nicht. Dasselbe Geheimnis wie
+  // der Kundenstamm-Abgleich; ohne es oder ohne erreichbares profile: leere Liste.
+  const PROFILE_URL = (process.env.PROFILE_URL || "http://profile:3000").replace(/\/+$/, "");
+  app.get("/api/staff-contacts", async (req, res) => {
+    if (!CUSTOMERS_INTERNAL_SECRET) return res.json({ available: false, contacts: [] });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const r = await fetch(`${PROFILE_URL}/api/internal/staff-contacts`, {
+        headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "emergency", accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!r.ok) return res.json({ available: false, contacts: [] });
+      const data = await r.json();
+      const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+      const contacts = (Array.isArray(data && data.contacts) ? data.contacts : []).slice(0, 200).map((c) => ({
+        username: str(c.username, 150),
+        name: str(c.name, 120),
+        email: str(c.email, 200),
+        telefon: str(c.telefon, 40),
+        mobil: str(c.mobil, 40),
+      })).filter((c) => c.username && (c.telefon || c.mobil));
+      res.json({ available: true, contacts });
+    } catch {
+      res.json({ available: false, contacts: [] });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // --- Kontakte -------------------------------------------------------------------------------
   app.get("/api/customers/:id/contacts", loadCustomer, (req, res) => {
     res.json({ contacts: q.contacts.all(req.customer.id).map(contactRow) });

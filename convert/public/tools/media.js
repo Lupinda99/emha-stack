@@ -13,7 +13,7 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
-      ${toolHeader("Bild, Audio & Video umwandeln", "Datei(en) hochladen (auch mehrere auf einmal) — passende Zielformate werden automatisch vorgeschlagen. Dateien werden direkt auf dem Server verarbeitet und danach sofort wieder gelöscht.")}
+      ${toolHeader("Bild, Audio & Video umwandeln", "Datei(en) hochladen (auch mehrere auf einmal) — passende Zielformate werden automatisch vorgeschlagen. Dateien werden direkt auf dem Server verarbeitet und spätestens 30 Minuten nach dem Hochladen gelöscht.")}
       <div class="card">
         ${dropzoneHtml("file-input", "Datei(en) hierher ziehen oder klicken", "Bilder: JPG, PNG, WebP, AVIF, TIFF, GIF, HEIC · Audio: MP3, WAV, OGG, FLAC, AAC, M4A · Video: MP4, MOV, AVI, MKV, WebM", "multiple")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
@@ -153,8 +153,10 @@
     `;
   }
 
-  function renderReady(job) {
-    let selectedTarget = null;
+  // notice: nach einem Download (ok) oder einem Fehler bleibt die Datei gewählt — ein anderes
+  // Zielformat oder ein zweiter Versuch braucht kein neues Hochladen (Server hält die Quelle 30 min).
+  function renderReady(job, notice) {
+    let selectedTarget = notice && notice.target ? notice.target : null;
     let applyPreset3cx = false;
 
     function draw() {
@@ -167,6 +169,8 @@
           }`
         )}
         <div class="card">
+          ${notice && notice.error ? `<p class="callout callout-danger" role="alert"><strong>Fehler:</strong> ${escapeHtml(notice.error)}</p>` : ""}
+          ${notice && notice.ok ? `<p class="callout callout-ok" role="status"><strong>✓ Heruntergeladen.</strong> Weiteres Format wählen oder eine andere Datei nehmen.</p>` : ""}
           ${
             job.category === "audio"
               ? `<button type="button" class="btn btn-ghost" id="preset-3cx-btn" style="margin-bottom:var(--space-4);">3CX-Ansage (WAV, 8 kHz, Mono, 8 Bit)</button>`
@@ -199,7 +203,10 @@
           draw();
         });
       });
-      document.getElementById("cancel-btn").addEventListener("click", () => renderIdle());
+      document.getElementById("cancel-btn").addEventListener("click", () => {
+        api(`/api/jobs/${encodeURIComponent(job.jobId)}`, { method: "DELETE" }).catch(() => {});
+        renderIdle();
+      });
 
       const preset3cxBtn = document.getElementById("preset-3cx-btn");
       if (preset3cxBtn) {
@@ -273,7 +280,7 @@
             if (channels) options.channels = channels;
             if (bitDepth) options.bitDepth = bitDepth;
           }
-          convertJob(job.jobId, options, job.originalName);
+          convertJob(job, options);
         });
       }
     }
@@ -397,19 +404,21 @@
     }
   }
 
-  async function convertJob(jobId, options, originalName) {
+  async function convertJob(job, options) {
     const target = options.target;
     renderBusy(`Wandle in ${FORMAT_LABELS[target] || target.toUpperCase()} um...`);
     try {
-      const res = await api(`/api/convert/${jobId}`, {
+      const res = await api(`/api/convert/${job.jobId}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(options),
       });
-      await downloadResponse(res, originalName.replace(/\.[^./]+$/, "") + "." + target);
-      renderIdle();
+      await downloadResponse(res, job.originalName.replace(/\.[^./]+$/, "") + "." + target);
+      renderReady(job, { ok: true });
     } catch (err) {
-      renderIdle(err.message);
+      // Job abgelaufen (404) → zurück zum Hochladen, sonst bleibt die Datei gewählt.
+      if (/abgelaufen|nicht gefunden/i.test(err.message)) renderIdle(err.message);
+      else renderReady(job, { error: err.message, target });
     }
   }
 

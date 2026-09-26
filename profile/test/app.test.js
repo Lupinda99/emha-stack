@@ -6,7 +6,9 @@ const SECRET = "test-secret";
 
 // Gemockter pg-Pool: merkt sich Profile je Nutzername in einer Map, versteht genau die drei
 // SQL-Formen, die lib/app.js absetzt. Kein echter Postgres noetig.
-function fakePool() {
+// Re-Audit S4: dazu Mobil, Einwilligungen, Abwesenheit sowie die internen Lesepfade.
+const DEFAULTS = { strasse: "", plz: "", ort: "", telefon: "", mobil: "", signatur_freigabe: false, notfall_freigabe: false, abwesend_von: null, abwesend_bis: null, vertreter: "", anzeige_name: "", email: "" };
+function fakePool({ today = "2026-09-26" } = {}) {
   const rows = new Map();
   const queries = [];
   return {
@@ -14,23 +16,57 @@ function fakePool() {
     queries,
     async query(sql, params = []) {
       queries.push({ sql, params });
-      if (/^SELECT 1$/.test(sql.trim())) return { rows: [{ "?column?": 1 }] };
-      if (/^INSERT INTO user_profiles/.test(sql.trim())) {
-        const [username, strasse, plz, ort, telefon] = params;
-        rows.set(username, { strasse, plz, ort, telefon });
+      const s = sql.trim();
+      if (/^SELECT 1$/.test(s)) return { rows: [{ "?column?": 1 }] };
+      if (/^INSERT INTO user_profiles/.test(s)) {
+        const [username, strasse, plz, ort, telefon, mobil, signatur_freigabe, notfall_freigabe, abwesend_von, abwesend_bis, vertreter, anzeige_name, email] = params;
+        rows.set(username, { strasse, plz, ort, telefon, mobil, signatur_freigabe, notfall_freigabe, abwesend_von, abwesend_bis, vertreter, anzeige_name, email });
         return { rows: [], rowCount: 1 };
       }
-      if (/^SELECT .* FROM user_profiles WHERE authentik_username = \$1$/s.test(sql.trim())) {
+      if (/^UPDATE user_profiles SET anzeige_name/.test(s)) {
         const row = rows.get(params[0]);
-        return { rows: row ? [row] : [] };
+        if (row) Object.assign(row, { anzeige_name: params[1], email: params[2] });
+        return { rows: [], rowCount: row ? 1 : 0 };
+      }
+      if (/WHERE notfall_freigabe/.test(s)) {
+        const out = [...rows.entries()]
+          .map(([u, r]) => ({ ...DEFAULTS, ...r, authentik_username: u }))
+          .filter((r) => r.notfall_freigabe && (r.telefon || r.mobil));
+        return { rows: out };
+      }
+      if (/FROM user_profiles p LEFT JOIN/.test(s)) {
+        const out = [...rows.entries()]
+          .map(([u, r]) => ({ ...DEFAULTS, ...r, authentik_username: u }))
+          .filter((r) => r.abwesend_bis && r.abwesend_bis >= today)
+          .map((r) => ({ ...r, vertreter_name: r.vertreter && rows.get(r.vertreter) ? rows.get(r.vertreter).anzeige_name : null }));
+        return { rows: out };
+      }
+      if (/^SELECT .* FROM user_profiles WHERE authentik_username = \$1$/s.test(s)) {
+        const row = rows.get(params[0]);
+        return { rows: row ? [{ ...DEFAULTS, ...row }] : [] };
       }
       throw new Error(`fakePool: unbekannte Abfrage: ${sql}`);
     },
   };
 }
 
-async function withServer(pool, fn) {
-  const app = createApp({ pool, internalSecret: SECRET });
+const CUSTOMERS_SECRET = "customers-secret";
+function fakeSettings(overrides = {}) {
+  const calls = [];
+  const events = [{ event: "tickets.assigned", app: "tickets", appLabel: "Service Desk", label: "Ticket mir zugewiesen", audience: "x", mail: true, inapp: true, own: null, inappOwn: null }];
+  return {
+    calls,
+    connected: true,
+    async notifications(user) { calls.push(["get", user]); return { ok: true, status: 200, data: { mailConfigured: true, events, apps: {} } }; },
+    async setNotifications(user, body) { calls.push(["put", user, body]); return { ok: true, status: 200, data: { events } }; },
+    async security(user) { calls.push(["sec", user]); return { ok: true, status: 200, data: { username: user, active: true, lastLogin: "2026-09-25T08:00:00Z", mfa: null } }; },
+    async users() { return { ok: true, status: 200, data: { users: [{ username: "jmueller", name: "Jörg", active: true }, { username: "akeller", name: "Anna Keller", active: true }, { username: "alt", name: "Alt", active: false }] } }; },
+    ...overrides,
+  };
+}
+
+async function withServer(pool, fn, opts = {}) {
+  const app = createApp({ pool, internalSecret: SECRET, customersSecret: CUSTOMERS_SECRET, settings: opts.settings || fakeSettings() });
   const server = app.listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -115,7 +151,7 @@ test("GET/PUT /api/profile: 401 ohne Nutzername, leeres Profil, Roundtrip mit Um
 
     const empty = await call(base, "/api/profile", { headers: authHeaders() });
     assert.equal(empty.status, 200);
-    assert.deepEqual(empty.json, { name: "Jörg Müller", email: "j.mueller@example.test", strasse: "", plz: "", ort: "", telefon: "" });
+    assert.deepEqual(empty.json, { name: "Jörg Müller", email: "j.mueller@example.test", strasse: "", plz: "", ort: "", telefon: "", mobil: "", signaturFreigabe: false, notfallFreigabe: false, abwesendVon: null, abwesendBis: null, vertreter: "" });
 
     const put = await call(base, "/api/profile", {
       method: "PUT",
@@ -128,7 +164,7 @@ test("GET/PUT /api/profile: 401 ohne Nutzername, leeres Profil, Roundtrip mit Um
     assert.equal(pool.queries.at(-1).params[0], "jmueller");
 
     const got = await call(base, "/api/profile", { headers: authHeaders() });
-    assert.deepEqual(got.json, { name: "Jörg Müller", email: "j.mueller@example.test", strasse: "Königstraße 1", plz: "89073", ort: "Ulm", telefon: "+49 731 123456" });
+    assert.deepEqual(got.json, { name: "Jörg Müller", email: "j.mueller@example.test", strasse: "Königstraße 1", plz: "89073", ort: "Ulm", telefon: "+49 731 123456", mobil: "", signaturFreigabe: false, notfallFreigabe: false, abwesendVon: null, abwesendBis: null, vertreter: "" });
   });
 });
 
@@ -233,8 +269,9 @@ test("PUT /api/profile: ein unveränderter, nach heutigem Muster ungültiger Alt
 });
 
 test("validateProfileBody: fehlende Felder sind leer, Objekt-Fremdkoerper werden ignoriert", () => {
-  assert.deepEqual(validateProfileBody(undefined), { values: { strasse: "", plz: "", ort: "", telefon: "" } });
-  assert.deepEqual(validateProfileBody({ ort: "Ulm", evil: "x" }), { values: { strasse: "", plz: "", ort: "Ulm", telefon: "" } });
+  const rest = { mobil: "", signaturFreigabe: false, notfallFreigabe: false, abwesendVon: null, abwesendBis: null, vertreter: "" };
+  assert.deepEqual(validateProfileBody(undefined), { values: { strasse: "", plz: "", ort: "", telefon: "", ...rest } });
+  assert.deepEqual(validateProfileBody({ ort: "Ulm", evil: "x" }), { values: { strasse: "", plz: "", ort: "Ulm", telefon: "", ...rest } });
   assert.match(validateProfileBody({ telefon: ["1"] }).error, /telefon/);
 });
 
@@ -296,4 +333,113 @@ test("Fehler-Middleware: ein Pool-Fehler wird zu 500 ohne interne Details", asyn
     assert.doesNotMatch(r.text, /10\.0\.0\.5/);
     assert.equal((await call(base, "/readyz")).status, 503);
   });
+});
+
+// --- Re-Audit S4: Mein Konto -------------------------------------------------------------------
+
+test("PUT/GET /api/profile: Mobil, Einwilligungen und Abwesenheit; Name/E-Mail aus dem Header", async () => {
+  const pool = fakePool();
+  await withServer(pool, async (base) => {
+    const put = await call(base, "/api/profile", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: { telefon: "0731 1234", mobil: "+49 171 555", signaturFreigabe: true, notfallFreigabe: true, abwesendVon: "2026-10-01", abwesendBis: "2026-10-05", vertreter: "akeller" },
+    });
+    assert.equal(put.status, 200, JSON.stringify(put.json));
+    const row = pool.rows.get("jmueller");
+    assert.equal(row.anzeige_name, "Jörg Müller");
+    assert.equal(row.email, "j.mueller@example.test");
+    const got = await call(base, "/api/profile", { headers: authHeaders() });
+    assert.equal(got.json.mobil, "+49 171 555");
+    assert.equal(got.json.signaturFreigabe, true);
+    assert.equal(got.json.notfallFreigabe, true);
+    assert.equal(got.json.abwesendVon, "2026-10-01");
+    assert.equal(got.json.vertreter, "akeller");
+  });
+});
+
+test("validateProfileBody: Abwesenheit und Vertretung werden ablehnend geprüft", () => {
+  assert.match(validateProfileBody({ abwesendVon: "2026-10-01" }).error, /Beginn und Ende/);
+  assert.match(validateProfileBody({ abwesendVon: "2026-10-05", abwesendBis: "2026-10-01" }).error, /vor dem Beginn/);
+  assert.match(validateProfileBody({ abwesendVon: "2026-02-30", abwesendBis: "2026-03-01" }).error, /JJJJ-MM-TT/);
+  assert.match(validateProfileBody({ abwesendVon: "2026-01-01", abwesendBis: "2027-06-01" }).error, /höchstens/);
+  assert.match(validateProfileBody({ vertreter: "akeller" }).error, /Zeitraum/);
+  assert.match(validateProfileBody({ abwesendVon: "2026-10-01", abwesendBis: "2026-10-02", vertreter: "jmueller" }, {}, { self: "jmueller" }).error, /selbst/);
+  assert.match(validateProfileBody({ abwesendVon: "2026-10-01", abwesendBis: "2026-10-02", vertreter: "a b" }).error, /Benutzername/);
+  assert.match(validateProfileBody({ signaturFreigabe: "ja" }).error, /ja\/nein/);
+  assert.match(validateProfileBody({ mobil: "handy" }).error, /Mobilnummer/);
+  assert.equal(validateProfileBody({ abwesendVon: "", abwesendBis: "" }).values.abwesendVon, null);
+});
+
+test("interne Lesepfade: nur mit CUSTOMERS_INTERNAL_SECRET (sonst 404), liefern nur Freigegebenes", async () => {
+  const pool = fakePool();
+  pool.rows.set("jmueller", { telefon: "0731 1", mobil: "0171 2", signatur_freigabe: false, notfall_freigabe: true, anzeige_name: "Jörg Müller", email: "j@x.test", abwesend_von: "2026-09-20", abwesend_bis: "2026-09-30", vertreter: "akeller" });
+  pool.rows.set("akeller", { telefon: "0731 9", mobil: "", signatur_freigabe: true, notfall_freigabe: false, anzeige_name: "Anna Keller", email: "a@x.test", abwesend_von: "2026-09-01", abwesend_bis: "2026-09-10", vertreter: "" });
+  await withServer(pool, async (base) => {
+    const H = { "X-Internal-Auth": CUSTOMERS_SECRET };
+    assert.equal((await call(base, "/api/internal/profiles/jmueller")).status, 404);
+    assert.equal((await call(base, "/api/internal/profiles/jmueller", { headers: { "X-Internal-Auth": SECRET } })).status, 404, "App-Geheimnis öffnet die internen Pfade nicht");
+
+    let r = await call(base, "/api/internal/profiles/jmueller", { headers: H });
+    assert.deepEqual(r.json, { username: "jmueller", telefon: "", mobil: "", freigegeben: false }, "ohne Signatur-Freigabe keine Nummern");
+    r = await call(base, "/api/internal/profiles/akeller", { headers: H });
+    assert.deepEqual(r.json, { username: "akeller", telefon: "0731 9", mobil: "", freigegeben: true });
+    r = await call(base, "/api/internal/profiles/unbekannt", { headers: H });
+    assert.equal(r.json.freigegeben, false);
+
+    r = await call(base, "/api/internal/staff-contacts", { headers: H });
+    assert.deepEqual(r.json.contacts.map((c) => c.username), ["jmueller"], "nur mit Notfall-Freigabe");
+    assert.equal(r.json.contacts[0].mobil, "0171 2");
+
+    r = await call(base, "/api/internal/absences", { headers: H });
+    assert.deepEqual(r.json.absences, [{ username: "jmueller", name: "Jörg Müller", von: "2026-09-20", bis: "2026-09-30", vertreter: "akeller", vertreterName: "Anna Keller" }], "abgelaufene Abwesenheit fällt weg");
+  });
+});
+
+test("Benachrichtigungen: Weitergabe an settings immer für den Header-Nutzer, Eingabe vorab geprüft", async () => {
+  const pool = fakePool();
+  const settings = fakeSettings();
+  await withServer(pool, async (base) => {
+    let r = await call(base, "/api/notifications", { headers: authHeaders() });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.events[0].event, "tickets.assigned");
+    assert.equal(r.json.email, "j.mueller@example.test");
+    r = await call(base, "/api/notifications?user=akeller", { method: "PUT", headers: authHeaders(), body: { "inapp:tickets.assigned": false } });
+    assert.equal(r.status, 200);
+    assert.deepEqual(settings.calls.at(-1), ["put", "jmueller", { "inapp:tickets.assigned": false }], "Query-Parameter ändert den Nutzer nicht");
+    r = await call(base, "/api/notifications", { method: "PUT", headers: authHeaders(), body: { "tickets.assigned": "ja" } });
+    assert.equal(r.status, 400);
+    r = await call(base, "/api/notifications", { method: "PUT", headers: authHeaders(), body: [] });
+    assert.equal(r.status, 400);
+  }, { settings });
+});
+
+test("Benachrichtigungen ohne Verbindung zu settings: 503 mit verständlichem Text", async () => {
+  const pool = fakePool();
+  const settings = fakeSettings({ async notifications() { return { ok: false, reason: "nicht-verbunden" }; } });
+  await withServer(pool, async (base) => {
+    const r = await call(base, "/api/notifications", { headers: authHeaders() });
+    assert.equal(r.status, 503);
+    assert.match(r.json.error, /nicht verbunden/);
+  }, { settings });
+});
+
+test("Sicherheit und Kollegenliste: letzte Anmeldung, MFA unbekannt, Kollegen ohne einen selbst und ohne Inaktive", async () => {
+  const pool = fakePool();
+  await withServer(pool, async (base) => {
+    let r = await call(base, "/api/security", { headers: authHeaders() });
+    assert.deepEqual(r.json, { available: true, lastLogin: "2026-09-25T08:00:00Z", active: true, mfa: null });
+    r = await call(base, "/api/colleagues", { headers: authHeaders() });
+    assert.deepEqual(r.json, { available: true, users: [{ username: "akeller", name: "Anna Keller" }] });
+  });
+  const offline = fakeSettings({ async security() { return { ok: false, reason: "nicht-erreichbar" }; } });
+  await withServer(fakePool(), async (base) => {
+    const r = await call(base, "/api/security", { headers: authHeaders() });
+    assert.deepEqual(r.json, { available: false, lastLogin: null, mfa: null });
+  }, { settings: offline });
+});
+
+test("vCard: Mobilnummer als TEL;TYPE=CELL", () => {
+  const v = buildVcardQrContent({ name: "N", phone: "1", mobile: "0171", email: "" });
+  assert.match(v, /TEL:1\nTEL;TYPE=CELL:0171/);
 });

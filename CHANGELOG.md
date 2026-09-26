@@ -29,6 +29,40 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
     in der Sammelmail.
   - Vollständigkeit (13 Punkte), Offline-PDF, Druckansicht und Freigabe-Snapshot um die neuen
     Kapitel ergänzt; bestehende Freigaben bleiben gültig, solange nichts Neues erfasst ist.
+- **runbooks: Rückkanal ins Ticket** (Tiefe-Runde runbooks-tiefe, Audit A5/S3 R3): ein aus einem
+  Ticket gestarteter Durchlauf übernimmt Zuständigen, Frist und Gerät des Tickets und meldet Beginn,
+  Abschluss, erneutes Öffnen, Wiederaufnahme und Abbruch (mit Begründung) als internen Kommentar ins
+  Ticket — über eine geordnete Outbox mit Wiederholung (`ticket_outbox`) und den neuen tickets-Endpunkt
+  `POST /api/internal/tickets/:id/runbook-note` (neues Geheimnis `TICKETS_RUNBOOKS_SECRET`, leer =
+  aus). Optional setzt der Abschluss das Ticket auf „gelöst“/„geschlossen“ (Häkchen beim Start bzw.
+  „Bei Abschluss“ am Durchlauf, Vorgabe aus, nur vorwärts). Die Ticketakte zeigt verknüpfte
+  Durchläufe mit Status, „! Überfällig“, Zuständigem und Frist.
+- **runbooks: Formularfelder und Datei-Uploads je Schritt** (R4, Migration 10): Text, Zahl, Ja/Nein,
+  Auswahl, Datum, Datei; Pflichtfelder blockieren „Erledigt“; Uploads mit Whitelist, 10 MB und
+  Magic-Bytes-Prüfung, Ablage im Volume `runbooks_data`. Werte und Dateien (mit SHA-256) stehen im
+  gedruckten Nachweis und im festgeschriebenen Abschlussstand, nicht im Kundenportal.
+- **runbooks: Bedingungen und Gruppe je Schritt** (R8): „nur zeigen, wenn Feld X = Y“ (entfallene
+  Schritte zählen nicht zum Fortschritt) und „nur Gruppe G darf diesen Schritt bearbeiten“.
+- **runbooks: Massenaktionen und CSV-Export** (R6): Durchläufe ankreuzen und zuweisen, Frist setzen
+  oder mit Begründung abbrechen (Recht „Durchläufe starten und abarbeiten“, Abgeschlossene nur mit
+  „wieder öffnen oder ändern“); CSV mit denselben Filtern, Semikolon + BOM, Formelschutz.
+- **runbooks: Erinnerungen** (R7): fällig in den nächsten 24 Stunden erscheint in „Heute“/Glocke;
+  neues Ereignis `runbooks.run_due` (Mail/Posteingang „morgen fällig“/„überfällig“, je Frist einmal,
+  Vorgabe aus).
+- **Websites: Papierkorb, Protokoll, 404-Seite, Kontaktformular-Postfach** (Re-Audit S4, sites P1):
+  Löschen verschiebt die Website 30 Tage in den Papierkorb (Wiederherstellen, solange Adresse und
+  Domain frei sind; Bestätigung serverseitig), Protokoll aller Verwaltungsaktionen, die
+  `404.html` einer Kundensite wird mit Status 404 ausgeliefert, und jede Kontaktformular-Nachricht
+  liegt 90 Tage im Postfach der Website — auch wenn der Mail-Konnektor ausfällt (neuer
+  beschreibbarer Mount `/opt/client-sites/.inbox` für den Gateway).
+- **Mein Profil als „Mein Konto“** (Re-Audit S4, profile P1/P2): Mobil, Einwilligungen für
+  Ticket-Signatur und Notfallhandbuch, Benachrichtigungen je Ereignis (über settings), Sicherheit
+  (letzte Anmeldung, Links zu Passwort/MFA/Sitzungen), Abwesenheit und Vertretung.
+  tickets: Signatur-Platzhalter `{{techniker.name|email|telefon|mobil}}` und Abwesenheitshinweis
+  beim Zuweisen; emergency: Kontakt aus Mitarbeiterprofil übernehmen.
+- **Dateiversand in Heute, Posteingang und Suche** (Re-Audit S4, share P1): ungesehene
+  Kunden-Uploads als Eingang (fällig nach 4 h), leere Anfragen kurz vor Ablauf als Frist,
+  Freigaben in der Befehlspalette; neues Ereignis `share.upload.received` (Vorgabe nur Posteingang).
 - **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
   `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
   Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
@@ -374,6 +408,16 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **runbooks: Durchlaufliste und Übersicht in SQL** (R6): Filter, Sortierung (Status, Fälligkeit,
+  neueste, zuletzt abgeschlossen, Kunde, Titel) und Seiten („Mehr laden“) in der Datenbank statt
+  alle Durchläufe samt Schritten in den Speicher zu laden; `GET /api/runs` liefert zusätzlich
+  `total`/`hasMore`, die Übersicht zeigt höchstens 50 Zeilen je Liste. Neue Indizes
+  `runs(status, due_at)`, `runs(customer_id)`, `runs(template_id)`.
+- **Umwandeln** (Re-Audit R4/S4): die hochgeladene Datei bleibt nach dem Download bis zu 30 Minuten
+  gewählt — zweites Format oder erneuter Download ohne neues Hochladen.
+- **CI** (Re-Audit S4, D10): die H1-in-Karte-Prüfung erkennt auch `<section|article class="card">`
+  und ein H1 an beliebiger Stelle in der Karte; die öffentliche Ticket-Statusseite hat ihren Titel
+  jetzt in einem Seitenkopf.
 - **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
   keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
   noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
@@ -741,6 +785,14 @@ Re-Audit R4, Paket `shell-ux`:
 - **emergency**: Die Attention-Liste antwortete mit 500, sobald eine Notfallkarte über zwölf Monate
   nicht geprüft war (fehlender Import von `STALE_REVIEW_MS`).
 
+- **runbooks**: die mit einem Ticket verknüpften Durchläufe (`/api/internal/tickets/:id/runs`)
+  verlinkten ohne `?customer=<centralId>` und verloren beim Sprung aus der Ticketakte den
+  Kundenkontext.
+- **pass**: Widerruf nur für aktive Links (sonst 409) — der Nachweis „abgerufen“ wird nicht mehr
+  überschrieben; abgelaufene Chiffrate werden sofort geleert, die Metadaten bleiben 30 Tage.
+- **Brotkrumen auf dem Handy**: ein Endzeichen wie „)“ springt nicht mehr an den linken Rand (LRM).
+- **Ansagen**: Azure-Fehler erscheinen als feste Texte, der Antwortkörper nur im Log.
+- **Dateiversand**: Widerspruch „keine Zuordnung zu Kunden“ in der Moduldoku bereinigt.
 Re-Audit R4, Paket `shell-ux`:
 - **Handy-Kopfleiste**: `.shell-bar` (Suche, Glocke, Menü) schrumpfte unter ihren eigenen Inhalt,
   sobald die Glocke dazukam (+48px) — der Menüknopf lief bei unter ~345px rechts aus dem Bild

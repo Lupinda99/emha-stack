@@ -24,7 +24,7 @@ const { createStore } = require("./lib/store");
 const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const { createRateLimiter } = require("./lib/ratelimit");
 const { sameOriginGuard } = require("./lib/same-origin");
-const { RULES: PERM_RULES, guard: perms, mayManageForeign } = require("./lib/permissions");
+const { RULES: PERM_RULES, guard: perms, mayManageForeign, PERMS } = require("./lib/permissions");
 const { createNotifier } = require("./lib/notify");
 const rawRender = require("./lib/render");
 // Kundenstamm (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): eine Freigabe lässt sich
@@ -32,6 +32,7 @@ const rawRender = require("./lib/render");
 // ausführlich begründet -- keine lokale Kundentabelle).
 const { createCustomersProxy } = require("./lib/customersProxy");
 const { sanitizeAssignment } = require("./lib/assignment");
+const shareConsole = require("./lib/console");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -145,6 +146,33 @@ app.get("/api/internal/tickets/:number/shares", (req, res) => {
   res.json({ shares });
 });
 
+// --- Console-Fan-out: attention/search (Re-Audit R4/S4, share P1) --------------------------------
+// Der Kundenstamm reicht den Aufrufer durch (X-Console-Actor = Benutzername, X-Console-Groups).
+// Sichtbar ist dasselbe wie in der Liste: mit „share.alle-sehen" alles, sonst nur eigene Freigaben
+// (createdByUsername). Ohne Aufrufer: nichts — die Console fragt immer mit Aufrufer an.
+async function consoleVisibility(req) {
+  const actor = headerUtf8(req, "X-Console-Actor");
+  const groups = headerUtf8(req, "X-Console-Groups").split("|").filter(Boolean);
+  if (!actor) return () => false;
+  if (groups.includes("admins")) return () => true;
+  const answer = await PERMS.permissionsFor(actor);
+  if (answer.permissions.has("share.alle-sehen")) return () => true;
+  return (entry) => entry.createdByUsername === actor;
+}
+
+app.get("/api/internal/attention", async (req, res) => {
+  if (!customersAuthOk(req)) return res.status(404).end();
+  const visible = await consoleVisibility(req);
+  res.json(shareConsole.buildAttention(store.loadIndex(), { baseUrl: PUBLIC_BASE_URL, visible }));
+});
+
+app.get("/api/internal/search", async (req, res) => {
+  if (!customersAuthOk(req)) return res.status(404).end();
+  const visible = await consoleVisibility(req);
+  const limit = Number(req.query.limit) || 20;
+  res.json(shareConsole.buildSearch(store.loadIndex(), req.query.q, { baseUrl: PUBLIC_BASE_URL, visible, limit }));
+});
+
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
 // nach bestandener forward_auth-Pruefung setzt. Alles im web-Netz kann diesen Container aber
@@ -202,8 +230,7 @@ const notifier = createNotifier();
 // mit Link zur App; nie mit Dateiinhalten. `dedupeKey` bremst eine Download-Serie auf eine Mail
 // je Freigabe und 10 Minuten.
 const ACTIVITY_BUCKET_MS = 10 * 60 * 1000;
-function notifyCreator(entry, { subject, text, dedupeKey }) {
-  const url = PUBLIC_BASE_URL;
+function notifyCreator(entry, { subject, text, dedupeKey, event, url = PUBLIC_BASE_URL }) {
   return notifier.notify({
     to: entry.createdByEmail,
     username: entry.createdByUsername,
@@ -211,7 +238,27 @@ function notifyCreator(entry, { subject, text, dedupeKey }) {
     text: `${text}\n\nZur Übersicht: ${url}\n\n${BRAND_NAME}`,
     url,
     dedupeKey,
+    event,
   });
+}
+
+// Kunden-Upload zu einer Anfrage (Re-Audit R4/S4): mit „Bei Upload benachrichtigen" wie bisher
+// share.activity (Mail + Posteingang); sonst share.upload.received — Werkseinstellung nur
+// Posteingang, damit ein Eingang nie ungesehen bleibt, ohne ungefragt Mails zu schicken. Nur über
+// den zentralen Weg (settings); der Umgebungs-SMTP kennt keinen Posteingang. Eine Serie von Dateien
+// (Chunk-Upload: ein Aufruf je Datei) landet über den 10-Minuten-dedupeKey als EIN Eintrag.
+function announceUpload(entry, { senderName, count, filename }) {
+  const subject = count === 1 ? `Neue Datei bei „${entry.title}“` : `Neue Dateien bei „${entry.title}“`;
+  const text = count === 1 && filename
+    ? `${senderName || "Jemand"} hat eine Datei zu deiner Anfrage „${entry.title}“ hochgeladen: ${filename}`
+    : `${senderName || "Jemand"} hat ${count} Datei(en) zu deiner Anfrage „${entry.title}“ hochgeladen.`;
+  const bucket = Math.floor(Date.now() / ACTIVITY_BUCKET_MS);
+  const url = `${PUBLIC_BASE_URL}/?share=${encodeURIComponent(entry.id)}`;
+  if (entry.notifyOnUpload) {
+    return notifyCreator(entry, { subject, text, url, dedupeKey: `share.activity:${entry.id}:upload:${bucket}` });
+  }
+  if (notifier.via !== "zentral") return null;
+  return notifyCreator(entry, { subject, text, url, event: "share.upload.received", dedupeKey: `share.upload.received:${entry.id}:${bucket}` });
 }
 
 function freeDiskBytes() {
@@ -546,7 +593,11 @@ app.get("/api/shares", async (req, res) => {
   // ("N aktive Freigaben") bzw. der Ticketakte ("Freigaben zu diesem Ticket"), siehe public/app.js.
   const customer = req.query.customer || "";
   const ticket = req.query.ticket || "";
+  // ?share=<id> aus „Heute"/Posteingang/Palette: genau diese eine Freigabe (Liste hat keine
+  // Einzelansicht); gilt unabhängig vom Status-Reiter, damit auch eine abgelaufene Anfrage erscheint.
+  const shareId = typeof req.query.id === "string" ? req.query.id : "";
   let items = await visibleShares(req, store.loadIndex());
+  if (shareId) items = items.filter((s) => s.id === shareId);
   items = items.filter((s) => (status === "trash" ? !!s.deletedAt : !s.deletedAt));
   if (status && status !== "trash" && status !== "all") items = items.filter((s) => shareStatus(s, now) === status);
   if (kind) items = items.filter((s) => s.kind === kind);
@@ -1240,13 +1291,7 @@ app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), 
     fs.unlink(path.join(FILES_DIR, file.storedName), () => {});
     return res.status(404).json({ error: "Anfrage nicht mehr vorhanden." });
   }
-  if (entry.notifyOnUpload) {
-    notifyCreator(entry, {
-      subject: `Neue Datei bei „${entry.title}“`,
-      text: `${file.uploaderName || "Jemand"} hat eine Datei zu deiner Anfrage „${entry.title}“ hochgeladen: ${file.filename}`,
-      dedupeKey: `share.activity:${entry.id}:upload:${file.id}`,
-    });
-  }
+  announceUpload(entry, { senderName: file.uploaderName, count: 1, filename: file.filename });
   res.status(201).json({ ok: true });
 });
 
@@ -1305,13 +1350,7 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => 
       for (const a of accepted) fs.unlink(path.join(FILES_DIR, a.storedName), () => {});
       return res.status(404).send(render.invalidPage({}));
     }
-    if (entry.notifyOnUpload) {
-      notifyCreator(entry, {
-        subject: `Neue Datei(en) bei „${entry.title}“`,
-        text: `${senderName} hat ${accepted.length} Datei(en) zu deiner Anfrage „${entry.title}“ hochgeladen.`,
-        dedupeKey: `share.activity:${entry.id}:upload:${accepted[0].id}`,
-      });
-    }
+    announceUpload(entry, { senderName, count: accepted.length, filename: accepted[0].filename });
     res.send(render.requestPage({ entry: { token: entry.token, title: entry.title }, done: true }));
   }
 });

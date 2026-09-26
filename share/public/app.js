@@ -75,7 +75,7 @@ let shares = [];
 let storageInfo = { usedBytes: 0, maxBytes: 0 };
 let createKind = "send";
 let queue = []; // { file, pct, status }
-let filters = { status: "", kind: "", q: "", customer: "", customerName: "", ticket: "" };
+let filters = { status: "", kind: "", q: "", customer: "", customerName: "", ticket: "", share: "" };
 let expanded = new Set();
 
 // Zuordnung zu Kunde/Ticket (Ausbau-Runde 2026-09-24 "Rückverweise"): Vorbelegung beim Anlegen
@@ -93,6 +93,8 @@ let prefill = {
 filters.customer = urlParams.get("customer") || "";
 filters.customerName = urlParams.get("customerName") || "";
 filters.ticket = urlParams.get("ticket") || "";
+// ?share=<id>: Sprung aus „Heute", Posteingang oder Befehlspalette auf genau eine Freigabe.
+filters.share = urlParams.get("share") || "";
 
 async function loadMe() {
   me = await apiFetch("/api/me");
@@ -123,6 +125,7 @@ async function loadShares() {
   if (filters.q) params.set("q", filters.q);
   if (filters.customer) params.set("customer", filters.customer);
   if (filters.ticket) params.set("ticket", filters.ticket);
+  if (filters.share) params.set("id", filters.share);
   const data = await apiFetch(`/api/shares?${params.toString()}`);
   shares = data.items;
   storageInfo = data.storage;
@@ -384,8 +387,8 @@ function render() {
         <p class="muted" id="storage-line"></p>
       </div>
       ${
-        filters.customer || filters.ticket
-          ? `<p class="muted">Gefiltert: ${filters.customer ? `Kunde ${escapeHtml(filters.customerName || filters.customer)}` : `Ticket ${escapeHtml(filters.ticket)}`} <button type="button" class="btn btn-ghost btn-xs" id="clear-filter-btn">Filter aufheben</button></p>`
+        filters.customer || filters.ticket || filters.share
+          ? `<p class="muted">Gefiltert: ${filters.share ? "eine Freigabe (aus Heute/Posteingang/Suche)" : filters.customer ? `Kunde ${escapeHtml(filters.customerName || filters.customer)}` : `Ticket ${escapeHtml(filters.ticket)}`} <button type="button" class="btn btn-ghost btn-xs" id="clear-filter-btn">Filter aufheben</button></p>`
           : ""
       }
       <div class="list-toolbar">
@@ -424,6 +427,7 @@ function wireFilterBanner() {
     filters.customer = "";
     filters.customerName = "";
     filters.ticket = "";
+    filters.share = "";
     history.replaceState(null, "", location.pathname);
     render();
   });

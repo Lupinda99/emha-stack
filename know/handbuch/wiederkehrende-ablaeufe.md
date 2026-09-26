@@ -19,18 +19,32 @@ In [Runbooks](app:runbooks) ist eine **Vorlage** die Schrittliste, ein **Durchla
 Ausführung für einen Kunden.
 
 1. **Vorlagen** → „+ Vorlage“: Name, Kategorie, Schritte. Je Schritt Titel, Beschreibung, Rolle,
-   geschätzte Minuten und ob er Pflicht ist.
+   geschätzte Minuten und ob er Pflicht ist. Über **„Felder & Logik“** bekommt ein Schritt
+   Formularfelder (Text, Zahl, Ja/Nein, Auswahl, Datum, Datei — etwa „Seriennummer“ oder „Foto vom
+   Übergabeprotokoll“), eine **Bedingung** („nur zeigen, wenn in Schritt 2 ‚Postfach nötig‘ = Ja“)
+   und eine **Gruppe**, die ihn allein bearbeiten darf (etwa „Buchhaltung“).
 2. **Durchläufe** → „+ Durchlauf“: Vorlage, Kunde, Betreff (etwa der Name der neuen Mitarbeiterin),
    Zuständige Person, Fälligkeitsdatum.
-3. Im Durchlauf Schritte **abhaken**, Notizen und einen Nachweis-Link je Schritt eintragen.
-   Pflichtschritte lassen sich nur mit Begründung überspringen. Einen abgehakten Schritt wieder zu
-   öffnen geht nur mit Begründung; der vorige Stand bleibt im **Verlauf** stehen.
+3. Im Durchlauf Schritte **abhaken**, Felder ausfüllen, Dateien hochladen (Bilder, PDF, Text,
+   Office bis 10 MB), Notizen und einen Nachweis-Link je Schritt eintragen. Solange ein
+   **Pflichtfeld** leer ist, lässt sich der Schritt nicht abhaken. Schritte, deren Bedingung nicht
+   zutrifft, stehen als „– entfällt“ da und zählen nicht mit. Pflichtschritte lassen sich nur mit
+   Begründung überspringen. Einen abgehakten Schritt wieder zu öffnen geht nur mit Begründung; der
+   vorige Stand bleibt im **Verlauf** stehen.
 4. Sind alle Schritte erledigt oder übersprungen, ist der Durchlauf automatisch „Erledigt“. Dieser
    Stand wird festgeschrieben. Ändert danach noch jemand etwas, zeigt der Durchlauf „nach Abschluss
    geändert“.
 5. **Nachweis drucken**: Kunde, Betreff, Vorlagenversion, Quelle, Ticket, Gerät und je Schritt wer,
-   wann, welche Notiz und welcher Nachweis-Link, dazu Änderungen nach Abschluss und
-   Unterschriftszeilen.
+   wann, welche Notiz, welcher Nachweis-Link, die ausgefüllten Felder und hochgeladenen Dateien (mit
+   Prüfsumme), dazu Änderungen nach Abschluss und Unterschriftszeilen.
+
+**Viele Durchläufe auf einmal**: in der Liste Durchläufe ankreuzen und dann **zuweisen**, eine
+**Frist setzen** oder **abbrechen** (mit Begründung). **CSV exportieren** liefert die gefilterte
+Liste für die Abrechnung oder einen Bericht. Die Liste lädt seitenweise („Mehr laden“).
+
+**Erinnerungen**: Durchläufe, die in den nächsten 24 Stunden fällig werden, stehen unter „Heute“ und
+in der Glocke. Eine Mail „morgen fällig“ bzw. „überfällig“ gibt es, wenn das Ereignis unter
+[Einstellungen → Benachrichtigungen](app:settings) eingeschaltet ist (Vorgabe aus).
 
 Ein Durchlauf ist eine **Kopie** der Vorlage. Änderst du die Vorlage später, ändern sich laufende
 Durchläufe nicht.
@@ -53,7 +67,10 @@ Durchläufe nicht.
     übersprungenen Termin, die Übersicht meldet „Vorheriger Durchlauf noch offen“.
 - **Regel „Ticket-Kategorie → Vorlage“**: passt die Kategorie eines Tickets, schlägt der Service
   Desk in der Ticketakte vor, das Runbook zu starten. Gestartet wird nur auf Klick, der Durchlauf
-  ist dann mit dem Ticket verknüpft.
+  ist dann mit dem Ticket verknüpft und übernimmt Zuständigen, Frist und Gerät des Tickets.
+  Beginn, Abschluss und Abbruch erscheinen als **interner Kommentar im Ticket**. Mit dem Häkchen
+  „Bei Abschluss Ticket auf ‚gelöst‘ setzen“ (oder später im Durchlauf unter „Bei Abschluss“)
+  setzt der fertige Durchlauf das Ticket selbst auf gelöst.
 
 Ein Durchlauf kann ein Gerät tragen. Er erscheint dann in dessen Geräteakte.
 

@@ -50,7 +50,9 @@ const MODULES = [
   // Freigaben je Kunde). customerAware bleibt false -- share zeigt bewusst keinen Kundenchip in
   // der Shell (`data-shell-customer="off"`, public/index.html), die Zuordnung ist rein optional
   // pro Freigabe, nicht "diese ganze Ansicht gehört zu einem Kunden".
-  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: ["summary"] },
+  // Re-Audit S4: dazu attention (Kunden-Uploads als kind "eingang", ablaufende leere Anfragen als
+  // "frist") und search (Titel, Dateinamen, Kunde, Ticket) — beide mit der Sichtbarkeit der Liste.
+  { slug: "share", label: "Dateiversand", group: "toolbox", authGroup: "tool-share", policy: "group", customerAware: false, capabilities: ["summary", "attention", "search"] },
   // speak hat `summary` und seit dem 22.09.2026 auch `/api/internal/search` (als Unter-Router
   // unter `/api/internal` eingehängt, speak/server.js). Die Fähigkeit stand hier zwischenzeitlich
   // nicht drin, weil die Route noch fehlte — beides ist jetzt vorhanden und vom Wächter in
@@ -95,6 +97,7 @@ const SEARCH_GROUP_OF_MODULE = {
   emergency: "docs",
   speak: "docs",
   go: "docs",
+  share: "docs",
 };
 
 function domainOf(env = process.env) {
