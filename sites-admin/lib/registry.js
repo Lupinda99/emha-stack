@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 // Erstes Zeichen Buchstabe/Ziffer, danach 1-62 weitere aus [a-z0-9-] (2-63 Zeichen gesamt).
 // Unterstrich ist bewusst nicht erlaubt: damit sind Prototyp-Schluessel wie `__proto__` schon
@@ -144,6 +145,33 @@ function cleanupStaleTmp(dataDir) {
   }
 }
 
+// Postfach an die Website binden, nicht an den Slug (T-S1, Tiefe-Audit T2 Befund 1+2): eine
+// innerhalb der Papierkorb-Frist neu vergebene Adresse teilte sich sonst den Ordner
+// `.inbox/<slug>` mit der gelöschten alten Website -- der Aufräumlauf löschte das Postfach der
+// NEUEN Website (Datenverlust), und beim endgültigen Löschen blieben alte Nachrichten unter der
+// neu vergebenen Adresse sichtbar. Jeder Eintrag bekommt stattdessen eine eigene, dauerhafte
+// `siteId` (UUID), die den Slug nie wechselt, auch nicht bei Papierkorb/Wiederherstellen. Neue
+// Einträge bekommen sie bei der Anlage (siehe POST /api/clients in lib/app.js); bestehende
+// Einträge ohne `siteId` bekommen einmalig beim Start eine zugewiesen (additiv, kein Schema, kein
+// Datenverlust -- nur ein zusätzliches Feld im ohnehin freien JSON-Eintrag).
+function ensureSiteIds(dataDir) {
+  let registry;
+  try {
+    registry = loadRegistry(dataDir);
+  } catch {
+    return; // kaputte Registry: nichts anfassen, der normale Fehlerpfad greift anderswo
+  }
+  let changed = false;
+  for (const slug of Object.keys(registry)) {
+    const entry = getEntry(registry, slug);
+    if (entry && !entry.siteId) {
+      entry.siteId = crypto.randomUUID();
+      changed = true;
+    }
+  }
+  if (changed) saveRegistry(dataDir, registry);
+}
+
 // Sperre gegen parallele Schreiber (A7-Audit): ohne sie kann ein zweiter Request zwischen dem
 // Laden und Speichern eines ersten hereinplatzen — dessen Änderung wird beim Zurückschreiben des
 // ersten Requests stillschweigend überschrieben (Lost Update), selbst wenn jedes einzelne
@@ -171,4 +199,4 @@ function withRegistry(dataDir, mutator) {
   return task;
 }
 
-module.exports = { isValidSlug, loadRegistry, getEntry, saveRegistry, withRegistry, cleanupStaleTmp, RegistryCorruptError, SLUG_RE };
+module.exports = { isValidSlug, loadRegistry, getEntry, saveRegistry, withRegistry, cleanupStaleTmp, ensureSiteIds, RegistryCorruptError, SLUG_RE };

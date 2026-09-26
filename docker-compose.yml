@@ -713,6 +713,11 @@ services:
       # Kontaktformular-Postfach (Re-Audit S4): jede Einsendung wird vor dem Mailversand hier
       # abgelegt; sites-admin liest sie unter /data/sites/.inbox. Einziger beschreibbarer Pfad.
       INBOX_DIR: /data/inbox
+      # Attention Queue ("Heute") des Kundenstamms (Tiefe-Audit T2, T-S2): GET /api/internal/attention,
+      # dasselbe CUSTOMERS_INTERNAL_SECRET wie tickets/status/runbooks/… -- kein neues Geheimnis. Der
+      # Kundenstamm ruft dieses Modul (Slug "sites" in customers/lib/console/modules.js) über den
+      # Docker-Dienstnamen "sites-gateway" (containerName) -- es gibt keinen Dienst namens "sites".
+      CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
     volumes:
       - /opt/client-sites:/data/sites:ro
       - /opt/client-sites-staging:/data/sites-staging-readonly:ro
