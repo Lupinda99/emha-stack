@@ -4677,7 +4677,7 @@ require("./scripts-routes").register(app, { pool, requirePermission, hasPermissi
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
-require("./incident-routes").register(app, {
+const incidentRoutes = require("./incident-routes").register(app, {
   pool, requirePermission, hasPermission, logAudit, currentUser,
   revokeRemote: (deviceId, actor) => revokeRemoteForLock({ scope: "device", id: deviceId, level: "all", reason: "vorfall", actor }, { deviceId, entityName: `Gerät ${deviceId}` }),
 });
@@ -7779,6 +7779,14 @@ initDb()
     // der Zeit vor einem Neustart soll nicht bis zu 5 Minuten in MeshCentral gelten.
     runMeshCleanup();
     runJobOwnerGuard();
+    // Feinschliff A (E11): Abschlüsse von Vorfällen an emergency nachtragen (idempotent) — beim
+    // Start alles der letzten 400 Tage, danach täglich die der letzten zwei Tage (Abschluss während
+    // emergency nicht erreichbar war).
+    const syncClosed = (days) => incidentRoutes.syncClosedIncidents({ days })
+      .then((r) => { if (r.closed) console.log(`Vorfälle: ${r.closed} Abschluss/Abschlüsse an emergency nachgetragen`); })
+      .catch((err) => console.error("Vorfälle: Abschlüsse nicht an emergency nachgetragen:", err.message));
+    setTimeout(() => syncClosed(400), 60 * 1000).unref();
+    setInterval(() => syncClosed(2), 24 * 60 * 60 * 1000).unref();
   })
   .catch((err) => {
     console.error("DB init failed", err);

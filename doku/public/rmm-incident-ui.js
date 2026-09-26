@@ -245,6 +245,30 @@ async function renderRmmIncident(id) {
     try { await api(`/api/rmm/incidents/${inc.id}/${path}`, { method: "POST", body: JSON.stringify(body || {}) }); reload(); return true; }
     catch (err) { stackDialog.error(err.message); return false; }
   };
+  // Feinschliff A (E11): Abschluss fragt offene Meldefristen ab. Entfällt die Pflicht, zuerst im
+  // Abschnitt „Meldepflichten“ einschätzen; sonst bestätigen, dass die Fristen weiterlaufen.
+  const closeIncident = async (body) => {
+    try {
+      const out = await api(`/api/rmm/incidents/${inc.id}/close`, { method: "POST", body: JSON.stringify(body) });
+      if (out && out.dutiesUnchecked) {
+        await stackDialog.warn("Abgeschlossen. Die Meldefristen konnten nicht geprüft werden (Notfallhandbuch nicht erreichbar) — bitte dort nachsehen.");
+      }
+      reload();
+    } catch (err) {
+      if (err.status === 409 && err.data && err.data.code === "open-duties") {
+        const list = (err.data.openDuties || []).map((d) => {
+          const late = d.state === "ueberfaellig" || d.state === "unverzueglich";
+          return `• ${d.label} — ${d.deadlineText}${late ? " (! überfällig)" : ""}${d.check ? " (Einschätzung offen)" : ""}`;
+        }).join("\n");
+        const ok = await stackDialog.confirm(
+          `Für diesen Vorfall sind noch Meldefristen offen:\n\n${list}\n\nEntfällt die Meldepflicht (z. B. Fehlalarm, keine personenbezogenen Daten betroffen), bitte zuerst unter „Meldepflichten“ einschätzen. Sonst jetzt abschließen — die Fristen laufen weiter und bleiben in „Heute“.`,
+          { title: "Offene Meldefristen", confirmLabel: "Abschließen, Fristen laufen weiter" });
+        if (ok) await closeIncident({ ...body, dutiesConfirmed: true });
+        return;
+      }
+      stackDialog.error(err.message);
+    }
+  };
   view.querySelectorAll("[data-inc]").forEach((b) => b.addEventListener("click", async () => {
     const act = b.dataset.inc;
     if (act === "refresh") return reload();
@@ -267,7 +291,7 @@ async function renderRmmIncident(id) {
           <p class="muted" style="margin:0;">Die Automatik für das Gerät läuft danach wieder; der Vorfall-Alarm wird geschlossen.</p>
           <div class="cluster"><button type="submit" class="btn btn-primary">Abschließen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
         </form>`, "inc-close", (form) => ({ note: form.querySelector("#inc-close-note").value.trim(), keepIsolated: !!form.querySelector("#inc-keep")?.checked }));
-      if (answer) await post("close", answer);
+      if (answer) await closeIncident(answer);
     }
   }));
   document.getElementById("inc-auto")?.addEventListener("change", async (e) => {

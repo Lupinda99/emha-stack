@@ -48,6 +48,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     title: `Vorfall #${inc.id}: ${deviceName || inc.device_name} (${incidents.KINDS[inc.kind] || inc.kind})`,
     url: `${publicBase()}/#/rmm/vorfaelle/${inc.id}`,
     openedAt: inc.opened_at,
+    // Feinschliff A (E11): nur offene Vorfälle werden in emergency nachgemeldet.
+    open: (inc.status || "open") === "open",
   });
 
   async function deviceWithAgent(deviceId) {
@@ -465,7 +467,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // --- Meldepflichten (emergency-tiefe E4) ---------------------------------------------------------
   // Fristen-Uhr und Meldeprotokoll aus emergency. Lesen: rmm.view; ändern: rmm.incident — auch nach
   // dem Abschluss, denn Meldefristen laufen über das technische Ende hinaus (NIS2-Abschlussmeldung
-  // einen Monat nach der Meldung).
+  // einen Monat nach der Meldung). Feinschliff A (E11): Lesen meldet nur OFFENE Vorfälle nach und
+  // nur mit rmm.incident; ein abgeschlossener Altfall zeigt „nicht erfasst“.
   function dutiesError(res, err) {
     const status = err.status === 400 || err.status === 409 ? err.status : 503;
     res.status(status).json({ error: err.message || "Das Notfallhandbuch (emergency) ist gerade nicht erreichbar." });
@@ -476,8 +479,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const inc = await loadIncident(intId(req.params.id));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     try {
-      const data = await dutiesClient.load(inc.central_id, dutyRef(inc), currentUser(req));
-      res.json({ ...data, may: hasPermission(req, PERM) });
+      const may = hasPermission(req, PERM);
+      const data = await dutiesClient.load(inc.central_id, dutyRef(inc), currentUser(req), { mayRegister: may });
+      res.json({ ...data, may });
     } catch (err) {
       dutiesError(res, err);
     }
@@ -540,10 +544,28 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (["isolated", "requested", "release-requested"].includes(inc.isolation) && req.body?.keepIsolated !== true) {
       return res.status(409).json({ error: "Das Gerät ist (noch) isoliert. Erst die Isolierung aufheben — oder bestätigen, dass es isoliert bleiben soll." });
     }
+    // Feinschliff A (E11): offene Meldefristen vor dem Abschluss zeigen. Weiter nur mit Einschätzung
+    // (die Pflicht entfällt) oder der Bestätigung „Fristen laufen weiter“ (dutiesConfirmed) — dann
+    // bleiben sie in „Heute“. Ist emergency nicht erreichbar, blockiert das den Abschluss nicht.
+    const dutyCheck = await dutiesClient.openDuties(inc.central_id, inc.id);
+    const openDuties = dutyCheck.checked ? dutyCheck.rows : [];
+    if (openDuties.length && req.body?.dutiesConfirmed !== true) {
+      return res.status(409).json({
+        code: "open-duties",
+        error: "Für diesen Vorfall sind noch Meldefristen offen. Erst einschätzen (personenbezogene Daten / erheblicher Sicherheitsvorfall) oder bestätigen, dass die Fristen weiterlaufen.",
+        openDuties,
+      });
+    }
     await pool.query(
       `UPDATE rmm_incidents SET status = 'closed', closed_at = now(), closed_by = $2, close_note = $3, automation_paused = false WHERE id = $1`,
       [inc.id, currentUser(req), note]);
     await incidents.addEvent(pool, inc.id, { kind: "closed", title: "Vorfall abgeschlossen", detail: note, actor: currentUser(req) });
+    if (openDuties.length) {
+      await incidents.addEvent(pool, inc.id, { kind: "note", title: "Meldefristen laufen weiter", detail: openDuties.map((d) => `${d.label} (${d.deadlineText})`).join(", "), actor: currentUser(req) });
+    }
+    if (dutyCheck.checked && dutyCheck.known) {
+      await dutiesClient.close(inc.central_id, inc.id, { closedAt: Date.now(), continueDuties: openDuties.length > 0 }, currentUser(req));
+    }
     if (inc.alert_id) {
       const closed = await pool.query(
         `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = $2 WHERE id = $1 AND status IN ('open', 'acknowledged', 'suppressed')`,
@@ -556,9 +578,30 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       }
     }
     await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-closed",
-      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id} abgeschlossen${req.body?.keepIsolated === true ? " (Gerät bleibt isoliert)" : ""}: ${note.slice(0, 300)}`, actor: currentUser(req) });
-    res.json({ ok: true });
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id} abgeschlossen${req.body?.keepIsolated === true ? " (Gerät bleibt isoliert)" : ""}${openDuties.length ? ` — Meldefristen laufen weiter: ${openDuties.map((d) => d.label).join(", ")}` : ""}: ${note.slice(0, 300)}`, actor: currentUser(req) });
+    res.json({ ok: true, dutiesUnchecked: dutiesClient.enabled && !!inc.central_id && !dutyCheck.checked });
   });
+
+  // Feinschliff A (E11): Abschlüsse, die emergency nicht kennt (vor dem Deploy abgeschlossen oder
+  // emergency war beim Abschluss nicht erreichbar), nachtragen. emergency entscheidet selbst:
+  // angemeldet erst nach dem Abschluss (Lesezugriff auf einen Altfall) → nicht mehr in „Heute“;
+  // sonst laufen offene Fristen vorsichtshalber weiter. Unbekannte Vorfälle legt close nie an.
+  // Aufruf beim Start von doku (server.js), idempotent.
+  async function syncClosedIncidents({ days = 400 } = {}) {
+    if (!dutiesClient.enabled) return { checked: 0, closed: 0 };
+    const rows = (await pool.query(
+      `SELECT i.id, i.closed_at, c.central_id FROM rmm_incidents i JOIN customers c ON c.id = i.customer_id
+        WHERE i.status = 'closed' AND i.closed_at IS NOT NULL AND c.central_id IS NOT NULL
+          AND i.closed_at > now() - ($1 || ' days')::interval
+        ORDER BY i.closed_at DESC LIMIT 2000`, [String(days)])).rows;
+    let closed = 0;
+    for (const r of rows) {
+      const out = await dutiesClient.close(r.central_id, r.id, { closedAt: r.closed_at }, "system");
+      if (out && !out.unknown && !out.alreadyClosed) closed += 1;
+    }
+    return { checked: rows.length, closed };
+  }
+  return { syncClosedIncidents };
 }
 
 // Meldet sich ein Agent nach längerer Stille zurück, während sein Gerät laut Vorfall isoliert ist,
