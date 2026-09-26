@@ -15,8 +15,8 @@ Mitglieder der Authentik-Gruppe `tool-labels` (Superuser immer), typischerweise 
 Vor-Ort-Einsatz. Rechte aus den Rollen (Einstellungen → Rollen, seit Re-Audit R4 Paket labels-1;
 Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren
 Einstellungen): `labels.drucken` (Etiketten erzeugen/drucken, CSV einlesen) und `labels.vorlagen`
-(Vorlagen anlegen, ändern, löschen, importieren/exportieren) — beide ohne Rolle an, wie vor der
-Rollenverwaltung.
+(Vorlagen anlegen, ändern, löschen, importieren/exportieren, Druckprotokoll einsehen) — beide ohne
+Rolle an, wie vor der Rollenverwaltung.
 
 ## Erste Schritte
 
@@ -53,9 +53,14 @@ Rollenverwaltung.
   `/api/labels/export` trägt sich mit Zeit, Techniker, Kunde (falls gesetzt), Art, Anzahl und einem
   kurzen Beispielwert (erster/letzter Eintrag) in `lib/printLog.js` ein — Ringpuffer mit 1000
   Einträgen, nie der volle Etiketteninhalt (kein WLAN-Passwort, kein vollständiger vCard-Inhalt).
-  Einsehbar im aufklappbaren „Druckprotokoll" am Seitenende (`GET /api/labels/print-log`, offen wie
-  die übrigen Leseendpunkte, kein eigenes Recht). Patch-Streifen und das Kalibrier-PDF werden
-  bewusst nicht protokolliert (kein Kundenbezug bzw. kein echter Druckauftrag).
+  `customerCentralId`/`customerName`/Beispielwert werden vor dem Speichern geprüft und bei
+  ungültigem Format bzw. Überlänge abgelehnt (nicht der Druckauftrag selbst, nur der Protokoll-
+  Eintrag), eine kaputte Protokolldatei wird beiseitegelegt (`print-log.json.corrupt-<Zeitstempel>`)
+  statt das Protokoll dauerhaft lahmzulegen. Einsehbar im aufklappbaren „Druckprotokoll" am
+  Seitenende (`GET /api/labels/print-log`, Recht `labels.vorlagen` — dieselbe Verwaltungssicht wie
+  bei den Vorlagen, kein eigener dritter Katalogeintrag); Einträge von Kunden im zentralen
+  Papierkorb werden herausgefiltert, genau wie bei den Vorlagen. Patch-Streifen und das
+  Kalibrier-PDF werden bewusst nicht protokolliert (kein Kundenbezug bzw. kein echter Druckauftrag).
 
 ## Öffentliche Pfade und was sie preisgeben
 

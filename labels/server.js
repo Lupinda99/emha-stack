@@ -452,12 +452,17 @@ app.post("/api/labels/parse-csv", upload.single("file"), (req, res) => {
   res.json(parsed);
 });
 
-// --- Druckprotokoll (lib/printLog.js) — wer hat wann was gedruckt; lesend, wie die übrigen
-// Auskunftsrouten (Kunden, doku-Geräte, Formate) ohne eigenes Recht offen (RULES in
-// lib/permissions.js sperrt nur Drucken/Erzeugen und Vorlagenpflege). ?customer=<centralId> filtert
-// auf einen Kunden (z. B. für eine künftige Kundenakte-Kachel), ?limit= begrenzt (Default 200).
-app.get("/api/labels/print-log", (req, res) => {
-  res.json({ entries: printLog.list({ limit: req.query.limit, customerCentralId: req.query.customer }) });
+// --- Druckprotokoll (lib/printLog.js) — wer hat wann was gedruckt. Review-Nachbesserung: an
+// labels.vorlagen gebunden (RULES in lib/permissions.js — kein neues Recht, siehe Kommentar dort)
+// und Einträge von Kunden im zentralen Papierkorb werden wie bei den Vorlagen (siehe unten,
+// isTrashed) herausgefiltert, statt Kunden zu zeigen, die gerade gelöscht werden. ?customer=
+// <centralId> filtert zusätzlich auf einen Kunden, ?limit= begrenzt (Default 200) — beides nach
+// dem Herausfiltern angewandt, damit ein Limit nicht durch ausgeblendete Kunden "verbraucht" wird.
+app.get("/api/labels/print-log", async (req, res) => {
+  const trashed = await customersProxy.trashedIds();
+  const visible = withoutTrashed(printLog.list({ limit: 1000, customerCentralId: req.query.customer }), trashed);
+  const limit = Math.max(1, Math.min(1000, Number(req.query.limit) || 200));
+  res.json({ entries: visible.slice(0, limit) });
 });
 
 // --- Gespeicherte Vorlagen (Typ + Format + Layout + Logo + Kundenname) -------
