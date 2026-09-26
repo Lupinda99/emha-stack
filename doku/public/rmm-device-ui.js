@@ -116,11 +116,12 @@ function renderUserTool(panel, agent) {
     panel.querySelector("[data-reboot]")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       try {
-        await api(`/api/agents/${agent.id}/reboot-request`, { method: "POST", body: JSON.stringify({
+        const rr = await api(`/api/agents/${agent.id}/reboot-request`, { method: "POST", body: JSON.stringify({
           reason: panel.querySelector("#rr-reason").value, deferMinutes: Number(panel.querySelector("#rr-defer").value),
           deadlineHours: panel.querySelector("#rr-deadline").value ? Number(panel.querySelector("#rr-deadline").value) : null,
         }) });
-        state.message = "Neustart angefragt — die erste Rückfrage kommt innerhalb einer Minute.";
+        // Bedenkzeit (Server): die Anfrage entsteht erst nach Ablauf.
+        state.message = rr && rr.held ? rr.message : "Neustart angefragt — die erste Rückfrage kommt innerhalb einer Minute.";
       } catch (err) { state.message = err.message; }
       load();
     });

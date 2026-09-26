@@ -202,7 +202,13 @@ Was sich am 22.09.2026 dafür geändert hat:
   Jobs). Abbrechen: `POST /api/rmm/holds/:id/cancel` oder der bisherige Befehls-Abbruch, jeweils
   mit dem Recht der Aktion. Benachrichtigung über settings `/api/internal/notify`, Ereignis
   `doku.rmm_hold` an Gruppe `admins`; ein Fehlschlag steht nur in `notify_error` (fail-closed).
-  Audit `hold-create`/`hold-cancel`/`hold-release`. Vorbereitet für echte Vier-Augen:
+  Audit `hold-create`/`hold-cancel`/`hold-release`. Nachbesserung nach Review: Checks (`rmm_checks.hold_id`,
+  Check-Lauf, Watchliste und Metrik-Checks filtern `hold_id IS NULL`), Außerbetriebnahme (Sammelantrag
+  `agent_retire` je Kunde), Neustart-Rückfrage an Server (`reboot_request`), `PATCH_INSTALL` mit Neustart
+  auf Servern (`power-server`), Update-Sammelinstallation als `command_batch` (`rmm_commands.hold_id`).
+  Masse zählt nur Ziele von Kunden mit Bedenkzeit. Freigabe läuft je Antrag in einer Transaktion,
+  Befehl + Antrag entstehen in einer Anweisung. Sperr-Routen stehen in `agent-revoke-routes.js`,
+  `POST /api/agents/:id/commands` legt über `command-queue.enqueue` an. Vorbereitet für echte Vier-Augen:
   `mode = 'approval'`, `approved_by` mit CHECK `approved_by <> requested_by`.
 - **Notaus in Stufen** (Tiefen-Audit A8, P1-2; `lib/command-guard.js`): `agent_commands` aus hält
   alles an **außer `PROCESS_LIST`/`PROCESS_KILL`** (`ALWAYS_DELIVER`) — der Heartbeat meldet dann

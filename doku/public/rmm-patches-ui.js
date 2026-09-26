@@ -71,7 +71,7 @@ function renderUpdatesTool(panel, agent) {
         </form>`, "pi-form", (form) => ({ reboot: form.querySelector("#pi-reboot").checked }));
       if (!answer) return;
       try {
-        await api(`/api/agents/${agent.id}/patches/install`, { method: "POST", body: JSON.stringify({ updateIds: ids, reboot: answer.reboot ? "now" : "" }) });
+        rmmHoldNotice(await api(`/api/agents/${agent.id}/patches/install`, { method: "POST", body: JSON.stringify({ updateIds: ids, reboot: answer.reboot ? "now" : "" }) }));
         load();
       } catch (err) { stackDialog.error(err.message); }
     });
@@ -434,7 +434,8 @@ async function openPatchDevices(u) {
         if (count === null) return;
         out = await send({ confirmCount: count });
       }
-      stackDialog.notice(`${out.queued} ${out.queued === 1 ? "Gerät" : "Geräte"} beauftragt${out.skipped.length ? `, ${out.skipped.length} abgewiesen (${out.skipped.map((x) => `${x.hostname}: ${x.reason}`).join("; ").slice(0, 200)})` : ""}.`);
+      if (out.held) stackDialog.notice(`${out.message} (${out.queued} ${out.queued === 1 ? "Gerät" : "Geräte"})`);
+      else stackDialog.notice(`${out.queued} ${out.queued === 1 ? "Gerät" : "Geräte"} beauftragt${out.skipped.length ? `, ${out.skipped.length} abgewiesen (${out.skipped.map((x) => `${x.hostname}: ${x.reason}`).join("; ").slice(0, 200)})` : ""}.`);
       closeDialog();
       renderRmmUpdates();
     } catch (err) { stackDialog.error(err.message); }

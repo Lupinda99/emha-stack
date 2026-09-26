@@ -446,15 +446,17 @@ aufgesetzt wird).
   die ein Mensch anstößt, erst nach **10 Minuten**. Riskant heißt: PowerShell, CMD oder Terminal
   auf einem Server, Neustart oder Herunterfahren eines Servers, ein Skript in einer Version, die bei
   diesem Kunden noch nie erfolgreich lief, eine Massenaktion oder ein Joblauf von Hand mit mehr als
-  20 Geräten, Agent sperren oder deinstallieren. Beim Anlegen steht „wird um … ausgeführt“, alle
+  20 Geräten (auch „Update auf vielen Geräten installieren“), ein Update mit Neustart oder eine
+  Neustart-Rückfrage an einen Server, Agent sperren, außer Betrieb nehmen oder deinstallieren. Beim Anlegen steht „wird um … ausgeführt“, alle
   Admins bekommen eine Mail und eine Nachricht in der Glocke mit Link. In der Wartezeit steht die
   Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten, auf der RMM-Übersicht
   und in der Karte beim Kunden — und jeder mit dem passenden Recht kann sie **abbrechen**. Eine
   Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,
   Agent noch aktiv, Neustart-Bremse), ein gezogener Notaus hält die Aktion weiter zurück.
   Automatik (Zeitpläne, Patches, Checks, automatische Behebung) läuft unverändert; stattdessen
-  wartet das **Anlegen oder Ändern eines Jobs** mit Zeitplan, der so etwas täte — bis dahin startet
-  er nicht, ein Abbruch schaltet ihn aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
+  wartet das **Anlegen oder Ändern eines Jobs** mit Zeitplan, der so etwas täte, und eines **Checks**
+  mit einem Prüf- oder Behebungsskript, das beim Kunden noch nie erfolgreich lief (auch aus einer
+  Vorlage) — bis dahin laufen sie nicht, ein Abbruch schaltet sie aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
   (einschalten wirkt sofort). Im Änderungsverlauf stehen Anlage, Abbruch (mit Namen) und Ablauf.
 - **Laufenden Befehl abbrechen** (ab Agent 2.7): Unter Kunde → Agenten → **Befehle** hat auch ein
   zugestellter oder laufender Befehl den Knopf **Abbrechen**. Der Agent beendet dann alle

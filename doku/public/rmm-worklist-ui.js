@@ -1021,7 +1021,7 @@ async function renderRmmAgentLifecycle(query) {
     if (reason === null) return;
     try {
       const out = await api("/api/rmm/agents/retire", { method: "POST", body: JSON.stringify({ agentIds: [...selected], reason }) });
-      stackDialog.notice(`${out.retired} ${out.retired === 1 ? "Agent" : "Agenten"} außer Betrieb genommen.`);
+      if (!rmmHoldNotice(out)) stackDialog.notice(`${out.retired} ${out.retired === 1 ? "Agent" : "Agenten"} außer Betrieb genommen.`);
       renderRmmAgentLifecycle(query);
     } catch (err) { stackDialog.error(err.message); }
   });

@@ -38,7 +38,7 @@ function holdsTableHtml(items, { showCustomer = true, focusId = null } = {}) {
       <td>${escapeHtml(h.risk_label || h.risk_class)}</td>
       <td>${escapeHtml(h.requested_by)} <span class="muted">· ${new Date(h.requested_at).toLocaleString("de-DE")}</span></td>
       <td>${holdBadgeHtml(h.hold_until)}${h.notify_error ? ` <span class="badge badge-danger" title="${escapeHtml(h.notify_error)}">! Nachricht nicht zugestellt</span>` : ""}</td>
-      <td style="text-align:right;">${h.can_cancel
+      <td class="hold-cell-actions">${h.can_cancel
         ? `<button type="button" class="btn btn-ghost btn-sm hold-cancel-btn" data-id="${h.id}" data-summary="${escapeHtml(h.summary)}">Abbrechen</button>` : ""}</td>
     </tr>`).join("")}</tbody></table></div>`;
 }
@@ -74,13 +74,13 @@ async function mountHoldsOverview(el) {
     if (!data.items.length) {
       el.innerHTML = focusId
         ? `<section class="dash-card"><header class="dash-card-head"><h2>Bedenkzeit</h2></header>
-             <p class="muted" style="margin:0;">Dieser Antrag wartet nicht mehr — er ist schon ausgeführt oder abgebrochen. Der Verlauf steht im Änderungsverlauf.</p></section>`
+             <p class="muted hold-intro">Dieser Antrag wartet nicht mehr — er ist schon ausgeführt oder abgebrochen. Der Verlauf steht im Änderungsverlauf.</p></section>`
         : "";
       return;
     }
     el.innerHTML = `<section class="dash-card">
       <header class="dash-card-head"><h2>Bedenkzeit: ${data.items.length} ${data.items.length === 1 ? "Aktion wartet" : "Aktionen warten"}</h2></header>
-      <p class="muted" style="margin:0 0 var(--space-3); max-width:70ch;">Riskante Aktionen laufen erst nach ${data.holdMinutes} Minuten. Bis dahin kann jeder mit dem passenden Recht sie abbrechen.</p>
+      <p class="muted hold-intro">Riskante Aktionen laufen erst nach ${data.holdMinutes} Minuten. Bis dahin kann jeder mit dem passenden Recht sie abbrechen.</p>
       ${holdsTableHtml(data.items, { focusId })}
     </section>`;
     wireHoldCancel(el, draw);
@@ -109,14 +109,14 @@ async function mountBedenkzeitCard(el, customerId) {
       : s.enabled ? `<span class="badge badge-ok">✓ an</span>` : `<span class="badge">– aus</span>`;
     el.innerHTML = `<section class="dash-card">
       <header class="dash-card-head"><h2>Bedenkzeit für riskante Aktionen</h2>${state}</header>
-      <p class="muted" style="margin:0 0 var(--space-3); max-width:70ch;">
+      <p class="muted hold-intro">
         PowerShell, CMD, Terminal, Neustart und Herunterfahren auf Servern, Skriptversionen, die bei diesem Kunden noch nie
         erfolgreich liefen, Massenaktionen über 20 Geräte, Sperren und Deinstallieren von Agenten warten ${s.holdMinutes} Minuten.
         Alle Admins bekommen eine Nachricht, jeder Berechtigte kann abbrechen. Automatik (Zeitpläne, Patches, Checks) läuft
         unverändert; stattdessen wartet das Anlegen oder Ändern eines riskanten Jobs. Ausschalten wirkt erst nach der Bedenkzeit.
       </p>
       <label class="switch-line"><input type="checkbox" role="switch" id="hold-switch"${s.enabled ? " checked" : ""}${s.canEdit && !s.pendingOff ? "" : " disabled"}> Bedenkzeit bei diesem Kunden</label>
-      ${holds.items.length ? `<h3 style="margin:var(--space-4) 0 var(--space-2);">Wartet gerade</h3>${holdsTableHtml(holds.items, { showCustomer: false, focusId: holdFocusId() })}` : ""}
+      ${holds.items.length ? `<h3 class="hold-subhead">Wartet gerade</h3>${holdsTableHtml(holds.items, { showCustomer: false, focusId: holdFocusId() })}` : ""}
     </section>`;
     wireHoldCancel(el, draw);
     const sw = el.querySelector("#hold-switch");

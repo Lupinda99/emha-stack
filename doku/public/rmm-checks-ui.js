@@ -96,7 +96,7 @@ async function ckTableClick(e) {
   else if (t.dataset.ckDup) { await ckRenderForm({ ...c, id: null, name: `${c.name} (Kopie)` }); ckScrollToForm(); }
   else if (t.dataset.ckOvr) ckOverridesDialog(c);
   else if (t.dataset.ckToggle) {
-    try { await api(`/api/rmm/checks/${c.id}`, { method: "PATCH", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) }); renderRmmChecks(); }
+    try { rmmHoldNotice(await api(`/api/rmm/checks/${c.id}`, { method: "PATCH", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) })); renderRmmChecks(); }
     catch (err) { stackDialog.error(err.message); }
   } else if (t.dataset.ckTicket) {
     // Alarm → Ticket (Paket alarm-ticket): Auto-Regel je Check.
@@ -334,7 +334,8 @@ async function ckSubmit(e) {
     if (checkId && wantTicket !== !!(editing && editing.create_ticket)) {
       await api(`/api/rmm/checks/${checkId}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: wantTicket }) });
     }
-    stackDialog.notice(editing ? "Check gespeichert." : "Check angelegt.");
+    // Bedenkzeit (rmm-hold-ui.js): ein Check mit neuem Skript läuft erst nach Ablauf.
+    if (!rmmHoldNotice(saved)) stackDialog.notice(editing ? "Check gespeichert." : "Check angelegt.");
     renderRmmChecks();
   } catch (err) { errEl.textContent = err.message; errEl.hidden = false; }
 }
@@ -352,7 +353,8 @@ async function ckTemplatesDialog() {
   if (!answer || !answer.key) return;
   try {
     const out = await api(`/api/rmm/check-templates/${answer.key}/apply`, { method: "POST", body: JSON.stringify({ customer_id: answer.customer_id }) });
-    stackDialog.notice(out.created ? `${out.created} Checks angelegt${out.skipped ? `, ${out.skipped} gab es schon` : ""}.` : "Alle Checks dieser Vorlage gibt es hier schon.");
+    if (out.held) rmmHoldNotice(out);
+    else stackDialog.notice(out.created ? `${out.created} Checks angelegt${out.skipped ? `, ${out.skipped} gab es schon` : ""}.` : "Alle Checks dieser Vorlage gibt es hier schon.");
     renderRmmChecks();
   } catch (err) { stackDialog.error(err.message); }
 }
