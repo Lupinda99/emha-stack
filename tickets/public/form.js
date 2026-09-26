@@ -16,8 +16,8 @@ function field(labelHtml, controlHtml, hint) {
 function renderForm(customerName, brandName) {
   document.title = `Störung melden — ${customerName}`;
   main.innerHTML = `
+    <h1>Störung oder Anfrage melden</h1>
     <div class="card">
-      <h1>Störung oder Anfrage melden</h1>
       <p class="muted">Für <strong>${escapeHtml(customerName)}</strong>. Sie erhalten nach dem Absenden eine Ticketnummer${brandName ? ` von ${escapeHtml(brandName)}` : ""}; bitte geben Sie diese bei Rückfragen an.</p>
       <form id="report-form" class="stack" novalidate>
         <div class="field-row">
@@ -110,12 +110,18 @@ async function onSubmit(ev) {
 }
 
 function renderSuccess(label, email) {
+  // role="status" bleibt auf dem gemeinsamen Wrapper (nicht mehr auf .card): die Vorlesehilfe
+  // soll H1 UND Text der Bestätigung ansagen, nicht nur den Karteninhalt (Re-Audit R4/D4 — H1
+  // gehört strukturell vor die .card, aber hier ohne .view-header, da diese Seite kein Konto,
+  // keine Shell-Navigation und keinen Weg zurück in den Stack kennt).
   main.innerHTML = `
-    <div class="card form-success" role="status">
+    <div role="status">
       <h1>Vielen Dank, Ihre Meldung ist eingegangen.</h1>
-      ${label ? `<p>Ihre Ticketnummer lautet:</p><p class="ticket-number">${escapeHtml(label)}</p>` : ""}
-      <p class="muted">Wir melden uns${email ? ` unter ${escapeHtml(email)}` : ""}. Bitte nennen Sie bei Rückfragen die Ticketnummer.</p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="again-btn">Weitere Meldung</button></div>
+      <div class="card form-success">
+        ${label ? `<p>Ihre Ticketnummer lautet:</p><p class="ticket-number">${escapeHtml(label)}</p>` : ""}
+        <p class="muted">Wir melden uns${email ? ` unter ${escapeHtml(email)}` : ""}. Bitte nennen Sie bei Rückfragen die Ticketnummer.</p>
+        <div class="actions"><button type="button" class="btn btn-ghost" id="again-btn">Weitere Meldung</button></div>
+      </div>
     </div>
   `;
   document.getElementById("again-btn").addEventListener("click", () => init());
