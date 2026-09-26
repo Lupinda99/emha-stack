@@ -19,6 +19,8 @@
 
 /* --- Anlegen ------------------------------------------------------------- */
 .create-fields { margin-top: var(--space-4); display: flex; flex-direction: column; gap: 2px; }
+/* Re-Audit R3 G-R1: Hinweis „Aufbewahrung ist aus“ (zentrale .callout, nur Abstand). */
+.settings-hint { margin-bottom: var(--space-3); }
 .create-fields label {
   font-size: var(--fs-sm);
   font-weight: var(--fw-semibold);

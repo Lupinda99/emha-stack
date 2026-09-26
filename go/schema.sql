@@ -193,5 +193,12 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
-INSERT INTO settings (key, value) VALUES ('ip_retention_days', '0') ON CONFLICT (key) DO NOTHING;
+-- Re-Audit R3 G-R1: Privacy by Default — neue Installationen leeren Rohdaten nach 90 Tagen. Eine
+-- bestehende Zeile bleibt unangetastet (ON CONFLICT DO NOTHING, kein stilles Umschalten).
+INSERT INTO settings (key, value) VALUES ('ip_retention_days', '90') ON CONFLICT (key) DO NOTHING;
 INSERT INTO settings (key, value) VALUES ('privacy_text', '') ON CONFLICT (key) DO NOTHING;
+
+-- Re-Audit R3 G-R1 (2026-09-26): Mailing-Empfänger werden nach der Aufbewahrungsfrist
+-- pseudonymisiert (lib/retention.js); der Zeitpunkt steht hier, damit es genau einmal geschieht und
+-- die Oberfläche „pseudonymisiert“ zeigen kann. Rein additiv.
+ALTER TABLE mailing_recipients ADD COLUMN IF NOT EXISTS pseudonymized_at TIMESTAMPTZ;
