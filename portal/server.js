@@ -15,6 +15,7 @@ const { normalizeEmail, randomToken, sha256Hex } = require("./lib/tokens");
 const sessions = require("./lib/sessions");
 const redeem = require("./lib/redeem");
 const loginFlow = require("./lib/login-flow");
+const invite = require("./lib/invite");
 const RL = require("./lib/ratelimit");
 const { bucketIp } = require("./lib/net");
 const audit = require("./lib/audit");
@@ -138,13 +139,8 @@ function createApp(options = {}) {
       if (!contactId) return res.status(404).end();
       const live = await customersClient.liveContact(contactId);
       if (!live.ok) return res.status(404).end();
-      const now = Date.now();
-      db.prepare("UPDATE login_tokens SET used_at = ? WHERE contact_id = ? AND used_at IS NULL").run(now, contactId);
-      const token = randomToken();
-      db.prepare(
-        `INSERT INTO login_tokens (hash, contact_id, customer_id, email_hash, created_at, expires_at, used_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL)`
-      ).run(sha256Hex(token), contactId, live.contact.customerId, live.contact.emailHash, now, now + loginFlow.TOKEN_TTL_MS);
+      // Mint-Logik in lib/invite.js (Bauregel: derselbe Schreibweg wie seed-demo.js).
+      const { token } = invite.mintInviteToken(db, { contactId, customerId: live.contact.customerId, emailHash: live.contact.emailHash });
       res.json({ link: `${PUBLIC_BASE_URL}/anmelden#t=${token}` });
     });
 

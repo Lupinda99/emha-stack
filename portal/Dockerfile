@@ -10,7 +10,7 @@ FROM node:24-alpine
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY package.json package-lock.json ./
-COPY server.js ./
+COPY server.js seed-demo.js ./
 COPY lib ./lib
 COPY public ./public
 RUN mkdir -p /data && chown -R node:node /data

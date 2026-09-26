@@ -8,6 +8,16 @@
 const { getDb, newId, nextVersion, logChange, findByNormalizedName } = require("./lib/db");
 const { normalizeName } = require("./lib/normalize");
 const { nextNumber } = require("./lib/numbers");
+const V = require("./lib/validate");
+const { recordEvent } = require("./lib/console/events");
+
+const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || `https://customers.${process.env.DOMAIN || "localhost"}`).replace(/\/+$/, "");
+
+// Nachtrag P2 (demo-konto): GENAU EIN Demo-Kunde bekommt Portalzugang, damit portal/seed-demo.js
+// sofort einen Anmeldelink minten kann (dessen loginCandidates()-Suche geht diese drei Adressen
+// der Reihe nach durch). Musterbau GmbH zuerst -- ihr Hauptansprechpartner (Petra Musterfrau) ist
+// bereits der erste Kandidat dort.
+const PORTAL_DEMO_CUSTOMER = "Musterbau GmbH";
 
 const HELP = `Demo-Seed für customers
 
@@ -15,7 +25,10 @@ Legt die drei fiktiven Demo-Kunden (Musterbau GmbH in Ulm, Zahnarztpraxis Dr. Be
 Augsburg, Kanzlei Muster & Partner in Stuttgart) mit Anschrift, Tags und Ansprechpartnern an
 sowie die dazugehörigen Tag-Vorschläge. Erkennt vorhandene Demo-Daten am normalisierten
 Kundennamen und legt nichts doppelt an. Rollen der Ansprechpartner und den Abrechnungsstamm
-(Debitorennummer, Zahlungsziel …) trägt er nur in leere Felder ein.
+(Debitorennummer, Zahlungsziel …) trägt er nur in leere Felder ein. Schaltet außerdem das
+Kundenportal für Musterbau GmbH ein (idempotent) und vergibt dabei automatisch "Alle Tickets"
+an ihren Hauptansprechpartner Petra Musterfrau -- dieselbe Regel wie beim Einschalten in der
+Kundenakte -- damit portal/seed-demo.js einen Demo-Anmeldelink minten kann.
 
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
@@ -101,7 +114,7 @@ function demoCustomers() {
 function run({ dryRun = false } = {}) {
   const db = getDb();
   const now = Date.now();
-  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0 };
+  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0, portalEnabled: 0, portalGranted: 0 };
 
   const insertTag = db.prepare("INSERT INTO tags (name, color) VALUES (?, ?) ON CONFLICT(name) DO NOTHING");
   if (!dryRun) {
@@ -205,6 +218,78 @@ function run({ dryRun = false } = {}) {
     if (customerId) enrichCustomer(customerId, def.billing);
   }
 
+  // Kundenportal-Vorführung: dieselben Spalten/dieselbe Reihenfolge wie server.js#updateCustomer
+  // beim Einschalten (Stichtag portal_enabled_at nur beim ERSTEN Mal, automatische "alle Tickets"
+  // für den Hauptansprechpartner, Re-Audit A4/Spec §9) -- server.js selbst bleibt unangetastet
+  // (kein Risiko für die bestehende, gut getestete PATCH-Route/ihre Tests), hier nur idempotent
+  // auf denselben Feldern nachgezogen: schon eingeschaltet -> nichts zu tun, zweiter Lauf 0 neu.
+  //
+  // Review-Befund K2: findByNormalizedName() (fuer die Anlage oben gedacht) eignet sich hier
+  // bewusst NICHT -- sie liefert auch einen fremden oder geloeschten Treffer. Nur eine Zeile mit
+  // origin_app = 'seed-demo' (von diesem Seed selbst gesetzt, s.o.) gilt als "unser" Demo-Kunde;
+  // ein echter Kunde mit zufaellig demselben Namen bekommt so nie Portalzugang oder "Alle
+  // Tickets" fuer seinen Hauptkontakt untergeschoben -- stattdessen nur ein Hinweis, nichts wird
+  // angefasst.
+  const portalCustomer = db
+    .prepare("SELECT * FROM customers WHERE name_norm = ? AND origin_app = 'seed-demo' AND deleted_at IS NULL AND merged_into IS NULL AND purged_at IS NULL")
+    .get(normalizeName(PORTAL_DEMO_CUSTOMER));
+  if (portalCustomer) {
+    // In einem frischen --dry-run existiert unser Demo-Kunde noch gar nicht (wird erst oben
+    // eingefuegt, wenn dryRun=false) -- das behandelt der zweite Zweig unten separat.
+    if (!portalCustomer.portal_enabled) {
+      summary.portalEnabled++;
+      if (!dryRun) {
+        db.transaction(() => {
+          const sets = ["portal_enabled = 1"];
+          const params = [];
+          if (!portalCustomer.portal_enabled_at) {
+            sets.push("portal_enabled_at = ?");
+            params.push(now);
+          }
+          sets.push("updated_at = ?", "version = ?");
+          params.push(now, nextVersion(db));
+          db.prepare(`UPDATE customers SET ${sets.join(", ")} WHERE id = ?`).run(...params, portalCustomer.id);
+          logChange(db, portalCustomer.id, { actor: "seed-demo", app: "customers", ts: now, kind: "portal", summary: "Geändert: Kundenportal" });
+          const primary = db.prepare("SELECT id, name, portal_access FROM contacts WHERE customer_id = ? AND is_primary = 1 AND deleted_at IS NULL").get(portalCustomer.id);
+          if (primary && (!primary.portal_access || primary.portal_access === "none")) {
+            db.prepare("UPDATE contacts SET portal_access = 'all', updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), primary.id);
+            logChange(db, portalCustomer.id, {
+              actor: "seed-demo", app: "customers", ts: now, kind: "portal", contactId: primary.id,
+              diff: [{ field: "portalAccess", label: "Portalzugang", from: V.PORTAL_ACCESS_LABELS.none, to: V.PORTAL_ACCESS_LABELS.all }],
+              summary: `Portalzugang „Alle Tickets“ für Hauptansprechpartner ${primary.name} gesetzt (Kundenportal eingeschaltet)`,
+            });
+            summary.portalGranted++;
+          }
+          // Review-Befund K2 (Nachtrag): dieselbe Timeline-Meldung wie server.js#updateCustomer
+          // (emitCustomerEvent("customer.updated", …)) -- rein lokal (Tabelle `events`, Anzeige-
+          // Ebene, kein Cross-App-Aufruf), recordEvent() wirft nie und schreibt nur ein gueltiges
+          // Ereignis.
+          recordEvent(db, {
+            type: "customer.updated",
+            customer_id: portalCustomer.id,
+            actor: { kind: "system", name: "seed-demo" },
+            subject: { type: "customer", id: portalCustomer.id, label: portalCustomer.name, url: `${PUBLIC_BASE_URL}/#/kunden/${encodeURIComponent(portalCustomer.id)}` },
+            data: { fields: ["Kundenportal"] },
+          });
+        })();
+      }
+    }
+  } else {
+    // Kein eigener Demo-Kunde gefunden. Existiert einer mit demselben Namen, der aber NICHT von
+    // diesem Seed stammt (echte Kundendaten oder ein fremder Testbestand), NICHTS anfassen, nur
+    // sagen, warum. Existiert er noch gar nicht (frischer --dry-run vor der Anlage oben), zaehlt
+    // das wie "wuerde eingeschaltet", genau wie die Zaehlung von Ansprechpartnern weiter oben
+    // ohne echte customerId auskommt.
+    const collision = db
+      .prepare("SELECT 1 FROM customers WHERE name_norm = ? AND deleted_at IS NULL AND (origin_app IS NULL OR origin_app != 'seed-demo')")
+      .get(normalizeName(PORTAL_DEMO_CUSTOMER));
+    if (collision) {
+      console.log(`  Kundenportal NICHT verändert: ein Kunde "${PORTAL_DEMO_CUSTOMER}" existiert, wurde aber nicht von diesem Seed angelegt (keine Demo-Marke) — echte Kundendaten bleiben unangetastet.`);
+    } else {
+      summary.portalEnabled++;
+    }
+  }
+
   return summary;
 }
 
@@ -215,7 +300,10 @@ function printSummary(summary, dryRun) {
   console.log(`  Ansprechpartner ${verb}: ${summary.contactsCreated} (bereits vorhanden: ${summary.contactsExisting})`);
   console.log(`  Tag-Vorschläge ${verb}: ${summary.tagsCreated}`);
   if (summary.enriched) console.log(`  Ergänzt (Rollen/Abrechnung in leere Felder): ${summary.enriched}`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched) {
+  if (summary.portalEnabled) {
+    console.log(`  Kundenportal ${dryRun ? "würde eingeschaltet" : "eingeschaltet"} für "${PORTAL_DEMO_CUSTOMER}"${summary.portalGranted ? " (Hauptansprechpartner bekommt \"Alle Tickets\")" : ""}`);
+  }
+  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched && !summary.portalEnabled) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

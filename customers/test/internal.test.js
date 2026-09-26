@@ -63,6 +63,28 @@ test("match ist idempotent und unempfindlich gegen Schreibweise", async () => {
   assert.equal((await call("POST", "/api/internal/customers/match", { body: { name: "  " }, headers: APP })).status, 400);
 });
 
+// Nachreview (klein): 'seed-demo' ist die Marke, an der customers/seed-demo.js einen Kunden als
+// "unseren" Demo-Kunden erkennt (seit K2 auch fuer die automatische Portalfreischaltung). Die
+// Marke wird NUR dort direkt in der SQL-Anlage gesetzt -- kein Aufrufer dieser internen Route
+// (jede App mit CUSTOMERS_INTERNAL_SECRET) darf sie sich ueber den Anfragerumpf erschleichen.
+test("match lehnt origin_app 'seed-demo' ab (reserviert fuers Seed selbst)", async () => {
+  // Eigener Name, der in keinem anderen Test dieser Datei vorkommt -- ein abgelehnter Versuch legt
+  // nichts an (siehe Anspruch unten), ein absichtlich bestandener würde aber die exakten
+  // Kundenzahlen im "since-Pull"-Test verschieben; deshalb bleibt dieser Test bei zwei
+  // ABGELEHNTEN Anfragen, ohne selbst einen Kunden anzulegen.
+  const r = await call("POST", "/api/internal/customers/match", { body: { name: "Frisch & Neu GmbH", origin_app: "seed-demo" }, headers: APP });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /reserviert/);
+
+  // Auch ueber den camelCase-Alias und case-insensitive gesperrt.
+  const r2 = await call("POST", "/api/internal/customers/match", { body: { name: "Frisch & Neu GmbH", originApp: "SEED-DEMO" }, headers: APP });
+  assert.equal(r2.status, 400);
+
+  // Nichts wurde angelegt: derselbe Name ist beim naechsten (erlaubten) Versuch noch frei.
+  const still = await call("POST", "/api/internal/customers/match", { body: { name: "Kanzlei Muster & Partner", origin_app: "doku" }, headers: APP });
+  assert.equal(still.data.created, false, "der frueher angelegte Kunde ist unveraendert vorhanden -- die abgelehnten Versuche haben nichts angelegt");
+});
+
 test("since-Pull liefert nur Neues und die Versionen steigen monoton", async () => {
   const all = await call("GET", "/api/internal/customers?since=0", { headers: APP });
   assert.equal(all.status, 200);
