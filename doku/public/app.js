@@ -1684,6 +1684,19 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         href: `#/kunden/${customerId}/it-doku?tab=users`,
         sub: counts.users > 0 ? `${counts.linked_users} mit Gerät verknüpft` : "",
       })}
+      ${counts.m365_members > 0 ? (() => {
+        // MFA x/y (M365-Import): aktive Mitgliedskonten des verbundenen Tenants. Ohne Entra ID P1
+        // liefert Microsoft keinen Registrierungsbericht — dann steht das als Wort da, nicht als 0.
+        const missing = counts.m365_members - counts.m365_mfa - counts.m365_mfa_unknown;
+        const allUnknown = counts.m365_mfa_unknown === counts.m365_members;
+        return kpiTileHtml({
+          label: "MFA (Microsoft 365)",
+          value: allUnknown ? "?" : `${counts.m365_mfa}/${counts.m365_members}`,
+          href: `#/kunden/${customerId}/it-doku?tab=users`,
+          sub: allUnknown ? "Status unbekannt (ohne Entra ID P1)" : missing > 0 ? `! ${missing} ohne MFA` : "✓ alle mit MFA",
+          subClass: allUnknown ? "status-unknown" : missing > 0 ? "status-fail" : "status-ok",
+        });
+      })() : ""}
       ${kpiTileHtml({
         label: "Lizenzen",
         value: counts.licenses,
@@ -4122,12 +4135,15 @@ function drawItDoku(customerId, locations) {
         <h2 class="doku-subsection-title">Lizenzen</h2>
         <div id="lic-records-mount"></div>
       </section>
+      <div id="lic-m365-mount"></div>
       <section class="doku-subsection" id="vertraege">
         <h2 class="doku-subsection-title">Verträge &amp; Dienste</h2>
         <p class="muted doku-subsection-hint">Domains, Zertifikate, Microsoft-365-Tenants, Backup-Jobs und Wartungsverträge.</p>
         <div id="lic-assets-mount"></div>
       </section>`;
     renderRecordListSection(document.getElementById("lic-records-mount"), customerId, rt, openId);
+    // Microsoft 365 (synchronisiert, m365-ui.js): erscheint nur, wenn ein Tenant verbunden ist.
+    if (window.dokuM365) window.dokuM365.mountLicenses(document.getElementById("lic-m365-mount"), customerId);
     const assetsMount = document.getElementById("lic-assets-mount");
     renderAssetsSection(assetsMount, customerId)
       .then(() => {
@@ -4141,6 +4157,13 @@ function drawItDoku(customerId, locations) {
         itDokuScrollToVertraege = false;
         assetsMount.innerHTML = `<div class="empty-state"><h2>Verträge &amp; Dienste konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
       });
+  } else if (itDokuActiveTab === "users" && window.dokuM365) {
+    // Benutzer: die dokumentierte Liste wie bisher, darunter Microsoft 365 (synchronisiert) mit
+    // MFA/Lizenz-Spalten, Filtern und Vorschlägen (m365-ui.js) — nur, wenn ein Tenant verbunden ist.
+    const rt = RECORD_TYPES.find((r) => r.key === "users");
+    contentEl.innerHTML = `<div id="users-records-mount"></div><div id="users-m365-mount"></div>`;
+    renderRecordListSection(document.getElementById("users-records-mount"), customerId, rt, openId);
+    window.dokuM365.mountUsers(document.getElementById("users-m365-mount"), customerId);
   } else {
     const rt = RECORD_TYPES.find((r) => r.key === itDokuActiveTab);
     renderRecordListSection(contentEl, customerId, rt, openId);
