@@ -13,6 +13,9 @@
 //   Storno         cancel() nur mit Grund: Quellen wieder frei, der Lauf bleibt als „storniert"
 //                  sichtbar, jedes betroffene Ticket bekommt einen Verlaufseintrag.
 //
+// Mehrstunden-Nachberechnung: überziehen Nachzügler das Kontingent einer schon abgerechneten
+// Periode weiter, kommt der Rest als „Nachberechnung Mehrstunden Periode …" in den nächsten Lauf.
+//
 // Nachzügler: eine offene Zeit mit Datum VOR dem Zeitraum kommt nur mit, wenn für diesen Kunden
 // schon ein Lauf ab diesem Datum festgeschrieben wurde (sie gehört dann in einen schon
 // abgerechneten Monat). Ältere offene Zeiten — aus der Zeit vor dem ersten Lauf — bleiben draußen;
@@ -24,6 +27,7 @@
 const crypto = require("crypto");
 const AT = require("./activity-types");
 const PRICING = require("./pricing");
+const CT = require("./contracts");
 
 const LOCKED_STATES = ["festgeschrieben", "uebertragen"];
 const DONE_TICKET = ["geloest", "geschlossen"];
@@ -57,12 +61,37 @@ function billingStart(db, customerId) {
   return row && row.d ? row.d : null;
 }
 
-// Schon (nicht storniert) abgerechnete Menge zu einem Vertragsschlüssel (Pauschale/Mehrstunden).
-function billedForKey(db, key) {
+// Schon (nicht storniert) abgerechnete Perioden eines Vertrags für Pauschale bzw. Mehrstunden:
+// [{ start, end, minutes }] (end exklusiv, null = offen).
+function billedPeriods(db, contractId, kind) {
   return db.prepare(
-    `SELECT COUNT(*) AS n, COALESCE(SUM(i.minutes), 0) AS minutes FROM billing_run_items i JOIN billing_runs r ON r.id = i.run_id
-      WHERE i.source_key = ? AND r.status IN ('festgeschrieben','uebertragen')`
-  ).get(key);
+    `SELECT i.detail_json, i.day, i.minutes FROM billing_run_items i JOIN billing_runs r ON r.id = i.run_id
+      WHERE i.contract_id = ? AND i.kind = ? AND r.status IN ('festgeschrieben','uebertragen')`
+  ).all(contractId, kind).map((r) => {
+    const d = parse(r.detail_json, {});
+    return { start: d.periodStart || r.day, end: d.periodEnd || null, minutes: r.minutes || 0 };
+  });
+}
+
+function overlaps(a, b) {
+  return (a.end == null || b.start < a.end) && (b.end == null || a.start < b.end);
+}
+
+// Hat der Vertrag festgeschriebene Pauschalen oder Mehrstunden? Dann sind Periode und
+// Periodenbeginn gesperrt (PUT /api/contracts/:id).
+function contractHasBilledPeriods(db, contractId) {
+  return !!db.prepare(
+    `SELECT 1 FROM billing_run_items i JOIN billing_runs r ON r.id = i.run_id
+      WHERE i.contract_id = ? AND i.kind IN ('pauschale','mehrstunden') AND r.status IN ('festgeschrieben','uebertragen') LIMIT 1`
+  ).get(contractId);
+}
+
+// Hängen am Vertrag abgerechnete Positionen (Zeiten, Pauschale, Mehrstunden)? Dann kein Löschen.
+function contractHasBilledItems(db, contractId) {
+  return !!db.prepare(
+    `SELECT 1 FROM billing_run_items i JOIN billing_runs r ON r.id = i.run_id
+      WHERE i.contract_id = ? AND r.status IN ('festgeschrieben','uebertragen') LIMIT 1`
+  ).get(contractId) || !!db.prepare("SELECT 1 FROM time_entries WHERE contract_id = ? AND billing_run_id IS NOT NULL LIMIT 1").get(contractId);
 }
 
 function totalsOf(items) {
@@ -167,12 +196,16 @@ function computeDraft(db, { customerId, from, to }) {
   }
   if (lateCount) warn("nachzuegler", `${lateCount} Nachzügler aus einem schon abgerechneten Zeitraum`);
 
-  // Vertragspositionen: Pauschale und Mehrstunden — je Schlüssel höchstens einmal (Mehrstunden: nur
-  // der noch nicht abgerechnete Rest, falls Nachzügler das Kontingent später weiter überziehen).
+  // Vertragspositionen: Pauschale und Mehrstunden. Doppelt ausgeschlossen wird über Vertrag +
+  // PERIODE (Überlappung mit schon festgeschriebenen Perioden), nicht nur über den Schlüssel —
+  // sonst ergäbe ein geänderter Periodenbeginn neue Fenster und eine zweite Pauschale (Review
+  // 2026-09-26). Zusätzlich sperrt PUT /api/contracts Periode und Periodenbeginn, solange es
+  // festgeschriebene Vertragspositionen gibt.
   for (const c of db.prepare("SELECT * FROM contracts WHERE customer_id = ? ORDER BY id").all(customerId)) {
     const m = PRICING.money(c);
+    const feesBilled = billedPeriods(db, c.id, "pauschale");
     for (const f of PRICING.feeLines(c, from, to)) {
-      if (billedForKey(db, f.key).n > 0) continue;
+      if (feesBilled.some((b) => overlaps(b, f.window))) continue;
       items.push({
         kind: "pauschale", sourceTable: "contracts", sourceId: c.id, sourceKey: f.key, ticketId: null, ticketNumber: null,
         contractId: c.id, contractName: c.name, day: f.window.start,
@@ -181,17 +214,33 @@ function computeDraft(db, { customerId, from, to }) {
         taxRateBp: m.taxRateBp, articleRef: m.billingArticle, mode: "pauschale",
       });
     }
-    for (const o of PRICING.overageLines(db, c, from, to)) {
-      const over = o.overMinutes - billedForKey(db, o.key).minutes;
+    // Mehrstunden der Perioden, die im Zeitraum enden — und (Nachberechnung) der schon
+    // abgeschlossenen Perioden seit Abrechnungsbeginn, falls Nachzügler dort das Kontingent weiter
+    // überzogen haben. Abgerechnet wird immer nur der noch nicht abgerechnete Rest je Periode.
+    const overBilled = billedPeriods(db, c.id, "mehrstunden");
+    // „einmalig" hat nur ein offenes Fenster: dort zählt das gesamte Übermaß bis Zeitraumende
+    // abzüglich des schon Abgerechneten (sonst würde Abgerechnetes doppelt abgezogen).
+    const once = c.period === "einmalig";
+    const late = !once && lower < from ? PRICING.overageLines(db, c, lower, CT.addDays(from, -1)).map((o) => ({ ...o, late: true })) : [];
+    const current = PRICING.overageLines(db, c, once ? c.period_start : from, to);
+    for (const o of [...late, ...current]) {
+      const same = overBilled.filter((b) => b.start === o.window.start);
+      if (overBilled.some((b) => b.start !== o.window.start && overlaps(b, o.window))) {
+        warn("periode_geaendert", `Vertrag „${c.name}“: Periode ${periodText(o.window)} überschneidet eine schon abgerechnete — Mehrstunden bitte von Hand prüfen`, { blocking: true, once: `ovl:${c.id}:${o.window.start}` });
+        continue;
+      }
+      const over = o.overMinutes - same.reduce((sum, b) => sum + (b.minutes || 0), 0);
       if (over <= 0) continue;
       const amount = o.rateCents ? PRICING.centsFor(over, o.rateCents) : null;
       items.push({
         kind: "mehrstunden", sourceTable: "contracts", sourceId: c.id, sourceKey: o.key, ticketId: null, ticketNumber: null,
         contractId: c.id, contractName: c.name, day: o.window.start,
-        text: `${c.name}: Mehrstunden über dem Kontingent ${periodText(o.window)}`, detail: { periodStart: o.window.start, periodEnd: o.window.end, period: c.period },
+        text: o.late ? `${c.name}: Nachberechnung Mehrstunden Periode ${periodText(o.window)}` : `${c.name}: Mehrstunden über dem Kontingent ${periodText(o.window)}`,
+        detail: { periodStart: o.window.start, periodEnd: o.window.end, period: c.period, nachberechnung: !!o.late },
         minutes: over, qtyMilli: PRICING.hoursMilli(over), unit: "Std", unitPriceCents: o.rateCents, amountCents: amount,
         taxRateBp: m.taxRateBp, articleRef: m.billingArticle, mode: amount == null ? "offen" : "mehrstunden",
       });
+      if (o.late) warn("nachberechnung", `Vertrag „${c.name}“: Nachberechnung Mehrstunden für ${periodText(o.window)} (Nachzügler)`, { once: `late:${c.id}:${o.window.start}` });
       if (amount == null) warn("preis_offen", `Kein Mehrstunden- oder Stundensatz am Vertrag „${c.name}“`, { blocking: true, once: `over:${c.id}` });
     }
   }
@@ -400,5 +449,5 @@ function runRow(db, run, { withItems = false } = {}) {
 
 module.exports = {
   LOCKED_STATES, BillingError, computeDraft, saveDraft, finalize, cancel, deleteDraft, purgeDraftsOf, nextRunNo,
-  runRow, snapshotOf, intact, totalsOf, sha256, periodText, billingStart,
+  runRow, snapshotOf, intact, totalsOf, sha256, periodText, billingStart, contractHasBilledPeriods, contractHasBilledItems,
 };

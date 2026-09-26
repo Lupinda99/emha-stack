@@ -331,6 +331,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **tickets/settings** Abrechnung nach Review: unklare Übertragung (Zeitüberschreitung, 5xx) sucht
+  vor einer Wiederholung nach der Laufnummer; Positionen gehen centgenau hinaus; Pauschale
+  doppelt nach geändertem Periodenbeginn ausgeschlossen (Periodenfelder gesperrt, solange
+  Pauschalen/Mehrstunden abgerechnet sind); Mehrstunden-Nachberechnung für Nachzügler; Zeitart-
+  Umschalten ändert keine festgeschriebenen Zeiten; Vertrag mit abgerechneten Positionen nur
+  archivierbar; SLA-Neuberechnung heilt keine eingetretene Verletzung; DATEV lehnt Läufe über die
+  Wirtschaftsjahresgrenze ab.
 - **tickets** Rechnungs-CSV bepreiste Zeit unter Stundenpaket und Flatrate mit dem Stundensatz des
   Vertrags (Doppelabrechnung); jetzt Betrag 0 „im Vertrag enthalten“, nur Einzelabrechnung
   bepreist Zeit (Tiefe-Audit A3).

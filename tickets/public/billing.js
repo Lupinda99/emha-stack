@@ -60,6 +60,7 @@ async function renderBillingPage(query) {
     <section class="card">
       <h2>Offen im ${escapeHtml(fmtDay(data.from).slice(3))}</h2>
       <p><strong>${escapeHtml(fmtEuroCents(openNet) || "0,00 €")}</strong> netto noch nicht abgerechnet${blocking ? ` · <span class="badge badge-danger">! ${blocking} Kunde${blocking === 1 ? "" : "n"} mit offenen Punkten</span>` : ""}</p>
+      ${data.lateCustomers && data.lateCustomers.length ? `<p class="callout callout-warn" role="status">! Nachzügler aus schon abgerechneten Zeiträumen, noch nicht abgerechnet: ${escapeHtml(data.lateCustomers.join(", "))}. Sie kommen mit dem nächsten Lauf des Kunden.</p>` : ""}
     </section>
     <section class="card">
       <h2>Kunden mit offenen Positionen</h2>

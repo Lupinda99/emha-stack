@@ -224,6 +224,14 @@ function fiscalStart(iso, mmdd) {
 // rechnet die Umsatzsteuer heraus). Storno: gleiche Buchungen mit getauschtem Soll/Haben.
 function renderDatev(doc, config, { storno = false, now = Date.now() } = {}) {
   const c = config;
+  // Ein Buchungsstapel gehört zu genau einem Wirtschaftsjahr (Kopf: WJ-Beginn, Datum von/bis).
+  // Überschreitet der Leistungszeitraum die WJ-Grenze der Vorlage, wird abgelehnt statt eine Datei
+  // zu erzeugen, die DATEV nicht annimmt (Review 2026-09-26). Läufe sind in der Regel Monate; ein
+  // WJ-Beginn mitten im Monat verlangt je Wirtschaftsjahr einen eigenen Lauf.
+  if (fiscalStart(doc.periodFrom, c.fiscalYearStart) !== fiscalStart(doc.periodTo, c.fiscalYearStart)) {
+    const [mm, dd] = c.fiscalYearStart.split("-");
+    return { error: `Der Lauf überschreitet die Grenze des Wirtschaftsjahres (Beginn ${dd}.${mm}.). Für DATEV je Wirtschaftsjahr einen eigenen Lauf festschreiben.` };
+  }
   const number = doc.customer && doc.customer.number ? String(doc.customer.number) : "";
   const debtor = digits(number) && number.length === c.accountLength + 1 ? number : c.defaultDebtor;
   if (!debtor) {

@@ -70,6 +70,21 @@ function slaState({ startAt, dueAt, doneAt, now }) {
   return remaining < total * 0.25 ? "bald_faellig" : "ok";
 }
 
+// Eine eingetretene Verletzung heilt nie nachträglich (Review 2026-09-26): war eine Frist beim
+// Neuberechnen (Priorität, Vertrag, Kunde, Automationen) schon überschritten — erledigt erst
+// nach ihr oder noch offen und „jetzt" liegt dahinter —, bleibt die alte Frist stehen. Während
+// einer SLA-Pause gilt als „jetzt" der Pausenbeginn (dieselbe Regel wie ticketSla und endSlaPause:
+// eine vor der Pause gerissene Frist bleibt gerissen, eine offene wird nach der Pause verschoben).
+function keepBreaches(row, due, now = Date.now()) {
+  const at = row.sla_paused_at && row.sla_paused_at < now ? row.sla_paused_at : now;
+  const resolvedAt = row.resolved_at || row.closed_at || null;
+  const breached = (oldDue, doneAt) => !!oldDue && (doneAt ? doneAt > oldDue : at > oldDue);
+  return {
+    slaResponseDueAt: breached(row.sla_response_due_at, row.first_response_at || resolvedAt) ? row.sla_response_due_at : due.slaResponseDueAt,
+    slaResolveDueAt: breached(row.sla_resolve_due_at, resolvedAt) ? row.sla_resolve_due_at : due.slaResolveDueAt,
+  };
+}
+
 const STATE_RANK = { verletzt: 3, bald_faellig: 2, ok: 1, erfuellt: 0 };
 
 // Beide Fristen eines Tickets plus ein "schlechtester" Gesamtzustand für die Liste. Bei
@@ -103,4 +118,4 @@ function ticketSla(ticket, realNow = Date.now()) {
   return result;
 }
 
-module.exports = { PRIORITIES, DEFAULT_SLA, slaHoursFor, computeDueDates, slaState, ticketSla, parseHours };
+module.exports = { PRIORITIES, DEFAULT_SLA, slaHoursFor, computeDueDates, keepBreaches, slaState, ticketSla, parseHours };

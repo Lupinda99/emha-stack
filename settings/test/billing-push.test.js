@@ -13,13 +13,28 @@ const directory = H.fakeDirectory({ users: { "a.schmidt": { username: "a.schmidt
 const calls = [];
 let contacts = [{ id: "c-1" }];
 let failInvoice = false;
+// Lexoffice-Attrappe: angelegte Entwürfe (für die Suche nach der Laufnummer nach einem unklaren
+// Ausgang). timeoutAfterCreate: der Entwurf entsteht, die Antwort geht aber verloren.
+const lexDrafts = [];
+let timeoutAfterCreate = false;
+let lexSeq = 0;
 async function fakeFetch(url, opts) {
   calls.push({ url, method: opts.method, auth: opts.headers.Authorization, body: opts.body ? JSON.parse(opts.body) : null });
   const json = (status, data) => ({ ok: status < 400, status, json: async () => data });
   if (url.includes("/v1/profile") || url.includes("/Contact?limit=1")) return json(200, {});
   if (url.includes("/v1/contacts?number=")) return json(200, { content: contacts });
   if (url.includes("/Contact?customerNumber=")) return json(200, { objects: contacts });
-  if (url.endsWith("/v1/invoices")) return failInvoice ? json(500, { message: "kaputt" }) : json(200, { id: "lex-inv-1" });
+  if (url.endsWith("/v1/invoices")) {
+    if (failInvoice) return json(500, { message: "kaputt" });
+    const body = JSON.parse(opts.body);
+    const id = lexSeq++ === 0 ? "lex-inv-1" : `lex-inv-${lexSeq}`;
+    lexDrafts.push({ id, introduction: body.introduction });
+    if (timeoutAfterCreate) throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    return json(200, { id });
+  }
+  if (url.includes("/v1/voucherlist?")) return json(200, { content: lexDrafts.map((d) => ({ id: d.id })) });
+  const inv = url.match(/\/v1\/invoices\/([^/?]+)$/);
+  if (inv) return json(200, lexDrafts.find((d) => d.id === decodeURIComponent(inv[1])) || {});
   if (url.endsWith("/Invoice/Factory/saveInvoice")) return json(200, { objects: { invoice: { id: 4711 } } });
   if (opts.method === "DELETE") return json(200, {});
   return json(404, {});
@@ -83,7 +98,10 @@ test("Kein eindeutiger Kontakt: Abbruch mit Hinweis, nichts angelegt; Fehler dar
   assert.ok(!calls.some((c) => c.method === "POST"));
   contacts = [{ id: "c-1" }];
   failInvoice = true;
-  assert.equal((await push({ runNo: "AB-2026-01-0003", templateId: t.id, document: doc("AB-2026-01-0003") })).status, 502);
+  // 5xx beim Anlegen: Ausgang unklar; die Wiederholung sucht zuerst und legt dann an.
+  const unclear = await push({ runNo: "AB-2026-01-0003", templateId: t.id, document: doc("AB-2026-01-0003") });
+  assert.equal(unclear.status, 504);
+  assert.equal(unclear.data.error.includes("unklar"), true);
   failInvoice = false;
   assert.equal((await push({ runNo: "AB-2026-01-0003", templateId: t.id, document: doc("AB-2026-01-0003") })).status, 200);
 });
@@ -107,4 +125,35 @@ test("Ungültiger Beleg wird vor jedem Netzaufruf abgelehnt; Datei-Vorlagen übe
   assert.equal((await push({ runNo: "XYZ", templateId: t.id, document: doc("XYZ") })).status, 400);
   const csv = (await call("POST", "/api/billing", { body: { name: "CSV", kind: "csv", config: {} } })).data.template;
   assert.equal((await push({ runNo: "AB-2026-03-0001", templateId: csv.id, document: doc("AB-2026-03-0001") })).status, 400);
+});
+
+test("Zeitüberschreitung nach dem Anlegen: Wiederholung findet den Entwurf über die Laufnummer, kein zweiter", async () => {
+  const t = (await call("GET", "/api/billing")).data.templates.find((x) => x.name === "lexoffice");
+  timeoutAfterCreate = true;
+  const first = await push({ runNo: "AB-2026-05-0001", templateId: t.id, document: doc("AB-2026-05-0001") });
+  timeoutAfterCreate = false;
+  assert.equal(first.status, 504);
+  const drafts = lexDrafts.filter((d) => d.introduction.includes("AB-2026-05-0001")).length;
+  assert.equal(drafts, 1);
+  calls.length = 0;
+  const again = await push({ runNo: "AB-2026-05-0001", templateId: t.id, document: doc("AB-2026-05-0001") });
+  assert.equal(again.status, 200);
+  assert.equal(again.data.recovered, true);
+  assert.equal(lexDrafts.filter((d) => d.introduction.includes("AB-2026-05-0001")).length, 1, "kein zweiter Entwurf");
+  assert.ok(!calls.some((c) => c.method === "POST"));
+  assert.equal((await push({ runNo: "AB-2026-05-0001", templateId: t.id, document: doc("AB-2026-05-0001") })).status, 409);
+});
+
+test("Positionen centgenau: echter Satz, wenn Menge × Satz aufgeht, sonst Menge 1 zum Positionsbetrag", () => {
+  const { positionOf } = require("../lib/billing-push");
+  assert.deepEqual(positionOf({ text: "Update", qtyMilli: 1500, unit: "Std", unitPriceCents: 10000, amountCents: 15000 }), { name: "Update", quantity: 1.5, unit: "Std", price: 100 });
+  // 50 min × 95,50 €/h = 79,58 € (je Position gerundet); 0,833 × 95,50 = 79,55 € wäre falsch.
+  const p = positionOf({ text: "Kurz", qtyMilli: 833, unit: "Std", unitPriceCents: 9550, amountCents: 7958 });
+  assert.equal(p.quantity, 1);
+  assert.equal(p.price, 79.58);
+  assert.match(p.name, /0,833 Std à 95,50 €/);
+  // Summe über das Beispiel: jede Position ergibt genau ihren Snapshotbetrag.
+  const d = doc("AB-2026-06-0001");
+  const sum = d.lines.reduce((s, l) => { const x = positionOf(l); return s + Math.round(x.quantity * x.price * 100); }, 0);
+  assert.equal(sum, d.totals.netCents);
 });

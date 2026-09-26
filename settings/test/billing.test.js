@@ -128,3 +128,14 @@ test("Interne Liste: nur aktive Vorlagen, Standard wandert beim Löschen weiter"
   internal = (await call("GET", "/api/internal/billing/templates", { headers: H.INTERNAL })).data.templates;
   assert.equal(internal.find((t) => t.id === other.id).isDefault, true);
 });
+
+test("DATEV: Lauf über die Grenze des Wirtschaftsjahres wird abgelehnt", () => {
+  const cfg = F.normalizeConfig("datev_csv", { ...DATEV, fiscalYearStart: "07-15" }).value;
+  const snap = F.sampleSnapshot();
+  snap.periodFrom = "2026-07-01";
+  snap.periodTo = "2026-07-31";
+  assert.match(F.renderDatev(F.document(snap, cfg), cfg).error, /Wirtschaftsjahres \(Beginn 15\.07\.\)/);
+  snap.periodFrom = "2026-07-15";
+  const ok = F.renderDatev(F.document(snap, cfg), cfg, { now: 0 });
+  assert.ok(ok.body.toString("latin1").split("\r\n")[0].includes(";20260715;4;20260715;20260731;"));
+});

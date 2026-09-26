@@ -64,7 +64,10 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
         runs: mine.map((r) => ({ id: r.id, runNo: r.runNo, status: r.status, netCents: r.netCents })),
       });
     }
-    res.json({ month, from: range.from, to: range.to, customers: rows, runs });
+    // Nachzügler (offene Zeit/Material aus schon abgerechneten Zeiträumen, Mehrstunden-
+    // Nachberechnung) sichtbar machen, damit sie nicht liegen bleiben.
+    const late = rows.filter((r) => r.warnings.some((w) => w.code === "nachzuegler" || w.code === "nachberechnung")).map((r) => r.customer.name);
+    res.json({ month, from: range.from, to: range.to, customers: rows, runs, lateCustomers: late });
   });
 
   // Vorlagen für die Auswahl beim Festschreiben und im Export-Menü (ohne Geheimnisse). `stale`:
@@ -155,12 +158,16 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     const run = getRun(req.params.id);
     if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
     const body = req.body || {};
-    // Vorlage (ohne Geheimnisse) aus settings — ist settings nicht erreichbar, wird ohne Vorlage
-    // festgeschrieben; der Export fragt dann die aktuelle Standardvorlage.
+    // Vorlage (ohne Geheimnisse) aus settings. Festschreiben OHNE Vorlage geht immer, auch wenn
+    // settings ausfällt; der Export wählt dann die Vorlage (Standard der Art). Wurde eine Vorlage
+    // ausdrücklich gewählt, muss es sie geben — in der aktuellen Liste oder, bei einem Ausfall, in
+    // der zuletzt bekannten (lib/billing-templates.js). Fehlt sie, gibt es 400 statt stillschweigend
+    // ohne sie festzuschreiben: eine bewusste Wahl darf nicht unbemerkt wegfallen, denn die Vorlage
+    // wird Teil des unveränderlichen Snapshots (Review 2026-09-26, Punkt 8).
     let template = null;
     if (templates && body.templateId) {
       template = await templates.get(String(body.templateId)).catch(() => null);
-      if (!template) return res.status(400).json({ error: "Exportvorlage nicht gefunden" });
+      if (!template) return res.status(400).json({ error: "Exportvorlage nicht gefunden — ohne Vorlage festschreiben und beim Export wählen, oder später erneut versuchen" });
     }
     try {
       B.finalize(db, run.id, { sha256: typeof body.sha256 === "string" ? body.sha256 : null, actor: authUser(req).username, now: Date.now(), template });
