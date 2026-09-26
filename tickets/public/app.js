@@ -3706,6 +3706,10 @@ async function loadMonatsbericht() {
       <a class="btn btn-ghost btn-sm" href="/api/reports/monatsbericht?${qs}&format=pdf" download>${DOWNLOAD_ICON} PDF</a>
       <button type="button" class="btn btn-ghost btn-sm" id="mb-print">${PRINT_ICON} Drucken</button>
     </div>
+    ${can("abrechnung.export") && can("preise.sehen") ? `<div class="toolbar no-print" id="mb-portal-row">
+      <label class="switch-line"><input type="checkbox" role="switch" id="mb-portal"> Im Kundenportal zeigen</label>
+      <span class="muted" id="mb-portal-state" role="status"></span>
+    </div>` : ""}
     <ul class="kpi-grid kpi-row" aria-label="Tickets im Monat">
       <li><div class="kpi is-neutral"><span class="kpi-value">${t.new}</span><span class="kpi-label">neu</span></div></li>
       <li><div class="kpi is-ok"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
@@ -3742,6 +3746,51 @@ async function loadMonatsbericht() {
     </section>
   `;
   document.getElementById("mb-print").addEventListener("click", () => window.print());
+  if (document.getElementById("mb-portal")) setupMonatsberichtPortal(qs);
+}
+
+// Monatsbericht im Kundenportal (Tiefe-Runde portal-inhalte): Schalter je Kunde und Monat, Vorgabe
+// aus. Beim Einschalten wird das PDF festgeschrieben; der Kunde (nur Kontakte mit „alle Tickets“)
+// sieht es unter „Berichte & Nachweise“. Enthält der Bericht im Portal verborgene Tickets, fragt
+// der Dialog ausdrücklich nach — ihre Titel stehen sonst im PDF beim Kunden.
+async function setupMonatsberichtPortal(qs) {
+  const box = document.getElementById("mb-portal");
+  const stateEl = document.getElementById("mb-portal-state");
+  const showState = (st) => {
+    box.checked = !!st.released;
+    stateEl.textContent = st.released ? `✓ freigegeben am ${fmtDate(st.releasedAt)}${st.releasedBy ? ` von ${st.releasedBy}` : ""}` : "– nicht im Kundenportal";
+  };
+  let st;
+  try {
+    st = await api(`/api/reports/monatsbericht/portal?${qs}`);
+  } catch (err) {
+    stateEl.textContent = err.message;
+    box.disabled = true;
+    return;
+  }
+  showState(st);
+  box.addEventListener("change", async () => {
+    const want = box.checked;
+    box.checked = !want;
+    if (want) {
+      const hidden = st.hiddenTickets ? `
+
+Achtung: Der Bericht enthält ${st.hiddenTickets} im Portal verborgene${st.hiddenTickets === 1 ? "s Ticket" : " Tickets"} — deren Titel stehen dann im PDF beim Kunden.` : "";
+      const ok = await stackDialog.confirm(`Den Monatsbericht in dieser Fassung im Kundenportal zeigen? Sichtbar für Kontakte mit Zugang „alle Tickets“. Spätere Nachbuchungen ändern die freigegebene Fassung nicht.${hidden}`, { title: "Im Kundenportal zeigen", confirmLabel: "Freigeben" });
+      if (!ok) return;
+    }
+    box.disabled = true;
+    try {
+      const params = Object.fromEntries(new URLSearchParams(qs));
+      const next = await api("/api/reports/monatsbericht/portal", { method: want ? "PUT" : "DELETE", body: { customerId: Number(params.customerId), month: params.month } });
+      st = { ...st, ...next };
+      showState(st);
+    } catch (err) {
+      stackDialog.error(err.message);
+    } finally {
+      box.disabled = false;
+    }
+  });
 }
 
 // --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24) ----------

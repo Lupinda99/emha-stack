@@ -280,6 +280,13 @@ function createApp() {
       const c = q.customer.get(localCustomerId);
       return c && c.central_id ? sync.listContacts(c.central_id).filter((k) => k && !k.deletedAt) : [];
     },
+    // Tiefe-Runde portal-inhalte: „Problem gelöst“ bestätigen / selbst schließen.
+    setStatus: (...args) => setStatus(...args),
+    notifyStaff: (ticket, text) => {
+      if (!ticket) return;
+      N.notifyTicket(db, { ticket, kind: "mail", event: N.EVENTS.customerReply, text, actor: null, url: ticketUrl(ticket), now: Date.now() })
+        .catch((err) => console.error("tickets: Hinweis zur Portal-Aktion fehlgeschlagen:", err && err.message));
+    },
   });
 
   app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
@@ -2780,13 +2787,23 @@ function createApp() {
     (async () => {
       const contact = await resolvePortalContact(ticket);
       if (!contact || !contact.email) return;
+      // Tiefe-Runde portal-inhalte: „Mein Profil“ im Portal -- Benachrichtigungen per Mail aus.
+      if (contact.portalNotify === false) return;
       const link = `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}`;
       const sent = await portalNotifyMail.sendReplyNotify({ to: contact.email, link });
       if (!sent.ok && sent.reason !== "kein-secret") console.warn("tickets: Portal-Benachrichtigung nicht versendet:", sent.reason);
     })().catch((err) => console.error("tickets: Portal-Benachrichtigung fehlgeschlagen:", err && err.message));
   }
+  // „Gelöst“-Mail an den Melder. Tiefe-Runde portal-inhalte: hat der Melder als Portal-Kontakt die
+  // Benachrichtigungen per Mail abgeschaltet („Mein Profil“), geht sie nicht raus -- er sieht den
+  // Stand im Portal. Ohne Portal-Kontakt unverändert.
+  async function notifyResolved(ticket) {
+    const contact = await resolvePortalContact(ticket).catch(() => null);
+    if (contact && contact.portalNotify === false) return;
+    await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: contact ? `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}` : statusUrl(ticket) });
+  }
   async function afterTicketChange(ticket, { resolvedNow = false, notices = [], actor, now }) {
-    if (resolvedNow) await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(ticket) });
+    if (resolvedNow) await notifyResolved(ticket);
     for (const n of notices) {
       await N.notifyTicket(db, { ticket, kind: n.kind, text: n.text, actor, url: ticketUrl(ticket), now });
     }
@@ -3120,7 +3137,7 @@ function createApp() {
     }
     for (const id of resolvedTickets) {
       const ticket = q.ticket.get(id);
-      if (ticket) await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(ticket) });
+      if (ticket) await notifyResolved(ticket);
     }
     res.json({ ok: true, requested: ticketIds.length, changed: result.changed });
   });
@@ -4228,6 +4245,62 @@ function createApp() {
       return res.send(buffer);
     }
     res.json(report);
+  });
+
+  // --- Monatsbericht im Kundenportal (Tiefe-Runde portal-inhalte) ---------------------------------
+  // Schalter „Im Kundenportal zeigen“ je Kunde und Monat, Vorgabe aus. Beim Einschalten wird das PDF
+  // festgeschrieben (Tabelle portal_reports) -- der Kunde sieht genau diese Fassung, spätere
+  // Nachbuchungen ändern sie nicht; Ausschalten nimmt sie zurück. Rechte: Lesen wie der Bericht
+  // selbst (abrechnung.sehen), Freigeben wie ein PDF-Export mit Beträgen (lib/permissions.js).
+  function portalReportState(customerId, month) {
+    const row = db.prepare("SELECT released_by, released_at FROM portal_reports WHERE customer_id = ? AND month = ? ORDER BY released_at DESC LIMIT 1").get(customerId, month);
+    return row ? { released: true, releasedBy: row.released_by, releasedAt: row.released_at } : { released: false };
+  }
+  function hiddenTicketsIn(report) {
+    const ids = report.tickets.list.map((t) => t.ticketId);
+    if (!ids.length) return 0;
+    return db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE portal_hidden = 1 AND id IN (${ids.map(() => "?").join(",")})`).get(...ids).n;
+  }
+  function portalReportTarget(req, res) {
+    const src = req.method === "GET" ? req.query : req.body || {};
+    const customerId = Number(src.customerId);
+    if (!Number.isInteger(customerId) || customerId <= 0) {
+      res.status(400).json({ error: "customerId erforderlich" });
+      return null;
+    }
+    if (!VIS.guardCustomer(db, customerId, res)) return null;
+    const month = resolveMonth({ query: { month: src.month } }, res);
+    if (!month) return null;
+    return { customerId, month };
+  }
+  app.get("/api/reports/monatsbericht/portal", (req, res) => {
+    const t = portalReportTarget(req, res);
+    if (!t) return undefined;
+    const report = MR.buildMonthlyReport(db, t.customerId, t.month);
+    if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    res.json({ ...portalReportState(t.customerId, t.month), hiddenTickets: hiddenTicketsIn(report) });
+  });
+  app.put("/api/reports/monatsbericht/portal", async (req, res) => {
+    const t = portalReportTarget(req, res);
+    if (!t) return undefined;
+    const report = MR.buildMonthlyReport(db, t.customerId, t.month);
+    if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const buffer = await monthlyReportPdfBuffer(report);
+    const now = Date.now();
+    const ref = crypto.randomBytes(18).toString("base64url");
+    // Ein Bericht je Kunde und Monat: eine erneute Freigabe ersetzt die alte Fassung (neue Kennung).
+    db.transaction(() => {
+      db.prepare("DELETE FROM portal_reports WHERE customer_id = ? AND month = ?").run(t.customerId, t.month);
+      db.prepare("INSERT INTO portal_reports (customer_id, month, portal_ref, file_name, pdf, released_by, released_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(t.customerId, t.month, ref, MR.reportFileName(report.customer.name, t.month), buffer, authUser(req).username, now);
+    })();
+    res.json(portalReportState(t.customerId, t.month));
+  });
+  app.delete("/api/reports/monatsbericht/portal", (req, res) => {
+    const t = portalReportTarget(req, res);
+    if (!t) return undefined;
+    db.prepare("DELETE FROM portal_reports WHERE customer_id = ? AND month = ?").run(t.customerId, t.month);
+    res.json(portalReportState(t.customerId, t.month));
   });
 
   // Sammel-ZIP für alle Kunden mit Aktivität im Monat (Ticket neu/gelöst oder erfasste Tätigkeit) —
