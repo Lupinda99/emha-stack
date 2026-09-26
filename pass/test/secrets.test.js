@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getDb } = require("../lib/db");
-const { createSecret, preview, reveal, listActive, revoke, sweepExpired, MAX_PASSPHRASE_ATTEMPTS, MAX_READS_CAP } = require("../lib/secrets");
+const { createSecret, preview, reveal, listActive, revoke, sweepExpired, validateLabel, statusOf, MAX_PASSPHRASE_ATTEMPTS, MAX_READS_CAP, RETENTION_MS, LABEL_MAX } = require("../lib/secrets");
 
 function freshDb() {
   return getDb(":memory:");
@@ -35,22 +35,107 @@ test("maxReads is clamped to the 1..MAX_READS_CAP range", () => {
   assert.equal(zero.maxReads, 1);
 });
 
-test("an expired link cannot be revealed and is swept away", () => {
+// Re-Audit R4, Paket pass-1: ein abgelaufener Link darf beim naechsten Zugriff (Bot, erneuter
+// Linkklick) nicht mehr geloescht werden — sonst verschwindet der Nachweis "wann/ob abgerufen"
+// Stunden statt 30 Tage nach Ablauf. reveal()/preview() lehnen weiter ab, die Zeile bleibt stehen.
+test("an expired link cannot be revealed, but the row survives for the retention window", () => {
   const db = freshDb();
   const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "a@b.de" });
   db.prepare("UPDATE secrets SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, id);
   assert.equal(reveal(db, id).ok, false);
-  assert.equal(db.prepare("SELECT COUNT(*) AS c FROM secrets").get().c, 0);
+  assert.equal(preview(db, id), null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS c FROM secrets").get().c, 1, "Zeile bleibt als Nachweis stehen, wird nicht beim Zugriff geloescht");
 });
 
-test("sweepExpired removes only past-due links", () => {
+test("sweepExpired keeps a just-expired link (still inside the 30-day retention window)", () => {
   const db = freshDb();
   const { id: expired } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "a@b.de" });
   const { id: fresh } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "7d", maxReads: 1, createdBy: "a@b.de" });
   db.prepare("UPDATE secrets SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, expired);
   sweepExpired(db);
-  assert.equal(preview(db, expired), null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS c FROM secrets WHERE id = ?").get(expired).c, 1, "gerade abgelaufen, Frist laeuft noch");
   assert.notEqual(preview(db, fresh), null);
+});
+
+test("sweepExpired removes a link only after expiry + 30 Tage", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "a@b.de" });
+  // Ablauf liegt 30 Tage + 1s zurueck -> Frist ist ueberschritten.
+  db.prepare("UPDATE secrets SET expires_at = ? WHERE id = ?").run(Date.now() - RETENTION_MS - 1000, id);
+  sweepExpired(db);
+  assert.equal(db.prepare("SELECT COUNT(*) AS c FROM secrets WHERE id = ?").get(id).c, 0);
+});
+
+test("sweepExpired zaehlt die Frist ab dem Abruf, nicht ab dem Ablauf, wenn der Abruf spaeter war", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "7d", maxReads: 1, createdBy: "a@b.de" });
+  reveal(db, id); // setzt consumed_at = jetzt, expires_at liegt 7 Tage in der Zukunft
+  // Ablauf faelschlich weit in der Vergangenheit simulieren (falls je consumed_at ignoriert wuerde,
+  // wuerde diese Zeile sofort verschwinden statt 30 Tage nach dem tatsaechlichen Abruf).
+  db.prepare("UPDATE secrets SET expires_at = ? WHERE id = ?").run(Date.now() - RETENTION_MS - 1000, id);
+  sweepExpired(db);
+  assert.equal(db.prepare("SELECT COUNT(*) AS c FROM secrets WHERE id = ?").get(id).c, 1, "consumed_at ist juenger als expires_at und bestimmt die Frist");
+});
+
+test("validateLabel lehnt leer/fehlend/zu lang ab, akzeptiert getrimmt", () => {
+  assert.equal(validateLabel(undefined).ok, false);
+  assert.equal(validateLabel("").ok, false);
+  assert.equal(validateLabel("   ").ok, false);
+  assert.equal(validateLabel("a".repeat(LABEL_MAX + 1)).ok, false);
+  const ok = validateLabel("  WLAN Musterbau GmbH  ");
+  assert.equal(ok.ok, true);
+  assert.equal(ok.value, "WLAN Musterbau GmbH");
+});
+
+test("statusOf liefert genau eines der fuenf Woerter, in der richtigen Rangfolge", () => {
+  const now = Date.now();
+  assert.equal(statusOf({ expires_at: now + 1000 }, now), "aktiv");
+  assert.equal(statusOf({ expires_at: now - 1000 }, now), "abgelaufen");
+  assert.equal(statusOf({ expires_at: now + 1000, consumed_at: now }, now), "abgerufen");
+  assert.equal(statusOf({ expires_at: now + 1000, consumed_at: now, destroyed_reason: "passphrase_attempts" }, now), "zerstoert");
+  // Widerrufen schlaegt alles andere, auch wenn zusaetzlich schon abgelaufen.
+  assert.equal(statusOf({ expires_at: now - 1000, revoked_at: now, consumed_at: now }, now), "widerrufen");
+});
+
+test("revoke widerruft statt zu loeschen: Chiffrat weg, Zeile und revoked_by/revoked_at bleiben", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "alice@emha.app" });
+  const result = revoke(db, id, { createdBy: "alice@emha.app", isAdmin: false });
+  assert.equal(result.ok, true);
+  const row = db.prepare("SELECT * FROM secrets WHERE id = ?").get(id);
+  assert.notEqual(row, undefined, "Zeile bleibt als Nachweis stehen");
+  assert.equal(row.ciphertext, null);
+  assert.equal(row.iv, null);
+  assert.ok(row.revoked_at > 0);
+  assert.equal(row.revoked_by, "alice@emha.app");
+  assert.equal(preview(db, id), null, "gilt weiter als ungueltig");
+});
+
+test("Eigentuemer wird ueber createdByUid ODER createdBy erkannt (E-Mail-Aenderung in Authentik verwaist Links nicht mehr)", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "alt@emha.app", createdByUid: "uid-123" });
+  // Die E-Mail hat sich in Authentik geaendert; die UID ist stabil geblieben.
+  const listByUid = listActive(db, { createdBy: "neu@emha.app", createdByUid: "uid-123", isAdmin: false });
+  assert.equal(listByUid.length, 1);
+  assert.equal(listByUid[0].id, id);
+  const revokeByUid = revoke(db, id, { createdBy: "neu@emha.app", createdByUid: "uid-123", isAdmin: false });
+  assert.equal(revokeByUid.ok, true, "Widerruf ueber die UID erlaubt, obwohl die E-Mail nicht mehr passt");
+});
+
+test("listActive zeigt Label/Status und filtert optional auf einen Status", () => {
+  const db = freshDb();
+  const { id: active } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "7d", maxReads: 1, label: "Kunde A", createdBy: "alice@emha.app" });
+  const { id: revoked } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "7d", maxReads: 1, label: "Kunde B", createdBy: "alice@emha.app" });
+  revoke(db, revoked, { createdBy: "alice@emha.app", isAdmin: false });
+  const all = listActive(db, { createdBy: "alice@emha.app", isAdmin: false });
+  assert.equal(all.length, 2);
+  assert.deepEqual(all.map((s) => s.label).sort(), ["Kunde A", "Kunde B"]);
+  const onlyActive = listActive(db, { createdBy: "alice@emha.app", isAdmin: false, status: "aktiv" });
+  assert.equal(onlyActive.length, 1);
+  assert.equal(onlyActive[0].id, active);
+  const onlyRevoked = listActive(db, { createdBy: "alice@emha.app", isAdmin: false, status: "widerrufen" });
+  assert.equal(onlyRevoked.length, 1);
+  assert.equal(onlyRevoked[0].id, revoked);
 });
 
 test("a passphrase-protected link rejects the wrong passphrase and accepts the right one", () => {

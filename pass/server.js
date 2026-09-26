@@ -69,6 +69,9 @@ function authUser(req) {
   return {
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username"),
+    // Stabile Authentik-UID zusaetzlich zur E-Mail (Re-Audit R4, Paket pass-1): die E-Mail allein
+    // verwaist "eigene" Links, wenn sich die Adresse in Authentik aendert (Bug aus dem Re-Audit).
+    uid: req.header("X-Authentik-Uid") || "",
     // Delegiertes „alle Links sehen/widerrufen“ regeln seit dem Rechte-Katalog 2026-09-26 die
     // Rechte pass.alle-sehen und pass.fremde-verwalten (lib/permissions.js); admins dürfen alles.
     isAdmin: groups.includes("admins"),
@@ -82,11 +85,15 @@ app.get("/api/me", async (req, res) => {
 });
 
 app.post("/api/secrets", (req, res) => {
-  const { ciphertext, iv, ttl, maxReads, passphrase } = req.body || {};
+  const { ciphertext, iv, ttl, maxReads, passphrase, label } = req.body || {};
   if (typeof ciphertext !== "string" || !ciphertext || typeof iv !== "string" || !iv) {
     return res.status(400).json({ error: "ciphertext/iv fehlen." });
   }
   if (!secrets.TTL_MS[ttl]) return res.status(400).json({ error: "Ungültige Gültigkeitsdauer." });
+  // Eigener, ablehnender Schritt vor dem Persistieren (Bauregel 16, Re-Audit R4 Paket pass-1):
+  // die Bezeichnung ist im UI Pflicht, damit "Meine Links" mehr ist als eine Liste von IDs.
+  const labelCheck = secrets.validateLabel(label);
+  if (!labelCheck.ok) return res.status(400).json({ error: labelCheck.error });
   const user = authUser(req);
   const result = secrets.createSecret(db, {
     ciphertext,
@@ -94,7 +101,9 @@ app.post("/api/secrets", (req, res) => {
     ttl,
     maxReads,
     passphrase: typeof passphrase === "string" && passphrase ? passphrase : undefined,
+    label: labelCheck.value,
     createdBy: user.email || "unbekannt",
+    createdByUid: user.uid || undefined,
   });
   res.json({
     id: result.id,
@@ -109,7 +118,11 @@ app.get("/api/secrets", async (req, res) => {
   const user = authUser(req);
   // „isAdmin“ heißt in lib/secrets.js „alle sehen“ — das ist jetzt das Recht pass.alle-sehen.
   const all = await perms.has(req, "pass.alle-sehen");
-  const items = secrets.listActive(db, { createdBy: user.email, isAdmin: all }).map((s) => ({
+  // Optionaler Statusfilter fuer "Meine Links" (Re-Audit R4, Paket pass-1) -- ein unbekannter Wert
+  // ergibt einfach eine leere Liste statt eines Fehlers, dasselbe Verhalten wie ein Filter, der
+  // gerade nichts trifft.
+  const status = typeof req.query.status === "string" && req.query.status ? req.query.status : undefined;
+  const items = secrets.listActive(db, { createdBy: user.email, createdByUid: user.uid || undefined, isAdmin: all, status }).map((s) => ({
     ...s,
     url: `${req.protocol}://${req.get("host")}/s/${s.id}`,
   }));
@@ -126,7 +139,7 @@ app.delete("/api/secrets/:id", async (req, res) => {
   const user = authUser(req);
   // „isAdmin“ heißt in lib/secrets.js „fremde widerrufen“ — das ist jetzt pass.fremde-verwalten.
   const foreign = await perms.has(req, "pass.fremde-verwalten");
-  const result = secrets.revoke(db, req.params.id, { createdBy: user.email, isAdmin: foreign });
+  const result = secrets.revoke(db, req.params.id, { createdBy: user.email, createdByUid: user.uid || undefined, isAdmin: foreign });
   if (!result.ok) return res.status(result.status).json({ error: result.status === 403 ? "Nur eigene Links können widerrufen werden — Links anderer nur mit dem Recht „Einmal-Links anderer widerrufen“." : "Nicht gefunden." });
   res.status(204).end();
 });
