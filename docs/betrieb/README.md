@@ -5,6 +5,7 @@ Stand 2026-09-16. Alles läuft als Docker-Compose-Stack unter `/opt/stack` auf d
 | Thema | Datei | Kurz |
 |---|---|---|
 | Kundeninstallation | [installation.md](installation.md) | `install.sh`/`update.sh`, Anforderungen, DNS, Dienste, Benutzer & Gruppen, Fremddienste |
+| Git-Remote | [git-remote.md](git-remote.md) | privates GitHub-Repo, Deploy-Key auf dem VPS, Host-Alias, Pre-Push-Hook = volle CI, nie force-push |
 | Modul-Handbücher | [../module/README.md](../module/README.md) | Index; ein Handbuch je Modul (alle 17) |
 | Produktübersicht | [../produkt/modul-uebersicht.md](../produkt/modul-uebersicht.md) | für Vertrieb/Entscheider: je Modul Funktionen, öffentliche Teile, Fremddienste, Grenzen; Betrieb in Kürze |
 | Changelog | [../../CHANGELOG.md](../../CHANGELOG.md) | Keep-a-Changelog, Versions-Tags ab `v2026.09` |
