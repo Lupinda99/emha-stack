@@ -441,6 +441,21 @@ aufgesetzt wird).
   beenden. Beides gibt es global, je Kunde, Standort oder Gerät. Im Notaus werden offene
   Terminal-Sitzungen und Dateiübertragungen beendet, und es gibt keine Agent-Updates. **Aufheben**
   darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins).
+- **Bedenkzeit für riskante Aktionen** (je Kunde, Standard aus; Kunde → Agenten → Karte
+  „Bedenkzeit für riskante Aktionen“, Recht „Feature Flags“): Ist sie an, laufen riskante Aktionen,
+  die ein Mensch anstößt, erst nach **10 Minuten**. Riskant heißt: PowerShell, CMD oder Terminal
+  auf einem Server, Neustart oder Herunterfahren eines Servers, ein Skript in einer Version, die bei
+  diesem Kunden noch nie erfolgreich lief, eine Massenaktion oder ein Joblauf von Hand mit mehr als
+  20 Geräten, Agent sperren oder deinstallieren. Beim Anlegen steht „wird um … ausgeführt“, alle
+  Admins bekommen eine Mail und eine Nachricht in der Glocke mit Link. In der Wartezeit steht die
+  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten, auf der RMM-Übersicht
+  und in der Karte beim Kunden — und jeder mit dem passenden Recht kann sie **abbrechen**. Eine
+  Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,
+  Agent noch aktiv, Neustart-Bremse), ein gezogener Notaus hält die Aktion weiter zurück.
+  Automatik (Zeitpläne, Patches, Checks, automatische Behebung) läuft unverändert; stattdessen
+  wartet das **Anlegen oder Ändern eines Jobs** mit Zeitplan, der so etwas täte — bis dahin startet
+  er nicht, ein Abbruch schaltet ihn aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
+  (einschalten wirkt sofort). Im Änderungsverlauf stehen Anlage, Abbruch (mit Namen) und Ablauf.
 - **Laufenden Befehl abbrechen** (ab Agent 2.7): Unter Kunde → Agenten → **Befehle** hat auch ein
   zugestellter oder laufender Befehl den Knopf **Abbrechen**. Der Agent beendet dann alle
   Prozesse, die der Befehl gestartet hat, und meldet ihn als „abgebrochen“. Was bis dahin

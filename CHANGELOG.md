@@ -9,6 +9,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku/RMM: Bedenkzeit für riskante Aktionen** (Härtung Welle 3, Paket w3-vieraugen, Migration
+  051): je Kunde einschaltbar (Standard aus). PowerShell/CMD/Terminal und Neustart auf Servern, neue
+  Skriptversionen, Massenaktionen über 20 Geräte, Sperren und Deinstallieren von Agenten laufen erst
+  nach 10 Minuten (`RMM_HOLD_MINUTES`, 1–60); alle Admins werden benachrichtigt (Ereignis
+  `doku.rmm_hold`, neu in settings), jeder Berechtigte kann abbrechen, keine Umgehung. Riskante Jobs
+  mit Zeitplan warten beim Anlegen/Ändern; Ausschalten der Bedenkzeit wartet selbst. Anzeige mit
+  Restzeit im Befehlsverlauf, auf der RMM-Übersicht und beim Kunden unter Agenten.
 - **share: eingegangene Dateien intern herunterladen und Protokoll je Freigabe** (Härtung Welle 2):
   Download-Knopf an jeder Datei (auch Kunden-Eingänge, die sich bisher nirgends abholen liessen),
   immer als Anhang in CSP-Sandbox, markiert als gesehen. „Protokoll" zeigt Downloads, Eingänge und

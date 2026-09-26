@@ -1126,6 +1126,7 @@ Patches samt Freigaben und Sperre, Wartungsfenster, Richtlinien, Gerätegruppen,
 Dateiübertragungen, BitLocker/LAPS, Software, SNMP, Netzwerk-Scan, Abgleich-Vorschläge,
 einen Microsoft-365-Tenant samt Vorschlägen, Fristen-Erinnerungen (eine Frist abgelaufen),
 einen Papierkorb-Eintrag, ein laufendes Kunden-Offboarding und Passwort-Historie.
+Zum Schluss schaltet es bei Musterbau die Bedenkzeit für riskante RMM-Aktionen ein (idempotent).
 
 Aufruf:
   node seed-demo.js              Demo-Kunden anlegen (idempotent)
@@ -1534,6 +1535,7 @@ async function run() {
       }
     }
     rmmResult = await runRmm(pool);
+    await runBedenkzeit(pool);
   } finally {
     await pool.end();
   }
@@ -1546,6 +1548,26 @@ async function run() {
   }
   console.log(`RMM-Daten: ${rmmResult.seeded} Kunde(n) befüllt, ${rmmResult.skipped} übersprungen.`);
   if (rmmResult.seeded > 0) console.log(formatRmmCounts(rmmResult.total, "  "));
+}
+
+// Dritte Stufe (Härtung Welle 3): Bedenkzeit für riskante RMM-Aktionen bei Musterbau einschalten,
+// damit „Sperren" oder PowerShell auf einem Demo-Server den Antrag mit Restzeit und „Abbrechen"
+// zeigt. Eigene Stufe statt in seed-demo-rmm.js: die dortige Marke gibt es bei den schon befüllten
+// Demo-Kunden längst — so kommt der Schalter auch dort an. Idempotent (ON CONFLICT DO NOTHING:
+// wer die Bedenkzeit am Demo-Kunden von Hand ausgeschaltet hat, behält das). Nur ein Kunde aus
+// diesem Seed, nie ein echter gleichen Namens.
+async function runBedenkzeit(pool) {
+  const own = await pool.query(
+    `SELECT c.id FROM customers c
+      WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2
+                     AND a.entity_type = 'customer' AND a.action = 'created')
+      ORDER BY c.id LIMIT 1`, [MUSTERBAU.name, ACTOR]);
+  if (!own.rows.length) return;
+  const r = await pool.query(
+    `INSERT INTO rmm_hold_settings (customer_id, enabled, updated_by) VALUES ($1, true, $2) ON CONFLICT (customer_id) DO NOTHING`,
+    [own.rows[0].id, ACTOR]);
+  console.log(r.rowCount ? `Bedenkzeit eingeschaltet: "${MUSTERBAU.name}"` : `Bedenkzeit: "${MUSTERBAU.name}" hat den Schalter schon (unverändert).`);
 }
 
 // Zweite Stufe: RMM-/Betriebsdaten an die Demo-Kunden hängen (seed-demo-rmm.js). Je Kunde eine

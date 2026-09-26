@@ -75,6 +75,8 @@ const EXCLUDED_TABLES = {
   rmm_ticket_outbox: "Warteschlange an die Tickets-App — jede Zeile würde dort ein echtes Ticket anlegen",
   rmm_mesh_users: "je echtem Authentik-Konto ein MeshCentral-Benutzer; der Aufräumlauf würde Fantasie-Konten in MeshCentral löschen wollen",
   rmm_inventory_uploads: "Rohdaten des Inventar-Sammlers; die Abgleich-Vorschläge kommen ohne Upload (rmm_sync_suggestions)",
+  rmm_holds: "Bedenkzeit-Anträge entstehen nur aus echten Aktionen; ein erfundener gehaltener Befehl ginge nach Ablauf in die Warteschlange",
+  rmm_hold_settings: "setzt seed-demo.js selbst (runBedenkzeit, idempotent, auch für schon befüllte Demo-Kunden) — nicht je RMM-Marke",
 };
 
 // Tabellen außerhalb von rmm_*, die bewusst leer bleiben (Bericht/Test, keine Pflicht):

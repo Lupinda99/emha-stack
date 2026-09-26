@@ -187,6 +187,23 @@ Was sich am 22.09.2026 dafür geändert hat:
 - **Notaus sichtbar**: steht das Feature Flag `agent_commands` (Standard **an**) irgendwo auf aus,
   zeigen RMM-Überblick und Agentenliste die Leiste „Befehlsauslieferung angehalten" mit Wort und
   Zeichen. Global auszuschalten verlangt eine Bestätigung mit der Zahl der betroffenen Geräte.
+- **Bedenkzeit** (Härtung Welle 3, 26.09.2026; Konzept `2026-09-26-rmm-signatur-konzept` V3,
+  Migration 051, `lib/rmm-hold.js`, `hold-routes.js`, `public/rmm-hold-ui.js`): Schalter je Kunde
+  `rmm_hold_settings` (Standard aus), Dauer `RMM_HOLD_MINUTES` (Standard 10, Grenzen 1–60). Riskant
+  (nur `source = manual` bzw. Massenaktion/Joblauf/Wiederholung von Hand): `RUN_POWERSHELL`/
+  `RUN_CMD`/`TERMINAL_OPEN` und `REBOOT`/`SHUTDOWN` auf Servern (`commandGuard.isServerAgent`),
+  `RUN_SCRIPT` mit einer Version ohne `success` bei diesem Kunden, `UNINSTALL_AGENT`, mehr als 20
+  Ziele, Agent sperren, Profil-Massenwiderruf, Bedenkzeit ausschalten. Ein gehaltener Befehl steht
+  auf `rmm_commands.status = 'held'` und damit in keiner Zustell-/Ablauf-/Bremsabfrage; Anträge in
+  `rmm_holds` (kind command/job_run/job/agent_revoke/profile_revoke/setting_off). Takt alle 30 s
+  (`releaseDue`, atomar je Antrag): Befehl → `refusal()` erneut, dann `queued` (Notaus wertet
+  der Zustellpfad aus); Lauf → `jobEngine.releaseRunHold` (bei Ausrollung nur die Testgruppe);
+  Job → `rmm_jobs.hold_id = NULL` (Zeitplan/Onboarding/„Jetzt ausführen“ überspringen gehaltene
+  Jobs). Abbrechen: `POST /api/rmm/holds/:id/cancel` oder der bisherige Befehls-Abbruch, jeweils
+  mit dem Recht der Aktion. Benachrichtigung über settings `/api/internal/notify`, Ereignis
+  `doku.rmm_hold` an Gruppe `admins`; ein Fehlschlag steht nur in `notify_error` (fail-closed).
+  Audit `hold-create`/`hold-cancel`/`hold-release`. Vorbereitet für echte Vier-Augen:
+  `mode = 'approval'`, `approved_by` mit CHECK `approved_by <> requested_by`.
 - **Notaus in Stufen** (Tiefen-Audit A8, P1-2; `lib/command-guard.js`): `agent_commands` aus hält
   alles an **außer `PROCESS_LIST`/`PROCESS_KILL`** (`ALWAYS_DELIVER`) — der Heartbeat meldet dann
   nur so lange `quarantined: false`, wie ein solcher Befehl wartet, damit Agenten bis 2.6 abfragen.
