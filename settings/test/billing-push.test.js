@@ -6,12 +6,18 @@ const assert = require("node:assert/strict");
 const H = require("./helper");
 
 H.setup("settings-billing-push-");
+// Re-Audit R2, Paket R-S1: push/cancel nur mit dem eigenen Geheimnis (kennt allein tickets).
+process.env.BILLING_PUSH_SECRET = "billing-push-test";
+const PUSH_AUTH = { "X-Internal-Auth": "billing-push-test" };
 const { createApp } = require("../server");
 const F = require("../client/billing-formats");
 
 const directory = H.fakeDirectory({ users: { "a.schmidt": { username: "a.schmidt", name: "Anna Schmidt", email: "a.schmidt@example.test", isActive: true, isSuperuser: true } } });
 const calls = [];
 let contacts = [{ id: "c-1" }];
+// Optional: Kontakte je gesuchter Nummer (Suche Debitorennummer vor Kundennummer).
+let contactsByNumber = null;
+const searchedNumbers = [];
 let failInvoice = false;
 // Lexoffice-Attrappe: angelegte Entwürfe (für die Suche nach der Laufnummer nach einem unklaren
 // Ausgang). timeoutAfterCreate: der Entwurf entsteht, die Antwort geht aber verloren.
@@ -22,8 +28,11 @@ async function fakeFetch(url, opts) {
   calls.push({ url, method: opts.method, auth: opts.headers.Authorization, body: opts.body ? JSON.parse(opts.body) : null });
   const json = (status, data) => ({ ok: status < 400, status, json: async () => data });
   if (url.includes("/v1/profile") || url.includes("/Contact?limit=1")) return json(200, {});
-  if (url.includes("/v1/contacts?number=")) return json(200, { content: contacts });
-  if (url.includes("/Contact?customerNumber=")) return json(200, { objects: contacts });
+  const num = (url.match(/(?:number|customerNumber)=([^&]+)/) || [])[1];
+  if (num) searchedNumbers.push(decodeURIComponent(num));
+  const found = contactsByNumber ? contactsByNumber[decodeURIComponent(num || "")] || [] : contacts;
+  if (url.includes("/v1/contacts?number=")) return json(200, { content: found });
+  if (url.includes("/Contact?customerNumber=")) return json(200, { objects: found });
   if (url.endsWith("/v1/invoices")) {
     if (failInvoice) return json(500, { message: "kaputt" });
     const body = JSON.parse(opts.body);
@@ -55,7 +64,7 @@ function doc(runNo, config = {}) {
   snap.runNo = runNo;
   return F.document(snap, F.normalizeConfig("lexoffice", config).value);
 }
-const push = (body) => call("POST", "/api/internal/billing/push", { body, headers: H.INTERNAL });
+const push = (body) => call("POST", "/api/internal/billing/push", { body, headers: PUSH_AUTH });
 
 test("Demo-Modus ohne Schlüssel: simuliert, kein Netzaufruf, doppelt gesperrt", async () => {
   const t = (await call("POST", "/api/billing", { body: { name: "lexoffice Demo", kind: "lexoffice", config: {} } })).data.template;
@@ -68,7 +77,7 @@ test("Demo-Modus ohne Schlüssel: simuliert, kein Netzaufruf, doppelt gesperrt",
   assert.equal(again.status, 409);
   const test = await call("POST", `/api/billing/${t.id}/test`, { body: {} });
   assert.equal(test.data.demo, true);
-  const cancel = await call("POST", "/api/internal/billing/cancel", { body: { runNo: "AB-2026-01-0001" }, headers: H.INTERNAL });
+  const cancel = await call("POST", "/api/internal/billing/cancel", { body: { runNo: "AB-2026-01-0001" }, headers: PUSH_AUTH });
   assert.equal(cancel.data.deleted, true);
 });
 
@@ -115,7 +124,7 @@ test("sevDesk: Entwurf (Status 100), Storno löscht den Entwurf", async () => {
   assert.ok(save.url.startsWith("https://my.sevdesk.de/api/v1/"));
   assert.equal(save.body.invoice.status, 100);
   assert.equal(save.auth, "sev-token-12345678");
-  const cancel = await call("POST", "/api/internal/billing/cancel", { body: { runNo: "AB-2026-02-0001" }, headers: H.INTERNAL });
+  const cancel = await call("POST", "/api/internal/billing/cancel", { body: { runNo: "AB-2026-02-0001" }, headers: PUSH_AUTH });
   assert.equal(cancel.data.deleted, true);
   assert.ok(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/Invoice/4711")));
 });
@@ -156,4 +165,86 @@ test("Positionen centgenau: echter Satz, wenn Menge × Satz aufgeht, sonst Menge
   const d = doc("AB-2026-06-0001");
   const sum = d.lines.reduce((s, l) => { const x = positionOf(l); return s + Math.round(x.quantity * x.price * 100); }, 0);
   assert.equal(sum, d.totals.netCents);
+});
+
+// --- Re-Audit R2 (Pakete R-S1, R-T2) ------------------------------------------------------------
+
+test("R-S1: push/cancel nur mit BILLING_PUSH_SECRET — das breite interne Geheimnis und Tricks mit dem Pfad gehen nicht", async () => {
+  const t = (await call("GET", "/api/billing")).data.templates.find((x) => x.name === "lexoffice Demo");
+  const body = { runNo: "AB-2026-07-0001", templateId: t.id, document: doc("AB-2026-07-0001") };
+  assert.equal((await call("POST", "/api/internal/billing/push", { body, headers: H.INTERNAL })).status, 403);
+  assert.equal((await call("POST", "/api/internal/billing/push/", { body, headers: H.INTERNAL })).status, 403, "Schrägstrich am Ende");
+  assert.equal((await call("POST", "/API/Internal/Billing/Push", { body, headers: H.INTERNAL })).status, 403, "Großschreibung");
+  assert.equal((await call("POST", "/api/internal/billing/cancel", { body: { runNo: "AB-2026-01-0001" }, headers: H.INTERNAL })).status, 403);
+  assert.equal((await call("POST", "/api/internal/billing/push", { body, headers: { "X-Internal-Auth": "billing-push-tesT" } })).status, 403);
+  // Die Vorlagen bleiben am breiten Geheimnis lesbar, das Push-Geheimnis öffnet sonst nichts.
+  assert.equal((await call("GET", "/api/internal/billing/templates", { headers: H.INTERNAL })).status, 200);
+  assert.equal((await call("GET", "/api/internal/billing/templates", { headers: PUSH_AUTH })).status, 403);
+  assert.equal((await push(body)).status, 200);
+});
+
+test("R-S1: ohne BILLING_PUSH_SECRET ist der Buchhaltungsweg zu", async () => {
+  const other = await H.listen(createApp({ directory, deps: { nodemailer: H.fakeNodemailer() }, billingFetch: fakeFetch, billingPushSecret: "" }));
+  try {
+    const url = `http://127.0.0.1:${other.address().port}/api/internal/billing/push`;
+    for (const auth of ["", "internal-test", "billing-push-test"]) {
+      const r = await fetch(url, { method: "POST", headers: { "X-Internal-Auth": auth, "content-type": "application/json" }, body: "{}" });
+      assert.equal(r.status, 403, `mit „${auth}“`);
+    }
+  } finally {
+    other.close();
+  }
+});
+
+test("R-S1: Plausibilität — Summe muss zu den Positionen passen", async () => {
+  const t = (await call("GET", "/api/billing")).data.templates.find((x) => x.name === "lexoffice Demo");
+  const d = doc("AB-2026-07-0002");
+  d.totals = { ...d.totals, netCents: d.totals.netCents + 1 };
+  const r = await push({ runNo: "AB-2026-07-0002", templateId: t.id, document: d });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /Summe/);
+});
+
+test("R-T2: Kontaktsuche zuerst über die Debitorennummer, dann über die Kundennummer", async () => {
+  const t = (await call("GET", "/api/billing")).data.templates.find((x) => x.name === "lexoffice");
+  const d = doc("AB-2026-07-0003");
+  d.customer = { ...d.customer, number: "10001", billing: { debtorNumber: "D-77" } };
+  contactsByNumber = { "D-77": [{ id: "c-debitor" }], 10001: [{ id: "c-kunde" }] };
+  searchedNumbers.length = 0;
+  calls.length = 0;
+  const r = await push({ runNo: "AB-2026-07-0003", templateId: t.id, document: d });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(searchedNumbers, ["D-77"]);
+  assert.equal(calls.find((c) => c.url.endsWith("/v1/invoices")).body.address.contactId, "c-debitor");
+  // Debitorennummer drüben unbekannt: weiter mit der Kundennummer.
+  contactsByNumber = { 10001: [{ id: "c-kunde" }] };
+  searchedNumbers.length = 0;
+  const d2 = doc("AB-2026-07-0004");
+  d2.customer = { ...d2.customer, number: "10001", billing: { debtorNumber: "D-78" } };
+  assert.equal((await push({ runNo: "AB-2026-07-0004", templateId: t.id, document: d2 })).status, 200);
+  assert.deepEqual(searchedNumbers, ["D-78", "10001"]);
+  // Mehrere Treffer: Abbruch statt raten.
+  contactsByNumber = { "D-79": [{ id: "a" }, { id: "b" }] };
+  const d3 = doc("AB-2026-07-0005");
+  d3.customer = { ...d3.customer, billing: { debtorNumber: "D-79" } };
+  const r3 = await push({ runNo: "AB-2026-07-0005", templateId: t.id, document: d3 });
+  assert.equal(r3.status, 422);
+  assert.match(r3.data.error, /Mehrere Kontakte/);
+  contactsByNumber = null;
+});
+
+test("R-T2: Storno bei unklarer Übertragung gibt einen Hinweis und sperrt eine spätere Übertragung", async () => {
+  const t = (await call("GET", "/api/billing")).data.templates.find((x) => x.name === "lexoffice");
+  failInvoice = true;
+  const unclear = await push({ runNo: "AB-2026-07-0006", templateId: t.id, document: doc("AB-2026-07-0006") });
+  failInvoice = false;
+  assert.equal(unclear.status, 504);
+  const c = await call("POST", "/api/internal/billing/cancel", { body: { runNo: "AB-2026-07-0006" }, headers: PUSH_AUTH });
+  assert.equal(c.status, 200);
+  assert.equal(c.data.deleted, false);
+  assert.equal(c.data.manual, true);
+  assert.match(c.data.hint, /nach AB-2026-07-0006 suchen/);
+  const again = await push({ runNo: "AB-2026-07-0006", templateId: t.id, document: doc("AB-2026-07-0006") });
+  assert.equal(again.status, 409);
+  assert.match(again.data.error, /storniert/);
 });

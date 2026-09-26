@@ -625,6 +625,14 @@ function createApp() {
   function purgeWithAttachments(adapter) {
     return {
       ...adapter,
+      // Zusammenführung (Re-Audit R2, Bug 11): Abrechnungsläufe ziehen zum Zielkunden mit — nicht
+      // über CUSTOMER_REFS (der Purge würde sie sonst löschen), sondern hier (lib/billing.js).
+      remapRefs(fromLocalId, toLocalId) {
+        db.transaction(() => {
+          adapter.remapRefs(fromLocalId, toLocalId);
+          BILLING.remapCustomer(db, fromLocalId, toLocalId);
+        })();
+      },
       purge(localId) {
         // Abrechnungsläufe: nur Entwürfe gehen mit, festgeschriebene bleiben als Snapshot (GoBD).
         BILLING.purgeDraftsOf(db, localId);

@@ -203,6 +203,12 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
 
   // P2: festgeschriebenen Lauf als Rechnungsentwurf übertragen (lexoffice/sevDesk über settings).
   // Doppelt ist ausgeschlossen: hier über den Status, in settings über die Laufnummer.
+  // Re-Audit R2 (Bug 8, Paket R-T2): Übertragen und Storno schließen sich aus. Die Sperre
+  // push_started_at wird atomar VOR dem Aufruf an settings gesetzt (lib/billing.js PUSH_LOCK_MS);
+  // solange gilt Storno 409. Ist der Ausgang unklar (Zeitüberschreitung, 5xx), bleibt die Sperre
+  // bis zu ihrem Ablauf stehen. Wurde der Lauf trotzdem storniert, bevor die Antwort kam (Sperre
+  // abgelaufen), wird die externe Kennung gespeichert und der Entwurf drüben sofort wieder
+  // gelöscht bzw. ein Hinweis zum Stornieren von Hand gegeben — nie ein stiller verwaister Beleg.
   app.post("/api/billing/runs/:id/push", async (req, res) => {
     const run = getRun(req.params.id);
     if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
@@ -212,11 +218,41 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     if (!templateId) return res.status(400).json({ error: "Bitte eine Vorlage (lexoffice oder sevDesk) wählen" });
     if (!templates || !templates.push) return res.status(503).json({ error: "Übertragen ist nicht eingerichtet" });
     const u = authUser(req);
-    const r = await templates.push(B.snapshotOf(run), { templateId, actor: u.username });
-    if (r.error) return res.status(r.status || 502).json({ error: r.error });
-    db.prepare("UPDATE billing_runs SET status = 'uebertragen', external_id = ?, external_url = ?, transferred_by = ?, transferred_at = ?, updated_at = ? WHERE id = ? AND status = 'festgeschrieben'")
-      .run(r.externalId, r.externalUrl || null, u.username || null, Date.now(), Date.now(), run.id);
-    res.json({ ...B.runRow(db, getRun(run.id), { withItems: true }), demo: !!r.demo });
+    const started = Date.now();
+    const lock = db.prepare(
+      "UPDATE billing_runs SET push_started_at = ?, push_started_by = ?, updated_at = ? WHERE id = ? AND status = 'festgeschrieben' AND (push_started_at IS NULL OR push_started_at < ?)"
+    ).run(started, u.username || null, started, run.id, started - B.PUSH_LOCK_MS);
+    if (lock.changes !== 1) return res.status(409).json({ error: "Die Übertragung läuft bereits. Bitte einen Moment warten und die Seite neu laden.", code: "wird_uebertragen" });
+    const unlock = () => db.prepare("UPDATE billing_runs SET push_started_at = NULL, push_started_by = NULL WHERE id = ? AND push_started_at = ?").run(run.id, started);
+    let r;
+    try {
+      r = await templates.push(B.snapshotOf(run), { templateId, actor: u.username });
+    } catch (err) {
+      r = { status: 502, error: err.message, unclear: true };
+    }
+    // settings kennt den Lauf schon als übertragen (z. B. nach einer Zeitüberschreitung hier):
+    // dann die dort gespeicherte Kennung übernehmen statt 409 ohne Kennung.
+    if (r.error && r.status === 409 && r.externalId) r = { externalId: r.externalId, externalUrl: r.externalUrl || null, recovered: true };
+    if (r.error) {
+      if (!r.unclear) unlock();
+      return res.status(r.status || 502).json({ error: r.error, ...(r.unclear ? { code: "unklar" } : {}) });
+    }
+    const now = Date.now();
+    const done = db.prepare(
+      `UPDATE billing_runs SET status = 'uebertragen', external_id = ?, external_url = ?, transferred_by = ?, transferred_at = ?, push_started_at = NULL, push_started_by = NULL, updated_at = ?
+        WHERE id = ? AND status = 'festgeschrieben'`
+    ).run(r.externalId, r.externalUrl || null, u.username || null, now, now, run.id);
+    if (done.changes !== 1) {
+      // Inzwischen storniert: Kennung festhalten, Entwurf drüben zurücknehmen.
+      db.prepare("UPDATE billing_runs SET external_id = ?, external_url = ?, transferred_by = ?, transferred_at = ?, push_started_at = NULL, push_started_by = NULL, updated_at = ? WHERE id = ?")
+        .run(r.externalId, r.externalUrl || null, u.username || null, now, now, run.id);
+      const remote = templates.cancelPush ? await templates.cancelPush(run.run_no).catch(() => null) : null;
+      const hint = remote && remote.deleted
+        ? `Der Lauf wurde während der Übertragung storniert. Der dabei angelegte Rechnungsentwurf ${r.externalId} wurde wieder gelöscht.`
+        : `Der Lauf wurde während der Übertragung storniert. Bitte den Rechnungsentwurf ${r.externalId} im Buchhaltungssystem löschen bzw. stornieren.`;
+      return res.status(409).json({ ...B.runRow(db, getRun(run.id), { withItems: true }), error: hint, hint, code: "storniert_waehrend_uebertragung" });
+    }
+    res.json({ ...B.runRow(db, getRun(run.id), { withItems: true }), demo: !!r.demo, recovered: !!r.recovered });
   });
 
   app.post("/api/billing/runs/:id/cancel", async (req, res) => {
@@ -229,11 +265,17 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
       return fail(res, err);
     }
     let hint = null;
-    if (result.wasTransferred) {
+    // Übertragen — oder eine Übertragung mit unklarem Ausgang (abgelaufene Sperre): settings
+    // entfernt den Entwurf drüben (sevDesk, Demo) oder sagt, was von Hand zu tun ist.
+    if (result.wasTransferred || result.pushAttempted) {
       const remote = templates && templates.cancelPush ? await templates.cancelPush(run.run_no).catch(() => null) : null;
-      hint = remote && remote.deleted
-        ? "Der Rechnungsentwurf im Buchhaltungssystem wurde gelöscht."
-        : `Bitte den Beleg${result.externalId ? ` ${result.externalId}` : ""} im Buchhaltungssystem stornieren — ein übertragener Beleg wird dort nicht automatisch entfernt.`;
+      if (remote && remote.deleted) hint = "Der Rechnungsentwurf im Buchhaltungssystem wurde gelöscht.";
+      else if (remote && remote.hint) hint = remote.hint;
+      else if (result.wasTransferred || (remote && remote.manual)) {
+        hint = `Bitte den Beleg${result.externalId ? ` ${result.externalId}` : ` zu ${run.run_no}`} im Buchhaltungssystem stornieren — ein übertragener Beleg wird dort nicht automatisch entfernt.`;
+      } else if (!remote) {
+        hint = `Die Übertragung von ${run.run_no} war nicht abgeschlossen und die Einstellungen sind gerade nicht erreichbar. Bitte im Buchhaltungssystem nach ${run.run_no} suchen und einen dort angelegten Entwurf löschen.`;
+      }
     }
     res.json({ ...B.runRow(db, getRun(run.id), { withItems: true }), hint });
   });
@@ -266,7 +308,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
       if (out) file = out;
     }
     if (!file) return res.status(400).json({ error: "Unbekanntes Format" });
-    db.prepare("UPDATE billing_runs SET exported_at = ?, exported_by = ? WHERE id = ?").run(Date.now(), u.username || null, run.id);
+    db.prepare("UPDATE billing_runs SET exported_at = ?, exported_by = ?, last_export_format = ? WHERE id = ?").run(Date.now(), u.username || null, format, run.id);
     sendAsAttachment(res, file.name, file.type);
     res.send(file.body);
   });
