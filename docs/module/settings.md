@@ -124,8 +124,25 @@ einschränkende Rolle darf sich durch einen Ausfall nicht öffnen; die zuletzt b
 genau das, was der Nutzer vor dem Ausfall durfte, und eine Rücknahme wirkt spätestens nach der
 begrenzten Lebensdauer. Wirkung gesperrt: customers und tickets antworten auf ändernde Anfragen mit
 **503** und Klartext, doku zeigt nur lesend ohne Passwörter und RMM, know-Portalbereiche nur für den
-Ersteller. Ohne Benutzernamen ebenfalls gesperrt. Nur ohne konfiguriertes Geheimnis (Entwicklung,
-Tests) gelten weiter die Standardrechte. Administratoren prüfen die Apps vorher selbst.
+Ersteller. Ohne Benutzernamen ebenfalls gesperrt. Ohne konfiguriertes Geheimnis gelten die
+Standardrechte nur noch in Entwicklung und Tests; in Produktion (`STACK_ENV=production` — der
+Compose-Anker `branding-env` setzt es für jede App —, `NODE_ENV=production` oder
+`STACK_PERMS_STRICT=1`) ist auch das gesperrt (`reason: kein-secret`), mit Fehlerlog beim Start
+(Re-Audit R2, R-S2). `scripts/test/stack-perms-env.test.js` prüft in der CI, dass jede App mit
+stack-perms in Compose `SETTINGS_INTERNAL_SECRET` oder `SETTINGS_PERMS_SECRET` hat.
+Administratoren prüfen die Apps vorher selbst.
+
+### Buchhaltungsweg (Re-Audit R2, R-S1)
+`POST /api/internal/billing/push|cancel` nehmen nur `BILLING_PUSH_SECRET` (timing-safe, auch
+`/push/` und Großschreibung am selben Gate) — nicht mehr `SETTINGS_INTERNAL_SECRET`; leer = 403.
+Beleg-Prüfung vor jedem Netzaufruf: Laufnummer, Positionen, Nettosumme = Summe der Positionen.
+Kontaktsuche: hinterlegte Kontakt-Id, sonst Debitorennummer, dann Kundennummer (mehrere Treffer =
+Abbruch). Storno einer unklaren oder laufenden Übertragung markiert die Laufnummer als storniert
+(kein späteres Übertragen) und gibt den Hinweis, drüben nach der Laufnummer zu suchen. Steuerfall
+(R-C1): lexoffice `taxType` `externalService13b` (EU-Reverse-Charge) bzw.
+`thirdPartyCountryService` (Drittland), sevDesk `eu`/`noteu` — mit echten Sandbox-Zugängen noch
+zu prüfen. DATEV-Vorlage: Erlöskonten zusätzlich je Steuerfall (`revenueAccounts.eu_reverse_charge`,
+`.drittland`, Vorgabe SKR03 8336/8338).
 
 ### Katalog-Erweiterungen einordnen (seit 2026-09-26)
 
@@ -177,7 +194,7 @@ andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `PORTAL_API_SECRET` (K
 `reply-notify`, ausgelöst von tickets), `PORTAL_INVITE_SECRET` (nur `invite-mail`, ausgelöst von
 customers), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 (Mail-Eingang an tickets), `AUTHENTIK_SETTINGS_TOKEN`/`AUTHENTIK_API_URL` (Benutzerverwaltung),
-`M365_SYNC_SECRET` (nur `/api/internal/m365/*`, nur doku), `PERMS_READ_SECRET` (nur `GET /api/internal/permissions`, nur pass), `M365_DEMO` (1 = Microsoft-365-Demo-Daten), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
+`M365_SYNC_SECRET` (nur `/api/internal/m365/*`, nur doku), `PERMS_READ_SECRET` (nur `GET /api/internal/permissions`, nur pass), `BILLING_PUSH_SECRET` (nur `POST /api/internal/billing/push|cancel`, nur tickets; leer = zu), `M365_DEMO` (1 = Microsoft-365-Demo-Daten), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
 
 ## Datenhaltung und Backup
 

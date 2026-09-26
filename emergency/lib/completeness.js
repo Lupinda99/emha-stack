@@ -47,10 +47,14 @@ function computeCompleteness({ contacts = [], systems = [], scenarios = [], meta
   }
   items.push({ key: "valid_until", label: "Gültig bis liegt in der Zukunft", ok: validUntilInFuture(meta && meta.valid_until, now) });
   if (release) {
+    // Re-Audit R3 E-R1: eine übernommene Alt-Freigabe (legacy) hat niemand geprüft — erst eine
+    // echte Freigabe erfüllt den Punkt.
     items.push({
       key: "release_current",
-      label: release.released ? "Freigegebene Fassung entspricht dem aktuellen Stand" : "Handbuch freigegeben",
-      ok: !!(release.released && release.current),
+      label: release.legacy
+        ? "Handbuch einmal echt freigegeben (übernommene Fassung ist nicht geprüft)"
+        : release.released ? "Freigegebene Fassung entspricht dem aktuellen Stand" : "Handbuch freigegeben",
+      ok: !!(release.released && release.current && !release.legacy),
     });
   } else {
     items.push({ key: "approved_by", label: "Freigegeben durch ist gesetzt", ok: hasText(meta && meta.approved_by) });

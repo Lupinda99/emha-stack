@@ -194,13 +194,26 @@ externe ID `monitor:<id>`, Schwere kritisch, Deep-Link auf den Monitor, Kunde ü
 - Keine Meldung im **Wartungsfenster** (dort gibt es keinen Wechsel) und keine für
   **Folgestörungen** — weder beim Auftreten noch bei der Erholung; die Störung des Eltern-Monitors
   trägt das Ticket.
+- **Re-Audit R3 S-R1:** Wartung vererbt sich über „hängt ab von" (`ancestorInMaintenance`,
+  `inMaintenanceWithParents` im Scheduler und bei Eskalationen): Kinder eines Monitors im Fenster
+  wechseln nicht, zählen nicht für die Verfügbarkeit und eskalieren nicht.
+- **Folge-Markierung lösen** (`releaseConsequences`, im Takt): offener Folge-Vorfall, dessen Kette
+  nicht mehr gestört und nicht in Wartung ist, und der seit der Erholung des Eltern-Monitors
+  mindestens `retries_before_down` weitere Fehlprüfungen hatte → `incidents.consequence_released_at`
+  (Migration 13), Änderungslog „Folge aufgehoben — Alarm nachgeholt" (`consequence_released`), Mail,
+  Kanal-Alarm und `firing`; die spätere Erholung meldet wieder `up`/`resolved`.
+- „Ticket anlegen bei Störung" an einem gerade gestörten Monitor einschalten (PUT) meldet sofort
+  `firing` (nicht für ungelöste Folgen, nicht in Wartung).
 - Dedupe, Sturmschutz und Priorität macht tickets. Die Antwort (Nummer + Link) steht danach am
   Monitor (`ticket_ref`, `ticket_url`) und in der Alarmkarte als Link; ein von Hand gesetzter
   Ticketbezug löscht den Link.
 - Jede Meldung steht im Änderungslog (Art „Ticket (automatisch)“), auch ein Fehlschlag; der
-  Prüflauf läuft weiter. Vorübergehende Fehler (Netz, 5xx, 429) landen in `ticket_outbox` und
-  werden im Prüftakt mit Backoff (30 s … 1 h, max. 20 Versuche) wiederholt; je Monitor höchstens
-  eine wartende Meldung, eine neuere ersetzt sie und überholt sie nie. PUT ohne `createTicket` (z. B. Pausieren) lässt den Schalter stehen.
+  Prüflauf läuft weiter. Vorübergehende Fehler (Netz, 5xx, 429) landen seit Migration 13 in der
+  Warteschlange `ticket_outbox_queue` (mehrere Zeilen je externer ID, Reihenfolge bleibt; die alte
+  `ticket_outbox` bleibt leer stehen) und werden im Prüftakt mit Backoff (30 s … 1 h, max. 20
+  Versuche) wiederholt — je ID nur die älteste, danach die nächste im selben Lauf. Ein späteres
+  `resolved` reiht sich hinter ein wartendes `firing` (Re-Audit R3 S-R1), nur gleicher Zustand
+  ersetzt den Inhalt der letzten wartenden Meldung; neue Meldungen überholen wartende nie. PUT ohne `createTicket` (z. B. Pausieren) lässt den Schalter stehen.
 - Tests: `test/ticket-alerts.test.js`.
 
 ### Wartungsfenster, Störungsmeldungen, Statusseiten, Berichte

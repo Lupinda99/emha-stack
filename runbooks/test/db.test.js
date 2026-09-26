@@ -6,7 +6,7 @@ const path = require("path");
 
 process.env.RUNBOOKS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "runbooks-db-"));
 
-const { openDb, migrate, MIGRATIONS, getDb } = require("../lib/db");
+const { openDb, migrate, MIGRATIONS, getDb, withPurgeMarker } = require("../lib/db");
 const { sqliteAdapter } = require("../lib/customers-sync");
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -177,12 +177,47 @@ test("Migration v7: audit_log bekommt customer_id (Altbestand über run_id), ist
   assert.throws(() => db.prepare("DELETE FROM audit_log WHERE id = ?").run(tplEv), /endgültigen Löschen/, "ohne Kundenbezug: kein Löschen");
 
   // Zusammenführen hängt nur customer_id um — erlaubt.
-  const adapter = sqliteAdapter(db, { table: "customers", refs: [["runs", "customer_id"], ["audit_log", "customer_id"]] });
+  const adapter = withPurgeMarker(db, sqliteAdapter(db, { table: "customers", refs: [["runs", "customer_id"], ["audit_log", "customer_id"]] }));
   adapter.remapRefs(cust, other);
   assert.equal(db.prepare("SELECT customer_id FROM audit_log WHERE id = ?").get(ev).customer_id, other);
-  // Endgültiges Löschen eines Kunden im Papierkorb nimmt das Protokoll mit.
+  // Re-Audit R3 R-R1: Papierkorb (active = 0) allein erlaubt KEIN Löschen mehr.
   db.prepare("UPDATE customers SET active = 0 WHERE id = ?").run(other);
+  assert.throws(() => db.prepare("DELETE FROM audit_log WHERE id = ?").run(ev), /endgültigen Löschen/, "Papierkorb: kein Löschen");
+  // Endgültiges Löschen (Purge mit Merker) nimmt das Protokoll mit; der Merker bleibt nicht stehen.
   adapter.purge(other);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM customer_purge").get().n, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE id = ?").get(ev).n, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE id = ?").get(tplEv).n, 1);
+});
+
+test("Migration v9 (Re-Audit R3 R-R1): sichtbare Nachweise an den Abschlussstand gebunden, sonst ausgeblendet", () => {
+  const db = openDb(":memory:");
+  for (const step of MIGRATIONS.filter((m) => m.version <= 8)) step.up(db);
+  db.prepare("INSERT INTO schema_version (version) VALUES (8)").run();
+  const now = Date.now();
+  const tpl = db.prepare("INSERT INTO templates (name, steps_json, created_at, updated_at) VALUES ('t', '[]', ?, ?)").run(now, now).lastInsertRowid;
+  const cust = db.prepare("INSERT INTO customers (name, created_at) VALUES ('K', ?)").run(now).lastInsertRowid;
+  const mkRun = (status) =>
+    db.prepare("INSERT INTO runs (template_id, template_version, customer_id, title, created_at, status, portal_visible, portal_ref) VALUES (?, 1, ?, 'Live-Titel', ?, ?, 1, ?)")
+      .run(tpl, cust, now, status, `ref-${status}-${Math.random()}`).lastInsertRowid;
+  const withSnap = mkRun("erledigt");
+  const completion = { sha256: "a".repeat(64), snapshot: { run: { title: "Festgeschrieben", completedAt: now }, steps: [{ position: 1, title: "S1", done: true, doneAt: now, note: "INTERN" }] } };
+  db.prepare("INSERT INTO audit_log (run_id, entity, action, after_json, at, customer_id) VALUES (?, 'run', 'run_completed', ?, ?, ?)").run(withSnap, JSON.stringify(completion), now, cust);
+  const noSnap = mkRun("erledigt");
+  const reopened = mkRun("in_arbeit");
+
+  assert.equal(migrate(db), LATEST_VERSION);
+  const a = db.prepare("SELECT * FROM runs WHERE id = ?").get(withSnap);
+  assert.equal(a.portal_visible, 1);
+  assert.equal(a.portal_sha256, "a".repeat(64));
+  assert.equal(a.portal_released_by, "übernommen");
+  const view = JSON.parse(a.portal_snapshot);
+  assert.equal(view.title, "Festgeschrieben");
+  assert.ok(!a.portal_snapshot.includes("INTERN"), "keine Notizen in der Kundensicht");
+  assert.equal(db.prepare("SELECT portal_visible FROM runs WHERE id = ?").get(noSnap).portal_visible, 0);
+  assert.equal(db.prepare("SELECT portal_visible FROM runs WHERE id = ?").get(reopened).portal_visible, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'run_portal' AND actor = 'system'").get().n, 3);
+  // Papierkorb (active = 0) erlaubt kein Löschen des Protokolls, ein fehlender Kunde schon.
+  db.prepare("UPDATE customers SET active = 0 WHERE id = ?").run(cust);
+  assert.throws(() => db.prepare("DELETE FROM audit_log WHERE customer_id = ?").run(cust), /endgültigen Löschen/);
 });

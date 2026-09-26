@@ -19,7 +19,7 @@ delete process.env.SETTINGS_INTERNAL_SECRET;
 delete process.env.STATUS_SMTP_HOST;
 
 const { getDb } = require("../lib/db");
-const { evaluateMonitor } = require("../lib/scheduler");
+const { evaluateMonitor, releaseConsequences } = require("../lib/scheduler");
 const ticketAlerts = require("../lib/ticket-alerts");
 const { createApp } = require("../server");
 
@@ -115,7 +115,7 @@ test("Folgestörung (Eltern-Monitor gestört): keine Meldung, auch nicht bei der
   assert.equal(calls.length, 0);
 });
 
-test("tickets nicht erreichbar: Outbox, Wiederholung mit Backoff, neuere Meldung ersetzt die ältere", async () => {
+test("tickets nicht erreichbar: Warteschlange, Wiederholung mit Backoff, Reihenfolge bleibt (resolved verschluckt firing nicht)", async () => {
   const ok = reply;
   reply = new Error("connect ECONNREFUSED");
   const id = insertMonitor("Unerreichbar");
@@ -125,7 +125,8 @@ test("tickets nicht erreichbar: Outbox, Wiederholung mit Backoff, neuere Meldung
   const log = db.prepare("SELECT success, detail FROM alert_log WHERE monitor_id = ? AND kind = 'ticket_auto'").get(id);
   assert.equal(log.success, 0);
   assert.match(log.detail, /ECONNREFUSED/);
-  let box = db.prepare("SELECT * FROM ticket_outbox WHERE external_id = ?").get(`monitor:${id}`);
+  const head = () => db.prepare("SELECT * FROM ticket_outbox_queue WHERE external_id = ? ORDER BY id ASC").all(`monitor:${id}`);
+  let box = head()[0];
   assert.equal(box.state, "firing");
   assert.equal(box.attempts, 1);
   assert.equal(box.next_at, t0 + ticketAlerts.backoffMs(1));
@@ -135,22 +136,21 @@ test("tickets nicht erreichbar: Outbox, Wiederholung mit Backoff, neuere Meldung
   assert.equal(calls.length, 1);
   await ticketAlerts.retryPending(db, box.next_at);
   assert.equal(calls.length, 2);
-  box = db.prepare("SELECT * FROM ticket_outbox WHERE external_id = ?").get(`monitor:${id}`);
+  box = head()[0];
   assert.equal(box.attempts, 2);
 
-  // Erholung, während noch eine Meldung wartet: reiht sich ein (ersetzt), sendet nicht vorbei.
+  // Re-Audit R3 S-R1: Erholung, während noch firing wartet — reiht sich DAHINTER ein, ersetzt nicht.
   beat(id);
   await evaluateMonitor(db, { id }, Date.now(), []);
   assert.equal(calls.length, 2, "kein Überholen der wartenden Meldung");
-  box = db.prepare("SELECT * FROM ticket_outbox WHERE external_id = ?").get(`monitor:${id}`);
-  assert.equal(box.state, "resolved");
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_outbox WHERE external_id = ?").get(`monitor:${id}`).n, 1);
+  assert.deepEqual(head().map((r) => r.state), ["firing", "resolved"]);
+  assert.equal(head()[0].attempts, 2, "die wartende firing-Meldung behält ihren Takt");
 
-  // tickets wieder da: Zustellung, Outbox leer.
+  // tickets wieder da: erst firing (Ticket entsteht), dann resolved — im selben Lauf, in Reihenfolge.
   reply = ok;
-  assert.equal(await ticketAlerts.retryPending(db, Date.now() + 10), 1);
-  assert.equal(calls[calls.length - 1].body.state, "resolved");
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_outbox").get().n, 0);
+  assert.equal(await ticketAlerts.retryPending(db, Date.now() + ticketAlerts.backoffMs(3)), 2);
+  assert.deepEqual(calls.slice(-2).map((c) => c.body.state), ["firing", "resolved"]);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_outbox_queue").get().n, 0);
 });
 
 test("Ablehnung (4xx) wird nicht wiederholt", async () => {
@@ -158,7 +158,7 @@ test("Ablehnung (4xx) wird nicht wiederholt", async () => {
   reply = { status: 400, body: { error: "title fehlt" } };
   const id = insertMonitor("Abgelehnt");
   await evaluateMonitor(db, { id }, Date.now(), []);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_outbox").get().n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_outbox_queue").get().n, 0);
   assert.match(db.prepare("SELECT detail FROM alert_log WHERE monitor_id = ? AND kind = 'ticket_auto'").get(id).detail, /abgelehnt.*title fehlt/);
   reply = ok;
 });
@@ -204,4 +204,101 @@ test("Routen: createTicket anlegen, beim Pausieren erhalten, ungültig → 400; 
   } finally {
     server.close();
   }
+});
+
+// --- Re-Audit R3 S-R1: Abhängigkeiten, Wartung, Einschalten bei offener Störung -------------------
+
+test("S-R1: Kind bleibt gestört, Eltern-Monitor erholt sich → Folge-Markierung gelöst, Alarm + Ticket nachgeholt", async () => {
+  const parent = insertMonitor("Firewall S-R1", { createTicket: 0, kind: "internal" });
+  db.prepare("UPDATE monitor_state SET state = 'down', last_change_at = ? WHERE monitor_id = ?").run(Date.now() - 600000, parent);
+  const child = insertMonitor("Server S-R1", { dependsOnId: parent });
+  const t0 = Date.now() - 300000;
+  await evaluateMonitor(db, { id: child }, t0, []);
+  assert.equal(calls.length, 0, "beim Öffnen Folge — still");
+  const inc = db.prepare("SELECT * FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL").get(child);
+  assert.equal(inc.consequence_of_id, parent);
+
+  // Eltern-Monitor wieder da; noch keine Prüfung des Kinds danach → noch nichts.
+  const tUp = Date.now() - 120000;
+  db.prepare("UPDATE monitor_state SET state = 'up', last_change_at = ? WHERE monitor_id = ?").run(tUp, parent);
+  assert.deepEqual(await releaseConsequences(db, Date.now(), []), []);
+  assert.equal(calls.length, 0);
+
+  // Kind prüft danach weiter fehlerhaft (kein Zustandswechsel) → im Takt gelöst und gemeldet.
+  await evaluateMonitor(db, { id: child }, tUp + 60000, []);
+  assert.equal(calls.length, 0, "kein Wechsel, also nichts aus evaluateMonitor");
+  assert.deepEqual(await releaseConsequences(db, Date.now(), []), [child]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.state, "firing");
+  assert.match(calls[0].body.text, /Firewall S-R1/);
+  assert.ok(db.prepare("SELECT consequence_released_at FROM incidents WHERE id = ?").get(inc.id).consequence_released_at);
+  assert.ok(db.prepare("SELECT 1 FROM alert_log WHERE monitor_id = ? AND kind = 'consequence_released'").get(child));
+  assert.deepEqual(await releaseConsequences(db, Date.now(), []), [], "nur einmal");
+
+  // Erholung des Kinds wird jetzt wieder gemeldet (resolved).
+  beat(child);
+  await evaluateMonitor(db, { id: child }, Date.now(), []);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.state, "resolved");
+});
+
+test("S-R1: Wartung am Eltern-Monitor gilt für abhängige — kein Wechsel, kein Ticket", async () => {
+  const parent = insertMonitor("Firewall Patchday", { createTicket: 0, kind: "internal" });
+  const child = insertMonitor("Server Patchday", { dependsOnId: parent });
+  const grandchild = insertMonitor("Dienst Patchday", { dependsOnId: child });
+  const now = Date.now();
+  const windows = [{ monitorId: parent, customerId: null, kind: "once", startTs: now - 60000, endTs: now + 60000 }];
+  await evaluateMonitor(db, { id: child }, now, windows);
+  await evaluateMonitor(db, { id: grandchild }, now, windows);
+  assert.equal(calls.length, 0);
+  assert.notEqual(db.prepare("SELECT state FROM monitor_state WHERE monitor_id = ?").get(child).state, "down");
+  assert.equal(db.prepare("SELECT counted FROM checks_raw WHERE monitor_id = ? ORDER BY id DESC").get(child).counted, 0, "zählt nicht für die Verfügbarkeit");
+  // Nach dem Fenster: normal.
+  await evaluateMonitor(db, { id: child }, now + 120000, windows);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.state, "firing");
+});
+
+test("S-R1: „Ticket anlegen“ auf einem gestörten Monitor einschalten meldet sofort", async () => {
+  const id = insertMonitor("Später eingeschaltet", { createTicket: 0 });
+  await evaluateMonitor(db, { id }, Date.now(), []);
+  assert.equal(db.prepare("SELECT state FROM monitor_state WHERE monitor_id = ?").get(id).state, "down");
+  assert.equal(calls.length, 0);
+  const app = createApp();
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const headers = { "Content-Type": "application/json", "X-Internal-Auth": "app-secret", "X-Authentik-Groups": "admins", "X-Authentik-Username": "moh" };
+  try {
+    const m = await (await fetch(`${base}/api/monitors/${id}`, { headers })).json();
+    const put = await fetch(`${base}/api/monitors/${id}`, {
+      method: "PUT", headers,
+      body: JSON.stringify({ name: m.name, customerId: m.customerId ?? null, config: m.config, intervalSeconds: 300, retriesBeforeDown: 1, createTicket: true }),
+    });
+    assert.equal(put.status, 200, await put.text());
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.state, "firing");
+    assert.equal(calls[0].body.externalId, `monitor:${id}`);
+  } finally {
+    server.close();
+  }
+});
+
+test("S-R1: Migration 13 zieht wartende Outbox-Zeilen in die Warteschlange um", () => {
+  const Database = require("better-sqlite3");
+  const { migrate, MIGRATIONS } = require("../lib/db");
+  const mem = new Database(":memory:");
+  mem.exec("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)");
+  mem.prepare("INSERT INTO schema_version (version) VALUES (13)").run(); // Stand „bis 12“
+  migrate(mem);
+  const now = Date.now();
+  const mid = mem.prepare("INSERT INTO monitors (kind, name, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at) VALUES ('http', 'm', 'https://x', '{}', 60, 1, 1, 0, 0, ?, ?)").run(now, now).lastInsertRowid;
+  mem.prepare("INSERT INTO ticket_outbox (external_id, monitor_id, state, event_at, attempts, next_at, created_at) VALUES (?, ?, 'firing', ?, 2, ?, ?)").run(`monitor:${mid}`, mid, now, now, now);
+  MIGRATIONS.find((m) => m.version === 13).up(mem);
+  const q = mem.prepare("SELECT * FROM ticket_outbox_queue").all();
+  assert.equal(q.length, 1);
+  assert.equal(q[0].state, "firing");
+  assert.equal(q[0].attempts, 2);
+  assert.equal(mem.prepare("SELECT COUNT(*) AS n FROM ticket_outbox").get().n, 0);
+  assert.ok(mem.prepare("PRAGMA table_info(incidents)").all().some((c) => c.name === "consequence_released_at"));
 });

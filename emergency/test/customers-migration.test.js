@@ -36,7 +36,7 @@ test("migrate() ist idempotent und ergänzt central_id/number/active/central_ver
   assert.equal(row.central_id, null);
 
   const versions = db.prepare("SELECT version FROM schema_version ORDER BY version").all().map((r) => r.version);
-  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7]);
 });
 
 // Migration 3 (Paket K, 2026-09-24): source_key/source_url an contacts/systems, plus

@@ -296,7 +296,84 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Re-Audit R3 R-R1 (2026-09-26): Portal-Freigabe an eine festgeschriebene Fassung binden und den
+  // Lösch-Schutz des Protokolls schärfen. Rein additiv (neue Spalten/Tabelle, Trigger ersetzt).
+  //   - runs.portal_snapshot: Kundensicht aus dem run_completed-Snapshot zum Zeitpunkt der Freigabe
+  //     (lib/portal-nachweis.js portalFromCompletion), portal_sha256 dessen Prüfsumme,
+  //     portal_released_at/_by wer wann freigegeben hat. Das Portal liest nur diese Kopie.
+  //   - Bestand: sichtbare, aber nicht mehr erledigte Durchläufe verlieren den Schalter (sonst
+  //     erschienen sie nach erneutem Abschluss ungeprüft wieder). Sichtbare erledigte übernehmen den
+  //     letzten festgeschriebenen Abschlussstand; ohne einen solchen (Abschluss vor dem Protokoll)
+  //     werden sie ausgeblendet — beides mit Protokollzeile.
+  //   - customer_purge: Merker „dieser Kunde wird gerade endgültig gelöscht“ (server.js setzt ihn in
+  //     der Purge-Transaktion). Der Lösch-Trigger erlaubt das Löschen von Protokollzeilen nur noch,
+  //     wenn der Kunde fehlt oder gerade endgültig gelöscht wird — NICHT schon im Papierkorb
+  //     (active = 0), wie bisher.
+  {
+    version: 9,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN portal_snapshot TEXT;
+        ALTER TABLE runs ADD COLUMN portal_sha256 TEXT;
+        ALTER TABLE runs ADD COLUMN portal_released_at INTEGER;
+        ALTER TABLE runs ADD COLUMN portal_released_by TEXT;
+        CREATE TABLE IF NOT EXISTS customer_purge (customer_id INTEGER PRIMARY KEY, at INTEGER NOT NULL);
+        DROP TRIGGER IF EXISTS audit_log_no_delete;
+        CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+        WHEN OLD.customer_id IS NULL
+          OR (EXISTS (SELECT 1 FROM customers WHERE id = OLD.customer_id)
+              AND NOT EXISTS (SELECT 1 FROM customer_purge WHERE customer_id = OLD.customer_id))
+        BEGIN SELECT RAISE(ABORT, 'audit_log: Löschen nur beim endgültigen Löschen des Kunden'); END;
+      `);
+      const { portalFromCompletion } = require("./portal-nachweis");
+      const now = Date.now();
+      const lastCompleted = db.prepare(
+        "SELECT after_json FROM audit_log WHERE run_id = ? AND action = 'run_completed' ORDER BY at DESC, id DESC LIMIT 1"
+      );
+      const release = db.prepare(
+        "UPDATE runs SET portal_snapshot = ?, portal_sha256 = ?, portal_released_at = ?, portal_released_by = 'übernommen' WHERE id = ?"
+      );
+      const hide = db.prepare("UPDATE runs SET portal_visible = 0 WHERE id = ?");
+      const log = db.prepare(
+        `INSERT INTO audit_log (run_id, entity, entity_id, action, reason, before_json, after_json, actor, at, customer_id)
+         VALUES (?, 'run', ?, 'run_portal', ?, '{"portalVisible":true}', ?, 'system', ?, ?)`
+      );
+      for (const r of db.prepare("SELECT id, status, customer_id FROM runs WHERE portal_visible = 1").all()) {
+        let completion = null;
+        try {
+          completion = JSON.parse((lastCompleted.get(r.id) || {}).after_json || "null");
+        } catch {
+          completion = null;
+        }
+        if (r.status === "erledigt" && completion && completion.snapshot) {
+          release.run(JSON.stringify(portalFromCompletion(completion)), completion.sha256 || null, now, r.id);
+          log.run(r.id, r.id, "Übernahme: Freigabe an den festgeschriebenen Abschlussstand gebunden", JSON.stringify({ portalVisible: true, sha256: completion.sha256 || null }), now, r.customer_id);
+        } else {
+          hide.run(r.id);
+          const why = r.status === "erledigt"
+            ? "Übernahme: kein festgeschriebener Abschlussstand — für das Kundenportal neu freigeben"
+            : "Übernahme: Durchlauf nicht mehr abgeschlossen — nach Abschluss neu freigeben";
+          log.run(r.id, r.id, why, JSON.stringify({ portalVisible: false }), now, r.customer_id);
+        }
+      }
+    },
+  },
 ];
+
+// Re-Audit R3 R-R1: Protokollzeilen eines Kunden darf nur das ENDGÜLTIGE Löschen entfernen. Der
+// Trigger audit_log_no_delete (Migration 9) lässt es nur zu, solange customer_purge den Kunden
+// führt — der Merker lebt nur innerhalb der Purge-Transaktion (Papierkorb allein reicht nicht).
+// Umhüllt adapter.purge des Kundenstamm-Adapters (lib/customers-sync.js bleibt unverändert).
+function withPurgeMarker(db, adapter) {
+  const purge = adapter.purge.bind(adapter);
+  adapter.purge = (localId) =>
+    db.transaction(() => {
+      db.prepare("INSERT OR REPLACE INTO customer_purge (customer_id, at) VALUES (?, ?)").run(localId, Date.now());
+      purge(localId);
+      db.prepare("DELETE FROM customer_purge WHERE customer_id = ?").run(localId);
+    })();
+  return adapter;
+}
 
 function migrate(db) {
   db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)");
@@ -336,4 +413,4 @@ function getDb() {
   return db;
 }
 
-module.exports = { getDb, migrate, openDb, DATA_DIR, MIGRATIONS };
+module.exports = { getDb, migrate, openDb, DATA_DIR, MIGRATIONS, withPurgeMarker };

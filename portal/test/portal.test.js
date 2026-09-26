@@ -61,14 +61,22 @@ function setupContact({ contactId = "contact-1", customerId = "cust-1", email = 
   return contact;
 }
 
-async function call(method, url, { body, headers = {}, cookie, raw = false } = {}) {
+// Browserbindung des Anmeldelinks (Re-Audit R2, R-P1): der Test-„Browser" merkt sich die Nonce aus
+// POST /api/login und schickt sie mit, wie ein echter Browser. `nonce: null` spielt einen fremden
+// Browser, `nonce: "…"` einen bestimmten.
+let browserNonce = null;
+async function call(method, url, { body, headers = {}, cookie, raw = false, nonce } = {}) {
   // Caddy setzt X-Internal-Auth auf JEDEN Aufruf, der wirklich über den Perimeter kam (Bauregel
   // 13) -- die Tests simulieren genau das, damit sie dasselbe Gate durchlaufen wie ein echter
   // Browser über Caddy. Ein eigener Test unten prüft das Gate selbst (falsches/fehlendes Secret).
   const h = { Accept: "application/json", "X-Internal-Auth": "test", ...headers };
   if (body !== undefined) h["Content-Type"] = "application/json";
-  if (cookie) h.Cookie = `__Host-portal_sid=${cookie}`;
+  const ln = nonce === undefined ? browserNonce : nonce;
+  const cookies = [cookie ? `__Host-portal_sid=${cookie}` : null, ln ? `__Host-portal_ln=${ln}` : null].filter(Boolean);
+  if (cookies.length) h.Cookie = cookies.join("; ");
   const res = await fetch(base + url, { method, headers: h, body: body !== undefined ? JSON.stringify(body) : undefined, redirect: "manual" });
+  const setLn = (res.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]*)/);
+  if (setLn && nonce === undefined) browserNonce = setLn[1] || null;
   if (raw) return res;
   const text = await res.text();
   let data = {};
@@ -1045,4 +1053,66 @@ test("Antwort, die bei tickets einen Folgevorgang anlegt, zählt auch als neuer 
     state.tickets.delete("closed-ref");
   }
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket = 'portal-ticket:contact-1'").get().n, 1);
+});
+
+// --- Re-Audit R2, Paket R-P1: Browserbindung und security.txt ---------------------------------
+
+test("Anmeldelink gilt nur im anfragenden Browser; ein fremder Browser verbraucht ihn nicht", async () => {
+  const login = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" }, raw: true });
+  const set = login.headers.get("set-cookie") || "";
+  assert.match(set, /__Host-portal_ln=[A-Za-z0-9_-]{32,}; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=900/);
+  const mine = set.match(/__Host-portal_ln=([^;]+)/)[1];
+  await waitFor(() => state.sentMail.length > 0);
+  const link = state.sentMail[state.sentMail.length - 1].link;
+  const token = decodeURIComponent(link.split("#t=")[1]);
+  const row = db.prepare("SELECT browser_hash FROM login_tokens WHERE used_at IS NULL ORDER BY id DESC LIMIT 1").get();
+  assert.equal(row.browser_hash, crypto.createHash("sha256").update(mine).digest("hex"));
+  for (const other of [null, "x".repeat(43)]) {
+    const p = await call("POST", "/api/session/preview", { body: { token }, nonce: other });
+    assert.equal(p.status, 401);
+    assert.equal(p.data.code, "anderer-browser");
+    assert.ok(!JSON.stringify(p.data).includes("Petra"), "fremder Browser sieht keinen Namen");
+    const s = await call("POST", "/api/session", { body: { token }, nonce: other });
+    assert.equal(s.status, 401);
+    assert.equal(s.data.code, "anderer-browser");
+  }
+  // Im richtigen Browser geht der Link weiterhin (er wurde nicht verbraucht), die Nonce wird gelöscht.
+  assert.equal((await call("POST", "/api/session/preview", { body: { token }, nonce: mine })).data.name, "Petra Ostermann");
+  const ok = await call("POST", "/api/session", { body: { token }, nonce: mine, raw: true });
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get("set-cookie") || "", /__Host-portal_ln=; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=0/);
+});
+
+test("Unbekannte Adresse bekommt dieselbe Nonce-Antwort (verrät nichts); ungebundene Einladungslinks gelten weiter", async () => {
+  const unknown = await call("POST", "/api/login", { body: { email: "niemand@example.com" }, raw: true, nonce: null });
+  assert.equal(unknown.status, 202);
+  assert.match(unknown.headers.get("set-cookie") || "", /__Host-portal_ln=/);
+  // Token ohne browser_hash (Einladung aus dem Kundenstamm): in jedem Browser einlösbar.
+  const token = "einladung-" + crypto.randomBytes(16).toString("hex");
+  db.prepare("INSERT INTO login_tokens (hash, contact_id, customer_id, email_hash, created_at, expires_at, used_at, browser_hash) VALUES (?, 'contact-1', 'cust-1', ?, ?, ?, NULL, NULL)")
+    .run(crypto.createHash("sha256").update(token).digest("hex"), emailHash("petra@ostermann.example"), Date.now(), Date.now() + 60000);
+  assert.equal((await call("POST", "/api/session", { body: { token }, nonce: null })).status, 200);
+});
+
+test("/.well-known/security.txt: RFC 9116 mit Contact, Expires in der Zukunft, Canonical", async () => {
+  const res = await call("GET", "/.well-known/security.txt", { raw: true });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /^text\/plain/);
+  const text = await res.text();
+  assert.match(text, /^Contact: (mailto:|https:\/\/)\S+$/m);
+  const exp = new Date(text.match(/^Expires: (.+)$/m)[1]);
+  assert.ok(exp.getTime() > Date.now() + 30 * 24 * 3600 * 1000 && exp.getTime() < Date.now() + 366 * 24 * 3600 * 1000, "Expires höchstens ein Jahr (RFC 9116)");
+  assert.match(text, /^Canonical: https:\/\/portal\.example\.test\/\.well-known\/security\.txt$/m);
+  assert.match(text, /^Preferred-Languages: de, en$/m);
+  assert.equal((await call("GET", "/.well-known/security.txt", { raw: true, headers: { "X-Internal-Auth": "falsch" } })).status, 403, "nur über Caddy");
+});
+
+test("ZAP-Baseline-Befunde behoben: kein X-Powered-By, Permissions-Policy, robots.txt sperrt Indexierung", async () => {
+  for (const url of ["/", "/api/public-config", "/robots.txt"]) {
+    const res = await call("GET", url, { raw: true });
+    assert.equal(res.headers.get("x-powered-by"), null, url);
+    assert.match(res.headers.get("permissions-policy") || "", /camera=\(\)/, url);
+  }
+  const robots = await (await call("GET", "/robots.txt", { raw: true })).text();
+  assert.equal(robots, "User-agent: *\nDisallow: /\n");
 });

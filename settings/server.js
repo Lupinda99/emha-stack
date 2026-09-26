@@ -110,6 +110,10 @@ function createApp(options = {}) {
   // CUSTOMERS_INTERNAL_SECRET haben (pass), fragen ihre Rechte mit PERMS_READ_SECRET — öffnet NUR
   // GET /api/internal/permissions. Leer = zu.
   const permsReadSecretOf = () => (options.permsReadSecret !== undefined ? options.permsReadSecret : process.env.PERMS_READ_SECRET || "");
+  // Re-Audit R2, Paket R-S1: Übertragen/Zurücknehmen von Rechnungsentwürfen beim
+  // Buchhaltungsanbieter (POST /api/internal/billing/push|cancel) NUR mit BILLING_PUSH_SECRET, das
+  // allein tickets kennt — vorher genügte SETTINGS_INTERNAL_SECRET (neun Container). Leer = zu.
+  const billingPushSecretOf = () => (options.billingPushSecret !== undefined ? options.billingPushSecret : process.env.BILLING_PUSH_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -140,6 +144,12 @@ function createApp(options = {}) {
     // Vor der allgemeinen Prüfung: hier gilt NUR das eigene Geheimnis, nie SETTINGS_INTERNAL_SECRET.
     if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) {
       if (req.method === "GET" && matches(m365SecretOf())) return next();
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
+    // Dasselbe für den Buchhaltungsweg (R-S1): nur BILLING_PUSH_SECRET, timing-safe (matches).
+    // Auch mit Schrägstrich am Ende (Express routet /push/ auf /push) — sonst ginge es am Gate vorbei.
+    if (/^\/api\/internal\/billing\/(push|cancel)\/*$/.test(p)) {
+      if (req.method === "POST" && matches(billingPushSecretOf())) return next();
       return res.status(403).type("text/plain").send("Forbidden");
     }
     if (matches(internal ? internalSecretOf() : proxySecretOf())) return next();

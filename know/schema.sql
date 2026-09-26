@@ -247,3 +247,20 @@ CREATE TABLE IF NOT EXISTS handbook_portal (
   updated_by TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Re-Audit R3 K-R1 (2026-09-26): festgeschriebene Portal-Fassung. Das Kundenportal liest nur diese
+-- Spalten (lib/customer-portal.js), nie den Arbeitsstand. Befüllt beim Freigeben (PATCH
+-- /api/entries/:id/portal mit visible=true, Recht „know.portal“); Bearbeiten und Wiederherstellen
+-- ändern sie nicht. Rein additiv. Übernahme: bereits sichtbare Einträge bekommen einmalig ihren
+-- jetzigen Stand als Fassung (= genau das, was der Kunde bis zum Update sah), Freigeber „übernommen“.
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS portal_title TEXT;
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS portal_category TEXT;
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS portal_template TEXT;
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS portal_context TEXT;
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS portal_steps JSONB;
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS portal_released_at TIMESTAMPTZ;
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS portal_released_by TEXT;
+UPDATE entries
+   SET portal_title = title, portal_category = category, portal_template = template, portal_context = context,
+       portal_steps = solution_steps, portal_released_at = now(), portal_released_by = 'übernommen'
+ WHERE portal_visible AND portal_released_at IS NULL;

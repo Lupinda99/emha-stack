@@ -38,7 +38,10 @@ Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
    eintragen. Das schreibt den aktuellen Stand als neue Version fest (1.0, 2.0 …) und setzt Version,
    „Freigegeben durch“ und das Prüfdatum. Ändert sich danach etwas, steht beim Kunden
    „geändert seit Freigabe“ mit der Zahl der Änderungen, bis du erneut freigibst. Frühere Fassungen
-   bleiben als PDF abrufbar, so ist belegbar, welche Fassung der Kunde wann bekommen hat.
+   bleiben als PDF abrufbar, so ist belegbar, welche Fassung der Kunde wann bekommen hat. Steht
+   bei einem älteren Handbuch „übernommen, nicht geprüft“, stammt die Fassung aus der Umstellung auf
+   Freigaben (Stand von damals, nie bewusst freigegeben): einmal echt freigeben, erst dann zeigt das
+   Kundenportal etwas. Die Nummer zählt dabei weiter (nach „3.2“ kommt „4.0“).
 
 Die **Vollständigkeits-Prüfliste** (acht Punkte) zeigt, was noch fehlt. Dazu gehört, dass die
 freigegebene Fassung dem aktuellen Stand entspricht. In der Kundenliste steht je Kunde

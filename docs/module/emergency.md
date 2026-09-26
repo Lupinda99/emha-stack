@@ -135,7 +135,14 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
 - Migration 5: Kunden, bei denen vor der Umstellung „Freigegeben durch“ eingetragen war und die noch
   keine Freigabe haben, bekommen einmalig eine Alt-Freigabe (Version und Freigeber aus dem
   gespeicherten Stand, Datum = letzte Prüfung, Bemerkung „übernommen …“, erfasst von „Übernahme“)
-  über den Stand zum Zeitpunkt der Umstellung — ihr Status ist damit „aktuell“.
+  über den Stand zum Zeitpunkt der Umstellung.
+- **Re-Audit R3 E-R1 (Migration 7):** Diese Alt-Freigaben tragen `handbook_releases.legacy = 1`
+  (`released_by = 'Übernahme'`). Sie gehen **nicht** ins Kundenportal (`portalRelease` filtert
+  `legacy = 0`), zählen nicht als „Freigabe aktuell“ (Vollständigkeit) und erscheinen überall als
+  „! Version x übernommen, nicht geprüft — bitte einmal freigeben“ (Status `legacy`, Release-Zeile
+  `legacy`). Die Freigabe-Karte sagt „Kundenportal zeigt nichts, bis einmal echt freigegeben“.
+- Versionszählung (`lib/releases.js` `nextVersionNo`): nächste Freigabe = max(`version_no`,
+  Hauptnummer des Labels) + 1 — nach einer Alt-Freigabe „3.2“ kommt „4.0“, nie wieder „2.0“.
 
 ### Erinnerungen und Änderungsprotokoll (Tiefe-Runde 2026-09-26, E2)
 
@@ -183,8 +190,8 @@ Pfade antworten mit JSON-404, kaputtes JSON mit 400 `{ error: "Ungültige Anfrag
   Recht `emergency.freigeben`, Protokolleintrag Art `portal`, zählt nicht als Inhaltsänderung).
   Migration 6: `handbook_meta.portal_visible`.
 - `/api/internal/portal/notfall` und `/notfall/handbuch.pdf` hinter `PORTAL_API_SECRET` +
-  signiertem Kontext: nur Zugang „alle", Kunde aktiv, Schalter an, **jüngste Freigabe** (nie der
-  Entwurf). Anrufliste mit Feldliste (Rolle, Name, Telefon, Alternativ, Erreichbarkeit, Hauptkontakt),
+  signiertem Kontext: nur Zugang „alle", Kunde aktiv, Schalter an, **jüngste echte Freigabe** (nie
+  der Entwurf, nie eine übernommene Alt-Freigabe). Anrufliste mit Feldliste (Rolle, Name, Telefon, Alternativ, Erreichbarkeit, Hauptkontakt),
   Szenario-Titel; PDF aus dem Snapshot ohne Änderungsprotokoll (`buildHandbookPdf({ withRevisions:
   false })`).
 

@@ -850,6 +850,27 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Re-Audit R2 (Paket tickets-geld-sla), rein additiv:
+  //   tickets.sla_base_at / sla_base_paused_ms (R-T1) — Basis der Lösungsfrist nach einer
+  //     Wiedereröffnung durch den Kunden und die bis dahin angesammelte Pausenzeit. NULL/0 = wie
+  //     bisher ab created_at. Jede Neuberechnung (lib/sla.js slaBaseOf) rechnet darauf.
+  //   billing_runs.push_started_at / push_started_by (R-T2) — Sperre „wird übertragen": gesetzt
+  //     VOR dem Aufruf an settings, solange (höchstens PUSH_LOCK_MS) ist Storno und ein zweites
+  //     Übertragen 409. Bleibt bei unklarem Ausgang stehen (läuft dann ab), sonst geleert.
+  //   billing_runs.last_export_format (R-T2) — Format des letzten Exports (pdf/csv/datev), damit
+  //     die Oberfläche vor einem zweiten Buchhaltungsimport (CSV/DATEV) warnt.
+  {
+    version: 25,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE tickets ADD COLUMN sla_base_at INTEGER;
+        ALTER TABLE tickets ADD COLUMN sla_base_paused_ms INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE billing_runs ADD COLUMN push_started_at INTEGER;
+        ALTER TABLE billing_runs ADD COLUMN push_started_by TEXT;
+        ALTER TABLE billing_runs ADD COLUMN last_export_format TEXT;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

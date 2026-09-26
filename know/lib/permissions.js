@@ -3,7 +3,8 @@
 //
 // EINE Tabelle Methode + Pfad → Recht vor allen Routen (wie tickets/customers). Zusätzlich zu den
 // Rechten bleiben die Regeln in den Routen bestehen: fremde Einträge löschen und Freigabelinks für
-// fremde Einträge nur Admins, geteilte Portal-Bereiche nur mit „know.portal-global“.
+// fremde Einträge nur Admins, geteilte Portal-Bereiche nur mit „know.portal-global“, im
+// Kundenportal sichtbare Einträge löschen nur mit „know.portal“.
 // Offen ohne Recht: /api/me, das Handbuch, das Assistenten-Profil, die Logos.
 "use strict";
 
@@ -21,9 +22,13 @@ const RULES = [
   // Freigabelink widerrufen nimmt nur Zugriff weg — dafür genügt Lesen.
   [/^DELETE$/, new RegExp(`^/api/entries/${ID}/share/${ID}$`), "know.lesen"],
   [/^POST$/, new RegExp(`^/api/entries/${ID}/share$`), "know.freigeben"],
-  // Kundenportal (Tiefe-Runde portal-inhalte): Eintrag/Anhang/Handbuch-Kundenkapitel im Portal zeigen.
-  [/^PATCH$/, new RegExp(`^/api/(entries|attachments)/${ID}/portal$`), ["know.schreiben", "know.freigeben"]],
-  [/^PUT$/, new RegExp(`^/api/handbuch/kapitel/${ID}/portal$`), "know.freigeben"],
+  // Kundenportal (Tiefe-Runde portal-inhalte; Re-Audit R3 K-R1): Eintrag/Anhang/Handbuch-
+  // Kundenkapitel im Portal zeigen und Änderungen neu freigeben — eigenes Recht „know.portal“.
+  // Bearbeiten und Wiederherstellen („know.schreiben“) ändern nur den Arbeitsstand; der Kunde sieht
+  // die beim Freigeben festgeschriebene Fassung (lib/customer-portal.js). Portal-sichtbare Einträge
+  // löschen braucht zusätzlich „know.portal“ (Prüfung in der Route, server.js).
+  [/^PATCH$/, new RegExp(`^/api/(entries|attachments)/${ID}/portal$`), "know.portal"],
+  [/^PUT$/, new RegExp(`^/api/handbuch/kapitel/${ID}/portal$`), "know.portal"],
   [/^DELETE$/, new RegExp(`^/api/entries/${ID}$`), "know.loeschen"],
   [/^DELETE$/, new RegExp(`^/api/attachments/${ID}$`), "know.anhaenge-loeschen"],
   // Alles andere, was ändert (Einträge, Anhänge hochladen, Import, Verknüpfungen, Prüfen,

@@ -59,10 +59,22 @@ Je Eintrag „Ticket bei Befund“ (Vorgabe aus, `PUT /api/watchlist/:id/ticket-
 `lib/watch-tickets.js`). Nach jeder Prüfung (Stundenlauf, „Erneut prüfen“, Bericht) wird nur ein
 **Wechsel** an den Alarm-Eingang von tickets gemeldet (`TICKETS_ALERTS_SECRET`):
 - **Ablauf** (`watch:<id>:expiry`): Zertifikat in ≤ 14 Tagen (≤ 3 kritisch), Domain in ≤ 30 Tagen
-  (≤ 7 kritisch). **Blacklist** (`watch:<id>:blacklist`): der Gesamt-Check-Bericht nennt eine
-  Listung. Verschwindet der Befund, geht `resolved` hinterher.
-- Eine fehlgeschlagene Prüfung ändert nichts (keine „Erholung“ bei Netzaussetzern). Ein
-  fehlgeschlagener Aufruf lässt den Zustand stehen, der nächste Lauf versucht es erneut.
+  (≤ 7 kritisch). **Blacklist** (`watch:<id>:blacklist`): seit Re-Audit R3 L-R1 aus einer eigenen
+  DNSBL-Prüfung im **Stundenlauf** (`entry.blacklist`, nur Einträge mit „Ticket bei Befund“); der
+  jüngere Befund aus Stundenlauf und Wochen-Digest zählt. Verschwindet der Befund, geht `resolved`
+  hinterher.
+- Eine fehlgeschlagene Prüfung ändert nichts (keine „Erholung“ bei Netzaussetzern; alle
+  DNSBL-Abfragen abgelehnt = `unknown`). Ein fehlgeschlagener Aufruf landet in der **Outbox**
+  `/data/ticket-outbox.json` (Reihenfolge je externer ID, alle 5 min nachgeholt, Backoff 1 min …
+  1 h, 20 Versuche), der gemerkte Zustand rückt vor (`pending`, UI „Meldung an tickets wartet“);
+  nach der Zustellung wird die Ticketnummer am Eintrag vermerkt.
+- **Löschen** eines Eintrags meldet feuernde Befunde als `resolved` („Eintrag wurde von der
+  Watchlist gelöscht.“).
+- Alle Schreiber von `ticketAlerts` (Stundenlauf, Digest, Einzelprüfung, Schalter, Löschen) laufen
+  unter **einem Schloss** (`watchlistMerge.createLock`/`commitChecked`): Wechsel werden aus dem dann
+  aktuellen Zustand berechnet, Stunden- und Wochenlauf überschreiben sich nicht mehr.
+- Wochen-Digest: erster Lauf 10 min nach dem allerersten Start (`firstRunDelayMs`), danach
+  wöchentlich; bestehende Installationen behalten ihren gespeicherten Rhythmus.
 - Beim Einschalten wird ein schon bestehender Befund sofort gemeldet. Der gemerkte Zustand
   `ticketAlerts` wird wie die Prüffelder je ID gemergt; die Liste zeigt das Ticket als Link.
 - Ausschalten meldet noch offene Befunde als erledigt; steigt die Schwere (Warnung → kritisch),

@@ -131,10 +131,14 @@ const statusLink = createStatusLink({
 
 // Watchlist-Befund → Ticket (Paket alarm-ticket), siehe lib/watch-tickets.js. Ohne
 // TICKETS_ALERTS_SECRET aus; der Schalter je Eintrag bleibt dann wirkungslos (die Liste sagt das).
+// Re-Audit R3 L-R1: gescheiterte Meldungen warten in der Outbox-Datei auf dem Volume und werden
+// alle fünf Minuten in Reihenfolge nachgeholt; die Ticketnummer landet danach am Eintrag.
 const watchTickets = createWatchTickets({
   baseUrl: process.env.TICKETS_URL || "http://tickets:3000",
   secret: process.env.TICKETS_ALERTS_SECRET || "",
   publicBase: process.env.PUBLIC_BASE_URL || `https://lookup.${process.env.DOMAIN || "localhost"}`,
+  outboxFile: () => path.join(DATA_DIR, "ticket-outbox.json"),
+  onDelivered: (body, out) => noteDeliveredTicket(body, out),
 });
 
 // Accepts a bare host, or forgives a pasted URL by stripping scheme/path — never touches a shell,
@@ -1452,22 +1456,72 @@ app.post("/api/watchlist", async (req, res) => {
 // Shared plumbing for every "check, then write back" path: only the checked fields of the one
 // entry are merged into the then-current list (see lib/watchlist-merge.js for the why).
 const watchlistStore = { readList: readWatchlist, saveList: saveWatchlist };
+// Re-Audit R3 L-R1: EIN Schloss für den gemerkten Ticket-Zustand (`ticketAlerts`) — Stundenlauf,
+// Wochen-Digest, Einzelprüfung, Schalter und Löschen melden und schreiben nacheinander, jeweils aus
+// dem dann aktuellen Zustand (lib/watchlist-merge.js commitChecked).
+const ticketLock = watchlistMerge.createLock();
+const processTickets = (entry) => watchTickets.process(entry);
+
+// Blacklist im Stundenlauf (Re-Audit R3 L-R1) statt erst im Wochen-Digest — nur für Einträge mit
+// „Ticket bei Befund“ (nur DNSBL, ein paar DNS-Abfragen). `unknown`: keine Liste hat verwertbar
+// geantwortet (abgelehnt/Zeitüberschreitung) — dann weder Befund noch Entwarnung.
+async function refreshBlacklistEntry(entry) {
+  if (!entry.ticketOnFinding) return entry;
+  const checkedAt = new Date().toISOString();
+  try {
+    const { ip, results } = await checkBlacklistsAsync(entry.host);
+    const answered = results.filter((r) => r.state === "ok" || r.state === "listed");
+    entry.blacklist = { checkedAt, ip, listed: results.filter((r) => r.listed).map((r) => r.label), unknown: answered.length === 0 };
+  } catch (err) {
+    entry.blacklist = { checkedAt, listed: [], unknown: true, error: (err && err.message) || "Prüfung fehlgeschlagen" };
+  }
+  return entry;
+}
+
 // Nach jeder Prüfung: Befundwechsel an tickets melden (nur mit „Ticket bei Befund"); der gemerkte
-// Zustand `ticketAlerts` wird wie die Prüffelder je ID zurückgemergt.
+// Zustand `ticketAlerts` wird unter ticketLock mit den Prüffeldern je ID zurückgemergt.
 const sslRefresh = {
   ...watchlistStore,
-  refreshEntry: async (entry) => watchTickets.process(await refreshWatchlistEntry(entry)),
-  fields: [...watchlistMerge.CHECK_FIELDS, "ticketAlerts"],
+  refreshEntry: async (entry) => refreshBlacklistEntry(await refreshWatchlistEntry(entry)),
+  process: processTickets,
+  lock: ticketLock,
+  fields: watchlistMerge.CHECK_FIELDS,
 };
+
+// Nachgeholte Zustellung aus der Outbox: Ticketnummer am Eintrag vermerken, wenn der Befund noch
+// im gemeldeten Zustand steht.
+async function noteDeliveredTicket(body, out) {
+  const m = /^watch:(.+):(expiry|blacklist)$/.exec(String(body.externalId || ""));
+  if (!m || !out.ticket || !out.ticket.label) return;
+  await ticketLock(async () => {
+    const list = readWatchlist();
+    const cur = list.find((e) => e.id === m[1]);
+    const alert = cur && cur.ticketAlerts && cur.ticketAlerts[m[2]];
+    if (!alert || alert.state !== body.state) return;
+    cur.ticketAlerts = { ...cur.ticketAlerts, [m[2]]: { ...alert, ticket: { label: out.ticket.label, url: out.ticket.url || null }, pending: false } };
+    saveWatchlist(list);
+  });
+}
+setInterval(() => watchTickets.retryPending().catch((err) => console.error("ticket outbox failed", err)), 5 * 60 * 1000).unref();
 
 app.delete("/api/watchlist/:id", async (req, res) => {
   // Wie Prüfen/Bericht: ein Eintrag eines Kunden im Papierkorb ist nicht erreichbar (er kommt mit
   // dem Kunden zurück oder geht beim endgültigen Löschen mit).
   if (!(await guardTrashedEntry(req.params.id, res))) return;
-  const list = readWatchlist();
-  const next = list.filter((e) => e.id !== req.params.id);
-  if (next.length === list.length) return res.status(404).json({ error: "Nicht gefunden" });
-  saveWatchlist(next);
+  // Re-Audit R3 L-R1: noch feuernde Befunde gehen als „resolved“ an tickets (sonst bliebe das Ticket
+  // ohne Quelle offen); scheitert das, übernimmt die Outbox. Unter ticketLock, damit kein
+  // gleichzeitiger Lauf den Eintrag danach mit altem Zustand zurückschreibt.
+  const removed = await ticketLock(async () => {
+    const entry = readWatchlist().find((e) => e.id === req.params.id);
+    if (!entry) return false;
+    await watchTickets.process({ ...entry }, { disable: true, reason: "Eintrag wurde von der Watchlist gelöscht." });
+    const list = readWatchlist();
+    const next = list.filter((e) => e.id !== req.params.id);
+    if (next.length === list.length) return false;
+    saveWatchlist(next);
+    return true;
+  });
+  if (!removed) return res.status(404).json({ error: "Nicht gefunden" });
   res.status(204).end();
 });
 
@@ -1503,16 +1557,21 @@ app.post("/api/watchlist/:id/to-status", async (req, res) => {
 app.put("/api/watchlist/:id/ticket-rule", async (req, res) => {
   if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "enabled muss ein Wahrheitswert sein" });
   if (!(await guardTrashedEntry(req.params.id, res))) return;
-  const entry = readWatchlist().find((e) => e.id === req.params.id);
-  if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
-  // Ausschalten meldet noch offene Befunde als erledigt, Einschalten meldet bestehende sofort.
-  const checked = await watchTickets.process({ ...entry, ticketOnFinding: req.body.enabled }, { disable: !req.body.enabled });
-  const list = readWatchlist();
-  const cur = list.find((e) => e.id === req.params.id);
+  // Ausschalten meldet noch offene Befunde als erledigt, Einschalten meldet bestehende sofort —
+  // unter ticketLock wie alle Schreiber von `ticketAlerts` (Re-Audit R3 L-R1).
+  const cur = await ticketLock(async () => {
+    const entry = readWatchlist().find((e) => e.id === req.params.id);
+    if (!entry) return null;
+    const checked = await watchTickets.process({ ...entry, ticketOnFinding: req.body.enabled }, { disable: !req.body.enabled });
+    const list = readWatchlist();
+    const found = list.find((e) => e.id === req.params.id);
+    if (!found) return null;
+    found.ticketOnFinding = req.body.enabled;
+    if (checked.ticketAlerts) found.ticketAlerts = checked.ticketAlerts;
+    saveWatchlist(list);
+    return found;
+  });
   if (!cur) return res.status(404).json({ error: "Nicht gefunden" });
-  cur.ticketOnFinding = req.body.enabled;
-  if (checked.ticketAlerts) cur.ticketAlerts = checked.ticketAlerts;
-  saveWatchlist(list);
   res.json({ entry: cur, intake: watchTickets.enabled });
 });
 
@@ -1549,8 +1608,10 @@ async function refreshDigestEntry(entry) {
 
 const digestRefresh = {
   ...watchlistStore,
-  refreshEntry: async (entry) => watchTickets.process(await refreshDigestEntry(entry)),
-  fields: [...watchlistMerge.DIGEST_FIELDS, "ticketAlerts"],
+  refreshEntry: refreshDigestEntry,
+  process: processTickets,
+  lock: ticketLock,
+  fields: watchlistMerge.DIGEST_FIELDS,
 };
 
 async function runWeeklyDigests() {
@@ -1558,7 +1619,8 @@ async function runWeeklyDigests() {
 }
 // Der letzte Lauf steht auf dem Volume (lib/digest-schedule.js) — ein Neustart setzt die Woche
 // nicht mehr zurück. Stündlich (und kurz nach dem Start) wird geprüft, ob ein Lauf fällig ist.
-const digestSchedule = createDigestSchedule({ file: path.join(DATA_DIR, "digest-state.json"), run: runWeeklyDigests });
+// Erster Lauf 10 min nach dem allerersten Start statt erst nach einer Woche (Re-Audit R3 L-R1).
+const digestSchedule = createDigestSchedule({ file: path.join(DATA_DIR, "digest-state.json"), run: runWeeklyDigests, firstRunDelayMs: 10 * 60 * 1000 });
 const checkDigest = () => digestSchedule.checkAndRun().catch((err) => console.error("weekly digest failed", err));
 setTimeout(checkDigest, 10 * 60 * 1000).unref();
 setInterval(checkDigest, 60 * 60 * 1000).unref();

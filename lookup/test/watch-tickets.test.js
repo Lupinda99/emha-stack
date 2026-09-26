@@ -98,3 +98,88 @@ test("process: meldet an tickets, merkt Ticket und Zustand; Fehler lässt den Zu
   assert.equal(untouched.ticketAlerts, undefined);
   assert.equal(off.enabled, false);
 });
+
+// --- Re-Audit R3 L-R1 ------------------------------------------------------------------------------
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+test("L-R1: Blacklist aus dem Stundenlauf zählt (jüngerer Befund gewinnt), unbekannt = kein Wechsel", () => {
+  const base = { id: "b1", host: "mail.example.org", type: "ssl", ssl: { daysRemaining: 90 }, ticketOnFinding: true };
+  const hourly = { ...base, blacklist: { checkedAt: "2026-09-26T10:00:00Z", listed: ["Spamhaus ZEN"], unknown: false } };
+  assert.equal(findingsOf(hourly).blacklist.severity, "critical");
+  assert.match(findingsOf(hourly).blacklist.text, /Auf Blacklist gelistet: Spamhaus ZEN/);
+  // Älterer Digest ohne Listung überstimmt den neueren Stundenlauf nicht.
+  const olderDigest = { ...hourly, digest: { generatedAt: "2026-09-20T10:00:00Z", issues: [] } };
+  assert.equal(findingsOf(olderDigest).blacklist.severity, "critical");
+  // Neuerer Digest gewinnt.
+  const newerDigest = { ...hourly, digest: { generatedAt: "2026-09-27T10:00:00Z", issues: [] } };
+  assert.equal(findingsOf(newerDigest).blacklist, null);
+  assert.equal(findingsOf({ ...base, blacklist: { checkedAt: "2026-09-26T10:00:00Z", listed: [], unknown: true } }).blacklist, undefined);
+  assert.equal(findingsOf({ ...base, blacklist: { checkedAt: "2026-09-26T10:00:00Z", listed: [], unknown: false } }).blacklist, null);
+  assert.equal(transitionsOf(hourly)[0].kind, "blacklist");
+});
+
+test("L-R1: Löschen-Grund; Outbox hält Reihenfolge, holt nach, verschluckt resolved nicht", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lookup-outbox-"));
+  const file = path.join(dir, "ticket-outbox.json");
+  let clock = 1_000_000;
+  let fail = true;
+  const calls = [];
+  const delivered = [];
+  const wt = createWatchTickets({
+    baseUrl: "http://tickets.test:3000", secret: "s", outboxFile: () => file, now: () => clock,
+    onDelivered: (body, out) => delivered.push([body.state, out.ticket && out.ticket.label]),
+    fetchImpl: async (url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      if (fail) throw new Error("ECONNREFUSED");
+      return { ok: true, status: 200, json: async () => ({ ok: true, action: "created", ticket: { label: "T-9", url: "u" } }) };
+    },
+  });
+  // firing scheitert → Outbox, Zustand rückt trotzdem vor (sonst meldete der nächste Lauf doppelt).
+  const e = await wt.process(sslEntry(5, { id: "o1" }));
+  assert.equal(e.ticketAlerts.expiry.state, "firing");
+  assert.equal(e.ticketAlerts.expiry.pending, true);
+  assert.equal(wt.pending().length, 1);
+  // Löschen, während firing noch wartet: resolved reiht sich dahinter ein (kein Senden vorbei).
+  const n = calls.length;
+  const gone = await wt.process({ ...e }, { disable: true, reason: "Eintrag wurde von der Watchlist gelöscht." });
+  assert.equal(calls.length, n, "nicht an der wartenden Meldung vorbei");
+  assert.equal(gone.ticketAlerts.expiry.state, "resolved");
+  assert.deepEqual(wt.pending().map((m) => m.body.state), ["firing", "resolved"]);
+  assert.equal(wt.pending()[1].body.text, "Eintrag wurde von der Watchlist gelöscht.");
+  // Noch nicht fällig: nichts.
+  assert.equal(await wt.retryPending(), 0);
+  // tickets wieder da: erst firing, dann resolved.
+  fail = false;
+  clock += 60 * 60 * 1000;
+  assert.equal(await wt.retryPending(), 2);
+  assert.deepEqual(calls.slice(-2).map((c) => c.state), ["firing", "resolved"]);
+  assert.deepEqual(wt.pending(), []);
+  assert.deepEqual(delivered, [["firing", "T-9"], ["resolved", "T-9"]]);
+});
+
+test("Review: retryPending doppelt aufgerufen — jede Meldung geht genau einmal hinaus", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lookup-outbox2-"));
+  const file = path.join(dir, "ticket-outbox.json");
+  let clock = 1_000_000;
+  let fail = true;
+  const calls = [];
+  const wt = createWatchTickets({
+    baseUrl: "http://t", secret: "s", outboxFile: file, now: () => clock,
+    fetchImpl: async (url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      if (fail) throw new Error("down");
+      await new Promise((r) => setTimeout(r, 10));
+      return { ok: true, status: 200, json: async () => ({ ok: true, action: "created", ticket: null }) };
+    },
+  });
+  await wt.process(sslEntry(5, { id: "d1" }));
+  fail = false;
+  clock += 60 * 60 * 1000;
+  const n = calls.length;
+  const [a, b] = await Promise.all([wt.retryPending(), wt.retryPending()]);
+  assert.equal(a, 1);
+  assert.equal(b, 1, "derselbe Durchgang");
+  assert.equal(calls.length - n, 1);
+});
