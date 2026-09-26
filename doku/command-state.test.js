@@ -34,7 +34,10 @@ test("Zustandsübergänge folgen Kap. 103", () => {
   assert.equal(cs.canTransition("success", "running"), false);  // abgeschlossen ist final
   assert.equal(cs.canTransition("expired", "delivered"), false);
   assert.equal(cs.canTransition("queued", "cancelled"), true);
-  assert.equal(cs.canTransition("running", "cancelled"), false); // läuft schon
+  // Seit Agent 2.7 erlaubt — aber nur, weil der AGENT es meldet (CANCEL_COMMAND hat den
+  // Prozessbaum beendet). Die Abbrechen-Route setzt selbst weiterhin nur queued → cancelled.
+  assert.equal(cs.canTransition("running", "cancelled"), true);
+  assert.equal(cs.canTransition("success", "cancelled"), false);
   assert.equal(cs.canTransition("nonsense", "success"), false);
 });
 

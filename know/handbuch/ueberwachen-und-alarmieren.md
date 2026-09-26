@@ -191,6 +191,9 @@ entsteht daraus ein Alarm:
   Agent-Lebenszyklus → Wiederanlauf nach Ausfall** stehen sie in einer Liste; „Neu registrieren
   über MeshCentral" liefert ein Skript, das du in MeshCentral ausführst (der Token darin gilt
   4 Stunden und nur für die gewählten Geräte). Gerät, Verlauf und Checks bleiben erhalten. Einzelheiten stehen im Betriebshandbuch („Wiederanlauf nach Ausfall").
+  Ab Agent 2.7 kommen viele Agenten nach einem Restore von selbst zurück: sie behalten das
+  vorherige Zugangs-Credential 48 Stunden und versuchen es damit, wenn der Server das neue nicht
+  kennt. Wer auch damit abgelehnt wird, fragt nur noch einmal pro Stunde nach.
 
 ## Checks anlegen und eingrenzen
 
@@ -254,6 +257,17 @@ Fällt der Plattenplatz stetig, steht dort eine Prognose („C: in etwa 12 Tagen
   doppelt registrierte Geräte (geklonte Images) und ablaufende Enrollment-Profile. Nicht mehr
   gebrauchte Agenten nimmst du dort **außer Betrieb**; sie liegen 30 Tage im Papierkorb und
   kommen beim Wiederherstellen erst einmal in Quarantäne.
+- **Laufenden Befehl abbrechen** (ab Agent 2.7): Unter Kunde → Agenten → **Befehle** hat auch ein
+  zugestellter oder laufender Befehl den Knopf **Abbrechen**. Der Agent beendet dann alle
+  Prozesse, die der Befehl gestartet hat, und meldet ihn als „abgebrochen“. Was bis dahin
+  geändert wurde, bleibt geändert. Auch bei Notaus kommt der Abbruch an. Ältere Agenten können
+  nur wartende Befehle abbrechen — die Agentenliste zeigt unter der Version, was ein Agent kann.
+  (Agent 2.7 ist gebaut und wird verteilt, sobald das Code-Signing-Zertifikat da ist.)
+- **Agent deinstallieren** (ab Agent 2.7, Recht „Agenten per Befehl deinstallieren“): Unter
+  Kunde → Agenten → **Deinstallieren…**, zur Bestätigung den Rechnernamen eingeben. Der Agent
+  entfernt Dienst, Aufgaben, Registry-Einträge, Zugangsdaten und Programmdateien und meldet sich
+  danach ab; in der Liste steht er dann auf „abgemeldet (deinstalliert)“. Das Gerät bleibt in der
+  Dokumentation. Holt der Agent den Befehl nicht innerhalb von drei Tagen ab, verfällt er.
 - **Ein Agent je Gerät**: An einem Gerät hängt immer nur ein aktiver Agent. Nach einem
   Hardwaretausch oder einer Neuinstallation meldet sich ein neuer Agent; er wird nicht still
   danebengelegt, sondern steht unter **Dubletten** als „Mehrere Agenten für …“. Mit

@@ -42,6 +42,8 @@ const agentExtras = require("./agent-extras");
 // Tiefen-Audit A8: Wiederanlauf nach Restore (P1-7) und Uhrzeit-Abweichung (P1-5).
 const agentRecovery = require("./lib/agent-recovery");
 const clockSkew = require("./lib/clock-skew");
+// Agent 2.7: Abbruch laufender Befehle und Deinstallation per Befehl.
+const agentLifecycle = require("./agent-lifecycle");
 
 const TOKEN_PREFIX = "emha_";
 // Seit Agent 2.6 fahren Proben, Festplattenzustand, VMs und SNMP-Ergebnisse (Switch mit 128 Ports)
@@ -74,7 +76,8 @@ const RATE_LIMIT_PER_MINUTE = 120;
 //   - aktuelle Pakete (korrigierte Sammelzeit jünger als BACKLOG_AFTER_MS): höchstens
 //     METRICS_PER_COLLECTED_HOUR je Sammelstunde — der serverseitige Mindesttakt;
 //   - nachgereichte Pakete: eigenes, großzügiges Budget je Stunde (METRICS_BACKLOG_PER_HOUR).
-// Agent 2.7 soll Retry-After im Spool beachten, statt bei 4xx zu verwerfen.
+// Agent 2.7 (gebaut, Rollout nach Code-Signing) beachtet Retry-After im Postausgang und verwirft nur
+// noch bei echten Validierungsfehlern — die Budgets bleiben für die ausgerollten 2.6-Agenten nötig.
 const ENDPOINT_LIMITS = {
   inventory: [{ window: "h", ms: 3600000, max: 6 }, { window: "d", ms: 86400000, max: 24 }],
 };
@@ -1114,6 +1117,15 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       const b = req.body || {};
       const version = String(b.agentVersion || "").slice(0, 40);
       const state = ["ok", "pending_reboot", "degraded"].includes(b.state) ? b.state : "";
+      // Agent 2.7: eigene Messung der Uhrabweichung aus serverTime (positiv = Uhr geht nach).
+      // Genauer als die Schätzung aus den Messwerten (lib/clock-skew.js) — sie ersetzt sie, sobald
+      // sie sich um mindestens 30 s vom gespeicherten Wert unterscheidet.
+      if (Number.isInteger(b.clockOffsetSeconds) && Math.abs(b.clockOffsetSeconds) <= 10 * 365 * 86400) {
+        const r = clockSkew.report(agent.id, agent.clock_offset_seconds ?? null, b.clockOffsetSeconds);
+        if (r.persist) {
+          await pool.query(`UPDATE rmm_agents SET clock_offset_seconds = $2, clock_offset_at = now() WHERE id = $1`, [agent.id, r.offset]);
+        }
+      }
       await pool.query(
         `UPDATE rmm_agents
             SET last_heartbeat_at = now(), last_seen_at = now(),
@@ -1277,6 +1289,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           .catch((err) => { console.error("Update-Angebot:", err.message); return null; }),
         quarantined: agent.status === "quarantined" || halted,
         commandsHalted: halted,
+        // Seit Agent 2.7: Quarantäne getrennt vom Notaus. Ein 2.7-Agent fragt bei Notaus weiter ab
+        // und führt nur KILL_SWITCH_EXEMPT aus; ältere werten weiter "quarantined" aus.
+        agentQuarantined: agent.status === "quarantined",
         rotate,
         update,
         // P1-5 (vorbereitet für Agent 2.7, P1-8): Serverzeit, damit der Agent Ablaufzeiten von
@@ -1334,9 +1349,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     requireAgent(async (req, res, agent) => {
       await pool.query(`UPDATE rmm_agents SET status = 'disabled' WHERE id = $1`, [agent.id]);
       // Wartendes wird abgebrochen (wie beim Widerruf in server.js). Ein Befehl, der schon LÄUFT,
-      // wird 'expired' und nicht 'cancelled': der Zustandsautomat in command-state.js kennt
-      // running → cancelled bewusst nicht ("läuft schon"), und was auf einem Rechner losgetreten
-      // wurde, nimmt eine Deinstallation nicht zurück.
+      // wird 'expired' und nicht 'cancelled': running → cancelled meldet seit 2.7 nur der Agent
+      // selbst, nachdem er den Prozessbaum beendet hat (CANCEL_COMMAND) — was auf einem Rechner
+      // losgetreten wurde, nimmt eine Deinstallation nicht zurück.
       const open = await pool.query(
         `UPDATE rmm_commands
             SET status = CASE WHEN status = 'running' THEN 'expired' ELSE 'cancelled' END,
@@ -1351,10 +1366,17 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           WHERE agent_id = $1 AND (valid_until IS NULL OR valid_until > now())`,
         [agent.id]
       );
+      // Agent 2.7: war das die Deinstallation per Befehl (UNINSTALL_AGENT), steht das im Audit —
+      // die Abmeldung ist deren eigentliche Abschlussmeldung.
+      const byCommand = (await pool.query(
+        `SELECT created_by FROM rmm_commands
+          WHERE agent_id = $1 AND type = 'UNINSTALL_AGENT' AND created_at > now() - interval '7 days'
+            AND status IN ('success', 'running', 'expired')
+          ORDER BY created_at DESC LIMIT 1`, [agent.id])).rows[0];
       await logAudit(pool, {
         customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname,
         action: "deregistered", agentId: agent.id, deviceId: agent.general_device_id || undefined,
-        detail: `Agent hat sich bei der Deinstallation abgemeldet${open.rowCount > 0 ? `; ${open.rowCount} offene Befehle abgebrochen` : ""}`,
+        detail: `${byCommand ? `Agent per Befehl deinstalliert (angefordert von ${byCommand.created_by || "?"}) und abgemeldet` : "Agent hat sich bei der Deinstallation abgemeldet"}${open.rowCount > 0 ? `; ${open.rowCount} offene Befehle abgebrochen` : ""}`,
         actor: "agent",
       });
       res.json({ ok: true, cancelledCommands: open.rowCount });
@@ -1374,13 +1396,22 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // Wartezeit, sonst fragt ein Agent bis zu seinem nächsten Heartbeat im Kreis (Review
       // 2026-09-23, Befund 1). Vor dem Ablaufen, damit ein angehaltener Kunde seine Warteschlange
       // behält — wird der Schalter in zehn Minuten zurückgelegt, sollen die Befehle noch da sein.
-      if (agent.status === "quarantined" || !(await commandsAllowed(agent))) {
+      //
+      // Ausnahme seit Agent 2.7: bei Notaus (nicht bei Quarantäne) werden die Gegenmittel weiter
+      // zugestellt — CANCEL_COMMAND und PROCESS_KILL (command-state.js KILL_SWITCH_EXEMPT). Nur an
+      // Agenten ab 2.7; ältere fragen bei Notaus ohnehin nicht ab (quarantined im Heartbeat).
+      const halted = agent.status !== "quarantined" && !(await commandsAllowed(agent));
+      const exemptOnly = halted && commandState.compareVersions(agent.agent_version || "0.0.0", "2.7.0") >= 0
+        ? [...commandState.KILL_SWITCH_EXEMPT] : null;
+      if (agent.status === "quarantined" || (halted && !exemptOnly)) {
         const hold = Math.min(LONG_POLL_MAX_SECONDS, Math.max(0, parseInt(req.query.wait, 10) || 0));
         if (hold > 0) await new Promise((r) => setTimeout(r, hold * 1000));
         return res.json({ commands: [] });
       }
-      await pool.query(POLL_EXPIRE_SQL[0], [agent.id]);
-      await pool.query(POLL_EXPIRE_SQL[1], [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]);
+      if (!halted) {
+        await pool.query(POLL_EXPIRE_SQL[0], [agent.id]);
+        await pool.query(POLL_EXPIRE_SQL[1], [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]);
+      }
       // Long-Poll (wait > 0): nur NEUE Befehle zählen als "es gibt etwas". Bereits zugestellte
       // werden erst nach zwei Minuten noch einmal angeboten — für den Fall, dass die Antwort damals
       // verloren ging. Ohne diese Grenze (Review 2026-09-23, Befund 1) kam ein Werkzeug-Befehl,
@@ -1392,8 +1423,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         `UPDATE rmm_commands SET status = 'delivered', delivered_at = now()
           WHERE agent_id = $1 AND expires_at >= now()
             AND (status = 'queued' OR (status = 'delivered' AND ($2::boolean OR delivered_at < now() - interval '2 minutes')))
+            AND ($3::text[] IS NULL OR type = ANY($3::text[]))
           RETURNING id, type, params, expires_at, script_version_id, secret_params, customer_id`,
-        [agent.id, wait === 0]
+        [agent.id, wait === 0, exemptOnly]
       );
       let { rows } = await deliver();
 
@@ -1428,7 +1460,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     withAgent(async (req, res, agent) => {
       const b = req.body || {};
       const resultId = String(b.resultId || "").slice(0, 80);
-      const rawStatus = ["running", "success", "failed", "warning"].includes(b.status) ? b.status : null;
+      // "cancelled"/"expired" seit Agent 2.7 (command-state.js AGENT_RESULT_STATUSES).
+      const rawStatus = commandState.AGENT_RESULT_STATUSES.includes(b.status) ? b.status : null;
       if (!resultId || !rawStatus) return res.status(400).json({ error: "resultId und status sind Pflicht." });
       if (!/^[0-9a-f-]{8,64}$/i.test(req.params.id)) return res.status(404).json({ error: "Unbekannter Befehl." });
       // Fremder Agent sieht 404, nicht 403 — kein Orakel, ob eine Befehls-ID existiert.
@@ -1463,9 +1496,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       await pool.query(
         `UPDATE rmm_commands
             SET status = $1, exit_code = $2, output = $3, result_id = $4, result = COALESCE($6::jsonb, result),
-                finished_at = CASE WHEN $1 IN ('success', 'failed', 'warning') THEN now() ELSE finished_at END,
+                finished_at = CASE WHEN $1 <> 'running' THEN now() ELSE finished_at END,
                 -- Geheime Parameter werden nach dem Abschluss nicht mehr gebraucht (Kap. 88).
-                secret_params = CASE WHEN $1 IN ('success', 'failed', 'warning') THEN '' ELSE secret_params END
+                secret_params = CASE WHEN $1 <> 'running' THEN '' ELSE secret_params END
           WHERE id = $5`,
         [next, exitCode, (output + note).slice(0, MAX_OUTPUT_BYTES), resultId, cur.id, data]
       );
@@ -1492,6 +1525,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           // Ohne WinGet (Server, LTSC) scheitert die Abfrage dauerhaft — trotzdem als geprüft vermerken,
           // sonst reiht der Tagestakt sie alle 6 Stunden neu ein.
           if (cur.type === "SOFTWARE_UPGRADES" && next === "failed") await pool.query(`UPDATE rmm_agents SET upgrades_scanned_at = now() WHERE id = $1`, [agent.id]);
+          // Agent 2.7: Abschlussmeldungen für Abbruch und Deinstallation (agent-lifecycle.js).
+          if (cur.type === "CANCEL_COMMAND" || cur.type === "UNINSTALL_AGENT") {
+            await agentLifecycle.ingestResult(pool, agent, cur, next, { output, data: b.data, logAudit });
+          }
         } catch (err) {
           console.error("Patchergebnis übernehmen:", err.message);
         }

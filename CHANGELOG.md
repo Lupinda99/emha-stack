@@ -9,6 +9,24 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Agent 2.7.0 „Betriebsfestigkeit" — gebaut, Rollout nach Code-Signing** (Tiefen-Audit A8,
+  P1-8; EXE/MSI unsigniert unter `/opt/work/agent-27-artefakte/`, nicht veröffentlicht):
+  Postausgang hält bei 429/503 mit Retry-After an statt zu verwerfen (Reihenfolge bleibt,
+  Ergebnisse eigener Postausgang); `CANCEL_COMMAND` beendet einen laufenden Befehl samt
+  Prozessbaum (Job-Objekt) und meldet „abgebrochen"; `--setup` legt den Dienst auch bei
+  gescheiterter Registrierung an, der Dienst registriert mit Backoff nach (Status sichtbar);
+  vorheriges Credential 48 h als Rückfall bei 401 (Server-Restore), sonst stündlich nachfragen;
+  Ablaufzeiten nach `serverTime`, Uhrabweichung im Heartbeat, Verworfenes als `expired` mit
+  Grund; `UNINSTALL_AGENT` entkoppelt über eine geplante Aufgabe (Dienst, Aufgaben, Registry,
+  Dateien, Abschlussmeldung, Abmeldung); `--enroll-file <pfad>` (Datei wird gelöscht). xUnit-Tests
+  der plattformneutralen Logik laufen in `agent/build.sh` vor jedem Build.
+- **doku: Agent 2.7 auf dem Server** (rückwärtskompatibel, `minAgent 2.7.0`): Befehlstypen
+  `CANCEL_COMMAND`/`UNINSTALL_AGENT` (`agent-lifecycle.js`), neues Recht
+  `rmm.agent.uninstall` (Rollen-Katalog, rmm-admin), Knopf „Deinstallieren…" mit Bestätigung per
+  Rechnername, „Abbrechen" auch für laufende Befehle an 2.7-Agenten, Anzeige „was kann dieser
+  Agent" unter der Version; bei Notaus bekommen 2.7-Agenten weiter `CANCEL_COMMAND` und
+  `PROCESS_KILL` (Heartbeat `agentQuarantined`); Ergebnisse `cancelled`/`expired`;
+  `clockOffsetSeconds` aus dem Heartbeat. Agent-API-Vertrag 1.4.
 - **Kundenportal: freigegebene Inhalte** (Tiefe-Runde portal-inhalte, Audit A5 K2/E3/R10, A4 Paket 8):
   gemeinsames Freigabemuster — je Datensatz Schalter „Im Kundenportal zeigen" (Vorgabe aus),
   interner Endpunkt der besitzenden App mit `PORTAL_API_SECRET` + signiertem Kontext, Filter in

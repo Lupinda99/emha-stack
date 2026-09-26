@@ -36,6 +36,8 @@ const GROUP_GRANTS = {
   "rmm-admin": [
     "rmm.view", "rmm.command.inventory", "rmm.command.service", "rmm.command.reboot",
     "rmm.agent.link", "rmm.agent.revoke", "rmm.agent.quarantine", "rmm.enrollment.manage",
+    // Agent 2.7: Deinstallation per Befehl — eigenes Recht, nicht an "Sperren" gekoppelt.
+    "rmm.agent.uninstall",
     "rmm.versions.edit", "rmm.flags.edit", "rmm.checks.edit", "rmm.alerts.ack",
     ...ADMIN_TOOLS,
   ],

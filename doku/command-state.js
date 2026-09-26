@@ -197,7 +197,27 @@ const COMMAND_TYPES = {
                       minAgent: "2.6.0", params: {} },
   LAPS_ROTATE:      { label: "Admin-Kennwort neu setzen (LAPS)", expiresMinutes: 60, permission: "rmm.secrets.backup", lane: "job", capability: "lapsEnabled",
                       minAgent: "2.6.0", params: {} },
+
+  // Seit Agent 2.7 „Betriebsfestigkeit" (Tiefen-Audit A8, P1-8). Beide nur über eigene Routen
+  // (agent-lifecycle.js): CANCEL_COMMAND legt POST /api/commands/:id/cancel für einen zugestellten
+  // oder laufenden Befehl an (Recht des Zielbefehls), UNINSTALL_AGENT POST /api/agents/:id/uninstall
+  // (eigenes Recht rmm.agent.uninstall, Bestätigung mit dem Rechnernamen). Ältere Agenten bekommen
+  // beide nie (minAgent) — die Routen lehnen vorher mit einer verständlichen Meldung ab.
+  // CANCEL_COMMAND wird auch bei Notaus zugestellt (KILL_SWITCH_EXEMPT unten).
+  CANCEL_COMMAND:   { label: "Befehl abbrechen", expiresMinutes: 30, permission: "rmm.command.inventory", lane: "interactive", dedicatedRoute: true,
+                      minAgent: "2.7.0", result: true,
+                      params: { commandId: UUID_SPEC, requestedBy: { kind: "text", max: 120, optional: true } } },
+  UNINSTALL_AGENT:  { label: "Agent deinstallieren", expiresMinutes: 3 * 24 * 60, permission: "rmm.agent.uninstall", lane: "job", dedicatedRoute: true,
+                      minAgent: "2.7.0", runLimitSeconds: 30 * 60,
+                      params: { hostname: { kind: "text", max: 255, re: /^[A-Za-z0-9._-]{1,255}$/ } } },
 };
+
+// Notaus (agent_commands AUS) hält die Zustellung an — außer für die Gegenmittel: einen laufenden
+// Befehl abbrechen und einen Prozess beenden (Tiefen-Audit A8, Szenario 15). Zugestellt werden sie
+// nur an Agenten ab 2.7, die Quarantäne und Notaus unterscheiden (agentQuarantined im Heartbeat);
+// ältere fragen bei Notaus gar nicht erst ab. Dieselbe Liste steht im Agenten
+// (Core/AgentCommands.cs).
+const KILL_SWITCH_EXEMPT = new Set(["CANCEL_COMMAND", "PROCESS_KILL"]);
 
 // Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles
 // andere kam mit dem Ausbau. Der Server lehnt einen Befehl an einen zu alten Agenten mit einer
@@ -215,15 +235,24 @@ for (const [type, def] of Object.entries(COMMAND_TYPES)) {
 // "warning" (Agent-Ausbau, vorbereitet für die nächste signierte Version): ein Skript, das mit
 // Exitcode 1 endet, ist laut Skriptbibliothekskonvention (docs/module/doku.md) eine Warnung, kein
 // Fehlschlag — eigener finaler Zustand statt "failed".
+//
+// "cancelled" aus delivered/running (seit Agent 2.7): nur der AGENT meldet das — nach
+// CANCEL_COMMAND hat er den Prozessbaum beendet. Serverseitig bricht ein Techniker weiterhin nur
+// wartende Befehle direkt ab (queued → cancelled); für alles andere fragt er den Agenten.
 const TRANSITIONS = {
   queued:    ["delivered", "expired", "cancelled"],
-  delivered: ["running", "success", "failed", "warning", "expired"],
-  running:   ["success", "failed", "warning", "expired"],
+  delivered: ["running", "success", "failed", "warning", "expired", "cancelled"],
+  running:   ["success", "failed", "warning", "expired", "cancelled"],
   success: [], failed: [], warning: [], expired: [], cancelled: [],
 };
 function canTransition(from, to) {
   return (TRANSITIONS[from] || []).includes(to);
 }
+
+// Was ein Agent als Ergebnis melden darf. "cancelled" und "expired" seit 2.7 (abgebrochen nach
+// CANCEL_COMMAND; vor der Ausführung abgelaufen, mit Grund in output).
+const AGENT_RESULT_STATUSES = ["running", "success", "failed", "warning", "cancelled", "expired"];
+const FINAL_STATUSES = ["success", "failed", "warning", "expired", "cancelled"];
 
 // Rückwärtskompatibilität (Kap. 103/153): ein Agent vor der Warnung-Version kennt nur
 // success/failed und meldet ein Skript, das mit Exitcode 1 endet, als "failed" — nach der
@@ -326,10 +355,37 @@ function publicCatalog() {
     out[type] = {
       label: def.label, permission: def.permission, lane: def.lane || "job",
       capability: def.capability || null, result: def.result === true, expiresMinutes: def.expiresMinutes,
-      dedicatedRoute: def.dedicatedRoute === true,
+      dedicatedRoute: def.dedicatedRoute === true, minAgent: def.minAgent,
     };
   }
   return out;
+}
+
+// Was ein Agent dieser Version kann (Anzeige in der Agentenliste, Knöpfe der Oberfläche). Die
+// Fähigkeiten hängen an der Version, die der Agent mit jedem Heartbeat meldet; minAgent im Katalog
+// ist dieselbe Quelle, mit der die Routen zu alte Agenten abweisen.
+const FEATURES = [
+  { key: "cancel",     label: "Laufende Befehle abbrechen",      minAgent: "2.7.0" },
+  { key: "uninstall",  label: "Deinstallation per Befehl",       minAgent: "2.7.0" },
+  { key: "outbox",     label: "Postausgang mit Retry-After",     minAgent: "2.7.0" },
+  { key: "fallback",   label: "Rückfall auf vorheriges Credential", minAgent: "2.7.0" },
+  { key: "serverTime", label: "Ablaufzeiten nach Serverzeit",    minAgent: "2.7.0" },
+  { key: "reenroll",   label: "Registrierung nachholen",         minAgent: "2.7.0" },
+];
+function agentFeatures(version) {
+  const v = String(version || "");
+  const known = v ? Object.values(COMMAND_TYPES).filter((d) => compareVersions(v, d.minAgent || "0.0.0") >= 0).length : 0;
+  const out = { version: v || null, knownTypes: known, totalTypes: Object.keys(COMMAND_TYPES).length, list: [] };
+  for (const f of FEATURES) {
+    const has = !!v && compareVersions(v, f.minAgent) >= 0;
+    out[f.key] = has;
+    if (has) out.list.push(f.label);
+  }
+  return out;
+}
+function agentKnows(version, type) {
+  const def = commandDef(type);
+  return !!def && !!version && compareVersions(version, def.minAgent || "0.0.0") >= 0;
 }
 
 // Strukturierte Ergebnisse (Listen aus dem Agenten) durch dieselbe Redaktion schicken wie den
@@ -431,4 +487,5 @@ function versionStatus(agentVersion, matrix) {
 module.exports = {
   COMMAND_TYPES, commandDef, canTransition, normalizeResultStatus, validateParams, compareVersions, versionStatus,
   MAX_PARAMS_BYTES, MAX_RESULT_BYTES, RUNNING_GRACE_MINUTES, redactOutput, redactData, publicCatalog,
+  KILL_SWITCH_EXEMPT, AGENT_RESULT_STATUSES, FINAL_STATUSES, agentFeatures, agentKnows,
 };

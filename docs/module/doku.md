@@ -176,6 +176,20 @@ Was sich am 22.09.2026 dafür geändert hat:
   Zeichen. Global auszuschalten verlangt eine Bestätigung mit der Zahl der betroffenen Geräte.
 - **Status `disabled`** heißt in der Agentenliste „abgemeldet (deinstalliert)" — der Agent meldet
   sich beim sauberen Abbau selbst ab; `deregistered` erscheint im Änderungsverlauf.
+- **Agent 2.7 — Abbrechen und Deinstallieren** (`agent-lifecycle.js`, gebaut, Rollout nach
+  Code-Signing): `POST /api/commands/:id/cancel` bricht wartende Befehle wie bisher sofort ab;
+  zugestellte und laufende gehen als `CANCEL_COMMAND` an Agenten ab 2.7 (Recht des Zielbefehls),
+  die den Prozessbaum per Job-Objekt beenden und den Zielbefehl als `cancelled` melden.
+  `POST /api/agents/:id/uninstall` (`{confirm: "<Rechnername>"}`, Recht `rmm.agent.uninstall`,
+  nur rmm-admin/Rollen) reiht `UNINSTALL_AGENT` ein; der Agent prüft den Namen noch einmal,
+  plant die Deinstallation entkoppelt über eine geplante Aufgabe, meldet das Ergebnis und meldet
+  sich ab (Audit `uninstall-started`, dann `deregistered` „per Befehl deinstalliert"). Beide Typen
+  haben `minAgent 2.7.0` — ältere Agenten bekommen sie nie, die Routen antworten 409 mit Grund.
+  Bei Notaus werden `CANCEL_COMMAND` und `PROCESS_KILL` an 2.7-Agenten weiter zugestellt
+  (`command-state.KILL_SWITCH_EXEMPT`, Heartbeat `agentQuarantined` trennt Quarantäne vom Notaus).
+  Agenten melden zusätzlich `cancelled`/`expired` (mit Grund) als Ergebnis und ihre gemessene
+  Uhrabweichung (`clockOffsetSeconds` → `rmm_agents.clock_offset_seconds`). Die Agentenliste zeigt
+  je Agent, was seine Version kann (`commandState.agentFeatures`).
 - **Aufgedeckte Passwörter hinterlassen eine Spur**: jeder erfolgreiche Reveal schreibt
   `secret-revealed` in den Änderungsverlauf, mit Tabelle, Feld und Kunde — **nie** mit dem Wert.
   Entprellt je Anfrage, damit eine Listenansicht eine Zeile erzeugt statt dreißig.
@@ -420,8 +434,9 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
   eigenem Minutenzähler (900/min, nicht der gemeinsame 120/min von Heartbeat/Poll) und nach
   korrigierter Sammelzeit getrennt: aktuelle höchstens 30 je Sammelstunde (serverseitiger
   Mindesttakt), nachgereichte (älter als 15 min) aus einem Budget von 2.000 je Stunde — der Agent
-  2.6 verwirft Spool-Pakete bei 4xx, 600 Pakete nach Offline-Zeit müssen durchgehen. Offen für
-  Agent 2.7: Retry-After im Spool beachten. Bei Inventar, Messwerten und Ergebnissen läuft
+  2.6 verwirft Spool-Pakete bei 4xx, 600 Pakete nach Offline-Zeit müssen durchgehen. Agent 2.7
+  (gebaut, Rollout nach Code-Signing) hält bei 429/503 an und wartet Retry-After ab, statt zu
+  verwerfen; verworfen wird nur noch bei echten Validierungsfehlern (400/404/409/413/422). Bei Inventar, Messwerten und Ergebnissen läuft
   `agentGate()` (Anmeldung, Grenzen, Content-Length) VOR dem JSON-Parser; zu groß → 413, zu oft →
   429 mit `Retry-After`. Jede Abweisung zählt in `agent_rejected_total{reason="<endpunkt>_<code>"}`,
   Log und Audit (`rejected-413|429`, `result: denied`) höchstens einmal je Agent/Endpunkt/Grund

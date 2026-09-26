@@ -8946,9 +8946,19 @@ const VERSION_STATUS_LABELS = {
   outdated: { text: "veraltet", cls: "-warn" },
   unsupported: { text: "nicht unterstützt", cls: "-danger" },
 };
+// Seit Agent 2.7: was der Agent dieser Version kann (Server: command-state.js agentFeatures). Nur
+// ein kurzer Satz unter der Version; die volle Liste steht im Tooltip.
+function agentFeaturesHtml(agent) {
+  const f = agent.features;
+  if (!f || !f.version) return "";
+  if (f.cancel || f.uninstall) {
+    return `<br><span class="muted" style="font-size:var(--fs-xs);" title="${escapeHtml(f.list.join(" · "))}">${f.knownTypes} Befehlsarten · kann abbrechen und sich deinstallieren</span>`;
+  }
+  return `<br><span class="muted" style="font-size:var(--fs-xs);" title="Laufende Befehle abbrechen, Deinstallation per Befehl, Postausgang mit Retry-After: ab Agent 2.7">${f.knownTypes} Befehlsarten · ohne Abbruch/Deinstallation (ab 2.7)</span>`;
+}
 function versionBadgeHtml(agent) {
   const v = VERSION_STATUS_LABELS[agent.version_status];
-  return `${escapeHtml(agent.agent_version || "—")}${v ? ` <span class="ver-badge ${v.cls}">${v.text}</span>` : ""}`;
+  return `${escapeHtml(agent.agent_version || "—")}${v ? ` <span class="ver-badge ${v.cls}">${v.text}</span>` : ""}${agentFeaturesHtml(agent)}`;
 }
 
 // Die Knöpfe je Agent — nur, was der Server auch erlauben würde (can() ist Kosmetik, entscheiden
@@ -8973,6 +8983,11 @@ function agentActionsHtml(agent) {
     b.push(`<button type="button" class="btn btn-ghost btn-sm agent-revoke-btn" data-agent-id="${agent.id}"
               data-name="${escapeHtml(agent.hostname)}">Sperren</button>`);
   }
+  // Agent 2.7: Deinstallation per Befehl (eigenes Recht, Bestätigung mit dem Rechnernamen).
+  if (agent.status === "active" && agent.service_mode && agent.features?.uninstall && can("rmm.agent.uninstall")) {
+    b.push(`<button type="button" class="btn btn-danger btn-sm agent-uninstall-btn" data-agent-id="${agent.id}"
+              data-name="${escapeHtml(agent.hostname)}">Deinstallieren…</button>`);
+  }
   b.push(`<button type="button" class="btn btn-ghost btn-sm agent-history-btn" data-agent-id="${agent.id}"
             aria-expanded="false">Befehle${agent.open_commands ? ` (${agent.open_commands} offen)` : ""}</button>`);
   return `<div class="agent-actions">${b.join("")}</div>`;
@@ -8982,20 +8997,24 @@ const COMMAND_STATUS_LABELS = {
   queued: "wartet", delivered: "zugestellt", running: "läuft", success: "erledigt", failed: "fehlgeschlagen",
   warning: "Warnung", expired: "abgelaufen", cancelled: "abgebrochen",
 };
-function commandHistoryHtml(items, types) {
+// features (Agent 2.7): zugestellte und laufende Befehle lassen sich dann ebenfalls abbrechen.
+function commandHistoryHtml(items, types, features) {
   if (items.length === 0) return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">Noch keine Befehle.</p>`;
   return `<ul class="cmd-list">${items
     .map((c) => {
       const label = (types && types[c.type] && types[c.type].label) || c.type;
       const params = c.params && Object.keys(c.params).length ? ` ${escapeHtml(JSON.stringify(c.params))}` : "";
-      const open = c.status === "queued";
+      const perm = (types && types[c.type] && types[c.type].permission) || "rmm.command.inventory";
+      const inFlight = (c.status === "delivered" || c.status === "running") && features && features.cancel
+        && c.type !== "CANCEL_COMMAND" && c.type !== "UNINSTALL_AGENT";
+      const open = c.status === "queued" || inFlight;
       return `<li class="cmd-row cmd-${escapeHtml(c.status)}">
         <span class="cmd-type">${escapeHtml(label)}${params}</span>
         <span class="cmd-status">${COMMAND_STATUS_LABELS[c.status] || escapeHtml(c.status)}${
           Number.isInteger(c.exit_code) && c.status !== "success" ? ` (Exit ${c.exit_code})` : ""}</span>
         <span class="muted cmd-meta">${new Date(c.created_at).toLocaleString("de-DE")} · ${escapeHtml(c.created_by || "")}</span>
         ${c.output ? `<span class="cmd-output mono">${escapeHtml(c.output.slice(0, 300))}</span>` : ""}
-        ${open && can("rmm.command.inventory") ? `<button type="button" class="btn btn-ghost btn-sm cmd-cancel-btn" data-id="${c.id}">Abbrechen</button>` : ""}
+        ${open && can(perm) ? `<button type="button" class="btn btn-ghost btn-sm cmd-cancel-btn" data-id="${c.id}" data-running="${inFlight ? "1" : "0"}">Abbrechen</button>` : ""}
       </li>`;
     })
     .join("")}</ul>`;
@@ -9136,6 +9155,27 @@ function wireAgentsView(customerId) {
     });
   });
 
+  // Agent 2.7: Deinstallation per Befehl. Bestätigung mit dem Rechnernamen — der Agent prüft ihn
+  // noch einmal gegen seinen eigenen und entfernt sonst nichts.
+  view.querySelectorAll(".agent-uninstall-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const name = btn.dataset.name;
+      const typed = await stackDialog.prompt(
+        `Den Agenten auf „${name}“ vollständig entfernen?\n\nDienst, geplante Aufgaben, Registry-Einträge, Credential und Programmdateien werden gelöscht; danach meldet sich der Agent ab. Das Gerät bleibt in der Dokumentation. Zurück geht es nur mit einer neuen Installation.\n\nZur Bestätigung den Rechnernamen eingeben:`,
+        { title: "Agent deinstallieren", confirmLabel: "Deinstallieren", value: "" });
+      if (!typed) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/agents/${btn.dataset.agentId}/uninstall`, { method: "POST", body: JSON.stringify({ confirm: typed.trim() }) });
+        stackDialog.notice(`Deinstallation angefordert. „${name}“ entfernt den Agenten, sobald er den Befehl abholt, und meldet sich danach ab.`);
+        await reload();
+      } catch (err) {
+        btn.disabled = false;
+        stackDialog.error(err.message || "Deinstallation konnte nicht angefordert werden.");
+      }
+    });
+  });
+
   view.querySelectorAll(".agent-quarantine-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const on = btn.dataset.on === "1";
@@ -9159,12 +9199,23 @@ function wireAgentsView(customerId) {
       row.classList.remove("hidden");
       btn.setAttribute("aria-expanded", "true");
       row.firstElementChild.innerHTML = loadingHtml("Lädt Befehle...");
-      const { items, types } = await api(`/api/agents/${id}/commands?limit=10`);
-      row.firstElementChild.innerHTML = commandHistoryHtml(items, types);
+      const { items, types, features } = await api(`/api/agents/${id}/commands?limit=10`);
+      row.firstElementChild.innerHTML = commandHistoryHtml(items, types, features);
       row.querySelectorAll(".cmd-cancel-btn").forEach((c) =>
         c.addEventListener("click", async () => {
-          try { await api(`/api/commands/${c.dataset.id}/cancel`, { method: "POST" }); await reload(); }
-          catch (err) { stackDialog.error(err.message || "Abbrechen fehlgeschlagen."); }
+          // Laufend (Agent 2.7): der Agent beendet den Prozessbaum — das ist nicht umkehrbar.
+          if (c.dataset.running === "1" && !await stackDialog.confirm(
+            "Den laufenden Befehl abbrechen?\n\nDer Agent beendet alle Prozesse, die der Befehl gestartet hat. Was bis dahin geändert wurde, bleibt geändert.",
+            { title: "Befehl abbrechen", confirmLabel: "Abbrechen" })) return;
+          c.disabled = true;
+          try {
+            const r = await api(`/api/commands/${c.dataset.id}/cancel`, { method: "POST" });
+            if (r && r.cancelRequested) stackDialog.notice("Abbruch an den Agenten geschickt. Der Befehl steht gleich auf „abgebrochen“.");
+            await reload();
+          } catch (err) {
+            c.disabled = false;
+            stackDialog.error(err.message || "Abbrechen fehlgeschlagen.");
+          }
         })
       );
     });

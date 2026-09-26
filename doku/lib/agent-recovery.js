@@ -93,7 +93,8 @@ function listFailures(now = Date.now()) {
 // EmhaCollector.exe liest ihn bei `--enroll` ohne Argument aus HKLM\SOFTWARE\EMHA\Collector\
 // EnrollmentToken — dem Weg, den auch das MSI-Paket nimmt. Das Skript legt ihn dort nur für die
 // Dauer des Aufrufs ab und entfernt ihn im finally (der Agent selbst löscht ihn nach Erfolg und
-// nach endgültiger Ablehnung). Eine Datei kann der Agent nicht lesen; der Registrierungswert ist
+// nach endgültiger Ablehnung). Erst ab Agent 2.7 kann er den Token auch aus einer Datei lesen
+// (--enroll-file); das Skript bleibt beim Registry-Weg, weil es auch für 2.6 gehen muss. Der Wert ist
 // die einzige Übergabe ohne Kommandozeile. Das bisherige Credential wird beiseitegelegt, nicht
 // gelöscht: scheitert die Registrierung, kommt es zurück — ein versehentlich auf einem gesunden
 // Gerät ausgeführtes Skript richtet so nichts an. Pfade sind die festen Installationspfade des

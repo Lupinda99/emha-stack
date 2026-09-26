@@ -3337,6 +3337,8 @@ app.get("/api/customers/:id/agents", async (req, res) => {
   const maySeeIdentity = hasPermission(req, "rmm.agent.link");
   for (const r of rows) {
     r.version_status = commandState.versionStatus(r.agent_version, matrix);
+    // Was dieser Agent kann (Agent 2.7: Abbrechen laufender Befehle, Deinstallation per Befehl …).
+    r.features = commandState.agentFeatures(r.agent_version);
     if (!maySeeIdentity) {
       delete r.machine_guid;
       delete r.smbios_uuid;
@@ -3863,6 +3865,7 @@ app.get("/api/commands/:id", async (req, res) => {
 app.get("/api/agents/:id/commands", async (req, res) => {
   if (!requirePermission(req, res, "rmm.view")) return; // AP-9
   const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+  const agentRow = (await pool.query(`SELECT agent_version FROM rmm_agents WHERE id = $1`, [req.params.id])).rows[0];
   const { rows } = await pool.query(
     `SELECT id, type, params, status, created_by, created_at, expires_at, delivered_at, finished_at, exit_code, output
        FROM rmm_commands WHERE agent_id = $1 ORDER BY created_at DESC LIMIT $2`,
@@ -3873,27 +3876,11 @@ app.get("/api/agents/:id/commands", async (req, res) => {
     const def = commandState.commandDef(r.type);
     if (def && !hasPermission(req, def.permission)) r.output = r.output ? "(Ausgabe nur mit dem Recht für diesen Befehl sichtbar)" : "";
   }
-  res.json({ items: rows, types: commandState.publicCatalog() });
+  res.json({ items: rows, types: commandState.publicCatalog(), features: commandState.agentFeatures(agentRow?.agent_version) });
 });
 
-app.post("/api/commands/:id/cancel", async (req, res) => {
-  if (!/^[0-9a-f-]{8,64}$/i.test(req.params.id)) return res.status(404).json({ error: "Befehl nicht gefunden." });
-  const cur = (await pool.query(
-    `SELECT c.*, a.hostname FROM rmm_commands c JOIN rmm_agents a ON a.id = c.agent_id WHERE c.id = $1`, [req.params.id]
-  )).rows[0];
-  if (!cur) return res.status(404).json({ error: "Befehl nicht gefunden." });
-  if (!requirePermission(req, res, commandState.COMMAND_TYPES[cur.type]?.permission || "rmm.command.reboot")) return;
-  const { rows } = await pool.query(
-    `UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE id = $1 AND status = 'queued' RETURNING id`,
-    [cur.id]
-  );
-  if (rows.length === 0) return res.status(409).json({ error: "Nur wartende Befehle lassen sich abbrechen." });
-  await logAudit(pool, {
-    customerId: cur.customer_id, entityType: "rmm_commands", entityName: cur.hostname,
-    action: "command-cancelled", agentId: cur.agent_id, detail: cur.type, actor: currentUser(req),
-  });
-  res.status(204).end();
-});
+// POST /api/commands/:id/cancel steht seit Agent 2.7 in agent-lifecycle.js: wartende Befehle wie
+// bisher sofort, zugestellte und laufende über CANCEL_COMMAND an den Agenten.
 
 // Kompatibilitätsmatrix (Kap. 153) — eine Zeile, vom Betreiber gepflegt.
 app.get("/api/rmm/agent-versions", async (req, res) => {
@@ -4554,6 +4541,8 @@ const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
 });
 require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+// Agent 2.7: Befehl abbrechen (auch laufend) und Agent deinstallieren.
+require("./agent-lifecycle").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
