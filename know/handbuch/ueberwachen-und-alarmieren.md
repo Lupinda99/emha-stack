@@ -85,6 +85,10 @@ So verhält es sich:
 - Fallen bei einem Kunden viele Dinge gleichzeitig aus (Vorgabe: mehr als 5 neue Alarm-Tickets in
   5 Minuten), sammelt ein **Sammelticket** alle weiteren Alarme als Notizen.
 - Im Wartungsfenster und für Folgestörungen („Folge von …“) entsteht kein Ticket.
+- Solange ein Sammelticket offen ist, landen alle neuen Alarme dieses Kunden dort.
+- Im Kundenportal sind Alarm-Tickets zunächst verborgen. Freigeben geht einzeln in der Ticketakte
+  oder für alle unter „Alarme als Tickets“ → „Alarm-Tickets im Kundenportal zeigen“.
+- Ist der Service Desk kurz nicht erreichbar, wird die Meldung später nachgeholt.
 - Am Monitor, am RMM-Alarm und am Watchlist-Eintrag steht danach die Ticketnummer als Link.
 
 > [!hinweis] Die Anbindung braucht das Geheimnis `TICKETS_ALERTS_SECRET` in der Umgebung. Fehlt

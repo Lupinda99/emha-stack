@@ -63,6 +63,8 @@ Je Eintrag „Ticket bei Befund“ (Vorgabe aus, `PUT /api/watchlist/:id/ticket-
   fehlgeschlagener Aufruf lässt den Zustand stehen, der nächste Lauf versucht es erneut.
 - Beim Einschalten wird ein schon bestehender Befund sofort gemeldet. Der gemerkte Zustand
   `ticketAlerts` wird wie die Prüffelder je ID gemergt; die Liste zeigt das Ticket als Link.
+- Ausschalten meldet noch offene Befunde als erledigt; steigt die Schwere (Warnung → kritisch),
+  geht ein erneutes firing hinaus (tickets vermerkt „Schwere erhöht“).
 - Der Deep-Link im Ticket ist `…/#watchlist` und öffnet die Watchlist direkt.
 
 ## Öffentliche Pfade und was sie preisgeben

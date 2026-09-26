@@ -290,13 +290,17 @@ Beschreibung des Eingangs in `docs/module/tickets.md`). Drei Wege:
   wartet nicht.
 
 Eine **Erholung** (automatisch aufgelöster Alarm) wird gemeldet, sobald am Alarm ein Ticket hängt
-— gleich auf welchem Weg es entstand. Dedupe-Schlüssel: Check×Gerät (`check:<id>:device:<id>`),
+— gleich auf welchem Weg es entstand (auch wenn der Check nicht mehr für das Gerät gilt).
+Gemeldet wird erst nach Freigabe der Check-Sperre, höchstens 4 parallel; vorübergehende Fehler
+landen in `rmm_ticket_outbox` und werden im Check-Takt mit Backoff wiederholt (je Alarm eine
+wartende Meldung, `version` schützt vor Überholen). Dedupe-Schlüssel: Check×Gerät (`check:<id>:device:<id>`),
 Hilfe je Gerät, sonst je Alarm. Mit dem Ticket gehen Kunde (`central_id`), Gerät (`g<id>`, damit
 die Geräteakte das Ticket zeigt), Schwere und Link auf die Geräteakte mit. Ergebnis und Fehler
 stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
 
 - Migration `039_alert_tickets.sql` (additiv: `rmm_checks.create_ticket`,
-  `rmm_alerts.ticket_label`/`ticket_url`).
+  `rmm_alerts.ticket_label`/`ticket_url`, Tabelle `rmm_ticket_outbox`). Schalter in der
+  Checkliste (`public/rmm-checks-ui.js`) und „Ticket anlegen“ in der Alarm-Arbeitsliste.
 - Tests: `lib/alert-tickets.test.js`, `alert-tickets-db.test.js` (TEST_DB).
 - Offen: ein von Hand aufgelöster Alarm meldet (noch) keine Erholung; ein geschlossenes Ticket löst
   den Alarm nicht auf.

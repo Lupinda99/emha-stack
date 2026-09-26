@@ -194,7 +194,9 @@ externe ID `monitor:<id>`, Schwere kritisch, Deep-Link auf den Monitor, Kunde ü
   Monitor (`ticket_ref`, `ticket_url`) und in der Alarmkarte als Link; ein von Hand gesetzter
   Ticketbezug löscht den Link.
 - Jede Meldung steht im Änderungslog (Art „Ticket (automatisch)“), auch ein Fehlschlag; der
-  Prüflauf läuft weiter. PUT ohne `createTicket` (z. B. Pausieren) lässt den Schalter stehen.
+  Prüflauf läuft weiter. Vorübergehende Fehler (Netz, 5xx, 429) landen in `ticket_outbox` und
+  werden im Prüftakt mit Backoff (30 s … 1 h, max. 20 Versuche) wiederholt; je Monitor höchstens
+  eine wartende Meldung, eine neuere ersetzt sie und überholt sie nie. PUT ohne `createTicket` (z. B. Pausieren) lässt den Schalter stehen.
 - Tests: `test/ticket-alerts.test.js`.
 
 ### Wartungsfenster, Störungsmeldungen, Statusseiten, Berichte

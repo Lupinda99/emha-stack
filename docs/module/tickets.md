@@ -725,7 +725,12 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   `[A-Za-z0-9._:/-]`, ≤ 200), `state` (`firing`|`resolved`, Vorgabe firing), `severity`
   (`critical`|`error`|`warning`|`info`), `title`, `text`, `url` (Deep-Link, http/https),
   `customerCentralId`, `ref` (Gerät/Monitor als Text), `deviceRef` (doku-Gerät, wie am Ticket),
-  `at` (Zeitpunkt). Abgelehnt wird vor jedem Schreiben (400).
+  `at` (Zeitpunkt). Abgelehnt wird vor jedem Schreiben (400); `url` nur http(s) auf `DOMAIN`
+  bzw. `*.DOMAIN`, ohne Zugangsdaten. Am Rand (Caddy) ist `/api/internal/*` von tickets 404.
+- **Eindeutigkeit:** je (`source`, `externalId`) höchstens eine aktive Zeile (partieller
+  UNIQUE-Index `WHERE active = 1`); braucht derselbe Alarm ein neues Ticket, tritt die alte zurück.
+- **Schwere steigt** bei offenem Alarm (z. B. Warnung → kritisch): Notiz „Schwere erhöht“
+  (`escalated`), Priorität bleibt.
 - **Dedupe:** je (`source`, `externalId`) höchstens ein offenes Ticket (nicht gelöst/geschlossen).
   Doppeltes `firing` ohne Erholung dazwischen zählt nur mit (Antwort `duplicate`, keine Notiz);
   `firing` nach einer Erholung schreibt „Alarm erneut ausgelöst (n×)“ als interne Notiz
@@ -736,7 +741,12 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   Alarme erholt sind (`resolved-ticket`, Verlauf „Alarm erholt“).
 - **Sturmschutz:** mehr als N neue Alarm-Tickets je Kunde in M Minuten (Vorgabe 5 in 5) →
   weitere Alarme dieses Kunden landen als Notiz in EINEM Sammelticket „Alarmsturm bei …“
-  (`grouped`), bis es gelöst oder geschlossen ist; Erholungen gesammelter Alarme ebenfalls dort.
+  (`grouped`). Solange es offen ist, gehen alle neuen Alarme des Kunden dorthin, auch nach dem
+  Zeitfenster; Erholungen gesammelter Alarme ebenfalls. Beim Sammelkunden „Unzugeordnet“ zählt
+  und sammelt jede Quelle getrennt.
+- **Kundenportal:** Alarm-Tickets (auch Sammeltickets) entstehen mit `portal_hidden = 1`, außer
+  „Alarm-Tickets im Kundenportal zeigen“ ist an (Vorgabe aus). Die Beschreibung enthält nie einen
+  internen Link; der steht nur in der Alarm-Tabelle der Akte und in internen Notizen.
 - **Ticket:** Kategorie „Alarm“ (beim ersten Alarm angelegt, falls nicht vorhanden), Quelle
   `monitoring`, Priorität aus der Zuordnung Schwere → Priorität (Vorgabe kritisch/hoch/normal/
   niedrig), Vertrag/SLA, Anlage-Regeln und Anlage-Mail wie bei jedem Ticket. Kunde über

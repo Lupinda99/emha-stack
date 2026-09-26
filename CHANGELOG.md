@@ -18,8 +18,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Störung“ (nicht im Wartungsfenster, nicht für Folgestörungen), doku Knopf am RMM-Alarm,
   Auto-Regel je Check und Tray-Hilfe als Ticket (Feature Flag), lookup „Ticket bei Befund“ je
   Watchlist-Eintrag (Ablauf, Blacklist). Rückverweis in beide Richtungen: Ticket zeigt Quelle und
-  Link zum Alarm, Monitor/Alarm/Eintrag die Ticketnummer. Alles standardmäßig aus. Migrationen:
-  tickets 23, status 12, doku `039_alert_tickets.sql` (alle additiv).
+  Link zum Alarm, Monitor/Alarm/Eintrag die Ticketnummer. Alarm-Tickets sind im Kundenportal
+  verborgen (Schalter), Deep-Links nur auf die eigene Domain, `/api/internal/*` von tickets am Rand
+  404, fehlgeschlagene Meldungen aus status und doku werden mit Backoff wiederholt (Outbox).
+  Alles standardmäßig aus. Migrationen: tickets 23, status 12, doku `039_alert_tickets.sql`
+  (alle additiv).
 - **settings/tickets** Abrechnungslauf als Rechnungs**entwurf** nach lexoffice oder sevDesk
   übertragen (P2): Laufakte → „Übertragen …“. Feste Ziel-Hosts, Kontakt über die Kundennummer
   (kein Treffer → Abbruch mit Hinweis, nie stilles Anlegen), doppelte Übertragung über die
