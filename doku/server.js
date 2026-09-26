@@ -2953,7 +2953,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
 
   // Der verknüpfte Agent für den Gerätekopf (Kap. 120): Version, letzter Kontakt, Dienst-Modus.
   const agentRes = await pool.query(
-    `SELECT id, customer_id, location_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state
+    `SELECT id, customer_id, location_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state, clock_offset_seconds
        FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
     [device.id]
   );
@@ -2965,12 +2965,15 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
   // Verknüpfte Kundendokumente (2026-09-21) gleich mit: es sind ein bis drei Zeilen, und eine
   // zweite Anfrage aus dem Browser wäre eine zusätzliche Wartezeit für genau diese drei Zeilen.
   const documents = await documentsRoutes.documentsFor(pool, "general_device", device.id);
+  // P1-5: agenttypische Uhrzeit-Abweichung des Agenten für die Geräteakte (lib/clock-skew.js).
+  const lastMetrics = metrics.rows[0] || null;
+  if (lastMetrics) lastMetrics.clock_skew_seconds = agentRes.rows[0] ? agentRes.rows[0].clock_offset_seconds ?? null : null;
   res.json({
     device,
     relations: relations.rows,
     tags: tags.rows,
     audit: audit.rows,
-    metrics: metrics.rows[0] || null,
+    metrics: lastMetrics,
     suggestions: suggestions.rows,
     liveInventory: liveInventory.rows[0] || null,
     agent: agentRes.rows[0] || null,
@@ -4616,10 +4619,34 @@ const deadlineReminder = require("./lib/deadline-reminder").createReminderJob({
 });
 deadlineReminder.start();
 
+// Fehlalarm-Schutz (Tiefen-Audit A8, P0-2): gleich beim Start das letzte Lebenszeichen VOR dem
+// Start lesen — lag es länger zurück als eine Eingangslücke, waren wir weg (Ausfall, Restore), und
+// die Offline-Zeiten zählen ab jetzt. Scheitert das, rechnet der erste Check-Lauf es aus den
+// Agenten nach, die sich bis dahin noch nicht gemeldet haben.
+rmmMonitor.noteStartup(pool).catch((err) => console.error("Wiederanlauf-Erkennung:", err.message));
+// Eingangslücke (Zertifikat, Route, Netz): EINE Meldung an die kundenübergreifenden Alarmregeln
+// statt eines Offline-Alarms je Gerät — und eine Entwarnung, wenn der Eingang wieder da ist.
+function notifyIntake(events) {
+  const baseUrl = (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, "");
+  for (const ev of events || []) {
+    if (ev.type !== "gap-start" && ev.type !== "gap-end") continue;
+    const a = rmmMonitor.intakeAuditText(ev);
+    const event = ev.type === "gap-start"
+      ? { kind: "intake-gap", severity: "critical", title: "Agent-Eingang gestört — Offline-Alarme angehalten", text: a.detail }
+      : { kind: "intake-restored", severity: "info", title: "Agent-Eingang wieder da", text: a.detail };
+    require("./lib/alert-notifier").notifyInternal(pool, event, {
+      openSecret: require("./notification-routes").openSecret, stackMail: require("./lib/stack-mail"), baseUrl,
+    }).catch((err) => console.error("Meldung Agent-Eingang fehlgeschlagen:", err.message));
+  }
+}
 setInterval(async () => {
   try {
     const r = await rmmMonitor.runChecks(pool, { logAudit });
     if (r && (r.opened || r.resolved)) console.log(`Checks: ${r.evaluated} ausgewertet, ${r.opened} Alerts geöffnet, ${r.resolved} aufgelöst (${r.ms} ms)`);
+    if (r && r.intakeEvents && r.intakeEvents.length) {
+      for (const ev of r.intakeEvents) console.warn(`Agent-Eingang: ${rmmMonitor.intakeAuditText(ev).detail}`);
+      notifyIntake(r.intakeEvents);
+    }
   } catch (err) {
     console.error("Check-Lauf fehlgeschlagen:", err.message);
   }

@@ -18,6 +18,7 @@ const { computeProgress, deriveStatus, isOverdue, applyStepPatch, describeStepCh
 const { DEFAULT_DUE_DAYS, LIMITS } = require("./lib/validate");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
 const { sameOriginGuard } = require("./lib/sameOrigin");
+const { RULES: PERM_RULES, guard: perms, mayChangeCompleted } = require("./lib/permissions");
 const schedule = require("./lib/schedule");
 const { notifyAutoStart } = require("./lib/notify");
 // Geräteauswahl aus doku (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2) — Kopie des
@@ -443,6 +444,9 @@ function createApp() {
   app.set("trust proxy", true);
   app.use(sameOriginGuard());
   app.use(express.json({ limit: "256kb" }));
+  // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+  // allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
+  app.use(perms.middleware(PERM_RULES));
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
@@ -695,9 +699,14 @@ function createApp() {
 
   // --- Ich ---------------------------------------------------------------------------------------
   branding.mountRoutes(app);
-  app.get("/api/me", (req, res) => {
+  app.get("/api/me", async (req, res, next) => {
     const u = rememberUser(req);
-    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin });
+    try {
+      // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
+      res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, ...(await perms.summary(req)) });
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.get("/api/users", (req, res) => {
@@ -1295,6 +1304,7 @@ function createApp() {
   app.patch("/api/runs/:id", (req, res) => {
     const run = loadVisibleRun(req, res);
     if (!run) return;
+    if (!mayChangeCompleted(req, res, run)) return;
     const v = validateRunPatch(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const p = v.value;
@@ -1364,6 +1374,7 @@ function createApp() {
   app.patch("/api/runs/:id/steps/:stepId", (req, res) => {
     const run = loadVisibleRun(req, res);
     if (!run) return;
+    if (!mayChangeCompleted(req, res, run)) return;
     const step = q.stepById.get(req.params.stepId, run.id);
     if (!step) return res.status(404).json({ error: "Schritt nicht gefunden" });
     if (run.status === "abgebrochen") return res.status(400).json({ error: "Durchlauf ist abgebrochen — erst wieder aufnehmen" });
@@ -1429,8 +1440,7 @@ function createApp() {
   // Protokoll der Automatisierung (Vorlagen archivieren, Zeitpläne, Regeln) für den Reiter
   // „Automatisierung“ — neueste zuerst.
   app.get("/api/audit-log", (req, res) => {
-    // Protokoll der Automatisierung nur für Administratoren (runbooks kennt noch keinen Rechte-Katalog).
-    if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
+    // Recht „runbooks.protokoll“ prüft die Regeltabelle (lib/permissions.js).
     const entities = ["template", "schedule", "rule"];
     const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
     const rows = db

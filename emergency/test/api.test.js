@@ -60,7 +60,12 @@ test("403 ohne Internal-Auth, /healthz bleibt offen", async () => {
 test("/api/me liefert Name (UTF-8 dekodiert), E-Mail und Admin-Flag", async () => {
   const r = await call("GET", "/api/me");
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, { name: "Tina Tester", email: "tina@example.com", isAdmin: true });
+  const { permissions, permsLocked, permsSource, ...who } = r.data;
+  assert.deepEqual(who, { name: "Tina Tester", email: "tina@example.com", isAdmin: true });
+  // Rechte für die Oberfläche (Rechte-Katalog 2026-09-26): Admin hat alle, nichts gesperrt.
+  assert.ok(permissions.includes("emergency.freigeben"));
+  assert.equal(permsLocked, false);
+  assert.equal(permsSource, "admin");
 });
 
 test("400 bei ungültiger Eingabe, 404 bei unbekanntem Kunden", async () => {

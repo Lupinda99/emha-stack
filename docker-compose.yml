@@ -276,6 +276,9 @@ services:
     environment:
       <<: *branding-env
       INTERNAL_SECRET: ${PASS_INTERNAL_SECRET}
+      # Rechte aus den Rollen (lib/stack-perms.js, Rechte-Katalog 2026-09-26): eigenes, enges
+      # Geheimnis, öffnet in settings NUR GET /api/internal/permissions. Leer = Standardrechte.
+      SETTINGS_PERMS_SECRET: ${PERMS_READ_SECRET:-}
     volumes:
       - pass_data:/data
     networks:
@@ -443,6 +446,9 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
+      # Rechte aus den Rollen (lib/stack-perms.js, Rechte-Katalog 2026-09-26): wie know nur der eine
+      # lesende Pfad GET /api/internal/permissions mit dem Kundenstamm-Geheimnis.
+      SETTINGS_PERMS_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       INTERNAL_SECRET: ${LOOKUP_INTERNAL_SECRET}
       # Alarm → Ticket (Paket alarm-ticket): EIGENES Geheimnis nur fuer tickets' POST
       # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
@@ -929,6 +935,9 @@ services:
       # (kennt ausser settings nur doku), M365_DEMO=1 erzwingt Demo-Daten statt Microsoft.
       M365_SYNC_SECRET: ${M365_SYNC_SECRET:-}
       M365_DEMO: ${M365_DEMO:-0}
+      # Rechte-Katalog 2026-09-26: oeffnet NUR GET /api/internal/permissions (kennt ausser settings
+      # nur pass, das weder SETTINGS_INTERNAL_SECRET noch CUSTOMERS_INTERNAL_SECRET hat).
+      PERMS_READ_SECRET: ${PERMS_READ_SECRET:-}
       AUTHENTIK_API_URL: http://authentik-server:9000
       TICKETS_URL: http://tickets:3000
       # Reiter „Werkzeuge": Kundenstamm-Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) ueber

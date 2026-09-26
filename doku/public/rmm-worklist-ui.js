@@ -696,24 +696,165 @@ function lcDeviceGroup(g, { may, mayLink }) {
       }).join("")}</tbody></table></div>`;
 }
 
+// --- Wiederanlauf nach Ausfall oder Restore (Tiefen-Audit A8, P1-7) --------------------------------
+// Wer war vor der letzten Unterbrechung da und hat sich seitdem nicht gemeldet? Nach einem Restore
+// vor allem Agenten mit inzwischen rotiertem Credential (401). Rückweg: neu registrieren über ein
+// Einmal-Skript in MeshCentral. Runbook: docs/betrieb/wiederanlauf.md, Handbuch „RMM".
+function lcTime(iso) {
+  return iso ? new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+}
+
+function lcRecoveryHtml(rec, { mayEnroll, mayRemote }) {
+  const o = rec.intake && rec.intake.lastOutage;
+  const kind = o ? (o.kind === "start" ? "Neustart nach Pause oder Restore" : o.kind === "total" ? "Eingang gestört" : "Eingang teilweise gestört") : "";
+  const status = rec.intake && rec.intake.gap
+    ? `${rmmStatusBadge("danger", "Eingang gestört")} seit ${escapeHtml(lcTime(rec.intake.gap.since))} — die Liste ist erst nach dem Ende der Störung aussagekräftig.`
+    : o ? `Letzte Unterbrechung: ${escapeHtml(lcTime(o.from))} bis ${escapeHtml(lcTime(o.to))} (${escapeHtml(kind)}).`
+      : `Seit dem Start von doku (${escapeHtml(lcTime(rec.intake && rec.intake.processStartedAt))}) keine Unterbrechung erkannt.`;
+  const sinceValue = rec.since ? new Date(new Date(rec.since).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
+  const rows = rec.agents.map((a) => `<tr data-row-menu="">
+      ${mayEnroll ? `<td class="select-cell"><input type="checkbox" class="rc-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}
+      <td data-label="Agent">${a.general_device_id ? `<a class="row-link" href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>` : escapeHtml(a.hostname || `Agent #${a.id}`)}</td>
+      <td data-label="Kunde">${escapeHtml(a.customer_name)}${a.location_name ? ` <span class="muted">· ${escapeHtml(a.location_name)}</span>` : ""}</td>
+      <td data-label="Zuletzt gesehen">${escapeHtml(lcTime(a.seen_at))}</td>
+      <td data-label="MeshCentral">${a.mesh_ready ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("warn", "fehlt — nur vor Ort")}</td>
+      <td class="row-menu-cell">${a.mesh_ready && mayRemote && rec.meshConfigured ? `<button type="button" class="btn btn-ghost btn-sm" data-rc-terminal="${a.id}">Terminal öffnen</button>` : ""}</td>
+    </tr>`).join("");
+  const fails = rec.failures.map((f) => `<tr>
+      <td data-label="Credential" class="mono">${escapeHtml(f.hashPrefix)}…</td>
+      <td data-label="Herkunft" class="mono">${escapeHtml(f.sourceIp || "—")}</td>
+      <td data-label="Vermutlich">${f.customers.length ? escapeHtml(f.customers.join(", ")) : `<span class="muted">unbekannt</span>`}</td>
+      <td data-label="Versuche" class="num">${f.count}</td>
+      <td data-label="Zuletzt">${escapeHtml(lcTime(f.lastAt))}</td>
+    </tr>`).join("");
+  return `
+    <section class="card" data-fold="lc-recovery">
+      <h2>Wiederanlauf nach Ausfall</h2>
+      <p style="margin:0 0 var(--space-2);">${status}</p>
+      <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm); max-width:72ch;">
+        Agenten, die vor der Unterbrechung noch da waren und sich seitdem nicht gemeldet haben. Nach einem
+        Restore sind das meist Agenten, deren Zugang nach dem Backup erneuert wurde — sie werden abgewiesen
+        und kommen ohne Hilfe nicht zurück. Rückweg: neu registrieren über ein Einmal-Skript in MeshCentral.</p>
+      <form class="toolbar" id="rc-since-form">
+        <label for="rc-since">Stichtag</label>
+        <input type="datetime-local" id="rc-since" value="${escapeHtml(sinceValue)}">
+        <button type="submit" class="btn btn-ghost btn-sm">Anzeigen</button>
+        <span class="spacer"></span><span class="muted">${rec.agents.length}</span>
+      </form>
+      ${!rec.since ? `<p class="muted" style="margin:0;">Ohne Unterbrechung gibt es keinen Stichtag — bei Bedarf oben einen eintragen.</p>`
+        : rec.agents.length ? `
+        ${mayEnroll ? `<div class="toolbar" id="rc-bulk" role="region" aria-label="Wiederanlauf-Aktionen" hidden>
+          <strong id="rc-count" role="status"></strong>
+          <button type="button" class="btn btn-primary btn-sm" id="rc-reenroll">Neu registrieren über MeshCentral …</button>
+        </div>` : ""}
+        <div class="table-scroll"><table class="data-table is-cards">
+          <caption class="sr-only">Seit dem Stichtag nicht gemeldete Agenten</caption>
+          <thead><tr>${mayEnroll ? `<th class="select-cell"><input type="checkbox" id="rc-all" aria-label="Alle auswählen"></th>` : ""}<th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Zuletzt gesehen</th><th scope="col">MeshCentral</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+          <tbody>${rows}</tbody></table></div>`
+        : `<p class="muted" style="margin:0;">✓ Alle Agenten, die vor dem Stichtag da waren, haben sich wieder gemeldet.</p>`}
+      <h3 style="margin:var(--space-4) 0 var(--space-1);">Abgewiesene Zugänge (24 h)</h3>
+      <p class="muted" style="margin:0 0 var(--space-2); font-size:var(--fs-sm); max-width:72ch;">Vorgelegte, aber unbekannte Agent-Credentials — gezeigt wird nur der Anfang ihres Hashwerts. „Vermutlich" nennt die Kunden, deren Agenten von derselben Adresse aus erfolgreich melden.${rec.failureTotal > rec.failures.length ? ` Gezeigt: ${rec.failures.length} von ${rec.failureTotal}.` : ""}</p>
+      ${fails ? `<div class="table-scroll"><table class="data-table is-cards is-compact">
+        <caption class="sr-only">Abgewiesene Agent-Credentials</caption>
+        <thead><tr><th scope="col">Credential</th><th scope="col">Herkunft</th><th scope="col">Vermutlich</th><th scope="col" class="num">Versuche</th><th scope="col">Zuletzt</th></tr></thead>
+        <tbody>${fails}</tbody></table></div>` : `<p class="muted" style="margin:0;">✓ Keine.</p>`}
+    </section>`;
+}
+
+function lcShowRecoveryScripts(out) {
+  openDialog(`
+    <div class="dialog-card">
+      <h2>Neu registrieren über MeshCentral</h2>
+      <p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">Je Kunde ein Einmal-Token, gültig 4 Stunden, nur für die gewählten Agenten. Er wird
+        <strong>nicht noch einmal angezeigt</strong>. Skript in MeshCentral als PowerShell ausführen — im Terminal des Geräts
+        oder über „Befehle ausführen" für mehrere Geräte. Der Token geht nicht über die Kommandozeile; das bisherige Credential wird beiseitegelegt und bei einem Fehlschlag zurückgelegt. Ist PowerShell-ScriptBlock-Logging aktiv, steht das Skript samt Token im Ereignisprotokoll — der Token taugt aber nur für diese Agenten und 4 Stunden.</p>
+      ${out.groups.map((g, i) => `
+        <h3 class="enroll-step">${escapeHtml(g.customerName)} · ${g.agents.length} ${g.agents.length === 1 ? "Agent" : "Agenten"}</h3>
+        <p class="muted" style="margin:0 0 var(--space-1); font-size:var(--fs-sm);">${escapeHtml(g.agents.map((a) => a.hostname + (a.meshReady ? "" : " (ohne MeshCentral)")).join(", "))}</p>
+        <div class="agent-cmd">
+          <pre id="rc-script-${i}" style="margin:0; white-space:pre-wrap; overflow-wrap:anywhere;">${escapeHtml(g.script)}</pre>
+          <button type="button" class="btn btn-ghost btn-sm copy-cmd" data-target="rc-script-${i}">Kopieren</button>
+        </div>`).join("")}
+      ${out.skipped ? `<p class="muted" style="font-size:var(--fs-sm);">${out.skipped} gewählte Agenten sind nicht mehr aktiv und wurden übersprungen.</p>` : ""}
+      <div class="dialog-actions"><button type="button" class="btn btn-primary" id="rc-done">Fertig</button></div>
+    </div>`);
+  dialogContent.querySelectorAll(".copy-cmd").forEach((btn) => btn.addEventListener("click", async () => {
+    const text = document.getElementById(btn.dataset.target)?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(text);
+      const before = btn.textContent;
+      btn.textContent = "Kopiert";
+      setTimeout(() => (btn.textContent = before), 1500);
+    } catch {
+      btn.title = "Kopieren fehlgeschlagen — bitte von Hand markieren";
+    }
+  }));
+  document.getElementById("rc-done").addEventListener("click", closeDialog);
+}
+
+function wireLcRecovery(rec, query) {
+  document.getElementById("rc-since-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = document.getElementById("rc-since").value;
+    const params = new URLSearchParams(query ? query.toString() : "");
+    if (v) params.set("seit", new Date(v).toISOString()); else params.delete("seit");
+    location.hash = `#/rmm/agenten${params.toString() ? `?${params}` : ""}`;
+  });
+  const picked = new Set();
+  const refresh = () => {
+    const bar = document.getElementById("rc-bulk");
+    if (!bar) return;
+    bar.hidden = picked.size === 0;
+    document.getElementById("rc-count").textContent = `${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} ausgewählt`;
+  };
+  view.querySelectorAll(".rc-select").forEach((cb) => cb.addEventListener("change", () => {
+    if (cb.checked) picked.add(Number(cb.dataset.id)); else picked.delete(Number(cb.dataset.id));
+    refresh();
+  }));
+  document.getElementById("rc-all")?.addEventListener("change", (e) => {
+    view.querySelectorAll(".rc-select").forEach((cb) => { if (cb.checked !== e.target.checked) { cb.checked = e.target.checked; cb.dispatchEvent(new Event("change")); } });
+  });
+  document.getElementById("rc-reenroll")?.addEventListener("click", async () => {
+    const ok = await stackDialog.confirm(`Für ${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} je Kunde einen Einmal-Token (4 h) ausstellen? Die Wiederanmeldung behält Gerät, Verlauf und Checks; nur das Credential wird getauscht.`,
+      { title: "Neu registrieren", confirmLabel: "Token ausstellen" });
+    if (!ok) return;
+    try {
+      const out = await api("/api/rmm/recovery/reenroll", { method: "POST", body: JSON.stringify({ agentIds: [...picked] }) });
+      lcShowRecoveryScripts(out);
+    } catch (err) { stackDialog.error(err.message); }
+  });
+  view.querySelectorAll("[data-rc-terminal]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const out = await api(`/api/agents/${b.dataset.rcTerminal}/remote/session`, { method: "POST", body: JSON.stringify({ mode: "terminal" }) });
+      window.open(out.url, "_blank", "noopener");
+    } catch (err) { stackDialog.error(err.message); }
+  }));
+}
+
 async function renderRmmAgentLifecycle(query) {
   view.innerHTML = loadingHtml("Lädt Agenten …");
   setHeaderPath(["RMM", "#/rmm"], "Agent-Lebenszyklus");
   const days = query && ["90", "180"].includes(query.get("tage")) ? query.get("tage") : "30";
-  const data = await api(`/api/rmm/agents/lifecycle?days=${days}`);
+  const since = query && query.get("seit") ? `?since=${encodeURIComponent(query.get("seit"))}` : "";
+  const [data, rec] = await Promise.all([
+    api(`/api/rmm/agents/lifecycle?days=${days}`),
+    api(`/api/rmm/recovery${since}`).catch((err) => ({ error: err.message })),
+  ]);
   const may = can("rmm.agent.revoke");
   const mayLink = can("rmm.agent.link");
   const soon = (p) => p.expires_at && new Date(p.expires_at).getTime() < Date.now() + 14 * 86400000;
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Agent-Lebenszyklus</h1>
-        <p>Agenten, die lange still sind, doppelt registrierte Geräte (geklonte Images) und Enrollment-Profile mit Ablauf. Außer Betrieb genommene Agenten liegen ${data.retireDays} Tage im Papierkorb.</p></div>
+        <p>Wiederanlauf nach einem Ausfall, Agenten, die lange still sind, doppelt registrierte Geräte (geklonte Images) und Enrollment-Profile mit Ablauf. Außer Betrieb genommene Agenten liegen ${data.retireDays} Tage im Papierkorb.</p></div>
     </div>
+    ${rec.error ? `<div class="callout callout-danger" role="alert"><p><span aria-hidden="true">✕</span> Wiederanlauf: ${escapeHtml(rec.error)}</p></div>`
+      : lcRecoveryHtml(rec, { mayEnroll: can("rmm.enrollment.manage"), mayRemote: can("rmm.remote.desktop") })}
     ${may ? `<div class="toolbar" id="lc-bulk" role="region" aria-label="Sammelaktionen" hidden>
       <strong id="lc-count" role="status"></strong>
       <button type="button" class="btn btn-danger btn-sm" id="lc-retire">Außer Betrieb nehmen …</button>
     </div>` : ""}
-    <section class="card" data-fold="lc-stale">
+    <section class="card" data-fold="lc-stale" style="margin-top:var(--space-4);">
       <div class="toolbar"><h2 style="margin:0;">Veraltet</h2>
         <select id="lc-days" aria-label="Still seit">${[["30", "seit über 30 Tagen still"], ["90", "seit über 90 Tagen still"], ["180", "seit über 180 Tagen still"]].map(([v, l]) => `<option value="${v}"${v === days ? " selected" : ""}>${l}</option>`).join("")}</select>
         <span class="spacer"></span><span class="muted">${data.stale.length}</span></div>
@@ -756,6 +897,7 @@ async function renderRmmAgentLifecycle(query) {
         })).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Leer.</p>`}
     </section>`;
   document.getElementById("lc-days").addEventListener("change", (e) => { location.hash = e.target.value === "30" ? "#/rmm/agenten" : `#/rmm/agenten?tage=${e.target.value}`; });
+  if (!rec.error) wireLcRecovery(rec, query);
   const selected = new Set();
   const refresh = () => {
     const bar = document.getElementById("lc-bulk");

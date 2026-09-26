@@ -8573,6 +8573,45 @@ function notausBannerHtml(flagState) {
   </div>`;
 }
 
+// Fehlalarm-Schutz (Tiefen-Audit A8, P0-2): hört der Server gerade nicht (Eingangslücke), läuft
+// die Schonfrist nach einem Wiederanlauf oder ist ein Standort still, steht es über der Übersicht —
+// sonst sähe man nur, dass keine Offline-Alarme kommen, aber nicht warum.
+function intakeBannerHtml(intake) {
+  if (!intake) return "";
+  const time = (iso) => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const link = `<a href="#/rmm/agenten">Wiederanlauf prüfen</a>`;
+  const parts = [];
+  if (intake.gap) {
+    parts.push(`<div class="callout callout-danger" role="alert" style="margin-bottom:var(--space-4);">
+      <p><span aria-hidden="true">✕</span> <strong>Agent-Eingang gestört</strong> seit ${escapeHtml(time(intake.gap.since))}:
+      ${intake.gap.kind === "total"
+        ? `von ${intake.gap.total} zuvor aktiven Agenten kommt nichts an.`
+        : `${intake.gap.silent} von ${intake.gap.total} Servern bei ${intake.gap.customers} Kunden sind gleichzeitig still.`}
+      Das liegt vermutlich an uns (Zertifikat, Proxy, Netz des Servers), nicht an den Kunden. Offline-Alarme sind angehalten.</p>
+    </div>`);
+  } else if (intake.graceUntil) {
+    parts.push(`<div class="callout callout-warn" role="status" style="margin-bottom:var(--space-4);">
+      <p><span aria-hidden="true">!</span> <strong>Schonfrist nach Wiederanlauf</strong> bis ${escapeHtml(time(intake.graceUntil))}:
+      die Agenten melden sich gerade zurück, bis dahin öffnen sich keine Offline-Alarme.
+      ${intake.lastOutage ? `Unterbrechung ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.` : ""} ${link}</p>
+    </div>`);
+  } else if (intake.lastOutage && Date.now() - new Date(intake.lastOutage.to).getTime() < 24 * 3600000) {
+    parts.push(`<div class="callout" role="status" style="margin-bottom:var(--space-4);">
+      <p><span aria-hidden="true">i</span> Letzte Unterbrechung des Agent-Eingangs: ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.
+      Offline-Zeiten zählen ab dem Ende. ${link}</p>
+    </div>`);
+  }
+  // Nur Standorte mit Servern: ein reines Büro, das um 17 Uhr zentral herunterfährt, ist kein Befund.
+  const sites = (intake.sitesOffline || []).filter((s) => s.servers > 0);
+  if (!intake.gap && sites.length) {
+    parts.push(`<div class="callout callout-warn" role="status" style="margin-bottom:var(--space-4);">
+      <p><span aria-hidden="true">!</span> <strong>${sites.length} ${sites.length === 1 ? "Standort ist" : "Standorte sind"} still</strong>
+      (mehr als 60 % der Agenten gleichzeitig ohne Lebenszeichen). Statt Einzelalarmen gibt es je Standort einen Sammelalarm „Standort offline". <a href="#/rmm/alarme">Alarme öffnen</a></p>
+    </div>`);
+  }
+  return parts.join("");
+}
+
 // Kachel "Nicht zugeordnet": Agenten ohne Gerät stehen in keiner Geräteliste, sondern auf der
 // Agentenseite ihres Kunden. Ein Kunde → direkt dorthin; mehrere → die Kundentabelle unten
 // (Spalte "Ohne Gerät") nennt sie, die Kachel führt zum ersten.
@@ -8600,6 +8639,7 @@ async function renderRmmOverview() {
       <div class="cluster">${dokuStartMoreMenuHtml()}</div>
     </div>
     ${notausBannerHtml(flagState)}
+    ${intakeBannerHtml(o.intake)}
     <div class="kpi-row">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
       ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, subClass: a.offline ? "is-warn" : "" })}

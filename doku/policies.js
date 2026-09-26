@@ -34,7 +34,7 @@ const SETTINGS = {
   heartbeatSeconds: { group: "Kommunikation", label: "Heartbeat-Intervall (Sekunden)", type: "int", min: 15, max: 600, default: 60, agent: true },
   // Mindestens 300 s (Tiefe-Audit A8, Szenario 19): im Minutentakt wüchsen die Rohwerte bei 3.000
   // Geräten auf etwa 96 GB in 30 Tagen. Ältere Richtlinien mit kleinerem Wert hebt
-  // effectivePolicy() auf 300 an; der Server nimmt zudem höchstens 30 Messpakete je Stunde an.
+  // effectivePolicy() auf 300 an; der Server nimmt zudem höchstens 30 Messpakete je Sammelstunde an.
   metricsSeconds:   { group: "Kommunikation", label: "Messwert-Intervall (Sekunden)", type: "int", min: 300, max: 3600, default: 300, agent: true },
   inventoryHour:    { group: "Kommunikation", label: "Inventar täglich um (Stunde)", type: "int", min: 0, max: 23, default: 3, agent: true },
 

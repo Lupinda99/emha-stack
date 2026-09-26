@@ -240,8 +240,8 @@ Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine F
 `checks.stepCheck()`, das Urteil samt Messzeitpunkt `checks.verdict()` bzw. `snmpVerdict()`:
 
 - **Messungen statt Minuten.** Messwert-Checks (alles außer `agent_offline_minutes` und dem
-  Prüfskript) zählen nur eine NEUE Messung: `rmm_device_metrics.collected_at` >
-  `rmm_check_state.last_sample_at` (Migration 035). Das Prüfskript zählt je `finished_at`.
+  Prüfskript) zählen nur eine NEUE Messung: `rmm_device_metrics.collected_at` (seit A8 P1-5 die
+  korrigierte Sammelzeit, siehe „Betriebsfestigkeit") > `rmm_check_state.last_sample_at` (Migration 035). Das Prüfskript zählt je `finished_at`.
   `agent_offline_minutes` und `snmp_unreachable` ohne frisches Ergebnis bleiben zeitbasiert.
 - **Frische.** Messung älter als 3 Intervalle (15 min; SNMP 20 min) oder SNMP-Gerät antwortet
   nicht → Zustand **unbekannt** (`unknown_since`, Wert „unbekannt: …“): Zähler bleibt stehen,
@@ -271,6 +271,53 @@ Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine F
 - Tests: `check-engine.test.js` (Zeitreihen: Spitze, Dauerlast, Gerät aus, über Nacht aus,
   Wiederkehr, von Hand aufgelöst, Unterdrückung, Offline, Prüfskript, SNMP),
   `check-engine-db.test.js` (TEST_DB), `jobs-db.test.js` (Skript-Kundensperre).
+
+## Betriebsfestigkeit: Wiederanlauf, Standort offline, Uhrzeit (seit 26.09.2026, Tiefen-Audit A8 P0-2/P1-5/P1-7)
+
+Runbook: [docs/betrieb/wiederanlauf.md](../betrieb/wiederanlauf.md). Migration
+`041_rmm_resilienz.sql` (additiv), keine neue Umgebungsvariable.
+
+- **Fehlalarm-Schutz** (`lib/intake-guard.js`, rein; Zustand im Prozess, `rmm-monitor.js`):
+  `noteStartup()` beim Booten (server.js) liest das letzte Lebenszeichen vor dem Start; mehr als
+  3 min → `listeningSince` = Start, 3 min Schonfrist, Offline-Zeit zählt ab `listeningSince`
+  (`checks.verdict(…, { offlineGuard })`, angehaltene Urteile sind `pending` mit `held`).
+  Eingangslücke im Betrieb (totale Stille ≥ 3 min bei ≥ 3 Agenten/≥ 2 Kunden, oder > 30 % der
+  Server bei ≥ 3 Kunden; nie in den ersten 3 min nach dem Prozessstart, Stille zählt frühestens
+  ab dem Start) → keine Offline-Alarme, EINE Meldung über
+  `alert-notifier.notifyInternal()` an Regeln mit `customer_id IS NULL` (Log ohne `alert_id`,
+  Art `intake-gap`/`intake-restored`), Audit `rmm_intake`. Veraltete SNMP-Ergebnisse
+  (`snmp_unreachable`) werden genauso gehalten.
+- **Standort offline**: Grundgesamtheit = aktive Agenten des Standorts (7 Tage), ≥ 3, davon
+  ≥ 60 % still; gleichzeitig (6 min) verstummt ≥ 60 % der Server (ohne Server: aller). Bleibt
+  offline, solange ≥ 50 % der damals Verstummten still sind (USV/LTE-Agent schließt nichts).
+  Offline-Urteile dort `held: "site"`; `syncSiteAlerts()` öffnet je Standort EINEN Alarm
+  (`kind = 'site'`, `location_id`, eindeutiger Teilindex `idx_alerts_site_live`; Titel „Standort
+  offline", `device_name` = „Standort <Name>" nur zur Anzeige),
+  Schwere = schwerster angehaltener Check, Ticket-Ereignis mit `force`, wenn einer davon
+  `create_ticket` trägt (`lib/alert-tickets.js flush`). Geschlossen, wenn der Standort wieder
+  meldet — nicht in Schonfrist oder Eingangslücke. Rückkehr setzt je Standort ein neues
+  `since` (Offline-Zeit der Nachzügler zählt ab dort). `GET /api/rmm/overview` trägt `intake`.
+- **Uhrzeit** (`lib/clock-skew.js`): agenttypische Abweichung `rmm_agents.clock_offset_seconds`
+  (Minimum; wächst nur nach zwei Paketen im normalen Takt; ältere/nachgereichte Pakete zählen
+  nicht). agent-api.js speichert `collected_at` = `collectedAt` + Abweichung (korrigierte
+  Sammelzeit) — Frische, „neueste Messung" und Eskalation hängen daran; Pakete aus der
+  Warteschlange des Agenten bleiben alt und urteilen nicht. Check-Typ `clock_skew`
+  (`maxSkewMinutes`, Vorlagen Server/Arbeitsplatz: 5 min, Warnung). Geräteakte zeigt ab 2 min.
+  Heartbeat-Antwort trägt `serverTime`.
+- **Wiederanlauf nach Restore** (`lib/agent-recovery.js`): 401 mit Agent-Token wird je
+  Hash-Präfix (12 Zeichen) gezählt, eine Logzeile je Stunde, Metrik `agent_auth_unknown_total`;
+  erfolgreiche Quelladressen je Kunde merken („vermutlich"). `GET /api/rmm/recovery[?since=]`
+  (rmm.view): seit dem Stichtag nicht gemeldete aktive Agenten + abgewiesene Credentials.
+  `POST /api/rmm/recovery/reenroll {agentIds}` (rmm.enrollment.manage): je Kunde ein Profil
+  „Wiederanlauf <Zeit>" (`purpose = 'recovery'`, `recovery_agent_ids`, `max_uses` = n, 4 h,
+  `token_enc` leer) + PowerShell für MeshCentral (Token über den Registrierungswert, nicht die
+  Kommandozeile). Enroll mit einem solchen Profil nur für die gebundenen Identitäten (sonst 403);
+  ohne Freigabe nur, wenn der Agent seit dem Ausstellen still ist; danach aus der Liste entfernt.
+- Oberfläche: Hinweise über der RMM-Übersicht (`intakeBannerHtml`), Abschnitt „Wiederanlauf nach
+  Ausfall" unter RMM → Agent-Lebenszyklus.
+- Tests: `intake-guard.test.js` (Zeitreihen ohne DB), `agent-recovery.test.js`,
+  `resilienz-db.test.js` (TEST_DB: Serverausfall 2 h, Stromausfall 200 Geräte, Uhr ±3 h, Restore
+  mit rotiertem Credential).
 
 ## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
 
@@ -368,8 +415,9 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
 - **Befehle**: Indizes `idx_commands_open`/`idx_commands_type_open` (nur offene), `idx_commands_agent`,
   BRIN `idx_commands_created_brin`, `idx_commands_result`. Poll-Aufräumen in zwei Anweisungen
   (`agent-api.POLL_EXPIRE_SQL`).
-- **Grenzen je Endpunkt** (`agent-api.ENDPOINT_LIMITS`): Inventar 6/h und 24/Tag, Messwerte 30/h je
-  Agent, zusätzlich zum Minutenzähler. Bei Inventar, Messwerten und Ergebnissen läuft
+- **Grenzen je Endpunkt** (`agent-api.ENDPOINT_LIMITS`): Inventar 6/h und 24/Tag, Messwerte 720/h je
+  Agent (Warteschlange nach Offline-Zeit) und höchstens 30 je Sammelstunde (`collectedAt`,
+  serverseitiger Mindesttakt), zusätzlich zum Minutenzähler. Bei Inventar, Messwerten und Ergebnissen läuft
   `agentGate()` (Anmeldung, Grenzen, Content-Length) VOR dem JSON-Parser; zu groß → 413, zu oft →
   429 mit `Retry-After`. Jede Abweisung zählt in `agent_rejected_total{reason="<endpunkt>_<code>"}`,
   Log und Audit (`rejected-413|429`, `result: denied`) höchstens einmal je Agent/Endpunkt/Grund

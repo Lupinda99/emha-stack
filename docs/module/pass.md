@@ -9,7 +9,10 @@ vollständig im Browser; der Server sieht Passwörter nie im Klartext.
 ## Für wen
 
 Mitglieder der Authentik-Gruppe `tool-pass` (Superuser immer). Empfänger eines Einmal-Links
-brauchen kein Konto.
+brauchen kein Konto. Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen): `pass.anlegen`, `pass.loeschen` (eigene widerrufen) — ohne Rolle
+erlaubt —, `pass.alle-sehen` und `pass.fremde-verwalten` (vorher nur `admins`; ohne Rolle aus).
+Generator und Passwort-Prüfer brauchen kein Recht. pass fragt settings mit dem eigenen, engen
+`PERMS_READ_SECRET` (Umgebung `SETTINGS_PERMS_SECRET`); leer = Standardrechte.
 
 ## Erste Schritte
 
@@ -36,8 +39,8 @@ brauchen kein Konto.
   Link-Vorschauen (Teams, Outlook, Slack) verbrauchen keinen Abruf — erst „Anzeigen" zählt. Nach
   dem letzten Abruf oder zehn falschen Passphrasen ist das Geheimnis unwiderruflich weg (nur das
   Chiffrat wird gelöscht) — die Zeile selbst bleibt in „Meine Links" als Abruf-Nachweis stehen
-  (mit Zeitpunkt bzw. Grund) bis zum natürlichen Ablauf. „Alle Links verwalten" ist auch über die
-  Gruppe `pass-admins` delegierbar, nicht nur über `admins`.
+  (mit Zeitpunkt bzw. Grund) bis zum natürlichen Ablauf. „Alle Links sehen/widerrufen" ist über die
+  Rechte `pass.alle-sehen` und `pass.fremde-verwalten` delegierbar, nicht nur über `admins`.
 
 ## Öffentliche Pfade und was sie preisgeben
 

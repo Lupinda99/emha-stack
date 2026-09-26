@@ -159,6 +159,23 @@ App-CSS. Regeln oberhalb der Grenze fasst eine Handy-Änderung nicht an; Skriptv
 5. Prüfen bei 375 px hell und dunkel; Desktop vorher/nachher vergleichen (Werkzeug
    `emha-visual`: `desktop-check.sh`).
 
+## 7c. Rechte in der Oberfläche (seit 2026-09-26)
+
+Der Server prüft jede Aktion selbst (`lib/permissions.js` + `lib/stack-perms.js` je App, Katalog in
+`settings/client/stack-perms.js`). Die Oberfläche soll nur verhindern, dass jemand auf einen Knopf
+drückt, der ohnehin abgelehnt würde:
+
+1. `/shared/perms-ui.js` direkt nach `dialog.js` laden; nach `/api/me` einmal
+   `stackPerms.init(me)` (die App liefert dort `permissions` und `permsLocked`).
+2. Knöpfe und Felder bekommen `data-perm="<schlüssel>"` (mehrere durch Leerzeichen, alle nötig).
+   Ohne Recht werden sie **deaktiviert** und tragen den Grund als Hinweis; Links und Elemente mit
+   `data-perm-mode="hide"` werden ausgeblendet. Später gerenderte Elemente erfasst das Skript
+   selbst.
+3. Ganze Bereiche, die ohne Recht keinen Sinn ergeben (Löschen im Detail, Protokoll-Karte), rendert
+   die App gar nicht erst: `stackPerms.can("<schlüssel>")`.
+4. Ist die Rechteverwaltung nicht erreichbar, blendet das Skript unter dem Seitenkopf einen
+   `.callout-warn` ein — kein eigener Banner je App.
+
 ## 8. Automatisch geprüft
 
 `scripts/test/ui-conventions.test.js` läuft in jeder CI (Abschnitt „Modulübergreifend") und

@@ -16,6 +16,7 @@ const { validityState, reviewState, reminderLines, fmtDay } = require("./lib/rem
 const stackMail = require("./lib/stack-mail");
 const { buildHandbookPdf } = require("./lib/pdf");
 const { sameOriginGuard } = require("./lib/sameOrigin");
+const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const {
   validateCustomer,
   validateContact,
@@ -306,6 +307,9 @@ function createApp() {
   app.set("trust proxy", true);
   app.use(sameOriginGuard());
   app.use(express.json({ limit: "256kb" }));
+  // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+  // allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
+  app.use(perms.middleware(PERM_RULES));
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
@@ -315,9 +319,14 @@ function createApp() {
   }
 
   branding.mountRoutes(app);
-  app.get("/api/me", (req, res) => {
+  app.get("/api/me", async (req, res, next) => {
     const u = authUser(req);
-    res.json({ name: u.name, email: u.email, isAdmin: u.isAdmin });
+    try {
+      // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
+      res.json({ name: u.name, email: u.email, isAdmin: u.isAdmin, ...(await perms.summary(req)) });
+    } catch (err) {
+      next(err);
+    }
   });
 
   // Konstanten für die Oberfläche, damit Auswahlfelder und Validierung nie auseinanderlaufen.

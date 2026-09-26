@@ -106,6 +106,10 @@ function createApp(options = {}) {
   // ausdrücklich NICHT — nur M365_SYNC_SECRET, das allein doku hat. Ohne gesetztes Geheimnis ist
   // der Pfad zu (fail-closed).
   const m365SecretOf = () => (options.m365Secret !== undefined ? options.m365Secret : process.env.M365_SYNC_SECRET || "");
+  // Rechte-Katalog 2026-09-26: Apps, die weder SETTINGS_INTERNAL_SECRET noch
+  // CUSTOMERS_INTERNAL_SECRET haben (pass), fragen ihre Rechte mit PERMS_READ_SECRET — öffnet NUR
+  // GET /api/internal/permissions. Leer = zu.
+  const permsReadSecretOf = () => (options.permsReadSecret !== undefined ? options.permsReadSecret : process.env.PERMS_READ_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -143,7 +147,7 @@ function createApp(options = {}) {
     if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return next();
     // Rollen/Rechte (client/stack-perms.js): customers hat bewusst nicht das breite interne
     // Geheimnis und fragt mit dem Kundenstamm-Geheimnis — nur lesend und nur dieser eine Pfad.
-    if (req.method === "GET" && p === "/api/internal/permissions" && matches(customersSecretOf())) return next();
+    if (req.method === "GET" && p === "/api/internal/permissions" && (matches(customersSecretOf()) || matches(permsReadSecretOf()))) return next();
     // Review 2026-09-24, Befund 3: das Kundenportal öffnet mit PORTAL_API_SECRET ausschließlich
     // diese zwei Pfade -- nie den allgemeinen internen Bereich (Mailversand, Benachrichtigungen,
     // Benutzer & Rechte). Dasselbe Firmenlogo wie oben (nur lesend), plus der eine enge

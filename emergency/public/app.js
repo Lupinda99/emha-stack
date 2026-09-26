@@ -291,7 +291,7 @@ async function renderList() {
       <h1>Notfallhandbuch</h1>
       <div class="cluster">
         ${hasInactive ? `<label class="cluster" style="font-size:var(--fs-sm)"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
-        <button type="button" class="btn btn-primary" id="customer-new">Kunde anlegen</button>
+        <button type="button" class="btn btn-primary" id="customer-new" data-perm="customers.anlegen emergency.bearbeiten">Kunde anlegen</button>
       </div>
     </div>
     ${
@@ -300,7 +300,7 @@ async function renderList() {
              <span class="icon">${ICON_BOOK}</span>
              <h2>${customers.length === 0 ? "Noch kein Kunde" : "Kein aktiver Kunde"}</h2>
              <p>Das Notfallhandbuch hält je Kunde fest, wer im Ernstfall in welcher Reihenfolge anzurufen ist, welche Systeme kritisch sind und wie sie wieder anlaufen, und was bei Ransomware, Stromausfall oder Internetausfall sofort zu tun ist. Daraus entstehen zwei Druckstücke: die einseitige Notfallkarte zum Aushängen und das mehrseitige Handbuch.</p>
-             ${customers.length === 0 ? `<button type="button" class="btn btn-primary" id="customer-new-empty">Ersten Kunden anlegen</button>` : ""}
+             ${customers.length === 0 ? `<button type="button" class="btn btn-primary" id="customer-new-empty" data-perm="customers.anlegen emergency.bearbeiten">Ersten Kunden anlegen</button>` : ""}
            </div>`
         : `<ul class="customer-grid" style="margin-top:var(--space-5)">${visible.map(customerCardHtml).join("")}</ul>`
     }
@@ -410,10 +410,10 @@ async function renderCustomer(id) {
         <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="cluster">
-        <a class="btn btn-ghost" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
-        <a class="btn btn-ghost" href="#/kunden/${id}/handbuch">${ICON_PRINT} Handbuch</a>
+        <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
+        <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${id}/handbuch">${ICON_PRINT} Handbuch</a>
         ${centralLink ? `<a class="btn btn-ghost" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
-        <button type="button" class="btn btn-ghost" id="customer-edit">Kunde bearbeiten</button>
+        <button type="button" class="btn btn-ghost" id="customer-edit" data-perm="customers.bearbeiten emergency.bearbeiten">Kunde bearbeiten</button>
         ${me.isAdmin ? `<button type="button" class="btn btn-danger" id="customer-delete">${deleteLabel}</button>` : ""}
       </div>
     </div>
@@ -456,8 +456,8 @@ async function moveItem(customerId, kind, items, index, delta) {
 }
 function orderButtons(kindLabel, index, total) {
   return `<span class="row-actions">
-    <button type="button" class="btn-icon move-up" data-index="${index}" aria-label="${kindLabel} nach oben" ${index === 0 ? "disabled" : ""}>${ICON_UP}</button>
-    <button type="button" class="btn-icon move-down" data-index="${index}" aria-label="${kindLabel} nach unten" ${index === total - 1 ? "disabled" : ""}>${ICON_DOWN}</button>
+    <button type="button" class="btn-icon move-up" data-perm="emergency.bearbeiten" data-index="${index}" aria-label="${kindLabel} nach oben" ${index === 0 ? "disabled" : ""}>${ICON_UP}</button>
+    <button type="button" class="btn-icon move-down" data-perm="emergency.bearbeiten" data-index="${index}" aria-label="${kindLabel} nach unten" ${index === total - 1 ? "disabled" : ""}>${ICON_DOWN}</button>
   </span>`;
 }
 function wireOrder(panel, customerId, kind, items) {
@@ -472,11 +472,11 @@ function renderContacts(panel, customer) {
     <div class="toolbar">
       <p class="muted" style="margin:0">Reihenfolge = Anrufreihenfolge auf der Notfallkarte. Mindestens ein Kontakt mit Rolle „Bereitschaft“.</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="contact-new">Kontakt anlegen</button>
+      <button type="button" class="btn btn-primary" id="contact-new" data-perm="emergency.bearbeiten">Kontakt anlegen</button>
     </div>
     ${
       contacts.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-primary" id="contact-new-empty">Ersten Kontakt anlegen</button></div>`
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-primary" id="contact-new-empty" data-perm="emergency.bearbeiten">Ersten Kontakt anlegen</button></div>`
         : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
             <caption class="sr-only">Kontakte</caption>
             <thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle</th><th scope="col">Name</th><th scope="col">Telefon</th><th scope="col">E-Mail</th><th scope="col">Erreichbarkeit</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -491,8 +491,8 @@ function renderContacts(panel, customer) {
                   <td>${escapeHtml(c.availability || "—")}</td>
                   <td>${orderButtons("Kontakt", i, contacts.length)}</td>
                   <td><span class="row-actions">
-                    <button type="button" class="btn-icon edit-btn" data-id="${c.id}" aria-label="Kontakt ${escapeHtml(c.name)} bearbeiten">${ICON_EDIT}</button>
-                    <button type="button" class="btn-icon is-danger delete-btn" data-id="${c.id}" aria-label="Kontakt ${escapeHtml(c.name)} löschen">${ICON_TRASH}</button>
+                    <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${c.id}" aria-label="Kontakt ${escapeHtml(c.name)} bearbeiten">${ICON_EDIT}</button>
+                    <button type="button" class="btn-icon is-danger delete-btn" data-perm="emergency.bearbeiten" data-id="${c.id}" aria-label="Kontakt ${escapeHtml(c.name)} löschen">${ICON_TRASH}</button>
                   </span></td>
                 </tr>`
               )
@@ -554,11 +554,11 @@ function renderSystems(panel, customer) {
     <div class="toolbar">
       <p class="muted" style="margin:0">Reihenfolge = Wiederanlauf-Reihenfolge (zuerst Netz und Speicher, dann Server, dann Dienste).</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="system-new">System anlegen</button>
+      <button type="button" class="btn btn-primary" id="system-new" data-perm="emergency.bearbeiten">System anlegen</button>
     </div>
     ${
       systems.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-primary" id="system-new-empty">Erstes System anlegen</button></div>`
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-primary" id="system-new-empty" data-perm="emergency.bearbeiten">Erstes System anlegen</button></div>`
         : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
             <caption class="sr-only">Systeme</caption>
             <thead><tr><th scope="col" class="num">Reihenfolge</th><th scope="col">System</th><th scope="col">Art</th><th scope="col">Kritikalität</th><th scope="col">Standort</th><th scope="col" class="num">RTO</th><th scope="col" class="num">RPO</th><th scope="col">Wiederanlauf</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
@@ -575,8 +575,8 @@ function renderSystems(panel, customer) {
                   <td>${lines(s.recovery_steps).length > 0 ? `<span class="status-ok">✓ ${lines(s.recovery_steps).length} Schritte</span>` : `<span class="status-warn">! fehlt</span>`}</td>
                   <td>${orderButtons("System", i, systems.length)}</td>
                   <td><span class="row-actions">
-                    <button type="button" class="btn-icon edit-btn" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} bearbeiten">${ICON_EDIT}</button>
-                    <button type="button" class="btn-icon is-danger delete-btn" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} löschen">${ICON_TRASH}</button>
+                    <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} bearbeiten">${ICON_EDIT}</button>
+                    <button type="button" class="btn-icon is-danger delete-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="System ${escapeHtml(s.name)} löschen">${ICON_TRASH}</button>
                   </span></td>
                 </tr>`
               )
@@ -652,12 +652,12 @@ function renderScenarios(panel, customer) {
     <div class="toolbar">
       <p class="muted" style="margin:0">Sofortmaßnahmen je Notfall — geschrieben für Menschen ohne IT-Kenntnisse.</p>
       <span class="spacer"></span>
-      ${scenarios.length > 0 && missingStandard.length > 0 ? `<button type="button" class="btn btn-ghost" id="scenario-template">Fehlende Standard-Szenarien ergänzen (${missingStandard.length})</button>` : ""}
-      <button type="button" class="btn btn-primary" id="scenario-new">Szenario anlegen</button>
+      ${scenarios.length > 0 && missingStandard.length > 0 ? `<button type="button" class="btn btn-ghost" id="scenario-template" data-perm="emergency.bearbeiten">Fehlende Standard-Szenarien ergänzen (${missingStandard.length})</button>` : ""}
+      <button type="button" class="btn btn-primary" id="scenario-new" data-perm="emergency.bearbeiten">Szenario anlegen</button>
     </div>
     ${
       scenarios.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Szenarien</h2><p>Die Standard-Szenarien Ransomware, Stromausfall, Internetausfall und Datenverlust bringen praxistaugliche Sofortmaßnahmen mit und lassen sich danach je Kunde anpassen.</p><div class="cluster" style="justify-content:center"><button type="button" class="btn btn-primary" id="scenario-template-empty">Standard-Szenarien einfügen</button><button type="button" class="btn btn-ghost" id="scenario-new-empty">Eigenes Szenario anlegen</button></div></div>`
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Szenarien</h2><p>Die Standard-Szenarien Ransomware, Stromausfall, Internetausfall und Datenverlust bringen praxistaugliche Sofortmaßnahmen mit und lassen sich danach je Kunde anpassen.</p><div class="cluster" style="justify-content:center"><button type="button" class="btn btn-primary" id="scenario-template-empty" data-perm="emergency.bearbeiten">Standard-Szenarien einfügen</button><button type="button" class="btn btn-ghost" id="scenario-new-empty" data-perm="emergency.bearbeiten">Eigenes Szenario anlegen</button></div></div>`
         : `<div class="stack" style="margin-top:var(--space-4)">${scenarios.map((s, i) => scenarioCardHtml(s, i, scenarios.length)).join("")}</div>`
     }
   `;
@@ -693,8 +693,8 @@ function scenarioCardHtml(s, i, total) {
       <span class="cluster">
         ${orderButtons("Szenario", i, total)}
         <span class="row-actions">
-          <button type="button" class="btn-icon edit-btn" data-id="${s.id}" aria-label="Szenario ${escapeHtml(s.title)} bearbeiten">${ICON_EDIT}</button>
-          <button type="button" class="btn-icon is-danger delete-btn" data-id="${s.id}" aria-label="Szenario ${escapeHtml(s.title)} löschen">${ICON_TRASH}</button>
+          <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="Szenario ${escapeHtml(s.title)} bearbeiten">${ICON_EDIT}</button>
+          <button type="button" class="btn-icon is-danger delete-btn" data-perm="emergency.bearbeiten" data-id="${s.id}" aria-label="Szenario ${escapeHtml(s.title)} löschen">${ICON_TRASH}</button>
         </span>
       </span>
     </div>
@@ -775,7 +775,7 @@ function releaseCardHtml(customer, releaseData) {
   const status = (releaseData && releaseData.status) || customer.release;
   const list = (releaseData && releaseData.releases) || [];
   return `<section class="card" id="release-card">
-    <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-primary" id="release-btn">Freigeben …</button></div>
+    <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-primary" id="release-btn" data-perm="emergency.freigeben">Freigeben …</button></div>
     <p style="margin:var(--space-2) 0">${releaseStatusHtml(status)}</p>
     <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-xs)">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
     ${
@@ -783,7 +783,7 @@ function releaseCardHtml(customer, releaseData) {
         ? ""
         : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Freigegebene Fassungen</caption><thead><tr><th scope="col">Version</th><th scope="col">Freigegeben</th><th scope="col">Durch</th><th scope="col"><span class="sr-only">PDF</span></th></tr></thead><tbody>${list
             .map(
-              (r) => `<tr><td class="num">${escapeHtml(r.versionLabel)}</td><td>${fmtIsoDay(r.approvedOn)}<br><small class="muted">erfasst ${fmtDateTime(r.releasedAt)} von ${escapeHtml(r.releasedBy || "—")}</small></td><td>${escapeHtml(r.approvedBy)}${r.note ? `<br><small class="muted">${escapeHtml(r.note)}</small>` : ""}</td><td><a class="btn btn-ghost btn-sm" href="/api/customers/${customer.id}/releases/${r.id}/handbook.pdf">${ICON_PRINT} PDF</a></td></tr>`
+              (r) => `<tr><td class="num">${escapeHtml(r.versionLabel)}</td><td>${fmtIsoDay(r.approvedOn)}<br><small class="muted">erfasst ${fmtDateTime(r.releasedAt)} von ${escapeHtml(r.releasedBy || "—")}</small></td><td>${escapeHtml(r.approvedBy)}${r.note ? `<br><small class="muted">${escapeHtml(r.note)}</small>` : ""}</td><td><a class="btn btn-ghost btn-sm" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/releases/${r.id}/handbook.pdf">${ICON_PRINT} PDF</a></td></tr>`
             )
             .join("")}</tbody></table></div>`
     }
@@ -828,13 +828,13 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           ${field(`<label for="mf-valid">Gültig bis</label>`, `<input id="mf-valid" type="date" value="${escapeHtml(m.valid_until || "")}">`, validityHtml(m.valid_until).trim() || undefined)}
           <div class="field-row">
             ${field(`<label for="mf-reviewed">Letzte Prüfung</label>`, `<input id="mf-reviewed" type="date" value="${tsToInputDate(m.last_reviewed_at)}">`)}
-            <div class="field" style="justify-content:flex-end"><button type="button" class="btn btn-ghost" id="mf-today">Heute geprüft</button></div>
+            <div class="field" style="justify-content:flex-end"><button type="button" class="btn btn-ghost" id="mf-today" data-perm="emergency.bearbeiten">Heute geprüft</button></div>
           </div>
           ${field(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<input id="mf-storage" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett" value="${escapeHtml(m.storage_note || "")}">`)}
           ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
           <p id="meta-error" class="field-error" role="alert"></p>
           <div class="cluster" style="margin-top:var(--space-3)">
-            <button type="submit" class="btn btn-primary">Speichern</button>
+            <button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button>
             <span id="meta-saved" class="flash" hidden>✓ Gespeichert</span>
           </div>
         </form>
@@ -849,9 +849,9 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           <div class="card-head"><h2>Drucken</h2></div>
           <p class="muted" style="margin:var(--space-2) 0 var(--space-3)">Die Notfallkarte ist eine Seite zum Aushängen (A4 oder DIN lang); das Handbuch enthält alles inklusive Wiederanlaufplan und Änderungsprotokoll.</p>
           <div class="cluster">
-            <a class="btn btn-primary" href="#/kunden/${customer.id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
-            <a class="btn btn-ghost" href="#/kunden/${customer.id}/handbuch">${ICON_PRINT} Handbuch drucken</a>
-            <a class="btn btn-ghost" href="/api/customers/${customer.id}/handbook.pdf">${ICON_PRINT} Offline-PDF (mit Logos)</a>
+            <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${customer.id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
+            <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${customer.id}/handbuch">${ICON_PRINT} Handbuch drucken</a>
+            <a class="btn btn-ghost" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/handbook.pdf">${ICON_PRINT} Offline-PDF (mit Logos)</a>
           </div>
           <p class="muted" style="margin:var(--space-2) 0 0; font-size:var(--fs-xs)">Das Offline-PDF ist druckfertig fürs Ordner im Serverraum — mit Deckblatt, Logos und großer Anrufliste, unabhängig vom Browser.</p>
         </section>
@@ -861,7 +861,7 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
           <p class="muted" style="margin:var(--space-2) 0 var(--space-3)">Holt Kontakte, kritische Systeme, Internetanschluss, Backup, Microsoft 365 und Dienstleister aus der IT-Dokumentation — nie Passwörter. Jede Übernahme mit Vorschau, nichts wird ohne Auswahl geschrieben.</p>
           <div id="doku-freshness" class="hidden" style="margin-bottom:var(--space-3)"></div>
           <div class="cluster">
-            <button type="button" class="btn btn-primary" id="doku-import-btn">Aus doku übernehmen</button>
+            <button type="button" class="btn btn-primary" id="doku-import-btn" data-perm="emergency.bearbeiten">Aus doku übernehmen</button>
           </div>
         </section>` : ""}
       </div>
@@ -1231,4 +1231,6 @@ async function renderHandbook(id) {
   location.hash = `#/kunden?customer=${encodeURIComponent(customer)}`;
 })();
 
+// Rechte (shared/perms-ui.js): deaktiviert Knöpfe mit data-perm, auch in später gerenderten Ansichten.
+loadMe().then((me) => window.stackPerms && window.stackPerms.init(me));
 route();

@@ -15,6 +15,9 @@ const counters = {
   audit_denied_total: 0,
   // Abgewiesene Agent-Anfragen (Tiefe-Runde P0-1), key: "<endpunkt>_<status>", z. B. "inventory_429".
   agent_rejected_total: new Map(),
+  // Tiefen-Audit A8, P1-7: vorgelegte, aber unbekannte Agent-Credentials (nach einem Restore die
+  // ausgesperrten Agenten; sonst Rateversuche).
+  agent_auth_unknown_total: 0,
 };
 
 function observeRequest(status, ms) {
@@ -50,6 +53,8 @@ function render(gauges) {
   lines.push(`audit_denied_total ${counters.audit_denied_total}`);
   help("agent_rejected_total", "counter", "Abgewiesene Agent-Anfragen (zu gross oder zu haeufig)");
   for (const [k, v] of counters.agent_rejected_total) lines.push(`agent_rejected_total{reason="${k}"} ${v}`);
+  help("agent_auth_unknown_total", "counter", "Abgewiesene unbekannte Agent-Credentials");
+  lines.push(`agent_auth_unknown_total ${counters.agent_auth_unknown_total}`);
   for (const [k, v] of Object.entries(gauges || {})) {
     help(k, "gauge", k.replace(/_/g, " "));
     lines.push(`${k} ${Number.isFinite(v) ? v : 0}`);

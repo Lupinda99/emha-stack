@@ -67,4 +67,10 @@ function route() {
 window.addEventListener("hashchange", route);
 
 
+// Rechte (shared/perms-ui.js, Rechte-Katalog 2026-09-26): deaktiviert Knöpfe mit data-perm, auch in
+// später gerenderten Ansichten. Der Server prüft ohnehin; ohne Antwort bleibt alles wie gerendert.
+fetch("/api/me")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((me) => me && window.stackPerms && window.stackPerms.init(me))
+  .catch(() => {});
 route();

@@ -122,7 +122,10 @@ docker compose start status
     Anmeldung über Authentik, in doku einen Kunden öffnen, in pass ein Geheimnis anlegen.
 11. **Agent**: `cd agent && ./build.sh`, falls `agent/dist` neu gebaut werden muss. Die Agenten auf
     den Kundenrechnern melden sich von selbst wieder, sobald der DNS-Name wieder antwortet — ihre
-    Zugangsdaten liegen lokal per DPAPI, nicht auf dem Server.
+    Zugangsdaten liegen lokal per DPAPI, nicht auf dem Server. **Ausnahme:** wer sein Credential
+    nach dem Backup rotiert hat (alle 30 Tage), wird abgewiesen. doku hält nach dem Start
+    Offline-Alarme zurück; die Betroffenen holt [wiederanlauf.md](wiederanlauf.md) über MeshCentral
+    zurück. Dort auch: nach dem Backup ausgesprochene Sperren wiederholen.
 
 ## Der Restore-Test
 

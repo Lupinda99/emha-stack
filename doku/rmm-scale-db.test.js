@@ -205,6 +205,21 @@ if (!enabled) {
     assert.equal(limited, 2);
   });
 
+  // 110 statt 432 Pakete: der ältere Minutenzähler (120/min) gilt weiter, der Test läuft in
+  // Sekunden. Entscheidend ist, dass es deutlich mehr als 30 in einer Stunde sind.
+  test("Messwerte: eine nachgereichte Warteschlange (9 h im 5-Minuten-Takt) geht ganz durch", async () => {
+    rateLimit._reset();
+    const c = await customer();
+    const a = await agent(c, await device(c));
+    const start = Date.now() - 36 * 3600000;
+    const codes = {};
+    for (let i = 0; i < 110; i++) {
+      const r = await json("POST", "/api/agent/v1/metrics", a.token, { cpuPercent: 1, collectedAt: new Date(start + i * 300000).toISOString() });
+      codes[r.status] = (codes[r.status] || 0) + 1;
+    }
+    assert.deepEqual(codes, { 200: 110 });
+  });
+
   test("Zu groß: 413 schon an der Content-Length, vor dem Lesen und vor dem Stundenzähler", async () => {
     rateLimit._reset();
     const c = await customer();

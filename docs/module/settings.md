@@ -109,7 +109,8 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 
 ### Rechte aus Rollen: fail-closed
 
-`client/stack-perms.js` (byteidentische Kopien in tickets, customers, doku, know; Drift-Test
+`client/stack-perms.js` (byteidentische Kopien in tickets, customers, doku, know, runbooks, emergency,
+status, lookup, go, share, pass; Drift-Test
 `test/client-copies.test.js`) fragt die Rechte eines Nutzers hier ab (frisch 60 s). Ist settings
 nicht erreichbar, gilt die **zuletzt bekannte Antwort** dieses Nutzers noch höchstens **8 Stunden**
 (`CACHE_MAX_AGE_MS`), danach oder ohne jede Antwort der **gesperrte Zustand** (`source: "gesperrt"`,
@@ -120,6 +121,18 @@ begrenzten Lebensdauer. Wirkung gesperrt: customers und tickets antworten auf ä
 **503** und Klartext, doku zeigt nur lesend ohne Passwörter und RMM, know-Portalbereiche nur für den
 Ersteller. Ohne Benutzernamen ebenfalls gesperrt. Nur ohne konfiguriertes Geheimnis (Entwicklung,
 Tests) gelten weiter die Standardrechte. Administratoren prüfen die Apps vorher selbst.
+
+### Katalog-Erweiterungen einordnen (seit 2026-09-26)
+
+Kommt ein neuer Schlüssel in den Katalog, trägt `syncCatalog` (lib/roles.js, bei jedem Start,
+idempotent) ihn einmalig in die bestehenden Rollen ein und merkt sich das in `catalog_keys`:
+die Standard-Rolle bekommt ihn, wenn er `standard: true` ist; Rollen mit dem Namen einer Vorlage
+bekommen, was die Vorlage vorsieht; eigene Rollen nur, wenn er `standard: true` UND `read: true`
+(lesend) ist. Jede Ergänzung steht im Protokoll (`rolle.katalog-ergaenzt`, Akteur `system`). Ohne diesen Schritt hätte ein Update die neuen
+Rechte in keiner Rolle. Die Apps hängen den Baustein `createGuard` (in `stack-perms.js`) mit einer
+Regeltabelle je App vor ihre Routen (`<app>/lib/permissions.js`); die Oberfläche nutzt
+`shared/perms-ui.js` (docs/ui-playbook.md, 7c). `PERMS_READ_SECRET` öffnet nur
+`GET /api/internal/permissions` (für pass, das weder das interne noch das Kundenstamm-Geheimnis hat).
 
 ## Öffentliche Pfade und was sie preisgeben
 
@@ -159,7 +172,7 @@ andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `PORTAL_API_SECRET` (K
 `reply-notify`, ausgelöst von tickets), `PORTAL_INVITE_SECRET` (nur `invite-mail`, ausgelöst von
 customers), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 (Mail-Eingang an tickets), `AUTHENTIK_SETTINGS_TOKEN`/`AUTHENTIK_API_URL` (Benutzerverwaltung),
-`M365_SYNC_SECRET` (nur `/api/internal/m365/*`, nur doku), `M365_DEMO` (1 = Microsoft-365-Demo-Daten), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
+`M365_SYNC_SECRET` (nur `/api/internal/m365/*`, nur doku), `PERMS_READ_SECRET` (nur `GET /api/internal/permissions`, nur pass), `M365_DEMO` (1 = Microsoft-365-Demo-Daten), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
 
 ## Datenhaltung und Backup
 
