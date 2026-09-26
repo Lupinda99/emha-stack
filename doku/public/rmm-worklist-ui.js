@@ -1,0 +1,525 @@
+// RMM-Arbeitslisten (Tiefe-Runde, Paket rmm-tiefe, 2026-09-26):
+//   #/rmm/alarme   Alarm-Arbeitsliste über alle Kunden mit Filtern, Mehrfachauswahl und Verlauf (R4)
+//   #/rmm/wartung  Wartungsfenster je Gerät, Standort oder Kunde (R6)
+//   #/rmm/checks   Checks per Formular statt JSON, Geltungsbereich, Ausnahmen, Vorlagen (R5)
+//
+// Geladen nach app.js und rmm-tools-ui.js; nutzt deren Helfer (api, escapeHtml, can, rmmDialog,
+// rmmStatusBadge, severityBadgeHtml, SEVERITY_LABELS, setHeaderPath, loadingHtml).
+"use strict";
+
+const WL_STATUS = { open: ["danger", "offen"], acknowledged: ["warn", "bestätigt"], suppressed: ["info", "unterdrückt"], resolved: ["ok", "aufgelöst"] };
+// Status in der Adresse (deutsch, lesbar) ↔ API. "" = lebende Alarme (Vorgabe).
+const WL_STATUS_HASH = { live: "", open: "offen", acknowledged: "bestaetigt", suppressed: "unterdrueckt", resolved: "aufgeloest", all: "alle" };
+const WL_STATUS_LABEL = { live: "Offen, bestätigt oder unterdrückt", open: "Nur offen", acknowledged: "Nur bestätigt", suppressed: "Nur unterdrückt", resolved: "Aufgelöst", all: "Alle" };
+const WL_AGES = [["", "Jedes Alter"], ["1", "Älter als 1 Stunde"], ["24", "Älter als 1 Tag"], ["72", "Älter als 3 Tage"], ["168", "Älter als 7 Tage"]];
+const WL_PAGE = 50;
+const WL_SUPPRESS = [["1", "1 Stunde"], ["4", "4 Stunden"], ["24", "1 Tag"], ["72", "3 Tage"], ["168", "7 Tage"], ["until", "bis Zeitpunkt …"]];
+
+function wlAge(iso) {
+  const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (min < 60) return `${min} min`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} h`;
+  return `${Math.round(min / 1440)} Tage`;
+}
+function wlDateTime(iso) {
+  return iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+}
+// Wert für <input type="datetime-local"> in Ortszeit.
+function wlLocalInput(date) {
+  const d = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 16);
+}
+function wlStatusBadge(a) {
+  const [kind, text] = WL_STATUS[a.status] || ["info", a.status];
+  return rmmStatusBadge(kind, a.status === "suppressed" && a.suppressed_until ? `${text} bis ${wlDateTime(a.suppressed_until)}` : text);
+}
+function wlMaintBadge() {
+  return `<span class="badge badge-info">⏸ Wartung</span>`;
+}
+
+// ============================================================================
+// R4 — Alarm-Arbeitsliste
+// ============================================================================
+
+let wlState = null;
+
+function wlFiltersFromQuery(query) {
+  const q = query || new URLSearchParams();
+  const statusByHash = Object.fromEntries(Object.entries(WL_STATUS_HASH).map(([k, v]) => [v, k]));
+  return {
+    q: q.get("q") || "", customer: q.get("kunde") || "", type: q.get("art") || "",
+    severity: (q.get("schwere") || "").split(",").filter((s) => SEVERITY_LABELS[s]),
+    status: statusByHash[q.get("status") || ""] || "live", age: q.get("alter") || "",
+    page: Math.max(1, Number.parseInt(q.get("seite"), 10) || 1), alarm: q.get("alarm") || "",
+  };
+}
+function wlHash(f) {
+  const p = new URLSearchParams();
+  if (f.q) p.set("q", f.q);
+  if (f.customer) p.set("kunde", f.customer);
+  if (f.type) p.set("art", f.type);
+  if (f.severity.length) p.set("schwere", f.severity.join(","));
+  if (f.status !== "live") p.set("status", WL_STATUS_HASH[f.status]);
+  if (f.age) p.set("alter", f.age);
+  if (f.page > 1) p.set("seite", String(f.page));
+  const qs = p.toString();
+  return `#/rmm/alarme${qs ? `?${qs}` : ""}`;
+}
+function wlApiUrl(f) {
+  const p = new URLSearchParams({ meta: "1", limit: String(WL_PAGE), offset: String((f.page - 1) * WL_PAGE), status: f.status });
+  if (f.q) p.set("q", f.q);
+  if (f.customer) p.set("customer_id", f.customer);
+  if (f.type) p.set("check_type", f.type);
+  if (f.severity.length) p.set("severity", f.severity.join(","));
+  if (f.age) p.set("age_hours", f.age);
+  return `/api/rmm/alerts?${p}`;
+}
+
+async function renderRmmAlarms(query) {
+  view.innerHTML = loadingHtml("Lädt Alarme …");
+  setHeaderPath(["RMM", "#/rmm"], "Alarme");
+  const filters = wlFiltersFromQuery(query);
+  const [data, customers] = await Promise.all([
+    api(wlApiUrl(filters)),
+    api("/api/customers").then((r) => r.customers).catch(() => []),
+  ]);
+  wlState = { filters, data, customers, selected: new Set() };
+  const f = filters;
+  const sel = (a, b) => (String(a) === String(b) ? " selected" : "");
+  const mayAck = can("rmm.alerts.ack");
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Alarme</h1>
+        <p>Alle Alarme aller Kunden. Filter stehen in der Adresse; mehrere Alarme lassen sich gemeinsam bestätigen, unterdrücken oder auflösen.</p></div>
+      <div class="cluster"><a class="btn btn-secondary" href="#/rmm/wartung">Wartungsfenster</a></div>
+    </div>
+    <div class="toolbar">
+      <input type="search" id="wl-q" value="${escapeHtml(f.q)}" placeholder="Alarm, Gerät, Kunde, Notiz" aria-label="Alarme durchsuchen">
+      <select id="wl-customer" aria-label="Kunde"><option value="">Alle Kunden</option>${customers.map((c) => `<option value="${c.id}"${sel(c.id, f.customer)}>${escapeHtml(c.name)}</option>`).join("")}</select>
+      <select id="wl-type" aria-label="Check-Art"><option value="">Alle Check-Arten</option>${Object.entries(data.types || {}).map(([k, label]) => `<option value="${k}"${sel(k, f.type)}>${escapeHtml(label)}</option>`).join("")}</select>
+      <select id="wl-status" aria-label="Status">${Object.entries(WL_STATUS_LABEL).map(([k, label]) => `<option value="${k}"${sel(k, f.status)}>${label}</option>`).join("")}</select>
+      <select id="wl-age" aria-label="Alter">${WL_AGES.map(([v, label]) => `<option value="${v}"${sel(v, f.age)}>${label}</option>`).join("")}</select>
+    </div>
+    <div class="cluster scroll-row" role="group" aria-label="Schwere" style="margin-bottom:var(--space-3);">
+      <span class="chip-group-label">Schwere</span>
+      ${["critical", "error", "warning", "info"].map((s) => `<button type="button" class="chip" data-sev="${s}" aria-pressed="${f.severity.includes(s)}">${SEVERITY_LABELS[s]}</button>`).join("")}
+    </div>
+    ${mayAck ? `<div class="toolbar" id="wl-bulk" role="region" aria-label="Sammelaktionen" hidden>
+      <strong id="wl-count" role="status"></strong>
+      <button type="button" class="btn btn-secondary btn-sm" data-bulk="ack">Bestätigen …</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-bulk="suppress">Unterdrücken …</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-bulk="reopen">Wieder öffnen</button>
+      <button type="button" class="btn btn-primary btn-sm" data-bulk="resolve">Auflösen …</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost btn-sm" data-bulk="clear">Auswahl aufheben</button>
+    </div>` : ""}
+    <section class="card">
+      <div class="table-scroll"><table class="data-table is-cards" id="wl-table">
+        <caption class="sr-only">Alarme</caption>
+        <thead><tr>
+          ${mayAck ? `<th class="select-cell"><input type="checkbox" id="wl-all" aria-label="Alle Alarme dieser Seite auswählen"></th>` : ""}
+          <th scope="col">Alarm</th><th scope="col">Schwere</th><th scope="col">Status</th><th scope="col">Gerät</th>
+          <th scope="col">Kunde</th><th scope="col">Seit</th><th scope="col">Notiz</th>
+          <th class="row-menu-cell"><span class="sr-only">Aktionen</span></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+    <div class="toolbar" id="wl-pager"></div>`;
+
+  const set = (key, value) => { f[key] = value; f.page = 1; wlReload(); };
+  let timer = null;
+  document.getElementById("wl-q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => set("q", e.target.value.trim()), 300); });
+  document.getElementById("wl-customer").addEventListener("change", (e) => set("customer", e.target.value));
+  document.getElementById("wl-type").addEventListener("change", (e) => set("type", e.target.value));
+  document.getElementById("wl-status").addEventListener("change", (e) => set("status", e.target.value));
+  document.getElementById("wl-age").addEventListener("change", (e) => set("age", e.target.value));
+  view.querySelectorAll("[data-sev]").forEach((chip) => chip.addEventListener("click", () => {
+    const on = chip.getAttribute("aria-pressed") !== "true";
+    chip.setAttribute("aria-pressed", String(on));
+    set("severity", ["critical", "error", "warning", "info"].filter((s) => (s === chip.dataset.sev ? on : f.severity.includes(s))));
+  }));
+  view.querySelectorAll("[data-bulk]").forEach((b) => b.addEventListener("click", () => wlBulk(b.dataset.bulk)));
+  document.getElementById("wl-all")?.addEventListener("change", (e) => {
+    view.querySelectorAll(".wl-select").forEach((cb) => { cb.checked = e.target.checked; wlToggle(Number(cb.dataset.id), cb.checked); });
+  });
+  // Ein Klick-Zuhörer für alle Zeilen (Ereignisdelegation): Auswahl, Öffnen, Zeilenmenü-Aktionen.
+  const tbody = view.querySelector("#wl-table tbody");
+  tbody.addEventListener("change", (e) => {
+    if (e.target.classList.contains("wl-select")) wlToggle(Number(e.target.dataset.id), e.target.checked);
+  });
+  tbody.addEventListener("click", (e) => {
+    const open = e.target.closest("[data-open]");
+    if (open) { wlOpenAlarm(Number(open.dataset.open)); return; }
+    const act = e.target.closest("[data-act]");
+    if (act) wlRowAction(Number(act.dataset.id), act.dataset.act);
+  });
+  wlRenderTable();
+  if (f.alarm) wlOpenAlarm(Number(f.alarm));
+}
+
+async function wlReload() {
+  const s = wlState;
+  if (!s) return;
+  history.replaceState(null, "", wlHash(s.filters));
+  let data;
+  try { data = await api(wlApiUrl(s.filters)); }
+  catch (err) { stackDialog.error(err.message || "Alarme konnten nicht geladen werden."); return; }
+  if (wlState !== s) return;
+  s.data = data;
+  // Die Auswahl bleibt nur für Alarme, die noch in der Liste stehen.
+  const visible = new Set(data.items.map((a) => a.id));
+  for (const id of [...s.selected]) if (!visible.has(id)) s.selected.delete(id);
+  wlRenderTable();
+}
+
+function wlToggle(id, on) {
+  if (on) wlState.selected.add(id); else wlState.selected.delete(id);
+  wlRenderBulk();
+}
+
+function wlRenderBulk() {
+  const bar = document.getElementById("wl-bulk");
+  if (!bar) return;
+  const n = wlState.selected.size;
+  bar.hidden = n === 0;
+  document.getElementById("wl-count").textContent = `${n} ${n === 1 ? "Alarm" : "Alarme"} ausgewählt`;
+  const all = document.getElementById("wl-all");
+  const boxes = [...view.querySelectorAll(".wl-select")];
+  if (all) {
+    all.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+    all.indeterminate = !all.checked && boxes.some((b) => b.checked);
+  }
+}
+
+function wlRenderTable() {
+  const s = wlState;
+  const tbody = view.querySelector("#wl-table tbody");
+  if (!tbody) return;
+  const mayAck = can("rmm.alerts.ack");
+  const cols = mayAck ? 9 : 8;
+  if (!s.data.items.length) {
+    tbody.innerHTML = `<tr><td colspan="${cols}" class="muted">${s.filters.status === "live" && !s.filters.q && !s.filters.customer ? "✓ Kein offener Alarm." : "Kein Alarm passt zu den Filtern."}</td></tr>`;
+  } else {
+    tbody.innerHTML = s.data.items.map((a) => {
+      const acts = mayAck ? [
+        a.status === "open" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="ack" data-id="${a.id}">Bestätigen …</button>` : "",
+        a.status === "open" || a.status === "acknowledged" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="suppress" data-id="${a.id}">Unterdrücken …</button>` : "",
+        a.status === "suppressed" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="reopen" data-id="${a.id}">Wieder öffnen</button>` : "",
+        a.status !== "resolved" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="resolve" data-id="${a.id}">Auflösen …</button>` : "",
+        `<button type="button" class="btn btn-ghost btn-sm" data-act="note" data-id="${a.id}">Notiz und Zuständiger …</button>`,
+      ].join("") : "";
+      const device = a.general_device_id
+        ? `<a href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.device_name || "Gerät")}</a>`
+        : escapeHtml(a.device_name || "—");
+      return `<tr data-row-menu="" data-id="${a.id}">
+        ${mayAck ? `<td class="select-cell"><input type="checkbox" class="wl-select" data-id="${a.id}" aria-label="${escapeHtml(a.title)} auf ${escapeHtml(a.device_name || "")} auswählen"${s.selected.has(a.id) ? " checked" : ""}></td>` : ""}
+        <td data-label="Alarm"><button type="button" class="row-link" data-open="${a.id}">${escapeHtml(a.title)}</button>
+          ${a.detail ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(a.detail.slice(0, 160))}</div>` : ""}</td>
+        <td data-label="Schwere">${severityBadgeHtml(a.severity)}</td>
+        <td data-label="Status"><div class="cluster">${wlStatusBadge(a)}${a.in_maintenance ? wlMaintBadge() : ""}</div></td>
+        <td data-label="Gerät">${device}</td>
+        <td data-label="Kunde"><a href="#/kunden/${a.customer_id}">${escapeHtml(a.customer_name || "")}</a></td>
+        <td data-label="Seit" title="${escapeHtml(wlDateTime(a.opened_at))}">${wlAge(a.opened_at)}</td>
+        <td data-label="Notiz">${a.assignee ? `<strong>${escapeHtml(a.assignee)}</strong> ` : ""}${a.note ? `<span class="muted">${escapeHtml(a.note.slice(0, 80))}${a.note.length > 80 ? " …" : ""}</span>` : a.assignee ? "" : `<span class="muted">—</span>`}</td>
+        <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${a.title}`) : ""}<div data-row-actions hidden>
+          <button type="button" class="btn btn-ghost btn-sm" data-act="history" data-id="${a.id}">Verlauf</button>${acts}</div></td>
+      </tr>`;
+    }).join("");
+  }
+  wlRenderPager();
+  wlRenderBulk();
+}
+
+function wlRenderPager() {
+  const el = document.getElementById("wl-pager");
+  const s = wlState;
+  if (!el) return;
+  const { total } = s.data;
+  const page = s.filters.page;
+  const pages = Math.max(1, Math.ceil(total / WL_PAGE));
+  const from = total ? (page - 1) * WL_PAGE + 1 : 0;
+  el.innerHTML = `<span class="muted" role="status">${total ? `${from}–${Math.min(total, page * WL_PAGE)} von ${total} ${total === 1 ? "Alarm" : "Alarmen"}` : "Kein Alarm"}</span>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-secondary btn-sm" id="wl-prev"${page <= 1 ? " disabled" : ""}>Zurück</button>
+    <button type="button" class="btn btn-secondary btn-sm" id="wl-next"${page >= pages ? " disabled" : ""}>Weiter</button>`;
+  document.getElementById("wl-prev").addEventListener("click", () => { s.filters.page = page - 1; wlReload(); });
+  document.getElementById("wl-next").addEventListener("click", () => { s.filters.page = page + 1; wlReload(); });
+}
+
+// Dialog für Bestätigen/Unterdrücken/Auflösen mit optionaler Notiz. Liefert den Request-Body oder null.
+function wlActionDialog(action, count) {
+  const title = { ack: "bestätigen", suppress: "unterdrücken", resolve: "auflösen", reopen: "wieder öffnen" }[action];
+  const what = `${count} ${count === 1 ? "Alarm" : "Alarme"}`;
+  const inOneHour = wlLocalInput(new Date(Date.now() + 24 * 3600000));
+  return rmmDialog(`
+    <h2>${what} ${title}</h2>
+    <form id="wl-act-form" class="stack">
+      ${action === "suppress" ? `<p style="margin:0;">Unterdrückte Alarme melden sich nicht. Besteht das Problem nach Ablauf weiter, öffnet sich der Alarm von selbst wieder.</p>
+        <div class="field-row">
+          <div class="field"><label for="wl-dur">Dauer</label><select id="wl-dur">${WL_SUPPRESS.map(([v, l]) => `<option value="${v}"${v === "24" ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+          <div class="field" id="wl-until-field" hidden><label for="wl-until">Bis</label><input type="datetime-local" id="wl-until" value="${inOneHour}"></div>
+        </div>` : ""}
+      ${action === "resolve" ? `<p style="margin:0;">Besteht das Problem weiter, öffnet die nächste Messung einen neuen Alarm.</p>` : ""}
+      <div class="field"><label for="wl-note">Notiz (optional)</label><textarea id="wl-note" rows="3" maxlength="1000" placeholder="z. B. Kunde informiert, Ticket folgt"></textarea></div>
+      <p class="field-error" id="wl-act-error" role="alert" hidden></p>
+      <div class="cluster"><button type="submit" class="btn btn-primary">${title[0].toUpperCase()}${title.slice(1)}</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "wl-act-form", (form) => {
+    const body = { note: form.querySelector("#wl-note").value.trim() };
+    if (action === "suppress") {
+      const dur = form.querySelector("#wl-dur").value;
+      if (dur === "until") {
+        const v = form.querySelector("#wl-until").value;
+        const until = v ? new Date(v) : null;
+        const err = form.querySelector("#wl-act-error");
+        if (!until || Number.isNaN(until.getTime()) || until <= new Date()) { err.textContent = "Bitte einen Zeitpunkt in der Zukunft wählen."; err.hidden = false; return undefined; }
+        body.until = until.toISOString();
+      } else body.hours = Number(dur);
+    }
+    return body;
+  }, (form) => {
+    const dur = form.querySelector("#wl-dur");
+    if (dur) dur.addEventListener("change", () => { form.querySelector("#wl-until-field").hidden = dur.value !== "until"; });
+  });
+}
+
+async function wlBulk(action) {
+  const s = wlState;
+  if (action === "clear") { s.selected.clear(); view.querySelectorAll(".wl-select").forEach((cb) => (cb.checked = false)); wlRenderBulk(); return; }
+  const ids = [...s.selected];
+  if (!ids.length) return;
+  const body = action === "reopen" ? {} : await wlActionDialog(action, ids.length);
+  if (!body) return;
+  try {
+    const out = await api("/api/rmm/alerts/bulk", { method: "POST", body: JSON.stringify({ ...body, ids, action }) });
+    stackDialog.notice(`${out.updated} ${out.updated === 1 ? "Alarm" : "Alarme"} geändert${out.skipped ? `, ${out.skipped} übersprungen (Zustand passt nicht)` : ""}.`);
+    s.selected.clear();
+    await wlReload();
+  } catch (err) { stackDialog.error(err.message); }
+}
+
+async function wlRowAction(id, action) {
+  if (action === "history") return wlOpenAlarm(id);
+  if (action === "note") return wlNoteDialog(id);
+  const body = action === "reopen" ? {} : await wlActionDialog(action, 1);
+  if (!body) return;
+  try {
+    await api(`/api/alerts/${id}/${action}`, { method: "POST", body: JSON.stringify(body) });
+    await wlReload();
+  } catch (err) { stackDialog.error(err.message); }
+}
+
+async function wlNoteDialog(id) {
+  const a = (wlState?.data.items || []).find((x) => x.id === id) || (await api(`/api/alerts/${id}/history`)).alert;
+  const answer = await rmmDialog(`
+    <h2>Notiz und Zuständiger</h2>
+    <form id="wl-note-form" class="stack">
+      <p class="muted" style="margin:0;">${escapeHtml(a.title)} · ${escapeHtml(a.device_name || "")}</p>
+      <div class="field"><label for="wl-assignee">Zuständig</label><input id="wl-assignee" maxlength="120" value="${escapeHtml(a.assignee || "")}" placeholder="Name"></div>
+      <div class="field"><label for="wl-note2">Notiz</label><textarea id="wl-note2" rows="4" maxlength="1000">${escapeHtml(a.note || "")}</textarea></div>
+      <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "wl-note-form", (form) => ({ assignee: form.querySelector("#wl-assignee").value, note: form.querySelector("#wl-note2").value }));
+  if (!answer) return;
+  try {
+    await api(`/api/alerts/${id}`, { method: "PATCH", body: JSON.stringify(answer) });
+    if (wlState) await wlReload();
+  } catch (err) { stackDialog.error(err.message); }
+}
+
+const WL_HISTORY_ACTIONS = {
+  "alert-opened": "geöffnet", "alert-reopened": "wieder geöffnet", "alert-escalated": "eskaliert", "alert-resolved": "aufgelöst",
+  "alert-acknowledged": "bestätigt", "alert-suppressed": "unterdrückt", "alert-open": "wieder geöffnet", "alert-noted": "Notiz/Zuständig",
+};
+
+async function wlOpenAlarm(id) {
+  let data;
+  try { data = await api(`/api/alerts/${id}/history`); }
+  catch (err) { stackDialog.error(err.message); return; }
+  const a = data.alert;
+  const mayAck = can("rmm.alerts.ack");
+  openDialog(`
+    <h2>${escapeHtml(a.title)}</h2>
+    <div class="stack">
+      <div class="cluster">${severityBadgeHtml(a.severity)}${wlStatusBadge(a)}</div>
+      <dl class="def-list">
+        <dt>Gerät</dt><dd>${a.general_device_id ? `<a href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.device_name)}</a>` : escapeHtml(a.device_name || "—")}</dd>
+        <dt>Kunde</dt><dd>${escapeHtml(a.customer_name)}</dd>
+        <dt>Geöffnet</dt><dd>${escapeHtml(wlDateTime(a.opened_at))} (${wlAge(a.opened_at)})</dd>
+        ${a.detail ? `<dt>Detail</dt><dd>${escapeHtml(a.detail)}</dd>` : ""}
+        ${a.assignee ? `<dt>Zuständig</dt><dd>${escapeHtml(a.assignee)}</dd>` : ""}
+        ${a.note ? `<dt>Notiz</dt><dd>${escapeHtml(a.note)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(a.note_by || "")} ${escapeHtml(wlDateTime(a.note_at))}</div></dd>` : ""}
+      </dl>
+      <h3 style="margin:0;">Verlauf</h3>
+      ${data.items.length ? `<ol class="plain-list">${data.items.map((h) => `<li><span class="muted">${escapeHtml(wlDateTime(h.created_at))}</span> · <strong>${escapeHtml(WL_HISTORY_ACTIONS[h.action] || h.action)}</strong> · ${escapeHtml(h.actor)}<div style="font-size:var(--fs-sm);">${escapeHtml(h.detail)}</div></li>`).join("")}</ol>` : `<p class="muted" style="margin:0;">Noch keine Einträge.</p>`}
+      <div class="cluster">
+        ${mayAck ? `<button type="button" class="btn btn-secondary" id="wl-dlg-note">Notiz und Zuständiger …</button>` : ""}
+        <a class="btn btn-ghost" href="#/rmm/alarme?alarm=${a.id}" id="wl-dlg-link">Link zu diesem Alarm</a>
+        <button type="button" class="btn btn-ghost" id="wl-dlg-close">Schließen</button>
+      </div>
+    </div>`);
+  document.getElementById("wl-dlg-close").addEventListener("click", closeDialog);
+  document.getElementById("wl-dlg-link").addEventListener("click", async (e) => {
+    e.preventDefault();
+    const url = `${location.origin}${location.pathname}#/rmm/alarme?alarm=${a.id}`;
+    try { await navigator.clipboard.writeText(url); stackDialog.notice("Link kopiert."); } catch { stackDialog.notice(url); }
+  });
+  document.getElementById("wl-dlg-note")?.addEventListener("click", () => { closeDialog(); wlNoteDialog(a.id); });
+}
+
+// ============================================================================
+// R6 — Wartungsmodus
+// ============================================================================
+
+// Dialog zum Anlegen. target: { scope, customerId, locationId, deviceId, deviceIds, label }.
+// Liefert true, wenn angelegt.
+async function openMaintenanceDialog(target) {
+  const inFour = wlLocalInput(new Date(Date.now() + 4 * 3600000));
+  const answer = await rmmDialog(`
+    <h2>Wartungsmodus: ${escapeHtml(target.label || "")}</h2>
+    <form id="mw-form" class="stack">
+      <p style="margin:0;">Während der Wartung werten die Checks weiter aus, öffnen aber keine Alarme, eskalieren nicht, starten keine automatische Behebung und schicken keine Benachrichtigung. Höchstens 30 Tage.</p>
+      <div class="field-row">
+        <div class="field"><label for="mw-dur">Dauer</label><select id="mw-dur">
+          <option value="1">1 Stunde</option><option value="2">2 Stunden</option><option value="4" selected>4 Stunden</option>
+          <option value="8">8 Stunden</option><option value="24">1 Tag</option><option value="72">3 Tage</option><option value="until">bis Zeitpunkt …</option></select></div>
+        <div class="field" id="mw-until-field" hidden><label for="mw-until">Bis</label><input type="datetime-local" id="mw-until" value="${inFour}"></div>
+      </div>
+      <div class="field"><label for="mw-reason">Grund</label><input id="mw-reason" maxlength="300" placeholder="z. B. Serverumzug, Updates"></div>
+      <p class="field-error" id="mw-error" role="alert" hidden></p>
+      <div class="cluster"><button type="submit" class="btn btn-primary">Wartung starten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "mw-form", (form) => {
+    const out = { reason: form.querySelector("#mw-reason").value.trim() };
+    const dur = form.querySelector("#mw-dur").value;
+    if (dur === "until") {
+      const v = form.querySelector("#mw-until").value;
+      const until = v ? new Date(v) : null;
+      if (!until || Number.isNaN(until.getTime()) || until <= new Date()) {
+        const err = form.querySelector("#mw-error");
+        err.textContent = "Bitte einen Zeitpunkt in der Zukunft wählen.";
+        err.hidden = false;
+        return undefined;
+      }
+      out.until = until.toISOString();
+    } else out.hours = Number(dur);
+    return out;
+  }, (form) => {
+    const dur = form.querySelector("#mw-dur");
+    dur.addEventListener("change", () => { form.querySelector("#mw-until-field").hidden = dur.value !== "until"; });
+  });
+  if (!answer) return false;
+  const body = target.deviceIds
+    ? { ...answer, deviceIds: target.deviceIds }
+    : { ...answer, scope: target.scope, customerId: target.customerId, locationId: target.locationId, deviceId: target.deviceId };
+  try {
+    const out = await api("/api/rmm/maintenance", { method: "POST", body: JSON.stringify(body) });
+    stackDialog.notice(out.created === 1 ? "Wartung gestartet." : `Wartung für ${out.created} Geräte gestartet.`);
+    return true;
+  } catch (err) { stackDialog.error(err.message); return false; }
+}
+
+async function endMaintenance(id) {
+  if (!(await stackDialog.confirm("Wartung jetzt beenden? Ab dem nächsten Check-Lauf öffnen sich Alarme wieder.", { title: "Wartung beenden", confirmLabel: "Beenden" }))) return false;
+  try { await api(`/api/rmm/maintenance/${id}/end`, { method: "POST" }); return true; }
+  catch (err) { stackDialog.error(err.message); return false; }
+}
+
+function maintenanceScopeText(m) {
+  if (m.scope === "device") return `Gerät ${m.device_name || `#${m.general_device_id}`}`;
+  if (m.scope === "location") return `Standort ${m.location_name || `#${m.location_id}`}`;
+  return "ganzer Kunde";
+}
+
+async function renderRmmMaintenance(query) {
+  view.innerHTML = loadingHtml("Lädt Wartungsfenster …");
+  setHeaderPath(["RMM", "#/rmm"], "Wartung");
+  const all = query && query.get("alle") === "1";
+  const [data, customers] = await Promise.all([
+    api(`/api/rmm/maintenance${all ? "?all=1" : ""}`),
+    api("/api/customers").then((r) => r.customers).catch(() => []),
+  ]);
+  const may = can("rmm.alerts.ack");
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Wartungsfenster</h1>
+        <p>Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".</p></div>
+      <div class="cluster"><a class="btn btn-secondary" href="#/rmm/alarme">Alarme</a></div>
+    </div>
+    <div class="toolbar">
+      <label class="check"><input type="checkbox" id="mw-all"${all ? " checked" : ""}> Auch beendete anzeigen</label>
+    </div>
+    <section class="card">
+      ${data.items.length ? `<div class="table-scroll"><table class="data-table is-cards">
+        <caption class="sr-only">Wartungsfenster</caption>
+        <thead><tr><th scope="col">Bereich</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Beginn</th><th scope="col">Ende</th><th scope="col">Grund</th><th scope="col">Von</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>${data.items.map((m) => {
+          const state = m.active ? rmmStatusBadge("warn", "läuft") : m.ended_at || new Date(m.ends_at) <= new Date() ? rmmStatusBadge("ok", "beendet") : rmmStatusBadge("info", "geplant");
+          const target = m.scope === "device" ? `#/kunden/${m.customer_id}/geraet/g${m.general_device_id}` : `#/kunden/${m.customer_id}`;
+          return `<tr data-row-menu="">
+            <td data-label="Bereich"><a class="row-link" href="${target}">${escapeHtml(maintenanceScopeText(m))}</a></td>
+            <td data-label="Kunde">${escapeHtml(m.customer_name)}</td>
+            <td data-label="Zustand">${state}</td>
+            <td data-label="Beginn">${escapeHtml(wlDateTime(m.starts_at))}</td>
+            <td data-label="Ende">${escapeHtml(wlDateTime(m.ended_at || m.ends_at))}${m.ended_at ? ` <span class="muted">(vorzeitig, ${escapeHtml(m.ended_by)})</span>` : ""}</td>
+            <td data-label="Grund">${escapeHtml(m.reason || "—")}</td>
+            <td data-label="Von">${escapeHtml(m.created_by)}</td>
+            <td class="row-menu-cell">${may && !m.ended_at && new Date(m.ends_at) > new Date() ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml("Aktionen") : ""}<div data-row-actions hidden><button type="button" class="btn btn-danger btn-sm" data-end="${m.id}">Wartung beenden</button></div>` : ""}</td>
+          </tr>`;
+        }).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
+    </section>
+    ${may ? `<section class="card" style="margin-top:var(--space-4); max-width:48rem;">
+      <h2>Kunde oder Standort in Wartung setzen</h2>
+      <form id="mw-new" class="stack">
+        <div class="field-row">
+          <div class="field"><label for="mw-cust">Kunde</label><select id="mw-cust" required><option value="">Kunde wählen …</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+          <div class="field"><label for="mw-loc">Standort</label><select id="mw-loc"><option value="">ganzer Kunde</option></select></div>
+        </div>
+        <div class="cluster"><button type="submit" class="btn btn-primary">Weiter …</button></div>
+      </form>
+    </section>` : ""}`;
+  document.getElementById("mw-all").addEventListener("change", (e) => { location.hash = e.target.checked ? "#/rmm/wartung?alle=1" : "#/rmm/wartung"; });
+  view.querySelectorAll("[data-end]").forEach((b) => b.addEventListener("click", async () => { if (await endMaintenance(b.dataset.end)) renderRmmMaintenance(query); }));
+  const form = document.getElementById("mw-new");
+  if (form) {
+    const cust = form.querySelector("#mw-cust");
+    const loc = form.querySelector("#mw-loc");
+    cust.addEventListener("change", async () => {
+      loc.innerHTML = `<option value="">ganzer Kunde</option>`;
+      if (!cust.value) return;
+      const r = await api(`/api/customers/${cust.value}/locations`).catch(() => null);
+      const items = (r && (r.locations || r.items)) || [];
+      loc.innerHTML += items.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("");
+    });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!cust.value) { stackDialog.warn("Bitte einen Kunden wählen."); return; }
+      const c = customers.find((x) => String(x.id) === cust.value);
+      const target = loc.value
+        ? { scope: "location", locationId: Number(loc.value), label: `${c ? c.name : ""} · ${loc.selectedOptions[0].textContent}` }
+        : { scope: "customer", customerId: Number(cust.value), label: c ? c.name : "Kunde" };
+      if (await openMaintenanceDialog(target)) renderRmmMaintenance(query);
+    });
+  }
+}
+
+// Geräteakte (device-file-ui.js): Wartungsstand und Knopf. container ist ein leeres Element.
+async function mountDeviceMaintenance(container, customerId, deviceId, deviceName) {
+  if (!container) return;
+  let data;
+  try { data = await api(`/api/rmm/maintenance?device_id=${deviceId}`); } catch { container.innerHTML = ""; return; }
+  const active = data.items.filter((m) => m.active);
+  const planned = data.items.filter((m) => !m.active);
+  const may = can("rmm.alerts.ack");
+  container.innerHTML = `
+    ${active.length ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">⏸</span> <strong>In Wartung</strong> bis ${escapeHtml(wlDateTime(active[0].ends_at))} (${escapeHtml(maintenanceScopeText(active[0]))}${active[0].reason ? ` — ${escapeHtml(active[0].reason)}` : ""}). Alarme und Benachrichtigungen ruhen.</p></div>` : ""}
+    ${planned.length ? `<p class="muted" style="margin:0;">Geplant: ${planned.map((m) => `${escapeHtml(wlDateTime(m.starts_at))}–${escapeHtml(wlDateTime(m.ends_at))}`).join(", ")}</p>` : ""}
+    ${may ? `<div class="cluster">
+      ${active.filter((m) => m.scope === "device").map((m) => `<button type="button" class="btn btn-secondary btn-sm" data-mw-end="${m.id}">Wartung beenden</button>`).join("")}
+      <button type="button" class="btn btn-secondary btn-sm" data-mw-start>Wartungsmodus …</button>
+    </div>` : ""}`;
+  container.querySelector("[data-mw-start]")?.addEventListener("click", async () => {
+    if (await openMaintenanceDialog({ scope: "device", deviceId, label: deviceName })) mountDeviceMaintenance(container, customerId, deviceId, deviceName);
+  });
+  container.querySelectorAll("[data-mw-end]").forEach((b) => b.addEventListener("click", async () => {
+    if (await endMaintenance(b.dataset.mwEnd)) mountDeviceMaintenance(container, customerId, deviceId, deviceName);
+  }));
+}

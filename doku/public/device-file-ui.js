@@ -213,6 +213,8 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
       </div>
     </div>
 
+    <div id="device-file-maint" class="stack" style="margin-bottom:var(--space-3);"></div>
+
     <div class="device-file-grid">
       <section class="card" data-fold="stammdaten">
         <h2>Stammdaten</h2>
@@ -234,6 +236,8 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
       <section class="card" data-fold="zugaenge"><h2>Zugänge</h2>${renderAccessCard(d)}</section>
 
       ${detail.agent ? renderRmmCard(customerId, d, detail) : ""}
+
+      ${detail.agent ? `<section class="card" data-fold="leistung"><h2>Leistungsverlauf</h2><div id="device-file-perf"></div></section>` : ""}
 
       <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets...")}</div></section>
 
@@ -258,6 +262,9 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
   loadMonitorsCard(customerId, [ip, d.name].filter(Boolean));
   loadRackLinkCard(customerId, key, d);
   loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.geraetetyp), d.os].filter(Boolean).join(" "));
+  // Tiefe-Runde (rmm-worklist-ui.js): Wartungsmodus (R6) und Leistungsverlauf (R8).
+  if (typeof mountDeviceMaintenance === "function") mountDeviceMaintenance(document.getElementById("device-file-maint"), customerId, d.id, d.name);
+  if (detail.agent && typeof mountDevicePerformance === "function") mountDevicePerformance(document.getElementById("device-file-perf"), d.id);
 }
 
 // --- Karte: Zugänge (general_devices' eigene Benutzername/Passwort-Felder) --------------------
