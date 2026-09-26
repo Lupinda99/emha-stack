@@ -38,6 +38,9 @@ before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-app-test-'));
   fs.mkdirSync(path.join(dataDir, 'offen'));
   fs.writeFileSync(path.join(dataDir, 'offen', 'index.html'), '<h1>offen</h1>');
+  // Re-Audit R4 Paket sites-1: .avif wurde als application/octet-stream ausgeliefert (Express
+  // 4 / send@mime1 kennt den Typ nicht) — Browser weigerten sich, es als Bild zu rendern.
+  fs.writeFileSync(path.join(dataDir, 'offen', 'bild.avif'), Buffer.from([0, 0, 0, 0]));
   fs.mkdirSync(path.join(dataDir, 'geheim'));
   fs.writeFileSync(path.join(dataDir, 'geheim', 'index.html'), '<h1>geheim</h1>');
   fs.writeFileSync(
@@ -94,6 +97,12 @@ test('public site is served with public cache header; unknown/prototype hosts ar
   assert.equal(r.status, 404);
   r = await request('/', { host: 'evil.example' });
   assert.equal(r.status, 404);
+});
+
+test('.avif Assets bekommen image/avif statt application/octet-stream', async () => {
+  const r = await request('/bild.avif', { host: `offen${SUFFIX}` });
+  assert.equal(r.status, 200);
+  assert.match(r.headers['content-type'], /^image\/avif/);
 });
 
 test('protected site: 401 without/with wrong credentials, 200 + private no-store with the right one', async () => {
