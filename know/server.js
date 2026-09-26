@@ -32,7 +32,7 @@ const { createCustomersProxy, normalizeCustomerName } = require("./lib/customers
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
-const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged } = require("./lib/customer-portal");
+const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged, keepPortalSql } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { decodeUploadName } = require("./lib/uploadName");
@@ -1243,12 +1243,11 @@ app.patch("/api/entries/:id", async (req, res) => {
     }
     await snapshotVersion(req.params.id, currentUser(req), client, existing);
     const result = await client.query(
-      // Kundenportal (Tiefe-Runde portal-inhalte): „Im Kundenportal zeigen“ bleibt nur stehen, wenn
-      // der Eintrag danach noch 'alle' ist oder 'kunde' mit UNVERÄNDERTER Kundenkennung -- wer einen
-      // Eintrag auf intern oder einen anderen Kunden umstellt, gibt ihn nie still an diesen weiter.
+      // Kundenportal: „Im Kundenportal zeigen“ bleibt nur bei UNVERÄNDERTEM Sichtbarkeitsbereich
+      // (lib/customer-portal.js keepPortalSql) -- auch kunde → alle nimmt die Freigabe zurück.
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
               visibility = $6, customer = $7, customer_central_id = $8, template = $9, updated_at = now(),
-              portal_visible = portal_visible AND ($6 = 'alle' OR ($6 = 'kunde' AND $8::text IS NOT NULL AND customer_central_id IS NOT DISTINCT FROM $8::text))
+              portal_visible = ${keepPortalSql("$6", "$8")}
        WHERE id = $10 RETURNING *`,
       [
         title,
@@ -1315,10 +1314,13 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
     const result = await pool.query(
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
               visibility = $6, customer = $7, template = $8, customer_central_id = $10, updated_at = now(),
-              portal_visible = portal_visible AND ($6 = 'alle' OR ($6 = 'kunde' AND $10::text IS NOT NULL AND customer_central_id IS NOT DISTINCT FROM $10::text))
+              portal_visible = ${keepPortalSql("$6", "$10")}
        WHERE id = $9 RETURNING *`,
       [v.title, v.category, v.tags, v.context, JSON.stringify(v.solution_steps), v.visibility, v.customer, v.template, req.params.id, centralId]
     );
+    if (existing.portal_visible && !result.rows[0].portal_visible) {
+      await logEntryEvent(pool, existing.id, v.title, "portal_hidden", { reason: "Version mit anderer Sichtbarkeit wiederhergestellt" }, currentUser(req));
+    }
     // K-R1: Wiederherstellen ändert nur den Arbeitsstand — das Portal bleibt bei der freigegebenen Fassung.
     res.json({ ...result.rows[0], portal_changed: portalChanged(result.rows[0]) });
   } catch (err) {

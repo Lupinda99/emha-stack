@@ -233,3 +233,26 @@ test("K-R1: Übernahme — sichtbare Alt-Einträge bekommen einmalig ihren jetzi
   assert.equal(again.portal_title, "Alpha: Altbestand", "zweiter Start überschreibt die Fassung nicht");
   assert.equal(again.portal_released_at.getTime(), first);
 });
+
+test("Review: Sichtbarkeit kunde → alle nimmt die Portal-Freigabe zurück — Kunde B sieht nichts", { skip }, async () => {
+  const { keepPortalSql } = require("../lib/customer-portal");
+  const id = await entry({ title: "Alpha: nur für A", visibility: "kunde", central: "cust-a", portal: true });
+  assert.equal((await get(`/api/internal/portal/entries/${id}`, headers("cust-a"))).status, 200);
+  // Wie PATCH /api/entries/:id bzw. Wiederherstellen: auf „alle“ umstellen.
+  await pool.query(
+    `UPDATE entries SET visibility = $1, customer_central_id = $2, portal_visible = ${keepPortalSql("$1", "$2")} WHERE id = $3`,
+    ["alle", null, id]
+  );
+  assert.equal((await pool.query("SELECT portal_visible FROM entries WHERE id = $1", [id])).rows[0].portal_visible, false);
+  assert.equal((await get(`/api/internal/portal/entries/${id}`, headers("cust-b"))).status, 404);
+  assert.ok(!(await get("/api/internal/portal/entries", headers("cust-b"))).data.entries.some((e) => e.id === id));
+  // Gleicher Bereich bleibt freigegeben (Kunde A → Kunde A, alle → alle).
+  const same = await entry({ title: "Alpha: bleibt", visibility: "kunde", central: "cust-a", portal: true });
+  await pool.query(`UPDATE entries SET title = 'x', portal_visible = ${keepPortalSql("$1", "$2")} WHERE id = $3`, ["kunde", "cust-a", same]);
+  assert.equal((await pool.query("SELECT portal_visible FROM entries WHERE id = $1", [same])).rows[0].portal_visible, true);
+  await pool.query(`UPDATE entries SET portal_visible = ${keepPortalSql("$1", "$2")} WHERE id = $3`, ["alle", null, ids.alle]);
+  assert.equal((await pool.query("SELECT portal_visible FROM entries WHERE id = $1", [ids.alle])).rows[0].portal_visible, true);
+  // Anderer Kunde: ebenfalls zurück.
+  await pool.query(`UPDATE entries SET customer_central_id = $2, portal_visible = ${keepPortalSql("$1", "$2")} WHERE id = $3`, ["kunde", "cust-b", same]);
+  assert.equal((await pool.query("SELECT portal_visible FROM entries WHERE id = $1", [same])).rows[0].portal_visible, false);
+});

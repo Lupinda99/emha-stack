@@ -158,3 +158,28 @@ test("L-R1: Löschen-Grund; Outbox hält Reihenfolge, holt nach, verschluckt res
   assert.deepEqual(wt.pending(), []);
   assert.deepEqual(delivered, [["firing", "T-9"], ["resolved", "T-9"]]);
 });
+
+test("Review: retryPending doppelt aufgerufen — jede Meldung geht genau einmal hinaus", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lookup-outbox2-"));
+  const file = path.join(dir, "ticket-outbox.json");
+  let clock = 1_000_000;
+  let fail = true;
+  const calls = [];
+  const wt = createWatchTickets({
+    baseUrl: "http://t", secret: "s", outboxFile: file, now: () => clock,
+    fetchImpl: async (url, opts) => {
+      calls.push(JSON.parse(opts.body));
+      if (fail) throw new Error("down");
+      await new Promise((r) => setTimeout(r, 10));
+      return { ok: true, status: 200, json: async () => ({ ok: true, action: "created", ticket: null }) };
+    },
+  });
+  await wt.process(sslEntry(5, { id: "d1" }));
+  fail = false;
+  clock += 60 * 60 * 1000;
+  const n = calls.length;
+  const [a, b] = await Promise.all([wt.retryPending(), wt.retryPending()]);
+  assert.equal(a, 1);
+  assert.equal(b, 1, "derselbe Durchgang");
+  assert.equal(calls.length - n, 1);
+});

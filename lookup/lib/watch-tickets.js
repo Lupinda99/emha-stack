@@ -193,7 +193,14 @@ function createWatchTickets({ baseUrl, secret, publicBase, fetchImpl, outboxFile
   }
 
   // Outbox abarbeiten: je externer ID in Reihenfolge, bei einem Fehlschlag wartet der Rest der ID.
-  async function retryPending() {
+  // Gegen doppelten Aufruf (Intervall und Nachholen überlappend) geschützt: ein laufender Durchgang
+  // wird geteilt, sonst gingen dieselben Meldungen zweimal hinaus.
+  let retrying = null;
+  function retryPending() {
+    if (!retrying) retrying = retryPendingOnce().finally(() => { retrying = null; });
+    return retrying;
+  }
+  async function retryPendingOnce() {
     if (!secret || !outboxFile) return 0;
     let list = readOutbox();
     if (!list.length) return 0;

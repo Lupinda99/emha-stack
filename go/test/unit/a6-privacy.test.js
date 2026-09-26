@@ -41,6 +41,7 @@ test("Aufbewahrung 30 Tage: leert IP, Koordinaten, GPS, client, Verlauf, kürzt 
   assert.match(last, /last_seen </);
   assert.match(recipients, /UPDATE mailing_recipients\s+SET email = 'entfernt-' \|\| id/);
   assert.match(recipients, /pseudonymized_at IS NULL/);
+  assert.match(recipients, /sent_at IS NOT NULL OR status <> 'draft'/, "Entwürfe ohne Treffer bleiben");
   assert.match(visitors, /DELETE FROM visitors v .*NOT EXISTS \(SELECT 1 FROM hits h WHERE h\.visitor_id = v\.id\)/s);
   for (const c of pool.calls) assert.deepEqual(c.params, ["30"]);
   assert.deepEqual(out, { days: 30, hits: 2, visitorsFirst: 2, visitorsLast: 2, recipients: 2, deletedHits: 0, deletedVisitors: 2 });
@@ -89,6 +90,8 @@ test("Re-Audit R3 G-R1: Aufbewahrung gegen echte Postgres", { skip: DB_URL ? fal
     const m = (await pool.query("INSERT INTO mailings (name, created_by) VALUES ('M', 't') RETURNING id")).rows[0].id;
     const oldR = (await pool.query("INSERT INTO mailing_recipients (mailing_id, email, name, fields, token, created_at) VALUES ($1, 'anna@kunde.de', 'Anna', '{\"firma\":\"X\"}', 'tok-old', now() - interval '200 days') RETURNING id", [m])).rows[0].id;
     const newR = (await pool.query("INSERT INTO mailing_recipients (mailing_id, email, name, token) VALUES ($1, 'bob@kunde.de', 'Bob', 'tok-new') RETURNING id", [m])).rows[0].id;
+    // Alter Entwurf ohne Treffer: bleibt unangetastet.
+    const draftR = (await pool.query("INSERT INTO mailing_recipients (mailing_id, email, token, created_at) VALUES ($1, 'carla@kunde.de', 'tok-draft', now() - interval '200 days') RETURNING id", [m])).rows[0].id;
     await pool.query("INSERT INTO visitors (id, first_seen, last_seen) VALUES ('00000000-0000-0000-0000-000000000001', now() - interval '300 days', now() - interval '300 days')");
     await pool.query(
       `INSERT INTO hits (carrier_type, carrier_id, event, occurred_at, ip, referrer, page_url, engagement, recipient_id, user_agent)
@@ -116,7 +119,8 @@ test("Re-Audit R3 G-R1: Aufbewahrung gegen echte Postgres", { skip: DB_URL ? fal
     assert.equal(recs[0].name, null);
     assert.deepEqual(recs[0].fields, {});
     assert.ok(recs[0].pseudonymized_at);
-    assert.equal(recs[1].email, "bob@kunde.de");
+    assert.equal(recs.find((r) => r.id === newR).email, "bob@kunde.de");
+    assert.equal(recs.find((r) => r.id === draftR).email, "carla@kunde.de", "Entwurf nicht pseudonymisiert");
     // Zweiter Lauf: nichts mehr zu tun.
     const again = await runRetention({ pool, getSetting, log: { log() {} } });
     assert.equal(again.recipients, 0);

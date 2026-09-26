@@ -11,7 +11,9 @@
 //     page_url auf Herkunft + Pfad kürzen (Query/Fragment können E-Mail-Adressen oder Tokens
 //     tragen), Mailing-Empfänger pseudonymisieren (E-Mail, Name und Serienbrief-Felder durch einen
 //     Platzhalter ersetzt; die Zeile und damit Öffnungen/Klicks je Mailing bleiben zählbar, aber
-//     nicht mehr je E-Mail-Adresse auswertbar), Besucher ohne Treffer löschen.
+//     nicht mehr je E-Mail-Adresse auswertbar), Besucher ohne Treffer löschen. Entwürfe bleiben:
+//     pseudonymisiert wird nur ein Empfänger, der versendet ist, Treffer hat oder dessen Mailing
+//     archiviert ist (go verschickt selbst nicht; Treffer bzw. Archiv zeigen „in Gebrauch/erledigt“).
 //   - Optional („hit_delete_days“, Vorgabe aus): Treffer nach N Tagen ganz löschen.
 // Abgeleitete, grobe Werte (Land, Stadt, Provider/ASN, Browser, Betriebssystem) bleiben.
 "use strict";
@@ -59,7 +61,10 @@ async function runRetention({ pool, getSetting, log = console }) {
   const recipients = await pool.query(
     `UPDATE mailing_recipients
         SET email = 'entfernt-' || id || '@pseudonym.invalid', name = NULL, fields = '{}'::jsonb, pseudonymized_at = now()
-      WHERE pseudonymized_at IS NULL AND created_at < now() - ($1 || ' days')::interval`,
+      WHERE pseudonymized_at IS NULL AND created_at < now() - ($1 || ' days')::interval
+        AND (sent_at IS NOT NULL OR status <> 'draft'
+             OR EXISTS (SELECT 1 FROM hits h WHERE h.recipient_id = mailing_recipients.id)
+             OR EXISTS (SELECT 1 FROM mailings m WHERE m.id = mailing_recipients.mailing_id AND m.archived_at IS NOT NULL))`,
     [interval]
   );
   const visitorsGone = await pool.query(

@@ -57,6 +57,16 @@ function releaseSnapshotSql(byParam) {
           portal_steps = solution_steps, portal_released_at = now(), portal_released_by = ${byParam}`;
 }
 
+// Review kre-nachzug (Mandantentrennung): SET-Ausdruck für portal_visible beim Bearbeiten und
+// Wiederherstellen. Der Schalter bleibt NUR, wenn der Sichtbarkeitsbereich gleich bleibt — 'alle'
+// bleibt 'alle' bzw. 'kunde' mit derselben Kundenkennung. Jede Änderung (auch kunde → alle, eine
+// Ausweitung auf alle Portal-Kunden) nimmt die Freigabe zurück; neu freigeben braucht know.portal.
+// In einem UPDATE sehen `visibility`/`customer_central_id` rechts noch die ALTEN Werte.
+function keepPortalSql(visParam, centralParam) {
+  return `portal_visible AND ((${visParam} = 'alle' AND visibility = 'alle')
+          OR (${visParam} = 'kunde' AND visibility = 'kunde' AND ${centralParam}::text IS NOT NULL AND customer_central_id IS NOT DISTINCT FROM ${centralParam}::text))`;
+}
+
 // Weicht der Arbeitsstand von der freigegebenen Fassung ab? (Hinweis „Änderungen seit Freigabe“.)
 function portalChanged(row) {
   if (!row || !row.portal_visible || !row.portal_released_at) return false;
@@ -204,4 +214,4 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
   return router;
 }
 
-module.exports = { createCustomerPortalRouter, visibleEntrySql, releaseSnapshotSql, portalChanged };
+module.exports = { createCustomerPortalRouter, visibleEntrySql, releaseSnapshotSql, portalChanged, keepPortalSql };
