@@ -510,7 +510,8 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
 - **Steuerfall** (R-C1): Entwurf und Festschreiben holen den Abrechnungsstamm (`vatTreatment`,
   `vatId`); `eu_reverse_charge`/`drittland` setzen jede Position auf 0 % (`lib/pricing.js`
   `VAT_TREATMENTS`), der Snapshot trägt `vat` {treatment, label, note, vatId}, der PDF-Beleg den
-  Hinweistext, DATEV das Erlöskonto des Steuerfalls. EU ohne USt-ID blockiert; ein seit dem Entwurf
+  Hinweistext, DATEV das Erlöskonto des Steuerfalls. EU ohne gültige USt-ID eines anderen EU-Staats rechnet wie Inland und blockiert (keine 0-%-Rechnung);
+  DATEV-Datei füllt dann Feld 40 „EU-Land u. UStID (Bestimmung)“; ein seit dem Entwurf
   geänderter Steuerfall ändert die Prüfsumme (409 `geaendert`). Kundenstamm beim Entwurf nicht
   erreichbar: Hinweis `steuerfall_unbekannt`, geprüft wird beim Festschreiben.
 - **Zusammenführen von Kunden** (R-T2): die Adapter-Hülle in server.js zieht `billing_runs` des
@@ -929,7 +930,8 @@ braucht dafür einen `@public`-Matcher auf
   „Ehemaliger Kontakt“/ohne Adresse; `ticket_comments.author` der Portal-Antworten
   (`origin_contact_id`) und Mail-Verfasser mit seiner Adresse; interne Zufriedenheitsnotiz ohne
   Freitext; `ticket_ratings`: Note bleibt, Kommentar und Kontakt-Kennung weg; Ereignis-Payloads
-  (auch `ticket_changed.felder.melder`) ohne Namen/Adresse; ein Verlaufseintrag
+  (auch `ticket_changed.felder.melder`) ohne Namen/Adresse; `mail_messages.from_email` der Person
+  → NULL; `ticket_protocols.signer_name` → „Ehemaliger Kontakt“ (Unterschrift/Zeitpunkt bleiben); ein Verlaufseintrag
   `kontakt_anonymisiert` je Ticket. Idempotent. Bleibt: Nachrichtentexte, Titel, Abrechnungs-
   Snapshots (GoBD).
 

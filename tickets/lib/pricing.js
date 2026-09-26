@@ -30,6 +30,12 @@ const VAT_TREATMENTS = {
   eu_reverse_charge: { zeroRate: true, label: "EU-Ausland, Reverse Charge", note: "Steuerschuldnerschaft des Leistungsempfängers (Reverse Charge, Art. 196 MwStSystRL / § 13b UStG)." },
   drittland: { zeroRate: true, label: "Drittland", note: "Im Inland nicht steuerbare Leistung (§ 3a Abs. 2 UStG)." },
 };
+// EU-Mitgliedstaaten nach USt-ID-Präfix, ohne DE (gleiche Liste wie customers/lib/validate.js).
+const EU_VAT_PREFIXES = ["AT", "BE", "BG", "CY", "CZ", "DK", "EE", "EL", "ES", "FI", "FR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK"];
+function isEuForeignVatId(vatId) {
+  const v = String(vatId || "").replace(/[\s.-]/g, "").toUpperCase();
+  return v.length >= 4 && EU_VAT_PREFIXES.includes(v.slice(0, 2));
+}
 function vatTreatmentOf(billing) {
   const t = billing && billing.vatTreatment;
   return VAT_TREATMENTS[t] ? t : "inland";
@@ -153,4 +159,4 @@ function euro(cents) {
   return cents == null ? null : cents / 100;
 }
 
-module.exports = { DEFAULT_TAX_BP, VAT_TREATMENTS, vatTreatmentOf, money, pricesTime, centsFor, hoursMilli, timeAmount, windowsTouching, feeLines, overageLines, lastDay, euro };
+module.exports = { DEFAULT_TAX_BP, VAT_TREATMENTS, vatTreatmentOf, isEuForeignVatId, money, pricesTime, centsFor, hoursMilli, timeAmount, windowsTouching, feeLines, overageLines, lastDay, euro };

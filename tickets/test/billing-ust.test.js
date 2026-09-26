@@ -108,3 +108,39 @@ test("Festschreiben mit geändertem Steuerfall seit dem Entwurf: 409 „Daten ge
   assert.throws(() => B.finalize(getDb(), id, { actor: "a.schmidt", now: Date.now(), customerBilling: { vatTreatment: "drittland" } }), (e) => e.status === 409);
   B.finalize(getDb(), id, { actor: "a.schmidt", now: Date.now(), customerBilling: null });
 });
+
+test("Review M1: deutsche oder fehlende USt-ID — keine 0-%-Rechnung, Festschreiben blockiert", async () => {
+  const t = (await call("POST", "/api/tickets", { body: { customerId, title: "Mai" } })).data.id;
+  const contractId = getDb().prepare("SELECT id FROM contracts WHERE customer_id = ?").get(customerId).id;
+  getDb().prepare("UPDATE tickets SET contract_id = ? WHERE id = ?").run(contractId, t);
+  await call("POST", `/api/tickets/${t}/time`, { body: { minutes: 60, description: "Mai", activityType: "AZ0", workedOn: "2026-05-05" } });
+  getDb().prepare("UPDATE time_entries SET contract_id = ? WHERE ticket_id = ?").run(contractId, t);
+  for (const vatId of ["DE123456789", null, "CHE123456789"]) {
+    const billing = { vatTreatment: "eu_reverse_charge", vatId };
+    const d = B.computeDraft(getDb(), { customerId, from: "2026-05-01", to: "2026-05-31", billing });
+    assert.ok(d.items.every((i) => i.taxRateBp === 1900), `keine 0 % mit ${vatId}`);
+    assert.equal(d.vat.treatment, "inland");
+    assert.equal(d.blocking, true);
+    const id = B.saveDraft(getDb(), d, { actor: "a.schmidt", now: Date.now() });
+    assert.throws(() => B.finalize(getDb(), id, { actor: "a.schmidt", now: Date.now(), customerBilling: billing }), (e) => e.status === 409 && /offene Punkte/.test(e.message));
+  }
+  assert.equal(PRICING.isEuForeignVatId("ATU12345678"), true);
+  assert.equal(PRICING.isEuForeignVatId("DE123456789"), false);
+});
+
+test("Review N2: DATEV-Reverse-Charge-Datei trägt die USt-ID in „EU-Land u. UStID (Bestimmung)“ (Feld 40)", () => {
+  const run = getDb().prepare("SELECT * FROM billing_runs WHERE status = 'festgeschrieben' AND snapshot_json LIKE '%eu_reverse_charge%' LIMIT 1").get();
+  const snap = B.snapshotOf(run);
+  const cfg = F.normalizeConfig("datev_csv", { consultantNo: "1234567", clientNo: "1", accountLength: 4, revenueAccounts: { 1900: "8400", eu_reverse_charge: "8336" } }).value;
+  const lines = F.renderFile("datev_csv", F.document(snap, cfg), cfg, { now: snap.finalizedAt }).body.toString("latin1").split("\r\n");
+  const head = lines[1].split(";");
+  const row = lines[2].split(";");
+  assert.equal(head.length, 40);
+  assert.equal(head[39], "EU-Land u. UStID (Bestimmung)");
+  assert.equal(row.length, 40);
+  assert.equal(row[39], '"ATU12345678"');
+  // Inland unverändert 14 Spalten.
+  const inland = { ...snap, vat: null };
+  const cfgIn = F.normalizeConfig("datev_csv", { consultantNo: "1234567", clientNo: "1", accountLength: 4, revenueAccounts: { 1900: "8400", 0: "8120" } }).value;
+  assert.equal(F.renderFile("datev_csv", F.document(inland, cfgIn), cfgIn, {}).body.toString("latin1").split("\r\n")[1].split(";").length, 14);
+});

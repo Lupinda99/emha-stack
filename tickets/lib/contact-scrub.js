@@ -11,6 +11,8 @@
 //                      Mail-Antworten mit seiner Adresse als Verfasser → „Ehemaliger Kontakt";
 //                      bei der internen Notiz „Zufriedenheit aus dem Kundenportal" auch die Zeile
 //                      mit dem Freitext-Kommentar.
+//   mail_messages      from_email der Person → NULL (Review R2, M2)
+//   ticket_protocols   signer_name → „Ehemaliger Kontakt"; Unterschrift und Zeitpunkt bleiben (M2)
 //   ticket_ratings     comment → leer, contact_central_id → NULL (die Note bleibt für die Statistik)
 //   ticket_events      contactName/author/name/reporterName/reporterEmail in den Payloads der
 //                      betroffenen Tickets, wenn sie den Kontakt nennen → „Ehemaliger Kontakt"
@@ -79,6 +81,26 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
       }
     }
 
+    // 2b) Mail-Protokoll (Review R2, M2): Absenderadresse der Person, auf jedem Ticket.
+    let mailsScrubbed = 0;
+    const upMail = db.prepare("UPDATE mail_messages SET from_email = NULL WHERE id = ?");
+    for (const m of db.prepare("SELECT id, from_email FROM mail_messages WHERE from_email IS NOT NULL AND from_email != ''").all()) {
+      const addr = String(m.from_email).trim().toLowerCase();
+      const bare = (addr.match(/<([^>]+)>/) || [null, addr])[1].trim();
+      if (mails.has(bare) || (hash && emailHash(bare) === hash)) { upMail.run(m.id); mailsScrubbed += 1; }
+    }
+    // 2c) Einsatzprotokolle: der Name des Unterzeichners wird ersetzt; Unterschrift und Zeitpunkt
+    //     bleiben als Nachweis, dass abgezeichnet wurde.
+    let protocols = 0;
+    if (ticketIds.size && names.size) {
+      const place = [...ticketIds].map(() => "?").join(",");
+      const lower = new Set([...names].map((n) => String(n).trim().toLowerCase()));
+      const upProt = db.prepare("UPDATE ticket_protocols SET signer_name = ? WHERE id = ?");
+      for (const pr of db.prepare(`SELECT id, signer_name FROM ticket_protocols WHERE ticket_id IN (${place}) AND signer_name IS NOT NULL`).all(...ticketIds)) {
+        if (lower.has(String(pr.signer_name).trim().toLowerCase())) { upProt.run(ANONYMIZED, pr.id); protocols += 1; }
+      }
+    }
+
     // 3) Bewertungen: Note bleibt, Freitext und Personenbezug gehen.
     const ratings = db.prepare("UPDATE ticket_ratings SET comment = '', contact_central_id = NULL WHERE contact_central_id = ?").run(id).changes;
 
@@ -121,7 +143,7 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
       const payload = JSON.stringify({ grund: "DSGVO-Löschung im Kundenstamm" });
       for (const tid of ticketIds) if (!had.get(tid, payload)) ins.run(tid, payload, now);
     }
-    return { tickets, comments, ratings, events, affectedTickets: ticketIds.size };
+    return { tickets, comments, ratings, events, mails: mailsScrubbed, protocols, affectedTickets: ticketIds.size };
   })();
 }
 

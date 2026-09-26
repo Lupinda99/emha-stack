@@ -466,6 +466,11 @@ function createApp(options = {}) {
   }
 
   function updateCustomer(row, value, { actor = null, app = null } = {}) {
+    // Review R2, M1: ein Kunde mit Steuerfall „EU-Ausland, Reverse Charge“ braucht die USt-ID eines
+    // anderen EU-Staats — sie lässt sich nicht still löschen oder durch eine deutsche ersetzen.
+    if (value.vatId !== undefined && row.vat_treatment === "eu_reverse_charge" && !V.isEuForeignVatId(value.vatId)) {
+      return { status: 400, error: "Dieser Kunde ist als „EU-Ausland, Reverse Charge“ eingestuft und braucht die USt-ID eines anderen EU-Staats. Erst den Steuerfall in der Karte „Abrechnung“ ändern." };
+    }
     if (value.name !== undefined && normalizeName(value.name) !== row.name_norm) {
       const other = findByNormalizedName(db, value.name);
       if (other && other.id !== row.id) {

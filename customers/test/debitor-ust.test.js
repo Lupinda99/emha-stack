@@ -96,3 +96,16 @@ test("Steuerfall: Vorgabe Inland, EU-Reverse-Charge nur mit EU-USt-ID, Drittland
   assert.equal(V.isEuForeignVatId("CHE123456789"), false);
   assert.equal(V.isEuForeignVatId("XI123456789"), false);
 });
+
+test("Review M1: USt-ID eines Reverse-Charge-Kunden lässt sich nicht löschen oder durch eine deutsche ersetzen", async () => {
+  const c = await create("RC Wien GmbH", { vatId: "ATU12345678" });
+  assert.equal((await billing(c.id, { vatTreatment: "eu_reverse_charge" })).status, 200);
+  for (const vatId of ["DE123456789", "", null]) {
+    const r = await call("PUT", `/api/customers/${c.id}`, { body: { vatId } });
+    assert.equal(r.status, 400, String(vatId));
+    assert.match(r.data.error, /Reverse Charge/);
+  }
+  assert.equal((await call("PUT", `/api/customers/${c.id}`, { body: { vatId: "FR12345678901" } })).status, 200);
+  assert.equal((await billing(c.id, { vatTreatment: "inland" })).status, 200);
+  assert.equal((await call("PUT", `/api/customers/${c.id}`, { body: { vatId: "" } })).status, 200);
+});

@@ -56,6 +56,11 @@ before(async () => {
   ev.run(mine, "ticket_changed", JSON.stringify({ felder: { melder: { from: "Petra M.", to: "Petra Muster" }, titel: { from: "Petra Muster ruft an", to: "Drucker Petra" } } }), now);
   ev.run(byMail, "public_reply", JSON.stringify({ quelle: "email", from: "petra@scrub.example" }), now);
   ev.run(other, "portal_created", JSON.stringify({ contactName: "Klaus Anders" }), now);
+  const mm = db().prepare("INSERT INTO mail_messages (message_id, ticket_id, direction, from_email, subject, created_at) VALUES (?, ?, 'in', ?, 'x', ?)");
+  mm.run("<m1@x>", byMail, "Petra@Scrub.example", now);
+  mm.run("<m2@x>", other, "klaus@scrub.example", now);
+  db().prepare("INSERT INTO ticket_protocols (ticket_id, number, work_date, technician, content_json, signer_name, signature_png, signed_at, created_at) VALUES (?, 1, '2026-09-01', 'a.schmidt', '{}', 'Petra Muster', ?, ?, ?)")
+    .run(mine, Buffer.from("png"), now, now);
 });
 after(() => server.close());
 
@@ -104,4 +109,12 @@ test("zweiter Aufruf ist harmlos (idempotent)", async () => {
   assert.equal(r.data.tickets, 0);
   assert.equal(r.data.comments, 0);
   assert.equal(db().prepare("SELECT COUNT(*) AS n FROM ticket_events WHERE ticket_id = ? AND kind = 'kontakt_anonymisiert'").get(mine).n, 1);
+});
+
+test("Review M2: Mail-Absender und Protokoll-Unterzeichner — Unterschrift und Zeitpunkt bleiben", () => {
+  const mails = db().prepare("SELECT message_id, from_email FROM mail_messages ORDER BY id").all();
+  assert.deepEqual(mails.map((m) => m.from_email), [null, "klaus@scrub.example"]);
+  const p = db().prepare("SELECT signer_name, signature_png, signed_at FROM ticket_protocols WHERE ticket_id = ?").get(mine);
+  assert.equal(p.signer_name, ANONYMIZED);
+  assert.ok(p.signature_png && p.signed_at, "Nachweis bleibt");
 });

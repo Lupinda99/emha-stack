@@ -283,11 +283,18 @@ function renderDatev(doc, config, { storno = false, now = Date.now() } = {}) {
     c.consultantNo, c.clientNo, fiscalStart(doc.periodTo, c.fiscalYearStart), c.accountLength, ymd(doc.periodFrom), ymd(doc.periodTo),
     q(`${storno ? "Storno " : ""}${doc.runNo}`.slice(0, 30)), q(""), 1, 0, 0, q("EUR"), "", q(""), "", "", q(c.chart === "SKR04" ? "04" : "03"), "", "", q(""), q(""),
   ].join(";");
-  const columns = ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Kurs", "Basis-Umsatz", "WKZ Basis-Umsatz", "Konto", "Gegenkonto (ohne BU-Schlüssel)", "BU-Schlüssel", "Belegdatum", "Belegfeld 1", "Belegfeld 2", "Skonto", "Buchungstext"].join(";");
+  // Reverse Charge (Review R2, N2): Feld 40 „EU-Land u. UStID (Bestimmung)" trägt die USt-ID des
+  // Empfängers (für ZM/UStVA). Nur dann die längere Spaltenliste — Inlandsdateien bleiben wie bisher.
+  const euVatId = special === "eu_reverse_charge" && doc.vat && doc.vat.vatId ? String(doc.vat.vatId).replace(/[\s.-]/g, "").toUpperCase() : null;
+  const baseColumns = ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Kurs", "Basis-Umsatz", "WKZ Basis-Umsatz", "Konto", "Gegenkonto (ohne BU-Schlüssel)", "BU-Schlüssel", "Belegdatum", "Belegfeld 1", "Belegfeld 2", "Skonto", "Buchungstext"];
+  const euColumns = ["Postensperre", "Diverse Adressnummer", "Geschäftspartnerbank", "Sachverhalt", "Zinssperre", "Beleglink",
+    ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) => [`Beleginfo - Art ${n}`, `Beleginfo - Inhalt ${n}`]), "KOST1 - Kostenstelle", "KOST2 - Kostenstelle", "Kost-Menge", "EU-Land u. UStID (Bestimmung)"];
+  const columns = (euVatId ? [...baseColumns, ...euColumns] : baseColumns).join(";");
   const belegdatum = `${doc.periodTo.slice(8, 10)}${doc.periodTo.slice(5, 7)}`;
   const text = `${doc.customer.name} ${isoToDe(doc.periodFrom)}-${isoToDe(doc.periodTo)}`.slice(0, 60);
   const rows = bookings.map((b) => [
     decimal(b.gross, ","), q(storno ? "H" : "S"), q("EUR"), "", "", q(""), debtor, b.account, q(""), belegdatum, q(doc.runNo.slice(0, 36)), q(""), "", q(text),
+    ...(euVatId ? [...new Array(25).fill(""), q(euVatId)] : []),
   ].join(";"));
   const body = toCp1252([header, columns, ...rows].join("\r\n") + "\r\n");
   return { name: `EXTF_Buchungsstapel_${storno ? "Storno_" : ""}${doc.runNo}.csv`, type: "text/csv; charset=windows-1252", body };

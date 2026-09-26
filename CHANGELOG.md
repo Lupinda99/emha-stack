@@ -16,9 +16,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Vorlage, Vorgabe SKR03 8336/8338), lexoffice/sevDesk bekommen die passende Steuerart
   (externalService13b/thirdPartyCountryService bzw. eu/noteu — mit echten Sandbox-Zugängen noch
   zu prüfen). Ein seit dem Entwurf geänderter Steuerfall stoppt das Festschreiben („Daten geändert“).
+  Reverse Charge nur mit gültiger USt-ID eines anderen EU-Staats — sonst rechnet der Entwurf wie
+  Inland und das Festschreiben ist gesperrt; die USt-ID eines solchen Kunden lässt sich nicht
+  löschen oder durch eine deutsche ersetzen. DATEV füllt „EU-Land u. UStID (Bestimmung)“.
 - **Kontakt-Anonymisierung erreicht den Service Desk** (R-T3): anonymisiert der Kundenstamm einen
   Ansprechpartner (Frist oder „Jetzt anonymisieren“), werden in tickets Melder, Portal-Antworten,
-  Mail-Verfasser, Freitext der Bewertung und Namen in Verlaufseinträgen zu „Ehemaliger Kontakt“
+  Mail-Verfasser, Mail-Absender im Mailprotokoll, Unterzeichner von Einsatzprotokollen (Unterschrift
+  und Zeitpunkt bleiben), Freitext der Bewertung und Namen in Verlaufseinträgen zu „Ehemaliger Kontakt“
   (`POST /api/internal/contacts/:id/anonymize`, neues Geheimnis `CONTACT_SCRUB_SECRET`,
   Warteschlange `pending_ticket_scrubs` mit Wiederholung). Nachrichtentexte und
   Abrechnungs-Snapshots bleiben.

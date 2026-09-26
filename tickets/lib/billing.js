@@ -253,12 +253,16 @@ function computeDraft(db, { customerId, from, to, billing = null, billingUnknown
   for (const t of timers) warn("timer_laeuft", `Auf ${label(t.number)} läuft noch eine Zeitmessung`, { once: `timer:${t.number}` });
 
   // Steuerfall des Kunden (R-C1).
-  const treatment = PRICING.vatTreatmentOf(billing);
+  // Reverse Charge nur mit der USt-ID eines ANDEREN EU-Staats (Review R2, M1): fehlt sie, ist sie
+  // deutsch oder gelöscht, rechnet der Entwurf wie Inland (keine 0-%-Rechnung) und das
+  // Festschreiben ist blockiert, bis Stammdaten oder Steuerfall stimmen.
+  let treatment = PRICING.vatTreatmentOf(billing);
+  if (treatment === "eu_reverse_charge" && !PRICING.isEuForeignVatId(billing && billing.vatId)) {
+    warn("ust_id_fehlt", "EU-Reverse-Charge ohne gültige USt-ID eines anderen EU-Staats — gerechnet wie Inland. Im Kundenstamm USt-ID oder Steuerfall korrigieren.", { blocking: true });
+    treatment = "inland";
+  }
   const vatRule = PRICING.VAT_TREATMENTS[treatment];
   if (vatRule.zeroRate) for (const it of items) it.taxRateBp = 0;
-  if (treatment === "eu_reverse_charge" && !(billing && billing.vatId)) {
-    warn("ust_id_fehlt", "EU-Reverse-Charge ohne USt-ID des Kunden — im Kundenstamm (Stammdaten) die USt-ID eintragen", { blocking: true });
-  }
   if (billingUnknown) warn("steuerfall_unbekannt", "Kundenstamm nicht erreichbar — Steuerfall und Debitor werden beim Festschreiben geprüft");
   const vat = { treatment, label: vatRule.label, note: vatRule.note, vatId: (billing && billing.vatId) || null };
 
