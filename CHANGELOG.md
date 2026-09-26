@@ -9,6 +9,26 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **runbooks: Rückkanal ins Ticket** (Tiefe-Runde runbooks-tiefe, Audit A5/S3 R3): ein aus einem
+  Ticket gestarteter Durchlauf übernimmt Zuständigen, Frist und Gerät des Tickets und meldet Beginn,
+  Abschluss, erneutes Öffnen, Wiederaufnahme und Abbruch (mit Begründung) als internen Kommentar ins
+  Ticket — über eine geordnete Outbox mit Wiederholung (`ticket_outbox`) und den neuen tickets-Endpunkt
+  `POST /api/internal/tickets/:id/runbook-note` (neues Geheimnis `TICKETS_RUNBOOKS_SECRET`, leer =
+  aus). Optional setzt der Abschluss das Ticket auf „gelöst“/„geschlossen“ (Häkchen beim Start bzw.
+  „Bei Abschluss“ am Durchlauf, Vorgabe aus, nur vorwärts). Die Ticketakte zeigt verknüpfte
+  Durchläufe mit Status, „! Überfällig“, Zuständigem und Frist.
+- **runbooks: Formularfelder und Datei-Uploads je Schritt** (R4, Migration 10): Text, Zahl, Ja/Nein,
+  Auswahl, Datum, Datei; Pflichtfelder blockieren „Erledigt“; Uploads mit Whitelist, 10 MB und
+  Magic-Bytes-Prüfung, Ablage im Volume `runbooks_data`. Werte und Dateien (mit SHA-256) stehen im
+  gedruckten Nachweis und im festgeschriebenen Abschlussstand, nicht im Kundenportal.
+- **runbooks: Bedingungen und Gruppe je Schritt** (R8): „nur zeigen, wenn Feld X = Y“ (entfallene
+  Schritte zählen nicht zum Fortschritt) und „nur Gruppe G darf diesen Schritt bearbeiten“.
+- **runbooks: Massenaktionen und CSV-Export** (R6): Durchläufe ankreuzen und zuweisen, Frist setzen
+  oder mit Begründung abbrechen (Recht „Durchläufe starten und abarbeiten“, Abgeschlossene nur mit
+  „wieder öffnen oder ändern“); CSV mit denselben Filtern, Semikolon + BOM, Formelschutz.
+- **runbooks: Erinnerungen** (R7): fällig in den nächsten 24 Stunden erscheint in „Heute“/Glocke;
+  neues Ereignis `runbooks.run_due` (Mail/Posteingang „morgen fällig“/„überfällig“, je Frist einmal,
+  Vorgabe aus).
 - **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
   `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
   Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
@@ -354,6 +374,11 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **runbooks: Durchlaufliste und Übersicht in SQL** (R6): Filter, Sortierung (Status, Fälligkeit,
+  neueste, zuletzt abgeschlossen, Kunde, Titel) und Seiten („Mehr laden“) in der Datenbank statt
+  alle Durchläufe samt Schritten in den Speicher zu laden; `GET /api/runs` liefert zusätzlich
+  `total`/`hasMore`, die Übersicht zeigt höchstens 50 Zeilen je Liste. Neue Indizes
+  `runs(status, due_at)`, `runs(customer_id)`, `runs(template_id)`.
 - **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
   keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
   noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
@@ -716,6 +741,9 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **runbooks**: die mit einem Ticket verknüpften Durchläufe (`/api/internal/tickets/:id/runs`)
+  verlinkten ohne `?customer=<centralId>` und verloren beim Sprung aus der Ticketakte den
+  Kundenkontext.
 Re-Audit R4, Paket `shell-ux`:
 - **Handy-Kopfleiste**: `.shell-bar` (Suche, Glocke, Menü) schrumpfte unter ihren eigenen Inhalt,
   sobald die Glocke dazukam (+48px) — der Menüknopf lief bei unter ~345px rechts aus dem Bild

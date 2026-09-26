@@ -2134,6 +2134,7 @@ function eventTextFor(e) {
   if (e.kind === "assistant") return "Änderung über den Assistenten";
   if (e.kind === "know_entry") return `Als Wissensartikel übernommen: „${p.title || "Eintrag"}“`;
   if (e.kind === "runbook") return `Runbook „${p.name || "Durchlauf"}“ gestartet`;
+  if (e.kind === "runbook_update") return `Runbook „${p.name || "Durchlauf"}“: ${RUNBOOK_UPDATE_WORDS[p.kind] || "Rückmeldung"}${p.progress ? ` (${p.progress})` : ""}`;
   if (e.kind.startsWith("appointment_")) return appointmentEventText(e); // planning.js
   if (e.kind.startsWith("protocol_")) return protocolEventText(e); // protocol.js
   return e.kind;
@@ -2982,6 +2983,10 @@ async function renderTicketDetail(id) {
 }
 
 const RUN_STATUS_LABELS = { offen: "Offen", in_arbeit: "In Arbeit", erledigt: "Erledigt", abgebrochen: "Abgebrochen" };
+// Statuszeichen wie in runbooks (Status nie nur per Farbe).
+const RUN_STATUS_MARK = { offen: "–", in_arbeit: "›", erledigt: "✓", abgebrochen: "✕" };
+// Rückkanal runbooks → Ticket (Tiefe-Runde runbooks-tiefe): Verlaufseinträge „runbook_update“.
+const RUNBOOK_UPDATE_WORDS = { started: "begonnen", completed: "abgeschlossen", reopened: "wieder geöffnet", cancelled: "abgebrochen", resumed: "wieder aufgenommen" };
 // Dieselben Wörter wie share/public/app.js statusLabel().
 const SHARE_STATUS_LABELS = { active: "Aktiv", expired: "Abgelaufen", disabled: "Deaktiviert", trash: "Papierkorb" };
 
@@ -3031,8 +3036,9 @@ async function loadRunbooks(t) {
     list.innerHTML = linked.runs
       .map(
         (r) => `<li><a href="${escapeHtml(r.url)}">${escapeHtml(r.title)}</a>
-      <span class="badge ${r.status === "erledigt" ? "badge-ok" : ""}">${escapeHtml(RUN_STATUS_LABELS[r.status] || r.status)}</span>
-      <span class="muted">${r.progress.percent} %</span></li>`
+      <span class="badge ${r.status === "erledigt" ? "badge-ok" : r.status === "abgebrochen" ? "badge-danger" : ""}">${RUN_STATUS_MARK[r.status] || ""} ${escapeHtml(RUN_STATUS_LABELS[r.status] || r.status)}</span>
+      ${r.overdue ? `<span class="badge badge-warn">! Überfällig</span>` : ""}
+      <span class="muted">${r.progress.percent} %${r.assigneeName ? ` · ${escapeHtml(r.assigneeName)}` : ""}${r.dueAt ? ` · fällig ${escapeHtml(new Date(r.dueAt).toLocaleDateString("de-DE"))}` : ""}</span></li>`
       )
       .join("");
   }
@@ -3047,14 +3053,17 @@ async function loadRunbooks(t) {
     suggestBox.innerHTML = "";
     return;
   }
+  // Rückkanal (Tiefe-Runde runbooks-tiefe): Zuständiger, Frist und Gerät gehen automatisch mit;
+  // den Ticket-Status beim Abschluss setzt runbooks nur, wenn hier ausdrücklich angehakt.
   suggestBox.innerHTML = sug.templates
     .map((tpl) => `<button type="button" class="btn btn-primary btn-sm rb-start" data-template="${tpl.templateId}">Runbook „${escapeHtml(tpl.templateName)}“ starten</button>`)
-    .join(" ");
+    .join(" ") + `<label class="check rb-close"><input type="checkbox" id="rb-close-status"> Bei Abschluss Ticket auf „gelöst“ setzen</label>`;
   suggestBox.querySelectorAll(".rb-start").forEach((btn) =>
     btn.addEventListener("click", async () => {
       btn.disabled = true;
       try {
-        await api(`/api/tickets/${t.id}/runbook-start`, { method: "POST", body: { templateId: Number(btn.dataset.template) } });
+        const closeStatus = document.getElementById("rb-close-status")?.checked ? "geloest" : "";
+        await api(`/api/tickets/${t.id}/runbook-start`, { method: "POST", body: { templateId: Number(btn.dataset.template), closeStatus } });
         flash("Runbook gestartet.");
         render();
       } catch (err) {

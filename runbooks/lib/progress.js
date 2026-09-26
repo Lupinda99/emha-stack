@@ -18,8 +18,9 @@ const MIN_REOPEN_REASON = 5;
 // das im Browser Code ausführt, falls der Wert irgendwo verlinkt wird.
 const UNSAFE_URL_SCHEME = /^\s*(javascript|data|vbscript|file):/i;
 
+// Ausgeblendete Schritte (Bedingung nicht erfüllt, lib/step-fields.js annotateSteps) zählen nicht.
 function computeProgress(steps) {
-  const list = Array.isArray(steps) ? steps : [];
+  const list = (Array.isArray(steps) ? steps : []).filter((s) => !s.hidden);
   const total = list.length;
   let done = 0;
   let skipped = 0;
@@ -112,7 +113,7 @@ function applyStepPatch(step, patch, { by, now = Date.now() } = {}) {
 
 // Beschreibt eine Schrittänderung für das Ereignisprotokoll (R2): welche Aktion, und die vorher/
 // nachher-Werte genau der Spalten, die sich ändern. Rein, damit testbar.
-const STEP_AUDIT_FIELDS = ["done", "skipped", "skip_reason", "done_by", "done_at", "note", "proof_url"];
+const STEP_AUDIT_FIELDS = ["done", "skipped", "skip_reason", "done_by", "done_at", "note", "proof_url", "values_json"];
 function describeStepChange(step, changes) {
   const before = {};
   const after = {};
@@ -131,6 +132,7 @@ function describeStepChange(step, changes) {
     else action = "step_reopened";
   } else if ("note" in after) action = "step_note";
   else if ("proof_url" in after) action = "step_proof";
+  else if ("values_json" in after) action = "step_values";
   return { action, before, after, changed: Object.keys(after).length > 0 };
 }
 

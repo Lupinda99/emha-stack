@@ -833,6 +833,10 @@ services:
       # Re-Audit R2 (R-T3): customers meldet damit anonymisierte Kontakte (Melder, Portal-Antworten,
       # Bewertungen, Ereignisse werden zu „Ehemaliger Kontakt"). Leer = Endpunkt 404.
       CONTACT_SCRUB_SECRET: ${CONTACT_SCRUB_SECRET:-}
+      # Tiefe-Runde runbooks-tiefe (R3): EIGENES Geheimnis fuer den Rueckkanal runbooks -> Ticket
+      # (POST /api/internal/tickets/:id/runbook-note, interner Kommentar + optional Status). Kennen
+      # nur tickets und runbooks. Leer = Endpunkt 404, runbooks meldet dann nichts.
+      TICKETS_RUNBOOKS_SECRET: ${TICKETS_RUNBOOKS_SECRET:-}
       PUBLIC_BASE_URL: https://tickets.${DOMAIN}
       # Optional: Benachrichtigung an Melder (Ticketnummer, Loesung). Ohne diese Variablen still aus.
       TICKETS_SMTP_HOST: ${TICKETS_SMTP_HOST:-}
@@ -888,6 +892,10 @@ services:
       # bereits als Secret/URL fuer die anderen Apps, hier nur neu verdrahtet, kein neues Geheimnis.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
+      # Tiefe-Runde runbooks-tiefe (R3): Rueckkanal Durchlauf -> Ticket (Outbox, lib/ticket-feedback.js).
+      # Dasselbe Geheimnis wie bei tickets; leer = Rueckkanal aus.
+      TICKETS_RUNBOOKS_SECRET: ${TICKETS_RUNBOOKS_SECRET:-}
+      TICKETS_URL: http://tickets:3000
     volumes:
       - runbooks_data:/data
     networks:

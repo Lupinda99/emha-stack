@@ -57,8 +57,10 @@ async function fetchSuggestion(category, overrides) {
 
 // POST /api/internal/runs — legt den Durchlauf an. Nur auf Klick (server.js ruft dies ausschließlich
 // aus der Route, die der Klick "Runbook starten" auslöst).
-async function startRun({ templateId, customerCentralId, ticket, requestedBy }, overrides) {
-  const r = await doCall("/api/internal/runs", { method: "POST", body: { templateId, customerCentralId, ticket, requestedBy }, ...overrides });
+// ticket: { id, number, title, url, assignee?, dueAt?, device? } — runbooks übernimmt Zuständigen,
+// Frist und Gerät (Tiefe-Runde runbooks-tiefe, R3); ticketStatusOnComplete: "" | "geloest" | "geschlossen".
+async function startRun({ templateId, customerCentralId, ticket, requestedBy, ticketStatusOnComplete = "" }, overrides) {
+  const r = await doCall("/api/internal/runs", { method: "POST", body: { templateId, customerCentralId, ticket, requestedBy, ticketStatusOnComplete }, ...overrides });
   if (!r.available) return r;
   return { available: true, runId: r.data.runId, url: r.data.url, title: r.data.title, status: r.data.status, progress: r.data.progress };
 }
