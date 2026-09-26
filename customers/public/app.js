@@ -177,11 +177,15 @@ let reconcileOpen = 0;
 
 function listParams() {
   const params = new URLSearchParams();
-  for (const k of ["q", "status", "tag"]) if (filter[k]) params.set(k, filter[k]);
+  for (const k of ["q", "status", "tag", "owner"]) if (filter[k]) params.set(k, filter[k]);
+  if (listState.sort !== "name" || listState.dir !== "asc") {
+    params.set("sort", listState.sort);
+    params.set("dir", listState.dir);
+  }
   return params;
 }
 function filterActive() {
-  return Boolean(filter.q || filter.status || filter.tag);
+  return Boolean(filter.q || filter.status || filter.tag || filter.owner);
 }
 function exportHref() {
   const params = listParams().toString();
@@ -303,7 +307,33 @@ async function render() {
 }
 
 // --- Kundenliste ------------------------------------------------------------------------------------
-let filter = { q: "", status: "", tag: "" };
+// Tiefe-Runde 2026-09-26 (Paket 8): Sortierung, Seiten und Filter laufen serverseitig
+// (/api/customers?page=…); Auswahl-Häkchen für Massenaktionen bleiben über Seitenwechsel erhalten;
+// gespeicherte Filter liegen je Nutzer in den Console-Einstellungen (/api/saved-filters).
+let filter = { q: "", status: "", tag: "", owner: "" };
+let listState = { sort: "name", dir: "asc", page: 1, pageSize: 50 };
+let ownersCache = [];
+let savedFilters = [];
+const selectedIds = new Set();
+const SORT_COLUMNS = { number: "Nummer", name: "Name", city: "Ort", updated: "Geändert" };
+
+function ownerOptionsHtml(current) {
+  const names = new Set(ownersCache.map((o) => o.name));
+  const mine = me.username && !names.has(me.username) ? [{ name: me.username, count: 0 }] : [];
+  return `<option value="">Alle Zuständigen</option>
+    ${me.username ? `<option value="${escapeHtml(me.username)}" ${current === me.username ? "selected" : ""}>Mir zugewiesen</option>` : ""}
+    <option value="-" ${current === "-" ? "selected" : ""}>Ohne Zuständigen</option>
+    ${ownersCache.concat(mine).filter((o) => o.name !== me.username).map((o) => `<option value="${escapeHtml(o.name)}" ${current === o.name ? "selected" : ""}>${escapeHtml(o.name)}${o.count ? ` (${o.count})` : ""}</option>`).join("")}`;
+}
+function savedFilterOptionsHtml() {
+  return `<option value="">Gespeicherte Filter …</option>${savedFilters.map((f, i) => `<option value="${i}">${escapeHtml(f.name)}</option>`).join("")}`;
+}
+
+async function loadListHelpers() {
+  const [o, f] = await Promise.all([api("/api/owners").catch(() => ({ owners: [] })), api("/api/saved-filters").catch(() => ({ filters: [] }))]);
+  ownersCache = o.owners || [];
+  savedFilters = f.filters || [];
+}
 
 // Kopf und Werkzeugleiste werden einmal geschrieben; ein Filterwechsel lädt nur die Tabelle neu
 // (loadCustomerList). Vorher baute jeder Tastendruck im Suchfeld die ganze Ansicht neu auf, und
@@ -314,50 +344,114 @@ async function renderCustomers() {
     primary: `<button type="button" class="btn btn-primary" data-action="new-customer">${PLUS_ICON} Kunde anlegen</button>`,
     actions: { "new-customer": () => openCustomerDialog(null) },
   });
+  await loadListHelpers();
   view.innerHTML = `
     <form class="toolbar filter-bar list-toolbar no-print" id="filter-form" role="search" aria-label="Kunden filtern">
       <label class="sr-only" for="f-q">Suche</label>
-      <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort, Ansprechpartner" value="${escapeHtml(filter.q)}">
+      <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort, Debitor, Ansprechpartner" value="${escapeHtml(filter.q)}">
       <label class="sr-only" for="f-status">Status</label>
       <select id="f-status"><option value="">Alle Status</option>${meta.statuses.map((s) => `<option value="${s}" ${filter.status === s ? "selected" : ""}>${escapeHtml(STATUS_LABELS[s] || s)}</option>`).join("")}</select>
       <label class="sr-only" for="f-tag">Tag</label>
       <select id="f-tag"><option value="">Alle Tags</option>${tagsCache.map((t) => `<option value="${escapeHtml(t.name)}" ${filter.tag === t.name ? "selected" : ""}>${escapeHtml(t.name)} (${t.count})</option>`).join("")}</select>
+      <label class="sr-only" for="f-owner">Zuständig</label>
+      <select id="f-owner">${ownerOptionsHtml(filter.owner)}</select>
       <button type="button" class="btn btn-ghost btn-sm" id="f-reset"${filterActive() ? "" : " hidden"}>Zurücksetzen</button>
       <span class="spacer"></span>
+      <span class="saved-filters">
+        <label class="sr-only" for="f-saved">Gespeicherten Filter anwenden</label>
+        <select id="f-saved">${savedFilterOptionsHtml()}</select>
+        <button type="button" class="btn btn-ghost btn-sm" id="f-save">Filter speichern</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="f-saved-delete" hidden>Entfernen</button>
+      </span>
       <span class="muted small list-count" id="list-count" role="status"></span>
     </form>
+    ${bulkBarHtml()}
     <div id="customers-body"></div>
   `;
+  const controls = () => ({ q: document.getElementById("f-q"), status: document.getElementById("f-status"), tag: document.getElementById("f-tag"), owner: document.getElementById("f-owner") });
   const apply = () => {
-    filter = { q: document.getElementById("f-q").value.trim(), status: document.getElementById("f-status").value, tag: document.getElementById("f-tag").value };
+    const c = controls();
+    filter = { q: c.q.value.trim(), status: c.status.value, tag: c.tag.value, owner: c.owner.value };
+    listState.page = 1;
     loadCustomerList();
   };
-  document.getElementById("f-status").addEventListener("change", apply);
-  document.getElementById("f-tag").addEventListener("change", apply);
+  ["f-status", "f-tag", "f-owner"].forEach((id) => document.getElementById(id).addEventListener("change", apply));
   document.getElementById("filter-form").addEventListener("submit", (e) => { e.preventDefault(); apply(); });
   let qTimer;
   document.getElementById("f-q").addEventListener("input", () => { clearTimeout(qTimer); qTimer = setTimeout(apply, 350); });
   document.getElementById("f-reset").addEventListener("click", () => {
-    filter = { q: "", status: "", tag: "" };
-    document.getElementById("f-q").value = "";
-    document.getElementById("f-status").value = "";
-    document.getElementById("f-tag").value = "";
+    filter = { q: "", status: "", tag: "", owner: "" };
+    listState = { ...listState, sort: "name", dir: "asc", page: 1 };
+    const c = controls();
+    c.q.value = ""; c.status.value = ""; c.tag.value = ""; c.owner.value = "";
+    document.getElementById("f-saved").value = "";
+    document.getElementById("f-saved-delete").hidden = true;
     loadCustomerList();
-    document.getElementById("f-q").focus();
+    c.q.focus();
   });
+  // Gespeicherte Filter: die Abfrage ist derselbe Query-String wie die Liste selbst.
+  const saved = document.getElementById("f-saved");
+  saved.addEventListener("change", () => {
+    const f = savedFilters[Number(saved.value)];
+    document.getElementById("f-saved-delete").hidden = !f;
+    if (!f) return;
+    const p = new URLSearchParams(f.query || "");
+    filter = { q: p.get("q") || "", status: p.get("status") || "", tag: p.get("tag") || "", owner: p.get("owner") || "" };
+    listState = { ...listState, sort: SORT_COLUMNS[p.get("sort")] ? p.get("sort") : "name", dir: p.get("dir") === "desc" ? "desc" : "asc", page: 1 };
+    const c = controls();
+    c.q.value = filter.q; c.status.value = filter.status; c.tag.value = filter.tag; c.owner.value = filter.owner;
+    loadCustomerList();
+  });
+  document.getElementById("f-save").addEventListener("click", async () => {
+    const name = await stackDialog.prompt("Unter welchem Namen soll der aktuelle Filter (mit Sortierung) gespeichert werden?", { title: "Filter speichern", value: "" });
+    if (!name || !name.trim()) return;
+    const next = savedFilters.filter((f) => f.name !== name.trim()).concat({ name: name.trim().slice(0, 60), query: listParams().toString() });
+    try {
+      savedFilters = (await api("/api/saved-filters", { method: "PUT", body: { filters: next } })).filters;
+      saved.innerHTML = savedFilterOptionsHtml();
+      saved.value = String(savedFilters.findIndex((f) => f.name === name.trim()));
+      document.getElementById("f-saved-delete").hidden = false;
+      stackDialog.notice(`Filter „${name.trim()}“ gespeichert.`);
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  });
+  document.getElementById("f-saved-delete").addEventListener("click", async () => {
+    const f = savedFilters[Number(saved.value)];
+    if (!f || !(await stackDialog.confirm(`Gespeicherten Filter „${f.name}“ entfernen?`, { title: "Filter entfernen", confirmLabel: "Entfernen" }))) return;
+    try {
+      savedFilters = (await api("/api/saved-filters", { method: "PUT", body: { filters: savedFilters.filter((x) => x !== f) } })).filters;
+      saved.innerHTML = savedFilterOptionsHtml();
+      document.getElementById("f-saved-delete").hidden = true;
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  });
+  wireBulkBar();
   await loadCustomerList();
+}
+
+function sortHeadHtml(key) {
+  const active = listState.sort === key;
+  const aria = active ? (listState.dir === "asc" ? "ascending" : "descending") : "none";
+  const arrow = active ? (listState.dir === "asc" ? "↑" : "↓") : "";
+  return `<th scope="col" aria-sort="${aria}"><button type="button" class="th-sort${active ? " is-active" : ""}" data-sort="${key}">${SORT_COLUMNS[key]}<span class="th-arrow" aria-hidden="true">${arrow}</span></button></th>`;
 }
 
 let listSeq = 0;
 async function loadCustomerList() {
   const seq = ++listSeq;
-  const data = await api(`/api/customers?${listParams()}`);
+  const params = listParams();
+  params.set("page", String(listState.page));
+  params.set("pageSize", String(listState.pageSize));
+  const data = await api(`/api/customers?${params}`);
   // Eine langsame ältere Antwort darf die neuere nicht überschreiben (schnelles Tippen).
   if (seq !== listSeq || !document.getElementById("customers-body")) return;
+  listState.page = data.page;
 
-  document.getElementById("f-reset").hidden = !filterActive();
-  document.getElementById("list-count").textContent = data.customers.length !== data.total
-    ? `${data.customers.length} von ${data.total} Kunden`
+  document.getElementById("f-reset").hidden = !filterActive() && listState.sort === "name" && listState.dir === "asc";
+  document.getElementById("list-count").textContent = data.matched !== data.total
+    ? `${data.matched} von ${data.total} Kunden`
     : `${data.total} ${data.total === 1 ? "Kunde" : "Kunden"}`;
   const exportLink = document.getElementById("more-export");
   if (exportLink) exportLink.setAttribute("href", exportHref());
@@ -374,21 +468,128 @@ async function loadCustomerList() {
     </div>`;
     document.getElementById("empty-new")?.addEventListener("click", () => openCustomerDialog(null));
     document.getElementById("empty-import")?.addEventListener("click", () => navigate("#/import"));
+    updateBulkBar();
     return;
   }
+  const selectable = bulkActions().length > 0;
+  const pageIds = data.customers.map((c) => c.id);
+  const allOnPage = selectable && pageIds.every((id) => selectedIds.has(id));
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <caption class="sr-only">Kundenliste, ${data.customers.length} Einträge — Zeile öffnet die Kundenakte</caption>
-    <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Ort</th><th scope="col">Ansprechpartner</th><th scope="col">Tags</th><th scope="col">Status</th><th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <caption class="sr-only">Kundenliste, Seite ${data.page} von ${data.pages}, ${data.customers.length} Einträge — Zeile öffnet die Kundenakte</caption>
+    <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="sel-all">Alle Kunden dieser Seite auswählen</label><input type="checkbox" id="sel-all" ${allOnPage ? "checked" : ""}></th>` : ""}${sortHeadHtml("number")}${sortHeadHtml("name")}${sortHeadHtml("city")}<th scope="col">Ansprechpartner</th><th scope="col">Zuständig</th><th scope="col">Tags</th><th scope="col">Status</th>${sortHeadHtml("updated")}<th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${data.customers.map((c) => `<tr class="customer-row" data-id="${escapeHtml(c.id)}" data-row-menu="customer">
+      ${selectable ? `<td class="select-cell"><label class="sr-only" for="sel-${escapeHtml(c.id)}">${escapeHtml(c.name)} auswählen</label><input type="checkbox" class="row-select" id="sel-${escapeHtml(c.id)}" data-id="${escapeHtml(c.id)}" ${selectedIds.has(c.id) ? "checked" : ""}></td>` : ""}
       <td class="mono num-cell">${escapeHtml(c.number || "—")}</td>
       <td><a class="row-link" href="#/kunden/${encodeURIComponent(c.id)}">${escapeHtml(c.name)}</a>${c.shortName ? `<br><span class="muted small">${escapeHtml(c.shortName)}</span>` : ""}</td>
       <td>${escapeHtml(c.city || "—")}</td>
       <td>${c.primaryContact ? `${escapeHtml(c.primaryContact.name)}${c.contactCount > 1 ? ` <span class="muted small">+${c.contactCount - 1}</span>` : ""}` : '<span class="is-empty">—</span>'}</td>
+      <td>${c.owner ? escapeHtml(c.owner) : '<span class="is-empty">—</span>'}</td>
       <td>${tagChips(c.tags)}</td>
       <td>${statusBadge(c.status)}</td>
+      <td class="small nowrap">${fmtDay(c.updatedAt)}</td>
       <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}</td>
     </tr>`).join("")}</tbody>
-  </table></div>`;
+  </table></div>
+  <nav class="toolbar pager no-print" aria-label="Seiten der Kundenliste">
+    <span class="muted small">Seite ${data.page} von ${data.pages}</span>
+    <button type="button" class="btn btn-ghost btn-sm" id="page-prev" ${data.page <= 1 ? "disabled" : ""}>Zurück</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="page-next" ${data.page >= data.pages ? "disabled" : ""}>Weiter</button>
+    <span class="spacer"></span>
+    <label class="muted small" for="page-size">Je Seite</label>
+    <select id="page-size">${(meta.pageSizes || [25, 50, 100, 200]).map((n) => `<option value="${n}" ${n === listState.pageSize ? "selected" : ""}>${n}</option>`).join("")}</select>
+  </nav>`;
+  body.querySelectorAll(".th-sort").forEach((b) => b.addEventListener("click", () => {
+    const key = b.dataset.sort;
+    listState.dir = listState.sort === key && listState.dir === "asc" ? "desc" : "asc";
+    listState.sort = key;
+    listState.page = 1;
+    loadCustomerList().then(() => document.querySelector(`.th-sort[data-sort="${key}"]`)?.focus());
+  }));
+  document.getElementById("page-prev").addEventListener("click", () => { listState.page = Math.max(1, listState.page - 1); loadCustomerList(); });
+  document.getElementById("page-next").addEventListener("click", () => { listState.page += 1; loadCustomerList(); });
+  document.getElementById("page-size").addEventListener("change", (e) => { listState.pageSize = Number(e.target.value) || 50; listState.page = 1; loadCustomerList(); });
+  body.querySelectorAll(".row-select").forEach((box) => box.addEventListener("change", () => {
+    if (box.checked) selectedIds.add(box.dataset.id);
+    else selectedIds.delete(box.dataset.id);
+    const all = document.getElementById("sel-all");
+    if (all) all.checked = pageIds.every((id) => selectedIds.has(id));
+    updateBulkBar();
+  }));
+  document.getElementById("sel-all")?.addEventListener("change", (e) => {
+    for (const id of pageIds) {
+      if (e.target.checked) selectedIds.add(id);
+      else selectedIds.delete(id);
+    }
+    body.querySelectorAll(".row-select").forEach((box) => { box.checked = e.target.checked; });
+    updateBulkBar();
+  });
+  updateBulkBar();
+}
+
+// --- Massenaktionen ------------------------------------------------------------------------------------
+function bulkActions() {
+  const list = [];
+  if (can("customers.bearbeiten")) {
+    list.push(["tag-add", "Tag hinzufügen"], ["tag-remove", "Tag entfernen"], ["status", "Status setzen"], ["owner", "Zuständigen setzen"]);
+  }
+  if (can("customers.deaktivieren")) list.push(["trash", "In den Papierkorb"]);
+  return list;
+}
+function bulkBarHtml() {
+  const actions = bulkActions();
+  if (!actions.length) return "";
+  return `<div class="bulk-bar no-print" id="bulk-bar" role="region" aria-label="Massenaktion" hidden>
+    <strong id="bulk-count" aria-live="polite"></strong>
+    <label class="sr-only" for="bulk-action">Aktion</label>
+    <select id="bulk-action"><option value="">Aktion wählen …</option>${actions.map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join("")}</select>
+    <label class="sr-only" for="bulk-tag">Tag</label>
+    <select id="bulk-tag" hidden>${tagsCache.map((t) => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)}</option>`).join("")}</select>
+    <label class="sr-only" for="bulk-status">Status</label>
+    <select id="bulk-status" hidden>${meta.statuses.map((st) => `<option value="${st}">${escapeHtml(STATUS_LABELS[st] || st)}</option>`).join("")}</select>
+    <label class="sr-only" for="bulk-owner">Zuständig (Benutzername, leer = niemand)</label>
+    <input id="bulk-owner" list="bulk-owner-list" maxlength="150" placeholder="Benutzername, leer = niemand" hidden>
+    <datalist id="bulk-owner-list">${[...new Set([me.username, ...ownersCache.map((o) => o.name)].filter(Boolean))].map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>
+    <button type="button" class="btn btn-primary btn-sm" id="bulk-run" disabled>Ausführen</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="bulk-clear">Auswahl aufheben</button>
+  </div>`;
+}
+function updateBulkBar() {
+  const bar = document.getElementById("bulk-bar");
+  if (!bar) return;
+  bar.hidden = selectedIds.size === 0;
+  document.getElementById("bulk-count").textContent = `${selectedIds.size} ${selectedIds.size === 1 ? "Kunde" : "Kunden"} ausgewählt`;
+}
+function wireBulkBar() {
+  const bar = document.getElementById("bulk-bar");
+  if (!bar) return;
+  const action = document.getElementById("bulk-action");
+  const fields = { "tag-add": "bulk-tag", "tag-remove": "bulk-tag", status: "bulk-status", owner: "bulk-owner" };
+  action.addEventListener("change", () => {
+    for (const id of ["bulk-tag", "bulk-status", "bulk-owner"]) document.getElementById(id).hidden = fields[action.value] !== id;
+    document.getElementById("bulk-run").disabled = !action.value || ((action.value === "tag-add" || action.value === "tag-remove") && !tagsCache.length);
+  });
+  document.getElementById("bulk-clear").addEventListener("click", () => {
+    selectedIds.clear();
+    document.querySelectorAll(".row-select, #sel-all").forEach((b) => { b.checked = false; });
+    updateBulkBar();
+  });
+  document.getElementById("bulk-run").addEventListener("click", async () => {
+    const a = action.value;
+    if (!a || !selectedIds.size) return;
+    const value = fields[a] ? document.getElementById(fields[a]).value.trim() : null;
+    const label = action.options[action.selectedIndex].textContent;
+    const what = a === "trash" ? "in den Papierkorb legen (für alle Werkzeuge inaktiv, wiederherstellbar)" : `${label}${value ? `: „${a === "status" ? STATUS_LABELS[value] || value : value}“` : a === "owner" ? ": niemand" : ""}`;
+    if (!(await stackDialog.confirm(`${selectedIds.size} ${selectedIds.size === 1 ? "Kunden" : "Kunden"} ${a === "trash" ? what : `— ${what}`}?`, { title: "Massenaktion", confirmLabel: a === "trash" ? "In den Papierkorb" : "Ausführen" }))) return;
+    try {
+      const r = await api("/api/customers/bulk", { method: "POST", body: { ids: [...selectedIds], action: a, value } });
+      selectedIds.clear();
+      stackDialog.notice(`${r.changed} geändert${r.unchanged ? `, ${r.unchanged} ohne Änderung` : ""}.`);
+      if (a === "owner") await loadListHelpers();
+      renderCustomers();
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  });
 }
 
 // Zeilenmenü (shared/row-menu.js): Öffnen / neuer Tab / Link kopieren kommen vom gemeinsamen Menü,
@@ -470,6 +671,7 @@ async function renderCustomerDetail(id) {
     ["E-Mail", c.email ? `<a href="mailto:${escapeHtml(c.email)}">${escapeHtml(c.email)}</a>` : '<span class="is-empty">—</span>'],
     ["Website", c.website ? `<a href="${escapeHtml(c.website)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.website)} ${EXTERNAL_ICON}</a>` : '<span class="is-empty">—</span>'],
     ["USt-ID", c.vatId ? `<span class="mono">${escapeHtml(c.vatId)}</span>` : '<span class="is-empty">—</span>'],
+    ["Zuständig", c.owner ? escapeHtml(c.owner) : '<span class="is-empty">—</span>'],
     ["Angelegt", `${fmtDate(c.createdAt)}${c.originApp ? ` <span class="muted">über ${escapeHtml(c.originApp)}</span>` : ""}`],
     ["Geändert", fmtDate(c.updatedAt)],
   ];
@@ -549,11 +751,13 @@ async function renderCustomerDetail(id) {
                 <div class="contact-main">
                   <span class="contact-name"><button type="button" class="row-link contact-edit" data-id="${escapeHtml(k.id)}">${escapeHtml(k.name)}</button>${k.isPrimary ? ' <span class="badge badge-ok">✓ Hauptkontakt</span>' : ""}</span>
                   ${k.role ? `<span class="muted small">${escapeHtml(k.role)}</span>` : ""}
+                  ${contactRolesHtml(k)}
                   <span class="small">${k.email ? `<a href="mailto:${escapeHtml(k.email)}">${escapeHtml(k.email)}</a>` : ""}${k.email && (k.phone || k.mobile) ? " · " : ""}${k.phone ? `<span class="mono">${escapeHtml(k.phone)}</span>` : ""}${k.phone && k.mobile ? " · " : ""}${k.mobile ? `<span class="mono">${escapeHtml(k.mobile)}</span>` : ""}${!k.email && !k.phone && !k.mobile ? '<span class="is-empty">keine Kontaktdaten</span>' : ""}</span>
+                  ${contactReachHtml(k)}
                   ${k.notes ? `<span class="muted small">${escapeHtml(k.notes)}</span>` : ""}
                 </div>
                 <span class="spacer"></span>
-                <div class="no-print">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${k.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-danger btn-sm contact-delete" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Entfernen</button></div></div>
+                <div class="no-print">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${k.name}`) : ""}<div data-row-actions hidden>${contactRowActionsHtml(k, data.contacts)}<button type="button" class="btn btn-danger btn-sm contact-delete" data-id="${escapeHtml(k.id)}" data-name="${escapeHtml(k.name)}">Entfernen</button></div></div>
               </li>`).join("")}</ul>`}
         </section>
 
@@ -582,6 +786,8 @@ async function renderCustomerDetail(id) {
           <dl class="facts">${customFieldDefs.map((f) => `<div><dt>${escapeHtml(f.label)}</dt><dd>${renderCustomFieldValue(f, c.customFields[f.key])}</dd></div>`).join("")}</dl>
         </section>` : ""}
 
+        ${c.purgedAt ? "" : billingCardHtml(c)}
+
         ${c.purgedAt ? "" : portalCardHtml(c, data.contacts)}
       </div>
       <aside class="stack" aria-label="Zuletzt beim Kunden">
@@ -605,10 +811,7 @@ async function renderCustomerDetail(id) {
           <div id="cockpit-body"><div class="loading-state" role="status"><span class="sr-only">Cockpit lädt …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div></div>
         </div>
       </details>`}
-      <details class="fold">
-        <summary>Änderungsprotokoll <span class="fold-count">(${data.changes.length})</span></summary>
-        <div class="fold-body">${data.changes.length === 0 ? '<p class="muted">Noch keine Einträge.</p>' : `<ul class="timeline">${data.changes.map((ch) => `<li><span class="when">${fmtDate(ch.ts)}</span><span>${escapeHtml(ch.summary)}${ch.actor ? ` <span class="muted">· ${escapeHtml(ch.actor)}</span>` : ""}${ch.app ? ` <span class="muted">· ${escapeHtml(ch.app)}</span>` : ""}</span></li>`).join("")}</ul>`}</div>
-      </details>
+      ${changeLogFoldHtml(data)}
       ${data.mergedFrom.length ? `<details class="fold">
         <summary>Hierher zusammengeführt <span class="fold-count">(${data.mergedFrom.length})</span></summary>
         <div class="fold-body"><ul class="list">${data.mergedFrom.map((m) => `<li class="list-row"><span>${escapeHtml(m.name)}</span><span class="mono muted">${escapeHtml(m.number || "")}</span></li>`).join("")}</ul></div>
@@ -643,12 +846,19 @@ async function renderCustomerDetail(id) {
     }
   });
   document.getElementById("customfields-btn")?.addEventListener("click", () => openCustomFieldsDialog(c));
+  document.getElementById("billing-btn")?.addEventListener("click", () => openBillingDialog(c));
+  wireContactRowActions(view, c, data.contacts);
+  wireChangeLog(c);
   document.getElementById("new-contact-btn")?.addEventListener("click", () => openContactDialog(c.id, null));
   view.querySelectorAll(".contact-edit").forEach((b) => b.addEventListener("click", () => openContactDialog(c.id, data.contacts.find((k) => k.id === b.dataset.id))));
   view.querySelectorAll(".contact-delete").forEach((b) => b.addEventListener("click", async () => {
-    if (!(await confirmDialog(`Ansprechpartner „${b.dataset.name}“ entfernen?`, "Entfernen"))) return;
-    await api(`/api/contacts/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
-    render();
+    if (!(await confirmDialog(`Ansprechpartner „${b.dataset.name}“ entfernen? Er wandert in den Papierkorb (dort wiederherstellbar) und wird nach ${meta.trashDays} Tagen anonymisiert. Portalzugang und Hauptkontakt-Merker entfallen sofort.`, "Entfernen"))) return;
+    try {
+      await api(`/api/contacts/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+      render();
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
   }));
 
   // Kundenportal (Ausbau, Review 2026-09-24 "Zusätzlich").
@@ -914,7 +1124,10 @@ function openCustomerDialog(existing) {
         ${field(`<label for="cf-city">Ort</label>`, `<input id="cf-city" maxlength="80" value="${escapeHtml(c.city || "")}">`)}
         ${field(`<label for="cf-country">Land</label>`, `<input id="cf-country" maxlength="60" value="${escapeHtml(c.country || "DE")}">`)}
       </div>
-      ${field(`<label for="cf-vat">USt-ID</label>`, `<input id="cf-vat" maxlength="40" value="${escapeHtml(c.vatId || "")}">`)}
+      <div class="field-row">
+        ${field(`<label for="cf-vat">USt-ID</label>`, `<input id="cf-vat" maxlength="40" value="${escapeHtml(c.vatId || "")}">`)}
+        ${field(`<label for="cf-owner">Zuständig</label>`, `<input id="cf-owner" maxlength="150" list="cf-owners" value="${escapeHtml(c.owner || "")}" placeholder="Benutzername"><datalist id="cf-owners">${[...new Set([me.username, ...ownersCache.map((o) => o.name)].filter(Boolean))].map((n) => `<option value="${escapeHtml(n)}"></option>`).join("")}</datalist>`)}
+      </div>
       ${field(`<label for="cf-notes">Notizen</label>`, `<textarea id="cf-notes" rows="4" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -939,6 +1152,7 @@ function openCustomerDialog(existing) {
       city: overlay.querySelector("#cf-city").value,
       country: overlay.querySelector("#cf-country").value,
       vatId: overlay.querySelector("#cf-vat").value,
+      owner: overlay.querySelector("#cf-owner").value,
       notes: overlay.querySelector("#cf-notes").value,
     };
     try {
@@ -973,6 +1187,7 @@ function openContactDialog(customerId, existing) {
         ${field(`<label for="kf-phone">Telefon</label>`, `<input id="kf-phone" maxlength="40" value="${escapeHtml(k.phone || "")}">`)}
         ${field(`<label for="kf-mobile">Mobil</label>`, `<input id="kf-mobile" maxlength="40" value="${escapeHtml(k.mobile || "")}">`)}
       </div>
+      ${contactFormExtrasHtml(k)}
       ${field(`<label for="kf-notes">Notiz</label>`, `<textarea id="kf-notes" rows="2" maxlength="2000">${escapeHtml(k.notes || "")}</textarea>`)}
       <label class="check"><input type="checkbox" id="kf-primary" ${k.isPrimary ? "checked" : ""}> Hauptkontakt (erscheint in der Kundenliste und in den Apps)</label>
       <p class="field-error form-error" hidden></p>
@@ -983,6 +1198,7 @@ function openContactDialog(customerId, existing) {
     </form>
   `);
   overlay.querySelector("#dlg-cancel").addEventListener("click", () => overlay.remove());
+  wireContactFormExtras(overlay);
   overlay.querySelector("#contact-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const body = {
@@ -993,6 +1209,7 @@ function openContactDialog(customerId, existing) {
       mobile: overlay.querySelector("#kf-mobile").value,
       notes: overlay.querySelector("#kf-notes").value,
       isPrimary: overlay.querySelector("#kf-primary").checked,
+      ...readContactFormExtras(overlay),
     };
     if (portalContact && body.email.trim().toLowerCase() !== String(k.email || "").trim().toLowerCase()) {
       const ok = await stackDialog.confirm(`Die Anmeldelinks für das Kundenportal gehen danach an „${body.email.trim() || "keine Adresse"}“. Alle Portal-Sitzungen von ${k.name} werden beendet, die bisherige Adresse bekommt einen Hinweis.`, { title: "Adresse eines Portal-Kontakts ändern?", confirmLabel: "Adresse ändern" });
@@ -1155,6 +1372,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
         ${(p.portalAccessRevoked || []).length ? `<li>Portalzugang wird entzogen (bei Bedarf danach neu vergeben): ${p.portalAccessRevoked.map(escapeHtml).join(", ")}</li>` : ""}
         <li>${p.tagsAdded.length ? `Tags ergänzt: ${p.tagsAdded.map(escapeHtml).join(", ")}` : "Keine neuen Tags"}</li>
         <li>${p.fieldsAdopted.length ? `Leere Felder des Ziels gefüllt: ${p.fieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine leeren Felder zu füllen"}</li>
+        ${(p.billingAdopted || []).length ? `<li>Abrechnungsstamm in leere Felder übernommen: ${p.billingAdopted.map((f) => escapeHtml(f.label)).join(", ")}</li>` : ""}
         <li>${p.customFieldsAdopted.length ? `Weitere Angaben übernommen: ${p.customFieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine Zusatzfelder zu übernehmen"}</li>
         <li>${p.notesAppended ? "Notizen werden angehängt" : "Keine Notizen zu übernehmen"}</li>
         <li>${p.changesMoved} Protokolleinträge wandern mit</li>
@@ -1184,6 +1402,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
 // Merge-Vorschau, die das einzige Tor bleibt.
 const FINDING_TEXT = {
   "dubletten-verdacht": "Zwei Kunden sehen fast gleich aus. Prüfen und — wenn es wirklich derselbe ist — zusammenführen.",
+  "kontakt-dublette": "Zwei Ansprechpartner haben dieselbe E-Mail-Adresse oder Telefonnummer. Beim selben Kunden lassen sie sich zusammenführen (mit Vorschau); bei verschiedenen Kunden ist es nur ein Hinweis — etwa ein Steuerbüro, das mehrere Kunden betreut.",
   "sync-fehler": "Der Abgleich einer App meldet einen Fehler. Solange er besteht, arbeitet die App mit ihrem letzten Stand.",
   "merge-nicht-nachgezogen": "Eine Zusammenführung ist in einer App nicht angekommen. Die Datensätze hängen dort noch am alten Kunden.",
   unadoptiert: "Eine App führt Kunden, die dem Kundenstamm nicht zugeordnet sind.",
@@ -1215,7 +1434,7 @@ async function renderReconcile() {
       <span class="spacer"></span>
       ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" id="rc-run">Jetzt prüfen</button>` : ""}
     </div>
-    <p class="muted">Hier steht, wo Kundenzuordnungen auseinanderlaufen: fast gleiche Namen, Apps mit Abgleichfehlern, nicht übernommene Zeilen. <strong>Nichts davon wird automatisch zusammengeführt</strong> — jeder Befund ist ein Vorschlag, den ein Mensch entscheidet.</p>
+    <p class="muted">Hier steht, wo Kundenzuordnungen auseinanderlaufen: fast gleiche Namen, doppelte Ansprechpartner, Apps mit Abgleichfehlern, nicht übernommene Zeilen. <strong>Nichts davon wird automatisch zusammengeführt</strong> — jeder Befund ist ein Vorschlag, den ein Mensch entscheidet.</p>
     <div id="findings">${
       data.findings.length === 0
         ? `<div class="empty-state"><h2>✓ Keine offenen Befunde</h2><p>Alle Apps melden einen sauberen Abgleich, und im Kundenstamm gibt es keine verdächtig ähnlichen Namen.</p></div>`
@@ -1223,7 +1442,7 @@ async function renderReconcile() {
             <section class="finding-group">
               <h3>${escapeHtml(data.kindLabels[kind] || kind)} <span class="muted">(${list.length})</span></h3>
               <p class="muted small">${escapeHtml(FINDING_TEXT[kind] || "")}</p>
-              <ul class="list">${list.map((f) => renderFindingRow(f)).join("")}</ul>
+              <ul class="list">${list.map((f) => (f.kind === "kontakt-dublette" ? contactFindingHtml(f) : renderFindingRow(f))).join("")}</ul>
             </section>`).join("")
     }</div>
     <section class="card" style="margin-top:var(--space-5);">
@@ -1245,6 +1464,7 @@ async function renderReconcile() {
     </section>
   `;
 
+  wireContactFindings(view);
   document.getElementById("rc-run")?.addEventListener("click", async () => {
     await api("/api/reconcile/run", { method: "POST" });
     renderReconcile();
@@ -1341,8 +1561,10 @@ async function renderImport() {
         <h3>Spalten</h3>
         <p class="muted small">Nummer, Name, Kurzname, Status, Branche, Website, E-Mail, Telefon, Straße, PLZ, Ort, Land, USt-ID, Tags, Notizen${customFieldDefs.length ? `, sowie jedes angelegte Zusatzfeld (${customFieldDefs.map((f) => escapeHtml(f.label)).join(", ")})` : ""}</p>
       </section>
+      ${contactsIoCardHtml()}
     </div>
   `;
+  wireContactsIo();
   const form = document.getElementById("import-form");
   if (!form) return;
   const fileInput = document.getElementById("im-file");
@@ -1379,12 +1601,10 @@ async function renderImport() {
 
 // --- Papierkorb -----------------------------------------------------------------------------------------
 async function renderTrash() {
-  const data = await api("/api/trash");
-  if (data.customers.length === 0) {
-    view.innerHTML = `<div class="empty-state"><h2>Papierkorb ist leer</h2><p>Deaktivierte Kunden landen hier. Sie bleiben in den Apps als inaktive Zeile erhalten — es gehen keine Tickets, Dokumente oder Messwerte verloren.</p><a class="btn btn-ghost" href="#/kunden">Zur Kundenliste</a></div>`;
-    return;
-  }
-  view.innerHTML = `
+  const [data, contactsHtml] = await Promise.all([api("/api/trash"), contactTrashHtml()]);
+  const customersHtml = data.customers.length === 0
+    ? `<p class="muted">Keine Kunden im Papierkorb. Deaktivierte Kunden landen hier. Sie bleiben in den Apps als inaktive Zeile erhalten — es gehen keine Tickets, Dokumente oder Messwerte verloren.</p>`
+    : `
     <p class="muted">${data.customers.length} ${data.customers.length === 1 ? "Kunde" : "Kunden"} im Papierkorb. Diese Kunden sind für alle Werkzeuge inaktiv. Nach ${meta.trashDays} Tagen im Papierkorb werden sie automatisch endgültig gelöscht — systemweit, in allen Werkzeugen. Wiederherstellen macht sie vorher überall wieder sichtbar.</p>
     <div class="table-wrap"><table class="data-table">
       <caption class="sr-only">Papierkorb, ${data.customers.length} Kunden mit Frist zum endgültigen Löschen</caption>
@@ -1403,8 +1623,18 @@ async function renderTrash() {
           ? `<div class="cluster"><button type="button" class="btn btn-ghost btn-sm restore-btn" data-id="${escapeHtml(c.id)}">Wiederherstellen</button>${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm purge-btn" data-id="${escapeHtml(c.id)}" data-name="${escapeHtml(c.name)}">Jetzt endgültig löschen</button>` : ""}</div>`
           : '<span class="muted">– fehlendes Recht</span>'}</td>
       </tr>`).join("")}</tbody>
-    </table></div>
+    </table></div>`;
+  view.innerHTML = `
+    <section class="card trash-section" aria-labelledby="trash-customers">
+      <div class="card-head"><h2 id="trash-customers">Kunden</h2></div>
+      ${customersHtml}
+    </section>
+    <section class="card trash-section" aria-labelledby="trash-contacts">
+      <div class="card-head"><h2 id="trash-contacts">Ansprechpartner</h2></div>
+      ${contactsHtml}
+    </section>
   `;
+  wireContactTrash(view);
   view.querySelectorAll(".restore-btn").forEach((b) => b.addEventListener("click", async () => {
     await api(`/api/customers/${encodeURIComponent(b.dataset.id)}/restore`, { method: "POST" });
     render();

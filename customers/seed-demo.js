@@ -14,7 +14,8 @@ const HELP = `Demo-Seed für customers
 Legt die drei fiktiven Demo-Kunden (Musterbau GmbH in Ulm, Zahnarztpraxis Dr. Beispiel in
 Augsburg, Kanzlei Muster & Partner in Stuttgart) mit Anschrift, Tags und Ansprechpartnern an
 sowie die dazugehörigen Tag-Vorschläge. Erkennt vorhandene Demo-Daten am normalisierten
-Kundennamen und legt nichts doppelt an.
+Kundennamen und legt nichts doppelt an. Rollen der Ansprechpartner und den Abrechnungsstamm
+(Debitorennummer, Zahlungsziel …) trägt er nur in leere Felder ein.
 
 Aufruf:
   node seed-demo.js [--dry-run] [--help]
@@ -49,9 +50,10 @@ function demoCustomers() {
       tags: ["Wartungsvertrag", "Bau", "Schlüsselkunde"],
       notes: "Bauunternehmen mit 25 Arbeitsplätzen, einem Server und Baustellen-Tablets.\nAnsprechpartner für IT ist die Verwaltung, Entscheidungen trifft die Geschäftsführung.",
       contacts: [
-        { name: "Petra Musterfrau", role: "Verwaltungsleitung", email: "it@musterbau.example", phone: "0731 1234561", mobile: "0170 1234561", isPrimary: 1, notes: "Erste Anlaufstelle für alle Meldungen." },
-        { name: "Jonas Musterbauer", role: "Geschäftsführung", email: "gf@musterbau.example", phone: "0731 1234562", mobile: null, isPrimary: 0, notes: "Entscheidet über Anschaffungen." },
+        { name: "Petra Musterfrau", role: "Verwaltungsleitung", email: "it@musterbau.example", phone: "0731 1234561", mobile: "0170 1234561", isPrimary: 1, notes: "Erste Anlaufstelle für alle Meldungen.", roles: ["technik", "buchhaltung"], mainRoles: ["technik", "buchhaltung"], preferredChannel: "telefon", availability: "Mo–Fr 7–16 Uhr" },
+        { name: "Jonas Musterbauer", role: "Geschäftsführung", email: "gf@musterbau.example", phone: "0731 1234562", mobile: null, isPrimary: 0, notes: "Entscheidet über Anschaffungen.", roles: ["entscheider", "notfall"], mainRoles: ["entscheider", "notfall"], preferredChannel: "mobil", availability: "werktags, im Notfall auch abends" },
       ],
+      billing: { debtor_number: "10001", ext_datev_account: "10001", payment_terms_days: 14, billing_email: "buchhaltung@musterbau.example" },
     },
     {
       name: "Zahnarztpraxis Dr. Beispiel",
@@ -69,8 +71,9 @@ function demoCustomers() {
       tags: ["Wartungsvertrag", "Gesundheitswesen"],
       notes: "Praxis mit Praxissoftware auf einem Terminalserver und einem Röntgen-PC.",
       contacts: [
-        { name: "Dr. Clara Beispiel", role: "Praxisinhaberin", email: "praxis@dr-beispiel.example", phone: "0821 9876540", mobile: null, isPrimary: 1, notes: null },
+        { name: "Dr. Clara Beispiel", role: "Praxisinhaberin", email: "praxis@dr-beispiel.example", phone: "0821 9876540", mobile: null, isPrimary: 1, notes: null, roles: ["entscheider", "technik", "notfall"], mainRoles: ["entscheider", "technik", "notfall"], preferredChannel: "telefon", availability: "Mo, Di, Do 8–12 Uhr (außerhalb der Sprechstunde)" },
       ],
+      billing: { debtor_number: "10002", ext_datev_account: "10002", payment_terms_days: 10, billing_name: "Dr. Clara Beispiel", billing_street: "Postfach 1122", billing_zip: "86001", billing_city: "Augsburg", billing_country: "DE" },
     },
     {
       name: "Kanzlei Muster & Partner",
@@ -88,8 +91,9 @@ function demoCustomers() {
       tags: ["Kanzlei"],
       notes: "Anwaltskanzlei mit beA-Anbindung und Dokumentenmanagement.",
       contacts: [
-        { name: "Max Muster", role: "Rechtsanwalt, Partner", email: "kanzlei@muster-partner.example", phone: "0711 4455661", mobile: "0171 4455661", isPrimary: 1, notes: null },
+        { name: "Max Muster", role: "Rechtsanwalt, Partner", email: "kanzlei@muster-partner.example", phone: "0711 4455661", mobile: "0171 4455661", isPrimary: 1, notes: null, roles: ["entscheider", "buchhaltung"], mainRoles: ["entscheider", "buchhaltung"], preferredChannel: "email", availability: null },
       ],
+      billing: { debtor_number: "10003", payment_terms_days: 30, billing_email: "buchhaltung@muster-partner.example" },
     },
   ];
 }
@@ -97,7 +101,7 @@ function demoCustomers() {
 function run({ dryRun = false } = {}) {
   const db = getDb();
   const now = Date.now();
-  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0 };
+  const summary = { customersCreated: 0, customersExisting: 0, contactsCreated: 0, contactsExisting: 0, tagsCreated: 0, enriched: 0 };
 
   const insertTag = db.prepare("INSERT INTO tags (name, color) VALUES (?, ?) ON CONFLICT(name) DO NOTHING");
   if (!dryRun) {
@@ -116,9 +120,26 @@ function run({ dryRun = false } = {}) {
        @vat_id, @notes, @tags_json, '{}', 'seed-demo', 'seed-demo', @created_at, @updated_at, @version)`
   );
   const insertContact = db.prepare(
-    `INSERT INTO contacts (id, customer_id, name, role, email, phone, mobile, is_primary, notes, created_at, updated_at, version)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO contacts (id, customer_id, name, role, email, phone, mobile, is_primary, notes, roles_json, main_roles_json, preferred_channel, availability, created_at, updated_at, version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
+  // Tiefe-Runde 2026-09-26: vorhandene Demo-Daten nur in LEERE Felder anreichern (Rollen,
+  // Abrechnungsstamm) — nie etwas überschreiben, was jemand von Hand gepflegt hat.
+  function enrichCustomer(customerId, billing) {
+    if (!billing || dryRun) return;
+    const row = db.prepare("SELECT * FROM customers WHERE id = ?").get(customerId);
+    const sets = [];
+    const params = [];
+    for (const [col, value] of Object.entries(billing)) {
+      if (row[col] != null && row[col] !== "") continue;
+      if (col === "debtor_number" && db.prepare("SELECT 1 FROM customers WHERE debtor_number = ? AND id != ?").get(value, customerId)) continue;
+      sets.push(`${col} = ?`);
+      params.push(value);
+    }
+    if (!sets.length) return;
+    db.prepare(`UPDATE customers SET ${sets.join(", ")}, updated_at = ?, version = ? WHERE id = ?`).run(...params, now, nextVersion(db), customerId);
+    summary.enriched++;
+  }
 
   for (const def of demoCustomers()) {
     const existing = findByNormalizedName(db, def.name);
@@ -163,14 +184,25 @@ function run({ dryRun = false } = {}) {
         : null;
       if (present) {
         summary.contactsExisting++;
+        if (!dryRun) {
+          const k = db.prepare("SELECT * FROM contacts WHERE customer_id = ? AND name = ? AND deleted_at IS NULL").get(customerId, c.name);
+          if (k && k.roles_json === "[]" && k.main_roles_json === "[]" && !k.preferred_channel && !k.availability) {
+            // Hauptkontakt je Rolle nur, wenn ihn beim Kunden noch niemand hat.
+            const held = new Set(db.prepare("SELECT main_roles_json FROM contacts WHERE customer_id = ? AND deleted_at IS NULL AND id != ?").all(customerId, k.id).flatMap((r) => JSON.parse(r.main_roles_json || "[]")));
+            db.prepare("UPDATE contacts SET roles_json = ?, main_roles_json = ?, preferred_channel = ?, availability = ?, updated_at = ?, version = ? WHERE id = ?")
+              .run(JSON.stringify(c.roles || []), JSON.stringify((c.mainRoles || []).filter((r) => !held.has(r))), c.preferredChannel || null, c.availability || null, now, nextVersion(db), k.id);
+            summary.enriched++;
+          }
+        }
         continue;
       }
       summary.contactsCreated++;
       if (dryRun || !customerId) continue;
       db.transaction(() => {
-        insertContact.run(newId(), customerId, c.name, c.role, c.email, c.phone, c.mobile, c.isPrimary, c.notes, now, now, nextVersion(db));
+        insertContact.run(newId(), customerId, c.name, c.role, c.email, c.phone, c.mobile, c.isPrimary, c.notes, JSON.stringify(c.roles || []), JSON.stringify(c.mainRoles || []), c.preferredChannel || null, c.availability || null, now, now, nextVersion(db));
       })();
     }
+    if (customerId) enrichCustomer(customerId, def.billing);
   }
 
   return summary;
@@ -182,7 +214,8 @@ function printSummary(summary, dryRun) {
   console.log(`  Kunden ${verb}: ${summary.customersCreated} (bereits vorhanden: ${summary.customersExisting})`);
   console.log(`  Ansprechpartner ${verb}: ${summary.contactsCreated} (bereits vorhanden: ${summary.contactsExisting})`);
   console.log(`  Tag-Vorschläge ${verb}: ${summary.tagsCreated}`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0) {
+  if (summary.enriched) console.log(`  Ergänzt (Rollen/Abrechnung in leere Felder): ${summary.enriched}`);
+  if (!dryRun && summary.customersCreated === 0 && summary.contactsCreated === 0 && summary.tagsCreated === 0 && !summary.enriched) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }
