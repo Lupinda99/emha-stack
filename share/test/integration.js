@@ -153,7 +153,12 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
 
   // A7-Audit: der Zähler stieg bisher VOR dem Senden — ein abgebrochener Download verbrauchte den
   // Einmal-Download, ohne dass die Datei je vollständig ankam.
-  await t("public: an ABORTED download on a maxDownloads:1 link does not consume the reservation", async () => {
+  // Review-Nachbesserung (MITTEL): die erste Fassung gab die Reservierung bei JEDEM Abbruch
+  // zurück, auch kurz vor dem Ende — ein Einmal-Link ließe sich damit beliebig oft bis knapp vor
+  // Schluss laden und dann absichtlich trennen, um ihn erneut zu "verbrauchen". Jetzt zählt die
+  // Übertragung als verbraucht, sobald der erste Byte gesendet wurde; nur ein Abbruch VOR dem
+  // ersten Byte gibt die Reservierung noch zurück.
+  await t("public: aborting a download AFTER it started sending data still consumes the reservation (no repeated free access)", async () => {
     const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__abort", ttl: "1h", maxDownloads: 1 });
     const id = create.json.id;
     const token = create.json.token;
@@ -161,20 +166,48 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     const complete = await uploadOneChunk(id, `/api/shares/${id}/uploads`, "abort.txt", "abort-" + "y".repeat(2000000));
     const fileId = complete.json.files[0].id;
 
-    const controller = new AbortController();
-    const aborted = fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB(), signal: controller.signal });
-    setTimeout(() => controller.abort(), 5);
-    await aborted.catch(() => {});
-    await new Promise((r) => setTimeout(r, 300)); // dem "close"-Handler Zeit geben, die Reservierung zurückzunehmen
+    const res = await fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB() });
+    assert.equal(res.status, 200);
+    // Mindestens einen Chunk tatsächlich lesen — erst dann ist sicher, dass der Server bereits
+    // Bytes gesendet hat (res.headersSent), nicht bloß eine Verbindung aufgebaut wurde.
+    const reader = res.body.getReader();
+    const first = await reader.read();
+    assert.ok(first.value && first.value.length > 0, "es muss tatsächlich schon Dateiinhalt angekommen sein");
+    await reader.cancel(); // Abbruch NACH dem ersten Byte
+
+    await new Promise((r) => setTimeout(r, 300)); // dem "close"-Handler Zeit geben
 
     const afterAbort = await api("GET", `/api/shares?q=__itest__abort`);
     const item = afterAbort.json.items.find((i) => i.id === id);
-    assert.equal(item.downloadCount, 0, `ein abgebrochener Download darf die Reservierung nicht verbrauchen, downloadCount ist ${item.downloadCount}`);
+    assert.equal(item.downloadCount, 1, `ein Abbruch NACH dem ersten Byte muss den Einmal-Download trotzdem verbrauchen, downloadCount ist ${item.downloadCount}`);
 
-    // Ein vollständiger, ungestörter Download muss danach weiterhin funktionieren.
-    const full = await fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB() });
-    assert.equal(full.status, 200);
-    await full.text();
+    // Ein zweiter Versuch muss jetzt geblockt sein — genau der Punkt des Fixes.
+    const second = await fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB() });
+    assert.equal(second.status, 410, "ein zweiter Versuch nach dem abgebrochenen, aber schon begonnenen Download muss blockiert sein");
+  });
+
+  await t("public: aborting a download BEFORE any data was sent still releases the reservation (file already gone)", async () => {
+    const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__abort2", ttl: "1h", maxDownloads: 1 });
+    const id = create.json.id;
+    created.push(id);
+    const complete = await uploadOneChunk(id, `/api/shares/${id}/uploads`, "gone.txt", "wird geloescht");
+    const fileId = complete.json.files[0].id;
+    // Die Registrierung findet die Datei nicht mehr auf der Platte -- release-Pfad VOR dem
+    // Senden, unabhängig vom neuen headersSent-Verhalten oben. storedName ist ein internes Detail
+    // und steht nicht in der API-Antwort (toApiShare) -- direkt aus index.json lesen, das läuft
+    // hier im selben Container.
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const index = JSON.parse(fs.readFileSync("/data/shares/index.json", "utf8"));
+    const rawEntry = index.shares.find((s) => s.id === id);
+    fs.unlinkSync(path.join("/data/shares/files", rawEntry.files[0].storedName));
+
+    const gone = await fetch(BASE + `/d/${create.json.token}/files/${fileId}`, { headers: PUB() });
+    assert.equal(gone.status, 410);
+
+    const after = await api("GET", `/api/shares?q=__itest__abort2`);
+    const item = after.json.items.find((i) => i.id === id);
+    assert.equal(item.downloadCount, 0, "wurde nichts gesendet (Datei fehlt), muss die Reservierung zurückgegeben werden");
   });
 
   let pwId, pwToken;

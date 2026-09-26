@@ -321,12 +321,15 @@ function revokeGrantsFor(shareId) {
     if (g.shareId === shareId) grants.delete(token);
   }
 }
-setInterval(() => {
+const grantsSweepTimer = setInterval(() => {
   const now = Date.now();
   for (const [token, g] of grants) {
     if (g.expiresAt <= now) grants.delete(token);
   }
 }, 60 * 60e3);
+// Review: darf einen Testlauf, der server.js requirt, nicht am Beenden hindern (gleiches Muster
+// wie der Temp-Sweep in convert/speak).
+if (typeof grantsSweepTimer.unref === "function") grantsSweepTimer.unref();
 
 // --- Rate-Limits fuer oeffentliche Pfade --------------------------------------------------------
 const publicGetLimiter = createRateLimiter({ windowMs: 60e3, max: 90 });
@@ -949,11 +952,14 @@ async function reserveDownload(req, res, selectFileIds) {
   return null;
 }
 
-// Macht eine Reservierung rückgängig — A7-Audit: ein abgebrochener Download (Client trennt mitten
-// im Transfer, "close" ohne vorheriges "finish") verbrauchte bisher trotzdem den Einmal-Download,
-// die Datei blieb bis zum 30-Tage-Sweep liegen, weil registerDownloadEvent schon VOR dem Senden
-// erhöht hatte. Wird auch genutzt, wenn sich nach der Reservierung herausstellt, dass die Datei
-// gar nicht mehr auf der Platte liegt.
+// Macht eine Reservierung rückgängig. Zwei Aufrufer:
+// 1. Die Datei ist nach der Reservierung gar nicht mehr auffindbar (nichts wurde je gesendet).
+// 2. Der Client trennt die Verbindung, BEVOR auch nur ein Byte der Antwort das Netz verlassen hat
+//    (res.headersSent noch false beim "close"-Event der beiden Download-Routen).
+// Sobald mit dem eigentlichen Senden begonnen wurde, bleibt die Reservierung stehen, auch wenn
+// der Transfer danach abbricht (Review MITTEL, A7-Nachbesserung): sonst liesse sich ein
+// Einmal-Download beliebig oft bis knapp vor Ende laden und dann absichtlich trennen, um ihn
+// erneut zu "verbrauchen" — das war der ursprüngliche Fix (Zähler stieg vor dem Senden) zu grob.
 function releaseReservation(shareId, fileIds) {
   return store.mutate((items) => {
     const target = items.find((s) => s.id === shareId);
@@ -1009,16 +1015,16 @@ app.get("/d/:token/files/:fileId", rateLimit(publicGetLimiter), async (req, res)
     await releaseReservation(entry.id, fileIds); // Reservierung war für nichts — Datei ist schon weg
     return res.status(410).send(render.invalidPage({}));
   }
-  let finished = false;
-  res.on("finish", () => {
-    finished = true;
-    cleanupIfLimitReached(entry.id);
-  });
-  // A7-Audit: ein Verbindungsabbruch mitten im Transfer feuert "close" ohne vorheriges "finish" —
-  // die Reservierung geht dann zurück, statt den Einmal-Download zu verbrauchen, ohne dass der
-  // Empfänger je die Datei bekommen hat.
+  res.on("finish", () => cleanupIfLimitReached(entry.id));
+  // Review (MITTEL): "Freigabe bei Abbruch" galt bisher fuer JEDEN Abbruch, auch kurz vor dem
+  // Ende — ein Einmal-Link liesse sich damit beliebig oft bis knapp vor Schluss laden und dann
+  // absichtlich trennen, um ihn erneut zu "verbrauchen". Jetzt zaehlt die Uebertragung als
+  // begonnen und damit verbraucht, sobald der erste Byte (bzw. die Kopfzeilen) das Netz verlassen
+  // hat: res.headersSent wird erst beim ersten res.write() wahr, nicht beim reinen res.set()
+  // vorher — ein Abbruch DAVOR (Client trennt, bevor überhaupt etwas gesendet wurde) gibt die
+  // Reservierung weiterhin zurück, ein Abbruch DANACH nicht mehr.
   res.on("close", () => {
-    if (!finished) releaseReservation(entry.id, fileIds);
+    if (!res.headersSent) releaseReservation(entry.id, fileIds).catch((err) => console.error("share: releaseReservation fehlgeschlagen", err));
   });
   res.set("X-Content-Type-Options", "nosniff");
   res.download(filePath, file.filename);
@@ -1056,15 +1062,11 @@ app.get("/d/:token/zip", rateLimit(publicGetLimiter), async (req, res) => {
     usedNames.add(name);
     archive.file(p, { name });
   }
-  let finished = false;
-  res.on("finish", () => {
-    finished = true;
-    cleanupIfLimitReached(entry.id);
-  });
-  // Siehe /d/:token/files/:fileId oben: ein Abbruch mitten im ZIP-Stream gibt die Reservierung
-  // zurück, statt den Einmal-Download zu verbrauchen.
+  res.on("finish", () => cleanupIfLimitReached(entry.id));
+  // Siehe /d/:token/files/:fileId oben (Review MITTEL): nur ein Abbruch VOR dem ersten
+  // gesendeten Byte gibt die Reservierung zurück, keiner mehr danach.
   res.on("close", () => {
-    if (!finished) releaseReservation(entry.id, fileIds);
+    if (!res.headersSent) releaseReservation(entry.id, fileIds).catch((err) => console.error("share: releaseReservation fehlgeschlagen", err));
   });
   archive.finalize();
 });
