@@ -27,7 +27,9 @@ function loginMail({ brandName, link, code = null }) {
       `    ${code.slice(0, 3)} ${code.slice(3)}`,
       "",
     ] : []),
-    "Bitte geben Sie diesen Link niemals weiter -- wir fragen nie danach, auch nicht am Telefon.",
+    withCode
+      ? "Bitte geben Sie diesen Link und diesen Code niemals weiter -- wir fragen nie danach, auch nicht am Telefon."
+      : "Bitte geben Sie diesen Link niemals weiter -- wir fragen nie danach, auch nicht am Telefon.",
     "",
     "Wenn Sie diese Anmeldung nicht angefordert haben, können Sie diese E-Mail einfach ignorieren.",
     "Es wurde noch nichts freigeschaltet.",

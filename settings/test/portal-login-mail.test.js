@@ -74,6 +74,7 @@ test("Nahtstellen R3: optionaler 6-stelliger Code steht im Text; alles andere al
   const r = await call("POST", "/api/internal/portal/login-mail", { headers: PORTAL, body: { to: "code@example.com", link: VALID_LINK, code: "042917" } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.match(nm.sent.at(-1).text, /anderen Gerät[\s\S]*042 917/);
+  assert.match(nm.sent.at(-1).text, /diesen Link und diesen Code niemals weiter/);
   for (const [i, code] of ["42917", "0429170", "04291a", 42917, "<a href=x>"].entries()) {
     const bad = await call("POST", "/api/internal/portal/login-mail", { headers: PORTAL, body: { to: `code${i}@example.com`, link: VALID_LINK, code } });
     assert.equal(bad.status, 400, String(code));

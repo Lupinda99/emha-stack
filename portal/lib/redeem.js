@@ -77,6 +77,19 @@ function burnCodes(db, browserNonce, now = Date.now()) {
   return db.prepare("UPDATE login_tokens SET used_at = ? WHERE browser_hash = ? AND used_at IS NULL").run(now, sha256Hex(String(browserNonce))).changes;
 }
 
+// Adressen (email_hash), zu denen dieser Browser offene Code-Token hat — für die Bremse je Adresse.
+function openEmailHashes(db, browserNonce, now = Date.now()) {
+  if (!browserNonce) return [];
+  return db.prepare(
+    "SELECT DISTINCT email_hash FROM login_tokens WHERE browser_hash = ? AND used_at IS NULL AND expires_at > ? AND code_hash IS NOT NULL"
+  ).all(sha256Hex(String(browserNonce)), now).map((r) => r.email_hash);
+}
+
+// Alle offenen Token einer Adresse entwerten (zu viele falsche Codes über mehrere Browser hinweg).
+function burnEmail(db, emailHash, now = Date.now()) {
+  return db.prepare("UPDATE login_tokens SET used_at = ? WHERE email_hash = ? AND used_at IS NULL").run(now, emailHash).changes;
+}
+
 async function claim(db, hash, now) {
   // Atomar: diese eine UPDATE-Zeile trifft höchstens eine Zeile (used_at IS NULL) -- wer sie trifft,
   // "besitzt" den Token exklusiv, auch bei zwei gleichzeitigen Anfragen mit demselben Link.
@@ -114,4 +127,4 @@ function purgeExpired(db, now = Date.now(), graceMs = 24 * 60 * 60 * 1000) {
   db.prepare("DELETE FROM login_tokens WHERE expires_at <= ?").run(now - graceMs);
 }
 
-module.exports = { preview, consume, consumeByCode, burnCodes, normalizeCode, purgeExpired };
+module.exports = { preview, consume, consumeByCode, burnCodes, burnEmail, openEmailHashes, normalizeCode, purgeExpired };
