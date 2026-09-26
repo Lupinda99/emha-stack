@@ -11,7 +11,7 @@
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260925-mobile">
+<link rel="stylesheet" href="/styles.css?v=20260926-papierkorb">
 </head>
 <body>
   <a class="skip-link" href="#view">Zum Hauptinhalt</a>
@@ -39,7 +39,7 @@
   <main id="view">
     <div class="view-header"><div>
       <h1>Websites</h1>
-      <p>Website anlegen → Link kopieren → Website-Dateien folgen separat.</p>
+      <p>Website anlegen → Link kopieren → Website-Dateien folgen separat. Gelöschte Websites bleiben 30 Tage im Papierkorb.</p>
     </div></div>
 
     <section class="card" id="create-card">
@@ -76,6 +76,19 @@
         </div>
       </div>
     </section>
+
+    <section id="trash-section">
+      <div class="card-head"><h2>Papierkorb</h2></div>
+      <p class="hint">Gelöschte Websites bleiben 30 Tage hier und lassen sich wiederherstellen, solange Adresse und Domain frei sind. Danach werden sie samt Postfach endgültig entfernt.</p>
+      <div id="trash-body"><p class="hint">Lädt …</p></div>
+    </section>
+
+    <section id="log-section">
+      <details class="fold" id="log-fold">
+        <summary>Protokoll <span class="fold-count">Anlegen, Veröffentlichen, Löschen, Wiederherstellen — letzte 200</span></summary>
+        <div class="fold-body" id="log-body"><p class="hint">Lädt …</p></div>
+      </details>
+    </section>
   </main>
 
   <div id="dialog-overlay" class="overlay hidden">
@@ -87,6 +100,6 @@
   <script src="/shared/dialog.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js?v=20260925-mobile"></script>
+  <script src="/app.js?v=20260926-papierkorb"></script>
 </body>
 </html>

@@ -94,7 +94,7 @@ test("POST rejects short passwords and bad slugs, accepts >= 12 chars", async ()
   // "constructor" ist syntaktisch gueltig, darf aber nicht als "bereits vergeben" gelten
   r = await api("POST", "/api/clients", { slug: "constructor", label: "C" });
   assert.equal(r.status, 201);
-  r = await api("DELETE", "/api/clients/constructor");
+  r = await api("DELETE", "/api/clients/constructor", { confirm: "constructor" });
   assert.equal(r.status, 204);
 });
 
@@ -128,9 +128,9 @@ test("GET /api/clients lists only own object entries; DELETE validates the slug"
   assert.equal(r.json.find((c) => c.slug === "kunde").hasPassword, true);
   r = await api("DELETE", "/api/clients/__proto__");
   assert.equal(r.status, 400);
-  r = await api("DELETE", "/api/clients/constructor");
+  r = await api("DELETE", "/api/clients/constructor", { confirm: "constructor" });
   assert.equal(r.status, 404);
-  r = await api("DELETE", "/api/clients/kunde");
+  r = await api("DELETE", "/api/clients/kunde", { confirm: "kunde" });
   assert.equal(r.status, 204);
   assert.equal(fs.existsSync(path.join(dataDir, "kunde")), false);
 });

@@ -143,14 +143,15 @@
     return new Promise((resolve) => {
       dialogPreviouslyFocused = document.activeElement;
       dialogContent.innerHTML = `
-        <h2>Website löschen?</h2>
-        <p>Website <strong>${escapeHtml(label)}</strong> (<span class="mono">${escapeHtml(slug)}</span>) wird
-        inklusive aller abgelegten Dateien endgueltig entfernt. Der Link funktioniert danach nicht mehr.</p>
-        <p>Zum Bestaetigen Slug eintippen: <strong class="mono">${escapeHtml(slug)}</strong></p>
+        <h2>Website in den Papierkorb legen?</h2>
+        <p>Website <strong>${escapeHtml(label)}</strong> (<span class="mono">${escapeHtml(slug)}</span>) ist sofort
+        nicht mehr erreichbar, eine eigene Domain wird frei. Dateien, Versionen und Einstellungen bleiben
+        30 Tage im Papierkorb und lassen sich dort wiederherstellen.</p>
+        <p>Zum Bestätigen Adresse eintippen: <strong class="mono">${escapeHtml(slug)}</strong></p>
         <input type="text" id="confirm-slug-input" class="mono" autocomplete="off" style="width:100%">
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="confirm-cancel">Abbrechen</button>
-          <button type="button" class="btn btn-danger" id="confirm-delete" disabled>Endgueltig loeschen</button>
+          <button type="button" class="btn btn-danger" id="confirm-delete" disabled>In den Papierkorb</button>
         </div>`;
       overlay.classList.remove("hidden");
       const input = document.getElementById("confirm-slug-input");
@@ -299,7 +300,7 @@
     return `
       <h3>Kontaktformular</h3>
       <p class="hint">Nachrichten aus dem Kontaktformular der Website gehen über euren Mail-Konnektor an die
-        Empfänger-Adresse. Den fertigen Formular-Baustein für die Website enthält das Handbuch
+        Empfänger-Adresse und liegen zusätzlich 90 Tage im Postfach unten — auch wenn der Versand scheitert. Den fertigen Formular-Baustein für die Website enthält das Handbuch
         (Kunden-Websites → Formular-Baustein).</p>
       <label class="switch-line"><input type="checkbox" role="switch" id="cf-enabled-${client.slug}" ${cf.enabled ? "checked" : ""}> Aktiv</label>
       <div class="field-row">
@@ -316,10 +317,86 @@
       <div class="actions">
         <button type="button" class="btn btn-sm btn-primary contact-save-btn" data-slug="${client.slug}">Speichern</button>
         ${cf.enabled ? `<button type="button" class="btn btn-sm btn-ghost contact-disable-btn" data-slug="${client.slug}">Deaktivieren</button>` : ""}
-      </div>`;
+      </div>
+      ${inboxSummaryHtml(client)}`;
+  }
+
+  // --- Kontaktformular-Postfach -----------------------------------------------------------------
+  // Jede Einsendung liegt hier, auch wenn der Mailversand scheiterte. Status immer als Wort + Zeichen.
+  const MAIL_STATUS = {
+    gesendet: `<span class="badge badge-ok">✓ gemailt</span>`,
+    fehlgeschlagen: `<span class="badge badge-danger">! Versand fehlgeschlagen</span>`,
+    ausstehend: `<span class="badge badge-warn">… Versand offen</span>`,
+  };
+  function inboxSummaryHtml(client) {
+    const ib = client.inbox || { total: 0, unread: 0, failed: 0 };
+    if (!ib.total) return `<p class="hint">Postfach: noch keine Nachrichten.</p>`;
+    return `<details class="fold inbox-fold" data-slug="${escapeHtml(client.slug)}">
+      <summary>Postfach <span class="fold-count">${ib.total} Nachricht${ib.total === 1 ? "" : "en"}${ib.unread ? ` · ${ib.unread} neu` : ""}${ib.failed ? ` · ${ib.failed} nicht gemailt` : ""}</span></summary>
+      <div class="fold-body inbox-body"><p class="hint">Lädt …</p></div>
+    </details>`;
+  }
+  function inboxMessageHtml(m) {
+    return `<li class="inbox-msg${m.readAt ? "" : " is-unread"}" data-id="${escapeHtml(m.id)}">
+      <div class="inbox-meta">
+        ${m.readAt ? "" : `<span class="badge badge-info">● neu</span>`}
+        ${MAIL_STATUS[m.mail] || ""}
+        <span>${fmtDateTime(m.receivedAt)}</span>
+        <span>${escapeHtml(m.name || "ohne Namen")}${m.email ? ` · <a href="mailto:${escapeHtml(m.email)}">${escapeHtml(m.email)}</a>` : ""}</span>
+      </div>
+      ${m.subject ? `<strong>${escapeHtml(m.subject)}</strong>` : ""}
+      <p class="inbox-text">${escapeHtml(m.message)}</p>
+      <div class="actions">
+        ${m.readAt ? "" : `<button type="button" class="btn btn-sm btn-ghost inbox-read-btn">Als gelesen markieren</button>`}
+        <button type="button" class="btn btn-sm btn-ghost inbox-del-btn">Löschen</button>
+      </div>
+    </li>`;
+  }
+  async function loadInbox(foldEl) {
+    const slug = foldEl.dataset.slug;
+    const body = foldEl.querySelector(".inbox-body");
+    try {
+      const msgs = await api(`/api/clients/${encodeURIComponent(slug)}/inbox`);
+      body.innerHTML = msgs.length
+        ? `<ul class="inbox-list">${msgs.map(inboxMessageHtml).join("")}</ul>`
+        : `<p class="hint">Keine Nachrichten.</p>`;
+    } catch (err) {
+      body.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      return;
+    }
+    body.querySelectorAll(".inbox-msg").forEach((li) => {
+      const id = li.dataset.id;
+      const readBtn = li.querySelector(".inbox-read-btn");
+      if (readBtn) {
+        readBtn.addEventListener("click", async () => {
+          try {
+            await api(`/api/clients/${encodeURIComponent(slug)}/inbox/${encodeURIComponent(id)}/read`, { method: "POST", body: "{}" });
+            await loadInbox(foldEl);
+          } catch (err) {
+            stackDialog.error(err.message);
+          }
+        });
+      }
+      li.querySelector(".inbox-del-btn").addEventListener("click", async () => {
+        const ok = await stackDialog.confirm("Diese Nachricht endgültig löschen?", { title: "Nachricht löschen", confirmLabel: "Löschen" });
+        if (!ok) return;
+        try {
+          await api(`/api/clients/${encodeURIComponent(slug)}/inbox/${encodeURIComponent(id)}`, { method: "DELETE" });
+          await loadInbox(foldEl);
+        } catch (err) {
+          stackDialog.error(err.message);
+        }
+      });
+    });
   }
 
   function wireContactBlock(scopeEl, client) {
+    const inboxFold = scopeEl.querySelector(".inbox-fold");
+    if (inboxFold) {
+      inboxFold.addEventListener("toggle", () => {
+        if (inboxFold.open) loadInbox(inboxFold);
+      });
+    }
     scopeEl.querySelector(".contact-save-btn").addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
       const errorEl = document.getElementById(`cf-error-${client.slug}`);
@@ -449,8 +526,12 @@
   }
 
   function manageBlockHtml(client) {
+    const ib = client.inbox || {};
+    const flag = ib.failed
+      ? ` <span class="badge badge-danger">! ${ib.failed} nicht gemailt</span>`
+      : ib.unread ? ` <span class="badge badge-info">● ${ib.unread} neu</span>` : "";
     return `<details class="fold">
-      <summary>Verwalten <span class="fold-count">Domain · Kontaktformular · Veröffentlichen</span></summary>
+      <summary>Verwalten <span class="fold-count">Domain · Kontaktformular · Veröffentlichen</span>${flag}</summary>
       <div class="fold-body manage-grid">
         <section class="manage-block" data-block="domain">${domainBlockHtml(client)}</section>
         <section class="manage-block" data-block="contact">${contactBlockHtml(client)}</section>
@@ -491,7 +572,7 @@
             <button type="button" class="btn btn-sm btn-ghost pw-save-btn" data-slug="${escapeHtml(c.slug)}" data-target="${pwId}">Uebernehmen</button>
             ${c.hasPassword ? `<button type="button" class="btn btn-sm btn-ghost pw-remove-btn" data-slug="${escapeHtml(c.slug)}">Entfernen</button>` : ""}
           </td>
-          <td><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="Loeschen">${TRASH_ICON}</button></td>
+          <td><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${TRASH_ICON}</button></td>
         </tr>
         <tr class="detail-row"><td colspan="6">${manageBlockHtml(c)}</td></tr>`;
       })
@@ -548,14 +629,106 @@
         const ok = await confirmDelete(btn.dataset.slug, btn.dataset.label);
         if (!ok) return;
         try {
-          await api(`/api/clients/${encodeURIComponent(btn.dataset.slug)}`, { method: "DELETE" });
+          await api(`/api/clients/${encodeURIComponent(btn.dataset.slug)}`, { method: "DELETE", body: JSON.stringify({ confirm: btn.dataset.slug }) });
           await loadList();
+          await loadTrash();
         } catch (err) {
           stackDialog.error(err.message);
         }
       });
     });
   }
+
+  // --- Papierkorb -----------------------------------------------------------------------------
+  const trashBody = document.getElementById("trash-body");
+  async function loadTrash() {
+    let items;
+    try {
+      items = await api("/api/trash");
+    } catch (err) {
+      trashBody.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+      return;
+    }
+    if (!items.length) {
+      trashBody.innerHTML = `<p class="hint">Der Papierkorb ist leer.</p>`;
+      return;
+    }
+    trashBody.innerHTML = `<div class="table-wrap"><table class="table">
+      <caption class="sr-only">Papierkorb</caption>
+      <thead><tr><th scope="col">Website</th><th scope="col">Gelöscht</th><th scope="col">Endgültig weg ab</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <tbody>${items.map((t) => `<tr data-id="${escapeHtml(t.id)}" data-slug="${escapeHtml(t.slug)}" data-label="${escapeHtml(t.label)}">
+        <td>${escapeHtml(t.label)} <span class="mono muted">${escapeHtml(t.slug)}</span>${t.customDomain ? `<br><span class="muted">${escapeHtml(t.customDomain)}</span>` : ""}</td>
+        <td>${fmtDateTime(t.deletedAt)}${t.deletedBy ? ` · ${escapeHtml(t.deletedBy)}` : ""}</td>
+        <td>${fmtDate(t.purgeAfter)}</td>
+        <td class="trash-actions">
+          <button type="button" class="btn btn-sm btn-ghost trash-restore-btn">Wiederherstellen</button>
+          <button type="button" class="btn btn-sm btn-ghost is-danger trash-purge-btn">Endgültig löschen</button>
+        </td>
+      </tr>`).join("")}</tbody>
+    </table></div>`;
+    trashBody.querySelectorAll("tr[data-id]").forEach((row) => {
+      const { id, slug, label } = row.dataset;
+      row.querySelector(".trash-restore-btn").addEventListener("click", async () => {
+        try {
+          await api(`/api/trash/${encodeURIComponent(id)}/restore`, { method: "POST", body: "{}" });
+          await loadList();
+          await loadTrash();
+          stackDialog.notice(`„${label}“ ist wiederhergestellt und wieder erreichbar.`);
+        } catch (err) {
+          stackDialog.error(err.message);
+        }
+      });
+      row.querySelector(".trash-purge-btn").addEventListener("click", async () => {
+        const typed = await stackDialog.prompt(`„${label}“ mit allen Dateien, Versionen und Postfach-Nachrichten endgültig löschen? Das lässt sich nicht rückgängig machen. Zum Bestätigen die Adresse „${slug}“ eintippen.`, { title: "Endgültig löschen", confirmLabel: "Endgültig löschen", value: "" });
+        if (typed === null || typed === undefined) return;
+        if (String(typed).trim() !== slug) {
+          stackDialog.warn("Die Adresse stimmt nicht überein — nichts gelöscht.");
+          return;
+        }
+        try {
+          await api(`/api/trash/${encodeURIComponent(id)}`, { method: "DELETE", body: JSON.stringify({ confirm: slug }) });
+          await loadTrash();
+        } catch (err) {
+          stackDialog.error(err.message);
+        }
+      });
+    });
+  }
+
+  // --- Protokoll -----------------------------------------------------------------------------
+  const LOG_ACTIONS = {
+    angelegt: "angelegt",
+    "passwort-gesetzt": "Passwort gesetzt",
+    "passwort-entfernt": "Passwort entfernt",
+    "domain-gesetzt": "Domain hinterlegt",
+    "domain-entfernt": "Domain entfernt",
+    "kontaktformular-aktiv": "Kontaktformular aktiv",
+    "kontaktformular-aus": "Kontaktformular aus",
+    veroeffentlicht: "veröffentlicht",
+    zurueckgerollt: "zurückgerollt",
+    papierkorb: "in den Papierkorb",
+    wiederhergestellt: "wiederhergestellt",
+    "endgueltig-geloescht": "endgültig gelöscht",
+    "nachricht-geloescht": "Postfach-Nachricht gelöscht",
+  };
+  const logFold = document.getElementById("log-fold");
+  const logBody = document.getElementById("log-body");
+  async function loadLog() {
+    try {
+      const rows = await api("/api/log");
+      logBody.innerHTML = rows.length
+        ? `<div class="table-wrap"><table class="table"><caption class="sr-only">Protokoll</caption>
+          <thead><tr><th scope="col">Zeit</th><th scope="col">Website</th><th scope="col">Aktion</th><th scope="col">Wer</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr><td>${fmtDateTime(r.ts)}</td><td class="mono">${escapeHtml(r.slug || "-")}</td><td>${escapeHtml(LOG_ACTIONS[r.action] || r.action)}${r.detail ? ` <span class="muted">(${escapeHtml(r.detail)})</span>` : ""}</td><td>${escapeHtml(r.by || "-")}</td></tr>`).join("")}</tbody>
+        </table></div>`
+        : `<p class="hint">Noch keine Einträge.</p>`;
+    } catch (err) {
+      logBody.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+    }
+  }
+  logFold.addEventListener("toggle", () => {
+    if (logFold.open) loadLog();
+  });
 
   // Adress-Suffix ("sites.kunde.de") kommt zur Laufzeit vom Server statt fest im Markup zu
   // stehen -- dieselbe Domain, die auch tatsaechlich fuer neu angelegte Kunden verwendet wird.
@@ -620,4 +793,5 @@
   });
 
   loadList();
+  loadTrash();
 })();

@@ -10,6 +10,11 @@ const { normalizeHost, isValidDomainHost, isOwnDomain, counterpartHost, domainOw
 const { createDnsVerifier } = require('./dns-verify');
 const { readZip, ALLOWED_EXT } = require('./zip');
 const { publishVersion, rollbackVersion } = require('./publish');
+const trash = require('./trash');
+const inbox = require('./inbox');
+const { appendLog, readLog } = require('./audit-log');
+
+const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
 // Site-Passwoerter sind der einzige Schutz einer Kundensite; 4 Zeichen waren in Stunden
 // durchprobiert (Audit 2026-09-21, M1). Die UI generiert ohnehin 16 Zeichen.
@@ -50,6 +55,11 @@ function headerUtf8(req, name) {
 // wirft bei einer kaputten Registry ebenfalls mit .status (503) -- derselbe Pfad greift dann
 // automatisch mit. Alles andere (Tippfehler, kaputte Erwartung) geht an die zentrale
 // Fehlerbehandlung am Dateiende.
+// Wer hat's getan -- fürs Protokoll und den Papierkorb (Authentik-Header, UTF-8 dekodiert).
+function actor(req) {
+  return headerUtf8(req, 'X-Authentik-Username') || headerUtf8(req, 'X-Authentik-Email') || null;
+}
+
 function fail(status, message) {
   const err = new Error(message);
   err.status = status;
@@ -70,6 +80,26 @@ function createApp(opts = {}) {
   const SITE_SUFFIX = opts.siteSuffix || process.env.SITE_DOMAIN_SUFFIX || `.sites.${DOMAIN}`;
   const INTERNAL_SECRET = opts.internalSecret ?? (process.env.INTERNAL_SECRET || '');
   const dnsVerifier = opts.dnsVerifier || createDnsVerifier();
+  const INBOX_DIR = opts.inboxDir || path.join(DATA_DIR, inbox.INBOX_DIRNAME);
+  const log = (req, action, slug, detail) => appendLog(DATA_DIR, { action, slug, by: req ? actor(req) : 'system', detail });
+
+  // Papierkorb (30 Tage) und Postfach (90 Tage) aufräumen: einmal beim Start, dann stündlich.
+  // unref(), damit ein Test-Server ohne Timer-Abbau beenden kann.
+  function sweep() {
+    try {
+      for (const item of trash.purgeExpiredTrash(DATA_DIR)) {
+        inbox.deleteAllForSlug(INBOX_DIR, item.slug);
+        log(null, 'endgueltig-geloescht', item.slug, 'Papierkorb-Frist abgelaufen');
+      }
+      inbox.purgeExpiredMessages(INBOX_DIR);
+    } catch (err) {
+      console.error('sites-admin: Aufräumen fehlgeschlagen', err);
+    }
+  }
+  if (opts.sweep !== false) {
+    sweep();
+    setInterval(sweep, SWEEP_INTERVAL_MS).unref();
+  }
 
   const app = express();
   app.disable('x-powered-by');
@@ -127,6 +157,7 @@ function createApp(opts = {}) {
         : null,
       contactForm: cf ? { enabled: !!cf.enabled, to: cf.to || null, redirectTo: cf.redirectTo || null } : null,
       publish: pub ? { current: pub.current, versions: Array.isArray(pub.versions) ? pub.versions : [] } : null,
+      inbox: inbox.summarize(INBOX_DIR, slug),
     };
   }
 
@@ -172,6 +203,7 @@ function createApp(opts = {}) {
         registry[slug] = e;
         return e;
       });
+      log(req, 'angelegt', slug, entry.passwordHash ? 'mit Passwortschutz' : null);
       res.status(201).json(toApiClient(slug, entry));
     } catch (err) {
       respondRegistryError(res, next, err);
@@ -202,26 +234,124 @@ function createApp(opts = {}) {
         }
         return e;
       });
+      log(req, entry.passwordHash ? 'passwort-gesetzt' : 'passwort-entfernt', slug);
       res.json(toApiClient(slug, entry));
     } catch (err) {
       respondRegistryError(res, next, err);
     }
   });
 
+  // Löschen = in den Papierkorb (Re-Audit R4/S4). Der Server verlangt die Bestätigung selbst
+  // (`confirm` = Slug im Body), nicht nur der Dialog im Browser. Ordner-Umzug und Registry-Änderung
+  // laufen unter derselben Sperre; schlägt das Speichern der Registry danach fehl, wird der Ordner
+  // zurückgeholt -- die Site bleibt dann unverändert online.
   app.delete('/api/clients/:slug', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
+    if (!req.body || req.body.confirm !== slug) {
+      return res.status(400).json({ error: 'Zum Löschen die Adresse (Slug) als Bestätigung mitschicken.' });
+    }
+    let trashId = null;
     try {
       await withRegistry(DATA_DIR, (registry) => {
-        if (!getEntry(registry, slug)) throw fail(404, 'Unbekannter Kunde.');
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        trashId = trash.moveToTrash(DATA_DIR, slug, e, { by: actor(req) });
         delete registry[slug];
+      });
+    } catch (err) {
+      if (trashId) {
+        try { trash.restoreFolder(DATA_DIR, trashId); } catch (e2) { console.error('sites-admin: Rückholen nach Fehler gescheitert', slug, e2); }
+      }
+      return respondRegistryError(res, next, err);
+    }
+    log(req, 'papierkorb', slug, 'in den Papierkorb gelegt (30 Tage wiederherstellbar)');
+    res.status(204).end();
+  });
+
+  // --- Papierkorb ---------------------------------------------------------------------------------
+  app.get('/api/trash', (req, res) => {
+    const items = trash.listTrash(DATA_DIR).map((t) => ({
+      id: t.id,
+      slug: t.slug,
+      label: (t.entry && t.entry.label) || t.slug,
+      deletedAt: t.deletedAt,
+      deletedBy: t.deletedBy,
+      purgeAfter: t.purgeAfter,
+      customDomain: t.entry && t.entry.customDomain ? t.entry.customDomain.host : null,
+    }));
+    res.json(items);
+  });
+
+  // Nur wenn Adresse UND (falls vorhanden) eigene Domain noch frei sind -- sonst 409 statt stiller
+  // Übernahme einer inzwischen anders vergebenen Adresse.
+  app.post('/api/trash/:id/restore', async (req, res, next) => {
+    const id = req.params.id;
+    if (!trash.isValidTrashId(id)) return res.status(400).json({ error: 'Ungültiger Papierkorb-Eintrag.' });
+    let item;
+    try {
+      item = await withRegistry(DATA_DIR, (registry) => {
+        const t = trash.readTrashItem(DATA_DIR, id);
+        if (!t) throw fail(404, 'Nicht im Papierkorb.');
+        if (Object.hasOwn(registry, t.slug)) throw fail(409, 'Diese Adresse ist inzwischen neu vergeben -- Wiederherstellen nicht möglich.');
+        const cd = t.entry && t.entry.customDomain;
+        if (cd && cd.host && domainOwner(registry, cd.host, t.slug)) throw fail(409, 'Die eigene Domain ist inzwischen bei einer anderen Website hinterlegt.');
+        if (cd && cd.redirectHost && domainOwner(registry, cd.redirectHost, t.slug)) throw fail(409, 'Die Gegenstück-Domain ist inzwischen bei einer anderen Website hinterlegt.');
+        trash.restoreFolder(DATA_DIR, id);
+        registry[t.slug] = { ...t.entry, restoredAt: new Date().toISOString() };
+        return t;
       });
     } catch (err) {
       return respondRegistryError(res, next, err);
     }
-    // slug ist durch isValidSlug auf [a-z0-9][a-z0-9-]{1,62} geprueft -- kein Pfad-Traversal
-    // ueber diesen Join moeglich.
-    fs.rmSync(path.join(DATA_DIR, slug), { recursive: true, force: true });
+    log(req, 'wiederhergestellt', item.slug);
+    res.json({ slug: item.slug });
+  });
+
+  app.delete('/api/trash/:id', (req, res) => {
+    const id = req.params.id;
+    if (!trash.isValidTrashId(id)) return res.status(400).json({ error: 'Ungültiger Papierkorb-Eintrag.' });
+    const item = trash.readTrashItem(DATA_DIR, id);
+    if (!item) return res.status(404).json({ error: 'Nicht im Papierkorb.' });
+    if (!req.body || req.body.confirm !== item.slug) {
+      return res.status(400).json({ error: 'Zum endgültigen Löschen die Adresse (Slug) als Bestätigung mitschicken.' });
+    }
+    trash.purgeTrashItem(DATA_DIR, id);
+    // Postfach nur löschen, wenn die Adresse nicht inzwischen wieder vergeben ist.
+    let reused = false;
+    try { reused = !!getEntry(loadRegistry(DATA_DIR), item.slug); } catch { reused = true; }
+    if (!reused) inbox.deleteAllForSlug(INBOX_DIR, item.slug);
+    log(req, 'endgueltig-geloescht', item.slug);
+    res.status(204).end();
+  });
+
+  // --- Protokoll ----------------------------------------------------------------------------------
+  app.get('/api/log', (req, res) => {
+    const slug = typeof req.query.slug === 'string' && req.query.slug ? req.query.slug : null;
+    if (slug && !isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
+    res.json(readLog(DATA_DIR, { slug, limit: 200 }));
+  });
+
+  // --- Kontaktformular-Postfach -------------------------------------------------------------------
+  app.get('/api/clients/:slug/inbox', (req, res) => {
+    const slug = req.params.slug;
+    if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
+    res.json(inbox.listMessages(INBOX_DIR, slug));
+  });
+
+  app.post('/api/clients/:slug/inbox/:id/read', (req, res) => {
+    const slug = req.params.slug;
+    if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
+    const msg = inbox.markRead(INBOX_DIR, slug, req.params.id, actor(req));
+    if (!msg) return res.status(404).json({ error: 'Nachricht nicht gefunden.' });
+    res.json(msg);
+  });
+
+  app.delete('/api/clients/:slug/inbox/:id', (req, res) => {
+    const slug = req.params.slug;
+    if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
+    if (!inbox.deleteMessage(INBOX_DIR, slug, req.params.id)) return res.status(404).json({ error: 'Nachricht nicht gefunden.' });
+    log(req, 'nachricht-geloescht', slug);
     res.status(204).end();
   });
 
@@ -271,6 +401,7 @@ function createApp(opts = {}) {
         };
         return e;
       });
+      log(req, 'domain-gesetzt', slug, host);
       res.status(201).json(toApiClient(slug, entry));
     } catch (err) {
       respondRegistryError(res, next, err);
@@ -287,6 +418,7 @@ function createApp(opts = {}) {
         e.customDomain = null;
         return e;
       });
+      log(req, 'domain-entfernt', slug);
       res.json(toApiClient(slug, entry));
     } catch (err) {
       respondRegistryError(res, next, err);
@@ -393,6 +525,7 @@ function createApp(opts = {}) {
         e.contactForm = { enabled, to: enabled ? to : e.contactForm?.to || null, redirectTo };
         return e;
       });
+      log(req, enabled ? 'kontaktformular-aktiv' : 'kontaktformular-aus', slug, enabled ? to : null);
       res.status(201).json(toApiClient(slug, entry));
     } catch (err) {
       respondRegistryError(res, next, err);
@@ -409,6 +542,7 @@ function createApp(opts = {}) {
         e.contactForm = null;
         return e;
       });
+      log(req, 'kontaktformular-aus', slug);
       res.json(toApiClient(slug, entry));
     } catch (err) {
       respondRegistryError(res, next, err);
@@ -482,6 +616,7 @@ function createApp(opts = {}) {
         e.publish = publish;
         return e;
       });
+      log(req, 'veroeffentlicht', slug, `Version ${publish.current}`);
       res.status(201).json(toApiClient(slug, entry));
     } catch (err) {
       respondRegistryError(res, next, err);
@@ -516,6 +651,7 @@ function createApp(opts = {}) {
         e.publish = publish;
         return e;
       });
+      log(req, 'zurueckgerollt', slug, `Version ${version}`);
       res.json(toApiClient(slug, entry));
     } catch (err) {
       respondRegistryError(res, next, err);
