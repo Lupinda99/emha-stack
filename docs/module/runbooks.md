@@ -223,14 +223,30 @@ die App einmal aufgerufen haben.
 ## Wartungsnachweis im Kundenportal (Tiefe-Runde portal-inhalte, A5 R10)
 
 - Schalter **„Wartungsnachweis im Kundenportal zeigen"** in der Durchlauf-Ansicht, nur bei
-  erledigten Durchläufen mit Kunde (`PATCH /api/runs/:id/portal`, Recht `runbooks.ausfuehren`,
-  Protokoll `run_portal`). Migration 8: `runs.portal_visible`, `runs.portal_ref` (opak, eindeutig).
+  erledigten Durchläufen mit Kunde (`PATCH /api/runs/:id/portal`, Recht **`runbooks.portal`** —
+  seit Re-Audit R3 R-R1, vorher `runbooks.ausfuehren`; Protokoll `run_portal`). Migration 8:
+  `runs.portal_visible`, `runs.portal_ref` (opak, eindeutig).
+- **Festgeschriebene Fassung (R-R1, Migration 9):** Freigeben kopiert die Kundensicht aus dem
+  letzten `run_completed`-Snapshot (`lib/portal-nachweis.js` `portalFromCompletion`) nach
+  `runs.portal_snapshot`, dazu `portal_sha256`, `portal_released_at/_by`. Fehlt ein Snapshot
+  (Abschluss vor dem Protokoll), wird er beim Freigeben erzeugt und als `run_completed`
+  festgeschrieben. Portal (Liste, Detail, PDF mit Prüfsumme) liest nur diese Kopie
+  (`portalView`), nie den Live-Stand.
+- Verlässt ein freigegebener Durchlauf „erledigt" (Schritt zurückgesetzt, wieder aufgenommen,
+  abgebrochen), setzt `withdrawPortal` `portal_visible = 0` (Protokoll `run_portal` mit Grund) —
+  nach erneutem Abschluss erscheint er erst nach neuer Freigabe.
+- Übernahme (Migration 9): sichtbare, nicht mehr erledigte Durchläufe verlieren den Schalter;
+  sichtbare erledigte werden an den letzten Abschlussstand gebunden, ohne einen solchen
+  ausgeblendet (je eine Protokollzeile, Akteur `system`).
 - Portal-Endpunkte `/api/internal/portal/wartung(/:ref, /:ref/nachweis.pdf)` hinter
   `PORTAL_API_SECRET` + signiertem Kontext: nur Zugang „alle", Kunde aktiv, `status = 'erledigt'`,
   Schalter an. Ausgabe `lib/portal-nachweis.js`: Titel, Gerät, Vorlage, Abschluss, je Schritt
   Titel/Status/Datum — nie Notizen, Nachweis-Links, Übersprung-Gründe oder Namen. PDF mit pdfkit
   (neue Abhängigkeit, eingebaute Helvetica).
-- Wird der Durchlauf wieder geöffnet, ist er im Portal unsichtbar, bis er erneut erledigt ist.
+- Protokoll-Löschschutz (Migration 9): `audit_log_no_delete` erlaubt das Löschen von Zeilen eines
+  Kunden nur, wenn der Kunde fehlt oder in `customer_purge` steht — den Merker setzt
+  `withPurgeMarker` (`lib/db.js`) nur innerhalb der Purge-Transaktion. Ein Kunde im Papierkorb
+  (`active = 0`) reicht nicht mehr.
 
 ## Öffentliche Pfade
 

@@ -304,6 +304,23 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **Portal-Freigaben mit festgeschriebener Fassung und eigenem Recht** (Re-Audit R3, Paket
+  kre-nachzug): **know** zeigt im Kundenportal nur noch die beim Freigeben festgeschriebene Fassung
+  einer Anleitung; Bearbeiten und Versionen wiederherstellen ändern sie nicht, „Änderungen seit der
+  Freigabe“ mit „Neu freigeben“. Freigeben (auch Anhänge, Handbuch-Kundenkapitel) und
+  portal-sichtbare Einträge löschen brauchen das neue Recht `know.portal` (K-R1). **runbooks**:
+  Wartungsnachweise freigeben mit neuem Recht `runbooks.portal`; das Portal zeigt die Kopie des
+  festgeschriebenen Abschlussstands (PDF mit SHA-256); Zurücksetzen/Wiederöffnen nimmt die Freigabe
+  zurück, nach erneutem Abschluss erst nach neuer Freigabe sichtbar (R-R1, Migration 9). Beide
+  Rechte stehen im Katalog (Standard an, Vorlage Azubi ohne); eigene Rollen bekommen sie nicht
+  automatisch.
+- **go: Aufbewahrung standardmäßig 90 Tage** für neue Installationen und vollständiger: Seitenverlauf,
+  Adress-Parameter, Mailing-Empfänger (pseudonymisiert), Besucher ohne Treffer; optional Treffer
+  ganz löschen; Hinweis in den Einstellungen, wenn der Bestand noch „unbegrenzt“ ist (G-R1).
+- **status: Wartung vererbt sich** über „hängt ab von“; „Ticket anlegen“ an einem gestörten Monitor
+  meldet sofort (S-R1).
+- **lookup: Blacklist-Befund im Stundenlauf** statt erst im Wochen-Digest, Digest-Erstlauf nach
+  10 min (L-R1).
 - **Fernsteuerung: eigener MeshCentral-Benutzer je Techniker** (rmm-p1-offboarding, Rest von A1):
   Sitzungen laufen nicht mehr als Dienstkonto `user//emha` (Site-Admin), sondern als
   `user//t-<Authentik-UID-Präfix>` ohne Admin-Rechte, von doku über den Steuerkanal angelegt, mit
@@ -609,6 +626,16 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **emergency: übernommene Alt-Freigaben** (Migration 5) gelten nicht mehr als geprüft: gekennzeichnet
+  „übernommen, nicht geprüft“, nie im Kundenportal, zählen nicht als „Freigabe aktuell“; die nächste
+  Freigabe zählt nicht rückwärts (nach „3.2“ kommt „4.0“) (E-R1, Migration 7).
+- **status: Folgestörung bleibt nicht stumm** — erholt sich der Eltern-Monitor und der abhängige
+  bleibt gestört, kommen Alarm, Mail und Ticket nach; die Ticket-Warteschlange hält die Reihenfolge,
+  ein späteres `resolved` verschluckt kein wartendes `firing` mehr (S-R1, Migration 13).
+- **lookup: Befund-Tickets** — Löschen eines Eintrags meldet `resolved`, gescheiterte Meldungen
+  warten in einer Outbox, Stunden- und Wochenlauf überschreiben den Ticket-Zustand nicht mehr (L-R1).
+- **runbooks: Protokoll-Löschschutz** greift auch für Kunden im Papierkorb — gelöscht wird nur beim
+  endgültigen Löschen (R-R1).
 - **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
   `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
   jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt nur frisch

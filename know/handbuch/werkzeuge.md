@@ -55,8 +55,13 @@ speichern, eine Kalibrierseite hilft beim Ausrichten.
 UTM-Parameter), ohne fremde Tracking-Dienste. Kampagnen fassen Links zusammen, die Live-Ansicht
 zeigt Aufrufe in Echtzeit. Links können ein Passwort, ein Ablaufdatum oder ein Klick-Limit haben.
 Lange Listen lädst du mit „Weitere laden“ nach. Beim Löschen eines Links gehen seine Aufrufe mit.
-Wie lange IP-Adressen und genaue Standorte aufbewahrt werden und den Datenschutztext legen
-Administratoren in den Einstellungen fest.
+Wie lange IP-Adressen, genaue Standorte und die Auswertung je Mailing-Empfänger aufbewahrt werden
+und den Datenschutztext legen Administratoren in den Einstellungen fest. Neue Installationen leeren
+diese Rohdaten nach **90 Tagen**: IP, Koordinaten, Geräte-Merkmale und Seitenverlauf werden
+geleert, Adressen ohne Parameter gespeichert, Mailing-Empfänger pseudonymisiert (Öffnungen und
+Klicks bleiben je Mailing zählbar, aber nicht je E-Mail-Adresse). Steht die Aufbewahrung noch auf
+„unbegrenzt“, zeigen die Einstellungen einen Hinweis mit „90 Tage übernehmen“. Optional lassen
+sich Treffer nach 1 bis 3 Jahren ganz löschen.
 
 > [!hinweis] Der Reiter „Mailings“ legt nur Entwürfe an. Verschicken kann Kampagnen keine Mails.
 

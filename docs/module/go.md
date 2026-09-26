@@ -122,11 +122,18 @@ Bilder und Dateien) — beides im stackweiten Backup. Gespeichert werden bewusst
 IP-Adresse und ein Besucher-Cookie `_gv` (400 Tage); das muss in der Datenschutzerklärung des
 Absenders stehen. Die Seite `/datenschutz` von go lässt sich in den Einstellungen anpassen.
 
-**Aufbewahrung** (Einstellungen, Standard „unbegrenzt"; 30/90/365 Tage): ein täglicher Lauf
-(`lib/retention.js`) leert bei älteren Treffern die rohe IP, die IP-Koordinaten, die
-GPS-Koordinaten und die Geräte-Merkmale des Browsers (`hits.client`), dazu `first_ip`/`last_ip`
-der Besucher nach erstem bzw. letztem Besuch. Land, Stadt, Provider, Browser und Betriebssystem
-bleiben. Einstellungen ändern darf nur, wer das Recht `go.einstellungen` hat (`PUT /api/settings` → 403
+**Aufbewahrung** (Einstellungen; 30/90/365 Tage oder unbegrenzt; seit Re-Audit R3 G-R1 Vorgabe
+**90 Tage** für neue Installationen — `schema.sql` setzt den Wert nur, wenn noch keiner steht): ein
+täglicher Lauf (`lib/retention.js`) leert bei älteren Treffern die rohe IP, die IP-Koordinaten, die
+GPS-Koordinaten, die Geräte-Merkmale des Browsers (`hits.client`), den User-Agent und den
+Seitenverlauf (`hits.engagement`), kürzt `referrer`/`page_url` auf Adresse ohne Query/Fragment,
+leert `first_ip`/`last_ip` der Besucher und löscht Besucher ohne Treffer. **Mailing-Empfänger**
+werden nach der Frist pseudonymisiert (`email = 'entfernt-<id>@pseudonym.invalid'`, Name und Felder
+leer, `mailing_recipients.pseudonymized_at`): Öffnungen/Klicks bleiben je Mailing zählbar, aber
+nicht mehr je E-Mail-Adresse. Optional `hit_delete_days` (1/2/3 Jahre, Vorgabe nie): Treffer ganz
+löschen. Land, Stadt, Provider, Browser und Betriebssystem bleiben. Bestand mit „unbegrenzt“ wird
+nicht still umgeschaltet: solange niemand die Aufbewahrung bewusst gespeichert hat
+(`ip_retention_confirmed`), zeigen die Einstellungen einen Hinweis mit „90 Tage übernehmen“. Einstellungen ändern darf nur, wer das Recht `go.einstellungen` hat (`PUT /api/settings` → 403
 sonst, vorher fest `admins`); alle anderen sehen sie schreibgeschützt.
 
 ## Demo-Daten
