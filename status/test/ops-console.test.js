@@ -18,6 +18,7 @@ process.env.PUBLIC_BASE_URL = "https://status.example.test";
 const { getDb } = require("../lib/db");
 const { createApp } = require("../server");
 const { collectAlerts, groupAlerts, hostOf } = require("../lib/attention");
+const { startFakeSettings } = require("./fake-settings");
 const { INTERNAL_NAMES } = require("../lib/internal-checks");
 
 const db = getDb();
@@ -351,19 +352,32 @@ test("Zuweisen, Eskalieren und Ticketbezug schreiben Monitorfelder und Änderung
   }
 });
 
-test("Alarmbearbeitung ist Administratoren vorbehalten und kennt keine fremden Monitore", async () => {
+test("Alarmbearbeitung braucht das Recht „status.quittieren“ und kennt keine fremden Monitore", async () => {
+  // Seit dem Rechte-Katalog 2026-09-26 nicht mehr nur Gruppe admins: eine Rolle ohne das Recht
+  // bekommt 403 (settings nachgebildet), Admins dürfen weiter alles.
   const { app, server, base } = await listenApp();
+  const PERMS = require("../lib/stack-perms");
+  const savedEnv = { ...process.env };
+  const fake = await startFakeSettings(PERMS);
   try {
+    fake.set("leser", ["status.monitore"]);
     const res = await fetch(`${base}/api/monitors/${downId}/ack`, {
       method: "POST",
-      headers: { "X-Internal-Auth": "app-secret", "X-Authentik-Groups": "tool-status", "content-type": "application/json" },
+      headers: { "X-Internal-Auth": "app-secret", "X-Authentik-Groups": "tool-status", "X-Authentik-Username": "leser", "content-type": "application/json" },
       body: "{}",
     });
     assert.equal(res.status, 403);
+    assert.equal((await res.json()).permission, "status.quittieren");
 
     const unknown = await callApp(base, "POST", "/api/monitors/999999/ack", {});
     assert.equal(unknown.status, 404);
   } finally {
+    await fake.close();
+    for (const k of ["SETTINGS_URL", "SETTINGS_PERMS_SECRET", "SETTINGS_INTERNAL_SECRET"]) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+    PERMS.clearCache();
     app.locals.sync?.stop();
     server.close();
   }

@@ -1,5 +1,7 @@
 const view = document.getElementById("view");
-let me = { name: "", email: "", isAdmin: false };
+let me = { name: "", email: "", isAdmin: false, permissions: [], permsLocked: false };
+// Rechte aus den Rollen (Einstellungen → Rollen). Der Server prüft selbst; hier nur ausblenden.
+const can = (key) => !!window.stackPerms && window.stackPerms.can(key);
 
 // Eine einzige, von Anfang an vorhandene Live-Region fuer Fehlermeldungen: Screenreader lesen
 // Textaenderungen darin vor, egal in welchem Dialog oder Bereich der sichtbare Fehlertext steht.
@@ -351,11 +353,11 @@ function alertCardHtml(alert) {
   const ticketUrl = ticketDraftUrl(alert);
   const actions = alert.monitorId
     ? `<div class="actions">
-        ${me.isAdmin ? (alert.ack
+        ${can("status.quittieren") ? (alert.ack
           ? `<button type="button" class="btn btn-ghost" data-alert-action="unack" data-monitor="${alert.monitorId}">Quittierung aufheben</button>`
           : `<button type="button" class="btn btn-primary" data-alert-action="ack" data-monitor="${alert.monitorId}">Quittieren</button>`) : ""}
-        ${me.isAdmin ? `<button type="button" class="btn btn-ghost" data-alert-action="${alert.owner && alert.owner === me.username ? "unassign" : "assign"}" data-monitor="${alert.monitorId}">${alert.owner && alert.owner === me.username ? "Zuständigkeit abgeben" : "Übernehmen"}</button>` : ""}
-        ${me.isAdmin ? `<button type="button" class="btn btn-ghost" data-alert-action="escalate" data-monitor="${alert.monitorId}">Eskalieren</button>` : ""}
+        ${can("status.quittieren") ? `<button type="button" class="btn btn-ghost" data-alert-action="${alert.owner && alert.owner === me.username ? "unassign" : "assign"}" data-monitor="${alert.monitorId}">${alert.owner && alert.owner === me.username ? "Zuständigkeit abgeben" : "Übernehmen"}</button>` : ""}
+        ${can("status.quittieren") ? `<button type="button" class="btn btn-ghost" data-alert-action="escalate" data-monitor="${alert.monitorId}">Eskalieren</button>` : ""}
         ${ticketUrl ? `<a class="btn btn-ghost" href="${escapeHtml(ticketUrl)}" target="_blank" rel="noopener">Ticket anlegen</a>` : ""}
         <button type="button" class="btn btn-ghost" data-alert-action="open" data-monitor="${alert.monitorId}">Monitor öffnen</button>
       </div>`
@@ -676,7 +678,7 @@ async function renderMonitors() {
           .join("")}
       </select>
       <span class="spacer"></span>
-      ${me.isAdmin ? `<button class="btn btn-ghost" id="manage-customers-btn">Kunden verwalten</button><button class="btn btn-primary" id="add-monitor-btn">+ Monitor</button>` : ""}
+      ${can("status.monitore") ? `<button class="btn btn-ghost" id="manage-customers-btn">Kunden verwalten</button><button class="btn btn-primary" id="add-monitor-btn">+ Monitor</button>` : ""}
     </div>
     <div id="monitors-body"></div>
   `;
@@ -684,7 +686,7 @@ async function renderMonitors() {
     monitorsFilter.customerId = e.target.value;
     renderMonitors();
   });
-  if (me.isAdmin) {
+  if (can("status.monitore")) {
     document.getElementById("add-monitor-btn").addEventListener("click", () => openMonitorDialog(null));
     document.getElementById("manage-customers-btn").addEventListener("click", () => openCustomersDialog());
   }
@@ -1335,7 +1337,7 @@ async function openMonitorDetail(id) {
       <div><dt>Verfügbarkeit 30 Tage</dt><dd>${fmtPct(m.availability.d30)}</dd></div>
       <div><dt>Verfügbarkeit 90 Tage</dt><dd>${fmtPct(m.availability.d90)}</dd></div>
     </dl>
-    ${monitorMetaHtml(m, me.isAdmin)}
+    ${monitorMetaHtml(m, can("status.monitore"))}
     <h3 style="margin-top:var(--space-4);">Letzte Vorfälle</h3>
     ${
       m.incidents.length === 0
@@ -1345,8 +1347,8 @@ async function openMonitorDetail(id) {
       </tbody></table></div>`
     }
     <div class="actions">
-      ${me.isAdmin ? `<button type="button" class="btn" id="md-ticket">Ticket verknüpfen</button>` : ""}
-      ${m.locked ? "" : `<button type="button" class="btn btn-danger" id="md-delete">Löschen</button><button type="button" class="btn" id="md-toggle">${m.active ? "Pausieren" : "Fortsetzen"}</button><button type="button" class="btn" id="md-edit">Bearbeiten</button>`}
+      ${can("status.quittieren") ? `<button type="button" class="btn" id="md-ticket">Ticket verknüpfen</button>` : ""}
+      ${m.locked ? "" : `<button type="button" class="btn btn-danger" id="md-delete" data-perm="status.monitore">Löschen</button><button type="button" class="btn" id="md-toggle" data-perm="status.monitore">${m.active ? "Pausieren" : "Fortsetzen"}</button><button type="button" class="btn" id="md-edit" data-perm="status.monitore">Bearbeiten</button>`}
       <button type="button" class="btn btn-ghost" id="md-close">Schließen</button>
     </div>
   `);
@@ -1427,10 +1429,10 @@ async function renderHeartbeats() {
   await loadCustomers();
   const data = await api("/api/monitors?kind=heartbeat&locked=false");
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-4);"><span class="spacer"></span>${me.isAdmin ? `<button class="btn btn-primary" id="add-hb-btn">+ Heartbeat</button>` : ""}</div>
+    <div class="toolbar" style="margin-bottom:var(--space-4);"><span class="spacer"></span>${can("status.monitore") ? `<button class="btn btn-primary" id="add-hb-btn">+ Heartbeat</button>` : ""}</div>
     <div id="hb-body"></div>
   `;
-  if (me.isAdmin) document.getElementById("add-hb-btn").addEventListener("click", () => openHeartbeatDialog(null));
+  if (can("status.monitore")) document.getElementById("add-hb-btn").addEventListener("click", () => openHeartbeatDialog(null));
   const body = document.getElementById("hb-body");
   if (data.monitors.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p></div>`;
@@ -1447,7 +1449,7 @@ async function renderHeartbeats() {
       <td>${stateBadge(m.state.state)} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></td>
       <td>${Math.round((m.config.heartbeatIntervalSec || 0) / 60)} min</td>
       <td>${Math.round((m.config.heartbeatGraceSec || 0) / 60)} min</td>
-      <td><button class="btn btn-sm hb-url-btn" data-id="${m.id}">URL / Snippets</button> ${me.isAdmin ? `<button class="btn btn-sm hb-delete-btn" data-id="${m.id}">Löschen</button>` : ""}</td>
+      <td><button class="btn btn-sm hb-url-btn" data-perm="status.monitore" data-id="${m.id}">URL / Snippets</button> ${can("status.monitore") ? `<button class="btn btn-sm hb-delete-btn" data-id="${m.id}">Löschen</button>` : ""}</td>
     </tr>`
       )
       .join("")}</tbody>
@@ -1534,7 +1536,7 @@ async function renderAlerts() {
   const monitors = monitorsData.monitors;
   view.innerHTML = `
     <section class="card">
-      <div class="toolbar"><h2 style="margin:0;">Kanäle</h2><span class="spacer"></span>${me.isAdmin ? `<button class="btn btn-primary" id="add-channel-btn">+ Kanal</button>` : ""}</div>
+      <div class="toolbar"><h2 style="margin:0;">Kanäle</h2><span class="spacer"></span>${can("status.alarmregeln") ? `<button class="btn btn-primary" id="add-channel-btn">+ Kanal</button>` : ""}</div>
       ${
         channels.channels.length === 0
           ? `<p class="muted">Noch kein Alarmkanal eingerichtet.</p>`
@@ -1545,7 +1547,7 @@ async function renderAlerts() {
           <td>${escapeHtml(c.name)}${c.active ? "" : ` <span class="badge">inaktiv</span>`}</td>
           <td>${escapeHtml(CHANNEL_TYPE_LABELS[c.type] || c.type)}</td>
           <td data-label="Ziel">${c.config.url ? maskedFieldHtml(`ch-url-${c.id}`, c.config.url, `Webhook-Adresse von ${c.name}`) : escapeHtml(c.config.to || "—")}</td>
-          <td><button class="btn btn-sm ch-test-btn" data-id="${c.id}">Test</button> ${me.isAdmin ? `<button class="btn btn-sm ch-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</td>
+          <td><button class="btn btn-sm ch-test-btn" data-perm="status.alarmregeln" data-id="${c.id}">Test</button> ${can("status.alarmregeln") ? `<button class="btn btn-sm ch-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</td>
         </tr>`
           )
           .join("")}
@@ -1553,7 +1555,7 @@ async function renderAlerts() {
       }
     </section>
     <section class="card" style="margin-top:var(--space-5);">
-      <div class="toolbar"><h2 style="margin:0;">Regeln</h2><span class="spacer"></span>${me.isAdmin && channels.channels.length > 0 ? `<button class="btn btn-primary" id="add-rule-btn">+ Regel</button>` : ""}</div>
+      <div class="toolbar"><h2 style="margin:0;">Regeln</h2><span class="spacer"></span>${can("status.alarmregeln") && channels.channels.length > 0 ? `<button class="btn btn-primary" id="add-rule-btn">+ Regel</button>` : ""}</div>
       ${
         rules.rules.length === 0
           ? `<p class="muted">Noch keine Alarmregel — ohne Regel wird kein Kanal benachrichtigt.</p>`
@@ -1562,7 +1564,7 @@ async function renderAlerts() {
           .map((r) => {
             const monitor = monitors.find((m) => m.id === r.monitorId);
             const channel = channels.channels.find((c) => c.id === r.channelId);
-            return `<tr><td>${monitor ? escapeHtml(monitor.name) : "Alle Monitore"}</td><td>${channel ? escapeHtml(channel.name) : "—"}</td><td>${r.escalateAfterMinutes ? r.escalateAfterMinutes + " min" : "—"}</td><td>${r.repeatMinutes ? r.repeatMinutes + " min" : "—"}</td><td>${me.isAdmin ? `<button class="btn btn-sm rule-edit-btn" data-id="${r.id}">Bearbeiten</button> <button class="btn btn-sm rule-delete-btn" data-id="${r.id}">Löschen</button>` : ""}</td></tr>`;
+            return `<tr><td>${monitor ? escapeHtml(monitor.name) : "Alle Monitore"}</td><td>${channel ? escapeHtml(channel.name) : "—"}</td><td>${r.escalateAfterMinutes ? r.escalateAfterMinutes + " min" : "—"}</td><td>${r.repeatMinutes ? r.repeatMinutes + " min" : "—"}</td><td>${can("status.alarmregeln") ? `<button class="btn btn-sm rule-edit-btn" data-id="${r.id}">Bearbeiten</button> <button class="btn btn-sm rule-delete-btn" data-id="${r.id}">Löschen</button>` : ""}</td></tr>`;
           })
           .join("")}
       </tbody></table></div>`
@@ -1598,7 +1600,7 @@ async function renderAlerts() {
       setTimeout(() => (btn.textContent = "Test"), 2000);
     })
   );
-  if (me.isAdmin) {
+  if (can("status.alarmregeln")) {
     // Löschen nur nach Rückfrage (Bauregel 22) — ein gelöschter Kanal nimmt seine Regeln mit.
     view.querySelectorAll(".ch-delete-btn").forEach((btn) =>
       btn.addEventListener("click", async () => {
@@ -1722,7 +1724,7 @@ async function renderMaintenance() {
   const [windows, incidents, monitorsData] = await Promise.all([api("/api/maintenance"), api("/api/incidents/manual"), api("/api/monitors?locked=false&summary=0")]);
   view.innerHTML = `
     <section class="card">
-      <div class="toolbar"><h2 style="margin:0;">Wartungsfenster</h2><span class="spacer"></span>${me.isAdmin ? `<button class="btn btn-primary" id="add-window-btn">+ Fenster</button>` : ""}</div>
+      <div class="toolbar"><h2 style="margin:0;">Wartungsfenster</h2><span class="spacer"></span>${can("status.wartung") ? `<button class="btn btn-primary" id="add-window-btn">+ Fenster</button>` : ""}</div>
       ${
         windows.windows.length === 0
           ? `<p class="muted">Keine Wartungsfenster eingerichtet.</p>`
@@ -1734,7 +1736,7 @@ async function renderMaintenance() {
           <td>${w.kind === "once" ? "Einmalig" : "Wöchentlich"}</td>
           <td>${w.kind === "once" ? `${fmtDate(w.startTs)} – ${fmtDate(w.endTs)}` : `${WEEKDAYS[w.weekday]}, ${String(Math.floor(w.startMinute / 60)).padStart(2, "0")}:${String(w.startMinute % 60).padStart(2, "0")} (${w.durationMinutes} min)${w.tz === "UTC" ? " UTC" : ""}`}</td>
           <td>${w.active ? `<span class="badge badge-info">läuft</span>` : ""}</td>
-          <td>${me.isAdmin ? `<button class="btn btn-sm win-delete-btn" data-id="${w.id}">Löschen</button>` : ""}</td>
+          <td>${can("status.wartung") ? `<button class="btn btn-sm win-delete-btn" data-id="${w.id}">Löschen</button>` : ""}</td>
         </tr>`
           )
           .join("")}
@@ -1742,14 +1744,14 @@ async function renderMaintenance() {
       }
     </section>
     <section class="card" style="margin-top:var(--space-5);">
-      <div class="toolbar"><h2 style="margin:0;">Störungsmeldungen</h2><span class="spacer"></span>${me.isAdmin ? `<button class="btn btn-primary" id="add-incident-btn">+ Störung melden</button>` : ""}</div>
+      <div class="toolbar"><h2 style="margin:0;">Störungsmeldungen</h2><span class="spacer"></span>${can("status.wartung") ? `<button class="btn btn-primary" id="add-incident-btn">+ Störung melden</button>` : ""}</div>
       ${
         incidents.incidents.length === 0
           ? `<p class="muted">Keine Störungsmeldungen.</p>`
           : incidents.incidents
               .map(
                 (i) => `<div class="card card-sm" style="margin-bottom:var(--space-3);">
-          <div class="toolbar"><strong>${escapeHtml(i.title)}</strong><span class="badge ${i.status === "resolved" ? "badge-ok" : "badge-warn"}">${escapeHtml(INCIDENT_STATUS_LABELS[i.status] || i.status)}</span><span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${me.isAdmin && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
+          <div class="toolbar"><strong>${escapeHtml(i.title)}</strong><span class="badge ${i.status === "resolved" ? "badge-ok" : "badge-warn"}">${escapeHtml(INCIDENT_STATUS_LABELS[i.status] || i.status)}</span><span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${can("status.wartung") && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
           <div class="stack-sm" style="margin-top:var(--space-2);">${i.updates.map((u) => `<div class="muted mono" style="font-size:var(--fs-xs);">${fmtDate(u.ts)} — ${escapeHtml(INCIDENT_STATUS_LABELS[u.status] || u.status)}${u.message ? ": " + escapeHtml(u.message) : ""}</div>`).join("")}</div>
         </div>`
               )
@@ -1757,7 +1759,7 @@ async function renderMaintenance() {
       }
     </section>
   `;
-  if (me.isAdmin) {
+  if (can("status.wartung")) {
     document.getElementById("add-window-btn")?.addEventListener("click", () => openWindowDialog(monitorsData.monitors));
     document.getElementById("add-incident-btn")?.addEventListener("click", () => openIncidentDialog());
     view.querySelectorAll(".win-delete-btn").forEach((btn) =>
@@ -1886,14 +1888,14 @@ async function renderPublicPages() {
   await loadCustomers();
   const [pages, monitorsData] = await Promise.all([api("/api/public-pages"), api("/api/monitors?summary=0")]);
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-4);"><span class="spacer"></span>${me.isAdmin ? `<button class="btn btn-primary" id="add-page-btn">+ Kunden-Statusseite</button>` : ""}</div>
+    <div class="toolbar" style="margin-bottom:var(--space-4);"><span class="spacer"></span>${can("status.statusseiten") ? `<button class="btn btn-primary" id="add-page-btn">+ Kunden-Statusseite</button>` : ""}</div>
     <div id="pages-body"></div>
   `;
   // Locked monitors (this stack's own internal services, TLS-cert watches, the backup heartbeat)
   // never belong on a customer-facing page — offering them here would make it one accidental
   // checkbox away from exposing internal infrastructure to a customer.
   const selectableMonitors = monitorsData.monitors.filter((m) => !m.locked);
-  if (me.isAdmin) document.getElementById("add-page-btn").addEventListener("click", () => openPageDialog(selectableMonitors));
+  if (can("status.statusseiten")) document.getElementById("add-page-btn").addEventListener("click", () => openPageDialog(selectableMonitors));
   const body = document.getElementById("pages-body");
   if (pages.pages.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Keine Kunden-Statusseiten</h2><p>Eine öffentliche Seite zeigt nur freigegebene Monitore mit freundlichen Namen — ohne Anmeldung.</p></div>`;
@@ -1903,7 +1905,7 @@ async function renderPublicPages() {
     .map(
       (p) => `<div class="card card-sm" style="margin-bottom:var(--space-3);">
       <div class="toolbar"><strong>${escapeHtml(p.title)}</strong>${p.revoked ? `<span class="badge">widerrufen</span>` : `<span class="badge badge-ok">aktiv</span>`}<span class="muted">${escapeHtml(customerName(p.customerId) || "")}</span><span class="spacer"></span>
-        ${me.isAdmin ? `<button class="btn btn-sm page-logo-btn" data-id="${p.id}">Logo-Einstellungen</button><button class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button class="btn btn-sm page-delete-btn" data-id="${p.id}">Löschen</button>` : ""}
+        ${can("status.statusseiten") ? `<button class="btn btn-sm page-logo-btn" data-id="${p.id}">Logo-Einstellungen</button><button class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button class="btn btn-sm page-delete-btn" data-id="${p.id}">Löschen</button>` : ""}
       </div>
       <div style="margin-top:var(--space-2); max-width:420px;">${maskedFieldHtml(`page-url-${p.id}`, p.url, `Adresse der Statusseite „${p.title}"`)}</div>
       <p class="muted" style="margin-top:var(--space-2);">${p.monitors.length} Monitor(e) sichtbar · IT-Betrieb-Logo ${p.showOperatorLogo ? "an" : "aus"}</p>
@@ -1911,7 +1913,7 @@ async function renderPublicPages() {
     )
     .join("");
   wireMaskedFields(body);
-  if (me.isAdmin) {
+  if (can("status.statusseiten")) {
     body.querySelectorAll(".page-logo-btn").forEach((btn) =>
       btn.addEventListener("click", () => openPageLogoDialog(pages.pages.find((p) => String(p.id) === btn.dataset.id)))
     );
@@ -2167,6 +2169,7 @@ function handleHashNavigation() {
   try {
     me = await api("/api/me");
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
+    if (window.stackPerms) window.stackPerms.init(me);
   } catch {}
   // Kundenwechsel in der App-Shell setzt den Kundenfilter der Monitorliste (Vertrag 2.5).
   window.addEventListener("hashchange", handleHashNavigation);

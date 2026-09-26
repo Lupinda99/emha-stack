@@ -26,6 +26,7 @@ const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attentio
 const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
 const { sameOriginGuard } = require("./lib/sameOrigin");
+const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
@@ -309,6 +310,9 @@ function createApp() {
   const originGuard = sameOriginGuard();
   app.use((req, res, next) => (req.path.startsWith("/h/") ? next() : originGuard(req, res, next)));
   app.use(express.json({ limit: "256kb" }));
+  // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+  // allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
+  app.use(perms.middleware(PERM_RULES));
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
@@ -327,13 +331,22 @@ function createApp() {
       isAdmin: groups.includes("admins"),
     };
   }
+  // Admin ODER das passende Recht aus der Regeltabelle (lib/permissions.js hat es vor allen Routen
+  // geprüft und in req.permGranted vermerkt). Routen ohne Tabellenregel bleiben Admins vorbehalten.
   function requireAdmin(req, res, next) {
-    if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
+    if (!authUser(req).isAdmin && !req.permGranted) return res.status(403).json({ error: "Nur für Administratoren" });
     next();
   }
 
   branding.mountRoutes(app);
-  app.get("/api/me", (req, res) => res.json(authUser(req)));
+  app.get("/api/me", async (req, res, next) => {
+    try {
+      // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
+      res.json({ ...authUser(req), ...(await perms.summary(req)) });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Profil für das Assistent-Widget (Vertrag 2.4). status hat KEIN Assistent-Backend: es gibt
   // kein `/api/assistant/interpret`, und `OPTIONS` darauf wird bewusst nicht beantwortet — das
