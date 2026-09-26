@@ -673,12 +673,36 @@ function lcAgentRow(a, { select = true, extra = "" } = {}) {
   </tr>`;
 }
 
+// Mehrere Agenten für ein Gerät (P0-4, Migration 040): höchstens einer ist verknüpft, die übrigen
+// stehen als Konflikt daneben (bei der Registrierung erkannt, wiederhergestellt oder von der
+// Migration gelöst). Entscheidung: der neue ersetzt den bisherigen, oder der überzählige geht
+// außer Betrieb (Sammelaktion oben).
+function lcDeviceGroup(g, { may, mayLink }) {
+  const deviceName = g.agents[0] && g.agents[0].device_name ? g.agents[0].device_name : `Gerät #${g.value}`;
+  const linked = g.agents.find((a) => String(a.general_device_id) === String(g.value));
+  return `
+    <h3 style="margin:var(--space-3) 0 var(--space-1);">Mehrere Agenten für „${escapeHtml(deviceName)}“</h3>
+    <p class="muted" style="margin:0 0 var(--space-2); font-size:var(--fs-sm);">Meist neue Hardware oder ein neu aufgesetzter Rechner. Nur ein aktiver Agent kann am Gerät hängen${linked ? ` — heute „${escapeHtml(linked.hostname)}“` : ""}. „Ersetzen“ nimmt den bisherigen außer Betrieb und übernimmt Gerät und Identität.</p>
+    <div class="table-scroll"><table class="data-table is-cards">
+      <thead><tr>${may ? `<th class="select-cell"><span class="sr-only">Auswahl</span></th>` : ""}<th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Zuletzt gesehen</th><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Am Gerät</th></tr></thead>
+      <tbody>${g.agents.map((a) => {
+        const isLinked = String(a.general_device_id) === String(g.value);
+        const canReplace = mayLink && !isLinked && (a.status === "active" || a.status === "quarantined");
+        return lcAgentRow(a, {
+          select: may,
+          extra: `<td data-label="Am Gerät">${isLinked ? rmmStatusBadge("ok", "verknüpft")
+            : `${rmmStatusBadge("warn", "nicht verknüpft")}${canReplace ? ` <button type="button" class="btn btn-ghost btn-sm" data-replace-agent="${a.id}" data-device="${escapeHtml(String(g.value))}">Ersetzen …</button>` : ""}`}</td>`,
+        });
+      }).join("")}</tbody></table></div>`;
+}
+
 async function renderRmmAgentLifecycle(query) {
   view.innerHTML = loadingHtml("Lädt Agenten …");
   setHeaderPath(["RMM", "#/rmm"], "Agent-Lebenszyklus");
   const days = query && ["90", "180"].includes(query.get("tage")) ? query.get("tage") : "30";
   const data = await api(`/api/rmm/agents/lifecycle?days=${days}`);
   const may = can("rmm.agent.revoke");
+  const mayLink = can("rmm.agent.link");
   const soon = (p) => p.expires_at && new Date(p.expires_at).getTime() < Date.now() + 14 * 86400000;
   view.innerHTML = `
     <div class="view-header">
@@ -700,7 +724,7 @@ async function renderRmmAgentLifecycle(query) {
     </section>
     <section class="card" data-fold="lc-dup" style="margin-top:var(--space-4);">
       <h2>Dubletten</h2>
-      ${data.duplicates.length ? data.duplicates.map((g) => `
+      ${data.duplicates.length ? data.duplicates.map((g) => g.kind === "device" ? lcDeviceGroup(g, { may, mayLink }) : `
         <h3 style="margin:var(--space-3) 0 var(--space-1);">${g.kind === "machine_guid" ? "Gleiche MachineGuid" : "Gleiche SMBIOS-UUID"} <span class="muted mono" style="font-size:var(--fs-xs);">${escapeHtml(g.value)}</span></h3>
         <p class="muted" style="margin:0 0 var(--space-2); font-size:var(--fs-sm);">${g.kind === "machine_guid" ? "Meist ein geklontes Image ohne Sysprep — jeder Klon braucht eine eigene MachineGuid." : "Dieselbe Hardware ist mehrfach registriert, z. B. nach einer Neuinstallation."} Der zuletzt gesehene steht oben.</p>
         <div class="table-scroll"><table class="data-table is-cards">
@@ -759,8 +783,23 @@ async function renderRmmAgentLifecycle(query) {
     } catch (err) { stackDialog.error(err.message); }
   });
   view.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
-    try { await api(`/api/rmm/agents/${b.dataset.restore}/restore`, { method: "POST" }); stackDialog.notice("Wiederhergestellt — der Agent steht in Quarantäne, bis er freigegeben wird."); renderRmmAgentLifecycle(query); }
-    catch (err) { stackDialog.error(err.message); }
+    try {
+      const out = await api(`/api/rmm/agents/${b.dataset.restore}/restore`, { method: "POST" });
+      stackDialog.notice(out && out.unlinked
+        ? "Wiederhergestellt — in Quarantäne und ohne Gerät, weil dort inzwischen ein anderer aktiver Agent hängt. Er steht jetzt unter Dubletten."
+        : "Wiederhergestellt — der Agent steht in Quarantäne, bis er freigegeben wird.");
+      renderRmmAgentLifecycle(query);
+    } catch (err) { stackDialog.error(err.message); }
+  }));
+  // P0-4: ein Konflikt-Agent übernimmt das Gerät (der bisherige geht außer Betrieb).
+  view.querySelectorAll("[data-replace-agent]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try {
+      if (await linkAgentToDevice(b.dataset.replaceAgent, b.dataset.device)) {
+        stackDialog.notice("Zugeordnet — der bisherige Agent liegt im Papierkorb.");
+        renderRmmAgentLifecycle(query);
+      } else b.disabled = false;
+    } catch (err) { b.disabled = false; stackDialog.error(err.message); }
   }));
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
 }
