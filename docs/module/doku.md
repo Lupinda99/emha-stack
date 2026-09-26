@@ -446,7 +446,20 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   offline (> 30 min still, nur Server-Rollen via `commandGuard.isServerAgent` oder seit der
   Installation nie gemeldet, 15 min Karenz). Ab 2 Geräten UND 10 % → Halt `source = 'gate'` für
   den Kunden + Alarm `kind = 'patch-gate'`; bei ≥ 2 Kunden zusätzlich Halt für alle. Nach dem
-  Aufheben zählen nur Installationen danach.
+  Aufheben zählen nur Installationen danach. Fehlalarm-Schutz (Re-Audit R1, N5/N6): `tick()`
+  bekommt `intakeState` (server.js: `rmmMonitor.intakeState()`); `intakeGuard.judgeHold()` →
+  `startup`/`gap`/`grace` = gar nicht urteilen (`{ held: 0, skipped }`). Je Gerät
+  `intakeGuard.guardFor()`: `{since}` → Stille zählt ab dort, `{hold}` (Standort still) → Offline
+  unbekannt. `maintenance.windowsForDevices()`: berührt ein Wartungsfenster die Zeit seit der
+  Installation, ist das Alarm-Signal blind. Geräte ohne Befund mit blindem Signal zählen als
+  `stats.unknown`, nicht in `considered` (`gateText` nennt sie).
+- **Hängende Installationen** (Re-Audit R1, N7; `patch-engine.releaseStuckInstalls()`, zu Beginn
+  jedes Patch-Takts): `rmm_device_patches.status = 'installing'` ohne offenen `PATCH_INSTALL` des
+  Agenten (älter als 2 min beendet) → nie zugestellt (abgelaufen/storniert) `detected`, Versuch
+  zurück; zugestellt und ohne Ergebnis `failed` (Versuch zählt, `last_attempt_at` bleibt — kein
+  Tor-Befund); beendet mit Ergebnis, das nicht ankam, `detected`. Grund in `last_result`. Deckt alle
+  Ablauf- und Stornopfade (expireStaleCommands, Poll, Abbrechen, Token-Widerruf, außer Betrieb,
+  Kunde abbauen) an einer Stelle; Migration 046 zieht den Altbestand nach.
 - **Beobachtungszeit** (`soakAllows`, `ringInfoByCustomer`, `canInstall`): Ringe je Kunde; Ring n > 0
   installiert erst, wenn der nächstniedrigere Ring mit Geräten, die das Update installieren
   KÖNNEN (freigegeben, Richtlinie installiert, nicht zurückgehalten, < 3 Fehlversuche, Kontakt in
@@ -518,7 +531,13 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
   `…/:id/end`, `deviceIds` für viele Geräte). `runChecks()` schreibt den Zustand weiter, lässt
   aber `open`/`reopen`/Eskalation/Behebung aus (`heldByMaintenance`); `lib/alert-notifier.js`
   schweigt für offene Alarme von Geräten in Wartung. „Alle Geräte“, Alarmliste und Geräteakte
-  zeigen „‖ Wartung“.
+  zeigen „‖ Wartung“. **Immer melden** (Re-Audit R1, N1/N2, Migration 046):
+  `rmm_checks.ignore_maintenance` (`checks.alwaysReports`) öffnet auch in Wartung (keine
+  Eskalation, keine Behebung); gesetzt von „Vorlage anwenden“ für `security`/`backup` und
+  `defender_off`/`firewall_off` (`checks.templateAlwaysReports`), Vorgabe beim Anlegen dieser zwei
+  Arten, Schalter im Check-Formular. `alert-notifier.mutedByMaintenance()`: nicht stumm für
+  `kind IN ('incident','help')` und Checks mit dem Flag. Hilfe-Anfragen tragen jetzt
+  `rmm_alerts.kind = 'help'` (`agent-extras.js`). Wartungsdialog und -seite sagen das.
 - **Checks** (`public/rmm-checks-ui.js`, ersetzt die JSON-Eingabe): `checks.PARAM_FIELDS`
   beschreibt die Felder, Geltungsbereich `rmm_checks.scope_role` (Rolle aus `policies.ROLES` oder
   `any-server`/`any-workstation`), `scope_group_id`, `scope_location_id` (ohne Fremdschlüssel:
