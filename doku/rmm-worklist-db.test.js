@@ -39,6 +39,9 @@ if (!enabled) {
       pool: db.pool, requirePermission: () => true, hasPermission: () => true,
       logAudit, currentUser: () => "tester", isAdminReq: () => true,
     });
+    require("./jobs-routes").register(app, {
+      pool: db.pool, requirePermission: () => true, hasPermission: () => true, logAudit, currentUser: () => "tester",
+    });
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -63,8 +66,8 @@ if (!enabled) {
     const d = (await q(`INSERT INTO general_devices (customer_id, name, geraetetyp, os, location_id) VALUES ($1, $2, 'Client', $3, $4) RETURNING id`,
       [customerId, name, extra.os || "Windows 11 Pro", extra.locationId || null])).rows[0].id;
     const agentId = (await q(
-      `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, service_mode, last_seen_at, last_heartbeat_at, os, role)
-       VALUES ($1, $2, $3, $4, 'active', true, now(), now(), $5, $6) RETURNING id`,
+      `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, service_mode, last_seen_at, last_heartbeat_at, os, role, agent_version)
+       VALUES ($1, $2, $3, $4, 'active', true, now(), now(), $5, $6, '2.6.0') RETURNING id`,
       [customerId, d, name, `wl-hash-${seq}`, extra.os || "Windows 11 Pro", extra.role || ""])).rows[0].id;
     return { id: d, agentId };
   }
@@ -182,6 +185,15 @@ if (!enabled) {
     const out = await call("POST", "/api/rmm/maintenance", { deviceIds: [a.id, b.id], until: new Date(Date.now() + 3600000).toISOString() });
     assert.equal(out.body.created, 2);
     assert.equal((await call("POST", "/api/rmm/maintenance", { deviceIds: [999999], hours: 1 })).status, 404);
+    // "Alle Geräte" markiert die Geräte in Wartung und liefert die Agent-ID für Sammelaktionen (R3).
+    const { queryDeviceFileItemsAllCustomers } = require("./device-file-routes");
+    const list = await queryDeviceFileItemsAllCustomers(db.pool, { customer: c });
+    assert.deepEqual(list.items.map((i) => [i.name, i.inMaintenance, i.agentId]), [["PC-V1", true, a.agentId], ["PC-V2", true, b.agentId]]);
+    // Geräterolle für viele Agenten ("Richtlinie zuweisen").
+    const role = await call("POST", "/api/rmm/agents/role", { agentIds: [a.agentId, b.agentId], role: "windows-notebook" });
+    assert.equal(role.body.updated, 2);
+    assert.equal((await call("POST", "/api/rmm/agents/role", { agentIds: [a.agentId], role: "toaster" })).status, 400);
+    assert.deepEqual((await q(`SELECT DISTINCT role FROM rmm_agents WHERE id = ANY($1::int[])`, [[a.agentId, b.agentId]])).rows.map((r) => r.role), ["windows-notebook"]);
   });
 
   test("Check-Geltungsbereich Rolle, Ausnahme je Gerät, eigene Schwelle, Treffer-Zahl", async () => {
@@ -257,6 +269,68 @@ if (!enabled) {
     assert.ok(week.body.points.length >= 6, "Stundenwerte plus die jüngsten Rohwerte");
     assert.equal(typeof week.body.forecast.diskFullDays, "number");
     assert.equal((await call("GET", `/api/devices/999999/metrics`)).status, 404);
+  });
+
+  // --- R9: stufenweise Ausrollung, Abbrechen, Fehlgeschlagene erneut ---------------------------
+  const jobEngine = require("./job-engine");
+  const runTargets = (runId) => q(`SELECT agent_id, status, detail FROM rmm_job_run_targets WHERE run_id = $1 ORDER BY hostname`, [runId]).then((r) => r.rows);
+  async function finishCommands(runId, status) {
+    await q(`UPDATE rmm_commands SET status = $2, finished_at = now() WHERE job_run_id = $1 AND status IN ('queued', 'delivered', 'running')`, [runId, status]);
+    await jobEngine.tick(db.pool, { logAudit });
+  }
+
+  test("Stufenweise Ausrollung: erst die Testgruppe, Rest wartet; Freigabe von Hand; Abbrechen zieht wartende Befehle zurück", async () => {
+    const c = await customer("Rollout GmbH");
+    const devs = [];
+    for (const n of ["A", "B", "C", "D"]) devs.push(await device(c, `PC-ROLL-${n}`));
+    const r = await call("POST", "/api/rmm/mass-action", {
+      type: "RUN_METRICS", params: {}, customerId: c, target: { agentIds: devs.map((d) => d.agentId) },
+      rollout: { testCount: 1, maxFailPercent: 0 },
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    let t = await runTargets(r.body.runId);
+    assert.deepEqual(t.map((x) => x.status), ["running", "held", "held", "held"], "PC-ROLL-A ist die Testgruppe");
+    await finishCommands(r.body.runId, "success");
+    const run = (await q(`SELECT rollout, finished_at FROM rmm_job_runs WHERE id = $1`, [r.body.runId])).rows[0];
+    assert.equal(run.rollout.waiting, true, "ohne auto wartet der Lauf auf die Freigabe");
+    assert.equal(run.finished_at, null);
+    const rel = await call("POST", `/api/rmm/job-runs/${r.body.runId}/release`);
+    assert.equal(rel.body.released, 3);
+    t = await runTargets(r.body.runId);
+    assert.deepEqual(t.map((x) => x.status), ["success", "running", "running", "running"]);
+    const cancel = await call("POST", `/api/rmm/job-runs/${r.body.runId}/cancel`);
+    assert.equal(cancel.status, 200);
+    assert.equal(cancel.body.withdrawn, 3);
+    t = await runTargets(r.body.runId);
+    assert.deepEqual(t.map((x) => x.status), ["success", "cancelled", "cancelled", "cancelled"]);
+    assert.ok((await q(`SELECT finished_at FROM rmm_job_runs WHERE id = $1`, [r.body.runId])).rows[0].finished_at, "abgebrochen = fertig");
+    assert.equal((await call("POST", `/api/rmm/job-runs/${r.body.runId}/cancel`)).status, 409);
+    assert.equal((await call("POST", "/api/rmm/mass-action", { type: "RUN_METRICS", params: {}, customerId: c, target: { agentIds: [devs[0].agentId] }, rollout: { testCount: 0 } })).status, 400);
+  });
+
+  test("Stufenweise Ausrollung: zu viele Fehler in der Testgruppe stoppen den Rest; Fehlgeschlagene erneut nur für diese", async () => {
+    const c = await customer("Stopp GmbH");
+    const devs = [];
+    for (const n of ["A", "B", "C"]) devs.push(await device(c, `PC-STOP-${n}`));
+    const r = await call("POST", "/api/rmm/mass-action", {
+      type: "RUN_METRICS", params: {}, customerId: c, target: { agentIds: devs.map((d) => d.agentId) },
+      rollout: { testCount: 1, maxFailPercent: 0, auto: true },
+    });
+    await finishCommands(r.body.runId, "failed");
+    const t = await runTargets(r.body.runId);
+    assert.deepEqual(t.map((x) => x.status), ["failed", "cancelled", "cancelled"]);
+    assert.match(t[1].detail, /gestoppt: 100 %/);
+    const run = (await q(`SELECT rollout, finished_at FROM rmm_job_runs WHERE id = $1`, [r.body.runId])).rows[0];
+    assert.equal(run.rollout.stage, "stopped");
+    assert.ok(run.finished_at);
+    const retry = await call("POST", `/api/rmm/job-runs/${r.body.runId}/retry`);
+    assert.equal(retry.status, 200, JSON.stringify(retry.body));
+    assert.equal(retry.body.targets, 1, "nur das fehlgeschlagene Gerät");
+    assert.equal((await q(`SELECT retry_of, trigger FROM rmm_job_runs WHERE id = $1`, [retry.body.runId])).rows[0].retry_of, r.body.runId);
+    assert.equal((await call("POST", `/api/rmm/job-runs/${retry.body.runId}/retry`)).status, 409, "läuft noch");
+    const list = await call("GET", "/api/rmm/job-runs?state=open&limit=5");
+    assert.ok(list.body.items.some((x) => x.id === retry.body.runId));
+    assert.ok(list.body.total >= 1);
   });
 
   test("Vorlage anwenden: legt an, zweimal anwenden legt nichts doppelt an", async () => {

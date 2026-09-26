@@ -541,6 +541,27 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     res.json({ created: created.length, skipped: tpl.checks.length - created.length });
   });
 
+  // --- Geräterolle für viele Agenten (R3, Mehrfachauswahl in "Alle Geräte") ----------------------
+  // Die Rolle entscheidet, welche Rollen-Richtlinie gilt ("Richtlinie zuweisen"). Leer = wieder
+  // automatisch ableiten. Dieselbe Prüfung wie PUT /api/agents/:id/role, je Agent ein Audit.
+  app.post("/api/rmm/agents/role", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.policies.edit")) return;
+    const role = String(req.body?.role || "");
+    if (role && !policies.ROLES[role]) return res.status(400).json({ error: "Unbekannte Geräterolle." });
+    const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return res.status(400).json({ error: "Keine Geräte mit Agent gewählt." });
+    if (ids.length > 1000) return res.status(400).json({ error: "Höchstens 1000 Geräte auf einmal." });
+    const { rows } = await pool.query(
+      `UPDATE rmm_agents SET role = $1 WHERE id = ANY($2::int[]) AND status <> 'revoked' AND ${alive("customer_id")}
+       RETURNING id, customer_id, hostname, general_device_id`, [role, ids]);
+    for (const a of rows) {
+      await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_agents", entityName: a.hostname, action: "role-set",
+        agentId: a.id, deviceId: a.general_device_id || undefined, actor: currentUser(req),
+        detail: role ? `Geräterolle ausdrücklich: ${policies.ROLES[role]} (Sammelaktion)` : "Geräterolle wieder automatisch (Sammelaktion)" });
+    }
+    res.json({ updated: rows.length, skipped: ids.length - rows.length, roles: policies.ROLES });
+  });
+
   // --- Leistungsverlauf je Gerät (R8) ----------------------------------------------------------
   // 24h: Rohwerte in 5-Minuten-Eimern. 7d/30d: Stundenwerte (rmm_device_metrics_hourly), für die
   // noch nicht verdichteten letzten Stunden aus den Rohwerten ergänzt. Dazu die Schwellen der
