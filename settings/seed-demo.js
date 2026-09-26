@@ -41,6 +41,20 @@ const { getDb, kvGet } = require("./lib/db");
 const { validateCompany, defaultHours } = require("./lib/validate");
 const { saveCompany } = require("./lib/company");
 const notify = require("./lib/notify");
+const { createDirectory } = require("./lib/directory");
+
+// Review-Befund M1: der Benutzername allein (a.schmidt/b.keller) beweist nicht, dass es wirklich
+// das Demo-Konto ist -- ein echter, gleichnamiger Mitarbeiter (Vor-/Nachname-Schema) koennte
+// denselben Benutzernamen in Authentik bekommen haben. Vor dem Schreiben wird deshalb über
+// lib/directory.js (derselbe Adapter wie fuer /api/internal/notify) bestätigt, dass die E-Mail zu
+// einer der bekannten Platzhalter-Domains gehört (RFC 2606: .invalid/.example/.test bzw.
+// example.com/net/org -- genau das Muster aus der Authentik-Attrappe lib/authentik/fake.js,
+// "a.schmidt@example.invalid"). Fehlt die Bestätigung (Verzeichnis nicht erreichbar, Konto
+// unbekannt, echte Domain), wird NICHTS geschrieben, nur ein Hinweis ausgegeben.
+function isDemoEmailDomain(email) {
+  const domain = String(email || "").split("@")[1] || "";
+  return /\.(invalid|example|test)$/i.test(domain) || /^example\.(com|net|org)$/i.test(domain);
+}
 
 // Zwei Demo-Mitarbeiter (dieselben wie in tickets/seed-demo.js), bewusst gegensaetzlich gewaehlt
 // ("abwechslungsreich"): a.schmidt will bei Alarmen zusaetzlich Mail (beide Ereignisse stehen im
@@ -100,13 +114,21 @@ function seedCompany(db) {
 // der beiden Ereignisse betroffen ist. Nutzt dieselbe Validierung/denselben Schreibweg wie die
 // echte Route (server.js: notify.validatePrefChanges(req.body, { allowNull: true }) gefolgt von
 // notify.setPrefs()).
-function seedNotifications(db) {
+async function seedNotifications(db) {
+  const directory = createDirectory();
   let done = 0;
   let skipped = 0;
   for (const def of DEMO_NOTIFICATIONS) {
     const existing = notify.prefsOf(db, def.username, "mail");
     if (Object.keys(def.changes).some((event) => event in existing)) {
       console.log(`Benachrichtigungen „${def.username}“: mindestens ein Demo-Ereignis hat schon eine eigene Wahl -- nichts geändert.`);
+      skipped++;
+      continue;
+    }
+    // Review-Befund M1: erst bestätigen, dass es wirklich das Demo-Konto ist, dann schreiben.
+    const dirUser = await directory.user(def.username);
+    if (!dirUser || !isDemoEmailDomain(dirUser.email)) {
+      console.log(`Benachrichtigungen „${def.username}“: in Authentik kein erkennbares Demo-Konto (unbekannt, nicht erreichbar oder echte E-Mail-Domain) — echtes Konto bleibt unangetastet.`);
       skipped++;
       continue;
     }
@@ -164,7 +186,7 @@ async function seedM365(db) {
 (async () => {
   const db = getDb();
   let code = seedCompany(db);
-  code = seedNotifications(db) || code;
+  code = (await seedNotifications(db)) || code;
   if (withM365) code = (await seedM365(db)) || code;
   process.exit(code);
 })().catch((err) => {

@@ -22,6 +22,20 @@
 // Aufruf im Container: `node seed-demo.js` (bzw. `docker compose exec profile node seed-demo.js`)
 
 const { validateProfileBody } = require("./lib/app");
+const { createSettingsClient } = require("./lib/settings-client");
+
+// Review-Befund M1: der Benutzername allein (a.schmidt/b.keller) beweist nicht, dass es wirklich
+// das Demo-Konto ist -- ein echter, gleichnamiger Mitarbeiter (Vor-/Nachname-Schema) koennte
+// denselben Benutzernamen in Authentik bekommen haben. Vor dem Schreiben wird deshalb über
+// settings (dieselbe Authentik-Abfrage wie lib/directory-sync.js) bestätigt, dass die E-Mail zu
+// einer der bekannten Platzhalter-Domains gehört (RFC 2606: .invalid/.example/.test bzw.
+// example.com/net/org -- genau das Muster aus der Authentik-Attrappe settings/lib/authentik/
+// fake.js, "a.schmidt@example.invalid"). Fehlt die Bestätigung (Verzeichnis nicht erreichbar,
+// Konto unbekannt, echte Domain), wird NICHTS geschrieben, nur ein Hinweis ausgegeben.
+function isDemoEmailDomain(email) {
+  const domain = String(email || "").split("@")[1] || "";
+  return /\.(invalid|example|test)$/i.test(domain) || /^example\.(com|net|org)$/i.test(domain);
+}
 
 const HELP = `Demo-Seed für profile
 
@@ -101,6 +115,9 @@ function dryRunReport(defs) {
     const abwesend = def.body.abwesendVon ? `Abwesenheit ${def.body.abwesendVon} – ${def.body.abwesendBis} (Vertretung ${def.body.vertreter})` : "keine Abwesenheit";
     lines.push(`  würde angelegt: ${def.username} (${def.anzeigeName}) — ${def.body.ort}, ${abwesend}`);
   }
+  lines.push("");
+  lines.push("  Hinweis: der echte Lauf bestätigt zusätzlich über settings/Authentik, dass es wirklich");
+  lines.push("  Demo-Konten sind (E-Mail-Domain) -- --dry-run prüft das nicht (bleibt offline).");
   return lines.join("\n");
 }
 
@@ -114,6 +131,11 @@ async function run() {
     password: process.env.PGPASSWORD,
     database: process.env.PGDATABASE || "profile",
   });
+  const settingsClient = createSettingsClient();
+  const dirResult = await settingsClient.users();
+  const directory = dirResult.ok && dirResult.data && Array.isArray(dirResult.data.users)
+    ? new Map(dirResult.data.users.filter((u) => u && u.username).map((u) => [u.username, u]))
+    : null;
 
   let created = 0;
   let skipped = 0;
@@ -125,6 +147,18 @@ async function run() {
         skipped++;
         continue;
       }
+      // Review-Befund M1: erst bestätigen, dass es wirklich das Demo-Konto ist, dann schreiben.
+      if (!directory) {
+        console.log(`übersprungen: "${def.username}" — Authentik-Verzeichnis (über settings) nicht erreichbar, kann nicht als Demo-Konto bestätigt werden.`);
+        skipped++;
+        continue;
+      }
+      const dirUser = directory.get(def.username);
+      if (!dirUser || !isDemoEmailDomain(dirUser.email)) {
+        console.log(`übersprungen: "${def.username}" ist in Authentik kein erkennbares Demo-Konto (unbekannt oder echte E-Mail-Domain) — echtes Konto bleibt unangetastet.`);
+        skipped++;
+        continue;
+      }
       const values = buildRow(def);
       await pool.query(
         `INSERT INTO user_profiles (authentik_username, strasse, plz, ort, telefon, mobil, signatur_freigabe, notfall_freigabe,
@@ -133,7 +167,7 @@ async function run() {
         [
           def.username, values.strasse, values.plz, values.ort, values.telefon, values.mobil,
           values.signaturFreigabe, values.notfallFreigabe, values.abwesendVon, values.abwesendBis, values.vertreter,
-          def.anzeigeName, def.email,
+          dirUser.name || def.anzeigeName, dirUser.email,
         ]
       );
       console.log(`angelegt: "${def.username}" (${def.anzeigeName})`);
