@@ -1,9 +1,16 @@
 /* profile.emha.app — nur was es ausschließlich hier gibt.
-   Seitenrahmen, Karte, Überschriften, .field/.field-row, Eingabefelder, <hr>
-   und die Schaltflächen kommen aus shared/tokens.css.
+   Seitenrahmen, Karte, Überschriften, .field/.field-row/.field-group, Eingabefelder, .facts,
+   .callout, .data-table, .check/.switch-line und die Schaltflächen kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
 :root { --page-max: var(--w-form); }
+
+/* Abstand zwischen den Karten von „Mein Konto". */
+main > .card + .card { margin-top: var(--space-5); }
+
+/* Sprungleiste zu den Abschnitten: schlichte Textlinks, auf dem Handy umbrechend. */
+.konto-nav { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-4); font-size: var(--fs-sm); }
+.card[id] { scroll-margin-top: var(--space-6); }
 
 /* Ein Wert, den man hier nicht ändern kann (kommt aus der Anmeldung). Er steht
    bewusst ohne Feldrahmen da: ein deaktiviertes Eingabefeld sähe aus, als wäre
@@ -20,7 +27,23 @@
   font-weight: var(--fw-normal);
 }
 
+.consent { margin-top: var(--space-4); }
+.consent .hint { margin: var(--space-1) 0 var(--space-3); }
+
 .actions { margin-top: var(--space-5); display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+#absence-now { margin: var(--space-3) 0; }
+
+/* Ereignistabelle der Benachrichtigungen (wie in settings „Mein Konto"). */
+.notify-table .group-row th {
+  background: var(--surface-subtle);
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--text-secondary);
+}
+.state-word { min-width: 2.2em; display: inline-block; }
+.notify-table td { vertical-align: middle; }
+.notify-table td + td { white-space: nowrap; }
 
 .vcard-qr {
   display: block;
@@ -40,4 +63,8 @@
   .vcard-print { display: flex; align-items: center; gap: 8mm; padding: 10mm; }
   .vcard-print img { width: 30mm; height: 30mm; }
   .vp-name { font-weight: 700; font-size: 13pt; }
+}
+
+@media (max-width: 640px) {
+  .notify-table td + td { white-space: normal; }
 }
