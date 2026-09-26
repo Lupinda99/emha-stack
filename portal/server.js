@@ -591,11 +591,15 @@ function createApp(options = {}) {
   // ================================================================================================
   // Branding (Spec §6.5): sitzungsgebundene Pfade, KEIN Pfad-Parameter für die Kundenkennung --
   // die kommt ausschließlich aus der eigenen Sitzung, sonst ließe sich jedes Kundenlogo erraten.
+  //
+  // Fehlt das Logo, gibt es 204 statt 404 (UX-Tiefe-Runde 2026-09-26): kein Fehler, nur nichts zum
+  // Zeigen -- 404 erzeugte bei jedem Laden unnötiges Konsolen-Rauschen. Das <img> bleibt `hidden`,
+  // bis `load` feuert (siehe anmelden.js/login.js bzw. common.js).
   // ================================================================================================
 
   app.get("/logo/it", async (req, res) => {
     const logo = await branding.companyLogo();
-    if (!logo) return res.status(404).end();
+    if (!logo) return res.status(204).end();
     res.set("Content-Type", logo.type);
     res.set("Cache-Control", "private, max-age=300");
     res.set("X-Content-Type-Options", "nosniff");
@@ -604,7 +608,7 @@ function createApp(options = {}) {
 
   app.get("/logo/kunde", requireSession, async (req, res) => {
     const logo = await customersClient.customerLogo(req.portalSession.customer_id);
-    if (!logo.ok) return res.status(404).end();
+    if (!logo.ok) return res.status(204).end();
     res.set("Content-Type", logo.contentType);
     res.set("Cache-Control", "private, max-age=300");
     res.set("X-Content-Type-Options", "nosniff");
