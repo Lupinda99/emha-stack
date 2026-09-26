@@ -62,7 +62,17 @@ const MODULES = [
   { slug: "convert", label: "Umwandeln", group: "toolbox", authGroup: "tool-convert", policy: "group", customerAware: false, capabilities: [] },
   { slug: "labels", label: "Etiketten", group: "toolbox", authGroup: "tool-labels", policy: "open", customerAware: true, capabilities: [] },
   { slug: "go", label: "Kampagnen", group: "toolbox", authGroup: "tool-go", policy: "group", customerAware: true, capabilities: ["summary", "attention", "search"] },
-  { slug: "sites", label: "Websites", group: "toolbox", authGroup: "tool-sites", policy: "group", customerAware: false, capabilities: [] },
+  // attention (Tiefe-Audit T2, T-S2): eine Karte je Website mit gescheitertem Kontaktformular-
+  // Versand -- vorher nur ein Badge in der zugeklappten "Verwalten"-Zeile in sites-admin, unbemerkt
+  // bis jemand die Seite ohnehin öffnet (Befund 4). Route: GET /api/internal/attention.
+  // `containerName`: es gibt KEINEN Docker-Dienst namens "sites" (docker-compose.yml kennt nur
+  // `sites-gateway` und `sites-admin`) -- ohne diese Angabe würde internalUrl() versuchen,
+  // `http://sites:3000` aufzulösen, was nie erreichbar ist. Der öffentliche Slug/die Nav-URL
+  // bleiben "sites" (https://sites.<domain> -- das ist sites-admin hinter Caddy); NUR der interne
+  // Fan-out-Aufruf (am Docker-Netz vorbei an Caddy) braucht den echten Dienstnamen. Die Route
+  // selbst liegt deshalb im Gateway (sites/lib/app.js), der ohnehin lesend/schreibend auf
+  // Registry und Postfach zugreift.
+  { slug: "sites", label: "Websites", group: "toolbox", authGroup: "tool-sites", policy: "group", customerAware: false, capabilities: ["attention"], containerName: "sites-gateway" },
   // profile hat keinen Blueprint-Eintrag: die Selbstauskunft steht jedem offen.
   { slug: "profile", label: "Mein Profil", group: "toolbox", authGroup: null, policy: "open", customerAware: false, capabilities: [] },
   // settings (2026-09-23): offen für alle (eigene Benachrichtigungen); Admin-Bereiche prüft die App.
@@ -155,8 +165,10 @@ function allowedSlugs(groups = []) {
 }
 
 // Interne Adresse im Docker-Netz `web` — nie über Caddy, nie mit TLS.
-function internalUrl(slug, pathname) {
-  return `http://${slug}:3000${pathname}`;
+// `host` ist der Docker-Dienstname -- normalerweise der Modul-Slug, aber nicht immer (siehe
+// `containerName` oben bei "sites"): der Aufrufer (fanout.js) reicht `mod.containerName || mod.slug`.
+function internalUrl(host, pathname) {
+  return `http://${host}:3000${pathname}`;
 }
 
 module.exports = {

@@ -287,7 +287,9 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
       results.push({ slug: mod.slug, label: mod.label, data: cached });
       return;
     }
-    const r = await callModule(mod.slug, typeof pathname === "function" ? pathname(mod) : pathname, { secret, actor, groups, timeoutMs, fetchImpl });
+    // `mod.containerName` überschreibt den Docker-Dienstnamen, wenn er vom Slug abweicht (siehe
+    // "sites" in modules.js -- es gibt keinen Dienst, der so heißt).
+    const r = await callModule(mod.containerName || mod.slug, typeof pathname === "function" ? pathname(mod) : pathname, { secret, actor, groups, timeoutMs, fetchImpl });
     if (!r.ok) {
       if (r.reason === "unavailable" && cache) cache.markMissing(mod.slug, capability);
       if (r.reason === "timeout" && cache) cache.noteTimeout(mod.slug);
