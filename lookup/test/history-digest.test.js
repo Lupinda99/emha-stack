@@ -6,39 +6,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createHistoryStore } = require("../lib/history-store");
 const { createDigestSchedule, isDue, WEEK_MS } = require("../lib/digest-schedule");
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "lookup-a6-"));
-
-test("history-store: paralleles Anhängen verliert nichts, Kappung auf maxEntries, flush schreibt", async () => {
-  const file = path.join(tmpDir(), "history.json");
-  fs.writeFileSync(file, JSON.stringify([{ id: "alt" }]));
-  const store = createHistoryStore({ file, maxEntries: 5, debounceMs: 10_000 });
-  await Promise.all(Array.from({ length: 4 }, (_, i) => Promise.resolve().then(() => store.append({ id: `n${i}` }))));
-  assert.equal(store.all().length, 5);
-  assert.equal(store.all()[4].id, "alt");
-  store.append({ id: "n4" });
-  assert.equal(store.all().length, 5, "gekappt");
-  // Noch nicht geschrieben (Debounce), erst flush schreibt.
-  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).length, 1);
-  await store.flush();
-  const onDisk = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.deepEqual(onDisk.map((e) => e.id), ["n4", "n3", "n2", "n1", "n0"]);
-  assert.equal(store.find("n2").id, "n2");
-  assert.equal(store.find("fehlt"), null);
-});
-
-test("history-store: kaputte oder fehlende Datei ergibt leere Liste", async () => {
-  const dir = tmpDir();
-  const broken = path.join(dir, "broken.json");
-  fs.writeFileSync(broken, "{kaputt");
-  assert.deepEqual(createHistoryStore({ file: broken }).all(), []);
-  const missing = createHistoryStore({ file: path.join(dir, "fehlt.json"), debounceMs: 1 });
-  missing.append({ id: "x" });
-  await missing.flush();
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "fehlt.json"), "utf8"))[0].id, "x");
-});
 
 test("digest: isDue", () => {
   assert.equal(isDue(undefined, 1000), false);
@@ -82,11 +52,11 @@ test("Watchlist-UI: Bericht-Handler nur an .wl-report-btn, Entfernen mit stackDi
   assert.match(removeBlock, /stackDialog\.confirm\(/);
 });
 
-test("Server: Digest-Zeitplan persistiert, Verlauf über history-store, DELETE mit Papierkorb-Prüfung", () => {
+test("Server: Digest-Zeitplan persistiert, Verlauf in SQLite, DELETE mit Papierkorb-Prüfung", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
   assert.match(src, /createDigestSchedule\(\{ file: path\.join\(DATA_DIR, "digest-state\.json"\)/);
   assert.doesNotMatch(src, /setInterval\(\(\) => runWeeklyDigests\(\)/);
-  assert.match(src, /createHistoryStore\(\{ file: HISTORY_FILE/);
+  assert.match(src, /createHistoryDb\(\{ file: path\.join\(DATA_DIR, "lookup\.db"\)/);
   assert.doesNotMatch(src, /fs\.writeFileSync\(tmp, JSON\.stringify\(list\)\);\n  fs\.renameSync\(tmp, HISTORY_FILE\)/);
   assert.match(src, /app\.delete\("\/api\/watchlist\/:id", async \(req, res\) => \{[\s\S]{0,300}guardTrashedEntry\(req\.params\.id, res\)/);
   assert.match(src, /timeZone: "Europe\/Berlin"/);

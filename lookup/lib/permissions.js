@@ -12,6 +12,10 @@ const PERMS = require("./stack-perms");
 const ID = "[^/]+";
 const RULES = [
   [/^POST$/, new RegExp(`^/api/watchlist/${ID}/to-status$`), "lookup.nach-status"],
+  // L-1 (Tiefe-Paket lookup-go-tiefe): Massenübernahme der Watchlist und Übernahme aus den
+  // Ergebnisreitern (einzeln und als Stapel) legen ebenfalls Monitore in status an.
+  [/^POST$/, /^\/api\/watchlist\/to-status$/, "lookup.nach-status"],
+  [/^POST$/, /^\/api\/status-monitors(\/bulk)?$/, "lookup.nach-status"],
   // Alles andere, was die Watchlist ändert: aufnehmen, entfernen, neu prüfen, Bericht und künftige
   // Einstellungen je Eintrag.
   [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/watchlist(\/.*)?$/, "lookup.watchlist"],

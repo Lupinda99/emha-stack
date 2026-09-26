@@ -24,8 +24,10 @@ const PDFDocument = require("pdfkit");
 const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
 const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-guard");
-const { createStatusLink } = require("./lib/status-link");
-const { createHistoryStore } = require("./lib/history-store");
+const { createStatusLink, TRANSFER_TYPES, MAX_BULK: MAX_TRANSFER_BULK } = require("./lib/status-link");
+const { createHistoryDb } = require("./lib/history-db");
+const { resolveCheckCustomer } = require("./lib/check-context");
+const customerSummary = require("./lib/customer-summary");
 const { createDigestSchedule } = require("./lib/digest-schedule");
 const { createCustomersProxy } = require("./lib/customers-proxy");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
@@ -48,6 +50,38 @@ wrapRouteMethods(app);
 // localhost, never reachable from outside it) — registered before the internal-secret gate so
 // it does not need X-Internal-Auth. Reveals nothing but process liveness.
 app.get("/healthz", (req, res) => res.status(200).send("ok"));
+
+// --- Kundenakte (L-3) ---
+// Der Kundenstamm ruft GET /api/internal/customers/:centralId/summary direkt im Docker-Netz auf und
+// stempelt dabei CUSTOMERS_INTERNAL_SECRET, nicht lookups eigenes INTERNAL_SECRET — deshalb eine
+// eigene Sperre VOR der normalen (Muster go/routes/internal.js). Falsches Geheimnis, unbekannter
+// Kunde oder Kunde im Papierkorb: 404, nie 403.
+const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
+app.use("/api/internal", (req, res, next) => {
+  const got = Buffer.from(req.header("X-Internal-Auth") || "");
+  const want = Buffer.from(CUSTOMERS_SECRET);
+  if (want.length === 0 || got.length !== want.length || !nodeCrypto.timingSafeEqual(got, want)) {
+    return res.status(404).json({ error: "Nicht gefunden" });
+  }
+  next();
+});
+app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
+  const centralId = String(req.params.centralId || "").trim();
+  const known = await customersProxy.list();
+  if (!centralId || (known.available && !known.customers.some((c) => String(c.id) === centralId))) {
+    return res.status(404).json({ error: "Nicht gefunden" });
+  }
+  if ((await customersProxy.trashedIds()).has(centralId)) return res.status(404).json({ error: "Nicht gefunden" });
+  // Einträge, deren Kunde inzwischen in diesen zusammengeführt wurde, zählen mit.
+  const dir = await customersProxy.directory();
+  const endId = (id) => {
+    const hit = id && dir.names.get(String(id));
+    return hit ? hit.id : id ? String(id) : null;
+  };
+  const entries = readWatchlist().filter((e) => endId(e.customerCentralId) === centralId);
+  const stats = historyDb.customerStats(centralId, Date.now() - 30 * customerSummary.DAY_MS);
+  res.json(customerSummary.buildCustomerSummary({ centralId, entries, stats, baseUrl: process.env.PUBLIC_BASE_URL || `https://lookup.${DOMAIN}` }));
+});
 
 // --- Interne Aufruf-Sperre ---
 // Dieser Dienst hat keine eigene Anmeldung: er vertraut den X-Authentik-*-Headern, die Caddy
@@ -121,6 +155,17 @@ const customersProxy = createCustomersProxy({
 
 app.get("/api/customers", async (req, res) => {
   res.json(await customersProxy.list());
+});
+
+// Kundenkontext der Prüfungen (L-3, lib/check-context.js): die sieben Prüfungen, die im Verlauf
+// landen, nehmen optional `customerCentralId` mit. Geprüft wird VOR der Prüfung; unbekannt oder im
+// Papierkorb → 400. `req.checkCustomer` ist danach null oder { id, name } und geht an logHistory.
+const HISTORY_CHECK_ROUTES = ["/api/ssl", "/api/tls-deep", "/api/http-check", "/api/email-security", "/api/whois", "/api/blacklist", "/api/fullcheck"];
+app.post(HISTORY_CHECK_ROUTES, async (req, res, next) => {
+  const r = await resolveCheckCustomer(req.body, customersProxy);
+  if (!r.ok) return res.status(r.status).json({ error: r.error });
+  req.checkCustomer = r.customer;
+  next();
 });
 
 // Watchlist → dauerhafter Monitor in status (Paket F), siehe lib/status-link.js.
@@ -538,7 +583,7 @@ app.post("/api/ssl", async (req, res) => {
   // SNI must carry a name, never an IP literal — omitted when the user typed an address.
   const result = await checkSslAsync(ip, net.isIP(host) ? undefined : host, port, 5000);
   const responseBody = { host, port, ...result };
-  logHistory("ssl", host, currentUser(req), { port }, responseBody);
+  logHistory("ssl", host, currentUser(req), { port }, responseBody, req.checkCustomer);
   res.status(result.error ? 502 : 200).json(responseBody);
 });
 
@@ -722,7 +767,7 @@ app.post("/api/tls-deep", expensiveLimit, async (req, res) => {
     ocspStapled,
     issues,
   };
-  logHistory("tlsdeep", host, currentUser(req), { port }, responseBody);
+  logHistory("tlsdeep", host, currentUser(req), { port }, responseBody, req.checkCustomer);
   res.json(responseBody);
 });
 
@@ -890,7 +935,7 @@ app.post("/api/http-check", async (req, res) => {
   }
 
   const responseBody = { host, grade, chain: chain.hops, redirectsToHttps: chain.redirectsToHttps, final: chain.final, cookies, issues };
-  logHistory("httpcheck", host, currentUser(req), {}, responseBody);
+  logHistory("httpcheck", host, currentUser(req), {}, responseBody, req.checkCustomer);
   res.json(responseBody);
 });
 
@@ -1055,7 +1100,7 @@ app.post("/api/email-security", async (req, res) => {
   const mx = { records: mxList, starttls, status: mxStatus, recommendation: mxRecommendation, issues: [] };
 
   const responseBody = { host, spf, dkim, dmarc, mtaSts, tlsRpt, bimi, mx };
-  logHistory("emailsec", host, currentUser(req), { selector: customSelector || null }, responseBody);
+  logHistory("emailsec", host, currentUser(req), { selector: customSelector || null }, responseBody, req.checkCustomer);
   res.json(responseBody);
 });
 
@@ -1162,7 +1207,7 @@ app.post("/api/whois", expensiveLimit, async (req, res) => {
   try {
     const raw = await checkWhoisAsync(host);
     const responseBody = { host, raw: raw.slice(0, 8000) };
-    logHistory("whois", host, currentUser(req), {}, responseBody);
+    logHistory("whois", host, currentUser(req), {}, responseBody, req.checkCustomer);
     res.json(responseBody);
   } catch (err) {
     res.status(502).json({ error: err.message || "Whois-Abfrage fehlgeschlagen" });
@@ -1202,7 +1247,7 @@ app.post("/api/blacklist", expensiveLimit, async (req, res) => {
   try {
     const { ip, results } = await checkBlacklistsAsync(host);
     const responseBody = { host, ip, results };
-    logHistory("blacklist", host, currentUser(req), {}, responseBody);
+    logHistory("blacklist", host, currentUser(req), {}, responseBody, req.checkCustomer);
     res.json(responseBody);
   } catch (err) {
     res.status(502).json({ error: err.message || "Blacklist-Prüfung fehlgeschlagen (Host nicht auflösbar?)" });
@@ -1305,7 +1350,7 @@ app.post("/api/fullcheck", expensiveLimit, async (req, res) => {
     throw err;
   }
   const responseBody = await runFullCheck(host, ip);
-  logHistory("full", host, currentUser(req), {}, responseBody);
+  logHistory("full", host, currentUser(req), {}, responseBody, req.checkCustomer);
   res.json(responseBody);
 });
 
@@ -1535,21 +1580,108 @@ app.post("/api/watchlist/:id/recheck", async (req, res) => {
 // „Dauerhaft überwachen": legt in status einen Zertifikats- bzw. Domain-Monitor an. Nur für
 // Admins, weil status Monitore ebenfalls nur von Admins anlegen lässt. Die Monitor-Kennung wird
 // am Eintrag vermerkt, damit die Liste danach „In status überwacht" zeigt.
+// L-1 (Tiefe-Paket lookup-go-tiefe): nach der Übernahme prüft lookup den Eintrag NICHT mehr selbst
+// (Stundenlauf und Wochenbericht überspringen ihn, siehe skipForRuns) — keine Doppelüberwachung.
+// Stand „Ticket bei Befund“ geht als „Ticket anlegen“ an den Monitor; noch gemeldete Befunde aus
+// lookup gehen als erledigt an tickets, weitere Meldungen kommen von status.
+async function transferEntry(id) {
+  const entry = readWatchlist().find((e) => e.id === id);
+  if (!entry) return { ok: false, status: 404, error: "Nicht gefunden" };
+  const result = await statusLink.createMonitor({
+    host: entry.host,
+    type: entry.type || "ssl",
+    customerCentralId: entry.customerCentralId,
+    createTicket: !!entry.ticketOnFinding,
+  });
+  if (!result.ok) return { ok: false, status: 502, error: result.error };
+  // Unter ticketLock und frisch gelesen: ein Hintergrundlauf während des Aufrufs bleibt erhalten.
+  await ticketLock(async () => {
+    const cur = readWatchlist().find((e) => e.id === id);
+    if (!cur) return;
+    let alerts = cur.ticketAlerts;
+    if (cur.ticketOnFinding) {
+      const checked = await watchTickets.process({ ...cur }, { disable: true, reason: "In status übernommen — weitere Meldungen kommen vom Monitor in status." });
+      alerts = checked.ticketAlerts;
+    }
+    const list = readWatchlist();
+    const found = list.find((e) => e.id === id);
+    if (!found) return;
+    found.statusMonitorId = result.monitor.id;
+    found.statusTransferredAt = new Date().toISOString();
+    found.ticketOnFinding = false;
+    if (alerts) found.ticketAlerts = alerts;
+    saveWatchlist(list);
+  });
+  return { ok: true, monitor: result.monitor, existing: result.existing };
+}
+
 app.post("/api/watchlist/:id/to-status", async (req, res) => {
   // Recht „lookup.nach-status“ prüft die Regeltabelle (lib/permissions.js); vorher nur admins.
   if (!(await guardTrashedEntry(req.params.id, res))) return;
-  const entry = readWatchlist().find((e) => e.id === req.params.id);
-  if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
-  const result = await statusLink.createMonitor({ host: entry.host, type: entry.type || "ssl", customerCentralId: entry.customerCentralId });
-  if (!result.ok) return res.status(502).json({ error: result.error });
-  // Frisch lesen und nur das eine Feld setzen — ein Hintergrundlauf während des Aufrufs bleibt erhalten.
-  const list = readWatchlist();
-  const cur = list.find((e) => e.id === req.params.id);
-  if (cur) {
-    cur.statusMonitorId = result.monitor.id;
-    saveWatchlist(list);
+  const r = await transferEntry(req.params.id);
+  if (!r.ok) return res.status(r.status).json({ error: r.error });
+  res.json({ monitor: r.monitor, existing: r.existing });
+});
+
+// Massenübernahme (L-1): alle noch selbst geprüften Einträge eines Kunden (`customerCentralId`,
+// "none" = ohne Kunde) oder eine Liste von Kennungen. Angebot in der Oberfläche, nie automatisch.
+// Einträge von Kunden im Papierkorb und schon übernommene werden übersprungen.
+app.post("/api/watchlist/to-status", async (req, res) => {
+  const body = req.body || {};
+  const ids = Array.isArray(body.ids) ? body.ids.map(String) : null;
+  const customer = body.customerCentralId == null ? null : String(body.customerCentralId);
+  if (!ids && customer === null && body.all !== true) return res.status(400).json({ error: "ids, customerCentralId oder all angeben" });
+  const trashed = await customersProxy.trashedIds();
+  const picked = readWatchlist().filter((e) => {
+    if (e.statusMonitorId || isTrashed(e, trashed)) return false;
+    if (ids) return ids.includes(e.id);
+    if (customer === "none") return !e.customerCentralId;
+    if (customer !== null) return String(e.customerCentralId || "") === customer;
+    return true;
+  });
+  if (picked.length > MAX_TRANSFER_BULK) return res.status(400).json({ error: `Höchstens ${MAX_TRANSFER_BULK} Einträge auf einmal` });
+  const results = [];
+  for (const e of picked) {
+    const r = await transferEntry(e.id);
+    results.push({ id: e.id, host: e.host, type: e.type || "ssl", ok: r.ok, error: r.ok ? null : r.error, monitor: r.monitor || null, existing: !!r.existing });
   }
-  res.json({ monitor: result.monitor, existing: result.existing });
+  res.json({ results, transferred: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length });
+});
+
+// Übernahme aus den Ergebnisreitern (L-1): SSL, Whois (Domain-Ablauf), Blacklist, E-Mail-Sicherheit
+// und DNS. Steht derselbe Host mit derselben Art (ssl/domain) schon auf der Watchlist, wird der
+// Eintrag mit übernommen, statt daneben einen zweiten Weg zu haben.
+async function transferFromResult({ host: rawHost, type }, customer) {
+  const host = normalizeHost(rawHost);
+  if (!isValidHost(host)) return { ok: false, status: 400, error: "Ungültiger Host" };
+  if (!Object.prototype.hasOwnProperty.call(TRANSFER_TYPES, type)) return { ok: false, status: 400, error: "Unbekannte Überwachungsart" };
+  const customerId = customer ? customer.id : null;
+  const onList = readWatchlist().find((e) => e.host === host && (e.type || "ssl") === type && (e.customerCentralId || null) === customerId && !e.statusMonitorId);
+  if (onList) return { ...(await transferEntry(onList.id)), watchlistId: onList.id };
+  const r = await statusLink.createMonitor({ host, type, customerCentralId: customerId });
+  return r.ok ? r : { ok: false, status: 502, error: r.error };
+}
+
+app.post("/api/status-monitors", async (req, res) => {
+  const c = await resolveCheckCustomer(req.body, customersProxy);
+  if (!c.ok) return res.status(c.status).json({ error: c.error });
+  const r = await transferFromResult(req.body || {}, c.customer);
+  if (!r.ok) return res.status(r.status).json({ error: r.error });
+  res.status(r.existing ? 200 : 201).json({ monitor: r.monitor, existing: r.existing, watchlistId: r.watchlistId || null });
+});
+
+app.post("/api/status-monitors/bulk", async (req, res) => {
+  const items = Array.isArray(req.body && req.body.items) ? req.body.items : null;
+  if (!items || items.length === 0) return res.status(400).json({ error: "Keine Einträge" });
+  if (items.length > MAX_TRANSFER_BULK) return res.status(400).json({ error: `Höchstens ${MAX_TRANSFER_BULK} Einträge auf einmal` });
+  const c = await resolveCheckCustomer(req.body, customersProxy);
+  if (!c.ok) return res.status(c.status).json({ error: c.error });
+  const results = [];
+  for (const item of items) {
+    const r = await transferFromResult({ host: item && item.host, type: item && item.type }, c.customer);
+    results.push({ host: String((item && item.host) || ""), type: String((item && item.type) || ""), ok: r.ok, error: r.ok ? null : r.error, monitor: r.monitor || null, existing: !!r.existing });
+  }
+  res.json({ results, transferred: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length });
 });
 
 // „Ticket bei Befund" je Eintrag (Paket alarm-ticket, Vorgabe aus). Beim Einschalten wird ein schon
@@ -1578,13 +1710,14 @@ app.put("/api/watchlist/:id/ticket-rule", async (req, res) => {
 // Background refresh — hourly is plenty for a certificate-expiry watchlist; each entry is
 // independently best-effort so one unreachable host never blocks the others. Only the checked
 // fields are merged back per entry, so a POST/DELETE during the (minutes-long) pass survives.
-// Hintergrundläufe prüfen keine Einträge von Kunden im Papierkorb.
-async function skipTrashed() {
+// Hintergrundläufe prüfen keine Einträge von Kunden im Papierkorb und keine, die nach status
+// übernommen sind (L-1: dort überwacht der Monitor, lookup prüft nicht doppelt).
+async function skipForRuns() {
   const trashed = await customersProxy.trashedIds();
-  return (entry) => isTrashed(entry, trashed);
+  return (entry) => isTrashed(entry, trashed) || Boolean(entry.statusMonitorId);
 }
 async function runHourlyRefresh() {
-  watchlistMerge.runRefreshPass({ ...sslRefresh, skip: await skipTrashed() }).catch((err) => console.error("watchlist refresh failed", err));
+  watchlistMerge.runRefreshPass({ ...sslRefresh, skip: await skipForRuns() }).catch((err) => console.error("watchlist refresh failed", err));
 }
 // Erster Lauf wenige Minuten nach dem Start statt erst nach einer Stunde — sonst verschob jeder
 // Deploy die Prüfung um eine volle Stunde.
@@ -1615,7 +1748,7 @@ const digestRefresh = {
 };
 
 async function runWeeklyDigests() {
-  return watchlistMerge.runRefreshPass({ ...digestRefresh, skip: await skipTrashed() });
+  return watchlistMerge.runRefreshPass({ ...digestRefresh, skip: await skipForRuns() });
 }
 // Der letzte Lauf steht auf dem Volume (lib/digest-schedule.js) — ein Neustart setzt die Woche
 // nicht mehr zurück. Stündlich (und kurz nach dem Start) wird geprüft, ob ein Lauf fällig ist.
@@ -1635,18 +1768,34 @@ app.post("/api/watchlist/:id/digest", async (req, res) => {
 // --- Verlauf ---
 // Every domain-security check (not the quick network utilities like port/subnet/MAC) is logged
 // here: who ran it, when, a short ampel summary, and the full result for later comparison. Same
-// flat-JSON-on-the-volume pattern as the watchlist — capped at the newest 500 entries so it can't
-// grow unbounded without needing a real retention job.
-// Seit 2026-09-26 im Speicher gehalten und gebündelt asynchron geschrieben (lib/history-store.js)
-// statt bei jeder Prüfung synchron komplett gelesen und geschrieben.
+// Seit dem Tiefe-Paket lookup-go-tiefe (L-2) in SQLite (/data/lookup.db, lib/history-db.js) statt
+// history.json: Filter nach Host/Art/Kunde/Nutzer, Seiten, 180 Tage Aufbewahrung. Der Altbestand
+// aus history.json wird beim ersten Start einmal übernommen (Datei → history.json.imported).
 const HISTORY_FILE = path.join(DATA_DIR, "history.json");
-const historyStore = createHistoryStore({ file: HISTORY_FILE, maxEntries: 500 });
-const readHistory = () => historyStore.all();
-const appendHistory = (entry) => historyStore.append(entry);
-// Beim Herunterfahren (docker stop → SIGTERM) den gepufferten Stand noch schreiben.
+const historyDb = createHistoryDb({ file: path.join(DATA_DIR, "lookup.db"), legacyFile: HISTORY_FILE });
+try {
+  const { imported } = historyDb.importLegacy();
+  if (imported) console.log(`Verlauf: ${imported} Einträge aus history.json übernommen`);
+} catch (err) {
+  console.error("Verlauf: Übernahme aus history.json fehlgeschlagen", err);
+}
+const pruneHistory = () => {
+  try {
+    historyDb.prune();
+  } catch (err) {
+    console.error("Verlauf: Aufräumen fehlgeschlagen", err);
+  }
+};
+pruneHistory();
+setInterval(pruneHistory, 24 * 60 * 60 * 1000).unref();
+const appendHistory = (entry) => historyDb.append(entry);
 for (const signal of ["SIGTERM", "SIGINT"]) {
   process.once(signal, () => {
-    historyStore.flush().finally(() => process.exit(0));
+    try {
+      historyDb.close();
+    } finally {
+      process.exit(0);
+    }
   });
 }
 
@@ -1660,7 +1809,7 @@ const HISTORY_TYPE_LABELS = {
   blacklist: "Blacklist",
 };
 
-function logHistory(type, host, user, params, data) {
+function logHistory(type, host, user, params, data, customer = null) {
   let status = "info";
   let summary = "";
   try {
@@ -1699,31 +1848,54 @@ function logHistory(type, host, user, params, data) {
     // Summarizing is best-effort cosmetics for the history list — never let it block logging or
     // (worse) the actual API response the user is waiting on.
   }
-  appendHistory({ id: nodeCrypto.randomUUID(), type, host, params: params || {}, user, timestamp: new Date().toISOString(), status, summary, result: data });
+  const customerFields = customer ? { customerCentralId: customer.id, customerName: customer.name } : {};
+  appendHistory({ id: nodeCrypto.randomUUID(), type, host, params: params || {}, user, timestamp: new Date().toISOString(), status, summary, result: data, ...customerFields });
 }
 
-app.get("/api/history", (req, res) => {
+// Verlaufseintrag eines Kunden im Papierkorb: weder in der Liste noch per Kennung erreichbar.
+async function visibleHistoryEntry(id) {
+  const entry = historyDb.find(id);
+  if (!entry) return null;
+  if (isTrashed(entry, await customersProxy.trashedIds())) return null;
+  return entry;
+}
+
+app.get("/api/history", async (req, res) => {
   const host = req.query.host ? normalizeHost(String(req.query.host)) : null;
-  const type = req.query.type || null;
-  const limit = Math.min(parseInt(req.query.limit, 10) || 50, 200);
-  let list = readHistory();
-  if (host) list = list.filter((e) => e.host === host);
-  if (type) list = list.filter((e) => e.type === type);
+  const type = req.query.type ? String(req.query.type) : null;
+  const customer = req.query.customer ? String(req.query.customer).slice(0, 100) : null;
+  const user = req.query.user ? String(req.query.user).slice(0, 100) : null;
+  const page = historyDb.list({
+    host,
+    type,
+    customer,
+    user,
+    limit: parseInt(req.query.limit, 10) || 50,
+    offset: parseInt(req.query.offset, 10) || 0,
+    hiddenCustomers: await customersProxy.trashedIds(),
+  });
+  // Aktueller Kundenname (nach Umbenennen/Zusammenführen) statt des Namens zum Prüfzeitpunkt.
+  const dir = await customersProxy.directory();
   res.json({
-    entries: list.slice(0, limit).map((e) => ({ id: e.id, type: e.type, typeLabel: HISTORY_TYPE_LABELS[e.type] || e.type, host: e.host, params: e.params, user: e.user, timestamp: e.timestamp, status: e.status, summary: e.summary })),
+    total: page.total,
+    limit: page.limit,
+    offset: page.offset,
+    entries: page.entries.map((e) => {
+      const cur = e.customerCentralId && dir.names.get(String(e.customerCentralId));
+      return { ...e, customerName: cur ? cur.name : e.customerName, typeLabel: HISTORY_TYPE_LABELS[e.type] || e.type };
+    }),
   });
 });
 
-app.get("/api/history/:id", (req, res) => {
-  const entry = historyStore.find(req.params.id);
+app.get("/api/history/:id", async (req, res) => {
+  const entry = await visibleHistoryEntry(req.params.id);
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
   res.json(entry);
 });
 
-app.post("/api/history/compare", (req, res) => {
-  const list = readHistory();
-  const a = list.find((e) => e.id === req.body.idA);
-  const b = list.find((e) => e.id === req.body.idB);
+app.post("/api/history/compare", async (req, res) => {
+  const a = await visibleHistoryEntry(String(req.body.idA || ""));
+  const b = await visibleHistoryEntry(String(req.body.idB || ""));
   if (!a || !b) return res.status(404).json({ error: "Eintrag nicht gefunden" });
   const diff = historyDiff.diffResults(a.result, b.result);
   const meta = (e) => ({ id: e.id, type: e.type, typeLabel: HISTORY_TYPE_LABELS[e.type] || e.type, host: e.host, timestamp: e.timestamp, summary: e.summary });

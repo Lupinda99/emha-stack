@@ -35,15 +35,118 @@ function errorHtml(message) {
   return `<p class="field-error">${escapeHtml(text)}</p>`;
 }
 
+// --- Kundenkontext (L-3) ---
+// Für welchen Kunden gerade geprüft wird. Kommt aus dem Feld „Kunde“ über den Prüfformularen oder
+// aus dem Shell-Kunden (?customer=<zentrale Kennung>). Jede Prüfung schickt ihn mit; der Verlauf
+// merkt ihn sich, die Kundenakte zeigt ihn. Nur Anzeige- und Zuordnungshilfe: der Server prüft die
+// Kennung selbst (unbekannt oder im Papierkorb → abgelehnt).
+let checkCustomer = null; // { id, name }
+let centralCustomers = null; // Liste aus GET /api/customers, einmal geladen
+const initialCustomerId = new URLSearchParams(location.search).get("customer");
+if (initialCustomerId) checkCustomer = { id: initialCustomerId, name: "" };
+
+async function loadCentralCustomers() {
+  if (centralCustomers) return centralCustomers;
+  try {
+    const data = await fetch("/api/customers").then((r) => r.json());
+    centralCustomers = Array.isArray(data.customers) ? data.customers : [];
+  } catch {
+    centralCustomers = [];
+  }
+  if (checkCustomer && !checkCustomer.name) {
+    const hit = centralCustomers.find((c) => String(c.id) === String(checkCustomer.id));
+    checkCustomer = hit ? { id: String(hit.id), name: hit.name } : null;
+  }
+  return centralCustomers;
+}
+function customerByName(name) {
+  const needle = String(name || "").trim().toLowerCase();
+  if (!needle || !centralCustomers) return null;
+  const hit = centralCustomers.find((c) => c.name.trim().toLowerCase() === needle);
+  return hit ? { id: String(hit.id), name: hit.name } : null;
+}
+
+// Feld „Kunde“ über den Prüfformularen. Ein Name aus dem Kundenstamm setzt den Kontext, ein leeres
+// Feld löscht ihn; Freitext ohne Treffer zählt nicht (der Verlauf kennt nur zentrale Kunden).
+function customerContextHtml() {
+  return `
+    <div class="customer-context">
+      <label for="ctx-customer">Kunde <span class="muted">(optional — Prüfungen erscheinen dann in der Kundenakte)</span></label>
+      <input id="ctx-customer" type="text" list="ctx-customer-options" autocomplete="off" placeholder="Kunde wählen" value="${escapeHtml(checkCustomer ? checkCustomer.name : "")}">
+      <datalist id="ctx-customer-options"></datalist>
+      <p class="muted ctx-customer-state" id="ctx-customer-state" role="status">${checkCustomer && checkCustomer.name ? `&#10003; Prüfungen werden „${escapeHtml(checkCustomer.name)}“ zugeordnet.` : ""}</p>
+    </div>`;
+}
+async function wireCustomerContext(onChange) {
+  const input = document.getElementById("ctx-customer");
+  if (!input) return;
+  const list = await loadCentralCustomers();
+  const datalist = document.getElementById("ctx-customer-options");
+  if (datalist) datalist.innerHTML = list.map((c) => `<option value="${escapeHtml(c.name)}">`).join("");
+  if (checkCustomer && checkCustomer.name && !input.value) input.value = checkCustomer.name;
+  const state = document.getElementById("ctx-customer-state");
+  const show = () => {
+    if (!state) return;
+    if (checkCustomer) state.textContent = `✓ Prüfungen werden „${checkCustomer.name}“ zugeordnet.`;
+    else if (input.value.trim()) state.textContent = "! Kein Kunde aus dem Kundenstamm — Prüfungen werden ohne Kunde gespeichert.";
+    else state.textContent = "";
+  };
+  show();
+  input.addEventListener("change", () => {
+    checkCustomer = customerByName(input.value);
+    show();
+    if (onChange) onChange();
+  });
+}
+
 async function api(path, body) {
   const res = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, customerCentralId: checkCustomer ? checkCustomer.id : null, customerName: checkCustomer ? checkCustomer.name : null }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
   return data;
+}
+
+// --- Übernahme nach status (L-1) ---
+// Aus den Ergebnisreitern: welcher Reiter welche Überwachung in status anbietet.
+const TRANSFER_BY_MODE = { ssl: ["ssl"], whois: ["domain"], blacklist: ["blacklist"], emailsec: ["emailsec"], dns: ["dns"], full: ["ssl", "domain", "blacklist", "emailsec"] };
+const TRANSFER_LABELS = { ssl: "Zertifikat", domain: "Domain-Ablauf", blacklist: "Blacklist", emailsec: "Mail-Konfiguration", dns: "DNS-Änderungen" };
+const canTransfer = () => Boolean(window.stackPerms && window.stackPerms.can("lookup.nach-status"));
+
+function transferResultText(data) {
+  const ok = data.results.filter((r) => r.ok);
+  const bad = data.results.filter((r) => !r.ok);
+  const lines = ok.map((r) => `✓ ${r.host} — ${TRANSFER_LABELS[r.type] || r.type}: ${r.existing ? "schon vorhanden, verknüpft" : "angelegt"}`);
+  bad.forEach((r) => lines.push(`! ${r.host} — ${TRANSFER_LABELS[r.type] || r.type}: ${r.error}`));
+  return lines.join("\n");
+}
+
+// Knopf „In status überwachen“ unter einem Ergebnis. Beim Gesamt-Check mehrere Arten auf einmal.
+function appendTransferOffer(el, forMode, host) {
+  const types = TRANSFER_BY_MODE[forMode];
+  if (!types || !host || !canTransfer()) return;
+  const box = document.createElement("div");
+  box.className = "transfer-offer";
+  const label = types.length > 1 ? `In status überwachen (${types.map((t) => TRANSFER_LABELS[t]).join(", ")})` : `In status überwachen (${TRANSFER_LABELS[types[0]]})`;
+  box.innerHTML = `<button type="button" class="btn btn-ghost">${escapeHtml(label)}</button>`;
+  el.appendChild(box);
+  const btn = box.querySelector("button");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      const data = await api("/api/status-monitors/bulk", { items: types.map((type) => ({ host, type })) });
+      const text = transferResultText(data);
+      if (data.failed) await window.stackDialog.warn(text, { title: "Teilweise übernommen" });
+      else await window.stackDialog.notice(`${text}\n\nWarnungen kommen ab jetzt über die Benachrichtigungen von status.`, { title: "In status überwacht" });
+    } catch (err) {
+      await window.stackDialog.error(err.message, { title: "Nicht übernommen" });
+    } finally {
+      btn.disabled = false;
+    }
+  });
 }
 
 // lookup prüft immer nur genau jetzt. Dauerhafte Überwachung mit Alarm liegt in status — dieser
@@ -143,6 +246,10 @@ function addRecentHost(host) {
   }
 }
 
+// Reiter, deren Prüfungen im Verlauf landen oder die eine Übernahme nach status anbieten — dort
+// steht das Kundenfeld über dem Formular.
+const CONTEXT_MODES = ["full", "emailsec", "dns", "ssl", "tlsdeep", "httpcheck", "whois", "blacklist"];
+
 function render() {
   if (mode === "watchlist") {
     renderWatchlistTab();
@@ -162,6 +269,7 @@ function render() {
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
+      ${CONTEXT_MODES.includes(mode) ? customerContextHtml() : ""}
       <form id="lookup-form">
         <label for="lf-host">${mode === "mac" ? "MAC-Adresse" : mode === "subnet" ? "IP-Adresse / Prefix (CIDR)" : "Host / Domain / IP"}</label>
         <input id="lf-host" name="host" type="text" required placeholder="${
@@ -220,6 +328,7 @@ function render() {
   `;
 
   wireTabs();
+  wireCustomerContext();
   view.querySelectorAll(".chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.getElementById("lf-host").value = btn.dataset.host;
@@ -293,6 +402,7 @@ function render() {
         renderSubnetResult(resultEl, data);
       }
       if (mode !== "mac" && mode !== "subnet") addRecentHost(host);
+      appendTransferOffer(resultEl, mode, host);
     } catch (err) {
       resultEl.innerHTML = errorHtml(err.message);
     } finally {
@@ -399,6 +509,50 @@ function ticketRuleHtml(e) {
 
 let watchlistShowInactive = false;
 let watchlistMe = null;
+let watchlistFilter = null; // null = noch nicht gesetzt → Vorgabe aus dem Kundenkontext
+
+// Massenübernahme nach status (L-1): immer mit Rückfrage, nie automatisch.
+async function transferWatchlistEntries(ids, what, btn, reload) {
+  if (!ids.length) return;
+  const ok = await window.stackDialog.confirm(
+    `${what} nach status übernehmen? Dort entstehen Monitore mit Alarm über die Benachrichtigungen von status; lookup prüft diese Einträge danach nicht mehr selbst. Ein eingeschaltetes „Ticket bei Befund“ geht als „Ticket anlegen“ an den Monitor.`,
+    { title: "Nach status übernehmen", confirmLabel: "Übernehmen" }
+  );
+  if (!ok) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch("/api/watchlist/to-status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+    const text = transferResultText(data);
+    if (data.failed) await window.stackDialog.warn(text, { title: `${data.transferred} übernommen, ${data.failed} nicht` });
+    else await window.stackDialog.notice(text, { title: `${data.transferred} Einträge übernommen` });
+  } catch (err) {
+    await window.stackDialog.error(err.message, { title: "Nicht übernommen" });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+  await reload();
+}
+
+// Angebot für den Bestand (Migrationspfad L-1): solange Einträge noch von lookup selbst geprüft
+// werden, steht über der Liste ein Hinweis mit „Alle übernehmen“. Nichts passiert ohne Klick.
+function wireTransferOffer(el, groups, reload) {
+  if (!el) return;
+  const pending = groups.flatMap(([, entries]) => entries).filter((e) => !e.statusMonitorId);
+  if (!pending.length || !canTransfer()) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `
+    <div class="callout callout-warn transfer-offer-banner" role="note">
+      <p><strong>! ${pending.length} ${pending.length === 1 ? "Eintrag wird" : "Einträge werden"} noch von lookup selbst geprüft.</strong>
+      Dauerhafte Überwachung mit Alarm gehört nach status — dort gibt es Wartungsfenster, Eskalation und Verfügbarkeit.</p>
+      <button type="button" class="btn btn-primary" id="wl-transfer-all">Alle ${pending.length} nach status übernehmen</button>
+    </div>`;
+  const btn = document.getElementById("wl-transfer-all");
+  btn.addEventListener("click", () => transferWatchlistEntries(pending.map((e) => e.id), `Alle ${pending.length} angezeigten Einträge`, btn, reload));
+}
 
 async function renderWatchlistTab() {
   view.innerHTML = `
@@ -422,7 +576,12 @@ async function renderWatchlistTab() {
         <button type="submit" class="btn btn-primary" data-perm="lookup.watchlist">Hinzufügen</button>
       </form>
       <p id="wl-status" class="muted" role="status"></p>
-      <label class="check"><input type="checkbox" id="wl-show-inactive"${watchlistShowInactive ? " checked" : ""}> Inaktive Kunden zeigen</label>
+      <div class="toolbar wl-toolbar">
+        <label for="wl-filter" class="sr-only">Nach Kunde filtern</label>
+        <select id="wl-filter"><option value="">Alle Kunden</option></select>
+        <label class="check"><input type="checkbox" id="wl-show-inactive"${watchlistShowInactive ? " checked" : ""}> Inaktive Kunden zeigen</label>
+      </div>
+      <div id="wl-transfer-offer"></div>
       <div id="wl-table"></div>
       </div>
     </div>
@@ -434,27 +593,18 @@ async function renderWatchlistTab() {
   const tableEl = document.getElementById("wl-table");
 
   // Kundenstamm-Combobox (Variante B, GET /api/customers): Freitext bleibt möglich, ein Treffer
-  // aus der Liste liefert zusätzlich die central_id fürs Speichern. Einmal pro Tab-Aufruf geladen —
-  // der Server cacht ohnehin 60s, ein erneuter Fetch bei jedem Tastendruck wäre unnötig.
-  let centralCustomers = [];
-  async function loadCentralCustomers() {
-    try {
-      const res = await fetch("/api/customers");
-      const data = await res.json();
-      centralCustomers = Array.isArray(data.customers) ? data.customers : [];
-    } catch {
-      centralCustomers = [];
-    }
-    const datalist = document.getElementById("wl-customer-options");
-    if (datalist) datalist.innerHTML = centralCustomers.map((c) => `<option value="${escapeHtml(c.name)}">`).join("");
-  }
+  // aus der Liste liefert zusätzlich die central_id fürs Speichern. Die Liste lädt einmal je Seite
+  // (loadCentralCustomers oben), der Server cacht ohnehin 60 s.
   function centralIdForCustomerName(name) {
-    const needle = String(name || "").trim().toLowerCase();
-    if (!needle) return null;
-    const hit = centralCustomers.find((c) => c.name.trim().toLowerCase() === needle);
+    const hit = customerByName(name);
     return hit ? hit.id : null;
   }
-  loadCentralCustomers();
+  loadCentralCustomers().then((list) => {
+    const datalist = document.getElementById("wl-customer-options");
+    if (datalist) datalist.innerHTML = list.map((c) => `<option value="${escapeHtml(c.name)}">`).join("");
+    const customerInput = document.getElementById("wl-customer");
+    if (customerInput && checkCustomer && !customerInput.value) customerInput.value = checkCustomer.name;
+  });
 
   async function runGroupDigest(customerLabel, entries, resultEl) {
     resultEl.classList.remove("hidden");
@@ -506,7 +656,16 @@ async function renderWatchlistTab() {
       `;
       return;
     }
-    const groups = groupWatchlist(data.entries);
+    // Filter nach Kunde (L-3): Vorgabe ist der Kundenkontext (Feld „Kunde“ bzw. ?customer=).
+    const filterEl = document.getElementById("wl-filter");
+    const allGroups = groupWatchlist(data.entries);
+    if (watchlistFilter === null) watchlistFilter = checkCustomer ? checkCustomer.name : "";
+    if (!allGroups.some(([name]) => name === watchlistFilter)) watchlistFilter = "";
+    filterEl.innerHTML = `<option value="">Alle Kunden</option>${allGroups
+      .map(([name]) => `<option value="${escapeHtml(name)}"${name === watchlistFilter ? " selected" : ""}>${escapeHtml(name)}</option>`)
+      .join("")}`;
+    const groups = watchlistFilter ? allGroups.filter(([name]) => name === watchlistFilter) : allGroups;
+    wireTransferOffer(document.getElementById("wl-transfer-offer"), groups, loadList);
     tableEl.innerHTML = groups
       .map(([customer, entries], gi) => {
         // Deep-Link in den Kundenstamm: nimmt die erste central_id, die irgendein Eintrag der
@@ -521,16 +680,17 @@ async function renderWatchlistTab() {
           <h3>${escapeHtml(customer)}${entries.some((e) => e.customerInactive) ? ` <span class="badge">inaktiv</span>` : ""}</h3>
           ${centralLink}
           <button type="button" class="btn btn-ghost wl-group-digest-btn" data-perm="lookup.watchlist" data-gi="${gi}">Bericht für Gruppe</button>
+          ${canTransfer() && entries.some((e) => !e.statusMonitorId) ? `<button type="button" class="btn btn-ghost wl-group-transfer-btn" data-gi="${gi}">Alle nach status übernehmen</button>` : ""}
         </div>
         <div class="wl-group-digest-result hidden" id="wl-group-digest-${gi}"></div>
         ${entries
           .map((e) => {
-            const value = watchlistRowValue(e);
+            const value = e.statusMonitorId ? { cls: "muted", text: "Prüfung und Alarm in status" } : watchlistRowValue(e);
             return `
           <div class="result-row wl-row">
             <span>${escapeHtml(e.host)} <span class="muted mono">(${escapeHtml(WATCHLIST_TYPE_LABELS[e.type] || WATCHLIST_TYPE_LABELS.ssl)})</span></span>
             <span class="${value.cls}">${escapeHtml(value.text)}</span>
-            <button type="button" class="btn-icon wl-recheck" data-perm="lookup.watchlist" data-id="${e.id}" title="Erneut prüfen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
+            <button type="button" class="btn-icon wl-recheck" data-perm="lookup.watchlist" data-id="${e.id}" title="Erneut prüfen"${e.statusMonitorId ? " hidden" : ""}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
             <button type="button" class="btn-icon wl-remove" data-perm="lookup.watchlist" data-id="${e.id}" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
           </div>
           <div class="wl-digest-row">
@@ -538,7 +698,7 @@ async function renderWatchlistTab() {
               Bericht${e.digest ? ` (${new Date(e.digest.generatedAt).toLocaleDateString("de-DE")})` : " erzeugen"}
             </button>
             ${statusAction(e)}
-            ${ticketRuleHtml(e)}
+            ${e.statusMonitorId ? "" : ticketRuleHtml(e)}
             <div class="wl-digest-content hidden" id="wl-digest-${e.id}">
               ${digestHtml(e.digest, e.host, e.id)}
             </div>
@@ -555,6 +715,13 @@ async function renderWatchlistTab() {
         const [customerLabel, entries] = groups[gi];
         btn.disabled = true;
         runGroupDigest(customerLabel, entries, document.getElementById(`wl-group-digest-${gi}`)).finally(() => (btn.disabled = false));
+      });
+    });
+    tableEl.querySelectorAll(".wl-group-transfer-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const [customerLabel, entries] = groups[Number(btn.dataset.gi)];
+        const ids = entries.filter((e) => !e.statusMonitorId).map((e) => e.id);
+        await transferWatchlistEntries(ids, `Alle ${ids.length} Einträge von „${customerLabel}“`, btn, loadList);
       });
     });
     tableEl.querySelectorAll(".wl-to-status").forEach((btn) => {
@@ -687,6 +854,10 @@ async function renderWatchlistTab() {
     }
   });
 
+  document.getElementById("wl-filter").addEventListener("change", (ev) => {
+    watchlistFilter = ev.target.value;
+    loadList();
+  });
   document.getElementById("wl-show-inactive").addEventListener("change", (ev) => {
     watchlistShowInactive = ev.target.checked;
     loadList();
@@ -728,6 +899,17 @@ function batchBlacklistCell(r) {
   if (!r.blacklist) return { status: null, text: "—" };
   if (r.blacklist.error) return { status: "fail", text: r.blacklist.error };
   return { status: r.blacklist.status, text: r.blacklist.listed ? "gelistet" : "sauber" };
+}
+
+function batchTransferItems(results, checks) {
+  const items = [];
+  for (const r of results) {
+    if (!r || r.error || !r.host) continue;
+    if (checks.ssl) items.push({ host: r.host, type: "ssl" });
+    if (checks.email) items.push({ host: r.host, type: "emailsec" });
+    if (checks.blacklist) items.push({ host: r.host, type: "blacklist" });
+  }
+  return items;
 }
 
 function renderBatchTable(el, results, checks) {
@@ -783,6 +965,7 @@ async function renderBatchTab() {
     <div class="card">
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
+      ${customerContextHtml()}
       <form id="batch-form">
         <label for="batch-domains">Domains <span class="muted">(eine pro Zeile oder durch Komma getrennt, max. ${BATCH_MAX_DOMAINS})</span></label>
         <textarea id="batch-domains" rows="6" placeholder="example.com&#10;example.org&#10;example.net" style="width:100%; font-family:var(--font-mono); font-size:var(--fs-sm);"></textarea>
@@ -794,6 +977,7 @@ async function renderBatchTab() {
         </div>
         <button type="submit" class="btn btn-primary" id="batch-start-btn">Batch starten</button>
         <button type="button" class="btn btn-ghost hidden" id="batch-export-btn">Als CSV herunterladen</button>
+        <button type="button" class="btn btn-ghost hidden" id="batch-transfer-btn">Alle nach status übernehmen</button>
       </form>
       <p id="batch-progress" class="muted" role="status" style="margin-top:var(--space-3)"></p>
       <div id="batch-table"></div>
@@ -805,8 +989,10 @@ async function renderBatchTab() {
   const progressEl = document.getElementById("batch-progress");
   const tableEl = document.getElementById("batch-table");
   const exportBtn = document.getElementById("batch-export-btn");
+  const transferBtn = document.getElementById("batch-transfer-btn");
   let lastResults = [];
   let lastChecks = {};
+  wireCustomerContext();
 
   document.getElementById("batch-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -827,6 +1013,7 @@ async function renderBatchTab() {
     const startBtn = document.getElementById("batch-start-btn");
     startBtn.disabled = true;
     exportBtn.classList.add("hidden");
+    transferBtn.classList.add("hidden");
     const results = [];
     tableEl.innerHTML = "";
     for (let i = 0; i < domains.length; i++) {
@@ -845,6 +1032,38 @@ async function renderBatchTab() {
     lastResults = results;
     lastChecks = checks;
     exportBtn.classList.remove("hidden");
+    if (canTransfer() && batchTransferItems(results, checks).length) transferBtn.classList.remove("hidden");
+  });
+
+  // Massenübernahme aus der Stapelprüfung (L-1): je geprüfter Domain die gewählten Arten, die status
+  // dauerhaft überwachen kann (SSL → Zertifikat, E-Mail → Mail-Konfiguration, Blacklist).
+  transferBtn.addEventListener("click", async () => {
+    const items = batchTransferItems(lastResults, lastChecks);
+    const hosts = new Set(items.map((i) => i.host)).size;
+    const ok = await window.stackDialog.confirm(
+      `${items.length} Überwachungen für ${hosts} Domain(s) in status anlegen${checkCustomer ? ` (Kunde „${checkCustomer.name}“)` : " (ohne Kunde)"}? Vorhandene Monitore werden nur verknüpft.`,
+      { title: "Nach status übernehmen", confirmLabel: "Übernehmen" }
+    );
+    if (!ok) return;
+    transferBtn.disabled = true;
+    const all = { results: [], transferred: 0, failed: 0 };
+    try {
+      for (let i = 0; i < items.length; i += 50) {
+        progressEl.textContent = `Übernehme ${Math.min(i + 50, items.length)} von ${items.length}…`;
+        const part = await api("/api/status-monitors/bulk", { items: items.slice(i, i + 50) });
+        all.results.push(...part.results);
+        all.transferred += part.transferred;
+        all.failed += part.failed;
+      }
+      progressEl.textContent = `${all.transferred} Überwachung(en) in status, ${all.failed} nicht übernommen.`;
+      const text = transferResultText(all);
+      if (all.failed) await window.stackDialog.warn(text, { title: "Teilweise übernommen" });
+      else await window.stackDialog.notice(text, { title: "In status überwacht" });
+    } catch (err) {
+      await window.stackDialog.error(err.message, { title: "Nicht übernommen" });
+    } finally {
+      transferBtn.disabled = false;
+    }
   });
 
   exportBtn.addEventListener("click", () => {
@@ -857,6 +1076,7 @@ async function renderBatchTab() {
 // that have one, the port/selector), then submits the already-wired form exactly as if the user
 // had typed it in and pressed "Prüfen".
 function repeatHistoryEntry(entry) {
+  if (entry.customerCentralId) checkCustomer = { id: entry.customerCentralId, name: entry.customerName || "" };
   mode = entry.type;
   lastHost = entry.host;
   render();
@@ -901,6 +1121,11 @@ function renderHistoryCompare(el, data) {
   `;
 }
 
+// Verlauf (L-2): Filter und Seite bleiben beim Wechsel der Reiter erhalten (nur im Speicher).
+const HISTORY_PAGE = 50;
+const HISTORY_TYPES = { full: "Gesamt-Check", emailsec: "E-Mail-Sicherheit", tlsdeep: "TLS-Tiefenprüfung", httpcheck: "HTTP-Sicherheit", ssl: "SSL-Zertifikat", whois: "Whois", blacklist: "Blacklist" };
+let historyFilter = { customer: null, type: "", host: "", user: "", offset: 0 };
+
 async function renderHistoryTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
@@ -908,10 +1133,24 @@ async function renderHistoryTab() {
       ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <div class="history-toolbar">
-        <p class="muted">Sicherheitsrelevante Prüfungen werden automatisch gesammelt. Zwei Einträge auswählen, um Änderungen zu vergleichen.</p>
+        <p class="muted">Sicherheitsrelevante Prüfungen werden automatisch gesammelt und 180 Tage aufbewahrt. Zwei Einträge auswählen, um Änderungen zu vergleichen.</p>
         <button type="button" class="btn btn-primary" id="history-compare-btn" disabled>Vergleichen</button>
       </div>
+      <form class="filter-bar toolbar history-filter" id="history-filter">
+        <label for="hf-customer" class="sr-only">Kunde</label>
+        <select id="hf-customer"><option value="">Alle Kunden</option><option value="none">Ohne Kunde</option></select>
+        <label for="hf-type" class="sr-only">Art</label>
+        <select id="hf-type"><option value="">Alle Arten</option>${Object.entries(HISTORY_TYPES)
+          .map(([k, l]) => `<option value="${k}"${historyFilter.type === k ? " selected" : ""}>${escapeHtml(l)}</option>`)
+          .join("")}</select>
+        <label for="hf-host" class="sr-only">Host</label>
+        <input id="hf-host" type="text" placeholder="Host (genau)" value="${escapeHtml(historyFilter.host)}">
+        <label for="hf-user" class="sr-only">Geprüft von</label>
+        <input id="hf-user" type="text" placeholder="Geprüft von" value="${escapeHtml(historyFilter.user)}">
+        <button type="submit" class="btn btn-ghost">Filtern</button>
+      </form>
       <div id="history-list"><p class="muted">Lädt...</p></div>
+      <div class="toolbar history-pager" id="history-pager"></div>
       <div id="history-compare-result"></div>
       </div>
     </div>
@@ -923,17 +1162,42 @@ async function renderHistoryTab() {
   const compareResultEl = document.getElementById("history-compare-result");
   let selected = [];
 
+  const pagerEl = document.getElementById("history-pager");
+  const customerSel = document.getElementById("hf-customer");
+  // Vorgabe des Kundenfilters: der Kundenkontext (Feld „Kunde“ bzw. ?customer=).
+  if (historyFilter.customer === null) historyFilter.customer = checkCustomer ? checkCustomer.id : "";
+  loadCentralCustomers().then((list) => {
+    customerSel.insertAdjacentHTML("beforeend", list.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join(""));
+    customerSel.value = historyFilter.customer;
+  });
+  document.getElementById("history-filter").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    historyFilter = {
+      customer: customerSel.value,
+      type: document.getElementById("hf-type").value,
+      host: document.getElementById("hf-host").value.trim(),
+      user: document.getElementById("hf-user").value.trim(),
+      offset: 0,
+    };
+    renderHistoryTab();
+  });
+
   let data;
   try {
-    const res = await fetch("/api/history?limit=50");
+    const qs = new URLSearchParams({ limit: String(HISTORY_PAGE), offset: String(historyFilter.offset) });
+    for (const k of ["customer", "type", "host", "user"]) if (historyFilter[k]) qs.set(k, historyFilter[k]);
+    const res = await fetch(`/api/history?${qs}`);
     data = await res.json();
     if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
   } catch (err) {
     listEl.innerHTML = errorHtml(err.message || "Verlauf konnte nicht geladen werden.");
     return;
   }
+  const filtered = ["customer", "type", "host", "user"].some((k) => historyFilter[k]);
   if (data.entries.length === 0) {
-    listEl.innerHTML = `
+    listEl.innerHTML = filtered
+      ? `<div class="empty-state"><h2>Keine Treffer</h2><p>Für diese Filter gibt es keine Prüfungen im Verlauf.</p></div>`
+      : `
       <div class="empty-state">
         <h2>Noch keine Abfragen</h2>
         <p>Gesamt-Check, E-Mail-Sicherheit, TLS-Tiefenprüfung, HTTP-Sicherheit, SSL-Zertifikat, Whois und Blacklist werden hier automatisch gesammelt.</p>
@@ -941,6 +1205,21 @@ async function renderHistoryTab() {
     `;
     return;
   }
+  const from = data.offset + 1;
+  const to = data.offset + data.entries.length;
+  pagerEl.innerHTML = `
+    <span class="muted">${from}–${to} von ${data.total}</span>
+    <span class="spacer"></span>
+    <button type="button" class="btn btn-ghost" id="history-prev"${data.offset === 0 ? " disabled" : ""}>Zurück</button>
+    <button type="button" class="btn btn-ghost" id="history-next"${to >= data.total ? " disabled" : ""}>Weiter</button>`;
+  document.getElementById("history-prev").addEventListener("click", () => {
+    historyFilter.offset = Math.max(0, data.offset - HISTORY_PAGE);
+    renderHistoryTab();
+  });
+  document.getElementById("history-next").addEventListener("click", () => {
+    historyFilter.offset = data.offset + HISTORY_PAGE;
+    renderHistoryTab();
+  });
   listEl.innerHTML = `
     <div class="history-rows">
       ${data.entries
@@ -952,7 +1231,7 @@ async function renderHistoryTab() {
           <span>${escapeHtml(e.typeLabel)}</span>
           <span class="mono">${escapeHtml(e.host)}</span>
           <span class="${emailStatusClass(e.status)}">${escapeHtml(e.summary || "—")}</span>
-          <span class="muted">${escapeHtml(e.user)}</span>
+          <span class="muted">${e.customerName ? escapeHtml(e.customerName) : "ohne Kunde"} · ${escapeHtml(e.user)}</span>
           <button type="button" class="btn-icon history-repeat" data-id="${e.id}" title="Wiederholen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
         </div>`
         )
@@ -1836,6 +2115,16 @@ function renderBlacklistResult(el, data) {
   applyStackLinks(el);
 }
 
-// Deep-Link aus einem Ticket (Paket alarm-ticket): #watchlist öffnet gleich die Watchlist.
+// Deep-Link aus einem Ticket (Paket alarm-ticket): #watchlist öffnet gleich die Watchlist; aus der
+// Kundenakte (L-3) auch #history.
 if (location.hash === "#watchlist") mode = "watchlist";
-render();
+if (location.hash === "#history") mode = "history";
+// Rechte vor dem ersten Zeichnen laden: die Übernahme-Knöpfe fragen stackPerms.
+fetch("/api/me")
+  .then((r) => r.json())
+  .catch(() => ({}))
+  .then((me) => {
+    watchlistMe = me;
+    if (window.stackPerms) window.stackPerms.init(me);
+  })
+  .finally(render);

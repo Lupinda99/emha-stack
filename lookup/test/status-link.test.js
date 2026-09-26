@@ -34,7 +34,7 @@ test("legt an und reicht Host/Typ/Kunde samt Geheimnis weiter", async () => {
     assert.deepEqual(r, { ok: true, monitor: { id: 7, name: "Zertifikat a.org" }, existing: false });
     assert.equal(seen[0].url, "/api/internal/monitors/from-lookup");
     assert.equal(seen[0].auth, "s");
-    assert.deepEqual(seen[0].body, { host: "a.org", type: "ssl", customerCentralId: "c1" });
+    assert.deepEqual(seen[0].body, { host: "a.org", type: "ssl", customerCentralId: "c1", createTicket: false });
   } finally {
     server.close();
   }

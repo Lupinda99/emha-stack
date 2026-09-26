@@ -103,7 +103,7 @@
 
 /* --- Watchlist ------------------------------------------------------------ */
 .wl-group { margin-bottom: var(--space-4); }
-.wl-group-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-3) 0 var(--space-1); }
+.wl-group-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-3) 0 var(--space-1); }
 .wl-group-header h3 { margin: 0; font-size: var(--fs-md); }
 .wl-group-digest-result { margin: var(--space-1) 0 var(--space-2); }
 .wl-row {
@@ -166,3 +166,17 @@
 #view .tab-group .tab-group-label { margin: 0; }
 #view .tab-group-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 @media (max-width: 560px) { #view .tab-group { grid-template-columns: 1fr; } }
+
+/* Tiefe-Paket lookup-go-tiefe: Kundenkontext (L-3), Übernahme nach status (L-1), Verlauf mit
+   Filter und Seiten (L-2). Nur Abstände — Aussehen kommt aus tokens.css (.filter-bar, .toolbar,
+   .callout). */
+.customer-context { margin-bottom: var(--space-3); }
+.customer-context input { max-width: 28rem; }
+.ctx-customer-state { margin: var(--space-1) 0 0; min-height: 1.2em; }
+.transfer-offer { margin-top: var(--space-3); }
+.transfer-offer-banner { margin: var(--space-3) 0; }
+.transfer-offer-banner p { margin: 0 0 var(--space-2); }
+.wl-toolbar { margin: var(--space-2) 0; }
+.history-filter { margin-bottom: var(--space-3); }
+.history-filter input { flex: 1 1 10rem; }
+.history-pager { margin-top: var(--space-3); }
