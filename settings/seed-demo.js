@@ -1,14 +1,17 @@
 #!/usr/bin/env node
-// Demo-Daten für settings: nur fiktive Unternehmensdaten. Legt KEINE Geheimnisse an (kein
-// Konnektor, keine Passwörter) und ändert nichts, was schon gepflegt ist.
+// Demo-Daten für settings: nur fiktive Unternehmensdaten und die Benachrichtigungs-Einstellungen
+// der beiden Demo-Mitarbeiter a.schmidt/b.keller (dieselben Benutzernamen wie tickets/seed-demo.js
+// und settings/lib/authentik/fake.js). Legt KEINE Geheimnisse an (kein Konnektor, keine
+// Passwörter) und ändert nichts, was schon gepflegt ist.
 //
-//   node seed-demo.js            Firmendaten anlegen, falls noch keine vorhanden sind
+//   node seed-demo.js            Firmendaten + Benachrichtigungen anlegen, falls noch nicht da
 //   node seed-demo.js --m365     zusätzlich Microsoft-365-Demo: Demo-Modus an und Demo-Tenants für
 //                                bis zu drei Kunden ohne Tenant (braucht den Kundenstamm)
 //   node seed-demo.js --dry-run  nur anzeigen, was passieren würde
 //   node seed-demo.js --help
 //
-// Idempotent: ein zweiter Lauf erkennt die vorhandenen Firmendaten bzw. Tenants und tut nichts.
+// Idempotent: ein zweiter Lauf erkennt die vorhandenen Firmendaten, Tenants bzw. schon eigens
+// gewählten Benachrichtigungen und tut nichts.
 "use strict";
 
 const args = process.argv.slice(2);
@@ -16,6 +19,11 @@ if (args.includes("--help") || args.includes("-h")) {
   console.log(
     [
       "settings/seed-demo.js — fiktive Unternehmensdaten für Vorführungen",
+      "",
+      "Setzt außerdem abwechslungsreiche Benachrichtigungs-Einstellungen für a.schmidt (mehr Mail",
+      "bei Alarmen) und b.keller (weniger Mail, verlässt sich auf den Posteingang) über die",
+      "vorhandene Validierung (lib/notify.js#validatePrefChanges/#setPrefs) -- nur wenn für die",
+      "betroffenen Ereignisse noch keine eigene Wahl gespeichert ist.",
       "",
       "  --m365      zusätzlich Microsoft-365-Demo (Demo-Modus, Demo-Tenants für bis zu drei Kunden)",
       "  --dry-run   nichts schreiben, nur berichten",
@@ -32,6 +40,25 @@ const withM365 = args.includes("--m365");
 const { getDb, kvGet } = require("./lib/db");
 const { validateCompany, defaultHours } = require("./lib/validate");
 const { saveCompany } = require("./lib/company");
+const notify = require("./lib/notify");
+
+// Zwei Demo-Mitarbeiter (dieselben wie in tickets/seed-demo.js), bewusst gegensaetzlich gewaehlt
+// ("abwechslungsreich"): a.schmidt will bei Alarmen zusaetzlich Mail (beide Ereignisse stehen im
+// Katalog serienmaessig auf mail:false/true je Ereignis -- hier eine eigene, ueber die Vorgabe
+// hinausgehende Wahl), b.keller schaltet zwei sonst per Vorgabe aktive Mail-Ereignisse ab und
+// verlaesst sich auf den Posteingang (in-app bleibt fuer beide Ereignisse an, siehe lib/events.js).
+const DEMO_NOTIFICATIONS = [
+  {
+    username: "a.schmidt",
+    label: "mehr Mail bei Alarmen",
+    changes: { "status.recovered": true, "runbooks.run_due": true },
+  },
+  {
+    username: "b.keller",
+    label: "weniger Mail (Ruhe -- verlaesst sich auf den Posteingang)",
+    changes: { "status.outage": false, "doku.rmm_alert": false },
+  },
+];
 
 const DEMO = {
   name: "Musterhaus IT GmbH",
@@ -65,6 +92,40 @@ function seedCompany(db) {
   }
   saveCompany(db, v.value, "seed-demo");
   console.log(`Firmendaten „${v.value.name}“ angelegt.`);
+  return 0;
+}
+
+// Idempotent ueber "hat der Nutzer fuer EINES der Demo-Ereignisse schon eine eigene Wahl?" --
+// dann nichts anfassen (koennte eine echte, von Hand getroffene Wahl sein), auch wenn nur eines
+// der beiden Ereignisse betroffen ist. Nutzt dieselbe Validierung/denselben Schreibweg wie die
+// echte Route (server.js: notify.validatePrefChanges(req.body, { allowNull: true }) gefolgt von
+// notify.setPrefs()).
+function seedNotifications(db) {
+  let done = 0;
+  let skipped = 0;
+  for (const def of DEMO_NOTIFICATIONS) {
+    const existing = notify.prefsOf(db, def.username, "mail");
+    if (Object.keys(def.changes).some((event) => event in existing)) {
+      console.log(`Benachrichtigungen „${def.username}“: mindestens ein Demo-Ereignis hat schon eine eigene Wahl -- nichts geändert.`);
+      skipped++;
+      continue;
+    }
+    const v = notify.validatePrefChanges(def.changes, { allowNull: true });
+    if (v.errors) {
+      console.error(`Benachrichtigungen: Demo-Daten für ${def.username} ungültig:`, v.errors);
+      return 1;
+    }
+    const summary = Object.entries(def.changes).map(([event, val]) => `${event}=${val ? "an" : "aus"}`).join(", ");
+    if (dryRun) {
+      console.log(`[dry-run] würde Benachrichtigungen für „${def.username}“ setzen (${def.label}): ${summary}.`);
+      done++;
+      continue;
+    }
+    notify.setPrefs(db, def.username, v.value);
+    console.log(`Benachrichtigungen für „${def.username}“ gesetzt (${def.label}): ${summary}.`);
+    done++;
+  }
+  console.log(`Benachrichtigungen: ${done} Nutzer gesetzt, ${skipped} übersprungen (schon eigene Wahl).`);
   return 0;
 }
 
@@ -103,6 +164,7 @@ async function seedM365(db) {
 (async () => {
   const db = getDb();
   let code = seedCompany(db);
+  code = seedNotifications(db) || code;
   if (withM365) code = (await seedM365(db)) || code;
   process.exit(code);
 })().catch((err) => {
