@@ -319,6 +319,83 @@ Runbook: [docs/betrieb/wiederanlauf.md](../betrieb/wiederanlauf.md). Migration
   `resilienz-db.test.js` (TEST_DB: Serverausfall 2 h, Stromausfall 200 Geräte, Uhr ±3 h, Restore
   mit rotiertem Credential).
 
+## Vorfall-Modus, Patch-Notbremse, Laufwerke und Grundschutz (seit 26.09.2026, Tiefen-Audit A8 P1-1/P1-3/P1-6)
+
+Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_incident_events`,
+`rmm_patch_holds`, Spalte `rmm_device_patches.last_attempt_at`. Neues Recht `rmm.incident`
+(Katalog in allen `stack-perms.js`-Kopien, Gruppe rmm-admin). Optionale Umgebungsvariable
+`INCIDENT_ALLOW_HOSTS`.
+
+- **Vorfall-Modus** (`lib/incidents.js` rein + DB-Helfer, `incident-routes.js`,
+  `public/rmm-incident-ui.js`, Route `#/rmm/vorfaelle[/<id>]`, Banner in der Geräteakte):
+  `POST /api/rmm/incidents {deviceId, confirmName, kind, summary, isolate, stopShares, snapshot,
+  ticket, extraHosts}` (Recht `rmm.incident`, Gerätename als Bestätigung, höchstens ein offener
+  Vorfall je Gerät) legt den Vorfall an und reiht mit `source = 'incident'` ein:
+  Bibliotheksskript `incident-snapshot`, `PROCESS_LIST`, drei `EVENTLOG_QUERY` (Defender/Operational,
+  Security, System-Fehler, je 24 h), dann `isolate-device` mit `Apply`, `AllowHosts` =
+  Host aus `PUBLIC_BASE_URL` (bzw. `doku.<DOMAIN>`) + `REMOTE_HOST` + `INCIDENT_ALLOW_HOSTS` +
+  Dialog-Zusatz. Dazu ein Alarm `kind = 'incident'` (kritisch) und über `lib/alert-tickets.js`
+  ein Ticket (Priorität nach Schwere = kritisch) mit Link auf den Vorfall und das Notfallhandbuch
+  (`https://emergency.<DOMAIN>/?customer=<central_id>`). Die Bibliotheksskripte werden bei Bedarf
+  global übernommen bzw. auf die Bibliotheksfassung gehoben (`lib/library-adopt.js
+  ensureLibraryVersion`). Ohne `scriptsEnabled` bzw. `toolsEnabled` in der Geräterichtlinie
+  gibt es einen Hinweis im Dialog und in der Antwort (`notes`), die übrigen Schritte laufen.
+- **Automatik anhalten**: `command-queue.refusal(…, { source })` weist Befehle der Quellen job,
+  onboarding, check, automation, patch, inventory, reboot ab, solange das Gerät einen offenen
+  Vorfall mit `automation_paused` hat; `manual` und `incident` gehen weiter.
+- **Beweise**: `agent-api.js` ruft für `source = 'incident'` `incidents.ingestResult()` auf —
+  Ausgabe (16 KB) und Ergebnisdaten werden nach `rmm_incident_events.data` kopiert (überleben das
+  Leeren von `rmm_commands.result` nach einem Tag), der Stand `isolation` wird nachgeführt
+  (`isolated`/`failed`/`released`). Aufbewahrung: `data` ein Jahr nach dem Abschluss
+  (`retention.js`).
+- Weitere Routen: `GET /api/devices/:id/incident` (Banner + Voraussetzungen),
+  `GET /api/rmm/incidents[?customer_id&status]`, `GET /api/rmm/incidents/:id` (Zeitleiste:
+  Ereignisse + Alarme, Befehle, installierte Updates des Geräts ab 24 h vor dem Öffnen),
+  `GET …/evidence/:eventId`, `POST …/isolate|release|evidence|note|automation|close`
+  (Abschluss verlangt ein Ergebnis und bei isoliertem Gerät `keepIsolated` oder vorher Aufheben;
+  schließt den Vorfall-Alarm, Automatik wieder an). Alles im Audit (`rmm_incidents`).
+- **Bibliotheksskripte** (`data/script-library/`, jetzt 30): `isolate-device` (Sperrregeln der
+  Gruppe „emha-Isolierung“ — alles außer den erlaubten IPv4-Adressen, IPv6 ganz, DHCP-Server nur
+  DHCP; Servernamen in der hosts-Datei festgehalten; Vorprüfung ohne Änderung: Firewall-Dienst,
+  GPO `AllowLocalFirewallRules`, Erreichbarkeit; Vorzustand in
+  `C:\ProgramData\emha\isolation\state.json`; Selbsttest per TCP auf Port 443 nach dem
+  Isolieren, sonst sofortige Rücknahme, Exit 2), `unisolate-device` (Rücknahme aus
+  `state.json`), `incident-snapshot`, Prüfskripte `defender-status-check`, `bitlocker-check`,
+  `local-admins-check` (Ausgangsstand in `C:\ProgramData\emha\local-admins-baseline.txt`),
+  `backup-status-check` und `uninstall-kb` (wusa bzw. Remove-WindowsPackage, ohne Neustart).
+- **Patch-Notbremse** (`patch-routes.js`): Flag `patch_rollout` (`defaultEnabled`, `killSwitch`
+  wie `agent_commands`; `PATCH_INSTALL.flag`, `offText`) — `POST /api/rmm/patches/brake
+  {customerId?, stop}` (`rmm.patch.approve`) schaltet es global bzw. je Kunde und bricht wartende
+  `PATCH_INSTALL` ab (`cancelled`, Updates zurück auf `detected`, Versuch zählt nicht);
+  Lösen je Kunde löscht die Kundenzeile. `GET /api/rmm/patches/brake` liefert Stand und alle
+  lebenden Halte. `POST /api/rmm/patches/:updateId/hold {customerId?, reason, withdraw}` und
+  `…/release`; zurückgehaltene Updates installiert weder `patch-engine.tick` noch die
+  Sammelinstallation.
+- **Gesundheits-Tor** (`patches.gateStats/gateTripped/soakAllows/ringInfoByUpdate`,
+  `patch-engine.evaluateGates` im Patch-Takt): je Update mit Installationen der letzten 48 h und
+  noch offenen Geräten zählen gescheiterte (`last_attempt_at`), danach > 30 min stille und Geräte
+  mit neuem Alarm der Schwere Fehler/kritisch; ab 3 Geräten UND 10 % → Halt `source = 'gate'`
+  für alle Kunden, Alarm `kind = 'patch-gate'` je betroffenem Kunden, Audit. Nach dem Aufheben
+  zählen nur Installationen danach. Beobachtungszeit: Ring n > 0 installiert erst, wenn der
+  nächstniedrigere Ring mit Geräten das Update seit `patchGateHours` (Richtlinie, nur Server,
+  Vorgabe 24, 0 = aus) hat; Geräte ohne Kontakt seit 7 Tagen zählen nicht als Ring-Mitglied.
+  `GET /api/alerts/:id/history` trägt `recentPatches` (24 h vor dem Alarm installiert) und
+  `incidentId`.
+- **Laufwerke** (`checks.js diskVerdict`): `disk_free_percent` mit `drive: "*"` (alle gemeldeten
+  festen Laufwerke, schlechtestes zählt), `lessThan` und/oder `lessThanGb` (mit beiden: beide
+  unterschritten), Wert ohne GB, solange keine GB-Grenze gilt (Schreiblast). Prognose je Laufwerk
+  in `GET /api/devices/:id/metrics` (`forecast.drives`, Rohwerte 14 Tage, 6-h-Minimum).
+- **Vorlagen** `security` (alle Geräte) und `backup` (Server): Einträge mit `library` werden beim
+  Anwenden global übernommen (`templateLibraryIds`), `create_ticket` wird mitgesetzt.
+  Server-/Arbeitsplatz-Vorlage: Plattenchecks mit `*` (bestehende Anwendungen behalten ihre
+  C:-Checks).
+- Tests: `incidents.test.js`, `patch-gate.test.js`, `checks-p16.test.js` (rein),
+  `incident-db.test.js`, `patch-gate-db.test.js` (TEST_DB, Szenarien 1 und 4).
+- **Offen (Agent 2.7)**: Bedrohungsliste, Signaturalter und BitLocker im Messwertpaket statt per
+  Prüfskript; Kanarienvogel-Dateien/FileSystemWatcher für Massenumbenennung; Isolieren als
+  eigener Agent-Befehl ohne `scriptsEnabled` und mit automatischer Rücknahme nach Frist, wenn der
+  Server nicht mehr antwortet; Bluescreen-Erkennung (BugCheck 1001) als fester Messwert.
+
 ## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
 
 doku meldet an den Alarm-Eingang von tickets (`lib/alert-tickets.js`, `TICKETS_ALERTS_SECRET`,
@@ -1218,6 +1295,8 @@ zuordnen. Geplant ist je Techniker ein eigener, nicht administrativer MeshCentra
 | `ANTHROPIC_API_KEY` | Assistent-Widget |
 | `M365_SYNC_SECRET` | Geheimnis für settings' `/api/internal/m365/*` (Microsoft-365-Abgleich); leer = Abgleich aus |
 | `TICKETS_ALERTS_SECRET` | RMM-Alarm → Ticket (Alarm-Eingang von tickets unter `TICKETS_URL`); leer = Knopf antwortet mit Hinweis, Auto-Regel und Hilfe-Ticket sind aus |
+| `REMOTE_HOST` | MeshCentral-Host; bleibt beim Isolieren eines Geräts (Vorfall-Modus) erreichbar |
+| `INCIDENT_ALLOW_HOSTS` | optional: weitere Hostnamen/IPv4 (Komma), die beim Isolieren erreichbar bleiben, z. B. ein Proxy; kein Geheimnis |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `PORT` | Standard 3000 |
 

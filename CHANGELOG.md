@@ -9,6 +9,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku** Vorfall-Modus (Ransomware-Verdacht): „Vorfall melden …“ in der Geräteakte isoliert das
+  Gerät (nur RMM-Server und MeshCentral bleiben erreichbar, Freigaben gestoppt, Selbsttest mit
+  sofortiger Rücknahme), sichert Beweise (Prozesse, Ereignisse, Verbindungen, Sitzungen, Autostart),
+  legt ein kritisches Ticket mit Link zum Notfallhandbuch an und hält die Automatik für das Gerät an.
+  Liste und Zeitleiste unter RMM → Vorfälle; eigenes Recht „Vorfall-Modus“. Migration 043 (additiv).
+- **doku** Skriptbibliothek: Gerät isolieren / Isolierung aufheben, Beweis-Snapshot, Prüfskripte für
+  Virenschutz, BitLocker, neue lokale Admins und letzte erfolgreiche Sicherung, KB deinstallieren.
+- **doku** Check-Vorlagen „Sicherheit“ (Defender-Ereignisse 1116/1015/1118 sofort mit Ticket,
+  Echtzeitschutz aus, Prüfskripte) und „Backup-Überwachung Server“ (Veeam, Windows-Server-Sicherung).
+- **doku** Patch-Notbremse (alle Kunden oder einer; bricht wartende Installationen ab),
+  Gesundheits-Tor zwischen den Ringen (Halt bei auffälligen Geräten nach der Installation,
+  Beobachtungszeit je Ring), Zurückhalten bzw. Rückzug einer Freigabe; am Alarm „zuletzt installiert“.
+- **doku** Plattencheck für alle Laufwerke (`*`) mit Grenze in Prozent und/oder GB, Prognose je
+  Laufwerk im Leistungsverlauf.
 - **customers** Änderungsprotokoll mit Feld-Diff (alt → neu) für Stammdaten, Ansprechpartner,
   Abrechnung und Zusatzfelder; in der Kundenakte filterbar nach Bereich, Ansprechpartner und Text.
   Nur echte Änderungen erzeugen einen Eintrag. Migration 12 (additiv).
@@ -221,6 +235,11 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **doku** Server- und Arbeitsplatz-Vorlage prüfen den Plattenplatz aller Laufwerke (Prozent und GB)
+  statt nur C:; bestehende Anwendungen der Vorlage bleiben unverändert.
+- **doku** Update-Installationen hängen am neuen Notschalter `patch_rollout` (Standard an); ab Ring 1
+  wird erst installiert, wenn der Ring darunter das Update seit 24 Stunden hat (Richtlinie
+  „Gesundheits-Tor“, 0 = aus).
 - **tickets/settings** Abrechnungslauf nimmt beim Festschreiben den Abrechnungsstamm des Kunden in
   den Beleg: DATEV-Debitor = DATEV-Konto bzw. Debitorennummer (unpassend → Fehler statt
   Ausweichen), sonst Kundennummer → Sammeldebitor; customers nicht erreichbar → 503 statt
