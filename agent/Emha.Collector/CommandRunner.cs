@@ -17,7 +17,12 @@ internal static class CommandRunner
 {
     // Data: strukturiertes Ergebnis (Listen), geht als "data" an den Server. Output: der Satz für
     // Menschen.
-    public sealed record Outcome(bool Ok, int ExitCode, string Output, object? Data = null);
+    // ReportLater (2.7): das Endergebnis meldet ein anderer Prozess (UNINSTALL_AGENT) — der Dienst
+    // schickt dann nur "running" und nichts weiter.
+    public sealed record Outcome(bool Ok, int ExitCode, string Output, object? Data = null)
+    {
+        public bool ReportLater { get; init; }
+    }
 
     // Je Typ: Spur, Richtlinien-Fähigkeit (+ ob Vollzugriff nötig ist) und Zeitgrenze.
     //
@@ -77,6 +82,11 @@ internal static class CommandRunner
         ["REBOOT_PROMPT"] = new("interactive", "", "", TimeSpan.FromMinutes(12)),
         ["BITLOCKER_BACKUP"] = new("interactive", "bitlockerBackup", "", TimeSpan.FromMinutes(3)),
         ["LAPS_ROTATE"] = new("job", "lapsEnabled", "", TimeSpan.FromMinutes(3)),
+        // Seit 2.7. CANCEL_COMMAND steht nur der Vollständigkeit halber hier: der Dienst behandelt
+        // ihn selbst (AgentService.CancelAsync), er läuft nie über ExecuteAsync. UNINSTALL_AGENT
+        // plant nur die entkoppelte Deinstallation (SelfUninstall.cs) — deshalb kurz.
+        ["CANCEL_COMMAND"] = new("interactive", "", "", TimeSpan.FromMinutes(1)),
+        ["UNINSTALL_AGENT"] = new("job", "", "", TimeSpan.FromMinutes(2)),
     };
 
     // Typen, deren Laufzeit NICHT am Startfenster (expiresAt) endet: der Server führt dafür eine
@@ -114,8 +124,11 @@ internal static class CommandRunner
             // Task.Delay wirft beim Abbruch — das ist der erwartete Weg hier, kein Fehler.
         }
         _ = work.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-        Config.Log($"Befehl {type}: Zeitgrenze erreicht, Ausfuehrung laeuft im Hintergrund weiter");
-        return new Outcome(false, 4, "Zeitgrenze erreicht — der Befehl wurde als fehlgeschlagen gemeldet");
+        // Seit 2.7 beendet der Aufrufer danach das Job-Objekt des Befehls (ProcessJobs) — gestartete
+        // Prozesse laufen nicht mehr weiter; nur eine Abfrage im eigenen Prozess (WMI) kann das
+        // nicht erreichen.
+        Config.Log($"Befehl {type}: Zeitgrenze erreicht oder abgebrochen");
+        return new Outcome(false, 4, "Zeitgrenze erreicht oder abgebrochen — gestartete Prozesse wurden beendet");
     }
 
     private static async Task<Outcome> ExecuteAsync(string type, JsonElement pars, JsonElement command, string serverUrl, CancellationToken ct)
@@ -247,6 +260,10 @@ internal static class CommandRunner
                     return Shutdown("/r", "Neustart");
                 case "SHUTDOWN":
                     return Shutdown("/s", "Herunterfahren");
+                case "UNINSTALL_AGENT":
+                    return SelfUninstall.Schedule(IdOf(command), Str(pars, "hostname"));
+                case "CANCEL_COMMAND":
+                    return new Outcome(false, 3, "CANCEL_COMMAND wird vom Dienst selbst behandelt");
                 default:
                     return new Outcome(false, 3, $"Unbekannter Befehlstyp {type}");
             }

@@ -1,0 +1,25 @@
+namespace Emha.Collector.Core;
+
+// Kleine, plattformneutrale Regeln rund um Befehle (Agent 2.7).
+internal static class AgentCommands
+{
+    // Was auch bei Notaus (agent_commands AUS) noch ausgeführt wird: die Gegenmittel. Ein Notaus
+    // hält Skripte an, die gerade auf allen Geräten Schaden anrichten — dann muss man sie
+    // abbrechen bzw. den Prozess beenden können (Tiefen-Audit A8, Szenario 15). Dieselbe Liste
+    // steht serverseitig in command-state.js (KILL_SWITCH_EXEMPT).
+    public static bool KillSwitchExempt(string type) => type is "CANCEL_COMMAND" or "PROCESS_KILL";
+
+    // UNINSTALL_AGENT trägt den Rechnernamen, den der Techniker bestätigt hat. Passt er nicht zu
+    // diesem Rechner, wird nichts entfernt — ein falsch zugeordneter Agent (geklonte VM, gleicher
+    // Name nach Neuinstallation) soll sich nicht versehentlich abbauen.
+    public static bool HostnameMatches(string expected, string machineName)
+    {
+        static string Norm(string s) => (s ?? "").Trim().Split('.')[0].ToUpperInvariant();
+        var e = Norm(expected);
+        return e.Length > 0 && e == Norm(machineName);
+    }
+
+    // Ergebnisstatus, die ein Agent ab 2.7 meldet (zusätzlich zu running/success/failed/warning).
+    public const string Cancelled = "cancelled";
+    public const string Expired = "expired";
+}

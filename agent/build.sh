@@ -50,6 +50,20 @@ if [ ! -f Emha.Collector/emha.ico ]; then
   echo
 fi
 
+echo "=== Tests  (plattformneutrale Logik unter Linux, seit 2.7) ==="
+# Postausgang, Uhrzeit, Credential-Rückfall, Abbruch-Register, Token-Datei: alles, was nicht an
+# Registry/DPAPI/WMI hängt, liegt in Emha.Collector/Core und wird hier vor dem Build geprüft. Rot
+# heißt: kein Paket. SKIP_TESTS=1 nur für den Notfall.
+if [ "${SKIP_TESTS:-0}" != "1" ]; then
+  docker run --rm --memory=2500m --memory-swap=2500m --cpus=2 \
+    -v "$(pwd):/src" \
+    -v emha_nuget:/root/.nuget/packages \
+    -w /src/Emha.Collector.Tests \
+    mcr.microsoft.com/dotnet/sdk:8.0 \
+    dotnet test -c Release --nologo
+  echo
+fi
+
 echo "=== 1/2  EmhaCollector.exe ==="
 # Speicher und CPU begrenzt: der Build läuft auf dem Produktiv-VPS (8 GB, ohne Swap) neben dem
 # ganzen Stack. Ein ungebremster Restore+Trim hat dort am 2026-09-24 den Rechner zum Stehen

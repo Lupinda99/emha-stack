@@ -68,6 +68,7 @@ internal static class PowerShellRunner
         try
         {
             using var proc = Process.Start(psi);
+            ProcessJobs.Track(proc);   // 2.7: CANCEL_COMMAND beendet den ganzen Baum
             if (proc is null) { error = "powershell.exe ließ sich nicht starten"; return null; }
 
             var stdout = proc.StandardOutput.ReadToEndAsync();

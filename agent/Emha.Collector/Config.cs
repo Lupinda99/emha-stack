@@ -134,16 +134,64 @@ internal static class Config
         string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
         host == "127.0.0.1" || host == "::1" || host == "[::1]";
 
+    // Registry (vom MSI) zuerst, dann der weitergeführte Token aus --enroll/--enroll-file (2.7).
     public static string ReadEnrollmentToken()
     {
         try
         {
             using var key = OpenKey();
-            return key?.GetValue(EnrollmentTokenValue)?.ToString()?.Trim() ?? "";
+            var fromRegistry = key?.GetValue(EnrollmentTokenValue)?.ToString()?.Trim() ?? "";
+            if (fromRegistry.Length > 0) return fromRegistry;
         }
         catch
         {
-            return "";
+            // weiter mit der Datei
+        }
+        return ReadProtected(PendingTokenFile);
+    }
+
+    public static bool HasEnrollmentToken() => ReadEnrollmentToken().Length > 0;
+
+    // Seit 2.7: ein von Hand übergebener Token (--enroll <t>, --enroll-file), dessen Registrierung
+    // nur vorübergehend gescheitert ist, wird hier weitergeführt — DPAPI-geschützt und im Ordner,
+    // den nur SYSTEM und Administratoren lesen, nicht im für alle lesbaren HKLM.
+    public static string PendingTokenFile => Path.Combine(DataDir, "enroll-token.bin");
+    public static string EnrollStateFile => Path.Combine(DataDir, "enroll-state.txt");
+
+    public static void SavePendingToken(string token)
+    {
+        try
+        {
+            WriteProtected(PendingTokenFile, token);
+            Log("Enrollment-Token für den nächsten Versuch geschützt abgelegt (enroll-token.bin).");
+        }
+        catch (Exception ex)
+        {
+            Log($"Enrollment-Token konnte nicht abgelegt werden — die Registrierung muss von Hand wiederholt werden: {ex.Message}");
+        }
+    }
+
+    public static Core.RetryState LoadEnrollState()
+    {
+        try { return Core.RetryState.Parse(File.Exists(EnrollStateFile) ? File.ReadAllText(EnrollStateFile) : ""); }
+        catch { return new Core.RetryState(); }
+    }
+
+    public static void SaveEnrollState(Core.RetryState state)
+    {
+        try
+        {
+            if (state.Failures == 0)
+            {
+                if (File.Exists(EnrollStateFile)) File.Delete(EnrollStateFile);
+                return;
+            }
+            EnsureDataDir();
+            File.WriteAllText(EnrollStateFile, state.Serialize(), new UTF8Encoding(false));
+        }
+        catch
+        {
+            // Ohne Zustandsdatei beginnt die Pause beim nächsten Start von vorn — harmlos.
         }
     }
 
@@ -162,6 +210,18 @@ internal static class Config
     // löschen wollten und nicht konnten, ist eine offene Sache und keine Nebensächlichkeit.
     public static void ClearEnrollmentToken(string reason = "")
     {
+        try
+        {
+            if (File.Exists(PendingTokenFile))
+            {
+                File.Delete(PendingTokenFile);
+                Log($"Weitergeführter Enrollment-Token entfernt{Because(reason)}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"ACHTUNG: enroll-token.bin konnte nicht entfernt werden — {ex.Message}");
+        }
         try
         {
             using var key = OpenKey(writable: true);
@@ -309,28 +369,80 @@ internal static class Config
         }
     }
 
-    public static void SaveCredential(string credential)
+    public static void SaveCredential(string credential) => WriteProtected(CredentialFile, credential);
+
+    public static string LoadCredential() =>
+        // Beschädigt, oder von einer anderen Maschine hierher kopiert: dann "kein Credential" —
+        // der Collector registriert sich neu, statt mit einem unbrauchbaren Wert weiterzumachen.
+        ReadProtected(CredentialFile);
+
+    // --- Vorheriges Credential (2.7, Tiefen-Audit A8 P1-7/P1-8) --------------------------------
+    //
+    // Bei einer Rotation bleibt das abgelöste Credential 48 Stunden als Rückfall liegen — so lange
+    // gilt es auch serverseitig. Wird der Server in der Zeit aus einer älteren Sicherung
+    // zurückgespielt, kennt er nur das vorherige; der Dienst versucht es dann bei einem 401 genau
+    // einmal damit (Core/AuthGuard.cs). DPAPI wie das Credential selbst.
+    public static string PreviousCredentialFile => Path.Combine(DataDir, "credential.prev.bin");
+
+    public static void RotateCredential(string fresh)
+    {
+        var current = LoadCredential();
+        if (current.Length > 0 && current != fresh)
+        {
+            try { WriteProtected(PreviousCredentialFile, Core.AuthGuard.PackPrevious(current, DateTime.UtcNow)); }
+            catch (Exception ex) { Log($"Vorheriges Credential nicht aufbewahrt (kein Rückfall möglich): {ex.Message}"); }
+        }
+        SaveCredential(fresh);
+    }
+
+    public static (string Credential, DateTime RetiredAtUtc)? LoadPreviousCredential() =>
+        Core.AuthGuard.UnpackPrevious(ReadProtected(PreviousCredentialFile));
+
+    // Rückfall übernehmen: das vorherige wird wieder das aktuelle, das abgelehnte fällt weg.
+    public static bool RestorePreviousCredential()
+    {
+        var prev = LoadPreviousCredential();
+        if (prev is null) return false;
+        SaveCredential(prev.Value.Credential);
+        ForgetPreviousCredential();
+        return true;
+    }
+
+    public static void ForgetPreviousCredential()
+    {
+        try { if (File.Exists(PreviousCredentialFile)) File.Delete(PreviousCredentialFile); } catch { }
+    }
+
+    // Nach 48 h ist das vorherige auch serverseitig ungültig — dann nicht weiter aufbewahren.
+    public static void ExpirePreviousCredential()
+    {
+        var prev = LoadPreviousCredential();
+        if (prev is { } p && DateTime.UtcNow - p.RetiredAtUtc > Core.AuthGuard.PreviousValidFor) ForgetPreviousCredential();
+    }
+
+    private static void WriteProtected(string file, string text)
     {
         EnsureDataDir();
         var protectedBytes = ProtectedData.Protect(
-            Encoding.UTF8.GetBytes(credential), optionalEntropy: null, DataProtectionScope.LocalMachine);
-        File.WriteAllBytes(CredentialFile, protectedBytes);
+            Encoding.UTF8.GetBytes(text), optionalEntropy: null, DataProtectionScope.LocalMachine);
+        // Erst daneben schreiben, dann tauschen: ein Stromausfall mitten im Schreiben soll kein
+        // halbes Credential hinterlassen.
+        var tmp = file + ".tmp";
+        File.WriteAllBytes(tmp, protectedBytes);
+        File.Move(tmp, file, overwrite: true);
     }
 
-    public static string LoadCredential()
+    private static string ReadProtected(string file)
     {
         try
         {
-            if (!File.Exists(CredentialFile)) return "";
+            if (!File.Exists(file)) return "";
             var plain = ProtectedData.Unprotect(
-                File.ReadAllBytes(CredentialFile), optionalEntropy: null, DataProtectionScope.LocalMachine);
+                File.ReadAllBytes(file), optionalEntropy: null, DataProtectionScope.LocalMachine);
             return Encoding.UTF8.GetString(plain);
         }
         catch
         {
-            // Beschädigt, oder von einer anderen Maschine hierher kopiert. In beiden Fällen ist
-            // die richtige Antwort "es gibt kein Credential" — dann registriert sich der Collector
-            // neu, statt mit einem unbrauchbaren Wert weiterzumachen.
             return "";
         }
     }

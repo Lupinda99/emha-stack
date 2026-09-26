@@ -23,17 +23,44 @@ internal static class Modes
     // Der Enrollment-Token ist nur der Eintrittsschein (Masterplan Kap. 49). Was danach bleibt, ist
     // ein Credential, das nur für dieses eine Gerät gilt. Der Token wird anschließend aus der
     // Registry entfernt.
-    public static async Task<int> EnrollAsync(string explicitToken, string serverUrl)
+    //
+    // Seit 2.7 kann der Token auch aus einer Datei kommen (--enroll-file <pfad>): die Datei wird
+    // gelesen und sofort gelöscht (Core/EnrollToken.cs). Scheitert die Registrierung nur
+    // vorübergehend (kein Netz, 429, 5xx), wird ein von Hand übergebener Token DPAPI-geschützt im
+    // Datenordner weitergeführt, und der Dienst versucht es mit wachsender Pause erneut.
+    public static async Task<int> EnrollAsync(string explicitToken, string serverUrl, string tokenFile = "")
     {
         if (Config.HasCredential())
         {
             Console.WriteLine("Bereits registriert. Zum erneuten Registrieren zuerst die Datei");
             Console.WriteLine($"  {Config.CredentialFile}");
             Console.WriteLine("löschen.");
+            if (tokenFile.Length > 0)
+            {
+                // Auch dann nicht liegen lassen — die Datei ist ein Geheimnis.
+                Core.EnrollToken.ReadAndDelete(tokenFile, out _, out var delErr);
+                if (delErr.Length > 0) Config.Log($"ACHTUNG: Token-Datei {tokenFile} konnte nicht gelöscht werden — {delErr}");
+            }
             return 0;
         }
 
-        var token = explicitToken.Length > 0 ? explicitToken : Config.ReadEnrollmentToken();
+        var handed = explicitToken;
+        if (tokenFile.Length > 0)
+        {
+            var fromFile = Core.EnrollToken.ReadAndDelete(tokenFile, out var fileError, out var deleteError);
+            if (deleteError.Length > 0)
+                Config.Log($"ACHTUNG: Token-Datei {tokenFile} konnte NICHT gelöscht werden — {deleteError}. Von Hand entfernen.");
+            if (fromFile is null)
+            {
+                Config.Log($"Registrierung abgebrochen: {fileError}");
+                Console.Error.WriteLine($"Token-Datei: {fileError}");
+                return 2;
+            }
+            Config.Log("Enrollment-Token aus Datei gelesen, Datei gelöscht.");
+            handed = fromFile;
+        }
+
+        var token = handed.Length > 0 ? handed : Config.ReadEnrollmentToken();
         if (token.Length == 0)
         {
             // Ins Protokoll, nicht nur auf stderr: aus dem MSI heraus laeuft die Einrichtung
@@ -93,11 +120,26 @@ internal static class Modes
                 Console.Error.WriteLine("Dieser Zugangsschlüssel ist endgültig ungültig. In doku unter");
                 Console.Error.WriteLine("Kunde -> Agent installieren ein neues Paket erzeugen.");
                 Config.ClearEnrollmentToken($"endgültig abgelehnt, HTTP {code}");
+                Config.SaveEnrollState(new Core.RetryState());
+            }
+            else
+            {
+                // Vorübergehend (2.7): ein von Hand übergebener Token wird weitergeführt, damit der
+                // Dienst die Registrierung nachholen kann. Der Registry-Wert bleibt ohnehin stehen.
+                if (handed.Length > 0) Config.SavePendingToken(handed);
+                var state = Config.LoadEnrollState();
+                var delay = Core.Backoff.Enrollment(state.Failures + 1, result.RetryAfter);
+                state.Failure(DateTime.UtcNow, delay, result.Error);
+                Config.SaveEnrollState(state);
+                Console.Error.WriteLine($"Der Dienst versucht es ab {state.NextAttemptUtc?.ToLocalTime():HH:mm} erneut.");
             }
             return 3;
         }
 
         Config.SaveCredential(result.Credential);
+        // Neue Identität: ein Rückfall auf ein Credential der alten wäre falsch.
+        Config.ForgetPreviousCredential();
+        Config.SaveEnrollState(new Core.RetryState());
         if (!Config.IsElevated())
         {
             Console.WriteLine("Hinweis: ohne Administratorrechte registriert — das Credential liegt");
@@ -114,10 +156,55 @@ internal static class Modes
         return 0;
     }
 
+    // Registrierung nachholen (Agent 2.7, Tiefen-Audit A8 Szenario 5 / P1-8).
+    //
+    // Bis 2.6 legte --setup bei gescheiterter Registrierung gar nichts an, und der Dienst wartete
+    // nur auf ein Credential, das nie kam: stille Zombie-Installationen beim Massen-Rollout, wenn
+    // die Ratenbremse des Servers um 8 Uhr morgens 429 lieferte. Jetzt versucht es der Dienst (bzw.
+    // die geplante Aufgabe) selbst erneut, solange ein Token da ist — mit wachsender Pause
+    // (1, 2, 4 … 60 min, Retry-After des Servers gilt), damit ein Rollout den Server nicht
+    // zusätzlich flutet. Der Stand steht in der Statusdatei (Taskleistensymbol, --status).
+    //
+    // Rückgabe: 0 = jetzt registriert, 1 = noch nicht dran (Pause) oder kein Token, sonst der
+    // Code von EnrollAsync.
+    public static async Task<int> RetryEnrollmentAsync(string serverUrl)
+    {
+        if (Config.HasCredential()) return 0;
+        var token = Config.ReadEnrollmentToken();
+        // Kein Token, oder die Rohdatei mit Platzhalter: nichts nachzuholen (und nicht jede Minute
+        // dieselbe Meldung ins Protokoll).
+        if (token.Length == 0 || token.StartsWith("emha_TOKENPLACEHOLDER", StringComparison.Ordinal)) return 1;
+        var state = Config.LoadEnrollState();
+        if (!state.Due(DateTime.UtcNow))
+        {
+            Config.WriteStatus(false, PendingText(state));
+            return 1;
+        }
+        Config.Log($"Registrierung wird nachgeholt (Versuch {state.Failures + 1})");
+        var code = await EnrollAsync("", serverUrl);
+        if (code != 0) Config.WriteStatus(false, PendingText(Config.LoadEnrollState()));
+        return code;
+    }
+
+    public static string PendingText(Core.RetryState state)
+    {
+        if (!Config.HasEnrollmentToken())
+            return "Nicht registriert — kein Zugangsschlüssel vorhanden, neu registrieren (--enroll oder --enroll-file)";
+        var next = state.NextAttemptUtc is { } n ? $", nächster Versuch {n.ToLocalTime():HH:mm}" : "";
+        var why = state.LastError.Length > 0 ? $": {state.LastError}" : "";
+        return $"Registrierung ausstehend (Versuch {state.Failures}{next}){why}";
+    }
+
     // --- Messwerte -------------------------------------------------------------------------------
     public static async Task<int> SendMetricsAsync(string serverUrl)
     {
         var credential = Config.LoadCredential();
+        if (credential.Length == 0)
+        {
+            // Rückfallebene "geplante Aufgabe" (kein Dienst): auch hier wird die Registrierung
+            // nachgeholt, solange ein Token da ist — mit derselben Pause wie im Dienst.
+            if (await RetryEnrollmentAsync(serverUrl) == 0) credential = Config.LoadCredential();
+        }
         if (credential.Length == 0)
         {
             Config.Log("Messwerte: kein Credential, überspringe");
@@ -129,13 +216,29 @@ internal static class Modes
         var api = new ApiClient(serverUrl);
 
         // Zuerst Liegengebliebenes, dann das Aktuelle — sonst kämen die Messwerte in falscher
-        // Reihenfolge an, und eine Störung sähe im Verlauf hinterher aus wie ein Sprung.
-        var flushed = await Spool.FlushAsync(api, credential);
+        // Reihenfolge an, und eine Störung sähe im Verlauf hinterher aus wie ein Sprung. Seit 2.7
+        // gilt das streng: bleibt vorne etwas liegen (Retry-After, kein Netz), stellt sich das
+        // aktuelle Paket hinten an, statt vorbeizulaufen.
+        var flush = await Spool.FlushAsync(api, credential);
+        var flushed = flush.Sent;
+        if (flush.Remaining > 0)
+        {
+            Spool.Add("metrics", payload);
+            var next = Spool.NextAttemptUtc is { } n ? $", nächster Versuch {n.ToLocalTime():HH:mm}" : "";
+            Config.WriteStatus(false, $"Messwerte warten im Postausgang ({Spool.Count()}{next})");
+            Console.Error.WriteLine($"Postausgang wartet ({Spool.Count()} Pakete{next}) — Messwerte hinten angestellt.");
+            return 4;
+        }
 
         var result = await api.SendMetricsAsync(credential, payload);
         if (!result.Ok)
         {
-            Spool.Add("metrics", payload);
+            // 4xx außer 401/403/410/429 heißt: dieses Paket wird nie angenommen — nicht ablegen.
+            if (Core.OutboxPolicy.Classify((int)result.Status) != Core.OutboxDecision.Drop)
+            {
+                Spool.Add("metrics", payload);
+                Spool.NoteFailure(result);
+            }
             Config.WriteStatus(false, ApiClient.Describe(result));
             Config.Log($"Messwerte: nicht zugestellt ({ApiClient.Describe(result)}), in Warteschlange ({Spool.Count()})");
             Console.Error.WriteLine($"Nicht zugestellt: {ApiClient.Describe(result)} — in Warteschlange gelegt.");
@@ -178,7 +281,14 @@ internal static class Modes
 
         if (!result.Ok)
         {
+            if (Core.OutboxPolicy.Classify((int)result.Status) == Core.OutboxDecision.Drop)
+            {
+                Config.Log($"Inventar: endgültig abgelehnt ({ApiClient.Describe(result)}) — nicht in die Warteschlange");
+                Console.Error.WriteLine($"Abgelehnt: {ApiClient.Describe(result)}");
+                return 4;
+            }
             Spool.Add("inventory", payload);
+            Spool.NoteFailure(result);
             Config.Log($"Inventar: nicht zugestellt ({ApiClient.Describe(result)}), in Warteschlange");
             Console.Error.WriteLine($"Nicht zugestellt: {ApiClient.Describe(result)} — in Warteschlange gelegt.");
             return 4;
@@ -194,21 +304,38 @@ internal static class Modes
     // Was nach der Installation einmal passieren muss: registrieren und die geplanten Aufgaben
     // anlegen. Bewusst ein eigener Aufruf statt einer Aktion im MSI-Paket — so lässt sich dasselbe
     // auch von Hand nachholen, wenn eine Verteilung schiefgegangen ist, und man sieht dabei zu.
-    public static async Task<int> SetupAsync(string serverUrl, int metricsMinutes)
+    //
+    // Seit 2.7 wird der Dienst AUCH DANN angelegt, wenn die Registrierung scheitert (Tiefen-Audit
+    // A8, Szenario 5): er holt sie selbst nach (RetryEnrollmentAsync). Nur ein Platzhalter-Token
+    // (Rohdatei installiert) bricht weiterhin ab — dort gibt es nichts nachzuholen.
+    public static async Task<int> SetupAsync(string serverUrl, int metricsMinutes, string token = "", string tokenFile = "")
     {
         Config.Log($"Einrichtung gestartet (Version {Program.Version}, Server {serverUrl}, erhoehte Rechte: {Config.IsElevated()})");
         Console.WriteLine($"{Brand.Name} Collector {Program.Version} — Einrichtung");
         Console.WriteLine($"Server: {serverUrl}");
         Console.WriteLine();
 
+        var enrollCode = 0;
         if (!Config.HasCredential())
         {
-            var code = await EnrollAsync("", serverUrl);
-            if (code != 0) return code;
+            enrollCode = await EnrollAsync(token, serverUrl, tokenFile);
+            if (enrollCode != 0)
+            {
+                if (Config.ReadEnrollmentToken().StartsWith("emha_TOKENPLACEHOLDER", StringComparison.Ordinal)) return enrollCode;
+                var pending = PendingText(Config.LoadEnrollState());
+                Config.WriteStatus(false, pending);
+                Console.WriteLine($"{pending}. Der Dienst wird trotzdem eingerichtet und holt die Registrierung nach.");
+                Config.Log($"Registrierung gescheitert (Code {enrollCode}) — Dienst wird trotzdem eingerichtet");
+            }
         }
         else
         {
             Console.WriteLine("Bereits registriert.");
+            if (tokenFile.Length > 0)
+            {
+                Core.EnrollToken.ReadAndDelete(tokenFile, out _, out var delErr);
+                if (delErr.Length > 0) Config.Log($"ACHTUNG: Token-Datei {tokenFile} konnte nicht gelöscht werden — {delErr}");
+            }
         }
 
         // Erst der Dienst. Läuft er, übernimmt er Messwerte und Inventar selbst; die geplanten
@@ -223,7 +350,7 @@ internal static class Modes
                 Console.WriteLine("Taskleistensymbol eingerichtet.");
             else if (trayError.Length > 0)
                 Console.WriteLine($"Taskleistensymbol nicht eingerichtet: {trayError}");
-            return 0;
+            return enrollCode;   // 2.7: ungleich 0 = Registrierung steht noch aus, der Dienst holt sie nach
         }
         Console.WriteLine($"Dienst konnte nicht angelegt werden ({serviceError}) — Rückfall auf geplante Aufgaben.");
         Config.Log($"Dienst nicht angelegt: {serviceError}; Rückfall auf Aufgaben");
@@ -241,8 +368,8 @@ internal static class Modes
 
         // Gleich einmal melden, statt bis zum ersten Takt zu warten — dann steht das Gerät sofort
         // in der Oberfläche und man sieht beim Einrichten, dass es funktioniert hat.
-        await SendMetricsAsync(serverUrl);
-        return 0;
+        if (Config.HasCredential()) await SendMetricsAsync(serverUrl);
+        return enrollCode;
     }
 
     public static int Teardown()
@@ -328,7 +455,7 @@ internal static class Modes
 
     // Das Tray-Symbol laeuft dauerhaft in der Sitzung des angemeldeten Benutzers. Aus dem
     // Installer heraus laeuft dieser Aufruf als SYSTEM und darf es beenden.
-    private static void StopRunningInstances(Action<string> report)
+    internal static void StopRunningInstances(Action<string> report)
     {
         var self = Environment.ProcessId;
         var stopped = 0;
@@ -384,12 +511,14 @@ internal static class Modes
     {
         Console.WriteLine($"{Brand.Name} Collector {Program.Version}");
         Console.WriteLine($"  Server            {(serverUrl.Length > 0 ? serverUrl : "nicht gesetzt")}");
-        Console.WriteLine($"  Registriert       {(Config.HasCredential() ? "ja" : "nein")}");
+        Console.WriteLine($"  Registriert       {(Config.HasCredential() ? "ja" : Config.HasEnrollmentToken() ? "nein — " + PendingText(Config.LoadEnrollState()) : "nein")}");
+        Console.WriteLine($"  Vorh. Credential  {(Config.LoadPreviousCredential() is { } p ? $"abgelöst {p.RetiredAtUtc.ToLocalTime():dd.MM. HH:mm} (Rückfall bis 48 h)" : "—")}");
         Console.WriteLine($"  Dienst {Brand.Name} Agent {(ServiceInstaller.Exists() ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Messwerte {(ScheduledTasks.Exists(ScheduledTasks.MetricsTask) ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Inventar  {(ScheduledTasks.Exists(ScheduledTasks.InventoryTask) ? "eingerichtet" : "fehlt")}");
         Console.WriteLine($"  Aufgabe Symbol    {(ScheduledTasks.Exists(ScheduledTasks.TrayTask) ? "eingerichtet" : "fehlt")}");
-        Console.WriteLine($"  Warteschlange     {Spool.Count()} Paket(e)");
+        var pause = Spool.NextAttemptUtc is { } n && n > DateTime.UtcNow ? $", angehalten bis {n.ToLocalTime():HH:mm}" : "";
+        Console.WriteLine($"  Warteschlange     {Spool.Count()} Paket(e){pause}, {Spool.ResultCount()} Ergebnis(se)");
         Console.WriteLine($"  Daten             {Config.DataDir}");
     }
 }

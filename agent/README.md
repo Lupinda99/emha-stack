@@ -204,10 +204,9 @@ Seit 2026-09-22 zusätzlich (Sicherheitsbericht 2026-09-22):
 
 Zum Zusehen: `EmhaCollector.exe --service-console` fährt dieselbe Schleife im Vordergrund.
 
-### Warnung statt Fehlschlag bei Skripten — ab der nächsten Version
+### Warnung statt Fehlschlag bei Skripten — ab 2.7.0
 
-Vorbereitet, **noch nicht gebaut/signiert/veröffentlicht** (`Emha.Collector.csproj` steht weiter
-auf `2.6.0`, `agent/build.sh`/`agent/release` unverändert). `AgentService.ExecuteAsync` meldet für
+Enthalten in **2.7.0** (gebaut, noch nicht signiert/veröffentlicht, siehe unten). `AgentService.ExecuteAsync` meldet für
 `RUN_SCRIPT` mit Exitcode 1 `status: "warning"` statt `"failed"` — nach der
 Skriptbibliothekskonvention (`doku/data/script-library`, `docs/module/doku.md`: Exit 0/1/2 =
 ok/Warnung/Fehler) ist das eine Warnung, kein echter Fehlschlag. Andere Befehlstypen (von Hand
@@ -219,8 +218,34 @@ eines RUN_SCRIPT-Befehls selbst als `warning` ein — ein Rollout dieser Version
 eilig**: jeder heute laufende Agent (2.0–2.6) wird schon richtig eingeordnet, die neue Version
 meldet es nur direkt statt über den serverseitigen Umweg.
 
-**Für den Betreiber beim nächsten Release:** `Emha.Collector.csproj` `<Version>` hochzählen (z. B.
-`2.7.0`), bauen/signieren/veröffentlichen wie gewohnt (`agent/build.sh`, `agent/release`), danach
-`rmm_agent_versions` (Kompatibilitätsmatrix, Oberfläche „Agent-Version") auf die neue Version
-setzen — sonst bleibt `warning` bei den ausgerollten Agenten nur der serverseitige Umweg.
+**Für den Betreiber beim Release von 2.7.0:** signieren/veröffentlichen wie gewohnt
+(`agent/build.sh` mit `EMHA_CERT`, `agent/release`), danach `rmm_agent_versions`
+(Kompatibilitätsmatrix, Oberfläche „Agent-Version") auf die neue Version setzen — sonst bleibt
+`warning` bei den ausgerollten Agenten nur der serverseitige Umweg.
+
+## Agent 2.7.0 — Betriebsfestigkeit (gebaut, Rollout nach Code-Signing)
+
+**Stand 2026-09-26: 2.7.0 gebaut, Rollout nach Code-Signing.** EXE und MSI liegen unsigniert unter
+`/opt/work/agent-27-artefakte/` (nicht im Download-Pfad von doku, nicht veröffentlicht). Grundlage:
+Tiefen-Audit A8, Paket P1-8. Die Serverseite ist rückwärtskompatibel: neue Befehlstypen haben
+`minAgent 2.7.0`, ältere Agenten bekommen sie nie.
+
+| Thema | Verhalten ab 2.7 | Wo |
+|---|---|---|
+| Postausgang | 429/503/408/5xx und Netzfehler halten an (Retry-After des Servers, sonst 30 s … 30 min), 401/403/410 halten 1 h an, verworfen wird nur bei 400/404/409/413/422. Reihenfolge bleibt: scheitert das vorderste Paket, wartet alles dahinter — auch das aktuelle Messpaket stellt sich hinten an. Endergebnisse von Befehlen, die nach drei Versuchen nicht ankommen, warten in `spool\results\` (eigener Ordner, max. 500). Die Pause steht in `spool\state.dat` und gilt auch für die geplante Aufgabe. | `Core/Outbox.cs`, `Core/OutboxPolicy.cs`, `ApiClient.cs` (`Spool`) |
+| Befehl abbrechen | `CANCEL_COMMAND {commandId}`: jeder Befehl läuft in einem eigenen Windows-Job-Objekt; der Abbruch beendet den ganzen Prozessbaum (auch nachgestartete Installer) und meldet den Zielbefehl als `cancelled`. Wartet der Befehl noch in der Job-Spur, startet er gar nicht. Bei Notaus werden `CANCEL_COMMAND` und `PROCESS_KILL` weiter ausgeführt. Zeitgrenzen beenden jetzt ebenfalls das Job-Objekt. | `ProcessJobs.cs`, `Core/CommandRegistry.cs`, `AgentService.cs` |
+| Registrierung nachholen | `--setup` legt den Dienst auch bei gescheiterter Registrierung an. Der Dienst (bzw. die geplante Aufgabe) versucht es mit 1, 2, 4 … 60 min erneut, solange ein Token da ist (Registry oder `enroll-token.bin`). Stand in `status.json` („Registrierung ausstehend (Versuch n, nächster Versuch hh:mm)"), `--status`, Taskleistensymbol. 401/403 löschen den Token wie bisher. | `Modes.cs` (`RetryEnrollmentAsync`), `Core/Backoff.cs` |
+| Credential-Rückfall | Bei der Rotation bleibt das bisherige Credential 48 h DPAPI-geschützt in `credential.prev.bin`. Auf 401 wird genau einmal damit versucht (Server aus älterer Sicherung zurückgespielt); klappt es, wird es wieder das aktuelle. Sonst — wie bei 410 — nach 5 min noch einmal, danach nur noch einmal pro Stunde nachfragen; ein ausgetauschtes Credential (Wiederanlauf-Skript) hebt die Pause sofort auf. | `Core/AuthGuard.cs`, `Config.cs` |
+| Uhr | `serverTime` aus dem Heartbeat → Versatz (Mitte der Laufzeit). Ablaufzeiten und Zeitgrenzen rechnen nach Serverzeit; der Versatz geht als `clockOffsetSeconds` im Heartbeat mit. Abgelaufenes wird als `expired` samt Grund gemeldet statt still verworfen. | `Core/ClockSync.cs` |
+| Deinstallation per Befehl | `UNINSTALL_AGENT {hostname}` (Server: Recht `rmm.agent.uninstall`, Bestätigung mit dem Rechnernamen). Der Agent prüft den Namen, kopiert sich nach `%SystemTemp%\EmhaUninstall-<id>.exe` und startet die Aufgabe `\EmhaAgentUninstall` (SYSTEM). Die Kopie entfernt Dienst, Symbol und Aufgaben, meldet das Endergebnis, ruft `msiexec /x` (UpgradeCode) auf — dessen `--uninstall` meldet ab und löscht Daten/Registry — und räumt ohne MSI selbst auf. Protokoll: `%SystemTemp%\EmhaUninstall-<id>.log`. | `SelfUninstall.cs`, `ScheduledTasks.cs` |
+| Token aus Datei | `--enroll-file <pfad>` (auch mit `--setup`): Token lesen, Datei sofort löschen. Scheitert die Registrierung vorübergehend, wird ein von Hand übergebener Token DPAPI-geschützt in `enroll-token.bin` weitergeführt. `--setup --enroll <token>` bleibt jetzt die Einrichtung (bis 2.6 gewann das letzte Argument). | `Core/EnrollToken.cs`, `Program.cs` |
+| Quarantäne ≠ Notaus | Heartbeat-Feld `agentQuarantined` (Server ab diesem Stand): bei Quarantäne wird nicht abgefragt, bei Notaus schon — ausgeführt wird dann nur das Gegenmittel. Ohne das Feld (älterer Server) gilt wie bisher `quarantined`. | `AgentService.ApplyHeartbeat` |
+
+**Tests:** `agent/Emha.Collector.Tests` (xUnit, 55 Tests) prüft die plattformneutrale Logik aus
+`Emha.Collector/Core/` unter Linux; `build.sh` führt sie vor jedem Build aus (Rot = kein Paket,
+`SKIP_TESTS=1` nur im Notfall). Was an Registry, DPAPI, Job-Objekten, schtasks und msiexec hängt,
+lässt sich nur auf Windows prüfen — **Pflicht-Test auf dem Test-PC vor dem Rollout**: Setup ohne
+Netz (Dienst da, Status „Registrierung ausstehend", Registrierung nach Netz), laufendes Skript
+mit Kindprozess abbrechen, `UNINSTALL_AGENT` (Dienst/Aufgaben/Registry/Dateien weg, Agent in doku
+„abgemeldet"), Rotation + Rückfall (credential.prev.bin), `--enroll-file`.
 `--status` zeigt, ob der Dienst eingerichtet ist. `--uninstall` entfernt Dienst, Aufgaben und Daten.
