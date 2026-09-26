@@ -701,9 +701,13 @@ services:
       # tickets/status/share/doku/go/runbooks weiter unten) -- kein neues Geheimnis.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
       SETTINGS_URL: http://settings:3000
+      # Kontaktformular-Postfach (Re-Audit S4): jede Einsendung wird vor dem Mailversand hier
+      # abgelegt; sites-admin liest sie unter /data/sites/.inbox. Einziger beschreibbarer Pfad.
+      INBOX_DIR: /data/inbox
     volumes:
       - /opt/client-sites:/data/sites:ro
       - /opt/client-sites-staging:/data/sites-staging-readonly:ro
+      - /opt/client-sites/.inbox:/data/inbox:rw
     networks:
       - web
 
