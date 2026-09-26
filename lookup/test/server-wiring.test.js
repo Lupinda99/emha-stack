@@ -19,6 +19,15 @@ test("teure Einzelchecks laufen durch expensiveLimit (10/min je Nutzer)", () => 
   assert.match(src, /headerUtf8\(req, "X-Authentik-Username"\) \|\| currentUser\(req\)/, "Schlüssel ist der Authentik-Nutzername");
 });
 
+test("Watchlist-Läufe melden Befundwechsel an tickets und mergen ticketAlerts mit (Paket alarm-ticket)", () => {
+  assert.match(src, /refreshEntry: async \(entry\) => watchTickets\.process\(await refreshWatchlistEntry\(entry\)\)/);
+  assert.match(src, /refreshEntry: async \(entry\) => watchTickets\.process\(await refreshDigestEntry\(entry\)\)/);
+  assert.match(src, /fields: \[\.\.\.watchlistMerge\.CHECK_FIELDS, "ticketAlerts"\]/);
+  assert.match(src, /fields: \[\.\.\.watchlistMerge\.DIGEST_FIELDS, "ticketAlerts"\]/);
+  assert.match(src, /app\.put\("\/api\/watchlist\/:id\/ticket-rule", async/);
+  assert.match(src, /secret: process\.env\.TICKETS_ALERTS_SECRET \|\| ""/);
+});
+
 test("Watchlist-Läufe ersetzen die Liste nicht mehr, sondern mergen je ID", () => {
   // Seit 2026-09-22 mit `skip` für Kunden im zentralen Papierkorb (lib/customer-trash.js).
   assert.match(src, /watchlistMerge\.runRefreshPass\(\{ \.\.\.sslRefresh, skip: await skipTrashed\(\) \}\)/);
