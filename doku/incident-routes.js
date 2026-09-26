@@ -1,0 +1,400 @@
+// Vorfall-Modus: Routen (Tiefen-Audit A8, P1-1, Szenario 1). Logik und Datenbankhelfer:
+// lib/incidents.js. Ausführen darf nur, wer das eigene Recht rmm.incident hat — Isolieren trennt
+// ein Gerät vom Netz, das ist mehr als „Skripte ausführen". Jede Aktion verlangt eine Bestätigung
+// in der Oberfläche (Vorfall öffnen: Gerätename eintippen) und landet im Audit und in der
+// Zeitleiste des Vorfalls.
+//
+//   GET  /api/devices/:id/incident          offener Vorfall + Voraussetzungen (Banner, Dialog)
+//   GET  /api/rmm/incidents                 Liste (Kunde, Status)
+//   GET  /api/rmm/incidents/:id             Vorfall mit Zeitleiste
+//   GET  /api/rmm/incidents/:id/evidence/:eventId   Beweis (Ausgabe/Ergebnis eines Befehls)
+//   POST /api/rmm/incidents                 Vorfall öffnen (isolieren, Beweise, Ticket, Automatik aus)
+//   POST /api/rmm/incidents/:id/isolate     (erneut) isolieren
+//   POST /api/rmm/incidents/:id/release     Isolierung aufheben
+//   POST /api/rmm/incidents/:id/evidence    Beweise erneut sichern
+//   POST /api/rmm/incidents/:id/note        Notiz in die Zeitleiste
+//   POST /api/rmm/incidents/:id/automation  Automatik an/aus
+//   POST /api/rmm/incidents/:id/close       abschließen
+"use strict";
+const incidents = require("./lib/incidents");
+const { ensureLibraryVersion } = require("./lib/library-adopt");
+const alertTickets = require("./lib/alert-tickets");
+const commandQueue = require("./command-queue");
+const policyStore = require("./policy-store");
+const policies = require("./policies");
+const scripts = require("./scripts");
+const { alive } = require("./lib/alive-customer");
+
+const PERM = "rmm.incident";
+
+function publicBase() {
+  const domain = process.env.DOMAIN || "localhost";
+  return String(process.env.PUBLIC_BASE_URL || `https://doku.${domain}`).replace(/\/+$/, "");
+}
+// Notfallhandbuch des Kunden (emergency, Deep-Link wie die Kundenstamm-Kachel).
+function emergencyUrl(centralId) {
+  const domain = process.env.DOMAIN || "";
+  return domain && centralId ? `https://emergency.${domain}/?customer=${encodeURIComponent(centralId)}` : "";
+}
+
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
+  const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+
+  async function deviceWithAgent(deviceId) {
+    const d = deviceId ? (await pool.query(
+      `SELECT gd.id, gd.name, gd.customer_id, c.name AS customer_name, c.central_id
+         FROM general_devices gd JOIN customers c ON c.id = gd.customer_id
+        WHERE gd.id = $1 AND ${alive("gd.customer_id")}`, [deviceId])).rows[0] : null;
+    if (!d) return null;
+    const agent = (await pool.query(
+      `SELECT * FROM rmm_agents WHERE general_device_id = $1 AND status IN ('active', 'quarantined')
+        ORDER BY (status = 'active') DESC, last_seen_at DESC NULLS LAST LIMIT 1`, [d.id])).rows[0] || null;
+    return { device: d, agent };
+  }
+
+  // Was geht auf diesem Gerät? Für den Dialog und für klare Hinweise statt stiller Fehlschläge.
+  async function capabilities(agent) {
+    if (!agent) return { agent: false, scripts: false, tools: false, reason: "Kein Agent an diesem Gerät — isolieren und Beweise sichern gehen nur mit Agent." };
+    if (agent.status !== "active" || !agent.service_mode) return { agent: true, scripts: false, tools: false, reason: "Der Agent ist nicht aktiv bzw. läuft nicht als Dienst." };
+    const eff = await policyStore.effectiveForAgent(pool, agent);
+    const scriptsOk = policies.allows(eff.values, "scriptsEnabled");
+    const toolsOk = policies.allows(eff.values, "toolsEnabled");
+    return {
+      agent: true, scripts: scriptsOk, tools: toolsOk,
+      reason: scriptsOk ? "" : `Die Richtlinie erlaubt auf diesem Gerät keine Skripte (scriptsEnabled, ${eff.sources.scriptsEnabled?.label || "Standard"}). Isolieren und der Beweis-Snapshot brauchen das — Richtlinie für das Gerät ändern oder vor Ort vom Netz trennen.`,
+    };
+  }
+
+  async function loadIncident(id) {
+    return id ? (await pool.query(
+      `SELECT i.*, c.name AS customer_name, c.central_id FROM rmm_incidents i JOIN customers c ON c.id = i.customer_id
+        WHERE i.id = $1 AND ${alive("i.customer_id")}`, [id])).rows[0] || null : null;
+  }
+
+  // Bibliotheksskript auf dem Gerät des Vorfalls starten; Ereignis in die Zeitleiste.
+  async function runLibrary(inc, agent, role, libraryId, args, req) {
+    const title = incidents.COMMAND_ROLES[role];
+    const v = await ensureLibraryVersion(pool, libraryId, { actor: currentUser(req), logAudit });
+    if (v.error) {
+      await incidents.addEvent(pool, inc.id, { kind: "command", role, title, detail: v.error, status: "failed", actor: currentUser(req) });
+      return { error: v.error };
+    }
+    const a = scripts.validateArgs(v.parameters || [], args);
+    if (a.error) {
+      await incidents.addEvent(pool, inc.id, { kind: "command", role, title, detail: a.error, status: "failed", actor: currentUser(req) });
+      return { error: a.error };
+    }
+    const out = await commandQueue.enqueue(pool, {
+      agent, type: "RUN_SCRIPT", params: { versionId: v.versionId, sha256: v.sha256, ...(Object.keys(a.values).length ? { args: a.values } : {}) },
+      secrets: a.secrets, createdBy: currentUser(req), source: "incident", scriptVersionId: v.versionId, logAudit,
+      auditDetail: `Vorfall #${inc.id}: ${title} (${libraryId} v${v.version})${Object.keys(a.values).length ? " " + JSON.stringify(a.values) : ""}`,
+    });
+    await incidents.addEvent(pool, inc.id, {
+      kind: "command", role, title, detail: out.error ? `Nicht beauftragt: ${out.error}` : `Beauftragt (${libraryId} v${v.version})`,
+      commandId: out.error ? null : out.id, status: out.error ? "failed" : "queued", actor: currentUser(req),
+    });
+    return out;
+  }
+
+  async function requestIsolation(inc, agent, { stopShares = true, extraHosts = "" }, req) {
+    const allow = incidents.allowHosts(process.env, extraHosts);
+    if (allow.error) {
+      await incidents.addEvent(pool, inc.id, { kind: "command", role: "isolate", title: incidents.COMMAND_ROLES.isolate, detail: allow.error, status: "failed", actor: currentUser(req) });
+      await pool.query(`UPDATE rmm_incidents SET isolation = 'failed' WHERE id = $1`, [inc.id]);
+      return { error: allow.error };
+    }
+    const out = await runLibrary(inc, agent, "isolate", "isolate-device", { Apply: true, AllowHosts: allow.hosts.join(","), StopShares: stopShares }, req);
+    await pool.query(`UPDATE rmm_incidents SET isolation = $2 WHERE id = $1`, [inc.id, out.error ? "failed" : "requested"]);
+    return out;
+  }
+
+  async function requestEvidence(inc, agent, caps, req) {
+    const results = [];
+    // Das Skript zuerst: es sieht die Netzverbindungen, bevor die Isolierung sie kappt.
+    if (caps.scripts) results.push(await runLibrary(inc, agent, "snapshot", "incident-snapshot", {}, req));
+    for (const t of incidents.EVIDENCE_TOOLS) {
+      const out = await commandQueue.enqueue(pool, {
+        agent, type: t.type, params: t.params, createdBy: currentUser(req), source: "incident", logAudit,
+        auditDetail: `Vorfall #${inc.id}: ${incidents.COMMAND_ROLES[t.role]}`,
+      });
+      await incidents.addEvent(pool, inc.id, {
+        kind: "command", role: t.role, title: incidents.COMMAND_ROLES[t.role], detail: out.error ? `Nicht beauftragt: ${out.error}` : "Beauftragt",
+        commandId: out.error ? null : out.id, status: out.error ? "failed" : "queued", actor: currentUser(req),
+      });
+      results.push(out);
+    }
+    return results;
+  }
+
+  // Alarm (kind 'incident', kritisch) und Ticket mit höchster Priorität samt Notfallhandbuch-Link.
+  async function raiseAlertAndTicket(inc, device, { ticket }, req) {
+    const handbook = emergencyUrl(device.central_id);
+    const link = `${publicBase()}/#/rmm/vorfaelle/${inc.id}`;
+    const detail = [
+      `${incidents.KINDS[inc.kind]} auf ${device.name}, gemeldet von ${currentUser(req)}.`,
+      inc.summary ? `Beobachtung: ${inc.summary}` : "",
+      `Vorfall mit Zeitleiste: ${link}`,
+      handbook ? `Notfallhandbuch des Kunden: ${handbook}` : "Notfallhandbuch: im Kundenstamm hinterlegen (emergency).",
+      "Automatik für das Gerät ist angehalten (Jobs, Patches, Prüfskripte).",
+    ].filter(Boolean).join("\n");
+    const alert = (await pool.query(
+      `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity, kind)
+       VALUES ($1, $2, $3, NULL, $4, $5, 'critical', 'incident') RETURNING id`,
+      [device.customer_id, device.id, device.name, `Vorfall: ${incidents.KINDS[inc.kind]}`, detail.slice(0, 2000)])).rows[0];
+    await pool.query(`UPDATE rmm_incidents SET alert_id = $2 WHERE id = $1`, [inc.id, alert.id]);
+    if (!ticket) return;
+    const full = await alertTickets.loadAlert(pool, alert.id);
+    const out = full ? await alertTickets.send(pool, full, "firing", { logAudit }) : { ok: false, error: "Alarm nicht gefunden." };
+    if (out.ok && out.ticket) {
+      await pool.query(`UPDATE rmm_incidents SET ticket_label = $2, ticket_url = $3 WHERE id = $1`, [inc.id, out.ticket.label || "", out.ticket.url || ""]);
+      await incidents.addEvent(pool, inc.id, { kind: "ticket", title: `Ticket ${out.ticket.label || ""} angelegt (kritisch)`, detail: out.ticket.url || "", status: "success", actor: "system" });
+    } else {
+      await incidents.addEvent(pool, inc.id, { kind: "ticket", title: out.queued ? "Ticket wird nachgereicht" : "Kein Ticket angelegt", detail: out.error || "", status: out.queued ? "queued" : "failed", actor: "system" });
+    }
+  }
+
+  // --- Lesen ----------------------------------------------------------------------------------
+
+  app.get("/api/devices/:id/incident", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const x = await deviceWithAgent(intId(req.params.id));
+    if (!x) return res.status(404).json({ error: "Gerät nicht gefunden." });
+    const open = (await pool.query(
+      `SELECT id, kind, summary, isolation, isolated_at, automation_paused, opened_at, opened_by, ticket_label, ticket_url
+         FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' LIMIT 1`, [x.device.id])).rows[0] || null;
+    const may = hasPermission(req, PERM);
+    res.json({
+      incident: open ? { ...open, kindLabel: incidents.KINDS[open.kind], isolationLabel: incidents.ISOLATION_LABELS[open.isolation] } : null,
+      may,
+      prepare: may && !open ? { ...(await capabilities(x.agent)), allowHosts: incidents.allowHosts(process.env).hosts || [], kinds: incidents.KINDS,
+        handbook: emergencyUrl(x.device.central_id), ticketing: alertTickets.enabled() } : null,
+    });
+  });
+
+  app.get("/api/rmm/incidents", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const customerId = intId(req.query.customer_id);
+    const status = ["open", "closed"].includes(String(req.query.status)) ? String(req.query.status) : null;
+    const { rows } = await pool.query(
+      `SELECT i.id, i.customer_id, c.name AS customer_name, i.general_device_id, i.device_name, i.kind, i.status, i.summary,
+              i.isolation, i.isolated_at, i.automation_paused, i.opened_at, i.opened_by, i.closed_at, i.closed_by, i.ticket_label, i.ticket_url
+         FROM rmm_incidents i JOIN customers c ON c.id = i.customer_id AND c.deleted_at IS NULL
+        WHERE ($1::int IS NULL OR i.customer_id = $1) AND ($2::text IS NULL OR i.status = $2)
+        ORDER BY (i.status = 'open') DESC, i.opened_at DESC LIMIT 200`, [customerId, status]);
+    res.json({ items: rows.map((r) => ({ ...r, kindLabel: incidents.KINDS[r.kind], isolationLabel: incidents.ISOLATION_LABELS[r.isolation] })) });
+  });
+
+  app.get("/api/rmm/incidents/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
+    // Isolieren beauftragt, der Befehl aber verfallen/abgebrochen (Gerät war aus): als gescheitert
+    // zeigen, damit „Isolieren …“ wieder angeboten wird.
+    if (inc.isolation === "requested") {
+      const last = (await pool.query(
+        `SELECT c.status FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
+          WHERE e.incident_id = $1 AND e.role = 'isolate' ORDER BY e.id DESC LIMIT 1`, [inc.id])).rows[0];
+      if (last && ["expired", "cancelled"].includes(last.status)) {
+        await pool.query(`UPDATE rmm_incidents SET isolation = 'failed' WHERE id = $1 AND isolation = 'requested'`, [inc.id]);
+        await incidents.addEvent(pool, inc.id, { kind: "isolation", role: "isolate", title: incidents.ISOLATION_LABELS.failed, detail: "Befehl nicht ausgeführt (Gerät nicht erreichbar)", status: "failed", actor: "system" });
+        inc.isolation = "failed";
+      }
+    }
+    // Zeitraum: 24 Stunden vor dem Öffnen bis zum Abschluss (bzw. jetzt).
+    const from = new Date(new Date(inc.opened_at).getTime() - 24 * 3600000);
+    const to = inc.closed_at ? new Date(inc.closed_at) : new Date();
+    const events = (await pool.query(
+      `SELECT e.id, e.at, e.kind, e.role, e.title, e.detail, e.command_id, e.finished_at, e.actor, (e.data IS NOT NULL) AS data,
+              COALESCE(NULLIF(e.status, ''), '') AS event_status, c.status AS command_status
+         FROM rmm_incident_events e LEFT JOIN rmm_commands c ON c.id = e.command_id
+        WHERE e.incident_id = $1 ORDER BY e.at, e.id`, [inc.id])).rows
+      // Stand des Befehls, solange kein Ergebnis kopiert ist (abgelaufen, noch unterwegs).
+      .map((e) => ({ ...e, status: e.command_id && !e.finished_at && e.command_status ? e.command_status : e.event_status }));
+    const deviceId = inc.general_device_id;
+    const alerts = deviceId ? (await pool.query(
+      `SELECT id, title, detail, severity, status, opened_at, resolved_at, resolved_by FROM rmm_alerts
+        WHERE general_device_id = $1 AND opened_at BETWEEN $2 AND $3 AND COALESCE(kind, '') <> 'incident' ORDER BY opened_at DESC LIMIT 200`,
+      [deviceId, from, to])).rows : [];
+    const commands = deviceId ? (await pool.query(
+      `SELECT c.id, c.type, c.status, c.created_at, c.created_by, c.source FROM rmm_commands c JOIN rmm_agents a ON a.id = c.agent_id
+        WHERE a.general_device_id = $1 AND c.created_at BETWEEN $2 AND $3 ORDER BY c.created_at DESC LIMIT 200`, [deviceId, from, to])).rows : [];
+    const patchRows = deviceId ? (await pool.query(
+      `SELECT p.update_id, p.kb, p.title, p.status, p.installed_at FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id
+        WHERE a.general_device_id = $1 AND p.installed_at BETWEEN $2 AND $3 ORDER BY p.installed_at DESC LIMIT 100`, [deviceId, from, to])).rows : [];
+    const timeline = incidents.buildTimeline({
+      events: events.map((e) => ({ ...e, data: e.data ? true : null })), alerts, commands, patches: patchRows,
+      incidentCommandIds: new Set(events.filter((e) => e.command_id).map((e) => String(e.command_id))),
+    });
+    res.json({
+      incident: { ...inc, kindLabel: incidents.KINDS[inc.kind], isolationLabel: incidents.ISOLATION_LABELS[inc.isolation], handbook: emergencyUrl(inc.central_id) },
+      timeline,
+      may: hasPermission(req, PERM),
+      mayEvidence: hasPermission(req, PERM) || hasPermission(req, "rmm.process.read"),
+    });
+  });
+
+  app.get("/api/rmm/incidents/:id/evidence/:eventId", async (req, res) => {
+    // Beweise können Benutzernamen, Befehlszeilen und Pfade enthalten: lesen darf, wer den Vorfall
+    // führt (rmm.incident) oder die Werkzeuge selbst lesen darf (Prozesse ansehen).
+    if (!hasPermission(req, PERM) && !hasPermission(req, "rmm.process.read")) { requirePermission(req, res, PERM); return; }
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
+    const e = (await pool.query(
+      `SELECT id, role, title, status, at, finished_at, data FROM rmm_incident_events WHERE id = $1 AND incident_id = $2`,
+      [intId(req.params.eventId), inc.id])).rows[0];
+    if (!e || !e.data) return res.status(404).json({ error: "Kein Beweis zu diesem Eintrag." });
+    res.json(e);
+  });
+
+  // --- Ändern ---------------------------------------------------------------------------------
+
+  app.post("/api/rmm/incidents", async (req, res) => {
+    if (!requirePermission(req, res, PERM)) return;
+    const x = await deviceWithAgent(intId(req.body?.deviceId));
+    if (!x) return res.status(404).json({ error: "Gerät nicht gefunden." });
+    const v = incidents.validateOpen(req.body, x.device.name);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const o = v.value;
+    const caps = await capabilities(x.agent);
+    if (o.isolate && caps.scripts) {
+      const allow = incidents.allowHosts(process.env, o.extraHosts);
+      if (allow.error) return res.status(400).json({ error: allow.error });
+    }
+    let inc;
+    try {
+      inc = (await pool.query(
+        `INSERT INTO rmm_incidents (customer_id, general_device_id, agent_id, device_name, kind, summary, opened_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [x.device.customer_id, x.device.id, x.agent ? x.agent.id : null, x.device.name, o.kind, o.summary, currentUser(req)])).rows[0];
+    } catch (err) {
+      if (err.code === "23505") {
+        const open = (await pool.query(`SELECT id FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open'`, [x.device.id])).rows[0];
+        return res.status(409).json({ error: "Für dieses Gerät ist schon ein Vorfall offen.", id: open ? open.id : null });
+      }
+      throw err;
+    }
+    await incidents.addEvent(pool, inc.id, { kind: "opened", title: `Vorfall geöffnet: ${incidents.KINDS[o.kind]}`, detail: o.summary, actor: currentUser(req) });
+    await incidents.addEvent(pool, inc.id, { kind: "automation", title: "Automatik für das Gerät angehalten", detail: "Jobs, Patch-Installationen, Prüfskripte, automatische Behebung und Neustart-Fristen reihen nichts mehr ein.", actor: currentUser(req) });
+    await logAudit(pool, { customerId: x.device.customer_id, entityType: "rmm_incidents", entityName: x.device.name, action: "incident-opened",
+      deviceId: x.device.id, agentId: x.agent ? x.agent.id : undefined, actor: currentUser(req),
+      detail: `Vorfall #${inc.id}: ${incidents.KINDS[o.kind]}${o.isolate ? ", isolieren" : ""}${o.snapshot ? ", Beweise sichern" : ""}${o.ticket ? ", Ticket" : ""}${o.summary ? ` — ${o.summary.slice(0, 300)}` : ""}` });
+
+    const notes = [];
+    if (!caps.agent || !caps.scripts) {
+      notes.push(caps.reason);
+      await incidents.addEvent(pool, inc.id, { kind: "note", title: "Hinweis", detail: caps.reason, actor: "system" });
+    }
+    if (x.agent && caps.agent && (o.snapshot || o.isolate)) {
+      if (o.snapshot) await requestEvidence(inc, x.agent, caps, req);
+      if (o.isolate && caps.scripts) {
+        const out = await requestIsolation(inc, x.agent, o, req);
+        if (out.error) notes.push(`Isolieren: ${out.error}`);
+      } else if (o.isolate) {
+        await pool.query(`UPDATE rmm_incidents SET isolation = 'failed' WHERE id = $1`, [inc.id]);
+      }
+    }
+    await raiseAlertAndTicket(inc, x.device, o, req).catch(async (err) => {
+      notes.push(`Alarm/Ticket: ${err.message}`);
+      await incidents.addEvent(pool, inc.id, { kind: "ticket", title: "Kein Ticket angelegt", detail: err.message, status: "failed", actor: "system" });
+    });
+    res.status(201).json({ id: inc.id, notes });
+  });
+
+  async function openIncidentFor(req, res) {
+    if (!requirePermission(req, res, PERM)) return null;
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) { res.status(404).json({ error: "Vorfall nicht gefunden." }); return null; }
+    if (inc.status !== "open") { res.status(409).json({ error: "Der Vorfall ist abgeschlossen." }); return null; }
+    return inc;
+  }
+  async function agentOf(inc) {
+    return inc.general_device_id ? (await deviceWithAgent(inc.general_device_id))?.agent || null : null;
+  }
+
+  app.post("/api/rmm/incidents/:id/isolate", async (req, res) => {
+    const inc = await openIncidentFor(req, res);
+    if (!inc) return;
+    if (["requested", "isolated"].includes(inc.isolation)) return res.status(409).json({ error: "Das Gerät ist schon isoliert bzw. die Isolierung ist beauftragt." });
+    const agent = await agentOf(inc);
+    const caps = await capabilities(agent);
+    if (!caps.scripts) return res.status(409).json({ error: caps.reason });
+    const out = await requestIsolation(inc, agent, { stopShares: req.body?.stopShares !== false, extraHosts: String(req.body?.extraHosts || "").slice(0, 500) }, req);
+    if (out.error) return res.status(409).json({ error: out.error });
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-isolate",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}: Isolieren beauftragt`, actor: currentUser(req) });
+    res.json({ ok: true });
+  });
+
+  app.post("/api/rmm/incidents/:id/release", async (req, res) => {
+    const inc = await openIncidentFor(req, res);
+    if (!inc) return;
+    if (!["isolated", "requested", "failed"].includes(inc.isolation)) return res.status(409).json({ error: "Das Gerät ist nicht isoliert." });
+    const agent = await agentOf(inc);
+    const caps = await capabilities(agent);
+    if (!caps.scripts) return res.status(409).json({ error: caps.reason });
+    const out = await runLibrary(inc, agent, "release", "unisolate-device", { Apply: true }, req);
+    if (out.error) return res.status(409).json({ error: out.error });
+    await pool.query(`UPDATE rmm_incidents SET isolation = 'release-requested' WHERE id = $1`, [inc.id]);
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-release",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}: Aufheben der Isolierung beauftragt`, actor: currentUser(req) });
+    res.json({ ok: true });
+  });
+
+  app.post("/api/rmm/incidents/:id/evidence", async (req, res) => {
+    const inc = await openIncidentFor(req, res);
+    if (!inc) return;
+    const agent = await agentOf(inc);
+    const caps = await capabilities(agent);
+    if (!caps.agent || !agent) return res.status(409).json({ error: caps.reason });
+    const out = await requestEvidence(inc, agent, caps, req);
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-evidence",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}: Beweise erneut angefordert`, actor: currentUser(req) });
+    res.json({ ok: true, queued: out.filter((o) => !o.error).length, refused: out.filter((o) => o.error).map((o) => o.error) });
+  });
+
+  app.post("/api/rmm/incidents/:id/note", async (req, res) => {
+    const inc = await openIncidentFor(req, res);
+    if (!inc) return;
+    const text = String(req.body?.text || "").trim().slice(0, 4000);
+    if (!text) return res.status(400).json({ error: "Notiz ist leer." });
+    await incidents.addEvent(pool, inc.id, { kind: "note", title: "Notiz", detail: text, actor: currentUser(req) });
+    res.json({ ok: true });
+  });
+
+  app.post("/api/rmm/incidents/:id/automation", async (req, res) => {
+    const inc = await openIncidentFor(req, res);
+    if (!inc) return;
+    const paused = req.body?.paused === true;
+    await pool.query(`UPDATE rmm_incidents SET automation_paused = $2 WHERE id = $1`, [inc.id, paused]);
+    await incidents.addEvent(pool, inc.id, { kind: "automation", title: paused ? "Automatik für das Gerät angehalten" : "Automatik für das Gerät wieder an", actor: currentUser(req) });
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: paused ? "incident-automation-paused" : "incident-automation-resumed",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}`, actor: currentUser(req) });
+    res.json({ ok: true });
+  });
+
+  app.post("/api/rmm/incidents/:id/close", async (req, res) => {
+    const inc = await openIncidentFor(req, res);
+    if (!inc) return;
+    const note = String(req.body?.note || "").trim().slice(0, 4000);
+    if (!note) return res.status(400).json({ error: "Bitte kurz festhalten, wie der Vorfall ausging." });
+    // Ein isoliertes Gerät bleibt beim Abschluss nicht still isoliert: erst aufheben oder
+    // ausdrücklich isoliert lassen (z. B. Gerät wird neu aufgesetzt).
+    if (["isolated", "requested", "release-requested"].includes(inc.isolation) && req.body?.keepIsolated !== true) {
+      return res.status(409).json({ error: "Das Gerät ist (noch) isoliert. Erst die Isolierung aufheben — oder bestätigen, dass es isoliert bleiben soll." });
+    }
+    await pool.query(
+      `UPDATE rmm_incidents SET status = 'closed', closed_at = now(), closed_by = $2, close_note = $3, automation_paused = false WHERE id = $1`,
+      [inc.id, currentUser(req), note]);
+    await incidents.addEvent(pool, inc.id, { kind: "closed", title: "Vorfall abgeschlossen", detail: note, actor: currentUser(req) });
+    if (inc.alert_id) {
+      await pool.query(
+        `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = $2 WHERE id = $1 AND status IN ('open', 'acknowledged', 'suppressed')`,
+        [inc.alert_id, currentUser(req)]);
+    }
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-closed",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id} abgeschlossen${req.body?.keepIsolated === true ? " (Gerät bleibt isoliert)" : ""}: ${note.slice(0, 300)}`, actor: currentUser(req) });
+    res.json({ ok: true });
+  });
+}
+
+module.exports = { register, emergencyUrl };

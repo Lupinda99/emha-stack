@@ -36,6 +36,10 @@ const RETENTION = [
   // können Befehlszeilen oder Benutzernamen enthalten (Kap. 83, 163). Der Befehl selbst bleibt die
   // 90 Tage oben stehen — wer wann was angesehen hat —, nur die Liste wird nach einem Tag geleert.
   { table: "rmm_commands.result",    days: 1,  sql: `UPDATE rmm_commands SET result = NULL WHERE result IS NOT NULL AND COALESCE(finished_at, created_at) < now() - interval '1 day'` },
+  // Beweise eines Vorfalls (Migration 043): kopierte Prozesslisten, Ereignisse und Snapshot-Ausgaben
+  // enthalten Benutzernamen und Befehlszeilen. Sie bleiben, solange der Vorfall offen ist, und ein
+  // Jahr nach dem Abschluss (Nachweis gegenüber Versicherung/Behörde); danach nur die Zeitleiste.
+  { table: "rmm_incident_events.data", days: 365, sql: `UPDATE rmm_incident_events SET data = NULL WHERE data IS NOT NULL AND incident_id IN (SELECT id FROM rmm_incidents WHERE status = 'closed' AND closed_at < now() - interval '365 days')` },
 ];
 
 // Stundenwerte aus den Rohwerten der letzten zwei Tage (idempotent: ON CONFLICT DO NOTHING).

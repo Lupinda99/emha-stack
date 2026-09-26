@@ -16,6 +16,7 @@ const featureFlags = require("./feature-flags");
 const policyStore = require("./policy-store");
 const policies = require("./policies");
 const commandBus = require("./lib/command-bus");
+const incidents = require("./lib/incidents");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 
 function secretAad(customerId) {
@@ -23,7 +24,9 @@ function secretAad(customerId) {
 }
 
 // Prüft, ob ein Befehl an diesen Agenten gehen darf. Liefert null oder einen deutschen Grund.
-async function refusal(db, agent, type) {
+// source: Herkunft des Befehls (enqueue). Im Vorfall-Modus (P1-1) reiht die Automatik für das
+// Gerät nichts mehr ein — von Hand und aus dem Vorfall selbst geht es weiter.
+async function refusal(db, agent, type, { source = "manual" } = {}) {
   const def = commandState.commandDef(type);
   if (!def) return "Unbekannter Befehlstyp.";
   if (!agent) return "Agent nicht gefunden.";
@@ -33,7 +36,12 @@ async function refusal(db, agent, type) {
     return `Agent ${agent.agent_version || "?"} ist zu alt (nötig ${def.minAgent}).`;
   }
   const ctx = { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id };
-  if (def.flag && !(await featureFlags.isEnabled(db, def.flag, ctx))) return `Funktion ${def.flag} ist für dieses Gerät nicht freigeschaltet.`;
+  if (def.flag && !(await featureFlags.isEnabled(db, def.flag, ctx))) {
+    return featureFlags.FLAGS[def.flag]?.offText || `Funktion ${def.flag} ist für dieses Gerät nicht freigeschaltet.`;
+  }
+  if (incidents.AUTOMATION_SOURCES.has(source) && (await incidents.automationPausedFor(db, agent.general_device_id))) {
+    return "Gerät im Vorfall-Modus: Automatik angehalten.";
+  }
   // Massenschaden-Bremse (Kap. 162), dieselbe wie in server.js: nicht mehr als 20 offene
   // Neustarts/Abschaltungen je Kunde — gerade ein Job über eine große Gruppe soll daran hängen.
   if (type === "REBOOT" || type === "SHUTDOWN") {
@@ -55,7 +63,7 @@ async function enqueue(db, {
   agent, type, params = {}, secrets = null, createdBy, source = "manual",
   expiresAt = null, scriptVersionId = null, jobRunId = null, logAudit = null, auditDetail = "",
 }) {
-  const why = await refusal(db, agent, type);
+  const why = await refusal(db, agent, type, { source });
   if (why) return { error: why };
   const def = commandState.commandDef(type);
   const paramError = commandState.validateParams(type, params);

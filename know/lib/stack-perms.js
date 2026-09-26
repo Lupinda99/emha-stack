@@ -149,6 +149,7 @@ const CATALOG = [
           { key: "rmm.software.install", label: "Software installieren", standard: false },
           { key: "rmm.secrets.backup", label: "BitLocker- und LAPS-Schlüssel sichern und ansehen", standard: false },
           { key: "rmm.network.scan", label: "Netzwerk scannen", standard: false },
+          { key: "rmm.incident", label: "Vorfall-Modus: Gerät isolieren und Beweise sichern", hint: "Trennt ein Gerät bis auf RMM und Fernsteuerung vom Netz, hält die Automatik an und legt ein kritisches Ticket an", standard: false },
         ],
       },
       {

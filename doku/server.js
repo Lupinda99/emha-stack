@@ -4447,6 +4447,7 @@ require("./scripts-routes").register(app, { pool, requirePermission, hasPermissi
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./patch-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./incident-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });
 const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,

@@ -828,6 +828,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // rmm-worklist-ui.js (Tiefe-Runde R4/R6): Alarm-Arbeitsliste und Wartungsfenster.
   if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(renderRmmAlarms(query));
   if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(renderRmmMaintenance(query));
+  // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): Vorfall-Modus.
+  if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(renderRmmIncident(parts[2]));
+  if (parts[0] === "rmm" && parts[1] === "vorfaelle") return dispatchRoute(renderRmmIncidents(query));
   if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(renderRmmAgentLifecycle(query));
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
   // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
@@ -1111,6 +1114,7 @@ function dokuStartMoreMenuHtml() {
     { label: "Änderungsverlauf", href: "#/verlauf" },
     { label: "RMM-Monatsberichte", href: "#/rmm/monatsberichte" },
     { label: "RMM-Alarme", href: "#/rmm/alarme" },
+    { label: "Vorfälle", href: "#/rmm/vorfaelle" },
     { label: "Wartungsfenster", href: "#/rmm/wartung" },
     { label: "Agent-Lebenszyklus", href: "#/rmm/agenten" },
     { group: "Verwaltung" },
