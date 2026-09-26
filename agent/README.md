@@ -237,15 +237,37 @@ Tiefen-Audit A8, Paket P1-8. Die Serverseite ist rückwärtskompatibel: neue Bef
 | Registrierung nachholen | `--setup` legt den Dienst auch bei gescheiterter Registrierung an. Der Dienst (bzw. die geplante Aufgabe) versucht es mit 1, 2, 4 … 60 min erneut, solange ein Token da ist (Registry oder `enroll-token.bin`). Stand in `status.json` („Registrierung ausstehend (Versuch n, nächster Versuch hh:mm)"), `--status`, Taskleistensymbol. 401/403 löschen den Token wie bisher. | `Modes.cs` (`RetryEnrollmentAsync`), `Core/Backoff.cs` |
 | Credential-Rückfall | Bei der Rotation bleibt das bisherige Credential 48 h DPAPI-geschützt in `credential.prev.bin`. Auf 401 wird genau einmal damit versucht (Server aus älterer Sicherung zurückgespielt); klappt es, wird es wieder das aktuelle. Sonst — wie bei 410 — nach 5 min noch einmal, danach nur noch einmal pro Stunde nachfragen; ein ausgetauschtes Credential (Wiederanlauf-Skript) hebt die Pause sofort auf. | `Core/AuthGuard.cs`, `Config.cs` |
 | Uhr | `serverTime` aus dem Heartbeat → Versatz (Mitte der Laufzeit). Ablaufzeiten und Zeitgrenzen rechnen nach Serverzeit; der Versatz geht als `clockOffsetSeconds` im Heartbeat mit. Abgelaufenes wird als `expired` samt Grund gemeldet statt still verworfen. | `Core/ClockSync.cs` |
-| Deinstallation per Befehl | `UNINSTALL_AGENT {hostname}` (Server: Recht `rmm.agent.uninstall`, Bestätigung mit dem Rechnernamen). Der Agent prüft den Namen, kopiert sich nach `%SystemTemp%\EmhaUninstall-<id>.exe` und startet die Aufgabe `\EmhaAgentUninstall` (SYSTEM). Die Kopie entfernt Dienst, Symbol und Aufgaben, meldet das Endergebnis, ruft `msiexec /x` (UpgradeCode) auf — dessen `--uninstall` meldet ab und löscht Daten/Registry — und räumt ohne MSI selbst auf. Protokoll: `%SystemTemp%\EmhaUninstall-<id>.log`. | `SelfUninstall.cs`, `ScheduledTasks.cs` |
-| Token aus Datei | `--enroll-file <pfad>` (auch mit `--setup`): Token lesen, Datei sofort löschen. Scheitert die Registrierung vorübergehend, wird ein von Hand übergebener Token DPAPI-geschützt in `enroll-token.bin` weitergeführt. `--setup --enroll <token>` bleibt jetzt die Einrichtung (bis 2.6 gewann das letzte Argument). | `Core/EnrollToken.cs`, `Program.cs` |
+| Deinstallation per Befehl | `UNINSTALL_AGENT {hostname}` (Server: Recht `rmm.agent.uninstall`, Bestätigung mit dem Rechnernamen). Der Agent prüft den Namen, kopiert sich nach `<Datenordner>\uninstall\EmhaUninstall-<id>.exe` (nur SYSTEM/Administratoren, nicht %TEMP%) und startet die Aufgabe `\EmhaAgentUninstall` (SYSTEM). Die Kopie entfernt Dienst, Symbol und Aufgaben, meldet das Endergebnis, ruft `msiexec /x` (UpgradeCode) auf — dessen `--uninstall` meldet ab und löscht Daten/Registry — und räumt ohne MSI selbst auf. Protokoll: `<Datenordner>\uninstall\EmhaUninstall-<id>.log`; `--uninstall` lässt diesen Ordner stehen, die Kopie entfernt ihn am Ende (bei Problemen bleibt das Protokoll). | `SelfUninstall.cs`, `ScheduledTasks.cs` |
+| Token aus Datei | `--enroll-file <pfad>` (auch mit `--setup`): Token lesen und die Datei löschen — nur wenn sie wirklich einen Token enthält, über denselben exklusiv geöffneten Handle (kein Austausch zwischen Prüfen und Löschen). Scheitert die Registrierung vorübergehend, wird ein von Hand übergebener Token DPAPI-geschützt in `enroll-token.bin` weitergeführt. `--setup --enroll <token>` bleibt jetzt die Einrichtung (bis 2.6 gewann das letzte Argument). | `Core/EnrollToken.cs`, `Program.cs` |
 | Quarantäne ≠ Notaus | Heartbeat-Feld `agentQuarantined` (Server ab diesem Stand): bei Quarantäne wird nicht abgefragt, bei Notaus schon — ausgeführt wird dann nur das Gegenmittel. Ohne das Feld (älterer Server) gilt wie bisher `quarantined`. | `AgentService.ApplyHeartbeat` |
 
-**Tests:** `agent/Emha.Collector.Tests` (xUnit, 55 Tests) prüft die plattformneutrale Logik aus
+**Tests:** `agent/Emha.Collector.Tests` (xUnit, 56 Tests) prüft die plattformneutrale Logik aus
 `Emha.Collector/Core/` unter Linux; `build.sh` führt sie vor jedem Build aus (Rot = kein Paket,
 `SKIP_TESTS=1` nur im Notfall). Was an Registry, DPAPI, Job-Objekten, schtasks und msiexec hängt,
 lässt sich nur auf Windows prüfen — **Pflicht-Test auf dem Test-PC vor dem Rollout**: Setup ohne
 Netz (Dienst da, Status „Registrierung ausstehend", Registrierung nach Netz), laufendes Skript
 mit Kindprozess abbrechen, `UNINSTALL_AGENT` (Dienst/Aufgaben/Registry/Dateien weg, Agent in doku
-„abgemeldet"), Rotation + Rückfall (credential.prev.bin), `--enroll-file`.
+„abgemeldet"), Rotation + Rückfall (credential.prev.bin), `--enroll-file`. Dazu aus dem Review
+2026-09-26:
+
+1. **Notaus:** „Befehle ausliefern“ aus → Heartbeat `agentQuarantined: false`, der Agent fragt
+   weiter ab und führt nur PROCESS_LIST, PROCESS_KILL und CANCEL_COMMAND aus; ein vorher
+   zugestelltes Skript bleibt liegen und kommt nach dem Aufheben. Quarantäne: gar nichts.
+2. **Uhr verstellen:** Geräteuhr 15 min vor- bzw. zurückstellen, REBOOT (10 min gültig) anlegen →
+   wird nach Serverzeit richtig ausgeführt; einen schon abgelaufenen Befehl meldet der Agent als
+   `expired` mit Grund; `clock_offset_seconds` in doku stimmt.
+3. **429/Retry-After:** Server bremst (z. B. Ratenlimit senken) → `spool\state.dat` zeigt die
+   Pause, nichts wird verworfen, Reihenfolge der Messwerte bleibt; danach läuft alles nach.
+4. **Upgrade 2.6 → 2.7 per MSI** (`msiexec /i … /qn` über eine laufende 2.6): Credential bleibt,
+   Dienst läuft mit 2.7, Spool-Dateien aus 2.6 werden gesendet, kein zweiter Eintrag in
+   „Programme“.
+5. **UNINSTALL mit falschem Namen** → Agent meldet „Rechnername passt nicht“, nichts entfernt.
+   **EXE-only** (ohne MSI installiert, nur `--setup`) → Deinstallation räumt Dienst, Aufgaben,
+   Registry, Daten und Programmordner selbst weg.
+6. **ACLs:** `credential.prev.bin`, `enroll-token.bin` und `uninstall\` sind nur für SYSTEM und
+   Administratoren lesbar (`icacls`), ein normaler Benutzer kommt nicht heran.
+7. **`--enroll-file` mit einer Nicht-Token-Datei** → Fehlermeldung, die Datei bleibt unverändert
+   stehen; mit einer echten Token-Datei ist sie danach weg.
+8. **Temp-Pfad:** während einer Deinstallation per Befehl liegt nichts von EMHA in `%TEMP%` bzw.
+   `C:\Windows\SystemTemp`; Kopie und Protokoll liegen unter `ProgramData\EMHA\Collector\uninstall`.
 `--status` zeigt, ob der Dienst eingerichtet ist. `--uninstall` entfernt Dienst, Aufgaben und Daten.

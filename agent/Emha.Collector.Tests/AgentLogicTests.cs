@@ -155,6 +155,7 @@ public sealed class AgentCommandsTests
     [Theory]
     [InlineData("CANCEL_COMMAND", true)]
     [InlineData("PROCESS_KILL", true)]
+    [InlineData("PROCESS_LIST", true)]
     [InlineData("RUN_SCRIPT", false)]
     [InlineData("UNINSTALL_AGENT", false)]
     public void KillSwitchExempt(string type, bool expected) => Assert.Equal(expected, AgentCommands.KillSwitchExempt(type));
@@ -193,13 +194,13 @@ public sealed class EnrollTokenTests : IDisposable
     }
 
     [Fact]
-    public void Garbage_is_rejected_and_still_deleted()
+    public void Garbage_is_rejected_and_NOT_deleted()
     {
         var f = Path.Combine(_dir, "boese.txt");
         File.WriteAllText(f, "emha_x'; Remove-Item C:\\ -Recurse");
         Assert.Null(EnrollToken.ReadAndDelete(f, out var err, out _));
         Assert.Contains("keinen gültigen Token", err);
-        Assert.False(File.Exists(f));
+        Assert.True(File.Exists(f), "ein vertippter Pfad darf nichts zerstören");
     }
 
     [Fact]
@@ -210,6 +211,6 @@ public sealed class EnrollTokenTests : IDisposable
         var big = Path.Combine(_dir, "gross.txt");
         File.WriteAllText(big, "emha_" + new string('a', 5000));
         Assert.Null(EnrollToken.ReadAndDelete(big, out err, out _));
-        Assert.False(File.Exists(big));
+        Assert.True(File.Exists(big));
     }
 }

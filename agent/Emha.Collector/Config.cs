@@ -28,6 +28,27 @@ internal static class Config
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "EMHA", "Collector");
 
     public static string CredentialFile => Path.Combine(DataDir, "credential.bin");
+
+    // Deinstallation per Befehl (2.7, SelfUninstall.cs): Kopie der EXE und Protokoll liegen hier —
+    // im Datenordner, den nur SYSTEM und Administratoren lesen und beschreiben (statt %TEMP%, wo
+    // ein anderer Prozess die Datei zwischen Kopieren und Starten austauschen könnte). RemoveDataDir
+    // lässt diesen Unterordner stehen; der Deinstallationslauf räumt ihn zuletzt selbst weg.
+    public const string UninstallDirName = "uninstall";
+    public static string UninstallDir => Path.Combine(DataDir, UninstallDirName);
+
+    // Liegt im Datenordner noch etwas außer dem Deinstallationsordner?
+    public static bool DataDirHasLeftovers()
+    {
+        try
+        {
+            return Directory.Exists(DataDir) && Directory.EnumerateFileSystemEntries(DataDir)
+                .Any(e => !string.Equals(Path.GetFileName(e), UninstallDirName, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return true;
+        }
+    }
     public static string SpoolDir => Path.Combine(DataDir, "spool");
     public static string LogFile => Path.Combine(DataDir, "collector.log");
 
@@ -262,7 +283,18 @@ internal static class Config
             // Die Vererbung ist auf diesem Ordner abgeschaltet und nur SYSTEM und Administratoren
             // stehen drin (siehe RestrictToAdminsAndSystem). Aus dem Installer heraus laeuft das
             // als SYSTEM, von Hand als Administrator — beide kommen heran.
-            Directory.Delete(DataDir, recursive: true);
+            //
+            // Seit 2.7 alles AUSSER dem Deinstallationsordner: aus ihm laeuft gerade die Kopie, die
+            // diese Deinstallation per Befehl angestossen hat (SelfUninstall.cs). Sie loescht ihn
+            // am Ende selbst. Ohne diese Ausnahme scheiterte das Loeschen an der laufenden EXE,
+            // und je nach Reihenfolge bliebe sogar das Credential liegen.
+            foreach (var entry in Directory.EnumerateFileSystemEntries(DataDir).ToList())
+            {
+                if (string.Equals(Path.GetFileName(entry), UninstallDirName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+                else File.Delete(entry);
+            }
+            if (!Directory.EnumerateFileSystemEntries(DataDir).Any()) Directory.Delete(DataDir);
             report($"Datenordner entfernt: {DataDir}");
 
             // Der Elternordner gehoert uns ebenfalls, aber nur, wenn nichts anderes darin liegt.
@@ -342,7 +374,7 @@ internal static class Config
 
     // Vererbung abschalten und nur SYSTEM + Administratoren eintragen. Ohne das erbt der Ordner
     // die Rechte von C:\ProgramData, wo "Benutzer" standardmäßig lesen dürfen.
-    private static void RestrictToAdminsAndSystem(string path)
+    internal static void RestrictToAdminsAndSystem(string path)
     {
         try
         {

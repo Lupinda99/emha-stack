@@ -12,7 +12,7 @@ namespace Emha.Collector;
 // der er läuft. Deshalb zweistufig und entkoppelt:
 //
 //   1. Der Dienst (Schedule) prüft den bestätigten Rechnernamen, kopiert sich nach
-//      %SystemTemp%\EmhaUninstall-<id>.exe und legt eine einmalige geplante Aufgabe
+//      <Datenordner>\uninstall\EmhaUninstall-<id>.exe (nur SYSTEM/Administratoren) und legt eine einmalige geplante Aufgabe
 //      \EmhaAgentUninstall an (SYSTEM), die er sofort startet. Dem Server meldet er nur "running".
 //   2. Die Kopie (RunAsync, --uninstall-run <befehls-id>) — kein Kind des Dienstes, also auch in
 //      keinem seiner Job-Objekte — hält den Dienst an, entfernt Aufgaben und Taskleistensymbol,
@@ -21,8 +21,10 @@ namespace Emha.Collector;
 //      und löscht Daten, Credential und Registry. Ohne MSI-Installation erledigt die Kopie das
 //      selbst. Zum Schluss entfernt sie die Aufgabe und sich selbst.
 //
-// Protokoll der Kopie: %SystemTemp%\EmhaUninstall-<id>.log — der Datenordner, in dem sonst das
-// Protokoll liegt, verschwindet ja gerade.
+// Protokoll der Kopie: <Datenordner>\uninstall\EmhaUninstall-<id>.log. Config.RemoveDataDir lässt
+// diesen Ordner stehen; ist alles gut gegangen, entfernt die Kopie ihn am Ende samt sich selbst,
+// sonst bleibt das Protokoll für die Fehlersuche. Bewusst nicht %TEMP%: dort könnte ein anderer
+// Prozess die EXE zwischen Kopieren und Starten der SYSTEM-Aufgabe austauschen.
 [SupportedOSPlatform("windows")]
 internal static class SelfUninstall
 {
@@ -45,7 +47,14 @@ internal static class SelfUninstall
         if (id.Length == 0) return new(false, 2, "Befehls-ID fehlt");
         try
         {
-            var copy = Path.Combine(Path.GetTempPath(), $"EmhaUninstall-{id}.exe");
+            Config.EnsureDataDir();
+            var dir = Config.UninstallDir;
+            // Frisch anlegen und ausdrücklich auf SYSTEM/Administratoren beschränken — ein Rest von
+            // früher soll keine eigenen Rechte mitbringen.
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            Directory.CreateDirectory(dir);
+            Config.RestrictToAdminsAndSystem(dir);
+            var copy = Path.Combine(dir, $"EmhaUninstall-{id}.exe");
             File.Copy(self, copy, overwrite: true);
             if (!ScheduledTasks.CreateUninstallTask(copy, commandId, out var error))
                 return new(false, 1, $"Geplante Aufgabe für die Deinstallation nicht angelegt: {error}");
@@ -64,7 +73,8 @@ internal static class SelfUninstall
     {
         var commandId = args.Length > 0 ? args[0] : "";
         var self = Environment.ProcessPath ?? "";
-        var logFile = Path.Combine(Path.GetDirectoryName(self) ?? Path.GetTempPath(), $"EmhaUninstall-{SafeId(commandId)}.log");
+        var logFile = Path.Combine(Config.UninstallDir, $"EmhaUninstall-{SafeId(commandId)}.log");
+        var problems = 0;
         var steps = new List<string>();
         void Log(string line)
         {
@@ -104,8 +114,9 @@ internal static class SelfUninstall
         var product = FindProductCode();
         if (product.Length > 0)
         {
-            var code = RunMsiexec(product, Path.Combine(Path.GetTempPath(), $"EmhaUninstall-{SafeId(commandId)}-msi.log"));
+            var code = RunMsiexec(product, Path.Combine(Config.UninstallDir, $"EmhaUninstall-{SafeId(commandId)}-msi.log"));
             Log($"msiexec /x {product}: Exitcode {code}");
+            if (code is not (0 or 3010 or 1605)) problems++;
         }
         else
         {
@@ -113,16 +124,18 @@ internal static class SelfUninstall
         }
 
         // 4. Was übrig ist (kein MSI, oder die Paketaktion ist gescheitert), selbst entfernen.
-        if (Directory.Exists(Config.DataDir) || Config.HasCredential())
+        if (Config.DataDirHasLeftovers() || Config.HasCredential())
         {
             await Modes.UninstallAsync(quiet: true, serverUrl);
-            Log(Directory.Exists(Config.DataDir) ? "Datenordner konnte nicht vollständig entfernt werden" : "Daten, Credential und Registry entfernt");
+            var left = Config.DataDirHasLeftovers();
+            if (left) problems++;
+            Log(left ? "Datenordner konnte nicht vollständig entfernt werden" : "Daten, Credential und Registry entfernt");
         }
         var programDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EMHA", "Collector");
         if (Directory.Exists(programDir))
         {
             try { Directory.Delete(programDir, recursive: true); Log("Programmordner entfernt"); }
-            catch (Exception ex) { Log($"Programmordner nicht entfernt: {ex.Message}"); }
+            catch (Exception ex) { problems++; Log($"Programmordner nicht entfernt: {ex.Message}"); }
             try
             {
                 var parent = Path.GetDirectoryName(programDir);
@@ -134,8 +147,10 @@ internal static class SelfUninstall
         // 5. Aufgabe und diese Kopie. Die laufende EXE lässt sich nicht selbst löschen: Windows
         //    entfernt sie beim nächsten Neustart, ein kurz verzögertes "del" meistens schon vorher.
         ScheduledTasks.RemoveUninstallTask();
-        Log("Deinstallation abgeschlossen");
-        ScheduleSelfDelete(self);
+        Log(problems == 0 ? "Deinstallation abgeschlossen" : $"Deinstallation mit {problems} Problem(en) — Protokoll bleibt in {Config.UninstallDir}");
+        // Ohne Probleme verschwindet der ganze Ordner (samt Protokoll und leerem Datenordner); mit
+        // Problemen bleibt das Protokoll liegen, nur die EXE geht.
+        ScheduleSelfDelete(self, problems == 0 ? Config.UninstallDir : "");
         return 0;
     }
 
@@ -168,14 +183,16 @@ internal static class SelfUninstall
         }
     }
 
-    private static void ScheduleSelfDelete(string self)
+    private static void ScheduleSelfDelete(string self, string removeDir)
     {
         if (self.Length == 0) return;
         try { MoveFileExW(self, null, 0x4 /* MOVEFILE_DELAY_UNTIL_REBOOT */); } catch { }
         try
         {
             // Arguments statt ArgumentList: cmd.exe versteht die \"-Maskierung von .NET nicht.
-            var psi = new ProcessStartInfo("cmd.exe", $"/c ping -n 6 127.0.0.1 >nul & del /f /q \"{self}\"")
+            var psi = new ProcessStartInfo("cmd.exe", removeDir.Length > 0
+                ? $"/c ping -n 6 127.0.0.1 >nul & rmdir /s /q \"{removeDir}\" & rmdir \"{Config.DataDir}\" & rmdir \"{Path.GetDirectoryName(Config.DataDir)}\""
+                : $"/c ping -n 6 127.0.0.1 >nul & del /f /q \"{self}\"")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
