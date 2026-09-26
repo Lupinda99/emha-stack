@@ -164,7 +164,7 @@ test("GET /tickets/:ref: Detail mit Whitelist, öffentliche Nachricht, keine int
   assert.equal(r.status, 200);
   // Review 2026-09-24, Befund 4: die Detailantwort bekam ein eigenes "attachments"-Feld für
   // Anhänge direkt am Ticket (comment_id IS NULL) -- vorher fehlten diese komplett.
-  const expectedKeys = ["ref", "label", "title", "status", "statusWord", "priorityWord", "category", "createdAt", "updatedAt", "reporterName", "mine", "description", "messages", "closed", "attachments"];
+  const expectedKeys = ["ref", "label", "title", "status", "statusWord", "priorityWord", "category", "createdAt", "updatedAt", "reporterName", "mine", "description", "messages", "closed", "attachments", "canConfirm", "canClose", "canRate", "rating"];
   assert.deepEqual(Object.keys(r.data).sort(), expectedKeys.sort());
   assert.equal(r.data.messages.length, 1);
   assert.equal(r.data.messages[0].body, "Wir schauen uns das an.");

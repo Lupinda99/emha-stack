@@ -849,6 +849,30 @@ Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
    über die Oberfläche geändert.
 8. **Signatur** unter allen E-Mails an den Melder (höchstens 1000 Zeichen).
 
+## Kundenportal: Ticketliste, Bestätigen/Schließen, Zufriedenheit, Monatsberichte (Tiefe-Runde portal-inhalte)
+
+- Portal-Liste (`GET /api/internal/portal/tickets`): `state=offen|erledigt|alle`, `status` (nur
+  innerhalb des Reiters), `q` (Titel `LIKE` mit entschärften Platzhaltern, Ziffern auch Nummer),
+  `mine=1`, `sort=created`; Antwort zusätzlich `statuses`. Bestätigen/Schließen darf jeder, der das
+  Ticket sieht (Ereignis mit `contactCentralId`, `eigenerVorgang`); Bewerten nur der Melder (sonst 403). Mandanten-/Stichtag-/Verborgen-Filter
+  unverändert zuerst.
+- `POST /api/internal/portal/tickets/:ref/resolution`: `bestaetigen` (nur `geloest` → `geschlossen`,
+  Ereignis `portal_confirmed`) oder `schliessen` (neu/offen/wartet_kunde → `geschlossen`, Grund als
+  öffentliche Nachricht mit `origin='portal'`, Ereignis `portal_closed`); über `setStatus()`,
+  Hinweis an Zuständige/Beobachter (`tickets.customer_reply`).
+- `POST /api/internal/portal/tickets/:ref/rating`: 1–5 + Kommentar, einmal je Ticket (Migration 24
+  `ticket_ratings`, `UNIQUE(ticket_id)`), interne Notiz „Zufriedenheit aus dem Kundenportal: n von 5".
+  Auswertung im Berichte-Reiter ist noch offen.
+- Monatsbericht → Portal: Schalter „Im Kundenportal zeigen" im Monatsbericht
+  (`GET|PUT|DELETE /api/reports/monatsbericht/portal`, Freigeben braucht `abrechnung.sehen` +
+  `abrechnung.export` + `preise.sehen`). Das PDF wird festgeschrieben (Migration 24
+  `portal_reports`, in `CUSTOMER_REFS`), neu freigeben ersetzt es. Portal-Fassung
+  (`MR.portalVersion`): im Portal nicht sichtbare Tickets (verborgen oder vor dem Stichtag, Stichtag
+  live aus dem Kundenstamm, ohne Antwort fail closed) nur als Sammelzeile mit Minuten; Technikernamen
+  nur mit `showTechnicians` („Techniker anzeigen“, Vorgabe aus), sonst „Unser Team“. Portal: `GET /api/internal/portal/reports(/:ref)`, nur Zugang „alle".
+- Hat ein Portal-Kontakt unter „Mein Profil" Mail-Benachrichtigungen abgeschaltet
+  (`portalNotify` aus dem Kundenstamm-Sync), gehen Antwort-Hinweis und „gelöst"-Mail an ihn nicht raus.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 Alle ohne Anmeldung erreichbar, alle rate-limitiert (in-memory, je IP):

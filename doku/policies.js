@@ -32,7 +32,10 @@ const WEEKDAYS = ["daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // sie lesen im Zweifel private Daten eines Benutzers — und folgen deshalb derselben Regel.
 const SETTINGS = {
   heartbeatSeconds: { group: "Kommunikation", label: "Heartbeat-Intervall (Sekunden)", type: "int", min: 15, max: 600, default: 60, agent: true },
-  metricsSeconds:   { group: "Kommunikation", label: "Messwert-Intervall (Sekunden)", type: "int", min: 60, max: 3600, default: 300, agent: true },
+  // Mindestens 300 s (Tiefe-Audit A8, Szenario 19): im Minutentakt wüchsen die Rohwerte bei 3.000
+  // Geräten auf etwa 96 GB in 30 Tagen. Ältere Richtlinien mit kleinerem Wert hebt
+  // effectivePolicy() auf 300 an; der Server nimmt zudem höchstens 30 Messpakete je Sammelstunde an.
+  metricsSeconds:   { group: "Kommunikation", label: "Messwert-Intervall (Sekunden)", type: "int", min: 300, max: 3600, default: 300, agent: true },
   inventoryHour:    { group: "Kommunikation", label: "Inventar täglich um (Stunde)", type: "int", min: 0, max: 23, default: 3, agent: true },
 
   toolsEnabled:     { group: "Fernwartung", label: "Dienste, Prozesse, Ereignisanzeige", type: "bool", default: true, agent: true,
@@ -132,7 +135,12 @@ function effectivePolicy(layers) {
     for (const key of Object.keys(SETTINGS)) {
       if (!Object.prototype.hasOwnProperty.call(s, key) || s[key] === null || s[key] === undefined) continue;
       const previous = sources[key];
-      values[key] = s[key];
+      const def = SETTINGS[key];
+      // Gespeicherte Werte aus der Zeit vor einer engeren Grenze (metricsSeconds < 300) auf die
+      // heutige Grenze ziehen, statt sie ungeprüft an den Agenten zu geben.
+      values[key] = def.type === "int" && typeof s[key] === "number"
+        ? Math.min(def.max, Math.max(def.min, s[key]))
+        : s[key];
       sources[key] = { scope: layer.scope, label: layer.label || SCOPE_LABELS[layer.scope], overrides: previous.scope !== "default" };
     }
   }

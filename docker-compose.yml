@@ -341,6 +341,11 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
+      # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
+      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       INTERNAL_SECRET: ${KNOW_INTERNAL_SECRET}
       # Rollen (lib/stack-perms.js, Recht „Globale Portal-Bereiche"): nur der lesende Rechte-Pfad in settings.
       SETTINGS_URL: http://settings:3000
@@ -390,6 +395,13 @@ services:
       PGUSER: doku
       PGPASSWORD: ${DOKU_PG_PASS}
       PGDATABASE: doku
+      # Last und Aufbewahrung (Tiefe-Runde P0-1): leer = Vorgaben aus doku/lib/db-pool.js (Pool 20,
+      # Wartegrenze 10 s) und doku/retention.js (Messwerte roh 30, Stunden 365, Tage 1825 Tage).
+      PGPOOL_MAX: ${DOKU_PGPOOL_MAX:-}
+      PGPOOL_CONNECT_TIMEOUT_MS: ${DOKU_PGPOOL_CONNECT_TIMEOUT_MS:-}
+      RMM_METRICS_RAW_DAYS: ${RMM_METRICS_RAW_DAYS:-}
+      RMM_METRICS_HOURLY_DAYS: ${RMM_METRICS_HOURLY_DAYS:-}
+      RMM_METRICS_DAILY_DAYS: ${RMM_METRICS_DAILY_DAYS:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       DOKU_ENCRYPTION_KEY: ${DOKU_ENCRYPTION_KEY}
       # Fruehere Schluessel nur zum Lesen ("<keyId>:<hex>", kommagetrennt; doku/crypto-fields.js).
@@ -849,6 +861,11 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
+      # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
+      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       PUBLIC_BASE_URL: https://runbooks.${DOMAIN}
       # Paket J: Benachrichtigung bei automatisch (per Zeitplan) gestarteten Durchlaeufen, Client
@@ -879,6 +896,11 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
+      # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
+      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       # „Aus doku übernehmen" (Paket K): dasselbe CUSTOMERS_INTERNAL_SECRET, kein neues Geheimnis —
       # doku prüft seine /api/internal/customers/*-Routen ebenfalls dagegen.
       DOKU_URL: http://doku:3000
@@ -993,6 +1015,10 @@ services:
       CUSTOMERS_URL: http://customers:3000
       TICKETS_URL: http://tickets:3000
       SETTINGS_URL: http://settings:3000
+      # Tiefe-Runde portal-inhalte: Anleitungen, IT-Notfall, Wartungsnachweise (Vorgabewerte wie hier).
+      KNOW_URL: http://know:3000
+      EMERGENCY_URL: http://emergency:3000
+      RUNBOOKS_URL: http://runbooks:3000
       PUBLIC_BASE_URL: https://portal.${DOMAIN}
     volumes:
       - portal_data:/data

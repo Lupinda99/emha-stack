@@ -86,6 +86,10 @@ function registerPortalRoutes(
     portalCategories,
     onCustomerReply,
     customerContacts = () => [],
+    // Tiefe-Runde portal-inhalte: Statuswechsel über den zentralen setStatus() (SLA-Pause, Ereignis,
+    // ticket.closed) und Hinweis an Zuständige/Beobachter -- beides aus server.js hereingereicht.
+    setStatus = null,
+    notifyStaff = () => {},
   }
 ) {
   const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
@@ -183,18 +187,40 @@ function registerPortalRoutes(
   // weder Stichtag noch Einzelfreigabe öffnen ein verborgenes Ticket; Liste, Detail, Anhang und
   // Antwort sehen es alle nicht (404).
   const VISIBLE_SQL = "(COALESCE(t.portal_hidden, 0) = 0 AND (t.created_at >= ? OR t.portal_visible = 1))";
+  // Status, aus denen der Kontakt einen Vorgang selbst schließen darf, und die „erledigten“, nach
+  // denen er bewerten darf (Tiefe-Runde portal-inhalte).
+  const CLOSABLE = new Set(["neu", "offen", "wartet_kunde"]);
+  const DONE = new Set(["geloest", "geschlossen"]);
+
+  // Tiefe-Runde portal-inhalte (A4 Paket 5, „Ticketliste mit Tiefe“): Reiter offen/erledigt/alle,
+  // optional EIN Status daraus, Suche in Titel und Nummer, „nur meine“ (für all-Kontakte),
+  // Sortierung nach letzter Änderung oder Anlage. Mandanten-/Sichtbarkeitsfilter bleiben
+  // unverändert die ersten Bedingungen -- die neuen Filter können die Menge nur verkleinern.
+  const STATE_STATUSES = {
+    offen: ["neu", "offen", "wartet_kunde"],
+    erledigt: ["geloest", "geschlossen"],
+    alle: ["neu", "offen", "wartet_kunde", "geloest", "geschlossen"],
+  };
+  const SEARCH_MAX = 100;
+  // LIKE-Platzhalter aus der Eingabe entschärfen (ESCAPE '\'), sonst fände "%" alles.
+  function likePattern(text) {
+    return `%${String(text).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  }
 
   router.get("/tickets", (req, res) => {
     const ctx = portalCtx(req);
     if (!ctx) return res.status(404).end();
-    const wantsClosed = req.query.state === "erledigt";
-    const statusIn = wantsClosed ? ["geloest", "geschlossen"] : ["neu", "offen", "wartet_kunde"];
+    const state = Object.prototype.hasOwnProperty.call(STATE_STATUSES, req.query.state) ? req.query.state : "offen";
+    let statusIn = STATE_STATUSES[state];
+    const status = String(req.query.status || "");
+    if (status && statusIn.includes(status)) statusIn = [status];
     const page = Math.max(1, Math.min(1000, Number(req.query.page) || 1));
     const number = String(req.query.number || "").replace(/\D/g, "").slice(0, NUMBER_FILTER_MAX);
+    const search = String(req.query.q || "").trim().slice(0, SEARCH_MAX);
 
     const params = [ctx.localCustomerId, ...statusIn, ctx.portalEnabledAt];
     let sql = `SELECT t.* FROM tickets t WHERE t.customer_id = ? AND t.status IN (${statusIn.map(() => "?").join(",")}) AND ${VISIBLE_SQL}`;
-    if (ctx.scope === "own") {
+    if (ctx.scope === "own" || req.query.mine === "1") {
       sql += " AND t.contact_central_id = ?";
       params.push(ctx.contactId);
     }
@@ -202,12 +228,27 @@ function registerPortalRoutes(
       sql += " AND CAST(t.number AS TEXT) LIKE ?";
       params.push(`%${number}%`);
     }
+    if (search) {
+      // "T-1001", "1001" oder ein Wort aus dem Titel.
+      const digits = /^\s*(t-?)?\d+\s*$/i.test(search) ? search.replace(/\D/g, "").slice(0, NUMBER_FILTER_MAX) : "";
+      sql += digits ? " AND (t.title LIKE ? ESCAPE '\\' OR CAST(t.number AS TEXT) LIKE ?)" : " AND t.title LIKE ? ESCAPE '\\'";
+      params.push(likePattern(search));
+      if (digits) params.push(`%${digits}%`);
+    }
+    const order = req.query.sort === "created" ? "t.created_at DESC, t.id DESC" : "t.updated_at DESC, t.id DESC";
     // Tiefe-Audit A4 (portal, Befund 4): eine Zeile mehr lesen als gezeigt -- so weiß das Portal,
     // ob es "Weitere laden" anbieten muss, ohne eine eigene Zählung.
-    sql += " ORDER BY t.updated_at DESC, t.id DESC LIMIT ? OFFSET ?";
+    sql += ` ORDER BY ${order} LIMIT ? OFFSET ?`;
     params.push(PAGE_SIZE + 1, (page - 1) * PAGE_SIZE);
     const rows = db.prepare(sql).all(...params);
-    res.json({ tickets: rows.slice(0, PAGE_SIZE).map((r) => ticketOut(r, ctx)), page, pageSize: PAGE_SIZE, hasMore: rows.length > PAGE_SIZE });
+    res.json({
+      tickets: rows.slice(0, PAGE_SIZE).map((r) => ticketOut(r, ctx)),
+      page,
+      pageSize: PAGE_SIZE,
+      hasMore: rows.length > PAGE_SIZE,
+      // Für das Statusfeld im Portal: nur die Status des gewählten Reiters, mit Klartext.
+      statuses: STATE_STATUSES[state].map((key) => ({ key, word: STATUS_WORDS[key] || key })),
+    });
   });
 
   function ticketByRef(ref, ctx) {
@@ -241,10 +282,17 @@ function registerPortalRoutes(
     const ticketAttachments = db
       .prepare("SELECT portal_ref AS ref, filename, size FROM attachments WHERE ticket_id = ? AND comment_id IS NULL AND public = 1")
       .all(ticket.id);
+    const rating = db.prepare("SELECT score, comment, created_at AS createdAt FROM ticket_ratings WHERE ticket_id = ?").get(ticket.id) || null;
     res.json({
       ...ticketOut(ticket, ctx),
       description: ticket.description,
       closed: ticket.status === "geschlossen",
+      // Tiefe-Runde portal-inhalte (A4 Paket 6): was der Kontakt hier gerade tun darf.
+      canConfirm: ticket.status === "geloest",
+      canClose: CLOSABLE.has(ticket.status),
+      // Bewerten nur, wer den Vorgang gemeldet hat; schließen darf auch ein Kollege mit „alle Tickets“.
+      canRate: DONE.has(ticket.status) && !rating && !!ticket.contact_central_id && ticket.contact_central_id === ctx.contactId,
+      rating,
       attachments: ticketAttachments,
       messages: comments.map((c) => ({
         von: senderLabel(c, ticket, ctx, staffNames, contacts),
@@ -457,6 +505,127 @@ function registerPortalRoutes(
     N.notifyTicket(db, { ticket: updated, kind: "mail", event: N.EVENTS.customerReply, text: "Antwort über das Kundenportal", actor: null, url: ticketUrl(updated), now })
       .catch((err) => console.error("tickets: Benachrichtigung zur Portal-Antwort fehlgeschlagen:", err && err.message));
     res.status(201).json({ ok: true });
+  });
+
+  // ================================================================================================
+  // Tiefe-Runde portal-inhalte (A4 Paket 6): der Kontakt bestätigt „Problem gelöst“ oder schließt
+  // einen Vorgang selbst, danach optional eine Zufriedenheit 1–5 mit Kommentar. Dieselbe
+  // Mandanten-/Sichtbarkeitsprüfung wie Detail und Antwort (ticketByRef) -- ein fremder oder
+  // verborgener Vorgang ist auch hier 404. „Besteht weiter“ ist KEIN eigener Endpunkt: das ist eine
+  // normale Antwort (POST /tickets/:ref/replies), die ein gelöstes Ticket über onCustomerReply
+  // wieder öffnet.
+  // ================================================================================================
+  const smallJson = express.json({ limit: "8kb" });
+  const REASON_MAX = 1000;
+  const RATING_COMMENT_MAX = 1000;
+  function cleanText(value, max) {
+    return typeof value === "string" ? value.replace(/\r\n/g, "\n").trim().slice(0, max) : "";
+  }
+
+  router.post("/tickets/:ref/resolution", smallJson, (req, res) => {
+    const ctx = portalCtx(req);
+    if (!ctx) return res.status(404).end();
+    const ticket = ticketByRef(req.params.ref, ctx);
+    if (!ticket) return res.status(404).end();
+    if (typeof setStatus !== "function") return res.status(503).json({ error: "Gerade nicht möglich." });
+    const body = req.body || {};
+    const action = body.action;
+    const reason = cleanText(body.reason, REASON_MAX + 1);
+    if (reason.length > REASON_MAX) return res.status(400).json({ error: `Die Begründung darf höchstens ${REASON_MAX} Zeichen lang sein.` });
+    const who = (ctx.name || "").trim().slice(0, 200) || "Kontakt im Kundenportal";
+    const now = Date.now();
+    if (action === "bestaetigen") {
+      if (ticket.status !== "geloest") return res.status(409).json({ error: "Dieser Vorgang ist nicht als gelöst markiert." });
+      const done = db.transaction(() => {
+        // Status in der Transaktion neu lesen: zwei gleichzeitige Klicks sollen nichts doppelt anlegen.
+        const fresh = q1(ticket.id);
+        if (!fresh || fresh.status !== "geloest") return false;
+        setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal bestätigt" });
+        addEvent(ticket.id, null, "portal_confirmed", { contactName: who, contactCentralId: ctx.contactId, eigenerVorgang: ticket.contact_central_id === ctx.contactId }, now);
+        return true;
+      })();
+      if (!done) return res.status(409).json({ error: "Dieser Vorgang ist nicht als gelöst markiert." });
+      notifyStaff(q1(ticket.id), "Lösung vom Kunden im Kundenportal bestätigt");
+      return res.json({ ok: true, status: "geschlossen" });
+    }
+    if (action === "schliessen") {
+      if (!CLOSABLE.has(ticket.status)) return res.status(409).json({ error: "Dieser Vorgang ist bereits erledigt." });
+      const done = db.transaction(() => {
+        const fresh = q1(ticket.id);
+        if (!fresh || !CLOSABLE.has(fresh.status)) return false;
+        const text = reason ? `Vorgang im Kundenportal geschlossen. Begründung: ${reason}` : "Vorgang im Kundenportal geschlossen.";
+        db.prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 0, ?)")
+          .run(ticket.id, who, ctx.contactId, text, now);
+        setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal geschlossen" });
+        addEvent(ticket.id, null, "portal_closed", { contactName: who, contactCentralId: ctx.contactId, eigenerVorgang: ticket.contact_central_id === ctx.contactId, grund: reason || null }, now);
+        return true;
+      })();
+      if (!done) return res.status(409).json({ error: "Dieser Vorgang ist bereits erledigt." });
+      notifyStaff(q1(ticket.id), "Vom Kunden im Kundenportal geschlossen");
+      return res.json({ ok: true, status: "geschlossen" });
+    }
+    return res.status(400).json({ error: "Unbekannte Aktion." });
+  });
+
+  router.post("/tickets/:ref/rating", smallJson, (req, res) => {
+    const ctx = portalCtx(req);
+    if (!ctx) return res.status(404).end();
+    const ticket = ticketByRef(req.params.ref, ctx);
+    if (!ticket) return res.status(404).end();
+    if (!ticket.contact_central_id || ticket.contact_central_id !== ctx.contactId) return res.status(403).json({ error: "Bewerten kann nur, wer den Vorgang gemeldet hat." });
+    if (!DONE.has(ticket.status)) return res.status(409).json({ error: "Eine Bewertung ist erst nach der Lösung möglich." });
+    const body = req.body || {};
+    const score = typeof body.score === "number" ? body.score : NaN;
+    if (!Number.isInteger(score) || score < 1 || score > 5) return res.status(400).json({ error: "Bitte eine Bewertung von 1 bis 5 wählen." });
+    const comment = cleanText(body.comment, RATING_COMMENT_MAX + 1);
+    if (comment.length > RATING_COMMENT_MAX) return res.status(400).json({ error: `Der Kommentar darf höchstens ${RATING_COMMENT_MAX} Zeichen lang sein.` });
+    const now = Date.now();
+    const who = (ctx.name || "").trim().slice(0, 200) || "Kontakt im Kundenportal";
+    const inserted = db.transaction(() => {
+      const info = db.prepare("INSERT OR IGNORE INTO ticket_ratings (ticket_id, contact_central_id, score, comment, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(ticket.id, ctx.contactId, score, comment, now);
+      if (!info.changes) return false;
+      // „Landet im Ticket“: als interne Notiz im Verlauf (Techniker sehen sie, der Kunde sieht
+      // seine Bewertung im Portal ohnehin über `rating`).
+      const text = `Zufriedenheit aus dem Kundenportal: ${score} von 5${comment ? `\nKommentar: ${comment}` : ""}`;
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 1, ?)")
+        .run(ticket.id, who, ctx.contactId, text, now);
+      addEvent(ticket.id, null, "portal_rating", { contactName: who, score }, now);
+      return true;
+    })();
+    if (!inserted) return res.status(409).json({ error: "Dieser Vorgang wurde bereits bewertet." });
+    res.status(201).json({ ok: true });
+  });
+
+  function q1(id) {
+    return db.prepare("SELECT * FROM tickets WHERE id = ?").get(id);
+  }
+
+  // ================================================================================================
+  // Tiefe-Runde portal-inhalte: freigegebene Monatsberichte (festgeschriebene PDFs, Tabelle
+  // portal_reports). NUR für Kontakte mit Zugang „alle Tickets“ (scope all) -- ein Monatsbericht
+  // zeigt alle Vorgänge und Tätigkeiten des Kunden, das geht über „eigene Vorgänge“ hinaus. Filter
+  // in SQL auf den Kunden aus dem signierten Kontext; Download nur über die opake portal_ref.
+  // ================================================================================================
+  router.get("/reports", (req, res) => {
+    const ctx = portalCtx(req);
+    if (!ctx) return res.status(404).end();
+    if (ctx.scope !== "all") return res.json({ reports: [] });
+    const rows = db.prepare("SELECT portal_ref, month, file_name, released_at FROM portal_reports WHERE customer_id = ? ORDER BY month DESC").all(ctx.localCustomerId);
+    res.json({ reports: rows.map((r) => ({ ref: r.portal_ref, month: r.month, fileName: r.file_name, releasedAt: r.released_at })) });
+  });
+
+  router.get("/reports/:ref", (req, res) => {
+    const ctx = portalCtx(req);
+    if (!ctx || ctx.scope !== "all") return res.status(404).end();
+    const ref = String(req.params.ref || "");
+    if (!ref || ref.length > 100) return res.status(404).end();
+    const row = db.prepare("SELECT file_name, pdf FROM portal_reports WHERE portal_ref = ? AND customer_id = ?").get(ref, ctx.localCustomerId);
+    if (!row) return res.status(404).end();
+    res.set("Content-Type", "application/pdf");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Content-Disposition", contentDisposition(row.file_name));
+    res.send(row.pdf);
   });
 
   // Unbekannter Unterpfad innerhalb des Portal-Namensraums: 404, nicht an spätere App-Middleware

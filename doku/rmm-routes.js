@@ -599,7 +599,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!requirePermission(req, res, "rmm.view")) return;
     const days = [30, 90, 180].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
     const base = `SELECT a.id, a.hostname, a.customer_id, c.name AS customer_name, a.general_device_id, a.status, a.agent_version,
-                         a.machine_guid, a.smbios_uuid, a.serial, a.enrolled_at, ${SEEN_SQL} AS seen_at
+                         a.machine_guid, a.smbios_uuid, a.serial, a.enrolled_at, ${SEEN_SQL} AS seen_at,
+                         a.link_conflict_device_id, a.link_conflict_at,
+                         (SELECT gd.name FROM general_devices gd WHERE gd.id = COALESCE(a.general_device_id, a.link_conflict_device_id)) AS device_name
                     FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL`;
     const [stale, dup, profiles, trash] = await Promise.all([
       pool.query(`${base} WHERE a.status <> 'revoked'
@@ -608,9 +610,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       pool.query(`WITH live AS (${base} WHERE a.status <> 'revoked'),
                        keys AS (SELECT 'machine_guid' AS kind, machine_guid AS value FROM live WHERE machine_guid <> '' GROUP BY 2 HAVING count(*) > 1
                                 UNION ALL
-                                SELECT 'smbios_uuid', smbios_uuid FROM live WHERE smbios_uuid <> '' GROUP BY 2 HAVING count(*) > 1)
+                                SELECT 'smbios_uuid', smbios_uuid FROM live WHERE smbios_uuid <> '' GROUP BY 2 HAVING count(*) > 1
+                                UNION ALL
+                                -- P0-4: mehrere Agenten für ein Gerät — verknüpft oder als Konflikt
+                                -- abgelegt (Registrierung/Wiederherstellung/Migration 040).
+                                SELECT 'device', COALESCE(general_device_id, link_conflict_device_id)::text FROM live
+                                 WHERE COALESCE(general_device_id, link_conflict_device_id) IS NOT NULL GROUP BY 2 HAVING count(*) > 1)
                   SELECT k.kind, k.value, l.* FROM keys k
                     JOIN live l ON (k.kind = 'machine_guid' AND l.machine_guid = k.value) OR (k.kind = 'smbios_uuid' AND l.smbios_uuid = k.value)
+                                OR (k.kind = 'device' AND COALESCE(l.general_device_id, l.link_conflict_device_id)::text = k.value)
                   ORDER BY k.kind, k.value, l.seen_at DESC NULLS LAST LIMIT 1000`),
       pool.query(`SELECT p.id, p.name, p.customer_id, c.name AS customer_name, p.expires_at, p.use_count, p.max_uses, p.last_used_at
                     FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id AND c.deleted_at IS NULL
@@ -659,15 +667,25 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // aber erst nach ausdrücklicher Freigabe Befehle ab.
   app.post("/api/rmm/agents/:id/restore", async (req, res) => {
     if (!requirePermission(req, res, "rmm.agent.revoke")) return;
+    // Ein aktiver Agent je Gerät (Migration 040): hat das Gerät inzwischen einen anderen aktiven
+    // Agenten (etwa weil dieser hier beim Ersetzen außer Betrieb ging), kommt der wiederhergestellte
+    // ohne Gerät zurück und steht mit ihm als Konflikt in der Dublettenliste.
+    const TAKEN = `EXISTS (SELECT 1 FROM rmm_agents o WHERE o.general_device_id = a.general_device_id AND o.id <> a.id
+                              AND o.status IN ('active', 'quarantined'))`;
     const { rows } = await pool.query(
-      `UPDATE rmm_agents SET status = 'quarantined', revoked_at = NULL, retired_at = NULL, retired_by = ''
-        WHERE id = $1 AND retired_at IS NOT NULL AND retired_at > now() - interval '${RETIRE_DAYS} days' AND ${alive("customer_id")}
-        RETURNING id, customer_id, hostname, general_device_id`, [intId(req.params.id)]);
+      `UPDATE rmm_agents a SET status = 'quarantined', revoked_at = NULL, retired_at = NULL, retired_by = '',
+              link_conflict_device_id = CASE WHEN ${TAKEN} THEN a.general_device_id ELSE a.link_conflict_device_id END,
+              link_conflict_at = CASE WHEN ${TAKEN} THEN now() ELSE a.link_conflict_at END,
+              general_device_id = CASE WHEN ${TAKEN} THEN NULL ELSE a.general_device_id END
+        WHERE a.id = $1 AND a.retired_at IS NOT NULL AND a.retired_at > now() - interval '${RETIRE_DAYS} days' AND ${alive("a.customer_id")}
+        RETURNING a.id, a.customer_id, a.hostname, a.general_device_id, a.link_conflict_device_id`, [intId(req.params.id)]);
     if (!rows[0]) return res.status(409).json({ error: `Nur außer Betrieb genommene Agenten der letzten ${RETIRE_DAYS} Tage lassen sich wiederherstellen.` });
     const a = rows[0];
+    const unlinked = !a.general_device_id && a.link_conflict_device_id;
     await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_agents", entityName: a.hostname, action: "restored", agentId: a.id,
-      deviceId: a.general_device_id || undefined, actor: currentUser(req), detail: "Aus dem Papierkorb wiederhergestellt — steht in Quarantäne bis zur Freigabe" });
-    res.json({ ok: true });
+      deviceId: a.general_device_id || a.link_conflict_device_id || undefined, actor: currentUser(req),
+      detail: `Aus dem Papierkorb wiederhergestellt — steht in Quarantäne bis zur Freigabe${unlinked ? "; ohne Gerät, weil dort inzwischen ein anderer aktiver Agent hängt (Dublettenliste)" : ""}` });
+    res.json({ ok: true, unlinked: Boolean(unlinked) });
   });
 
   // --- Leistungsverlauf je Gerät (R8) ----------------------------------------------------------
@@ -678,7 +696,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                              THEN (d->>'freeGb')::real / NULLIF((d->>'totalGb')::real, 0) * 100 END
                         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(disks) = 'array' THEN disks ELSE '[]'::jsonb END) d
                        WHERE jsonb_typeof(d) = 'object' AND upper(d->>'drive') = 'C:' LIMIT 1)`;
-  const RANGES = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
+  const RANGES = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30, "1y": 24 * 365 };
 
   app.get("/api/devices/:id/metrics", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
@@ -695,7 +713,25 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 avg(cpu_percent) AS cpu, avg(mem_percent) AS mem, min(${DISK_C_SQL}) AS disk
            FROM rmm_device_metrics WHERE general_device_id = $1 AND collected_at > now() - interval '24 hours'
           GROUP BY 1 ORDER BY 1`, [id])).rows;
+    } else if (range === "1y") {
+      // Tageswerte (Migration 040); Tage, die noch nicht verdichtet sind, aus den Stundenwerten.
+      points = (await pool.query(
+        `WITH dd AS (SELECT day, cpu_avg AS cpu, mem_avg AS mem, disk_c_free_min AS disk FROM rmm_device_metrics_daily
+                      WHERE general_device_id = $1 AND day > (now() - interval '365 days')::date)
+         SELECT (day::timestamp AT TIME ZONE 'Europe/Berlin') AS t, cpu, mem, disk FROM dd
+         UNION ALL
+         SELECT ((hour AT TIME ZONE 'Europe/Berlin')::date::timestamp AT TIME ZONE 'Europe/Berlin'),
+                sum(cpu_avg * samples) / NULLIF(sum(samples) FILTER (WHERE cpu_avg IS NOT NULL), 0),
+                sum(mem_avg * samples) / NULLIF(sum(samples) FILTER (WHERE mem_avg IS NOT NULL), 0),
+                min(disk_c_free_min)
+           FROM rmm_device_metrics_hourly
+          WHERE general_device_id = $1 AND hour > now() - interval '365 days'
+            AND (hour AT TIME ZONE 'Europe/Berlin')::date NOT IN (SELECT day FROM dd)
+          GROUP BY 1
+         ORDER BY 1`, [id])).rows;
     } else {
+      // Lücken je Stunde aus den Rohwerten füllen, nicht nur hinter der neuesten Stundenzeile:
+      // nachgereichte Pakete werden erst beim nächsten Aufräumlauf verdichtet (retention.js).
       points = (await pool.query(
         `WITH h AS (SELECT hour AS t, cpu_avg AS cpu, mem_avg AS mem, disk_c_free_min AS disk FROM rmm_device_metrics_hourly
                      WHERE general_device_id = $1 AND hour > now() - ($2 || ' hours')::interval)
@@ -704,7 +740,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
          SELECT date_trunc('hour', collected_at), avg(cpu_percent), avg(mem_percent), min(${DISK_C_SQL})
            FROM rmm_device_metrics
           WHERE general_device_id = $1 AND collected_at > now() - ($2 || ' hours')::interval
-            AND date_trunc('hour', collected_at) > COALESCE((SELECT max(t) FROM h), '-infinity'::timestamptz)
+            AND date_trunc('hour', collected_at) NOT IN (SELECT t FROM h)
           GROUP BY 1
          ORDER BY 1`, [id, String(hours)])).rows;
     }

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>IT-Notfall -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=3">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>IT-Notfall</h1>
+    <p>Ihre freigegebene Notfallkarte: wen Sie im Ernstfall anrufen und was als Erstes zu tun ist.</p>
+  </div>
+
+  <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Notfallkarte …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
+  <div id="notfall" class="stack" hidden>
+    <p id="notfall-meta" class="muted"></p>
+    <div class="actions actions-start"><a class="btn btn-primary" href="/api/notfall/handbuch.pdf">Notfallhandbuch als PDF</a></div>
+    <section aria-labelledby="contacts-title">
+      <h2 id="contacts-title">Anrufliste</h2>
+      <div id="contacts" class="stack"></div>
+    </section>
+    <section aria-labelledby="scenarios-title" id="scenarios-section" hidden>
+      <h2 id="scenarios-title">Beschriebene Notfälle</h2>
+      <p class="muted">Die Sofortmaßnahmen dazu stehen im Notfallhandbuch (PDF).</p>
+      <ul id="scenarios"></ul>
+    </section>
+  </div>
+  <div id="empty" class="empty-state" hidden>
+    <h2>Keine Notfallkarte freigegeben</h2>
+    <p>Für Ihr Unternehmen ist im Kundenportal noch keine freigegebene Notfallkarte hinterlegt. Bei einem akuten Notfall erreichen Sie uns wie gewohnt telefonisch.</p>
+  </div>
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js"></script>
+<script src="/notfall.js"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

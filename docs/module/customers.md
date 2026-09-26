@@ -506,6 +506,17 @@ ext_datev_account` und der partielle UNIQUE-Index `ux_customers_debtor_live`. Al
 bleiben ohne Diff. SQL-Funktion `lower_u()` (lib/db.js openDb) für Umlaut-sichere Vergleiche,
 genutzt in lookup, Portal-Kandidaten, Tag-Filter und Debitor-Prüfung.
 
+## Kundenportal: Mein Profil (Tiefe-Runde portal-inhalte)
+
+- Migration 13: `contacts.portal_notify` (Vorgabe 1), im Sync als `portalNotify`.
+- Live-Check `GET /api/internal/portal/contacts/:id` liefert zusätzlich `profile` (E-Mail, Telefon,
+  Mobil, Benachrichtigungen) des geprüften Kontakts.
+- `PATCH /api/internal/portal/contacts/:id/profile`: einziger schreibender Portalweg; verlangt
+  `PORTAL_API_SECRET` UND einen gültigen, selbst signierten Kontext genau dieses Kontakts (und
+  Kunden); nur `name`, `phone`, `mobile`, `notify`; Protokoll „Kundenportal: …" (app `portal`).
+- `lib/portal-context.js` ist die kanonische Datei; Kopien in tickets, know, runbooks, emergency
+  (Kopie-Test `test/portal-context-copy.test.js`).
+
 ## Umgebungsvariablen
 
 | Name | Pflicht | Bedeutung |

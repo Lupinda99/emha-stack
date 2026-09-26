@@ -82,3 +82,12 @@ test("Wartungsfenster: Samstag 22 Uhr + 4 h reicht bis Sonntag 2 Uhr", () => {
   assert.equal(p.inMaintenanceWindow(v, new Date(2026, 8, 27, 2, 0)), false);
   assert.equal(p.inMaintenanceWindow({ patchDay: "daily", patchHour: 3, patchHours: 1 }, new Date(2026, 8, 23, 3, 30)), true);
 });
+
+// Tiefe-Audit A8, Szenario 19: Messwerte im Minutentakt ließen die Rohdaten auf ~96 GB wachsen.
+test("Messwert-Intervall: mindestens 300 s; ältere, kleinere Werte werden angehoben", () => {
+  assert.match(p.validateLayer({ metricsSeconds: 60 }).error, /300 bis 3600/);
+  assert.deepEqual(p.validateLayer({ metricsSeconds: 300 }), { settings: { metricsSeconds: 300 } });
+  const { values, sources } = p.effectivePolicy([{ scope: "customer", settings: { metricsSeconds: 60 } }]);
+  assert.equal(values.metricsSeconds, 300);
+  assert.equal(sources.metricsSeconds.scope, "customer");
+});

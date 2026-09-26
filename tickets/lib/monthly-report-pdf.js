@@ -181,7 +181,8 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
 
   // --- Ticketliste ----------------------------------------------------------------------------------
   sectionTitle(doc, "Tickets im Monat", ctx);
-  if (!report.tickets.list.length) {
+  const withheld = report.tickets.withheld;
+  if (!report.tickets.list.length && !(withheld && withheld.count)) {
     doc.font(FONT).fontSize(9).fillColor(MUTED).text("Keine Tickets im Monat.", MARGIN, doc.y);
     doc.y += 12;
   } else {
@@ -195,6 +196,16 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
         minutes: String(tk.minutes), billable: String(tk.billableMinutes),
       }, { columns: TICKET_COLUMNS });
     }
+  }
+  // Portal-Fassung: nicht einzeln aufgeführte Vorgänge als eine Sammelzeile (lib/monthly-report.js
+  // portalVersion) -- die Minuten sind in den Summen oben enthalten.
+  if (withheld && withheld.count) {
+    ensureSpace(doc, 20, ctx);
+    doc.font(FONT).fontSize(9).fillColor(MUTED).text(
+      winAnsi(`${withheld.count} vertrauliche/interne ${withheld.count === 1 ? "Vorgang" : "Vorgänge"}, ${withheld.minutes} Min. (davon abrechenbar ${withheld.billableMinutes} Min.) -- nicht einzeln aufgeführt.`),
+      MARGIN, doc.y + 4, { width: 505 }
+    );
+    doc.y += 12;
   }
 
   // Seitenzahlen über alle gepufferten Seiten (siehe lib/nachweis-pdf.js für die Begründung:

@@ -326,3 +326,11 @@ aufgesetzt wird).
   doppelt registrierte Geräte (geklonte Images) und ablaufende Enrollment-Profile. Nicht mehr
   gebrauchte Agenten nimmst du dort **außer Betrieb**; sie liegen 30 Tage im Papierkorb und
   kommen beim Wiederherstellen erst einmal in Quarantäne.
+- **Ein Agent je Gerät**: An einem Gerät hängt immer nur ein aktiver Agent. Nach einem
+  Hardwaretausch oder einer Neuinstallation meldet sich ein neuer Agent; er wird nicht still
+  danebengelegt, sondern steht unter **Dubletten** als „Mehrere Agenten für …“. Mit
+  **Ersetzen …** (dort oder beim Zuordnen unter Kunde → Agenten) übernimmt der neue Agent das
+  Gerät samt Seriennummer und Kennungen; der alte geht in den Papierkorb.
+- **Wie lange Messwerte bleiben**: Einzelwerte 30 Tage, Stundenwerte ein Jahr, Tageswerte fünf
+  Jahre. Das Messwert-Intervall ist mindestens 5 Minuten. Agent-Inventare, die ein neueres
+  Inventar ersetzt hat, verschwinden nach einer Woche; ungeprüfte nach 90 Tagen.

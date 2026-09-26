@@ -818,6 +818,10 @@ async function renderRunDetail(id, { focusId } = {}) {
           ${run.completedAt ? `<div class="fact"><dt>Abgeschlossen</dt><dd>${fmtDate(run.completedAt)}</dd></div>` : ""}
           ${totalMinutes ? `<div class="fact"><dt>Geschätzt</dt><dd>${fmtMinutes(totalMinutes)}</dd></div>` : ""}
         </dl>
+        ${run.status === "erledigt" && run.customerId != null ? `<div class="portal-toggle" style="margin-top:var(--space-4);">
+          <label class="switch-line"><input type="checkbox" role="switch" id="rd-portal"${run.portalVisible ? " checked" : ""}${can("runbooks.ausfuehren") ? "" : " disabled"}> Wartungsnachweis im Kundenportal zeigen</label>
+          <span class="hint">Kontakte des Kunden mit Zugang „alle Tickets“ sehen Titel, Gerät, Datum und je Schritt Titel/Status/Datum — nie Notizen, Nachweis-Links oder Namen.</span>
+        </div>` : ""}
         <div class="field" style="margin-top:var(--space-4);">
           <label for="rd-notes">Notizen zum Durchlauf</label>
           <textarea id="rd-notes" rows="2" maxlength="4000" ${locked ? "disabled" : ""}>${escapeHtml(run.notes)}</textarea>
@@ -844,7 +848,32 @@ async function renderRunDetail(id, { focusId } = {}) {
   `;
   applyProgressWidths(view);
   wireRunDetail(run);
+  wireRunPortal(run);
   if (focusId) document.getElementById(focusId)?.focus();
+}
+
+// Wartungsnachweis im Kundenportal (Tiefe-Runde portal-inhalte): Schalter je Durchlauf, Vorgabe aus.
+function wireRunPortal(run) {
+  const box = document.getElementById("rd-portal");
+  if (!box) return;
+  box.addEventListener("change", async () => {
+    const want = box.checked;
+    box.checked = !want;
+    if (want) {
+      const ok = await stackDialog.confirm("Den Wartungsnachweis dieses Durchlaufs im Kundenportal zeigen? Sichtbar für Kontakte des Kunden mit Zugang „alle Tickets“ — ohne Notizen, Nachweis-Links und Namen.", { title: "Im Kundenportal zeigen", confirmLabel: "Zeigen" });
+      if (!ok) return;
+    }
+    box.disabled = true;
+    try {
+      const r = await api(`/api/runs/${run.id}/portal`, { method: "PATCH", body: { visible: want } });
+      box.checked = r.portalVisible;
+      stackDialog.notice(r.portalVisible ? "Im Kundenportal sichtbar." : "Im Kundenportal ausgeblendet.");
+    } catch (err) {
+      stackDialog.error(err.message);
+    } finally {
+      box.disabled = false;
+    }
+  });
 }
 
 // Verlauf (R2): unveränderliches Ereignisprotokoll des Durchlaufs, älteste zuerst.

@@ -31,6 +31,7 @@ const MOVABLE = [
   { table: "rmm_check_state", unique: ["check_id"] },
   { table: "rmm_device_metrics", unique: null },
   { table: "rmm_device_metrics_hourly", unique: ["hour"] },
+  { table: "rmm_device_metrics_daily", unique: ["day"] },
   { table: "rmm_sync_suggestions", unique: ["field_name"], where: "status = 'pending'" },
   { table: "rmm_sync_field_rules", unique: ["customer_id", "field_name"] },
 ];
@@ -196,6 +197,8 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
   //    Art) wandern; die übrigen RMM-Tabellen, soweit ihre Eindeutigkeit es zulässt — je entferntem
   //    Gerät einzeln, damit zwei entfernte Geräte nicht untereinander kollidieren.
   await client.query(`UPDATE rmm_agents SET general_device_id = $1 WHERE general_device_id = ANY($2::int[])`, [keepId, loserIds]);
+  // Konfliktmarken (P0-4, Migration 040) zeigen künftig auf den Behalter, statt mit dem Gerät zu verschwinden.
+  await client.query(`UPDATE rmm_agents SET link_conflict_device_id = $1 WHERE link_conflict_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await client.query(`UPDATE rmm_policies SET general_device_id = $1 WHERE scope = 'device' AND general_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await client.query(`UPDATE rmm_snmp_targets SET general_device_id = $1 WHERE general_device_id = ANY($2::int[])`, [keepId, loserIds]);
   for (const loserId of loserIds) {

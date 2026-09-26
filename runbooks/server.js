@@ -436,6 +436,65 @@ function createApp() {
     res.json({ runs: rows });
   });
 
+  // --- Kundenportal: Wartungsnachweise (Tiefe-Runde portal-inhalte, Audit A5 R10) -----------------
+  // Eigenes Geheimnis PORTAL_API_SECRET (nicht CUSTOMERS_INTERNAL_SECRET) plus der von customers
+  // signierte Kontext (X-Portal-Context, PORTAL_CONTEXT_SECRET). Sichtbar NUR für Kontakte mit Zugang
+  // „alle Tickets“: abgeschlossene Durchläufe (status erledigt) eines AKTIVEN Kunden, bei denen ein
+  // Mitarbeiter „Im Kundenportal zeigen“ eingeschaltet hat (runs.portal_visible, Vorgabe aus). Filter
+  // in SQL; nach außen nur die opake runs.portal_ref und die Felder aus lib/portal-nachweis.js.
+  const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
+  const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
+  const portalContext = require("./lib/portal-context");
+  const portalNachweis = require("./lib/portal-nachweis");
+  const PORTAL_RUNS_SQL = `SELECT r.*, t.name AS template_name, c.name AS customer_name
+       FROM runs r
+       JOIN customers c ON c.id = r.customer_id
+       LEFT JOIN templates t ON t.id = r.template_id
+      WHERE c.central_id = ? AND c.active = 1 AND r.portal_visible = 1 AND r.status = 'erledigt' AND r.portal_ref IS NOT NULL`;
+  function portalCustomer(req) {
+    if (!internalAuthOk(req, PORTAL_API_SECRET) || !PORTAL_CONTEXT_SECRET) return null;
+    const ctx = portalContext.verify(req.header("X-Portal-Context"), PORTAL_CONTEXT_SECRET);
+    return ctx && ctx.scope === "all" ? ctx.customerCentralId : null;
+  }
+  function portalRun(req) {
+    const centralId = portalCustomer(req);
+    const ref = String(req.params.ref || "");
+    if (!centralId || !ref || ref.length > 100) return null;
+    return db.prepare(`${PORTAL_RUNS_SQL} AND r.portal_ref = ?`).get(centralId, ref) || null;
+  }
+  const portalRouter = express.Router();
+  portalRouter.use((req, res, next) => {
+    if (!internalAuthOk(req, PORTAL_API_SECRET)) return res.status(404).end();
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  portalRouter.get("/wartung", (req, res) => {
+    const centralId = portalCustomer(req);
+    if (!centralId) return res.json({ nachweise: [] });
+    const rows = db.prepare(`${PORTAL_RUNS_SQL} ORDER BY r.completed_at DESC, r.id DESC LIMIT 200`).all(centralId);
+    res.json({
+      nachweise: rows.map((r) => ({ ref: r.portal_ref, title: r.title, deviceName: r.device_name || "", templateName: r.template_name || "", completedAt: r.completed_at })),
+    });
+  });
+  portalRouter.get("/wartung/:ref", (req, res) => {
+    const run = portalRun(req);
+    if (!run) return res.status(404).end();
+    res.json(portalNachweis.nachweisOut(run, q.stepsForRun.all(run.id)));
+  });
+  portalRouter.get("/wartung/:ref/nachweis.pdf", (req, res, next) => portalPdf(req, res).catch(next));
+  async function portalPdf(req, res) {
+    const run = portalRun(req);
+    if (!run) return res.status(404).end();
+    const pdf = await portalNachweis.nachweisPdf(portalNachweis.nachweisOut(run, q.stepsForRun.all(run.id)), { brandName: BRAND_NAME, customerName: run.customer_name || "" });
+    const day = run.completed_at ? new Date(run.completed_at).toISOString().slice(0, 10) : "offen";
+    res.set("Content-Type", "application/pdf");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Content-Disposition", `attachment; filename="Wartungsnachweis-${day}.pdf"`);
+    res.send(pdf);
+  }
+  portalRouter.use((req, res) => res.status(404).end());
+  app.use("/api/internal/portal", portalRouter);
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     if (!internalAuthOk(req, INTERNAL_SECRET)) return res.status(403).type("text/plain").send("Forbidden");
@@ -645,6 +704,7 @@ function createApp() {
     step_proof: "Nachweis-Link geändert",
     step_changed: "Schritt geändert",
     schedule_skipped: "Zeitplan-Termin übersprungen (dieser Durchlauf war noch offen)",
+    run_portal: "Sichtbarkeit im Kundenportal geändert",
   };
   // Änderungen nach dem ersten Abschluss, die den Nachweis inhaltlich betreffen.
   const CONTENT_ACTIONS = new Set(["run_changed", "step_done", "step_skipped", "step_reopened", "step_note", "step_proof", "step_changed"]);
@@ -1142,6 +1202,7 @@ function createApp() {
       startedAt: r.started_at,
       completedAt: r.completed_at,
       firstCompletedAt: r.first_completed_at ?? null,
+      portalVisible: !!r.portal_visible,
       progress: computeProgress(steps),
     };
   }
@@ -1428,6 +1489,24 @@ function createApp() {
         proofUrl: s.proofUrl,
       })),
     });
+  });
+
+  // Schalter „Im Kundenportal zeigen“ (Tiefe-Runde portal-inhalte, Audit A5 R10): nur für erledigte
+  // Durchläufe mit Kunde; der Kunde (Kontakte mit „alle Tickets“) sieht dann Titel, Gerät, Datum und
+  // je Schritt Titel/Status/Datum -- nie Notizen, Nachweis-Links oder Namen. Steht im Protokoll.
+  app.patch("/api/runs/:id/portal", (req, res) => {
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
+    const body = req.body || {};
+    if (typeof body.visible !== "boolean") return res.status(400).json({ error: "visible (true/false) erforderlich" });
+    if (body.visible && run.status !== "erledigt") return res.status(409).json({ error: "Nur abgeschlossene Durchläufe können im Kundenportal erscheinen." });
+    if (body.visible && run.customer_id == null) return res.status(409).json({ error: "Der Durchlauf hat keinen Kunden." });
+    const ref = run.portal_ref || crypto.randomBytes(18).toString("base64url");
+    db.transaction(() => {
+      db.prepare("UPDATE runs SET portal_visible = ?, portal_ref = ? WHERE id = ?").run(body.visible ? 1 : 0, ref, run.id);
+      logEvent({ runId: run.id, action: "run_portal", before: { portalVisible: !!run.portal_visible }, after: { portalVisible: body.visible }, actor: actorName(req) });
+    })();
+    res.json(runDetail(run.id));
   });
 
   app.get("/api/runs/:id/events", (req, res) => {

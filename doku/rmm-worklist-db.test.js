@@ -269,6 +269,14 @@ if (!enabled) {
     const week = await call("GET", `/api/devices/${dev.id}/metrics?range=7d`);
     assert.ok(week.body.points.length >= 6, "Stundenwerte plus die jüngsten Rohwerte");
     assert.equal(typeof week.body.forecast.diskFullDays, "number");
+    // 1 Jahr (Migration 040): Tageswerte, fehlende Tage aus den Stundenwerten.
+    await q(`INSERT INTO rmm_device_metrics_daily (general_device_id, day, cpu_avg, mem_avg, disk_c_free_min, samples)
+             VALUES ($1, (now() - interval '100 days')::date, 12, 40, 70, 288)`, [dev.id]);
+    const year = await call("GET", `/api/devices/${dev.id}/metrics?range=1y`);
+    assert.equal(year.status, 200, JSON.stringify(year.body));
+    assert.equal(year.body.range, "1y");
+    assert.ok(year.body.points.length >= 6, "ein Tageswert plus fünf Tage aus Stundenwerten");
+    assert.equal(year.body.points[0].disk, 70);
     assert.equal((await call("GET", `/api/devices/999999/metrics`)).status, 404);
   });
 
@@ -446,6 +454,26 @@ if (!enabled) {
     assert.equal((await call("POST", `/api/rmm/agents/${old.agentId}/restore`)).status, 200);
     const back = (await q(`SELECT status, retired_at, revoked_at FROM rmm_agents WHERE id = $1`, [old.agentId])).rows[0];
     assert.deepEqual([back.status, back.retired_at, back.revoked_at], ["quarantined", null, null]);
+  });
+
+  // Tiefe-Runde P0-4: ein aktiver Agent je Gerät (Migration 040).
+  test("Wiederherstellen auf ein inzwischen belegtes Gerät: ohne Gerät zurück, als Dublette sichtbar", async () => {
+    const c = await customer("Tausch GmbH");
+    const alt = await device(c, "PC-TAUSCH");
+    assert.equal((await call("POST", "/api/rmm/agents/retire", { agentIds: [alt.agentId] })).body.retired, 1);
+    const neu = (await q(
+      `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, last_seen_at)
+       VALUES ($1, $2, 'PC-TAUSCH-NEU', 'wl-hash-neu', now()) RETURNING id`, [c, alt.id])).rows[0].id;
+    const r = await call("POST", `/api/rmm/agents/${alt.agentId}/restore`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.unlinked, true);
+    const row = (await q(`SELECT status, general_device_id, link_conflict_device_id FROM rmm_agents WHERE id = $1`, [alt.agentId])).rows[0];
+    assert.deepEqual([row.status, row.general_device_id, row.link_conflict_device_id], ["quarantined", null, alt.id]);
+    const lc = await call("GET", "/api/rmm/agents/lifecycle?days=30");
+    const g = lc.body.duplicates.find((x) => x.kind === "device" && x.value === String(alt.id));
+    assert.ok(g, "Dublettengruppe je Gerät");
+    assert.deepEqual(g.agents.map((a) => a.id).sort(), [alt.agentId, neu].sort());
+    assert.ok(g.agents.every((a) => a.device_name === "PC-TAUSCH"));
   });
 
   test("Vorlage anwenden: legt an, zweimal anwenden legt nichts doppelt an", async () => {

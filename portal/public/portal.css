@@ -43,3 +43,21 @@
 .app-footer a { color: var(--muted); font-size: var(--fs-sm); }
 .app-footer a:hover { color: var(--accent); }
 
+
+/* Tiefe-Runde portal-inhalte: Bereichsnavigation (common.js), Knopfzeile linksbündig, Skala der
+   Zufriedenheit, große Telefonnummern auf der Notfallkarte. Nur Anordnung -- Farben, Kästchen und
+   Reiter kommen unverändert aus tokens.css. */
+.portal-nav { margin-bottom: var(--space-5); }
+.actions-start { justify-content: flex-start; }
+.rating-scale {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.rating-scale legend { margin-bottom: var(--space-2); font-weight: var(--fw-semibold); }
+.notfall-phone {
+  font-size: var(--fs-lg, 1.25rem);
+  font-weight: var(--fw-semibold);
+}

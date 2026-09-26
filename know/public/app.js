@@ -1282,11 +1282,16 @@ async function openDetail(id) {
   const isChecklist = tInfo.stepsStyle === "checklist";
   const steps = (e.solution_steps || []).map((s) => `<li>${isChecklist ? CHECKBOX_ICON : ""}${renderMarkdown(s)}</li>`).join("");
   const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
+  // Kundenportal (Tiefe-Runde portal-inhalte): Schalter je Eintrag; erlaubt nur für „alle Kunden“
+  // oder einen aus dem Kundenstamm gewählten Kunden (zentrale Kennung).
+  const canPortal = can("know.schreiben") && can("know.freigeben");
+  const portalAllowed = e.visibility === "alle" || (e.visibility === "kunde" && !!e.customer_central_id);
   const attachments = (e.attachments || [])
     .map(
       (a) => `
       <div class="attachment-row">
         <a href="/api/attachments/${a.id}/download" target="_blank">${CLIP_ICON}${escapeHtml(a.original_name)}</a>
+        ${canPortal && e.portal_visible ? `<label class="check"><input type="checkbox" class="attachment-portal" data-id="${a.id}"${a.portal_visible ? " checked" : ""}> für Kunden</label>` : ""}
         ${can("know.anhaenge-loeschen") ? `<button type="button" class="link-btn attachment-delete" data-id="${a.id}" aria-label="Anhang entfernen">×</button>` : ""}
       </div>`
     )
@@ -1303,6 +1308,10 @@ async function openDetail(id) {
     <h2>${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</h2>
     <div class="meta">${escapeHtml(e.category)} · erstellt von ${escapeHtml(authorName(e.created_by))} am ${new Date(e.created_at).toLocaleDateString("de-DE")}</div>
     <div class="meta">${visibilityLabel(e)}</div>
+    ${canPortal ? `<div class="meta portal-row">
+      <label class="switch-line"><input type="checkbox" role="switch" id="detail-customer-portal"${e.portal_visible ? " checked" : ""}${portalAllowed ? "" : " disabled"}> Im Kundenportal zeigen</label>
+      <span class="muted">${portalAllowed ? (e.visibility === "alle" ? "für alle Kunden mit Portalzugang" : "nur für diesen Kunden") : "nur bei „alle Kunden“ oder einem aus dem Kundenstamm gewählten Kunden"}${e.portal_visible ? " · Anhänge einzeln freigeben" : ""}</span>
+    </div>` : e.portal_visible ? `<div class="meta">Im Kundenportal sichtbar</div>` : ""}
     ${ticketOriginLine(e)}
     ${
       reviewOverdue
@@ -1377,6 +1386,35 @@ async function openDetail(id) {
   if (canDelete) {
     document.getElementById("detail-delete-btn").addEventListener("click", () => deleteEntry(e.id));
   }
+  document.getElementById("detail-customer-portal")?.addEventListener("change", async (ev) => {
+    const box = ev.target;
+    const want = box.checked;
+    box.checked = !want;
+    if (want) {
+      const who = e.visibility === "alle" ? "allen Kunden mit Portalzugang" : "den Kontakten dieses Kunden mit Portalzugang";
+      if (!await stackDialog.confirm(`Diesen Eintrag im Kundenportal ${who} zeigen? Sichtbar sind Titel, Kategorie, Beschreibung und Schritte, Anhänge nur einzeln freigegeben.`, { title: "Im Kundenportal zeigen", confirmLabel: "Zeigen" })) return;
+    }
+    const r = await fetch(`/api/entries/${e.id}/portal`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ visible: want }) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      stackDialog.error(data.error || "Speichern fehlgeschlagen");
+      return;
+    }
+    openDetail(e.id);
+  });
+  detailContent.querySelectorAll(".attachment-portal").forEach((box) => {
+    box.addEventListener("change", async () => {
+      const want = box.checked;
+      box.disabled = true;
+      const r = await fetch(`/api/attachments/${box.dataset.id}/portal`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ visible: want }) });
+      box.disabled = false;
+      if (!r.ok) {
+        box.checked = !want;
+        const data = await r.json().catch(() => ({}));
+        stackDialog.error(data.error || "Speichern fehlgeschlagen");
+      }
+    });
+  });
   detailContent.querySelectorAll(".attachment-delete").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!await stackDialog.confirm("Anhang wirklich entfernen?")) return;

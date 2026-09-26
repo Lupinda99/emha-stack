@@ -12,6 +12,8 @@
   const narrow = window.matchMedia("(max-width: 899px)");
 
   let parts = [];
+  // Kundenportal (Tiefe-Runde portal-inhalte): Kundenkapitel, die dort freigeschaltet sind.
+  let portalSlugs = new Set();
   let currentSlug = null;
   let searchTimer = null;
   let showSeq = 0; // nur die jüngste Navigation füllt das Kapitel
@@ -92,8 +94,12 @@
     // Im Teil „Für Kunden“ sagt die Teilzeile schon dasselbe wie das Abzeichen.
     const badgeText = AUDIENCE_BADGE[c.audience];
     const badge = badgeText && badgeText !== c.part ? `<span class="badge">${esc(badgeText)}</span>` : "";
+    const mayRelease = !window.stackPerms || typeof window.stackPerms.can !== "function" || window.stackPerms.can("know.freigeben");
     const customerNote = c.audience === "kunde"
-      ? `<div class="callout hb-kunde-note">Dieses Kapitel ist für Kunden geschrieben und siezt. Zum Weitergeben „Drucken“ wählen und als PDF speichern.</div>`
+      ? `<div class="callout hb-kunde-note">Dieses Kapitel ist für Kunden geschrieben und siezt. Zum Weitergeben „Drucken“ wählen und als PDF speichern.
+          <label class="switch-line"><input type="checkbox" role="switch" id="hb-portal"${portalSlugs.has(c.slug) ? " checked" : ""}${mayRelease ? "" : " disabled"}> Im Kundenportal zeigen</label>
+          <span class="muted" id="hb-portal-state" role="status">${portalSlugs.has(c.slug) ? "Alle Kontakte mit Portalzugang sehen dieses Kapitel unter „Anleitungen“." : "Im Kundenportal nicht sichtbar."}</span>
+        </div>`
       : "";
     const onThisPage = c.headings.length >= 3
       ? `<nav class="hb-onpage" aria-label="Auf dieser Seite"><span class="hb-onpage-label">Auf dieser Seite</span>
@@ -118,6 +124,31 @@
       <div class="hb-body">${c.html}</div>
       ${pager}`;
     document.getElementById("hb-print").addEventListener("click", () => window.print());
+    const portalBox = document.getElementById("hb-portal");
+    if (portalBox) portalBox.addEventListener("change", () => togglePortal(c.slug, portalBox));
+  }
+
+  async function togglePortal(slug, box) {
+    const want = box.checked;
+    box.disabled = true;
+    try {
+      const res = await fetch(`/api/handbuch/kapitel/${encodeURIComponent(slug)}/portal`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ visible: want }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Speichern fehlgeschlagen");
+      if (data.portalVisible) portalSlugs.add(slug);
+      else portalSlugs.delete(slug);
+      const state = document.getElementById("hb-portal-state");
+      if (state) state.textContent = data.portalVisible ? "Alle Kontakte mit Portalzugang sehen dieses Kapitel unter „Anleitungen“." : "Im Kundenportal nicht sichtbar.";
+    } catch (err) {
+      box.checked = !want;
+      if (window.stackDialog) window.stackDialog.error(err.message);
+    } finally {
+      box.disabled = false;
+    }
   }
 
   function renderError(message) {
@@ -230,7 +261,9 @@
   (async function init() {
     if (narrow.matches) tocFold.open = false;
     try {
-      ({ parts } = await getJson("/api/handbuch"));
+      const data = await getJson("/api/handbuch");
+      parts = data.parts;
+      portalSlugs = new Set(data.portalSlugs || []);
     } catch (err) {
       renderError(err.message);
       return;

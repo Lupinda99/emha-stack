@@ -3,7 +3,7 @@ titel: Kundenportal einrichten
 teil: verwaltung
 reihenfolge: 3
 zielgruppe: admin
-kurz: Portal je Kunde einschalten, Ansprechpartner freischalten und einladen, Stichtag, Kategorien, Sitzungen beenden und Datenschutz.
+kurz: Portal je Kunde einschalten, Ansprechpartner freischalten und einladen, Stichtag, Kategorien, Inhalte freigeben, Sitzungen beenden und Datenschutz.
 ---
 
 Im **Kundenportal** sehen Ansprechpartner unserer Kunden ihre Tickets, melden neue und antworten.
@@ -43,11 +43,61 @@ Portalseite anmelden.
   sofort.
 - Schaltest du das Portal aus und später wieder ein, bleibt der ursprüngliche Stichtag.
 
+# Inhalte im Portal freigeben
+
+Außer Tickets kann der Kunde im Portal Anleitungen, seine Notfallkarte, Monatsberichte und
+Wartungsnachweise sehen. Für alle gilt dasselbe Muster: **je Datensatz ein Schalter „Im
+Kundenportal zeigen“, Vorgabe aus**. Nichts erscheint von selbst, und jede Freigabe steht im
+Protokoll der jeweiligen App.
+
+| Inhalt | Wo freigeben | Wer sieht es | Recht |
+|---|---|---|---|
+| Anleitung | [Wissen](app:know) → Eintrag öffnen → „Im Kundenportal zeigen“ | Sichtbarkeit „alle Kunden“: jeder Portal-Kontakt; „Kunde“: nur Kontakte dieses Kunden | Schreiben + Freigabelinks |
+| Anhang einer Anleitung | im Eintrag je Anhang „für Kunden“ | wie der Eintrag | Schreiben + Freigabelinks |
+| Handbuch-Kapitel „Für Kunden“ | [Handbuch](app:know/handbuch) → Kapitel → „Im Kundenportal zeigen“ | jeder Portal-Kontakt | Freigabelinks |
+| Notfallkarte und -handbuch | [Notfall](app:emergency) → Kunde → Reiter Handbuch → Freigabe | nur Kontakte mit **alle Tickets** | Notfallhandbücher freigeben |
+| Wartungsnachweis | [Runbooks](app:runbooks) → erledigter Durchlauf → Schalter | nur Kontakte mit **alle Tickets** | Durchläufe abarbeiten |
+| Monatsbericht | [Service Desk](app:tickets#/monatsbericht) → Kunde und Monat → Schalter | nur Kontakte mit **alle Tickets** | Abrechnung sehen + exportieren + Preise |
+
+Worauf es ankommt:
+
+- **Anleitungen** lassen sich nur freigeben, wenn sie für **alle Kunden** gelten oder einem **aus
+  dem Kundenstamm gewählten** Kunden gehören. Interne Einträge nie. Stellst du einen freigegebenen
+  Eintrag auf intern oder einen anderen Kunden um, fällt der Schalter automatisch zurück. Der Kunde
+  sieht Titel, Kategorie, Beschreibung und Schritte, nie den Rohtext, den Ersteller oder Versionen.
+- **Notfall**: Das Portal zeigt immer die **jüngste freigegebene Fassung** (Anrufliste und
+  Handbuch-PDF, ohne Änderungsprotokoll). Änderungen danach sieht der Kunde erst nach der nächsten
+  Freigabe. Ohne Freigabe erscheint trotz Schalter nichts.
+- **Wartungsnachweis**: Nur erledigte Durchläufe. Der Kunde sieht Titel, Gerät, Datum und je
+  Schritt Titel, Status und Datum, nie Notizen, Nachweis-Links oder wer etwas abgehakt hat. Wird
+  der Durchlauf wieder geöffnet, verschwindet der Nachweis, bis er erneut erledigt ist.
+- **Monatsbericht**: Beim Einschalten wird das PDF **festgeschrieben**; spätere Nachbuchungen
+  ändern die freigegebene Fassung nicht (neu freigeben ersetzt sie). Der Bericht enthält Beträge.
+  Tickets, die der Kunde im Portal nicht sieht (verborgen oder vor dem Stichtag und nicht einzeln
+  freigegeben), stehen nur als Sammelzeile „N vertrauliche/interne Vorgänge, X Min.“ darin; ihre
+  Minuten zählen in den Summen mit. Technikernamen erscheinen nur mit **„Techniker anzeigen“**,
+  sonst „Unser Team“. Die interne Fassung (PDF-Knopf) bleibt vollständig.
+
+# Lösung bestätigen und Zufriedenheit
+
+Auf einem **gelösten** Ticket kann der Kunde **„Problem ist behoben“** wählen (das Ticket wird
+geschlossen) oder **„Besteht weiter“** (er antwortet, das Ticket geht wieder auf offen). Offene
+Tickets kann er selbst **schließen**, der Grund steht dann als Nachricht im Verlauf. Danach kann er
+einmal je Ticket **1 bis 5** vergeben, mit Kommentar. Bestätigen und schließen darf auch ein
+Kollege mit „alle Tickets“ (im Verlauf steht, wer es war), **bewerten nur, wer das Ticket gemeldet
+hat**. Die Bewertung landet als **interne Notiz** im
+Ticket; der Zuständige und die Beobachter bekommen bei Bestätigen und Schließen eine
+Benachrichtigung.
+
 # Benachrichtigungen
 
 Antwortest du öffentlich auf ein Portal-Ticket, bekommt der Ansprechpartner eine kurze Mail ohne
 Inhalt („Es gibt eine neue Antwort, im Portal ansehen“). Schickst du die Antwort zusätzlich mit „An
 Melder senden“, kommt nur **eine** Mail, und sie verlinkt aufs Portal.
+
+Unter **Mein Profil** kann der Ansprechpartner diese Mails und die „gelöst“-Mail selbst
+**abschalten**; dort ändert er auch Namen, Telefon und Mobil. Jede solche Änderung steht im
+Protokoll der Kundenakte („Kundenportal: …“). E-Mail-Adresse und Zugangsumfang ändert nur ihr.
 
 # Sicherheit
 

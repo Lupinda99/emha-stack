@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Mein Profil -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=3">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>Mein Profil</h1>
+    <p>Ihre Angaben in unserem Kundenstamm und wie wir Sie benachrichtigen.</p>
+  </div>
+
+  <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Profil …</span><div class="skeleton-line"></div></div>
+  <div id="profile" class="stack" hidden>
+    <div class="card">
+      <h2>Zugang</h2>
+      <dl class="facts">
+        <div><dt>Unternehmen</dt><dd id="pf-company"></dd></div>
+        <div><dt>E-Mail-Adresse</dt><dd id="pf-email"></dd></div>
+        <div><dt>Zugang</dt><dd id="pf-access"></dd></div>
+      </dl>
+      <p class="muted">Die E-Mail-Adresse ist Ihr Anmeldeweg. Soll sie sich ändern, schreiben Sie uns bitte über „Neues Ticket“.</p>
+    </div>
+
+    <form class="card stack" id="profile-form" method="post" novalidate>
+      <h2>Kontaktdaten</h2>
+      <div class="field">
+        <label for="pf-name">Name <span aria-hidden="true">*</span></label>
+        <input id="pf-name" name="name" type="text" maxlength="160" required autocomplete="name">
+        <span class="field-error" id="pf-name-error" hidden></span>
+      </div>
+      <div class="field">
+        <label for="pf-phone">Telefon</label>
+        <input id="pf-phone" name="phone" type="tel" maxlength="40" autocomplete="tel">
+      </div>
+      <div class="field">
+        <label for="pf-mobile">Mobil</label>
+        <input id="pf-mobile" name="mobile" type="tel" maxlength="40" autocomplete="tel">
+      </div>
+      <h2>Benachrichtigungen</h2>
+      <label class="switch-line"><input type="checkbox" role="switch" id="pf-notify" name="notify"> E-Mail bei neuen Antworten und gelösten Vorgängen</label>
+      <p class="muted">Ohne E-Mail sehen Sie den Stand Ihrer Vorgänge weiterhin hier im Portal.</p>
+      <p class="field-error" id="profile-error" hidden></p>
+      <p class="muted"><span aria-hidden="true">*</span> Pflichtfeld</p>
+      <div class="actions"><button type="submit" class="btn btn-primary" id="profile-submit">Speichern</button></div>
+    </form>
+  </div>
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js"></script>
+<script src="/profil.js"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

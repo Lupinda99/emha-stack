@@ -3,11 +3,16 @@ titel: Das Kundenportal
 teil: kunden
 reihenfolge: 2
 zielgruppe: kunde
-kurz: Anmeldung per E-Mail-Link, Tickets ansehen, neue melden, antworten und sicher abmelden.
+kurz: Anmeldung per E-Mail-Link, Tickets suchen, melden, beantworten und bestätigen, Anleitungen, IT-Notfall, Berichte und Ihr Profil.
 ---
 
 Im Kundenportal sehen Sie die Tickets Ihres Unternehmens, melden neue Anliegen und antworten uns.
-Ein Passwort brauchen Sie dafür nicht.
+Außerdem finden Sie dort Anleitungen, die wir für Sie freigegeben haben, und, je nach Zugang, Ihre
+Notfallkarte, Monatsberichte und Wartungsnachweise. Ein Passwort brauchen Sie dafür nicht.
+
+Oben auf jeder Seite wechseln Sie zwischen den Bereichen **Vorgänge**, **Anleitungen**,
+**Berichte & Nachweise**, **IT-Notfall** und **Mein Profil**. Berichte und IT-Notfall sehen nur
+Ansprechpartner mit Zugang zu **allen Tickets** Ihres Unternehmens.
 
 # Anmelden
 
@@ -22,11 +27,14 @@ haben. Die Anmeldeseite sagt aus Sicherheitsgründen nicht, ob eine Adresse beka
 
 Sind Sie für mehrere Firmen bei uns eingetragen, bekommen Sie je Firma eine eigene Mail.
 
-# Tickets ansehen
+# Tickets ansehen und finden
 
-Die Liste zeigt **Offen** und **Erledigt**, die Suche findet eine Ticketnummer. Sind es mehr als
-50 Tickets, holt **„Weitere Vorgänge laden“** die nächsten. Im Ticket sehen Sie
-Ihre Meldung, unsere Antworten und die Dateien, die wir für Sie freigegeben haben.
+Die Liste zeigt **Offen**, **Erledigt** oder **Alle**. Die Suche findet Wörter aus dem Titel und
+Ticketnummern (auch „T-1234“). Außerdem können Sie nach **Status** filtern und nach **zuletzt
+geändert** oder **zuletzt angelegt** sortieren. Mit Zugang zu allen Tickets zeigt **„Nur meine“**
+nur die Tickets, die Sie selbst gemeldet haben. Sind es mehr als 50 Tickets, holt **„Weitere
+Vorgänge laden“** die nächsten. Im Ticket sehen Sie Ihre Meldung, unsere Antworten und die Dateien,
+die wir für Sie freigegeben haben.
 
 Je nach Freischaltung sehen Sie nur **Ihre eigenen** Tickets oder **alle Tickets** Ihres
 Unternehmens. Tickets aus der Zeit, bevor das Portal eingeschaltet wurde, erscheinen nur, wenn wir
@@ -48,8 +56,52 @@ Ihnen dann direkt an.
 Bei jeder Nachricht steht, von wem sie ist: „Sie“ für Ihre eigenen, der Name Ihrer Kollegin oder
 Ihres Kollegen für deren Antworten und unser Firmenname für unsere.
 
-Auf neue Antworten von uns weisen wir Sie per Mail hin. Der Inhalt steht aus Sicherheitsgründen
-nur im Portal.
+Auf neue Antworten von uns weisen wir Sie per Mail hin, solange Sie das unter **Mein Profil** nicht
+abgeschaltet haben. Der Inhalt steht aus Sicherheitsgründen nur im Portal.
+
+# Lösung bestätigen, Ticket schließen, Bewertung
+
+Haben wir ein Ticket als **gelöst** markiert, fragt das Portal nach:
+
+- **„Problem ist behoben“** schließt das Ticket.
+- **„Besteht weiter“** springt zur Antwort. Schreiben Sie kurz, was noch nicht funktioniert; wir
+  öffnen das Ticket dann wieder.
+
+Hat sich ein offenes Anliegen von selbst erledigt, schließen Sie es mit **„Vorgang schließen“**.
+Ein kurzer Grund ist freiwillig und erscheint im Verlauf.
+
+Nach der Lösung können Sie uns **einmal je Ticket** eine Bewertung von **1** (gar nicht
+zufrieden) bis **5** (sehr zufrieden) geben, gern mit Kommentar. Die Bewertung lesen nur wir; sie
+hilft uns, besser zu werden.
+
+# Anleitungen
+
+Unter **Anleitungen** stehen Schritt-für-Schritt-Hilfen, die wir für Sie freigegeben haben, etwa
+zu Drucker, VPN oder Anmeldung, dazu Kapitel aus diesem Handbuch. Die Suche findet Wörter aus Titel
+und Text. Jede Anleitung gibt es auch **als PDF**; Anhänge laden Sie direkt herunter.
+
+# IT-Notfall
+
+Unter **IT-Notfall** steht Ihre **freigegebene Notfallkarte**: wen Sie im Ernstfall in welcher
+Reihenfolge anrufen (auf dem Telefon genügt ein Tippen auf die Nummer) und für welche Notfälle es
+Sofortmaßnahmen gibt. Das vollständige **Notfallhandbuch** laden Sie als PDF herunter. Gezeigt
+wird immer die zuletzt mit Ihnen abgestimmte Fassung, nie ein Entwurf.
+
+> [!tipp] Speichern Sie das PDF zusätzlich außerhalb Ihres Netzwerks, etwa auf dem Telefon. Bei
+> einem Totalausfall ist auch das Portal vielleicht nicht erreichbar.
+
+# Berichte & Nachweise
+
+Hier finden Sie **Monatsberichte** (Tickets, Reaktions- und Lösungszeiten, erbrachte Leistungen)
+und **Wartungsnachweise** (welche Wartungsschritte wann erledigt wurden), sobald wir sie für Sie
+freigegeben haben. Beides gibt es als PDF.
+
+# Mein Profil
+
+Unter **Mein Profil** ändern Sie Ihren **Namen**, Ihre **Telefon-** und **Mobilnummer** und ob wir
+Sie **per E-Mail** über neue Antworten und gelöste Tickets informieren. Ohne E-Mail sehen Sie den
+Stand weiter im Portal. Ihre E-Mail-Adresse ist Ihr Anmeldeweg; soll sie sich ändern, schreiben
+Sie uns bitte ein Ticket.
 
 # Abmelden und Sicherheit
 

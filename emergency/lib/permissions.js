@@ -16,6 +16,9 @@ const RULES = [
   [/^PUT$/, new RegExp(`^/api/customers/${ID}$`), ["emergency.bearbeiten", "customers.bearbeiten"]],
   [/^DELETE$/, new RegExp(`^/api/customers/${ID}$`), []],
   [/^POST$/, new RegExp(`^/api/customers/${ID}/releases$`), "emergency.freigeben"],
+  // Schalter „Im Kundenportal zeigen“ (Tiefe-Runde portal-inhalte): gibt die freigegebene Fassung
+  // an den Kunden weiter -- dasselbe Recht wie das Freigeben selbst.
+  [/^PUT$/, new RegExp(`^/api/customers/${ID}/portal$`), "emergency.freigeben"],
   // Druckansichten (Notfallkarte, Handbuch) und PDF, auch einer freigegebenen Fassung.
   [/^GET$/, new RegExp(`^/api/customers/${ID}/(handbook|handbook\\.pdf|releases/${ID}/handbook\\.pdf)$`), "emergency.exportieren"],
   // Alles andere, was ändert: Kontakte, Systeme, Szenarien, Reihenfolgen, Kopfdaten, doku-Übernahme
