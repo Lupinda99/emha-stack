@@ -104,7 +104,11 @@ eigene Seite zu haben. Erreichbar über Kontomenü, Dashboard unten links und Da
 Die Bereiche (Übersicht, Kunden, Service Desk …) stehen immer ausgeschrieben. Wird es eng, rücken
 sie in eine zweite Zeile — nie Zeichen ohne Wort. Unter 640 px übernimmt das Menü (Hamburger):
 die Leiste ist dann eine Zeile (App-Name, Konto-Knöpfe, Suche, Menü ganz rechts), „emha /" und
-Hell/Dunkel stehen im Menü.
+Hell/Dunkel stehen im Menü. `.shell-bar` (Suche, Glocke, Menü) wächst/schrumpft dort NICHT
+(Re-Audit R4: mit der Glocke reichte „darf schrumpfen" nicht mehr, der Menüknopf lief bei sehr
+schmalen Screens aus dem Bild) — allein der App-Name kürzt mit „…". Eine Brotkrume (`.crumb`)
+kürzt unter 640 px ebenfalls einzeilig, aber von VORNE („… letzte Ebene") statt vom Rand
+abgeschnitten zu werden — nur die letzte Ebene bleibt sichtbar und anklickbar.
 
 Die **Glocke** („Heute" und Posteingang, `shared/bell.js`) setzt die Shell selbst neben die Suche,
 sobald die Console-API antwortet — keine App baut eine eigene. Sie zeigt eine Zahl (aria-hidden,
@@ -182,7 +186,13 @@ drückt, der ohnehin abgelehnt würde:
 lehnt ab: `alert/confirm/prompt` in Browser-Code, App-Seiten ohne `shared/dialog.js` vor
 `app-shell.js`, Apps mit Shell ohne `.view-header`, Ankreuzfeld-Gestaltung in App-CSS,
 App-Seiten ohne `shared/row-menu.js`, klickbare Tabellenzeilen per `tabindex`/Klick-Zuhörer statt
-`.row-link` (7a), Regeln außerhalb der Handy-Media-Abfrage in `tokens.css` Abschnitt 7c (7b). Schlägt die Prüfung fehl, wird der Code angepasst, nicht die Prüfung.
+`.row-link` (7a), Regeln außerhalb der Handy-Media-Abfrage in `tokens.css` Abschnitt 7c (7b).
+Seit Re-Audit R4 (Paket `shell-ux`, D4) zusätzlich je einzelner Ansicht statt nur „irgendwo in der
+App": `<h1>` als erstes Element direkt in einer `.card` (gehört ins `.view-header` darüber, siehe
+Abschnitt 1) und zentrale Bausteine (`.badge`/`.icon-btn`/`.data-table`/`.chip`/`.view-header`/
+`.empty-state`) als blanke Basisregel in App-CSS (Allowlist im Test für begründete Druck-/
+Handy-Ausnahmen ohne Optikänderung). Schlägt die Prüfung fehl, wird der Code angepasst, nicht die
+Prüfung.
 
 ## 9. Ablauf für Änderungen
 

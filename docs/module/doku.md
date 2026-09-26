@@ -131,6 +131,12 @@ Die Auswertung steht in `doku/public/deep-link.js` (ohne DOM, geprüft von `doku
 
 ### Assistent
 
+Der Assistent-Knopf im Kopf war live unsichtbar (Re-Audit R4, Bug D2, behoben): der `/api`-
+Catch-all in `server.js` beantwortete auch die OPTIONS-Sonde von `shared/assistant-widget.js`
+(prüft `Allow: POST` auf `/api/assistant/interpret`, statt eines GET, das der SPA-Auffangpfad
+ohnehin mit 200 beantworten würde) mit 404 statt Express' eigener automatischer OPTIONS-Antwort.
+Der Catch-all lässt OPTIONS jetzt durch (`return next()`), der Rest der Route bleibt unverändert.
+
 `GET /api/assistant/profile` liefert dem Widget Titel („Dokumentations-Assistent"), Einleitung,
 Beispiele und die Fähigkeiten mit Risikostufe. Neu sind zwei **lesende** Fähigkeiten:
 Abhängigkeiten eines Geräts (`GET /api/general-devices/:id/relations`) und Lücken in der

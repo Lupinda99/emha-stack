@@ -309,6 +309,17 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   Knopf „Auf Ortszeit umstellen“ (`POST /api/maintenance/:id/localize`, Wochentag/Uhrzeit/Dauer
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
+Re-Audit R4, Paket `shell-ux`:
+- **pass** Einmal-Geheimnis-Link: Pflichtfeld „Bezeichnung“ (≤120 Zeichen) beim Erzeugen, damit
+  „Meine Links“ mehr als eine Liste von IDs ist; Statuswort **aktiv/abgerufen/abgelaufen/
+  widerrufen/zerstört** je Zeile (nie nur Farbe) mit Filter in „Meine Links“. Eigentümer
+  zusätzlich über die stabile Authentik-UID erkannt, nicht mehr nur über die E-Mail-Adresse.
+- **scripts/test/ui-conventions.test.js**: zwei neue Prüfungen — kein `<h1>` mehr als erstes
+  Element einer `.card` (vorher prüfte die CI nur „irgendwo view-header in der App“, nicht je
+  Ansicht) und zentrale Bausteine (`.badge`/`.icon-btn`/`.data-table`/`.chip`/`.view-header`/
+  `.empty-state`) dürfen in App-CSS nicht als blanke Basisregel neu gesetzt werden (Allowlist für
+  begründete Druck-/Handy-Ausnahmen).
+
 ### Geändert
 - **Fernsteuerung: eigener MeshCentral-Benutzer je Techniker** (rmm-p1-offboarding, Rest von A1):
   Sitzungen laufen nicht mehr als Dienstkonto `user//emha` (Site-Admin), sondern als
@@ -614,7 +625,35 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   heute markiert (Wort, nicht nur Farbe), auf dem Handy weiterhin als Liste, dieselben Filter
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
+Re-Audit R4, Paket `shell-ux`:
+- **tickets** Kopfleiste: die app-eigene Glocke (`#notif-btn`/`.notif-dropdown`) ist entfernt.
+  Zuweisung, Kundenantwort und Kommentar/Erwähnung auf beobachteten Tickets laufen jetzt über
+  `settings` `/api/internal/notify` (Kanal „In-App“, `tickets.watch_update` dafür jetzt
+  `inapp: true`) in denselben Posteingang, den die Shell-Glocke schon zeigt — eine Glocke statt
+  zwei. `pass/lib/secrets.js`: Widerrufen ist kein `DELETE` mehr, sondern setzt `revoked_at`/
+  `revoked_by` und nullt nur das Chiffrat; der Sweep löscht erst 30 Tage nach dem spätesten von
+  Ablauf/Abruf/Widerruf statt sofort nach Ablauf.
+- **convert** (12 Werkzeuge, 21 Ansichten) und **go** (öffentliche Landingpages in
+  `go/lib/pages.js`, 7 Stellen): `<h1>` stand in der `.card`, jetzt darüber (convert über einem
+  neuen `toolHeader()` in `public/shared.js`, go als eigenständige Überschrift vor der Karte —
+  diese Seiten kennen kein Konto/keine Shell und bekommen deshalb kein `.view-header`).
+- **share**: eigene `.badge`-Basisregel entfernt, Status läuft über das zentrale `.badge` samt
+  `badge-info`/`badge-danger`/`badge-solid`. **dashboard**: `.icon-btn`-Basisregel auf
+  `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
+
 ### Behoben
+Re-Audit R4, Paket `shell-ux`:
+- **Handy-Kopfleiste**: `.shell-bar` (Suche, Glocke, Menü) schrumpfte unter ihren eigenen Inhalt,
+  sobald die Glocke dazukam (+48px) — der Menüknopf lief bei unter ~345px rechts aus dem Bild
+  (live gemessen: tickets 320px 12px Überlauf). `.shell-bar` wächst/schrumpft jetzt nicht mehr
+  unter 640px; der App-Name kürzt stattdessen allein mit „…“.
+- **Tief verschachtelte Brotkrumen** (doku-RMM-Unterseiten, bis zu vier Ebenen) sprengten auf dem
+  Handy die Breite. `.view-header .crumb` kürzt dort jetzt einzeilig von vorne („… letzte Ebene“);
+  nur die letzte, noch sichtbare Ebene bleibt anklickbar.
+- **doku**: der Assistent-Knopf erschien nie, weil `shared/assistant-widget.js`s OPTIONS-Sonde auf
+  `/api/assistant/interpret` im `/api`-Catch-all landete (404 statt Express' automatischer
+  OPTIONS-Antwort mit `Allow: POST`) — dazu ein roter 404 in der Konsole jeder doku-Seite. Der
+  Catch-all lässt OPTIONS jetzt durch.
 - **Windows Update: Update blieb nach verpasstem Wartungsfenster für immer „wird installiert“**
   (Re-Audit R1, N7, Migration 046): ein abgelaufener oder vor der Zustellung abgebrochener
   `PATCH_INSTALL` setzt das Update jetzt zentral im Patch-Takt zurück (ausstehend, Versuch zählt

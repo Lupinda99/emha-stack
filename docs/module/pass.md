@@ -23,9 +23,11 @@ Generator und Passwort-Prüfer brauchen kein Recht. pass fragt settings mit dem 
    wird.
 3. **Prüfen**: Stärke eines vorhandenen Passworts bewerten, optional gegen bekannte Datenlecks
    (Have I Been Pwned).
-4. **Einmal-Link**: Geheimnis eingeben, Gültigkeit (1 Stunde, 1 Tag, 7 Tage), Anzahl der Abrufe
-   (1–20) und optional eine Passphrase wählen, Link an den Empfänger schicken. „Meine Links"
-   zeigt Status und erlaubt das vorzeitige Widerrufen.
+4. **Einmal-Link**: Bezeichnung (Pflicht, ≤120 Zeichen, z.B. „WLAN-Passwort Musterbau GmbH" — steht
+   nicht im Link, nur in „Meine Links"), Geheimnis, Gültigkeit (1 Stunde, 1 Tag, 7 Tage), Anzahl der
+   Abrufe (1–20) und optional eine Passphrase wählen, Link an den Empfänger schicken. „Meine Links"
+   zeigt Bezeichnung und Statuswort (aktiv/abgerufen/abgelaufen/widerrufen/zerstört, mit Filter) und
+   erlaubt das vorzeitige Widerrufen aktiver Links.
 
 ## Funktionen
 
@@ -37,10 +39,13 @@ Generator und Passwort-Prüfer brauchen kein Recht. pass fragt settings mit dem 
 - Einmal-Link: verschlüsselt im Browser (AES-GCM); der Schlüssel steht nur im Teil des Links nach
   `#` und wird nie an den Server gesendet. Der Server speichert nur den verschlüsselten Text.
   Link-Vorschauen (Teams, Outlook, Slack) verbrauchen keinen Abruf — erst „Anzeigen" zählt. Nach
-  dem letzten Abruf oder zehn falschen Passphrasen ist das Geheimnis unwiderruflich weg (nur das
-  Chiffrat wird gelöscht) — die Zeile selbst bleibt in „Meine Links" als Abruf-Nachweis stehen
-  (mit Zeitpunkt bzw. Grund) bis zum natürlichen Ablauf. „Alle Links sehen/widerrufen" ist über die
-  Rechte `pass.alle-sehen` und `pass.fremde-verwalten` delegierbar, nicht nur über `admins`.
+  dem letzten Abruf, zehn falschen Passphrasen oder einem Widerruf ist das Geheimnis unwiderruflich
+  weg (nur das Chiffrat wird gelöscht, nie die Zeile selbst per `DELETE`) — die Zeile bleibt in
+  „Meine Links" als Nachweis stehen (Zeitpunkt, bei Widerruf zusätzlich wer) bis 30 Tage nach dem
+  spätesten von Ablauf/Abruf/Widerruf, nicht nur bis zum bloßen Ablauf. „Alle Links sehen/
+  widerrufen" ist über die Rechte `pass.alle-sehen` und `pass.fremde-verwalten` delegierbar, nicht
+  nur über `admins`; Eigentümer wird zusätzlich über die stabile Authentik-UID erkannt, damit eine
+  spätere E-Mail-Änderung eigene Links nicht verwaist.
 
 ## Öffentliche Pfade und was sie preisgeben
 
@@ -54,9 +59,11 @@ aus dem Link ist der Inhalt nicht lesbar — auch nicht für den Server.
 
 ## Datenhaltung und Backup
 
-Volume `pass_data` (SQLite): nur verschlüsselte Einmal-Geheimnisse mit Ablauf, Abrufzähler und
-Ersteller. Abgelaufene werden entfernt. Im stackweiten Backup — ohne Schlüssel sind die Inhalte
-auch dort nicht lesbar.
+Volume `pass_data` (SQLite): nur verschlüsselte Einmal-Geheimnisse mit Ablauf, Abrufzähler,
+Bezeichnung und Ersteller (E-Mail + Authentik-UID). Zeilen verschwinden erst 30 Tage nach dem
+spätesten von Ablauf/Abruf/Widerruf (`sweepExpired`, alle 10 Minuten) — nicht sofort nach Ablauf,
+damit der Abruf-/Widerruf-Nachweis die volle Frist über belegbar bleibt. Im stackweiten Backup —
+ohne Schlüssel sind die Inhalte auch dort nicht lesbar.
 
 ## Demo-Daten
 
