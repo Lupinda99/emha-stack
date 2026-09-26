@@ -11,6 +11,36 @@ const commandBus = require("./lib/command-bus");
 
 const DECISION_LABELS = { approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt", pending: "wartet auf Freigabe" };
 
+// Häufige Windows-Update-Fehlercodes im Klartext (Tiefe-Runde R10, Drill-down je Update).
+const WU_ERRORS = {
+  "0x80070005": "Zugriff verweigert",
+  "0x80070070": "Zu wenig Speicherplatz",
+  "0x80070643": "Installationsfehler des Pakets (MSI)",
+  "0x800f081f": "Quelldateien fehlen (Komponentenspeicher)",
+  "0x800f0922": "Systemreservierte Partition zu klein oder keine Verbindung zum Update-Dienst",
+  "0x80073712": "Komponentenspeicher beschädigt (DISM /RestoreHealth)",
+  "0x8024001e": "Update-Dienst wurde beendet oder abgebrochen",
+  "0x80240017": "Update gilt für dieses System nicht",
+  "0x80240022": "Alle Updates der Sitzung fehlgeschlagen",
+  "0x8024200d": "Download unvollständig",
+  "0x80242016": "Zustand nach dem Neustart unklar",
+  "0x80244022": "Update-Server nicht erreichbar (HTTP 503)",
+  "0x8024402c": "Proxy- oder Netzwerkfehler",
+  "0x80246007": "Download fehlgeschlagen",
+  "0x80d02002": "Zeitüberschreitung beim Download",
+};
+function explainWuError(text) {
+  const m = String(text || "").match(/0x[0-9a-f]{8}/i);
+  if (!m) return "";
+  return WU_ERRORS[m[0].toLowerCase()] || "";
+}
+
+// "Sicherheits- oder kritisches Update"? Kategorien kommen in der Sprache des Systems.
+function isSecurityOrCritical(row) {
+  if (row.severity === "Critical" || row.severity === "Important") return true;
+  return (row.categories || []).some((c) => /security|sicherheit|critical|kritisch/i.test(String(c)));
+}
+
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const agentById = async (id) => (id ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [id])).rows[0] : null);
@@ -84,9 +114,12 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     if (!requirePermission(req, res, "rmm.view")) return;
     const customerId = intId(req.query.customerId);
     const { rows } = await pool.query(
-      `SELECT p.update_id, max(p.title) AS title, max(p.kb) AS kb, max(p.severity) AS severity,
+      // Schwere nach Rang (Critical > Important > Moderate > Low), nicht nach Alphabet; Kategorien
+      // aus der jüngsten Meldung per Unterabfrage — array_agg über Arrays verschiedener Länge
+      // scheitert in Postgres (Review R10, M3).
+      `SELECT p.update_id, max(p.title) AS title, max(p.kb) AS kb, COALESCE((ARRAY['Critical','Important','Moderate','Low'])[min(CASE p.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 END)], '') AS severity,
               max(p.update_type) AS update_type, max(p.released_at) AS released_at,
-              (array_agg(p.categories ORDER BY p.last_seen_at DESC))[1] AS categories,
+              (SELECT p2.categories FROM rmm_device_patches p2 WHERE p2.update_id = p.update_id ORDER BY p2.last_seen_at DESC LIMIT 1) AS categories,
               count(*) FILTER (WHERE p.status IN ('detected', 'installing'))::int AS missing,
               count(*) FILTER (WHERE p.status = 'failed')::int AS failed,
               count(*) FILTER (WHERE p.status IN ('installed', 'reboot_required'))::int AS installed
@@ -96,7 +129,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
         WHERE ($1::int IS NULL OR a.customer_id = $1)
         GROUP BY p.update_id
         HAVING count(*) FILTER (WHERE p.status IN ('detected', 'installing', 'failed')) > 0 OR $2::boolean
-        ORDER BY CASE max(p.severity) WHEN 'Critical' THEN 0 WHEN 'Important' THEN 1 ELSE 2 END, max(p.released_at) DESC NULLS LAST
+        ORDER BY COALESCE(min(CASE p.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 END), 5), max(p.released_at) DESC NULLS LAST
         LIMIT 500`,
       [customerId, req.query.all === "1"]);
     const approvals = rows.length ? (await pool.query(
@@ -114,15 +147,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     });
   });
 
-  // Freigabe setzen oder zurücknehmen (decision null). customerId null = für alle Kunden.
-  app.put("/api/rmm/patches/:updateId/approval", async (req, res) => {
-    if (!requirePermission(req, res, "rmm.patch.approve")) return;
-    const updateId = String(req.params.updateId || "").toLowerCase();
-    if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
-    const customerId = intId(req.body?.customerId);
-    const decision = req.body?.decision ?? null;
-    if (decision !== null && !["approved", "declined", "deferred"].includes(decision)) return res.status(400).json({ error: "Ungültige Entscheidung." });
-    const deferDays = decision === "deferred" ? Math.min(90, Math.max(1, parseInt(req.body?.deferDays, 10) || 7)) : null;
+  // Eine Entscheidung speichern (einzeln und in der Sammelfreigabe gleich).
+  async function decide(req, updateId, { customerId, decision, deferDays, note }) {
     const title = (await pool.query(`SELECT title FROM rmm_device_patches WHERE update_id = $1 LIMIT 1`, [updateId])).rows[0]?.title || updateId;
     if (decision === null) {
       await pool.query(`DELETE FROM rmm_patch_approvals WHERE update_id = $1 AND COALESCE(customer_id, 0) = COALESCE($2::int, 0)`, [updateId, customerId]);
@@ -132,13 +158,116 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
          VALUES ($1, $2, $3, CASE WHEN $4::int IS NULL THEN NULL ELSE now() + ($4 || ' days')::interval END, $5, $6)
          ON CONFLICT (update_id, COALESCE(customer_id, 0)) DO UPDATE SET decision = EXCLUDED.decision, defer_until = EXCLUDED.defer_until,
            note = EXCLUDED.note, decided_by = EXCLUDED.decided_by, decided_at = now()`,
-        [updateId, customerId, decision, deferDays, String(req.body?.note || "").slice(0, 500), currentUser(req)]);
+        [updateId, customerId, decision, deferDays, String(note || "").slice(0, 500), currentUser(req)]);
     }
     await logAudit(pool, {
       customerId: customerId || undefined, entityType: "rmm_patch_approvals", entityName: title.slice(0, 200), action: decision || "reset",
       detail: `${DECISION_LABELS[decision] || "Entscheidung zurückgenommen"}${customerId ? "" : " (alle Kunden)"}${deferDays ? ` für ${deferDays} Tage` : ""}`,
       actor: currentUser(req),
     });
+  }
+
+  function readDecision(body) {
+    const customerId = intId(body?.customerId);
+    const decision = body?.decision ?? null;
+    if (decision !== null && !["approved", "declined", "deferred"].includes(decision)) return { error: "Ungültige Entscheidung." };
+    const deferDays = decision === "deferred" ? Math.min(90, Math.max(1, parseInt(body?.deferDays, 10) || 7)) : null;
+    return { customerId, decision, deferDays, note: body?.note || "" };
+  }
+
+  // Sammelfreigabe (R10): dieselbe Entscheidung für viele Updates.
+  app.put("/api/rmm/patches/approval-bulk", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.patch.approve")) return;
+    const ids = [...new Set((Array.isArray(req.body?.updateIds) ? req.body.updateIds : []).map((x) => String(x).toLowerCase()))].filter((x) => patches.GUID.test(x));
+    if (!ids.length) return res.status(400).json({ error: "Keine Updates gewählt." });
+    if (ids.length > 500) return res.status(400).json({ error: "Höchstens 500 Updates auf einmal." });
+    const d = readDecision(req.body);
+    if (d.error) return res.status(400).json({ error: d.error });
+    for (const id of ids) await decide(req, id, d);
+    res.json({ updated: ids.length });
+  });
+
+  // Schnellregel (R10): alle ausstehenden Sicherheits- und kritischen Updates der letzten n Tage
+  // (Vorgabe 31) freigeben. Bestehende Entscheidungen für denselben Bereich (auch Ablehnungen)
+  // bleiben unberührt — die Regel ergänzt nur, was noch offen ist.
+  app.post("/api/rmm/patches/quick-approve", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.patch.approve")) return;
+    const customerId = intId(req.body?.customerId);
+    const days = Math.min(365, Math.max(1, parseInt(req.body?.days, 10) || 31));
+    const { rows } = await pool.query(
+      `SELECT p.update_id, COALESCE((ARRAY['Critical','Important','Moderate','Low'])[min(CASE p.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 END)], '') AS severity, (SELECT p2.categories FROM rmm_device_patches p2 WHERE p2.update_id = p.update_id ORDER BY p2.last_seen_at DESC LIMIT 1) AS categories
+         FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
+         JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+        WHERE p.status IN ('detected', 'failed') AND COALESCE(p.released_at, p.first_seen_at) > now() - ($1 || ' days')::interval
+          AND ($2::int IS NULL OR a.customer_id = $2)
+          AND NOT EXISTS (SELECT 1 FROM rmm_patch_approvals ap WHERE ap.update_id = p.update_id AND COALESCE(ap.customer_id, 0) = COALESCE($2::int, 0))
+        GROUP BY p.update_id`, [String(days), customerId]);
+    const hit = rows.filter(isSecurityOrCritical);
+    const dryRun = req.body?.dryRun === true;
+    if (!dryRun) for (const r of hit) await decide(req, r.update_id, { customerId, decision: "approved", deferDays: null, note: `Schnellregel: Sicherheit/kritisch, letzte ${days} Tage` });
+    res.json({ approved: dryRun ? 0 : hit.length, matching: hit.length, dryRun });
+  });
+
+  // Drill-down (R10): auf welchen Geräten fehlt ein Update, wo ist es gescheitert (mit Klartext).
+  app.get("/api/rmm/patches/:updateId/devices", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const updateId = String(req.params.updateId || "").toLowerCase();
+    if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
+    const customerId = intId(req.query.customerId);
+    const { rows } = await pool.query(
+      `SELECT p.agent_id, p.status, p.attempts, p.last_result, p.last_seen_at, p.installed_at, p.title, p.kb,
+              a.hostname, a.customer_id, a.general_device_id, c.name AS customer_name
+         FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
+         JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+        WHERE p.update_id = $1 AND ($2::int IS NULL OR a.customer_id = $2)
+        ORDER BY CASE p.status WHEN 'failed' THEN 0 WHEN 'detected' THEN 1 WHEN 'installing' THEN 2 WHEN 'reboot_required' THEN 3 ELSE 4 END, c.name, lower(a.hostname)
+        LIMIT 2000`, [updateId, customerId]);
+    res.json({ items: rows.map((r) => ({ ...r, errorText: r.status === "failed" ? explainWuError(r.last_result) : "" })) });
+  });
+
+  // Jetzt installieren auf vielen Geräten (R10, aus dem Drill-down). Je Gerät derselbe Weg wie
+  // POST /api/agents/:id/patches/install — nur Geräte, die das Update als ausstehend melden.
+  app.post("/api/rmm/patches/:updateId/install", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.patch.install")) return;
+    const updateId = String(req.params.updateId || "").toLowerCase();
+    if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
+    const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 1000);
+    if (!ids.length) return res.status(400).json({ error: "Keine Geräte gewählt." });
+    const agents = (await pool.query(
+      `SELECT a.* FROM rmm_agents a JOIN rmm_device_patches p ON p.agent_id = a.id AND p.update_id = $2 AND p.status IN ('detected', 'failed')
+         JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+        WHERE a.id = ANY($1::int[]) AND a.status IN ('active', 'quarantined')`, [ids, updateId])).rows;
+    let queued = 0;
+    const skipped = [];
+    const approvals = (await pool.query(`SELECT * FROM rmm_patch_approvals WHERE update_id = $1`, [updateId])).rows;
+    for (const agent of agents) {
+      const eff = await policyStore.effectiveForAgent(pool, agent);
+      // Abgelehnt (für den Kunden oder alle) heißt nie installieren — auch nicht von Hand in Masse.
+      if (patches.decide({}, approvals, eff.values, agent.customer_id).decision === "declined") {
+        skipped.push({ hostname: agent.hostname, reason: "Update ist abgelehnt" });
+        continue;
+      }
+      const reboot = req.body?.reboot === "now" ? "window" : eff.values.rebootPolicy === "force_after_deadline" ? "force_after_deadline" : "notify";
+      const out = await commandQueue.enqueue(pool, {
+        agent, type: "PATCH_INSTALL", params: { updateIds: [updateId], reboot, deadlineHours: eff.values.rebootDeadlineHours },
+        createdBy: currentUser(req), logAudit, auditDetail: `PATCH_INSTALL als Sammelaktion: ${updateId}${reboot === "window" ? ", mit Neustart" : ""}`,
+      });
+      if (out.error) { skipped.push({ hostname: agent.hostname, reason: out.error }); continue; }
+      await pool.query(`UPDATE rmm_device_patches SET status = 'installing', attempts = attempts + 1 WHERE agent_id = $1 AND update_id = $2`, [agent.id, updateId]);
+      commandBus.notifyAgent(agent.id);
+      queued++;
+    }
+    res.json({ queued, skipped, notPending: ids.length - agents.length });
+  });
+
+  // Freigabe setzen oder zurücknehmen (decision null). customerId null = für alle Kunden.
+  app.put("/api/rmm/patches/:updateId/approval", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.patch.approve")) return;
+    const updateId = String(req.params.updateId || "").toLowerCase();
+    if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
+    const d = readDecision(req.body);
+    if (d.error) return res.status(400).json({ error: d.error });
+    await decide(req, updateId, d);
     res.json({ ok: true });
   });
 }

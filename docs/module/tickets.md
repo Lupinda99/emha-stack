@@ -715,6 +715,56 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
   übernimmt daraus nur das Anlegen-Formular, keine automatische Zuordnung ohne Klick auf
   „Freigabe erstellen").
 
+### Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket)
+Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und lookup
+(Watchlist) aus Alarmen Tickets machen: `POST /api/internal/alerts` (`lib/alerts.js`).
+- **Auth:** eigenes Geheimnis `TICKETS_ALERTS_SECRET` als `X-Internal-Auth`, geprüft VOR dem
+  App-Gate; ohne Secret, bei falschem Header immer 404 (nicht 403). Mengenbremse 600/min je
+  Aufrufer, Rumpf höchstens 64 KB.
+- **Nutzlast:** `source` (`status`|`doku-rmm`|`lookup`), `externalId` (Alarm-ID beim Sender,
+  `[A-Za-z0-9._:/-]`, ≤ 200), `state` (`firing`|`resolved`, Vorgabe firing), `severity`
+  (`critical`|`error`|`warning`|`info`), `title`, `text`, `url` (Deep-Link, http/https),
+  `customerCentralId`, `ref` (Gerät/Monitor als Text), `deviceRef` (doku-Gerät, wie am Ticket),
+  `at` (Zeitpunkt). Abgelehnt wird vor jedem Schreiben (400); `url` nur http(s) auf `DOMAIN`
+  bzw. `*.DOMAIN`, ohne Zugangsdaten. Am Rand (Caddy) ist `/api/internal/*` von tickets 404.
+- **Eindeutigkeit:** je (`source`, `externalId`) höchstens eine aktive Zeile (partieller
+  UNIQUE-Index `WHERE active = 1`); braucht derselbe Alarm ein neues Ticket, tritt die alte zurück.
+- **Schwere steigt** bei offenem Alarm (z. B. Warnung → kritisch): Notiz „Schwere erhöht“
+  (`escalated`), Priorität bleibt.
+- **Dedupe:** je (`source`, `externalId`) höchstens ein offenes Ticket (nicht gelöst/geschlossen).
+  Doppeltes `firing` ohne Erholung dazwischen zählt nur mit (Antwort `duplicate`, keine Notiz);
+  `firing` nach einer Erholung schreibt „Alarm erneut ausgelöst (n×)“ als interne Notiz
+  (`refired`); `resolved` schreibt „Erholt um …“ (Europe/Berlin, `resolved`). Kein offenes
+  Ticket → `ignored`. Ein neuer Alarm nach erledigtem Ticket gibt ein neues Ticket, verknüpft als
+  „Bezug“ mit dem alten.
+- **Auto-Lösen:** Einstellung, Vorgabe aus. An: das Ticket geht auf „Gelöst“, sobald alle seine
+  Alarme erholt sind (`resolved-ticket`, Verlauf „Alarm erholt“).
+- **Sturmschutz:** mehr als N neue Alarm-Tickets je Kunde in M Minuten (Vorgabe 5 in 5) →
+  weitere Alarme dieses Kunden landen als Notiz in EINEM Sammelticket „Alarmsturm bei …“
+  (`grouped`). Solange es offen ist, gehen alle neuen Alarme des Kunden dorthin, auch nach dem
+  Zeitfenster; Erholungen gesammelter Alarme ebenfalls. Beim Sammelkunden „Unzugeordnet“ zählt
+  und sammelt jede Quelle getrennt.
+- **Kundenportal:** Alarm-Tickets (auch Sammeltickets) entstehen mit `portal_hidden = 1`, außer
+  „Alarm-Tickets im Kundenportal zeigen“ ist an (Vorgabe aus). Die Beschreibung enthält nie einen
+  internen Link; der steht nur in der Alarm-Tabelle der Akte und in internen Notizen.
+- **Ticket:** Kategorie „Alarm“ (beim ersten Alarm angelegt, falls nicht vorhanden), Quelle
+  `monitoring`, Priorität aus der Zuordnung Schwere → Priorität (Vorgabe kritisch/hoch/normal/
+  niedrig), Vertrag/SLA, Anlage-Regeln und Anlage-Mail wie bei jedem Ticket. Kunde über
+  `customerCentralId`; unbekannt, fehlend oder im Papierkorb → Sammelkunde „Unzugeordnet“ mit
+  Hinweis im Text (dann auch ohne Gerät). Beschreibung mit Quelle, Betroffenem, Schwere, Zeit und
+  Link zum Alarm.
+- **Antwort:** `{ ok, action, ticket: { id, number, label, url, status } }` — die Sender merken
+  sich Nummer und Link und zeigen sie am Alarm/Monitor/Eintrag (Rückverweis).
+- **Ticketakte:** Kasten „Aus Alarm entstanden“ (bzw. „Gesammelte Alarme“) mit Zustand (Zeichen +
+  Wort), Quelle, Schwere, Zähler, Zeit und „Zum Alarm“.
+- **Einstellungen:** Verwaltung → Einstellungen → „Alarme als Tickets“ (`GET /api/settings` →
+  `alerts`, `PUT /api/settings/alerts`, Recht `einstellungen.verwalten`); zeigt auch, ob der
+  Eingang bereit ist.
+- **Daten:** Tabelle `ticket_alerts` (Migration 23), eine Zeile je Alarm und Ticket; die
+  Sammelticket-Markierung ist eine Zeile mit `source = 'sammel'`. Kein `customer_id` — der Kunde
+  steht am Ticket, ein Purge nimmt die Zeilen per `ON DELETE CASCADE` mit.
+- Tests: `test/alerts.test.js`.
+
 ### Automatisierungsregeln
 - Regel = Name + Auslöser + Bedingungen + Aktionen, gepflegt in der Verwaltung.
 - Auslöser **„Beim Anlegen“** (`anlage`) läuft synchron bei jeder Ticketanlage — intern, über das
@@ -886,6 +936,7 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
 | `CUSTOMERS_PUBLIC_URL` | optional (Standard `https://customers.${DOMAIN}`) | Nur für den Link „im Kundenstamm wiederherstellen“ bei einem Kunden im Papierkorb |
 | `PORTAL_API_SECRET` | optional | Eigenes Geheimnis für `/api/internal/portal/*` (Kundenportal, lesend UND schreibend seit Schritt 3); leer = die Portal-Pfade antworten immer 404, das Portal zeigt dann keine Tickets |
 | `PORTAL_NOTIFY_SECRET` | optional | Eigenes Geheimnis (seit Review 2026-09-24 Befund 6 NICHT mehr `PORTAL_API_SECRET`, siehe `docs/module/portal.md`) für den ausgehenden Aufruf von `lib/portal-notify-mail.js` an settings' `POST /api/internal/portal/reply-notify`; leer = der separate Portal-Hinweis löst nicht aus (die klassische Antwortmail mit Portal-Link, Nachrunde 2026-09-24, ist davon unberührt) |
+| `TICKETS_ALERTS_SECRET` | optional | Eigenes Geheimnis für den Alarm-Eingang `POST /api/internal/alerts` (kennen nur tickets, status, doku, lookup); leer = Eingang 404, die Schalter in den anderen Apps bleiben wirkungslos |
 | `PORTAL_CONTEXT_SECRET` | optional | Prüft den signierten Portal-Kontext (wer fragt, für welchen Kunden, seit wann); leer = kein gültiger Kontext möglich, das Portal zeigt dann keine Tickets. Nur customers und tickets kennen dieses Geheimnis |
 | `DOKU_URL` | optional (Standard `http://doku:3000`) | Basis-URL der IT-Dokumentation für die Geräteliste |
 | `KNOW_URL` | optional (Standard `http://know:3000`) | Basis-URL der Wissensdatenbank für die Wissensvorschläge |

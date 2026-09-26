@@ -14,6 +14,7 @@ const tlsDeep = require("./lib/tls-deep");
 const httpScore = require("./lib/http-security-score");
 const { createRateLimiter, limitMiddleware } = require("./lib/rate-limit");
 const watchlistMerge = require("./lib/watchlist-merge");
+const { createWatchTickets } = require("./lib/watch-tickets");
 const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 const historyDiff = require("./lib/history-diff");
 const domainExpiry = require("./lib/domain-expiry");
@@ -120,6 +121,14 @@ app.get("/api/customers", async (req, res) => {
 const statusLink = createStatusLink({
   baseUrl: process.env.STATUS_URL || "http://status:3000",
   secret: process.env.CUSTOMERS_INTERNAL_SECRET,
+});
+
+// Watchlist-Befund → Ticket (Paket alarm-ticket), siehe lib/watch-tickets.js. Ohne
+// TICKETS_ALERTS_SECRET aus; der Schalter je Eintrag bleibt dann wirkungslos (die Liste sagt das).
+const watchTickets = createWatchTickets({
+  baseUrl: process.env.TICKETS_URL || "http://tickets:3000",
+  secret: process.env.TICKETS_ALERTS_SECRET || "",
+  publicBase: process.env.PUBLIC_BASE_URL || `https://lookup.${process.env.DOMAIN || "localhost"}`,
 });
 
 // Accepts a bare host, or forgives a pasted URL by stripping scheme/path — never touches a shell,
@@ -1437,7 +1446,13 @@ app.post("/api/watchlist", async (req, res) => {
 // Shared plumbing for every "check, then write back" path: only the checked fields of the one
 // entry are merged into the then-current list (see lib/watchlist-merge.js for the why).
 const watchlistStore = { readList: readWatchlist, saveList: saveWatchlist };
-const sslRefresh = { ...watchlistStore, refreshEntry: refreshWatchlistEntry, fields: watchlistMerge.CHECK_FIELDS };
+// Nach jeder Prüfung: Befundwechsel an tickets melden (nur mit „Ticket bei Befund"); der gemerkte
+// Zustand `ticketAlerts` wird wie die Prüffelder je ID zurückgemergt.
+const sslRefresh = {
+  ...watchlistStore,
+  refreshEntry: async (entry) => watchTickets.process(await refreshWatchlistEntry(entry)),
+  fields: [...watchlistMerge.CHECK_FIELDS, "ticketAlerts"],
+};
 
 app.delete("/api/watchlist/:id", async (req, res) => {
   // Wie Prüfen/Bericht: ein Eintrag eines Kunden im Papierkorb ist nicht erreichbar (er kommt mit
@@ -1478,6 +1493,24 @@ app.post("/api/watchlist/:id/to-status", async (req, res) => {
   res.json({ monitor: result.monitor, existing: result.existing });
 });
 
+// „Ticket bei Befund" je Eintrag (Paket alarm-ticket, Vorgabe aus). Beim Einschalten wird ein schon
+// bestehender Befund sofort gemeldet (aus dem letzten Prüfergebnis, ohne neue Prüfung).
+app.put("/api/watchlist/:id/ticket-rule", async (req, res) => {
+  if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "enabled muss ein Wahrheitswert sein" });
+  if (!(await guardTrashedEntry(req.params.id, res))) return;
+  const entry = readWatchlist().find((e) => e.id === req.params.id);
+  if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
+  // Ausschalten meldet noch offene Befunde als erledigt, Einschalten meldet bestehende sofort.
+  const checked = await watchTickets.process({ ...entry, ticketOnFinding: req.body.enabled }, { disable: !req.body.enabled });
+  const list = readWatchlist();
+  const cur = list.find((e) => e.id === req.params.id);
+  if (!cur) return res.status(404).json({ error: "Nicht gefunden" });
+  cur.ticketOnFinding = req.body.enabled;
+  if (checked.ticketAlerts) cur.ticketAlerts = checked.ticketAlerts;
+  saveWatchlist(list);
+  res.json({ entry: cur, intake: watchTickets.enabled });
+});
+
 // Background refresh — hourly is plenty for a certificate-expiry watchlist; each entry is
 // independently best-effort so one unreachable host never blocks the others. Only the checked
 // fields are merged back per entry, so a POST/DELETE during the (minutes-long) pass survives.
@@ -1509,7 +1542,11 @@ async function refreshDigestEntry(entry) {
   return entry;
 }
 
-const digestRefresh = { ...watchlistStore, refreshEntry: refreshDigestEntry, fields: watchlistMerge.DIGEST_FIELDS };
+const digestRefresh = {
+  ...watchlistStore,
+  refreshEntry: async (entry) => watchTickets.process(await refreshDigestEntry(entry)),
+  fields: [...watchlistMerge.DIGEST_FIELDS, "ticketAlerts"],
+};
 
 async function runWeeklyDigests() {
   return watchlistMerge.runRefreshPass({ ...digestRefresh, skip: await skipTrashed() });

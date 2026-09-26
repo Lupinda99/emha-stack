@@ -272,6 +272,87 @@ Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine F
   Wiederkehr, von Hand aufgelöst, Unterdrückung, Offline, Prüfskript, SNMP),
   `check-engine-db.test.js` (TEST_DB), `jobs-db.test.js` (Skript-Kundensperre).
 
+## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
+
+doku meldet an den Alarm-Eingang von tickets (`lib/alert-tickets.js`, `TICKETS_ALERTS_SECRET`,
+Beschreibung des Eingangs in `docs/module/tickets.md`). Drei Wege:
+
+- **Knopf „Ticket anlegen“** an jedem lebenden Alarm (`POST /api/rmm/alerts/:id/ticket`, Recht
+  `rmm.alerts.ack`). Danach zeigt die Alarmzeile „Ticket T-…“ als Link; ein zweiter Klick legt
+  kein zweites Ticket an (Dedupe in tickets).
+- **Auto-Regel je Check** (`rmm_checks.create_ticket`, Vorgabe aus; Checkliste → Zeilenmenü
+  „Ticket bei Alarm anlegen“, beim Anlegen per Schalter; `PUT /api/rmm/checks/:id/ticket-rule`,
+  Recht `rmm.checks.edit`). Der Check-Lauf (`rmm-monitor.js`) sammelt geöffnete Alarme und meldet
+  sie **nach dem COMMIT**; ein Alarm, der sich im Wartungsmodus nicht öffnet, erzeugt also auch
+  kein Ticket.
+- **Hilfe-Anfrage aus dem Tray** als Ticket, wenn das Feature Flag „Hilfe-Anfrage als Ticket“
+  (`help_request_ticket`, Vorgabe aus) für Kunde/Standort/Gerät greift — im Hintergrund, der Agent
+  wartet nicht.
+
+Eine **Erholung** (automatisch aufgelöster Alarm) wird gemeldet, sobald am Alarm ein Ticket hängt
+— gleich auf welchem Weg es entstand (auch wenn der Check nicht mehr für das Gerät gilt).
+Gemeldet wird erst nach Freigabe der Check-Sperre, höchstens 4 parallel; vorübergehende Fehler
+landen in `rmm_ticket_outbox` und werden im Check-Takt mit Backoff wiederholt (je Alarm eine
+wartende Meldung, `version` schützt vor Überholen). Dedupe-Schlüssel: Check×Gerät (`check:<id>:device:<id>`),
+Hilfe je Gerät, sonst je Alarm. Mit dem Ticket gehen Kunde (`central_id`), Gerät (`g<id>`, damit
+die Geräteakte das Ticket zeigt), Schwere und Link auf die Geräteakte mit. Ergebnis und Fehler
+stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
+
+- Migration `039_alert_tickets.sql` (additiv: `rmm_checks.create_ticket`,
+  `rmm_alerts.ticket_label`/`ticket_url`, Tabelle `rmm_ticket_outbox`). Schalter in der
+  Checkliste (`public/rmm-checks-ui.js`) und „Ticket anlegen“ in der Alarm-Arbeitsliste.
+- Tests: `lib/alert-tickets.test.js`, `alert-tickets-db.test.js` (TEST_DB).
+- Offen: ein von Hand aufgelöster Alarm meldet (noch) keine Erholung; ein geschlossenes Ticket löst
+  den Alarm nicht auf.
+
+## RMM-Arbeitslisten (Stand 26.09.2026, Tiefe-Runde, Paket rmm-tiefe, Migration 038)
+
+- **Alarm-Arbeitsliste** `#/rmm/alarme` (`public/rmm-worklist-ui.js`): `GET /api/rmm/alerts`
+  filtert jetzt `status` (live|open|acknowledged|suppressed|resolved|all), `severity` (Komma),
+  `check_type`, `customer_id`, `device_id`, `age_hours`, `q`, `id` und liefert `total`
+  (`meta=1` zusätzlich die Check-Arten). `POST /api/rmm/alerts/bulk {ids, action, hours|until,
+  note}` (≤ 500, nur passende Zustände, Rest „übersprungen“), `PATCH /api/alerts/:id {note,
+  assignee}`, `GET /api/alerts/:id/history` (Audit: Einträge mit „(Alarm #id)“ plus die der
+  Check-Engine für dasselbe Gerät seit dem Öffnen). Neue Spalten `rmm_alerts.note/assignee/
+  note_by/note_at`. Benachrichtigungen verlinken auf `#/rmm/alarme?alarm=<id>`.
+- **Wartungsmodus** (`lib/maintenance.js`, Tabelle `rmm_maintenance`, Recht `rmm.alerts.ack`):
+  Fenster je Gerät/Standort/Kunde, ≤ 30 Tage, vorzeitig beendbar (`/api/rmm/maintenance`,
+  `…/:id/end`, `deviceIds` für viele Geräte). `runChecks()` schreibt den Zustand weiter, lässt
+  aber `open`/`reopen`/Eskalation/Behebung aus (`heldByMaintenance`); `lib/alert-notifier.js`
+  schweigt für offene Alarme von Geräten in Wartung. „Alle Geräte“, Alarmliste und Geräteakte
+  zeigen „‖ Wartung“.
+- **Checks** (`public/rmm-checks-ui.js`, ersetzt die JSON-Eingabe): `checks.PARAM_FIELDS`
+  beschreibt die Felder, Geltungsbereich `rmm_checks.scope_role` (Rolle aus `policies.ROLES` oder
+  `any-server`/`any-workstation`), `scope_group_id`, `scope_location_id` (ohne Fremdschlüssel:
+  ein verwaister Bezug trifft nichts und wird angezeigt). Ausnahmen `rmm_check_overrides`
+  (`exclude` oder `threshold` mit überschreibbaren Schwellen `OVERRIDABLE_PARAMS`), Routen
+  `/api/rmm/checks/:id/overrides[/:deviceId]`. Vorlagen `checks.CHECK_TEMPLATES` über
+  `POST /api/rmm/check-templates/:key/apply` (idempotent über `template_key`). Fällt ein Gerät
+  aus dem Bereich oder wird ausgenommen, schließt `runChecks()` seinen lebenden Alarm
+  (`resolveOutOfScope`). `GET /api/rmm/checks` liefert `matches` je Check.
+- **Leistungsverlauf** `GET /api/devices/:id/metrics?range=24h|7d|30d`: 24 h aus Rohwerten
+  (5-Minuten-Eimer), 7/30 Tage aus `rmm_device_metrics_hourly` plus noch nicht verdichtete
+  Stunden, Schwellen der geltenden Checks, Prognose `diskFullDays` (lineare Regression, nur bei
+  fallendem Trend). Anzeige in der Geräteakte (`mountDevicePerformance`).
+- **Jobs** (`job-engine.js`): `cancelRun` (wartende Befehle `cancelled`, laufende laufen zu Ende),
+  `POST /api/rmm/job-runs/:id/retry` (nur `failed`/`expired`, `retry_of`; geheime Parameter nur
+  aus dem unveränderten Job, sonst 409), stufenweise Ausrollung `rollout {testCount|testAgentIds,
+  maxFailPercent, auto}` für Job-Start und Massenaktion: Rest steht auf `held`,
+  `advanceRollouts()` im Job-Takt stoppt bei zu vielen Fehlern oder gibt (mit `auto`) frei,
+  sonst `POST …/release`. Laufliste mit `state`, `trigger`, Seiten.
+- **Alle Geräte**: Mehrfachauswahl mit Massenaktion (auch Skripte), Geräterolle
+  (`POST /api/rmm/agents/role`), Tag (je Kunde über `/api/customers/:id/tags/bulk`), Wartung.
+- **Patches**: `PUT /api/rmm/patches/approval-bulk`, `POST /api/rmm/patches/quick-approve`
+  (Sicherheit/kritisch der letzten n Tage, `dryRun`, bestehende Entscheidungen bleiben),
+  `GET /api/rmm/patches/:updateId/devices` (mit Klartext häufiger WU-Fehlercodes),
+  `POST /api/rmm/patches/:updateId/install {agentIds}`.
+- **Agent-Lebenszyklus** `#/rmm/agenten`: `GET /api/rmm/agents/lifecycle?days=30|90|180`
+  (veraltet, Dubletten über `machine_guid`/`smbios_uuid` auch kundenübergreifend,
+  Enrollment-Profile, Papierkorb), `POST /api/rmm/agents/retire` (Recht `rmm.agent.revoke`:
+  `revoked` + `retired_at`, wartende Befehle abgebrochen), `POST /api/rmm/agents/:id/restore`
+  (≤ 30 Tage, zurück in `quarantined`). Die Zeile wird nie gelöscht.
+- Tests: `rmm-worklist-db.test.js` (TEST_DB), `checks-scope.test.js`.
+
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
 PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats) aus vorhandenen
@@ -1086,6 +1167,7 @@ zuordnen. Geplant ist je Techniker ein eigener, nicht administrativer MeshCentra
 | `TICKETS_URL`, `STATUS_URL`, `KNOW_URL` | Basisadressen für die Geräteakte-Karten Tickets/Überwachung/Wissen, Vorgabe `http://tickets:3000`/`http://status:3000`/`http://know:3000` — dasselbe `CUSTOMERS_INTERNAL_SECRET` dient hier als Header |
 | `ANTHROPIC_API_KEY` | Assistent-Widget |
 | `M365_SYNC_SECRET` | Geheimnis für settings' `/api/internal/m365/*` (Microsoft-365-Abgleich); leer = Abgleich aus |
+| `TICKETS_ALERTS_SECRET` | RMM-Alarm → Ticket (Alarm-Eingang von tickets unter `TICKETS_URL`); leer = Knopf antwortet mit Hinweis, Auto-Regel und Hilfe-Ticket sind aus |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `PORT` | Standard 3000 |
 

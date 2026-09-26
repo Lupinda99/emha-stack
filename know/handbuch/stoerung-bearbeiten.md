@@ -18,10 +18,16 @@ landet in derselben Liste:
 | Kundenportal | Ein Ansprechpartner meldet im Portal | portal |
 | Wartungsplan | Wiederkehrende Tickets, zum Beispiel monatliche Serverwartung | wartungsplan |
 | Monitoring | „Ticket anlegen“ auf einer Alarmkarte, vorbelegt mit Kunde und Monitor | intern |
+| Alarm, automatisch | Monitor, Check oder Watchlist-Eintrag mit eingeschaltetem „Ticket bei Störung/Alarm/Befund“, oder „Ticket anlegen“ an einem RMM-Alarm | monitoring |
 | Geräteakte | „Ticket anlegen“ in der Dokumentation, Gerät schon zugeordnet | intern |
 
 > [!hinweis] Der E-Mail-Eingang braucht einen eingerichteten E-Mail-Konnektor in den
 > [Einstellungen](kapitel:einstellungen#e-mail-konnektor).
+
+Ein Ticket aus einem Alarm trägt die Kategorie „Alarm“ und oben in der Akte den Kasten „Aus Alarm
+entstanden“: Quelle, Zustand (ausgelöst oder erholt), wie oft er kam, und „Zum Alarm“. Kommt
+derselbe Alarm wieder, entsteht kein zweites Ticket — es steht eine Notiz im bestehenden. Wie das
+genau läuft, steht unter [Alarme als Tickets](kapitel:ueberwachen-und-alarmieren#alarme-als-tickets).
 
 # Status und Fristen
 

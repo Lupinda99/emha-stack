@@ -53,10 +53,10 @@ test("Regel prüfen: Kanäle, Adressen, Ruhezeit, Geheimnis behalten", () => {
   assert.match(routes.cleanRule({ ...base, channel: "email", recipients: "a@b.de", repeatMinutes: 5 }).error, /Erinnerung/);
 });
 
-test("Nachricht: Status in Worten, Link auf die Alarme des Kunden", () => {
+test("Nachricht: Status in Worten, Deep-Link auf den Alarm in der Arbeitsliste", () => {
   const m = notifier.messageFor("opened", { ...alert(), customer_name: "Musterbau", device_name: "PC-01", title: "Dienst läuft", detail: "Wert: Stopped" }, "https://doku.example.test");
   assert.equal(m.title, "[Neuer Alarm · Fehler] Musterbau · PC-01: Dienst läuft");
-  assert.match(m.text, /Öffnen: https:\/\/doku\.example\.test\/#\/kunden\/33\/alerts/);
+  assert.match(m.text, /Öffnen: https:\/\/doku\.example\.test\/#\/rmm\/alarme\?alarm=7$/m);
   assert.match(notifier.messageFor("resolved", { ...alert(), title: "X" }, "").title, /^\[Behoben\]/);
 });
 

@@ -382,6 +382,19 @@ function statusAction(e) {
   return `<button type="button" class="btn btn-ghost wl-digest-btn wl-to-status" data-id="${e.id}" title="Als Monitor im Monitoring anlegen — mit Warnung per Mail/Teams">Dauerhaft überwachen</button>`;
 }
 
+// Watchlist-Befund → Ticket (Paket alarm-ticket): Schalter je Eintrag und Rückverweis auf das
+// gemeldete Ticket (Link im selben Tab). Zustand mit Zeichen und Wort, nicht nur Farbe.
+function ticketRuleHtml(e) {
+  const alerts = e.ticketAlerts || {};
+  const refs = Object.values(alerts)
+    .filter((a) => a && a.ticket && a.ticket.label)
+    .map((a) => {
+      const label = `${a.state === "firing" ? "! " : "✓ "}Ticket ${escapeHtml(a.ticket.label)}`;
+      return a.ticket.url && /^https?:\/\//.test(a.ticket.url) ? `<a href="${escapeHtml(a.ticket.url)}">${label}</a>` : label;
+    });
+  return `<label class="switch-line wl-ticket-rule"><input type="checkbox" role="switch" class="wl-ticket-toggle" data-id="${e.id}" ${e.ticketOnFinding ? "checked" : ""}> Ticket bei Befund</label>${refs.length ? ` <span class="muted">${refs.join(" · ")}</span>` : ""}`;
+}
+
 let watchlistShowInactive = false;
 let watchlistMe = null;
 
@@ -520,6 +533,7 @@ async function renderWatchlistTab() {
               Bericht${e.digest ? ` (${new Date(e.digest.generatedAt).toLocaleDateString("de-DE")})` : " erzeugen"}
             </button>
             ${statusAction(e)}
+            ${ticketRuleHtml(e)}
             <div class="wl-digest-content hidden" id="wl-digest-${e.id}">
               ${digestHtml(e.digest, e.host, e.id)}
             </div>
@@ -554,6 +568,26 @@ async function renderWatchlistTab() {
             : `In status wurde der Monitor „${data.monitor.name}“ angelegt. Warnungen kommen ab jetzt über die Benachrichtigungen von status.`,
           { title: "Dauerhaft überwacht" }
         );
+        await loadList();
+      });
+    });
+    tableEl.querySelectorAll(".wl-ticket-toggle").forEach((box) => {
+      box.addEventListener("change", async () => {
+        const enabled = box.checked;
+        box.disabled = true;
+        const res = await fetch(`/api/watchlist/${box.dataset.id}/ticket-rule`, {
+          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+        }).catch(() => null);
+        const body = res ? await res.json().catch(() => ({})) : {};
+        box.disabled = false;
+        if (!res || !res.ok) {
+          box.checked = !enabled;
+          window.stackDialog.error(body.error || "Speichern fehlgeschlagen");
+          return;
+        }
+        if (enabled && !body.intake) {
+          await window.stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
+        }
         await loadList();
       });
     });
@@ -1797,4 +1831,6 @@ function renderBlacklistResult(el, data) {
   applyStackLinks(el);
 }
 
+// Deep-Link aus einem Ticket (Paket alarm-ticket): #watchlist öffnet gleich die Watchlist.
+if (location.hash === "#watchlist") mode = "watchlist";
 render();

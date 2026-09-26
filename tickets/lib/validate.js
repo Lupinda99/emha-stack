@@ -54,7 +54,7 @@ const LINK_KINDS = ["bezug", "duplikat", "blockiert", "reklamation"];
 // Sichtbarkeit eines Tickets im Kundenportal: automatisch (Stichtag), freigegeben (auch ein älteres
 // Ticket), verborgen (nie, auch nicht nach dem Stichtag).
 const PORTAL_MODES = ["automatisch", "freigegeben", "verborgen"];
-const SOURCES = ["intern", "formular", "email", "wartungsplan", "portal"];
+const SOURCES = ["intern", "formular", "email", "wartungsplan", "portal", "monitoring"];
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]+$/;
 

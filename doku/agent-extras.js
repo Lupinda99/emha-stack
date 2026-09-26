@@ -7,6 +7,8 @@
 // Eigene Datei statt weiterer Zeilen in agent-api.js; dort nur die Aufrufe.
 const checks = require("./checks");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
+const featureFlags = require("./feature-flags");
+const alertTickets = require("./lib/alert-tickets");
 
 const secretAad = (customerId) => fieldAad("rmm_device_secrets", "secret_enc", customerId);
 const snmpAad = (customerId) => fieldAad("rmm_snmp_targets", "community_enc", customerId);
@@ -131,15 +133,29 @@ function register(app, { pool, express, requireAgent, logAudit }) {
     const open = (await pool.query(
       `SELECT id FROM rmm_alerts WHERE general_device_id = $1 AND check_id IS NULL AND title LIKE 'Hilfe angefordert%' AND status IN ('open', 'acknowledged')`,
       [agent.general_device_id])).rows[0];
+    let alertId = open ? open.id : null;
     if (open) {
       await pool.query(`UPDATE rmm_alerts SET title = $2, detail = $3 WHERE id = $1`, [open.id, title, detail]);
     } else {
-      await pool.query(
-        `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity) VALUES ($1, $2, $3, NULL, $4, $5, 'warning')`,
-        [agent.customer_id, agent.general_device_id, device?.name || agent.hostname, title, detail]);
+      alertId = (await pool.query(
+        `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity) VALUES ($1, $2, $3, NULL, $4, $5, 'warning') RETURNING id`,
+        [agent.customer_id, agent.general_device_id, device?.name || agent.hostname, title, detail])).rows[0]?.id || null;
     }
     await logAudit(pool, { customerId: agent.customer_id, entityType: "rmm_alerts", entityName: device?.name || agent.hostname, action: "help-requested",
       agentId: agent.id, deviceId: agent.general_device_id, detail: title, actor: "agent" });
+    // Alarm → Ticket (Paket alarm-ticket): nur mit Feature Flag „Hilfe-Anfrage als Ticket". Im
+    // Hintergrund — der Agent wartet nicht auf tickets; ein Fehler steht im Audit.
+    if (alertId && alertTickets.enabled()) {
+      featureFlags.isEnabled(pool, "help_request_ticket", { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id })
+        .then(async (on) => {
+          if (!on) return;
+          const alert = await alertTickets.loadAlert(pool, alertId);
+          if (!alert || alert.customer_deleted_at) return;
+          // Mit Outbox-Rückfall: ist tickets gerade weg, kommt die Hilfe-Anfrage später an.
+          await alertTickets.send(pool, alert, "firing", { logAudit });
+        })
+        .catch((err) => console.error("Hilfe-Anfrage als Ticket fehlgeschlagen:", err.message));
+    }
     res.json({ ok: true });
   }, { bucket: "help", limit: 6 }));
 
