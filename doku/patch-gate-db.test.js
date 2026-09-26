@@ -143,9 +143,22 @@ if (!enabled) {
   });
 
   test("Halt aufheben: Tor zählt neu; Ring 1 wartet die Beobachtungszeit ab (ehrlicher Grund) und installiert dann", async () => {
-    for (const body of [{}, { customerId: kunde }, { customerId: kundeB }]) {
-      assert.equal((await http("POST", `/api/rmm/patches/${U}/release`, body)).status, 200);
+    // Re-Audit R1 (N9): Tor-Alarme mit Ticket melden das Aufheben als resolved mit Notiz.
+    const alertTickets = require("./lib/alert-tickets");
+    const sent = [];
+    process.env.TICKETS_ALERTS_SECRET = "gate-secret";
+    alertTickets.setFetch(async (_u, o) => { sent.push(JSON.parse(o.body)); return { ok: true, status: 200, json: async () => ({ ok: true, action: "resolved" }) }; });
+    await q(`UPDATE rmm_alerts SET ticket_label = 'T-5', ticket_url = 'https://t.example.test/#/tickets/5' WHERE kind = 'patch-gate'`);
+    try {
+      for (const body of [{}, { customerId: kunde }, { customerId: kundeB }]) {
+        assert.equal((await http("POST", `/api/rmm/patches/${U}/release`, body)).status, 200);
+      }
+    } finally {
+      alertTickets.setFetch(null);
+      delete process.env.TICKETS_ALERTS_SECRET;
     }
+    assert.ok(sent.length >= 1, "Tor-Alarm mit Ticket gemeldet");
+    assert.ok(sent.every((b) => b.state === "resolved" && /^Halt aufgehoben von /.test(b.note)));
     assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_alerts WHERE kind = 'patch-gate' AND status <> 'resolved'`)).rows[0].n, 0);
     await q(`UPDATE rmm_agents SET last_seen_at = now(), last_heartbeat_at = now() WHERE id = ANY($1::int[])`, [ring0.map((a) => a.id)]);
     await patchEngine.tick(db.pool, { now });
