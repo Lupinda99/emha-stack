@@ -220,7 +220,10 @@ test("Alle Schritte erledigt → Durchlauf erledigt mit completed_at; Wiederöff
   assert.equal(cancelDone.status, 400, "erledigt lässt sich nicht abbrechen");
   assert.match(cancelDone.data.error, /Erledigter Durchlauf/);
 
-  const reopened = await call("PATCH", `/api/runs/${runId}/steps/${run.steps[1].id}`, { done: false });
+  const noReason = await call("PATCH", `/api/runs/${runId}/steps/${run.steps[1].id}`, { done: false });
+  assert.equal(noReason.status, 400, "abgehakten Schritt ohne Begründung zurücksetzen → 400");
+  assert.match(noReason.data.error, /Begründung/);
+  const reopened = await call("PATCH", `/api/runs/${runId}/steps/${run.steps[1].id}`, { done: false, reason: "Doch nicht erledigt" });
   assert.equal(reopened.data.status, "in_arbeit");
   assert.equal(reopened.data.completedAt, null);
   assert.equal(reopened.data.steps[1].doneBy, null);
@@ -275,6 +278,16 @@ test("Liste mit Filtern, Überfällig, Dashboard", async () => {
 test("Report liefert Druckdaten mit Status je Schritt", async () => {
   const r = await call("GET", `/api/runs/${runId}/report`);
   assert.equal(r.status, 200);
+  // R2: Nachweis-Link je Schritt, Quelle, Protokoll und die Änderungen nach dem ersten Abschluss.
+  assert.ok(r.data.steps.every((s) => "proofUrl" in s));
+  assert.equal(r.data.source, "manual");
+  assert.ok(r.data.completionHash && /^[0-9a-f]{64}$/.test(r.data.completionHash), "Abschlussstand festgeschrieben");
+  assert.ok(r.data.changesAfterCompletion >= 1, "Zurücksetzen nach Abschluss zählt als Änderung");
+  const reopenEvent = r.data.events.find((e) => e.action === "step_reopened");
+  assert.equal(reopenEvent.reason, "Doch nicht erledigt");
+  assert.equal(reopenEvent.before.done, 1);
+  assert.ok(r.data.events.some((e) => e.action === "run_cancelled"));
+  assert.ok(r.data.events.some((e) => e.action === "run_changed" && e.after.assignee === "skeller"));
   assert.equal(r.data.run.id, runId);
   assert.equal(r.data.generatedBy, "Max Mustermann");
   assert.equal(r.data.steps.length, 4);

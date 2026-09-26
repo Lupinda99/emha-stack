@@ -55,3 +55,29 @@ test("Reihenfolge: nach oben/unten tauscht mit dem Nachbarn, Ränder bleiben ste
   assert.deepEqual(P.moveInOrder(rows, 1, "up").map((r) => r.id), [1, 2, 3]);
   assert.equal(P.moveInOrder(rows, 9, "up"), null);
 });
+
+// Tiefe-Runde 2026-09-26: Einträge von Kunden im Papierkorb erscheinen im Wissensportal nicht mehr
+// (vorher blieb der Titel über den LEFT JOIN sichtbar).
+test("portal.load: blendet Einträge von Kunden im Papierkorb aus", async () => {
+  const { createPortalStore } = require("../lib/portal");
+  const pool = {
+    async query(sql) {
+      if (/FROM portal_sections s/.test(sql)) return { rows: [{ id: 1, scope: "global", title: "A", owner: null, created_by: "x", position: 0, hidden: false }] };
+      if (/FROM portal_items i/.test(sql)) {
+        return {
+          rows: [
+            { id: 10, section_id: 1, kind: "entry", entry_id: 5, entry_title: "Sichtbar", entry_customer_central_id: null, position: 0 },
+            { id: 11, section_id: 1, kind: "entry", entry_id: 6, entry_title: "Geheim", entry_customer_central_id: "trash-1", position: 1 },
+            { id: 12, section_id: 1, kind: "link", entry_id: null, label: "L", url: "https://x", position: 2 },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  };
+  const store = createPortalStore(pool);
+  const [section] = await store.load("u", { trashed: new Set(["trash-1"]) });
+  assert.deepEqual(section.items.map((i) => i.id), [10, 12]);
+  const [all] = await store.load("u");
+  assert.equal(all.items.length, 3, "ohne Papierkorb-Menge unverändert");
+});

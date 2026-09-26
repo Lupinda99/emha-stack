@@ -204,3 +204,33 @@ CREATE TABLE IF NOT EXISTS share_links (
   last_viewed_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_share_links_entry ON share_links (entry_id);
+
+-- Tiefe-Runde 2026-09-26 (K1): Kundenbezug über die zentrale Kennung. Rein additiv:
+--   customer_link_source  wie die Kennung an den Eintrag kam, wenn nicht von Hand gewählt:
+--                         'auto-name' (nachträglicher Namensabgleich beim Start, server.js
+--                         linkCustomerEntries), 'import-name' (Import). NULL = von Hand/Altbestand.
+--                         Macht die automatische Befüllung nachvollziehbar und umkehrbar.
+--   customer_link_issues  Kundeneinträge ohne eindeutige Zuordnung (mehrdeutig/unbekannt) — werden
+--                         gemeldet statt geraten.
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS customer_link_source TEXT;
+CREATE TABLE IF NOT EXISTS customer_link_issues (
+  entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+  customer TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  candidates JSONB NOT NULL DEFAULT '[]',
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Ereignisprotokoll (Tiefe-Runde 2026-09-26): Löschen, Anhang entfernt, Freigabelink erstellt/
+-- widerrufen, Export, Sichtbarkeit geändert. entry_id bewusst ohne Fremdschlüssel — die Zeile
+-- überlebt das Löschen des Eintrags.
+CREATE TABLE IF NOT EXISTS entry_events (
+  id SERIAL PRIMARY KEY,
+  entry_id INTEGER,
+  entry_title TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  detail JSONB NOT NULL DEFAULT '{}',
+  actor TEXT NOT NULL DEFAULT '',
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_entry_events_entry ON entry_events (entry_id, at DESC);

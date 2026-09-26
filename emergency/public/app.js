@@ -20,6 +20,31 @@ function fmtIsoDay(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
   return m ? `${m[3]}.${m[2]}.${m[1]}` : "—";
 }
+// „Gültig bis“ als Zustand (E2), gleiche Regel wie lib/reminders.js: gültig bis Tagesende.
+function validityInfo(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!m) return { state: "missing" };
+  const end = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1);
+  const now = Date.now();
+  if (end <= now) return { state: "expired" };
+  const daysLeft = Math.ceil((end - now) / 86400000) - 1;
+  return { state: daysLeft < 30 ? "expiring" : "ok", daysLeft };
+}
+function validityHtml(iso) {
+  const v = validityInfo(iso);
+  if (v.state === "expired") return ` <span class="status-fail">✕ abgelaufen</span>`;
+  if (v.state === "expiring") return ` <span class="status-warn">! läuft ${v.daysLeft === 0 ? "heute" : `in ${v.daysLeft} ${v.daysLeft === 1 ? "Tag" : "Tagen"}`} ab</span>`;
+  return "";
+}
+// Freigabestatus (E1) als Text mit Zeichen — nie nur Farbe.
+function releaseStatusHtml(release) {
+  if (!release || !release.released) return `<span class="status-warn">– noch nicht freigegeben</span>`;
+  const label = release.latest ? release.latest.versionLabel : release.versionLabel;
+  if (release.current) return `<span class="status-ok">✓ freigegeben (Version ${escapeHtml(label || "—")})</span>`;
+  const n = release.changesSince;
+  return `<span class="status-warn">! geändert seit Freigabe ${escapeHtml(label || "")}${n ? ` (${n} ${n === 1 ? "Änderung" : "Änderungen"})` : ""}</span>`;
+}
+
 function tsToInputDate(ts) {
   if (!ts) return "";
   const d = new Date(ts);
@@ -314,8 +339,9 @@ function customerCardHtml(c) {
       <span><strong class="num">${pct} %</strong> <span class="${c.completeness.complete ? "status-ok" : "status-warn"}">${c.completeness.complete ? "✓" : "!"} ${word}</span></span>
       <span class="meta-row">
         <span>Letzte Prüfung: ${fmtDay(c.last_reviewed_at)}</span>
-        <span>Gültig bis: ${fmtIsoDay(c.valid_until)}</span>
+        <span>Gültig bis: ${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</span>
       </span>
+      <span class="meta-row"><span>${releaseStatusHtml(c.release)}</span></span>
       <span class="meta-row">
         <span>${c.counts.contacts} Kontakte · ${c.counts.systems} Systeme · ${c.counts.scenarios} Szenarien</span>
       </span>
@@ -370,7 +396,9 @@ async function renderCustomer(id) {
   if (activeCustomerId !== id) activeTab = "kontakte";
   activeCustomerId = id;
   const [customer, me] = await Promise.all([api(`/api/customers/${id}`), loadMe()]);
-  const revisions = activeTab === "handbuch" ? (await api(`/api/customers/${id}/revisions`)).revisions : [];
+  const [revisions, releaseData] = activeTab === "handbuch"
+    ? await Promise.all([api(`/api/customers/${id}/revisions`).then((r) => r.revisions), api(`/api/customers/${id}/releases`)])
+    : [[], null];
   const comp = customer.completeness;
   const centralLink = customer.centralId ? `${window.stack.url("customers")}#/kunden/${encodeURIComponent(customer.centralId)}` : null;
   const deleteLabel = kinds.customersSyncEnabled ? "Deaktivieren" : "Löschen";
@@ -379,7 +407,7 @@ async function renderCustomer(id) {
       <div>
         <p class="crumb"><a href="#/">Kunden</a> / ${escapeHtml(customer.name)}</p>
         <h1>${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
-        <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></p>
+        <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
@@ -413,7 +441,7 @@ async function renderCustomer(id) {
   if (activeTab === "kontakte") renderContacts(panel, customer);
   else if (activeTab === "systeme") renderSystems(panel, customer);
   else if (activeTab === "szenarien") renderScenarios(panel, customer);
-  else renderHandbookTab(panel, customer, revisions);
+  else renderHandbookTab(panel, customer, revisions, releaseData);
 }
 
 // Hoch/Runter: Liste lokal umsortieren und komplett als PATCH schicken — der Server prüft, dass
@@ -710,7 +738,81 @@ function checklistHtml(comp) {
     .join("")}</ul>`;
 }
 
-function renderHandbookTab(panel, customer, revisions) {
+// Änderungsprotokoll mit alten/neuen Werten (E2): Alteinträge haben nur den Satz.
+const REVISION_FIELD_LABELS = {
+  role: "Rolle", name: "Name", phone: "Telefon", phone_alt: "Telefon (alt.)", email: "E-Mail", availability: "Erreichbarkeit",
+  is_primary: "Hauptkontakt", kind: "Art", criticality: "Kritikalität", location: "Standort", depends_on: "Abhängig von",
+  recovery_steps: "Wiederanlaufschritte", rto_hours: "RTO (h)", rpo_hours: "RPO (h)", backup_location: "Sicherung", notes: "Notizen",
+  restart_order: "Reihenfolge", title: "Titel", immediate_steps: "Sofortmaßnahmen", dont_do: "Auf keinen Fall", escalation: "Eskalation",
+  version: "Version", valid_until: "Gültig bis", approved_by: "Freigegeben durch", last_reviewed_at: "Letzte Prüfung",
+  storage_note: "Aufbewahrung", custom_intro: "Einleitung", address: "Adresse", reihenfolge: "Reihenfolge", szenarien: "Szenarien", eintraege: "Einträge",
+};
+function revisionValue(key, v) {
+  if (v == null || v === "") return "—";
+  if (key === "last_reviewed_at") return fmtDay(v);
+  if (key === "valid_until") return fmtIsoDay(v);
+  if (key === "is_primary") return v ? "ja" : "nein";
+  if (Array.isArray(v)) return v.join(", ");
+  const s = String(v);
+  return s.length > 160 ? s.slice(0, 157) + "…" : s;
+}
+function revisionDiffHtml(r) {
+  const before = r.before || {};
+  const after = r.after || {};
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+  if (!keys.length) return "";
+  return `<details class="revision-diff"><summary>Details</summary><ul>${keys
+    .map((k) => {
+      const label = escapeHtml(REVISION_FIELD_LABELS[k] || k);
+      const hasB = k in before;
+      const hasA = k in after;
+      return `<li>${label}: ${hasB ? `<del>${escapeHtml(revisionValue(k, before[k]))}</del>` : ""}${hasB && hasA ? " → " : ""}${hasA ? `<ins>${escapeHtml(revisionValue(k, after[k]))}</ins>` : " (entfernt)"}</li>`;
+    })
+    .join("")}</ul></details>`;
+}
+
+function releaseCardHtml(customer, releaseData) {
+  const status = (releaseData && releaseData.status) || customer.release;
+  const list = (releaseData && releaseData.releases) || [];
+  return `<section class="card" id="release-card">
+    <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-primary" id="release-btn">Freigeben …</button></div>
+    <p style="margin:var(--space-2) 0">${releaseStatusHtml(status)}</p>
+    <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-xs)">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
+    ${
+      list.length === 0
+        ? ""
+        : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Freigegebene Fassungen</caption><thead><tr><th scope="col">Version</th><th scope="col">Freigegeben</th><th scope="col">Durch</th><th scope="col"><span class="sr-only">PDF</span></th></tr></thead><tbody>${list
+            .map(
+              (r) => `<tr><td class="num">${escapeHtml(r.versionLabel)}</td><td>${fmtIsoDay(r.approvedOn)}<br><small class="muted">erfasst ${fmtDateTime(r.releasedAt)} von ${escapeHtml(r.releasedBy || "—")}</small></td><td>${escapeHtml(r.approvedBy)}${r.note ? `<br><small class="muted">${escapeHtml(r.note)}</small>` : ""}</td><td><a class="btn btn-ghost btn-sm" href="/api/customers/${customer.id}/releases/${r.id}/handbook.pdf">${ICON_PRINT} PDF</a></td></tr>`
+            )
+            .join("")}</tbody></table></div>`
+    }
+  </section>`;
+}
+
+function openReleaseDialog(customer) {
+  const m = customer.meta;
+  formDialog({
+    title: "Notfallhandbuch freigeben",
+    submitLabel: "Freigeben",
+    bodyHtml: `
+      <p class="muted" style="margin:0">Der aktuelle Stand wird als neue Version festgeschrieben. Name und Datum der Freigabe beim Kunden stehen danach auf Deckblatt und Notfallkarte.</p>
+      ${field(`<label for="rl-by">${required("Freigegeben durch (beim Kunden)")}</label>`, `<input id="rl-by" maxlength="120" required placeholder="Name, Funktion" value="${escapeHtml(m.approved_by || "")}">`)}
+      ${field(`<label for="rl-on">Freigabedatum</label>`, `<input id="rl-on" type="date" value="${todayInputDate()}">`)}
+      ${field(`<label for="rl-note">Bemerkung</label>`, `<textarea id="rl-note" rows="2" maxlength="1000" placeholder="z. B. Jahresprüfung mit Geschäftsführung"></textarea>`)}
+    `,
+    onSubmit: async (overlay) => {
+      const r = await api(`/api/customers/${customer.id}/releases`, {
+        method: "POST",
+        body: { approvedBy: val(overlay, "rl-by"), approvedOn: val(overlay, "rl-on"), note: val(overlay, "rl-note") },
+      });
+      stackDialog.notice(`Freigegeben als Version ${r.versionLabel}.`);
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+function renderHandbookTab(panel, customer, revisions, releaseData) {
   const m = customer.meta;
   const comp = customer.completeness;
   panel.innerHTML = `
@@ -718,11 +820,12 @@ function renderHandbookTab(panel, customer, revisions) {
       <section class="card">
         <div class="card-head"><h2>Handbuch-Angaben</h2></div>
         <form id="meta-form" class="field-group" novalidate style="margin:var(--space-3) 0 0">
-          <div class="field-row">
-            ${field(`<label for="mf-version">Version</label>`, `<input id="mf-version" maxlength="40" value="${escapeHtml(m.version || "")}">`)}
-            ${field(`<label for="mf-valid">Gültig bis</label>`, `<input id="mf-valid" type="date" value="${escapeHtml(m.valid_until || "")}">`)}
-          </div>
-          ${field(`<label for="mf-approved">Freigegeben durch</label>`, `<input id="mf-approved" maxlength="120" placeholder="Name, Funktion" value="${escapeHtml(m.approved_by || "")}">`)}
+          <dl class="facts" style="margin:0">
+            <div><dt>Version</dt><dd>${escapeHtml(m.version || "—")}</dd></div>
+            <div><dt>Freigegeben durch</dt><dd>${escapeHtml(m.approved_by || "—")}</dd></div>
+          </dl>
+          <p class="hint" style="margin:0">Version und „Freigegeben durch“ setzt die Freigabe (Karte „Freigabe“).</p>
+          ${field(`<label for="mf-valid">Gültig bis</label>`, `<input id="mf-valid" type="date" value="${escapeHtml(m.valid_until || "")}">`, validityHtml(m.valid_until).trim() || undefined)}
           <div class="field-row">
             ${field(`<label for="mf-reviewed">Letzte Prüfung</label>`, `<input id="mf-reviewed" type="date" value="${tsToInputDate(m.last_reviewed_at)}">`)}
             <div class="field" style="justify-content:flex-end"><button type="button" class="btn btn-ghost" id="mf-today">Heute geprüft</button></div>
@@ -737,6 +840,7 @@ function renderHandbookTab(panel, customer, revisions) {
         </form>
       </section>
       <div class="stack">
+        ${releaseCardHtml(customer, releaseData)}
         <section class="card">
           <div class="card-head"><h2>Vollständigkeit</h2><span><strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span></span></div>
           ${checklistHtml(comp)}
@@ -768,20 +872,19 @@ function renderHandbookTab(panel, customer, revisions) {
         revisions.length === 0
           ? `<p class="muted" style="margin:var(--space-2) 0 0">Noch keine Einträge.</p>`
           : `<div class="table-wrap" style="margin-top:var(--space-3)"><table class="data-table"><caption class="sr-only">Änderungsprotokoll</caption><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Wer</th><th scope="col">Was</th></tr></thead><tbody>${revisions
-              .map((r) => `<tr><td class="num">${fmtDateTime(r.created_at)}</td><td>${escapeHtml(r.actor)}</td><td>${escapeHtml(r.summary)}</td></tr>`)
+              .map((r) => `<tr><td class="num">${fmtDateTime(r.created_at)}</td><td>${escapeHtml(r.actor)}</td><td>${escapeHtml(r.summary)}${revisionDiffHtml(r)}</td></tr>`)
               .join("")}</tbody></table></div>`
       }
     </section>
   `;
+  panel.querySelector("#release-btn").addEventListener("click", () => openReleaseDialog(customer));
   panel.querySelector("#mf-today").addEventListener("click", () => { panel.querySelector("#mf-reviewed").value = todayInputDate(); });
   panel.querySelector("#meta-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const errEl = panel.querySelector("#meta-error");
     errEl.textContent = "";
     const body = {
-      version: panel.querySelector("#mf-version").value,
       valid_until: panel.querySelector("#mf-valid").value,
-      approved_by: panel.querySelector("#mf-approved").value,
       last_reviewed_at: inputDateToTs(panel.querySelector("#mf-reviewed").value),
       storage_note: panel.querySelector("#mf-storage").value,
       custom_intro: panel.querySelector("#mf-intro").value,
@@ -813,7 +916,8 @@ async function checkDokuFreshness(customerId, panel) {
     if (!banner.isConnected) return; // Reiter inzwischen gewechselt
     if (status.checked && status.changed) {
       banner.classList.remove("hidden");
-      banner.innerHTML = `<span class="status-warn">! Neue Daten in der Dokumentation</span> <span class="muted">Die Fakten in der Dokumentation haben sich ${status.everImported ? "seit der letzten Übernahme" : ""} geändert.</span>`;
+      const n = status.openCount || 0;
+      banner.innerHTML = `<span class="status-warn">! ${n} ${n === 1 ? "Änderung" : "Änderungen"} in der Dokumentation offen</span> <span class="muted">${status.everImported ? "Noch nicht übernommen — auch bewusst abgewählte Einträge zählen, bis sie übernommen sind." : "Noch nie aus der Dokumentation übernommen."}</span>`;
     }
   } catch {
     // Kein Hinweis statt Blockade (Auftrag Punkt 2).
@@ -932,7 +1036,8 @@ async function openDokuImportDialog(customerId) {
     try {
       const result = await api(`/api/customers/${customerId}/doku-import/apply`, { method: "POST", body: { keys } });
       overlay.close();
-      stackDialog.notice(`${result.added} neu übernommen, ${result.updated} aktualisiert.`);
+      const rest = result.openCount ? ` ${result.openCount} ${result.openCount === 1 ? "Änderung bleibt" : "Änderungen bleiben"} offen.` : "";
+      stackDialog.notice(`${result.added} neu übernommen, ${result.updated} aktualisiert.${rest}`);
       if (activeCustomerId === customerId) await renderCustomer(customerId);
     } catch (err) {
       errEl.textContent = err.message;
@@ -1021,6 +1126,7 @@ async function renderHandbook(id) {
           <div><dt>Stand</dt><dd>${fmtDay(m.last_reviewed_at || hb.generatedAt)}</dd></div>
           <div><dt>Gültig bis</dt><dd>${fmtIsoDay(m.valid_until)}</dd></div>
           <div><dt>Freigegeben durch</dt><dd class="${m.approved_by ? "" : "is-empty"}">${escapeHtml(m.approved_by || "nicht hinterlegt")}</dd></div>
+          <div><dt>Freigabestatus</dt><dd>${releaseStatusHtml(hb.release)}</dd></div>
           <div><dt>Aufbewahrung</dt><dd class="${m.storage_note ? "" : "is-empty"}">${escapeHtml(m.storage_note || "nicht hinterlegt")}</dd></div>
           ${hb.brandName ? `<div><dt>Erstellt von</dt><dd>${escapeHtml(hb.brandName)}</dd></div>` : ""}
         </dl>

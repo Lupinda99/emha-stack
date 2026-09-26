@@ -40,6 +40,38 @@ Ein aus einem Ticket entstandener Artikel zeigt im Detail „Entstanden aus Tick
 das Ticket) sowie „Verwendet in Tickets" (welche Ticket(s) über `know_entry_id` auf diesen Artikel
 verweisen, live von tickets abgefragt — Ausbau-Runde 2026-09-24 "Rückverweise").
 
+## Kundenbezug über die zentrale Kennung (Tiefe-Runde 2026-09-26, K1)
+
+- Kundenfilter, KI-Suche/Assistent (`customerCentralId`), Console-Suche und Cockpit-Zähler lösen
+  den Kunden über das Kundenverzeichnis auf (`lib/customersProxy.js` `directoryOf`: Endkunde samt
+  zusammengeführter Quellkunden und deren Namen). Einträge mit Kennung werden nur über die Kennung
+  zugeordnet; der gespeicherte Name zählt nur für Einträge ohne Kennung. So bleiben Einträge nach
+  Umbenennen oder Zusammenführen im Kundenstamm im Filter und im Assistenten.
+- Der Filter trägt die Kennung; gespeicherte Suchen und Links mit Namen werden auf die Kennung
+  abgebildet. `kunde:"Name"` im Suchfeld findet auch über einen früheren Namen.
+- Nachträgliche Verknüpfung beim Start und alle 6 Stunden: Einträge „kunde“ ohne Kennung werden per
+  eindeutigem Namensabgleich verknüpft und mit `customer_link_source = 'auto-name'` markiert
+  (Import: `import-name`) — nachvollziehbar und umkehrbar. Ein gleichnamiger Kunde im Papierkorb
+  (auch über eine Zusammenführung) macht den Namen mehrdeutig; endgültig gelöschte Kunden liefert der
+  Kundenstamm nicht mehr und sind nicht erkennbar. Namen werden Unicode-normalisiert (NFC) verglichen,
+  auch im SQL-Filter. Mehrdeutige oder unbekannte Namen werden
+  nicht geraten, sondern unter Mehr → **Kundenzuordnung prüfen** gelistet (Tabelle
+  `customer_link_issues`); Admins können den Abgleich dort erneut anstoßen. Ohne erreichbaren
+  Kundenstamm passiert nichts.
+- Anlegen, Bearbeiten und Import setzen die Kennung ebenfalls, wenn der Name eindeutig ist.
+
+## Protokoll und Schutz vor stillen Änderungen (Tiefe-Runde 2026-09-26)
+
+- `entry_events` (für Admins über `GET /api/entry-events`): Löschen (mit Anhängen und Zahl der
+  Versionen), Anhang entfernt, Freigabelink erstellt/widerrufen, CSV-Export, Sichtbarkeit geändert.
+- Bearbeiten prüft den Stand beim Öffnen (`expected_updated_at`); hat inzwischen jemand anderes
+  gespeichert, antwortet der Server 409 statt still zu überschreiben. Version und Änderung laufen in
+  einer Transaktion.
+- Freigabelinks für interne oder kundenspezifische Einträge nur nach ausdrücklicher Bestätigung.
+- Import (CSV und KI-Vorschau) prüft jede Zeile wie ein von Hand gespeicherter Eintrag und meldet
+  ungültige Zeilen mit Grund; eine Datei ohne Endung gilt als Text, nicht als CSV.
+- Assistenten-Protokoll: Fragen verlieren nach 180 Tagen den Personenbezug.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 - `/share/:token` — schreibgeschützte Ansicht eines einzelnen Eintrags ohne Login (Ablauf/Widerruf
