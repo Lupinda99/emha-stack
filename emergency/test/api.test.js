@@ -144,10 +144,11 @@ test("Kunde + Kontakt + System + Szenario anlegen → handbook liefert alles, re
   assert.equal(revisions2[1].summary, "Kontakt „Petra Muster“ geändert");
 
   // completeness: 2 Kontakte inkl. Bereitschaft, valid_until → 3 von 8 (System gelöscht, Pflicht-Szenarien
-  // fehlen, und seit E1 zählt nur eine aktuelle Freigabe — „Freigegeben durch“ allein reicht nicht mehr)
+  // fehlen, und seit E1 zählt nur eine aktuelle Freigabe — „Freigegeben durch“ allein reicht nicht mehr).
+  // Seit emergency-tiefe kommen BIA (2), Einstufung, Alarmierungskette und Übung dazu → 3 von 13.
   const comp = await call("GET", `/api/customers/${id}/completeness`);
   assert.equal(comp.status, 200);
-  assert.equal(comp.data.percent, 38);
+  assert.equal(comp.data.percent, 23);
   assert.equal(comp.data.complete, false);
   const okKeys = comp.data.items.filter((i) => i.ok).map((i) => i.key).sort();
   assert.deepEqual(okKeys, ["contact_oncall", "contacts_min", "valid_until"]);
@@ -156,7 +157,7 @@ test("Kunde + Kontakt + System + Szenario anlegen → handbook liefert alles, re
   // Kundenliste trägt Vollständigkeit und Meta
   const list = await call("GET", "/api/customers");
   const entry = list.data.customers.find((c) => c.id === id);
-  assert.equal(entry.completeness.percent, 38);
+  assert.equal(entry.completeness.percent, 23);
   assert.deepEqual(entry.release, { released: false, current: false, versionLabel: null });
   assert.equal(entry.valid_until, "2999-12-31");
   assert.equal(entry.counts.contacts, 2);

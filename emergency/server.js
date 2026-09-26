@@ -12,7 +12,9 @@ const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { DokuUnavailableError, fetchDokuFacts, checksumOf, buildPreview, openChanges, previewKeys } = require("./lib/doku-import");
 const releases = require("./lib/releases");
-const { validityState, reviewState, reminderLines, fmtDay } = require("./lib/reminders");
+// STALE_REVIEW_MS fehlte hier (Heute-Runde): der Attention-Punkt „seit über 12 Monaten nicht
+// geprüft“ warf einen ReferenceError und die ganze Liste antwortete 500.
+const { validityState, reviewState, reminderLines, fmtDay, STALE_REVIEW_MS } = require("./lib/reminders");
 const stackMail = require("./lib/stack-mail");
 const { buildHandbookPdf } = require("./lib/pdf");
 const { sameOriginGuard } = require("./lib/sameOrigin");
@@ -24,9 +26,24 @@ const {
   validateScenario,
   validateMeta,
   validateOrder,
+  validateProfile,
+  validateDuty,
+  validateAlarmLevel,
+  validateProcess,
+  validateExercise,
+  validateIncidentRegister,
+  validateIncidentUpdate,
+  validateNotification,
   SYSTEM_KINDS,
   CRITICALITIES,
 } = require("./lib/validate");
+// Tiefe-Runde emergency-tiefe (BSI 200-4/NIS2): Meldepflichten, Alarmierung, BIA, Übungen.
+const duties = require("./lib/duties");
+const { ALARM_LEVELS, ALARM_LEVEL_LABELS, DEFAULT_ALARM_LEVELS } = require("./lib/alarm");
+const bia = require("./lib/bia");
+const exercisesLib = require("./lib/exercises");
+const { createContentLoader } = require("./lib/content");
+const { createRunbooksClient, RunbooksUnavailableError } = require("./lib/runbooks-client");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für Druckansichten (lib/stack-branding.js, Kopie von settings/client/; shared/print-brand.js).
@@ -39,6 +56,10 @@ const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `https://emergency.${DOM
 // Monatliche Sammelmail „Notfallhandbücher fällig“ (Ereignis in settings, Vorgabe aus).
 const REMINDER_EVENT = "emergency.review_due";
 const REMINDER_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+// Meldefristen eines Vorfalls enden spätestens mit der NIS2-Abschlussmeldung (Kenntnis + 72 h +
+// 1 Monat). Danach fragt die Console-Liste den Vorfall nicht mehr ab.
+const INCIDENT_ATTENTION_WINDOW_MS = 45 * 24 * 60 * 60 * 1000;
+const RUNBOOKS_URL = process.env.RUNBOOKS_URL || "http://runbooks:3000";
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -57,6 +78,38 @@ function authUser(req) {
 function actorOf(req) {
   const u = authUser(req);
   return u.name || u.username || u.email || "unbekannt";
+}
+
+// Kapitel Meldepflichten, Alarmierung, Geschäftsprozesse und Übungen fürs PDF — aus dem aktuellen
+// Stand (lib/content.js) oder aus einem Freigabe-Snapshot. Eine Fassung von vor emergency-tiefe hat
+// diese Teile nicht (`alarm` fehlt): dann bleiben die Kapitel weg, statt „nicht erfasst“ in ein
+// damals so freigegebenes Dokument zu schreiben.
+function pdfPartsOf(d, now = Date.now()) {
+  if (!d || !("alarm" in d)) return {};
+  const systems = d.systems || [];
+  const processes = d.processes || [];
+  const links = d.processLinks || [];
+  const contactsById = new Map((d.contacts || []).map((c) => [c.id, c]));
+  const systemsById = new Map(systems.map((s) => [s.id, s]));
+  return {
+    profile: duties.profileSummary(d.profile),
+    dutyMatrix: duties.dutyMatrix(d.profile, d.duties || []),
+    disclaimer: duties.DISCLAIMER,
+    alarm: d.alarm || [],
+    processes: processes.map((p) => ({
+      ...p,
+      ownerName: p.owner_contact_id && contactsById.has(p.owner_contact_id) ? contactsById.get(p.owner_contact_id).name : "",
+      systemNames: links.filter((l) => l.process_id === p.id).map((l) => (systemsById.get(l.system_id) || {}).name).filter(Boolean),
+    })),
+    biaFindings: bia.biaFindings({ processes, links, systems }),
+    exercises: (d.exercises || []).map((e) => ({
+      ...e,
+      kindLabel: exercisesLib.EXERCISE_KIND_LABELS[e.kind] || e.kind,
+      resultLabel: exercisesLib.EXERCISE_RESULT_LABELS[e.result || ""] || e.result,
+      scenarioTitle: e.scenario_id ? ((d.scenarios || []).find((s) => s.id === e.scenario_id) || {}).title || "" : "",
+    })),
+    exerciseStatus: exercisesLib.exerciseStatus(d.exercises || [], d.scenarios || [], now),
+  };
 }
 
 function createApp() {
@@ -112,6 +165,15 @@ function createApp() {
           ["handbook_meta", "customer_id"],
           ["revisions", "customer_id"],
           ["handbook_releases", "customer_id"],
+          // emergency-tiefe (Migration 8). Kindtabellen ohne customer_id (process_systems,
+          // incident_notifications) hängen per Fremdschlüssel an ihren Eltern und ziehen mit.
+          ["notification_profile", "customer_id"],
+          ["notification_duties", "customer_id"],
+          ["alarm_chain", "customer_id"],
+          ["alarm_levels", "customer_id"],
+          ["processes", "customer_id"],
+          ["exercises", "customer_id"],
+          ["incidents", "customer_id"],
         ],
       }),
       log: console,
@@ -238,9 +300,72 @@ function createApp() {
           dueAt: reviewedAt ? new Date(reviewedAt + STALE_REVIEW_MS).toISOString() : null,
         });
       }
+      // emergency-tiefe E4: Meldefristen offener Vorfälle — erscheinen in „Heute“ und der Glocke
+      // (Vertrag 2.3: kind „frist“, dueAt = wann die Frist reißt bzw. seit wann sie fällig ist).
+      items.push(...dutyAttentionItems(c, data, customer, url, now));
+      // emergency-tiefe E6: jährliche Übung (kind „pruefung“ wie die Jahresprüfung).
+      const ex = exerciseAttentionItem(c, data, customer, url, now);
+      if (ex) items.push(ex);
     }
     res.json({ items });
   });
+
+  function dutyAttentionItems(c, data, customer, handbookUrl, now) {
+    const out = [];
+    for (const inc of incQ.recentForCustomer.all(c.id, now - INCIDENT_ATTENTION_WINDOW_MS)) {
+      const clock = duties.dutyClock({ incident: inc, duties: data.duties, notifications: incQ.notifications.all(inc.id), profile: data.profile, now });
+      const incUrl = inc.url || handbookUrl;
+      for (const r of clock.rows) {
+        if (!["offen", "ueberfaellig", "unverzueglich"].includes(r.state)) continue;
+        const overdue = r.state === "ueberfaellig" || r.state === "unverzueglich";
+        out.push({
+          id: `emergency:meldefrist-${inc.id}-${r.key}`,
+          severity: overdue || (r.remainingMs != null && r.remainingMs < 12 * duties.HOUR_MS) ? "critical" : "warning",
+          module: "emergency",
+          customer,
+          object: { type: "incident", label: inc.title || `Vorfall ${inc.source_ref}`, url: incUrl },
+          problem: `Meldefrist: ${r.label} (${r.deadlineText})${r.check ? " — Einschätzung prüfen" : ""}`,
+          since: new Date(inc.aware_at).toISOString(),
+          impact: null,
+          owner: null,
+          ownerName: null,
+          action: { label: "Vorfall öffnen", url: incUrl },
+          actions: [{ label: "Vorfall öffnen", url: incUrl }, { label: "Notfallhandbuch", url: handbookUrl }],
+          kind: "frist",
+          dueAt: new Date(r.dueAt != null ? r.dueAt : inc.aware_at).toISOString(),
+        });
+      }
+    }
+    return out;
+  }
+
+  function exerciseAttentionItem(c, data, customer, url, now) {
+    if (data.scenarios.length === 0) return null; // Handbuch noch nicht in Gebrauch
+    const st = exercisesLib.exerciseStatus(data.exercises, data.scenarios, now);
+    if (st.state === "ok") return null;
+    const problem =
+      st.state === "never"
+        ? st.planned ? `Erste Notfallübung geplant am ${fmtDay(st.planned)}` : "Noch keine Notfallübung durchgeführt"
+        : st.state === "due"
+          ? `Notfallübung überfällig (zuletzt ${fmtDay(st.lastPerformed)})`
+          : `Notfallübung fällig am ${fmtDay(st.nextDue)}`;
+    const due = st.state === "never" ? st.planned : st.nextDue;
+    return {
+      id: `emergency:exercise-${c.id}`,
+      severity: st.state === "due" ? "warning" : "info",
+      module: "emergency",
+      customer,
+      object: { type: "handbook", label: `Notfallübung ${c.name}`, url },
+      problem,
+      since: st.lastPerformed ? new Date(`${st.lastPerformed}T00:00:00Z`).toISOString() : null,
+      impact: null,
+      owner: null,
+      ownerName: null,
+      action: { label: "Öffnen", url },
+      kind: "pruefung",
+      dueAt: due ? new Date(`${due}T00:00:00Z`).toISOString() : null,
+    };
+  }
 
   // doku-Geräteakte (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 4): "Im Notfallplan"
   // für ein Gerät, das hier als System geführt wird -- source_key trägt genau den Geräteakte-
@@ -293,6 +418,94 @@ function createApp() {
     }
     results.sort((a, b) => b.score - a.score);
     res.json({ results: results.slice(0, limit) });
+  });
+
+  // --- Vorfall-Modus in doku ↔ Meldepflichten (emergency-tiefe E4) ----------------------------------
+  // doku meldet einen geöffneten Vorfall an (POST), zeigt Fristen-Uhr und Meldeprotokoll (GET) und
+  // schreibt Kenntnisnahme/Einschätzung (PUT) und Meldungen (POST …/notifications). Auth wie oben
+  // (CUSTOMERS_INTERNAL_SECRET, 404 statt 403). Der Kunde kommt aus der zentralen Kennung im Pfad;
+  // ein Vorfall eines anderen Kunden ist über fremde Kennungen nicht erreichbar (404). `actor` ist
+  // der Name aus doku (dort angemeldet und mit rmm.incident berechtigt) — steht im Protokoll.
+  const internalJson = express.json({ limit: "32kb" });
+  function internalCustomer(req, res) {
+    if (!customersAuthOk(req)) {
+      res.status(404).json({ error: "Nicht gefunden" });
+      return null;
+    }
+    const row = db.prepare("SELECT * FROM customers WHERE central_id = ?").get(req.params.centralId);
+    if (!row || !isActiveCustomer(row)) {
+      res.status(404).json({ error: "Kunde nicht gefunden" });
+      return null;
+    }
+    return row;
+  }
+  function internalActor(req) {
+    const a = String((req.body && req.body.actor) || "").trim().slice(0, 120);
+    return a || "doku";
+  }
+  const SOURCES = ["doku"];
+  function internalIncident(req, res, customer) {
+    if (!SOURCES.includes(req.params.source) || !/^[\w-]{1,64}$/.test(req.params.ref)) {
+      res.status(404).json({ error: "Vorfall nicht gefunden" });
+      return null;
+    }
+    const inc = incQ.bySource.get(req.params.source, req.params.ref);
+    if (!inc || inc.customer_id !== customer.id) {
+      res.status(404).json({ error: "Vorfall nicht gefunden", unknown: !inc });
+      return null;
+    }
+    return inc;
+  }
+  const INCIDENT_PATH = "/api/internal/customers/:centralId/incidents/:source/:ref";
+
+  app.post(INCIDENT_PATH, internalJson, (req, res) => {
+    const customer = internalCustomer(req, res);
+    if (!customer) return;
+    if (!SOURCES.includes(req.params.source) || !/^[\w-]{1,64}$/.test(req.params.ref)) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = validateIncidentRegister(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const existing = incQ.bySource.get(req.params.source, req.params.ref);
+    if (existing) {
+      if (existing.customer_id !== customer.id) return res.status(409).json({ error: "Vorfall gehört zu einem anderen Kunden" });
+      return res.json(incidentView(existing, customer));
+    }
+    const actor = internalActor(req);
+    const inc = write(() => {
+      const info = incQ.insert.run(customer.id, req.params.source, req.params.ref, v.value.title, v.value.url, v.value.opened_at, v.value.opened_at, actor, Date.now(), actor);
+      logRevision(customer.id, null, `Vorfall angemeldet: ${v.value.title || req.params.ref} — Meldefristen laufen ab ${fmtStamp(v.value.opened_at)}`, { entity: "incident", entityId: Number(info.lastInsertRowid) }, actor);
+      return incQ.byIdOnly.get(Number(info.lastInsertRowid));
+    });
+    res.status(201).json(incidentView(inc, customer));
+  });
+
+  app.get(INCIDENT_PATH, (req, res) => {
+    const customer = internalCustomer(req, res);
+    if (!customer) return;
+    const inc = internalIncident(req, res, customer);
+    if (!inc) return;
+    res.json(incidentView(inc, customer));
+  });
+
+  app.put(INCIDENT_PATH, internalJson, (req, res) => {
+    const customer = internalCustomer(req, res);
+    if (!customer) return;
+    const inc = internalIncident(req, res, customer);
+    if (!inc) return;
+    const v = validateIncidentUpdate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const updated = updateIncident(inc, v.value, null, internalActor(req));
+    res.json(incidentView(updated, customer));
+  });
+
+  app.post(`${INCIDENT_PATH}/notifications`, internalJson, (req, res) => {
+    const customer = internalCustomer(req, res);
+    if (!customer) return;
+    const inc = internalIncident(req, res, customer);
+    if (!inc) return;
+    const actor = internalActor(req);
+    const r = addNotification(inc, req.body, null, actor);
+    if (r.error) return res.status(400).json({ error: r.error });
+    res.status(201).json(incidentView(incQ.byIdOnly.get(inc.id), customer));
   });
 
   // --- Kundenportal: Notfallkarte und Handbuch (Tiefe-Runde portal-inhalte, Audit A5 E3) ----------
@@ -356,6 +569,20 @@ function createApp() {
       approvedBy: row.approved_by,
       releasedAt: row.released_at,
       validUntil: meta.valid_until || null,
+      // Re-Audit S3 (niedrig): das Portal zeigte eine abgelaufene Fassung ohne Warnwort. Zustand wie
+      // in der Console (lib/reminders.js): expired | expiring | ok | missing.
+      validity: validityState(meta.valid_until || null).state,
+      // emergency-tiefe E4: Alarmierungsstufen der freigegebenen Fassung (nur festgelegte Stufen,
+      // Kette mit Rolle/Name/Telefon/Erreichbarkeit — nie E-Mail oder Notizen der Kontakte).
+      alarmLevels: (Array.isArray(snap.alarm) ? snap.alarm : [])
+        .filter((l) => l.defined)
+        .map((l) => ({
+          level: l.level,
+          label: ALARM_LEVEL_LABELS[l.level] || l.level,
+          criteria: l.criteria || "",
+          decidedBy: l.decidedBy || "",
+          chain: (l.chain || []).map((c) => ({ role: c.role || "", name: c.name || "", phone: c.phone || "", availability: c.availability || "", reachMinutes: c.reachMinutes ?? null })),
+        })),
       // Die Anrufliste der Notfallkarte -- Felder ausdrücklich gewählt, nie die ganze Zeile.
       contacts: (snap.contacts || []).map((c) => ({
         role: c.role || "", name: c.name || "", phone: c.phone || "", phoneAlt: c.phone_alt || "", availability: c.availability || "", primary: !!c.is_primary,
@@ -370,6 +597,7 @@ function createApp() {
     const { row, snap } = found;
     const stackBranding = await branding.load(row.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
+      ...pdfPartsOf(snap, row.released_at),
       customer: { name: snap.customer.name, address: snap.customer.address },
       contacts: snap.contacts || [],
       systems: snap.systems || [],
@@ -434,6 +662,19 @@ function createApp() {
       standardScenarioKinds: STANDARD_SCENARIOS.map((s) => s.kind),
       brandName: BRAND_NAME,
       customersSyncEnabled: !!customerSync,
+      // emergency-tiefe: Auswahllisten für Einstufung, Meldepflichten, Alarmierung, BIA, Übungen.
+      disclaimer: duties.DISCLAIMER,
+      nis2Classes: duties.NIS2_CLASS_LABELS,
+      dpaAuthorities: duties.DPA_AUTHORITIES,
+      triggers: duties.TRIGGER_LABELS,
+      personalData: duties.PERSONAL_DATA_LABELS,
+      significant: duties.SIGNIFICANT_LABELS,
+      outcomes: duties.OUTCOME_LABELS,
+      alarmLevels: ALARM_LEVEL_LABELS,
+      exerciseKinds: exercisesLib.EXERCISE_KIND_LABELS,
+      exerciseResults: exercisesLib.EXERCISE_RESULT_LABELS,
+      impactLabels: bia.IMPACT_LABELS,
+      impactLevels: bia.IMPACT_LEVELS,
     });
   });
 
@@ -453,9 +694,9 @@ function createApp() {
     insertRevision: db.prepare(
       "INSERT INTO revisions (customer_id, actor, summary, created_at, entity, entity_id, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     ),
-    // Inhaltliche Änderungen (nicht: PDF-Export, Freigabe selbst) seit einem Zeitpunkt.
+    // Inhaltliche Änderungen (nicht: PDF-Export, Freigabe selbst, Übungen, Vorfälle) seit einem Zeitpunkt.
     contentRevisionsSince: db.prepare(
-      "SELECT COUNT(*) AS n FROM revisions WHERE customer_id = ? AND created_at > ? AND entity IN ('customer','contact','system','scenario','meta','order','import')"
+      "SELECT COUNT(*) AS n FROM revisions WHERE customer_id = ? AND created_at > ? AND entity IN ('customer','contact','system','scenario','meta','order','import','profile','duty','alarm','process')"
     ),
     latestRelease: db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ? ORDER BY version_no DESC, id DESC LIMIT 1"),
     releases: db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ? ORDER BY version_no DESC, id DESC"),
@@ -468,20 +709,17 @@ function createApp() {
     ),
   };
 
+  const content = createContentLoader(db);
   function contactRow(r) {
     return { ...r, is_primary: !!r.is_primary };
   }
   function metaRow(customerId) {
-    const row = q.meta.get(customerId);
-    return row || { customer_id: customerId, version: "1.0", valid_until: null, approved_by: "", last_reviewed_at: null, storage_note: "", custom_intro: "" };
+    return content.meta(customerId);
   }
+  // Ganzer Inhalt (lib/content.js) plus Freigabestatus. Seit emergency-tiefe auch Einstufung,
+  // Meldepflichten, Alarmierung, Geschäftsprozesse und Übungen.
   function loadAll(customerId) {
-    const data = {
-      contacts: q.contacts.all(customerId).map(contactRow),
-      systems: q.systems.all(customerId),
-      scenarios: q.scenarios.all(customerId),
-      meta: metaRow(customerId),
-    };
+    const data = content.load(customerId);
     data.release = releaseInfo(customerId, data);
     return data;
   }
@@ -494,8 +732,10 @@ function createApp() {
   }
   // Protokollzeile mit altem und neuem Stand (E2): `entity` ordnet sie ein (contact/system/scenario/
   // meta/customer/order/import/release/export), before/after sind die geänderten Felder.
-  function logRevision(customerId, req, summary, { entity = "", entityId = null, before = null, after = null } = {}) {
-    const actor = req ? actorOf(req) : "System";
+  // actorOverride: Name aus einem internen Aufruf (doku-Vorfall-Modus), dort gibt es keinen
+  // Authentik-Kopf dieser App.
+  function logRevision(customerId, req, summary, { entity = "", entityId = null, before = null, after = null } = {}, actorOverride = null) {
+    const actor = actorOverride || (req ? actorOf(req) : "System");
     q.insertRevision.run(
       customerId, actor, summary, Date.now(), entity, entityId,
       before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after)
@@ -526,6 +766,7 @@ function createApp() {
     return { id: r.id, actor: r.actor, summary: r.summary, created_at: r.created_at, entity: r.entity || "", before: parse(r.before_json), after: parse(r.after_json) };
   }
   const CUSTOMER_FIELDS = ["name", "address", "notes"];
+  const SYSTEM_LOG_FIELDS = [...releases.SYSTEM_FIELDS, "backup_interval_hours"];
   const META_LOG_FIELDS = ["version", "valid_until", "approved_by", "last_reviewed_at", "storage_note", "custom_intro"];
   // Jede Änderung besteht aus dem Schreibvorgang plus der Protokollzeile; beides in EINER Transaktion,
   // damit nie eine Änderung ohne Protokoll (oder ein Protokoll ohne Änderung) stehen bleibt.
@@ -563,6 +804,115 @@ function createApp() {
   }
   function quoted(name) {
     return `„${name}“`;
+  }
+  function fmtStamp(ts) {
+    return new Date(ts).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" });
+  }
+
+  // --- Vorfälle: Fristen-Uhr und Meldeprotokoll (emergency-tiefe E4) ------------------------------
+  const incQ = {
+    bySource: db.prepare("SELECT * FROM incidents WHERE source = ? AND source_ref = ?"),
+    byIdOnly: db.prepare("SELECT * FROM incidents WHERE id = ?"),
+    byId: db.prepare("SELECT * FROM incidents WHERE id = ? AND customer_id = ?"),
+    list: db.prepare("SELECT * FROM incidents WHERE customer_id = ? ORDER BY aware_at DESC, id DESC LIMIT 100"),
+    recentForCustomer: db.prepare("SELECT * FROM incidents WHERE customer_id = ? AND aware_at > ? ORDER BY aware_at"),
+    insert: db.prepare(
+      `INSERT INTO incidents (customer_id, source, source_ref, title, url, opened_at, aware_at, aware_set_by, created_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+    notifications: db.prepare("SELECT * FROM incident_notifications WHERE incident_id = ? ORDER BY reported_at DESC, id DESC"),
+    insertNotification: db.prepare(
+      `INSERT INTO incident_notifications (incident_id, duty_key, outcome, recipient, channel, reference, note, reported_at, reported_by, created_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+  };
+  const INCIDENT_FIELDS = ["aware_at", "personal_data", "significant"];
+
+  function customerUrl(c) {
+    return c.central_id ? `${PUBLIC_BASE_URL}/#/kunden?customer=${encodeURIComponent(c.central_id)}` : `${PUBLIC_BASE_URL}/#/kunden/${c.id}`;
+  }
+  // Alles, was doku und die eigene Oberfläche zu einem Vorfall zeigen.
+  function incidentView(inc, customer, now = Date.now()) {
+    const data = content.load(customer.id);
+    const notes = incQ.notifications.all(inc.id);
+    const clock = duties.dutyClock({ incident: inc, duties: data.duties, notifications: notes, profile: data.profile, now });
+    const labelOf = new Map(duties.effectiveDuties(data.duties).map((d) => [d.key, d.label]));
+    return {
+      disclaimer: duties.DISCLAIMER,
+      handbookUrl: customerUrl(customer),
+      profile: duties.profileSummary(data.profile),
+      incident: {
+        id: inc.id,
+        source: inc.source,
+        ref: inc.source_ref,
+        title: inc.title,
+        url: inc.url,
+        openedAt: inc.opened_at,
+        awareAt: inc.aware_at,
+        awareSetBy: inc.aware_set_by,
+        awareSetAt: inc.aware_set_at,
+        personalData: inc.personal_data,
+        significant: inc.significant,
+      },
+      clock,
+      log: notes.map((n) => ({
+        id: n.id,
+        dutyKey: n.duty_key,
+        dutyLabel: labelOf.get(n.duty_key) || n.duty_key,
+        outcome: n.outcome,
+        outcomeLabel: duties.OUTCOME_LABELS[n.outcome] || n.outcome,
+        recipient: n.recipient,
+        channel: n.channel,
+        reference: n.reference,
+        note: n.note,
+        reportedAt: n.reported_at,
+        reportedBy: n.reported_by,
+        createdAt: n.created_at,
+        createdBy: n.created_by,
+      })),
+      // Nur Pflichten, die in diesem Vorfall zählen, sind im Meldeprotokoll auswählbar.
+      loggable: clock.rows.map((r) => ({ key: r.key, label: r.label, recipient: r.recipient, channel: r.channel })),
+      labels: { personalData: duties.PERSONAL_DATA_LABELS, significant: duties.SIGNIFICANT_LABELS, outcomes: duties.OUTCOME_LABELS },
+    };
+  }
+  function updateIncident(inc, value, req, actorOverride = null) {
+    return write(() => {
+      const next = { ...inc, ...value };
+      const awareChanged = value.aware_at != null && value.aware_at !== inc.aware_at;
+      db.prepare(
+        `UPDATE incidents SET aware_at = ?, personal_data = ?, significant = ?${awareChanged ? ", aware_set_by = ?, aware_set_at = ?" : ""} WHERE id = ?`
+      ).run(...[next.aware_at, next.personal_data, next.significant, ...(awareChanged ? [actorOverride || actorOf(req), Date.now()] : []), inc.id]);
+      const diff = diffFields(inc, next, INCIDENT_FIELDS);
+      if (diff.before && Object.keys(diff.before).length) {
+        const parts = [];
+        if (awareChanged) parts.push(`Kenntnisnahme ${fmtStamp(next.aware_at)}`);
+        if (next.personal_data !== inc.personal_data) parts.push(`personenbezogene Daten: ${duties.PERSONAL_DATA_LABELS[next.personal_data]}`);
+        if (next.significant !== inc.significant) parts.push(`erheblich (NIS2): ${duties.SIGNIFICANT_LABELS[next.significant]}`);
+        logRevision(inc.customer_id, req, `Vorfall ${inc.title || inc.source_ref}: ${parts.join(", ")}`, { entity: "incident", entityId: inc.id, ...diff }, actorOverride);
+      }
+      return incQ.byIdOnly.get(inc.id);
+    });
+  }
+  function addNotification(inc, body, req, actorOverride = null) {
+    const data = content.load(inc.customer_id);
+    const keys = duties.effectiveDuties(data.duties).map((d) => d.key);
+    const v = validateNotification(body, keys);
+    if (v.error) return v;
+    const actor = actorOverride || actorOf(req);
+    const n = v.value;
+    write(() => {
+      const info = incQ.insertNotification.run(inc.id, n.duty_key, n.outcome, n.recipient, n.channel, n.reference, n.note, n.reported_at, n.reported_by || actor, Date.now(), actor);
+      const label = (duties.effectiveDuties(data.duties).find((d) => d.key === n.duty_key) || {}).label || n.duty_key;
+      logRevision(
+        inc.customer_id, req,
+        n.outcome === "gemeldet"
+          ? `Vorfall ${inc.title || inc.source_ref}: ${label} gemeldet an ${n.recipient} am ${fmtStamp(n.reported_at)}${n.reference ? ` (Az. ${n.reference})` : ""}`
+          : `Vorfall ${inc.title || inc.source_ref}: ${label} nicht erforderlich — ${n.note}`,
+        { entity: "incident", entityId: inc.id, after: { meldung: Number(info.lastInsertRowid), pflicht: n.duty_key, ergebnis: n.outcome } },
+        actorOverride
+      );
+    });
+    return { ok: true };
   }
 
   // --- Kunden ---------------------------------------------------------------------------------
@@ -773,11 +1123,11 @@ function createApp() {
       }
       const info = db
         .prepare(
-          `INSERT INTO systems (customer_id, name, kind, criticality, location, depends_on, restart_order, recovery_steps, rto_hours, rpo_hours, backup_location, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO systems (customer_id, name, kind, criticality, location, depends_on, restart_order, recovery_steps, rto_hours, rpo_hours, backup_location, notes, backup_interval_hours)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(req.customer.id, s.name, s.kind, s.criticality, s.location, s.depends_on, s.restart_order, s.recovery_steps, s.rto_hours, s.rpo_hours, s.backup_location, s.notes);
-      logRevision(req.customer.id, req, `System ${quoted(s.name)} angelegt`, { entity: "system", entityId: Number(info.lastInsertRowid), ...diffFields(null, s, releases.SYSTEM_FIELDS) });
+        .run(req.customer.id, s.name, s.kind, s.criticality, s.location, s.depends_on, s.restart_order, s.recovery_steps, s.rto_hours, s.rpo_hours, s.backup_location, s.notes, s.backup_interval_hours);
+      logRevision(req.customer.id, req, `System ${quoted(s.name)} angelegt`, { entity: "system", entityId: Number(info.lastInsertRowid), ...diffFields(null, s, SYSTEM_LOG_FIELDS) });
       return Number(info.lastInsertRowid);
     });
     res.status(201).json({ id });
@@ -790,9 +1140,9 @@ function createApp() {
     if (req.body == null || req.body.restart_order == null || req.body.restart_order === "") s.restart_order = req.child.restart_order;
     write(() => {
       db.prepare(
-        `UPDATE systems SET name = ?, kind = ?, criticality = ?, location = ?, depends_on = ?, restart_order = ?, recovery_steps = ?, rto_hours = ?, rpo_hours = ?, backup_location = ?, notes = ? WHERE id = ?`
-      ).run(s.name, s.kind, s.criticality, s.location, s.depends_on, s.restart_order, s.recovery_steps, s.rto_hours, s.rpo_hours, s.backup_location, s.notes, req.child.id);
-      logRevision(req.customer.id, req, `System ${quoted(s.name)} geändert`, { entity: "system", entityId: req.child.id, ...diffFields(req.child, s, [...releases.SYSTEM_FIELDS, "restart_order"]) });
+        `UPDATE systems SET name = ?, kind = ?, criticality = ?, location = ?, depends_on = ?, restart_order = ?, recovery_steps = ?, rto_hours = ?, rpo_hours = ?, backup_location = ?, notes = ?, backup_interval_hours = ? WHERE id = ?`
+      ).run(s.name, s.kind, s.criticality, s.location, s.depends_on, s.restart_order, s.recovery_steps, s.rto_hours, s.rpo_hours, s.backup_location, s.notes, s.backup_interval_hours, req.child.id);
+      logRevision(req.customer.id, req, `System ${quoted(s.name)} geändert`, { entity: "system", entityId: req.child.id, ...diffFields(req.child, s, [...SYSTEM_LOG_FIELDS, "restart_order"]) });
     });
     res.json({ ok: true });
   });
@@ -800,7 +1150,7 @@ function createApp() {
   app.delete("/api/customers/:id/systems/:sid", loadCustomer, childOf(q.system, "sid", "System"), (req, res) => {
     write(() => {
       db.prepare("DELETE FROM systems WHERE id = ?").run(req.child.id);
-      logRevision(req.customer.id, req, `System ${quoted(req.child.name)} gelöscht`, { entity: "system", entityId: req.child.id, ...diffFields(req.child, null, releases.SYSTEM_FIELDS) });
+      logRevision(req.customer.id, req, `System ${quoted(req.child.name)} gelöscht`, { entity: "system", entityId: req.child.id, ...diffFields(req.child, null, SYSTEM_LOG_FIELDS) });
     });
     res.json({ ok: true });
   });
@@ -892,6 +1242,428 @@ function createApp() {
       logRevision(req.customer.id, req, `Handbuch-Angaben geändert (Version ${m.version})`, { entity: "meta", ...diffFields(before, m, META_LOG_FIELDS) });
     });
     res.json({ ok: true });
+  });
+
+  // --- Einstufung und Meldepflicht-Matrix (emergency-tiefe E4) ------------------------------------
+  const PROFILE_LOG_FIELDS = releases.PROFILE_FIELDS;
+  const DUTY_LOG_FIELDS = ["label", "recipient", "legal_basis", "deadline_hours", "deadline_rule", "trigger", "channel", "notes", "active"];
+  const dutyQ = {
+    list: db.prepare("SELECT * FROM notification_duties WHERE customer_id = ? ORDER BY order_index ASC, id ASC"),
+    one: db.prepare("SELECT * FROM notification_duties WHERE id = ? AND customer_id = ?"),
+    insert: db.prepare(
+      `INSERT INTO notification_duties (customer_id, key, label, recipient, legal_basis, deadline_hours, deadline_rule, trigger_kind, channel, notes, active, order_index)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+  };
+  function dutiesPayload(customerId) {
+    const d = content.load(customerId);
+    return {
+      disclaimer: duties.DISCLAIMER,
+      profile: d.profile,
+      summary: duties.profileSummary(d.profile),
+      matrix: duties.dutyMatrix(d.profile, d.duties),
+      customMatrix: d.duties.length > 0,
+      duties: d.duties,
+    };
+  }
+
+  app.get("/api/customers/:id/profile", loadCustomer, (req, res) => {
+    res.json(dutiesPayload(req.customer.id));
+  });
+
+  app.put("/api/customers/:id/profile", loadCustomer, (req, res) => {
+    const v = validateProfile(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const p = v.value;
+    write(() => {
+      const before = content.load(req.customer.id).profile;
+      if (before) {
+        db.prepare(
+          `UPDATE notification_profile SET nis2_class = ?, kritis = ?, dpa_state = ?, dpa_contact = ?, insurer = ?, insurance_policy = ?, insurance_hotline = ?,
+             insurance_deadline_hours = ?, notes = ?, updated_at = ?, updated_by = ? WHERE id = ?`
+        ).run(p.nis2_class, p.kritis, p.dpa_state, p.dpa_contact, p.insurer, p.insurance_policy, p.insurance_hotline, p.insurance_deadline_hours, p.notes, Date.now(), actorOf(req), before.id);
+      } else {
+        db.prepare(
+          `INSERT INTO notification_profile (customer_id, nis2_class, kritis, dpa_state, dpa_contact, insurer, insurance_policy, insurance_hotline, insurance_deadline_hours, notes, updated_at, updated_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(req.customer.id, p.nis2_class, p.kritis, p.dpa_state, p.dpa_contact, p.insurer, p.insurance_policy, p.insurance_hotline, p.insurance_deadline_hours, p.notes, Date.now(), actorOf(req));
+      }
+      logRevision(req.customer.id, req, `Einstufung Meldepflichten geändert (NIS2: ${duties.NIS2_CLASS_LABELS[p.nis2_class]}${p.kritis ? ", KRITIS" : ""})`, { entity: "profile", ...diffFields(before, p, PROFILE_LOG_FIELDS) });
+    });
+    res.json(dutiesPayload(req.customer.id));
+  });
+
+  // Standard-Matrix übernehmen (idempotent): legt nur Pflichten an, deren Kennung noch fehlt.
+  app.post("/api/customers/:id/duties/from-standard", loadCustomer, (req, res) => {
+    const created = write(() => {
+      const existing = new Set(dutyQ.list.all(req.customer.id).map((d) => d.key));
+      let next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM notification_duties WHERE customer_id = ?").get(req.customer.id).n;
+      const keys = [];
+      for (const d of duties.STANDARD_DUTIES) {
+        if (existing.has(d.key)) continue;
+        dutyQ.insert.run(req.customer.id, d.key, d.label, d.recipient, d.legal_basis, d.deadline_hours, d.deadline_rule, d.trigger, d.channel, d.notes, 1, next++);
+        keys.push(d.key);
+      }
+      if (keys.length) logRevision(req.customer.id, req, `Standard-Meldepflichten übernommen (${keys.length})`, { entity: "duty", after: { pflichten: keys } });
+      return keys;
+    });
+    res.status(created.length ? 201 : 200).json({ created: created.length, ...dutiesPayload(req.customer.id) });
+  });
+
+  app.post("/api/customers/:id/duties", loadCustomer, (req, res) => {
+    const v = validateDuty(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const d = v.value;
+    write(() => {
+      const next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM notification_duties WHERE customer_id = ?").get(req.customer.id).n;
+      const key = `eigene-${crypto.randomBytes(4).toString("hex")}`;
+      const info = dutyQ.insert.run(req.customer.id, key, d.label, d.recipient, d.legal_basis, d.deadline_hours, d.deadline_rule, d.trigger, d.channel, d.notes, d.active, next);
+      logRevision(req.customer.id, req, `Meldepflicht ${quoted(d.label)} angelegt`, { entity: "duty", entityId: Number(info.lastInsertRowid), ...diffFields(null, d, DUTY_LOG_FIELDS) });
+    });
+    res.status(201).json(dutiesPayload(req.customer.id));
+  });
+
+  function loadDuty(req, res, next) {
+    const id = Number(req.params.did);
+    const row = Number.isInteger(id) ? dutyQ.one.get(id, req.customer.id) : null;
+    if (!row) return res.status(404).json({ error: "Meldepflicht nicht gefunden" });
+    req.child = { ...row, trigger: row.trigger_kind };
+    next();
+  }
+
+  app.put("/api/customers/:id/duties/:did", loadCustomer, loadDuty, (req, res) => {
+    const v = validateDuty(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const d = v.value;
+    write(() => {
+      db.prepare(
+        `UPDATE notification_duties SET label = ?, recipient = ?, legal_basis = ?, deadline_hours = ?, deadline_rule = ?, trigger_kind = ?, channel = ?, notes = ?, active = ? WHERE id = ?`
+      ).run(d.label, d.recipient, d.legal_basis, d.deadline_hours, d.deadline_rule, d.trigger, d.channel, d.notes, d.active, req.child.id);
+      logRevision(req.customer.id, req, `Meldepflicht ${quoted(d.label)} geändert`, { entity: "duty", entityId: req.child.id, ...diffFields(req.child, d, DUTY_LOG_FIELDS) });
+    });
+    res.json(dutiesPayload(req.customer.id));
+  });
+
+  app.delete("/api/customers/:id/duties/:did", loadCustomer, loadDuty, (req, res) => {
+    write(() => {
+      db.prepare("DELETE FROM notification_duties WHERE id = ?").run(req.child.id);
+      logRevision(req.customer.id, req, `Meldepflicht ${quoted(req.child.label)} gelöscht`, { entity: "duty", entityId: req.child.id, ...diffFields(req.child, null, DUTY_LOG_FIELDS) });
+    });
+    res.json(dutiesPayload(req.customer.id));
+  });
+
+  // --- Alarmierungsstufen (emergency-tiefe E4) --------------------------------------------------------
+  function alarmPayload(customerId) {
+    const d = content.load(customerId);
+    return { levels: d.alarm, labels: ALARM_LEVEL_LABELS, defaults: DEFAULT_ALARM_LEVELS };
+  }
+  function alarmLogValue(level) {
+    if (!level) return null;
+    return {
+      kriterien: level.criteria || null,
+      entscheidung: level.decidedBy || null,
+      massnahmen: level.actions || null,
+      kette: level.chain.map((c) => `${c.name}${c.reachMinutes != null ? ` (${c.reachMinutes} min)` : ""}`),
+    };
+  }
+
+  app.get("/api/customers/:id/alarm", loadCustomer, (req, res) => {
+    res.json(alarmPayload(req.customer.id));
+  });
+
+  // Vorlagen für nicht festgelegte Stufen (idempotent, Kette bleibt leer — die kennt nur der Kunde).
+  app.post("/api/customers/:id/alarm/from-template", loadCustomer, (req, res) => {
+    const created = write(() => {
+      const have = new Set(content.load(req.customer.id).alarmLevels.map((l) => l.level));
+      const levels = [];
+      for (const key of ALARM_LEVELS) {
+        if (have.has(key)) continue;
+        const t = DEFAULT_ALARM_LEVELS[key];
+        db.prepare("INSERT INTO alarm_levels (customer_id, level, criteria, decided_by, actions) VALUES (?, ?, ?, ?, ?)").run(req.customer.id, key, t.criteria, t.decided_by, t.actions);
+        levels.push(ALARM_LEVEL_LABELS[key]);
+      }
+      if (levels.length) logRevision(req.customer.id, req, `Alarmierungsstufen aus Vorlage angelegt (${levels.join(", ")})`, { entity: "alarm", after: { stufen: levels } });
+      return levels;
+    });
+    res.status(created.length ? 201 : 200).json({ created: created.length, ...alarmPayload(req.customer.id) });
+  });
+
+  app.put("/api/customers/:id/alarm/:level", loadCustomer, (req, res) => {
+    const level = String(req.params.level);
+    if (!ALARM_LEVELS.includes(level)) return res.status(404).json({ error: "Stufe nicht gefunden" });
+    const contactIds = q.contacts.all(req.customer.id).map((c) => c.id);
+    const v = validateAlarmLevel(req.body, contactIds);
+    if (v.error) return res.status(400).json({ error: v.error });
+    write(() => {
+      const before = content.load(req.customer.id).alarm.find((l) => l.level === level);
+      db.prepare("DELETE FROM alarm_levels WHERE customer_id = ? AND level = ?").run(req.customer.id, level);
+      db.prepare("DELETE FROM alarm_chain WHERE customer_id = ? AND level = ?").run(req.customer.id, level);
+      db.prepare("INSERT INTO alarm_levels (customer_id, level, criteria, decided_by, actions) VALUES (?, ?, ?, ?, ?)").run(req.customer.id, level, v.value.criteria, v.value.decided_by, v.value.actions);
+      const ins = db.prepare("INSERT INTO alarm_chain (customer_id, level, contact_id, order_index, reach_minutes, note) VALUES (?, ?, ?, ?, ?, ?)");
+      v.value.chain.forEach((c, i) => ins.run(req.customer.id, level, c.contactId, i, c.reachMinutes, c.note));
+      const after = content.load(req.customer.id).alarm.find((l) => l.level === level);
+      const d = diffFields(before && before.defined ? alarmLogValue(before) : null, alarmLogValue(after), ["kriterien", "entscheidung", "massnahmen", "kette"]);
+      logRevision(req.customer.id, req, `Alarmierungsstufe ${quoted(ALARM_LEVEL_LABELS[level])} geändert`, { entity: "alarm", ...d });
+    });
+    res.json(alarmPayload(req.customer.id));
+  });
+
+  // --- Geschäftsprozesse / BIA light (emergency-tiefe E5) --------------------------------------------
+  const processQ = {
+    one: db.prepare("SELECT * FROM processes WHERE id = ? AND customer_id = ?"),
+    insert: db.prepare(
+      `INSERT INTO processes (customer_id, name, owner_contact_id, criticality, mtpd_hours, rto_target_hours, rpo_target_hours, emergency_operation,
+         impact_finance, impact_legal, impact_reputation, impact_operations, notes, order_index)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+    update: db.prepare(
+      `UPDATE processes SET name = ?, owner_contact_id = ?, criticality = ?, mtpd_hours = ?, rto_target_hours = ?, rpo_target_hours = ?, emergency_operation = ?,
+         impact_finance = ?, impact_legal = ?, impact_reputation = ?, impact_operations = ?, notes = ? WHERE id = ?`
+    ),
+    linksOf: db.prepare("SELECT system_id FROM process_systems WHERE process_id = ? ORDER BY system_id"),
+    link: db.prepare("INSERT OR IGNORE INTO process_systems (process_id, system_id) VALUES (?, ?)"),
+    unlinkAll: db.prepare("DELETE FROM process_systems WHERE process_id = ?"),
+  };
+  const PROCESS_LOG_FIELDS = [...bia.PROCESS_FIELDS, "systeme"];
+  function processLogValue(p, systemNames) {
+    return p ? { ...p, systeme: systemNames } : null;
+  }
+  function processesPayload(customerId) {
+    const d = content.load(customerId);
+    const findings = bia.biaFindings({ processes: d.processes, links: d.processLinks, systems: d.systems });
+    const suggestion = bia.suggestRestartOrder({ processes: d.processes, links: d.processLinks, systems: d.systems });
+    return {
+      processes: d.processes.map((p) => ({ ...p, systemIds: d.processLinks.filter((l) => l.process_id === p.id).map((l) => l.system_id) })),
+      findings,
+      suggestion,
+      impactLabels: bia.IMPACT_LABELS,
+      impactLevels: bia.IMPACT_LEVELS,
+    };
+  }
+  function systemNamesOf(customerId, ids) {
+    const byId = new Map(q.systems.all(customerId).map((s) => [s.id, s.name]));
+    return ids.map((id) => byId.get(id)).filter(Boolean);
+  }
+  function processRefs(customerId) {
+    return { contactIds: q.contacts.all(customerId).map((c) => c.id), systemIds: q.systems.all(customerId).map((s) => s.id) };
+  }
+
+  app.get("/api/customers/:id/processes", loadCustomer, (req, res) => {
+    res.json(processesPayload(req.customer.id));
+  });
+
+  app.post("/api/customers/:id/processes", loadCustomer, (req, res) => {
+    const v = validateProcess(req.body, processRefs(req.customer.id));
+    if (v.error) return res.status(400).json({ error: v.error });
+    const p = v.value;
+    const id = write(() => {
+      const next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM processes WHERE customer_id = ?").get(req.customer.id).n;
+      const info = processQ.insert.run(req.customer.id, p.name, p.owner_contact_id, p.criticality, p.mtpd_hours, p.rto_target_hours, p.rpo_target_hours, p.emergency_operation,
+        p.impact_finance, p.impact_legal, p.impact_reputation, p.impact_operations, p.notes, next);
+      const newId = Number(info.lastInsertRowid);
+      for (const sid of p.systemIds) processQ.link.run(newId, sid);
+      logRevision(req.customer.id, req, `Geschäftsprozess ${quoted(p.name)} angelegt`, { entity: "process", entityId: newId, ...diffFields(null, processLogValue(p, systemNamesOf(req.customer.id, p.systemIds)), PROCESS_LOG_FIELDS) });
+      return newId;
+    });
+    res.status(201).json({ id, ...processesPayload(req.customer.id) });
+  });
+
+  app.put("/api/customers/:id/processes/:pid", loadCustomer, childOf(processQ.one, "pid", "Geschäftsprozess"), (req, res) => {
+    const v = validateProcess(req.body, processRefs(req.customer.id));
+    if (v.error) return res.status(400).json({ error: v.error });
+    const p = v.value;
+    write(() => {
+      const beforeIds = processQ.linksOf.all(req.child.id).map((r) => r.system_id);
+      processQ.update.run(p.name, p.owner_contact_id, p.criticality, p.mtpd_hours, p.rto_target_hours, p.rpo_target_hours, p.emergency_operation,
+        p.impact_finance, p.impact_legal, p.impact_reputation, p.impact_operations, p.notes, req.child.id);
+      processQ.unlinkAll.run(req.child.id);
+      for (const sid of p.systemIds) processQ.link.run(req.child.id, sid);
+      logRevision(req.customer.id, req, `Geschäftsprozess ${quoted(p.name)} geändert`, {
+        entity: "process",
+        entityId: req.child.id,
+        ...diffFields(processLogValue(req.child, systemNamesOf(req.customer.id, beforeIds)), processLogValue(p, systemNamesOf(req.customer.id, p.systemIds)), PROCESS_LOG_FIELDS),
+      });
+    });
+    res.json(processesPayload(req.customer.id));
+  });
+
+  app.delete("/api/customers/:id/processes/:pid", loadCustomer, childOf(processQ.one, "pid", "Geschäftsprozess"), (req, res) => {
+    write(() => {
+      const ids = processQ.linksOf.all(req.child.id).map((r) => r.system_id);
+      db.prepare("DELETE FROM processes WHERE id = ?").run(req.child.id);
+      logRevision(req.customer.id, req, `Geschäftsprozess ${quoted(req.child.name)} gelöscht`, { entity: "process", entityId: req.child.id, ...diffFields(processLogValue(req.child, systemNamesOf(req.customer.id, ids)), null, PROCESS_LOG_FIELDS) });
+    });
+    res.json(processesPayload(req.customer.id));
+  });
+
+  app.patch("/api/customers/:id/processes/order", loadCustomer, reorder({ table: "processes", column: "order_index", label: "Geschäftsprozesse" }));
+
+  // --- Übungen mit Nachweis (emergency-tiefe E6) -----------------------------------------------------
+  const runbooks = createRunbooksClient({ baseUrl: RUNBOOKS_URL, secret: CUSTOMERS_INTERNAL_SECRET });
+  const RUN_FINAL = ["erledigt", "abgebrochen"];
+  const RUN_REFRESH_MS = 60 * 1000;
+  const exerciseQ = {
+    one: db.prepare("SELECT * FROM exercises WHERE id = ? AND customer_id = ?"),
+    insert: db.prepare(
+      `INSERT INTO exercises (customer_id, scenario_id, kind, title, planned_on, performed_on, participants, result, findings, measures, measures_due, measures_done, created_at, created_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+    update: db.prepare(
+      `UPDATE exercises SET scenario_id = ?, kind = ?, title = ?, planned_on = ?, performed_on = ?, participants = ?, result = ?, findings = ?, measures = ?,
+         measures_due = ?, measures_done = ?, updated_at = ? WHERE id = ?`
+    ),
+    setRun: db.prepare("UPDATE exercises SET run_id = ?, run_url = ?, run_status = ?, run_progress = ?, run_checked_at = ? WHERE id = ?"),
+    runState: db.prepare("UPDATE exercises SET run_status = ?, run_progress = ?, run_checked_at = ? WHERE id = ?"),
+  };
+  const EXERCISE_LOG_FIELDS = ["kind", "title", "scenario_id", "planned_on", "performed_on", "participants", "result", "findings", "measures", "measures_due", "measures_done"];
+
+  // Stand verknüpfter runbooks-Durchläufe nachziehen (höchstens einmal je Minute, kurzes Zeitlimit,
+  // Fehler still — die Liste darf nie auf runbooks warten).
+  async function refreshRuns(rows) {
+    if (!runbooks.enabled) return;
+    const now = Date.now();
+    const stale = rows.filter((e) => e.run_id && !RUN_FINAL.includes(e.run_status) && (!e.run_checked_at || now - e.run_checked_at > RUN_REFRESH_MS));
+    await Promise.allSettled(
+      stale.slice(0, 10).map(async (e) => {
+        const s = await runbooks.runSummary(e.run_id);
+        if (!s) {
+          exerciseQ.runState.run("nicht_gefunden", null, now, e.id);
+          return;
+        }
+        exerciseQ.runState.run(String(s.status || ""), Number.isFinite(Number(s.progress)) ? Number(s.progress) : null, now, e.id);
+      })
+    );
+  }
+  async function exercisesPayload(customer) {
+    await refreshRuns(content.load(customer.id).exercises);
+    const d = content.load(customer.id);
+    return {
+      exercises: d.exercises,
+      status: exercisesLib.exerciseStatus(d.exercises, d.scenarios),
+      kinds: exercisesLib.EXERCISE_KIND_LABELS,
+      results: exercisesLib.EXERCISE_RESULT_LABELS,
+      runbooksAvailable: runbooks.enabled && !!customer.central_id,
+    };
+  }
+
+  app.get("/api/customers/:id/exercises", loadCustomer, async (req, res) => {
+    res.json(await exercisesPayload(req.customer));
+  });
+
+  app.post("/api/customers/:id/exercises", loadCustomer, async (req, res) => {
+    const v = validateExercise(req.body, { scenarioIds: q.scenarios.all(req.customer.id).map((s) => s.id) });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const e = v.value;
+    const now = Date.now();
+    write(() => {
+      const info = exerciseQ.insert.run(req.customer.id, e.scenario_id, e.kind, e.title, e.planned_on, e.performed_on, e.participants, e.result, e.findings, e.measures, e.measures_due, e.measures_done, now, actorOf(req), now);
+      logRevision(req.customer.id, req, `Übung ${quoted(e.title)} ${e.performed_on ? `durchgeführt am ${fmtDay(e.performed_on)}` : `geplant für ${fmtDay(e.planned_on)}`}`, { entity: "exercise", entityId: Number(info.lastInsertRowid), ...diffFields(null, e, EXERCISE_LOG_FIELDS) });
+    });
+    res.status(201).json(await exercisesPayload(req.customer));
+  });
+
+  app.put("/api/customers/:id/exercises/:eid", loadCustomer, childOf(exerciseQ.one, "eid", "Übung"), async (req, res) => {
+    const v = validateExercise(req.body, { scenarioIds: q.scenarios.all(req.customer.id).map((s) => s.id) });
+    if (v.error) return res.status(400).json({ error: v.error });
+    const e = v.value;
+    write(() => {
+      exerciseQ.update.run(e.scenario_id, e.kind, e.title, e.planned_on, e.performed_on, e.participants, e.result, e.findings, e.measures, e.measures_due, e.measures_done, Date.now(), req.child.id);
+      logRevision(req.customer.id, req, `Übung ${quoted(e.title)} geändert`, { entity: "exercise", entityId: req.child.id, ...diffFields(req.child, e, EXERCISE_LOG_FIELDS) });
+    });
+    res.json(await exercisesPayload(req.customer));
+  });
+
+  app.delete("/api/customers/:id/exercises/:eid", loadCustomer, childOf(exerciseQ.one, "eid", "Übung"), async (req, res) => {
+    write(() => {
+      db.prepare("DELETE FROM exercises WHERE id = ?").run(req.child.id);
+      logRevision(req.customer.id, req, `Übung ${quoted(req.child.title)} gelöscht`, { entity: "exercise", entityId: req.child.id, ...diffFields(req.child, null, EXERCISE_LOG_FIELDS) });
+    });
+    res.json(await exercisesPayload(req.customer));
+  });
+
+  // Vorlagen „Notfallübung …“ aus runbooks (für den Knopf „Als Durchlauf starten“).
+  app.get("/api/exercise-templates", async (req, res) => {
+    if (!runbooks.enabled) return res.json({ available: false, templates: [] });
+    try {
+      res.json({ available: true, templates: await runbooks.templates() });
+    } catch (err) {
+      res.json({ available: false, templates: [], error: err.message });
+    }
+  });
+
+  // Übung als runbooks-Durchlauf starten — nur auf Klick, verknüpft beide Seiten (Rückverweis im
+  // Durchlauf auf die Übung, Durchlauf-Link an der Übung).
+  app.post("/api/customers/:id/exercises/:eid/run", loadCustomer, childOf(exerciseQ.one, "eid", "Übung"), async (req, res) => {
+    if (!req.customer.central_id || !runbooks.enabled) return res.status(409).json({ error: "Prozesse (runbooks) sind für diesen Kunden nicht angebunden" });
+    if (req.child.run_id) return res.status(409).json({ error: "Für diese Übung läuft schon ein Durchlauf" });
+    const templateId = Number(req.body && req.body.templateId);
+    if (!Number.isInteger(templateId) || templateId <= 0) return res.status(400).json({ error: "Vorlage erforderlich" });
+    let run;
+    try {
+      run = await runbooks.startRun({
+        templateId,
+        customerCentralId: req.customer.central_id,
+        title: `${exercisesLib.EXERCISE_KIND_LABELS[req.child.kind] || "Übung"}: ${req.child.title}`,
+        exerciseUrl: customerUrl(req.customer),
+        requestedBy: actorOf(req),
+        dueOn: req.child.planned_on || null,
+      });
+    } catch (err) {
+      if (err instanceof RunbooksUnavailableError) return res.status(503).json({ error: err.message });
+      return res.status(err.status === 400 ? 400 : 502).json({ error: err.message });
+    }
+    if (!run || !run.runId) return res.status(404).json({ error: "Kunde oder Vorlage in runbooks nicht gefunden" });
+    write(() => {
+      exerciseQ.setRun.run(run.runId, String(run.url || ""), String(run.status || "offen"), Number.isFinite(Number(run.progress)) ? Number(run.progress) : null, Date.now(), req.child.id);
+      logRevision(req.customer.id, req, `Übung ${quoted(req.child.title)} als Durchlauf in runbooks gestartet`, { entity: "exercise", entityId: req.child.id, after: { durchlauf: run.url || run.runId } });
+    });
+    res.status(201).json(await exercisesPayload(req.customer));
+  });
+
+  // --- Vorfälle in der eigenen Oberfläche (emergency-tiefe E4) ---------------------------------------
+  // Dieselbe Fristen-Uhr wie im doku-Vorfall-Modus. Vorfälle ohne RMM-Gerät (Anruf, Phishing-Meldung,
+  // verlorenes Notebook) lassen sich hier direkt erfassen (Quelle „manuell“).
+  app.get("/api/customers/:id/incidents", loadCustomer, (req, res) => {
+    const d = content.load(req.customer.id);
+    const now = Date.now();
+    res.json({
+      disclaimer: duties.DISCLAIMER,
+      incidents: incQ.list.all(req.customer.id).map((inc) => {
+        const clock = duties.dutyClock({ incident: inc, duties: d.duties, notifications: incQ.notifications.all(inc.id), profile: d.profile, now });
+        return { id: inc.id, source: inc.source, title: inc.title, url: inc.url, awareAt: inc.aware_at, summary: clock.summary };
+      }),
+    });
+  });
+
+  app.post("/api/customers/:id/incidents", loadCustomer, (req, res) => {
+    const b = req.body || {};
+    const v = validateIncidentRegister({ title: b.title, url: "", openedAt: b.awareAt });
+    if (v.error) return res.status(400).json({ error: v.error.replace("Geöffnet am", "Kenntnisnahme") });
+    if (!v.value.title) return res.status(400).json({ error: "Titel erforderlich" });
+    const actor = actorOf(req);
+    const inc = write(() => {
+      const ref = `m${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`;
+      const info = incQ.insert.run(req.customer.id, "manuell", ref, v.value.title, "", v.value.opened_at, v.value.opened_at, actor, Date.now(), actor);
+      logRevision(req.customer.id, req, `Vorfall erfasst: ${v.value.title} — Meldefristen laufen ab ${fmtStamp(v.value.opened_at)}`, { entity: "incident", entityId: Number(info.lastInsertRowid) });
+      return incQ.byIdOnly.get(Number(info.lastInsertRowid));
+    });
+    res.status(201).json(incidentView(inc, req.customer));
+  });
+
+  app.get("/api/customers/:id/incidents/:iid", loadCustomer, childOf(incQ.byId, "iid", "Vorfall"), (req, res) => {
+    res.json(incidentView(req.child, req.customer));
+  });
+
+  app.put("/api/customers/:id/incidents/:iid", loadCustomer, childOf(incQ.byId, "iid", "Vorfall"), (req, res) => {
+    const v = validateIncidentUpdate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    res.json(incidentView(updateIncident(req.child, v.value, req), req.customer));
+  });
+
+  app.post("/api/customers/:id/incidents/:iid/notifications", loadCustomer, childOf(incQ.byId, "iid", "Vorfall"), (req, res) => {
+    const r = addNotification(req.child, req.body, req);
+    if (r.error) return res.status(400).json({ error: r.error });
+    res.status(201).json(incidentView(incQ.byIdOnly.get(req.child.id), req.customer));
   });
 
   // --- „Aus doku übernehmen" (Paket K, docs/module/emergency.md „doku-Übernahme") --------------
@@ -1049,6 +1821,7 @@ function createApp() {
     res.json({
       customer: req.customer,
       ...data,
+      ...pdfPartsOf(data),
       revisions: q.revisions.all(req.customer.id).map(revisionRow),
       completeness: computeCompleteness(data),
       brandName: BRAND_NAME,
@@ -1064,10 +1837,11 @@ function createApp() {
     const data = loadAll(req.customer.id);
     const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
+      ...pdfPartsOf(data),
       customer: req.customer,
       contacts: data.contacts,
-      systems: q.systems.all(req.customer.id),
-      scenarios: q.scenarios.all(req.customer.id),
+      systems: data.systems,
+      scenarios: data.scenarios,
       meta: data.meta,
       revisions: q.revisions.all(req.customer.id),
       scenarioKindLabel: (kind) => SCENARIO_KIND_LABELS[kind] || kind,
@@ -1134,15 +1908,24 @@ function createApp() {
          ON CONFLICT(customer_id) DO UPDATE SET version = excluded.version, approved_by = excluded.approved_by, last_reviewed_at = excluded.last_reviewed_at`
       ).run(req.customer.id, versionLabel, v.value.approvedBy, now);
       const customer = q.customer.get(req.customer.id);
+      // emergency-tiefe: der Snapshot enthält auch Einstufung, Meldepflichten, Alarmierung,
+      // Geschäftsprozesse und die Übungen (letzte 20) — PDF und Portal der Fassung lesen sie daraus.
+      const full = content.load(req.customer.id);
       const data = {
-        contacts: q.contacts.all(req.customer.id).map(contactRow),
-        systems: q.systems.all(req.customer.id),
-        scenarios: q.scenarios.all(req.customer.id),
-        meta: metaRow(req.customer.id),
+        contacts: full.contacts,
+        systems: full.systems,
+        scenarios: full.scenarios,
+        meta: full.meta,
+        profile: full.profile,
+        duties: full.duties,
+        alarm: full.alarm,
+        processes: full.processes,
+        processLinks: full.processLinks,
       };
       const snapshot = {
         customer: { name: customer.name, address: customer.address },
         ...data,
+        exercises: full.exercises.slice(0, 20),
         revisions: q.revisions.all(req.customer.id).slice(0, 50).map(revisionRow),
         release: { versionNo, versionLabel, approvedBy: v.value.approvedBy, approvedOn: v.value.approvedOn, note: v.value.note, releasedBy: actor, releasedAt: now },
       };
@@ -1213,6 +1996,7 @@ function createApp() {
     }
     const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
+      ...pdfPartsOf(snap, row.released_at),
       customer: { ...req.customer, name: snap.customer.name, address: snap.customer.address },
       contacts: snap.contacts,
       systems: snap.systems,
@@ -1250,7 +2034,14 @@ function createApp() {
         `SELECT c.id, c.name, m.valid_until, m.last_reviewed_at FROM customers c
          LEFT JOIN handbook_meta m ON m.customer_id = c.id WHERE c.active = 1 ORDER BY c.name`
       )
-      .all();
+      .all()
+      .map((r) => {
+        // emergency-tiefe E6: überfällige Jahresübung (nur für Handbücher mit Szenarien).
+        const d = content.load(r.id);
+        if (d.scenarios.length === 0) return r;
+        const st = exercisesLib.exerciseStatus(d.exercises, d.scenarios, now);
+        return st.state === "due" ? { ...r, extra: [`Notfallübung überfällig (zuletzt ${fmtDay(st.lastPerformed)})`] } : r;
+      });
     const lines = reminderLines(rows, now);
     if (lines.length === 0) return { sent: false, reason: "nichts-faellig" };
     const text = `Diese Notfallhandbücher brauchen Aufmerksamkeit:\n\n${lines.map((l) => `- ${l.text}`).join("\n")}`;
