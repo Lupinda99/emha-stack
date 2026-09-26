@@ -52,7 +52,7 @@ async function renderRmmChecks() {
     <section class="card">
       <div class="table-scroll"><table class="data-table is-cards" id="ck-table">
         <caption class="sr-only">Checks</caption>
-        <thead><tr><th scope="col">Name</th><th scope="col">Art und Werte</th><th scope="col">Schwere</th><th scope="col" class="num">Schwelle</th><th scope="col">Gilt für</th><th scope="col" class="num">Trifft</th><th scope="col">Behebung</th><th scope="col" class="num">Offen</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Art und Werte</th><th scope="col">Schwere</th><th scope="col" class="num">Schwelle</th><th scope="col">Gilt für</th><th scope="col" class="num">Trifft</th><th scope="col">Behebung</th><th scope="col">Ticket</th><th scope="col" class="num">Offen</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}" data-row-menu="">
           <td data-label="Name">${editable ? `<button type="button" class="row-link" data-ck-edit="${c.id}">${escapeHtml(c.name)}</button>` : `<strong>${escapeHtml(c.name)}</strong>`}${c.enabled ? "" : ` ${rmmStatusBadge("info", "aus")}`}</td>
           <td data-label="Art und Werte">${escapeHtml(meta.types[c.type]?.label || c.type)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(ckParamText(meta, c))}</div></td>
@@ -61,12 +61,14 @@ async function renderRmmChecks() {
           <td data-label="Gilt für">${ckScopeText(meta, c)}${c.scope_broken ? ` ${rmmStatusBadge("warn", "Bezug gelöscht — trifft nichts")}` : ""}</td>
           <td data-label="Trifft" class="num">${c.matches} ${c.matches === 1 ? "Gerät" : "Geräte"}${c.override_count ? `<div class="muted" style="font-size:var(--fs-xs);">${c.override_count} ${c.override_count === 1 ? "Ausnahme" : "Ausnahmen"}</div>` : ""}</td>
           <td data-label="Behebung">${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : `<span class="muted">—</span>`}</td>
+          <td data-label="Ticket">${c.create_ticket ? `<span class="status-ok">✓ bei Alarm</span>` : `<span class="muted">– aus</span>`}</td>
           <td data-label="Offen" class="num">${c.open_alerts ? `<a href="#/rmm/alarme?q=${encodeURIComponent(c.name)}">${c.open_alerts}</a>` : ""}</td>
           <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm" data-ck-edit="${c.id}">Bearbeiten</button>
             <button type="button" class="btn btn-ghost btn-sm" data-ck-dup="${c.id}">Duplizieren</button>
             ${meta.types[c.type]?.snmp ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-ck-ovr="${c.id}">Ausnahmen je Gerät …</button>`}
             <button type="button" class="btn btn-ghost btn-sm" data-ck-toggle="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-ck-ticket="${c.id}" data-enabled="${c.create_ticket ? 0 : 1}">${c.create_ticket ? "Kein Ticket bei Alarm" : "Ticket bei Alarm anlegen"}</button>
             <button type="button" class="btn btn-danger btn-sm" data-ck-del="${c.id}">Löschen</button></div>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>
     </section>
@@ -84,9 +86,9 @@ function ckScrollToForm() {
 }
 
 async function ckTableClick(e) {
-  const t = e.target.closest("[data-ck-edit],[data-ck-dup],[data-ck-ovr],[data-ck-toggle],[data-ck-del]");
+  const t = e.target.closest("[data-ck-edit],[data-ck-dup],[data-ck-ovr],[data-ck-toggle],[data-ck-ticket],[data-ck-del]");
   if (!t || !ckState) return;
-  const c = ckState.byId(t.dataset.ckEdit || t.dataset.ckDup || t.dataset.ckOvr || t.dataset.ckToggle || t.dataset.ckDel);
+  const c = ckState.byId(t.dataset.ckEdit || t.dataset.ckDup || t.dataset.ckOvr || t.dataset.ckToggle || t.dataset.ckTicket || t.dataset.ckDel);
   if (!c) return;
   if (t.dataset.ckEdit) { await ckRenderForm(c); ckScrollToForm(); }
   else if (t.dataset.ckDup) { await ckRenderForm({ ...c, id: null, name: `${c.name} (Kopie)` }); ckScrollToForm(); }
@@ -94,6 +96,13 @@ async function ckTableClick(e) {
   else if (t.dataset.ckToggle) {
     try { await api(`/api/rmm/checks/${c.id}`, { method: "PATCH", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) }); renderRmmChecks(); }
     catch (err) { stackDialog.error(err.message); }
+  } else if (t.dataset.ckTicket) {
+    // Alarm → Ticket (Paket alarm-ticket): Auto-Regel je Check.
+    try {
+      const r = await api(`/api/rmm/checks/${c.id}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) });
+      if (r.create_ticket && !r.intake) stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
+      renderRmmChecks();
+    } catch (err) { stackDialog.error(err.message); }
   } else if (t.dataset.ckDel) {
     if (!(await stackDialog.confirm(`Check „${c.name}" löschen? Offene Alarme bleiben bestehen, verlieren aber ihren Check.`))) return;
     try { await api(`/api/rmm/checks/${c.id}`, { method: "DELETE" }); renderRmmChecks(); }
@@ -189,6 +198,7 @@ async function ckRenderForm(c) {
         <p class="muted" id="ck-snmp-hint" style="margin:0;" hidden>SNMP-Checks gelten für die SNMP-Ziele des Kunden; Rolle, Gruppe und Standort gibt es dort nicht.</p>
       </fieldset>
       <div id="ck-rem">${ckRemediationHtml(c ? c.remediation : null, cust)}</div>
+      <label class="switch-line"><input type="checkbox" role="switch" id="ck-ticket"${c && c.create_ticket ? " checked" : ""}> Bei Alarm ein Ticket im Service Desk anlegen</label>
       <p class="field-error" id="ck-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">${ckState.editing ? "Speichern" : "Check anlegen"}</button>
@@ -309,8 +319,14 @@ async function ckSubmit(e) {
   // "Automatik bearbeiten" an einer Behebung, die jemand anderes eingetragen hat.
   if (rem !== undefined && (!editing || ckRemediationChanged(rem, editing.remediation))) body.remediation = rem;
   try {
-    if (editing) await api(`/api/rmm/checks/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) });
-    else await api("/api/rmm/checks", { method: "POST", body: JSON.stringify(body) });
+    const saved = editing
+      ? await api(`/api/rmm/checks/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) })
+      : await api("/api/rmm/checks", { method: "POST", body: JSON.stringify(body) });
+    const wantTicket = !!form.querySelector("#ck-ticket")?.checked;
+    const checkId = editing ? editing.id : saved && saved.id;
+    if (checkId && wantTicket !== !!(editing && editing.create_ticket)) {
+      await api(`/api/rmm/checks/${checkId}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: wantTicket }) });
+    }
     stackDialog.notice(editing ? "Check gespeichert." : "Check angelegt.");
     renderRmmChecks();
   } catch (err) { errEl.textContent = err.message; errEl.hidden = false; }

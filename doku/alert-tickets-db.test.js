@@ -157,6 +157,46 @@ if (!enabled) {
     await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [check]);
   });
 
+  test("Meldung erst nach Freigabe der Check-Sperre; bei Fehler Outbox, Wiederholung im nächsten Lauf", async () => {
+    const c = (await q(`INSERT INTO customers (name, central_id) VALUES ('Outbox GmbH', 'cent-ob') RETURNING id`)).rows[0].id;
+    const dev = await device(c, "SRV-OB");
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, create_ticket)
+                            VALUES ($1, 'CPU Outbox', 'cpu_percent', '{"greaterThan":90}', 'warning', 1, true) RETURNING id`, [c])).rows[0].id;
+    let lockFree = null;
+    alertTickets.setFetch(async (url, opts) => {
+      // Während der Meldung ist die Check-Sperre frei (M4).
+      const other = await db.pool.connect();
+      try {
+        lockFree = (await other.query(`SELECT pg_try_advisory_lock(7741) AS ok`)).rows[0].ok;
+        if (lockFree) await other.query(`SELECT pg_advisory_unlock(7741)`);
+      } finally { other.release(); }
+      calls.push({ url, body: JSON.parse(opts.body) });
+      throw new Error("ECONNREFUSED");
+    });
+    await metric(dev, 99, 2);
+    await run();
+    assert.equal(lockFree, true, "Check-Sperre ist beim Senden schon frei");
+    const key = `check:${check}:device:${dev.id}`;
+    let box = (await q(`SELECT * FROM rmm_ticket_outbox WHERE external_id = $1`, [key])).rows[0];
+    assert.equal(box.state, "firing");
+    assert.equal(box.attempts, 1);
+    assert.ok(new Date(box.next_at) > new Date(), "Backoff: noch nicht fällig");
+    calls = [];
+    await run();
+    assert.equal(mine(check).length, 0, "vor Ablauf des Backoffs kein neuer Versuch");
+
+    // Fällig und tickets wieder da: Zustellung, Outbox leer, Ticketnummer am Alarm.
+    await q(`UPDATE rmm_ticket_outbox SET next_at = now() - interval '1 second' WHERE external_id = $1`, [key]);
+    alertTickets.setFetch(async (url, opts) => {
+      calls.push({ url, body: JSON.parse(opts.body) });
+      return { ok: true, status: 200, json: async () => ({ ok: true, action: "created", ticket: { id: 1, number: 1, label: "T-OB", url: "https://tickets.example.test/#/tickets/1" } }) };
+    });
+    await run();
+    assert.equal(mine(check).length, 1);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_ticket_outbox WHERE external_id = $1`, [key])).rows[0].n, 0);
+    assert.equal((await alertsOf(dev, check))[0].ticket_label, "T-OB");
+  });
+
   test("ohne TICKETS_ALERTS_SECRET: Knopf antwortet 409, der Check-Lauf meldet nichts", async () => {
     const saved = process.env.TICKETS_ALERTS_SECRET;
     delete process.env.TICKETS_ALERTS_SECRET;

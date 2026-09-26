@@ -12,13 +12,18 @@ const T = require("./alert-tickets");
 const base = { id: 3, customer_id: 9, general_device_id: 12, device_name: "PC-12", check_id: 4, title: "CPU hoch", detail: "Wert: 99", severity: "error", status: "open", customer_central_id: "cent-9" };
 
 // Minimaler Pool: SELECT des Alarms liefert `rows`, UPDATE wird mitgeschrieben.
-function fakeDb(alertRow) {
+function fakeDb(alertRow, { waiting = false } = {}) {
   const updates = [];
+  const queued = [];
   return {
     updates,
+    queued,
     query: async (sql, params) => {
-      if (/^SELECT al\.\*/.test(sql.trim())) return { rows: alertRow ? [alertRow] : [] };
-      if (/^UPDATE rmm_alerts SET ticket_label/.test(sql.trim())) { updates.push(params); return { rows: [] }; }
+      const t = sql.trim();
+      if (/^SELECT al\.\*/.test(t)) return { rows: alertRow ? [alertRow] : [] };
+      if (/^UPDATE rmm_alerts SET ticket_label/.test(t)) { updates.push(params); return { rows: [] }; }
+      if (/^SELECT 1 FROM rmm_ticket_outbox/.test(t)) return { rows: waiting ? [{}] : [] };
+      if (/^INSERT INTO rmm_ticket_outbox/.test(t)) { queued.push(params); return { rows: [] }; }
       throw new Error(`unerwartet: ${sql}`);
     },
   };
@@ -61,6 +66,25 @@ test("flush: firing nur mit Auto-Regel, resolved nur mit Ticket am Alarm", async
   assert.equal(calls[1].state, "resolved");
   // Kunde im Papierkorb: nichts.
   assert.equal(await T.flush(fakeDb({ ...base, check_create_ticket: true, customer_deleted_at: new Date() }), [{ alertId: 3, state: "firing" }]), 1 - 1);
+});
+
+test("flush: vorübergehender Fehler → Outbox mit Backoff; wartende Meldung wird nicht überholt; 4xx nicht", async () => {
+  T.setFetch(async () => { throw new Error("ECONNREFUSED"); });
+  const db = fakeDb({ ...base, check_create_ticket: true, ticket_url: "" });
+  assert.equal(await T.flush(db, [{ alertId: 3, state: "firing" }]), 0);
+  assert.equal(db.queued.length, 1);
+  assert.deepEqual(db.queued[0].slice(0, 5), ["check:4:device:12", 3, "firing", 1, String(T.backoffMs(1))]);
+  const waiting = fakeDb({ ...base, check_create_ticket: true }, { waiting: true });
+  T.setFetch(async () => { throw new Error("darf nicht senden"); });
+  await T.flush(waiting, [{ alertId: 3, state: "firing" }]);
+  assert.equal(waiting.queued.length, 1, "reiht sich hinter die wartende ein");
+  assert.equal(waiting.queued[0][3], 0);
+  T.setFetch(async () => ({ ok: false, status: 400, json: async () => ({ error: "kaputt" }) }));
+  const rejected = fakeDb({ ...base, check_create_ticket: true });
+  await T.flush(rejected, [{ alertId: 3, state: "firing" }]);
+  assert.equal(rejected.queued.length, 0);
+  assert.equal(T.backoffMs(1), 30000);
+  assert.equal(T.backoffMs(30), 3600000);
 });
 
 test("report: Fehler von tickets kommt als Text zurück, wirft nicht", async () => {

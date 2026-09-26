@@ -208,14 +208,19 @@ function wlRenderTable() {
         a.status === "suppressed" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="reopen" data-id="${a.id}">Wieder öffnen</button>` : "",
         a.status !== "resolved" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="resolve" data-id="${a.id}">Auflösen …</button>` : "",
         `<button type="button" class="btn btn-ghost btn-sm" data-act="note" data-id="${a.id}">Notiz und Zuständiger …</button>`,
+        a.status !== "resolved" && !a.ticket_label ? `<button type="button" class="btn btn-ghost btn-sm" data-act="ticket" data-id="${a.id}">Ticket anlegen</button>` : "",
       ].join("") : "";
+      // Alarm → Ticket: Rückverweis auf das Ticket (Link im selben Tab).
+      const ticket = a.ticket_label
+        ? `<div style="font-size:var(--fs-xs);">${a.ticket_url && /^https?:\/\//.test(a.ticket_url) ? `<a href="${escapeHtml(a.ticket_url)}">Ticket ${escapeHtml(a.ticket_label)}</a>` : `Ticket ${escapeHtml(a.ticket_label)}`}</div>`
+        : "";
       const device = a.general_device_id
         ? `<a href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.device_name || "Gerät")}</a>`
         : escapeHtml(a.device_name || "—");
       return `<tr data-row-menu="" data-id="${a.id}">
         ${mayAck ? `<td class="select-cell"><input type="checkbox" class="wl-select" data-id="${a.id}" aria-label="${escapeHtml(a.title)} auf ${escapeHtml(a.device_name || "")} auswählen"${s.selected.has(a.id) ? " checked" : ""}></td>` : ""}
         <td data-label="Alarm"><button type="button" class="row-link" data-open="${a.id}">${escapeHtml(a.title)}</button>
-          ${a.detail ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(a.detail.slice(0, 160))}</div>` : ""}</td>
+          ${a.detail ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(a.detail.slice(0, 160))}</div>` : ""}${ticket}</td>
         <td data-label="Schwere">${severityBadgeHtml(a.severity)}</td>
         <td data-label="Status"><div class="cluster">${wlStatusBadge(a)}${a.in_maintenance ? wlMaintBadge() : ""}</div></td>
         <td data-label="Gerät">${device}</td>
@@ -301,6 +306,14 @@ async function wlBulk(action) {
 async function wlRowAction(id, action) {
   if (action === "history") return wlOpenAlarm(id);
   if (action === "note") return wlNoteDialog(id);
+  if (action === "ticket") {
+    try {
+      const r = await api(`/api/rmm/alerts/${id}/ticket`, { method: "POST", body: "{}" });
+      if (r.ticket) stackDialog.notice(r.action === "grouped" ? `Der Alarm steht im Sammelticket ${r.ticket.label} (Sturmschutz).` : r.action === "created" ? `Ticket ${r.ticket.label} angelegt.` : `Der Alarm hängt schon an Ticket ${r.ticket.label}.`, { title: "Ticket" });
+      await wlReload();
+    } catch (err) { stackDialog.error(err.message || "Ticket konnte nicht angelegt werden."); }
+    return;
+  }
   const body = action === "reopen" ? {} : await wlActionDialog(action, 1);
   if (!body) return;
   try {

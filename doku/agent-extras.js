@@ -151,10 +151,8 @@ function register(app, { pool, express, requireAgent, logAudit }) {
           if (!on) return;
           const alert = await alertTickets.loadAlert(pool, alertId);
           if (!alert || alert.customer_deleted_at) return;
-          const out = await alertTickets.report(pool, alert, "firing");
-          await logAudit(pool, { customerId: agent.customer_id, entityType: "rmm_alerts", entityName: device?.name || agent.hostname,
-            action: out.ok ? "alert-ticket" : "alert-ticket-failed", agentId: agent.id, deviceId: agent.general_device_id, actor: "system",
-            detail: out.ok ? `${title}: ${out.ticket ? out.ticket.label : "Ticket"}` : `${title}: ${out.error}` });
+          // Mit Outbox-Rückfall: ist tickets gerade weg, kommt die Hilfe-Anfrage später an.
+          await alertTickets.send(pool, alert, "firing", { logAudit });
         })
         .catch((err) => console.error("Hilfe-Anfrage als Ticket fehlgeschlagen:", err.message));
     }

@@ -6,17 +6,26 @@
 // Drei Wege:
 //   1. Knopf „Ticket anlegen" am Alarm (POST /api/rmm/alerts/:id/ticket, Recht rmm.alerts.ack).
 //   2. Auto-Regel je Check (rmm_checks.create_ticket, Vorgabe aus): der Check-Lauf
-//      (rmm-monitor.js) sammelt geöffnete und aufgelöste Alarme und meldet sie NACH dem COMMIT.
-//      Ein Alarm öffnet sich im Wartungsmodus gar nicht erst — damit entsteht dort auch kein Ticket.
+//      (rmm-monitor.js) sammelt geöffnete und aufgelöste Alarme und meldet sie NACH der Freigabe
+//      der Check-Sperre, höchstens 4 parallel. Ein Alarm öffnet sich im Wartungsmodus gar nicht
+//      erst — damit entsteht dort auch kein Ticket.
 //   3. Hilfe-Anfrage aus dem Tray (agent-extras.js), wenn das Feature Flag
 //      „Hilfe-Anfrage als Ticket" (help_request_ticket) für Kunde/Standort/Gerät an ist.
 // Eine Erholung wird nur gemeldet, wenn am Alarm schon ein Ticket hängt (egal auf welchem Weg).
+//
+// Zustellung mit Wiederholung: vorübergehende Fehler (Netz, Zeitüberschreitung, 5xx, 429) landen
+// in rmm_ticket_outbox (Migration 039) und werden im Check-Takt mit wachsendem Abstand erneut
+// versucht (30 s … 1 h, nach 20 Versuchen verworfen, im Audit). Je externer ID höchstens EINE
+// Meldung; eine neuere ersetzt die wartende und überholt sie nie.
 //
 // Dedupe-Schlüssel: je Check×Gerät (`check:<id>:device:<id>`) — ein wieder aufgehender Alarm
 // desselben Checks landet im offenen Ticket; Hilfe-Anfragen je Gerät, sonst je Alarm.
 "use strict";
 
 const TIMEOUT_MS = 5000;
+const PARALLEL = 4;
+const MAX_ATTEMPTS = 20;
+const BATCH = 50;
 
 let fetchImpl = (...args) => globalThis.fetch(...args);
 function setFetch(fn) {
@@ -36,6 +45,10 @@ function enabled() {
   return !!config().secret;
 }
 
+function backoffMs(attempts) {
+  return Math.min(30000 * 2 ** Math.max(0, attempts - 1), 60 * 60 * 1000);
+}
+
 const SEVERITIES = new Set(["critical", "error", "warning", "info"]);
 
 function externalIdOf(alert) {
@@ -47,7 +60,7 @@ function externalIdOf(alert) {
 function alertUrl(alert, publicBase) {
   return alert.general_device_id
     ? `${publicBase}/#/kunden/${alert.customer_id}/geraete/${alert.general_device_id}`
-    : `${publicBase}/#/rmm`;
+    : `${publicBase}/#/rmm/alarme?alarm=${alert.id}`;
 }
 
 // Nutzlast für tickets aus einer rmm_alerts-Zeile (mit customer_central_id aus dem JOIN). Rein.
@@ -80,10 +93,10 @@ async function loadAlert(db, alertId) {
   return rows[0] || null;
 }
 
-// Meldet einen Alarm. Wirft nie; Ergebnis { ok, action, ticket } oder { ok: false, error }.
+// Ein Zustellversuch. Wirft nie; { ok, action, ticket } oder { ok: false, retry, error }.
 async function report(db, alert, state, { now = Date.now() } = {}) {
   const { baseUrl, secret, publicBase } = config();
-  if (!secret) return { ok: false, error: "Die Ticket-Anbindung ist nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt)." };
+  if (!secret) return { ok: false, retry: false, error: "Die Ticket-Anbindung ist nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt)." };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -94,43 +107,127 @@ async function report(db, alert, state, { now = Date.now() } = {}) {
       signal: controller.signal,
     });
     const data = await res.json().catch(() => null);
-    if (!res.ok || !data) return { ok: false, error: (data && data.error) || `tickets antwortet mit HTTP ${res.status}` };
+    if (!res.ok || !data) {
+      return { ok: false, retry: res.status >= 500 || res.status === 429 || res.status === 404, error: (data && data.error) || `tickets antwortet mit HTTP ${res.status}` };
+    }
     const ticket = data.ticket || null;
     if (ticket && ticket.label) {
       await db.query(`UPDATE rmm_alerts SET ticket_label = $2, ticket_url = $3 WHERE id = $1`, [alert.id, ticket.label, ticket.url || ""]);
     }
     return { ok: true, action: data.action, ticket };
   } catch (err) {
-    return { ok: false, error: err && err.name === "AbortError" ? "tickets antwortet nicht (Zeitüberschreitung)" : (err && err.message) || String(err) };
+    return { ok: false, retry: true, error: err && err.name === "AbortError" ? "tickets antwortet nicht (Zeitüberschreitung)" : (err && err.message) || String(err) };
   } finally {
     clearTimeout(timer);
   }
 }
 
-// Nach dem COMMIT des Check-Laufs: events = [{ alertId, state: "firing" | "resolved" }].
+async function enqueue(db, externalId, alertId, state, attempts, error) {
+  await db.query(
+    `INSERT INTO rmm_ticket_outbox (external_id, alert_id, state, attempts, next_at, last_error)
+     VALUES ($1, $2, $3, $4, now() + ($5 || ' milliseconds')::interval, $6)
+     ON CONFLICT (external_id) DO UPDATE SET alert_id = EXCLUDED.alert_id, state = EXCLUDED.state, attempts = EXCLUDED.attempts,
+       next_at = EXCLUDED.next_at, last_error = EXCLUDED.last_error, version = rmm_ticket_outbox.version + 1`,
+    [externalId, alertId, state, attempts, String(attempts ? backoffMs(attempts) : 0), error || ""]);
+}
+
+async function audit(db, logAudit, alert, out) {
+  if (!logAudit || !(out.action === "created" || out.action === "grouped" || !out.ok)) return;
+  await logAudit(db, {
+    customerId: alert.customer_id, entityType: "rmm_alerts", entityName: alert.device_name, action: out.ok ? "alert-ticket" : "alert-ticket-failed",
+    deviceId: alert.general_device_id || undefined, actor: "system",
+    detail: out.ok
+      ? `${alert.title}: ${out.ticket ? out.ticket.label : "Ticket"} (${out.action === "grouped" ? "Sammelticket" : "automatisch"})`
+      : `${alert.title}: ${out.error}${out.queued ? " — wird wiederholt" : ""}`,
+  }).catch(() => {});
+}
+
+// Meldet einen Alarm mit Outbox-Rückfall (Auto-Regel, Hilfe-Anfrage). Wartet zu diesem Alarm schon
+// eine Meldung, reiht sich die neue dahinter ein (ersetzt sie) statt sie zu überholen.
+async function send(db, alert, state, { logAudit } = {}) {
+  const externalId = externalIdOf(alert);
+  const waiting = (await db.query(`SELECT 1 FROM rmm_ticket_outbox WHERE external_id = $1`, [externalId])).rows.length > 0;
+  if (waiting) {
+    await enqueue(db, externalId, alert.id, state, 0, "wartet hinter einer älteren Meldung");
+    return { ok: false, queued: true };
+  }
+  const out = await report(db, alert, state);
+  if (!out.ok && out.retry) {
+    await enqueue(db, externalId, alert.id, state, 1, out.error);
+    out.queued = true;
+  }
+  await audit(db, logAudit, alert, out);
+  return out;
+}
+
+// Mehrere Aufgaben, höchstens `limit` gleichzeitig.
+async function runLimited(items, limit, fn) {
+  let i = 0;
+  const worker = async () => { while (i < items.length) { const idx = i++; await fn(items[idx]); } };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+// Nach dem Check-Lauf (Sperre frei): events = [{ alertId, state: "firing" | "resolved" }].
 // firing nur, wenn der Check die Auto-Regel trägt; resolved nur, wenn am Alarm ein Ticket hängt.
-async function flush(db, events, { logAudit, now = Date.now() } = {}) {
+// Meldungen desselben Alarms bleiben in Reihenfolge (eine Kette je externer ID).
+async function flush(db, events, { logAudit } = {}) {
   if (!events.length || !enabled()) return 0;
-  let sent = 0;
+  const chains = new Map();
   for (const ev of events) {
+    const alert = await loadAlert(db, ev.alertId).catch(() => null);
+    if (!alert || alert.customer_deleted_at) continue;
+    if (ev.state === "firing" && !alert.check_create_ticket) continue;
+    if (ev.state === "resolved" && !alert.ticket_url) continue;
+    const key = externalIdOf(alert);
+    if (!chains.has(key)) chains.set(key, []);
+    chains.get(key).push({ alert, state: ev.state });
+  }
+  let sent = 0;
+  await runLimited([...chains.values()], PARALLEL, async (chain) => {
+    for (const { alert, state } of chain) {
+      try {
+        const out = await send(db, alert, state, { logAudit });
+        if (out.ok) sent++;
+      } catch (err) {
+        console.error(`Alarm-Ticket für Alarm ${alert.id} fehlgeschlagen:`, err.message);
+      }
+    }
+  });
+  return sent;
+}
+
+// Fällige Meldungen der Outbox erneut zustellen (im Check-Takt, nach der Sperre).
+async function retryOutbox(db, { logAudit } = {}) {
+  if (!enabled()) return 0;
+  const { rows } = await db.query(`SELECT * FROM rmm_ticket_outbox WHERE next_at <= now() ORDER BY created_at LIMIT ${BATCH}`);
+  let sent = 0;
+  await runLimited(rows, PARALLEL, async (row) => {
     try {
-      const alert = await loadAlert(db, ev.alertId);
-      if (!alert || alert.customer_deleted_at) continue;
-      if (ev.state === "firing" && !alert.check_create_ticket) continue;
-      if (ev.state === "resolved" && !alert.ticket_url) continue;
-      const out = await report(db, alert, ev.state, { now });
-      if (out.ok) sent++;
-      if (logAudit && (out.action === "created" || out.action === "grouped" || !out.ok)) {
-        await logAudit(db, {
-          customerId: alert.customer_id, entityType: "rmm_alerts", entityName: alert.device_name, action: out.ok ? "alert-ticket" : "alert-ticket-failed",
-          deviceId: alert.general_device_id || undefined, actor: "system",
-          detail: out.ok ? `${alert.title}: ${out.ticket ? out.ticket.label : "Ticket"} (${out.action === "grouped" ? "Sammelticket" : "automatisch"})` : `${alert.title}: ${out.error}`,
-        });
+      const alert = await loadAlert(db, row.alert_id);
+      // Nur die Zeile anfassen, die gesendet wurde — eine inzwischen ersetzte (neue version) bleibt.
+      const same = [row.external_id, row.version];
+      if (!alert || alert.customer_deleted_at) {
+        await db.query(`DELETE FROM rmm_ticket_outbox WHERE external_id = $1 AND version = $2`, same);
+        return;
+      }
+      const out = await report(db, alert, row.state);
+      if (out.ok) {
+        await db.query(`DELETE FROM rmm_ticket_outbox WHERE external_id = $1 AND version = $2`, same);
+        sent++;
+        await audit(db, logAudit, alert, out);
+      } else if (!out.retry || row.attempts + 1 >= MAX_ATTEMPTS) {
+        await db.query(`DELETE FROM rmm_ticket_outbox WHERE external_id = $1 AND version = $2`, same);
+        await audit(db, logAudit, alert, { ...out, error: `${out.error} (verworfen nach ${row.attempts + 1} Versuch(en))` });
+      } else {
+        await db.query(
+          `UPDATE rmm_ticket_outbox SET attempts = $3, next_at = now() + ($4 || ' milliseconds')::interval, last_error = $5
+            WHERE external_id = $1 AND version = $2`,
+          [...same, row.attempts + 1, String(backoffMs(row.attempts + 1)), out.error]);
       }
     } catch (err) {
-      console.error(`Alarm-Ticket für Alarm ${ev.alertId} fehlgeschlagen:`, err.message);
+      console.error(`Ticket-Outbox ${row.external_id}:`, err.message);
     }
-  }
+  });
   return sent;
 }
 
@@ -138,7 +235,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
   // Knopf „Ticket anlegen" am Alarm. Hängt schon ein Ticket dran, führt tickets den Alarm dort fort
-  // (Dedupe) — ein Doppelklick erzeugt kein zweites Ticket.
+  // (Dedupe) — ein Doppelklick erzeugt kein zweites Ticket. Kein Outbox-Rückfall: der Mensch sieht
+  // den Fehler sofort und kann es erneut versuchen.
   app.post("/api/rmm/alerts/:id/ticket", async (req, res) => {
     if (!requirePermission(req, res, "rmm.alerts.ack")) return;
     const id = intId(req.params.id);
@@ -149,7 +247,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const out = await report(pool, alert, "firing");
     if (!out.ok) return res.status(502).json({ error: out.error });
     await logAudit(pool, { customerId: alert.customer_id, entityType: "rmm_alerts", entityName: alert.device_name, action: "alert-ticket",
-      deviceId: alert.general_device_id || undefined, detail: `${alert.title}: ${out.ticket ? out.ticket.label : "Ticket"}`, actor: currentUser(req) });
+      deviceId: alert.general_device_id || undefined, detail: `${alert.title}: ${out.ticket ? out.ticket.label : "Ticket"} (Alarm #${alert.id})`, actor: currentUser(req) });
     res.json({ action: out.action, ticket: out.ticket });
   });
 
@@ -169,4 +267,4 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
   });
 }
 
-module.exports = { register, report, flush, payloadFor, externalIdOf, enabled, setFetch, loadAlert };
+module.exports = { register, report, send, flush, retryOutbox, payloadFor, externalIdOf, enabled, setFetch, loadAlert, backoffMs, PARALLEL };
