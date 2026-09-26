@@ -118,12 +118,21 @@ async function ingestSnmp(pool, agent, list) {
 
 // --- Endpunkte für den Agenten ------------------------------------------------------------------
 
+// Review: Quarantäne (auch „wartet auf Freigabe") sperrt auch Hilfe-Anfragen und die
+// Bestätigung/das Verwerfen von LAPS-Kennwörtern. true = Antwort ist schon geschickt.
+function quarantined(res, agent) {
+  if (agent.status !== "quarantined") return false;
+  res.status(403).json({ error: agent.approval_pending_at ? "Agent wartet auf Freigabe." : "Agent in Quarantäne." });
+  return true;
+}
+
 function register(app, { pool, express, requireAgent, logAudit }) {
   const small = express.json({ limit: 16 * 1024 });
 
   // Hilfeanfrage aus dem Tray → Alarm "Hilfe angefordert" (Schwere Warnung). Höchstens einer offen je
   // Gerät; eine weitere Anfrage aktualisiert ihn nur.
   app.post("/api/agent/v1/help", small, requireAgent(async (req, res, agent) => {
+    if (quarantined(res, agent)) return;
     if (!agent.general_device_id) return res.status(409).json({ error: "Gerät nicht zugeordnet" });
     const user = str(req.body?.user, 100) || "unbekannter Benutzer";
     const text = str(req.body?.text, 500);
@@ -161,6 +170,10 @@ function register(app, { pool, express, requireAgent, logAudit }) {
 
   // BitLocker-Schlüssel (Satz ersetzt den bisherigen) bzw. ein neues LAPS-Kennwort (ausstehend).
   app.post("/api/agent/v1/secrets", small, requireAgent(async (req, res, agent) => {
+    // P0-5 / Review: ein Agent in Quarantäne (auch: wartet auf Freigabe) legt keine
+    // Wiederherstellungsschlüssel oder Kennwörter ab — ein gefälschter oder verdächtiger Agent
+    // könnte sonst falsche Werte unterschieben.
+    if (quarantined(res, agent)) return;
     const kind = req.body?.kind;
     const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 32) : [];
     if (!["bitlocker", "laps"].includes(kind) || !items.length) return res.status(400).json({ error: "Ungültig" });
@@ -211,6 +224,7 @@ function register(app, { pool, express, requireAgent, logAudit }) {
 
   // LAPS: das ausstehende Kennwort gilt jetzt auf dem Gerät → aktuell; das bisherige wird "previous".
   app.post("/api/agent/v1/secrets/confirm", small, requireAgent(async (req, res, agent) => {
+    if (quarantined(res, agent)) return;
     const id = Number(req.body?.id);
     // Auch ein inzwischen als "früher" markiertes ausstehendes Kennwort darf bestätigt werden — der
     // Agent bestätigt nur, was lokal gilt.
@@ -228,6 +242,7 @@ function register(app, { pool, express, requireAgent, logAudit }) {
   }, { bucket: "secrets", limit: 20 }));
 
   app.post("/api/agent/v1/secrets/discard", small, requireAgent(async (req, res, agent) => {
+    if (quarantined(res, agent)) return;
     await pool.query(`DELETE FROM rmm_device_secrets WHERE id = $1 AND agent_id = $2 AND kind = 'laps' AND state = 'pending'`, [Number(req.body?.id), agent.id]);
     res.json({ ok: true });
   }, { bucket: "secrets", limit: 20 }));

@@ -12,6 +12,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const commandState = require("./command-state");
+const commandGuard = require("./lib/command-guard");
 
 const PUBLIC_KEY = crypto.createPublicKey(fs.readFileSync(path.join(__dirname, "agent-update-public.pem")));
 const VERSION = /^\d+\.\d+\.\d+$/;
@@ -119,6 +120,9 @@ function register(app, { pool, express, requirePermission, logAudit, currentUser
   // --- Agentenseite ----------------------------------------------------------------------------
 
   app.get("/api/agent/v1/update/package/:id", requireAgent(async (req, res, agent) => {
+    // Review M2: im Notaus und in Quarantäne kein Selbstupdate.
+    const stop = await commandGuard.channelStop(pool, agent);
+    if (stop) return res.status(423).json({ error: `Kein Update: ${stop}.` });
     const id = Number(req.params.id);
     const r = Number.isInteger(id) ? (await pool.query(`SELECT * FROM rmm_agent_releases WHERE id = $1 AND withdrawn_at IS NULL`, [id])).rows[0] : null;
     if (!r || !fs.existsSync(fileOf(r.id))) return res.status(404).json({ error: "Release nicht verfügbar." });

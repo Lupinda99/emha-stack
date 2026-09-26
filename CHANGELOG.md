@@ -9,6 +9,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku/RMM** Freigabe-Quarantäne für neue Agenten (Tiefen-Audit A8, P0-5, Migration 042): neue
+  Installationszugänge lassen neue Agenten auf Freigabe warten — ohne Befehle, Onboarding-Jobs,
+  geheime Parameter, SNMP-Zugangsdaten und Geräteverknüpfung. Liste „Wartet auf Freigabe“ mit
+  Netz- und Hardwaredaten und Sammelfreigabe im Agent-Lebenszyklus, Umschalter „Sofort
+  aktivieren“ je Zugang (Bestandszugänge bleiben sofort aktiv), Knopf „Token geleakt …“ (Zugang
+  sperren, seither registrierte Agenten zurück in die Freigabe), Rollout-Fortschritt je Zugang
+  (24 h, wartend, abgewiesen) und Zähler `agent_enroll_rejected_total`.
+- **doku/RMM** Notaus in Stufen (P1-2): neues Veto-Flag „Skripte und Automatik ausliefern“
+  (`automation_commands`); der volle Notaus lässt „Prozesse anzeigen“ und „Prozess beenden“ durch,
+  damit sich ein Amok-Skript beenden lässt.
+- **doku/RMM** Massen-Neustart abgesichert (P1-2): Bestätigung mit eingetippter Anzahl, Server und
+  Domänencontroller nur mit Haken und dem neuen Recht „Massen-Neustarts ohne Obergrenze“
+  (`rmm.mass.unlimited`, auch für mehr als 100 Geräte), 5 Minuten Vorlauf mit Abbruch in der
+  Laufansicht, Hinweis zur Geschäftszeit.
 - **Kundenportal: freigegebene Inhalte** (Tiefe-Runde portal-inhalte, Audit A5 K2/E3/R10, A4 Paket 8):
   gemeinsames Freigabemuster — je Datensatz Schalter „Im Kundenportal zeigen" (Vorgabe aus),
   interner Endpunkt der besitzenden App mit `PORTAL_API_SECRET` + signiertem Kontext, Filter in
@@ -246,6 +260,13 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **doku/RMM** Registrierung: Grenze je Token 600 statt 120 und je Quelle 300 statt 120 pro Minute
+  (Rollouts hinter einem NAT); Updates mit Neustart zählen in der Neustart-Bremse und brauchen in
+  Masse dieselbe Bestätigung; Jobs mit Neustart-Schritt lassen Server/DC aus; der Notaus beendet
+  Terminal-Sitzungen und Dateiübertragungen, Aufheben nur mit dem neuen Recht „Notaus lösen“
+  (`rmm.notaus.loesen`); ein neuer Agent wird nicht mehr über die Seriennummer allein einem
+  Gerät zugeordnet (nur MachineGuid, SMBIOS-UUID, AD-Konto). Neustart-Bremse zählt auch Neustarts
+  der letzten 30 Minuten und hat eine globale Grenze (100).
 - **know/runbooks/emergency** bekommen `PORTAL_API_SECRET` und `PORTAL_CONTEXT_SECRET` (bestehende
   Geheimnisse, keine neuen); runbooks bringt pdfkit mit. Migrationen: tickets 24, customers 13,
   emergency 6, runbooks 8, know `schema.sql` (additiv).

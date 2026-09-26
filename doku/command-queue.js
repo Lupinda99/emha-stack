@@ -16,6 +16,7 @@ const featureFlags = require("./feature-flags");
 const policyStore = require("./policy-store");
 const policies = require("./policies");
 const commandBus = require("./lib/command-bus");
+const commandGuard = require("./lib/command-guard");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 
 function secretAad(customerId) {
@@ -23,7 +24,13 @@ function secretAad(customerId) {
 }
 
 // Prüft, ob ein Befehl an diesen Agenten gehen darf. Liefert null oder einen deutschen Grund.
-async function refusal(db, agent, type) {
+//   source         Herkunft (manual|job|check|automation|patch|onboarding|reboot|…) — die
+//                  Notaus-Stufe „Skripte und Automatik" lehnt Automatik schon hier ab (P1-2).
+//   powerOverride  Massen-Neustart mit rmm.mass.unlimited und eingetippter Anzahl: die
+//                  Neustart-Bremse gilt dann nicht (jobs-routes.js, Migration 042).
+//   params/brake   PATCH_INSTALL mit Neustart zählt als Neustart (Review M1); brake: false, wenn
+//                  der Aufrufer die Bremse selbst unter dem Lock prüft (enqueue).
+async function refusal(db, agent, type, { source = "manual", powerOverride = false, params = {}, brake = true } = {}) {
   const def = commandState.commandDef(type);
   if (!def) return "Unbekannter Befehlstyp.";
   if (!agent) return "Agent nicht gefunden.";
@@ -34,14 +41,16 @@ async function refusal(db, agent, type) {
   }
   const ctx = { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id };
   if (def.flag && !(await featureFlags.isEnabled(db, def.flag, ctx))) return `Funktion ${def.flag} ist für dieses Gerät nicht freigeschaltet.`;
-  // Massenschaden-Bremse (Kap. 162), dieselbe wie in server.js: nicht mehr als 20 offene
-  // Neustarts/Abschaltungen je Kunde — gerade ein Job über eine große Gruppe soll daran hängen.
-  if (type === "REBOOT" || type === "SHUTDOWN") {
-    const open = (await db.query(
-      `SELECT count(*)::int AS n FROM rmm_commands
-        WHERE customer_id = $1 AND type IN ('REBOOT', 'SHUTDOWN') AND status IN ('queued', 'delivered', 'running')`,
-      [agent.customer_id])).rows[0].n;
-    if (open >= 20) return "Zu viele offene Neustarts für diesen Kunden (Massenschaden-Bremse).";
+  if (source !== "manual") {
+    const halted = commandGuard.creationRefusal(await commandGuard.haltState(db, agent), { source });
+    if (halted) return halted;
+  }
+  // Massenschaden-Bremse (Kap. 162, Tiefen-Audit A8 P1-2), dieselbe wie in server.js: je Kunde
+  // und global, offene UND in den letzten 30 min angelegte Neustarts — gerade ein Job über eine
+  // große Gruppe soll daran hängen.
+  if (brake && commandGuard.brakeApplies(type, params, source) && !powerOverride) {
+    const why = await commandGuard.powerBrake(db, agent.customer_id);
+    if (why) return why;
   }
   if (def.capability) {
     const eff = await policyStore.effectiveForAgent(db, agent);
@@ -54,8 +63,9 @@ async function refusal(db, agent, type) {
 async function enqueue(db, {
   agent, type, params = {}, secrets = null, createdBy, source = "manual",
   expiresAt = null, scriptVersionId = null, jobRunId = null, logAudit = null, auditDetail = "",
+  notBefore = null, powerOverride = false,
 }) {
-  const why = await refusal(db, agent, type);
+  const why = await refusal(db, agent, type, { source, powerOverride, params, brake: false });
   if (why) return { error: why };
   const def = commandState.commandDef(type);
   const paramError = commandState.validateParams(type, params);
@@ -84,6 +94,12 @@ async function enqueue(db, {
   } else if (type === "RUN_POWERSHELL" || type === "RUN_CMD") {
     runSeconds = Number(params.timeoutSeconds) || 300;
   }
+  // Vorlauf (Massen-Neustart, P1-2): vor not_before wird nicht zugestellt — das Startfenster
+  // beginnt erst dort.
+  if (notBefore) {
+    const floor = new Date(new Date(notBefore).getTime() + def.expiresMinutes * 60000);
+    if (!expiresAt || new Date(expiresAt) < floor) expiresAt = floor;
+  }
   if (runSeconds > 0) {
     const floor = new Date(Date.now() + (runSeconds + 600) * 1000);
     if (!expiresAt || new Date(expiresAt) < floor) expiresAt = floor;
@@ -95,14 +111,27 @@ async function enqueue(db, {
   const secretText = secrets && Object.keys(secrets).length
     ? encryptField(JSON.stringify(secrets), secretAad(agent.customer_id))
     : "";
-  const { rows } = await db.query(
+  const insert = (conn) => conn.query(
     `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source,
-                               script_version_id, job_run_id, secret_params, run_limit_seconds)
-     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11, $12)
+                               script_version_id, job_run_id, secret_params, run_limit_seconds, not_before)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11, $12, $13)
      RETURNING id, expires_at`,
     [agent.customer_id, agent.id, type, JSON.stringify(params), createdBy || "", expiresAt,
-     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit]
+     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit, notBefore]
   );
+  // Neustart-Bremse atomar (Review): Zählen und Einfügen unter einem Advisory-Lock, sonst kämen
+  // zwei gleichzeitige Läufe beide mit „19 von 20" durch.
+  let rows;
+  if (commandGuard.brakeApplies(type, params, source) && !powerOverride) {
+    const out = await commandGuard.withPowerLock(db, async (conn) => {
+      const brake = await commandGuard.powerBrake(conn, agent.customer_id);
+      return brake ? { error: brake } : { rows: (await insert(conn)).rows };
+    });
+    if (out.error) return { error: out.error };
+    rows = out.rows;
+  } else {
+    rows = (await insert(db)).rows;
+  }
   if (logAudit) {
     const secretNote = secrets && Object.keys(secrets).length ? ` + geheim: ${Object.keys(secrets).join(", ")}` : "";
     await logAudit(db, {

@@ -22,6 +22,8 @@ const secretHistory = require("./lib/secret-history");
 const { maskSecret } = secretRoutes;
 const commandState = require("./command-state");
 const commandBus = require("./lib/command-bus");
+const commandGuard = require("./lib/command-guard");
+const enrollGuard = require("./lib/enroll-guard");
 const policyStore = require("./policy-store");
 const policies = require("./policies");
 const featureFlags = require("./feature-flags");
@@ -3159,7 +3161,7 @@ app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
   if (!requirePermission(req, res, "rmm.view")) return;
   const { rows } = await pool.query(
     `SELECT p.id, p.name, p.location_id, p.enabled, p.expires_at, p.max_uses, p.use_count,
-            p.last_used_at, p.revoked_at, p.created_by, p.created_at,
+            p.last_used_at, p.revoked_at, p.created_by, p.created_at, p.auto_approve, p.purpose, p.token_hash,
             COALESCE(l.name, '') AS location_name,
             (SELECT count(*) FROM rmm_agents a WHERE a.profile_id = p.id) AS agent_count
        FROM rmm_enrollment_profiles p
@@ -3168,6 +3170,14 @@ app.get("/api/customers/:id/enrollment-profiles", async (req, res) => {
       ORDER BY p.created_at DESC`,
     [req.params.id]
   );
+  // Rollout-Fortschritt (Tiefen-Audit A8, P0-5): letzte 24 h, wartend, abgewiesen (429).
+  const stats = await enrollGuard.profileStats(pool, rows.map((r) => r.id));
+  for (const r of rows) {
+    const st = stats.get(r.id) || { last24h: 0, pending: 0 };
+    const rej = enrollGuard.rejectedFor(r.token_hash);
+    Object.assign(r, { enrolled_24h: st.last24h, pending: st.pending, rejected_429: rej ? rej.n : 0 });
+    delete r.token_hash;
+  }
   res.json({ items: rows });
 });
 
@@ -3201,19 +3211,21 @@ app.post("/api/customers/:id/enrollment-profiles", rateLimit.perUser(10, "enroll
   const expiresAt = new Date(Date.now() + days * 86400000);
   const maxUses = Number.isFinite(Number(req.body?.maxUses)) && Number(req.body.maxUses) > 0
     ? Number(req.body.maxUses) : null;
+  // P0-5: neue Agenten warten standardmäßig auf Freigabe. Nur ausdrücklich true schaltet das ab.
+  const autoApprove = req.body?.autoApprove === true;
 
   const token = agentApi.newToken();
   const { rows } = await pool.query(
     `INSERT INTO rmm_enrollment_profiles
-       (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+       (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by, auto_approve)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
     [
       customerId, locationId, name,
       agentApi.sha256(token),
       // Der Hash bleibt der Ausweis; die verschluesselte Kopie existiert allein dafuer, dass sich
       // das Installationsskript spaeter noch einmal erzeugen laesst (siehe Migration 004).
       encryptField(token, fieldAad("rmm_enrollment_profiles", "token_enc", customerId)),
-      expiresAt, maxUses, currentUser(req),
+      expiresAt, maxUses, currentUser(req), autoApprove,
     ]
   );
 
@@ -3223,7 +3235,7 @@ app.post("/api/customers/:id/enrollment-profiles", rateLimit.perUser(10, "enroll
     entityType: "rmm_enrollment_profiles",
     entityName: name,
     action: "created",
-    detail: `Enrollment-Token ausgestellt${expiresAt ? `, gültig bis ${expiresAt.toISOString().slice(0, 10)}` : ""}`,
+    detail: `Enrollment-Token ausgestellt${expiresAt ? `, gültig bis ${expiresAt.toISOString().slice(0, 10)}` : ""}; neue Agenten ${autoApprove ? "sofort aktiv" : "warten auf Freigabe"}`,
     actor: currentUser(req),
   });
 
@@ -3250,6 +3262,58 @@ app.post("/api/enrollment-profiles/:id/revoke", async (req, res) => {
     actor: currentUser(req),
   });
   res.status(204).end();
+});
+
+// Freigabe-Modus eines Profils umschalten (Tiefen-Audit A8, P0-5). Gilt für Agenten, die sich ab
+// jetzt registrieren; wer schon wartet, bleibt in der Freigabeliste.
+app.patch("/api/enrollment-profiles/:id", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
+  if (typeof req.body?.autoApprove !== "boolean") return res.status(400).json({ error: "autoApprove (true/false) fehlt." });
+  const { rows } = await pool.query(
+    `UPDATE rmm_enrollment_profiles SET auto_approve = $2 WHERE id = $1 AND purpose <> 'recovery'
+      RETURNING customer_id, name, auto_approve`, [Number(req.params.id) || 0, req.body.autoApprove]);
+  if (!rows.length) return res.status(404).json({ error: "Nicht gefunden." });
+  await logAudit(pool, {
+    customerId: rows[0].customer_id, entityType: "rmm_enrollment_profiles", entityName: rows[0].name, action: "updated",
+    detail: rows[0].auto_approve ? "Neue Agenten dieses Zugangs sind ab jetzt sofort aktiv (ohne Freigabe)" : "Neue Agenten dieses Zugangs warten ab jetzt auf Freigabe",
+    actor: currentUser(req),
+  });
+  res.json({ autoApprove: rows[0].auto_approve });
+});
+
+// „Token geleakt" (Tiefen-Audit A8, P0-5, Szenario 6): Zugang sperren, die seit einem Zeitpunkt
+// darüber registrierten Agenten zurück in die Freigabe-Quarantäne, ihre wartenden Befehle
+// zurückziehen. Ohne confirm nur die Vorschau. Das Credential bleibt gültig — die echten Geräte
+// melden weiter und lassen sich einzeln oder gesammelt wieder freigeben.
+app.post("/api/enrollment-profiles/:id/leaked", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.agent.quarantine")) return;
+  if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
+  const profileId = Number(req.params.id);
+  if (!Number.isInteger(profileId)) return res.status(404).json({ error: "Nicht gefunden." });
+  const prof = (await pool.query(
+    `SELECT p.id, p.name, p.customer_id, p.created_at, c.name AS customer_name
+       FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id WHERE p.id = $1`, [profileId])).rows[0];
+  if (!prof) return res.status(404).json({ error: "Nicht gefunden." });
+  const since = req.body?.since ? new Date(req.body.since) : new Date(prof.created_at);
+  if (Number.isNaN(since.getTime())) return res.status(400).json({ error: "Zeitpunkt „seit“ ist ungültig." });
+  if (req.body?.confirm !== true) {
+    const preview = await enrollGuard.quarantineLeaked(pool, profileId, { since, dryRun: true });
+    return res.json({ preview: true, since: since.toISOString(), agents: preview.agents.length,
+      hostnames: preview.agents.slice(0, 20).map((a) => a.hostname) });
+  }
+  const out = await enrollGuard.quarantineLeaked(pool, profileId, { since });
+  const actor = currentUser(req);
+  await logAudit(pool, {
+    customerId: prof.customer_id, customerName: prof.customer_name, entityType: "rmm_enrollment_profiles", entityName: prof.name,
+    action: "leaked", actor,
+    detail: `Token als geleakt gemeldet: Zugang gesperrt, ${out.agents.length} seit ${since.toISOString()} registrierte Agenten zurück in die Freigabe, ${out.cancelledCommands} wartende Befehle zurückgezogen${out.runningCommands ? `; ${out.runningCommands} laufende Befehle laufen zu Ende (Abbrechen erst ab Agent 2.7)` : ""}`,
+  });
+  for (const a of out.agents) {
+    await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_agents", entityName: a.hostname, action: "quarantined",
+      agentId: a.id, deviceId: a.general_device_id || undefined, actor,
+      detail: `Token „${prof.name}" geleakt — wartet wieder auf Freigabe` });
+  }
+  res.json({ quarantined: out.agents.length, cancelledCommands: out.cancelledCommands, runningCommands: out.runningCommands });
 });
 
 // AP-8 / Befund 1.9 (Massenwiderruf): einen Token zu widerrufen hindert nur NEUE Installationen.
@@ -3311,7 +3375,7 @@ app.get("/api/customers/:id/agents", async (req, res) => {
   const matrix = (await pool.query(`SELECT * FROM rmm_agent_versions WHERE id = 1`)).rows[0];
   const { rows } = await pool.query(
     `SELECT a.id, a.hostname, a.status, a.agent_version, a.enrolled_at, a.last_seen_at,
-            a.last_heartbeat_at, a.heartbeat_state, a.service_mode,
+            a.last_heartbeat_at, a.heartbeat_state, a.service_mode, a.approval_pending_at,
             (SELECT count(*)::int FROM rmm_commands c WHERE c.agent_id = a.id AND c.status IN ('queued','delivered','running')) AS open_commands,
             a.general_device_id, a.machine_guid, a.smbios_uuid, a.serial,
             a.os, a.device_type, a.ip_address, a.mac_address,
@@ -3693,6 +3757,9 @@ app.put("/api/rmm/flags", async (req, res) => {
   const enabled = req.body?.enabled === true;
   if (!featureFlags.FLAGS[flag]) return res.status(400).json({ error: "Unbekanntes Flag." });
   if (featureFlags.FLAGS[flag].planned) return res.status(400).json({ error: "Dieses Flag ist noch geplant und lässt sich nicht schalten." });
+  // Review M2: einen Notaus-Schalter wieder AN zu legen (= den Notaus lösen) braucht ein eigenes
+  // Recht, standardmäßig nur Admins. Auslösen darf weiter jeder mit rmm.flags.edit.
+  if (featureFlags.FLAGS[flag].killSwitch && enabled && !requirePermission(req, res, "rmm.notaus.loesen")) return;
   if (!featureFlags.SCOPES.includes(scope)) return res.status(400).json({ error: "Unbekannte Ebene." });
   if (scope !== "global" && !Number.isInteger(scopeId)) return res.status(400).json({ error: "Kennung der Ebene fehlt." });
   if (scope !== "global") {
@@ -3721,6 +3788,9 @@ app.put("/api/rmm/flags", async (req, res) => {
 
 app.delete("/api/rmm/flags/:id", async (req, res) => {
   if (!requirePermission(req, res, "rmm.flags.edit")) return;
+  // Review M2: eine AUS-Zeile eines Notaus-Schalters zu entfernen löst den Notaus — eigenes Recht.
+  const cur = (await pool.query(`SELECT flag, enabled FROM rmm_feature_flags WHERE id = $1`, [Number(req.params.id) || 0])).rows[0];
+  if (cur && featureFlags.FLAGS[cur.flag]?.killSwitch && cur.enabled === false && !requirePermission(req, res, "rmm.notaus.loesen")) return;
   const { rows } = await pool.query(`DELETE FROM rmm_feature_flags WHERE id = $1 AND scope <> 'global' RETURNING flag, scope, scope_id`, [req.params.id]);
   if (rows.length === 0) return res.status(404).json({ error: "Ausnahme nicht gefunden (globale Einträge werden umgeschaltet, nicht gelöscht)." });
   await logAudit(pool, {
@@ -3787,17 +3857,11 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
       });
     }
   }
-  // Massenschaden-Bremse (Kap. 162): nicht mehr als 20 offene Neustarts je Kunde.
-  if (type === "REBOOT" || type === "SHUTDOWN") {
-    const open = (await pool.query(
-      `SELECT count(*)::int AS n FROM rmm_commands
-        WHERE customer_id = $1 AND type IN ('REBOOT', 'SHUTDOWN') AND status IN ('queued', 'delivered', 'running')`,
-      [agent.customer_id]
-    )).rows[0].n;
-    if (open >= 20) return res.status(429).json({ error: "Zu viele offene Neustarts für diesen Kunden." });
-  }
+  // Massenschaden-Bremse (Kap. 162, Tiefen-Audit A8 P1-2): je Kunde und global, offene und in den
+  // letzten 30 min angelegte Neustarts — dieselbe Regel wie command-queue.js.
+  // Zählen und Einfügen unter einem Advisory-Lock (atomar, Review).
   const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
-  const { rows } = await pool.query(
+  const insertCommand = (conn) => conn.query(
     `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, run_limit_seconds)
      VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval, $7)
      RETURNING id, expires_at`,
@@ -3808,6 +3872,17 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
      // Laufzeitgrenze getrennt vom Startfenster (Migration 024).
      Math.max(def.runLimitSeconds || 0, Number.isInteger(params.timeoutSeconds) ? params.timeoutSeconds + 600 : 0)]
   );
+  let rows;
+  if (commandGuard.brakeApplies(type, params, "manual")) {
+    const out = await commandGuard.withPowerLock(pool, async (conn) => {
+      const brake = await commandGuard.powerBrake(conn, agent.customer_id);
+      return brake ? { error: brake } : { rows: (await insertCommand(conn)).rows };
+    });
+    if (out.error) return res.status(429).json({ error: out.error });
+    rows = out.rows;
+  } else {
+    rows = (await insertCommand(pool)).rows;
+  }
   await logAudit(pool, {
     customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
     action: "command-created", agentId: agent.id, deviceId: agent.general_device_id || undefined,
@@ -3929,6 +4004,12 @@ app.put("/api/rmm/agent-versions", async (req, res) => {
 app.post("/api/agents/:id/quarantine", async (req, res) => {
   if (!requirePermission(req, res, "rmm.agent.quarantine")) return;
   const on = req.body?.quarantined !== false;
+  // P0-5: wartet der Agent auf Freigabe, ist „Quarantäne aufheben" die Freigabe — mit Verknüpfung
+  // des vermuteten Geräts und Onboarding beim nächsten Heartbeat (lib/enroll-guard.js).
+  if (!on) {
+    const out = await enrollGuard.approveAgents(pool, [Number(req.params.id)], { actor: currentUser(req), logAudit });
+    if (out.approved.length) return res.status(204).end();
+  }
   const { rows } = await pool.query(
     `UPDATE rmm_agents SET status = $1
       WHERE id = $2 AND status IN ('active', 'quarantined') AND status <> $1
@@ -4147,10 +4228,12 @@ async function tokenForLocation(customerId, locationId, actor, mayManage) {
   // abweisen — ein Fehler, der wie ein Netzwerkproblem aussieht. Die Begrenzung übernimmt hier
   // der Ablauf; wer eine Zählgrenze braucht, stellt den Token über das Formular aus.
   const expiresAt = new Date(Date.now() + AUTO_TOKEN_DAYS * 86400000);
+  // P0-5: auch dieser automatisch angelegte Zugang lässt neue Agenten auf Freigabe warten
+  // (umschaltbar in der Agentenliste des Kunden). Bestehende Zugänge behalten ihre Einstellung.
   await pool.query(
     `INSERT INTO rmm_enrollment_profiles
-       (customer_id, location_id, name, token_hash, token_enc, expires_at, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+       (customer_id, location_id, name, token_hash, token_enc, expires_at, created_by, auto_approve)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,false)`,
     [
       customerId, locationId, name,
       agentApi.sha256(token),
@@ -4548,7 +4631,7 @@ require("./policy-routes").register(app, { pool, requirePermission, logAudit, cu
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
-require("./patch-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });
 const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
