@@ -51,6 +51,7 @@ test("buildAttention: fehlgeschlagene Sendungen + abgelaufene Links als info-Ein
       if (/FROM mailing_recipients/.test(sql)) {
         return { rows: [{ id: 1, email: "a@example.test", mailing_id: 5, mailing_name: "Newsletter", customer_central_id: "c-1", customer_name: "Kunde A" }] };
       }
+      if (/health_status/.test(sql)) return { rows: [] }; // Link-Gesundheit (G-6), eigener Test
       if (/FROM links/.test(sql)) {
         return { rows: [{ id: 9, title: "Aktion", short_code: "abc123", expires_at: new Date("2020-01-01T00:00:00Z"), customer_central_id: "c-2", customer_name: "Kunde B" }] };
       }

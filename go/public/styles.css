@@ -282,3 +282,15 @@ textarea { width: 100%; font-family: var(--font-mono); font-size: var(--fs-sm); 
   .heatmap-hour { overflow: hidden; }
   .rule-row { flex-wrap: wrap; }
 }
+
+/* Berichte je Kampagne/Kunde (Tiefe-Paket lookup-go-tiefe, G-5). */
+.report-card .table-wrap { overflow-x: auto; margin-bottom: var(--space-4); }
+.report-card .data-table { width: 100%; }
+.report-card .data-table .num { text-align: right; }
+.report-meta { margin: var(--space-2) 0 var(--space-3); }
+@media print {
+  .report-card { border: none; padding: 0; }
+  .report-card .stat-columns { break-inside: avoid; }
+}
+/* Link-Gesundheit (G-6): Statuswort am Link, nie nur Farbe. */
+.health-line { margin: var(--space-2) 0; }

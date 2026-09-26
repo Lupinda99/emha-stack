@@ -59,6 +59,10 @@ function route() {
   if (q === "campaign" && parts[1]) {
     return window.renderCampaignDetail(parts[1]);
   }
+  // Berichte (G-5): #/report?campaign=<id> oder #/report?customer=<zentrale Kennung>.
+  if (q === "report" && (params.get("campaign") || params.get("customer"))) {
+    return window.renderReport(params);
+  }
   if (q === "hit" && parts[1]) return window.renderHitDetail(parts[1]);
   if (q === "visitor" && parts[1]) return window.renderVisitor(parts[1]);
   view.innerHTML = `${window.go.pageHead("Seite nicht gefunden")}<div class="card"><p class="muted">Diese Adresse gibt es hier nicht.</p></div>`;

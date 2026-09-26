@@ -19,6 +19,7 @@ const { pool } = require("../lib/db");
 const { BASE_URL } = require("../lib/util");
 const { sharedCustomersProxy } = require("../lib/customers");
 const { withoutTrashed } = require("../lib/customer-trash");
+const { BROKEN_ALERT_AFTER } = require("../lib/link-health");
 
 const CUSTOMERS_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
 // Gemeinsame Proxy-Instanz (lib/customers.js) für die Existenzprüfung (Wunsch 3) und die
@@ -86,7 +87,7 @@ function withCustomer(url, centralId) {
 // Fehlgeschlagene Sendungen (mailing_recipients.send_error) und abgelaufene Links = info (Auftrag).
 // `trashed`: Kennungen der Kunden im zentralen Papierkorb — deren Zeilen fallen weg.
 async function buildAttention(db, baseUrl = BASE_URL, trashed = null) {
-  const [failed, expired] = await Promise.all([
+  const [failed, expired, broken] = await Promise.all([
     db.query(
       `SELECT mr.id, mr.email, m.id AS mailing_id, m.name AS mailing_name, m.customer_central_id, m.customer_name
        FROM mailing_recipients mr JOIN mailings m ON m.id = mr.mailing_id
@@ -97,6 +98,14 @@ async function buildAttention(db, baseUrl = BASE_URL, trashed = null) {
       `SELECT id, title, short_code, expires_at, customer_central_id, customer_name FROM links
        WHERE expires_at IS NOT NULL AND expires_at < now() AND archived_at IS NULL
        ORDER BY expires_at DESC LIMIT 200`
+    ),
+    // Link-Gesundheit (G-6): Ziel mindestens zweimal in Folge kaputt → Hinweis (auch in „Heute“,
+    // kind "alarm" mit `since`). Ein einzelner Aussetzer des Ziels ist kein Befund.
+    db.query(
+      `SELECT id, title, short_code, target_url, health_detail, health_broken_since, customer_central_id, customer_name FROM links
+       WHERE health_status = 'kaputt' AND health_fail_count >= $1 AND archived_at IS NULL AND (expires_at IS NULL OR expires_at > now())
+       ORDER BY health_broken_since ASC LIMIT 200`,
+      [BROKEN_ALERT_AFTER]
     ),
   ]);
   const items = [];
@@ -130,6 +139,25 @@ async function buildAttention(db, baseUrl = BASE_URL, trashed = null) {
       owner: null,
       ownerName: null,
       action: { label: "Öffnen", url },
+    });
+  }
+  for (const l of withoutTrashed(broken.rows, trashed)) {
+    const url = withCustomer(`${baseUrl}/app/#/link/${l.id}`, l.customer_central_id);
+    const since = l.health_broken_since ? new Date(l.health_broken_since).toISOString() : null;
+    items.push({
+      id: `go:link-broken-${l.id}`,
+      severity: "warning",
+      kind: "alarm",
+      module: "go",
+      customer: l.customer_central_id ? { id: l.customer_central_id, name: l.customer_name || null } : null,
+      object: { type: "link", label: l.title || l.short_code, url },
+      problem: `Link-Ziel kaputt: ${l.health_detail || "nicht erreichbar"}`,
+      since,
+      dueAt: since,
+      impact: "Wer den Link anklickt, landet auf einer Fehlerseite.",
+      owner: null,
+      ownerName: null,
+      action: { label: "Ziel prüfen", url },
     });
   }
   return { items };

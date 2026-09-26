@@ -93,15 +93,13 @@
   // beim nächsten neuen Modul wieder eine ganze App aus der Oberfläche — so
   // geschehen mit `emergency`, der Notfallkarte, die ausgerechnet im Notfall
   // in Sekunden erreichbar sein muss.
-  // Die customerAware-Werte sind an der Servertabelle ausgerichtet, mit zwei
-  // bewussten Ausnahmen: `lookup` und `sites` stehen dort auf true, werten
-  // ?customer= in der Oberfläche aber nicht aus und tragen im Markup
-  // data-shell-customer="off". Hier false zu führen hält wenigstens den
-  // statischen Modus ehrlich; im angereicherten Modus gewinnt weiterhin der
-  // Server, die Angleichung dort ist ein eigener Punkt (Review 1, B9).
+  // Die customerAware-Werte sind an der Servertabelle ausgerichtet. `sites`
+  // wertet ?customer= in der Oberfläche nicht aus und trägt im Markup
+  // data-shell-customer="off". `lookup` nimmt ?customer= seit dem Tiefe-Paket
+  // lookup-go-tiefe (L-3) als Prüfkontext und steht deshalb auf true.
   const TOOLBOX = [
     { slug: "emergency", label: appLabel("emergency"), customerAware: true },
-    { slug: "lookup", label: appLabel("lookup"), customerAware: false },
+    { slug: "lookup", label: appLabel("lookup"), customerAware: true },
     { slug: "pass", label: appLabel("pass"), customerAware: false },
     { slug: "share", label: appLabel("share"), customerAware: false },
     { slug: "speak", label: appLabel("speak"), customerAware: true },

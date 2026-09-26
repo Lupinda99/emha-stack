@@ -9,6 +9,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **lookup: Kundenkontext** (Tiefe-Paket lookup-go-tiefe, L-3): Feld „Kunde“ über den Prüfungen
+  (vorbelegt aus dem Shell-Kunden), Prüfungen im Verlauf mit Kunde, Verlauf und Watchlist nach Kunde
+  filterbar, neue Kachel „Netzwerkanalyse“ in der Kundenakte (Watchlist, Prüfungen 30 Tage, letzte
+  Prüfung). lookup ist damit `customerAware`.
+- **lookup → status aus allen Ergebnisreitern** (L-1): „In status überwachen“ unter SSL, Whois,
+  Blacklist, E-Mail-Sicherheit, DNS und Gesamt-Check, „Alle nach status übernehmen“ nach der
+  Stapelprüfung und je Watchlist-Kundengruppe, dazu ein Angebot über der Watchlist für den Bestand
+  (nur mit Rückfrage). status nimmt dafür Blacklist, Mail-Konfiguration und DNS-Änderungen an.
+- **go: Berichte je Kampagne und je Kunde** (G-5): Zeitraum, Klicks/Öffnungen/Aufrufe/Downloads,
+  Conversions, je Träger, Gerät/Land/OS/Browser; CSV und Druck/PDF mit beiden Logos.
+- **go: Link-Gesundheit** (G-6): täglicher Check der Link-Ziele mit Statuswort am Link und
+  „Jetzt prüfen“; zweimal kaputt → Hinweis unter „Heute“. Schema additiv (`links.health_*`).
 - **Notfallhandbuch nach BSI 200-4 / NIS2** (Tiefe-Runde emergency-tiefe, Audit S3 E4–E6; emergency
   Migration 8, rein additiv; Hinweis „keine Rechtsberatung“ überall):
   - **Meldepflichten**: Einstufung je Kunde (NIS2-Klasse, KRITIS, Datenschutz-Aufsicht je Bundesland,
@@ -423,6 +435,12 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **lookup: Verlauf in SQLite** (L-2): `/data/lookup.db` statt `history.json` (einmalige
+  Übernahme mit Merker in der Datenbank, `history.json` bleibt unverändert als Sicherung und für
+  einen Rückfall aufs alte Image), Filter nach Host/Art/Kunde/Nutzer, Seiten,
+  180 Tage Aufbewahrung statt der festen 500 Einträge.
+- **lookup: nach status übernommene Watchlist-Einträge** prüft lookup nicht mehr selbst (keine
+  Doppelüberwachung); „Ticket bei Befund“ wird zu „Ticket anlegen“ am Monitor.
 - **doku: Gesundheits-Tor in Wartung** (S1-Audit B6): Im Wartungsfenster zählt statt des stummen
   Alarms der Check-Zustand (Fehler/kritisch über der Schwelle); ohne Messung seit der Installation
   gibt es kein Urteil, das Gerät steht nicht mehr als „gesund“ im Nenner („in Wartung ohne Messung“).
@@ -806,6 +824,9 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **status: Folgestörung nach Wartung** (Tiefe-Audit S3): Fehlprüfungen des Kinds im Wartungsfenster
+  des Eltern-Monitors zählten beim Lösen der „Folge von …“-Markierung mit; die eigene Störung wurde
+  direkt nach Fensterende gemeldet, bevor das Kind neu geprüft war.
 - **emergency**: Das Kundenportal zeigt eine abgelaufene freigegebene Notfallkarte mit dem Warnwort
   „Gültigkeit abgelaufen“ statt nur mit Datum (Re-Audit S3).
 - **emergency**: Die Attention-Liste antwortete mit 500, sobald eine Notfallkarte über zwölf Monate

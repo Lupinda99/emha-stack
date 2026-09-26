@@ -54,6 +54,28 @@ Pixel, Seiten, Bilder, Dateien, Mailings, Kampagnen; ohne Rolle erlaubt), `go.st
 - CSV-Export der Treffer. Zellen, die mit `=`, `+`, `-`, `@`, Tab oder CR beginnen, bekommen ein
   führendes Hochkomma (Schutz vor Formel-Injektion aus Referrer, Stadt, Bot-Grund); reine Zahlen
   bleiben unverändert.
+- **Berichte** (Tiefe-Paket lookup-go-tiefe, G-5): `#/report?campaign=<id>` bzw.
+  `#/report?customer=<zentrale Kennung>` (Knopf „Bericht“ in der Kampagne, „Kundenbericht“ in der
+  nach Kunde gefilterten Kampagnenliste). Zeitraum wie überall, Treffer nach Ereignis (Klicks,
+  Öffnungen, Bildaufrufe, Downloads, Seitenaufrufe), eindeutige Besucher, Conversions, je Träger,
+  Gerät/Land/Betriebssystem/Browser, Verlauf je Tag; Bots nur mit „Bots einblenden“. Der
+  Kundenbericht umfasst die Träger des Kunden UND die Träger seiner Kampagnen. API
+  `GET /api/reports` und `GET /api/reports.csv` (Recht `go.statistiken`, CSV mit Formel-Schutz).
+  PDF über „Drucken / PDF“ (Druckdialog) mit Logo des IT-Betriebs und des Kunden
+  (`shared/print-brand.js`, Logos über `/api/branding/*` aus `lib/stack-branding.js`).
+- **Link-Gesundheit** (G-6, `lib/link-health.js`): täglicher Lauf (erster 15 min nach dem Start)
+  über alle aktiven Links (nicht archiviert, nicht abgelaufen, höchstens 500 je Lauf, nacheinander):
+  HEAD auf die Ziel-URL, bei 405/501 GET; Weiterleitungen folgt go selbst (höchstens 5). Jede
+  Station wird vorher aufgelöst und nie angefragt, wenn sie ins interne Netz zeigt („übersprungen“);
+  zusätzlich löst der Socket beim Verbindungsaufbau selbst über ein geprüftes `lookup` auf
+  (http/https-Modul, kein fetch), sodass DNS-Rebinding zwischen Vorprüfung und Verbindung keine
+  interne Adresse erreicht. Gesperrt: privat, Loopback, Link-local, CGNAT, 198.18.0.0/15,
+  192.0.0.0/24, Multicast, ULA, NAT64 64:ff9b::/96, 6to4 2002::/16, Teredo, IPv4-gemappte und
+  -kompatible IPv6. „Jetzt prüfen“ ist auf 10 Anfragen je Minute und Adresse gedrosselt. Statuswort `ok` / `eingeschränkt` (401/403/429) /
+  `kaputt` (404/410/5xx, TLS, DNS, Zeitüberschreitung) / `übersprungen` in `links.health_*`; „Jetzt
+  prüfen“ am Link (`POST /api/links/:id/health-check`). Ab der zweiten kaputten Prüfung in Folge
+  erscheint der Link in der Attention Queue und unter „Heute“ (`kind: alarm`, `since` = erste
+  kaputte Prüfung). Eine neue Ziel-URL setzt den Befund zurück.
 - Löschen eines Trägers entfernt seine Treffer mit (die Rückfrage sagt das), erst danach die
   hochgeladene Datei. Kunde bei Anlage/Änderung gegen den Kundenstamm geprüft; Träger von Kunden im
   Papierkorb lassen sich weder ändern noch archivieren oder löschen (404).
@@ -117,6 +139,10 @@ den Mail-Konnektor von `settings`, Ausbau 2026-09-24).
 
 ## Datenhaltung und Backup
 
+Schema-Ergänzungen sind additiv in `schema.sql` (`ADD COLUMN IF NOT EXISTS`); zuletzt
+`links.health_status/health_code/health_detail/health_checked_at/health_fail_count/
+health_broken_since` (Link-Gesundheit, 2026-09-26).
+
 Postgres-Datenbank `go` (Träger, `hits`, Besucher, Mailings) und Volume `go_uploads` (hochgeladene
 Bilder und Dateien) — beides im stackweiten Backup. Gespeichert werden bewusst auch die rohe
 IP-Adresse und ein Besucher-Cookie `_gv` (400 Tage); das muss in der Datenschutzerklärung des
@@ -148,6 +174,9 @@ Treffern für die drei fiktiven Demo-Kunden an; idempotent.
 - Gmail-Bildproxy und Apple Mail Privacy Protection verbergen bei Pixel-Öffnungen echte IP und
   Gerät (als „proxied" gekennzeichnet); Safari begrenzt die Wiedererkennung von Besuchern.
 - Kein A/B-Test (die Geräte-/Land-Weiterleitung wählt regelbasiert, nicht zufällig/gewichtet).
+- Berichte werden nicht automatisch in doku am Kunden abgelegt (PDF entsteht im Browser).
+  Link-Gesundheit prüft nur die Haupt-Ziel-URL, nicht die Ziele der Geräte-/Land-Regeln.
+- Keine Massenbearbeitung von Trägern und kein CSV-Import (G-4 offen).
 - Die Geo-Erkennung für Land-Regeln nutzt dieselbe lokale `geoip-lite`-Datenbank wie die übrige
   Auswertung — keine zusätzliche externe Abfrage, aber dieselben Genauigkeitsgrenzen (grob auf
   Länderebene, IPv6/CGNAT/VPN können abweichen).

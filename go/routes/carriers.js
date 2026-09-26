@@ -10,6 +10,10 @@ const { sharedCustomersProxy } = require("../lib/customers");
 const { trashClause, guardRow, hiddenIds, presentRow, TRASH_MESSAGE } = require("../lib/customer-trash");
 const { BASE_URL, RESERVED_CODES, CODE_RE, currentUser, isValidTargetUrl, isValidHttpsUrl, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
 const { hashPassword, sanitizeRules } = require("../lib/link-security");
+const linkHealth = require("../lib/link-health");
+const { rateLimit } = require("../lib/ratelimit");
+// „Jetzt prüfen“ löst eine ausgehende Anfrage aus — gedrosselt (10 je Minute und Adresse).
+const healthCheckLimit = rateLimit(10);
 
 function urlFor(type, row) {
   if (type === "link") return { short_url: `${BASE_URL}/${row.short_code}` };
@@ -333,7 +337,22 @@ function mount(app) {
       `UPDATE links SET ${keys.map((k, n) => `${k} = $${n + 1}`).join(", ")} WHERE id = $${keys.length + 1} RETURNING *`,
       [...keys.map((k) => set[k]), req.params.id]
     );
+    // Link-Gesundheit (G-6): neues Ziel → alter Befund gilt nicht mehr.
+    if (set.target_url !== old.target_url) {
+      await linkHealth.resetHealth(pool, rows[0].id);
+      Object.assign(rows[0], { health_status: null, health_code: null, health_detail: null, health_checked_at: null, health_fail_count: 0, health_broken_since: null });
+    }
     res.json({ item: decorate("link", rows[0]) });
+  });
+
+  // Link-Gesundheit (G-6): Ziel sofort prüfen statt auf den Tageslauf zu warten.
+  app.post("/api/links/:id/health-check", healthCheckLimit, async (req, res) => {
+    const link = await loadGuarded("link", req, res);
+    if (!link) return;
+    const result = await linkHealth.checkUrl(link.target_url);
+    await linkHealth.recordResult(pool, link.id, result);
+    const { rows } = await pool.query("SELECT * FROM links WHERE id = $1", [link.id]);
+    res.json({ item: decorate("link", rows[0]), result });
   });
 
   app.post("/api/links/:id/archive", (req, res) => archiveCarrier("link", req, res));

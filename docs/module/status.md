@@ -307,9 +307,19 @@ Störungsmeldungen, öffentliche Seiten, Quittieren/Zuweisen/Eskalieren/Ticketbe
 eingerichtete Monitore (Stack-Dienste, Zertifikate der eigenen Hosts, Backup-Heartbeat) lassen
 sich nicht bearbeiten oder löschen.
 
-Zertifikats- und Domain-Ablauf-Monitore lassen sich auch direkt aus der lookup-Watchlist anlegen
-(„Dauerhaft überwachen", intern `POST /api/internal/monitors/from-lookup` mit
-`CUSTOMERS_INTERNAL_SECRET`). Gleiche Art und gleiches Ziel werden nie doppelt angelegt.
+Monitore lassen sich auch direkt aus lookup anlegen (Watchlist „Dauerhaft überwachen“, seit dem
+Tiefe-Paket lookup-go-tiefe auch aus den Ergebnisreitern und als Stapel; intern
+`POST /api/internal/monitors/from-lookup` mit `CUSTOMERS_INTERNAL_SECRET`). Arten: `ssl` → tls,
+`domain` → domain, `blacklist` → blacklist (auch IPv4), `emailsec` → emailsec, `dns` → dnsdrift
+(Basis erfasst status selbst, leere Basis → 400). IP-Adressen nur für tls/blacklist. `createTicket`
+(Wahrheitswert) übernimmt „Ticket bei Befund“ des Watchlist-Eintrags — auch an einem schon
+vorhandenen Monitor: dort wird „Ticket anlegen“ eingeschaltet (nie ausgeschaltet, Antwort
+`ticketEnabled`), eine gerade offene Störung wird sofort gemeldet. Gleiche Art und gleiches Ziel
+je Kunde werden nie doppelt angelegt.
+
+Folgestörungen: das Lösen der Folge-Markierung (`releaseConsequences`) zählt nur Fehlprüfungen
+außerhalb von Wartungsfenstern (`checks_raw.counted = 1`) — nach der Wartung eines Eltern-Monitors
+muss das Kind erst wieder `retries_before_down`-mal fehlschlagen.
 
 ## Öffentliche Pfade und was sie preisgeben
 

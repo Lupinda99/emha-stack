@@ -381,7 +381,11 @@ async function releaseConsequences(db, now, maintenanceWindows = loadActiveWindo
       .prepare("SELECT m.name, s.last_change_at FROM monitors m LEFT JOIN monitor_state s ON s.monitor_id = m.id WHERE m.id = ?")
       .get(row.consequence_of_id);
     const since = Math.max(row.incident_started_at, (parent && parent.last_change_at) || 0);
-    const failsSince = db.prepare("SELECT COUNT(*) AS n FROM checks_raw WHERE monitor_id = ? AND ts > ? AND up = 0").get(row.id, since).n;
+    // Nur Prüfungen AUSSERHALB einer Wartung zählen (`counted = 1`, siehe evaluateMonitorInner). Lag
+    // der Eltern-Monitor in Wartung, ist sein Zustand eingefroren und `last_change_at` kann alt sein —
+    // dann zählten sonst die Fehlprüfungen des Kinds aus dem Fenster mit, und die Folge-Markierung
+    // fiele direkt nach Fensterende, bevor das Kind überhaupt neu geprüft wurde (Tiefe-Audit S3).
+    const failsSince = db.prepare("SELECT COUNT(*) AS n FROM checks_raw WHERE monitor_id = ? AND ts > ? AND up = 0 AND counted = 1").get(row.id, since).n;
     if (failsSince < Math.max(1, row.retries_before_down || 1)) continue;
     const upd = db.prepare("UPDATE incidents SET consequence_released_at = ? WHERE id = ? AND consequence_released_at IS NULL").run(now, row.incident_id);
     if (!upd.changes) continue;

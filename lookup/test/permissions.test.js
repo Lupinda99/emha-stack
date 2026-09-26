@@ -24,11 +24,15 @@ test("Regeltabelle: Watchlist und status-Übernahme", () => {
   assert.deepEqual(rule("POST", "/api/watchlist/ab12/digest"), ["lookup.watchlist"]);
   assert.deepEqual(rule("PUT", "/api/watchlist/ab12/einstellung"), ["lookup.watchlist"], "auch künftige Watchlist-Routen");
   assert.deepEqual(rule("POST", "/api/watchlist/ab12/to-status"), ["lookup.nach-status"]);
+  // L-1: Massenübernahme und Übernahme aus den Ergebnisreitern.
+  assert.deepEqual(rule("POST", "/api/watchlist/to-status"), ["lookup.nach-status"]);
+  assert.deepEqual(rule("POST", "/api/status-monitors"), ["lookup.nach-status"]);
+  assert.deepEqual(rule("POST", "/api/status-monitors/bulk"), ["lookup.nach-status"]);
 });
 
 test("nur Watchlist-Routen ändern einen Bestand — die Prüfwerkzeuge bleiben offen", () => {
   for (const r of writeRoutes([path.join(__dirname, "..", "server.js")])) {
-    const changesData = r.path.startsWith("/api/watchlist");
+    const changesData = r.path.startsWith("/api/watchlist") || r.path.startsWith("/api/status-monitors");
     assert.equal(!!rule(r.method, r.path), changesData, `${r.method} ${r.path}`);
   }
 });

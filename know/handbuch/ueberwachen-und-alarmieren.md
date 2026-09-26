@@ -8,7 +8,10 @@ kurz: Monitore und Heartbeats anlegen, Alarme richtig zustellen, Alarmkarten aba
 Das [Monitoring](app:status) prüft dauerhaft, ob die Dienste unserer Kunden und unser eigener
 Stack laufen, und meldet sich, wenn nicht. Für eine **einmalige** Prüfung („Stimmt der
 SPF-Eintrag?“) ist dagegen die [Netzwerkanalyse](app:lookup) da. Eine Prüfung von dort lässt sich
-als dauerhafter Monitor übernehmen.
+als dauerhafter Monitor übernehmen: Zertifikat, Domain-Ablauf, Blacklist, Mail-Konfiguration
+(SPF/DKIM/DMARC) und DNS-Änderungen, einzeln oder gesammelt. Dort übernommene Watchlist-Einträge
+prüft die Netzwerkanalyse nicht mehr doppelt; ein eingeschaltetes „Ticket bei Befund“ wird am
+Monitor zu „Ticket anlegen bei Störung“.
 
 > [!hinweis] Ansehen darf jeder. Monitore anlegen und ändern, Alarme quittieren, zuweisen und
 > eskalieren dürfen Administratoren.
@@ -42,6 +45,8 @@ alarmieren nicht einzeln. Ist die Firewall wieder da, ein Dienst dahinter aber w
 seinen eingestellten Fehlversuchen), wird daraus eine eigene Störung: Alarm, Mail und — falls
 eingeschaltet — Ticket kommen dann nach, im Alarmprotokoll steht „Folge aufgehoben — Alarm
 nachgeholt“. Ein Wartungsfenster an der Firewall gilt auch für alle Monitore, die von ihr abhängen.
+Fehlversuche aus dem Wartungsfenster zählen dabei nicht mit: nach dem Fenster muss der Dienst erst
+wieder so oft wie eingestellt fehlschlagen, bevor aus der Folge eine eigene Störung wird.
 
 # Einen Monitor anlegen
 

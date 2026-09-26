@@ -137,26 +137,73 @@ function createApp() {
   // /api/monitors hier). Doppelt anlegen gibt es nicht: gleiche Art + gleiches Ziel liefert den
   // vorhandenen Monitor zurück. Der Kunde kommt als zentrale uuid; ohne lokalen Treffer bleibt der
   // Monitor ohne Kunde statt die Übernahme abzulehnen.
-  app.post("/api/internal/monitors/from-lookup", requireConsoleSecret, express.json({ limit: "8kb" }), (req, res) => {
+  // Tiefe-Paket lookup-go-tiefe (L-1): auch Blacklist, Mail-Konfiguration und DNS-Änderungen aus den
+  // Ergebnisreitern von lookup; `createTicket` übernimmt „Ticket bei Befund“ des Watchlist-Eintrags.
+  // Blacklist darf auch eine IPv4-Adresse sein (DNSBL fragt ohnehin nach der IP).
+  const FROM_LOOKUP_KINDS = {
+    ssl: { kind: "tls", label: "Zertifikat" },
+    domain: { kind: "domain", label: "Domain-Ablauf" },
+    blacklist: { kind: "blacklist", label: "Blacklist" },
+    emailsec: { kind: "emailsec", label: "Mail-Konfiguration" },
+    dns: { kind: "dnsdrift", label: "DNS-Änderungen" },
+  };
+  // Nur für Tests: DNS-Basis ohne Netz (app.locals.snapshotDns = async () => ({ A: ["203.0.113.5"] })).
+  app.locals.snapshotDns = undefined;
+  app.post("/api/internal/monitors/from-lookup", requireConsoleSecret, express.json({ limit: "8kb" }), async (req, res) => {
     const body = req.body || {};
-    const kind = { ssl: "tls", domain: "domain" }[body.type];
-    if (!kind) return res.status(400).json({ error: "Unbekannter Typ" });
+    const spec = Object.prototype.hasOwnProperty.call(FROM_LOOKUP_KINDS, body.type) ? FROM_LOOKUP_KINDS[body.type] : null;
+    if (!spec) return res.status(400).json({ error: "Unbekannter Typ" });
+    const { kind } = spec;
     const host = String(body.host || "").trim().toLowerCase();
-    if (!isPlainHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+    const ipAllowed = kind === "blacklist" && net.isIPv4(host);
+    if (!ipAllowed && !isPlainHost(host)) return res.status(400).json({ error: "Ungültiger Host" });
+    // Domain-Ablauf, Mail-Konfiguration und DNS-Änderungen brauchen einen Namen, keine Adresse.
+    if (net.isIP(host) && ["domain", "emailsec", "dnsdrift"].includes(kind)) return res.status(400).json({ error: "Hier ist ein Domainname nötig, keine IP-Adresse" });
+    if (body.createTicket !== undefined && typeof body.createTicket !== "boolean") return res.status(400).json({ error: "createTicket muss ja oder nein sein" });
     const customer = centralCustomer(body.customerCentralId, res);
     if (customer === undefined) return;
     // Dubletten je Kunde, nicht kundenübergreifend: dieselbe Domain bei zwei Kunden sind zwei
     // Monitore, sonst zeigte die Verknüpfung auf den Monitor des falschen Kunden.
+    // Vorhandener Monitor: „Ticket bei Befund“ aus lookup nicht still verlieren — ist es gesetzt und
+    // der Monitor legt noch keine Tickets an, wird „Ticket anlegen“ eingeschaltet (nie ausgeschaltet)
+    // und eine schon offene Störung sofort gemeldet, wie beim Einschalten in status selbst.
+    const adoptExisting = async (found) => {
+      let ticketEnabled = false;
+      if (body.createTicket === true) {
+        const upd = db.prepare("UPDATE monitors SET create_ticket = 1, updated_at = ? WHERE id = ? AND create_ticket = 0").run(Date.now(), found.id);
+        if (upd.changes) {
+          ticketEnabled = true;
+          await reportOpenOutage(found.id).catch((err) => console.error("ticket on enable failed", found.id, err));
+        }
+      }
+      return res.json({ monitor: found, existing: true, ticketEnabled });
+    };
     const existing = findSameTarget(kind, host, customer);
-    if (existing) return res.json({ monitor: existing, existing: true });
-    const name = `${kind === "tls" ? "Zertifikat" : "Domain-Ablauf"} ${host}`;
+    if (existing) return adoptExisting(existing);
+    const config = {};
+    if (kind === "dnsdrift") {
+      // Wie beim Anlegen in status selbst: die Basis erfasst der Server, nie der Aufrufer.
+      config.types = sanitizeDriftTypes(undefined);
+      try {
+        config.baseline = await (app.locals.snapshotDns || snapshotDns)(host, config.types);
+        config.baselineAt = Date.now();
+      } catch (snapshotErr) {
+        return res.status(400).json({ error: snapshotErr.message });
+      }
+      const emptyErr = emptySnapshotError(host, config.types, config.baseline);
+      if (emptyErr) return res.status(400).json({ error: emptyErr });
+      // Zwischen dem await und hier kann ein paralleler Aufruf denselben Monitor angelegt haben.
+      const raced = findSameTarget(kind, host, customer);
+      if (raced) return adoptExisting(raced);
+    }
+    const name = `${spec.label} ${host}`;
     const now = Date.now();
     const info = db
       .prepare(
-        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '{}', ?, 2, 1, 0, 0, ?, ?)`
+        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, create_ticket, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 2, 1, 0, 0, ?, ?, ?)`
       )
-      .run(kind, name, customer ? customer.id : null, host, intervalBoundsFor(kind).default, now, now);
+      .run(kind, name, customer ? customer.id : null, host, JSON.stringify(config), intervalBoundsFor(kind).default, body.createTicket ? 1 : 0, now, now);
     db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
     res.status(201).json({ monitor: { id: info.lastInsertRowid, name }, existing: false });
   });

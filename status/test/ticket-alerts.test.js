@@ -302,3 +302,26 @@ test("S-R1: Migration 13 zieht wartende Outbox-Zeilen in die Warteschlange um", 
   assert.equal(mem.prepare("SELECT COUNT(*) AS n FROM ticket_outbox").get().n, 0);
   assert.ok(mem.prepare("PRAGMA table_info(incidents)").all().some((c) => c.name === "consequence_released_at"));
 });
+
+// Tiefe-Audit S3 (Paket lookup-go-tiefe): Fehlprüfungen des Kinds IM Wartungsfenster des Eltern-
+// Monitors zählen nicht für das Lösen der Folge-Markierung — sonst fiel sie direkt nach Fensterende.
+test("S3: Folge-Markierung löst erst nach Fehlprüfungen außerhalb der Wartung", async () => {
+  const parent = insertMonitor("Router S3", { createTicket: 0, kind: "internal" });
+  const now = Date.now();
+  db.prepare("UPDATE monitor_state SET state = 'down', last_change_at = ? WHERE monitor_id = ?").run(now - 900000, parent);
+  const child = insertMonitor("Server S3", { dependsOnId: parent });
+  await evaluateMonitor(db, { id: child }, now - 800000, []);
+  const inc = db.prepare("SELECT * FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL").get(child);
+  assert.equal(inc.consequence_of_id, parent);
+  // Eltern-Monitor wieder da (alter Stempel), danach Wartungsfenster, in dem das Kind fehlschlägt.
+  db.prepare("UPDATE monitor_state SET state = 'up', last_change_at = ? WHERE monitor_id = ?").run(now - 700000, parent);
+  const windows = [{ monitorId: parent, customerId: null, kind: "once", startTs: now - 600000, endTs: now - 60000 }];
+  await evaluateMonitor(db, { id: child }, now - 300000, windows);
+  assert.equal(db.prepare("SELECT counted FROM checks_raw WHERE monitor_id = ? ORDER BY id DESC").get(child).counted, 0);
+  calls = [];
+  assert.deepEqual(await releaseConsequences(db, now, []), [], "Fehlprüfung aus dem Fenster zählt nicht");
+  assert.equal(calls.length, 0);
+  // Erste Fehlprüfung nach dem Fenster → jetzt gelöst.
+  await evaluateMonitor(db, { id: child }, now - 30000, []);
+  assert.deepEqual(await releaseConsequences(db, now, []), [child]);
+});

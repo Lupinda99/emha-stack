@@ -37,8 +37,8 @@ test("Watchlist-Läufe melden Befundwechsel an tickets — unter EINEM Schloss (
 
 test("Watchlist-Läufe ersetzen die Liste nicht mehr, sondern mergen je ID", () => {
   // Seit 2026-09-22 mit `skip` für Kunden im zentralen Papierkorb (lib/customer-trash.js).
-  assert.match(src, /watchlistMerge\.runRefreshPass\(\{ \.\.\.sslRefresh, skip: await skipTrashed\(\) \}\)/);
-  assert.match(src, /watchlistMerge\.runRefreshPass\(\{ \.\.\.digestRefresh, skip: await skipTrashed\(\) \}\)/);
+  assert.match(src, /watchlistMerge\.runRefreshPass\(\{ \.\.\.sslRefresh, skip: await skipForRuns\(\) \}\)/);
+  assert.match(src, /watchlistMerge\.runRefreshPass\(\{ \.\.\.digestRefresh, skip: await skipForRuns\(\) \}\)/);
   assert.match(src, /watchlistMerge\.refreshOne\(\{ \.\.\.sslRefresh, id: req\.params\.id \}\)/);
   assert.match(src, /watchlistMerge\.refreshOne\(\{ \.\.\.digestRefresh, id: req\.params\.id \}\)/);
   // Das alte Muster (Momentaufnahme nach dem await komplett zurückschreiben) darf nicht mehr vorkommen.
@@ -49,4 +49,24 @@ test("Kunden im Papierkorb: Liste gefiltert, Direktaufruf 404, Läufe übersprin
   assert.match(src, /forList\(readWatchlist\(\), await customersProxy\.trashedIds\(\), await customersProxy\.directory\(\)/);
   assert.match(src, /app\.post\("\/api\/watchlist\/:id\/recheck", async \(req, res\) => \{\n  if \(!\(await guardTrashedEntry\(req\.params\.id, res\)\)\) return;/);
   assert.match(src, /app\.post\("\/api\/watchlist\/:id\/digest", async \(req, res\) => \{\n  if \(!\(await guardTrashedEntry\(req\.params\.id, res\)\)\) return;/);
+});
+
+test("L-1: übernommene Einträge prüft lookup nicht mehr selbst; Übernahme-Routen verdrahtet", () => {
+  assert.match(src, /return \(entry\) => isTrashed\(entry, trashed\) \|\| Boolean\(entry\.statusMonitorId\);/);
+  assert.match(src, /app\.post\("\/api\/watchlist\/to-status", async/);
+  assert.match(src, /app\.post\("\/api\/status-monitors", async/);
+  assert.match(src, /app\.post\("\/api\/status-monitors\/bulk", async/);
+  // Übernahme meldet noch offene lookup-Befunde als erledigt und schaltet den eigenen Schalter aus.
+  assert.match(src, /watchTickets\.process\(\{ \.\.\.cur \}, \{ disable: true, reason: "In status übernommen/);
+  assert.match(src, /found\.ticketOnFinding = false;/);
+});
+
+test("L-2/L-3: Verlauf in SQLite, Kundenkontext vor der Prüfung, Kundenakte hinter eigenem Geheimnis", () => {
+  assert.match(src, /createHistoryDb\(\{ file: path\.join\(DATA_DIR, "lookup\.db"\), legacyFile: HISTORY_FILE \}\)/);
+  assert.match(src, /app\.post\(HISTORY_CHECK_ROUTES, async \(req, res, next\) => \{/);
+  assert.equal((src.match(/, responseBody, req\.checkCustomer\);/g) || []).length, 7);
+  // Kundenakte zählt Verlauf zusammengeführter Kunden mit.
+  assert.match(src, /historyDb\.customerStats\(\[centralId, \.\.\.mergedIds\]/);
+  // Die Kundenakte-Route liegt VOR der INTERNAL_SECRET-Sperre.
+  assert.ok(src.indexOf('app.get("/api/internal/customers/:centralId/summary"') < src.indexOf("--- Interne Aufruf-Sperre ---"));
 });
