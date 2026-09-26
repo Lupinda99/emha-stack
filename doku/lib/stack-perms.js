@@ -98,6 +98,7 @@ const CATALOG = [
           { key: "doku.secrets-edit", label: "Passwörter ändern", standard: true },
           { key: "doku.delete", label: "Einträge in den Papierkorb legen", standard: true },
           { key: "doku.export", label: "Alles exportieren (ZIP)", standard: true },
+          { key: "doku.m365", label: "Microsoft 365 abgleichen", hint: "Abgleich starten und Vorschläge übernehmen oder ignorieren; Ansehen geht ohne dieses Recht", standard: true },
         ],
       },
       {

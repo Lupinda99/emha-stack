@@ -43,7 +43,10 @@ const GROUP_GRANTS = {
 
 // Seit den Rollen (2026-09-25) gibt es drei feinere doku-Rechte. Im Gruppenmodell hängen sie am
 // Schreibrecht (bzw. Passwörter ändern zusätzlich am Passwort-Sehen) — also wie bisher.
-const WRITE_DERIVED = ["doku.delete", "doku.export"];
+// doku.m365 (M365-Import, 2026-09-26): Abgleich starten und Vorschläge übernehmen/ignorieren —
+// ebenfalls am Schreibrecht. Bewusst NICHT in BASE_KEYS unten: die gespeicherte Standard-Rolle
+// stammt aus der Zeit vor diesem Recht und würde es sonst allen ohne Rolle still wegnehmen.
+const WRITE_DERIVED = ["doku.delete", "doku.export", "doku.m365"];
 const ALL = new Set([...Object.values(GROUP_GRANTS).flat(), "doku.write", "doku.secrets", "doku.secrets-edit", ...WRITE_DERIVED]);
 
 // Alles außer reinem Ansehen zählt als Schreibrecht und fällt mit doku-readonly weg.
