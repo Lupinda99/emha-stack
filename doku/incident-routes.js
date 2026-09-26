@@ -57,14 +57,25 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // Was geht auf diesem Gerät? Für den Dialog und für klare Hinweise statt stiller Fehlschläge.
   async function capabilities(agent) {
     if (!agent) return { agent: false, scripts: false, tools: false, reason: "Kein Agent an diesem Gerät — isolieren und Beweise sichern gehen nur mit Agent." };
-    if (agent.status !== "active" || !agent.service_mode) return { agent: true, scripts: false, tools: false, reason: "Der Agent ist nicht aktiv bzw. läuft nicht als Dienst." };
+    // Re-Audit R1 (N13): ein Agent in Sicherheits-Quarantäne lässt sich eindämmen, ohne die
+    // Quarantäne aufzuheben — die Befehle des Vorfalls sind dort die einzigen, die zugestellt werden.
+    // Wer auf Freigabe wartet, ist ein unbekanntes Gerät: dort nichts.
+    if (!commandGuard.incidentReachable(agent)) {
+      return { agent: true, scripts: false, tools: false, reason: agent.status === "quarantined"
+        ? "Der Agent wartet auf Freigabe — ein nie freigegebenes Gerät bekommt keine Befehle. Vor Ort vom Netz trennen oder erst freigeben."
+        : "Der Agent ist nicht aktiv." };
+    }
+    if (!agent.service_mode) return { agent: true, scripts: false, tools: false, reason: "Der Agent läuft nicht als Dienst." };
     const eff = await policyStore.effectiveForAgent(pool, agent);
     const scriptsOk = policies.allows(eff.values, "scriptsEnabled");
     const toolsOk = policies.allows(eff.values, "toolsEnabled");
     // Notaus: Vorfall-Befehle sind die Ausnahme (lib/command-guard.js, INCIDENT_SOURCE) — sagen,
     // dass sie trotzdem zugestellt werden, statt still zu hoffen.
     const halt = await commandGuard.haltState(pool, agent);
-    const haltNote = halt.all || halt.scripts ? `Notaus aktiv (${halt.all ? "alles" : "Skripte und Automatik"}): die Befehle des Vorfalls werden als Ausnahme trotzdem zugestellt.` : "";
+    const haltNote = [
+      halt.all || halt.scripts ? `Notaus aktiv (${halt.all ? "alles" : "Skripte und Automatik"}): die Befehle des Vorfalls werden als Ausnahme trotzdem zugestellt.` : "",
+      agent.status === "quarantined" ? "Agent in Quarantäne: zugestellt werden nur die Befehle des Vorfalls (Isolieren, Beweise), die Quarantäne bleibt." : "",
+    ].filter(Boolean).join(" ");
     return {
       agent: true, scripts: scriptsOk, tools: toolsOk, haltNote,
       reason: scriptsOk ? "" : `Die Richtlinie erlaubt auf diesem Gerät keine Skripte (scriptsEnabled, ${eff.sources.scriptsEnabled?.label || "Standard"}). Isolieren und der Beweis-Snapshot brauchen das — Richtlinie für das Gerät ändern oder vor Ort vom Netz trennen.`,
@@ -116,16 +127,30 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     return out;
   }
 
-  async function requestIsolation(inc, agent, { stopShares = true, extraHosts = "" }, req) {
+  async function requestIsolation(inc, agent, { stopShares = true, extraHosts = "", deadmanHours = incidents.DEADMAN_DEFAULT_HOURS }, req) {
     const allow = incidents.allowHosts(process.env, extraHosts);
     if (allow.error) {
       await incidents.addEvent(pool, inc.id, { kind: "command", role: "isolate", title: incidents.COMMAND_ROLES.isolate, detail: allow.error, status: "failed", actor: currentUser(req) });
       await pool.query(`UPDATE rmm_incidents SET isolation = 'failed' WHERE id = $1`, [inc.id]);
       return { error: allow.error };
     }
-    const out = await runLibrary(inc, agent, "isolate", "isolate-device", { Apply: true, AllowHosts: allow.hosts.join(","), StopShares: stopShares }, req);
+    const out = await runLibrary(inc, agent, "isolate", "isolate-device",
+      { Apply: true, AllowHosts: allow.hosts.join(","), StopShares: stopShares, DeadmanHours: deadmanHours }, req);
     await pool.query(`UPDATE rmm_incidents SET isolation = $2 WHERE id = $1`, [inc.id, out.error ? "failed" : "requested"]);
     return out;
+  }
+
+  // Re-Audit R1 (N3): was schon eingereiht war (Job-Schritte, PATCH_INSTALL eines Wartungsfensters,
+  // Massen-Neustart mit Vorlauf), wird storniert — der Zustellpfad hielte es zwar zurück
+  // (lib/command-guard.js deliveryState), nach dem Abschluss liefe es aber sonst mitten in die
+  // Aufräumarbeit. Hängende Installationen setzt der Patch-Takt zurück (releaseStuckInstalls).
+  async function cancelAutomation(inc, deviceId) {
+    const n = await incidents.cancelQueuedAutomation(pool, deviceId);
+    if (n) {
+      await incidents.addEvent(pool, inc.id, { kind: "automation", title: `${n} wartende${n === 1 ? "r" : ""} Automatik-Befehl${n === 1 ? "" : "e"} storniert`,
+        detail: "Schon eingereihte Jobs, Patch-Installationen, Neustarts und Prüfskripte gehen nicht mehr an das Gerät.", actor: "system" });
+    }
+    return n;
   }
 
   async function requestEvidence(inc, agent, caps, req) {
@@ -192,9 +217,10 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     });
   });
 
-  // Rücknahme VOR ORT (Review M4): ohne Agent 2.7 gibt es keine automatische Rücknahme nach dem
-  // Isolieren. Fällt der Server aus oder ändert sich seine Adresse, bleibt das Gerät isoliert —
-  // dann dieses Skript am Gerät als Administrator ausführen (Apply ist darin schon gesetzt).
+  // Rücknahme VOR ORT (Review M4): fällt der Server aus oder ändert sich seine Adresse, hebt der
+  // Totmannschalter des Isolier-Skripts die Isolierung nach DeadmanHours (Vorgabe 24 h) selbst auf
+  // (Re-Audit R1, S3). Wer nicht so lange warten kann oder ihn abgeschaltet hat: dieses Skript am
+  // Gerät als Administrator ausführen (Apply ist darin schon gesetzt; entfernt auch den Schalter).
   app.get("/api/rmm/incidents/rollback-script", async (req, res) => {
     if (!requirePermission(req, res, PERM)) return;
     const entry = library.get("unisolate-device");
@@ -302,7 +328,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       throw err;
     }
     await incidents.addEvent(pool, inc.id, { kind: "opened", title: `Vorfall geöffnet: ${incidents.KINDS[o.kind]}`, detail: o.summary, actor: currentUser(req) });
-    await incidents.addEvent(pool, inc.id, { kind: "automation", title: "Automatik für das Gerät angehalten", detail: "Jobs, Patch-Installationen, Prüfskripte, automatische Behebung und Neustart-Fristen reihen nichts mehr ein.", actor: currentUser(req) });
+    await incidents.addEvent(pool, inc.id, { kind: "automation", title: "Automatik für das Gerät angehalten", detail: "Jobs, Patch-Installationen, Prüfskripte, automatische Behebung und Neustart-Fristen reihen nichts mehr ein und werden nicht mehr zugestellt.", actor: currentUser(req) });
+    await cancelAutomation(inc, x.device.id);
     await logAudit(pool, { customerId: x.device.customer_id, entityType: "rmm_incidents", entityName: x.device.name, action: "incident-opened",
       deviceId: x.device.id, agentId: x.agent ? x.agent.id : undefined, actor: currentUser(req),
       detail: `Vorfall #${inc.id}: ${incidents.KINDS[o.kind]}${o.isolate ? ", isolieren" : ""}${o.snapshot ? ", Beweise sichern" : ""}${o.ticket ? ", Ticket" : ""}${o.summary ? ` — ${o.summary.slice(0, 300)}` : ""}` });
@@ -347,7 +374,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const agent = await agentOf(inc);
     const caps = await capabilities(agent);
     if (!caps.scripts) return res.status(409).json({ error: caps.reason });
-    const out = await requestIsolation(inc, agent, { stopShares: req.body?.stopShares !== false, extraHosts: String(req.body?.extraHosts || "").slice(0, 500) }, req);
+    const deadman = incidents.deadmanHours(req.body?.deadmanHours);
+    if (deadman.error) return res.status(400).json({ error: deadman.error });
+    const out = await requestIsolation(inc, agent, {
+      stopShares: req.body?.stopShares !== false, extraHosts: String(req.body?.extraHosts || "").slice(0, 500), deadmanHours: deadman.value,
+    }, req);
     if (out.error) return res.status(409).json({ error: out.error });
     await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-isolate",
       deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}: Isolieren beauftragt`, actor: currentUser(req) });
@@ -396,6 +427,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const paused = req.body?.paused === true;
     await pool.query(`UPDATE rmm_incidents SET automation_paused = $2 WHERE id = $1`, [inc.id, paused]);
     await incidents.addEvent(pool, inc.id, { kind: "automation", title: paused ? "Automatik für das Gerät angehalten" : "Automatik für das Gerät wieder an", actor: currentUser(req) });
+    if (paused) await cancelAutomation(inc, inc.general_device_id);
     await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: paused ? "incident-automation-paused" : "incident-automation-resumed",
       deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}`, actor: currentUser(req) });
     res.json({ ok: true });
@@ -416,9 +448,15 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       [inc.id, currentUser(req), note]);
     await incidents.addEvent(pool, inc.id, { kind: "closed", title: "Vorfall abgeschlossen", detail: note, actor: currentUser(req) });
     if (inc.alert_id) {
-      await pool.query(
+      const closed = await pool.query(
         `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = $2 WHERE id = $1 AND status IN ('open', 'acknowledged', 'suppressed')`,
         [inc.alert_id, currentUser(req)]);
+      // Re-Audit R1 (N9): das Ticket des Vorfalls erfährt den Abschluss (interne Notiz mit dem
+      // Ausgang; lösen nur nach der Einstellung „automatisch lösen" in tickets).
+      if (closed.rowCount) {
+        await alertTickets.flush(pool, [{ alertId: inc.alert_id, state: "resolved", note: `Vorfall abgeschlossen von ${currentUser(req)}: ${note.slice(0, 300)}` }], { logAudit })
+          .catch((err) => console.error("Vorfall-Ticket:", err.message));
+      }
     }
     await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-closed",
       deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id} abgeschlossen${req.body?.keepIsolated === true ? " (Gerät bleibt isoliert)" : ""}: ${note.slice(0, 300)}`, actor: currentUser(req) });

@@ -5,8 +5,11 @@
 // Ein Vorfall hängt an einem Gerät. Solange er offen ist:
 //   - hält die Automatik für das Gerät an (automation_paused): Jobs, Check-Prüfskripte,
 //     automatische Behebung, Patch-Installationen, Softwarebestand und Neustart-Fristen reiht
-//     command-queue.js nicht mehr ein. Von Hand angestoßene Werkzeuge und die Befehle des Vorfalls
-//     selbst (source 'incident') gehen weiter — gerade die braucht man jetzt.
+//     command-queue.js nicht mehr ein, schon Eingereihtes wird beim Öffnen storniert
+//     (cancelQueuedAutomation) und im Zustellpfad zurückgehalten (lib/command-guard.js
+//     deliveryState, Re-Audit R1 N3). Von Hand angestoßene Werkzeuge und die Befehle des Vorfalls
+//     selbst (source 'incident') gehen weiter — gerade die braucht man jetzt, auch an einen Agenten
+//     in Sicherheits-Quarantäne (N13).
 //   - zeigt die Geräteakte ein Banner („Vorfall offen seit …, isoliert seit …").
 // Beweise (Prozessliste, Ereignisse, Snapshot-Skript) werden beim Abschluss des Befehls in die
 // Zeitleiste kopiert (ingestResult), weil rmm_commands.result nach einem Tag geleert wird.
@@ -77,6 +80,19 @@ function allowHosts(env, extra = "") {
   return { hosts };
 }
 
+// Totmannschalter des Isolier-Skripts (Re-Audit R1, S3): nach so vielen Stunden ohne
+// Server-Kontakt hebt eine geplante Aufgabe auf dem Gerät die Isolierung selbst auf. 0 = aus.
+const DEADMAN_DEFAULT_HOURS = 24;
+const DEADMAN_MAX_HOURS = 168;
+
+// Rein: { value } oder { error }. Leer = Vorgabe.
+function deadmanHours(raw) {
+  if (raw === undefined || raw === null || raw === "") return { value: DEADMAN_DEFAULT_HOURS };
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > DEADMAN_MAX_HOURS) return { error: `Totmannschalter: 0 (aus) bis ${DEADMAN_MAX_HOURS} Stunden.` };
+  return { value: n };
+}
+
 // Prüft den Antrag „Vorfall öffnen". deviceName: Name aus der Datenbank. Rein.
 function validateOpen(body, deviceName) {
   const b = body || {};
@@ -85,6 +101,8 @@ function validateOpen(body, deviceName) {
   if (!typed || typed !== String(deviceName || "").trim().toLowerCase()) {
     return { error: "Zur Bestätigung den Gerätenamen genau eintippen." };
   }
+  const deadman = deadmanHours(b.deadmanHours);
+  if (deadman.error) return { error: deadman.error };
   const summary = String(b.summary || "").trim().slice(0, 2000);
   return {
     value: {
@@ -94,15 +112,17 @@ function validateOpen(body, deviceName) {
       snapshot: b.snapshot !== false,
       ticket: b.ticket !== false,
       extraHosts: String(b.extraHosts || "").slice(0, 500),
+      deadmanHours: deadman.value,
     },
   };
 }
 
 // Neuer Stand der Isolierung nach dem Ergebnis eines Isolier-/Aufhebe-Befehls. Rein.
-// "warning" beim Isolieren gibt es nicht (Skript meldet 0 oder 2); beim Aufheben heißt Exit 1
-// „aufgehoben mit Hinweis" bzw. „war nicht isoliert" — beides ist aufgehoben.
+// "warning" beim Isolieren: isoliert, nur der Totmannschalter ließ sich nicht einrichten (Exit 1).
+// Beim Aufheben heißt Exit 1 „aufgehoben mit Hinweis" bzw. „war nicht isoliert" (etwa weil der
+// Totmannschalter schon selbst aufgehoben hat) — beides ist aufgehoben.
 function isolationAfter(role, status) {
-  if (role === "isolate") return status === "success" ? "isolated" : status === "failed" || status === "expired" || status === "cancelled" ? "failed" : null;
+  if (role === "isolate") return status === "success" || status === "warning" ? "isolated" : status === "failed" || status === "expired" || status === "cancelled" ? "failed" : null;
   if (role === "release") return status === "success" || status === "warning" ? "released" : status === "failed" || status === "expired" || status === "cancelled" ? "isolated" : null;
   return null;
 }
@@ -137,6 +157,19 @@ async function automationPausedFor(db, deviceId) {
   const { rows } = await db.query(
     `SELECT id FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' AND automation_paused LIMIT 1`, [deviceId]);
   return rows[0] || null;
+}
+
+// Wartende (noch nicht zugestellte) Automatik-Befehle aller Agenten des Geräts stornieren
+// (Re-Audit R1, N3). Zugestellte und laufende bleiben — die lassen sich serverseitig nicht
+// zurückholen. Liefert die Zahl.
+async function cancelQueuedAutomation(db, deviceId) {
+  if (!deviceId) return 0;
+  const { rowCount } = await db.query(
+    `UPDATE rmm_commands c SET status = 'cancelled', finished_at = now()
+       FROM rmm_agents a
+      WHERE a.id = c.agent_id AND a.general_device_id = $1 AND c.status = 'queued' AND c.source = ANY($2::text[])`,
+    [deviceId, AUTOMATION_SOURCES]);
+  return rowCount || 0;
 }
 
 async function addEvent(db, incidentId, { kind, role = "", title = "", detail = "", commandId = null, status = "", data = null, actor = "" }) {
@@ -186,6 +219,7 @@ async function ingestResult(db, command, status, output, data, { logAudit = null
 
 module.exports = {
   KINDS, ISOLATION_LABELS, AUTOMATION_SOURCES, COMMAND_ROLES, EVIDENCE_TOOLS,
+  DEADMAN_DEFAULT_HOURS, DEADMAN_MAX_HOURS, deadmanHours,
   allowHosts, validateOpen, isolationAfter, buildTimeline,
-  automationPausedFor, addEvent, ingestResult,
+  automationPausedFor, cancelQueuedAutomation, addEvent, ingestResult,
 };

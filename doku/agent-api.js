@@ -1210,6 +1210,13 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         `SELECT 1 FROM rmm_commands WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at >= now()
             AND type = ANY($2::text[]) LIMIT 1`, [agent.id, commandGuard.ALWAYS_DELIVER])).rows.length > 0;
       const pendingApproval = Boolean(agent.approval_pending_at);
+      // Re-Audit R1 (N13): wartet ein Vorfall-Befehl (Isolieren, Aufheben, Beweise) auf einen Agenten
+      // in Sicherheits-Quarantäne oder im Notaus, meldet der Heartbeat weder Quarantäne noch Notaus —
+      // der Agent fragt ab und bekommt GENAU diese Befehle (GET /commands filtert serverseitig).
+      // Ein Agent, der auf Freigabe wartet, bleibt ausgenommen.
+      const incidentWaiting = (halted || agent.status === "quarantined") && commandGuard.incidentReachable(agent) && (await pool.query(
+        `SELECT 1 FROM rmm_commands WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at >= now()
+            AND source = $2 LIMIT 1`, [agent.id, commandGuard.INCIDENT_SOURCE])).rows.length > 0;
 
       // AP-6: Rotation. ZWEI Anlässe (Befund A2, Review 1):
       //
@@ -1343,12 +1350,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         // Review M2: im Notaus („alles") kein Selbstupdate-Angebot.
         agentUpdate: halted ? null : await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
           .catch((err) => { console.error("Update-Angebot:", err.message); return null; }),
-        quarantined: agent.status === "quarantined" || (halted && !killWaiting),
-        commandsHalted: halted,
+        quarantined: !incidentWaiting && (agent.status === "quarantined" || (halted && !killWaiting)),
+        commandsHalted: halted && !incidentWaiting,
         // Seit Agent 2.7: Quarantäne getrennt vom Notaus. Ein 2.7-Agent fragt bei Notaus weiter ab
         // und führt nur die Gegenmittel aus (lib/command-guard.js ALWAYS_DELIVER); ältere werten
         // weiter "quarantined" aus.
-        agentQuarantined: agent.status === "quarantined",
+        agentQuarantined: agent.status === "quarantined" && !incidentWaiting,
         scriptsHalted: halt.scripts,
         ...(pendingApproval ? { pendingApproval: true } : {}),
         rotate,
@@ -1458,14 +1465,21 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // P1-2: der Notaus („alles") lässt PROCESS_LIST/PROCESS_KILL durch, die Stufe „nur Skripte"
       // hält Skripte und Automatik zurück, der Vorlauf eines Massen-Neustarts (not_before) wartet —
       // alles als Bedingung im Zustell-UPDATE (lib/command-guard.js).
-      if (agent.status === "quarantined") {
+      // Re-Audit R1: ein offener Vorfall hält Automatik auch hier zurück (N3); ein Agent in
+      // Sicherheits-Quarantäne bekommt nur die Befehle eines Vorfalls (N13).
+      const quarantined = agent.status === "quarantined";
+      if (quarantined && !commandGuard.incidentReachable(agent)) {
         const hold = Math.min(LONG_POLL_MAX_SECONDS, Math.max(0, parseInt(req.query.wait, 10) || 0));
         if (hold > 0) await new Promise((r) => setTimeout(r, hold * 1000));
         return res.json({ commands: [] });
       }
-      const filter = commandGuard.deliverableSql(await commandGuard.haltState(pool, agent), 3);
-      await pool.query(POLL_EXPIRE_SQL[0], [agent.id]);
-      await pool.query(POLL_EXPIRE_SQL[1], [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]);
+      const filter = quarantined
+        ? commandGuard.quarantineDeliverableSql()
+        : commandGuard.deliverableSql(await commandGuard.deliveryState(pool, agent), 3);
+      if (!quarantined) {
+        await pool.query(POLL_EXPIRE_SQL[0], [agent.id]);
+        await pool.query(POLL_EXPIRE_SQL[1], [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]);
+      }
       // Long-Poll (wait > 0): nur NEUE Befehle zählen als "es gibt etwas". Bereits zugestellte
       // werden erst nach zwei Minuten noch einmal angeboten — für den Fall, dass die Antwort damals
       // verloren ging. Ohne diese Grenze (Review 2026-09-23, Befund 1) kam ein Werkzeug-Befehl,

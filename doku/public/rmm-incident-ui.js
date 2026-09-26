@@ -21,9 +21,9 @@ const INC_STATUS_BADGE = {
 const INC_SOURCE_LABEL = { incident: "Vorfall", alert: "Alarm", command: "Befehl", patch: "Update" };
 
 // Ehrlich (Review M4): nach dem Isolieren gibt es keine automatische Rücknahme (erst mit Agent 2.7).
-const INC_ROLLBACK_HTML = `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Keine automatische Rücknahme.</strong>
-  Nur beim Isolieren selbst prüft das Gerät, ob der Server erreichbar bleibt. Fällt der Server später aus oder ändert sich seine Adresse, bleibt das Gerät isoliert —
-  dann das <a href="/api/rmm/incidents/rollback-script" download>Rücknahme-Skript</a> am Gerät als Administrator ausführen.</p></div>`;
+const INC_ROLLBACK_HTML = `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Rücknahme nur per Totmannschalter oder vor Ort.</strong>
+  Fällt der Server später aus oder ändert sich seine Adresse, hebt das Gerät die Isolierung erst nach der eingestellten Zeit ohne Server-Kontakt selbst auf (Vorgabe 24 Stunden) —
+  schneller geht es mit dem <a href="/api/rmm/incidents/rollback-script" download>Rücknahme-Skript</a>, am Gerät als Administrator ausgeführt.</p></div>`;
 
 function incBadge(map, key) {
   const [kind, text] = map[key] || ["info", key || "–"];
@@ -80,6 +80,10 @@ async function openIncidentDialog(deviceId, deviceName, p) {
         <div class="field"><label for="inc-hosts">Hostnamen oder IPv4, durch Komma getrennt</label><input id="inc-hosts" maxlength="500" placeholder="proxy.firma.local">
           <span class="hint">Nur nötig, wenn das Gerät den RMM-Server über einen Proxy erreicht. Ist der Server gleich nach dem Isolieren nicht erreichbar, nimmt das Skript die Isolierung sofort zurück.</span></div>
       </details>
+      <details class="fold"><summary>Totmannschalter (automatische Rücknahme)</summary>
+        <div class="field"><label for="inc-deadman">Isolierung selbst aufheben nach … Stunden ohne Server-Kontakt</label><input id="inc-deadman" type="number" min="0" max="168" step="1" value="24" inputmode="numeric">
+          <span class="hint">Eine geplante Aufgabe auf dem Gerät prüft alle 15 Minuten, ob der RMM-Server erreichbar ist. Ist er so lange nicht erreichbar (Serverausfall, neue Adresse), hebt sie die Isolierung auf — das Gerät bleibt nie dauerhaft ausgesperrt. 0 schaltet den Schalter ab.</span></div>
+      </details>
       ${p.handbook ? `<p class="muted" style="margin:0;">Notfallhandbuch des Kunden: <a href="${escapeHtml(p.handbook)}" target="_blank" rel="noopener">öffnen</a></p>` : ""}
       <div class="field"><label for="inc-confirm">Zur Bestätigung den Gerätenamen eintippen: <strong>${escapeHtml(deviceName)}</strong></label><input id="inc-confirm" autocomplete="off" required></div>
       <p class="field-error" id="inc-error" role="alert" hidden></p>
@@ -97,6 +101,7 @@ async function openIncidentDialog(deviceId, deviceName, p) {
       isolate: form.querySelector("#inc-isolate").checked, stopShares: form.querySelector("#inc-shares").checked,
       snapshot: form.querySelector("#inc-snapshot").checked, ticket: form.querySelector("#inc-ticket").checked,
       extraHosts: form.querySelector("#inc-hosts").value.trim(),
+      deadmanHours: form.querySelector("#inc-deadman").value.trim(),
     };
   });
   if (!answer) return null;

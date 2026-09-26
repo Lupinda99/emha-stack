@@ -19,12 +19,20 @@
       5. Freigaben stoppen ($StopShares, Vorgabe ja): Dienst LanmanServer anhalten und deaktivieren.
       6. Selbsttest: TCP-Verbindung zu mindestens einer Server-Adresse (Port $TestPort). Klappt
          das nicht, wird sofort alles zurueckgenommen (Exit 2) - der Agent sperrt sich nie aus.
+      7. Totmannschalter ($DeadmanHours, Vorgabe 24, 0 = aus): geplante Aufgabe
+         "emha-Isolierung-Totmann" (SYSTEM, alle 15 Minuten und beim Start). Sie prueft, ob eine
+         Server-Adresse auf Port $TestPort erreichbar ist, und merkt sich den letzten Kontakt.
+         War der Server $DeadmanHours Stunden lang NICHT erreichbar (Serverausfall, neue
+         Server-Adresse, Proxy), hebt sie die Isolierung selbst auf - so bleibt ein Geraet nie
+         dauerhaft ausgesperrt. Protokoll: C:\ProgramData\emha\isolation\deadman.log.
+         Scheitert nur das Einrichten der Aufgabe, bleibt das Geraet isoliert (Exit 1, Hinweis).
 
     Ohne $Apply: nur pruefen und melden, was geschehen wuerde.
-    Ruecknahme: Bibliotheksskript "unisolate-device" (liest state.json).
+    Ruecknahme: Bibliotheksskript "unisolate-device" (liest state.json, entfernt auch den
+    Totmannschalter).
 .NOTES
     emha.app RMM-Skriptbibliothek - isolate-device
-    Exit 0 = OK, 1 = Warnung, 2 = Fehler.
+    Exit 0 = OK, 1 = Warnung (isoliert, aber Totmannschalter nicht eingerichtet), 2 = Fehler.
     Parameter kommen als vorab gesetzte Variablen herein (kein param()-Block), siehe
     Skriptbibliothek-Detailseite. Ohne Uebernahme (z.B. beim reinen Syntaxtest) sind sie leer -
     jedes Skript faellt dann auf einen sicheren, nicht-veraendernden Standardwert zurueck.
@@ -45,6 +53,12 @@ $StopShares = ConvertTo-EmhaBool $StopShares $true
 $AllowHostsText = if ($null -eq $AllowHosts) { '' } else { [string]$AllowHosts }
 $TestPortNumber = 443
 if ($TestPort -and ([string]$TestPort -match '^\d{1,5}$') -and [int]$TestPort -ge 1 -and [int]$TestPort -le 65535) { $TestPortNumber = [int]$TestPort }
+# Totmannschalter: Stunden ohne Server-Kontakt bis zur automatischen Ruecknahme; 0 = aus.
+$DeadmanHoursNumber = 24
+$DeadmanInvalid = $false
+if ($null -ne $DeadmanHours -and [string]$DeadmanHours -ne '') {
+    if ([string]$DeadmanHours -match '^\d{1,3}$' -and [int]$DeadmanHours -le 168) { $DeadmanHoursNumber = [int]$DeadmanHours } else { $DeadmanInvalid = $true }
+}
 
 $GroupName = 'emha-Isolierung'
 $StateDir = Join-Path $env:ProgramData 'emha\isolation'
@@ -52,6 +66,101 @@ $StateFile = Join-Path $StateDir 'state.json'
 $HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $MarkBegin = '# emha-isolation BEGIN'
 $MarkEnd = '# emha-isolation END'
+$DeadmanTask = 'emha-Isolierung-Totmann'
+$DeadmanFile = Join-Path $StateDir 'deadman.ps1'
+$ContactFile = Join-Path $StateDir 'last-contact.txt'
+
+# Waechter-Skript der geplanten Aufgabe (eigenstaendig: laeuft ohne Agent und ohne Server).
+# Liest state.json (serverIps, deadman.hours, deadman.testPort). Server erreichbar -> letzten
+# Kontakt merken. Laenger als deadman.hours kein Kontakt -> Isolierung aufheben wie
+# unisolate-device, Zustand als state-deadman-<Zeit>.json aufbewahren, Aufgabe entfernen.
+$DeadmanScript = @'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$StateDir = Join-Path $env:ProgramData 'emha\isolation'
+$StateFile = Join-Path $StateDir 'state.json'
+$ContactFile = Join-Path $StateDir 'last-contact.txt'
+$LogFile = Join-Path $StateDir 'deadman.log'
+$HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+$TaskName = 'emha-Isolierung-Totmann'
+function Write-Log([string]$Message) { Add-Content -Path $LogFile -Value ('{0} {1}' -f (Get-Date).ToString('o'), $Message) -Encoding UTF8 }
+function Remove-Self {
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -Path $ContactFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue
+}
+function ConvertTo-EmhaDate($Value) {
+    if ($Value -is [datetime]) { return $Value }
+    return [datetime]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+}
+function Test-TcpReachable([string]$Ip, [int]$Port) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try { $task = $client.ConnectAsync($Ip, $Port); if (-not $task.Wait(5000)) { return $false }; return $client.Connected }
+    catch { return $false } finally { $client.Dispose() }
+}
+try {
+    if (-not (Test-Path $StateFile)) { Write-Log 'Kein Isolierungszustand mehr - Totmannschalter entfernt sich.'; Remove-Self; exit 0 }
+    $state = Get-Content -Path $StateFile -Raw | ConvertFrom-Json
+    $hours = 0
+    if ($state.deadman) { $hours = [int]$state.deadman.hours }
+    if ($hours -le 0) { Write-Log 'Totmannschalter ist aus - Aufgabe entfernt.'; Remove-Self; exit 0 }
+    $port = 443
+    if ($state.deadman.testPort) { $port = [int]$state.deadman.testPort }
+    $now = Get-Date
+    foreach ($ip in @($state.serverIps)) {
+        if ($ip -and (Test-TcpReachable ([string]$ip) $port)) { Set-Content -Path $ContactFile -Value $now.ToString('o') -Encoding ASCII; exit 0 }
+    }
+    $last = ConvertTo-EmhaDate $state.isolatedAt
+    if (Test-Path $ContactFile) { $last = ConvertTo-EmhaDate ((Get-Content -Path $ContactFile -Raw).Trim()) }
+    $silent = ($now - $last).TotalHours
+    if ($silent -lt $hours) { exit 0 }
+
+    Get-NetFirewallRule -Group 'emha-Isolierung' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    if (Test-Path $HostsFile) {
+        $out = New-Object System.Collections.Generic.List[string]
+        $skip = $false
+        foreach ($l in @(Get-Content -Path $HostsFile -Encoding ASCII)) {
+            if ($l -eq '# emha-isolation BEGIN') { $skip = $true; continue }
+            if ($l -eq '# emha-isolation END') { $skip = $false; continue }
+            if (-not $skip) { $out.Add($l) }
+        }
+        Set-Content -Path $HostsFile -Value $out.ToArray() -Encoding ASCII
+    }
+    foreach ($p in @($state.profiles)) { if (-not $p.enabled) { Set-NetFirewallProfile -Profile $p.name -Enabled False -ErrorAction SilentlyContinue } }
+    if ($state.lanman -and $state.lanman.stopped) {
+        Set-Service -Name LanmanServer -StartupType $state.lanman.startType -ErrorAction SilentlyContinue
+        if ($state.lanman.status -eq 'Running') {
+            Start-Service -Name LanmanServer -ErrorAction SilentlyContinue
+            foreach ($d in @($state.lanman.dependents)) { if ($d) { Start-Service -Name $d -ErrorAction SilentlyContinue } }
+        }
+    }
+    Move-Item -Path $StateFile -Destination (Join-Path $StateDir ('state-deadman-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))) -Force
+    Write-Log ('Isolierung automatisch aufgehoben: Server seit {0:N1} h nicht erreichbar (Grenze {1} h).' -f $silent, $hours)
+    Remove-Self
+    exit 0
+} catch {
+    Write-Log "Fehler: $($_.Exception.Message)"
+    exit 2
+}
+'@
+
+function Remove-Deadman {
+    Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -Path $DeadmanFile, $ContactFile -Force -ErrorAction SilentlyContinue
+}
+# Aufgabe anlegen (bzw. ersetzen). Wirft bei Fehler; der Aufrufer meldet dann Exit 1.
+function Register-Deadman {
+    Set-Content -Path $DeadmanFile -Value $DeadmanScript -Encoding UTF8
+    Set-Content -Path $ContactFile -Value (Get-Date).ToString('o') -Encoding ASCII
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$DeadmanFile`""
+    $every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
+    $boot = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $DeadmanTask -Action $action -Trigger @($every, $boot) -Principal $principal -Settings $settings -Force `
+        -Description 'emha: hebt die Vorfall-Isolierung auf, wenn der RMM-Server laenger nicht erreichbar war (Totmannschalter).' | Out-Null
+    if (-not (Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue)) { throw 'Aufgabe nach dem Anlegen nicht auffindbar.' }
+}
 
 function ConvertTo-IpNumber([string]$Ip) {
     $b = ([System.Net.IPAddress]::Parse($Ip)).GetAddressBytes()
@@ -111,6 +220,7 @@ function Undo-Isolation($State) {
             }
         }
     }
+    Remove-Deadman
     Remove-Item -Path $StateFile -Force -ErrorAction SilentlyContinue
 }
 
@@ -122,6 +232,7 @@ try {
     # --- 1. Vorab pruefen (aendert nichts) ---------------------------------------------------
     $names = @($AllowHostsText -split '[,;\s]+' | Where-Object { $_ -and $_ -match '^[A-Za-z0-9.\-:]{1,253}$' })
     if ($names.Count -eq 0) { $problems.Add('Keine Server-Adressen angegeben (AllowHosts).') }
+    if ($DeadmanInvalid) { $problems.Add('DeadmanHours muss eine ganze Zahl von 0 (aus) bis 168 sein.') }
     $pinned = New-Object System.Collections.Generic.List[string]   # "IP name" fuer die hosts-Datei
     $serverIps = New-Object System.Collections.Generic.List[string]
     foreach ($n in $names) {
@@ -158,6 +269,7 @@ try {
     $lanman = Get-Service -Name LanmanServer -ErrorAction SilentlyContinue
     $shares = @(Get-CimInstance Win32_Share -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 0 } | ForEach-Object { $_.Name })
     $lines.Add("  Freigaben: $(if ($shares.Count) { $shares -join ', ' } else { 'keine' })$(if ($StopShares) { ' -> werden gestoppt' } else { ' -> bleiben' })")
+    $lines.Add("  Totmannschalter: $(if ($DeadmanHoursNumber -gt 0) { "Ruecknahme nach $DeadmanHoursNumber h ohne Server-Kontakt" } else { 'aus' })")
 
     if ($problems.Count -gt 0) {
         Write-Output "ERGEBNIS: NICHT isoliert - Voraussetzung fehlt: $($problems[0])"
@@ -180,7 +292,8 @@ try {
     $prev = $null
     if (Test-Path $StateFile) { $prev = Get-Content -Path $StateFile -Raw | ConvertFrom-Json }
     $state = @{
-        version = 1; isolatedAt = (Get-Date).ToString('o'); allowHosts = $names; serverIps = $serverIps
+        version = 2; isolatedAt = (Get-Date).ToString('o'); allowHosts = $names; serverIps = $serverIps
+        deadman = @{ hours = $DeadmanHoursNumber; testPort = $TestPortNumber }
         # Bei erneutem Isolieren den URSPRUENGLICHEN Zustand behalten, nicht den schon isolierten.
         profiles = if ($prev) { $prev.profiles } else { $profiles }
         lanman = if ($prev -and $prev.lanman) { $prev.lanman } elseif ($lanman) { @{ status = [string]$lanman.Status; startType = [string]$lanman.StartType; stopped = $false; dependents = @() } } else { $null }
@@ -258,14 +371,28 @@ try {
         exit 2
     }
 
-    Write-Output "ERGEBNIS: Geraet isoliert - erreichbar nur noch $($serverIps -join ', ')$(if ($StopShares -and $lanman) { ', Freigaben gestoppt' })"
+    # --- 7. Totmannschalter -------------------------------------------------------------------
+    # Gehoert nicht zur Isolierung selbst: scheitert nur er, bleibt das Geraet isoliert (Exit 1).
+    $deadmanNote = $null
+    $deadmanFail = $null
+    if ($DeadmanHoursNumber -gt 0) {
+        try { Register-Deadman; $deadmanNote = "Totmannschalter: Ruecknahme nach $DeadmanHoursNumber h ohne Server-Kontakt (Aufgabe $DeadmanTask)" }
+        catch { $deadmanNote = $null; $deadmanFail = $_.Exception.Message }
+    } else {
+        Remove-Deadman
+        $deadmanNote = 'Totmannschalter: aus'
+    }
+
+    $warnText = if ($deadmanFail) { " - HINWEIS: Totmannschalter nicht eingerichtet ($deadmanFail)" } else { '' }
+    Write-Output "ERGEBNIS: Geraet isoliert - erreichbar nur noch $($serverIps -join ', ')$(if ($StopShares -and $lanman) { ', Freigaben gestoppt' })$warnText"
     Write-Output ""
     Write-Output "Details:"
     $lines | ForEach-Object { Write-Output $_ }
     Write-Output "  Regeln: $($effective.Count) in Gruppe '$GroupName' aktiv"
     Write-Output "  Selbsttest: $($after -join ', ') auf Port $TestPortNumber erreichbar"
+    if ($deadmanNote) { Write-Output "  $deadmanNote" }
     Write-Output "  Ruecknahme: Bibliotheksskript unisolate-device (Zustand in $StateFile)"
-    exit 0
+    exit $(if ($deadmanFail) { 1 } else { 0 })
 } catch {
     $msg = $_.Exception.Message
     if ($state) {

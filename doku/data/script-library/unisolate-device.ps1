@@ -7,7 +7,9 @@
     wieder aus der hosts-Datei und stellt den Vorzustand aus C:\ProgramData\emha\isolation\state.json
     her: Firewall-Profile, die vorher aus waren, wieder aus; Serverdienst (Freigaben) mit altem
     Starttyp und, falls er lief, wieder gestartet. Der Zustand wird danach als state-<Zeit>.json
-    aufbewahrt (Nachweis im Vorfall).
+    aufbewahrt (Nachweis im Vorfall). Entfernt auch den Totmannschalter von isolate-device (geplante
+    Aufgabe "emha-Isolierung-Totmann" samt Waechter-Skript); hat der schon selbst aufgehoben, meldet
+    das Skript "nicht isoliert" und nennt den Eintrag aus deadman.log.
 
     Ohne $Apply: nur melden, ob das Geraet isoliert ist und was zurueckgenommen wuerde.
     Laeuft auch ohne state.json (z. B. nach Handarbeit): dann nur Regeln und hosts-Eintraege weg.
@@ -35,6 +37,10 @@ $StateFile = Join-Path $StateDir 'state.json'
 $HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $MarkBegin = '# emha-isolation BEGIN'
 $MarkEnd = '# emha-isolation END'
+$DeadmanTask = 'emha-Isolierung-Totmann'
+$DeadmanFile = Join-Path $StateDir 'deadman.ps1'
+$ContactFile = Join-Path $StateDir 'last-contact.txt'
+$DeadmanLog = Join-Path $StateDir 'deadman.log'
 
 try {
     $lines = New-Object System.Collections.Generic.List[string]
@@ -43,12 +49,23 @@ try {
     if (Test-Path $StateFile) { $state = Get-Content -Path $StateFile -Raw | ConvertFrom-Json }
     $hostsLines = if (Test-Path $HostsFile) { @(Get-Content -Path $HostsFile -Encoding ASCII) } else { @() }
     $hasHostsBlock = $hostsLines -contains $MarkBegin
+    $deadmanTaskFound = [bool](Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue)
 
     $lines.Add("  Sperrregeln: $($rules.Count)")
     $lines.Add("  hosts-Eintraege der Isolierung: $(if ($hasHostsBlock) { 'ja' } else { 'nein' })")
     $lines.Add("  Zustand gesichert: $(if ($state) { "ja, isoliert seit $($state.isolatedAt)" } else { 'nein' })")
+    $lines.Add("  Totmannschalter: $(if ($deadmanTaskFound) { 'eingerichtet' } else { 'nicht vorhanden' })")
 
     if ($rules.Count -eq 0 -and -not $hasHostsBlock -and -not $state) {
+        if ($Apply -and $deadmanTaskFound) {
+            Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue
+            Remove-Item -Path $DeadmanFile, $ContactFile -Force -ErrorAction SilentlyContinue
+            $lines.Add('  Totmannschalter entfernt')
+        }
+        if (Test-Path $DeadmanLog) {
+            $lastLog = @(Get-Content -Path $DeadmanLog -Encoding UTF8 | Where-Object { $_ -match 'aufgehoben' }) | Select-Object -Last 1
+            if ($lastLog) { $lines.Add("  Letzter Eintrag des Totmannschalters: $lastLog") }
+        }
         Write-Output "ERGEBNIS: Geraet ist nicht isoliert - nichts zurueckzunehmen"
         Write-Output ""
         Write-Output "Details:"
@@ -64,6 +81,9 @@ try {
     }
 
     $rules | Remove-NetFirewallRule
+    # Totmannschalter zuerst: er soll nicht mitten in der Ruecknahme dazwischenfunken.
+    if ($deadmanTaskFound) { Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue; $lines.Add('  Totmannschalter entfernt') }
+    Remove-Item -Path $DeadmanFile, $ContactFile -Force -ErrorAction SilentlyContinue
     if ($hasHostsBlock) {
         $out = New-Object System.Collections.Generic.List[string]
         $skip = $false

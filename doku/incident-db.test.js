@@ -118,7 +118,7 @@ if (!enabled) {
     const iso = scriptsRun.find((x) => x.lib.library_id === "isolate-device");
     assert.ok(iso, "Isolier-Skript aus der Bibliothek");
     assert.equal(iso.lib.customer_id, null, "global übernommen");
-    assert.deepEqual(iso.c.params.args, { Apply: true, AllowHosts: "doku.emha.test,remote.emha.test", StopShares: true, TestPort: 443 });
+    assert.deepEqual(iso.c.params.args, { Apply: true, AllowHosts: "doku.emha.test,remote.emha.test", StopShares: true, TestPort: 443, DeadmanHours: 24 });
     assert.ok(scriptsRun.some((x) => x.lib.library_id === "incident-snapshot"));
 
     // Alarm + Ticket: kritisch, mit Notfallhandbuch-Link.
@@ -285,5 +285,145 @@ if (!enabled) {
     const b = await (await http("POST", "/api/rmm/check-templates/backup/apply", { customer_id: s.customerId })).json();
     assert.equal(b.created, 6);
     assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_scripts WHERE library_id = 'defender-status-check'`)).rows[0].n, 1);
+  });
+
+  // --- Re-Audit R1: Vorfall konsequent (S3) -------------------------------------------------------
+
+  // Ein Befehl, wie ihn ein Zeitplan kurz vor dem Vorfall angelegt hätte (ohne die Prüfung beim Anlegen).
+  const rawCommand = async (s, type, source) => (await q(
+    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source)
+     VALUES ($1, $2, $3, '{}', 'Zeitplan', now() + interval '1 hour', $4) RETURNING id`, [s.customerId, s.agent.id, type, source])).rows[0].id;
+  const statusOf = async (id) => (await q(`SELECT status FROM rmm_commands WHERE id = $1`, [id])).rows[0].status;
+  const heartbeat = async (s) => (await agentCall("POST", "/api/agent/v1/heartbeat", s.credential, { agentVersion: "2.6.0", serviceMode: true })).json();
+
+  test("N3: Vorfall storniert wartende Automatik und hält Eingereihtes auch beim Ausliefern zurück", async () => {
+    const s = await setup("Automatik-Kunde");
+    const before = await commandQueue.enqueue(db.pool, { agent: s.agent, type: "RUN_INVENTORY", params: {}, createdBy: "Job", source: "job" });
+    assert.ok(before.id, before.error);
+    const r = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false, snapshot: false, isolate: false })).json();
+    assert.equal(await statusOf(before.id), "cancelled", "wartender Job-Befehl beim Öffnen storniert");
+    const ev = (await q(`SELECT title FROM rmm_incident_events WHERE incident_id = $1 AND kind = 'automation'`, [r.id])).rows.map((e) => e.title);
+    assert.ok(ev.some((t) => /1 wartender Automatik-Befehl storniert/.test(t)), ev.join(" | "));
+
+    // Ein Befehl, der zwischen Prüfung und Öffnen noch eingereiht wurde (Zeitplan, Wartungsfenster):
+    const late = await rawCommand(s, "PATCH_SCAN", "patch");
+    const hand = await commandQueue.enqueue(db.pool, { agent: s.agent, type: "RUN_INVENTORY", params: {}, createdBy: "anna", source: "manual" });
+    const got = await (await agentCall("GET", "/api/agent/v1/commands", s.credential)).json();
+    assert.ok(got.commands.some((c) => c.id === hand.id), "der Handbefehl geht raus");
+    assert.ok(!got.commands.some((c) => c.id === late), "die Automatik nicht");
+    assert.equal(await statusOf(late), "queued", "Automatik bleibt liegen");
+
+    // Automatik wieder an → Zustellung geht weiter.
+    assert.equal((await http("POST", `/api/rmm/incidents/${r.id}/automation`, { paused: false })).status, 200);
+    const later = await (await agentCall("GET", "/api/agent/v1/commands", s.credential)).json();
+    assert.ok(later.commands.some((c) => c.id === late));
+  });
+
+  test("N13: Agent in Quarantäne lässt sich isolieren und Beweise sichern — nur Vorfall-Befehle kommen an", async () => {
+    const s = await setup("Quarantäne-Kunde");
+    await q(`UPDATE rmm_agents SET status = 'quarantined' WHERE id = $1`, [s.agent.id]);
+    const stale = await rawCommand(s, "RUN_INVENTORY", "manual");
+    assert.equal((await heartbeat(s)).quarantined, true, "ohne Vorfall-Befehl bleibt die Quarantäne");
+
+    const prep = await (await http("GET", `/api/devices/${s.deviceId}/incident`)).json();
+    assert.equal(prep.prepare.scripts, true, "Isolieren angeboten");
+    assert.match(prep.prepare.haltNote, /Quarantäne/);
+    const r = await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false });
+    assert.equal(r.status, 201);
+    const { id } = await r.json();
+    const incCmds = (await q(`SELECT id FROM rmm_commands WHERE agent_id = $1 AND source = 'incident'`, [s.agent.id])).rows.map((x) => x.id);
+    assert.equal(incCmds.length, 6, "Isolieren, Snapshot und vier Werkzeuge");
+    // Von Hand geht an einen Agenten in Quarantäne weiterhin nichts.
+    assert.match((await commandQueue.enqueue(db.pool, { agent: { ...s.agent, status: "quarantined" }, type: "RUN_INVENTORY", params: {}, createdBy: "anna" })).error, /quarantined/);
+
+    const hb = await heartbeat(s);
+    assert.equal(hb.quarantined, false, "Heartbeat lässt den Agenten abfragen");
+    assert.equal(hb.agentQuarantined, false);
+    const got = await (await agentCall("GET", "/api/agent/v1/commands", s.credential)).json();
+    assert.deepEqual(got.commands.map((c) => c.id).sort(), [...incCmds].sort());
+    assert.equal(await statusOf(stale), "queued", "anderes bleibt in der Quarantäne liegen");
+    const iso = (await q(`SELECT command_id FROM rmm_incident_events WHERE incident_id = $1 AND role = 'isolate'`, [id])).rows[0].command_id;
+    await agentResult(s.credential, iso, "success", "ERGEBNIS: Geraet isoliert");
+    assert.equal((await q(`SELECT isolation FROM rmm_incidents WHERE id = $1`, [id])).rows[0].isolation, "isolated");
+    // Alles erledigt → wieder Quarantäne.
+    await q(`UPDATE rmm_commands SET status = 'success', finished_at = now() WHERE agent_id = $1 AND source = 'incident' AND status IN ('queued', 'delivered')`, [s.agent.id]);
+    assert.equal((await heartbeat(s)).quarantined, true);
+    assert.equal((await q(`SELECT status FROM rmm_agents WHERE id = $1`, [s.agent.id])).rows[0].status, "quarantined", "Quarantäne nie still aufgehoben");
+  });
+
+  test("N13: ein Agent, der auf Freigabe wartet, bekommt auch im Vorfall nichts", async () => {
+    const s = await setup("Freigabe-Kunde");
+    await q(`UPDATE rmm_agents SET status = 'quarantined', approval_pending_at = now() WHERE id = $1`, [s.agent.id]);
+    const prep = await (await http("GET", `/api/devices/${s.deviceId}/incident`)).json();
+    assert.equal(prep.prepare.scripts, false);
+    assert.match(prep.prepare.reason, /wartet auf Freigabe/);
+    const out = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false })).json();
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_commands WHERE agent_id = $1`, [s.agent.id])).rows[0].n, 0);
+    assert.equal((await q(`SELECT isolation FROM rmm_incidents WHERE id = $1`, [out.id])).rows[0].isolation, "failed");
+    assert.equal((await heartbeat(s)).quarantined, true);
+  });
+
+  test("Totmannschalter: Vorgabe 24 h, abschaltbar (0), Grenze 168 h — auch beim erneuten Isolieren", async () => {
+    const s = await setup("Totmann-Kunde");
+    assert.equal((await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false, deadmanHours: 200 })).status, 400);
+    const { id } = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false, snapshot: false, deadmanHours: 0 })).json();
+    const argsOf = async () => (await q(`SELECT c.params FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
+      WHERE e.incident_id = $1 AND e.role = 'isolate' ORDER BY e.id DESC LIMIT 1`, [id])).rows[0].params.args;
+    assert.equal((await argsOf()).DeadmanHours, 0);
+    const e = (await q(`SELECT command_id FROM rmm_incident_events WHERE incident_id = $1 AND role = 'isolate'`, [id])).rows[0];
+    // Exit 1 = isoliert, nur der Totmannschalter ließ sich nicht einrichten.
+    await agentResult(s.credential, e.command_id, "warning", "ERGEBNIS: Geraet isoliert - HINWEIS: Totmannschalter nicht eingerichtet");
+    assert.equal((await q(`SELECT isolation FROM rmm_incidents WHERE id = $1`, [id])).rows[0].isolation, "isolated");
+    await q(`UPDATE rmm_incidents SET isolation = 'failed' WHERE id = $1`, [id]);
+    assert.equal((await http("POST", `/api/rmm/incidents/${id}/isolate`, { deadmanHours: "abc" })).status, 400);
+    assert.equal((await http("POST", `/api/rmm/incidents/${id}/isolate`, { deadmanHours: 12 })).status, 200);
+    assert.equal((await argsOf()).DeadmanHours, 12);
+  });
+
+  test("N9: Abschluss des Vorfalls meldet dem Ticket den Ausgang (resolved mit Notiz)", async () => {
+    const s = await setup("Ticket-Kunde");
+    const { id } = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, isolate: false, snapshot: false })).json();
+    const n = ticketCalls.length;
+    assert.equal((await http("POST", `/api/rmm/incidents/${id}/close`, { note: "Fehlalarm, Backup benennt um" })).status, 200);
+    const sent = ticketCalls.slice(n);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].state, "resolved");
+    assert.match(sent[0].note, /Vorfall abgeschlossen von anna@example\.com: Fehlalarm/);
+  });
+
+  test("N4: Zusammenführen hängt Vorfall, Wartung, Ausnahme und Notaus je Gerät um; zwei offene Vorfälle = Konflikt", async () => {
+    const deviceMerge = require("./device-merge");
+    const s = await setup("Merge-Kunde");
+    const keep = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'SRV-NEU') RETURNING id`, [s.customerId])).rows[0].id;
+    const { id } = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false, snapshot: false, isolate: false })).json();
+    await q(`INSERT INTO rmm_maintenance (scope, customer_id, general_device_id, ends_at, reason) VALUES ('device', $1, $2, now() + interval '2 days', 'Umzug')`, [s.customerId, s.deviceId]);
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type) VALUES ($1, 'Platte', 'disk_free') RETURNING id`, [s.customerId])).rows[0].id;
+    await q(`INSERT INTO rmm_check_overrides (check_id, general_device_id, mode) VALUES ($1, $2, 'exclude')`, [check, s.deviceId]);
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('agent_commands', 'device', $1, false)`, [s.deviceId]);
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('agent_commands', 'device', $1, true)`, [keep]);
+
+    const r = await deviceMerge.mergeDevicesTx(db.pool, { customerId: s.customerId, keepId: keep, dropIds: [s.deviceId], actor: "tester" });
+    assert.match(deviceMerge.movedSummary(r.moved), /1 Vorfall.*1 Wartungsfenster.*1 Check-Ausnahme/);
+    assert.equal((await q(`SELECT general_device_id FROM rmm_incidents WHERE id = $1`, [id])).rows[0].general_device_id, keep);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_maintenance WHERE general_device_id = $1`, [keep])).rows[0].n, 1);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_check_overrides WHERE general_device_id = $1`, [keep])).rows[0].n, 1);
+    const flags = (await q(`SELECT scope_id, enabled FROM rmm_feature_flags WHERE flag = 'agent_commands' AND scope = 'device' AND scope_id IN ($1, $2)`, [keep, s.deviceId])).rows;
+    assert.deepEqual(flags, [{ scope_id: keep, enabled: false }], "Notaus des entfernten Geräts gewinnt, nichts verwaist");
+    // Automatikpause und Aufheben gehen weiter über den Behalter.
+    assert.ok(await require("./lib/incidents").automationPausedFor(db.pool, keep));
+    const banner = await (await http("GET", `/api/devices/${keep}/incident`)).json();
+    assert.equal(banner.incident.id, id);
+
+    // Zwei offene Vorfälle: 409 vor dem ersten Schreibschritt.
+    const s2 = await setup("Merge-Konflikt");
+    const other = await setup("Merge-Konflikt-2");
+    await q(`UPDATE general_devices SET customer_id = $1 WHERE id = $2`, [s2.customerId, other.deviceId]);
+    await q(`UPDATE rmm_agents SET general_device_id = NULL WHERE id = $1`, [other.agent.id]);
+    for (const x of [s2, { ...other, name: other.name }]) {
+      await q(`INSERT INTO rmm_incidents (customer_id, general_device_id, device_name, kind, opened_by) VALUES ($1, $2, $3, 'malware', 't')`, [s2.customerId, x.deviceId, x.name]);
+    }
+    await assert.rejects(
+      deviceMerge.mergeDevicesTx(db.pool, { customerId: s2.customerId, keepId: s2.deviceId, dropIds: [other.deviceId], actor: "tester" }),
+      (err) => err instanceof deviceMerge.MergeConflictError && /offenen Vorfall/.test(err.message));
   });
 }

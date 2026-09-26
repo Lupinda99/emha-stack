@@ -82,7 +82,7 @@ const body = (f) => fs.readFileSync(path.join(LIB, f), "utf8");
 test("Isolieren: nur mit Apply, erlaubte Server, Vorprüfung ohne Änderung, Selbsttest mit Rücknahme", () => {
   const e = library.get("isolate-device");
   assert.ok(e && e.changesSystem, "isolate-device fehlt oder ist nicht als ändernd markiert");
-  assert.deepEqual(e.parameters.map((p) => p.name).sort(), ["AllowHosts", "Apply", "StopShares", "TestPort"]);
+  assert.deepEqual(e.parameters.map((p) => p.name).sort(), ["AllowHosts", "Apply", "DeadmanHours", "StopShares", "TestPort"]);
   assert.equal(e.parameters.find((p) => p.name === "Apply").default, false);
   const s = body("isolate-device.ps1");
   assert.match(s, /if \(-not \$Apply\)/, "ohne Apply nur prüfen");
@@ -137,6 +137,84 @@ test("Notaus: Vorfall-Befehle sind die Ausnahme (wie PROCESS_KILL), Automatik-Li
     assert.equal(g.isDeliverable({ type: "RUN_SCRIPT", source: "manual" }, state), false);
   }
   assert.match(g.deliverableSql({ all: true, scripts: true }, 3).sql, /source = 'incident'/);
+});
+
+// --- Re-Audit R1 (S3) ---------------------------------------------------------------------------
+
+test("Totmannschalter: Vorgabe 24 h, 0 = aus, höchstens 168 h; validateOpen reicht ihn durch", () => {
+  assert.deepEqual(incidents.deadmanHours(undefined), { value: 24 });
+  assert.deepEqual(incidents.deadmanHours(""), { value: 24 });
+  assert.deepEqual(incidents.deadmanHours("0"), { value: 0 });
+  assert.deepEqual(incidents.deadmanHours(168), { value: 168 });
+  for (const bad of [169, -1, 1.5, "x", "12h"]) assert.match(incidents.deadmanHours(bad).error, /0 \(aus\) bis 168/, String(bad));
+  assert.equal(incidents.validateOpen({ confirmName: "a" }, "A").value.deadmanHours, 24);
+  assert.equal(incidents.validateOpen({ confirmName: "a", deadmanHours: 0 }, "A").value.deadmanHours, 0);
+  assert.match(incidents.validateOpen({ confirmName: "a", deadmanHours: 500 }, "A").error, /Totmannschalter/);
+  // Exit 1 beim Isolieren = isoliert, nur der Schalter fehlt.
+  assert.equal(incidents.isolationAfter("isolate", "warning"), "isolated");
+});
+
+test("Totmannschalter im Skript: nach dem Selbsttest, geplante Aufgabe als SYSTEM, Rücknahme wie unisolate, räumt sich weg", () => {
+  const s = body("isolate-device.ps1");
+  const u = body("unisolate-device.ps1");
+  const task = (x) => (x.match(/\$DeadmanTask = '([^']+)'/) || [])[1];
+  assert.equal(task(s), "emha-Isolierung-Totmann");
+  assert.equal(task(u), task(s), "Rücknahme-Skript kennt dieselbe Aufgabe");
+  const e = library.get("isolate-device");
+  assert.equal(e.parameters.find((p) => p.name === "DeadmanHours").default, 24);
+  // Eingerichtet wird erst nach dem Selbsttest (Schritt 6) — nie auf einem Gerät, das gar nicht isoliert ist.
+  assert.ok(s.indexOf("# --- 6. Selbsttest") < s.indexOf("try { Register-Deadman"), "Register nach dem Selbsttest");
+  assert.match(s, /-UserId 'SYSTEM'/);
+  assert.match(s, /-RepetitionInterval \(New-TimeSpan -Minutes 15\)/);
+  assert.match(s, /New-ScheduledTaskTrigger -AtStartup/);
+  assert.match(s, /if \(\$DeadmanHoursNumber -gt 0\)[\s\S]*else \{\s*Remove-Deadman/, "0 schaltet ab und entfernt eine alte Aufgabe");
+  assert.match(s, /exit \$\(if \(\$deadmanFail\) \{ 1 \} else \{ 0 \}\)/, "scheitert nur der Schalter: Warnung, isoliert bleibt isoliert");
+  const undo = s.slice(s.indexOf("function Undo-Isolation"), s.indexOf("\n$state = $null"));
+  assert.match(undo, /Remove-Deadman/, "jede Rücknahme entfernt auch den Schalter");
+  // Wächter: Kontakt → merken; zu lange still → dieselbe Rücknahme wie unisolate-device, dann weg.
+  const w = s.slice(s.indexOf("$DeadmanScript = @'"), s.indexOf("'@", s.indexOf("$DeadmanScript = @'")));
+  assert.match(w, /Test-TcpReachable/);
+  assert.match(w, /Set-Content -Path \$ContactFile/);
+  assert.match(w, /if \(\$silent -lt \$hours\) \{ exit 0 \}/);
+  assert.match(w, /Get-NetFirewallRule -Group 'emha-Isolierung'/, "dieselbe Regelgruppe");
+  assert.match(w, /emha-isolation BEGIN/);
+  assert.match(w, /state\.lanman\.startType/);
+  assert.match(w, /state-deadman-/);
+  assert.match(w, /Remove-Self/);
+  assert.doesNotMatch(w, /Invoke-WebRequest|Invoke-RestMethod/, "der Wächter spricht nicht mit dem Server, er prüft nur die Erreichbarkeit");
+  assert.equal((s.match(/'@/g) || []).length, 1, "genau ein Here-String");
+  // Rücknahme-Skript entfernt die Aufgabe auch dann, wenn der Wächter schon aufgehoben hat.
+  assert.match(u, /Unregister-ScheduledTask -TaskName \$DeadmanTask/);
+  assert.match(u, /deadman\.log/);
+  assert.equal(library.get("isolate-device").version, 2);
+  assert.equal(library.get("unisolate-device").version, 2);
+});
+
+test("N3: offener Vorfall hält Automatik im Zustellpfad zurück — Werkzeuge und Vorfall-Befehle nicht", () => {
+  const g = require("./lib/command-guard");
+  const inc = { all: false, scripts: false, incident: true };
+  for (const source of g.AUTOMATION_SOURCES) assert.equal(g.isDeliverable({ type: "RUN_INVENTORY", source }, inc), false, source);
+  assert.equal(g.isDeliverable({ type: "REBOOT", source: "job", not_before: null }, inc), false, "Massen-Neustart (Job) wartet");
+  assert.equal(g.isDeliverable({ type: "PATCH_INSTALL", source: "patch" }, inc), false);
+  assert.equal(g.isDeliverable({ type: "PROCESS_LIST", source: "manual" }, inc), true);
+  assert.equal(g.isDeliverable({ type: "RUN_SCRIPT", source: "incident" }, inc), true);
+  const sql = g.deliverableSql(inc, 3);
+  assert.deepEqual(sql.params, [g.AUTOMATION_SOURCES]);
+  assert.match(sql.sql, /NOT \(source = ANY\(\$3::text\[\]\)\)/);
+  const both = g.deliverableSql({ all: true, scripts: true, incident: true }, 3);
+  assert.equal(both.params.length, 4);
+  assert.match(both.sql, /\$6::text\[\]/, "Platzhalter laufen weiter");
+});
+
+test("N13: Vorfall-Befehle an Agenten in Sicherheits-Quarantäne, nie an einen, der auf Freigabe wartet", () => {
+  const g = require("./lib/command-guard");
+  assert.equal(g.incidentReachable({ status: "active" }), true);
+  assert.equal(g.incidentReachable({ status: "quarantined" }), true);
+  assert.equal(g.incidentReachable({ status: "quarantined", approval_pending_at: "2026-09-26T10:00:00Z" }), false);
+  assert.equal(g.incidentReachable({ status: "revoked" }), false);
+  assert.equal(g.incidentReachable(null), false);
+  assert.match(g.quarantineDeliverableSql().sql, /source = 'incident'/);
+  assert.deepEqual(g.quarantineDeliverableSql().params, []);
 });
 
 test("Isolieren prüft nach dem Setzen, ob die Sperre wirkt, und nimmt sonst zurück", () => {
