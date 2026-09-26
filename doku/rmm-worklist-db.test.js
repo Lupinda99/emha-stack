@@ -136,6 +136,52 @@ if (!enabled) {
     await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [ck]);
   });
 
+  test("N10/N9: Sonderalarme nicht von Hand auflösbar; von Hand aufgelöst meldet das Ticket mit Notiz", async () => {
+    const alertTickets = require("./lib/alert-tickets");
+    const sent = [];
+    process.env.TICKETS_ALERTS_SECRET = "wl-secret";
+    alertTickets.setFetch(async (_url, opts) => {
+      sent.push(JSON.parse(opts.body));
+      return { ok: true, status: 200, json: async () => ({ ok: true, action: "resolved", ticket: { label: "T-1", url: "https://t.example.test/#/tickets/1" } }) };
+    });
+    try {
+      const c = await customer("Sonder GmbH");
+      const d = await device(c, "PC-SONDER");
+      const mk = async (kind, title, ticket = "") => (await q(
+        `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity, kind, ticket_label, ticket_url)
+         VALUES ($1, $2, 'PC-SONDER', $3, 'critical', $4, $5, $6) RETURNING id`,
+        [c, kind === "site" ? null : d.id, title, kind, ticket ? "T-1" : "", ticket])).rows[0].id;
+      const incident = await mk("incident", "Vorfall: Ransomware-Verdacht");
+      const gate = await mk("patch-gate", "Update zurückgehalten");
+      const site = await mk("site", "Standort offline");
+      const normal = await mk("", "Dienst gestoppt", "https://t.example.test/#/tickets/1");
+
+      for (const [id, re] of [[incident, /Vorfall/], [gate, /Halt aufheben/], [site, /Standort/]]) {
+        const r = await call("POST", `/api/alerts/${id}/resolve`, {});
+        assert.equal(r.status, 409);
+        assert.equal(r.body.code, "special-alert");
+        assert.match(r.body.error, re);
+      }
+      // Bestätigen und Unterdrücken bleiben erlaubt.
+      assert.equal((await call("POST", `/api/alerts/${site}/ack`, {})).status, 200);
+
+      const bulk = await call("POST", "/api/rmm/alerts/bulk", { ids: [incident, gate, site, normal], action: "resolve", note: "erledigt vor Ort" });
+      assert.deepEqual([bulk.body.updated, bulk.body.skipped, bulk.body.special], [1, 3, 3]);
+      const st = (await q(`SELECT id, status FROM rmm_alerts WHERE id = ANY($1::int[]) ORDER BY id`, [[incident, gate, site, normal]])).rows;
+      assert.deepEqual(st.map((r) => r.status), ["open", "open", "acknowledged", "resolved"]);
+      assert.equal(sent.length, 1, "nur der Alarm mit Ticket meldet");
+      assert.equal(sent[0].state, "resolved");
+      assert.match(sent[0].note, /Von Hand aufgelöst von tester: erledigt vor Ort/);
+      // Die Arbeitsliste kennt den Vorfall zum Vorfall-Alarm (Folgeaktion statt „Auflösen").
+      const inc = (await q(`INSERT INTO rmm_incidents (customer_id, general_device_id, device_name, kind, opened_by, alert_id) VALUES ($1, $2, 'PC-SONDER', 'ransomware', 't', $3) RETURNING id`, [c, d.id, incident])).rows[0].id;
+      const list = await call("GET", `/api/rmm/alerts?customer_id=${c}`);
+      assert.equal(list.body.items.find((a) => a.id === incident).incident_id, inc);
+    } finally {
+      alertTickets.setFetch(null);
+      delete process.env.TICKETS_ALERTS_SECRET;
+    }
+  });
+
   test("Wartungsmodus: kein Alarm während des Fensters, Zähler läuft, danach öffnet der Alarm; Benachrichtigung schweigt", async () => {
     const c = await customer("Wartung GmbH");
     const loc = (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Werk 2') RETURNING id`, [c])).rows[0].id;

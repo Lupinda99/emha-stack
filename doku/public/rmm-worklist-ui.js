@@ -199,6 +199,19 @@ function wlRenderBulk() {
   }
 }
 
+// Sonderalarme (Re-Audit R1, N10; doku/lib/alert-kinds.js): nicht von Hand auflösbar — statt
+// „Auflösen" die Folgeaktion bzw. ein Hinweis, wann sie sich schließen.
+const WL_SPECIAL = {
+  incident: { hint: "Schließt mit dem Vorfall." },
+  "patch-gate": { hint: "Schließt mit „Halt aufheben“ unter Windows Update." },
+  site: { hint: "Schließt von selbst, sobald sich der Standort wieder meldet." },
+};
+function wlSpecialAction(a) {
+  if (a.kind === "incident" && a.incident_id) return `<a class="btn btn-ghost btn-sm" href="#/rmm/vorfaelle/${a.incident_id}">Vorfall öffnen</a>`;
+  if (a.kind === "patch-gate" && can("rmm.patch.approve")) return `<a class="btn btn-ghost btn-sm" href="#/rmm/updates">Zurückgehaltene Updates</a>`;
+  return `<span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(WL_SPECIAL[a.kind].hint)}</span>`;
+}
+
 function wlRenderTable() {
   const s = wlState;
   const tbody = view.querySelector("#wl-table tbody");
@@ -213,7 +226,8 @@ function wlRenderTable() {
         a.status === "open" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="ack" data-id="${a.id}">Bestätigen …</button>` : "",
         a.status === "open" || a.status === "acknowledged" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="suppress" data-id="${a.id}">Unterdrücken …</button>` : "",
         a.status === "suppressed" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="reopen" data-id="${a.id}">Wieder öffnen</button>` : "",
-        a.status !== "resolved" ? `<button type="button" class="btn btn-ghost btn-sm" data-act="resolve" data-id="${a.id}">Auflösen …</button>` : "",
+        a.status !== "resolved" && !WL_SPECIAL[a.kind] ? `<button type="button" class="btn btn-ghost btn-sm" data-act="resolve" data-id="${a.id}">Auflösen …</button>` : "",
+        a.status !== "resolved" && WL_SPECIAL[a.kind] ? wlSpecialAction(a) : "",
         `<button type="button" class="btn btn-ghost btn-sm" data-act="note" data-id="${a.id}">Notiz und Zuständiger …</button>`,
         a.status !== "resolved" && !a.ticket_label ? `<button type="button" class="btn btn-ghost btn-sm" data-act="ticket" data-id="${a.id}">Ticket anlegen</button>` : "",
       ].join("") : "";
@@ -304,7 +318,8 @@ async function wlBulk(action) {
   if (!body) return;
   try {
     const out = await api("/api/rmm/alerts/bulk", { method: "POST", body: JSON.stringify({ ...body, ids, action }) });
-    stackDialog.notice(`${out.updated} ${out.updated === 1 ? "Alarm" : "Alarme"} geändert${out.skipped ? `, ${out.skipped} übersprungen (Zustand passt nicht)` : ""}.`);
+    const plain = out.skipped - (out.special || 0);
+    stackDialog.notice(`${out.updated} ${out.updated === 1 ? "Alarm" : "Alarme"} geändert${plain > 0 ? `, ${plain} übersprungen (Zustand passt nicht)` : ""}${out.special ? `, ${out.special} Sonderalarm${out.special === 1 ? "" : "e"} (Vorfall, Gesundheits-Tor, Standort) nicht aufgelöst — die schließen mit ihrem Zustand` : ""}.`);
     s.selected.clear();
     await wlReload();
   } catch (err) { stackDialog.error(err.message); }

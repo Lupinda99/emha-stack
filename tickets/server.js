@@ -1080,6 +1080,16 @@ function createApp() {
     // `ticket.closed` gilt für den endgültigen Abschluss — „gelöst" ist im Service Desk noch ein
     // offener Zustand (der Melder kann widersprechen, siehe lib/mail-inbound.js).
     if (status === "geschlossen") emitTicketEvent("ticket.closed", { ...row, status }, { actor, now });
+    // Alarm-Rückkanal (Re-Audit R1, N9): von Hand gelöst/geschlossen → noch offene doku-Alarme
+    // auflösen, wenn die Einstellung an ist (lib/alerts.js closeSourceAlerts). Erst nach dem
+    // Commit der laufenden Transaktion, nie blockierend.
+    if ((status === "geloest" || status === "geschlossen") && actor && row.source === ALERTS.TICKET_SOURCE) {
+      setImmediate(() => {
+        alertIntake.closeSourceAlerts(row, status, actor, {
+          baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: process.env.TICKETS_ALERTS_SECRET || "",
+        }).catch(() => {});
+      });
+    }
     return { changed: true, resolvedNow };
   }
 
