@@ -225,12 +225,30 @@ async function evaluateGates(db, { logAudit = null, now = new Date(), opts = pat
   const windows = deviceIds.length
     ? await maintenance.windowsForDevices(db, deviceIds, { from: new Date(now.getTime() - opts.windowHours * 3600000), to: now })
     : new Map();
+  // Nahtstellen R3, B6: für Geräte im Wartungsfenster tritt der Check-Zustand an die Stelle des
+  // (stummen) Alarms — Checks der Schwere Fehler/kritisch über ihrer Schwelle, ohne lebenden Alarm
+  // (der stammte von vor dem Fenster und zählt ohnehin über alert_times bzw. gar nicht).
+  const checkSignal = new Map();
+  const maintIds = deviceIds.filter((id) => (windows.get(id) || []).length);
+  if (maintIds.length) {
+    for (const s of (await db.query(
+      `SELECT cs.general_device_id,
+              count(*) FILTER (WHERE ck.severity IN ('error', 'critical') AND cs.consecutive_failures >= ck.failure_threshold
+                AND NOT EXISTS (SELECT 1 FROM rmm_alerts al WHERE al.check_id = cs.check_id AND al.general_device_id = cs.general_device_id
+                                  AND al.status IN ('open', 'acknowledged', 'suppressed')))::int AS failing,
+              max(cs.last_evaluated_at) AS last_evaluated_at
+         FROM rmm_check_state cs JOIN rmm_checks ck ON ck.id = cs.check_id AND ck.enabled
+        WHERE cs.general_device_id = ANY($1::int[])
+        GROUP BY cs.general_device_id`, [maintIds])).rows) {
+      checkSignal.set(s.general_device_id, { failing: s.failing, lastEvaluatedAt: s.last_evaluated_at });
+    }
+  }
   const byKey = new Map();
   for (const r of rows) {
     const key = `${r.customer_id}|${r.update_id}`;
     if (!byKey.has(key)) byKey.set(key, []);
     byKey.get(key).push({ ...r, always_on: commandGuard.isServerAgent(r), alert_times: alertTimes.get(r.general_device_id) || [],
-      maintenance: windows.get(r.general_device_id) || [],
+      maintenance: windows.get(r.general_device_id) || [], check_signal: checkSignal.get(r.general_device_id) || null,
       offline_guard: intakeState ? intakeGuard.guardFor(intakeState, { customer_id: r.customer_id, location_id: r.location_id }, { now }) : null });
   }
   const updateIds = [...new Set(rows.map((r) => r.update_id))];

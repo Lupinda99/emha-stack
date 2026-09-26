@@ -434,15 +434,54 @@ if (!enabled) {
       await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity, opened_at) VALUES ($1, $2, $3, 'Defender aus', 'error', $4)`,
         [c, a.general_device_id, a.hostname, ago(60)]);
     }
+    // Nahtstellen R3, B6: die Checks laufen im Fenster weiter — gemessen und unter der Schwelle.
+    const ck = (await q(`INSERT INTO rmm_checks (customer_id, name, type, severity, failure_threshold) VALUES ($1, 'Platte', 'disk_free_percent', 'error', 2) RETURNING id`, [c])).rows[0].id;
+    for (const a of healthy) {
+      await q(`INSERT INTO rmm_check_state (check_id, general_device_id, consecutive_failures, last_evaluated_at) VALUES ($1, $2, 0, $3)`, [ck, a.general_device_id, ago(5)]);
+    }
     const mw = (await q(`INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, created_by) VALUES ('customer', $1, $2, now() + interval '2 hours', 'Patchnacht', 't') RETURNING id`, [c, ago(180)])).rows[0].id;
     await patchEngine.evaluateGates(db.pool, { now });
-    assert.equal((await holdsOf(Y)).length, 0, "2 von 22: gesunde Geräte in Wartung bleiben im Nenner, ihre Alarme zählen nicht");
+    assert.equal((await holdsOf(Y)).length, 0, "2 von 22: gemessen gesunde Geräte in Wartung bleiben im Nenner, ihre Alarme zählen nicht");
     // Gegenprobe: Fenster endete vor der Installation → die Alarme zählen, 5 von 22 hält an.
     await q(`UPDATE rmm_maintenance SET ends_at = $2 WHERE id = $1`, [mw, ago(150)]);
     await patchEngine.evaluateGates(db.pool, { now });
     const h = await holdsOf(Y);
     assert.equal(h.length, 1);
     assert.match(h[0].reason, /5 von 22 Geräten auffällig/);
+  });
+
+  test("B6: Wartung ohne Messung ist kein „gesund“ — Check über der Schwelle zählt wie ein Alarm", async () => {
+    const setup = async (name, Y, state) => {
+      const c = await customer(name, { patchRing: 0 });
+      for (let i = 0; i < 2; i++) {
+        const a = await agent(c);
+        await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, attempts, last_attempt_at) VALUES ($1, $2, 'Nacht', '5077777', 'failed', 1, $3)`, [a.id, Y, ago(120)]);
+      }
+      const ck = (await q(`INSERT INTO rmm_checks (customer_id, name, type, severity, failure_threshold) VALUES ($1, 'Dienst', 'service_running', 'critical', 2) RETURNING id`, [c])).rows[0].id;
+      for (let i = 0; i < 20; i++) {
+        const a = await agent(c);
+        await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, installed_at) VALUES ($1, $2, 'Nacht', '5077777', 'installed', $3)`, [a.id, Y, ago(120)]);
+        const s = state(i);
+        if (s) await q(`INSERT INTO rmm_check_state (check_id, general_device_id, consecutive_failures, last_evaluated_at) VALUES ($1, $2, $3, $4)`, [ck, a.general_device_id, s.failures, s.at]);
+      }
+      const waiting = await agent(c);
+      await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, status) VALUES ($1, $2, 'Nacht', 'detected')`, [waiting.id, Y]);
+      await q(`INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, created_by) VALUES ('customer', $1, $2, now() + interval '2 hours', 'Patchnacht', 't')`, [c, ago(180)]);
+    };
+    // Keine Messung seit der Installation: 2 von 2 beurteilten Geräten gescheitert → Halt.
+    const Y1 = "77777777-2222-3333-4444-555555555555";
+    await setup("Kunde Wartung blind", Y1, () => ({ failures: 0, at: ago(300) }));
+    await patchEngine.evaluateGates(db.pool, { now });
+    const h1 = await holdsOf(Y1);
+    assert.equal(h1.length, 1);
+    assert.match(h1[0].reason, /2 von 2 Geräten auffällig.*20 ohne Urteil: 20 in Wartung ohne Messung/);
+    // Gemessen, drei Geräte mit dem Dienst-Check über der Schwelle: 5 von 22 → Halt.
+    const Y2 = "77777778-2222-3333-4444-555555555555";
+    await setup("Kunde Wartung Checks", Y2, (i) => ({ failures: i < 3 ? 2 : 0, at: ago(5) }));
+    await patchEngine.evaluateGates(db.pool, { now });
+    const h2 = await holdsOf(Y2);
+    assert.equal(h2.length, 1);
+    assert.match(h2[0].reason, /5 von 22 Geräten auffällig/);
   });
 
   test("Check-Flag: PATCH ohne ignore_maintenance lässt den gespeicherten Wert unverändert", async () => {
