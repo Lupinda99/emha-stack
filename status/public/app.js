@@ -1745,9 +1745,13 @@ async function renderMaintenance() {
             (w) => `<tr>
           <td>${escapeHtml(w.title)}</td>
           <td>${w.kind === "once" ? "Einmalig" : "Wöchentlich"}</td>
-          <td>${w.kind === "once" ? `${fmtDate(w.startTs)} – ${fmtDate(w.endTs)}` : `${WEEKDAYS[w.weekday]}, ${String(Math.floor(w.startMinute / 60)).padStart(2, "0")}:${String(w.startMinute % 60).padStart(2, "0")} (${w.durationMinutes} min)${w.tz === "UTC" ? " UTC" : ""}`}</td>
+          <td>${w.kind === "once" ? `${fmtDate(w.startTs)} – ${fmtDate(w.endTs)}` : `${WEEKDAYS[w.weekday]}, ${String(Math.floor(w.startMinute / 60)).padStart(2, "0")}:${String(w.startMinute % 60).padStart(2, "0")} (${w.durationMinutes} min) · ${escapeHtml(w.tz)}`}</td>
           <td>${w.active ? `<span class="badge badge-info">läuft</span>` : ""}</td>
-          <td>${can("status.wartung") ? `<button class="btn btn-sm win-delete-btn" data-id="${w.id}">Löschen</button>` : ""}</td>
+          <td><div class="cluster">${
+            w.kind === "weekly" && w.tz === "UTC" && can("status.wartung")
+              ? `<button class="btn btn-sm win-localize-btn" data-id="${w.id}" title="Wochentag, Uhrzeit und Dauer bleiben gleich -- sie gelten ab jetzt als Ortszeit (Europe/Berlin) statt UTC.">Auf Ortszeit umstellen</button>`
+              : ""
+          }${can("status.wartung") ? `<button class="btn btn-sm win-delete-btn" data-id="${w.id}">Löschen</button>` : ""}</div></td>
         </tr>`
           )
           .join("")}
@@ -1778,6 +1782,17 @@ async function renderMaintenance() {
         if (!(await confirmDialog("Wartungsfenster löschen? Störungen in diesem Zeitraum lösen danach wieder Alarme aus."))) return;
         try {
           await api(`/api/maintenance/${btn.dataset.id}`, { method: "DELETE" });
+          renderMaintenance();
+        } catch (err) {
+          announceError(err.message);
+        }
+      })
+    );
+    view.querySelectorAll(".win-localize-btn").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        if (!(await confirmDialog("Wochentag, Uhrzeit und Dauer bleiben unverändert -- sie gelten ab jetzt als Ortszeit (Europe/Berlin) statt UTC. Fortfahren?"))) return;
+        try {
+          await api(`/api/maintenance/${btn.dataset.id}/localize`, { method: "POST" });
           renderMaintenance();
         } catch (err) {
           announceError(err.message);
