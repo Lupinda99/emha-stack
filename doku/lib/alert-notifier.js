@@ -93,6 +93,16 @@ function messageFor(kind, alert, baseUrl) {
   return { title: title.slice(0, 250), text: lines.join("\n"), url, severity: alert.severity, kind };
 }
 
+// Wartungsfenster (R6): schweigt die Benachrichtigung für diesen Alarm gerade? Nicht für die
+// Kategorie „immer melden" (Re-Audit R1, N1/N2): Vorfall- und Hilfe-Alarme sowie Alarme eines
+// Checks mit ignore_maintenance (Sicherheit, Backup). Entwarnungen gehen ohnehin immer.
+const ALWAYS_NOTIFY_KINDS = new Set(["incident", "help"]);
+function mutedByMaintenance(alert) {
+  if (!alert.in_maintenance || alert.status === "resolved") return false;
+  if (ALWAYS_NOTIFY_KINDS.has(alert.kind)) return false;
+  return alert.check_ignore_maintenance !== true;
+}
+
 // --- Versand ----------------------------------------------------------------------------------
 
 // HTTPS-POST an eine vom Nutzer eingetragene Adresse: nur https, die Adresse wird EINMAL aufgelöst
@@ -243,10 +253,13 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
       if (!rules.length) return { sent: 0 };
       // in_maintenance (R6): Gerät steht gerade in einem Wartungsfenster — dann schweigt der Takt für
       // offene Alarme (auch Erinnerungen) und holt nach dem Fenster nach, was dann noch fällig ist.
+      // Ausnahmen: mutedByMaintenance().
       const alerts = (await client.query(
-        `SELECT al.*, c.name AS customer_name, (gd.id IS NOT NULL AND ${DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance
+        `SELECT al.*, c.name AS customer_name, (gd.id IS NOT NULL AND ${DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance,
+                ck.ignore_maintenance AS check_ignore_maintenance
            FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id
            LEFT JOIN general_devices gd ON gd.id = al.general_device_id
+           LEFT JOIN rmm_checks ck ON ck.id = al.check_id
           WHERE al.status IN ('open', 'acknowledged')
              OR (al.status = 'resolved' AND al.resolved_at > now() - interval '12 hours')`)).rows;
       if (!alerts.length) return { sent: 0 };
@@ -263,7 +276,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
       for (const rule of rules) {
         let secret = null;
         for (const alert of alerts) {
-          if (alert.in_maintenance && alert.status !== "resolved") continue;
+          if (mutedByMaintenance(alert)) continue;
           const log = logFor.get(`${rule.id}:${alert.id}`) || [];
           const kind = dueKind(rule, alert, log, now);
           if (!kind) continue;
@@ -296,4 +309,4 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
   }
 }
 
-module.exports = { run, notifyInternal, dueKind, inQuietHours, ruleMatches, messageFor, sendTo, guardedPost, SEVERITY_LABEL };
+module.exports = { run, notifyInternal, dueKind, mutedByMaintenance, ALWAYS_NOTIFY_KINDS, inQuietHours, ruleMatches, messageFor, sendTo, guardedPost, SEVERITY_LABEL };
