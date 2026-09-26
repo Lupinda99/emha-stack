@@ -426,7 +426,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0) {
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

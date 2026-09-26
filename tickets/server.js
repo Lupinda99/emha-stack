@@ -2604,12 +2604,12 @@ function createApp() {
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
            sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?`
       ).run(val.customerId, contractId, val.title, val.description, val.category, val.reporterName, val.reporterEmail, val.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
+      if (contractChanged && row.status === "wartet_kunde") startSlaPause({ ...row, contract_id: contractId, sla_paused_at: null }, u.username, now);
       // Zeiteinträge und Material tragen Kunde (Zeiten auch den Vertrag) denormalisiert. Sie wurden
       // früher bei jedem Wechsel ALLE umgeschrieben — auch vergangene Perioden, Kontingent und
       // Nachweise änderten sich rückwirkend (Tiefe-Audit A3). Jetzt gilt der neue Kunde/Vertrag nur
       // für NEUE Einträge; bestehende ziehen nur mit, wenn ausdrücklich gewählt (moveEntries), und
       // auch dann nur die noch nicht abgerechneten.
-      if (contractChanged && row.status === "wartet_kunde") startSlaPause({ ...row, contract_id: contractId, sla_paused_at: null }, u.username, now);
       const out = entryMoveOutcome(row.id, { customerId: val.customerId, contractId, customerChanged: val.customerId !== row.customer_id, contractChanged, move: req.body && req.body.moveEntries === true });
       addTicketChangedEvent(row, { ...val, contractId }, { actor: u.username, now, moved: out });
       return out;

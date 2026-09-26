@@ -173,6 +173,8 @@ function createApp(options = {}) {
   // Versand mit Anhängen: 10 MB Nutzlast sind base64 gut 13 MB. Nur dieser Pfad bekommt die große
   // Grenze; alle anderen bleiben bei 256 kB (body-parser überspringt schon gelesene Anfragen).
   app.use("/api/internal/mail/send", express.json({ limit: "16mb" }));
+  // Beleg eines Abrechnungslaufs (bis 1000 Positionen) für die Übertragung (P2).
+  app.use("/api/internal/billing/push", express.json({ limit: "2mb" }));
   app.use(express.json({ limit: "256kb" }));
   app.use(express.static(path.join(__dirname, "public"), {
     maxAge: "5m",
