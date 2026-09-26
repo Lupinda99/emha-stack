@@ -335,6 +335,10 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Tiefe-Runde portal-inhalte („Mein Profil“ im Kundenportal): der Kontakt schaltet Mail-
+  // Benachrichtigungen zu seinen Vorgängen selbst ab. Vorgabe 1 = wie bisher (Mails gehen raus) --
+  // für bestehende Kontakte ändert sich nichts. Rein additiv. (Nummer 13: 12 hat customers-tiefe belegt.)
+  { version: 13, up: (db) => { db.exec("ALTER TABLE contacts ADD COLUMN portal_notify INTEGER NOT NULL DEFAULT 1"); } },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

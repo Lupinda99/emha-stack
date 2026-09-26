@@ -57,6 +57,8 @@ const CUSTOMER_REFS = [
   ["time_entries", "customer_id"],
   ["ticket_materials", "customer_id"],
   ["recurring_tickets", "customer_id"],
+  // Tiefe-Runde portal-inhalte: freigegebene Monatsberichte (festgeschriebene PDFs).
+  ["portal_reports", "customer_id"],
 ];
 
 module.exports = { TRASH_MESSAGE, activeCustomerSql, andActiveCustomer, isActiveCustomerId, guardCustomer, CUSTOMER_REFS };

@@ -32,6 +32,7 @@ const { createCustomersProxy, normalizeCustomerName } = require("./lib/customers
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
+const { createCustomerPortalRouter } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { decodeUploadName } = require("./lib/uploadName");
@@ -133,6 +134,19 @@ function scopeWhere(scope, visibility, paramOffset, prefix = "") {
   return prefix && plain.sql !== "TRUE" ? { sql: plain.sql.replace(/\bvisibility\b/g, `${prefix}visibility`), params: plain.params } : plain;
 }
 
+// Kundenportal (Tiefe-Runde portal-inhalte, Audit A5 K2): Anleitungen und Handbuch-Kundenkapitel.
+// Eigenes Geheimnis PORTAL_API_SECRET + von customers signierter Kontext -- VOR der allgemeinen
+// /api/internal-Sperre (CUSTOMERS_INTERNAL_SECRET), sonst käme das Portal nie durch. Einzelheiten
+// und die Mandantengrenze: lib/customer-portal.js.
+app.use(
+  "/api/internal/portal",
+  createCustomerPortalRouter({
+    pool: { query: (...args) => pool.query(...args) },
+    handbook: () => handbook,
+    uploadDir: () => UPLOAD_DIR,
+    streamEntryPdf: (res, entry, attachmentNames) => streamEntryPdf(res, entry, attachmentNames, { customerView: true }),
+  })
+);
 app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET));
 
 // Cockpit-Kachel im Kundenstamm: Anzahl KB-Einträge dieses Kunden + Link zurück in die gefilterte
@@ -1083,7 +1097,7 @@ app.get("/api/entries/:id", async (req, res) => {
     // Direktaufruf eines Eintrags, dessen Kunde im Papierkorb liegt: Hinweis statt Daten.
     if (isTrashedRow(entry.rows[0], trashed)) return res.status(404).json({ error: TRASH_MESSAGE, trashed: true });
     const attachments = await pool.query(
-      `SELECT id, original_name, mime_type, size_bytes, created_at FROM attachments WHERE entry_id = $1 ORDER BY created_at`,
+      `SELECT id, original_name, mime_type, size_bytes, created_at, portal_visible FROM attachments WHERE entry_id = $1 ORDER BY created_at`,
       [req.params.id]
     );
     const feedback = await pool.query(
@@ -1227,8 +1241,12 @@ app.patch("/api/entries/:id", async (req, res) => {
     }
     await snapshotVersion(req.params.id, currentUser(req), client, existing);
     const result = await client.query(
+      // Kundenportal (Tiefe-Runde portal-inhalte): „Im Kundenportal zeigen“ bleibt nur stehen, wenn
+      // der Eintrag danach noch 'alle' ist oder 'kunde' mit UNVERÄNDERTER Kundenkennung -- wer einen
+      // Eintrag auf intern oder einen anderen Kunden umstellt, gibt ihn nie still an diesen weiter.
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
-              visibility = $6, customer = $7, customer_central_id = $8, template = $9, updated_at = now()
+              visibility = $6, customer = $7, customer_central_id = $8, template = $9, updated_at = now(),
+              portal_visible = portal_visible AND ($6 = 'alle' OR ($6 = 'kunde' AND $8::text IS NOT NULL AND customer_central_id IS NOT DISTINCT FROM $8::text))
        WHERE id = $10 RETURNING *`,
       [
         title,
@@ -1290,7 +1308,8 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
     const centralId = v.visibility === "kunde" && v.customer === existing.customer ? existing.customer_central_id : null;
     const result = await pool.query(
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
-              visibility = $6, customer = $7, template = $8, customer_central_id = $10, updated_at = now()
+              visibility = $6, customer = $7, template = $8, customer_central_id = $10, updated_at = now(),
+              portal_visible = portal_visible AND ($6 = 'alle' OR ($6 = 'kunde' AND $10::text IS NOT NULL AND customer_central_id IS NOT DISTINCT FROM $10::text))
        WHERE id = $9 RETURNING *`,
       [v.title, v.category, v.tags, v.context, JSON.stringify(v.solution_steps), v.visibility, v.customer, v.template, req.params.id, centralId]
     );
@@ -1429,6 +1448,42 @@ app.patch("/api/entries/:id/pin", async (req, res) => {
     console.error("pin error", err);
     res.status(500).json({ error: "Anpinnen fehlgeschlagen" });
   }
+});
+
+// --- Kundenportal (Tiefe-Runde portal-inhalte, Audit A5 K2) -------------------------------------
+// Schalter „Im Kundenportal zeigen“ je Eintrag (Vorgabe aus). Nur für 'alle' oder 'kunde' mit einem
+// aus dem Kundenstamm gewählten Kunden (zentrale Kennung) -- ein Freitext-Kundenname reicht nicht,
+// sonst könnte ein gleichnamiger anderer Kunde ihn sehen. Steht im Ereignisprotokoll.
+app.patch("/api/entries/:id/portal", async (req, res) => {
+  const visible = req.body && req.body.visible;
+  if (typeof visible !== "boolean") return res.status(400).json({ error: "visible (true/false) erforderlich" });
+  const current = await pool.query(`SELECT id, title, visibility, customer_central_id, portal_visible FROM entries WHERE id = $1`, [req.params.id]);
+  if (current.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+  const e = current.rows[0];
+  if (visible && !(e.visibility === "alle" || (e.visibility === "kunde" && e.customer_central_id))) {
+    return res.status(409).json({ error: "Nur Einträge für alle Kunden oder für einen aus dem Kundenstamm gewählten Kunden können im Kundenportal erscheinen." });
+  }
+  const result = await pool.query(`UPDATE entries SET portal_visible = $1 WHERE id = $2 RETURNING *`, [visible, e.id]);
+  if (e.portal_visible !== visible) {
+    await logEntryEvent(pool, e.id, e.title, visible ? "portal_shown" : "portal_hidden", { visibility: e.visibility, customerCentralId: e.customer_central_id }, currentUser(req));
+  }
+  res.json(result.rows[0]);
+});
+
+// Anhang für Kunden freigeben (eigener Schalter, Vorgabe aus). Sichtbar wird er im Portal nur, wenn
+// zusätzlich der Eintrag selbst im Kundenportal steht.
+app.patch("/api/attachments/:id/portal", async (req, res) => {
+  const visible = req.body && req.body.visible;
+  if (typeof visible !== "boolean") return res.status(400).json({ error: "visible (true/false) erforderlich" });
+  const result = await pool.query(
+    `UPDATE attachments a SET portal_visible = $1 FROM entries e WHERE a.id = $2 AND e.id = a.entry_id
+     RETURNING a.id, a.entry_id, a.original_name, a.portal_visible, e.title AS entry_title`,
+    [visible, req.params.id]
+  );
+  if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+  const a = result.rows[0];
+  await logEntryEvent(pool, a.entry_id, a.entry_title, visible ? "attachment_portal_shown" : "attachment_portal_hidden", { name: a.original_name }, currentUser(req));
+  res.json({ id: a.id, portal_visible: a.portal_visible });
 });
 
 // Löschen ist unwiderruflich (keine Papierkorb-Funktion), deshalb enger gefasst als jede andere
@@ -1818,12 +1873,21 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     const result = await pool.query(`SELECT * FROM entries WHERE id = $1`, [req.params.id]);
     if (result.rows.length === 0) return res.status(404).send("nicht gefunden");
     if (isTrashedRow(result.rows[0], await trashedIds())) return res.status(404).send(TRASH_MESSAGE);
-    const e = result.rows[0];
     const attachments = await pool.query(
       `SELECT original_name FROM attachments WHERE entry_id = $1 ORDER BY created_at`,
       [req.params.id]
     );
+    await streamEntryPdf(res, result.rows[0], attachments.rows.map((a) => a.original_name));
+  } catch (err) {
+    console.error("pdf export error", err);
+    if (!res.headersSent) res.status(500).send("PDF-Export fehlgeschlagen");
+  }
+});
 
+// PDF eines Eintrags. `customerView` (Kundenportal, Tiefe-Runde portal-inhalte): Kopf mit dem Namen
+// des IT-Dienstleisters statt „Interne Wissensdatenbank“, ohne Ersteller, Tags und Prüfdatum;
+// `attachmentNames` sind dann nur die für Kunden freigegebenen Anhänge.
+async function streamEntryPdf(res, e, attachmentNames, { customerView = false } = {}) {
     const doc = new PDFDocument({ size: "A4", margin: 56, bufferPages: true });
     // Alpine's font-dejavu package (installed in the Dockerfile) — an actual embedded Unicode
     // TTF, used everywhere below instead of pdfkit's built-in "Helvetica"/"Courier". The standard
@@ -1835,7 +1899,7 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     doc.registerFont("Body-Bold", `${PDF_FONT_DIR}/DejaVuSans-Bold.ttf`);
     doc.registerFont("Mono", `${PDF_FONT_DIR}/DejaVuSansMono.ttf`);
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename="know-${e.id}.pdf"`);
+    res.setHeader("Content-Disposition", customerView ? `attachment; filename="Anleitung-${e.id}.pdf"` : `inline; filename="know-${e.id}.pdf"`);
     doc.pipe(res);
 
     const pageWidth = doc.page.width;
@@ -1846,20 +1910,19 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     const logos = drawLogos(doc, await branding.load(e.visibility === "kunde" ? e.customer_central_id : null), { x: 56, y: 16, width: pageWidth - 112, height: 52 });
     const bandX = 56 + logos.leftWidth;
     const bandW = pageWidth - 112 - logos.leftWidth - logos.rightWidth;
-    doc.fillColor("white").font("Body-Bold").fontSize(11).text(`know.${DOMAIN}`, bandX, 28, { width: bandW, lineBreak: false, ellipsis: true });
-    doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text("Interne Wissensdatenbank", bandX, 44, { width: bandW, lineBreak: false, ellipsis: true });
+    doc.fillColor("white").font("Body-Bold").fontSize(11).text(customerView ? BRAND_NAME : `know.${DOMAIN}`, bandX, 28, { width: bandW, lineBreak: false, ellipsis: true });
+    doc.font("Body").fontSize(9).fillColor(PDF_ACCENT_LIGHT).text(customerView ? "Anleitung" : "Interne Wissensdatenbank", bandX, 44, { width: bandW, lineBreak: false, ellipsis: true });
 
     doc.fillColor(PDF_TEXT).font("Body-Bold").fontSize(18).text(e.title, 56, 112, { width: contentWidth });
 
     doc.moveDown(0.4);
-    const metaParts = [
-      e.category,
-      `erstellt von ${(await personName(e.created_by)) || "unbekannt"} am ${new Date(e.created_at).toLocaleDateString("de-DE")}`,
-    ];
-    if (e.last_verified_at) metaParts.push(`zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}`);
-    doc.font("Body").fontSize(9).fillColor(PDF_MUTED).text(metaParts.join("   ·   "));
+    const metaParts = customerView
+      ? [e.category, `Stand ${new Date(e.updated_at || Date.now()).toLocaleDateString("de-DE")}`]
+      : [e.category, `erstellt von ${(await personName(e.created_by)) || "unbekannt"} am ${new Date(e.created_at).toLocaleDateString("de-DE")}`];
+    if (!customerView && e.last_verified_at) metaParts.push(`zuletzt geprüft am ${new Date(e.last_verified_at).toLocaleDateString("de-DE")}`);
+    doc.font("Body").fontSize(9).fillColor(PDF_MUTED).text(metaParts.filter(Boolean).join("   ·   "));
 
-    if ((e.tags || []).length > 0) {
+    if (!customerView && (e.tags || []).length > 0) {
       doc.moveDown(0.6);
       let x = 56;
       let y = doc.y;
@@ -1882,11 +1945,11 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     doc.moveTo(56, doc.y).lineTo(56 + contentWidth, doc.y).strokeColor(PDF_BORDER).lineWidth(1).stroke();
 
     if (e.context) {
-      pdfSectionHeading(doc, "Problem");
+      pdfSectionHeading(doc, customerView ? "Worum es geht" : "Problem");
       renderFormattedParagraph(doc, e.context, { x: 56, width: contentWidth });
     }
 
-    pdfSectionHeading(doc, "Lösung");
+    pdfSectionHeading(doc, customerView ? "Schritte" : "Lösung");
     const steps = Array.isArray(e.solution_steps) ? e.solution_steps : [];
     // One call for the whole list (not one per step) — see renderFormattedParagraph's own comment
     // for why: chaining separate calls via doc.y round-tripping between them proved unreliable,
@@ -1894,10 +1957,10 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     const stepsText = steps.map((step, i) => `**${i + 1}.**  ${step}`).join("\n\n");
     renderFormattedParagraph(doc, stepsText, { x: 56, width: contentWidth });
 
-    if (attachments.rows.length > 0) {
-      pdfSectionHeading(doc, `Anhänge (in know.${DOMAIN})`);
+    if (attachmentNames.length > 0) {
+      pdfSectionHeading(doc, customerView ? "Anhänge (im Kundenportal)" : `Anhänge (in know.${DOMAIN})`);
       doc.x = 56;
-      doc.font("Body").fontSize(9.5).fillColor(PDF_MUTED).text(attachments.rows.map((a) => a.original_name).join(", "));
+      doc.font("Body").fontSize(9.5).fillColor(PDF_MUTED).text(attachmentNames.join(", "));
     }
 
     // Footer on every page, added after content so the final page count is known. Every call here
@@ -1917,11 +1980,7 @@ app.get("/api/entries/:id/pdf", async (req, res) => {
     }
 
     doc.end();
-  } catch (err) {
-    console.error("pdf export error", err);
-    res.status(500).send("PDF-Export fehlgeschlagen");
-  }
-});
+}
 
 function csvEscape(val) {
   const s = val === null || val === undefined ? "" : String(val);
@@ -2551,8 +2610,34 @@ app.delete("/api/portal/items/:id", portalRoute(async (req, res) => {
 const handbook = loadHandbook(path.join(__dirname, "handbuch"), { brandName: BRAND_NAME, domain: DOMAIN });
 for (const p of handbook.problems) console.warn("Handbuch:", p);
 
-app.get("/api/handbuch", (req, res) => {
-  res.json({ parts: tableOfContents(handbook) });
+app.get("/api/handbuch", async (req, res) => {
+  // Kundenportal (Tiefe-Runde portal-inhalte): welche Kundenkapitel dort freigeschaltet sind.
+  let portalSlugs = [];
+  try {
+    portalSlugs = (await pool.query("SELECT slug FROM handbook_portal ORDER BY slug")).rows.map((r) => r.slug);
+  } catch (err) {
+    console.error("handbook portal list error", err.message);
+  }
+  res.json({ parts: tableOfContents(handbook), portalSlugs });
+});
+
+// Kundenkapitel („Für Kunden“, zielgruppe kunde) im Kundenportal zeigen -- Vorgabe aus. Andere
+// Kapitel lassen sich nicht freischalten.
+app.put("/api/handbuch/kapitel/:slug/portal", async (req, res) => {
+  const chapter = handbook.bySlug.get(String(req.params.slug));
+  if (!chapter) return res.status(404).json({ error: "Dieses Kapitel gibt es nicht." });
+  if (chapter.audience !== "kunde") return res.status(409).json({ error: "Nur Kapitel für Kunden können im Kundenportal erscheinen." });
+  const visible = req.body && req.body.visible;
+  if (typeof visible !== "boolean") return res.status(400).json({ error: "visible (true/false) erforderlich" });
+  if (visible) {
+    await pool.query(
+      "INSERT INTO handbook_portal (slug, updated_by) VALUES ($1, $2) ON CONFLICT (slug) DO UPDATE SET updated_by = excluded.updated_by, updated_at = now()",
+      [chapter.slug, currentUser(req)]
+    );
+  } else {
+    await pool.query("DELETE FROM handbook_portal WHERE slug = $1", [chapter.slug]);
+  }
+  res.json({ slug: chapter.slug, portalVisible: visible });
 });
 
 app.get("/api/handbuch/suche", (req, res) => {

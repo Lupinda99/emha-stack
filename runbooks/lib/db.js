@@ -283,6 +283,19 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Tiefe-Runde portal-inhalte (Audit A5 R10): Wartungsnachweis im Kundenportal. Schalter je
+  // Durchlauf, Vorgabe aus; `portal_ref` ist die opake Kennung nach außen (erst beim ersten
+  // Einschalten vergeben). Sichtbar nur, solange der Durchlauf „erledigt“ ist. Rein additiv.
+  {
+    version: 8,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN portal_visible INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE runs ADD COLUMN portal_ref TEXT;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_portal_ref ON runs(portal_ref) WHERE portal_ref IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 function migrate(db) {

@@ -232,6 +232,9 @@ const MIGRATIONS = [
       }
     },
   },
+  // Tiefe-Runde portal-inhalte (Audit A5 E3): Schalter „Im Kundenportal zeigen“ je Handbuch,
+  // Vorgabe aus. Das Portal zeigt dann ausschließlich die jüngste FREIGEGEBENE Fassung. Rein additiv.
+  { version: 6, up: (db) => db.exec("ALTER TABLE handbook_meta ADD COLUMN portal_visible INTEGER NOT NULL DEFAULT 0") },
 ];
 
 function migrate(db) {

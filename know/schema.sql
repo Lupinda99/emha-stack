@@ -234,3 +234,16 @@ CREATE TABLE IF NOT EXISTS entry_events (
   at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_entry_events_entry ON entry_events (entry_id, at DESC);
+
+-- Kundenportal (Tiefe-Runde portal-inhalte, Audit A5 K2): Schalter „Im Kundenportal zeigen“ je
+-- Eintrag und je Anhang (Vorgabe aus), freigeschaltete Handbuch-Kundenkapitel (Zeile vorhanden =
+-- sichtbar). Das Portal sieht einen Eintrag nur mit Schalter UND visibility 'alle' bzw. 'kunde' mit
+-- genau seiner Kundenkennung (lib/customer-portal.js). Rein additiv.
+ALTER TABLE entries ADD COLUMN IF NOT EXISTS portal_visible BOOLEAN NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS idx_entries_portal ON entries (customer_central_id) WHERE portal_visible;
+ALTER TABLE attachments ADD COLUMN IF NOT EXISTS portal_visible BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS handbook_portal (
+  slug TEXT PRIMARY KEY,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

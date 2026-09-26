@@ -75,6 +75,25 @@ verweisen, live von tickets abgefragt — Ausbau-Runde 2026-09-24 "Rückverweise
   ungültige Zeilen mit Grund; eine Datei ohne Endung gilt als Text, nicht als CSV.
 - Assistenten-Protokoll: Fragen verlieren nach 180 Tagen den Personenbezug.
 
+## Kundenportal: Anleitungen (Tiefe-Runde portal-inhalte, A5 K2)
+
+- Schalter **„Im Kundenportal zeigen"** in der Eintragsansicht (`PATCH /api/entries/:id/portal`,
+  Rechte `know.schreiben` + `know.freigeben`), nur für `alle` oder `kunde` mit zentraler Kennung
+  (Freitext-Kundenname reicht nicht). Anhänge je Anhang „für Kunden" (`PATCH
+  /api/attachments/:id/portal`). Handbuch-Kundenkapitel je Kapitel (`PUT
+  /api/handbuch/kapitel/:slug/portal`, `know.freigeben`, nur `zielgruppe: kunde`).
+- Wird ein freigegebener Eintrag auf `intern` oder einen anderen Kunden umgestellt (Bearbeiten,
+  Version wiederherstellen), fällt `portal_visible` im selben UPDATE zurück.
+- Portal-Endpunkte: `lib/customer-portal.js`, gemountet unter `/api/internal/portal` VOR der
+  CUSTOMERS-Sperre; Geheimnis `PORTAL_API_SECRET` + Kontext (`PORTAL_CONTEXT_SECRET`,
+  `lib/portal-context.js` = Kopie aus customers). Filter in SQL, Feldliste ohne `raw_input`/
+  `created_by`/Versionen. PDF über `streamEntryPdf(…, { customerView: true })`: Firmenname statt
+  „Interne Wissensdatenbank", ohne Ersteller/Tags/Prüfdatum.
+- Schema additiv in `schema.sql`: `entries.portal_visible`, `attachments.portal_visible`, Tabelle
+  `handbook_portal`.
+- Test: `test/customer-portal-db.test.js` läuft nur mit `KNOW_TEST_DATABASE_URL` (Wegwerf-Postgres,
+  wird geleert!), sonst Skip.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 - `/share/:token` — schreibgeschützte Ansicht eines einzelnen Eintrags ohne Login (Ablauf/Widerruf

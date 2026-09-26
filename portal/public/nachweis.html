@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Wartungsnachweis -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=3">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <p class="crumb"><a href="/berichte.html">&larr; Berichte &amp; Nachweise</a></p>
+    <h1 id="doc-title">Wartungsnachweis</h1>
+    <p id="doc-meta" class="muted"></p>
+  </div>
+
+  <div id="doc" class="stack" hidden>
+    <div class="actions actions-start"><a class="btn btn-primary" id="doc-pdf" href="#">PDF herunterladen</a></div>
+    <div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Arbeitsschritte</caption>
+      <thead><tr><th scope="col" class="num">Nr.</th><th scope="col">Schritt</th><th scope="col">Status</th><th scope="col">Datum</th></tr></thead>
+      <tbody id="steps"></tbody>
+    </table></div>
+  </div>
+
+  <div id="doc-error" class="callout callout-danger" hidden>
+    <p id="doc-error-text">Diesen Nachweis gibt es nicht (mehr) oder er ist nicht freigegeben.</p>
+  </div>
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js"></script>
+<script src="/nachweis.js"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

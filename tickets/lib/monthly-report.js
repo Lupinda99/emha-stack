@@ -217,7 +217,39 @@ function buildMonthlyReport(db, customerId, monthKey, { now = Date.now() } = {})
   };
 }
 
+// Portal-Fassung des Monatsberichts (Tiefe-Runde portal-inhalte, Sicherheitsreview): der Kunde sieht
+// Vorgänge, die im Portal nicht sichtbar sind (verborgen oder vor dem Stichtag und nicht einzeln
+// freigegeben), NICHT einzeln -- nur als Sammelzeile „N vertrauliche/interne Vorgänge, X Min.“. Die
+// Minuten bleiben in allen Summen. Technikernamen nur mit `showTechnicians`, sonst eine Zeile
+// „Unser Team“ mit denselben Summen je Zeitart. `withheldIds`: Set der Ticket-Ids, die nicht einzeln
+// erscheinen dürfen. Liefert eine Kopie; der interne Bericht bleibt unverändert.
+function portalVersion(report, { withheldIds = new Set(), showTechnicians = false } = {}) {
+  const list = report.tickets.list.filter((t) => !withheldIds.has(t.ticketId));
+  const hidden = report.tickets.list.filter((t) => withheldIds.has(t.ticketId));
+  const withheld = {
+    count: hidden.length,
+    minutes: hidden.reduce((s, t) => s + (t.minutes || 0), 0),
+    billableMinutes: hidden.reduce((s, t) => s + (t.billableMinutes || 0), 0),
+  };
+  let byUser = report.activities.byUser;
+  if (!showTechnicians && byUser.length) {
+    const team = { authorName: "Unser Team", minutes: 0, billedMinutes: 0, types: {} };
+    for (const u of byUser) {
+      team.minutes += u.minutes || 0;
+      team.billedMinutes += u.billedMinutes || 0;
+      for (const [code, cell] of Object.entries(u.types || {})) {
+        const t = team.types[code] || (team.types[code] = { minutes: 0, billedMinutes: 0 });
+        t.minutes += cell.minutes || 0;
+        t.billedMinutes += cell.billedMinutes || 0;
+      }
+    }
+    byUser = [team];
+  }
+  return { ...report, tickets: { ...report.tickets, list, withheld }, activities: { ...report.activities, byUser } };
+}
+
 module.exports = {
+  portalVersion,
   MONTH_RE, MONTH_NAMES, localParts, parseMonthKey, monthKeyOf, previousMonthKey, monthLabel, monthBounds, isoDayRangeOfMonth, isFutureMonth,
   inSendWindow, sanitizeFilePart, reportFileName, buildMonthlyReport, ticketList, ticketCounts, contractsSummary,
 };

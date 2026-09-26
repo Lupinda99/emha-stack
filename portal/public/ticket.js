@@ -21,6 +21,13 @@
   const replyFiles = document.getElementById("rp-files");
   const replySubmit = document.getElementById("reply-submit");
   const replyClosedHint = document.getElementById("reply-closed-hint");
+  const resolutionCard = document.getElementById("resolution-card");
+  const resolutionText = document.getElementById("resolution-text");
+  const confirmBtn = document.getElementById("confirm-btn");
+  const persistsBtn = document.getElementById("persists-btn");
+  const closeBtn = document.getElementById("close-btn");
+  const ratingCard = document.getElementById("rating-card");
+  const ratingDone = document.getElementById("rating-done");
 
   function formatDate(ms) {
     if (!ms) return "";
@@ -104,7 +111,74 @@
     // öffnet es wieder oder legt einen verknüpften Folgevorgang an (dieselbe Regel wie per Mail).
     replyCard.hidden = false;
     replyClosedHint.hidden = !t.closed;
+    renderResolution(t);
   }
+
+  // Tiefe-Runde portal-inhalte (A4 Paket 6): gelöst → bestätigen oder „besteht weiter“ (= Antwort,
+  // öffnet wieder); offen → selbst schließen; danach einmal Zufriedenheit 1–5.
+  function renderResolution(t) {
+    confirmBtn.hidden = !t.canConfirm;
+    persistsBtn.hidden = !t.canConfirm;
+    closeBtn.hidden = !t.canClose;
+    resolutionText.textContent = t.canConfirm
+      ? "Wir haben diesen Vorgang als gelöst markiert. Bitte bestätigen Sie kurz, ob alles wieder funktioniert."
+      : "Hat sich Ihr Anliegen erledigt? Dann können Sie den Vorgang hier selbst schließen.";
+    resolutionCard.hidden = !(t.canConfirm || t.canClose);
+    ratingCard.hidden = !t.canRate;
+    if (t.rating) {
+      ratingDone.textContent = `✓ Ihre Bewertung: ${t.rating.score} von 5${t.rating.comment ? ` · „${t.rating.comment}“` : ""}. Vielen Dank!`;
+      ratingDone.hidden = false;
+    } else {
+      ratingDone.hidden = true;
+    }
+  }
+
+  async function sendResolution(action, reason) {
+    const r = await C.api("POST", `/api/tickets/${encodeURIComponent(ref)}/resolution`, { action, reason });
+    if (!r.ok) {
+      window.stackDialog.error(r.data.error || "Das hat nicht geklappt. Bitte später erneut versuchen.");
+      return;
+    }
+    await load();
+    if (!ratingCard.hidden) ratingCard.querySelector("input[name=score]").focus();
+  }
+
+  confirmBtn.addEventListener("click", async () => {
+    const ok = await window.stackDialog.confirm("Funktioniert alles wieder? Dann schließen wir den Vorgang.", { title: "Problem ist behoben", confirmLabel: "Ja, schließen" });
+    if (ok) sendResolution("bestaetigen");
+  });
+  persistsBtn.addEventListener("click", () => {
+    replyBody.placeholder = "Bitte beschreiben Sie kurz, was noch nicht funktioniert.";
+    replyBody.focus();
+    replyCard.scrollIntoView({ block: "center" });
+  });
+  closeBtn.addEventListener("click", async () => {
+    const reason = await window.stackDialog.prompt("Möchten Sie den Vorgang schließen? Optional ein kurzer Grund, z. B. „hat sich erledigt“:", { value: "", title: "Vorgang schließen", confirmLabel: "Schließen" });
+    if (reason === null) return;
+    sendResolution("schliessen", reason);
+  });
+
+  ratingCard.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    setError("rating-error", "");
+    const picked = ratingCard.querySelector("input[name=score]:checked");
+    if (!picked) {
+      setError("rating-error", "Bitte wählen Sie eine Bewertung von 1 bis 5.");
+      ratingCard.querySelector("input[name=score]").focus();
+      return;
+    }
+    const submit = document.getElementById("rating-submit");
+    submit.disabled = true;
+    try {
+      const r = await C.api("POST", `/api/tickets/${encodeURIComponent(ref)}/rating`, { score: Number(picked.value), comment: document.getElementById("rating-comment").value.trim() });
+      if (!r.ok) throw new Error(r.data.error || `Fehler (${r.status})`);
+      await load();
+    } catch (err) {
+      setError("rating-error", err.message);
+    } finally {
+      submit.disabled = false;
+    }
+  });
 
   function setError(id, message) {
     const el = document.getElementById(id);
