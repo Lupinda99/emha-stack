@@ -101,25 +101,63 @@ async function submitStep(db, run, agentId, agent, stepIndex, { logAudit, secret
   return true;
 }
 
+// Stufenweise Ausrollung (Tiefe-Runde R9): welche Geräte gehören zur Testgruppe? Rein.
+//   rollout: { testCount?, testAgentIds?, maxFailPercent?, auto? } → { testIds:Set, rollout } oder null
+// Ohne Testgruppe oder wenn sie alle Geräte umfasst: null (normaler Lauf).
+function planRollout(agents, rollout) {
+  if (!rollout || typeof rollout !== "object") return null;
+  const ids = agents.map((a) => a.id);
+  let test = [];
+  if (Array.isArray(rollout.testAgentIds) && rollout.testAgentIds.length) {
+    const want = new Set(rollout.testAgentIds.map(Number));
+    test = ids.filter((id) => want.has(id));
+  } else {
+    const n = Math.max(1, Math.min(ids.length, parseInt(rollout.testCount, 10) || 0));
+    // Nach Hostname sortiert: nachvollziehbar, welche Geräte zuerst drankommen.
+    test = agents.slice().sort((a, b) => String(a.hostname).localeCompare(String(b.hostname), "de") || a.id - b.id).slice(0, n).map((a) => a.id);
+  }
+  if (!test.length || test.length >= ids.length) return null;
+  const max = Number(rollout.maxFailPercent);
+  return {
+    testIds: new Set(test),
+    rollout: {
+      stage: "test", testAgentIds: test,
+      maxFailPercent: Number.isFinite(max) && max >= 0 && max <= 100 ? max : 0,
+      auto: rollout.auto === true,
+    },
+  };
+}
+
+// Anteil gescheiterter Testgeräte in Prozent (fehlgeschlagen, verfallen oder abgewiesen).
+function testFailPercent(targets, testIds) {
+  const test = targets.filter((t) => testIds.has(t.agent_id));
+  if (!test.length) return 0;
+  return Math.round((test.filter((t) => ["failed", "expired", "skipped"].includes(t.status)).length / test.length) * 100);
+}
+
 // Einen Lauf starten. agentIds überschreibt das Ziel (Onboarding: genau der neue Agent).
-async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit = null, groupMembers = null, agentIds = null } = {}) {
+// rollout (R9): erst die Testgruppe, der Rest wartet als 'held' auf die Freigabe (releaseHeld).
+// retryOf: Lauf, dessen fehlgeschlagene Geräte dieser Lauf wiederholt.
+async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit = null, groupMembers = null, agentIds = null, rollout = null, retryOf = null } = {}) {
   const agents = agentIds
     ? await resolveTargets(db, { ...job, target: { agentIds } })
     : await resolveTargets(db, job, { groupMembers });
   const secrets = openJobSecrets(job);
+  const plan = planRollout(agents, rollout);
   const { rows } = await db.query(
-    `INSERT INTO rmm_job_runs (job_id, customer_id, job_name, steps, trigger, started_by, expires_at, secret_args)
-     VALUES ($1, $2, $3, $4, $5, $6, now() + ($7 || ' minutes')::interval, $8) RETURNING *`,
+    `INSERT INTO rmm_job_runs (job_id, customer_id, job_name, steps, trigger, started_by, expires_at, secret_args, rollout, retry_of)
+     VALUES ($1, $2, $3, $4, $5, $6, now() + ($7 || ' minutes')::interval, $8, $9, $10) RETURNING *`,
     [job.id, job.customer_id, job.name, JSON.stringify(job.steps), trigger, startedBy, String(job.window_minutes || 480),
-     seal("rmm_job_runs", job.customer_id, secrets)]
+     seal("rmm_job_runs", job.customer_id, secrets), plan ? JSON.stringify(plan.rollout) : null, retryOf]
   );
   const run = rows[0];
   if (job.id) await db.query(`UPDATE rmm_jobs SET last_run_at = now() WHERE id = $1`, [job.id]);
   for (const agent of agents) {
+    const held = plan && !plan.testIds.has(agent.id);
     await db.query(
-      `INSERT INTO rmm_job_run_targets (run_id, agent_id, hostname) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
-      [run.id, agent.id, agent.hostname]);
-    await submitStep(db, run, agent.id, agent, 0, { logAudit, secrets });
+      `INSERT INTO rmm_job_run_targets (run_id, agent_id, hostname, status, detail) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+      [run.id, agent.id, agent.hostname, held ? "held" : "pending", held ? "wartet auf die Testgruppe" : ""]);
+    if (!held) await submitStep(db, run, agent.id, agent, 0, { logAudit, secrets });
   }
   // Auch wenn jedes Gerät schon beim ersten Schritt abgewiesen wurde (Richtlinie, Flag, zu alt):
   // dann ist der Lauf jetzt fertig und soll nicht bis zum Ende des Fensters "läuft" zeigen.
@@ -188,8 +226,90 @@ async function finishRunIfDone(db, runId) {
   await db.query(
     `UPDATE rmm_job_runs SET finished_at = now(), secret_args = ''
       WHERE id = $1 AND finished_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM rmm_job_run_targets WHERE run_id = $1 AND status IN ('pending', 'running'))`,
+        AND NOT EXISTS (SELECT 1 FROM rmm_job_run_targets WHERE run_id = $1 AND status IN ('pending', 'running', 'held'))`,
     [runId]);
+}
+
+// Zweite Stufe freigeben (R9): alle wartenden Geräte bekommen Schritt 1. Nur, solange der Lauf
+// offen und das Fenster nicht vorbei ist.
+async function releaseHeld(db, runId, { logAudit = null, actor = "system" } = {}) {
+  const run = (await db.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [runId])).rows[0];
+  if (!run || run.finished_at || run.cancelled_at || new Date(run.expires_at) < new Date()) return { error: "Der Lauf ist schon beendet." };
+  const held = (await db.query(
+    `UPDATE rmm_job_run_targets SET status = 'pending', detail = '', updated_at = now() WHERE run_id = $1 AND status = 'held' RETURNING agent_id`,
+    [runId])).rows;
+  await db.query(`UPDATE rmm_job_runs SET rollout = COALESCE(rollout, '{}'::jsonb) || '{"stage":"rest"}'::jsonb WHERE id = $1`, [runId]);
+  const secrets = open("rmm_job_runs", run);
+  for (const h of held) {
+    const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [h.agent_id])).rows[0];
+    await submitStep(db, run, h.agent_id, agent, 0, { logAudit, secrets });
+  }
+  await finishRunIfDone(db, runId);
+  if (logAudit) {
+    await logAudit(db, { customerId: run.customer_id || undefined, entityType: "rmm_jobs", entityName: run.job_name, action: "rollout-released",
+      detail: `Lauf #${run.id}: zweite Stufe freigegeben (${held.length} Geräte)`, actor });
+  }
+  return { released: held.length };
+}
+
+// Ausrollung stoppen: wartende Geräte werden abgebrochen, der Rest läuft zu Ende.
+async function stopHeld(db, run, reason) {
+  await db.query(
+    `UPDATE rmm_job_run_targets SET status = 'cancelled', detail = $2, updated_at = now() WHERE run_id = $1 AND status = 'held'`,
+    [run.id, reason]);
+  await db.query(`UPDATE rmm_job_runs SET rollout = COALESCE(rollout, '{}'::jsonb) || '{"stage":"stopped"}'::jsonb WHERE id = $1`, [run.id]);
+  await finishRunIfDone(db, run.id);
+}
+
+// Nach jedem Takt: Läufe, deren Testgruppe fertig ist. Mehr Fehler als erlaubt → stoppen (auch
+// ohne auto). Sonst mit auto → freigeben; ohne auto wartet der Lauf auf einen Menschen.
+async function advanceRollouts(db, { logAudit = null } = {}) {
+  const runs = (await db.query(
+    `SELECT * FROM rmm_job_runs WHERE finished_at IS NULL AND cancelled_at IS NULL AND rollout->>'stage' = 'test'`)).rows;
+  for (const run of runs) {
+    const targets = (await db.query(`SELECT agent_id, status FROM rmm_job_run_targets WHERE run_id = $1`, [run.id])).rows;
+    const testIds = new Set((run.rollout.testAgentIds || []).map(Number));
+    if (targets.some((t) => testIds.has(t.agent_id) && (t.status === "pending" || t.status === "running"))) continue;
+    const fail = testFailPercent(targets, testIds);
+    if (fail > (Number(run.rollout.maxFailPercent) || 0)) {
+      await stopHeld(db, run, `Ausrollung gestoppt: ${fail} % Fehler in der Testgruppe`);
+      if (logAudit) {
+        await logAudit(db, { customerId: run.customer_id || undefined, entityType: "rmm_jobs", entityName: run.job_name, action: "rollout-stopped",
+          detail: `Lauf #${run.id}: ${fail} % der Testgruppe fehlgeschlagen (erlaubt ${run.rollout.maxFailPercent} %)`, actor: "system" });
+      }
+    } else if (run.rollout.auto) {
+      await releaseHeld(db, run.id, { logAudit, actor: "system" });
+    } else if (run.rollout.waiting !== true) {
+      await db.query(`UPDATE rmm_job_runs SET rollout = rollout || '{"waiting":true}'::jsonb WHERE id = $1`, [run.id]);
+    }
+  }
+}
+
+// Lauf abbrechen (R9): nichts Neues mehr einreichen, wartende Befehle zurückziehen. Was auf einem
+// Gerät schon LÄUFT, läuft zu Ende (der Agent kennt kein Abbrechen) — sein Ergebnis schaltet
+// nichts mehr weiter, weil der Zieleintrag nicht mehr auf 'running' steht.
+async function cancelRun(db, runId, { actor = "", logAudit = null } = {}) {
+  const run = (await db.query(
+    `UPDATE rmm_job_runs SET cancelled_at = now(), cancelled_by = $2 WHERE id = $1 AND finished_at IS NULL AND cancelled_at IS NULL RETURNING *`,
+    [runId, actor])).rows[0];
+  if (!run) return { error: "Der Lauf ist schon beendet oder abgebrochen." };
+  const withdrawn = await db.query(
+    `UPDATE rmm_commands SET status = 'cancelled', finished_at = now()
+      WHERE job_run_id = $1 AND status IN ('queued', 'delivered') RETURNING id`, [runId]);
+  const running = (await db.query(
+    `SELECT count(*)::int AS n FROM rmm_job_run_targets t JOIN rmm_commands c ON c.id = t.command_id
+      WHERE t.run_id = $1 AND t.status = 'running' AND c.status = 'running'`, [runId])).rows[0].n;
+  await db.query(
+    `UPDATE rmm_job_run_targets t SET status = 'cancelled', updated_at = now(),
+            detail = CASE WHEN EXISTS (SELECT 1 FROM rmm_commands c WHERE c.id = t.command_id AND c.status = 'running')
+                          THEN 'abgebrochen — der laufende Schritt läuft auf dem Gerät zu Ende' ELSE 'abgebrochen' END
+      WHERE t.run_id = $1 AND t.status IN ('pending', 'running', 'held')`, [runId]);
+  await finishRunIfDone(db, runId);
+  if (logAudit) {
+    await logAudit(db, { customerId: run.customer_id || undefined, entityType: "rmm_jobs", entityName: run.job_name, action: "job-cancelled",
+      detail: `Lauf #${run.id} abgebrochen: ${withdrawn.rowCount} wartende Befehle zurückgezogen${running ? `, ${running} laufen zu Ende` : ""}`, actor });
+  }
+  return { withdrawn: withdrawn.rowCount, running };
 }
 
 // Jede Minute (server.js, unter Advisory-Lock): fällige Jobs starten, Verpasstes nachziehen,
@@ -213,7 +333,7 @@ async function tick(pool, { logAudit = null, groupMembers = null } = {}) {
       const expired = await client.query(
         `UPDATE rmm_job_run_targets t SET status = 'expired', detail = 'Zeitfenster abgelaufen', updated_at = now()
            FROM rmm_job_runs r
-          WHERE r.id = t.run_id AND r.finished_at IS NULL AND r.expires_at < now() AND t.status IN ('pending', 'running')
+          WHERE r.id = t.run_id AND r.finished_at IS NULL AND r.expires_at < now() AND t.status IN ('pending', 'running', 'held')
             -- Was gerade auf dem Gerät LÄUFT, läuft zu Ende (ein Skript darf länger dauern als das
             -- Fenster, in dem es starten durfte); sein Ergebnis schaltet den Eintrag dann weiter.
             AND NOT EXISTS (SELECT 1 FROM rmm_commands c WHERE c.id = t.command_id AND c.status = 'running')
@@ -221,7 +341,10 @@ async function tick(pool, { logAudit = null, groupMembers = null } = {}) {
       for (const runId of new Set(expired.rows.map((r) => r.run_id))) await finishRunIfDone(client, runId);
       await client.query(
         `UPDATE rmm_job_runs r SET finished_at = now(), secret_args = '' WHERE finished_at IS NULL AND expires_at < now()
-            AND NOT EXISTS (SELECT 1 FROM rmm_job_run_targets t WHERE t.run_id = r.id AND t.status IN ('pending', 'running'))`);
+            AND NOT EXISTS (SELECT 1 FROM rmm_job_run_targets t WHERE t.run_id = r.id AND t.status IN ('pending', 'running', 'held'))`);
+
+      // 2b. Stufenweise Ausrollung: fertige Testgruppen weiterschalten (R9).
+      await advanceRollouts(client, { logAudit });
 
       // 3. Fällige Jobs.
       const due = await client.query(
@@ -336,5 +459,6 @@ async function prepareSteps(rawSteps, versionLookup, commandState, { existing = 
 
 module.exports = {
   startRun, onCommandFinished, tick, onAgentEnrolled, resolveTargets, prepareSteps,
+  planRollout, testFailPercent, releaseHeld, advanceRollouts, cancelRun,
   sealJobSecrets, openJobSecrets, FINAL,
 };

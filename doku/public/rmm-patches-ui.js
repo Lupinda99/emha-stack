@@ -66,7 +66,7 @@ function renderUpdatesTool(panel, agent) {
         <h2>${ids.length} ${ids.length === 1 ? "Update" : "Updates"} installieren</h2>
         <form id="pi-form" class="stack">
           <p>Die Installation läuft im Hintergrund und kann dauern. Danach meldet der Agent das Ergebnis.</p>
-          <label class="checkbox"><input type="checkbox" id="pi-reboot"> Falls nötig, danach neu starten (5 Minuten Vorwarnung)</label>
+          <label class="check"><input type="checkbox" id="pi-reboot"> Falls nötig, danach neu starten (5 Minuten Vorwarnung)</label>
           <div class="cluster"><button type="submit" class="btn btn-primary">Installieren</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
         </form>`, "pi-form", (form) => ({ reboot: form.querySelector("#pi-reboot").checked }));
       if (!answer) return;

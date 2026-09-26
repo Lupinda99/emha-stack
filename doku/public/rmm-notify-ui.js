@@ -121,11 +121,11 @@ async function editNotifyRule(rule, customers) {
         <div class="field"><label for="nr-qs">Ruhezeit von</label><select id="nr-qs">${hours(r.quiet_start)}</select></div>
         <div class="field"><label for="nr-qe">bis</label><select id="nr-qe">${hours(r.quiet_end)}</select></div>
       </div>
-      <label class="checkbox"><input type="checkbox" id="nr-qc" ${r.quiet_except_critical ? "checked" : ""}> Kritische Alarme auch in der Ruhezeit senden</label>
+      <label class="check"><input type="checkbox" id="nr-qc" ${r.quiet_except_critical ? "checked" : ""}> Kritische Alarme auch in der Ruhezeit senden</label>
       <div class="field"><label for="nr-repeat">Erinnerung, solange unbestätigt</label><select id="nr-repeat">
         ${[[0, "keine"], [15, "alle 15 Minuten"], [30, "alle 30 Minuten"], [60, "jede Stunde"], [240, "alle 4 Stunden"], [1440, "täglich"]].map(([v, l]) => `<option value="${v}" ${Number(r.repeat_minutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-      <label class="checkbox"><input type="checkbox" id="nr-resolved" ${r.notify_resolved ? "checked" : ""}> Melden, wenn der Alarm behoben ist</label>
-      <label class="checkbox"><input type="checkbox" id="nr-enabled" ${r.enabled ? "checked" : ""}> Regel aktiv</label>
+      <label class="check"><input type="checkbox" id="nr-resolved" ${r.notify_resolved ? "checked" : ""}> Melden, wenn der Alarm behoben ist</label>
+      <label class="check"><input type="checkbox" id="nr-enabled" ${r.enabled ? "checked" : ""}> Regel aktiv</label>
       <p class="form-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "nr-form", async (form) => {

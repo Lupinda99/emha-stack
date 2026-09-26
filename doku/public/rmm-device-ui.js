@@ -88,7 +88,7 @@ function renderUserTool(panel, agent) {
         <form data-msg class="stack">
           <div class="field"><label for="um-title">Titel</label><input id="um-title" maxlength="80" value="Nachricht Ihrer IT"></div>
           <div class="field"><label for="um-text">Text</label><textarea id="um-text" rows="3" maxlength="1000" required></textarea></div>
-          <label class="checkbox"><input type="checkbox" id="um-warn"> Als Warnung anzeigen</label>
+          <label class="check"><input type="checkbox" id="um-warn"> Als Warnung anzeigen</label>
           <div class="cluster"><button type="submit" class="btn btn-primary btn-sm">Senden</button></div>
         </form>
       </section>` : ""}
@@ -241,7 +241,7 @@ async function mountDeviceSnmp(el, device) {
             <button type="button" class="btn-icon pw-copy-btn" data-target="snmp-community" title="Kopieren">${COPY_ICON}</button></div></div>
         <div class="field"><label for="snmp-poller">Abgefragt von (Agent am Standort, ab Version 2.6)</label><select id="snmp-poller">
           ${s.pollers.map((p) => `<option value="${p.id}" ${t && t.poller_agent_id === p.id ? "selected" : ""}>${escapeHtml(p.hostname)}${p.location_id === device.location_id ? "" : " (anderer Standort)"}</option>`).join("")}</select></div>
-        <label class="checkbox"><input type="checkbox" id="snmp-enabled" ${!t || t.enabled ? "checked" : ""}> Überwachung aktiv</label>
+        <label class="check"><input type="checkbox" id="snmp-enabled" ${!t || t.enabled ? "checked" : ""}> Überwachung aktiv</label>
         <p class="hint" style="margin:0;">SNMP v2c schickt die Community unverschlüsselt im LAN — nur eine Lese-Community verwenden.</p>
         <p class="form-error" role="alert" hidden></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button>
