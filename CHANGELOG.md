@@ -9,6 +9,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
+  Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
+  `TICKETS_ALERTS_SECRET`, neu in `.env`). Ein offenes Ticket je Alarm (Quelle + externe ID),
+  „erneut ausgelöst (n×)“ und „Erholt um …“ als interne Notiz, Auto-Lösen per Einstellung
+  (Vorgabe aus), Sturmschutz je Kunde mit Sammelticket, Priorität aus der Schwere (einstellbar),
+  Kategorie „Alarm“, Vertrag/SLA wie immer. Anbindung: status je Monitor „Ticket anlegen bei
+  Störung“ (nicht im Wartungsfenster, nicht für Folgestörungen), doku Knopf am RMM-Alarm,
+  Auto-Regel je Check und Tray-Hilfe als Ticket (Feature Flag), lookup „Ticket bei Befund“ je
+  Watchlist-Eintrag (Ablauf, Blacklist). Rückverweis in beide Richtungen: Ticket zeigt Quelle und
+  Link zum Alarm, Monitor/Alarm/Eintrag die Ticketnummer. Alles standardmäßig aus. Migrationen:
+  tickets 23, status 12, doku `039_alert_tickets.sql` (alle additiv).
 - **settings/tickets** Abrechnungslauf als Rechnungs**entwurf** nach lexoffice oder sevDesk
   übertragen (P2): Laufakte → „Übertragen …“. Feste Ziel-Hosts, Kontakt über die Kundennummer
   (kein Treffer → Abbruch mit Hinweis, nie stilles Anlegen), doppelte Übertragung über die

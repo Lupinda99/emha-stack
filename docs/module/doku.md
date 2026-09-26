@@ -272,6 +272,35 @@ Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine F
   Wiederkehr, von Hand aufgelöst, Unterdrückung, Offline, Prüfskript, SNMP),
   `check-engine-db.test.js` (TEST_DB), `jobs-db.test.js` (Skript-Kundensperre).
 
+## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
+
+doku meldet an den Alarm-Eingang von tickets (`lib/alert-tickets.js`, `TICKETS_ALERTS_SECRET`,
+Beschreibung des Eingangs in `docs/module/tickets.md`). Drei Wege:
+
+- **Knopf „Ticket anlegen“** an jedem lebenden Alarm (`POST /api/rmm/alerts/:id/ticket`, Recht
+  `rmm.alerts.ack`). Danach zeigt die Alarmzeile „Ticket T-…“ als Link; ein zweiter Klick legt
+  kein zweites Ticket an (Dedupe in tickets).
+- **Auto-Regel je Check** (`rmm_checks.create_ticket`, Vorgabe aus; Checkliste → Zeilenmenü
+  „Ticket bei Alarm anlegen“, beim Anlegen per Schalter; `PUT /api/rmm/checks/:id/ticket-rule`,
+  Recht `rmm.checks.edit`). Der Check-Lauf (`rmm-monitor.js`) sammelt geöffnete Alarme und meldet
+  sie **nach dem COMMIT**; ein Alarm, der sich im Wartungsmodus nicht öffnet, erzeugt also auch
+  kein Ticket.
+- **Hilfe-Anfrage aus dem Tray** als Ticket, wenn das Feature Flag „Hilfe-Anfrage als Ticket“
+  (`help_request_ticket`, Vorgabe aus) für Kunde/Standort/Gerät greift — im Hintergrund, der Agent
+  wartet nicht.
+
+Eine **Erholung** (automatisch aufgelöster Alarm) wird gemeldet, sobald am Alarm ein Ticket hängt
+— gleich auf welchem Weg es entstand. Dedupe-Schlüssel: Check×Gerät (`check:<id>:device:<id>`),
+Hilfe je Gerät, sonst je Alarm. Mit dem Ticket gehen Kunde (`central_id`), Gerät (`g<id>`, damit
+die Geräteakte das Ticket zeigt), Schwere und Link auf die Geräteakte mit. Ergebnis und Fehler
+stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
+
+- Migration `039_alert_tickets.sql` (additiv: `rmm_checks.create_ticket`,
+  `rmm_alerts.ticket_label`/`ticket_url`).
+- Tests: `lib/alert-tickets.test.js`, `alert-tickets-db.test.js` (TEST_DB).
+- Offen: ein von Hand aufgelöster Alarm meldet (noch) keine Erholung; ein geschlossenes Ticket löst
+  den Alarm nicht auf.
+
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
 PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats) aus vorhandenen
@@ -1086,6 +1115,7 @@ zuordnen. Geplant ist je Techniker ein eigener, nicht administrativer MeshCentra
 | `TICKETS_URL`, `STATUS_URL`, `KNOW_URL` | Basisadressen für die Geräteakte-Karten Tickets/Überwachung/Wissen, Vorgabe `http://tickets:3000`/`http://status:3000`/`http://know:3000` — dasselbe `CUSTOMERS_INTERNAL_SECRET` dient hier als Header |
 | `ANTHROPIC_API_KEY` | Assistent-Widget |
 | `M365_SYNC_SECRET` | Geheimnis für settings' `/api/internal/m365/*` (Microsoft-365-Abgleich); leer = Abgleich aus |
+| `TICKETS_ALERTS_SECRET` | RMM-Alarm → Ticket (Alarm-Eingang von tickets unter `TICKETS_URL`); leer = Knopf antwortet mit Hinweis, Auto-Regel und Hilfe-Ticket sind aus |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `PORT` | Standard 3000 |
 

@@ -59,6 +59,38 @@ alarmieren nicht einzeln.
 „Test“ prüft einmal, bevor du speicherst. Ordne jeden Monitor einem Kunden zu, sonst fehlt er in
 dessen Statusseite, Cockpit und Bericht.
 
+# Alarme als Tickets
+
+Damit kein Ausfall liegen bleibt, kann ein Alarm von selbst ein Ticket im
+[Service Desk](app:tickets) anlegen. Das schaltest du dort ein, wo der Alarm entsteht — überall
+ist es zunächst **aus**:
+
+| Wo | Schalter |
+|---|---|
+| Monitoring, Monitor bearbeiten | „Ticket anlegen bei Störung“ |
+| Dokumentation, RMM → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
+| Dokumentation, an einem einzelnen RMM-Alarm | Knopf „Ticket anlegen“ |
+| Dokumentation, RMM → Feature Flags | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
+| Netzwerkanalyse, Watchlist | „Ticket bei Befund“ (Zertifikat oder Domain läuft bald ab, Blacklist) |
+
+So verhält es sich:
+
+- Je Alarm gibt es **ein** offenes Ticket. Kommt der Alarm nach einer Erholung wieder, steht
+  „Alarm erneut ausgelöst (2×)“ als interne Notiz darin, statt dass ein neues Ticket entsteht.
+- Erholt sich der Dienst, steht „Erholt um …“ im Ticket. Gelöst wird von Hand, außer du schaltest
+  im Service Desk unter Verwaltung → Einstellungen → „Alarme als Tickets“ das automatische Lösen
+  ein.
+- Die Priorität folgt der Schwere des Alarms (einstellbar an derselben Stelle), Vertrag und SLA
+  gelten wie bei jedem Ticket.
+- Fallen bei einem Kunden viele Dinge gleichzeitig aus (Vorgabe: mehr als 5 neue Alarm-Tickets in
+  5 Minuten), sammelt ein **Sammelticket** alle weiteren Alarme als Notizen.
+- Im Wartungsfenster und für Folgestörungen („Folge von …“) entsteht kein Ticket.
+- Am Monitor, am RMM-Alarm und am Watchlist-Eintrag steht danach die Ticketnummer als Link.
+
+> [!hinweis] Die Anbindung braucht das Geheimnis `TICKETS_ALERTS_SECRET` in der Umgebung. Fehlt
+> es, zeigt der Service Desk unter „Alarme als Tickets“ „Eingang aus“, und die Schalter wirken
+> nicht.
+
 # Heartbeats für Backups und Skripte
 
 Ein **Heartbeat** ist ein Monitor andersherum: Der Backup-Job ruft nach jedem erfolgreichen Lauf

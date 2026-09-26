@@ -52,6 +52,19 @@ Mitarbeitern zur Verfügung.
 Alle Prüfungen laufen einzeln und mit harter Zeitgrenze; keine Bereichs- oder Massen-Scans.
 DNS-Abfragen laufen über Node-Bordmittel, nie über eine Shell.
 
+### Watchlist-Befund → Ticket (seit 26.09.2026, Paket alarm-ticket)
+Je Eintrag „Ticket bei Befund“ (Vorgabe aus, `PUT /api/watchlist/:id/ticket-rule`,
+`lib/watch-tickets.js`). Nach jeder Prüfung (Stundenlauf, „Erneut prüfen“, Bericht) wird nur ein
+**Wechsel** an den Alarm-Eingang von tickets gemeldet (`TICKETS_ALERTS_SECRET`):
+- **Ablauf** (`watch:<id>:expiry`): Zertifikat in ≤ 14 Tagen (≤ 3 kritisch), Domain in ≤ 30 Tagen
+  (≤ 7 kritisch). **Blacklist** (`watch:<id>:blacklist`): der Gesamt-Check-Bericht nennt eine
+  Listung. Verschwindet der Befund, geht `resolved` hinterher.
+- Eine fehlgeschlagene Prüfung ändert nichts (keine „Erholung“ bei Netzaussetzern). Ein
+  fehlgeschlagener Aufruf lässt den Zustand stehen, der nächste Lauf versucht es erneut.
+- Beim Einschalten wird ein schon bestehender Befund sofort gemeldet. Der gemerkte Zustand
+  `ticketAlerts` wird wie die Prüffelder je ID gemergt; die Liste zeigt das Ticket als Link.
+- Der Deep-Link im Ticket ist `…/#watchlist` und öffnet die Watchlist direkt.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET`).
@@ -59,7 +72,8 @@ Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET
 ## Umgebungsvariablen
 
 `INTERNAL_SECRET` (`LOOKUP_INTERNAL_SECRET`), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`
-(Kundenstamm-Auswahl und Papierkorb), `DOMAIN`/`BRAND_NAME` (Whitelabel).
+(Kundenstamm-Auswahl und Papierkorb), `DOMAIN`/`BRAND_NAME` (Whitelabel),
+`TICKETS_ALERTS_SECRET`/`TICKETS_URL`/`PUBLIC_BASE_URL` (Watchlist-Befund → Ticket; leer = aus).
 
 ## Datenhaltung und Backup
 
