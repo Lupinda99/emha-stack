@@ -34,14 +34,27 @@ test("trims cells and caps their length", () => {
   assert.equal(rows[1][0].length, 120);
 });
 
-test("caps at MAX_ENTRIES data rows", () => {
+test("caps at MAX_ENTRIES data rows but reports the true total and that it truncated", () => {
   const csv = "Titel\n" + Array.from({ length: MAX_ENTRIES + 20 }, (_, i) => `T${i}`).join("\n");
-  const { rows } = parseCsvRows(csv);
+  const { rows, totalRows, truncated } = parseCsvRows(csv);
   assert.equal(rows.length, MAX_ENTRIES);
+  // A7-Audit: vorher gab es keinen Weg zu erkennen, dass 20 Zeilen unbemerkt fehlen.
+  assert.equal(totalRows, MAX_ENTRIES + 20);
+  assert.equal(truncated, true);
+});
+
+test("truncated is false when the row count is within MAX_ENTRIES, even exactly at the limit", () => {
+  const csv = "Titel\n" + Array.from({ length: MAX_ENTRIES }, (_, i) => `T${i}`).join("\n");
+  const { rows, totalRows, truncated } = parseCsvRows(csv);
+  assert.equal(rows.length, MAX_ENTRIES);
+  assert.equal(totalRows, MAX_ENTRIES);
+  assert.equal(truncated, false);
 });
 
 test("empty input yields no headers and no rows", () => {
-  const { headers, rows } = parseCsvRows("");
+  const { headers, rows, totalRows, truncated } = parseCsvRows("");
   assert.equal(headers, null);
   assert.deepEqual(rows, []);
+  assert.equal(totalRows, 0);
+  assert.equal(truncated, false);
 });

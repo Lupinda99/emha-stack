@@ -150,11 +150,20 @@ async function codeEntriesWithBuffers(type, rawEntries, codeType) {
   const entries = buildEntries(type, rawEntries);
   if (BARCODE_TYPES.includes(codeType)) {
     const valid = [];
+    let extraSkipped = 0;
     for (const e of entries) {
-      if (!isValidForSymbology(codeType, e.qrContent)) continue;
+      if (!isValidForSymbology(codeType, e.qrContent)) {
+        extraSkipped++;
+        continue;
+      }
       e.codeBuffer = await generateBarcodeBuffer(codeType, e.qrContent);
       valid.push(e);
     }
+    // A7-Audit: eine fürs Format ungeeignete Zeile (z. B. Text bei EAN-13) fiel bisher lautlos
+    // heraus — jetzt zählt sie zu .skipped, genau wie eine ungültige Zeile in buildEntries().
+    valid.totalRows = entries.totalRows;
+    valid.truncated = entries.truncated;
+    valid.skipped = entries.skipped + extraSkipped;
     return valid;
   }
   for (const e of entries) {
@@ -251,6 +260,17 @@ function docToBuffer(doc) {
   });
 }
 
+// A7-Audit ("ehrliche Mengenmeldung"): resolved.entries trägt totalRows/skipped als Eigenschaften
+// (siehe labelEntries.js withMeta) — hier landen sie in zwei Antwort-Headern, damit die
+// Oberfläche nach dem Erzeugen sagen kann "X von Y Zeilen verarbeitet" statt stillschweigend
+// weniger Etiketten zu liefern, als eingegeben wurden.
+function setLabelsCountHeaders(res, entries) {
+  const count = entries.length;
+  const skipped = Number.isFinite(entries.skipped) ? entries.skipped : 0;
+  res.setHeader("X-Labels-Count", String(count));
+  res.setHeader("X-Labels-Skipped", String(skipped));
+}
+
 app.post("/api/labels/pdf", async (req, res) => {
   const format = getFormat(req.body.formatId);
   if (!format) return res.status(400).json({ error: "Unbekanntes Format" });
@@ -261,6 +281,7 @@ app.post("/api/labels/pdf", async (req, res) => {
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
+  setLabelsCountHeaders(res, resolved.entries);
   if (resolved.entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
 
   const doc = buildLabelDoc(format, resolved.entries, resolved.renderItem, resolved.measureLengthMm);
@@ -295,6 +316,7 @@ app.post("/api/labels/export", async (req, res) => {
   } catch (err) {
     return res.status(err.status || 500).json({ error: err.message });
   }
+  setLabelsCountHeaders(res, resolved.entries);
   if (resolved.entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
 
   if (outputFormat === "zpl") {

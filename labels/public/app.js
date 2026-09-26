@@ -540,7 +540,11 @@ csvFile.addEventListener("change", async () => {
     if (!res.ok) throw new Error(data.error || "Fehler");
     csvParsed = data;
     renderCsvMapping();
-    formStatus.textContent = `${data.rows.length} Zeile(n) gelesen — Spalten unten zuordnen.`;
+    // A7-Audit ("ehrliche Mengenmeldung"): eine CSV mit mehr als 200 Datenzeilen wurde bisher
+    // stillschweigend auf 200 gekürzt — die Meldung nennt jetzt beide Zahlen.
+    formStatus.textContent = data.truncated
+      ? `${data.rows.length} von ${data.totalRows} Zeilen übernommen — mehr als 200 werden nicht auf einmal verarbeitet. Bitte in mehreren Durchgängen importieren. Spalten unten zuordnen.`
+      : `${data.rows.length} Zeile(n) gelesen — Spalten unten zuordnen.`;
   } catch (err) {
     formStatus.textContent = "Fehler: " + err.message;
   }
@@ -737,6 +741,11 @@ async function downloadFile(res, fallbackFilename) {
     throw new Error(data.error || "Fehler");
   }
   const filename = filenameFromResponse(res, fallbackFilename);
+  // A7-Audit ("ehrliche Mengenmeldung"): X-Labels-Count/X-Labels-Skipped sagen, wie viele der
+  // gesendeten Zeilen tatsächlich zu einem Etikett wurden — z. B. weil das 200er-Limit gegriffen
+  // hat oder eine Zeile fürs gewählte Format ungültig war (etwa Text bei einer EAN-13-Barcode).
+  const count = Number(res.headers.get("X-Labels-Count"));
+  const skipped = Number(res.headers.get("X-Labels-Skipped"));
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
   pdfDownloadLink.href = url;
@@ -744,7 +753,10 @@ async function downloadFile(res, fallbackFilename) {
   pdfDownloadLink.textContent = `${filename} erneut herunterladen`;
   pdfResult.classList.remove("hidden");
   pdfDownloadLink.click(); // sofortiger Download — kein verlässlicher Inline-Viewer in jedem Chrome (Policy "immer extern öffnen" ist bei IT-Dienstleister-Kunden keine Seltenheit)
-  formStatus.textContent = `${filename} heruntergeladen.`;
+  formStatus.textContent =
+    Number.isFinite(skipped) && skipped > 0
+      ? `${filename} heruntergeladen — ${count} von ${count + skipped} Zeilen verarbeitet, ${skipped} übersprungen (Limit oder ungültige Angaben). Bitte prüfen oder aufteilen.`
+      : `${filename} heruntergeladen.`;
 }
 
 generateBtn.addEventListener("click", async () => {
@@ -1268,16 +1280,24 @@ templateDuplicateBtn.addEventListener("click", async () => {
   }
 });
 
+// A7-Audit (labels/public/app.js:1272-1280): löschte bisher ohne Rückfrage, und ein fetch ohne
+// res.ok-Prüfung meldete "Vorlage gelöscht." selbst bei 403/500.
 templateDeleteBtn.addEventListener("click", async () => {
   const id = templateSelect.value;
   if (!id) return;
+  const name = templateSelect.options[templateSelect.selectedIndex]?.textContent || "diese Vorlage";
+  if (!(await stackDialog.confirm(`„${name}“ wirklich löschen?`, { title: "Vorlage löschen", confirmLabel: "Löschen" }))) return;
   try {
-    await fetch(`/api/labels/templates/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/labels/templates/${id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Fehler (${res.status})`);
+    }
     if (activeTemplateId === id) clearActiveTemplate();
     await loadTemplateList();
     formStatus.textContent = "Vorlage gelöscht.";
   } catch (err) {
-    formStatus.textContent = "Fehler: " + err.message;
+    stackDialog.error(err.message || "Vorlage konnte nicht gelöscht werden.");
   }
 });
 
