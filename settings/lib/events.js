@@ -2,26 +2,32 @@
 // Vorgaben im Reiter „E-Mail") und /api/internal/notify lesen diese Liste; ein Ereignis, das hier
 // nicht steht, wird abgelehnt.
 //
+// Zwei Kanäle je Ereignis: `mail` (E-Mail über den Konnektor) und `inapp` (Posteingang der Glocke
+// in der App-Shell, gespeichert im Kundenstamm — Heute-Runde 2026-09-26). Die Werte hier sind die
+// Werkseinstellung; der Admin setzt Vorgaben, jeder Nutzer seine eigene Wahl, je Kanal getrennt.
+// In-App ist für alles an, was eine Person direkt betrifft (Zuweisung, Kundenantwort, SLA, Alarm);
+// Sammel- und Berichtsereignisse bleiben aus, damit die Glocke nicht zum zweiten Postfach wird.
+//
 // `audience` beschreibt in Worten, wer es bekommt — die tatsächlichen Empfänger nennt die
 // aufrufende App (recipients.users/groups), settings löst nur auf und filtert.
 "use strict";
 
 const EVENTS = [
-  { event: "tickets.assigned", app: "tickets", label: "Ticket mir zugewiesen", audience: "Der neue Zuständige", mail: true },
-  { event: "tickets.new_unassigned", app: "tickets", label: "Neues Ticket ohne Zuständigen", audience: "Alle mit Zugriff auf den Service Desk", mail: false },
-  { event: "tickets.customer_reply", app: "tickets", label: "Kunde hat geantwortet", audience: "Zuständiger und Beobachter", mail: true },
-  { event: "tickets.watch_update", app: "tickets", label: "Beobachtetes Ticket geändert", audience: "Beobachter (Status, Kommentar)", mail: false },
-  { event: "tickets.sla_at_risk", app: "tickets", label: "SLA droht zu reißen", audience: "Zuständiger, sonst alle mit Zugriff auf den Service Desk", mail: true },
-  { event: "tickets.sla_breached", app: "tickets", label: "SLA gerissen", audience: "Zuständiger und Administratoren", mail: true },
-  { event: "tickets.report_monthly", app: "tickets", label: "Monatsbericht (PDF)", audience: "Alle mit Zugriff auf den Service Desk", mail: false },
-  { event: "status.outage", app: "status", label: "Monitor ausgefallen", audience: "Alle mit Zugriff auf das Monitoring", mail: true },
-  { event: "status.recovered", app: "status", label: "Monitor wieder erreichbar", audience: "Alle mit Zugriff auf das Monitoring", mail: false },
-  { event: "doku.deadlines_weekly", app: "doku", label: "Wöchentliche Fristen-Übersicht", audience: "Alle mit Zugriff auf die Dokumentation", mail: false },
-  { event: "doku.rmm_alert", app: "doku", label: "RMM-Alarm", audience: "Gruppen aus der Alarmregel (RMM → Benachrichtigungen)", mail: true },
-  { event: "doku.rmm_alert_resolved", app: "doku", label: "RMM-Alarm behoben", audience: "Gruppen aus der Alarmregel", mail: true },
-  { event: "doku.rmm_report_monthly", app: "doku", label: "RMM-Monatsbericht (PDF)", audience: "Alle mit Zugriff auf die Dokumentation", mail: false },
-  { event: "share.activity", app: "share", label: "Aktivität an meiner Freigabe", audience: "Ersteller der Freigabe", mail: true },
-  { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan)", audience: "Zuständige Person/Gruppe des Zeitplans, sonst alle mit Zugriff auf Runbooks", mail: true },
+  { event: "tickets.assigned", app: "tickets", label: "Ticket mir zugewiesen", audience: "Der neue Zuständige", mail: true, inapp: true },
+  { event: "tickets.new_unassigned", app: "tickets", label: "Neues Ticket ohne Zuständigen", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },
+  { event: "tickets.customer_reply", app: "tickets", label: "Kunde hat geantwortet", audience: "Zuständiger und Beobachter", mail: true, inapp: true },
+  { event: "tickets.watch_update", app: "tickets", label: "Beobachtetes Ticket geändert", audience: "Beobachter (Status, Kommentar)", mail: false, inapp: false },
+  { event: "tickets.sla_at_risk", app: "tickets", label: "SLA droht zu reißen", audience: "Zuständiger, sonst alle mit Zugriff auf den Service Desk", mail: true, inapp: true },
+  { event: "tickets.sla_breached", app: "tickets", label: "SLA gerissen", audience: "Zuständiger und Administratoren", mail: true, inapp: true },
+  { event: "tickets.report_monthly", app: "tickets", label: "Monatsbericht (PDF)", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },
+  { event: "status.outage", app: "status", label: "Monitor ausgefallen", audience: "Alle mit Zugriff auf das Monitoring", mail: true, inapp: true },
+  { event: "status.recovered", app: "status", label: "Monitor wieder erreichbar", audience: "Alle mit Zugriff auf das Monitoring", mail: false, inapp: false },
+  { event: "doku.deadlines_weekly", app: "doku", label: "Wöchentliche Fristen-Übersicht", audience: "Alle mit Zugriff auf die Dokumentation", mail: false, inapp: false },
+  { event: "doku.rmm_alert", app: "doku", label: "RMM-Alarm", audience: "Gruppen aus der Alarmregel (RMM → Benachrichtigungen)", mail: true, inapp: true },
+  { event: "doku.rmm_alert_resolved", app: "doku", label: "RMM-Alarm behoben", audience: "Gruppen aus der Alarmregel", mail: true, inapp: false },
+  { event: "doku.rmm_report_monthly", app: "doku", label: "RMM-Monatsbericht (PDF)", audience: "Alle mit Zugriff auf die Dokumentation", mail: false, inapp: false },
+  { event: "share.activity", app: "share", label: "Aktivität an meiner Freigabe", audience: "Ersteller der Freigabe", mail: true, inapp: true },
+  { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan)", audience: "Zuständige Person/Gruppe des Zeitplans, sonst alle mit Zugriff auf Runbooks", mail: true, inapp: true },
 ];
 
 const APP_LABELS = { tickets: "Service Desk", status: "Monitoring", doku: "Dokumentation", share: "Dateiversand", runbooks: "Runbooks" };
