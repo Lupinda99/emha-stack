@@ -47,7 +47,10 @@ const GROUP_GRANTS = {
 // ebenfalls am Schreibrecht. Bewusst NICHT in BASE_KEYS unten: die gespeicherte Standard-Rolle
 // stammt aus der Zeit vor diesem Recht und würde es sonst allen ohne Rolle still wegnehmen.
 const WRITE_DERIVED = ["doku.delete", "doku.export", "doku.m365"];
-const ALL = new Set([...Object.values(GROUP_GRANTS).flat(), "doku.write", "doku.secrets", "doku.secrets-edit", ...WRITE_DERIVED]);
+// rmm.mass.unlimited (Tiefen-Audit A8, P1-2): Massen-Neustarts über 100 Ziele, auf Servern/DCs und
+// über die Neustart-Bremse hinaus. Bewusst in keiner rmm-*-Gruppe: nur Admins oder eine Rolle.
+const ROLE_ONLY = ["rmm.mass.unlimited"];
+const ALL = new Set([...Object.values(GROUP_GRANTS).flat(), "doku.write", "doku.secrets", "doku.secrets-edit", ...WRITE_DERIVED, ...ROLE_ONLY]);
 
 // Alles außer reinem Ansehen zählt als Schreibrecht und fällt mit doku-readonly weg.
 const READ_ONLY_SAFE = new Set(["rmm.view", "doku.secrets"]);
