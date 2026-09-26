@@ -75,7 +75,9 @@ function buildRunsQuery(query = {}, now = Date.now(), { maxLimit = PAGE_MAX } = 
     where.push(`(${cols.map((col) => `lower(COALESCE(${col}, '')) LIKE ? ESCAPE '\\'`).join(" OR ")})`);
     for (let i = 0; i < cols.length; i++) params.push(needle);
   }
-  const sortKey = SORTS[query.sort] ? query.sort : "status";
+  // Nur eigene Schlüssel (Review: "constructor"/"__proto__" träfen sonst Object-Methoden → 500).
+  if (query.sort != null && query.sort !== "" && !Object.hasOwn(SORTS, query.sort)) return { error: "Unbekannte Sortierung" };
+  const sortKey = query.sort ? query.sort : "status";
   const dir = String(query.dir).toLowerCase() === "desc" ? "DESC" : String(query.dir).toLowerCase() === "asc" ? "ASC" : sortKey === "created" || sortKey === "completed" ? "DESC" : "ASC";
   const limitRaw = Number(query.limit);
   const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, maxLimit) : Math.min(PAGE_DEFAULT, maxLimit);

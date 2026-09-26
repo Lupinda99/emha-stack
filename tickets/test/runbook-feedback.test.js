@@ -51,8 +51,10 @@ async function call(method, url, { body, headers = AUTH } = {}) {
   try { data = JSON.parse(text); } catch { data = { text }; }
   return { status: res.status, data };
 }
+// Jede Meldung kommt von Durchlauf 7 (newTicket verknüpft ihn wie ein Start aus der Ticketakte).
+const LINKED_RUN = 7;
 const note = (id, body, secret = "rueckkanal-geheim") =>
-  call("POST", `/api/internal/tickets/${id}/runbook-note`, { body, headers: secret ? { "X-Internal-Auth": secret } : {} });
+  call("POST", `/api/internal/tickets/${id}/runbook-note`, { body: { runId: LINKED_RUN, ...body }, headers: secret ? { "X-Internal-Auth": secret } : {} });
 
 before(async () => {
   await new Promise((r) => fakeRunbooks.listen(0, "127.0.0.1", r));
@@ -81,6 +83,8 @@ async function newTicket() {
     .run(`Rückkanal ${seq}`, `3${String(seq).padStart(7, "0")}-3333-4444-5555-666666666666`, `K-9${seq}`, Date.now()).lastInsertRowid;
   const r = await call("POST", "/api/tickets", { body: { customerId, title: `Offboarding ${seq}`, description: "Mitarbeiter verlässt das Unternehmen zum Monatsende." } });
   assert.equal(r.status, 201, JSON.stringify(r.data));
+  db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, 'a.schmidt', 'runbook', ?, ?)")
+    .run(r.data.id, JSON.stringify({ name: "Offboarding", url: "https://runbooks.example.test/#/runs/7?customer=x", runId: LINKED_RUN }), Date.now());
   return r.data.id;
 }
 
@@ -92,6 +96,19 @@ test("ohne/mit falschem Secret 404 (Route verrät sich nicht), unbekanntes Ticke
   assert.equal((await note(999999, body)).status, 410);
   assert.equal((await note(id, { key: "k", kind: "gelöscht", text: "x" })).status, 400);
   assert.equal((await note(id, { kind: "started", text: "x" })).status, 400);
+  assert.equal((await note(id, { ...body, runId: "" })).status, 400);
+});
+
+test("nur verknüpfte Durchläufe dürfen melden (runId aus dem Verlauf „runbook“, ältere Einträge über die URL)", async () => {
+  const id = await newTicket();
+  const body = { key: "runbooks:70:started:1", kind: "started", text: "Runbook: begonnen" };
+  const foreign = await note(id, { ...body, runId: 70 });
+  assert.equal(foreign.status, 404);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_comments WHERE ticket_id = ?").get(id).n, 0);
+  db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, 'a.schmidt', 'runbook', ?, ?)")
+    .run(id, JSON.stringify({ name: "Alt", url: "https://runbooks.example.test/#/runs/70" }), Date.now());
+  assert.equal((await note(id, { ...body, runId: 70 })).status, 200, "alter Eintrag ohne runId, erkannt an der URL");
+  assert.equal((await note(id, { ...body, key: "runbooks:700:started:1", runId: 700 })).status, 404, "/runs/70 ist nicht /runs/700");
 });
 
 test("Meldung wird interner Kommentar + Verlaufseintrag; Wiederholung mit demselben key ist ein No-op", async () => {
@@ -147,6 +164,8 @@ test("Start aus dem Ticket gibt Zuständigen, Frist, Gerät und die Abschluss-Op
   assert.equal(sent.ticket.dueAt, due);
   assert.deepEqual(sent.ticket.device, { key: "g42", name: "NB-Meier" });
   assert.equal(sent.ticketStatusOnComplete, "geloest");
+  const startEvent = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'runbook' ORDER BY id DESC").get(id);
+  assert.equal(JSON.parse(startEvent.payload).runId, 5, "Start merkt sich die runId für den Rückkanal");
   // Ohne Häkchen/mit Unsinn: nicht ändern.
   await call("POST", `/api/tickets/${id}/runbook-start`, { body: { templateId: 3, closeStatus: "loeschen" } });
   assert.equal(runbooksCalls.filter((c) => c.path === "/api/internal/runs").pop().body.ticketStatusOnComplete, "");

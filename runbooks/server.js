@@ -1358,13 +1358,16 @@ function createApp() {
   function listRuns(query, { maxLimit } = {}) {
     const now = Date.now();
     const b = runsQuery.buildRunsQuery(query, now, maxLimit ? { maxLimit } : undefined);
+    if (b.error) return { error: b.error };
     const total = db.prepare(`SELECT COUNT(*) AS n ${runsQuery.FROM} WHERE ${b.where}`).get(...b.params).n;
     const rows = db.prepare(`${runsQuery.SELECT} ${runsQuery.FROM} WHERE ${b.where} ORDER BY ${b.orderBy} LIMIT ? OFFSET ?`).all(...b.params, b.limit, b.offset);
     return { runs: rowsWithProgress(rows, now), total, limit: b.limit, offset: b.offset, hasMore: b.offset + rows.length < total, sort: b.sort, dir: b.dir };
   }
 
   app.get("/api/runs", (req, res) => {
-    res.json(listRuns(req.query));
+    const list = listRuns(req.query);
+    if (list.error) return res.status(400).json({ error: list.error });
+    res.json(list);
   });
 
   // CSV-Export (R6) mit denselben Filtern wie die Liste, ohne Seiten (höchstens EXPORT_MAX Zeilen),
@@ -1375,6 +1378,7 @@ function createApp() {
   const csvTime = (ts) => (ts ? new Date(ts).toLocaleString("de-DE", { timeZone: "Europe/Berlin" }) : "");
   app.get("/api/runs/export.csv", (req, res) => {
     const list = listRuns({ ...req.query, limit: runsQuery.EXPORT_MAX, offset: 0 }, { maxLimit: runsQuery.EXPORT_MAX });
+    if (list.error) return res.status(400).json({ error: list.error });
     const minutes = new Map(
       list.runs.length
         ? db.prepare(`SELECT run_id, SUM(COALESCE(estimate_minutes, 0)) AS m FROM run_steps WHERE run_id IN (${list.runs.map(() => "?").join(",")}) GROUP BY run_id`)
@@ -1721,8 +1725,11 @@ function createApp() {
     if (r.error) return res.status(400).json({ error: r.error });
     if (values) r.value.values_json = JSON.stringify(values);
     if (Object.keys(r.value).length === 0) return res.status(400).json({ error: "Nichts zu ändern" });
-    // Pflichtfelder blockieren „Erledigt“ (R4) — mit dem Stand NACH dieser Änderung.
-    if (r.value.done === 1) {
+    // Pflichtfelder blockieren „Erledigt“ (R4) — mit dem Stand NACH dieser Änderung. Gilt auch für
+    // reine Wertänderungen an einem schon erledigten Schritt (Review: Pflichtwert nachträglich
+    // leeren darf den Nachweis nicht aushöhlen).
+    const staysDone = r.value.done === 1 || (step.done && r.value.done === undefined);
+    if (staysDone) {
       const counts = new Map();
       for (const f of step.files) counts.set(f.field_key, (counts.get(f.field_key) || 0) + 1);
       const missing = stepFields.missingRequired(step.fields, values || step.values, counts);
@@ -1798,7 +1805,9 @@ function createApp() {
     const inline = FILES.INLINE_TYPES.has(file.mime) && req.query.download !== "1";
     res.set("Content-Type", file.mime);
     res.set("X-Content-Type-Options", "nosniff");
-    res.set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+    // Sandbox-CSP für alles außer PDF: Chromes PDF-Betrachter zeigt ein PDF unter `sandbox` nicht an
+    // (Review). PDF bleibt durch nosniff + festen Typ + Content-Disposition abgesichert.
+    if (file.mime !== "application/pdf") res.set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
     res.set("Cache-Control", "private, no-store");
     res.set("Content-Disposition", FILES.contentDisposition(file.filename, inline));
     res.sendFile(full, (err) => {

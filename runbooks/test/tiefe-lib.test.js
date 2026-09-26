@@ -128,8 +128,9 @@ test("R6: Liste in SQL — Filter, Suche mit LIKE-Escape, Sortierung, Seitengren
   assert.equal(b.limit, RQ.PAGE_MAX);
   assert.equal(b.offset, 20);
   assert.match(b.orderBy, /r\.due_at DESC/);
-  const d = RQ.buildRunsQuery({ status: "aktiv", sort: "unbekannt", limit: "-1" }, now);
+  const d = RQ.buildRunsQuery({ status: "aktiv", limit: "-1" }, now);
   assert.match(d.where, /IN \('offen','in_arbeit'\)/);
+  for (const bad of ["unbekannt", "constructor", "__proto__", "toString"]) assert.equal(RQ.buildRunsQuery({ sort: bad }).error, "Unbekannte Sortierung", bad);
   assert.equal(d.sort, "status");
   assert.equal(d.limit, RQ.PAGE_DEFAULT);
   assert.match(RQ.buildRunsQuery({ assignee: "none" }).where, /r\.assignee = '' AND r\.assignee_group = ''/);

@@ -386,6 +386,32 @@ test("R7: Erinnerungen je Frist einmal (morgen fällig/überfällig), neue Frist
   assert.equal(item.dueAt, new Date(now + 5 * 3600000).toISOString());
 });
 
+test("Review: Pflichtwert eines erledigten Schritts lässt sich nicht leeren; unbekannte Sortierung 400; PDF inline ohne Sandbox-CSP", async () => {
+  const tpl = (await call("POST", "/api/templates", { name: "Review", steps: [{ title: "a", fields: [{ label: "SN", type: "text", required: true }, { label: "Beleg", type: "file" }] }, { title: "b" }] })).data;
+  const run = (await call("POST", "/api/runs", { templateId: tpl.id, customerId })).data;
+  const s = run.steps[0];
+  await call("PATCH", `/api/runs/${run.id}/steps/${s.id}`, { values: { sn: "X1" } });
+  assert.equal((await call("PATCH", `/api/runs/${run.id}/steps/${s.id}`, { done: true })).status, 200);
+  const clear = await call("PATCH", `/api/runs/${run.id}/steps/${s.id}`, { values: { sn: "" } });
+  assert.equal(clear.status, 400);
+  assert.match(clear.data.error, /Pflichtfelder fehlen: SN/);
+  assert.equal((await call("PATCH", `/api/runs/${run.id}/steps/${s.id}`, { values: { sn: "X2" } })).status, 200, "Ändern bleibt erlaubt");
+
+  for (const sort of ["constructor", "__proto__"]) {
+    assert.equal((await call("GET", `/api/runs?sort=${sort}`)).status, 400, sort);
+    assert.equal((await call("GET", `/api/runs/export.csv?sort=${sort}`)).status, 400, sort);
+  }
+
+  await call("PATCH", `/api/runs/${run.id}/steps/${s.id}`, { done: false, reason: "Beleg fehlt noch" });
+  const up = await call("POST", `/api/runs/${run.id}/steps/${s.id}/files?field=beleg`, undefined, { raw: Buffer.from("%PDF-1.7 beleg"), headers: { "content-type": "application/pdf", "X-Filename": "beleg.pdf" } });
+  assert.equal(up.status, 201);
+  const f = up.data.steps[0].files[0];
+  const dl = await call("GET", `/api/runs/${run.id}/files/${f.id}`);
+  assert.equal(dl.headers.get("content-security-policy"), null, "Chrome zeigt PDF unter sandbox nicht");
+  assert.equal(dl.headers.get("x-content-type-options"), "nosniff");
+  assert.match(dl.headers.get("content-disposition"), /^inline;/);
+});
+
 test("Rechte: neue Routen stehen in der Regeltabelle", () => {
   const { RULES } = require("../lib/permissions");
   const rule = (m, p) => RULES.filter(([mm, pp]) => mm.test(m) && pp.test(p)).map((r) => r[2]);

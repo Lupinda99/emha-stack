@@ -1166,7 +1166,8 @@ function fieldControlHtml(run, s, f, disabled) {
 }
 function stepFieldsHtml(run, s, locked) {
   if (!s.fields || !s.fields.length) return "";
-  const disabled = stepLocked(s, locked) || s.hidden;
+  // Erledigte Schritte: Werte erst nach „Wieder öffnen“ änderbar (Server prüft Pflichtfelder auch dann).
+  const disabled = stepLocked(s, locked) || s.hidden || s.done;
   return `<div class="step-fields" data-step="${s.id}">${s.fields.map((f) => fieldControlHtml(run, s, f, disabled)).join("")}<span class="hint step-field-status" id="sf-status-${s.id}" aria-live="polite"></span></div>`;
 }
 // Werte speichern (Änderung = sofort), Dateien hochladen/entfernen. onChanged zeichnet neu, wenn

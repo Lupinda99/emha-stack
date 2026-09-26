@@ -597,9 +597,20 @@ function createApp() {
     const text = typeof b.text === "string" ? b.text.trim().slice(0, 4000) : "";
     if (!key || !text || !RUNBOOK_NOTE_KINDS.includes(b.kind)) return res.status(400).json({ error: "key, kind und text erforderlich" });
     const setStatusTo = b.kind === "completed" && ["geloest", "geschlossen"].includes(b.setStatus) ? b.setStatus : "";
+    const runId = Number(b.runId);
+    if (!Number.isInteger(runId) || runId <= 0) return res.status(400).json({ error: "runId erforderlich" });
     const row = q.ticket.get(Number(req.params.id));
     if (!row) return res.status(410).json({ error: "Ticket nicht gefunden" });
-    const seen = db.prepare("SELECT 1 FROM ticket_events WHERE ticket_id = ? AND kind = 'runbook_update' AND json_extract(payload, '$.key') = ?").get(row.id, key);
+    // Nur Durchläufe, die aus DIESEM Ticket gestartet wurden (Verlaufseintrag „runbook“ mit runId
+    // bzw. — ältere Einträge — der Durchlauf-URL), dürfen hierher melden (Review).
+    const linked = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'runbook'").all(row.id).some((e) => {
+      const p = parseJsonObject(e.payload) || {};
+      if (Number(p.runId) === runId) return true;
+      const m = /\/runs\/(\d+)(?:[?#/]|$)/.exec(String(p.url || ""));
+      return !!m && Number(m[1]) === runId;
+    });
+    if (!linked) return res.status(404).json({ error: "Durchlauf ist nicht mit diesem Ticket verknüpft" });
+    const seen =db.prepare("SELECT 1 FROM ticket_events WHERE ticket_id = ? AND kind = 'runbook_update' AND json_extract(payload, '$.key') = ?").get(row.id, key);
     if (seen) return res.json({ ok: true, duplicate: true });
     const now = Date.now();
     const actor = "runbooks";
@@ -3583,7 +3594,7 @@ function createApp() {
       ticketStatusOnComplete: closeStatus,
     });
     if (!result.available) return res.status(503).json({ error: "runbooks ist nicht erreichbar" });
-    addEvent(row.id, u.username, "runbook", { name: result.title || null, url: result.url }, Date.now());
+    addEvent(row.id, u.username, "runbook", { name: result.title || null, url: result.url, runId: Number(result.runId) || null }, Date.now());
     db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(Date.now(), row.id);
     res.status(201).json({ runId: result.runId, url: result.url });
   });
