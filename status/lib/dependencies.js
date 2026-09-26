@@ -79,6 +79,29 @@ function consequenceOf(db, monitor) {
   return null;
 }
 
+// Re-Audit R3 S-R1: Wartung vererbt sich über dieselbe Kette. Liegt ein Vorfahre in einem
+// Wartungsfenster (eigenes Fenster oder das seines Kunden), gilt der Monitor ebenfalls als in
+// Wartung — sonst meldete z. B. jeder Server hinter einer Firewall am Patchday Störung, Alarm und
+// Ticket, weil der Zustand des Eltern-Monitors während seines Fensters nicht fortgeschrieben wird.
+// `inMaintenance(id, customerId)` entscheidet für einen Monitor (lib/maintenance.js isInMaintenance).
+// Liefert den ersten Vorfahren in Wartung ({ id, name }) oder null.
+function ancestorInMaintenance(db, monitor, inMaintenance) {
+  const stmt = db.prepare("SELECT id, name, customer_id AS customerId, depends_on_id AS dependsOnId FROM monitors WHERE id = ?");
+  let currentId = monitor.depends_on_id ?? monitor.dependsOnId ?? null;
+  const seen = new Set([monitor.id]);
+  let hops = 0;
+  while (currentId != null && hops < MAX_DEPTH) {
+    if (seen.has(currentId)) return null;
+    seen.add(currentId);
+    const parent = stmt.get(currentId);
+    if (!parent) return null;
+    if (inMaintenance(parent.id, parent.customerId)) return { id: parent.id, name: parent.name };
+    currentId = parent.dependsOnId;
+    hops += 1;
+  }
+  return null;
+}
+
 // Ablehnende Prüfung VOR dem Speichern (Bauregel 16): kein Selbstbezug, das Ziel muss ein
 // bestehender, aktiver Monitor sein, kein Ringschluss (auch nicht über mehrere Stufen), Tiefe
 // begrenzt. `monitorId` ist null beim Anlegen (der neue Monitor hat noch keine ID, ein Ringschluss
@@ -108,4 +131,4 @@ function validateDependsOn(db, monitorId, dependsOnId) {
   return { value: id };
 }
 
-module.exports = { MAX_DEPTH, loadDependencyMap, consequenceOfMap, consequenceOf, validateDependsOn };
+module.exports = { MAX_DEPTH, loadDependencyMap, consequenceOfMap, consequenceOf, ancestorInMaintenance, validateDependsOn };

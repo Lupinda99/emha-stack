@@ -1528,6 +1528,7 @@ const LOG_KIND_LABELS = {
   down: "Störung gemeldet",
   up: "Entwarnung gemeldet",
   suppressed: "Alarm unterdrückt (Folge)",
+  consequence_released: "Folge aufgehoben — Alarm nachgeholt",
   warn: "Warnung gemeldet",
   escalation: "Eskalationserinnerung",
   test: "Testalarm",

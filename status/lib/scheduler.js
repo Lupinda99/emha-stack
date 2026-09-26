@@ -13,7 +13,7 @@ const { sendToChannel } = require("./alerts");
 const { visibleCustomerSql, isCustomerVisible } = require("./customer-visibility");
 const { emitStackEvent } = require("./events");
 const { notifyTransition } = require("./mail-notify");
-const { consequenceOf } = require("./dependencies");
+const { consequenceOf, ancestorInMaintenance } = require("./dependencies");
 const ticketAlerts = require("./ticket-alerts");
 
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${process.env.DOMAIN || "localhost"}`;
@@ -55,6 +55,12 @@ function monitorUrl(monitorId) {
 function isAcked(db, monitorId, now) {
   const row = db.prepare("SELECT until FROM alert_acks WHERE monitor_id = ?").get(monitorId);
   return !!row && (row.until == null || row.until > now);
+}
+
+// Re-Audit R3 S-R1: eigenes Fenster, Kundenfenster ODER ein Vorfahre („hängt ab von“) in Wartung.
+function inMaintenanceWithParents(db, windows, monitor, now) {
+  if (isInMaintenance(windows, monitor.id, monitor.customer_id, now)) return true;
+  return !!ancestorInMaintenance(db, monitor, (id, customerId) => isInMaintenance(windows, id, customerId, now));
 }
 
 const TICK_MS = 20000;
@@ -179,7 +185,7 @@ async function runEscalations(db, now, maintenanceWindows = loadActiveWindows(db
     // Quittierung abläuft oder der Monitor sich erholt (dann wird sie ohnehin gelöscht). Im
     // Wartungsfenster ist die Störung erwartet und wird ebenfalls nicht weiter gemeldet.
     if (isAcked(db, monitor.id, now)) continue;
-    if (isInMaintenance(maintenanceWindows, monitor.id, monitor.customer_id, now)) continue;
+    if (inMaintenanceWithParents(db, maintenanceWindows, monitor, now)) continue;
     const rules = db.prepare("SELECT * FROM alert_rules WHERE (monitor_id = ? OR monitor_id IS NULL) AND (escalate_after_minutes IS NOT NULL OR repeat_minutes IS NOT NULL)").all(monitor.id);
     if (rules.length === 0) continue;
     const incident = db.prepare("SELECT * FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id);
@@ -239,7 +245,7 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
     result = await runCheck(monitor.kind, monitor.target, config);
   }
 
-  const inMaintenance = isInMaintenance(maintenanceWindows, monitor.id, monitor.customer_id, now);
+  const inMaintenance = inMaintenanceWithParents(db, maintenanceWindows, monitor, now);
   // Vor jedem UPDATE lesen: danach steht in last_meta schon das neue Ergebnis, und der
   // Warn-Übergang wäre nicht mehr erkennbar.
   const prevMetaRow = db.prepare("SELECT last_meta FROM monitor_state WHERE monitor_id = ?").get(monitor.id);
@@ -284,8 +290,10 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
   // Zustand des Eltern-Monitors im Moment der Erholung.
   const consequence = transition === "down" ? consequenceOf(db, monitor) : null;
   const openIncidentBefore =
-    transition === "up" ? db.prepare("SELECT started_at, consequence_of_id FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id) : null;
-  const wasConsequence = !!(openIncidentBefore && openIncidentBefore.consequence_of_id != null);
+    transition === "up" ? db.prepare("SELECT started_at, consequence_of_id, consequence_released_at FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1").get(monitor.id) : null;
+  // Eine nachträglich gelöste Folge-Markierung (releaseConsequences) hat Alarm und Ticket schon
+  // nachgeholt — dann gehört auch die Erholung gemeldet.
+  const wasConsequence = !!(openIncidentBefore && openIncidentBefore.consequence_of_id != null && openIncidentBefore.consequence_released_at == null);
 
   const writeTransition = db.transaction(() => {
     db.prepare(
@@ -346,6 +354,51 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
   }
 }
 
+// Re-Audit R3 S-R1: Folge-Markierung lösen. Die Folge-Eigenschaft wird beim ÖFFNEN einer Störung
+// festgeschrieben; erholt sich der Eltern-Monitor, während dieser Monitor gestört bleibt, gäbe es
+// keinen weiteren Zustandswechsel — der echte Zweitfehler bliebe ohne Alarm und Ticket. Deshalb im
+// Takt: offene Folge-Vorfälle, deren Kette nicht mehr gestört (und nicht in Wartung) ist und die
+// seit der Erholung des Eltern-Monitors mindestens `retries_before_down` weitere Fehlprüfungen
+// hatten (sonst alarmierte jeder Kind-Monitor, dessen nächste Prüfung noch aussteht), werden gelöst
+// (`consequence_released_at`) und bekommen Mail, Kanal-Alarm und — falls eingeschaltet — das Ticket.
+async function releaseConsequences(db, now, maintenanceWindows = loadActiveWindows(db)) {
+  const rows = db
+    .prepare(
+      `SELECT i.id AS incident_id, i.started_at AS incident_started_at, i.consequence_of_id, m.*
+         FROM incidents i
+         JOIN monitors m ON m.id = i.monitor_id
+         JOIN monitor_state s ON s.monitor_id = m.id
+        WHERE i.resolved_at IS NULL AND i.consequence_of_id IS NOT NULL AND i.consequence_released_at IS NULL
+          AND s.state IN ('down','flapping') AND m.active = 1 AND ${visibleCustomerSql("m.customer_id")}`
+    )
+    .all();
+  const released = [];
+  for (const row of rows) {
+    if (inFlight.has(row.id)) continue;
+    if (consequenceOf(db, row)) continue; // Kette weiterhin gestört — bleibt Folge
+    if (inMaintenanceWithParents(db, maintenanceWindows, row, now)) continue;
+    const parent = db
+      .prepare("SELECT m.name, s.last_change_at FROM monitors m LEFT JOIN monitor_state s ON s.monitor_id = m.id WHERE m.id = ?")
+      .get(row.consequence_of_id);
+    const since = Math.max(row.incident_started_at, (parent && parent.last_change_at) || 0);
+    const failsSince = db.prepare("SELECT COUNT(*) AS n FROM checks_raw WHERE monitor_id = ? AND ts > ? AND up = 0").get(row.id, since).n;
+    if (failsSince < Math.max(1, row.retries_before_down || 1)) continue;
+    const upd = db.prepare("UPDATE incidents SET consequence_released_at = ? WHERE id = ? AND consequence_released_at IS NULL").run(now, row.incident_id);
+    if (!upd.changes) continue;
+    const monitor = { ...row, id: row.id };
+    const state = db.prepare("SELECT last_detail FROM monitor_state WHERE monitor_id = ?").get(row.id);
+    const lastDetail = state && state.last_detail ? ` — ${state.last_detail}` : "";
+    const detail = `Weiterhin gestört, obwohl „${parent ? parent.name : "der Eltern-Monitor"}“ wieder erreichbar ist${lastDetail}`;
+    db.prepare("INSERT INTO alert_log (monitor_id, channel_id, kind, ts, success, detail) VALUES (?, NULL, 'consequence_released', ?, 1, ?)").run(row.id, now, detail);
+    const customer = row.customer_id ? db.prepare("SELECT name FROM customers WHERE id = ?").get(row.customer_id) : null;
+    notifyTransition({ monitor, transition: "down", detail, customerName: customer ? customer.name : null, now, since: null, baseUrl: PUBLIC_BASE_URL, brandName: BRAND_NAME });
+    await dispatchAlerts(db, monitor, "down", detail, now);
+    if (monitor.create_ticket) await ticketAlerts.reportMonitor(db, monitor, "firing", { detail, now, url: monitorUrl(monitor.id) });
+    released.push(row.id);
+  }
+  return released;
+}
+
 async function tick(db) {
   const now = Date.now();
   // Ein Monitor eines Kunden im Papierkorb wird gar nicht erst als fällig betrachtet — kein Check,
@@ -369,6 +422,7 @@ async function tick(db) {
   await runWithConcurrency(due, MAX_CONCURRENT, (m) =>
     evaluateMonitor(db, m, now, maintenanceWindows).catch((err) => console.error("check failed", m.id, err))
   );
+  await releaseConsequences(db, now, maintenanceWindows).catch((err) => console.error("consequence sweep failed", err));
   await runEscalations(db, now, maintenanceWindows).catch((err) => console.error("escalation sweep failed", err));
   // Störung → Ticket: liegengebliebene Meldungen erneut zustellen (lib/ticket-alerts.js).
   await ticketAlerts.retryPending(db, now).catch((err) => console.error("ticket outbox failed", err));
@@ -387,4 +441,4 @@ function start(db) {
   return setInterval(() => tick(db).catch((err) => console.error("tick failed", err)), TICK_MS);
 }
 
-module.exports = { start, tick, evaluateMonitor, runEscalations, jitterMs, shouldAlertWarn, inFlight, acquire, release };
+module.exports = { start, tick, evaluateMonitor, runEscalations, releaseConsequences, inMaintenanceWithParents, monitorUrl, jitterMs, shouldAlertWarn, inFlight, acquire, release };
