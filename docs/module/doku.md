@@ -594,6 +594,17 @@ Umgebungsvariablen, kein neues Recht.
 - **Kunden-Monatsbericht ohne interne Alarme** (N11): `rmm-monthly-report-routes.js alertStats`
   schließt `incident`, `patch-gate` und `site` aus Summen und Tabelle aus.
 
+### Meldefristen und Vorfall-Lebenszyklus (Feinschliff A, E11)
+
+- `GET /api/rmm/incidents/:id/duties` meldet einen in emergency unbekannten Vorfall nur nach, wenn
+  er **offen** ist und der Aufrufer `rmm.incident` hat; abgeschlossene Altfälle zeigen „nicht erfasst“.
+- `POST /api/rmm/incidents/:id/close` fragt vorher die offenen Fristen ab (`openDuties`). Offen →
+  409 `{ code: "open-duties", openDuties }`; mit `dutiesConfirmed: true` wird abgeschlossen,
+  Zeitleiste „Meldefristen laufen weiter“, danach `close` an emergency mit `continueDuties`.
+  emergency nicht erreichbar blockiert nicht (`dutiesUnchecked: true`).
+- Nachzug `syncClosedIncidents`: beim Start (abgeschlossen in den letzten 400 Tagen) und täglich
+  (2 Tage) werden Abschlüsse an emergency gemeldet (ohne `continueDuties`, emergency entscheidet).
+
 ## Nahtstellen Runde 3 (S1-Audit, Paket nahtstellen-r3, Migration 050)
 
 - **B1 Rückkanal schließt Hilfe-Alarme**: `alertWhereFor` sucht `help:device:<id>` jetzt unter

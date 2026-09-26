@@ -105,6 +105,25 @@ Je Eintrag „Ticket bei Befund“ (Vorgabe aus, `PUT /api/watchlist/:id/ticket-
   geht ein erneutes firing hinaus (tickets vermerkt „Schwere erhöht“).
 - Der Deep-Link im Ticket ist `…/#watchlist` und öffnet die Watchlist direkt.
 
+### Abgleich mit status, Purge und Altdatei (Feinschliff A, L-9/L-10)
+
+- **Abgleich** (`lib/status-reconcile.js`): im Stundenlauf und beim Laden der Watchlist (höchstens alle
+  5 Minuten) fragt lookup `GET status:/api/internal/monitors/states?ids=…`
+  (`CUSTOMERS_INTERNAL_SECRET`, bis 200 Kennungen je Aufruf). Fehlt ein Monitor, wird die Übernahme
+  zurückgenommen (`statusMonitorId` weg, `statusLost` mit Zeitpunkt), lookup prüft wieder selbst
+  und zeigt „Erneut nach status übernehmen“ / „Hinweis ausblenden“
+  (`POST /api/watchlist/:id/status-lost/dismiss`, Recht `lookup.watchlist`). Ist der Monitor
+  pausiert, bleibt die Verknüpfung, `statusInactiveSince` lässt lookup mitprüfen. Ist status nicht
+  erreichbar, ändert sich nichts.
+- **Heute**: `GET /api/internal/attention` (hinter der Kundenstamm-Sperre) meldet gelöschte
+  (warning) und pausierte (info) Monitore übernommener Einträge; im Modulkatalog des Kundenstamms
+  hat lookup dafür die Fähigkeit `attention`.
+- **Purge**: Kunden mit `purgedAt` im Kundenstamm (auch in sie zusammengeführte) verlieren im
+  Stundenlauf Verlauf (`history`) und Watchlist-Einträge. Ohne erreichbaren Kundenstamm wird nichts
+  gelöscht.
+- **Altdatei**: `history.json` wird 30 Tage nach der erfolgreichen Übernahme in SQLite gelöscht
+  (Merker `legacy_history_removed` in `meta`); ohne Übernahme-Merker bleibt sie liegen.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET`).

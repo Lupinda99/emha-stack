@@ -1,5 +1,7 @@
 "use strict";
 
+const { checkedByStatus } = require("./status-reconcile");
+
 // Kachel „Netzwerkanalyse“ in der Kundenakte (Tiefe-Paket lookup-go-tiefe, L-3). Der Kundenstamm
 // fragt GET /api/internal/customers/:centralId/summary (customers/lib/cockpit.js) und bekommt
 // Zeilen im Vertrag von customers/lib/console/fanout.js (label, value, url, kind, severity).
@@ -18,8 +20,9 @@ function daysLeft(e) {
 function buildCustomerSummary({ centralId, entries, stats, baseUrl, periodDays = 30 }) {
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const q = `?customer=${encodeURIComponent(centralId)}`;
-  const inStatus = entries.filter((e) => e.statusMonitorId).length;
-  const own = entries.filter((e) => !e.statusMonitorId);
+  // Ein in status pausierter Monitor zählt als eigene Prüfung (L-9, lib/status-reconcile.js).
+  const inStatus = entries.filter(checkedByStatus).length;
+  const own = entries.filter((e) => !checkedByStatus(e));
   const expiring = own.filter((e) => {
     const d = daysLeft(e);
     return e.error || (d != null && d <= 30);

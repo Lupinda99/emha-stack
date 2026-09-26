@@ -321,6 +321,12 @@ Folgestörungen: das Lösen der Folge-Markierung (`releaseConsequences`) zählt 
 außerhalb von Wartungsfenstern (`checks_raw.counted = 1`) — nach der Wartung eines Eltern-Monitors
 muss das Kind erst wieder `retries_before_down`-mal fehlschlagen.
 
+### Abgleich mit lookup (Feinschliff A, L-9)
+
+`GET /api/internal/monitors/states?ids=1,2,…` (Konsolen-Geheimnis, höchstens 200 Kennungen) liefert
+`{ items: [{ id, name, active }] }` für die noch vorhandenen Monitore. lookup erkennt daran
+gelöschte (fehlen) und pausierte (`active: false`) Monitore übernommener Watchlist-Einträge.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 | Pfad | Ohne Anmeldung | Inhalt |

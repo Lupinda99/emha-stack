@@ -44,7 +44,7 @@ test("Aufbewahrung 30 Tage: leert IP, Koordinaten, GPS, client, Verlauf, kürzt 
   assert.match(recipients, /sent_at IS NOT NULL OR status <> 'draft'/, "Entwürfe ohne Treffer bleiben");
   assert.match(visitors, /DELETE FROM visitors v .*NOT EXISTS \(SELECT 1 FROM hits h WHERE h\.visitor_id = v\.id\)/s);
   for (const c of pool.calls) assert.deepEqual(c.params, ["30"]);
-  assert.deepEqual(out, { days: 30, hits: 2, visitorsFirst: 2, visitorsLast: 2, recipients: 2, deletedHits: 0, deletedVisitors: 2 });
+  assert.deepEqual(out, { days: 30, hits: 2, visitorsFirst: 2, visitorsLast: 2, recipients: 2, deletedHits: 0, anonymizedHits: 0, deletedVisitors: 2 });
 });
 
 test("Re-Audit R3 G-R1: ohne Einstellung gilt die Vorgabe 90 Tage", async () => {
@@ -57,10 +57,13 @@ test("Re-Audit R3 G-R1: ohne Einstellung gilt die Vorgabe 90 Tage", async () => 
 test("Re-Audit R3 G-R1: Treffer ganz löschen (hit_delete_days), auch bei ausgeschaltetem Leeren", async () => {
   const pool = fakePool();
   const out = await runRetention({ pool, getSetting: settingsOf({ ip_retention_days: "0", hit_delete_days: "365" }), log: { log() {} } });
-  assert.equal(pool.calls.length, 1);
-  assert.match(pool.calls[0].sql, /DELETE FROM hits WHERE occurred_at </);
-  assert.deepEqual(pool.calls[0].params, ["365"]);
+  assert.equal(pool.calls.length, 2);
+  // G-9: zuerst Treffer MIT Conversion anonymisieren, dann nur Treffer OHNE Conversion löschen.
+  assert.match(pool.calls[0].sql, /UPDATE hits SET ip = NULL[\s\S]*visitor_id = NULL, recipient_id = NULL, token = NULL[\s\S]*EXISTS \(SELECT 1 FROM conversions/);
+  assert.match(pool.calls[1].sql, /DELETE FROM hits WHERE occurred_at <[\s\S]*AND NOT EXISTS \(SELECT 1 FROM conversions c WHERE c\.hit_id = hits\.id\)/);
+  for (const c of pool.calls) assert.deepEqual(c.params, ["365"]);
   assert.equal(out.deletedHits, 2);
+  assert.equal(out.anonymizedHits, 2);
 });
 
 test("Re-Audit R3 G-R1: schema.sql setzt 90 Tage nur für neue Installationen, Einstellungen zeigen den Hinweis", () => {
@@ -125,6 +128,51 @@ test("Re-Audit R3 G-R1: Aufbewahrung gegen echte Postgres", { skip: DB_URL ? fal
     const again = await runRetention({ pool, getSetting, log: { log() {} } });
     assert.equal(again.recipients, 0);
     assert.equal(again.hits, 0);
+  } finally {
+    await pool.end();
+  }
+});
+
+test("G-9: „Treffer ganz löschen“ bewahrt Conversions (echte Postgres)", { skip: DB_URL ? false : "GO_TEST_DATABASE_URL nicht gesetzt" }, async () => {
+  const { Pool } = require("pg");
+  const pool = new Pool({ connectionString: DB_URL });
+  try {
+    await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+    await pool.query(fs.readFileSync(path.join(__dirname, "..", "..", "schema.sql"), "utf8"));
+    await pool.query("INSERT INTO visitors (id, first_seen, last_seen) VALUES ('00000000-0000-0000-0000-000000000002', now() - interval '500 days', now() - interval '500 days')");
+    const mid = (await pool.query("INSERT INTO mailings (name, created_by) VALUES ('G9', 't') RETURNING id")).rows[0].id;
+    const rec = (await pool.query("INSERT INTO mailing_recipients (mailing_id, email, token) VALUES ($1, 'g9@kunde.de', 'tok-g9-r') RETURNING id", [mid])).rows[0].id;
+    const ins = await pool.query(
+      `INSERT INTO hits (carrier_type, carrier_id, event, occurred_at, ip, user_agent, visitor_id, recipient_id, token)
+       VALUES ('link', 7, 'click', now() - interval '400 days', '10.0.0.3', 'UA', '00000000-0000-0000-0000-000000000002', $1, 'tok-g9'),
+              ('link', 7, 'click', now() - interval '400 days', '10.0.0.4', 'UA', NULL, NULL, NULL),
+              ('link', 7, 'click', now() - interval '2 days', '10.0.0.5', 'UA', NULL, NULL, NULL)
+       RETURNING id`, [rec]
+    );
+    const [withConv, withoutConv, young] = ins.rows.map((r) => r.id);
+    await pool.query("INSERT INTO conversions (hit_id, value, label) VALUES ($1, 99, 'Kauf')", [withConv]);
+    const settings = { ip_retention_days: "0", hit_delete_days: "365" };
+    const getSetting = async (key, fallback) => settings[key] ?? fallback;
+    const out = await runRetention({ pool, getSetting, log: { log() {} } });
+    assert.equal(out.deletedHits, 1);
+    assert.equal(out.anonymizedHits, 1);
+    const ids = (await pool.query("SELECT id FROM hits ORDER BY id")).rows.map((r) => r.id);
+    assert.deepEqual(ids, [withConv, young]);
+    assert.ok(!ids.includes(withoutConv));
+    const kept = (await pool.query("SELECT * FROM hits WHERE id = $1", [withConv])).rows[0];
+    assert.equal(kept.ip, null);
+    assert.equal(kept.user_agent, null);
+    assert.equal(kept.visitor_id, null, "kein Besucher-Bezug mehr");
+    assert.equal(kept.recipient_id, null, "kein Empfänger-Bezug mehr");
+    assert.equal(kept.token, null, "kein Token mehr");
+    assert.equal(kept.carrier_id, 7, "Zuordnung zum Träger bleibt");
+    const conv = (await pool.query("SELECT * FROM conversions")).rows;
+    assert.equal(conv.length, 1, "Conversion bleibt erhalten");
+    assert.equal(conv[0].hit_id, withConv);
+    // Zweiter Lauf: nichts mehr zu tun.
+    const again = await runRetention({ pool, getSetting, log: { log() {} } });
+    assert.equal(again.deletedHits, 0);
+    assert.equal(again.anonymizedHits, 0);
   } finally {
     await pool.end();
   }

@@ -479,6 +479,12 @@ function wireOrder(panel, customerId, kind, items) {
 }
 
 // --- Kontakte ----------------------------------------------------------------------------------
+// E13: Einwilligung in „Mein Profil“ widerrufen — für Kunden geschwärzt, hier entscheiden.
+function consentRevokedHtml(c) {
+  const head = `<br><span class="status-warn">! Einwilligung widerrufen</span><br><span class="muted" style="font-size:var(--fs-xs)">für Kunden geschwärzt</span>`;
+  if (c.consent_reviewed_at) return `${head}<br><span class="status-ok" style="font-size:var(--fs-xs)">✓ geprüft</span>`;
+  return `${head}<br><span class="cluster">${c.phone || c.phone_alt ? `<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="remove-number" data-id="${c.id}">Nummer entfernen</button>` : ""}<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="done" data-id="${c.id}">Erledigt</button></span>`;
+}
 function renderContacts(panel, customer) {
   const contacts = customer.contacts;
   panel.innerHTML = `
@@ -499,7 +505,7 @@ function renderContacts(panel, customer) {
                   <td class="num">${i + 1}</td>
                   <td>${escapeHtml(c.role)}</td>
                   <td>${escapeHtml(c.name)}${c.is_primary ? ` <span class="badge badge-info">Hauptkontakt</span>` : ""}${dokuSourceLinkHtml(c)}</td>
-                  <td class="mono phone-cell">${escapeHtml(c.phone)}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}</td>
+                  <td class="mono phone-cell">${escapeHtml(c.phone || "—")}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}${c.source_username && !c.consent_revoked_at ? `<br><span class="muted" style="font-size:var(--fs-xs)">aus „Mein Profil“</span>` : ""}${c.consent_revoked_at ? consentRevokedHtml(c) : ""}</td>
                   <td>${escapeHtml(c.email || "—")}</td>
                   <td>${escapeHtml(c.availability || "—")}</td>
                   <td>${orderButtons("Kontakt", i, contacts.length)}</td>
@@ -514,6 +520,14 @@ function renderContacts(panel, customer) {
     }
   `;
   panel.querySelectorAll("#contact-new, #contact-new-empty").forEach((b) => b.addEventListener("click", () => openContactDialog(customer, null)));
+  panel.querySelectorAll("[data-consent]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const c = contacts.find((x) => x.id === Number(b.dataset.id));
+      if (b.dataset.consent === "remove-number" && !(await confirmDialog(`Nummern von „${c.name}“ entfernen? Der alte Wert bleibt im Änderungsprotokoll.`, { confirmLabel: "Nummer entfernen" }))) return;
+      await api(`/api/customers/${customer.id}/contacts/${c.id}/consent/${b.dataset.consent}`, { method: "POST" });
+      await renderCustomer(customer.id);
+    })
+  );
   panel.querySelectorAll(".edit-btn").forEach((b) => b.addEventListener("click", () => openContactDialog(customer, contacts.find((c) => c.id === Number(b.dataset.id)))));
   panel.querySelectorAll(".delete-btn").forEach((b) =>
     b.addEventListener("click", async () => {
@@ -554,6 +568,9 @@ async function wireStaffPicker(overlay) {
     const c = data.contacts[Number(select.value)];
     if (!c) return;
     const set = (id, v) => { const el = overlay.querySelector(`#${id}`); if (el) el.value = v || ""; };
+    // E13: der Kontakt merkt sich die Person — zieht sie die Einwilligung zurück, entfernt
+    // emergency die Nummern wieder.
+    overlay.dataset.sourceUsername = c.username;
     if (!overlay.querySelector("#kf-role").value.trim()) set("kf-role", "Systemhaus Bereitschaft");
     set("kf-name", c.name);
     set("kf-phone", c.telefon || c.mobil);
@@ -566,7 +583,7 @@ function openContactDialog(customer, contact) {
   const overlay = formDialog({
     title: contact ? "Kontakt bearbeiten" : "Kontakt anlegen",
     bodyHtml: `
-      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">Lädt …</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert, nicht verknüpft; die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
+      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">Lädt …</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert; zieht die Person die Zustimmung zurück, sind sie für Kunden geschwärzt und „Heute“ bittet um Prüfung. Die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
       ${field(`<label for="kf-role">${required("Rolle")}</label>`, `<input id="kf-role" list="role-list" required maxlength="80" value="${escapeHtml(contact?.role || "")}"><datalist id="role-list">${ROLE_SUGGESTIONS.map((r) => `<option value="${escapeHtml(r)}">`).join("")}</datalist>`, "Enthält die Rolle „Bereitschaft“, zählt der Kontakt als Bereitschaft.")}
       ${field(`<label for="kf-name">${required("Name")}</label>`, `<input id="kf-name" required maxlength="120" value="${escapeHtml(contact?.name || "")}">`)}
       <div class="field-row">
@@ -588,6 +605,7 @@ function openContactDialog(customer, contact) {
         availability: val(o, "kf-avail"),
         is_primary: o.querySelector("#kf-primary").checked,
       };
+      if (o.dataset.sourceUsername) body.source_username = o.dataset.sourceUsername;
       if (contact) await api(`/api/customers/${customer.id}/contacts/${contact.id}`, { method: "PUT", body });
       else await api(`/api/customers/${customer.id}/contacts`, { method: "POST", body });
       await renderCustomer(customer.id);
@@ -1092,7 +1110,7 @@ async function renderDuties(panel, customer) {
         <p class="muted" style="margin:var(--space-2) 0 var(--space-3); font-size:var(--fs-sm)">Vorfälle aus dem Vorfall-Modus der IT-Dokumentation erscheinen hier von selbst; Anruf, Phishing-Meldung oder verlorenes Notebook erfasst du direkt. Die Fristen laufen ab Kenntnisnahme.</p>
         ${inc.incidents.length === 0 ? `<p class="muted" style="margin:0">Keine Vorfälle.</p>` : `<ul class="plain-list">${inc.incidents.map((i) => `<li>
           <button type="button" class="btn btn-ghost btn-sm" data-incident="${i.id}">${escapeHtml(i.title || "Vorfall")}</button>
-          <span class="muted" style="font-size:var(--fs-xs)">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}</span><br>
+          <span class="muted" style="font-size:var(--fs-xs)">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}${i.closedAt ? ` · abgeschlossen ${fmtDateTime(i.closedAt)}${i.continueDuties ? " (Fristen laufen weiter)" : ""}` : ""}</span><br>
           ${i.summary.overdue ? `<span class="status-fail">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="status-warn">! ${i.summary.open} offen</span>` : `<span class="status-ok">✓ nichts offen</span>`}${i.summary.next ? ` <span class="muted" style="font-size:var(--fs-xs)">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
         </li>`).join("")}</ul>`}
       </section>

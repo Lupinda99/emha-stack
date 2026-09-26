@@ -401,6 +401,34 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Feinschliff A (Tiefe-Audit T1, E11), rein additiv: Lebenszyklus des Vorfalls. doku meldet den
+  // Abschluss (closed_at/closed_by). duties_continue = 1: beim Abschluss war noch eine Meldefrist
+  // offen und jemand hat bestätigt „Fristen laufen weiter“ — dann bleiben die offenen Fristen in
+  // „Heute“; sonst verschwindet der abgeschlossene Vorfall dort.
+  {
+    version: 9,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE incidents ADD COLUMN closed_at INTEGER;
+        ALTER TABLE incidents ADD COLUMN closed_by TEXT NOT NULL DEFAULT '';
+        ALTER TABLE incidents ADD COLUMN duties_continue INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
+  // Feinschliff A (E13), rein additiv: Kontakt aus „Mein Profil“ merkt die Person
+  // (source_username). consent_revoked_at = Einwilligung widerrufen (Nummern für Kunden geschwärzt,
+  // NICHT gelöscht); consent_reviewed_at = in „Heute“ als erledigt bzw. per „Nummer entfernen“
+  // bearbeitet (lib/staff-consent.js).
+  {
+    version: 10,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contacts ADD COLUMN source_username TEXT NOT NULL DEFAULT '';
+        ALTER TABLE contacts ADD COLUMN consent_revoked_at INTEGER;
+        ALTER TABLE contacts ADD COLUMN consent_reviewed_at INTEGER;
+      `);
+    },
+  },
 ];
 
 function migrate(db) {

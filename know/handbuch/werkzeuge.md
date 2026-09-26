@@ -31,7 +31,10 @@ Unter jedem passenden Ergebnis (SSL, Whois, Blacklist, E-Mail-Sicherheit, DNS, G
 dafür **In status überwachen**, nach einer Stapelprüfung **Alle nach status übernehmen**. Die
 Watchlist bietet an, ihre Einträge nach status zu übernehmen (je Kunde oder alle, immer mit
 Rückfrage). Übernommene Einträge prüft die Netzwerkanalyse nicht mehr selbst, Warnungen kommen dann
-aus dem Monitoring.
+aus dem Monitoring. Wird der Monitor dort gelöscht, übernimmt die Netzwerkanalyse die Prüfung wieder
+und zeigt „! Monitor in status gelöscht“ mit **Erneut nach status übernehmen**; ist er pausiert,
+prüft sie solange mit. Beides steht auch unter „Heute“. Endgültig gelöschte Kunden verschwinden
+samt Verlauf und Watchlist-Einträgen.
 
 # Umwandeln
 
@@ -75,7 +78,8 @@ diese Rohdaten nach **90 Tagen**: IP, Koordinaten, Geräte-Merkmale und Seitenve
 geleert, Adressen ohne Parameter gespeichert, Mailing-Empfänger pseudonymisiert (Öffnungen und
 Klicks bleiben je Mailing zählbar, aber nicht je E-Mail-Adresse). Steht die Aufbewahrung noch auf
 „unbegrenzt“, zeigen die Einstellungen einen Hinweis mit „90 Tage übernehmen“. Optional lassen
-sich Treffer nach 1 bis 3 Jahren ganz löschen.
+sich Treffer nach 1 bis 3 Jahren ganz löschen; Treffer mit Conversion bleiben dabei anonymisiert
+erhalten, damit Berichte alte Conversions weiter zählen.
 
 **Berichte**: In einer Kampagne führt **Bericht** zur Auswertung aller ihrer Links, Pixel, Bilder,
 Dateien und Websites, mit Kundenfilter in der Kampagnenliste gibt es den **Kundenbericht** über alle

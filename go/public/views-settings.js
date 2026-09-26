@@ -29,7 +29,7 @@
         <p class="muted">Leert bei älteren Treffern die rohe IP, exakte und GPS-Koordinaten, die Geräte-Merkmale des Browsers, den User-Agent und den Seitenverlauf und kürzt Herkunfts- und Seitenadressen auf Adresse ohne Parameter. Die IP-Adressen der Besucher werden geleert, Besucher ohne Treffer gelöscht. Mailing-Empfänger werden pseudonymisiert: Öffnungen und Klicks bleiben je Mailing zählbar, aber nicht mehr je E-Mail-Adresse. Land, Stadt, Provider, Browser und Betriebssystem bleiben für die Auswertung erhalten.</p>
         <label for="s-delete">Treffer ganz löschen</label>
         <select id="s-delete"${ro}>${delOpts.map(([v, l]) => `<option value="${v}" ${(s.hit_delete_days || "0") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-        <p class="muted">Löscht ältere Treffer vollständig, mit ihnen die daran hängenden Conversions — die Statistik für diesen Zeitraum fehlt danach.</p>
+        <p class="muted">Löscht ältere Treffer vollständig — die Statistik für diesen Zeitraum fehlt danach. Treffer mit Conversion bleiben anonymisiert erhalten (ohne Rohdaten, Besucher, Mailing-Empfänger und Token), damit Conversions in Statistik und Berichten weiter zählen.</p>
         <label for="s-privacy">Datenschutztext (öffentlich unter /datenschutz)</label>
         <textarea id="s-privacy" rows="8"${ro}>${esc(s.privacy_text || "")}</textarea>
         ${s.can_edit ? `<div class="create-actions"><button type="button" class="btn btn-primary" id="s-save">Speichern</button></div>` : `<p class="muted">Ändern erfordert das Recht „Einstellungen ändern“ (Einstellungen → Rollen).</p>`}

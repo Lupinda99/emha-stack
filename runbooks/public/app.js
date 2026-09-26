@@ -437,7 +437,7 @@ async function renderOverview() {
 // nächste Seite an. Auswahl für Massenaktionen bleibt über „Mehr laden“ hinweg bestehen und wird
 // bei jedem Filterwechsel geleert.
 function emptyRunsFilter() {
-  return { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "", sort: "status" };
+  return { status: "", overdue: false, customerId: "", assignee: "", templateId: "", source: "", q: "", sort: "status" };
 }
 let runsFilter = emptyRunsFilter();
 let runsSelected = new Set();
@@ -457,6 +457,7 @@ function runsParams(extra = {}) {
   if (runsFilter.customerId) params.set("customerId", runsFilter.customerId);
   if (runsFilter.assignee) params.set("assignee", runsFilter.assignee);
   if (runsFilter.templateId) params.set("templateId", runsFilter.templateId);
+  if (runsFilter.source) params.set("source", runsFilter.source);
   if (runsFilter.q) params.set("q", runsFilter.q);
   if (runsFilter.sort && runsFilter.sort !== "status") params.set("sort", runsFilter.sort);
   for (const [k, v] of Object.entries(extra)) params.set(k, String(v));
@@ -470,7 +471,7 @@ async function renderRuns() {
   if (isStale(gen)) return;
   let runs = data.runs;
   let total = data.total ?? runs.length;
-  const anyFilter = ["status", "overdue", "customerId", "assignee", "templateId", "q"].some((k) => runsFilter[k]);
+  const anyFilter = ["status", "overdue", "customerId", "assignee", "templateId", "source", "q"].some((k) => runsFilter[k]);
   const mayBulk = can("runbooks.ausfuehren");
   runsSelected = new Set([...runsSelected].filter((id) => runs.some((r) => r.id === id)));
 
@@ -488,6 +489,8 @@ async function renderRuns() {
       <select id="f-assignee" style="max-width:200px;">${selectOptions([{ value: "none", label: "Nicht zugewiesen" }, ...usersCache.map((u) => ({ value: u.username, label: u.name || u.username }))], runsFilter.assignee, { emptyLabel: "Alle Zuständigen" })}</select>
       <label class="sr-only" for="f-template">Vorlage</label>
       <select id="f-template" style="max-width:200px;">${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), runsFilter.templateId, { emptyLabel: "Alle Vorlagen" })}</select>
+      <label class="sr-only" for="f-source">Quelle</label>
+      <select id="f-source" style="max-width:220px;">${selectOptions(Object.entries(SOURCE_LABELS).map(([value, label]) => ({ value, label })), runsFilter.source, { emptyLabel: "Alle Quellen" })}</select>
       <label class="sr-only" for="f-q">Suche</label>
       <input id="f-q" type="search" placeholder="Suche …" value="${escapeHtml(runsFilter.q)}" style="max-width:200px;">
       <button type="button" class="chip" id="f-overdue" aria-pressed="${runsFilter.overdue}">! Überfällig</button>
@@ -506,12 +509,13 @@ async function renderRuns() {
     runsFilter.customerId = document.getElementById("f-customer").value;
     runsFilter.assignee = document.getElementById("f-assignee").value;
     runsFilter.templateId = document.getElementById("f-template").value;
+    runsFilter.source = document.getElementById("f-source").value;
     runsFilter.q = document.getElementById("f-q").value.trim();
     runsFilter.sort = document.getElementById("f-sort").value;
     runsSelected = new Set();
     renderRuns();
   };
-  ["f-status", "f-customer", "f-assignee", "f-template", "f-sort"].forEach((id) => document.getElementById(id).addEventListener("change", onFilter));
+  ["f-status", "f-customer", "f-assignee", "f-template", "f-source", "f-sort"].forEach((id) => document.getElementById(id).addEventListener("change", onFilter));
   let qTimer = null;
   document.getElementById("f-q").addEventListener("input", () => {
     clearTimeout(qTimer);

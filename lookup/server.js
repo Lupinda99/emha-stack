@@ -25,6 +25,7 @@ const pathDiagnosis = require("./lib/path-diagnosis");
 const { execFile } = require("child_process");
 const { BlockedTargetError, isBlockedIp, resolveTarget } = require("./lib/ssrf-guard");
 const { createStatusLink, TRANSFER_TYPES, MAX_BULK: MAX_TRANSFER_BULK } = require("./lib/status-link");
+const statusReconcile = require("./lib/status-reconcile");
 const { createHistoryDb } = require("./lib/history-db");
 const { resolveCheckCustomer } = require("./lib/check-context");
 const customerSummary = require("./lib/customer-summary");
@@ -82,6 +83,15 @@ app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
   const mergedIds = [...dir.names.keys()].filter((id) => endId(id) === centralId);
   const stats = historyDb.customerStats([centralId, ...mergedIds], Date.now() - 30 * customerSummary.DAY_MS);
   res.json(customerSummary.buildCustomerSummary({ centralId, entries, stats, baseUrl: process.env.PUBLIC_BASE_URL || `https://lookup.${DOMAIN}` }));
+});
+// „Heute“ (Console-Fan-out, L-9): übernommene Einträge, deren Monitor in status gelöscht oder
+// pausiert ist (lib/status-reconcile.js). Kunden im Papierkorb fallen weg.
+app.get("/api/internal/attention", async (req, res) => {
+  const items = statusReconcile.attentionItems(readWatchlist(), {
+    baseUrl: process.env.PUBLIC_BASE_URL || `https://lookup.${DOMAIN}`,
+    trashed: await customersProxy.trashedIds(),
+  });
+  res.json({ items });
 });
 
 // --- Interne Aufruf-Sperre ---
@@ -1423,6 +1433,9 @@ async function refreshWatchlistEntry(entry) {
 // bleiben in der Datei stehen und kommen zurück, sobald der Kunde wiederhergestellt ist. Einträge
 // inaktiver Kunden nur mit ?inactive=1; der Kundenname ist der aktuelle aus dem Kundenstamm.
 app.get("/api/watchlist", async (req, res) => {
+  // L-9: höchstens alle fünf Minuten mit status abgleichen, damit ein dort gelöschter Monitor
+  // nicht bis zum nächsten Stundenlauf als „in status überwacht“ dasteht.
+  await reconcileStatusMonitors().catch((err) => console.error("Abgleich mit status fehlgeschlagen", err));
   const entries = forList(readWatchlist(), await customersProxy.trashedIds(), await customersProxy.directory(), {
     includeInactive: req.query.inactive === "1",
   });
@@ -1609,12 +1622,31 @@ async function transferEntry(id) {
     if (!found) return;
     found.statusMonitorId = result.monitor.id;
     found.statusTransferredAt = new Date().toISOString();
+    delete found.statusLost;
+    delete found.statusInactiveSince;
     found.ticketOnFinding = false;
     if (alerts) found.ticketAlerts = alerts;
     saveWatchlist(list);
   });
   return { ok: true, monitor: result.monitor, existing: result.existing };
 }
+
+// L-9: Hinweis „Monitor in status gelöscht“ ausblenden (lookup prüft den Eintrag ohnehin wieder
+// selbst). Erneut übernehmen geht über /to-status und nimmt den Hinweis ebenfalls weg.
+app.post("/api/watchlist/:id/status-lost/dismiss", async (req, res) => {
+  const found = await ticketLock(async () => {
+    const list = readWatchlist();
+    const entry = list.find((e) => e.id === req.params.id);
+    if (!entry) return null;
+    if (entry.statusLost) {
+      delete entry.statusLost;
+      saveWatchlist(list);
+    }
+    return entry;
+  });
+  if (!found) return res.status(404).json({ error: "Nicht gefunden" });
+  res.json({ entry: found });
+});
 
 app.post("/api/watchlist/:id/to-status", async (req, res) => {
   // Recht „lookup.nach-status“ prüft die Regeltabelle (lib/permissions.js); vorher nur admins.
@@ -1713,11 +1745,57 @@ app.put("/api/watchlist/:id/ticket-rule", async (req, res) => {
 // fields are merged back per entry, so a POST/DELETE during the (minutes-long) pass survives.
 // Hintergrundläufe prüfen keine Einträge von Kunden im Papierkorb und keine, die nach status
 // übernommen sind (L-1: dort überwacht der Monitor, lookup prüft nicht doppelt).
+// L-9: ein in status PAUSIERTER Monitor zählt nicht — dann prüft lookup solange selbst mit.
 async function skipForRuns() {
   const trashed = await customersProxy.trashedIds();
-  return (entry) => isTrashed(entry, trashed) || Boolean(entry.statusMonitorId);
+  return (entry) => isTrashed(entry, trashed) || statusReconcile.checkedByStatus(entry);
 }
+
+// L-9 (Tiefe-Audit T1): Abgleich der übernommenen Einträge mit status. Gelöschte Monitore geben
+// den Eintrag an lookup zurück (mit Hinweis), pausierte lassen lookup mitprüfen. Ist status nicht
+// erreichbar, bleibt alles, wie es ist. Ohne `force` höchstens alle fünf Minuten.
+const RECONCILE_MIN_GAP_MS = 5 * 60 * 1000;
+let lastReconcileAt = 0;
+async function reconcileStatusMonitors({ force = false } = {}) {
+  if (!force && Date.now() - lastReconcileAt < RECONCILE_MIN_GAP_MS) return null;
+  lastReconcileAt = Date.now();
+  const ids = readWatchlist().filter((e) => e.statusMonitorId).map((e) => Number(e.statusMonitorId));
+  if (ids.length === 0) return null;
+  const r = await statusLink.monitorStates(ids);
+  if (!r.ok) return null;
+  const queried = new Set(ids);
+  return ticketLock(async () => {
+    const list = readWatchlist();
+    const subset = list.filter((e) => e.statusMonitorId && queried.has(Number(e.statusMonitorId)));
+    const out = statusReconcile.applyStatusStates(subset, r.states, new Date().toISOString());
+    if (out.lost || out.paused || out.resumed) {
+      saveWatchlist(list);
+      console.log(`Abgleich mit status: ${out.lost} Monitor(e) gelöscht, ${out.paused} pausiert, ${out.resumed} wieder aktiv`);
+    }
+    return out;
+  });
+}
+
+// L-10 (Tiefe-Audit T1): Kunden, die im Kundenstamm endgültig gelöscht sind (Papierkorb-Frist
+// abgelaufen), verlieren in lookup Verlauf und Watchlist-Einträge. Nur mit erreichbarem
+// Kundenstamm — ohne Antwort ist die Menge leer und nichts wird gelöscht.
+async function purgeCustomerData() {
+  const purged = await customersProxy.purgedIds();
+  if (!purged || purged.size === 0) return { history: 0, watchlist: 0 };
+  const history = historyDb.purgeCustomers(purged);
+  const watchlist = await ticketLock(async () => {
+    const list = readWatchlist();
+    const next = list.filter((e) => !(e.customerCentralId && purged.has(String(e.customerCentralId))));
+    if (next.length !== list.length) saveWatchlist(next);
+    return list.length - next.length;
+  });
+  if (history || watchlist) console.log(`Endgültig gelöschte Kunden: ${history} Verlaufseinträge und ${watchlist} Watchlist-Einträge entfernt`);
+  return { history, watchlist };
+}
+
 async function runHourlyRefresh() {
+  await purgeCustomerData().catch((err) => console.error("Kundendaten-Löschung fehlgeschlagen", err));
+  await reconcileStatusMonitors({ force: true }).catch((err) => console.error("Abgleich mit status fehlgeschlagen", err));
   watchlistMerge.runRefreshPass({ ...sslRefresh, skip: await skipForRuns() }).catch((err) => console.error("watchlist refresh failed", err));
 }
 // Erster Lauf wenige Minuten nach dem Start statt erst nach einer Stunde — sonst verschob jeder
@@ -1785,6 +1863,12 @@ const pruneHistory = () => {
     historyDb.prune();
   } catch (err) {
     console.error("Verlauf: Aufräumen fehlgeschlagen", err);
+  }
+  // L-10: Sicherung history.json 30 Tage nach der Übernahme löschen.
+  try {
+    if (historyDb.removeLegacyBackup().removed) console.log("Verlauf: Sicherung history.json 30 Tage nach der Übernahme gelöscht");
+  } catch (err) {
+    console.error("Verlauf: Sicherung history.json nicht gelöscht", err);
   }
 };
 pruneHistory();

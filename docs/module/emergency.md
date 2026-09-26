@@ -264,6 +264,28 @@ geladen — ein Eintrag von Kunde A ist über die URL von Kunde B nicht erreichb
 Änderung und ihre Protokollzeile werden in einer Transaktion geschrieben. Unbekannte `/api/*`-
 Pfade antworten mit JSON-404, kaputtes JSON mit 400 `{ error: "Ungültige Anfrage" }`.
 
+### Feinschliff A (Tiefe-Audit T1): Vorfall-Lebenszyklus, Zusammenführen, Einwilligung
+
+- **Vorfall-Abschluss (E11, Migration 9)**: `POST /api/internal/customers/:centralId/incidents/:source/:ref/close`
+  (`EMERGENCY_INCIDENT_SECRET`) mit `{ closedAt, continueDuties }` setzt `closed_at/closed_by/
+  duties_continue`; idempotent (`alreadyClosed`), legt nie an (unbekannt → 404). „Heute“ zeigt
+  abgeschlossene Vorfälle nur mit `duties_continue = 1` („Fristen laufen weiter“). Ohne
+  `continueDuties` (Nachzug aus doku) gilt: nach dem Abschluss angemeldet → 0, sonst vorsichtig 1.
+- **Zusammenführen ohne Dubletten (E12)**: `lib/merge-dedupe.js` hüllt den Adapter des
+  Kundenstamm-Abgleichs (`customers-sync.js` bleibt die unveränderte Kopie). Eine Einstufung bleibt,
+  die strengere gewinnt (NIS2 besonders wichtig > wichtig > nicht betroffen, KRITIS ja > nein, kürzere
+  Versicherungsfrist, leere Felder aus der Quelle); `handbook_meta`, Stufen (je `level`) und Pflichten
+  (je `key`) des Ziels gelten, fehlende der Quelle wandern mit, Kettenglieder der Quelle kommen hinten
+  an. Ergebnis mit alten/neuen Werten im Änderungsprotokoll des Zielkunden; eine Transaktion.
+- **Einwilligungs-Abgleich (E13, Migration 10)**: `contacts.source_username` merkt die Person aus
+  „Mein Profil“. Täglich (und 2 Minuten nach dem Start) vergleicht `runStaffConsentSync` mit
+  `profile:/api/internal/staff-contacts` und MARKIERT nur (`consent_revoked_at`; erneute Zustimmung
+  hebt auf). Markierte Kontakte sind für Kunden geschwärzt — je Kontakt-id, nicht je Nummer —
+  in Portal (Anrufliste, Alarmierungskette, PDF der Freigabe) und Handbuch-PDF. „Heute“:
+  `emergency:consent-revoked-<kontakt>`; Aktionen `POST /api/customers/:id/contacts/:cid/consent/remove-number`
+  (Nummern leeren, alter Wert im Protokoll) bzw. `…/consent/done` (`consent_reviewed_at`). Wird die
+  Nummer eines übernommenen Kontakts von Hand geändert, fällt die Verknüpfung weg.
+
 ## Notfallkarte im Kundenportal (Tiefe-Runde portal-inhalte, A5 E3)
 
 - Schalter **„Im Kundenportal zeigen"** im Freigabe-Bereich (`PUT /api/customers/:id/portal`,

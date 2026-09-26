@@ -195,3 +195,12 @@ test("Migration 10: additiv auf einem Bestand von Version 9 — Spalten mit Vorg
   const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_runs_status_due'").get();
   assert.ok(idx);
 });
+
+test("R11: Quellenfilter kennt Übungsdurchläufe aus emergency, Unbekanntes wird ignoriert", () => {
+  assert.deepEqual(RQ.SOURCES, ["manual", "schedule", "ticket", "emergency"]);
+  const e = RQ.buildRunsQuery({ source: "emergency" });
+  assert.match(e.where, /r\.source = \?/);
+  assert.ok(e.params.includes("emergency"));
+  const x = RQ.buildRunsQuery({ source: "'; DROP TABLE runs; --" });
+  assert.doesNotMatch(x.where || "", /r\.source/);
+});

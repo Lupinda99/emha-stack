@@ -9,6 +9,19 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **lookup ↔ status: Abgleich übernommener Monitore** (Feinschliff A, L-9): wird ein aus der
+  Watchlist übernommener Monitor in status gelöscht, prüft lookup den Eintrag wieder selbst und zeigt
+  „! Monitor in status gelöscht“ mit **Erneut nach status übernehmen** und **Hinweis ausblenden**;
+  ein pausierter Monitor lässt lookup solange mitprüfen („! In status pausiert“). Beides auch unter
+  „Heute“ (lookup liefert jetzt `attention`). status: `GET /api/internal/monitors/states`.
+- **emergency: Einwilligungs-Abgleich der Mitarbeiterkontakte** (E13, Migration 10 additiv): ein aus
+  „Mein Profil“ übernommener Kontakt merkt sich die Person. Zieht sie die Zustimmung zurück, markiert
+  der tägliche Abgleich den Kontakt (nichts wird überschrieben): seine Nummern sind für Kunden
+  geschwärzt (Portal, Handbuch-PDF, auch freigegebene Fassungen), „Heute“ meldet „Einwilligung
+  widerrufen — Kontakt prüfen“ mit „Nummer entfernen“ (alter Wert im Änderungsprotokoll) oder
+  „Erledigt“. Erneute Zustimmung hebt die Markierung auf; eine von Hand geänderte Nummer löst die
+  Verknüpfung.
+
 - **lookup: Kundenkontext** (Tiefe-Paket lookup-go-tiefe, L-3): Feld „Kunde“ über den Prüfungen
   (vorbelegt aus dem Shell-Kunden), Prüfungen im Verlauf mit Kunde, Verlauf und Watchlist nach Kunde
   filterbar, neue Kachel „Netzwerkanalyse“ in der Kundenakte (Watchlist, Prüfungen 30 Tage, letzte
@@ -435,6 +448,16 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **doku → emergency: Vorfall abschließen prüft offene Meldefristen** (E11): sind Fristen offen,
+  zeigt der Abschluss sie an; weiter nur nach Einschätzung oder mit „Abschließen, Fristen laufen
+  weiter“ (Zeitleiste + Audit). emergency erfährt den Abschluss (Migration 9 additiv:
+  `incidents.closed_at/closed_by/duties_continue`); abgeschlossene Vorfälle verschwinden aus „Heute“,
+  außer die Fristen laufen ausdrücklich weiter.
+- **go: „Treffer ganz löschen“ bewahrt Conversions** (G-9): Treffer mit Conversion werden nicht mehr
+  gelöscht, sondern anonymisiert (Rohdaten leer, ohne Besucher-, Empfänger- und Token-Bezug) —
+  Berichte zählen alte Conversions weiter.
+- **runbooks: Durchlaufliste filtert nach Quelle** (R11), auch „Notfallübung (Notfallhandbuch)“.
+
 - **lookup: Verlauf in SQLite** (L-2): `/data/lookup.db` statt `history.json` (einmalige
   Übernahme mit Merker in der Datenbank, `history.json` bleibt unverändert als Sicherung und für
   einen Rückfall aufs alte Image), Filter nach Host/Art/Kunde/Nutzer, Seiten,
@@ -824,6 +847,19 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **doku/emergency: Ansehen eines alten Vorfalls startete Meldefristen** (E11): die Fristen-Karte
+  meldete jeden in emergency unbekannten Vorfall nach, auch abgeschlossene und bei reinem Lesezugriff —
+  mit sofort „überfälligen“ Art.-33-/NIS2-Fristen in „Heute“. Jetzt nur offene Vorfälle und nur mit
+  „Vorfälle bearbeiten“; Altfälle zeigen „nicht erfasst“. Schon so entstandene Einträge räumt der
+  Nachzug beim Start von doku ab.
+- **emergency: Kundenzusammenführung verdoppelte Einstufung, Alarmstufen und Meldepflichten** (E12):
+  jetzt eine Einstufung, die strengere gewinnt (NIS2, KRITIS, kürzere Versicherungsfrist), fehlende
+  Stufen/Pflichten und Kettenglieder der Quelle werden übernommen, Ergebnis im Änderungsprotokoll.
+  Nebenbei: das Zusammenführen scheiterte, wenn beide Kunden Handbuch-Stammdaten hatten
+  (`handbook_meta`, Primärschlüssel).
+- **lookup: Verlauf endgültig gelöschter Kunden** (L-10) wird entfernt (samt Watchlist-Einträgen);
+  die Altdatei `history.json` wird 30 Tage nach der Übernahme in SQLite gelöscht.
+
 - **status: Folgestörung nach Wartung** (Tiefe-Audit S3): Fehlprüfungen des Kinds im Wartungsfenster
   des Eltern-Monitors zählten beim Lösen der „Folge von …“-Markierung mit; die eigene Störung wurde
   direkt nach Fensterende gemeldet, bevor das Kind neu geprüft war.
