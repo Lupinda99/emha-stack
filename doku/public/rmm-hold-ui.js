@@ -112,7 +112,7 @@ async function mountBedenkzeitCard(el, customerId) {
       <p class="muted hold-intro">
         PowerShell, CMD, Terminal, Neustart und Herunterfahren auf Servern, Skriptversionen, die bei diesem Kunden noch nie
         erfolgreich liefen, Massenaktionen über 20 Geräte, Sperren und Deinstallieren von Agenten warten ${s.holdMinutes} Minuten.
-        Alle Admins bekommen eine Nachricht, jeder Berechtigte kann abbrechen. Automatik (Zeitpläne, Patches, Checks) läuft
+        Admins und doku-Team bekommen eine Nachricht, jeder Berechtigte kann abbrechen. Automatik (Zeitpläne, Patches, Checks) läuft
         unverändert; stattdessen wartet das Anlegen oder Ändern eines riskanten Jobs. Ausschalten wirkt erst nach der Bedenkzeit.
       </p>
       <label class="switch-line"><input type="checkbox" role="switch" id="hold-switch"${s.enabled ? " checked" : ""}${s.canEdit && !s.pendingOff ? "" : " disabled"}> Bedenkzeit bei diesem Kunden</label>
@@ -123,7 +123,7 @@ async function mountBedenkzeitCard(el, customerId) {
     sw.addEventListener("change", async () => {
       const on = sw.checked;
       if (!on && !await stackDialog.confirm(
-        `Bedenkzeit ausschalten?\n\nDas wirkt erst in ${s.holdMinutes} Minuten; bis dahin werden alle Admins benachrichtigt und können es abbrechen.`,
+        `Bedenkzeit ausschalten?\n\nDas wirkt erst in ${s.holdMinutes} Minuten; bis dahin werden Admins und doku-Team benachrichtigt und können es abbrechen.`,
         { title: "Bedenkzeit", confirmLabel: "Ausschalten anfordern" })) { sw.checked = true; return; }
       sw.disabled = true;
       try {

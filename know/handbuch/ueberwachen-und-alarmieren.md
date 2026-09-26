@@ -448,7 +448,7 @@ aufgesetzt wird).
   diesem Kunden noch nie erfolgreich lief, eine Massenaktion oder ein Joblauf von Hand mit mehr als
   20 Geräten (auch „Update auf vielen Geräten installieren“), ein Update mit Neustart oder eine
   Neustart-Rückfrage an einen Server, Agent sperren, außer Betrieb nehmen oder deinstallieren. Beim Anlegen steht „wird um … ausgeführt“, alle
-  Admins bekommen eine Mail und eine Nachricht in der Glocke mit Link. In der Wartezeit steht die
+  Admins und das doku-Team (auch wer die Aktion ausgelöst hat) bekommen eine Mail und eine Nachricht in der Glocke mit Link. In der Wartezeit steht die
   Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten, auf der RMM-Übersicht
   und in der Karte beim Kunden — und jeder mit dem passenden Recht kann sie **abbrechen**. Eine
   Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,

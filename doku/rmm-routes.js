@@ -794,7 +794,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     res.status(holds.length ? 202 : 200).json({
       retired: now, skipped: ids.length - now - heldCount, heldAgents: heldCount,
       ...(holds.length ? { ...rmmHold.heldResponse(holds[0]), holdIds: holds.map((h) => h.id),
-        message: `${now ? `${now} sofort außer Betrieb. ` : ""}${heldCount} ${heldCount === 1 ? "Agent wartet" : "Agenten warten"} in der Bedenkzeit bis ${rmmHold.berlinTime(holds[0].hold_until)} Uhr; alle Admins sind benachrichtigt.` } : {}),
+        message: `${now ? `${now} sofort außer Betrieb. ` : ""}${heldCount} ${heldCount === 1 ? "Agent wartet" : "Agenten warten"} in der Bedenkzeit bis ${rmmHold.berlinTime(holds[0].hold_until)} Uhr; Admins und doku-Team sind benachrichtigt.` } : {}),
     });
   });
 

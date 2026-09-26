@@ -212,7 +212,7 @@ if (!enabled) {
     const out3 = await reboot(a);
     assert.equal((await out3.notice).ok, true);
     const last = notices[notices.length - 1];
-    assert.deepEqual(last.recipients, { groups: ["admins"] });
+    assert.deepEqual(last.recipients, { groups: ["admins", "tool-doku"] });
     assert.equal(last.event, "doku.rmm_hold");
     assert.match(last.text, /Mailfehler GmbH/);
     assert.match(last.text, new RegExp(a.hostname));

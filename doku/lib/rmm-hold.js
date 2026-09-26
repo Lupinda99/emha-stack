@@ -192,7 +192,7 @@ function heldResponse(hold, extra = {}) {
   const minutes = Math.max(1, Math.round((new Date(hold.hold_until) - Date.now()) / 60000));
   return {
     held: true, holdId: hold.id, holdUntil: hold.hold_until, holdMinutes: minutes,
-    message: `Bedenkzeit: wird um ${berlinTime(hold.hold_until)} Uhr ausgeführt (in ${minutes} min), falls niemand abbricht. Alle Admins sind benachrichtigt.`,
+    message: `Bedenkzeit: wird um ${berlinTime(hold.hold_until)} Uhr ausgeführt (in ${minutes} min), falls niemand abbricht. Admins und doku-Team sind benachrichtigt.`,
     ...extra,
   };
 }
@@ -244,8 +244,9 @@ async function announce(db, hold, { logAudit = state.logAudit, minutes = holdMin
   return { hold, notice };
 }
 
-// Benachrichtigung an alle Admins über den zentralen Weg (settings /api/internal/notify, Ereignis
-// doku.rmm_hold). Fail-closed: ein Fehlschlag steht nur in notify_error — der Antrag bleibt
+// Benachrichtigung an Admins und das doku-Team über den zentralen Weg (settings /api/internal/notify,
+// Ereignis doku.rmm_hold). Nicht nur „admins": die Gruppe ist im Ein-Personen-Betrieb leer (das
+// Tageskonto ist bewusst kein Admin), und die Meldung muss den erreichen, der abbrechen kann. Fail-closed: ein Fehlschlag steht nur in notify_error — der Antrag bleibt
 // gehalten und läuft trotzdem erst nach hold_until.
 async function notifyAdmins(db, hold) {
   try {
@@ -270,7 +271,7 @@ async function notifyAdmins(db, hold) {
     ].join("\n");
     const r = await notify({
       app: "doku", event: "doku.rmm_hold", actor: hold.requested_by,
-      recipients: { groups: ["admins"] },
+      recipients: { groups: ["admins", "tool-doku"] },
       subject: `Bedenkzeit: ${hold.summary}${names.customer_name ? ` (${names.customer_name})` : ""}`.slice(0, 200),
       text, url: link, dedupeKey: `rmm-hold-${hold.id}`,
     });
