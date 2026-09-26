@@ -51,7 +51,14 @@ Aus einem Ticket geht es direkt: Karte „Hilfen“ → **„Datei sicher teilen
 **Neue Datei-Anfrage**: Titel und ein Hinweistext für den Kunden („Bitte die Rechnungen als PDF
 hochladen“), Gültigkeit, optional Passwort. Der Kunde lädt über den Link hoch. Was ankommt, steht
 in **Heute** auf der Übersicht und im **Posteingang** der Glocke; mit „Bei Upload benachrichtigen“
-kommt zusätzlich eine Mail. Ungesehene Eingänge gelten nach 4 Stunden als fällig. Freigaben findest
+kommt zusätzlich eine Mail. Ungesehene Eingänge gelten nach 4 Stunden als fällig.
+Eingegangene Dateien lädst du in der aufgeklappten Anfrage über den Pfeil neben der Datei herunter;
+danach gilt sie als gesehen. Eine gesperrte oder abgelaufene Anfrage nimmt auch angefangene Uploads
+nicht mehr an.
+
+Unter **Protokoll** in jeder Freigabe steht, wann was heruntergeladen oder hochgeladen wurde und
+wann jemand ein falsches Passwort eingegeben hat — mit gekürzter IP-Adresse und Browser. Das ist
+der Nachweis, wenn ein Kunde fragt, ob die Datei angekommen ist. Freigaben findest
 du auch über die Suche (Strg+K) nach Titel, Dateiname, Kunde oder Ticketnummer.
 
 # Was der Kunde sieht

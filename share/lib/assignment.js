@@ -31,7 +31,11 @@ function sanitizeAssignment(body) {
   const ticket = body && body.ticket;
   if (ticket && typeof ticket === "object") {
     const number = ticket.number != null ? String(ticket.number).trim().slice(0, TICKET_NUMBER_MAX) : "";
-    const url = typeof ticket.url === "string" ? ticket.url.trim().slice(0, TICKET_URL_MAX) : "";
+    // Nur http(s): die URL landet als href in der Mitarbeiter-Liste und kommt u. a. aus dem
+    // Query-Parameter ?prefillTicketUrl= — ein "javascript:"-Link wäre sonst ein gespeicherter
+    // Klick-Angriff (CSP fängt ihn heute ab, verlassen sollte sich darauf niemand).
+    const rawUrl = typeof ticket.url === "string" ? ticket.url.trim().slice(0, TICKET_URL_MAX) : "";
+    const url = /^https?:\/\/[^\s]+$/i.test(rawUrl) ? rawUrl : "";
     if (number) {
       out.ticketNumber = number;
       out.ticketUrl = url || null;

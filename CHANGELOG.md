@@ -9,6 +9,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **share: eingegangene Dateien intern herunterladen und Protokoll je Freigabe** (Härtung Welle 2):
+  Download-Knopf an jeder Datei (auch Kunden-Eingänge, die sich bisher nirgends abholen liessen),
+  immer als Anhang in CSP-Sandbox, markiert als gesehen. „Protokoll" zeigt Downloads, Eingänge und
+  falsche Passwörter mit gekürzter IP und Browserfamilie (höchstens 200 Einträge).
 - **labels: Rechte-Katalog** (Re-Audit R4, Paket labels-1; Nutzerbefund: labels kannte bisher nur
   App-Zugang/Admin): `labels.drucken` (Etiketten erzeugen/drucken, CSV einlesen) und
   `labels.vorlagen` (Vorlagen anlegen, ändern, löschen, im-/exportieren), beide ohne Rolle an —
@@ -866,6 +870,12 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **share: Härtung öffentlicher Pfade** (Welle 2): gesperrte/abgelaufene Anfragen nehmen über
+  angefangene Sitzungen keine Dateien mehr an; `maxFiles`/`maxTotalSize` und der Gesamtspeicher
+  zählen parallel gestartete Uploads mit (angekündigte Größe); Vorschau nur bei passenden Kopfbytes,
+  Bilder/Text in CSP-Sandbox; Rate-Limit nicht mehr per gefälschtem `X-Forwarded-For` umgehbar
+  (`trust proxy` nur localhost/privat); Ticket-URLs nur `http(s)`; verwaiste Teildateien in
+  `tmp/` werden aufgeräumt.
 - **doku: Unterressourcen von Kunden im Papierkorb per ID erreichbar** (Härtung 2026-09-26): die
   Papierkorb-Sperre kannte nur einen Teil der ID-Routen — Dokumentfassungen, Tags, Verbindungen,
   Alarme, Befehle, Dateiübertragungen, Enrollment-Profile u. a. gingen an einem gelöschten Kunden

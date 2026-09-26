@@ -291,15 +291,48 @@ function renderShareCard(s) {
 const ICON_LOCK = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`;
 const ICON_TRASH = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
 
+const ICON_DOWNLOAD = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
+
+// Download- und Eingangsprotokoll (A7 P2, Härtung Welle 2): eingeklappt, neueste zuerst. IP ist
+// serverseitig schon gekürzt, vom Browser nur die Familie. Status nie nur per Farbe — jede Zeile
+// nennt die Art im Klartext.
+const EVENT_LABELS = {
+  download: "Heruntergeladen",
+  zip: "Alles als ZIP geladen",
+  aborted: "Download vor dem Start abgebrochen",
+  upload: "Datei eingegangen",
+  "staff-upload": "Datei hinzugefügt",
+  "staff-download": "Intern heruntergeladen",
+  "unlock-fail": "Falsches Passwort",
+  locked: "Gesperrt nach zu vielen Fehlversuchen",
+};
+function renderEventLog(s) {
+  const events = s.events || [];
+  if (!events.length) return "";
+  const rows = events
+    .map((e) => {
+      const when = new Date(e.at).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+      const detail = [e.file ? escapeHtml(e.file) : "", e.count ? `${e.count} Datei(en)` : "", e.by ? `von ${escapeHtml(e.by)}` : "", e.ip ? escapeHtml(e.ip) : "", e.ua ? escapeHtml(e.ua) : ""].filter(Boolean).join(" · ");
+      return `<li><span class="muted">${when}</span> — ${escapeHtml(EVENT_LABELS[e.type] || e.type)}${detail ? ` <span class="muted">(${detail})</span>` : ""}</li>`;
+    })
+    .join("");
+  return `<details class="fold share-log"><summary>Protokoll <span class="fold-count">${events.length}</span></summary><ul class="fold-body share-log-list">${rows}</ul></details>`;
+}
+
 function renderShareDetail(s) {
   const filesHtml = s.files
     .map(
       (f) => `
     <div class="file-row-manage" data-file-id="${f.id}">
       <span class="file-row-name">${!f.seen ? '<span class="new-dot" aria-hidden="true"></span>' : ""}${escapeHtml(f.filename)} <span class="muted">(${formatSize(f.size)})</span>${f.uploaderName ? ` · von ${escapeHtml(f.uploaderName)}` : ""}</span>
-      <span class="file-row-actions" ${s.canManage === false ? "hidden" : ""}>
-        ${!f.seen ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-mark-seen="${f.id}">Gesehen</button>` : ""}
-        <button type="button" class="icon-btn-sm" data-perm="share.loeschen" data-delete-file="${f.id}" aria-label="Datei löschen">${ICON_TRASH}</button>
+      <span class="file-row-actions">
+        <a class="icon-btn-sm" href="/api/shares/${s.id}/files/${f.id}" download data-download aria-label="${escapeHtml(f.filename)} herunterladen" title="Herunterladen">${ICON_DOWNLOAD}</a>
+        ${
+          s.canManage === false
+            ? ""
+            : `${!f.seen ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-mark-seen="${f.id}">Gesehen</button>` : ""}
+        <button type="button" class="icon-btn-sm" data-perm="share.loeschen" data-delete-file="${f.id}" aria-label="Datei löschen">${ICON_TRASH}</button>`
+        }
       </span>
     </div>`
     )
@@ -331,6 +364,7 @@ function renderShareDetail(s) {
           : ""
       }
       <div class="file-list-manage">${filesHtml}</div>
+      ${renderEventLog(s)}
       ${s.canManage === false ? `<p class="muted">Freigabe von ${escapeHtml(s.createdBy || "jemand anderem")} — ändern kann sie nur der Ersteller oder wer das Recht „Freigaben anderer ändern und löschen“ hat.</p>` : ""}
       <div class="detail-actions" ${s.canManage === false ? "hidden" : ""}>
         ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-extend="${s.id}">+24 Std.</button>` : ""}
@@ -646,6 +680,8 @@ function wireListEvents(el) {
       runShareAction(() => apiFetch(`/api/shares/${card.dataset.id}/files/${btn.dataset.deleteFile}`, { method: "DELETE" }));
     })
   );
+  // Herunterladen markiert die Datei serverseitig als gesehen; die Liste kurz danach neu laden.
+  el.querySelectorAll("[data-download]").forEach((a) => a.addEventListener("click", () => setTimeout(() => loadShares().catch(() => {}), 1500)));
   el.querySelectorAll("[data-mark-seen]").forEach((btn) =>
     btn.addEventListener("click", () => {
       const card = btn.closest(".share-item");
