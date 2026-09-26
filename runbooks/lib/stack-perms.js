@@ -97,12 +97,15 @@ const CATALOG = [
     groups: [
       {
         label: "Dokumentation",
+        // Passwörter sehen/ändern und Gesamtexport sind seit 2026-09-26 KEIN Standard mehr
+        // (Gutachten, Befund 2): wer ohne Rolle in doku landet, sieht keine Zugangsdaten. Techniker
+        // und Werkstatt bekommen sie über ihre Vorlage (settings/lib/roles.js).
         perms: [
           { key: "doku.write", label: "Dokumentation bearbeiten", hint: "Aus: nur lesen", standard: true },
-          { key: "doku.secrets", label: "Passwörter und Zugangsdaten sehen", hint: "Auch Anhänge von Zugängen und das Notfallblatt mit Passwörtern", standard: true },
-          { key: "doku.secrets-edit", label: "Passwörter ändern", standard: true },
+          { key: "doku.secrets", label: "Passwörter und Zugangsdaten sehen", hint: "Auch Anhänge von Zugängen und das Notfallblatt mit Passwörtern", standard: false },
+          { key: "doku.secrets-edit", label: "Passwörter ändern", standard: false },
           { key: "doku.delete", label: "Einträge in den Papierkorb legen", standard: true },
-          { key: "doku.export", label: "Alles exportieren (ZIP)", standard: true },
+          { key: "doku.export", label: "Alles exportieren (ZIP)", standard: false },
           { key: "doku.m365", label: "Microsoft 365 abgleichen", hint: "Abgleich starten und Vorschläge übernehmen oder ignorieren; Ansehen geht ohne dieses Recht", standard: true },
         ],
       },

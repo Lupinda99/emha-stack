@@ -100,9 +100,11 @@
 # X-Internal-Auth fliegen ganz raus, der Treffer-Token von go (?_gk=) wird ersetzt, ebenso das
 # Login-Token der Fernsteuerung (?login=) und die Relay-Cookies von MeshCentral (?auth=, ?rauth=),
 # auch im Referer.
-# BEWUSST NICHT gefiltert sind Tokens im PFAD (share /d/<token>, pass /s/<id>, know /share/<token>)
-# — ohne sie ist das Protokoll für genau die öffentlichen Pfade wertlos, um die es hier geht.
-# Die Datei ist deshalb selbst schützenswert: sie liegt nur im Volume, nur root kommt heran.
+# Tokens im PFAD der öffentlichen Links (share /d/ /u/, pass /s/, know /share/, tickets /f/ /t/,
+# status /h/ /p/) werden seit 2026-09-26 auf ihre ersten 4 Zeichen gekürzt (Gutachten, Befund 3):
+# genug, um Zeilen einem Link zuzuordnen, aber kein Zugangsmittel mehr. Vorher standen sie
+# vollständig im Protokoll — wer Log-Volume oder Backup las, konnte jeden Link bis zum Ablauf öffnen.
+# Die Datei bleibt trotzdem schützenswert (IPs, Pfade): sie liegt nur im Volume, nur root kommt heran.
 (accesslog) {
 	log {
 		output file /var/log/caddy/access.log {
@@ -116,20 +118,17 @@
 				request>headers>Cookie delete
 				request>headers>Authorization delete
 				request>headers>X-Internal-Auth delete
-				# Die Dateien der MeshCentral-Seite tragen deren Adresse (mit ?login=) als Referer.
-				request>headers>Referer regexp "([?&](login|auth|rauth|rd)=)[^&]*" "${1}REDACTED"
+				# Die Dateien der MeshCentral-Seite tragen deren Adresse (mit ?login=) als Referer, die
+				# Unterressourcen einer öffentlichen Linkseite deren Pfad-Token.
+				request>headers>Referer regexp "(://[^/]+/(?:d|u|s|share|f|t|h|p)/[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+|([?&](?:login|auth|rauth|rd)=)[^&#]*" "${1}${2}***"
 				# ... und eine Weiterleitung von MeshCentral nimmt die Query mit.
 				resp_headers>Location regexp "([?&](login|auth|rauth|rd)=)[^&]*" "${1}REDACTED"
-				request>uri query {
-					replace _gk REDACTED
-					# Fernsteuerung (remote.<domain>): Login-Token aus doku und die Sitzungscookies
-					# der MeshCentral-Relays.
-					replace login REDACTED
-					replace auth REDACTED
-					replace rauth REDACTED
-					# Authentik-Umweg ohne Proxy-Sitzung: rd= trägt die Zieladresse samt ?login= URL-kodiert.
-					replace rd REDACTED
-				}
+				# Ein regexp statt `query` + regexp: Caddy kennt keinen Filter, der zwei Filter auf dasselbe
+				# Feld kettet. Links der Alternative das Pfad-Token (nur ab Pfadanfang), rechts die
+				# Query-Schlüssel: _gk (Treffer-Token von go), login/auth/rauth (Fernsteuerung: Login-Token aus
+				# doku, Sitzungscookies der MeshCentral-Relays), rd (Authentik-Umweg ohne Proxy-Sitzung, trägt
+				# die Zieladresse samt ?login= URL-kodiert).
+				request>uri regexp "^(/(?:d|u|s|share|f|t|h|p)/[A-Za-z0-9_-]{4})[A-Za-z0-9_-]+|([?&](?:_gk|login|auth|rauth|rd)=)[^&#]*" "${1}${2}***"
 			}
 		}
 	}

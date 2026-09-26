@@ -37,13 +37,34 @@ settings). Nach einer Rotation den alten Schlüssel mindestens so lange in
 - **Monatlich am 1. um 04:00**: `scripts/backup-restore-test.sh`, Protokoll
   `/var/log/stack-restore-test.log`.
 
-### Offen: Off-Site
+### Off-Site (seit 2026-09-26)
 
-**Alle Kopien liegen bis heute auf demselben VPS.** Ein Totalverlust des Servers (Ausfall,
-Kompromittierung, versehentliche Kündigung) bedeutet Totalverlust der Daten. Das ist die einzige
-offene Lücke in diesem Dokument und wartet auf eine Entscheidung über das Ziel — Empfehlung
-Hetzner Storage Box mit aktivierten Snapshots, weil die auch eine Ransomware-Löschung überleben
-(Kap. 159 verlangt eine gegen Löschung geschützte Kopie).
+Ein Rechner außerhalb des VPS holt das jüngste Nachtbackup ab (Pull) — anfangs der Windows-PC des
+Betreibers; später besser zusätzlich eine Storage Box mit Snapshots oder ein zweiter Server.
+Ablauf und Regeln stehen im Kopf von `scripts/backup-offsite.sh`, kurz:
+
+- Der VPS verschlüsselt mit einem **öffentlichen** GPG-Schlüssel (`/opt/backups/.offsite/recipient.asc`).
+  Privater Schlüssel und Passphrase liegen nur beim Betreiber (Passwortmanager + Offline-Kopie) —
+  weder der VPS noch der Abholrechner können die Kopie allein entschlüsseln.
+- Der Abholschlüssel steht in `/root/.ssh/authorized_keys` mit `restrict,command="…/backup-offsite.sh"`:
+  er kann nur `prepare`, `get <name>` und `confirm <name> <sha256>`, keine Shell.
+- Der VPS kann abgeholte Kopien weder löschen noch ändern (Schutz gegen Ransomware/Übernahme).
+- Überwachung: der Abholer pingt nach bestätigter Abholung einen Heartbeat-Monitor in status;
+  `backup.sh` schreibt zusätzlich eine WARNUNG ins Protokoll, wenn die letzte bestätigte Abholung
+  (`/opt/backups/.offsite/last-confirmed`) älter als 3 Tage ist.
+
+Windows-Abholer: `%USERPROFILE%\emha-backups\pull-backup.ps1`, geplante Aufgabe
+„emha Offsite-Backup" (täglich und bei Anmeldung, holt nach, wenn der PC aus war), 30 Tage
+Aufbewahrung, Protokoll `pull.log` daneben.
+
+Wiederherstellen aus der Off-Site-Kopie (auf einem Rechner mit dem privaten Schlüssel):
+
+```bash
+gpg --import emha-offsite-private.asc               # einmalig, fragt nach der Passphrase
+gpg --decrypt 20260926-031501.tar.gpg | tar -xf -   # ergibt den Ordner wie unter /opt/backups
+```
+
+Danach weiter wie unten („Wiederherstellung: kompletter Server").
 
 ## RPO und RTO
 

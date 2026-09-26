@@ -7,7 +7,9 @@
 # encrypted customer credential in doku becomes permanently undecryptable even with a perfect
 # DB restore). This protects against data mistakes (bad migration, accidental delete, app bug,
 # total VPS loss) on this VPS; it is NOT yet off-site — that's a separate, deliberately deferred
-# step (target TBD, see docs/betrieb/backup.md).
+# step (target TBD, see docs/betrieb/backup.md). Seit 2026-09-26 holt ein Rechner außerhalb die
+# Nachtbackups verschlüsselt ab (scripts/backup-offsite.sh); unten steht eine Warnung im Protokoll,
+# wenn das länger als OFFSITE_MAX_DAYS nicht mehr gelungen ist.
 #
 # What is backed up is defined in scripts/backup-scope.sh, which scripts/backup-restore-test.sh
 # reads as well and checks back against the running cluster once a month.
@@ -100,4 +102,19 @@ chmod 600 "$DEST/stack-config.tar.gz"
 
 find "$BACKUP_ROOT" -maxdepth 1 -mindepth 1 -type d -name '[0-9]*-[0-9]*' -mtime +"$RETENTION_DAYS" -exec rm -rf {} +
 
+# Fertig-Marke für scripts/backup-offsite.sh: nur vollständige Stände gehen nach außen.
+touch "$DEST/.complete"
 echo "$(date -Iseconds) backup complete: $DEST ($(du -sh "$DEST" | cut -f1))"
+
+# Off-Site-Abholung (scripts/backup-offsite.sh) überwachen. Der Abholer pingt zusätzlich einen
+# Heartbeat-Monitor in status — dort kommt der Alarm her; diese Zeile ist die Spur im Protokoll.
+# Erst prüfen, wenn Off-Site eingerichtet ist (Empfängerschlüssel vorhanden).
+OFFSITE_MAX_DAYS=3
+if [ -f "$BACKUP_ROOT/.offsite/recipient.asc" ]; then
+  MARKER="$BACKUP_ROOT/.offsite/last-confirmed"
+  if [ ! -s "$MARKER" ]; then
+    echo "$(date -Iseconds) WARNUNG: noch keine Off-Site-Kopie bestätigt"
+  elif [ $(( ( $(date +%s) - $(stat -c %Y "$MARKER") ) / 86400 )) -ge "$OFFSITE_MAX_DAYS" ]; then
+    echo "$(date -Iseconds) WARNUNG: letzte Off-Site-Kopie älter als $OFFSITE_MAX_DAYS Tage: $(cat "$MARKER")"
+  fi
+fi

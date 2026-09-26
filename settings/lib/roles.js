@@ -49,7 +49,9 @@ const without = (keys, ...drop) => keys.filter((k) => !drop.includes(k));
 // Techniker arbeiten auch in status, lookup und runbooks über den Standard hinaus (Rechte-Katalog
 // 2026-09-26): Alarme quittieren, Monitore, Wartungsfenster, Monitore aus lookup übernehmen,
 // Protokoll der Automatisierung.
-const TECH_EXTRA = ["status.quittieren", "status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll", "customers.export"];
+// Seit 2026-09-26 nicht mehr im Standard (Katalog): Techniker und Werkstatt brauchen sie weiter.
+const DOKU_SECRETS = ["doku.secrets", "doku.secrets-edit"];
+const TECH_EXTRA = ["doku.export", ...DOKU_SECRETS, "status.quittieren", "status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll", "customers.export"];
 const TEMPLATES = [
   {
     name: "Techniker",
@@ -67,7 +69,7 @@ const TEMPLATES = [
   {
     name: "Werkstatt",
     description: "Tickets und Zeiten, ohne Abrechnung und Preise; Dokumentation bearbeiten.",
-    permissions: without([...STD], "abrechnung.sehen", "abrechnung.export", "preise.sehen", "vertraege.verwalten", "doku.export", "know.exportieren"),
+    permissions: [...without([...STD], "abrechnung.sehen", "abrechnung.export", "preise.sehen", "vertraege.verwalten", "know.exportieren"), ...DOKU_SECRETS],
   },
   {
     name: "Buchhaltung",

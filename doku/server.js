@@ -6664,37 +6664,42 @@ async function searchKnow(question, askedBy) {
 // request about a *different* customer and decline it rather than silently act on stale/no data).
 // Falls back to the full topology when no scope is given (e.g. asked from the customer-list page,
 // where the request might reasonably be about any customer).
+// Ohne Kundenbezug (Gutachten 2026-09-26, Befund 4) gehen nur die Kundennamen an die API, keine
+// Schränke, Geräte, Ports oder Verbindungen: vorher las ein Aufruf ohne customerId die Topologie
+// ALLER Kunden und schickte sie mit — mehr Kundendaten nach außen, als eine Frage je braucht.
+// Der Assistent fragt dann nach dem Kunden; mit geöffnetem Kunden gilt der Filter unten.
 async function buildAssistantContext(scopeCustomerId) {
   const scoped = Number.isInteger(scopeCustomerId) && scopeCustomerId > 0;
+  if (!scoped) {
+    const { rows } = await pool.query(`SELECT id, name FROM customers WHERE deleted_at IS NULL ORDER BY name`);
+    return (
+      rows.map((c) => `Kunde "${c.name}" (customer_id=${c.id})\n`).join("") +
+      "\nKEIN KUNDE GEÖFFNET: Schränke, Geräte, Ports und Verbindungen werden nur mit Kundenbezug mitgeschickt. " +
+      "Braucht die Anfrage sie, antworte mit understood=false und bitte darum, zuerst den Kunden zu öffnen.\n"
+    );
+  }
+  const id = [scopeCustomerId];
   const [customers, racks, devices, ports, connections] = await Promise.all([
-    pool.query(`SELECT id, name FROM customers WHERE deleted_at IS NULL ORDER BY name`),
-    scoped
-      ? pool.query(`SELECT id, customer_id, name, height_u FROM racks WHERE customer_id = $1 ORDER BY name`, [scopeCustomerId])
-      : pool.query(`SELECT id, customer_id, name, height_u FROM racks ORDER BY customer_id, name`),
-    scoped
-      ? pool.query(
-          `SELECT d.id, d.rack_id, d.name, d.type, d.position_u, d.height_u
-           FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u`,
-          [scopeCustomerId]
-        )
-      : pool.query(`SELECT id, rack_id, name, type, position_u, height_u FROM devices ORDER BY rack_id, position_u`),
-    scoped
-      ? pool.query(
-          `SELECT p.id, p.device_id, p.port_number, p.kind
-           FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
-           WHERE r.customer_id = $1 ORDER BY p.device_id, p.kind, p.port_number`,
-          [scopeCustomerId]
-        )
-      : pool.query(`SELECT id, device_id, port_number, kind FROM ports ORDER BY device_id, kind, port_number`),
-    scoped
-      ? pool.query(
-          `SELECT c.id, c.port_a_id, c.port_b_id, c.vlan
-           FROM connections c
-           JOIN ports pa ON pa.id = c.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
-           WHERE ra.customer_id = $1`,
-          [scopeCustomerId]
-        )
-      : pool.query(`SELECT id, port_a_id, port_b_id, vlan FROM connections`),
+    pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL`, id),
+    pool.query(`SELECT id, customer_id, name, height_u FROM racks WHERE customer_id = $1 ORDER BY name`, id),
+    pool.query(
+      `SELECT d.id, d.rack_id, d.name, d.type, d.position_u, d.height_u
+       FROM devices d JOIN racks r ON r.id = d.rack_id WHERE r.customer_id = $1 ORDER BY d.rack_id, d.position_u`,
+      id
+    ),
+    pool.query(
+      `SELECT p.id, p.device_id, p.port_number, p.kind
+       FROM ports p JOIN devices d ON d.id = p.device_id JOIN racks r ON r.id = d.rack_id
+       WHERE r.customer_id = $1 ORDER BY p.device_id, p.kind, p.port_number`,
+      id
+    ),
+    pool.query(
+      `SELECT c.id, c.port_a_id, c.port_b_id, c.vlan
+       FROM connections c
+       JOIN ports pa ON pa.id = c.port_a_id JOIN devices da ON da.id = pa.device_id JOIN racks ra ON ra.id = da.rack_id
+       WHERE ra.customer_id = $1`,
+      id
+    ),
   ]);
   const connectedPortIds = new Set();
   connections.rows.forEach((c) => {
@@ -6808,8 +6813,8 @@ app.post("/api/assistant/interpret", rateLimit.perUser(15, "assistant", currentU
   try {
     // The host page (doku's own app.js) sends which customer/rack the user is currently looking
     // at, if any — only a bare integer id is trusted from it, and buildAssistantContext filters via
-    // a parameterized WHERE, so a garbage/forged value just falls back to "no scope" rather than
-    // being usable to probe anything.
+    // a parameterized WHERE, so a garbage/forged value just falls back to "no scope" (= customer
+    // names only, no topology) rather than being usable to probe anything.
     const pageContext = req.body.pageContext || {};
     const rawCustomerId = pageContext.customerId;
     let scopeCustomerId = Number.isInteger(rawCustomerId) ? rawCustomerId : parseInt(rawCustomerId, 10);
