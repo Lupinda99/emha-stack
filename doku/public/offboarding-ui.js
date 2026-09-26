@@ -38,9 +38,10 @@ async function renderOffboarding(query) {
     return;
   }
   const user = (query && query.get("user")) || "";
-  if (!user) return renderOffboardingPick();
+  const email = (query && query.get("email")) || "";
+  if (!user && !email) return renderOffboardingPick();
   view.innerHTML = loadingHtml("Sammelt, was an dieser Person hängt …");
-  const d = await api(`/api/offboarding/person?user=${encodeURIComponent(user)}`);
+  const d = await api(`/api/offboarding/person?user=${encodeURIComponent(user)}&email=${encodeURIComponent(email)}`);
   const p = d.person;
   const who = p.name || p.username || p.email;
   const account = p.active === false ? obBadge("ok", "in Authentik deaktiviert")
@@ -90,7 +91,7 @@ async function renderOffboarding(query) {
       <h2>4. Alarmregeln und Bereitschaft</h2>
       ${d.rules.length ? `<p class="muted">Regeln, die er angelegt hat oder die an seine Adresse gehen. Ein ntfy-Thema oder Webhook von ihm kann auf ein privates Gerät zeigen.</p>` : obEmpty("Keine Alarmregeln von ihm oder an ihn.")}
       ${obTable("rules", "Alarmregeln", ["Regel", "Kunde", "Kanal", "Empfänger", "Zustand"], d.rules.map((r) => ({
-        id: r.id, cells: [escapeHtml(r.name), escapeHtml(r.customer), escapeHtml(r.channel), `${escapeHtml(r.recipients || "—")}${r.matchesRecipient ? ` ${obBadge("warn", "seine Adresse")}` : ""}${r.reviewRecipient ? ` ${obBadge("warn", "Empfänger prüfen")}` : ""}`, r.enabled ? obBadge("warn", "aktiv") : obBadge("info", "aus")],
+        id: r.id, cells: [escapeHtml(r.name), escapeHtml(r.customer), escapeHtml(r.channel), `${escapeHtml(r.recipients || "—")}${r.matchesRecipient ? `<br>${obBadge("warn", "seine Adresse")}` : ""}${r.reviewRecipient ? `<br>${obBadge("warn", "Empfänger prüfen")}` : ""}`, r.enabled ? obBadge("warn", "aktiv") : obBadge("info", "aus")],
       })))}
       ${d.rules.length ? `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="rules:replace">Seine Adresse ersetzen …</button><button type="button" class="btn btn-secondary" data-ob-act="rules:disable">Ausgewählte abschalten</button></div>` : ""}
     </section>
@@ -113,7 +114,7 @@ async function renderOffboarding(query) {
       <p class="muted">In den letzten ${s.days} Tagen aufgedeckt oder kopiert (Änderungsverlauf). Markierte zeigen in der Doku „Rotieren empfohlen“, bis ein neuer Wert gespeichert ist.</p>
       ${s.records.length ? obTable("secrets", "Aufgedeckte Kennwörter", ["Datensatz", "Kunde", "wie oft", "zuletzt", "Zustand"], s.records.map((r) => ({
         id: `${r.table}:${r.recordId}`, cells: [`${escapeHtml(r.label)} „${escapeHtml(r.name)}“`, escapeHtml(r.customer || "—"), String(r.count), escapeHtml(obDate(r.lastAt)), r.flagged ? obBadge("warn", "rotieren empfohlen") : obBadge("info", "nicht markiert")],
-      }))) + `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-primary" data-ob-act="secrets">Ausgewählte als „rotieren empfohlen“ markieren</button></div>` : obEmpty("Keine Kennwörter aus der Doku aufgedeckt.")}
+      }))) + `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-primary" data-ob-act="secrets">„Rotieren empfohlen“ markieren</button></div>` : obEmpty("Keine Kennwörter aus der Doku aufgedeckt.")}
       <h3>LAPS und BitLocker</h3>
       ${s.devices.length ? obTable("laps", "Aufgedeckte Geräte-Geheimnisse", ["Gerät", "Kunde", "Art", "zuletzt", "LAPS neu setzen"], s.devices.map((x) => ({
         id: x.agentId, cells: [escapeHtml(x.hostname), escapeHtml(x.customer || "—"), escapeHtml(x.kinds.map((k) => (k === "laps" ? "LAPS" : "BitLocker")).join(", ")), escapeHtml(obDate(x.lastAt)),
@@ -200,7 +201,7 @@ async function renderOffboardingPick() {
         <caption class="sr-only">Nutzer</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Anmeldename</th><th scope="col">Mail</th><th scope="col">Konto</th></tr></thead>
         <tbody>${d.people.map((u) => `<tr>
-          <td data-label="Name"><a class="row-link" href="#/verwaltung/ausscheiden?user=${encodeURIComponent(u.username)}">${escapeHtml(u.name || u.username)}</a></td>
+          <td data-label="Name"><a class="row-link" href="#/verwaltung/ausscheiden?user=${encodeURIComponent(u.username)}&amp;email=${encodeURIComponent(u.email || "")}">${escapeHtml(u.name || u.username)}</a></td>
           <td data-label="Anmeldename">${escapeHtml(u.username)}</td><td data-label="Mail">${escapeHtml(u.email || "—")}</td>
           <td data-label="Konto">${u.active ? obBadge("ok", "aktiv") : obBadge("info", "deaktiviert")}</td></tr>`).join("")}</tbody></table></div>`
         : `<div class="empty-state"><h2>Keine Nutzer</h2></div>`)
@@ -212,7 +213,7 @@ async function renderOffboardingPick() {
   document.getElementById("ob-manual")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const v = document.getElementById("ob-user").value.trim();
-    if (v) location.hash = `#/verwaltung/ausscheiden?user=${encodeURIComponent(v)}`;
+    if (v) location.hash = `#/verwaltung/ausscheiden?${v.includes("@") ? "email" : "user"}=${encodeURIComponent(v)}`;
   });
 }
 

@@ -69,9 +69,16 @@ function register(app, {
     const hit = directory
       ? directory.find((u) => (username && u.username.toLowerCase() === username.toLowerCase()) || (emailHint && u.email.toLowerCase() === emailHint.toLowerCase()))
       : null;
+    // Ohne settings: die Mail aus dem MeshCentral-Konto nehmen, falls er je ferngesteuert hat —
+    // doku speichert created_by/actor als Mail, der Link aus settings nennt den Anmeldenamen.
+    let fallbackEmail = emailHint;
+    if (!hit && !fallbackEmail && username) {
+      const known = await meshUsers.usersFor(pool, { username });
+      fallbackEmail = (known.find((u) => u.email) || {}).email || "";
+    }
     const person = {
       username: hit ? hit.username : username,
-      email: hit ? hit.email : emailHint,
+      email: hit ? hit.email : fallbackEmail,
       name: hit ? hit.name : "",
       uid: hit ? hit.uid : "",
       active: hit ? hit.active : null,
