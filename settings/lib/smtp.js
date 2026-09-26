@@ -4,6 +4,8 @@
 // Attrappen herein, im Betrieb sind es nodemailer und imapflow.
 "use strict";
 const dns = require("dns");
+const net = require("net");
+const os = require("os");
 const { imapSecurity, forbiddenHost, STACK_SERVICES } = require("./validate");
 
 // Die Namensprüfung in validate.js (forbiddenHost) sieht nur, was eingetippt wurde. Ein Name, der
@@ -24,19 +26,95 @@ async function stackAddresses(lookup) {
   stackIpsAt = Date.now();
   return stackIps;
 }
-async function assertHostAllowed(host, lookup = dns.promises.lookup) {
+// Härtung 2026-09-26 (haert-secrets): zusätzlich zu Loopback/Link-Local/Stack-Namen
+//   - IPv4-gemappte und -kompatible IPv6-Adressen in JEDER Schreibweise (::ffff:7f00:1,
+//     ::ffff:127.0.0.1, ::127.0.0.1) werden als IPv4 geprüft,
+//   - jede Adresse in den eigenen Docker-Netzen (Subnetze der Schnittstellen dieses Containers,
+//     also auch Gateway = VPS-Host und Container außerhalb von STACK_SERVICES) ist gesperrt,
+//   - die geprüfte Adresse wird für die eigentliche Verbindung festgenagelt (Pinning, gegen
+//     DNS-Rebinding: sonst löst die Bibliothek den Namen ein zweites Mal auf und bekommt dann
+//     eine interne Adresse). Das Zertifikat wird weiter gegen den Namen geprüft (SNI/servername).
+// Relays im übrigen LAN (z. B. 192.168.x) bleiben erlaubt (Entscheidung 2026-09-25).
+function ipv6Bytes(addr) {
+  let s = String(addr).toLowerCase().replace(/%.*$/, "");
+  const tail = s.match(/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (tail) {
+    const q = tail.slice(1).map(Number);
+    if (q.some((n) => n > 255)) return null;
+    s = s.slice(0, -tail[0].length) + ((q[0] << 8) | q[1]).toString(16) + ":" + ((q[2] << 8) | q[3]).toString(16);
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const rest = halves.length === 2 ? (halves[1] ? halves[1].split(":") : []) : [];
+  const fill = halves.length === 2 ? 8 - head.length - rest.length : 0;
+  const groups = [...head, ...Array(Math.max(fill, 0)).fill("0"), ...rest];
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.flatMap((g) => { const n = parseInt(g, 16); return [n >> 8, n & 255]; });
+}
+// ::ffff:a.b.c.d (gemappt) und ::a.b.c.d (kompatibel, veraltet) → "a.b.c.d", sonst null.
+function embeddedIpv4(addr) {
+  if (!net.isIPv6(String(addr).replace(/%.*$/, ""))) return null;
+  const b = ipv6Bytes(addr);
+  if (!b || b.slice(0, 10).some((x) => x !== 0)) return null;
+  const mapped = b[10] === 0xff && b[11] === 0xff;
+  const compat = b[10] === 0 && b[11] === 0 && (b[12] || b[13] || b[14] > 0 || b[15] > 1);
+  return mapped || compat ? b.slice(12).join(".") : null;
+}
+function addrBytes(addr) {
+  if (net.isIPv4(addr)) return addr.split(".").map(Number);
+  return net.isIPv6(String(addr).replace(/%.*$/, "")) ? ipv6Bytes(addr) : null;
+}
+function inSubnet(addr, cidr) {
+  const [base, bitsRaw] = String(cidr).split("/");
+  const a = addrBytes(addr);
+  const n = addrBytes(base);
+  const bits = Number(bitsRaw);
+  if (!a || !n || a.length !== n.length || !Number.isInteger(bits)) return false;
+  for (let i = 0; i < a.length && i * 8 < bits; i++) {
+    const take = Math.min(8, bits - i * 8);
+    const mask = (0xff << (8 - take)) & 0xff;
+    if ((a[i] & mask) !== (n[i] & mask)) return false;
+  }
+  return true;
+}
+// Subnetze der eigenen (nicht-Loopback-)Schnittstellen = die Docker-Netze dieses Containers.
+function ownSubnets(interfaces = os.networkInterfaces()) {
+  const out = [];
+  for (const list of Object.values(interfaces || {})) {
+    for (const i of list || []) if (!i.internal && i.cidr && !/^fe80:/i.test(i.address)) out.push(i.cidr);
+  }
+  return out;
+}
+function addressForbidden(address, own, subnets) {
+  const v4 = embeddedIpv4(address);
+  const candidates = v4 ? [address, v4] : [address];
+  return candidates.some((a) => forbiddenHost(a) || own.has(a) || subnets.some((c) => inSubnet(a, c)));
+}
+
+// Prüft ALLE Adressen des Namens und liefert die erste (zum Festnageln). Nicht auflösbar →
+// undefined (die Bibliothek meldet den Fehler dann selbst).
+async function assertHostAllowed(host, lookup = dns.promises.lookup, { interfaces } = {}) {
   let addrs;
   try {
     addrs = await lookup(host, { all: true });
   } catch {
-    return;
+    return undefined;
   }
   const own = await stackAddresses(lookup);
+  const subnets = ownSubnets(interfaces);
   for (const { address } of addrs || []) {
-    if (forbiddenHost(address) || own.has(address)) {
+    if (addressForbidden(address, own, subnets)) {
       throw new Error(`Der Server ${host} ist nicht erlaubt: er zeigt auf eine interne Adresse (${address}).`);
     }
   }
+  return addrs && addrs[0] ? addrs[0].address : undefined;
+}
+
+// Festgenagelte Verbindungsziele: IP statt Name, Name bleibt für SNI/Zertifikat.
+function pinnedTarget(host, address) {
+  if (!address || net.isIP(host)) return { host: address || host, servername: undefined };
+  return { host: address, servername: host };
 }
 
 // Ohne Grenzen wartet nodemailer bei einem hängenden Server bis zu 10 Minuten.
@@ -55,20 +133,31 @@ function transportOptions(smtp, password) {
   };
 }
 
+// Optionen mit festgenageltem Ziel (siehe pinnedTarget): nodemailer verbindet dann zur geprüften
+// IP und prüft das Zertifikat gegen den eingetragenen Namen (tls.servername).
+function pinnedTransportOptions(smtp, password, address) {
+  const opts = transportOptions(smtp, password);
+  const target = pinnedTarget(smtp.host, address);
+  opts.host = target.host;
+  if (target.servername) opts.tls = { ...(opts.tls || {}), servername: target.servername };
+  return opts;
+}
+
 function createSmtp(smtp, password, deps = {}) {
   const nodemailer = deps.nodemailer || require("nodemailer");
-  const transporter = nodemailer.createTransport(transportOptions(smtp, password));
-  const checkHost = () => assertHostAllowed(smtp.host, deps.lookup);
+  // Je Vorgang neu auflösen, prüfen und mit der geprüften Adresse verbinden (Pinning).
+  const transporter = async () => {
+    const address = await assertHostAllowed(smtp.host, deps.lookup, { interfaces: deps.interfaces });
+    return nodemailer.createTransport(pinnedTransportOptions(smtp, password, address));
+  };
   return {
     async verify() {
-      await checkHost();
-      await transporter.verify();
+      await (await transporter()).verify();
       return { ok: true, detail: `Anmeldung an ${smtp.host}:${smtp.port} erfolgreich.` };
     },
     // `message` im nodemailer-Format (from, to, cc, subject, text, html, attachments, …).
     async send(message) {
-      await checkHost();
-      const info = await transporter.sendMail(message);
+      const info = await (await transporter()).sendMail(message);
       return { messageId: (info && info.messageId) || null };
     },
   };
@@ -91,14 +180,28 @@ function imapOptions(imap, password) {
 // Eingang: für jede ungelesene Nachricht `handle(rawBuffer)` aufrufen. Liefert handle "done",
 // wird die Nachricht als gelesen markiert, bei "retry" bleibt sie ungelesen (nächster Durchlauf).
 // Gelöscht wird nie — das Postfach bleibt die Quelle der Wahrheit.
+function pinnedImapOptions(imap, password, address) {
+  const opts = imapOptions(imap, password);
+  const target = pinnedTarget(imap.host, address);
+  opts.host = target.host;
+  if (target.servername) {
+    opts.servername = target.servername;
+    opts.tls = { ...(opts.tls || {}), servername: target.servername };
+  }
+  return opts;
+}
+
 function createImap(imap, password, deps = {}) {
   const { ImapFlow } = deps.imapflow || require("imapflow");
   const folder = imap.folder || "INBOX";
-  const checkHost = () => assertHostAllowed(imap.host, deps.lookup);
+  // Je Vorgang neu auflösen, prüfen und mit der geprüften Adresse verbinden (Pinning).
+  const newClient = async () => {
+    const address = await assertHostAllowed(imap.host, deps.lookup, { interfaces: deps.interfaces });
+    return new ImapFlow(pinnedImapOptions(imap, password, address));
+  };
   return {
     async verify() {
-      await checkHost();
-      const client = new ImapFlow(imapOptions(imap, password));
+      const client = await newClient();
       await client.connect();
       try {
         const status = await client.status(folder, { unseen: true, messages: true });
@@ -111,8 +214,7 @@ function createImap(imap, password, deps = {}) {
     // isSkipped(key): dauerhaft übersprungene („giftige") Nachrichten werden nicht erneut geladen
     // und zählen nicht gegen `limit`, damit sie neue Mails nicht verdrängen.
     async fetchUnread(handle, { maxBytes = 25 * 1024 * 1024, limit = 50, isSkipped = () => false } = {}) {
-      await checkHost();
-      const client = new ImapFlow(imapOptions(imap, password));
+      const client = await newClient();
       const summary = { seen: 0, done: 0, retry: 0, skip: 0 };
       await client.connect();
       try {
@@ -154,4 +256,7 @@ function createImap(imap, password, deps = {}) {
   };
 }
 
-module.exports = { createSmtp, createImap, transportOptions, imapOptions, assertHostAllowed };
+module.exports = {
+  createSmtp, createImap, transportOptions, imapOptions, assertHostAllowed,
+  pinnedTransportOptions, pinnedImapOptions, embeddedIpv4, inSubnet,
+};

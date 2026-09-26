@@ -17,6 +17,9 @@
 // Admin-Routen prüft der Server selbst, ausschließlich über die frische Authentik-Auskunft
 // is_superuser (lib/directory.js → lib/authentik, Cache ≤ 60 s), nicht über X-Authentik-Groups.
 "use strict";
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
+// Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
+require("./lib/customers-caller").install({ app: "settings" });
 const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");

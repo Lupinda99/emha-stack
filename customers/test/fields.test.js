@@ -78,7 +78,7 @@ test("Löschen entfernt aus der Liste, doppeltes Löschen ist 404", async () => 
 });
 
 test("intern (settings): ohne Geheimnis kein Zugriff, mit Geheimnis wie /api/fields", async () => {
-  assert.equal((await call("GET", "/api/internal/fields", { headers: {} })).status, 403);
+  assert.equal((await call("GET", "/api/internal/fields", { headers: {} })).status, 401);
   const SETTINGS = { "X-Internal-Auth": "test", "X-Actor": "m.haeberle", "X-Origin-App": "settings" };
   const r = await call("POST", "/api/internal/fields", { headers: SETTINGS, body: { label: "Intern angelegt", type: "text" } });
   assert.equal(r.status, 201);

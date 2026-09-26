@@ -29,8 +29,8 @@ test("Oberfläche: ändern von Einstellungen und Tags nur für Administratoren, 
 });
 
 test("intern: ohne Geheimnis kein Zugriff", async () => {
-  assert.equal((await call("GET", "/api/internal/settings", { headers: {} })).status, 403);
-  assert.equal((await call("PUT", "/api/internal/settings", { headers: { "X-Internal-Auth": "falsch" }, body: { trashDays: 60 } })).status, 403);
+  assert.equal((await call("GET", "/api/internal/settings", { headers: {} })).status, 401);
+  assert.equal((await call("PUT", "/api/internal/settings", { headers: { "X-Internal-Auth": "falsch" }, body: { trashDays: 60 } })).status, 401);
 });
 
 test("intern: Einstellungen lesen liefert Grenzen und Tag-Farben", async () => {

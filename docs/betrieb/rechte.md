@@ -80,3 +80,10 @@ im Verlauf unter „abgelehnt" sichtbar und über `#/verlauf?request=<id>` auffi
 4. Diese Tabelle nachziehen.
 
 Kein Recht wird je aus dem Request-Body oder aus Query-Parametern abgeleitet.
+
+## Rechte zwischen Diensten (Server zu Server)
+
+Diese Seite beschreibt Nutzerrechte. Welche **Dienste** welche internen Endpunkte des
+Kundenstamms aufrufen dürfen (eigenes Geheimnis `CUSTOMERS_SECRET_<APP>` je Dienst, Allowlist je
+Route, seit 2026-09-26), steht in [docs/module/customers.md](../module/customers.md#interne-api-aufrufer-und-allowlist);
+Einrichtung und Nachrüsten in [installation.md](installation.md).

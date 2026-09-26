@@ -2,6 +2,9 @@
 // SPA + its API are namespaced under /app and /api; see caddy/Caddyfile's go.emha.app block for the
 // public/authenticated split. This file only wires middleware + routers and starts the jobs; all
 // logic lives in lib/ (unit-tested) and routes/ (integration-tested inside the container).
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
+// Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
+require("./lib/customers-caller").install({ app: "go" });
 const express = require("express");
 const path = require("path");
 const crypto = require("crypto");

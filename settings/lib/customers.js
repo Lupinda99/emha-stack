@@ -40,9 +40,12 @@ function createCustomersClient({ baseUrl, secret, fetch: fetchImpl, timeoutMs = 
       return { status: 502, data: { error: "Kundenstamm nicht erreichbar." } };
     }
     const data = await res.json().catch(() => ({}));
-    if (res.status >= 500 || res.status === 403) {
-      // 403 heißt hier: Geheimnis passt nicht — ein Einrichtungsfehler, kein Rechteproblem des Nutzers.
-      return { status: 502, data: { error: res.status === 403 ? "Kundenstamm lehnt settings ab (CUSTOMERS_INTERNAL_SECRET verschieden)." : "Kundenstamm meldet einen Fehler." } };
+    if (res.status >= 500 || res.status === 401 || res.status === 403) {
+      // 401/403 heißt hier: Geheimnis passt nicht bzw. settings steht nicht in der Allowlist des
+      // Kundenstamms (customers/lib/caller-auth.js) — ein Einrichtungsfehler, kein Rechteproblem des Nutzers.
+      const error = res.status === 401 ? "Kundenstamm lehnt settings ab (CUSTOMERS_SECRET_SETTINGS bzw. CUSTOMERS_INTERNAL_SECRET verschieden)."
+        : res.status === 403 ? "Kundenstamm lässt settings für diesen Endpunkt nicht zu (Allowlist)." : "Kundenstamm meldet einen Fehler.";
+      return { status: 502, data: { error } };
     }
     return { status: res.status, data: data && typeof data === "object" ? data : {} };
   }

@@ -24,6 +24,12 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
      (SSL/TLS 465, STARTTLS 587 oder keine — nur mit ausdrücklichem Häkchen für ein internes
      Relay), Benutzer, Passwort, Absenderadresse. Eingang optional per IMAP (SSL/TLS 993,
      STARTTLS 143 oder keine mit Häkchen), Ordner, optional „Ordner für DMARC-Berichte".
+     Vor jeder Verbindung löst settings den Servernamen auf und lehnt ihn ab, wenn **eine** der
+     Adressen auf Loopback, Link-Local, einen Container dieses Stacks oder ein eigenes Docker-Netz
+     (auch das Gateway) zeigt — IPv4-gemappte IPv6-Adressen eingeschlossen. Verbunden wird dann mit
+     genau der geprüften Adresse (Schutz gegen DNS-Rebinding), das Zertifikat wird weiter gegen den
+     eingetragenen Namen geprüft (`lib/smtp.js`, Härtung 2026-09-26). Relays im übrigen LAN
+     bleiben erlaubt.
    - *Microsoft 365*: Verzeichnis-ID, Anwendungs-ID, geheimer Clientschlüssel und Postfach einer
      App-Registrierung mit `Mail.Send` (für den Eingang zusätzlich `Mail.ReadWrite`), optional
      „Ordner für DMARC-Berichte" (per Anzeigename gesucht, braucht ebenfalls `Mail.ReadWrite` —

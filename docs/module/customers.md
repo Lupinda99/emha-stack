@@ -225,7 +225,13 @@ immer erst zentral.
    `central_id TEXT UNIQUE NULL`, `number TEXT`, `active INTEGER NOT NULL DEFAULT 1`,
    `central_version INTEGER`. Die Namensspalte heißt `name`.
 3. **Umgebung**: `CUSTOMERS_URL` (im Stack `http://customers:3000`) und
-   `CUSTOMERS_INTERNAL_SECRET` ins Compose-Environment der App.
+   `CUSTOMERS_INTERNAL_SECRET` ins Compose-Environment der App, dazu das eigene Geheimnis
+   `CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_<APP>:-}` und in `server.js` ganz oben
+   `require("./lib/customers-caller").install({ app: "<app>" })` (Kopie von
+   `customers/client/customers-caller.js`). Die App in die Allowlist von
+   `customers/lib/caller-auth.js` eintragen, `CUSTOMERS_SECRET_<APP>` bei customers durchreichen
+   und in `scripts/secrets/add-customers-secrets.sh` ergänzen — `scripts/test/customers-secrets-env.test.js`
+   prüft die ganze Kette.
 4. **Sync beim Start**: `await sync.start()` — Übernahme der vorhandenen Zeilen, erster Pull,
    Timer (60 s, `unref()`). Vor jeder Kundenliste `await sync.ensureFresh()` (Pull, wenn der
    letzte älter als 30 s ist; Fehler werden dabei geschluckt). Ein Kunde mit `purgedAt` im Pull
@@ -287,7 +293,7 @@ Zwei Vertrauensmodelle auf einem Port, strikt getrennt:
 
 | Pfad | Ausweis | Identität |
 | --- | --- | --- |
-| `/api/internal/*` | `X-Internal-Auth` (= `INTERNAL_SECRET`) | wird **ignoriert** — hier spricht eine App |
+| `/api/internal/*` | `X-Internal-Auth` (eigenes Geheimnis je Dienst, siehe „Interne API: Aufrufer und Allowlist") | wird **ignoriert** — hier spricht eine App |
 | `/api/console/*` | `X-Console-Auth` (= `CONSOLE_PROXY_SECRET`, kennt nur Caddy) | `X-Authentik-*` entscheidet über die Rechte |
 
 Es gibt **keine Oder-Verknüpfung**: eine Anfrage mit dem Kundenstamm-Secret, aber ohne das
@@ -543,11 +549,38 @@ genutzt in lookup, Portal-Kandidaten, Tag-Filter und Debitor-Prüfung.
   Kontakte, ohne Kennungen. Fehlt `CONTACT_SCRUB_SECRET`, steht es als Fehler mit genau diesem
   Hinweis da; sonst „seit N Tagen nicht bestätigt“.
 
+## Interne API: Aufrufer und Allowlist
+
+Seit der Härtung 2026-09-26 (`lib/caller-auth.js`) hat jeder aufrufende Dienst ein eigenes
+Geheimnis `CUSTOMERS_SECRET_<APP>` (beim Aufrufer `CUSTOMERS_CALLER_SECRET`; `lib/customers-caller.js`
+stempelt es auf jeden `fetch()` an customers um und setzt `X-Stack-Caller: <app>`). customers
+prüft zeitkonstant und lässt jeden Dienst nur an die Endpunkte, die er laut Code-Inventar braucht:
+
+| Endpunkt (unter `/api/internal`) | erlaubt für |
+|---|---|
+| `GET /customers` (Pull) | doku, emergency, runbooks, speak, status, tickets, go, know, labels, lookup, share, settings |
+| `POST /customers`, `POST /customers/match`, `PUT`/`DELETE /customers/:id`, `POST /sync-status` | doku, emergency, runbooks, speak, status, tickets |
+| `GET /customers/:id` | tickets, settings |
+| `GET /customers/:id/logo` | doku, emergency, go, know, lookup, runbooks, status, tickets, settings |
+| `GET /customers/:id/billing`, `GET /lookup` | tickets |
+| `GET /customers/:id/contacts`, `POST /customers/:id/restore` | doku |
+| `/tags`, `/fields`, `/settings`, `POST /inbox` | settings |
+| `POST /events` | doku, status, tickets |
+| Ansprechpartner einzeln (`/contacts/:id`, `POST /customers/:id/contacts`) | niemand (kein Aufrufer im Code) |
+
+Antworten: falsches/fehlendes Geheimnis **401**, verifizierter Dienst außerhalb der Allowlist
+**403**. Übergang: Dienste ohne eigenes Geheimnis nutzen weiter `INTERNAL_SECRET`
+(= `CUSTOMERS_INTERNAL_SECRET`), die Allowlist wird dann nur protokolliert; sind alle zwölf
+gesetzt, öffnet `INTERNAL_SECRET` `/api/internal/*` nicht mehr. Außerhalb von `/api/internal`
+(Oberfläche, `/api/*`, `/api/console/*`) bleibt `INTERNAL_SECRET` das Geheimnis, das Caddy stempelt.
+Nachrüsten: `scripts/secrets/add-customers-secrets.sh`, siehe [installation.md](../betrieb/installation.md).
+
 ## Umgebungsvariablen
 
 | Name | Pflicht | Bedeutung |
 | --- | --- | --- |
-| `INTERNAL_SECRET` | ja | Geheimnis für `X-Internal-Auth`. Im Stack derselbe Wert, den die Apps als `CUSTOMERS_INTERNAL_SECRET` bekommen. Ist er leer, antwortet der Dienst auf alles mit 403. |
+| `INTERNAL_SECRET` | ja | Geheimnis für `X-Internal-Auth`. Im Stack derselbe Wert, den die Apps als `CUSTOMERS_INTERNAL_SECRET` bekommen. Ist er leer, antwortet der Dienst auf alles mit 403. Für `/api/internal/*` nur noch Übergang (siehe oben). |
+| `CUSTOMERS_SECRET_<APP>` | nein (empfohlen) | Eigenes Geheimnis je aufrufendem Dienst (doku, emergency, go, know, labels, lookup, runbooks, settings, share, speak, status, tickets) für `/api/internal/*`. Leer = Dienst nutzt übergangsweise `INTERNAL_SECRET`. |
 | `CONSOLE_PROXY_SECRET` | für die Console | Drittes Geheimnis, das **nur** Caddy und customers kennen — in keiner anderen App-Umgebung. Ohne es antwortet `/api/console/*` mit 503. |
 | `PORTAL_API_SECRET` | für das Kundenportal | Viertes Geheimnis, nur `/api/internal/portal/*` (siehe oben). Ohne es antworten diese Pfade immer 404. |
 | `PORTAL_CONTEXT_SECRET` | für das Kundenportal | Fünftes Geheimnis: customers signiert damit den kurzlebigen Kontext beim Live-Check, tickets prüft ihn. Nur customers und tickets kennen es — das Portal selbst nicht. Ohne es liefert der Live-Check keinen verwertbaren Kontext, das Portal zeigt dann keine Tickets. |

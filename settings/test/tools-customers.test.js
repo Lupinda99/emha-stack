@@ -28,7 +28,7 @@ function customersStub() {
   app.use(express.json());
   app.use((req, res, next) => {
     seen.push({ method: req.method, path: req.path, auth: req.header("x-internal-auth"), actor: req.header("x-actor"), app: req.header("x-origin-app"), body: req.body });
-    if (req.header("x-internal-auth") !== "cust-secret") return res.status(403).send("Forbidden");
+    if (req.header("x-internal-auth") !== "cust-secret") return res.status(401).send("Unauthorized"); // wie customers seit haert-secrets
     if (stubMode === "boom") return res.status(500).json({ error: "SQLITE_BUSY: interne Details" });
     next();
   });

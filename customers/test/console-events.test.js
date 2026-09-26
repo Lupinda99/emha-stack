@@ -123,7 +123,7 @@ test("Die Ereignis-Annahme hängt am Kundenstamm-Secret, nicht an Identitätshea
     headers: { "X-Internal-Auth": "falsch", "X-Origin-App": "tickets", "X-Authentik-Groups": "admins" },
     body: { events: [ticketEvent()] },
   });
-  assert.equal(r.status, 403);
+  assert.equal(r.status, 401);
 });
 
 test("Die Timeline filtert serverseitig auf die Module des Nutzers", async () => {

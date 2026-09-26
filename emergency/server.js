@@ -2,6 +2,9 @@
 // „IT-Notfallkarte“). Routen + Verdrahtung; die Logik liegt in lib/.
 //
 // PUBLIC PATHS: keine. Jeder Pfad außer /healthz liegt hinter der Internal-Auth-Sperre.
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
+// Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
+require("./lib/customers-caller").install({ app: "emergency" });
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
