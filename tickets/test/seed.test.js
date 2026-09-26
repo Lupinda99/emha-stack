@@ -127,3 +127,44 @@ test("Seed legt genau einen festgeschriebenen Demo-Abrechnungslauf an (Tiefe-Aud
   assert.equal(run().billingRunsCreated, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM billing_runs").get().n, 1);
 });
+
+// Härtung 2026-09-26: das Portal der Demo zeigte für „Musterbau GmbH“ 0 Vorgänge, weil der
+// Stichtag (portal_enabled_at, gesetzt von customers/seed-demo.js) NACH den Demo-Tickets liegt.
+// Der Seed gibt seine eigenen Demo-Tickets dieses Kunden einzeln frei -- ohne die Stichtag-Regel
+// anzufassen und ohne fremde Tickets desselben Kunden freizugeben.
+test("Seed gibt die Musterbau-Demo-Tickets im Kundenportal frei, nur die eigenen, idempotent", () => {
+  const db = getDb();
+  const musterbau = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id;
+  const praxis = db.prepare("SELECT id FROM customers WHERE name = 'Zahnarztpraxis Dr. Beispiel'").get().id;
+  // Ein „echtes“ Ticket desselben Kunden (andere Beschreibung) und ein verborgenes Demo-Ticket.
+  const now = Date.now();
+  const realId = db.prepare("INSERT INTO tickets (number, customer_id, title, description, status, priority, source, created_at, updated_at) VALUES (99001, ?, 'Drucker im Bauleiterbüro druckt nicht', 'echter Fall', 'offen', 'normal', 'manuell', ?, ?)")
+    .run(musterbau, now - 3600000, now - 3600000).lastInsertRowid;
+  const demoRows = () => db.prepare("SELECT id, portal_visible FROM tickets WHERE customer_id = ? AND description LIKE '%Demo-Ticket:%'").all(musterbau);
+  // Stand vor der Korrektur nachbilden: alles wieder unfreigegeben, eines ausdrücklich verborgen.
+  db.prepare("UPDATE tickets SET portal_visible = 0").run();
+  const hiddenId = demoRows()[0].id;
+  db.prepare("UPDATE tickets SET portal_hidden = 1 WHERE id = ?").run(hiddenId);
+  const expected = demoRows().length - 1;
+  assert.ok(expected >= 3, "Musterbau hat mehrere Demo-Tickets");
+
+  assert.equal(run({ dryRun: true }).portalReleased, expected, "--dry-run zählt nur");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE portal_visible = 1").get().n, 0, "--dry-run schreibt nichts");
+  const updatedBefore = db.prepare("SELECT id, updated_at FROM tickets WHERE customer_id = ?").all(musterbau);
+
+  assert.equal(run().portalReleased, expected);
+  for (const r of demoRows()) assert.equal(r.portal_visible, r.id === hiddenId ? 0 : 1, `Ticket ${r.id}`);
+  assert.equal(db.prepare("SELECT portal_visible FROM tickets WHERE id = ?").get(realId).portal_visible, 0, "fremdes Ticket bleibt unangetastet");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ? AND portal_visible = 1").get(praxis).n, 0, "andere Demo-Kunden ohne Portal bleiben unverändert");
+  assert.deepEqual(db.prepare("SELECT id, updated_at FROM tickets WHERE customer_id = ?").all(musterbau), updatedBefore, "updated_at bleibt");
+
+  // Genau die Sichtbarkeitsregel des Portals (lib/portal-internal.js VISIBLE_SQL) mit einem
+  // Stichtag NACH allen Demo-Tickets: jetzt sind die freigegebenen Vorgänge sichtbar.
+  const stichtag = Date.now() + 1000;
+  const visible = db.prepare("SELECT COUNT(*) AS n FROM tickets t WHERE t.customer_id = ? AND (COALESCE(t.portal_hidden, 0) = 0 AND (t.created_at >= ? OR t.portal_visible = 1))").get(musterbau, stichtag).n;
+  assert.equal(visible, expected);
+
+  assert.equal(run().portalReleased, 0, "zweiter Lauf gibt nichts mehr frei");
+  db.prepare("DELETE FROM tickets WHERE id = ?").run(realId);
+  db.prepare("UPDATE tickets SET portal_hidden = 0 WHERE id = ?").run(hiddenId);
+});

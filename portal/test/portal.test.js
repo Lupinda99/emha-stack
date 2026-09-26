@@ -95,16 +95,18 @@ function cookieFromResponse(res) {
 }
 
 // requestLogin() läuft NACH der 202-Antwort (setImmediate + echte fetch()-Aufrufe an die
-// Fake-Dienste) -- ein paar Mikrotask-Runden reichen dafür nicht, es braucht echtes Warten auf
-// das beobachtbare Ergebnis (hier: eine neue Mail bei der Fake-settings).
-async function waitFor(predicate, { timeout = 2000, interval = 10 } = {}) {
-  const start = Date.now();
-  for (;;) {
-    const value = predicate();
-    if (value) return value;
-    if (Date.now() - start > timeout) throw new Error("waitFor: Zeit abgelaufen, Bedingung nie erfüllt");
-    await new Promise((r) => setTimeout(r, interval));
-  }
+// Fake-Dienste). Härtung 2026-09-26: statt zu pollen (2-s-Frist) bzw. fest zu schlafen (100/150 ms)
+// wird auf das tatsächliche Ende der Hintergrundverarbeitung gewartet (app.whenLoginsSettled()) und
+// DANN geprüft -- unter CI-Last lief die Arbeit sonst gelegentlich über die Frist hinaus bzw. in
+// den nächsten Test hinein. Positive wie negative Prüfungen sind damit deterministisch.
+function settled() {
+  return app.whenLoginsSettled();
+}
+async function waitFor(predicate) {
+  await settled();
+  const value = predicate();
+  if (!value) throw new Error("waitFor: Hintergrundverarbeitung beendet, Bedingung nicht erfüllt");
+  return value;
 }
 
 async function loginFlow(email) {
@@ -140,7 +142,9 @@ after(async () => {
   await settingsSvc.close();
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Nichts aus dem vorigen Test darf noch im Hintergrund laufen, während hier aufgeräumt wird.
+  await settled();
   db.exec("DELETE FROM rate_events; DELETE FROM login_tokens; DELETE FROM sessions; DELETE FROM audit;");
   state.sentMail.length = 0;
   state.notified.length = 0;
@@ -149,25 +153,43 @@ beforeEach(() => {
 // --- Anmeldung: gleiche Antwort, Token, Hash --------------------------------------------------
 
 test("POST /api/login: identische Antwort für bekannte und unbekannte Adresse, auch grob in der Laufzeit", async () => {
-  const t1 = process.hrtime.bigint();
-  const known = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" } });
-  const t2 = process.hrtime.bigint();
-  const unknown = await call("POST", "/api/login", { body: { email: "niemand@example.com" } });
-  const t3 = process.hrtime.bigint();
-  assert.equal(known.status, 202);
-  assert.equal(unknown.status, 202);
-  assert.deepEqual(known.data, unknown.data);
-  const msKnown = Number(t2 - t1) / 1e6;
-  const msUnknown = Number(t3 - t2) / 1e6;
-  // Die eigentliche Arbeit läuft nach der Antwort -- beide Anfragen sollen daher sehr schnell und
-  // ungefähr gleich schnell beantwortet werden (nicht "eine Millisekunde länger", sondern nicht in
-  // unterschiedlichen Größenordnungen).
-  assert.ok(msKnown < 200, `bekannt: ${msKnown}ms`);
-  assert.ok(msUnknown < 200, `unbekannt: ${msUnknown}ms`);
-  // Auf die eigene Hintergrundverarbeitung warten, bevor der Test endet -- sonst läuft sie noch,
-  // während `beforeEach` des NÄCHSTEN Tests schon die Tabellen leert, und der nächste Test sieht
-  // ein Wettrennen statt eines sauberen Zustands.
+  // Härtung 2026-09-26: die alte Fassung maß die ALLERERSTE Anfrage der Datei -- Kaltstart (JIT,
+  // Express-Initialisierung, erste SQLite-Statements) kostete unter CI-Last regelmäßig > 200 ms.
+  // Jetzt: eine Aufwärm-Anfrage, dann der eigentliche Beleg deterministisch über die angehaltene
+  // Kandidatensuche (Antwort kommt, obwohl customers noch gar nicht geantwortet hat) plus die
+  // Stoppuhr als Bestwert aus drei Läufen je Adresse (ein einzelner GC-/Scheduler-Aussetzer
+  // verfälscht den Bestwert nicht, eine systematische Abhängigkeit würde alle drei treffen).
+  await call("POST", "/api/login", { body: { email: "aufwaermen@example.com" } });
+  await settled();
+  state.candidateAnswers = 0;
+  state.holdCandidates = true;
+  const timeKnown = [];
+  const timeUnknown = [];
+  try {
+    for (let i = 0; i < 3; i++) {
+      for (const [email, times] of [["petra@ostermann.example", timeKnown], ["niemand@example.com", timeUnknown]]) {
+        const t0 = process.hrtime.bigint();
+        const r = await call("POST", "/api/login", { body: { email } });
+        times.push(Number(process.hrtime.bigint() - t0) / 1e6);
+        assert.equal(r.status, 202);
+        assert.deepEqual(r.data, { ok: true, message: "Wenn die Adresse bei uns hinterlegt ist, kommt in wenigen Minuten eine E-Mail mit einem Anmeldelink." });
+      }
+    }
+    // Alle sechs Antworten sind da, keine einzige Kandidatensuche wurde beantwortet: die Antwort
+    // hängt nachweislich nicht davon ab, ob die Adresse bekannt ist.
+    assert.equal(state.candidateAnswers, 0, "POST /api/login darf nicht auf die Kandidatensuche warten");
+  } finally {
+    fakeServices.releaseCandidates(state);
+  }
+  // Die eigentliche Arbeit läuft nach der Antwort -- beide sollen daher sehr schnell und ungefähr
+  // gleich schnell beantwortet werden (nicht in unterschiedlichen Größenordnungen).
+  const bestKnown = Math.min(...timeKnown);
+  const bestUnknown = Math.min(...timeUnknown);
+  assert.ok(bestKnown < 200, `bekannt: ${timeKnown.join(" / ")} ms`);
+  assert.ok(bestUnknown < 200, `unbekannt: ${timeUnknown.join(" / ")} ms`);
+  // Nach der Freigabe läuft die Verarbeitung für die bekannte Adresse wirklich durch.
   await waitFor(() => state.sentMail.length > 0);
+  assert.ok(state.sentMail.every((m) => m.to[0] === "petra@ostermann.example"), "an die unbekannte Adresse geht nie eine Mail");
 });
 
 test("POST /api/login: legt für eine bekannte Adresse genau einen gültigen Token an (Hash gespeichert, Klartext nur in der Mail)", async () => {
@@ -839,9 +861,9 @@ test("Rate-Limit: 3 Anmeldemails je Adresse in 15 Minuten, danach still (weiterh
   assert.equal(state.sentMail.length, 3);
   const fourth = await call("POST", "/api/login", { body: { email } });
   assert.equal(fourth.status, 202);
-  // Kein waitFor auf eine neue Mail möglich (es soll ja gerade KEINE geben) -- stattdessen kurz
-  // wirklich warten, damit eine fälschlich verschickte vierte Mail Zeit hätte anzukommen.
-  await new Promise((r) => setTimeout(r, 150));
+  // Kein waitFor auf eine neue Mail möglich (es soll ja gerade KEINE geben) -- stattdessen bis zum
+  // Ende der Hintergrundverarbeitung warten; eine fälschlich verschickte vierte Mail wäre dann da.
+  await settled();
   assert.equal(state.sentMail.length, 3, "die vierte Mail innerhalb von 15 Minuten darf nicht rausgehen");
 });
 
@@ -858,9 +880,10 @@ test("globale Mengenbremse zählt nur tatsächlich versendete Mails, nicht jeden
   state.mailShouldFail = true;
   try {
     await call("POST", "/api/login", { body: { email } });
-    // Kein waitFor auf eine neue Mail möglich (soll ja fehlschlagen) -- kurz wirklich warten, bis
-    // die Hintergrundverarbeitung durchgelaufen ist.
-    await new Promise((r) => setTimeout(r, 150));
+    // Kein waitFor auf eine neue Mail möglich (soll ja fehlschlagen) -- warten, bis die
+    // Hintergrundverarbeitung durchgelaufen ist (vorher 150 ms fest: unter Last lief der Versand
+    // danach erst mit zurückgesetztem mailShouldFail und verfälschte den Zähler).
+    await settled();
     assert.equal(state.sentMail.length, 0, "der fehlgeschlagene Versand darf nichts in sentMail hinterlassen");
   } finally {
     state.mailShouldFail = false;
@@ -962,7 +985,7 @@ test("GET /api/public-config: 60 s zwischengespeichert -- eine Änderung in sett
 
 test("Anmeldung: eine unbekannte Adresse verbraucht kein Adress-Kontingent", async () => {
   await call("POST", "/api/login", { body: { email: "unbekannt@nirgends.example" } });
-  await new Promise((r) => setTimeout(r, 100));
+  await settled();
   const n = db.prepare("SELECT COUNT(*) AS n FROM rate_events WHERE bucket = ?").get(`login-email:${emailHash("unbekannt@nirgends.example")}`).n;
   assert.equal(n, 0);
 });
@@ -1087,9 +1110,9 @@ test("Anmeldelink gilt nur im anfragenden Browser; ein fremder Browser verbrauch
 // aus derselben Mail am PC eingeben.
 test("Code statt Link: nur im anfragenden Browser, genau einmal, Link und Code verbrauchen sich gegenseitig", async () => {
   db.exec("DELETE FROM rate_events");
+  const before = state.sentMail.length;
   const login = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" }, raw: true });
   const mine = (login.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]+)/)[1];
-  const before = state.sentMail.length;
   await waitFor(() => state.sentMail.length > before);
   const mail = state.sentMail[state.sentMail.length - 1];
   assert.match(mail.code, /^\d{6}$/, "die Mail trägt einen 6-stelligen Code");
@@ -1116,9 +1139,9 @@ test("Code statt Link: nur im anfragenden Browser, genau einmal, Link und Code v
 
 test("Code statt Link: nach 5 Versuchen je Browser 429, die offenen Links dieses Browsers verfallen", async () => {
   db.exec("DELETE FROM rate_events");
+  const before = state.sentMail.length;
   const login = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" }, raw: true });
   const mine = (login.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]+)/)[1];
-  const before = state.sentMail.length;
   await waitFor(() => state.sentMail.length > before);
   const mail = state.sentMail[state.sentMail.length - 1];
   const wrong = String((Number(mail.code) + 7) % 1000000).padStart(6, "0");
@@ -1132,9 +1155,9 @@ test("Code statt Link: nach 5 Versuchen je Browser 429, die offenen Links dieses
 
 test("Code statt Link: Fehlversuche zählen auch je Adresse (10 am Tag), danach verfallen alle Links der Adresse", async () => {
   db.exec("DELETE FROM rate_events");
+  const before = state.sentMail.length;
   const login = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" }, raw: true });
   const mine = (login.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]+)/)[1];
-  const before = state.sentMail.length;
   await waitFor(() => state.sentMail.length > before);
   const mail = state.sentMail[state.sentMail.length - 1];
   const eh = emailHash("petra@ostermann.example");

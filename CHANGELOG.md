@@ -851,6 +851,16 @@ Re-Audit R4, Paket `shell-ux`:
   Papierkorb-Sperre kannte nur einen Teil der ID-Routen — Dokumentfassungen, Tags, Verbindungen,
   Alarme, Befehle, Dateiübertragungen, Enrollment-Profile u. a. gingen an einem gelöschten Kunden
   durch. Jetzt einheitlich 404 außer über die Papierkorb-Routen; ein Test hält die Liste vollständig.
+- **Kundenportal-Demo zeigte 0 Vorgänge** (Härtung haert-tickets): der Stichtag `portal_enabled_at`
+  des Demo-Kunden Musterbau GmbH liegt nach den Demo-Tickets. `tickets/seed-demo.js` gibt jetzt
+  seine eigenen Demo-Tickets dieses Kunden einzeln frei (`portal_visible = 1`, erkannt an Kunde,
+  Titel und Demo-Beschreibung; verborgene bleiben verborgen, idempotent). Die Stichtag-Regel für
+  echte Kunden bleibt unverändert.
+- **portal: Login-Tests unter CI-Last flaky**: die Laufzeitprüfung maß die kalte erste Anfrage
+  (unter Last > 200 ms), negative Prüfungen schliefen fest 100/150 ms und Hintergrundarbeit lief in
+  den nächsten Test hinein. Tests warten jetzt auf `app.whenLoginsSettled()`; der Beleg „Antwort
+  hängt nicht an der Kandidatensuche“ ist deterministisch (angehaltene Suche), die Stoppuhr nimmt
+  den Bestwert aus drei Läufen nach einer Aufwärm-Anfrage.
 - **doku/emergency: Ansehen eines alten Vorfalls startete Meldefristen** (E11): die Fristen-Karte
   meldete jeden in emergency unbekannten Vorfall nach, auch abgeschlossene und bei reinem Lesezugriff —
   mit sofort „überfälligen“ Art.-33-/NIS2-Fristen in „Heute“. Jetzt nur offene Vorfälle und nur mit
