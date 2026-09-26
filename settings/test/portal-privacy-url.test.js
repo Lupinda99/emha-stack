@@ -22,7 +22,7 @@ let base;
 const call = H.caller(() => base);
 
 before(async () => {
-  const app = createApp({ directory, deps: { nodemailer: nm } });
+  const app = createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: nm } });
   server = await H.listen(app);
   base = `http://127.0.0.1:${server.address().port}`;
 });

@@ -97,4 +97,15 @@ function fakeNodemailer({ fail = null } = {}) {
   };
 }
 
-module.exports = { setup, caller, listen, fakeDirectory, fakeNodemailer, ADMIN, USER, INTERNAL, KEY };
+// Attrappe des Resolvers für die Mailserver-Prüfung (lib/smtp.js): seit dem Folgeauftrag
+// 2026-09-26 ist ein nicht auflösbarer Name ein Fehler — Tests sollen nicht vom echten DNS
+// abhängen. Jeder Name außer den Stack-Diensten zeigt auf eine öffentliche Doku-Adresse.
+async function fakeLookup(name) {
+  const { STACK_SERVICES } = require("../lib/validate");
+  if (STACK_SERVICES.has(String(name))) return [{ address: "172.31.255.7", family: 4 }];
+  // Basisdomain = der Server selbst (wird gesperrt), darf nicht auf die Mailserver-Adresse zeigen.
+  if (process.env.DOMAIN && name === process.env.DOMAIN) return [{ address: "198.51.100.200", family: 4 }];
+  return [{ address: "203.0.113.25", family: 4 }];
+}
+
+module.exports = { fakeLookup, setup, caller, listen, fakeDirectory, fakeNodemailer, ADMIN, USER, INTERNAL, KEY };

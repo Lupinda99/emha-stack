@@ -29,8 +29,17 @@ test("Name auf Loopback, Link-Local oder einen Stack-Container wird abgelehnt", 
   await assert.rejects(assertHostAllowed("rebind.example", lookup), /172\.20\.0\.7/);
 });
 
-test("nicht auflösbarer Name: keine Vorab-Ablehnung, die Verbindung meldet den Fehler selbst", async () => {
-  await assertHostAllowed("gibt-es-nicht.example", lookup);
+// Folgeauftrag 2026-09-26: früher ging ein nicht auflösbarer Name ungeprüft und ungepinnt an die
+// Bibliothek weiter (Rebinding: erste Antwort scheitern lassen, zweite zeigt nach innen).
+test("nicht auflösbarer Name wird abgelehnt statt ungepinnt durchgereicht", async () => {
+  await assert.rejects(assertHostAllowed("gibt-es-nicht.example", lookup), /lässt sich nicht auflösen/);
+  await assert.rejects(assertHostAllowed("leer.example", async () => []), /lässt sich nicht auflösen/);
+});
+
+test("IP-Literale brauchen kein DNS und werden geprüft", async () => {
+  const noDns = async () => { throw new Error("kein DNS erwartet"); };
+  assert.equal(await assertHostAllowed("203.0.113.9", noDns), "203.0.113.9");
+  await assert.rejects(assertHostAllowed("[::1]", noDns), /nicht erlaubt/);
 });
 
 // --- Härtung 2026-09-26 (haert-secrets): gemappte IPv6, eigene Docker-Netze, Pinning ------------
@@ -94,7 +103,7 @@ test("ALLE Adressen werden geprüft, nicht nur die erste", async () => {
 
 test("erlaubte Adresse wird zurückgegeben (zum Festnageln)", async () => {
   assert.equal(await assertHostAllowed("v6ok.example", lookup2, opts), "2001:db8::25");
-  assert.equal(await assertHostAllowed("gibt-es-nicht.example", lookup2, opts), undefined);
+  await assert.rejects(assertHostAllowed("gibt-es-nicht.example", lookup2, opts), /nicht auflösen/);
 });
 
 test("Pinning: SMTP verbindet zur geprüften IP, Zertifikat gegen den Namen; Rebinding ändert nichts", async () => {
@@ -124,4 +133,21 @@ test("Pinning: IMAP verbindet zur geprüften IP mit servername; Ablehnung vor je
   opts2 = null;
   await assert.rejects(createImap({ host: "gateway.example", port: 993, security: "tls", user: "u" }, "pw", { imapflow: { ImapFlow }, lookup: lookup2, interfaces: IFACES }).verify(), /nicht erlaubt/);
   assert.equal(opts2, null);
+});
+
+test("VPS selbst: öffentliche Adresse der Basisdomain (Hairpin) und docker0-Gateway gesperrt", async () => {
+  const { resetStackAddresses } = require("../lib/smtp");
+  const old = process.env.DOMAIN;
+  process.env.DOMAIN = "stack.example";
+  resetStackAddresses();
+  try {
+    const dns3 = { "stack.example": "198.51.100.77", "hairpin.example": "198.51.100.77", "bridge.example": "172.17.0.1", "ok.example": "198.51.100.78" };
+    const lookup3 = async (name) => { if (!dns3[name]) throw new Error("ENOTFOUND"); return [{ address: dns3[name], family: 4 }]; };
+    await assert.rejects(assertHostAllowed("hairpin.example", lookup3, opts), /198.51.100.77/);
+    await assert.rejects(assertHostAllowed("bridge.example", lookup3, opts), /172.17.0.1/);
+    assert.equal(await assertHostAllowed("ok.example", lookup3, opts), "198.51.100.78");
+  } finally {
+    if (old === undefined) delete process.env.DOMAIN; else process.env.DOMAIN = old;
+    resetStackAddresses();
+  }
 });

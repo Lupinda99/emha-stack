@@ -19,7 +19,7 @@ let base;
 const call = H.caller(() => base);
 
 before(async () => {
-  server = await H.listen(createApp({ directory, deps: { nodemailer: H.fakeNodemailer() }, customersSecret: "kunden-test", permsReadSecret: "rechte-test" }));
+  server = await H.listen(createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() }, customersSecret: "kunden-test", permsReadSecret: "rechte-test" }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server && server.close());

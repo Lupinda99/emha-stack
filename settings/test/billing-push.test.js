@@ -53,7 +53,7 @@ let base;
 const call = H.caller(() => base);
 
 before(async () => {
-  server = await H.listen(createApp({ directory, deps: { nodemailer: H.fakeNodemailer() }, billingFetch: fakeFetch }));
+  server = await H.listen(createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() }, billingFetch: fakeFetch }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server && server.close());
@@ -184,7 +184,7 @@ test("R-S1: push/cancel nur mit BILLING_PUSH_SECRET — das breite interne Gehei
 });
 
 test("R-S1: ohne BILLING_PUSH_SECRET ist der Buchhaltungsweg zu", async () => {
-  const other = await H.listen(createApp({ directory, deps: { nodemailer: H.fakeNodemailer() }, billingFetch: fakeFetch, billingPushSecret: "" }));
+  const other = await H.listen(createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() }, billingFetch: fakeFetch, billingPushSecret: "" }));
   try {
     const url = `http://127.0.0.1:${other.address().port}/api/internal/billing/push`;
     for (const auth of ["", "internal-test", "billing-push-test"]) {
