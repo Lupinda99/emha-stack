@@ -629,8 +629,38 @@ async function api(path, opts) {
   });
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Fehler (${res.status})`);
+  if (!res.ok) {
+    // status/data mitgeben: manche 409 tragen ein Angebot (z. B. „Agent ersetzen?", P0-4).
+    const err = new Error(data.error || `Fehler (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
+}
+
+// Agent einem Gerät zuordnen (P0-4): hängt dort schon ein aktiver Agent, antwortet der Server mit
+// 409 und dem bisherigen Agenten. Dann fragen, ob er ersetzt werden soll — nie still danebenlegen.
+// Liefert true, wenn zugeordnet wurde, false bei Abbruch; andere Fehler gehen an den Aufrufer.
+async function linkAgentToDevice(agentId, deviceId) {
+  const body = { generalDeviceId: Number(deviceId) };
+  try {
+    await api(`/api/agents/${agentId}/link`, { method: "POST", body: JSON.stringify(body) });
+    return true;
+  } catch (err) {
+    const c = err.status === 409 && err.data && err.data.conflict;
+    if (!c) throw err;
+    const seen = c.agent.lastSeenAt ? new Date(c.agent.lastSeenAt).toLocaleString("de-DE") : "nie";
+    const ok = await stackDialog.confirm(
+      `Am Gerät „${c.deviceName}“ hängt schon der aktive Agent „${c.agent.hostname}“ (zuletzt gesehen: ${seen}).\n\n` +
+      `Ersetzen nimmt ihn außer Betrieb (Papierkorb, 30 Tage wiederherstellbar), bricht seine offenen Befehle ab und übernimmt die Identität (MachineGuid, SMBIOS-UUID, Seriennummer) vom neuen Agenten.`,
+      { title: "Agent ersetzen?", confirmLabel: "Ersetzen" });
+    if (!ok) return false;
+    await api(`/api/agents/${agentId}/link`, {
+      method: "POST", body: JSON.stringify({ ...body, replace: true, replaceAgentId: c.agent.id }),
+    });
+    return true;
+  }
 }
 
 // --- Dialog (focus trap + Escape, same pattern as know.emha.app) ---
@@ -8868,6 +8898,7 @@ function unlinkedAgentRowHtml(agent, devices) {
     <div class="unlinked-head">
       <strong>${escapeHtml(agent.hostname)}</strong>
       ${facts.length ? `<span class="muted">${escapeHtml(facts.join(" · "))}</span>` : ""}
+      ${agent.conflict_device_name ? `<span class="muted">Passt zu „${escapeHtml(agent.conflict_device_name)}“ — dort hängt schon ein aktiver Agent. Zuordnen bietet „Ersetzen“ an.</span>` : ""}
     </div>
     <div class="unlinked-actions">
       ${!can("rmm.agent.link") ? `<span class="muted" style="font-size:var(--fs-xs);">Zum Zuordnen fehlt das Recht.</span>` : `
@@ -8876,7 +8907,7 @@ function unlinkedAgentRowHtml(agent, devices) {
         ${sorted
           .map(
             (d) =>
-              `<option value="${d.id}">${escapeHtml(d.name)}${
+              `<option value="${d.id}"${d.id === agent.link_conflict_device_id ? " selected" : ""}>${escapeHtml(d.name)}${
                 d.location_name ? ` — ${escapeHtml(d.location_name)}` : ""
               }</option>`
           )
@@ -9049,11 +9080,8 @@ function wireAgentsView(customerId) {
       }
       btn.disabled = true;
       try {
-        await api(`/api/agents/${id}/link`, {
-          method: "POST",
-          body: JSON.stringify({ generalDeviceId: Number(deviceId) }),
-        });
-        await reload();
+        if (await linkAgentToDevice(id, deviceId)) await reload();
+        else btn.disabled = false;
       } catch (err) {
         btn.disabled = false;
         stackDialog.error(err.message || "Zuordnen fehlgeschlagen");

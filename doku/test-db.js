@@ -11,7 +11,9 @@ const path = require("path");
 
 const enabled = process.env.TEST_DB === "1";
 
-async function freshDb() {
+// upto: nur Migrationen bis einschließlich dieser Nummer (z. B. "039") — für Tests, die eine
+// neue Migration gegen einen vorbereiteten Altbestand fahren. applyMigration() holt den Rest nach.
+async function freshDb({ upto = "" } = {}) {
   // Erst hier laden: ohne node_modules (nacktes node:20-alpine in ci.sh) soll die Datei trotzdem
   // ladbar sein und die Tests sauber überspringen statt an einem fehlenden Modul zu sterben.
   const { Pool } = require("pg");
@@ -25,7 +27,7 @@ async function freshDb() {
   // dürfen deshalb nicht hart scheitern. Ein Superuser braucht die Rechte ohnehin nicht.
   await pool.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'doku') THEN CREATE ROLE doku; END IF; END $$`);
   const dir = path.join(__dirname, "migrations");
-  const files = fs.readdirSync(dir).filter((f) => /^\d{3}_.+\.sql$/.test(f)).sort();
+  const files = fs.readdirSync(dir).filter((f) => /^\d{3}_.+\.sql$/.test(f) && (!upto || f.slice(0, 3) <= upto)).sort();
   for (const f of files) await pool.query(fs.readFileSync(path.join(dir, f), "utf8"));
 
   return {
@@ -39,4 +41,21 @@ async function freshDb() {
   };
 }
 
-module.exports = { enabled, freshDb };
+// Eine einzelne Migration wie runMigrations() in server.js: in genau einer Transaktion.
+async function applyMigration(pool, prefix) {
+  const dir = path.join(__dirname, "migrations");
+  const file = fs.readdirSync(dir).find((f) => f.startsWith(`${prefix}_`) && f.endsWith(".sql"));
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(fs.readFileSync(path.join(dir, file), "utf8"));
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { enabled, freshDb, applyMigration };

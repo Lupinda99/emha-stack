@@ -24,6 +24,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Problem ist behoben"/„Besteht weiter", offenes Ticket selbst schließen, Bewertung 1–5 mit
   Kommentar (interne Notiz im Ticket); Mein Profil: Name, Telefon, Mobil, Mail-Benachrichtigungen
   an/aus (customers, Protokoll in der Kundenakte).
+- **doku/RMM** Datenbank für 3.000 Geräte (Tiefe-Runde P0-1/P0-4, Migration 040): Messwerte werden
+  Roh → Stunde → Tag verdichtet (neue Tabelle `rmm_device_metrics_daily`, Stundenwerte mit Spitzen
+  und je Laufwerk), Fristen über `RMM_METRICS_RAW_DAYS`/`_HOURLY_DAYS`/`_DAILY_DAYS` einstellbar
+  (Vorgabe 30/365/1825 Tage). Grenzen je Agent und Endpunkt: Inventar 6 je Stunde und 24 je Tag,
+  aktuelle Messwerte 30 je Sammelstunde, nachgereichte aus eigenem Budget (2.000/h, eigener
+  Minutenzähler — 600 Spool-Pakete gehen durch), klare 413/429 mit `Retry-After`, Zähler `agent_rejected_total` und
+  gedrosseltes Audit (`rejected-413`/`rejected-429`). Ein aktiver Agent je Gerät: Zuordnen zu
+  einem Gerät mit aktivem Agenten fragt „Ersetzen?“ (alter geht in den Papierkorb, Identität vom
+  neuen), die Registrierung verknüpft in diesem Fall nicht still, und der Agent-Lebenszyklus zeigt
+  „Mehrere Agenten für ein Gerät“. Lasttest-Werkzeug `doku/dev/loadtest-agents.js`.
 - **customers** Änderungsprotokoll mit Feld-Diff (alt → neu) für Stammdaten, Ansprechpartner,
   Abrechnung und Zusatzfelder; in der Kundenakte filterbar nach Bereich, Ansprechpartner und Text.
   Nur echte Änderungen erzeugen einen Eintrag. Migration 12 (additiv).
@@ -239,6 +249,11 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
 - **know/runbooks/emergency** bekommen `PORTAL_API_SECRET` und `PORTAL_CONTEXT_SECRET` (bestehende
   Geheimnisse, keine neuen); runbooks bringt pdfkit mit. Migrationen: tickets 24, customers 13,
   emergency 6, runbooks 8, know `schema.sql` (additiv).
+- **doku/RMM** Messwert-Intervall mindestens 300 s (ältere kleinere Werte werden angehoben);
+  Postgres-Pool 20 Verbindungen mit 10 s Wartegrenze (`PGPOOL_MAX`, `PGPOOL_CONNECT_TIMEOUT_MS`).
+  Ein neues Agent-Inventar ersetzt die offenen älteren desselben Agenten (`superseded`, nach
+  7 Tagen gelöscht, unbearbeitete nach 90 Tagen). Audit: Prüfskript-Ergebnisse und automatische
+  lesende Befehle nur bei Statuswechsel, Inventar-Eingang nur mit Vorschlägen.
 - **tickets/settings** Abrechnungslauf nimmt beim Festschreiben den Abrechnungsstamm des Kunden in
   den Beleg: DATEV-Debitor = DATEV-Konto bzw. Debitorennummer (unpassend → Fehler statt
   Ausweichen), sonst Kundennummer → Sammeldebitor; customers nicht erreichbar → 503 statt
@@ -517,6 +532,12 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
+  `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
+  jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt nur frisch
+  eingegangene Stunden der letzten drei Tage über BRIN (auch nachgereichte Pakete). Agent-Inventare blieben für immer `pending`. Große Agent-Körper
+  wurden vor Anmeldung und Ratenprüfung gelesen. Ohne `pool.on('error')` beendete eine
+  abgebrochene Leerlauf-Verbindung den Prozess.
 - **customers** E-Mail-Zuordnung (lookup, Portal-Kandidaten) und Tag-Filter vergleichen Umlaute
   richtig (`lower_u()` statt SQLite-`lower()`, Tiefe-Audit A4 Befund 7).
 - **customers** Tag-Filter der Kundenliste wirkte erst nach der 500er-Grenze — jetzt in SQL.

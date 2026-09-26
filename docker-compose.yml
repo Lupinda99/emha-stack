@@ -395,6 +395,13 @@ services:
       PGUSER: doku
       PGPASSWORD: ${DOKU_PG_PASS}
       PGDATABASE: doku
+      # Last und Aufbewahrung (Tiefe-Runde P0-1): leer = Vorgaben aus doku/lib/db-pool.js (Pool 20,
+      # Wartegrenze 10 s) und doku/retention.js (Messwerte roh 30, Stunden 365, Tage 1825 Tage).
+      PGPOOL_MAX: ${DOKU_PGPOOL_MAX:-}
+      PGPOOL_CONNECT_TIMEOUT_MS: ${DOKU_PGPOOL_CONNECT_TIMEOUT_MS:-}
+      RMM_METRICS_RAW_DAYS: ${RMM_METRICS_RAW_DAYS:-}
+      RMM_METRICS_HOURLY_DAYS: ${RMM_METRICS_HOURLY_DAYS:-}
+      RMM_METRICS_DAILY_DAYS: ${RMM_METRICS_DAILY_DAYS:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       DOKU_ENCRYPTION_KEY: ${DOKU_ENCRYPTION_KEY}
       # Fruehere Schluessel nur zum Lesen ("<keyId>:<hex>", kommagetrennt; doku/crypto-fields.js).
