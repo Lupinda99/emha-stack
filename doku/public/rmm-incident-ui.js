@@ -299,7 +299,7 @@ const DUTY_STATE = {
 function dutyStateHtml(r) {
   const [kind, word] = DUTY_STATE[r.state] || ["info", r.state];
   let extra = "";
-  if (r.state === "offen" || r.state === "ueberfaellig") extra = `${r.remainingText} (bis ${wlDateTime(r.dueAt)})`;
+  if (r.state === "offen" || r.state === "ueberfaellig") extra = `${r.remainingText.replace(/^überfällig /, "")} (Frist ${wlDateTime(r.dueAt)})`;
   else if (r.state === "gemeldet" && r.last) extra = `${wlDateTime(r.last.reportedAt)}${r.last.reference ? `, Az. ${r.last.reference}` : ""}`;
   return `${rmmStatusBadge(kind, word)}${extra ? ` <span style="font-size:var(--fs-sm);">${escapeHtml(extra)}</span>` : ""}${r.check ? `<div class="muted" style="font-size:var(--fs-xs);"><span aria-hidden="true">?</span> ${escapeHtml(r.checkReason)}</div>` : ""}`;
 }

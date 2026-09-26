@@ -382,10 +382,15 @@ function openCustomerDialog(customer) {
 }
 
 // --- Kundenansicht -----------------------------------------------------------------------------
+// emergency-tiefe (BSI 200-4/NIS2): Geschäftsprozesse, Alarmierung, Meldepflichten, Übungen.
 const TABS = [
   { key: "kontakte", label: "Kontakte" },
   { key: "systeme", label: "Systeme" },
+  { key: "prozesse", label: "Geschäftsprozesse" },
   { key: "szenarien", label: "Szenarien" },
+  { key: "alarmierung", label: "Alarmierung" },
+  { key: "meldepflichten", label: "Meldepflichten" },
+  { key: "uebungen", label: "Übungen" },
   { key: "handbuch", label: "Handbuch" },
 ];
 
@@ -444,7 +449,11 @@ async function renderCustomer(id) {
   const panel = view.querySelector("#panel");
   if (activeTab === "kontakte") renderContacts(panel, customer);
   else if (activeTab === "systeme") renderSystems(panel, customer);
+  else if (activeTab === "prozesse") await renderProcesses(panel, customer);
   else if (activeTab === "szenarien") renderScenarios(panel, customer);
+  else if (activeTab === "alarmierung") renderAlarm(panel, customer);
+  else if (activeTab === "meldepflichten") await renderDuties(panel, customer);
+  else if (activeTab === "uebungen") await renderExercises(panel, customer);
   else renderHandbookTab(panel, customer, revisions, releaseData);
 }
 
@@ -588,6 +597,7 @@ function renderSystems(panel, customer) {
           </table></div>`
     }
   `;
+  if (systems.length > 0) mountBiaHints(panel, customer);
   panel.querySelectorAll("#system-new, #system-new-empty").forEach((b) => b.addEventListener("click", () => openSystemDialog(customer, null)));
   panel.querySelectorAll(".edit-btn").forEach((b) => b.addEventListener("click", () => openSystemDialog(customer, systems.find((s) => s.id === Number(b.dataset.id)))));
   panel.querySelectorAll(".delete-btn").forEach((b) =>
@@ -623,6 +633,7 @@ function openSystemDialog(customer, system) {
       <div class="field-row">
         ${field(`<label for="sf-rto">RTO (Stunden)</label>`, `<input id="sf-rto" type="number" min="0" step="0.5" value="${system?.rto_hours ?? ""}">`, "Wie lange darf es maximal ausfallen?")}
         ${field(`<label for="sf-rpo">RPO (Stunden)</label>`, `<input id="sf-rpo" type="number" min="0" step="0.5" value="${system?.rpo_hours ?? ""}">`, "Wie viel Datenverlust ist maximal hinnehmbar?")}
+        ${field(`<label for="sf-interval">Sicherungsintervall (Stunden)</label>`, `<input id="sf-interval" type="number" min="0" step="0.5" value="${system?.backup_interval_hours ?? ""}">`, "Wie oft wird gesichert? 24 = täglich. Wird gegen RPO und Geschäftsprozesse geprüft.")}
       </div>
       ${field(`<label for="sf-backup">Sicherungsort</label>`, `<input id="sf-backup" maxlength="300" placeholder="z. B. täglich auf NAS + Offsite-Kopie" value="${escapeHtml(system?.backup_location || "")}">`)}
       ${field(`<label for="sf-notes">Notizen</label>`, `<textarea id="sf-notes" rows="2" maxlength="2000">${escapeHtml(system?.notes || "")}</textarea>`)}
@@ -638,6 +649,7 @@ function openSystemDialog(customer, system) {
         recovery_steps: val(o, "sf-steps"),
         rto_hours: val(o, "sf-rto"),
         rpo_hours: val(o, "sf-rpo"),
+        backup_interval_hours: val(o, "sf-interval"),
         backup_location: val(o, "sf-backup"),
         notes: val(o, "sf-notes"),
       };
@@ -728,6 +740,640 @@ function openScenarioDialog(customer, scenario) {
       const body = { kind: val(o, "zf-kind"), title: val(o, "zf-title"), immediate_steps: val(o, "zf-steps"), dont_do: val(o, "zf-dont"), escalation: val(o, "zf-esc") };
       if (scenario) await api(`/api/customers/${customer.id}/scenarios/${scenario.id}`, { method: "PUT", body });
       else await api(`/api/customers/${customer.id}/scenarios`, { method: "POST", body });
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+// === emergency-tiefe: BIA, Alarmierung, Meldepflichten, Vorfälle, Übungen =========================
+function disclaimerHtml() {
+  return kinds.disclaimer ? `<p class="callout" style="margin:0 0 var(--space-4)"><span aria-hidden="true">i</span> ${escapeHtml(kinds.disclaimer)}</p>` : "";
+}
+function optionMap(map, selected, { empty = null } = {}) {
+  return (empty != null ? `<option value="">${escapeHtml(empty)}</option>` : "") +
+    Object.entries(map || {}).map(([k, v]) => `<option value="${escapeHtml(k)}" ${String(k) === String(selected ?? "") ? "selected" : ""}>${escapeHtml(v)}</option>`).join("");
+}
+// datetime-local ↔ Zeitstempel in Ortszeit.
+function tsToLocalInput(ts) {
+  if (!ts) return "";
+  const d = new Date(ts - new Date(ts).getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 16);
+}
+function localInputToIso(v) {
+  return v ? new Date(v).toISOString() : "";
+}
+function findingHtml(f) {
+  return `<li><span class="${f.severity === "warn" ? "status-warn" : "muted"}">${f.severity === "warn" ? "!" : "i"}</span> ${escapeHtml(f.text)}</li>`;
+}
+
+// --- Systeme: BIA-Hinweise und Vorschlag Wiederanlauf-Reihenfolge ----------------------------------
+async function mountBiaHints(panel, customer) {
+  let bia;
+  try {
+    bia = await api(`/api/customers/${customer.id}/processes`);
+  } catch {
+    return; // Hinweis fehlt lieber, als dass der Reiter blockiert
+  }
+  if (!panel.isConnected) return;
+  const warns = bia.findings.filter((f) => f.systemId != null);
+  const suggest = bia.processes.length > 0 && bia.suggestion.differs;
+  if (!warns.length && !suggest) return;
+  const byId = new Map(customer.systems.map((s) => [s.id, s.name]));
+  const box = document.createElement("div");
+  box.className = "callout callout-warn";
+  box.style.marginTop = "var(--space-4)";
+  box.innerHTML = `
+    ${warns.length ? `<p style="margin:0 0 var(--space-2)"><strong>Wiederanlauf passt nicht zu den Geschäftsprozessen</strong></p><ul class="plain-list" style="margin:0">${warns.map(findingHtml).join("")}</ul>` : ""}
+    ${suggest ? `<p style="margin:var(--space-3) 0 var(--space-2)">Vorschlag aus der kürzesten tolerierbaren Ausfallzeit (MTPD): ${bia.suggestion.ids.map((id) => escapeHtml(byId.get(id) || "")).join(" → ")}</p>
+      <button type="button" class="btn btn-ghost btn-sm" id="apply-suggested-order" data-perm="emergency.bearbeiten">Vorschlag als Reihenfolge übernehmen</button>` : ""}`;
+  panel.querySelector(".toolbar").after(box);
+  box.querySelector("#apply-suggested-order")?.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm("Wiederanlauf-Reihenfolge nach dem Vorschlag umsortieren? Abhängigkeiten (Netz vor Server) bitte danach kurz prüfen.", { title: "Reihenfolge übernehmen", confirmLabel: "Übernehmen" }))) return;
+    try {
+      await api(`/api/customers/${customer.id}/systems/order`, { method: "PATCH", body: { ids: bia.suggestion.ids } });
+      await renderCustomer(customer.id);
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  });
+}
+
+// --- Geschäftsprozesse (BIA light) ---------------------------------------------------------------
+const PROCESS_CRIT = ["hoch", "mittel", "niedrig"];
+async function renderProcesses(panel, customer) {
+  const bia = await api(`/api/customers/${customer.id}/processes`);
+  const processes = bia.processes;
+  const sysName = new Map(customer.systems.map((s) => [s.id, s.name]));
+  const contactName = new Map(customer.contacts.map((c) => [c.id, c.name]));
+  const warns = bia.findings;
+  const maxImpact = (p) => Math.max(0, ...["impact_finance", "impact_legal", "impact_reputation", "impact_operations"].map((k) => Number(p[k]) || 0));
+  panel.innerHTML = `
+    <div class="toolbar">
+      <p class="muted" style="margin:0">Welche Abläufe des Kunden sind zeitkritisch, wie lange dürfen sie höchstens ausfallen (MTPD) — und schaffen die Systeme das?</p>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary" id="process-new" data-perm="emergency.bearbeiten">Prozess anlegen</button>
+    </div>
+    ${warns.length ? `<div class="callout callout-warn" style="margin-top:var(--space-4)"><p style="margin:0 0 var(--space-2)"><strong>${warns.filter((f) => f.severity === "warn").length} Widersprüche</strong> zwischen Prozessen und Wiederanlauf</p><ul class="plain-list" style="margin:0">${warns.map(findingHtml).join("")}</ul></div>` : processes.length ? `<p style="margin:var(--space-4) 0 0"><span class="status-ok">✓ Wiederanlauf passt zu den Prozessen</span></p>` : ""}
+    ${
+      processes.length === 0
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Geschäftsprozesse</h2><p>Die Business-Impact-Analyse (BSI 200-4) fragt: Was kostet es den Kunden, wenn Auftragsannahme, Abrechnung oder Produktion stillstehen? Aus der tolerierbaren Ausfallzeit folgt, welches System zuerst wieder laufen muss.</p><button type="button" class="btn btn-primary" id="process-new-empty" data-perm="emergency.bearbeiten">Ersten Prozess anlegen</button></div>`
+        : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
+            <caption class="sr-only">Geschäftsprozesse</caption>
+            <thead><tr><th scope="col">Prozess</th><th scope="col">Kritikalität</th><th scope="col" class="num">MTPD</th><th scope="col" class="num">RTO-/RPO-Ziel</th><th scope="col">Systeme</th><th scope="col">Schaden</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+            <tbody>${processes
+              .map(
+                (p, i) => `<tr>
+                  <td><strong>${escapeHtml(p.name)}</strong>${p.owner_contact_id && contactName.has(p.owner_contact_id) ? `<br><span class="muted" style="font-size:var(--fs-xs)">verantwortlich: ${escapeHtml(contactName.get(p.owner_contact_id))}</span>` : ""}${p.emergency_operation ? `<br><span class="muted" style="font-size:var(--fs-xs)">Notbetrieb beschrieben</span>` : ""}</td>
+                  <td>${criticalityBadge(p.criticality)}</td>
+                  <td class="num">${fmtHours(p.mtpd_hours)}</td>
+                  <td class="num">${fmtHours(p.rto_target_hours)} / ${fmtHours(p.rpo_target_hours)}</td>
+                  <td>${p.systemIds.length ? escapeHtml(p.systemIds.map((id) => sysName.get(id)).filter(Boolean).join(", ")) : `<span class="status-warn">! keine</span>`}</td>
+                  <td>${maxImpact(p) ? escapeHtml(`${maxImpact(p)} – ${bia.impactLevels[maxImpact(p)]}`) : "—"}</td>
+                  <td>${orderButtons("Prozess", i, processes.length)}</td>
+                  <td><span class="row-actions">
+                    <button type="button" class="btn-icon edit-btn" data-perm="emergency.bearbeiten" data-id="${p.id}" aria-label="Prozess ${escapeHtml(p.name)} bearbeiten">${ICON_EDIT}</button>
+                    <button type="button" class="btn-icon is-danger delete-btn" data-perm="emergency.bearbeiten" data-id="${p.id}" aria-label="Prozess ${escapeHtml(p.name)} löschen">${ICON_TRASH}</button>
+                  </span></td>
+                </tr>`
+              )
+              .join("")}</tbody>
+          </table></div>`
+    }
+  `;
+  panel.querySelectorAll("#process-new, #process-new-empty").forEach((b) => b.addEventListener("click", () => openProcessDialog(customer, null, bia)));
+  panel.querySelectorAll(".edit-btn").forEach((b) => b.addEventListener("click", () => openProcessDialog(customer, processes.find((p) => p.id === Number(b.dataset.id)), bia)));
+  panel.querySelectorAll(".delete-btn").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const p = processes.find((x) => x.id === Number(b.dataset.id));
+      if (!(await stackDialog.confirm(`Geschäftsprozess „${p.name}“ löschen?`, { title: "Prozess löschen", confirmLabel: "Löschen" }))) return;
+      await api(`/api/customers/${customer.id}/processes/${p.id}`, { method: "DELETE" });
+      await renderCustomer(customer.id);
+    })
+  );
+  wireOrder(panel, customer.id, "processes", processes);
+}
+
+function openProcessDialog(customer, process, bia) {
+  const impactSelect = (key, label) =>
+    field(`<label for="pf-${key}">${label}</label>`, `<select id="pf-${key}">${optionMap(bia.impactLevels, process?.[key], { empty: "—" })}</select>`);
+  const selected = new Set(process?.systemIds || []);
+  formDialog({
+    title: process ? "Geschäftsprozess bearbeiten" : "Geschäftsprozess anlegen",
+    wide: true,
+    bodyHtml: `
+      <div class="field-row">
+        ${field(`<label for="pf-name">${required("Name")}</label>`, `<input id="pf-name" required maxlength="120" placeholder="z. B. Auftragsannahme, Lohnabrechnung, Patientenaufnahme" value="${escapeHtml(process?.name || "")}">`)}
+        ${field(`<label for="pf-owner">Verantwortlich</label>`, `<select id="pf-owner"><option value="">—</option>${customer.contacts.map((c) => `<option value="${c.id}" ${process?.owner_contact_id === c.id ? "selected" : ""}>${escapeHtml(`${c.name} (${c.role})`)}</option>`).join("")}</select>`)}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="pf-crit">Kritikalität</label>`, `<select id="pf-crit">${optionsHtml(PROCESS_CRIT, process?.criticality || "mittel")}</select>`)}
+        ${field(`<label for="pf-mtpd">MTPD (Stunden)</label>`, `<input id="pf-mtpd" type="number" min="0" step="0.5" value="${process?.mtpd_hours ?? ""}">`, "Maximal tolerierbare Ausfallzeit: Wie lange darf der Prozess höchstens stillstehen?")}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="pf-rto">RTO-Ziel (Stunden)</label>`, `<input id="pf-rto" type="number" min="0" step="0.5" value="${process?.rto_target_hours ?? ""}">`, "Bis wann müssen die Systeme wieder laufen (kleiner als MTPD, Puffer für Anlauf)?")}
+        ${field(`<label for="pf-rpo">RPO-Ziel (Stunden)</label>`, `<input id="pf-rpo" type="number" min="0" step="0.5" value="${process?.rpo_target_hours ?? ""}">`, "Wie viele Stunden Daten dürfen höchstens verloren gehen?")}
+      </div>
+      <fieldset class="field"><legend>Schaden bei Ausfall (1 gering – 4 sehr hoch)</legend>
+        <div class="field-row">
+          ${impactSelect("impact_finance", "Finanzen")}
+          ${impactSelect("impact_legal", "Recht/Vertrag")}
+          ${impactSelect("impact_reputation", "Ansehen")}
+          ${impactSelect("impact_operations", "Betrieb")}
+        </div>
+      </fieldset>
+      <fieldset class="field"><legend>Benötigte Systeme</legend>
+        ${customer.systems.length ? `<div class="stack" style="gap:var(--space-1)">${customer.systems.map((s) => `<label class="check"><input type="checkbox" name="pf-system" value="${s.id}" ${selected.has(s.id) ? "checked" : ""}> ${escapeHtml(s.name)} <span class="muted">(RTO ${escapeHtml(fmtHours(s.rto_hours))})</span></label>`).join("")}</div>` : `<p class="muted" style="margin:0">Noch keine Systeme erfasst (Reiter „Systeme“).</p>`}
+      </fieldset>
+      ${field(`<label for="pf-emergency">Notbetrieb</label>`, `<textarea id="pf-emergency" rows="3" maxlength="5000" placeholder="Ein Schritt je Zeile, z. B. Aufträge auf Papierformular annehmen">${escapeHtml(process?.emergency_operation || "")}</textarea>`, "Wie läuft der Prozess ohne IT weiter? Steht im Handbuch.")}
+      ${field(`<label for="pf-notes">Notizen</label>`, `<textarea id="pf-notes" rows="2" maxlength="2000">${escapeHtml(process?.notes || "")}</textarea>`)}
+    `,
+    submitLabel: process ? "Speichern" : "Anlegen",
+    onSubmit: async (o) => {
+      const body = {
+        name: val(o, "pf-name"),
+        owner_contact_id: val(o, "pf-owner"),
+        criticality: val(o, "pf-crit"),
+        mtpd_hours: val(o, "pf-mtpd"),
+        rto_target_hours: val(o, "pf-rto"),
+        rpo_target_hours: val(o, "pf-rpo"),
+        impact_finance: val(o, "pf-impact_finance"),
+        impact_legal: val(o, "pf-impact_legal"),
+        impact_reputation: val(o, "pf-impact_reputation"),
+        impact_operations: val(o, "pf-impact_operations"),
+        emergency_operation: val(o, "pf-emergency"),
+        notes: val(o, "pf-notes"),
+        systemIds: [...o.querySelectorAll('input[name="pf-system"]:checked')].map((cb) => Number(cb.value)),
+      };
+      if (process) await api(`/api/customers/${customer.id}/processes/${process.id}`, { method: "PUT", body });
+      else await api(`/api/customers/${customer.id}/processes`, { method: "POST", body });
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+// --- Alarmierungsstufen --------------------------------------------------------------------------
+function renderAlarm(panel, customer) {
+  const levels = customer.alarm || [];
+  const anyDefined = levels.some((l) => l.defined);
+  panel.innerHTML = `
+    <div class="toolbar">
+      <p class="muted" style="margin:0">Störung → Notfall → Krise (BSI 200-4): woran man die Stufe erkennt, wer sie ausruft und wer in welcher Reihenfolge alarmiert wird.</p>
+      <span class="spacer"></span>
+      ${levels.some((l) => !l.defined) && anyDefined ? `<button type="button" class="btn btn-ghost" id="alarm-template" data-perm="emergency.bearbeiten">Fehlende Stufen aus Vorlage</button>` : ""}
+    </div>
+    ${
+      !anyDefined
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Alarmierungsstufen</h2><p>Die Vorlage bringt Kriterien und Maßnahmen für Störung, Notfall und Krise mit; die Alarmierungskette stellst du danach aus den Kontakten zusammen.</p><button type="button" class="btn btn-primary" id="alarm-template-empty" data-perm="emergency.bearbeiten">Stufen aus Vorlage anlegen</button></div>`
+        : `<div class="stack" style="margin-top:var(--space-4)">${levels.map((l) => alarmLevelCardHtml(l)).join("")}</div>`
+    }
+  `;
+  panel.querySelectorAll("#alarm-template, #alarm-template-empty").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await api(`/api/customers/${customer.id}/alarm/from-template`, { method: "POST", body: {} });
+        await renderCustomer(customer.id);
+      } catch (err) {
+        stackDialog.error(err.message);
+      }
+    })
+  );
+  panel.querySelectorAll("[data-alarm-edit]").forEach((b) => b.addEventListener("click", () => openAlarmDialog(customer, levels.find((l) => l.level === b.dataset.alarmEdit))));
+}
+
+function alarmLevelCardHtml(l) {
+  return `<section class="card">
+    <div class="card-head">
+      <h3><span class="badge ${l.level === "krise" ? "badge-danger" : l.level === "notfall" ? "badge-warn" : ""}">${escapeHtml(l.label)}</span></h3>
+      <button type="button" class="btn btn-ghost btn-sm" data-alarm-edit="${escapeHtml(l.level)}" data-perm="emergency.bearbeiten">${ICON_EDIT} Bearbeiten</button>
+    </div>
+    ${!l.defined ? `<p class="muted" style="margin:var(--space-2) 0 0">Noch nicht festgelegt.</p>` : `
+      <div class="grid-auto" style="--col-min: 260px; margin-top:var(--space-2)">
+        <div><p class="section-label" style="margin:0">Woran erkennbar</p>${listHtml(l.criteria, "ul")}</div>
+        <div><p class="section-label" style="margin:0">Was dann passiert</p>${listHtml(l.actions, "ol")}</div>
+      </div>
+      <p style="margin:var(--space-2) 0 0; font-size:var(--fs-sm)"><strong>Wer ruft aus:</strong> ${escapeHtml(l.decidedBy || "—")}</p>`}
+    <p class="section-label" style="margin:var(--space-3) 0 var(--space-1)">Alarmierungskette</p>
+    ${l.chain.length
+      ? `<ol class="plain-list">${l.chain.map((c, i) => `<li><span class="num">${i + 1}.</span> <strong>${escapeHtml(c.name)}</strong> <span class="muted">${escapeHtml(c.role)}</span> · <span class="mono">${escapeHtml(c.phone)}</span>${c.reachMinutes != null ? ` · erreichbar binnen ${c.reachMinutes} min` : ""}${c.availability ? ` · ${escapeHtml(c.availability)}` : ""}${c.note ? ` · ${escapeHtml(c.note)}` : ""}</li>`).join("")}</ol>`
+      : `<p style="margin:0"><span class="status-warn">! keine Kette</span> <span class="muted">— wer wird angerufen?</span></p>`}
+  </section>`;
+}
+
+function openAlarmDialog(customer, level) {
+  const inChain = new Map(level.chain.map((c, i) => [c.contactId, { ...c, pos: i + 1 }]));
+  const defaults = level.defined ? level : { criteria: "", decidedBy: "", actions: "" };
+  formDialog({
+    title: `Alarmierungsstufe „${level.label}“`,
+    wide: true,
+    bodyHtml: `
+      ${field(`<label for="al-criteria">Woran erkennbar</label>`, `<textarea id="al-criteria" rows="3" maxlength="2000" placeholder="Ein Kriterium je Zeile">${escapeHtml(defaults.criteria || "")}</textarea>`)}
+      ${field(`<label for="al-decided">Wer ruft die Stufe aus</label>`, `<input id="al-decided" maxlength="200" value="${escapeHtml(defaults.decidedBy || "")}">`)}
+      ${field(`<label for="al-actions">Was dann passiert</label>`, `<textarea id="al-actions" rows="3" maxlength="5000" placeholder="Ein Schritt je Zeile">${escapeHtml(defaults.actions || "")}</textarea>`)}
+      <fieldset class="field"><legend>Alarmierungskette</legend>
+        ${customer.contacts.length === 0 ? `<p class="muted" style="margin:0">Noch keine Kontakte (Reiter „Kontakte“).</p>` : `
+        <p class="hint" style="margin:0 0 var(--space-2)">Ankreuzen, wer alarmiert wird; die Position legt die Reihenfolge fest.</p>
+        <div class="table-wrap"><table class="data-table">
+          <caption class="sr-only">Kontakte für die Alarmierungskette</caption>
+          <thead><tr><th scope="col">Kontakt</th><th scope="col" class="num">Position</th><th scope="col" class="num">Erreichbar binnen (min)</th><th scope="col">Hinweis</th></tr></thead>
+          <tbody>${customer.contacts.map((c) => {
+            const cur = inChain.get(c.id);
+            return `<tr>
+              <td><label class="check"><input type="checkbox" name="al-contact" value="${c.id}" ${cur ? "checked" : ""}> ${escapeHtml(c.name)} <span class="muted">(${escapeHtml(c.role)})</span></label></td>
+              <td class="num"><input type="number" min="1" max="99" style="width:5em" aria-label="Position ${escapeHtml(c.name)}" id="al-pos-${c.id}" value="${cur ? cur.pos : ""}"></td>
+              <td class="num"><input type="number" min="0" max="10080" style="width:6em" aria-label="Erreichbar binnen Minuten, ${escapeHtml(c.name)}" id="al-reach-${c.id}" value="${cur && cur.reachMinutes != null ? cur.reachMinutes : ""}"></td>
+              <td><input maxlength="200" aria-label="Hinweis ${escapeHtml(c.name)}" id="al-note-${c.id}" value="${escapeHtml(cur ? cur.note : "")}"></td>
+            </tr>`;
+          }).join("")}</tbody></table></div>`}
+      </fieldset>
+    `,
+    onSubmit: async (o) => {
+      const chosen = [...o.querySelectorAll('input[name="al-contact"]:checked')].map((cb, i) => {
+        const id = Number(cb.value);
+        const pos = Number(val(o, `al-pos-${id}`)) || 100 + i;
+        return { contactId: id, pos, reachMinutes: val(o, `al-reach-${id}`), note: val(o, `al-note-${id}`) };
+      });
+      chosen.sort((a, b) => a.pos - b.pos);
+      await api(`/api/customers/${customer.id}/alarm/${level.level}`, {
+        method: "PUT",
+        body: { criteria: val(o, "al-criteria"), decided_by: val(o, "al-decided"), actions: val(o, "al-actions"), chain: chosen.map(({ contactId, reachMinutes, note }) => ({ contactId, reachMinutes, note })) },
+      });
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+// --- Meldepflichten: Einstufung, Matrix, Vorfälle -----------------------------------------------
+const DUTY_STATE = {
+  ueberfaellig: ["status-fail", "✕", "überfällig"],
+  unverzueglich: ["status-fail", "✕", "unverzüglich"],
+  offen: ["status-warn", "!", "offen"],
+  pruefen: ["muted", "?", "prüfen"],
+  gemeldet: ["status-ok", "✓", "gemeldet"],
+  nicht_erforderlich: ["muted", "–", "nicht erforderlich"],
+  entfaellt: ["muted", "–", "entfällt"],
+  optional: ["muted", "–", "optional"],
+};
+function dutyStateHtml(r) {
+  const [cls, sign, word] = DUTY_STATE[r.state] || ["muted", "–", r.state];
+  let extra = "";
+  if (r.state === "offen" || r.state === "ueberfaellig") extra = ` ${r.remainingText.replace(/^überfällig /, "")} (Frist ${fmtDateTime(r.dueAt)})`;
+  else if (r.state === "gemeldet" && r.last) extra = ` ${fmtDateTime(r.last.reportedAt)}${r.last.reference ? `, Az. ${r.last.reference}` : ""}`;
+  return `<span class="${cls}">${sign} ${escapeHtml(word)}</span>${escapeHtml(extra)}${r.check ? `<br><span class="muted" style="font-size:var(--fs-xs)">? ${escapeHtml(r.checkReason)}</span>` : ""}`;
+}
+
+async function renderDuties(panel, customer) {
+  const [d, inc] = await Promise.all([api(`/api/customers/${customer.id}/profile`), api(`/api/customers/${customer.id}/incidents`)]);
+  const p = d.profile || {};
+  const s = d.summary;
+  const dpaOptions = Object.fromEntries(Object.entries(kinds.dpaAuthorities || {}).map(([k, v]) => [k, `${k} – ${v.name}`]));
+  panel.innerHTML = `
+    ${disclaimerHtml()}
+    <div class="grid-auto" style="--col-min: 340px">
+      <section class="card">
+        <div class="card-head"><h2>Einstufung</h2><span class="${s.classified ? "status-ok" : "status-warn"}">${s.classified ? "✓ eingestuft" : "! nicht eingestuft"}</span></div>
+        <form id="profile-form" class="field-group" novalidate style="margin-top:var(--space-3)">
+          <div class="field-row">
+            ${field(`<label for="pr-nis2">NIS2 (§ 28 BSIG)</label>`, `<select id="pr-nis2">${optionMap(kinds.nis2Classes, p.nis2_class || "")}</select>`, "Ob ein Kunde betroffen ist, hängt von Sektor und Größe ab — im Zweifel das BSI-Betroffenheitsprüfung-Werkzeug nutzen.")}
+            <div class="field" style="justify-content:flex-end"><label class="check"><input type="checkbox" id="pr-kritis" ${p.kritis ? "checked" : ""}> Betreiber kritischer Anlagen (KRITIS)</label></div>
+          </div>
+          ${field(`<label for="pr-dpa">Datenschutz-Aufsicht (Bundesland)</label>`, `<select id="pr-dpa">${optionMap(dpaOptions, p.dpa_state || "", { empty: "— bitte wählen —" })}</select>`, s.dpaUrl ? `<a href="${escapeHtml(s.dpaUrl)}" target="_blank" rel="noopener">Website der Aufsicht</a> — Meldeformular und Adresse vor der Meldung prüfen.` : "Maßgeblich ist der Sitz des Kunden.")}
+          ${field(`<label for="pr-dpa-contact">Hinweis zur Meldung (optional)</label>`, `<input id="pr-dpa-contact" maxlength="500" placeholder="z. B. Datenschutzbeauftragte(r) des Kunden, Kontakt" value="${escapeHtml(p.dpa_contact || "")}">`)}
+          <div class="field-row">
+            ${field(`<label for="pr-insurer">Cyberversicherung</label>`, `<input id="pr-insurer" maxlength="120" placeholder="Versicherer" value="${escapeHtml(p.insurer || "")}">`)}
+            ${field(`<label for="pr-policy">Police-Nr.</label>`, `<input id="pr-policy" maxlength="80" value="${escapeHtml(p.insurance_policy || "")}">`)}
+          </div>
+          <div class="field-row">
+            ${field(`<label for="pr-hotline">Schaden-Hotline</label>`, `<input id="pr-hotline" type="tel" class="mono" maxlength="40" value="${escapeHtml(p.insurance_hotline || "")}">`)}
+            ${field(`<label for="pr-deadline">Meldefrist der Police (Stunden)</label>`, `<input id="pr-deadline" type="number" min="0" step="1" value="${p.insurance_deadline_hours ?? ""}">`)}
+          </div>
+          ${field(`<label for="pr-notes">Hinweise</label>`, `<textarea id="pr-notes" rows="2" maxlength="2000">${escapeHtml(p.notes || "")}</textarea>`)}
+          <p id="profile-error" class="field-error" role="alert"></p>
+          <div class="cluster"><button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button></div>
+        </form>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Vorfälle und Fristen</h2><button type="button" class="btn btn-ghost btn-sm" id="incident-new" data-perm="emergency.bearbeiten">Vorfall erfassen …</button></div>
+        <p class="muted" style="margin:var(--space-2) 0 var(--space-3); font-size:var(--fs-sm)">Vorfälle aus dem Vorfall-Modus der IT-Dokumentation erscheinen hier von selbst; Anruf, Phishing-Meldung oder verlorenes Notebook erfasst du direkt. Die Fristen laufen ab Kenntnisnahme.</p>
+        ${inc.incidents.length === 0 ? `<p class="muted" style="margin:0">Keine Vorfälle.</p>` : `<ul class="plain-list">${inc.incidents.map((i) => `<li>
+          <button type="button" class="btn btn-ghost btn-sm" data-incident="${i.id}">${escapeHtml(i.title || "Vorfall")}</button>
+          <span class="muted" style="font-size:var(--fs-xs)">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}</span><br>
+          ${i.summary.overdue ? `<span class="status-fail">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="status-warn">! ${i.summary.open} offen</span>` : `<span class="status-ok">✓ nichts offen</span>`}${i.summary.next ? ` <span class="muted" style="font-size:var(--fs-xs)">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
+        </li>`).join("")}</ul>`}
+      </section>
+    </div>
+    <section class="card" style="margin-top:var(--space-5)">
+      <div class="card-head"><h2>Meldepflicht-Matrix</h2>
+        <span class="cluster">
+          ${d.customMatrix ? `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Fehlende Standardpflichten ergänzen</button><button type="button" class="btn btn-primary btn-sm" id="duty-new" data-perm="emergency.bearbeiten">Eigene Meldepflicht</button>`
+            : `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Standard übernehmen und anpassen</button>`}
+        </span>
+      </div>
+      <p class="muted" style="margin:var(--space-2) 0 var(--space-3); font-size:var(--fs-sm)">${d.customMatrix ? "Eigene Matrix dieses Kunden." : "Es gilt die Standard-Matrix (DSGVO, NIS2, Versicherung). Übernehmen, um sie für diesen Kunden anzupassen."} „Gilt“ folgt aus der Einstufung; ob eine Pflicht im Vorfall greift, aus der Einschätzung (personenbezogene Daten, erheblicher Vorfall).</p>
+      <div class="table-wrap"><table class="data-table">
+        <caption class="sr-only">Meldepflichten</caption>
+        <thead><tr><th scope="col">Meldung</th><th scope="col">An / Weg</th><th scope="col">Frist</th><th scope="col">Auslöser</th><th scope="col">Gilt</th>${d.customMatrix ? `<th scope="col"><span class="sr-only">Aktionen</span></th>` : ""}</tr></thead>
+        <tbody>${d.matrix.map((m) => `<tr>
+          <td><strong>${escapeHtml(m.label)}</strong><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(m.legalBasis)}</span></td>
+          <td>${escapeHtml(m.recipient)}${m.channel ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(m.channel)}</span>` : ""}</td>
+          <td>${escapeHtml(m.deadlineText)}</td>
+          <td>${escapeHtml(m.triggerLabel)}</td>
+          <td>${m.applies ? (m.check ? `<span class="status-warn">? prüfen</span><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(m.reason)}</span>` : `<span class="status-ok">✓ gilt</span>`) : `<span class="muted">– entfällt</span><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(m.reason)}</span>`}</td>
+          ${d.customMatrix ? `<td><span class="row-actions">
+            <button type="button" class="btn-icon" data-duty-edit="${m.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(m.label)} bearbeiten">${ICON_EDIT}</button>
+            <button type="button" class="btn-icon is-danger" data-duty-delete="${m.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(m.label)} löschen">${ICON_TRASH}</button>
+          </span></td>` : ""}
+        </tr>`).join("")}${d.customMatrix ? d.duties.filter((x) => !x.active).map((x) => `<tr><td><span class="muted">${escapeHtml(x.label)}</span></td><td colspan="3"><span class="muted">– deaktiviert</span></td><td></td><td><span class="row-actions"><button type="button" class="btn-icon" data-duty-edit="${x.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(x.label)} bearbeiten">${ICON_EDIT}</button></span></td></tr>`).join("") : ""}</tbody>
+      </table></div>
+    </section>
+  `;
+  panel.querySelector("#profile-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const errEl = panel.querySelector("#profile-error");
+    errEl.textContent = "";
+    try {
+      await api(`/api/customers/${customer.id}/profile`, {
+        method: "PUT",
+        body: {
+          nis2_class: panel.querySelector("#pr-nis2").value,
+          kritis: panel.querySelector("#pr-kritis").checked,
+          dpa_state: panel.querySelector("#pr-dpa").value,
+          dpa_contact: panel.querySelector("#pr-dpa-contact").value,
+          insurer: panel.querySelector("#pr-insurer").value,
+          insurance_policy: panel.querySelector("#pr-policy").value,
+          insurance_hotline: panel.querySelector("#pr-hotline").value,
+          insurance_deadline_hours: panel.querySelector("#pr-deadline").value,
+          notes: panel.querySelector("#pr-notes").value,
+        },
+      });
+      stackDialog.notice("Einstufung gespeichert.");
+      await renderCustomer(customer.id);
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+  panel.querySelector("#duty-standard")?.addEventListener("click", async () => {
+    try {
+      await api(`/api/customers/${customer.id}/duties/from-standard`, { method: "POST", body: {} });
+      await renderCustomer(customer.id);
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  });
+  panel.querySelector("#duty-new")?.addEventListener("click", () => openDutyDialog(customer, null));
+  panel.querySelectorAll("[data-duty-edit]").forEach((b) => b.addEventListener("click", () => openDutyDialog(customer, d.duties.find((x) => x.id === Number(b.dataset.dutyEdit)))));
+  panel.querySelectorAll("[data-duty-delete]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const x = d.duties.find((y) => y.id === Number(b.dataset.dutyDelete));
+      if (!(await stackDialog.confirm(`Meldepflicht „${x.label}“ löschen? Standardpflichten lassen sich später wieder ergänzen; zum Pausieren lieber deaktivieren.`, { title: "Meldepflicht löschen", confirmLabel: "Löschen" }))) return;
+      await api(`/api/customers/${customer.id}/duties/${x.id}`, { method: "DELETE" });
+      await renderCustomer(customer.id);
+    })
+  );
+  panel.querySelector("#incident-new").addEventListener("click", () => openIncidentNewDialog(customer));
+  panel.querySelectorAll("[data-incident]").forEach((b) => b.addEventListener("click", () => openIncidentDialog(customer, Number(b.dataset.incident))));
+}
+
+const DEADLINE_RULE_LABELS = { "": "Stunden ab Kenntnisnahme (leer = unverzüglich)", month_after_report: "1 Monat nach der Meldung", from_profile: "laut Police (Einstufung)" };
+function openDutyDialog(customer, duty) {
+  formDialog({
+    title: duty ? "Meldepflicht bearbeiten" : "Eigene Meldepflicht",
+    wide: true,
+    bodyHtml: `
+      ${field(`<label for="du-label">${required("Bezeichnung")}</label>`, `<input id="du-label" required maxlength="120" value="${escapeHtml(duty?.label || "")}">`)}
+      <div class="field-row">
+        ${field(`<label for="du-recipient">An</label>`, `<input id="du-recipient" maxlength="300" value="${escapeHtml(duty?.recipient || "")}">`)}
+        ${field(`<label for="du-channel">Meldeweg</label>`, `<input id="du-channel" maxlength="300" value="${escapeHtml(duty?.channel || "")}">`)}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="du-legal">Rechtsgrundlage</label>`, `<input id="du-legal" maxlength="200" value="${escapeHtml(duty?.legal_basis || "")}">`)}
+        ${field(`<label for="du-trigger">Auslöser</label>`, `<select id="du-trigger">${optionMap(kinds.triggers, duty?.trigger || duty?.trigger_kind || "security")}</select>`)}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="du-rule">Fristregel</label>`, `<select id="du-rule">${optionMap(DEADLINE_RULE_LABELS, duty?.deadline_rule || "")}</select>`)}
+        ${field(`<label for="du-hours">Frist (Stunden)</label>`, `<input id="du-hours" type="number" min="0" step="1" value="${duty?.deadline_hours ?? ""}">`)}
+      </div>
+      ${field(`<label for="du-notes">Hinweise</label>`, `<textarea id="du-notes" rows="3" maxlength="2000">${escapeHtml(duty?.notes || "")}</textarea>`)}
+      <label class="check"><input type="checkbox" id="du-active" ${!duty || duty.active ? "checked" : ""}> Aktiv (zählt in der Fristen-Uhr)</label>
+    `,
+    onSubmit: async (o) => {
+      const body = {
+        label: val(o, "du-label"), recipient: val(o, "du-recipient"), channel: val(o, "du-channel"), legal_basis: val(o, "du-legal"),
+        trigger: val(o, "du-trigger"), deadline_rule: val(o, "du-rule"), deadline_hours: val(o, "du-hours"), notes: val(o, "du-notes"),
+        active: o.querySelector("#du-active").checked,
+      };
+      if (duty) await api(`/api/customers/${customer.id}/duties/${duty.id}`, { method: "PUT", body });
+      else await api(`/api/customers/${customer.id}/duties`, { method: "POST", body });
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+function openIncidentNewDialog(customer) {
+  formDialog({
+    title: "Vorfall erfassen",
+    bodyHtml: `
+      ${field(`<label for="in-title">${required("Was ist passiert?")}</label>`, `<input id="in-title" required maxlength="200" placeholder="z. B. Phishing-Mail geöffnet, Notebook verloren">`)}
+      ${field(`<label for="in-aware">${required("Kenntnisnahme")}</label>`, `<input id="in-aware" type="datetime-local" required value="${tsToLocalInput(Date.now())}">`, "Ab hier laufen die Meldefristen. Im Zweifel den früheren Zeitpunkt nehmen.")}
+    `,
+    submitLabel: "Erfassen",
+    onSubmit: async (o) => {
+      const r = await api(`/api/customers/${customer.id}/incidents`, { method: "POST", body: { title: val(o, "in-title"), awareAt: localInputToIso(val(o, "in-aware")) } });
+      await renderCustomer(customer.id);
+      openIncidentDialog(customer, r.incident.id);
+    },
+  });
+}
+
+// Fristen-Uhr und Meldeprotokoll eines Vorfalls — dieselbe Ansicht wie im Vorfall-Modus von doku.
+async function openIncidentDialog(customer, incidentId) {
+  let data;
+  try {
+    data = await api(`/api/customers/${customer.id}/incidents/${incidentId}`);
+  } catch (err) {
+    stackDialog.error(err.message);
+    return;
+  }
+  const overlay = openDialog(`<div id="incident-body"></div>`, { wide: true, onClose: () => { if (activeCustomerId === customer.id && activeTab === "meldepflichten") renderCustomer(customer.id); } });
+  const body = overlay.querySelector("#incident-body");
+  const render = (d) => {
+    const inc = d.incident;
+    body.innerHTML = `
+      <h2>${escapeHtml(inc.title || "Vorfall")}</h2>
+      <p class="muted" style="margin:0 0 var(--space-2); font-size:var(--fs-sm)">${escapeHtml(d.disclaimer)}</p>
+      <dl class="facts">
+        <div><dt>Kenntnisnahme</dt><dd>${fmtDateTime(inc.awareAt)}${inc.awareSetBy ? ` <span class="muted">(${escapeHtml(inc.awareSetBy)})</span>` : ""}</dd></div>
+        ${inc.url ? `<div><dt>Vorfall</dt><dd><a href="${escapeHtml(inc.url)}" target="_blank" rel="noopener">in der IT-Dokumentation öffnen ↗</a></dd></div>` : ""}
+      </dl>
+      <div class="field-row" style="margin:var(--space-3) 0">
+        ${field(`<label for="ic-aware">Kenntnisnahme ändern</label>`, `<input id="ic-aware" type="datetime-local" data-perm="emergency.bearbeiten" value="${tsToLocalInput(inc.awareAt)}">`)}
+        ${field(`<label for="ic-pd">Personenbezogene Daten betroffen?</label>`, `<select id="ic-pd" data-perm="emergency.bearbeiten">${optionMap(d.labels.personalData, inc.personalData)}</select>`)}
+        ${field(`<label for="ic-sig">Erheblicher Sicherheitsvorfall (NIS2)?</label>`, `<select id="ic-sig" data-perm="emergency.bearbeiten">${optionMap(d.labels.significant, inc.significant)}</select>`)}
+      </div>
+      <div class="table-wrap"><table class="data-table">
+        <caption class="sr-only">Meldepflichten mit Fristen</caption>
+        <thead><tr><th scope="col">Meldung</th><th scope="col">Frist</th><th scope="col">Stand</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
+        <tbody>${d.clock.rows.map((r) => `<tr>
+          <td><strong>${escapeHtml(r.label)}</strong><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml([r.recipient, r.legalBasis].filter(Boolean).join(" · "))}</span></td>
+          <td>${escapeHtml(r.deadlineText)}</td>
+          <td>${dutyStateHtml(r)}</td>
+          <td>${r.state !== "gemeldet" && r.state !== "entfaellt" ? `<button type="button" class="btn btn-ghost btn-sm" data-log="${escapeHtml(r.key)}" data-perm="emergency.bearbeiten">Protokollieren …</button>` : ""}</td>
+        </tr>`).join("")}</tbody>
+      </table></div>
+      <h3 style="margin:var(--space-4) 0 var(--space-2)">Meldeprotokoll</h3>
+      ${d.log.length ? `<ul class="plain-list">${d.log.map((l) => `<li>${fmtDateTime(l.reportedAt)} · <strong>${escapeHtml(l.dutyLabel)}</strong> · <span class="${l.outcome === "gemeldet" ? "status-ok" : "muted"}">${l.outcome === "gemeldet" ? "✓" : "–"} ${escapeHtml(l.outcomeLabel)}</span> · ${escapeHtml(l.outcome === "gemeldet" ? [l.recipient, l.channel].filter(Boolean).join(", ") : l.note)}${l.reference ? ` · Az. ${escapeHtml(l.reference)}` : ""} <span class="muted">(${escapeHtml(l.reportedBy || l.createdBy)})</span></li>`).join("")}</ul>` : `<p class="muted">Noch keine Meldung protokolliert.</p>`}
+      <div class="actions"><button type="button" class="btn btn-ghost" id="ic-close">Schließen</button></div>`;
+    body.querySelector("#ic-close").addEventListener("click", () => overlay.close());
+    const put = async (payload) => {
+      try {
+        render(await api(`/api/customers/${customer.id}/incidents/${incidentId}`, { method: "PUT", body: payload }));
+      } catch (err) {
+        stackDialog.error(err.message);
+      }
+    };
+    body.querySelector("#ic-aware").addEventListener("change", (e) => { if (e.target.value) put({ awareAt: localInputToIso(e.target.value) }); });
+    body.querySelector("#ic-pd").addEventListener("change", (e) => put({ personalData: e.target.value }));
+    body.querySelector("#ic-sig").addEventListener("change", (e) => put({ significant: e.target.value }));
+    body.querySelectorAll("[data-log]").forEach((b) => b.addEventListener("click", () => {
+      const r = d.clock.rows.find((x) => x.key === b.dataset.log);
+      formDialog({
+        title: r.label,
+        bodyHtml: `
+          ${field(`<label for="nl-outcome">Ergebnis</label>`, `<select id="nl-outcome">${optionMap(d.labels.outcomes, "gemeldet")}</select>`)}
+          ${field(`<label for="nl-recipient">Gemeldet an</label>`, `<input id="nl-recipient" maxlength="300" value="${escapeHtml(r.recipient)}">`)}
+          ${field(`<label for="nl-channel">Meldeweg</label>`, `<input id="nl-channel" maxlength="200" value="${escapeHtml(r.channel)}">`)}
+          ${field(`<label for="nl-ref">Aktenzeichen / Referenz</label>`, `<input id="nl-ref" maxlength="200">`)}
+          ${field(`<label for="nl-at">Gemeldet am</label>`, `<input id="nl-at" type="datetime-local" value="${tsToLocalInput(Date.now())}">`)}
+          ${field(`<label for="nl-by">Gemeldet von</label>`, `<input id="nl-by" maxlength="120" placeholder="leer = ich">`)}
+          ${field(`<label for="nl-note">Bemerkung / Begründung</label>`, `<textarea id="nl-note" rows="2" maxlength="2000"></textarea>`, "Bei „nicht erforderlich“ Pflicht: warum keine Meldung nötig ist (Art. 33 Abs. 5 DSGVO).")}
+        `,
+        submitLabel: "Protokollieren",
+        onSubmit: async (o) => {
+          const next = await api(`/api/customers/${customer.id}/incidents/${incidentId}/notifications`, {
+            method: "POST",
+            body: { dutyKey: r.key, outcome: val(o, "nl-outcome"), recipient: val(o, "nl-recipient"), channel: val(o, "nl-channel"), reference: val(o, "nl-ref"), reportedAt: localInputToIso(val(o, "nl-at")), reportedBy: val(o, "nl-by"), note: val(o, "nl-note") },
+          });
+          if (body.isConnected) render(next);
+        },
+      });
+    }));
+  };
+  render(data);
+}
+
+// --- Übungen mit Nachweis -----------------------------------------------------------------------
+const EXERCISE_STATE = {
+  never: ["status-warn", "!", "noch keine Übung"],
+  due: ["status-fail", "✕", "überfällig"],
+  soon: ["status-warn", "!", "bald fällig"],
+  ok: ["status-ok", "✓", "aktuell"],
+};
+const RUN_STATUS = { offen: "offen", in_arbeit: "in Arbeit", erledigt: "erledigt", abgebrochen: "abgebrochen", nicht_gefunden: "nicht mehr vorhanden" };
+async function renderExercises(panel, customer) {
+  const d = await api(`/api/customers/${customer.id}/exercises`);
+  const st = d.status;
+  const [cls, sign, word] = EXERCISE_STATE[st.state];
+  const scenarioTitle = new Map(customer.scenarios.map((s) => [s.id, s.title]));
+  panel.innerHTML = `
+    <div class="toolbar">
+      <p style="margin:0"><span class="${cls}">${sign} ${word}</span> <span class="muted">${st.lastPerformed ? `Letzte Übung ${fmtIsoDay(st.lastPerformed)} · nächste fällig ${fmtIsoDay(st.nextDue)}` : st.planned ? `Geplant: ${fmtIsoDay(st.planned)}` : "Mindestens einmal im Jahr üben (BSI 200-4); Versicherer fragen nach dem Nachweis."}</span></p>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-primary" id="exercise-new" data-perm="emergency.bearbeiten">Übung planen oder erfassen</button>
+    </div>
+    ${st.perScenario.length ? `<p class="muted" style="margin:var(--space-3) 0 0; font-size:var(--fs-sm)">Je Szenario: ${st.perScenario.map((s) => `${escapeHtml(s.title)} <span class="${EXERCISE_STATE[s.state][0]}">${EXERCISE_STATE[s.state][1]} ${s.nextDue ? `fällig ${fmtIsoDay(s.nextDue)}` : EXERCISE_STATE[s.state][2]}</span>`).join(" · ")}</p>` : ""}
+    ${st.openMeasures.length ? `<div class="callout callout-warn" style="margin-top:var(--space-3)"><strong>Offene Maßnahmen aus Übungen</strong><ul class="plain-list" style="margin:var(--space-1) 0 0">${st.openMeasures.map((m) => `<li><span class="${m.overdue ? "status-fail" : "status-warn"}">${m.overdue ? "✕ überfällig" : "! offen"}</span> ${escapeHtml(m.title)}${m.due ? ` — bis ${fmtIsoDay(m.due)}` : ""}</li>`).join("")}</ul></div>` : ""}
+    ${
+      d.exercises.length === 0
+        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Übung</h2><p>Alarmierungstest (alle erreichbar?), Planspiel am Tisch (Ransomware durchspielen) oder Wiederherstellungstest (Backup zurückspielen) — mit Datum, Teilnehmenden, Ergebnis und Maßnahmen als Nachweis im Handbuch.</p><button type="button" class="btn btn-primary" id="exercise-new-empty" data-perm="emergency.bearbeiten">Erste Übung planen</button></div>`
+        : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
+            <caption class="sr-only">Übungen</caption>
+            <thead><tr><th scope="col">Datum</th><th scope="col">Übung</th><th scope="col">Teilnehmende</th><th scope="col">Ergebnis</th><th scope="col">Maßnahmen</th><th scope="col">Durchlauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+            <tbody>${d.exercises.map((e) => `<tr>
+              <td>${e.performed_on ? fmtIsoDay(e.performed_on) : `<span class="muted">geplant ${fmtIsoDay(e.planned_on)}</span>`}</td>
+              <td><strong>${escapeHtml(e.title)}</strong><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(d.kinds[e.kind] || e.kind)}${e.scenario_id && scenarioTitle.has(e.scenario_id) ? ` · ${escapeHtml(scenarioTitle.get(e.scenario_id))}` : ""}</span></td>
+              <td>${escapeHtml(e.participants || "—")}</td>
+              <td>${e.result ? `<span class="${e.result === "erfolgreich" ? "status-ok" : e.result === "maengel" ? "status-warn" : "status-fail"}">${e.result === "erfolgreich" ? "✓" : e.result === "maengel" ? "!" : "✕"} ${escapeHtml(d.results[e.result])}</span>` : `<span class="muted">– offen</span>`}</td>
+              <td>${e.measures ? `${escapeHtml(e.measures)}${e.measures_due ? `<br><span class="muted" style="font-size:var(--fs-xs)">bis ${fmtIsoDay(e.measures_due)}${e.measures_done ? " · ✓ erledigt" : ""}</span>` : ""}` : "—"}</td>
+              <td>${e.run_url ? `<a href="${escapeHtml(e.run_url)}" target="_blank" rel="noopener">Durchlauf ↗</a><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(RUN_STATUS[e.run_status] || e.run_status || "")}${e.run_progress != null ? ` · ${e.run_progress} %` : ""}${e.run_status === "erledigt" && !e.result ? " — Ergebnis eintragen" : ""}</span>` : d.runbooksAvailable && !e.performed_on ? `<button type="button" class="btn btn-ghost btn-sm" data-ex-run="${e.id}" data-perm="emergency.bearbeiten">Als Durchlauf starten …</button>` : "—"}</td>
+              <td><span class="row-actions">
+                <button type="button" class="btn-icon" data-ex-edit="${e.id}" data-perm="emergency.bearbeiten" aria-label="Übung ${escapeHtml(e.title)} bearbeiten">${ICON_EDIT}</button>
+                <button type="button" class="btn-icon is-danger" data-ex-delete="${e.id}" data-perm="emergency.bearbeiten" aria-label="Übung ${escapeHtml(e.title)} löschen">${ICON_TRASH}</button>
+              </span></td>
+            </tr>`).join("")}</tbody>
+          </table></div>`
+    }
+  `;
+  panel.querySelectorAll("#exercise-new, #exercise-new-empty").forEach((b) => b.addEventListener("click", () => openExerciseDialog(customer, null, d)));
+  panel.querySelectorAll("[data-ex-edit]").forEach((b) => b.addEventListener("click", () => openExerciseDialog(customer, d.exercises.find((e) => e.id === Number(b.dataset.exEdit)), d)));
+  panel.querySelectorAll("[data-ex-delete]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const e = d.exercises.find((x) => x.id === Number(b.dataset.exDelete));
+      if (!(await stackDialog.confirm(`Übung „${e.title}“ mit ihrem Nachweis löschen?`, { title: "Übung löschen", confirmLabel: "Löschen" }))) return;
+      await api(`/api/customers/${customer.id}/exercises/${e.id}`, { method: "DELETE" });
+      await renderCustomer(customer.id);
+    })
+  );
+  panel.querySelectorAll("[data-ex-run]").forEach((b) => b.addEventListener("click", () => startExerciseRun(customer, d.exercises.find((e) => e.id === Number(b.dataset.exRun)))));
+}
+
+function openExerciseDialog(customer, ex, d) {
+  formDialog({
+    title: ex ? "Übung bearbeiten" : "Übung planen oder erfassen",
+    wide: true,
+    bodyHtml: `
+      <div class="field-row">
+        ${field(`<label for="ex-kind">Art</label>`, `<select id="ex-kind">${optionMap(d.kinds, ex?.kind || "tabletop")}</select>`)}
+        ${field(`<label for="ex-scenario">Szenario</label>`, `<select id="ex-scenario"><option value="">— allgemein —</option>${customer.scenarios.map((s) => `<option value="${s.id}" ${ex?.scenario_id === s.id ? "selected" : ""}>${escapeHtml(s.title)}</option>`).join("")}</select>`)}
+      </div>
+      ${field(`<label for="ex-title">${required("Titel")}</label>`, `<input id="ex-title" required maxlength="120" placeholder="z. B. Planspiel Ransomware mit Geschäftsführung" value="${escapeHtml(ex?.title || "")}">`)}
+      <div class="field-row">
+        ${field(`<label for="ex-planned">Geplant am</label>`, `<input id="ex-planned" type="date" value="${escapeHtml(ex?.planned_on || "")}">`)}
+        ${field(`<label for="ex-performed">Durchgeführt am</label>`, `<input id="ex-performed" type="date" value="${escapeHtml(ex?.performed_on || "")}">`, "Erst nach der Übung eintragen — zählt für die Jahresfrist.")}
+      </div>
+      ${field(`<label for="ex-participants">Teilnehmende</label>`, `<input id="ex-participants" maxlength="1000" value="${escapeHtml(ex?.participants || "")}">`)}
+      ${field(`<label for="ex-result">Ergebnis</label>`, `<select id="ex-result">${optionMap(d.results, ex?.result || "")}</select>`)}
+      ${field(`<label for="ex-findings">Feststellungen</label>`, `<textarea id="ex-findings" rows="3" maxlength="5000">${escapeHtml(ex?.findings || "")}</textarea>`)}
+      ${field(`<label for="ex-measures">Maßnahmen</label>`, `<textarea id="ex-measures" rows="2" maxlength="5000" placeholder="Was wird verbessert, von wem?">${escapeHtml(ex?.measures || "")}</textarea>`)}
+      <div class="field-row">
+        ${field(`<label for="ex-measures-due">Maßnahmen bis</label>`, `<input id="ex-measures-due" type="date" value="${escapeHtml(ex?.measures_due || "")}">`)}
+        <div class="field" style="justify-content:flex-end"><label class="check"><input type="checkbox" id="ex-measures-done" ${ex?.measures_done ? "checked" : ""}> Maßnahmen erledigt</label></div>
+      </div>
+    `,
+    submitLabel: ex ? "Speichern" : "Anlegen",
+    onSubmit: async (o) => {
+      const body = {
+        kind: val(o, "ex-kind"), scenario_id: val(o, "ex-scenario"), title: val(o, "ex-title"), planned_on: val(o, "ex-planned"), performed_on: val(o, "ex-performed"),
+        participants: val(o, "ex-participants"), result: val(o, "ex-result"), findings: val(o, "ex-findings"), measures: val(o, "ex-measures"),
+        measures_due: val(o, "ex-measures-due"), measures_done: o.querySelector("#ex-measures-done").checked,
+      };
+      if (ex) await api(`/api/customers/${customer.id}/exercises/${ex.id}`, { method: "PUT", body });
+      else await api(`/api/customers/${customer.id}/exercises`, { method: "POST", body });
+      await renderCustomer(customer.id);
+    },
+  });
+}
+
+async function startExerciseRun(customer, ex) {
+  let t;
+  try {
+    t = await api("/api/exercise-templates");
+  } catch (err) {
+    stackDialog.error(err.message);
+    return;
+  }
+  if (!t.available || t.templates.length === 0) {
+    stackDialog.warn(t.available ? "In den Prozessen gibt es keine Vorlage mit „Übung“ im Namen (z. B. „Notfallübung Ransomware“)." : "Die Prozesse (runbooks) sind gerade nicht erreichbar.");
+    return;
+  }
+  formDialog({
+    title: "Übung als Durchlauf starten",
+    bodyHtml: `
+      <p class="muted" style="margin:0">Legt in den Prozessen einen Durchlauf für ${escapeHtml(customer.name)} an und verknüpft ihn mit dieser Übung. Das Ergebnis trägst du danach hier als Nachweis ein.</p>
+      ${field(`<label for="er-template">Vorlage</label>`, `<select id="er-template">${t.templates.map((x) => `<option value="${x.id}">${escapeHtml(x.name)}</option>`).join("")}</select>`)}
+    `,
+    submitLabel: "Durchlauf starten",
+    onSubmit: async (o) => {
+      await api(`/api/customers/${customer.id}/exercises/${ex.id}/run`, { method: "POST", body: { templateId: Number(val(o, "er-template")) } });
+      stackDialog.notice("Durchlauf angelegt.");
       await renderCustomer(customer.id);
     },
   });
@@ -1138,6 +1784,65 @@ async function renderCard(id, format) {
   wirePrint();
 }
 
+// --- Druck: Kapitel aus emergency-tiefe (Alarmierung, Meldepflichten, BIA, Übungen) -------------
+function printAlarmSection(hb) {
+  const levels = (hb.alarm || []).filter((l) => l.defined || l.chain.length);
+  return `<section>
+    <h2>2. Alarmierung und Eskalation</h2>
+    ${levels.length === 0 ? `<p class="muted">Noch keine Alarmierungsstufen festgelegt.</p>` : levels.map((l, i) => `<div class="scenario-block">
+      <h3>2.${i + 1} ${escapeHtml(l.label)}</h3>
+      ${l.criteria ? `<p class="section-label">Woran erkennbar</p>${listHtml(l.criteria, "ul")}` : ""}
+      ${l.decidedBy ? `<p><strong>Wer ruft aus:</strong> ${escapeHtml(l.decidedBy)}</p>` : ""}
+      ${l.actions ? `<p class="section-label">Was dann passiert</p>${listHtml(l.actions, "ol")}` : ""}
+      ${l.chain.length ? `<p class="section-label">Alarmierungskette</p><table class="data-table"><caption class="sr-only">Alarmierungskette ${escapeHtml(l.label)}</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle / Name</th><th scope="col">Telefon</th><th scope="col">Erreichbar</th></tr></thead><tbody>${l.chain
+        .map((c, j) => `<tr><td class="num">${j + 1}</td><td>${escapeHtml(c.role)}: ${escapeHtml(c.name)}</td><td class="mono">${escapeHtml(c.phone)}${c.phoneAlt ? `<br>${escapeHtml(c.phoneAlt)}` : ""}</td><td>${escapeHtml([c.reachMinutes != null ? `binnen ${c.reachMinutes} min` : "", c.availability, c.note].filter(Boolean).join(" · ") || "—")}</td></tr>`)
+        .join("")}</tbody></table>` : ""}
+    </div>`).join("")}
+  </section>`;
+}
+
+function printDutiesSection(hb) {
+  const p = hb.profile || {};
+  return `<section>
+    <h2>3. Meldepflichten und Fristen</h2>
+    <p class="small">${escapeHtml(hb.disclaimer || "")}</p>
+    <dl class="facts">
+      <div><dt>NIS2-Einstufung</dt><dd>${escapeHtml(p.nis2Label || "noch nicht eingestuft")}${p.kritis ? " · KRITIS" : ""}</dd></div>
+      <div><dt>Datenschutz-Aufsicht</dt><dd class="${p.dpaName ? "" : "is-empty"}">${escapeHtml(p.dpaName ? `${p.dpaName}${p.dpaUrl ? ` (${p.dpaUrl})` : ""}` : "nicht hinterlegt")}</dd></div>
+      <div><dt>Cyberversicherung</dt><dd class="${p.insurer ? "" : "is-empty"}">${escapeHtml(p.insurer ? [p.insurer, p.insurancePolicy && `Police ${p.insurancePolicy}`, p.insuranceHotline && `Hotline ${p.insuranceHotline}`, p.insuranceDeadlineHours != null && `Meldefrist ${fmtHours(p.insuranceDeadlineHours)}`].filter(Boolean).join(", ") : "keine hinterlegt")}</dd></div>
+    </dl>
+    <p><strong>Die Fristen laufen ab Kenntnis des Vorfalls — Uhrzeit sofort notieren.</strong></p>
+    <table class="data-table"><caption class="sr-only">Meldepflichten</caption><thead><tr><th scope="col">Meldung</th><th scope="col">An / Weg</th><th scope="col">Frist</th><th scope="col">Wann</th></tr></thead><tbody>${(hb.dutyMatrix || [])
+      .map((d) => `<tr><td>${escapeHtml(d.label)}<br><small>${escapeHtml(d.legalBasis)}</small></td><td>${escapeHtml([d.recipient, d.channel].filter(Boolean).join(" · "))}</td><td>${escapeHtml(d.deadlineText)}</td><td>${d.applies ? escapeHtml(d.triggerLabel) + (d.check ? " (Einstufung prüfen)" : "") : `– entfällt: ${escapeHtml(d.reason)}`}</td></tr>`)
+      .join("")}</tbody></table>
+  </section>`;
+}
+
+function printProcessesSection(hb) {
+  const ps = hb.processes || [];
+  return `<section>
+    <h2>4. Geschäftsprozesse und tolerierbare Ausfallzeiten</h2>
+    <p>MTPD = maximal tolerierbare Ausfallzeit des Prozesses. Die Systeme dahinter müssen vorher wieder laufen (RTO-Ziel) und dürfen höchstens so viele Stunden Daten verlieren (RPO-Ziel).</p>
+    ${ps.length === 0 ? `<p class="muted">Keine Geschäftsprozesse erfasst.</p>` : `<table class="data-table"><caption class="sr-only">Geschäftsprozesse</caption><thead><tr><th scope="col">Prozess</th><th scope="col">Kritikalität</th><th scope="col" class="num">MTPD</th><th scope="col" class="num">RTO-/RPO-Ziel</th><th scope="col">Systeme</th></tr></thead><tbody>${ps
+      .map((p) => `<tr><td>${escapeHtml(p.name)}${p.ownerName ? `<br><small>verantwortlich: ${escapeHtml(p.ownerName)}</small>` : ""}</td><td>${escapeHtml(p.criticality)}</td><td class="num">${fmtHours(p.mtpd_hours)}</td><td class="num">${fmtHours(p.rto_target_hours)} / ${fmtHours(p.rpo_target_hours)}</td><td>${escapeHtml((p.systemNames || []).join(", ") || "—")}</td></tr>`)
+      .join("")}</tbody></table>
+      ${ps.filter((p) => p.emergency_operation).map((p) => `<div class="system-block"><h3>Notbetrieb: ${escapeHtml(p.name)}</h3>${listHtml(p.emergency_operation, "ol")}</div>`).join("")}
+      ${(hb.biaFindings || []).length ? `<p class="section-label">Prüfung Wiederanlauf gegen Prozesse</p><ul>${hb.biaFindings.map((f) => `<li>${f.severity === "warn" ? "! " : "i "}${escapeHtml(f.text)}</li>`).join("")}</ul>` : ""}`}
+  </section>`;
+}
+
+function printExercisesSection(hb) {
+  const ex = hb.exercises || [];
+  const st = hb.exerciseStatus;
+  return `<section>
+    <h2>7. Übungen und Tests</h2>
+    ${st ? `<p><strong>${st.lastPerformed ? `Letzte Übung ${fmtIsoDay(st.lastPerformed)} · nächste fällig ${fmtIsoDay(st.nextDue)}${st.state === "due" ? " (überfällig)" : ""}` : `Noch keine Übung durchgeführt${st.planned ? ` · geplant ${fmtIsoDay(st.planned)}` : ""}`}</strong></p>` : ""}
+    ${ex.length === 0 ? `<p class="muted">Keine Übungen erfasst.</p>` : `<table class="data-table"><caption class="sr-only">Übungen</caption><thead><tr><th scope="col">Datum</th><th scope="col">Übung</th><th scope="col">Teilnehmende</th><th scope="col">Ergebnis</th><th scope="col">Maßnahmen</th></tr></thead><tbody>${ex
+      .map((e) => `<tr><td>${e.performed_on ? fmtIsoDay(e.performed_on) : `geplant ${fmtIsoDay(e.planned_on)}`}</td><td>${escapeHtml(`${e.kindLabel}: ${e.title}`)}${e.scenarioTitle ? `<br><small>${escapeHtml(e.scenarioTitle)}</small>` : ""}</td><td>${escapeHtml(e.participants || "—")}</td><td>${escapeHtml(e.resultLabel)}</td><td>${escapeHtml(e.measures || "—")}${e.measures_due ? `<br><small>bis ${fmtIsoDay(e.measures_due)}${e.measures_done ? ", erledigt" : ""}</small>` : ""}</td></tr>`)
+      .join("")}</tbody></table>`}
+  </section>`;
+}
+
 // --- Druck: Handbuch ---------------------------------------------------------------------------
 async function renderHandbook(id) {
   const hb = await api(`/api/customers/${id}/handbook`);
@@ -1167,8 +1872,12 @@ async function renderHandbook(id) {
         <h2>Inhalt</h2>
         <ol>
           <li>Notfallkontakte und Anrufreihenfolge</li>
+          <li>Alarmierung und Eskalation</li>
+          <li>Meldepflichten und Fristen</li>
+          <li>Geschäftsprozesse und tolerierbare Ausfallzeiten</li>
           <li>Kritische Systeme und Wiederanlaufplan</li>
           <li>Notfallszenarien und Sofortmaßnahmen</li>
+          <li>Übungen und Tests</li>
           <li>Anhang: Änderungsprotokoll</li>
         </ol>
       </section>
@@ -1187,9 +1896,13 @@ async function renderHandbook(id) {
         }
       </section>
 
+      ${printAlarmSection(hb)}
+      ${printDutiesSection(hb)}
+      ${printProcessesSection(hb)}
+
       <section>
-        <h2>2. Kritische Systeme und Wiederanlaufplan</h2>
-        <p>Wiederanlauf in der angegebenen Reihenfolge — erst wenn ein System läuft, das nächste starten. RTO = maximal tolerierbare Ausfallzeit, RPO = maximal tolerierbarer Datenverlust.</p>
+        <h2>5. Kritische Systeme und Wiederanlaufplan</h2>
+        <p>Wiederanlauf in der angegebenen Reihenfolge — erst wenn ein System läuft, das nächste starten. RTO = Zeit bis zum Wiederanlauf, RPO = maximal tolerierbarer Datenverlust.</p>
         ${
           hb.systems.length === 0
             ? `<p class="muted">Keine Systeme hinterlegt.</p>`
@@ -1199,7 +1912,7 @@ async function renderHandbook(id) {
               ${hb.systems
                 .map(
                   (s, i) => `<div class="system-block">
-                    <h3>2.${i + 1} ${escapeHtml(s.name)} <span class="small">(${escapeHtml(s.kind)}, Kritikalität ${escapeHtml(s.criticality)})</span></h3>
+                    <h3>5.${i + 1} ${escapeHtml(s.name)} <span class="small">(${escapeHtml(s.kind)}, Kritikalität ${escapeHtml(s.criticality)})</span></h3>
                     <dl class="facts">
                       ${s.location ? `<div><dt>Standort</dt><dd>${escapeHtml(s.location)}</dd></div>` : ""}
                       ${s.depends_on ? `<div><dt>Abhängig von</dt><dd>${escapeHtml(s.depends_on)}</dd></div>` : ""}
@@ -1215,14 +1928,14 @@ async function renderHandbook(id) {
       </section>
 
       <section>
-        <h2>3. Notfallszenarien und Sofortmaßnahmen</h2>
+        <h2>6. Notfallszenarien und Sofortmaßnahmen</h2>
         ${
           hb.scenarios.length === 0
             ? `<p class="muted">Keine Szenarien hinterlegt.</p>`
             : hb.scenarios
                 .map(
                   (s, i) => `<div class="scenario-block">
-                    <h3>3.${i + 1} ${escapeHtml(s.title)}${scenarioKindLabel(s.kind) !== s.title ? ` <span class="small">(${escapeHtml(scenarioKindLabel(s.kind))})</span>` : ""}</h3>
+                    <h3>6.${i + 1} ${escapeHtml(s.title)}${scenarioKindLabel(s.kind) !== s.title ? ` <span class="small">(${escapeHtml(scenarioKindLabel(s.kind))})</span>` : ""}</h3>
                     <p class="section-label">Sofortmaßnahmen</p>
                     ${listHtml(s.immediate_steps, "ol")}
                     ${s.dont_do ? `<p class="section-label dont-do">Auf keinen Fall</p>${listHtml(s.dont_do, "ul")}` : ""}
@@ -1233,8 +1946,10 @@ async function renderHandbook(id) {
         }
       </section>
 
+      ${printExercisesSection(hb)}
+
       <section>
-        <h2>4. Anhang: Änderungsprotokoll</h2>
+        <h2>8. Anhang: Änderungsprotokoll</h2>
         ${
           hb.revisions.length === 0
             ? `<p class="muted">Keine Einträge.</p>`
