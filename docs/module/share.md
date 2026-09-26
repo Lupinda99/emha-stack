@@ -37,6 +37,16 @@ verwalten sie. Empfänger brauchen kein Konto. Rechte aus den Rollen (Einstellun
 - Benachrichtigung des Erstellers über den zentralen Mail-Konnektor (Einstellungen) oder ein
   eigenes SMTP (`SHARE_SMTP_*`).
 - Abgelaufene Freigaben werden regelmäßig entfernt; nach 30 Tagen auch ihr Listeneintrag.
+- **Dateien intern herunterladen** (Härtung Welle 2): jede Datei, auch vom Kunden eingegangene,
+  hat in der Liste einen Download-Knopf (`GET /api/shares/<id>/files/<fileId>`). Sichtbar wie die
+  Liste (eigene, sonst `share.alle-sehen`/`share.fremde-verwalten`), immer als Anhang mit
+  `application/octet-stream`, `nosniff` und CSP-`sandbox`; zählt nicht gegen das
+  Download-Limit des Kunden-Links und markiert die Datei als gesehen.
+- **Protokoll je Freigabe** (Härtung Welle 2): Downloads (einzeln/ZIP, vor dem Start abgebrochene),
+  Eingänge, interne Downloads/Uploads, falsche Passwörter und die Sperre danach — mit Zeit,
+  Dateiname, IP gekürzt auf /24 (IPv6 /48) und nur der Browserfamilie. Höchstens 200 Einträge je
+  Freigabe (Feld `events` im Index, additiv), eingeklappt unter „Protokoll" in der Detailzeile.
+  Nur in der Mitarbeiter-API, nie auf `/d`/`/u`.
 - **Operations Console (Re-Audit S4)**: `GET /api/internal/attention` meldet ungesehene
   Kunden-Uploads als `kind: "eingang"` (fällig 4 Stunden nach dem ersten ungesehenen Upload) und
   Datei-Anfragen, die binnen 24 Stunden ablaufen und noch leer sind, als `kind: "frist"`;
@@ -67,7 +77,22 @@ verwalten sie. Empfänger brauchen kein Konto. Rechte aus den Rollen (Einstellun
   Lesen, Auflisten oder Löschen.
 
 Tokens sind 192 Bit zufällig. Öffentliche Aufrufe sind je IP begrenzt (außer den
-Teilstück-Uploads, damit große Dateien nicht abbrechen).
+Teilstück-Uploads, damit große Dateien nicht abbrechen). Als Proxy vertraut share nur localhost und
+privaten Adressen (Caddy im Docker-Netz, `trust proxy "loopback, uniquelocal"`): ein vom Client
+mitgeschicktes `X-Forwarded-For` verschafft keinen neuen Rate-Limit-Topf.
+
+Härtung Welle 2 (2026-09-26):
+- Teilstück- und Abschluss-Aufrufe einer Anfrage prüfen bei jedem Aufruf, ob die Anfrage noch
+  offen ist (nicht gesperrt, abgelaufen, gelöscht oder nach Passwort-Fehlversuchen gesperrt) —
+  sonst 410 und die Teildatei wird verworfen.
+- Kontingente zählen offene Sitzungen mit: `maxFiles`/`maxTotalSize` einer Anfrage und der
+  Gesamtspeicher rechnen laufende Uploads mit ihrer angekündigten Größe; beim Abschluss wird auf dem
+  frischen Index noch einmal geprüft.
+- Vorschau (`/d/<token>/preview/…`) nur, wenn die Kopfbytes den Typ bestätigen (PNG/JPEG/GIF/WebP,
+  `%PDF-`); Text immer als `text/plain`. Bilder und Text mit CSP-`sandbox`.
+- Ticket-URLs der Zuordnung nur mit `http(s)://`.
+- Verwaiste Teildateien in `tmp/` werden beim Start und danach stündlich (älter als 24 Stunden)
+  entfernt.
 
 ## Umgebungsvariablen
 
