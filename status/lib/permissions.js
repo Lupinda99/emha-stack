@@ -21,7 +21,7 @@ const RULES = [
   [/^POST$/, /^\/api\/customers$/, ["status.monitore", "customers.anlegen"]],
   [/^PUT$/, new RegExp(`^/api/customers/${ID}$`), ["status.monitore", "customers.bearbeiten"]],
   [/^DELETE$/, new RegExp(`^/api/customers/${ID}$`), ["status.monitore", "customers.deaktivieren"]],
-  [/^(POST|DELETE)$/, /^\/api\/maintenance(\/[^/]+)?$/, "status.wartung"],
+  [/^(POST|DELETE)$/, /^\/api\/maintenance(\/[^/]+(\/localize)?)?$/, "status.wartung"],
   [/^POST$/, /^\/api\/incidents\/manual(\/[^/]+\/updates)?$/, "status.wartung"],
   [/^(GET|POST|PUT|DELETE)$/, /^\/api\/alert-(channels|rules)(\/[^/]+(\/test)?)?$/, "status.alarmregeln"],
   [/^GET$/, /^\/api\/alert-log$/, "status.alarmregeln"],

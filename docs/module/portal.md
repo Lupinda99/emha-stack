@@ -87,7 +87,24 @@ antwortet das Portal mit einem Hinweis zum späteren erneuten Versuch — es lä
 ## Funktionen
 
 - Anmeldung per Magic-Link (siehe oben), auf Einladung oder selbst angefordert.
-- Ticketliste mit den Reitern „Offen"/„Erledigt", Suche nach Ticketnummer.
+- Bereichsnavigation: **Vorgänge**, **Anleitungen**, **Berichte & Nachweise** und **IT-Notfall**
+  (die beiden nur bei Zugang „alle Tickets"), **Mein Profil** (`public/common.js`).
+- Ticketliste mit den Reitern „Offen"/„Erledigt"/„Alle", Suche in Titel und Nummer (auch „T-1234"),
+  Statusfilter (Status des Reiters, Klartext von tickets), „Nur meine" (bei „alle Tickets"),
+  Sortierung zuletzt geändert/angelegt (Tiefe-Runde portal-inhalte, A4 Paket 5).
+- **Problem gelöst bestätigen / selbst schließen / Zufriedenheit** (A4 Paket 6): auf einem gelösten
+  Ticket „Problem ist behoben" (→ geschlossen) oder „Besteht weiter" (= normale Antwort, öffnet
+  wieder); ein offenes Ticket kann der Kontakt selbst schließen (Grund optional, als Nachricht im
+  Verlauf). Danach einmal je Ticket 1–5 mit Kommentar; landet als interne Notiz im Ticket.
+- **Anleitungen** (know): freigegebene Wissenseinträge (Liste mit Suche, Detail, PDF, einzeln
+  freigegebene Anhänge) und freigeschaltete Handbuch-Kundenkapitel. Das Kapitel-HTML baut
+  `anleitung.js` über eine Whitelist auf (Tags, `href` nur https/#/Kapitel, keine Attribute sonst).
+- **IT-Notfall** (emergency): Anrufliste der jüngsten FREIGEGEBENEN Notfallkarte mit `tel:`-Links,
+  beschriebene Notfälle, Notfallhandbuch als PDF (ohne Änderungsprotokoll).
+- **Berichte & Nachweise**: freigegebene Monatsberichte (tickets, beim Freigeben festgeschriebenes
+  PDF) und Wartungsnachweise (runbooks, Schritt/Status/Datum, PDF).
+- **Mein Profil**: Name, Telefon, Mobil, Mail-Benachrichtigungen an/aus (Antwort- und „gelöst"-Mail);
+  E-Mail-Adresse und Zugangsumfang nur zur Ansicht.
 - Ticketdetail: Titel, Beschreibung, der öffentliche Nachrichtenverlauf (keine internen Notizen,
   keine Zeiten, keine Zuständigen), Anhänge, die ein Techniker für den Kunden freigegeben hat.
 - **Neues Ticket anlegen**: Titel, Beschreibung, Kategorie (nur aus der vom Betreiber
@@ -121,6 +138,23 @@ antwortet das Portal mit einem Hinweis zum späteren erneuten Versuch — es lä
   Techniker nur im Portal/als Kommentar, bleibt der Hinweis der einzige Weg. Details und Tests:
   `docs/module/tickets.md`, `tickets/test/reply-dedupe.test.js`.
 - Eigenes, IT-Betrieb- und Kunden-Logo, hell/dunkel wie überall im Stack.
+
+### Freigabemuster für Inhalte (Tiefe-Runde portal-inhalte)
+
+Für jede Inhaltsart gilt dasselbe: **Schalter je Datensatz „Im Kundenportal zeigen", Vorgabe
+aus**; Zugriff nur über einen internen Endpunkt der besitzenden App unter
+`/api/internal/portal/*` mit `PORTAL_API_SECRET` UND dem von customers signierten Kontext; der
+Filter (Kunde aus dem Kontext, Freigabe, Zugangsumfang) steht **in SQL**; nach außen nur eine
+Feldliste und opake Kennungen. Das Portal selbst entscheidet nichts, es reicht nur durch
+(`lib/content-client.js`) und prüft Kennungen vorab auf ihr Format.
+
+| Inhalt | App | Schalter | Wer | Test „Kunde A sieht nichts von B" |
+|---|---|---|---|---|
+| Anleitung (+ Anhang) | know | `entries.portal_visible` (+ `attachments.portal_visible`), nur `alle` oder `kunde` mit zentraler Kennung | alle Portal-Kontakte | `know/test/customer-portal-db.test.js` (Wegwerf-Postgres) |
+| Handbuch-Kundenkapitel | know | Zeile in `handbook_portal`, nur `zielgruppe: kunde` | alle Portal-Kontakte | dito |
+| Notfallkarte/-handbuch | emergency | `handbook_meta.portal_visible` + jüngste Freigabe | nur „alle Tickets" | `emergency/test/portal-content.test.js` |
+| Wartungsnachweis | runbooks | `runs.portal_visible`, nur `erledigt` | nur „alle Tickets" | `runbooks/test/portal-nachweis.test.js` |
+| Monatsbericht | tickets | Zeile in `portal_reports` (PDF festgeschrieben) | nur „alle Tickets" | `tickets/test/portal-inhalte.test.js` |
 
 **Noch nicht enthalten:** zweiter Faktor (Passkey/TOTP), Virenscan der Uploads (strenge Typliste
 wie in tickets genügt vorerst, siehe Spec §9/Entscheidungen), Bindung des Anmelde-Links an den
@@ -177,6 +211,22 @@ Stichtag):
 | `GET /tickets`, `GET /tickets/:ref`, `GET /attachments/:ref` | Lesen (Schritt 1+2) |
 | `POST /tickets` | neues Ticket, `source='portal'`, Kunde/Kontakt aus dem Kontext |
 | `POST /tickets/:ref/replies` | Antwort (multipart, mit Anhängen), nie `internal`, öffnet „gelöst" |
+| `POST /tickets/:ref/resolution` | `{action: bestaetigen\|schliessen, reason?}` — gelöst → geschlossen bzw. offen → geschlossen |
+| `POST /tickets/:ref/rating` | `{score 1–5, comment?}`, einmal je Ticket, interne Notiz |
+| `GET /reports`, `GET /reports/:ref` | freigegebene Monatsberichte (nur Zugang „alle"), PDF |
+
+**portal → know / emergency / runbooks** (Tiefe-Runde portal-inhalte, dasselbe Geheimnis und
+derselbe signierte Kontext, je App vor deren eigener interner Sperre registriert):
+
+| App | Endpunkte |
+|---|---|
+| know | `GET /entries?q=`, `GET /entries/:id`, `GET /entries/:id/pdf`, `GET /attachments/:id`, `GET /handbuch`, `GET /handbuch/:slug` |
+| emergency | `GET /notfall`, `GET /notfall/handbuch.pdf` |
+| runbooks | `GET /wartung`, `GET /wartung/:ref`, `GET /wartung/:ref/nachweis.pdf` |
+
+**portal → customers** zusätzlich `PATCH /contacts/:id/profile` („Mein Profil"): der einzige
+schreibende Portalweg dort, gebunden an `PORTAL_API_SECRET` UND einen Kontext genau dieses
+Kontakts; nur Name, Telefon, Mobil, Benachrichtigungen; Protokoll in der Kundenakte.
 
 **customers → portal** (`/api/internal/contacts/*` in portal, EIGENES Geheimnis
 `PORTAL_ADMIN_SECRET` — seit dem Sicherheitsreview 2026-09-24 (§12, Befund 6) getrennt von
@@ -227,7 +277,12 @@ kompromittierter Aufrufer kann über keinen dieser drei Pfade einen eigenen Betr
 beliebige Adresse einschleusen — settings baut den Inhalt in jedem Fall selbst, und jeder Pfad
 akzeptiert nur sein eigenes, enges Geheimnis.
 
-`customers` und `tickets` (nicht portal) bekommen zusätzlich `PORTAL_CONTEXT_SECRET`: customers
+`KNOW_URL`, `EMERGENCY_URL`, `RUNBOOKS_URL` (Tiefe-Runde portal-inhalte, Docker-interne Adressen,
+Vorgabe `http://<app>:3000`).
+
+`customers` und `tickets` (nicht portal) bekommen zusätzlich `PORTAL_CONTEXT_SECRET` — seit der
+Tiefe-Runde portal-inhalte auch `know`, `runbooks` und `emergency` (jeweils mit `PORTAL_API_SECRET`,
+keine neuen Geheimnisse): customers
 stellt damit beim Live-Check eine kurzlebige, signierte Bestätigung von Kontakt/Kunde/
 Zugriffsumfang/Stichtag/Kontaktname aus, die tickets prüft — das Portal reicht sie nur unverändert
 durch und kann sie nicht selbst fälschen, weil es das Geheimnis nicht kennt.

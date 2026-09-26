@@ -189,6 +189,33 @@ test("Wartungsfenster: neue wöchentliche Fenster bekommen Europe/Berlin", async
   });
 });
 
+// UX-Tiefe-Runde 2026-09-26: Altbestand (Fenster ohne tz) auf Ortszeit umstellen -- Wochentag/
+// Uhrzeit/Dauer bleiben Byte für Byte gleich, nur die Interpretation wechselt von UTC auf
+// Europe/Berlin (GET /api/maintenance zeigt zuvor "UTC").
+test("Wartungsfenster: Altbestand ohne tz auf Ortszeit umstellen, nicht doppelt, nicht bei einmaligen", async () => {
+  const legacyWeekly = db
+    .prepare("INSERT INTO maintenance_windows (monitor_id, customer_id, title, kind, weekday, start_minute, duration_minutes, created_at) VALUES (NULL, NULL, 'Alt', 'weekly', 2, 120, 60, 0)")
+    .run().lastInsertRowid;
+  const legacyOnce = db
+    .prepare("INSERT INTO maintenance_windows (monitor_id, customer_id, title, kind, start_ts, end_ts, created_at) VALUES (NULL, NULL, 'Einmalig', 'once', 0, 1, 0)")
+    .run().lastInsertRowid;
+  await withApp(async (base) => {
+    const before = await (await call(base, "GET", "/api/maintenance")).json();
+    assert.equal(before.windows.find((w) => w.id === legacyWeekly).tz, "UTC");
+    assert.equal((await call(base, "POST", `/api/maintenance/${legacyOnce}/localize`)).status, 400, "Einmalige Fenster haben keine Zeitzone");
+    assert.equal((await call(base, "POST", "/api/maintenance/999999/localize")).status, 404);
+    const ok = await call(base, "POST", `/api/maintenance/${legacyWeekly}/localize`);
+    assert.equal(ok.status, 200);
+    assert.equal(db.prepare("SELECT tz FROM maintenance_windows WHERE id = ?").get(legacyWeekly).tz, "Europe/Berlin");
+    assert.equal((await call(base, "POST", `/api/maintenance/${legacyWeekly}/localize`)).status, 400, "schon umgestellt, kein zweites Mal");
+    const after = await (await call(base, "GET", "/api/maintenance")).json();
+    const row = after.windows.find((w) => w.id === legacyWeekly);
+    assert.equal(row.tz, "Europe/Berlin");
+    assert.equal(row.weekday, 2, "Wochentag bleibt unverändert");
+    assert.equal(row.startMinute, 120, "Uhrzeit bleibt unverändert");
+  });
+});
+
 test("Störungsmeldung eines Papierkorb-Kunden: Update → 404", async () => {
   const c = insertCustomer("Weg", "gone-1", 0);
   const inc = db.prepare("INSERT INTO manual_incidents (customer_id, title, status, created_at, updated_at) VALUES (?, 't', 'investigating', 0, 0)").run(c).lastInsertRowid;

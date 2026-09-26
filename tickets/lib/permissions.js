@@ -29,6 +29,9 @@ const RULES = [
   [/^(POST|PUT)$/, /^\/api\/contracts(\/\d+)?$/, "vertraege.verwalten"],
   [WRITE, /^\/api\/recurring(\/|$)/, "wartungsplaene.verwalten"],
   [WRITE, /^\/api\/automations(\/|$)/, "automatisierungen.verwalten"],
+  // Monatsbericht fürs Kundenportal freigeben/zurücknehmen (Tiefe-Runde portal-inhalte): gibt ein
+  // PDF mit Beträgen nach außen -- dieselben Rechte wie ein PDF-Export.
+  [WRITE, /^\/api\/reports\/monatsbericht\/portal$/, ["abrechnung.sehen", "abrechnung.export", "preise.sehen"]],
   [/^GET$/, /^\/api\/reports\//, "abrechnung.sehen"],
   [/^POST$/, /^\/api\/tickets\/bulk$/, "tickets.massenaktionen"],
   [/^POST$/, /^\/api\/tickets$/, "tickets.anlegen"],

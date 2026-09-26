@@ -52,10 +52,11 @@ test("Messwerte: Roh → Stunde → Tag, erst verdichten, dann löschen", () => 
   assert.equal(r.RETENTION.find((x) => x.table === "rmm_device_metrics_daily").days, 1825);
 });
 
-test("die Stundenverdichtung liest nur ein Fenster von drei Stunden, nie die ganze Tabelle", () => {
-  assert.match(r.AGGREGATE_HOURLY, /collected_at >= date_trunc\('hour', now\(\)\) - interval '3 hours'/);
+test("die Stundenverdichtung rechnet nur frisch eingegangene Stunden der letzten 3 Tage, nie die ganze Tabelle", () => {
+  assert.match(r.AGGREGATE_HOURLY, /received_at >= now\(\) - interval '6 hours'/);
+  assert.match(r.AGGREGATE_HOURLY, /collected_at >= date_trunc\('hour', now\(\)\) - interval '3 days'/);
   assert.match(r.AGGREGATE_HOURLY, /ON CONFLICT \(general_device_id, hour\) DO UPDATE/);
-  assert.doesNotMatch(r.AGGREGATE_HOURLY, /'2 days'/);
+  assert.match(r.AGGREGATE_DAILY, /interval '3 days'/);
 });
 
 test("Fristen der Messwerte sind einstellbar, aber nur in festen Grenzen", () => {

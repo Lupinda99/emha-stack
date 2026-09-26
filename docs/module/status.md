@@ -209,8 +209,11 @@ Wartungsfenster einmalig oder wöchentlich, je Monitor oder je Kunde; Prüfungen
 in die Verfügbarkeit und lösen keine Alarme aus. Wöchentliche Fenster werden in Ortszeit
 eingegeben und in der Zeitzone des Fensters gerechnet (Spalte `tz`, neue Fenster
 `Europe/Berlin`, per `Intl` in `lib/maintenance.js` — der Container setzt kein `TZ`). Fenster, die
-vor dem 26.09.2026 angelegt wurden, rechnen weiter in UTC und tragen in der Liste den Zusatz
-„UTC". Ein Fenster darf über Mitternacht und über das Wochenende hinaus laufen. Manuelle Störungsmeldungen mit Statusverlauf
+vor dem 26.09.2026 angelegt wurden, rechnen weiter in UTC; die Zeitzone steht bei jedem
+wöchentlichen Fenster in der Spalte „Wann" (immer sichtbar, nicht nur bei Altbestand). Für
+Altbestand mit `tz = 'UTC'` gibt es den Knopf „Auf Ortszeit umstellen“
+(`POST /api/maintenance/:id/localize`, Recht `status.wartung`): ändert nur die Interpretation auf
+`Europe/Berlin`, Wochentag/Uhrzeit/Dauer bleiben unverändert. Ein Fenster darf über Mitternacht und über das Wochenende hinaus laufen. Manuelle Störungsmeldungen mit Statusverlauf
 (untersucht / Ursache erkannt / wird beobachtet / behoben) erscheinen auf der Kundenstatusseite.
 Öffentliche Statusseiten `/p/<Token>` zeigen nur ausgewählte Monitore, 90 Tage Verlaufsbalken und
 offene Störungen; der Token lässt sich zurückziehen. Oben steht — sofern hinterlegt — das Logo des
@@ -279,8 +282,9 @@ Wechselt der Kunde in der App-Shell (`stack:customer`), zieht der Filter der Mon
 
 `GET /api/assistant/profile` liefert Titel, Einleitung und Beispielfragen des
 „Monitoring-Assistenten". Ein Assistent-**Backend** gibt es in status nicht: `/api/assistant/
-interpret` existiert nicht, `OPTIONS` darauf wird nicht beantwortet, und das gemeinsame Widget
-blendet seinen Knopf deshalb aus.
+interpret` existiert nicht. `index.html` hat deshalb (seit 26.09.2026) auch KEIN
+`<meta name="stack-assistant">` — das gemeinsame Widget fragt so gar nicht erst per `OPTIONS` nach
+(kein Request, kein Konsolen-404) und blendet seinen Knopf aus.
 
 ### Verwaltung (nur Administratoren)
 

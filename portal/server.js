@@ -20,6 +20,7 @@ const { bucketIp } = require("./lib/net");
 const audit = require("./lib/audit");
 const customersClient = require("./lib/customers-client");
 const ticketsClient = require("./lib/tickets-client");
+const content = require("./lib/content-client");
 const { createBranding } = require("./lib/stack-branding");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -157,6 +158,9 @@ function createApp(options = {}) {
       ticket_view: "Vorgang angesehen", attachment_download: "Anhang heruntergeladen",
       ticket_created: "Neuen Vorgang angelegt", ticket_reply: "Auf Vorgang geantwortet",
       admin_revoke: "Sitzungen durch Administrator beendet",
+      // Tiefe-Runde portal-inhalte
+      ticket_confirmed: "Lösung bestätigt", ticket_closed: "Vorgang selbst geschlossen", ticket_rated: "Vorgang bewertet",
+      document_download: "Dokument heruntergeladen", profile_update: "Eigene Angaben geändert",
     };
     router.get("/:id/activity", (req, res) => {
       const contactId = String(req.params.id || "");
@@ -411,7 +415,10 @@ function createApp(options = {}) {
   }
 
   app.get("/api/tickets", requireSession, async (req, res) => {
-    const r = await ticketsClient.ticketsList(ctxOf(req), { state: req.query.state, page: req.query.page, number: req.query.number });
+    const r = await ticketsClient.ticketsList(ctxOf(req), {
+      state: req.query.state, page: req.query.page, number: req.query.number,
+      q: req.query.q, status: req.query.status, mine: req.query.mine, sort: req.query.sort,
+    });
     // Ein 404 von tickets heißt hier "unser eigener Kontext passt nicht" (nicht "keine Tickets" --
     // die Liste liefert dafür ein leeres Array mit 200) -- also ein echter Fehler, nie stillschweigend
     // als leere Liste zeigen.
@@ -589,13 +596,190 @@ function createApp(options = {}) {
   });
 
   // ================================================================================================
+  // Tiefe-Runde portal-inhalte: „Problem gelöst“ bestätigen / selbst schließen, Zufriedenheit
+  // (tickets), freigegebene Inhalte (know, emergency, runbooks, tickets-Monatsberichte) und
+  // „Mein Profil“ (customers). Das Portal entscheidet über KEINE Sichtbarkeit -- es reicht den
+  // signierten Kontext durch, jede Ziel-App filtert selbst in SQL (Kunde, Freigabe, Zugangsumfang).
+  // ================================================================================================
+  const ACTION_LIMITS = [{ windowMs: 60 * 60 * 1000, limit: 30 }];
+  function actionAllowed(req) {
+    return RL.allow(db, `portal-action:${req.portalSession.contact_id}`, ACTION_LIMITS);
+  }
+  function auditOf(req, kind) {
+    audit.record(db, { contactId: req.portalSession.contact_id, customerId: req.portalSession.customer_id, kind, ip: req.ip });
+  }
+  const UNAVAILABLE = { error: "Dieser Bereich ist gerade nicht erreichbar. Bitte später erneut versuchen." };
+  const NOT_FOUND = { error: "Diesen Inhalt gibt es nicht (mehr) oder er ist nicht freigegeben." };
+
+  // Download weiterreichen (PDF, Anhang): immer als Anhang, nie inline, Länge und Name aus der
+  // Ziel-App; kein Puffern im Speicher.
+  function pipeDownload(req, res, r) {
+    if (!r.ok) return res.status(r.status === 404 ? 404 : 503).json(r.status === 404 ? NOT_FOUND : UNAVAILABLE);
+    auditOf(req, "document_download");
+    res.set("Content-Type", r.response.headers.get("content-type") || "application/octet-stream");
+    const disposition = r.response.headers.get("content-disposition") || "attachment";
+    res.set("Content-Disposition", disposition.replace(/^inline/i, "attachment"));
+    res.set("X-Content-Type-Options", "nosniff");
+    const length = r.response.headers.get("content-length");
+    if (length) res.set("Content-Length", length);
+    if (!r.response.body) return res.end();
+    Readable.fromWeb(r.response.body).on("error", () => res.destroy()).pipe(res);
+  }
+  function sendJson(res, r) {
+    if (!r.ok) return res.status(r.status === 404 ? 404 : 503).json(r.status === 404 ? NOT_FOUND : UNAVAILABLE);
+    res.json(r.data);
+  }
+  // Nur Ziffern als Kennung der know-Einträge/-Anhänge, opake Kennungen (base64url) für Berichte
+  // und Nachweise -- alles andere erreicht die Ziel-App gar nicht erst.
+  const numericId = (v) => (/^[1-9]\d{0,9}$/.test(String(v || "")) ? String(v) : null);
+  const opaqueRef = (v) => (/^[A-Za-z0-9_-]{8,100}$/.test(String(v || "")) ? String(v) : null);
+  const slugOf = (v) => (/^[a-z0-9-]{1,80}$/.test(String(v || "")) ? String(v) : null);
+
+  app.post("/api/tickets/:ref/resolution", requireSession, requireCsrf, async (req, res) => {
+    if (!actionAllowed(req)) return res.status(429).json({ error: "Zu viele Aktionen in kurzer Zeit. Bitte später erneut versuchen." });
+    const action = (req.body || {}).action;
+    if (action !== "bestaetigen" && action !== "schliessen") return res.status(400).json({ error: "Unbekannte Aktion." });
+    const reason = typeof (req.body || {}).reason === "string" ? req.body.reason : "";
+    const r = await ticketsClient.resolution(ctxOf(req), req.params.ref, { action, reason });
+    if (!r.ok) {
+      if (r.status === 400 || r.status === 409) return res.status(r.status).json((r.data && r.data.error) ? { error: r.data.error } : { error: "Bitte die Angaben prüfen." });
+      if (r.status === 404) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
+      return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
+    }
+    auditOf(req, action === "bestaetigen" ? "ticket_confirmed" : "ticket_closed");
+    res.json(r.data);
+  });
+
+  app.post("/api/tickets/:ref/rating", requireSession, requireCsrf, async (req, res) => {
+    if (!actionAllowed(req)) return res.status(429).json({ error: "Zu viele Aktionen in kurzer Zeit. Bitte später erneut versuchen." });
+    const body = req.body || {};
+    const r = await ticketsClient.rating(ctxOf(req), req.params.ref, { score: body.score, comment: typeof body.comment === "string" ? body.comment : "" });
+    if (!r.ok) {
+      if (r.status === 400 || r.status === 409) return res.status(r.status).json((r.data && r.data.error) ? { error: r.data.error } : { error: "Bitte die Angaben prüfen." });
+      if (r.status === 404) return res.status(404).json({ error: "Diesen Vorgang gibt es nicht (mehr)." });
+      return res.status(503).json({ error: "Vorgänge sind gerade nicht erreichbar." });
+    }
+    auditOf(req, "ticket_rated");
+    res.status(201).json(r.data);
+  });
+
+  // --- Anleitungen (know) ---------------------------------------------------------------------------
+  app.get("/api/anleitungen", requireSession, async (req, res) => {
+    const q = String(req.query.q || "").trim().slice(0, 100);
+    const [entries, chapters] = await Promise.all([
+      content.getJson("know", ctxOf(req), `/entries${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+      content.getJson("know", ctxOf(req), "/handbuch"),
+    ]);
+    if (!entries.ok && !chapters.ok) return res.status(503).json(UNAVAILABLE);
+    const needle = q.toLowerCase();
+    const allChapters = chapters.ok ? chapters.data.chapters || [] : [];
+    res.json({
+      entries: entries.ok ? entries.data.entries || [] : [],
+      chapters: needle ? allChapters.filter((c) => `${c.title} ${c.summary}`.toLowerCase().includes(needle)) : allChapters,
+      partial: !entries.ok || !chapters.ok,
+    });
+  });
+  app.get("/api/anleitungen/:id", requireSession, async (req, res) => {
+    const id = numericId(req.params.id);
+    if (!id) return res.status(404).json(NOT_FOUND);
+    sendJson(res, await content.getJson("know", ctxOf(req), `/entries/${id}`));
+  });
+  app.get("/api/anleitungen/:id/pdf", requireSession, async (req, res) => {
+    const id = numericId(req.params.id);
+    if (!id) return res.status(404).json(NOT_FOUND);
+    pipeDownload(req, res, await content.stream("know", ctxOf(req), `/entries/${id}/pdf`));
+  });
+  app.get("/api/anleitungen-anhang/:id", requireSession, async (req, res) => {
+    const id = numericId(req.params.id);
+    if (!id) return res.status(404).json(NOT_FOUND);
+    pipeDownload(req, res, await content.stream("know", ctxOf(req), `/attachments/${id}`));
+  });
+  app.get("/api/handbuch/:slug", requireSession, async (req, res) => {
+    const slug = slugOf(req.params.slug);
+    if (!slug) return res.status(404).json(NOT_FOUND);
+    sendJson(res, await content.getJson("know", ctxOf(req), `/handbuch/${slug}`));
+  });
+
+  // --- IT-Notfall (emergency) -- nur für Zugang „alle Tickets“, das prüft emergency selbst -----------
+  app.get("/api/notfall", requireSession, async (req, res) => {
+    sendJson(res, await content.getJson("emergency", ctxOf(req), "/notfall"));
+  });
+  app.get("/api/notfall/handbuch.pdf", requireSession, async (req, res) => {
+    pipeDownload(req, res, await content.stream("emergency", ctxOf(req), "/notfall/handbuch.pdf"));
+  });
+
+  // --- Berichte & Nachweise (tickets-Monatsberichte, runbooks-Wartungsnachweise) -------------------
+  app.get("/api/berichte", requireSession, async (req, res) => {
+    const [reports, nachweise] = await Promise.all([
+      content.getJson("tickets", ctxOf(req), "/reports"),
+      content.getJson("runbooks", ctxOf(req), "/wartung"),
+    ]);
+    if (!reports.ok && !nachweise.ok) return res.status(503).json(UNAVAILABLE);
+    res.json({
+      reports: reports.ok ? reports.data.reports || [] : [],
+      nachweise: nachweise.ok ? nachweise.data.nachweise || [] : [],
+      partial: !reports.ok || !nachweise.ok,
+    });
+  });
+  app.get("/api/berichte/monat/:ref", requireSession, async (req, res) => {
+    const ref = opaqueRef(req.params.ref);
+    if (!ref) return res.status(404).json(NOT_FOUND);
+    pipeDownload(req, res, await content.stream("tickets", ctxOf(req), `/reports/${ref}`));
+  });
+  app.get("/api/wartung/:ref", requireSession, async (req, res) => {
+    const ref = opaqueRef(req.params.ref);
+    if (!ref) return res.status(404).json(NOT_FOUND);
+    sendJson(res, await content.getJson("runbooks", ctxOf(req), `/wartung/${ref}`));
+  });
+  app.get("/api/wartung/:ref/pdf", requireSession, async (req, res) => {
+    const ref = opaqueRef(req.params.ref);
+    if (!ref) return res.status(404).json(NOT_FOUND);
+    pipeDownload(req, res, await content.stream("runbooks", ctxOf(req), `/wartung/${ref}/nachweis.pdf`));
+  });
+
+  // --- Mein Profil (customers) ------------------------------------------------------------------------
+  // Die Angaben stammen aus dem Live-Check dieser Anfrage (requireSession) -- nie aus einem Zwischenspeicher.
+  app.get("/api/profil", requireSession, (req, res) => {
+    const c = req.portalContact;
+    const p = c.profile || {};
+    res.json({
+      name: c.name || "",
+      customerName: (c.customer && c.customer.name) || "",
+      access: c.access,
+      email: p.email || "",
+      phone: p.phone || "",
+      mobile: p.mobile || "",
+      notify: p.notify !== false,
+    });
+  });
+  app.patch("/api/profil", requireSession, requireCsrf, async (req, res) => {
+    if (!actionAllowed(req)) return res.status(429).json({ error: "Zu viele Änderungen in kurzer Zeit. Bitte später erneut versuchen." });
+    const b = req.body || {};
+    const body = {};
+    for (const key of ["name", "phone", "mobile"]) if (typeof b[key] === "string") body[key] = b[key];
+    if (typeof b.notify === "boolean") body.notify = b.notify;
+    const r = await customersClient.updateProfile(req.portalSession.contact_id, req.portalContact.context, body);
+    if (!r.ok) {
+      if (r.status === 400) return res.status(400).json((r.data && r.data.error) ? { error: r.data.error } : { error: "Bitte die Angaben prüfen." });
+      if (r.status === 404) return res.status(404).json({ error: "Der Zugang wurde entzogen. Bitte erneut anmelden." });
+      return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
+    }
+    if (r.data && Array.isArray(r.data.changed) && r.data.changed.length) auditOf(req, "profile_update");
+    res.json(r.data);
+  });
+
+  // ================================================================================================
   // Branding (Spec §6.5): sitzungsgebundene Pfade, KEIN Pfad-Parameter für die Kundenkennung --
   // die kommt ausschließlich aus der eigenen Sitzung, sonst ließe sich jedes Kundenlogo erraten.
+  //
+  // Fehlt das Logo, gibt es 204 statt 404 (UX-Tiefe-Runde 2026-09-26): kein Fehler, nur nichts zum
+  // Zeigen -- 404 erzeugte bei jedem Laden unnötiges Konsolen-Rauschen. Das <img> bleibt `hidden`,
+  // bis `load` feuert (siehe anmelden.js/login.js bzw. common.js).
   // ================================================================================================
 
   app.get("/logo/it", async (req, res) => {
     const logo = await branding.companyLogo();
-    if (!logo) return res.status(404).end();
+    if (!logo) return res.status(204).end();
     res.set("Content-Type", logo.type);
     res.set("Cache-Control", "private, max-age=300");
     res.set("X-Content-Type-Options", "nosniff");
@@ -604,7 +788,7 @@ function createApp(options = {}) {
 
   app.get("/logo/kunde", requireSession, async (req, res) => {
     const logo = await customersClient.customerLogo(req.portalSession.customer_id);
-    if (!logo.ok) return res.status(404).end();
+    if (!logo.ok) return res.status(204).end();
     res.set("Content-Type", logo.contentType);
     res.set("Cache-Control", "private, max-age=300");
     res.set("X-Content-Type-Options", "nosniff");

@@ -169,7 +169,9 @@ function numberedLines(doc, text, { fontSize = 9, gap = 2 } = {}) {
 // `releaseNote` (E1): Freigabestatus auf dem Deckblatt — „Freigegebene Fassung v3 …“ oder
 // „Entwurf — geändert seit Freigabe …“. `standDate`: bei einer festgeschriebenen Fassung deren
 // Freigabezeitpunkt statt „heute“.
-async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, revisions, scenarioKindLabel, branding, releaseNote = "", standDate = null }) {
+// `withRevisions: false` lässt den Anhang „Änderungsprotokoll“ ganz weg -- für die Fassung im
+// Kundenportal (Tiefe-Runde portal-inhalte), die keine Mitarbeiternamen aus dem Protokoll zeigt.
+async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, revisions, scenarioKindLabel, branding, releaseNote = "", standDate = null, withRevisions = true }) {
   const doc = pdfNewDoc();
   doc.stackBranding = branding || null;
   const bufferPromise = pdfToBuffer(doc);
@@ -277,16 +279,18 @@ async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, 
   }
 
   // --- Anhang: Änderungsprotokoll (letzte 50, wie im Handbuch-Reiter) ---
-  pdfSectionHeading(doc, "Anhang: Änderungsprotokoll");
-  pdfTable(doc, {
-    columns: [
-      { label: "Datum", weight: 1.6 },
-      { label: "Person", weight: 1.6 },
-      { label: "Änderung", weight: 4 },
-    ],
-    rows: revisions.slice(0, 50).map((r) => [new Date(r.created_at).toLocaleString("de-DE"), r.actor, r.summary]),
-    emptyText: "Keine Einträge.",
-  });
+  if (withRevisions) {
+    pdfSectionHeading(doc, "Anhang: Änderungsprotokoll");
+    pdfTable(doc, {
+      columns: [
+        { label: "Datum", weight: 1.6 },
+        { label: "Person", weight: 1.6 },
+        { label: "Änderung", weight: 4 },
+      ],
+      rows: (revisions || []).slice(0, 50).map((r) => [new Date(r.created_at).toLocaleString("de-DE"), r.actor, r.summary]),
+      emptyText: "Keine Einträge.",
+    });
+  }
 
   pdfFooter(doc);
   doc.end();

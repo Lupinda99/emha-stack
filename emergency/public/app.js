@@ -778,6 +778,8 @@ function releaseCardHtml(customer, releaseData) {
     <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-primary" id="release-btn" data-perm="emergency.freigeben">Freigeben …</button></div>
     <p style="margin:var(--space-2) 0">${releaseStatusHtml(status)}</p>
     <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-xs)">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
+    <label class="switch-line"><input type="checkbox" role="switch" id="portal-visible" data-perm="emergency.freigeben"${customer.meta && customer.meta.portal_visible ? " checked" : ""}> Im Kundenportal zeigen</label>
+    <p class="muted" id="portal-visible-hint" style="margin:var(--space-1) 0 var(--space-3); font-size:var(--fs-xs)">Nur für Kontakte mit Zugang „alle Tickets“. Gezeigt werden Anrufliste und Handbuch-PDF der jüngsten <strong>freigegebenen</strong> Fassung, nie der Entwurf und nie das Änderungsprotokoll.${list.length === 0 ? " Noch keine Freigabe — im Portal erscheint erst nach der ersten Freigabe etwas." : ""}</p>
     ${
       list.length === 0
         ? ""
@@ -878,6 +880,26 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
     </section>
   `;
   panel.querySelector("#release-btn").addEventListener("click", () => openReleaseDialog(customer));
+  const portalBox = panel.querySelector("#portal-visible");
+  portalBox.addEventListener("change", async () => {
+    const want = portalBox.checked;
+    portalBox.checked = !want;
+    if (want) {
+      const ok = await stackDialog.confirm("Die jüngste freigegebene Fassung (Anrufliste und Handbuch-PDF) im Kundenportal zeigen? Sichtbar für Kontakte des Kunden mit Zugang „alle Tickets“.", { title: "Im Kundenportal zeigen", confirmLabel: "Zeigen" });
+      if (!ok) return;
+    }
+    portalBox.disabled = true;
+    try {
+      const r = await api(`/api/customers/${customer.id}/portal`, { method: "PUT", body: { visible: want } });
+      portalBox.checked = r.portalVisible;
+      if (customer.meta) customer.meta.portal_visible = r.portalVisible ? 1 : 0;
+      stackDialog.notice(r.portalVisible ? "Im Kundenportal sichtbar." : "Im Kundenportal ausgeblendet.");
+    } catch (err) {
+      stackDialog.error(err.message);
+    } finally {
+      portalBox.disabled = false;
+    }
+  });
   panel.querySelector("#mf-today").addEventListener("click", () => { panel.querySelector("#mf-reviewed").value = todayInputDate(); });
   panel.querySelector("#meta-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();

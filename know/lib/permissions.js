@@ -21,6 +21,9 @@ const RULES = [
   // Freigabelink widerrufen nimmt nur Zugriff weg — dafür genügt Lesen.
   [/^DELETE$/, new RegExp(`^/api/entries/${ID}/share/${ID}$`), "know.lesen"],
   [/^POST$/, new RegExp(`^/api/entries/${ID}/share$`), "know.freigeben"],
+  // Kundenportal (Tiefe-Runde portal-inhalte): Eintrag/Anhang/Handbuch-Kundenkapitel im Portal zeigen.
+  [/^PATCH$/, new RegExp(`^/api/(entries|attachments)/${ID}/portal$`), ["know.schreiben", "know.freigeben"]],
+  [/^PUT$/, new RegExp(`^/api/handbuch/kapitel/${ID}/portal$`), "know.freigeben"],
   [/^DELETE$/, new RegExp(`^/api/entries/${ID}$`), "know.loeschen"],
   [/^DELETE$/, new RegExp(`^/api/attachments/${ID}$`), "know.anhaenge-loeschen"],
   // Alles andere, was ändert (Einträge, Anhänge hochladen, Import, Verknüpfungen, Prüfen,

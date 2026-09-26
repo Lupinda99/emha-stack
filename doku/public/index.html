@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<!-- Meldet dem Assistant-Widget (shared/assistant-widget.js), dass diese App ein Backend unter
+     /api/assistant/interpret hat -- ohne diese Angabe fragt das Widget gar nicht erst nach
+     (UX-Tiefe-Runde 2026-09-26, sonst Konsolen-404 auf Apps ohne Assistenten). -->
+<meta name="stack-assistant" content="on">
 <title>Dokumentation</title>
 <link rel="stylesheet" href="/shared/tokens.css">
 <link rel="stylesheet" href="/shared/branding/brand.css">

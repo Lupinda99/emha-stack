@@ -139,12 +139,22 @@ if (!enabled) {
     assert.equal(day[0].disks_min["D:"], 25);
   });
 
-  test("Verdichtung: Rohwerte älter als drei Stunden werden nicht mehr angefasst", async () => {
+  test("Verdichtung: nachgereichte Pakete (bis 3 Tage alt) landen in Stunde und Tag, ältere Eingänge nicht erneut", async () => {
     const c = await customer();
     const d = await device(c);
-    await q(`INSERT INTO rmm_device_metrics (general_device_id, collected_at, cpu_percent) VALUES ($1, now() - interval '6 hours', 50)`, [d]);
+    // 50 h alt, gerade eingegangen (Warteschlange nach Ausfall): wird verdichtet.
+    await q(`INSERT INTO rmm_device_metrics (general_device_id, collected_at, cpu_percent) VALUES ($1, now() - interval '50 hours', 50)`, [d]);
+    // 4 Tage alt: außerhalb des Fensters.
+    await q(`INSERT INTO rmm_device_metrics (general_device_id, collected_at, cpu_percent) VALUES ($1, now() - interval '4 days', 70)`, [d]);
+    for (const st of retention.statements().slice(0, 2)) await q(st.sql);
+    const h = (await q(`SELECT hour FROM rmm_device_metrics_hourly WHERE general_device_id = $1`, [d])).rows;
+    assert.equal(h.length, 1, "nur die 50 h alte Stunde");
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_device_metrics_daily WHERE general_device_id = $1`, [d])).rows[0].n, 1);
+    // Längst eingegangene Rohwerte (vor über 6 h) werden nicht in jedem Lauf neu gerechnet.
+    const e = await device(c);
+    await q(`INSERT INTO rmm_device_metrics (general_device_id, collected_at, received_at, cpu_percent) VALUES ($1, now() - interval '10 hours', now() - interval '10 hours', 50)`, [e]);
     await q(retention.AGGREGATE_HOURLY);
-    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_device_metrics_hourly WHERE general_device_id = $1`, [d])).rows[0].n, 0);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_device_metrics_hourly WHERE general_device_id = $1`, [e])).rows[0].n, 0);
   });
 
   // --- Inventar-Eingang ------------------------------------------------------------------------
@@ -205,19 +215,29 @@ if (!enabled) {
     assert.equal(limited, 2);
   });
 
-  // 110 statt 432 Pakete: der ältere Minutenzähler (120/min) gilt weiter, der Test läuft in
-  // Sekunden. Entscheidend ist, dass es deutlich mehr als 30 in einer Stunde sind.
-  test("Messwerte: eine nachgereichte Warteschlange (9 h im 5-Minuten-Takt) geht ganz durch", async () => {
+  // Der Agent 2.6 verwirft Spool-Pakete bei 4xx: 600 Pakete (50 h) müssen am Stück durchgehen,
+  // ohne dass der gemeinsame 120/min-Zähler Heartbeat oder Befehlsabruf blockiert.
+  test("Messwerte: nachgereichte Warteschlange mit 600 Paketen geht ganz durch, Heartbeat bleibt frei", async () => {
     rateLimit._reset();
     const c = await customer();
     const a = await agent(c, await device(c));
-    const start = Date.now() - 36 * 3600000;
+    // Wie im Betrieb: die Uhr-Abweichung kennt der Server schon aus dem normalen Takt (P1-5).
+    await q(`UPDATE rmm_agents SET clock_offset_seconds = 0 WHERE id = $1`, [a.id]);
+    const start = Date.now() - 51 * 3600000;
     const codes = {};
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 600; i++) {
       const r = await json("POST", "/api/agent/v1/metrics", a.token, { cpuPercent: 1, collectedAt: new Date(start + i * 300000).toISOString() });
       codes[r.status] = (codes[r.status] || 0) + 1;
     }
-    assert.deepEqual(codes, { 200: 110 });
+    assert.deepEqual(codes, { 200: 600 });
+    assert.equal((await json("POST", "/api/agent/v1/heartbeat", a.token, { agentVersion: "2.6.0" })).status, 200);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_device_metrics WHERE agent_id = $1`, [a.id])).rows[0].n, 600);
+    // Aktuelle Pakete bleiben eng begrenzt (Mindesttakt).
+    let limited = 0;
+    for (let i = 0; i < 31; i++) {
+      if ((await json("POST", "/api/agent/v1/metrics", a.token, { cpuPercent: 1 })).status === 429) limited++;
+    }
+    assert.equal(limited, 1);
   });
 
   test("Zu groß: 413 schon an der Content-Length, vor dem Lesen und vor dem Stundenzähler", async () => {
@@ -315,8 +335,9 @@ if (!enabled) {
         `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, last_seen_at)
          VALUES ($1, $2, 'H', md5(random()::text), $3, now() - ($4 || ' hours')::interval) RETURNING id`, [c, d, status, String(seen)])).rows[0].id;
       const stale = await mk(48);
-      const fresh = await mk(0);
-      const quarantined = await mk(5, "quarantined");
+      const fresh = await mk(3);
+      // Zuletzt gesehen, aber in Quarantäne: ein aktiver Agent geht vor (Review P0-db, Punkt 3).
+      const quarantined = await mk(0, "quarantined");
       const revoked = await mk(1, "revoked");
       for (let i = 0; i < 3; i++) {
         await oq(`INSERT INTO rmm_inventory_uploads (customer_id, agent_id, payload, received_at) VALUES ($1, $2, '{}', now() - ($3 || ' days')::interval)`, [c, fresh, String(i)]);
@@ -324,7 +345,7 @@ if (!enabled) {
       await applyMigration(old.pool, "040");
       const rows = (await oq(`SELECT id, general_device_id, link_conflict_device_id, status FROM rmm_agents ORDER BY id`)).rows;
       const by = Object.fromEntries(rows.map((r) => [r.id, r]));
-      assert.equal(by[fresh].general_device_id, d, "zuletzt gesehener bleibt verknüpft");
+      assert.equal(by[fresh].general_device_id, d, "aktiver vor Quarantäne, dann zuletzt gesehener");
       for (const id of [stale, quarantined]) {
         assert.equal(by[id].general_device_id, null);
         assert.equal(by[id].link_conflict_device_id, d);

@@ -68,16 +68,23 @@ const RATE_LIMIT_PER_MINUTE = 120;
 // serverseitig mindestens 300 s); die Grenzen lassen Platz für Wiederholungen und Abrufe von Hand
 // („Inventar jetzt"), mehr nicht.
 //
-// Messwerte zweistufig: Ein Agent, der offline war, reicht seine Warteschlange Schlag auf Schlag
-// nach (36 h im 5-Minuten-Takt = 432 Pakete, resilienz-db.test.js). Die Stundengrenze je Anfrage
-// ist deshalb weit (720 = 60 h Rückstand in einer Stunde); eng begrenzt ist, was zu EINER
-// Sammelstunde gehört: höchstens METRICS_PER_COLLECTED_HOUR — das ist der serverseitige
-// Mindesttakt (12 bei 300 s, Rest für Wiederholungen und „Messwerte jetzt").
+// Messwerte getrennt nach aktuell und nachgereicht: Ein Agent, der offline war (oder doku war
+// weg), reicht seine Warteschlange Schlag auf Schlag nach — bis ~50 h im 5-Minuten-Takt, also
+// etwa 600 Pakete. Der heutige Agent (2.6) VERWIRFT ein Paket aus der Warteschlange bei jeder
+// 4xx-Antwort, ein 429 hieße also Datenverlust. Deshalb:
+//   - eigener Minutenzähler für Messwerte (METRICS_PER_MINUTE), nicht der gemeinsame 120/min, damit
+//     das Nachreichen weder abgewürgt wird noch Heartbeat und Befehlsabruf verdrängt;
+//   - aktuelle Pakete (korrigierte Sammelzeit jünger als BACKLOG_AFTER_MS): höchstens
+//     METRICS_PER_COLLECTED_HOUR je Sammelstunde — der serverseitige Mindesttakt;
+//   - nachgereichte Pakete: eigenes, großzügiges Budget je Stunde (METRICS_BACKLOG_PER_HOUR).
+// Agent 2.7 soll Retry-After im Spool beachten, statt bei 4xx zu verwerfen.
 const ENDPOINT_LIMITS = {
   inventory: [{ window: "h", ms: 3600000, max: 6 }, { window: "d", ms: 86400000, max: 24 }],
-  metrics: [{ window: "h", ms: 3600000, max: 720 }],
 };
+const METRICS_PER_MINUTE = 900;
 const METRICS_PER_COLLECTED_HOUR = 30;
+const METRICS_BACKLOG_PER_HOUR = 2000;
+const BACKLOG_AFTER_MS = 15 * 60 * 1000;
 // Abgewiesene Anfragen landen im Protokoll und im Audit — aber je Agent, Endpunkt und Grund
 // höchstens einmal pro Stunde, sonst wäre die Abwehr einer Flut selbst eine Flut.
 const REJECT_LOG_EVERY_MS = 3600000;
@@ -920,26 +927,32 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
 
   app.post(
     "/api/agent/v1/metrics",
-    agentGate({ endpoint: "metrics", maxBytes: MAX_METRICS_BYTES }),
+    agentGate({ endpoint: "metrics", bucket: "metrics", limit: METRICS_PER_MINUTE, maxBytes: MAX_METRICS_BYTES }),
     metricsBody,
     withAgent(async (req, res, agent) => {
       const m = req.body || {};
-      // Mindesttakt serverseitig (P0-1): höchstens METRICS_PER_COLLECTED_HOUR Pakete je Sammelstunde.
-      // Nachgereichte Pakete verteilen sich auf ihre eigenen, vergangenen Stunden und bleiben frei.
-      const collectedHour = Math.floor(Date.parse(collectedAtOrNull(m.collectedAt) || new Date().toISOString()) / 3600000);
-      if (rateLimit.limitedWindow(`agent:metrics-ch${collectedHour}:a${agent.id}`, METRICS_PER_COLLECTED_HOUR, 3600000)) {
-        return rejectAgent(res, agent, {
-          code: 429, endpoint: "metrics",
-          detail: `mehr als ${METRICS_PER_COLLECTED_HOUR} Messpakete für dieselbe Stunde (Mindesttakt 300 s)`,
-          retryAfter: (3600000 - (Date.now() % 3600000)) / 1000,
-        });
-      }
       // P1-5: agenttypische Uhr-Abweichung fortschreiben (lib/clock-skew.js: Minimum, wächst nur im
       // normalen Takt, nachgereichte Pakete aus der Warteschlange zählen nicht) und die Sammelzeit
       // damit auf unsere Uhr umrechnen.
       const skew = clockSkew.observe(agent.id, agent.clock_offset_seconds ?? null, m.collectedAt);
       if (skew.persist) {
         await pool.query(`UPDATE rmm_agents SET clock_offset_seconds = $2, clock_offset_at = now() WHERE id = $1`, [agent.id, skew.offset]);
+      }
+      // Grenzen nach der korrigierten Sammelzeit (siehe METRICS_* oben).
+      const correctedAt = clockSkew.correctedCollectedAt(m.collectedAt, skew.offset);
+      const collectedMs = correctedAt ? Date.parse(correctedAt) : Date.now();
+      const backlog = Date.now() - collectedMs > BACKLOG_AFTER_MS;
+      const over = backlog
+        ? rateLimit.limitedWindow(`agent:metrics-backlog:a${agent.id}`, METRICS_BACKLOG_PER_HOUR, 3600000)
+        : rateLimit.limitedWindow(`agent:metrics-ch${Math.floor(collectedMs / 3600000)}:a${agent.id}`, METRICS_PER_COLLECTED_HOUR, 3600000);
+      if (over) {
+        return rejectAgent(res, agent, {
+          code: 429, endpoint: "metrics",
+          detail: backlog
+            ? `mehr als ${METRICS_BACKLOG_PER_HOUR} nachgereichte Messpakete je Stunde`
+            : `mehr als ${METRICS_PER_COLLECTED_HOUR} Messpakete für dieselbe Stunde (Mindesttakt 300 s)`,
+          retryAfter: (3600000 - (Date.now() % 3600000)) / 1000,
+        });
       }
 
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
@@ -1036,7 +1049,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // Eingänge nach 7 Tagen (retention.js).
       await pool.query(
         `UPDATE rmm_inventory_uploads SET status = 'superseded', reviewed_at = now(), reviewed_by = 'neueres Inventar'
-          WHERE agent_id = $1 AND status = 'pending' AND id <> $2`,
+          WHERE agent_id = $1 AND status = 'pending' AND id < $2`,
         [agent.id, rows[0].id]
       );
 

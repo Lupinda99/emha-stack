@@ -1097,6 +1097,20 @@ function createApp() {
       .run(monitorId, customerId, String(b.title).trim(), b.kind, b.startTs || null, b.endTs || null, b.weekday ?? null, b.startMinute ?? null, b.durationMinutes || null, tz, Date.now());
     res.status(201).json({ id: info.lastInsertRowid });
   });
+  // Altbestand (Fenster von vor Migration 11, s. lib/db.js) trägt seither die Spalte tz = 'UTC'
+  // (NOT NULL DEFAULT 'UTC' -- s. lib/maintenance.js) und lief bislang tatsächlich in UTC.
+  // "Auf Ortszeit umstellen" ändert NUR die Interpretation auf Europe/Berlin -- Wochentag/Uhrzeit/
+  // Dauer bleiben unverändert, so wie es im Formular schon stand (UX-Tiefe-Runde 2026-09-26). Nur
+  // für wöchentliche Fenster mit tz = 'UTC'; ist schon eine andere Zeitzone gesetzt, gäbe es
+  // nichts umzustellen (der Knopf erscheint im UI dafür auch nicht).
+  app.post("/api/maintenance/:id/localize", requireAdmin, (req, res) => {
+    const row = db.prepare("SELECT id, kind, tz FROM maintenance_windows WHERE id = ?").get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Wartungsfenster nicht gefunden" });
+    if (row.kind !== "weekly") return res.status(400).json({ error: "Nur wöchentliche Fenster haben eine Zeitzone" });
+    if (row.tz !== "UTC") return res.status(400).json({ error: "Zeitzone ist schon umgestellt" });
+    db.prepare("UPDATE maintenance_windows SET tz = ? WHERE id = ?").run(DEFAULT_TZ, req.params.id);
+    res.json({ ok: true, tz: DEFAULT_TZ });
+  });
   app.delete("/api/maintenance/:id", requireAdmin, (req, res) => {
     db.prepare("DELETE FROM maintenance_windows WHERE id = ?").run(req.params.id);
     res.json({ ok: true });

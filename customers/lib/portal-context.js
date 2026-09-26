@@ -5,12 +5,14 @@
 // HMAC-signierte Bestätigung aus. Das Portal reicht sie nur unverändert durch (lib/tickets-
 // client.js, Header X-Portal-Context); tickets verifiziert sie selbst mit demselben Geheimnis.
 //
-// Eigenes Geheimnis PORTAL_CONTEXT_SECRET -- NUR customers (signiert) und tickets (prüft) kennen
-// es, nicht das Portal selbst (sonst könnte ein kompromittiertes Portal sich seinen eigenen
-// Kontext ausstellen).
+// Eigenes Geheimnis PORTAL_CONTEXT_SECRET -- NUR customers (signiert) und die Apps, die Inhalte
+// fürs Portal liefern (prüfen: tickets, seit der Tiefe-Runde portal-inhalte auch know, runbooks,
+// emergency) kennen es, nicht das Portal selbst (sonst könnte ein kompromittiertes Portal sich
+// seinen eigenen Kontext ausstellen).
 //
-// KANONISCHE DATEI: dieselbe byteidentische Kopie liegt unter tickets/lib/portal-context.js
-// (customers/test/portal-context-copy.test.js wacht darüber). Nie eine Kopie allein ändern.
+// KANONISCHE DATEI: byteidentische Kopien liegen unter tickets/, know/, runbooks/ und
+// emergency/lib/portal-context.js (customers/test/portal-context-copy.test.js wacht darüber). Nie
+// eine Kopie allein ändern.
 //
 // Format: base64url(JSON-Nutzlast) + "." + HMAC-SHA256(Nutzlast, Geheimnis) in Hex. Keine
 // bestehende JWT-Bibliothek nötig (keine npm-Abhängigkeit) -- die Nutzlast ist winzig und fest.

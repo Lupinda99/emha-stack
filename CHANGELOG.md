@@ -23,11 +23,27 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Domänencontroller nur mit Haken und dem neuen Recht „Massen-Neustarts ohne Obergrenze“
   (`rmm.mass.unlimited`, auch für mehr als 100 Geräte), 5 Minuten Vorlauf mit Abbruch in der
   Laufansicht, Hinweis zur Geschäftszeit.
+- **Kundenportal: freigegebene Inhalte** (Tiefe-Runde portal-inhalte, Audit A5 K2/E3/R10, A4 Paket 8):
+  gemeinsames Freigabemuster — je Datensatz Schalter „Im Kundenportal zeigen" (Vorgabe aus),
+  interner Endpunkt der besitzenden App mit `PORTAL_API_SECRET` + signiertem Kontext, Filter in
+  SQL, Integrationstest „Kunde A sieht nichts von B" je Inhaltsart. **know**: Anleitungen (nur
+  „alle Kunden" oder Kunde aus dem Kundenstamm) mit PDF und einzeln freigegebenen Anhängen,
+  Handbuch-Kundenkapitel; **emergency**: Anrufliste und Handbuch-PDF der jüngsten freigegebenen
+  Fassung; **runbooks**: Wartungsnachweise erledigter Durchläufe (Schritt/Status/Datum, PDF);
+  **tickets**: Monatsberichte, beim Freigeben als PDF festgeschrieben. Notfall, Berichte und
+  Nachweise nur für Kontakte mit „alle Tickets". Portal-Bereiche Anleitungen, IT-Notfall,
+  Berichte & Nachweise.
+- **Kundenportal: Ticketliste mit Tiefe, Bestätigen/Schließen, Zufriedenheit, Mein Profil** (A4
+  Pakete 5–7): Reiter „Alle", Suche in Titel und Nummer, Statusfilter, „Nur meine", Sortierung;
+  „Problem ist behoben"/„Besteht weiter", offenes Ticket selbst schließen, Bewertung 1–5 mit
+  Kommentar (interne Notiz im Ticket); Mein Profil: Name, Telefon, Mobil, Mail-Benachrichtigungen
+  an/aus (customers, Protokoll in der Kundenakte).
 - **doku/RMM** Datenbank für 3.000 Geräte (Tiefe-Runde P0-1/P0-4, Migration 040): Messwerte werden
   Roh → Stunde → Tag verdichtet (neue Tabelle `rmm_device_metrics_daily`, Stundenwerte mit Spitzen
   und je Laufwerk), Fristen über `RMM_METRICS_RAW_DAYS`/`_HOURLY_DAYS`/`_DAILY_DAYS` einstellbar
   (Vorgabe 30/365/1825 Tage). Grenzen je Agent und Endpunkt: Inventar 6 je Stunde und 24 je Tag,
-  Messwerte 30 je Sammelstunde (nachgereichte Warteschlangen bleiben frei, 720 Anfragen/h), klare 413/429 mit `Retry-After`, Zähler `agent_rejected_total` und
+  aktuelle Messwerte 30 je Sammelstunde, nachgereichte aus eigenem Budget (2.000/h, eigener
+  Minutenzähler — 600 Spool-Pakete gehen durch), klare 413/429 mit `Retry-After`, Zähler `agent_rejected_total` und
   gedrosseltes Audit (`rejected-413`/`rejected-429`). Ein aktiver Agent je Gerät: Zuordnen zu
   einem Gerät mit aktivem Agenten fragt „Ersetzen?“ (alter geht in den Papierkorb, Identität vom
   neuen), die Registrierung verknüpft in diesem Fall nicht still, und der Agent-Lebenszyklus zeigt
@@ -234,11 +250,23 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Zielgruppe. Kundenkapitel siezen und lassen sich drucken. Jedes Kontomenü bekommt den Eintrag
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
+UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
+- **doku** Reiter „Benutzer“: ohne verbundenen Microsoft-365-Tenant ein dezenter Hinweis
+  „Microsoft 365 verbinden — in den Einstellungen“ (Link auf settings), nur für Nutzer mit dem
+  Recht `doku.m365`. „Lizenzen & Verträge“ bleibt ohne Tenant weiterhin leer.
+- **status** Wartungsfenster-Formular: Zeitzone bei jedem wöchentlichen Fenster sichtbar
+  („Europe/Berlin“ bzw. „UTC“ für Altbestand); Altbestand ohne gesetzte Zeitzone bekommt den
+  Knopf „Auf Ortszeit umstellen“ (`POST /api/maintenance/:id/localize`, Wochentag/Uhrzeit/Dauer
+  bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
+
 ### Geändert
 - **doku/RMM** Registrierung: Grenze je Token 600 statt 120 und je Quelle 300 statt 120 pro Minute
   (Rollouts hinter einem NAT); ein neuer Agent wird nicht mehr über die Seriennummer allein einem
   Gerät zugeordnet (nur MachineGuid, SMBIOS-UUID, AD-Konto). Neustart-Bremse zählt auch Neustarts
   der letzten 30 Minuten und hat eine globale Grenze (100).
+- **know/runbooks/emergency** bekommen `PORTAL_API_SECRET` und `PORTAL_CONTEXT_SECRET` (bestehende
+  Geheimnisse, keine neuen); runbooks bringt pdfkit mit. Migrationen: tickets 24, customers 13,
+  emergency 6, runbooks 8, know `schema.sql` (additiv).
 - **doku/RMM** Messwert-Intervall mindestens 300 s (ältere kleinere Werte werden angehoben);
   Postgres-Pool 20 Verbindungen mit 10 s Wartegrenze (`PGPOOL_MAX`, `PGPOOL_CONNECT_TIMEOUT_MS`).
   Ein neues Agent-Inventar ersetzt die offenen älteren desselben Agenten (`superseded`, nach
@@ -524,8 +552,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ### Behoben
 - **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
   `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
-  jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt drei
-  Stunden über BRIN (1,8 s). Agent-Inventare blieben für immer `pending`. Große Agent-Körper
+  jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt nur frisch
+  eingegangene Stunden der letzten drei Tage über BRIN (auch nachgereichte Pakete). Agent-Inventare blieben für immer `pending`. Große Agent-Körper
   wurden vor Anmeldung und Ratenprüfung gelesen. Ohne `pool.on('error')` beendete eine
   abgebrochene Leerlauf-Verbindung den Prozess.
 - **customers** E-Mail-Zuordnung (lookup, Portal-Kandidaten) und Tag-Filter vergleichen Umlaute
@@ -690,6 +718,18 @@ Tiefen-Audit A7 (kleine Apps, Dashboard, Shell), Paket `kleine-bugs`:
   abgebrochener Download verbrauchte den Link) — beide behoben (Reservierung atomar mit der
   Prüfung, Freigabe bei Verbindungsabbruch). Freigabe-Cookies (`grants`) wurden nie aufgeräumt und
   blieben nach einem Passwortwechsel/Sperren bis zu 6 Stunden gültig.
+
+UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
+- Fehlendes Firmen-/Kundenlogo antwortet mit 204 statt 404 (`/api/branding/company-logo`,
+  `/api/branding/customer-logo/:id` — `lib/stack-branding.js` in customers/doku/tickets/know/
+  lookup/status/runbooks/emergency/portal — sowie portal `/logo/it` und `/logo/kunde`): kein
+  Logo ist der Normalfall, kein Fehler, und 404 erzeugte bei jedem Laden unnötigen Konsolen-Lärm.
+- **shared/assistant-widget.js** fragt per OPTIONS nur noch nach, wenn die Seite es per
+  `<meta name="stack-assistant" content="on">` selbst ankündigt (bisher nur doku und tickets, die
+  einzigen mit echtem `POST /api/assistant/interpret`) — vorher erzeugte die Sonde auf jeder
+  anderen Seite ohne Assistant-Backend einen Konsolen-404.
+- **tickets** `public/styles.css`: doppelte `.th-sort`/`.select-cell`/`.bulk-bar`-Regeln entfernt,
+  die seit 2026-09-26 zentral in `shared/tokens.css` stehen.
 
 
 ## [v2026.09] — 2026-09-24

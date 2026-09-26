@@ -10,7 +10,7 @@
 <script src="/shared/brand.js"></script>
 <script src="/shared/theme.js"></script>
 <script src="/shared/dialog.js"></script>
-<link rel="stylesheet" href="/portal.css?v=2">
+<link rel="stylesheet" href="/portal.css?v=3">
 </head>
 <body>
 <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -34,17 +34,30 @@
     <a class="btn btn-primary" href="/neues-ticket.html">Neues Ticket</a>
   </div>
 
-  <div class="tabs" role="tablist" aria-label="Status">
+  <div class="tabs is-pills" role="tablist" aria-label="Status">
     <button type="button" class="tab-btn active" id="tab-offen" role="tab" aria-selected="true">Offen</button>
     <button type="button" class="tab-btn" id="tab-erledigt" role="tab" aria-selected="false">Erledigt</button>
+    <button type="button" class="tab-btn" id="tab-alle" role="tab" aria-selected="false">Alle</button>
   </div>
 
-  <div class="toolbar">
-    <div class="field field-narrow">
-      <label for="number-filter" class="sr-only">Nach Vorgangsnummer suchen</label>
-      <input id="number-filter" type="text" inputmode="numeric" placeholder="Vorgangsnummer suchen …">
+  <form class="toolbar" id="filter-form" role="search" method="get" action="/tickets.html">
+    <div class="field">
+      <label for="search-filter" class="sr-only">Vorgänge durchsuchen (Titel oder Nummer)</label>
+      <input id="search-filter" name="q" type="search" maxlength="100" placeholder="Titel oder Nummer suchen …">
     </div>
-  </div>
+    <div class="field field-narrow">
+      <label for="status-filter" class="sr-only">Status</label>
+      <select id="status-filter" name="status"><option value="">Alle Status</option></select>
+    </div>
+    <div class="field field-narrow">
+      <label for="sort-filter" class="sr-only">Sortierung</label>
+      <select id="sort-filter" name="sort">
+        <option value="updated">Zuletzt geändert</option>
+        <option value="created">Zuletzt angelegt</option>
+      </select>
+    </div>
+    <label class="check" id="mine-wrap" hidden><input type="checkbox" id="mine-filter" name="mine" value="1"> Nur meine</label>
+  </form>
 
   <div id="list" class="list" aria-live="polite"></div>
   <div class="actions" id="more-wrap" hidden>

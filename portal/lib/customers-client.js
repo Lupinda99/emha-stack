@@ -14,18 +14,18 @@ function config() {
   };
 }
 
-async function call(method, path, { body, timeoutMs = 4000 } = {}) {
+async function call(method, path, { body, timeoutMs = 4000, headers = {} } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
-    const init = { method, headers: { "X-Internal-Auth": secret, Accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) };
+    const init = { method, headers: { "X-Internal-Auth": secret, Accept: "application/json", ...headers }, signal: AbortSignal.timeout(timeoutMs) };
     if (body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }
     const res = await fetch(`${baseUrl}${path}`, init);
     if (res.status === 404) return { ok: false, reason: "nicht-gefunden", status: 404 };
-    if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status };
+    if (!res.ok) return { ok: false, reason: `http-${res.status}`, status: res.status, data: await res.json().catch(() => null) };
     const data = await res.json().catch(() => null);
     return { ok: true, data: data || {} };
   } catch (err) {
@@ -72,4 +72,11 @@ async function customerLogo(customerId) {
   }
 }
 
-module.exports = { loginCandidates, liveContact, customerLogo };
+// PATCH /api/internal/portal/contacts/:id/profile („Mein Profil“, Tiefe-Runde portal-inhalte) --
+// der einzige schreibende Portalweg in customers. Der signierte Kontext geht mit; customers prüft
+// selbst, dass er genau zu diesem Kontakt gehört, und nimmt nur Name/Telefon/Mobil/Benachrichtigungen.
+function updateProfile(contactId, context, body) {
+  return call("PATCH", `/api/internal/portal/contacts/${encodeURIComponent(contactId)}/profile`, { body, headers: { "X-Portal-Context": context || "" } });
+}
+
+module.exports = { updateProfile, loginCandidates, liveContact, customerLogo };

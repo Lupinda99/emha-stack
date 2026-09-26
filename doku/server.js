@@ -3547,6 +3547,8 @@ app.post("/api/agents/:id/link", async (req, res) => {
             },
           });
         }
+        // Ersetzen nimmt einen Agenten außer Betrieb — dasselbe Recht wie /api/rmm/agents/retire.
+        if (!requirePermission(req, res, "rmm.agent.revoke")) return;
         return replaceAgentOnDevice(req, res, { agent, device: devRes.rows[0], old: other });
       }
     }

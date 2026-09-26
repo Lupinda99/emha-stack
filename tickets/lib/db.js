@@ -814,6 +814,42 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Tiefe-Runde, Paket portal-inhalte: (1) Zufriedenheit nach „Problem gelöst“ im Kundenportal —
+  // höchstens EINE Bewertung je Ticket (die erste zählt, eine zweite lehnt der Endpunkt ab), der
+  // Kontakt als zentrale Kennung, nie als Name/Adresse. (2) Monatsberichte, die ein Mitarbeiter
+  // ausdrücklich fürs Kundenportal freigegeben hat: das PDF wird beim Freigeben FESTGESCHRIEBEN
+  // (was der Kunde sieht, ändert sich nicht mehr durch spätere Nachbuchungen); Zurücknehmen löscht
+  // die Zeile. `portal_ref` ist eine opake Kennung für den Download (keine fortlaufende Id nach
+  // außen). Kein UNIQUE(customer_id, month): beim Zusammenführen zweier Kunden hängt remapRefs()
+  // (CUSTOMER_REFS) die Berichte um, ein UNIQUE liefe dort in einen Fehler -- „ein Bericht je Monat“
+  // sichert die Freigabe-Route (löschen + einfügen in einer Transaktion). Rein additiv.
+  {
+    version: 24,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ticket_ratings (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ticket_id INTEGER NOT NULL UNIQUE REFERENCES tickets(id) ON DELETE CASCADE,
+          contact_central_id TEXT,
+          score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+          comment TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ticket_ratings_created ON ticket_ratings(created_at);
+        CREATE TABLE IF NOT EXISTS portal_reports (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          month TEXT NOT NULL,
+          portal_ref TEXT NOT NULL UNIQUE,
+          file_name TEXT NOT NULL,
+          pdf BLOB NOT NULL,
+          released_by TEXT,
+          released_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_portal_reports_customer ON portal_reports(customer_id, month);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

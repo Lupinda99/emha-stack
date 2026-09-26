@@ -89,7 +89,7 @@ test("login-candidates: nur berechtigte Kontakte, Whitelist exakt", async () => 
 test("GET /contacts/:id: Whitelist exakt, emailHash korrekt, access/customer-Felder", async () => {
   const r = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: PORTAL });
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.data).sort(), ["contactId", "customerId", "name", "emailHash", "access", "context", "customer"].sort());
+  assert.deepEqual(Object.keys(r.data).sort(), ["contactId", "customerId", "name", "emailHash", "access", "profile", "context", "customer"].sort());
   assert.equal(r.data.emailHash, sha256("petra@ostermann.example"));
   assert.equal(r.data.access, "all");
   assert.deepEqual(

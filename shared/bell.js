@@ -625,10 +625,10 @@
       li.appendChild(meta);
       li.appendChild(node("p", "shell-bell-title", item.problem || ""));
       const actions = node("div", "cluster shell-bell-actions");
-      const back = node("button", "btn btn-ghost btn-sm", kind === "snoozed" ? "Zurückholen" : "Quittung zurücknehmen");
+      const back = node("button", "btn btn-ghost btn-sm", kind === "snoozed" ? "Zurückstellen aufheben" : "Quittung zurücknehmen");
       back.type = "button";
       back.setAttribute("data-focus-key", "back-" + item.id);
-      back.addEventListener("click", () => changeState(item, { action: kind === "snoozed" ? "unsnooze" : "unack" }, kind === "snoozed" ? "Zurückgeholt." : "Quittung zurückgenommen."));
+      back.addEventListener("click", () => changeState(item, { action: kind === "snoozed" ? "unsnooze" : "unack" }, kind === "snoozed" ? "Zurückstellen aufgehoben." : "Quittung zurückgenommen."));
       actions.appendChild(back);
       li.appendChild(actions);
       ul.appendChild(li);

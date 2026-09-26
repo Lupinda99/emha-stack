@@ -1504,7 +1504,11 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 
 /* Sortierbare Spaltenköpfe (<th aria-sort><button class="th-sort">Name<span class="th-arrow">↑</span>),
    Auswahl-Spalte für Massenaktionen und die Massenleiste darüber. Zuerst in tickets gebaut,
-   seit 2026-09-26 zentral (customers nutzt sie auch). */
+   seit 2026-09-26 zentral (customers nutzt sie auch).
+   .select-cell nimmt die GANZE Zelle, nicht nur das Kästchen darin: die Anhebung hier fasst
+   `:where(button, input, select, a:not(.row-link))` — also das Kästchen —, das Zellenpolster
+   ringsum bliebe sonst über der Zeilenfläche von `.row-link::after` und öffnete beim
+   Danebentippen die Zeile, statt sie auszuwählen (Review 2, E3). */
 .th-sort { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; min-height: 24px; text-transform: inherit; letter-spacing: inherit; }
 .th-sort:hover, .th-sort.is-active { color: var(--text); }
 .th-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }

@@ -79,21 +79,31 @@ const RETENTION = buildRetention();
 const FREE_PCT = `CASE WHEN jsonb_typeof(d->'freeGb') = 'number' AND jsonb_typeof(d->'totalGb') = 'number'
                        THEN (d->>'freeGb')::float8 / NULLIF((d->>'totalGb')::float8, 0) * 100 END`;
 
-// Stundenwerte aus den Rohwerten der letzten drei vollen Stunden (Tiefe-Audit A8, Bug 3: vorher
-// zwei Tage und ohne passenden Index — ein Seq Scan über die ganze Tabelle, jede Stunde; bei
-// 30 Tagen etwa 17 GB Lesen). Das Fenster greift über den BRIN-Index auf collected_at.
+// Stundenwerte (Tiefe-Audit A8, Bug 3: vorher zwei Tage ohne passenden Index — ein Seq Scan über
+// die ganze Tabelle, jede Stunde; bei 30 Tagen etwa 17 GB Lesen).
 //
-// Drei Stunden statt einer: Nachzügler (Agent war kurz offline und schickt nach) werden bis zu
-// drei Stunden später noch eingerechnet — deshalb DO UPDATE statt DO NOTHING.
+// Neu gerechnet werden nur die (Gerät, Stunde)-Paare der letzten drei Tage, zu denen in den
+// letzten sechs Stunden etwas eingegangen ist (BRIN auf received_at). Damit landen auch
+// nachgereichte Pakete in Stunde und Tag — ein Agent hält bis etwa 50 h in seiner Warteschlange,
+// und nach einem Ausfall von doku kommt alles auf einmal —, ohne dass jeder Lauf drei Tage
+// Rohwerte liest. Die Rohwerte je Paar kommen über idx_metrics_device_time. DO UPDATE, weil eine
+// Stunde durch Nachzügler mehrmals gerechnet wird. Sechs Stunden Eingangsfenster: ein ausgefallener
+// Aufräumlauf (Lock, Neustart) verliert nichts.
 //
 // Je Laufwerk (disks_min) und weiterhin C: allein (disk_c_free_min, für Verlauf und Prognose).
 // jsonb_typeof filtert alles heraus, was keine Zahl bzw. kein Objekt ist; übrig bleibt NULL.
 const AGGREGATE_HOURLY = `
-  WITH raw AS (
-    SELECT general_device_id, date_trunc('hour', collected_at) AS hour, cpu_percent, mem_percent, disks
+  WITH touched AS (
+    SELECT DISTINCT general_device_id, date_trunc('hour', collected_at) AS hour
       FROM rmm_device_metrics
-     WHERE collected_at >= date_trunc('hour', now()) - interval '3 hours'
+     WHERE received_at >= now() - interval '6 hours'
+       AND collected_at >= date_trunc('hour', now()) - interval '3 days'
        AND collected_at < date_trunc('hour', now())
+  ), raw AS (
+    SELECT m.general_device_id, t.hour, m.cpu_percent, m.mem_percent, m.disks
+      FROM touched t
+      JOIN rmm_device_metrics m ON m.general_device_id = t.general_device_id
+                               AND m.collected_at >= t.hour AND m.collected_at < t.hour + interval '1 hour'
   ), base AS (
     SELECT general_device_id, hour, avg(cpu_percent) AS cpu_avg, max(cpu_percent) AS cpu_max,
            avg(mem_percent) AS mem_avg, max(mem_percent) AS mem_max, count(*)::int AS samples
@@ -118,10 +128,11 @@ const AGGREGATE_HOURLY = `
     cpu_avg = EXCLUDED.cpu_avg, cpu_max = EXCLUDED.cpu_max, mem_avg = EXCLUDED.mem_avg, mem_max = EXCLUDED.mem_max,
     disk_c_free_min = EXCLUDED.disk_c_free_min, disks_min = EXCLUDED.disks_min, samples = EXCLUDED.samples`;
 
-// Tageswerte aus den Stundenwerten: heute (laufend, wird stündlich nachgezogen) und die zwei Tage
-// davor, Tag in deutscher Ortszeit. Mittelwerte nach Messwertanzahl gewichtet, Spitzen als max,
-// freier Plattenplatz als min — je Laufwerk.
-const DAY_START = `((date_trunc('day', now() AT TIME ZONE 'Europe/Berlin') - interval '2 days') AT TIME ZONE 'Europe/Berlin')`;
+// Tageswerte aus den Stundenwerten: heute (laufend, wird stündlich nachgezogen) und die drei Tage
+// davor — so weit reicht auch die Stundenverdichtung zurück. Tag in deutscher Ortszeit.
+// Mittelwerte nach Messwertanzahl gewichtet, Spitzen als max, freier Plattenplatz als min — je
+// Laufwerk. Liest höchstens vier Tage Stundenwerte (BRIN auf hour).
+const DAY_START = `((date_trunc('day', now() AT TIME ZONE 'Europe/Berlin') - interval '3 days') AT TIME ZONE 'Europe/Berlin')`;
 const AGGREGATE_DAILY = `
   WITH h AS (
     SELECT *, (hour AT TIME ZONE 'Europe/Berlin')::date AS day

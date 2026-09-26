@@ -447,13 +447,17 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
   und Wiederherstellen legen einen Agenten, dessen Gerät belegt ist, ohne Gerät mit
   `link_conflict_device_id` ab; `GET /api/rmm/agents/lifecycle` liefert dafür Dublettengruppen
   `kind: "device"` („Ersetzen …“ in der Liste). Migration 040 löst vorhandene Dubletten so auf
-  (zuletzt gesehener bleibt, Audit `unlinked` von `system`).
+  (aktive vor Quarantäne, dann zuletzt gesehener; Audit `unlinked` von `system`). Ersetzen verlangt
+  zusätzlich `rmm.agent.revoke`.
 - **Befehle**: Indizes `idx_commands_open`/`idx_commands_type_open` (nur offene), `idx_commands_agent`,
   BRIN `idx_commands_created_brin`, `idx_commands_result`. Poll-Aufräumen in zwei Anweisungen
   (`agent-api.POLL_EXPIRE_SQL`).
-- **Grenzen je Endpunkt** (`agent-api.ENDPOINT_LIMITS`): Inventar 6/h und 24/Tag, Messwerte 720/h je
-  Agent (Warteschlange nach Offline-Zeit) und höchstens 30 je Sammelstunde (`collectedAt`,
-  serverseitiger Mindesttakt), zusätzlich zum Minutenzähler. Bei Inventar, Messwerten und Ergebnissen läuft
+- **Grenzen je Endpunkt** (`agent-api.ENDPOINT_LIMITS`): Inventar 6/h und 24/Tag. Messwerte mit
+  eigenem Minutenzähler (900/min, nicht der gemeinsame 120/min von Heartbeat/Poll) und nach
+  korrigierter Sammelzeit getrennt: aktuelle höchstens 30 je Sammelstunde (serverseitiger
+  Mindesttakt), nachgereichte (älter als 15 min) aus einem Budget von 2.000 je Stunde — der Agent
+  2.6 verwirft Spool-Pakete bei 4xx, 600 Pakete nach Offline-Zeit müssen durchgehen. Offen für
+  Agent 2.7: Retry-After im Spool beachten. Bei Inventar, Messwerten und Ergebnissen läuft
   `agentGate()` (Anmeldung, Grenzen, Content-Length) VOR dem JSON-Parser; zu groß → 413, zu oft →
   429 mit `Retry-After`. Jede Abweisung zählt in `agent_rejected_total{reason="<endpunkt>_<code>"}`,
   Log und Audit (`rejected-413|429`, `result: denied`) höchstens einmal je Agent/Endpunkt/Grund
@@ -463,10 +467,13 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
   Vorschlägen.
 - **Inventar-Eingang**: neuer Status `superseded` (ein neueres Inventar desselben Agenten ist da).
   Aufbewahrung: `superseded` 7 Tage, `pending` 90 Tage, `reviewed/discarded` 90 Tage.
-- **Messwerte** (`retention.js`): `AGGREGATE_HOURLY` nur über die letzten drei vollen Stunden
-  (BRIN `idx_metrics_collected_brin`, `DO UPDATE` für Nachzügler) mit `cpu_max`, `mem_max`,
-  `disks_min` (je Laufwerk); `AGGREGATE_DAILY` in `rmm_device_metrics_daily` (Tag in
-  Europe/Berlin, gewichtet). Fristen `RMM_METRICS_RAW_DAYS` (2–90, Vorgabe 30),
+- **Messwerte** (`retention.js`): `AGGREGATE_HOURLY` rechnet die (Gerät, Stunde)-Paare der letzten
+  drei Tage neu, zu denen in den letzten 6 h etwas eingegangen ist (BRIN `idx_metrics_received_brin`,
+  Rohwerte über `idx_metrics_device_time`, `DO UPDATE`) — nachgereichte Pakete landen so in Stunde
+  und Tag; mit `cpu_max`, `mem_max`, `disks_min` (je Laufwerk). `AGGREGATE_DAILY` (heute + 3 Tage)
+  in `rmm_device_metrics_daily` (Tag in Europe/Berlin, gewichtet). Leistungsverlauf: `range=1y`
+  aus den Tageswerten (fehlende Tage aus Stundenwerten); 7d/30d füllen jede noch nicht verdichtete
+  Stunde aus den Rohwerten. Fristen `RMM_METRICS_RAW_DAYS` (2–90, Vorgabe 30),
   `RMM_METRICS_HOURLY_DAYS` (31–730, 365), `RMM_METRICS_DAILY_DAYS` (366–3650, 1825).
   `metricsSeconds` mindestens 300 (`effectivePolicy` hebt ältere Werte an).
 - **Pool** (`lib/db-pool.js`): `PGPOOL_MAX` (Vorgabe 20, 2–100), `PGPOOL_CONNECT_TIMEOUT_MS`
@@ -1228,7 +1235,10 @@ Einrichtung (App-Registrierung, Zustimmung je Kunde): [../betrieb/m365.md](../be
   deaktiviert aber lizenziert / Gäste / Admins / gelöscht, Vorschläge, Protokoll), Reiter
   Lizenzen & Verträge mit den Abonnements, Kachel „MFA x/y“ in der Kunden-Übersicht,
   Verlängerungen in `#/ablauf` (Art „nur Microsoft-365-Verlängerungen“) und in den
-  Fristen-Erinnerungen (Fristart `m365`).
+  Fristen-Erinnerungen (Fristart `m365`). Ohne verbundenen Tenant bleibt „Lizenzen & Verträge“
+  leer; „Benutzer“ zeigt seit 26.09.2026 stattdessen einen dezenten Hinweis „Microsoft 365
+  verbinden — in den Einstellungen“ (Link auf settings), aber nur für Nutzer mit dem Recht
+  `doku.m365`.
 - **API**: `GET /api/customers/:id/m365` (ohne eigenes Recht), `POST
   /api/customers/:id/m365/sync`, `POST /api/m365/suggestions/:id/accept|ignore` (Recht
   `doku.m365`, im Gruppenmodell am Schreibrecht).

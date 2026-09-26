@@ -177,6 +177,17 @@ geladen — ein Eintrag von Kunde A ist über die URL von Kunde B nicht erreichb
 Änderung und ihre Protokollzeile werden in einer Transaktion geschrieben. Unbekannte `/api/*`-
 Pfade antworten mit JSON-404, kaputtes JSON mit 400 `{ error: "Ungültige Anfrage" }`.
 
+## Notfallkarte im Kundenportal (Tiefe-Runde portal-inhalte, A5 E3)
+
+- Schalter **„Im Kundenportal zeigen"** im Freigabe-Bereich (`PUT /api/customers/:id/portal`,
+  Recht `emergency.freigeben`, Protokolleintrag Art `portal`, zählt nicht als Inhaltsänderung).
+  Migration 6: `handbook_meta.portal_visible`.
+- `/api/internal/portal/notfall` und `/notfall/handbuch.pdf` hinter `PORTAL_API_SECRET` +
+  signiertem Kontext: nur Zugang „alle", Kunde aktiv, Schalter an, **jüngste Freigabe** (nie der
+  Entwurf). Anrufliste mit Feldliste (Rolle, Name, Telefon, Alternativ, Erreichbarkeit, Hauptkontakt),
+  Szenario-Titel; PDF aus dem Snapshot ohne Änderungsprotokoll (`buildHandbookPdf({ withRevisions:
+  false })`).
+
 ## Öffentliche Pfade
 
 Keine. Einzig `/healthz` (Docker-Healthcheck, nur im Container-Netz) antwortet ohne
