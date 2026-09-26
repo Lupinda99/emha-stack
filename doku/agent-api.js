@@ -56,6 +56,19 @@ const MAX_INVENTORY_BYTES = 8 * 1024 * 1024;
 // bleibt in derselben Größenordnung: zwei Anfragen pro Sekunde füllen keine Datenbank.
 const RATE_LIMIT_PER_MINUTE = 120;
 
+// Grenzen je Endpunkt (Tiefe-Audit A8, P0-1, Bug 5): der Minutenzähler oben erlaubte einem
+// einzelnen Agenten 120 Inventare à 8 MB pro Minute — die Platte wäre in Stunden voll gewesen.
+// Ein Agent schickt Inventar einmal am Tag und Messwerte alle fünf Minuten (Richtlinie,
+// serverseitig mindestens 300 s); die Grenzen lassen Platz für Wiederholungen und Abrufe von Hand
+// („Inventar jetzt"), mehr nicht.
+const ENDPOINT_LIMITS = {
+  inventory: [{ window: "h", ms: 3600000, max: 6 }, { window: "d", ms: 86400000, max: 24 }],
+  metrics: [{ window: "h", ms: 3600000, max: 30 }],
+};
+// Abgewiesene Anfragen landen im Protokoll und im Audit — aber je Agent, Endpunkt und Grund
+// höchstens einmal pro Stunde, sonst wäre die Abwehr einer Flut selbst eine Flut.
+const REJECT_LOG_EVERY_MS = 3600000;
+
 // Long-Poll (Kap. 101): so lange darf GET /commands auf einen neuen Befehl warten. Unter den
 // 60 s, nach denen Proxys und der HttpClient des Agenten eine stille Verbindung aufgeben.
 const LONG_POLL_MAX_SECONDS = 25;
@@ -178,6 +191,43 @@ function collectedAtOrNull(value) {
   const t = Date.parse(value);
   if (!Number.isFinite(t) || t > Date.now() + 5 * 60 * 1000) return null;
   return new Date(t).toISOString();
+}
+
+// Aufräumen vor jedem Befehlsabruf (Kap. 128, AP-4) — zwei Anweisungen statt einer mit OR.
+// Tiefe-Audit A8, Bug 1: die eine Anweisung war ein Seq Scan über rmm_commands (Wegwerf-DB mit
+// 864.000 Befehlen: 0,5–1 s je Abruf; bei 3.000 Agenten kommen 120 Abrufe pro Sekunde). Beide
+// laufen jetzt über den partiellen Index idx_commands_open (Migration 040), der nur offene Befehle
+// enthält; getrennt bleibt der Plan auch dann stabil, wenn der Planer das OR nicht auflöst.
+const POLL_EXPIRE_SQL = [
+  `UPDATE rmm_commands SET status = 'expired', finished_at = now()
+    WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at < now()`,
+  // Der running-Zombie. Mit Karenz, siehe command-state.js.
+  `UPDATE rmm_commands SET status = 'expired', finished_at = now()
+    WHERE agent_id = $1 AND status = 'running'
+      AND GREATEST(expires_at, CASE WHEN run_limit_seconds > 0
+                                    THEN COALESCE(delivered_at, created_at) + (run_limit_seconds || ' seconds')::interval
+                                    ELSE expires_at END)
+          + ($2 || ' minutes')::interval < now()`,
+];
+
+// Prüfskripte des Check-Laufs (source 'check') laufen je Gerät alle 15 Minuten — 288.000 Ergebnisse
+// am Tag bei 3.000 Geräten, jedes bisher mit eigener Audit-Zeile (Tiefe-Audit A8, Bug 22). Ins
+// Audit kommt ein Ergebnis nur noch, wenn sich der Status gegenüber dem vorigen Lauf desselben
+// Skripts auf demselben Agenten geändert hat (und beim ersten Lauf). Der Verlauf selbst steht
+// weiter vollständig in rmm_commands.
+// Lesende Befehle aus festen Takten (Patch-Suche, Softwarebestand): dasselbe Prinzip. Jobs und
+// Befehle von Hand bleiben ausgenommen — die hat ein Mensch angestoßen.
+const AUTO_READ_SOURCES = new Set(["patch", "inventory"]);
+async function checkResultChanged(pool, cur, next) {
+  const { rows } = await pool.query(
+    `SELECT status FROM rmm_commands
+      WHERE agent_id = $1 AND source = $5 AND id <> $2
+        AND script_version_id IS NOT DISTINCT FROM $3 AND type = $4
+        AND status IN ('success', 'failed', 'warning', 'expired')
+      ORDER BY created_at DESC LIMIT 1`,
+    [cur.agent_id, cur.id, cur.script_version_id, cur.type, cur.source]
+  );
+  return rows.length === 0 ? { changed: true, prev: null } : { changed: rows[0].status !== next, prev: rows[0].status };
 }
 
 // Modulweit, damit rmm-routes.js ihn nach einer Check-Änderung leeren kann (invalidateWatchCache).
@@ -417,22 +467,111 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
 
   // bucket/limit: eigener Zähler für Kanäle mit vielen kleinen Anfragen (Terminal-Ausgabe,
   // Dateiblöcke) — sie sollen weder die Befehlsabfrage verdrängen noch von ihr verdrängt werden.
-  function requireAgent(handler, { bucket = "", limit = 0 } = {}) {
+  // Abweisen mit Protokoll (P0-1): Zähler in /metrics bei jeder Abweisung, Log-Zeile und
+  // Audit-Eintrag höchstens einmal je Agent, Endpunkt und Grund pro Stunde.
+  const rejectLogged = new Map();
+  function rejectAgent(res, agent, { code, endpoint, detail, retryAfter = 0 }) {
+    metrics.inc("agent_rejected_total", `${endpoint}_${code}`);
+    const key = `${agent ? agent.id : "-"}:${endpoint}:${code}`;
+    const now = Date.now();
+    if (now - (rejectLogged.get(key) || 0) >= REJECT_LOG_EVERY_MS) {
+      if (rejectLogged.size > 10000) rejectLogged.clear();
+      rejectLogged.set(key, now);
+      console.warn(`Agent-API ${code} ${endpoint}: Agent ${agent ? `${agent.id} (${agent.hostname})` : "unbekannt"} — ${detail}`);
+      if (agent) {
+        logAudit(pool, {
+          customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname,
+          action: `rejected-${code}`, agentId: agent.id, deviceId: agent.general_device_id || undefined,
+          detail: `${endpoint}: ${detail} (weitere Abweisungen dieser Art in der nächsten Stunde ohne eigenen Eintrag)`,
+          actor: "agent", result: "denied",
+        }).catch((err) => console.error("Audit (Abweisung):", err.message));
+      }
+    }
+    if (retryAfter > 0) res.set("Retry-After", String(Math.ceil(retryAfter)));
+    if (code === 413) {
+      // Der Rest des Körpers wird nicht mehr gelesen — die Verbindung danach nicht wiederverwenden.
+      res.set("Connection", "close");
+      return res.status(413).json({ error: `Zu groß: ${detail}.` });
+    }
+    return res.status(429).json({ error: `Zu viele Anfragen: ${detail}.`, retryAfterSeconds: Math.ceil(retryAfter) || undefined });
+  }
+
+  // Anmeldung, Ratenbegrenzung und Größenprüfung in einem Schritt. Liefert den Agenten oder null
+  // (dann ist die Antwort schon geschickt).
+  //   bucket/limit  eigener Minutenzähler für Kanäle mit vielen kleinen Anfragen (Terminal-Ausgabe,
+  //                 Dateiblöcke) — sie sollen weder die Befehlsabfrage verdrängen noch von ihr
+  //                 verdrängt werden.
+  //   endpoint      Name für Protokoll und ENDPOINT_LIMITS (Stunden-/Tagesgrenzen).
+  //   maxBytes      Content-Length darüber → 413, bevor ein Byte des Körpers gelesen wird.
+  async function authorize(req, res, { bucket = "", limit = 0, endpoint = "", maxBytes = 0 } = {}) {
+    const token = bearerOf(req);
+    const agent = await agentFromToken(token);
+    if (!agent) { res.status(401).json({ error: "Ungültiges oder gesperrtes Credential." }); return null; }
+    // Kunde im Papierkorb (Auftrag 2026-09-21, Zusatz "Bopp taucht im RMM weiterhin auf"): der
+    // Agent soll aufhören, Daten zu liefern, bis ein Mensch den Kunden wiederherstellt — 410
+    // statt 401/403, damit ein Collector das von einem echten Zugangsproblem unterscheiden kann.
+    if (agent.customer_deleted_at) { res.status(410).json({ error: "Kunde gelöscht" }); return null; }
+    const name = endpoint || bucket || "agent";
+    const perMinute = limit || RATE_LIMIT_PER_MINUTE;
+    const minuteLimited = bucket
+      ? rateLimit.limited(`agent:${bucket}:a${agent.id}`, perMinute)
+      : rateLimited(`a${agent.id}`);
+    if (minuteLimited) {
+      rejectAgent(res, agent, { code: 429, endpoint: name, detail: `mehr als ${perMinute} Anfragen pro Minute`, retryAfter: 60 - (Date.now() % 60000) / 1000 });
+      return null;
+    }
+    const length = Number(req.get("content-length"));
+    if (maxBytes && Number.isFinite(length) && length > maxBytes) {
+      rejectAgent(res, agent, { code: 413, endpoint: name, detail: `${Math.ceil(length / 1024)} KB, erlaubt sind ${Math.floor(maxBytes / 1024)} KB` });
+      return null;
+    }
+    for (const w of ENDPOINT_LIMITS[endpoint] || []) {
+      if (rateLimit.limitedWindow(`agent:${endpoint}-${w.window}:a${agent.id}`, w.max, w.ms)) {
+        rejectAgent(res, agent, {
+          code: 429, endpoint: name,
+          detail: `mehr als ${w.max} je ${w.window === "h" ? "Stunde" : "Tag"}`,
+          retryAfter: (w.ms - (Date.now() % w.ms)) / 1000,
+        });
+        return null;
+      }
+    }
+    return agent;
+  }
+
+  function requireAgent(handler, opts = {}) {
     return async (req, res) => {
-      const token = bearerOf(req);
-      const agent = await agentFromToken(token);
-      if (!agent) return res.status(401).json({ error: "Ungültiges oder gesperrtes Credential." });
-      // Kunde im Papierkorb (Auftrag 2026-09-21, Zusatz "Bopp taucht im RMM weiterhin auf"): der
-      // Agent soll aufhören, Daten zu liefern, bis ein Mensch den Kunden wiederherstellt — 410
-      // statt 401/403, damit ein Collector das von einem echten Zugangsproblem unterscheiden kann.
-      if (agent.customer_deleted_at) return res.status(410).json({ error: "Kunde gelöscht" });
-      const limited = bucket
-        ? rateLimit.limited(`agent:${bucket}:a${agent.id}`, limit || RATE_LIMIT_PER_MINUTE)
-        : rateLimited(`a${agent.id}`);
-      if (limited) return res.status(429).json({ error: "Zu viele Anfragen." });
-      return handler(req, res, agent);
+      const agent = await authorize(req, res, opts);
+      if (agent) return handler(req, res, agent);
     };
   }
+
+  // Für Routen mit großem Körper: erst anmelden und begrenzen, DANN den Körper lesen. Vorher lief
+  // der JSON-Parser (bis 8 MB) vor jeder Prüfung — auch für ein gesperrtes Credential und auch für
+  // die 121. Anfrage der Minute.
+  function agentGate(opts) {
+    return async (req, res, next) => {
+      try {
+        const agent = await authorize(req, res, opts);
+        if (!agent) return;
+        req.agent = agent;
+        next();
+      } catch (err) {
+        next(err);
+      }
+    };
+  }
+  // Fehler des JSON-Parsers dieser Routen: zu groß (ohne Content-Length, z. B. chunked) → 413 mit
+  // Protokoll, kaputtes JSON → 400. Alles andere geht an den allgemeinen Fehlerbehandler.
+  function bodyErrors(endpoint, maxBytes) {
+    return (err, req, res, next) => {
+      if (err && err.type === "entity.too.large") {
+        return rejectAgent(res, req.agent, { code: 413, endpoint, detail: `über ${Math.floor(maxBytes / 1024)} KB` });
+      }
+      if (err && err.type === "entity.parse.failed") return res.status(400).json({ error: "Kein gültiges JSON." });
+      return next(err);
+    };
+  }
+  const withAgent = (handler) => (req, res) => handler(req, res, req.agent);
 
   // --- Registrierung (Kap. 48-52) ------------------------------------------------------------
 
@@ -629,22 +768,49 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       );
       // Nur starke Signale dürfen automatisch verknüpfen. Ein Namenstreffer allein ist dafür zu
       // schwach — "SERVER" gibt es bei jedem zweiten Kunden.
-      const linkedId = hit && deviceMatch.IDENTITY_FIELDS.includes(hit.reason) ? hit.row.id : null;
+      let linkedId = hit && deviceMatch.IDENTITY_FIELDS.includes(hit.reason) ? hit.row.id : null;
+      // Ein aktiver Agent je Gerät (Tiefe-Audit A8, P0-4; UNIQUE-Index aus Migration 040). Hängt
+      // am erkannten Gerät schon ein anderer aktiver Agent (Hardware getauscht, Klon mit gleicher
+      // Seriennummer), wird NICHT still verknüpft: der neue Agent bleibt offen und steht mit dem
+      // Gerät als Konflikt in der Dublettenliste — ein Mensch entscheidet, wer bleibt.
+      let conflictId = null;
+      if (linkedId) {
+        const taken = await pool.query(
+          `SELECT id FROM rmm_agents WHERE general_device_id = $1 AND status IN ('active', 'quarantined') LIMIT 1`, [linkedId]);
+        if (taken.rows.length) { conflictId = linkedId; linkedId = null; }
+      }
 
-      const { rows } = await pool.query(
+      const insertAgent = (deviceId, conflictDeviceId) => pool.query(
         `INSERT INTO rmm_agents
            (customer_id, location_id, profile_id, general_device_id, hostname,
             machine_guid, smbios_uuid, serial, credential_hash, agent_version,
-            os, device_type, ip_address, mac_address)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+            os, device_type, ip_address, mac_address, link_conflict_device_id, link_conflict_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $15::int IS NULL THEN NULL ELSE now() END) RETURNING *`,
         [
-          profile.customer_id, profile.location_id, profile.id, linkedId, hostname,
+          profile.customer_id, profile.location_id, profile.id, deviceId, hostname,
           identity.machine_guid, identity.smbios_uuid, identity.serial,
           sha256(credential), String(body.collectorVersion || "").slice(0, 40),
-          basics.os, basics.device_type, basics.ip_address, basics.mac_address,
+          basics.os, basics.device_type, basics.ip_address, basics.mac_address, conflictDeviceId,
         ]
       );
-      agent = rows[0];
+      let inserted;
+      try {
+        inserted = await insertAgent(linkedId, conflictId);
+      } catch (err) {
+        // Wettlauf: zwischen Prüfung und Einfügen hat sich ein anderer Agent dasselbe Gerät geholt.
+        if (err.code !== "23505" || err.constraint !== "uq_agents_one_active_per_device") throw err;
+        conflictId = linkedId;
+        inserted = await insertAgent(null, conflictId);
+      }
+      agent = inserted.rows[0];
+      if (conflictId) {
+        await logAudit(pool, {
+          customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
+          action: "link-conflict", agentId: agent.id, deviceId: conflictId,
+          detail: "Neu registrierter Agent passt zu einem Gerät, an dem schon ein aktiver Agent hängt — nicht verknüpft, steht unter Agent-Lebenszyklus › Dubletten",
+          actor: "agent",
+        });
+      }
       await recordCredential(pool, agent.id, sha256(credential), "enroll", { overlapHours: 0 });
     }
 
@@ -670,8 +836,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
 
   app.post(
     "/api/agent/v1/metrics",
+    agentGate({ endpoint: "metrics", maxBytes: MAX_METRICS_BYTES }),
     metricsBody,
-    requireAgent(async (req, res, agent) => {
+    withAgent(async (req, res, agent) => {
       const m = req.body || {};
 
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
@@ -724,15 +891,17 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       );
 
       res.json({ accepted: true });
-    })
+    }),
+    bodyErrors("metrics", MAX_METRICS_BYTES)
   );
 
   // --- Inventar --------------------------------------------------------------------------------
 
   app.post(
     "/api/agent/v1/inventory",
+    agentGate({ endpoint: "inventory", maxBytes: MAX_INVENTORY_BYTES }),
     inventoryBody,
-    requireAgent(async (req, res, agent) => {
+    withAgent(async (req, res, agent) => {
       const payload = req.body;
       if (!payload || typeof payload !== "object" || !payload.server) {
         metrics.inc("agent_inventory_failures_total");
@@ -760,6 +929,14 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           String(payload.server?.hostname || agent.hostname).slice(0, 200),
           JSON.stringify(payload),
         ]
+      );
+      // Ein neues Inventar ersetzt die älteren offenen desselben Agenten (Migration 040). Der
+      // Eingangskorb zeigt je Gerät nur noch den neuesten Stand; die Aufbewahrung entfernt ersetzte
+      // Eingänge nach 7 Tagen (retention.js).
+      await pool.query(
+        `UPDATE rmm_inventory_uploads SET status = 'superseded', reviewed_at = now(), reviewed_by = 'neueres Inventar'
+          WHERE agent_id = $1 AND status = 'pending' AND id <> $2`,
+        [agent.id, rows[0].id]
       );
 
       // Kap. 55: Vorschläge sofort rechnen, damit sie am Gerät liegen, ohne dass jemand den
@@ -823,21 +1000,25 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         }
       }
 
-      await logAudit(pool, {
-        customerId: agent.customer_id,
-        entityType: "rmm_inventory_uploads",
-        entityName: agent.hostname,
-        action: "received",
-        agentId: agent.id,
-        deviceId: agent.general_device_id || undefined,
-        detail: suggestionCount > 0
-          ? `Inventar eines Agenten eingegangen, ${suggestionCount} ${suggestionCount === 1 ? "Vorschlag" : "Vorschläge"} am Gerät`
-          : "Inventar eines Agenten eingegangen, wartet auf Prüfung",
-        actor: "agent",
-      });
+      // Audit nur, wenn das Inventar etwas ausgelöst hat (P0-1: 3.000 Agenten × 1 je Tag wären über
+      // eine Million Zeilen im Jahr, die nur „ist angekommen" sagen). Der Eingang selbst steht im
+      // Eingangskorb, übernommene Felder haben oben ihren eigenen Eintrag (auto-sync).
+      if (suggestionCount > 0) {
+        await logAudit(pool, {
+          customerId: agent.customer_id,
+          entityType: "rmm_inventory_uploads",
+          entityName: agent.hostname,
+          action: "received",
+          agentId: agent.id,
+          deviceId: agent.general_device_id || undefined,
+          detail: `Inventar eines Agenten eingegangen, ${suggestionCount} ${suggestionCount === 1 ? "Vorschlag" : "Vorschläge"} am Gerät`,
+          actor: "agent",
+        });
+      }
 
       res.json({ accepted: true, uploadId: rows[0].id, suggestions: suggestionCount });
-    })
+    }),
+    bodyErrors("inventory", MAX_INVENTORY_BYTES)
   );
 
   // --- Heartbeat (Kap. 9, 101, 153) -----------------------------------------------------------
@@ -1115,17 +1296,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         if (hold > 0) await new Promise((r) => setTimeout(r, hold * 1000));
         return res.json({ commands: [] });
       }
-      await pool.query(
-        `UPDATE rmm_commands SET status = 'expired', finished_at = now()
-          WHERE agent_id = $1
-            AND ( (status IN ('queued', 'delivered') AND expires_at < now())
-               -- AP-4: der running-Zombie. Mit Karenz, siehe command-state.js.
-               OR (status = 'running' AND GREATEST(expires_at, CASE WHEN run_limit_seconds > 0
-                                    THEN COALESCE(delivered_at, created_at) + (run_limit_seconds || ' seconds')::interval
-                                    ELSE expires_at END)
-                                  + ($2 || ' minutes')::interval < now()) )`,
-        [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]
-      );
+      await pool.query(POLL_EXPIRE_SQL[0], [agent.id]);
+      await pool.query(POLL_EXPIRE_SQL[1], [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]);
       // Long-Poll (wait > 0): nur NEUE Befehle zählen als "es gibt etwas". Bereits zugestellte
       // werden erst nach zwei Minuten noch einmal angeboten — für den Fall, dass die Antwort damals
       // verloren ging. Ohne diese Grenze (Review 2026-09-23, Befund 1) kam ein Werkzeug-Befehl,
@@ -1164,11 +1336,13 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   // Eigene Grenze für Ergebnisse: eine Prozessliste eines Terminalservers mit 60 Sitzungen ist
   // schnell ein paar hundert KB. Mehr als 2 MB nimmt die Route nicht an; gespeichert wird nach
   // der Redaktion höchstens MAX_RESULT_BYTES.
-  const resultBody = express.json({ limit: 2 * 1024 * 1024 });
+  const MAX_RESULT_BODY_BYTES = 2 * 1024 * 1024;
+  const resultBody = express.json({ limit: MAX_RESULT_BODY_BYTES });
   app.post(
     "/api/agent/v1/commands/:id/result",
+    agentGate({ endpoint: "result", maxBytes: MAX_RESULT_BODY_BYTES }),
     resultBody,
-    requireAgent(async (req, res, agent) => {
+    withAgent(async (req, res, agent) => {
       const b = req.body || {};
       const resultId = String(b.resultId || "").slice(0, 80);
       const rawStatus = ["running", "success", "failed", "warning"].includes(b.status) ? b.status : null;
@@ -1241,18 +1415,31 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       }
       // Lesende Werkzeuge (audit: "read") protokollieren nur Fehlschläge — das Anlegen steht
       // ohnehin im Audit, und "Prozessliste geliefert" fünfmal pro Minute sagt niemandem etwas.
-      if (next !== "running" && (next === "failed" || !def || def.audit !== "read")) {
+      //
+      // Automatisch angelegte Wiederholungen — Prüfskripte (source 'check') und lesende Befehle,
+      // die kein Mensch angestoßen hat (Patch-Suche, Softwarebestand) — nur bei Statuswechsel
+      // (Tiefe-Runde P0-1). Ein Server ohne WinGet meldet sonst viermal am Tag denselben Fehlschlag.
+      let audit = next !== "running" && (next === "failed" || !def || def.audit !== "read");
+      let change = "";
+      const repeating = cur.source === "check" || (def && def.audit === "read" && AUTO_READ_SOURCES.has(cur.source));
+      if (audit && repeating) {
+        const c = await checkResultChanged(pool, cur, next);
+        audit = c.changed;
+        if (c.prev) change = `, vorher ${c.prev}`;
+      }
+      if (audit) {
         await logAudit(pool, {
           customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
           action: `command-${next}`, agentId: agent.id, deviceId: agent.general_device_id || undefined,
-          detail: `${cur.type} (${String(cur.id).slice(0, 8)}) exit=${exitCode ?? "–"}`,
+          detail: `${cur.type} (${String(cur.id).slice(0, 8)}) exit=${exitCode ?? "–"}${cur.source === "check" ? ` [Prüfskript${change}]` : change}`,
           // "warning" gilt für das Audit als "ok" (docs/module/doku.md: Warnung ist kein
           // Fehlschlag) — nur "failed" ist hier "error".
           actor: "agent", result: next === "failed" ? "error" : "ok",
         });
       }
       res.json({ ok: true });
-    })
+    }),
+    bodyErrors("result", MAX_RESULT_BODY_BYTES)
   );
 
   // Für die weiteren Agent-Kanäle (Dateiübertragung, Live-Terminal): dieselbe Anmeldung,
@@ -1307,7 +1494,7 @@ async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
 }
 
 module.exports = {
-  LONG_POLL_MAX_SECONDS, normalizeWatch, invalidateWatchCache,
+  LONG_POLL_MAX_SECONDS, POLL_EXPIRE_SQL, ENDPOINT_LIMITS, normalizeWatch, invalidateWatchCache,
   register, newToken, sha256, normalizeDisks, collectedAtOrNull, revokeAgentsByProfile,
   CREDENTIAL_MAX_AGE_DAYS, CREDENTIAL_OVERLAP_HOURS,
 };

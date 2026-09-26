@@ -352,12 +352,15 @@ const uploadScan = multer({ storage: multer.memoryStorage(), limits: { fileSize:
 // Vor den Anhang-Routen deklariert (Review Runde 1, Important 2): die brauchen `pool` schon beim
 // Aufbau (nicht erst lazy in einem Request-Handler wie fast überall sonst hier), also muss die
 // Zuweisung selbst vor diesem Block stehen, nicht nur als Closure erreichbar sein.
-const pool = new Pool({
+// Poolgröße, Wartegrenze und Fehler-Handler: lib/db-pool.js (Tiefe-Runde P0-1).
+const dbPool = require("./lib/db-pool");
+const pool = dbPool.attachErrorLog(new Pool({
   host: process.env.PGHOST || "postgresql",
   user: process.env.PGUSER || "doku",
   password: process.env.PGPASSWORD,
   database: process.env.PGDATABASE || "doku",
-});
+  ...dbPool.poolOptions(process.env),
+}));
 
 // Datensätze eines Kunden im Papierkorb sind auch per ID nicht erreichbar (lib/trashed-customer-guard.js).
 // Vor allen Routen, damit keine einzelne ID-Route die Prüfung vergessen kann.
@@ -3311,9 +3314,11 @@ app.get("/api/customers/:id/agents", async (req, res) => {
             a.os, a.device_type, a.ip_address, a.mac_address,
             COALESCE(g.name, '') AS device_name,
             COALESCE(l.name, '') AS location_name,
-            COALESCE(p.name, '') AS profile_name
+            COALESCE(p.name, '') AS profile_name,
+            a.link_conflict_device_id, COALESCE(cg.name, '') AS conflict_device_name
        FROM rmm_agents a
        LEFT JOIN general_devices g ON g.id = a.general_device_id
+       LEFT JOIN general_devices cg ON cg.id = a.link_conflict_device_id AND a.general_device_id IS NULL
        LEFT JOIN locations l ON l.id = a.location_id
        LEFT JOIN rmm_enrollment_profiles p ON p.id = a.profile_id
       WHERE a.customer_id = $1
@@ -3455,6 +3460,30 @@ app.post("/api/agents/:id/link", async (req, res) => {
       return res.status(400).json({ error: "Gerät gehört zu einem anderen Kunden." });
     }
 
+    // Ein aktiver Agent je Gerät (Tiefe-Audit A8, P0-4, UNIQUE-Index aus Migration 040). Hängt dort
+    // schon ein anderer aktiver Agent, wird nicht still ein zweiter danebengelegt — sonst meldet
+    // der alte „offline" und der neue „online", und der Offline-Alarm öffnet und schließt sich
+    // jede Minute. Stattdessen 409 mit dem Angebot „ersetzen".
+    if (agent.status === "active" || agent.status === "quarantined") {
+      const other = (await pool.query(
+        `SELECT id, hostname, status, last_seen_at, last_heartbeat_at, agent_version FROM rmm_agents
+          WHERE general_device_id = $1 AND id <> $2 AND status IN ('active', 'quarantined')`,
+        [deviceId, agent.id])).rows[0];
+      if (other) {
+        const replaceId = Number(req.body?.replaceAgentId);
+        if (req.body?.replace !== true || replaceId !== other.id) {
+          return res.status(409).json({
+            error: `Am Gerät „${devRes.rows[0].name}" hängt schon der aktive Agent „${other.hostname}". Ersetzen nimmt ihn außer Betrieb.`,
+            conflict: {
+              deviceId, deviceName: devRes.rows[0].name,
+              agent: { id: other.id, hostname: other.hostname, status: other.status, lastSeenAt: other.last_heartbeat_at || other.last_seen_at, version: other.agent_version },
+            },
+          });
+        }
+        return replaceAgentOnDevice(req, res, { agent, device: devRes.rows[0], old: other });
+      }
+    }
+
     // Beim Zuordnen wandert die Identität des Agenten in die Dokumentation — ab dann erkennt auch
     // der Import dieses Gerät wieder, nicht nur der Agent. Vorhandene Werte werden dabei nicht
     // überschrieben: steht dort schon eine Seriennummer, ist die von einem früheren Lauf und
@@ -3471,7 +3500,18 @@ app.post("/api/agents/:id/link", async (req, res) => {
     );
   }
 
-  await pool.query(`UPDATE rmm_agents SET general_device_id = $1 WHERE id = $2`, [deviceId, agent.id]);
+  try {
+    // Die Konfliktmarke (Dublettenliste) ist mit jeder Entscheidung erledigt.
+    await pool.query(
+      `UPDATE rmm_agents SET general_device_id = $1, link_conflict_device_id = NULL, link_conflict_at = NULL WHERE id = $2`,
+      [deviceId, agent.id]);
+  } catch (err) {
+    // Wettlauf mit einer zweiten Zuordnung zwischen Prüfung und Schreiben: der Index hält.
+    if (err.code === "23505" && err.constraint === "uq_agents_one_active_per_device") {
+      return res.status(409).json({ error: "An diesem Gerät hängt inzwischen ein anderer aktiver Agent. Bitte neu laden." });
+    }
+    throw err;
+  }
 
   await logAudit(pool, {
     customerId: agent.customer_id,
@@ -3479,10 +3519,70 @@ app.post("/api/agents/:id/link", async (req, res) => {
     entityName: agent.hostname,
     action: deviceId === null ? "unlinked" : "linked",
     detail: deviceId === null ? "Zuordnung zum Gerät aufgehoben" : "Agent einem Gerät zugeordnet",
+    agentId: agent.id,
+    deviceId: deviceId || agent.general_device_id || undefined,
     actor: currentUser(req),
   });
   res.status(204).end();
 });
+
+// Ersetzen (P0-4): der bisherige aktive Agent des Geräts wird außer Betrieb genommen wie über
+// POST /api/rmm/agents/retire (Papierkorb, 30 Tage wiederherstellbar — dann in Quarantäne und ohne
+// Gerät, falls dort inzwischen ein anderer hängt), der neue übernimmt Gerät und Identität. Die
+// Identitätsfelder des Geräts kommen hier ausdrücklich vom NEUEN Agenten (neues Mainboard, neue
+// SMBIOS-UUID) — das ist der Unterschied zum normalen Zuordnen, das nur leere Felder füllt.
+// Alles in einer Transaktion: ein halber Tausch hinterließe ein Gerät ohne Agent oder mit zweien.
+async function replaceAgentOnDevice(req, res, { agent, device, old }) {
+  const actor = currentUser(req);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const retired = await client.query(
+      `UPDATE rmm_agents SET status = 'revoked', revoked_at = now(), retired_at = now(), retired_by = $2
+        WHERE id = $1 AND status IN ('active', 'quarantined') RETURNING id`, [old.id, actor]);
+    if (!retired.rows.length) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ error: "Der bisherige Agent hat sich inzwischen geändert. Bitte neu laden." });
+    }
+    await client.query(
+      `UPDATE rmm_commands SET status = CASE WHEN status = 'running' THEN 'expired' ELSE 'cancelled' END, finished_at = now()
+        WHERE agent_id = $1 AND status IN ('queued', 'delivered', 'running')`, [old.id]);
+    await client.query(
+      `UPDATE rmm_agent_credentials SET valid_until = now() WHERE agent_id = $1 AND (valid_until IS NULL OR valid_until > now())`, [old.id]);
+    await client.query(
+      `UPDATE general_devices
+          SET machine_guid = CASE WHEN $2 <> '' THEN $2 ELSE machine_guid END,
+              smbios_uuid  = CASE WHEN $3 <> '' THEN $3 ELSE smbios_uuid  END,
+              serial       = CASE WHEN $4 <> '' THEN $4 ELSE serial       END,
+              last_seen_at = COALESCE($5, last_seen_at),
+              last_source  = 'Collector'
+        WHERE id = $1`,
+      [device.id, agent.machine_guid, agent.smbios_uuid, agent.serial, agent.last_seen_at]);
+    await client.query(
+      `UPDATE rmm_agents SET general_device_id = $1, link_conflict_device_id = NULL, link_conflict_at = NULL WHERE id = $2`,
+      [device.id, agent.id]);
+    await logAudit(client, {
+      customerId: agent.customer_id, entityType: "rmm_agents", entityName: old.hostname, action: "retired",
+      agentId: old.id, deviceId: device.id, actor,
+      detail: `Durch Agent „${agent.hostname}" ersetzt (Papierkorb, 30 Tage wiederherstellbar) — Credential ungültig, offene Befehle abgebrochen`,
+    });
+    await logAudit(client, {
+      customerId: agent.customer_id, entityType: "rmm_agents", entityName: agent.hostname, action: "linked",
+      agentId: agent.id, deviceId: device.id, actor,
+      detail: `Agent dem Gerät „${device.name}" zugeordnet und ersetzt „${old.hostname}"; Identitätsfelder des Geräts vom neuen Agenten übernommen`,
+    });
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.code === "23505" && err.constraint === "uq_agents_one_active_per_device") {
+      return res.status(409).json({ error: "An diesem Gerät hängt inzwischen ein anderer aktiver Agent. Bitte neu laden." });
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+  res.status(204).end();
+}
 
 // Ein neues Gerät aus einem gemeldeten Agenten anlegen.
 //
