@@ -1,9 +1,9 @@
 // stack-perms — Rechte-Katalog und Client für die Rollen aus `settings` (Nutzerwunsch 2026-09-25:
 // „so viel wie möglich einstellen, per Kippschalter oder Rechtegruppen").
 //
-// Original: settings/client/stack-perms.js. Byteidentische Kopien liegen in tickets/lib/,
-// doku/lib/, customers/lib/ und know/lib/; settings/test/client-copies.test.js wacht darüber. Nie eine Kopie
-// allein ändern.
+// Original: settings/client/stack-perms.js. Byteidentische Kopien liegen unter <app>/lib/ in
+// tickets, doku, customers, know, runbooks, emergency, status, lookup, go, share und pass;
+// settings/test/client-copies.test.js wacht darüber. Nie eine Kopie allein ändern.
 //
 // Modell:
 //   - Der KATALOG unten nennt jedes Recht jeder App mit Klartext. settings baut daraus die
@@ -29,8 +29,9 @@
 //     tool-<app>) — die Rollen regeln, was er darin tun darf.
 //
 // Keine npm-Abhängigkeiten. Umgebung: SETTINGS_INTERNAL_SECRET oder — für Apps, die das breite
-// Geheimnis nicht haben sollen (customers) — SETTINGS_PERMS_SECRET (= CUSTOMERS_INTERNAL_SECRET,
-// öffnet in settings nur diesen einen lesenden Pfad); ohne beide: Standardrechte.
+// Geheimnis nicht haben sollen (customers, know, lookup) — SETTINGS_PERMS_SECRET (=
+// CUSTOMERS_INTERNAL_SECRET, bei pass = PERMS_READ_SECRET; öffnet in settings nur diesen einen
+// lesenden Pfad); ohne beide: Standardrechte.
 // SETTINGS_URL (Vorgabe http://settings:3000). Grundsatz: nie werfen. Antwort-Form:
 // { source: "rollen"|"standard"|"gesperrt", roles, permissions: Set, reason?, cachedAt? }.
 "use strict";
@@ -191,9 +192,123 @@ const CATALOG = [
     label: "Wissen",
     groups: [
       {
+        label: "Einträge",
+        perms: [
+          { key: "know.lesen", label: "Einträge lesen", hint: "Auch Suche, Assistent, PDF und Wissensportal. Aus: know zeigt nur das Handbuch", standard: true },
+          { key: "know.schreiben", label: "Einträge anlegen und bearbeiten", hint: "Auch Anhänge hochladen, importieren, verknüpfen, prüfen, anheften, Versionen wiederherstellen", standard: true },
+          { key: "know.loeschen", label: "Eigene Einträge löschen", hint: "Fremde Einträge löschen nur Admins", standard: true },
+          { key: "know.anhaenge-loeschen", label: "Anhänge löschen", standard: true },
+          { key: "know.exportieren", label: "Alle Einträge exportieren (CSV)", standard: true },
+          { key: "know.freigeben", label: "Freigabelinks für eigene Einträge erstellen", hint: "Macht einen Eintrag ohne Anmeldung lesbar, z. B. für Kunden. Widerrufen darf jeder", standard: true },
+        ],
+      },
+      {
         label: "Portal",
         perms: [
           { key: "know.portal-global", label: "Geteilte Portal-Bereiche verwalten", hint: "Alle geteilten Bereiche ändern und ordnen. Eigene Bereiche (nur ich oder geteilt) pflegt jeder selbst", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "runbooks",
+    label: "Runbooks",
+    groups: [
+      {
+        label: "Runbooks",
+        perms: [
+          { key: "runbooks.ausfuehren", label: "Durchläufe starten und abarbeiten", hint: "Schritte abhaken, überspringen, Notizen und Nachweise; Kopfdaten ändern", standard: true },
+          { key: "runbooks.nachweis-zuruecksetzen", label: "Abgeschlossene Durchläufe wieder öffnen oder ändern", hint: "Der festgeschriebene Nachweis bleibt im Protokoll; spätere Änderungen erscheinen als „nach Abschluss geändert“", standard: true },
+          { key: "runbooks.vorlagen", label: "Vorlagen anlegen, bearbeiten und archivieren", standard: true },
+          { key: "runbooks.automatik", label: "Zeitpläne und Regeln verwalten", standard: true },
+          { key: "runbooks.protokoll", label: "Protokoll der Automatisierung sehen", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "emergency",
+    label: "Notfallhandbuch",
+    groups: [
+      {
+        label: "Notfallhandbuch",
+        perms: [
+          { key: "emergency.bearbeiten", label: "Notfallhandbücher bearbeiten", hint: "Kontakte, Systeme, Szenarien, Kopfdaten und Übernahme aus doku", standard: true },
+          { key: "emergency.freigeben", label: "Notfallhandbücher freigeben", hint: "Eigenes Recht, damit Bearbeiten und Freigeben getrennt vergeben werden können", standard: true },
+          { key: "emergency.exportieren", label: "Notfallhandbücher drucken und als PDF exportieren", standard: true },
+        ],
+      },
+    ],
+  },
+  {
+    app: "status",
+    label: "Status",
+    groups: [
+      {
+        label: "Überwachung",
+        perms: [
+          { key: "status.quittieren", label: "Alarme quittieren, übernehmen, eskalieren und mit Tickets verknüpfen", standard: true },
+          { key: "status.monitore", label: "Monitore anlegen, ändern, testen und löschen", hint: "Auch Heartbeat-Adressen und Kunden in status. Die Übernahme aus lookup regelt dort „Domains dauerhaft in status überwachen“", standard: false },
+          { key: "status.wartung", label: "Wartungsfenster und Störungsmeldungen pflegen", standard: false },
+          { key: "status.statusseiten", label: "Öffentliche Statusseiten verwalten", standard: false },
+          { key: "status.alarmregeln", label: "Alarmregeln und Benachrichtigungskanäle verwalten", hint: "Auch das Versandprotokoll", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "lookup",
+    label: "Lookup",
+    groups: [
+      {
+        label: "Watchlist",
+        perms: [
+          { key: "lookup.watchlist", label: "Watchlist pflegen", hint: "Domains aufnehmen, entfernen, neu prüfen, Wochenbericht einstellen", standard: true },
+          { key: "lookup.nach-status", label: "Domains dauerhaft in status überwachen", hint: "Legt Monitore in status an", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "go",
+    label: "Links und Tracking",
+    groups: [
+      {
+        label: "go",
+        perms: [
+          { key: "go.links", label: "Links, Kampagnen und Mailings verwalten", hint: "Auch Pixel, Seiten, Bilder und Dateien", standard: true },
+          { key: "go.statistiken", label: "Statistiken sehen und exportieren", standard: true },
+          { key: "go.einstellungen", label: "Einstellungen ändern", hint: "Aufbewahrung der IP-Adressen und öffentlicher Datenschutztext", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "share",
+    label: "Dateifreigaben",
+    groups: [
+      {
+        label: "Freigaben",
+        perms: [
+          { key: "share.anlegen", label: "Freigaben und Upload-Links anlegen und eigene ändern", standard: true },
+          { key: "share.alle-sehen", label: "Freigaben anderer sehen", hint: "Aus: nur eigene Freigaben", standard: true },
+          { key: "share.loeschen", label: "Eigene Freigaben löschen", hint: "In den Papierkorb legen und endgültig löschen, auch einzelne Dateien", standard: true },
+          { key: "share.fremde-verwalten", label: "Freigaben anderer ändern und löschen", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    app: "pass",
+    label: "Passwörter und Einmal-Links",
+    groups: [
+      {
+        label: "Einmal-Links",
+        perms: [
+          { key: "pass.anlegen", label: "Einmal-Links anlegen", standard: true },
+          { key: "pass.alle-sehen", label: "Einmal-Links anderer sehen", standard: false },
+          { key: "pass.loeschen", label: "Eigene Einmal-Links widerrufen", standard: true },
+          { key: "pass.fremde-verwalten", label: "Einmal-Links anderer widerrufen", hint: "Nur zusammen mit „Einmal-Links anderer sehen“ sinnvoll", standard: false },
         ],
       },
     ],
@@ -285,4 +400,94 @@ function clearCache() {
   cache.clear();
 }
 
-module.exports = { CATALOG, ALL_KEYS, STANDARD_KEYS, CACHE_MAX_AGE_MS, keysOfApp, permissionsFor, isLocked, clearCache };
+// --- Anbindung an Express (Rechte-Katalog 2026-09-26) -------------------------------------------
+// Für Apps ohne eigene Rechte-Schicht (know, runbooks, emergency, status, lookup, go, share, pass).
+// Die App beschreibt ihre Rechte als EINE Regeltabelle vor allen Routen, wie tickets/customers:
+//   [Methoden-Regex, Pfad-Regex (klein, ohne Schrägstrich am Ende), Schlüssel | [Schlüssel, …]]
+// Die erste passende Regel gilt; mehrere Schlüssel müssen alle vorhanden sein, eine leere Liste
+// lässt ausdrücklich durch (Ausnahme vor einer allgemeineren Regel). /api/internal/*
+// prüft die Tabelle nie (eigene Geheimnis-Sperre). Admins (isAdmin) haben immer alle Rechte.
+// Antworten: 403 „Dafür fehlt das Recht …“ bzw. im gesperrten Zustand 503 mit Klartext — beide mit
+// `permission`, damit die Oberfläche den Grund nennen kann.
+const LOCKED_MESSAGE = "Die Rechteverwaltung (Einstellungen) ist gerade nicht erreichbar. Diese Aktion ist vorübergehend gesperrt, bitte gleich noch einmal versuchen.";
+const LABELS = new Map(CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => [p.key, p.label]))));
+
+function labelOf(key) {
+  return LABELS.get(key) || key;
+}
+
+// Express routet ohne Groß-/Kleinschreibung und mit Schrägstrich am Ende — die Tabelle muss
+// denselben Pfad sehen (Review 2026-09-25 in customers).
+function normPath(p) {
+  return String(p || "").toLowerCase().replace(/\/+$/, "") || "/";
+}
+
+function ruleFor(rules, method, path) {
+  const m = String(method || "").toUpperCase() === "HEAD" ? "GET" : String(method || "").toUpperCase();
+  const np = normPath(path);
+  for (const [mr, pr, keys] of rules) if (mr.test(m) && pr.test(np)) return Array.isArray(keys) ? keys : [keys];
+  return null;
+}
+
+function createGuard({ isAdmin, username }) {
+  // Einmal je Anfrage: req.perms (Set) und req.permAnswer (volle Antwort).
+  async function load(req) {
+    if (req.permAnswer) return req.permAnswer;
+    const answer = isAdmin(req)
+      ? { source: "admin", roles: [], permissions: new Set(ALL_KEYS) }
+      : await permissionsFor(username(req));
+    req.permAnswer = answer;
+    req.perms = answer.permissions;
+    return answer;
+  }
+
+  function deny(res, answer, key) {
+    if (isLocked(answer)) return res.status(503).json({ error: LOCKED_MESSAGE, permission: key, locked: true });
+    return res.status(403).json({ error: `Dafür fehlt das Recht „${labelOf(key)}“.`, permission: key });
+  }
+
+  // true = erlaubt; sonst ist die Antwort schon geschickt.
+  async function check(req, res, keys) {
+    const answer = await load(req);
+    const missing = keys.find((k) => !answer.permissions.has(k));
+    if (!missing) return true;
+    deny(res, answer, missing);
+    return false;
+  }
+
+  async function has(req, key) {
+    return (await load(req)).permissions.has(key);
+  }
+
+  function requirePerm(...keys) {
+    return (req, res, next) => check(req, res, keys).then((ok) => ok && next(), next);
+  }
+
+  function middleware(rules) {
+    return (req, res, next) => {
+      const p = normPath((req.baseUrl || "") + req.path);
+      if (!p.startsWith("/api/") || p.startsWith("/api/internal/")) return next();
+      const keys = ruleFor(rules, req.method, p);
+      // Keine Regel oder eine leere (= ausdrücklich offen, vor einer allgemeineren Regel).
+      if (!keys || keys.length === 0) return next();
+      check(req, res, keys).then((ok) => {
+        if (!ok) return;
+        req.permGranted = keys;
+        next();
+      }, next);
+    };
+  }
+
+  // Für /api/me: was die Oberfläche ein- oder ausblendet.
+  async function summary(req) {
+    const answer = await load(req);
+    return { permissions: ALL_KEYS.filter((k) => answer.permissions.has(k)), permsLocked: isLocked(answer), permsSource: answer.source };
+  }
+
+  return { load, has, check, deny, requirePerm, middleware, summary };
+}
+
+module.exports = {
+  CATALOG, ALL_KEYS, STANDARD_KEYS, CACHE_MAX_AGE_MS, LOCKED_MESSAGE,
+  keysOfApp, permissionsFor, isLocked, clearCache, labelOf, normPath, ruleFor, createGuard,
+};

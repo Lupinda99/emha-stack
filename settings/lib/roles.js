@@ -9,6 +9,7 @@
 // Tabellen (settings.sqlite, angelegt in ensureRolesSchema):
 //   roles       id, name (eindeutig), description, permissions_json, created_at, updated_at, updated_by
 //   user_roles  username, role_id — ein Nutzer, eine Rolle; fällt mit der Rolle weg
+//   catalog_keys  key — welche Katalog-Schlüssel schon in die Rollen eingeordnet sind (syncCatalog)
 //
 // Die Rolle mit is_default = 1 („Standard – alle ohne Rolle“) gilt für jeden Nutzer ohne Rolle.
 // Sie lässt sich bearbeiten, aber nicht löschen und nicht zuweisen (Review 2026-09-25: vorher
@@ -45,21 +46,24 @@ const RMM_OPERATOR = [
   "rmm.registry.read", "rmm.patch.scan", "rmm.software.read", "rmm.power.wake", "rmm.user.message",
 ];
 const without = (keys, ...drop) => keys.filter((k) => !drop.includes(k));
+// Techniker arbeiten auch in status, lookup und runbooks über den Standard hinaus (Rechte-Katalog
+// 2026-09-26): Wartungsfenster, Monitore aus lookup übernehmen, Protokoll der Automatisierung.
+const TECH_EXTRA = ["status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll"];
 const TEMPLATES = [
   {
     name: "Techniker",
-    description: "Tickets, Zeiten und Dokumentation wie bisher, dazu RMM-Werkzeuge zum Ansehen und Dienste steuern.",
-    permissions: [...STD, ...RMM_OPERATOR],
+    description: "Tickets, Zeiten und Dokumentation wie bisher, dazu RMM-Werkzeuge zum Ansehen und Dienste steuern, Monitore und Wartungsfenster in status.",
+    permissions: [...STD, ...RMM_OPERATOR, ...TECH_EXTRA],
   },
   {
     name: "Techniker mit RMM-Vollzugriff",
     description: "Wie Techniker, dazu alle RMM-Werkzeuge (Konsole, Skripte, Updates, Fernsteuerung).",
-    permissions: [...STD, ...ALL_KEYS.filter((k) => k.startsWith("rmm."))],
+    permissions: [...STD, ...ALL_KEYS.filter((k) => k.startsWith("rmm.")), ...TECH_EXTRA],
   },
   {
     name: "Werkstatt",
     description: "Tickets und Zeiten, ohne Abrechnung und Preise; Dokumentation bearbeiten.",
-    permissions: without([...STD], "abrechnung.sehen", "abrechnung.export", "preise.sehen", "vertraege.verwalten", "doku.export"),
+    permissions: without([...STD], "abrechnung.sehen", "abrechnung.export", "preise.sehen", "vertraege.verwalten", "doku.export", "know.exportieren"),
   },
   {
     name: "Buchhaltung",
@@ -70,21 +74,34 @@ const TEMPLATES = [
       "vertraege.verwalten", "vertraege.loeschen", "kunden.verwalten",
       "rmm.view",
       "customers.anlegen", "customers.bearbeiten", "customers.kontakte", "customers.import",
+      "know.lesen", "go.statistiken",
+      "share.anlegen", "share.alle-sehen", "share.loeschen", "pass.anlegen", "pass.loeschen",
     ],
   },
   {
     name: "Azubi",
-    description: "Eigene und nicht zugewiesene Tickets, Zeiten und Material erfassen; keine Passwörter, keine Abrechnung.",
+    description: "Eigene und nicht zugewiesene Tickets, Zeiten und Material erfassen; Wissen lesen und ergänzen, Runbooks abarbeiten; keine Passwörter, keine Abrechnung, nichts löschen oder freigeben.",
     permissions: [
       "tickets.offene-pool-sehen", "tickets.anlegen", "tickets.bearbeiten", "tickets.kommentieren", "tickets.planen",
       "zeiten.erfassen", "material.erfassen", "doku.write", "rmm.view",
+      "know.lesen", "know.schreiben", "runbooks.ausfuehren", "lookup.watchlist",
+      "share.anlegen", "share.alle-sehen", "share.loeschen", "pass.anlegen", "pass.loeschen",
     ],
   },
   {
     name: "Nur lesen",
-    description: "Sieht Tickets und Dokumentation (ohne Passwörter), ändert nichts.",
-    permissions: ["tickets.alle-sehen", "tickets.offene-pool-sehen", "rmm.view"],
+    description: "Sieht Tickets, Dokumentation (ohne Passwörter) und Wissen, ändert nichts.",
+    permissions: ["tickets.alle-sehen", "tickets.offene-pool-sehen", "rmm.view", "know.lesen", "share.alle-sehen"],
   },
+];
+
+// Rechte, die mit dem Rechte-Katalog 2026-09-26 dazugekommen sind. Nur für die erste Einordnung
+// einer bestehenden Installation (syncCatalog): alles andere im Katalog kannte sie schon.
+const INTRODUCED_2026_09_26 = [
+  "know.lesen", "know.schreiben", "know.loeschen", "know.anhaenge-loeschen", "know.exportieren", "know.freigeben",
+  ...["runbooks", "emergency", "status", "lookup", "go", "share", "pass"].flatMap((app) =>
+    ALL_KEYS.filter((k) => k.startsWith(`${app}.`))
+  ),
 ];
 
 const DEFAULT_ROLE = {
@@ -94,6 +111,9 @@ const DEFAULT_ROLE = {
 
 function ensureRolesSchema(db) {
   db.exec(SCHEMA);
+  // Frische Installation: Vorlagen und Standard-Rolle entstehen gleich aus dem aktuellen Katalog,
+  // es gibt nichts nachzutragen (syncCatalog merkt sich dann nur den Stand).
+  const fresh = !db.prepare("SELECT 1 FROM schema_version WHERE version = 2").get();
   ensureTemplates(db);
   if (!db.prepare("SELECT 1 FROM schema_version WHERE version = 3").get()) {
     const now = Date.now();
@@ -106,6 +126,51 @@ function ensureRolesSchema(db) {
       db.prepare("INSERT INTO schema_version (version, applied_at) VALUES (3, ?)").run(now);
     })();
   }
+  syncCatalog(db, { fresh });
+}
+
+// Neue Rechte in bestehende Rollen einordnen (Rechte-Katalog 2026-09-26). Ohne diesen Schritt
+// hätte eine bestehende Installation die neuen Schlüssel in KEINER Rolle — auch nicht in der
+// Standard-Rolle — und jeder Nicht-Admin verlöre mit dem Update z. B. das Lesen in know.
+// Regel je neuem Schlüssel (merkt sich in catalog_keys, was schon eingeordnet ist; idempotent):
+//   - Standard-Rolle („alle ohne Rolle“): wenn der Katalog ihn als Standard führt.
+//   - Rolle mit dem Namen einer Vorlage: wenn die Vorlage ihn enthält (Techniker, Azubi …).
+//   - jede andere Rolle: wenn der Katalog ihn als Standard führt — die App hatte vorher keine
+//     Prüfung, eigene Rollen behalten so, was sie bisher durften; Engeres stellt der Admin ein.
+// Gilt auch für spätere Katalog-Erweiterungen anderer Pakete.
+function syncCatalog(db, { fresh = false } = {}) {
+  db.exec("CREATE TABLE IF NOT EXISTS catalog_keys (key TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)");
+  const now = Date.now();
+  const remember = db.prepare("INSERT OR IGNORE INTO catalog_keys (key, seen_at) VALUES (?, ?)");
+  let seen = new Set(db.prepare("SELECT key FROM catalog_keys").all().map((r) => r.key));
+  if (seen.size === 0) {
+    // Erster Lauf: frisch = alles bekannt; bestehende Installation = alles außer den Schlüsseln
+    // dieses Pakets.
+    const baseline = fresh ? ALL_KEYS : ALL_KEYS.filter((k) => !INTRODUCED_2026_09_26.includes(k));
+    db.transaction(() => baseline.forEach((k) => remember.run(k, now)))();
+    seen = new Set(baseline);
+  }
+  const added = ALL_KEYS.filter((k) => !seen.has(k));
+  if (added.length === 0) return [];
+  const standard = new Set(STANDARD_KEYS);
+  const templates = new Map(TEMPLATES.map((t) => [t.name.toLowerCase(), new Set(t.permissions)]));
+  const update = db.prepare("UPDATE roles SET permissions_json = ?, updated_at = ? WHERE id = ?");
+  db.transaction(() => {
+    for (const r of db.prepare("SELECT * FROM roles").all()) {
+      const tpl = r.is_default ? null : templates.get(String(r.name).toLowerCase());
+      const extra = added.filter((k) => (tpl ? tpl.has(k) : standard.has(k)));
+      if (extra.length === 0) continue;
+      let current = [];
+      try {
+        current = JSON.parse(r.permissions_json);
+      } catch {
+        current = [];
+      }
+      update.run(JSON.stringify(normalizeKeys([...current, ...extra])), now, r.id);
+    }
+    added.forEach((k) => remember.run(k, now));
+  })();
+  return added;
 }
 
 function ensureTemplates(db) {
@@ -236,5 +301,5 @@ function effectivePermissions(db, username) {
 
 module.exports = {
   CATALOG, ensureRolesSchema, listRoles, getRole, defaultRole, validateRole, createRole, updateRole, deleteRole,
-  rolesOfUser, assignments, setUserRoles, effectivePermissions, TEMPLATES,
+  rolesOfUser, assignments, setUserRoles, effectivePermissions, TEMPLATES, syncCatalog, INTRODUCED_2026_09_26,
 };
