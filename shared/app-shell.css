@@ -213,6 +213,132 @@
 
 .shell-burger { display: none; }
 
+/* --- Glocke: „Heute" und Posteingang (shared/bell.js, 2026-09-26) ------------
+   Der Knopf ist ein gewöhnlicher .icon-btn. Die Zahl ist Beiwerk fürs Auge —
+   den Inhalt trägt aria-label („3 ungelesen, 1 überfällig …"), die Zahl selbst
+   ist aria-hidden. Überfälliges färbt die Zahl rot UND setzt einen Punkt davor:
+   nie nur Farbe. */
+.shell-bell-slot { display: contents; }
+.shell-bell { position: relative; }
+.shell-bell-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-bold);
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.shell-bell.has-overdue .shell-bell-count { background: var(--danger); }
+.shell-bell.has-overdue .shell-bell-count::before { content: "! "; }
+:root[data-theme="dark"] .shell-bell-count { color: var(--bg); }
+
+.shell-bell-backdrop { position: fixed; inset: 0; z-index: 150; background: transparent; }
+.shell-bell-panel {
+  position: fixed;
+  z-index: 151;
+  top: calc(var(--shell-header-h, var(--header-h, 64px)) + var(--space-1));
+  right: var(--space-4);
+  width: min(440px, calc(100vw - 2 * var(--space-4)));
+  max-height: calc(100vh - var(--shell-header-h, var(--header-h, 64px)) - var(--space-5));
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell-bell-panel { animation: dialog-in var(--dur-2) var(--ease-out); }
+}
+.shell-bell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) 0;
+}
+.shell-bell-head h2 { margin: 0; font-size: var(--fs-md); }
+.shell-bell-close { width: 36px; height: 36px; border-color: transparent; background: none; }
+.shell-bell-tabs { margin: 0; padding: 0 var(--space-4); gap: var(--space-4); flex-wrap: nowrap; }
+/* Kopf, Reiter und Fuß behalten ihre Höhe; nur die Liste scrollt (sonst drückt eine lange Liste
+   auf dem Telefon die Reiter zusammen). */
+.shell-bell-head,
+.shell-bell-tabs,
+.shell-bell-foot { flex-shrink: 0; }
+.shell-bell-tabcount {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-wash-strong);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.shell-bell-body { overflow-y: auto; padding: var(--space-3) var(--space-4); flex: 1 1 auto; }
+.shell-bell-filters { margin-bottom: var(--space-3); }
+.shell-bell-degraded { margin: 0 0 var(--space-3); font-size: var(--fs-xs); color: var(--text-secondary); }
+.shell-bell-group + .shell-bell-group { margin-top: var(--space-4); }
+.shell-bell-grouphead {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.shell-bell-groupcount { font-variant-numeric: tabular-nums; }
+.shell-bell-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.shell-bell-item {
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-left-width: 3px;
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+.shell-bell-item.is-critical { border-left-color: var(--danger); }
+.shell-bell-item.is-warning { border-left-color: var(--warn); }
+.shell-bell-item.is-info,
+.shell-bell-item.is-parked,
+.shell-bell-msg { border-left-color: var(--border-default); }
+.shell-bell-msg.is-unread { border-left-color: var(--accent-solid); }
+.shell-bell-meta { font-size: var(--fs-xs); color: var(--text-secondary); }
+.shell-bell-due { font-variant-numeric: tabular-nums; }
+.shell-bell-due.is-overdue { color: var(--danger); font-weight: var(--fw-semibold); }
+.shell-bell-title { margin: var(--space-2) 0 0; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text); overflow-wrap: anywhere; }
+.shell-bell-msg:not(.is-unread) .shell-bell-title { font-weight: var(--fw-normal, 400); }
+.shell-bell-sub { margin: 2px 0 0; font-size: var(--fs-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
+.shell-bell-actions { margin-top: var(--space-2); }
+.shell-bell-snooze { display: contents; }
+.shell-bell-snooze-choices { flex-basis: 100%; }
+.shell-bell-parked { margin-top: var(--space-4); }
+.shell-bell-parked > summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-secondary); min-height: 32px; display: flex; align-items: center; }
+.shell-bell-parked .shell-bell-list { margin-top: var(--space-2); }
+.shell-bell-inboxbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); font-size: var(--fs-sm); }
+.shell-bell-more { margin-top: var(--space-3); }
+.shell-bell-empty { padding: var(--space-5); }
+.shell-bell-empty h3 { font-size: var(--fs-md); color: var(--text); margin: 0 0 var(--space-1); }
+.shell-bell-loading .skeleton-block { height: 4.5rem; }
+.shell-bell-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border-default);
+  font-size: var(--fs-xs);
+}
+
 /* --- Kundenchip ------------------------------------------------------------
    Drei Zustände, und jeder sagt etwas anderes:
 
@@ -456,4 +582,16 @@
   .shell-palette-overlay { padding: var(--space-3); align-items: flex-start; }
   .shell-palette { max-height: calc(100vh - 2 * var(--space-3)); }
   .shell-palette-foot { display: none; }
+
+  /* Glocke: das Panel nimmt die ganze Breite unter der Kopfleiste. Die
+     Kürzel-Zeile im Fuß entfällt (keine Tastatur). */
+  .shell-bell-panel {
+    left: var(--space-2);
+    right: var(--space-2);
+    width: auto;
+    top: calc(var(--shell-header-h, var(--header-h, 64px)) + var(--space-1));
+    max-height: calc(100dvh - var(--shell-header-h, var(--header-h, 64px)) - var(--space-3));
+  }
+  .shell-bell-foot .muted { display: none; }
+  .shell-bell-actions .btn-sm { min-height: 40px; }
 }
