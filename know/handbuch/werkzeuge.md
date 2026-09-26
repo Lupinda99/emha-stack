@@ -19,7 +19,19 @@ einen fremden Dienst. Ausnahme ist Ansagen, wenn eine der Online-Stimmen gewähl
 - **DNS-Propagation** über mehrere Resolver, **Blacklist**, **Ports**, **Ping und Traceroute**.
 - **Batch** für eine ganze Domainliste mit CSV-Export, **Verlauf** mit Vergleich früherer Läufe.
 
+**Für welchen Kunden?** Über den Prüfformularen steht das Feld **Kunde**. Wählst du dort einen
+Kunden aus dem Kundenstamm, landet jede Prüfung mit diesem Kunden im Verlauf und erscheint in der
+**Kundenakte** (Kachel „Netzwerkanalyse“: Watchlist, Prüfungen der letzten 30 Tage, letzte
+Prüfung). Kommst du aus der Kundenakte oder mit gewähltem Kunden in der Kopfleiste, ist das Feld
+schon ausgefüllt. Verlauf und Watchlist lassen sich nach Kunde filtern. Der Verlauf hält Prüfungen
+**180 Tage**, blättert seitenweise und filtert zusätzlich nach Art, Host und wer geprüft hat.
+
 Soll etwas dauerhaft beobachtet werden, gehört es ins [Monitoring](kapitel:ueberwachen-und-alarmieren).
+Unter jedem passenden Ergebnis (SSL, Whois, Blacklist, E-Mail-Sicherheit, DNS, Gesamt-Check) steht
+dafür **In status überwachen**, nach einer Stapelprüfung **Alle nach status übernehmen**. Die
+Watchlist bietet an, ihre Einträge nach status zu übernehmen (je Kunde oder alle, immer mit
+Rückfrage). Übernommene Einträge prüft die Netzwerkanalyse nicht mehr selbst, Warnungen kommen dann
+aus dem Monitoring.
 
 # Umwandeln
 
@@ -62,6 +74,18 @@ geleert, Adressen ohne Parameter gespeichert, Mailing-Empfänger pseudonymisiert
 Klicks bleiben je Mailing zählbar, aber nicht je E-Mail-Adresse). Steht die Aufbewahrung noch auf
 „unbegrenzt“, zeigen die Einstellungen einen Hinweis mit „90 Tage übernehmen“. Optional lassen
 sich Treffer nach 1 bis 3 Jahren ganz löschen.
+
+**Berichte**: In einer Kampagne führt **Bericht** zur Auswertung aller ihrer Links, Pixel, Bilder,
+Dateien und Websites, mit Kundenfilter in der Kampagnenliste gibt es den **Kundenbericht** über alle
+Träger des Kunden. Wähle den Zeitraum, dann siehst du Klicks, Öffnungen, Aufrufe, Downloads,
+Conversions, eindeutige Besucher, Geräte und Länder. **CSV herunterladen** liefert die Zahlen für
+Excel, **Drucken / PDF** den Bericht mit unserem Logo und dem des Kunden.
+
+**Link-Gesundheit**: Einmal am Tag wird das Ziel jedes aktiven Links angefragt. Am Link steht
+danach „✓ erreichbar“, „~ eingeschränkt“ (das Ziel lässt die Prüfung nicht zu, etwa wegen
+Bot-Schutz) oder „! kaputt“ mit Grund (Seite nicht gefunden, Serverfehler, Zertifikat,
+nicht erreichbar). Ist ein Ziel zweimal hintereinander kaputt, erscheint ein Hinweis unter „Heute“.
+„Jetzt prüfen“ am Link wartet nicht auf den Tageslauf.
 
 > [!hinweis] Der Reiter „Mailings“ legt nur Entwürfe an. Verschicken kann Kampagnen keine Mails.
 

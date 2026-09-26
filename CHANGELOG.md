@@ -9,6 +9,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **lookup: Kundenkontext** (Tiefe-Paket lookup-go-tiefe, L-3): Feld „Kunde“ über den Prüfungen
+  (vorbelegt aus dem Shell-Kunden), Prüfungen im Verlauf mit Kunde, Verlauf und Watchlist nach Kunde
+  filterbar, neue Kachel „Netzwerkanalyse“ in der Kundenakte (Watchlist, Prüfungen 30 Tage, letzte
+  Prüfung). lookup ist damit `customerAware`.
+- **lookup → status aus allen Ergebnisreitern** (L-1): „In status überwachen“ unter SSL, Whois,
+  Blacklist, E-Mail-Sicherheit, DNS und Gesamt-Check, „Alle nach status übernehmen“ nach der
+  Stapelprüfung und je Watchlist-Kundengruppe, dazu ein Angebot über der Watchlist für den Bestand
+  (nur mit Rückfrage). status nimmt dafür Blacklist, Mail-Konfiguration und DNS-Änderungen an.
+- **go: Berichte je Kampagne und je Kunde** (G-5): Zeitraum, Klicks/Öffnungen/Aufrufe/Downloads,
+  Conversions, je Träger, Gerät/Land/OS/Browser; CSV und Druck/PDF mit beiden Logos.
+- **go: Link-Gesundheit** (G-6): täglicher Check der Link-Ziele mit Statuswort am Link und
+  „Jetzt prüfen“; zweimal kaputt → Hinweis unter „Heute“. Schema additiv (`links.health_*`).
 - **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
   `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
   Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
@@ -354,6 +366,11 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **lookup: Verlauf in SQLite** (L-2): `/data/lookup.db` statt `history.json` (einmalige
+  Übernahme, Datei bleibt als `history.json.imported`), Filter nach Host/Art/Kunde/Nutzer, Seiten,
+  180 Tage Aufbewahrung statt der festen 500 Einträge.
+- **lookup: nach status übernommene Watchlist-Einträge** prüft lookup nicht mehr selbst (keine
+  Doppelüberwachung); „Ticket bei Befund“ wird zu „Ticket anlegen“ am Monitor.
 - **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
   keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
   noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
@@ -716,6 +733,9 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **status: Folgestörung nach Wartung** (Tiefe-Audit S3): Fehlprüfungen des Kinds im Wartungsfenster
+  des Eltern-Monitors zählten beim Lösen der „Folge von …“-Markierung mit; die eigene Störung wurde
+  direkt nach Fensterende gemeldet, bevor das Kind neu geprüft war.
 Re-Audit R4, Paket `shell-ux`:
 - **Handy-Kopfleiste**: `.shell-bar` (Suche, Glocke, Menü) schrumpfte unter ihren eigenen Inhalt,
   sobald die Glocke dazukam (+48px) — der Menüknopf lief bei unter ~345px rechts aus dem Bild

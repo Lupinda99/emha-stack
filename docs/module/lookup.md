@@ -39,17 +39,41 @@ Mitarbeitern zur Verfügung.
 - **Whois** (direkt über Port 43, zweistufig über IANA), **GeoIP** (lokale Datenbank),
   **MAC-Hersteller** (lokale IEEE-Liste), **Subnetzrechner**.
 - **Stapelprüfung** mehrerer Hosts, **Verlauf** mit Vergleich zweier Läufe.
+- **Kundenkontext** (Tiefe-Paket lookup-go-tiefe, L-3): Feld „Kunde“ über den Prüfformularen und
+  der Stapelprüfung, vorbelegt aus `?customer=` (Shell-Kunde; lookup ist seit diesem Paket
+  `customerAware`). Die sieben Verlaufsprüfungen (Gesamt-Check, E-Mail-Sicherheit, TLS-Tiefe,
+  HTTP, SSL, Whois, Blacklist) schicken `customerCentralId` mit; der Server prüft sie vor der
+  Prüfung (unbekannt oder Papierkorb → 400) und speichert Kennung und Namen am Verlaufseintrag.
+  Verlauf und Watchlist filtern nach Kunde (Vorgabe: der Kundenkontext). Kundenakte: Kachel
+  „Netzwerkanalyse“ über `GET /api/internal/customers/:id/summary` (`CUSTOMERS_INTERNAL_SECRET`,
+  eigene Sperre vor der `INTERNAL_SECRET`-Sperre): Watchlist-Einträge (davon in status), Ablauf ≤ 30
+  Tage oder Fehler bei selbst geprüften Einträgen, Prüfungen der letzten 30 Tage (mit Befund),
+  letzte Prüfung.
+- **Verlauf in SQLite** (L-2): `/data/lookup.db` über `node:sqlite` (kein neues npm-Paket),
+  Migration 1 (`history`, `meta`, `schema_migrations`). Filter Host (genau), Art, Kunde (`none` =
+  ohne), Nutzer (enthält); Seiten zu 50 (`limit`/`offset`, Antwort mit `total`); Aufbewahrung 180
+  Tage (täglich aufgeräumt). Einträge von Kunden im Papierkorb erscheinen weder in der Liste noch
+  per Kennung oder im Vergleich.
 - **SSL-Watchlist**: gruppiert nach Kunde; Kunden aus dem Kundenstamm per Auswahlfeld (Freitext
   bleibt möglich). Einträge von Kunden mit Status „inaktiv" sind ausgeblendet, bis „Inaktive
   Kunden zeigen" gesetzt ist; Kunden im Papierkorb erscheinen nicht. Der Gruppenname ist der
   aktuelle Kundenname. Ein aus dem Kundenstamm gewählter Kunde wird beim Hinzufügen geprüft
   (unbekannt oder im Papierkorb → abgelehnt). Entfernen nur nach Rückfrage; ein daraus angelegter
   status-Monitor bleibt bestehen.
-- **Dauerhaft überwachen** (nur Administratoren): legt aus einem Watchlist-Eintrag in status einen
-  Zertifikats- bzw. Domain-Ablauf-Monitor an (mit Kunde, falls aus dem Kundenstamm gewählt). Danach
-  zeigt die Zeile „In status überwacht" mit Link auf den Monitor; Warnungen laufen dann über die
-  Alarmkanäle von status. Gibt es den Monitor für denselben Kunden schon, wird nur verknüpft. Der
-  Knopf startet nur die Übernahme, keinen Bericht.
+- **Dauerhaft überwachen** (Recht `lookup.nach-status`): legt aus einem Watchlist-Eintrag in status
+  einen Zertifikats- bzw. Domain-Ablauf-Monitor an (mit Kunde, falls aus dem Kundenstamm gewählt).
+  Danach zeigt die Zeile „In status überwacht" mit Link auf den Monitor; Warnungen laufen dann über
+  die Alarmkanäle von status. Gibt es den Monitor für denselben Kunden schon, wird nur verknüpft.
+- **Übernahme nach status** (L-1): übernommene Einträge prüft lookup nicht mehr selbst (Stundenlauf
+  und Wochenbericht überspringen `statusMonitorId`); „Ticket bei Befund“ wird zu „Ticket anlegen“
+  am Monitor, noch gemeldete lookup-Befunde gehen als erledigt an tickets. Massenübernahme
+  `POST /api/watchlist/to-status` (`ids`, `customerCentralId` mit `none` oder `all`, höchstens 50):
+  Knopf „Alle nach status übernehmen“ je Kundengruppe und als Angebot über der Liste, solange
+  Einträge noch selbst geprüft werden — immer mit Rückfrage, nie automatisch. Aus den
+  Ergebnisreitern `POST /api/status-monitors` bzw. `…/bulk` (höchstens 50): SSL → Zertifikat,
+  Whois → Domain-Ablauf, Blacklist, E-Mail-Sicherheit → Mail-Konfiguration, DNS → DNS-Änderungen,
+  Gesamt-Check → vier auf einmal, Stapelprüfung → je Domain die gewählten Arten. Steht derselbe Host
+  mit Art und Kunde auf der Watchlist, wird der Eintrag mit übernommen.
 
 Alle Prüfungen laufen einzeln und mit harter Zeitgrenze; keine Bereichs- oder Massen-Scans.
 DNS-Abfragen laufen über Node-Bordmittel, nie über eine Shell.
@@ -93,12 +117,11 @@ Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET
 
 ## Datenhaltung und Backup
 
-Volume `lookup_data`: Watchlist (`watchlist.json`), Verlauf (`history.json`, die neuesten 500
-Prüfungen) und der Zeitpunkt des letzten Wochenberichts (`digest-state.json`). Im stackweiten
-Backup. Der Verlauf wird im Speicher gehalten und gebündelt asynchron geschrieben (höchstens ca.
-2 s Verzug, beim Herunterfahren sofort) — ein harter Absturz kann die letzten Sekunden verlieren.
-Ein Umbau auf SQLite ist offen. Die zuletzt geprüften Hosts merkt sich nur der Browser (nie an
-den Server gesendet).
+Volume `lookup_data`: Watchlist (`watchlist.json`), Verlauf (`lookup.db`, SQLite im WAL-Modus,
+180 Tage) und der Zeitpunkt des letzten Wochenberichts (`digest-state.json`). Im stackweiten
+Backup. Beim ersten Start mit `lookup.db` wird `history.json` einmal übernommen und in
+`history.json.imported` umbenannt (bleibt als Rückfallstand liegen, darf nach Prüfung gelöscht
+werden). Die zuletzt geprüften Hosts merkt sich nur der Browser (nie an den Server gesendet).
 
 ## Demo-Daten
 
@@ -107,6 +130,9 @@ den Server gesendet).
 ## Grenzen / nicht enthalten
 
 - Keine dauerhafte Überwachung mit Alarm (→ status), kein Wake-on-LAN.
+- Die Watchlist selbst liegt weiter in `watchlist.json` (nur der Verlauf ist in SQLite); die
+  Ticket-Outbox bleibt eine Datei. „Alle Domains des Kunden prüfen“ aus customers/doku und Ergebnis
+  ans Ticket/in doku (L-4) sind offen.
 - Spamhaus beantwortet Abfragen über große öffentliche Resolver nicht; lookup meldet das als
   „Nicht geprüft", nicht als Listung.
 - Whois für TLDs ohne Port-43-Dienst (z. B. `.app`) zeigt nur den IANA-Eintrag.
