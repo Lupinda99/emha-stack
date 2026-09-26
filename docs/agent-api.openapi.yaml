@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: EMHA Agent-API
-  version: "1.3"
+  version: "1.4"
   license: { name: "proprietär — EMHA, intern" }
   description: |
     Vertrag zwischen EMHA Collector/Agent und doku.emha.app (Masterplan Kap. 152).
@@ -16,6 +16,11 @@ info:
       `update` (GET) und `deregister` (POST) kommen dazu; die Heartbeat-Antwort trägt zusätzlich
       `commandsHalted` und `rotate`. Rein additiv: ein Agent 2.0 ignoriert die neuen Felder und
       läuft unverändert weiter.
+    - 1.4 (2026-09-26, Agent 2.7 — gebaut, Rollout nach Code-Signing): Heartbeat trägt
+      `clockOffsetSeconds`, die Antwort `serverTime` und `agentQuarantined`; Befehlstypen
+      `CANCEL_COMMAND` und `UNINSTALL_AGENT` (minAgent 2.7.0 — ältere Agenten bekommen sie nie);
+      Ergebnisstatus `cancelled` und `expired`; bei Notaus werden an 2.7-Agenten
+      `CANCEL_COMMAND` und `PROCESS_KILL` weiter zugestellt. Rein additiv.
 servers:
   - url: https://doku.emha.app
 security:
@@ -60,7 +65,8 @@ components:
       properties:
         agentId: { type: integer }
         credential: { type: string, description: "Einmalig im Klartext. Danach nur noch als Hash." }
-        deviceLinked: { type: boolean, description: "true nur bei starkem Identitätstreffer (GUID/UUID/Serial/AD-GUID), nie über den Namen." }
+        deviceLinked: { type: boolean, description: "true nur bei starkem Identitätstreffer (MachineGuid/SMBIOS-UUID/AD-GUID), nie über den Namen und seit 2026-09-26 nie über die Seriennummer allein." }
+        pendingApproval: { type: boolean, description: "Seit 2026-09-26 (Migration 042): der Zugang verlangt eine Freigabe. Das Credential gilt, der Agent meldet, bekommt aber bis zur Freigabe keine Befehle (Heartbeat `quarantined: true`). Fehlt das Feld, ist der Agent sofort aktiv." }
         metricsIntervalSeconds: { type: integer }
     Metrics:
       type: object
@@ -100,6 +106,9 @@ components:
         agentVersion: { type: string, maxLength: 40 }
         state: { type: string, enum: [ok, pending_reboot, degraded] }
         serviceMode: { type: boolean, description: "true = läuft als Dienst (Agent 2.0)" }
+        clockOffsetSeconds:
+          type: [integer, "null"]
+          description: "Ab 1.4 (Agent 2.7): gemessene Abweichung der eigenen Uhr aus serverTime, positiv = Uhr geht nach. Wird in rmm_agents.clock_offset_seconds übernommen (ab 30 s Änderung)."
     HeartbeatResponse:
       type: object
       properties:
@@ -111,16 +120,26 @@ components:
         quarantined:
           type: boolean
           description: |
-            true, wenn dieser Agent in Quarantäne ist ODER der Notaus (Feature Flag
-            `agent_commands`) für ihn greift. Der Agent behandelt beides gleich: nicht pollen,
-            weiter melden. Ab 1.3.
+            true, wenn dieser Agent in Quarantäne ist (auch: wartet auf Freigabe) ODER der Notaus
+            (Feature Flag `agent_commands`) für ihn greift. Der Agent behandelt beides gleich: nicht
+            pollen, weiter melden. Ab 1.3. Seit 2026-09-26 beim Notaus false, solange ein
+            PROCESS_LIST/PROCESS_KILL für ihn wartet — nur diese werden dann zugestellt.
         serverTime:
           type: string
           format: date-time
           description: "Uhrzeit des Servers beim Antworten. Für Ablaufvergleiche mit dem Versatz zur eigenen Uhr (ab Agent 2.7). Seit 2026-09-26."
         commandsHalted:
           type: boolean
-          description: "Nur der Notaus-Anteil von `quarantined`. Für Anzeige und Fehlersuche; das Verhalten hängt an `quarantined`. Ab 1.3."
+          description: "Nur der Notaus-Anteil von `quarantined`. Ab 1.3. Ein Agent ab 2.7 fragt bei Notaus weiter ab und führt nur die Gegenmittel aus (PROCESS_LIST, PROCESS_KILL, CANCEL_COMMAND — lib/command-guard.js ALWAYS_DELIVER; siehe agentQuarantined)."
+        agentQuarantined:
+          type: boolean
+          description: "Ab 1.4: nur die Quarantäne dieses Agenten (ohne Notaus). Ein Agent ab 2.7 wertet dieses Feld statt `quarantined` aus; fehlt es (älterer Server), gilt `quarantined`."
+        scriptsHalted:
+          type: boolean
+          description: "Seit 2026-09-26: Notaus-Stufe „nur Skripte“ (Flag `automation_commands`) greift. Nur zur Anzeige — der Server stellt Skripte und Automatik dann nicht zu, Werkzeuge schon."
+        pendingApproval:
+          type: boolean
+          description: "Seit 2026-09-26: der Agent wartet auf Freigabe (neuer Agent eines Zugangs mit Freigabe). `watch` ist dann leer."
         rotate:
           type: [object, "null"]
           description: |
@@ -149,15 +168,28 @@ components:
       type: object
       properties:
         id: { type: string, format: uuid }
-        type: { type: string, enum: [RUN_INVENTORY, RUN_METRICS, RESTART_SERVICE, REBOOT] }
-        params: { type: object, description: "RESTART_SERVICE: {service: string}; sonst leer" }
+        type:
+          type: string
+          description: |
+            Katalog in doku/command-state.js (seit dem Agent-Ausbau weit mehr als die ersten vier
+            Typen). Ab 1.4 zusätzlich CANCEL_COMMAND ({commandId, requestedBy?}: laufenden Befehl
+            samt Prozessbaum beenden) und UNINSTALL_AGENT ({hostname}: Agent entfernen, Name muss zum
+            Rechner passen). Ein Typ mit minAgent über der Agent-Version wird nie angelegt.
+        params: { type: object, description: "Je Typ, siehe command-state.js; z. B. RESTART_SERVICE: {service: string}" }
         expiresAt: { type: string, format: date-time, description: "Danach nicht mehr ausführen (Kap. 128)." }
     CommandResult:
       type: object
       required: [resultId, status]
       properties:
         resultId: { type: string, maxLength: 80, description: "Vom Agent erzeugt; gleiche ID erneut = keine Änderung (Kap. 127)." }
-        status: { type: string, enum: [running, success, failed] }
+        status:
+          type: string
+          enum: [running, success, failed, warning, cancelled, expired]
+          description: |
+            warning: Skript mit Exitcode 1 (Skriptbibliothekskonvention). Ab 1.4 (Agent 2.7):
+            cancelled — nach CANCEL_COMMAND abgebrochen (aus delivered/running); expired — vor der
+            Ausführung nach Serverzeit abgelaufen, Grund in output.
+        data: { description: "Strukturiertes Ergebnis für Typen mit result: true (Listen)." }
         exitCode: { type: integer }
         output: { type: string, description: "Wird serverseitig auf 16 KB gekürzt." }
 paths:

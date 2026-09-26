@@ -257,17 +257,17 @@ async function renderDecommission(customerId) {
     </section>
     <section class="card" style="margin-top:var(--space-4);">
       <h2>Agenten entfernen</h2>
-      <p>Fernsteuerung entfernen geht heute auf jedem Agenten ab 2.4. Den Agenten selbst deinstalliert erst eine kommende Agent-Version — bis dahin bekommt ein Agent nach dem Papierkorb nur noch Absagen (410) und muss am Gerät entfernt werden.</p>
+      <p>Fernsteuerung entfernen geht heute auf jedem Agenten ab 2.4. Agenten ab Version 2.7 deinstallieren sich selbst (geplante Aufgabe, danach Abmeldung) — derselbe Befehl wie am einzelnen Gerät. Ältere Agenten bekommen nach dem Papierkorb nur noch Absagen (410) und müssen am Gerät entfernt werden.</p>
       <p>${obBadge(withMesh ? "warn" : "ok", `${withMesh} mit Fernsteuerung`)} ${obBadge(ready ? "warn" : "info", `${ready} von ${active.length} können sich selbst deinstallieren`)}</p>
       ${d.agents.length ? `<div class="table-scroll"><table class="data-table is-cards"><caption class="sr-only">Agenten</caption>
         <thead><tr><th scope="col">Gerät</th><th scope="col">Zustand</th><th scope="col">Version</th><th scope="col">Fernsteuerung</th><th scope="col">Selbst deinstallieren</th></tr></thead>
         <tbody>${d.agents.map((a) => `<tr><td data-label="Gerät">${escapeHtml(a.hostname)}</td><td data-label="Zustand">${escapeHtml(a.status)}</td><td data-label="Version">${escapeHtml(a.agentVersion || "—")}</td>
           <td data-label="Fernsteuerung">${a.mesh ? obBadge("warn", "eingerichtet") : obBadge("ok", "keine")}</td>
           <td data-label="Selbst deinstallieren">${a.uninstallReady ? obBadge("ok", "möglich") : obBadge("info", a.uninstallReason || "nicht möglich")}</td></tr>`).join("")}</tbody></table></div>` : obEmpty("Keine Agenten.")}
-      ${d.uninstallCommands.length ? `<p class="muted">Bisher angelegt: ${d.uninstallCommands.map((x) => `${escapeHtml(x.type === "AGENT_UNINSTALL" ? "Agent deinstallieren" : "Fernsteuerung entfernen")} ${escapeHtml(x.status)} ${x.n}×`).join(", ")}</p>` : ""}
+      ${d.uninstallCommands.length ? `<p class="muted">Bisher angelegt: ${d.uninstallCommands.map((x) => `${escapeHtml(x.type === "UNINSTALL_AGENT" ? "Agent deinstallieren" : "Fernsteuerung entfernen")} ${escapeHtml(x.status)} ${x.n}×`).join(", ")}</p>` : ""}
       ${active.length ? `<form id="dc-uninstall" class="stack" style="max-width:36rem; margin-top:var(--space-3);">
         <label class="check"><input type="checkbox" id="dc-mesh" checked> Fernsteuerung entfernen (MeshCentral-Agent)</label>
-        <label class="check"><input type="checkbox" id="dc-agent"${ready ? "" : " disabled"}> Agent deinstallieren${ready ? "" : " (noch kein Agent kann das)"}</label>
+        <label class="check"><input type="checkbox" id="dc-agent"${ready ? "" : " disabled"}> Agent deinstallieren${ready ? "" : " (kein Agent ab 2.7 dabei)"}</label>
         <div class="field"><label for="dc-confirm">Zur Bestätigung den Kundennamen eintippen</label><input id="dc-confirm" autocomplete="off" required maxlength="200" placeholder="${escapeHtml(c.name)}"></div>
         <div class="cluster"><button type="submit" class="btn btn-danger">Für alle aktiven Agenten anlegen</button></div>
       </form>` : ""}

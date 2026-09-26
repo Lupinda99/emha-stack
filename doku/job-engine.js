@@ -17,6 +17,7 @@
 // unterschieben (Review 2026-09-23, Befund 1).
 const nodeCrypto = require("crypto");
 const commandQueue = require("./command-queue");
+const commandGuard = require("./lib/command-guard");
 const schedule = require("./job-schedule");
 const scripts = require("./scripts");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
@@ -84,6 +85,10 @@ async function submitStep(db, run, agentId, agent, stepIndex, { logAudit, secret
         createdBy: `Job: ${run.job_name}`, source: run.trigger === "onboarding" ? "onboarding" : "job",
         expiresAt: run.expires_at, scriptVersionId: step.type === "RUN_SCRIPT" ? params.versionId : null,
         jobRunId: run.id, logAudit,
+        // Massen-Neustart (P1-2, Migration 042): Vorlauf nur für den ersten Schritt, die Freigabe
+        // der Bremse für den ganzen Lauf.
+        notBefore: stepIndex === 0 && run.not_before ? run.not_before : null,
+        powerOverride: run.power_override === true,
         auditDetail: `${step.type} (Job „${run.job_name}", Schritt ${stepIndex + 1}/${run.steps.length})`,
       })
     : { error: "Agent nicht mehr vorhanden." };
@@ -147,21 +152,38 @@ function testFailPercent(targets, testIds) {
 // Einen Lauf starten. agentIds überschreibt das Ziel (Onboarding: genau der neue Agent).
 // rollout (R9): erst die Testgruppe, der Rest wartet als 'held' auf die Freigabe (releaseHeld).
 // retryOf: Lauf, dessen fehlgeschlagene Geräte dieser Lauf wiederholt.
-async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit = null, groupMembers = null, agentIds = null, rollout = null, retryOf = null } = {}) {
-  const agents = agentIds
+// notBefore/powerOverride (P1-2): Vorlauf und Freigabe der Neustart-Bremse, nur Massenaktion.
+async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit = null, groupMembers = null, agentIds = null, rollout = null, retryOf = null, notBefore = null, powerOverride = false } = {}) {
+  let agents = agentIds
     ? await resolveTargets(db, { ...job, target: { agentIds } })
     : await resolveTargets(db, job, { groupMembers });
+  // Review M3: ein Job (auch per Zeitplan oder Onboarding) mit Neustart-Schritt — REBOOT,
+  // SHUTDOWN, PATCH_INSTALL mit Neustart — lässt Server und Domänencontroller aus, außer sein Ziel
+  // erlaubt sie ausdrücklich (includeServers, beim Anlegen nur mit rmm.mass.unlimited). Die
+  // ausgelassenen stehen als „übersprungen" im Lauf, damit man sie sieht.
+  let skippedServers = [];
+  if ((job.steps || []).some((s) => commandGuard.isPowerCommand(s.type, s.params)) && !(job.target && job.target.includeServers === true)) {
+    skippedServers = agents.filter((a) => commandGuard.isServerAgent(a));
+    agents = agents.filter((a) => !commandGuard.isServerAgent(a));
+  }
   const secrets = openJobSecrets(job);
   const plan = planRollout(agents, rollout);
   if (plan && plan.error) return { error: plan.error };
   const { rows } = await db.query(
-    `INSERT INTO rmm_job_runs (job_id, customer_id, job_name, steps, trigger, started_by, expires_at, secret_args, rollout, retry_of)
-     VALUES ($1, $2, $3, $4, $5, $6, now() + ($7 || ' minutes')::interval, $8, $9, $10) RETURNING *`,
+    `INSERT INTO rmm_job_runs (job_id, customer_id, job_name, steps, trigger, started_by, expires_at, secret_args, rollout, retry_of,
+                               not_before, power_override)
+     VALUES ($1, $2, $3, $4, $5, $6, COALESCE($11::timestamptz, now()) + ($7 || ' minutes')::interval, $8, $9, $10, $11, $12) RETURNING *`,
     [job.id, job.customer_id, job.name, JSON.stringify(job.steps), trigger, startedBy, String(job.window_minutes || 480),
-     seal("rmm_job_runs", job.customer_id, secrets), plan ? JSON.stringify(plan.rollout) : null, retryOf]
+     seal("rmm_job_runs", job.customer_id, secrets), plan ? JSON.stringify(plan.rollout) : null, retryOf,
+     notBefore, powerOverride === true]
   );
   const run = rows[0];
   if (job.id) await db.query(`UPDATE rmm_jobs SET last_run_at = now() WHERE id = $1`, [job.id]);
+  for (const agent of skippedServers) {
+    await db.query(
+      `INSERT INTO rmm_job_run_targets (run_id, agent_id, hostname, status, detail) VALUES ($1, $2, $3, 'skipped', $4) ON CONFLICT DO NOTHING`,
+      [run.id, agent.id, agent.hostname, "Server/DC ausgelassen (Neustart-Schritt, im Ziel nicht erlaubt)"]);
+  }
   for (const agent of agents) {
     const held = plan && !plan.testIds.has(agent.id);
     await db.query(

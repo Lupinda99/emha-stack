@@ -13,14 +13,17 @@
 //     empfohlen" markieren; LAPS-Geräte bekommen auf Knopfdruck LAPS_ROTATE.
 // Szenario 8 — Kunde kündigt („Kunde abbauen", #/kunden/<id>/abbau):
 //   - Checkliste (customer_offboarding) mit Export, Übergabe, Abrechnung, Agenten, Profilen, Papierkorb.
-//   - Massenaktion Agenten: Fernsteuerung entfernen (REMOTE_UNINSTALL) und Agent deinstallieren
-//     (AGENT_UNINSTALL — nur vorbereitet, kein Agent vor 2.7 kennt ihn; die Antwort sagt je Gerät,
-//     warum nicht). Nur mit Eingabe des Kundennamens.
+//   - Massenaktion Agenten: Fernsteuerung entfernen (REMOTE_UNINSTALL) und Agent deinstallieren —
+//     derselbe Weg wie am einzelnen Gerät (agent-lifecycle.js requestUninstall, Befehl
+//     UNINSTALL_AGENT {hostname}, ab Agent 2.7.0; ältere Agenten: die Antwort sagt je Gerät, warum
+//     nicht). Nur mit Eingabe des Kundennamens; der Rechnername je Gerät ist damit bestätigt.
 //
 // Alles hier nur für Admins (Gruppe admins): es greift in fremde Zuständigkeiten ein.
 "use strict";
 
 const commandQueue = require("./command-queue");
+const commandState = require("./command-state");
+const agentLifecycle = require("./agent-lifecycle");
 const { meshUserFor } = require("./lib/mesh-control");
 
 const SECRET_DAYS = 90;
@@ -409,7 +412,9 @@ function register(app, {
          FROM rmm_agents WHERE customer_id = $1 ORDER BY hostname`, [c.id])).rows;
     const out = [];
     for (const a of agents) {
-      const why = a.status === "active" ? await commandQueue.refusal(pool, a, "AGENT_UNINSTALL") : `Agent ist ${a.status}.`;
+      const why = a.status !== "active" ? `Agent ist ${a.status}.`
+        : !commandState.agentKnows(a.agent_version, "UNINSTALL_AGENT") ? `Agent ${a.agent_version || "?"} kann sich erst ab 2.7.0 selbst deinstallieren.`
+        : await commandQueue.refusal(pool, a, "UNINSTALL_AGENT");
       out.push({
         id: a.id, hostname: a.hostname, status: a.status, agentVersion: a.agent_version, lastSeenAt: a.last_seen_at,
         mesh: Boolean(a.mesh_node_id), uninstallReady: !why, uninstallReason: why || "",
@@ -420,7 +425,7 @@ function register(app, {
     const seenThisMonth = (await pool.query(
       `SELECT count(*)::int AS n FROM rmm_agents WHERE customer_id = $1 AND last_seen_at >= date_trunc('month', now())`, [c.id])).rows[0].n;
     const openCommands = (await pool.query(
-      `SELECT type, status, count(*)::int AS n FROM rmm_commands WHERE customer_id = $1 AND type IN ('REMOTE_UNINSTALL', 'AGENT_UNINSTALL')
+      `SELECT type, status, count(*)::int AS n FROM rmm_commands WHERE customer_id = $1 AND type IN ('REMOTE_UNINSTALL', 'UNINSTALL_AGENT')
           AND created_at > now() - interval '30 days' GROUP BY type, status`, [c.id])).rows;
     res.json({
       customer: c,
@@ -471,8 +476,9 @@ function register(app, {
         r.mesh = out.error ? { ok: false, error: out.error } : { ok: true, commandId: out.id };
       }
       if (wantAgent) {
-        const out = await commandQueue.enqueue(pool, { agent, type: "AGENT_UNINSTALL", createdBy: actor, source: "offboarding", logAudit, auditDetail: "Kunde abbauen: Agent deinstallieren" });
-        r.agent = out.error ? { ok: false, error: out.error } : { ok: true, commandId: out.id };
+        // Einheitlicher Weg (feat/agent-27): Bestätigung je Gerät mit seinem Rechnernamen.
+        const out = await agentLifecycle.requestUninstall(pool, { agent, confirm: agent.hostname, user: actor, logAudit });
+        r.agent = out.status === 202 ? { ok: true, commandId: out.body.id } : { ok: false, error: out.body.error };
       }
       results.push(r);
     }

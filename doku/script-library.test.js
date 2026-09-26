@@ -19,7 +19,7 @@ test("die echte Bibliothek lädt ohne Fehler (Schema, Bijektion, Prüfung durch 
   library.resetCache();
   const items = library.load();
   assert.ok(Array.isArray(items));
-  assert.ok(items.length >= 15 && items.length <= 25, `15-25 Bausteine erwartet, ${items.length} gefunden`);
+  assert.ok(items.length >= 15 && items.length <= 40, `15-40 Bausteine erwartet, ${items.length} gefunden`);
 });
 
 test("jede id ist eindeutig, klein geschrieben und kebab-case", () => {

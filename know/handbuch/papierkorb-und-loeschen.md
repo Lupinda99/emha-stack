@@ -18,8 +18,8 @@ Kündigt ein Kunde, öffne in der Dokumentation an der Kundenübersicht im Mehr-
 3. **Abrechnung** — die Seite nennt, wie viele Geräte sich diesen Monat gemeldet haben;
    abgerechnet wird im Service Desk.
 4. **Agenten entfernen** — nach Eintippen des Kundennamens für alle aktiven Geräte die
-   Fernsteuerung entfernen. Den Agenten selbst kann erst eine kommende Agent-Version entfernen; bis
-   dahin bekommt er nach dem Papierkorb nur noch Absagen und muss am Gerät deinstalliert werden.
+   Fernsteuerung entfernen und — ab Agent-Version 2.7 — den Agenten selbst deinstallieren. Ältere
+   Agenten bekommen nach dem Papierkorb nur noch Absagen und müssen am Gerät deinstalliert werden.
 5. **Registrierungs-Profile widerrufen** — damit sich kein neues Gerät mehr anmeldet.
 6. **Papierkorb** — erst jetzt, siehe Stufe 1.
 

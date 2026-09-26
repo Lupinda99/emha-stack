@@ -82,6 +82,7 @@ internal static class RemoteTools
         var psi = new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true };
         psi.ArgumentList.Add(arg);
         using var p = Process.Start(psi)!;
+        ProcessJobs.Track(p);   // 2.7: Abbruch erreicht auch den Installer
         if (!p.WaitForExit((int)limit.TotalMilliseconds)) { try { p.Kill(true); } catch { } return -1; }
         return p.ExitCode;
     }

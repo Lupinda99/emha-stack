@@ -13,6 +13,7 @@
 const crypto = require("crypto");
 const hub = require("./lib/terminal-hub");
 const commandQueue = require("./command-queue");
+const commandGuard = require("./lib/command-guard");
 
 const SID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PERM = { powershell: "rmm.terminal.powershell", cmd: "rmm.terminal.cmd" };
@@ -109,31 +110,40 @@ function register(app, { pool, express, requirePermission, logAudit, currentUser
 
   // --- Agentenseite ---------------------------------------------------------------------------
 
-  const agentSession = (req, res, agent) => {
+  // Review M2: Notaus („alles" oder „nur Skripte") und Quarantäne beenden offene Sitzungen — der
+  // Agent bekommt closed: true und schließt seine Shell, die Sitzung ist mit Grund geschlossen.
+  const agentSession = async (req, res, agent) => {
     if (!SID.test(req.params.sid)) { res.status(404).json({ error: "Unbekannte Sitzung." }); return null; }
     const s = hub.get(req.params.sid);
     // Fremde Sitzung oder nach einem Neustart von doku verloren: der Agent beendet seine Shell.
     if (!s || s.agentId !== agent.id) { res.json({ lines: [], closed: true }); return null; }
+    const stop = await commandGuard.channelStop(pool, agent, { terminal: true });
+    if (stop) {
+      await closeSession(s, stop, "system");
+      res.json({ lines: [], ok: false, closed: true, reason: stop });
+      return null;
+    }
     return s;
   };
 
   app.get("/api/agent/v1/terminal/:sid/input", requireAgent(async (req, res, agent) => {
-    const s = agentSession(req, res, agent);
+    const s = await agentSession(req, res, agent);
     if (!s) return;
     const wait = Math.min(25, Math.max(0, parseInt(req.query.wait, 10) || 0)) * 1000;
     res.json(await hub.takeInput(s, wait));
   }, { bucket: "terminal", limit: 600 }));
 
   app.post("/api/agent/v1/terminal/:sid/output", output, requireAgent(async (req, res, agent) => {
-    const s = agentSession(req, res, agent);
+    const s = await agentSession(req, res, agent);
     if (!s) return;
     hub.pushOutput(s, String(req.body?.text || "").slice(0, 256 * 1024));
     res.json({ ok: true, closed: s.closed });
   }, { bucket: "terminal", limit: 600 }));
 
   app.post("/api/agent/v1/terminal/:sid/closed", small, requireAgent(async (req, res, agent) => {
-    const s = agentSession(req, res, agent);
-    if (!s) return;
+    if (!SID.test(req.params.sid)) return res.status(404).json({ error: "Unbekannte Sitzung." });
+    const s = hub.get(req.params.sid);
+    if (!s || s.agentId !== agent.id) return res.json({ ok: true });
     await closeSession(s, String(req.body?.reason || "Shell beendet").slice(0, 200), "agent");
     res.json({ ok: true });
   }, { bucket: "terminal", limit: 600 }));

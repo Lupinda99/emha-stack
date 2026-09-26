@@ -24,7 +24,21 @@ internal sealed class ApiClient
         _http.DefaultRequestHeaders.UserAgent.ParseAdd($"EmhaCollector/{Program.Version}");
     }
 
-    public sealed record Result(bool Ok, HttpStatusCode Status, string Body);
+    // RetryAfter (seit 2.7): aus dem Kopf Retry-After bei 429/503 — der Postausgang wartet dann
+    // genau so lange, statt das Paket zu verwerfen (Core/OutboxPolicy.cs).
+    public sealed record Result(bool Ok, HttpStatusCode Status, string Body, TimeSpan? RetryAfter = null);
+
+    private static TimeSpan? RetryAfterOf(HttpResponseMessage response)
+    {
+        var ra = response.Headers.RetryAfter;
+        if (ra is null) return null;
+        if (ra.Delta is { } d) return d;
+        if (ra.Date is { } at) { var left = at.UtcDateTime - DateTime.UtcNow; return left > TimeSpan.Zero ? left : TimeSpan.Zero; }
+        return null;
+    }
+
+    private static async Task<Result> ReadAsync(HttpResponseMessage response, CancellationToken ct = default) =>
+        new(response.IsSuccessStatusCode, response.StatusCode, await response.Content.ReadAsStringAsync(ct), RetryAfterOf(response));
 
     private async Task<Result> PostAsync(string path, string json, string bearer)
     {
@@ -35,13 +49,14 @@ internal sealed class ApiClient
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
 
         using var response = await _http.SendAsync(request);
-        var body = await response.Content.ReadAsStringAsync();
-        return new Result(response.IsSuccessStatusCode, response.StatusCode, body);
+        return await ReadAsync(response);
     }
 
     // Drei Versuche mit wachsender Pause. Gegen einen kurzen Netzaussetzer oder einen Neustart
     // des Servers hilft das; gegen ein abgelehntes Credential nicht — deshalb wird bei 4xx sofort
-    // aufgegeben statt dreimal dasselbe falsche Token zu schicken.
+    // aufgegeben statt dreimal dasselbe falsche Token zu schicken. Seit 2.7: nennt der Server bei
+    // 429/503 eine längere Wartezeit (Retry-After), wird hier nicht dagegen angefragt — der
+    // Aufrufer legt das Paket in den Postausgang, der die Zeit abwartet.
     private async Task<Result> PostWithRetryAsync(string path, string json, string bearer)
     {
         Result last = new(false, 0, "");
@@ -53,6 +68,7 @@ internal sealed class ApiClient
                 if (last.Ok) return last;
                 var code = (int)last.Status;
                 if (code >= 400 && code < 500 && code != 429) return last;
+                if (last.RetryAfter is { } ra && ra > TimeSpan.FromSeconds(attempt * 5)) return last;
             }
             catch (Exception ex)
             {
@@ -63,12 +79,20 @@ internal sealed class ApiClient
         return last;
     }
 
+    // Einmal senden, ohne Wiederholung — für den Postausgang, der selbst entscheidet, wann es
+    // weitergeht.
+    public async Task<Result> PostOnceAsync(string path, string json, string bearer)
+    {
+        try { return await PostAsync(path, json, bearer); }
+        catch (Exception ex) { return new Result(false, 0, ex.Message); }
+    }
+
     // --- Registrierung ------------------------------------------------------------------------
 
     // Status wandert mit (AP-1): der Aufrufer muss „Token ist endgültig nichts mehr wert"
     // (401/403) von „gerade kein Netz" unterscheiden können, um zu entscheiden, ob der
     // Klartext-Token aus der Registry verschwinden muss.
-    public sealed record EnrollResult(bool Ok, string Credential, bool DeviceLinked, string Error, HttpStatusCode Status = 0);
+    public sealed record EnrollResult(bool Ok, string Credential, bool DeviceLinked, string Error, HttpStatusCode Status = 0, TimeSpan? RetryAfter = null);
 
     public async Task<EnrollResult> EnrollAsync(string enrollmentToken, Model.NetworkInfo network, Model.ServerInfo server)
     {
@@ -90,7 +114,7 @@ internal sealed class ApiClient
         _ = network;
 
         var result = await PostWithRetryAsync("/api/agent/v1/enroll", payload, enrollmentToken);
-        if (!result.Ok) return new EnrollResult(false, "", false, Describe(result), result.Status);
+        if (!result.Ok) return new EnrollResult(false, "", false, Describe(result), result.Status, result.RetryAfter);
 
         try
         {
@@ -199,9 +223,12 @@ internal sealed class ApiClient
     }
 
     // Mit Retry: ein Ergebnis darf nicht an einem Netzhänger verloren gehen. Die resultId macht
-    // die Wiederholung serverseitig unschädlich.
+    // die Wiederholung serverseitig unschädlich. Seit 2.7 landet ein Endergebnis, das auch nach
+    // drei Versuchen nicht ankommt, im Postausgang (Spool.SendResultAsync).
     public Task<Result> SendResultAsync(string credential, string commandId, string json) =>
-        PostWithRetryAsync($"/api/agent/v1/commands/{Uri.EscapeDataString(commandId)}/result", json, credential);
+        PostWithRetryAsync(ResultPath(commandId), json, credential);
+
+    public static string ResultPath(string commandId) => $"/api/agent/v1/commands/{Uri.EscapeDataString(commandId)}/result";
 
     // --- Weitere Kanäle (Dateiübertragung, Live-Terminal) ----------------------------------------
     //
@@ -288,31 +315,35 @@ internal sealed class ApiClient
     private static string Trim(string body) => body.Length <= 200 ? body : body[..200] + "…";
 }
 
-// Offline-Warteschlange (Masterplan Kap. 15, 105).
+// Offline-Warteschlange / Postausgang (Masterplan Kap. 15, 105; seit 2.7 Tiefen-Audit A8 P1-8).
 //
 // Ein Notebook beim Kunden ohne Netz, ein Server während eines Leitungsausfalls: was dann nicht
 // gesendet werden kann, wird auf die Platte gelegt und beim nächsten Lauf mitgeschickt. Ohne das
 // wäre jede Messung während einer Störung verloren — ausgerechnet die Zeit, über die man
 // hinterher am meisten wissen will.
 //
-// Bewusst als schlichte Dateien statt SQLite: die Warteschlange hält Minuten bis Stunden, nicht
-// Wochen, und eine Datenbankdatei mitzuliefern wäre für ein paar JSON-Häppchen unangemessen.
+// Seit 2.7 zwei Postausgänge mit derselben Logik (Core/Outbox.cs):
+//   spool\          Messwerte und Inventar, bis 600 Pakete (gut zwei Tage im Fünf-Minuten-Takt)
+//   spool\results\  Endergebnisse von Befehlen, die auch nach drei Versuchen nicht ankamen —
+//                   eigener Ordner, damit ein Messwert-Rückstau kein Ergebnis aufhält
+// 429/503 mit Retry-After halten an, statt zu verwerfen; die Reihenfolge bleibt.
 [SupportedOSPlatform("windows")]
 internal static class Spool
 {
-    // Genug für gut zwei Tage im Fünf-Minuten-Takt. Läuft die Störung länger, sind die ältesten
-    // Messwerte ohnehin die uninteressantesten — sie fallen zuerst weg, Ergebnisse von Befehlen
-    // gäbe es hier ohnehin keine (Kap. 105: bei voller Queue zuerst Bulk-Monitoring verwerfen).
     private const int MaxFiles = 600;
+    private const int MaxResults = 500;
+
+    private static readonly Lazy<Core.Outbox> Data = new(() =>
+        new Core.Outbox(Config.SpoolDir, MaxFiles, log: Config.Log));
+    private static readonly Lazy<Core.Outbox> Results = new(() =>
+        new Core.Outbox(Path.Combine(Config.SpoolDir, "results"), MaxResults, log: Config.Log));
 
     public static void Add(string kind, string json)
     {
         try
         {
             Config.EnsureDataDir();
-            var name = $"{DateTime.UtcNow:yyyyMMdd-HHmmssfff}-{kind}.json";
-            File.WriteAllText(Path.Combine(Config.SpoolDir, name), json, new UTF8Encoding(false));
-            Trim();
+            Data.Value.Add(kind, json);
         }
         catch (Exception ex)
         {
@@ -320,58 +351,99 @@ internal static class Spool
         }
     }
 
-    private static void Trim()
-    {
-        var files = new DirectoryInfo(Config.SpoolDir).GetFiles("*.json").OrderBy(f => f.Name).ToList();
-        foreach (var file in files.Take(Math.Max(0, files.Count - MaxFiles)))
-        {
-            try { file.Delete(); } catch { }
-        }
-    }
+    // Ergebnis einer Direktzustellung vermerken (gleiche Pause für den nächsten Lauf).
+    public static void NoteFailure(ApiClient.Result r) =>
+        Data.Value.NoteFailure(new Core.Outbox.SendResult((int)r.Status, r.RetryAfter));
 
-    // Beim nächsten erfolgreichen Lauf abarbeiten. Bricht beim ersten Fehlschlag ab, statt sich
-    // durch hunderte Dateien gegen eine Leitung zu werfen, die gerade nicht da ist.
-    public static async Task<int> FlushAsync(ApiClient api, string credential)
+    public static bool Due() => Data.Value.Due();
+
+    public static DateTime? NextAttemptUtc => Data.Value.State.NextAttemptUtc;
+
+    // Liegengebliebenes der Reihe nach senden. Bricht beim ersten vorübergehenden Fehlschlag ab
+    // (die Pause steht dann in der Zustandsdatei), statt sich durch hunderte Dateien gegen eine
+    // Leitung zu werfen, die gerade nicht da ist.
+    public static async Task<Core.Outbox.FlushResult> FlushAsync(ApiClient api, string credential)
     {
-        var sent = 0;
         try
         {
-            var files = new DirectoryInfo(Config.SpoolDir).GetFiles("*.json").OrderBy(f => f.Name).ToList();
-            foreach (var file in files)
+            return await Data.Value.FlushAsync(async item =>
             {
-                var json = File.ReadAllText(file.FullName);
-                var isInventory = file.Name.Contains("-inventory", StringComparison.OrdinalIgnoreCase);
-                var result = isInventory
-                    ? await api.SendInventoryAsync(credential, json)
-                    : await api.SendMetricsAsync(credential, json);
-
-                if (!result.Ok)
-                {
-                    // 4xx heißt: dieses Paket wird auch beim nächsten Mal nicht angenommen.
-                    // Wegwerfen, sonst verstopft es die Warteschlange für immer.
-                    if ((int)result.Status >= 400 && (int)result.Status < 500)
-                    {
-                        Config.Log($"Warteschlange: {file.Name} endgültig abgelehnt ({(int)result.Status}), verworfen");
-                        try { file.Delete(); } catch { }
-                        continue;
-                    }
-                    break;
-                }
-
-                try { file.Delete(); } catch { }
-                sent++;
-            }
+                var path = item.Kind == "inventory" ? "/api/agent/v1/inventory" : "/api/agent/v1/metrics";
+                var r = await api.PostOnceAsync(path, item.Body, credential);
+                return new Core.Outbox.SendResult((int)r.Status, r.RetryAfter);
+            });
         }
         catch (Exception ex)
         {
             Config.Log($"Warteschlange: {ex.Message}");
+            return new Core.Outbox.FlushResult(0, 0, Count(), null, null);
         }
-        return sent;
+    }
+
+    // Ein Endergebnis zustellen: erst Wartendes (Reihenfolge), dann dieses. Kommt es nicht an und
+    // ist der Fehler vorübergehend, wartet es im Postausgang.
+    public static async Task<ApiClient.Result> SendResultAsync(ApiClient api, string credential, string commandId, string json)
+    {
+        var box = Results.Value;
+        if (box.Count() > 0)
+        {
+            await FlushResultsAsync(api, credential);
+            if (box.Count() > 0)
+            {
+                box.Add("result", json, commandId);
+                return new ApiClient.Result(false, 0, "in Postausgang (vorherige Ergebnisse warten noch)");
+            }
+        }
+        var r = await api.SendResultAsync(credential, commandId, json);
+        var decision = Core.OutboxPolicy.Classify((int)r.Status);
+        if (decision is Core.OutboxDecision.Retry or Core.OutboxDecision.Hold)
+        {
+            try
+            {
+                Config.EnsureDataDir();
+                box.Add("result", json, commandId);
+                box.NoteFailure(new Core.Outbox.SendResult((int)r.Status, r.RetryAfter));
+                Config.Log($"Ergebnis {commandId[..Math.Min(8, commandId.Length)]}: {ApiClient.Describe(r)} — im Postausgang");
+            }
+            catch (Exception ex)
+            {
+                Config.Log($"Ergebnis konnte nicht im Postausgang abgelegt werden: {ex.Message}");
+            }
+        }
+        return r;
+    }
+
+    public static async Task<int> FlushResultsAsync(ApiClient api, string credential)
+    {
+        try
+        {
+            var box = Results.Value;
+            if (box.Count() == 0) return 0;
+            var f = await box.FlushAsync(async item =>
+            {
+                if (item.Key.Length == 0) return new Core.Outbox.SendResult(400);   // unbrauchbar → verwerfen
+                var r = await api.PostOnceAsync(ApiClient.ResultPath(item.Key), item.Body, credential);
+                return new Core.Outbox.SendResult((int)r.Status, r.RetryAfter);
+            });
+            if (f.Sent > 0) Config.Log($"Postausgang: {f.Sent} Ergebnis(se) nachgereicht");
+            return f.Sent;
+        }
+        catch (Exception ex)
+        {
+            Config.Log($"Postausgang (Ergebnisse): {ex.Message}");
+            return 0;
+        }
     }
 
     public static int Count()
     {
-        try { return Directory.Exists(Config.SpoolDir) ? Directory.GetFiles(Config.SpoolDir, "*.json").Length : 0; }
+        try { return Data.Value.Count(); }
+        catch { return 0; }
+    }
+
+    public static int ResultCount()
+    {
+        try { return Results.Value.Count(); }
         catch { return 0; }
     }
 }

@@ -409,5 +409,209 @@
     "estimatedRuntime": "< 5 Sekunden",
     "changesSystem": false,
     "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "isolate-device",
+    "name": "Gerät isolieren (Vorfall: nur RMM und Fernsteuerung erreichbar)",
+    "category": "Vorfall",
+    "description": "Trennt das Gerät per Windows-Firewall vom Netz: erreichbar bleiben nur die Adressen in AllowHosts (RMM-Server, MeshCentral, ggf. Proxy), der DHCP-Server nur für DHCP. Server-Namen werden in der hosts-Datei festgehalten, IPv6 ganz gesperrt, Freigaben (Serverdienst) auf Wunsch gestoppt. Prüft vorher, ob lokale Regeln wirken und der Server erreichbar ist, und nimmt alles sofort zurück, wenn der Server nach dem Isolieren nicht mehr erreichbar ist. Ohne Apply nur Prüfung. Rücknahme: „Isolierung aufheben“. Im Vorfall-Modus der Geräteakte werden die Serveradressen automatisch gesetzt.",
+    "file": "isolate-device.ps1",
+    "version": 1,
+    "language": "powershell",
+    "timeoutSeconds": 180,
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Wirklich isolieren (statt nur zu prüfen)",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "AllowHosts",
+        "label": "Erlaubte Server (Namen oder IPv4, durch Komma getrennt)",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "StopShares",
+        "label": "Freigaben stoppen (Serverdienst)",
+        "type": "boolean",
+        "required": false,
+        "default": true
+      },
+      {
+        "name": "TestPort",
+        "label": "Port für den Selbsttest",
+        "type": "number",
+        "required": false,
+        "default": 443
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "10 bis 30 Sekunden",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "unisolate-device",
+    "name": "Isolierung aufheben",
+    "category": "Vorfall",
+    "description": "Rücknahme zu „Gerät isolieren“: entfernt die Sperrregeln der Gruppe emha-Isolierung und die festgehaltenen Server-Namen aus der hosts-Datei und stellt den gesicherten Vorzustand her (Firewall-Profile, Serverdienst). Ohne Apply nur Prüfung, ob das Gerät isoliert ist.",
+    "file": "unisolate-device.ps1",
+    "version": 1,
+    "language": "powershell",
+    "timeoutSeconds": 120,
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Isolierung wirklich aufheben",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "5 bis 20 Sekunden",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "incident-snapshot",
+    "name": "Beweis-Snapshot (Sicherheitsvorfall)",
+    "category": "Vorfall",
+    "description": "Hält fest, bevor jemand aufräumt: angemeldete Benutzer und Freigabe-Sitzungen, Netzwerkverbindungen mit Prozess und Pfad, Autostart (Run-Schlüssel, neue geplante Aufgaben, neu installierte Dienste), Schattenkopien, Defender-Erkennungen der letzten 7 Tage und Hinweise auf Massenverschlüsselung (in den letzten Minuten geänderte Dateien in den Benutzerprofilen, Erpresserschreiben). Nur lesend. Exit 1 heißt: Auffälligkeiten gefunden.",
+    "file": "incident-snapshot.ps1",
+    "version": 1,
+    "language": "powershell",
+    "timeoutSeconds": 180,
+    "parameters": [
+      {
+        "name": "Minutes",
+        "label": "Geänderte Dateien der letzten … Minuten",
+        "type": "number",
+        "required": false,
+        "default": 60
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "20 bis 60 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "defender-status-check",
+    "name": "Prüfskript: Virenschutz aktiv und aktuell",
+    "category": "Sicherheit",
+    "description": "Für Checks: Defender mit Echtzeitschutz an, Signaturen höchstens MaxSignatureAgeDays Tage alt, keine aktive Bedrohung. Im passiven Modus (anderer Virenschutz) fragt es auf Arbeitsplätzen das Windows-Sicherheitscenter. Fehler (Exit 2) löst den Check aus; nicht prüfbar ist nur eine Warnung.",
+    "file": "defender-status-check.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "MaxSignatureAgeDays",
+        "label": "Signaturen höchstens … Tage alt",
+        "type": "number",
+        "required": false,
+        "default": 3
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "< 10 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "bitlocker-check",
+    "name": "Prüfskript: BitLocker schützt das Systemlaufwerk",
+    "category": "Sicherheit",
+    "description": "Für Checks: ein ungeschütztes Systemlaufwerk ist ein Fehler (löst den Check aus), ungeschützte feste Datenlaufwerke eine Warnung. Ohne BitLocker (Home-Edition) nur Warnung. Der reine Bericht ist „BitLocker-Status“.",
+    "file": "bitlocker-check.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [],
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 Pro / Server 2016"
+  },
+  {
+    "id": "local-admins-check",
+    "name": "Prüfskript: neue lokale Administratoren",
+    "category": "Sicherheit",
+    "description": "Für Checks: merkt sich beim ersten Lauf die Mitglieder der lokalen Administratoren als Ausgangsstand und meldet danach jedes neue Mitglied als Fehler — bis es mit AcceptCurrent bestätigt wird. Allowed nimmt Konten oder Gruppen aus, die immer erlaubt sind. Auf Domänencontrollern nicht anwendbar (Warnung).",
+    "file": "local-admins-check.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "Allowed",
+        "label": "Immer erlaubt (Komma-Liste, z. B. FIRMA\\IT-Admins)",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "AcceptCurrent",
+        "label": "Aktuelle Mitglieder als neuen Ausgangsstand übernehmen",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "< 5 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows 10 / Server 2016"
+  },
+  {
+    "id": "backup-status-check",
+    "name": "Prüfskript: letzte erfolgreiche Sicherung",
+    "category": "Backup",
+    "description": "Für Checks: Windows-Server-Sicherung (mit eingerichtetem Plan) und Veeam (Backup & Replication, Veeam Agent). Fehler, wenn die letzte erfolgreiche Sicherung älter als MaxAgeHours Stunden ist oder der letzte Lauf fehlschlug; Warnung bei Job mit Warnung oder ohne erkanntes Sicherungsprodukt.",
+    "file": "backup-status-check.ps1",
+    "version": 1,
+    "language": "powershell",
+    "parameters": [
+      {
+        "name": "MaxAgeHours",
+        "label": "Letzte erfolgreiche Sicherung höchstens … Stunden alt",
+        "type": "number",
+        "required": false,
+        "default": 26
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "< 10 Sekunden",
+    "changesSystem": false,
+    "minWindowsVersion": "Windows Server 2016"
+  },
+  {
+    "id": "uninstall-kb",
+    "name": "Windows-Update (KB) deinstallieren",
+    "category": "Wartung",
+    "description": "Rückzug eines Updates, das Geräte lahmlegt: wusa /uninstall /kb:… /quiet /norestart, kumulative Updates über Remove-WindowsPackage. Startet nicht neu (Warnung, wenn ein Neustart nötig ist). Vorher die Freigabe in der Patchverwaltung zurückziehen, sonst kommt das Update im nächsten Wartungsfenster wieder. Ohne Apply nur Prüfung, ob das Update installiert ist.",
+    "file": "uninstall-kb.ps1",
+    "version": 1,
+    "language": "powershell",
+    "timeoutSeconds": 1800,
+    "parameters": [
+      {
+        "name": "Apply",
+        "label": "Wirklich deinstallieren",
+        "type": "boolean",
+        "required": false,
+        "default": false
+      },
+      {
+        "name": "KB",
+        "label": "KB-Nummer (z. B. 5034441)",
+        "type": "string",
+        "required": true
+      }
+    ],
+    "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
+    "estimatedRuntime": "1 bis 20 Minuten",
+    "changesSystem": true,
+    "minWindowsVersion": "Windows 10 / Server 2016"
   }
 ]

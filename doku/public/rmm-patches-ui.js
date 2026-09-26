@@ -50,7 +50,7 @@ function renderUpdatesTool(panel, agent) {
               <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${p.kb ? `KB${escapeHtml(p.kb)} · ` : ""}${escapeHtml((p.categories || []).join(", "))}${p.size_mb ? ` · ${p.size_mb} MB` : ""}${p.last_result && p.status === "failed" ? ` · ${escapeHtml(p.last_result)}` : ""}</div></th>
             <td data-label="Schwere">${p.severity ? escapeHtml(SEVERITY_DE[p.severity] || p.severity) : '<span class="muted">–</span>'}</td>
             <td data-label="Stand">${patchBadge(PATCH_STATUS, p.status)}</td>
-            <td data-label="Freigabe">${patchBadge(PATCH_DECISION, p.decision)}${p.decision === "approved" && !p.ringReady ? ` <span class="muted" style="font-size:var(--fs-xs);">wartet auf Ring</span>` : ""}</td>
+            <td data-label="Freigabe">${patchBadge(PATCH_DECISION, p.decision)}${p.held ? ` ${rmmStatusBadge("danger", "zurückgehalten")}` : p.decision === "approved" && !p.ringReady ? ` ${rmmStatusBadge("info", "wartet")} <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(p.waitReason || "wartet auf Ring")}</span>` : ""}${p.gateNote ? ` <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(p.gateNote)}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
         </table>
       </section>`}`;
@@ -154,16 +154,84 @@ async function mountAgentReleases(container) {
 
 // --- Übersicht und Freigaben (#/rmm/updates) -------------------------------------------------------
 
+// Notbremse und Halte (Tiefen-Audit A8, P1-3). Steht über der Liste, damit ein gezogener
+// Bremshebel nicht übersehen wird.
+function patchBrakeHtml(brake, mayApprove) {
+  const holds = brake.holds || [];
+  const stopped = brake.stopped;
+  const SOURCE = { gate: "Gesundheits-Tor", manual: "von Hand", withdraw: "Freigabe zurückgezogen" };
+  return `
+    <section class="card stack" id="upd-brake">
+      <div class="cluster" style="justify-content:space-between;">
+        <h2 style="margin:0;">Notbremse</h2>
+        ${stopped ? rmmStatusBadge("danger", `gezogen für alle Kunden — ${stopped.by}, ${new Date(stopped.at).toLocaleString("de-DE")}`)
+          : brake.customers.length ? rmmStatusBadge("warn", `gezogen für ${brake.customers.length} ${brake.customers.length === 1 ? "Kunde" : "Kunden"}`) : rmmStatusBadge("ok", "nicht gezogen")}
+      </div>
+      <p style="margin:0;">Hält jede Update-Installation sofort an — automatisch wie von Hand — und bricht wartende Installationen ab. Schon laufende Installationen laufen zu Ende. Suchen laufen weiter.</p>
+      ${brake.customers.length ? `<p style="margin:0;">Gezogen für: ${brake.customers.map((c) => `<strong>${escapeHtml(c.customerName)}</strong> <span class="muted">(${escapeHtml(c.by)})</span>${mayApprove ? ` <button type="button" class="btn btn-ghost btn-sm" data-brake-release="${c.customerId}">lösen</button>` : ""}`).join(" · ")}</p>` : ""}
+      ${mayApprove ? `<div class="cluster">
+        ${stopped ? `<button type="button" class="btn btn-primary" data-brake="release">Notbremse lösen (alle Kunden) …</button>` : `<button type="button" class="btn btn-danger" data-brake="stop">Notbremse ziehen …</button>`}
+      </div>` : ""}
+      ${holds.length ? `<h3 style="margin:var(--space-2) 0 0;">Zurückgehaltene Updates</h3>
+        <ul class="plain-list">${holds.map((h) => `<li>
+          <div class="cluster" style="align-items:baseline;">${rmmStatusBadge(h.source === "gate" ? "danger" : "warn", SOURCE[h.source] || h.source)}
+            <strong>${h.kb ? `KB${escapeHtml(h.kb)}` : ""} ${escapeHtml(h.title)}</strong> <span class="muted">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"} · ${escapeHtml(new Date(h.heldAt).toLocaleString("de-DE"))} · ${escapeHtml(h.heldBy)}</span>
+            ${mayApprove ? `<button type="button" class="btn btn-ghost btn-sm" data-hold-release="${escapeHtml(h.updateId)}" data-hold-customer="${h.customerId || ""}">Halt aufheben …</button>` : ""}</div>
+          <div style="font-size:var(--fs-sm);">${escapeHtml(h.reason)}</div></li>`).join("")}</ul>` : ""}
+    </section>`;
+}
+
+function wirePatchBrake(root, customers, rerender) {
+  root.querySelector('[data-brake="stop"]')?.addEventListener("click", async () => {
+    const answer = await rmmDialog(`
+      <h2>Patch-Notbremse ziehen</h2>
+      <form id="brake-form" class="stack">
+        <p style="margin:0;">Keine neuen Update-Installationen mehr, wartende werden abgebrochen. Lösen geht jederzeit hier.</p>
+        <div class="field"><label for="brake-scope">Gilt für</label><select id="brake-scope"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+        <div class="field"><label for="brake-note">Grund</label><input id="brake-note" maxlength="300" placeholder="z. B. Bluescreen nach KB… auf Testgeräten"></div>
+        <div class="cluster"><button type="submit" class="btn btn-danger">Notbremse ziehen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      </form>`, "brake-form", (form) => ({ customerId: form.querySelector("#brake-scope").value || null, note: form.querySelector("#brake-note").value.trim() }));
+    if (!answer) return;
+    try {
+      const out = await api("/api/rmm/patches/brake", { method: "POST", body: JSON.stringify({ ...answer, stop: true }) });
+      stackDialog.notice(`Notbremse gezogen: ${out.cancelled} wartende Installationen abgebrochen${out.running ? `, ${out.running} laufen zu Ende` : ""}.`);
+      rerender();
+    } catch (err) { stackDialog.error(err.message); }
+  });
+  const release = async (customerId) => {
+    if (!(await stackDialog.confirm(`Notbremse lösen${customerId ? " für diesen Kunden" : " für alle Kunden"}? Installationen laufen ab dem nächsten Wartungsfenster wieder.`, { title: "Notbremse lösen", confirmLabel: "Lösen" }))) return;
+    try {
+      const out = await api("/api/rmm/patches/brake", { method: "POST", body: JSON.stringify({ customerId, stop: false }) });
+      if (out.stopped) stackDialog.warn("Gelöst — die Bremse für alle Kunden ist aber weiter gezogen.");
+      rerender();
+    } catch (err) { stackDialog.error(err.message); }
+  };
+  root.querySelector('[data-brake="release"]')?.addEventListener("click", () => release(null));
+  root.querySelectorAll("[data-brake-release]").forEach((b) => b.addEventListener("click", () => release(Number(b.dataset.brakeRelease))));
+  root.querySelectorAll("[data-hold-release]").forEach((b) => b.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm("Halt aufheben? Das Update wird danach wieder nach Freigabe und Ringen installiert. Ein Halt des Gesundheits-Tors zählt ab jetzt neu.", { title: "Halt aufheben", confirmLabel: "Aufheben" }))) return;
+    try {
+      await api(`/api/rmm/patches/${b.dataset.holdRelease}/release`, { method: "POST", body: JSON.stringify({ customerId: b.dataset.holdCustomer ? Number(b.dataset.holdCustomer) : null }) });
+      rerender();
+    } catch (err) { stackDialog.error(err.message); }
+  }));
+}
+
 async function renderRmmUpdates() {
   const view = document.getElementById("view");
   view.innerHTML = loadingHtml("Lädt Updates …");
-  const [data, customers] = await Promise.all([api("/api/rmm/patches"), api("/api/customers").then((r) => r.customers).catch(() => [])]);
+  const [data, customers, brake] = await Promise.all([
+    api("/api/rmm/patches"), api("/api/customers").then((r) => r.customers).catch(() => []),
+    api("/api/rmm/patches/brake").catch(() => ({ stopped: null, customers: [], holds: [] })),
+  ]);
   const mayApprove = can("rmm.patch.approve");
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Windows Update</h1></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Windows Update</h1>
+        <p>Ausstehende Updates über alle Geräte, Freigaben, Notbremse und zurückgehaltene Updates. Rollout-Ringe: Ring 0 sofort, Ring 1 nach 2, Ring 2 nach 5, Ring 3 nach 7 Tagen — und erst, wenn der Ring darunter das Update seit der Beobachtungszeit der Richtlinie hat (Gesundheits-Tor).</p></div>
     </div>
-    ${mayApprove ? `<div class="toolbar">
+    ${patchBrakeHtml(brake, mayApprove)}
+    ${mayApprove ? `<div class="toolbar" style="margin-top:var(--space-4);">
       <button type="button" class="btn btn-secondary" data-quick>Sicherheits- und kritische Updates des Monats freigeben …</button>
     </div>
     <div class="toolbar" id="upd-bulk" role="region" aria-label="Sammelfreigabe" hidden>
@@ -172,10 +240,10 @@ async function renderRmmUpdates() {
       <button type="button" class="btn btn-secondary btn-sm" data-bulk-decide="deferred">Zurückstellen …</button>
       <button type="button" class="btn btn-secondary btn-sm" data-bulk-decide="declined">Ablehnen …</button>
     </div>` : ""}
-    <section class="card stack">
-      <p style="margin:0;">Ausstehende Updates über alle Geräte. Freigaben gelten für alle Kunden oder für einen; die Kundenfreigabe gewinnt.
+    <section class="card stack" style="margin-top:var(--space-4);">
+      <p style="margin:0;">Freigaben gelten für alle Kunden oder für einen; die Kundenfreigabe gewinnt.
         Installiert wird im Wartungsfenster aus der <a href="#/rmm/richtlinien">Richtlinie</a> — bei „automatisch nach Regel" auch ohne ausdrückliche Freigabe, je nach Einstellung.
-        Rollout-Ringe: Ring 0 sofort, Ring 1 nach 2, Ring 2 nach 5, Ring 3 nach 7 Tagen.</p>
+        Gehen nach einer Installation auffällig viele Geräte offline, scheitern oder bekommen einen Fehler-Alarm, hält das Gesundheits-Tor das Update überall an.</p>
     </section>
     ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Nichts ausstehend</h2><p>Kein Gerät meldet fehlende Updates — oder es hat noch keines gesucht.</p></div>` : `
     <section class="card" style="margin-top:var(--space-4);">
@@ -190,10 +258,11 @@ async function renderRmmUpdates() {
           <td data-label="Fehlt" class="num">${u.missing}</td>
           <td data-label="Fehlgeschl." class="num">${u.failed ? rmmStatusBadge("danger", String(u.failed)) : "0"}</td>
           <td data-label="Installiert" class="num">${u.installed}</td>
-          <td data-label="Freigabe"><div class="cluster">${u.approvals.length ? u.approvals.map((a) => `${patchBadge(PATCH_DECISION, a.decision)}<span style="font-size:var(--fs-xs);">${a.customerName ? escapeHtml(a.customerName) : "alle Kunden"}</span>`).join(" ") : '<span class="muted">nach Richtlinie</span>'}</div></td>
+          <td data-label="Freigabe"><div class="cluster">${(u.holds || []).map((h) => `${rmmStatusBadge("danger", "zurückgehalten")}<span style="font-size:var(--fs-xs);">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"}</span>`).join(" ")}${u.approvals.length ? u.approvals.map((a) => `${patchBadge(PATCH_DECISION, a.decision)}<span style="font-size:var(--fs-xs);">${a.customerName ? escapeHtml(a.customerName) : "alle Kunden"}</span>`).join(" ") : '<span class="muted">nach Richtlinie</span>'}</div></td>
           <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${u.title}`) : ""}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm" data-devices="${escapeHtml(u.update_id)}">Geräte anzeigen</button>
-            ${mayApprove ? `<button type="button" class="btn btn-ghost btn-sm" data-decide="${escapeHtml(u.update_id)}">Entscheiden …</button>` : ""}</div></td>
+            ${mayApprove ? `<button type="button" class="btn btn-ghost btn-sm" data-decide="${escapeHtml(u.update_id)}">Entscheiden …</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-hold="${escapeHtml(u.update_id)}">Zurückhalten / Freigabe zurückziehen …</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table>
     </section>`}`;
@@ -262,6 +331,31 @@ async function renderRmmUpdates() {
     } catch (err) { stackDialog.error(err.message); }
   });
   view.querySelectorAll("[data-devices]").forEach((b) => b.addEventListener("click", () => openPatchDevices(data.items.find((x) => x.update_id === b.dataset.devices))));
+  wirePatchBrake(view, customers, renderRmmUpdates);
+  // Halt bzw. Rückzug einer Freigabe (P1-3).
+  view.querySelectorAll("[data-hold]").forEach((b) => b.addEventListener("click", async () => {
+    const u = data.items.find((x) => x.update_id === b.dataset.hold);
+    const answer = await rmmDialog(`
+      <h2>${escapeHtml(u.title)} zurückhalten</h2>
+      <form id="hold-form" class="stack">
+        <p style="margin:0;">Ein zurückgehaltenes Update installiert die Automatik nirgends mehr, bis jemand den Halt aufhebt — auch wenn es freigegeben ist.</p>
+        <div class="field"><label for="hold-scope">Gilt für</label><select id="hold-scope"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+        <div class="field"><label for="hold-reason">Grund</label><input id="hold-reason" maxlength="500" required placeholder="z. B. Bluescreen auf zwei Testgeräten"></div>
+        <label class="check"><input type="checkbox" id="hold-withdraw" checked> Freigabe zurückziehen: wartende Installationen abbrechen</label>
+        <p class="muted" style="margin:0;">Schon installiert? Bibliotheksskript „Windows-Update (KB) deinstallieren“ als Job auf die betroffenen Geräte.</p>
+        <div class="cluster"><button type="submit" class="btn btn-danger">Zurückhalten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      </form>`, "hold-form", (form) => {
+      const reason = form.querySelector("#hold-reason").value.trim();
+      if (!reason) return undefined;
+      return { customerId: form.querySelector("#hold-scope").value || null, reason, withdraw: form.querySelector("#hold-withdraw").checked };
+    });
+    if (!answer) return;
+    try {
+      const out = await api(`/api/rmm/patches/${u.update_id}/hold`, { method: "POST", body: JSON.stringify(answer) });
+      stackDialog.notice(answer.withdraw ? `Zurückgehalten: ${out.cancelled} wartende Installationen abgebrochen${out.running ? `, ${out.running} laufen zu Ende` : ""}.` : "Zurückgehalten.");
+      renderRmmUpdates();
+    } catch (err) { stackDialog.error(err.message); }
+  }));
 
   view.querySelectorAll("[data-decide]").forEach((b) => b.addEventListener("click", async () => {
     const u = data.items.find((x) => x.update_id === b.dataset.decide);
@@ -312,7 +406,9 @@ async function openPatchDevices(u) {
           <td>${patchBadge(PATCH_STATUS, i.status)}${i.attempts ? ` <span class="muted" style="font-size:var(--fs-xs);">${i.attempts}×</span>` : ""}</td>
           <td>${i.status === "failed" ? `${i.errorText ? `<strong>${escapeHtml(i.errorText)}</strong><br>` : ""}<span class="muted mono" style="font-size:var(--fs-xs);">${escapeHtml(i.last_result || "")}</span>` : '<span class="muted">–</span>'}</td>
         </tr>`).join("")}</tbody></table></div>` : ""}
-      ${mayInstall ? `<label class="check"><input type="checkbox" id="pd-reboot"> Falls nötig, danach neu starten (5 Minuten Vorwarnung)</label>` : ""}
+      ${mayInstall ? `<label class="check"><input type="checkbox" id="pd-reboot"> Falls nötig, danach neu starten (5 Minuten Vorwarnung)</label>
+        <label class="check"><input type="checkbox" id="pd-servers"> Server und Domänencontroller einschließen (nur mit dem Recht „Massen-Neustarts ohne Obergrenze“)</label>
+        <p class="field-hint" style="margin:0;">Mit Neustart — oder wenn die Richtlinie nach Frist neu startet — gelten die Regeln des Massen-Neustarts: Server werden ohne Haken ausgelassen, die Zahl der Geräte wird eingetippt, 5 Minuten Vorlauf.</p>` : ""}
       <div class="cluster">
         ${mayInstall ? `<button type="button" class="btn btn-primary" id="pd-install">Auf ausgewählten Geräten jetzt installieren</button>` : ""}
         <button type="button" class="btn btn-ghost" id="pd-close">Schließen</button>
@@ -325,8 +421,19 @@ async function openPatchDevices(u) {
     if (!agentIds.length) { stackDialog.warn("Keine Geräte ausgewählt."); return; }
     const reboot = document.getElementById("pd-reboot").checked;
     if (!(await stackDialog.confirm(`„${u.title}" jetzt auf ${agentIds.length} ${agentIds.length === 1 ? "Gerät" : "Geräten"} installieren?`, { title: "Jetzt installieren", confirmLabel: "Installieren" }))) return;
+    const body = { agentIds, reboot: reboot ? "now" : "", includeServers: document.getElementById("pd-servers").checked };
+    const send = (more = {}) => api(`/api/rmm/patches/${u.update_id}/install`, { method: "POST", body: JSON.stringify({ ...body, ...more }) });
     try {
-      const out = await api(`/api/rmm/patches/${u.update_id}/install`, { method: "POST", body: JSON.stringify({ agentIds, reboot: reboot ? "now" : "" }) });
+      let out;
+      try {
+        out = await send();
+      } catch (ex) {
+        // Review M1: Installation mit Neustart = Massen-Neustart → Zahl eintippen.
+        if (!(ex.status === 409 && ex.data && ex.data.code === "power-confirm")) throw ex;
+        const count = await rmmPowerConfirm(ex.data, ex.message);
+        if (count === null) return;
+        out = await send({ confirmCount: count });
+      }
       stackDialog.notice(`${out.queued} ${out.queued === 1 ? "Gerät" : "Geräte"} beauftragt${out.skipped.length ? `, ${out.skipped.length} abgewiesen (${out.skipped.map((x) => `${x.hostname}: ${x.reason}`).join("; ").slice(0, 200)})` : ""}.`);
       closeDialog();
       renderRmmUpdates();

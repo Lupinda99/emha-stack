@@ -8,7 +8,8 @@
 // etwas "ein", das nichts tut, und wundert sich). Sobald Kap. 71 es auswertet, planned entfernen.
 //
 // defaultEnabled: true — dieses Flag ist AN, solange keine Zeile etwas anderes sagt. Das ist die
-// Ausnahme und gilt genau für den Notaus (agent_commands, Sicherheitsbericht 1.18/AP-2): ein
+// Ausnahme und gilt genau für die Notaus-Schalter (agent_commands, Sicherheitsbericht 1.18/AP-2,
+// und seit P1-2 die Stufe automation_commands): ein
 // Schalter, der etwas ABschaltet, darf nicht davon abhängen, dass jemand vorher eine Zeile
 // angelegt hat. Verschwindet die Zeile aus Migration 017 — Datenbank neu aufgesetzt, Zeile von
 // Hand gelöscht —, soll die Flotte weiterlaufen und nicht stillstehen. Ausgeschaltet wird der
@@ -23,7 +24,16 @@ const FLAGS = {
   // ausgewertet, sondern im Auslieferpfad (agent-api.js: GET /commands, Heartbeat). Auf
   // scope='global' auf false gesetzt hält er die gesamte Flotte an, ohne dass ein einzelner Agent
   // angefasst werden muss; je Kunde/Standort/Gerät entsprechend enger.
-  agent_commands:          { label: "Befehle ausliefern",    description: "Agenten dürfen Befehle abholen. AUS = Notaus: die Warteschlange bleibt stehen, die Agenten melden weiter. Standard an; ein AUS auf einer beliebigen Ebene gewinnt.", defaultEnabled: true, killSwitch: true },
+  agent_commands:          { label: "Befehle ausliefern",    description: "Agenten dürfen Befehle abholen. AUS = Notaus: die Warteschlange bleibt stehen, die Agenten melden weiter. Prozesse anzeigen und beenden gehen weiter durch, damit sich ein laufendes Skript stoppen lässt. Standard an; ein AUS auf einer beliebigen Ebene gewinnt.", defaultEnabled: true, killSwitch: true },
+  // Notaus-Stufe „nur Skripte und Automatik" (Tiefen-Audit A8, P1-2): ausgewertet in
+  // lib/command-guard.js — im Auslieferpfad und beim Anlegen von Automatik-Befehlen.
+  automation_commands:     { label: "Skripte und Automatik ausliefern", description: "Skripte (Bibliothek, PowerShell, cmd) und alles, was Jobs, Checks, Automatik, Patchverwaltung, Onboarding und die Neustart-Steuerung anlegen. AUS = Notaus-Stufe „nur Skripte“: Werkzeuge am Gerät bleiben nutzbar, Zeitpläne legen keine neuen Befehle an. Standard an; ein AUS auf einer beliebigen Ebene gewinnt.", defaultEnabled: true, killSwitch: true },
+  // Patch-Notbremse (Tiefen-Audit A8, P1-3, Szenario 4). Ausgewertet beim Einreihen jeder
+  // Update-Installation (command-state.js: PATCH_INSTALL flag) — automatisch wie von Hand. Der
+  // Knopf „Notbremse" in Windows Update schaltet dieses Flag und bricht zusätzlich die noch
+  // wartenden Installationen ab (patch-routes.js). Wie der Notaus ein Veto: ein AUS gewinnt.
+  patch_rollout:           { label: "Patch-Ausrollung",      description: "Windows-Updates dürfen installiert werden. AUS = Patch-Notbremse: keine neuen Installationen (auch nicht von Hand), Suchen laufen weiter. Standard an; ein AUS auf einer beliebigen Ebene gewinnt.", defaultEnabled: true, killSwitch: true,
+                             offText: "Patch-Ausrollung ist angehalten (Notbremse)." },
 };
 
 const SCOPES = ["global", "customer", "location", "device"];

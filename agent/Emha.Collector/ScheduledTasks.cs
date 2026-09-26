@@ -104,6 +104,29 @@ internal static class ScheduledTasks
             "1");
     }
 
+    // Deinstallation per Befehl (2.7, SelfUninstall.cs): einmalige Aufgabe als SYSTEM, sofort
+    // gestartet. Bewusst NICHT im Ordner \EMHA — der wird beim Aufräumen gelöscht, während diese
+    // Aufgabe noch läuft. Die Startzeit in zwei Minuten ist nur die Rückfallebene, falls /Run
+    // scheitert; /SD bleibt weg, weil das Datumsformat von der Sprache des Systems abhängt.
+    public static bool CreateUninstallTask(string exe, string commandId, out string error)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(commandId, "^[A-Za-z0-9-]{1,64}$"))
+        {
+            error = "Ungültige Befehls-ID";
+            return false;
+        }
+        var at = DateTime.Now.AddMinutes(2);
+        if (!Run($"/Create /F /TN \"{SelfUninstall.TaskName}\" /TR \"\\\"{exe}\\\" --uninstall-run {commandId}\" " +
+                 $"/SC ONCE /ST {at:HH:mm} /RU SYSTEM /RL HIGHEST", out error))
+            return false;
+        Run($"/Run /TN \"{SelfUninstall.TaskName}\"", out var runError);
+        if (runError.Length > 0) Config.Log($"Deinstallationsaufgabe nicht sofort gestartet ({runError}) — sie startet um {at:HH:mm}");
+        error = "";
+        return true;
+    }
+
+    public static void RemoveUninstallTask() => Run($"/Delete /F /TN \"{SelfUninstall.TaskName}\"", out _);
+
     public static bool Exists(string taskName)
     {
         return Run($"/Query /TN \"{taskName}\"", out _);

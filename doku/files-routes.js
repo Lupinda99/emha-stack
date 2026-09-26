@@ -17,6 +17,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const commandQueue = require("./command-queue");
+const commandGuard = require("./lib/command-guard");
 
 const MAX_BYTES = 512 * 1024 * 1024;       // 512 MB je Übertragung
 const CHUNK_MAX = 16 * 1024 * 1024;
@@ -125,6 +126,13 @@ function register(app, { pool, express, requirePermission, hasPermission, logAud
       [req.params.id, agent.id, direction])).rows[0];
     if (!t) { res.status(404).json({ error: "Unbekannte Übertragung." }); return null; }
     if (new Date(t.expires_at) < new Date()) { res.status(410).json({ error: "Übertragung abgelaufen." }); return null; }
+    // Review M2: Notaus „alles" und Quarantäne brechen laufende Übertragungen ab.
+    const stop = await commandGuard.channelStop(pool, agent);
+    if (stop) {
+      await pool.query(`UPDATE rmm_file_transfers SET status = 'failed', detail = $2 WHERE id = $1 AND status NOT IN ('done', 'failed', 'expired')`, [t.id, stop]);
+      res.status(423).json({ error: `Übertragung abgebrochen: ${stop}.` });
+      return null;
+    }
     return t;
   }
 

@@ -126,6 +126,7 @@ internal static class SoftwareTools
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
+        ProcessJobs.Track(p);   // 2.7: Abbruch erreicht auch die Installer, die winget startet
         var o = p.StandardOutput.ReadToEndAsync();
         var e = p.StandardError.ReadToEndAsync();
         var deadline = DateTime.UtcNow + limit;

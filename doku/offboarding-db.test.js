@@ -18,7 +18,7 @@ if (!enabled) {
   const secretHistory = require("./lib/secret-history");
   const { encryptField, fieldAad } = require("./crypto-fields");
 
-  let db, server, base, customerId, agentId, agentOldId, credId, alertId, jobId, ruleId;
+  let db, server, base, customerId, agentId, agentOldId, agentNewId, credId, alertId, jobId, ruleId;
   const audits = [];
   const meshOps = [];
   let admin = true;
@@ -64,6 +64,7 @@ if (!enabled) {
     };
     agentId = await mkAgent("PC-LAPS", "2.6.0", "node//laps");
     agentOldId = await mkAgent("PC-ALT", "2.3.0", "");
+    agentNewId = await mkAgent("PC-NEU", "2.7.0", "");
     credId = (await q(`INSERT INTO access_credentials (customer_id, anwendung, passwort) VALUES ($1, 'Firewall', $2) RETURNING id`,
       [customerId, encryptField("alt-geheim", fieldAad("access_credentials", "passwort", customerId))])).rows[0].id;
     // Aufgedeckt: Zugangsdatum (mit Datensatzbezug), LAPS eines Geräts, ein Altbestand ohne Bezug.
@@ -211,13 +212,15 @@ if (!enabled) {
     assert.match(r.data.results[0].error, /Richtlinie/);
   });
 
-  test("Kunde abbauen: Checkliste, Deinstallation nur mit Kundennamen, AGENT_UNINSTALL vorbereitet", async () => {
+  test("Kunde abbauen: Checkliste, Deinstallation nur mit Kundennamen, Agent 2.7 über UNINSTALL_AGENT (agent-lifecycle)", async () => {
     const g = await call("GET", `/api/customers/${customerId}/decommission`);
     assert.equal(g.status, 200);
     assert.equal(g.data.steps.length, offboarding.DECOMMISSION_STEPS.length);
-    assert.equal(g.data.agents.length, 2);
-    assert.ok(g.data.agents.every((a) => !a.uninstallReady && /zu alt/.test(a.uninstallReason)), "kein Agent vor 2.7 kann sich selbst entfernen");
-    assert.equal(g.data.agentsSeenThisMonth, 2);
+    assert.equal(g.data.agents.length, 3);
+    const ready = Object.fromEntries(g.data.agents.map((a) => [a.hostname, a]));
+    assert.equal(ready["PC-NEU"].uninstallReady, true, "Agent 2.7 kann sich selbst entfernen");
+    for (const h of ["PC-LAPS", "PC-ALT"]) assert.match(ready[h].uninstallReason, /2.7.0/);
+    assert.equal(g.data.agentsSeenThisMonth, 3);
 
     assert.equal((await call("POST", `/api/customers/${customerId}/decommission/uninstall`, { confirm: "falsch", agent: true })).status, 400);
     const u = await call("POST", `/api/customers/${customerId}/decommission/uninstall`, { confirm: "Kunde Abbau GmbH", mesh: true, agent: true });
@@ -225,11 +228,17 @@ if (!enabled) {
     const laps = u.data.results.find((x) => x.agentId === agentId);
     assert.equal(laps.mesh.ok, true, "REMOTE_UNINSTALL für das Gerät mit Fernsteuerung");
     assert.equal(laps.agent.ok, false);
-    assert.match(laps.agent.error, /zu alt/);
+    assert.match(laps.agent.error, /2.7.0/);
+    const neu = u.data.results.find((x) => x.agentId === agentNewId);
+    assert.equal(neu.agent.ok, true, "UNINSTALL_AGENT für den 2.7-Agenten angelegt");
     const old = u.data.results.find((x) => x.agentId === agentOldId);
     assert.equal(old.mesh, null, "ohne Fernsteuerung nichts zu entfernen");
     const cmds = (await db.pool.query(`SELECT type, source FROM rmm_commands WHERE customer_id = $1`, [customerId])).rows;
-    assert.deepEqual(cmds.map((c) => [c.type, c.source]), [["REMOTE_UNINSTALL", "offboarding"]]);
+    assert.deepEqual(cmds.map((c) => c.type).sort(), ["REMOTE_UNINSTALL", "UNINSTALL_AGENT"]);
+    const un = (await db.pool.query(`SELECT params FROM rmm_commands WHERE type = 'UNINSTALL_AGENT'`)).rows[0];
+    assert.deepEqual(un.params, { hostname: "PC-NEU" }, "derselbe Befehl wie am einzelnen Gerät");
+    const again = await call("POST", `/api/customers/${customerId}/decommission/uninstall`, { confirm: "Kunde Abbau GmbH", mesh: false, agent: true });
+    assert.match(again.data.results.find((x) => x.agentId === agentNewId).agent.error, /bereits angefordert/);
 
     const s = await call("POST", `/api/customers/${customerId}/decommission/steps/export`, { done: true, note: "ZIP per Mail" });
     assert.equal(s.status, 200);
