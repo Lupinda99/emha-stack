@@ -34,8 +34,10 @@ const DEMO_USERS = [
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 
-function step(title, description, role, required, estimate_minutes) {
-  return { title, description, role, required: required ? 1 : 0, estimate_minutes };
+// extra: optionale Formularfelder je Schritt (Tiefe-Runde runbooks-tiefe, R4) — in der Demo nie
+// Pflicht, damit die vorbereiteten, schon abgehakten Schritte stimmig bleiben.
+function step(title, description, role, required, estimate_minutes, extra = null) {
+  return { title, description, role, required: required ? 1 : 0, estimate_minutes, ...(extra || {}) };
 }
 
 function demoTemplates() {
@@ -48,9 +50,16 @@ function demoTemplates() {
         step("Stammdaten vom Kunden einholen", "Vor- und Nachname, Abteilung, Vorgesetzter, Eintrittsdatum, Standort und Telefonbedarf per Ticket bestätigen lassen.", "Service Desk", true, 15),
         step("AD-Benutzerkonto anlegen", "Konto nach Namensschema vorname.nachname im Container der Abteilung anlegen, Ablaufdatum nur bei befristeten Verträgen setzen.", "Systemadministration", true, 10),
         step("Gruppen und Dateifreigaben zuweisen", "Abteilungsgruppen aus der Berechtigungsmatrix übernehmen; keine Einzelberechtigungen auf Ordner vergeben.", "Systemadministration", true, 15),
-        step("M365-Lizenz zuweisen und Postfach prüfen", "Lizenz Business Standard zuweisen, Postfach nach der Synchronisation prüfen, Abwesenheitsassistent leer.", "Systemadministration", true, 10),
+        step("M365-Lizenz zuweisen und Postfach prüfen", "Lizenz Business Standard zuweisen, Postfach nach der Synchronisation prüfen, Abwesenheitsassistent leer.", "Systemadministration", true, 10, {
+          fields: [{ key: "lizenz", label: "Lizenz", type: "select", required: false, options: ["Business Basic", "Business Standard", "Business Premium"] }],
+        }),
         step("Telefon und Rufnummer einrichten", "Nebenstelle in der Telefonanlage anlegen, Tischtelefon oder Softphone provisionieren, Rufnummer im Kundenverzeichnis eintragen.", "Telefonie", false, 20),
-        step("Notebook vorbereiten", "Gerät aus dem Lager nehmen, per Autopilot-Profil der Abteilung aufsetzen, Seriennummer in der Dokumentation erfassen.", "Technik", true, 60),
+        step("Notebook vorbereiten", "Gerät aus dem Lager nehmen, per Autopilot-Profil der Abteilung aufsetzen, Seriennummer in der Dokumentation erfassen.", "Technik", true, 60, {
+          fields: [
+            { key: "seriennummer", label: "Seriennummer", type: "text", required: false },
+            { key: "uebergabeprotokoll", label: "Übergabeprotokoll (Foto/PDF)", type: "file", required: false },
+          ],
+        }),
         step("VPN-Zugang und MFA einrichten", "VPN-Profil zuweisen, Authenticator-App beim Übergabetermin gemeinsam registrieren.", "Systemadministration", true, 15),
         step("Fachanwendungen freischalten", "Zugänge zu ERP und Branchensoftware laut Abteilungsprofil beantragen bzw. anlegen.", "Fachanwendungen", false, 20),
         step("Zugangskarte und Schlüssel ausgeben", "Zugangskarte im Zutrittssystem anlegen, Kartennummer im Übergabeprotokoll notieren.", "Kunde / Verwaltung", false, 10),
@@ -244,8 +253,8 @@ function run({ dryRun = false } = {}) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Demo-Seed', ?, ?, ?)`
   );
   const insertStep = db.prepare(
-    `INSERT INTO run_steps (run_id, position, title, description, role, required, estimate_minutes, done, done_by, done_at, skipped, skip_reason, note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO run_steps (run_id, position, title, description, role, required, estimate_minutes, done, done_by, done_at, skipped, skip_reason, note, fields_json, condition_json, role_group)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   const tx = db.transaction(() => {
@@ -317,7 +326,8 @@ function run({ dryRun = false } = {}) {
         insertStep.run(
           info.lastInsertRowid, pos, s.title, s.description || "", s.role || "", s.required ? 1 : 0, s.estimate_minutes == null ? null : s.estimate_minutes,
           d ? 1 : 0, d ? d[0] : sk ? sk[0] : null, d ? d[1] : sk ? sk[1] : null,
-          sk ? 1 : 0, sk ? sk[2] : null, note
+          sk ? 1 : 0, sk ? sk[2] : null, note,
+          JSON.stringify(Array.isArray(s.fields) ? s.fields : []), s.condition ? JSON.stringify(s.condition) : null, s.role_group || ""
         );
       });
     }

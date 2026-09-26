@@ -284,7 +284,7 @@ async function render() {
             const r = await api(`/api/runs/${id}`).catch(() => null);
             if (isStale(gen)) return;
             if (r && (r.status === "offen" || r.status === "in_arbeit")) {
-              const firstOpen = r.steps.findIndex((s) => !s.done && !s.skipped);
+              const firstOpen = r.steps.findIndex((s) => !s.done && !s.skipped && !s.hidden);
               navigate(`#/runs/${id}/step/${firstOpen >= 0 ? firstOpen + 1 : 1}`);
               return;
             }
@@ -344,13 +344,16 @@ async function render() {
 }
 
 // --- Gemeinsame Tabelle der Durchläufe ---------------------------------------------------------
-function runsTableHtml(runs, { showAssignee = true } = {}) {
+// selectable: erste Spalte mit Ankreuzfeld für Massenaktionen (R6); selected = Set der IDs.
+function runsTableHtml(runs, { showAssignee = true, selectable = false, selected = null } = {}) {
+  const allChecked = selectable && runs.length > 0 && runs.every((r) => selected.has(r.id));
   return `<div class="table-wrap"><table class="data-table">
     <caption class="sr-only">Durchläufe</caption>
-    <thead><tr><th scope="col">Titel</th><th scope="col">Vorlage</th><th scope="col">Kunde</th>${showAssignee ? '<th scope="col">Zuständig</th>' : ""}<th scope="col">Fällig</th><th scope="col">Fortschritt</th><th scope="col">Status</th></tr></thead>
+    <thead><tr>${selectable ? `<th scope="col" class="col-select"><label class="check"><input type="checkbox" id="runs-select-all" ${allChecked ? "checked" : ""}><span class="sr-only">Alle angezeigten auswählen</span></label></th>` : ""}<th scope="col">Titel</th><th scope="col">Vorlage</th><th scope="col">Kunde</th>${showAssignee ? '<th scope="col">Zuständig</th>' : ""}<th scope="col">Fällig</th><th scope="col">Fortschritt</th><th scope="col">Status</th></tr></thead>
     <tbody>${runs
       .map(
         (r) => `<tr data-id="${r.id}">
+      ${selectable ? `<td class="col-select"><label class="check"><input type="checkbox" class="run-select" data-id="${r.id}" ${selected.has(r.id) ? "checked" : ""}><span class="sr-only">${escapeHtml(r.title)} auswählen</span></label></td>` : ""}
       <td><a class="row-link" href="#/runs/${r.id}">${escapeHtml(r.title)}</a>${r.subject ? `<span class="row-sub">${escapeHtml(r.subject)}</span>` : ""}</td>
       <td>${escapeHtml(r.templateName || "—")} <span class="muted">v${r.templateVersion}</span></td>
       <td>${escapeHtml(r.customerName || "—")}</td>
@@ -381,6 +384,10 @@ async function renderOverview() {
     document.getElementById("ov-first-template").addEventListener("click", () => navigate("#/templates/new"));
     return;
   }
+  // Die Übersicht zeigt höchstens 50 Zeilen je Liste; der Rest steckt hinter „Alle anzeigen“.
+  const moreLink = (shown, all, filter) => (all > shown ? `<a href="#/runs" class="ov-more" data-filter="${filter}">Alle ${all} anzeigen</a>` : "");
+  const overdueTotal = dash.overdueTotal ?? dash.overdue.length;
+  const mineTotal = dash.mineTotal ?? dash.mine.length;
 
   view.innerHTML = `
     <ul class="kpi-grid" aria-label="Kennzahlen">
@@ -391,13 +398,15 @@ async function renderOverview() {
     </ul>
 
     <section class="card" style="margin-top:var(--space-5);">
-      <div class="card-head"><h2>Überfällig</h2><span class="muted">${dash.overdue.length} ${dash.overdue.length === 1 ? "Durchlauf" : "Durchläufe"}</span></div>
+      <div class="card-head"><h2>Überfällig</h2><span class="muted">${overdueTotal} ${overdueTotal === 1 ? "Durchlauf" : "Durchläufe"}</span></div>
       ${dash.overdue.length ? runsTableHtml(dash.overdue) : `<p class="muted">Kein Durchlauf ist überfällig.</p>`}
+      ${moreLink(dash.overdue.length, overdueTotal, "overdue")}
     </section>
 
     <section class="card" style="margin-top:var(--space-5);">
       <div class="card-head"><h2>Meine Durchläufe</h2><button class="btn btn-primary btn-sm" id="ov-new-run" data-perm="runbooks.ausfuehren">+ Durchlauf</button></div>
       ${dash.mine.length ? runsTableHtml(dash.mine, { showAssignee: false }) : `<p class="muted">Kein offener Durchlauf ist ${escapeHtml(me.name || "dir")} zugewiesen.</p>`}
+      ${moreLink(dash.mine.length, mineTotal, "mine")}
     </section>
 
     <section class="card" style="margin-top:var(--space-5);">
@@ -411,11 +420,12 @@ async function renderOverview() {
         : `<p class="muted">Keine offenen Durchläufe.</p>`}
     </section>
   `;
-  view.querySelectorAll(".kpi[data-filter]").forEach((a) =>
+  view.querySelectorAll(".kpi[data-filter], .ov-more[data-filter]").forEach((a) =>
     a.addEventListener("click", (e) => {
       e.preventDefault();
       const f = a.dataset.filter;
-      runsFilter = { ...emptyRunsFilter(), status: f === "overdue" ? "" : f, overdue: f === "overdue" };
+      if (f === "mine") runsFilter = { ...emptyRunsFilter(), assignee: me.username || "", status: "aktiv" };
+      else runsFilter = { ...emptyRunsFilter(), status: f === "overdue" ? "" : f, overdue: f === "overdue" };
       navigate("#/runs");
     })
   );
@@ -423,14 +433,24 @@ async function renderOverview() {
 }
 
 // --- Durchläufe --------------------------------------------------------------------------------
+// Liste in SQL (R6): der Server filtert, sortiert und liefert seitenweise; „Mehr laden“ hängt die
+// nächste Seite an. Auswahl für Massenaktionen bleibt über „Mehr laden“ hinweg bestehen und wird
+// bei jedem Filterwechsel geleert.
 function emptyRunsFilter() {
-  return { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "" };
+  return { status: "", overdue: false, customerId: "", assignee: "", templateId: "", q: "", sort: "status" };
 }
 let runsFilter = emptyRunsFilter();
+let runsSelected = new Set();
+const RUNS_SORTS = [
+  { value: "status", label: "Sortierung: Status" },
+  { value: "due", label: "Sortierung: Fälligkeit" },
+  { value: "created", label: "Sortierung: neueste zuerst" },
+  { value: "completed", label: "Sortierung: zuletzt abgeschlossen" },
+  { value: "customer", label: "Sortierung: Kunde" },
+  { value: "title", label: "Sortierung: Titel" },
+];
 
-async function renderRuns() {
-  const gen = renderGen;
-  await Promise.all([loadCustomers(), loadUsers(), loadTemplates(true)]);
+function runsParams(extra = {}) {
   const params = new URLSearchParams();
   if (runsFilter.status) params.set("status", runsFilter.status);
   if (runsFilter.overdue) params.set("overdue", "true");
@@ -438,31 +458,47 @@ async function renderRuns() {
   if (runsFilter.assignee) params.set("assignee", runsFilter.assignee);
   if (runsFilter.templateId) params.set("templateId", runsFilter.templateId);
   if (runsFilter.q) params.set("q", runsFilter.q);
-  const data = await api(`/api/runs${params.toString() ? "?" + params : ""}`);
+  if (runsFilter.sort && runsFilter.sort !== "status") params.set("sort", runsFilter.sort);
+  for (const [k, v] of Object.entries(extra)) params.set(k, String(v));
+  return params;
+}
+
+async function renderRuns() {
+  const gen = renderGen;
+  await Promise.all([loadCustomers(), loadUsers(), loadTemplates(true)]);
+  const data = await api(`/api/runs?${runsParams()}`);
   if (isStale(gen)) return;
-  const anyFilter = Object.values(runsFilter).some((v) => v);
+  let runs = data.runs;
+  let total = data.total ?? runs.length;
+  const anyFilter = ["status", "overdue", "customerId", "assignee", "templateId", "q"].some((k) => runsFilter[k]);
+  const mayBulk = can("runbooks.ausfuehren");
+  runsSelected = new Set([...runsSelected].filter((id) => runs.some((r) => r.id === id)));
 
   view.innerHTML = `
     <div class="toolbar no-print" style="margin-bottom:var(--space-4);">
       <label class="sr-only" for="f-status">Status</label>
       <select id="f-status" style="max-width:160px;">${selectOptions(
-        [{ value: "offen", label: "Offen" }, { value: "in_arbeit", label: "In Arbeit" }, { value: "erledigt", label: "Erledigt" }, { value: "abgebrochen", label: "Abgebrochen" }],
+        [{ value: "aktiv", label: "Offen + In Arbeit" }, { value: "offen", label: "Offen" }, { value: "in_arbeit", label: "In Arbeit" }, { value: "erledigt", label: "Erledigt" }, { value: "abgebrochen", label: "Abgebrochen" }],
         runsFilter.status,
         { emptyLabel: "Alle Status" }
       )}</select>
       <label class="sr-only" for="f-customer">Kunde</label>
       <select id="f-customer" style="max-width:200px;">${selectOptions(activeCustomers().map((c) => ({ value: c.id, label: c.name })), runsFilter.customerId, { emptyLabel: "Alle Kunden" })}</select>
       <label class="sr-only" for="f-assignee">Zuständig</label>
-      <select id="f-assignee" style="max-width:200px;">${selectOptions(usersCache.map((u) => ({ value: u.username, label: u.name || u.username })), runsFilter.assignee, { emptyLabel: "Alle Zuständigen" })}</select>
+      <select id="f-assignee" style="max-width:200px;">${selectOptions([{ value: "none", label: "Nicht zugewiesen" }, ...usersCache.map((u) => ({ value: u.username, label: u.name || u.username }))], runsFilter.assignee, { emptyLabel: "Alle Zuständigen" })}</select>
       <label class="sr-only" for="f-template">Vorlage</label>
       <select id="f-template" style="max-width:200px;">${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), runsFilter.templateId, { emptyLabel: "Alle Vorlagen" })}</select>
       <label class="sr-only" for="f-q">Suche</label>
       <input id="f-q" type="search" placeholder="Suche …" value="${escapeHtml(runsFilter.q)}" style="max-width:200px;">
       <button type="button" class="chip" id="f-overdue" aria-pressed="${runsFilter.overdue}">! Überfällig</button>
+      <label class="sr-only" for="f-sort">Sortierung</label>
+      <select id="f-sort" style="max-width:220px;">${selectOptions(RUNS_SORTS, runsFilter.sort || "status")}</select>
       <span class="spacer"></span>
       ${anyFilter ? `<button class="btn btn-ghost btn-sm" id="f-reset">Filter zurücksetzen</button>` : ""}
+      <a class="btn btn-ghost" id="runs-export" href="/api/runs/export.csv?${runsParams()}" download>CSV exportieren</a>
       <button class="btn btn-primary" id="add-run-btn" data-perm="runbooks.ausfuehren">+ Durchlauf</button>
     </div>
+    <div id="runs-bulk" class="bulk-bar no-print" hidden></div>
     <div id="runs-body"></div>
   `;
   const onFilter = () => {
@@ -471,9 +507,11 @@ async function renderRuns() {
     runsFilter.assignee = document.getElementById("f-assignee").value;
     runsFilter.templateId = document.getElementById("f-template").value;
     runsFilter.q = document.getElementById("f-q").value.trim();
+    runsFilter.sort = document.getElementById("f-sort").value;
+    runsSelected = new Set();
     renderRuns();
   };
-  ["f-status", "f-customer", "f-assignee", "f-template"].forEach((id) => document.getElementById(id).addEventListener("change", onFilter));
+  ["f-status", "f-customer", "f-assignee", "f-template", "f-sort"].forEach((id) => document.getElementById(id).addEventListener("change", onFilter));
   let qTimer = null;
   document.getElementById("f-q").addEventListener("input", () => {
     clearTimeout(qTimer);
@@ -481,26 +519,135 @@ async function renderRuns() {
   });
   document.getElementById("f-overdue").addEventListener("click", () => {
     runsFilter.overdue = !runsFilter.overdue;
+    runsSelected = new Set();
     renderRuns();
   });
   const resetFilter = () => {
     runsFilter = emptyRunsFilter();
+    runsSelected = new Set();
     renderRuns();
   };
   document.getElementById("f-reset")?.addEventListener("click", resetFilter);
   document.getElementById("add-run-btn").addEventListener("click", () => openNewRunDialog());
 
   const body = document.getElementById("runs-body");
-  if (data.runs.length === 0) {
+  if (runs.length === 0) {
     body.innerHTML = anyFilter
       ? `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Durchlauf passt zu den gewählten Filtern.</p><button class="btn btn-ghost" id="empty-reset">Filter zurücksetzen</button></div>`
       : `<div class="empty-state"><h2>Noch keine Durchläufe</h2><p>Ein Durchlauf ist eine Checkliste aus einer Vorlage für einen konkreten Fall — etwa das Onboarding einer bestimmten Person bei einem Kunden. Jeder erledigte Schritt wird mit Name und Zeitpunkt festgehalten.</p><button class="btn btn-primary" id="empty-new-run" data-perm="runbooks.ausfuehren">Ersten Durchlauf anlegen</button></div>`;
     document.getElementById("empty-reset")?.addEventListener("click", resetFilter);
     document.getElementById("empty-new-run")?.addEventListener("click", () => openNewRunDialog());
+    document.getElementById("runs-export").hidden = true;
     return;
   }
-  body.innerHTML = runsTableHtml(data.runs);
-  applyProgressWidths(body);
+
+  const drawTable = () => {
+    body.innerHTML = `${runsTableHtml(runs, { selectable: mayBulk, selected: runsSelected })}
+      <div class="list-foot no-print"><span class="muted" aria-live="polite">${runs.length} von ${total} ${total === 1 ? "Durchlauf" : "Durchläufen"}</span>
+      ${runs.length < total ? `<button type="button" class="btn btn-ghost" id="runs-more">Mehr laden</button>` : ""}</div>`;
+    applyProgressWidths(body);
+    body.querySelectorAll(".run-select").forEach((cb) =>
+      cb.addEventListener("change", () => {
+        const id = Number(cb.dataset.id);
+        if (cb.checked) runsSelected.add(id);
+        else runsSelected.delete(id);
+        const all = document.getElementById("runs-select-all");
+        if (all) all.checked = runs.every((r) => runsSelected.has(r.id));
+        drawBulkBar();
+      })
+    );
+    document.getElementById("runs-select-all")?.addEventListener("change", (e) => {
+      for (const r of runs) {
+        if (e.target.checked) runsSelected.add(r.id);
+        else runsSelected.delete(r.id);
+      }
+      body.querySelectorAll(".run-select").forEach((cb) => (cb.checked = e.target.checked));
+      drawBulkBar();
+    });
+    document.getElementById("runs-more")?.addEventListener("click", async (e) => {
+      e.target.disabled = true;
+      try {
+        const next = await api(`/api/runs?${runsParams({ offset: runs.length })}`);
+        if (isStale(gen)) return;
+        runs = runs.concat(next.runs.filter((r) => !runs.some((x) => x.id === r.id)));
+        total = next.total ?? total;
+        drawTable();
+        drawBulkBar();
+      } catch (err) {
+        e.target.disabled = false;
+        stackDialog.error(err.message);
+      }
+    });
+  };
+
+  // Massenaktionen (R6): zuweisen, Frist setzen, abbrechen (mit Grund). Das Ergebnis meldet je
+  // Durchlauf, was nicht ging (z. B. abgeschlossen ohne Recht zum Ändern).
+  const drawBulkBar = () => {
+    const bar = document.getElementById("runs-bulk");
+    const n = runsSelected.size;
+    bar.hidden = n === 0;
+    if (!n) {
+      bar.innerHTML = "";
+      return;
+    }
+    bar.innerHTML = `<span class="bulk-count"><strong>${n}</strong> ausgewählt</span>
+      <label class="sr-only" for="bulk-assignee">Zuständig setzen</label>
+      <select id="bulk-assignee" style="max-width:220px;">${selectOptions(usersCache.map((u) => ({ value: u.username, label: u.name || u.username })), "", { emptyLabel: "Zuständig setzen …" })}<option value="__none">— Zuweisung entfernen —</option></select>
+      <label class="sr-only" for="bulk-due">Frist setzen</label>
+      <input id="bulk-due" type="date" title="Frist setzen">
+      <button type="button" class="btn btn-ghost btn-sm" id="bulk-due-apply">Frist setzen</button>
+      <button type="button" class="btn btn-danger btn-sm" id="bulk-cancel">Abbrechen …</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="bulk-clear">Auswahl aufheben</button>`;
+    const runBulk = async (body) => {
+      try {
+        const r = await api("/api/runs/bulk", { method: "POST", body: { ids: [...runsSelected], ...body } });
+        const failed = r.results.filter((x) => !x.ok);
+        runsSelected = new Set();
+        if (failed.length) {
+          const titles = new Map(runs.map((x) => [x.id, x.title]));
+          await stackDialog.warn(`${r.changed} geändert, ${failed.length} nicht geändert:\n${failed.map((f) => `„${titles.get(f.id) || `#${f.id}`}“: ${f.error}`).join("\n")}`);
+        } else {
+          stackDialog.notice(`${r.changed} ${r.changed === 1 ? "Durchlauf" : "Durchläufe"} geändert.`);
+        }
+        renderRuns();
+      } catch (err) {
+        stackDialog.error(err.message);
+      }
+    };
+    bar.querySelector("#bulk-assignee").addEventListener("change", async (e) => {
+      const v = e.target.value;
+      if (!v) return;
+      const assignee = v === "__none" ? "" : v;
+      const label = assignee ? e.target.selectedOptions[0].textContent : "niemandem";
+      if (!(await stackDialog.confirm(`${n} ${n === 1 ? "Durchlauf" : "Durchläufe"} ${label} zuweisen?`, { title: "Zuständig setzen", confirmLabel: "Zuweisen" }))) {
+        e.target.value = "";
+        return;
+      }
+      runBulk({ action: "assign", assignee });
+    });
+    bar.querySelector("#bulk-due-apply").addEventListener("click", async () => {
+      const day = bar.querySelector("#bulk-due").value;
+      const text = day ? `Frist für ${n} ${n === 1 ? "Durchlauf" : "Durchläufe"} auf ${fmtDay(dayToDueAt(day))} setzen?` : `Frist bei ${n} ${n === 1 ? "Durchlauf" : "Durchläufen"} entfernen?`;
+      if (!(await stackDialog.confirm(text, { title: "Frist setzen", confirmLabel: day ? "Frist setzen" : "Frist entfernen" }))) return;
+      runBulk({ action: "due", dueAt: dayToDueAt(day) });
+    });
+    bar.querySelector("#bulk-cancel").addEventListener("click", async () => {
+      const reason = await stackDialog.prompt(`${n} ${n === 1 ? "Durchlauf" : "Durchläufe"} abbrechen? Erledigte bleiben unverändert. Bitte kurz begründen (mindestens 5 Zeichen) — die Begründung steht im Verlauf und im verknüpften Ticket.`, { title: "Durchläufe abbrechen", confirmLabel: "Abbrechen bestätigen", value: "" });
+      if (reason == null) return;
+      if (String(reason).trim().length < 5) {
+        await stackDialog.warn("Die Begründung braucht mindestens 5 Zeichen — nichts wurde abgebrochen.");
+        return;
+      }
+      runBulk({ action: "cancel", reason: String(reason).trim() });
+    });
+    bar.querySelector("#bulk-clear").addEventListener("click", () => {
+      runsSelected = new Set();
+      drawTable();
+      drawBulkBar();
+    });
+  };
+  drawTable();
+  drawBulkBar();
 }
 
 async function openNewRunDialog(preset = {}) {
@@ -624,7 +771,9 @@ async function renderRunWorkMode(id, stepNumber) {
   }
   const idx = Math.max(0, Math.min((stepNumber || 1) - 1, total - 1));
   const step = steps[idx];
-  const locked = run.status === "abgebrochen" || !mayWorkOn(run);
+  const runLocked = run.status === "abgebrochen" || !mayWorkOn(run);
+  // Gruppe je Schritt und „entfällt“ (R8) sperren nur diesen Schritt.
+  const locked = stepLocked(step, runLocked) || step.hidden;
 
   view.innerHTML = `
     <div class="no-print work-mode">
@@ -639,15 +788,18 @@ async function renderRunWorkMode(id, stepNumber) {
         <div class="step-title-row">
           <span class="step-num">${step.position}.</span>
           <h3 class="step-title">${escapeHtml(step.title)}</h3>
-          ${step.required ? `<span class="badge badge-info">Pflicht</span>` : `<span class="badge">optional</span>`}
+          ${step.hidden ? `<span class="badge">– entfällt</span>` : step.required ? `<span class="badge badge-info">Pflicht</span>` : `<span class="badge">optional</span>`}
           ${step.skipped ? `<span class="badge badge-warn">→ übersprungen</span>` : ""}
           ${step.done ? `<span class="badge badge-ok">✓ erledigt</span>` : ""}
         </div>
         <div class="step-meta">
           ${step.role ? `<span>Rolle: ${escapeHtml(step.role)}</span>` : ""}
           ${step.estimateMinutes ? `<span>ca. ${fmtMinutes(step.estimateMinutes)}</span>` : ""}
+          ${stepExtraMetaHtml(step)}
         </div>
+        ${step.hidden ? `<p class="muted step-hidden-note">Dieser Schritt entfällt, weil seine Bedingung nicht erfüllt ist — einfach weiter zum nächsten.</p>` : ""}
         ${step.description ? `<p class="step-desc-full">${escapeHtml(step.description)}</p>` : ""}
+        ${stepFieldsHtml(run, step, runLocked)}
         ${stepProofHtml(step)}
         <div class="field" style="margin-top:var(--space-3);">
           <label for="wm-note">Notiz / Nachweis</label>
@@ -669,7 +821,7 @@ async function renderRunWorkMode(id, stepNumber) {
       <section class="card work-extra" style="margin-top:var(--space-4);">
         <dl class="facts">
           <div class="fact"><dt>Zugangsdaten/Dokumente</dt><dd>${run.customerCentralId ? `<a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId)}" target="_blank" rel="noopener">Kundenakte in doku öffnen</a>` : "—"}</dd></div>
-          <div class="fact"><dt>Verknüpftes Ticket</dt><dd><input id="wm-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""}>${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
+          <div class="fact"><dt>Verknüpftes Ticket</dt><dd><input id="wm-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${runLocked ? "disabled" : ""}>${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
         </dl>
       </section>
       <p class="work-link"><a href="#/runs/${id}">Alle Schritte (Listenansicht)</a></p>
@@ -677,6 +829,7 @@ async function renderRunWorkMode(id, stepNumber) {
   `;
   applyProgressWidths(view);
   wireWorkMode(run, step, idx, total, locked);
+  wireStepFields(run, view, () => renderRunWorkMode(run.id, idx + 1), (msg) => { document.getElementById("wm-error").textContent = msg; });
 }
 
 function wireWorkMode(run, step, idx, total, locked) {
@@ -814,6 +967,7 @@ async function renderRunDetail(id, { focusId } = {}) {
           <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} style="max-width:260px;">${assigneeOptions(run.assignee, run.assigneeGroup)}</select>${run.assigneeGroup ? `<span class="hint">Gruppe ${escapeHtml(run.assigneeGroup)}${run.assignee ? " — von einer Person übernommen" : " — jede Person der Gruppe kann übernehmen"}</span>` : ""}</dd></div>
           <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} style="max-width:200px;"> ${run.overdue ? `<span class="status-warn">! überfällig</span>` : ""}</dd></div>
           <div class="fact"><dt>Ticket</dt><dd><input id="rd-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""} style="max-width:260px;">${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
+          ${run.ticketId ? ticketFeedbackFactHtml(run, report, locked) : ""}
           ${run.deviceKey ? `<div class="fact"><dt>Gerät</dt><dd><a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId || "")}&device=${escapeHtml(run.deviceKey)}#/geraet" target="_blank" rel="noopener">${escapeHtml(run.deviceName || run.deviceKey)}</a></dd></div>` : ""}
           <div class="fact"><dt>Zugangsdaten/Dokumente</dt><dd>${run.customerCentralId ? `<a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId)}" target="_blank" rel="noopener">Kundenakte in doku öffnen</a>` : "—"}</dd></div>
           <div class="fact"><dt>Angelegt</dt><dd>${fmtDate(run.createdAt)} von ${escapeHtml(run.createdBy || "—")}</dd></div>
@@ -837,7 +991,7 @@ async function renderRunDetail(id, { focusId } = {}) {
       <section class="card" style="margin-top:var(--space-5);">
         <div class="card-head"><h2>Schritte</h2><span class="muted">${escapeHtml(run.progress.label)} abgeschlossen</span></div>
         <ol class="step-list" id="step-list">
-          ${run.steps.map((s) => stepItemHtml(s, locked)).join("")}
+          ${run.steps.map((s) => stepItemHtml(run, s, locked)).join("")}
         </ol>
       </section>
 
@@ -853,6 +1007,7 @@ async function renderRunDetail(id, { focusId } = {}) {
   applyProgressWidths(view);
   wireRunDetail(run);
   wireRunPortal(run);
+  wireStepFields(run, view, (focusId) => renderRunDetail(run.id, { focusId }), (msg) => { document.getElementById("rd-error").textContent = msg; });
   if (focusId) document.getElementById(focusId)?.focus();
 }
 
@@ -878,6 +1033,23 @@ function wireRunPortal(run) {
       box.disabled = false;
     }
   });
+}
+
+// Rückkanal ins Ticket (R3): was der Durchlauf dem Ticket gemeldet hat und ob er beim Abschluss den
+// Ticket-Status setzt. Status nie nur per Farbe: Zeichen + Wort.
+const FEEDBACK_MARK = { zugestellt: "✓", ausstehend: "…", fehlgeschlagen: "!" };
+function ticketFeedbackFactHtml(run, report, locked) {
+  const list = report.ticketFeedback || [];
+  const items = list.length
+    ? `<ul class="feedback-list">${list
+        .map((f) => `<li><span class="${f.state === "fehlgeschlagen" ? "status-warn" : f.state === "zugestellt" ? "status-ok" : ""}">${FEEDBACK_MARK[f.state] || ""} ${escapeHtml(f.label)} — ${escapeHtml(f.state)}</span> <span class="muted">${fmtDate(f.deliveredAt || f.failedAt || f.createdAt)}${f.error && f.state !== "zugestellt" ? ` · ${escapeHtml(f.error)}` : ""}</span></li>`)
+        .join("")}</ul>`
+    : `<span class="hint">${report.ticketFeedbackEnabled ? "Noch keine Rückmeldung — Beginn, Abschluss und Abbruch erscheinen als interner Kommentar im Ticket." : "Rückkanal ins Ticket ist nicht eingerichtet (TICKETS_RUNBOOKS_SECRET fehlt)."}</span>`;
+  return `<div class="fact"><dt>Bei Abschluss</dt><dd><label class="sr-only" for="rd-close-status">Ticket-Status bei Abschluss</label><select id="rd-close-status" ${locked ? "disabled" : ""} style="max-width:260px;">${selectOptions(
+    [{ value: "", label: "Ticket-Status nicht ändern" }, { value: "geloest", label: "Ticket auf „gelöst“ setzen" }, { value: "geschlossen", label: "Ticket auf „geschlossen“ setzen" }],
+    run.ticketStatusOnComplete || ""
+  )}</select></dd></div>
+  <div class="fact"><dt>Rückmeldungen ans Ticket</dt><dd>${items}</dd></div>`;
 }
 
 // Verlauf (R2): unveränderliches Ereignisprotokoll des Durchlaufs, älteste zuerst.
@@ -947,8 +1119,126 @@ function stepToolButtonHtml(s, locked) {
   return `<button type="button" class="btn btn-ghost btn-sm step-skip" data-step="${s.id}" data-required="${s.required ? 1 : 0}">Überspringen …</button>`;
 }
 
-function stepItemHtml(s, locked) {
-  return `<li class="step-item ${stepStateClass(s)}" data-step="${s.id}">
+// Gruppe je Schritt (R8): nur Mitglieder und Administratoren dürfen ihn bearbeiten (Server prüft).
+function mayStep(s) {
+  return !s.roleGroup || me.isAdmin || (Array.isArray(me.groups) && me.groups.includes(s.roleGroup));
+}
+function stepLocked(s, locked) {
+  return locked || !mayStep(s);
+}
+
+// --- Formularfelder je Schritt (R4) --------------------------------------------------------------
+const FILE_ACCEPT = ".jpg,.jpeg,.png,.gif,.webp,.pdf,.txt,.log,.csv,.docx,.xlsx,.odt,.ods";
+function fmtBytes(n) {
+  if (!n) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
+function fieldControlHtml(run, s, f, disabled) {
+  const id = `sf-${s.id}-${f.key}`;
+  const dis = disabled ? "disabled" : "";
+  const data = `data-step="${s.id}" data-key="${escapeHtml(f.key)}" data-type="${f.type}"`;
+  const v = f.value;
+  let control;
+  if (f.type === "file") {
+    const files = s.files.filter((x) => x.fieldKey === f.key);
+    control = `<ul class="file-list">${files
+      .map(
+        (x) => `<li><a href="/api/runs/${run.id}/files/${x.id}" target="_blank" rel="noopener">${escapeHtml(x.filename)}</a> <span class="muted">${fmtBytes(x.size)}</span>${disabled || s.done ? "" : ` <button type="button" class="btn-icon step-file-remove" data-file="${x.id}" title="Datei entfernen" aria-label="Datei ${escapeHtml(x.filename)} entfernen">${ICON_TRASH}</button>`}</li>`
+      )
+      .join("")}</ul>${disabled ? "" : `<input id="${id}" type="file" class="step-file-input" ${data} accept="${FILE_ACCEPT}"><span class="hint">Bilder, PDF, Text/CSV, Office (docx/xlsx/odt/ods) bis 10 MB.</span>`}`;
+    if (disabled && !files.length) control = `<span class="muted">Keine Datei</span>`;
+  } else if (f.type === "bool") {
+    const cur = v === true ? "ja" : v === false ? "nein" : "";
+    control = `<select id="${id}" class="step-field-input" ${data} ${dis}>${selectOptions([{ value: "ja", label: "Ja" }, { value: "nein", label: "Nein" }], cur, { emptyLabel: "—" })}</select>`;
+  } else if (f.type === "select") {
+    control = `<select id="${id}" class="step-field-input" ${data} ${dis}>${selectOptions(f.options.map((o) => ({ value: o, label: o })), v ?? "", { emptyLabel: "— bitte wählen —" })}</select>`;
+  } else if (f.type === "date") {
+    control = `<input id="${id}" type="date" class="step-field-input" ${data} value="${escapeHtml(v ?? "")}" ${dis}>`;
+  } else if (f.type === "number") {
+    control = `<input id="${id}" type="number" step="any" inputmode="decimal" class="step-field-input" ${data} value="${escapeHtml(v ?? "")}" ${dis}>`;
+  } else {
+    control = `<input id="${id}" type="text" maxlength="1000" class="step-field-input" ${data} value="${escapeHtml(v ?? "")}" ${dis}>`;
+  }
+  const labelFor = f.type === "file" && disabled ? "" : ` for="${id}"`;
+  return `<div class="field step-field"><label${labelFor}>${escapeHtml(f.label)}${f.required ? ` <span class="req" aria-label="Pflichtfeld">*</span>` : ""}</label>${control}</div>`;
+}
+function stepFieldsHtml(run, s, locked) {
+  if (!s.fields || !s.fields.length) return "";
+  const disabled = stepLocked(s, locked) || s.hidden;
+  return `<div class="step-fields" data-step="${s.id}">${s.fields.map((f) => fieldControlHtml(run, s, f, disabled)).join("")}<span class="hint step-field-status" id="sf-status-${s.id}" aria-live="polite"></span></div>`;
+}
+// Werte speichern (Änderung = sofort), Dateien hochladen/entfernen. onChanged zeichnet neu, wenn
+// ein anderer Schritt von diesem Wert abhängt (Bedingung) oder eine Datei dazukam/wegfiel.
+function wireStepFields(run, scope, onChanged, onError) {
+  const dependsOn = (stepId) => {
+    const s = run.steps.find((x) => x.id === stepId);
+    return !!s && run.steps.some((x) => x.condition && Number(x.condition.step) === s.position);
+  };
+  scope.querySelectorAll(".step-field-input").forEach((el) =>
+    el.addEventListener("change", async () => {
+      const stepId = Number(el.dataset.step);
+      const status = document.getElementById(`sf-status-${stepId}`);
+      let value = el.value;
+      if (el.dataset.type === "bool") value = el.value === "" ? null : el.value === "ja";
+      try {
+        await api(`/api/runs/${run.id}/steps/${stepId}`, { method: "PATCH", body: { values: { [el.dataset.key]: value } } });
+        el.removeAttribute("aria-invalid");
+        if (dependsOn(stepId)) return onChanged(el.id);
+        if (status) {
+          status.textContent = "Gespeichert.";
+          setTimeout(() => (status.textContent = ""), 1500);
+        }
+      } catch (err) {
+        el.setAttribute("aria-invalid", "true");
+        if (status) status.textContent = err.message;
+        else onError(err.message);
+      }
+    })
+  );
+  scope.querySelectorAll(".step-file-input").forEach((el) =>
+    el.addEventListener("change", async () => {
+      const stepId = Number(el.dataset.step);
+      const status = document.getElementById(`sf-status-${stepId}`);
+      for (const file of [...el.files]) {
+        if (status) status.textContent = `„${file.name}“ wird hochgeladen …`;
+        const res = await fetch(`/api/runs/${run.id}/steps/${stepId}/files?field=${encodeURIComponent(el.dataset.key)}`, {
+          method: "POST",
+          headers: { "content-type": file.type || "application/octet-stream", "X-Filename": encodeURIComponent(file.name) },
+          body: file,
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          el.value = "";
+          if (status) status.textContent = data.error || `Fehler (${res.status})`;
+          else onError(data.error || `Fehler (${res.status})`);
+          return;
+        }
+      }
+      onChanged(el.id);
+    })
+  );
+  scope.querySelectorAll(".step-file-remove").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      if (!(await stackDialog.confirm("Datei aus dem Nachweis entfernen? Name und Prüfsumme bleiben im Verlauf erhalten.", { title: "Datei entfernen", confirmLabel: "Entfernen" }))) return;
+      try {
+        await api(`/api/runs/${run.id}/files/${btn.dataset.file}`, { method: "DELETE" });
+        onChanged();
+      } catch (err) {
+        onError(err.message);
+      }
+    })
+  );
+}
+function stepExtraMetaHtml(s) {
+  return `${s.roleGroup ? `<span>Nur Gruppe: ${escapeHtml(s.roleGroup)}${mayStep(s) ? "" : " (du gehörst nicht dazu)"}</span>` : ""}
+    ${s.conditionText ? `<span>${escapeHtml(s.conditionText)}</span>` : ""}`;
+}
+
+function stepItemHtml(run, s, runLocked) {
+  const locked = stepLocked(s, runLocked) || s.hidden;
+  return `<li class="step-item ${stepStateClass(s)}${s.hidden ? " is-hidden" : ""}" data-step="${s.id}">
     <div class="step-check-wrap">
       <input type="checkbox" class="step-check" id="step-${s.id}" data-step="${s.id}" ${s.done ? "checked" : ""} ${locked ? "disabled" : ""} aria-label="Schritt ${s.position} erledigt: ${escapeHtml(s.title)}">
     </div>
@@ -956,14 +1246,17 @@ function stepItemHtml(s, locked) {
       <div class="step-title-row">
         <span class="step-num">${s.position}.</span>
         <label class="step-title" for="step-${s.id}">${escapeHtml(s.title)}</label>
-        ${s.required ? `<span class="badge badge-info">Pflicht</span>` : `<span class="badge">optional</span>`}
+        ${s.hidden ? `<span class="badge">– entfällt</span>` : s.required ? `<span class="badge badge-info">Pflicht</span>` : `<span class="badge">optional</span>`}
         ${s.skipped ? `<span class="badge badge-warn">→ übersprungen</span>` : ""}
       </div>
       <div class="step-meta">
         ${s.role ? `<span>Rolle: ${escapeHtml(s.role)}</span>` : ""}
         ${s.estimateMinutes ? `<span>ca. ${fmtMinutes(s.estimateMinutes)}</span>` : ""}
+        ${stepExtraMetaHtml(s)}
       </div>
+      ${s.hidden ? `<p class="muted step-hidden-note">Dieser Schritt entfällt, weil seine Bedingung nicht erfüllt ist — er zählt nicht zum Fortschritt.</p>` : ""}
       ${s.description ? `<details class="step-desc"><summary>Beschreibung</summary><p>${escapeHtml(s.description)}</p></details>` : ""}
+      ${stepFieldsHtml(run, s, runLocked)}
       ${stepProofHtml(s)}
       <div class="step-tools">
         <div class="step-note field">
@@ -971,14 +1264,22 @@ function stepItemHtml(s, locked) {
           <textarea id="note-${s.id}" class="step-note-input" data-step="${s.id}" rows="1" maxlength="2000" placeholder="Notiz (z. B. Ticketnummer, Seriennummer)" ${locked ? "disabled" : ""}>${escapeHtml(s.note || "")}</textarea>
           <span class="step-note-status" id="note-status-${s.id}"></span>
         </div>
-        ${stepToolButtonHtml(s, locked)}
+        ${s.hidden ? "" : stepToolButtonHtml(s, locked)}
       </div>
     </div>
   </li>`;
 }
 
 // Schrittstatus im Nachweis (server: /api/runs/:id/report liefert erledigt|übersprungen|offen).
-const PRINT_STEP_STATUS = { erledigt: "✓ erledigt", übersprungen: "→ übersprungen", offen: "– offen" };
+const PRINT_STEP_STATUS = { erledigt: "✓ erledigt", übersprungen: "→ übersprungen", offen: "– offen", entfällt: "– entfällt" };
+// Formularwerte und Dateien (R4) als Zusatzzeile unter dem Schritt; Dateien mit Prüfsumme.
+function printValuesRow(s) {
+  const parts = [
+    ...(s.values || []).map((v) => `${escapeHtml(v.label)}: ${v.value ? escapeHtml(v.value) : "—"}`),
+    ...(s.files || []).map((f) => `${escapeHtml(f.field)}: ${escapeHtml(f.filename)} (SHA-256 ${escapeHtml(f.sha256.slice(0, 16))}…)`),
+  ];
+  return parts.length ? `<tr class="print-values"><td></td><td colspan="6">${parts.join(" · ")}</td></tr>` : "";
+}
 
 const SOURCE_LABELS = { manual: "von Hand angelegt", schedule: "Zeitplan", ticket: "aus Ticket" };
 function reportHtml(report) {
@@ -1007,7 +1308,7 @@ function reportHtml(report) {
       <thead><tr><th scope="col">Nr.</th><th scope="col">Schritt</th><th scope="col">Status</th><th scope="col">Wer</th><th scope="col">Wann</th><th scope="col">Notiz</th><th scope="col">Nachweis</th></tr></thead>
       <tbody>${report.steps
         .map(
-          (s) => `<tr><td>${s.position}</td><td>${escapeHtml(s.title)}${s.required ? " *" : ""}</td><td>${PRINT_STEP_STATUS[s.status] || PRINT_STEP_STATUS.offen}</td><td>${escapeHtml(s.by || "")}</td><td>${s.at ? fmtDate(s.at) : ""}</td><td>${escapeHtml(s.note || "")}</td><td class="print-proof">${escapeHtml(s.proofUrl || "")}</td></tr>`
+          (s) => `<tr><td>${s.position}</td><td>${escapeHtml(s.title)}${s.required ? " *" : ""}</td><td>${PRINT_STEP_STATUS[s.status] || PRINT_STEP_STATUS.offen}</td><td>${escapeHtml(s.by || "")}</td><td>${s.at ? fmtDate(s.at) : ""}</td><td>${escapeHtml(s.note || "")}</td><td class="print-proof">${escapeHtml(s.proofUrl || "")}</td></tr>${printValuesRow(s)}`
         )
         .join("")}</tbody>
     </table>
@@ -1084,6 +1385,9 @@ function wireRunDetail(run) {
   ticketEl.addEventListener("blur", async () => {
     if (ticketEl.value.trim() === (run.ticketRef || "")) return;
     if (await patchRun({ ticketRef: ticketEl.value })) renderRunDetail(run.id);
+  });
+  document.getElementById("rd-close-status")?.addEventListener("change", async (e) => {
+    if (await patchRun({ ticketStatusOnComplete: e.target.value })) renderRunDetail(run.id, { focusId: "rd-close-status" });
   });
   const notes = document.getElementById("rd-notes");
   notes.addEventListener("blur", async () => {
@@ -1244,7 +1548,7 @@ async function renderTemplates() {
 let editorSteps = [];
 
 function emptyStep() {
-  return { title: "", description: "", role: "", required: true, estimate_minutes: "" };
+  return { uid: ++stepUidSeq, title: "", description: "", role: "", required: true, estimate_minutes: "", fields: [], condition: null, role_group: "" };
 }
 
 // Serverfehler auf das Feld zurückführen, das ihn ausgelöst hat ("Schritt 3: …" bzw. "Name …").
@@ -1272,7 +1576,17 @@ async function renderTemplateEditor(id) {
   }
   await loadTemplates(true);
   if (isStale(gen)) return;
-  editorSteps = tpl ? tpl.steps.map((s) => ({ title: s.title, description: s.description || "", role: s.role || "", required: !!s.required, estimate_minutes: s.estimate_minutes ?? "" })) : [emptyStep()];
+  editorSteps = tpl
+    ? tpl.steps.map((s) => ({
+        title: s.title, description: s.description || "", role: s.role || "", required: !!s.required, estimate_minutes: s.estimate_minutes ?? "",
+        uid: ++stepUidSeq, fields: Array.isArray(s.fields) ? s.fields.map((f) => ({ ...f })) : [], condition: s.condition || null, role_group: s.role_group || "",
+      }))
+    : [emptyStep()];
+  // Bedingungen zeigen im Editor auf die uid des Schritts (überlebt Verschieben); gespeichert wird
+  // wieder die Schrittnummer (stepsForSave).
+  editorSteps.forEach((st) => {
+    if (st.condition) st.condition = { ref: editorSteps[st.condition.step - 1]?.uid, field: st.condition.field, equals: st.condition.equals };
+  });
   const readOnly = !!(tpl && tpl.archived) || !can("runbooks.vorlagen");
 
   view.innerHTML = `
@@ -1299,7 +1613,7 @@ async function renderTemplateEditor(id) {
       <h3>Schritte</h3>
       <div class="table-wrap"><table class="data-table steps-editor" id="steps-table">
         <caption class="sr-only">Schritte der Vorlage</caption>
-        <thead><tr><th scope="col" class="col-num">#</th><th scope="col" class="col-title">Titel *</th><th scope="col" class="col-desc">Beschreibung</th><th scope="col" class="col-role">Rolle</th><th scope="col" class="col-min">Minuten</th><th scope="col" class="col-req">Pflicht</th><th scope="col" class="col-tools"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <thead><tr><th scope="col" class="col-num">#</th><th scope="col" class="col-title">Titel *</th><th scope="col" class="col-desc">Beschreibung</th><th scope="col" class="col-role">Rolle</th><th scope="col" class="col-min">Minuten</th><th scope="col" class="col-req">Pflicht</th><th scope="col" class="col-logic">Felder &amp; Logik</th><th scope="col" class="col-tools"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody id="steps-body"></tbody>
       </table></div>
       ${readOnly ? "" : `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="step-add">${ICON_PLUS} Schritt hinzufügen</button><span class="editor-hint">Tastatur in einer Zeile: <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> verschieben, <kbd>Alt</kbd>+<kbd>Entf</kbd> entfernen, <kbd>Alt</kbd>+<kbd>N</kbd> Schritt darunter einfügen.</span></div>`}
@@ -1328,7 +1642,7 @@ async function renderTemplateEditor(id) {
       name: document.getElementById("tf-name").value,
       category: document.getElementById("tf-category").value,
       description: document.getElementById("tf-description").value,
-      steps: editorSteps.map((s) => ({ ...s, estimate_minutes: s.estimate_minutes === "" ? null : Number(s.estimate_minutes) })),
+      steps: stepsForSave(),
     };
     const submitBtn = ev.target.querySelector('button[type="submit"]');
     submitBtn.classList.add("is-busy");
@@ -1385,6 +1699,7 @@ function renderStepsTable(readOnly, { focus } = {}) {
       <td class="col-role"><label class="sr-only" for="st-role-${i}">Rolle Schritt ${i + 1}</label><input id="st-role-${i}" data-field="role" maxlength="60" value="${escapeHtml(s.role)}" ${dis}></td>
       <td class="col-min"><label class="sr-only" for="st-min-${i}">Minuten Schritt ${i + 1}</label><input id="st-min-${i}" data-field="estimate_minutes" type="number" min="0" max="100000" step="1" inputmode="numeric" value="${escapeHtml(String(s.estimate_minutes ?? ""))}" ${dis}></td>
       <td class="col-req"><label class="sr-only" for="st-req-${i}">Pflicht Schritt ${i + 1}</label><input id="st-req-${i}" data-field="required" type="checkbox" ${s.required ? "checked" : ""} ${dis}></td>
+      <td class="col-logic"><button type="button" class="btn btn-ghost btn-sm step-logic" data-index="${i}" aria-label="Felder und Logik für Schritt ${i + 1}">${escapeHtml(stepLogicSummary(s))}</button></td>
       <td class="col-tools">${readOnly ? "" : `
         <button type="button" class="btn-icon step-up" data-index="${i}" title="Nach oben" aria-label="Schritt ${i + 1} nach oben" ${i === 0 ? "disabled" : ""}>${ICON_UP}</button>
         <button type="button" class="btn-icon step-down" data-index="${i}" title="Nach unten" aria-label="Schritt ${i + 1} nach unten" ${i === editorSteps.length - 1 ? "disabled" : ""}>${ICON_DOWN}</button>
@@ -1392,7 +1707,10 @@ function renderStepsTable(readOnly, { focus } = {}) {
     </tr>`
     )
     .join("");
-  if (readOnly) return;
+  if (readOnly) {
+    body.querySelectorAll(".step-logic").forEach((b) => b.addEventListener("click", () => openStepLogicDialog(Number(b.dataset.index), true)));
+    return;
+  }
 
   body.querySelectorAll("input, textarea").forEach((el) => {
     const f = el.dataset.field;
@@ -1414,6 +1732,7 @@ function renderStepsTable(readOnly, { focus } = {}) {
   body.querySelectorAll(".step-up").forEach((b) => b.addEventListener("click", () => moveStep(Number(b.dataset.index), -1, null, "up")));
   body.querySelectorAll(".step-down").forEach((b) => b.addEventListener("click", () => moveStep(Number(b.dataset.index), 1, null, "down")));
   body.querySelectorAll(".step-remove").forEach((b) => b.addEventListener("click", () => removeStep(Number(b.dataset.index), null, "remove")));
+  body.querySelectorAll(".step-logic").forEach((b) => b.addEventListener("click", () => openStepLogicDialog(Number(b.dataset.index), false)));
 
   if (focus) {
     const row = body.querySelector(`tr[data-index="${focus.index}"]`);
@@ -1424,6 +1743,169 @@ function renderStepsTable(readOnly, { focus } = {}) {
     }
   }
 }
+// --- Felder & Logik je Vorlagenschritt (R4 + R8) --------------------------------------------------
+let stepUidSeq = 0;
+const FIELD_TYPE_OPTIONS = [
+  { value: "text", label: "Text" }, { value: "number", label: "Zahl" }, { value: "bool", label: "Ja/Nein" },
+  { value: "select", label: "Auswahl" }, { value: "date", label: "Datum" }, { value: "file", label: "Datei" },
+];
+function slugKey(label) {
+  const base = String(label || "").toLowerCase()
+    .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  return base || "feld";
+}
+function stepLogicSummary(s) {
+  const parts = [];
+  if (s.fields && s.fields.length) parts.push(`${s.fields.length} ${s.fields.length === 1 ? "Feld" : "Felder"}`);
+  if (s.condition && s.condition.ref) parts.push("Bedingung");
+  if (s.role_group) parts.push(`Gruppe ${s.role_group}`);
+  return parts.length ? parts.join(" · ") : "Hinzufügen …";
+}
+// Für das Speichern: uid-Verweise der Bedingungen zurück in Schrittnummern; eine Bedingung auf einen
+// entfernten Schritt fällt weg.
+function stepsForSave() {
+  return editorSteps.map((s) => {
+    const out = { title: s.title, description: s.description, role: s.role, required: s.required, estimate_minutes: s.estimate_minutes === "" ? null : Number(s.estimate_minutes) };
+    if (s.fields && s.fields.length) out.fields = s.fields.map((f) => ({ key: f.key || slugKey(f.label), label: f.label, type: f.type, required: !!f.required, ...(f.type === "select" ? { options: f.options || [] } : {}) }));
+    const refIdx = s.condition ? editorSteps.findIndex((x) => x.uid === s.condition.ref) : -1;
+    if (refIdx >= 0) out.condition = { step: refIdx + 1, field: s.condition.field, equals: s.condition.equals };
+    if (s.role_group) out.role_group = s.role_group;
+    return out;
+  });
+}
+
+function openStepLogicDialog(i, readOnly) {
+  const step = editorSteps[i];
+  // Arbeitskopie: erst „Übernehmen“ schreibt zurück.
+  const fields = (step.fields || []).map((f) => ({ ...f, options: f.options ? [...f.options] : undefined }));
+  let condition = step.condition ? { ...step.condition } : null;
+  const dis = readOnly ? "disabled" : "";
+  // Nur frühere Schritte mit Feldern (außer Datei) taugen als Bedingung.
+  const earlier = editorSteps.slice(0, i).map((s, idx) => ({ s, idx })).filter(({ s }) => (s.fields || []).some((f) => f.type !== "file"));
+  const overlay = openDialog(`
+    <h2>Felder &amp; Logik: Schritt ${i + 1}</h2>
+    <p class="muted">${escapeHtml(step.title || "(ohne Titel)")}</p>
+    <form id="logic-form" novalidate>
+      <h3>Formularfelder</h3>
+      <p class="hint">Werden beim Durchlauf je Schritt ausgefüllt und stehen im Nachweis. Pflichtfelder müssen gefüllt sein, bevor der Schritt als erledigt gilt.</p>
+      <div id="lf-fields"></div>
+      ${readOnly ? "" : `<button type="button" class="btn btn-ghost btn-sm" id="lf-add">${ICON_PLUS} Feld hinzufügen</button>`}
+      <h3>Bedingung</h3>
+      <div id="lf-condition"></div>
+      <h3>Gruppe</h3>
+      ${field(`<label for="lf-group">Nur diese Gruppe darf den Schritt bearbeiten</label>`, `<input id="lf-group" maxlength="60" value="${escapeHtml(step.role_group || "")}" placeholder="z. B. Buchhaltung (leer = alle)" ${dis}><span class="hint">Name der Gruppe wie in der Anmeldung (Benutzer &amp; Rechte). Administratoren dürfen immer.</span>`)}
+      <p id="lf-error" class="field-error" aria-live="polite"></p>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="lf-cancel">${readOnly ? "Schließen" : "Abbrechen"}</button>
+        ${readOnly ? "" : `<button type="submit" class="btn btn-primary">Übernehmen</button>`}
+      </div>
+    </form>`, { wide: true });
+  const drawFields = () => {
+    const box = overlay.querySelector("#lf-fields");
+    box.innerHTML = fields.length
+      ? fields
+          .map(
+            (f, k) => `<div class="logic-field-row" data-k="${k}">
+        ${field(`<label for="lf-label-${k}">Beschriftung</label>`, `<input id="lf-label-${k}" data-prop="label" maxlength="80" value="${escapeHtml(f.label || "")}" ${dis}>`)}
+        ${field(`<label for="lf-type-${k}">Typ</label>`, `<select id="lf-type-${k}" data-prop="type" ${dis}>${selectOptions(FIELD_TYPE_OPTIONS, f.type || "text")}</select>`)}
+        ${f.type === "select" ? field(`<label for="lf-opts-${k}">Optionen (durch Komma getrennt)</label>`, `<input id="lf-opts-${k}" data-prop="options" maxlength="1000" value="${escapeHtml((f.options || []).join(", "))}" ${dis}>`) : ""}
+        <label class="check"><input type="checkbox" data-prop="required" ${f.required ? "checked" : ""} ${dis}> Pflichtfeld</label>
+        ${readOnly ? "" : `<button type="button" class="btn-icon lf-remove" data-k="${k}" title="Feld entfernen" aria-label="Feld ${k + 1} entfernen">${ICON_TRASH}</button>`}
+      </div>`
+          )
+          .join("")
+      : `<p class="muted">Keine Felder.</p>`;
+    box.querySelectorAll("[data-prop]").forEach((el) => {
+      const k = Number(el.closest(".logic-field-row").dataset.k);
+      el.addEventListener(el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input", () => {
+        const prop = el.dataset.prop;
+        if (prop === "required") fields[k].required = el.checked;
+        else if (prop === "options") fields[k].options = el.value.split(",").map((o) => o.trim()).filter(Boolean);
+        else fields[k][prop] = el.value;
+        if (prop === "type") {
+          if (el.value === "select" && !fields[k].options) fields[k].options = [];
+          drawFields();
+        }
+      });
+    });
+    box.querySelectorAll(".lf-remove").forEach((b) =>
+      b.addEventListener("click", () => {
+        fields.splice(Number(b.dataset.k), 1);
+        drawFields();
+      })
+    );
+  };
+  const drawCondition = () => {
+    const box = overlay.querySelector("#lf-condition");
+    if (!earlier.length) {
+      box.innerHTML = `<p class="muted">Eine Bedingung braucht einen früheren Schritt mit Formularfeld (z. B. „Hat der Kunde ein Postfach? Ja/Nein“).</p>`;
+      condition = null;
+      return;
+    }
+    const refEntry = condition ? earlier.find(({ s }) => s.uid === condition.ref) : null;
+    const refFields = refEntry ? refEntry.s.fields.filter((f) => f.type !== "file") : [];
+    const refField = refFields.find((f) => (f.key || slugKey(f.label)) === (condition && condition.field));
+    let valueControl = `<input id="lf-cond-value" maxlength="80" value="${escapeHtml(condition ? condition.equals || "" : "")}" ${dis}>`;
+    if (refField && refField.type === "bool") valueControl = `<select id="lf-cond-value" ${dis}>${selectOptions([{ value: "ja", label: "Ja" }, { value: "nein", label: "Nein" }], condition.equals || "ja")}</select>`;
+    if (refField && refField.type === "select") valueControl = `<select id="lf-cond-value" ${dis}>${selectOptions((refField.options || []).map((o) => ({ value: o, label: o })), condition.equals || "", { emptyLabel: "— Option —" })}</select>`;
+    box.innerHTML = `<div class="field-row">
+      ${field(`<label for="lf-cond-step">Nur zeigen, wenn in Schritt …</label>`, `<select id="lf-cond-step" ${dis}>${selectOptions(earlier.map(({ s, idx }) => ({ value: s.uid, label: `${idx + 1}. ${s.title || "(ohne Titel)"}` })), refEntry ? refEntry.s.uid : "", { emptyLabel: "— immer zeigen —" })}</select>`)}
+      ${refEntry ? field(`<label for="lf-cond-field">… das Feld</label>`, `<select id="lf-cond-field" ${dis}>${selectOptions(refFields.map((f) => ({ value: f.key || slugKey(f.label), label: f.label })), condition.field || "", { emptyLabel: "— Feld —" })}</select>`) : ""}
+      ${refField ? field(`<label for="lf-cond-value">… den Wert hat</label>`, valueControl) : ""}
+    </div>`;
+    box.querySelector("#lf-cond-step")?.addEventListener("change", (e) => {
+      condition = e.target.value ? { ref: Number(e.target.value), field: "", equals: "" } : null;
+      drawCondition();
+    });
+    box.querySelector("#lf-cond-field")?.addEventListener("change", (e) => {
+      condition.field = e.target.value;
+      const f = refFields.find((x) => (x.key || slugKey(x.label)) === e.target.value);
+      condition.equals = f && f.type === "bool" ? "ja" : "";
+      drawCondition();
+    });
+    box.querySelector("#lf-cond-value")?.addEventListener(refField && refField.type !== "text" && refField.type !== "number" && refField.type !== "date" ? "change" : "input", (e) => {
+      condition.equals = e.target.value;
+    });
+  };
+  drawFields();
+  drawCondition();
+  overlay.querySelector("#lf-cancel").addEventListener("click", () => overlay.close());
+  overlay.querySelector("#lf-add")?.addEventListener("click", () => {
+    fields.push({ label: "", type: "text", required: false });
+    drawFields();
+    overlay.querySelector(`#lf-label-${fields.length - 1}`)?.focus();
+  });
+  overlay.querySelector("#logic-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    if (readOnly) return;
+    const errEl = overlay.querySelector("#lf-error");
+    const bad = fields.findIndex((f) => !String(f.label || "").trim() || (f.type === "select" && !(f.options || []).length));
+    if (bad >= 0) {
+      errEl.textContent = `Feld ${bad + 1}: Beschriftung${fields[bad].type === "select" ? " und mindestens eine Option" : ""} erforderlich.`;
+      return;
+    }
+    // Schlüssel beim ersten Übernehmen festlegen, damit Bedingungen späterer Schritte stabil bleiben.
+    const used = new Set();
+    for (const f of fields) {
+      let key = f.key || slugKey(f.label);
+      for (let n = 2; used.has(key); n++) key = `${slugKey(f.label).slice(0, 36)}_${n}`;
+      used.add(key);
+      f.key = key;
+      f.label = f.label.trim();
+    }
+    if (condition && (!condition.ref || !condition.field || !String(condition.equals || "").trim())) {
+      errEl.textContent = "Bedingung unvollständig: Schritt, Feld und Wert wählen — oder „immer zeigen“.";
+      return;
+    }
+    step.fields = fields;
+    step.condition = condition;
+    step.role_group = overlay.querySelector("#lf-group").value.trim();
+    overlay.close();
+    renderStepsTable(false, { focus: { index: i, button: "logic" } });
+  });
+}
+
 function moveStep(i, dir, fieldToFocus, button) {
   const j = i + dir;
   if (j < 0 || j >= editorSteps.length) return;

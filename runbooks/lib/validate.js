@@ -2,6 +2,7 @@
 // Kategorie-Regeln. Jede Funktion liefert entweder { error: "…" } (deutsche Meldung für ein 400)
 // oder { value: … } mit den bereinigten Daten, die so in die Datenbank dürfen.
 const { INTERVALS } = require("./schedule");
+const stepFields = require("./step-fields");
 
 const LIMITS = {
   templateName: 120,
@@ -44,7 +45,8 @@ function tooLong(label, max) {
   return `${label} darf höchstens ${max} Zeichen lang sein`;
 }
 
-function normalizeStep(raw, index) {
+// earlier: die bereits geprüften Schritte davor (für Bedingungen, R8).
+function normalizeStep(raw, index, earlier = []) {
   if (!raw || typeof raw !== "object") return { error: `Schritt ${index + 1}: ungültiges Format` };
   const title = str(raw.title).trim();
   if (!title) return { error: `Schritt ${index + 1}: Titel erforderlich` };
@@ -61,15 +63,26 @@ function normalizeStep(raw, index) {
     }
     estimate = n;
   }
-  return {
-    value: {
-      title,
-      description,
-      role,
-      required: raw.required === true || raw.required === 1 || raw.required === "1" ? 1 : 0,
-      estimate_minutes: estimate,
-    },
+  const prefix = `Schritt ${index + 1}`;
+  // Formularfelder (R4), Bedingung und Gruppe (R8) — nur gesetzt, wenn vorhanden, damit Vorlagen
+  // ohne diese Angaben unverändert normalisieren (keine Schein-Versionen beim Speichern).
+  const fields = stepFields.normalizeFields(raw.fields, prefix);
+  if (fields.error) return fields;
+  const condition = stepFields.normalizeCondition(raw.condition, index, earlier, prefix);
+  if (condition.error) return condition;
+  const roleGroup = stepFields.normalizeRoleGroup(raw.role_group ?? raw.roleGroup, prefix);
+  if (roleGroup.error) return roleGroup;
+  const value = {
+    title,
+    description,
+    role,
+    required: raw.required === true || raw.required === 1 || raw.required === "1" ? 1 : 0,
+    estimate_minutes: estimate,
   };
+  if (fields.value.length) value.fields = fields.value;
+  if (condition.value) value.condition = condition.value;
+  if (roleGroup.value) value.role_group = roleGroup.value;
+  return { value };
 }
 
 function validateSteps(steps) {
@@ -78,7 +91,7 @@ function validateSteps(steps) {
   if (steps.length > LIMITS.steps) return { error: `Höchstens ${LIMITS.steps} Schritte je Vorlage` };
   const out = [];
   for (let i = 0; i < steps.length; i++) {
-    const r = normalizeStep(steps[i], i);
+    const r = normalizeStep(steps[i], i, out);
     if (r.error) return r;
     out.push(r.value);
   }
@@ -137,6 +150,7 @@ function validateRunCreate(body) {
 }
 
 const RUN_PATCH_STATUSES = ["offen", "in_arbeit", "abgebrochen"];
+const TICKET_CLOSE_STATUSES = ["", "geloest", "geschlossen"];
 
 function validateRunPatch(body) {
   if (!body || typeof body !== "object") return { error: "Ungültige Anfrage" };
@@ -171,7 +185,46 @@ function validateRunPatch(body) {
     if (ticketRef.length > LIMITS.ticketRef) return { error: tooLong("Ticket", LIMITS.ticketRef) };
     out.ticketRef = ticketRef;
   }
+  // Rückkanal ins Ticket (R3): beim Abschluss den Ticket-Status setzen — Vorgabe "" (nicht ändern).
+  if (body.ticketStatusOnComplete !== undefined) {
+    const s = str(body.ticketStatusOnComplete).trim();
+    if (!TICKET_CLOSE_STATUSES.includes(s)) return { error: "Ticket-Status bei Abschluss: nur „gelöst“, „geschlossen“ oder leer" };
+    out.ticketStatusOnComplete = s;
+  }
   if (Object.keys(out).length === 0) return { error: "Nichts zu ändern" };
+  return { value: out };
+}
+
+// Massenaktionen in der Durchlaufliste (R6): zuweisen, Frist setzen, abbrechen (mit Grund).
+const BULK_ACTIONS = ["assign", "due", "cancel"];
+const BULK_MAX = 200;
+function validateBulk(body) {
+  if (!body || typeof body !== "object") return { error: "Ungültige Anfrage" };
+  if (!Array.isArray(body.ids) || body.ids.length === 0) return { error: "Keine Durchläufe ausgewählt" };
+  if (body.ids.length > BULK_MAX) return { error: `Höchstens ${BULK_MAX} Durchläufe auf einmal` };
+  const ids = [];
+  for (const raw of body.ids) {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n <= 0) return { error: "Durchlauf-ID ungültig" };
+    if (!ids.includes(n)) ids.push(n);
+  }
+  const action = str(body.action).trim();
+  if (!BULK_ACTIONS.includes(action)) return { error: "Unbekannte Massenaktion" };
+  const out = { ids, action };
+  if (action === "assign") {
+    const assignee = str(body.assignee).trim();
+    if (assignee.length > LIMITS.assignee) return { error: tooLong("Zuständig", LIMITS.assignee) };
+    out.assignee = assignee;
+  } else if (action === "due") {
+    const due = validateDueAt(body.dueAt);
+    if (due.error) return due;
+    out.dueAt = due.value;
+  } else {
+    const reason = str(body.reason).trim();
+    if (reason.length < 5) return { error: "Abbrechen nur mit Begründung (mindestens 5 Zeichen)" };
+    if (reason.length > LIMITS.eventReason) return { error: tooLong("Begründung", LIMITS.eventReason) };
+    out.reason = reason;
+  }
   return { value: out };
 }
 
@@ -291,7 +344,7 @@ function validateRuleCreate(body) {
 }
 
 module.exports = {
-  LIMITS, ASSIGNEE_KINDS, DEFAULT_DUE_DAYS,
-  validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer, validateDueAt,
+  LIMITS, ASSIGNEE_KINDS, DEFAULT_DUE_DAYS, TICKET_CLOSE_STATUSES, DEVICE_KEY_RE,
+  validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer, validateDueAt, validateBulk, BULK_MAX,
   validateScheduleCreate, validateSchedulePatch, validateRuleCreate,
 };

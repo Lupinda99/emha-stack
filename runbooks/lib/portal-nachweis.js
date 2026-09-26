@@ -39,7 +39,9 @@ function nachweisOut(run, steps) {
 function portalFromCompletion(completion) {
   const snap = (completion && completion.snapshot) || {};
   const run = snap.run || {};
-  const steps = Array.isArray(snap.steps) ? snap.steps : [];
+  // Entfallene Schritte (Bedingung nicht erfüllt, R8) gehören nicht in die Kundensicht; Formular-
+  // werte (R4) bleiben wie Notizen intern.
+  const steps = Array.isArray(snap.steps) ? snap.steps.filter((s) => !s.hidden) : [];
   return {
     title: String(run.title || ""),
     subject: String(run.subject || ""),
