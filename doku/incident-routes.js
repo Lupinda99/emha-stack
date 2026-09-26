@@ -26,6 +26,7 @@ const scripts = require("./scripts");
 const { alive } = require("./lib/alive-customer");
 const commandGuard = require("./lib/command-guard");
 const library = require("./script-library");
+const { createDutiesClient } = require("./lib/emergency-duties");
 
 const PERM = "rmm.incident";
 
@@ -39,8 +40,15 @@ function emergencyUrl(centralId) {
   return domain && centralId ? `https://emergency.${domain}/?customer=${encodeURIComponent(centralId)}` : "";
 }
 
-function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemote = null }) {
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemote = null, dutiesClient = createDutiesClient() }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  // Meldepflichten (emergency-tiefe E4): so kennt emergency den Vorfall.
+  const dutyRef = (inc, deviceName) => ({
+    id: inc.id,
+    title: `Vorfall #${inc.id}: ${deviceName || inc.device_name} (${incidents.KINDS[inc.kind] || inc.kind})`,
+    url: `${publicBase()}/#/rmm/vorfaelle/${inc.id}`,
+    openedAt: inc.opened_at,
+  });
 
   async function deviceWithAgent(deviceId) {
     const d = deviceId ? (await pool.query(
@@ -356,6 +364,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       notes.push(`Alarm/Ticket: ${err.message}`);
       await incidents.addEvent(pool, inc.id, { kind: "ticket", title: "Kein Ticket angelegt", detail: err.message, status: "failed", actor: "system" });
     });
+    // Meldefristen starten (emergency-tiefe E4): Kenntnisnahme = Öffnen, in emergency änderbar.
+    // Im Hintergrund und fehlertolerant — die Anzeige meldet notfalls nach.
+    dutiesClient.register(x.device.central_id, dutyRef(inc, x.device.name), currentUser(req));
     res.status(201).json({ id: inc.id, notes });
   });
 
@@ -447,6 +458,74 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: paused ? "incident-automation-paused" : "incident-automation-resumed",
       deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}`, actor: currentUser(req) });
     res.json({ ok: true });
+  });
+
+  // --- Meldepflichten (emergency-tiefe E4) ---------------------------------------------------------
+  // Fristen-Uhr und Meldeprotokoll aus emergency. Lesen: rmm.view; ändern: rmm.incident — auch nach
+  // dem Abschluss, denn Meldefristen laufen über das technische Ende hinaus (NIS2-Abschlussmeldung
+  // einen Monat nach der Meldung).
+  function dutiesError(res, err) {
+    const status = err.status === 400 || err.status === 409 ? err.status : 503;
+    res.status(status).json({ error: err.message || "Das Notfallhandbuch (emergency) ist gerade nicht erreichbar." });
+  }
+
+  app.get("/api/rmm/incidents/:id/duties", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
+    try {
+      const data = await dutiesClient.load(inc.central_id, dutyRef(inc), currentUser(req));
+      res.json({ ...data, may: hasPermission(req, PERM) });
+    } catch (err) {
+      dutiesError(res, err);
+    }
+  });
+
+  app.put("/api/rmm/incidents/:id/duties", async (req, res) => {
+    if (!requirePermission(req, res, PERM)) return;
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
+    const b = req.body || {};
+    const body = { actor: currentUser(req) };
+    for (const k of ["awareAt", "personalData", "significant"]) if (k in b) body[k] = b[k];
+    let data;
+    try {
+      data = await dutiesClient.update(inc.central_id, inc.id, body);
+    } catch (err) {
+      return dutiesError(res, err);
+    }
+    const parts = [];
+    if ("awareAt" in b) parts.push(`Kenntnisnahme ${new Date(data.incident.awareAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}`);
+    if ("personalData" in b) parts.push(`personenbezogene Daten: ${(data.labels && data.labels.personalData[data.incident.personalData]) || data.incident.personalData}`);
+    if ("significant" in b) parts.push(`erheblicher Sicherheitsvorfall: ${(data.labels && data.labels.significant[data.incident.significant]) || data.incident.significant}`);
+    await incidents.addEvent(pool, inc.id, { kind: "note", title: "Meldepflichten: Einschätzung", detail: parts.join(", "), actor: currentUser(req) });
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-duties-assessed",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}: ${parts.join(", ")}`, actor: currentUser(req) });
+    res.json({ ...data, may: true });
+  });
+
+  app.post("/api/rmm/incidents/:id/duties/notifications", async (req, res) => {
+    if (!requirePermission(req, res, PERM)) return;
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
+    const b = req.body || {};
+    const body = { actor: currentUser(req) };
+    for (const k of ["dutyKey", "outcome", "recipient", "channel", "reference", "note", "reportedAt", "reportedBy"]) if (k in b) body[k] = b[k];
+    let data;
+    try {
+      data = await dutiesClient.log(inc.central_id, inc.id, body);
+    } catch (err) {
+      return dutiesError(res, err);
+    }
+    const row = (data.clock && data.clock.rows || []).find((r) => r.key === b.dutyKey);
+    const label = row ? row.label : String(b.dutyKey || "");
+    const detail = b.outcome === "nicht_erforderlich"
+      ? `${label}: nicht erforderlich — ${String(b.note || "").slice(0, 500)}`
+      : `${label} an ${String(b.recipient || "").slice(0, 200)}${b.reference ? ` (Az. ${String(b.reference).slice(0, 100)})` : ""}`;
+    await incidents.addEvent(pool, inc.id, { kind: "note", title: "Meldung protokolliert", detail, actor: currentUser(req) });
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-duty-logged",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}: ${detail}`, actor: currentUser(req) });
+    res.status(201).json({ ...data, may: true });
   });
 
   app.post("/api/rmm/incidents/:id/close", async (req, res) => {
