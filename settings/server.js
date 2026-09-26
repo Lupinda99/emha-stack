@@ -99,6 +99,11 @@ function createApp(options = {}) {
   // verschicken.
   const notifySecretOf = () => (options.notifySecret !== undefined ? options.notifySecret : process.env.PORTAL_NOTIFY_SECRET || "");
   const inviteSecretOf = () => (options.inviteSecret !== undefined ? options.inviteSecret : process.env.PORTAL_INVITE_SECRET || "");
+  // M365-Import (2026-09-26): /api/internal/m365/* liefert Benutzer, Lizenzen und MFA-Stände fremder
+  // Tenants. Dafür reicht das breite SETTINGS_INTERNAL_SECRET (kennen tickets/status/share/doku)
+  // ausdrücklich NICHT — nur M365_SYNC_SECRET, das allein doku hat. Ohne gesetztes Geheimnis ist
+  // der Pfad zu (fail-closed).
+  const m365SecretOf = () => (options.m365Secret !== undefined ? options.m365Secret : process.env.M365_SYNC_SECRET || "");
 
   // Express 4 fängt verworfene Promises nicht: jede async-Route an die Fehler-Middleware leiten
   // (dasselbe Muster wie customers/tickets).
@@ -126,6 +131,11 @@ function createApp(options = {}) {
       const want = Buffer.from(secret || "");
       return want.length > 0 && got.length === want.length && crypto.timingSafeEqual(got, want);
     };
+    // Vor der allgemeinen Prüfung: hier gilt NUR das eigene Geheimnis, nie SETTINGS_INTERNAL_SECRET.
+    if (p === "/api/internal/m365" || p.startsWith("/api/internal/m365/")) {
+      if (req.method === "GET" && matches(m365SecretOf())) return next();
+      return res.status(403).type("text/plain").send("Forbidden");
+    }
     if (matches(internal ? internalSecretOf() : proxySecretOf())) return next();
     // Nur lesend und nur das Firmenlogo: auch mit dem Kundenstamm-Geheimnis (alle Apps mit PDFs).
     if (req.method === "GET" && p === "/api/internal/company/logo" && matches(customersSecretOf())) return next();
@@ -693,6 +703,13 @@ function createApp(options = {}) {
   }
   // Rollen (Rechtegruppen): Kippschalter je Recht, Zuordnung zu Nutzern.
   app.use("/api/roles", require("./routes/roles")({ db, requireAdmin, audit }));
+
+  // Microsoft 365: App-Registrierung, Tenant je Kunde, Consent-Rücksprung, interne API für doku.
+  require("./routes/m365").register(app, {
+    db, requireAdmin, isAdmin, audit, actorOf, customers,
+    deps: options.m365Deps || {},
+    env: options.env || process.env,
+  });
 
   app.get("*", (req, res) => {
     if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });
