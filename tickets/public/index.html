@@ -27,14 +27,12 @@
          Knopf kostete genau den Platz in der 56-px-Leiste, um den fitNav() dann kämpft
          (Review 1 Frontend, B19). -->
     <nav aria-label="Kontoaktionen">
-      <div class="notif-menu">
-        <button class="icon-btn" id="notif-btn" aria-label="Benachrichtigungen" aria-expanded="false" aria-haspopup="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.7 21a2 2 0 0 1-3.4 0"></path></svg><span class="notif-count hidden" id="notif-count"></span></button>
-        <div class="notif-dropdown hidden" id="notif-dropdown" role="region" aria-label="Benachrichtigungen">
-          <div class="notif-head"><strong>Benachrichtigungen</strong><button type="button" class="btn btn-ghost btn-sm" id="notif-read-all">Alle gelesen</button></div>
-          <ul class="notif-list" id="notif-list"></ul>
-        </div>
-      </div>
-      <p class="sr-only" id="notif-live" role="status" aria-live="polite"></p>
+      <!-- Die frühere zweite Glocke (#notif-btn/.notif-dropdown) ist entfernt (Re-Audit R4, D1):
+           Zuweisung, Kundenantwort und Kommentar/Erwähnung auf beobachteten Tickets laufen jetzt
+           über /api/internal/notify (settings) als „In-App"-Ereignis in denselben Posteingang, den
+           die Shell-Glocke ohnehin zeigt — eine Glocke statt zwei, und auf dem Handy die Breite, die
+           vorher zwei gleiche Icons nebeneinander kosteten. Backend (tickets/lib/notify.js,
+           /api/notifications) bleibt unverändert bestehen, nur ohne eigenen Kopfleisten-Knopf. -->
       <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></button>
       <div class="account-menu">
         <button class="icon-btn account-btn" id="account-btn" aria-label="Konto"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg></button>

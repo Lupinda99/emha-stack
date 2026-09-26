@@ -4922,69 +4922,12 @@ function openAutomationDialog(existing) {
   });
 }
 
-// --- Benachrichtigungen (Glocke) ------------------------------------------------------------------
-let notifUnread = 0;
-
-async function refreshNotifications({ open = false } = {}) {
-  let data;
-  try {
-    data = await api("/api/notifications");
-  } catch {
-    return;
-  }
-  const countEl = document.getElementById("notif-count");
-  const live = document.getElementById("notif-live");
-  countEl.textContent = data.unread > 99 ? "99+" : String(data.unread);
-  countEl.classList.toggle("hidden", data.unread === 0);
-  document.getElementById("notif-btn").setAttribute("aria-label", data.unread === 0 ? "Benachrichtigungen, keine neuen" : `Benachrichtigungen, ${data.unread} neu`);
-  // Nur bei einer Zunahme sprechen — sonst liest der Screenreader jede Runde denselben Stand vor.
-  if (data.unread > notifUnread) live.textContent = `${data.unread} ungelesene Benachrichtigung${data.unread === 1 ? "" : "en"}`;
-  notifUnread = data.unread;
-
-  const list = document.getElementById("notif-list");
-  list.innerHTML = data.notifications.length === 0
-    ? `<li class="notif-empty muted">Keine Benachrichtigungen. Tickets, die du beobachtest, melden sich hier.</li>`
-    : data.notifications.map((n) => `<li class="notif-item${n.read ? "" : " is-unread"}">
-        <button type="button" class="notif-link" data-ticket="${n.ticketId}" data-id="${n.id}">
-          <span class="notif-text">${n.read ? "" : '<span class="badge badge-info">neu</span> '}${escapeHtml(n.text)}</span>
-          <span class="muted">${n.number ? `T-${n.number} · ${escapeHtml(n.title || "")}` : "Ticket entfernt"} · ${fmtDate(n.createdAt)}</span>
-        </button>
-      </li>`).join("");
-  list.querySelectorAll(".notif-link").forEach((b) => b.addEventListener("click", async () => {
-    await api("/api/notifications/read", { method: "POST", body: { ids: [Number(b.dataset.id)] } }).catch(() => {});
-    closeNotifications();
-    if (b.dataset.ticket && b.dataset.ticket !== "null") navigate(`#/tickets/${b.dataset.ticket}`);
-    refreshNotifications();
-  }));
-  if (open) document.getElementById("notif-dropdown").classList.remove("hidden");
-}
-
-function closeNotifications() {
-  document.getElementById("notif-dropdown").classList.add("hidden");
-  document.getElementById("notif-btn").setAttribute("aria-expanded", "false");
-}
-
-function wireNotifications() {
-  const btn = document.getElementById("notif-btn");
-  const dropdown = document.getElementById("notif-dropdown");
-  btn.addEventListener("click", async () => {
-    const open = dropdown.classList.contains("hidden");
-    btn.setAttribute("aria-expanded", String(open));
-    dropdown.classList.toggle("hidden", !open);
-    if (open) await refreshNotifications({ open: true });
-  });
-  document.addEventListener("click", (e) => {
-    if (!dropdown.classList.contains("hidden") && !dropdown.contains(e.target) && !btn.contains(e.target)) closeNotifications();
-  });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeNotifications(); });
-  document.getElementById("notif-read-all").addEventListener("click", async () => {
-    await api("/api/notifications/read", { method: "POST", body: {} }).catch(() => {});
-    refreshNotifications({ open: true });
-  });
-  refreshNotifications();
-  // Eine Minute Takt: neue Einträge entstehen durch das Zutun anderer, nicht durch Eile.
-  setInterval(() => { if (!document.hidden) refreshNotifications(); }, 60000);
-}
+// --- Benachrichtigungen ----------------------------------------------------------------------------
+// Die frühere zweite Glocke im Kopf (#notif-btn/.notif-dropdown, refreshNotifications/
+// wireNotifications) ist entfernt (Re-Audit R4, D1) — /api/notifications und die notifications-
+// Tabelle bleiben im Backend bestehen (tickets/lib/notify.js), Zuweisung/Kundenantwort/Kommentar
+// laufen aber zusätzlich über /api/internal/notify (settings, In-App-Kanal) in den Posteingang der
+// Shell-Glocke, die jetzt der einzige Weg ist, auf dem tickets Beobachter im Kopf erreicht.
 
 // --- Boot ---------------------------------------------------------------------------------------
 // Freigabeliste für das Assistenten-Widget: nur diese drei Aufrufe darf eine Bestätigungskarte
@@ -5021,7 +4964,6 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     if (activeTab === "tickets" && !activeTicketId) renderTickets();
     else if (activeTab === "contracts") renderContracts();
   });
-  wireNotifications();
   wireTimerBar();
   view.addEventListener("click", onActivityRowAction);
   view.addEventListener("click", onMaterialRowAction);
