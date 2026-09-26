@@ -147,7 +147,8 @@ function register(app, { pool, express, requireAgent, logAudit }) {
       await pool.query(`UPDATE rmm_alerts SET title = $2, detail = $3 WHERE id = $1`, [open.id, title, detail]);
     } else {
       alertId = (await pool.query(
-        `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity) VALUES ($1, $2, $3, NULL, $4, $5, 'warning') RETURNING id`,
+        // kind 'help' (Migration 046): meldet auch im Wartungsfenster (lib/alert-notifier.js).
+        `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity, kind) VALUES ($1, $2, $3, NULL, $4, $5, 'warning', 'help') RETURNING id`,
         [agent.customer_id, agent.general_device_id, device?.name || agent.hostname, title, detail])).rows[0]?.id || null;
     }
     await logAudit(pool, { customerId: agent.customer_id, entityType: "rmm_alerts", entityName: device?.name || agent.hostname, action: "help-requested",

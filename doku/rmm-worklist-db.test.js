@@ -534,4 +534,58 @@ if (!enabled) {
     assert.ok(rows.every((r) => r.scope_role === "any-workstation" && r.template_key));
     assert.equal((await call("POST", "/api/rmm/check-templates/__proto__/apply", {})).status, 404);
   });
+
+  // Re-Audit R1, N1/N2 (Paket S1): Wartung schaltet Sicherheits-Checks und Vorfall-/Hilfe-Alarme
+  // nicht stumm.
+  test("Wartung × Sicherheit: „immer melden“ öffnet und benachrichtigt, gewöhnliche Checks schweigen, Behebung ruht", async () => {
+    const c = await customer("Migration Zwei Wochen GmbH");
+    const dev = await device(c, "SRV-MIGRATION");
+    // Vorlage Sicherheit setzt das Flag, ebenso Defender/Firewall im Grundschutz; Platte nicht.
+    await call("POST", "/api/rmm/check-templates/security/apply", { customer_id: c });
+    await call("POST", "/api/rmm/check-templates/workstation/apply", { customer_id: c });
+    const flags = new Map((await q(`SELECT template_key, ignore_maintenance FROM rmm_checks WHERE customer_id = $1`, [c])).rows.map((r) => [r.template_key, r.ignore_maintenance]));
+    assert.equal(flags.get("sec-defender-threat"), true);
+    assert.equal(flags.get("sec-bitlocker"), true);
+    assert.equal(flags.get("ws-defender"), true);
+    assert.equal(flags.get("ws-disk-10"), false);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE customer_id = $1`, [c]);
+    // Formular: Defender aus ohne Angabe → an; ausdrücklich aus bleibt aus; PATCH ohne Feld behält es.
+    const def = await call("POST", "/api/rmm/checks", { name: "Defender aus (Kunde)", type: "defender_off", params: {}, severity: "error", failure_threshold: 1, customer_id: c,
+      remediation: { type: "SERVICE_START", params: { service: "WinDefend" } } });
+    assert.equal(def.status, 200, JSON.stringify(def.body));
+    assert.equal(def.body.ignore_maintenance, true);
+    const off = await call("POST", "/api/rmm/checks", { name: "Firewall egal", type: "firewall_off", params: {}, severity: "error", failure_threshold: 1, customer_id: c, ignore_maintenance: false });
+    assert.equal(off.body.ignore_maintenance, false);
+    const renamed = await call("PATCH", `/api/rmm/checks/${def.body.id}`, { name: "Defender aus" });
+    assert.equal(renamed.body.ignore_maintenance, true);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [off.body.id]);
+    const cpu = await cpuCheck(c, { name: "CPU Migration", severity: "error" });
+
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('auto_remediation', 'customer', $1, true)`, [c]);
+    await call("POST", "/api/rmm/maintenance", { scope: "customer", customerId: c, hours: 24 * 14, reason: "Migration" });
+    await q(`INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent, defender_ok) VALUES ($1, $2, now(), 99, false)`, [dev.id, dev.agentId]);
+    const r = await run();
+    assert.equal((await alertsOf(dev, cpu)).length, 0, "gewöhnlicher Check schweigt in Wartung");
+    const sec = await alertsOf(dev, def.body.id);
+    assert.equal(sec.length, 1, "Defender aus öffnet auch in Wartung");
+    assert.ok(r.heldByMaintenance >= 1);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_commands WHERE agent_id = $1 AND source = 'automation'`, [dev.agentId])).rows[0].n, 0, "keine Behebung in Wartung");
+    assert.equal(sec[0].remediation_command_id, null);
+
+    // Vorfall- und Hilfe-Alarm auf demselben Gerät + ein gewöhnlicher offener Alarm.
+    await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity, kind) VALUES ($1, $2, 'SRV-MIGRATION', 'Vorfall: Ransomware-Verdacht', 'critical', 'incident'),
+             ($1, $2, 'SRV-MIGRATION', 'Hilfe angefordert von Max', 'warning', 'help'), ($1, $2, 'SRV-MIGRATION', 'Stumm in Wartung', 'critical', '')`, [c, dev.id]);
+    await q(`DELETE FROM rmm_notification_rules`);
+    await q(`INSERT INTO rmm_notification_rules (name, channel, recipients, min_severity, created_at) VALUES ('Alle', 'email', 'a@b.de', 'info', now() - interval '1 day')`);
+    const sent = [];
+    const stackMail = { sendMail: async (m) => { sent.push(m.subject); return { ok: true }; }, notify: async () => ({ ok: true, sent: 0 }) };
+    await notifier.run(db.pool, { openSecret: () => ({}), stackMail, baseUrl: "" });
+    const mine = sent.filter((s) => s.includes("SRV-MIGRATION"));
+    assert.ok(mine.some((s) => /Defender aus/.test(s)), `Sicherheits-Alarm gemeldet: ${mine}`);
+    assert.ok(mine.some((s) => /Vorfall/.test(s)), "Vorfall gemeldet");
+    assert.ok(mine.some((s) => /Hilfe angefordert/.test(s)), "Hilfe-Anfrage gemeldet");
+    assert.ok(!mine.some((s) => /Stumm in Wartung/.test(s)), "gewöhnlicher Alarm schweigt");
+    await q(`UPDATE rmm_checks SET enabled = false WHERE customer_id = $1`, [c]);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [cpu]);
+  });
 }

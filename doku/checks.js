@@ -684,6 +684,23 @@ const CHECK_TEMPLATES = {
   },
 };
 
+// Kategorie „immer melden" (Re-Audit R1, N1): diese Checks öffnen ihren Alarm auch im
+// Wartungsfenster, und die Benachrichtigung schweigt dafür nicht. Entscheidend ist allein das Flag
+// am Check (rmm_checks.ignore_maintenance, Migration 046, im Formular abschaltbar). Gesetzt wird es
+// von den Vorlagen Sicherheit und Backup, für die Defender-/Firewall-Einträge der Grundschutz-
+// Vorlagen und als Vorgabe beim Anlegen eines Checks der Art Defender aus oder Firewall aus.
+const ALWAYS_REPORT_TYPES = new Set(["defender_off", "firewall_off"]);
+const ALWAYS_REPORT_TEMPLATES = new Set(["security", "backup"]);
+
+function alwaysReports(check) {
+  return !!check && check.ignore_maintenance === true;
+}
+
+// Setzt „Vorlage anwenden" das Flag für diesen Eintrag?
+function templateAlwaysReports(templateKey, entry) {
+  return ALWAYS_REPORT_TEMPLATES.has(templateKey) || ALWAYS_REPORT_TYPES.has(entry.type);
+}
+
 // Bibliotheksskripte, die eine Vorlage braucht (für "Vorlage anwenden" und die Tests).
 function templateLibraryIds(key) {
   const tpl = CHECK_TEMPLATES[key];
@@ -693,6 +710,7 @@ function templateLibraryIds(key) {
 module.exports = {
   CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS, SNMP_STALE_MS,
   PARAM_FIELDS, ROLE_GROUPS, CHECK_TEMPLATES, OVERRIDABLE_PARAMS, templateLibraryIds,
+  ALWAYS_REPORT_TYPES, alwaysReports, templateAlwaysReports,
   diskList, diskVerdict,
   evaluateSnmp, normalizeParams, evaluateCheck, verdict, offlineStamp, sampleTime, snmpVerdict, combineVerdicts, stepCheck, validateCheck, diskFree, probeKey, probeParams,
   roleMatches, checkApplies, applyOverride, validateOverride, validateScope,

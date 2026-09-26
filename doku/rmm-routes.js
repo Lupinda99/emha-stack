@@ -333,6 +333,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       scope_role: role,
       scope_group_id: intId(b.scope_group_id),
       scope_location_id: intId(b.scope_location_id),
+      // Re-Audit R1, N1: „auch im Wartungsfenster melden". Ohne Angabe beim Anlegen: an für
+      // Defender aus / Firewall aus (checks.ALWAYS_REPORT_TYPES), sonst aus.
+      ignore_maintenance: b.ignore_maintenance === undefined || b.ignore_maintenance === null
+        ? checks.ALWAYS_REPORT_TYPES.has(String(b.type || "")) : b.ignore_maintenance === true,
     };
   }
 
@@ -426,10 +430,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
     const { rows } = await pool.query(
       `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, remediation,
-                               scope_role, scope_group_id, scope_location_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+                               scope_role, scope_group_id, scope_location_id, ignore_maintenance)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
       [c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled, currentUser(req),
-       rem.remediation ? JSON.stringify(rem.remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id]
+       rem.remediation ? JSON.stringify(rem.remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance]
     );
     invalidateWatchCache();
     await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "created", detail: `${c.type} ${JSON.stringify(c.params)}`, actor: currentUser(req) });
@@ -463,14 +467,14 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     }
     const { rows } = await pool.query(
       `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8, remediation=$9,
-              scope_role=$10, scope_group_id=$11, scope_location_id=$12 WHERE id=$1 RETURNING *`,
+              scope_role=$10, scope_group_id=$11, scope_location_id=$12, ignore_maintenance=$13 WHERE id=$1 RETURNING *`,
       [cur.id, c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled,
-       remediation ? JSON.stringify(remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id]
+       remediation ? JSON.stringify(remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance]
     );
     // Neue Check-Art: eigene Schwellen je Gerät gehörten zur alten Art und passen nicht mehr.
     if (cur.type !== c.type) await pool.query(`DELETE FROM rmm_check_overrides WHERE check_id = $1 AND mode = 'threshold'`, [cur.id]);
     invalidateWatchCache();
-    await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "updated", detail: `${c.enabled ? "aktiv" : "deaktiviert"}; ${c.type} ${JSON.stringify(c.params)}${scopeText(c)}`, actor: currentUser(req) });
+    await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "updated", detail: `${c.enabled ? "aktiv" : "deaktiviert"}; ${c.type} ${JSON.stringify(c.params)}${scopeText(c)}${c.ignore_maintenance ? "; meldet auch in Wartung" : ""}`, actor: currentUser(req) });
     res.json(rows[0]);
   });
 
@@ -577,9 +581,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       const err = checks.validateCheck(c);
       if (err) return res.status(500).json({ error: `Vorlage fehlerhaft (${t.name}): ${err}` });
       await pool.query(
-        `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket)
-         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10)`,
-        [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key, t.create_ticket === true]);
+        `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket, ignore_maintenance)
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $11)`,
+        [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key, t.create_ticket === true,
+         checks.templateAlwaysReports(key, t)]);
       created.push(t.name);
     }
     if (created.length) invalidateWatchCache();

@@ -17,6 +17,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   das Ticket gelöst oder geschlossen wird“ (Vorgabe aus) über den neuen internen Endpunkt
   `POST /api/internal/rmm/alert-ticket-closed` in doku (Geheimnis `TICKETS_ALERTS_SECRET`);
   Ergebnis als interne Notiz im Ticket.
+- **Wartung × Sicherheit** (Re-Audit R1, Paket S1, Befunde N1/N2, Migration 046): Kategorie
+  **„Auch im Wartungsfenster melden“** je Check (`rmm_checks.ignore_maintenance`). Checks der
+  Vorlagen Sicherheit und Backup sowie Defender/Firewall öffnen ihren Alarm und benachrichtigen
+  auch während einer Wartung (keine automatische Behebung); Vorfall- und Hilfe-Alarme
+  (`kind 'incident'/'help'`) melden immer. Schalter im Check-Formular, Hinweis „Sicherheitsprüfungen
+  bleiben aktiv“ im Wartungsdialog; Altbestand per Migration nachgezogen.
 - **Offboarding** (Tiefe-Runde rmm-p1-offboarding, Audit A8 P1-4, Szenarien 7/8, Migration 045):
   **„Techniker scheidet aus“** in doku (Verwaltung, verlinkt aus settings → Benutzer & Rechte, nur
   Admins): Authentik-Stand, Fernsteuerung entziehen (Rechte, Desktop-Sitzungen, MeshCentral-Konto),
@@ -640,6 +646,18 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   ein wieder geöffneter landet im offenen Ticket statt in einem zweiten (N10).
 - **RMM-Monatsbericht** zeigte interne Alarme (Vorfall, Gesundheits-Tor, Standort offline) als
   kritische Alarme im Kunden-PDF (Re-Audit R1, N11).
+- **Windows Update: Update blieb nach verpasstem Wartungsfenster für immer „wird installiert“**
+  (Re-Audit R1, N7, Migration 046): ein abgelaufener oder vor der Zustellung abgebrochener
+  `PATCH_INSTALL` setzt das Update jetzt zentral im Patch-Takt zurück (ausstehend, Versuch zählt
+  nicht, Grund in der Zeile; zugestellt ohne Ergebnis → fehlgeschlagen) — es kommt im nächsten
+  Fenster wieder. Altbestand per Migration zurückgesetzt.
+- **Gesundheits-Tor: Halte- und Alarmsturm bei gestörtem Agent-Eingang** (Re-Audit R1, N5): das
+  Tor kennt den Fehlalarm-Schutz — bei Eingangslücke, in der Schonfrist und vor der ersten
+  Bewertung nach dem Start kein Urteil; „offline“ zählt ab „wir hören wieder zu“, stille Standorte
+  sind „ohne Urteil“ — außer der Standort verstummte binnen 4 h nach einer Installation (Patch-Verdacht).
+- **Gesundheits-Tor im Wartungsmodus** (Re-Audit R1, N6): für Geräte, deren Beobachtungszeit ein
+  Wartungsfenster berührt, zählt das Alarm-Kriterium nicht (dort öffnen nur „immer melden“-Checks);
+  gescheitert und offline zählen weiter, gesunde Geräte bleiben im Nenner.
 - **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
   `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
   jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt nur frisch

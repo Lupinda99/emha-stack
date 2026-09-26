@@ -408,13 +408,19 @@ async function wlOpenAlarm(id) {
 // ============================================================================
 
 // Dialog zum Anlegen. target: { scope, customerId, locationId, deviceId, deviceIds, label }.
+// Re-Audit R1, N1/N2: was die Wartung NICHT stumm schaltet (rmm-monitor.js, lib/alert-notifier.js).
+const MW_ALWAYS_HTML = `<div class="callout" role="note"><p style="margin:0;"><span aria-hidden="true">✓</span> <strong>Sicherheitsprüfungen bleiben aktiv.</strong>
+  Checks mit „Auch im Wartungsfenster melden“ (Vorlagen Sicherheit und Backup, Defender und Firewall) öffnen weiter Alarme und benachrichtigen;
+  ebenso Vorfälle und Hilfe-Anfragen vom Gerät. Eine automatische Behebung startet in der Wartung nicht.</p></div>`;
+
 // Liefert true, wenn angelegt.
 async function openMaintenanceDialog(target) {
   const inFour = wlLocalInput(new Date(Date.now() + 4 * 3600000));
   const answer = await rmmDialog(`
     <h2>Wartungsmodus: ${escapeHtml(target.label || "")}</h2>
     <form id="mw-form" class="stack">
-      <p style="margin:0;">Während der Wartung werten die Checks weiter aus, öffnen aber keine Alarme, eskalieren nicht, starten keine automatische Behebung und schicken keine Benachrichtigung. Höchstens 30 Tage.</p>
+      <p style="margin:0;">Während der Wartung werten die Checks weiter aus, öffnen aber keine Alarme, eskalieren nicht, starten keine automatische Behebung und schicken keine Benachrichtigung — Ausnahmen siehe unten. Höchstens 30 Tage.</p>
+      ${MW_ALWAYS_HTML}
       <div class="field-row">
         <div class="field"><label for="mw-dur">Dauer</label><select id="mw-dur">
           <option value="1">1 Stunde</option><option value="2">2 Stunden</option><option value="4" selected>4 Stunden</option>
@@ -478,7 +484,7 @@ async function renderRmmMaintenance(query) {
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Wartungsfenster</h1>
-        <p>Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".</p></div>
+        <p>Während eines Wartungsfensters öffnen sich keine Alarme und es geht keine Benachrichtigung hinaus; die Checks zählen weiter. Sicherheits- und Backup-Prüfungen, Vorfälle und Hilfe-Anfragen melden trotzdem. Einzelne Geräte in Wartung setzen: in der Geräteakte oder per Mehrfachauswahl in „Alle Geräte".</p></div>
       <div class="cluster"><a class="btn btn-secondary" href="#/rmm/alarme">Alarme</a></div>
     </div>
     <div class="toolbar">
@@ -547,7 +553,7 @@ async function mountDeviceMaintenance(container, customerId, deviceId, deviceNam
   const planned = data.items.filter((m) => !m.active);
   const may = can("rmm.alerts.ack");
   container.innerHTML = `
-    ${active.length ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">‖</span> <strong>In Wartung</strong> bis ${escapeHtml(wlDateTime(active[0].ends_at))} (${escapeHtml(maintenanceScopeText(active[0]))}${active[0].reason ? ` — ${escapeHtml(active[0].reason)}` : ""}). Alarme und Benachrichtigungen ruhen.</p></div>` : ""}
+    ${active.length ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">‖</span> <strong>In Wartung</strong> bis ${escapeHtml(wlDateTime(active[0].ends_at))} (${escapeHtml(maintenanceScopeText(active[0]))}${active[0].reason ? ` — ${escapeHtml(active[0].reason)}` : ""}). Alarme und Benachrichtigungen ruhen — außer Sicherheits- und Backup-Prüfungen, Vorfällen und Hilfe-Anfragen.</p></div>` : ""}
     ${planned.length ? `<p class="muted" style="margin:0;">Geplant: ${planned.map((m) => `${escapeHtml(wlDateTime(m.starts_at))}–${escapeHtml(wlDateTime(m.ends_at))}`).join(", ")}</p>` : ""}
     ${may ? `<div class="cluster">
       ${active.filter((m) => m.scope === "device").map((m) => `<button type="button" class="btn btn-secondary btn-sm" data-mw-end="${m.id}">Wartung beenden</button>`).join("")}
