@@ -32,7 +32,7 @@ const { createCustomersProxy, normalizeCustomerName } = require("./lib/customers
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
-const { createCustomerPortalRouter } = require("./lib/customer-portal");
+const { createCustomerPortalRouter, releaseSnapshotSql, portalChanged } = require("./lib/customer-portal");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
 const { decodeUploadName } = require("./lib/uploadName");
@@ -1122,6 +1122,8 @@ app.get("/api/entries/:id", async (req, res) => {
     res.json({
       // Aktueller Kundenname/Endkunde; beim Speichern übernimmt der Eintrag damit eine Zusammenführung.
       ...presentRow(entry.rows[0], await customersProxy.directory()),
+      // K-R1: Arbeitsstand weicht von der im Kundenportal freigegebenen Fassung ab.
+      portal_changed: portalChanged(entry.rows[0]),
       attachments: attachments.rows,
       feedback: feedback.rows[0],
       links: { outgoing: withoutTrashed(outgoingLinks.rows, trashed), incoming: withoutTrashed(incomingLinks.rows, trashed) },
@@ -1264,8 +1266,12 @@ app.patch("/api/entries/:id", async (req, res) => {
     if (existing.visibility !== vis.visibility) {
       await logEntryEvent(client, existing.id, title, "visibility_changed", { before: existing.visibility, after: vis.visibility }, currentUser(req));
     }
+    if (existing.portal_visible && !result.rows[0].portal_visible) {
+      await logEntryEvent(client, existing.id, title, "portal_hidden", { reason: "Sichtbarkeit oder Kunde geändert" }, currentUser(req));
+    }
     await client.query("COMMIT");
-    res.json(result.rows[0]);
+    // K-R1: Der Kunde sieht weiter die freigegebene Fassung; die Oberfläche weist auf die Abweichung hin.
+    res.json({ ...result.rows[0], portal_changed: portalChanged(result.rows[0]) });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("update error", err);
@@ -1313,7 +1319,8 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
        WHERE id = $9 RETURNING *`,
       [v.title, v.category, v.tags, v.context, JSON.stringify(v.solution_steps), v.visibility, v.customer, v.template, req.params.id, centralId]
     );
-    res.json(result.rows[0]);
+    // K-R1: Wiederherstellen ändert nur den Arbeitsstand — das Portal bleibt bei der freigegebenen Fassung.
+    res.json({ ...result.rows[0], portal_changed: portalChanged(result.rows[0]) });
   } catch (err) {
     console.error("version restore error", err);
     res.status(500).json({ error: "Wiederherstellen fehlgeschlagen" });
@@ -1454,20 +1461,27 @@ app.patch("/api/entries/:id/pin", async (req, res) => {
 // Schalter „Im Kundenportal zeigen“ je Eintrag (Vorgabe aus). Nur für 'alle' oder 'kunde' mit einem
 // aus dem Kundenstamm gewählten Kunden (zentrale Kennung) -- ein Freitext-Kundenname reicht nicht,
 // sonst könnte ein gleichnamiger anderer Kunde ihn sehen. Steht im Ereignisprotokoll.
+// Re-Audit R3 K-R1: visible=true FREIGEBEN — schreibt den Arbeitsstand als Portal-Fassung fest (auch
+// „Neu freigeben“ eines schon sichtbaren Eintrags). Recht „know.portal“ (lib/permissions.js).
 app.patch("/api/entries/:id/portal", async (req, res) => {
   const visible = req.body && req.body.visible;
   if (typeof visible !== "boolean") return res.status(400).json({ error: "visible (true/false) erforderlich" });
-  const current = await pool.query(`SELECT id, title, visibility, customer_central_id, portal_visible FROM entries WHERE id = $1`, [req.params.id]);
+  const current = await pool.query(`SELECT * FROM entries WHERE id = $1`, [req.params.id]);
   if (current.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
   const e = current.rows[0];
   if (visible && !(e.visibility === "alle" || (e.visibility === "kunde" && e.customer_central_id))) {
     return res.status(409).json({ error: "Nur Einträge für alle Kunden oder für einen aus dem Kundenstamm gewählten Kunden können im Kundenportal erscheinen." });
   }
-  const result = await pool.query(`UPDATE entries SET portal_visible = $1 WHERE id = $2 RETURNING *`, [visible, e.id]);
+  const result = visible
+    ? await pool.query(`UPDATE entries SET portal_visible = true, ${releaseSnapshotSql("$2")} WHERE id = $1 RETURNING *`, [e.id, currentUser(req)])
+    : await pool.query(`UPDATE entries SET portal_visible = false WHERE id = $1 RETURNING *`, [e.id]);
+  const detail = { visibility: e.visibility, customerCentralId: e.customer_central_id };
   if (e.portal_visible !== visible) {
-    await logEntryEvent(pool, e.id, e.title, visible ? "portal_shown" : "portal_hidden", { visibility: e.visibility, customerCentralId: e.customer_central_id }, currentUser(req));
+    await logEntryEvent(pool, e.id, e.title, visible ? "portal_shown" : "portal_hidden", detail, currentUser(req));
+  } else if (visible) {
+    await logEntryEvent(pool, e.id, e.title, "portal_released", { ...detail, changed: portalChanged(e), previousRelease: e.portal_released_at }, currentUser(req));
   }
-  res.json(result.rows[0]);
+  res.json({ ...result.rows[0], portal_changed: portalChanged(result.rows[0]) });
 });
 
 // Anhang für Kunden freigeben (eigener Schalter, Vorgabe aus). Sichtbar wird er im Portal nur, wenn
@@ -1492,11 +1506,14 @@ app.patch("/api/attachments/:id/portal", async (req, res) => {
 // Kollegen) erwünscht ist -- nur das endgültige Entfernen eines fremden Eintrags nicht.
 app.delete("/api/entries/:id", async (req, res) => {
   try {
-    const owner = await pool.query(`SELECT created_by FROM entries WHERE id = $1`, [req.params.id]);
+    const owner = await pool.query(`SELECT created_by, portal_visible FROM entries WHERE id = $1`, [req.params.id]);
     if (owner.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
     if (!isAdminReq(req) && owner.rows[0].created_by !== currentUser(req)) {
       return res.status(403).json({ error: "Nur der Ersteller oder Admins können diesen Eintrag löschen." });
     }
+    // K-R1: Ein im Kundenportal sichtbarer Eintrag verschwindet beim Kunden — dafür braucht es das
+    // Portal-Recht, nicht nur „know.loeschen“.
+    if (owner.rows[0].portal_visible && !(await perms.check(req, res, ["know.portal"]))) return;
     // Erst die Datenbank (samt Protokollzeile, eine Transaktion), DANACH die Dateien: scheitert das
     // DELETE, bleibt der Eintrag vollständig — vorher fehlten dann seine Anhänge.
     const client = await pool.connect();

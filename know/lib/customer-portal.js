@@ -13,6 +13,13 @@
 //     'alle') ODER genau dem Kunden des Kontexts gehört (visibility 'kunde' und
 //     customer_central_id = signierte Kundenkennung). 'intern' nie. Der Filter steht in SQL, nicht
 //     in JavaScript danach.
+//   - FESTGESCHRIEBENE FASSUNG (Re-Audit R3 K-R1): Das Portal liest nie den Arbeitsstand
+//     (title/context/solution_steps), sondern die beim Freigeben kopierte Fassung (portal_title,
+//     portal_category, portal_template, portal_context, portal_steps, portal_released_at/_by).
+//     Bearbeiten oder Wiederherstellen mit „know.schreiben“ ändert, was der Kunde sieht, erst nach
+//     einer neuen Freigabe („know.portal“, PATCH /api/entries/:id/portal). Ohne Freigabezeitpunkt
+//     zeigt das Portal nichts. Die Sichtbarkeit (Schalter, visibility, Kunde) gilt weiter LIVE:
+//     Einschränken wirkt sofort, Erweitern nie ohne Freigabe (server.js setzt den Schalter zurück).
 //   - Herausgegeben werden nur die hier ausdrücklich gewählten Felder -- nie raw_input, created_by,
 //     Versionen, Kundennamen anderer Einträge.
 //   - Anhänge nur mit eigenem Schalter (attachments.portal_visible) UND sichtbarem Eintrag.
@@ -29,7 +36,7 @@ const SEARCH_MAX = 100;
 
 // WHERE-Fragment für „dieser Eintrag ist für den Kunden $n sichtbar“. `prefix` für Tabellen-Alias.
 function visibleEntrySql(param, prefix = "") {
-  return `(${prefix}portal_visible = true AND (${prefix}visibility = 'alle' OR (${prefix}visibility = 'kunde' AND ${prefix}customer_central_id = ${param})))`;
+  return `(${prefix}portal_visible = true AND ${prefix}portal_released_at IS NOT NULL AND (${prefix}visibility = 'alle' OR (${prefix}visibility = 'kunde' AND ${prefix}customer_central_id = ${param})))`;
 }
 
 function secretOk(req, secret) {
@@ -41,6 +48,26 @@ function secretOk(req, secret) {
 
 function steps(value) {
   return Array.isArray(value) ? value.map((s) => String(s)) : [];
+}
+
+// SET-Fragment: Arbeitsstand als freigegebene Portal-Fassung festschreiben. `byParam` = Platzhalter
+// für den Freigeber (z. B. "$2").
+function releaseSnapshotSql(byParam) {
+  return `portal_title = title, portal_category = category, portal_template = template, portal_context = context,
+          portal_steps = solution_steps, portal_released_at = now(), portal_released_by = ${byParam}`;
+}
+
+// Weicht der Arbeitsstand von der freigegebenen Fassung ab? (Hinweis „Änderungen seit Freigabe“.)
+function portalChanged(row) {
+  if (!row || !row.portal_visible || !row.portal_released_at) return false;
+  const norm = (v) => JSON.stringify(steps(v));
+  return (
+    String(row.title || "") !== String(row.portal_title || "") ||
+    String(row.category || "") !== String(row.portal_category || "") ||
+    String(row.template || "") !== String(row.portal_template || "") ||
+    String(row.context || "") !== String(row.portal_context || "") ||
+    norm(row.solution_steps) !== norm(row.portal_steps)
+  );
 }
 
 // deps: { pool, handbook: () => Handbuch-Objekt (lib/handbook.js), uploadDir,
@@ -69,7 +96,8 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
 
   async function visibleEntry(ctx, id) {
     const { rows } = await pool.query(
-      `SELECT id, title, category, template, context, solution_steps, visibility, updated_at
+      `SELECT id, portal_title AS title, portal_category AS category, portal_template AS template,
+              portal_context AS context, portal_steps AS solution_steps, visibility, portal_released_at AS updated_at
          FROM entries WHERE id = $1 AND ${visibleEntrySql("$2")}`,
       [id, ctx.customerCentralId]
     );
@@ -86,11 +114,12 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
       // Nur Felder, die der Kunde auch sieht (Titel, Beschreibung, Schritte) -- nie Schlagwörter oder
       // Kundennamen (search_tsv/search_text enthalten beides). Platzhalter der Eingabe entschärft.
       params.push(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
-      where += ` AND (title ILIKE $2 ESCAPE '\\' OR context ILIKE $2 ESCAPE '\\' OR coalesce(jsonb_text_array_join(solution_steps), '') ILIKE $2 ESCAPE '\\')`;
+      where += ` AND (portal_title ILIKE $2 ESCAPE '\\' OR portal_context ILIKE $2 ESCAPE '\\' OR coalesce(jsonb_text_array_join(portal_steps), '') ILIKE $2 ESCAPE '\\')`;
     }
     params.push(LIST_LIMIT);
     const { rows } = await pool.query(
-      `SELECT id, title, category, visibility, updated_at FROM entries WHERE ${where} ORDER BY lower(title) ASC LIMIT $${params.length}`,
+      `SELECT id, portal_title AS title, portal_category AS category, visibility, portal_released_at AS updated_at
+         FROM entries WHERE ${where} ORDER BY lower(portal_title) ASC LIMIT $${params.length}`,
       params
     );
     res.json({
@@ -175,4 +204,4 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
   return router;
 }
 
-module.exports = { createCustomerPortalRouter, visibleEntrySql };
+module.exports = { createCustomerPortalRouter, visibleEntrySql, releaseSnapshotSql, portalChanged };

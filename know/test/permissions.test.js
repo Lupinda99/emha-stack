@@ -26,6 +26,11 @@ test("Regeltabelle: Aktion → Recht", () => {
   assert.deepEqual(rule("DELETE", "/api/entries/7"), ["know.loeschen"]);
   assert.deepEqual(rule("DELETE", "/api/attachments/3"), ["know.anhaenge-loeschen"]);
   assert.deepEqual(rule("POST", "/api/entries/7/share"), ["know.freigeben"]);
+  // Re-Audit R3 K-R1: Portal-Freigabe mit eigenem Recht; Bearbeiten/Wiederherstellen nur Arbeitsstand.
+  assert.deepEqual(rule("PATCH", "/api/entries/7/portal"), ["know.portal"]);
+  assert.deepEqual(rule("PATCH", "/api/attachments/3/portal"), ["know.portal"]);
+  assert.deepEqual(rule("PUT", "/api/handbuch/kapitel/kunden-portal/portal"), ["know.portal"]);
+  assert.deepEqual(rule("POST", "/api/entries/7/versions/2/restore"), ["know.schreiben"]);
   assert.deepEqual(rule("DELETE", "/api/entries/7/share/2"), ["know.lesen"], "Widerrufen nimmt nur Zugriff weg");
   assert.deepEqual(rule("POST", "/api/portal/sections"), ["know.lesen"]);
   assert.deepEqual(rule("GET", "/api/me"), [], "offen");
