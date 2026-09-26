@@ -121,6 +121,14 @@ const DEMO_AUTOMATIONS = [
 // period_start: erster Tag des laufenden Monats, damit der Kontingentbalken sofort etwas zeigt.
 // Kunde mit dem festgeschriebenen Demo-Abrechnungslauf.
 const DEMO_BILLING_CUSTOMER = "Musterbau GmbH";
+// Demo-Kunde mit Kundenportal (derselbe wie PORTAL_DEMO_CUSTOMER in customers/seed-demo.js).
+const PORTAL_DEMO_CUSTOMER = "Musterbau GmbH";
+
+// Beschreibung eines Demo-Tickets -- zugleich die Demo-Marke: nur Zeilen mit GENAU diesem Text
+// (plus Kunde und Titel) behandelt der Seed nachträglich als seine eigenen (Portal-Freigabe unten).
+function demoDescription(title) {
+  return `${title}.\n\nDemo-Ticket: Beschreibung des gemeldeten Problems, Schritte zur Reproduktion und betroffene Geräte stünden hier.`;
+}
 
 function monthStart(today) {
   return today.slice(0, 8) + "01";
@@ -331,7 +339,7 @@ function run({ dryRun = false } = {}) {
       const closedAt = t.closedAfterHours != null ? createdAt + t.closedAfterHours * HOUR : null;
       const updatedAt = Math.max(createdAt, firstResponseAt || 0, resolvedAt || 0, closedAt || 0);
       const actor = t.source === "formular" ? null : "a.schmidt";
-      const description = `${t.title}.\n\nDemo-Ticket: Beschreibung des gemeldeten Problems, Schritte zur Reproduktion und betroffene Geräte stünden hier.`;
+      const description = demoDescription(t.title);
       const info = insertTicket.run(
         nextTicketNumber(db), link.customerId, link.contract ? link.contract.id : null, t.title, description, t.status, t.priority, t.category, t.assignee,
         t.reporter.name, t.reporter.email, t.source, firstResponseAt, resolvedAt, closedAt, due.slaResponseDueAt, due.slaResolveDueAt, actor, newPublicToken(),
@@ -365,6 +373,27 @@ function run({ dryRun = false } = {}) {
     }
   });
   tx(demoTickets());
+
+  // Kundenportal-Vorführung (Härtung 2026-09-26): customers/seed-demo.js schaltet das Portal für
+  // den Demo-Kunden erst JETZT ein (Stichtag portal_enabled_at = Seed-Zeitpunkt), die Demo-Tickets
+  // sind aber Stunden bis Tage „alt“ -- nach der Stichtag-Regel (lib/portal-internal.js
+  // VISIBLE_SQL) zeigte das Portal deshalb 0 Vorgänge. Statt den Stichtag zu verbiegen, gibt der
+  // Seed seine eigenen Demo-Tickets dieses Kunden einzeln frei (portal_visible = 1, derselbe Weg
+  // wie „Im Portal zeigen“ in der Ticketansicht). Nur Zeilen mit Demo-Kunde + Demo-Titel +
+  // Demo-Beschreibung; ein verborgenes Ticket (portal_hidden) bleibt verborgen; updated_at bleibt
+  // unverändert. Zweiter Lauf: 0 neu freigegeben.
+  const portalLink = contractsByCustomer.get(PORTAL_DEMO_CUSTOMER);
+  summary.portalReleased = 0;
+  if (portalLink) {
+    const where = "customer_id = ? AND title = ? AND description = ? AND portal_visible = 0 AND COALESCE(portal_hidden, 0) = 0";
+    const pending = db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE ${where}`);
+    const release = db.prepare(`UPDATE tickets SET portal_visible = 1 WHERE ${where}`);
+    for (const t of demoTickets()) {
+      if (t.customer !== PORTAL_DEMO_CUSTOMER) continue;
+      const args = [portalLink.customerId, t.title, demoDescription(t.title)];
+      summary.portalReleased += dryRun ? pending.get(...args).n : release.run(...args).changes;
+    }
+  }
 
   // Wartungspläne: über Kunde + Titel erkannt.
   for (const plan of DEMO_RECURRING) {
@@ -426,7 +455,8 @@ function printSummary(summary, dryRun) {
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
   console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated) {
+  console.log(`  Im Kundenportal ${dryRun ? "würden freigegeben" : "freigegeben"}: ${summary.portalReleased || 0} Demo-Tickets (${PORTAL_DEMO_CUSTOMER})`);
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated && !summary.portalReleased) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

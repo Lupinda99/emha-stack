@@ -1144,6 +1144,11 @@ bei Musterbau, wöchentlicher Blick auf die Datensicherung bei der Zahnarztpraxi
 Demo-Ticket bekommt seinen eigenen Statuslink. Idempotent über Kundenname, Tickettitel, Tag-,
 Vorlagen-, Wartungsplan- und Regelname.
 
+Die Demo-Tickets der Musterbau GmbH (Demo-Kunde mit Kundenportal) gibt der Seed zusätzlich im
+Portal frei (`portal_visible = 1`), weil der Portal-Stichtag erst beim Seed-Lauf entsteht und damit
+nach den „älteren“ Demo-Tickets liegt; verborgene Tickets und fremde Tickets desselben Kunden
+bleiben unangetastet.
+
 ## Grenzen / nicht enthalten
 
 - **Kein Pausieren der SLA-Uhr** bei „Wartet auf Kunde“ (siehe oben).
