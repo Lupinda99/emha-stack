@@ -157,6 +157,12 @@ const COMMAND_TYPES = {
                       runLimitSeconds: 900, minAgent: "2.4.0",
                       params: { url: { kind: "text", max: 500, re: /^https:\/\/[A-Za-z0-9.-]+\/meshagents\?id=4&meshid=[A-Za-z0-9@$%_-]+&installflags=0$/ }, group: { kind: "enum", values: ["consent", "unattended"] } } },
   REMOTE_UNINSTALL: { label: "Fernsteuerung entfernen", expiresMinutes: 60, permission: "rmm.remote.desktop", lane: "job", minAgent: "2.4.0", params: {} },
+  // Kunde kündigt (Tiefe-Audit A8 Szenario 8, Paket rmm-p1-offboarding): der Agent entfernt sich
+  // selbst — entkoppelt über eine geplante Aufgabe, damit der Dienst sich nicht mitten im eigenen
+  // Lauf beendet. NUR SERVERSEITIG VORBEREITET: kein Agent vor 2.7 kennt den Befehl (refusal meldet
+  // „zu alt"). Angelegt wird er ausschließlich über „Kunde abbauen" (offboarding-routes.js), nie als
+  // Jobschritt oder Einzelbefehl (dedicatedRoute).
+  AGENT_UNINSTALL:  { label: "Agent deinstallieren", expiresMinutes: 7 * 24 * 60, permission: "rmm.agent.revoke", lane: "job", dedicatedRoute: true, minAgent: "2.7.0", params: {} },
 
   TERMINAL_OPEN: { label: "Live-Terminal öffnen", expiresMinutes: 2, permission: "rmm.terminal.powershell", lane: "interactive", capability: "terminalEnabled", dedicatedRoute: true,
                    params: { sessionId: UUID_SPEC, shell: { kind: "enum", values: ["powershell", "cmd"] } } },

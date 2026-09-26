@@ -306,6 +306,9 @@ async function render() {
             customerId: qCustomerUuid ? resolveCustomerId(qCustomerUuid) : qCustomerId,
           };
         }
+        // Offboarding (doku, Paket rmm-p1-offboarding): #/runs?assignee=<Anmeldename>.
+        const qAssignee = route.params.get("assignee");
+        if (qAssignee) runsFilter = { ...emptyRunsFilter(), assignee: qAssignee.slice(0, 150) };
         await renderRuns();
         break;
       }

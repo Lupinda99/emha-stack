@@ -416,6 +416,36 @@ function createApp() {
     res.json({ runs: rows });
   });
 
+  // Offboarding (doku, Paket rmm-p1-offboarding): offene Durchläufe und aktive Zeitpläne eines
+  // Technikers (`user` = Anmeldename, wie runs.assignee). Nur lesend, dieselbe Auth/Antwortregel
+  // wie oben; umgehängt wird in runbooks selbst (Link auf die gefilterte Liste).
+  app.get("/api/internal/offboarding", (req, res) => {
+    if (!internalAuthOk(req, CUSTOMERS_INTERNAL_SECRET)) return res.status(404).end();
+    const user = String(req.query.user || "").trim().slice(0, 150);
+    if (!user) return res.status(404).end();
+    const runs = db
+      .prepare(
+        `SELECT r.id, r.title, r.status, r.due_at, c.name AS customer_name, c.central_id AS customer_central_id
+           FROM runs r LEFT JOIN customers c ON c.id = r.customer_id
+          WHERE lower(r.assignee) = lower(?) AND r.status IN ('offen','in_arbeit') ORDER BY r.due_at IS NULL, r.due_at`
+      )
+      .all(user);
+    const schedules = db
+      .prepare(
+        `SELECT s.id, s.interval, t.name AS template_name FROM schedules s LEFT JOIN templates t ON t.id = s.template_id
+          WHERE s.active = 1 AND s.assignee_kind = 'user' AND lower(s.assignee) = lower(?) ORDER BY s.id`
+      )
+      .all(user);
+    res.json({
+      count: runs.length + schedules.length,
+      items: [
+        ...runs.slice(0, 50).map((r) => ({ id: r.id, label: `Durchlauf #${r.id}`, title: r.title, customer: r.customer_name || "", statusWord: r.status === "in_arbeit" ? "in Arbeit" : "offen", url: runUrl(r.id, r.customer_central_id) })),
+        ...schedules.map((s) => ({ id: s.id, label: "Zeitplan", title: s.template_name || `Zeitplan #${s.id}`, customer: "", statusWord: `aktiv (${s.interval})`, url: `${PUBLIC_BASE_URL}/#/templates` })),
+      ],
+      listUrl: `${PUBLIC_BASE_URL}/#/runs?assignee=${encodeURIComponent(user)}`,
+    });
+  });
+
   // Welche Durchläufe betreffen dieses Gerät (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag
   // Punkt 2) — doku zeigt sie als Karte "Runbooks" der Geräteakte. Dieselbe Auth/Antwortregel wie
   // oben (CUSTOMERS_INTERNAL_SECRET, 404 statt 403/400), `customer` ist die ZENTRALE Kundenkennung

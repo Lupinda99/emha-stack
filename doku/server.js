@@ -774,17 +774,21 @@ const DEVICE_TYPES = ["switch", "patchpanel", "firewall", "router", "server", "u
 // als reine Zahlen ohne Fremdschluessel (ueberleben das Loeschen, Kap. 113) und automatisch die
 // Anfragekennung, Herkunft und Sitzung der laufenden Anfrage aus request-context.js. Die Tabelle
 // ist fuer die App-Rolle append-only — UPDATE/DELETE wuerden hier mit "permission denied" enden.
+// recordTable/recordId (Migration 045): welcher Datensatz gemeint ist — gesetzt vom
+// Passwort-Einzelabruf, damit das Offboarding weiß, welche Kennwörter jemand gesehen hat.
 async function logAudit(db, { customerId, customerName, entityType, entityName, action, detail, actor,
-  result, deviceId, agentId, locationId }) {
+  result, deviceId, agentId, locationId, recordTable, recordId }) {
   const ctx = requestContext.current();
   await db.query(
     `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor,
-                            request_id, session_id, source_ip, result, device_id, agent_id, location_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+                            request_id, session_id, source_ip, result, device_id, agent_id, location_id,
+                            record_table, record_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
     [customerId || null, customerName || "", entityType, entityName || "", action, detail || "", actor || "unbekannt",
      ctx.requestId, ctx.sessionId, ctx.sourceIp, result || "ok",
      Number.isInteger(deviceId) ? deviceId : null, Number.isInteger(agentId) ? agentId : null,
-     Number.isInteger(locationId) ? locationId : null]
+     Number.isInteger(locationId) ? locationId : null,
+     recordTable ? String(recordTable) : null, Number.isInteger(recordId) ? recordId : null]
   );
 }
 
@@ -4553,7 +4557,24 @@ require("./terminal-routes").register(app, { pool, express, requirePermission, l
 const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
 });
-require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+// Fernsteuerung mit eigenem MeshCentral-Benutzer je Techniker (Paket rmm-p1-offboarding): EIN
+// Steuerkanal-Client für Sitzungsstart, Offboarding und den Aufräumlauf unten.
+const meshClient = require("./lib/mesh-control").createClient();
+const meshUsers = require("./lib/mesh-users");
+require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8, mesh: meshClient, meshUsers });
+// Alle 5 Minuten: abgelaufene Fernsteuerungs-Rechte zurücknehmen, MeshCentral-Konten deaktivierter
+// Authentik-Nutzer und lange unbenutzte löschen (lib/mesh-users.js; Advisory-Lock gegen doppelte
+// Läufe). Ohne eingerichtete Fernsteuerung läuft nichts.
+setInterval(async () => {
+  if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
+  try {
+    const directory = await require("./lib/settings-users").fetchUsers();
+    const r = await meshUsers.cleanup(pool, meshClient, { directory, logAudit });
+    if (r.expired || r.deleted.length) console.log(`Fernsteuerung: ${r.expired} Rechte abgelaufen, ${r.deleted.length} MeshCentral-Konten gelöscht`);
+  } catch (err) {
+    console.error("Fernsteuerung aufräumen:", err.message);
+  }
+}, 5 * 60 * 1000).unref();
 require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
@@ -5877,7 +5898,16 @@ registerRecordType(app, {
 
 // Passwort-Einzelabruf + Passwort-Historie (secret-routes.js) — erst hier, weil die Routen je
 // geheimem Datensatztyp aus der jetzt gefüllten RECORD_TYPE_REGISTRY entstehen.
-secretRoutes.register(app, { pool, requirePermission, logAudit, currentUser, registry: RECORD_TYPE_REGISTRY, rateLimit });
+const secretRouteInfo = secretRoutes.register(app, { pool, requirePermission, logAudit, currentUser, registry: RECORD_TYPE_REGISTRY, rateLimit });
+
+// Offboarding: Techniker scheidet aus, Kunde kündigt (Paket rmm-p1-offboarding, offboarding-routes.js).
+// Braucht die Geheimnis-Arten aus secret-routes (welcher Datensatz wurde aufgedeckt) — deshalb hier.
+require("./offboarding-routes").register(app, {
+  pool, isAdminReq, logAudit, currentUser, mesh: meshClient, meshUsers,
+  secretKinds: secretRouteInfo.kinds,
+  fetchUsers: () => require("./lib/settings-users").fetchUsers(),
+  fetchExternal: require("./offboarding-routes").externalFetcher(),
+});
 
 // Papierkorb-Routen (Migration 021, Spezifikation Runde 3 §4.2): einmal registriert, nachdem alle
 // fünf registerRecordType()-Aufrufe RECORD_TYPE_REGISTRY gefüllt haben — die relationType-Zuordnung
