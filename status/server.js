@@ -164,8 +164,22 @@ function createApp() {
     if (customer === undefined) return;
     // Dubletten je Kunde, nicht kundenübergreifend: dieselbe Domain bei zwei Kunden sind zwei
     // Monitore, sonst zeigte die Verknüpfung auf den Monitor des falschen Kunden.
+    // Vorhandener Monitor: „Ticket bei Befund“ aus lookup nicht still verlieren — ist es gesetzt und
+    // der Monitor legt noch keine Tickets an, wird „Ticket anlegen“ eingeschaltet (nie ausgeschaltet)
+    // und eine schon offene Störung sofort gemeldet, wie beim Einschalten in status selbst.
+    const adoptExisting = async (found) => {
+      let ticketEnabled = false;
+      if (body.createTicket === true) {
+        const upd = db.prepare("UPDATE monitors SET create_ticket = 1, updated_at = ? WHERE id = ? AND create_ticket = 0").run(Date.now(), found.id);
+        if (upd.changes) {
+          ticketEnabled = true;
+          await reportOpenOutage(found.id).catch((err) => console.error("ticket on enable failed", found.id, err));
+        }
+      }
+      return res.json({ monitor: found, existing: true, ticketEnabled });
+    };
     const existing = findSameTarget(kind, host, customer);
-    if (existing) return res.json({ monitor: existing, existing: true });
+    if (existing) return adoptExisting(existing);
     const config = {};
     if (kind === "dnsdrift") {
       // Wie beim Anlegen in status selbst: die Basis erfasst der Server, nie der Aufrufer.
@@ -180,7 +194,7 @@ function createApp() {
       if (emptyErr) return res.status(400).json({ error: emptyErr });
       // Zwischen dem await und hier kann ein paralleler Aufruf denselben Monitor angelegt haben.
       const raced = findSameTarget(kind, host, customer);
-      if (raced) return res.json({ monitor: raced, existing: true });
+      if (raced) return adoptExisting(raced);
     }
     const name = `${spec.label} ${host}`;
     const now = Date.now();

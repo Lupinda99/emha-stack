@@ -11,36 +11,111 @@
 // Hinweis in „Heute“ (routes/internal.js buildAttention): erst ab der ZWEITEN kaputten Prüfung in
 // Folge — ein einzelner Aussetzer des Ziels ist kein Befund.
 //
-// SSRF: Ziel-URLs sind frei eingegeben. Jede Station der Weiterleitungskette wird vor dem Abruf
-// aufgelöst; private, Loopback-, Link-local- und ULA-Adressen werden nicht angefragt. Weiterleitungen
-// folgen wir selbst (redirect: "manual", höchstens 5), damit auch sie geprüft werden.
+// SSRF: Ziel-URLs sind frei eingegeben. Zwei Sperren, beide für JEDE Station der
+// Weiterleitungskette (Weiterleitungen folgen wir selbst, höchstens 5):
+//   1. Vorprüfung: der Name wird aufgelöst; zeigt eine Adresse ins interne Netz → „übersprungen“.
+//   2. Beim Verbindungsaufbau: http(s).request bekommt ein eigenes `lookup`, das erneut auflöst und
+//      jede interne Adresse ablehnt. Ein Name, der zwischen Vorprüfung und Verbindung auf eine
+//      interne Adresse umschwenkt (DNS-Rebinding), kommt so nie zu einer Verbindung.
+// Gesperrt: privat, Loopback, Link-local, CGNAT, Benchmark (198.18/15), IETF (192.0.0/24),
+// Multicast/reserviert, ULA, NAT64 (64:ff9b::/96), 6to4 (2002::/16), Teredo (2001::/32) sowie
+// IPv4-gemappte (::ffff:a.b.c.d) und IPv4-kompatible (::a.b.c.d) IPv6-Adressen.
 
 const dns = require("dns").promises;
 const net = require("net");
+const http = require("http");
+const https = require("https");
 
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 8000;
 const BROKEN_ALERT_AFTER = 2;
 const USER_AGENT = "Mozilla/5.0 (compatible; LinkHealthCheck/1.0)";
 
+function isPrivateIpv4(ip) {
+  const [a, b, c] = ip.split(".").map(Number);
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && c === 0) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+}
+
+// IPv6 in acht Zahlen (je 16 Bit); eingebettete IPv4 (::ffff:1.2.3.4) wird umgerechnet.
+function ipv6Words(ip) {
+  let s = ip.toLowerCase().split("%")[0];
+  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (v4) {
+    const [a, b, c, d] = v4[1].split(".").map(Number);
+    s = s.slice(0, -v4[1].length) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = s.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const fill = s.includes("::") ? new Array(Math.max(0, 8 - h.length - t.length)).fill("0") : [];
+  return [...h, ...fill, ...t].map((x) => parseInt(x || "0", 16));
+}
+
 function isPrivateIp(ip) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
-  }
-  if (net.isIPv6(ip)) {
-    const low = ip.toLowerCase();
-    if (low === "::" || low === "::1") return true;
-    if (low.startsWith("::ffff:")) return isPrivateIp(low.slice(7));
-    return /^f[cd]/.test(low) || /^fe[89ab]/.test(low);
-  }
-  return true;
+  if (net.isIPv4(ip)) return isPrivateIpv4(ip);
+  if (!net.isIPv6(ip)) return true;
+  const w = ipv6Words(ip);
+  if (w.length !== 8 || w.some((x) => Number.isNaN(x))) return true;
+  const zeros = (from, to) => w.slice(from, to).every((x) => x === 0);
+  if (zeros(0, 5) && (w[5] === 0xffff || w[5] === 0)) return true; // ::ffff:a.b.c.d, ::a.b.c.d, ::, ::1
+  if (w[0] === 0x64 && w[1] === 0xff9b && zeros(2, 6)) return true; // NAT64
+  if (w[0] === 0x2002) return true; // 6to4
+  if (w[0] === 0x2001 && w[1] === 0) return true; // Teredo
+  if ((w[0] & 0xfe00) === 0xfc00) return true; // ULA
+  if ((w[0] & 0xffc0) === 0xfe80) return true; // Link-local
+  if ((w[0] & 0xff00) === 0xff00) return true; // Multicast
+  return false;
 }
 
 async function defaultResolve(host) {
   if (net.isIP(host)) return [host];
   const res = await dns.lookup(host, { all: true });
   return res.map((r) => r.address);
+}
+
+// `lookup` für http(s).request: löst neu auf und lehnt jede interne Adresse ab (Sperre 2).
+function createGuardedLookup(resolve = defaultResolve) {
+  return (hostname, options, callback) => {
+    if (typeof options === "function") {
+      callback = options;
+      options = {};
+    }
+    resolve(hostname).then(
+      (addrs) => {
+        if (!addrs.length || addrs.some(isPrivateIp)) {
+          return callback(Object.assign(new Error("Ziel im internen Netz"), { code: "EPRIVATETARGET" }));
+        }
+        const list = addrs.map((address) => ({ address, family: net.isIPv6(address) ? 6 : 4 }));
+        if (options && options.all) return callback(null, list);
+        callback(null, list[0].address, list[0].family);
+      },
+      (err) => callback(err)
+    );
+  };
+}
+
+// Eine Anfrage, ohne den Körper zu lesen: liefert { status, location }.
+function requestOnce(url, method, { lookup, timeoutMs = TIMEOUT_MS }) {
+  return new Promise((resolvePromise, reject) => {
+    const mod = url.startsWith("https:") ? https : http;
+    const req = mod.request(url, { method, lookup, headers: { "user-agent": USER_AGENT }, timeout: timeoutMs }, (res) => {
+      const out = { status: res.statusCode, location: res.headers.location || null };
+      res.destroy();
+      resolvePromise(out);
+    });
+    req.on("timeout", () => req.destroy(Object.assign(new Error("Zeitüberschreitung"), { name: "TimeoutError" })));
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 // Ein HTTP-Status als Statuswort.
@@ -52,9 +127,12 @@ function classifyStatus(code) {
   return { status: "kaputt", detail: `HTTP ${code}` };
 }
 
+const SKIPPED = { status: "übersprungen", detail: "Ziel im internen Netz — nicht geprüft" };
+
 function classifyError(err) {
   const code = (err && (err.cause && err.cause.code)) || (err && err.code) || "";
   const msg = String((err && err.message) || "");
+  if (code === "EPRIVATETARGET") return { ...SKIPPED };
   if (err && err.name === "TimeoutError") return { status: "kaputt", detail: "Zeitüberschreitung" };
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") return { status: "kaputt", detail: "Domain nicht auflösbar" };
   if (/CERT|SSL|TLS/i.test(code) || /certificate|SSL|TLS/i.test(msg)) return { status: "kaputt", detail: "TLS-Fehler (Zertifikat)" };
@@ -62,7 +140,11 @@ function classifyError(err) {
   return { status: "kaputt", detail: "Nicht erreichbar" };
 }
 
-async function checkUrl(url, { fetchImpl = globalThis.fetch, resolve = defaultResolve, timeoutMs = TIMEOUT_MS } = {}) {
+// `request(url, method)` → { status, location }. Standard ist requestOnce mit der Sperre beim
+// Verbindungsaufbau; Tests setzen eine Attrappe ein.
+async function checkUrl(url, { request = null, resolve = defaultResolve, timeoutMs = TIMEOUT_MS } = {}) {
+  const lookup = createGuardedLookup(resolve);
+  const send = request || ((u, method) => requestOnce(u, method, { lookup, timeoutMs }));
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     let parsed;
@@ -79,20 +161,16 @@ async function checkUrl(url, { fetchImpl = globalThis.fetch, resolve = defaultRe
     } catch (err) {
       return { code: null, ...classifyError(err) };
     }
-    if (!addrs.length || addrs.some(isPrivateIp)) return { status: "übersprungen", code: null, detail: "Ziel im internen Netz — nicht geprüft" };
+    if (!addrs.length || addrs.some(isPrivateIp)) return { code: null, ...SKIPPED };
     let res;
     try {
-      const opts = { redirect: "manual", headers: { "user-agent": USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) };
-      res = await fetchImpl(current, { ...opts, method: "HEAD" });
-      if (res.status === 405 || res.status === 501) {
-        res = await fetchImpl(current, { ...opts, method: "GET", signal: AbortSignal.timeout(timeoutMs) });
-        if (res.body && typeof res.body.cancel === "function") res.body.cancel().catch(() => {});
-      }
+      res = await send(current, "HEAD");
+      if (res.status === 405 || res.status === 501) res = await send(current, "GET");
     } catch (err) {
       return { code: null, ...classifyError(err) };
     }
-    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
-      current = new URL(res.headers.get("location"), current).toString();
+    if (res.status >= 300 && res.status < 400 && res.location) {
+      current = new URL(res.location, current).toString();
       continue;
     }
     return { code: res.status, ...classifyStatus(res.status) };
@@ -173,4 +251,4 @@ function createHealthJob({ pool, intervalMs = 24 * 3600 * 1000, firstDelayMs = 1
   };
 }
 
-module.exports = { checkUrl, classifyStatus, classifyError, isPrivateIp, recordResult, resetHealth, runPass, createHealthJob, BROKEN_ALERT_AFTER };
+module.exports = { checkUrl, createGuardedLookup, requestOnce, classifyStatus, classifyError, isPrivateIp, recordResult, resetHealth, runPass, createHealthJob, BROKEN_ALERT_AFTER };

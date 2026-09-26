@@ -79,7 +79,8 @@ app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
     return hit ? hit.id : id ? String(id) : null;
   };
   const entries = readWatchlist().filter((e) => endId(e.customerCentralId) === centralId);
-  const stats = historyDb.customerStats(centralId, Date.now() - 30 * customerSummary.DAY_MS);
+  const mergedIds = [...dir.names.keys()].filter((id) => endId(id) === centralId);
+  const stats = historyDb.customerStats([centralId, ...mergedIds], Date.now() - 30 * customerSummary.DAY_MS);
   res.json(customerSummary.buildCustomerSummary({ centralId, entries, stats, baseUrl: process.env.PUBLIC_BASE_URL || `https://lookup.${DOMAIN}` }));
 });
 
@@ -1770,7 +1771,7 @@ app.post("/api/watchlist/:id/digest", async (req, res) => {
 // here: who ran it, when, a short ampel summary, and the full result for later comparison. Same
 // Seit dem Tiefe-Paket lookup-go-tiefe (L-2) in SQLite (/data/lookup.db, lib/history-db.js) statt
 // history.json: Filter nach Host/Art/Kunde/Nutzer, Seiten, 180 Tage Aufbewahrung. Der Altbestand
-// aus history.json wird beim ersten Start einmal übernommen (Datei → history.json.imported).
+// aus history.json wird beim ersten Start einmal übernommen; die Datei bleibt als Sicherung liegen.
 const HISTORY_FILE = path.join(DATA_DIR, "history.json");
 const historyDb = createHistoryDb({ file: path.join(DATA_DIR, "lookup.db"), legacyFile: HISTORY_FILE });
 try {

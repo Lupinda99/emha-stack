@@ -11,6 +11,9 @@ const { trashClause, guardRow, hiddenIds, presentRow, TRASH_MESSAGE } = require(
 const { BASE_URL, RESERVED_CODES, CODE_RE, currentUser, isValidTargetUrl, isValidHttpsUrl, randomCode, parseIntOrNull, trimOrNull } = require("../lib/util");
 const { hashPassword, sanitizeRules } = require("../lib/link-security");
 const linkHealth = require("../lib/link-health");
+const { rateLimit } = require("../lib/ratelimit");
+// „Jetzt prüfen“ löst eine ausgehende Anfrage aus — gedrosselt (10 je Minute und Adresse).
+const healthCheckLimit = rateLimit(10);
 
 function urlFor(type, row) {
   if (type === "link") return { short_url: `${BASE_URL}/${row.short_code}` };
@@ -343,7 +346,7 @@ function mount(app) {
   });
 
   // Link-Gesundheit (G-6): Ziel sofort prüfen statt auf den Tageslauf zu warten.
-  app.post("/api/links/:id/health-check", async (req, res) => {
+  app.post("/api/links/:id/health-check", healthCheckLimit, async (req, res) => {
     const link = await loadGuarded("link", req, res);
     if (!link) return;
     const result = await linkHealth.checkUrl(link.target_url);

@@ -312,7 +312,9 @@ Tiefe-Paket lookup-go-tiefe auch aus den Ergebnisreitern und als Stapel; intern
 `POST /api/internal/monitors/from-lookup` mit `CUSTOMERS_INTERNAL_SECRET`). Arten: `ssl` → tls,
 `domain` → domain, `blacklist` → blacklist (auch IPv4), `emailsec` → emailsec, `dns` → dnsdrift
 (Basis erfasst status selbst, leere Basis → 400). IP-Adressen nur für tls/blacklist. `createTicket`
-(Wahrheitswert) übernimmt „Ticket bei Befund“ des Watchlist-Eintrags. Gleiche Art und gleiches Ziel
+(Wahrheitswert) übernimmt „Ticket bei Befund“ des Watchlist-Eintrags — auch an einem schon
+vorhandenen Monitor: dort wird „Ticket anlegen“ eingeschaltet (nie ausgeschaltet, Antwort
+`ticketEnabled`), eine gerade offene Störung wird sofort gemeldet. Gleiche Art und gleiches Ziel
 je Kunde werden nie doppelt angelegt.
 
 Folgestörungen: das Lösen der Folge-Markierung (`releaseConsequences`) zählt nur Fehlprüfungen

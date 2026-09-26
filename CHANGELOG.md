@@ -367,7 +367,8 @@ Re-Audit R4, Paket `shell-ux`:
 
 ### Geändert
 - **lookup: Verlauf in SQLite** (L-2): `/data/lookup.db` statt `history.json` (einmalige
-  Übernahme, Datei bleibt als `history.json.imported`), Filter nach Host/Art/Kunde/Nutzer, Seiten,
+  Übernahme mit Merker in der Datenbank, `history.json` bleibt unverändert als Sicherung und für
+  einen Rückfall aufs alte Image), Filter nach Host/Art/Kunde/Nutzer, Seiten,
   180 Tage Aufbewahrung statt der festen 500 Einträge.
 - **lookup: nach status übernommene Watchlist-Einträge** prüft lookup nicht mehr selbst (keine
   Doppelüberwachung); „Ticket bei Befund“ wird zu „Ticket anlegen“ am Monitor.

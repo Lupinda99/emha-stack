@@ -11,61 +11,79 @@ const { RULES, PERMS } = require("../../lib/permissions");
 
 // --- G-6 -----------------------------------------------------------------------------------------
 
-function fakeFetch(map) {
+function fakeRequest(map) {
   const calls = [];
-  const impl = async (url, opts) => {
-    calls.push({ url, method: opts.method, redirect: opts.redirect });
-    const r = map[`${opts.method} ${url}`] || map[url];
+  const impl = async (url, method) => {
+    calls.push({ url, method });
+    const r = map[`${method} ${url}`] || map[url];
     if (r instanceof Error) throw r;
-    if (!r) throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
-    return { status: r.status, headers: new Map(Object.entries(r.headers || {})), body: null };
+    if (!r) throw Object.assign(new Error("connect failed"), { code: "ECONNREFUSED" });
+    return { status: r.status, location: r.location || null };
   };
   return { impl, calls };
 }
 const publicResolve = async () => ["93.184.216.34"];
 
 test("G-6 checkUrl: ok, Weiterleitung selbst verfolgt, HEAD→GET bei 405", async () => {
-  const f = fakeFetch({
-    "HEAD https://a.example/x": { status: 301, headers: { location: "/y" } },
+  const f = fakeRequest({
+    "HEAD https://a.example/x": { status: 301, location: "/y" },
     "HEAD https://a.example/y": { status: 405 },
     "GET https://a.example/y": { status: 200 },
   });
-  const r = await health.checkUrl("https://a.example/x", { fetchImpl: f.impl, resolve: publicResolve });
+  const r = await health.checkUrl("https://a.example/x", { request: f.impl, resolve: publicResolve });
   assert.deepEqual([r.status, r.code], ["ok", 200]);
   assert.deepEqual(f.calls.map((c) => `${c.method} ${c.url}`), ["HEAD https://a.example/x", "HEAD https://a.example/y", "GET https://a.example/y"]);
-  assert.ok(f.calls.every((c) => c.redirect === "manual"));
 });
 
 test("G-6 checkUrl: 404/5xx kaputt, 403 eingeschränkt, DNS/TLS/Timeout als Wort", async () => {
-  const check = (status) => health.checkUrl("https://a.example/", { fetchImpl: fakeFetch({ "https://a.example/": { status } }).impl, resolve: publicResolve });
+  const check = (status) => health.checkUrl("https://a.example/", { request: fakeRequest({ "https://a.example/": { status } }).impl, resolve: publicResolve });
   assert.equal((await check(404)).status, "kaputt");
   assert.match((await check(404)).detail, /nicht gefunden/);
   assert.equal((await check(503)).status, "kaputt");
   assert.equal((await check(403)).status, "eingeschränkt");
   const dnsFail = await health.checkUrl("https://gibt-es-nicht.example/", { resolve: async () => { throw Object.assign(new Error("x"), { code: "ENOTFOUND" }); } });
   assert.deepEqual([dnsFail.status, dnsFail.detail], ["kaputt", "Domain nicht auflösbar"]);
-  const tls = await health.checkUrl("https://a.example/", { fetchImpl: fakeFetch({ "https://a.example/": Object.assign(new Error("fetch failed"), { cause: { code: "CERT_HAS_EXPIRED" } }) }).impl, resolve: publicResolve });
+  const tls = await health.checkUrl("https://a.example/", { request: fakeRequest({ "https://a.example/": Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" }) }).impl, resolve: publicResolve });
   assert.equal(tls.detail, "TLS-Fehler (Zertifikat)");
-  const slow = await health.checkUrl("https://a.example/", { fetchImpl: fakeFetch({ "https://a.example/": Object.assign(new Error("t"), { name: "TimeoutError" }) }).impl, resolve: publicResolve });
+  const slow = await health.checkUrl("https://a.example/", { request: fakeRequest({ "https://a.example/": Object.assign(new Error("t"), { name: "TimeoutError" }) }).impl, resolve: publicResolve });
   assert.equal(slow.detail, "Zeitüberschreitung");
 });
 
-test("G-6 checkUrl: interne Ziele (auch über Weiterleitung) werden nie angefragt", async () => {
-  for (const ip of ["127.0.0.1", "10.1.2.3", "172.20.0.5", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1", "100.64.0.1"]) {
+test("G-6 isPrivateIp: auch Benchmark, IETF, NAT64, 6to4, Teredo, IPv4-gemappt/-kompatibel", () => {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.20.0.5", "192.168.1.1", "169.254.169.254", "100.64.0.1", "198.18.0.1", "198.19.255.254", "192.0.0.8", "224.0.0.1",
+    "::1", "::", "fd00::1", "fe80::1", "ff02::1", "::ffff:10.0.0.1", "::ffff:a00:1", "::ffff:8.8.8.8", "::10.0.0.1", "64:ff9b::a00:1", "64:ff9b::8.8.8.8", "2002:a00:1::1", "2001:0:4136:e378::1"]) {
     assert.equal(health.isPrivateIp(ip), true, ip);
   }
-  assert.equal(health.isPrivateIp("93.184.216.34"), false);
-  const direct = fakeFetch({});
-  const r1 = await health.checkUrl("http://postgresql:5432/", { fetchImpl: direct.impl, resolve: async () => ["172.18.0.4"] });
+  for (const ip of ["93.184.216.34", "8.8.8.8", "198.20.0.1", "2606:4700::1111", "2a00:1450:4001::1"]) assert.equal(health.isPrivateIp(ip), false, ip);
+});
+
+test("G-6 checkUrl: interne Ziele (auch über Weiterleitung) werden nie angefragt", async () => {
+  const direct = fakeRequest({});
+  const r1 = await health.checkUrl("http://postgresql:5432/", { request: direct.impl, resolve: async () => ["172.18.0.4"] });
   assert.equal(r1.status, "übersprungen");
   assert.equal(direct.calls.length, 0);
-  const redirect = fakeFetch({ "https://a.example/": { status: 302, headers: { location: "http://intern.local/" } } });
+  const redirect = fakeRequest({ "https://a.example/": { status: 302, location: "http://intern.local/" } });
   const r2 = await health.checkUrl("https://a.example/", {
-    fetchImpl: redirect.impl,
+    request: redirect.impl,
     resolve: async (h) => (h === "intern.local" ? ["10.0.0.9"] : ["93.184.216.34"]),
   });
   assert.equal(r2.status, "übersprungen");
   assert.equal(redirect.calls.length, 1, "die interne Station wird nicht angefragt");
+});
+
+test("G-6 DNS-Rebinding: Vorprüfung öffentlich, beim Verbindungsaufbau intern → keine Verbindung", async () => {
+  // Attrappe: erste Auflösung (Vorprüfung) öffentlich, jede weitere (lookup des Sockets) intern.
+  let calls = 0;
+  const rebinding = async () => (++calls === 1 ? ["93.184.216.34"] : ["127.0.0.1"]);
+  const r = await health.checkUrl("http://rebind.example:9/", { resolve: rebinding, timeoutMs: 2000 });
+  assert.equal(r.status, "übersprungen");
+  assert.equal(calls, 2, "der Socket hat selbst noch einmal aufgelöst");
+  // Die Sperre selbst: lookup liefert einen Fehler, keine Adresse — auch für { all: true }.
+  const lookup = health.createGuardedLookup(async () => ["::ffff:127.0.0.1"]);
+  const err = await new Promise((res) => lookup("x.example", { all: true }, (e) => res(e)));
+  assert.equal(err.code, "EPRIVATETARGET");
+  const ok = await new Promise((res) => health.createGuardedLookup(publicResolve)("x.example", {}, (e, addr, fam) => res([e, addr, fam])));
+  assert.deepEqual(ok, [null, "93.184.216.34", 4]);
 });
 
 test("G-6 runPass: nacheinander, speichert je Link, zählt kaputte; SQL setzt broken_since nur bei kaputt", async () => {
@@ -160,11 +178,14 @@ test("G-5/G-6: Rechte und Verdrahtung", () => {
   assert.deepEqual(PERMS.ruleFor(RULES, "GET", "/api/reports"), ["go.statistiken"]);
   assert.deepEqual(PERMS.ruleFor(RULES, "GET", "/api/reports.csv"), ["go.statistiken"]);
   assert.deepEqual(PERMS.ruleFor(RULES, "POST", "/api/links/5/health-check"), ["go.links"]);
+  const reports = fs.readFileSync(path.join(__dirname, "..", "..", "lib", "reports.js"), "utf8");
+  assert.match(reports, /COUNT\(DISTINCT h\.id\)::int AS hits/, "Treffer je Träger nicht doppelt bei mehreren Conversions");
   const server = fs.readFileSync(path.join(__dirname, "..", "..", "server.js"), "utf8");
   assert.match(server, /reports\.mount\(app\);/);
   assert.match(server, /createHealthJob\(\{ pool \}\)\.start\(\);/);
   assert.match(server, /createBranding\(\{ app: "go" \}\)\.mountRoutes\(app\);/);
   const carriers = fs.readFileSync(path.join(__dirname, "..", "..", "routes", "carriers.js"), "utf8");
+  assert.match(carriers, /app\.post\("\/api\/links\/:id\/health-check", healthCheckLimit, async/);
   assert.match(carriers, /if \(set\.target_url !== old\.target_url\) \{\n\s+await linkHealth\.resetHealth\(pool, rows\[0\]\.id\);/);
   const schema = fs.readFileSync(path.join(__dirname, "..", "..", "schema.sql"), "utf8");
   for (const col of ["health_status TEXT", "health_code INTEGER", "health_detail TEXT", "health_checked_at TIMESTAMPTZ", "health_fail_count INTEGER NOT NULL DEFAULT 0", "health_broken_since TIMESTAMPTZ"]) {

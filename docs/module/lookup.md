@@ -119,9 +119,10 @@ Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET
 
 Volume `lookup_data`: Watchlist (`watchlist.json`), Verlauf (`lookup.db`, SQLite im WAL-Modus,
 180 Tage) und der Zeitpunkt des letzten Wochenberichts (`digest-state.json`). Im stackweiten
-Backup. Beim ersten Start mit `lookup.db` wird `history.json` einmal übernommen und in
-`history.json.imported` umbenannt (bleibt als Rückfallstand liegen, darf nach Prüfung gelöscht
-werden). Die zuletzt geprüften Hosts merkt sich nur der Browser (nie an den Server gesendet).
+Backup. Beim ersten Start mit `lookup.db` wird `history.json` einmal übernommen (Merker
+`legacy_history_imported` in der Tabelle `meta`). Die Datei bleibt unverändert als Sicherung
+liegen: ein Rückfall auf das alte Image liest sie weiter (ihm fehlen dann nur die Prüfungen seit der
+Umstellung). Sie darf nach einer Weile gelöscht werden. Die zuletzt geprüften Hosts merkt sich nur der Browser (nie an den Server gesendet).
 
 ## Demo-Daten
 

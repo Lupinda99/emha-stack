@@ -9,8 +9,9 @@
 // Image). WAL-Modus, damit Lesen während eines Schreibvorgangs nicht wartet.
 //
 // Migrationen: nummeriert, nur additiv, einmal angewendete nie ändern (Tabelle schema_migrations).
-// Der Altbestand aus history.json wird genau einmal übernommen (Merker in `meta`), die Datei danach
-// in history.json.imported umbenannt und NICHT gelöscht — sie bleibt als Rückfallstand im Volume.
+// Der Altbestand aus history.json wird genau einmal übernommen (Merker `legacy_history_imported` in
+// `meta`). Die Datei bleibt UNVERÄNDERT liegen: sie ist die Sicherung, und ein Rückfall auf das
+// alte Image liest sie weiter (dann fehlen dort nur die Prüfungen seit der Umstellung).
 
 const fs = require("node:fs");
 const { DatabaseSync } = require("node:sqlite");
@@ -142,13 +143,6 @@ function createHistoryDb({ file, legacyFile = null, retentionDays = DEFAULT_RETE
       db.exec("ROLLBACK");
       throw err;
     }
-    if (list.length && fs.existsSync(legacyFile)) {
-      try {
-        fs.renameSync(legacyFile, `${legacyFile}.imported`);
-      } catch (err) {
-        log.error("history.json konnte nicht umbenannt werden", err);
-      }
-    }
     return { imported };
   }
 
@@ -211,15 +205,19 @@ function createHistoryDb({ file, legacyFile = null, retentionDays = DEFAULT_RETE
     },
     // Kennzahlen je Kunde für die Kundenakte: Zahl der Prüfungen im Zeitraum, davon mit Befund
     // (Status fail/warn), und die letzte Prüfung.
-    customerStats(centralId, sinceMs) {
+    // `centralIds`: eine Kennung oder eine Liste — der Endkunde samt aller in ihn zusammengeführten
+    // Kunden (deren Verlaufseinträge tragen noch die alte Kennung).
+    customerStats(centralIds, sinceMs) {
+      const ids = [...new Set((Array.isArray(centralIds) ? centralIds : [centralIds]).map(String))];
+      const inList = `customer_central_id IN (${ids.map(() => "?").join(",")})`;
       const since = new Date(sinceMs).toISOString();
       const agg = db
         .prepare(
           `SELECT COUNT(*) AS n, SUM(CASE WHEN status IN ('fail','warn') THEN 1 ELSE 0 END) AS findings
-             FROM history WHERE customer_central_id = ? AND ts >= ?`
+             FROM history WHERE ${inList} AND ts >= ?`
         )
-        .get(String(centralId), since);
-      const last = db.prepare("SELECT * FROM history WHERE customer_central_id = ? ORDER BY ts DESC LIMIT 1").get(String(centralId));
+        .get(...ids, since);
+      const last = db.prepare(`SELECT * FROM history WHERE ${inList} ORDER BY ts DESC LIMIT 1`).get(...ids);
       return { checks: Number(agg.n || 0), findings: Number(agg.findings || 0), last: last ? rowToEntry(last) : null };
     },
     close() {

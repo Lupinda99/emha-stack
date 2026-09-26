@@ -68,8 +68,9 @@ async function buildReport(db, opts) {
     q(`${scope.cte} SELECT h.event, COUNT(*)::int AS count ${scope.join} ${scope.where} GROUP BY h.event`),
     q(`${scope.cte} SELECT COUNT(co.id)::int AS count, COALESCE(SUM(co.value), 0)::float AS value ${scope.join} JOIN conversions co ON co.hit_id = h.id ${scope.where}`),
     q(
-      `${scope.cte} SELECT s.carrier_type, s.carrier_id, s.name, COUNT(h.id)::int AS hits, COUNT(DISTINCT h.visitor_id)::int AS unique_visitors,
-         COUNT(co.id)::int AS conversions
+      // DISTINCT: der LEFT JOIN auf conversions vervielfacht einen Treffer mit mehreren Conversions.
+      `${scope.cte} SELECT s.carrier_type, s.carrier_id, s.name, COUNT(DISTINCT h.id)::int AS hits, COUNT(DISTINCT h.visitor_id)::int AS unique_visitors,
+         COUNT(DISTINCT co.id)::int AS conversions
        FROM s LEFT JOIN hits h ON s.carrier_type = h.carrier_type AND s.carrier_id = h.carrier_id ${scope.where ? scope.where.replace(/^WHERE /, "AND ") : ""}
        LEFT JOIN conversions co ON co.hit_id = h.id
        GROUP BY s.carrier_type, s.carrier_id, s.name ORDER BY hits DESC, s.name LIMIT 200`

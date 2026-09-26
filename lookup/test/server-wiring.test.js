@@ -65,6 +65,8 @@ test("L-2/L-3: Verlauf in SQLite, Kundenkontext vor der Prüfung, Kundenakte hin
   assert.match(src, /createHistoryDb\(\{ file: path\.join\(DATA_DIR, "lookup\.db"\), legacyFile: HISTORY_FILE \}\)/);
   assert.match(src, /app\.post\(HISTORY_CHECK_ROUTES, async \(req, res, next\) => \{/);
   assert.equal((src.match(/, responseBody, req\.checkCustomer\);/g) || []).length, 7);
+  // Kundenakte zählt Verlauf zusammengeführter Kunden mit.
+  assert.match(src, /historyDb\.customerStats\(\[centralId, \.\.\.mergedIds\]/);
   // Die Kundenakte-Route liegt VOR der INTERNAL_SECRET-Sperre.
   assert.ok(src.indexOf('app.get("/api/internal/customers/:centralId/summary"') < src.indexOf("--- Interne Aufruf-Sperre ---"));
 });

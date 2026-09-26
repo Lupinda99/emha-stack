@@ -178,3 +178,16 @@ test("L-1: IP nur für Blacklist, createTicket nur als Wahrheitswert, leere DNS-
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM monitors WHERE target = 'leer-l1.example.org'").get().n, 0);
   });
 });
+
+test("L-1: vorhandener Monitor übernimmt „Ticket bei Befund“ (einschalten, nie ausschalten)", async () => {
+  await withApp(async (base) => {
+    const first = await (await post(base, { host: "ticket-l1.example.org", type: "emailsec" })).json();
+    assert.equal(db.prepare("SELECT create_ticket FROM monitors WHERE id = ?").get(first.monitor.id).create_ticket, 0);
+    const again = await (await post(base, { host: "ticket-l1.example.org", type: "emailsec", createTicket: true })).json();
+    assert.deepEqual([again.existing, again.ticketEnabled, again.monitor.id], [true, true, first.monitor.id]);
+    assert.equal(db.prepare("SELECT create_ticket FROM monitors WHERE id = ?").get(first.monitor.id).create_ticket, 1);
+    const off = await (await post(base, { host: "ticket-l1.example.org", type: "emailsec", createTicket: false })).json();
+    assert.equal(off.ticketEnabled, false);
+    assert.equal(db.prepare("SELECT create_ticket FROM monitors WHERE id = ?").get(first.monitor.id).create_ticket, 1, "bleibt an");
+  });
+});

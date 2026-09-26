@@ -18,7 +18,7 @@ const iso = (ms) => new Date(ms).toISOString();
 
 // --- L-2 ------------------------------------------------------------------------------------
 
-test("history-db: Altbestand genau einmal übernommen, Datei umbenannt statt gelöscht", () => {
+test("history-db: Altbestand genau einmal übernommen, Datei bleibt unverändert als Sicherung", () => {
   const dir = tmpDir();
   const legacy = path.join(dir, "history.json");
   const now = Date.parse("2026-09-26T10:00:00Z");
@@ -32,10 +32,12 @@ test("history-db: Altbestand genau einmal übernommen, Datei umbenannt statt gel
   );
   const file = path.join(dir, "lookup.db");
   const h = createHistoryDb({ file, legacyFile: legacy, now: () => now });
+  const before = fs.readFileSync(legacy, "utf8");
   assert.deepEqual(h.importLegacy(), { imported: 2 });
-  assert.equal(fs.existsSync(legacy), false);
-  assert.equal(fs.existsSync(`${legacy}.imported`), true);
-  // Zweiter Start: nichts doppelt, auch wenn die Datei wieder auftaucht.
+  assert.equal(fs.readFileSync(legacy, "utf8"), before, "Rückfall aufs alte Image liest sie weiter");
+  assert.equal(fs.existsSync(`${legacy}.imported`), false);
+  assert.ok(h.db.prepare("SELECT value FROM meta WHERE key = 'legacy_history_imported'").get());
+  // Zweiter Start: nichts doppelt, auch wenn die Datei sich inzwischen geändert hat.
   fs.writeFileSync(legacy, JSON.stringify([{ id: "c", type: "ssl", host: "c.org", timestamp: iso(now) }]));
   assert.deepEqual(h.importLegacy(), { imported: 0 });
   h.close();
@@ -71,6 +73,9 @@ test("history-db: Filter, Seiten, Papierkorb ausgeblendet, 180 Tage Aufbewahrung
 
   const stats = h.customerStats("k1", now - 30 * DAY);
   assert.deepEqual([stats.checks, stats.findings, stats.last.id], [2, 1, "1"]);
+  // Zusammengeführt: k2 ging in k1 auf — beide Kennungen zählen.
+  const merged = h.customerStats(["k1", "k2"], now - 30 * DAY);
+  assert.deepEqual([merged.checks, merged.last.id], [3, "1"]);
 
   assert.equal(h.prune(), 1);
   assert.equal(h.find("alt"), null);

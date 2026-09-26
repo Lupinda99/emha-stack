@@ -65,9 +65,13 @@ Pixel, Seiten, Bilder, Dateien, Mailings, Kampagnen; ohne Rolle erlaubt), `go.st
   (`shared/print-brand.js`, Logos über `/api/branding/*` aus `lib/stack-branding.js`).
 - **Link-Gesundheit** (G-6, `lib/link-health.js`): täglicher Lauf (erster 15 min nach dem Start)
   über alle aktiven Links (nicht archiviert, nicht abgelaufen, höchstens 500 je Lauf, nacheinander):
-  HEAD auf die Ziel-URL, bei 405/501 GET; Weiterleitungen folgt go selbst (höchstens 5), jede
-  Station wird vorher aufgelöst und nie angefragt, wenn sie ins interne Netz zeigt (privat,
-  Loopback, Link-local, ULA → „übersprungen“). Statuswort `ok` / `eingeschränkt` (401/403/429) /
+  HEAD auf die Ziel-URL, bei 405/501 GET; Weiterleitungen folgt go selbst (höchstens 5). Jede
+  Station wird vorher aufgelöst und nie angefragt, wenn sie ins interne Netz zeigt („übersprungen“);
+  zusätzlich löst der Socket beim Verbindungsaufbau selbst über ein geprüftes `lookup` auf
+  (http/https-Modul, kein fetch), sodass DNS-Rebinding zwischen Vorprüfung und Verbindung keine
+  interne Adresse erreicht. Gesperrt: privat, Loopback, Link-local, CGNAT, 198.18.0.0/15,
+  192.0.0.0/24, Multicast, ULA, NAT64 64:ff9b::/96, 6to4 2002::/16, Teredo, IPv4-gemappte und
+  -kompatible IPv6. „Jetzt prüfen“ ist auf 10 Anfragen je Minute und Adresse gedrosselt. Statuswort `ok` / `eingeschränkt` (401/403/429) /
   `kaputt` (404/410/5xx, TLS, DNS, Zeitüberschreitung) / `übersprungen` in `links.health_*`; „Jetzt
   prüfen“ am Link (`POST /api/links/:id/health-check`). Ab der zweiten kaputten Prüfung in Folge
   erscheint der Link in der Attention Queue und unter „Heute“ (`kind: alarm`, `since` = erste
