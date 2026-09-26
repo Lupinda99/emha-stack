@@ -48,7 +48,8 @@ test("erster Lauf legt alles an, zweiter Lauf ändert nichts", () => {
   const rel = db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ?").all(mb.id);
   assert.equal(rel.length, 1);
   assert.equal(rel[0].version_label, "2.1");
-  const data = load("Musterbau GmbH");
+  // Prüfsumme wie der Server (lib/content.js) — seit emergency-tiefe inkl. Meldepflichten/Alarmierung/Prozesse.
+  const data = require("../lib/content").createContentLoader(db).load(mb.id);
   assert.equal(releases.releaseStatus(rel[0], releases.contentHash({ customer: mb, ...data })).current, true);
   const praxis = computeCompleteness(load("Zahnarztpraxis Dr. Beispiel"));
   assert.ok(praxis.percent >= 50 && praxis.percent <= 70, `Praxis etwa 60 %, ist ${praxis.percent}`);
@@ -95,4 +96,36 @@ test("Demo-Telefonnummern sind erfunden (0800/07xx/08xx/01xx-Muster, .example-Do
       if (k.email) assert.match(k.email, /\.example$/);
     }
   }
+});
+
+test("emergency-tiefe: Musterbau mit Einstufung, Matrix, Alarmierung, Prozessen, Übungen; Freigabe bleibt aktuell; Ergänzung idempotent", () => {
+  const db = getDb();
+  const releases = require("../lib/releases");
+  const { createContentLoader } = require("../lib/content");
+  const content = createContentLoader(db);
+  const mb = db.prepare("SELECT * FROM customers WHERE name = ?").get("Musterbau GmbH");
+  const full = content.load(mb.id);
+  assert.equal(full.profile.nis2_class, "wichtig");
+  assert.equal(full.duties.length, 8);
+  assert.equal(full.alarm.find((l) => l.level === "notfall").chain.length, 3);
+  assert.equal(full.processes.length, 2);
+  assert.ok(full.processLinks.length >= 5);
+  assert.equal(full.exercises.length, 2);
+  const comp = computeCompleteness({ ...full, release: null });
+  assert.equal(comp.items.find((i) => i.key === "bia_process").ok, true);
+  assert.equal(comp.items.find((i) => i.key === "exercise_recent").ok, true);
+  const latest = () => db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ? ORDER BY version_no DESC, id DESC LIMIT 1").get(mb.id);
+  assert.equal(releases.releaseStatus(latest(), releases.contentHash({ customer: mb, ...content.load(mb.id) })).current, true);
+
+  // Bestehender Demo-Kunde ohne BSI-Daten (Stand vor dem Deploy): wird ergänzt, Freigabe neu.
+  for (const t of ["notification_profile", "notification_duties", "alarm_chain", "alarm_levels", "processes", "exercises"]) db.prepare(`DELETE FROM ${t} WHERE customer_id = ?`).run(mb.id);
+  const before = latest().version_no;
+  const hash = releases.contentHash({ customer: mb, ...content.load(mb.id) });
+  db.prepare("UPDATE handbook_releases SET content_hash = ? WHERE id = ?").run(hash, latest().id); // war aktuell
+  assert.equal(run({ dryRun: true }).bsiAdded, 1);
+  assert.equal(run().bsiAdded, 1);
+  assert.ok(latest().version_no > before, "neue Demo-Freigabe");
+  assert.equal(latest().note, "Demo-Freigabe (BSI-Ergänzung)");
+  assert.equal(releases.releaseStatus(latest(), releases.contentHash({ customer: mb, ...content.load(mb.id) })).current, true);
+  assert.equal(run().bsiAdded, 0, "zweiter Lauf ergänzt nichts");
 });
