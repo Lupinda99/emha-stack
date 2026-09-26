@@ -118,11 +118,9 @@
 .share-item-name { font-weight: var(--fw-semibold); font-size: var(--fs-base); }
 .kind-tag { font-size: var(--fs-xs); font-weight: var(--fw-normal); color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 0.05rem 0.5rem; margin-left: 0.3rem; }
 .share-item-badges { display: flex; gap: 0.3rem; align-items: center; flex-shrink: 0; }
-.badge { font-size: var(--fs-xs); border-radius: var(--radius-pill); padding: 0.15rem 0.55rem; border: 1px solid var(--border); color: var(--muted); display: inline-flex; align-items: center; }
-.badge-active { color: var(--accent-solid); border-color: var(--accent-solid); }
-.badge-expired, .badge-disabled { color: var(--muted); }
-.badge-trash { color: var(--danger); border-color: var(--danger); }
-.badge-new { color: white; background: var(--accent-solid); border-color: var(--accent-solid); font-weight: var(--fw-semibold); }
+/* Die eigene .badge-Kopie (Re-Audit R4/D4, Paket share-5) ist entfernt — share nutzt jetzt das
+   zentrale .badge aus tokens.css mit dessen Modifikatoren (badge-info/-danger/-solid), siehe
+   statusBadgeClass() in public/app.js. */
 
 .share-detail { padding: 0 0.8rem 0.8rem; border-top: 1px solid var(--border); }
 .share-detail > * + * { margin-top: var(--space-3); }

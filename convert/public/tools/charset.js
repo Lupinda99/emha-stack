@@ -11,9 +11,8 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader("Zeichensatz & Zeilenenden", "Textdatei aus einer alten TK-Anlage, einem CRM oder Unix-System hochladen — Zeichensatz und Zeilenenden werden erkannt und lassen sich gezielt umwandeln.")}
       <div class="card">
-        <h1>Zeichensatz & Zeilenenden</h1>
-        <p class="muted">Textdatei aus einer alten TK-Anlage, einem CRM oder Unix-System hochladen — Zeichensatz und Zeilenenden werden erkannt und lassen sich gezielt umwandeln.</p>
         ${dropzoneHtml("charset-input", "Datei hierher ziehen oder klicken", "CSV, TXT und ähnliche Textdateien")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       </div>
@@ -35,9 +34,8 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader(escapeHtml(file.name), `Erkannt: ${escapeHtml(info.encodingLabel)} · Zeilenenden: ${LINE_ENDING_LABELS[info.lineEnding] || info.lineEnding} · ${formatBytes(info.sizeBytes)}`)}
         <div class="card">
-          <h1>${escapeHtml(file.name)}</h1>
-          <p class="muted">Erkannt: ${escapeHtml(info.encodingLabel)} · Zeilenenden: ${LINE_ENDING_LABELS[info.lineEnding] || info.lineEnding} · ${formatBytes(info.sizeBytes)}</p>
           <div class="table-scroll" style="max-height:200px; overflow-y:auto;"><pre style="margin:0; padding:var(--space-3); font-family:var(--font-mono); font-size:var(--fs-sm); white-space:pre-wrap;">${escapeHtml(info.preview.slice(0, 1000))}</pre></div>
           <div class="options-row" style="margin-top:var(--space-4);">
             <label for="cs-to">Ziel-Zeichensatz</label>

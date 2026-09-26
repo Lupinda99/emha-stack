@@ -95,7 +95,10 @@ des angemeldeten Nutzers — eine andere App kann darüber also kein Ticket erze
 vorschlagen. Die Spalte `source` des Tickets bleibt dabei `intern`; sie beschreibt, wie das Ticket
 technisch entstand (Oberfläche, Formular, E-Mail, Wartungsplan), nicht, wer den Link geschickt hat.
 
-Die Glocke in der Kopfzeile sammelt Benachrichtigungen zu beobachteten Tickets.
+Die Glocke in der Kopfzeile sammelt Benachrichtigungen zu beobachteten Tickets — seit Re-Audit R4
+(Paket `shell-ux`) ist das die Shell-Glocke (Posteingang), nicht mehr eine eigene zweite Glocke:
+`#notif-btn`/`.notif-dropdown` sind entfernt, Zuweisung/Kundenantwort/Kommentar laufen über
+`settings` `/api/internal/notify` (Kanal „In-App") in denselben Posteingang.
 
 ### Filter, gespeicherte Ansichten, Spalten
 
@@ -690,10 +693,14 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
 - Beobachter bekommen bei Kommentaren, Statuswechseln, Zuweisungen, Prioritätsänderungen und
   eingegangenen E-Mails einen Eintrag in der **Glocke** in der Kopfzeile (mit Zähler; neue
   Einträge werden zusätzlich als Text angesagt). Der Auslöser selbst bekommt nie eine Meldung
-  über seine eigene Eingabe.
+  über seine eigene Eingabe. Intern (`notifications`-Tabelle, `tickets/lib/notify.js`) bleibt der
+  Eintrag unverändert bestehen; sichtbar ist er seit Re-Audit R4 nur noch in der Shell-Glocke
+  (Posteingang), nicht mehr in einem eigenen Kopfleisten-Knopf.
 - Zusätzlich eine E-Mail an den Techniker — aber nur, wenn seine Adresse in `users_seen` steht
   (also nachdem er die App einmal geöffnet hat) **und** SMTP eingerichtet ist, und höchstens
-  **eine Mail je Nutzer, Ticket und 10 Minuten**. Der Eintrag in der Glocke kommt immer.
+  **eine Mail je Nutzer, Ticket und 10 Minuten**. Ohne eigenes SMTP läuft Zuweisung/Kundenantwort/
+  Kommentar stattdessen über `settings` `/api/internal/notify` (Kanal „In-App", `tickets.assigned`/
+  `tickets.customer_reply`/`tickets.watch_update`) in den Posteingang der Shell-Glocke.
 
 ### Gerät und Wissenseinträge (optional, aus anderen Apps)
 - **Betroffenes Gerät**: im Ticketdetail lässt sich ein Gerät aus der IT-Dokumentation (`doku`)

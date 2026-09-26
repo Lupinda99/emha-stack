@@ -177,58 +177,8 @@ button.kpi:hover { background: var(--accent-wash); }
 .pick-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pick-item .muted { font-size: var(--fs-xs); }
 
-/* Glocke in der Kopfzeile. Der Zähler ist eine Zahl, kein bloßer Punkt — Farbe allein sagt nichts. */
-.notif-menu { position: relative; }
-.notif-count {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 16px;
-  padding: 0 3px;
-  border-radius: var(--radius-pill);
-  background: var(--danger);
-  /* Auf einer Vollton-Fläche gilt der themenunabhängige Kontrastwert aus tokens.css, nicht ein
-     eigenes #fff (Frontend-Befund Abschnitt 2). */
-  color: var(--accent-contrast);
-  font-size: 10px;
-  line-height: 16px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-:root[data-theme="dark"] .notif-count { color: var(--bg); }
-.notif-dropdown {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  width: min(360px, calc(100vw - 2rem));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  box-shadow: var(--shadow-lg);
-}
-.notif-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
-.notif-list { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow-y: auto; }
-.notif-empty { padding: var(--space-3); font-size: var(--fs-sm); }
-.notif-item { border-top: 1px solid var(--border); }
-.notif-item:first-child { border-top: 0; }
-.notif-link {
-  display: grid;
-  gap: 2px;
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.notif-link:hover { background: var(--accent-wash); }
-.notif-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.notif-item.is-unread .notif-link { background: var(--accent-wash); }
-.notif-text { font-size: var(--fs-sm); }
-.notif-link .muted { font-size: var(--fs-xs); }
+/* Die app-eigene Glocke (.notif-menu/.notif-dropdown/…) ist entfernt (Re-Audit R4, D1) — eine
+   Glocke statt zwei, siehe public/index.html und app.js. */
 
 /* Board (Kanban). Eine Spalte je Status; auf schmalen Schirmen wird waagerecht gescrollt, damit
    die Spalten nicht auf Briefmarkenbreite schrumpfen. */
@@ -821,7 +771,7 @@ textarea.inline-editor { resize: vertical; }
 }
 
 @media print {
-  .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-toolbar, .list-head, .filter-more, .view-chips, .active-chips, .report-form, .no-print, .notif-menu, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
+  .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-toolbar, .list-head, .filter-more, .view-chips, .active-chips, .report-form, .no-print, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
   #view { margin-top: 0; }
   .report-head { display: block; margin-bottom: var(--space-4); }
   body:has(.report-head) .view-header { display: none !important; }

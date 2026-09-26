@@ -7694,7 +7694,17 @@ app.use(express.static(PUBLIC_DIR, { maxAge: "5m", index: false }));
 //
 // ACHTUNG: neue API-Routen gehören OBERHALB dieser Zeile. Alles, was danach registriert wird,
 // ist unerreichbar — diese Middleware beantwortet jeden /api-Pfad, der bis hierher durchkommt.
-app.use("/api", (req, res) => {
+//
+// OPTIONS ist die Ausnahme (Re-Audit R4, Bug D2): eine Route, die nur mit app.post() registriert
+// ist, bekommt Express' eigene automatische OPTIONS-Antwort (200, Allow-Header mit den dort
+// registrierten Methoden) nur, wenn KEINE frühere Middleware den Pfad zuerst beantwortet — dieses
+// app.use lief bisher für jede Methode, auch OPTIONS, und lieferte 404 statt der automatischen
+// Antwort. shared/assistant-widget.js prüft genau darüber (OPTIONS statt GET, weil ein
+// SPA-Auffangpfad jedes GET mit 200 beantwortet), ob der Assistent-Knopf erscheinen soll — mit
+// next() statt 404 fällt OPTIONS durch bis zu Express' eigener Antwort, für /api/assistant/interpret
+// dann Allow: POST.
+app.use("/api", (req, res, next) => {
+  if (req.method === "OPTIONS") return next();
   res.status(404).json({ error: "Unbekannter Endpunkt" });
 });
 app.get("*", sendIndexHtml);

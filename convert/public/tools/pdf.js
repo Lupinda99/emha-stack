@@ -22,8 +22,8 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader("PDF-Werkzeuge")}
         <div class="card">
-          <h1>PDF-Werkzeuge</h1>
           <div class="tabs is-pills" role="tablist" aria-label="PDF-Aktion" id="pdf-tabs">
             ${GROUPS.map(
               (g) => `

@@ -3,16 +3,23 @@
 // Schlüssel. Der volle Link (mit Schlüssel im #-Fragment) wird nirgendwo gespeichert — er wird
 // nur direkt nach dem Erzeugen einmal angezeigt.
 let secretText = "";
+let secretLabel = "";
 let secretTtl = "1d";
 let secretMaxReadsMode = "1";
 let secretMaxReadsN = 5;
 let secretPassphrase = "";
 let secretLastResult = null;
+let secretListFilter = "";
 // Muss zu MAX_READS_CAP in lib/secrets.js passen — der Server ist die eigentliche Grenze, das
 // hier ist nur die Eingabebeschränkung im Formular.
 const PASS_MAX_READS_CAP = 20;
+// Muss zu LABEL_MAX in lib/secrets.js passen.
+const PASS_LABEL_MAX = 120;
 
 const TTL_LABELS = { "1h": "1 Stunde", "1d": "1 Tag", "7d": "7 Tage" };
+// Re-Audit R4, Paket pass-1: Statuswort statt Farbe (Bauregel 21) UND wiederauffindbar über die
+// Bezeichnung statt einer Liste von IDs. Reihenfolge wie lib/secrets.js#statusOf.
+const STATUS_LABELS = { aktiv: "Aktiv", abgerufen: "Abgerufen", abgelaufen: "Abgelaufen", widerrufen: "Widerrufen", zerstoert: "Zerstört" };
 
 function secretsApi(path, opts) {
   return fetch(path, { ...opts, headers: opts && opts.body ? { "Content-Type": "application/json" } : undefined }).then(async (res) => {
@@ -31,9 +38,22 @@ function renderSecret() {
       <p class="muted">Verschlüsselt hier im Browser, bevor irgendetwas den Server erreicht. Der Schlüssel steht nur im Link selbst (nach dem #) — nicht auf dem Server, nicht in dieser Liste.</p>
       <div id="secret-create"></div>
       <div id="secret-result"></div>
-      <h2>Meine aktiven Links</h2>
+      <div class="cluster" style="justify-content:space-between; align-items:baseline;">
+        <h2>Meine Links</h2>
+        <div class="field" style="margin:0;">
+          <label for="secret-list-filter" class="sr-only">Nach Status filtern</label>
+          <select id="secret-list-filter">
+            <option value="">Alle</option>
+            ${Object.entries(STATUS_LABELS).map(([id, label]) => `<option value="${id}" ${secretListFilter === id ? "selected" : ""}>${label}</option>`).join("")}
+          </select>
+        </div>
+      </div>
       <div id="secret-list"><p class="muted">Lädt …</p></div>
     </div>`;
+  document.getElementById("secret-list-filter").addEventListener("change", (ev) => {
+    secretListFilter = ev.target.value;
+    loadSecretList();
+  });
   renderSecretForm();
   loadSecretList();
 }
@@ -41,6 +61,11 @@ function renderSecret() {
 function renderSecretForm() {
   const wrap = document.getElementById("secret-create");
   wrap.innerHTML = `
+    <div class="field">
+      <label for="secret-label">Bezeichnung <span aria-hidden="true">*</span></label>
+      <input id="secret-label" type="text" maxlength="${PASS_LABEL_MAX}" placeholder="z.B. WLAN-Passwort Musterbau GmbH" value="${escapeHtml(secretLabel)}">
+      <p class="hint">Damit findest du den Link später in „Meine Links" wieder — steht nicht im Link selbst und geht nicht an den Empfänger.</p>
+    </div>
     <div class="field">
       <label for="secret-text">Text / Passwort</label>
       <textarea id="secret-text" rows="3" class="mono">${escapeHtml(secretText)}</textarea>
@@ -70,6 +95,7 @@ function renderSecretForm() {
     <p class="field-error" id="secret-error"></p>
     <button type="button" class="btn btn-primary" id="secret-create-btn" data-perm="pass.anlegen">Link erzeugen</button>`;
 
+  document.getElementById("secret-label").addEventListener("input", (ev) => (secretLabel = ev.target.value));
   document.getElementById("secret-text").addEventListener("input", (ev) => (secretText = ev.target.value));
   document.getElementById("secret-ttl").addEventListener("change", (ev) => (secretTtl = ev.target.value));
   document.getElementById("secret-reads-mode").addEventListener("change", (ev) => {
@@ -90,6 +116,16 @@ function renderSecretForm() {
 async function createSecretLink() {
   const errorEl = document.getElementById("secret-error");
   errorEl.textContent = "";
+  // Eigener, ablehnender Schritt vor dem Absenden (Bauregel 16) — dieselbe Regel wie server.js,
+  // hier nur, damit der Fehler ohne Umweg über den Server erscheint.
+  if (!secretLabel.trim()) {
+    errorEl.textContent = "Bitte eine Bezeichnung eingeben.";
+    return;
+  }
+  if (secretLabel.trim().length > PASS_LABEL_MAX) {
+    errorEl.textContent = `Bezeichnung ist zu lang (höchstens ${PASS_LABEL_MAX} Zeichen).`;
+    return;
+  }
   if (!secretText.trim()) {
     errorEl.textContent = "Bitte einen Text eingeben.";
     return;
@@ -102,10 +138,11 @@ async function createSecretLink() {
     const maxReads = secretMaxReadsMode === "n" ? secretMaxReadsN : 1;
     const result = await secretsApi("/api/secrets", {
       method: "POST",
-      body: JSON.stringify({ ciphertext: ciphertextB64, iv: ivB64, ttl: secretTtl, maxReads, passphrase: secretPassphrase || undefined }),
+      body: JSON.stringify({ ciphertext: ciphertextB64, iv: ivB64, ttl: secretTtl, maxReads, passphrase: secretPassphrase || undefined, label: secretLabel.trim() }),
     });
     secretLastResult = { ...result, fullUrl: `${result.url}#${keyB64}` };
     secretText = "";
+    secretLabel = "";
     secretPassphrase = "";
     renderSecretForm();
     renderSecretResult();
@@ -139,29 +176,33 @@ function renderSecretResult() {
   document.getElementById("secret-link-qr").addEventListener("click", () => showQrModal(r.fullUrl));
 }
 
-// Statuswort je Zeile — nie nur per Farbe erkennbar (Bauregel 21). Ein bereits abgerufener oder
-// zerstoerter Link hat kein Chiffrat mehr; "Widerrufen" bleibt daher nur bei aktiven Links.
+// Statuswort je Zeile — nie nur per Farbe erkennbar (Bauregel 21). `status` kommt fertig vom
+// Server (lib/secrets.js#statusOf, dieselbe Rangfolge wie STATUS_LABELS oben); Widerrufen und
+// zerstört tragen zusätzlich wann/wer, wo vorhanden.
 function secretStatusText(it) {
-  if (!it.consumedAt) return "";
-  if (it.destroyedReason === "passphrase_attempts") return " · zerstört (zu viele falsche Passphrasen)";
-  return ` · abgerufen am ${new Date(it.consumedAt).toLocaleString("de-DE")}`;
+  const word = STATUS_LABELS[it.status] || it.status;
+  if (it.status === "abgerufen") return `${word} am ${new Date(it.consumedAt).toLocaleString("de-DE")}`;
+  if (it.status === "zerstoert") return `${word} (zu viele falsche Passphrasen)`;
+  if (it.status === "widerrufen") return `${word}${it.revokedAt ? ` am ${new Date(it.revokedAt).toLocaleString("de-DE")}` : ""}${it.revokedBy ? ` von ${escapeHtml(it.revokedBy)}` : ""}`;
+  return word;
 }
 
 async function loadSecretList() {
   const listEl = document.getElementById("secret-list");
   try {
-    const { items } = await secretsApi("/api/secrets");
+    const qs = secretListFilter ? `?status=${encodeURIComponent(secretListFilter)}` : "";
+    const { items } = await secretsApi(`/api/secrets${qs}`);
     if (!listEl) return;
     if (items.length === 0) {
-      listEl.innerHTML = `<p class="empty-state">Keine aktiven Links.</p>`;
+      listEl.innerHTML = `<p class="empty-state">${secretListFilter ? "Keine Links mit diesem Status." : "Noch keine Links erzeugt."}</p>`;
       return;
     }
     listEl.innerHTML = `<ul class="history-list">${items
       .map(
         (it) => `
       <li class="history-row" data-id="${it.id}">
-        <span class="history-meta muted">${new Date(it.createdAt).toLocaleString("de-DE")} · gültig bis ${new Date(it.expiresAt).toLocaleString("de-DE")} · ${it.readCount}/${it.maxReads} gelesen${it.hasPassphrase ? " · Passphrase" : ""}${it.createdBy ? " · " + escapeHtml(it.createdBy) : ""}${secretStatusText(it)}</span>
-        ${it.consumedAt ? "" : `<button type="button" class="btn btn-ghost secret-revoke-btn" data-perm="pass.loeschen" data-id="${it.id}">Widerrufen</button>`}
+        <span class="history-meta muted"><strong>${escapeHtml(it.label || "(ohne Bezeichnung)")}</strong> · ${new Date(it.createdAt).toLocaleString("de-DE")} · gültig bis ${new Date(it.expiresAt).toLocaleString("de-DE")} · ${it.readCount}/${it.maxReads} gelesen${it.hasPassphrase ? " · Passphrase" : ""}${it.createdBy ? " · " + escapeHtml(it.createdBy) : ""} · ${secretStatusText(it)}</span>
+        ${it.status === "aktiv" ? `<button type="button" class="btn btn-ghost secret-revoke-btn" data-perm="pass.loeschen" data-id="${it.id}">Widerrufen</button>` : ""}
       </li>`
       )
       .join("")}</ul>`;

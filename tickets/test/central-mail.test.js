@@ -212,6 +212,50 @@ test("Kommentar eines Mitarbeiters: tickets.watch_update an die Beobachter ohne 
   assert.equal(n.actor, "a.schmidt");
 });
 
+// Regression-Fix (Re-Audit R4, D1-Nacharbeit): Termin- und Automatik-Meldungen liefen vorher NUR
+// in die jetzt entfernte zweite Glocke (#notif-btn) — ohne ein eigenes zentrales Ereignis wären sie
+// mit ihr spurlos verschwunden.
+test("Termin geplant: tickets.appointment_changed an den Techniker, nicht bei eigenem Termin", async () => {
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Vor-Ort-Termin" } })).data.id;
+  const startsAt = Date.now() + 24 * 3600 * 1000;
+  calls.length = 0;
+  const r = await call("POST", `/api/tickets/${id}/appointments`, {
+    body: { username: "b.keller", startsAt, endsAt: startsAt + 2 * 3600 * 1000, location: "vor_ort" },
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const n = notifies().find((x) => x.event === "tickets.appointment_changed");
+  assert.ok(n, "appointment_changed geht raus");
+  assert.deepEqual(n.recipients, { users: ["b.keller"] });
+  assert.equal(n.actor, "a.schmidt");
+
+  // Anna (Anlegerin) trägt den Termin für sich selbst ein: keine Meldung über die eigene Eingabe.
+  // (Nicht Ben als Akteur: der hätte hier zusätzlich das Recht tickets.planen über eine echte
+  // Rollenabfrage gebraucht, die diese Attrappe von settings nicht beantwortet — Admin Anna
+  // umgeht das, wie im echten Betrieb auch, ohne dass das etwas an der geprüften Regel ändert.)
+  calls.length = 0;
+  const own = await call("POST", `/api/tickets/${id}/appointments`, {
+    body: { username: "a.schmidt", startsAt: startsAt + 5 * 3600 * 1000, endsAt: startsAt + 6 * 3600 * 1000, location: "remote" },
+  });
+  assert.equal(own.status, 201, JSON.stringify(own.data));
+  assert.equal(notifies().filter((x) => x.event === "tickets.appointment_changed").length, 0);
+});
+
+test("Automatisierung ohne eigene Notiz (nur Tag setzen): tickets.automation_matched statt watch_update", async () => {
+  const tagId = (await call("POST", "/api/tags", { body: { name: "Automatik-Test", color: "blau" } })).data.id;
+  const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Liegt seit Wochen", assignee: "b.keller" } })).data.id;
+  await call("POST", "/api/automations", { body: { name: "Nur Tag setzen", trigger: "inaktiv", conditions: { days: 14 }, actions: { addTags: [tagId] } } });
+  getDb().prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(Date.now() - 20 * 24 * 3600 * 1000, id);
+  calls.length = 0;
+  const run = await app.runMinuteJob();
+  await app.settleFollowUps();
+  assert.equal(run.automations.filter((a) => a.ticketId === id).length, 1, "Regel hat gegriffen (Tag gesetzt)");
+  const n = notifies().find((x) => x.event === "tickets.automation_matched");
+  assert.ok(n, "automation_matched geht raus, weil das Tag-Setzen selbst keine Notiz erzeugt");
+  // Beobachter sind sowohl die Erstellerin (automatisch beim Anlegen) als auch der Zuständige.
+  assert.deepEqual([...n.recipients.users].sort(), ["a.schmidt", "b.keller"]);
+  assert.equal(notifies().filter((x) => x.event === "tickets.watch_update").length, 0, "nicht zusätzlich unter watch_update");
+});
+
 test("Anlage ohne Zuständigen: tickets.new_unassigned an tool-tickets; mit fremdem Zuständigen: assigned", async () => {
   calls.length = 0;
   const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Neu und offen" } })).data.id;

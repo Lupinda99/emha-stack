@@ -35,7 +35,11 @@ body:has(.problems-dialog[open]) { overflow: hidden; }
 .shell-burger { display: inline-flex; }
 .shell-bar { justify-content: flex-end; }
 .shell-tools { gap: 12px; }
-.shell-search, .shell-customer-btn, .icon-btn { border-color: var(--workspace-border); background: var(--workspace-surface); }
+.shell-search, .shell-customer-btn { border-color: var(--workspace-border); background: var(--workspace-surface); }
+/* Gescoped auf .app-header statt einer bloßen `.icon-btn`-Basisregel (Re-Audit R4/D4): eine
+   nackte `.icon-btn { … }` hier würde die zentrale Kopfleisten-Farbe aus tokens.css für JEDEN
+   Icon-Knopf im Dashboard überschreiben, nicht nur die drei in der eigenen Kopfleiste. */
+.app-header .icon-btn { border-color: var(--workspace-border); background: var(--workspace-surface); }
 .app-header .account-btn { background: var(--accent-solid); color: var(--accent-contrast); }
 .shell-search { font-size: var(--fs-sm); }
 .shell-customer-btn { border-radius: 8px; max-width: 320px; }

@@ -16,17 +16,20 @@ input[type=password],input[type=text]{width:100%;box-sizing:border-box;padding:.
 .og-image{max-width:100%;border-radius:10px;margin:.5rem 0 0;display:block}
 .brand-footer{font-size:.75rem;color:#555}</style></head><body><div class="page">${body}<p class="brand-footer">${escapeHtml(BRAND_NAME)}</p></div></body></html>`;
 
+// H1 steht ab hier vor der .card statt darin (Re-Audit R4/D4: kein <h1> in .card, Bauregel 5) —
+// diese Seiten haben keine App-Shell und darum kein .view-header, aber die H1-in-Karte-Regel gilt
+// unabhängig davon; die eigene (dunkle, zentrierte) Optik von SHELL() bleibt unverändert.
 function notFoundPage() {
-  return SHELL("Link nicht gefunden", `<div class="card"><h1>Link nicht gefunden</h1><p>Dieser Kurzlink existiert nicht (mehr) oder ist abgelaufen.</p></div>`);
+  return SHELL("Link nicht gefunden", `<h1>Link nicht gefunden</h1><div class="card"><p>Dieser Kurzlink existiert nicht (mehr) oder ist abgelaufen.</p></div>`);
 }
 // Öffentlicher Träger eines Kunden im zentralen Papierkorb (lib/customer-trash.js): 404 mit Hinweis.
 function trashedPage() {
-  return SHELL("Kunde im Papierkorb", `<div class="card"><h1>Nicht verfügbar</h1><p>Kunde im Papierkorb – dieser Inhalt ist derzeit deaktiviert.</p></div>`);
+  return SHELL("Kunde im Papierkorb", `<h1>Nicht verfügbar</h1><div class="card"><p>Kunde im Papierkorb – dieser Inhalt ist derzeit deaktiviert.</p></div>`);
 }
 // Ablaufdatum erreicht ODER Klick-Limit erschöpft (Ausbau 2026-09-24 Paket H): eine freundliche
 // Seite statt der Weiterleitung, eigens vom "existiert nicht"-Fall unterschieden.
 function expiredPage() {
-  return SHELL("Link abgelaufen", `<div class="card"><h1>Link abgelaufen</h1><p>Dieser Kurzlink ist nicht mehr gültig — entweder ist das Ablaufdatum erreicht oder die Höchstzahl an Klicks ist ausgeschöpft.</p></div>`);
+  return SHELL("Link abgelaufen", `<h1>Link abgelaufen</h1><div class="card"><p>Dieser Kurzlink ist nicht mehr gültig — entweder ist das Ablaufdatum erreicht oder die Höchstzahl an Klicks ist ausgeschöpft.</p></div>`);
 }
 // Passwortgeschützter Link (Paket H): `error` ist "wrong" (falsches Passwort) oder "limited" (zu
 // viele Versuche); ohne Angabe die erste Anzeige. Kein Inline-Skript — ein reines <form method=post>.
@@ -37,7 +40,8 @@ function passwordPage(code, { error } = {}) {
     : "";
   return SHELL(
     "Passwortgeschützter Link",
-    `<div class="card"><h1>Passwortgeschützt</h1><p>Dieser Link erfordert ein Passwort.</p>
+    `<h1>Passwortgeschützt</h1>
+    <div class="card"><p>Dieser Link erfordert ein Passwort.</p>
     <form method="post" action="/${escapeHtml(code)}/unlock">
       <input type="password" name="password" autocomplete="off" required autofocus>
       ${msg}
@@ -57,7 +61,7 @@ function ogPreviewPage({ target, title, description, image }) {
     `<meta property="og:url" content="${escapeHtml(target)}">` +
     `<meta name="twitter:card" content="${image ? "summary_large_image" : "summary"}">`;
   const body =
-    `<div class="card"><h1>${escapeHtml(t)}</h1>` +
+    `<h1>${escapeHtml(t)}</h1><div class="card">` +
     (description ? `<p>${escapeHtml(description)}</p>` : "") +
     (image ? `<img class="og-image" src="${escapeHtml(image)}" alt="">` : "") +
     `<a class="primary" href="${escapeHtml(target)}" rel="noopener">Weiter zum Ziel</a></div>`;
@@ -71,14 +75,15 @@ function interstitialPage({ target, token, mode }) {
   const script = mode === "gps" ? "/gps-redirect.js" : "/interstitial.js";
   return SHELL(
     "Weiterleitung …",
-    `<div class="card" id="go-card" data-target="${escapeHtml(target)}" data-token="${escapeHtml(token)}" data-mode="${escapeHtml(mode || "beacon")}">
-    <h1>Weiterleitung …</h1><p>${mode === "gps" ? "Dieser Link möchte deinen ungefähren Standort abrufen, bevor du weitergeleitet wirst. Du kannst das ablehnen und trotzdem fortfahren." : "Du wirst gleich weitergeleitet …"}</p>
+    `<h1>Weiterleitung …</h1>
+    <div class="card" id="go-card" data-target="${escapeHtml(target)}" data-token="${escapeHtml(token)}" data-mode="${escapeHtml(mode || "beacon")}">
+    <p>${mode === "gps" ? "Dieser Link möchte deinen ungefähren Standort abrufen, bevor du weitergeleitet wirst. Du kannst das ablehnen und trotzdem fortfahren." : "Du wirst gleich weitergeleitet …"}</p>
     ${gpsButtons}<noscript><meta http-equiv="refresh" content="0;url=${escapeHtml(target)}"></noscript></div>
     <script src="${script}"></script>`
   );
 }
 function privacyPage(text) {
   const body = text && text.trim() ? escapeHtml(text).replace(/\n/g, "<br>") : "Datenschutzinformationen werden noch ergänzt.";
-  return SHELL("Datenschutz", `<div class="card" style="text-align:left;max-width:640px"><h1>Datenschutz</h1><p>${body}</p></div>`);
+  return SHELL("Datenschutz", `<h1>Datenschutz</h1><div class="card" style="text-align:left;max-width:640px"><p>${body}</p></div>`);
 }
 module.exports = { notFoundPage, interstitialPage, privacyPage, trashedPage, expiredPage, passwordPage, ogPreviewPage };

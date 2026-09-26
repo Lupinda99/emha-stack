@@ -66,6 +66,15 @@ function toolBackLink() {
   return `<a href="#/" class="btn btn-ghost btn-sm" style="margin-bottom:var(--space-4);">← Zur Übersicht</a>`;
 }
 
+// Seitenkopf für jede Werkzeugansicht (Bauregel 5, Re-Audit R4 Paket convert-1): H1 (+ Einleitung)
+// gehört ÜBER die erste Karte, nie in sie hinein — sonst greift auf dem Handy weder das
+// .view-header-Umbruchverhalten noch die Brotkrumen-Kürzung aus shared/tokens.css. `titleHtml`/
+// `introHtml` sind bereits fertiges HTML (escapeHtml() liegt beim Aufrufer, genau wie vorher an der
+// H1/<p> selbst) — so bleibt jede Stelle unten eine reine Verschiebung ohne Änderung am Inhalt.
+function toolHeader(titleHtml, introHtml = "") {
+  return `<div class="view-header"><div><h1>${titleHtml}</h1>${introHtml ? `<p class="muted">${introHtml}</p>` : ""}</div></div>`;
+}
+
 // Standard dropzone wiring shared by every file-based tool: one visible drop target, one hidden
 // file input, drag-over styling, and a single onFiles(fileList) callback.
 function wireDropzone(dropzoneEl, inputEl, onFiles) {

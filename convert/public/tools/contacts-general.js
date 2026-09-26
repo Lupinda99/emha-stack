@@ -12,9 +12,8 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader("Kontakte umwandeln", "vCard (auch mehrere in einer Datei), Google- oder Outlook-CSV-Export, Excel-Tabelle oder LDIF hochladen — Namen, Firma, Telefonnummern und E-Mails werden erkannt.")}
       <div class="card">
-        <h1>Kontakte umwandeln</h1>
-        <p class="muted">vCard (auch mehrere in einer Datei), Google- oder Outlook-CSV-Export, Excel-Tabelle oder LDIF hochladen — Namen, Firma, Telefonnummern und E-Mails werden erkannt.</p>
         ${dropzoneHtml("contacts-gen-input", "Datei hierher ziehen oder klicken", "vCard (.vcf), CSV, XLSX, LDIF", 'accept=".vcf,.vcard,.csv,.xlsx,.xls,.xlsm,.ldif"')}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       </div>
@@ -29,9 +28,8 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader(escapeHtml(file.name), formatBytes(file.size))}
         <div class="card">
-          <h1>${escapeHtml(file.name)}</h1>
-          <p class="muted">${formatBytes(file.size)}</p>
           <p class="muted">In welches Format umwandeln?</p>
           <div class="target-grid">
             ${TARGETS.map((t) => `<button type="button" class="btn ${t.id === target ? "btn-primary" : "btn-ghost"} target-btn" data-target="${t.id}">${t.label}</button>`).join("")}
@@ -83,9 +81,8 @@
     }));
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader(`${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt`, data.mergedCount > 0 ? `${data.mergedCount} Dublette${data.mergedCount === 1 ? "" : "n"} zusammengeführt.` : "")}
       <div class="card">
-        <h1>${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt</h1>
-        ${data.mergedCount > 0 ? `<p class="muted">${data.mergedCount} Dublette${data.mergedCount === 1 ? "" : "n"} zusammengeführt.</p>` : ""}
         ${
           rows.length > 0
             ? `<div class="table-scroll">

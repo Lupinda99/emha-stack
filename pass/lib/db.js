@@ -21,9 +21,12 @@ CREATE TABLE IF NOT EXISTS secrets (
   passphrase_salt TEXT,
   passphrase_attempts INTEGER NOT NULL DEFAULT 0,
   revoked_at INTEGER,
+  revoked_by TEXT,
   consumed_at INTEGER,
   destroyed_reason TEXT,
-  created_by TEXT NOT NULL
+  label TEXT,
+  created_by TEXT NOT NULL,
+  created_by_uid TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_secrets_expires ON secrets(expires_at);
 CREATE INDEX IF NOT EXISTS idx_secrets_created_by ON secrets(created_by);
@@ -90,6 +93,15 @@ function migrate(db) {
   const cols = db.prepare("PRAGMA table_info(secrets)").all().map((c) => c.name);
   if (!cols.includes("consumed_at")) db.exec("ALTER TABLE secrets ADD COLUMN consumed_at INTEGER");
   if (!cols.includes("destroyed_reason")) db.exec("ALTER TABLE secrets ADD COLUMN destroyed_reason TEXT");
+  // Re-Audit R4, Paket pass-1 (Nachweis-Aufbewahrung und Bezeichnung): `label` ist im UI Pflicht,
+  // bleibt in der Spalte aber nullable — Zeilen aus der Zeit vor diesem Paket haben keine und
+  // sollen nicht an einer NOT-NULL-Migration scheitern. `revoked_by` ist das Gegenstueck zu
+  // `destroyed_reason`/`consumed_at` fuer den Widerruf (wer, nicht nur wann). `created_by_uid`
+  // ist die stabile Authentik-UID zusaetzlich zur E-Mail (server.js:97-Bug: die E-Mail allein
+  // verwaist "eigene" Links, wenn sich die Adresse in Authentik aendert).
+  if (!cols.includes("label")) db.exec("ALTER TABLE secrets ADD COLUMN label TEXT");
+  if (!cols.includes("revoked_by")) db.exec("ALTER TABLE secrets ADD COLUMN revoked_by TEXT");
+  if (!cols.includes("created_by_uid")) db.exec("ALTER TABLE secrets ADD COLUMN created_by_uid TEXT");
 }
 
 let dbInstance = null;

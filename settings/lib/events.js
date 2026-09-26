@@ -5,18 +5,30 @@
 // Zwei Kanäle je Ereignis: `mail` (E-Mail über den Konnektor) und `inapp` (Posteingang der Glocke
 // in der App-Shell, gespeichert im Kundenstamm — Heute-Runde 2026-09-26). Die Werte hier sind die
 // Werkseinstellung; der Admin setzt Vorgaben, jeder Nutzer seine eigene Wahl, je Kanal getrennt.
-// In-App ist für alles an, was eine Person direkt betrifft (Zuweisung, Kundenantwort, SLA, Alarm);
-// Sammel- und Berichtsereignisse bleiben aus, damit die Glocke nicht zum zweiten Postfach wird.
+// In-App ist für alles an, was eine Person direkt betrifft (Zuweisung, Kundenantwort, Kommentar/
+// Erwähnung auf einem beobachteten Ticket, SLA, Alarm); Sammel- und Berichtsereignisse bleiben aus,
+// damit die Glocke nicht zum zweiten Postfach wird. `tickets.watch_update` seit Re-Audit R4/D1
+// zusätzlich in-app (nicht mail — das bliebe sonst ein Postfach voller Kommentar-Mails): der
+// Posteingang ist jetzt der einzige Weg, auf dem tickets Beobachter erreicht, die app-eigene
+// zweite Glocke (#notif-btn) ist entfernt.
 //
 // `audience` beschreibt in Worten, wer es bekommt — die tatsächlichen Empfänger nennt die
 // aufrufende App (recipients.users/groups), settings löst nur auf und filtert.
+//
+// tickets.appointment_changed/tickets.automation_matched (Regression-Fix nach D1): beide liefen
+// vor D1 NUR in der jetzt entfernten zweiten Glocke — ohne eigenes Ereignis wären sie mit ihr
+// spurlos verschwunden. Beide bewusst inapp-only (mail: false): ein Termin, der im Disponier-
+// Alltag mehrfach am Tag verschoben wird, oder eine Automatisierungsregel, die regelmäßig greift,
+// wäre als Mail-Flut zu viel — genau die Abwägung, die bei tickets.watch_update schon galt.
 "use strict";
 
 const EVENTS = [
   { event: "tickets.assigned", app: "tickets", label: "Ticket mir zugewiesen", audience: "Der neue Zuständige", mail: true, inapp: true },
   { event: "tickets.new_unassigned", app: "tickets", label: "Neues Ticket ohne Zuständigen", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },
   { event: "tickets.customer_reply", app: "tickets", label: "Kunde hat geantwortet", audience: "Zuständiger und Beobachter", mail: true, inapp: true },
-  { event: "tickets.watch_update", app: "tickets", label: "Beobachtetes Ticket geändert", audience: "Beobachter (Status, Kommentar)", mail: false, inapp: false },
+  { event: "tickets.watch_update", app: "tickets", label: "Beobachtetes Ticket geändert", audience: "Beobachter (Status, Kommentar)", mail: false, inapp: true },
+  { event: "tickets.appointment_changed", app: "tickets", label: "Termin geplant/verschoben/abgesagt", audience: "Zugeteilter Techniker (nicht bei eigener Änderung)", mail: false, inapp: true },
+  { event: "tickets.automation_matched", app: "tickets", label: "Automatisierungsregel hat angeschlagen", audience: "Zuständiger, sonst Beobachter", mail: false, inapp: true },
   { event: "tickets.sla_at_risk", app: "tickets", label: "SLA droht zu reißen", audience: "Zuständiger, sonst alle mit Zugriff auf den Service Desk", mail: true, inapp: true },
   { event: "tickets.sla_breached", app: "tickets", label: "SLA gerissen", audience: "Zuständiger und Administratoren", mail: true, inapp: true },
   { event: "tickets.report_monthly", app: "tickets", label: "Monatsbericht (PDF)", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },

@@ -133,6 +133,14 @@ function statusLabel(s) {
   return { active: "Aktiv", expired: "Abgelaufen", disabled: "Deaktiviert", trash: "Papierkorb" }[s] || s;
 }
 
+// Zustandsfarbe des zentralen .badge (tokens.css, --state-Muster) statt einer eigenen Kopie der
+// Klasse (Re-Audit R4/D4, Paket share-5): aktiv passt zur Akzentfarbe (badge-info), Papierkorb zur
+// Gefahrenfarbe (badge-danger); abgelaufen/deaktiviert bleiben ohne Modifikator (--neutral, die
+// Vorgabe von .badge selbst).
+function statusBadgeClass(s) {
+  return { active: "badge-info", trash: "badge-danger" }[s] || "";
+}
+
 function tabsHtml() {
   const tabs = [
     { key: "", label: "Alle" },
@@ -255,9 +263,9 @@ function renderShareCard(s) {
   const isOpen = expanded.has(s.id);
   const kindLabel = s.kind === "send" ? "Senden" : "Anfrage";
   const badges = [
-    `<span class="badge badge-${s.status}">${statusLabel(s.status)}</span>`,
+    `<span class="badge ${statusBadgeClass(s.status)}">${statusLabel(s.status)}</span>`,
     s.hasPassword ? `<span class="badge" title="Passwortgeschützt">${ICON_LOCK}</span>` : "",
-    s.newCount > 0 ? `<span class="badge badge-new">${s.newCount} neu</span>` : "",
+    s.newCount > 0 ? `<span class="badge badge-info badge-solid">${s.newCount} neu</span>` : "",
   ].join("");
   return `
     <div class="share-item" data-id="${s.id}">

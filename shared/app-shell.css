@@ -547,10 +547,13 @@
   .app-header > .shell-bar { order: 3; }
   .app-header #theme-toggle { display: none; }
   .shell-search { padding: 0; width: 44px; justify-content: center; }
-  /* Die Leiste (hier nur Suche + Menü; der Kundenchip steht in eigener Zeile)
-     wächst nicht — den freien Platz bekommt der App-Name —, darf aber schrumpfen,
-     sonst schöbe sie die Konto-nav aus dem Bild. */
-  .shell-bar { flex: 0 1 auto; justify-content: flex-end; }
+  /* Die Leiste (Glocke, Suche, Menü; der Kundenchip steht in eigener Zeile) wächst
+     nicht — den freien Platz bekommt der App-Name —, darf aber NICHT schrumpfen:
+     mit der Glocke (09-26, +48px) reichte „darf schrumpfen" nicht mehr, die Leiste
+     wurde unter ihren eigenen Inhalt gedrückt und der Menüknopf lief rechts aus dem
+     Bild (Re-Audit R4, live 320px: 12px Überlauf). Stattdessen kürzt allein der
+     App-Name mit „…" (Regel oben, .brand min-width:0). */
+  .shell-bar { flex: 0 0 auto; justify-content: flex-end; }
   .shell-tools { gap: var(--space-1); }
 
   /* top und nicht 0 — die Kopfleiste klebt selbst bei 0 und liegt mit z-index

@@ -152,3 +152,75 @@ test("shared/mobile.js greift nur unter der Handy-Grenze (640px)", () => {
   assert.match(js, /matchMedia\("\(max-width: 640px\)"\)/);
   assert.match(js, /if \(mq\.matches\)/);
 });
+
+// Re-Audit R4, Paket D4: die bisherige Prüfung oben ("hat einen Seitenkopf") verlangt nur
+// IRGENDWO im App-Verzeichnis das Wort "view-header" — convert (21 Ansichten) und go (Bugs in
+// go/lib/pages.js) hatten trotzdem <h1> IN der .card stehen, weil eine andere Ansicht der App
+// (z. B. die Startseite) den Test schon grün machte. Diese Prüfung schaut stattdessen in jede
+// einzelne Vorlage: kein <h1> darf das erste Element direkt nach einem öffnenden
+// `<div class="card…">` sein — H1 (+ Einleitung) gehört per Bauregel 5 in ein `.view-header`
+// darüber. go/lib/pages.js ist bewusst nicht Teil von browserJs/appPages: das sind
+// serverseitige Landing-Pages für externe Linkklicks (eigenes Mini-Layout ohne App-Shell,
+// keine `.view-header`-Ansicht) — geprüft in go/test/unit/pages.test.js stattdessen.
+test("kein <h1> als erstes Element in einer .card (Bauregel 5 — Seitenkopf gehört in .view-header)", () => {
+  const HEAD_IN_CARD = /<div\s+class=["'][^"']*\bcard\b[^"']*["'][^>]*>\s*<h1\b/;
+  const hits = [];
+  for (const f of [...browserJs, ...appPages]) {
+    const s = fs.readFileSync(f, "utf8");
+    if (HEAD_IN_CARD.test(s)) hits.push(rel(f));
+  }
+  assert.deepEqual(hits, [], "H1 aus der .card vor die Karte in ein .view-header verschieben (z.B. convert/public/shared.js#toolHeader)");
+});
+
+// Re-Audit R4, Paket D4: zentrale Bausteine (tokens.css) app-eigen als BASISREGEL neu zu setzen
+// (ohne App-Präfix, ohne Modifikator) zieht optisch unauffällig vom Designsystem weg — die CI war
+// bisher blind dafür (share hatte z.B. eine eigene .badge-Basisregel, dashboard eine eigene
+// .icon-btn-Basisregel, beide entfernt/umgestellt). Erlaubt bleiben Modifikator-Ketten
+// (.chip.tag-blau), Nachfahren-Selektoren (.data-table td) und Zustände (.chip:hover,
+// .chip[aria-pressed]) — nur die BLANKE Basisklasse ist verboten. Begründete Ausnahmen (Druck-
+// oder Handy-Anpassung ohne Farb-/Formänderung) stehen in ALLOWLIST mit Begründung.
+test("zentrale Klassen (.badge/.icon-btn/.data-table/.chip/.view-header/.empty-state) nicht als App-Basisregel neu definieren", () => {
+  const FORBIDDEN = [".badge", ".icon-btn", ".data-table", ".chip", ".view-header", ".empty-state"];
+  // { file, selector } — jede Zeile mit Begründung, warum die BLANKE Basisklasse hier trotzdem
+  // steht (keine optische Abweichung vom Designsystem, nur Druck- oder Breakpoint-Verhalten).
+  const ALLOWLIST = [
+    { file: "customers/public/styles.css", selector: ".data-table", note: "@media print: nur font-size" },
+    { file: "customers/public/styles.css", selector: ".data-table", note: "@media (max-width:640px): nur min-width fuer den waagerechten Scroll" },
+    { file: "doku/public/styles.css", selector: ".data-table", note: "Druckbereich .patchlist-sheet: eigenes Druck-Layout, keine Bildschirm-Optik" },
+    { file: "doku/public/styles.css", selector: ".view-header", note: "@media (max-width:720px): nur flex-wrap, keine Optik" },
+    { file: "know/public/handbuch.css", selector: ".view-header", note: "@media print: nur display:none" },
+    { file: "tickets/public/styles.css", selector: ".data-table", note: "@media print: nur font-size" },
+    { file: "tickets/public/styles.css", selector: ".data-table", note: "@media (max-width:640px): nur min-width fuer den waagerechten Scroll" },
+  ];
+  const allowedCount = new Map();
+  for (const a of ALLOWLIST) {
+    const key = `${a.file}\u0000${a.selector}`;
+    allowedCount.set(key, (allowedCount.get(key) || 0) + 1);
+  }
+  const seenCount = new Map();
+  const hits = [];
+  for (const f of appCss) {
+    // Kommentare fuer den Abgleich leeren, Zeilenumbrueche erhalten (Zeilennummern bleiben exakt,
+    // und ein Kommentar wie "„.chip, .badge kommen aus tokens.css" wird nicht selbst als
+    // kommagetrennte Selektorliste gelesen).
+    const css = fs.readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    let m;
+    while ((m = ruleRe.exec(css))) {
+      for (const rawSel of m[1].split(",")) {
+        const sel = rawSel.trim();
+        // Nur einen anhaengenden Zustand (:hover, ::before, [attr] gehoert NICHT dazu — der bleibt
+        // Teil der Basisklasse) abschneiden, um die blanke Basisklasse zu erkennen.
+        const stripped = sel.replace(/(::?[a-zA-Z-]+(\([^)]*\))?)+$/, "").trim();
+        if (!FORBIDDEN.includes(stripped)) continue;
+        const key = `${rel(f)}\u0000${stripped}`;
+        const idx = seenCount.get(key) || 0;
+        seenCount.set(key, idx + 1);
+        if (idx < (allowedCount.get(key) || 0)) continue; // von der Allowlist gedeckt
+        const line = css.slice(0, m.index).split("\n").length;
+        hits.push(`${rel(f)}:${line}: ${sel}`);
+      }
+    }
+  }
+  assert.deepEqual(hits, [], "Basisklasse app-eigen scopen (z.B. .app-header .icon-btn) oder auf einen Modifikator umstellen, statt die zentrale Klasse neu zu definieren");
+});

@@ -603,6 +603,22 @@ main {
   /* In der Spalte wäre die 18rem-Basis von oben eine Höhe: großes Loch zwischen Text und Knopf. */
   .view-header > :where(:first-child:not(:only-child)) { flex-basis: auto; }
   .view-header :where(.actions, .toolbar) { margin-left: 0; }
+  /* Re-Audit R4: tief verschachtelte Pfade (doku-RMM-Unterseiten, bis zu vier Ebenen mit " / "
+     dazwischen) sprengten auf dem Handy die Breite. Statt jede Ebene einzeln zu verstecken (die
+     Trennzeichen sind reiner Text, kein CSS trifft sie einzeln), kürzt eine einzeilige Ellipse den
+     GANZEN Pfad von VORNE: `direction: rtl` dreht nur, welches Ende beim Überlauf abgeschnitten
+     wird (die Zeichen selbst bleiben lesbar, da lateinischer Text ein zusammenhängender
+     LTR-Teilstrang in der bidi-Berechnung ist) — übrig bleibt „… letzte Ebene", die einzig noch
+     anklickbare Ebene ist damit auch die einzig sichtbare. */
+  .view-header .crumb {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    direction: rtl;
+    text-align: left;
+  }
 }
 .view-header .crumb {
   color: var(--muted);

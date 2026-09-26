@@ -11,9 +11,8 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader("Datenformate", "CSV, JSON, Excel, XML oder YAML hochladen — Trennzeichen und Kodierung werden bei CSV automatisch erkannt.")}
       <div class="card">
-        <h1>Datenformate</h1>
-        <p class="muted">CSV, JSON, Excel, XML oder YAML hochladen — Trennzeichen und Kodierung werden bei CSV automatisch erkannt.</p>
         ${dropzoneHtml("data-input", "Datei hierher ziehen oder klicken", "CSV, JSON, XLSX, XML, YAML")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       </div>
@@ -37,9 +36,8 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader(escapeHtml(file.name), `${info.rowCount} Zeile${info.rowCount === 1 ? "" : "n"} · ${info.columns.length} Spalten`)}
         <div class="card">
-          <h1>${escapeHtml(file.name)}</h1>
-          <p class="muted">${info.rowCount} Zeile${info.rowCount === 1 ? "" : "n"} · ${info.columns.length} Spalten</p>
           ${
             info.preview.length > 0
               ? `<div class="table-scroll">

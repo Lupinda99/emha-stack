@@ -3,9 +3,8 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader("Outlook-Nachricht (.msg)", ".msg-Datei hochladen — kommt als ZIP zurück mit der Nachricht als .eml (in jedem Mailprogramm lesbar), als PDF (mit Kopfzeilen) und allen Anhängen im Original.")}
       <div class="card">
-        <h1>Outlook-Nachricht (.msg)</h1>
-        <p class="muted">.msg-Datei hochladen — kommt als ZIP zurück mit der Nachricht als .eml (in jedem Mailprogramm lesbar), als PDF (mit Kopfzeilen) und allen Anhängen im Original.</p>
         ${dropzoneHtml("msg-input", "Datei hierher ziehen oder klicken", ".msg", 'accept=".msg"')}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       </div>

@@ -4,9 +4,8 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader("OCR — Text aus Scans", "Gescanntes PDF oder Bild hochladen — Texterkennung läuft lokal über Tesseract im Container (Deutsch + Englisch).")}
       <div class="card">
-        <h1>OCR — Text aus Scans</h1>
-        <p class="muted">Gescanntes PDF oder Bild hochladen — Texterkennung läuft lokal über Tesseract im Container (Deutsch + Englisch).</p>
         ${dropzoneHtml("ocr-input", "Datei hierher ziehen oder klicken", "PDF, JPG, PNG, TIFF")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       </div>
@@ -20,9 +19,8 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader(escapeHtml(file.name), formatBytes(file.size))}
         <div class="card">
-          <h1>${escapeHtml(file.name)}</h1>
-          <p class="muted">${formatBytes(file.size)}</p>
           <div class="options-row">
             <label>Sprache(n)</label>
             <div class="checkbox-row"><input id="lang-deu" type="checkbox" ${langs.deu ? "checked" : ""}><label for="lang-deu">Deutsch</label></div>
