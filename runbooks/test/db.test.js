@@ -101,6 +101,50 @@ test("Migration v4: schedules/schedule_customers/schedule_runs entstehen, runs b
   assert.equal(migrate(db), LATEST_VERSION);
 });
 
+test("Migration v6: Gruppen-Zeitpläne bekommen assignee_group, offene Zeitplan-Durchläufe eine Frist, audit_log entsteht", () => {
+  const db = openDb(":memory:");
+  // Stand v5 herstellen, Daten wie vor der Tiefe-Runde anlegen, dann auf den neuesten Stand heben.
+  for (const step of MIGRATIONS.filter((m) => m.version <= 5)) step.up(db);
+  db.prepare("INSERT INTO schema_version (version) VALUES (5)").run();
+  const now = Date.UTC(2026, 8, 1);
+  const tpl = db.prepare("INSERT INTO templates (name, steps_json, created_at, updated_at) VALUES ('t', '[]', ?, ?)").run(now, now).lastInsertRowid;
+  const cust = db.prepare("INSERT INTO customers (name, created_at) VALUES ('K', ?)").run(now).lastInsertRowid;
+  const groupSched = db
+    .prepare("INSERT INTO schedules (template_id, interval, day_of_month, assignee, assignee_kind, active, next_run_at, created_at) VALUES (?, 'monatlich', 1, 'tool-runbooks', 'group', 1, ?, ?)")
+    .run(tpl, now, now).lastInsertRowid;
+  const userSched = db
+    .prepare("INSERT INTO schedules (template_id, interval, day_of_month, assignee, assignee_kind, active, next_run_at, created_at) VALUES (?, 'monatlich', 1, 'mmustermann', 'user', 1, ?, ?)")
+    .run(tpl, now, now).lastInsertRowid;
+  const mkRun = (sched, assignee, status, completedAt = null) =>
+    db
+      .prepare("INSERT INTO runs (template_id, template_version, customer_id, title, assignee, status, created_at, completed_at, source, schedule_id) VALUES (?, 1, ?, 'r', ?, ?, ?, ?, 'schedule', ?)")
+      .run(tpl, cust, assignee, status, now, completedAt, sched).lastInsertRowid;
+  const openGroupRun = mkRun(groupSched, "tool-runbooks", "offen");
+  const handedOverRun = mkRun(groupSched, "mmustermann", "in_arbeit");
+  const doneUserRun = mkRun(userSched, "mmustermann", "erledigt", now + 5);
+  db.prepare("INSERT INTO schedule_runs (schedule_id, customer_id, due_at, run_id, created_at) VALUES (?, ?, ?, ?, ?)").run(groupSched, cust, now, openGroupRun, now);
+  db.prepare("INSERT INTO schedule_runs (schedule_id, customer_id, due_at, run_id, created_at) VALUES (?, ?, ?, ?, ?)").run(groupSched, cust, now - 1, handedOverRun, now);
+  db.prepare("INSERT INTO schedule_runs (schedule_id, customer_id, due_at, run_id, created_at) VALUES (?, ?, ?, ?, ?)").run(userSched, cust, now, doneUserRun, now);
+
+  assert.equal(migrate(db), LATEST_VERSION);
+  const g = db.prepare("SELECT * FROM runs WHERE id = ?").get(openGroupRun);
+  assert.equal(g.assignee, "");
+  assert.equal(g.assignee_group, "tool-runbooks");
+  assert.equal(g.due_at, now + 7 * 86400000, "offener Zeitplan-Durchlauf bekommt die Vorgabe-Frist");
+  const h = db.prepare("SELECT * FROM runs WHERE id = ?").get(handedOverRun);
+  assert.equal(h.assignee, "mmustermann", "von Hand übernommene Durchläufe bleiben bei der Person");
+  assert.equal(h.assignee_group, "");
+  const d = db.prepare("SELECT * FROM runs WHERE id = ?").get(doneUserRun);
+  assert.equal(d.due_at, null, "erledigte Durchläufe bekommen keine nachträgliche Frist");
+  assert.equal(d.first_completed_at, now + 5);
+  const s = db.prepare("SELECT due_days, skip_if_open FROM schedules WHERE id = ?").get(groupSched);
+  assert.deepEqual({ ...s }, { due_days: 7, skip_if_open: 1 });
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
+  assert.ok(tables.includes("audit_log"));
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(migrate(db), LATEST_VERSION);
+});
+
 test("getDb legt Datei im Datenverzeichnis an und schaltet Fremdschlüssel ein", () => {
   const db = getDb();
   assert.ok(fs.existsSync(path.join(process.env.RUNBOOKS_DATA_DIR, "runbooks.sqlite")));
@@ -112,4 +156,33 @@ test("getDb legt Datei im Datenverzeichnis an und schaltet Fremdschlüssel ein",
   db.prepare("INSERT INTO run_steps (run_id, position, title) VALUES (?, 1, 's')").run(r);
   db.prepare("DELETE FROM runs WHERE id = ?").run(r);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM run_steps").get().n, 0);
+});
+
+test("Migration v7: audit_log bekommt customer_id (Altbestand über run_id), ist unveränderlich und geht nur beim Purge mit", () => {
+  const db = openDb(":memory:");
+  for (const step of MIGRATIONS.filter((m) => m.version <= 6)) step.up(db);
+  db.prepare("INSERT INTO schema_version (version) VALUES (6)").run();
+  const now = Date.now();
+  const tpl = db.prepare("INSERT INTO templates (name, steps_json, created_at, updated_at) VALUES ('t', '[]', ?, ?)").run(now, now).lastInsertRowid;
+  const cust = db.prepare("INSERT INTO customers (name, created_at) VALUES ('K', ?)").run(now).lastInsertRowid;
+  const other = db.prepare("INSERT INTO customers (name, created_at) VALUES ('Ziel', ?)").run(now).lastInsertRowid;
+  const run = db.prepare("INSERT INTO runs (template_id, template_version, customer_id, title, created_at) VALUES (?, 1, ?, 'r', ?)").run(tpl, cust, now).lastInsertRowid;
+  const ev = db.prepare("INSERT INTO audit_log (run_id, entity, action, after_json, at) VALUES (?, 'step', 'step_done', '{\"note\":\"Kundendaten\"}', ?)").run(run, now).lastInsertRowid;
+  const tplEv = db.prepare("INSERT INTO audit_log (entity, entity_id, action, at) VALUES ('template', ?, 'template_archived', ?)").run(tpl, now).lastInsertRowid;
+
+  assert.equal(migrate(db), LATEST_VERSION);
+  assert.equal(db.prepare("SELECT customer_id FROM audit_log WHERE id = ?").get(ev).customer_id, cust);
+  assert.throws(() => db.prepare("UPDATE audit_log SET reason = 'x' WHERE id = ?").run(ev), /unveränderlich/);
+  assert.throws(() => db.prepare("DELETE FROM audit_log WHERE id = ?").run(ev), /endgültigen Löschen/, "aktiver Kunde: kein Löschen");
+  assert.throws(() => db.prepare("DELETE FROM audit_log WHERE id = ?").run(tplEv), /endgültigen Löschen/, "ohne Kundenbezug: kein Löschen");
+
+  // Zusammenführen hängt nur customer_id um — erlaubt.
+  const adapter = sqliteAdapter(db, { table: "customers", refs: [["runs", "customer_id"], ["audit_log", "customer_id"]] });
+  adapter.remapRefs(cust, other);
+  assert.equal(db.prepare("SELECT customer_id FROM audit_log WHERE id = ?").get(ev).customer_id, other);
+  // Endgültiges Löschen eines Kunden im Papierkorb nimmt das Protokoll mit.
+  db.prepare("UPDATE customers SET active = 0 WHERE id = ?").run(other);
+  adapter.purge(other);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE id = ?").get(ev).n, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE id = ?").get(tplEv).n, 1);
 });

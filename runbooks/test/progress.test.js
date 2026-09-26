@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { computeProgress, deriveStatus, isOverdue, applyStepPatch, MIN_SKIP_REASON } = require("../lib/progress");
+const { computeProgress, deriveStatus, isOverdue, applyStepPatch, MIN_SKIP_REASON, describeStepChange } = require("../lib/progress");
 const { LIMITS } = require("../lib/validate");
 
 test("computeProgress: leer, teilweise, vollständig", () => {
@@ -74,12 +74,37 @@ test("applyStepPatch: optionaler Schritt darf ohne Begründung übersprungen wer
 });
 
 test("applyStepPatch: wieder öffnen löscht Nachweis, Notiz allein ist erlaubt, leer ist Fehler", () => {
-  const reopen = applyStepPatch({ required: 1, done: 1 }, { done: false });
+  const reopen = applyStepPatch({ required: 1, done: 1 }, { done: false, reason: "Falsch abgehakt" });
   assert.deepEqual(reopen.value, { done: 0, skipped: 0, skip_reason: null, done_by: null, done_at: null });
   const note = applyStepPatch({ required: 1 }, { note: "  Ticket #4711  " });
   assert.deepEqual(note.value, { note: "Ticket #4711" });
   assert.ok(applyStepPatch({ required: 1 }, {}).error);
   assert.ok(applyStepPatch({ required: 1 }, { done: true, skipped: true }).error);
+});
+
+test("applyStepPatch: Zurücksetzen eines erledigten/übersprungenen Schritts nur mit Begründung (R2)", () => {
+  assert.match(applyStepPatch({ required: 0, done: 1 }, { done: false }).error, /Begründung/);
+  assert.match(applyStepPatch({ required: 0, skipped: 1 }, { skipped: false, reason: "kurz" }).error, /mindestens 5/);
+  assert.equal(applyStepPatch({ required: 0, skipped: 1 }, { skipped: false, reason: "Doch nötig" }).error, undefined);
+  // Ein offener Schritt „wieder öffnen“ ist kein Zurücksetzen — keine Begründung nötig.
+  assert.equal(applyStepPatch({ required: 0 }, { done: false }).error, undefined);
+});
+
+test("applyStepPatch: Nachweis-Link mit ausführbarem Schema wird abgelehnt", () => {
+  assert.match(applyStepPatch({ required: 0 }, { proofUrl: "javascript:alert(1)" }).error, /Schema/);
+  assert.match(applyStepPatch({ required: 0 }, { proofUrl: " DATA:text/html,x" }).error, /Schema/);
+  assert.equal(applyStepPatch({ required: 0 }, { proofUrl: "\\\\server\\ablage\\beleg.pdf" }).error, undefined);
+});
+
+test("describeStepChange: Aktion und nur die geänderten Felder", () => {
+  const done = describeStepChange({ done: 0, skipped: 0, note: "" }, { done: 1, skipped: 0, skip_reason: null, done_by: "A", done_at: 5 });
+  assert.equal(done.action, "step_done");
+  assert.deepEqual(done.after, { done: 1, done_by: "A", done_at: 5 });
+  const reopen = describeStepChange({ done: 1, skipped: 0, done_by: "A", done_at: 5 }, { done: 0, skipped: 0, skip_reason: null, done_by: null, done_at: null });
+  assert.equal(reopen.action, "step_reopened");
+  assert.deepEqual(reopen.before, { done: 1, done_by: "A", done_at: 5 });
+  assert.equal(describeStepChange({ note: "x" }, { note: "y" }).action, "step_note");
+  assert.equal(describeStepChange({ note: "x" }, { note: "x" }).changed, false);
 });
 
 test("applyStepPatch: Nachweis-Link (proofUrl) unabhängig vom Erledigt/Übersprungen-Zustand", () => {

@@ -144,7 +144,15 @@ test("validateSchedulePatch: jedes Feld ist einzeln optional (Pausieren schickt 
   assert.equal(customersOnly.value.hasCustomerIds, true);
   assert.match(validateSchedulePatch({ customerIds: [] }).error, /Kunde/);
 
-  assert.deepEqual(validateSchedulePatch({}).value, { hasInterval: false, hasAssignee: false, hasCustomerIds: false, customerIds: [] });
+  assert.deepEqual(validateSchedulePatch({}).value, { hasInterval: false, hasAssignee: false, hasCustomerIds: false, hasDueDays: false, hasSkipIfOpen: false, customerIds: [] });
+
+  // R1: Frist und Stapelschutz einzeln änderbar.
+  assert.deepEqual(
+    { dueDays: validateSchedulePatch({ dueDays: 14 }).value.dueDays, skip: validateSchedulePatch({ skipIfOpen: false }).value.skipIfOpen },
+    { dueDays: 14, skip: 0 }
+  );
+  assert.match(validateSchedulePatch({ dueDays: 400 }).error, /Frist/);
+  assert.match(validateSchedulePatch({ dueDays: 1.5 }).error, /Frist/);
 });
 
 test("validateRuleCreate: Kategorie und Vorlage Pflicht", () => {

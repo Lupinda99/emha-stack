@@ -24,7 +24,12 @@ const LIMITS = {
   scheduleCustomers: 50,
   ruleCategory: 60,
   deviceName: 200,
+  dueDaysMax: 365,
+  eventReason: 500,
 };
+
+// Frist eines per Zeitplan gestarteten Durchlaufs in Tagen ab dem geplanten Termin (R1).
+const DEFAULT_DUE_DAYS = 7;
 
 // Geräteakte-Schlüssel aus doku (`g<id>`/`r<id>`, siehe doku/central-customers.js buildDevices()
 // und tickets/lib/doku-devices.js normalizeKey()) -- dieselbe Form, die runbooks/lib/doku-devices.js
@@ -185,7 +190,7 @@ const ASSIGNEE_KINDS = ["user", "group"];
 // `has*`-Flags im Ergebnis sagen dem Aufrufer, welche Felder überhaupt mitgeschickt wurden.
 function validateScheduleFields(body, { requireInterval, requireCustomers }) {
   if (!body || typeof body !== "object") return { error: "Ungültige Anfrage" };
-  const out = { hasInterval: false, hasAssignee: false, hasCustomerIds: false, customerIds: [] };
+  const out = { hasInterval: false, hasAssignee: false, hasCustomerIds: false, hasDueDays: false, hasSkipIfOpen: false, customerIds: [] };
 
   if (requireInterval || body.interval !== undefined) {
     const interval = str(body.interval).trim();
@@ -223,6 +228,17 @@ function validateScheduleFields(body, { requireInterval, requireCustomers }) {
     out.assigneeKind = assigneeKind;
   }
 
+  if (body.dueDays !== undefined && body.dueDays !== null && body.dueDays !== "") {
+    const n = Number(body.dueDays);
+    if (!Number.isInteger(n) || n < 1 || n > LIMITS.dueDaysMax) return { error: `Frist: ganze Zahl von 1 bis ${LIMITS.dueDaysMax} Tagen` };
+    out.hasDueDays = true;
+    out.dueDays = n;
+  }
+  if (body.skipIfOpen !== undefined) {
+    out.hasSkipIfOpen = true;
+    out.skipIfOpen = body.skipIfOpen === false || body.skipIfOpen === 0 || body.skipIfOpen === "0" ? 0 : 1;
+  }
+
   if (requireCustomers || body.customerIds !== undefined) {
     if (!Array.isArray(body.customerIds) || body.customerIds.length === 0) return { error: "Mindestens ein Kunde erforderlich" };
     if (body.customerIds.length > LIMITS.scheduleCustomers) return { error: `Höchstens ${LIMITS.scheduleCustomers} Kunden je Zeitplan` };
@@ -248,6 +264,10 @@ function validateScheduleCreate(body) {
     value: {
       templateId, interval: v.interval, weekday: v.weekday, dayOfMonth: v.dayOfMonth, month: v.month,
       assignee: v.assignee || "", assigneeKind: v.assigneeKind || "user", customerIds: v.customerIds,
+      dueDays: v.hasDueDays ? v.dueDays : DEFAULT_DUE_DAYS,
+      // Stapelschutz ist Vorgabe: ohne ausdrückliches false startet kein neuer Durchlauf, solange
+      // der vorige desselben Zeitplans/Kunden noch offen ist.
+      skipIfOpen: v.hasSkipIfOpen ? v.skipIfOpen : 1,
     },
   };
 }
@@ -271,7 +291,7 @@ function validateRuleCreate(body) {
 }
 
 module.exports = {
-  LIMITS, ASSIGNEE_KINDS,
+  LIMITS, ASSIGNEE_KINDS, DEFAULT_DUE_DAYS,
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer, validateDueAt,
   validateScheduleCreate, validateSchedulePatch, validateRuleCreate,
 };

@@ -13,8 +13,10 @@ const {
   normalizeVisibility,
   visibilityFilterClause,
   normalizeCustomerCentralId,
-  centralIdFilterClause,
+  customerScopeClause,
+  resolveCustomerScope,
 } = require("./lib/visibility");
+const { planCustomerLinks, centralIdForName } = require("./lib/customerLink");
 const { parseSearchQuery } = require("./lib/search");
 const { validateLinkTarget, dedupeAppend } = require("./lib/links");
 const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
@@ -26,12 +28,13 @@ const { loadHandbook, tableOfContents, chapterPayload, searchHandbook } = requir
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
 const anthropicGuard = require("./lib/anthropicGuard");
-const { createCustomersProxy } = require("./lib/customersProxy");
+const { createCustomersProxy, normalizeCustomerName } = require("./lib/customersProxy");
 const { TRASH_MESSAGE, trashFilterClause, isTrashedRow, withoutTrashed, hiddenIds, presentRow } = require("./lib/customerTrash");
 const { createInternalAuthMiddleware, buildSummaryWhere, summaryUrl, searchEntryUrl } = require("./lib/customersInternal");
 const { buildAttentionItems } = require("./lib/attention");
 const { normalizeHelpful } = require("./lib/feedback");
 const { sameOriginGuard } = require("./lib/sameOrigin");
+const { decodeUploadName } = require("./lib/uploadName");
 const { normalizeStructured, normalizeAssistantAnswer, validateEntryInput } = require("./lib/entryInput");
 const { validateTicketPayload, buildRawInput, fallbackStructured } = require("./lib/ticketEntry");
 // "Verwendet in Tickets" (Ausbau-Runde 2026-09-24 "Rückverweise"): fragt tickets' internen
@@ -113,6 +116,23 @@ function trashedIds() {
   return customersProxy.trashedIds();
 }
 
+// K1 (Tiefe-Runde 2026-09-26): Kundenbezug über die zentrale Kennung. Ein Kundenwunsch (Kennung aus
+// dem Filter/Deep-Link/Console oder ein Name aus „kunde:“/Freitext) wird über das Kundenverzeichnis
+// in Kennungen (inkl. zusammengeführter Quellen) und Namen (nur für Alteinträge ohne Kennung)
+// aufgelöst — so bleiben Einträge nach Umbenennen/Zusammenführen im Filter und im Assistenten.
+async function customerScopeFor({ centralId, name } = {}) {
+  const dir = await customersProxy.directory();
+  return resolveCustomerScope({ centralId, name }, dir, normalizeCustomerName);
+}
+// WHERE-Fragment für einen aufgelösten Kundenbezug; ohne Kundenwunsch der bisherige
+// Sichtbarkeitsfilter (intern/alle) bzw. TRUE.
+function scopeWhere(scope, visibility, paramOffset, prefix = "") {
+  const clause = scope ? customerScopeClause(scope, paramOffset, prefix) : null;
+  if (clause) return clause;
+  const plain = visibilityFilterClause(null, visibility, paramOffset);
+  return prefix && plain.sql !== "TRUE" ? { sql: plain.sql.replace(/\bvisibility\b/g, `${prefix}visibility`), params: plain.params } : plain;
+}
+
 app.use("/api/internal", createInternalAuthMiddleware(CUSTOMERS_INTERNAL_SECRET));
 
 // Cockpit-Kachel im Kundenstamm: Anzahl KB-Einträge dieses Kunden + Link zurück in die gefilterte
@@ -124,7 +144,9 @@ app.get("/api/internal/customers/:centralId/summary", async (req, res) => {
   const centralId = req.params.centralId;
   const name = req.query.name;
   try {
-    const where = buildSummaryWhere(centralId, name);
+    // Auch Einträge, die noch die Kennung eines inzwischen zusammengeführten Quellkunden tragen.
+    const scope = await customerScopeFor({ centralId });
+    const where = buildSummaryWhere(scope && scope.ids.length ? scope.ids : centralId, name);
     const { rows } = await pool.query(`SELECT COUNT(*)::int AS count FROM entries WHERE ${where.sql}`, where.params);
     const count = rows[0]?.count || 0;
     // kind:"count" seit 2026-09-22 (Ops-Console-Vertrag 2.2, `kind ∈ ticket|device|alarm|backup|
@@ -210,7 +232,8 @@ app.get("/api/internal/console-search", async (req, res) => {
   if (q.length < 2) return res.json({ results: [] });
   try {
     const params = [q];
-    const visClause = centralIdFilterClause(req.query.customer, 2);
+    const consoleCustomer = typeof req.query.customer === "string" ? req.query.customer.trim() : "";
+    const visClause = consoleCustomer ? scopeWhere(await customerScopeFor({ centralId: consoleCustomer }), null, 2) : { sql: "TRUE", params: [] };
     params.push(...visClause.params);
     const trash = trashFilterClause(await trashedIds(), params.length + 1);
     params.push(...trash.params);
@@ -502,11 +525,11 @@ function isAdminReq(req) {
 // überschrieben wird -- changed_by/changed_at dokumentieren also "wer hat DAS HIER geändert und
 // wann", nicht wer es ursprünglich verfasst hat. Gibt die (jetzt historische) Zeile zurück, oder
 // null, wenn der Eintrag gar nicht existiert (Aufrufer soll dann selbst 404 antworten).
-async function snapshotVersion(entryId, changedBy) {
-  const current = await pool.query(`SELECT * FROM entries WHERE id = $1`, [entryId]);
+async function snapshotVersion(entryId, changedBy, db = pool, loaded = null) {
+  const current = loaded ? { rows: [loaded] } : await db.query(`SELECT * FROM entries WHERE id = $1`, [entryId]);
   if (current.rows.length === 0) return null;
   const e = current.rows[0];
-  await pool.query(
+  await db.query(
     `INSERT INTO entry_versions (entry_id, title, category, tags, context, solution_steps, visibility, customer, template, changed_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
     [
@@ -523,6 +546,18 @@ async function snapshotVersion(entryId, changedBy) {
     ]
   );
   return e;
+}
+
+// Ereignisprotokoll (entry_events): Löschen, Anhang entfernt, Freigabelink erstellt/widerrufen,
+// Export, Sichtbarkeit geändert. entry_id ohne Fremdschlüssel — die Zeile überlebt das Löschen.
+function logEntryEvent(db, entryId, title, action, detail, actor) {
+  return db.query(`INSERT INTO entry_events (entry_id, entry_title, action, detail, actor) VALUES ($1, $2, $3, $4, $5)`, [
+    entryId,
+    String(title || "").slice(0, 300),
+    action,
+    JSON.stringify(detail || {}),
+    String(actor || "").slice(0, 200),
+  ]);
 }
 
 const CATEGORIES = [
@@ -723,7 +758,7 @@ app.post("/api/assistant", rateLimit.perUser(15, "assistant", currentUser), (req
 // Gemeinsame Antwortlogik für die Oberfläche und den internen Pfad oben; `askedBy` landet im Protokoll.
 async function answerAssistant(req, res, askedBy) {
   if (!anthropicGuard.requireConfigured(req, res)) return;
-  const { question, customer } = req.body;
+  const { question, customer, customerCentralId } = req.body;
   let { history } = req.body;
   if (typeof question !== "string" || !question.trim()) return res.status(400).json({ error: "Frage fehlt" });
   if (String(question).length > MAX_QUESTION_LEN) {
@@ -748,7 +783,9 @@ async function answerAssistant(req, res, askedBy) {
     // the most recent entries so the model still has something to reason over (and can correctly say "nicht gefunden").
     // Kundenfilter (falls gesetzt) gilt für BEIDE Stufen: ein Kunde darf nie die "kunde"-Einträge
     // eines anderen Kunden zu sehen bekommen, auch nicht als Fallback.
-    const visClause = visibilityFilterClause(customer, null, 2);
+    // K1: Kundenrahmen über die zentrale Kennung (customerCentralId), Name nur als Rückfall.
+    const scope = await customerScopeFor({ centralId: customerCentralId, name: customer });
+    const visClause = scopeWhere(scope, null, 2);
     let candidates = await pool.query(
       `SELECT id, title, category, tags, context, solution_steps, visibility, customer, customer_central_id, last_verified_at,
               similarity(search_text, $1) AS score
@@ -767,7 +804,7 @@ async function answerAssistant(req, res, askedBy) {
     const trashed = await trashedIds();
     candidates = { rows: withoutTrashed(candidates.rows, trashed) };
     if (candidates.rows.length < 5) {
-      const recentVisClause = visibilityFilterClause(customer, null, 1);
+      const recentVisClause = scopeWhere(scope, null, 1);
       const recent = await pool.query(
         `SELECT id, title, category, tags, context, solution_steps, visibility, customer, customer_central_id, last_verified_at
          FROM entries WHERE ${recentVisClause.sql} ORDER BY created_at DESC LIMIT 40`,
@@ -781,7 +818,7 @@ async function answerAssistant(req, res, askedBy) {
     // Kundenfilter gilt auch hier, ein verlinkter Eintrag eines anderen Kunden darf nicht durchsickern.
     if (candidates.rows.length > 0) {
       const candidateIds = candidates.rows.map((r) => r.id);
-      const linkedVisClause = visibilityFilterClause(customer, null, 2);
+      const linkedVisClause = scopeWhere(scope, null, 2, "e.");
       const linked = await pool.query(
         `SELECT DISTINCT e.id, e.title, e.category, e.tags, e.context, e.solution_steps, e.visibility, e.customer, e.customer_central_id, e.last_verified_at
          FROM entry_links l
@@ -890,7 +927,9 @@ app.post("/api/entries", async (req, res) => {
   const { title, category, tags, context, solution_steps, raw_input } = input.value;
   const vis = normalizeVisibility(visibility, customer);
   if (vis.error) return res.status(400).json({ error: vis.error });
-  const centralId = normalizeCustomerCentralId(vis.visibility, customer_central_id);
+  let centralId = normalizeCustomerCentralId(vis.visibility, customer_central_id);
+  // K1: ohne gewählten Kundenstamm-Eintrag den Namen eindeutig auflösen (sonst Freitext wie bisher).
+  if (!centralId && vis.visibility === "kunde") centralId = centralIdForName(vis.customer, await customersProxy.directory());
   try {
     const result = await pool.query(
       `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, created_by, visibility, customer, customer_central_id, template)
@@ -938,14 +977,12 @@ app.get("/api/entries", async (req, res) => {
 
     if (effectiveCategory) whereClauses.push(`category ILIKE ${push("%" + effectiveCategory + "%")}`);
 
-    const visClause = visibilityFilterClause(parsed.customer || customer, visibility, params.length + 1);
+    // K1: Kundenfilter über die zentrale Kennung (Filter-Auswahl, Cockpit-Deep-Link), Name aus
+    // „kunde:“ oder Freitext nur als Rückfall — aufgelöst über das Kundenverzeichnis.
+    const scope = await customerScopeFor({ centralId: customerCentralId, name: parsed.customer || customer });
+    const visClause = scopeWhere(scope, visibility, params.length + 1);
     params.push(...visClause.params);
     whereClauses.push(visClause.sql);
-
-    // Deep-Link aus dem Kunden-Cockpit (siehe /api/internal/customers/:centralId/summary), wenn der
-    // Aufrufer den Kundennamen nicht kennt: filtert direkt auf die central_id-Verknüpfung, unabhängig
-    // von der oben stehenden namensbasierten Sichtbarkeitsklausel.
-    if (customerCentralId) whereClauses.push(`customer_central_id = ${push(String(customerCentralId))}`);
 
     // Kunden im zentralen Papierkorb: ihre Einträge erscheinen in keiner Liste (lib/customerTrash.js).
     // Einträge inaktiver Kunden ebenfalls nicht, außer ?inactive=1 oder ein Kunde ist ausdrücklich
@@ -1146,18 +1183,41 @@ app.delete("/api/entries/:id/links/:linkedId", async (req, res) => {
   }
 });
 
+// Snapshot + UPDATE in EINER Transaktion (vorher zwei getrennte Anweisungen: ein Fehler dazwischen
+// hinterließ eine Version ohne Änderung). Schickt der Client `expected_updated_at` (Stand beim
+// Öffnen des Editors) und hat inzwischen jemand anderes gespeichert, antwortet 409 mit dem
+// aktuellen Stand, statt still zu überschreiben.
 app.patch("/api/entries/:id", async (req, res) => {
-  const { visibility, customer, customer_central_id, template } = req.body;
+  const { visibility, customer, customer_central_id, template, expected_updated_at } = req.body;
   const input = validateEntryInput(req.body);
   if (input.error) return res.status(400).json({ error: input.error });
   const { title, category, tags, context, solution_steps } = input.value;
   const vis = normalizeVisibility(visibility, customer);
   if (vis.error) return res.status(400).json({ error: vis.error });
-  const centralId = normalizeCustomerCentralId(vis.visibility, customer_central_id);
+  let centralId = normalizeCustomerCentralId(vis.visibility, customer_central_id);
+  const dir = vis.visibility === "kunde" && !centralId ? await customersProxy.directory() : null;
+  const client = await pool.connect();
   try {
-    const existing = await snapshotVersion(req.params.id, currentUser(req));
-    if (!existing) return res.status(404).json({ error: "nicht gefunden" });
-    const result = await pool.query(
+    await client.query("BEGIN");
+    const current = await client.query(`SELECT * FROM entries WHERE id = $1 FOR UPDATE`, [req.params.id]);
+    if (current.rows.length === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ error: "nicht gefunden" });
+    }
+    const existing = current.rows[0];
+    if (expected_updated_at && existing.updated_at && new Date(expected_updated_at).getTime() !== new Date(existing.updated_at).getTime()) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({
+        error: "Der Eintrag wurde inzwischen von jemand anderem geändert. Bitte die aktuelle Fassung prüfen und erneut bearbeiten.",
+        current: presentRow(existing, await customersProxy.directory()),
+      });
+    }
+    // K1: gleicher Kundenname wie bisher → vorhandene Verknüpfung behalten; sonst Name eindeutig auflösen.
+    if (!centralId && vis.visibility === "kunde") {
+      centralId = existing.customer === vis.customer && existing.customer_central_id ? existing.customer_central_id : centralIdForName(vis.customer, dir);
+    }
+    await snapshotVersion(req.params.id, currentUser(req), client, existing);
+    const result = await client.query(
       `UPDATE entries SET title = $1, category = $2, tags = $3, context = $4, solution_steps = $5,
               visibility = $6, customer = $7, customer_central_id = $8, template = $9, updated_at = now()
        WHERE id = $10 RETURNING *`,
@@ -1174,10 +1234,17 @@ app.patch("/api/entries/:id", async (req, res) => {
         req.params.id,
       ]
     );
+    if (existing.visibility !== vis.visibility) {
+      await logEntryEvent(client, existing.id, title, "visibility_changed", { before: existing.visibility, after: vis.visibility }, currentUser(req));
+    }
+    await client.query("COMMIT");
     res.json(result.rows[0]);
   } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
     console.error("update error", err);
     res.status(500).json({ error: "Speichern fehlgeschlagen" });
+  } finally {
+    client.release();
   }
 });
 
@@ -1207,6 +1274,7 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
     const v = version.rows[0];
     const existing = await snapshotVersion(req.params.id, currentUser(req));
     if (!existing) return res.status(404).json({ error: "nicht gefunden" });
+    // (Wiederherstellen legt selbst eine Version an; ein Konflikt ist hier gewollt überschreibend.)
     // Versionen speichern keine customer_central_id. Die aktuelle Verknüpfung bleibt nur, wenn die
     // wiederhergestellte Version zum selben Kunden gehört — sonst zeigte ein nach "intern" oder zu
     // einem anderen Kunden zurückgedrehter Eintrag weiter auf den alten Kunden (Audit 2026-09-23).
@@ -1227,7 +1295,8 @@ app.post("/api/entries/:id/versions/:versionId/restore", async (req, res) => {
 // Anonymous aggregate ("war das hilfreich?") -- no upsert/one-per-user tracking, matching the
 // deliberately low-stakes nature of the signal (a rough quality indicator, not a poll requiring
 // integrity guarantees).
-app.post("/api/entries/:id/feedback", async (req, res) => {
+// Mengenbremse: sonst ließe sich die „Kritisches Feedback“-Liste mit einer Schleife beliebig fluten.
+app.post("/api/entries/:id/feedback", rateLimit.perUser(30, "feedback", currentUser), async (req, res) => {
   const helpful = normalizeHelpful(req.body.helpful);
   try {
     const entry = await pool.query(`SELECT id FROM entries WHERE id = $1`, [req.params.id]);
@@ -1364,12 +1433,35 @@ app.delete("/api/entries/:id", async (req, res) => {
     if (!isAdminReq(req) && owner.rows[0].created_by !== currentUser(req)) {
       return res.status(403).json({ error: "Nur der Ersteller oder Admins können diesen Eintrag löschen." });
     }
-    const atts = await pool.query(`SELECT filename FROM attachments WHERE entry_id = $1`, [req.params.id]);
-    for (const a of atts.rows) {
-      const fp = path.join(UPLOAD_DIR, a.filename);
-      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    // Erst die Datenbank (samt Protokollzeile, eine Transaktion), DANACH die Dateien: scheitert das
+    // DELETE, bleibt der Eintrag vollständig — vorher fehlten dann seine Anhänge.
+    const client = await pool.connect();
+    let files = [];
+    try {
+      await client.query("BEGIN");
+      const entry = await client.query(`SELECT id, title, visibility, customer, customer_central_id FROM entries WHERE id = $1 FOR UPDATE`, [req.params.id]);
+      const atts = await client.query(`SELECT filename, original_name FROM attachments WHERE entry_id = $1`, [req.params.id]);
+      files = atts.rows.map((a) => a.filename);
+      const versions = await client.query(`SELECT COUNT(*)::int AS n FROM entry_versions WHERE entry_id = $1`, [req.params.id]);
+      await client.query(`DELETE FROM entries WHERE id = $1`, [req.params.id]);
+      const e = entry.rows[0] || {};
+      await logEntryEvent(client, Number(req.params.id), e.title, "deleted", {
+        visibility: e.visibility, customer: e.customer, customerCentralId: e.customer_central_id,
+        attachments: atts.rows.map((a) => a.original_name), versions: versions.rows[0].n,
+      }, currentUser(req));
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
-    await pool.query(`DELETE FROM entries WHERE id = $1`, [req.params.id]);
+    for (const f of files) {
+      const fp = path.join(UPLOAD_DIR, f);
+      fs.unlink(fp, (err) => {
+        if (err && err.code !== "ENOENT") console.error("attachment unlink failed", err.message);
+      });
+    }
     res.json({ ok: true });
   } catch (err) {
     console.error("delete error", err);
@@ -1406,7 +1498,7 @@ app.post("/api/entries/:id/attachments", async (req, res) => {
       const result = await pool.query(
         `INSERT INTO attachments (entry_id, filename, original_name, mime_type, size_bytes)
          VALUES ($1, $2, $3, $4, $5) RETURNING id, original_name, mime_type, size_bytes, created_at`,
-        [req.params.id, req.file.filename, req.file.originalname, req.file.mimetype, req.file.size]
+        [req.params.id, req.file.filename, decodeUploadName(req.file.originalname).slice(0, 255), req.file.mimetype, req.file.size]
       );
       res.json(result.rows[0]);
     } catch (err2) {
@@ -1435,12 +1527,19 @@ app.get("/api/attachments/:id/download", async (req, res) => {
 
 app.delete("/api/attachments/:id", async (req, res) => {
   try {
-    const result = await pool.query(`SELECT * FROM attachments WHERE id = $1`, [req.params.id]);
+    const result = await pool.query(
+      `SELECT a.*, e.title AS entry_title FROM attachments a LEFT JOIN entries e ON e.id = a.entry_id WHERE a.id = $1`,
+      [req.params.id]
+    );
     if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
     const att = result.rows[0];
-    const fp = path.join(UPLOAD_DIR, att.filename);
-    if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    // Zeile zuerst (mit Protokoll), Datei danach — nie eine Zeile, deren Datei schon fehlt.
     await pool.query(`DELETE FROM attachments WHERE id = $1`, [req.params.id]);
+    await logEntryEvent(pool, att.entry_id, att.entry_title, "attachment_removed", { name: att.original_name, size: att.size_bytes }, currentUser(req));
+    const fp = path.join(UPLOAD_DIR, att.filename);
+    fs.unlink(fp, (err) => {
+      if (err && err.code !== "ENOENT") console.error("attachment unlink failed", err.message);
+    });
     res.json({ ok: true });
   } catch (err) {
     console.error("attachment delete error", err);
@@ -1458,10 +1557,22 @@ app.post("/api/entries/:id/share", async (req, res) => {
   const valid = validateExpiresInDays(req.body.expires_in_days);
   if (valid.error) return res.status(400).json({ error: valid.error });
   try {
-    const entry = await pool.query(`SELECT id, created_by FROM entries WHERE id = $1`, [req.params.id]);
+    const entry = await pool.query(`SELECT id, title, created_by, visibility, customer FROM entries WHERE id = $1`, [req.params.id]);
     if (entry.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
     if (!isAdminReq(req) && entry.rows[0].created_by !== currentUser(req)) {
       return res.status(403).json({ error: "Nur der Ersteller oder Admins können einen Freigabelink erstellen." });
+    }
+    // Interne Notizen und Kundeneinträge nur nach ausdrücklicher Bestätigung öffentlich machen —
+    // vorher genügte ein Klick, um eine interne Notiz ohne Anmeldung lesbar zu machen.
+    const e = entry.rows[0];
+    if ((e.visibility === "intern" || e.visibility === "kunde") && req.body.confirmed !== true) {
+      return res.status(409).json({
+        needsConfirm: true,
+        error:
+          e.visibility === "intern"
+            ? "Dieser Eintrag ist als INTERN markiert. Ein Freigabelink macht ihn ohne Anmeldung für jeden mit dem Link lesbar."
+            : `Dieser Eintrag gehört zum Kunden „${e.customer}“. Den Link nur an diesen Kunden weitergeben.`,
+      });
     }
     const token = generateToken();
     const expiresAt = valid.days ? new Date(Date.now() + valid.days * 24 * 60 * 60 * 1000) : null;
@@ -1469,6 +1580,7 @@ app.post("/api/entries/:id/share", async (req, res) => {
       `INSERT INTO share_links (entry_id, token, created_by, expires_at) VALUES ($1, $2, $3, $4) RETURNING *`,
       [req.params.id, token, currentUser(req), expiresAt]
     );
+    await logEntryEvent(pool, e.id, e.title, "share_created", { linkId: result.rows[0].id, visibility: e.visibility, expiresAt }, currentUser(req));
     res.json({ ...result.rows[0], status: shareLinkStatus(result.rows[0]) });
   } catch (err) {
     console.error("share create error", err);
@@ -1496,6 +1608,7 @@ app.delete("/api/entries/:id/share/:linkId", async (req, res) => {
       [req.params.linkId, req.params.id]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: "nicht gefunden" });
+    await logEntryEvent(pool, Number(req.params.id), "", "share_revoked", { linkId: Number(req.params.linkId) }, currentUser(req));
     res.json({ ok: true });
   } catch (err) {
     console.error("share revoke error", err);
@@ -1851,6 +1964,7 @@ app.get("/api/export.csv", async (req, res) => {
         ].join(";")
       );
     }
+    await logEntryEvent(pool, null, "", "export_csv", { count: result.rows.length }, currentUser(req));
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="know-export-${new Date().toISOString().slice(0, 10)}.csv"`);
     res.send("﻿" + lines.join("\n"));
@@ -1904,42 +2018,61 @@ function parseCsv(text) {
 
 // Shared by both the CSV fast-path and the AI-assisted bulk-import commit below, so there's one
 // single place that decides "does this title already exist" and does the actual INSERT.
-async function insertEntryIfNew({
-  title,
-  category,
-  tags,
-  context,
-  solution_steps,
-  raw_input,
-  pinned,
-  created_by,
-  created_at,
-  visibility,
-  customer,
-  template,
-}) {
-  const dup = await pool.query(`SELECT 1 FROM entries WHERE lower(title) = lower($1) LIMIT 1`, [title]);
-  if (dup.rows.length > 0) return false;
+//
+// Seit der Tiefe-Runde 2026-09-26 läuft jede Zeile zuerst durch dieselbe ablehnende Prüfung wie ein
+// von Hand gespeicherter Eintrag (validateEntryInput, Bauregel 16) und Kundeneinträge bekommen per
+// eindeutigem Namensabgleich ihre zentrale Kennung (K1). Rückgabe: { status: "inserted" |
+// "duplicate" | "invalid", error? }.
+async function insertEntryIfNew(
+  { title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at, visibility, customer, template },
+  dir = null
+) {
+  const input = validateEntryInput({ title, category, tags, context, solution_steps, raw_input });
+  if (input.error) return { status: "invalid", error: input.error };
+  const v = input.value;
+  const dup = await pool.query(`SELECT 1 FROM entries WHERE lower(title) = lower($1) LIMIT 1`, [v.title]);
+  if (dup.rows.length > 0) return { status: "duplicate" };
   const vis = normalizeVisibility(visibility, customer);
+  const finalVisibility = vis.error ? "intern" : vis.visibility;
+  const finalCustomer = vis.error ? "" : vis.customer;
+  const centralId = finalVisibility === "kunde" ? centralIdForName(finalCustomer, dir) : null;
   await pool.query(
-    `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at, visibility, customer, template)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    `INSERT INTO entries (title, category, tags, context, solution_steps, raw_input, pinned, created_by, created_at, visibility, customer, customer_central_id, customer_link_source, template)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
     [
-      title,
-      category || "Sonstiges",
-      (tags || []).slice(0, 5),
-      context || "",
-      JSON.stringify(solution_steps || []),
-      raw_input || "",
+      v.title,
+      v.category || "Sonstiges",
+      (v.tags || []).slice(0, 5),
+      v.context || "",
+      JSON.stringify(v.solution_steps || []),
+      v.raw_input || "",
       !!pinned,
       created_by,
       created_at || new Date(),
-      vis.error ? "intern" : vis.visibility,
-      vis.error ? "" : vis.customer,
+      finalVisibility,
+      finalCustomer,
+      centralId,
+      centralId ? "import-name" : null,
       getTemplate(template).key,
     ]
   );
-  return true;
+  return { status: "inserted" };
+}
+
+// Zählt die Ergebnisse von insertEntryIfNew für die Rückmeldung an die Oberfläche; fehlerhafte
+// Zeilen mit Grund (höchstens 20), statt still verworfen zu werden.
+function importTally() {
+  const t = { imported: 0, skipped: 0, invalid: 0, errors: [] };
+  t.add = (result, label) => {
+    if (result.status === "inserted") t.imported++;
+    else if (result.status === "duplicate") t.skipped++;
+    else {
+      t.invalid++;
+      if (t.errors.length < 20) t.errors.push({ row: label, error: result.error });
+    }
+  };
+  t.result = () => ({ imported: t.imported, skipped: t.skipped, invalid: t.invalid, errors: t.errors });
+  return t;
 }
 
 async function importCsv(buffer) {
@@ -1962,9 +2095,11 @@ async function importCsv(buffer) {
   const iTemplate = idx("vorlage");
   if (iTitle === -1) throw Object.assign(new Error("Spalte 'title' fehlt in der CSV"), { status: 400 });
 
-  let imported = 0;
-  let skipped = 0;
+  const tally = importTally();
+  const dir = await customersProxy.directory();
+  let rowNo = 1;
   for (const r of rows.slice(1)) {
+    rowNo++;
     const title = r[iTitle]?.trim();
     if (!title) continue;
     const solutionRaw = iSolution >= 0 ? r[iSolution] || "" : "";
@@ -1988,11 +2123,10 @@ async function importCsv(buffer) {
       visibility: iVisibility >= 0 ? r[iVisibility] || "intern" : "intern",
       customer: iCustomer >= 0 ? r[iCustomer] || "" : "",
       template: iTemplate >= 0 ? r[iTemplate] || "" : "",
-    });
-    if (inserted) imported++;
-    else skipped++;
+    }, dir);
+    tally.add(inserted, `Zeile ${rowNo}: ${title.slice(0, 60)}`);
   }
-  return { imported, skipped };
+  return tally.result();
 }
 
 // Everything that isn't our own CSV round-trip format (a vendor-supplied error list in Excel,
@@ -2089,7 +2223,8 @@ app.post("/api/import", rateLimit.perUser(10, "import", currentUser), importUplo
   if (!req.file) return res.status(400).json({ error: "keine Datei" });
   const ext = path.extname(req.file.originalname).toLowerCase();
   try {
-    if (ext === ".csv" || ext === "") {
+    // Nur echte .csv-Dateien laufen durch den CSV-Pfad (eine Datei ohne Endung ist Text).
+    if (ext === ".csv") {
       const result = await importCsv(req.file.buffer);
       return res.json(result);
     }
@@ -2132,8 +2267,7 @@ app.post("/api/import/commit", async (req, res) => {
   const { entries } = req.body;
   if (!Array.isArray(entries) || entries.length === 0) return res.status(400).json({ error: "keine Einträge" });
   try {
-    let imported = 0;
-    let skipped = 0;
+    const tally = importTally();
     for (const raw of entries.slice(0, 500)) {
       // Die Vorschau kommt vom Browser zurück — dieselbe Formprüfung wie für eine Modellantwort.
       const e = normalizeStructured(raw);
@@ -2147,13 +2281,97 @@ app.post("/api/import/commit", async (req, res) => {
         raw_input: "",
         created_by: currentUser(req),
       });
-      if (inserted) imported++;
-      else skipped++;
+      tally.add(inserted, e.title.slice(0, 60));
     }
-    res.json({ imported, skipped });
+    res.json(tally.result());
   } catch (err) {
     console.error("import commit error", err);
     res.status(500).json({ error: "Import fehlgeschlagen" });
+  }
+});
+
+// --- K1: Kundeneinträge nachträglich mit der zentralen Kennung verknüpfen --------------------------
+// Beim Start und danach alle 6 Stunden (idempotent): Einträge "kunde" ohne Kennung per eindeutigem
+// Namensabgleich (aktuelle UND frühere Namen, lib/customerLink.js) verknüpfen, markiert mit
+// customer_link_source = 'auto-name' (rückverfolgbar/umkehrbar). Mehrdeutige oder unbekannte Namen
+// werden NICHT geraten, sondern in customer_link_issues gemeldet (Mehr → „Kundenzuordnung prüfen“).
+// Ohne erreichbaren Kundenstamm passiert nichts.
+async function linkCustomerEntries() {
+  const dir = await customersProxy.directory();
+  const { rows } = await pool.query(
+    `SELECT id, customer FROM entries WHERE visibility = 'kunde' AND customer_central_id IS NULL AND btrim(customer) <> ''`
+  );
+  const plan = planCustomerLinks(rows, dir);
+  if (plan.skipped) return { skipped: true, linked: 0, issues: 0 };
+  let linked = 0;
+  for (const l of plan.links) {
+    const r = await pool.query(
+      `UPDATE entries SET customer_central_id = $1, customer_link_source = 'auto-name' WHERE id = $2 AND customer_central_id IS NULL`,
+      [l.centralId, l.id]
+    );
+    linked += r.rowCount;
+  }
+  await pool.query(`DELETE FROM customer_link_issues WHERE NOT (entry_id = ANY($1::int[]))`, [plan.issues.map((i) => i.id)]);
+  for (const i of plan.issues) {
+    await pool.query(
+      `INSERT INTO customer_link_issues (entry_id, customer, reason, candidates, checked_at) VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (entry_id) DO UPDATE SET customer = excluded.customer, reason = excluded.reason, candidates = excluded.candidates, checked_at = now()`,
+      [i.id, i.customer, i.reason, JSON.stringify(i.candidates)]
+    );
+  }
+  if (linked || plan.issues.length) console.log(`know: Kundenzuordnung — ${linked} verknüpft, ${plan.issues.length} unklar`);
+  return { skipped: false, linked, issues: plan.issues.length };
+}
+
+// Datenschutz: Fragen im Assistenten-Protokoll nach 180 Tagen ohne Personenbezug (Lückenanalyse
+// braucht nur die Frage, nicht wer sie gestellt hat).
+async function anonymizeAssistantLog() {
+  const r = await pool.query(`UPDATE assistant_log SET asked_by = '' WHERE asked_at < now() - interval '180 days' AND asked_by <> ''`);
+  return r.rowCount;
+}
+
+async function runMaintenance() {
+  await linkCustomerEntries().catch((err) => console.error("know: Kundenzuordnung fehlgeschlagen:", err.message));
+  await anonymizeAssistantLog().catch((err) => console.error("know: Anonymisierung fehlgeschlagen:", err.message));
+}
+const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+app.get("/api/customer-links", async (req, res) => {
+  try {
+    const issues = await pool.query(
+      `SELECT i.entry_id, i.customer, i.reason, i.candidates, i.checked_at, e.title
+         FROM customer_link_issues i JOIN entries e ON e.id = i.entry_id
+        WHERE e.customer_central_id IS NULL
+        ORDER BY i.reason, lower(i.customer), e.title`
+    );
+    const auto = await pool.query(`SELECT COUNT(*)::int AS n FROM entries WHERE customer_link_source = 'auto-name'`);
+    res.json({ issues: issues.rows, autoLinked: auto.rows[0].n });
+  } catch (err) {
+    console.error("customer-links error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
+  }
+});
+
+app.post("/api/customer-links/run", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur für Administratoren" });
+  try {
+    res.json(await linkCustomerEntries());
+  } catch (err) {
+    console.error("customer-links run error", err);
+    res.status(500).json({ error: "Zuordnung fehlgeschlagen" });
+  }
+});
+
+// Protokoll (Löschen, Anhänge, Freigabelinks, Export) für Admins.
+app.get("/api/entry-events", async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ error: "Nur für Administratoren" });
+  const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
+  try {
+    const { rows } = await pool.query(`SELECT * FROM entry_events ORDER BY at DESC, id DESC LIMIT $1`, [limit]);
+    res.json({ events: rows });
+  } catch (err) {
+    console.error("entry-events error", err);
+    res.status(500).json({ error: "Laden fehlgeschlagen" });
   }
 });
 
@@ -2189,7 +2407,8 @@ async function portalSection(req, res, { modify }) {
 app.get("/api/portal", portalRoute(async (req, res) => {
   const user = portalUser(req);
   const canGlobal = await canEditGlobalPortal(req);
-  const sections = await portal.load(user);
+  // Einträge von Kunden im Papierkorb erscheinen auch im Wissensportal nicht (auch nicht als Titel).
+  const sections = await portal.load(user, { trashed: await trashedIds() });
   res.json({
     canEditGlobal: canGlobal,
     user,
@@ -2382,6 +2601,12 @@ initDb()
   .then(() => portal.ensureSchema())
   .then(() => {
     app.listen(PORT, () => console.log(`know listening on ${PORT}`));
+    // Wartung (K1-Verknüpfung, Anonymisierung) im Hintergrund; hält den Prozess nicht am Leben.
+    // Wartung wirft nie nach außen; ein unerwarteter Fehler landet trotzdem im Log statt als
+    // unbehandelte Ablehnung (die process.on("unhandledRejection") oben nur noch protokolliert).
+    const maintain = () => runMaintenance().catch((err) => console.error("know: Wartung fehlgeschlagen:", err && err.message));
+    maintain();
+    setInterval(maintain, MAINTENANCE_INTERVAL_MS).unref();
   })
   .catch((err) => {
     console.error("DB init failed", err);

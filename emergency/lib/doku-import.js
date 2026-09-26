@@ -285,7 +285,41 @@ function buildPreview(facts, existingContacts, existingSystems) {
   };
 }
 
+// --- Offene Änderungen je Eintrag (Tiefe-Runde 2026-09-26, Paket E2) ---------------------------
+// Bisher speicherte eine Übernahme die Prüfsumme ALLER doku-Fakten — auch wenn der Nutzer nur einen
+// Teil ausgewählt hatte, verschwand danach der Hinweis „neue Daten in doku“, obwohl abgewählte
+// Änderungen offen blieben. Jetzt merkt sich jede Übernahme je Eintrag („contacts:<source_key>“)
+// den übernommenen doku-Stand (Fingerabdruck der verglichenen Felder). Offen ist ein Eintrag, der
+// sich vom lokalen Stand unterscheidet UND dessen doku-Stand nicht genau so schon übernommen wurde:
+//   - abgewählte neue/geänderte Einträge bleiben offen;
+//   - eine spätere Änderung in doku öffnet einen übernommenen Eintrag wieder;
+//   - eine lokale Nachbearbeitung eines übernommenen Eintrags meldet nichts (doku unverändert).
+function fingerprintOf(fields, compareFields) {
+  const picked = {};
+  for (const f of compareFields) picked[f] = fields && fields[f] != null ? String(fields[f]) : "";
+  return crypto.createHash("sha256").update(JSON.stringify(picked)).digest("hex");
+}
+function previewKeys(preview) {
+  return [
+    ...preview.contacts.map((c) => ({ key: `contacts:${c.source_key}`, item: c, fingerprint: fingerprintOf(c.fields, CONTACT_COMPARE_FIELDS) })),
+    ...preview.systems.map((s) => ({ key: `systems:${s.source_key}`, item: s, fingerprint: fingerprintOf(s.fields, SYSTEM_COMPARE_FIELDS) })),
+  ];
+}
+// keyStates: Map key → fingerprint (doku_import_keys). legacyAcknowledged: Altbestand ohne
+// Einzelstände, dessen Gesamtprüfsumme noch passt — gilt als vollständig übernommen.
+function openChanges(preview, keyStates, { legacyAcknowledged = false } = {}) {
+  if (legacyAcknowledged && keyStates.size === 0) return [];
+  return previewKeys(preview)
+    .filter(({ key, item, fingerprint }) => item.status !== "unveraendert" && keyStates.get(key) !== fingerprint)
+    .map(({ key, item }) => ({ key, status: item.status }));
+}
+
 module.exports = {
+  fingerprintOf,
+  previewKeys,
+  openChanges,
+  CONTACT_COMPARE_FIELDS,
+  SYSTEM_COMPARE_FIELDS,
   DokuUnavailableError,
   fetchDokuFacts,
   checksumOf,
