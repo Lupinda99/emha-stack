@@ -312,7 +312,9 @@ async function openPatchDevices(u) {
           <td>${patchBadge(PATCH_STATUS, i.status)}${i.attempts ? ` <span class="muted" style="font-size:var(--fs-xs);">${i.attempts}×</span>` : ""}</td>
           <td>${i.status === "failed" ? `${i.errorText ? `<strong>${escapeHtml(i.errorText)}</strong><br>` : ""}<span class="muted mono" style="font-size:var(--fs-xs);">${escapeHtml(i.last_result || "")}</span>` : '<span class="muted">–</span>'}</td>
         </tr>`).join("")}</tbody></table></div>` : ""}
-      ${mayInstall ? `<label class="check"><input type="checkbox" id="pd-reboot"> Falls nötig, danach neu starten (5 Minuten Vorwarnung)</label>` : ""}
+      ${mayInstall ? `<label class="check"><input type="checkbox" id="pd-reboot"> Falls nötig, danach neu starten (5 Minuten Vorwarnung)</label>
+        <label class="check"><input type="checkbox" id="pd-servers"> Server und Domänencontroller einschließen (nur mit dem Recht „Massen-Neustarts ohne Obergrenze“)</label>
+        <p class="field-hint" style="margin:0;">Mit Neustart — oder wenn die Richtlinie nach Frist neu startet — gelten die Regeln des Massen-Neustarts: Server werden ohne Haken ausgelassen, die Zahl der Geräte wird eingetippt, 5 Minuten Vorlauf.</p>` : ""}
       <div class="cluster">
         ${mayInstall ? `<button type="button" class="btn btn-primary" id="pd-install">Auf ausgewählten Geräten jetzt installieren</button>` : ""}
         <button type="button" class="btn btn-ghost" id="pd-close">Schließen</button>
@@ -325,8 +327,19 @@ async function openPatchDevices(u) {
     if (!agentIds.length) { stackDialog.warn("Keine Geräte ausgewählt."); return; }
     const reboot = document.getElementById("pd-reboot").checked;
     if (!(await stackDialog.confirm(`„${u.title}" jetzt auf ${agentIds.length} ${agentIds.length === 1 ? "Gerät" : "Geräten"} installieren?`, { title: "Jetzt installieren", confirmLabel: "Installieren" }))) return;
+    const body = { agentIds, reboot: reboot ? "now" : "", includeServers: document.getElementById("pd-servers").checked };
+    const send = (more = {}) => api(`/api/rmm/patches/${u.update_id}/install`, { method: "POST", body: JSON.stringify({ ...body, ...more }) });
     try {
-      const out = await api(`/api/rmm/patches/${u.update_id}/install`, { method: "POST", body: JSON.stringify({ agentIds, reboot: reboot ? "now" : "" }) });
+      let out;
+      try {
+        out = await send();
+      } catch (ex) {
+        // Review M1: Installation mit Neustart = Massen-Neustart → Zahl eintippen.
+        if (!(ex.status === 409 && ex.data && ex.data.code === "power-confirm")) throw ex;
+        const count = await rmmPowerConfirm(ex.data, ex.message);
+        if (count === null) return;
+        out = await send({ confirmCount: count });
+      }
       stackDialog.notice(`${out.queued} ${out.queued === 1 ? "Gerät" : "Geräte"} beauftragt${out.skipped.length ? `, ${out.skipped.length} abgewiesen (${out.skipped.map((x) => `${x.hostname}: ${x.reason}`).join("; ").slice(0, 200)})` : ""}.`);
       closeDialog();
       renderRmmUpdates();

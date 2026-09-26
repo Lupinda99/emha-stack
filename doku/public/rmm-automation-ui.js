@@ -852,6 +852,26 @@ async function renderRmmJobRun(id) {
   }
 }
 
+// Rückfrage für Massen-Neustarts (Tiefen-Audit A8, P1-2): der Server antwortet mit 409
+// „power-confirm" und allem, was man vor dem Bestätigen wissen muss. Die Zahl der Geräte wird
+// eingetippt, nicht nur geklickt. Liefert die bestätigte Zahl oder null (abgebrochen oder falsch —
+// dann meldet die Funktion das selbst). Auch von rmm-patches-ui.js benutzt.
+async function rmmPowerConfirm(d, message) {
+  const lines = [
+    message,
+    d.servers ? `Darunter ${d.servers} Server/DC: ${d.serverNames.join(", ")}${d.servers > d.serverNames.length ? " …" : ""}.` : "",
+    d.skippedServers ? `${d.skippedServers} Server/DC werden ausgelassen.` : "",
+    d.businessHours ? "Achtung: Es ist Geschäftszeit (Mo–Fr 7–18 Uhr) — angemeldete Benutzer verlieren ungesicherte Arbeit." : "",
+    d.delayMinutes ? `Start in ${d.delayMinutes} min; bis dahin lässt sich der Lauf abbrechen.` : "Start sofort, ohne Vorlauf.",
+    d.overrideBrake ? "Die Neustart-Bremse wird dafür aufgehoben (Recht „Massen-Neustarts ohne Obergrenze“)." : "",
+    `Zur Bestätigung ${d.total} eintippen:`,
+  ].filter(Boolean);
+  const typed = await stackDialog.prompt(lines.join("\n\n"), { title: "Massen-Neustart bestätigen", value: "", confirmLabel: "Neu starten" });
+  if (typed === null) return null;
+  if (String(typed).trim() !== String(d.total)) { stackDialog.error("Die eingetippte Anzahl stimmt nicht — nichts ausgeführt."); return null; }
+  return d.total;
+}
+
 // Massenaktion: ein Befehl an eine Gruppe, einen ganzen Kunden oder ausgewählte Geräte (Kap. 65,
 // 162). preset: { agentIds, label, customerId } aus der Mehrfachauswahl in "Alle Geräte" (R3).
 // Skripte aus der Bibliothek gehen seit der Tiefe-Runde (R9) auch hier.
@@ -897,7 +917,7 @@ async function openMassAction(catalog, preset = null) {
       extra.args = collectArgs(form.querySelector("[data-args]") || form);
     }
     // Neustart/Abschalten (Tiefen-Audit A8, P1-2): Server nur mit Haken, Vorlauf, Bestätigung per Zahl.
-    const isPower = type === "REBOOT" || type === "SHUTDOWN";
+    const isPower = type === "REBOOT" || type === "SHUTDOWN" || (type === "PATCH_INSTALL" && ["window", "force_after_deadline"].includes(params.reboot));
     if (isPower) {
       extra.includeServers = form.querySelector("#ma-servers").checked;
       extra.delayMinutes = Number(form.querySelector("#ma-delay").value || 0);
@@ -909,20 +929,9 @@ async function openMassAction(catalog, preset = null) {
       return await send(false);
     } catch (ex) {
       if (ex.status === 409 && ex.data && ex.data.code === "power-confirm") {
-        const d = ex.data;
-        const lines = [
-          ex.message,
-          d.servers ? `Darunter ${d.servers} Server/DC: ${d.serverNames.join(", ")}${d.servers > d.serverNames.length ? " …" : ""}.` : "",
-          d.skippedServers ? `${d.skippedServers} Server/DC werden ausgelassen.` : "",
-          d.businessHours ? "Achtung: Es ist Geschäftszeit (Mo–Fr 7–18 Uhr) — angemeldete Benutzer verlieren ungesicherte Arbeit." : "",
-          d.delayMinutes ? `Start in ${d.delayMinutes} min; bis dahin lässt sich der Lauf abbrechen.` : "Start sofort, ohne Vorlauf.",
-          d.overrideBrake ? "Die Neustart-Bremse wird für diesen Lauf aufgehoben (Recht „Massen-Neustarts ohne Obergrenze“)." : "",
-          `Zur Bestätigung ${d.total} eintippen:`,
-        ].filter(Boolean);
-        const typed = await stackDialog.prompt(lines.join("\n\n"), { title: "Massen-Neustart bestätigen", value: "", confirmLabel: "Neu starten" });
-        if (typed === null) return undefined;
-        if (String(typed).trim() !== String(d.total)) { err.textContent = "Die eingetippte Anzahl stimmt nicht — nichts ausgeführt."; err.hidden = false; return undefined; }
-        try { return await send(true, { confirmCount: d.total }); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
+        const count = await rmmPowerConfirm(ex.data, ex.message);
+        if (count === null) return undefined;
+        try { return await send(true, { confirmCount: count }); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
       }
       if (/bestätigen/.test(ex.message) && await stackDialog.confirm(`${ex.message}\n\nWirklich ausführen?`)) {
         try { return await send(true); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
@@ -934,7 +943,7 @@ async function openMassAction(catalog, preset = null) {
   }, (form) => {
     const typeSel = form.querySelector("#ma-type");
     const drawParams = () => {
-      form.querySelector("#ma-power").hidden = !["REBOOT", "SHUTDOWN"].includes(typeSel.value);
+      form.querySelector("#ma-power").hidden = !["REBOOT", "SHUTDOWN", "PATCH_INSTALL"].includes(typeSel.value);
       form.querySelector("#ma-params").innerHTML = stepParamsHtml(typeSel.value, {}, "ma", scriptList);
       const sel = form.querySelector("[data-script]");
       if (sel) {

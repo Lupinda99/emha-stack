@@ -22,7 +22,14 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   const catalogLookup = async (id) => (Number.isInteger(id) && id > 0 ? (await pool.query(
     `SELECT * FROM rmm_software_catalog WHERE id = $1 AND archived_at IS NULL`, [id])).rows[0] || null : null);
 
+  // includeServers (Review M3): Neustart-Schritte erreichen Server/DCs nur, wenn das Ziel es
+  // ausdrücklich erlaubt — readJob prüft dafür rmm.mass.unlimited.
   function validateTarget(t, customerId) {
+    const out = validateTargetBase(t, customerId);
+    if (out.target && t.includeServers === true) out.target.includeServers = true;
+    return out;
+  }
+  function validateTargetBase(t, customerId) {
     if (!t || typeof t !== "object") return { error: "Ziel fehlt." };
     if (Array.isArray(t.agentIds)) {
       const ids = [...new Set(t.agentIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 5000);
@@ -73,6 +80,10 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     const target = validateTarget(b.target, customerId);
     if (target.error) return target;
+    if (target.target.includeServers && prepared.steps.some((s) => commandGuard.isPowerCommand(s.type, s.params))
+        && !hasPermission(req, "rmm.mass.unlimited")) {
+      return { error: "Neustart-Schritte auf Servern und Domänencontrollern erlaubt nur das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited).", status: 403 };
+    }
     const sched = schedule.validateSchedule(b.schedule || { kind: "manual" });
     if (sched.error) return sched;
     const windowMinutes = b.windowMinutes === undefined ? 480 : Number(b.windowMinutes);
@@ -215,7 +226,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // Massenaktion (Kap. 65): EIN Befehl an viele Geräte, ohne vorher einen Job anzulegen. Intern ein
   // Lauf ohne Job, damit Fortschritt und Ergebnis genauso nachvollziehbar sind. Mehr als 50 Geräte
   // nur mit ausdrücklicher Bestätigung (confirm: true) — die Oberfläche zeigt vorher die Zahl.
-  // Neustart/Abschalten haben eigene, strengere Hürden (checkMassPower unten).
+  // Neustart/Abschalten (und PATCH_INSTALL mit Neustart) haben eigene, strengere Hürden
+  // (lib/command-guard.js massPowerCheck).
   app.post("/api/rmm/mass-action", async (req, res) => {
     if (!requirePermission(req, res, "rmm.jobs.edit")) return;
     const b = req.body || {};
@@ -227,8 +239,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const ro = readRollout(b.rollout);
     if (ro.error) return res.status(400).json({ error: ro.error });
     let power = null;
-    if (commandGuard.POWER_TYPES.includes(b.type)) {
-      power = await checkMassPower(req, b, agents);
+    if (commandGuard.isPowerCommand(b.type, b.params)) {
+      power = await commandGuard.massPowerCheck(pool, { agents, body: b, unlimited: hasPermission(req, "rmm.mass.unlimited") });
       if (power.reject) return res.status(power.reject.status).json(power.reject.body);
       agents = power.agents;
     } else if (agents.length > MAX_TARGETS_WITHOUT_CONFIRM && b.confirm !== true) {
@@ -236,7 +248,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     const def = commandState.commandDef(b.type);
     const job = {
-      id: null, customer_id: customerId, name: `${j.name}: ${def.label}`, steps: j.steps, target: j.target,
+      id: null, customer_id: customerId, name: `${j.name}: ${def.label}`, steps: j.steps,
+      target: { ...j.target, includeServers: b.includeServers === true },
       window_minutes: j.windowMinutes, secret_args: jobEngine.sealJobSecrets(customerId, j.secrets),
     };
     const out = await jobEngine.startRun(pool, job, {
@@ -254,64 +267,6 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     res.json({ runId: out.run.id, targets: out.targets, ...(power ? { notBefore: power.notBefore, skippedServers: power.skippedServers } : {}) });
   });
-
-  // Massen-Neustart/-Abschaltung (Tiefen-Audit A8, P1-2, Szenario 18). Reihenfolge der Hürden:
-  //   1. Server und Domänencontroller: ohne includeServers ausgelassen; mit nur mit rmm.mass.unlimited.
-  //   2. Mehr als MASS_POWER_MAX Ziele: nur mit rmm.mass.unlimited (409 sonst).
-  //   3. Bremse je Kunde/global (offen + letzte 30 min): passt die Aktion nicht hinein → 409;
-  //      mit rmm.mass.unlimited gilt sie für diesen Lauf nicht.
-  //   4. Bestätigung mit eingetippter Anzahl (confirmCount === Zahl der Ziele), sonst 409 mit allem,
-  //      was die Oberfläche für die Rückfrage braucht (Zahl, Server, Geschäftszeit, Bremse).
-  //   5. Vorlauf delayMinutes (Standard 5, 0–60): bis dahin lässt sich der Lauf abbrechen.
-  // Liefert { agents, notBefore, override, delayMinutes, skippedServers, serversIncluded } oder
-  // { reject: { status, body } }.
-  async function checkMassPower(req, b, all) {
-    const unlimited = hasPermission(req, "rmm.mass.unlimited");
-    const servers = all.filter((a) => commandGuard.isServerAgent(a));
-    if (b.includeServers === true && servers.length && !unlimited) {
-      return { reject: { status: 403, body: { error: "Server und Domänencontroller in einer Massenaktion neu starten darf nur, wer das Recht „Massen-Neustarts ohne Obergrenze“ (rmm.mass.unlimited) hat.", code: "power-servers" } } };
-    }
-    const agents = b.includeServers === true ? all : all.filter((a) => !commandGuard.isServerAgent(a));
-    const skippedServers = all.length - agents.length;
-    if (!agents.length) {
-      return { reject: { status: 400, body: { error: skippedServers ? `Alle ${skippedServers} Ziele sind Server oder Domänencontroller — dafür „Server einschließen“ wählen.` : "Keine Geräte gewählt.", code: "power-empty", skippedServers } } };
-    }
-    if (agents.length > commandGuard.MASS_POWER_MAX && !unlimited) {
-      return { reject: { status: 409, body: {
-        error: `Das trifft ${agents.length} Geräte. Mehr als ${commandGuard.MASS_POWER_MAX} Neustarts auf einmal darf nur, wer das Recht „Massen-Neustarts ohne Obergrenze“ hat — bitte in kleineren Gruppen.`,
-        code: "power-limit", total: agents.length, limit: commandGuard.MASS_POWER_MAX,
-      } } };
-    }
-    const plan = commandGuard.planPower(agents, await commandGuard.powerUsage(pool));
-    if (!plan.ok && !unlimited) {
-      const names = plan.customers.length ? (await pool.query(`SELECT id, name FROM customers WHERE id = ANY($1::int[])`, [plan.customers.map((c) => c.customerId)])).rows : [];
-      const nameOf = new Map(names.map((c) => [c.id, c.name]));
-      const parts = plan.customers.slice(0, 5).map((c) => `${nameOf.get(c.customerId) || `Kunde #${c.customerId}`}: ${c.planned} geplant, ${c.free} frei`);
-      if (plan.global.planned > plan.global.free) parts.push(`insgesamt ${plan.global.planned} geplant, ${plan.global.free} frei`);
-      return { reject: { status: 409, body: {
-        error: `Die Neustart-Bremse lässt das nicht zu (höchstens ${commandGuard.POWER_PER_CUSTOMER} je Kunde und ${commandGuard.POWER_GLOBAL} insgesamt in ${commandGuard.POWER_WINDOW_MINUTES} min): ${parts.join("; ")}.`,
-        code: "power-brake", plan,
-      } } };
-    }
-    const delay = b.delayMinutes === undefined || b.delayMinutes === "" ? commandGuard.MASS_POWER_DELAY_DEFAULT : Number(b.delayMinutes);
-    if (!Number.isInteger(delay) || delay < 0 || delay > commandGuard.MASS_POWER_DELAY_MAX) {
-      return { reject: { status: 400, body: { error: `Vorlauf: 0 bis ${commandGuard.MASS_POWER_DELAY_MAX} Minuten.` } } };
-    }
-    if (Number(b.confirmCount) !== agents.length) {
-      const serversIn = agents.filter((a) => commandGuard.isServerAgent(a));
-      return { reject: { status: 409, body: {
-        error: `Das startet ${agents.length} ${agents.length === 1 ? "Gerät" : "Geräte"} neu. Zur Bestätigung bitte die Anzahl eintippen.`,
-        code: "power-confirm", needsConfirm: true, needsCount: true, total: agents.length,
-        skippedServers, servers: serversIn.length, serverNames: serversIn.slice(0, 10).map((a) => a.hostname),
-        businessHours: commandGuard.businessHours(), delayMinutes: delay, overrideBrake: !plan.ok,
-      } } };
-    }
-    return {
-      agents, override: !plan.ok && unlimited, delayMinutes: delay, skippedServers,
-      serversIncluded: agents.filter((a) => commandGuard.isServerAgent(a)).length,
-      notBefore: delay > 0 ? new Date(Date.now() + delay * 60000).toISOString() : null,
-    };
-  }
 
   app.get("/api/rmm/job-runs/:id", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
@@ -415,6 +370,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const out = await jobEngine.startRun(pool, {
       id: run.job_id && job ? run.job_id : null, customer_id: run.customer_id, name: run.job_name, steps: run.steps,
       window_minutes: job ? job.window_minutes : 480, secret_args: secretArgs,
+      // includeServers des Jobs gilt auch für die Wiederholung (Review M3).
+      target: job ? job.target : undefined,
     }, { trigger: "retry", startedBy: currentUser(req), logAudit, agentIds, retryOf: run.id });
     res.json({ runId: out.run.id, targets: out.targets });
   });

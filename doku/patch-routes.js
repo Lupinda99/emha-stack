@@ -7,6 +7,7 @@
 const patches = require("./patches");
 const policyStore = require("./policy-store");
 const commandQueue = require("./command-queue");
+const commandGuard = require("./lib/command-guard");
 const commandBus = require("./lib/command-bus");
 
 const DECISION_LABELS = { approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt", pending: "wartet auf Freigabe" };
@@ -41,7 +42,7 @@ function isSecurityOrCritical(row) {
   return (row.categories || []).some((c) => /security|sicherheit|critical|kritisch/i.test(String(c)));
 }
 
-function register(app, { pool, requirePermission, logAudit, currentUser }) {
+function register(app, { pool, requirePermission, hasPermission = () => false, logAudit, currentUser }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const agentById = async (id) => (id ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [id])).rows[0] : null);
 
@@ -240,6 +241,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     let queued = 0;
     const skipped = [];
     const approvals = (await pool.query(`SELECT * FROM rmm_patch_approvals WHERE update_id = $1`, [updateId])).rows;
+    // Erst planen, dann einreihen: je Gerät Richtlinie, Ablehnung und Neustart-Art.
+    const plan = [];
     for (const agent of agents) {
       const eff = await policyStore.effectiveForAgent(pool, agent);
       // Abgelehnt (für den Kunden oder alle) heißt nie installieren — auch nicht von Hand in Masse.
@@ -248,16 +251,36 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
         continue;
       }
       const reboot = req.body?.reboot === "now" ? "window" : eff.values.rebootPolicy === "force_after_deadline" ? "force_after_deadline" : "notify";
+      plan.push({ agent, reboot, deadlineHours: eff.values.rebootDeadlineHours });
+    }
+    // Review M1: Installationen mit Neustart sind ein Massen-Neustart — dieselben Hürden wie die
+    // Massenaktion (Server/DC nur mit Haken und Recht, Obergrenze, Bremse, Zahl, Vorlauf).
+    const powered = plan.filter((x) => commandGuard.isPowerCommand("PATCH_INSTALL", { reboot: x.reboot }));
+    let power = null;
+    if (powered.length) {
+      power = await commandGuard.massPowerCheck(pool, {
+        agents: powered.map((x) => x.agent), body: req.body || {}, unlimited: hasPermission(req, "rmm.mass.unlimited"), verb: "installiert und startet",
+      });
+      if (power.reject) return res.status(power.reject.status).json(power.reject.body);
+    }
+    const allowed = power ? new Set(power.agents.map((a) => a.id)) : null;
+    for (const { agent, reboot, deadlineHours } of plan) {
+      const isPower = commandGuard.isPowerCommand("PATCH_INSTALL", { reboot });
+      if (isPower && !allowed.has(agent.id)) {
+        skipped.push({ hostname: agent.hostname, reason: "Server/DC ausgelassen (Neustart)" });
+        continue;
+      }
       const out = await commandQueue.enqueue(pool, {
-        agent, type: "PATCH_INSTALL", params: { updateIds: [updateId], reboot, deadlineHours: eff.values.rebootDeadlineHours },
+        agent, type: "PATCH_INSTALL", params: { updateIds: [updateId], reboot, deadlineHours },
         createdBy: currentUser(req), logAudit, auditDetail: `PATCH_INSTALL als Sammelaktion: ${updateId}${reboot === "window" ? ", mit Neustart" : ""}`,
+        ...(isPower ? { notBefore: power.notBefore, powerOverride: power.override } : {}),
       });
       if (out.error) { skipped.push({ hostname: agent.hostname, reason: out.error }); continue; }
       await pool.query(`UPDATE rmm_device_patches SET status = 'installing', attempts = attempts + 1 WHERE agent_id = $1 AND update_id = $2`, [agent.id, updateId]);
       commandBus.notifyAgent(agent.id);
       queued++;
     }
-    res.json({ queued, skipped, notPending: ids.length - agents.length });
+    res.json({ queued, skipped, notPending: ids.length - agents.length, ...(power ? { notBefore: power.notBefore, skippedServers: power.skippedServers } : {}) });
   });
 
   // Freigabe setzen oder zurücknehmen (decision null). customerId null = für alle Kunden.

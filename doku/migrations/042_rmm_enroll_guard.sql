@@ -33,6 +33,7 @@ ALTER TABLE rmm_commands ADD COLUMN IF NOT EXISTS not_before TIMESTAMPTZ;
 ALTER TABLE rmm_job_runs ADD COLUMN IF NOT EXISTS not_before TIMESTAMPTZ;
 ALTER TABLE rmm_job_runs ADD COLUMN IF NOT EXISTS power_override BOOLEAN NOT NULL DEFAULT false;
 
--- Neustart-Bremse: offene UND in den letzten 30 min angelegte REBOOT/SHUTDOWN, je Kunde und global.
+-- Neustart-Bremse: offene UND in den letzten 30 min angelegte REBOOT/SHUTDOWN sowie PATCH_INSTALL
+-- mit Neustart (window/force_after_deadline), je Kunde und global (lib/command-guard.js POWER_SQL).
 CREATE INDEX IF NOT EXISTS idx_commands_power ON rmm_commands (created_at, customer_id)
-  WHERE type IN ('REBOOT', 'SHUTDOWN');
+  WHERE (type IN ('REBOOT', 'SHUTDOWN') OR (type = 'PATCH_INSTALL' AND params->>'reboot' IN ('window', 'force_after_deadline')));
