@@ -191,3 +191,31 @@ tr.is-purged { opacity: 0.6; }
 .logo-preview:has(img) { background: #fff; }
 .logo-preview img { max-height: 44px; max-width: 220px; object-fit: contain; }
 .logo-preview .is-empty { color: var(--text-muted); }
+
+/* --- Tiefe-Runde 2026-09-26 ---------------------------------------------------------------------
+   Kundenliste: .th-sort, .select-cell und .bulk-bar kommen aus shared/tokens.css. */
+.pager { margin-top: var(--space-3); align-items: center; gap: var(--space-2); }
+.pager select { width: auto; }
+.saved-filters { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.saved-filters [hidden] { display: none; }
+
+/* Ansprechpartner: Rollen als Wort-Chips, Rollen-Auswahl im Dialog. */
+.contact-roles { margin-top: 2px; }
+.role-set { border: 0; margin: 0; padding: 0; min-width: 0; }
+.role-set .cluster { gap: var(--space-1) var(--space-4); }
+
+/* Änderungsprotokoll: je Eintrag aufklappbarer Feld-Diff. */
+.changes-filter { margin-bottom: var(--space-3); }
+.change-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1 1 auto; }
+.change-diff > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); }
+.change-diff > summary:hover { color: var(--text); }
+.diff-table { margin-top: var(--space-2); font-size: var(--fs-xs); }
+.diff-table th[scope="row"] { font-weight: var(--fw-semibold); white-space: nowrap; }
+.diff-value { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* Papierkorb: Kunden und Ansprechpartner als zwei Karten. */
+.trash-section + .trash-section { margin-top: var(--space-5); }
+.actions-start { justify-content: flex-start; }
+@media (max-width: 640px) {
+  .diff-table { min-width: 0; }
+}

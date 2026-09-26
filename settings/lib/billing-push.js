@@ -82,7 +82,11 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
     }
   }
 
-  async function findContact(kind, key, number) {
+  // Abrechnungsstamm (customers, im Beleg unter customer.billing): eine dort hinterlegte
+  // lexoffice-/sevDesk-Kontakt-Id gilt ohne Suche; sonst wie bisher über die Kundennummer.
+  async function findContact(kind, key, number, billing) {
+    const known = billing && (kind === "lexoffice" ? billing.lexofficeId : billing.sevdeskId);
+    if (known) return { id: String(known) };
     if (!number) return { error: "Der Kunde hat keine Kundennummer — Kontakt im Buchhaltungssystem anlegen oder zuordnen." };
     const list = kind === "lexoffice"
       ? ((await request("lexoffice", key, "GET", `/v1/contacts?number=${encodeURIComponent(number)}`)) || {}).content || []
@@ -155,7 +159,7 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
       if (!key) {
         externalId = `demo-${runNo}`;
       } else {
-        const contact = await findContact(template.kind, key, document.customer.number);
+        const contact = await findContact(template.kind, key, document.customer.number, document.customer.billing);
         if (contact.error) throw Object.assign(new Error(contact.error), { status: 422 });
         const found = wasUnclear ? await findByRunNo(template.kind, key, contact.id, runNo) : null;
         if (found) {

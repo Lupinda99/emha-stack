@@ -37,14 +37,45 @@ alle Werkzeuge gleichzeitig.
   `settings/client/stack-branding.js`.
 
 ### Kundenliste
-Suche über Name, Kurzname, Nummer, Ort, E-Mail und Ansprechpartner; Filter nach Status
-(aktiv/inaktiv/interessent) und Tag. Der Status steht immer als Wort mit Zeichen, nie nur als Farbe.
+Suche über Name, Kurzname, Nummer, Ort, E-Mail, Debitorennummer und Ansprechpartner; Filter nach
+Status (aktiv/inaktiv/interessent), Tag und Zuständig (`owner`, `-` = ohne). Der Status steht immer
+als Wort mit Zeichen, nie nur als Farbe.
+
+Seit der Tiefe-Runde 2026-09-26 (Paket 8) läuft alles serverseitig in SQL:
+`GET /api/customers?q&status&tag&owner&sort=name|number|city|updated&dir=asc|desc&page=&pageSize=25|50|100|200`
+liefert `{customers, total, matched, page, pageSize, pages, sort, dir, trashCount}`. **Ohne `page`**
+antwortet die Route wie bisher mit bis zu 500 Kunden am Stück (Zusammenführen-Dialog, ältere
+Aufrufer). Der Tag-Filter vergleicht über `lower_u()` (JS-Kleinschreibung, auch Umlaute).
+- **Massenaktionen**: `POST /api/customers/bulk {ids[≤500], action: tag-add|tag-remove|status|owner|trash, value}`.
+  Recht je Aktion (`customers.bearbeiten`, Papierkorb `customers.deaktivieren`), neue Tags nur mit
+  `customers.tags-neu`. Erst alles prüfen (jede Id, Tag-Grenze), dann eine Transaktion; je Kunde
+  derselbe Schreibweg wie in der Akte, also mit Protokolleintrag. `GET /api/owners` liefert die
+  vergebenen Zuständigen.
+- **Gespeicherte Filter**: `GET/PUT /api/saved-filters {filters:[{name, query}]}` — in
+  `console_prefs.savedFilters.customers` (lib/console/prefs.js, höchstens 12, Name ≤ 60, Query ≤ 300).
 
 ### Kundenakte
 - **Stammdaten**: Name, Kurzname, Status, Branche, Website, E-Mail, Telefon, Anschrift, USt-ID.
   Die Website darf ohne `https://` eingetragen werden — das ergänzt die App.
 - **Ansprechpartner** mit Funktion, E-Mail, Telefon, Mobil, Notiz und genau einem Hauptkontakt.
-  Der Hauptkontakt erscheint in der Kundenliste und in den angebundenen Apps.
+  Der Hauptkontakt erscheint in der Kundenliste und in den angebundenen Apps. Seit 2026-09-26
+  (Paket 6): `roles` (entscheider/technik/buchhaltung/notfall, mehrere), `mainRoles` (Hauptkontakt
+  je Rolle, je Kunde höchstens einer — `lib/contacts.js claimMainRoles` nimmt ihn dem bisherigen ab
+  und protokolliert das), `preferredChannel` (email/telefon/mobil/teams/portal), `availability`
+  (Freitext ≤ 120). Die Felder gehen mit in den Sync (`contactOut`).
+- **Abrechnung** (Paket 5): `billing` am Kunden — `debtorNumber` (je lebendem Kunden eindeutig,
+  partieller Index `ux_customers_debtor_live`), `datevAccount` (4–9 Ziffern), `paymentTermsDays`
+  (0–365), `billingName/Street/Zip/City/Country/Email`, `lexofficeId`, `sevdeskId`, dazu `vatId`
+  und `addressDiffers`. Ändern: `PUT /api/customers/:id/billing` (Recht `customers.abrechnung`,
+  Standard aus, Vorlage Buchhaltung). Lesen für Apps:
+  `GET /api/internal/customers/:id/billing` (folgt Zusammenführungen, gepurgt → 410 mit
+  `debtorNumber`); außerdem in jedem `customerOut` (Sync). tickets holt den Stamm beim
+  **Festschreiben** eines Abrechnungslaufs und legt ihn in den Snapshot (`customer.billing`):
+  DATEV-Debitor = DATEV-Konto bzw. Debitorennummer, wenn gesetzt (passt sie nicht zur Kontenlänge:
+  Fehler, schon beim Festschreiben mit DATEV-Vorlage), sonst Kundennummer → Sammeldebitor. Ist
+  customers beim Festschreiben nicht erreichbar, antwortet tickets 503 (kein Festschreiben ohne Stamm); lexoffice/sevDesk
+  nehmen die Kontakt-Id ohne Suche, das Zahlungsziel des Kunden gilt vor dem der Vorlage.
+- **Zuständig** (`owner`, Freitext/Benutzername) in den Stammdaten, Filter und Massenaktion.
 - **Tags** aus einer gepflegten Vorschlagsliste (mit Farbe) oder frei eingetragen.
 - **Cockpit**: je Werkzeug eine Kachel mit Zahlen und Link (z. B. „Offene Tickets 3“). Antwortet
   ein Werkzeug nicht innerhalb von 3 Sekunden, steht in der Kachel „nicht erreichbar“ — die
@@ -52,7 +83,14 @@ Suche über Name, Kurzname, Nummer, Ort, E-Mail und Ansprechpartner; Filter nach
   („Aktive Freigaben N“, `lib/apps.js` COCKPIT_APPS + `lib/console/modules.js` MODULES) — share
   bekam dafür erstmals eine Kundenstamm-Anbindung.
 - **Änderungsprotokoll**: wer wann was geändert hat, einschließlich der Änderungen, die über die
-  interne API aus anderen Apps kamen.
+  interne API aus anderen Apps kamen. Seit 2026-09-26 (Paket 2, `lib/changes.js`) mit Feld-Diff
+  (`changes.detail_json` = `[{field, label, from, to}]`, Werte ≤ 300 Zeichen), Bereich
+  (`changes.kind`: kunde/kontakt/abrechnung/felder/portal/system) und `changes.contact_id`.
+  Geschrieben werden nur echte Änderungen (ein Speichern ohne Unterschied erzeugt keinen Eintrag
+  und keine neue Version). `GET /api/customers/:id/changes?kind&contactId&q&limit` filtert; die
+  Akte zeigt je Eintrag „n Felder: alt → neu“ zum Aufklappen. Beim Anonymisieren eines Kontakts
+  bzw. endgültigen Löschen eines Kunden werden die Diff-Werte entfernt und Kontaktnamen in den
+  Zusammenfassungen durch „Ehemaliger Kontakt“ ersetzt (`scrubContact`/`scrubCustomer`).
 
 ### Papierkorb statt Löschen
 „Deaktivieren“ ist ein Soft-Delete: der Kunde verschwindet aus den Listen, die angebundenen Apps
@@ -93,10 +131,53 @@ muss. Wiederherstellen ist nach dem Purge nicht mehr möglich (**409**).
 Beim Zusammenführen behält das **Ziel** seine Kundennummer. Ansprechpartner, Tags, Notizen,
 Protokoll und alle im Ziel leeren Stammdatenfelder wandern von der Quelle dorthin; die Quelle
 bleibt als Verweis (`merged_into`) stehen, damit die Apps ihre Fremdschlüssel umhängen können.
-Die Vorschau nennt vor dem Klick genau das, was passieren wird.
+Die Vorschau nennt vor dem Klick genau das, was passieren wird. Seit 2026-09-26 übernimmt das Ziel
+auch den Abrechnungsstamm in **leere** Felder (`billingAdopted`, geschrieben erst nach dem
+Umstellen der Quelle, wegen der eindeutigen Debitorennummer) und den Zuständigen; Hauptkontakt-Rollen
+der wandernden Kontakte, die das Ziel schon vergeben hat, entfallen.
+
+### Ansprechpartner: Papierkorb, Anonymisierung, Zusammenführen, Auskunft (Paket 3, 9)
+`lib/contacts.js`. Lebenslauf: aktiv → **Papierkorb** (`deleted_at`; Portalzugang, Hauptkontakt und
+Hauptrollen fallen sofort weg, Portal-Purge wie bisher) → nach der Papierkorb-Frist
+**anonymisiert** (`purged_at`; Name „Ehemaliger Kontakt“, alle Kontaktfelder NULL, Portal-Purge in
+der Warteschlange, Dubletten-Befunde weg). Die Zeile wird nie hart gelöscht (außer beim Purge des
+ganzen Kunden). Der tägliche Lauf (`lib/trash.js purgeExpired`) nimmt die Kontakte mit.
+- `GET /api/contacts/trash`, `POST /api/contacts/:id/restore` (`customers.kontakte`, kommt ohne
+  Portalzugang zurück), `POST /api/contacts/:id/anonymize` (nur Admins, nur aus dem Papierkorb).
+- **Verweise auflösen**: `GET /api/internal/contacts/:id` → `{state, resolved, resolvedState, label}`;
+  folgt `merged_into` zum Ziel; Label „Name (ehemaliger Kontakt)“ im Papierkorb, „Ehemaliger
+  Kontakt“ nach der Anonymisierung. tickets zeigt für einen Kontakt, der nicht mehr im Sync-Cache
+  steht, „Ehemaliger Kontakt“.
+- **Kontakt-Zusammenführung** nur innerhalb eines Kunden: `POST /api/contacts/:id/merge-preview`
+  bzw. `/merge {targetId}` (`customers.kontakte`). Ziel behält seine Werte, leere Felder aus der
+  Quelle, Rollen vereinigt, Portalzugang = der **engere** (`none < own < all`). Abweichende Werte der
+  Quelle stehen als eigener Eintrag mit Diff im Protokoll des Ziels. Die Quelle kommt in den
+  Papierkorb (`deleted_at`, `merged_into` = Ziel, nicht wiederherstellbar) und wird nach der Frist
+  anonymisiert; ihr Portal-Purge läuft über die Warteschlange.
+- **Dubletten** im Abgleich: Befundart `kontakt-dublette` (`lib/reconcile.js findContactDuplicates`,
+  stündlich und nach Import/Merge): gleiche E-Mail (case-insensitiv) oder gleiche Telefonnummer
+  (Ziffern, +49/0049 → 0, ab 6 Ziffern) bei lebenden Kontakten lebender Kunden, auch
+  kundenübergreifend. `subject_id` enthält nur einen Hash, keine Adresse. Nicht mehr zutreffende
+  Befunde werden geschlossen.
+- **DSGVO-Auskunft** `GET /api/contacts/:id/auskunft` (eigenes Recht `customers.auskunft`,
+  Standard aus = nur Admins; Regel in `lib/permissions.js`): JSON mit Person, Kunde, den
+  Protokolleinträgen dieses Kontakts (nur `contact_id`, nie per Namenssuche), Portal-Aktivität (nur mit `customers.portal`) und Tickets aus tickets
+  (`GET http://tickets:3000/api/internal/contacts/:id/auskunft?email=`, `CUSTOMERS_INTERNAL_SECRET`,
+  nur Nummer/Titel/Status/Rolle). Die Auskunft selbst wird protokolliert; anonymisiert → 410.
+
+### Import / Export der Ansprechpartner (Paket 7)
+`lib/contacts-csv.js`. `GET /api/contacts/export.csv[?customerId]` (Recht `customers.export`, Vorlagen
+Techniker/Buchhaltung; mit Protokolleintrag, ohne Portalzugang).
+`GET /api/contacts/import/template.csv`. `POST /api/contacts/import?mode=neu|ergaenzen&dryRun=1|0`
+(`customers.import`, Standard ist die Vorschau): Kunde über `Kundennummer`, sonst `Kunde` (Name);
+Dublette je Kunde über E-Mail, ohne E-Mail über den Namen; Dubletten in der Datei werden
+übersprungen. `ergaenzen` füllt nur leere Felder und fehlende Rollen, abweichende Werte kommen als
+Warnung. Hauptkontakt und „Hauptkontakt für“ nur, wo der Kunde noch keinen hat. Der Plan läuft in
+EINER Transaktion; die Antwort enthält je Zeile `action` (create/update/skip/error), `text`,
+`diff` (Feldnamen) und `warnings`, nie die Rohwerte.
 
 ### Import / Export
-- **Import** (nur `admins`): CSV mit Kopfzeile, Trennzeichen wird erkannt (Semikolon, Komma,
+- **Import** (Recht `customers.import`): CSV mit Kopfzeile, Trennzeichen wird erkannt (Semikolon, Komma,
   Tabulator), ein BOM stört nicht. Pflichtspalte ist `Name`; erkannt werden außerdem `Nummer`,
   `Kurzname`, `Status`, `Branche`, `Website`, `E-Mail`, `Telefon`, `Straße`, `PLZ`, `Ort`, `Land`,
   `USt-ID`, `Tags` (kommagetrennt) und `Notizen`. Kunden, die es dem normalisierten Namen nach
@@ -416,6 +497,15 @@ je Ansprechpartner die Auswahl kein/eigene/alle Tickets, Anzeige „freigeschalt
 antworten für andere Nutzer mit 403), derselbe Aufbau wie die bestehende Sperre für neue
 Katalog-Tags.
 
+## Migration 12 (Tiefe-Runde 2026-09-26)
+
+Rein additiv: `changes.kind/contact_id/detail_json` (+ Index), `contacts.purged_at/merged_into/
+roles_json/main_roles_json/preferred_channel/availability` (+ Index), `customers.owner`,
+`customers.debtor_number/billing_*/payment_terms_days/ext_lexoffice_id/ext_sevdesk_id/
+ext_datev_account` und der partielle UNIQUE-Index `ux_customers_debtor_live`. Alte Protokolleinträge
+bleiben ohne Diff. SQL-Funktion `lower_u()` (lib/db.js openDb) für Umlaut-sichere Vergleiche,
+genutzt in lookup, Portal-Kandidaten, Tag-Filter und Debitor-Prüfung.
+
 ## Umgebungsvariablen
 
 | Name | Pflicht | Bedeutung |
@@ -433,6 +523,7 @@ Katalog-Tags.
 | `DOMAIN` | nein | Basisdomain des Stacks, Vorgabe `localhost`. |
 | `BRAND_NAME` | nein | Anzeigename der Installation, Vorgabe `DOMAIN`. |
 | `PORT` | nein | Nur für die lokale Prüfung; im Stack immer 3000. |
+| `TICKETS_INTERNAL_URL` | nein | Docker-interne Adresse von tickets für die DSGVO-Auskunft (Standard `http://tickets:3000`), kein Geheimnis. |
 
 ## Datenhaltung und Backup
 
@@ -458,7 +549,9 @@ erführe eine App nie, dass ein Kunde verschwunden ist.
 GmbH** (Ulm, zwei Ansprechpartner), **Zahnarztpraxis Dr. Beispiel** (Augsburg) und **Kanzlei
 Muster & Partner** (Stuttgart), dazu fünf Tag-Vorschläge. Erkannt wird Vorhandenes am
 normalisierten Namen; ein zweiter Lauf legt nichts doppelt an. Alle Adressen enden auf `.example`,
-alle Personen sind erfunden.
+alle Personen sind erfunden. Seit 2026-09-26 mit Rollen, Hauptkontakt je Rolle, Kanal und
+Erreichbarkeit der Ansprechpartner sowie Abrechnungsstamm (Debitoren 10001–10003) — in vorhandene
+Demo-Daten nur in leere Felder.
 
 ## Grenzen / nicht enthalten
 
@@ -470,5 +563,10 @@ alle Personen sind erfunden.
   bleibt in dem Werkzeug, das dafür zuständig ist (tickets, doku, …).
 - **Keine Berechtigungen je Kunde.** Wer die App sehen darf, sieht alle Kunden.
 - **Kein E-Mail-Versand**, keine Erinnerungen, keine Auswertungen.
-- **Import überschreibt nie.** Bestehende Kunden werden übersprungen; Massenänderungen sind
-  bewusst nicht vorgesehen.
+- **Import überschreibt nie.** Bestehende Kunden werden übersprungen; der Ansprechpartner-Import
+  ergänzt höchstens leere Felder. Massenänderungen gibt es nur für Tags, Status, Zuständigen und
+  Papierkorb.
+- **Keine Standorte je Kunde** (Audit-Paket 10, offen).
+- **Rechte** (Rechte-Katalog, `settings/client/stack-perms.js`, alle Standard aus):
+  `customers.abrechnung` (Vorlage Buchhaltung), `customers.export` (Vorlagen Techniker,
+  Buchhaltung), `customers.auskunft` (nur Admins, bis ein Admin es einer Rolle gibt).

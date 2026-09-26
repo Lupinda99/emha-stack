@@ -16,6 +16,7 @@
 "use strict";
 const { nextVersion, logChange, getMeta, setMeta } = require("./db");
 const purgeQueue = require("./portal-purge-queue");
+const changes = require("./changes");
 
 const TRASH_DAYS_DEFAULT = 30;
 const TRASH_DAYS_MIN = 7;
@@ -98,15 +99,23 @@ function purgeCustomerRow(db, row, { actor = null, app = null, now = Date.now() 
   // seine Spuren im Kundenportal (Sitzungen/Token, pseudonymisiertes Prüfprotokoll) -- die Ids
   // VOR dem harten Löschen sichern und in die Warteschlange eintragen; der Versuch selbst läuft
   // asynchron außerhalb dieser (synchronen) Transaktion, siehe die Aufrufer in server.js.
-  const contactIds = db.prepare("SELECT id FROM contacts WHERE customer_id = ?").all(row.id).map((c) => c.id);
-  for (const id of contactIds) purgeQueue.queue(db, id);
+  const contactRows = db.prepare("SELECT id, name FROM contacts WHERE customer_id = ?").all(row.id);
+  for (const c of contactRows) {
+    purgeQueue.queue(db, c.id);
+    // Tiefe-Runde 2026-09-26: Namen der Ansprechpartner auch aus den Zusammenfassungen des
+    // Protokolls nehmen — die Zeilen selbst verschwinden gleich (hart gelöscht, s. o.).
+    changes.scrubContact(db, { contactId: c.id, customerId: row.id, name: c.name });
+  }
+  changes.scrubCustomer(db, row.id);
   db.prepare("DELETE FROM contacts WHERE customer_id = ?").run(row.id);
   require("./customer-logos").remove(db, row.id);
   forgetCustomer(db, row.id);
   db.prepare(
     `UPDATE customers SET purged_at = ?, updated_at = ?, version = ?,
        notes = NULL, custom_json = '{}', street = NULL, zip = NULL, city = NULL, country = NULL,
-       email = NULL, phone = NULL
+       email = NULL, phone = NULL, owner = NULL,
+       billing_name = NULL, billing_street = NULL, billing_zip = NULL, billing_city = NULL, billing_country = NULL,
+       billing_email = NULL
      WHERE id = ?`
   ).run(now, now, nextVersion(db), row.id);
   logChange(db, row.id, { actor, app, ts: now, summary: "Endgültig gelöscht" });
@@ -129,7 +138,10 @@ function purgeExpired(db, now = Date.now()) {
     }
     return n;
   })();
-  return { purged };
+  // Tiefe-Runde 2026-09-26 (Paket 3): einzeln entfernte Ansprechpartner nach derselben Frist
+  // anonymisieren statt sie unbefristet im Papierkorb zu halten (lib/contacts.js).
+  const contactsAnonymized = db.transaction(() => require("./contacts").purgeExpiredContacts(db, { now, days: trashDays(db) }))();
+  return { purged, contactsAnonymized };
 }
 
 // Beim Start einmal laufen lassen und danach alle 24 h — `unref()`, damit der Timer den Prozess
@@ -143,6 +155,7 @@ function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null, p
     try {
       const result = purgeExpired(db);
       if (result.purged) log.log(`customers: ${result.purged} Kunde(n) endgültig gelöscht (Papierkorb-Frist abgelaufen)`);
+      if (result.contactsAnonymized) log.log(`customers: ${result.contactsAnonymized} Ansprechpartner anonymisiert (Papierkorb-Frist abgelaufen)`);
     } catch (err) {
       log.error("customers: purgeExpired fehlgeschlagen:", err);
     }

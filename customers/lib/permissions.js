@@ -24,6 +24,12 @@ const RULES = [
   [/^(PUT|DELETE)$/, /^\/api\/contacts\/[^/]+$/, "customers.kontakte"],
   [/^(POST|PUT|DELETE)$/, /^\/api\/tags(\/[^/]+)?$/, "customers.tags-neu"],
   [/^POST$/, /^\/api\/import$/, "customers.import"],
+  // Tiefe-Runde 2026-09-26. Massenaktionen prüfen ihr Recht je Aktion im Handler (server.js).
+  [/^POST$/, /^\/api\/contacts\/import$/, "customers.import"],
+  [/^PUT$/, /^\/api\/customers\/[^/]+\/billing$/, "customers.abrechnung"],
+  [/^GET$/, /^\/api\/contacts\/export\.csv$/, "customers.export"],
+  [/^GET$/, /^\/api\/contacts\/[^/]+\/auskunft$/, "customers.auskunft"],
+  [/^POST$/, /^\/api\/contacts\/[^/]+\/(restore|merge|merge-preview)$/, "customers.kontakte"],
 ];
 
 // Express routet ohne Groß-/Kleinschreibung und mit Schrägstrich am Ende — die Tabelle muss

@@ -29,6 +29,7 @@ const CSV_COLUMNS = {
   laufnummer: "Laufnummer",
   kunde: "Kunde",
   kundennummer: "Kundennummer",
+  debitor: "Debitorennummer",
   zeitraum_von: "Leistung von",
   zeitraum_bis: "Leistung bis",
   position: "Pos",
@@ -165,7 +166,10 @@ function document(snapshot, config) {
       taxRateBp: it.taxRateBp, articleRef: it.articleRef || null,
     })),
     totals: snapshot.totals,
-    paymentTermDays: cfg.paymentTermDays,
+    // Zahlungsziel des Kunden (Abrechnungsstamm) vor dem der Vorlage.
+    paymentTermDays: snapshot.customer && snapshot.customer.billing && Number.isInteger(snapshot.customer.billing.paymentTermsDays)
+      ? snapshot.customer.billing.paymentTermsDays
+      : cfg.paymentTermDays,
   };
 }
 
@@ -220,6 +224,28 @@ function fiscalStart(iso, mmdd) {
   return ymd(iso >= start ? start : `${year - 1}-${mmdd}`);
 }
 
+// Debitorenkonto für DATEV. Abrechnungsstamm aus customers (Tiefe-Runde 2026-09-26, im Snapshot
+// unter customer.billing): Ist dort ein DATEV-Debitorenkonto oder eine Debitorennummer
+// AUSDRÜCKLICH gesetzt, muss sie die Kontenlänge der Vorlage haben — sonst Fehler statt stillem
+// Ausweichen auf Kundennummer oder Sammeldebitor (Review 2026-09-26). Ohne Angabe wie bisher:
+// Kundennummer, wenn sie passt, sonst der Sammeldebitor.
+function datevDebtor(customer, c) {
+  const billing = (customer && customer.billing) || {};
+  const len = c.accountLength + 1;
+  const fits = (v) => !!v && digits(String(v)) && String(v).length === len;
+  if (billing.datevAccount || billing.debtorNumber) {
+    const [label, value] = billing.datevAccount ? ["DATEV-Debitorenkonto", billing.datevAccount] : ["Debitorennummer", billing.debtorNumber];
+    if (fits(value)) return { debtor: String(value) };
+    return { error: `${label} „${value}“ aus dem Kundenstamm passt nicht zur DATEV-Vorlage (${len} Ziffern). Im Kundenstamm (Karte „Abrechnung“) ein passendes DATEV-Debitorenkonto eintragen.` };
+  }
+  const number = customer && customer.number ? String(customer.number) : "";
+  const debtor = fits(number) ? number : c.defaultDebtor;
+  if (!debtor) {
+    return { error: `Keine passende Debitorennummer: die Kundennummer „${number || "—"}“ hat nicht ${len} Ziffern. Im Kundenstamm (Karte „Abrechnung“) das DATEV-Debitorenkonto eintragen oder in der Vorlage einen Sammeldebitor.` };
+  }
+  return { debtor };
+}
+
 // DATEV-Buchungsstapel. Eine Buchung je Steuersatz: Umsatz brutto an Erlöskonto (Automatikkonto
 // rechnet die Umsatzsteuer heraus). Storno: gleiche Buchungen mit getauschtem Soll/Haben.
 function renderDatev(doc, config, { storno = false, now = Date.now() } = {}) {
@@ -232,11 +258,9 @@ function renderDatev(doc, config, { storno = false, now = Date.now() } = {}) {
     const [mm, dd] = c.fiscalYearStart.split("-");
     return { error: `Der Lauf überschreitet die Grenze des Wirtschaftsjahres (Beginn ${dd}.${mm}.). Für DATEV je Wirtschaftsjahr einen eigenen Lauf festschreiben.` };
   }
-  const number = doc.customer && doc.customer.number ? String(doc.customer.number) : "";
-  const debtor = digits(number) && number.length === c.accountLength + 1 ? number : c.defaultDebtor;
-  if (!debtor) {
-    return { error: `Kundennummer „${number || "—"}“ ist keine Debitorennummer (${c.accountLength + 1} Ziffern). Kundennummer anpassen oder in der Vorlage einen Sammeldebitor eintragen.` };
-  }
+  const d = datevDebtor(doc.customer, c);
+  if (d.error) return { error: d.error };
+  const debtor = d.debtor;
   const bookings = [];
   for (const t of doc.totals.taxes) {
     const account = c.revenueAccounts[String(t.rateBp)];
@@ -265,6 +289,7 @@ function renderCsv(doc, config, { storno = false } = {}) {
   const date = (iso) => (c.dateFormat === "YYYY-MM-DD" ? iso || "" : isoToDe(iso));
   const valueOf = {
     laufnummer: () => doc.runNo, kunde: () => doc.customer.name, kundennummer: () => doc.customer.number || "",
+    debitor: () => (doc.customer.billing && doc.customer.billing.debtorNumber) || "",
     zeitraum_von: () => date(doc.periodFrom), zeitraum_bis: () => date(doc.periodTo),
     position: (l) => l.position, art: (l) => KIND_WORDS[l.kind] || l.kind, datum: (l) => date(l.day), ticket: (l) => (l.ticketNumber ? `T-${l.ticketNumber}` : ""),
     text: (l) => l.text, menge: (l) => qtyText(sign * l.qtyMilli, c.decimal), einheit: (l) => l.unit,
@@ -301,4 +326,4 @@ function sampleSnapshot() {
   };
 }
 
-module.exports = { KINDS, CSV_COLUMNS, DEFAULT_CSV_COLUMNS, DEFAULTS, PLACEHOLDERS, normalizeConfig, positionText, document, renderFile, renderDatev, renderCsv, toCp1252, sampleSnapshot };
+module.exports = { KINDS, CSV_COLUMNS, DEFAULT_CSV_COLUMNS, DEFAULTS, PLACEHOLDERS, normalizeConfig, positionText, document, renderFile, renderDatev, renderCsv, toCp1252, sampleSnapshot, datevDebtor };
