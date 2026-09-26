@@ -21,6 +21,13 @@ function wlAge(iso) {
   if (min < 48 * 60) return `${Math.round(min / 60)} h`;
   return `${Math.round(min / 1440)} Tage`;
 }
+// Abstand zweier Zeitpunkte in Worten (zuletzt installiertes Update → Alarm).
+function wlAgeBetween(fromIso, toIso) {
+  const min = Math.max(0, Math.round((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 60000));
+  if (min < 60) return `${min} min`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} h`;
+  return `${Math.round(min / 1440)} Tage`;
+}
 function wlDateTime(iso) {
   return iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
 }
@@ -360,6 +367,8 @@ async function wlOpenAlarm(id) {
         <dt>Geöffnet</dt><dd>${escapeHtml(wlDateTime(a.opened_at))} (${wlAge(a.opened_at)})</dd>
         ${a.detail ? `<dt>Detail</dt><dd>${escapeHtml(a.detail)}</dd>` : ""}
         ${a.assignee ? `<dt>Zuständig</dt><dd>${escapeHtml(a.assignee)}</dd>` : ""}
+        ${data.incidentId ? `<dt>Vorfall</dt><dd><a href="#/rmm/vorfaelle/${data.incidentId}">Vorfall #${data.incidentId} öffnen</a></dd>` : ""}
+        ${(data.recentPatches || []).length ? `<dt>Zuletzt installiert</dt><dd>${data.recentPatches.map((p) => `${p.kb ? `KB${escapeHtml(p.kb)}` : escapeHtml(p.title)}, ${escapeHtml(wlAgeBetween(p.installed_at, a.opened_at))} vor dem Alarm`).join("<br>")}<div class="muted" style="font-size:var(--fs-xs);">Legt ein Update Geräte lahm: in Windows Update zurückhalten bzw. die Freigabe zurückziehen.</div></dd>` : ""}
         ${a.note ? `<dt>Notiz</dt><dd>${escapeHtml(a.note)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(a.note_by || "")} ${escapeHtml(wlDateTime(a.note_at))}</div></dd>` : ""}
       </dl>
       <h3 style="margin:0;">Verlauf</h3>
@@ -637,12 +646,15 @@ async function mountDevicePerformance(container, deviceId, range = "24h") {
   catch (err) { container.innerHTML = `<p class="muted">${escapeHtml(err.message)}</p>`; return; }
   const pts = data.points;
   const fc = data.forecast && data.forecast.diskFullDays;
+  // P1-6: Prognose je Laufwerk (C: steht schon oben, falls knapp).
+  const drives = ((data.forecast && data.forecast.drives) || []).filter((x) => !(x.drive === "C:" && fc !== null && fc !== undefined));
   container.innerHTML = `
     <div class="stack">
       <div class="tabs is-pills" role="group" aria-label="Zeitraum">
         ${PERF_RANGES.map(([k, l]) => `<button type="button" class="tab-btn" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}
       </div>
       ${fc !== null && fc !== undefined ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>C: ist bei diesem Trend in etwa ${fc} ${fc === 1 ? "Tag" : "Tagen"} voll.</strong></p></div>` : ""}
+      ${drives.length ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Bei diesem Trend voll:</strong> ${drives.map((x) => `${escapeHtml(x.drive)} in etwa ${x.days} ${x.days === 1 ? "Tag" : "Tagen"}${x.freeGb !== null ? ` (jetzt ${String(x.freeGb).replace(".", ",")} GB frei)` : ""}`).join(" · ")}</p></div>` : ""}
       ${pts.length ? PERF_SERIES.map((s) => perfChartHtml(s, pts, data.thresholds[s.key], range)).join("") : `<p class="muted" style="margin:0;">Keine Messwerte in diesem Zeitraum.</p>`}
       ${pts.length ? `<details class="fold"><summary>Als Tabelle</summary>
         <table class="data-table is-compact no-cards"><thead><tr><th scope="col">Messgröße</th><th scope="col" class="num">Ø</th><th scope="col" class="num">min</th><th scope="col" class="num">max</th><th scope="col" class="num">Schwelle</th></tr></thead>
