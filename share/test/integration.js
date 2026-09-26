@@ -128,6 +128,55 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     assert.equal(dl2.status, 410);
   });
 
+  // A7-Audit (TOCTOU): guardDownload() prüfte maxDownloads bisher auf einer Kopie des Index, die
+  // eigentliche Erhöhung passierte danach in einem eigenen store.mutate() — zwei gleichzeitige
+  // Anfragen auf einen Einmal-Download konnten beide durchkommen. reserveDownload() macht beides
+  // jetzt in einem Schritt.
+  await t("public: two CONCURRENT requests on a maxDownloads:1 link — exactly one 200, one 410, downloadCount stays 1", async () => {
+    const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__race", ttl: "1h", maxDownloads: 1 });
+    const id = create.json.id;
+    const token = create.json.token;
+    created.push(id);
+    // Groß genug, dass beide Anfragen beim Server gleichzeitig "in flight" sind.
+    const complete = await uploadOneChunk(id, `/api/shares/${id}/uploads`, "race.txt", "race-" + "x".repeat(200000));
+    const fileId = complete.json.files[0].id;
+
+    const [r1, r2] = await Promise.all([fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB() }), fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB() })]);
+    const statuses = [r1.status, r2.status].sort();
+    await Promise.all([r1.text().catch(() => {}), r2.text().catch(() => {})]);
+    assert.deepEqual(statuses, [200, 410], `erwartet genau ein 200 und ein 410, bekommen ${JSON.stringify(statuses)}`);
+
+    const after = await api("GET", `/api/shares?q=__itest__race`);
+    const item = after.json.items.find((i) => i.id === id);
+    assert.equal(item.downloadCount, 1, `downloadCount muss genau 1 sein, ist ${item.downloadCount}`);
+  });
+
+  // A7-Audit: der Zähler stieg bisher VOR dem Senden — ein abgebrochener Download verbrauchte den
+  // Einmal-Download, ohne dass die Datei je vollständig ankam.
+  await t("public: an ABORTED download on a maxDownloads:1 link does not consume the reservation", async () => {
+    const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__abort", ttl: "1h", maxDownloads: 1 });
+    const id = create.json.id;
+    const token = create.json.token;
+    created.push(id);
+    const complete = await uploadOneChunk(id, `/api/shares/${id}/uploads`, "abort.txt", "abort-" + "y".repeat(2000000));
+    const fileId = complete.json.files[0].id;
+
+    const controller = new AbortController();
+    const aborted = fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB(), signal: controller.signal });
+    setTimeout(() => controller.abort(), 5);
+    await aborted.catch(() => {});
+    await new Promise((r) => setTimeout(r, 300)); // dem "close"-Handler Zeit geben, die Reservierung zurückzunehmen
+
+    const afterAbort = await api("GET", `/api/shares?q=__itest__abort`);
+    const item = afterAbort.json.items.find((i) => i.id === id);
+    assert.equal(item.downloadCount, 0, `ein abgebrochener Download darf die Reservierung nicht verbrauchen, downloadCount ist ${item.downloadCount}`);
+
+    // Ein vollständiger, ungestörter Download muss danach weiterhin funktionieren.
+    const full = await fetch(BASE + `/d/${token}/files/${fileId}`, { headers: PUB() });
+    assert.equal(full.status, 200);
+    await full.text();
+  });
+
   let pwId, pwToken;
   await t("staff: password-protected multi-file share gates downloads behind a grant cookie", async () => {
     const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__pw", ttl: "1h", password: "hunter2" });
@@ -150,6 +199,45 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     const zip = await fetch(BASE + `/d/${pwToken}/zip`, { headers: PUB({ cookie }) });
     assert.equal(zip.status, 200);
     assert.equal(zip.headers.get("content-type"), "application/zip");
+  });
+
+  // A7-Audit (grants-Leck): grants wurde nie aufgeräumt UND ein altes Freigabe-Cookie blieb nach
+  // einem Passwortwechsel bis zu 6 Stunden gültig — es bewies nur "kannte irgendwann EIN gültiges
+  // Passwort", nicht das aktuelle.
+  await t("staff: changing the password revokes an existing grant cookie immediately", async () => {
+    const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__grants", ttl: "1h", password: "erstesPasswort" });
+    const id = create.json.id;
+    const token = create.json.token;
+    created.push(id);
+
+    const unlock = await fetch(BASE + `/d/${token}/unlock`, { method: "POST", headers: PUB({ "Content-Type": "application/x-www-form-urlencoded" }), body: "password=erstesPasswort", redirect: "manual" });
+    assert.equal(unlock.status, 303);
+    const cookie = unlock.headers.get("set-cookie").split(";")[0];
+
+    const before = await fetch(BASE + `/d/${token}`, { headers: PUB({ cookie }) });
+    assert.doesNotMatch(await before.text(), /Passwort erforderlich/, "das Cookie muss die Seite jetzt noch entsperren");
+
+    const patch = await api("PATCH", `/api/shares/${id}`, { password: "zweitesPasswort" });
+    assert.equal(patch.status, 200);
+
+    const after = await fetch(BASE + `/d/${token}`, { headers: PUB({ cookie }) });
+    assert.match(await after.text(), /Passwort erforderlich/, "das ALTE Cookie darf nach dem Passwortwechsel nicht mehr entsperren");
+  });
+
+  await t("staff: locking a share (disabled:true) revokes an existing grant cookie immediately", async () => {
+    const create = await api("POST", "/api/shares", { kind: "send", title: "__itest__lockgrants", ttl: "1h", password: "sperrPasswort" });
+    const id = create.json.id;
+    const token = create.json.token;
+    created.push(id);
+
+    const unlock = await fetch(BASE + `/d/${token}/unlock`, { method: "POST", headers: PUB({ "Content-Type": "application/x-www-form-urlencoded" }), body: "password=sperrPasswort", redirect: "manual" });
+    const cookie = unlock.headers.get("set-cookie").split(";")[0];
+
+    const patch = await api("PATCH", `/api/shares/${id}`, { disabled: true });
+    assert.equal(patch.status, 200);
+
+    const after = await fetch(BASE + `/d/${token}`, { headers: PUB({ cookie }) });
+    assert.equal(after.status, 404, "eine gesperrte Freigabe ist gar nicht mehr oeffentlich erreichbar, auch nicht mit altem Cookie");
   });
 
   await t("staff: trash -> restore -> purge lifecycle", async () => {
