@@ -29,6 +29,7 @@ const CSV_COLUMNS = {
   laufnummer: "Laufnummer",
   kunde: "Kunde",
   kundennummer: "Kundennummer",
+  debitor: "Debitorennummer",
   zeitraum_von: "Leistung von",
   zeitraum_bis: "Leistung bis",
   position: "Pos",
@@ -165,7 +166,10 @@ function document(snapshot, config) {
       taxRateBp: it.taxRateBp, articleRef: it.articleRef || null,
     })),
     totals: snapshot.totals,
-    paymentTermDays: cfg.paymentTermDays,
+    // Zahlungsziel des Kunden (Abrechnungsstamm) vor dem der Vorlage.
+    paymentTermDays: snapshot.customer && snapshot.customer.billing && Number.isInteger(snapshot.customer.billing.paymentTermsDays)
+      ? snapshot.customer.billing.paymentTermsDays
+      : cfg.paymentTermDays,
   };
 }
 
@@ -233,9 +237,14 @@ function renderDatev(doc, config, { storno = false, now = Date.now() } = {}) {
     return { error: `Der Lauf überschreitet die Grenze des Wirtschaftsjahres (Beginn ${dd}.${mm}.). Für DATEV je Wirtschaftsjahr einen eigenen Lauf festschreiben.` };
   }
   const number = doc.customer && doc.customer.number ? String(doc.customer.number) : "";
-  const debtor = digits(number) && number.length === c.accountLength + 1 ? number : c.defaultDebtor;
+  // Abrechnungsstamm aus customers (Tiefe-Runde 2026-09-26, im Snapshot unter customer.billing):
+  // zuerst das DATEV-Debitorenkonto, dann die Debitorennummer, dann die Kundennummer — jeweils nur,
+  // wenn sie die Kontenlänge der Vorlage hat —, zuletzt der Sammeldebitor der Vorlage.
+  const billing = (doc.customer && doc.customer.billing) || {};
+  const fits = (v) => !!v && digits(String(v)) && String(v).length === c.accountLength + 1;
+  const debtor = [billing.datevAccount, billing.debtorNumber, number].find(fits) || c.defaultDebtor;
   if (!debtor) {
-    return { error: `Kundennummer „${number || "—"}“ ist keine Debitorennummer (${c.accountLength + 1} Ziffern). Kundennummer anpassen oder in der Vorlage einen Sammeldebitor eintragen.` };
+    return { error: `Keine passende Debitorennummer: weder DATEV-Debitorenkonto noch Debitoren- oder Kundennummer „${billing.datevAccount || billing.debtorNumber || number || "—"}“ hat ${c.accountLength + 1} Ziffern. Im Kundenstamm (Karte „Abrechnung“) das DATEV-Debitorenkonto eintragen oder in der Vorlage einen Sammeldebitor.` };
   }
   const bookings = [];
   for (const t of doc.totals.taxes) {
@@ -265,6 +274,7 @@ function renderCsv(doc, config, { storno = false } = {}) {
   const date = (iso) => (c.dateFormat === "YYYY-MM-DD" ? iso || "" : isoToDe(iso));
   const valueOf = {
     laufnummer: () => doc.runNo, kunde: () => doc.customer.name, kundennummer: () => doc.customer.number || "",
+    debitor: () => (doc.customer.billing && doc.customer.billing.debtorNumber) || "",
     zeitraum_von: () => date(doc.periodFrom), zeitraum_bis: () => date(doc.periodTo),
     position: (l) => l.position, art: (l) => KIND_WORDS[l.kind] || l.kind, datum: (l) => date(l.day), ticket: (l) => (l.ticketNumber ? `T-${l.ticketNumber}` : ""),
     text: (l) => l.text, menge: (l) => qtyText(sign * l.qtyMilli, c.decimal), einheit: (l) => l.unit,

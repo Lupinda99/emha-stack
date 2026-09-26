@@ -32,7 +32,7 @@ function previousMonthKey(now = Date.now()) {
   return `${y}-${String(m).padStart(2, "0")}`;
 }
 
-function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer, brandName, branding, drawLogos, templates = null, onFinalized = null }) {
+function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer, brandName, branding, drawLogos, templates = null, onFinalized = null, centralBilling = null }) {
   const fail = (res, err) => {
     if (err instanceof B.BillingError) return res.status(err.status).json({ error: err.message, ...err.extra });
     throw err;
@@ -169,8 +169,15 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
       template = await templates.get(String(body.templateId)).catch(() => null);
       if (!template) return res.status(400).json({ error: "Exportvorlage nicht gefunden — ohne Vorlage festschreiben und beim Export wählen, oder später erneut versuchen" });
     }
+    // Abrechnungsstamm des Kunden (customers). Fällt customers aus, wird ohne ihn festgeschrieben —
+    // DATEV/lexoffice/sevDesk nehmen dann wie bisher Kundennummer bzw. Sammeldebitor.
+    let customerBilling = null;
+    if (centralBilling) {
+      const local = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(run.customer_ref);
+      if (local && local.central_id) customerBilling = await centralBilling(local.central_id).catch(() => null);
+    }
     try {
-      B.finalize(db, run.id, { sha256: typeof body.sha256 === "string" ? body.sha256 : null, actor: authUser(req).username, now: Date.now(), template });
+      B.finalize(db, run.id, { sha256: typeof body.sha256 === "string" ? body.sha256 : null, actor: authUser(req).username, now: Date.now(), template, customerBilling });
     } catch (err) {
       return fail(res, err);
     }

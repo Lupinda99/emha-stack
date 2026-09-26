@@ -292,6 +292,34 @@ function createApp() {
     res.json({ items });
   });
 
+  // --- DSGVO-Auskunft (customers, Tiefe-Runde 2026-09-26) ----------------------------------------
+  // Welche Tickets hängen an diesem zentralen Kontakt (Ansprechpartner, Portal-Antworten) oder an
+  // seiner Adresse (Melder)? Nur Nummer, Titel, Status und Rolle — keine Inhalte; die Auskunft
+  // nennt, WO Daten liegen. Dieselbe Auth wie die Console-Endpunkte oben (immer 404).
+  app.get("/api/internal/contacts/:contactId/auskunft", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    logConsoleCaller(req, "auskunft");
+    const id = String(req.params.contactId || "").slice(0, 64);
+    const email = String(req.query.email || "").trim().toLowerCase().slice(0, 254);
+    const rows = db.prepare(
+      `SELECT t.number, t.title, t.status, t.created_at AS createdAt,
+              (t.contact_central_id = @id) AS asContact,
+              (@email != '' AND lower(t.reporter_email) = @email) AS asReporter,
+              EXISTS (SELECT 1 FROM ticket_comments c WHERE c.ticket_id = t.id AND c.origin_contact_id = @id) AS asAuthor
+         FROM tickets t
+        WHERE t.contact_central_id = @id
+           OR (@email != '' AND lower(t.reporter_email) = @email)
+           OR EXISTS (SELECT 1 FROM ticket_comments c WHERE c.ticket_id = t.id AND c.origin_contact_id = @id)
+        ORDER BY t.number ASC LIMIT 1000`
+    ).all({ id, email });
+    res.json({
+      tickets: rows.map((r) => ({
+        nummer: r.number, titel: r.title, status: r.status, angelegt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
+        rolle: [r.asContact ? "Ansprechpartner" : null, r.asReporter ? "Melder" : null, r.asAuthor ? "Antwort im Portal" : null].filter(Boolean),
+      })),
+    });
+  });
+
   // --- Geräteakte (doku, Paket T 2026-09-24): Tickets eines Geräts --------------------------------
   //
   // Dieselbe Auth wie die drei Console-Endpunkte oben (CUSTOMERS_INTERNAL_SECRET, immer 404 statt
@@ -2549,7 +2577,9 @@ function createApp() {
     // Ticketakte. Aus dem Sync-Cache, kein zusätzlicher Netzaufruf je Ticketaufruf.
     t.contactCentralId = row.contact_central_id || null;
     const customerContacts = t.customerCentralId ? sync.listContacts(t.customerCentralId).filter((c) => c && !c.deletedAt) : [];
-    t.contactName = t.contactCentralId ? (customerContacts.find((c) => String(c.id) === String(t.contactCentralId)) || {}).name || null : null;
+    // Ein entfernter/anonymisierter Kontakt fehlt im Sync-Cache — die Akte sagt dann „Ehemaliger
+    // Kontakt" statt nichts (customers löscht Kontakte nicht mehr hart, Tiefe-Runde 2026-09-26).
+    t.contactName = t.contactCentralId ? (customerContacts.find((c) => String(c.id) === String(t.contactCentralId)) || {}).name || "Ehemaliger Kontakt" : null;
     t.contacts = customerContacts.map((c) => ({ id: String(c.id), name: c.name }));
     // "Als Wissensartikel übernehmen" (Mehr-Menü): welcher know-Eintrag schon aus diesem Ticket
     // entstanden ist, falls einer -- steuert, ob das Menü die Aktion oder den fertigen Link zeigt.
@@ -3907,6 +3937,15 @@ function createApp() {
   app.billingTemplates = billingTemplates;
   registerBillingRoutes(app, {
     db, authUser, sendAsAttachment, brandName: BRAND_NAME, branding, drawLogos, templates: billingTemplates,
+    // Abrechnungsstamm aus customers (GET /api/internal/customers/:id/billing), null bei Ausfall.
+    centralBilling: async (centralId) => {
+      if (!CUSTOMERS_INTERNAL_SECRET) return null;
+      const r = await fetch(`${CUSTOMERS_URL}/api/internal/customers/${encodeURIComponent(centralId)}/billing`, {
+        headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "tickets" }, signal: AbortSignal.timeout(5000),
+      });
+      if (!r.ok) return null;
+      return ((await r.json().catch(() => null)) || {}).billing || null;
+    },
     pdfBuffer: async (draw) => {
       const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: "Abrechnung", Author: BRAND_NAME } });
       const done = pdfToBuffer(doc);
