@@ -96,6 +96,8 @@ filters.ticket = urlParams.get("ticket") || "";
 
 async function loadMe() {
   me = await apiFetch("/api/me");
+  // Rechte (shared/perms-ui.js): deaktiviert Knöpfe mit data-perm, auch in später gerenderten Listen.
+  if (window.stackPerms) window.stackPerms.init(me);
 }
 
 // Kundenstamm-Vorschlagsliste fürs Zuordnungsfeld (Server-Proxy /api/customers, dasselbe Muster
@@ -216,7 +218,7 @@ function renderCreatePanel() {
           ? `<label class="checkbox-row-single"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
           : ""
       }
-      <button type="button" class="btn btn-primary" id="create-share-btn" style="margin-top:var(--space-4);width:100%;">${isSend ? "Freigabe erstellen" : "Anfrage erstellen"}</button>
+      <button type="button" class="btn btn-primary" id="create-share-btn" data-perm="share.anlegen" style="margin-top:var(--space-4);width:100%;">${isSend ? "Freigabe erstellen" : "Anfrage erstellen"}</button>
       <div id="create-result"></div>
       ${
         isSend
@@ -284,9 +286,9 @@ function renderShareDetail(s) {
       (f) => `
     <div class="file-row-manage" data-file-id="${f.id}">
       <span class="file-row-name">${!f.seen ? '<span class="new-dot" aria-hidden="true"></span>' : ""}${escapeHtml(f.filename)} <span class="muted">(${formatSize(f.size)})</span>${f.uploaderName ? ` · von ${escapeHtml(f.uploaderName)}` : ""}</span>
-      <span class="file-row-actions">
-        ${!f.seen ? `<button type="button" class="btn btn-ghost btn-xs" data-mark-seen="${f.id}">Gesehen</button>` : ""}
-        <button type="button" class="icon-btn-sm" data-delete-file="${f.id}" aria-label="Datei löschen">${ICON_TRASH}</button>
+      <span class="file-row-actions" ${s.canManage === false ? "hidden" : ""}>
+        ${!f.seen ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-mark-seen="${f.id}">Gesehen</button>` : ""}
+        <button type="button" class="icon-btn-sm" data-perm="share.loeschen" data-delete-file="${f.id}" aria-label="Datei löschen">${ICON_TRASH}</button>
       </span>
     </div>`
     )
@@ -307,7 +309,7 @@ function renderShareDetail(s) {
         <button type="button" class="btn btn-ghost" data-copy-link="${s.id}">Kopieren</button>
       </div>
       ${
-        s.kind === "send"
+        s.kind === "send" && s.canManage !== false
           ? `<div id="add-files-${s.id}" class="add-files-panel">
               <label for="add-file-input-${s.id}" class="drop-zone drop-zone-sm">
                 <span>Weitere Datei(en) hinzufügen</span>
@@ -318,15 +320,16 @@ function renderShareDetail(s) {
           : ""
       }
       <div class="file-list-manage">${filesHtml}</div>
-      <div class="detail-actions">
-        ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-extend="${s.id}">+24 Std.</button>` : ""}
-        ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-toggle-disabled="${s.id}">${s.disabled ? "Aktivieren" : "Deaktivieren"}</button>` : ""}
-        <button type="button" class="btn btn-ghost btn-xs" data-branding="${s.id}">Logo…</button>
+      ${s.canManage === false ? `<p class="muted">Freigabe von ${escapeHtml(s.createdBy || "jemand anderem")} — ändern kann sie nur der Ersteller oder wer das Recht „Freigaben anderer ändern und löschen“ hat.</p>` : ""}
+      <div class="detail-actions" ${s.canManage === false ? "hidden" : ""}>
+        ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-extend="${s.id}">+24 Std.</button>` : ""}
+        ${s.status !== "trash" ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-toggle-disabled="${s.id}">${s.disabled ? "Aktivieren" : "Deaktivieren"}</button>` : ""}
+        <button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-branding="${s.id}">Logo…</button>
         ${
           s.status === "trash"
-            ? `<button type="button" class="btn btn-ghost btn-xs" data-restore="${s.id}">Wiederherstellen</button>
-               <button type="button" class="btn btn-ghost btn-xs" style="color:var(--danger);" data-purge="${s.id}">Endgültig löschen</button>`
-            : `<button type="button" class="btn btn-ghost btn-xs" style="color:var(--danger);" data-revoke="${s.id}">In Papierkorb</button>`
+            ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-restore="${s.id}">Wiederherstellen</button>
+               <button type="button" class="btn btn-ghost btn-xs" style="color:var(--danger);" data-perm="share.loeschen" data-purge="${s.id}">Endgültig löschen</button>`
+            : `<button type="button" class="btn btn-ghost btn-xs" style="color:var(--danger);" data-perm="share.loeschen" data-revoke="${s.id}">In Papierkorb</button>`
         }
       </div>
       <input type="file" id="branding-input-${s.id}" class="sr-only" accept="image/png,image/jpeg,image/gif,image/webp">
