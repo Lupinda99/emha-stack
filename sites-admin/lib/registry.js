@@ -60,13 +60,88 @@ function getEntry(registry, slug) {
   return entry && typeof entry === 'object' ? entry : null;
 }
 
+const MAX_BACKUPS = 3;
+
+// Review-Nachbesserung (MITTEL): vor jedem Schreiben den noch gültigen alten Stand als
+// `.bak-<Zeitstempel>` sichern — eine fehlerhafte Änderung oder ein Bug lässt sich damit von
+// Hand aus einer der letzten drei Sicherungen zurückholen, ohne auf ein Backup-Tool angewiesen
+// zu sein. Keine Sicherung, wenn es noch keine Datei gibt (frischer Stack) — das ist kein
+// Fehler, sondern der Ausgangszustand.
+function rotateBackups(dataDir) {
+  const target = registryPath(dataDir);
+  let current;
+  try {
+    current = fs.readFileSync(target);
+  } catch (err) {
+    if (err.code === 'ENOENT') return;
+    throw err;
+  }
+  fs.writeFileSync(`${target}.bak-${Date.now()}`, current);
+  pruneOldBackups(dataDir);
+}
+
+function pruneOldBackups(dataDir) {
+  const target = registryPath(dataDir);
+  const dir = path.dirname(target);
+  const prefix = `${path.basename(target)}.bak-`;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  const baks = entries.filter((f) => f.startsWith(prefix)).sort().reverse(); // Zeitstempel im Namen -> alphabetisch = chronologisch, neueste zuerst
+  for (const old of baks.slice(MAX_BACKUPS)) {
+    try {
+      fs.unlinkSync(path.join(dir, old));
+    } catch {
+      // best effort — ein Aufräumfehler darf das eigentliche Schreiben nicht verhindern
+    }
+  }
+}
+
 // Temp-file-then-rename so a reader (or a crash mid-write) never sees a half-written
-// registry.json — same file this app shares read-only with sites-gateway.
+// registry.json — same file this app shares read-only with sites-gateway. fsync VOR dem rename
+// (Review-Nachbesserung, MITTEL): ohne ihn kann der Dateiinhalt beim Absturz/Stromausfall direkt
+// nach einem "erfolgreichen" rename noch im Seiten-Cache stehen und nie auf der Platte gelandet
+// sein — rename() macht die Datei sichtbar, garantiert aber für sich allein keine Durchführung.
 function saveRegistry(dataDir, registry) {
+  rotateBackups(dataDir);
   const target = registryPath(dataDir);
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(registry, null, 2));
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeSync(fd, JSON.stringify(registry, null, 2));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmp, target);
+}
+
+// Nach einem Absturz mitten in saveRegistry() (zwischen openSync und renameSync) kann eine
+// ".tmp-<pid>-<ts>"-Datei liegen bleiben — sie wurde nie umbenannt, ist also nie "gültig"
+// geworden und blockiert nur Platz. Einmal beim Start der App aufräumen (siehe
+// lib/app.js createApp()), nicht bei jedem Lese-/Schreibzugriff.
+function cleanupStaleTmp(dataDir) {
+  const target = registryPath(dataDir);
+  const dir = path.dirname(target);
+  const prefix = `${path.basename(target)}.tmp-`;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (name.startsWith(prefix)) {
+      try {
+        fs.unlinkSync(path.join(dir, name));
+      } catch {
+        // best effort
+      }
+    }
+  }
 }
 
 // Sperre gegen parallele Schreiber (A7-Audit): ohne sie kann ein zweiter Request zwischen dem
@@ -96,4 +171,4 @@ function withRegistry(dataDir, mutator) {
   return task;
 }
 
-module.exports = { isValidSlug, loadRegistry, getEntry, saveRegistry, withRegistry, RegistryCorruptError, SLUG_RE };
+module.exports = { isValidSlug, loadRegistry, getEntry, saveRegistry, withRegistry, cleanupStaleTmp, RegistryCorruptError, SLUG_RE };

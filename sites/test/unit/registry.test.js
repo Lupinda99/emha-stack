@@ -58,11 +58,45 @@ test('getEntry only returns own, object-valued entries for valid slugs', () => {
   assert.equal(getEntry(null, 'kunde'), null);
 });
 
-test('loadRegistry returns {} for missing/invalid/array files and keeps __proto__ as own key only', () => {
+test('loadRegistry returns {} for a genuinely missing file (never seen a good state yet)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-test-'));
   assert.deepEqual(loadRegistry(dir), {});
+});
+
+// Review-Nachbesserung (MITTEL): ein Parse-/Lesefehler darf NICHT mehr wie "keine Kunden" wirken,
+// wenn dieser Prozess vorher schon einen guten Stand gesehen hat — sonst waeren alle
+// Kundenwebsites fuer die Dauer des Fehlers unsichtbar (404, kein Zertifikat mehr).
+test('loadRegistry falls back to the last good state on a parse error / wrong shape, once one was seen', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-test-'));
+  fs.writeFileSync(path.join(dir, 'registry.json'), '{"kunde-a":{"label":"A"}}');
+  const good = loadRegistry(dir);
+  assert.deepEqual(getEntry(good, 'kunde-a'), { label: 'A' });
+
+  fs.writeFileSync(path.join(dir, 'registry.json'), 'kein json{{{');
+  const afterCorrupt = loadRegistry(dir);
+  assert.deepEqual(getEntry(afterCorrupt, 'kunde-a'), { label: 'A' }, 'muss auf den letzten guten Stand zurückfallen, nicht auf {}');
+
   fs.writeFileSync(path.join(dir, 'registry.json'), '[1,2]');
-  assert.deepEqual(loadRegistry(dir), {});
+  const afterWrongShape = loadRegistry(dir);
+  assert.deepEqual(getEntry(afterWrongShape, 'kunde-a'), { label: 'A' }, 'gilt auch für eine falsche Form (Array statt Objekt)');
+});
+
+test('loadRegistry keeps a separate last-good state per dataDir (DATA_DIR vs. DELEGATE_DATA_DIR dürfen sich nicht vermischen)', () => {
+  const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-test-a-'));
+  const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-test-b-'));
+  fs.writeFileSync(path.join(dirA, 'registry.json'), '{"nur-a":{"label":"A"}}');
+  fs.writeFileSync(path.join(dirB, 'registry.json'), '{"nur-b":{"label":"B"}}');
+  loadRegistry(dirA);
+  loadRegistry(dirB);
+
+  fs.writeFileSync(path.join(dirA, 'registry.json'), 'kaputt');
+  const fallbackA = loadRegistry(dirA);
+  assert.deepEqual(getEntry(fallbackA, 'nur-a'), { label: 'A' });
+  assert.equal(getEntry(fallbackA, 'nur-b'), null, 'darf nie auf den Stand des ANDEREN Verzeichnisses zurückfallen');
+});
+
+test('loadRegistry: __proto__/constructor bleiben ueber getEntry() unsichtbar, JSON.parse pollutet den Prototyp nicht', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-test-'));
   fs.writeFileSync(path.join(dir, 'registry.json'), '{"__proto__":{"passwordHash":"x"},"ok":{"label":"OK"}}');
   const registry = loadRegistry(dir);
   assert.equal(Object.getPrototypeOf(registry), Object.prototype, 'JSON.parse must not pollute the prototype');

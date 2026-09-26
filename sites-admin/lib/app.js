@@ -4,7 +4,7 @@ const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { isValidSlug, loadRegistry, getEntry, withRegistry } = require('./registry');
+const { isValidSlug, loadRegistry, getEntry, withRegistry, cleanupStaleTmp } = require('./registry');
 const { hashPassword } = require('./auth');
 const { normalizeHost, isValidDomainHost, isOwnDomain, counterpartHost, domainOwner } = require('./domain');
 const { createDnsVerifier } = require('./dns-verify');
@@ -62,6 +62,10 @@ function respondRegistryError(res, next, err) {
 
 function createApp(opts = {}) {
   const DATA_DIR = opts.dataDir || process.env.DATA_DIR || '/data/sites';
+  // Review-Nachbesserung (MITTEL): eine ".tmp-<pid>-<ts>"-Datei von einem Absturz mitten in
+  // saveRegistry() (zwischen Schreiben und rename) blockiert sonst dauerhaft Platz. Einmal beim
+  // Start, nicht bei jedem Zugriff.
+  cleanupStaleTmp(DATA_DIR);
   const DOMAIN = opts.domain || process.env.DOMAIN || 'localhost';
   const SITE_SUFFIX = opts.siteSuffix || process.env.SITE_DOMAIN_SUFFIX || `.sites.${DOMAIN}`;
   const INTERNAL_SECRET = opts.internalSecret ?? (process.env.INTERNAL_SECRET || '');

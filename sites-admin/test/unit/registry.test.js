@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { isValidSlug, loadRegistry, getEntry, saveRegistry, withRegistry, RegistryCorruptError } = require("../../lib/registry");
+const { isValidSlug, loadRegistry, getEntry, saveRegistry, withRegistry, cleanupStaleTmp, RegistryCorruptError } = require("../../lib/registry");
 
 test("isValidSlug accepts lowercase alnum and hyphen", () => {
   assert.equal(isValidSlug("kunde-xy"), true);
@@ -122,4 +122,51 @@ test("withRegistry loads a FRESH registry for each mutator, never a stale snapsh
   });
   const result = loadRegistry(dir);
   assert.deepEqual(Object.keys(result).sort(), ["a", "b"]);
+});
+
+// Review-Nachbesserung (MITTEL): vor jedem Schreiben ein Backup des noch gültigen alten Stands,
+// gedeckelt auf die letzten drei.
+test("saveRegistry sichert den bisherigen Stand als .bak-<Zeitstempel> vor jedem Schreiben, hoechstens die letzten drei", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-admin-test-"));
+  // Erstes Schreiben: es gibt noch keine Datei -> kein Backup.
+  saveRegistry(dir, { v: 1 });
+  let baks = fs.readdirSync(dir).filter((f) => f.includes(".bak-"));
+  assert.equal(baks.length, 0, "kein Backup, wenn vorher noch keine Datei existierte");
+
+  for (let i = 2; i <= 6; i++) saveRegistry(dir, { v: i });
+  baks = fs.readdirSync(dir).filter((f) => f.includes(".bak-"));
+  assert.ok(baks.length <= 3, `hoechstens 3 Backups, gefunden: ${baks.length}`);
+  assert.ok(baks.length >= 1, "mindestens ein Backup nach mehreren Schreibvorgaengen");
+  // Der aktuelle Stand (v: 6) ist die echte Datei, keines der Backups darf ihn ueberschreiben.
+  assert.equal(loadRegistry(dir).v, 6);
+});
+
+test("saveRegistry laesst keine .tmp-Datei liegen, auch nach mehreren Schreibvorgaengen", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-admin-test-"));
+  saveRegistry(dir, { a: 1 });
+  saveRegistry(dir, { a: 2 });
+  const leftoverTmp = fs.readdirSync(dir).filter((f) => f.includes(".tmp-"));
+  assert.deepEqual(leftoverTmp, []);
+});
+
+// Review-Nachbesserung (MITTEL): eine liegen gebliebene .tmp-Datei von einem Absturz mitten in
+// saveRegistry() (zwischen Schreiben und rename) wird beim Start aufgeraeumt.
+test("cleanupStaleTmp entfernt liegen gebliebene .tmp-Dateien, laesst registry.json und Backups unberuehrt", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sites-admin-test-"));
+  saveRegistry(dir, { echt: true });
+  fs.writeFileSync(path.join(dir, "registry.json.tmp-12345-999"), "halb geschrieben");
+  fs.writeFileSync(path.join(dir, "registry.json.bak-111"), "{}");
+
+  cleanupStaleTmp(dir);
+
+  const remaining = fs.readdirSync(dir);
+  assert.ok(!remaining.some((f) => f.includes(".tmp-")), "keine .tmp-Datei mehr");
+  assert.ok(remaining.includes("registry.json"), "registry.json bleibt unberuehrt");
+  assert.ok(remaining.includes("registry.json.bak-111"), "Backups bleiben unberuehrt");
+  assert.deepEqual(loadRegistry(dir), { echt: true });
+});
+
+test("cleanupStaleTmp ist ein No-Op, wenn das Verzeichnis noch gar nicht existiert", () => {
+  const dir = path.join(os.tmpdir(), `sites-admin-nichtvorhanden-${Date.now()}`);
+  assert.doesNotThrow(() => cleanupStaleTmp(dir));
 });
