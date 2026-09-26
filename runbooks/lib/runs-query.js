@@ -4,6 +4,8 @@
 "use strict";
 
 const STATUSES = ["offen", "in_arbeit", "erledigt", "abgebrochen"];
+// Herkunft (runs.source); „emergency“ = Übungsdurchlauf aus dem Notfallhandbuch (lib/exercise-api.js).
+const SOURCES = ["manual", "schedule", "ticket", "emergency"];
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
 const EXPORT_MAX = 5000;
@@ -60,7 +62,7 @@ function buildRunsQuery(query = {}, now = Date.now(), { maxLimit = PAGE_MAX } = 
     where.push("r.template_id = ?");
     params.push(Number(query.templateId) || 0);
   }
-  if (query.source && ["manual", "schedule", "ticket"].includes(query.source)) {
+  if (query.source && SOURCES.includes(query.source)) {
     where.push("r.source = ?");
     params.push(query.source);
   }
@@ -99,4 +101,4 @@ function csvLine(values) {
   return values.map(csvCell).join(";");
 }
 
-module.exports = { buildRunsQuery, csvCell, csvLine, SORTS, FROM, SELECT, PAGE_DEFAULT, PAGE_MAX, EXPORT_MAX, STATUSES };
+module.exports = { buildRunsQuery, csvCell, csvLine, SORTS, FROM, SELECT, PAGE_DEFAULT, PAGE_MAX, EXPORT_MAX, STATUSES, SOURCES };
