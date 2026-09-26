@@ -34,7 +34,10 @@ brauchen kein Konto.
 - Einmal-Link: verschlüsselt im Browser (AES-GCM); der Schlüssel steht nur im Teil des Links nach
   `#` und wird nie an den Server gesendet. Der Server speichert nur den verschlüsselten Text.
   Link-Vorschauen (Teams, Outlook, Slack) verbrauchen keinen Abruf — erst „Anzeigen" zählt. Nach
-  dem letzten Abruf, dem Ablauf oder zehn falschen Passphrasen ist das Geheimnis gelöscht.
+  dem letzten Abruf oder zehn falschen Passphrasen ist das Geheimnis unwiderruflich weg (nur das
+  Chiffrat wird gelöscht) — die Zeile selbst bleibt in „Meine Links" als Abruf-Nachweis stehen
+  (mit Zeitpunkt bzw. Grund) bis zum natürlichen Ablauf. „Alle Links verwalten" ist auch über die
+  Gruppe `pass-admins` delegierbar, nicht nur über `admins`.
 
 ## Öffentliche Pfade und was sie preisgeben
 

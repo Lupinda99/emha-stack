@@ -29,6 +29,9 @@ Einrichtung oder Änderung einer Telefonanlage. Keine feinere Rechtestufe.
   mit ffprobe gegen die Vorgabe der Anlage.
 - **Bibliothek** mit Kunden-Ordnern (aus dem zentralen Kundenstamm), Tags, Volltextsuche,
   Versionen beim Ändern des Textes (alte Fassungen bleiben herunterladbar) und ZIP je Kunde.
+  „Löschen" legt einen Eintrag für 30 Tage in einen Papierkorb (Knopf „Papierkorb (Ansagen)"),
+  statt Datenbankzeile und Audiodatei sofort zu entfernen — Wiederherstellen oder endgültiges
+  Löschen jederzeit möglich, bis die Frist abläuft.
 - **Feiertags-Sets**: alle gesetzlichen Feiertage eines Bundeslands für ein Jahr in einem Rutsch
   (lokal berechnet, keine externe Abfrage).
 - ElevenLabs: nur Stimmen aus dem eigenen Katalog des Anbieters (im kostenlosen Tarif sind
