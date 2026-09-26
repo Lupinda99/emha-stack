@@ -3797,9 +3797,29 @@ app.delete("/api/rmm/flags/:id", async (req, res) => {
   // Review M2: eine AUS-Zeile eines Notaus-Schalters zu entfernen löst den Notaus — eigenes Recht.
   const cur = (await pool.query(`SELECT flag, enabled FROM rmm_feature_flags WHERE id = $1`, [Number(req.params.id) || 0])).rows[0];
   if (cur && featureFlags.FLAGS[cur.flag]?.killSwitch && cur.enabled === false && !requirePermission(req, res, "rmm.notaus.loesen")) return;
+  // Re-Audit R1 (N12): der Notaus nimmt auch die Fernsteuerung mit — „alles" entzieht alle
+  // laufenden Rechte und trennt den Bildschirm, „Skripte und Automatik" Konsole und Dateien.
+  if (!enabled && (flag === "agent_commands" || flag === "automation_commands")) {
+    revokeRemoteForLock({ scope, id: scopeId, level: flag === "agent_commands" ? "all" : "scripts", reason: "notaus", actor: currentUser(req) },
+      { customerId: scope === "customer" ? scopeId : undefined, deviceId: scope === "device" ? scopeId : undefined, entityName: `Notaus ${scope}${scopeId ? " " + scopeId : ""}` });
+  }
   const { rows } = await pool.query(`DELETE FROM rmm_feature_flags WHERE id = $1 AND scope <> 'global' RETURNING flag, scope, scope_id`, [req.params.id]);
   if (rows.length === 0) return res.status(404).json({ error: "Ausnahme nicht gefunden (globale Einträge werden umgeschaltet, nicht gelöscht)." });
   await logAudit(pool, {
+// Laufende Fernsteuerungs-Rechte entziehen, wenn ein Notaus umgelegt oder ein Agent in Quarantäne
+// gestellt wird (lib/mesh-users.js revokeForLock). Im Hintergrund: MeshCentral darf den Notaus nie
+// verzögern oder scheitern lassen; was MeshCentral nicht bestätigt, zieht der Aufräumlauf nach.
+function revokeRemoteForLock(opts, auditBase) {
+  if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
+  meshUsers.revokeForLock(pool, meshClient, opts).then((r) => {
+    if (!r.requested) return null;
+    return logAudit(pool, {
+      ...auditBase, entityType: "rmm_remote_sessions", action: "remote-revoke", result: r.errors.length ? "error" : "ok", actor: opts.actor,
+      detail: `Fernsteuerungs-Rechte entzogen (${opts.reason === "notaus" ? `Notaus ${opts.level === "all" ? "alles" : "Skripte und Automatik"}` : opts.reason === "gesperrt" ? "Agent gesperrt" : "Quarantäne"}): ${r.revoked} von ${r.requested} von MeshCentral bestätigt`,
+    });
+  }).catch((err) => console.error("Fernsteuerung entziehen:", err.message));
+}
+
     entityType: "rmm_feature_flags", entityName: rows[0].flag, action: "deleted",
     detail: `Ausnahme ${rows[0].scope} ${rows[0].scope_id} entfernt`, actor: currentUser(req),
   });
@@ -4023,6 +4043,10 @@ app.post("/api/agents/:id/revoke", async (req, res) => {
   const { rows } = await pool.query(
     `UPDATE rmm_agents SET status = 'revoked', revoked_at = now()
       WHERE id = $1 AND status <> 'revoked' RETURNING customer_id, hostname`,
+  if (on) {
+    revokeRemoteForLock({ scope: "agent", id: Number(req.params.id), level: "all", reason: "quarantaene", actor: currentUser(req) },
+      { customerId: rows[0].customer_id, agentId: Number(req.params.id), deviceId: rows[0].general_device_id || undefined, entityName: rows[0].hostname });
+  }
     [req.params.id]
   );
   // Kap. 115: gesperrt heißt auch keine Befehle mehr — was noch wartet, wird abgebrochen, damit
@@ -4051,6 +4075,8 @@ app.post("/api/agents/:id/revoke", async (req, res) => {
 app.get("/api/customers/:id/inventory-uploads", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT u.id, u.source_host, u.collector_version, u.status, u.received_at,
+  revokeRemoteForLock({ scope: "agent", id: Number(req.params.id), level: "all", reason: "gesperrt", actor: currentUser(req) },
+    { customerId: rows[0].customer_id, agentId: Number(req.params.id), entityName: rows[0].hostname });
             u.reviewed_at, u.reviewed_by, COALESCE(l.name, '') AS location_name,
             jsonb_array_length(COALESCE(u.payload->'users', '[]'::jsonb))     AS n_users,
             jsonb_array_length(COALESCE(u.payload->'computers', '[]'::jsonb)) AS n_computers,

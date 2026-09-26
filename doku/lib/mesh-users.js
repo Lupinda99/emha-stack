@@ -151,9 +151,10 @@ async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor }) 
   return { meshUser, grantId: grant.id, expiresAt: grant.expires_at };
 }
 
-// Rechte zurücknehmen. `filter`: { meshUser } | { nodeId } | { grantIds } | { expired: true }.
-// Der Wunsch steht sofort in der Datenbank; als entzogen gilt er erst, wenn MeshCentral den neuen
-// Stand bestätigt (mesh_synced). endSessions: offene Desktop-Betrachter trennen.
+// Rechte zurücknehmen. `filter`: { meshUser } | { nodeId } | { grantIds } | { expired: true } |
+// { agentIds, modes? } (Notaus/Quarantäne, revokeForLock). Der Wunsch steht sofort in der
+// Datenbank; als entzogen gilt er erst, wenn MeshCentral den neuen Stand bestätigt (mesh_synced).
+// endSessions: offene Desktop-Betrachter trennen.
 async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions = false }) {
   let where;
   let params;
@@ -161,6 +162,10 @@ async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions 
   else if (filter && filter.nodeId) { where = "node_id = $1"; params = [filter.nodeId]; }
   else if (filter && Array.isArray(filter.grantIds)) { where = "id = ANY($1::bigint[])"; params = [filter.grantIds]; }
   else if (filter && filter.expired) { where = "expires_at <= now()"; params = []; }
+  else if (filter && Array.isArray(filter.agentIds)) {
+    where = "agent_id = ANY($1::int[]) AND mode = ANY($2::text[])";
+    params = [filter.agentIds, Array.isArray(filter.modes) && filter.modes.length ? filter.modes : ["desktop", "terminal", "files"]];
+  }
   else throw new Error("revokeGrants: Filter fehlt");
   const { rows } = await db.query(
     `UPDATE rmm_remote_grants SET revoked_at = now(), revoked_by = $${params.length + 1}, revoke_reason = $${params.length + 2}, mesh_synced = false
@@ -181,6 +186,22 @@ async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions 
   const confirmed = rows.length ? (await db.query(
     `SELECT count(*)::int AS n FROM rmm_remote_grants WHERE id = ANY($1::bigint[]) AND mesh_synced`, [rows.map((r) => r.id)])).rows[0].n : 0;
   return { revoked: confirmed, requested: rows.length, pairs: pairs.size, errors };
+}
+
+// Notaus umgelegt bzw. Agent in Quarantäne gestellt (Re-Audit R1, N12): laufende Rechte der
+// betroffenen Agenten entziehen. level "all" (Notaus „alles", Quarantäne): alle Modi, offene
+// Desktop-Sitzungen werden getrennt; "scripts" (Notaus „Skripte und Automatik"): Konsole und
+// Dateien. scope: global | customer | location | device | agent, id dazu. Eine neue Sitzung prüft
+// danach remote-routes.js sessionRefusal (auf gesperrten Geräten nur Desktop mit rmm.incident).
+async function revokeForLock(db, mesh, { scope, id = null, level = "all", reason, actor = "" }) {
+  const col = { customer: "customer_id", location: "location_id", device: "general_device_id", agent: "id" }[scope];
+  if (scope !== "global" && !col) throw new Error("revokeForLock: unbekannte Ebene");
+  const { rows } = await db.query(
+    `SELECT DISTINCT a.id FROM rmm_agents a JOIN rmm_remote_grants g ON g.agent_id = a.id
+      WHERE g.revoked_at IS NULL AND g.expires_at > now()${col ? ` AND a.${col} = $1` : ""}`, col ? [id] : []);
+  if (!rows.length) return { revoked: 0, requested: 0, pairs: 0, errors: [] };
+  const modes = level === "all" ? ["desktop", "terminal", "files"] : ["terminal", "files"];
+  return revokeGrants(db, mesh, { filter: { agentIds: rows.map((r) => r.id), modes }, reason, actor, endSessions: level === "all" });
 }
 
 // Eine Sitzung gilt als beendet, sobald keins ihrer Rechte mehr (möglicherweise) gilt.
@@ -290,6 +311,6 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
 }
 
 module.exports = {
-  identityOf, openGrant, revokeGrants, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
+  identityOf, openGrant, revokeGrants, revokeForLock, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
   GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL,
 };
