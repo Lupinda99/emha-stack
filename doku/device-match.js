@@ -73,6 +73,13 @@ function macsOf(item) {
 // einzelner "richtiger" Schlüssel.
 const IDENTITY_FIELDS = ["machine_guid", "smbios_uuid", "serial", "ad_object_guid"];
 
+// Automatisch — ohne dass ein Mensch hinsieht — verknüpfen darf eine Agent-Registrierung nur über
+// Signale, die NICHT außen am Gerät stehen (Tiefen-Audit A8, P0-5, Szenario 6). Die Seriennummer
+// steht auf dem Aufkleber: wer einen geleakten Enrollment-Token hat und ein Foto des Geräts, hätte
+// sonst einen gefälschten Agenten an ein dokumentiertes Gerät gehängt (Messwerte, Feldregeln,
+// Checks). Ein Serientreffer bleibt ein VORSCHLAG in der Freigabe-/Zuordnungsliste.
+const AUTO_LINK_FIELDS = ["machine_guid", "smbios_uuid", "ad_object_guid"];
+
 // Werte, die formal ausgefüllt, faktisch aber nichts wert sind. Sehr viele OEMs liefern für
 // Seriennummer und SMBIOS-UUID Platzhalter aus, und zwar auf JEDEM Gerät derselben Baureihe
 // identisch. Ohne diese Liste würde ein Import vierzig Rechner mit "Default string" als
@@ -144,6 +151,18 @@ function matchExisting(candidate, existingRows) {
   if (candIp && candIp !== "DHCP") {
     const hit = existingRows.find((r) => s(r.ip_adresse) === candIp);
     if (hit) return { row: hit, reason: "ip" };
+  }
+  return null;
+}
+
+// Nur die starken, nicht aufgedruckten Signale (AUTO_LINK_FIELDS), in derselben Reihenfolge wie
+// matchExisting. Liefert {row, reason} oder null.
+function matchForAutoLink(candidate, existingRows) {
+  for (const field of AUTO_LINK_FIELDS) {
+    const candValue = normIdentity(candidate[field]);
+    if (!candValue) continue;
+    const hit = existingRows.find((r) => normIdentity(r[field]) === candValue);
+    if (hit) return { row: hit, reason: field };
   }
   return null;
 }
@@ -276,10 +295,12 @@ module.exports = {
   IMPORT_FIELD_NAMES,
   MERGE_FIELDS,
   IDENTITY_FIELDS,
+  AUTO_LINK_FIELDS,
   normIdentity,
   normName,
   macsOf,
   matchExisting,
+  matchForAutoLink,
   diffFields,
   findDuplicateGroups,
   pickKeeper,

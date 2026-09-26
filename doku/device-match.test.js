@@ -191,3 +191,18 @@ test("Duplikate im Bestand werden über die Identität gefunden", () => {
   assert.equal(groups[0].reason, "machine_guid");
   assert.deepEqual(groups[0].rows.map((r) => r.id), [1, 2]);
 });
+
+// Tiefen-Audit A8, P0-5 (Szenario 6): die Seriennummer steht auf dem Aufkleber — eine
+// Agent-Registrierung verknüpft über sie allein nie automatisch.
+test("matchForAutoLink: nur MachineGuid, SMBIOS-UUID und AD-Konto, nie die Seriennummer allein", () => {
+  const rows = [
+    { id: 1, name: "PC-1", serial: "SN-4711" },
+    { id: 2, name: "PC-2", machine_guid: "AAAA-1" },
+    { id: 3, name: "PC-3", ad_object_guid: "{bbbb-2}" },
+  ];
+  assert.equal(dm.matchForAutoLink({ serial: "SN-4711" }, rows), null);
+  assert.equal(dm.matchExisting({ serial: "SN-4711" }, rows).reason, "serial");
+  assert.equal(dm.matchForAutoLink({ machine_guid: "aaaa-1", serial: "SN-4711" }, rows).row.id, 2);
+  assert.equal(dm.matchForAutoLink({ ad_object_guid: "BBBB-2" }, rows).reason, "ad_object_guid");
+  assert.ok(!dm.AUTO_LINK_FIELDS.includes("serial"));
+});

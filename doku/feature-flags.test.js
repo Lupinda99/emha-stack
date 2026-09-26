@@ -54,17 +54,18 @@ test("seit dem Agent-Ausbau ist kein Flag mehr nur geplant — auto_remediation 
 // kein Test versehentlich die gewöhnliche Flag-Semantik prüft und sich darüber freut.
 const NOTAUS = { fallback: true, veto: true };
 
-// Seit P1-3 (Tiefen-Audit A8) gibt es einen zweiten Notschalter: die Patch-Notbremse patch_rollout.
-// Beide sind AN ohne Zeile und wirken als Veto; jedes andere Flag bleibt eine Freischaltung.
-test("nur die Notschalter (agent_commands, patch_rollout) sind Standard AN und Veto-Flags", () => {
+// Seit P1-2 (Notaus in Stufen) und P1-3 (Patch-Notbremse) sind es genau drei: agent_commands
+// („alles"), automation_commands („nur Skripte und Automatik") und patch_rollout.
+const NOTAUS_FLAGS = ["agent_commands", "automation_commands", "patch_rollout"];
+test("nur die Notaus-Flags haben Standard AN und Veto", () => {
   const { FLAGS } = require("./feature-flags");
-  for (const name of ["agent_commands", "patch_rollout"]) {
+  for (const name of NOTAUS_FLAGS) {
     assert.equal(FLAGS[name].defaultEnabled, true, name);
     assert.equal(FLAGS[name].killSwitch, true, name);
     assert.equal(FLAGS[name].planned, undefined, name);
   }
   for (const [name, def] of Object.entries(FLAGS)) {
-    if (name === "agent_commands" || name === "patch_rollout") continue;
+    if (NOTAUS_FLAGS.includes(name)) continue;
     assert.notEqual(def.defaultEnabled, true, `${name} darf nicht standardmäßig an sein`);
     assert.notEqual(def.killSwitch, true, `${name} darf kein Veto-Flag sein`);
   }

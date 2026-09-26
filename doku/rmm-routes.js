@@ -15,6 +15,7 @@ const maintenance = require("./lib/maintenance");
 const { invalidateWatchCache, newToken, sha256 } = require("./agent-api");
 const agentRecovery = require("./lib/agent-recovery");
 const { ensureLibraryVersion } = require("./lib/library-adopt");
+const enrollGuard = require("./lib/enroll-guard");
 const remoteRoutes = require("./remote-routes");
 
 const ALERT_TRANSITIONS = {
@@ -620,7 +621,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                     JOIN live l ON (k.kind = 'machine_guid' AND l.machine_guid = k.value) OR (k.kind = 'smbios_uuid' AND l.smbios_uuid = k.value)
                                 OR (k.kind = 'device' AND COALESCE(l.general_device_id, l.link_conflict_device_id)::text = k.value)
                   ORDER BY k.kind, k.value, l.seen_at DESC NULLS LAST LIMIT 1000`),
-      pool.query(`SELECT p.id, p.name, p.customer_id, c.name AS customer_name, p.expires_at, p.use_count, p.max_uses, p.last_used_at
+      pool.query(`SELECT p.id, p.name, p.customer_id, c.name AS customer_name, p.expires_at, p.use_count, p.max_uses, p.last_used_at,
+                         p.auto_approve, p.purpose, p.token_hash
                     FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id AND c.deleted_at IS NULL
                    WHERE p.enabled AND p.revoked_at IS NULL
                    ORDER BY p.expires_at NULLS LAST, c.name LIMIT 500`),
@@ -635,7 +637,43 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       const { kind: _k, value: _v, ...agent } = r;
       groups.get(k).agents.push(agent);
     }
-    res.json({ days, stale: stale.rows, duplicates: [...groups.values()], profiles: profiles.rows, trash: trash.rows, retireDays: RETIRE_DAYS });
+    // Rollout-Fortschritt je Profil (P0-5): registriert, letzte 24 h, wartend, 429 seit dem Start.
+    const stats = await enrollGuard.profileStats(pool, profiles.rows.map((p) => p.id));
+    for (const p of profiles.rows) {
+      const st = stats.get(p.id) || { total: 0, last24h: 0, pending: 0 };
+      const rej = enrollGuard.rejectedFor(p.token_hash);
+      Object.assign(p, { agents_total: st.total, enrolled_24h: st.last24h, pending: st.pending, rejected_429: rej ? rej.n : 0 });
+      delete p.token_hash;
+    }
+    res.json({ days, stale: stale.rows, duplicates: [...groups.values()], profiles: profiles.rows, trash: trash.rows, retireDays: RETIRE_DAYS,
+      pending: await pendingForClient(req, null) });
+  });
+
+  // --- Freigabe neuer Agenten (Tiefen-Audit A8, P0-5) -----------------------------------------------
+  // Liste „wartet auf Freigabe" mit Hardware- und Netzdaten. Die Seriennummer (Identität) nur mit
+  // rmm.agent.link, wie in der Agentenliste (server.js, Befund 5).
+  async function pendingForClient(req, customerId) {
+    const rows = await enrollGuard.pendingList(pool, { customerId });
+    if (!hasPermission(req, "rmm.agent.link")) for (const r of rows) delete r.serial;
+    return rows;
+  }
+
+  app.get("/api/rmm/agents/pending", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    res.json({ items: await pendingForClient(req, intId(req.query.customerId)) });
+  });
+
+  // Sammelfreigabe (höchstens 1000 auf einmal). Dasselbe Recht wie „Quarantäne aufheben".
+  app.post("/api/rmm/agents/approve", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.agent.quarantine")) return;
+    const ids = Array.isArray(req.body?.agentIds) ? req.body.agentIds : [];
+    if (!ids.length) return res.status(400).json({ error: "Keine Agenten gewählt." });
+    if (ids.length > enrollGuard.APPROVE_MAX) return res.status(400).json({ error: `Höchstens ${enrollGuard.APPROVE_MAX} Agenten auf einmal.` });
+    const out = await enrollGuard.approveAgents(pool, ids, { actor: currentUser(req), logAudit });
+    res.json({
+      approved: out.approved.length, skipped: out.skipped,
+      linked: out.approved.filter((a) => a.linked).length, conflicts: out.approved.filter((a) => a.conflict).length,
+    });
   });
 
   // Außer Betrieb nehmen: gesperrt wie POST /api/agents/:id/revoke, wartende Befehle weg, dazu im

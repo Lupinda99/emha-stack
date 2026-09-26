@@ -28,7 +28,7 @@ const nodeCrypto = require("crypto");
 // Direkt geladen statt über register() hereingereicht: beide Module sind reine Nachbarn ohne
 // eigenen Zustand, und der Notaus (AP-2) soll nicht davon abhängen, dass jemand in server.js eine
 // Zeile ergänzt hat. Eine vergessene Abhängigkeit wäre hier ein stiller Ausfall der Sicherung.
-const featureFlags = require("./feature-flags");
+// (Die Feature Flags des Notaus liest seit P1-2 lib/command-guard.js, weiter unten geladen.)
 const policies = require("./policies");
 const policyStore = require("./policy-store");
 const commandBus = require("./lib/command-bus");
@@ -42,6 +42,9 @@ const agentExtras = require("./agent-extras");
 // Tiefen-Audit A8: Wiederanlauf nach Restore (P1-7) und Uhrzeit-Abweichung (P1-5).
 const agentRecovery = require("./lib/agent-recovery");
 const clockSkew = require("./lib/clock-skew");
+// Tiefen-Audit A8: Freigabe-Quarantäne und Grenzen der Registrierung (P0-5), Notaus in Stufen (P1-2).
+const enrollGuard = require("./lib/enroll-guard");
+const commandGuard = require("./lib/command-guard");
 
 const TOKEN_PREFIX = "emha_";
 // Seit Agent 2.6 fahren Proben, Festplattenzustand, VMs und SNMP-Ergebnisse (Switch mit 128 Ports)
@@ -96,7 +99,10 @@ const LONG_POLL_MAX_SECONDS = 25;
 // schliesst das, ohne den Grund für den Tokeneimer aufzugeben: hinter einem Kunden-NAT
 // kommen alle Geräte eines Standorts von derselben Adresse, deshalb ist diese Grenze
 // grossügig — sie soll ein Durchprobieren stoppen, nicht einen Rollout.
-const ENROLL_LIMIT_PER_SOURCE_PER_MINUTE = 120;
+// Tiefen-Audit A8, P0-5 (Szenario 5): je Token 600, je Quelle 300 pro Minute (lib/enroll-guard.js)
+// — mit 120/120 bekam ein Rollout über GPO um 8 Uhr hinter einem NAT 429, und Agenten bis 2.6
+// registrieren danach nie nach.
+const ENROLL_LIMIT_PER_SOURCE_PER_MINUTE = enrollGuard.ENROLL_LIMIT_PER_SOURCE_PER_MINUTE;
 
 // Befund 4: ab wann eine Identität als "lebt gerade" gilt und eine Wiederanmeldung darauf
 // bestaetigt werden muss. 24 Stunden sind der Kompromiss: ein Rechner, der seit gestern nichts
@@ -429,13 +435,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
   // Ausgewertet im AUSLIEFERPFAD, nicht beim Anlegen: ein Befehl, der vor dem Umlegen des
   // Schalters angelegt wurde, darf danach nicht mehr zugestellt werden. Genau das war die Lücke —
   // server.js prüft das Flag beim Anlegen, und die Warteschlange lief davon unbeeindruckt weiter.
-  async function commandsAllowed(agent) {
-    return featureFlags.isEnabled(pool, "agent_commands", {
-      customerId: agent.customer_id,
-      locationId: agent.location_id,
-      deviceId: agent.general_device_id,
-    });
-  }
+  // Seit P1-2 in Stufen und mit Ausnahmen für das Beenden von Prozessen: lib/command-guard.js
+  // (haltState, deliverableSql), benutzt im Heartbeat und in GET /commands.
 
   // Überwachungsliste je Kunde, 60 s gecacht — der Heartbeat kommt 3000-mal pro Minute, die
   // Checks ändern sich selten. Geleert von rmm-routes.js, sobald sich ein Check ändert.
@@ -609,13 +610,20 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     // Herkunft aus dem Anfragekontext (X-Forwarded-For von Caddy), sonst die Peer-Adresse.
     // Ohne beides fällt alles in einen gemeinsamen Eimer — lieber zu streng als kein Deckel.
     const origin = (req.ctx && req.ctx.sourceIp) || req.ip || "unbekannt";
+    const tokenHash = sha256(token || "-");
     if (rateLimit.limited(`enroll-src:${origin}`, ENROLL_LIMIT_PER_SOURCE_PER_MINUTE)) {
+      metrics.inc("agent_enroll_rejected_total", "source");
+      enrollGuard.noteRejected(tokenHash);
+      res.set("Retry-After", "60");
       return res.status(429).json({ error: "Zu viele Registrierungsversuche von dieser Adresse." });
     }
     // Auch der Fehlversuch wird begrenzt, sonst wäre der Endpunkt eine Rateeinladung. Schlüssel
     // ist der Tokenhash und nicht die IP: hinter einem Kunden-NAT kommen alle Geräte eines
     // Standorts von derselben Adresse.
-    if (rateLimited(`e${sha256(token || "-").slice(0, 16)}`)) {
+    if (rateLimit.limited(`agent:e${tokenHash.slice(0, 16)}`, enrollGuard.ENROLL_LIMIT_PER_TOKEN_PER_MINUTE)) {
+      metrics.inc("agent_enroll_rejected_total", "token");
+      enrollGuard.noteRejected(tokenHash);
+      res.set("Retry-After", "60");
       return res.status(429).json({ error: "Zu viele Anfragen." });
     }
 
@@ -680,6 +688,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     // die Agenten, für die es ausgestellt wurde — über MachineGuid/SMBIOS-UUID gefunden, nie für
     // eine neue Identität und nie für einen anderen Rechner desselben Kunden.
     const isRecovery = profile.purpose === "recovery";
+    // P0-5: Freigabe-Quarantäne. Ein Wiederanlauf-Profil gilt nur für ausgewählte, bekannte Agenten
+    // und braucht keine zweite Freigabe.
+    const needsApproval = profile.auto_approve === false && !isRecovery;
+    const sourceIp = String((req.ctx && req.ctx.sourceIp) || req.ip || "").slice(0, 64);
     if (isRecovery) {
       const prev = existing.rows[0];
       const bound = (profile.recovery_agent_ids || []).map(Number);
@@ -761,6 +773,15 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       }
     }
 
+    // Deckel der Freigabeliste (P0-5): ein geleakter Token soll sie nicht beliebig füllen.
+    if (needsApproval && existing.rows.length === 0 &&
+        (await enrollGuard.pendingCount(pool, profile.id)) >= enrollGuard.PENDING_MAX_PER_PROFILE) {
+      metrics.inc("agent_enroll_rejected_total", "pending");
+      enrollGuard.noteRejected(tokenHash);
+      res.set("Retry-After", "3600");
+      return res.status(429).json({ error: "Für diesen Zugang warten zu viele Agenten auf Freigabe." });
+    }
+
     // Nutzung atomar beanspruchen, BEVOR ein Agent entsteht (Audit 2026-09-23): profileFromToken()
     // prüft use_count < max_uses nur lesend. Zwei gleichzeitige Registrierungen mit einem
     // Einmal-Token kamen so beide durch. Die Bedingung steht deshalb noch einmal im UPDATE selbst.
@@ -778,7 +799,13 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       const { rows } = await pool.query(
         `UPDATE rmm_agents
             SET credential_hash = $1, hostname = $2, machine_guid = $3, smbios_uuid = $4,
-                serial = $5, agent_version = $6, status = 'active', revoked_at = NULL,
+                serial = $5, agent_version = $6, revoked_at = NULL,
+                -- P0-5: über ein Profil mit Freigabe übernimmt auch eine Neuinstallation eine
+                -- bekannte Identität erst nach der Freigabe (sonst: MachineGuid kennen + Token =
+                -- ein eingerichteter Agent samt Gerät, Checks und Befehlen).
+                status = CASE WHEN $14 THEN 'quarantined' ELSE 'active' END,
+                approval_pending_at = CASE WHEN $14 THEN now() ELSE NULL END,
+                enroll_source_ip = $15,
                 location_id = COALESCE(location_id, $7), profile_id = $8, enrolled_at = now(),
                 os = $10, device_type = $11, ip_address = $12, mac_address = $13
           WHERE id = $9 RETURNING *`,
@@ -787,6 +814,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           identity.serial, String(body.collectorVersion || "").slice(0, 40),
           profile.location_id, profile.id, existing.rows[0].id,
           basics.os, basics.device_type, basics.ip_address, basics.mac_address,
+          needsApproval, sourceIp,
         ]
       );
       agent = rows[0];
@@ -814,40 +842,34 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     } else {
       // Gibt es in der Dokumentation bereits ein Gerät, auf das diese Identität passt? Dann wird
       // verknüpft. Wenn nicht, bleibt die Verknüpfung offen — angelegt wird hier nichts (Kap. 54).
-      const candidates = await pool.query(
-        `SELECT id, name, mac_adresse, machine_guid, smbios_uuid, serial, ad_object_guid
-           FROM general_devices WHERE customer_id = $1`,
-        [profile.customer_id]
-      );
-      const hit = deviceMatch.matchExisting(
-        { name: hostname, ...identity, ad_object_guid: normIdentity(body.adObjectGuid) },
-        candidates.rows
-      );
-      // Nur starke Signale dürfen automatisch verknüpfen. Ein Namenstreffer allein ist dafür zu
-      // schwach — "SERVER" gibt es bei jedem zweiten Kunden.
-      let linkedId = hit && deviceMatch.IDENTITY_FIELDS.includes(hit.reason) ? hit.row.id : null;
-      // Ein aktiver Agent je Gerät (Tiefe-Audit A8, P0-4; UNIQUE-Index aus Migration 040). Hängt
-      // am erkannten Gerät schon ein anderer aktiver Agent (Hardware getauscht, Klon mit gleicher
-      // Seriennummer), wird NICHT still verknüpft: der neue Agent bleibt offen und steht mit dem
-      // Gerät als Konflikt in der Dublettenliste — ein Mensch entscheidet, wer bleibt.
-      let conflictId = null;
-      if (linkedId) {
-        const taken = await pool.query(
-          `SELECT id FROM rmm_agents WHERE general_device_id = $1 AND status IN ('active', 'quarantined') LIMIT 1`, [linkedId]);
-        if (taken.rows.length) { conflictId = linkedId; linkedId = null; }
-      }
+      // Nur starke, nicht aufgedruckte Signale verknüpfen (P0-5: nicht über die Seriennummer
+      // allein); ein Namenstreffer ist ohnehin zu schwach — "SERVER" gibt es bei jedem zweiten Kunden.
+      // Ein aktiver Agent je Gerät (Tiefe-Audit A8, P0-4; UNIQUE-Index aus Migration 040): hängt
+      // am erkannten Gerät schon ein anderer aktiver Agent (Hardware getauscht, Klon), wird NICHT
+      // still verknüpft — der neue Agent steht mit dem Gerät als Konflikt in der Dublettenliste.
+      const plan = await enrollGuard.linkPlan(pool, profile.customer_id,
+        { name: hostname, ...identity, ad_object_guid: normIdentity(body.adObjectGuid) });
+      // Wartet der Agent auf Freigabe, wird gar nicht verknüpft: das vermutete Gerät steht nur als
+      // Hinweis in der Freigabeliste und wird bei der Freigabe verknüpft (lib/enroll-guard.js).
+      let linkedId = needsApproval ? null : plan.linkedId;
+      let conflictId = needsApproval ? null : plan.conflictId;
+      const hintId = needsApproval ? (plan.linkedId || plan.conflictId || plan.suggestId) : plan.suggestId;
+      const hintMatch = needsApproval ? (plan.reason || plan.suggestReason) : plan.suggestReason;
 
       const insertAgent = (deviceId, conflictDeviceId) => pool.query(
         `INSERT INTO rmm_agents
            (customer_id, location_id, profile_id, general_device_id, hostname,
             machine_guid, smbios_uuid, serial, credential_hash, agent_version,
-            os, device_type, ip_address, mac_address, link_conflict_device_id, link_conflict_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $15::int IS NULL THEN NULL ELSE now() END) RETURNING *`,
+            os, device_type, ip_address, mac_address, link_conflict_device_id, link_conflict_at,
+            status, approval_pending_at, enroll_source_ip, pending_device_id, pending_match)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, CASE WHEN $15::int IS NULL THEN NULL ELSE now() END,
+                 CASE WHEN $16 THEN 'quarantined' ELSE 'active' END, CASE WHEN $16 THEN now() END, $17, $18, $19) RETURNING *`,
         [
           profile.customer_id, profile.location_id, profile.id, deviceId, hostname,
           identity.machine_guid, identity.smbios_uuid, identity.serial,
           sha256(credential), String(body.collectorVersion || "").slice(0, 40),
           basics.os, basics.device_type, basics.ip_address, basics.mac_address, conflictDeviceId,
+          needsApproval, sourceIp, hintId, hintId ? hintMatch : "",
         ]
       );
       let inserted;
@@ -857,9 +879,18 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         // Wettlauf: zwischen Prüfung und Einfügen hat sich ein anderer Agent dasselbe Gerät geholt.
         if (err.code !== "23505" || err.constraint !== "uq_agents_one_active_per_device") throw err;
         conflictId = linkedId;
+        linkedId = null;
         inserted = await insertAgent(null, conflictId);
       }
       agent = inserted.rows[0];
+      if (!needsApproval && plan.suggestId) {
+        await logAudit(pool, {
+          customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
+          action: "link-suggested", agentId: agent.id, deviceId: plan.suggestId,
+          detail: "Nur die Seriennummer passt zu einem dokumentierten Gerät — nicht automatisch verknüpft (Seriennummern stehen auf dem Aufkleber); bitte von Hand zuordnen",
+          actor: "agent",
+        });
+      }
       if (conflictId) {
         await logAudit(pool, {
           customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
@@ -876,16 +907,19 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       entityType: "rmm_agents",
       entityName: hostname,
       action: "enrolled",
-      detail: `Agent registriert über Profil „${profile.name}"`,
+      agentId: agent.id,
+      detail: `Agent registriert über Profil „${profile.name}"${needsApproval ? ` — wartet auf Freigabe (Herkunft ${sourceIp || "unbekannt"})` : ""}`,
       actor: "agent",
     });
 
-    // Das Credential steht genau hier ein einziges Mal im Klartext.
+    // Das Credential steht genau hier ein einziges Mal im Klartext. pendingApproval: der Agent
+    // meldet schon, bekommt aber bis zur Freigabe nichts (bis 2.6 zeigt er „Quarantäne").
     res.json({
       agentId: agent.id,
       credential,
       deviceLinked: agent.general_device_id !== null,
       metricsIntervalSeconds: 300,
+      ...(needsApproval ? { pendingApproval: true } : {}),
     });
   });
 
@@ -1037,7 +1071,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
               WHERE customer_id = $1 AND (general_device_id = $2 OR general_device_id IS NULL)`,
             [agent.customer_id, row.id]
           );
-          const auto = new Set(rules.rows.map((r) => r.field_name));
+          // P0-5: solange der Agent auf Freigabe wartet (etwa eine Neuinstallation über ein Profil
+          // mit Freigabe), schreibt er nichts automatisch in die Doku — nur Vorschläge.
+          const auto = new Set(agent.approval_pending_at ? [] : rules.rows.map((r) => r.field_name));
           for (const sgt of list) {
             // Der Spaltenname kommt aus der festen Liste in device-match.js, nie aus dem Body —
             // deshalb darf er unten in den SQL-Text. Alles andere wird hier abgewiesen.
@@ -1124,8 +1160,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       );
       metrics.inc("agent_heartbeats_total");
       // Kap. 73: der erste Heartbeat im Dienstmodus ist der Moment, in dem ein Agent Befehle
-      // annehmen kann — genau dann laufen die Onboarding-Jobs seines Kunden, einmal.
-      if (b.serviceMode === true && !agent.onboarded_at) {
+      // annehmen kann — genau dann laufen die Onboarding-Jobs seines Kunden, einmal. Nur für
+      // AKTIVE Agenten (P0-5): ein Agent, der auf Freigabe wartet (oder in Quarantäne steht),
+      // bekommt Skripte und geheime Parameter der Onboarding-Jobs erst nach der Freigabe — beim
+      // ersten Heartbeat danach, weil onboarded_at bis dahin leer bleibt.
+      if (b.serviceMode === true && !agent.onboarded_at && agent.status === "active") {
         const first = await pool.query(
           `UPDATE rmm_agents SET onboarded_at = now() WHERE id = $1 AND onboarded_at IS NULL RETURNING id`, [agent.id]);
         if (first.rowCount > 0) {
@@ -1146,10 +1185,19 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       }
 
       // AP-2: der Notaus meldet sich als Quarantäne. Für den Agenten ist das dasselbe Verhalten
-      // (er pollt gar nicht erst, AgentService.cs:79) und dieselbe Anzeige im Symbol — und
+      // (er pollt gar nicht erst, AgentService.cs:144) und dieselbe Anzeige im Symbol — und
       // genau das ist gewollt: ein Agent muss nicht unterscheiden können, WARUM er gerade nichts
       // ausführen soll.
-      const halted = !(await commandsAllowed(agent));
+      // P1-2 (Szenario 15): AUSSER es wartet ein PROCESS_KILL/PROCESS_LIST für ihn — dann meldet
+      // der Heartbeat keine Quarantäne, der Agent fragt ab und bekommt genau diese Befehle
+      // (lib/command-guard.js, ALWAYS_DELIVER). Sonst hielte der Notaus das Gegenmittel gegen ein
+      // Amok-Skript an. Die Stufe „nur Skripte" hält den Agenten nicht an, sie filtert.
+      const halt = await commandGuard.haltState(pool, agent);
+      const halted = halt.all;
+      const killWaiting = halted && agent.status === "active" && (await pool.query(
+        `SELECT 1 FROM rmm_commands WHERE agent_id = $1 AND status IN ('queued', 'delivered') AND expires_at >= now()
+            AND type = ANY($2::text[]) LIMIT 1`, [agent.id, commandGuard.ALWAYS_DELIVER])).rows.length > 0;
+      const pendingApproval = Boolean(agent.approval_pending_at);
 
       // AP-6: Rotation. ZWEI Anlässe (Befund A2, Review 1):
       //
@@ -1270,15 +1318,25 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         // process_running). Der Agent meldet sie mit den Messwerten.
         // Seit 2.6 dazu: Proben aus den Checks (Ereignisanzeige, Ping, Port, HTTP, Zertifikat) und
         // die SNMP-Ziele, die dieser Agent abfragen soll (agent-extras.js).
-        watch: { ...(await watchListFor(agent.customer_id)), ...(await agentExtras.watchExtras(pool, agent)) },
+        // P0-5: ein Agent, der auf Freigabe wartet, bekommt nichts davon — die SNMP-Ziele tragen
+        // entschlüsselte Communities, die Prüfziele verraten die Umgebung des Kunden.
+        // Review: auch ein von Hand in Quarantäne gestellter Agent bekommt keine SNMP-Communities.
+        watch: pendingApproval
+          ? { services: [], processes: [], probes: [], snmp: [] }
+          : agent.status === "quarantined"
+            ? { ...(await watchListFor(agent.customer_id)), ...(await agentExtras.watchExtras(pool, agent)), snmp: [] }
+            : { ...(await watchListFor(agent.customer_id)), ...(await agentExtras.watchExtras(pool, agent)) },
         // Kap. 96: Selbstupdate-Angebot (signiertes Manifest). Der Agent entscheidet selbst, ob er
         // ihm traut — Signatur, Prüfsumme, Authenticode.
-        agentUpdate: await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
+        // Review M2: im Notaus („alles") kein Selbstupdate-Angebot.
+        agentUpdate: halted ? null : await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
           .catch((err) => { console.error("Update-Angebot:", err.message); return null; }),
-        quarantined: agent.status === "quarantined" || halted,
+        quarantined: agent.status === "quarantined" || (halted && !killWaiting),
         commandsHalted: halted,
+        scriptsHalted: halt.scripts,
+        ...(pendingApproval ? { pendingApproval: true } : {}),
         rotate,
-        update,
+        update: halted ? null : update,
         // P1-5 (vorbereitet für Agent 2.7, P1-8): Serverzeit, damit der Agent Ablaufzeiten von
         // Befehlen mit dem Versatz zu seiner eigenen Uhr vergleichen kann.
         serverTime: new Date().toISOString(),
@@ -1374,11 +1432,15 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // Wartezeit, sonst fragt ein Agent bis zu seinem nächsten Heartbeat im Kreis (Review
       // 2026-09-23, Befund 1). Vor dem Ablaufen, damit ein angehaltener Kunde seine Warteschlange
       // behält — wird der Schalter in zehn Minuten zurückgelegt, sollen die Befehle noch da sein.
-      if (agent.status === "quarantined" || !(await commandsAllowed(agent))) {
+      // P1-2: der Notaus („alles") lässt PROCESS_LIST/PROCESS_KILL durch, die Stufe „nur Skripte"
+      // hält Skripte und Automatik zurück, der Vorlauf eines Massen-Neustarts (not_before) wartet —
+      // alles als Bedingung im Zustell-UPDATE (lib/command-guard.js).
+      if (agent.status === "quarantined") {
         const hold = Math.min(LONG_POLL_MAX_SECONDS, Math.max(0, parseInt(req.query.wait, 10) || 0));
         if (hold > 0) await new Promise((r) => setTimeout(r, hold * 1000));
         return res.json({ commands: [] });
       }
+      const filter = commandGuard.deliverableSql(await commandGuard.haltState(pool, agent), 3);
       await pool.query(POLL_EXPIRE_SQL[0], [agent.id]);
       await pool.query(POLL_EXPIRE_SQL[1], [agent.id, String(commandState.RUNNING_GRACE_MINUTES)]);
       // Long-Poll (wait > 0): nur NEUE Befehle zählen als "es gibt etwas". Bereits zugestellte
@@ -1392,8 +1454,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         `UPDATE rmm_commands SET status = 'delivered', delivered_at = now()
           WHERE agent_id = $1 AND expires_at >= now()
             AND (status = 'queued' OR (status = 'delivered' AND ($2::boolean OR delivered_at < now() - interval '2 minutes')))
+            AND ${filter.sql}
           RETURNING id, type, params, expires_at, script_version_id, secret_params, customer_id`,
-        [agent.id, wait === 0]
+        [agent.id, wait === 0, ...filter.params]
       );
       let { rows } = await deliver();
 
