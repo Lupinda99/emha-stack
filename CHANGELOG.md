@@ -46,6 +46,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   ihrem Umfang, eigene Rollen nur lesende Standardrechte (`read: true`) — ohne das verlöre jeder
   Nicht-Admin z. B. das Lesen in know. go: Mailing-Empfänger ansehen braucht `go.statistiken`. Neues enges Geheimnis
   `PERMS_READ_SECRET` (nur settings + pass, öffnet nur `GET /api/internal/permissions`).
+- **doku** Betriebsfestigkeit RMM (Tiefen-Audit A8, P0-2/P1-5/P1-7): Schonfrist nach Ausfall,
+  Neustart oder Restore — Offline-Zeiten zählen ab dem Wiederanlauf, kein Alarmsturm. Erkennung
+  „Agent-Eingang gestört" (Zertifikat, Netz) mit EINER Meldung an die kundenübergreifenden
+  Alarmregeln statt Offline-Alarmen je Gerät. Sammelalarm „Standort offline" (Stromausfall beim
+  Kunden) statt eines Alarms und Tickets je Server. Check-Typ `clock_skew` („Uhrzeit weicht ab",
+  in beiden Grundschutz-Vorlagen), Uhrzeit-Hinweis in der Geräteakte, `serverTime` im Heartbeat.
+  Wiederanlauf nach Restore: Liste der seitdem stillen Agenten und der abgewiesenen Credentials,
+  „Neu registrieren über MeshCentral" mit Einmal-Token je Kunde (RMM → Agent-Lebenszyklus).
+  Runbook `docs/betrieb/wiederanlauf.md`. Migration `041_rmm_resilienz.sql` (additiv).
 - **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
   Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
   `TICKETS_ALERTS_SECRET`, neu in `.env`). Ein offenes Ticket je Alarm (Quelle + externe ID),
@@ -215,6 +224,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   go-Einstellungen sowie fremde Einmal-Links/Freigaben verwalten sind vergebbare Rechte (ohne
   Rolle weiter aus). runbooks/emergency/status: Kunden im Kundenstamm anlegen/umbenennen/
   deaktivieren braucht zusätzlich die Kundenstamm-Rechte (runbooks: deaktivieren vorher für jeden).
+- **doku** Agent-API speichert die korrigierte Sammelzeit (collectedAt + agenttypische
+  Uhr-Abweichung, A8 P1-5): ein Agent mit nachgehender Uhr stand bisher still auf „unbekannt";
+  nachgereichte Pakete aus seiner Warteschlange urteilen nicht als frisch.
 - **doku/RMM** Die Alerts-Kachel und die Alarmzahlen der Kundentabelle der RMM-Übersicht führen in die
   Alarm-Arbeitsliste; die Übersicht zeigt nur noch die zehn wichtigsten Alarme mit „Alle anzeigen“.
   Alarm-Benachrichtigungen verlinken auf den einzelnen Alarm. Die Massenaktion kann Skripte aus

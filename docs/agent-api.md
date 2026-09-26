@@ -162,6 +162,7 @@ geprüft. Dieser Text hier erklärt das Warum; die YAML sagt das Was.
 | 1.0 | 2026-09-16 | Collector 1.1 | `enroll`, `metrics`, `inventory` | — |
 | 1.1 | 2026-09-16 | Collector 1.2 | `enroll` trägt zusätzlich `os`, `deviceType`, `ipAddress`, `macAddress` | additiv |
 | 1.2 | 2026-09-16 | Agent 2.0 | `heartbeat`, `GET commands`, `POST commands/{id}/result`; `inventory`-Antwort trägt `suggestions` | additiv |
+| 1.2 | 2026-09-26 | — | `heartbeat`-Antwort trägt `serverTime` (ISO 8601, Serveruhr) für Ablaufvergleiche ab Agent 2.7 | additiv |
 
 Regel: additive Felder brechen keinen alten Agenten (Collector 1.x ignoriert `suggestions` und
 kennt `heartbeat` nicht — er läuft weiter wie bisher). Eine Änderung, die ein Feld umdeutet oder
