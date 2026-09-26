@@ -202,6 +202,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Zielgruppe. Kundenkapitel siezen und lassen sich drucken. Jedes Kontomenü bekommt den Eintrag
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
+UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
+- **doku** Reiter „Benutzer“: ohne verbundenen Microsoft-365-Tenant ein dezenter Hinweis
+  „Microsoft 365 verbinden — in den Einstellungen“ (Link auf settings), nur für Nutzer mit dem
+  Recht `doku.m365`. „Lizenzen & Verträge“ bleibt ohne Tenant weiterhin leer.
+- **status** Wartungsfenster-Formular: Zeitzone bei jedem wöchentlichen Fenster sichtbar
+  („Europe/Berlin“ bzw. „UTC“ für Altbestand); Altbestand ohne gesetzte Zeitzone bekommt den
+  Knopf „Auf Ortszeit umstellen“ (`POST /api/maintenance/:id/localize`, Wochentag/Uhrzeit/Dauer
+  bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
+
 ### Geändert
 - **tickets/settings** Abrechnungslauf nimmt beim Festschreiben den Abrechnungsstamm des Kunden in
   den Beleg: DATEV-Debitor = DATEV-Konto bzw. Debitorennummer (unpassend → Fehler statt
@@ -640,6 +649,18 @@ Tiefen-Audit A7 (kleine Apps, Dashboard, Shell), Paket `kleine-bugs`:
   abgebrochener Download verbrauchte den Link) — beide behoben (Reservierung atomar mit der
   Prüfung, Freigabe bei Verbindungsabbruch). Freigabe-Cookies (`grants`) wurden nie aufgeräumt und
   blieben nach einem Passwortwechsel/Sperren bis zu 6 Stunden gültig.
+
+UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
+- Fehlendes Firmen-/Kundenlogo antwortet mit 204 statt 404 (`/api/branding/company-logo`,
+  `/api/branding/customer-logo/:id` — `lib/stack-branding.js` in customers/doku/tickets/know/
+  lookup/status/runbooks/emergency/portal — sowie portal `/logo/it` und `/logo/kunde`): kein
+  Logo ist der Normalfall, kein Fehler, und 404 erzeugte bei jedem Laden unnötigen Konsolen-Lärm.
+- **shared/assistant-widget.js** fragt per OPTIONS nur noch nach, wenn die Seite es per
+  `<meta name="stack-assistant" content="on">` selbst ankündigt (bisher nur doku und tickets, die
+  einzigen mit echtem `POST /api/assistant/interpret`) — vorher erzeugte die Sonde auf jeder
+  anderen Seite ohne Assistant-Backend einen Konsolen-404.
+- **tickets** `public/styles.css`: doppelte `.th-sort`/`.select-cell`/`.bulk-bar`-Regeln entfernt,
+  die seit 2026-09-26 zentral in `shared/tokens.css` stehen.
 
 
 ## [v2026.09] — 2026-09-24
