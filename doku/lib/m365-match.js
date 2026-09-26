@@ -57,6 +57,14 @@ function licenseDiff(sub, lic) {
   return diff;
 }
 
+// Stand der Lizenz beim Vorschlag: „Übernehmen“ schreibt nur, wenn die Felder noch so aussehen —
+// sonst hat jemand inzwischen von Hand gepflegt, und der Vorschlag ist überholt.
+function beforeOf(lic, diff) {
+  const out = {};
+  for (const k of Object.keys(diff)) out[k] = s(lic[k]);
+  return out;
+}
+
 function describeDiff(lic, diff) {
   const parts = [];
   if (diff.lizenz !== undefined) parts.push(`Lizenz: „${s(lic.lizenz) || "leer"}“ → „${diff.lizenz}“`);
@@ -140,7 +148,7 @@ function computeSuggestions({ users = [], subs = [], itUsers = [], licenses = []
         licenseId: lic.id,
         title: `Lizenz aktualisieren: ${want.produkt}`,
         detail: describeDiff(lic, diff),
-        proposed: diff,
+        proposed: { ...diff, before: beforeOf(lic, diff) },
         fingerprint: `${sub.sku_id}:${lic.id}:${JSON.stringify(diff)}`,
       });
       continue;
@@ -155,7 +163,7 @@ function computeSuggestions({ users = [], subs = [], itUsers = [], licenses = []
         licenseId: same.id,
         title: `Lizenz verknüpfen: ${want.produkt}`,
         detail: `Der Lizenzeintrag „${s(same.produkt)}“ wird mit Microsoft 365 verknüpft${Object.keys(diff).length ? `; ${describeDiff(same, diff)}` : ""}.`,
-        proposed: { link: true, ...diff },
+        proposed: { link: true, ...diff, before: beforeOf(same, diff) },
         fingerprint: `${sub.sku_id}:${same.id}:link:${JSON.stringify(diff)}`,
       });
       continue;

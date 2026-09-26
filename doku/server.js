@@ -7329,6 +7329,26 @@ require("./deadline-reminder-routes").register(app, { pool, logAudit, currentUse
       const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === urlSegment);
       return insertRecordRow(req, rt, customerId, await customerNameOf(customerId), body, currentUser(req), detail);
     },
+    // Ändern auf demselben Weg wie PATCH /api/<typ>/:id: nur Felder des Datensatztyps (nie das
+    // verschlüsselte), Datumsfelder über dateFieldValue, derselbe Verlaufseintrag "updated".
+    updateRecord: async (req, urlSegment, id, fields, detail) => {
+      const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === urlSegment);
+      const existing = (await pool.query(`SELECT * FROM ${rt.table} WHERE id = $1`, [id])).rows[0];
+      if (!existing) return null;
+      const keys = Object.keys(fields).filter((f) => rt.fields.includes(f) && f !== rt.encryptedField);
+      if (!keys.length) return existing;
+      const values = keys.map((f) => (rt.dateFields.includes(f) ? dateFieldValue(f, fields[f], DATE_FIELD_LABELS[f]) : String(fields[f] ?? "").trim()));
+      const { rows } = await pool.query(
+        `UPDATE ${rt.table} SET ${keys.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${keys.length + 1} RETURNING *`,
+        [...values, id]
+      );
+      await logAudit(pool, {
+        customerId: existing.customer_id, customerName: await customerNameOf(existing.customer_id),
+        entityType: rt.entityType, entityName: rows[0][rt.nameField] || rt.entityLabel,
+        action: "updated", detail, actor: currentUser(req),
+      });
+      return rows[0];
+    },
   });
   m365Sync.start();
 }

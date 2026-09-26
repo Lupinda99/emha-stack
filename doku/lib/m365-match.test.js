@@ -67,7 +67,7 @@ test("Lizenzen: neu, gleichnamig verknüpfen, verknüpft mit Abweichung, frei/ge
   const same = { id: 5, produkt: "M365", lizenz: licenseText(sub({})), ablaufdatum: "2026-11-01" };
   assert.equal(computeSuggestions({ subs: [sub({ license_id: 5 })], licenses: [same] }).length, 0, "nichts zu tun");
   out = computeSuggestions({ subs: [sub({ license_id: 5, enabled_units: 15 })], licenses: [same] });
-  assert.deepEqual(out[0].proposed, { lizenz: "Microsoft 365 · 15 Lizenzen" });
+  assert.deepEqual(out[0].proposed, { lizenz: "Microsoft 365 · 15 Lizenzen", before: { lizenz: licenseText(sub({})) } });
   // Kein Datum von Microsoft → ein von Hand gepflegtes Datum bleibt.
   out = computeSuggestions({ subs: [sub({ license_id: 5, next_lifecycle_at: null })], licenses: [same] });
   assert.equal(out.length, 0);

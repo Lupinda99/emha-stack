@@ -14,7 +14,7 @@ const { pickProposed } = require("./lib/m365-match");
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, sync, settings, createRecord }) {
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, sync, settings, createRecord, updateRecord }) {
   const idOf = (v) => (/^\d{1,9}$/.test(String(v || "")) ? Number(v) : null);
 
   async function liveCustomer(id) {
@@ -103,84 +103,97 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     res.json(result);
   });
 
-  async function loadPending(id) {
-    const r = await pool.query(`SELECT * FROM m365_suggestions WHERE id = $1`, [id]);
+  // Einen offenen Vorschlag atomar für sich beanspruchen (Sicherheitsreview 2026-09-26): zwei
+  // gleichzeitige Klicks dürfen nicht zweimal anlegen. Wer das UPDATE nicht gewinnt, bekommt 404.
+  async function claim(id, status, actor) {
+    const r = await pool.query(
+      `UPDATE m365_suggestions SET status = $2, reviewed_at = now(), reviewed_by = $3
+        WHERE id = $1 AND status = 'pending' RETURNING *`,
+      [id, status, actor]
+    );
     return r.rows[0] || null;
   }
 
-  async function markSuggestion(id, status, actor) {
-    await pool.query(`UPDATE m365_suggestions SET status = $2, reviewed_at = now(), reviewed_by = $3 WHERE id = $1`, [id, status, actor]);
+  async function setStatus(id, status, actor) {
+    await pool.query(
+      `UPDATE m365_suggestions SET status = $2, reviewed_at = CASE WHEN $2 = 'pending' THEN NULL ELSE now() END, reviewed_by = $3 WHERE id = $1`,
+      [id, status, actor]
+    );
   }
 
-  // Übernehmen: prüft vor dem Schreiben, ob die Lage noch dieselbe ist (sonst 409 und der Vorschlag
-  // gilt als überholt) — ein Vorschlag von gestern darf keinen heute schon verknüpften Benutzer doppeln.
+  // Übernehmen: erst beanspruchen, dann prüfen, ob die Lage noch dieselbe ist (sonst 409, der
+  // Vorschlag gilt als überholt), dann schreiben. Scheitert das Schreiben, ist er wieder offen.
   app.post("/api/m365/suggestions/:id/accept", async (req, res) => {
     if (!requirePermission(req, res, "doku.m365")) return;
     const id = idOf(req.params.id);
     if (!id) return res.status(400).json({ error: "Ungültige ID" });
-    const s = await loadPending(id);
-    if (!s || s.status !== "pending") return res.status(404).json({ error: "Dieser Vorschlag ist nicht mehr offen." });
-    const customer = await liveCustomer(s.customer_id);
-    if (!customer) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const actor = currentUser(req);
+    const s = await claim(id, "accepted", actor);
+    if (!s) return res.status(404).json({ error: "Dieser Vorschlag ist nicht mehr offen." });
     const stale = async (msg) => {
-      await markSuggestion(id, "superseded", actor);
+      await setStatus(id, "superseded", actor);
       return res.status(409).json({ error: msg });
     };
-    const proposed = s.proposed || {};
     let result = {};
-
-    if (s.kind === "benutzer_neu") {
-      const u = (await pool.query(`SELECT id, it_user_id, removed_in_tenant_at FROM m365_users WHERE id = $1`, [s.m365_user_id])).rows[0];
-      if (!u || u.it_user_id || u.removed_in_tenant_at) return stale("Der Benutzer ist inzwischen verknüpft oder im Tenant entfernt.");
-      const item = await createRecord(req, "users", s.customer_id, pickProposed("it_users", proposed), "aus Microsoft 365 übernommen");
-      await pool.query(`UPDATE m365_users SET it_user_id = $2 WHERE id = $1`, [u.id, item.id]);
-      result = { itUserId: item.id };
-    } else if (s.kind === "benutzer_verknuepfen") {
-      const it = (await pool.query(`SELECT id FROM it_users WHERE id = $1 AND customer_id = $2`, [s.it_user_id, s.customer_id])).rows[0];
-      const taken = (await pool.query(`SELECT 1 FROM m365_users WHERE it_user_id = $1 AND id <> $2`, [s.it_user_id, s.m365_user_id])).rows.length;
-      const u = (await pool.query(`SELECT id, it_user_id FROM m365_users WHERE id = $1`, [s.m365_user_id])).rows[0];
-      if (!it || taken || !u || u.it_user_id) return stale("Benutzer oder Konto sind inzwischen anders verknüpft.");
-      await pool.query(`UPDATE m365_users SET it_user_id = $2 WHERE id = $1`, [u.id, it.id]);
-      await logAudit(pool, { customerId: s.customer_id, customerName: customer.name, entityType: "it_user", entityName: s.title, action: "updated", detail: "mit Microsoft 365 verknüpft", actor });
-      result = { itUserId: it.id };
-    } else if (s.kind === "benutzer_offboarding") {
-      // Schreibt nichts: der Techniker arbeitet die Offboarding-Checkliste am Benutzer ab.
-      result = { itUserId: s.it_user_id };
-    } else if (s.kind === "lizenz_neu") {
-      const sub = (await pool.query(`SELECT id, license_id FROM m365_subscriptions WHERE id = $1`, [s.m365_subscription_id])).rows[0];
-      if (!sub || sub.license_id) return stale("Das Abonnement ist inzwischen verknüpft.");
-      const body = pickProposed("licenses", proposed);
-      if (body.ablaufdatum && !DATE_RE.test(body.ablaufdatum)) body.ablaufdatum = "";
-      const item = await createRecord(req, "licenses", s.customer_id, body, "aus Microsoft 365 übernommen");
-      await pool.query(`UPDATE m365_subscriptions SET license_id = $2 WHERE id = $1`, [sub.id, item.id]);
-      result = { licenseId: item.id };
-    } else if (s.kind === "lizenz_aenderung") {
-      const lic = (await pool.query(`SELECT id, produkt FROM licenses WHERE id = $1 AND customer_id = $2`, [s.license_id, s.customer_id])).rows[0];
-      const sub = (await pool.query(`SELECT id, license_id FROM m365_subscriptions WHERE id = $1`, [s.m365_subscription_id])).rows[0];
-      if (!lic || !sub || (sub.license_id && sub.license_id !== lic.id)) return stale("Lizenz oder Abonnement sind inzwischen anders verknüpft.");
-      const fields = pickProposed("licenses", proposed);
-      delete fields.produkt;
-      delete fields.sonstiges;
-      if (fields.ablaufdatum !== undefined && !DATE_RE.test(fields.ablaufdatum)) delete fields.ablaufdatum;
-      const keys = Object.keys(fields);
-      if (keys.length) {
-        await pool.query(
-          `UPDATE licenses SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(", ")} WHERE id = $1`,
-          [lic.id, ...keys.map((k) => fields[k])]
-        );
+    try {
+      const customer = await liveCustomer(s.customer_id);
+      if (!customer) {
+        await setStatus(id, "pending", "");
+        return res.status(404).json({ error: "Kunde nicht gefunden" });
       }
-      if (proposed.link === true && !sub.license_id) await pool.query(`UPDATE m365_subscriptions SET license_id = $2 WHERE id = $1`, [sub.id, lic.id]);
-      await logAudit(pool, {
-        customerId: s.customer_id, customerName: customer.name, entityType: "license", entityName: lic.produkt || "Lizenz",
-        action: "updated", detail: `aus Microsoft 365: ${[proposed.link ? "verknüpft" : "", ...keys].filter(Boolean).join(", ")}`, actor,
-      });
-      result = { licenseId: lic.id };
-    } else {
-      return res.status(400).json({ error: "Unbekannte Art." });
+      const proposed = s.proposed || {};
+
+      if (s.kind === "benutzer_neu") {
+        const u = (await pool.query(`SELECT id, it_user_id, removed_in_tenant_at FROM m365_users WHERE id = $1`, [s.m365_user_id])).rows[0];
+        if (!u || u.it_user_id || u.removed_in_tenant_at) return stale("Der Benutzer ist inzwischen verknüpft oder im Tenant entfernt.");
+        const item = await createRecord(req, "users", s.customer_id, pickProposed("it_users", proposed), "aus Microsoft 365 übernommen");
+        await pool.query(`UPDATE m365_users SET it_user_id = $2 WHERE id = $1`, [u.id, item.id]);
+        result = { itUserId: item.id };
+      } else if (s.kind === "benutzer_verknuepfen") {
+        const it = (await pool.query(`SELECT id FROM it_users WHERE id = $1 AND customer_id = $2`, [s.it_user_id, s.customer_id])).rows[0];
+        const taken = (await pool.query(`SELECT 1 FROM m365_users WHERE it_user_id = $1 AND id <> $2`, [s.it_user_id, s.m365_user_id])).rows.length;
+        const u = (await pool.query(`SELECT id, it_user_id FROM m365_users WHERE id = $1`, [s.m365_user_id])).rows[0];
+        if (!it || taken || !u || u.it_user_id) return stale("Benutzer oder Konto sind inzwischen anders verknüpft.");
+        await pool.query(`UPDATE m365_users SET it_user_id = $2 WHERE id = $1 AND it_user_id IS NULL`, [u.id, it.id]);
+        await logAudit(pool, { customerId: s.customer_id, customerName: customer.name, entityType: "it_user", entityName: s.title, action: "updated", detail: "mit Microsoft 365 verknüpft", actor });
+        result = { itUserId: it.id };
+      } else if (s.kind === "benutzer_offboarding") {
+        // Schreibt nichts: der Techniker arbeitet die Offboarding-Checkliste am Benutzer ab.
+        result = { itUserId: s.it_user_id };
+      } else if (s.kind === "lizenz_neu") {
+        const sub = (await pool.query(`SELECT id, license_id FROM m365_subscriptions WHERE id = $1`, [s.m365_subscription_id])).rows[0];
+        if (!sub || sub.license_id) return stale("Das Abonnement ist inzwischen verknüpft.");
+        const body = pickProposed("licenses", proposed);
+        if (body.ablaufdatum && !DATE_RE.test(body.ablaufdatum)) body.ablaufdatum = "";
+        const item = await createRecord(req, "licenses", s.customer_id, body, "aus Microsoft 365 übernommen");
+        await pool.query(`UPDATE m365_subscriptions SET license_id = $2 WHERE id = $1`, [sub.id, item.id]);
+        result = { licenseId: item.id };
+      } else if (s.kind === "lizenz_aenderung") {
+        const lic = (await pool.query(`SELECT * FROM licenses WHERE id = $1 AND customer_id = $2`, [s.license_id, s.customer_id])).rows[0];
+        const sub = (await pool.query(`SELECT id, license_id FROM m365_subscriptions WHERE id = $1`, [s.m365_subscription_id])).rows[0];
+        if (!lic || !sub || (sub.license_id && sub.license_id !== lic.id)) return stale("Lizenz oder Abonnement sind inzwischen anders verknüpft.");
+        // Nur schreiben, wenn die Felder noch so aussehen wie beim Vorschlag — sonst hat jemand
+        // inzwischen von Hand gepflegt, und das gewinnt.
+        const before = proposed.before && typeof proposed.before === "object" ? proposed.before : {};
+        const changed = Object.keys(before).filter((k) => String(lic[k] ?? "").trim() !== String(before[k] ?? "").trim());
+        if (changed.length) return stale("Die Lizenz wurde seit dem Vorschlag geändert. Der nächste Abgleich schlägt, falls nötig, neu vor.");
+        const fields = pickProposed("licenses", proposed);
+        delete fields.produkt;
+        delete fields.sonstiges;
+        if (fields.ablaufdatum !== undefined && !DATE_RE.test(fields.ablaufdatum)) delete fields.ablaufdatum;
+        if (Object.keys(fields).length) await updateRecord(req, "licenses", lic.id, fields, "aus Microsoft 365 übernommen");
+        if (proposed.link === true) await pool.query(`UPDATE m365_subscriptions SET license_id = $2 WHERE id = $1 AND license_id IS NULL`, [sub.id, lic.id]);
+        result = { licenseId: lic.id };
+      } else {
+        await setStatus(id, "pending", "");
+        return res.status(400).json({ error: "Unbekannte Art." });
+      }
+    } catch (err) {
+      await setStatus(id, "pending", "").catch(() => {});
+      if (err && err.status === 400) return res.status(400).json({ error: err.message });
+      throw err;
     }
-    await markSuggestion(id, "accepted", actor);
-    await logAudit(pool, { customerId: s.customer_id, customerName: customer.name, entityType: "m365", entityName: s.title, action: "m365-accepted", detail: s.kind, actor });
+    await logAudit(pool, { customerId: s.customer_id, entityType: "m365", entityName: s.title, action: "m365-accepted", detail: s.kind, actor });
     res.json({ ok: true, kind: s.kind, ...result });
   });
 
@@ -188,10 +201,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!requirePermission(req, res, "doku.m365")) return;
     const id = idOf(req.params.id);
     if (!id) return res.status(400).json({ error: "Ungültige ID" });
-    const s = await loadPending(id);
-    if (!s || s.status !== "pending") return res.status(404).json({ error: "Dieser Vorschlag ist nicht mehr offen." });
     const actor = currentUser(req);
-    await markSuggestion(id, "ignored", actor);
+    const s = await claim(id, "ignored", actor);
+    if (!s) return res.status(404).json({ error: "Dieser Vorschlag ist nicht mehr offen." });
     await logAudit(pool, { customerId: s.customer_id, entityType: "m365", entityName: s.title, action: "m365-ignored", detail: s.kind, actor });
     res.json({ ok: true });
   });

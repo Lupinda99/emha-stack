@@ -134,16 +134,15 @@ async function applySnapshot(client, { tenantRowId, customerId, snap }) {
 
 // Vorschläge neu rechnen und abgleichen. Liefert die Zahl NEU angelegter Vorschläge.
 async function refreshSuggestions(client, { tenantRowId, customerId }) {
-  const [users, subs, itUsers, licenses] = await Promise.all([
-    client.query(
-      `SELECT u.*, (SELECT count(*)::int FROM m365_user_licenses ul WHERE ul.user_row_id = u.id) AS sku_count
-         FROM m365_users u WHERE u.tenant_row_id = $1`,
-      [tenantRowId]
-    ),
-    client.query(`SELECT * FROM m365_subscriptions WHERE tenant_row_id = $1`, [tenantRowId]),
-    client.query(`SELECT id, benutzer, email FROM it_users WHERE customer_id = $1`, [customerId]),
-    client.query(`SELECT id, produkt, lizenz, ablaufdatum FROM licenses WHERE customer_id = $1`, [customerId]),
-  ]);
+  // Nacheinander: ein Client (Transaktion) verträgt keine parallelen Abfragen.
+  const users = await client.query(
+    `SELECT u.*, (SELECT count(*)::int FROM m365_user_licenses ul WHERE ul.user_row_id = u.id) AS sku_count
+       FROM m365_users u WHERE u.tenant_row_id = $1`,
+    [tenantRowId]
+  );
+  const subs = await client.query(`SELECT * FROM m365_subscriptions WHERE tenant_row_id = $1`, [tenantRowId]);
+  const itUsers = await client.query(`SELECT id, benutzer, email FROM it_users WHERE customer_id = $1`, [customerId]);
+  const licenses = await client.query(`SELECT id, produkt, lizenz, ablaufdatum FROM licenses WHERE customer_id = $1`, [customerId]);
   const found = computeSuggestions({ users: users.rows, subs: subs.rows, itUsers: itUsers.rows, licenses: licenses.rows });
   const keys = new Set(found.map((x) => `${x.kind}|${x.fingerprint}`));
 

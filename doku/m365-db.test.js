@@ -78,6 +78,14 @@ if (!enabled) {
         );
         return rows[0];
       },
+      updateRecord: async (_req, _seg, id, fields) => {
+        const keys = Object.keys(fields);
+        const { rows } = await pool.query(
+          `UPDATE licenses SET ${keys.map((k, i) => `${k} = $${i + 1}`).join(", ")} WHERE id = $${keys.length + 1} RETURNING *`,
+          [...keys.map((k) => fields[k]), id]
+        );
+        return rows[0];
+      },
     });
     assetsRoutes.register(app, {
       pool, logAudit, currentUser: () => "tester", isAdminReq: () => true, customerNameOf: async () => "",
@@ -206,6 +214,25 @@ if (!enabled) {
     const off = (await q(`SELECT id FROM m365_suggestions WHERE status = 'pending' AND kind = 'benutzer_offboarding'`))[0];
     const a = await call("POST", `/api/m365/suggestions/${off.id}/accept`);
     assert.equal(a.body.itUserId, ids.ben);
+  });
+
+  test("Übernehmen atomar; Lizenz nur, wenn sie seit dem Vorschlag unverändert ist", async () => {
+    const pend = (await q(`SELECT id FROM m365_suggestions WHERE status = 'pending' AND kind = 'lizenz_aenderung' AND fingerprint LIKE 'sku-spb:%'`))[0];
+    assert.ok(pend, "Mengenänderung 5 → 6 liegt vor");
+    const licId = (await q(`SELECT license_id FROM m365_subscriptions WHERE sku_id = 'sku-spb' AND tenant_row_id = (SELECT id FROM m365_tenants WHERE tenant_id = $1)`, [T1]))[0].license_id;
+    await db.pool.query(`UPDATE licenses SET lizenz = 'von Hand gepflegt' WHERE id = $1`, [licId]);
+    const r = await call("POST", `/api/m365/suggestions/${pend.id}/accept`);
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /seit dem Vorschlag geändert/);
+    assert.equal((await q(`SELECT lizenz FROM licenses WHERE id = $1`, [licId]))[0].lizenz, "von Hand gepflegt", "Handpflege gewinnt");
+    assert.equal((await q(`SELECT status FROM m365_suggestions WHERE id = $1`, [pend.id]))[0].status, "superseded");
+
+    await call("POST", `/api/customers/${ids.kunde}/m365/sync`);
+    const neu = (await q(`SELECT id FROM m365_suggestions WHERE status = 'pending' AND kind = 'lizenz_aenderung' AND fingerprint LIKE 'sku-spb:%'`))[0];
+    assert.ok(neu, "der nächste Abgleich schlägt neu vor");
+    const [a, b] = await Promise.all([call("POST", `/api/m365/suggestions/${neu.id}/accept`), call("POST", `/api/m365/suggestions/${neu.id}/accept`)]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 404], "nur ein Klick gewinnt");
+    assert.equal((await q(`SELECT lizenz FROM licenses WHERE id = $1`, [licId]))[0].lizenz, "Microsoft 365 · 6 Lizenzen");
   });
 
   test("Fehler je Tenant sichtbar, Lauf protokolliert; Fristen enthalten Verlängerungen (Art m365)", async () => {
