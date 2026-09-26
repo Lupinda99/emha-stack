@@ -290,12 +290,14 @@ if (!enabled) {
   test("Registrierung: passt ein neuer Agent zu einem Gerät mit aktivem Agenten, bleibt er offen (Konflikt)", async () => {
     rateLimit._reset();
     const c = await customer();
-    const d = await device(c, { serial: "SER-4711" });
+    // Starkes Signal AD-Konto statt Seriennummer: seit P0-5 (Migration 042) verknüpft die
+    // Seriennummer allein nie mehr automatisch — sie steht auf dem Aufkleber.
+    const d = (await q(`INSERT INTO general_devices (customer_id, name, ad_object_guid) VALUES ($1, 'AD-PC', 'AD-4711') RETURNING id`, [c])).rows[0].id;
     const token = agentApi.newToken();
     await q(`INSERT INTO rmm_enrollment_profiles (customer_id, name, token_hash) VALUES ($1, 'p', $2)`, [c, agentApi.sha256(token)]);
-    const first = await (await json("POST", "/api/agent/v1/enroll", token, { hostname: "ALT", machineGuid: "g-alt", smbiosUuid: "u-alt", serialNumber: "SER-4711" })).json();
+    const first = await (await json("POST", "/api/agent/v1/enroll", token, { hostname: "ALT", machineGuid: "g-alt", smbiosUuid: "u-alt", adObjectGuid: "AD-4711" })).json();
     assert.equal(first.deviceLinked, true);
-    const second = await (await json("POST", "/api/agent/v1/enroll", token, { hostname: "NEU", machineGuid: "g-neu", smbiosUuid: "u-neu", serialNumber: "SER-4711" })).json();
+    const second = await (await json("POST", "/api/agent/v1/enroll", token, { hostname: "NEU", machineGuid: "g-neu", smbiosUuid: "u-neu", adObjectGuid: "AD-4711" })).json();
     assert.equal(second.deviceLinked, false);
     const row = (await q(`SELECT general_device_id, link_conflict_device_id FROM rmm_agents WHERE id = $1`, [second.agentId])).rows[0];
     assert.equal(row.general_device_id, null);
