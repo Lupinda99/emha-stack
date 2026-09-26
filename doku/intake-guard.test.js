@@ -320,3 +320,17 @@ test("status(): Schonfrist, letzte Unterbrechung und stille Standorte für die O
   assert.equal(s.lastOutage.from, at(0).toISOString());
   assert.equal(guard.status(state, { now: at(124) }).graceUntil, null);
 });
+
+// --- Re-Audit R1, N5: darf das Gesundheits-Tor der Patch-Engine urteilen? -----------------------
+test("judgeHold: vor der ersten Bewertung, bei Eingangslücke und in der Schonfrist nicht", () => {
+  const start = new Date("2026-09-26T08:00:00Z");
+  const st = guard.createState(start);
+  assert.equal(guard.judgeHold(st, { now: new Date(start.getTime() + 60000) }), "startup");
+  st.startupChecked = true;
+  assert.equal(guard.judgeHold(st, { now: new Date(start.getTime() + 60000) }), null, "ohne Wiederanlauf-Lücke gleich urteilen");
+  st.listeningSince = new Date(start.getTime() + 10 * 60000);
+  assert.equal(guard.judgeHold(st, { now: new Date(start.getTime() + 11 * 60000) }), "grace");
+  assert.equal(guard.judgeHold(st, { now: new Date(start.getTime() + 20 * 60000) }), null);
+  st.gap = { kind: "total", since: new Date(start.getTime() + 15 * 60000) };
+  assert.equal(guard.judgeHold(st, { now: new Date(start.getTime() + 20 * 60000) }), "gap");
+});

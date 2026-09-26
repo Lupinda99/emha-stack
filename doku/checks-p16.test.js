@@ -94,3 +94,16 @@ test("Vorlagen Sicherheit und Backup: gültig, Prüfskripte stehen in der Biblio
   assert.deepEqual(checks.templateLibraryIds("backup"), ["backup-status-check"]);
   assert.deepEqual(checks.templateLibraryIds("gibt-es-nicht"), []);
 });
+
+// --- Re-Audit R1, N1: Kategorie „immer melden" ----------------------------------------------------
+test("immer melden: Vorlagen Sicherheit/Backup und Defender/Firewall der Grundschutz-Vorlagen, sonst nicht", () => {
+  for (const t of checks.CHECK_TEMPLATES.security.checks) assert.equal(checks.templateAlwaysReports("security", t), true, t.key);
+  for (const t of checks.CHECK_TEMPLATES.backup.checks) assert.equal(checks.templateAlwaysReports("backup", t), true, t.key);
+  const ws = new Map(checks.CHECK_TEMPLATES.workstation.checks.map((t) => [t.key, checks.templateAlwaysReports("workstation", t)]));
+  assert.deepEqual([ws.get("ws-defender"), ws.get("ws-firewall"), ws.get("ws-disk-10"), ws.get("ws-clock")], [true, true, false, false]);
+  const srv = checks.CHECK_TEMPLATES.server.checks.filter((t) => checks.templateAlwaysReports("server", t)).map((t) => t.key);
+  assert.deepEqual(srv, ["srv-defender", "srv-firewall"]);
+  assert.equal(checks.alwaysReports({ type: "defender_off", ignore_maintenance: false }), false, "das Flag entscheidet, nicht die Art");
+  assert.equal(checks.alwaysReports({ type: "cpu_percent", ignore_maintenance: true }), true);
+  assert.equal(checks.alwaysReports(null), false);
+});
