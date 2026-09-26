@@ -60,7 +60,8 @@ components:
       properties:
         agentId: { type: integer }
         credential: { type: string, description: "Einmalig im Klartext. Danach nur noch als Hash." }
-        deviceLinked: { type: boolean, description: "true nur bei starkem Identitätstreffer (GUID/UUID/Serial/AD-GUID), nie über den Namen." }
+        deviceLinked: { type: boolean, description: "true nur bei starkem Identitätstreffer (MachineGuid/SMBIOS-UUID/AD-GUID), nie über den Namen und seit 2026-09-26 nie über die Seriennummer allein." }
+        pendingApproval: { type: boolean, description: "Seit 2026-09-26 (Migration 042): der Zugang verlangt eine Freigabe. Das Credential gilt, der Agent meldet, bekommt aber bis zur Freigabe keine Befehle (Heartbeat `quarantined: true`). Fehlt das Feld, ist der Agent sofort aktiv." }
         metricsIntervalSeconds: { type: integer }
     Metrics:
       type: object
@@ -111,9 +112,10 @@ components:
         quarantined:
           type: boolean
           description: |
-            true, wenn dieser Agent in Quarantäne ist ODER der Notaus (Feature Flag
-            `agent_commands`) für ihn greift. Der Agent behandelt beides gleich: nicht pollen,
-            weiter melden. Ab 1.3.
+            true, wenn dieser Agent in Quarantäne ist (auch: wartet auf Freigabe) ODER der Notaus
+            (Feature Flag `agent_commands`) für ihn greift. Der Agent behandelt beides gleich: nicht
+            pollen, weiter melden. Ab 1.3. Seit 2026-09-26 beim Notaus false, solange ein
+            PROCESS_LIST/PROCESS_KILL für ihn wartet — nur diese werden dann zugestellt.
         serverTime:
           type: string
           format: date-time
@@ -121,6 +123,12 @@ components:
         commandsHalted:
           type: boolean
           description: "Nur der Notaus-Anteil von `quarantined`. Für Anzeige und Fehlersuche; das Verhalten hängt an `quarantined`. Ab 1.3."
+        scriptsHalted:
+          type: boolean
+          description: "Seit 2026-09-26: Notaus-Stufe „nur Skripte“ (Flag `automation_commands`) greift. Nur zur Anzeige — der Server stellt Skripte und Automatik dann nicht zu, Werkzeuge schon."
+        pendingApproval:
+          type: boolean
+          description: "Seit 2026-09-26: der Agent wartet auf Freigabe (neuer Agent eines Zugangs mit Freigabe). `watch` ist dann leer."
         rotate:
           type: [object, "null"]
           description: |

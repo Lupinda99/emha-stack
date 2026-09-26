@@ -174,6 +174,41 @@ Was sich am 22.09.2026 dafür geändert hat:
 - **Notaus sichtbar**: steht das Feature Flag `agent_commands` (Standard **an**) irgendwo auf aus,
   zeigen RMM-Überblick und Agentenliste die Leiste „Befehlsauslieferung angehalten" mit Wort und
   Zeichen. Global auszuschalten verlangt eine Bestätigung mit der Zahl der betroffenen Geräte.
+- **Notaus in Stufen** (Tiefen-Audit A8, P1-2; `lib/command-guard.js`): `agent_commands` aus hält
+  alles an **außer `PROCESS_LIST`/`PROCESS_KILL`** (`ALWAYS_DELIVER`) — der Heartbeat meldet dann
+  nur so lange `quarantined: false`, wie ein solcher Befehl wartet, damit Agenten bis 2.6 abfragen.
+  Zweites Veto-Flag `automation_commands` („nur Skripte"): hält `RUN_SCRIPT`/`RUN_POWERSHELL`/
+  `RUN_CMD` und alles aus den Quellen job/check/automation/patch/onboarding/reboot zurück;
+  `commandQueue.refusal` legt Automatik dann gar nicht erst an. Beide im Zustell-UPDATE
+  (`deliverableSql`), Heartbeat-Feld `scriptsHalted`. Offen (Agent 2.7): `CANCEL_COMMAND`.
+- **Neustart-Bremse** (P1-2): REBOOT/SHUTDOWN zählen **offen oder in den letzten 30 min angelegt**,
+  je Kunde höchstens 20, global 100 (`powerBrake`, in `command-queue.js` und
+  `POST /api/agents/:id/commands`). Massenaktion REBOOT/SHUTDOWN (`jobs-routes.js`
+  `checkMassPower`): Server/DC (Rolle aus `policy-store.roleOf`) ohne `includeServers` ausgelassen,
+  mit nur mit `rmm.mass.unlimited` (403); über 100 Ziele ohne dieses Recht 409 `power-limit`;
+  passt die Aktion nicht in die Bremse 409 `power-brake` (mit Recht: `power_override` am Lauf);
+  ohne `confirmCount` = Zielzahl 409 `power-confirm` (mit `businessHours`, Servern, Vorlauf);
+  `delayMinutes` 0–60, Standard 5 → `rmm_job_runs.not_before`/`rmm_commands.not_before`
+  (Migration 042), vorher keine Zustellung, `cancelRun` zieht zurück. Recht `rmm.mass.unlimited`
+  steht in keiner rmm-*-Gruppe und nicht in der Vorlage „RMM-Vollzugriff“.
+- **Freigabe-Quarantäne** (Tiefen-Audit A8, P0-5; `lib/enroll-guard.js`, Migration 042):
+  `rmm_enrollment_profiles.auto_approve` (Spaltenstandard **true** für Bestandsprofile, neue über
+  Formular und Standort-/Kundendownload **false**, `PATCH /api/enrollment-profiles/:id
+  {autoApprove}`). Ohne Freigabe: Agent `quarantined` + `approval_pending_at`, keine Verknüpfung
+  (vermutetes Gerät in `pending_device_id`/`pending_match`), keine Onboarding-Jobs (erst beim
+  ersten Heartbeat nach der Freigabe), keine SNMP-/Prüfziele im Heartbeat, `POST /secrets` 403,
+  keine automatischen Feldübernahmen. Auch die Übernahme einer stillen Identität (Neuinstallation)
+  über so ein Profil wartet. Freigabe: `POST /api/rmm/agents/approve {agentIds}` (≤ 1000, Recht
+  `rmm.agent.quarantine`) oder „Quarantäne aufheben"; verknüpft nur bei starkem Signal.
+  Liste `GET /api/rmm/agents/pending` und im Lebenszyklus (`pending`). Höchstens 5.000 Wartende je
+  Profil (429). „Token geleakt": `POST /api/enrollment-profiles/:id/leaked {since, confirm}`
+  (Vorschau ohne `confirm`; Zugang gesperrt, Agenten seit `since` zurück in die Freigabe, wartende
+  Befehle zurückgezogen).
+- **Registrierung** (P0-5): Grenze je Token 600/min, je Quelle 300/min; 429 zählen in
+  `agent_enroll_rejected_total{reason=token|source|pending}` und je Profil (Rollout-Spalte:
+  24 h, wartend, abgewiesen). Automatisch verknüpft wird nur über `machine_guid`/`smbios_uuid`/
+  `ad_object_guid` (`deviceMatch.matchForAutoLink`), die Seriennummer allein ist nur ein Vorschlag
+  (Audit `link-suggested`).
 - **Status `disabled`** heißt in der Agentenliste „abgemeldet (deinstalliert)" — der Agent meldet
   sich beim sauberen Abbau selbst ab; `deregistered` erscheint im Änderungsverlauf.
 - **Aufgedeckte Passwörter hinterlassen eine Spur**: jeder erfolgreiche Reveal schreibt
@@ -398,7 +433,8 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
   Enrollment-Profile, Papierkorb), `POST /api/rmm/agents/retire` (Recht `rmm.agent.revoke`:
   `revoked` + `retired_at`, wartende Befehle abgebrochen), `POST /api/rmm/agents/:id/restore`
   (≤ 30 Tage, zurück in `quarantined`). Die Zeile wird nie gelöscht.
-- Tests: `rmm-worklist-db.test.js` (TEST_DB), `checks-scope.test.js`.
+- Tests: `rmm-worklist-db.test.js` (TEST_DB), `checks-scope.test.js`, `rmm-enroll-guard-db.test.js`
+  (TEST_DB, P0-5/P1-2), `lib/command-guard.test.js`, `lib/enroll-guard.test.js`.
 
 ## Last und Aufbewahrung (Tiefe-Runde P0-1/P0-4, 26.09.2026, Migration 040)
 
