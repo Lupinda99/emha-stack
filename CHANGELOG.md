@@ -15,9 +15,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   ein pausierter Monitor lässt lookup solange mitprüfen („! In status pausiert“). Beides auch unter
   „Heute“ (lookup liefert jetzt `attention`). status: `GET /api/internal/monitors/states`.
 - **emergency: Einwilligungs-Abgleich der Mitarbeiterkontakte** (E13, Migration 10 additiv): ein aus
-  „Mein Profil“ übernommener Kontakt merkt sich die Person. Zieht sie die Zustimmung zurück, entfernt
-  der tägliche Abgleich die kopierten Nummern, das Kundenportal blendet sie auch aus freigegebenen
-  Fassungen aus, Freigabe-Karte und „Heute“ verlangen eine neue Freigabe.
+  „Mein Profil“ übernommener Kontakt merkt sich die Person. Zieht sie die Zustimmung zurück, markiert
+  der tägliche Abgleich den Kontakt (nichts wird überschrieben): seine Nummern sind für Kunden
+  geschwärzt (Portal, Handbuch-PDF, auch freigegebene Fassungen), „Heute“ meldet „Einwilligung
+  widerrufen — Kontakt prüfen“ mit „Nummer entfernen“ (alter Wert im Änderungsprotokoll) oder
+  „Erledigt“. Erneute Zustimmung hebt die Markierung auf; eine von Hand geänderte Nummer löst die
+  Verknüpfung.
 
 - **lookup: Kundenkontext** (Tiefe-Paket lookup-go-tiefe, L-3): Feld „Kunde“ über den Prüfungen
   (vorbelegt aus dem Shell-Kunden), Prüfungen im Verlauf mit Kunde, Verlauf und Watchlist nach Kunde
@@ -451,8 +454,8 @@ Re-Audit R4, Paket `shell-ux`:
   `incidents.closed_at/closed_by/duties_continue`); abgeschlossene Vorfälle verschwinden aus „Heute“,
   außer die Fristen laufen ausdrücklich weiter.
 - **go: „Treffer ganz löschen“ bewahrt Conversions** (G-9): Treffer mit Conversion werden nicht mehr
-  gelöscht, sondern anonymisiert (Rohdaten leer, ohne Besucher-Bezug) — Berichte zählen alte
-  Conversions weiter.
+  gelöscht, sondern anonymisiert (Rohdaten leer, ohne Besucher-, Empfänger- und Token-Bezug) —
+  Berichte zählen alte Conversions weiter.
 - **runbooks: Durchlaufliste filtert nach Quelle** (R11), auch „Notfallübung (Notfallhandbuch)“.
 
 - **lookup: Verlauf in SQLite** (L-2): `/data/lookup.db` statt `history.json` (einmalige
@@ -849,9 +852,11 @@ Re-Audit R4, Paket `shell-ux`:
   mit sofort „überfälligen“ Art.-33-/NIS2-Fristen in „Heute“. Jetzt nur offene Vorfälle und nur mit
   „Vorfälle bearbeiten“; Altfälle zeigen „nicht erfasst“. Schon so entstandene Einträge räumt der
   Nachzug beim Start von doku ab.
-- **emergency: Kundenzusammenführung verdoppelte Einstufung, Alarmstufen und Meldepflichten** (E12);
-  der Zielkunde behält seine. Nebenbei: das Zusammenführen scheiterte, wenn beide Kunden Handbuch-
-  Stammdaten hatten (`handbook_meta`, Primärschlüssel).
+- **emergency: Kundenzusammenführung verdoppelte Einstufung, Alarmstufen und Meldepflichten** (E12):
+  jetzt eine Einstufung, die strengere gewinnt (NIS2, KRITIS, kürzere Versicherungsfrist), fehlende
+  Stufen/Pflichten und Kettenglieder der Quelle werden übernommen, Ergebnis im Änderungsprotokoll.
+  Nebenbei: das Zusammenführen scheiterte, wenn beide Kunden Handbuch-Stammdaten hatten
+  (`handbook_meta`, Primärschlüssel).
 - **lookup: Verlauf endgültig gelöschter Kunden** (L-10) wird entfernt (samt Watchlist-Einträgen);
   die Altdatei `history.json` wird 30 Tage nach der Übernahme in SQLite gelöscht.
 

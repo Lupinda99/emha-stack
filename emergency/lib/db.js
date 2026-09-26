@@ -416,22 +416,16 @@ const MIGRATIONS = [
     },
   },
   // Feinschliff A (E13), rein additiv: Kontakt aus „Mein Profil“ merkt die Person
-  // (source_username); consent_revoked_at = Einwilligung entzogen, Nummern entfernt.
-  // revoked_numbers: SHA-256 der entfernten Nummern je Kunde (nie die Nummer selbst) — damit blendet
-  // das Kundenportal sie auch aus bereits freigegebenen Fassungen aus (lib/staff-consent.js).
+  // (source_username). consent_revoked_at = Einwilligung widerrufen (Nummern für Kunden geschwärzt,
+  // NICHT gelöscht); consent_reviewed_at = in „Heute“ als erledigt bzw. per „Nummer entfernen“
+  // bearbeitet (lib/staff-consent.js).
   {
     version: 10,
     up: (db) => {
       db.exec(`
         ALTER TABLE contacts ADD COLUMN source_username TEXT NOT NULL DEFAULT '';
         ALTER TABLE contacts ADD COLUMN consent_revoked_at INTEGER;
-        CREATE TABLE IF NOT EXISTS revoked_numbers (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-          phone_hash TEXT NOT NULL,
-          revoked_at INTEGER NOT NULL
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_revoked_numbers_customer ON revoked_numbers(customer_id, phone_hash);
+        ALTER TABLE contacts ADD COLUMN consent_reviewed_at INTEGER;
       `);
     },
   },

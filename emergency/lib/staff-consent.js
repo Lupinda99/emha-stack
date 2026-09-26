@@ -1,83 +1,51 @@
 // Einwilligungs-Abgleich der Mitarbeiterkontakte (Feinschliff A, Tiefe-Audit T1 E13).
 // „Aus Mitarbeiterprofil übernehmen“ kopiert Nummern von Kolleg:innen, die in profile
 // (notfall_freigabe) zugestimmt haben, in einen Kontakt des Notfallhandbuchs; der Kontakt merkt
-// sich `source_username`. Zieht die Person die Einwilligung zurück (oder löscht ihre Nummern in
-// „Mein Profil“), entfernt der Abgleich die kopierten Nummern aus dem Entwurf, merkt sich einen
-// Fingerabdruck der entfernten Nummern (revoked_numbers, nur SHA-256, nie die Nummer selbst) und
-// blendet sie damit aus bereits freigegebenen Fassungen im Kundenportal aus. Die Freigabe muss neu
-// erfolgen (Hinweis in Oberfläche und „Heute“).
+// sich `source_username`. Der Abgleich ist NICHT destruktiv (Review): zieht die Person die
+// Einwilligung zurück, wird der Kontakt nur markiert (`consent_revoked_at`). Solange die Markierung
+// steht, sind seine Nummern überall geschwärzt, wo Kunden sie sehen (Portal-Anrufliste und
+// Alarmierungskette, Handbuch-PDF, auch aus freigegebenen Fassungen) — gelöscht wird nichts.
+// „Heute“ meldet „Einwilligung widerrufen — Kontakt prüfen“; entfernt wird die Nummer nur von Hand
+// („Nummer entfernen“, mit altem Wert im Änderungsprotokoll) oder der Punkt als „erledigt“ markiert.
+// Erneute Einwilligung hebt Markierung und Schwärzung auf. Geschwärzt wird je KONTAKT (id), nicht
+// je Nummer — sonst träfe es jede Zeile mit derselben Nummer (z. B. die Firmenzentrale).
 //
-// Reine Logik ohne I/O — der Abgleich selbst steht in server.js (staffConsentSync).
+// Reine Logik ohne I/O — der Abgleich selbst steht in server.js (runStaffConsentSync).
 "use strict";
 
-const crypto = require("crypto");
-
-// Vergleichbare Form einer Telefonnummer: nur Ziffern und ein führendes „+“ (00 → +).
-function normalizePhone(value) {
-  let s = String(value || "").trim().replace(/[^\d+]/g, "");
-  s = s.replace(/(?!^)\+/g, "");
-  if (s.startsWith("00")) s = `+${s.slice(2)}`;
-  return s;
-}
-
-function phoneHash(value) {
-  const n = normalizePhone(value);
-  return n.length >= 3 ? crypto.createHash("sha256").update(n).digest("hex") : null;
-}
-
-// Welche verknüpften Kontakte verlieren ihre Nummern? `consenting`: Set der Benutzernamen, die in
-// profile zugestimmt haben (und eine Nummer hinterlegt haben). Schon bearbeitete Kontakte
-// (consent_revoked_at gesetzt) zählen nicht erneut.
-function planRevocations(contacts, consenting) {
-  return (contacts || []).filter(
-    (c) => c && c.source_username && !c.consent_revoked_at && !consenting.has(String(c.source_username))
-  );
-}
-
-// Schutz gegen einen Ausfall von profile, der als „niemand stimmt zu“ ankommt: liefert profile gar
-// keine Zustimmung, während mehr als eine Person betroffen wäre, wird nichts entfernt.
-function looksLikeOutage(consenting, affected) {
-  if (consenting.size > 0) return false;
-  return new Set(affected.map((c) => String(c.source_username))).size > 1;
-}
-
-function hashesOfContact(contact) {
-  return [contact.phone, contact.phone_alt].map(phoneHash).filter(Boolean);
-}
-
-// Freigegebene Fassung fürs Kundenportal: Nummern mit entzogener Einwilligung werden leer.
-// `hashes`: Set der Fingerabdrücke des Kunden. Gibt eine Kopie zurück; ohne Treffer das Original.
-function redactSnapshot(snap, hashes) {
-  if (!snap || !hashes || hashes.size === 0) return snap;
-  const hit = (v) => {
-    const h = phoneHash(v);
-    return Boolean(h && hashes.has(h));
-  };
-  const out = { ...snap };
-  if (Array.isArray(snap.contacts)) {
-    out.contacts = snap.contacts.map((c) => {
-      if (!c || !(hit(c.phone) || hit(c.phone_alt))) return c;
-      return { ...c, phone: hit(c.phone) ? null : c.phone, phone_alt: hit(c.phone_alt) ? null : c.phone_alt, consent_revoked: true };
-    });
+// Was ändert der Abgleich? `contacts`: alle verknüpften Kontakte (source_username gesetzt),
+// `consenting`: Set der Benutzernamen mit Zustimmung (und hinterlegter Nummer).
+function planConsentChanges(contacts, consenting) {
+  const mark = [];
+  const unmark = [];
+  for (const c of contacts || []) {
+    if (!c || !c.source_username) continue;
+    const ok = consenting.has(String(c.source_username));
+    if (!ok && !c.consent_revoked_at) mark.push(c);
+    else if (ok && c.consent_revoked_at) unmark.push(c);
   }
-  if (Array.isArray(snap.alarm)) {
-    out.alarm = snap.alarm.map((l) =>
-      l && Array.isArray(l.chain) ? { ...l, chain: l.chain.map((c) => (c && hit(c.phone) ? { ...c, phone: "", consentRevoked: true } : c)) } : l
+  return { mark, unmark };
+}
+
+// Kontakte (aktueller Stand ODER festgeschriebene Fassung) für Kunden schwärzen: `ids` = Set der
+// Kontakt-ids mit widerrufener Einwilligung. Betrifft contacts[].phone/phone_alt und die
+// Alarmierungskette (alarm[].chain[].phone/phoneAlt über contactId). Gibt eine Kopie zurück; ohne
+// Treffer das Original.
+function redactContacts(data, ids) {
+  if (!data || !ids || ids.size === 0) return data;
+  const hit = (id) => id != null && ids.has(Number(id));
+  const out = { ...data };
+  if (Array.isArray(data.contacts)) {
+    out.contacts = data.contacts.map((c) => (c && hit(c.id) ? { ...c, phone: "", phone_alt: "", consent_revoked: true } : c));
+  }
+  if (Array.isArray(data.alarm)) {
+    out.alarm = data.alarm.map((l) =>
+      l && Array.isArray(l.chain)
+        ? { ...l, chain: l.chain.map((c) => (c && hit(c.contactId) ? { ...c, phone: "", phoneAlt: "", consentRevoked: true } : c)) }
+        : l
     );
   }
   return out;
-}
-
-// Enthält die freigegebene Fassung eine Nummer mit entzogener Einwilligung?
-function snapshotHasRevoked(snap, hashes) {
-  if (!snap || !hashes || hashes.size === 0) return false;
-  const phones = [];
-  for (const c of snap.contacts || []) phones.push(c && c.phone, c && c.phone_alt);
-  for (const l of snap.alarm || []) for (const c of (l && l.chain) || []) phones.push(c && c.phone);
-  return phones.some((p) => {
-    const h = phoneHash(p);
-    return Boolean(h && hashes.has(h));
-  });
 }
 
 // Benutzername aus profile (Authentik), wie ihn die Oberfläche beim Übernehmen mitschickt.
@@ -89,4 +57,4 @@ function sourceUsernameOf(body) {
   return { value: v };
 }
 
-module.exports = { normalizePhone, phoneHash, planRevocations, sourceUsernameOf, looksLikeOutage, hashesOfContact, redactSnapshot, snapshotHasRevoked };
+module.exports = { planConsentChanges, redactContacts, sourceUsernameOf };

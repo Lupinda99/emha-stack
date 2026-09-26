@@ -31,10 +31,10 @@ Der Kunde hat keinen Zugang zur App. Er bekommt nur die Ausdrucke.
    anhakst. Von Hand gepflegte Angaben wie Wiederanlaufschritte bleiben dabei erhalten.
 3. **Kontakte**: mindestens zwei, davon einer mit Bereitschaft. Die Reihenfolge ist die
    Anrufreihenfolge auf der Karte. Kolleg:innen lassen sich „Aus Mitarbeiterprofil übernehmen“,
-   wenn sie in „Mein Profil“ zugestimmt haben. Nehmen sie die Zustimmung zurück, entfernt das
-   Notfallhandbuch ihre Nummern wieder („! Einwilligung entzogen — Kontakt prüfen“), das Kundenportal
-   zeigt sie auch in der alten Freigabe nicht mehr, und die Freigabe-Karte bittet um eine neue
-   Freigabe.
+   wenn sie in „Mein Profil“ zugestimmt haben. Nehmen sie die Zustimmung zurück, sind ihre Nummern
+   für Kunden geschwärzt (Portal, PDF), und „Heute“ meldet „Einwilligung widerrufen — Kontakt
+   prüfen“. Im Reiter Kontakte dann **Nummer entfernen** oder **Erledigt** wählen; stimmt die Person
+   wieder zu, ist alles wie vorher.
 4. **Systeme**: Kritikalität, Standort, Abhängigkeiten, Wiederanlaufschritte, RTO (Zeit bis zum
    Wiederanlauf), RPO (höchstens hinnehmbarer Datenverlust), Sicherungsintervall und Sicherungsort.
    Die Reihenfolge ist die Wiederanlauf-Reihenfolge.

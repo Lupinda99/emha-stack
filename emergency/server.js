@@ -174,10 +174,8 @@ function createApp() {
           ["processes", "customer_id"],
           ["exercises", "customer_id"],
           ["incidents", "customer_id"],
-          // Feinschliff A (E13, Migration 10).
-          ["revoked_numbers", "customer_id"],
         ],
-      })),
+      }), { log: console, onMerged: (toId, summary, detail) => write(() => logRevision(toId, null, summary, { entity: "profile", ...detail }, "System (Kundenzusammenführung)")) }),
       log: console,
     });
   } else {
@@ -266,21 +264,23 @@ function createApp() {
           action: { label: "Öffnen", url },
         });
       }
-      // E13: freigegebene Fassung enthält eine Nummer mit entzogener Einwilligung — das Portal blendet
-      // sie aus, der Ordner beim Kunden (PDF) nicht: neu freigeben und austauschen.
-      if (data.release.revokedInRelease) {
+      // E13: Einwilligung einer Kollegin/eines Kollegen widerrufen — Nummern sind für Kunden
+      // geschwärzt, jemand entscheidet: „Nummer entfernen“ oder „erledigt“ (Reiter Kontakte).
+      for (const k of data.contacts) {
+        if (!k.consent_revoked_at || k.consent_reviewed_at) continue;
         items.push({
-          id: `emergency:consent-revoked-${c.id}`,
+          id: `emergency:consent-revoked-${k.id}`,
           severity: "warning",
           module: "emergency",
           customer,
-          object: { type: "handbook", label: `Notfallhandbuch ${c.name}`, url },
-          problem: `Freigabe ${data.release.latest.versionLabel} enthält eine Nummer ohne Einwilligung — neu freigeben`,
-          since: null,
+          object: { type: "contact", label: `${k.name} (${c.name})`, url },
+          problem: "Einwilligung widerrufen — Kontakt prüfen (Nummer für Kunden geschwärzt)",
+          since: new Date(k.consent_revoked_at).toISOString(),
           impact: null,
           owner: null,
           ownerName: null,
-          action: { label: "Öffnen", url },
+          action: { label: "Kontakt prüfen", url },
+          actions: [{ label: "Kontakt prüfen", url }],
         });
       }
       // E1: Änderungen nach der letzten Freigabe — die Kundenfassung im Ordner ist nicht mehr aktuell.
@@ -620,7 +620,7 @@ function createApp() {
       return null;
     }
     // E13: Nummern mit entzogener Einwilligung zeigt das Portal auch aus der Freigabe nicht mehr.
-    return { row, snap: staffConsent.redactSnapshot(snap, revokedHashes(row.customer_id)) };
+    return { row, snap: staffConsent.redactContacts(snap, revokedContactIds(row.customer_id)) };
   }
   const portalRouter = express.Router();
   portalRouter.use((req, res, next) => {
@@ -799,18 +799,7 @@ function createApp() {
     const latest = q.latestRelease.get(customerId);
     if (!latest) return releases.releaseStatus(null);
     const hash = releases.contentHash({ customer: q.customer.get(customerId), ...data });
-    const status = releases.releaseStatus(latest, hash, q.contentRevisionsSince.get(customerId, latest.released_at).n);
-    // E13: enthält die jüngste Freigabe eine Nummer, deren Einwilligung entzogen wurde?
-    status.revokedInRelease = false;
-    const hashes = revokedHashes(customerId);
-    if (hashes.size) {
-      try {
-        status.revokedInRelease = staffConsent.snapshotHasRevoked(JSON.parse(latest.snapshot_json), hashes);
-      } catch {
-        status.revokedInRelease = false;
-      }
-    }
-    return status;
+    return releases.releaseStatus(latest, hash, q.contentRevisionsSince.get(customerId, latest.released_at).n);
   }
   // Protokollzeile mit altem und neuem Stand (E2): `entity` ordnet sie ein (contact/system/scenario/
   // meta/customer/order/import/release/export), before/after sind die geänderten Felder.
@@ -1169,41 +1158,38 @@ function createApp() {
     res.json(await fetchStaffContacts());
   });
 
-  // Einwilligungs-Abgleich (E13): täglich (start() unten) und nach Bedarf in Tests. Ist profile
-  // nicht erreichbar, passiert nichts. Kontakte von Personen ohne Zustimmung verlieren ihre Nummern
-  // (Entwurf), die Fingerabdrücke landen in revoked_numbers (Portal blendet sie aus freigegebenen
-  // Fassungen aus), das Änderungsprotokoll hält es fest. Name und Rolle bleiben — die Oberfläche
-  // zeigt „Einwilligung entzogen — Kontakt prüfen“.
-  const revokedQ = {
-    forCustomer: db.prepare("SELECT phone_hash FROM revoked_numbers WHERE customer_id = ?"),
-    insert: db.prepare("INSERT OR IGNORE INTO revoked_numbers (customer_id, phone_hash, revoked_at) VALUES (?, ?, ?)"),
-    linked: db.prepare("SELECT * FROM contacts WHERE source_username <> '' AND consent_revoked_at IS NULL"),
+  // Einwilligungs-Abgleich (E13): täglich (start() unten) und nach Bedarf in Tests. Nur MARKIEREN,
+  // nie Nummern ändern: fehlt die Zustimmung, bekommt der Kontakt consent_revoked_at (für Kunden
+  // geschwärzt, Punkt in „Heute“); stimmt die Person wieder zu, fällt die Markierung weg. Ist profile
+  // nicht erreichbar, passiert nichts. Beides steht im Änderungsprotokoll.
+  const consentQ = {
+    linked: db.prepare("SELECT * FROM contacts WHERE source_username <> ''"),
+    revokedIds: db.prepare("SELECT id FROM contacts WHERE customer_id = ? AND consent_revoked_at IS NOT NULL"),
+    mark: db.prepare("UPDATE contacts SET consent_revoked_at = ?, consent_reviewed_at = NULL WHERE id = ?"),
+    unmark: db.prepare("UPDATE contacts SET consent_revoked_at = NULL, consent_reviewed_at = NULL WHERE id = ?"),
   };
-  function revokedHashes(customerId) {
-    return new Set(revokedQ.forCustomer.all(customerId).map((r) => r.phone_hash));
+  function revokedContactIds(customerId) {
+    return new Set(consentQ.revokedIds.all(customerId).map((r) => r.id));
   }
   async function runStaffConsentSync({ now = Date.now() } = {}) {
     const staff = await fetchStaffContacts({ limit: 5000 });
-    if (!staff.available) return { checked: false, revoked: 0 };
+    if (!staff.available) return { checked: false, marked: 0, unmarked: 0 };
     const consenting = new Set(staff.contacts.map((c) => c.username));
-    const affected = staffConsent.planRevocations(revokedQ.linked.all(), consenting);
-    if (affected.length && staffConsent.looksLikeOutage(consenting, affected)) {
-      console.warn(`emergency: Einwilligungs-Abgleich übersprungen — profile meldet niemanden mit Zustimmung, betroffen wären ${affected.length} Kontakte`);
-      return { checked: false, revoked: 0, skipped: affected.length };
-    }
-    for (const c of affected) {
+    const { mark, unmark } = staffConsent.planConsentChanges(consentQ.linked.all(), consenting);
+    for (const c of mark) {
       write(() => {
-        for (const h of staffConsent.hashesOfContact(c)) revokedQ.insert.run(c.customer_id, h, now);
-        db.prepare("UPDATE contacts SET phone = '', phone_alt = '', consent_revoked_at = ? WHERE id = ?").run(now, c.id);
-        logRevision(c.customer_id, null, `Einwilligung entzogen: Nummern von ${quoted(c.name)} entfernt (Mein Profil) — Kontakt prüfen und neu freigeben`, {
-          entity: "contact",
-          entityId: c.id,
-          ...diffFields({ phone: "entfernt", phone_alt: c.phone_alt ? "entfernt" : "" }, { phone: "", phone_alt: "" }, ["phone", "phone_alt"]),
-        }, "System (Einwilligungs-Abgleich)");
+        consentQ.mark.run(now, c.id);
+        logRevision(c.customer_id, null, `Einwilligung widerrufen („Mein Profil“): Nummern von ${quoted(c.name)} für Kunden geschwärzt — Kontakt prüfen`, { entity: "contact", entityId: c.id }, "System (Einwilligungs-Abgleich)");
       });
     }
-    if (affected.length) console.log(`emergency: Einwilligungs-Abgleich — Nummern von ${affected.length} Kontakt(en) entfernt`);
-    return { checked: true, revoked: affected.length };
+    for (const c of unmark) {
+      write(() => {
+        consentQ.unmark.run(c.id);
+        logRevision(c.customer_id, null, `Einwilligung erneut erteilt („Mein Profil“): Nummern von ${quoted(c.name)} wieder sichtbar`, { entity: "contact", entityId: c.id }, "System (Einwilligungs-Abgleich)");
+      });
+    }
+    if (mark.length || unmark.length) console.log(`emergency: Einwilligungs-Abgleich — ${mark.length} markiert, ${unmark.length} Markierung(en) aufgehoben`);
+    return { checked: true, marked: mark.length, unmarked: unmark.length };
   }
   app.runStaffConsentSync = runStaffConsentSync;
 
@@ -1235,23 +1221,50 @@ function createApp() {
     const src = staffConsent.sourceUsernameOf(req.body);
     if (src.error) return res.status(400).json({ error: src.error });
     const c = v.value;
-    // E13: neu aus dem Mitarbeiterprofil übernommen → Verknüpfung setzen; nach entzogener
-    // Einwilligung von Hand neue Nummern eingetragen → ab jetzt ein normaler Kontakt ohne Verknüpfung.
+    // E13: neu aus dem Mitarbeiterprofil übernommen → Verknüpfung setzen (Markierung weg). Nummer
+    // eines übernommenen Kontakts von Hand geändert → ab jetzt ein normaler Kontakt ohne Verknüpfung
+    // (und ohne Markierung). Andere Änderungen lassen Verknüpfung und Markierung stehen.
     let source = req.child.source_username || "";
     let revokedAt = req.child.consent_revoked_at || null;
-    if (src.value !== undefined) {
-      source = src.value;
+    let reviewedAt = req.child.consent_reviewed_at || null;
+    const phoneChanged = String(c.phone || "") !== String(req.child.phone || "") || String(c.phone_alt || "") !== String(req.child.phone_alt || "");
+    if (src.value !== undefined || (source && phoneChanged)) {
+      source = src.value !== undefined ? src.value : "";
       revokedAt = null;
-    } else if (revokedAt) {
-      source = "";
-      revokedAt = null;
+      reviewedAt = null;
     }
     write(() => {
-      db.prepare("UPDATE contacts SET role = ?, name = ?, phone = ?, phone_alt = ?, email = ?, availability = ?, is_primary = ?, source_username = ?, consent_revoked_at = ? WHERE id = ?")
-        .run(c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, c.is_primary, source, revokedAt, req.child.id);
+      db.prepare("UPDATE contacts SET role = ?, name = ?, phone = ?, phone_alt = ?, email = ?, availability = ?, is_primary = ?, source_username = ?, consent_revoked_at = ?, consent_reviewed_at = ? WHERE id = ?")
+        .run(c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, c.is_primary, source, revokedAt, reviewedAt, req.child.id);
       logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} geändert`, { entity: "contact", entityId: req.child.id, ...diffFields(req.child, c, releases.CONTACT_FIELDS) });
     });
     res.json({ ok: true });
+  });
+
+  // E13: Aktionen zu einem Kontakt mit widerrufener Einwilligung (Recht emergency.bearbeiten).
+  // „Nummer entfernen“ leert Telefon und Telefon (alternativ) — der alte Wert steht im
+  // Änderungsprotokoll; „erledigt“ nimmt den Punkt aus „Heute“. Die Schwärzung für Kunden bleibt,
+  // solange die Einwilligung fehlt.
+  app.post("/api/customers/:id/contacts/:cid/consent/:action", loadCustomer, childOf(q.contact, "cid", "Kontakt"), (req, res) => {
+    const k = req.child;
+    if (!k.consent_revoked_at) return res.status(409).json({ error: "Für diesen Kontakt ist keine Einwilligung widerrufen" });
+    const now = Date.now();
+    if (req.params.action === "remove-number") {
+      write(() => {
+        db.prepare("UPDATE contacts SET phone = '', phone_alt = '', consent_reviewed_at = ? WHERE id = ?").run(now, k.id);
+        logRevision(req.customer.id, req, `Nummern von ${quoted(k.name)} entfernt (Einwilligung widerrufen)`, {
+          entity: "contact", entityId: k.id, ...diffFields(k, { ...k, phone: "", phone_alt: "" }, ["phone", "phone_alt"]),
+        });
+      });
+    } else if (req.params.action === "done") {
+      write(() => {
+        db.prepare("UPDATE contacts SET consent_reviewed_at = ? WHERE id = ?").run(now, k.id);
+        logRevision(req.customer.id, req, `Widerrufene Einwilligung von ${quoted(k.name)} geprüft — erledigt (Nummer bleibt für Kunden geschwärzt)`, { entity: "contact", entityId: k.id });
+      });
+    } else {
+      return res.status(404).json({ error: "Nicht gefunden" });
+    }
+    res.json({ contact: contactRow(q.contact.get(k.id, req.customer.id)) });
   });
 
   app.delete("/api/customers/:id/contacts/:cid", loadCustomer, childOf(q.contact, "cid", "Kontakt"), (req, res) => {
@@ -2013,7 +2026,8 @@ function createApp() {
   // Firmenname kommt aus BRAND_NAME (emergency hat keine eigene Kopie von lib/stack-mail.js'
   // companyName()) statt aus dem Hostnamen.
   app.get("/api/customers/:id/handbook.pdf", loadCustomer, async (req, res) => {
-    const data = loadAll(req.customer.id);
+    // E13: das PDF geht an den Kunden — Nummern mit widerrufener Einwilligung geschwärzt.
+    const data = staffConsent.redactContacts(loadAll(req.customer.id), revokedContactIds(req.customer.id));
     const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
       ...pdfPartsOf(data),
@@ -2173,6 +2187,7 @@ function createApp() {
     } catch {
       return res.status(500).json({ error: "Festgeschriebene Fassung ist nicht lesbar" });
     }
+    snap = staffConsent.redactContacts(snap, revokedContactIds(req.customer.id)); // E13
     const stackBranding = await branding.load(req.customer.central_id).catch(() => null);
     const pdf = await buildHandbookPdf({
       ...pdfPartsOf(snap, row.released_at),

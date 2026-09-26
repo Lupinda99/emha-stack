@@ -69,11 +69,11 @@ after(() => {
   stub.close();
 });
 
-test("Migrationen 9 und 10: Spalten und Tabelle vorhanden", () => {
+test("Migrationen 9 und 10: Spalten vorhanden", () => {
   const cols = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
   for (const c of ["closed_at", "closed_by", "duties_continue"]) assert.ok(cols("incidents").includes(c), c);
-  for (const c of ["source_username", "consent_revoked_at"]) assert.ok(cols("contacts").includes(c), c);
-  assert.ok(cols("revoked_numbers").includes("phone_hash"));
+  for (const c of ["source_username", "consent_revoked_at", "consent_reviewed_at"]) assert.ok(cols("contacts").includes(c), c);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'revoked_numbers'").get().n, 0);
   const versions = db.prepare("SELECT version FROM schema_version ORDER BY version").all().map((r) => r.version);
   assert.ok(versions.includes(9) && versions.includes(10));
 });
@@ -130,134 +130,159 @@ test("E11: „Fristen laufen weiter“ hält offene Fristen in Heute; Nachzug en
 
 // --- E12 ---------------------------------------------------------------------------------------
 
-test("E12: Zusammenführen behält Einstufung, Stufen und Pflichten des Ziels — keine Dubletten", () => {
+test("E12: Zusammenführen — strengere Einstufung gewinnt, fehlende Stufen/Pflichten wandern mit, Protokoll", () => {
   const { sqliteAdapter } = require("../lib/customers-sync");
   const { withMergeDedupe } = require("../lib/merge-dedupe");
-  const refs = ["contacts", "handbook_meta", "notification_profile", "notification_duties", "alarm_chain", "alarm_levels", "revoked_numbers"].map((t) => [t, "customer_id"]);
-  const adapter = withMergeDedupe(db, sqliteAdapter(db, { table: "customers", refs }), { log() {} });
+  const refs = ["contacts", "handbook_meta", "notification_profile", "notification_duties", "alarm_chain", "alarm_levels"].map((t) => [t, "customer_id"]);
+  const merged = [];
+  const adapter = withMergeDedupe(db, sqliteAdapter(db, { table: "customers", refs }), { log: null, onMerged: (toId, summary, detail) => merged.push({ toId, summary, detail }) });
   const ins = db.prepare("INSERT INTO customers (name, number, active, created_at) VALUES (?, ?, 1, ?)");
   const from = Number(ins.run("Quelle", "K-Q", Date.now()).lastInsertRowid);
   const to = Number(ins.run("Ziel", "K-Z", Date.now()).lastInsertRowid);
-  for (const [cid, cls] of [[from, "besonders_wichtig"], [from, "wichtig"], [to, "keine"]]) db.prepare("INSERT INTO notification_profile (customer_id, nis2_class) VALUES (?, ?)").run(cid, cls);
+  db.prepare("INSERT INTO notification_profile (customer_id, nis2_class, kritis, insurer, insurance_deadline_hours) VALUES (?, 'wichtig', 0, '', 72)").run(from);
+  db.prepare("INSERT INTO notification_profile (customer_id, nis2_class, kritis, insurer, insurance_deadline_hours) VALUES (?, 'besonders_wichtig', 1, 'Q-Versicherung', 24)").run(from);
+  db.prepare("INSERT INTO notification_profile (customer_id, nis2_class, kritis, insurer, insurance_deadline_hours) VALUES (?, 'nicht_betroffen', 0, '', 48)").run(to);
   db.prepare("INSERT INTO handbook_meta (customer_id, storage_note) VALUES (?, 'Quelle')").run(from);
   db.prepare("INSERT INTO handbook_meta (customer_id, storage_note) VALUES (?, 'Ziel')").run(to);
   const contact = (cid, name) => Number(db.prepare("INSERT INTO contacts (customer_id, role, name, phone) VALUES (?, 'Bereitschaft', ?, '0711 1')").run(cid, name).lastInsertRowid);
   const cq = contact(from, "Q");
   const cz = contact(to, "Z");
   for (const [cid, level] of [[from, "notfall"], [from, "krise"], [to, "notfall"]]) db.prepare("INSERT INTO alarm_levels (customer_id, level, criteria) VALUES (?, ?, ?)").run(cid, level, cid === to ? "Ziel" : "Quelle");
-  db.prepare("INSERT INTO alarm_chain (customer_id, level, contact_id) VALUES (?, 'notfall', ?)").run(from, cq);
-  db.prepare("INSERT INTO alarm_chain (customer_id, level, contact_id) VALUES (?, 'krise', ?)").run(from, cq);
-  db.prepare("INSERT INTO alarm_chain (customer_id, level, contact_id) VALUES (?, 'notfall', ?)").run(to, cz);
+  db.prepare("INSERT INTO alarm_chain (customer_id, level, contact_id, order_index) VALUES (?, 'notfall', ?, 0)").run(from, cq);
+  db.prepare("INSERT INTO alarm_chain (customer_id, level, contact_id, order_index) VALUES (?, 'krise', ?, 0)").run(from, cq);
+  db.prepare("INSERT INTO alarm_chain (customer_id, level, contact_id, order_index) VALUES (?, 'notfall', ?, 0)").run(to, cz);
   const duty = (cid, key, order) => db.prepare("INSERT INTO notification_duties (customer_id, key, label, order_index) VALUES (?, ?, ?, ?)").run(cid, key, `${key}-${cid === to ? "Ziel" : "Quelle"}`, order);
   duty(from, "dsgvo33", 0); duty(from, "eigen", 1); duty(to, "dsgvo33", 0); duty(to, "nis2", 1);
-  db.prepare("INSERT INTO revoked_numbers (customer_id, phone_hash, revoked_at) VALUES (?, 'h1', 1), (?, 'h2', 1), (?, 'h1', 1)").run(from, from, to);
 
   adapter.remapRefs(from, to);
 
-  const profiles = db.prepare("SELECT nis2_class FROM notification_profile WHERE customer_id = ?").all(to);
-  assert.deepEqual(profiles.map((p) => p.nis2_class), ["keine"], "genau eine Einstufung, die des Ziels");
+  const profiles = db.prepare("SELECT * FROM notification_profile WHERE customer_id = ?").all(to);
+  assert.equal(profiles.length, 1, "genau eine Einstufung");
+  assert.equal(profiles[0].nis2_class, "besonders_wichtig", "strengere NIS2-Klasse");
+  assert.equal(profiles[0].kritis, 1);
+  assert.equal(profiles[0].insurance_deadline_hours, 24, "kürzere Meldefrist");
+  assert.equal(profiles[0].insurer, "Q-Versicherung", "leeres Feld aus der Quelle gefüllt");
   assert.equal(db.prepare("SELECT storage_note FROM handbook_meta WHERE customer_id = ?").get(to).storage_note, "Ziel");
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM handbook_meta WHERE customer_id = ?").get(from).n, 0);
   const levels = db.prepare("SELECT level, criteria FROM alarm_levels WHERE customer_id = ? ORDER BY level").all(to);
   assert.deepEqual(levels, [{ level: "krise", criteria: "Quelle" }, { level: "notfall", criteria: "Ziel" }]);
-  const chain = db.prepare("SELECT level, contact_id FROM alarm_chain WHERE customer_id = ? ORDER BY level").all(to);
-  assert.deepEqual(chain, [{ level: "krise", contact_id: cq }, { level: "notfall", contact_id: cz }], "Kette des Ziels bleibt, neue Stufe kommt mit");
-  const duties = db.prepare("SELECT key, label, order_index FROM notification_duties WHERE customer_id = ? ORDER BY order_index").all(to);
+  const chain = db.prepare("SELECT level, contact_id, order_index FROM alarm_chain WHERE customer_id = ? ORDER BY level, order_index").all(to);
+  assert.deepEqual(chain, [
+    { level: "krise", contact_id: cq, order_index: 0 },
+    { level: "notfall", contact_id: cz, order_index: 0 },
+    { level: "notfall", contact_id: cq, order_index: 1 },
+  ], "Kettenglieder der Quelle hinten angehängt, nichts verworfen");
+  const duties = db.prepare("SELECT key, label FROM notification_duties WHERE customer_id = ? ORDER BY order_index").all(to);
   assert.deepEqual(duties.map((d) => d.key), ["dsgvo33", "nis2", "eigen"]);
   assert.equal(duties[0].label, "dsgvo33-Ziel");
-  assert.deepEqual(db.prepare("SELECT phone_hash FROM revoked_numbers WHERE customer_id = ? ORDER BY phone_hash").all(to).map((r) => r.phone_hash), ["h1", "h2"]);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE customer_id = ?").get(to).n, 2, "Kontakte wandern unverändert mit");
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].toId, to);
+  assert.match(merged[0].summary, /strengere/);
+  assert.deepEqual(merged[0].detail.before.nis2_class, "nicht_betroffen");
+  assert.deepEqual(merged[0].detail.after.nis2_class, "besonders_wichtig");
 
   // Ohne Einstufung im Ziel: nur die jüngste der Quelle bleibt.
   const from2 = Number(ins.run("Quelle 2", "K-Q2", Date.now()).lastInsertRowid);
   const to2 = Number(ins.run("Ziel 2", "K-Z2", Date.now()).lastInsertRowid);
-  db.prepare("INSERT INTO notification_profile (customer_id, nis2_class) VALUES (?, 'alt'), (?, 'neu')").run(from2, from2);
+  db.prepare("INSERT INTO notification_profile (customer_id, nis2_class) VALUES (?, 'wichtig'), (?, 'nicht_betroffen')").run(from2, from2);
   adapter.remapRefs(from2, to2);
-  assert.deepEqual(db.prepare("SELECT nis2_class FROM notification_profile WHERE customer_id = ?").all(to2).map((p) => p.nis2_class), ["neu"]);
+  assert.deepEqual(db.prepare("SELECT nis2_class FROM notification_profile WHERE customer_id = ?").all(to2).map((p) => p.nis2_class), ["nicht_betroffen"]);
 });
 
 // --- E13 ---------------------------------------------------------------------------------------
 
-test("E13: Einwilligung entzogen → Nummern raus, Portal blendet sie aus der Freigabe aus, Hinweis neu freigeben", async () => {
-  const staffConsent = require("../lib/staff-consent");
+test("E13: Widerruf markiert nur, schwärzt für Kunden, Heute mit „Nummer entfernen“/„erledigt“, erneute Zustimmung hebt auf", async () => {
   consenting = [{ username: "anna", name: "Anna Keller", telefon: "0731 111", mobil: "0171 222" }, { username: "bob", name: "Bob", telefon: "0731 333", mobil: "" }];
   assert.equal((await call("POST", `/api/customers/${idA}/contacts`, { body: { role: "Bereitschaft", name: "Anna Keller", phone: "0731 111", phone_alt: "0171 222", source_username: "anna" } })).status, 201);
+  // Zentrale: gleiche Nummer wie Anna in einem anderen Kontakt — darf NICHT geschwärzt werden.
+  assert.equal((await call("POST", `/api/customers/${idA}/contacts`, { body: { role: "Zentrale", name: "Zentrale", phone: "0731 111" } })).status, 201);
   assert.equal((await call("POST", `/api/customers/${idA}/contacts`, { body: { role: "IT", name: "Bob", phone: "0731 333", source_username: "bob" } })).status, 201);
   assert.equal((await call("POST", `/api/customers/${idA}/contacts`, { body: { role: "IT", name: "X", phone: "0731 9", source_username: "böse name" } })).status, 400);
   db.prepare("UPDATE handbook_meta SET portal_visible = 1 WHERE customer_id = ?").run(idA);
   assert.equal((await call("POST", `/api/customers/${idA}/releases`, { body: { approvedBy: "Frau Chefin" } })).status, 201);
-
-  assert.deepEqual(await app.runStaffConsentSync(), { checked: true, revoked: 0 });
+  assert.deepEqual(await app.runStaffConsentSync(), { checked: true, marked: 0, unmarked: 0 });
 
   consenting = [{ username: "bob", name: "Bob", telefon: "0731 333", mobil: "" }];
-  assert.deepEqual(await app.runStaffConsentSync(), { checked: true, revoked: 1 });
+  assert.deepEqual(await app.runStaffConsentSync(), { checked: true, marked: 1, unmarked: 0 });
   const anna = db.prepare("SELECT * FROM contacts WHERE customer_id = ? AND source_username = 'anna'").get(idA);
-  assert.equal(anna.phone, "");
-  assert.equal(anna.phone_alt, "");
+  assert.equal(anna.phone, "0731 111", "nichts überschrieben");
+  assert.equal(anna.phone_alt, "0171 222");
   assert.ok(anna.consent_revoked_at);
-  assert.equal(anna.name, "Anna Keller", "Name und Rolle bleiben — Kontakt prüfen");
-  const hashes = db.prepare("SELECT phone_hash FROM revoked_numbers WHERE customer_id = ?").all(idA).map((r) => r.phone_hash).sort();
-  assert.deepEqual(hashes, [staffConsent.phoneHash("0731 111"), staffConsent.phoneHash("0171 222")].sort());
-  assert.ok(!JSON.stringify(db.prepare("SELECT * FROM revoked_numbers").all()).includes("0731 111"), "nie die Nummer selbst");
-  const rev = db.prepare("SELECT summary FROM revisions WHERE customer_id = ? ORDER BY id DESC LIMIT 1").get(idA);
-  assert.match(rev.summary, /Einwilligung entzogen/);
-  // Zweiter Lauf: nichts mehr zu tun.
-  assert.deepEqual(await app.runStaffConsentSync(), { checked: true, revoked: 0 });
+  assert.deepEqual(await app.runStaffConsentSync(), { checked: true, marked: 0, unmarked: 0 }, "zweiter Lauf: nichts zu tun");
 
-  // Portal: Annas Nummern sind aus der freigegebenen Fassung ausgeblendet, Bobs nicht.
   const portalContext = require("../lib/portal-context");
   const headers = { "X-Internal-Auth": "portal-api-secret", "X-Portal-Context": portalContext.sign({ contactCentralId: "k1", customerCentralId: CENTRAL_A, scope: "all" }, "portal-context-secret") };
-  const p = (await call("GET", "/api/internal/portal/notfall", { headers })).data;
-  const pa = p.contacts.find((c) => c.name === "Anna Keller");
-  assert.equal(pa.phone, "");
-  assert.equal(pa.phoneAlt, "");
+  let p = (await call("GET", "/api/internal/portal/notfall", { headers })).data;
+  assert.equal(p.contacts.find((c) => c.name === "Anna Keller").phone, "", "aus der Freigabe geschwärzt");
+  assert.equal(p.contacts.find((c) => c.name === "Anna Keller").phoneAlt, "");
+  assert.equal(p.contacts.find((c) => c.name === "Zentrale").phone, "0731 111", "je Kontakt, nicht je Nummer");
   assert.equal(p.contacts.find((c) => c.name === "Bob").phone, "0731 333");
+  assert.equal((await call("GET", `/api/customers/${idA}/handbook.pdf`)).status, 200);
 
-  // Freigabestatus und Heute: neu freigeben.
-  const status = (await call("GET", `/api/customers/${idA}/releases`)).data.status;
-  assert.equal(status.revokedInRelease, true);
-  const items = (await call("GET", "/api/internal/attention", { headers: CONSOLE })).data.items;
-  assert.ok(items.some((i) => i.id === `emergency:consent-revoked-${idA}` && i.severity === "warning"));
+  let items = (await call("GET", "/api/internal/attention", { headers: CONSOLE })).data.items;
+  assert.ok(items.some((i) => i.id === `emergency:consent-revoked-${anna.id}` && /Einwilligung widerrufen/.test(i.problem)));
+  assert.equal((await call("POST", `/api/customers/${idA}/contacts/${anna.id}/consent/unbekannt`)).status, 404);
+  const bob = db.prepare("SELECT id FROM contacts WHERE source_username = 'bob'").get();
+  assert.equal((await call("POST", `/api/customers/${idA}/contacts/${bob.id}/consent/done`)).status, 409, "ohne Widerruf nichts zu tun");
 
-  // Von Hand neue Nummer eingetragen → normaler Kontakt ohne Verknüpfung.
-  const put = await call("PUT", `/api/customers/${idA}/contacts/${anna.id}`, { body: { role: "Bereitschaft", name: "Anna Keller", phone: "0731 999" } });
-  assert.equal(put.status, 200);
-  const after1 = db.prepare("SELECT source_username, consent_revoked_at FROM contacts WHERE id = ?").get(anna.id);
-  assert.deepEqual(after1, { source_username: "", consent_revoked_at: null });
-  // Neu freigeben → Hinweis weg.
-  await call("POST", `/api/customers/${idA}/releases`, { body: { approvedBy: "Frau Chefin" } });
-  assert.equal((await call("GET", `/api/customers/${idA}/releases`)).data.status.revokedInRelease, false);
+  // „Nummer entfernen“ — alter Wert im Änderungsprotokoll, Punkt aus Heute.
+  const rm = await call("POST", `/api/customers/${idA}/contacts/${anna.id}/consent/remove-number`);
+  assert.equal(rm.status, 200);
+  assert.equal(rm.data.contact.phone, "");
+  const rev = db.prepare("SELECT summary, before_json FROM revisions WHERE customer_id = ? AND entity_id = ? ORDER BY id DESC LIMIT 1").get(idA, anna.id);
+  assert.match(rev.summary, /entfernt/);
+  assert.deepEqual(JSON.parse(rev.before_json), { phone: "0731 111", phone_alt: "0171 222" });
+  items = (await call("GET", "/api/internal/attention", { headers: CONSOLE })).data.items;
+  assert.ok(!items.some((i) => i.id === `emergency:consent-revoked-${anna.id}`));
+
+  // Erneute Zustimmung hebt die Markierung auf.
+  consenting = [{ username: "anna", name: "Anna", telefon: "0731 111", mobil: "" }, { username: "bob", name: "Bob", telefon: "0731 333", mobil: "" }];
+  assert.deepEqual(await app.runStaffConsentSync(), { checked: true, marked: 0, unmarked: 1 });
+  const again = db.prepare("SELECT consent_revoked_at, consent_reviewed_at, source_username FROM contacts WHERE id = ?").get(anna.id);
+  assert.deepEqual(again, { consent_revoked_at: null, consent_reviewed_at: null, source_username: "anna" });
+
+  // „erledigt“ bei Bob nach Widerruf; Schwärzung bleibt.
+  consenting = [{ username: "anna", name: "Anna", telefon: "0731 111", mobil: "" }];
+  await app.runStaffConsentSync();
+  assert.equal((await call("POST", `/api/customers/${idA}/contacts/${bob.id}/consent/done`)).status, 200);
+  items = (await call("GET", "/api/internal/attention", { headers: CONSOLE })).data.items;
+  assert.ok(!items.some((i) => i.id === `emergency:consent-revoked-${bob.id}`));
+  p = (await call("GET", "/api/internal/portal/notfall", { headers })).data;
+  assert.equal(p.contacts.find((c) => c.name === "Bob").phone, "", "erledigt, aber weiter geschwärzt");
 });
 
-test("E13: profile nicht erreichbar oder meldet niemanden bei mehreren Betroffenen → nichts entfernen", async () => {
-  await call("POST", `/api/customers/${idA}/contacts`, { body: { role: "IT", name: "Carla", phone: "0731 444", source_username: "carla" } });
-  await call("POST", `/api/customers/${idA}/contacts`, { body: { role: "IT", name: "Dora", phone: "0731 555", source_username: "dora" } });
-  profileDown = true;
-  assert.deepEqual(await app.runStaffConsentSync(), { checked: false, revoked: 0 });
-  profileDown = false;
+test("E13: Nummer eines übernommenen Kontakts von Hand geändert → Verknüpfung weg; andere Änderung behält sie", async () => {
+  consenting = [{ username: "carla", name: "Carla", telefon: "0731 444", mobil: "" }];
+  const id = (await call("POST", `/api/customers/${idA}/contacts`, { body: { role: "IT", name: "Carla", phone: "0731 444", source_username: "carla" } })).data.id;
+  await call("PUT", `/api/customers/${idA}/contacts/${id}`, { body: { role: "IT-Leitung", name: "Carla", phone: "0731 444" } });
+  assert.equal(db.prepare("SELECT source_username FROM contacts WHERE id = ?").get(id).source_username, "carla");
   consenting = [];
-  const r = await app.runStaffConsentSync();
-  assert.equal(r.checked, false);
-  assert.ok(r.skipped >= 2);
-  assert.equal(db.prepare("SELECT phone FROM contacts WHERE source_username = 'carla'").get().phone, "0731 444");
+  await app.runStaffConsentSync();
+  assert.ok(db.prepare("SELECT consent_revoked_at FROM contacts WHERE id = ?").get(id).consent_revoked_at);
+  await call("PUT", `/api/customers/${idA}/contacts/${id}`, { body: { role: "IT-Leitung", name: "Carla", phone: "0731 000" } });
+  assert.deepEqual(db.prepare("SELECT source_username, consent_revoked_at FROM contacts WHERE id = ?").get(id), { source_username: "", consent_revoked_at: null });
+  profileDown = true;
+  assert.deepEqual(await app.runStaffConsentSync(), { checked: false, marked: 0, unmarked: 0 });
+  profileDown = false;
 });
 
-test("E13: staff-consent — Normalisierung, Schwärzen der Alarmierungskette, Prüfung der Freigabe", () => {
+test("E13: staff-consent — Plan und Schwärzen je Kontakt-id", () => {
   const sc = require("../lib/staff-consent");
-  assert.equal(sc.normalizePhone("+49 (731) 11-1"), "+49731111");
-  assert.equal(sc.normalizePhone("0049 731 111"), "+49731111");
-  assert.equal(sc.phoneHash("12"), null);
-  const hashes = new Set([sc.phoneHash("0731 111")]);
-  const snap = { contacts: [{ name: "A", phone: "0731/111", phone_alt: "0171" }], alarm: [{ level: "notfall", chain: [{ name: "A", phone: "0731-111" }, { name: "B", phone: "0711" }] }] };
-  assert.equal(sc.snapshotHasRevoked(snap, hashes), true);
-  const red = sc.redactSnapshot(snap, hashes);
-  assert.equal(red.contacts[0].phone, null);
-  assert.equal(red.contacts[0].phone_alt, "0171");
+  const plan = sc.planConsentChanges([
+    { id: 1, source_username: "a" },
+    { id: 2, source_username: "b", consent_revoked_at: 5 },
+    { id: 3, source_username: "c", consent_revoked_at: 5 },
+    { id: 4, source_username: "" },
+  ], new Set(["b"]));
+  assert.deepEqual(plan.mark.map((c) => c.id), [1]);
+  assert.deepEqual(plan.unmark.map((c) => c.id), [2]);
+  const data = { contacts: [{ id: 1, phone: "1", phone_alt: "2" }, { id: 9, phone: "1" }], alarm: [{ level: "notfall", chain: [{ contactId: 1, phone: "1" }, { contactId: 9, phone: "1" }] }] };
+  const red = sc.redactContacts(data, new Set([1]));
+  assert.equal(red.contacts[0].phone, "");
+  assert.equal(red.contacts[1].phone, "1");
   assert.equal(red.alarm[0].chain[0].phone, "");
-  assert.equal(red.alarm[0].chain[1].phone, "0711");
-  assert.equal(snap.contacts[0].phone, "0731/111", "Original unverändert");
-  assert.equal(sc.redactSnapshot(snap, new Set()), snap);
+  assert.equal(red.alarm[0].chain[1].phone, "1");
+  assert.equal(data.contacts[0].phone, "1", "Original unverändert");
+  assert.equal(sc.redactContacts(data, new Set()), data);
   assert.deepEqual(sc.sourceUsernameOf({}), { value: undefined });
-  assert.deepEqual(sc.sourceUsernameOf({ source_username: "" }), { value: "" });
   assert.ok(sc.sourceUsernameOf({ source_username: "a b" }).error);
 });

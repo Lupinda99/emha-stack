@@ -119,7 +119,7 @@ abgeschaltet ändert nichts am bisherigen Verhalten:
 `conversions.hit_id` hängt per `ON DELETE CASCADE` am Treffer. Die Einstellung „Treffer ganz
 löschen“ (`hit_delete_days`) löscht deshalb nur Treffer **ohne** Conversion; Treffer mit Conversion
 werden anonymisiert (dieselben Rohdaten wie bei „Personenbezogene Rohdaten leeren“, zusätzlich
-`visitor_id = NULL`). Träger, Zeitpunkt und grobe Merkmale bleiben, damit Statistik und Berichte
+`visitor_id`, `recipient_id` und `token` = NULL, unabhängig von `ip_retention_days`). Träger, Zeitpunkt und grobe Merkmale bleiben, damit Statistik und Berichte
 alte Conversions weiter zählen (`lib/retention.js`, Ergebnisfeld `anonymizedHits`). Kein
 Schemawechsel.
 

@@ -479,6 +479,12 @@ function wireOrder(panel, customerId, kind, items) {
 }
 
 // --- Kontakte ----------------------------------------------------------------------------------
+// E13: Einwilligung in „Mein Profil“ widerrufen — für Kunden geschwärzt, hier entscheiden.
+function consentRevokedHtml(c) {
+  const head = `<br><span class="status-warn">! Einwilligung widerrufen</span><br><span class="muted" style="font-size:var(--fs-xs)">für Kunden geschwärzt</span>`;
+  if (c.consent_reviewed_at) return `${head}<br><span class="status-ok" style="font-size:var(--fs-xs)">✓ geprüft</span>`;
+  return `${head}<br><span class="cluster">${c.phone || c.phone_alt ? `<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="remove-number" data-id="${c.id}">Nummer entfernen</button>` : ""}<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="done" data-id="${c.id}">Erledigt</button></span>`;
+}
 function renderContacts(panel, customer) {
   const contacts = customer.contacts;
   panel.innerHTML = `
@@ -499,9 +505,7 @@ function renderContacts(panel, customer) {
                   <td class="num">${i + 1}</td>
                   <td>${escapeHtml(c.role)}</td>
                   <td>${escapeHtml(c.name)}${c.is_primary ? ` <span class="badge badge-info">Hauptkontakt</span>` : ""}${dokuSourceLinkHtml(c)}</td>
-                  <td class="mono phone-cell">${c.consent_revoked_at
-                    ? `<span class="status-warn">! Einwilligung entzogen</span><br><span class="muted" style="font-size:var(--fs-xs)">Nummern entfernt — Kontakt prüfen</span>`
-                    : `${escapeHtml(c.phone)}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}${c.source_username ? `<br><span class="muted" style="font-size:var(--fs-xs)">aus „Mein Profil“</span>` : ""}`}</td>
+                  <td class="mono phone-cell">${escapeHtml(c.phone || "—")}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}${c.source_username && !c.consent_revoked_at ? `<br><span class="muted" style="font-size:var(--fs-xs)">aus „Mein Profil“</span>` : ""}${c.consent_revoked_at ? consentRevokedHtml(c) : ""}</td>
                   <td>${escapeHtml(c.email || "—")}</td>
                   <td>${escapeHtml(c.availability || "—")}</td>
                   <td>${orderButtons("Kontakt", i, contacts.length)}</td>
@@ -516,6 +520,14 @@ function renderContacts(panel, customer) {
     }
   `;
   panel.querySelectorAll("#contact-new, #contact-new-empty").forEach((b) => b.addEventListener("click", () => openContactDialog(customer, null)));
+  panel.querySelectorAll("[data-consent]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const c = contacts.find((x) => x.id === Number(b.dataset.id));
+      if (b.dataset.consent === "remove-number" && !(await confirmDialog(`Nummern von „${c.name}“ entfernen? Der alte Wert bleibt im Änderungsprotokoll.`, { confirmLabel: "Nummer entfernen" }))) return;
+      await api(`/api/customers/${customer.id}/contacts/${c.id}/consent/${b.dataset.consent}`, { method: "POST" });
+      await renderCustomer(customer.id);
+    })
+  );
   panel.querySelectorAll(".edit-btn").forEach((b) => b.addEventListener("click", () => openContactDialog(customer, contacts.find((c) => c.id === Number(b.dataset.id)))));
   panel.querySelectorAll(".delete-btn").forEach((b) =>
     b.addEventListener("click", async () => {
@@ -571,7 +583,7 @@ function openContactDialog(customer, contact) {
   const overlay = formDialog({
     title: contact ? "Kontakt bearbeiten" : "Kontakt anlegen",
     bodyHtml: `
-      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">Lädt …</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert; zieht die Person die Zustimmung zurück, entfernt das Notfallhandbuch sie wieder. Die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
+      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">Lädt …</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert; zieht die Person die Zustimmung zurück, sind sie für Kunden geschwärzt und „Heute“ bittet um Prüfung. Die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
       ${field(`<label for="kf-role">${required("Rolle")}</label>`, `<input id="kf-role" list="role-list" required maxlength="80" value="${escapeHtml(contact?.role || "")}"><datalist id="role-list">${ROLE_SUGGESTIONS.map((r) => `<option value="${escapeHtml(r)}">`).join("")}</datalist>`, "Enthält die Rolle „Bereitschaft“, zählt der Kontakt als Bereitschaft.")}
       ${field(`<label for="kf-name">${required("Name")}</label>`, `<input id="kf-name" required maxlength="120" value="${escapeHtml(contact?.name || "")}">`)}
       <div class="field-row">
@@ -1474,7 +1486,6 @@ function releaseCardHtml(customer, releaseData) {
     <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-xs)">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
     <label class="switch-line"><input type="checkbox" role="switch" id="portal-visible" data-perm="emergency.freigeben"${customer.meta && customer.meta.portal_visible ? " checked" : ""}> Im Kundenportal zeigen</label>
     <p class="muted" id="portal-visible-hint" style="margin:var(--space-1) 0 var(--space-3); font-size:var(--fs-xs)">Nur für Kontakte mit Zugang „alle Tickets“. Gezeigt werden Anrufliste und Handbuch-PDF der jüngsten <strong>freigegebenen</strong> Fassung, nie der Entwurf und nie das Änderungsprotokoll.${list.length === 0 ? " Noch keine Freigabe — im Portal erscheint erst nach der ersten Freigabe etwas." : ""}</p>
-    ${status && status.revokedInRelease ? `<div class="callout callout-warn consent-revoked-note"><strong>! Einwilligung entzogen:</strong> Die freigegebene Fassung enthält eine Nummer, deren Übernahme eine Kollegin oder ein Kollege in „Mein Profil“ zurückgenommen hat. Das Kundenportal blendet sie aus; bitte den Kontakt prüfen, neu freigeben und die Fassung beim Kunden austauschen.</div>` : ""}
     ${legacyOnly ? `<div class="callout callout-warn legacy-release-note">Die vorhandene Fassung wurde bei der Umstellung auf Freigaben <strong>übernommen, nicht geprüft</strong>. Das Kundenportal zeigt nichts, bis das Handbuch einmal echt freigegeben ist.</div>` : ""}
     ${
       list.length === 0

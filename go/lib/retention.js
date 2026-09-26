@@ -42,13 +42,13 @@ async function runRetention({ pool, getSetting, log = console }) {
   if (deleteDays) {
     // G-9 (Tiefe-Audit T1): conversions.hit_id hängt per ON DELETE CASCADE am Treffer. Ein Treffer
     // mit Conversion wird deshalb nicht gelöscht, sondern anonymisiert (Rohdaten leer, ohne
-    // Besucher-Bezug) — Träger, Zeitpunkt und grobe Merkmale bleiben, die Conversion zählt weiter
+    // Besucher-, Empfänger- und Token-Bezug, unabhängig von ip_retention_days) — Träger, Zeitpunkt und grobe Merkmale bleiben, die Conversion zählt weiter
     // in Statistik und Berichten. Alle übrigen alten Treffer werden wie bisher gelöscht.
     const dd = [String(deleteDays)];
     const anon = await pool.query(
-      `UPDATE hits SET ${HIT_ANON_SET}, visitor_id = NULL
+      `UPDATE hits SET ${HIT_ANON_SET}, visitor_id = NULL, recipient_id = NULL, token = NULL
         WHERE occurred_at < now() - ($1 || ' days')::interval AND ${HAS_CONVERSION}
-          AND (visitor_id IS NOT NULL OR ${HIT_HAS_RAW})`,
+          AND (visitor_id IS NOT NULL OR recipient_id IS NOT NULL OR token IS NOT NULL OR ${HIT_HAS_RAW})`,
       dd
     );
     out.anonymizedHits = anon.rowCount || 0;

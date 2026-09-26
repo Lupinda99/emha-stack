@@ -59,7 +59,7 @@ test("Re-Audit R3 G-R1: Treffer ganz löschen (hit_delete_days), auch bei ausges
   const out = await runRetention({ pool, getSetting: settingsOf({ ip_retention_days: "0", hit_delete_days: "365" }), log: { log() {} } });
   assert.equal(pool.calls.length, 2);
   // G-9: zuerst Treffer MIT Conversion anonymisieren, dann nur Treffer OHNE Conversion löschen.
-  assert.match(pool.calls[0].sql, /UPDATE hits SET ip = NULL[\s\S]*visitor_id = NULL[\s\S]*EXISTS \(SELECT 1 FROM conversions/);
+  assert.match(pool.calls[0].sql, /UPDATE hits SET ip = NULL[\s\S]*visitor_id = NULL, recipient_id = NULL, token = NULL[\s\S]*EXISTS \(SELECT 1 FROM conversions/);
   assert.match(pool.calls[1].sql, /DELETE FROM hits WHERE occurred_at <[\s\S]*AND NOT EXISTS \(SELECT 1 FROM conversions c WHERE c\.hit_id = hits\.id\)/);
   for (const c of pool.calls) assert.deepEqual(c.params, ["365"]);
   assert.equal(out.deletedHits, 2);
@@ -140,12 +140,14 @@ test("G-9: „Treffer ganz löschen“ bewahrt Conversions (echte Postgres)", { 
     await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
     await pool.query(fs.readFileSync(path.join(__dirname, "..", "..", "schema.sql"), "utf8"));
     await pool.query("INSERT INTO visitors (id, first_seen, last_seen) VALUES ('00000000-0000-0000-0000-000000000002', now() - interval '500 days', now() - interval '500 days')");
+    const mid = (await pool.query("INSERT INTO mailings (name, created_by) VALUES ('G9', 't') RETURNING id")).rows[0].id;
+    const rec = (await pool.query("INSERT INTO mailing_recipients (mailing_id, email, token) VALUES ($1, 'g9@kunde.de', 'tok-g9-r') RETURNING id", [mid])).rows[0].id;
     const ins = await pool.query(
-      `INSERT INTO hits (carrier_type, carrier_id, event, occurred_at, ip, user_agent, visitor_id)
-       VALUES ('link', 7, 'click', now() - interval '400 days', '10.0.0.3', 'UA', '00000000-0000-0000-0000-000000000002'),
-              ('link', 7, 'click', now() - interval '400 days', '10.0.0.4', 'UA', NULL),
-              ('link', 7, 'click', now() - interval '2 days', '10.0.0.5', 'UA', NULL)
-       RETURNING id`
+      `INSERT INTO hits (carrier_type, carrier_id, event, occurred_at, ip, user_agent, visitor_id, recipient_id, token)
+       VALUES ('link', 7, 'click', now() - interval '400 days', '10.0.0.3', 'UA', '00000000-0000-0000-0000-000000000002', $1, 'tok-g9'),
+              ('link', 7, 'click', now() - interval '400 days', '10.0.0.4', 'UA', NULL, NULL, NULL),
+              ('link', 7, 'click', now() - interval '2 days', '10.0.0.5', 'UA', NULL, NULL, NULL)
+       RETURNING id`, [rec]
     );
     const [withConv, withoutConv, young] = ins.rows.map((r) => r.id);
     await pool.query("INSERT INTO conversions (hit_id, value, label) VALUES ($1, 99, 'Kauf')", [withConv]);
@@ -161,6 +163,8 @@ test("G-9: „Treffer ganz löschen“ bewahrt Conversions (echte Postgres)", { 
     assert.equal(kept.ip, null);
     assert.equal(kept.user_agent, null);
     assert.equal(kept.visitor_id, null, "kein Besucher-Bezug mehr");
+    assert.equal(kept.recipient_id, null, "kein Empfänger-Bezug mehr");
+    assert.equal(kept.token, null, "kein Token mehr");
     assert.equal(kept.carrier_id, 7, "Zuordnung zum Träger bleibt");
     const conv = (await pool.query("SELECT * FROM conversions")).rows;
     assert.equal(conv.length, 1, "Conversion bleibt erhalten");
