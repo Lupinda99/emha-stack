@@ -10,6 +10,9 @@
 // Datei, zeigt der Reiter einen leeren Zustand.
 (function () {
   "use strict";
+  // Anzeigename statt Slug in Hilfetexten (window.stack.appName aus shared/links.js, wie lookup);
+  // fehlt links.js, der feste Anzeigename.
+  const STATUS_NAME = (window.stack && typeof window.stack.appName === "function" && window.stack.appName("status")) || "Monitoring";
 
   const view = document.getElementById("view");
   const tabsEl = document.getElementById("tabs");
@@ -543,7 +546,7 @@
       imapOpt("tls", "SSL/TLS (Port 993)") + imapOpt("starttls", "STARTTLS (Port 143)") + imapOpt("none", "keine") + "</select></div>" +
       '<label class="check plain-imap"' + (imapSec === "none" ? "" : " hidden") + '><input type="checkbox" name="imap.allowPlain"' + (i.allowPlain ? " checked" : "") + "> internes Postfach ohne Verschlüsselung (nur im eigenen Netz)</label>" +
       '<div class="field-row">' + textField("imap.user", "Benutzer", i.user) + textField("imap.folder", "Ordner", i.folder || "INBOX") + "</div>" +
-      textField("imap.dmarcFolder", "Ordner für DMARC-Berichte (optional)", i.dmarcFolder, { placeholder: "z. B. DMARC", hint: "Liegen hier die Sammelberichte (rua) der Mailanbieter, wertet status sie aus (Monitor-Art „DMARC-Berichte“). Mails in diesem Ordner werden als gelesen markiert, nie gelöscht." }) +
+      textField("imap.dmarcFolder", "Ordner für DMARC-Berichte (optional)", i.dmarcFolder, { placeholder: "z. B. DMARC", hint: `Liegen hier die Sammelberichte (rua) der Mailanbieter, wertet ${STATUS_NAME} sie aus (Monitor-Art „DMARC-Berichte“). Mails in diesem Ordner werden als gelesen markiert, nie gelöscht.` }) +
       secretField("imap.password", "Passwort", i.password && i.password.set, "imap.clearPassword") +
       "</div></section>" +
       // Microsoft 365
@@ -553,7 +556,7 @@
       secretField("m365.clientSecret", "Geheimer Clientschlüssel", m.clientSecret && m.clientSecret.set, "m365.clearSecret") +
       textField("m365.mailbox", "Postfach", m.mailbox, { type: "email", placeholder: "service@firma.de", hint: "UPN eines Benutzers oder ein freigegebenes Postfach." }) +
       '<label class="check"><input type="checkbox" name="m365.inbound"' + (m.inbound ? " checked" : "") + "> Posteingang lesen (braucht Mail.ReadWrite)</label>" +
-      textField("m365.dmarcFolder", "Ordner für DMARC-Berichte (optional)", m.dmarcFolder, { placeholder: "z. B. DMARC", hint: "Liegen hier die Sammelberichte (rua) der Mailanbieter, wertet status sie aus (Monitor-Art „DMARC-Berichte“). Nachrichten in diesem Ordner werden als gelesen markiert, nie gelöscht. Braucht ebenfalls Mail.ReadWrite." }) +
+      textField("m365.dmarcFolder", "Ordner für DMARC-Berichte (optional)", m.dmarcFolder, { placeholder: "z. B. DMARC", hint: `Liegen hier die Sammelberichte (rua) der Mailanbieter, wertet ${STATUS_NAME} sie aus (Monitor-Art „DMARC-Berichte“). Nachrichten in diesem Ordner werden als gelesen markiert, nie gelöscht. Braucht ebenfalls Mail.ReadWrite.` }) +
       "</section>" +
       // Service Desk
       '<section class="card stack" data-kind-any' + (kind === "none" ? " hidden" : "") + "><h2>Service Desk</h2>" +
