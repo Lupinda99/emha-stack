@@ -370,6 +370,8 @@ async function tick(db) {
     evaluateMonitor(db, m, now, maintenanceWindows).catch((err) => console.error("check failed", m.id, err))
   );
   await runEscalations(db, now, maintenanceWindows).catch((err) => console.error("escalation sweep failed", err));
+  // Störung → Ticket: liegengebliebene Meldungen erneut zustellen (lib/ticket-alerts.js).
+  await ticketAlerts.retryPending(db, now).catch((err) => console.error("ticket outbox failed", err));
 
   // compact() merkt sich selbst, bis zu welcher Stunde verdichtet ist (Wasserstand), und ist
   // deshalb in jedem Tick unschädlich; der Stundentakt spart nur die Aufräum-DELETEs.

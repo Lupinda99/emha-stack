@@ -304,6 +304,20 @@ const MIGRATIONS = [
       db.exec(`
         ALTER TABLE monitors ADD COLUMN create_ticket INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE monitors ADD COLUMN ticket_url TEXT;
+        -- Outbox für Meldungen, die tickets gerade nicht angenommen hat (Wiederholung mit Backoff,
+        -- höchstens eine je externer ID). Verschwindet ein Monitor, gehen seine Meldungen mit.
+        CREATE TABLE IF NOT EXISTS ticket_outbox (
+          external_id TEXT PRIMARY KEY,
+          monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+          state TEXT NOT NULL,
+          detail TEXT,
+          url TEXT,
+          event_at INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_at INTEGER NOT NULL,
+          last_error TEXT,
+          created_at INTEGER NOT NULL
+        );
       `);
     },
   },

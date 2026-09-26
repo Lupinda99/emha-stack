@@ -115,16 +115,52 @@ test("Folgestörung (Eltern-Monitor gestört): keine Meldung, auch nicht bei der
   assert.equal(calls.length, 0);
 });
 
-test("tickets nicht erreichbar: Prüflauf läuft weiter, Fehler im Änderungslog", async () => {
+test("tickets nicht erreichbar: Outbox, Wiederholung mit Backoff, neuere Meldung ersetzt die ältere", async () => {
+  const ok = reply;
   reply = new Error("connect ECONNREFUSED");
   const id = insertMonitor("Unerreichbar");
-  await evaluateMonitor(db, { id }, Date.now(), []);
+  const t0 = Date.now();
+  await evaluateMonitor(db, { id }, t0, []);
   assert.equal(calls.length, 1);
   const log = db.prepare("SELECT success, detail FROM alert_log WHERE monitor_id = ? AND kind = 'ticket_auto'").get(id);
   assert.equal(log.success, 0);
   assert.match(log.detail, /ECONNREFUSED/);
-  assert.equal(db.prepare("SELECT ticket_ref FROM monitors WHERE id = ?").get(id).ticket_ref, null);
-  reply = { status: 200, body: { ok: true, action: "created", ticket: { id: 7, number: 1007, label: "T-1007", url: "https://tickets.example.test/#/tickets/7" } } };
+  let box = db.prepare("SELECT * FROM ticket_outbox WHERE external_id = ?").get(`monitor:${id}`);
+  assert.equal(box.state, "firing");
+  assert.equal(box.attempts, 1);
+  assert.equal(box.next_at, t0 + ticketAlerts.backoffMs(1));
+
+  // Noch nicht fällig: nichts. Fällig, weiter kaputt: Versuch 2, doppelter Abstand.
+  assert.equal(await ticketAlerts.retryPending(db, t0 + 1000), 0);
+  assert.equal(calls.length, 1);
+  await ticketAlerts.retryPending(db, box.next_at);
+  assert.equal(calls.length, 2);
+  box = db.prepare("SELECT * FROM ticket_outbox WHERE external_id = ?").get(`monitor:${id}`);
+  assert.equal(box.attempts, 2);
+
+  // Erholung, während noch eine Meldung wartet: reiht sich ein (ersetzt), sendet nicht vorbei.
+  beat(id);
+  await evaluateMonitor(db, { id }, Date.now(), []);
+  assert.equal(calls.length, 2, "kein Überholen der wartenden Meldung");
+  box = db.prepare("SELECT * FROM ticket_outbox WHERE external_id = ?").get(`monitor:${id}`);
+  assert.equal(box.state, "resolved");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_outbox WHERE external_id = ?").get(`monitor:${id}`).n, 1);
+
+  // tickets wieder da: Zustellung, Outbox leer.
+  reply = ok;
+  assert.equal(await ticketAlerts.retryPending(db, Date.now() + 10), 1);
+  assert.equal(calls[calls.length - 1].body.state, "resolved");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_outbox").get().n, 0);
+});
+
+test("Ablehnung (4xx) wird nicht wiederholt", async () => {
+  const ok = reply;
+  reply = { status: 400, body: { error: "title fehlt" } };
+  const id = insertMonitor("Abgelehnt");
+  await evaluateMonitor(db, { id }, Date.now(), []);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_outbox").get().n, 0);
+  assert.match(db.prepare("SELECT detail FROM alert_log WHERE monitor_id = ? AND kind = 'ticket_auto'").get(id).detail, /abgelehnt.*title fehlt/);
+  reply = ok;
 });
 
 test("ohne TICKETS_ALERTS_SECRET ist die Meldung aus", async () => {
