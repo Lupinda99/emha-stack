@@ -223,6 +223,37 @@ sie nicht von selbst dazu — `update.sh` fasst `.env` bewusst nicht an, das üb
    `docker compose up -d tickets status doku lookup`. Ohne diesen Schritt bleibt die jeweilige
    Funktion einfach abgeschaltet (siehe Tabelle), kein Dienst startet deswegen nicht.
 
+### Kundenstamm: ein Geheimnis je aufrufendem Dienst (seit 2026-09-26)
+
+Die interne API des Kundenstamms (`customers`, `/api/internal/*`) war bisher mit einem einzigen,
+von zwölf Diensten geteilten `CUSTOMERS_INTERNAL_SECRET` geschützt. Jetzt hat jeder aufrufende
+Dienst ein eigenes Geheimnis `CUSTOMERS_SECRET_<APP>` und darf nur die Endpunkte aufrufen, die er
+wirklich braucht (Allowlist in `customers/lib/caller-auth.js`, Übersicht in
+[docs/module/customers.md](../module/customers.md#interne-api-aufrufer-und-allowlist)):
+
+| `.env` | Dienst (bekommt es als `CUSTOMERS_CALLER_SECRET`) |
+|---|---|
+| `CUSTOMERS_SECRET_DOKU`, `_EMERGENCY`, `_RUNBOOKS`, `_SPEAK`, `_STATUS`, `_TICKETS` | Kundenstamm-Sync (lesen und schreiben) |
+| `CUSTOMERS_SECRET_GO`, `_KNOW`, `_LABELS`, `_LOOKUP`, `_SHARE` | nur Kundenliste (und Logos) lesen |
+| `CUSTOMERS_SECRET_SETTINGS` | Tags, Zusatzfelder, Einstellungen, Glocke |
+
+`install.sh` erzeugt sie bei Neuinstallationen. Bestehende Installation nachrüsten:
+
+```bash
+scripts/secrets/add-customers-secrets.sh        # hängt nur fehlende Schlüssel an, zeigt keine Werte
+docker compose up -d customers doku emergency go know labels lookup runbooks settings share speak status tickets
+```
+
+Übergang ohne Ausfall: Solange ein Dienst sein Geheimnis noch nicht hat, akzeptiert customers für
+ihn weiter `CUSTOMERS_INTERNAL_SECRET` und schreibt einmalig „… nutzt noch das gemeinsame
+CUSTOMERS_INTERNAL_SECRET“ ins Log (`docker compose logs customers | grep CUSTOMERS_SECRET_`).
+„Allowlist würde … ablehnen“ im Log heißt: dieser Aufruf wird nach dem Nachrüsten mit 403
+abgewiesen — vorher klären. Sind alle zwölf gesetzt, öffnet das gemeinsame Geheimnis
+`/api/internal/*` nicht mehr (401). `CUSTOMERS_INTERNAL_SECRET` bleibt trotzdem nötig: Caddy
+stempelt es auf die Oberfläche von customers, und die Apps nutzen es untereinander weiter.
+customers immer **zusammen mit oder vor** den Aufrufern neu erstellen — ein Aufrufer mit neuem
+Geheimnis gegen ein altes customers-Image bekommt 401.
+
 Vor der **ersten echten** Übertragung über `BILLING_PUSH_SECRET` nach lexoffice oder sevDesk einmal
 gegen einen Sandbox-/Testzugang prüfen — bisher nur im Demo-Modus und gegen Attrappen getestet,
 nicht gegen die echten Schnittstellen (Details im Handbuch, Kapitel „Zeiten und Abrechnung“).
