@@ -1,3 +1,9 @@
 #!/bin/bash
 # Versionierte Vorlage für .git/hooks/pre-push (Symlink, siehe scripts/ci.sh).
-exec /opt/stack/scripts/ci.sh
+# Testet den Arbeitsbaum, aus dem gepusht wird (nicht fest /opt/stack), und vergleicht
+# standardmäßig mit origin/main, damit alle ungepushten Commits geprüft werden.
+top="$(git rev-parse --show-toplevel)"
+if [ -z "${CI_BASE:-}" ] && git rev-parse -q --verify origin/main >/dev/null; then
+  export CI_BASE=origin/main
+fi
+exec "$top/scripts/ci.sh"
