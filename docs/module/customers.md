@@ -572,7 +572,8 @@ Antworten: falsches/fehlendes Geheimnis **401**, verifizierter Dienst außerhalb
 **403**. Übergang: Dienste ohne eigenes Geheimnis nutzen weiter `INTERNAL_SECRET`
 (= `CUSTOMERS_INTERNAL_SECRET`), die Allowlist wird dann nur protokolliert; sind alle zwölf
 gesetzt, öffnet `INTERNAL_SECRET` `/api/internal/*` nicht mehr. Außerhalb von `/api/internal`
-(Oberfläche, `/api/*`, `/api/console/*`) bleibt `INTERNAL_SECRET` das Geheimnis, das Caddy stempelt.
+(Oberfläche, `/api/*`, `/api/console/*`) gilt `UI_SECRET` (= `CUSTOMERS_UI_SECRET`), das nur Caddy
+und customers kennen; bis es gesetzt ist, übergangsweise `INTERNAL_SECRET`.
 Nachrüsten: `scripts/secrets/add-customers-secrets.sh`, siehe [installation.md](../betrieb/installation.md).
 
 ## Umgebungsvariablen
@@ -580,6 +581,7 @@ Nachrüsten: `scripts/secrets/add-customers-secrets.sh`, siehe [installation.md]
 | Name | Pflicht | Bedeutung |
 | --- | --- | --- |
 | `INTERNAL_SECRET` | ja | Geheimnis für `X-Internal-Auth`. Im Stack derselbe Wert, den die Apps als `CUSTOMERS_INTERNAL_SECRET` bekommen. Ist er leer, antwortet der Dienst auf alles mit 403. Für `/api/internal/*` nur noch Übergang (siehe oben). |
+| `UI_SECRET` | nein (empfohlen) | = `CUSTOMERS_UI_SECRET`, kennen nur Caddy und customers. Öffnet Oberfläche, `/api/*` und `/api/console/*`. Leer = Übergang mit `INTERNAL_SECRET` (Warnung im Log). |
 | `CUSTOMERS_SECRET_<APP>` | nein (empfohlen) | Eigenes Geheimnis je aufrufendem Dienst (doku, emergency, go, know, labels, lookup, runbooks, settings, share, speak, status, tickets) für `/api/internal/*`. Leer = Dienst nutzt übergangsweise `INTERNAL_SECRET`. |
 | `CONSOLE_PROXY_SECRET` | für die Console | Drittes Geheimnis, das **nur** Caddy und customers kennen — in keiner anderen App-Umgebung. Ohne es antwortet `/api/console/*` mit 503. |
 | `PORTAL_API_SECRET` | für das Kundenportal | Viertes Geheimnis, nur `/api/internal/portal/*` (siehe oben). Ohne es antworten diese Pfade immer 404. |

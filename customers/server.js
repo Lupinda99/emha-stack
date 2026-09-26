@@ -175,13 +175,23 @@ function createApp(options = {}) {
     log: options.log || console,
   });
   app.use(callerAuth.middleware);
+  // Oberfläche, /api/* und /api/console/*: Caddy stempelt UI_SECRET (= CUSTOMERS_UI_SECRET), das
+  // NUR Caddy und customers kennen (Härtung 2026-09-26, Folgeauftrag). Bisher war es dasselbe
+  // CUSTOMERS_INTERNAL_SECRET, das jede App hat — ein kompromittierter Dienst konnte damit plus
+  // gefälschtem X-Authentik-Groups: admins als Administrator löschen. Übergang: solange UI_SECRET
+  // leer ist, gilt weiter INTERNAL_SECRET (einmalige Warnung).
+  const UI_SECRET = options.uiSecret !== undefined ? options.uiSecret : (process.env.UI_SECRET || "");
+  if (!UI_SECRET && INTERNAL_SECRET) {
+    (options.log || console).warn("customers: CUSTOMERS_UI_SECRET fehlt — die Oberfläche akzeptiert übergangsweise das gemeinsame CUSTOMERS_INTERNAL_SECRET (scripts/secrets/add-customers-secrets.sh).");
+  }
+  const uiWant = Buffer.from(UI_SECRET || INTERNAL_SECRET);
   app.use((req, res, next) => {
     // Bereits oben geprüft (eigenes Geheimnis bzw. Aufrufer-Prüfung) — die allgemeine Sperre
-    // unten gilt nur noch für Oberfläche und /api/* (Caddy stempelt INTERNAL_SECRET).
+    // unten gilt nur noch für Oberfläche und /api/* (Caddy stempelt UI_SECRET).
     const lower = req.path.toLowerCase();
     if (lower === "/api/internal" || lower.startsWith("/api/internal/")) return next();
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
-    const want = Buffer.from(INTERNAL_SECRET);
+    const want = uiWant;
     if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
       return res.status(403).type("text/plain").send("Forbidden");
     }

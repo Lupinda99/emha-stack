@@ -172,8 +172,8 @@
 # Console-API der Operations Console (docs/superpowers/specs/2026-09-22-ops-console-design.md):
 # die App-Shell laeuft auf JEDEM Host und ruft /api/console/* same-origin auf (CSP bleibt 'self',
 # kein CORS, kein fremder Hostname im Code). Die Anfrage geht nicht an die App dieses Hosts,
-# sondern an den Kundenstamm (customers), der sie mit zwei Geheimnissen stempelt: dem Kundenstamm-
-# Secret (seine allgemeine Internal-Auth) und CONSOLE_PROXY_SECRET, das NUR Caddy und customers
+# sondern an den Kundenstamm (customers), der sie mit zwei Geheimnissen stempelt: dem Oberflaechen-
+# Geheimnis CUSTOMERS_UI_SECRET (nur Caddy + customers, seit 2026-09-26) und CONSOLE_PROXY_SECRET, das NUR Caddy und customers
 # kennen — damit kann kein Nachbarcontainer mit dem geteilten Kundenstamm-Secret und selbst
 # gesetzten X-Authentik-Gruppen zur Console werden. Keine App darf /api/console/* selbst belegen.
 #
@@ -195,7 +195,7 @@
 			}
 
 			reverse_proxy customers:3000 {
-				header_up X-Internal-Auth {env.CUSTOMERS_INTERNAL_SECRET}
+				header_up X-Internal-Auth {env.CUSTOMERS_UI_SECRET}
 				header_up X-Console-Auth {env.CONSOLE_PROXY_SECRET}
 			}
 		}
@@ -741,7 +741,7 @@ customers.{$DOMAIN} {
 	handle @customers_internal {
 		respond 404
 	}
-	import sso_app customers:3000 {env.CUSTOMERS_INTERNAL_SECRET}
+	import sso_app customers:3000 {env.CUSTOMERS_UI_SECRET}
 }
 
 # settings: Einstellungen (docs/superpowers/specs/2026-09-23-einstellungen-design.md). Alles hinter

@@ -9,7 +9,7 @@ function recorder() {
   const f = async (input, init) => { calls.push({ input, init }); return { ok: true }; };
   return { f, calls };
 }
-const OPTS = { app: "tickets", secret: "own", legacy: "shared", baseUrl: "http://customers:3000" };
+const OPTS = { app: "tickets", secret: "own", baseUrl: "http://customers:3000" };
 
 test("Aufruf an customers /api/internal/* mit gemeinsamem Geheimnis → eigenes + X-Stack-Caller", async () => {
   const { f, calls } = recorder();
@@ -32,23 +32,37 @@ test("Headers-Objekt und kleingeschriebene Schlüssel werden ebenso umgestempelt
   assert.equal(calls[1].init.headers["x-internal-auth"], undefined);
 });
 
-test("andere Dienste, Portal-Pfade, fremde Geheimnisse und Oberfläche bleiben unverändert", async () => {
+test("andere Dienste, Portal-Pfade und Oberfläche bleiben unverändert", async () => {
   const { f, calls } = recorder();
   const w = wrapFetch(f, OPTS);
   const same = { headers: { "X-Internal-Auth": "shared" } };
   await w("http://runbooks:3000/api/internal/customers/1/summary", same);
   await w("http://customers:3000/api/internal/portal/contacts/1", same);
-  await w("http://customers:3000/api/internal/customers", { headers: { "X-Internal-Auth": "other" } });
   await w("http://customers:3000/api/customers", same);
+  for (const c of calls) assert.equal(c.init.headers["X-Internal-Auth"], "shared");
+});
+
+test("an customers wird nach URL gestempelt, egal welches oder ob ein Geheimnis gesetzt war", async () => {
+  const { f, calls } = recorder();
+  const w = wrapFetch(f, OPTS);
+  await w("http://customers:3000/api/internal/customers", { headers: { "X-Internal-Auth": "other" } });
   await w("http://customers:3000/api/internal/customers");
-  for (const c of calls.slice(0, 4)) assert.ok(c.init.headers["X-Internal-Auth"] !== "own");
-  assert.equal(calls[4].init, undefined);
+  await w("http://customers:3000/api/internal/events", { method: "POST", headers: [["x-stack-caller", "fake"]] });
+  for (const c of calls) {
+    assert.equal(c.init.headers["X-Internal-Auth"], "own");
+    assert.equal(c.init.headers["X-Stack-Caller"], "tickets");
+    assert.equal(c.init.headers["x-stack-caller"], undefined);
+  }
+  assert.equal(calls[2].init.method, "POST");
 });
 
 test("install(): ohne eigenes Geheimnis oder gleich dem gemeinsamen → nichts geändert", () => {
   const f = async () => {};
   const t1 = { fetch: f };
   assert.equal(install({ app: "go", env: { CUSTOMERS_INTERNAL_SECRET: "shared" }, target: t1 }), false);
+  // ohne gemeinsames Geheimnis reicht das eigene (Vorbereitung auf dessen Entfernung)
+  const t3 = { fetch: f };
+  assert.equal(install({ app: "go", env: { CUSTOMERS_CALLER_SECRET: "own" }, target: t3 }), true);
   assert.equal(t1.fetch, f);
   const t2 = { fetch: f };
   const warn = console.warn; console.warn = () => {};

@@ -107,3 +107,24 @@ test("HTTP: Oberfläche/API außerhalb /api/internal bleibt am gemeinsamen Gehei
   assert.equal((await call("GET", "/api/tags", { headers: { ...ADMIN, "X-Internal-Auth": "test" } })).status, 200);
   assert.equal((await call("GET", "/api/tags", { headers: { ...ADMIN, "X-Internal-Auth": "s-sec" } })).status, 403, "App-Geheimnis öffnet die Oberfläche nicht");
 });
+
+// Folgeauftrag: Oberflächen-Geheimnis (UI_SECRET = CUSTOMERS_UI_SECRET, nur Caddy + customers).
+// Ohne die Korrektur öffnete das gemeinsame CUSTOMERS_INTERNAL_SECRET jeder App die Oberfläche;
+// mit gefälschtem X-Authentik-Groups: admins ließ sich so endgültig löschen.
+test("HTTP: mit UI_SECRET öffnet das gemeinsame Geheimnis die Oberfläche nicht mehr", async () => {
+  const s = await listen(createApp({ uiSecret: "ui-sec", appSecrets: new Map(), log: quietLog() }));
+  const b = `http://127.0.0.1:${s.address().port}`;
+  const c = caller(() => b);
+  const FAKE_ADMIN = { "X-Authentik-Username": "angreifer", "X-Authentik-Groups": "admins" };
+  try {
+    assert.equal((await c("GET", "/api/tags", { headers: { ...FAKE_ADMIN, "X-Internal-Auth": "test" } })).status, 403);
+    assert.equal((await c("DELETE", "/api/trash/K-1", { headers: { ...FAKE_ADMIN, "X-Internal-Auth": "test" } })).status, 403);
+    assert.equal((await c("GET", "/api/console/attention", { headers: { ...FAKE_ADMIN, "X-Internal-Auth": "test" } })).status, 403);
+    assert.equal((await c("GET", "/api/tags", { headers: { ...FAKE_ADMIN, "X-Internal-Auth": "ui-sec" } })).status, 200);
+    // Die interne API bleibt davon unberührt (Übergang mit dem gemeinsamen Geheimnis).
+    assert.equal((await c("GET", "/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "test", "X-Origin-App": "tickets" } })).status, 200);
+    assert.equal((await c("GET", "/api/internal/customers?since=0", { headers: { "X-Internal-Auth": "ui-sec", "X-Origin-App": "tickets" } })).status, 401);
+  } finally {
+    s.close();
+  }
+});

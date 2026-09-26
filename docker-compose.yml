@@ -130,7 +130,9 @@ services:
       PASS_INTERNAL_SECRET: ${PASS_INTERNAL_SECRET}
       SITES_ADMIN_INTERNAL_SECRET: ${SITES_ADMIN_INTERNAL_SECRET}
       TICKETS_INTERNAL_SECRET: ${TICKETS_INTERNAL_SECRET}
-      CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Oberflaechen-Geheimnis des Kundenstamms (nur Caddy + customers, Haertung 2026-09-26).
+      # Bis CUSTOMERS_UI_SECRET gesetzt ist, stempelt Caddy den alten Wert (customers akzeptiert ihn dann).
+      CUSTOMERS_UI_SECRET: ${CUSTOMERS_UI_SECRET:-${CUSTOMERS_INTERNAL_SECRET}}
       RUNBOOKS_INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       EMERGENCY_INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
       PORTAL_INTERNAL_SECRET: ${PORTAL_INTERNAL_SECRET}
@@ -791,6 +793,9 @@ services:
     environment:
       <<: *branding-env
       INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Nur Caddy und customers kennen es (Oberflaeche, /api/*, /api/console/*). Leer = Uebergang,
+      # customers akzeptiert dort weiter INTERNAL_SECRET (Warnung im Log).
+      UI_SECRET: ${CUSTOMERS_UI_SECRET:-}
       # Je aufrufendem Dienst ein eigenes Geheimnis fuer /api/internal/* (lib/caller-auth.js,
       # Haertung 2026-09-26). Leer = der Dienst nutzt uebergangsweise INTERNAL_SECRET oben.
       CUSTOMERS_SECRET_DOKU: ${CUSTOMERS_SECRET_DOKU:-}

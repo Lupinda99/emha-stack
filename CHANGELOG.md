@@ -460,11 +460,13 @@ Re-Audit R4, Paket `shell-ux`:
   (`customers/lib/caller-auth.js`, Tabelle in `docs/module/customers.md`). Die Aufrufer stempeln
   über `lib/customers-caller.js` um. Übergang ohne Ausfall: ohne eigenes Geheimnis gilt für den
   Dienst weiter das gemeinsame (Warnung im Log). Falsches/fehlendes Geheimnis antwortet jetzt
-  **401** statt 403, 403 heißt „Dienst nicht in der Allowlist“.
+  **401** statt 403, 403 heißt „Dienst nicht in der Allowlist“. Die Oberfläche von customers hat
+  ein eigenes Geheimnis `CUSTOMERS_UI_SECRET` (nur Caddy + customers), statt des gemeinsamen.
 - **settings: SSRF-Schutz des Mail-Konnektors** (Härtung, haert-secrets): zusätzlich zur
   vorhandenen Auflösung werden IPv4-gemappte IPv6-Adressen in jeder Schreibweise und alle
   Adressen in den eigenen Docker-Netzen (inkl. Gateway) abgelehnt, und SMTP/IMAP verbinden mit
-  der geprüften IP (Pinning gegen DNS-Rebinding, Zertifikat weiter gegen den Namen).
+  der geprüften IP (Pinning gegen DNS-Rebinding, Zertifikat weiter gegen den Namen). Nicht
+  auflösbare Namen, die eigene öffentliche Adresse und das docker0-Gateway werden abgelehnt.
 - **doku → emergency: Vorfall abschließen prüft offene Meldefristen** (E11): sind Fristen offen,
   zeigt der Abschluss sie an; weiter nur nach Einschätzung oder mit „Abschließen, Fristen laufen
   weiter“ (Zeitleiste + Audit). emergency erfährt den Abschluss (Migration 9 additiv:

@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Hängt fehlende Kundenstamm-Geheimnisse je Dienst (CUSTOMERS_SECRET_<APP>, Härtung 2026-09-26,
-# customers/lib/caller-auth.js) an die .env an. Idempotent: vorhandene Schlüssel bleiben
-# unangetastet. Gibt KEINE Werte aus, nur die Namen der ergänzten Schlüssel.
+# Hängt fehlende Kundenstamm-Geheimnisse an die .env an (Härtung 2026-09-26):
+#   CUSTOMERS_SECRET_<APP>  je aufrufendem Dienst (customers/lib/caller-auth.js)
+#   CUSTOMERS_UI_SECRET     Oberfläche von customers, kennen nur Caddy und customers
+# Idempotent: vorhandene Schlüssel bleiben unangetastet. Gibt KEINE Werte aus, nur Namen.
 #
 #   scripts/secrets/add-customers-secrets.sh [pfad/zur/.env]     (Standard: .env im Repo-Wurzelverzeichnis)
 #
-# Danach: customers UND die Aufrufer neu erzeugen, damit alle die neuen Variablen sehen, z. B.
-#   docker compose up -d customers doku emergency go know labels lookup runbooks settings share speak status tickets
-# Reihenfolge ist egal: solange ein Aufrufer sein Geheimnis noch nicht hat, akzeptiert customers
-# für ihn weiter CUSTOMERS_INTERNAL_SECRET; ein Aufrufer mit neuem Geheimnis gegen ein altes
-# customers-Image fällt dagegen durch — deshalb customers zuerst oder gleichzeitig ausrollen.
+# Danach ALLE betroffenen Dienste in EINEM Aufruf neu erzeugen (Caddy braucht bei geänderter
+# Umgebung einen neuen Container, kein reload):
+#   docker compose up -d caddy customers doku emergency go know labels lookup runbooks settings share speak status tickets
+# Werden sie einzeln erzeugt, scheitert dazwischen alles, was schon das neue Geheimnis schickt,
+# an einem customers, der es noch nicht kennt (401/403) — bzw. die customers-Oberfläche, wenn
+# customers vor Caddy neu startet. Der Code muss vorher überall ausgerollt sein.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -22,11 +24,12 @@ fi
 command -v openssl >/dev/null || { echo "openssl fehlt." >&2; exit 1; }
 
 APPS="DOKU EMERGENCY GO KNOW LABELS LOOKUP RUNBOOKS SETTINGS SHARE SPEAK STATUS TICKETS"
+VARS="CUSTOMERS_UI_SECRET"
+for app in $APPS; do VARS="$VARS CUSTOMERS_SECRET_${app}"; done
 added=""
 # Letzte Zeile ohne Zeilenumbruch? Dann erst einen anhängen, sonst klebt der Schlüssel dran.
 if [ -s "$ENV_FILE" ] && [ -n "$(tail -c1 "$ENV_FILE")" ]; then printf '\n' >> "$ENV_FILE"; fi
-for app in $APPS; do
-  var="CUSTOMERS_SECRET_${app}"
+for var in $VARS; do
   if ! grep -q "^${var}=." "$ENV_FILE"; then
     if grep -q "^${var}=$" "$ENV_FILE"; then
       # Leerer Platzhalter aus .env.example: in place füllen statt doppelt anzuhängen.
@@ -41,5 +44,5 @@ done
 if [ -n "$added" ]; then
   echo "ergänzt:$added"
 else
-  echo "nichts zu tun — alle CUSTOMERS_SECRET_* vorhanden."
+  echo "nichts zu tun — alle Kundenstamm-Geheimnisse vorhanden."
 fi

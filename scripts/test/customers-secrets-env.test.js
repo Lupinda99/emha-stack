@@ -71,3 +71,20 @@ test("Nachrüst-Skript, Installer und .env.example kennen jeden Schlüssel", () 
     assert.match(example, new RegExp(`^${v}=$`, "m"), `.env.example: ${v}`);
   }
 });
+
+// Folgeauftrag: Oberflächen-Geheimnis des Kundenstamms. Kennt ein App-Container es, kann er mit
+// gefälschten X-Authentik-Headern wieder Administrator in customers spielen.
+test("CUSTOMERS_UI_SECRET: nur Caddy und customers, Caddy stempelt es für customers", () => {
+  const services = compose.split("\n").map((l) => /^  ([a-z0-9-]+):\s*$/.exec(l)).filter(Boolean).map((m) => m[1]);
+  const holders = services.filter((s) => /CUSTOMERS_UI_SECRET/.test(serviceBlock(s) || ""));
+  assert.deepEqual(holders.sort(), ["caddy", "customers"]);
+  assert.match(serviceBlock("customers"), /^\s+UI_SECRET: \$\{CUSTOMERS_UI_SECRET:-\}\s*$/m);
+  assert.match(serviceBlock("caddy"), /^\s+CUSTOMERS_UI_SECRET: \$\{CUSTOMERS_UI_SECRET:-\$\{CUSTOMERS_INTERNAL_SECRET\}\}\s*$/m);
+  assert.doesNotMatch(serviceBlock("caddy"), /CUSTOMERS_INTERNAL_SECRET: /, "Caddy braucht das gemeinsame Geheimnis nicht mehr");
+  const caddyfile = read("caddy/Caddyfile");
+  assert.doesNotMatch(caddyfile, /\{env\.CUSTOMERS_INTERNAL_SECRET\}/);
+  assert.match(caddyfile, /import sso_app customers:3000 \{env\.CUSTOMERS_UI_SECRET\}/);
+  assert.match(read("scripts/secrets/add-customers-secrets.sh"), /VARS="CUSTOMERS_UI_SECRET"/);
+  assert.match(read(".env.example"), /^CUSTOMERS_UI_SECRET=$/m);
+  assert.ok((read("scripts/install/lib.sh").match(/\bCUSTOMERS_UI_SECRET\b/g) || []).length >= 2);
+});
