@@ -26,6 +26,8 @@ const COCKPIT_APPS = [
   // Ausbau-Runde 2026-09-24 "Rückverweise": share bekam noch nie eine Kundenstamm-Anbindung --
   // die Kachel zeigt die Zahl aktiver Freigaben dieses Kunden (share/server.js summary-Route).
   { slug: "share", label: "Dateiversand" },
+  // Tiefe-Paket lookup-go-tiefe (L-3): Watchlist-Einträge und Prüfungen der letzten 30 Tage je Kunde.
+  { slug: "lookup", label: "Netzwerkanalyse" },
 ];
 
 function summaryPath(centralId) {

@@ -42,9 +42,10 @@ const MODULES = [
 
   { slug: "status", label: "Monitoring", group: "infra", authGroup: "tool-status", policy: "open", customerAware: true, capabilities: ["summary", "attention", "search"] },
 
-  // lookup und sites tragen `data-shell-customer="off"`: ihre Oberflächen kennen keinen
-  // Kundenbezug. Die Shell darf dort kein `?customer=` anhängen — der Parameter liefe ins Leere.
-  { slug: "lookup", label: "Netzwerkanalyse", group: "toolbox", authGroup: "tool-lookup", policy: "group", customerAware: false, capabilities: [] },
+  // lookup (Tiefe-Paket lookup-go-tiefe, L-3): der Shell-Kunde (?customer=) ist dort der Prüfkontext
+  // (Prüfungen landen am Kunden im Verlauf), dazu die Kachel in der Kundenakte (summary).
+  // sites trägt weiter `data-shell-customer="off"`.
+  { slug: "lookup", label: "Netzwerkanalyse", group: "toolbox", authGroup: "tool-lookup", policy: "group", customerAware: true, capabilities: ["summary"] },
   { slug: "pass", label: "Passwörter", group: "toolbox", authGroup: "tool-pass", policy: "group", customerAware: false, capabilities: [] },
   // Ausbau-Runde 2026-09-24 "Rückverweise": share bekam eine summary-Route (Zahl aktiver
   // Freigaben je Kunde). customerAware bleibt false -- share zeigt bewusst keinen Kundenchip in
