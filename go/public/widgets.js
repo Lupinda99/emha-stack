@@ -75,7 +75,7 @@
     const html = `
       <div class="hits-toolbar">
         <span class="muted">${window.go.fmtNum(data.total)} Treffer</span>
-        <a class="btn btn-ghost" id="csv-btn" href="#">CSV exportieren</a>
+        <a class="btn btn-ghost" id="csv-btn" data-perm="go.statistiken" href="#">CSV exportieren</a>
       </div>
       <div class="table-scroll"><table class="data-table hits-table">
         <caption class="sr-only">Treffer</caption>

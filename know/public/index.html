@@ -49,7 +49,7 @@
     <div class="view-header">
       <h1>Wissen</h1>
       <div class="head-actions">
-        <button type="button" class="btn btn-primary" id="composer-toggle-btn" aria-expanded="false" aria-controls="composer-wrap">
+        <button type="button" class="btn btn-primary" id="composer-toggle-btn" data-perm="know.schreiben" data-perm-mode="hide" aria-expanded="false" aria-controls="composer-wrap">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           Eintrag erfassen
         </button>
@@ -66,8 +66,8 @@
           </button>
           <div class="menu more-menu-list" id="more-menu-list" role="menu" aria-label="Weitere Funktionen" hidden>
             <div class="menu-label" role="presentation">Daten</div>
-            <button type="button" class="menu-item" role="menuitem" id="import-trigger">Importieren<span class="menu-hint">CSV, Excel, PDF, Text</span></button>
-            <a class="menu-item" role="menuitem" id="export-link" href="/api/export.csv" download>Exportieren (CSV)<span class="menu-hint">alle Einträge</span></a>
+            <button type="button" class="menu-item" role="menuitem" id="import-trigger" data-perm="know.schreiben" data-perm-mode="hide">Importieren<span class="menu-hint">CSV, Excel, PDF, Text</span></button>
+            <a class="menu-item" role="menuitem" id="export-link" data-perm="know.exportieren" href="/api/export.csv" download>Exportieren (CSV)<span class="menu-hint">alle Einträge</span></a>
             <div class="menu-sep" role="separator"></div>
             <div class="menu-label" role="presentation">Prüfen</div>
             <button type="button" class="menu-item" role="menuitem" id="review-due-btn">Prüfung fällig</button>
@@ -76,7 +76,7 @@
             <button type="button" class="menu-item" role="menuitem" id="customer-links-btn">Kundenzuordnung prüfen<span class="menu-hint">Einträge ohne eindeutigen Kunden</span></button>
             <div class="menu-sep" role="separator"></div>
             <div class="menu-label" role="presentation">Einstellungen</div>
-            <button type="button" class="menu-item" role="menuitem" id="review-intervals-btn">Prüfintervalle<span class="menu-hint">je Kategorie</span></button>
+            <button type="button" class="menu-item" role="menuitem" id="review-intervals-btn" data-perm="know.schreiben" data-perm-mode="hide">Prüfintervalle<span class="menu-hint">je Kategorie</span></button>
           </div>
         </div>
       </div>
@@ -274,6 +274,7 @@
        FAB oben), app-shell.js bleibt trotzdem für Navigation/Kundenchip/Command-Palette. -->
   <script src="/shared/row-menu.js"></script>
   <script src="/shared/dialog.js"></script>
+  <script src="/shared/perms-ui.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/diff.js"></script>
   <script src="/review.js"></script>
@@ -281,7 +282,7 @@
   <script src="/consoleLink.js"></script>
   <script src="/sensitiveData.js"></script>
   <script src="/feedbackDisplay.js"></script>
-  <script src="/app.js?v=20260925-3"></script>
+  <script src="/app.js?v=20260926-rk"></script>
   <script src="/portal.js?v=20260925-2"></script>
 </body>
 </html>

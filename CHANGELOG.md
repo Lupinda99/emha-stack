@@ -9,6 +9,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Rechte-Katalog für alle Apps mit Datenbestand** (Tiefe-Audit A5 K3/R5/E7, A6, A7): know (lesen,
+  schreiben, eigene löschen, Anhänge löschen, exportieren, Freigabelinks), runbooks (ausführen,
+  abgeschlossene wieder öffnen, Vorlagen, Zeitpläne/Regeln, Protokoll), emergency (bearbeiten,
+  **freigeben** als eigenes Recht, drucken/PDF), status (quittieren, Monitore, Wartung,
+  Statusseiten, Alarmregeln), lookup (Watchlist, nach status übernehmen), go (Links,
+  Statistiken/Export, Einstellungen), share und pass (anlegen, fremde sehen, löschen, fremde
+  verwalten). Kippschalter in Einstellungen → Rollen; Server prüft über eine Regeltabelle je App
+  (`<app>/lib/permissions.js`, Baustein `createGuard` in `stack-perms.js`), fail-closed wie
+  bisher (503 im gesperrten Zustand), Admins immer. Oberfläche: `shared/perms-ui.js`
+  (`data-perm` deaktiviert mit Hinweis, Hinweis bei nicht erreichbarer Rechteverwaltung).
+- **settings** Neue Katalog-Schlüssel werden beim Start einmalig in bestehende Rollen einsortiert
+  (`catalog_keys`, Protokoll „rolle.katalog-ergaenzt“): Standard-Rolle nach Standard, Vorlagen nach
+  ihrem Umfang, eigene Rollen nur lesende Standardrechte (`read: true`) — ohne das verlöre jeder
+  Nicht-Admin z. B. das Lesen in know. go: Mailing-Empfänger ansehen braucht `go.statistiken`. Neues enges Geheimnis
+  `PERMS_READ_SECRET` (nur settings + pass, öffnet nur `GET /api/internal/permissions`).
 - **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
   Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
   `TICKETS_ALERTS_SECRET`, neu in `.env`). Ein offenes Ticket je Alarm (Quelle + externe ID),
@@ -166,6 +181,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **status/lookup/go/pass/share** Rechte statt fester Gruppe `admins` (Rechte-Katalog 2026-09-26):
+  Alarme quittieren/übernehmen/eskalieren per Recht (Vorlage Techniker; befristet höchstens 7 Tage,
+  ohne Frist nur admins); Monitore, Wartung, Statusseiten, Alarmregeln, lookup „Dauerhaft überwachen“,
+  go-Einstellungen sowie fremde Einmal-Links/Freigaben verwalten sind vergebbare Rechte (ohne
+  Rolle weiter aus). runbooks/emergency/status: Kunden im Kundenstamm anlegen/umbenennen/
+  deaktivieren braucht zusätzlich die Kundenstamm-Rechte (runbooks: deaktivieren vorher für jeden).
 - **doku/RMM** Die Alerts-Kachel und die Alarmzahlen der Kundentabelle der RMM-Übersicht führen in die
   Alarm-Arbeitsliste; die Übersicht zeigt nur noch die zehn wichtigsten Alarme mit „Alle anzeigen“.
   Alarm-Benachrichtigungen verlinken auf den einzelnen Alarm. Die Massenaktion kann Skripte aus

@@ -28,6 +28,7 @@ const { createStatusLink } = require("./lib/status-link");
 const { createHistoryStore } = require("./lib/history-store");
 const { createDigestSchedule } = require("./lib/digest-schedule");
 const { createCustomersProxy } = require("./lib/customers-proxy");
+const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -65,6 +66,9 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json());
+// Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+// allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
+app.use(perms.middleware(PERM_RULES));
 
 // --- Per-user rate limits ---
 // Batch mode fires many requests back-to-back (60/min). The expensive single checks (tls-deep,
@@ -93,13 +97,15 @@ const batchLimit = limitMiddleware(batchRateLimiter, rateLimitKey);
 const expensiveLimit = limitMiddleware(expensiveCheckLimiter, rateLimitKey);
 
 branding.mountRoutes(app);
-app.get("/api/me", (req, res) => {
+app.get("/api/me", async (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   res.json({
     user: currentUser(req),
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email"),
     isAdmin: groups.includes("admins"),
+    // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
+    ...(await perms.summary(req)),
   });
 });
 
@@ -1476,8 +1482,7 @@ app.post("/api/watchlist/:id/recheck", async (req, res) => {
 // Admins, weil status Monitore ebenfalls nur von Admins anlegen lässt. Die Monitor-Kennung wird
 // am Eintrag vermerkt, damit die Liste danach „In status überwacht" zeigt.
 app.post("/api/watchlist/:id/to-status", async (req, res) => {
-  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
-  if (!groups.includes("admins")) return res.status(403).json({ error: "Nur für Administratoren" });
+  // Recht „lookup.nach-status“ prüft die Regeltabelle (lib/permissions.js); vorher nur admins.
   if (!(await guardTrashedEntry(req.params.id, res))) return;
   const entry = readWatchlist().find((e) => e.id === req.params.id);
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });

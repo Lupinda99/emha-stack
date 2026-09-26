@@ -13,9 +13,10 @@ und **Rollen**. Beides sehen nur Administratoren.
 
 1. **App-Zugang**: Darf jemand eine App überhaupt öffnen? Das regeln die Gruppen je App, die du am
    Benutzer an- und abhakst. Ohne Zugang weist die Anmeldung an dieser App ab.
-2. **Rechte in der App**: Was darf er dort? Das regeln die **Rollen**. Rollen gibt es derzeit für
-   Service Desk, Dokumentation (mit Agent-Verwaltung), Kunden und die geteilten Portal-Bereiche der
-   Wissensdatenbank. Die übrigen Apps kennen nur „Zugang ja/nein“ und „Administrator“.
+2. **Rechte in der App**: Was darf er dort? Das regeln die **Rollen**. Rollen gelten für jede App
+   mit eigenem Datenbestand: Service Desk, Dokumentation (mit Agent-Verwaltung), Kunden, Wissen,
+   Runbooks, Notfallhandbuch, Status, Lookup, go, Dateifreigaben (share) und Einmal-Links (pass).
+   Reine Werkzeuge ohne Bestand (etwa Konverter oder Etiketten) kennen nur „Zugang ja/nein“.
 
 **Administratoren** dürfen immer alles, in jeder App, ohne weitere Einstellung.
 
@@ -39,16 +40,35 @@ Mitgeliefert sind diese Vorlagen, die du anpassen oder kopieren kannst:
 
 | Rolle | Umfang |
 |---|---|
-| Techniker | Tickets, Zeiten und Dokumentation, dazu Agent-Werkzeuge zum Ansehen und Dienste steuern |
+| Techniker | Tickets, Zeiten und Dokumentation, dazu Agent-Werkzeuge zum Ansehen und Dienste steuern; in Status Alarme quittieren, Monitore und Wartungsfenster, in Lookup „Dauerhaft überwachen“ |
 | Techniker mit RMM-Vollzugriff | wie Techniker, dazu alle Agent-Werkzeuge (Konsole, Skripte, Updates, Fernsteuerung) |
 | Werkstatt | Tickets und Zeiten ohne Abrechnung und Preise, Dokumentation bearbeiten |
-| Buchhaltung | Abrechnung, Preise, Verträge und Kundenstamm; keine Passwörter, Dokumentation nur lesen |
-| Azubi | eigene und nicht zugewiesene Tickets, Zeiten und Material erfassen; keine Passwörter, keine Abrechnung |
-| Nur lesen | sieht Tickets und Dokumentation ohne Passwörter, ändert nichts |
+| Buchhaltung | Abrechnung, Preise, Verträge und Kundenstamm; keine Passwörter, Dokumentation und Wissen nur lesen |
+| Azubi | eigene und nicht zugewiesene Tickets, Zeiten und Material erfassen; Wissen lesen und ergänzen, Runbooks abarbeiten; keine Passwörter, keine Abrechnung, nichts löschen, freigeben oder exportieren |
+| Nur lesen | sieht Tickets, Dokumentation ohne Passwörter und Wissen, ändert nichts |
 
 Beispiele für einzelne Rechte: alle Tickets sehen (statt nur eigene), Preise und Beträge sehen,
 Zeiten anderer bearbeiten, Passwörter in der Dokumentation sehen, Passwörter ändern, löschen,
 exportieren, Kunden zusammenführen, Portalzugänge vergeben.
+
+**Rechte der weiteren Apps** (Stand 2026-09-26; ohne Rolle gilt, was vorher für alle galt):
+
+| App | Rechte | ohne Rolle |
+|---|---|---|
+| Wissen | lesen · anlegen und bearbeiten · eigene Einträge löschen · Anhänge löschen · alles exportieren · Freigabelinks erstellen · geteilte Portal-Bereiche verwalten | alles außer geteilten Portal-Bereichen |
+| Runbooks | Durchläufe starten und abarbeiten · abgeschlossene Durchläufe wieder öffnen (Nachweis) · Vorlagen · Zeitpläne und Regeln · Protokoll sehen | alles außer Protokoll |
+| Notfallhandbuch | bearbeiten · **freigeben** (eigenes Recht, für das Vier-Augen-Prinzip) · drucken und PDF | alles |
+| Status | Alarme quittieren (höchstens 7 Tage; ohne Frist nur Administratoren), übernehmen, eskalieren · Monitore · Wartungsfenster und Störungsmeldungen · Statusseiten · Alarmregeln und Kanäle | nichts davon (wie vorher); die Vorlage Techniker darf quittieren |
+| Lookup | Watchlist pflegen · dauerhaft in Status überwachen | Watchlist |
+| go | Links, Kampagnen und Mailings · Statistiken und Export · Einstellungen | Links und Statistiken |
+| Dateifreigaben | anlegen und eigene ändern · Freigaben anderer sehen · eigene löschen · Freigaben anderer ändern und löschen | alles außer fremden ändern |
+| Einmal-Links | anlegen · Links anderer sehen · eigene widerrufen · Links anderer widerrufen | anlegen und eigene widerrufen |
+
+Legt eine App dabei Kunden im Kundenstamm an oder benennt sie um (Runbooks, Notfallhandbuch,
+Status), braucht es zusätzlich dieselben Rechte wie im [Kundenstamm](kapitel:kundenstamm).
+
+In den Apps sind Knöpfe ohne passendes Recht **ausgegraut**; der Hinweis beim Darüberfahren nennt den
+Grund. Manche Aktionen erscheinen ohne Recht gar nicht erst (etwa „Löschen“ im Wissenseintrag).
 
 **So wirken Rollen:**
 
@@ -58,8 +78,14 @@ exportieren, Kunden zusammenführen, Portalzugänge vergeben.
 - Änderungen wirken nach spätestens einer Minute.
 - Sind die Einstellungen einmal nicht erreichbar, gilt für jeden seine zuletzt bekannte Rolle noch
   bis zu 8 Stunden. Gibt es keine, kann er nur lesen (ohne Passwörter), bis die Einstellungen
-  wieder antworten. Eine Rolle mit wenigen Rechten öffnet sich so nie. Administratoren sind nicht
-  betroffen.
+  wieder antworten; in Wissen ist dann auch das Lesen gesperrt, weil es ein eigenes Recht ist. Die
+  Apps zeigen das oben als Hinweis. Eine Rolle mit wenigen Rechten öffnet sich so nie.
+  Administratoren sind nicht betroffen.
+- Kommen mit einem Update neue Rechte dazu, ordnet das System sie einmalig ein: die Standard-Rolle
+  bekommt, was ohne Rolle gilt; die mitgelieferten Vorlagen (Techniker, Azubi …) bekommen ihren
+  vorgesehenen Umfang; **eigene Rollen** bekommen nur neue **lesende** Rechte (etwa „Einträge
+  lesen“ in Wissen) — Schreibrechte schaltest du dort selbst ein. Jede Ergänzung steht im
+  Protokoll.
 - **„Was darf dieser Nutzer?“** am Benutzer zeigt das Ergebnis aller Rollen zusammen. Jeder sieht
   seine eigenen Rechte unter „Mein Konto“ → „Meine Rechte“.
 

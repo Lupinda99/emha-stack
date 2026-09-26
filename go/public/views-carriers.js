@@ -46,7 +46,7 @@
   window.renderCarrierList = async function (type, customerCentralId) {
     const c = CFG[type];
     g.view.innerHTML = `
-      ${g.pageHead(c.plural, { active: c.nav, actions: `<button type="button" class="btn btn-primary" id="new-btn">+ Neu</button>` })}
+      ${g.pageHead(c.plural, { active: c.nav, actions: `<button type="button" class="btn btn-primary" id="new-btn" data-perm="go.links">+ Neu</button>` })}
       <div class="card">
         <div class="filter-bar">
           <input type="search" id="q" placeholder="Suchen …" class="filter-input">
@@ -374,9 +374,9 @@
       <div id="stats-body"><p class="muted">Lade …</p></div>
       <h3>Treffer</h3><div id="hits-body"></div>
       <div class="danger-zone">
-        ${type === "link" ? `<button type="button" class="btn btn-ghost" id="edit-btn">Bearbeiten</button>` : ""}
-        <button type="button" class="btn btn-ghost" id="archive-btn">${item.archived_at ? "Wiederherstellen" : "Archivieren"}</button>
-        <button type="button" class="btn btn-ghost" id="delete-btn" style="color:var(--danger)">Löschen</button>
+        ${type === "link" ? `<button type="button" class="btn btn-ghost" id="edit-btn" data-perm="go.links">Bearbeiten</button>` : ""}
+        <button type="button" class="btn btn-ghost" id="archive-btn" data-perm="go.links">${item.archived_at ? "Wiederherstellen" : "Archivieren"}</button>
+        <button type="button" class="btn btn-ghost" id="delete-btn" data-perm="go.links" style="color:var(--danger)">Löschen</button>
       </div>`;
     wireCopy(document.getElementById("detail"));
     const rangeSlot = document.getElementById(rangeId);

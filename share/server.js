@@ -24,6 +24,7 @@ const { createStore } = require("./lib/store");
 const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const { createRateLimiter } = require("./lib/ratelimit");
 const { sameOriginGuard } = require("./lib/same-origin");
+const { RULES: PERM_RULES, guard: perms, mayManageForeign } = require("./lib/permissions");
 const { createNotifier } = require("./lib/notify");
 const rawRender = require("./lib/render");
 // Kundenstamm (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): eine Freigabe lässt sich
@@ -238,6 +239,9 @@ app.use(express.urlencoded({ extended: false }));
 // auch ein Formular einer fremden Subdomain an — ohne Sperre liesse sich so mit dem Cookie eines
 // angemeldeten Mitarbeiters eine Freigabe anlegen oder wiederherstellen. /d und /u bleiben frei.
 app.use("/api", sameOriginGuard);
+// Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+// allen Routen der Mitarbeiter-API; fail-closed: ohne Auskunft von settings (nach Cache) 503.
+app.use(perms.middleware(PERM_RULES));
 
 // --- Passwort-Hashing --------------------------------------------------------------------------
 function hashPassword(password) {
@@ -475,15 +479,24 @@ function brandingUrl(entry, prefix) {
 // Staff-API (hinter forward_auth)
 // =================================================================================================
 
-app.get("/api/me", (req, res) => {
+app.get("/api/me", async (req, res) => {
   res.json({
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email"),
     isAdmin: isAdmin(req),
     smtpConfigured: notifier.enabled,
     limits: { maxFileSizeBytes: MAX_FILE_SIZE, maxTotalSizeBytes: MAX_TOTAL_SIZE },
+    // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
+    ...(await perms.summary(req)),
   });
 });
+
+// Ohne „share.alle-sehen“ nur eigene Freigaben (Liste und Speicher-Übersicht).
+async function visibleShares(req, items) {
+  if (await perms.has(req, "share.alle-sehen")) return items;
+  const me = requesterOf(req);
+  return items.filter((s) => s.createdBy === me);
+}
 
 function toApiShare(req, entry) {
   const now = Date.now();
@@ -520,11 +533,11 @@ function toApiShare(req, entry) {
     newCount: entry.files.filter((f) => !f.seenAt).length,
     files: entry.files.map((f) => ({ id: f.id, filename: f.filename, size: f.size, mime: f.mime, uploadedAt: f.uploadedAt, uploaderName: f.uploaderName, downloadCount: f.downloadCount, lastDownloadAt: f.lastDownloadAt, seen: !!f.seenAt })),
     url: entry.kind === "send" ? `${req.protocol}://${req.get("host")}/d/${entry.token}` : `${req.protocol}://${req.get("host")}/u/${entry.token}`,
-    canManage: isAdmin(req) || entry.createdBy === requesterOf(req),
+    canManage: mayManageForeign(req) || entry.createdBy === requesterOf(req),
   };
 }
 
-app.get("/api/shares", (req, res) => {
+app.get("/api/shares", async (req, res) => {
   const now = Date.now();
   const status = req.query.status || "";
   const kind = req.query.kind || "";
@@ -533,7 +546,7 @@ app.get("/api/shares", (req, res) => {
   // ("N aktive Freigaben") bzw. der Ticketakte ("Freigaben zu diesem Ticket"), siehe public/app.js.
   const customer = req.query.customer || "";
   const ticket = req.query.ticket || "";
-  let items = store.loadIndex();
+  let items = await visibleShares(req, store.loadIndex());
   items = items.filter((s) => (status === "trash" ? !!s.deletedAt : !s.deletedAt));
   if (status && status !== "trash" && status !== "all") items = items.filter((s) => shareStatus(s, now) === status);
   if (kind) items = items.filter((s) => s.kind === kind);
@@ -561,13 +574,15 @@ app.get("/api/customers", async (req, res) => {
   }
 });
 
-app.get("/api/stats", (req, res) => {
-  const shares = store.loadIndex().filter((s) => !s.deletedAt);
+app.get("/api/stats", async (req, res) => {
+  // Belegung und Grenze gelten für alle zusammen; die Aufschlüsselung nur über sichtbare Freigaben.
+  const all = store.loadIndex().filter((s) => !s.deletedAt);
+  const shares = await visibleShares(req, all);
   const byShare = shares
     .map((s) => ({ id: s.id, title: s.title, size: s.files.reduce((sum, f) => sum + f.size, 0) }))
     .sort((a, b) => b.size - a.size)
     .slice(0, 20);
-  res.json({ usedBytes: activeStorageBytes(shares), maxBytes: MAX_TOTAL_SIZE, freeDiskBytes: freeDiskBytes(), byShare });
+  res.json({ usedBytes: activeStorageBytes(all), maxBytes: MAX_TOTAL_SIZE, freeDiskBytes: freeDiskBytes(), byShare });
 });
 
 app.post("/api/shares", async (req, res) => {
@@ -624,7 +639,7 @@ function findOwnedShare(req, res, { includeTrash } = {}) {
     res.status(404).json({ error: "Nicht gefunden." });
     return null;
   }
-  if (!isAdmin(req) && items[idx].createdBy !== requesterOf(req)) {
+  if (!mayManageForeign(req) && items[idx].createdBy !== requesterOf(req)) {
     res.status(403).json({ error: "Nur eigene Freigaben." });
     return null;
   }
@@ -641,7 +656,7 @@ function mutateOwnedShare(req, res, { includeTrash } = {}, fn) {
       res.status(404).json({ error: "Nicht gefunden." });
       return store.UNCHANGED;
     }
-    if (!isAdmin(req) && items[idx].createdBy !== requesterOf(req)) {
+    if (!mayManageForeign(req) && items[idx].createdBy !== requesterOf(req)) {
       res.status(403).json({ error: "Nur eigene Freigaben." });
       return store.UNCHANGED;
     }

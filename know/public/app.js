@@ -80,7 +80,17 @@ const MIN_LEN = 10;
 const MAX_LEN = 10000;
 
 let categories = [];
-let meState = { user: "", isAdmin: false };
+let meState = { user: "", isAdmin: false, permissions: [], permsLocked: false };
+// Rechte aus den Rollen (Einstellungen → Rollen); der Server prüft ohnehin, hier nur ausblenden.
+function can(key) {
+  return meState.isAdmin || meState.permissions.includes(key);
+}
+// Menüpunkte und Composer tragen data-perm (index.html); shared/perms-ui.js blendet sie aus bzw.
+// deaktiviert sie und zeigt bei nicht erreichbarer Rechteverwaltung den Hinweis. Die Detailansicht
+// rendert Aktionen ohne Recht gar nicht erst (can()).
+function applyPermissions() {
+  if (window.stackPerms) window.stackPerms.init(meState);
+}
 // Kennung (E-Mail/Benutzername) → Anzeigename; unbekannte Kennungen bleiben wie gespeichert.
 let people = {};
 function authorName(key) {
@@ -90,7 +100,13 @@ function authorName(key) {
 async function loadMe() {
   const res = await fetch("/api/me");
   const data = await res.json();
-  meState = { user: data.user || "", isAdmin: !!data.isAdmin };
+  meState = {
+    user: data.user || "",
+    isAdmin: !!data.isAdmin,
+    permissions: Array.isArray(data.permissions) ? data.permissions : [],
+    permsLocked: !!data.permsLocked,
+  };
+  applyPermissions();
   // Erst nach /api/me: das trägt den eigenen Namen ein.
   try {
     const p = await fetch("/api/people");
@@ -1056,6 +1072,7 @@ function wireLinkAdd(entryId) {
   const input = document.getElementById("link-add-input");
   const addBtn = document.getElementById("link-add-btn");
   const suggestList = document.getElementById("link-suggest-list");
+  if (!input || !addBtn) return; // ohne Recht „know.schreiben“ nicht angezeigt
   let titleToId = new Map();
   let lookupTimeout;
   input.addEventListener("input", () => {
@@ -1270,11 +1287,13 @@ async function openDetail(id) {
       (a) => `
       <div class="attachment-row">
         <a href="/api/attachments/${a.id}/download" target="_blank">${CLIP_ICON}${escapeHtml(a.original_name)}</a>
-        <button type="button" class="link-btn attachment-delete" data-id="${a.id}" aria-label="Anhang entfernen">×</button>
+        ${can("know.anhaenge-loeschen") ? `<button type="button" class="link-btn attachment-delete" data-id="${a.id}" aria-label="Anhang entfernen">×</button>` : ""}
       </div>`
     )
     .join("");
-  const canDelete = meState.isAdmin || (e.created_by && e.created_by === meState.user);
+  const canDelete = can("know.loeschen") && (meState.isAdmin || (e.created_by && e.created_by === meState.user));
+  const canWrite = can("know.schreiben");
+  const canShare = can("know.freigeben") && (meState.isAdmin || (e.created_by && e.created_by === meState.user));
   const reviewReference = e.last_verified_at || e.created_at;
   const reviewOverdue = isReviewDue(reviewReference, e.review_interval_months);
   const verifiedLine = e.last_verified_at
@@ -1292,7 +1311,7 @@ async function openDetail(id) {
     }
     <div class="meta verify-row">
       <span>${verifiedLine}</span>
-      <button type="button" class="link-btn" id="verify-btn">Als geprüft markieren</button>
+      ${canWrite ? `<button type="button" class="link-btn" id="verify-btn">Als geprüft markieren</button>` : ""}
     </div>
     <div>${tags}</div>
     ${e.context ? `<p><strong>${escapeHtml(tInfo.contextLabel)}:</strong></p>${renderMarkdown(e.context)}` : ""}
@@ -1301,13 +1320,13 @@ async function openDetail(id) {
     <div class="attachment-list">${attachments}</div>
     <div class="links-section">
       <label>Siehe auch</label>
-      <div id="links-outgoing" class="links-list">${renderLinkRows(e.links?.outgoing, true)}</div>
-      <div class="link-add-row">
+      <div id="links-outgoing" class="links-list">${renderLinkRows(e.links?.outgoing, canWrite)}</div>
+      ${canWrite ? `<div class="link-add-row">
         <label for="link-add-input" class="sr-only">Eintrag verknüpfen</label>
         <input id="link-add-input" type="text" list="link-suggest-list" placeholder="Eintrag suchen und verknüpfen...">
         <datalist id="link-suggest-list"></datalist>
         <button type="button" class="btn btn-ghost" id="link-add-btn">Verknüpfen</button>
-      </div>
+      </div>` : ""}
       ${
         (e.links?.incoming || []).length > 0
           ? `<label class="muted">Verlinkt von</label><div id="links-incoming" class="links-list">${renderLinkRows(e.links.incoming, false)}</div>`
@@ -1329,29 +1348,29 @@ async function openDetail(id) {
       <span class="muted" id="feedback-counts">${e.feedback ? `${e.feedback.helpful_count} · ${e.feedback.not_helpful_count}` : ""}</span>
       <span class="muted" id="feedback-thanks" role="status"></span>
     </div>
-    <label>Datei anhängen</label>
-    <input type="file" id="file-input-${e.id}">
+    ${canWrite ? `<label for="file-input-${e.id}">Datei anhängen</label>
+    <input type="file" id="file-input-${e.id}">` : ""}
     <div class="actions">
       <a class="btn btn-ghost" href="/api/entries/${e.id}/pdf" target="_blank">Als PDF exportieren</a>
-      <button class="btn btn-ghost" id="detail-upload-btn">Hochladen</button>
-      <button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>
+      ${canWrite ? `<button class="btn btn-ghost" id="detail-upload-btn">Hochladen</button>
+      <button class="btn btn-ghost" id="detail-edit-btn">Bearbeiten</button>` : ""}
       <button class="btn btn-ghost" id="detail-history-btn">Verlauf</button>
-      <button class="btn btn-ghost" id="detail-share-btn">Freigeben</button>
-      <button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>
+      ${canShare ? `<button class="btn btn-ghost" id="detail-share-btn">Freigeben</button>` : ""}
+      ${canWrite ? `<button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>` : ""}
       <button class="btn btn-ghost" id="detail-portal-btn">Zum Portal</button>
       ${canDelete ? `<button class="btn btn-ghost" style="color:var(--danger)" id="detail-delete-btn">Löschen</button>` : ""}
     </div>
   `;
   // Wired here rather than with onclick= attributes: inline handlers count as inline script
   // under CSP, and keeping them out is what allows script-src to stay strict.
-  document.getElementById("detail-upload-btn").addEventListener("click", () => uploadFile(e.id));
-  document.getElementById("detail-edit-btn").addEventListener("click", () => editEntry(e));
+  document.getElementById("detail-upload-btn")?.addEventListener("click", () => uploadFile(e.id));
+  document.getElementById("detail-edit-btn")?.addEventListener("click", () => editEntry(e));
   document.getElementById("detail-history-btn").addEventListener("click", () => openHistory(e));
-  document.getElementById("detail-share-btn").addEventListener("click", () => openSharePanel(e));
-  document.getElementById("detail-pin-btn").addEventListener("click", () => togglePin(e.id, !e.pinned));
+  document.getElementById("detail-share-btn")?.addEventListener("click", () => openSharePanel(e));
+  document.getElementById("detail-pin-btn")?.addEventListener("click", () => togglePin(e.id, !e.pinned));
   // Wissensportal (portal.js): Eintrag in einen eigenen oder globalen Bereich legen.
   document.getElementById("detail-portal-btn").addEventListener("click", () => window.knowPortal && window.knowPortal.addEntry(e));
-  document.getElementById("verify-btn").addEventListener("click", async () => {
+  document.getElementById("verify-btn")?.addEventListener("click", async () => {
     await fetch(`/api/entries/${e.id}/verify`, { method: "PATCH" });
     openDetail(e.id);
   });

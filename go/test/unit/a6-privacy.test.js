@@ -94,10 +94,14 @@ test("customerError: unbekannt, Papierkorb, Kundenstamm nicht erreichbar", async
   }
 });
 
-test("PUT /api/settings: ohne admins 403, bevor irgendetwas geschrieben wird", async () => {
+test("PUT /api/settings: ohne Recht „go.einstellungen“ 403, bevor irgendetwas geschrieben wird", async () => {
+  // Seit dem Rechte-Katalog 2026-09-26 prüft die Regeltabelle (lib/permissions.js) vor den Routen —
+  // wie in server.js eingehängt. Ohne Rolle gelten die Standardrechte, und die enthalten es nicht.
   const admin = require("../../routes/admin");
+  const { RULES, guard } = require("../../lib/permissions");
   const app = express();
   app.use(express.json());
+  app.use("/api", guard.middleware(RULES));
   admin.mount(app);
   const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
