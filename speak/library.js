@@ -26,9 +26,13 @@ function createCustomer(db, name) {
 function listCustomers(db, { includeInactive = false } = {}) {
   return db
     .prepare(
+      // Review-Nachbesserung (NIEDRIG): itemCount zaehlte bisher auch getrashte Ansagen mit
+      // (deleted_at IS NULL fehlte) und liess einen getrashten Head weiterhin als "Kopf" gelten,
+      // wodurch die Version davor (die eigentlich sichtbar sein sollte) doppelt gezaehlt wurde.
+      // Gleiche Logik wie listLibrary().
       `SELECT c.id, c.name, c.created_at, c.central_id AS centralId, c.number, c.active,
-              (SELECT COUNT(*) FROM library l WHERE l.customer_id = c.id
-                 AND l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)) AS itemCount
+              (SELECT COUNT(*) FROM library l WHERE l.customer_id = c.id AND l.deleted_at IS NULL
+                 AND l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL AND deleted_at IS NULL)) AS itemCount
        FROM customers c ${includeInactive ? "" : "WHERE c.active = 1"} ORDER BY c.name COLLATE NOCASE`
     )
     .all();

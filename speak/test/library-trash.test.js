@@ -215,3 +215,24 @@ test("purgeExpiredLibraryItems entfernt nur Einträge, deren Papierkorb-Frist ab
   assert.equal(lib.getLibraryItem(db, old.id), undefined, "abgelaufener Eintrag ist wirklich weg");
   assert.ok(lib.getTrashedItem(db, fresh.id), "frisch getrashter Eintrag bleibt im Papierkorb stehen");
 });
+
+// Review-Nachbesserung (NIEDRIG): itemCount (Kundenübersicht/Kundenstamm) zählte getrashte
+// Ansagen bisher mit, obwohl sie in der Bibliothek selbst schon verschwunden waren.
+test("listCustomers.itemCount schließt getrashte Ansagen aus, zeigt aber die Version davor wieder als Kopf", () => {
+  const db = freshDb();
+  const cust = lib.createCustomer(db, "Zähl GmbH");
+  const v1 = lib.insertLibraryItem(db, baseEntry({ customerId: cust.id, name: "Ansage" }));
+  lib.insertLibraryItem(db, baseEntry({ customerId: cust.id, name: "Andere Ansage" }));
+  const v2 = lib.insertLibraryItem(db, baseEntry({ customerId: cust.id, name: "Ansage", parentId: v1.id }));
+  assert.equal(lib.listCustomers(db).find((c) => c.id === cust.id).itemCount, 2, "zwei Köpfe: v2 und die andere Ansage");
+
+  lib.trashLibraryItem(db, v2.id);
+  assert.equal(
+    lib.listCustomers(db).find((c) => c.id === cust.id).itemCount,
+    2,
+    "v1 wird als neuer Kopf gezählt, sobald v2 getrasht ist — Gesamtzahl bleibt 2, nicht 3 und nicht 1"
+  );
+
+  lib.trashLibraryItem(db, v1.id);
+  assert.equal(lib.listCustomers(db).find((c) => c.id === cust.id).itemCount, 1, "nur noch 'Andere Ansage' zählt");
+});

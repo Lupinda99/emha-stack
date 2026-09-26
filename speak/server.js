@@ -143,13 +143,16 @@ customersInternalRouter.use((req, res, next) => {
 customersInternalRouter.get("/customers/:centralId/summary", (req, res) => {
   const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(req.params.centralId);
   if (!customer) return res.status(404).json({ error: "Nicht gefunden" });
+  // Review-Nachbesserung (NIEDRIG): beide Zaehler schlossen getrashte Ansagen bisher nicht aus —
+  // die Kundenuebersicht im Kundenstamm zeigte damit Ansagen, die in speak laengst im Papierkorb
+  // liegen. Gleiche deleted_at-Logik wie listLibrary()/listCustomers() in library.js.
   const active = db
     .prepare(
-      `SELECT COUNT(*) AS n FROM library WHERE customer_id = ?
-         AND id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)`
+      `SELECT COUNT(*) AS n FROM library WHERE customer_id = ? AND deleted_at IS NULL
+         AND id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL AND deleted_at IS NULL)`
     )
     .get(customer.id).n;
-  const total = db.prepare("SELECT COUNT(*) AS n FROM library WHERE customer_id = ?").get(customer.id).n;
+  const total = db.prepare("SELECT COUNT(*) AS n FROM library WHERE customer_id = ? AND deleted_at IS NULL").get(customer.id).n;
   // Deep-Link-Konvention (Z5): ?customer=<centralId>, nicht die lokale (ebenfalls uuid-förmige,
   // aber andere) ID — der central_id-Parameter kommt hier direkt aus der Route.
   const deepLink = `${PUBLIC_BASE_URL}/#/bibliothek?customer=${encodeURIComponent(req.params.centralId)}`;
