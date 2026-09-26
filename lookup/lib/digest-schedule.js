@@ -32,14 +32,17 @@ function isDue(lastRunAt, now, intervalMs = WEEK_MS) {
   return now - lastRunAt >= intervalMs;
 }
 
-function createDigestSchedule({ file, run, intervalMs = WEEK_MS, now = () => Date.now(), log = console } = {}) {
+// `firstRunDelayMs` (Re-Audit R3 L-R1): beim allerersten Start den ersten Lauf nach dieser Zeit
+// statt erst nach einer vollen Woche (server.js: 10 min). Ohne Angabe wie bisher eine Woche.
+function createDigestSchedule({ file, run, intervalMs = WEEK_MS, now = () => Date.now(), log = console, firstRunDelayMs = null } = {}) {
   let running = null;
 
   function state() {
     const s = readState(file);
     if (!Number.isFinite(s.lastDigestAt)) {
-      // Erster Start: Beginn merken, nicht sofort laufen.
-      s.lastDigestAt = now();
+      // Erster Start: Beginn merken, nicht sofort laufen — mit firstRunDelayMs so zurückdatiert,
+      // dass der erste Lauf nach dieser Verzögerung fällig ist.
+      s.lastDigestAt = Number.isFinite(firstRunDelayMs) ? now() - intervalMs + Math.max(0, firstRunDelayMs) : now();
       try {
         writeState(file, s);
       } catch (err) {

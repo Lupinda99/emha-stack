@@ -91,3 +91,18 @@ test("Server: Digest-Zeitplan persistiert, Verlauf über history-store, DELETE m
   assert.match(src, /app\.delete\("\/api\/watchlist\/:id", async \(req, res\) => \{[\s\S]{0,300}guardTrashedEntry\(req\.params\.id, res\)/);
   assert.match(src, /timeZone: "Europe\/Berlin"/);
 });
+
+test("L-R1: erster Start mit firstRunDelayMs — erster Lauf nach 10 min statt nach einer Woche", async () => {
+  const file = path.join(tmpDir(), "digest-state.json");
+  let clock = 5_000_000_000;
+  let runs = 0;
+  const sched = createDigestSchedule({ file, run: async () => { runs++; }, now: () => clock, firstRunDelayMs: 10 * 60 * 1000 });
+  assert.equal(await sched.checkAndRun(), false);
+  clock += 10 * 60 * 1000 - 1;
+  assert.equal(await sched.checkAndRun(), false);
+  clock += 1;
+  assert.equal(await sched.checkAndRun(), true);
+  assert.equal(runs, 1);
+  clock += 60 * 60 * 1000;
+  assert.equal(await sched.checkAndRun(), false, "danach wieder wöchentlich");
+});
