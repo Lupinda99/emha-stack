@@ -24,6 +24,8 @@
 //   <a href="#" data-link="password">             → https://auth.<domain>/if/flow/default-password-change/
 //   <a href="#" data-link="admin">                → https://auth.<domain>/if/admin/
 //   <a href="#" data-link="logout">               → https://auth.<domain>/logout
+//   <a href="#" data-link="account-mfa">          → Authentik-Benutzeroberfläche, Seite MFA-Geräte
+//   <a href="#" data-link="account-sessions">     → Authentik-Benutzeroberfläche, Seite Sitzungen
 //   <a href="#" data-link="app:know">             → https://know.<domain>
 //   <span data-brand="wordmark">emha</span>       → BRAND_WORDMARK
 //   <span data-brand="wordmark-suffix">.app</span>→ Rest von BRAND_NAME hinter dem Wordmark
@@ -90,6 +92,9 @@
     password: `${auth}/if/flow/default-password-change/`,
     admin: `${auth}/if/admin/`,
     logout: `${auth}/logout`,
+    // „Mein Profil" → Sicherheit (Re-Audit S4): Authentik-Benutzeroberfläche mit der jeweiligen Seite.
+    "account-mfa": `${auth}/if/user/#/settings;${encodeURIComponent('{"page":"page-mfa"}')}`,
+    "account-sessions": `${auth}/if/user/#/settings;${encodeURIComponent('{"page":"page-sessions"}')}`,
     // Handbuch in der Wissensdatenbank (know/handbuch/*.md); account-menu.js hängt es in jedes Kontomenü.
     help: `${url("know")}/handbuch`,
   };

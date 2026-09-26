@@ -22,7 +22,8 @@ verwalten sie. Empfänger brauchen kein Konto. Rechte aus den Rollen (Einstellun
    Passwort, Download-Obergrenze oder „nach dem ersten Download löschen".
 2. Link kopieren oder QR-Code zeigen und an den Kunden schicken.
 3. **Neue Datei-Anfrage**: Titel und Hinweistext für den Kunden, Gültigkeit, optional Passwort.
-   Der Kunde lädt über den Link hoch; share meldet eingegangene Dateien per E-Mail an den Ersteller.
+   Der Kunde lädt über den Link hoch; eingegangene Dateien erscheinen in „Heute" und im Posteingang
+   des Erstellers (mit „Bei Upload benachrichtigen" zusätzlich per E-Mail).
 4. In der Liste: Status, Downloads, eingegangene Dateien; verlängern, sperren, löschen oder
    endgültig entfernen.
 
@@ -36,6 +37,15 @@ verwalten sie. Empfänger brauchen kein Konto. Rechte aus den Rollen (Einstellun
 - Benachrichtigung des Erstellers über den zentralen Mail-Konnektor (Einstellungen) oder ein
   eigenes SMTP (`SHARE_SMTP_*`).
 - Abgelaufene Freigaben werden regelmäßig entfernt; nach 30 Tagen auch ihr Listeneintrag.
+- **Operations Console (Re-Audit S4)**: `GET /api/internal/attention` meldet ungesehene
+  Kunden-Uploads als `kind: "eingang"` (fällig 4 Stunden nach dem ersten ungesehenen Upload) und
+  Datei-Anfragen, die binnen 24 Stunden ablaufen und noch leer sind, als `kind: "frist"`;
+  `GET /api/internal/search` findet Freigaben über Titel, Dateinamen, Kunde und Ticketnummer.
+  Beide mit derselben Sichtbarkeit wie die Liste (`share.alle-sehen`, sonst nur eigene) und nur mit
+  `CUSTOMERS_INTERNAL_SECRET`. Jeder Kunden-Upload schickt ausserdem das Ereignis
+  `share.upload.received` an settings (Werkseinstellung: nur Posteingang); mit „Bei Upload
+  benachrichtigen" bleibt es bei `share.activity` (Mail + Posteingang). `?share=<id>` in der
+  Adresse zeigt genau diese eine Freigabe (Sprungziel aus Heute, Posteingang und Palette).
 - **Zuordnung zu Kunde/Ticket (Ausbau-Runde 2026-09-24 "Rückverweise")**: eine Freigabe lässt sich
   beim Anlegen (oder später per PATCH) optional einem Kunden zuordnen (Vorschlagsfeld aus dem
   Kundenstamm, Freitext bleibt möglich — nur bei exaktem Treffer wird die central_id mitgeschickt)
@@ -82,4 +92,5 @@ Datei-Anfrage mit Platzhalterdateien an; idempotent über den Titel.
 - Keine Virenprüfung hochgeladener Dateien — eingegangene Dateien vor dem Öffnen prüfen.
 - Keine Ende-zu-Ende-Verschlüsselung: der Server kann Dateien lesen (für Passwörter und Geheimnisse
   → pass).
-- Keine Zuordnung zu Kunden im Kundenstamm.
+- Die Zuordnung zu Kunde/Ticket ist optional und reiner Verweis (central_id + Name bzw.
+  Ticketnummer), kein eigener Datensatz im Kundenstamm; eine Freigabe ohne Zuordnung bleibt gültig.

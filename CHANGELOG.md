@@ -29,6 +29,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - **runbooks: Erinnerungen** (R7): fällig in den nächsten 24 Stunden erscheint in „Heute“/Glocke;
   neues Ereignis `runbooks.run_due` (Mail/Posteingang „morgen fällig“/„überfällig“, je Frist einmal,
   Vorgabe aus).
+- **Websites: Papierkorb, Protokoll, 404-Seite, Kontaktformular-Postfach** (Re-Audit S4, sites P1):
+  Löschen verschiebt die Website 30 Tage in den Papierkorb (Wiederherstellen, solange Adresse und
+  Domain frei sind; Bestätigung serverseitig), Protokoll aller Verwaltungsaktionen, die
+  `404.html` einer Kundensite wird mit Status 404 ausgeliefert, und jede Kontaktformular-Nachricht
+  liegt 90 Tage im Postfach der Website — auch wenn der Mail-Konnektor ausfällt (neuer
+  beschreibbarer Mount `/opt/client-sites/.inbox` für den Gateway).
+- **Mein Profil als „Mein Konto“** (Re-Audit S4, profile P1/P2): Mobil, Einwilligungen für
+  Ticket-Signatur und Notfallhandbuch, Benachrichtigungen je Ereignis (über settings), Sicherheit
+  (letzte Anmeldung, Links zu Passwort/MFA/Sitzungen), Abwesenheit und Vertretung.
+  tickets: Signatur-Platzhalter `{{techniker.name|email|telefon|mobil}}` und Abwesenheitshinweis
+  beim Zuweisen; emergency: Kontakt aus Mitarbeiterprofil übernehmen.
+- **Dateiversand in Heute, Posteingang und Suche** (Re-Audit S4, share P1): ungesehene
+  Kunden-Uploads als Eingang (fällig nach 4 h), leere Anfragen kurz vor Ablauf als Frist,
+  Freigaben in der Befehlspalette; neues Ereignis `share.upload.received` (Vorgabe nur Posteingang).
 - **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
   `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
   Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
@@ -379,6 +393,11 @@ Re-Audit R4, Paket `shell-ux`:
   alle Durchläufe samt Schritten in den Speicher zu laden; `GET /api/runs` liefert zusätzlich
   `total`/`hasMore`, die Übersicht zeigt höchstens 50 Zeilen je Liste. Neue Indizes
   `runs(status, due_at)`, `runs(customer_id)`, `runs(template_id)`.
+- **Umwandeln** (Re-Audit R4/S4): die hochgeladene Datei bleibt nach dem Download bis zu 30 Minuten
+  gewählt — zweites Format oder erneuter Download ohne neues Hochladen.
+- **CI** (Re-Audit S4, D10): die H1-in-Karte-Prüfung erkennt auch `<section|article class="card">`
+  und ein H1 an beliebiger Stelle in der Karte; die öffentliche Ticket-Statusseite hat ihren Titel
+  jetzt in einem Seitenkopf.
 - **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
   keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
   noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
@@ -744,6 +763,11 @@ Re-Audit R4, Paket `shell-ux`:
 - **runbooks**: die mit einem Ticket verknüpften Durchläufe (`/api/internal/tickets/:id/runs`)
   verlinkten ohne `?customer=<centralId>` und verloren beim Sprung aus der Ticketakte den
   Kundenkontext.
+- **pass**: Widerruf nur für aktive Links (sonst 409) — der Nachweis „abgerufen“ wird nicht mehr
+  überschrieben; abgelaufene Chiffrate werden sofort geleert, die Metadaten bleiben 30 Tage.
+- **Brotkrumen auf dem Handy**: ein Endzeichen wie „)“ springt nicht mehr an den linken Rand (LRM).
+- **Ansagen**: Azure-Fehler erscheinen als feste Texte, der Antwortkörper nur im Log.
+- **Dateiversand**: Widerspruch „keine Zuordnung zu Kunden“ in der Moduldoku bereinigt.
 Re-Audit R4, Paket `shell-ux`:
 - **Handy-Kopfleiste**: `.shell-bar` (Suche, Glocke, Menü) schrumpfte unter ihren eigenen Inhalt,
   sobald die Glocke dazukam (+48px) — der Menüknopf lief bei unter ~345px rechts aus dem Bild

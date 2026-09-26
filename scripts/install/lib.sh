@@ -73,7 +73,8 @@ BLUEPRINT_REIHENFOLGE="dashboard-forward-auth.yaml access-control.yaml emha-bran
 # ausdrücklich mit Modus.
 # /opt/client-sites gehoert dem Container-Benutzer node (uid 1000): sites-admin schreibt dort neue
 # Kundensites an (Audit 2026-09-21, I3 — als root:755 angelegt scheiterte das Anlegen mit EACCES).
-HOST_VERZEICHNISSE="/opt/client-sites:755:1000 /opt/client-sites-staging:755:1000 /opt/status-disk-marker:755 /opt/backups:700"
+# .inbox: Kontaktformular-Postfach, der einzige beschreibbare Mount des sites-gateway (Re-Audit S4).
+HOST_VERZEICHNISSE="/opt/client-sites:755:1000 /opt/client-sites/.inbox:750:1000 /opt/client-sites-staging:755:1000 /opt/client-sites-staging/.inbox:750:1000 /opt/status-disk-marker:755 /opt/backups:700"
 
 # --- Secrets ---------------------------------------------------------------------------------
 

@@ -519,10 +519,45 @@ function renderContacts(panel, customer) {
 
 const ROLE_SUGGESTIONS = ["Systemhaus Bereitschaft", "IT-Verantwortlicher Kunde", "Geschäftsführung", "Internetanbieter (Störung)", "Versicherung (Cyber)", "Stromversorger (Störung)", "Datenschutzbeauftragte(r)"];
 
+// Kolleg:innen aus „Mein Konto" (profile): nur wer der Übernahme zugestimmt hat. Die Werte
+// werden in die Felder KOPIERT — keine Verknüpfung, keine automatische Aktualisierung.
+async function wireStaffPicker(overlay) {
+  const wrap = overlay.querySelector("#kf-staff-wrap");
+  if (!wrap) return;
+  let data;
+  try {
+    data = await api("/api/staff-contacts");
+  } catch {
+    data = { available: false, contacts: [] };
+  }
+  if (!data.available) {
+    wrap.remove();
+    return;
+  }
+  if (!data.contacts.length) {
+    wrap.innerHTML = `<p class="hint">Noch keine Kolleg:innen haben in „Mein Profil“ zugestimmt, dass ihre Nummern in Notfallhandbücher übernommen werden dürfen.</p>`;
+    return;
+  }
+  const select = wrap.querySelector("#kf-staff");
+  select.innerHTML = `<option value="">— Kolleg:in wählen —</option>` + data.contacts.map((c, i) => `<option value="${i}">${escapeHtml(c.name)}${c.telefon ? ` · ${escapeHtml(c.telefon)}` : ""}${c.mobil ? ` · ${escapeHtml(c.mobil)}` : ""}</option>`).join("");
+  select.disabled = false;
+  select.addEventListener("change", () => {
+    const c = data.contacts[Number(select.value)];
+    if (!c) return;
+    const set = (id, v) => { const el = overlay.querySelector(`#${id}`); if (el) el.value = v || ""; };
+    if (!overlay.querySelector("#kf-role").value.trim()) set("kf-role", "Systemhaus Bereitschaft");
+    set("kf-name", c.name);
+    set("kf-phone", c.telefon || c.mobil);
+    set("kf-phone-alt", c.telefon && c.mobil ? c.mobil : "");
+    if (c.email) set("kf-email", c.email);
+  });
+}
+
 function openContactDialog(customer, contact) {
-  formDialog({
+  const overlay = formDialog({
     title: contact ? "Kontakt bearbeiten" : "Kontakt anlegen",
     bodyHtml: `
+      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">Lädt …</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert, nicht verknüpft; die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
       ${field(`<label for="kf-role">${required("Rolle")}</label>`, `<input id="kf-role" list="role-list" required maxlength="80" value="${escapeHtml(contact?.role || "")}"><datalist id="role-list">${ROLE_SUGGESTIONS.map((r) => `<option value="${escapeHtml(r)}">`).join("")}</datalist>`, "Enthält die Rolle „Bereitschaft“, zählt der Kontakt als Bereitschaft.")}
       ${field(`<label for="kf-name">${required("Name")}</label>`, `<input id="kf-name" required maxlength="120" value="${escapeHtml(contact?.name || "")}">`)}
       <div class="field-row">
@@ -549,6 +584,7 @@ function openContactDialog(customer, contact) {
       await renderCustomer(customer.id);
     },
   });
+  wireStaffPicker(overlay);
 }
 
 // --- Systeme -----------------------------------------------------------------------------------

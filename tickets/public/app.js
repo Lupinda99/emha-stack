@@ -221,8 +221,27 @@ function customerOptionsHtml(selected, { empty = "— Kunde wählen —" } = {})
       .join("")
   );
 }
+// Abwesenheit aus „Mein Konto" (profile, Re-Audit S4): steht als Wort in der Auswahl, damit beim
+// Zuweisen sichtbar ist, wer gerade (oder demnächst) nicht da ist und wer vertritt.
+function fmtDayShort(iso) {
+  const [y, m, d] = String(iso || "").split("-");
+  return d && m ? `${d}.${m}.` : String(iso || "");
+}
+function absenceNote(u) {
+  const a = u && u.absence;
+  if (!a) return "";
+  const today = todayIso();
+  const range = a.von > today ? `abwesend ${fmtDayShort(a.von)}–${fmtDayShort(a.bis)}` : `abwesend bis ${fmtDayShort(a.bis)}`;
+  return ` — ${range}${a.vertreterName || a.vertreter ? `, Vertretung: ${a.vertreterName || a.vertreter}` : ""}`;
+}
 function userOptionsHtml(selected, { empty = "— niemand —" } = {}) {
-  return `<option value="">${empty}</option>` + usersCache.map((u) => `<option value="${escapeHtml(u.username)}" ${selected === u.username ? "selected" : ""}>${escapeHtml(u.name || u.username)}</option>`).join("");
+  return `<option value="">${empty}</option>` + usersCache.map((u) => `<option value="${escapeHtml(u.username)}" ${selected === u.username ? "selected" : ""}>${escapeHtml((u.name || u.username) + absenceNote(u))}</option>`).join("");
+}
+// Hinweis unter der Auswahl „Zuständig", wenn die gewählte Person abwesend ist.
+function absenceHintHtml(username) {
+  const u = usersCache.find((x) => x.username === username);
+  if (!u || !u.absence) return "";
+  return `<p class="callout callout-warn assign-absence" role="status">! ${escapeHtml(u.name || u.username)}${escapeHtml(absenceNote(u))}.${u.absence.vertreter ? ` <button type="button" class="btn btn-ghost btn-sm assign-substitute" data-user="${escapeHtml(u.absence.vertreter)}">Vertretung zuweisen</button>` : ""}</p>`;
 }
 function tagOptionsHtml(selected, { empty = "— Tag wählen —" } = {}) {
   return `<option value="">${empty}</option>` + tagsCache.map((t) => `<option value="${t.id}" ${String(selected) === String(t.id) ? "selected" : ""}>${escapeHtml(t.name)}</option>`).join("");
@@ -2417,7 +2436,7 @@ async function renderTicketDetail(id) {
     <div class="fact-row" aria-label="Fakten">
       <div class="fact-item"><span class="fact-label">Kunde</span><span class="fact-value">${customerLinkHtml(t)}</span></div>
       <div class="fact-item"><label class="fact-label" for="td-status">Status</label><select id="td-status" class="fact-select">${meta.statuses.map((s) => `<option value="${s}" ${s === t.status ? "selected" : ""}>${STATUS_SIGN[s]} ${STATUS_LABELS[s]}</option>`).join("")}</select></div>
-      <div class="fact-item"><label class="fact-label" for="td-assignee">Zuständig</label><select id="td-assignee" class="fact-select">${userOptionsHtml(t.assignee || "")}</select></div>
+      <div class="fact-item"><label class="fact-label" for="td-assignee">Zuständig</label><select id="td-assignee" class="fact-select">${userOptionsHtml(t.assignee || "")}</select><div id="td-assignee-hint">${absenceHintHtml(t.assignee || "")}</div></div>
       ${teamsCache.length ? `<div class="fact-item"><label class="fact-label" for="td-team">Gruppe</label><select id="td-team" class="fact-select">${teamOptionsHtml(t.teamId || "")}</select></div>` : ""}
       <div class="fact-item"><label class="fact-label" for="td-priority">Priorität</label><select id="td-priority" class="fact-select">${meta.priorities.map((p) => `<option value="${p}" ${t.priority === p ? "selected" : ""}>${PRIORITY_SIGN[p]} ${PRIORITY_LABELS[p]}</option>`).join("")}</select></div>
       <div class="fact-item"><span class="fact-label">Vertrag</span><span class="fact-value">${t.contract ? `${escapeHtml(t.contract.name)}${quota}` : '<span class="muted">kein Vertrag, Standard-SLA</span>'}</span></div>
@@ -2653,6 +2672,10 @@ async function renderTicketDetail(id) {
     if (!ok) select.value = t.status;
   });
   document.getElementById("td-assignee").addEventListener("change", (e) => patch({ assignee: e.target.value }));
+  document.getElementById("td-assignee-hint").addEventListener("click", (e) => {
+    const b = e.target.closest(".assign-substitute");
+    if (b) patch({ assignee: b.dataset.user });
+  });
   document.getElementById("td-team")?.addEventListener("change", (e) => patch({ teamId: e.target.value ? Number(e.target.value) : null }));
   document.getElementById("td-priority").addEventListener("change", (e) => patch({ priority: e.target.value }));
   // Kundenportal Schritt 3: "Ansprechpartner" -- wer dieses Ticket im Portal als "eigenes" sieht.
@@ -4455,7 +4478,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       <h2>Signatur</h2>
       <p class="muted">Steht unter jeder E-Mail an den Melder (Eingangsbestätigung, Antwort, Lösungsmeldung), abgetrennt durch eine Trennzeile.</p>
       <form id="sig-form" class="stack">
-        ${field(`<label for="sig-text">Signatur</label>`, `<textarea id="sig-text" rows="4" maxlength="1000" placeholder="Beispiel IT · Service Desk · 0731 000000">${escapeHtml(cfg.signature || "")}</textarea>`, `<span class="hint">Höchstens 1000 Zeichen.</span>`)}
+        ${field(`<label for="sig-text">Signatur</label>`, `<textarea id="sig-text" rows="4" maxlength="1000" placeholder="Beispiel IT · Service Desk · 0731 000000">${escapeHtml(cfg.signature || "")}</textarea>`, `<span class="hint">Höchstens 1000 Zeichen. Platzhalter: <code>{{techniker.name}}</code>, <code>{{techniker.email}}</code>, <code>{{techniker.telefon}}</code>, <code>{{techniker.mobil}}</code> — gefüllt mit der antwortenden bzw. zuständigen Person; Telefon/Mobil nur, wenn sie es in „Mein Profil“ freigegeben hat. Eine Zeile, deren Platzhalter alle leer bleiben, fällt weg.</span>`)}
         <p class="field-error form-error" hidden></p>
         <div class="actions" style="justify-content:flex-start;"><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>

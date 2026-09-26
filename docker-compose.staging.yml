@@ -52,3 +52,4 @@ services:
   sites-gateway:
     volumes: !override
       - /opt/client-sites-staging:/data/sites:ro
+      - /opt/client-sites-staging/.inbox:/data/inbox:rw

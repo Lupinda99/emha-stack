@@ -64,6 +64,7 @@ const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
 const PROT = require("./lib/protocols");
 const PERMISSIONS = require("./lib/permissions");
+const { createProfileClient, renderSignature } = require("./lib/profile-client");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
@@ -172,7 +173,7 @@ function decodeFilename(name) {
   return decoded.includes("�") ? s : decoded;
 }
 
-function createApp() {
+function createApp(options = {}) {
   const app = express();
   const db = getDb();
   const ATTACHMENTS_DIR = attachmentsDir();
@@ -833,6 +834,18 @@ function createApp() {
     const map = new Map();
     for (const u of db.prepare("SELECT username, name FROM users_seen").all()) map.set(u.username, u.name || u.username);
     return map;
+  }
+
+  // „Mein Konto" (Re-Audit S4): Signatur mit Platzhaltern {{techniker.name|email|telefon|mobil}}.
+  // Name/E-Mail aus users_seen, Telefon/Mobil aus profile (nur mit Freigabe des Technikers).
+  // Ohne Platzhalter im Text wird profile gar nicht gefragt.
+  const profileClient = options.profileClient || createProfileClient();
+  async function signatureFor(username) {
+    const template = settings.signature(db);
+    if (!/\{\{\s*techniker\./.test(template)) return template;
+    const seen = username ? db.prepare("SELECT name, email FROM users_seen WHERE username = ?").get(username) : null;
+    const phones = await profileClient.phones(username);
+    return renderSignature(template, { name: (seen && seen.name) || "", email: (seen && seen.email) || "", ...phones });
   }
 
   function customerRow(row) {
@@ -1909,7 +1922,7 @@ function createApp() {
     res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], emailAvailable: emailAvailable(), brandName: BRAND_NAME });
   });
 
-  app.get("/api/users", (req, res) => {
+  app.get("/api/users", async (req, res) => {
     // workCount = Tickets, Tätigkeiten und Kommentare dieser Person. Die Personenleiste der Liste
     // zeigt nur, wer im Service Desk tatsächlich arbeitet — Test- und Zweitkonten, die die App nur
     // einmal geöffnet haben, fallen so heraus.
@@ -1919,7 +1932,10 @@ function createApp() {
     add(db.prepare("SELECT author AS k, COUNT(*) AS n FROM time_entries GROUP BY author").all());
     add(db.prepare("SELECT author AS k, COUNT(*) AS n FROM ticket_comments GROUP BY author").all());
     const rows = db.prepare("SELECT username, name, email, last_seen_at AS lastSeenAt FROM users_seen ORDER BY name COLLATE NOCASE ASC, username ASC").all();
-    res.json({ users: rows.map((u) => ({ ...u, workCount: work.get(u.username) || 0 })) });
+    // Abwesenheit aus „Mein Konto" (profile): die Auswahl „Zuständig" zeigt sie als Hinweis. Ist
+    // profile nicht erreichbar, fehlt der Hinweis — die Liste selbst kommt immer.
+    const absent = await profileClient.absences();
+    res.json({ users: rows.map((u) => ({ ...u, workCount: work.get(u.username) || 0, absence: absent.get(u.username) || null })) });
   });
 
   // Gruppen (Warteschlangen) für die Zuständigkeit — gepflegt per Migration, Verwaltung folgt.
@@ -2961,7 +2977,7 @@ function createApp() {
   async function notifyResolved(ticket) {
     const contact = await resolvePortalContact(ticket).catch(() => null);
     if (contact && contact.portalNotify === false) return;
-    await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: contact ? `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}` : statusUrl(ticket) });
+    await notify("resolved", ticket, { signature: await signatureFor(ticket.assignee), statusUrl: contact ? `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}` : statusUrl(ticket) });
   }
   async function afterTicketChange(ticket, { resolvedNow = false, notices = [], actor, now }) {
     if (resolvedNow) await notifyResolved(ticket);
@@ -3109,7 +3125,7 @@ function createApp() {
     })();
 
     let mail = null;
-    if (v.value.sendMail) mail = await sendCommentMail({ ticket: row, commentId: id, body: v.value.body, attachments: pending, now });
+    if (v.value.sendMail) mail = await sendCommentMail({ ticket: row, commentId: id, body: v.value.body, attachments: pending, now, actor: u.username });
     // Ein Kunde mit eigenem Portalzugang bekommt einen kurzen Hinweis "es gibt eine neue Antwort"
     // -- ausgelöst von tickets, nicht vom Portal (Spec Schritt 3). Nutzerentscheidung 2026-09-24
     // ("keine doppelte Mail"): schickt der Techniker gerade die klassische Antwortmail ("An Melder
@@ -3134,7 +3150,7 @@ function createApp() {
   // contactLinkFor() -- bei einem Melder mit Portalzugang der Kundenportal-Link statt des
   // öffentlichen Statuslinks, genau wie bei den Vorlagenmails (angelegt/gelöst). Damit erübrigt
   // sich der separate Portal-Hinweis für diesen Fall (siehe Aufrufer oben).
-  async function sendCommentMail({ ticket, commentId, body, attachments, now }) {
+  async function sendCommentMail({ ticket, commentId, body, attachments, now, actor = null }) {
     const thread = db
       .prepare("SELECT message_id FROM mail_messages WHERE ticket_id = ? AND direction = 'in' ORDER BY created_at DESC, id DESC LIMIT 1")
       .get(ticket.id);
@@ -3152,7 +3168,7 @@ function createApp() {
       files.push({ filename: a.filename, path: full, contentType: a.mime || undefined });
     }
     const result = await sendReply({
-      ticket, body, signature: settings.signature(db), attachments: files,
+      ticket, body, signature: await signatureFor(actor), attachments: files,
       inReplyTo: thread ? thread.message_id : null, references,
       statusUrl: await contactLinkFor(ticket),
     });
@@ -4624,7 +4640,7 @@ function createApp() {
     const result = createTicket({ value, source: "formular", actor: null, now: Date.now() });
     if (result.error) return res.status(result.status).json({ error: result.error });
     announceNewTicket(result.ticket.id, null);
-    await notify("created", result.ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(result.ticket) });
+    await notify("created", result.ticket, { signature: await signatureFor(result.ticket.assignee), statusUrl: await contactLinkFor(result.ticket) });
     res.status(201).json({ ok: true, number: result.ticket.number, label: ticketLabel(result.ticket.number) });
   });
 
@@ -4939,7 +4955,7 @@ function createApp() {
     confirm: (ticket) => {
       if (!emailAvailable()) return;
       const p = (async () => {
-        const sent = await notify("created", ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(ticket) });
+        const sent = await notify("created", ticket, { signature: await signatureFor(ticket.assignee), statusUrl: await contactLinkFor(ticket) });
         if (sent && sent.messageId) {
           try {
             db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'out', ?, ?, 'bestaetigung', ?)")

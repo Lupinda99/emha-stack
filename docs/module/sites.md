@@ -134,3 +134,22 @@ Keine; die Demo-Landingpage läuft als eigene Website.
   Weiterleitungstabelle für weitere, unabhängige Domains.
 - Öffentliche Kundenseiten laufen auf demselben Server wie der Stack; ab vielen Websites einen
   eigenen Server einplanen.
+
+## Papierkorb, Protokoll, 404-Seite und Postfach (Re-Audit S4)
+
+- **Löschen = Papierkorb.** Der Site-Ordner wandert nach `/opt/client-sites/.trash/<slug>-<ms>/site`,
+  daneben `meta.json` mit dem vollständigen Registry-Eintrag. Die Website ist sofort offline, eine
+  eigene Domain wird frei. **Wiederherstellen** bringt Ordner und Eintrag 1:1 zurück — nur, wenn
+  Adresse und Domain noch frei sind (sonst 409). Nach **30 Tagen** räumt ein stündlicher Lauf
+  endgültig ab (samt Postfach). Der Server verlangt beim Löschen die Adresse als Bestätigung.
+- **Protokoll** (`/opt/client-sites/audit.jsonl`): anlegen, Passwort, Domain, Kontaktformular,
+  veröffentlichen, zurückrollen, Papierkorb, wiederherstellen, endgültig löschen — mit Person.
+- **404-Seite:** liefert eine Website eine `404.html` (die Starter bauen eine), bekommt der
+  Besucher sie mit Status 404; sonst weiter „Not found".
+- **Kontaktformular-Postfach:** jede gültige Einsendung wird vor dem Mailversand als JSON-Datei
+  unter `/opt/client-sites/.inbox/<slug>/` abgelegt (einziger beschreibbarer Mount des Gateways,
+  `INBOX_DIR=/data/inbox`). Scheitert der Mail-Konnektor, bekommt der Besucher trotzdem eine
+  Bestätigung und die Nachricht steht als „nicht gemailt" im Postfach der Website (sites-admin →
+  Verwalten → Kontaktformular). Aufbewahrung 90 Tage.
+- Betrieb: `/opt/client-sites/.inbox` muss dem Container-Benutzer (uid 1000) gehören, sonst kann der
+  Gateway nicht ablegen (der Installer legt es so an; bestehende Server einmal von Hand).
