@@ -9,7 +9,8 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 
 ## Für wen
 
-- **Alle Nutzer**: Reiter „Mein Konto" (eigene Mail-Benachrichtigungen je Ereignis).
+- **Alle Nutzer**: Reiter „Mein Konto" (eigene Benachrichtigungen je Ereignis und Kanal: E-Mail
+  und „In der App" = Posteingang der Glocke).
 - **Administratoren** (Superuser in Authentik — frisch über die Authentik-API geprüft, nicht über
   den Gruppen-Header): Unternehmen, E-Mail, Benutzer & Rechte, Werkzeuge, Protokoll.
 
@@ -36,7 +37,8 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 3. **Service Desk**: „Eingehende Mails als Tickets übernehmen" leitet das Postfach an tickets.
 4. **Benutzer & Rechte**: Nutzer einladen (Link zum Passwortsetzen per Mail, ohne Konnektor
    einmalig angezeigt), Gruppen/Werkzeuge zuweisen, Passwort zurücksetzen, deaktivieren.
-5. **Mein Konto**: gewünschte Benachrichtigungen je Ereignis an- oder abschalten.
+5. **Mein Konto**: gewünschte Benachrichtigungen je Ereignis an- oder abschalten, getrennt für
+   E-Mail und „In der App".
 
 ## Funktionen
 
@@ -54,6 +56,15 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
   Server gesperrt.
 - Versand für andere Apps über `/api/internal/mail/send` und `/api/internal/notify`; Apps mit
   eigenem SMTP in ihrer Umgebung nutzen weiter ihren Versand.
+- **Kanal „In der App"** (seit 2026-09-26): jedes Ereignis im Katalog (`lib/events.js`) hat neben
+  `mail` eine Werksvorgabe `inapp` (an für Zuweisung, Kundenantwort, SLA droht/gerissen, Monitor
+  ausgefallen, RMM-Alarm, Freigabe-Aktivität, automatisch gestarteter Durchlauf). Vorgaben und
+  eigene Wahl liegen in eigenen Tabellen `notification_inapp_defaults`/`notification_inapp_prefs`;
+  in `PUT /api/me/notifications` und `PUT /api/notifications/defaults` heißt der Schlüssel
+  `inapp:<ereignis>` (ohne Präfix wie bisher = Mail). `/api/internal/notify` reicht die Empfänger
+  mit In-App an (aktiv, nicht der Auslöser; keine Adresse nötig, auch ohne Konnektor) im
+  Hintergrund an den Kundenstamm (`POST /api/internal/inbox`, `CUSTOMERS_INTERNAL_SECRET`); die
+  Antwort von notify bleibt unverändert, ein nicht erreichbarer Kundenstamm kostet nur den Eintrag.
 - Eingang (IMAP oder Microsoft 365): settings holt ungelesene Mails ab und übergibt sie an
   tickets; Mails, die dreimal scheitern, werden als „giftig" übersprungen. Gelöscht wird im
   Postfach nichts. Übersprungene Mails listet E-Mail → „Übersprungene Eingangsmails“ (Schlüssel
@@ -122,7 +133,8 @@ customers), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 
 ## Datenhaltung und Backup
 
-Volume `settings_data` (SQLite). Im stackweiten Backup. Ohne `SETTINGS_ENCRYPTION_KEY` sind die
+Volume `settings_data` (SQLite). Im stackweiten Backup. Die In-App-Tabellen entstehen beim
+Start (`CREATE TABLE IF NOT EXISTS`, rein additiv). Ohne `SETTINGS_ENCRYPTION_KEY` sind die
 gespeicherten Geheimnisse im Backup nicht lesbar — der Schlüssel gehört gesondert gesichert.
 Vor jeder Umschlüsselung und vor dem Verwerfen unlesbarer Geheimnisse legt settings eine Kopie
 `settings.vor-<anlass>-<zeitstempel>.sqlite` im selben Volume an; die letzten drei bleiben.

@@ -213,6 +213,11 @@ Endpunkte (alle JSON, Fehler `{ error }`, Nutzer = `X-Authentik-Username`):
 | `GET`/`PUT /api/console/prefs` | Favoriten, Zuletzt, Filter, Startansicht, aktiver Kunde | — |
 | `POST /api/console/recent` | `{customer}` oder `{module}` nach vorn | — |
 | `GET /api/console/timeline?customer=&limit=` | Ereignisse, gefiltert auf die Module des Nutzers | — |
+| `GET /api/console/today` | „Heute" der Glocke: Attention Queue nach `dueAt`, mit Nutzerzustand | 30 s je Modul (derselbe Fan-out) |
+| `GET /api/console/bell` | Zähler der Glocke: `unread` + `due {overdue, today, soon}` | wie `today` |
+| `POST /api/console/attention/state` | `{id, action: ack|unack|snooze|unsnooze, sig?, until?: 1h|tomorrow|week}` | — |
+| `GET /api/console/inbox?before=&limit=` | Posteingang (30 je Seite), nur Module, die der Nutzer sehen darf | — |
+| `POST /api/console/inbox/read` | `{ids: [...]}` oder `{all: true}`, nur eigene Zeilen | — |
 
 **Rechte je Modul** stehen als Tabelle in `customers/lib/console/modules.js`: sichtbar, wenn
 `admins` ODER Policy `return True` ODER Gruppe `tool-<slug>`. Dieselbe Regel gilt für den
@@ -234,6 +239,38 @@ Ein `AttentionItem` trägt `owner` (**Anmeldename** oder null) und `ownerName` (
 nicht antwortet, erscheint in `degraded` mit `reason` — **„nicht erreichbar" und „kein Zugriff"
 sind ausdrücklich verschiedene Zustände**: das zweite taucht nirgends auf, das erste immer.
 Timeout 3 s, Negativ-Cache 5 min nach einem 404, Breaker nach drei Zeitüberschreitungen 60 s.
+
+### Glocke: „Heute" und Posteingang (seit 2026-09-26)
+
+Die gemeinsame Shell (`shared/bell.js`, geladen von `app-shell.js`) zeigt neben der Suche eine
+Glocke, sobald `/api/console/nav` antwortet. Zwei Datenquellen, bewusst getrennt:
+
+- **Heute** (Zustand, Pull): `lib/console/today.js` ruft denselben `attention()`-Fan-out wie das
+  Dashboard auf und schneidet nach Fälligkeit: überfällig, heute (bis Mitternacht in `STACK_TZ`,
+  Vorgabe Europe/Berlin), nächste 48 h. Ein Alarm ohne `dueAt` gilt ab `since`; ein Eintrag ohne
+  jede Frist bleibt in der Queue und erscheint nicht in „Heute".
+- **Posteingang** (Ereignis, Push): `lib/console/inbox.js`, Tabelle `inbox_items`. **Nur settings
+  schreibt** (`POST /api/internal/inbox`, `X-Origin-App: settings`, sonst 403): eine App meldet wie
+  bisher an settings `/api/internal/notify`, settings löst Empfänger auf, filtert nach dem Kanal
+  „In-App" (Vorgabe + eigene Wahl) und reicht die Anmeldenamen hierher. Beim Lesen gilt der
+  Rechtefilter `allowedSlugs(groups)`: Meldungen aus Modulen ohne Zugriff erscheinen nicht.
+  Dedupe je Nutzer über `sha256(app|event|dedupeKey)`; Aufbewahrung 90 Tage.
+
+**Quittieren/Zurückstellen** (`lib/console/attention-state.js`, Tabelle `attention_state`) ist ein
+Anzeigezustand je Nutzer, keine fachliche Erledigung. Quittieren merkt sich eine Signatur aus
+`severity|kind|dueAt` (bewusst ohne Problemtext, der bei manchen Modulen minütlich zählt): eskaliert
+der Eintrag oder verschiebt sich die Frist, ist er wieder offen. Zurückstellen: 1 h, morgen 8 Uhr,
+nächster Montag 8 Uhr (Betriebs-Zeitzone). Quittungen leben 30 Tage. Die Dashboard-Queue bleibt
+davon unberührt (sie zeigt alles).
+
+**Vertrag 2.3** (Erweiterung des AttentionItem, alle Felder optional): `dueAt` (ISO; wann es
+reißt bzw. seit wann es fällig ist), `kind` (`sla|frist|alarm|runbook|pruefung|eingang|abgleich`,
+sonst null) und `actions[]` (höchstens zwei `{label, url}`, nur http(s), reine Sprungziele; die
+Console führt in einem Modul nie etwas aus). `assignee` aus dem Vorschlag ist das bestehende
+`owner`. Lieferanten: tickets (SLA, Fälligkeit, nicht zugewiesen), doku (RMM-Alarme, Agent offline,
+Lizenzen, Assets, Zugangsdaten-Rotation, Rollout-Token), status (Ausfall/Instabil ab
+Zustandswechsel, Zertifikat bis `validTo`, Störungsmeldungen), runbooks (Durchläufe), emergency
+(jährliche Prüfung der Notfallkarte), know (fällige Prüfung).
 
 **Der aktive Kunde** liegt serverseitig in den Prefs, nicht in einem Cookie auf der Basisdomain:
 `sites.<domain>` und `*.sites.<domain>` sind Subdomains derselben Basisdomain, ein Cookie dort ginge
@@ -399,7 +436,8 @@ Katalog-Tags.
 SQLite (WAL) unter `CUSTOMERS_DATA_DIR`, Datei `customers.sqlite`. Volume **`customers_data` →
 `/data`** gehört in den Backup-Umfang. Tabellen: `customers`, `contacts`, `changes`, `tags`,
 `meta`, `schema_version` sowie seit dem 22.09.2026 `reconcile_findings`, `events` und
-`console_prefs`. Zeitstempel sind Unix-Millisekunden (Ausnahme: `events.ts` ist ISO-8601 UTC, weil
+`console_prefs`, seit dem 26.09.2026 (Migration 11) `inbox_items` (Posteingang der Glocke, 90 Tage)
+und `attention_state` (quittiert/zurückgestellt je Nutzer). Zeitstempel sind Unix-Millisekunden (Ausnahme: `events.ts` ist ISO-8601 UTC, weil
 es aus fremden Apps kommt; `events.received_at` ist wieder Millisekunden).
 
 Mit `events` laufen die Aktivitäten **aller** Kunden in einer SQLite-Datei zusammen — wer diesen

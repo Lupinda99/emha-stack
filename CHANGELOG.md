@@ -9,6 +9,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **shared/customers** Glocke in der App-Shell (neben der Suche, `Alt+Umschalt+N`): Reiter
+  **„Heute"** mit allem, was überfällig, heute oder in den nächsten 48 h fällig ist, quer über alle
+  Apps und nach Fälligkeit sortiert (SLA, Fristen/Lizenzen/Garantien, RMM- und Monitoring-Alarme,
+  Runbook-Durchläufe, Prüfungen), mit Öffnen, Quittieren und Zurückstellen (1 h / morgen 8 Uhr /
+  nächste Woche) als Nutzerzustand; Reiter **„Posteingang"** mit persönlichen Meldungen,
+  gelesen/ungelesen. Zähler = ungelesen + überfällig + heute fällig. Neue Routen
+  `/api/console/today|bell|inbox|inbox/read|attention/state`, intern `POST /api/internal/inbox`
+  (nur settings). Migration customers 11 (`inbox_items`, `attention_state`).
+- **Vertrag 2.3** für Attention-Einträge: optionale Felder `dueAt`, `kind`, `actions[]`; geliefert
+  von tickets, doku, status, runbooks, emergency und know.
+- **settings** Kanal „In der App" je Ereignis neben E-Mail (Mein Konto und Vorgaben), Standard an
+  für Zuweisungen, Kundenantworten, SLA und Alarme; `/api/internal/notify` füllt den Posteingang.
 - **doku** Passwort-Einzelabruf: Listen, Detailansichten und Schreibantworten liefern kein
   Passwort mehr, nur „hinterlegt ja/nein". Auge und Kopieren holen den Wert je Datensatz und Feld
   (`POST …/reveal`, Recht „Passwörter sehen", Grenze je Nutzer, `no-store`), jeder Abruf steht mit

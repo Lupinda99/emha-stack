@@ -54,10 +54,19 @@ Monitoring. Bei Microsoft 365 darf das nicht der Posteingang sein.
 
 # Benachrichtigungen
 
-Unter **Mein Konto** legt jede Person selbst fest, bei welchen Ereignissen sie eine Mail bekommt,
-zum Beispiel „Ticket mir zugewiesen“, „Kunde hat geantwortet“, „SLA droht zu reißen“, „Monitor
-ausgefallen“, „Wöchentliche Fristen-Übersicht“ oder „Aktivität an meiner Freigabe“. Ohne
-eingerichteten Konnektor gibt es keine Mails, die Glocke im Service Desk funktioniert trotzdem.
+Unter **Mein Konto** legt jede Person selbst fest, bei welchen Ereignissen sie eine Nachricht
+bekommt, zum Beispiel „Ticket mir zugewiesen“, „Kunde hat geantwortet“, „SLA droht zu reißen“,
+„Monitor ausgefallen“, „Wöchentliche Fristen-Übersicht“ oder „Aktivität an meiner Freigabe“. Je
+Ereignis gibt es zwei Schalter:
+
+- **Per E-Mail**: eine Mail über den Konnektor.
+- **In der App**: ein Eintrag im Posteingang der Glocke oben rechts in jeder App (siehe
+  „Anmelden und bedienen“).
+
+Beide Schalter sind unabhängig. „Zurück zur Vorgabe“ gilt je Schalter. Administratoren setzen
+die Vorgaben für alle im Reiter „E-Mail“ unter „Vorgaben für Benachrichtigungen“, ebenfalls je
+Kanal. Ohne eingerichteten Konnektor gibt es keine Mails, der Posteingang und die Glocke im Service
+Desk funktionieren trotzdem.
 
 # Werkzeuge
 
