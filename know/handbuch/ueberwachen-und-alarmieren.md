@@ -163,8 +163,9 @@ entsteht daraus ein Alarm:
 - Ist die letzte Messung älter als 15 Minuten (Gerät aus, Agent gestoppt), steht der Check auf
   **unbekannt**. Ein offener Alarm bleibt dann erst einmal stehen und schließt sich nach 24 Stunden
   ohne neue Messung von selbst. Ob ein Gerät offline ist, meldet der eigene Check „Agent offline“.
-- Maßgeblich ist, wann eine Messung **bei uns ankommt**, nicht die Uhr des Geräts. Geht die Uhr
-  eines Geräts falsch, prüfen die Checks trotzdem weiter; der Check „Uhrzeit weicht ab" (in beiden
+- Maßgeblich ist unsere Uhr, nicht die des Geräts: die Messzeit wird um die übliche Abweichung
+  des Geräts korrigiert. Geht die Uhr eines Geräts falsch, prüfen die Checks trotzdem weiter, und
+  Messwerte, die ein Gerät nach einer Störung nachreicht, zählen als alt; der Check „Uhrzeit weicht ab" (in beiden
   Grundschutz-Vorlagen, ab 5 Minuten) meldet das, und die Geräteakte zeigt ab 2 Minuten „Uhrzeit:
   geht … vor/nach". Eine falsche Uhr lässt Befehle an das Gerät verfallen.
 - Löst du einen Alarm von Hand auf und der Fehler besteht weiter, öffnet die nächste Messung einen
@@ -188,8 +189,8 @@ entsteht daraus ein Alarm:
   schließt sich, sobald der Standort wieder meldet. Wer dann noch fehlt, alarmiert einzeln.
 - **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **RMM →
   Agent-Lebenszyklus → Wiederanlauf nach Ausfall** stehen sie in einer Liste; „Neu registrieren
-  über MeshCentral" liefert ein Skript, das du in MeshCentral ausführst. Gerät, Verlauf und Checks
-  bleiben erhalten. Einzelheiten stehen im Betriebshandbuch („Wiederanlauf nach Ausfall").
+  über MeshCentral" liefert ein Skript, das du in MeshCentral ausführst (der Token darin gilt
+  4 Stunden und nur für die gewählten Geräte). Gerät, Verlauf und Checks bleiben erhalten. Einzelheiten stehen im Betriebshandbuch („Wiederanlauf nach Ausfall").
 
 ## Checks anlegen und eingrenzen
 

@@ -17,7 +17,7 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   in beiden Grundschutz-Vorlagen), Uhrzeit-Hinweis in der Geräteakte, `serverTime` im Heartbeat.
   Wiederanlauf nach Restore: Liste der seitdem stillen Agenten und der abgewiesenen Credentials,
   „Neu registrieren über MeshCentral" mit Einmal-Token je Kunde (RMM → Agent-Lebenszyklus).
-  Runbook `docs/betrieb/wiederanlauf.md`. Keine Migration.
+  Runbook `docs/betrieb/wiederanlauf.md`. Migration `041_rmm_resilienz.sql` (additiv).
 - **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
   Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
   `TICKETS_ALERTS_SECRET`, neu in `.env`). Ein offenes Ticket je Alarm (Quelle + externe ID),
@@ -175,9 +175,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
-- **doku** Check-Engine: Frische und „neue Messung" nach der Empfangszeit auf dem Server statt
-  nach der Uhr des Agenten (A8 P1-5). Ein Agent mit nachgehender Uhr stand bisher still auf
-  „unbekannt".
+- **doku** Agent-API speichert die korrigierte Sammelzeit (collectedAt + agenttypische
+  Uhr-Abweichung, A8 P1-5): ein Agent mit nachgehender Uhr stand bisher still auf „unbekannt";
+  nachgereichte Pakete aus seiner Warteschlange urteilen nicht als frisch.
 - **doku/RMM** Die Alerts-Kachel und die Alarmzahlen der Kundentabelle der RMM-Übersicht führen in die
   Alarm-Arbeitsliste; die Übersicht zeigt nur noch die zehn wichtigsten Alarme mit „Alle anzeigen“.
   Alarm-Benachrichtigungen verlinken auf den einzelnen Alarm. Die Massenaktion kann Skripte aus
