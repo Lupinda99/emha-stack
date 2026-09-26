@@ -10,8 +10,10 @@
 --   braucht es zusätzlich approved_by, und die CHECK-Bedingung erzwingt schon jetzt, dass das nie
 --   dieselbe Person ist wie requested_by.
 --   kind: command (rmm_commands.status 'held'), job_run (Massenaktion/Job von Hand, Lauf mit
---   hold_id), job (Anlage/Änderung eines riskanten Jobs, rmm_jobs.hold_id), agent_revoke,
---   profile_revoke, setting_off.
+--   hold_id), job (Anlage/Änderung eines riskanten Jobs, rmm_jobs.hold_id), check (dasselbe für
+--   Checks, rmm_checks.hold_id), command_batch (viele Befehle, rmm_commands.hold_id), agent_revoke
+--   agent_retire (Außerbetriebnahme, Sammelantrag je Kunde), profile_revoke, reboot_request (Neustart-Rückfrage an einen Server),
+--   setting_off.
 -- rmm_commands.status bekommt den Wert 'held' (TEXT ohne CHECK, keine Schemaänderung nötig):
 --   gehaltene Befehle stehen in keiner Zustell-, Ablauf- oder Bremsabfrage (die fragen nur nach
 --   queued/delivered/running).
@@ -25,7 +27,8 @@ CREATE TABLE IF NOT EXISTS rmm_hold_settings (
 CREATE TABLE IF NOT EXISTS rmm_holds (
   id            SERIAL PRIMARY KEY,
   customer_id   INTEGER REFERENCES customers(id) ON DELETE CASCADE,
-  kind          TEXT NOT NULL CHECK (kind IN ('command', 'job_run', 'job', 'agent_revoke', 'profile_revoke', 'setting_off')),
+  kind          TEXT NOT NULL CHECK (kind IN ('command', 'command_batch', 'job_run', 'job', 'check', 'agent_revoke', 'agent_retire',
+                                              'profile_revoke', 'reboot_request', 'setting_off')),
   mode          TEXT NOT NULL DEFAULT 'delay' CHECK (mode IN ('delay', 'approval')),
   command_id    UUID REFERENCES rmm_commands(id) ON DELETE CASCADE,
   job_run_id    INTEGER REFERENCES rmm_job_runs(id) ON DELETE CASCADE,
@@ -56,3 +59,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_rmm_holds_command ON rmm_holds (command_id
 
 ALTER TABLE rmm_job_runs ADD COLUMN IF NOT EXISTS hold_id INTEGER REFERENCES rmm_holds(id) ON DELETE SET NULL;
 ALTER TABLE rmm_jobs ADD COLUMN IF NOT EXISTS hold_id INTEGER REFERENCES rmm_holds(id) ON DELETE SET NULL;
+-- Checks mit riskantem Prüf- oder Behebungsskript (kind 'check'): Check-Lauf und Agenten-Watchliste
+-- überspringen Checks mit hold_id, bis die Bedenkzeit abgelaufen ist.
+ALTER TABLE rmm_checks ADD COLUMN IF NOT EXISTS hold_id INTEGER REFERENCES rmm_holds(id) ON DELETE SET NULL;
+-- Sammelantrag (kind 'command_batch', z. B. Update-Installation auf vielen Geräten): alle Befehle
+-- eines Antrags tragen seine Nummer. Spalte ohne Vorgabe → kein Umschreiben der großen Tabelle.
+ALTER TABLE rmm_commands ADD COLUMN IF NOT EXISTS hold_id INTEGER REFERENCES rmm_holds(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_rmm_commands_hold ON rmm_commands (hold_id) WHERE hold_id IS NOT NULL;

@@ -299,4 +299,45 @@ if (!enabled) {
     assert.equal((await put(true)).status, 200, "Einschalten wirkt sofort");
     assert.ok(await rmmHold.isEnabled(db.pool, c));
   });
+
+  test("Masse zählt nur Ziele von Kunden mit Bedenkzeit (15 mit + 10 ohne = harmlos)", async () => {
+    const withC = await customer("Zähl mit", { hold: true }), without = await customer("Zähl ohne");
+    const fake = (n, cid) => Array.from({ length: n }, () => ({ customer_id: cid, role: "windows-workstation" }));
+    const steps = [{ type: "RUN_INVENTORY", params: {} }];
+    assert.equal(await rmmHold.decideBatch(db.pool, { steps, agents: [...fake(15, withC), ...fake(10, without)] }), null);
+    assert.equal((await rmmHold.decideBatch(db.pool, { steps, agents: [...fake(21, withC), ...fake(10, without)] })).riskClass, "mass");
+  });
+
+  test("Sammelantrag (command_batch): alle Befehle gehalten, Abbruch trifft alle, Freigabe reiht alle ein", async () => {
+    const c = await customer("Sammel GmbH", { hold: true });
+    const a1 = await agent(c, "windows-workstation"), a2 = await agent(c, "windows-workstation");
+    const mk = async () => {
+      const { hold } = await rmmHold.createHold(db.pool, { kind: "command_batch", customerId: c, riskClass: "mass", summary: "Sammel", requestedBy: "alice", detail: { type: "RUN_INVENTORY" } });
+      const ids = [];
+      for (const a of [a1, a2]) ids.push((await commandQueue.enqueue(db.pool, { agent: a, type: "RUN_INVENTORY", params: {}, createdBy: "alice", holdId: hold.id, batchHoldMinutes: 10 })).id);
+      return { hold, ids };
+    };
+    const first = await mk();
+    for (const id of first.ids) assert.equal(await status(id), "held");
+    assert.deepEqual(await delivered(a1), []);
+    await rmmHold.cancelHold(db.pool, first.hold.id, { user: "bob" });
+    for (const id of first.ids) assert.equal(await status(id), "cancelled");
+    const second = await mk();
+    await makeDue(second.hold.id);
+    const [r] = await rmmHold.releaseDue(db.pool);
+    assert.equal(r.error, null);
+    for (const id of second.ids) assert.equal(await status(id), "queued");
+    assert.equal(rmmHold.cancelPermission({ kind: "command_batch", detail: { type: "REBOOT" } }), "rmm.command.reboot");
+  });
+
+  test("Abbrechen nach Ablauf meldet den Endzustand (409)", async () => {
+    const a = await agent(await customer("Endzustand GmbH", { hold: true }));
+    const out = await reboot(a);
+    await makeDue(out.holdId);
+    await rmmHold.releaseDue(db.pool);
+    const r = await rmmHold.cancelHold(db.pool, out.holdId, { user: "bob" });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /läuft bereits/);
+    assert.equal(r.body.status, "released");
+  });
 }

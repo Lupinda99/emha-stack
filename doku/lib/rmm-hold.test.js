@@ -69,3 +69,9 @@ test("Abbrechen: Recht der Aktion selbst", () => {
   assert.equal(hold.cancelPermission({ kind: "agent_revoke" }), "rmm.agent.revoke");
   assert.equal(hold.cancelPermission({ kind: "setting_off" }), "rmm.flags.edit");
 });
+
+test("Update-Installation: nur mit Neustart und nur auf Servern riskant", () => {
+  assert.equal(hold.classifyCommand({ type: "PATCH_INSTALL", params: { reboot: "window" }, server: true }).riskClass, "power-server");
+  assert.equal(hold.classifyCommand({ type: "PATCH_INSTALL", params: { reboot: "notify" }, server: true }), null);
+  assert.equal(hold.classifyCommand({ type: "PATCH_INSTALL", params: { reboot: "window" }, server: false }), null);
+});
