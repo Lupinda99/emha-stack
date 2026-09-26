@@ -248,3 +248,22 @@ test("R-T2: Storno bei unklarer Übertragung gibt einen Hinweis und sperrt eine 
   assert.equal(again.status, 409);
   assert.match(again.data.error, /storniert/);
 });
+
+test("R-C1: Steuerfall geht als Steuerart an lexoffice/sevDesk", async () => {
+  const lex = (await call("GET", "/api/billing")).data.templates.find((x) => x.name === "lexoffice");
+  const sev = (await call("GET", "/api/billing")).data.templates.find((x) => x.name === "sevDesk");
+  contactsByNumber = null;
+  const d = doc("AB-2026-08-0001");
+  d.vat = { treatment: "eu_reverse_charge", note: "Reverse Charge", vatId: "ATU12345678" };
+  calls.length = 0;
+  assert.equal((await push({ runNo: "AB-2026-08-0001", templateId: lex.id, document: d })).status, 200);
+  assert.equal(calls.find((c) => c.url.endsWith("/v1/invoices")).body.taxConditions.taxType, "externalService13b");
+  const d2 = doc("AB-2026-08-0002");
+  d2.vat = { treatment: "drittland" };
+  calls.length = 0;
+  assert.equal((await push({ runNo: "AB-2026-08-0002", templateId: sev.id, document: d2 })).status, 200);
+  assert.equal(calls.find((c) => c.url.endsWith("/Invoice/Factory/saveInvoice")).body.invoice.taxType, "noteu");
+  calls.length = 0;
+  assert.equal((await push({ runNo: "AB-2026-08-0003", templateId: lex.id, document: doc("AB-2026-08-0003") })).status, 200);
+  assert.equal(calls.find((c) => c.url.endsWith("/v1/invoices")).body.taxConditions.taxType, "net", "Inland wie bisher");
+});

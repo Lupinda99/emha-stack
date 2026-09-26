@@ -110,7 +110,11 @@ function totalsOf(items) {
 }
 
 // Positionen eines Kunden für [from, to]. Liefert null, wenn es den Kunden nicht gibt.
-function computeDraft(db, { customerId, from, to }) {
+// `billing` (Re-Audit R2, R-C1): Abrechnungsstamm aus customers oder null. Sein Steuerfall setzt
+// bei EU-Reverse-Charge und Drittland jede Position auf 0 % — das geht in die Prüfsumme ein, ein
+// zwischen Entwurf und Festschreiben geänderter Steuerfall ergibt also „Daten haben sich geändert".
+// `billingUnknown`: customers war beim Rechnen nicht erreichbar (Hinweis, nicht blockierend).
+function computeDraft(db, { customerId, from, to, billing = null, billingUnknown = false }) {
   const customer = db.prepare("SELECT * FROM customers WHERE id = ?").get(customerId);
   if (!customer) return null;
   const start = billingStart(db, customerId);
@@ -248,13 +252,23 @@ function computeDraft(db, { customerId, from, to }) {
   const timers = db.prepare("SELECT t.number FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id WHERE t.customer_id = ?").all(customerId);
   for (const t of timers) warn("timer_laeuft", `Auf ${label(t.number)} läuft noch eine Zeitmessung`, { once: `timer:${t.number}` });
 
+  // Steuerfall des Kunden (R-C1).
+  const treatment = PRICING.vatTreatmentOf(billing);
+  const vatRule = PRICING.VAT_TREATMENTS[treatment];
+  if (vatRule.zeroRate) for (const it of items) it.taxRateBp = 0;
+  if (treatment === "eu_reverse_charge" && !(billing && billing.vatId)) {
+    warn("ust_id_fehlt", "EU-Reverse-Charge ohne USt-ID des Kunden — im Kundenstamm (Stammdaten) die USt-ID eintragen", { blocking: true });
+  }
+  if (billingUnknown) warn("steuerfall_unbekannt", "Kundenstamm nicht erreichbar — Steuerfall und Debitor werden beim Festschreiben geprüft");
+  const vat = { treatment, label: vatRule.label, note: vatRule.note, vatId: (billing && billing.vatId) || null };
+
   items.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.day < b.day ? -1 : a.day > b.day ? 1 : 0) || (a.sourceId || 0) - (b.sourceId || 0));
   items.forEach((it, i) => { it.position = i + 1; });
   const totals = totalsOf(items);
   const hash = sha256({ customerId, from, to, items: items.map(canonicalItem) });
   return {
     customer: customerSnapshot(customer), customerActive: customer.active == null ? true : !!customer.active,
-    from, to, items, warnings, totals, sha256: hash, blocking: warnings.some((w) => w.blocking),
+    from, to, items, warnings, totals, sha256: hash, blocking: warnings.some((w) => w.blocking), vat,
   };
 }
 
@@ -327,7 +341,7 @@ class BillingError extends Error {
 // `customerBilling` (Tiefe-Runde 2026-09-26): Abrechnungsstamm aus customers zum Zeitpunkt des
 // Festschreibens (Debitor, externe IDs, Zahlungsziel, Rechnungsanschrift) — oder null, dann wie
 // bisher Kundennummer/Sammeldebitor. Er wird Teil des unveränderlichen Snapshots.
-const BILLING_KEYS = ["debtorNumber", "datevAccount", "lexofficeId", "sevdeskId", "paymentTermsDays", "billingName", "billingStreet", "billingZip", "billingCity", "billingCountry", "billingEmail", "vatId"];
+const BILLING_KEYS = ["debtorNumber", "datevAccount", "lexofficeId", "sevdeskId", "paymentTermsDays", "billingName", "billingStreet", "billingZip", "billingCity", "billingCountry", "billingEmail", "vatId", "vatTreatment"];
 function pickBilling(b) {
   if (!b || typeof b !== "object") return null;
   const out = {};
@@ -340,7 +354,7 @@ function finalize(db, runId, { sha256: clientSha = null, actor, now, template = 
     const run = db.prepare("SELECT * FROM billing_runs WHERE id = ?").get(runId);
     if (!run) throw new BillingError(404, "Abrechnungslauf nicht gefunden");
     if (run.status !== "entwurf") throw new BillingError(409, "Nur ein Entwurf lässt sich festschreiben");
-    const draft = computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to });
+    const draft = computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to, billing: customerBilling });
     if (!draft) throw new BillingError(404, "Kunde nicht gefunden");
     if (draft.sha256 !== run.content_sha256 || (clientSha && clientSha !== run.content_sha256)) {
       throw new BillingError(409, "Die Daten haben sich seit dem Entwurf geändert — bitte den Entwurf aktualisieren und erneut prüfen.", { code: "geaendert" });
@@ -366,6 +380,8 @@ function finalize(db, runId, { sha256: clientSha = null, actor, now, template = 
     const snapshot = {
       version: 1, runNo, customer, periodFrom: run.period_from, periodTo: run.period_to,
       items: draft.items, totals: draft.totals, warnings: draft.warnings,
+      // Steuerfall und Hinweistext (R-C1) — Beleg, DATEV und Übertragung lesen ihn von hier.
+      vat: draft.vat.treatment !== "inland" ? draft.vat : null,
       template: template || null, finalizedAt: now, finalizedBy: actor || null,
     };
     const contentSha = sha256(snapshot);
@@ -484,6 +500,7 @@ function runRow(db, run, { withItems = false } = {}) {
     // Beim Festschreiben lag kein Abrechnungsstamm vor (customers ohne Anbindung oder Kunde ohne
     // Stamm): Debitor ist dann Kundennummer bzw. Sammeldebitor — der Export warnt davor.
     billingMissing: !!snap && !(snap.customer && snap.customer.billing),
+    vat: snap ? snap.vat || null : null,
     createdBy: run.created_by, createdAt: run.created_at, updatedAt: run.updated_at,
     finalizedBy: run.finalized_by, finalizedAt: run.finalized_at,
     cancelledBy: run.cancelled_by, cancelledAt: run.cancelled_at, cancelReason: run.cancel_reason,

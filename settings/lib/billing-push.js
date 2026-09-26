@@ -18,6 +18,11 @@ const HOSTS = { lexoffice: "https://api.lexoffice.io", sevdesk: "https://my.sevd
 const TIMEOUT_MS = 10000;
 const RUN_NO = /^AB-\d{4}-\d{2}-\d{4}$/;
 
+// Steuerart je Steuerfall (R-C1). Werte nach den öffentlichen API-Beschreibungen — mit echten
+// Sandbox-Zugängen noch zu prüfen (siehe CHANGELOG).
+const LEXOFFICE_TAX_TYPE = { inland: "net", eu_reverse_charge: "externalService13b", drittland: "thirdPartyCountryService" };
+const SEVDESK_TAX_TYPE = { inland: "default", eu_reverse_charge: "eu", drittland: "noteu" };
+
 function money(cents) {
   return Math.round(cents) / 100;
 }
@@ -115,7 +120,8 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
         return { type: "custom", name: p.name, quantity: p.quantity, unitName: p.unit, unitPrice: { currency: "EUR", netAmount: p.price, taxRatePercentage: l.taxRateBp / 100 } };
       }),
       totalPrice: { currency: "EUR" },
-      taxConditions: { taxType: "net" },
+      // Steuerfall (Re-Audit R2, R-C1): Reverse Charge EU bzw. Drittland statt „net".
+      taxConditions: { taxType: LEXOFFICE_TAX_TYPE[(doc.vat && doc.vat.treatment) || "inland"] || "net" },
       shippingConditions: { shippingType: "serviceperiod", shippingDate: `${doc.periodFrom}T00:00:00.000+01:00`, shippingEndDate: `${doc.periodTo}T00:00:00.000+01:00` },
       paymentConditions: { paymentTermLabel: `Zahlbar innerhalb von ${doc.paymentTermDays} Tagen`, paymentTermDuration: doc.paymentTermDays },
       title: "Rechnung",
@@ -128,7 +134,7 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
       invoice: {
         objectName: "Invoice", mapAll: true, contact: { id: contactId, objectName: "Contact" },
         invoiceDate: doc.periodTo, deliveryDate: doc.periodFrom, deliveryDateUntil: doc.periodTo,
-        status: 100, invoiceType: "RE", currency: "EUR", taxType: "default", timeToPay: doc.paymentTermDays,
+        status: 100, invoiceType: "RE", currency: "EUR", taxType: SEVDESK_TAX_TYPE[(doc.vat && doc.vat.treatment) || "inland"] || "default", timeToPay: doc.paymentTermDays,
         header: "Rechnung", headText: `Leistungen laut Abrechnung ${doc.runNo}`,
       },
       invoicePosSave: doc.lines.map((l) => {
@@ -252,4 +258,4 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
   return { test, push, cancel };
 }
 
-module.exports = { createPush, validateDocument, positionOf, HOSTS };
+module.exports = { createPush, validateDocument, positionOf, HOSTS, LEXOFFICE_TAX_TYPE, SEVDESK_TAX_TYPE };

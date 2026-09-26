@@ -182,6 +182,7 @@ async function renderBillingRun(id) {
         <tr><th scope="row">Summe netto</th><td class="num"><strong>${billingEuro(run.netCents)}</strong></td></tr>
         ${taxes}
         <tr><th scope="row">Summe brutto</th><td class="num">${billingEuro(run.grossCents)}</td></tr>
+        ${run.vat ? `<tr><th scope="row">Steuerfall</th><td>${escapeHtml(run.vat.label)}${run.vat.vatId ? ` · USt-ID <span class="mono">${escapeHtml(run.vat.vatId)}</span>` : ""}<br><span class="muted">${escapeHtml(run.vat.note || "")}</span></td></tr>` : ""}
         ${run.finalizedAt ? `<tr><th scope="row">Festgeschrieben</th><td>${escapeHtml(fmtDate(run.finalizedAt))}${run.finalizedBy ? ` von ${escapeHtml(run.finalizedBy)}` : ""}</td></tr>` : ""}
         ${run.intact != null ? `<tr><th scope="row">Prüfsumme</th><td>${run.intact ? '<span class="status-ok">✓ stimmt</span>' : '<span class="badge badge-danger">✕ weicht ab — Snapshot verändert</span>'} <code class="muted">${escapeHtml((run.sha256 || "").slice(0, 16))}…</code></td></tr>` : ""}
         ${run.exportedAt ? `<tr><th scope="row">Zuletzt exportiert</th><td>${escapeHtml(fmtDate(run.exportedAt))}${run.exportedBy ? ` von ${escapeHtml(run.exportedBy)}` : ""}</td></tr>` : ""}

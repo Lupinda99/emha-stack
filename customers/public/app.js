@@ -1404,6 +1404,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
 const FINDING_TEXT = {
   "dubletten-verdacht": "Zwei Kunden sehen fast gleich aus. Prüfen und — wenn es wirklich derselbe ist — zusammenführen.",
   "kontakt-dublette": "Zwei Ansprechpartner haben dieselbe E-Mail-Adresse oder Telefonnummer. Beim selben Kunden lassen sie sich zusammenführen (mit Vorschau); bei verschiedenen Kunden ist es nur ein Hinweis — etwa ein Steuerbüro, das mehrere Kunden betreut.",
+  "debitor-konflikt": "Mehrere Kunden landen in DATEV auf demselben Debitor (DATEV-Debitorenkonto, sonst Debitoren- bzw. Kundennummer). Die offenen Posten vermischen sich — in der Karte „Abrechnung“ je Kunde ein eigenes Debitorenkonto eintragen.",
   "sync-fehler": "Der Abgleich einer App meldet einen Fehler. Solange er besteht, arbeitet die App mit ihrem letzten Stand.",
   "merge-nicht-nachgezogen": "Eine Zusammenführung ist in einer App nicht angekommen. Die Datensätze hängen dort noch am alten Kunden.",
   unadoptiert: "Eine App führt Kunden, die dem Kundenstamm nicht zugeordnet sind.",

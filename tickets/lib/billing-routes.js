@@ -115,7 +115,20 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     return { value: { customerIds: [customerId], from: b.from, to: b.to } };
   }
 
-  app.post("/api/billing/runs", (req, res) => {
+  // Abrechnungsstamm für den Entwurf (Steuerfall, R-C1). Ohne Anbindung: null; nicht erreichbar:
+  // null plus Hinweis — das Festschreiben prüft ohnehin noch einmal (und lehnt dann ab).
+  async function billingFor(customerId) {
+    if (!centralBilling) return { billing: null, unknown: false };
+    const local = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(customerId);
+    if (!local || !local.central_id) return { billing: null, unknown: false };
+    try {
+      return { billing: await centralBilling(local.central_id), unknown: false };
+    } catch {
+      return { billing: null, unknown: true };
+    }
+  }
+
+  app.post("/api/billing/runs", async (req, res) => {
     const v = validateCreate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     const { from, to } = v.value;
@@ -129,7 +142,8 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
         if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
         if (!VIS.guardCustomer(db, customerId, res)) return undefined;
       }
-      const draft = B.computeDraft(db, { customerId, from, to });
+      const b = await billingFor(customerId);
+      const draft = B.computeDraft(db, { customerId, from, to, billing: b.billing, billingUnknown: b.unknown });
       // „Alle mit Aktivität": Kunden ohne offene Positionen bekommen keinen leeren Entwurf.
       if (!draft || (v.value.all && !draft.items.length)) continue;
       created.push(B.saveDraft(db, draft, { actor: u.username, now }));
@@ -144,12 +158,13 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     res.json(B.runRow(db, run, { withItems: true }));
   });
 
-  app.post("/api/billing/runs/:id/refresh", (req, res) => {
+  app.post("/api/billing/runs/:id/refresh", async (req, res) => {
     const run = getRun(req.params.id);
     if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
     if (run.status !== "entwurf") return res.status(409).json({ error: "Nur ein Entwurf lässt sich neu rechnen" });
     if (!VIS.guardCustomer(db, run.customer_ref, res)) return undefined;
-    const draft = B.computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to });
+    const b = await billingFor(run.customer_ref);
+    const draft = B.computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to, billing: b.billing, billingUnknown: b.unknown });
     if (!draft) return res.status(404).json({ error: "Kunde nicht gefunden" });
     const id = B.saveDraft(db, draft, { actor: authUser(req).username, now: Date.now() });
     res.json(B.runRow(db, getRun(id), { withItems: true }));
