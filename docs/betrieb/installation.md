@@ -1,6 +1,6 @@
 # Installation beim Kunden
 
-Stand 2026-09-18. Zielgruppe: der IT-Admin, der den Stack auf dem eigenen (oder gehosteten)
+Stand 2026-09-26. Zielgruppe: der IT-Admin, der den Stack auf dem eigenen (oder gehosteten)
 Server des Kunden aufsetzt. Kein Marketing, nur was zum Betrieb nötig ist.
 
 ## Was der Stack ist
@@ -190,6 +190,47 @@ gehen bei Nutzung der jeweiligen Funktion Daten an den externen Anbieter:
 
 Ohne `ELEVENLABS_API_KEY`/`AZURE_SPEECH_KEY` fällt `speak` auf Piper zurück — läuft vollständig
 lokal auf dem Server, ohne Netzwerkzugriff pro Anfrage, mit zwei mitgelieferten deutschen Stimmen.
+
+### Interne Geheimnisse zwischen den Apps
+
+Zusätzlich zu den App-eigenen `*_INTERNAL_SECRET` (ein Geheimnis je App, prüft nur
+`X-Internal-Auth` gegen den eigenen Wert) haben einzelne, eng geschnittene Verbindungen zwischen
+zwei Apps ein **eigenes** Geheimnis, statt das breite `*_INTERNAL_SECRET` einer der beiden
+mitzubenutzen — eine kompromittierte App soll nie mehr können als genau diesen einen Pfad. Sieben
+davon kamen mit der Runde vom 2026-09-25/26 dazu:
+
+| Geheimnis (`.env`) | Zwischen | Wofür | Leer bedeutet |
+|---|---|---|---|
+| `TICKETS_ALERTS_SECRET` | tickets ↔ status, doku, lookup | Alarm → Ticket (`POST /api/internal/alerts`) | Schalter „Ticket bei Störung/Alarm/Befund“ bleiben wirkungslos |
+| `TICKETS_RUNBOOKS_SECRET` | tickets ↔ runbooks | Rückkanal Durchlauf → Ticket (interner Kommentar, optional Status beim Abschluss) | Rückkanal aus |
+| `EMERGENCY_INCIDENT_SECRET` | doku ↔ emergency | Vorfall-Modus → Fristen-Uhr und Meldeprotokoll im Notfallhandbuch | Karte „Meldepflichten und Fristen“ zeigt nur einen Hinweis |
+| `M365_SYNC_SECRET` | settings ↔ doku | doku holt Benutzer, Lizenzen und MFA-Stand verbundener Microsoft-365-Tenants | Abgleich aus (zusätzlich nötig: eine einmalige App-Registrierung in Entra ID, [m365.md](m365.md) — das Geheimnis allein reicht nicht) |
+| `PERMS_READ_SECRET` | settings ↔ pass | pass fragt seine Rechte aus den Rollen ab | pass nutzt die Standardrechte |
+| `BILLING_PUSH_SECRET` | tickets ↔ settings | Rechnungsentwurf bei lexoffice/sevDesk anlegen bzw. beim Storno zurücknehmen | „Übertragen …“ ist aus, der Export (PDF/CSV/DATEV) geht weiter |
+| `CONTACT_SCRUB_SECRET` | customers ↔ tickets | customers meldet einen DSGVO-anonymisierten Ansprechpartner an tickets weiter | Aufträge warten in customers, bis das Geheimnis gesetzt ist |
+
+Alle sieben erzeugt `install.sh` bei einer **Neuinstallation** automatisch
+(`ENV_SECRET_HEX` in `scripts/install/lib.sh`, `openssl rand -hex 32`), genau wie die
+App-INTERNAL_SECRETs. Bei einer **bestehenden Installation**, die nur `./update.sh` fährt, kommen
+sie nicht von selbst dazu — `update.sh` fasst `.env` bewusst nicht an, das übernimmt ausschließlich
+`install.sh`. Zwei Wege, das nachzuziehen:
+
+1. `./install.sh` erneut laufen lassen (siehe oben „Installation“, Schritt 3 — ungefährlich:
+   vorhandene Werte, Netze, Rollen und Cron-Einträge bleiben unangetastet, nur fehlende
+   `.env`-Schlüssel werden ergänzt), oder
+2. von Hand je fehlendem Schlüssel `echo "TICKETS_ALERTS_SECRET=$(openssl rand -hex 32)" >> .env`
+   (Wert und Name anpassen) und danach nur die betroffenen Dienste neu erstellen, z. B.
+   `docker compose up -d tickets status doku lookup`. Ohne diesen Schritt bleibt die jeweilige
+   Funktion einfach abgeschaltet (siehe Tabelle), kein Dienst startet deswegen nicht.
+
+Vor der **ersten echten** Übertragung über `BILLING_PUSH_SECRET` nach lexoffice oder sevDesk einmal
+gegen einen Sandbox-/Testzugang prüfen — bisher nur im Demo-Modus und gegen Attrappen getestet,
+nicht gegen die echten Schnittstellen (Details im Handbuch, Kapitel „Zeiten und Abrechnung“).
+
+`STACK_ENV` steht bewusst **nicht** in `.env`: Es ist im `x-branding-env`-Anker in
+`docker-compose.yml` fest auf `production` gesetzt (Re-Audit R2, R-S2) und gilt für jede
+Installation gleich — damit verweigern die Apps ohne gesetztes Geheimnis grundsätzlich alle Rechte
+(fail-closed), statt versehentlich Standardrechte für eine vermeintliche Testumgebung zu vergeben.
 
 ## Betrieb
 

@@ -1,14 +1,15 @@
 # Modulübersicht für Vertrieb und Entscheider
 
-Stand 2026-09-21. Zielgruppe: Geschäftsführung und Vertrieb eines IT-Systemhauses, das den Stack
+Stand 2026-09-26. Zielgruppe: Geschäftsführung und Vertrieb eines IT-Systemhauses, das den Stack
 unter eigener Marke einsetzen will. Jede Aussage hier ist am Code oder an den Modul-Handbüchern
 geprüft; was ein Modul nicht kann, steht unter „Nicht enthalten“.
 
-Der Stack ist ein selbst gehostetes Werkzeugpaket für IT-Systemhäuser: rund 20 Docker-Container
-(Reverse Proxy mit automatischem TLS, Postgres, Authentik als Single-Sign-On und 15 Fachmodule),
-die auf einem einzigen Server laufen. Nach der Installation erscheint alles unter der eigenen
-Domain (`<modul>.kunde.de`) mit eigenem Namen, Logo und Akzentfarbe — der Hersteller ist für
-Mitarbeiter und Endkunden des Systemhauses nicht sichtbar (Ausnahme: siehe doku, Windows-Agent).
+Der Stack ist ein selbst gehostetes Werkzeugpaket für IT-Systemhäuser: rund 27 Docker-Container
+(Reverse Proxy mit automatischem TLS, Postgres, Authentik als Single-Sign-On, 16 Fachmodule, dazu
+das Kundenportal ohne SSO und MeshCentral als eigener Dienst für die Fernsteuerung), die auf einem
+einzigen Server laufen. Nach der Installation erscheint alles unter der eigenen Domain
+(`<modul>.kunde.de`) mit eigenem Namen, Logo und Akzentfarbe — der Hersteller ist für Mitarbeiter
+und Endkunden des Systemhauses nicht sichtbar (Ausnahme: siehe doku, Windows-Agent).
 Alle Daten bleiben auf diesem Server; nach außen gehen nur die Domainnamen für Let's Encrypt und,
 falls der Betreiber die Schlüssel setzt, die in den Modulen genannten optionalen Fremddienste.
 
@@ -25,33 +26,48 @@ stehen einmal und werden von allen anderen Modulen mitbenutzt, samt Cockpit-Kach
 zeigen, was jedes Modul zu einem Kunden weiß.
 
 **Für wen:** jeder angemeldete Nutzer (ansehen, anlegen, ändern, Ansprechpartner pflegen); Löschen
-(Papierkorb), Wiederherstellen, endgültiges Löschen, Zusammenführen und CSV-Import sind
-Administratoren vorbehalten.
+(Papierkorb), Wiederherstellen, endgültiges Löschen, Zusammenführen, CSV-Import und Freischalten
+des Kundenportals sind Administratoren vorbehalten. Rechte im Übrigen über Rollen
+(`customers.abrechnung`, `customers.export`, `customers.auskunft` u. a.).
 
 **Kernfunktionen**
-- Kundenliste mit Suche und Filter nach Status/Tag; Kundenakte mit Stammdaten, Ansprechpartnern
-  (genau ein Hauptkontakt), Tags, Notizen und Änderungsprotokoll
+- Kundenliste mit Suche, serverseitigen Seiten, Spaltensortierung, Filter „Zuständig“, gespeicherten
+  Filtern je Nutzer und Massenaktionen; Kundenakte mit Stammdaten, Tags, Notizen und
+  Änderungsprotokoll mit Feld-Diff (alt → neu)
+- Ansprechpartner mit **Rollen** (Entscheider, Technik, Buchhaltung, Notfall), Hauptkontakt je
+  Rolle, bevorzugtem Kanal und Erreichbarkeit; CSV-Import/-Export mit Dublettenprüfung
+- **Kundenportal je Kunde**: Schalter „Portal für diesen Kunden“, je Kontakt „kein / eigene Tickets
+  / alle Tickets“ — sichtbar sind nur Tickets ab dem Einschaltzeitpunkt (Stichtag); Einladungsmail
+  mit Magic-Link, Sitzungen beenden
+- **Abrechnungsstamm**: Debitorennummer, DATEV-Debitorenkonto, Zahlungsziel, abweichende
+  Rechnungsadresse, lexoffice-/sevDesk-Kontakt-Id, Steuerfall (Inland/EU-Reverse-Charge/Drittland)
 - Cockpit je Kundenakte: eine Kachel pro angebundenem Modul mit Zahlen und Link (z. B. „Offene
   Tickets 3"); antwortet ein Modul nicht innerhalb von 3 Sekunden, steht dort „nicht erreichbar"
   statt die Seite zu blockieren
+- **„Kunde abbauen (Kündigung)“**: Checkliste vor dem Papierkorb (Daten-Export, Übergabe der
+  Kennwörter mit Protokoll, Abrechnung, Agenten entfernen/deinstallieren, Registrierungs-Profile
+  widerrufen)
 - Papierkorb (Deaktivieren) mit automatischer endgültiger Löschung nach einer Frist (Vorgabe
   30 Tage, 7–365 Tage einstellbar) oder sofort von Hand durch einen Administrator; jedes
   angebundene Modul entfernt beim nächsten Abgleich seine Daten zu diesem Kunden unwiderruflich mit
+- **Ansprechpartner-Papierkorb**: ein entfernter Kontakt lässt sich bis zur Frist wiederherstellen,
+  danach wird er **anonymisiert** statt gelöscht (Name „Ehemaliger Kontakt“) — auch rückwirkend im
+  Service Desk und im Kundenportal (`CONTACT_SCRUB_SECRET`); DSGVO-Auskunft je Person als JSON
 - Zusammenführen von Dubletten mit Vorschau, was passiert; CSV-Import (Dublettenprüfung,
   überschreibt nie Bestehendes) und -Export
 - Jedes andere Modul hält nur einen lokalen Zwischenspeicher (Cache) und gleicht alle 60 Sekunden
   ab; ohne den Kundenstamm läuft jedes Modul unverändert mit einer rein lokalen Kundenliste weiter
 
-**Öffentliche/kundenseitige Teile:** keine.
+**Öffentliche/kundenseitige Teile:** keine (das Kundenportal ist ein eigenes Modul, siehe unten).
 
 **Benötigte Fremddienste:** keine.
 
 **Vergleichbare Produkte:** die Kundenstammdaten-Bausteine von Autotask, HaloPSA oder ConnectWise
 PSA, hier als eigener, von allen Modulen gemeinsam genutzter Dienst statt als Modulfunktion.
 
-**Nicht enthalten:** keine Verträge, Geräte, Rechnungen oder Dateien (die bleiben im zuständigen
-Modul), keine Berechtigungen je Kunde, kein E-Mail-Versand, kein Rückgängig beim endgültigen
-Löschen oder beim Zusammenführen.
+**Nicht enthalten:** keine Verträge, Geräte oder Dateien (die bleiben im zuständigen Modul), kein
+eigener E-Mail-Versand (läuft über settings), kein Rückgängig beim endgültigen Löschen, bei der
+Anonymisierung eines Kontakts oder beim Zusammenführen.
 
 ---
 
@@ -61,8 +77,11 @@ Löschen oder beim Zusammenführen.
 Zugangsdaten, Lizenzen) plus Verwaltung eines eigenen Windows-Agenten für Inventar, Messwerte,
 Checks und Alarme.
 
-**Für wen:** Techniker. Feinere Rechte über Gruppen (`doku-readonly`, `doku-no-secrets`,
-`rmm-operator`, `rmm-admin`).
+**Für wen:** Techniker. Feinere Rechte über **Rollen** mit Kippschaltern (Einstellungen → Rollen,
+seit 2026-09-25; die Gruppen `doku-readonly`, `doku-no-secrets`, `rmm-operator`, `rmm-admin`
+wirken nur noch, solange ein Nutzer keiner Rolle zugewiesen ist). Zugangsdaten sehen/ändern und
+„Alles exportieren“ sind seit 2026-09-26 kein Standardrecht mehr — nur die Rollen-Vorlagen
+Techniker, Techniker mit RMM-Vollzugriff und (nur Passwörter) Werkstatt haben sie ab Werk.
 
 **Kernfunktionen**
 - IT-Dokumentation je Kunde in sechs Reitern (Netzwerk inkl. IP-Plan und VLANs, Geräte, Benutzer,
@@ -88,8 +107,31 @@ Checks und Alarme.
 - Unveränderlicher Änderungsverlauf mit Anfrage-Kennung; Papierkorb (30 Tage) statt Sofortlöschung
 - RMM: Windows-Agent (EXE/MSI, Download im Kundenbereich) liefert Inventar, Metriken und
   Check-Ergebnisse; Alerts je Kunde und Gerät; Dienste neu starten, Gerät neu starten, sperren,
-  Quarantäne, Enrollment-Token, Versionsmatrix
-- KI-Assistent (Aktionen vorschlagen, bestätigen lassen) — optional
+  Quarantäne, Enrollment-Token, Versionsmatrix, Freigabe-Warteschlange für neue Agenten
+- RMM-Checks mit Fehlerschwelle und Vorlagen (Sicherheit, Backup-Überwachung Server), automatische
+  Behebung über eine **Skriptbibliothek** (Gerät isolieren, Beweise sichern, Virenschutz/BitLocker/
+  neue lokale Admins prüfen, Windows-Update deinstallieren u. a.); Leistungsverlauf mit
+  Platz-Prognose je Laufwerk
+- **Sicherheitsvorfall-Modus** (Ransomware-Verdacht): ein Klick isoliert das Gerät, sichert Beweise
+  (Prozesse, Ereignisse, Verbindungen), legt ein kritisches Ticket mit Link zum Notfallhandbuch an
+  und hält Automatik/Patches für das Gerät an; Totmannschalter hebt die Isolierung nach einem
+  eingestellten Server-Ausfall selbst wieder auf
+- **Windows-Update-Steuerung**: Notbremse (alle Installationen sofort anhalten), ringweiser Rollout
+  mit Gesundheits-Tor (hält ein Update bei auffälligen Geräten nach der Installation an), gezielte
+  Freigabe/Zurückhaltung je Update
+- **Fernsteuerung** (MeshCentral, eigener Dienst `remote.<domain>`): Bildschirm-Fernwartung direkt
+  aus der Geräteakte, zeitlich befristeter Einmal-Link, eigenes Recht je Techniker; Konsole und
+  Dateizugriff zusätzlich mit eigenem Recht und passender Geräterichtlinie; bei einem offenen
+  Sicherheitsvorfall oder in Quarantäne nur noch der Bildschirm mit dem Recht „Vorfall-Modus“
+- **Microsoft 365** (`M365_SYNC_SECRET`, optional): Benutzer, Lizenzen, MFA-Stand und Admin-Rollen
+  verbundener Kunden-Tenants abgleichen (nur lesend, Vorschläge statt Automatik); braucht eine
+  einmalige App-Registrierung im Tenant des Betreibers (siehe unten)
+- **Ausscheiden (Offboarding)**: für einen ausscheidenden Techniker in einem Schritt Fernsteuerung
+  entziehen, Jobs mit Zeitplan übergeben, Alarmregeln abschalten/umbiegen, Tickets und
+  Runbook-Durchläufe umhängen, zuletzt gesehene Kennwörter zur Rotation markieren; „Kunde abbauen“
+  bündelt Export, Übergabe, Agenten entfernen/deinstallieren und Papierkorb bei einer Kündigung
+- KI-Assistent (Aktionen vorschlagen, bestätigen lassen) — optional; sieht bei geöffnetem Kunden nur
+  dessen Daten, von anderen Kunden nur die Namen
 
 **Öffentliche/kundenseitige Teile:** keine Web-Ansicht für Endkunden. Der Windows-Agent läuft auf
 Endkunden-Geräten und spricht nur mit `doku.<domain>`.
@@ -100,9 +142,12 @@ Assistenten (sendet Chatnachricht und sichtbaren Kontext an Anthropic).
 **Vergleichbare Produkte:** IT Glue, Hudu, N-able Passportal (Dokumentation und Zugangsdaten);
 für Netz-Discovery/Konfigdrift (Liongard, Domotz) gibt es hier kein Gegenstück.
 
-**Nicht enthalten:** kein Kundenportal, keine Fernwartung, kein Patch-Management, keine
-Skript-Bibliothek. Der Windows-Agent trägt im Installationspaket, in Dienst- und Pfadnamen noch den
-Herstellernamen („EMHA Collector“); ein Whitelabel des Agenten ist geplant, aber nicht gebaut.
+**Nicht enthalten:** Windows-Agent 2.7.0 ist gebaut, aber noch nicht ausgeliefert — blockiert auf
+das bestellte Code-Signing-Zertifikat; bis dahin bleibt Agent 2.0.x im Feld. Kein Remote-Desktop
+für macOS/Linux (nur Windows-Agent), keine App-Registrierung für Microsoft 365 ist ab Werk
+hinterlegt (einmalig vom Betreiber selbst anzulegen, siehe `docs/betrieb/m365.md`). Der
+Windows-Agent trägt im Installationspaket, in Dienst- und Pfadnamen noch den Herstellernamen
+(„EMHA Collector“); ein Whitelabel des Agenten ist geplant, aber nicht gebaut.
 
 ---
 
@@ -112,7 +157,8 @@ Herstellernamen („EMHA Collector“); ein Whitelabel des Agenten ist geplant, 
 Wartungsverträge mit Stundenkontingent, Leistungsnachweis als Tabelle, CSV oder Druck.
 
 **Für wen:** Techniker und Disponenten (Tickets, Zeit), Vertrieb/Abrechnung (Kontingente,
-Leistungsnachweis), Endkunde (Meldeformular ohne Login).
+Leistungsnachweis, Abrechnungsläufe), Endkunde (Meldeformular ohne Login, oder mit Zugang das
+Kundenportal).
 
 **Kernfunktionen**
 - Tickets `T-1001 …` mit Status neu → offen → wartet_kunde → gelöst → geschlossen, Zuständigkeit,
@@ -142,25 +188,39 @@ Leistungsnachweis), Endkunde (Meldeformular ohne Login).
 - Statusseite für den Melder ohne Login mit eigener Antwortmöglichkeit; Leistungsnachweis
   zusätzlich als PDF und Rechnungsexport (CSV); KI-Assistent schlägt Aktionen vor, die erst nach
   Bestätigung ausgeführt werden
+- SLA-Uhr kann je Vertrag anhalten, solange ein Ticket „Wartet auf Kunde“ ist; Wartungspläne haben
+  einen eigenen Kalender (Monats-/Wochenansicht)
+- **Abrechnungslauf** zum Monatsende: Entwurf je Kunde, Hinweise klären, festschreiben (eigene
+  Laufnummer, Zeiten/Material danach gesperrt), Storno mit Grund; Steuerfall je Kunde (Inland,
+  EU-Reverse-Charge, Drittland) fließt in Beleg und DATEV-Konto ein; Export als PDF, CSV,
+  DATEV-Buchungsstapel oder **Rechnungsentwurf nach lexoffice/sevDesk** (`BILLING_PUSH_SECRET`,
+  je Lauf höchstens einmal übertragen)
+- Monatsbericht (PDF je Kunde, „Alle als ZIP“, auf Wunsch automatisch versendet); im Kundenportal
+  (siehe unten) freigebbar, zusammen mit den Wartungsnachweisen aus runbooks
 - Kunden kommen aus dem zentralen Kundenstamm; ein dort gelöschter Kunde verschwindet mit all
-  seinen Tickets, Verträgen und Zeiteinträgen aus tickets (Papierkorb, nach 30 Tagen endgültig)
+  seinen Tickets, Verträgen und Zeiteinträgen aus tickets (Papierkorb, nach 30 Tagen endgültig);
+  ein endgültig gelöschter Ansprechpartner wird auch in Tickets zu „Ehemaliger Kontakt“
+  (`CONTACT_SCRUB_SECRET`)
 
 **Öffentliche/kundenseitige Teile:** Meldeformular `https://tickets.<domain>/f/<token>` (gibt nur
 Kundenname und Markenname preis; Melder erhält die Ticketnummer), Statusseite
 `https://tickets.<domain>/t/<token>` (Ticketstatus als Wort, eigene Meldung, öffentliche
 Kommentare, eigene Antwort — ohne Login und ohne interne Details).
 
-**Benötigte Fremddienste:** keine. `TICKETS_SMTP_*` optional für Bestätigungs-/Lösungs-/
-Antwortmails, `TICKETS_IMAP_*` optional für den E-Mail-Eingang, `ANTHROPIC_API_KEY` optional für
-den Assistenten.
+**Benötigte Fremddienste:** keine für den Kernbetrieb. `TICKETS_SMTP_*` optional für
+Bestätigungs-/Lösungs-/Antwortmails, `TICKETS_IMAP_*` optional für den E-Mail-Eingang,
+`ANTHROPIC_API_KEY` optional für den Assistenten; lexoffice- oder sevDesk-API-Schlüssel (hinterlegt
+in settings, siehe unten) optional für den Rechnungs-Push, sonst läuft die Vorlage im Demo-Modus.
 
 **Vergleichbare Produkte:** Ticketing-Kern von Autotask, HaloPSA, Atera, Syncro, ConnectWise PSA,
 NinjaOne Ticketing; eigenständige Systeme wie Zammad oder Freshservice.
 
-**Nicht enthalten:** keine SLA-Pause bei „Wartet auf Kunde“, keine Geschäftszeiten-Kalender
-(Kalenderstunden), kein E-Mail-Postfach mit IDLE/Push (ein Abruf alle 60 Sekunden), keine
-Verschlüsselung/Signatur der E-Mails, keine Rechnungserstellung (der PDF-Leistungsnachweis und der
-Rechnungsexport sind nur die Vorlage dafür).
+**Nicht enthalten:** keine Geschäftszeiten-Kalender (Kalenderstunden) für SLA-Fristen, kein
+E-Mail-Postfach mit IDLE/Push (ein Abruf alle 60 Sekunden), keine Verschlüsselung/Signatur der
+E-Mails, keine eigene Rechnungserstellung — der PDF-Leistungsnachweis, der Rechnungsexport und der
+lexoffice-/sevDesk-Push sind nur Entwurf/Vorlage dafür, Rechnungsnummer und Versand bleiben Sache
+des Buchhaltungssystems. Die Übertragung nach lexoffice/sevDesk ist bisher nur im Demo-Modus
+getestet, nicht gegen echte Sandbox-Zugänge.
 
 ---
 
@@ -170,64 +230,99 @@ Rechnungsexport sind nur die Vorlage dafür).
 Serverwartung, Notfallübung) als versionierte Checklisten-Vorlagen, je Fall als Durchlauf mit
 Zeitstempel, Person und druckbarem Nachweis.
 
-**Für wen:** Techniker und Service Desk (abarbeiten), Teamleitung (Übersicht, Vorlagen).
+**Für wen:** Techniker und Service Desk (abarbeiten), Teamleitung (Übersicht, Vorlagen). Rechte
+über Rollen (Durchläufe starten/abarbeiten, abgeschlossene wieder öffnen, Wartungsnachweise im
+Kundenportal freigeben, Vorlagen/Zeitpläne, Protokoll).
 
 **Kernfunktionen**
 - Vorlagen mit Schritten (Titel, Beschreibung, Rolle, geschätzte Minuten, Pflicht-Schalter),
   Tastatursteuerung im Editor, Duplizieren, Archivieren, Versionshistorie
+- Schritte mit **Formularfeldern** (Text, Zahl, Ja/Nein, Auswahl, Datum, Datei bis 10 MB),
+  **Bedingungen** („nur zeigen, wenn Feld X = Y“) und einer **Gruppe**, die den Schritt allein
+  bearbeiten darf
 - Durchläufe je Vorlage, Kunde, Betreff, Zuständigem und Fälligkeitsdatum; Schritte abhaken,
   Notizen je Schritt, Pflichtschritte nur mit Begründung überspringbar
 - Automatischer Status offen → in Arbeit → erledigt; Abbrechen/Wiederaufnehmen; Überfällig-Logik
+- **Zeitplan** je Vorlage (wöchentlich/monatlich/vierteljährlich/jährlich) legt Durchläufe von
+  selbst an; **Regel „Ticket-Kategorie → Vorlage“** schlägt beim passenden Ticket vor, ein Runbook
+  zu starten, und meldet Beginn/Abschluss/Abbruch als internen Kommentar zurück ins Ticket
+  (`TICKETS_RUNBOOKS_SECRET`); ein Notfallübungs-Durchlauf verlinkt zur Übung im Notfallhandbuch
 - Übersicht mit Kacheln Offen / In Arbeit / Überfällig / Erledigt, „Meine Durchläufe“, offene
-  Durchläufe je Zuständigem; Filter nach Status, Kunde, Zuständigem, Vorlage, Freitext
-- Nachweis-Druck: Kopf mit Kunde/Betreff/Vorlagenversion, Tabelle Schritt/Status/Wer/Wann/Notiz,
-  Unterschriftszeilen
+  Durchläufe je Zuständigem; Filter nach Status, Kunde, Zuständigem, Vorlage, Quelle, Freitext;
+  Massenaktionen (zuweisen, Frist setzen, mit Begründung abbrechen) und CSV-Export
+- Erinnerung in der Glocke/„Heute“ (fällig in 24 h) und optional per Mail (morgen fällig/überfällig)
+- Nachweis-Druck: Kopf mit Kunde/Betreff/Vorlagenversion/Quelle, Tabelle Schritt/Status/Wer/Wann/
+  Notiz/Feldwerte/Dateien (mit Prüfsumme), Unterschriftszeilen; Wartungsnachweise erledigter
+  Durchläufe im Kundenportal freigebbar
 - Durchlauf kopiert die Vorlage — spätere Vorlagenänderungen ändern laufende Durchläufe nicht
 
-**Öffentliche/kundenseitige Teile:** keine.
+**Öffentliche/kundenseitige Teile:** keine (Wartungsnachweise nur über das Kundenportal, siehe dort).
 
 **Benötigte Fremddienste:** keine.
 
 **Vergleichbare Produkte:** Hudu Processes, IT Glue Checklists/Runbooks, CIPP-Offboarding-Assistent.
 
-**Nicht enthalten:** keine E-Mail-Erinnerungen, keine Wiederholungsplanung, keine
-Schritt-Abhängigkeiten oder Unteraufgaben, keine Anhänge, keine serverseitige PDF-Erzeugung
-(Browser-Druck), keine Rechte je Kunde.
+**Nicht enthalten:** keine echten Schritt-**Abhängigkeiten** (nur „zeigen, wenn …“-Bedingungen,
+keine Reihenfolgeverkettung) oder Unteraufgaben, keine serverseitige PDF-Erzeugung (Browser-Druck),
+keine Rechte je Kunde.
 
 ---
 
 ## emergency — IT-Notfallhandbuch und Notfallkarte
 
 **Einzeiler:** Je Kunde Ansprechpartner in Anrufreihenfolge, kritische Systeme mit
-Wiederanlaufplan und Sofortmaßnahmen je Szenario; daraus eine einseitige Notfallkarte (A4 oder DIN
-lang, angelehnt an das BSI-Muster) und ein mehrseitiges Handbuch zum Ausdrucken.
+Wiederanlaufplan, Geschäftsprozesse mit Ausfalltoleranz, Meldepflichten mit Fristen und
+Sofortmaßnahmen je Szenario, angelehnt an BSI-Standard 200-4 und NIS2; daraus eine einseitige
+Notfallkarte (A4 oder DIN lang) und ein mehrseitiges Handbuch zum Ausdrucken oder als PDF.
 
-**Für wen:** Techniker und Vertrieb (pflegen, drucken). Der Endkunde bekommt nur die Druckstücke.
+**Für wen:** Techniker und Vertrieb (pflegen, drucken, freigeben). Der Endkunde bekommt die
+Druckstücke, mit Portalzugang zusätzlich Notfallkarte und Handbuch-PDF im Kundenportal.
 
 **Kernfunktionen**
-- Kontakte mit Rolle, Hauptkontakt, Bereitschaft; Reihenfolge = Anrufreihenfolge
+- Kontakte mit Rolle, Hauptkontakt, Bereitschaft; Reihenfolge = Anrufreihenfolge. Aus dem eigenen
+  Mitarbeiterprofil übernommene Kollegenkontakte werden geschwärzt, sobald die Person ihre
+  Einwilligung zurückzieht — nichts wird stillschweigend weiterverteilt
 - Systeme mit Kritikalität, Standort, Abhängigkeiten, Wiederanlaufschritten, RTO/RPO,
-  Sicherungsort; Reihenfolge = Wiederanlauf-Reihenfolge
-- Szenarien Ransomware, Stromausfall, Internetausfall, Datenverlust per Knopfdruck als Vorlage,
-  je Kunde anpassbar; eigene Szenarien
-- Handbuch-Metadaten: Version, Gültig bis, Freigegeben durch, letzte Prüfung, Aufbewahrungsort
-- Vollständigkeits-Prüfliste (acht Punkte) mit Prozent und Wort („vollständig“/„lückenhaft“) in
+  Sicherungsintervall und -ort; Reihenfolge = Wiederanlauf-Reihenfolge, mit Vorschlag aus den
+  Geschäftsprozessen
+- **Geschäftsprozesse** (Business-Impact-Analyse „light“): MTPD, RTO-/RPO-Ziel, Schadensstufen,
+  Notbetrieb ohne IT; Widerspruch, wenn ein System die Toleranz eines Prozesses überschreitet
+- **Meldepflichten**: Einstufung je Kunde (NIS2, KRITIS, Datenschutz-Aufsicht, Cyberversicherung)
+  und eine Meldepflicht-Matrix (DSGVO Art. 33/34, § 32 BSIG, Versicherung) — mit Hinweis „keine
+  Rechtsberatung“ überall
+- **Alarmierungsstufen** Störung/Notfall/Krise mit Kriterien, „Wer ruft aus“ und
+  Alarmierungskette aus den Kontakten; Szenarien Ransomware, Stromausfall, Internetausfall,
+  Datenverlust per Knopfdruck als Vorlage, je Kunde anpassbar
+- **Übungen** mit Ergebnis und Maßnahmen, wahlweise als runbooks-Durchlauf abarbeitbar
+- **Vorfall-Modus**: aus einem in doku gemeldeten Sicherheitsvorfall startet eine Fristen-Uhr je
+  Meldepflicht mit Restzeit, Protokollierung (wer, wann, an wen, Aktenzeichen) und Anzeige in
+  „Heute“/Glocke, solange eine Frist offen ist (`EMERGENCY_INCIDENT_SECRET`); Vorfälle ohne Gerät
+  lassen sich auch direkt erfassen
+- Handbuch-Metadaten und **Freigabe**: Freigeben schreibt den Stand als neue Version (1.0, 2.0 …)
+  fest, ältere Fassungen bleiben als PDF abrufbar; „geändert seit Freigabe“ zeigt, wenn seither
+  etwas geändert wurde
+- Vollständigkeits-Prüfliste (13 Punkte) mit Prozent und Wort („vollständig“/„lückenhaft“) in
   der Kundenliste
 - Änderungsprotokoll je Speichervorgang (Person, Zusammenfassung), als Anhang im Handbuch
+- **„Aus doku übernehmen“**: holt Ansprechpartner, kritische Systeme, Firewall, Internetanschluss,
+  Backup, M365 und Dienstleister aus der Dokumentation (nie Passwörter), als Vorschau zum Abhaken;
+  ein Gerät im Handbuch zeigt umgekehrt in seiner Geräteakte die Karte „Notfallplan“
 - Notfallkarte mit fünf festen Verhaltensschritten und großer Anrufliste; Druck schwarz-weiß,
   Rot nur für „Sofort anrufen“
 
-**Öffentliche/kundenseitige Teile:** keine Web-Ansicht; Ausgabe ausschließlich als Druck/PDF über
-den Browser.
+**Öffentliche/kundenseitige Teile:** keine eigene Web-Ansicht; Ausgabe als Druck/PDF über den
+Browser, dazu die freigegebene Notfallkarte und das Handbuch-PDF im Kundenportal (für Kontakte mit
+Zugang zu allen Tickets).
 
 **Benötigte Fremddienste:** keine.
 
 **Vergleichbare Produkte:** BSI IT-Notfallkarte und IHK-Muster-Notfallplan (Vorlagen);
 Systemhäuser bieten die Erstellung als Dienstleistung an. Kein direktes Softwareprodukt bekannt.
 
-**Nicht enthalten:** keine serverseitige PDF-Erzeugung, kein Versand an den Kunden, keine
-Freigabe-Workflows, keine Erinnerung bei ablaufendem „Gültig bis“, keine Verknüpfung mit
-Kunden aus doku oder anderen Modulen (eigene Kundenliste), kein Import/Export außer JSON-API.
+**Nicht enthalten:** keine serverseitige PDF-Erzeugung außerhalb des Browser-Drucks, keine
+automatische Erinnerung außer der monatlichen Sammelmail für fällige Prüfungen/Übungen, kein
+Import/Export außer JSON-API. Die Meldepflicht-Fristen sind eine sachliche Orientierung, keine
+Rechtsberatung.
 
 ---
 
@@ -248,6 +343,9 @@ Statusseiten je Kunde und Berichten.
 - Öffentliche Statusseite je Kunde mit auswählbaren Monitoren
 - SLA-/Verfügbarkeitsberichte je Zeitraum
 - Ausgehende Ziele (Monitore, Webhooks) laufen durch einen Schutz gegen interne Adressen
+- Alarm kann von selbst ein Ticket in tickets anlegen (`TICKETS_ALERTS_SECRET`, je Monitor
+  ein-/ausschaltbar); Rechte über Rollen (Alarme quittieren, Monitore, Wartungsfenster,
+  Statusseiten, Alarmregeln)
 
 **Öffentliche/kundenseitige Teile:** Statusseite `https://status.<domain>/p/<token>`,
 Heartbeat-Ping `…/h/<token>`.
@@ -493,11 +591,15 @@ TLS, optionalem Passwortschutz und einer SSO-geschützten Verwaltungsoberfläche
 **Für wen:** Techniker und Vertrieb (verwalten), Endkunde bzw. dessen Besucher (Website).
 
 **Kernfunktionen**
-- Verwaltungs-UI: Kunde anlegen (Kürzel, Bezeichnung, optionales Passwort ab 12 Zeichen), Liste
-  bestehender Kunden, Link kopieren
+- Verwaltungs-UI: Kunde anlegen (Kürzel, Bezeichnung, eigene Kundendomain, optionales Passwort ab
+  12 Zeichen), ZIP-Veröffentlichung, Liste bestehender Kunden, Link kopieren, Protokoll
 - Auslieferung unter Wildcard-Subdomain mit On-Demand-TLS; Kundensites werden nicht mit
-  `noindex` versehen (öffentliche Websites)
+  `noindex` versehen (öffentliche Websites); eigene `404.html` je Site wird mit Status 404 geliefert
 - Passwortschutz mit scrypt-Hash, Fehlversuchs-Drossel und `no-store` für geschützte Inhalte
+- **Kontaktformular-Postfach**: Nachrichten aus dem Kontaktformular einer Website liegen 90 Tage
+  im Postfach — auch wenn der zentrale Mail-Konnektor gerade ausfällt
+- **Papierkorb**: Löschen verschiebt eine Website 30 Tage in den Papierkorb (wiederherstellbar,
+  solange Adresse und Domain frei sind)
 - Dateien liegen auf dem Host unter `/opt/client-sites/<kunde>/`, im Backup enthalten
 
 **Öffentliche/kundenseitige Teile:** die Websites selbst.
@@ -508,19 +610,28 @@ TLS, optionalem Passwortschutz und einer SSO-geschützten Verwaltungsoberfläche
 **Vergleichbare Produkte:** in der Konkurrenzanalyse nicht betrachtet (vorhandenes Modul).
 
 **Nicht enthalten:** kein Datei-Upload in der Oberfläche — Website-Dateien kommen per
-Serverzugriff auf den Host; kein Baukasten, kein CMS, keine Formular-Backends.
+Serverzugriff auf den Host; kein Baukasten, kein CMS.
 
 ---
 
-## profile — Kontaktdaten der eigenen Mitarbeiter
+## profile — „Mein Konto“ der eigenen Mitarbeiter
 
-**Einzeiler:** Jeder angemeldete Nutzer pflegt Adresse und Telefonnummern, die das SSO nicht
-speichert, und erhält eine Visitenkarte mit vCard-QR.
+**Einzeiler:** Jeder angemeldete Nutzer pflegt Adresse, Telefonnummern (die das SSO nicht
+speichert), seine Benachrichtigungen, Sicherheit, Abwesenheit/Vertretung und Einwilligungen, und
+erhält eine Visitenkarte mit vCard-QR.
 
 **Für wen:** alle Mitarbeiter des Systemhauses.
 
 **Kernfunktionen**
-- Felder Straße, PLZ, Ort, Telefon (Name und E-Mail kommen aus dem SSO); Speichern per Formular
+- Felder Straße, PLZ, Ort, Telefon, Mobil (Name und E-Mail kommen aus dem SSO); Speichern per
+  Formular
+- **Benachrichtigungen** je Ereignis, getrennt nach E-Mail und „In der App“ (Posteingang der
+  Glocke) — an anderer Stelle in settings gepflegt, aber von hier verlinkt
+- **Sicherheit**: letzte Anmeldung, Links zu Passwort ändern, zweitem Faktor und aktiven Sitzungen
+- **Abwesenheit und Vertretung**: hinterlegt einen Vertretungshinweis beim Zuweisen von Tickets
+- **Einwilligungen**: für die eigene Ticket-Signatur (`{{techniker.name|email|telefon|mobil}}`)
+  und dafür, als Kontakt im Notfallhandbuch eines Kunden zu erscheinen — wird sie zurückgezogen,
+  schwärzt emergency die Nummer sofort
 - „Meine Visitenkarte“ mit vCard-QR-Code, druckbar
 - Erreichbar über das Kontomenü jeder App („Profil bearbeiten“)
 
@@ -535,18 +646,118 @@ Abgleich mit Authentik-Feldern.
 
 ---
 
-## Querschnitt: Dashboard, SSO, Assistent
+## settings — Einstellungen für den ganzen Stack
+
+**Einzeiler:** Die eine Stelle, an der ein Administrator einrichtet, was alle Module gemeinsam
+nutzen: Firmendaten, E-Mail-Konnektor (Versand und Eingang), Benutzer & Rechte, Rollen,
+Microsoft 365 und Buchhaltungs-Anbindung; jeder Nutzer pflegt hier seine eigenen
+Benachrichtigungen.
+
+**Für wen:** alle Nutzer (Reiter „Mein Konto“), Administratoren (alles Übrige).
+
+**Kernfunktionen**
+- **Unternehmen**: Firmenname, Anschrift, Kontakt, Öffnungszeiten, Logo — erscheint in allen PDFs
+  und Druckansichten
+- **E-Mail-Konnektor**: SMTP/IMAP oder Microsoft 365, ein Konnektor für Service Desk, Monitoring,
+  Dateiversand, Kundenportal, Einladungen; Geheimnisse verschlüsselt gespeichert, mit
+  Schlüsselrotation und Selbsttest beim Start; DMARC-Auswertung
+- **Benutzer & Rechte**: Nutzer einladen (Link zum Passwortsetzen), App-Zugänge, Passwort
+  zurücksetzen, deaktivieren — über die Authentik-API
+- **Rollen**: Rechte-Katalog je App als Kippschalter, mitgelieferte Vorlagen (Techniker, Techniker
+  mit RMM-Vollzugriff, Werkstatt, Buchhaltung, Azubi, Nur lesen) zum Anpassen oder Kopieren;
+  Standard-Rolle für Nutzer ohne Rolle
+- **Abrechnung**: Exportvorlagen (DATEV-Buchungsstapel, CSV, PDF-Beleg) und die API-Schlüssel für
+  lexoffice/sevDesk (maskiert, nie wieder angezeigt); ohne Schlüssel läuft eine Vorlage im
+  Demo-Modus
+- **Microsoft 365**: eine mandantenfähige App-Registrierung im eigenen Tenant, je Kunde eine
+  Zustimmung; liefert doku einen normalisierten, nur lesenden Schnappschuss
+- Protokoll aller Änderungen an Einstellungen, Konnektor, Benutzern und Rollen
+
+**Öffentliche/kundenseitige Teile:** keine (löst aber Mails an Kunden aus: Kundenportal-
+Anmeldelinks, Ticket-Antworthinweise, Einladungen).
+
+**Benötigte Fremddienste:** keine für den Kernbetrieb. Optional: der gewählte Mailserver oder
+Microsoft 365 für den Konnektor, lexoffice/sevDesk für die Abrechnung, Microsoft Entra ID für den
+M365-Abgleich.
+
+**Vergleichbare Produkte:** nicht zutreffend (Querschnittsmodul, keine eigenständige Kategorie im
+PSA-/RMM-Markt).
+
+**Nicht enthalten:** kein „Passwort vergessen“ auf der Anmeldeseite (Zurücksetzen läuft über den
+Administrator), kein Löschen von Benutzern aus der Oberfläche, Mailversand über Microsoft 365 auf
+rund 3 MB je Mail begrenzt.
+
+---
+
+## portal — Kundenportal
+
+**Einzeiler:** Ansprechpartner der betreuten Firmen sehen ihre Tickets, melden neue, antworten,
+bestätigen die Lösung und bewerten sie, sehen freigegebene Anleitungen, ihre Notfallkarte und
+Berichte — angemeldet per Magic-Link statt Passwort, ohne eigenes Authentik-Konto.
+
+**Für wen:** freigeschaltete Ansprechpartner von Kunden mit eingeschaltetem Kundenportal. Portal
+ist je Kunde standardmäßig aus, jeder Kontakt hat standardmäßig keinen Zugang — beides schaltet ein
+Techniker gezielt im zentralen Kundenstamm (customers) ein.
+
+**Kernfunktionen**
+- Anmeldung per E-Mail-Adresse: ein 15 Minuten gültiger Einmal-Link, an den Browser gebunden, in
+  dem er angefordert wurde; ein 6-stelliger Code für den Fall, dass die Mail auf einem anderen
+  Gerät gelesen wird
+- **Vorgänge**: Ticketliste (offen/erledigt/alle, Suche, Filter), neues Ticket mit Dateien,
+  antworten mit Dateianhang; „Problem ist behoben“/„Besteht weiter“, offene Anliegen selbst
+  schließen, Bewertung 1–5 mit Kommentar
+- **Anleitungen**: von know freigegebene Anleitungen und Handbuchkapitel, mit PDF
+- **IT-Notfall**: freigegebene Notfallkarte und Notfallhandbuch-PDF (nur mit Zugang zu allen
+  Tickets)
+- **Berichte & Nachweise**: Monatsberichte aus tickets, Wartungsnachweise aus runbooks, als PDF
+  (nur mit Zugang zu allen Tickets)
+- **Mein Profil**: Name, Telefon, Mobil, Mail-Benachrichtigungen an/aus
+- Zugang je Kontakt „kein / eigene Tickets / alle Tickets“; nur Tickets ab dem Einschalt-Zeitpunkt
+  sichtbar (kein rückwirkender Zugriff auf den alten Verlauf ohne gezielte Freigabe); automatische
+  Abmeldung nach Inaktivität, „Auf allen Geräten abmelden“
+- DSGVO: Löschung eines Ansprechpartners im Kundenstamm entwertet sofort alle Portal-Sitzungen und
+  pseudonymisiert sein Prüfprotokoll; Auskunft je Kontakt als CSV in der Kundenakte
+
+**Öffentliche/kundenseitige Teile:** die gesamte App — `https://portal.<domain>`, ohne SSO, mit
+eigenem Anmeldeweg für Kunden.
+
+**Benötigte Fremddienste:** der eingerichtete E-Mail-Konnektor (settings) für Anmeldelinks und
+Benachrichtigungen; sonst keine.
+
+**Vergleichbare Produkte:** die Kundenportal-Bausteine von HaloPSA, Autotask oder ConnectWise PSA.
+
+**Nicht enthalten:** kein zweiter Faktor (Passkey/TOTP) in dieser Version, kein Virenscan der
+Uploads (strenge Typliste stattdessen), kein Ersatz für das offene Meldeformular (`/f/<token>`)
+oder den öffentlichen Statuslink (`/t/<token>`) in tickets — beide bleiben unverändert für alle
+ohne Portal-Zugang bestehen. Go-Live-Gate: ZAP-Baseline und Playwright-Abnahme bestanden; ein
+überwachtes Sicherheitspostfach und ein Magic-Link-Test mit echtem Testkontakt stehen noch aus.
+
+---
+
+## Querschnitt: Dashboard, SSO, Rollen, Glocke, Assistent
 
 - **Dashboard** (`https://<domain>`): Kachelübersicht mit Suche und „Zuletzt verwendet“, Kontomenü
   mit Profil, Passwort ändern, Admin-Panel (nur Superuser), Abmelden. Kacheln werden nicht nach
   Gruppenrechten gefiltert; ein Nutzer ohne Recht sieht die Kachel und wird vom SSO abgewiesen.
-- **SSO (Authentik)**: ein Login für alle Module, MFA (TOTP) beim ersten Login erzwungen,
-  Brute-Force-Schutz, gestaltete Anmeldeseite in der eigenen Marke. Gruppen `admins` (alles) und
-  `tool-<modul>` (ein Modul); tickets, runbooks, emergency, status, labels, profile stehen
-  standardmäßig jedem angemeldeten Nutzer offen und lassen sich per Blueprint einschränken.
+- **SSO (Authentik)**: ein Login für alle Module außer dem Kundenportal, MFA (TOTP) beim ersten
+  Login erzwungen, Brute-Force-Schutz, gestaltete Anmeldeseite in der eigenen Marke. Gruppen
+  `admins` (alles) und `tool-<modul>` (Zugang zu einem Modul) regeln, wer eine App überhaupt
+  öffnen darf.
+- **Rollen** (seit 2026-09-25, Einstellungen → Rollen): regeln, was ein Nutzer *innerhalb* einer
+  App darf — feiner als die alten Gruppen, serverseitig geprüft, für praktisch jede App mit
+  eigenem Datenbestand (doku inkl. RMM und Fernsteuerung, tickets, customers, know, runbooks,
+  emergency, status, lookup, go, share, pass). Nutzer ohne eigene Rolle bekommen die anpassbare
+  Standard-Rolle; seit dem 26.09 zählen Zugangsdaten sehen/ändern und „Alles exportieren“ in doku
+  nicht mehr dazu.
+- **Benachrichtigungs-Glocke** in jeder App: „Heute“ (was quer über alle Module fällig oder
+  überfällig ist — SLA-Fristen, Lizenzen, RMM-/Monitoring-Alarme, Runbook-Durchläufe, fällige
+  Prüfungen) und „Posteingang“ (persönliche Meldungen); je Ereignis getrennt einstellbar für Mail
+  und Posteingang (Einstellungen → Mein Konto).
 - **KI-Assistent-Widget** in allen Modulen außer know (know hat einen eigenen): schlägt Aktionen
   vor, führt sie erst nach Bestätigung aus. Braucht `ANTHROPIC_API_KEY`; ohne Schlüssel meldet
   es sich als nicht verfügbar.
+- **Fernsteuerung**: MeshCentral als eigener Dienst hinter `remote.<domain>`, aus der
+  Geräteakte in doku heraus geöffnet (siehe dort) — keine eigenständige Oberfläche für Techniker.
 
 ---
 
@@ -558,8 +769,8 @@ Datenhaltung: PG = eigene Postgres-Datenbank, SQ = SQLite im Docker-Volume, F = 
 | Modul | Fremddienst (optional) | Was dorthin geht | Datenhaltung | Öffentlich erreichbar |
 |---|---|---|---|---|
 | customers | keine | – | SQ | nein |
-| doku | Anthropic | Chatnachricht + sichtbarer Kontext (nur Assistent) | PG + F (Uploads) | nein (Agent-API für eigene Agenten) |
-| tickets | SMTP | Ticketnummer/Betreff an Melder | SQ | Meldeformular `/f/<token>`, Statusseite `/t/<token>` |
+| doku | Anthropic, Microsoft 365 (über settings) | Chatnachricht + sichtbarer Kontext (nur Assistent); M365-Zugriffstoken bleiben in settings | PG + F (Uploads) | nein (Agent-API für eigene Agenten, MeshCentral für Fernsteuerung) |
+| tickets | SMTP, lexoffice/sevDesk (über settings) | Ticketnummer/Betreff an Melder; Rechnungsentwurf (Kunde, Positionen, Beträge) an das Buchhaltungssystem | SQ | Meldeformular `/f/<token>`, Statusseite `/t/<token>` |
 | runbooks | keine | – | SQ | nein |
 | emergency | keine | – | SQ | nein |
 | status | SMTP | Alarmtext (Dienstname, Zeitpunkt) | SQ | Statusseite `/p/<token>`, Heartbeat `/h/<token>` |
@@ -573,7 +784,10 @@ Datenhaltung: PG = eigene Postgres-Datenbank, SQ = SQLite im Docker-Volume, F = 
 | labels | keine | – | F (nur Vorlagen) | nein |
 | sites | keine | – | Host-Verzeichnis `/opt/client-sites` | die Kundensites |
 | profile | keine | – | PG | nein |
+| settings | SMTP/Microsoft 365, Microsoft Entra ID, lexoffice/sevDesk | Mailinhalte über den gewählten Konnektor; Verzeichnisdaten (Name, Adresse, Anmeldezeit) aus verbundenen Kunden-Tenants; Rechnungspositionen ans Buchhaltungssystem | SQ | nein |
+| portal | keine (nutzt den Konnektor von settings) | – | SQ | die gesamte App, eigener Anmeldeweg ohne SSO |
 | Dashboard / SSO | keine (Let's Encrypt nur Domainnamen) | – | PG (Authentik) | Anmeldeseite |
+| remote (Fernsteuerung) | keine | – | eigenes Volume (MeshCentral-Datenbank, Zertifikate, Sitzungsaufzeichnungen) | nur über einen befristeten Einmal-Link aus doku |
 
 ---
 
@@ -589,7 +803,8 @@ unterstützt (kein Zertifikat ohne öffentliche Auflösung).
 prüft Voraussetzungen ohne Änderung, `./install.sh --domain … --brand-name … --admin-email …`
 erzeugt Secrets, baut alle Images (10–15 Minuten davon entfallen auf convert und speak), legt
 Datenbanken an, wendet die SSO-Blueprints an und legt den ersten Administrator an. Mit `--demo`
-werden drei fiktive Beispielkunden in acht Modulen eingespielt (idempotent, für Vorführungen).
+werden drei fiktive Beispielkunden in 13 Modulen eingespielt (idempotent, für Vorführungen; jedes
+Modul mit eigenem Datenbestand hat ein `seed-demo.js`, `--dry-run`/`--help`).
 Der Installer ist mit 95 Funktionstests abgedeckt; ein dokumentierter Probelauf auf einem
 frischen Server steht noch aus.
 
@@ -599,14 +814,19 @@ mit Tags ist vorgesehen (siehe `CHANGELOG.md`), Auslieferungsweg (Spiegel-Repo, 
 Registry) ist noch festzulegen.
 
 **Backup:** täglich 03:15 Uhr alle Volumes, Host-Verzeichnisse, Datenbanken und Konfiguration
-nach `/opt/backups/`, 14 Tage Aufbewahrung, monatlicher automatischer Restore-Test. Off-Site-Kopie
-ist Sache des Betreibers (Empfehlung: versionierter Objektspeicher). Der Verschlüsselungsschlüssel
-von doku steht nur in `.env` — ohne diese Datei sind die Zugangsdaten unwiederbringlich.
+nach `/opt/backups/`, 14 Tage Aufbewahrung, monatlicher automatischer Restore-Test. Seit 26.09
+zusätzlich eine **Off-Site-Kopie**: ein Rechner außerhalb des Servers holt GPG-verschlüsselt das
+jüngste Nachtbackup ab (Pull, erzwungener SSH-Befehl, Hash-Bestätigung); als nächster
+Ausbauschritt empfiehlt sich eine zweite, unabhängige Kopie (z. B. Storage Box) neben dem ersten
+Abholrechner. Der Verschlüsselungsschlüssel von doku steht nur in `.env` — ohne diese Datei sind
+die Zugangsdaten unwiederbringlich.
 
-**SSO/MFA:** Authentik als zentrale Anmeldung, MFA (Authenticator-App) für jeden Nutzer erzwungen,
-Brute-Force-Sperre, Anmeldeseite in eigener Marke. Rechte über Gruppen im Authentik-Admin;
-kein zweiter Nutzerkreis für Endkunden (kein Kundenportal). Passwort-Reset per E-Mail ist nicht
-eingerichtet — ein Reset läuft über den Administrator.
+**SSO/MFA/Rollen:** Authentik als zentrale Anmeldung für alle Module außer dem Kundenportal, MFA
+(Authenticator-App) für jeden Nutzer erzwungen, Brute-Force-Sperre, Anmeldeseite in eigener Marke.
+App-Zugang über Gruppen im Authentik-Admin, feinere Rechte innerhalb einer App über **Rollen**
+(Einstellungen → Rollen, seit 25.09). Das **Kundenportal** ist ein zweiter, separater Nutzerkreis
+für Endkunden ohne Authentik-Konto (Magic-Link je Ansprechpartner, siehe Modul portal). Passwort-
+Reset per E-Mail ist für Mitarbeiter nicht eingerichtet — ein Reset läuft über den Administrator.
 
 **Branding:** Domain, Name, Wortmarke und Slogan in `.env`; Logo, Favicon und Akzentfarbe als
 Dateien unter `shared/branding/`. Änderungen wirken sofort bzw. nach `docker compose up -d`.
