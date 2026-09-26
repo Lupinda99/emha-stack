@@ -9,6 +9,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **labels: Druckprotokoll** (Härtung Welle 2, Paket w2-klein; Tiefe-Audit A7/S4 „Nummernkreise
+  und Druckprotokoll je Kunde", hier nur der Protokoll-Teil): jede erzeugte PDF-/PNG-/ZPL-Ausgabe
+  trägt sich mit Zeit, Techniker, Kunde, Art, Anzahl und einem kurzen Beispielwert in ein
+  Ringpuffer-Protokoll ein (`lib/printLog.js`, 1000 Einträge, nie der volle Etiketteninhalt),
+  einsehbar im aufklappbaren „Druckprotokoll" am Seitenende. Nummernkreise (automatische, je
+  Kunde eindeutige Inventarnummern) bleiben offen.
 - **labels: Rechte-Katalog** (Re-Audit R4, Paket labels-1; Nutzerbefund: labels kannte bisher nur
   App-Zugang/Admin): `labels.drucken` (Etiketten erzeugen/drucken, CSV einlesen) und
   `labels.vorlagen` (Vorlagen anlegen, ändern, löschen, im-/exportieren), beide ohne Rolle an —

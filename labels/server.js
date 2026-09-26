@@ -1,5 +1,8 @@
 // labels.emha.app — printable QR/barcode asset-label generator. Stateless per request, like
-// convert: nothing uploaded or generated here is kept beyond the response.
+// convert: nothing uploaded or generated here is kept beyond the response — mit EINER bewussten
+// Ausnahme, dem Druckprotokoll (lib/printLog.js, Tiefe-Audit A7/S4 "Druckprotokoll je Kunde"): es
+// merkt sich WER WANN WAS (Typ + Anzahl + ein kurzer Beispielwert) gedruckt hat, nie den vollen
+// Etiketteninhalt.
 // Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
 // Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
 require("./lib/customers-caller").install({ app: "labels" });
@@ -10,11 +13,12 @@ const multer = require("multer");
 const QRCode = require("qrcode");
 const PDFDocument = require("pdfkit");
 const { parseCsvRows } = require("./lib/csvImport");
-const { buildEntries, buildTextEntries, buildCableEntries } = require("./lib/labelEntries");
+const { buildEntries, buildTextEntries, buildCableEntries, displayValue } = require("./lib/labelEntries");
 const { buildPatchPorts } = require("./lib/patchStrip");
 const { isValidForSymbology, generateBarcodeBuffer } = require("./lib/barcode");
 const { validateLogo } = require("./lib/logo");
 const { createTemplateStore } = require("./lib/templates");
+const { createPrintLog } = require("./lib/printLog");
 const { createCustomersProxy } = require("./lib/customers-proxy");
 const { createDokuProxy } = require("./lib/doku-proxy");
 const { TRASH_MESSAGE, isTrashed, withoutTrashed, forList } = require("./lib/customer-trash");
@@ -40,6 +44,7 @@ const QR_TYPES = ["text", "wifi", "url", "vcard", "asset", "serial"];
 const TEXT_TYPES = ["device", "socket", "shelf"];
 
 const templateStore = createTemplateStore(process.env.TEMPLATES_FILE || "/data/templates.json");
+const printLog = createPrintLog(process.env.PRINT_LOG_FILE || "/data/print-log.json");
 
 const app = express();
 
@@ -280,6 +285,26 @@ function setLabelsCountHeaders(res, entries) {
   res.setHeader("X-Labels-Skipped", String(skipped));
 }
 
+// Best-effort: ein Protokollierungsfehler (z. B. Volume kurz nicht beschreibbar) darf niemals den
+// tatsächlichen Druckauftrag verhindern — nur ins Log, die Antwort läuft normal weiter.
+function logPrint(req, type, entries) {
+  try {
+    const user = headerUtf8(req, "X-Authentik-Username") || headerUtf8(req, "X-Authentik-Name");
+    if (!user || !Array.isArray(entries) || entries.length === 0) return;
+    printLog.record({
+      user,
+      type: String(type || "text"),
+      count: entries.length,
+      customerName: req.body.customerName,
+      customerCentralId: req.body.customerCentralId,
+      firstValue: displayValue(entries[0]),
+      lastValue: displayValue(entries[entries.length - 1]),
+    });
+  } catch (err) {
+    console.error("printLog.record fehlgeschlagen", err);
+  }
+}
+
 app.post("/api/labels/pdf", async (req, res) => {
   const format = getFormat(req.body.formatId);
   if (!format) return res.status(400).json({ error: "Unbekanntes Format" });
@@ -292,6 +317,7 @@ app.post("/api/labels/pdf", async (req, res) => {
   }
   setLabelsCountHeaders(res, resolved.entries);
   if (resolved.entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
+  logPrint(req, req.body.type, resolved.entries);
 
   const doc = buildLabelDoc(format, resolved.entries, resolved.renderItem, resolved.measureLengthMm);
   res.setHeader("Content-Type", "application/pdf");
@@ -327,6 +353,7 @@ app.post("/api/labels/export", async (req, res) => {
   }
   setLabelsCountHeaders(res, resolved.entries);
   if (resolved.entries.length === 0) return res.status(400).json({ error: "Keine gültigen Einträge" });
+  logPrint(req, req.body.type, resolved.entries);
 
   if (outputFormat === "zpl") {
     const kind = TEXT_TYPES.includes(req.body.type) ? "text" : "code";
@@ -423,6 +450,14 @@ app.post("/api/labels/parse-csv", upload.single("file"), (req, res) => {
   }
   if (parsed.rows.length === 0) return res.status(400).json({ error: "CSV enthält keine Zeilen" });
   res.json(parsed);
+});
+
+// --- Druckprotokoll (lib/printLog.js) — wer hat wann was gedruckt; lesend, wie die übrigen
+// Auskunftsrouten (Kunden, doku-Geräte, Formate) ohne eigenes Recht offen (RULES in
+// lib/permissions.js sperrt nur Drucken/Erzeugen und Vorlagenpflege). ?customer=<centralId> filtert
+// auf einen Kunden (z. B. für eine künftige Kundenakte-Kachel), ?limit= begrenzt (Default 200).
+app.get("/api/labels/print-log", (req, res) => {
+  res.json({ entries: printLog.list({ limit: req.query.limit, customerCentralId: req.query.customer }) });
 });
 
 // --- Gespeicherte Vorlagen (Typ + Format + Layout + Logo + Kundenname) -------

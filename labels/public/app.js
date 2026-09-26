@@ -790,6 +790,11 @@ generateBtn.addEventListener("click", async () => {
     } else {
       const entries = Array.from(rowsEl.querySelectorAll(".label-row")).map(readRow);
       const outputFormat = outputformatWrap.classList.contains("hidden") ? "pdf" : outputformatSelect.value;
+      // Druckprotokoll (lib/printLog.js): derselbe Kundenkontext wie beim Vorlagen-Speichern
+      // (templateCustomerInput — von Hand eingetragen oder per Deep-Link `?customer=` vorbelegt,
+      // siehe applyUrlCustomer()) wandert hier mit, unabhängig davon, ob gerade eine Vorlage
+      // gespeichert wird — das Feld existiert immer, das Panel ist nur eingeklappt.
+      const customerName = templateCustomerInput.value.trim();
       const body = {
         type: labelType,
         entries,
@@ -799,6 +804,8 @@ generateBtn.addEventListener("click", async () => {
         offsetYMm: Number(offsetYInput.value) || 0,
         blackWhite: blackWhiteCheck.checked,
         templateId: activeTemplateId || undefined,
+        customerName: customerName || undefined,
+        customerCentralId: centralIdForCustomerName(customerName) || undefined,
       };
       if (outputFormat === "pdf") {
         await downloadFile(
@@ -1374,6 +1381,44 @@ templateImportFile.addEventListener("change", async () => {
   }
   templateImportFile.value = "";
 });
+
+// --- Druckprotokoll (lib/printLog.js, S4/A7 "Druckprotokoll je Kunde") -----------------------
+// Wie das Protokoll in sites-admin: nur bei geöffnetem <details> laden, nicht bei jedem
+// Seitenaufruf — das ist ein selten gebrauchtes Nachschlagewerk, kein Teil des üblichen Ablaufs.
+const printLogFold = document.getElementById("print-log-fold");
+const printLogBody = document.getElementById("print-log-body");
+function fmtLogDateTime(iso) {
+  try {
+    return new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  } catch {
+    return iso;
+  }
+}
+async function loadPrintLog() {
+  try {
+    const res = await fetch("/api/labels/print-log");
+    if (!res.ok) throw new Error(`Fehler (${res.status})`);
+    const { entries } = await res.json();
+    printLogBody.innerHTML = entries.length
+      ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Druckprotokoll</caption>
+        <thead><tr><th scope="col">Zeit</th><th scope="col">Kunde</th><th scope="col">Art</th><th scope="col">Anzahl</th><th scope="col">Von … bis</th><th scope="col">Wer</th></tr></thead>
+        <tbody>${entries
+          .map(
+            (e) =>
+              `<tr><td>${fmtLogDateTime(e.ts)}</td><td>${escapeHtml(e.customerName || "-")}</td><td>${escapeHtml(TYPE_LABELS[e.type] || e.type)}</td><td class="num">${e.count}</td><td>${escapeHtml(e.firstValue || "-")}${e.lastValue && e.lastValue !== e.firstValue ? ` … ${escapeHtml(e.lastValue)}` : ""}</td><td>${escapeHtml(e.user)}</td></tr>`
+          )
+          .join("")}</tbody>
+      </table></div>`
+      : `<p class="hint">Noch keine Einträge.</p>`;
+  } catch (err) {
+    printLogBody.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
+  }
+}
+if (printLogFold) {
+  printLogFold.addEventListener("toggle", () => {
+    if (printLogFold.open) loadPrintLog();
+  });
+}
 
 renderTypeSelect();
 addRow();
