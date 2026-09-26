@@ -32,6 +32,10 @@ CREATE INDEX IF NOT EXISTS idx_commands_result
 -- Verdichtung die ganze Tabelle (Wegwerf-DB, 3 Tage: 23 s, 1,4 Mio. Puffer).
 CREATE INDEX IF NOT EXISTS idx_metrics_collected_brin
   ON rmm_device_metrics USING brin (collected_at) WITH (pages_per_range = 32);
+-- Eingangszeit wächst mit der Einfügereihenfolge: darüber findet die Verdichtung die (Gerät,
+-- Stunde)-Paare, zu denen seit den letzten Läufen etwas angekommen ist — auch nachgereichte.
+CREATE INDEX IF NOT EXISTS idx_metrics_received_brin
+  ON rmm_device_metrics USING brin (received_at) WITH (pages_per_range = 32);
 
 -- Stundenwerte: Spitzen und alle Laufwerke (bisher nur C:), dazu BRIN für Tagesverdichtung und
 -- Aufbewahrung.
@@ -80,13 +84,14 @@ ALTER TABLE rmm_agents ADD COLUMN IF NOT EXISTS link_conflict_device_id INTEGER 
 ALTER TABLE rmm_agents ADD COLUMN IF NOT EXISTS link_conflict_at TIMESTAMPTZ;
 
 -- Bereinigung vor dem Index: hängen heute mehrere aktive/quarantänierte Agenten am selben Gerät,
--- bleibt der zuletzt gesehene verknüpft. Die übrigen verlieren die Verknüpfung (Status und
+-- bleibt einer verknüpft: aktive vor Quarantäne, dann der zuletzt gesehene. Die übrigen verlieren die Verknüpfung (Status und
 -- Credential bleiben unverändert — nichts wird gesperrt) und stehen mit dem Gerät als Konflikt in
 -- der Dublettenliste. Jede Lösung bekommt einen Audit-Eintrag.
 WITH ranked AS (
   SELECT id, row_number() OVER (
            PARTITION BY general_device_id
-           ORDER BY COALESCE(last_heartbeat_at, last_seen_at, enrolled_at) DESC NULLS LAST, id DESC) AS rn
+           ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'quarantined' THEN 1 ELSE 2 END,
+                    COALESCE(last_heartbeat_at, last_seen_at, enrolled_at) DESC NULLS LAST, id DESC) AS rn
     FROM rmm_agents
    WHERE status IN ('active', 'quarantined') AND general_device_id IS NOT NULL
 ), moved AS (

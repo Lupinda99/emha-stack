@@ -545,7 +545,7 @@ async function mountDeviceMaintenance(container, customerId, deviceId, deviceNam
 // Schwellenlinie aus den geltenden Checks, Fadenkreuz mit Wert beim Überfahren und einer Tabelle
 // (Ø/min/max) für Screenreader. Zustand steht in Worten und Zeichen daneben, nie nur als Farbe.
 
-const PERF_RANGES = [["24h", "24 Stunden"], ["7d", "7 Tage"], ["30d", "30 Tage"]];
+const PERF_RANGES = [["24h", "24 Stunden"], ["7d", "7 Tage"], ["30d", "30 Tage"], ["1y", "1 Jahr"]];
 const PERF_SERIES = [
   { key: "cpu", label: "CPU-Auslastung", worse: "above" },
   { key: "mem", label: "Arbeitsspeicher", worse: "above" },
@@ -561,7 +561,7 @@ function perfChartHtml(series, points, threshold, range) {
   const x = (t) => ((new Date(t).getTime() - t0) / (t1 - t0)) * W;
   const y = (v) => H - (Math.max(0, Math.min(100, v)) / 100) * H;
   // Lücken (Gerät aus) nicht überbrücken: neuer Linienzug, wenn der Abstand > 3 Takte ist.
-  const step = range === "24h" ? 5 * 60000 : 3600000;
+  const step = range === "24h" ? 5 * 60000 : range === "1y" ? 86400000 : 3600000;
   let d = "";
   let prev = null;
   for (const p of vals) {
@@ -687,7 +687,7 @@ function lcDeviceGroup(g, { may, mayLink }) {
       <thead><tr>${may ? `<th class="select-cell"><span class="sr-only">Auswahl</span></th>` : ""}<th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Zuletzt gesehen</th><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Am Gerät</th></tr></thead>
       <tbody>${g.agents.map((a) => {
         const isLinked = String(a.general_device_id) === String(g.value);
-        const canReplace = mayLink && !isLinked && (a.status === "active" || a.status === "quarantined");
+        const canReplace = mayLink && may && !isLinked && (a.status === "active" || a.status === "quarantined");
         return lcAgentRow(a, {
           select: may,
           extra: `<td data-label="Am Gerät">${isLinked ? rmmStatusBadge("ok", "verknüpft")

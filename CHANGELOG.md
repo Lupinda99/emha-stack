@@ -13,7 +13,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Roh → Stunde → Tag verdichtet (neue Tabelle `rmm_device_metrics_daily`, Stundenwerte mit Spitzen
   und je Laufwerk), Fristen über `RMM_METRICS_RAW_DAYS`/`_HOURLY_DAYS`/`_DAILY_DAYS` einstellbar
   (Vorgabe 30/365/1825 Tage). Grenzen je Agent und Endpunkt: Inventar 6 je Stunde und 24 je Tag,
-  Messwerte 30 je Sammelstunde (nachgereichte Warteschlangen bleiben frei, 720 Anfragen/h), klare 413/429 mit `Retry-After`, Zähler `agent_rejected_total` und
+  aktuelle Messwerte 30 je Sammelstunde, nachgereichte aus eigenem Budget (2.000/h, eigener
+  Minutenzähler — 600 Spool-Pakete gehen durch), klare 413/429 mit `Retry-After`, Zähler `agent_rejected_total` und
   gedrosseltes Audit (`rejected-413`/`rejected-429`). Ein aktiver Agent je Gerät: Zuordnen zu
   einem Gerät mit aktivem Agenten fragt „Ersetzen?“ (alter geht in den Papierkorb, Identität vom
   neuen), die Registrierung verknüpft in diesem Fall nicht still, und der Agent-Lebenszyklus zeigt
@@ -506,8 +507,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ### Behoben
 - **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
   `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
-  jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt drei
-  Stunden über BRIN (1,8 s). Agent-Inventare blieben für immer `pending`. Große Agent-Körper
+  jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt nur frisch
+  eingegangene Stunden der letzten drei Tage über BRIN (auch nachgereichte Pakete). Agent-Inventare blieben für immer `pending`. Große Agent-Körper
   wurden vor Anmeldung und Ratenprüfung gelesen. Ohne `pool.on('error')` beendete eine
   abgebrochene Leerlauf-Verbindung den Prozess.
 - **customers** E-Mail-Zuordnung (lookup, Portal-Kandidaten) und Tag-Filter vergleichen Umlaute

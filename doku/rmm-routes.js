@@ -676,7 +676,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                              THEN (d->>'freeGb')::real / NULLIF((d->>'totalGb')::real, 0) * 100 END
                         FROM jsonb_array_elements(CASE WHEN jsonb_typeof(disks) = 'array' THEN disks ELSE '[]'::jsonb END) d
                        WHERE jsonb_typeof(d) = 'object' AND upper(d->>'drive') = 'C:' LIMIT 1)`;
-  const RANGES = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
+  const RANGES = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30, "1y": 24 * 365 };
 
   app.get("/api/devices/:id/metrics", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
@@ -693,7 +693,25 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 avg(cpu_percent) AS cpu, avg(mem_percent) AS mem, min(${DISK_C_SQL}) AS disk
            FROM rmm_device_metrics WHERE general_device_id = $1 AND collected_at > now() - interval '24 hours'
           GROUP BY 1 ORDER BY 1`, [id])).rows;
+    } else if (range === "1y") {
+      // Tageswerte (Migration 040); Tage, die noch nicht verdichtet sind, aus den Stundenwerten.
+      points = (await pool.query(
+        `WITH dd AS (SELECT day, cpu_avg AS cpu, mem_avg AS mem, disk_c_free_min AS disk FROM rmm_device_metrics_daily
+                      WHERE general_device_id = $1 AND day > (now() - interval '365 days')::date)
+         SELECT (day::timestamp AT TIME ZONE 'Europe/Berlin') AS t, cpu, mem, disk FROM dd
+         UNION ALL
+         SELECT ((hour AT TIME ZONE 'Europe/Berlin')::date::timestamp AT TIME ZONE 'Europe/Berlin'),
+                sum(cpu_avg * samples) / NULLIF(sum(samples) FILTER (WHERE cpu_avg IS NOT NULL), 0),
+                sum(mem_avg * samples) / NULLIF(sum(samples) FILTER (WHERE mem_avg IS NOT NULL), 0),
+                min(disk_c_free_min)
+           FROM rmm_device_metrics_hourly
+          WHERE general_device_id = $1 AND hour > now() - interval '365 days'
+            AND (hour AT TIME ZONE 'Europe/Berlin')::date NOT IN (SELECT day FROM dd)
+          GROUP BY 1
+         ORDER BY 1`, [id])).rows;
     } else {
+      // Lücken je Stunde aus den Rohwerten füllen, nicht nur hinter der neuesten Stundenzeile:
+      // nachgereichte Pakete werden erst beim nächsten Aufräumlauf verdichtet (retention.js).
       points = (await pool.query(
         `WITH h AS (SELECT hour AS t, cpu_avg AS cpu, mem_avg AS mem, disk_c_free_min AS disk FROM rmm_device_metrics_hourly
                      WHERE general_device_id = $1 AND hour > now() - ($2 || ' hours')::interval)
@@ -702,7 +720,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
          SELECT date_trunc('hour', collected_at), avg(cpu_percent), avg(mem_percent), min(${DISK_C_SQL})
            FROM rmm_device_metrics
           WHERE general_device_id = $1 AND collected_at > now() - ($2 || ' hours')::interval
-            AND date_trunc('hour', collected_at) > COALESCE((SELECT max(t) FROM h), '-infinity'::timestamptz)
+            AND date_trunc('hour', collected_at) NOT IN (SELECT t FROM h)
           GROUP BY 1
          ORDER BY 1`, [id, String(hours)])).rows;
     }

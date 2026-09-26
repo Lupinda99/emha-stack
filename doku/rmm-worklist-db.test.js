@@ -269,6 +269,14 @@ if (!enabled) {
     const week = await call("GET", `/api/devices/${dev.id}/metrics?range=7d`);
     assert.ok(week.body.points.length >= 6, "Stundenwerte plus die jüngsten Rohwerte");
     assert.equal(typeof week.body.forecast.diskFullDays, "number");
+    // 1 Jahr (Migration 040): Tageswerte, fehlende Tage aus den Stundenwerten.
+    await q(`INSERT INTO rmm_device_metrics_daily (general_device_id, day, cpu_avg, mem_avg, disk_c_free_min, samples)
+             VALUES ($1, (now() - interval '100 days')::date, 12, 40, 70, 288)`, [dev.id]);
+    const year = await call("GET", `/api/devices/${dev.id}/metrics?range=1y`);
+    assert.equal(year.status, 200, JSON.stringify(year.body));
+    assert.equal(year.body.range, "1y");
+    assert.ok(year.body.points.length >= 6, "ein Tageswert plus fünf Tage aus Stundenwerten");
+    assert.equal(year.body.points[0].disk, 70);
     assert.equal((await call("GET", `/api/devices/999999/metrics`)).status, 404);
   });
 
