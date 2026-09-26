@@ -9,6 +9,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku/RMM** Datenbank für 3.000 Geräte (Tiefe-Runde P0-1/P0-4, Migration 040): Messwerte werden
+  Roh → Stunde → Tag verdichtet (neue Tabelle `rmm_device_metrics_daily`, Stundenwerte mit Spitzen
+  und je Laufwerk), Fristen über `RMM_METRICS_RAW_DAYS`/`_HOURLY_DAYS`/`_DAILY_DAYS` einstellbar
+  (Vorgabe 30/365/1825 Tage). Grenzen je Agent und Endpunkt: Inventar 6 je Stunde und 24 je Tag,
+  Messwerte 30 je Stunde, klare 413/429 mit `Retry-After`, Zähler `agent_rejected_total` und
+  gedrosseltes Audit (`rejected-413`/`rejected-429`). Ein aktiver Agent je Gerät: Zuordnen zu
+  einem Gerät mit aktivem Agenten fragt „Ersetzen?“ (alter geht in den Papierkorb, Identität vom
+  neuen), die Registrierung verknüpft in diesem Fall nicht still, und der Agent-Lebenszyklus zeigt
+  „Mehrere Agenten für ein Gerät“. Lasttest-Werkzeug `doku/dev/loadtest-agents.js`.
 - **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
   Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
   `TICKETS_ALERTS_SECRET`, neu in `.env`). Ein offenes Ticket je Alarm (Quelle + externe ID),
@@ -166,6 +175,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **doku/RMM** Messwert-Intervall mindestens 300 s (ältere kleinere Werte werden angehoben);
+  Postgres-Pool 20 Verbindungen mit 10 s Wartegrenze (`PGPOOL_MAX`, `PGPOOL_CONNECT_TIMEOUT_MS`).
+  Ein neues Agent-Inventar ersetzt die offenen älteren desselben Agenten (`superseded`, nach
+  7 Tagen gelöscht, unbearbeitete nach 90 Tagen). Audit: Prüfskript-Ergebnisse und automatische
+  lesende Befehle nur bei Statuswechsel, Inventar-Eingang nur mit Vorschlägen.
 - **doku/RMM** Die Alerts-Kachel und die Alarmzahlen der Kundentabelle der RMM-Übersicht führen in die
   Alarm-Arbeitsliste; die Übersicht zeigt nur noch die zehn wichtigsten Alarme mit „Alle anzeigen“.
   Alarm-Benachrichtigungen verlinken auf den einzelnen Alarm. Die Massenaktion kann Skripte aus
@@ -429,6 +443,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
+  `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
+  jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt drei
+  Stunden über BRIN (1,8 s). Agent-Inventare blieben für immer `pending`. Große Agent-Körper
+  wurden vor Anmeldung und Ratenprüfung gelesen. Ohne `pool.on('error')` beendete eine
+  abgebrochene Leerlauf-Verbindung den Prozess.
 - **tickets/settings** Abrechnung nach Review: unklare Übertragung (Zeitüberschreitung, 5xx) sucht
   vor einer Wiederholung nach der Laufnummer; Positionen gehen centgenau hinaus; Pauschale
   doppelt nach geändertem Periodenbeginn ausgeschlossen (Periodenfelder gesperrt, solange

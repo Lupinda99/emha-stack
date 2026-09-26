@@ -353,6 +353,51 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
   (≤ 30 Tage, zurück in `quarantined`). Die Zeile wird nie gelöscht.
 - Tests: `rmm-worklist-db.test.js` (TEST_DB), `checks-scope.test.js`.
 
+## Last und Aufbewahrung (Tiefe-Runde P0-1/P0-4, 26.09.2026, Migration 040)
+
+- **Ein aktiver Agent je Gerät**: partieller UNIQUE-Index `uq_agents_one_active_per_device`
+  (`status IN ('active','quarantined')`). `POST /api/agents/:id/link` antwortet bei belegtem Gerät
+  409 `{conflict: {deviceId, deviceName, agent}}`; mit `{replace: true, replaceAgentId}` wird der
+  bisherige Agent in einer Transaktion außer Betrieb genommen (wie `retire`, dazu Credentials
+  ungültig, offene Befehle abgebrochen) und die Identitätsfelder des Geräts kommen vom neuen.
+  Oberfläche: `linkAgentToDevice()` in `app.js` (fragt per `stackDialog.confirm`). Registrierung
+  und Wiederherstellen legen einen Agenten, dessen Gerät belegt ist, ohne Gerät mit
+  `link_conflict_device_id` ab; `GET /api/rmm/agents/lifecycle` liefert dafür Dublettengruppen
+  `kind: "device"` („Ersetzen …“ in der Liste). Migration 040 löst vorhandene Dubletten so auf
+  (zuletzt gesehener bleibt, Audit `unlinked` von `system`).
+- **Befehle**: Indizes `idx_commands_open`/`idx_commands_type_open` (nur offene), `idx_commands_agent`,
+  BRIN `idx_commands_created_brin`, `idx_commands_result`. Poll-Aufräumen in zwei Anweisungen
+  (`agent-api.POLL_EXPIRE_SQL`).
+- **Grenzen je Endpunkt** (`agent-api.ENDPOINT_LIMITS`): Inventar 6/h und 24/Tag, Messwerte 30/h je
+  Agent, zusätzlich zum Minutenzähler. Bei Inventar, Messwerten und Ergebnissen läuft
+  `agentGate()` (Anmeldung, Grenzen, Content-Length) VOR dem JSON-Parser; zu groß → 413, zu oft →
+  429 mit `Retry-After`. Jede Abweisung zählt in `agent_rejected_total{reason="<endpunkt>_<code>"}`,
+  Log und Audit (`rejected-413|429`, `result: denied`) höchstens einmal je Agent/Endpunkt/Grund
+  und Stunde. `rate-limit.limitedWindow()` für Stunden-/Tagesfenster.
+- **Audit-Flut**: Ergebnisse mit `source = 'check'` und lesende Befehle mit `source IN
+  ('patch','inventory')` nur beim ersten Lauf und bei Statuswechsel; Inventar-Eingang nur mit
+  Vorschlägen.
+- **Inventar-Eingang**: neuer Status `superseded` (ein neueres Inventar desselben Agenten ist da).
+  Aufbewahrung: `superseded` 7 Tage, `pending` 90 Tage, `reviewed/discarded` 90 Tage.
+- **Messwerte** (`retention.js`): `AGGREGATE_HOURLY` nur über die letzten drei vollen Stunden
+  (BRIN `idx_metrics_collected_brin`, `DO UPDATE` für Nachzügler) mit `cpu_max`, `mem_max`,
+  `disks_min` (je Laufwerk); `AGGREGATE_DAILY` in `rmm_device_metrics_daily` (Tag in
+  Europe/Berlin, gewichtet). Fristen `RMM_METRICS_RAW_DAYS` (2–90, Vorgabe 30),
+  `RMM_METRICS_HOURLY_DAYS` (31–730, 365), `RMM_METRICS_DAILY_DAYS` (366–3650, 1825).
+  `metricsSeconds` mindestens 300 (`effectivePolicy` hebt ältere Werte an).
+- **Pool** (`lib/db-pool.js`): `PGPOOL_MAX` (Vorgabe 20, 2–100), `PGPOOL_CONNECT_TIMEOUT_MS`
+  (10 s), Leerlauf 30 s, `pool.on('error')`.
+- **Lasttest** `doku/dev/loadtest-agents.js` (nur Wegwerf-Postgres, Datenbankname muss `load`
+  enthalten): `migrate`, `seed` (3.000 Agenten, 3 Tage Befehle/Messwerte), `explain`, `serve`,
+  `drive` (Long-Poll, Heartbeat, Messwerte, Prüfskripte), `burst`, `size`. Messung 26.09.2026
+  (864.000 Befehle, 2,6 Mio. Messwerte): Poll-Aufräumen 523–1041 ms → 0,2/0,8 ms; Long-Poll-
+  Zuschlag p50 147 s (Datenbank gesättigt) → 5 ms; Heartbeat p50 149 s → 6 ms; stündliche
+  Verdichtung 23–27 s → 1,8 s; Messwerte bis ~1.200 Einfügungen/s. Größe je Tag bei 3.000
+  Geräten: Rohwerte 538 MB, Stunden 11 MB, Befehle 131 MB. Migration 040 auf dieser Kopie: 5,4 s.
+- Tests: `rmm-scale-db.test.js` (TEST_DB, Pläne mit `enable_seqscan = off`, Verdichtung, Grenzen,
+  Audit, Dubletten, Migration gegen Altbestand), `retention.test.js`, `rate-limit.test.js`,
+  `db-pool.test.js`, `policies.test.js`.
+
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
 PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats) aus vorhandenen
