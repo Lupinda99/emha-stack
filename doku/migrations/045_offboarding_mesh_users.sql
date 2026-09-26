@@ -6,6 +6,7 @@
 --   ersten Sitzungsstart an und löscht ihn beim Offboarding bzw. im Aufräumlauf.
 -- rmm_remote_grants: Recht dieses Benutzers auf GENAU einen Knoten je Modus, zeitlich begrenzt.
 --   MeshCentral bekommt je (Benutzer, Knoten) die Vereinigung der noch gültigen Modi.
+--   mesh_synced: erst wenn MeshCentral den Stand bestätigt hat, gilt ein Recht als gesetzt bzw. entzogen.
 -- rmm_remote_sessions.mesh_user / closed_at: welcher Mesh-Benutzer die Sitzung hatte, wann ihr
 --   Recht endete (abgelaufen oder entzogen).
 -- audit_log.record_table / record_id: welcher Datensatz aufgedeckt wurde (Passwort-Einzelabruf) —
@@ -45,10 +46,14 @@ CREATE TABLE IF NOT EXISTS rmm_remote_grants (
   expires_at    TIMESTAMPTZ NOT NULL,
   revoked_at    TIMESTAMPTZ,
   revoked_by    TEXT NOT NULL DEFAULT '',
-  revoke_reason TEXT NOT NULL DEFAULT ''          -- abgelaufen | entzogen | offboarding | …
+  revoke_reason TEXT NOT NULL DEFAULT '',         -- abgelaufen | entzogen | offboarding | fehler | …
+  -- true = MeshCentral hat den aktuellen Stand dieses Rechts bestätigt (gesetzt bzw. entzogen).
+  -- Entzogen gilt ein Recht erst mit revoked_at UND mesh_synced; der Aufräumlauf zieht nach.
+  mesh_synced   BOOLEAN NOT NULL DEFAULT false
 );
 CREATE INDEX IF NOT EXISTS idx_remote_grants_active ON rmm_remote_grants (mesh_user, node_id) WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_remote_grants_expiry ON rmm_remote_grants (expires_at) WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_remote_grants_unsynced ON rmm_remote_grants (mesh_user, node_id) WHERE NOT mesh_synced;
 
 ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS record_table TEXT;
 ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS record_id    INTEGER;

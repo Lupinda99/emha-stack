@@ -1266,7 +1266,14 @@ Ereignisse. Mehrere Modi auf demselben Gerät werden vereinigt. Jedes Recht steh
 diesen Benutzer; `loginToken()` verweigert jedes andere Konto. Scheitert MeshCentral beim Anlegen,
 gibt es keine Sitzung (502, Sitzung geschlossen, Verlaufseintrag mit `result=error`).
 
-Aufräumlauf alle 5 Minuten (`lib/mesh-users.js cleanup`, Advisory-Lock): abgelaufene Rechte
+Als gesetzt bzw. entzogen gilt ein Recht erst, wenn MeshCentral es bestätigt hat
+(`rmm_remote_grants.mesh_synced`); bis dahin zählt es als „noch offen“ (Übersicht, Sitzung bleibt
+offen) und der Aufräumlauf setzt es erneut. Scheitert das Öffnen (auch Zeitüberschreitung), wird das
+Recht sofort entzogen und MeshCentral auf den Soll-Stand zurückgesetzt. Von Hand: `POST
+/api/agents/:id/remote/revoke` (nur Admins) nimmt alle Techniker-Rechte auf dem Gerät zurück und
+trennt Desktop-Sitzungen.
+
+Aufräumlauf beim Start und alle 5 Minuten (`lib/mesh-users.js cleanup`, Advisory-Lock): abgelaufene Rechte
 zurücknehmen (eine schon offene Verbindung trennt der Ablauf nicht), Konten löschen, deren
 Authentik-Nutzer deaktiviert oder gelöscht ist (aus settings `GET /api/internal/users`; ist settings
 nicht erreichbar, wird deswegen nichts gelöscht), und Konten, die 30 Tage unbenutzt sind (entstehen

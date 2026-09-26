@@ -69,7 +69,7 @@ function forwardedPath(req) {
 }
 
 function register(app, {
-  pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8 = null,
+  pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8 = null, isAdminReq = () => false,
   mesh = meshControl.createClient(), meshUsers = meshUsersLib,
 }) {
   // Schranke vor der MeshCentral-Oberfläche (Caddy: forward_auth nach Authentik, dann hierher).
@@ -139,6 +139,24 @@ function register(app, {
     const out = await commandQueue.enqueue(pool, { agent, type: "REMOTE_UNINSTALL", params: {}, createdBy: currentUser(req), logAudit });
     if (out.error) return res.status(409).json({ error: out.error });
     res.json(out);
+  });
+
+  // Rechte jetzt entziehen (nur Admins): alle Techniker-Rechte auf diesem Gerät zurücknehmen und
+  // offene Desktop-Sitzungen trennen. Als entzogen zählt nur, was MeshCentral bestätigt; der Rest
+  // bleibt „ausstehend" und der Aufräumlauf zieht nach.
+  app.post("/api/agents/:id/remote/revoke", async (req, res) => {
+    if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins." });
+    const agent = await agentFor(req, res);
+    if (!agent) return;
+    if (!agent.mesh_node_id) return res.json({ revoked: 0, requested: 0, errors: [] });
+    const r = await meshUsers.revokeGrants(pool, mesh, { filter: { nodeId: agent.mesh_node_id }, reason: "entzogen", actor: currentUser(req), endSessions: true });
+    await logAudit(pool, {
+      customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-revoke",
+      agentId: agent.id, deviceId: agent.general_device_id || undefined, result: r.errors.length ? "error" : "ok",
+      detail: `Fernsteuerungs-Rechte entzogen: ${r.revoked} von ${r.requested} von MeshCentral bestätigt${r.errors.length ? ` — ${r.errors[0].slice(0, 200)}` : ""}`,
+      actor: currentUser(req),
+    });
+    res.json(r);
   });
 
   // Sitzung öffnen: prüft Recht und Richtlinie, protokolliert, liefert die Adresse zum Öffnen.

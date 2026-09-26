@@ -84,8 +84,14 @@ if (!enabled) {
       /nicht erreichbar/);
     const after = (await db.pool.query(`SELECT count(*)::int AS n FROM rmm_remote_grants WHERE revoked_at IS NULL`)).rows[0].n;
     assert.equal(after, before);
-    const failed = (await db.pool.query(`SELECT revoke_reason FROM rmm_remote_grants WHERE mesh_user = 'user//t-bbbbbbbbbbbb'`)).rows;
-    assert.deepEqual(failed.map((r) => r.revoke_reason), ["fehler"]);
+    const failed = (await db.pool.query(`SELECT revoke_reason, mesh_synced FROM rmm_remote_grants WHERE mesh_user = 'user//t-bbbbbbbbbbbb'`)).rows;
+    assert.deepEqual(failed.map((r) => [r.revoke_reason, r.mesh_synced]), [["fehler", false]], "Rücksetzen in MeshCentral steht noch aus");
+    // Der Aufräumlauf setzt die Rechte in MeshCentral zurück, sobald es wieder antwortet.
+    const mesh = fakeMesh();
+    const r = await meshUsers.cleanup(db.pool, mesh, { directory: null });
+    assert.ok(r.retried >= 1);
+    assert.ok(mesh.ops.some((o) => o[0] === "rights" && o[1] === "user//t-bbbbbbbbbbbb" && o[3] === 0));
+    assert.equal((await db.pool.query(`SELECT bool_and(mesh_synced) AS ok FROM rmm_remote_grants WHERE mesh_user = 'user//t-bbbbbbbbbbbb'`)).rows[0].ok, true);
   });
 
   test("Ohne Authentik-UID oder ohne Mesh-Knoten kein Recht", async () => {
@@ -155,4 +161,54 @@ if (!enabled) {
     assert.equal(u.deleted_at, null);
     assert.equal(mesh.ops[0][0], "ensureUser");
   });
+
+  test("Zeitüberschreitung beim Öffnen: Recht entzogen und in MeshCentral sofort zurückgesetzt", async () => {
+    const ops = [];
+    let calls = 0;
+    const flaky = {
+      async withSession(fn) {
+        calls++;
+        return fn({
+          async ensureUser() {},
+          async setDeviceRights(u, n, r) { ops.push([u, n, r]); if (calls === 1) throw new Error("MeshCentral antwortet nicht auf „adddeviceuser“."); },
+          endDesktop() {},
+        });
+      },
+    };
+    const DAVE = { uid: "dddddddddddd4444", username: "dave", email: "dave@example.test", name: "Dave" };
+    await assert.rejects(meshUsers.openGrant(db.pool, flaky, { identity: DAVE, agent: agentB, mode: "desktop", sessionId: await session(agentB, DAVE, "desktop") }), /antwortet nicht/);
+    assert.deepEqual(ops.at(-1), ["user//t-dddddddddddd", "node//bbbb", 0], "zweiter Kanal setzt die Rechte auf 0");
+    const g = (await db.pool.query(`SELECT revoked_at, mesh_synced FROM rmm_remote_grants WHERE mesh_user = 'user//t-dddddddddddd'`)).rows[0];
+    assert.ok(g.revoked_at);
+    assert.equal(g.mesh_synced, true);
+  });
+
+  test("Entziehen, während MeshCentral schweigt: bleibt „ausstehend“, Sitzung offen, bis der Aufräumlauf es bestätigt", async () => {
+    const ERIN = { uid: "eeeeeeeeeeee5555", username: "erin", email: "erin@example.test", name: "Erin" };
+    const sid = await session(agentA, ERIN, "files");
+    await meshUsers.openGrant(db.pool, fakeMesh(), { identity: ERIN, agent: agentA, mode: "files", sessionId: sid });
+    const r = await meshUsers.revokeGrants(db.pool, fakeMesh({ fail: true }), { filter: { meshUser: "user//t-eeeeeeeeeeee" }, reason: "entzogen", endSessions: true });
+    assert.equal(r.requested, 1);
+    assert.equal(r.revoked, 0, "nicht bestätigt → nicht als entzogen gezählt");
+    assert.ok(r.errors.length);
+    const live = (await db.pool.query(`SELECT count(*)::int AS n FROM rmm_remote_grants g WHERE mesh_user = 'user//t-eeeeeeeeeeee' AND ${meshUsers.LIVE_SQL}`)).rows[0].n;
+    assert.equal(live, 1, "gilt weiter als möglicherweise offen");
+    assert.equal((await db.pool.query(`SELECT closed_at FROM rmm_remote_sessions WHERE id = $1`, [sid])).rows[0].closed_at, null);
+    await meshUsers.cleanup(db.pool, fakeMesh(), { directory: null });
+    assert.equal((await db.pool.query(`SELECT count(*)::int AS n FROM rmm_remote_grants g WHERE mesh_user = 'user//t-eeeeeeeeeeee' AND ${meshUsers.LIVE_SQL}`)).rows[0].n, 0);
+    assert.ok((await db.pool.query(`SELECT closed_at FROM rmm_remote_sessions WHERE id = $1`, [sid])).rows[0].closed_at);
+  });
+
+  test("Von Hand je Gerät entziehen (nodeId): nur dieser Knoten", async () => {
+    const FRED = { uid: "ffffffffffff6666", username: "fred", email: "fred@example.test", name: "Fred" };
+    await meshUsers.openGrant(db.pool, fakeMesh(), { identity: FRED, agent: agentA, mode: "desktop", sessionId: await session(agentA, FRED, "desktop") });
+    await meshUsers.openGrant(db.pool, fakeMesh(), { identity: FRED, agent: agentB, mode: "desktop", sessionId: await session(agentB, FRED, "desktop") });
+    const mesh = fakeMesh();
+    const r = await meshUsers.revokeGrants(db.pool, mesh, { filter: { nodeId: "node//aaaa" }, reason: "entzogen", endSessions: true });
+    assert.ok(r.revoked >= 1);
+    assert.ok(mesh.ops.every((o) => o[0] === "endDesktop" || o[2] === "node//aaaa"));
+    const stillB = (await db.pool.query(`SELECT count(*)::int AS n FROM rmm_remote_grants WHERE mesh_user = 'user//t-ffffffffffff' AND node_id = 'node//bbbb' AND revoked_at IS NULL`)).rows[0].n;
+    assert.equal(stillB, 1);
+  });
+
 }

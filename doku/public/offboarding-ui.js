@@ -75,7 +75,7 @@ async function renderOffboarding(query) {
       <p>${remoteOpen ? obBadge("warn", `${d.remote.grants.length} gültige Rechte, ${d.remote.openSessions} offene Sitzungen`) : obBadge("ok", "keine offenen Rechte")}
         ${liveMesh.length ? `<span class="muted">MeshCentral-Konto ${escapeHtml(liveMesh.map((u) => u.meshUser).join(", "))}</span>` : ""}</p>
       ${obTable("grants", "Gültige Fernsteuerungs-Rechte", ["Gerät", "Kunde", "Modus", "seit", "bis"], d.remote.grants.map((g) => ({
-        id: g.id, cells: [escapeHtml(g.hostname || "—"), escapeHtml(g.customer || "—"), escapeHtml(g.mode), escapeHtml(obDate(g.granted_at)), escapeHtml(obDate(g.expires_at))],
+        id: g.id, cells: [escapeHtml(g.hostname || "—"), escapeHtml(g.customer || "—"), escapeHtml(g.mode), escapeHtml(obDate(g.granted_at)), g.revoke_pending ? obBadge("warn", "Entzug noch nicht bestätigt") : escapeHtml(obDate(g.expires_at))],
       })), { selectable: false })}
       ${remoteOpen ? `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-danger" id="ob-revoke">Alles entziehen und Konto löschen</button></div>` : ""}
     </section>
@@ -142,8 +142,8 @@ async function renderOffboarding(query) {
     if (!(await stackDialog.confirm(`Alle Fernsteuerungs-Rechte von ${who} entziehen, offene Desktop-Sitzungen trennen und das MeshCentral-Konto löschen?`, { title: "Fernsteuerung entziehen", confirmLabel: "Entziehen", danger: true }))) return;
     run(async () => {
       const r = await api("/api/offboarding/revoke-remote", { method: "POST", body: body({}) });
-      const failed = r.results.filter((x) => !x.deleted);
-      if (failed.length) stackDialog.warn(`MeshCentral nicht erreicht: ${failed.map((x) => x.error).join("; ")} — der Aufräumlauf versucht es alle 5 Minuten wieder.`);
+      const failed = r.results.filter((x) => !x.deleted || x.error);
+      if (failed.length) stackDialog.warn(`MeshCentral hat noch nicht alles bestätigt: ${failed.map((x) => x.error).filter(Boolean).join("; ") || "keine Antwort"} — der Aufräumlauf versucht es beim nächsten Lauf (spätestens in 5 Minuten) wieder.`);
       return `${r.results.filter((x) => x.deleted).length} Konto gelöscht, ${r.closedSessions} Sitzungen geschlossen.`;
     });
   });

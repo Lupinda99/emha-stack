@@ -158,9 +158,10 @@ function register(app, {
     const derived = meshUserFor(p.uid);
     if (derived && !names.includes(derived)) names.push(derived);
     const grants = names.length ? (await pool.query(
-      `SELECT g.id, g.mode, g.granted_at, g.expires_at, g.mesh_user, a.hostname, c.name AS customer
+      `SELECT g.id, g.mode, g.granted_at, g.expires_at, g.mesh_user, a.hostname, c.name AS customer,
+              (g.revoked_at IS NOT NULL) AS revoke_pending
          FROM rmm_remote_grants g LEFT JOIN rmm_agents a ON a.id = g.agent_id LEFT JOIN customers c ON c.id = a.customer_id
-        WHERE g.mesh_user = ANY($1) AND g.revoked_at IS NULL AND g.expires_at > now()
+        WHERE g.mesh_user = ANY($1) AND ${meshUsers.LIVE_SQL || "(g.revoked_at IS NULL AND g.expires_at > now())"}
         ORDER BY g.granted_at DESC`, [names])).rows : [];
     const openSessions = (await pool.query(
       `SELECT count(*)::int AS n FROM rmm_remote_sessions WHERE closed_at IS NULL AND (lower(opened_by) = ANY($1) OR mesh_user = ANY($2))`,

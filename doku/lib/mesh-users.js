@@ -6,11 +6,19 @@
 //     den gewählten Modus und nur GRANT_MINUTES lang (rmm_remote_grants). Das Login-Token nennt
 //     diesen Benutzer — in MeshCentral steht jede Sitzung, jede Aufzeichnung und jedes Ereignis
 //     unter dem Namen des Menschen, der sie geöffnet hat.
-//   - Aufräumlauf (alle 5 Minuten, cleanup()): abgelaufene Rechte zurücknehmen; Konten
-//     deaktivierter oder gelöschter Authentik-Nutzer löschen; Konten ohne Nutzung seit
-//     IDLE_DAYS löschen (sie entstehen beim nächsten Sitzungsstart neu).
-//   - Offboarding (offboarding-routes.js): alle Rechte sofort entziehen, offene Desktop-Sitzungen
-//     trennen, Konto löschen.
+//   - Aufräumlauf (beim Start und alle 5 Minuten, cleanup()): abgelaufene Rechte zurücknehmen,
+//     alles nachziehen, was MeshCentral noch nicht bestätigt hat; Konten deaktivierter oder
+//     gelöschter Authentik-Nutzer löschen; Konten ohne Nutzung seit IDLE_DAYS löschen (sie
+//     entstehen beim nächsten Sitzungsstart neu).
+//   - Von Hand (POST /api/agents/:id/remote/revoke, nur Admins) und beim Offboarding
+//     (offboarding-routes.js): Rechte sofort entziehen, offene Desktop-Sitzungen trennen, beim
+//     Offboarding zusätzlich das Konto löschen.
+//
+// Zustand je Recht (Review 2026-09-26): `revoked_at` ist der WUNSCH (entziehen), `mesh_synced`
+// sagt, ob MeshCentral den aktuellen Stand bestätigt hat. Als entzogen gilt ein Recht erst mit
+// beidem; bis dahin zählt es in Übersicht und Sitzungen als „noch offen" und der Aufräumlauf
+// setzt es erneut, bis MeshCentral antwortet. Scheitert das Öffnen (Fehler, Zeitüberschreitung),
+// wird das Recht sofort als Wunsch entzogen und die Rechte in MeshCentral zurückgesetzt.
 //
 // Laufende Sitzungen bei Ablauf: das Recht wird entzogen (kein neuer Verbindungsaufbau), eine
 // schon offene Verbindung trennt der Ablauf NICHT — sonst bräche eine lange Arbeit nach zwei
@@ -22,6 +30,10 @@ const { rightsFor, meshUserFor } = require("./mesh-control");
 const GRANT_MINUTES = Math.min(Math.max(Number(process.env.REMOTE_GRANT_MINUTES) || 120, 10), 720);
 const IDLE_DAYS = 30;
 const CLEANUP_LOCK = 450451; // pg_try_advisory_lock-Schlüssel des Aufräumlaufs
+
+// Ein Recht, das in MeshCentral (noch) gelten kann: gewünscht und gültig, oder entzogen, aber
+// von MeshCentral noch nicht bestätigt.
+const LIVE_SQL = `((g.revoked_at IS NULL AND g.expires_at > now()) OR NOT g.mesh_synced)`;
 
 class GrantError extends Error {
   constructor(message, status = 409) {
@@ -41,6 +53,7 @@ function identityOf(req, headerUtf8) {
   };
 }
 
+// Gewünschte Modi je (Benutzer, Knoten): gültig und nicht entzogen.
 async function activeModes(db, meshUser, nodeId) {
   const { rows } = await db.query(
     `SELECT DISTINCT mode FROM rmm_remote_grants
@@ -66,9 +79,52 @@ async function rememberUser(db, meshUser, identity) {
   if (!rows[0]) throw new GrantError("Für diesen Nutzer lässt sich kein eigener MeshCentral-Benutzer anlegen (Kennung belegt).", 409);
 }
 
+// Den Soll-Stand eines (Benutzer, Knoten)-Paars in MeshCentral setzen und — nur bei bestätigtem
+// Erfolg — die betroffenen Rechte als abgeglichen markieren. `c` ist eine offene Steuerkanal-
+// Sitzung. Wirft bei Fehler (Aufrufer sammelt).
+async function syncPair(db, c, meshUser, nodeId, { endSessions = false } = {}) {
+  const { rows } = await db.query(
+    `SELECT g.id, g.mode, (g.revoked_at IS NULL AND g.expires_at > now()) AS wanted FROM rmm_remote_grants g
+      WHERE g.mesh_user = $1 AND g.node_id = $2 AND ${LIVE_SQL}`, [meshUser, nodeId]);
+  const modes = [...new Set(rows.filter((r) => r.wanted).map((r) => r.mode))];
+  if (endSessions && !modes.includes("desktop")) c.endDesktop(meshUser, nodeId);
+  await c.setDeviceRights(meshUser, nodeId, rightsFor(modes));
+  if (rows.length) await db.query(`UPDATE rmm_remote_grants SET mesh_synced = true WHERE id = ANY($1::bigint[])`, [rows.map((r) => r.id)]);
+  return modes;
+}
+
+// Alle Paare abgleichen, zu denen es Unbestätigtes gibt (optional eingeschränkt). Rückgabe: Fehler.
+async function syncPending(db, mesh, { meshUser = null, nodeId = null, pairs = null, endSessions = false } = {}) {
+  let list = pairs;
+  if (!list) {
+    list = (await db.query(
+      `SELECT DISTINCT mesh_user, node_id FROM rmm_remote_grants g
+        WHERE NOT g.mesh_synced AND ($1::text IS NULL OR mesh_user = $1) AND ($2::text IS NULL OR node_id = $2)`,
+      [meshUser, nodeId])).rows.map((r) => ({ meshUser: r.mesh_user, nodeId: r.node_id }));
+  }
+  const errors = [];
+  if (!list.length) return errors;
+  try {
+    await mesh.withSession(async (c) => {
+      for (const p of list) {
+        try {
+          await syncPair(db, c, p.meshUser, p.nodeId, { endSessions });
+        } catch (err) {
+          errors.push(`${p.meshUser} @ ${p.nodeId}: ${err.message}`);
+        }
+      }
+    });
+  } catch (err) {
+    errors.push(err.message);
+  }
+  if (errors.length) console.error("Fernsteuerung: MeshCentral nicht abgeglichen —", errors.slice(0, 3).join("; "));
+  return errors;
+}
+
 // Sitzungsstart: Konto sicherstellen, Recht eintragen, MeshCentral die Vereinigung der gültigen
-// Modi setzen. Rückgabe: mesh_user. Scheitert MeshCentral, wird das Recht sofort wieder als
-// entzogen markiert und der Fehler weitergereicht — nie Rückfall auf das Dienstkonto.
+// Modi setzen. Rückgabe: mesh_user. Scheitert MeshCentral (auch Zeitüberschreitung — dann weiß
+// niemand, ob das Recht dort ankam), wird das Recht sofort entzogen, MeshCentral zurückgesetzt
+// (bzw. vom Aufräumlauf nachgezogen) und der Fehler weitergereicht — nie Rückfall aufs Dienstkonto.
 async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor }) {
   const meshUser = meshUserFor(identity && identity.uid);
   if (!meshUser) throw new GrantError("Keine Authentik-Kennung in der Anfrage — die Fernsteuerung braucht eine SSO-Anmeldung.", 403);
@@ -80,73 +136,67 @@ async function openGrant(db, mesh, { identity, agent, mode, sessionId, actor }) 
     [sessionId || null, agent.id, meshUser, agent.mesh_node_id, mode, actor || "", GRANT_MINUTES]
   )).rows[0];
   try {
-    const modes = await activeModes(db, meshUser, agent.mesh_node_id);
     await mesh.withSession(async (c) => {
       await c.ensureUser(meshUser, identity.name || identity.username || identity.email);
-      await c.setDeviceRights(meshUser, agent.mesh_node_id, rightsFor(modes));
+      await syncPair(db, c, meshUser, agent.mesh_node_id);
     });
   } catch (err) {
+    console.error(`Fernsteuerung: Recht für ${meshUser} auf ${agent.mesh_node_id} nicht gesetzt —`, err.message);
     await db.query(
-      `UPDATE rmm_remote_grants SET revoked_at = now(), revoke_reason = 'fehler' WHERE id = $1`, [grant.id]
+      `UPDATE rmm_remote_grants SET revoked_at = now(), revoke_reason = 'fehler', mesh_synced = false WHERE id = $1`, [grant.id]
     ).catch(() => {});
+    await syncPending(db, mesh, { pairs: [{ meshUser, nodeId: agent.mesh_node_id }] }).catch(() => {});
     throw err;
   }
   return { meshUser, grantId: grant.id, expiresAt: grant.expires_at };
 }
 
-// Rechte zurücknehmen. `filter`: { meshUser } | { grantIds } | { expired: true }.
-// Je (Benutzer, Knoten) bekommt MeshCentral die Vereinigung der Modi, die danach noch gelten
-// (oder 0 = Verknüpfung weg). endSessions: offene Desktop-Betrachter trennen.
+// Rechte zurücknehmen. `filter`: { meshUser } | { nodeId } | { grantIds } | { expired: true }.
+// Der Wunsch steht sofort in der Datenbank; als entzogen gilt er erst, wenn MeshCentral den neuen
+// Stand bestätigt (mesh_synced). endSessions: offene Desktop-Betrachter trennen.
 async function revokeGrants(db, mesh, { filter, reason, actor = "", endSessions = false }) {
   let where;
   let params;
   if (filter && filter.meshUser) { where = "mesh_user = $1"; params = [filter.meshUser]; }
+  else if (filter && filter.nodeId) { where = "node_id = $1"; params = [filter.nodeId]; }
   else if (filter && Array.isArray(filter.grantIds)) { where = "id = ANY($1::bigint[])"; params = [filter.grantIds]; }
   else if (filter && filter.expired) { where = "expires_at <= now()"; params = []; }
   else throw new Error("revokeGrants: Filter fehlt");
   const { rows } = await db.query(
-    `UPDATE rmm_remote_grants SET revoked_at = now(), revoked_by = $${params.length + 1}, revoke_reason = $${params.length + 2}
+    `UPDATE rmm_remote_grants SET revoked_at = now(), revoked_by = $${params.length + 1}, revoke_reason = $${params.length + 2}, mesh_synced = false
       WHERE revoked_at IS NULL AND ${where}
-      RETURNING id, session_id, mesh_user, node_id, mode`,
+      RETURNING id, session_id, mesh_user, node_id`,
     [...params, actor, reason]
   );
-  if (!rows.length) return { revoked: 0, pairs: 0 };
   const pairs = new Map();
   for (const r of rows) pairs.set(`${r.mesh_user}\n${r.node_id}`, { meshUser: r.mesh_user, nodeId: r.node_id });
-  const errors = [];
-  try {
-    await mesh.withSession(async (c) => {
-      for (const p of pairs.values()) {
-        try {
-          const modes = await activeModes(db, p.meshUser, p.nodeId);
-          if (endSessions && !modes.includes("desktop")) c.endDesktop(p.meshUser, p.nodeId);
-          await c.setDeviceRights(p.meshUser, p.nodeId, rightsFor(modes));
-        } catch (err) {
-          errors.push(err.message);
-        }
-      }
-    });
-  } catch (err) {
-    errors.push(err.message);
+  // Auch früher Unbestätigtes desselben Filters gleich mit nachziehen.
+  if (filter.meshUser || filter.nodeId) {
+    const more = (await db.query(
+      `SELECT DISTINCT mesh_user, node_id FROM rmm_remote_grants WHERE NOT mesh_synced AND ${where}`, params)).rows;
+    for (const r of more) pairs.set(`${r.mesh_user}\n${r.node_id}`, { meshUser: r.mesh_user, nodeId: r.node_id });
   }
+  const errors = pairs.size ? await syncPending(db, mesh, { pairs: [...pairs.values()], endSessions }) : [];
   await closeSessionsWithoutGrants(db, rows.map((r) => r.session_id).filter(Boolean));
-  return { revoked: rows.length, pairs: pairs.size, errors };
+  const confirmed = rows.length ? (await db.query(
+    `SELECT count(*)::int AS n FROM rmm_remote_grants WHERE id = ANY($1::bigint[]) AND mesh_synced`, [rows.map((r) => r.id)])).rows[0].n : 0;
+  return { revoked: confirmed, requested: rows.length, pairs: pairs.size, errors };
 }
 
-// Eine Sitzung gilt als beendet, sobald keins ihrer Rechte mehr gilt.
-async function closeSessionsWithoutGrants(db, sessionIds) {
-  if (!sessionIds.length) return;
+// Eine Sitzung gilt als beendet, sobald keins ihrer Rechte mehr (möglicherweise) gilt.
+async function closeSessionsWithoutGrants(db, sessionIds = null) {
   await db.query(
     `UPDATE rmm_remote_sessions s SET closed_at = now()
-      WHERE s.id = ANY($1::bigint[]) AND s.closed_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM rmm_remote_grants g WHERE g.session_id = s.id AND g.revoked_at IS NULL AND g.expires_at > now())`,
-    [[...new Set(sessionIds)]]
+      WHERE s.closed_at IS NULL AND ($1::bigint[] IS NULL OR s.id = ANY($1::bigint[]))
+        AND EXISTS (SELECT 1 FROM rmm_remote_grants g WHERE g.session_id = s.id)
+        AND NOT EXISTS (SELECT 1 FROM rmm_remote_grants g WHERE g.session_id = s.id AND ${LIVE_SQL})`,
+    [sessionIds ? [...new Set(sessionIds)] : null]
   );
 }
 
 // Konto ganz entfernen: erst Rechte + Desktop-Sitzungen, dann der Benutzer selbst (MeshCentral
-// trennt dabei seine Web-Sitzungen). Bleibt MeshCentral stumm, bleibt deleted_at leer und der
-// Aufräumlauf versucht es wieder.
+// entfernt dabei alle Geräte-Verknüpfungen und trennt seine Web-Sitzungen). Bleibt MeshCentral
+// stumm, bleibt deleted_at leer und der Aufräumlauf versucht es wieder.
 async function deleteMeshUser(db, mesh, { meshUser, reason, actor = "" }) {
   const revoked = await revokeGrants(db, mesh, { filter: { meshUser }, reason, actor, endSessions: true });
   let deleted = false;
@@ -158,8 +208,10 @@ async function deleteMeshUser(db, mesh, { meshUser, reason, actor = "" }) {
     deleted = true;
   } catch (err) {
     error = err.message;
+    console.error(`Fernsteuerung: MeshCentral-Benutzer ${meshUser} nicht gelöscht —`, err.message);
   }
   if (deleted) {
+    await db.query(`UPDATE rmm_remote_grants SET mesh_synced = true WHERE mesh_user = $1 AND revoked_at IS NOT NULL`, [meshUser]);
     await db.query(
       `UPDATE rmm_mesh_users SET deleted_at = now(), deleted_by = $2, deleted_reason = $3 WHERE mesh_user = $1`,
       [meshUser, actor, reason]
@@ -182,18 +234,26 @@ async function usersFor(db, { uid, username, email }) {
   return rows;
 }
 
-// Aufräumlauf. `directory`: null (settings nicht erreichbar → nur Ablauf und Leerlauf) oder
-// Liste {uid, active} aus settings (GET /api/internal/users).
+// Aufräumlauf. `directory`: null (settings nicht erreichbar → nur Ablauf, Nachziehen, Leerlauf)
+// oder Liste {uid, active} aus settings (GET /api/internal/users).
 async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
   const client = await pool.connect();
-  const out = { expired: 0, deleted: [] };
+  const out = { expired: 0, retried: 0, errors: [], deleted: [] };
   try {
     const got = (await client.query(`SELECT pg_try_advisory_lock($1) AS ok`, [CLEANUP_LOCK])).rows[0].ok;
     if (!got) return out;
     try {
-      out.expired = (await revokeGrants(client, mesh, { filter: { expired: true }, reason: "abgelaufen", actor: "Aufräumlauf" })).revoked;
+      const exp = await revokeGrants(client, mesh, { filter: { expired: true }, reason: "abgelaufen", actor: "Aufräumlauf" });
+      out.expired = exp.revoked;
+      // Alles, was MeshCentral noch nicht bestätigt hat (frühere Fehler, Zeitüberschreitungen).
+      const pending = (await client.query(`SELECT count(DISTINCT (mesh_user, node_id))::int AS n FROM rmm_remote_grants WHERE NOT mesh_synced`)).rows[0].n;
+      if (pending) {
+        out.retried = pending;
+        out.errors.push(...await syncPending(client, mesh));
+        await closeSessionsWithoutGrants(client);
+      }
       const { rows: users } = await client.query(
-        `SELECT u.*, EXISTS (SELECT 1 FROM rmm_remote_grants g WHERE g.mesh_user = u.mesh_user AND g.revoked_at IS NULL) AS busy
+        `SELECT u.*, EXISTS (SELECT 1 FROM rmm_remote_grants g WHERE g.mesh_user = u.mesh_user AND ${LIVE_SQL}) AS busy
            FROM rmm_mesh_users u WHERE u.deleted_at IS NULL`
       );
       const byUid = directory ? new Map(directory.filter((d) => d && d.uid).map((d) => [String(d.uid), d])) : null;
@@ -216,6 +276,8 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
               actor: "Aufräumlauf",
             }).catch(() => {});
           }
+        } else if (r.error) {
+          out.errors.push(r.error);
         }
       }
     } finally {
@@ -228,6 +290,6 @@ async function cleanup(pool, mesh, { directory = null, logAudit = null } = {}) {
 }
 
 module.exports = {
-  identityOf, openGrant, revokeGrants, deleteMeshUser, usersFor, cleanup, activeModes,
-  GrantError, GRANT_MINUTES, IDLE_DAYS,
+  identityOf, openGrant, revokeGrants, deleteMeshUser, usersFor, cleanup, activeModes, syncPending,
+  GrantError, GRANT_MINUTES, IDLE_DAYS, LIVE_SQL,
 };

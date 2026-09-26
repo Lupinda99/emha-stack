@@ -126,11 +126,19 @@ function createClient({
       closed = true;
       failAll(new MeshError(closeReason ? `MeshCentral hat den Steuerkanal beendet (${closeReason}).` : "MeshCentral hat den Steuerkanal beendet.", closeReason ? "auth" : "closed"));
     });
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new MeshError("MeshCentral antwortet nicht (Zeitüberschreitung).", "timeout")), timeoutMs);
-      ws.addEventListener("open", () => { clearTimeout(timer); resolve(); });
-      ws.addEventListener("error", () => { clearTimeout(timer); reject(new MeshError("MeshCentral ist nicht erreichbar.", "unreachable")); });
-    });
+    // Scheitert der Aufbau (Fehler, Zeitüberschreitung), den Socket sofort schließen — sonst hinge
+    // ein halb offener Kanal bis zum Betriebssystem-Timeout (Review 2026-09-26).
+    const abandon = () => { closed = true; try { ws.close(); } catch { /* schon zu */ } };
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new MeshError("MeshCentral antwortet nicht (Zeitüberschreitung).", "timeout")), timeoutMs);
+        ws.addEventListener("open", () => { clearTimeout(timer); resolve(); });
+        ws.addEventListener("error", () => { clearTimeout(timer); reject(new MeshError("MeshCentral ist nicht erreichbar.", "unreachable")); });
+      });
+    } catch (err) {
+      abandon();
+      throw err;
+    }
 
     const send = (cmd) => {
       if (closed) throw new MeshError("MeshCentral hat den Steuerkanal beendet.", "closed");

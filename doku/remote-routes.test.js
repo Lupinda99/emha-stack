@@ -89,7 +89,7 @@ test("forwardedPath schneidet die Query (mit dem Token) ab", () => {
 
 // ---- Routen mit Attrappen ----------------------------------------------------------------------
 
-function harness({ perms = [], agent = null, grantError = null } = {}) {
+function harness({ perms = [], agent = null, grantError = null, admin = false } = {}) {
   const routes = {};
   const app = {
     get: (p, h) => { routes[`GET ${p}`] = h; },
@@ -111,6 +111,7 @@ function harness({ perms = [], agent = null, grantError = null } = {}) {
   const meshUsers = {
     identityOf: realUsers.identityOf,
     GRANT_MINUTES: realUsers.GRANT_MINUTES,
+    async revokeGrants(_pool, _mesh, args) { grants.push({ revoke: args }); return { revoked: 1, requested: 1, pairs: 1, errors: [] }; },
     async openGrant(_pool, _mesh, args) {
       grants.push(args);
       if (grantError) throw grantError;
@@ -125,7 +126,7 @@ function harness({ perms = [], agent = null, grantError = null } = {}) {
   };
   const logAudit = async (_pool, entry) => { audits.push(entry); };
   const currentUser = (req) => req.header("X-Authentik-Email") || "unbekannt";
-  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, mesh: {}, meshUsers });
+  remote.register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, isAdminReq: () => admin, mesh: {}, meshUsers });
   return { routes, queries, audits, grants };
 }
 
@@ -252,4 +253,16 @@ test("Sitzung: MeshCentral scheitert → 502, Sitzung geschlossen, Fehler im Ver
   assert.ok(h.queries.some((q) => /UPDATE rmm_remote_sessions SET closed_at/.test(q.sql) && q.params[0] === 55));
   assert.equal(h.audits.length, 1);
   assert.equal(h.audits[0].result, "error");
+});
+
+test("Rechte jetzt entziehen: nur Admins, je Gerät, trennt Desktop, steht im Verlauf", async () => {
+  const no = harness({ perms: ["rmm.remote.desktop"], agent: AGENT });
+  assert.equal((await call(no.routes["POST /api/agents/:id/remote/revoke"], { headers: TECH, params: { id: "7" } })).statusCode, 403);
+  assert.equal(no.grants.length, 0);
+  const h = harness({ agent: AGENT, admin: true });
+  const res = await call(h.routes["POST /api/agents/:id/remote/revoke"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(h.grants[0].revoke.filter, { nodeId: AGENT.mesh_node_id });
+  assert.equal(h.grants[0].revoke.endSessions, true);
+  assert.equal(h.audits[0].action, "remote-revoke");
 });

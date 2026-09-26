@@ -126,8 +126,16 @@ test("Steuerkanal: abgelehnte Anmeldung, nicht erreichbar, keine Antwort", async
   const noauth = mc.createClient({ url: "ws://x/control.ashx", key: KEY, WebSocketImpl: fakeWs({ rejectAuth: true, respond: () => null }).FakeWs });
   await assert.rejects(noauth.withSession((c) => c.ensureUser("user//t-0123456789ab")), /abgelehnt|beendet/);
 
-  const down = mc.createClient({ url: "ws://x/control.ashx", key: KEY, WebSocketImpl: fakeWs({ openFails: true }).FakeWs });
+  const downWs = fakeWs({ openFails: true });
+  const down = mc.createClient({ url: "ws://x/control.ashx", key: KEY, WebSocketImpl: downWs.FakeWs });
   await assert.rejects(down.withSession(async () => {}), /nicht erreichbar/);
+  assert.equal(downWs.sockets[0].closed, true, "Socket nach Fehler sofort zu");
+
+  // Öffnet nie: Zeitüberschreitung, Socket wird geschlossen.
+  class NeverOpens { constructor() { this.closed = false; NeverOpens.last = this; } addEventListener() {} send() {} close() { this.closed = true; } }
+  const hang = mc.createClient({ url: "ws://x/control.ashx", key: KEY, timeoutMs: 30, WebSocketImpl: NeverOpens });
+  await assert.rejects(hang.withSession(async () => {}), /Zeitüberschreitung/);
+  assert.equal(NeverOpens.last.closed, true, "Socket nach Zeitüberschreitung sofort zu");
 
   const mute = mc.createClient({ url: "ws://x/control.ashx", key: KEY, timeoutMs: 50, WebSocketImpl: fakeWs({ respond: () => null }).FakeWs });
   await assert.rejects(mute.withSession((c) => c.setDeviceRights("user//t-0123456789ab", "node//x", 8)), /antwortet nicht/);

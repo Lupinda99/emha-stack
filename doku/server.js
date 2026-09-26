@@ -4561,20 +4561,23 @@ const fileTransfers = require("./files-routes").register(app, {
 // Steuerkanal-Client für Sitzungsstart, Offboarding und den Aufräumlauf unten.
 const meshClient = require("./lib/mesh-control").createClient();
 const meshUsers = require("./lib/mesh-users");
-require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8, mesh: meshClient, meshUsers });
-// Alle 5 Minuten: abgelaufene Fernsteuerungs-Rechte zurücknehmen, MeshCentral-Konten deaktivierter
-// Authentik-Nutzer und lange unbenutzte löschen (lib/mesh-users.js; Advisory-Lock gegen doppelte
-// Läufe). Ohne eingerichtete Fernsteuerung läuft nichts.
-setInterval(async () => {
+require("./remote-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8, isAdminReq, mesh: meshClient, meshUsers });
+// Beim Start (nach den Migrationen, siehe app.listen unten) und dann alle 5 Minuten: abgelaufene
+// Fernsteuerungs-Rechte zurücknehmen, Unbestätigtes in MeshCentral nachziehen, MeshCentral-Konten
+// deaktivierter Authentik-Nutzer und lange unbenutzte löschen (lib/mesh-users.js; Advisory-Lock
+// gegen doppelte Läufe). Ohne eingerichtete Fernsteuerung läuft nichts.
+async function runMeshCleanup() {
   if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
   try {
     const directory = await require("./lib/settings-users").fetchUsers();
     const r = await meshUsers.cleanup(pool, meshClient, { directory, logAudit });
-    if (r.expired || r.deleted.length) console.log(`Fernsteuerung: ${r.expired} Rechte abgelaufen, ${r.deleted.length} MeshCentral-Konten gelöscht`);
+    if (r.expired || r.retried || r.deleted.length) console.log(`Fernsteuerung: ${r.expired} Rechte abgelaufen, ${r.retried} nachgezogen, ${r.deleted.length} MeshCentral-Konten gelöscht`);
+    if (r.errors.length) console.error(`Fernsteuerung: ${r.errors.length} Abgleich-Fehler, nächster Versuch in 5 Minuten`);
   } catch (err) {
     console.error("Fernsteuerung aufräumen:", err.message);
   }
-}, 5 * 60 * 1000).unref();
+}
+setInterval(runMeshCleanup, 5 * 60 * 1000).unref();
 require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
@@ -7613,6 +7616,9 @@ const PORT = process.env.PORT || 3000;
 initDb()
   .then(() => {
     app.listen(PORT, () => console.log(`doku listening on ${PORT}`));
+    // Fernsteuerung: erster Aufräumlauf gleich nach dem Start — Abgelaufenes und Unbestätigtes aus
+    // der Zeit vor einem Neustart soll nicht bis zu 5 Minuten in MeshCentral gelten.
+    runMeshCleanup();
   })
   .catch((err) => {
     console.error("DB init failed", err);
