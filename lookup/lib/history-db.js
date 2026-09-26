@@ -12,12 +12,16 @@
 // Der Altbestand aus history.json wird genau einmal übernommen (Merker `legacy_history_imported` in
 // `meta`). Die Datei bleibt UNVERÄNDERT liegen: sie ist die Sicherung, und ein Rückfall auf das
 // alte Image liest sie weiter (dann fehlen dort nur die Prüfungen seit der Umstellung).
+// L-10 (Tiefe-Audit T1): 30 Tage nach der erfolgreichen Übernahme wird die Sicherung gelöscht
+// (removeLegacyBackup) — sie enthielt Nutzer-E-Mails ohne jede Aufbewahrungsfrist. Endgültig
+// gelöschte Kunden verlieren ihren Verlauf sofort (purgeCustomers), nicht erst nach 180 Tagen.
 
 const fs = require("node:fs");
 const { DatabaseSync } = require("node:sqlite");
 
 const DAY_MS = 86400000;
 const DEFAULT_RETENTION_DAYS = 180;
+const LEGACY_BACKUP_DAYS = 30;
 
 const MIGRATIONS = [
   {
@@ -146,6 +150,31 @@ function createHistoryDb({ file, legacyFile = null, retentionDays = DEFAULT_RETE
     return { imported };
   }
 
+  // Sicherung history.json löschen, sobald die Übernahme mindestens `keepDays` zurückliegt. Ohne
+  // Übernahme-Merker (Übernahme nie gelungen, z. B. Datei unlesbar) bleibt die Datei liegen.
+  function removeLegacyBackup(keepDays = LEGACY_BACKUP_DAYS) {
+    if (!legacyFile) return { removed: false };
+    const marker = db.prepare("SELECT value FROM meta WHERE key = 'legacy_history_imported'").get();
+    if (!marker) return { removed: false };
+    const importedAt = Date.parse(marker.value);
+    if (!Number.isFinite(importedAt) || now() - importedAt < keepDays * DAY_MS) return { removed: false };
+    if (!fs.existsSync(legacyFile)) return { removed: false };
+    fs.unlinkSync(legacyFile);
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legacy_history_removed', ?)").run(new Date(now()).toISOString());
+    return { removed: true };
+  }
+
+  // Verlauf endgültig gelöschter Kunden entfernen (Kennungen aus customersProxy.purgedIds()).
+  function purgeCustomers(centralIds) {
+    const ids = [...new Set([...(centralIds || [])].map(String).filter(Boolean))];
+    let deleted = 0;
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      deleted += Number(db.prepare(`DELETE FROM history WHERE customer_central_id IN (${chunk.map(() => "?").join(",")})`).run(...chunk).changes);
+    }
+    return deleted;
+  }
+
   function prune() {
     const cutoff = new Date(now() - retentionDays * DAY_MS).toISOString();
     return Number(db.prepare("DELETE FROM history WHERE ts < ?").run(cutoff).changes);
@@ -185,6 +214,8 @@ function createHistoryDb({ file, legacyFile = null, retentionDays = DEFAULT_RETE
   return {
     db,
     importLegacy,
+    removeLegacyBackup,
+    purgeCustomers,
     prune,
     append(entry) {
       insertEntry(entry);
@@ -226,4 +257,4 @@ function createHistoryDb({ file, legacyFile = null, retentionDays = DEFAULT_RETE
   };
 }
 
-module.exports = { createHistoryDb, MIGRATIONS, migrate, DEFAULT_RETENTION_DAYS };
+module.exports = { createHistoryDb, MIGRATIONS, migrate, DEFAULT_RETENTION_DAYS, LEGACY_BACKUP_DAYS };

@@ -271,6 +271,22 @@ function createApp() {
     });
   });
 
+  // Abgleich mit lookup (L-9, Tiefe-Audit T1): lookup fragt für seine nach status übernommenen
+  // Watchlist-Einträge, ob die Monitore noch bestehen und aktiv sind. Fehlt eine Kennung in der
+  // Antwort, ist der Monitor gelöscht — lookup prüft dann wieder selbst. Höchstens 200 Kennungen.
+  app.get("/api/internal/monitors/states", requireConsoleSecret, (req, res) => {
+    const ids = [...new Set(String(req.query.ids || "")
+      .split(",")
+      .map((t) => Number(t.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0))]
+      .slice(0, 200);
+    if (ids.length === 0) return res.json({ items: [] });
+    const rows = db
+      .prepare(`SELECT id, name, active FROM monitors WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY id`)
+      .all(...ids);
+    res.json({ items: rows.map((r) => ({ id: r.id, name: r.name, active: r.active === 1 })) });
+  });
+
   // Der Fan-out der Operations Console. Ohne Kundenfilter — die Console filtert selbst (2.2).
   // `X-Console-Actor`/`X-Console-Groups` werden hier bewusst nicht ausgewertet: status zeigt
   // jedem angemeldeten Nutzer dieselbe Monitorlage, eine Sichtbarkeitsregel je Nutzer gibt es

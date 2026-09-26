@@ -34,6 +34,24 @@ function trashedIdsOf(rows) {
   return out;
 }
 
+// Kennungen, deren Endkunde im Kundenstamm ENDGÜLTIG gelöscht ist (`purgedAt`, Papierkorb-Frist
+// abgelaufen) — L-10: lookup entfernt dann Verlauf und Watchlist-Einträge dieser Kunden. Auch
+// Kennungen, die in einen inzwischen endgültig gelöschten Kunden zusammengeführt wurden.
+function purgedIdsOf(rows) {
+  const byId = new Map(rows.filter((c) => c && c.id).map((c) => [String(c.id), c]));
+  const out = new Set();
+  for (const id of byId.keys()) {
+    let cur = byId.get(id);
+    if (cur.purgedAt) {
+      out.add(id);
+      continue;
+    }
+    for (let hops = 0; cur && cur.mergedInto && hops < 20; hops++) cur = byId.get(String(cur.mergedInto));
+    if (cur && cur.purgedAt) out.add(id);
+  }
+  return out;
+}
+
 // Stand je Kundenkennung für Listen (2026-09-24): der Endkunde nach Zusammenführungen mit seinem
 // AKTUELLEN Namen (Datensätze tragen den Namen zum Anlagezeitpunkt als Freitext) und die Kennungen,
 // deren Endkunde den Status „inaktiv“ hat — deren Datensätze blenden Listen standardmäßig aus.
@@ -81,7 +99,7 @@ function createCustomersProxy({
       .filter((c) => c && c.id && c.name && !c.deletedAt && !c.mergedInto)
       .map((c) => ({ id: c.id, number: c.number || null, name: c.name, active: true }))
       .sort((a, b) => a.name.localeCompare(b.name, "de"));
-    return { data: { customers, available: true }, trashed: trashedIdsOf(rows), directory: directoryOf(rows) };
+    return { data: { customers, available: true }, trashed: trashedIdsOf(rows), purged: purgedIdsOf(rows), directory: directoryOf(rows) };
   }
 
   function warn(err) {
@@ -152,6 +170,12 @@ function createCustomersProxy({
       return cachedPart("trashed", () => new Set());
     },
 
+    // Endgültig gelöschte Kunden (purgedIdsOf oben), gleiche Cache-Regeln wie trashedIds() —
+    // leer, solange der Kundenstamm nie erreichbar war (dann wird nichts gelöscht).
+    async purgedIds() {
+      return cachedPart("purged", () => new Set());
+    },
+
     // Kundenstand für Listen (directoryOf oben), gleiche Cache-Regeln wie trashedIds().
     async directory() {
       return cachedPart("directory", () => EMPTY_DIRECTORY);
@@ -159,4 +183,4 @@ function createCustomersProxy({
   };
 }
 
-module.exports = { createCustomersProxy, trashedIdsOf, directoryOf };
+module.exports = { createCustomersProxy, trashedIdsOf, purgedIdsOf, directoryOf };

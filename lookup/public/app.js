@@ -483,13 +483,28 @@ function watchlistRowValue(e) {
 // Einträge inaktiver Kunden (Kundenstamm) standardmäßig ausgeblendet — bewusst flüchtig wie in doku,
 // ein Neuladen zeigt wieder nur aktive.
 // Übernahme in status (Paket F): verknüpft → Link auf den Monitor, sonst Knopf (Recht „lookup.nach-status“).
+// L-9: status meldet den Monitor als pausiert → Link bleibt, lookup prüft solange selbst; in status
+// gelöscht → Hinweis mit „Erneut übernehmen“ und „Hinweis ausblenden“ (statusLostHtml).
+function checkedByStatus(e) {
+  return Boolean(e.statusMonitorId && !e.statusInactiveSince);
+}
 function statusAction(e) {
   if (e.statusMonitorId) {
     const href = `${window.stack.url("status")}#/monitors?monitor=${encodeURIComponent(e.statusMonitorId)}`;
+    if (e.statusInactiveSince) {
+      return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener" title="Der Monitor ist in status pausiert — lookup prüft solange selbst">! In status pausiert</a>`;
+    }
     return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener">&#10003; In status überwacht</a>`;
   }
   if (!window.stackPerms || !window.stackPerms.can("lookup.nach-status")) return "";
-  return `<button type="button" class="btn btn-ghost wl-digest-btn wl-to-status" data-id="${e.id}" title="Als Monitor im Monitoring anlegen — mit Warnung per Mail/Teams">Dauerhaft überwachen</button>`;
+  const label = e.statusLost ? "Erneut nach status übernehmen" : "Dauerhaft überwachen";
+  return `<button type="button" class="btn btn-ghost wl-digest-btn wl-to-status" data-id="${e.id}" title="Als Monitor im Monitoring anlegen — mit Warnung per Mail/Teams">${label}</button>`;
+}
+function statusLostHtml(e) {
+  if (!e.statusLost) return "";
+  const when = new Date(e.statusLost.at).toLocaleDateString("de-DE");
+  return `<div class="callout callout-warn wl-status-lost"><span class="status-warn">! Monitor in status gelöscht</span> (festgestellt am ${escapeHtml(when)}) — lookup prüft diesen Eintrag wieder selbst.
+    <button type="button" class="btn btn-ghost btn-sm wl-status-dismiss" data-perm="lookup.watchlist" data-id="${e.id}">Hinweis ausblenden</button></div>`;
 }
 
 // Watchlist-Befund → Ticket (Paket alarm-ticket): Schalter je Eintrag und Rückverweis auf das
@@ -685,12 +700,12 @@ async function renderWatchlistTab() {
         <div class="wl-group-digest-result hidden" id="wl-group-digest-${gi}"></div>
         ${entries
           .map((e) => {
-            const value = e.statusMonitorId ? { cls: "muted", text: "Prüfung und Alarm in status" } : watchlistRowValue(e);
+            const value = checkedByStatus(e) ? { cls: "muted", text: "Prüfung und Alarm in status" } : watchlistRowValue(e);
             return `
           <div class="result-row wl-row">
             <span>${escapeHtml(e.host)} <span class="muted mono">(${escapeHtml(WATCHLIST_TYPE_LABELS[e.type] || WATCHLIST_TYPE_LABELS.ssl)})</span></span>
             <span class="${value.cls}">${escapeHtml(value.text)}</span>
-            <button type="button" class="btn-icon wl-recheck" data-perm="lookup.watchlist" data-id="${e.id}" title="Erneut prüfen"${e.statusMonitorId ? " hidden" : ""}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
+            <button type="button" class="btn-icon wl-recheck" data-perm="lookup.watchlist" data-id="${e.id}" title="Erneut prüfen"${checkedByStatus(e) ? " hidden" : ""}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
             <button type="button" class="btn-icon wl-remove" data-perm="lookup.watchlist" data-id="${e.id}" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
           </div>
           <div class="wl-digest-row">
@@ -699,6 +714,7 @@ async function renderWatchlistTab() {
             </button>
             ${statusAction(e)}
             ${e.statusMonitorId ? "" : ticketRuleHtml(e)}
+            ${statusLostHtml(e)}
             <div class="wl-digest-content hidden" id="wl-digest-${e.id}">
               ${digestHtml(e.digest, e.host, e.id)}
             </div>
@@ -740,6 +756,18 @@ async function renderWatchlistTab() {
             : `In status wurde der Monitor „${data.monitor.name}“ angelegt. Warnungen kommen ab jetzt über die Benachrichtigungen von status.`,
           { title: "Dauerhaft überwacht" }
         );
+        await loadList();
+      });
+    });
+    tableEl.querySelectorAll(".wl-status-dismiss").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        const res = await fetch(`/api/watchlist/${btn.dataset.id}/status-lost/dismiss`, { method: "POST" }).catch(() => null);
+        if (!res || !res.ok) {
+          btn.disabled = false;
+          window.stackDialog.error("Hinweis konnte nicht ausgeblendet werden");
+          return;
+        }
         await loadList();
       });
     });

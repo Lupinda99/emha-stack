@@ -52,7 +52,8 @@ test("Kunden im Papierkorb: Liste gefiltert, Direktaufruf 404, Läufe übersprin
 });
 
 test("L-1: übernommene Einträge prüft lookup nicht mehr selbst; Übernahme-Routen verdrahtet", () => {
-  assert.match(src, /return \(entry\) => isTrashed\(entry, trashed\) \|\| Boolean\(entry\.statusMonitorId\);/);
+  // L-9: pausierter Monitor in status → lookup prüft solange selbst (statusReconcile.checkedByStatus).
+  assert.match(src, /return \(entry\) => isTrashed\(entry, trashed\) \|\| statusReconcile\.checkedByStatus\(entry\);/);
   assert.match(src, /app\.post\("\/api\/watchlist\/to-status", async/);
   assert.match(src, /app\.post\("\/api\/status-monitors", async/);
   assert.match(src, /app\.post\("\/api\/status-monitors\/bulk", async/);

@@ -485,3 +485,28 @@ test("Deep-Link-Parser der Oberfläche akzeptiert keine reine Ziffernfolge mehr"
   assert.match(source, /new URLSearchParams\(location\.search\)/, "?customer= wird auch aus location.search gelesen");
   assert.match(source, /addEventListener\("stack:customer"/, "der Kundenwechsel der Shell setzt den Filter");
 });
+
+// --- Abgleich mit lookup (L-9): GET /api/internal/monitors/states -----------------------------
+
+test("GET /api/internal/monitors/states: nur mit Konsolen-Geheimnis, meldet aktiv/inaktiv, Gelöschte fehlen", async () => {
+  const aktivId = insertMonitor({ kind: "tls", name: "L9 aktiv", target: "l9-aktiv.test" });
+  const pausiertId = insertMonitor({ kind: "domain", name: "L9 pausiert", target: "l9-pausiert.test" });
+  db.prepare("UPDATE monitors SET active = 0 WHERE id = ?").run(pausiertId);
+  const geloeschtId = insertMonitor({ kind: "tls", name: "L9 gelöscht", target: "l9-weg.test" });
+  db.prepare("DELETE FROM monitors WHERE id = ?").run(geloeschtId);
+  const { app, server, base } = await listenApp();
+  try {
+    assert.equal((await callConsole(base, `/api/internal/monitors/states?ids=${aktivId}`, "app-secret")).status, 404);
+    const leer = await callConsole(base, "/api/internal/monitors/states?ids=abc,-1");
+    assert.deepEqual(leer.data, { items: [] });
+    const r = await callConsole(base, `/api/internal/monitors/states?ids=${aktivId},${pausiertId},${geloeschtId},${aktivId}`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.data.items, [
+      { id: Number(aktivId), name: "L9 aktiv", active: true },
+      { id: Number(pausiertId), name: "L9 pausiert", active: false },
+    ]);
+  } finally {
+    app.locals.sync?.stop();
+    server.close();
+  }
+});

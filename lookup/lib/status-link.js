@@ -55,7 +55,33 @@ function createStatusLink({ baseUrl = "http://status:3000", secret, timeoutMs = 
     }
     return out;
   }
-  return { createMonitor, createMany };
+  // L-9: Zustand der übernommenen Monitore (GET /api/internal/monitors/states, je Aufruf bis 200
+  // Kennungen). Liefert { ok: true, states: Map<id, { active, name }> } — eine fehlende Kennung
+  // heißt „in status gelöscht“. Bei jedem Fehler { ok: false }: dann ändert lookup NICHTS (ein
+  // nicht erreichbares status darf keine Übernahme zurücknehmen).
+  async function monitorStates(ids) {
+    if (!secret) return { ok: false, error: "status ist nicht angebunden" };
+    const unique = [...new Set((ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    const states = new Map();
+    for (let i = 0; i < unique.length; i += 200) {
+      const chunk = unique.slice(i, i + 200);
+      let data = null;
+      try {
+        const res = await fetch(`${baseUrl}/api/internal/monitors/states?ids=${chunk.join(",")}`, {
+          headers: { "X-Internal-Auth": secret, accept: "application/json" },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) return { ok: false, error: `status antwortet mit ${res.status}` };
+        data = await res.json();
+      } catch {
+        return { ok: false, error: "status ist nicht erreichbar" };
+      }
+      if (!data || !Array.isArray(data.items)) return { ok: false, error: "status antwortet unerwartet" };
+      for (const m of data.items) states.set(Number(m.id), { active: m.active !== false, name: String(m.name || "") });
+    }
+    return { ok: true, states };
+  }
+  return { createMonitor, createMany, monitorStates };
 }
 
 module.exports = { createStatusLink, TRANSFER_TYPES, MAX_BULK };
