@@ -2,7 +2,7 @@
 titel: Kunden
 teil: apps
 reihenfolge: 1
-kurz: Kundenliste, Kundenakte, Ansprechpartner, Cockpit, Zusatzfelder, Import und Export im zentralen Kundenstamm.
+kurz: Kundenliste mit Sortierung und Massenaktionen, Kundenakte, Ansprechpartner mit Rollen, Abrechnung, Änderungsprotokoll, Import und Export im zentralen Kundenstamm.
 ---
 
 [Kunden](app:customers) ist der zentrale Kundenstamm. Warum das die Mitte des ganzen Systems ist,
@@ -10,29 +10,88 @@ steht unter [So hängt alles zusammen](kapitel:zusammenhaenge).
 
 # Kundenliste
 
-Suche über Name, Kurzname, Nummer, Ort, E-Mail und Ansprechpartner. Filter nach Status (aktiv,
-inaktiv, Interessent) und Tag. Der Status steht immer als Wort in der Liste.
+Suche über Name, Kurzname, Nummer, Ort, E-Mail, Debitorennummer und Ansprechpartner. Filter nach
+Status (aktiv, inaktiv, Interessent), Tag und **Zuständig** („Mir zugewiesen“, „Ohne
+Zuständigen“). Der Status steht immer als Wort in der Liste.
+
+- **Sortieren**: Klick auf die Spaltenköpfe Nummer, Name, Ort oder Geändert, ein zweiter Klick
+  dreht die Richtung. Unten wählt man die Seite und wie viele Kunden je Seite erscheinen.
+- **Gespeicherte Filter**: „Filter speichern“ merkt sich Suche, Filter und Sortierung unter einem
+  Namen — nur für Sie, auf jedem Gerät. Über die Auswahl daneben wieder anwenden oder entfernen.
+- **Massenaktionen**: Kunden über das Kästchen vorn auswählen (auch seitenübergreifend, das Kästchen
+  im Kopf wählt die ganze Seite). Dann **Tag hinzufügen oder entfernen**, **Status setzen**,
+  **Zuständigen setzen** oder **in den Papierkorb** legen. Vor dem Ausführen kommt eine Rückfrage,
+  jede Änderung steht im Protokoll des jeweiligen Kunden.
 
 # Kundenakte
 
 | Bereich | Inhalt |
 |---|---|
-| Stammdaten | Name, Kurzname, Status, Branche, Website, E-Mail, Telefon, Anschrift, USt-ID, Logo |
-| Ansprechpartner | Funktion, E-Mail, Telefon, Mobil, Notiz; genau ein Hauptkontakt; Portalzugang |
+| Stammdaten | Name, Kurzname, Status, Branche, Website, E-Mail, Telefon, Anschrift, USt-ID, Zuständig, Logo |
+| Ansprechpartner | Funktion, E-Mail, Telefon, Mobil, Notiz; Rollen, Hauptkontakt je Rolle, bevorzugter Kanal, Erreichbarkeit; genau ein Hauptkontakt; Portalzugang |
+| Abrechnung | Debitorennummer, DATEV-Debitorenkonto, Zahlungsziel, abweichende Rechnungsanschrift und -E-Mail, lexoffice-/sevDesk-Kontakt |
 | Tags | aus der Vorschlagsliste mit Farbe oder frei |
 | Zusatzfelder | vom Administrator festgelegte eigene Felder, etwa „Wartungsvertrag“ |
 | Notizen | freier Text |
 | Cockpit | je App eine Kachel mit Zahl und Link |
 | Kundenportal | Schalter und Zugänge, siehe [Kundenportal einrichten](kapitel:kundenportal-einrichten) |
-| Änderungsprotokoll | wer wann was geändert hat, auch aus anderen Apps heraus |
+| Änderungsprotokoll | wer wann was geändert hat, auch aus anderen Apps heraus — je Feld alt → neu, filterbar |
 
 Von der Kundenakte führen Links zur **IT-Dokumentation**, zu den **Tickets** und zu
 **Neues Ticket** für diesen Kunden.
 
+# Ansprechpartner
+
+Jeder Ansprechpartner kann eine oder mehrere **Rollen** haben: Entscheider, Technik, Buchhaltung,
+Notfall. Je Kunde und Rolle gibt es genau einen **Hauptkontakt** — wer „Hauptkontakt für Technik“
+bekommt, nimmt ihn dem bisherigen ab (steht im Protokoll). Dazu **bevorzugter Kanal** (E-Mail,
+Telefon, Mobil, Teams, Kundenportal) und **Erreichbarkeit** als freier Text, etwa „Mo–Fr 8–12 Uhr“.
+
+Im Zeilenmenü eines Ansprechpartners (Knopf „⋯“):
+
+- **Zusammenführen mit …**: zwei Einträge derselben Person beim selben Kunden zu einem machen. Die
+  Vorschau zeigt, welche leeren Felder gefüllt werden und welche Werte abweichen (das Ziel behält
+  seine). Der Portalzugang wird der **engere** der beiden. Der zweite Eintrag wird danach
+  anonymisiert; Tickets, die auf ihn zeigen, landen beim Ziel.
+- **Datenauskunft (DSGVO) herunterladen**: eine Datei mit allem, was zu dieser Person gespeichert
+  ist — Kontaktdaten, Protokolleinträge, Portal-Aktivität (mit Portal-Recht) und die Tickets, in
+  denen sie als Ansprechpartner, Melder oder mit einer Portal-Antwort vorkommt. Die Auskunft selbst
+  steht im Protokoll.
+- **Entfernen**: siehe [Papierkorb und Löschen](kapitel:papierkorb-und-loeschen) — der
+  Ansprechpartner kommt in den Papierkorb und wird nach der Frist anonymisiert.
+
+Doppelte Ansprechpartner (gleiche E-Mail-Adresse oder gleiche Telefonnummer, auch bei verschiedenen
+Kunden) meldet der **Abgleich** als Vorschlag. Beim selben Kunden führt „Zusammenführen …“ direkt in
+die Vorschau; bei verschiedenen Kunden bleibt es ein Hinweis.
+
+# Abrechnung
+
+Die Karte **Abrechnung** hält, was der Service Desk beim Abrechnen braucht:
+Debitorennummer (je Kunde eindeutig), DATEV-Debitorenkonto, Zahlungsziel in Tagen, eine
+abweichende Rechnungsanschrift und Rechnungs-E-Mail sowie die Kontakt-Kennung in lexoffice oder
+sevDesk. Beim **Festschreiben** eines Abrechnungslaufs übernimmt der Service Desk diese Angaben in
+den Beleg: der DATEV-Export bucht auf das DATEV-Konto bzw. die Debitorennummer statt auf die
+Kundennummer, die Übertragung nach lexoffice/sevDesk nimmt die hinterlegte Kontakt-Kennung ohne
+Suche, und das Zahlungsziel des Kunden gilt vor dem der Vorlage. Siehe
+[Abrechnung](kapitel:abrechnung).
+
+Ändern darf die Karte, wer das Recht „Abrechnungsstamm bearbeiten“ hat; solange es im
+Rechte-Katalog noch nicht steht, nur die Administration.
+
+# Änderungsprotokoll
+
+Jede Änderung steht mit Zeitpunkt, Person und Herkunft (auch aus anderen Apps) im Protokoll unten in
+der Kundenakte. Ein Klick auf „… Felder: alt → neu“ zeigt je Feld den alten und den neuen Wert.
+Filter nach **Bereich** (Stammdaten, Ansprechpartner, Abrechnung, Weitere Angaben, Kundenportal,
+Sonstiges), nach **Ansprechpartner** und Suche im Text. Wird ein Ansprechpartner anonymisiert oder
+ein Kunde endgültig gelöscht, verschwinden seine Werte auch aus dem Protokoll.
+
 # Wer darf was
 
 Ansehen darf jeder. Anlegen, Bearbeiten, Ansprechpartner pflegen, neue Tags, Portal-Zugänge,
-Import, Deaktivieren und Zusammenführen sind einzelne Rechte in den Rollen. Endgültiges Löschen,
+Import, Deaktivieren und Zusammenführen sind einzelne Rechte in den Rollen. Massenaktionen brauchen
+dieselben Rechte wie die Einzelaktion. Der Export der Ansprechpartner braucht „Kunden importieren“,
+der Abrechnungsstamm vorerst die Administration. Endgültiges Löschen, sofortiges Anonymisieren,
 Abgleich und die Einstellungen des Kundenstamms bleiben Administratoren vorbehalten.
 
 # Import und Export
@@ -41,13 +100,22 @@ Abgleich und die Einstellungen des Kundenstamms bleiben Administratoren vorbehal
   schreiben)“**, dann **„Importieren“**. Pflicht ist nur die Spalte `Name`. Kunden, die es schon
   gibt, werden übersprungen und gemeldet, nie überschrieben.
 - **Export**: CSV mit Semikolon, direkt in Excel lesbar. Die Filter der Liste wirken mit.
+- **Ansprechpartner** (Karte „Ansprechpartner (CSV)“ unter Import/Export): Zuordnung über die
+  Spalte `Kundennummer` (sonst `Kunde` = Name). Erst **„Vorschau“** — sie zeigt je Zeile „neu“,
+  „ergänzen“, „übersprungen“ oder „Fehler“ samt Hinweisen —, dann **„Importieren“**. Doppelte
+  erkennt der Import an der E-Mail-Adresse, ohne Adresse am Namen. Modus **„nur neue anlegen“**
+  lässt vorhandene in Ruhe; **„ergänzen“** füllt bei vorhandenen nur **leere** Felder und fehlende
+  Rollen — ein abweichender Wert wird nie überschrieben, sondern in der Vorschau genannt. Der
+  Portalzugang kommt nie aus einer Datei. Export aller Ansprechpartner (auch fürs Telefonbuch)
+  daneben, er steht im Protokoll.
 
 # Zusammenführen
 
 Wurde ein Kunde doppelt angelegt, führt jemand mit dem Recht dazu die beiden zusammen. Das **Ziel** behält
 seine Nummer. Ansprechpartner, Tags, Notizen und leere Stammdaten wandern hinüber, und alle Apps
 hängen ihre Daten auf das Ziel um. Die Vorschau zeigt vorher, was passiert. Ansprechpartner mit
-Portalzugang verlieren ihn dabei (die Vorschau nennt sie). Rückgängig machen geht nicht.
+Portalzugang verlieren ihn dabei (die Vorschau nennt sie). Der Abrechnungsstamm der Quelle füllt
+nur leere Felder des Ziels. Rückgängig machen geht nicht.
 
 # Einstellungen
 

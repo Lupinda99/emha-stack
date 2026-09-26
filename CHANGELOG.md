@@ -9,6 +9,25 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **customers** Änderungsprotokoll mit Feld-Diff (alt → neu) für Stammdaten, Ansprechpartner,
+  Abrechnung und Zusatzfelder; in der Kundenakte filterbar nach Bereich, Ansprechpartner und Text.
+  Nur echte Änderungen erzeugen einen Eintrag. Migration 12 (additiv).
+- **customers** Ansprechpartner mit Rollen (Entscheider, Technik, Buchhaltung, Notfall),
+  Hauptkontakt je Rolle, bevorzugtem Kanal und Erreichbarkeit; Kontakt-Zusammenführung mit
+  Vorschau (Portalzugang = der engere); DSGVO-Auskunft je Person als JSON (inkl. Tickets aus dem
+  Service Desk und Portal-Aktivität).
+- **customers** Ansprechpartner-Papierkorb: Entfernen legt in den Papierkorb (wiederherstellbar),
+  nach der Frist wird anonymisiert statt gelöscht — Verweise in Tickets zeigen „Ehemaliger
+  Kontakt“, interne API `GET /api/internal/contacts/:id` löst auf (auch über Zusammenführungen).
+- **customers** Abrechnungsstamm am Kunden: Debitorennummer (eindeutig), DATEV-Debitorenkonto,
+  Zahlungsziel, abweichende Rechnungsanschrift/-E-Mail, lexoffice-/sevDesk-Kontakt-Id; interne API
+  `GET /api/internal/customers/:id/billing`.
+- **customers** Kundenliste mit Spaltensortierung, serverseitigen Seiten, Filter „Zuständig“,
+  gespeicherten Filtern je Nutzer und Massenaktionen (Tag, Status, Zuständiger, Papierkorb).
+- **customers** CSV-Import/-Export der Ansprechpartner mit Vorschau, Dublettenprüfung und Modus
+  „ergänzen“ (nur leere Felder); Kontakt-Dubletten (gleiche E-Mail/Telefonnummer) als Befund im
+  Abgleich.
+- **tickets** interne Auskunft `GET /api/internal/contacts/:id/auskunft` für den Kundenstamm.
 - **settings/tickets** Abrechnungslauf als Rechnungs**entwurf** nach lexoffice oder sevDesk
   übertragen (P2): Laufakte → „Übertragen …“. Feste Ziel-Hosts, Kontakt über die Kundennummer
   (kein Treffer → Abbruch mit Hinweis, nie stilles Anlegen), doppelte Übertragung über die
@@ -139,6 +158,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **tickets/settings** Abrechnungslauf nimmt beim Festschreiben den Abrechnungsstamm des Kunden in
+  den Beleg: DATEV-Debitor = DATEV-Konto → Debitorennummer → Kundennummer → Sammeldebitor;
+  lexoffice/sevDesk nehmen die hinterlegte Kontakt-Id ohne Suche; Zahlungsziel des Kunden vor dem
+  der Vorlage; neue CSV-Spalte „Debitorennummer“.
 - **doku** Der Ausdruck der IT-Dokumentation zeigt Passwörter nur noch als „hinterlegt"; mit
   Passwörtern gibt es sie über „Alles exportieren" (Verlauf: „Export mit Passwörtern") oder das
   Notfallblatt. „Erneuerung fällig" zählt nur noch ab einer echten Passwortänderung.
@@ -398,6 +421,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **customers** E-Mail-Zuordnung (lookup, Portal-Kandidaten) und Tag-Filter vergleichen Umlaute
+  richtig (`lower_u()` statt SQLite-`lower()`, Tiefe-Audit A4 Befund 7).
+- **customers** Tag-Filter der Kundenliste wirkte erst nach der 500er-Grenze — jetzt in SQL.
+- **customers** Entfernte Ansprechpartner blieben unbefristet mit allen Daten stehen (Audit-Befund
+  4); Protokoll und Befunde hielten nach dem Löschen eines Kunden Namen und Adressen fest.
 - **tickets/settings** Abrechnung nach Review: unklare Übertragung (Zeitüberschreitung, 5xx) sucht
   vor einer Wiederholung nach der Laufnummer; Positionen gehen centgenau hinaus; Pauschale
   doppelt nach geändertem Periodenbeginn ausgeschlossen (Periodenfelder gesperrt, solange
@@ -553,6 +581,7 @@ Tiefen-Audit A7 (kleine Apps, Dashboard, Shell), Paket `kleine-bugs`:
   abgebrochener Download verbrauchte den Link) — beide behoben (Reservierung atomar mit der
   Prüfung, Freigabe bei Verbindungsabbruch). Freigabe-Cookies (`grants`) wurden nie aufgeräumt und
   blieben nach einem Passwortwechsel/Sperren bis zu 6 Stunden gültig.
+
 
 ## [v2026.09] — 2026-09-24
 
