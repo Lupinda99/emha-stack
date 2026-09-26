@@ -3306,14 +3306,14 @@ app.post("/api/enrollment-profiles/:id/leaked", async (req, res) => {
   await logAudit(pool, {
     customerId: prof.customer_id, customerName: prof.customer_name, entityType: "rmm_enrollment_profiles", entityName: prof.name,
     action: "leaked", actor,
-    detail: `Token als geleakt gemeldet: Zugang gesperrt, ${out.agents.length} seit ${since.toISOString()} registrierte Agenten zurück in die Freigabe, ${out.cancelledCommands} wartende Befehle zurückgezogen`,
+    detail: `Token als geleakt gemeldet: Zugang gesperrt, ${out.agents.length} seit ${since.toISOString()} registrierte Agenten zurück in die Freigabe, ${out.cancelledCommands} wartende Befehle zurückgezogen${out.runningCommands ? `; ${out.runningCommands} laufende Befehle laufen zu Ende (Abbrechen erst ab Agent 2.7)` : ""}`,
   });
   for (const a of out.agents) {
     await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_agents", entityName: a.hostname, action: "quarantined",
       agentId: a.id, deviceId: a.general_device_id || undefined, actor,
       detail: `Token „${prof.name}" geleakt — wartet wieder auf Freigabe` });
   }
-  res.json({ quarantined: out.agents.length, cancelledCommands: out.cancelledCommands });
+  res.json({ quarantined: out.agents.length, cancelledCommands: out.cancelledCommands, runningCommands: out.runningCommands });
 });
 
 // AP-8 / Befund 1.9 (Massenwiderruf): einen Token zu widerrufen hindert nur NEUE Installationen.
@@ -3757,6 +3757,9 @@ app.put("/api/rmm/flags", async (req, res) => {
   const enabled = req.body?.enabled === true;
   if (!featureFlags.FLAGS[flag]) return res.status(400).json({ error: "Unbekanntes Flag." });
   if (featureFlags.FLAGS[flag].planned) return res.status(400).json({ error: "Dieses Flag ist noch geplant und lässt sich nicht schalten." });
+  // Review M2: einen Notaus-Schalter wieder AN zu legen (= den Notaus lösen) braucht ein eigenes
+  // Recht, standardmäßig nur Admins. Auslösen darf weiter jeder mit rmm.flags.edit.
+  if (featureFlags.FLAGS[flag].killSwitch && enabled && !requirePermission(req, res, "rmm.notaus.loesen")) return;
   if (!featureFlags.SCOPES.includes(scope)) return res.status(400).json({ error: "Unbekannte Ebene." });
   if (scope !== "global" && !Number.isInteger(scopeId)) return res.status(400).json({ error: "Kennung der Ebene fehlt." });
   if (scope !== "global") {
@@ -3785,6 +3788,9 @@ app.put("/api/rmm/flags", async (req, res) => {
 
 app.delete("/api/rmm/flags/:id", async (req, res) => {
   if (!requirePermission(req, res, "rmm.flags.edit")) return;
+  // Review M2: eine AUS-Zeile eines Notaus-Schalters zu entfernen löst den Notaus — eigenes Recht.
+  const cur = (await pool.query(`SELECT flag, enabled FROM rmm_feature_flags WHERE id = $1`, [Number(req.params.id) || 0])).rows[0];
+  if (cur && featureFlags.FLAGS[cur.flag]?.killSwitch && cur.enabled === false && !requirePermission(req, res, "rmm.notaus.loesen")) return;
   const { rows } = await pool.query(`DELETE FROM rmm_feature_flags WHERE id = $1 AND scope <> 'global' RETURNING flag, scope, scope_id`, [req.params.id]);
   if (rows.length === 0) return res.status(404).json({ error: "Ausnahme nicht gefunden (globale Einträge werden umgeschaltet, nicht gelöscht)." });
   await logAudit(pool, {
@@ -3853,12 +3859,9 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   }
   // Massenschaden-Bremse (Kap. 162, Tiefen-Audit A8 P1-2): je Kunde und global, offene und in den
   // letzten 30 min angelegte Neustarts — dieselbe Regel wie command-queue.js.
-  if (commandGuard.POWER_TYPES.includes(type)) {
-    const brake = await commandGuard.powerBrake(pool, agent.customer_id);
-    if (brake) return res.status(429).json({ error: brake });
-  }
+  // Zählen und Einfügen unter einem Advisory-Lock (atomar, Review).
   const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
-  const { rows } = await pool.query(
+  const insertCommand = (conn) => conn.query(
     `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, run_limit_seconds)
      VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval, $7)
      RETURNING id, expires_at`,
@@ -3869,6 +3872,17 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
      // Laufzeitgrenze getrennt vom Startfenster (Migration 024).
      Math.max(def.runLimitSeconds || 0, Number.isInteger(params.timeoutSeconds) ? params.timeoutSeconds + 600 : 0)]
   );
+  let rows;
+  if (commandGuard.brakeApplies(type, params, "manual")) {
+    const out = await commandGuard.withPowerLock(pool, async (conn) => {
+      const brake = await commandGuard.powerBrake(conn, agent.customer_id);
+      return brake ? { error: brake } : { rows: (await insertCommand(conn)).rows };
+    });
+    if (out.error) return res.status(429).json({ error: out.error });
+    rows = out.rows;
+  } else {
+    rows = (await insertCommand(pool)).rows;
+  }
   await logAudit(pool, {
     customerId: agent.customer_id, entityType: "rmm_commands", entityName: agent.hostname,
     action: "command-created", agentId: agent.id, deviceId: agent.general_device_id || undefined,
@@ -4617,7 +4631,7 @@ require("./policy-routes").register(app, { pool, requirePermission, logAudit, cu
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
-require("./patch-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });
 const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,

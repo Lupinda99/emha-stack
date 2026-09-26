@@ -8238,7 +8238,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
           { title: "Token geleakt", confirmLabel: "Sperren und in Freigabe", danger: true });
         if (!ok) return;
         const out = await api(`/api/enrollment-profiles/${b.dataset.id}/leaked`, { method: "POST", body: JSON.stringify({ confirm: true, ...(iso ? { since: iso } : {}) }) });
-        stackDialog.notice(`Zugang gesperrt. ${out.quarantined} ${out.quarantined === 1 ? "Agent wartet" : "Agenten warten"} wieder auf Freigabe, ${out.cancelledCommands} Befehl(e) zurückgezogen.`);
+        stackDialog.notice(`Zugang gesperrt. ${out.quarantined} ${out.quarantined === 1 ? "Agent wartet" : "Agenten warten"} wieder auf Freigabe, ${out.cancelledCommands} Befehl(e) zurückgezogen.${out.runningCommands ? ` ${out.runningCommands} laufende Befehle laufen zu Ende (Abbrechen erst ab Agent 2.7) — im Verlauf vermerkt.` : ""}`);
         if (reload) await reload();
       } catch (err) { stackDialog.error(err.message || "Fehlgeschlagen."); }
     });
@@ -8442,7 +8442,7 @@ async function renderFeatureFlags() {
         <header class="dash-card-head">
           <h2>${escapeHtml(def.label)} <code class="muted">${key}</code></h2>
           <label class="flag-global">
-            <input type="checkbox" class="flag-global-toggle" data-flag="${key}" data-default-on="${defaultOn ? "1" : "0"}" ${effectiveOn ? "checked" : ""} ${editable ? "" : "disabled"}>
+            <input type="checkbox" class="flag-global-toggle" data-flag="${key}" data-default-on="${defaultOn ? "1" : "0"}" ${effectiveOn ? "checked" : ""} ${editable && !(def.killSwitch && !effectiveOn && !can("rmm.notaus.loesen")) ? "" : "disabled"}>
             global ${effectiveOn ? "an" : "aus"} <span class="muted">(Standard: ${defaultOn ? "an" : "aus"})</span>
           </label>
         </header>
@@ -8454,14 +8454,15 @@ async function renderFeatureFlags() {
                       bleiben in der Warteschlange, Jobs, Checks und Patchverwaltung legen keine neuen Befehle an.`
                    : `<strong>Befehlsauslieferung angehalten.</strong> Die Agenten melden weiter, holen aber
                       keine Befehle mehr ab — außer „Prozesse anzeigen“ und „Prozess beenden“, damit sich ein
-                      laufendes Skript stoppen lässt. Warteschlangen bleiben stehen, bis dieses Flag wieder an ist.`}</p></div>`
+                      laufendes Skript stoppen lässt. Warteschlangen bleiben stehen, bis dieses Flag wieder an ist.`}
+                 ${can("rmm.notaus.loesen") ? "" : " Aufheben darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins)."}</p></div>`
             : ""
         }
         <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm);">${escapeHtml(def.description)}</p>
         ${overrides.length ? `<ul class="rel-list">${overrides.map((o) => `<li class="rel-item" style="gap:var(--space-3);">
             <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong> <span class="muted">(#${o.scope_id})</span>: ${o.enabled ? "an" : "aus"}</span>
             <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(o.updated_by || "")}</span>
-            ${editable ? `<button type="button" class="btn btn-ghost btn-sm flag-del-btn" data-id="${o.id}" style="margin-left:auto;">Entfernen</button>` : ""}
+            ${editable && !(def.killSwitch && !o.enabled && !can("rmm.notaus.loesen")) ? `<button type="button" class="btn btn-ghost btn-sm flag-del-btn" data-id="${o.id}" style="margin-left:auto;">Entfernen</button>` : ""}
           </li>`).join("")}</ul>` : `<p class="muted" style="font-size:var(--fs-sm);">Keine Ausnahmen.</p>`}
         ${editable ? `<form class="flag-add-form cluster" data-flag="${key}" style="margin-top:var(--space-3); flex-wrap:wrap; gap:var(--space-2);">
           <select name="scope" aria-label="Ebene">
@@ -9505,7 +9506,8 @@ function enrollTokenListHtml(tokens) {
                          data-id="${t.id}" data-auto="${t.auto_approve ? "1" : "0"}" data-name="${escapeHtml(t.name)}">${t.auto_approve ? "Freigabe verlangen" : "Sofort aktivieren"}</button>`}
                </span>`
         }
-        ${t.agent_count > 0 ? `<button type="button" class="btn btn-ghost btn-sm token-leaked-btn" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Token geleakt …</button>` : ""}
+        ${t.purpose === "recovery" ? "" : `<button type="button" class="btn btn-ghost btn-sm token-leaked-btn" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Token geleakt …</button>`}
+        ${!dead && t.auto_approve && t.purpose !== "recovery" ? `<span class="ver-badge -warn" title="Jedes Gerät mit diesem Token ist sofort aktiv">! Neue Agents sofort aktiv — Freigabe empfohlen</span>` : ""}
         <span class="token-meta">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)
           · neue Agenten: ${t.auto_approve ? "sofort aktiv" : "<strong>warten auf Freigabe</strong>"}
           · ${t.enrolled_24h || 0} in 24 h${t.pending ? ` · <strong>${t.pending} wartend</strong>` : ""}${t.rejected_429 ? ` · ${t.rejected_429}× abgewiesen (Ratengrenze)` : ""}</span>

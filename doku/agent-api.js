@@ -1320,19 +1320,23 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         // die SNMP-Ziele, die dieser Agent abfragen soll (agent-extras.js).
         // P0-5: ein Agent, der auf Freigabe wartet, bekommt nichts davon — die SNMP-Ziele tragen
         // entschlüsselte Communities, die Prüfziele verraten die Umgebung des Kunden.
+        // Review: auch ein von Hand in Quarantäne gestellter Agent bekommt keine SNMP-Communities.
         watch: pendingApproval
           ? { services: [], processes: [], probes: [], snmp: [] }
-          : { ...(await watchListFor(agent.customer_id)), ...(await agentExtras.watchExtras(pool, agent)) },
+          : agent.status === "quarantined"
+            ? { ...(await watchListFor(agent.customer_id)), ...(await agentExtras.watchExtras(pool, agent)), snmp: [] }
+            : { ...(await watchListFor(agent.customer_id)), ...(await agentExtras.watchExtras(pool, agent)) },
         // Kap. 96: Selbstupdate-Angebot (signiertes Manifest). Der Agent entscheidet selbst, ob er
         // ihm traut — Signatur, Prüfsumme, Authenticode.
-        agentUpdate: await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
+        // Review M2: im Notaus („alles") kein Selbstupdate-Angebot.
+        agentUpdate: halted ? null : await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
           .catch((err) => { console.error("Update-Angebot:", err.message); return null; }),
         quarantined: agent.status === "quarantined" || (halted && !killWaiting),
         commandsHalted: halted,
         scriptsHalted: halt.scripts,
         ...(pendingApproval ? { pendingApproval: true } : {}),
         rotate,
-        update,
+        update: halted ? null : update,
         // P1-5 (vorbereitet für Agent 2.7, P1-8): Serverzeit, damit der Agent Ablaufzeiten von
         // Befehlen mit dem Versatz zu seiner eigenen Uhr vergleichen kann.
         serverTime: new Date().toISOString(),

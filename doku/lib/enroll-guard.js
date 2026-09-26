@@ -156,24 +156,44 @@ async function profileStats(db, profileIds) {
 // „Token geleakt" (Szenario 6): Profil sperren, die seit `since` darüber registrierten aktiven
 // Agenten wieder in die Freigabe-Quarantäne, ihre wartenden Befehle zurückziehen. dryRun: nur zählen.
 async function quarantineLeaked(db, profileId, { since, dryRun = false } = {}) {
-  const { rows } = await db.query(
+  const select = (conn) => conn.query(
     `SELECT id, hostname, customer_id, general_device_id, enrolled_at FROM rmm_agents
       WHERE profile_id = $1 AND enrolled_at >= $2 AND status = 'active' ORDER BY enrolled_at DESC`,
     [profileId, since]);
-  if (dryRun) return { agents: rows, cancelledCommands: 0 };
-  await db.query(
-    `UPDATE rmm_enrollment_profiles SET enabled = false, revoked_at = COALESCE(revoked_at, now()) WHERE id = $1`, [profileId]);
-  const ids = rows.map((r) => r.id);
-  let cancelled = 0;
-  if (ids.length) {
-    await db.query(
-      `UPDATE rmm_agents SET status = 'quarantined', approval_pending_at = now()
-        WHERE id = ANY($1::int[]) AND status = 'active'`, [ids]);
-    cancelled = (await db.query(
-      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now()
-        WHERE agent_id = ANY($1::int[]) AND status IN ('queued', 'delivered') RETURNING id`, [ids])).rowCount;
+  if (dryRun) return { agents: (await select(db)).rows, cancelledCommands: 0, runningCommands: 0 };
+  // In EINER Transaktion (Review): Sperre, Quarantäne und Rückzug gehen ganz oder gar nicht — ein
+  // halb vollzogener Leak-Knopf (Zugang offen, Agenten schon in Quarantäne) wäre schlimmer als keiner.
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(
+      `UPDATE rmm_enrollment_profiles SET enabled = false, revoked_at = COALESCE(revoked_at, now()) WHERE id = $1`, [profileId]);
+    const { rows } = await select(client);
+    const ids = rows.map((r) => r.id);
+    let cancelled = 0;
+    let running = 0;
+    if (ids.length) {
+      await client.query(
+        `UPDATE rmm_agents SET status = 'quarantined', approval_pending_at = now()
+          WHERE id = ANY($1::int[]) AND status = 'active'`, [ids]);
+      cancelled = (await client.query(
+        `UPDATE rmm_commands SET status = 'cancelled', finished_at = now()
+          WHERE agent_id = ANY($1::int[]) AND status IN ('queued', 'delivered') RETURNING id`, [ids])).rowCount;
+      // Laufende Befehle lassen sich serverseitig nicht zurückholen (running → cancelled kennt der
+      // Zustandsautomat nicht, und bis Agent 2.6 gibt es kein CANCEL_COMMAND). Sie werden gezählt
+      // und im Verlauf vermerkt; abbrechen lässt sich ein laufendes Skript per PROCESS_KILL —
+      // aber erst nach einer Freigabe, denn Quarantäne liefert nichts mehr aus. Offen: Agent 2.7.
+      running = (await client.query(
+        `SELECT count(*)::int AS n FROM rmm_commands WHERE agent_id = ANY($1::int[]) AND status = 'running'`, [ids])).rows[0].n;
+    }
+    await client.query("COMMIT");
+    return { agents: rows, cancelledCommands: cancelled, runningCommands: running };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
-  return { agents: rows, cancelledCommands: cancelled };
 }
 
 module.exports = {

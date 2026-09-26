@@ -839,7 +839,7 @@ const LC_MATCH = { machine_guid: "MachineGuid", smbios_uuid: "SMBIOS-UUID", ad_o
 
 function lcPendingHtml(items, { mayApprove }) {
   const rows = items.map((a) => `<tr data-row-menu="">
-      ${mayApprove ? `<td class="select-cell"><input type="checkbox" class="pd-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}
+      ${mayApprove ? `<td class="select-cell"><input type="checkbox" class="ap-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}
       <th scope="row" data-label="Agent">${escapeHtml(a.hostname || `Agent #${a.id}`)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(a.agent_version || "")}${a.service_mode ? " · Dienst" : ""}</div></th>
       <td data-label="Kunde">${escapeHtml(a.customer_name)}${a.location_name ? ` <span class="muted">· ${escapeHtml(a.location_name)}</span>` : ""}<div class="muted" style="font-size:var(--fs-xs);">Zugang: ${escapeHtml(a.profile_name || "–")}</div></td>
       <td data-label="Registriert" title="${escapeHtml(wlDateTime(a.approval_pending_at))}">${escapeHtml(lcTime(a.approval_pending_at))}<div class="muted" style="font-size:var(--fs-xs);">zuletzt ${a.last_seen_at ? escapeHtml(wlAge(a.last_seen_at)) + " her" : "nie"}</div></td>
@@ -856,13 +856,13 @@ function lcPendingHtml(items, { mayApprove }) {
         diesem Kunden gehört — bei Zweifeln stimmen Netz, Herkunft oder Hardware nicht. Ein Treffer „nur Seriennummer“
         wird bei der Freigabe nicht verknüpft (die Nummer steht auf dem Aufkleber).</p>
       ${items.length ? `
-        ${mayApprove ? `<div class="toolbar" id="pd-bulk" role="region" aria-label="Freigabe-Aktionen" hidden>
-          <strong id="pd-count" role="status"></strong>
-          <button type="button" class="btn btn-primary btn-sm" id="pd-approve">Freigeben …</button>
+        ${mayApprove ? `<div class="toolbar" id="ap-bulk" role="region" aria-label="Freigabe-Aktionen" hidden>
+          <strong id="ap-count" role="status"></strong>
+          <button type="button" class="btn btn-primary btn-sm" id="ap-approve">Freigeben …</button>
         </div>` : ""}
         <div class="table-scroll"><table class="data-table is-cards">
           <caption class="sr-only">Agenten, die auf Freigabe warten</caption>
-          <thead><tr>${mayApprove ? `<th class="select-cell"><input type="checkbox" id="pd-all" aria-label="Alle auswählen"></th>` : ""}<th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Registriert</th><th scope="col">Netz</th><th scope="col">Hardware</th><th scope="col">Vermutetes Gerät</th></tr></thead>
+          <thead><tr>${mayApprove ? `<th class="select-cell"><input type="checkbox" id="ap-all" aria-label="Alle auswählen"></th>` : ""}<th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Registriert</th><th scope="col">Netz</th><th scope="col">Hardware</th><th scope="col">Vermutetes Gerät</th></tr></thead>
           <tbody>${rows}</tbody></table></div>`
         : `<p class="muted" style="margin:0;">✓ Kein Agent wartet auf Freigabe.</p>`}
     </section>`;
@@ -871,19 +871,19 @@ function lcPendingHtml(items, { mayApprove }) {
 function wireLcPending(query) {
   const picked = new Set();
   const refresh = () => {
-    const bar = document.getElementById("pd-bulk");
+    const bar = document.getElementById("ap-bulk");
     if (!bar) return;
     bar.hidden = picked.size === 0;
-    document.getElementById("pd-count").textContent = `${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} ausgewählt`;
+    document.getElementById("ap-count").textContent = `${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} ausgewählt`;
   };
-  view.querySelectorAll(".pd-select").forEach((cb) => cb.addEventListener("change", () => {
+  view.querySelectorAll(".ap-select").forEach((cb) => cb.addEventListener("change", () => {
     if (cb.checked) picked.add(Number(cb.dataset.id)); else picked.delete(Number(cb.dataset.id));
     refresh();
   }));
-  document.getElementById("pd-all")?.addEventListener("change", (e) => {
-    view.querySelectorAll(".pd-select").forEach((cb) => { if (cb.checked !== e.target.checked) { cb.checked = e.target.checked; cb.dispatchEvent(new Event("change")); } });
+  document.getElementById("ap-all")?.addEventListener("change", (e) => {
+    view.querySelectorAll(".ap-select").forEach((cb) => { if (cb.checked !== e.target.checked) { cb.checked = e.target.checked; cb.dispatchEvent(new Event("change")); } });
   });
-  document.getElementById("pd-approve")?.addEventListener("click", async () => {
+  document.getElementById("ap-approve")?.addEventListener("click", async () => {
     const ok = await stackDialog.confirm(`${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} freigeben? Danach bekommen sie Befehle, Onboarding-Jobs und deren geheime Parameter; ein über MachineGuid, SMBIOS-UUID oder AD-Konto erkanntes Gerät wird verknüpft.`,
       { title: "Agenten freigeben", confirmLabel: "Freigeben" });
     if (!ok) return;
@@ -947,7 +947,7 @@ async function renderRmmAgentLifecycle(query) {
           <td data-label="Kunde">${escapeHtml(p.customer_name)}</td>
           <td data-label="Läuft ab">${p.expires_at ? `${escapeHtml(wlDateTime(p.expires_at))} ${new Date(p.expires_at) < new Date() ? rmmStatusBadge("danger", "abgelaufen") : soon(p) ? rmmStatusBadge("warn", "bald") : ""}` : rmmStatusBadge("warn", "nie — unbefristet")}</td>
           <td data-label="Benutzt" class="num">${p.use_count}${p.max_uses ? ` / ${p.max_uses}` : ""}</td>
-          <td data-label="Neue Agenten">${p.purpose === "recovery" ? `<span class="muted">Wiederanlauf</span>` : p.auto_approve ? rmmStatusBadge("info", "sofort aktiv") : rmmStatusBadge("ok", "mit Freigabe")}</td>
+          <td data-label="Neue Agenten">${p.purpose === "recovery" ? `<span class="muted">Wiederanlauf</span>` : p.auto_approve ? rmmStatusBadge("warn", "Neue Agents sofort aktiv — Freigabe empfohlen") : rmmStatusBadge("ok", "mit Freigabe")}</td>
           <td data-label="Rollout" style="font-size:var(--fs-sm);">${p.enrolled_24h || 0} in 24 h${p.pending ? ` · ${rmmStatusBadge("warn", `${p.pending} wartend`)}` : ""}${p.rejected_429 ? ` · ${rmmStatusBadge("danger", `${p.rejected_429}× abgewiesen`)}` : ""}</td>
           <td data-label="Zuletzt benutzt">${p.last_used_at ? escapeHtml(wlDateTime(p.last_used_at)) : `<span class="muted">nie</span>`}</td>
         </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Kein aktives Enrollment-Profil.</p>`}

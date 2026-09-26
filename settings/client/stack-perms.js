@@ -112,6 +112,7 @@ const CATALOG = [
           { key: "rmm.command.service", label: "Dienst-Neustart anstoßen", standard: false },
           { key: "rmm.command.reboot", label: "Geräte neu starten", standard: false },
           { key: "rmm.mass.unlimited", label: "Massen-Neustarts ohne Obergrenze", hint: "Mehr als 100 Geräte auf einmal, Server und Domänencontroller, über die Neustart-Bremse hinaus", standard: false },
+          { key: "rmm.notaus.loesen", label: "Notaus lösen", hint: "Einen ausgelösten Notaus (Befehle oder Skripte angehalten) wieder aufheben; auslösen darf jeder mit Feature Flags", standard: false },
           { key: "rmm.agent.link", label: "Agenten Geräten zuordnen", standard: false },
           { key: "rmm.agent.revoke", label: "Agenten sperren", standard: false },
           { key: "rmm.agent.quarantine", label: "Agenten unter Quarantäne stellen", standard: false },
