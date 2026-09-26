@@ -1,5 +1,10 @@
 const view = document.getElementById("view");
-let me = { username: "", name: "", email: "", isAdmin: false };
+let me = { username: "", name: "", email: "", isAdmin: false, permissions: [], permsLocked: false };
+// Rechte aus den Rollen (Einstellungen → Rollen). Der Server prüft selbst; hier nur ausblenden bzw.
+// über data-perm deaktivieren (shared/perms-ui.js).
+const can = (key) => !!window.stackPerms && window.stackPerms.can(key);
+// Abgeschlossene Durchläufe ändert nur, wer den Nachweis zurücksetzen darf.
+const mayWorkOn = (run) => can("runbooks.ausfuehren") && (run.status !== "erledigt" || can("runbooks.nachweis-zuruecksetzen"));
 let customersCache = [];
 let usersCache = [];
 let templatesCache = [];
@@ -368,7 +373,7 @@ async function renderOverview() {
       ${ICON_CLIPBOARD.replace('aria-hidden="true"', 'aria-hidden="true" class="icon"')}
       <h2>Noch keine Vorlagen und Durchläufe</h2>
       <p>runbooks führt wiederkehrende Abläufe — Mitarbeiter-Onboarding, Offboarding, Neukunden-Aufnahme, Wartungsroutinen — als Checkliste durch und hält fest, wer welchen Schritt wann erledigt hat. Zuerst eine Vorlage anlegen, dann daraus einen Durchlauf starten.</p>
-      <button class="btn btn-primary" id="ov-first-template">Erste Vorlage anlegen</button>
+      <button class="btn btn-primary" id="ov-first-template" data-perm="runbooks.vorlagen">Erste Vorlage anlegen</button>
     </div>`;
     document.getElementById("ov-first-template").addEventListener("click", () => navigate("#/templates/new"));
     return;
@@ -388,7 +393,7 @@ async function renderOverview() {
     </section>
 
     <section class="card" style="margin-top:var(--space-5);">
-      <div class="card-head"><h2>Meine Durchläufe</h2><button class="btn btn-primary btn-sm" id="ov-new-run">+ Durchlauf</button></div>
+      <div class="card-head"><h2>Meine Durchläufe</h2><button class="btn btn-primary btn-sm" id="ov-new-run" data-perm="runbooks.ausfuehren">+ Durchlauf</button></div>
       ${dash.mine.length ? runsTableHtml(dash.mine, { showAssignee: false }) : `<p class="muted">Kein offener Durchlauf ist ${escapeHtml(me.name || "dir")} zugewiesen.</p>`}
     </section>
 
@@ -453,7 +458,7 @@ async function renderRuns() {
       <button type="button" class="chip" id="f-overdue" aria-pressed="${runsFilter.overdue}">! Überfällig</button>
       <span class="spacer"></span>
       ${anyFilter ? `<button class="btn btn-ghost btn-sm" id="f-reset">Filter zurücksetzen</button>` : ""}
-      <button class="btn btn-primary" id="add-run-btn">+ Durchlauf</button>
+      <button class="btn btn-primary" id="add-run-btn" data-perm="runbooks.ausfuehren">+ Durchlauf</button>
     </div>
     <div id="runs-body"></div>
   `;
@@ -486,7 +491,7 @@ async function renderRuns() {
   if (data.runs.length === 0) {
     body.innerHTML = anyFilter
       ? `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Durchlauf passt zu den gewählten Filtern.</p><button class="btn btn-ghost" id="empty-reset">Filter zurücksetzen</button></div>`
-      : `<div class="empty-state"><h2>Noch keine Durchläufe</h2><p>Ein Durchlauf ist eine Checkliste aus einer Vorlage für einen konkreten Fall — etwa das Onboarding einer bestimmten Person bei einem Kunden. Jeder erledigte Schritt wird mit Name und Zeitpunkt festgehalten.</p><button class="btn btn-primary" id="empty-new-run">Ersten Durchlauf anlegen</button></div>`;
+      : `<div class="empty-state"><h2>Noch keine Durchläufe</h2><p>Ein Durchlauf ist eine Checkliste aus einer Vorlage für einen konkreten Fall — etwa das Onboarding einer bestimmten Person bei einem Kunden. Jeder erledigte Schritt wird mit Name und Zeitpunkt festgehalten.</p><button class="btn btn-primary" id="empty-new-run" data-perm="runbooks.ausfuehren">Ersten Durchlauf anlegen</button></div>`;
     document.getElementById("empty-reset")?.addEventListener("click", resetFilter);
     document.getElementById("empty-new-run")?.addEventListener("click", () => openNewRunDialog());
     return;
@@ -616,7 +621,7 @@ async function renderRunWorkMode(id, stepNumber) {
   }
   const idx = Math.max(0, Math.min((stepNumber || 1) - 1, total - 1));
   const step = steps[idx];
-  const locked = run.status === "abgebrochen";
+  const locked = run.status === "abgebrochen" || !mayWorkOn(run);
 
   view.innerHTML = `
     <div class="no-print work-mode">
@@ -781,7 +786,7 @@ async function renderRunDetail(id, { focusId } = {}) {
     return;
   }
   const run = report.run;
-  const locked = run.status === "abgebrochen";
+  const locked = run.status === "abgebrochen" || !mayWorkOn(run);
   const totalMinutes = run.steps.reduce((s, x) => s + (Number(x.estimateMinutes) || 0), 0);
 
   view.innerHTML = `
@@ -1163,7 +1168,7 @@ async function renderTemplates() {
     <div class="toolbar" style="margin-bottom:var(--space-4);">
       ${archivedCount ? `<button type="button" class="chip" id="tpl-show-archived" aria-pressed="${showArchived}">Archivierte anzeigen <span class="chip-count">${archivedCount}</span></button>` : ""}
       <span class="spacer"></span>
-      <button class="btn btn-primary" id="add-template-btn">+ Vorlage</button>
+      <button class="btn btn-primary" id="add-template-btn" data-perm="runbooks.vorlagen">+ Vorlage</button>
     </div>
     <div id="templates-body"></div>
   `;
@@ -1175,7 +1180,7 @@ async function renderTemplates() {
 
   const body = document.getElementById("templates-body");
   if (shown.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Noch keine Vorlagen</h2><p>Eine Vorlage ist die Schrittliste eines wiederkehrenden Ablaufs — mit Rolle, Pflichtkennzeichen und geschätzter Dauer je Schritt. Aus ihr werden Durchläufe gestartet.</p><button class="btn btn-primary" id="empty-new-template">Erste Vorlage anlegen</button></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>Noch keine Vorlagen</h2><p>Eine Vorlage ist die Schrittliste eines wiederkehrenden Ablaufs — mit Rolle, Pflichtkennzeichen und geschätzter Dauer je Schritt. Aus ihr werden Durchläufe gestartet.</p><button class="btn btn-primary" id="empty-new-template" data-perm="runbooks.vorlagen">Erste Vorlage anlegen</button></div>`;
     document.getElementById("empty-new-template").addEventListener("click", () => navigate("#/templates/new"));
     return;
   }
@@ -1193,7 +1198,7 @@ async function renderTemplates() {
       <td class="num">v${t.version}</td>
       <td class="num">${t.runCount}</td>
       <td>${t.archived ? `<span class="badge">– Archiviert</span>` : `<span class="badge badge-ok">✓ Aktiv</span>`}</td>
-      <td class="actions">${t.archived ? "" : `<button class="btn btn-ghost btn-sm tpl-start" data-id="${t.id}">Durchlauf starten</button>`}</td>
+      <td class="actions">${t.archived ? "" : `<button class="btn btn-ghost btn-sm tpl-start" data-perm="runbooks.ausfuehren" data-id="${t.id}">Durchlauf starten</button>`}</td>
     </tr>`
       )
       .join("")}</tbody>
@@ -1235,7 +1240,7 @@ async function renderTemplateEditor(id) {
   await loadTemplates(true);
   if (isStale(gen)) return;
   editorSteps = tpl ? tpl.steps.map((s) => ({ title: s.title, description: s.description || "", role: s.role || "", required: !!s.required, estimate_minutes: s.estimate_minutes ?? "" })) : [emptyStep()];
-  const readOnly = !!(tpl && tpl.archived);
+  const readOnly = !!(tpl && tpl.archived) || !can("runbooks.vorlagen");
 
   view.innerHTML = `
     <p><a href="#/templates">← Alle Vorlagen</a></p>
@@ -1245,11 +1250,11 @@ async function renderTemplateEditor(id) {
         ${tpl ? `<div class="cluster">
           ${tpl.archived ? `<span class="badge">– Archiviert</span>` : ""}
           <button type="button" class="btn btn-ghost btn-sm" id="tpl-versions">Versionshistorie</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="tpl-duplicate">Duplizieren</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="tpl-archive">${tpl.archived ? "Reaktivieren" : "Archivieren"}</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="tpl-duplicate" data-perm="runbooks.vorlagen">Duplizieren</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="tpl-archive" data-perm="runbooks.vorlagen">${tpl.archived ? "Reaktivieren" : "Archivieren"}</button>
         </div>` : ""}
       </div>
-      ${readOnly ? `<div class="callout callout-warn" style="margin-bottom:var(--space-4);">Archivierte Vorlage — nur lesbar. Zum Bearbeiten reaktivieren oder duplizieren.</div>` : ""}
+      ${readOnly ? `<div class="callout callout-warn" style="margin-bottom:var(--space-4);">${can("runbooks.vorlagen") ? "Archivierte Vorlage — nur lesbar. Zum Bearbeiten reaktivieren oder duplizieren." : "Nur lesbar — Vorlagen bearbeiten erfordert das Recht „Vorlagen anlegen, bearbeiten und archivieren“ (Einstellungen → Rollen)."}</div>` : ""}
       <fieldset class="field-group" ${readOnly ? "disabled" : ""}>
         <div class="field-row">
           ${field(`<label for="tf-name">Name *</label>`, `<input id="tf-name" required maxlength="120" value="${escapeHtml(tpl ? tpl.name : "")}" placeholder="z. B. Mitarbeiter-Onboarding">`)}
@@ -1495,8 +1500,8 @@ async function renderCustomers() {
       <td>${fmtDay(c.createdAt)}</td>
       <td class="actions">
         <button type="button" class="btn btn-ghost btn-sm cust-runs" data-id="${c.id}">Durchläufe</button>
-        <button type="button" class="btn btn-ghost btn-sm cust-rename" data-id="${c.id}">Umbenennen</button>
-        ${c.active ? `<button type="button" class="btn btn-danger btn-sm cust-delete" data-id="${c.id}">Löschen</button>` : ""}
+        <button type="button" class="btn btn-ghost btn-sm cust-rename" data-perm="customers.bearbeiten" data-id="${c.id}">Umbenennen</button>
+        ${c.active ? `<button type="button" class="btn btn-danger btn-sm cust-delete" data-perm="customers.deaktivieren" data-id="${c.id}">Löschen</button>` : ""}
         ${c.centralId ? `<a class="btn btn-ghost btn-sm" href="${escapeHtml(window.stack.url("customers") + "#/kunden/" + c.centralId)}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
       </td>
     </tr>`
@@ -1573,9 +1578,9 @@ function scheduleTableHtml(schedules, { showTemplate } = {}) {
       <td>${fmtDay(s.nextRunAt)}${(s.skipped || []).map((k) => `<span class="row-sub status-warn">! ${escapeHtml(k.customerName)}: Termin ${fmtDay(k.dueAt)} übersprungen — <a href="#/runs/${k.runId}">vorheriger Durchlauf</a> noch offen</span>`).join("")}</td>
       <td>${s.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Pausiert</span>`}</td>
       <td class="actions">
-        <button type="button" class="btn btn-ghost btn-sm sched-edit" data-id="${s.id}">Bearbeiten</button>
-        <button type="button" class="btn btn-ghost btn-sm sched-toggle" data-id="${s.id}" data-active="${s.active ? 1 : 0}">${s.active ? "Pausieren" : "Aktivieren"}</button>
-        <button type="button" class="btn btn-danger btn-sm sched-delete" data-id="${s.id}">Löschen</button>
+        <button type="button" class="btn btn-ghost btn-sm sched-edit" data-perm="runbooks.automatik" data-id="${s.id}">Bearbeiten</button>
+        <button type="button" class="btn btn-ghost btn-sm sched-toggle" data-perm="runbooks.automatik" data-id="${s.id}" data-active="${s.active ? 1 : 0}">${s.active ? "Pausieren" : "Aktivieren"}</button>
+        <button type="button" class="btn btn-danger btn-sm sched-delete" data-perm="runbooks.automatik" data-id="${s.id}">Löschen</button>
       </td>
     </tr>`
       )
@@ -1631,7 +1636,7 @@ async function loadScheduleSection(tpl) {
   }
   const draw = () => {
     section.innerHTML = `<section class="card">
-      <div class="card-head"><h2>Zeitplan</h2><button type="button" class="btn btn-primary btn-sm" id="sched-add">+ Zeitplan</button></div>
+      <div class="card-head"><h2>Zeitplan</h2><button type="button" class="btn btn-primary btn-sm" id="sched-add" data-perm="runbooks.automatik">+ Zeitplan</button></div>
       <p class="hint" style="margin-top:0;">Legt automatisch einen Durchlauf an — monatlich, wöchentlich, quartalsweise oder jährlich, für eine Auswahl von Kunden.</p>
       ${scheduleTableHtml(schedules)}
     </section>`;
@@ -1659,8 +1664,8 @@ function ruleTableHtml(rules) {
       <td>${escapeHtml(r.templateName || "—")}${r.templateArchived ? ` <span class="badge">– archiviert</span>` : ""}</td>
       <td>${r.active ? `<span class="badge badge-ok">✓ Aktiv</span>` : `<span class="badge">– Aus</span>`}</td>
       <td class="actions">
-        <button type="button" class="btn btn-ghost btn-sm rule-toggle" data-id="${r.id}" data-active="${r.active ? 1 : 0}">${r.active ? "Deaktivieren" : "Aktivieren"}</button>
-        <button type="button" class="btn btn-danger btn-sm rule-delete" data-id="${r.id}">Löschen</button>
+        <button type="button" class="btn btn-ghost btn-sm rule-toggle" data-perm="runbooks.automatik" data-id="${r.id}" data-active="${r.active ? 1 : 0}">${r.active ? "Deaktivieren" : "Aktivieren"}</button>
+        <button type="button" class="btn btn-danger btn-sm rule-delete" data-perm="runbooks.automatik" data-id="${r.id}">Löschen</button>
       </td>
     </tr>`
       )
@@ -1674,16 +1679,16 @@ async function renderAutomation() {
   if (isStale(gen)) return;
   view.innerHTML = `
     <section class="card">
-      <div class="card-head"><h2>Geplant</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-schedule" ${templatesCache.length === 0 ? "disabled" : ""}>+ Zeitplan</button></div>
+      <div class="card-head"><h2>Geplant</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-schedule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Zeitplan</button></div>
       <p class="hint" style="margin-top:0;">Automatisch gestartete Durchläufe je Vorlage, mit dem nächsten Termin. Zum Ändern der Schrittliste selbst zur Vorlage wechseln.</p>
       <div id="auto-schedules-body">${scheduleTableHtml(schedData.schedules, { showTemplate: true })}</div>
     </section>
     <section class="card" style="margin-top:var(--space-5);">
-      <div class="card-head"><h2>Regeln: Ticket-Kategorie → Vorlage</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-rule" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel</button></div>
+      <div class="card-head"><h2>Regeln: Ticket-Kategorie → Vorlage</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-rule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel</button></div>
       <p class="hint" style="margin-top:0;">Passt die Kategorie eines Tickets, schlägt tickets in der Ticketakte vor, diese Vorlage zu starten — nie von selbst, erst auf Klick.</p>
       <div id="auto-rules-body">${ruleTableHtml(ruleData.rules)}</div>
     </section>
-    ${me.isAdmin ? `<section class="card" style="margin-top:var(--space-5);">
+    ${can("runbooks.protokoll") ? `<section class="card" style="margin-top:var(--space-5);">
       <h2>Protokoll</h2>
       <p class="hint" style="margin-top:0;">Wer hat Zeitpläne, Regeln und Vorlagen wann geändert — neueste zuerst.</p>
       <div id="auto-log-body"><p class="muted">Wird geladen …</p></div>
@@ -1928,6 +1933,7 @@ function redirectRootCustomerDeepLink() {
   try {
     me = await api("/api/me");
     if (me.isAdmin) document.getElementById("admin-link")?.classList.remove("hidden");
+    if (window.stackPerms) window.stackPerms.init(me);
   } catch {}
   render();
 })();

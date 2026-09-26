@@ -26,6 +26,7 @@ const { collectAlerts, groupAlerts, toAttentionItems } = require("./lib/attentio
 const { validateDependsOn } = require("./lib/dependencies");
 const { search: searchStatus } = require("./lib/search");
 const { sameOriginGuard } = require("./lib/sameOrigin");
+const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 // Logos für PDFs/Druckansichten (lib/stack-branding.js, Kopie von settings/client/).
@@ -309,6 +310,9 @@ function createApp() {
   const originGuard = sameOriginGuard();
   app.use((req, res, next) => (req.path.startsWith("/h/") ? next() : originGuard(req, res, next)));
   app.use(express.json({ limit: "256kb" }));
+  // Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+  // allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
+  app.use(perms.middleware(PERM_RULES));
   // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
   app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
@@ -327,13 +331,22 @@ function createApp() {
       isAdmin: groups.includes("admins"),
     };
   }
+  // Admin ODER das passende Recht aus der Regeltabelle (lib/permissions.js hat es vor allen Routen
+  // geprüft und in req.permGranted vermerkt). Routen ohne Tabellenregel bleiben Admins vorbehalten.
   function requireAdmin(req, res, next) {
-    if (!authUser(req).isAdmin) return res.status(403).json({ error: "Nur für Administratoren" });
+    if (!authUser(req).isAdmin && !req.permGranted) return res.status(403).json({ error: "Nur für Administratoren" });
     next();
   }
 
   branding.mountRoutes(app);
-  app.get("/api/me", (req, res) => res.json(authUser(req)));
+  app.get("/api/me", async (req, res, next) => {
+    try {
+      // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
+      res.json({ ...authUser(req), ...(await perms.summary(req)) });
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Profil für das Assistent-Widget (Vertrag 2.4). status hat KEIN Assistent-Backend: es gibt
   // kein `/api/assistant/interpret`, und `OPTIONS` darauf wird bewusst nicht beantwortet — das
@@ -387,6 +400,8 @@ function createApp() {
       escalatedAt: row.escalated_at ?? null,
       escalatedTo: row.escalated_to || null,
       ticketRef: row.ticket_ref || null,
+      ticketUrl: row.ticket_url || null,
+      createTicket: !!row.create_ticket,
       dependsOnId: row.depends_on_id ?? null,
     };
   }
@@ -569,6 +584,13 @@ function createApp() {
     return null;
   }
 
+  // „Ticket anlegen bei Störung" (Paket alarm-ticket): Wahrheitswert; fehlt er, gilt `fallback`.
+  function validateCreateTicket(raw, fallback) {
+    if (raw === undefined) return { value: fallback };
+    if (typeof raw !== "boolean") return { error: "createTicket muss ein Wahrheitswert sein" };
+    return { value: raw };
+  }
+
   app.post("/api/monitors", requireAdmin, async (req, res) => {
     const err = validateMonitorInput(req.body);
     if (err) return res.status(400).json({ error: err });
@@ -577,6 +599,8 @@ function createApp() {
     // die Prüfung bleibt trotzdem hier, damit POST und PUT genau denselben Weg nehmen.
     const dependsOnCheck = validateDependsOn(db, null, req.body.dependsOnId);
     if (dependsOnCheck.error) return res.status(400).json({ error: dependsOnCheck.error });
+    const createTicketCheck = validateCreateTicket(req.body.createTicket, false);
+    if (createTicketCheck.error) return res.status(400).json({ error: createTicketCheck.error });
     const customerId = checkedCustomerId(req.body.customerId, res);
     if (customerId === undefined) return;
     const now = Date.now();
@@ -609,10 +633,10 @@ function createApp() {
     }
     const info = db
       .prepare(
-        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?)`
+        `INSERT INTO monitors (kind, name, customer_id, target, config, interval_seconds, retries_before_down, active, locked, sort_order, depends_on_id, create_ticket, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, ?, ?)`
       )
-      .run(kind, String(req.body.name).trim(), customerId, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, now, now);
+      .run(kind, String(req.body.name).trim(), customerId, kind === "heartbeat" ? null : String(req.body.target).trim(), JSON.stringify(config), Math.round(Number(req.body.intervalSeconds) || intervalBoundsFor(kind).default), Math.min(Math.max(Number(req.body.retriesBeforeDown) || 2, 1), 10), dependsOnCheck.value, createTicketCheck.value ? 1 : 0, now, now);
     db.prepare("INSERT INTO monitor_state (monitor_id) VALUES (?)").run(info.lastInsertRowid);
     res.status(201).json({ id: info.lastInsertRowid });
   });
@@ -629,6 +653,9 @@ function createApp() {
     const dependsOnInput = req.body.dependsOnId !== undefined ? req.body.dependsOnId : row.depends_on_id;
     const dependsOnCheck = validateDependsOn(db, row.id, dependsOnInput);
     if (dependsOnCheck.error) return res.status(400).json({ error: dependsOnCheck.error });
+    // Wie dependsOnId: fehlt das Feld (z. B. „Pausieren"), bleibt der Schalter, wie er ist.
+    const createTicketCheck = validateCreateTicket(req.body.createTicket, !!row.create_ticket);
+    if (createTicketCheck.error) return res.status(400).json({ error: createTicketCheck.error });
     const customerId = checkedCustomerId(req.body.customerId, res);
     if (customerId === undefined) return;
     const existingConfig = JSON.parse(row.config || "{}");
@@ -660,7 +687,7 @@ function createApp() {
       }
     }
     db.prepare(
-      `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, depends_on_id = ?, updated_at = ? WHERE id = ?`
+      `UPDATE monitors SET name = ?, customer_id = ?, target = ?, config = ?, interval_seconds = ?, retries_before_down = ?, active = ?, depends_on_id = ?, create_ticket = ?, updated_at = ? WHERE id = ?`
     ).run(
       String(req.body.name).trim(),
       customerId,
@@ -670,6 +697,7 @@ function createApp() {
       Math.min(Math.max(Number(req.body.retriesBeforeDown) || row.retries_before_down, 1), 10),
       req.body.active === false ? 0 : 1,
       dependsOnCheck.value,
+      createTicketCheck.value ? 1 : 0,
       Date.now(),
       row.id
     );
@@ -830,6 +858,11 @@ function createApp() {
     const note = optionalText(req.body?.note, 500, "Notiz", res);
     if (note === undefined) return;
     const minutes = req.body?.untilMinutes == null ? null : Number(req.body.untilMinutes);
+    // Ohne Frist („bis der Monitor sich erholt“) nur Admins — mit dem Recht status.quittieren
+    // höchstens 7 Tage, damit kein Alarm dauerhaft still bleibt (Review Rechte-Katalog, M2).
+    if (minutes == null && !authUser(req).isAdmin) {
+      return res.status(400).json({ error: "Ohne Frist quittieren dürfen nur Administratoren — bitte eine Dauer bis 7 Tage wählen." });
+    }
     if (minutes != null && (!Number.isFinite(minutes) || minutes <= 0 || minutes > 7 * 24 * 60)) {
       return res.status(400).json({ error: "Dauer muss zwischen 1 Minute und 7 Tagen liegen" });
     }
@@ -897,7 +930,8 @@ function createApp() {
     if (!row) return;
     const ref = optionalText(req.body?.ticketRef, 200, "Ticketbezug", res);
     if (ref === undefined) return;
-    db.prepare("UPDATE monitors SET ticket_ref = ?, updated_at = ? WHERE id = ?").run(ref, Date.now(), row.id);
+    // Von Hand gesetzt: der Link eines automatisch gemeldeten Tickets passt dann nicht mehr.
+    db.prepare("UPDATE monitors SET ticket_ref = ?, ticket_url = NULL, updated_at = ? WHERE id = ?").run(ref, Date.now(), row.id);
     logAlertAction(row.id, "ticket", ref ? `Ticket verknüpft: ${ref} (${actor(req).name})` : `Ticketbezug entfernt von ${actor(req).name}`);
     res.json({ ok: true, ticketRef: ref });
   });

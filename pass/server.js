@@ -19,6 +19,7 @@ const secrets = require("./lib/secrets");
 const { rateLimiter } = require("./lib/ratelimit");
 const { wrapRouteMethods, errorHandler } = require("./lib/route-safety");
 const { createHibpLookup, createHibpHandler } = require("./lib/hibp");
+const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -51,6 +52,9 @@ app.use((req, res, next) => {
 });
 app.set("trust proxy", true);
 app.use(express.json({ limit: "256kb" }));
+// Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+// allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
+app.use(perms.middleware(PERM_RULES));
 // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
@@ -65,19 +69,16 @@ function authUser(req) {
   return {
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username"),
-    // Review-Entscheidung: eine eigene Gruppe "pass-admins" fuer delegiertes "alle Links
-    // verwalten" haette hier zwar gepasst, existiert aber in keinem Authentik-Blueprint — ohne
-    // Blueprint-Aenderung waere die Pruefung nur totes, irrefuehrendes Code, weil niemand je
-    // Mitglied werden kann. Bewusst zurueckgebaut auf den einen tatsaechlich funktionierenden
-    // Bypass: "admins". Ein echter Rechtekatalog mit eigener Delegationsgruppe bleibt ein
-    // groesseres Paket (Memory: Rollen/Rechte 09-25, OFFEN).
+    // Delegiertes „alle Links sehen/widerrufen“ regeln seit dem Rechte-Katalog 2026-09-26 die
+    // Rechte pass.alle-sehen und pass.fremde-verwalten (lib/permissions.js); admins dürfen alles.
     isAdmin: groups.includes("admins"),
   };
 }
 
-app.get("/api/me", (req, res) => {
+app.get("/api/me", async (req, res) => {
   const u = authUser(req);
-  res.json({ name: u.name, email: u.email, isAdmin: u.isAdmin });
+  // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
+  res.json({ name: u.name, email: u.email, isAdmin: u.isAdmin, ...(await perms.summary(req)) });
 });
 
 app.post("/api/secrets", (req, res) => {
@@ -104,9 +105,11 @@ app.post("/api/secrets", (req, res) => {
   });
 });
 
-app.get("/api/secrets", (req, res) => {
+app.get("/api/secrets", async (req, res) => {
   const user = authUser(req);
-  const items = secrets.listActive(db, { createdBy: user.email, isAdmin: user.isAdmin }).map((s) => ({
+  // „isAdmin“ heißt in lib/secrets.js „alle sehen“ — das ist jetzt das Recht pass.alle-sehen.
+  const all = await perms.has(req, "pass.alle-sehen");
+  const items = secrets.listActive(db, { createdBy: user.email, isAdmin: all }).map((s) => ({
     ...s,
     url: `${req.protocol}://${req.get("host")}/s/${s.id}`,
   }));
@@ -119,10 +122,12 @@ app.get("/api/secrets", (req, res) => {
 const hibpLimiter = rateLimiter({ windowMs: 60000, max: 60, keyFn: (req) => headerUtf8(req, "X-Authentik-Username") || authUser(req).email });
 app.get("/api/hibp/:prefix", hibpLimiter, createHibpHandler({ lookup: createHibpLookup() }));
 
-app.delete("/api/secrets/:id", (req, res) => {
+app.delete("/api/secrets/:id", async (req, res) => {
   const user = authUser(req);
-  const result = secrets.revoke(db, req.params.id, { createdBy: user.email, isAdmin: user.isAdmin });
-  if (!result.ok) return res.status(result.status).json({ error: result.status === 403 ? "Nur eigene Links können widerrufen werden." : "Nicht gefunden." });
+  // „isAdmin“ heißt in lib/secrets.js „fremde widerrufen“ — das ist jetzt pass.fremde-verwalten.
+  const foreign = await perms.has(req, "pass.fremde-verwalten");
+  const result = secrets.revoke(db, req.params.id, { createdBy: user.email, isAdmin: foreign });
+  if (!result.ok) return res.status(result.status).json({ error: result.status === 403 ? "Nur eigene Links können widerrufen werden — Links anderer nur mit dem Recht „Einmal-Links anderer widerrufen“." : "Nicht gefunden." });
   res.status(204).end();
 });
 

@@ -5,7 +5,7 @@
   const NAV = { link: "link", pixel: "pixel", image: "image", file: "file", site: "site" };
 
   window.renderCampaignList = async function (customerCentralId) {
-    g.view.innerHTML = `${g.pageHead("Kampagnen", { active: "campaigns", actions: `<button type="button" class="btn btn-primary" id="new-btn">+ Neue Kampagne</button>` })}<div class="card">
+    g.view.innerHTML = `${g.pageHead("Kampagnen", { active: "campaigns", actions: `<button type="button" class="btn btn-primary" id="new-btn" data-perm="go.links">+ Neue Kampagne</button>` })}<div class="card">
       <p class="muted">Gruppiert Links, Pixel, Bilder, Dateien, Websites und Mailings einer Aktion für gemeinsame Auswertung.</p>
       ${customerCentralId ? `<p class="muted">Gefiltert nach Kunde · <a href="#/campaigns">Filter aufheben</a></p>` : ""}
       <div class="filter-bar"><label class="check"><input type="checkbox" id="show-inactive"${customerCentralId ? " checked disabled" : ""}> Inaktive Kunden</label></div>
@@ -59,7 +59,7 @@
     }
     if (data.mailings.length) sections += `<h3>Mailings (${data.mailings.length})</h3>` + data.mailings.map((m) => `<a class="link-row" href="#/mailing/${m.id}"><div class="link-row-main"><div class="link-row-code">${esc(m.name)}</div></div></a>`).join("");
     document.getElementById("d").innerHTML = `<h2>${esc(data.item.name)}</h2>${sections || `<p class="muted">Noch nichts zugeordnet.</p>`}
-      <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" style="color:var(--danger)">Kampagne löschen</button></div>`;
+      <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" data-perm="go.links" style="color:var(--danger)">Kampagne löschen</button></div>`;
     document.getElementById("delete-btn").addEventListener("click", async () => {
       if (!await stackDialog.confirm("Kampagne löschen? Zugeordnete Träger bleiben bestehen.")) return;
       await g.api("DELETE", `/api/campaigns/${id}`);

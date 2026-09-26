@@ -15,6 +15,7 @@ const campaigns = require("./routes/campaigns");
 const stats = require("./routes/stats");
 const internal = require("./routes/internal");
 const { sameOriginGuard } = require("./lib/same-origin");
+const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { BASE_URL, BRAND_NAME } = require("./lib/util");
 const { notify } = require("./lib/stack-mail");
 const { createDigestJob } = require("./lib/link-digest");
@@ -75,6 +76,9 @@ publicRoutes.mount(app);
 // registriert und werden davon nicht erreicht.
 app.use("/api", sameOriginGuard);
 app.use("/api", express.json({ limit: "1mb" }));
+// Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+// den Routen der Oberfläche; fail-closed: ohne Auskunft von settings (nach Cache) 503.
+app.use("/api", perms.middleware(PERM_RULES));
 admin.mount(app);
 carriers.mount(app);
 mailings.mount(app);

@@ -23,7 +23,7 @@
         <p class="muted">Leert bei älteren Treffern die rohe IP, exakte und GPS-Koordinaten sowie die Geräte-Merkmale des Browsers, dazu die IP-Adressen der Besucher. Land, Stadt, Provider, Browser und Betriebssystem bleiben für die Auswertung erhalten.</p>
         <label for="s-privacy">Datenschutztext (öffentlich unter /datenschutz)</label>
         <textarea id="s-privacy" rows="8"${ro}>${esc(s.privacy_text || "")}</textarea>
-        ${s.can_edit ? `<div class="create-actions"><button type="button" class="btn btn-primary" id="s-save">Speichern</button></div>` : `<p class="muted">Nur Administratoren können diese Einstellungen ändern.</p>`}
+        ${s.can_edit ? `<div class="create-actions"><button type="button" class="btn btn-primary" id="s-save">Speichern</button></div>` : `<p class="muted">Ändern erfordert das Recht „Einstellungen ändern“ (Einstellungen → Rollen).</p>`}
         <div id="s-result"></div>
       </div>`;
     document.getElementById("s-save")?.addEventListener("click", async () => {

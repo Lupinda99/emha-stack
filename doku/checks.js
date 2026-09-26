@@ -415,7 +415,149 @@ function validateCheck(check) {
   return null;
 }
 
+// --- Formular, Geltungsbereich, Ausnahmen, Vorlagen (Tiefe-Runde R5, Migration 038) --------------
+
+// Beschriftung und Eingabeart je Parameter für das Check-Formular (statt JSON). kind "select" mit
+// options; "script" = Auswahl aus der Skriptbibliothek. hint erscheint unter dem Feld.
+const PARAM_FIELDS = {
+  drive:          { label: "Laufwerk", placeholder: "C:", hint: "Laufwerksbuchstabe mit Doppelpunkt" },
+  lessThan:       { label: "Grenze (unter … %)", min: 1, max: 100, step: 1 },
+  greaterThan:    { label: "Grenze (über …)", min: 1, max: 100000, step: 1 },
+  service:        { label: "Dienstname", placeholder: "Spooler", hint: "Der kurze Dienstname, nicht der Anzeigename" },
+  process:        { label: "Prozessname", placeholder: "outlook.exe" },
+  versionId:      { label: "Prüfskript", kind: "script" },
+  intervalMinutes:{ label: "Prüfintervall (Minuten)", min: 5, max: 1440, step: 5 },
+  log:            { label: "Protokoll", placeholder: "System" },
+  source:         { label: "Quelle", placeholder: "Microsoft-Windows-Kernel-Power" },
+  eventId:        { label: "Ereignis-ID", min: 0, max: 65535, step: 1 },
+  level:          { label: "Stufe", kind: "select", options: [["", "alle"], ["critical", "kritisch"], ["error", "Fehler"], ["warning", "Warnung"]] },
+  minCount:       { label: "Mindestens … Einträge", min: 1, max: 1000, step: 1 },
+  minutes:        { label: "In den letzten … Minuten", min: 5, max: 1440, step: 5 },
+  host:           { label: "Host", placeholder: "srv-dc01 oder 192.168.1.1" },
+  maxMs:          { label: "Höchstens … ms", min: 1, max: 10000, step: 1 },
+  port:           { label: "Port", min: 1, max: 65535, step: 1 },
+  url:            { label: "Adresse", placeholder: "https://intranet.firma.local/" },
+  expectStatus:   { label: "Erwarteter HTTP-Status", min: 100, max: 599, step: 1 },
+  contains:       { label: "Seite enthält Text" },
+  days:           { label: "Warnen ab … Tagen", min: 1, max: 365, step: 1 },
+  vm:             { label: "VM-Name", placeholder: "*", hint: "„*“ = alle VMs mit automatischem Start" },
+  interface:      { label: "Portname", placeholder: "GigabitEthernet1/0/1" },
+};
+
+// Sammelrollen für den Geltungsbereich: "alle Server" / "alle Arbeitsplätze" über die Einzelrollen
+// aus policies.ROLES (die Rolle eines Geräts rechnet policy-store.roleOf).
+const ROLE_GROUPS = {
+  "any-server": { label: "alle Server", roles: ["windows-server", "domain-controller", "terminal-server", "hyper-v-host"] },
+  "any-workstation": { label: "alle Arbeitsplätze und Notebooks", roles: ["windows-workstation", "windows-notebook"] },
+};
+
+function roleMatches(scopeRole, role) {
+  if (!scopeRole) return true;
+  if (ROLE_GROUPS[scopeRole]) return ROLE_GROUPS[scopeRole].roles.includes(role);
+  return scopeRole === role;
+}
+
+// Gilt der Check für dieses Gerät? dev: { customer_id, location_id, role }. groupMatch(groupId, dev)
+// entscheidet die dynamische Gruppe (der Aufrufer hat die Gruppen geladen; unbekannte Gruppe → false).
+function checkApplies(check, dev, { groupMatch = () => false } = {}) {
+  if (check.customer_id !== null && check.customer_id !== undefined && check.customer_id !== dev.customer_id) return false;
+  if (check.scope_location_id && check.scope_location_id !== dev.location_id) return false;
+  if (check.scope_role && !roleMatches(check.scope_role, dev.role)) return false;
+  if (check.scope_group_id && !groupMatch(check.scope_group_id, dev)) return false;
+  return true;
+}
+
+// Ausnahme eines Geräts anwenden: null = ausgenommen, sonst der Check mit eigener Schwelle.
+function applyOverride(check, override) {
+  if (!override) return check;
+  if (override.mode === "exclude") return null;
+  const params = { ...(check.params || {}), ...(override.params || {}) };
+  const th = Number(override.failure_threshold);
+  return { ...check, params, failure_threshold: Number.isInteger(th) && th >= 1 && th <= 100 ? th : check.failure_threshold };
+}
+
+// Zahl-Parameter, die eine Ausnahme überschreiben darf: die Schwellen, nie der Gegenstand der
+// Prüfung (Laufwerk, Dienst, Host) — sonst prüfte die "Ausnahme" etwas ganz anderes.
+const OVERRIDABLE_PARAMS = ["lessThan", "greaterThan", "maxMs", "days", "minCount"];
+
+function validateOverride(check, body) {
+  const b = body || {};
+  const mode = String(b.mode || "");
+  if (!["exclude", "threshold"].includes(mode)) return { error: "Art: ausnehmen oder eigene Schwelle." };
+  const note = String(b.note || "").trim().slice(0, 300);
+  if (mode === "exclude") return { value: { mode, params: {}, failure_threshold: null, note } };
+  const def = CHECK_TYPES[check.type] || { params: {} };
+  const params = {};
+  for (const [k, v] of Object.entries(b.params && typeof b.params === "object" ? b.params : {})) {
+    if (v === "" || v === null || v === undefined) continue;
+    if (!OVERRIDABLE_PARAMS.includes(k) || !def.params[k]) return { error: `Parameter ${k} lässt sich je Gerät nicht überschreiben.` };
+    if (!Number.isFinite(Number(v))) return { error: `Parameter ${k} muss eine Zahl sein.` };
+    params[k] = Number(v);
+  }
+  let th = null;
+  if (b.failure_threshold !== undefined && b.failure_threshold !== null && b.failure_threshold !== "") {
+    th = Number(b.failure_threshold);
+    if (!Number.isInteger(th) || th < 1 || th > 100) return { error: "Fehlerschwelle muss zwischen 1 und 100 liegen." };
+  }
+  if (!Object.keys(params).length && th === null) return { error: "Eigene Schwelle: mindestens einen Wert angeben." };
+  // Mit den überschriebenen Werten muss der Check weiter gültig sein (z. B. Prozent 1–100).
+  const merged = { ...check, params: { ...(check.params || {}), ...params }, failure_threshold: th ?? check.failure_threshold };
+  const err = validateCheck(merged);
+  if (err) return { error: err };
+  return { value: { mode, params, failure_threshold: th, note } };
+}
+
+// Geltungsbereich aus dem Request prüfen (rein). Ob Gruppe/Standort existieren und zum Kunden
+// passen, prüft die Route. roles: gültige Einzelrollen (policies.ROLES).
+function validateScope(check, roles) {
+  const r = check.scope_role || "";
+  if (r && !ROLE_GROUPS[r] && !Object.prototype.hasOwnProperty.call(roles || {}, r)) return "Unbekannte Geräterolle.";
+  if (check.scope_location_id && !check.customer_id) return "Ein Standort geht nur zusammen mit einem Kunden.";
+  const def = CHECK_TYPES[check.type];
+  if (def && def.snmp && (r || check.scope_group_id || check.scope_location_id)) {
+    return "SNMP-Checks gelten für die SNMP-Ziele eines Kunden — Rolle, Gruppe und Standort gehen dort nicht.";
+  }
+  return null;
+}
+
+// Vorlagen (R5): Standard-Checksets. key je Eintrag ist stabil — "Vorlage anwenden" legt nur an,
+// was es für diesen Kunden (bzw. global) noch nicht gibt (rmm_checks.template_key).
+const CHECK_TEMPLATES = {
+  server: {
+    label: "MSP-Grundschutz Server",
+    description: "Offline, Plattenplatz, Defender, Firewall, Festplattenzustand, Hyper-V-VMs und die üblichen Serverdienste. Gilt für alle Server; Dienste, die es auf einem Server nicht gibt, lösen keinen Alarm aus.",
+    scope_role: "any-server",
+    checks: [
+      { key: "srv-offline", name: "Server seit 15 min offline", type: "agent_offline_minutes", params: { greaterThan: 15 }, severity: "critical", failure_threshold: 1 },
+      { key: "srv-disk-10", name: "Server: C: unter 10 % frei", type: "disk_free_percent", params: { drive: "C:", lessThan: 10 }, severity: "error", failure_threshold: 2 },
+      { key: "srv-disk-5", name: "Server: C: unter 5 % frei", type: "disk_free_percent", params: { drive: "C:", lessThan: 5 }, severity: "critical", failure_threshold: 1 },
+      { key: "srv-defender", name: "Server: Defender aus", type: "defender_off", params: {}, severity: "error", failure_threshold: 2 },
+      { key: "srv-firewall", name: "Server: Firewall aus", type: "firewall_off", params: {}, severity: "error", failure_threshold: 2 },
+      { key: "srv-smart", name: "Server: Festplatte nicht in Ordnung", type: "disk_health", params: {}, severity: "critical", failure_threshold: 1 },
+      { key: "srv-hyperv", name: "Hyper-V-VM läuft nicht", type: "hyperv_vm", params: { vm: "*" }, severity: "error", failure_threshold: 2 },
+      { key: "srv-ntds", name: "Active Directory (NTDS) läuft nicht", type: "service_running", params: { service: "NTDS" }, severity: "critical", failure_threshold: 2 },
+      { key: "srv-dns", name: "DNS-Server läuft nicht", type: "service_running", params: { service: "DNS" }, severity: "critical", failure_threshold: 2 },
+      { key: "srv-sql", name: "SQL Server läuft nicht", type: "service_running", params: { service: "MSSQLSERVER" }, severity: "error", failure_threshold: 2 },
+      { key: "srv-veeam", name: "Veeam Backup-Dienst läuft nicht", type: "service_running", params: { service: "VeeamBackupSvc" }, severity: "error", failure_threshold: 2 },
+      { key: "srv-reboot", name: "Server: Neustart ausstehend", type: "pending_reboot", params: {}, severity: "info", failure_threshold: 3 },
+    ],
+  },
+  workstation: {
+    label: "MSP-Grundschutz Arbeitsplatz",
+    description: "Plattenplatz, Defender, Firewall und Festplattenzustand für Arbeitsplätze und Notebooks. Kein Offline-Check: Arbeitsplätze sind abends aus.",
+    scope_role: "any-workstation",
+    checks: [
+      { key: "ws-disk-10", name: "Arbeitsplatz: C: unter 10 % frei", type: "disk_free_percent", params: { drive: "C:", lessThan: 10 }, severity: "warning", failure_threshold: 3 },
+      { key: "ws-defender", name: "Arbeitsplatz: Defender aus", type: "defender_off", params: {}, severity: "error", failure_threshold: 2 },
+      { key: "ws-firewall", name: "Arbeitsplatz: Firewall aus", type: "firewall_off", params: {}, severity: "warning", failure_threshold: 3 },
+      { key: "ws-smart", name: "Arbeitsplatz: Festplatte nicht in Ordnung", type: "disk_health", params: {}, severity: "error", failure_threshold: 1 },
+    ],
+  },
+};
+
 module.exports = {
   CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS,
+  PARAM_FIELDS, ROLE_GROUPS, CHECK_TEMPLATES, OVERRIDABLE_PARAMS,
   evaluateSnmp, normalizeParams, evaluateCheck, verdict, snmpVerdict, combineVerdicts, stepCheck, validateCheck, diskFree, probeKey, probeParams,
+  roleMatches, checkApplies, applyOverride, validateOverride, validateScope,
 };

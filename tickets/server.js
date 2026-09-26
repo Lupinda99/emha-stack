@@ -69,6 +69,7 @@ const PORTAL_LINK = require("./lib/portal-link");
 const portalNotifyMail = require("./lib/portal-notify-mail");
 const VIEWS = require("./lib/saved-views");
 const TXT = require("./lib/text-templates");
+const ALERTS = require("./lib/alerts");
 // Ereignisse (Vertrag 2.3). Die Bibliothek legt der Customers-Agent als byteidentische Kopie unter
 // lib/stack-events.js ab. Solange sie fehlt, läuft tickets vollständig weiter — es werden dann nur
 // keine Ereignisse ausgeliefert (siehe Bericht docs/plans/2026-09-22-umsetzung-tickets.md).
@@ -476,6 +477,46 @@ function createApp() {
       return res.status(500).json({ error: "verarbeitung-fehlgeschlagen" });
     }
     res.json({ ok: true, action: result.action, ticketId: result.ticketId || null });
+  });
+
+  // --- Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket; lib/alerts.js) ------------------------------
+  // status, doku (RMM) und lookup melden Alarme hierher. Eigenes Geheimnis TICKETS_ALERTS_SECRET,
+  // das nur diese vier Dienste kennen — nicht CUSTOMERS_INTERNAL_SECRET (das kennen fast alle Apps)
+  // und nicht INTERNAL_SECRET (das App-Gate hinter Caddy). Wie die Endpunkte oben VOR der
+  // allgemeinen Sperre und immer 404 statt 403: ohne Secret ist der Endpunkt schlicht nicht da.
+  // Erst das Secret, dann der (kleine) Rumpf; dazu eine Mengenbremse je Aufrufer.
+  const TICKETS_ALERTS_SECRET = process.env.TICKETS_ALERTS_SECRET || "";
+  function alertsAuthFirst(req, res, next) {
+    if (!TICKETS_ALERTS_SECRET) return res.status(404).end();
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(TICKETS_ALERTS_SECRET);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
+    next();
+  }
+  const alertIntake = ALERTS.createAlertIntake({
+    db,
+    createTicket: (...args) => createTicket(...args),
+    setStatus: (...args) => setStatus(...args),
+    addEvent: (...args) => addEvent(...args),
+    unassignedCustomerId,
+    ticketLabel,
+    ticketUrl,
+    linkTickets: (a, b, now) => db.prepare("INSERT OR IGNORE INTO ticket_links (a_id, b_id, kind, created_by, created_at) VALUES (?, ?, 'bezug', NULL, ?)").run(a, b, now),
+  });
+  const alertLimiter = rateLimiter({ windowMs: 60 * 1000, max: 600 });
+  app.post("/api/internal/alerts", alertsAuthFirst, alertLimiter, express.json({ limit: "64kb" }), (req, res) => {
+    const v = ALERTS.validateAlert(req.body, { sanitizeDevice: dokuDevices.sanitizeRef });
+    if (v.error) return res.status(400).json({ error: v.error });
+    let out;
+    try {
+      out = alertIntake.handle(v.value, Date.now());
+    } catch (err) {
+      if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
+    res.json({ ok: true, action: out.action, ticket: out.ticket });
+    // Anlage-Mail wie bei jedem neuen Ticket, NACH dem Commit (announceNewTicket fängt selbst ab).
+    if (out.created && out.ticketId) announceNewTicket(out.ticketId, null);
   });
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
@@ -2038,6 +2079,9 @@ function createApp() {
       signature: settings.signature(db),
       reportMonthlyAuto: settings.reportMonthlyAuto(db),
       reopenWindowDays: settings.reopenWindowDays(db),
+      // Alarm → Ticket: Zuordnung Schwere → Priorität, Auto-Lösen, Sturmschutz; `intake` sagt, ob
+      // der Eingang überhaupt offen ist (TICKETS_ALERTS_SECRET gesetzt).
+      alerts: { ...ALERTS.readSettings(db), intake: !!TICKETS_ALERTS_SECRET },
       mail: {
         // via: "umgebung" (TICKETS_SMTP_*), "zentral" (Konnektor in Einstellungen) oder null.
         outbound: { configured: emailAvailable(), via: mailRoute(), from: fromAddress() || null },
@@ -2070,6 +2114,13 @@ function createApp() {
     if (typeof req.body.enabled !== "boolean") return res.status(400).json({ error: "enabled muss ein Wahrheitswert sein" });
     settings.setReportMonthlyAuto(db, req.body.enabled, authUser(req).username);
     res.json({ ok: true, reportMonthlyAuto: settings.reportMonthlyAuto(db) });
+  });
+
+  app.put("/api/settings/alerts", (req, res) => {
+    const v = ALERTS.validateSettings(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    ALERTS.writeSettings(db, v.value, authUser(req).username);
+    res.json({ ok: true, alerts: { ...ALERTS.readSettings(db), intake: !!TICKETS_ALERTS_SECRET } });
   });
 
   // Kundenantwort auf ein geschlossenes Ticket (Tiefe-Audit A3, Paket 4): bis zu N Tage nach dem
@@ -2585,6 +2636,8 @@ function createApp() {
     // entstanden ist, falls einer -- steuert, ob das Menü die Aktion oder den fertigen Link zeigt.
     t.knowEntryId = row.know_entry_id || null;
     t.knowEntryUrl = row.know_entry_url || null;
+    // Alarm → Ticket: woher das Ticket kam (Quelle, Zustand, Zähler, Link zum Alarm).
+    t.alerts = alertIntake.alertsForTicket(row.id);
     const timer = u.username ? db.prepare("SELECT ticket_id AS ticketId, started_at AS startedAt FROM time_timers WHERE username = ?").get(u.username) : null;
     t.timer = timer ? { ticketId: timer.ticketId, startedAt: timer.startedAt, running: timer.ticketId === row.id } : null;
     // Tätigkeiten (Zeiteinträge) mit Zeitart, dazu die Summen je Zeitart für die Summenzeile und

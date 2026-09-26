@@ -14,9 +14,12 @@ unterschriftsfähiger Nachweis drucken. Vergleichbar mit Hudu Processes oder IT-
 - **Teamleitung**: Übersicht offen/in Arbeit/überfällig je Zuständigem, Vorlagen pflegen.
 - **Reseller-Admin**: Betrieb, Backup, Demo-Daten.
 
-Alle angemeldeten Benutzer der Gruppe `tool-runbooks` (und Superuser) dürfen alles außer
-Durchläufe löschen — das ist Administratoren (Gruppe `admins`) vorbehalten, weil ein gelöschter
-Durchlauf seinen Nachweis mitnimmt.
+Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen): `runbooks.ausfuehren` (Durchläufe starten, Schritte, Kopfdaten),
+`runbooks.nachweis-zuruecksetzen` (abgeschlossene Durchläufe wieder öffnen oder ändern),
+`runbooks.vorlagen`, `runbooks.automatik` (Zeitpläne, Regeln), `runbooks.protokoll`. Ohne Rolle
+alles außer dem Protokoll. Kunden anlegen/umbenennen/deaktivieren braucht die Rechte des
+Kundenstamms (`customers.*`). Durchläufe löschen bleibt Administratoren (Gruppe `admins`)
+vorbehalten, weil ein gelöschter Durchlauf seinen Nachweis mitnimmt.
 
 ## Erste Schritte
 
@@ -336,9 +339,8 @@ Node 20/22 ausführen (`node --test "test/*.test.js"`).
 - Keine echten Datei-Anhänge an Schritten (kein Upload) — nur ein Nachweis-Link (`proof_url`) plus
   Notiz; Seriennummern o. Ä. ohne eigenen Link gehören weiter in die Notiz.
 - Keine PDF-Erzeugung auf dem Server; der Nachweis entsteht über den Browser-Druck.
-- Keine Rechte je Kunde: wer runbooks öffnen darf, sieht alle Durchläufe. Ein Rechte-Katalog
-  (Vorlagen/Automatisierung pflegen, fremde Durchläufe ändern) fehlt noch — Änderungen sind aber
-  seit R2 lückenlos protokolliert.
+- Keine Rechte je Kunde: wer runbooks öffnen darf, sieht alle Durchläufe (Rechte je Aktion siehe
+  „Für wen“). Änderungen sind seit R2 lückenlos protokolliert.
 - Durchläufe aus Tickets übernehmen noch keinen Zuständigen, keine Frist und kein Gerät aus dem
   Ticket, und es gibt noch keine Rückmeldung ins Ticket (eigenes Folgepaket R3).
 - Listen und Übersicht laden alle Durchläufe und filtern im Speicher (keine Seitenweise-Abfrage).

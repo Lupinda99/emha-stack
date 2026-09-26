@@ -372,14 +372,27 @@ function watchlistRowValue(e) {
 
 // Einträge inaktiver Kunden (Kundenstamm) standardmäßig ausgeblendet — bewusst flüchtig wie in doku,
 // ein Neuladen zeigt wieder nur aktive.
-// Übernahme in status (Paket F): verknüpft → Link auf den Monitor, sonst Knopf (nur Admins).
+// Übernahme in status (Paket F): verknüpft → Link auf den Monitor, sonst Knopf (Recht „lookup.nach-status“).
 function statusAction(e) {
   if (e.statusMonitorId) {
     const href = `${window.stack.url("status")}#/monitors?monitor=${encodeURIComponent(e.statusMonitorId)}`;
     return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener">&#10003; In status überwacht</a>`;
   }
-  if (!watchlistMe || !watchlistMe.isAdmin) return "";
+  if (!window.stackPerms || !window.stackPerms.can("lookup.nach-status")) return "";
   return `<button type="button" class="btn btn-ghost wl-digest-btn wl-to-status" data-id="${e.id}" title="Als Monitor im Monitoring anlegen — mit Warnung per Mail/Teams">Dauerhaft überwachen</button>`;
+}
+
+// Watchlist-Befund → Ticket (Paket alarm-ticket): Schalter je Eintrag und Rückverweis auf das
+// gemeldete Ticket (Link im selben Tab). Zustand mit Zeichen und Wort, nicht nur Farbe.
+function ticketRuleHtml(e) {
+  const alerts = e.ticketAlerts || {};
+  const refs = Object.values(alerts)
+    .filter((a) => a && a.ticket && a.ticket.label)
+    .map((a) => {
+      const label = `${a.state === "firing" ? "! " : "✓ "}Ticket ${escapeHtml(a.ticket.label)}`;
+      return a.ticket.url && /^https?:\/\//.test(a.ticket.url) ? `<a href="${escapeHtml(a.ticket.url)}">${label}</a>` : label;
+    });
+  return `<label class="switch-line wl-ticket-rule"><input type="checkbox" role="switch" class="wl-ticket-toggle" data-id="${e.id}" ${e.ticketOnFinding ? "checked" : ""}> Ticket bei Befund</label>${refs.length ? ` <span class="muted">${refs.join(" · ")}</span>` : ""}`;
 }
 
 let watchlistShowInactive = false;
@@ -404,7 +417,7 @@ async function renderWatchlistTab() {
             .map((t) => `<option value="${t}">${WATCHLIST_TYPE_LABELS[t]}</option>`)
             .join("")}
         </select>
-        <button type="submit" class="btn btn-primary">Hinzufügen</button>
+        <button type="submit" class="btn btn-primary" data-perm="lookup.watchlist">Hinzufügen</button>
       </form>
       <p id="wl-status" class="muted" role="status"></p>
       <label class="check"><input type="checkbox" id="wl-show-inactive"${watchlistShowInactive ? " checked" : ""}> Inaktive Kunden zeigen</label>
@@ -476,7 +489,10 @@ async function renderWatchlistTab() {
   }
 
   async function loadList() {
-    if (!watchlistMe) watchlistMe = await fetch("/api/me").then((r) => r.json()).catch(() => ({}));
+    if (!watchlistMe) {
+      watchlistMe = await fetch("/api/me").then((r) => r.json()).catch(() => ({}));
+      if (window.stackPerms) window.stackPerms.init(watchlistMe);
+    }
     const res = await fetch(watchlistShowInactive ? "/api/watchlist?inactive=1" : "/api/watchlist");
     const data = await res.json();
     if (data.entries.length === 0) {
@@ -502,7 +518,7 @@ async function renderWatchlistTab() {
         <div class="wl-group-header">
           <h3>${escapeHtml(customer)}${entries.some((e) => e.customerInactive) ? ` <span class="badge">inaktiv</span>` : ""}</h3>
           ${centralLink}
-          <button type="button" class="btn btn-ghost wl-group-digest-btn" data-gi="${gi}">Bericht für Gruppe</button>
+          <button type="button" class="btn btn-ghost wl-group-digest-btn" data-perm="lookup.watchlist" data-gi="${gi}">Bericht für Gruppe</button>
         </div>
         <div class="wl-group-digest-result hidden" id="wl-group-digest-${gi}"></div>
         ${entries
@@ -512,14 +528,15 @@ async function renderWatchlistTab() {
           <div class="result-row wl-row">
             <span>${escapeHtml(e.host)} <span class="muted mono">(${escapeHtml(WATCHLIST_TYPE_LABELS[e.type] || WATCHLIST_TYPE_LABELS.ssl)})</span></span>
             <span class="${value.cls}">${escapeHtml(value.text)}</span>
-            <button type="button" class="btn-icon wl-recheck" data-id="${e.id}" title="Erneut prüfen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
-            <button type="button" class="btn-icon wl-remove" data-id="${e.id}" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+            <button type="button" class="btn-icon wl-recheck" data-perm="lookup.watchlist" data-id="${e.id}" title="Erneut prüfen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg></button>
+            <button type="button" class="btn-icon wl-remove" data-perm="lookup.watchlist" data-id="${e.id}" title="Entfernen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
           </div>
           <div class="wl-digest-row">
-            <button type="button" class="btn btn-ghost wl-digest-btn wl-report-btn" data-id="${e.id}">
+            <button type="button" class="btn btn-ghost wl-digest-btn wl-report-btn" data-perm="lookup.watchlist" data-id="${e.id}">
               Bericht${e.digest ? ` (${new Date(e.digest.generatedAt).toLocaleDateString("de-DE")})` : " erzeugen"}
             </button>
             ${statusAction(e)}
+            ${ticketRuleHtml(e)}
             <div class="wl-digest-content hidden" id="wl-digest-${e.id}">
               ${digestHtml(e.digest, e.host, e.id)}
             </div>
@@ -554,6 +571,26 @@ async function renderWatchlistTab() {
             : `In status wurde der Monitor „${data.monitor.name}“ angelegt. Warnungen kommen ab jetzt über die Benachrichtigungen von status.`,
           { title: "Dauerhaft überwacht" }
         );
+        await loadList();
+      });
+    });
+    tableEl.querySelectorAll(".wl-ticket-toggle").forEach((box) => {
+      box.addEventListener("change", async () => {
+        const enabled = box.checked;
+        box.disabled = true;
+        const res = await fetch(`/api/watchlist/${box.dataset.id}/ticket-rule`, {
+          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }),
+        }).catch(() => null);
+        const body = res ? await res.json().catch(() => ({})) : {};
+        box.disabled = false;
+        if (!res || !res.ok) {
+          box.checked = !enabled;
+          window.stackDialog.error(body.error || "Speichern fehlgeschlagen");
+          return;
+        }
+        if (enabled && !body.intake) {
+          await window.stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
+        }
         await loadList();
       });
     });
@@ -1797,4 +1834,6 @@ function renderBlacklistResult(el, data) {
   applyStackLinks(el);
 }
 
+// Deep-Link aus einem Ticket (Paket alarm-ticket): #watchlist öffnet gleich die Watchlist.
+if (location.hash === "#watchlist") mode = "watchlist";
 render();

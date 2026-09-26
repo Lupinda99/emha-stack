@@ -28,6 +28,35 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „ergänzen“ (nur leere Felder); Kontakt-Dubletten (gleiche E-Mail/Telefonnummer) als Befund im
   Abgleich.
 - **tickets** interne Auskunft `GET /api/internal/contacts/:id/auskunft` für den Kundenstamm.
+- **Rechte-Katalog für alle Apps mit Datenbestand** (Tiefe-Audit A5 K3/R5/E7, A6, A7): know (lesen,
+  schreiben, eigene löschen, Anhänge löschen, exportieren, Freigabelinks), runbooks (ausführen,
+  abgeschlossene wieder öffnen, Vorlagen, Zeitpläne/Regeln, Protokoll), emergency (bearbeiten,
+  **freigeben** als eigenes Recht, drucken/PDF), status (quittieren, Monitore, Wartung,
+  Statusseiten, Alarmregeln), lookup (Watchlist, nach status übernehmen), go (Links,
+  Statistiken/Export, Einstellungen), share und pass (anlegen, fremde sehen, löschen, fremde
+  verwalten). Kippschalter in Einstellungen → Rollen; Server prüft über eine Regeltabelle je App
+  (`<app>/lib/permissions.js`, Baustein `createGuard` in `stack-perms.js`), fail-closed wie
+  bisher (503 im gesperrten Zustand), Admins immer. Oberfläche: `shared/perms-ui.js`
+  (`data-perm` deaktiviert mit Hinweis, Hinweis bei nicht erreichbarer Rechteverwaltung).
+- **settings** Neue Katalog-Schlüssel werden beim Start einmalig in bestehende Rollen einsortiert
+  (`catalog_keys`, Protokoll „rolle.katalog-ergaenzt“): Standard-Rolle nach Standard, Vorlagen nach
+  ihrem Umfang, eigene Rollen nur lesende Standardrechte (`read: true`) — ohne das verlöre jeder
+  Nicht-Admin z. B. das Lesen in know. go: Mailing-Empfänger ansehen braucht `go.statistiken`. Neues enges Geheimnis
+  `PERMS_READ_SECRET` (nur settings + pass, öffnet nur `GET /api/internal/permissions`).
+- **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
+  Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
+  `TICKETS_ALERTS_SECRET`, neu in `.env`). Ein offenes Ticket je Alarm (Quelle + externe ID),
+  „erneut ausgelöst (n×)“ und „Erholt um …“ als interne Notiz, Auto-Lösen per Einstellung
+  (Vorgabe aus), Sturmschutz je Kunde mit Sammelticket, Priorität aus der Schwere (einstellbar),
+  Kategorie „Alarm“, Vertrag/SLA wie immer. Anbindung: status je Monitor „Ticket anlegen bei
+  Störung“ (nicht im Wartungsfenster, nicht für Folgestörungen), doku Knopf am RMM-Alarm,
+  Auto-Regel je Check und Tray-Hilfe als Ticket (Feature Flag), lookup „Ticket bei Befund“ je
+  Watchlist-Eintrag (Ablauf, Blacklist). Rückverweis in beide Richtungen: Ticket zeigt Quelle und
+  Link zum Alarm, Monitor/Alarm/Eintrag die Ticketnummer. Alarm-Tickets sind im Kundenportal
+  verborgen (Schalter), Deep-Links nur auf die eigene Domain, `/api/internal/*` von tickets am Rand
+  404, fehlgeschlagene Meldungen aus status und doku werden mit Backoff wiederholt (Outbox).
+  Alles standardmäßig aus. Migrationen: tickets 23, status 12, doku `039_alert_tickets.sql`
+  (alle additiv).
 - **settings/tickets** Abrechnungslauf als Rechnungs**entwurf** nach lexoffice oder sevDesk
   übertragen (P2): Laufakte → „Übertragen …“. Feste Ziel-Hosts, Kontakt über die Kundennummer
   (kein Treffer → Abbruch mit Hinweis, nie stilles Anlegen), doppelte Übertragung über die
@@ -68,6 +97,19 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   noch nicht überschrittenen Fristen um die Pausendauer verschoben und gespeichert (Verlauf „SLA-Uhr
   angehalten“/„läuft wieder“). Anzeige „‖ pausiert“, SLA-Wachen und Console-Hinweis „läuft bald
   ab“ überspringen pausierte Tickets; Prioritäts- und Vertragswechsel behalten die Pausenzeit.
+- **doku/RMM** Arbeitslisten (Tiefe-Runde, Paket rmm-tiefe, Migration `038_rmm_worklist.sql`):
+  **Alarm-Arbeitsliste** `#/rmm/alarme` über alle Kunden (Filter nach Kunde, Schwere, Check-Art,
+  Zustand, Alter in der Adresse; Mehrfachauswahl zum Bestätigen mit Notiz, Unterdrücken bis,
+  Auflösen; Notiz/Zuständiger, Verlauf, Deep-Link je Alarm); **Wartungsmodus** je Gerät, Standort
+  oder Kunde mit Ende (keine Alarme, Eskalation, Behebung oder Benachrichtigung, Audit);
+  **Checks per Formular** mit Geltungsbereich Rolle/Gruppe/Standort, Ausnahmen je Gerät,
+  Vorlagen „MSP-Grundschutz“ Server/Arbeitsplatz, Bearbeiten und Duplizieren;
+  **Leistungsverlauf** (CPU/RAM/C: über 24 h/7/30 Tage, Schwelle, Prognose) in der Geräteakte;
+  **Jobs** abbrechen, Fehlgeschlagene erneut, stufenweise Ausrollung mit Testgruppe;
+  **Mehrfachauswahl in „Alle Geräte“** (Skript/Befehl, Geräterolle, Tag, Wartung);
+  **Patch-Sammelfreigabe**, Schnellregel „Sicherheit/kritisch des Monats“, Drill-down je Update
+  mit Fehlercode im Klartext und „jetzt installieren“; **Agent-Lebenszyklus** (veraltet,
+  Dubletten, Enrollment-Ablauf, außer Betrieb nehmen mit Papierkorb).
 - **shared/customers** Glocke in der App-Shell (neben der Suche, `Alt+Umschalt+N`): Reiter
   **„Heute"** mit allem, was überfällig, heute oder in den nächsten 48 h fällig ist, quer über alle
   Apps und nach Fälligkeit sortiert (SLA, Fristen/Lizenzen/Garantien, RMM- und Monitoring-Alarme,
@@ -162,6 +204,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   den Beleg: DATEV-Debitor = DATEV-Konto → Debitorennummer → Kundennummer → Sammeldebitor;
   lexoffice/sevDesk nehmen die hinterlegte Kontakt-Id ohne Suche; Zahlungsziel des Kunden vor dem
   der Vorlage; neue CSV-Spalte „Debitorennummer“.
+- **status/lookup/go/pass/share** Rechte statt fester Gruppe `admins` (Rechte-Katalog 2026-09-26):
+  Alarme quittieren/übernehmen/eskalieren per Recht (Vorlage Techniker; befristet höchstens 7 Tage,
+  ohne Frist nur admins); Monitore, Wartung, Statusseiten, Alarmregeln, lookup „Dauerhaft überwachen“,
+  go-Einstellungen sowie fremde Einmal-Links/Freigaben verwalten sind vergebbare Rechte (ohne
+  Rolle weiter aus). runbooks/emergency/status: Kunden im Kundenstamm anlegen/umbenennen/
+  deaktivieren braucht zusätzlich die Kundenstamm-Rechte (runbooks: deaktivieren vorher für jeden).
+- **doku/RMM** Die Alerts-Kachel und die Alarmzahlen der Kundentabelle der RMM-Übersicht führen in die
+  Alarm-Arbeitsliste; die Übersicht zeigt nur noch die zehn wichtigsten Alarme mit „Alle anzeigen“.
+  Alarm-Benachrichtigungen verlinken auf den einzelnen Alarm. Die Massenaktion kann Skripte aus
+  der Bibliothek.
 - **doku** Der Ausdruck der IT-Dokumentation zeigt Passwörter nur noch als „hinterlegt"; mit
   Passwörtern gibt es sie über „Alles exportieren" (Verlauf: „Export mit Passwörtern") oder das
   Notfallblatt. „Erneuerung fällig" zählt nur noch ab einer echten Passwortänderung.
@@ -444,6 +496,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   heute); ausdrücklich gewählt bleibt es möglich.
 - **tickets** `PUT /api/tickets/:id` schreibt einen Verlaufseintrag „Ticket bearbeitet“ mit den
   geänderten Feldern (Kunde, Vertrag, Titel, Beschreibung, Kategorie, Melder, Fälligkeit).
+- **doku/RMM** Ankreuzfelder in Skript-, Geräte-, Benachrichtigungs-, Patch- und Werkzeugansichten
+  nutzten noch `label.checkbox` statt des zentralen `label.check` (Bauregel 23).
 - **status** Verfügbarkeit/SLA: `compact()` addierte stündlich den ganzen 30-Tage-Rohbestand erneut
   auf die Stundenwerte, und ein SLA-Bericht für einen vergangenen Zeitraum las nur die noch
   vorhandenen Rohzeilen. Jetzt mit Wasserstand (`meta.compacted_until`); Migration 10 repariert die

@@ -19,7 +19,7 @@ let base;
 const call = H.caller(() => base);
 
 before(async () => {
-  server = await H.listen(createApp({ directory, deps: { nodemailer: H.fakeNodemailer() }, customersSecret: "kunden-test" }));
+  server = await H.listen(createApp({ directory, deps: { nodemailer: H.fakeNodemailer() }, customersSecret: "kunden-test", permsReadSecret: "rechte-test" }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server && server.close());
@@ -84,4 +84,14 @@ test("interne Auskunft nur mit dem internen Geheimnis — customers mit seinem e
   const kunden = { "X-Internal-Auth": "kunden-test" };
   assert.equal((await call("GET", "/api/internal/permissions?user=b.keller", { headers: kunden })).status, 200);
   assert.equal((await call("GET", "/api/internal/mail/status", { headers: kunden })).status, 403, "sonst nichts");
+});
+
+test("PERMS_READ_SECRET (pass) öffnet nur die Rechte-Auskunft, nichts sonst", async () => {
+  const rechte = { "X-Internal-Auth": "rechte-test" };
+  const r = await call("GET", "/api/internal/permissions?user=b.keller", { headers: rechte });
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray(r.data.permissions));
+  assert.equal((await call("POST", "/api/internal/permissions?user=b.keller", { headers: rechte })).status, 403, "nur lesend");
+  assert.equal((await call("GET", "/api/internal/company/logo", { headers: rechte })).status, 403, "nicht einmal das Logo");
+  assert.equal((await call("GET", "/api/internal/mail/status", { headers: rechte })).status, 403);
 });

@@ -23,7 +23,7 @@ const { TEMPLATES, TEMPLATE_KEYS, getTemplate } = require("./lib/templates");
 const { buildConfidencePhrase } = require("./lib/confidence");
 const { generateToken, validateExpiresInDays, shareLinkStatus } = require("./lib/shareLinks");
 const { createPortalStore, validateSection, validateItem, canModify, canReorder, canSee, LIMITS: PORTAL_LIMITS } = require("./lib/portal");
-const stackPerms = require("./lib/stack-perms");
+const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { loadHandbook, tableOfContents, chapterPayload, searchHandbook } = require("./lib/handbook");
 const { renderMarkdown, mdEscapeHtml } = require("./public/markdown.js");
 const rateLimit = require("./lib/rateLimit");
@@ -443,6 +443,9 @@ app.use((req, res, next) => {
 });
 app.use(sameOriginGuard());
 app.use(express.json({ limit: "2mb" }));
+// Rechte aus den Rollen der Einstellungen (lib/permissions.js, Rechte-Katalog 2026-09-26) — vor
+// allen Routen; fail-closed: ohne Auskunft von settings (nach Cache) 503 statt Standardrechten.
+app.use(perms.middleware(PERM_RULES));
 
 const pool = new Pool({
   host: process.env.PGHOST || "postgresql",
@@ -575,16 +578,22 @@ const MIN_INPUT_LEN = 10;
 const MAX_INPUT_LEN = 10000;
 
 branding.mountRoutes(app);
-app.get("/api/me", (req, res) => {
+app.get("/api/me", async (req, res, next) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   rememberPerson(req);
-  res.json({
-    user: currentUser(req),
-    name: headerUtf8(req, "X-Authentik-Name"),
-    email: headerUtf8(req, "X-Authentik-Email"),
-    isAdmin: groups.includes("admins"),
-    username: headerUtf8(req, "X-Authentik-Username"),
-  });
+  try {
+    res.json({
+      user: currentUser(req),
+      name: headerUtf8(req, "X-Authentik-Name"),
+      email: headerUtf8(req, "X-Authentik-Email"),
+      isAdmin: groups.includes("admins"),
+      username: headerUtf8(req, "X-Authentik-Username"),
+      // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
+      ...(await perms.summary(req)),
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Kennung → Anzeigename für "erstellt von" / Versionen (siehe rememberPerson).
@@ -2384,9 +2393,7 @@ function portalUser(req) {
   return headerUtf8(req, "X-Authentik-Username") || currentUser(req);
 }
 async function canEditGlobalPortal(req) {
-  if (isAdminReq(req)) return true;
-  const perms = await stackPerms.permissionsFor(headerUtf8(req, "X-Authentik-Username"));
-  return perms.permissions.has("know.portal-global");
+  return perms.has(req, "know.portal-global");
 }
 const portalRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 // Lädt den Bereich und prüft, ob der Nutzer ihn sieht (sonst 404) bzw. ändern darf (sonst 403).

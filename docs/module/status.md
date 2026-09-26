@@ -24,9 +24,13 @@ Ticket anlegen.
   freigegebenen Monitoren, offenen Störungsmeldungen und Wartungsfenstern.
 - **Backup-Jobs und Skripte** melden sich mit einem GET auf ihre Heartbeat-Adresse (`/h/<Token>`).
 
-Alle angemeldeten Nutzer dürfen lesen. Anlegen, Ändern, Löschen, Quittieren, Zuweisen,
-Eskalieren und Ticketbezug setzen dürfen nur Mitglieder der Gruppe `admins` (Superuser
-eingeschlossen). Die Authentik-Policy des Moduls ist `return True` — jeder angemeldete Nutzer
+Alle angemeldeten Nutzer dürfen lesen. Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen): `status.quittieren` (quittieren, übernehmen,
+eskalieren, Ticketbezug — ohne Rolle aus, Vorlage Techniker an; befristet höchstens 7 Tage, ohne
+Frist nur `admins`), `status.monitore` (Monitore, Heartbeats, Kunden in
+status; dazu `customers.*` des Kundenstamms), `status.wartung` (Wartungsfenster, Störungsmeldungen),
+`status.statusseiten`, `status.alarmregeln` (Regeln, Kanäle, Versandprotokoll) — ohne Rolle aus.
+`requireAdmin` in server.js lässt durch, wem die Regeltabelle das Recht bestätigt hat; Routen ohne
+Tabellenregel bleiben reine Admin-Routen. Die Authentik-Policy des Moduls ist `return True` — jeder angemeldete Nutzer
 kommt auf die Oberfläche.
 
 ## Erste Schritte
@@ -182,6 +186,23 @@ Das **Änderungslog** im Reiter „Alarme" zeigt gesendete Alarme *und* jede
 Bedienhandlung an einem Alarm (Quittieren, Quittierung aufheben, Zuständigkeit, Eskalation,
 Ticketbezug) mit Zeitpunkt, Person und Erfolg, dazu gelöschte Monitore (Name, Art, Ziel, wer).
 
+### Störung → Ticket (Tiefe-Runde, Paket alarm-ticket)
+Je Monitor „Ticket anlegen bei Störung“ (Monitor-Formular, `monitors.create_ticket`, Vorgabe aus,
+Migration 12). Der Scheduler meldet einen **Zustandswechsel** an den Alarm-Eingang von tickets
+(`lib/ticket-alerts.js`, `TICKETS_ALERTS_SECRET`): gestört → `firing`, wieder da → `resolved`,
+externe ID `monitor:<id>`, Schwere kritisch, Deep-Link auf den Monitor, Kunde über `central_id`.
+- Keine Meldung im **Wartungsfenster** (dort gibt es keinen Wechsel) und keine für
+  **Folgestörungen** — weder beim Auftreten noch bei der Erholung; die Störung des Eltern-Monitors
+  trägt das Ticket.
+- Dedupe, Sturmschutz und Priorität macht tickets. Die Antwort (Nummer + Link) steht danach am
+  Monitor (`ticket_ref`, `ticket_url`) und in der Alarmkarte als Link; ein von Hand gesetzter
+  Ticketbezug löscht den Link.
+- Jede Meldung steht im Änderungslog (Art „Ticket (automatisch)“), auch ein Fehlschlag; der
+  Prüflauf läuft weiter. Vorübergehende Fehler (Netz, 5xx, 429) landen in `ticket_outbox` und
+  werden im Prüftakt mit Backoff (30 s … 1 h, max. 20 Versuche) wiederholt; je Monitor höchstens
+  eine wartende Meldung, eine neuere ersetzt sie und überholt sie nie. PUT ohne `createTicket` (z. B. Pausieren) lässt den Schalter stehen.
+- Tests: `test/ticket-alerts.test.js`.
+
 ### Wartungsfenster, Störungsmeldungen, Statusseiten, Berichte
 
 Wartungsfenster einmalig oder wöchentlich, je Monitor oder je Kunde; Prüfungen darin zählen nicht
@@ -293,6 +314,8 @@ unterscheidbar von „gibt es nicht".
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für Kundenstamm-Abgleich, Cockpit-Summary, `attention`, `search` und den Ereignisversand; leer = Abgleich aus, Kunden bleiben lokal, die Console-Endpunkte antworten 404 |
 | `CUSTOMERS_URL` | optional (Standard `http://customers:3000`) | Basis-URL des zentralen Kundenstamms |
 | `DOKU_INTERNAL_SECRET` | optional | nur zum Lesen von `doku:3000/metrics` (Kachel „doku Befehlswarteschlange") |
+| `TICKETS_ALERTS_SECRET` | optional | Störung → Ticket (Alarm-Eingang von tickets); leer = aus |
+| `TICKETS_URL` | optional (Standard `http://tickets:3000`) | Basis-URL von tickets für die Störungsmeldung |
 | `PUBLIC_BASE_URL` | ja (Compose setzt `https://status.${DOMAIN}`) | Basis für Heartbeat-Adressen, öffentliche Seiten und alle Deep-Links |
 | `DOMAIN` | optional | Fallback für `PUBLIC_BASE_URL`, Grundlage der fest eingerichteten Zertifikatsmonitore |
 | `BRAND_NAME` | optional | Name im Testalarm |

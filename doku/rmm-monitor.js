@@ -10,6 +10,9 @@ const deviceGroups = require("./device-groups");
 const retention = require("./retention");
 const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
+const alertTickets = require("./lib/alert-tickets");
+const policyStore = require("./policy-store");
+const maintenance = require("./lib/maintenance");
 // Spät geladen (in den Funktionen): command-queue zieht policy-store und crypto-fields nach, und
 // dieses Modul wird von Tests ohne Schlüssel geladen.
 let commandQueue = null;
@@ -45,6 +48,7 @@ async function loadSnapshots(pool, customerId) {
     `SELECT gd.id, gd.customer_id, gd.location_id, gd.name, gd.os, gd.geraetetyp, gd.standort, gd.ip_adresse,
             c.name AS customer_name,
             a.id AS agent_id, a.status AS agent_status, a.service_mode, a.last_heartbeat_at, a.last_seen_at, a.agent_version,
+            a.role AS agent_role, a.detected_role, a.os AS agent_os, a.device_type,
             m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at, m.watch, m.disk_health, m.vms
        FROM rmm_agents a
        JOIN general_devices gd ON gd.id = a.general_device_id
@@ -63,6 +67,8 @@ async function loadSnapshots(pool, customerId) {
   return rows.map((r) => ({
     id: r.id, customer_id: r.customer_id, customer_name: r.customer_name, location_id: r.location_id,
     name: r.name, os: r.os, geraetetyp: r.geraetetyp, standort: r.standort, ip_adresse: r.ip_adresse,
+    // Geräterolle wie in den Richtlinien (policy-store.roleOf) — für den Geltungsbereich der Checks.
+    role: policyStore.roleOf({ role: r.agent_role, detected_role: r.detected_role, os: r.agent_os || r.os, device_type: r.device_type }),
     agent: { id: r.agent_id, status: r.agent_status, service_mode: r.service_mode, last_heartbeat_at: r.last_heartbeat_at,
              last_seen_at: r.last_seen_at, agent_version: r.agent_version },
     metrics: r.collected_at
@@ -109,7 +115,24 @@ async function writeStates(db, rows) {
 }
 
 // Ein Durchlauf: alle aktiven Checks gegen alle Geräte. Rückgabe: Zähler fürs Log.
-async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
+// Alarm → Ticket (Paket alarm-ticket): die im Lauf gesammelten Meldungen gehen erst NACH der
+// Freigabe der Check-Sperre hinaus (Netzaufrufe halten weder Sperre noch Verbindung), parallel
+// begrenzt; Fehlschläge landen in der Outbox (lib/alert-tickets.js) und werden mit Backoff
+// wiederholt — auch dieser Nachlauf passiert hier, einmal je Check-Takt.
+async function runChecks(pool, opts = {}) {
+  const result = await runChecksLocked(pool, opts);
+  if (!result) return result;
+  const { ticketEvents, ...out } = result;
+  try {
+    out.tickets = await alertTickets.flush(pool, ticketEvents || [], { logAudit: opts.logAudit });
+    out.ticketRetries = await alertTickets.retryOutbox(pool, { logAudit: opts.logAudit });
+  } catch (err) {
+    console.error("Alarm-Tickets melden fehlgeschlagen:", err.message);
+  }
+  return out;
+}
+
+async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
   return withLock(pool, LOCK_CHECKS, async (client) => {
     const started = Date.now();
     const now = nowOverride || new Date();
@@ -126,7 +149,20 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
           WHERE al.status IN ('open', 'acknowledged', 'suppressed') AND al.check_id IS NOT NULL`);
     const state = new Map(stateRows.rows.map((s) => [`${s.check_id}:${s.general_device_id}`, s]));
     const aliveAlerts = new Map(aliveRows.rows.map((a) => [`${a.check_id}:${a.general_device_id}`, a]));
-    let opened = 0, reopened = 0, resolved = 0, evaluated = 0;
+    // R5/R6 (Migration 038): Ausnahmen je Gerät, Gruppen der Checks mit Gruppen-Geltungsbereich und
+    // die Geräte, die gerade in Wartung stehen — je EINE Abfrage.
+    const overrides = new Map((await client.query(`SELECT * FROM rmm_check_overrides`)).rows
+      .map((o) => [`${o.check_id}:${o.general_device_id}`, o]));
+    const groupIds = [...new Set(checkRows.rows.map((c) => c.scope_group_id).filter(Boolean))];
+    const groups = new Map(groupIds.length
+      ? (await client.query(`SELECT id, rules FROM rmm_device_groups WHERE id = ANY($1::int[])`, [groupIds])).rows.map((g) => [g.id, g])
+      : []);
+    const groupMatch = (groupId, dev) => {
+      const g = groups.get(groupId);
+      return !!g && deviceGroups.matchesGroup(g.rules, dev, now.getTime());
+    };
+    const inMaintenance = await maintenance.devicesInMaintenance(client, now);
+    let opened = 0, reopened = 0, resolved = 0, evaluated = 0, heldByMaintenance = 0;
     // Geänderte Zustände, je Check×Gerät höchstens einmal (ON CONFLICT darf dieselbe Zeile nicht
     // zweimal treffen; SNMP-Ziele desselben Geräts werden vorher zu einem Urteil zusammengefasst).
     const dirty = new Map();
@@ -139,6 +175,10 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
     // Was nach dem COMMIT passieren soll: Befehle einreihen (Prüfskripte, Behebungen). Erst nach
     // dem COMMIT, damit der geweckte Long-Poll des Agenten die Zeile auch sieht.
     const actions = [];
+    // Alarm → Ticket (Paket alarm-ticket): geöffnete/aufgelöste Alarme, gemeldet NACH dem COMMIT
+    // (lib/alert-tickets.js entscheidet anhand der Auto-Regel des Checks bzw. eines schon
+    // vorhandenen Tickets, ob wirklich gemeldet wird).
+    const ticketEvents = [];
 
     // AP-4: vor der Auswertung und AUSSERHALB der Transaktion unten — ein Fehler beim Aufräumen
     // darf den Check-Lauf nicht mitnehmen (dieselbe Lehre wie bei runRetention, Befund 8).
@@ -173,6 +213,14 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
       const audit = (action, detail) => logAudit && logAudit(client, { customerId: target.customerId, entityType: "rmm_alerts",
         entityName: target.name, action, deviceId: target.deviceId, agentId: target.agentId || undefined, detail, actor: "system" });
 
+      // Wartungsmodus (R6): der Zähler läuft weiter (oben geschrieben), aber kein Alarm öffnet sich,
+      // nichts eskaliert, keine Behebung. Nach dem Fenster öffnet die nächste neue Fehl-Messung den
+      // Alarm (stepCheck: failures >= threshold und kein lebender Alarm).
+      if (inMaintenance.has(target.deviceId) && (step.action === "open" || step.action === "reopen" || step.action === "persist")) {
+        if (step.action !== "persist") heldByMaintenance++;
+        return;
+      }
+
       if (step.action === "open" || step.action === "reopen") {
         const res = step.action === "reopen"
           // Unterdrückung abgelaufen, Fehler besteht: derselbe Alarm wird wieder offen (opened_at
@@ -190,6 +238,7 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
             [target.customerId, target.deviceId, target.name, check.id, check.name, `Wert: ${v.value}`, check.severity]);
         if (res.rowCount > 0) {
           if (step.action === "reopen") reopened++; else opened++;
+          if (check.create_ticket) ticketEvents.push({ alertId: res.rows[0].id, state: "firing" });
           await audit(step.action === "reopen" ? "alert-reopened" : "alert-opened",
             `${check.name} (${check.severity}): ${v.value}${step.action === "reopen" ? " — Unterdrückung abgelaufen, Problem besteht weiter" : ""}`);
           // Kap. 71: Check → Behebung. Ob sie läuft, entscheiden Feature Flag und Richtlinie des
@@ -220,6 +269,7 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
           unknown ? [alive.id, " — geschlossen: Zustand seit über 24 h unbekannt (keine aktuellen Messwerte)"] : [alive.id]);
         if (upd.rowCount > 0) {
           resolved++;
+          ticketEvents.push({ alertId: alive.id, state: "resolved" });
           await audit("alert-resolved", unknown
             ? `${check.name}: Zustand unbekannt (${v.value}) — automatisch geschlossen`
             : `${check.name}: wieder in Ordnung (${v.value})`);
@@ -229,10 +279,40 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
 
     await client.query("BEGIN");
     try {
-      for (const check of checkRows.rows) {
-        if (checks.SNMP_TYPES.includes(check.type)) continue;   // eigene Schleife unten
+      // R5: gilt ein Check (nach Geltungsbereich oder Ausnahme) nicht mehr für ein Gerät, schließt
+      // sich ein dort noch lebender Alarm — sonst stünde er für immer, weil ihn keine Messung mehr
+      // auflöst.
+      async function resolveOutOfScope(check, target, why) {
+        const alive = aliveAlerts.get(`${check.id}:${target.deviceId}`);
+        if (!alive) return;
+        aliveAlerts.delete(`${check.id}:${target.deviceId}`);
+        const upd = await client.query(
+          `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'auto', detail = detail || $2
+            WHERE id = $1 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
+          [alive.id, ` — geschlossen: ${why}`]);
+        if (upd.rowCount === 0) return;
+        resolved++;
+        ticketEvents.push({ alertId: alive.id, state: "resolved" });
+        if (logAudit) {
+          await logAudit(client, { customerId: target.customerId, entityType: "rmm_alerts", entityName: target.name, action: "alert-resolved",
+            deviceId: target.deviceId, agentId: target.agentId || undefined, detail: `${check.name}: ${why} — automatisch geschlossen`, actor: "system" });
+        }
+      }
+
+      for (const baseCheck of checkRows.rows) {
+        if (checks.SNMP_TYPES.includes(baseCheck.type)) continue;   // eigene Schleife unten
         for (const dev of snapshots) {
-          if (check.customer_id !== null && check.customer_id !== dev.customer_id) continue;
+          if (baseCheck.customer_id !== null && baseCheck.customer_id !== dev.customer_id) continue;
+          const target = { deviceId: dev.id, customerId: dev.customer_id, name: dev.name, agentId: dev.agent.id, metrics: dev.metrics, dev };
+          if (!checks.checkApplies(baseCheck, dev, { groupMatch })) {
+            await resolveOutOfScope(baseCheck, target, "Check gilt nicht mehr für dieses Gerät");
+            continue;
+          }
+          const check = checks.applyOverride(baseCheck, overrides.get(`${baseCheck.id}:${dev.id}`));
+          if (!check) {
+            await resolveOutOfScope(baseCheck, target, "Gerät ist von diesem Check ausgenommen");
+            continue;
+          }
           const st = state.get(`${check.id}:${dev.id}`);
           let scriptResult = null;
           if (check.type === "script_check") {
@@ -253,7 +333,7 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
           const v = checks.verdict(check, { metrics: dev.metrics, agent: dev.agent, now, scriptResult,
             lastSampleAt: st?.last_sample_at || st?.last_evaluated_at || null });
           if (v.pending) continue;
-          await apply(check, { deviceId: dev.id, customerId: dev.customer_id, name: dev.name, agentId: dev.agent.id, metrics: dev.metrics, dev }, v);
+          await apply(check, target, v);
         }
       }
       // SNMP-Checks (Agent 2.6): je eingerichtetem SNMP-Ziel statt je Agenten-Gerät. Zustand und
@@ -276,8 +356,10 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
             byDevice.get(t.general_device_id).verdicts.push(v);
           }
           for (const { t, verdicts } of byDevice.values()) {
-            await apply(check, { deviceId: t.general_device_id, customerId: t.customer_id, name: t.device_name, agentId: null, metrics: null },
-              checks.combineVerdicts(verdicts));
+            const target = { deviceId: t.general_device_id, customerId: t.customer_id, name: t.device_name, agentId: null, metrics: null };
+            const eff = checks.applyOverride(check, overrides.get(`${check.id}:${t.general_device_id}`));
+            if (!eff) { await resolveOutOfScope(check, target, "Gerät ist von diesem Check ausgenommen"); continue; }
+            await apply(eff, target, checks.combineVerdicts(verdicts));
           }
         }
       }
@@ -288,7 +370,7 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
       throw e;
     }
     const enqueued = await runActions(client, actions, { logAudit, now });
-    return { evaluated, written: dirty.size, opened, reopened, resolved, expired, enqueued, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
+    return { ticketEvents, evaluated, written: dirty.size, opened, reopened, resolved, heldByMaintenance, expired, enqueued, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
   });
 }
 

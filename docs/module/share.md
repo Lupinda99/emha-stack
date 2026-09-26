@@ -10,7 +10,10 @@ automatisch ab und lassen sich jederzeit sperren.
 ## Für wen
 
 Mitglieder der Authentik-Gruppe `tool-share` (Superuser immer) legen Freigaben und Anfragen an und
-verwalten sie. Empfänger brauchen kein Konto.
+verwalten sie. Empfänger brauchen kein Konto. Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen): `share.anlegen` (anlegen, eigene ändern),
+`share.alle-sehen` (sonst nur eigene in Liste und Speicher-Aufschlüsselung), `share.loeschen` (eigene)
+— ohne Rolle erlaubt — und `share.fremde-verwalten` (Freigaben anderer ändern/löschen, vorher nur
+`admins`; ohne Rolle aus).
 
 ## Erste Schritte
 

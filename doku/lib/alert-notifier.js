@@ -15,6 +15,7 @@
 "use strict";
 const https = require("https");
 const { resolveGuardedTarget } = require("./ssrf");
+const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
 
 const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 const SEVERITY_LABEL = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
@@ -78,7 +79,8 @@ function messageFor(kind, alert, baseUrl) {
   const sev = SEVERITY_LABEL[alert.severity] || alert.severity;
   const head = kind === "resolved" ? "Behoben" : `${KIND_LABEL[kind]} · ${sev}`;
   const title = `[${head}] ${alert.customer_name || "Kunde"} · ${alert.device_name || "Gerät"}: ${alert.title}`;
-  const url = baseUrl ? `${baseUrl}/#/kunden/${alert.customer_id}/alerts` : "";
+  // Deep-Link in die Alarm-Arbeitsliste (R4): öffnet genau diesen Alarm mit Verlauf.
+  const url = baseUrl ? `${baseUrl}/#/rmm/alarme?alarm=${alert.id}` : "";
   const lines = [
     kind === "resolved" ? `Wieder in Ordnung: ${alert.title}` : `${alert.title} (${sev})`,
     `Kunde: ${alert.customer_name || "–"}`,
@@ -198,8 +200,12 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
     try {
       const rules = (await client.query(`SELECT * FROM rmm_notification_rules WHERE enabled`)).rows;
       if (!rules.length) return { sent: 0 };
+      // in_maintenance (R6): Gerät steht gerade in einem Wartungsfenster — dann schweigt der Takt für
+      // offene Alarme (auch Erinnerungen) und holt nach dem Fenster nach, was dann noch fällig ist.
       const alerts = (await client.query(
-        `SELECT al.*, c.name AS customer_name FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id
+        `SELECT al.*, c.name AS customer_name, (gd.id IS NOT NULL AND ${DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance
+           FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id
+           LEFT JOIN general_devices gd ON gd.id = al.general_device_id
           WHERE al.status IN ('open', 'acknowledged')
              OR (al.status = 'resolved' AND al.resolved_at > now() - interval '12 hours')`)).rows;
       if (!alerts.length) return { sent: 0 };
@@ -216,6 +222,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
       for (const rule of rules) {
         let secret = null;
         for (const alert of alerts) {
+          if (alert.in_maintenance && alert.status !== "resolved") continue;
           const log = logFor.get(`${rule.id}:${alert.id}`) || [];
           const kind = dueKind(rule, alert, log, now);
           if (!kind) continue;

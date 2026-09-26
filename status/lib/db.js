@@ -295,6 +295,32 @@ const MIGRATIONS = [
       db.exec(`ALTER TABLE maintenance_windows ADD COLUMN tz TEXT NOT NULL DEFAULT 'UTC';`);
     },
   },
+  {
+    // Störung → Ticket (Tiefe-Runde, Paket alarm-ticket, lib/ticket-alerts.js): je Monitor schaltbar,
+    // Vorgabe aus (bestehende Monitore verhalten sich unverändert). ticket_url ist der Link zum
+    // Ticket, das tickets gemeldet hat; ticket_ref (Migration 4) trägt dazu dessen Nummer.
+    version: 12,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE monitors ADD COLUMN create_ticket INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE monitors ADD COLUMN ticket_url TEXT;
+        -- Outbox für Meldungen, die tickets gerade nicht angenommen hat (Wiederholung mit Backoff,
+        -- höchstens eine je externer ID). Verschwindet ein Monitor, gehen seine Meldungen mit.
+        CREATE TABLE IF NOT EXISTS ticket_outbox (
+          external_id TEXT PRIMARY KEY,
+          monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+          state TEXT NOT NULL,
+          detail TEXT,
+          url TEXT,
+          event_at INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_at INTEGER NOT NULL,
+          last_error TEXT,
+          created_at INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne
