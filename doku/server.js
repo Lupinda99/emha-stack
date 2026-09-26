@@ -4455,6 +4455,8 @@ require("./rmm-report").register(app, { pool, requirePermission, logAudit, curre
 require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 // Agent 2.6: Proben/SNMP/Hilfe/Geheimnisse vom Agenten, Neustart-Rückfragen, Softwarebestand, Schlüssel, SNMP
 require("./agent-extras").register(app, { pool, express, requireAgent: agentChannels.requireAgent, logAudit });
+// Alarm → Ticket (Paket alarm-ticket): Knopf am Alarm, Auto-Regel je Check (lib/alert-tickets.js).
+require("./lib/alert-tickets").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./reboot-requests").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./software-inventory").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./device-secrets-routes").register(app, { pool, requirePermission, logAudit, currentUser });

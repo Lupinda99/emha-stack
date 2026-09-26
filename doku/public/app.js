@@ -8458,8 +8458,13 @@ function severityBadgeHtml(sev) {
 
 function alertRowHtml(a, { showCustomer = true, showDevice = true } = {}) {
   const when = new Date(a.opened_at).toLocaleString("de-DE");
+  // Alarm → Ticket (Paket alarm-ticket): Rückverweis auf das Ticket bzw. Knopf zum Anlegen.
+  const ticket = a.ticket_url && /^https?:\/\//.test(a.ticket_url)
+    ? ` · <a href="${escapeHtml(a.ticket_url)}">Ticket ${escapeHtml(a.ticket_label || "")}</a>`
+    : a.ticket_label ? ` · Ticket ${escapeHtml(a.ticket_label)}` : "";
   const acts = can("rmm.alerts.ack") && a.status !== "resolved"
     ? `<span class="cluster alert-actions">
+         ${a.ticket_label ? "" : `<button type="button" class="btn btn-ghost btn-sm alert-ticket" data-id="${a.id}">Ticket anlegen</button>`}
          ${a.status === "open" ? `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="ack">Bestätigen</button>` : ""}
          ${a.status !== "suppressed" ? `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="suppress" title="24 Stunden ruhig">Unterdrücken</button>` : `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="reopen">Wieder öffnen</button>`}
          <button type="button" class="btn btn-primary btn-sm alert-act" data-id="${a.id}" data-action="resolve">Auflösen</button>
@@ -8472,12 +8477,25 @@ function alertRowHtml(a, { showCustomer = true, showDevice = true } = {}) {
       ${showDevice && a.general_device_id ? `<a href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.device_name)}</a>` : showDevice ? `<span>${escapeHtml(a.device_name)}</span>` : ""}
       ${showCustomer && a.customer_name ? `<span class="muted">· ${escapeHtml(a.customer_name)}</span>` : ""}
     </div>
-    <div class="meta">${escapeHtml(ALERT_STATUS_LABELS[a.status] || a.status)} · ${when}${a.detail ? " · " + escapeHtml(a.detail) : ""}${a.acknowledged_by ? " · " + escapeHtml(a.acknowledged_by) : ""}</div>
+    <div class="meta">${escapeHtml(ALERT_STATUS_LABELS[a.status] || a.status)} · ${when}${a.detail ? " · " + escapeHtml(a.detail) : ""}${a.acknowledged_by ? " · " + escapeHtml(a.acknowledged_by) : ""}${ticket}</div>
     ${acts}
   </li>`;
 }
 
 function wireAlertActions(root, onDone) {
+  root.querySelectorAll(".alert-ticket").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        const r = await api(`/api/rmm/alerts/${btn.dataset.id}/ticket`, { method: "POST", body: "{}" });
+        if (r.ticket) stackDialog.notice(r.action === "grouped" ? `Der Alarm steht im Sammelticket ${r.ticket.label} (Sturmschutz).` : r.action === "created" ? `Ticket ${r.ticket.label} angelegt.` : `Der Alarm hängt schon an Ticket ${r.ticket.label}.`, { title: "Ticket" });
+        await onDone();
+      } catch (err) {
+        btn.disabled = false;
+        stackDialog.error(err.message || "Ticket konnte nicht angelegt werden.");
+      }
+    })
+  );
   root.querySelectorAll(".alert-act").forEach((btn) =>
     btn.addEventListener("click", async () => {
       btn.disabled = true;
@@ -8593,14 +8611,16 @@ async function renderRmmChecks() {
     <p class="muted" style="max-width:62ch;">Ein Check stellt jede Minute eine Frage an jedes Gerät mit Agent. Erst nach der eingestellten Zahl
       aufeinanderfolgender Fehlschläge entsteht ein Alert (Kap. 68); ist der Wert wieder gut, löst er sich von selbst auf.</p>
     <section class="dash-card">
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Typ</th><th>Parameter</th><th>Schwere</th><th>Schwelle</th><th>Gilt für</th><th>Behebung</th><th>Offen</th><th></th></tr></thead>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Typ</th><th>Parameter</th><th>Schwere</th><th>Schwelle</th><th>Gilt für</th><th>Behebung</th><th>Ticket</th><th>Offen</th><th></th></tr></thead>
       <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}"${editable ? ' data-row-menu=""' : ""}>
         <td>${escapeHtml(c.name)}</td><td>${escapeHtml(types[c.type]?.label || c.type)}</td>
         <td class="mono">${escapeHtml(JSON.stringify(c.params))}</td><td>${severityBadgeHtml(c.severity)}</td>
         <td>${c.failure_threshold}×</td><td>${c.customer_name ? escapeHtml(c.customer_name) : "<span class='muted'>alle Kunden</span>"}</td>
         <td>${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : "<span class='muted'>–</span>"}</td>
+        <td>${c.create_ticket ? '<span class="status-ok">✓ bei Alarm</span>' : "<span class='muted'>– aus</span>"}</td>
         <td>${c.open_alerts || ""}</td>
         <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-ghost btn-sm check-toggle" data-id="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
+          <button type="button" class="btn btn-ghost btn-sm check-ticket" data-id="${c.id}" data-enabled="${c.create_ticket ? 0 : 1}">${c.create_ticket ? "Kein Ticket bei Alarm" : "Ticket bei Alarm anlegen"}</button>
           <button type="button" class="btn btn-danger btn-sm check-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}">Löschen</button></div>` : ""}</td>
       </tr>`).join("")}</tbody></table></div>
     </section>
@@ -8618,6 +8638,7 @@ async function renderRmmChecks() {
         ${can("rmm.automation.edit") ? `<div class="form-field"><label for="ck-rem">Automatische Behebung (JSON, optional)</label>
           <input id="ck-rem" name="remediation" class="mono" placeholder='{"type":"SERVICE_START","params":{"service":"Spooler"}}'>
           <span class="muted" style="font-size:var(--fs-xs);">Ein Befehl, der beim Öffnen des Alerts läuft — nur wo das Feature Flag „Automatische Behebung" an ist. Skript: {"type":"RUN_SCRIPT","scriptVersionId":12}</span></div>` : ""}
+        <label class="switch-line"><input type="checkbox" role="switch" id="ck-ticket" name="create_ticket"> Bei Alarm ein Ticket im Service Desk anlegen</label>
         <div class="cluster"><button type="submit" class="btn btn-primary">Check anlegen</button></div>
       </form>
     </section>` : ""}`;
@@ -8640,7 +8661,10 @@ async function renderRmmChecks() {
         try { remediation = JSON.parse(f.get("remediation")); } catch { stackDialog.warn("Die Behebung ist kein gültiges JSON."); return; }
       }
       try {
-        await api("/api/rmm/checks", { method: "POST", body: JSON.stringify({ name: f.get("name"), type: f.get("type"), params, severity: f.get("severity"), failure_threshold: Number(f.get("failure_threshold")), customer_id: f.get("customer_id") || null, remediation }) });
+        const created = await api("/api/rmm/checks", { method: "POST", body: JSON.stringify({ name: f.get("name"), type: f.get("type"), params, severity: f.get("severity"), failure_threshold: Number(f.get("failure_threshold")), customer_id: f.get("customer_id") || null, remediation }) });
+        if (document.getElementById("ck-ticket")?.checked && created?.id) {
+          await api(`/api/rmm/checks/${created.id}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: true }) });
+        }
         await renderRmmChecks();
       } catch (err) { stackDialog.error(err.message || "Konnte nicht angelegt werden."); }
     });
@@ -8648,6 +8672,13 @@ async function renderRmmChecks() {
   view.querySelectorAll(".check-toggle").forEach((b) => b.addEventListener("click", async () => {
     try { await api(`/api/rmm/checks/${b.dataset.id}`, { method: "PATCH", body: JSON.stringify({ enabled: b.dataset.enabled === "1" }) }); await renderRmmChecks(); }
     catch (err) { stackDialog.error(err.message); }
+  }));
+  view.querySelectorAll(".check-ticket").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const r = await api(`/api/rmm/checks/${b.dataset.id}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: b.dataset.enabled === "1" }) });
+      if (r.create_ticket && !r.intake) stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
+      await renderRmmChecks();
+    } catch (err) { stackDialog.error(err.message); }
   }));
   view.querySelectorAll(".check-del").forEach((b) => b.addEventListener("click", async () => {
     if (!await stackDialog.confirm(`Check „${b.dataset.name}" löschen? Offene Alerts bleiben bestehen.`)) return;

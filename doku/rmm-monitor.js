@@ -10,6 +10,7 @@ const deviceGroups = require("./device-groups");
 const retention = require("./retention");
 const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
+const alertTickets = require("./lib/alert-tickets");
 // Spät geladen (in den Funktionen): command-queue zieht policy-store und crypto-fields nach, und
 // dieses Modul wird von Tests ohne Schlüssel geladen.
 let commandQueue = null;
@@ -139,6 +140,10 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
     // Was nach dem COMMIT passieren soll: Befehle einreihen (Prüfskripte, Behebungen). Erst nach
     // dem COMMIT, damit der geweckte Long-Poll des Agenten die Zeile auch sieht.
     const actions = [];
+    // Alarm → Ticket (Paket alarm-ticket): geöffnete/aufgelöste Alarme, gemeldet NACH dem COMMIT
+    // (lib/alert-tickets.js entscheidet anhand der Auto-Regel des Checks bzw. eines schon
+    // vorhandenen Tickets, ob wirklich gemeldet wird).
+    const ticketEvents = [];
 
     // AP-4: vor der Auswertung und AUSSERHALB der Transaktion unten — ein Fehler beim Aufräumen
     // darf den Check-Lauf nicht mitnehmen (dieselbe Lehre wie bei runRetention, Befund 8).
@@ -190,6 +195,7 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
             [target.customerId, target.deviceId, target.name, check.id, check.name, `Wert: ${v.value}`, check.severity]);
         if (res.rowCount > 0) {
           if (step.action === "reopen") reopened++; else opened++;
+          if (check.create_ticket) ticketEvents.push({ alertId: res.rows[0].id, state: "firing" });
           await audit(step.action === "reopen" ? "alert-reopened" : "alert-opened",
             `${check.name} (${check.severity}): ${v.value}${step.action === "reopen" ? " — Unterdrückung abgelaufen, Problem besteht weiter" : ""}`);
           // Kap. 71: Check → Behebung. Ob sie läuft, entscheiden Feature Flag und Richtlinie des
@@ -220,6 +226,7 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
           unknown ? [alive.id, " — geschlossen: Zustand seit über 24 h unbekannt (keine aktuellen Messwerte)"] : [alive.id]);
         if (upd.rowCount > 0) {
           resolved++;
+          ticketEvents.push({ alertId: alive.id, state: "resolved" });
           await audit("alert-resolved", unknown
             ? `${check.name}: Zustand unbekannt (${v.value}) — automatisch geschlossen`
             : `${check.name}: wieder in Ordnung (${v.value})`);
@@ -288,7 +295,13 @@ async function runChecks(pool, { logAudit, now: nowOverride } = {}) {
       throw e;
     }
     const enqueued = await runActions(client, actions, { logAudit, now });
-    return { evaluated, written: dirty.size, opened, reopened, resolved, expired, enqueued, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
+    let tickets = 0;
+    try {
+      tickets = await alertTickets.flush(client, ticketEvents, { logAudit, now: now.getTime() });
+    } catch (err) {
+      console.error("Alarm-Tickets melden fehlgeschlagen:", err.message);
+    }
+    return { tickets, evaluated, written: dirty.size, opened, reopened, resolved, expired, enqueued, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
   });
 }
 
