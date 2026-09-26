@@ -1282,7 +1282,7 @@ function printValuesRow(s) {
   return parts.length ? `<tr class="print-values"><td></td><td colspan="6">${parts.join(" · ")}</td></tr>` : "";
 }
 
-const SOURCE_LABELS = { manual: "von Hand angelegt", schedule: "Zeitplan", ticket: "aus Ticket" };
+const SOURCE_LABELS = { manual: "von Hand angelegt", schedule: "Zeitplan", ticket: "aus Ticket", emergency: "Notfallübung (Notfallhandbuch)" };
 function reportHtml(report) {
   const r = report.run;
   const afterCompletion = report.events.filter((e) => r.firstCompletedAt && e.at > r.firstCompletedAt && e.action !== "run_status" && e.action !== "run_completed");

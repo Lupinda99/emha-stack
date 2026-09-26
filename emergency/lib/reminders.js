@@ -47,6 +47,8 @@ function reminderLines(customers, now = Date.now()) {
     const r = reviewState(c.last_reviewed_at, now);
     if (r === "never") parts.push("noch nie geprüft");
     else if (r === "stale") parts.push("seit über 12 Monaten nicht geprüft");
+    // emergency-tiefe E6: weitere fällige Punkte des Aufrufers (z. B. „Notfallübung überfällig“).
+    for (const extra of c.extra || []) if (extra) parts.push(extra);
     if (parts.length) lines.push({ customerId: c.id, name: c.name, text: `${c.name}: ${parts.join(", ")}` });
   }
   return lines;

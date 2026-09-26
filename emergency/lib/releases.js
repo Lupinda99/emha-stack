@@ -9,6 +9,8 @@
 "use strict";
 
 const crypto = require("crypto");
+const { alarmContent } = require("./alarm");
+const { processContent } = require("./bia");
 
 // released_by der Alt-Freigaben aus Migration 5.
 const LEGACY_RELEASED_BY = "Übernahme";
@@ -28,15 +30,31 @@ function pick(row, fields) {
   return out;
 }
 
+// Tiefe-Runde emergency-tiefe (Meldepflichten, Alarmierung, BIA): neue Inhalte zählen nur, WENN sie
+// erfasst sind. Ein Handbuch ohne diese Angaben behält damit exakt seine bisherige Prüfsumme — sonst
+// wären mit dem Deploy alle Freigaben auf einen Schlag „geändert seit Freigabe“.
+const PROFILE_FIELDS = ["nis2_class", "kritis", "dpa_state", "dpa_contact", "insurer", "insurance_policy", "insurance_hotline", "insurance_deadline_hours", "notes"];
+const DUTY_FIELDS = ["key", "label", "recipient", "legal_basis", "deadline_hours", "deadline_rule", "trigger_kind", "channel", "notes", "active"];
+
 // Reihenfolge zählt (Anrufliste, Wiederanlauf-Reihenfolge), deshalb in der geladenen Sortierung.
-function contentOf({ customer, contacts = [], systems = [], scenarios = [], meta = {} }) {
-  return {
+function contentOf({ customer, contacts = [], systems = [], scenarios = [], meta = {}, profile = null, duties = [], alarm = null, processes = [], processLinks = [] }) {
+  const out = {
     customer: { name: customer ? customer.name : null, address: customer && customer.address ? customer.address : null },
     contacts: contacts.map((c) => pick(c, CONTACT_FIELDS)),
-    systems: systems.map((s) => pick(s, SYSTEM_FIELDS)),
+    systems: systems.map((s) => {
+      const o = pick(s, SYSTEM_FIELDS);
+      if (s.backup_interval_hours != null) o.backup_interval_hours = s.backup_interval_hours;
+      return o;
+    }),
     scenarios: scenarios.map((s) => pick(s, SCENARIO_FIELDS)),
     meta: pick(meta, META_FIELDS),
   };
+  if (profile) out.profile = pick(profile, PROFILE_FIELDS);
+  if (duties && duties.length) out.duties = duties.map((d) => pick(d, DUTY_FIELDS));
+  const alarmPart = alarm ? alarmContent(alarm) : [];
+  if (alarmPart.length) out.alarm = alarmPart;
+  if (processes && processes.length) out.processes = processContent(processes, processLinks);
+  return out;
 }
 
 function sha256(text) {
@@ -98,4 +116,4 @@ function nextVersionNo(rows = []) {
   return max + 1;
 }
 
-module.exports = { contentOf, contentHash, releaseStatus, releaseRow, nextVersionLabel, nextVersionNo, majorOf, LEGACY_RELEASED_BY, sha256, CONTACT_FIELDS, SYSTEM_FIELDS, SCENARIO_FIELDS, META_FIELDS };
+module.exports = { contentOf, contentHash, releaseStatus, releaseRow, nextVersionLabel, nextVersionNo, majorOf, LEGACY_RELEASED_BY, sha256, CONTACT_FIELDS, SYSTEM_FIELDS, SCENARIO_FIELDS, META_FIELDS, PROFILE_FIELDS, DUTY_FIELDS };

@@ -9,6 +9,28 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Notfallhandbuch nach BSI 200-4 / NIS2** (Tiefe-Runde emergency-tiefe, Audit S3 E4–E6; emergency
+  Migration 8, rein additiv; Hinweis „keine Rechtsberatung“ überall):
+  - **Meldepflichten**: Einstufung je Kunde (NIS2-Klasse, KRITIS, Datenschutz-Aufsicht je Bundesland,
+    Cyberversicherung mit Meldefrist/Hotline) und Meldepflicht-Matrix (DSGVO Art. 33 72 h, Art. 34
+    unverzüglich bei hohem Risiko, § 32 BSIG 24 h/72 h/1 Monat, Versicherung laut Police, optional
+    ZAC und Bank), Standard oder je Kunde angepasst.
+  - **Fristen-Uhr und Meldeprotokoll im Vorfall-Modus** von doku (Karte „Meldepflichten und
+    Fristen“: Kenntnisnahme änderbar, Einschätzung, Restzeit je Meldung, „Protokollieren …“ mit
+    Empfänger, Zeitpunkt, Aktenzeichen oder begründet „nicht erforderlich“); Vorfälle ohne Gerät
+    direkt im Notfallhandbuch. Fristen in „Heute“ und der Glocke (`kind: frist`, `dueAt`), solange
+    eine Frist offen ist. **Neues Geheimnis `EMERGENCY_INCIDENT_SECRET`** (nur doku + emergency, in
+    `.env` ergänzen; leer = Anbindung aus); Einträge aus doku stehen als „über doku: <Name>“ im Protokoll.
+  - **Alarmierungsstufen** Störung/Notfall/Krise mit Kriterien, „Wer ruft aus“ und
+    Alarmierungskette aus den Kontakten; im PDF und im Kundenportal.
+  - **Geschäftsprozesse (BIA light)** mit MTPD, RTO-/RPO-Ziel, Schadensstufen, Notbetrieb und
+    Systemen; Warnung bei RTO > MTPD oder Sicherungsintervall > RPO, Vorschlag der
+    Wiederanlauf-Reihenfolge; Systeme haben ein Sicherungsintervall.
+  - **Übungen mit Nachweis** (jährlich fällig je Kunde/Szenario, Ergebnis, Maßnahmen mit Frist),
+    optional als runbooks-Durchlauf (neue interne Endpunkte in runbooks); Fälligkeit in „Heute“ und
+    in der Sammelmail.
+  - Vollständigkeit (13 Punkte), Offline-PDF, Druckansicht und Freigabe-Snapshot um die neuen
+    Kapitel ergänzt; bestehende Freigaben bleiben gültig, solange nichts Neues erfasst ist.
 - **runbooks: Rückkanal ins Ticket** (Tiefe-Runde runbooks-tiefe, Audit A5/S3 R3): ein aus einem
   Ticket gestarteter Durchlauf übernimmt Zuständigen, Frist und Gerät des Tickets und meldet Beginn,
   Abschluss, erneutes Öffnen, Wiederaufnahme und Abbruch (mit Begründung) als internen Kommentar ins
@@ -760,6 +782,11 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **emergency**: Das Kundenportal zeigt eine abgelaufene freigegebene Notfallkarte mit dem Warnwort
+  „Gültigkeit abgelaufen“ statt nur mit Datum (Re-Audit S3).
+- **emergency**: Die Attention-Liste antwortete mit 500, sobald eine Notfallkarte über zwölf Monate
+  nicht geprüft war (fehlender Import von `STALE_REVIEW_MS`).
+
 - **runbooks**: die mit einem Ticket verknüpften Durchläufe (`/api/internal/tickets/:id/runs`)
   verlinkten ohne `?customer=<centralId>` und verloren beim Sprung aus der Ticketakte den
   Kundenkontext.

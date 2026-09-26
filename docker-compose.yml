@@ -382,6 +382,9 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
+      # Meldepflichten im Vorfall-Modus (emergency-tiefe): eigenes Geheimnis nur zwischen doku und
+      # emergency. Leer = Karte „Meldepflichten und Fristen“ aus.
+      EMERGENCY_INCIDENT_SECRET: ${EMERGENCY_INCIDENT_SECRET:-}
       INTERNAL_SECRET: ${DOKU_INTERNAL_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js — hier fuer
       # den woechentlichen Fristen-Digest (notify doku.deadlines_weekly).
@@ -936,6 +939,9 @@ services:
       # „Aus doku übernehmen" (Paket K): dasselbe CUSTOMERS_INTERNAL_SECRET, kein neues Geheimnis —
       # doku prüft seine /api/internal/customers/*-Routen ebenfalls dagegen.
       DOKU_URL: http://doku:3000
+      # Vorfall-Modus doku -> Fristen-Uhr/Meldeprotokoll (emergency-tiefe): EIGENES Geheimnis, kennen
+      # nur doku und emergency. Leer = Anbindung aus.
+      EMERGENCY_INCIDENT_SECRET: ${EMERGENCY_INCIDENT_SECRET:-}
       INTERNAL_SECRET: ${EMERGENCY_INTERNAL_SECRET}
       # Zentraler Mail-Konnektor (settings), Client lib/stack-mail.js — Prüf-Erinnerungen.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}

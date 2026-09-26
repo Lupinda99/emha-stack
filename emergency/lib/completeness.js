@@ -3,6 +3,9 @@
 // bewusst die Mindestanforderung, mit der eine Notfallkarte überhaupt brauchbar ist.
 "use strict";
 
+const { biaFindings } = require("./bia");
+const { hasRecentExercise } = require("./exercises");
+
 const REQUIRED_SCENARIOS = [
   { kind: "ransomware", label: "Szenario „Ransomware“ vorhanden" },
   { kind: "stromausfall", label: "Szenario „Stromausfall“ vorhanden" },
@@ -33,7 +36,11 @@ function validUntilInFuture(validUntil, now) {
 // der Freigabe mit festgeschriebenem Versionsstand (E1) zählt nicht mehr, dass „Freigegeben durch“
 // irgendwann eingetragen wurde, sondern dass die freigegebene Fassung dem aktuellen Stand entspricht.
 // Ohne `release` (Aufrufer ohne Freigabe-Daten) gilt die alte Regel „Freigegeben durch gesetzt“.
-function computeCompleteness({ contacts = [], systems = [], scenarios = [], meta = null, release = null } = {}, now = Date.now()) {
+// Tiefe-Runde emergency-tiefe (BSI 200-4): Geschäftsprozesse/BIA, Einstufung der Meldepflichten,
+// Alarmierungskette und Übungen. Die Punkte erscheinen nur, wenn der Aufrufer die Daten mitgibt
+// (`processes`, `profile`, `alarm`, `exercises` nicht undefined) — der Server tut das immer, ältere
+// Aufrufer (Demo-Seed-Test, Migrationen) bekommen die bisherige Liste.
+function computeCompleteness({ contacts = [], systems = [], scenarios = [], meta = null, release = null, processes, processLinks = [], profile, alarm, exercises } = {}, now = Date.now()) {
   const items = [];
   items.push({ key: "contacts_min", label: "Mindestens zwei Kontakte", ok: contacts.length >= 2 });
   items.push({ key: "contact_oncall", label: "Ein Kontakt mit Bereitschaft (Rolle enthält „Bereitschaft“)", ok: contacts.some((c) => isOnCallRole(c.role)) });
@@ -46,6 +53,26 @@ function computeCompleteness({ contacts = [], systems = [], scenarios = [], meta
     items.push({ key: `scenario_${req.kind}`, label: req.label, ok: scenarios.some((s) => s.kind === req.kind) });
   }
   items.push({ key: "valid_until", label: "Gültig bis liegt in der Zukunft", ok: validUntilInFuture(meta && meta.valid_until, now) });
+  if (processes !== undefined) {
+    const withMtpd = processes.filter((p) => p.mtpd_hours != null && processLinks.some((l) => l.process_id === p.id));
+    items.push({ key: "bia_process", label: "Mindestens ein Geschäftsprozess mit MTPD und verknüpften Systemen", ok: withMtpd.length > 0 });
+    const warnings = biaFindings({ processes, links: processLinks, systems }).filter((f) => f.severity === "warn");
+    items.push({
+      key: "bia_consistent",
+      label: warnings.length ? `Wiederanlauf passt zu den Prozessen (${warnings.length} ${warnings.length === 1 ? "Widerspruch" : "Widersprüche"}: RTO/MTPD bzw. Sicherung/RPO)` : "Wiederanlauf passt zu den Prozessen (RTO ≤ MTPD, Sicherung ≤ RPO)",
+      ok: withMtpd.length > 0 && warnings.length === 0,
+    });
+  }
+  if (profile !== undefined) {
+    items.push({ key: "duties_profile", label: "Meldepflichten eingestuft (NIS2, Datenschutz-Aufsicht, Versicherung)", ok: !!(profile && profile.nis2_class && profile.dpa_state) });
+  }
+  if (alarm !== undefined) {
+    const notfall = (alarm || []).find((l) => l.level === "notfall");
+    items.push({ key: "alarm_chain", label: "Alarmierungsstufen mit Alarmierungskette für den Notfall", ok: !!(notfall && notfall.defined && notfall.chain.length > 0) });
+  }
+  if (exercises !== undefined) {
+    items.push({ key: "exercise_recent", label: "Übung in den letzten 12 Monaten durchgeführt", ok: hasRecentExercise(exercises, now) });
+  }
   if (release) {
     // Re-Audit R3 E-R1: eine übernommene Alt-Freigabe (legacy) hat niemand geprüft — erst eine
     // echte Freigabe erfüllt den Punkt.

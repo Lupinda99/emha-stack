@@ -248,6 +248,159 @@ const MIGRATIONS = [
       db.prepare("UPDATE handbook_releases SET legacy = 1 WHERE released_by = ?").run(releases.LEGACY_RELEASED_BY);
     },
   },
+  // Tiefe-Runde emergency-tiefe (Audit S3 E4/E5/E6, BSI 200-4/NIS2), rein additiv:
+  //   - systems.backup_interval_hours: Sicherungsintervall, geprüft gegen RPO/RPO-Ziel (BIA).
+  //   - notification_profile: Einstufung je Kunde (NIS2-Klasse, KRITIS, Datenschutz-Aufsicht,
+  //     Cyberversicherung mit Meldefrist). Eigene id statt customer_id als Primärschlüssel: eine
+  //     Kundenzusammenführung (customers-sync refs → UPDATE customer_id) darf nie an einem
+  //     Schlüsselkonflikt scheitern; gelesen wird die jüngste Zeile.
+  //   - notification_duties: Meldepflicht-Matrix je Kunde (leer = Standard-Matrix aus lib/duties.js;
+  //     Spalte trigger_kind statt „trigger“, das ist in SQL ein Schlüsselwort).
+  //   - alarm_levels/alarm_chain: Alarmierungsstufen Störung/Notfall/Krise mit Kette aus Kontakten.
+  //   - processes/process_systems: Geschäftsprozesse (MTPD, RTO-/RPO-Ziel) ↔ Systeme.
+  //   - exercises: Übungen mit Nachweis, optional verknüpft mit einem runbooks-Durchlauf.
+  //   - incidents/incident_notifications: Fristen-Uhr und Meldeprotokoll je Vorfall (Vorfall-Modus
+  //     in doku). UNIQUE(source, source_ref): eine doku-Vorfallnummer ist stackweit eindeutig.
+  {
+    version: 8,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE systems ADD COLUMN backup_interval_hours REAL;
+        CREATE TABLE IF NOT EXISTS notification_profile (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          nis2_class TEXT NOT NULL DEFAULT '',
+          kritis INTEGER NOT NULL DEFAULT 0,
+          dpa_state TEXT NOT NULL DEFAULT '',
+          dpa_contact TEXT NOT NULL DEFAULT '',
+          insurer TEXT NOT NULL DEFAULT '',
+          insurance_policy TEXT NOT NULL DEFAULT '',
+          insurance_hotline TEXT NOT NULL DEFAULT '',
+          insurance_deadline_hours REAL,
+          notes TEXT NOT NULL DEFAULT '',
+          updated_at INTEGER,
+          updated_by TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_notification_profile_customer ON notification_profile(customer_id, id);
+        CREATE TABLE IF NOT EXISTS notification_duties (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          key TEXT NOT NULL,
+          label TEXT NOT NULL,
+          recipient TEXT NOT NULL DEFAULT '',
+          legal_basis TEXT NOT NULL DEFAULT '',
+          deadline_hours REAL,
+          deadline_rule TEXT NOT NULL DEFAULT '',
+          trigger_kind TEXT NOT NULL DEFAULT 'security',
+          channel TEXT NOT NULL DEFAULT '',
+          notes TEXT NOT NULL DEFAULT '',
+          active INTEGER NOT NULL DEFAULT 1,
+          order_index INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_notification_duties_customer ON notification_duties(customer_id, order_index);
+        CREATE TABLE IF NOT EXISTS alarm_levels (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          level TEXT NOT NULL,
+          criteria TEXT NOT NULL DEFAULT '',
+          decided_by TEXT NOT NULL DEFAULT '',
+          actions TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_alarm_levels_customer ON alarm_levels(customer_id, level);
+        CREATE TABLE IF NOT EXISTS alarm_chain (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          level TEXT NOT NULL,
+          contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+          order_index INTEGER NOT NULL DEFAULT 0,
+          reach_minutes INTEGER,
+          note TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_alarm_chain_customer ON alarm_chain(customer_id, level, order_index);
+        CREATE TABLE IF NOT EXISTS processes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          owner_contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+          criticality TEXT NOT NULL DEFAULT 'mittel',
+          mtpd_hours REAL,
+          rto_target_hours REAL,
+          rpo_target_hours REAL,
+          emergency_operation TEXT NOT NULL DEFAULT '',
+          impact_finance INTEGER,
+          impact_legal INTEGER,
+          impact_reputation INTEGER,
+          impact_operations INTEGER,
+          notes TEXT NOT NULL DEFAULT '',
+          order_index INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_processes_customer ON processes(customer_id, order_index);
+        CREATE TABLE IF NOT EXISTS process_systems (
+          process_id INTEGER NOT NULL REFERENCES processes(id) ON DELETE CASCADE,
+          system_id INTEGER NOT NULL REFERENCES systems(id) ON DELETE CASCADE,
+          PRIMARY KEY (process_id, system_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_process_systems_system ON process_systems(system_id);
+        CREATE TABLE IF NOT EXISTS exercises (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          scenario_id INTEGER REFERENCES scenarios(id) ON DELETE SET NULL,
+          kind TEXT NOT NULL DEFAULT 'tabletop',
+          title TEXT NOT NULL,
+          planned_on TEXT,
+          performed_on TEXT,
+          participants TEXT NOT NULL DEFAULT '',
+          result TEXT NOT NULL DEFAULT '',
+          findings TEXT NOT NULL DEFAULT '',
+          measures TEXT NOT NULL DEFAULT '',
+          measures_due TEXT,
+          measures_done INTEGER NOT NULL DEFAULT 0,
+          run_id INTEGER,
+          run_url TEXT NOT NULL DEFAULT '',
+          run_status TEXT NOT NULL DEFAULT '',
+          run_progress INTEGER,
+          run_checked_at INTEGER,
+          created_at INTEGER NOT NULL,
+          created_by TEXT NOT NULL DEFAULT '',
+          updated_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_exercises_customer ON exercises(customer_id, performed_on);
+        CREATE TABLE IF NOT EXISTS incidents (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          source TEXT NOT NULL,
+          source_ref TEXT NOT NULL,
+          title TEXT NOT NULL DEFAULT '',
+          url TEXT NOT NULL DEFAULT '',
+          opened_at INTEGER NOT NULL,
+          aware_at INTEGER NOT NULL,
+          aware_set_by TEXT NOT NULL DEFAULT '',
+          aware_set_at INTEGER,
+          personal_data TEXT NOT NULL DEFAULT 'unklar',
+          significant TEXT NOT NULL DEFAULT 'unklar',
+          created_at INTEGER NOT NULL,
+          created_by TEXT NOT NULL DEFAULT ''
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_source ON incidents(source, source_ref);
+        CREATE INDEX IF NOT EXISTS idx_incidents_customer ON incidents(customer_id, aware_at);
+        CREATE TABLE IF NOT EXISTS incident_notifications (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+          duty_key TEXT NOT NULL,
+          outcome TEXT NOT NULL DEFAULT 'gemeldet',
+          recipient TEXT NOT NULL DEFAULT '',
+          channel TEXT NOT NULL DEFAULT '',
+          reference TEXT NOT NULL DEFAULT '',
+          note TEXT NOT NULL DEFAULT '',
+          reported_at INTEGER NOT NULL,
+          reported_by TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL,
+          created_by TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS idx_incident_notifications_incident ON incident_notifications(incident_id, reported_at);
+      `);
+    },
+  },
 ];
 
 function migrate(db) {
