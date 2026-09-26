@@ -206,6 +206,9 @@ function createApp() {
         impact: null,
         ...ownerFields(r),
         action: { label: "Öffnen", url },
+        // Vertrag 2.3 (Heute-Runde 2026-09-26): Fälligkeit des Durchlaufs.
+        kind: "runbook",
+        dueAt: new Date(r.due_at).toISOString(),
       });
     }
 
@@ -234,6 +237,8 @@ function createApp() {
         impact: null,
         ...ownerFields(r),
         action: { label: "Öffnen", url },
+        kind: "runbook",
+        dueAt: new Date(r.due_at).toISOString(),
       });
     }
 

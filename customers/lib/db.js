@@ -171,6 +171,36 @@ CREATE TABLE IF NOT EXISTS console_prefs (
 );
 `;
 
+const HEUTE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS inbox_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL,
+  app TEXT NOT NULL,
+  event TEXT NOT NULL,
+  label TEXT,
+  title TEXT NOT NULL,
+  body TEXT,
+  url TEXT,
+  dedupe_key TEXT,
+  created_at INTEGER NOT NULL,
+  read_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_user ON inbox_items(username, id DESC);
+CREATE INDEX IF NOT EXISTS idx_inbox_unread ON inbox_items(username, read_at);
+CREATE INDEX IF NOT EXISTS idx_inbox_created ON inbox_items(created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_inbox_dedupe ON inbox_items(username, dedupe_key);
+
+CREATE TABLE IF NOT EXISTS attention_state (
+  username TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  acked_at INTEGER,
+  acked_sig TEXT,
+  snoozed_until INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (username, item_id)
+);
+`;
+
 // Nummerierte, idempotente Schritte für spätere ALTER-Änderungen. Version 1 ist das Grundschema
 // oben (CREATE TABLE IF NOT EXISTS), jeder weitere Schritt läuft genau einmal.
 const MIGRATIONS = [
@@ -251,6 +281,12 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Heute-Runde 2026-09-26 (Glocke in der Shell): Posteingang je Nutzer (lib/console/inbox.js) und
+  // der Nutzerzustand zu Attention-Einträgen — quittiert/zurückgestellt (lib/console/attention-
+  // state.js). Beides ist Anzeige, kein Protokoll; rein additiv, keine bestehende Tabelle berührt.
+  // `dedupe_key` darf NULL sein: SQLite zählt NULLs im UNIQUE-Index als verschieden, eine Meldung
+  // ohne Schlüssel wird also nie verschluckt.
+  { version: 11, up: (db) => { db.exec(HEUTE_SCHEMA); } },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

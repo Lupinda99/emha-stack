@@ -197,6 +197,10 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
           objectType: row.kind === "heartbeat" ? "backup" : base.objectType,
           problem: consequence ? `Folge von „${consequence.name}“ — ${rawProblem}` : rawProblem,
           since: row.last_change_at ?? row.last_check_at ?? null,
+          // Vertrag 2.3: ein Ausfall ist seit dem Zustandswechsel fällig (stabil über die Prüfungen
+          // hinweg — last_check_at wanderte mit jeder Prüfung und höbe jede Quittung wieder auf).
+          dueKind: "alarm",
+          dueAt: row.last_change_at ?? null,
           isConsequence: !!consequence,
           causedBy: consequence,
         })
@@ -212,6 +216,8 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
           severity: consequence ? "info" : "warning",
           problem: consequence ? `Folge von „${consequence.name}“ — ${rawProblem}` : rawProblem,
           since: row.last_change_at ?? row.last_check_at ?? null,
+          dueKind: "alarm",
+          dueAt: row.last_change_at ?? null,
           isConsequence: !!consequence,
           causedBy: consequence,
         })
@@ -228,7 +234,11 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
         days != null
           ? `${row.kind === "domain" ? "Domain" : "Zertifikat"} läuft ${daysWord(days)} ab`
           : `${row.last_detail || "Warnung der letzten Prüfung"}`;
-      alerts.push(applySuppression({ ...base, severity, problem, since: row.last_check_at ?? null }));
+      // Vertrag 2.3: Zertifikat/Domain mit Ablaufdatum → Frist zum Ablauf; ohne Datum (Blacklist,
+      // E-Mail-Sicherheit) ist es ein Befund seit dem letzten Zustandswechsel.
+      const validTo = meta.validTo ? Date.parse(meta.validTo) : NaN;
+      const due = Number.isFinite(validTo) ? { dueKind: "frist", dueAt: validTo } : { dueKind: "alarm", dueAt: row.last_change_at ?? null };
+      alerts.push(applySuppression({ ...base, severity, problem, since: row.last_check_at ?? null, ...due }));
     }
   }
 
@@ -256,6 +266,8 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
       severity: "warning",
       problem: `Offene Störungsmeldung (${row.status})`,
       since: row.created_at,
+      dueKind: "alarm",
+      dueAt: row.created_at,
       lastOkAt: null,
       lastCheckAt: null,
       maintenanceActive: false,
@@ -342,6 +354,10 @@ function toAttentionItems(alerts) {
     ownerUsername: a.ack ? a.ack.by : a.owner || null,
     ownerName: a.ack ? a.ack.byName : a.ownerName || null,
     action: { label: "Monitor öffnen", url: a.url },
+    // Vertrag 2.3 (Heute-Runde 2026-09-26). `kind` ist hier die Art der Fälligkeit, nicht die
+    // Monitorart (die steht im Alarmobjekt als `kind` und bleibt dort).
+    kind: a.dueKind || null,
+    dueAt: a.dueAt ? new Date(a.dueAt).toISOString() : null,
   }));
 }
 

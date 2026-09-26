@@ -106,6 +106,10 @@ sie in eine zweite Zeile — nie Zeichen ohne Wort. Unter 640 px übernimmt das 
 die Leiste ist dann eine Zeile (App-Name, Konto-Knöpfe, Suche, Menü ganz rechts), „emha /" und
 Hell/Dunkel stehen im Menü.
 
+Die **Glocke** („Heute" und Posteingang, `shared/bell.js`) setzt die Shell selbst neben die Suche,
+sobald die Console-API antwortet — keine App baut eine eigene. Sie zeigt eine Zahl (aria-hidden,
+Inhalt im aria-label) und bei Überfälligem ein „!" davor, nie nur Rot.
+
 ## 7a. Listenzeilen: Klicken, Rechtsklick, Querverweise (seit 2026-09-25)
 
 Nutzerwunsch: in allen Apps dasselbe Klickverhalten. Deshalb gilt für jede Liste, deren Zeilen

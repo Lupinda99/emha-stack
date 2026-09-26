@@ -5,6 +5,7 @@
 //                          verschlüsselt), mail.status (zuletzt gesendet/abgeholt, letzter Fehler)
 //   notification_prefs     persönliche Wahl je Nutzer und Ereignis (überschreibt die Vorgabe)
 //   notification_defaults  vom Admin gesetzte Vorgabe je Ereignis (überschreibt den Katalog)
+//   notification_inapp_*   dasselbe für den Kanal „In-App" (Posteingang der Glocke)
 //   notify_dedupe          dedupeKey je Empfänger, 1 h
 //   audit                  Protokoll (Reiter „Protokoll"), nie mit Geheimnissen
 //   inbound_failures       Mail-Eingang: Fehlversuche je Nachricht, nach 3 übersprungen
@@ -34,6 +35,22 @@ CREATE TABLE IF NOT EXISTS notification_prefs (
 CREATE TABLE IF NOT EXISTS notification_defaults (
   event TEXT PRIMARY KEY,
   mail INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT
+);
+-- Kanal „In-App" (Glocke, Heute-Runde 2026-09-26): eigene Tabellen statt einer Spalte an den
+-- beiden oberen, damit eine Wahl für den einen Kanal nie eine für den anderen mitschreibt (dort ist
+-- mail NOT NULL — eine Zeile heißt „eigene Wahl per Mail"). Rein additiv.
+CREATE TABLE IF NOT EXISTS notification_inapp_prefs (
+  username TEXT NOT NULL,
+  event TEXT NOT NULL,
+  inapp INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (username, event)
+);
+CREATE TABLE IF NOT EXISTS notification_inapp_defaults (
+  event TEXT PRIMARY KEY,
+  inapp INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   updated_by TEXT
 );

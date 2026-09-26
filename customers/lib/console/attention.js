@@ -50,6 +50,10 @@ function ownItems(db, { env = process.env, limit = 25 } = {}) {
     owner: null,
     ownerName: null,
     action: { label: "Abgleich öffnen", url: `${base}/#/abgleich` },
+    // Vertrag 2.3: ein Abgleich-Befund hat keine Frist — er steht in der Queue, nicht in „Heute".
+    dueAt: null,
+    kind: "abgleich",
+    actions: [],
   }));
 }
 

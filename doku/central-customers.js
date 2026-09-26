@@ -480,6 +480,14 @@ function daysUntilIso(iso) {
   return Math.round((d.getTime() - todayUtc) / 86400000);
 }
 
+// Vertrag 2.3 (Heute-Runde 2026-09-26): ein Ablaufdatum (YYYY-MM-DD) als Fälligkeit. Beginn des
+// Tages in UTC — dieselbe Lesart wie daysUntilIso() oben.
+function dueDate(iso) {
+  if (!iso) return null;
+  const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 const ALERT_SEVERITY_MAP = { critical: "critical", error: "critical", warning: "warning", info: "info" };
 
 // `mine=1` in der Console vergleicht `owner` mit dem **Anmeldenamen** (`X-Authentik-Username`),
@@ -584,6 +592,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       owner: null,
       ownerName: null,
       action: { label: "Agenten ansehen", url: deepLink(domain, index, a.customer_id, "/agenten") },
+      kind: "alarm",
+      dueAt: since,
     });
   }
 
@@ -599,6 +609,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       impact: null,
       ...ownerFields(al.acknowledged_by),
       action: { label: "Alarm öffnen", url: deepLink(domain, index, al.customer_id, "/alarme") },
+      kind: "alarm",
+      dueAt: al.opened_at ? new Date(al.opened_at).toISOString() : null,
     });
   }
 
@@ -616,6 +628,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       owner: null,
       ownerName: null,
       action: { label: "Abläufe ansehen", url: deepLink(domain, index, l.customer_id, "/ablauf") },
+      kind: "frist",
+      dueAt: dueDate(l.ablaufdatum),
     });
   }
 
@@ -632,6 +646,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       owner: null,
       ownerName: null,
       action: { label: "Abläufe ansehen", url: deepLink(domain, index, a.customerId, "/ablauf") },
+      kind: "frist",
+      dueAt: dueDate(a.date),
     });
   }
 
@@ -640,10 +656,13 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
   // stehen hinter der regulären, rechtegeprüften Ansicht in doku.
   const credentialsByCustomer = new Map();
   for (const c of credentials) {
-    const entry = credentialsByCustomer.get(c.customer_id) || { n: 0, worst: null };
+    const entry = credentialsByCustomer.get(c.customer_id) || { n: 0, worst: null, worstDate: null };
     entry.n += 1;
     const daysLeft = daysUntilIso(c.rotate_date);
-    if (entry.worst === null || (daysLeft !== null && daysLeft < entry.worst)) entry.worst = daysLeft;
+    if (entry.worst === null || (daysLeft !== null && daysLeft < entry.worst)) {
+      entry.worst = daysLeft;
+      entry.worstDate = c.rotate_date;
+    }
     credentialsByCustomer.set(c.customer_id, entry);
   }
   for (const [localId, entry] of credentialsByCustomer) {
@@ -663,6 +682,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       owner: null,
       ownerName: null,
       action: { label: "Zugangsdaten öffnen", url: deepLink(domain, index, localId, "/zugangsdaten") },
+      kind: "frist",
+      dueAt: dueDate(entry.worstDate),
     });
   }
 
@@ -683,6 +704,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       owner: null,
       ownerName: null,
       action: { label: "Geräte ansehen", url: deepLink(domain, index, s.customer_id, "/geraete") },
+      kind: "abgleich",
+      dueAt: null,
     });
   }
 
@@ -726,6 +749,8 @@ async function buildAttention(pool, { domain = "localhost", expiringAssets, expi
       owner: null,
       ownerName: null,
       action: { label: "Agenten ansehen", url },
+      kind: "frist",
+      dueAt: dringend ? new Date(p.expires_at).toISOString() : null,
     });
   }
 

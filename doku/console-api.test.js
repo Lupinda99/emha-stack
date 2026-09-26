@@ -237,6 +237,32 @@ test("buildAttention: Agent, Alarm, Vorschläge und unbefristetes Profil je als 
   assert.ok(items.every((i) => i.action.url.includes(`?customer=${CENTRAL}`)));
 });
 
+test("buildAttention: Vertrag 2.3 — Alarme mit dueAt ab Öffnung, Abläufe mit Datum, Vorschläge ohne Frist", async () => {
+  const lastContact = new Date(Date.now() - 2 * 3600 * 1000);
+  const pool = fakePool([
+    [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],
+    [/FROM rmm_agents a JOIN customers/, [{ id: 3, hostname: "srv01", customer_id: 7, last_contact: lastContact }]],
+    [/FROM rmm_alerts al/, [{ id: 9, customer_id: 7, device_name: "srv01", title: "Platte voll", severity: "critical", opened_at: new Date("2026-09-20T10:00:00Z"), acknowledged_by: "" }]],
+    [/FROM rmm_sync_suggestions s/, [{ customer_id: 7, n: 2, oldest: new Date("2026-09-19T08:00:00Z") }]],
+    [/FROM rmm_enrollment_profiles p/, []],
+  ]);
+  const { items } = await buildAttention(pool, {
+    domain: "example.test",
+    expiringLicenses: async () => [{ id: 4, customer_id: 7, produkt: "M365", ablaufdatum: "2026-10-01" }],
+    expiringCredentials: async () => [{ customer_id: 7, rotate_date: "2026-10-05" }, { customer_id: 7, rotate_date: "2026-09-30" }],
+  });
+  const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+  assert.equal(byId["doku:alert:9"].kind, "alarm");
+  assert.equal(byId["doku:alert:9"].dueAt, "2026-09-20T10:00:00.000Z");
+  assert.equal(byId["doku:agent-offline:3"].kind, "alarm");
+  assert.equal(byId["doku:agent-offline:3"].dueAt, lastContact.toISOString());
+  assert.equal(byId["doku:license:4"].kind, "frist");
+  assert.equal(byId["doku:license:4"].dueAt, "2026-10-01T00:00:00.000Z");
+  assert.equal(byId["doku:credentials-rotation:7"].dueAt, "2026-09-30T00:00:00.000Z", "der früheste Termin zählt");
+  assert.equal(byId["doku:sync-suggestions:7"].kind, "abgleich");
+  assert.equal(byId["doku:sync-suggestions:7"].dueAt, null);
+});
+
 test("buildAttention: Rollout-Paket erneuern, wenn der Token bald abläuft und Agenten daran hängen", async () => {
   const pool = fakePool([
     [/SELECT id, name, central_id FROM customers/, [{ id: 7, name: "Musterfirma", central_id: CENTRAL }]],

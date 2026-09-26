@@ -92,6 +92,11 @@ test("attention: überfällig (>7 Tage -> critical), fälliges Wartungs-Runbook 
   const maintenance = byId[`runbooks:run-maintenance-${maintenanceRunId}`];
   assert.ok(maintenance, "fälliges Wartungs-Runbook fehlt");
   assert.equal(maintenance.severity, "info");
+  // Vertrag 2.3 (Heute-Runde): Fälligkeit des Durchlaufs für „Heute".
+  assert.equal(overdue.kind, "runbook");
+  assert.equal(Date.parse(overdue.dueAt), Date.parse(overdue.since));
+  assert.equal(maintenance.kind, "runbook");
+  assert.ok(Date.parse(maintenance.dueAt) > Date.now());
 
   const skipped = res.data.items.find((i) => i.id.startsWith("runbooks:step-skipped-"));
   assert.ok(skipped, "übersprungener Pflichtschritt ohne Nachweis fehlt");
