@@ -16,6 +16,9 @@
 //     ist damit von einem über die Oberfläche eingetragenen nicht zu unterscheiden.
 //  3. Keine neue Abhängigkeit und keine neue Migration: nur `pg` (steckt schon im Image) und
 //     das bestehende Schema.
+//  4. Zweite Stufe (seed-demo-rmm.js): RMM- und Betriebsdaten für genau die Kunden, die dieser Seed
+//     selbst angelegt hat, je Kunde einmal (Marke im Prüfprotokoll). Einzelheiten und die Liste der
+//     bewusst leer gelassenen Tabellen stehen dort.
 //
 // Alle Domains liegen unter `.example` (RFC 2606), alle Personen und Passwörter sind erfunden.
 
@@ -27,6 +30,9 @@ const documents = require("./documents");
 // auch die Routen benutzen. Damit fällt ein Tippfehler in den Demo-Daten beim Seed auf und nicht
 // erst in der Oberfläche. assets.js hängt ebenfalls an keinem npm-Paket.
 const assetsLib = require("./assets");
+// RMM- und Betriebsdaten der Demo-Kunden (Agenten, Alarme, Jobs, Patches, M365 …). Lädt npm-Pakete
+// erst im Schreiblauf, --dry-run und --help bleiben ohne node_modules lauffähig.
+const rmmSeed = require("./seed-demo-rmm");
 
 const ACTOR = "seed-demo";
 
@@ -1112,6 +1118,15 @@ abhakbaren Aufgaben), flexiblen Assets (SSL-Zertifikat, Microsoft-365-Tenant, Do
 Backup-Job, Wartungsvertrag) samt beidseitigen Verknüpfungen und (bei zwei Kunden)
 einem Serverschrank samt Ports und Verbindungen an.
 
+Danach hängt es an diese drei Kunden die RMM- und Betriebsdaten (seed-demo-rmm.js): Agenten
+mit gestaffelten Lebenszeichen, Messwerte, Alarme (offen/bestätigt/unterdrückt/behoben),
+Checks, Vorfälle (einer offen, einer abgeschlossen), Skripte und Jobs mit Läufen, Befehle,
+Patches samt Freigaben und Sperre, Wartungsfenster, Richtlinien, Gerätegruppen, Alarmregeln
+(ausgeschaltet) mit Benachrichtigungsprotokoll, Neustart-Rückfragen, Fern-/Terminal-Sitzungen,
+Dateiübertragungen, BitLocker/LAPS, Software, SNMP, Netzwerk-Scan, Abgleich-Vorschläge,
+einen Microsoft-365-Tenant samt Vorschlägen, Fristen-Erinnerungen (eine Frist abgelaufen),
+einen Papierkorb-Eintrag, ein laufendes Kunden-Offboarding und Passwort-Historie.
+
 Aufruf:
   node seed-demo.js              Demo-Kunden anlegen (idempotent)
   node seed-demo.js --dry-run    nur anzeigen, was angelegt würde — ohne Datenbank
@@ -1119,7 +1134,13 @@ Aufruf:
 
 Verhalten:
   * Ein Kunde, den es unter demselben Namen schon gibt, wird vollständig übersprungen.
-  * Es wird ausschließlich eingefügt — kein UPDATE, kein DELETE an bestehenden Daten.
+  * Die RMM-Daten bekommt ein Demo-Kunde genau einmal, und nur, wenn seed-demo.js ihn selbst
+    angelegt hat (Marke im Prüfprotokoll). Zweiter Lauf: „RMM-Daten bereits vorhanden".
+  * Es wird ausschließlich eingefügt — kein UPDATE, kein DELETE an bestehenden Daten. Einzige
+    Ausnahme: der Papierkorb-Eintrag entsteht über trash.moveToTrash() an einem eigens dafür
+    angelegten Datensatz, genau wie beim Löschen in der Oberfläche.
+  * Nichts Kundenübergreifendes (keine globalen Checks, Richtlinien, Patch-Freigaben, Skripte,
+    Agent-Releases); Alarmregeln der Demo-Kunden sind ausgeschaltet.
   * Passwortfelder werden wie in der App über crypto-fields.js verschlüsselt (AES-256-GCM
     mit AAD-Bindung an Tabelle, Spalte und Kunde). Dafür muss DOKU_ENCRYPTION_KEY gesetzt sein.
   * Die Ablaufdaten der Assets liegen relativ zum Lauf (z. B. Domain in 40 Tagen), damit die
@@ -1487,6 +1508,7 @@ async function run() {
 
   const created = [];
   let skipped = 0;
+  let rmmResult = { seeded: 0, skipped: 0, total: {} };
   try {
     for (const c of DEMO_CUSTOMERS) {
       // Ein Kunde gleichen Namens — auch ein bereits gelöschter — bedeutet: Finger weg.
@@ -1511,6 +1533,7 @@ async function run() {
         client.release();
       }
     }
+    rmmResult = await runRmm(pool);
   } finally {
     await pool.end();
   }
@@ -1521,6 +1544,90 @@ async function run() {
     console.log("Gesamtbestand dieses Laufs:");
     console.log(formatCounts(totals(created), "  "));
   }
+  console.log(`RMM-Daten: ${rmmResult.seeded} Kunde(n) befüllt, ${rmmResult.skipped} übersprungen.`);
+  if (rmmResult.seeded > 0) console.log(formatRmmCounts(rmmResult.total, "  "));
+}
+
+// Zweite Stufe: RMM-/Betriebsdaten an die Demo-Kunden hängen (seed-demo-rmm.js). Je Kunde eine
+// Transaktion; die Marke im Prüfprotokoll gehört in dieselbe Transaktion wie die Daten.
+async function runRmm(pool) {
+  const total = {};
+  let seeded = 0;
+  let skipped = 0;
+  for (const c of DEMO_CUSTOMERS) {
+    // Nur ein Kunde, den dieser Seed selbst angelegt hat — ein echter Kunde gleichen Namens bekommt
+    // keine erfundenen Agenten. Gelöschte (Papierkorb) ebenfalls nicht.
+    const own = await pool.query(
+      `SELECT c.id FROM customers c
+        WHERE lower(c.name) = lower($1) AND c.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.customer_id = c.id AND a.actor = $2
+                       AND a.entity_type = 'customer' AND a.action = 'created')
+        ORDER BY c.id LIMIT 1`,
+      [c.name, ACTOR]
+    );
+    if (own.rows.length === 0) {
+      console.log(`RMM übersprungen: "${c.name}" stammt nicht aus diesem Seed (oder ist gelöscht).`);
+      skipped++;
+      continue;
+    }
+    const customerId = own.rows[0].id;
+    const done = await pool.query(
+      `SELECT 1 FROM audit_log WHERE customer_id = $1 AND actor = $2 AND entity_type = $3 LIMIT 1`,
+      [customerId, ACTOR, RMM_MARKER]
+    );
+    if (done.rows.length > 0) {
+      console.log(`RMM übersprungen: "${c.name}" hat die RMM-Demo-Daten bereits.`);
+      skipped++;
+      continue;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const counts = await rmmSeed.seedRmmForCustomer(client, c, customerId, { counts: {} });
+      await client.query(
+        `INSERT INTO audit_log (customer_id, customer_name, entity_type, entity_name, action, detail, actor)
+         VALUES ($1, $2, $3, 'RMM-Demo', 'created', $4, $5)`,
+        [customerId, c.name, RMM_MARKER, "RMM-Demo-Daten aus seed-demo-rmm.js (frei erfunden)", ACTOR]
+      );
+      await client.query("COMMIT");
+      console.log(`RMM angelegt: "${c.name}" (Kunde #${customerId})`);
+      console.log(formatRmmCounts(counts, "    "));
+      for (const [k, v] of Object.entries(counts)) total[k] = (total[k] || 0) + v;
+      seeded++;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+  return { seeded, skipped, total };
+}
+
+const RMM_MARKER = "rmm_demo";
+
+function formatRmmCounts(counts, indent) {
+  const labels = rmmSeed.COUNT_LABELS;
+  const width = Math.max(...Object.keys(counts).map((k) => (labels[k] || k).length), 10);
+  return Object.entries(counts)
+    .filter(([, v]) => v > 0)
+    .map(([k, v]) => `${indent}${(labels[k] || k).padEnd(width)}  ${String(v).padStart(4)}`)
+    .join("\n");
+}
+
+async function rmmDryRunReport(customers) {
+  const { per, total } = await rmmSeed.dryRunCounts(customers);
+  const lines = ["RMM- und Betriebsdaten (seed-demo-rmm.js), je Demo-Kunde einmal:", ""];
+  for (const p of per) {
+    lines.push(`Kunde: ${p.name}`);
+    lines.push(formatRmmCounts(p.counts, "  "));
+    lines.push("");
+  }
+  lines.push("Gesamt RMM:");
+  lines.push(formatRmmCounts(total, "  "));
+  lines.push("");
+  lines.push("M365-Vorschläge berechnet der Schreiblauf mit refreshSuggestions() (hier nicht gezählt).");
+  return lines.join("\n");
 }
 
 async function main(argv) {
@@ -1531,6 +1638,8 @@ async function main(argv) {
   }
   if (args.includes("--dry-run")) {
     console.log(dryRunReport(DEMO_CUSTOMERS));
+    console.log("");
+    console.log(await rmmDryRunReport(DEMO_CUSTOMERS));
     return 0;
   }
   const unknown = args.filter((a) => a.startsWith("-"));
@@ -1554,4 +1663,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, HELP, main };
+module.exports = { DEMO_CUSTOMERS, countCustomer, totals, dryRunReport, rmmDryRunReport, HELP, main };
