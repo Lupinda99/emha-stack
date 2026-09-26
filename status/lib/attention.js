@@ -123,7 +123,7 @@ function applySuppression(alert) {
 function monitorRowsWithState(db, customerId) {
   const scope = customerId == null ? "" : "AND m.customer_id = ? ";
   const stmt = db.prepare(
-    `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.owner_name, m.escalated_at, m.escalated_to, m.ticket_ref, m.depends_on_id,
+    `SELECT m.id, m.kind, m.name, m.target, m.config, m.customer_id, m.owner, m.owner_name, m.escalated_at, m.escalated_to, m.ticket_ref, m.ticket_url, m.depends_on_id,
             s.state, s.last_change_at, s.last_check_at, s.last_detail, s.last_meta, s.last_ok_at,
             c.central_id, c.name AS customer_name, c.number AS customer_number
        FROM monitors m
@@ -179,6 +179,7 @@ function collectAlerts(db, { now = Date.now(), baseUrl = "", customerId = null }
       escalatedAt: row.escalated_at ?? null,
       escalatedTo: row.escalated_to || null,
       ticketRef: row.ticket_ref || null,
+      ticketUrl: row.ticket_url || null,
       ack: acks.get(row.id) || null,
       detail: row.last_detail || null,
       url: monitorUrl(baseUrl, row.id, customer),

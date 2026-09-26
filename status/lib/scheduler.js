@@ -14,6 +14,7 @@ const { visibleCustomerSql, isCustomerVisible } = require("./customer-visibility
 const { emitStackEvent } = require("./events");
 const { notifyTransition } = require("./mail-notify");
 const { consequenceOf } = require("./dependencies");
+const ticketAlerts = require("./ticket-alerts");
 
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://status.${process.env.DOMAIN || "localhost"}`;
 const BRAND_NAME = process.env.BRAND_NAME || process.env.DOMAIN || "";
@@ -331,6 +332,13 @@ async function evaluateMonitorInner(db, fromCaller, now, maintenanceWindows) {
     else await dispatchAlerts(db, monitor, "down", result.detail, now);
   } else if (transition === "up" && !wasConsequence) {
     await dispatchAlerts(db, monitor, "up", result.detail, now);
+  }
+
+  // Störung → Ticket (Paket alarm-ticket), nur wenn am Monitor eingeschaltet. Dieselben Regeln wie
+  // für Kanal-Alarme: ein Wechsel, keine Folgestörung (weder beim Auftreten noch bei der Erholung),
+  // im Wartungsfenster ohnehin nie (dort endet diese Funktion oben vor jedem Wechsel).
+  if (monitor.create_ticket && ((transition === "down" && !consequence) || (transition === "up" && !wasConsequence))) {
+    await ticketAlerts.reportMonitor(db, monitor, transition === "down" ? "firing" : "resolved", { detail: result.detail, now, url: monitorUrl(monitor.id) });
   }
 
   if (shouldAlertWarn(prevMeta, result, inMaintenance)) {
