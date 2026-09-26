@@ -39,6 +39,9 @@ const EVENTS = [
   { event: "doku.rmm_alert_resolved", app: "doku", label: "RMM-Alarm behoben", audience: "Gruppen aus der Alarmregel", mail: true, inapp: false },
   { event: "doku.rmm_report_monthly", app: "doku", label: "RMM-Monatsbericht (PDF)", audience: "Alle mit Zugriff auf die Dokumentation", mail: false, inapp: false },
   { event: "share.activity", app: "share", label: "Aktivität an meiner Freigabe", audience: "Ersteller der Freigabe", mail: true, inapp: true },
+  // Re-Audit S4: jeder Kunden-Upload zu einer Anfrage, auch ohne „Bei Upload benachrichtigen" —
+  // Werkseinstellung nur Posteingang (mit Häkchen kommt weiter share.activity inkl. Mail).
+  { event: "share.upload.received", app: "share", label: "Kunde hat Dateien hochgeladen", audience: "Ersteller der Datei-Anfrage", mail: false, inapp: true },
   { event: "runbooks.run_auto_started", app: "runbooks", label: "Durchlauf automatisch gestartet (Zeitplan)", audience: "Zuständige Person/Gruppe des Zeitplans, sonst alle mit Zugriff auf Runbooks", mail: true, inapp: true },
   { event: "emergency.review_due", app: "emergency", label: "Notfallhandbücher fällig (monatlich: abgelaufen, läuft bald ab, Prüfung überfällig)", audience: "Alle mit Zugriff auf das Notfallhandbuch", mail: false, inapp: false },
 ];
