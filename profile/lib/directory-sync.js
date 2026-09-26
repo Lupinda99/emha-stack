@@ -29,6 +29,7 @@ async function syncWithDirectory(pool, settingsClient) {
     const dirUser = byUsername.get(row.authentik_username);
     if (!dirUser) continue; // unbekannt in Authentik (Tippfehler? gelöschtes Konto?) -- nicht anfassen
 
+    if (typeof dirUser.active !== "boolean") continue; // ohne klaren Status nichts anfassen
     if (dirUser.active) {
       const name = dirUser.name || "";
       const email = dirUser.email || "";
