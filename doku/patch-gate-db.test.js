@@ -342,14 +342,14 @@ if (!enabled) {
     }
   });
 
-  // Drei Server-lose Geräte, die nach der Installation nie wieder gemeldet haben (wie testring):
-  // ohne Schutz hält das Tor an.
-  async function silentAfterInstall(name, updateId, n = 3) {
+  // Drei Geräte, die sich nach der Installation nie wieder gemeldet haben (wie testring): ohne
+  // Schutz hält das Tor an.
+  async function silentAfterInstall(name, updateId, { n = 3, installedMin = 175, seenMin = 170 } = {}) {
     const c = await customer(name, { patchRing: 0 });
     const out = [];
     for (let i = 0; i < n; i++) {
-      const a = await agent(c, { lastSeen: ago(170) });
-      await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, installed_at) VALUES ($1, $2, 'Tor', '5088888', 'installed', $3)`, [a.id, updateId, ago(175)]);
+      const a = await agent(c, { lastSeen: ago(seenMin) });
+      await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, installed_at) VALUES ($1, $2, 'Tor', '5088888', 'installed', $3)`, [a.id, updateId, ago(installedMin)]);
       out.push(a);
     }
     const waiting = await agent(c);
@@ -363,8 +363,10 @@ if (!enabled) {
     if (sinceMin !== null) st.listeningSince = ago(sinceMin);
     return st;
   };
+  const siteSilent = (st, c, sinceMin) => st.siteOffline.set(`${c}:0`,
+    { since: ago(sinceMin), silent: 4, total: 4, servers: 0, members: new Set(), customerId: c, locationId: null });
 
-  test("N5: Gesundheits-Tor urteilt nicht bei gestörtem Eingang, in der Schonfrist, vor der ersten Bewertung und bei stillem Standort", async () => {
+  test("N5: Gesundheits-Tor urteilt nicht bei gestörtem Eingang, in der Schonfrist, vor der ersten Bewertung; stiller Standort", async () => {
     const X = "88888888-2222-3333-4444-555555555555";
     const { c } = await silentAfterInstall("Kunde Eingang", X);
 
@@ -374,44 +376,75 @@ if (!enabled) {
     gap.gap = { kind: "total", since: ago(10), silent: 50, total: 50, customers: 5 };
     assert.deepEqual(await patchEngine.evaluateGates(db.pool, { now, intakeState: gap }), { held: 0, skipped: "gap" });
     assert.deepEqual(await patchEngine.evaluateGates(db.pool, { now, intakeState: listening(1) }), { held: 0, skipped: "grace" });
-    assert.equal((await holdsOf(X)).length, 0);
-
     // Wir hören erst seit 20 min wieder zu: „offline" zählt ab dann, nicht ab dem letzten Kontakt.
     assert.equal((await patchEngine.evaluateGates(db.pool, { now, intakeState: listening(20) })).held, 0);
-    // Standort still (Strom weg): Offline-Urteil angehalten → unbekannt, kein Halt, kein Alarm.
-    const site = listening(null);
-    site.siteOffline.set(`${c}:0`, { since: ago(170), silent: 4, total: 4, servers: 0, members: new Set(), customerId: c, locationId: null });
-    assert.equal((await patchEngine.evaluateGates(db.pool, { now, intakeState: site })).held, 0);
     assert.equal((await holdsOf(X)).length, 0);
-    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_alerts WHERE kind = 'patch-gate' AND customer_id = $1`, [c])).rows[0].n, 0);
 
-    // Gegenprobe: Eingang in Ordnung, seit Stunden → das Tor hält an.
-    const ok = await patchEngine.evaluateGates(db.pool, { now, intakeState: listening(24 * 60 - 1) });
-    assert.ok(ok.held >= 1);
-    assert.deepEqual((await holdsOf(X)).map((h) => h.customer_id), [c]);
+    // Standort verstummte 5 min nach der Installation: Patch-Verdacht → Halt.
+    const suspect = listening(null);
+    siteSilent(suspect, c, 170);
+    const out = await patchEngine.evaluateGates(db.pool, { now, intakeState: suspect });
+    assert.ok(out.held >= 1);
+    const h = await holdsOf(X);
+    assert.deepEqual(h.map((x) => x.customer_id), [c]);
+    assert.match(h[0].reason, /3 von 3 Geräten auffällig.*3 Geräte danach offline/);
+    // Anderer Kunde, Standort verstummte Stunden nach der Installation (Strom weg): unbekannt, kein Halt, kein Alarm.
+    const Z = "55555555-2222-3333-4444-555555555555";
+    const late = await silentAfterInstall("Kunde Stromausfall", Z, { installedMin: 600, seenMin: 595 });
+    const power = listening(null);
+    siteSilent(power, late.c, 100);
+    await patchEngine.evaluateGates(db.pool, { now, intakeState: power });
+    assert.equal((await holdsOf(Z)).length, 0);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_alerts WHERE kind = 'patch-gate' AND customer_id = $1`, [late.c])).rows[0].n, 0);
+    // Gegenprobe: ohne stillen Standort wären diese Geräte „seit der Installation nie gemeldet".
+    await patchEngine.evaluateGates(db.pool, { now, intakeState: listening(null) });
+    assert.equal((await holdsOf(Z)).length, 1);
   });
 
-  test("N6: Wartung zählt als unbekannt — gesunde Geräte in Wartung verdünnen den Anteil nicht", async () => {
+  test("N6: Wartung neutralisiert nur das Alarm-Kriterium — 2 von 22 hält nicht", async () => {
     const Y = "66666666-2222-3333-4444-555555555555";
     const c = await customer("Kunde Patchnacht", { patchRing: 0 });
     for (let i = 0; i < 2; i++) {
       const a = await agent(c);
       await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, attempts, last_attempt_at) VALUES ($1, $2, 'Nacht', '5066666', 'failed', 1, $3)`, [a.id, Y, ago(120)]);
     }
+    const healthy = [];
     for (let i = 0; i < 20; i++) {
       const a = await agent(c);
+      healthy.push(a);
       await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, installed_at) VALUES ($1, $2, 'Nacht', '5066666', 'installed', $3)`, [a.id, Y, ago(120)]);
     }
     const waiting = await agent(c);
     await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, status) VALUES ($1, $2, 'Nacht', 'detected')`, [waiting.id, Y]);
-    // Ohne Wartung: 2 von 22 = 9 % — unter der Grenze.
+    // Drei „immer melden"-Alarme (z. B. Sicherheit) während der Patchnacht in Wartung.
+    for (const a of healthy.slice(0, 3)) {
+      await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity, opened_at) VALUES ($1, $2, $3, 'Defender aus', 'error', $4)`,
+        [c, a.general_device_id, a.hostname, ago(60)]);
+    }
+    const mw = (await q(`INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, created_by) VALUES ('customer', $1, $2, now() + interval '2 hours', 'Patchnacht', 't') RETURNING id`, [c, ago(180)])).rows[0].id;
     await patchEngine.evaluateGates(db.pool, { now });
-    assert.equal((await holdsOf(Y)).length, 0);
-    // Patchnacht mit Wartungsfenster für den Kunden (dort öffnet sich kein Alarm): 2 von 2 beurteilbar.
-    await q(`INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, created_by) VALUES ('customer', $1, $2, now() + interval '2 hours', 'Patchnacht', 't')`, [c, ago(180)]);
+    assert.equal((await holdsOf(Y)).length, 0, "2 von 22: gesunde Geräte in Wartung bleiben im Nenner, ihre Alarme zählen nicht");
+    // Gegenprobe: Fenster endete vor der Installation → die Alarme zählen, 5 von 22 hält an.
+    await q(`UPDATE rmm_maintenance SET ends_at = $2 WHERE id = $1`, [mw, ago(150)]);
     await patchEngine.evaluateGates(db.pool, { now });
     const h = await holdsOf(Y);
     assert.equal(h.length, 1);
-    assert.match(h[0].reason, /2 von 2 Geräten auffällig.*\(20 ohne Urteil: Wartung oder Standort still\)/);
+    assert.match(h[0].reason, /5 von 22 Geräten auffällig/);
+  });
+
+  test("Check-Flag: PATCH ohne ignore_maintenance lässt den gespeicherten Wert unverändert", async () => {
+    const c = await customer("Kunde Flag", {});
+    const mk = async (body) => (await http("POST", "/api/rmm/checks", { name: "F", params: {}, severity: "error", failure_threshold: 1, customer_id: c, ...body })).body;
+    const on = await mk({ type: "cpu_percent", params: { greaterThan: 90 }, ignore_maintenance: true });
+    const off = await mk({ type: "firewall_off", ignore_maintenance: false });
+    assert.deepEqual([on.ignore_maintenance, off.ignore_maintenance], [true, false]);
+    for (const ck of [on, off]) {
+      const r = await http("PATCH", `/api/rmm/checks/${ck.id}`, { name: "umbenannt", severity: "warning" });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.ignore_maintenance, ck.ignore_maintenance);
+    }
+    const flipped = await http("PATCH", `/api/rmm/checks/${off.id}`, { ignore_maintenance: true });
+    assert.equal(flipped.body.ignore_maintenance, true);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE customer_id = $1`, [c]);
   });
 }

@@ -623,10 +623,10 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
 - **Gesundheits-Tor: Halte- und Alarmsturm bei gestörtem Agent-Eingang** (Re-Audit R1, N5): das
   Tor kennt den Fehlalarm-Schutz — bei Eingangslücke, in der Schonfrist und vor der ersten
   Bewertung nach dem Start kein Urteil; „offline“ zählt ab „wir hören wieder zu“, stille Standorte
-  sind „ohne Urteil“.
-- **Gesundheits-Tor im Wartungsmodus halb blind** (Re-Audit R1, N6): unauffällige Geräte, deren
-  Beobachtungszeit ein Wartungsfenster berührt, zählen als „ohne Urteil“ statt als gesund und
-  verdünnen den Anteil nicht mehr.
+  sind „ohne Urteil“ — außer der Standort verstummte binnen 4 h nach einer Installation (Patch-Verdacht).
+- **Gesundheits-Tor im Wartungsmodus** (Re-Audit R1, N6): für Geräte, deren Beobachtungszeit ein
+  Wartungsfenster berührt, zählt das Alarm-Kriterium nicht (dort öffnen nur „immer melden“-Checks);
+  gescheitert und offline zählen weiter, gesunde Geräte bleiben im Nenner.
 - **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
   `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
   jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt nur frisch

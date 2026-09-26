@@ -449,10 +449,11 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   Aufheben zählen nur Installationen danach. Fehlalarm-Schutz (Re-Audit R1, N5/N6): `tick()`
   bekommt `intakeState` (server.js: `rmmMonitor.intakeState()`); `intakeGuard.judgeHold()` →
   `startup`/`gap`/`grace` = gar nicht urteilen (`{ held: 0, skipped }`). Je Gerät
-  `intakeGuard.guardFor()`: `{since}` → Stille zählt ab dort, `{hold}` (Standort still) → Offline
-  unbekannt. `maintenance.windowsForDevices()`: berührt ein Wartungsfenster die Zeit seit der
-  Installation, ist das Alarm-Signal blind. Geräte ohne Befund mit blindem Signal zählen als
-  `stats.unknown`, nicht in `considered` (`gateText` nennt sie).
+  `intakeGuard.guardFor()`: `{since}` → Stille zählt ab dort; `{hold: 'site', siteSince}` → verstummte
+  der Standort binnen 4 h nach der Installation, Befund „offline" (Patch-Verdacht), sonst
+  `stats.unknown` (nicht in `considered`, `gateText` nennt sie). `maintenance.windowsForDevices()`:
+  berührt ein Wartungsfenster die Zeit seit der Installation, entfällt nur das Alarm-Kriterium;
+  gescheitert/offline zählen weiter, gesunde Geräte bleiben im Nenner.
 - **Hängende Installationen** (Re-Audit R1, N7; `patch-engine.releaseStuckInstalls()`, zu Beginn
   jedes Patch-Takts): `rmm_device_patches.status = 'installing'` ohne offenen `PATCH_INSTALL` des
   Agenten (älter als 2 min beendet) → nie zugestellt (abgelaufen/storniert) `detected`, Versuch

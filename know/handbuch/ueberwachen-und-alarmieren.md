@@ -323,8 +323,11 @@ aufgesetzt wird).
   bei Geräten, die sich seit der Installation nie wieder gemeldet haben — ein Arbeitsplatz, der
   abends ausgeschaltet wird, ist kein Befund. Ist unser eigener Agent-Eingang gestört (oder gerade
   wieder da), urteilt das Tor nicht; „offline“ zählt erst ab dem Zeitpunkt, ab dem wir wieder
-  zuhören. Geräte eines stillen Standorts (Stromausfall) und Geräte in Wartung, die sonst unauffällig
-  sind, zählen als **ohne Urteil** — weder gesund noch auffällig; der Grund des Halts nennt ihre Zahl.
+  zuhören. Geräte eines stillen Standorts (Stromausfall) zählen als **ohne Urteil** — weder gesund
+  noch auffällig; der Grund des Halts nennt ihre Zahl. Verstummt ein Standort aber binnen 4 Stunden
+  nach einer Installation dort, gilt das als Verdacht auf das Update: seine Geräte zählen als
+  auffällig. Bei Geräten in Wartung zählen neue Alarme nicht (dort öffnen nur „immer melden“-Checks);
+  gescheitert und offline zählen weiter, und gesunde Geräte in Wartung zählen als gesund.
 - **Verpasstes Wartungsfenster**: war ein Gerät im Fenster aus oder wurde die Installation vor der
   Zustellung abgebrochen, steht das Update danach wieder auf „ausstehend“ (mit Grund in der Zeile)
   und kommt im nächsten Fenster erneut — der Versuch zählt nicht. Wurde die Installation zugestellt,

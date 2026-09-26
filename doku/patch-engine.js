@@ -183,10 +183,11 @@ async function openCommandAgents(db, type) {
 // - Eingang (lib/intake-guard.js, Zustand aus rmm-monitor): solange der Prozess die Lage noch nicht
 //   bewertet hat, bei gestörtem Agent-Eingang und in der Schonfrist danach urteilt das Tor gar
 //   nicht — kein Halt, kein Alarm. „Offline" zählt je Gerät erst ab dem Zeitpunkt, ab dem wir
-//   wieder zuhören; ein stiller Standort (Strom, Leitung) macht das Offline-Signal „unbekannt".
-// - Wartung: im Fenster öffnet sich kein gewöhnlicher Alarm (rmm-monitor.js). Ein Gerät, dessen
-//   Beobachtungszeit ein Wartungsfenster berührt und das sonst unauffällig ist, zählt deshalb als
-//   „unbekannt" — weder gesund noch auffällig (patches.gateStats).
+//   wieder zuhören; ein stiller Standort macht das Offline-Signal „unbekannt" — außer er verstummte
+//   binnen 4 h nach der Installation (Patch-Verdacht → auffällig).
+// - Wartung: im Fenster öffnet sich kein gewöhnlicher Alarm (rmm-monitor.js). Für ein Gerät, dessen
+//   Beobachtungszeit ein Wartungsfenster berührt, entfällt nur das Alarm-Kriterium; gescheitert und
+//   offline zählen weiter, gesund bleibt es im Nenner (patches.gateStats).
 // intakeState null = kein Schutz (Tests, Aufrufer ohne Check-Lauf).
 const GATE_ALERT_KIND = "patch-gate";
 

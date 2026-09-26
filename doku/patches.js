@@ -103,11 +103,16 @@ const REPORTED_AFTER_MS = 15 * 60000;
 //     maintenance: [{from, to}] (Wartungsfenster), offline_guard (intakeGuard.guardFor: {hold} | {since} | null) }
 // since: nur Installationen danach zählen (nach dem Aufheben eines Tor-Halts).
 //
-// „Unbekannt" (Re-Audit R1, N5/N6): ein Gerät ohne Befund, dessen Signale blind waren, zählt weder
-// als gesund noch als auffällig und fällt aus der Grundgesamtheit (sonst verdünnte es den Anteil):
-//   - ein Wartungsfenster berührt die Zeit seit der Installation (dort öffnet sich kein Alarm)
-//   - der Fehlalarm-Schutz hält das Offline-Urteil an (Standort still, Schonfrist)
-// Offline zählt außerdem frühestens ab offline_guard.since (ab da hören wir wieder zu).
+// Fehlalarm-Schutz (Re-Audit R1, N5/N6):
+//   - Offline zählt frühestens ab offline_guard.since (ab da hören wir wieder zu).
+//   - Standort still (offline_guard.hold 'site'): verstummte der Standort binnen SITE_SUSPECT_MS
+//     nach der Installation, ist das ein Patch-Verdacht → auffällig („offline"). Sonst (Strom,
+//     Leitung lange danach) „unbekannt": weder gesund noch auffällig, nicht im Nenner.
+//   - Wartung: im Fenster öffnet sich kein gewöhnlicher Alarm. Für ein Gerät, dessen
+//     Beobachtungszeit ein Wartungsfenster berührt, entfällt deshalb nur das Alarm-Kriterium;
+//     gescheitert/offline zählen weiter, und gesund bleibt es im Nenner.
+const SITE_SUSPECT_MS = 4 * 3600000;
+
 function gateStats(rows, now = new Date(), { opts = GATE, since = null } = {}) {
   const from = now.getTime() - opts.windowHours * 3600000;
   const lift = since ? new Date(since).getTime() : -Infinity;
@@ -125,10 +130,12 @@ function gateStats(rows, now = new Date(), { opts = GATE, since = null } = {}) {
     // und entweder ein Gerät, das immer an sein soll, oder eins, das sich seitdem nie gemeldet hat.
     const neverSince = contact !== null && contact < at + REPORTED_AFTER_MS;
     if (silent && contact >= at - 10 * 60000 && (r.always_on || neverSince)) reasons.push("offline");
-    if ((r.alert_times || []).some((t) => { const x = new Date(t).getTime(); return x > at && x <= at + opts.windowHours * 3600000; })) reasons.push("alerts");
+    const siteSince = guard && guard.hold === "site" && guard.siteSince ? new Date(guard.siteSince).getTime() : null;
+    if (siteSince !== null && siteSince >= at && siteSince - at <= SITE_SUSPECT_MS && !reasons.includes("offline")) reasons.push("offline");
+    const inMaintenance = (r.maintenance || []).some((w) => new Date(w.from).getTime() < now.getTime() && new Date(w.to).getTime() > at);
+    if (!inMaintenance && (r.alert_times || []).some((t) => { const x = new Date(t).getTime(); return x > at && x <= at + opts.windowHours * 3600000; })) reasons.push("alerts");
     if (!reasons.length) {
-      const inMaintenance = (r.maintenance || []).some((w) => new Date(w.from).getTime() < now.getTime() && new Date(w.to).getTime() > at);
-      if (inMaintenance || (guard && guard.hold)) out.unknown++;
+      if (guard && guard.hold) out.unknown++;
       else out.considered++;
       continue;
     }
@@ -149,7 +156,7 @@ function gateText(stats) {
   if (stats.failed) parts.push(`${stats.failed} Installation${stats.failed === 1 ? "" : "en"} gescheitert`);
   if (stats.offline) parts.push(`${stats.offline} Gerät${stats.offline === 1 ? "" : "e"} danach offline`);
   if (stats.alerts) parts.push(`${stats.alerts} mit neuem Fehler-Alarm`);
-  const unknown = stats.unknown ? ` (${stats.unknown} ohne Urteil: Wartung oder Standort still)` : "";
+  const unknown = stats.unknown ? ` (${stats.unknown} ohne Urteil: Standort still)` : "";
   return `${stats.bad} von ${stats.considered} Geräten auffällig nach der Installation: ${parts.join(", ")}${unknown}`;
 }
 

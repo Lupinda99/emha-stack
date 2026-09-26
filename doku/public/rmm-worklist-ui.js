@@ -404,7 +404,7 @@ async function openMaintenanceDialog(target) {
   const answer = await rmmDialog(`
     <h2>Wartungsmodus: ${escapeHtml(target.label || "")}</h2>
     <form id="mw-form" class="stack">
-      <p style="margin:0;">Während der Wartung werten die Checks weiter aus, öffnen aber keine Alarme, eskalieren nicht, starten keine automatische Behebung und schicken keine Benachrichtigung. Höchstens 30 Tage.</p>
+      <p style="margin:0;">Während der Wartung werten die Checks weiter aus, öffnen aber keine Alarme, eskalieren nicht, starten keine automatische Behebung und schicken keine Benachrichtigung — Ausnahmen siehe unten. Höchstens 30 Tage.</p>
       ${MW_ALWAYS_HTML}
       <div class="field-row">
         <div class="field"><label for="mw-dur">Dauer</label><select id="mw-dur">

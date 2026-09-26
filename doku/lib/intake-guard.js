@@ -234,7 +234,7 @@ function sitesAssessed(state, { now = new Date(), opts = {} } = {}) {
 
 // Schutz für EIN Gerät, wie ihn checks.verdict() für agent_offline_minutes (und rmm-monitor für
 // veraltete SNMP-Ergebnisse) braucht:
-//   { hold: "gap" | "grace" | "site", siteKey? }  → nicht urteilen (kein Öffnen, kein Schließen)
+//   { hold: "gap" | "grace" | "site", siteKey?, siteSince? }  → nicht urteilen (kein Öffnen, kein Schließen)
 //   { since: Date }                               → Offline-Zeit frühestens ab since zählen
 //   null                                          → nichts zu beachten
 function guardFor(state, dev, { now = new Date(), opts = {} } = {}) {
@@ -244,7 +244,7 @@ function guardFor(state, dev, { now = new Date(), opts = {} } = {}) {
   const cands = [ms(state.listeningSince), ms(state.siteRecoveredAt.get(k))].filter((x) => x !== null);
   const since = cands.length ? Math.max(...cands) : null;
   if (since !== null && now.getTime() - since < o.startupGraceMs) return { hold: "grace" };
-  if (state.siteOffline.has(k)) return { hold: "site", siteKey: k };
+  if (state.siteOffline.has(k)) return { hold: "site", siteKey: k, siteSince: state.siteOffline.get(k).since || null };
   return since !== null ? { since: new Date(since) } : null;
 }
 
