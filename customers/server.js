@@ -712,6 +712,14 @@ function createApp(options = {}) {
     const existing = findByNormalizedName(db, v.value.name);
     if (existing) return res.json({ customer: customerOut(existing), created: false });
     const originApp = V.optLine(b.origin_app || b.originApp || ctx.app, V.LIMITS.app);
+    // Nachreview (klein): 'seed-demo' ist die Marke, an der customers/seed-demo.js (und seit K2
+    // auch die Portalfreischaltung) "unseren" Demo-Kunden erkennt -- geschrieben wird sie NUR
+    // dort, direkt in der SQL-Anlage, nie über diese oder eine andere interne Route. Ohne diese
+    // Sperre könnte jeder Aufrufer mit CUSTOMERS_INTERNAL_SECRET sie sich über den Anfragerumpf
+    // erschleichen und einen Kunden faelschlich als Demo-Kunden markieren.
+    if (String(originApp || "").toLowerCase() === "seed-demo") {
+      return res.status(400).json({ error: "origin_app 'seed-demo' ist reserviert." });
+    }
     const result = insertCustomer({ name: v.value.name, status: "aktiv", country: "DE", tags: [] }, { originApp, actor: ctx.actor, app: ctx.app });
     if (result.error) {
       // Zwischen Prüfung und Anlage hat jemand denselben Namen angelegt — dann ist das der Treffer.
