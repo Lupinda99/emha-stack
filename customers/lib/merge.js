@@ -23,6 +23,23 @@ const ADOPTABLE = [
   ["zip", "PLZ"],
   ["city", "Ort"],
   ["vat_id", "USt-ID"],
+  ["owner", "Zuständig"],
+];
+// Abrechnungsstamm (Tiefe-Runde 2026-09-26): ebenfalls nur in leere Felder des Ziels. Erst NACH
+// dem Umstellen der Quelle auf merged_into geschrieben — die Debitorennummer ist je lebendem
+// Kunden eindeutig (lib/db.js), die Quelle muss sie vorher „loslassen".
+const BILLING_ADOPTABLE = [
+  ["debtor_number", "Debitorennummer"],
+  ["billing_name", "Rechnungsempfänger"],
+  ["billing_street", "Rechnungsanschrift Straße"],
+  ["billing_zip", "Rechnungsanschrift PLZ"],
+  ["billing_city", "Rechnungsanschrift Ort"],
+  ["billing_country", "Rechnungsanschrift Land"],
+  ["billing_email", "Rechnungs-E-Mail"],
+  ["payment_terms_days", "Zahlungsziel"],
+  ["ext_lexoffice_id", "lexoffice-Kontakt"],
+  ["ext_sevdesk_id", "sevDesk-Kontakt"],
+  ["ext_datev_account", "DATEV-Debitorenkonto"],
 ];
 
 function parseTags(json) {
@@ -89,6 +106,7 @@ function mergePreview(db, sourceId, targetId) {
   const tagsAdded = sourceTags.filter((t) => !targetTags.some((x) => x.toLowerCase() === t.toLowerCase()));
 
   const fieldsAdopted = ADOPTABLE.filter(([col]) => isEmpty(target[col]) && !isEmpty(source[col])).map(([col, label]) => ({ field: col, label, value: source[col] }));
+  const billingAdopted = BILLING_ADOPTABLE.filter(([col]) => isEmpty(target[col]) && !isEmpty(source[col])).map(([col, label]) => ({ field: col, label, value: source[col] }));
 
   const sourceCustom = parseCustomJson(source.custom_json);
   const targetCustom = parseCustomJson(target.custom_json);
@@ -112,6 +130,7 @@ function mergePreview(db, sourceId, targetId) {
       portalAccessRevoked: portalContacts,
       tagsAdded,
       fieldsAdopted,
+      billingAdopted,
       customFieldsAdopted,
       notesAppended: !isEmpty(source.notes),
       changesMoved: changes,
@@ -155,19 +174,29 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     const targetHasPrimary = !!db.prepare("SELECT 1 FROM contacts WHERE customer_id = ? AND is_primary = 1 AND deleted_at IS NULL").get(target.id);
     const moving = db.prepare("SELECT * FROM contacts WHERE customer_id = ?").all(source.id);
     // portal_access = 'none': siehe portalAccessRevoked in der Vorschau (Befund 5).
-    const moveContact = db.prepare("UPDATE contacts SET customer_id = ?, is_primary = ?, portal_access = 'none', updated_at = ?, version = ? WHERE id = ?");
+    const moveContact = db.prepare("UPDATE contacts SET customer_id = ?, is_primary = ?, portal_access = 'none', main_roles_json = ?, updated_at = ?, version = ? WHERE id = ?");
+    // Hauptkontakt je Rolle (lib/contacts.js): wie beim Hauptkontakt behält das Ziel seine.
+    const heldRoles = new Set();
+    const rolesOf = (json) => { try { const v = JSON.parse(json || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+    for (const r of db.prepare("SELECT main_roles_json FROM contacts WHERE customer_id = ? AND deleted_at IS NULL").all(target.id)) rolesOf(r.main_roles_json).forEach((x) => heldRoles.add(x));
     let primarySeen = targetHasPrimary;
     for (const c of moving) {
       let isPrimary = c.is_primary;
       if (isPrimary && primarySeen) isPrimary = 0;
       else if (isPrimary) primarySeen = true;
-      moveContact.run(target.id, isPrimary, now, nextVersion(db), c.id);
+      const mainRoles = rolesOf(c.main_roles_json).filter((x) => !heldRoles.has(x));
+      mainRoles.forEach((x) => heldRoles.add(x));
+      moveContact.run(target.id, isPrimary, JSON.stringify(mainRoles), now, nextVersion(db), c.id);
     }
     // 5. Änderungsprotokoll der Quelle gehört jetzt zur Akte des Ziels.
     db.prepare("UPDATE changes SET customer_id = ? WHERE customer_id = ?").run(target.id, source.id);
     // 6. Quelle wird Tombstone: merged_into + deleted_at, damit sie aus jeder Liste verschwindet.
     db.prepare("UPDATE customers SET merged_into = ?, deleted_at = ?, status = 'inaktiv', updated_at = ?, version = ? WHERE id = ?")
       .run(target.id, now, now, nextVersion(db), source.id);
+    // 6b. Abrechnungsstamm in leere Felder des Ziels (siehe BILLING_ADOPTABLE).
+    for (const f of plan.billingAdopted) {
+      db.prepare(`UPDATE customers SET ${f.field} = ? WHERE id = ?`).run(f.value, target.id);
+    }
     // 7. Ziel bekommt eine neue Version, sonst holen die Apps die übernommenen Felder nie ab.
     db.prepare("UPDATE customers SET updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), target.id);
 
@@ -178,4 +207,4 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
   return { value: { target: result, plan } };
 }
 
-module.exports = { mergeCustomers, mergePreview, ADOPTABLE, parseTags, parseCustomJson };
+module.exports = { mergeCustomers, mergePreview, ADOPTABLE, BILLING_ADOPTABLE, parseTags, parseCustomJson };

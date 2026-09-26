@@ -37,7 +37,7 @@ function createPortalInternalRouter({ db, contextSecret = PORTAL_CONTEXT_SECRET 
   const candidatesStmt = db.prepare(
     `SELECT c.id AS contactId, c.customer_id AS customerId, cu.name AS customerName
        FROM contacts c JOIN customers cu ON cu.id = c.customer_id
-      WHERE c.email IS NOT NULL AND lower(c.email) = ? AND ${ELIGIBLE_SQL}
+      WHERE c.email IS NOT NULL AND lower_u(c.email) = ? AND ${ELIGIBLE_SQL}
       ORDER BY cu.name COLLATE NOCASE ASC`
   );
 

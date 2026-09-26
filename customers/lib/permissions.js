@@ -24,6 +24,10 @@ const RULES = [
   [/^(PUT|DELETE)$/, /^\/api\/contacts\/[^/]+$/, "customers.kontakte"],
   [/^(POST|PUT|DELETE)$/, /^\/api\/tags(\/[^/]+)?$/, "customers.tags-neu"],
   [/^POST$/, /^\/api\/import$/, "customers.import"],
+  // Tiefe-Runde 2026-09-26. Abrechnungsstamm, Kontakt-Export und Massenaktionen prüfen ihr Recht
+  // im Handler (server.js canKey bzw. je Aktion), weil das Recht dort von Katalog/Aktion abhängt.
+  [/^POST$/, /^\/api\/contacts\/import$/, "customers.import"],
+  [/^POST$/, /^\/api\/contacts\/[^/]+\/(restore|merge|merge-preview)$/, "customers.kontakte"],
 ];
 
 // Express routet ohne Groß-/Kleinschreibung und mit Schrägstrich am Ende — die Tabelle muss

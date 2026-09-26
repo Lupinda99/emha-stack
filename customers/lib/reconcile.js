@@ -11,11 +11,13 @@
 // Fremdschlüssel unumkehrbar. Der einzige Weg bleibt die bestehende Merge-Vorschau.
 "use strict";
 
+const crypto = require("crypto");
 const { upsertFinding } = require("./db");
 
-const KINDS = ["dubletten-verdacht", "sync-fehler", "merge-nicht-nachgezogen", "unadoptiert", "waise"];
+const KINDS = ["dubletten-verdacht", "kontakt-dublette", "sync-fehler", "merge-nicht-nachgezogen", "unadoptiert", "waise"];
 const KIND_LABELS = {
   "dubletten-verdacht": "Dubletten-Verdacht",
+  "kontakt-dublette": "Doppelter Ansprechpartner",
   "sync-fehler": "Syncfehler",
   "merge-nicht-nachgezogen": "Zusammenführung nicht nachgezogen",
   unadoptiert: "Nicht übernommen",
@@ -85,6 +87,69 @@ function findSimilarNames(db, { now = Date.now(), threshold = DISTANCE_THRESHOLD
       found++;
     }
   }
+  return { found, compared: rows.length };
+}
+
+// Telefonnummer für den Vergleich: nur Ziffern, Landesvorwahl +49/0049 wie eine führende 0.
+// Unter 6 Ziffern (Durchwahl „-12") ist kein Vergleich sinnvoll.
+function phoneKey(raw) {
+  let d = String(raw || "").replace(/[^\d+]/g, "");
+  if (d.startsWith("+49")) d = "0" + d.slice(3);
+  else if (d.startsWith("0049")) d = "0" + d.slice(4);
+  d = d.replace(/\D/g, "");
+  return d.length >= 6 ? d : null;
+}
+
+// Kontakt-Dubletten (Tiefe-Runde 2026-09-26, customers Paket 9): gleiche E-Mail-Adresse oder
+// gleiche Telefonnummer bei zwei lebenden Ansprechpartnern — auch kundenübergreifend. Nur ein
+// VORSCHLAG: innerhalb eines Kunden führt die Oberfläche in die Kontakt-Zusammenführung mit
+// Vorschau, kundenübergreifend bleibt es ein Hinweis (Steuerbüro, Hausverwaltung …).
+// Der Schlüssel enthält die Adresse bzw. Nummer nur als Hash — subject_id steht im Klartext in der
+// Tabelle und soll keine personenbezogenen Daten tragen. Befunde, die dieser Lauf nicht mehr
+// sieht, werden geschlossen (resolved_at), damit ein erledigter Fall nicht stehen bleibt.
+function findContactDuplicates(db, { now = Date.now() } = {}) {
+  const rows = db.prepare(
+    `SELECT k.id, k.name, k.email, k.phone, k.mobile, k.customer_id, c.name AS customer_name, c.number AS customer_number
+       FROM contacts k JOIN customers c ON c.id = k.customer_id
+      WHERE k.deleted_at IS NULL AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL
+      LIMIT 20000`
+  ).all();
+  const groups = new Map();
+  const add = (key, reason, row) => {
+    if (!groups.has(key)) groups.set(key, { reason, rows: [] });
+    const g = groups.get(key);
+    if (!g.rows.some((r) => r.id === row.id)) g.rows.push(row);
+  };
+  for (const r of rows) {
+    const mail = String(r.email || "").trim().toLowerCase();
+    if (mail) add(`mail:${mail}`, "gleiche E-Mail-Adresse", r);
+    for (const p of new Set([phoneKey(r.phone), phoneKey(r.mobile)].filter(Boolean))) add(`tel:${p}`, "gleiche Telefonnummer", r);
+  }
+  const seen = new Set();
+  let found = 0;
+  for (const [key, g] of groups) {
+    if (g.rows.length < 2) continue;
+    const subjectId = `${key.slice(0, key.indexOf(":"))}:${crypto.createHash("sha256").update(key).digest("hex").slice(0, 24)}`;
+    seen.add(subjectId);
+    const list = g.rows.slice(0, 6);
+    const sameCustomer = list.every((r) => r.customer_id === list[0].customer_id);
+    upsertFinding(db, {
+      kind: "kontakt-dublette",
+      app: "customers",
+      subjectId,
+      subjectLabel: list.map((r) => r.name).join(" ↔ "),
+      customerId: list[0].customer_id,
+      detail: {
+        reason: sameCustomer ? `${g.reason}, derselbe Kunde` : `${g.reason}, verschiedene Kunden`,
+        sameCustomer,
+        contacts: list.map((r) => ({ id: r.id, name: r.name, customerId: r.customer_id, customerName: r.customer_name, customerNumber: r.customer_number })),
+      },
+      now,
+    });
+    found++;
+  }
+  const open = db.prepare(`SELECT subject_id FROM reconcile_findings WHERE kind = 'kontakt-dublette' AND ${OPEN_WHERE}`).all();
+  for (const f of open) if (!seen.has(f.subject_id)) closeFinding(db, { kind: "kontakt-dublette", app: "customers", subjectId: f.subject_id, now });
   return { found, compared: rows.length };
 }
 
@@ -201,6 +266,8 @@ function scheduleReconcile(db, { intervalMs = HOUR_MS, log = console } = {}) {
     try {
       const r = findSimilarNames(db);
       if (r.found) log.log(`customers: Abgleich — ${r.found} Befund(e) mit ähnlichen Namen`);
+      const k = findContactDuplicates(db);
+      if (k.found) log.log(`customers: Abgleich — ${k.found} Befund(e) mit doppelten Ansprechpartnern`);
     } catch (err) {
       log.error("customers: Abgleich fehlgeschlagen:", err && err.message);
     }
@@ -213,7 +280,7 @@ function scheduleReconcile(db, { intervalMs = HOUR_MS, log = console } = {}) {
 
 module.exports = {
   KINDS, KIND_LABELS, DISTANCE_THRESHOLD, HOUR_MS, OPEN_WHERE,
-  distance, findSimilarNames, recordSyncStatus, syncStates,
+  distance, findSimilarNames, findContactDuplicates, phoneKey, recordSyncStatus, syncStates,
   listFindings, countOpen, resolveFinding, closeFinding, findingOut, scheduleReconcile,
   deleteFindingsOfCustomer,
 };

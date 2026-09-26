@@ -23,6 +23,10 @@ function openDb(file) {
   const db = new Database(file);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  // lower() von SQLite senkt nur ASCII — „ÄRGER@…" und „ärger@…" wären zwei Adressen, ein Tag
+  // „Büro" fände „BÜRO" nicht. lower_u() ist dieselbe Kleinschreibung wie in JS (Tiefe-Audit A4,
+  // Befund 7), deterministisch, damit SQLite sie auch in Ausdrucks-Indizes zulässt.
+  db.function("lower_u", { deterministic: true }, (v) => (v == null ? null : String(v).toLowerCase()));
   return db;
 }
 
@@ -287,6 +291,50 @@ const MIGRATIONS = [
   // `dedupe_key` darf NULL sein: SQLite zählt NULLs im UNIQUE-Index als verschieden, eine Meldung
   // ohne Schlüssel wird also nie verschluckt.
   { version: 11, up: (db) => { db.exec(HEUTE_SCHEMA); } },
+  // Tiefe-Runde 2026-09-26 (customers Pakete 2, 3, 5, 6, 8): rein additiv, keine bestehende Spalte
+  // wird umgedeutet.
+  //   changes.kind/contact_id/detail_json — Änderungsprotokoll mit Feld-Diff (alt → neu), filterbar
+  //     nach Bereich und Ansprechpartner. Alte Einträge bleiben ohne Diff (NULL).
+  //   contacts.purged_at/merged_into — DSGVO: ein gelöschter Kontakt wird nach der Papierkorb-Frist
+  //     anonymisiert statt hart gelöscht, damit Verweise in anderen Apps auflösbar bleiben
+  //     („ehemaliger Kontakt"); merged_into zeigt nach einer Kontakt-Zusammenführung aufs Ziel.
+  //   contacts.roles_json/main_roles_json/preferred_channel/availability — Ansprechpartner mit
+  //     Rollen, Hauptkontakt je Rolle, bevorzugtem Kanal und Erreichbarkeit.
+  //   customers.owner — Zuständiger (Massenaktion „Zuständigen setzen", Filter).
+  //   customers.debtor_number … ext_* — Abrechnungsstamm; Debitorennummer je lebendem Kunden
+  //     eindeutig (partieller Index, dieselbe Semantik wie ux_customers_norm_live).
+  {
+    version: 12,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE changes ADD COLUMN kind TEXT;
+        ALTER TABLE changes ADD COLUMN contact_id TEXT;
+        ALTER TABLE changes ADD COLUMN detail_json TEXT;
+        CREATE INDEX IF NOT EXISTS idx_changes_contact ON changes(contact_id);
+        ALTER TABLE contacts ADD COLUMN purged_at INTEGER;
+        ALTER TABLE contacts ADD COLUMN merged_into TEXT;
+        ALTER TABLE contacts ADD COLUMN roles_json TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE contacts ADD COLUMN main_roles_json TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE contacts ADD COLUMN preferred_channel TEXT;
+        ALTER TABLE contacts ADD COLUMN availability TEXT;
+        CREATE INDEX IF NOT EXISTS idx_contacts_deleted ON contacts(deleted_at, purged_at);
+        ALTER TABLE customers ADD COLUMN owner TEXT;
+        ALTER TABLE customers ADD COLUMN debtor_number TEXT;
+        ALTER TABLE customers ADD COLUMN billing_name TEXT;
+        ALTER TABLE customers ADD COLUMN billing_street TEXT;
+        ALTER TABLE customers ADD COLUMN billing_zip TEXT;
+        ALTER TABLE customers ADD COLUMN billing_city TEXT;
+        ALTER TABLE customers ADD COLUMN billing_country TEXT;
+        ALTER TABLE customers ADD COLUMN billing_email TEXT;
+        ALTER TABLE customers ADD COLUMN payment_terms_days INTEGER;
+        ALTER TABLE customers ADD COLUMN ext_lexoffice_id TEXT;
+        ALTER TABLE customers ADD COLUMN ext_sevdesk_id TEXT;
+        ALTER TABLE customers ADD COLUMN ext_datev_account TEXT;
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_customers_debtor_live ON customers(debtor_number)
+          WHERE debtor_number IS NOT NULL AND merged_into IS NULL AND purged_at IS NULL;
+      `);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.
@@ -409,9 +457,12 @@ function newId() {
   return crypto.randomUUID();
 }
 
-function logChange(db, customerId, { actor, app, summary, ts } = {}) {
-  db.prepare("INSERT INTO changes (customer_id, ts, actor, app, summary) VALUES (?, ?, ?, ?, ?)")
-    .run(customerId || null, ts || Date.now(), actor || null, app || null, String(summary || "").slice(0, 500));
+// `kind` (kunde|kontakt|abrechnung|felder|portal|system), `contactId` und `diff` ([{ field, label,
+// from, to }], lib/changes.js) sind seit Schritt 12 optional dabei. Ohne Diff bleibt detail_json NULL.
+function logChange(db, customerId, { actor, app, summary, ts, kind = null, contactId = null, diff = null } = {}) {
+  db.prepare("INSERT INTO changes (customer_id, ts, actor, app, summary, kind, contact_id, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(customerId || null, ts || Date.now(), actor || null, app || null, String(summary || "").slice(0, 500),
+      kind || null, contactId || null, Array.isArray(diff) && diff.length ? JSON.stringify(diff) : null);
 }
 
 // Kunde per normalisiertem Namen. Findet auch inaktive und gelöschte Kunden (die Adoption soll
