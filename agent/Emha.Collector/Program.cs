@@ -45,6 +45,9 @@ internal static class Program
         // Updater-Lauf (Updater.cs): eine Kopie dieser EXE außerhalb des Programmordners installiert
         // das neue Paket und prüft danach die Gesundheit. Vor allem anderen, ohne Konsole.
         if (args.Length > 0 && args[0] == "--update-run") return await Updater.RunInstallerAsync(args[1..]);
+        // Deinstallation per Befehl (2.7, SelfUninstall.cs): die entkoppelte Kopie aus der
+        // geplanten Aufgabe. Ebenso vor allem anderen und ohne Konsole.
+        if (args.Length > 0 && args[0] == "--uninstall-run") return await SelfUninstall.RunAsync(args[1..]);
 
         var options = Options.Parse(args);
 
@@ -104,11 +107,11 @@ internal static class Program
                 case Mode.ServiceConsole:
                     return await AgentServiceHost.RunInConsoleAsync(serverUrl);
                 case Mode.Enroll:
-                    return await Modes.EnrollAsync(options.EnrollToken, serverUrl);
+                    return await Modes.EnrollAsync(options.EnrollToken, serverUrl, options.EnrollFile);
                 case Mode.Metrics:
                     return await Modes.SendMetricsAsync(serverUrl);
                 case Mode.Setup:
-                    return await Modes.SetupAsync(serverUrl, options.MetricsMinutes);
+                    return await Modes.SetupAsync(serverUrl, options.MetricsMinutes, options.EnrollToken, options.EnrollFile);
             }
         }
 
@@ -351,7 +354,10 @@ internal static class Program
                                Heartbeat, Befehle, Messwerte, tägliches Inventar.
               --service-console  Dieselbe Schleife im Vordergrund, zum Zusehen und Testen.
               --enroll [token] Nur registrieren. Ohne Angabe wird der Token aus der Registry
-                               gelesen (vom MSI-Paket gesetzt).
+                               gelesen (vom MSI-Paket gesetzt). Mit --setup kombinierbar.
+              --enroll-file <Pfad>
+                               Token aus einer Datei lesen; die Datei wird danach gelöscht.
+                               Der Token steht so weder in der Prozessliste noch in HKLM.
               --metrics        Messwerte sammeln und senden. Läuft normalerweise als geplante
                                Aufgabe im Fünf-Minuten-Takt.
               --upload         Vollinventar sammeln, als Datei ablegen UND senden.
@@ -394,6 +400,7 @@ internal static class Program
         public string? OutPath { get; private set; }
         public string ServerUrl { get; private set; } = "";
         public string EnrollToken { get; private set; } = "";
+        public string EnrollFile { get; private set; } = "";
         public int MetricsMinutes { get; private set; } = 5;
         public HashSet<string> Skip { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool PublicIp { get; private set; }
@@ -411,12 +418,18 @@ internal static class Program
                         o.Mode = Mode.Setup;
                         break;
                     case "--enroll":
-                        o.Mode = Mode.Enroll;
+                        // Mit --setup zusammen (egal in welcher Reihenfolge) bleibt es die
+                        // Einrichtung — mit diesem Token. Bis 2.6 gewann das letzte Argument.
+                        if (o.Mode != Mode.Setup) o.Mode = Mode.Enroll;
                         // Der Token ist optional: ohne ihn wird der aus der Registry genommen.
                         // Deshalb nur dann als Wert lesen, wenn das nächste Argument keine
                         // weitere Option ist.
                         if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
                             o.EnrollToken = args[++i];
+                        break;
+                    case "--enroll-file" when i + 1 < args.Length:
+                        if (o.Mode != Mode.Setup) o.Mode = Mode.Enroll;
+                        o.EnrollFile = args[++i];
                         break;
                     case "--metrics":
                         o.Mode = Mode.Metrics;

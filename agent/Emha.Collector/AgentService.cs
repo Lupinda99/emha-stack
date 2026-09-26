@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using System.ServiceProcess;
 using System.Text.Json;
 using Emha.Collector.Collectors;
+using Emha.Collector.Core;
 
 namespace Emha.Collector;
 
@@ -22,6 +23,18 @@ namespace Emha.Collector;
 // Der Jitter (Kap. 102) verhindert, dass 3000 Geräte nach einem gemeinsamen Neustart im Gleichtakt
 // senden. Die Intervalle kommen vom Server (Heartbeat-Antwort, aus der effektiven Richtlinie).
 //
+// Seit 2.7 „Betriebsfestigkeit" (Tiefen-Audit A8, P1-8):
+//   - Registrierung nachholen, solange ein Token da ist (Modes.RetryEnrollmentAsync)
+//   - Postausgang für Ergebnisse, 429/503 mit Retry-After halten an statt zu verwerfen (Spool)
+//   - CANCEL_COMMAND beendet einen laufenden Befehl samt Prozessbaum (ProcessJobs, Core/
+//     CommandRegistry) und meldet ihn als "cancelled"; bei Notaus bleiben CANCEL_COMMAND und
+//     PROCESS_KILL erlaubt (Core/AgentCommands)
+//   - Ablaufzeiten nach der Uhr des Servers (serverTime im Heartbeat, Core/ClockSync); Verworfenes
+//     wird als "expired" samt Grund gemeldet
+//   - 401: einmal Rückfall auf das vorherige Credential (48 h), sonst — wie bei 410 — nur noch
+//     einmal pro Stunde nachfragen (Core/AuthGuard)
+//   - UNINSTALL_AGENT (SelfUninstall.cs)
+//
 // Was hier NICHT passiert: irgendetwas ausführen, das nicht in CommandRunner.cs steht. Und ein
 // Befehl wird genau einmal ausgeführt — die Liste der erledigten IDs liegt auf der Platte, damit
 // auch ein Neustart des Dienstes mitten in der Ausführung keine Wiederholung auslöst (Kap. 129).
@@ -38,8 +51,14 @@ internal sealed class AgentLoop
     private DateTime _nextTray = DateTime.MinValue, _nextSecrets = DateTime.UtcNow.AddMinutes(10);
     private readonly HashSet<string> _done;
     private readonly object _doneGate = new();
-    private volatile bool _quarantined;
+    // _quarantined: nichts ausführen, nicht einmal abfragen (Quarantäne). _halted (2.7): Notaus —
+    // abfragen ja, ausführen nur die Gegenmittel (CANCEL_COMMAND, PROCESS_KILL).
+    private volatile bool _quarantined, _halted;
     private string _announcedUpdate = "";
+
+    private readonly ClockSync _clock = new();
+    private readonly AuthGuard _auth = new();
+    private readonly CommandRegistry _commands = new();
 
     // Zwei Spuren (seit 2.1): Werkzeug-Abfragen laufen zu viert parallel, alles andere strikt
     // nacheinander. Eine Prozessliste soll nicht warten, bis ein Inventarlauf fertig ist; zwei
@@ -66,6 +85,7 @@ internal sealed class AgentLoop
             return;
         }
         var api = new ApiClient(_serverUrl);
+        Config.ExpirePreviousCredential();
         // Befehle holt eine eigene Schleife ab: der Long-Poll wartet bis zu 25 s auf dem Server,
         // und in der Zeit sollen Heartbeat und Messwerte nicht stehen.
         var poller = Task.Run(() => PollLoopAsync(api, ct));
@@ -76,21 +96,40 @@ internal sealed class AgentLoop
             var credential = Config.LoadCredential();
             if (credential.Length == 0)
             {
-                // Noch nicht registriert (oder Credential nach Server-Restore ungültig). Nicht
-                // hämmern — einmal pro Minute nachsehen, ob --setup inzwischen gelaufen ist.
-                Config.WriteStatus(false, "Nicht registriert");
+                // Noch nicht registriert. Seit 2.7 holt der Dienst die Registrierung selbst nach,
+                // solange ein Token da ist (Registry vom MSI oder weitergeführt aus --enroll).
+                // Ohne Token: einmal pro Minute nachsehen, ob inzwischen einer da ist.
+                try
+                {
+                    if (await Modes.RetryEnrollmentAsync(_serverUrl) == 0) continue;
+                    if (!Config.HasEnrollmentToken()) Config.WriteStatus(false, "Nicht registriert");
+                }
+                catch (Exception ex)
+                {
+                    Config.Log($"Registrierung nachholen: {ex.Message}");
+                }
                 await Delay(TimeSpan.FromMinutes(1), ct);
                 continue;
             }
 
             var now = DateTime.UtcNow;
+            if (!_auth.MayAttempt(credential, now))
+            {
+                // 401/410 dauerhaft: nur noch einmal pro Stunde fragen. Ein ausgetauschtes
+                // Credential (Wiederanlauf-Skript) hebt die Pause sofort auf (anderer Fingerabdruck).
+                await Delay(TimeSpan.FromSeconds(30), ct);
+                continue;
+            }
             try
             {
                 if (now >= _nextHeartbeat)
                 {
                     await HeartbeatAsync(api, credential);
                     _nextHeartbeat = now.AddSeconds(Jitter(_heartbeatSec, 0.25));
+                    if (!_auth.MayAttempt(credential, DateTime.UtcNow)) continue;
                 }
+                // Liegengebliebene Ergebnisse zuerst — sie sagen, was aus einem Befehl geworden ist.
+                if (Spool.ResultCount() > 0) await Spool.FlushResultsAsync(api, credential);
                 if (now >= _nextMetrics)
                 {
                     await Modes.SendMetricsAsync(_serverUrl);
@@ -109,6 +148,7 @@ internal sealed class AgentLoop
                 if (now >= _nextSecrets && !_quarantined)
                 {
                     _nextSecrets = now.AddHours(1);
+                    Config.ExpirePreviousCredential();
                     if (Policy.Bool("bitlockerBackup"))
                     {
                         var b = await Tools.SecretsTools.BackupBitLockerAsync(_serverUrl, force: false, ct);
@@ -141,7 +181,7 @@ internal sealed class AgentLoop
         while (!ct.IsCancellationRequested)
         {
             var credential = Config.LoadCredential();
-            if (credential.Length == 0 || _quarantined)
+            if (credential.Length == 0 || _quarantined || !_auth.MayAttempt(credential, DateTime.UtcNow))
             {
                 await Delay(TimeSpan.FromSeconds(30), ct);
                 continue;
@@ -202,24 +242,71 @@ internal sealed class AgentLoop
         return local.ToUniversalTime();
     }
 
+    private string HeartbeatBody() => JsonSerializer.Serialize(new
+    {
+        agentVersion = Program.Version,
+        state = MetricsCollector.PendingRebootQuick() ? "pending_reboot" : "ok",
+        serviceMode = true,
+        // 2.7: gemessene Abweichung der eigenen Uhr (positiv = geht nach), null solange unbekannt.
+        clockOffsetSeconds = _clock.OffsetSeconds,
+    });
+
     private async Task HeartbeatAsync(ApiClient api, string credential)
     {
-        var body = JsonSerializer.Serialize(new
-        {
-            agentVersion = Program.Version,
-            state = MetricsCollector.PendingRebootQuick() ? "pending_reboot" : "ok",
-            serviceMode = true,
-        });
+        var body = HeartbeatBody();
+        var sent = DateTime.UtcNow;
         var r = await api.HeartbeatAsync(credential, body);
+        var received = DateTime.UtcNow;
         if (!r.Ok)
         {
+            var code = (int)r.Status;
+            if (code is 401 or 410)
+            {
+                // Server aus einer älteren Sicherung zurückgespielt? Dann kennt er das vorherige
+                // Credential. Genau einmal versuchen (AuthGuard), danach stündlich nachfragen.
+                if (code == 401 && Config.LoadPreviousCredential() is { } prev &&
+                    _auth.ShouldTryPrevious(credential, prev.RetiredAtUtc, DateTime.UtcNow))
+                {
+                    sent = DateTime.UtcNow;
+                    var r2 = await api.HeartbeatAsync(prev.Credential, body);
+                    received = DateTime.UtcNow;
+                    if (r2.Ok && Config.RestorePreviousCredential())
+                    {
+                        Config.Log("Credential abgelehnt (401), das vorherige wird angenommen — Rückfall übernommen (Server vermutlich aus einer Sicherung wiederhergestellt).");
+                        _auth.Accepted(prev.Credential);
+                        ApplyHeartbeat(api, prev.Credential, r2.Body, sent, received);
+                        return;
+                    }
+                }
+                _auth.Rejected(credential, code, DateTime.UtcNow);
+                var until = _auth.BlockedUntil(credential);
+                var text = code == 410
+                    ? "Kunde beim Server nicht mehr aktiv (410)"
+                    : "Zugang abgelehnt (401) — Agent gesperrt, abgemeldet oder Server zurückgesetzt";
+                Config.Log($"{text}; nächster Versuch {until?.ToLocalTime():HH:mm}. Wiederanlauf: in doku „Neu registrieren über MeshCentral\".");
+                Config.WriteStatus(false, $"{text}, nächster Versuch {until?.ToLocalTime():HH:mm}");
+                return;
+            }
             Config.WriteStatus(false, ApiClient.Describe(r));
             return;
         }
+        _auth.Accepted(credential);
+        ApplyHeartbeat(api, credential, r.Body, sent, received);
+    }
+
+    private void ApplyHeartbeat(ApiClient api, string credential, string responseBody, DateTime sent, DateTime received)
+    {
         try
         {
-            using var doc = JsonDocument.Parse(r.Body);
+            using var doc = JsonDocument.Parse(responseBody);
             var root = doc.RootElement;
+            // 2.7: Serverzeit (P1-5). Ablaufzeiten werden ab jetzt mit dem Versatz verglichen.
+            if (root.TryGetProperty("serverTime", out var st) && st.ValueKind == JsonValueKind.String)
+            {
+                var before = _clock.OffsetSeconds;
+                if (_clock.Update(st.GetString(), sent, received) && before is null && _clock.OffsetSeconds is { } off && Math.Abs(off) >= 60)
+                    Config.Log($"Uhr dieses Geräts {ClockSync.Describe(off)} (Serverzeit) — Ablaufzeiten werden danach gerechnet.");
+            }
             if (root.TryGetProperty("intervals", out var iv))
             {
                 _heartbeatSec = Clamp(iv, "heartbeatSeconds", 60, 15, 600);
@@ -239,24 +326,34 @@ internal sealed class AgentLoop
                 if (Policy.Int("inventoryHour") != hourBefore) _nextInventory = NextDaily();
                 Tools.UpdatePolicy.Apply();
             }
-            _quarantined = root.TryGetProperty("quarantined", out var q) && q.ValueKind == JsonValueKind.True;
+            // Quarantäne und Notaus (2.7 getrennt): ab Server-Stand 2.7 sagt agentQuarantined, ob
+            // DIESER Agent in Quarantäne ist; commandsHalted ist der Notaus. Ein älterer Server
+            // kennt nur "quarantined" (beides zusammen) — dann wie bis 2.6: gar nicht abfragen.
+            var quarantinedAny = root.TryGetProperty("quarantined", out var q) && q.ValueKind == JsonValueKind.True;
+            var halted = root.TryGetProperty("commandsHalted", out var h) && h.ValueKind == JsonValueKind.True;
+            if (root.TryGetProperty("agentQuarantined", out var aq) && aq.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                _quarantined = aq.ValueKind == JsonValueKind.True;
+                _halted = halted;
+            }
+            else
+            {
+                _quarantined = quarantinedAny;
+                _halted = false;
+            }
             var version = root.TryGetProperty("versionStatus", out var v) ? v.GetString() ?? "" : "";
 
             // Credential-Rotation (Sicherheitsbericht 1.4, AP-6). Der Server bietet in der
             // Heartbeat-Antwort ein neues Credential an; das bisherige bleibt serverseitig noch
-            // 48 Stunden gültig.
+            // 48 Stunden gültig — und seit 2.7 auch hier (credential.prev.bin), als Rückfall für
+            // den Fall, dass der Server aus einer älteren Sicherung zurückkommt.
             //
             // Misslingt das Speichern (Datei gesperrt, Platte voll) oder geht die Antwort
             // unterwegs verloren, läuft der Agent mit dem bisherigen weiter. Der Server merkt
             // beim nächsten Heartbeat, dass immer noch das alte vorgelegt wird, und bietet ein
             // NEUES Credential an (nicht dasselbe — gespeichert ist dort nur der Hash); die Frist
             // des vorgelegten beginnt dabei von vorn. Solange dieser Dienst also überhaupt
-            // sprechen kann, sperrt er sich nicht selbst aus. Wiederholt wird höchstens alle zehn
-            // Minuten, damit ein dauerhaft schreibunfähiger Rechner den Server nicht zumüllt.
-            //
-            // Die Schleife liest das Credential zu Beginn jeder Runde neu aus der Datei — ein
-            // Ergebnis, das gerade unterwegs ist, wird deshalb noch mit dem alten gemeldet, und
-            // genau dafür gibt es das Überlappungsfenster.
+            // sprechen kann, sperrt er sich nicht selbst aus.
             if (root.TryGetProperty("rotate", out var rot) && rot.ValueKind == JsonValueKind.Object &&
                 rot.TryGetProperty("credential", out var nc))
             {
@@ -265,8 +362,8 @@ internal sealed class AgentLoop
                 {
                     try
                     {
-                        Config.SaveCredential(fresh);
-                        Config.Log("Neues Credential vom Server übernommen (planmäßige Rotation).");
+                        Config.RotateCredential(fresh);
+                        Config.Log("Neues Credential vom Server übernommen (planmäßige Rotation, das bisherige bleibt 48 h als Rückfall).");
                     }
                     catch (Exception ex)
                     {
@@ -274,6 +371,9 @@ internal sealed class AgentLoop
                     }
                 }
             }
+            // Ein weitergeführter Token ist nach einer gelungenen Anmeldung nichts mehr wert.
+            if (File.Exists(Config.PendingTokenFile)) Config.ClearEnrollmentToken("Agent meldet sich mit gültigem Credential");
+
             // Update nur melden (Kap. 96–98, Stufe 1). Installiert wird erst, wenn die MSI signiert
             // ist und der Agent die Signatur prüfen kann (Kap. 155.6).
             var updateText = "";
@@ -288,7 +388,11 @@ internal sealed class AgentLoop
                 }
                 updateText = $" — Update {newVersion} verfügbar";
             }
-            Config.WriteStatus(true, (_quarantined ? "Verbunden (Quarantäne)" : version == "unsupported" ? "Verbunden — Version nicht mehr unterstützt" : "Verbunden") + updateText);
+            var clockText = _clock.OffsetSeconds is { } o && Math.Abs(o) >= 120 ? $" — Uhr {ClockSync.Describe(o)}" : "";
+            var state = _quarantined ? "Verbunden (Quarantäne)"
+                : _halted ? "Verbunden (Notaus: Befehle angehalten)"
+                : version == "unsupported" ? "Verbunden — Version nicht mehr unterstützt" : "Verbunden";
+            Config.WriteStatus(true, state + updateText + clockText);
         }
         catch (Exception ex)
         {
@@ -306,6 +410,8 @@ internal sealed class AgentLoop
     private async Task<int> PollAsync(ApiClient api, string credential, int waitSeconds, CancellationToken ct)
     {
         var r = await api.PollCommandsAsync(credential, waitSeconds);
+        // 401/410 beim Abruf: nicht selbst sperren — das entscheidet der Heartbeat (mit Rückfall auf
+        // das vorherige Credential); bis dahin fragt die Schleife mit Pause weiter.
         if (!r.Ok) return -1;
         using var doc = JsonDocument.Parse(r.Body);
         if (!doc.RootElement.TryGetProperty("commands", out var list)) return 0;
@@ -315,6 +421,7 @@ internal sealed class AgentLoop
         {
             var id = c.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
             if (id.Length == 0) continue;
+            var type = c.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
 
             DateTime? expiresAt = null;
             if (c.TryGetProperty("expiresAt", out var exp) &&
@@ -322,26 +429,43 @@ internal sealed class AgentLoop
             {
                 expiresAt = parsed;
             }
-            if (expiresAt is { } due && due < DateTime.UtcNow)
+
+            // Notaus (2.7): ausgeliefert werden dann nur die Gegenmittel. Kommt trotzdem etwas
+            // anderes (Befehl kurz vor dem Umlegen zugestellt), NICHT ausführen und NICHT als
+            // erledigt merken — der Server bietet ihn nach Aufhebung erneut an.
+            if (_halted && !AgentCommands.KillSwitchExempt(type)) continue;
+
+            lock (_doneGate)
             {
-                continue;                                                                  // Kap. 128: abgelaufen → nicht ausführen
+                if (_done.Contains(id)) continue;                                          // Kap. 129: nie zweimal
+            }
+
+            // Kap. 128: abgelaufen → nicht ausführen. Seit 2.7 nach der Uhr des Servers, und der
+            // Server erfährt, warum (bis 2.6 verschwand der Befehl kommentarlos).
+            if (_clock.IsExpired(expiresAt, DateTime.UtcNow))
+            {
+                MarkDone(id);
+                _ = ReportExpiredAsync(api, credential, id, type, expiresAt!.Value, "vor der Ausführung abgelaufen");
+                continue;
             }
 
             // VOR der Ausführung als erledigt merken. Stirbt der Prozess mittendrin, wird der
             // Befehl beim Neustart nicht wiederholt — lieber ein verlorener Neustart als zwei.
-            lock (_doneGate)
-            {
-                if (_done.Contains(id)) continue;                                          // Kap. 129: nie zweimal
-                _done.Add(id);
-                Config.SaveCommandHistory(_done);
-            }
+            if (!MarkDone(id)) continue;
 
             fresh++;
-            var type = c.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
             var pars = c.TryGetProperty("params", out var p) ? p.Clone() : default;
             var command = c.Clone();
+
+            if (type == "CANCEL_COMMAND")
+            {
+                _ = Task.Run(() => CancelAsync(api, credential, id, pars), ct);
+                continue;
+            }
+
             var interactive = CommandRunner.IsInteractive(type);
             var gate = interactive ? _interactive : _jobs;
+            _commands.Register(id);
             // Nicht abwarten: die Spur arbeitet im Hintergrund, der Abruf geht sofort weiter. Die
             // Semaphore sorgt für die Reihenfolge bzw. die Parallelitätsgrenze.
             _ = Task.Run(async () =>
@@ -349,22 +473,86 @@ internal sealed class AgentLoop
                 await gate.WaitAsync(ct);
                 try { await ExecuteAsync(api, credential, id, type, pars, command, expiresAt, interactive); }
                 catch (Exception ex) { Config.Log($"Befehl {type} ({Short(id)}): {ex.Message}"); }
-                finally { gate.Release(); }
+                finally { gate.Release(); _commands.Remove(id); }
             }, ct);
         }
         return fresh;
     }
 
+    private bool MarkDone(string id)
+    {
+        lock (_doneGate)
+        {
+            if (!_done.Add(id)) return false;
+            Config.SaveCommandHistory(_done);
+            return true;
+        }
+    }
+
+    private async Task ReportExpiredAsync(ApiClient api, string credential, string id, string type, DateTime expiresAt, string why)
+    {
+        var serverNow = _clock.ServerNow(DateTime.UtcNow);
+        var text = $"Nicht ausgeführt: {why} (gültig bis {expiresAt:yyyy-MM-dd HH:mm:ss} UTC, Serverzeit jetzt {serverNow:HH:mm:ss} UTC" +
+                   (_clock.OffsetSeconds is { } o && Math.Abs(o) >= 60 ? $", Uhr des Geräts {ClockSync.Describe(o)}" : "") + ")";
+        Config.Log($"Befehl {type} ({Short(id)}): {text}");
+        try
+        {
+            await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new
+            {
+                resultId = Guid.NewGuid().ToString("N"),
+                status = AgentCommands.Expired,
+                output = text,
+            }));
+        }
+        catch { }
+    }
+
+    // CANCEL_COMMAND (2.7): den Zielbefehl abbrechen. Läuft er, bricht das seinen Prozessbaum ab
+    // (Job-Objekt) und ExecuteAsync meldet ihn als "cancelled"; wartet er noch in der Job-Spur,
+    // startet er gar nicht erst.
+    private async Task CancelAsync(ApiClient api, string credential, string id, JsonElement pars)
+    {
+        var target = CommandRunner.Str(pars, "commandId");
+        var by = CommandRunner.Str(pars, "requestedBy");
+        var outcome = target.Length > 0 ? _commands.RequestCancel(target, by) : CommandRegistry.CancelOutcome.Unknown;
+        var text = outcome switch
+        {
+            CommandRegistry.CancelOutcome.Running => "Laufender Befehl abgebrochen, Prozessbaum beendet",
+            CommandRegistry.CancelOutcome.Pending => "Befehl wartete noch in der Warteschlange des Agenten — wird nicht ausgeführt",
+            CommandRegistry.CancelOutcome.AlreadyRequested => "Abbruch war bereits angefordert",
+            _ => "Befehl läuft auf diesem Agenten nicht (mehr)",
+        };
+        Config.Log($"CANCEL_COMMAND ({Short(id)}) für {Short(target)}: {text}");
+        await Spool.SendResultAsync(api, credential, id, JsonSerializer.Serialize(new
+        {
+            resultId = Guid.NewGuid().ToString("N"),
+            status = "success",
+            exitCode = 0,
+            output = text,
+            data = new { target, outcome = outcome.ToString().ToLowerInvariant() },
+        }));
+    }
+
     private async Task ExecuteAsync(ApiClient api, string credential, string id, string type, JsonElement pars, JsonElement command, DateTime? expiresAt, bool interactive)
     {
         var resultId = Guid.NewGuid().ToString("N");
+        // Abgebrochen, während er in der Spur wartete (2.7).
+        if (_commands.IsCancelled(id))
+        {
+            await Spool.SendResultAsync(api, credential, id, JsonSerializer.Serialize(new
+            {
+                resultId, status = AgentCommands.Cancelled, output = "Abgebrochen, bevor der Befehl an der Reihe war — nicht ausgeführt",
+            }));
+            Config.Log($"Befehl {type} ({Short(id)}) abgebrochen, bevor er an der Reihe war");
+            return;
+        }
         // Die Job-Spur kann warten (ein Inventarlauf vorneweg dauert Minuten). Ist der Befehl in der
         // Zeit abgelaufen, NICHT mehr ausführen — der Server hat ihn schon als "abgelaufen"
         // verbucht, und ein Neustart zwanzig Minuten zu spät ist schlimmer als keiner
-        // (Review 2026-09-23, Befund 2).
-        if (expiresAt is { } due && due < DateTime.UtcNow)
+        // (Review 2026-09-23, Befund 2). Seit 2.7 nach der Uhr des Servers und mit Meldung.
+        if (_clock.IsExpired(expiresAt, DateTime.UtcNow))
         {
-            Config.Log($"Befehl {type} ({Short(id)}) abgelaufen, bevor er an der Reihe war — nicht ausgeführt");
+            await ReportExpiredAsync(api, credential, id, type, expiresAt!.Value, "abgelaufen, bevor er an der Reihe war");
             return;
         }
         // Für Werkzeug-Abfragen kein Zwischenstand "läuft": sie dauern Sekunden, und die zusätzliche
@@ -389,34 +577,61 @@ internal sealed class AgentLoop
         // Laufzeitgrenze am Server, Migration 024); alles andere endet spätestens mit expiresAt.
         if (expiresAt is { } deadline && !CommandRunner.RunsPastExpiry(type))
         {
-            var remaining = deadline - DateTime.UtcNow;
+            var remaining = deadline - _clock.ServerNow(DateTime.UtcNow);
             if (remaining < limit) limit = remaining;
         }
         if (limit < TimeSpan.FromSeconds(30)) limit = TimeSpan.FromSeconds(30);
 
         using var runCts = new CancellationTokenSource(limit);
+        // Job-Objekt für alles, was dieser Befehl an Prozessen startet (2.7).
+        using var job = ProcessJobs.Begin($"{type} ({Short(id)})");
+        if (!_commands.Start(id, runCts, () => job.Terminate()))
+        {
+            await Spool.SendResultAsync(api, credential, id, JsonSerializer.Serialize(new
+            {
+                resultId, status = AgentCommands.Cancelled, output = "Abgebrochen, bevor der Befehl startete — nicht ausgeführt",
+            }));
+            return;
+        }
         var outcome = await CommandRunner.RunAsync(type, pars, command, _serverUrl, runCts.Token);
+        var cancelled = _commands.IsCancelled(id);
+        // Zeitgrenze erreicht: auch nachgestartete Prozesse beenden, nicht nur den direkten Baum.
+        if (runCts.IsCancellationRequested && !cancelled) job.Terminate();
+
+        // Deinstallation (UNINSTALL_AGENT): das Endergebnis meldet der entkoppelte
+        // Deinstallationslauf selbst, bevor er das Credential löscht (SelfUninstall.cs).
+        if (outcome.ReportLater && !cancelled)
+        {
+            Config.Log($"Befehl {type} ({Short(id)}): {outcome.Output}");
+            return;
+        }
+
         var output = outcome.Output.Length > 16000 ? outcome.Output[..16000] : outcome.Output;
         // Skriptbibliothekskonvention (docs/module/doku.md): ein Skript (RUN_SCRIPT), das mit
         // Exitcode 1 endet, ist eine Warnung, kein Fehlschlag. Andere Befehlstypen (von Hand
         // eingegebenes PowerShell/CMD, Werkzeuge, Patches, ...) bleiben bei "failed" — dort hat
-        // Exitcode 1 keine solche Bedeutung. Vorbereitet für die nächste signierte Version; der
-        // Server ordnet ein "failed" mit Exitcode 1 bei einem Skript serverseitig ohnehin schon
-        // richtig ein (Rückwärtskompatibilität für ältere Agenten), dieser Zweig meldet es nur
-        // schon direkt.
-        var status = outcome.Ok ? "success" : type == "RUN_SCRIPT" && outcome.ExitCode == 1 ? "warning" : "failed";
-        await api.SendResultAsync(credential, id, JsonSerializer.Serialize(new
+        // Exitcode 1 keine solche Bedeutung.
+        var status = cancelled ? AgentCommands.Cancelled
+            : outcome.Ok ? "success" : type == "RUN_SCRIPT" && outcome.ExitCode == 1 ? "warning" : "failed";
+        if (cancelled)
+        {
+            var by = _commands.RequestedBy(id);
+            output = $"Abgebrochen{(by.Length > 0 ? $" durch {by}" : "")} — Prozessbaum beendet.\n{output}";
+            if (output.Length > 16000) output = output[..16000];
+        }
+        await Spool.SendResultAsync(api, credential, id, JsonSerializer.Serialize(new
         {
             resultId,
             status,
             exitCode = outcome.ExitCode,
             output,
-            data = outcome.Data,
+            data = cancelled ? null : outcome.Data,
         }));
         // Gekürzt (Sicherheitsbericht 1.17c): die vollständige Ausgabe gehört nicht ins lokale
         // Protokoll, und strukturierte Listen erst recht nicht.
         var logged = outcome.Output.Length > 500 ? outcome.Output[..500] + "…" : outcome.Output;
-        Config.Log($"Befehl {type} ({Short(id)}): {(status == "success" ? "ok" : status == "warning" ? "Warnung" : "fehlgeschlagen")} — {logged}");
+        var word = status switch { "success" => "ok", "warning" => "Warnung", "cancelled" => "abgebrochen", _ => "fehlgeschlagen" };
+        Config.Log($"Befehl {type} ({Short(id)}): {word} — {logged}");
     }
 
     private static string Short(string id) => id.Length > 8 ? id[..8] : id;

@@ -116,6 +116,7 @@ const CATALOG = [
           { key: "rmm.agent.link", label: "Agenten Geräten zuordnen", standard: false },
           { key: "rmm.agent.revoke", label: "Agenten sperren", standard: false },
           { key: "rmm.agent.quarantine", label: "Agenten unter Quarantäne stellen", standard: false },
+          { key: "rmm.agent.uninstall", label: "Agenten per Befehl deinstallieren", hint: "Ab Agent 2.7; Bestätigung mit dem Rechnernamen", standard: false },
           { key: "rmm.agent.update", label: "Agenten aktualisieren", standard: false },
           { key: "rmm.enrollment.manage", label: "Installationsprofile verwalten", standard: false },
           { key: "rmm.alerts.ack", label: "Alarme bestätigen", standard: false },

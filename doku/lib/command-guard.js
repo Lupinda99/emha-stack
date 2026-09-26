@@ -13,8 +13,7 @@
 // Ausgewertet im AUSLIEFERPFAD (agent-api.js): was vor dem Umlegen in der Warteschlange stand,
 // bleibt dort liegen und geht nach dem Zurücklegen weiter.
 //
-// Offen (Agent 2.7): ein CANCEL_COMMAND, das den Prozessbaum eines laufenden Befehls beendet. Bis
-// dahin ist PROCESS_KILL auf die PID des Skripts der Weg.
+// Seit Agent 2.7: CANCEL_COMMAND beendet den Prozessbaum eines laufenden Befehls (ALWAYS_DELIVER).
 //
 // Neustart-Bremse — REBOOT/SHUTDOWN zählen je Kunde UND global, offen oder in den letzten
 // POWER_WINDOW_MINUTES angelegt (vorher: nur offene, nur je Kunde — „alle Geräte" × 50 Kunden
@@ -22,7 +21,9 @@
 const featureFlags = require("../feature-flags");
 const policyStore = require("../policy-store");
 
-const ALWAYS_DELIVER = ["PROCESS_LIST", "PROCESS_KILL"];
+// CANCEL_COMMAND (Agent 2.7): einen laufenden Befehl samt Prozessbaum beenden — das eigentliche
+// Gegenmittel. Wird nur an Agenten ab 2.7 angelegt (minAgent), älteren fehlt es also nie.
+const ALWAYS_DELIVER = ["PROCESS_LIST", "PROCESS_KILL", "CANCEL_COMMAND"];
 // TERMINAL_OPEN (Review M2): eine interaktive Shell ist ein Skript in Raten.
 const SCRIPT_TYPES = ["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD", "TERMINAL_OPEN"];
 // Alles, was ohne Menschen entsteht. Gemeinsame Liste für die Notaus-Stufe „Skripte und Automatik"

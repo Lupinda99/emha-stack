@@ -33,17 +33,35 @@ function parse(value) {
   return Number.isFinite(t) ? t : null;
 }
 
-// Ein Messwertpaket kommt an. seed: gespeicherter Wert aus rmm_agents (nach einem Neustart).
-// Rückgabe: { offset, persist } — offset = geltende Abweichung in Sekunden (null ohne gültige Zeit),
-// persist = true, wenn der Wert in die Datenbank gehört.
-function observe(agentId, seed, collectedAtRaw, now = Date.now()) {
-  const t = parse(collectedAtRaw);
+function entry(agentId, seed) {
   let st = store.get(agentId);
   if (!st) {
     if (store.size >= MAX_ENTRIES) store.delete(store.keys().next().value);
     st = { offset: Number.isFinite(seed) ? seed : null, stored: Number.isFinite(seed) ? seed : null, lastRecv: null, lastCollected: null, candidate: null };
     store.set(agentId, st);
   }
+  return st;
+}
+
+// Agent 2.7 misst die Abweichung selbst: serverTime aus der Heartbeat-Antwort gegen die Mitte aus
+// Sende- und Empfangszeit (Core/ClockSync.cs). Das ist eine echte Messung statt einer Schätzung
+// aus Sammelzeiten — sie gilt sofort. Rückgabe wie observe().
+function report(agentId, seed, offsetSeconds) {
+  const st = entry(agentId, seed);
+  if (!Number.isInteger(offsetSeconds)) return { offset: st.offset, persist: false };
+  st.offset = offsetSeconds;
+  st.candidate = null;
+  const persist = st.stored === null || Math.abs(st.offset - st.stored) >= PERSIST_DELTA_S;
+  if (persist) st.stored = st.offset;
+  return { offset: st.offset, persist };
+}
+
+// Ein Messwertpaket kommt an. seed: gespeicherter Wert aus rmm_agents (nach einem Neustart).
+// Rückgabe: { offset, persist } — offset = geltende Abweichung in Sekunden (null ohne gültige Zeit),
+// persist = true, wenn der Wert in die Datenbank gehört.
+function observe(agentId, seed, collectedAtRaw, now = Date.now()) {
+  const t = parse(collectedAtRaw);
+  const st = entry(agentId, seed);
   const spaced = st.lastRecv === null || now - st.lastRecv >= SPACING_MS;
   st.lastRecv = now;
   if (t === null) return { offset: st.offset, persist: false };
@@ -94,4 +112,4 @@ function describe(skewSeconds) {
   return `geht ca. ${String(h).replace(".", ",")} h ${dir}`;
 }
 
-module.exports = { observe, correctedCollectedAt, clear, describe, SPACING_MS };
+module.exports = { observe, report, correctedCollectedAt, clear, describe, SPACING_MS };

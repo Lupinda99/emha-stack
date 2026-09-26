@@ -180,6 +180,7 @@ internal static class ScriptTools
             proc.ErrorDataReceived += (_, e) => Append(e.Data);
             var sw = Stopwatch.StartNew();
             proc.Start();
+            ProcessJobs.Track(proc);   // 2.7: CANCEL_COMMAND beendet auch nachgestartete Prozesse
             proc.StandardInput.Close();      // nichts wartet auf eine Eingabe, die nie kommt
             proc.BeginOutputReadLine();
             proc.BeginErrorReadLine();
@@ -204,6 +205,10 @@ internal static class ScriptTools
             lock (gate) text = output.ToString().TrimEnd();
             if (text.Length > 16000) text = "…(gekürzt)\n" + text[^15900..];
             var seconds = Math.Round(sw.Elapsed.TotalSeconds, 1);
+            // Seit 2.7 unterschieden: eigenes Zeitlimit des Skripts oder Abbruch von außen
+            // (CANCEL_COMMAND bzw. Frist des Befehls) — der Aufrufer meldet Letzteres als "cancelled".
+            if (timedOut && ct.IsCancellationRequested)
+                return new(false, 4, $"Abgebrochen nach {seconds} s — Prozessbaum beendet.\n{text}");
             if (timedOut)
                 return new(false, 4, $"Zeitlimit von {timeout.TotalSeconds:0} s erreicht — abgebrochen.\n{text}");
             var code = proc.ExitCode;
