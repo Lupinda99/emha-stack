@@ -42,8 +42,9 @@ test("Zustände: 'cancelled' aus zugestellt/laufend nur vom Agenten, abgeschloss
   assert.deepEqual(commandState.AGENT_RESULT_STATUSES, ["running", "success", "failed", "warning", "cancelled", "expired"]);
 });
 
-test("Notaus-Ausnahme: nur die Gegenmittel", () => {
-  assert.deepEqual([...commandState.KILL_SWITCH_EXEMPT].sort(), ["CANCEL_COMMAND", "PROCESS_KILL"]);
+test("Notaus-Ausnahme: nur die Gegenmittel, dieselbe Liste wie lib/command-guard.js", () => {
+  assert.deepEqual([...commandState.KILL_SWITCH_EXEMPT].sort(), ["CANCEL_COMMAND", "PROCESS_KILL", "PROCESS_LIST"]);
+  assert.deepEqual([...require("./lib/command-guard").ALWAYS_DELIVER].sort(), [...commandState.KILL_SWITCH_EXEMPT].sort());
 });
 
 test("Fähigkeiten je Version: 2.6 kann weder abbrechen noch sich deinstallieren, 2.7 beides", () => {
@@ -155,7 +156,7 @@ if (!enabled) {
   }
   const statusOf = async (id) => (await db.pool.query(`SELECT status, finished_at, output FROM rmm_commands WHERE id = $1`, [id])).rows[0];
 
-  test("Notaus: ein 2.7-Agent bekommt nur CANCEL_COMMAND und PROCESS_KILL, ein 2.6-Agent gar nichts", async () => {
+  test("Notaus: es gehen nur die Gegenmittel raus, CANCEL_COMMAND eingeschlossen", async () => {
     const c = await customer("N27");
     const neu = await agentWith(c, "2.7.0");
     const alt = await agentWith(c, "2.6.0");
@@ -167,13 +168,14 @@ if (!enabled) {
       await setHalt(true);
       const hb = await (await json("POST", "/api/agent/v1/heartbeat", neu.credential, { agentVersion: "2.7.0", serviceMode: true })).json();
       assert.equal(hb.commandsHalted, true);
-      assert.equal(hb.quarantined, true, "ältere Agenten werten weiter quarantined aus");
+      // quarantined ist bei wartendem Gegenmittel false (main, killWaiting) — 2.7 wertet agentQuarantined aus.
       assert.equal(hb.agentQuarantined, false, "2.7 unterscheidet: Notaus ist keine Quarantäne");
       const got = (await (await json("GET", "/api/agent/v1/commands", neu.credential)).json()).commands.map((x) => x.type).sort();
       assert.deepEqual(got, ["CANCEL_COMMAND", "PROCESS_KILL"]);
       assert.equal((await statusOf(script.id)).status, "queued", "der Notaus hält an, er verwirft nichts");
-      assert.deepEqual((await (await json("GET", "/api/agent/v1/commands", alt.credential)).json()).commands, []);
-      assert.equal((await statusOf(altKill.id)).status, "queued");
+      // Auch ein 2.6-Agent bekommt PROCESS_KILL (lib/command-guard.js) — CANCEL_COMMAND wird für ihn nie angelegt.
+      assert.deepEqual((await (await json("GET", "/api/agent/v1/commands", alt.credential)).json()).commands.map((x) => x.type), ["PROCESS_KILL"]);
+      assert.equal((await statusOf(altKill.id)).status, "delivered");
     } finally {
       await setHalt(false);
     }

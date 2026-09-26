@@ -413,6 +413,9 @@ services:
       REMOTE_LOGIN_KEY: ${REMOTE_LOGIN_KEY:-}
       REMOTE_MESH_UNATTENDED: ${REMOTE_MESH_UNATTENDED:-}
       REMOTE_MESH_CONSENT: ${REMOTE_MESH_CONSENT:-}
+      # Vorfall-Modus (Tiefen-Audit A8, P1-1): weitere Hosts/IPv4 (Komma), die beim Isolieren eines
+      # Geraets erreichbar bleiben (z. B. Proxy). doku-Host und REMOTE_HOST sind immer dabei. Kein Geheimnis.
+      INCIDENT_ALLOW_HOSTS: ${INCIDENT_ALLOW_HOSTS:-}
     volumes:
       - doku_uploads:/app/uploads
       # Die gebauten Collector-Dateien, nur lesbar. Als Bind-Mount statt im Image, damit ein neuer

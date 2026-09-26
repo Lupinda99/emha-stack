@@ -48,9 +48,12 @@ test("Geltungsbereich prüfen: unbekannte Rolle, Standort ohne Kunde, SNMP ohne 
 test("Vorlagen sind gültige Checks mit eindeutigen Schlüsseln und Formularfeldern für jeden Parameter", () => {
   const keys = new Set();
   for (const tpl of Object.values(checks.CHECK_TEMPLATES)) {
-    assert.ok(checks.ROLE_GROUPS[tpl.scope_role]);
+    // "" = alle Geräte (Vorlage Sicherheit, P1-1).
+    assert.ok(tpl.scope_role === "" || checks.ROLE_GROUPS[tpl.scope_role]);
     for (const c of tpl.checks) {
-      assert.equal(checks.validateCheck({ ...c, params: checks.normalizeParams(c.type, c.params) }), null, c.name);
+      // Prüfskripte aus der Bibliothek (library) bekommen die Versionsnummer erst beim Anwenden.
+      const params = c.library ? { ...c.params, versionId: 1 } : c.params;
+      assert.equal(checks.validateCheck({ ...c, params: checks.normalizeParams(c.type, params) }), null, c.name);
       assert.ok(!keys.has(c.key), `doppelter Schlüssel ${c.key}`);
       keys.add(c.key);
     }

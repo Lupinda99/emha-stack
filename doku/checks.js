@@ -7,7 +7,10 @@ const clockSkew = require("./lib/clock-skew");
 // Parameterarten: "string"/"number" Pflicht, "string?"/"number?" optional. example: Vorbelegung
 // in der Oberfläche.
 const CHECK_TYPES = {
-  disk_free_percent:     { label: "Freier Platz auf Laufwerk unter …%", params: { drive: "string", lessThan: "number" } },
+  // P1-6 (Tiefen-Audit A8, Szenario 3): drive "*" = alle festen Laufwerke, Urteil nach dem
+  // schlechtesten; Grenze in Prozent und/oder in GB (10 % von 8 TB sind 800 GB — da ist Alarm unnötig).
+  disk_free_percent:     { label: "Freier Platz auf Laufwerk unter …% bzw. … GB", params: { drive: "string", lessThan: "number?", lessThanGb: "number?" },
+                           example: { drive: "*", lessThan: 10, lessThanGb: "" } },
   cpu_percent:           { label: "CPU-Auslastung über …%",            params: { greaterThan: "number" } },
   mem_percent:           { label: "Arbeitsspeicher über …%",            params: { greaterThan: "number" } },
   agent_offline_minutes: { label: "Agent länger als … Minuten offline", params: { greaterThan: "number" } },
@@ -108,6 +111,39 @@ function diskFree(metrics, drive) {
   return d && Number(d.totalGb) > 0 ? Math.round((Number(d.freeGb) / Number(d.totalGb)) * 100) : null;
 }
 
+// Alle gemeldeten Laufwerke mit Prozent und GB frei (der Agent meldet nur lokale Festplatten,
+// DriveType 3). Laufwerke ohne Größe fallen weg.
+function diskList(metrics) {
+  const list = Array.isArray(metrics?.disks) ? metrics.disks : [];
+  return list
+    .filter((d) => d && Number(d.totalGb) > 0 && Number.isFinite(Number(d.freeGb)))
+    .map((d) => ({ drive: String(d.drive || "").toUpperCase(), freeGb: Number(d.freeGb), totalGb: Number(d.totalGb),
+                   percent: Math.round((Number(d.freeGb) / Number(d.totalGb)) * 100) }));
+}
+
+// Urteil über den Plattenplatz (P1-6). Grenze in Prozent, in GB oder beides. Mit beiden ist ein
+// Laufwerk erst knapp, wenn es BEIDE unterschreitet: 5 % von 8 TB (400 GB) sind kein Notfall, 5 %
+// von 60 GB schon. Bei "*" zählt das schlechteste Laufwerk
+// (erst die knappen, darunter das mit dem wenigsten Prozent frei) — der Wert nennt es.
+function diskVerdict(metrics, p) {
+  const all = diskList(metrics);
+  const want = String(p.drive || "C:").toUpperCase();
+  const disks = want === "*" ? all : all.filter((d) => d.drive === want);
+  if (!disks.length) return { failed: false, value: "" };
+  const pct = p.lessThan === undefined || p.lessThan === null || p.lessThan === "" ? null : Number(p.lessThan);
+  const gb = p.lessThanGb === undefined || p.lessThanGb === null || p.lessThanGb === "" ? null : Number(p.lessThanGb);
+  if (pct === null && gb === null) return { failed: false, value: "" };
+  const low = (d) => (pct === null || d.percent < pct) && (gb === null || d.freeGb < gb);
+  const fmtGb = (n) => String(Math.round(n));
+  // GB nur, wenn eine GB-Grenze gilt: der Wert landet in rmm_check_state, und ein Text, der sich
+  // mit jedem Megabyte ändert, wäre bei jeder Messung ein Schreibvorgang.
+  const text = (d) => `${want === "*" ? `${d.drive} ` : ""}${d.percent} %${gb !== null ? ` (${fmtGb(d.freeGb)} GB frei)` : ""}`;
+  const bad = disks.filter(low).sort((a, b) => a.percent - b.percent);
+  if (bad.length) return { failed: true, value: bad.map(text).join("; ").slice(0, 300) };
+  const worst = [...disks].sort((a, b) => a.percent - b.percent)[0];
+  return { failed: false, value: want === "*" && disks.length > 1 ? `${disks.length} Laufwerke, knappstes ${text(worst)}` : text(worst) };
+}
+
 // Lebenszeichen für agent_offline_minutes: im Dienstmodus der Heartbeat, sonst der letzte Kontakt.
 function offlineStamp(agent) {
   return agent?.service_mode ? agent.last_heartbeat_at || agent.last_seen_at : agent?.last_seen_at;
@@ -118,10 +154,8 @@ function offlineStamp(agent) {
 function evaluateCheck(check, { metrics, agent, now, scriptResult }) {
   const p = check.params || {};
   switch (check.type) {
-    case "disk_free_percent": {
-      const v = diskFree(metrics, p.drive);
-      return v === null ? { failed: false, value: "" } : { failed: v < Number(p.lessThan), value: `${v} %` };
-    }
+    case "disk_free_percent":
+      return diskVerdict(metrics, p);
     case "cpu_percent": {
       const v = metrics?.cpu_percent;
       return v == null ? { failed: false, value: "" } : { failed: Number(v) > Number(p.greaterThan), value: `${Math.round(v)} %` };
@@ -446,6 +480,13 @@ function validateCheck(check) {
   if (["printer_supply_low", "ups_charge_low"].includes(check.type) && !(Number(p.lessThan) >= 1 && Number(p.lessThan) <= 100)) return "Prozent: 1 bis 100.";
   if (check.type === "service_running" && !/^[A-Za-z0-9_.\-]{1,80}$/.test(p.service)) return "Ungültiger Dienstname.";
   if (check.type === "process_running" && !/^[A-Za-z0-9_. \-]{1,100}$/.test(p.process)) return "Ungültiger Prozessname.";
+  if (check.type === "disk_free_percent") {
+    if (!/^([A-Za-z]:|\*)$/.test(String(p.drive || ""))) return "Laufwerk: Buchstabe mit Doppelpunkt (z. B. D:) oder * für alle.";
+    const has = (v) => v !== undefined && v !== null && v !== "";
+    if (!has(p.lessThan) && !has(p.lessThanGb)) return "Grenze fehlt: Prozent oder GB angeben.";
+    if (has(p.lessThan) && !(Number(p.lessThan) >= 1 && Number(p.lessThan) <= 100)) return "Prozent: 1 bis 100.";
+    if (has(p.lessThanGb) && !(Number(p.lessThanGb) > 0 && Number(p.lessThanGb) <= 1000000)) return "GB: größer als 0.";
+  }
   if (check.type === "clock_skew" && !(Number.isInteger(Number(p.maxSkewMinutes)) && p.maxSkewMinutes >= 1 && p.maxSkewMinutes <= 1440)) return "Abweichung: 1 bis 1440 Minuten.";
   if (check.type === "script_check") {
     if (!Number.isInteger(Number(p.versionId)) || Number(p.versionId) < 1) return "Skriptversion fehlt.";
@@ -462,8 +503,9 @@ function validateCheck(check) {
 // Beschriftung und Eingabeart je Parameter für das Check-Formular (statt JSON). kind "select" mit
 // options; "script" = Auswahl aus der Skriptbibliothek. hint erscheint unter dem Feld.
 const PARAM_FIELDS = {
-  drive:          { label: "Laufwerk", placeholder: "C:", hint: "Laufwerksbuchstabe mit Doppelpunkt" },
+  drive:          { label: "Laufwerk", placeholder: "C:", hint: "Laufwerksbuchstabe mit Doppelpunkt, * = alle festen Laufwerke (das knappste zählt)" },
   lessThan:       { label: "Grenze (unter … %)", min: 1, max: 100, step: 1 },
+  lessThanGb:     { label: "Grenze (unter … GB frei)", min: 1, max: 1000000, step: 1, hint: "Statt oder zusätzlich zu Prozent. Mit beiden Grenzen meldet der Check erst, wenn beide unterschritten sind (große Datenlaufwerke)" },
   greaterThan:    { label: "Grenze (über …)", min: 1, max: 100000, step: 1 },
   service:        { label: "Dienstname", placeholder: "Spooler", hint: "Der kurze Dienstname, nicht der Anzeigename" },
   process:        { label: "Prozessname", placeholder: "outlook.exe" },
@@ -521,7 +563,7 @@ function applyOverride(check, override) {
 
 // Zahl-Parameter, die eine Ausnahme überschreiben darf: die Schwellen, nie der Gegenstand der
 // Prüfung (Laufwerk, Dienst, Host) — sonst prüfte die "Ausnahme" etwas ganz anderes.
-const OVERRIDABLE_PARAMS = ["lessThan", "greaterThan", "maxMs", "days", "minCount", "maxSkewMinutes"];
+const OVERRIDABLE_PARAMS = ["lessThan", "lessThanGb", "greaterThan", "maxMs", "days", "minCount", "maxSkewMinutes"];
 
 function validateOverride(check, body) {
   const b = body || {};
@@ -565,6 +607,14 @@ function validateScope(check, roles) {
 
 // Vorlagen (R5): Standard-Checksets. key je Eintrag ist stabil — "Vorlage anwenden" legt nur an,
 // was es für diesen Kunden (bzw. global) noch nicht gibt (rmm_checks.template_key).
+//
+// P1-1/P1-6 (Tiefen-Audit A8): Einträge mit library statt versionId sind Prüfskripte aus der
+// Skriptbibliothek. "Vorlage anwenden" übernimmt das Bibliotheksskript dafür (global, einmal;
+// lib/library-adopt.js) und trägt die Versionsnummer ein. create_ticket: Auto-Regel Alarm → Ticket
+// (Migration 039) gleich mit anschalten. Die Server-Plattenchecks prüfen seit P1-6 alle festen
+// Laufwerke ("*"); wer die Vorlage schon angewendet hat, behält seine C:-Checks (gleicher key) und
+// stellt das Laufwerk dort bei Bedarf auf "*".
+const DEFENDER_LOG = "Microsoft-Windows-Windows Defender/Operational";
 const CHECK_TEMPLATES = {
   server: {
     label: "MSP-Grundschutz Server",
@@ -572,8 +622,8 @@ const CHECK_TEMPLATES = {
     scope_role: "any-server",
     checks: [
       { key: "srv-offline", name: "Server seit 15 min offline", type: "agent_offline_minutes", params: { greaterThan: 15 }, severity: "critical", failure_threshold: 1 },
-      { key: "srv-disk-10", name: "Server: C: unter 10 % frei", type: "disk_free_percent", params: { drive: "C:", lessThan: 10 }, severity: "error", failure_threshold: 2 },
-      { key: "srv-disk-5", name: "Server: C: unter 5 % frei", type: "disk_free_percent", params: { drive: "C:", lessThan: 5 }, severity: "critical", failure_threshold: 1 },
+      { key: "srv-disk-10", name: "Server: ein Laufwerk unter 10 % und 50 GB frei", type: "disk_free_percent", params: { drive: "*", lessThan: 10, lessThanGb: 50 }, severity: "error", failure_threshold: 2 },
+      { key: "srv-disk-5", name: "Server: ein Laufwerk unter 5 % und 20 GB frei", type: "disk_free_percent", params: { drive: "*", lessThan: 5, lessThanGb: 20 }, severity: "critical", failure_threshold: 1 },
       { key: "srv-defender", name: "Server: Defender aus", type: "defender_off", params: {}, severity: "error", failure_threshold: 2 },
       { key: "srv-firewall", name: "Server: Firewall aus", type: "firewall_off", params: {}, severity: "error", failure_threshold: 2 },
       { key: "srv-smart", name: "Server: Festplatte nicht in Ordnung", type: "disk_health", params: {}, severity: "critical", failure_threshold: 1 },
@@ -591,18 +641,59 @@ const CHECK_TEMPLATES = {
     description: "Plattenplatz, Defender, Firewall, Festplattenzustand und Uhrzeit für Arbeitsplätze und Notebooks. Kein Offline-Check: Arbeitsplätze sind abends aus.",
     scope_role: "any-workstation",
     checks: [
-      { key: "ws-disk-10", name: "Arbeitsplatz: C: unter 10 % frei", type: "disk_free_percent", params: { drive: "C:", lessThan: 10 }, severity: "warning", failure_threshold: 3 },
+      { key: "ws-disk-10", name: "Arbeitsplatz: ein Laufwerk unter 10 % und 10 GB frei", type: "disk_free_percent", params: { drive: "*", lessThan: 10, lessThanGb: 10 }, severity: "warning", failure_threshold: 3 },
       { key: "ws-defender", name: "Arbeitsplatz: Defender aus", type: "defender_off", params: {}, severity: "error", failure_threshold: 2 },
       { key: "ws-firewall", name: "Arbeitsplatz: Firewall aus", type: "firewall_off", params: {}, severity: "warning", failure_threshold: 3 },
       { key: "ws-smart", name: "Arbeitsplatz: Festplatte nicht in Ordnung", type: "disk_health", params: {}, severity: "error", failure_threshold: 1 },
       { key: "ws-clock", name: "Arbeitsplatz: Uhrzeit weicht ab", type: "clock_skew", params: { maxSkewMinutes: 5 }, severity: "warning", failure_threshold: 3 },
     ],
   },
+  // P1-1 (Szenario 1, Ransomware-Verdacht): Defender-Ereignisse sofort, dazu der Zustand des
+  // Virenschutzes, BitLocker und neue lokale Admins über Prüfskripte. Gilt für alle Geräte mit Agent.
+  security: {
+    label: "Sicherheit (Virenschutz, BitLocker, Admins)",
+    description: "Defender meldet eine Bedrohung oder eine gescheiterte Entfernung (sofort kritisch, mit Ticket), Echtzeitschutz abgeschaltet, Firewall aus; dazu Prüfskripte für Virenschutz aktiv und Signaturen aktuell (auch Fremd-Virenschutz auf Arbeitsplätzen), BitLocker auf dem Systemlaufwerk und neue Mitglieder der lokalen Administratoren. Prüfskripte laufen nur, wo die Richtlinie Skripte erlaubt.",
+    scope_role: "",
+    checks: [
+      { key: "sec-defender-threat", name: "Defender: Bedrohung erkannt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1116, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, create_ticket: true },
+      { key: "sec-defender-behavior", name: "Defender: verdächtiges Verhalten erkannt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1015, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, create_ticket: true },
+      { key: "sec-defender-action-failed", name: "Defender: Bedrohung NICHT entfernt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1118, minCount: 1, minutes: 15 }, severity: "critical", failure_threshold: 1, create_ticket: true },
+      { key: "sec-defender-action", name: "Defender: Maßnahme gegen Bedrohung ausgeführt", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 1117, minCount: 1, minutes: 15 }, severity: "warning", failure_threshold: 1 },
+      { key: "sec-defender-rtp-off", name: "Defender: Echtzeitschutz abgeschaltet", type: "eventlog_match", params: { log: DEFENDER_LOG, eventId: 5001, minCount: 1, minutes: 15 }, severity: "error", failure_threshold: 1 },
+      { key: "sec-defender-off", name: "Defender aus", type: "defender_off", params: {}, severity: "error", failure_threshold: 2 },
+      { key: "sec-firewall-off", name: "Firewall aus", type: "firewall_off", params: {}, severity: "error", failure_threshold: 2 },
+      { key: "sec-av-status", name: "Virenschutz aktiv und aktuell", type: "script_check", library: "defender-status-check", params: { intervalMinutes: 240 }, severity: "error", failure_threshold: 2 },
+      { key: "sec-bitlocker", name: "BitLocker schützt das Systemlaufwerk", type: "script_check", library: "bitlocker-check", params: { intervalMinutes: 1440 }, severity: "warning", failure_threshold: 1 },
+      { key: "sec-local-admins", name: "Neue lokale Administratoren", type: "script_check", library: "local-admins-check", params: { intervalMinutes: 60 }, severity: "error", failure_threshold: 1, create_ticket: true },
+    ],
+  },
+  // P1-6: Backup-Überwachung auf Servern. Ereignisse (Veeam, Windows-Server-Sicherung) für den
+  // Fehlschlag, das Prüfskript für den Fall, den kein Ereignis meldet: es lief gar nichts.
+  backup: {
+    label: "Backup-Überwachung Server",
+    description: "Veeam-Job fehlgeschlagen (Veeam Backup & Replication und Veeam Agent, Ereignis 190 mit Stufe Fehler), Windows-Server-Sicherung fehlgeschlagen (Ereignisse 5, 49 und 517) und ein Prüfskript, das meldet, wenn die letzte erfolgreiche Sicherung älter als 26 Stunden ist. Server ohne Veeam oder Windows-Server-Sicherung lösen keinen Alarm aus.",
+    scope_role: "any-server",
+    checks: [
+      { key: "bak-veeam-br-failed", name: "Veeam Backup: Job fehlgeschlagen", type: "eventlog_match", params: { log: "Veeam Backup", eventId: 190, level: "error", minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, create_ticket: true },
+      { key: "bak-veeam-agent-failed", name: "Veeam Agent: Sicherung fehlgeschlagen", type: "eventlog_match", params: { log: "Veeam Agent", eventId: 190, level: "error", minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, create_ticket: true },
+      { key: "bak-wsb-failed", name: "Windows-Server-Sicherung fehlgeschlagen", type: "eventlog_match", params: { log: "Microsoft-Windows-Backup", eventId: 5, minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1, create_ticket: true },
+      { key: "bak-wsb-target", name: "Windows-Server-Sicherung: Sicherungsziel fehlt", type: "eventlog_match", params: { log: "Microsoft-Windows-Backup", eventId: 49, minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1 },
+      { key: "bak-wsb-app", name: "Windows-Server-Sicherung: Fehler im Anwendungsprotokoll", type: "eventlog_match", params: { log: "Application", source: "Microsoft-Windows-Backup", eventId: 517, minCount: 1, minutes: 60 }, severity: "error", failure_threshold: 1 },
+      { key: "bak-last-success", name: "Letzte erfolgreiche Sicherung älter als 26 Stunden", type: "script_check", library: "backup-status-check", params: { intervalMinutes: 120 }, severity: "error", failure_threshold: 2, create_ticket: true },
+    ],
+  },
 };
+
+// Bibliotheksskripte, die eine Vorlage braucht (für "Vorlage anwenden" und die Tests).
+function templateLibraryIds(key) {
+  const tpl = CHECK_TEMPLATES[key];
+  return tpl ? [...new Set(tpl.checks.map((c) => c.library).filter(Boolean))] : [];
+}
 
 module.exports = {
   CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS, SNMP_STALE_MS,
-  PARAM_FIELDS, ROLE_GROUPS, CHECK_TEMPLATES, OVERRIDABLE_PARAMS,
+  PARAM_FIELDS, ROLE_GROUPS, CHECK_TEMPLATES, OVERRIDABLE_PARAMS, templateLibraryIds,
+  diskList, diskVerdict,
   evaluateSnmp, normalizeParams, evaluateCheck, verdict, offlineStamp, sampleTime, snmpVerdict, combineVerdicts, stepCheck, validateCheck, diskFree, probeKey, probeParams,
   roleMatches, checkApplies, applyOverride, validateOverride, validateScope,
 };

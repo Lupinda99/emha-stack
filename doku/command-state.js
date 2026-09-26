@@ -102,7 +102,7 @@ const COMMAND_TYPES = {
     audit: "read", result: true, runLimitSeconds: 35 * 60, params: {},
   },
   PATCH_INSTALL: {
-    label: "Updates installieren", expiresMinutes: 240, permission: "rmm.patch.install", lane: "job", capability: "patchMode",
+    label: "Updates installieren", expiresMinutes: 240, permission: "rmm.patch.install", lane: "job", capability: "patchMode", flag: "patch_rollout",
     result: true, runLimitSeconds: 3 * 3600 + 600,
     params: {
       updateIds: { kind: "list", maxItems: 200, item: { kind: "text", max: 36, re: /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/ } },
@@ -212,12 +212,10 @@ const COMMAND_TYPES = {
                       params: { hostname: { kind: "text", max: 255, re: /^[A-Za-z0-9._-]{1,255}$/ } } },
 };
 
-// Notaus (agent_commands AUS) hält die Zustellung an — außer für die Gegenmittel: einen laufenden
-// Befehl abbrechen und einen Prozess beenden (Tiefen-Audit A8, Szenario 15). Zugestellt werden sie
-// nur an Agenten ab 2.7, die Quarantäne und Notaus unterscheiden (agentQuarantined im Heartbeat);
-// ältere fragen bei Notaus gar nicht erst ab. Dieselbe Liste steht im Agenten
-// (Core/AgentCommands.cs).
-const KILL_SWITCH_EXEMPT = new Set(["CANCEL_COMMAND", "PROCESS_KILL"]);
+// Notaus (agent_commands AUS): was trotzdem zugestellt wird, entscheidet lib/command-guard.js
+// (ALWAYS_DELIVER: PROCESS_LIST, PROCESS_KILL, CANCEL_COMMAND). Dieselbe Liste steht im Agenten
+// (Core/AgentCommands.cs); hier nur als Spiegel für Tests und Anzeige.
+const KILL_SWITCH_EXEMPT = new Set(["PROCESS_LIST", "PROCESS_KILL", "CANCEL_COMMAND"]);
 
 // Ab welcher Agent-Version ein Typ bekannt ist. Die ersten vier kann jeder Agent seit 2.0; alles
 // andere kam mit dem Ausbau. Der Server lehnt einen Befehl an einen zu alten Agenten mit einer

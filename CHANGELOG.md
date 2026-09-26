@@ -27,6 +27,34 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Agent" unter der Version; bei Notaus bekommen 2.7-Agenten weiter `CANCEL_COMMAND` und
   `PROCESS_KILL` (Heartbeat `agentQuarantined`); Ergebnisse `cancelled`/`expired`;
   `clockOffsetSeconds` aus dem Heartbeat. Agent-API-Vertrag 1.4.
+- **doku** Vorfall-Modus (Ransomware-Verdacht): „Vorfall melden …“ in der Geräteakte isoliert das
+  Gerät (nur RMM-Server und MeshCentral bleiben erreichbar, Freigaben gestoppt, Selbsttest mit
+  sofortiger Rücknahme), sichert Beweise (Prozesse, Ereignisse, Verbindungen, Sitzungen, Autostart),
+  legt ein kritisches Ticket mit Link zum Notfallhandbuch an und hält die Automatik für das Gerät an.
+  Liste und Zeitleiste unter RMM → Vorfälle; eigenes Recht „Vorfall-Modus“. Migration 043 (additiv).
+- **doku** Skriptbibliothek: Gerät isolieren / Isolierung aufheben, Beweis-Snapshot, Prüfskripte für
+  Virenschutz, BitLocker, neue lokale Admins und letzte erfolgreiche Sicherung, KB deinstallieren.
+- **doku** Check-Vorlagen „Sicherheit“ (Defender-Ereignisse 1116/1015/1118 sofort mit Ticket,
+  Echtzeitschutz aus, Prüfskripte) und „Backup-Überwachung Server“ (Veeam, Windows-Server-Sicherung).
+- **doku** Patch-Notbremse (alle Kunden oder einer; bricht wartende Installationen ab),
+  Gesundheits-Tor zwischen den Ringen (Halt bei auffälligen Geräten nach der Installation,
+  Beobachtungszeit je Ring), Zurückhalten bzw. Rückzug einer Freigabe; am Alarm „zuletzt installiert“.
+- **doku** Plattencheck für alle Laufwerke (`*`) mit Grenze in Prozent und/oder GB, Prognose je
+  Laufwerk im Leistungsverlauf.
+- **doku/RMM** Freigabe-Quarantäne für neue Agenten (Tiefen-Audit A8, P0-5, Migration 042): neue
+  Installationszugänge lassen neue Agenten auf Freigabe warten — ohne Befehle, Onboarding-Jobs,
+  geheime Parameter, SNMP-Zugangsdaten und Geräteverknüpfung. Liste „Wartet auf Freigabe“ mit
+  Netz- und Hardwaredaten und Sammelfreigabe im Agent-Lebenszyklus, Umschalter „Sofort
+  aktivieren“ je Zugang (Bestandszugänge bleiben sofort aktiv), Knopf „Token geleakt …“ (Zugang
+  sperren, seither registrierte Agenten zurück in die Freigabe), Rollout-Fortschritt je Zugang
+  (24 h, wartend, abgewiesen) und Zähler `agent_enroll_rejected_total`.
+- **doku/RMM** Notaus in Stufen (P1-2): neues Veto-Flag „Skripte und Automatik ausliefern“
+  (`automation_commands`); der volle Notaus lässt „Prozesse anzeigen“ und „Prozess beenden“ durch,
+  damit sich ein Amok-Skript beenden lässt.
+- **doku/RMM** Massen-Neustart abgesichert (P1-2): Bestätigung mit eingetippter Anzahl, Server und
+  Domänencontroller nur mit Haken und dem neuen Recht „Massen-Neustarts ohne Obergrenze“
+  (`rmm.mass.unlimited`, auch für mehr als 100 Geräte), 5 Minuten Vorlauf mit Abbruch in der
+  Laufansicht, Hinweis zur Geschäftszeit.
 - **Kundenportal: freigegebene Inhalte** (Tiefe-Runde portal-inhalte, Audit A5 K2/E3/R10, A4 Paket 8):
   gemeinsames Freigabemuster — je Datensatz Schalter „Im Kundenportal zeigen" (Vorgabe aus),
   interner Endpunkt der besitzenden App mit `PORTAL_API_SECRET` + signiertem Kontext, Filter in
@@ -264,6 +292,18 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **doku** Server- und Arbeitsplatz-Vorlage prüfen den Plattenplatz aller Laufwerke (Prozent und GB)
+  statt nur C:; bestehende Anwendungen der Vorlage bleiben unverändert.
+- **doku** Update-Installationen hängen am neuen Notschalter `patch_rollout` (Standard an); ab Ring 1
+  wird erst installiert, wenn der Ring darunter das Update seit 24 Stunden hat (Richtlinie
+  „Gesundheits-Tor“, 0 = aus).
+- **doku/RMM** Registrierung: Grenze je Token 600 statt 120 und je Quelle 300 statt 120 pro Minute
+  (Rollouts hinter einem NAT); Updates mit Neustart zählen in der Neustart-Bremse und brauchen in
+  Masse dieselbe Bestätigung; Jobs mit Neustart-Schritt lassen Server/DC aus; der Notaus beendet
+  Terminal-Sitzungen und Dateiübertragungen, Aufheben nur mit dem neuen Recht „Notaus lösen“
+  (`rmm.notaus.loesen`); ein neuer Agent wird nicht mehr über die Seriennummer allein einem
+  Gerät zugeordnet (nur MachineGuid, SMBIOS-UUID, AD-Konto). Neustart-Bremse zählt auch Neustarts
+  der letzten 30 Minuten und hat eine globale Grenze (100).
 - **know/runbooks/emergency** bekommen `PORTAL_API_SECRET` und `PORTAL_CONTEXT_SECRET` (bestehende
   Geheimnisse, keine neuen); runbooks bringt pdfkit mit. Migrationen: tickets 24, customers 13,
   emergency 6, runbooks 8, know `schema.sql` (additiv).

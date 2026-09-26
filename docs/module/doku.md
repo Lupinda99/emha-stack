@@ -174,6 +174,54 @@ Was sich am 22.09.2026 dafür geändert hat:
 - **Notaus sichtbar**: steht das Feature Flag `agent_commands` (Standard **an**) irgendwo auf aus,
   zeigen RMM-Überblick und Agentenliste die Leiste „Befehlsauslieferung angehalten" mit Wort und
   Zeichen. Global auszuschalten verlangt eine Bestätigung mit der Zahl der betroffenen Geräte.
+- **Notaus in Stufen** (Tiefen-Audit A8, P1-2; `lib/command-guard.js`): `agent_commands` aus hält
+  alles an **außer `PROCESS_LIST`/`PROCESS_KILL`** (`ALWAYS_DELIVER`) — der Heartbeat meldet dann
+  nur so lange `quarantined: false`, wie ein solcher Befehl wartet, damit Agenten bis 2.6 abfragen.
+  Zweites Veto-Flag `automation_commands` („nur Skripte"): hält `RUN_SCRIPT`/`RUN_POWERSHELL`/
+  `RUN_CMD` und alles aus den Quellen job/check/automation/patch/onboarding/reboot zurück;
+  `commandQueue.refusal` legt Automatik dann gar nicht erst an. Beide im Zustell-UPDATE
+  (`deliverableSql`), Heartbeat-Feld `scriptsHalted`. Offen (Agent 2.7): `CANCEL_COMMAND`.
+- **Neustart-Bremse** (P1-2): REBOOT/SHUTDOWN zählen **offen oder in den letzten 30 min angelegt**,
+  je Kunde höchstens 20, global 100 (`powerBrake`, in `command-queue.js` und
+  `POST /api/agents/:id/commands`). Massenaktion REBOOT/SHUTDOWN (`jobs-routes.js`
+  `checkMassPower`): Server/DC (Rolle aus `policy-store.roleOf`) ohne `includeServers` ausgelassen,
+  mit nur mit `rmm.mass.unlimited` (403); über 100 Ziele ohne dieses Recht 409 `power-limit`;
+  passt die Aktion nicht in die Bremse 409 `power-brake` (mit Recht: `power_override` am Lauf);
+  ohne `confirmCount` = Zielzahl 409 `power-confirm` (mit `businessHours`, Servern, Vorlauf);
+  `delayMinutes` 0–60, Standard 5 → `rmm_job_runs.not_before`/`rmm_commands.not_before`
+  (Migration 042), vorher keine Zustellung, `cancelRun` zieht zurück. Recht `rmm.mass.unlimited`
+  steht in keiner rmm-*-Gruppe und nicht in der Vorlage „RMM-Vollzugriff“.
+- **Freigabe-Quarantäne** (Tiefen-Audit A8, P0-5; `lib/enroll-guard.js`, Migration 042):
+  `rmm_enrollment_profiles.auto_approve` (Spaltenstandard **true** für Bestandsprofile, neue über
+  Formular und Standort-/Kundendownload **false**, `PATCH /api/enrollment-profiles/:id
+  {autoApprove}`). Ohne Freigabe: Agent `quarantined` + `approval_pending_at`, keine Verknüpfung
+  (vermutetes Gerät in `pending_device_id`/`pending_match`), keine Onboarding-Jobs (erst beim
+  ersten Heartbeat nach der Freigabe), keine SNMP-/Prüfziele im Heartbeat, `POST /secrets` 403,
+  keine automatischen Feldübernahmen. Auch die Übernahme einer stillen Identität (Neuinstallation)
+  über so ein Profil wartet. Freigabe: `POST /api/rmm/agents/approve {agentIds}` (≤ 1000, Recht
+  `rmm.agent.quarantine`) oder „Quarantäne aufheben"; verknüpft nur bei starkem Signal.
+  Liste `GET /api/rmm/agents/pending` und im Lebenszyklus (`pending`). Höchstens 5.000 Wartende je
+  Profil (429). „Token geleakt": `POST /api/enrollment-profiles/:id/leaked {since, confirm}`
+  (Vorschau ohne `confirm`; Zugang gesperrt, Agenten seit `since` zurück in die Freigabe, wartende
+  Befehle zurückgezogen).
+- **Review-Nachträge P0-5/P1-2**: PATCH_INSTALL mit `reboot` window/force_after_deadline zählt als
+  Neustart (`isPowerCommand`, `POWER_SQL`, Index `idx_commands_power`) und durchläuft in der
+  Massenaktion und in `POST /api/rmm/patches/:updateId/install` dieselben Hürden
+  (`massPowerCheck`); Wartungsfenster der Patchverwaltung (source `patch`) werden gezählt, aber
+  nicht gebremst. Bremse atomar (Advisory-Lock 7761, `withPowerLock`, auch in
+  `POST /api/agents/:id/commands`). Jobs/Zeitpläne mit Neustart-Schritt lassen Server/DC aus
+  (Zieleintrag `skipped`), außer `target.includeServers` (Anlegen nur mit `rmm.mass.unlimited`).
+  Notaus „alles" und Quarantäne schließen Terminal-Sitzungen und brechen Dateiübertragungen ab
+  (423), kein Selbstupdate-Angebot und kein Paket-Download; Stufe „nur Skripte" hält auch
+  `TERMINAL_OPEN` zurück und schließt Terminals. Notaus **lösen** (Flag an, AUS-Zeile löschen)
+  nur mit `rmm.notaus.loesen` (keine rmm-*-Gruppe, nicht in der Vorlage). Quarantäne: keine
+  SNMP-Communities, `/help`, `/secrets/confirm`, `/secrets/discard` 403. „Token geleakt" in einer
+  Transaktion, zählt laufende Befehle (`runningCommands`; Abbrechen erst mit Agent 2.7).
+- **Registrierung** (P0-5): Grenze je Token 600/min, je Quelle 300/min; 429 zählen in
+  `agent_enroll_rejected_total{reason=token|source|pending}` und je Profil (Rollout-Spalte:
+  24 h, wartend, abgewiesen). Automatisch verknüpft wird nur über `machine_guid`/`smbios_uuid`/
+  `ad_object_guid` (`deviceMatch.matchForAutoLink`), die Seriennummer allein ist nur ein Vorschlag
+  (Audit `link-suggested`).
 - **Status `disabled`** heißt in der Agentenliste „abgemeldet (deinstalliert)" — der Agent meldet
   sich beim sauberen Abbau selbst ab; `deregistered` erscheint im Änderungsverlauf.
 - **Agent 2.7 — Abbrechen und Deinstallieren** (`agent-lifecycle.js`, gebaut, Rollout nach
@@ -333,6 +381,95 @@ Runbook: [docs/betrieb/wiederanlauf.md](../betrieb/wiederanlauf.md). Migration
   `resilienz-db.test.js` (TEST_DB: Serverausfall 2 h, Stromausfall 200 Geräte, Uhr ±3 h, Restore
   mit rotiertem Credential).
 
+## Vorfall-Modus, Patch-Notbremse, Laufwerke und Grundschutz (seit 26.09.2026, Tiefen-Audit A8 P1-1/P1-3/P1-6)
+
+Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_incident_events`,
+`rmm_patch_holds`, Spalte `rmm_device_patches.last_attempt_at`. Neues Recht `rmm.incident`
+(Katalog in allen `stack-perms.js`-Kopien, Gruppe rmm-admin). Optionale Umgebungsvariable
+`INCIDENT_ALLOW_HOSTS`.
+
+- **Vorfall-Modus** (`lib/incidents.js` rein + DB-Helfer, `incident-routes.js`,
+  `public/rmm-incident-ui.js`, Route `#/rmm/vorfaelle[/<id>]`, Banner in der Geräteakte):
+  `POST /api/rmm/incidents {deviceId, confirmName, kind, summary, isolate, stopShares, snapshot,
+  ticket, extraHosts}` (Recht `rmm.incident`, Gerätename als Bestätigung, höchstens ein offener
+  Vorfall je Gerät) legt den Vorfall an und reiht mit `source = 'incident'` ein:
+  Bibliotheksskript `incident-snapshot`, `PROCESS_LIST`, drei `EVENTLOG_QUERY` (Defender/Operational,
+  Security, System-Fehler, je 24 h), dann `isolate-device` mit `Apply`, `AllowHosts` =
+  Host aus `PUBLIC_BASE_URL` (bzw. `doku.<DOMAIN>`) + `REMOTE_HOST` + `INCIDENT_ALLOW_HOSTS` +
+  Dialog-Zusatz. Nach dem Setzen prüft das Skript, dass alle Firewall-Profile im ActiveStore an
+  sind und 1.1.1.1/8.8.8.8/9.9.9.9 auf 443 NICHT erreichbar sind; sonst Rücknahme und Exit 2
+  („NICHT isoliert“). Vorfall-Befehle (`source = 'incident'`) stellt `lib/command-guard.js` auch bei
+  Notaus („alles“ wie „nur Skripte“) zu — Notfall-Ausnahme wie PROCESS_KILL; der Dialog nennt den
+  Notaus. Keine automatische Rücknahme nach dem Isolieren (erst Agent 2.7):
+  `GET /api/rmm/incidents/rollback-script` (rmm.incident) liefert unisolate-device mit
+  `$Apply = $true` für die Rücknahme vor Ort. Dazu ein Alarm `kind = 'incident'` (kritisch) und über `lib/alert-tickets.js`
+  ein Ticket (Priorität nach Schwere = kritisch) mit Link auf den Vorfall und das Notfallhandbuch
+  (`https://emergency.<DOMAIN>/?customer=<central_id>`). Die Bibliotheksskripte werden bei Bedarf
+  global übernommen bzw. auf die Bibliotheksfassung gehoben (`lib/library-adopt.js
+  ensureLibraryVersion`). Ohne `scriptsEnabled` bzw. `toolsEnabled` in der Geräterichtlinie
+  gibt es einen Hinweis im Dialog und in der Antwort (`notes`), die übrigen Schritte laufen.
+- **Automatik anhalten**: `command-queue.refusal(…, { source })` weist Befehle der Quellen aus
+  `commandGuard.AUTOMATION_SOURCES` (dieselbe Liste wie die Notaus-Stufe „Skripte und Automatik“:
+  job, check, automation, patch, onboarding, reboot, inventory) ab, solange das Gerät einen offenen
+  Vorfall mit `automation_paused` hat; `manual` und `incident` gehen weiter.
+- **Beweise**: `agent-api.js` ruft für `source = 'incident'` `incidents.ingestResult()` auf —
+  Ausgabe (16 KB) und Ergebnisdaten werden nach `rmm_incident_events.data` kopiert (überleben das
+  Leeren von `rmm_commands.result` nach einem Tag), der Stand `isolation` wird nachgeführt
+  (`isolated`/`failed`/`released`). Aufbewahrung: `data` ein Jahr nach dem Abschluss
+  (`retention.js`).
+- Weitere Routen: `GET /api/devices/:id/incident` (Banner + Voraussetzungen),
+  `GET /api/rmm/incidents[?customer_id&status]`, `GET /api/rmm/incidents/:id` (Zeitleiste:
+  Ereignisse + Alarme, Befehle, installierte Updates des Geräts ab 24 h vor dem Öffnen),
+  `GET …/evidence/:eventId` (nur rmm.incident), `POST …/isolate|release|evidence|note|automation|close`
+  (Abschluss verlangt ein Ergebnis und bei isoliertem Gerät `keepIsolated` oder vorher Aufheben;
+  schließt den Vorfall-Alarm, Automatik wieder an). Alles im Audit (`rmm_incidents`).
+- **Bibliotheksskripte** (`data/script-library/`, jetzt 30): `isolate-device` (Sperrregeln der
+  Gruppe „emha-Isolierung“ — alles außer den erlaubten IPv4-Adressen, IPv6 ganz, DHCP-Server nur
+  DHCP; Servernamen in der hosts-Datei festgehalten; Vorprüfung ohne Änderung: Firewall-Dienst,
+  GPO `AllowLocalFirewallRules`, Erreichbarkeit; Vorzustand in
+  `C:\ProgramData\emha\isolation\state.json`; Selbsttest per TCP auf Port 443 nach dem
+  Isolieren, sonst sofortige Rücknahme, Exit 2), `unisolate-device` (Rücknahme aus
+  `state.json`), `incident-snapshot`, Prüfskripte `defender-status-check`, `bitlocker-check`,
+  `local-admins-check` (Ausgangsstand in `C:\ProgramData\emha\local-admins-baseline.txt`),
+  `backup-status-check` und `uninstall-kb` (wusa bzw. Remove-WindowsPackage, ohne Neustart).
+- **Patch-Notbremse** (`patch-routes.js`): Flag `patch_rollout` (`defaultEnabled`, `killSwitch`
+  wie `agent_commands`; `PATCH_INSTALL.flag`, `offText`) — `POST /api/rmm/patches/brake
+  {customerId?, stop}` (`rmm.patch.approve`) schaltet es global bzw. je Kunde und bricht wartende
+  `PATCH_INSTALL` ab (`cancelled`, Updates zurück auf `detected`, Versuch zählt nicht);
+  Lösen je Kunde löscht die Kundenzeile. `GET /api/rmm/patches/brake` liefert Stand und alle
+  lebenden Halte. `POST /api/rmm/patches/:updateId/hold {customerId?, reason, withdraw}` und
+  `…/release`; zurückgehaltene Updates installiert weder `patch-engine.tick` noch die
+  Sammelinstallation.
+- **Gesundheits-Tor** (`patches.gateStats/gateTripped`, `patch-engine.evaluateGates` im
+  Patch-Takt), je Kunde und Update mit Installationen der letzten 48 h und noch offenen Geräten:
+  gescheiterte (`last_attempt_at`), Geräte mit neuem Alarm der Schwere Fehler/kritisch und
+  offline (> 30 min still, nur Server-Rollen via `commandGuard.isServerAgent` oder seit der
+  Installation nie gemeldet, 15 min Karenz). Ab 2 Geräten UND 10 % → Halt `source = 'gate'` für
+  den Kunden + Alarm `kind = 'patch-gate'`; bei ≥ 2 Kunden zusätzlich Halt für alle. Nach dem
+  Aufheben zählen nur Installationen danach.
+- **Beobachtungszeit** (`soakAllows`, `ringInfoByCustomer`, `canInstall`): Ringe je Kunde; Ring n > 0
+  installiert erst, wenn der nächstniedrigere Ring mit Geräten, die das Update installieren
+  KÖNNEN (freigegeben, Richtlinie installiert, nicht zurückgehalten, < 3 Fehlversuche, Kontakt in
+  7 Tagen), es seit `patchGateHours` (Richtlinie, nur Server, Vorgabe 24, 0 = aus) hat;
+  spätestens 72 h nach `ringReadyAt` frei (Hinweis im Audit). `GET /api/agents/:id/patches` liefert
+  ehrlich `ringReady`, `waitReason`, `gateNote` (`patch-engine.ringStatus`).
+  `GET /api/alerts/:id/history` trägt `recentPatches` (24 h vor dem Alarm installiert) und
+  `incidentId`.
+- **Laufwerke** (`checks.js diskVerdict`): `disk_free_percent` mit `drive: "*"` (alle gemeldeten
+  festen Laufwerke, schlechtestes zählt), `lessThan` und/oder `lessThanGb` (mit beiden: beide
+  unterschritten), Wert ohne GB, solange keine GB-Grenze gilt (Schreiblast). Prognose je Laufwerk
+  in `GET /api/devices/:id/metrics` (`forecast.drives`, Rohwerte 14 Tage, 6-h-Minimum).
+- **Vorlagen** `security` (alle Geräte) und `backup` (Server): Einträge mit `library` werden beim
+  Anwenden global übernommen (`templateLibraryIds`), `create_ticket` wird mitgesetzt.
+  Server-/Arbeitsplatz-Vorlage: Plattenchecks mit `*` (bestehende Anwendungen behalten ihre
+  C:-Checks).
+- Tests: `incidents.test.js`, `patch-gate.test.js`, `checks-p16.test.js` (rein),
+  `incident-db.test.js`, `patch-gate-db.test.js` (TEST_DB, Szenarien 1 und 4).
+- **Offen (Agent 2.7)**: Bedrohungsliste, Signaturalter und BitLocker im Messwertpaket statt per
+  Prüfskript; Kanarienvogel-Dateien/FileSystemWatcher für Massenumbenennung; Isolieren als
+  eigener Agent-Befehl ohne `scriptsEnabled` und mit automatischer Rücknahme nach Frist, wenn der
+  Server nicht mehr antwortet; Bluescreen-Erkennung (BugCheck 1001) als fester Messwert.
+
 ## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
 
 doku meldet an den Alarm-Eingang von tickets (`lib/alert-tickets.js`, `TICKETS_ALERTS_SECRET`,
@@ -412,7 +549,8 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
   Enrollment-Profile, Papierkorb), `POST /api/rmm/agents/retire` (Recht `rmm.agent.revoke`:
   `revoked` + `retired_at`, wartende Befehle abgebrochen), `POST /api/rmm/agents/:id/restore`
   (≤ 30 Tage, zurück in `quarantined`). Die Zeile wird nie gelöscht.
-- Tests: `rmm-worklist-db.test.js` (TEST_DB), `checks-scope.test.js`.
+- Tests: `rmm-worklist-db.test.js` (TEST_DB), `checks-scope.test.js`, `rmm-enroll-guard-db.test.js`
+  (TEST_DB, P0-5/P1-2), `lib/command-guard.test.js`, `lib/enroll-guard.test.js`.
 
 ## Last und Aufbewahrung (Tiefe-Runde P0-1/P0-4, 26.09.2026, Migration 040)
 
@@ -1286,6 +1424,8 @@ zuordnen. Geplant ist je Techniker ein eigener, nicht administrativer MeshCentra
 | `ANTHROPIC_API_KEY` | Assistent-Widget |
 | `M365_SYNC_SECRET` | Geheimnis für settings' `/api/internal/m365/*` (Microsoft-365-Abgleich); leer = Abgleich aus |
 | `TICKETS_ALERTS_SECRET` | RMM-Alarm → Ticket (Alarm-Eingang von tickets unter `TICKETS_URL`); leer = Knopf antwortet mit Hinweis, Auto-Regel und Hilfe-Ticket sind aus |
+| `REMOTE_HOST` | MeshCentral-Host; bleibt beim Isolieren eines Geräts (Vorfall-Modus) erreichbar |
+| `INCIDENT_ALLOW_HOSTS` | optional: weitere Hostnamen/IPv4 (Komma), die beim Isolieren erreichbar bleiben, z. B. ein Proxy; kein Geheimnis |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
 | `PORT` | Standard 3000 |
 

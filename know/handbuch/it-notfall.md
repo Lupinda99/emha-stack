@@ -68,6 +68,9 @@ Die Karte gehört gut sichtbar neben Server oder Empfang. Was die Karte dem Kund
 # Im Ernstfall
 
 1. **Notfallhandbuch** des Kunden öffnen. Kontakte, Systeme und Sofortmaßnahmen stehen dort.
+   Bei einem Sicherheitsvorfall auf einem Gerät mit Agent (Ransomware-Verdacht) zuerst in der
+   Geräteakte **„Vorfall melden …“**: das isoliert das Gerät, sichert Beweise und legt das kritische
+   Ticket mit Link zu diesem Handbuch an ([Sicherheitsvorfall](kapitel:ueberwachen-und-alarmieren)).
 2. Im [Service Desk](app:tickets) ein Ticket mit Priorität **kritisch** anlegen, damit alle
    Beteiligten Verlauf und Zeit an einer Stelle haben.
 3. Im [Monitoring](app:status) eine **Störungsmeldung** für den Kunden anlegen, wenn er eine

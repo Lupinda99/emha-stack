@@ -111,6 +111,8 @@ const CATALOG = [
           { key: "rmm.command.inventory", label: "Inventar und Messwerte abrufen", standard: false },
           { key: "rmm.command.service", label: "Dienst-Neustart anstoßen", standard: false },
           { key: "rmm.command.reboot", label: "Geräte neu starten", standard: false },
+          { key: "rmm.mass.unlimited", label: "Massen-Neustarts ohne Obergrenze", hint: "Mehr als 100 Geräte auf einmal, Server und Domänencontroller, über die Neustart-Bremse hinaus", standard: false },
+          { key: "rmm.notaus.loesen", label: "Notaus lösen", hint: "Einen ausgelösten Notaus (Befehle oder Skripte angehalten) wieder aufheben; auslösen darf jeder mit Feature Flags", standard: false },
           { key: "rmm.agent.link", label: "Agenten Geräten zuordnen", standard: false },
           { key: "rmm.agent.revoke", label: "Agenten sperren", standard: false },
           { key: "rmm.agent.quarantine", label: "Agenten unter Quarantäne stellen", standard: false },
@@ -150,6 +152,7 @@ const CATALOG = [
           { key: "rmm.software.install", label: "Software installieren", standard: false },
           { key: "rmm.secrets.backup", label: "BitLocker- und LAPS-Schlüssel sichern und ansehen", standard: false },
           { key: "rmm.network.scan", label: "Netzwerk scannen", standard: false },
+          { key: "rmm.incident", label: "Vorfall-Modus: Gerät isolieren und Beweise sichern", hint: "Trennt ein Gerät bis auf RMM und Fernsteuerung vom Netz, hält die Automatik an und legt ein kritisches Ticket an", standard: false },
         ],
       },
       {

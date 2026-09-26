@@ -59,7 +59,10 @@ const TEMPLATES = [
   {
     name: "Techniker mit RMM-Vollzugriff",
     description: "Wie Techniker, dazu alle RMM-Werkzeuge (Konsole, Skripte, Updates, Fernsteuerung).",
-    permissions: [...STD, ...ALL_KEYS.filter((k) => k.startsWith("rmm.")), ...TECH_EXTRA],
+    // Ohne rmm.mass.unlimited (Tiefen-Audit A8, P1-2: Massen-Neustarts über 100 Geräte, auf
+    // Servern/DCs und über die Neustart-Bremse hinaus) und rmm.notaus.loesen (Notaus aufheben) —
+    // beides vergibt ein Admin ausdrücklich.
+    permissions: [...STD, ...ALL_KEYS.filter((k) => k.startsWith("rmm.") && !["rmm.mass.unlimited", "rmm.notaus.loesen"].includes(k)), ...TECH_EXTRA],
   },
   {
     name: "Werkstatt",

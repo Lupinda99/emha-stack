@@ -21,6 +21,13 @@ function wlAge(iso) {
   if (min < 48 * 60) return `${Math.round(min / 60)} h`;
   return `${Math.round(min / 1440)} Tage`;
 }
+// Abstand zweier Zeitpunkte in Worten (zuletzt installiertes Update → Alarm).
+function wlAgeBetween(fromIso, toIso) {
+  const min = Math.max(0, Math.round((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 60000));
+  if (min < 60) return `${min} min`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} h`;
+  return `${Math.round(min / 1440)} Tage`;
+}
 function wlDateTime(iso) {
   return iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
 }
@@ -360,6 +367,8 @@ async function wlOpenAlarm(id) {
         <dt>Geöffnet</dt><dd>${escapeHtml(wlDateTime(a.opened_at))} (${wlAge(a.opened_at)})</dd>
         ${a.detail ? `<dt>Detail</dt><dd>${escapeHtml(a.detail)}</dd>` : ""}
         ${a.assignee ? `<dt>Zuständig</dt><dd>${escapeHtml(a.assignee)}</dd>` : ""}
+        ${data.incidentId ? `<dt>Vorfall</dt><dd><a href="#/rmm/vorfaelle/${data.incidentId}">Vorfall #${data.incidentId} öffnen</a></dd>` : ""}
+        ${(data.recentPatches || []).length ? `<dt>Zuletzt installiert</dt><dd>${data.recentPatches.map((p) => `${p.kb ? `KB${escapeHtml(p.kb)}` : escapeHtml(p.title)}, ${escapeHtml(wlAgeBetween(p.installed_at, a.opened_at))} vor dem Alarm`).join("<br>")}<div class="muted" style="font-size:var(--fs-xs);">Legt ein Update Geräte lahm: in Windows Update zurückhalten bzw. die Freigabe zurückziehen.</div></dd>` : ""}
         ${a.note ? `<dt>Notiz</dt><dd>${escapeHtml(a.note)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(a.note_by || "")} ${escapeHtml(wlDateTime(a.note_at))}</div></dd>` : ""}
       </dl>
       <h3 style="margin:0;">Verlauf</h3>
@@ -637,12 +646,15 @@ async function mountDevicePerformance(container, deviceId, range = "24h") {
   catch (err) { container.innerHTML = `<p class="muted">${escapeHtml(err.message)}</p>`; return; }
   const pts = data.points;
   const fc = data.forecast && data.forecast.diskFullDays;
+  // P1-6: Prognose je Laufwerk (C: steht schon oben, falls knapp).
+  const drives = ((data.forecast && data.forecast.drives) || []).filter((x) => !(x.drive === "C:" && fc !== null && fc !== undefined));
   container.innerHTML = `
     <div class="stack">
       <div class="tabs is-pills" role="group" aria-label="Zeitraum">
         ${PERF_RANGES.map(([k, l]) => `<button type="button" class="tab-btn" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}
       </div>
       ${fc !== null && fc !== undefined ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>C: ist bei diesem Trend in etwa ${fc} ${fc === 1 ? "Tag" : "Tagen"} voll.</strong></p></div>` : ""}
+      ${drives.length ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Bei diesem Trend voll:</strong> ${drives.map((x) => `${escapeHtml(x.drive)} in etwa ${x.days} ${x.days === 1 ? "Tag" : "Tagen"}${x.freeGb !== null ? ` (jetzt ${String(x.freeGb).replace(".", ",")} GB frei)` : ""}`).join(" · ")}</p></div>` : ""}
       ${pts.length ? PERF_SERIES.map((s) => perfChartHtml(s, pts, data.thresholds[s.key], range)).join("") : `<p class="muted" style="margin:0;">Keine Messwerte in diesem Zeitraum.</p>`}
       ${pts.length ? `<details class="fold"><summary>Als Tabelle</summary>
         <table class="data-table is-compact no-cards"><thead><tr><th scope="col">Messgröße</th><th scope="col" class="num">Ø</th><th scope="col" class="num">min</th><th scope="col" class="num">max</th><th scope="col" class="num">Schwelle</th></tr></thead>
@@ -831,6 +843,70 @@ function wireLcRecovery(rec, query) {
   }));
 }
 
+// --- Wartet auf Freigabe (Tiefen-Audit A8, P0-5) ---------------------------------------------------
+// Neue Agenten eines Zugangs mit Freigabe: sie melden schon, bekommen aber nichts. Gezeigt wird,
+// woran man ein echtes Gerät erkennt — Name, Kunde/Standort, Zugang, Herkunft, Netz, Hardware und
+// das Gerät, zu dem die Identität vermutlich passt.
+const LC_MATCH = { machine_guid: "MachineGuid", smbios_uuid: "SMBIOS-UUID", ad_object_guid: "AD-Konto", serial: "nur Seriennummer" };
+
+function lcPendingHtml(items, { mayApprove }) {
+  const rows = items.map((a) => `<tr data-row-menu="">
+      ${mayApprove ? `<td class="select-cell"><input type="checkbox" class="ap-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}
+      <th scope="row" data-label="Agent">${escapeHtml(a.hostname || `Agent #${a.id}`)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(a.agent_version || "")}${a.service_mode ? " · Dienst" : ""}</div></th>
+      <td data-label="Kunde">${escapeHtml(a.customer_name)}${a.location_name ? ` <span class="muted">· ${escapeHtml(a.location_name)}</span>` : ""}<div class="muted" style="font-size:var(--fs-xs);">Zugang: ${escapeHtml(a.profile_name || "–")}</div></td>
+      <td data-label="Registriert" title="${escapeHtml(wlDateTime(a.approval_pending_at))}">${escapeHtml(lcTime(a.approval_pending_at))}<div class="muted" style="font-size:var(--fs-xs);">zuletzt ${a.last_seen_at ? escapeHtml(wlAge(a.last_seen_at)) + " her" : "nie"}</div></td>
+      <td data-label="Netz" class="mono" style="font-size:var(--fs-xs);">${escapeHtml(a.ip_address || "–")}<br>${escapeHtml(a.mac_address || "–")}<br><span class="muted">von ${escapeHtml(a.enroll_source_ip || "unbekannt")}</span></td>
+      <td data-label="Hardware" style="font-size:var(--fs-xs);">${escapeHtml(a.os || "–")}${a.device_type ? `<br>${escapeHtml(a.device_type)}` : ""}${a.serial ? `<br><span class="mono">SN ${escapeHtml(a.serial)}</span>` : ""}</td>
+      <td data-label="Gerät">${a.device_name ? `${escapeHtml(a.device_name)} <span class="muted" style="font-size:var(--fs-xs);">(${escapeHtml(LC_MATCH[a.pending_match] || a.pending_match || "verknüpft")})</span>` : `<span class="muted">keins erkannt</span>`}</td>
+    </tr>`).join("");
+  return `
+    <section class="card" data-fold="lc-pending" style="margin-top:var(--space-4);">
+      <div class="toolbar"><h2 style="margin:0;">Wartet auf Freigabe</h2><span class="spacer"></span><span class="muted">${items.length}</span></div>
+      <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm); max-width:72ch;">
+        Neue Agenten eines Zugangs, der eine Freigabe verlangt. Sie melden schon, bekommen aber keine Befehle, keine
+        Onboarding-Jobs, keine geheimen Parameter und werden mit keinem Gerät verknüpft. Nur freigeben, was wirklich zu
+        diesem Kunden gehört — bei Zweifeln stimmen Netz, Herkunft oder Hardware nicht. Ein Treffer „nur Seriennummer“
+        wird bei der Freigabe nicht verknüpft (die Nummer steht auf dem Aufkleber).</p>
+      ${items.length ? `
+        ${mayApprove ? `<div class="toolbar" id="ap-bulk" role="region" aria-label="Freigabe-Aktionen" hidden>
+          <strong id="ap-count" role="status"></strong>
+          <button type="button" class="btn btn-primary btn-sm" id="ap-approve">Freigeben …</button>
+        </div>` : ""}
+        <div class="table-scroll"><table class="data-table is-cards">
+          <caption class="sr-only">Agenten, die auf Freigabe warten</caption>
+          <thead><tr>${mayApprove ? `<th class="select-cell"><input type="checkbox" id="ap-all" aria-label="Alle auswählen"></th>` : ""}<th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Registriert</th><th scope="col">Netz</th><th scope="col">Hardware</th><th scope="col">Vermutetes Gerät</th></tr></thead>
+          <tbody>${rows}</tbody></table></div>`
+        : `<p class="muted" style="margin:0;">✓ Kein Agent wartet auf Freigabe.</p>`}
+    </section>`;
+}
+
+function wireLcPending(query) {
+  const picked = new Set();
+  const refresh = () => {
+    const bar = document.getElementById("ap-bulk");
+    if (!bar) return;
+    bar.hidden = picked.size === 0;
+    document.getElementById("ap-count").textContent = `${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} ausgewählt`;
+  };
+  view.querySelectorAll(".ap-select").forEach((cb) => cb.addEventListener("change", () => {
+    if (cb.checked) picked.add(Number(cb.dataset.id)); else picked.delete(Number(cb.dataset.id));
+    refresh();
+  }));
+  document.getElementById("ap-all")?.addEventListener("change", (e) => {
+    view.querySelectorAll(".ap-select").forEach((cb) => { if (cb.checked !== e.target.checked) { cb.checked = e.target.checked; cb.dispatchEvent(new Event("change")); } });
+  });
+  document.getElementById("ap-approve")?.addEventListener("click", async () => {
+    const ok = await stackDialog.confirm(`${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} freigeben? Danach bekommen sie Befehle, Onboarding-Jobs und deren geheime Parameter; ein über MachineGuid, SMBIOS-UUID oder AD-Konto erkanntes Gerät wird verknüpft.`,
+      { title: "Agenten freigeben", confirmLabel: "Freigeben" });
+    if (!ok) return;
+    try {
+      const out = await api("/api/rmm/agents/approve", { method: "POST", body: JSON.stringify({ agentIds: [...picked] }) });
+      stackDialog.notice(`${out.approved} freigegeben${out.linked ? `, ${out.linked} mit ihrem Gerät verknüpft` : ""}${out.conflicts ? `, ${out.conflicts} als Dublette (Gerät hat schon einen Agenten)` : ""}${out.skipped ? `, ${out.skipped} übersprungen (nicht mehr wartend)` : ""}.`);
+      renderRmmAgentLifecycle(query);
+    } catch (err) { stackDialog.error(err.message); }
+  });
+}
+
 async function renderRmmAgentLifecycle(query) {
   view.innerHTML = loadingHtml("Lädt Agenten …");
   setHeaderPath(["RMM", "#/rmm"], "Agent-Lebenszyklus");
@@ -846,8 +922,9 @@ async function renderRmmAgentLifecycle(query) {
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Agent-Lebenszyklus</h1>
-        <p>Wiederanlauf nach einem Ausfall, Agenten, die lange still sind, doppelt registrierte Geräte (geklonte Images) und Enrollment-Profile mit Ablauf. Außer Betrieb genommene Agenten liegen ${data.retireDays} Tage im Papierkorb.</p></div>
+        <p>Neue Agenten, die auf Freigabe warten, Wiederanlauf nach einem Ausfall, Agenten, die lange still sind, doppelt registrierte Geräte (geklonte Images) und Enrollment-Profile mit Ablauf. Außer Betrieb genommene Agenten liegen ${data.retireDays} Tage im Papierkorb.</p></div>
     </div>
+    ${data.pending && data.pending.length ? lcPendingHtml(data.pending, { mayApprove: can("rmm.agent.quarantine") }) : ""}
     ${rec.error ? `<div class="callout callout-danger" role="alert"><p><span aria-hidden="true">✕</span> Wiederanlauf: ${escapeHtml(rec.error)}</p></div>`
       : lcRecoveryHtml(rec, { mayEnroll: can("rmm.enrollment.manage"), mayRemote: can("rmm.remote.desktop") })}
     ${may ? `<div class="toolbar" id="lc-bulk" role="region" aria-label="Sammelaktionen" hidden>
@@ -876,12 +953,14 @@ async function renderRmmAgentLifecycle(query) {
       <h2>Enrollment-Profile</h2>
       ${data.profiles.length ? `<div class="table-scroll"><table class="data-table is-cards">
         <caption class="sr-only">Aktive Enrollment-Profile</caption>
-        <thead><tr><th scope="col">Profil</th><th scope="col">Kunde</th><th scope="col">Läuft ab</th><th scope="col" class="num">Benutzt</th><th scope="col">Zuletzt benutzt</th></tr></thead>
+        <thead><tr><th scope="col">Profil</th><th scope="col">Kunde</th><th scope="col">Läuft ab</th><th scope="col" class="num">Benutzt</th><th scope="col">Neue Agenten</th><th scope="col">Rollout</th><th scope="col">Zuletzt benutzt</th></tr></thead>
         <tbody>${data.profiles.map((p) => `<tr data-row-menu="">
           <td data-label="Profil"><a class="row-link" href="#/kunden/${p.customer_id}/agenten">${escapeHtml(p.name || `Profil #${p.id}`)}</a></td>
           <td data-label="Kunde">${escapeHtml(p.customer_name)}</td>
           <td data-label="Läuft ab">${p.expires_at ? `${escapeHtml(wlDateTime(p.expires_at))} ${new Date(p.expires_at) < new Date() ? rmmStatusBadge("danger", "abgelaufen") : soon(p) ? rmmStatusBadge("warn", "bald") : ""}` : rmmStatusBadge("warn", "nie — unbefristet")}</td>
           <td data-label="Benutzt" class="num">${p.use_count}${p.max_uses ? ` / ${p.max_uses}` : ""}</td>
+          <td data-label="Neue Agenten">${p.purpose === "recovery" ? `<span class="muted">Wiederanlauf</span>` : p.auto_approve ? rmmStatusBadge("warn", "Neue Agents sofort aktiv — Freigabe empfohlen") : rmmStatusBadge("ok", "mit Freigabe")}</td>
+          <td data-label="Rollout" style="font-size:var(--fs-sm);">${p.enrolled_24h || 0} in 24 h${p.pending ? ` · ${rmmStatusBadge("warn", `${p.pending} wartend`)}` : ""}${p.rejected_429 ? ` · ${rmmStatusBadge("danger", `${p.rejected_429}× abgewiesen`)}` : ""}</td>
           <td data-label="Zuletzt benutzt">${p.last_used_at ? escapeHtml(wlDateTime(p.last_used_at)) : `<span class="muted">nie</span>`}</td>
         </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Kein aktives Enrollment-Profil.</p>`}
     </section>
@@ -898,6 +977,7 @@ async function renderRmmAgentLifecycle(query) {
     </section>`;
   document.getElementById("lc-days").addEventListener("change", (e) => { location.hash = e.target.value === "30" ? "#/rmm/agenten" : `#/rmm/agenten?tage=${e.target.value}`; });
   if (!rec.error) wireLcRecovery(rec, query);
+  wireLcPending(query);
   const selected = new Set();
   const refresh = () => {
     const bar = document.getElementById("lc-bulk");
