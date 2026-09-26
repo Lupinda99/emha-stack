@@ -68,6 +68,8 @@ const CATALOG = [
         perms: [
           { key: "abrechnung.sehen", label: "Leistungsnachweis, Monatsberichte und Auswertungen sehen", standard: true },
           { key: "abrechnung.export", label: "Abrechnung exportieren (CSV, ZIP der Monatsberichte)", standard: true },
+          { key: "abrechnung.laeufe", label: "Abrechnungsläufe erstellen, festschreiben, exportieren und übertragen", hint: "Monatsabschluss: festgeschriebene Zeiten und Materialien sind danach gesperrt", standard: false },
+          { key: "abrechnung.storno", label: "Festgeschriebene Abrechnungsläufe stornieren", hint: "Nur mit Grund; gibt die Positionen wieder frei", standard: false },
           { key: "preise.sehen", label: "Stundensätze und Materialpreise sehen", hint: "Aus: Beträge werden überall ausgeblendet", standard: true },
           { key: "vertraege.verwalten", label: "Verträge anlegen und ändern", standard: true },
           { key: "vertraege.loeschen", label: "Verträge löschen", standard: false },

@@ -1,0 +1,210 @@
+// Abrechnung (#/abrechnung): Monatsabschluss mit Abrechnungsläufen (Tiefe-Audit A3, Paket 1).
+// Übersicht je Monat (Kunden mit offenen Positionen, Läufe) und Laufakte (#/abrechnung/<id>) mit
+// Entwurf → Festschreiben → Export → Storno. Globale Hilfen (api, setHeader, escapeHtml, fmtDay,
+// fmtDate, fmtHm, can, navigate, flash, fmtEuroCents …) kommen aus app.js/materials.js.
+/* eslint-disable no-unused-vars */
+
+let billingMonth = "";
+
+const RUN_STATUS = {
+  entwurf: { badge: "", sign: "–", word: "Entwurf" },
+  festgeschrieben: { badge: "badge-ok", sign: "✓", word: "festgeschrieben" },
+  uebertragen: { badge: "badge-ok", sign: "✓", word: "übertragen" },
+  storniert: { badge: "badge-danger", sign: "✕", word: "storniert" },
+};
+const ITEM_KIND_LABELS = { zeit: "Tätigkeit", material: "Material", pauschale: "Pauschale", mehrstunden: "Mehrstunden" };
+
+function runStatusBadge(status) {
+  const s = RUN_STATUS[status] || { badge: "", sign: "–", word: status };
+  return `<span class="badge ${s.badge}">${s.sign} ${escapeHtml(s.word)}</span>`;
+}
+function billingEuro(cents) {
+  return cents == null ? '<span class="muted">Preis offen</span>' : escapeHtml(fmtEuroCents(cents));
+}
+function previousMonthKey() {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+function warningListHtml(warnings) {
+  if (!warnings || !warnings.length) return "";
+  return `<ul class="stack">${warnings.map((w) => `<li><span class="badge ${w.blocking ? "badge-danger" : "badge-warn"}">${w.blocking ? "! muss geklärt werden" : "! Hinweis"}</span> ${w.ticketId ? `<a href="#/tickets/${w.ticketId}">${escapeHtml(w.text)}</a>` : escapeHtml(w.text)}</li>`).join("")}</ul>`;
+}
+function warningBadges(warnings) {
+  if (!warnings || !warnings.length) return '<span class="status-ok">✓ keine</span>';
+  const blocking = warnings.filter((w) => w.blocking).length;
+  const rest = warnings.length - blocking;
+  return `<span class="cluster">${blocking ? `<span class="badge badge-danger">! ${blocking} offen</span>` : ""}${rest ? `<span class="badge badge-warn">! ${rest} Hinweis${rest === 1 ? "" : "e"}</span>` : ""}</span>`;
+}
+
+async function renderBillingPage(query) {
+  const id = parseHash().id;
+  if (id) return renderBillingRun(id);
+  const params = new URLSearchParams(query || "");
+  billingMonth = params.get("month") || billingMonth || previousMonthKey();
+  setHeader({
+    crumb: `<a href="#/overview">Service Desk</a> / Abrechnung`, title: "Abrechnung",
+    after: `<span class="muted">Monatsabschluss: Entwurf je Kunde prüfen, festschreiben, exportieren. Festgeschriebene Zeiten und Materialien sind danach gesperrt; ein Storno mit Grund gibt sie wieder frei.</span>`,
+    primary: { id: "hdr-billing-all", label: "Entwürfe für alle erstellen" },
+  });
+  const data = await api(`/api/billing/overview?month=${encodeURIComponent(billingMonth)}`);
+  const openNet = data.customers.reduce((s, c) => s + c.open.netCents, 0);
+  const blocking = data.customers.filter((c) => c.blocking).length;
+  view.innerHTML = `
+    <div class="toolbar list-toolbar">
+      <label for="bl-month">Monat</label>
+      <input id="bl-month" type="month" value="${escapeHtml(billingMonth)}">
+      <p class="list-count" role="status"><strong>${data.customers.length}</strong> Kunde${data.customers.length === 1 ? "" : "n"} · <strong>${data.runs.length}</strong> Lauf/Läufe</p>
+    </div>
+    <section class="card">
+      <h2>Offen im ${escapeHtml(fmtDay(data.from).slice(3))}</h2>
+      <p><strong>${escapeHtml(fmtEuroCents(openNet) || "0,00 €")}</strong> netto noch nicht abgerechnet${blocking ? ` · <span class="badge badge-danger">! ${blocking} Kunde${blocking === 1 ? "" : "n"} mit offenen Punkten</span>` : ""}</p>
+    </section>
+    <section class="card">
+      <h2>Kunden mit offenen Positionen</h2>
+      ${data.customers.length ? `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Kunden mit offenen Positionen</caption>
+        <thead><tr><th scope="col">Kunde</th><th scope="col" class="num">Zeit</th><th scope="col" class="num">Material</th><th scope="col" class="num">Pauschale</th><th scope="col" class="num">Mehrstunden</th><th scope="col" class="num">Betrag netto</th><th scope="col">Hinweise</th><th scope="col">Lauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>${data.customers.map((c) => `<tr data-row-menu="">
+          <td data-label="Kunde"><button type="button" class="row-link" data-bl-open="${c.customerId}">${escapeHtml(c.customer.name)}</button></td>
+          <td data-label="Zeit" class="num">${c.open.minutes ? escapeHtml(fmtHours(c.open.minutes)) : "—"}<br><span class="muted">${billingEuro(c.open.timeCents)}</span></td>
+          <td data-label="Material" class="num">${c.open.materials ? billingEuro(c.open.materialCents) : "—"}</td>
+          <td data-label="Pauschale" class="num">${c.open.feeCents ? billingEuro(c.open.feeCents) : "—"}</td>
+          <td data-label="Mehrstunden" class="num">${c.open.overageCents ? billingEuro(c.open.overageCents) : "—"}</td>
+          <td data-label="Betrag netto" class="num"><strong>${billingEuro(c.open.netCents)}</strong></td>
+          <td data-label="Hinweise">${warningBadges(c.warnings)}</td>
+          <td data-label="Lauf">${c.runs.length ? c.runs.map((r) => `<a href="#/abrechnung/${r.id}">${escapeHtml(r.runNo || "Entwurf")}</a> ${runStatusBadge(r.status)}`).join("<br>") : '<span class="muted">—</span>'}</td>
+          <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.customer.name}`)}<div data-row-actions hidden><button type="button" class="btn btn-secondary btn-sm" data-bl-open="${c.customerId}">Entwurf erstellen oder aktualisieren</button></div></td>
+        </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><h3>Nichts offen</h3><p>Für diesen Monat gibt es keine offenen abrechenbaren Zeiten, Materialien oder Vertragspositionen.</p></div>`}
+    </section>
+    <section class="card">
+      <h2>Läufe im Monat</h2>
+      ${data.runs.length ? `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Abrechnungsläufe</caption>
+        <thead><tr><th scope="col">Lauf</th><th scope="col">Kunde</th><th scope="col">Zeitraum</th><th scope="col">Status</th><th scope="col" class="num">Netto</th><th scope="col">Festgeschrieben</th></tr></thead>
+        <tbody>${data.runs.map((r) => `<tr>
+          <td data-label="Lauf"><a class="row-link" href="#/abrechnung/${r.id}">${escapeHtml(r.runNo || `Entwurf #${r.id}`)}</a></td>
+          <td data-label="Kunde">${escapeHtml(r.customer.name || "—")}${r.customerState !== "aktiv" ? ` <span class="badge">– ${r.customerState === "geloescht" ? "Kunde gelöscht" : "im Papierkorb"}</span>` : ""}</td>
+          <td data-label="Zeitraum">${fmtDay(r.periodFrom)} – ${fmtDay(r.periodTo)}</td>
+          <td data-label="Status">${runStatusBadge(r.status)}</td>
+          <td data-label="Netto" class="num">${billingEuro(r.netCents)}</td>
+          <td data-label="Festgeschrieben">${r.finalizedAt ? escapeHtml(fmtDate(r.finalizedAt)) : "—"}</td>
+        </tr>`).join("")}</tbody></table></div>` : `<p class="muted">Noch keine Läufe in diesem Monat.</p>`}
+    </section>`;
+  document.getElementById("bl-month").addEventListener("change", (e) => {
+    if (!/^\d{4}-\d{2}$/.test(e.target.value)) return;
+    billingMonth = e.target.value;
+    navigate(`#/abrechnung?month=${billingMonth}`);
+  });
+  view.querySelectorAll("[data-bl-open]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      const r = await api("/api/billing/runs", { method: "POST", body: { month: billingMonth, customerId: Number(b.dataset.blOpen) } });
+      navigate(`#/abrechnung/${r.runs[0].id}`);
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  }));
+  document.getElementById("hdr-billing-all").addEventListener("click", async () => {
+    const ok = await stackDialog.confirm(`Für alle Kunden mit offenen Positionen im ${fmtDay(data.from).slice(3)} einen Entwurf erstellen? Entwürfe markieren noch nichts.`, { title: "Entwürfe erstellen", confirmLabel: "Entwürfe erstellen" });
+    if (!ok) return;
+    try {
+      const r = await api("/api/billing/runs", { method: "POST", body: { month: billingMonth, all: true } });
+      flash(`${r.runs.length} Entwurf/Entwürfe erstellt oder aktualisiert.`);
+      render();
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  });
+}
+
+async function renderBillingRun(id) {
+  const run = await api(`/api/billing/runs/${id}`);
+  const title = run.runNo ? `Abrechnung ${run.runNo}` : `Entwurf: ${run.customer.name}`;
+  const isDraft = run.status === "entwurf";
+  const locked = run.status === "festgeschrieben" || run.status === "uebertragen";
+  const menu = [
+    isDraft ? `<button type="button" class="menu-item is-critical" role="menuitem" id="bl-delete">Entwurf löschen</button>` : "",
+    locked && can("abrechnung.storno") ? `<button type="button" class="menu-item is-critical" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
+  ].join("");
+  setHeader({
+    crumb: `<a href="#/overview">Service Desk</a> / <a href="#/abrechnung?month=${escapeHtml(run.periodTo.slice(0, 7))}">Abrechnung</a>`,
+    title,
+    after: `${runStatusBadge(run.status)} <span class="muted">${isDraft ? "Entwurf: noch nichts ist markiert. Prüfen, bei Bedarf in den Tickets korrigieren, „Neu rechnen“, dann festschreiben." : "Die Positionen sind gesperrt und als unveränderlicher Snapshot gespeichert."}</span>`,
+    primary: isDraft ? { id: "bl-finalize", label: "Festschreiben" } : run.status !== "entwurf" ? { id: "bl-pdf", label: "Beleg (PDF)" } : null,
+    secondary: isDraft ? { id: "bl-refresh", label: "Neu rechnen" } : null,
+    menuHtml: menu || null,
+  });
+  const taxes = (run.taxes || []).map((t) => `<tr><th scope="row">USt ${(t.rateBp / 100).toLocaleString("de-DE")} % auf ${escapeHtml(fmtEuroCents(t.netCents))}</th><td class="num">${escapeHtml(fmtEuroCents(t.taxCents))}</td></tr>`).join("");
+  const blocking = (run.warnings || []).filter((w) => w.blocking);
+  view.innerHTML = `
+    ${run.status === "storniert" ? `<p class="callout callout-warn" role="status">✕ Storniert am ${escapeHtml(fmtDate(run.cancelledAt))}${run.cancelledBy ? ` von ${escapeHtml(run.cancelledBy)}` : ""}: ${escapeHtml(run.cancelReason || "")}. Die Positionen sind wieder frei.</p>` : ""}
+    <section class="card">
+      <h2>Überblick</h2>
+      <div class="table-wrap"><table class="data-table"><caption class="sr-only">Kopfdaten</caption><tbody>
+        <tr><th scope="row">Kunde</th><td>${escapeHtml(run.customer.name || "—")}${run.customer.number ? ` <span class="muted">(${escapeHtml(run.customer.number)})</span>` : ""}${run.customerState !== "aktiv" ? ` <span class="badge">– ${run.customerState === "geloescht" ? "Kunde gelöscht, Snapshot bleibt" : "im Papierkorb"}</span>` : ""}</td></tr>
+        <tr><th scope="row">Leistungszeitraum</th><td>${fmtDay(run.periodFrom)} – ${fmtDay(run.periodTo)}</td></tr>
+        <tr><th scope="row">Summe netto</th><td class="num"><strong>${billingEuro(run.netCents)}</strong></td></tr>
+        ${taxes}
+        <tr><th scope="row">Summe brutto</th><td class="num">${billingEuro(run.grossCents)}</td></tr>
+        ${run.finalizedAt ? `<tr><th scope="row">Festgeschrieben</th><td>${escapeHtml(fmtDate(run.finalizedAt))}${run.finalizedBy ? ` von ${escapeHtml(run.finalizedBy)}` : ""}</td></tr>` : ""}
+        ${run.intact != null ? `<tr><th scope="row">Prüfsumme</th><td>${run.intact ? '<span class="status-ok">✓ stimmt</span>' : '<span class="badge badge-danger">✕ weicht ab — Snapshot verändert</span>'} <code class="muted">${escapeHtml((run.sha256 || "").slice(0, 16))}…</code></td></tr>` : ""}
+        ${run.exportedAt ? `<tr><th scope="row">Zuletzt exportiert</th><td>${escapeHtml(fmtDate(run.exportedAt))}${run.exportedBy ? ` von ${escapeHtml(run.exportedBy)}` : ""}</td></tr>` : ""}
+        ${run.externalId ? `<tr><th scope="row">Im Buchhaltungssystem</th><td>${escapeHtml(run.externalId)}${run.transferredAt ? ` · übertragen ${escapeHtml(fmtDate(run.transferredAt))}` : ""}</td></tr>` : ""}
+      </tbody></table></div>
+      ${run.warnings && run.warnings.length ? `<h3>Hinweise</h3>${warningListHtml(run.warnings)}` : ""}
+    </section>
+    <section class="card">
+      <h2>Positionen</h2>
+      ${run.items.length ? `<div class="table-wrap"><table class="data-table is-cards"><caption class="sr-only">Positionen</caption>
+        <thead><tr><th scope="col" class="num">Pos.</th><th scope="col">Datum</th><th scope="col">Art</th><th scope="col">Leistung</th><th scope="col" class="num">Menge</th><th scope="col" class="num">Einzelpreis</th><th scope="col" class="num">Betrag</th></tr></thead>
+        <tbody>${run.items.map((it) => `<tr>
+          <td data-label="Pos." class="num">${it.position}</td>
+          <td data-label="Datum">${fmtDay(it.day)}</td>
+          <td data-label="Art">${escapeHtml(ITEM_KIND_LABELS[it.kind] || it.kind)}</td>
+          <td data-label="Leistung">${it.ticketId ? `<a href="#/tickets/${it.ticketId}">${escapeHtml(it.text)}</a>` : escapeHtml(it.text)}${it.mode === "enthalten" ? ' <span class="muted">(im Vertrag enthalten)</span>' : ""}</td>
+          <td data-label="Menge" class="num">${(it.qtyMilli / 1000).toLocaleString("de-DE", { maximumFractionDigits: 3 })} ${escapeHtml(it.unit)}</td>
+          <td data-label="Einzelpreis" class="num">${billingEuro(it.unitPriceCents)}</td>
+          <td data-label="Betrag" class="num"><strong>${billingEuro(it.amountCents)}</strong></td>
+        </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><h3>Keine Positionen</h3><p>In diesem Zeitraum gibt es nichts abzurechnen.</p></div>`}
+    </section>`;
+
+  document.getElementById("bl-refresh")?.addEventListener("click", async () => {
+    try {
+      await api(`/api/billing/runs/${run.id}/refresh`, { method: "POST", body: {} });
+      flash("Entwurf neu gerechnet.");
+      render();
+    } catch (err) { stackDialog.error(err.message); }
+  });
+  document.getElementById("bl-finalize")?.addEventListener("click", async () => {
+    if (blocking.length) {
+      stackDialog.warn(`Vor dem Festschreiben ${blocking.length === 1 ? "einen offenen Punkt" : `${blocking.length} offene Punkte`} klären (siehe „Hinweise“), dann „Neu rechnen“.`);
+      return;
+    }
+    const ok = await stackDialog.confirm(`${run.items.length} Position(en) über ${fmtEuroCents(run.netCents)} netto festschreiben? Danach sind diese Zeiten und Materialien gesperrt; ändern geht nur über ein Storno mit Grund.`, { title: "Festschreiben", confirmLabel: "Festschreiben", danger: false });
+    if (!ok) return;
+    try {
+      const done = await api(`/api/billing/runs/${run.id}/finalize`, { method: "POST", body: { sha256: run.sha256 } });
+      flash(`Festgeschrieben als ${done.runNo}.`);
+      render();
+    } catch (err) { stackDialog.error(err.message); }
+  });
+  document.getElementById("bl-pdf")?.addEventListener("click", () => {
+    window.location.href = `/api/billing/runs/${run.id}/export?format=pdf`;
+  });
+  document.getElementById("bl-delete")?.addEventListener("click", async () => {
+    const ok = await stackDialog.confirm("Diesen Entwurf löschen? Es wurde noch nichts markiert.", { title: "Entwurf löschen", confirmLabel: "Löschen", danger: true });
+    if (!ok) return;
+    try {
+      await api(`/api/billing/runs/${run.id}`, { method: "DELETE" });
+      navigate(`#/abrechnung?month=${run.periodTo.slice(0, 7)}`);
+    } catch (err) { stackDialog.error(err.message); }
+  });
+  document.getElementById("bl-cancel")?.addEventListener("click", async () => {
+    const reason = await stackDialog.prompt(`Lauf ${run.runNo} stornieren: die Positionen werden wieder frei, der Lauf bleibt als „storniert“ sichtbar. Grund (Pflicht):`, { title: "Lauf stornieren", confirmLabel: "Stornieren", value: "" });
+    if (reason == null) return;
+    try {
+      const r = await api(`/api/billing/runs/${run.id}/cancel`, { method: "POST", body: { reason } });
+      flash(r.hint ? `Storniert. ${r.hint}` : "Storniert — die Positionen sind wieder frei.", r.hint ? "warn" : "ok");
+      render();
+    } catch (err) { stackDialog.error(err.message); }
+  });
+}

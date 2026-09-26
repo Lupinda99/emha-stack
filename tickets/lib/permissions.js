@@ -13,6 +13,10 @@ const WRITE = /^(POST|PUT|PATCH|DELETE)$/;
 
 // Reihenfolge zählt: die erste passende Zeile entscheidet.
 const RULES = [
+  // Abrechnungsläufe (Tiefe-Audit A3, Paket 1): alles nur mit „Abrechnungsläufe" und „Preise
+  // sehen" (ein Lauf besteht aus Beträgen); das Storno zusätzlich mit eigenem Recht.
+  [/^POST$/, /^\/api\/billing\/runs\/\d+\/cancel$/, ["abrechnung.laeufe", "abrechnung.storno", "preise.sehen"]],
+  [/./, /^\/api\/billing(\/|$)/, ["abrechnung.laeufe", "preise.sehen"]],
   [WRITE, /^\/api\/(teams|categories|tags|templates|activity-types)(\/|$)/, "stammdaten.verwalten"],
   [/./, /^\/api\/settings(\/|$)/, "einstellungen.verwalten"],
   // Die Kundenrouten von tickets ändern über sync.rename/remove den zentralen Kundenstamm — dafür

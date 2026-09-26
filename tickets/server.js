@@ -47,6 +47,8 @@ const sharesClient = require("./lib/shares-client");
 const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const PRICING = require("./lib/pricing");
+const BILLING = require("./lib/billing");
+const { registerBillingRoutes } = require("./lib/billing-routes");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null };
 const MR = require("./lib/monthly-report");
@@ -520,6 +522,8 @@ function createApp() {
     return {
       ...adapter,
       purge(localId) {
+        // Abrechnungsläufe: nur Entwürfe gehen mit, festgeschriebene bleiben als Snapshot (GoBD).
+        BILLING.purgeDraftsOf(db, localId);
         const paths = db
           .prepare("SELECT a.path FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE t.customer_id = ?")
           .all(localId)
@@ -725,6 +729,8 @@ function createApp() {
       travelMode: e.travel_mode || null,
       subject: subject && subject.name ? { kind: e.subject_kind || null, id: subject.id || null, name: subject.name } : null,
       contractId: e.contract_id,
+      // Abgerechnet (festgeschriebener Lauf): gesperrt für Ändern, Löschen, Verschieben.
+      billingRunId: e.billing_run_id || null,
       createdAt: e.created_at,
     };
   }
@@ -819,6 +825,7 @@ function createApp() {
       serialNo: m.serial_no,
       note: m.note,
       usedOn: m.used_on,
+      billingRunId: m.billing_run_id || null,
       createdBy: m.created_by,
       createdByName: m.created_by ? names.get(m.created_by) || m.created_by : null,
       createdAt: m.created_at,
@@ -2324,11 +2331,11 @@ function createApp() {
       const bounds = CONSOLE.dayBounds(nowMs);
       cond("other", "t.due_at IS NOT NULL AND t.due_at BETWEEN ? AND ?", bounds.start, bounds.end);
     }
-    // „Gelöst, aber nicht abgerechnet": tickets kennt keine Rechnungsmarke an der Zeitbuchung
-    // (time_entries hat keine), deshalb gilt laut Auftrag der Ersatz: gelöst und mit abrechenbarer
-    // Zeit daran. Kommt die Marke später, ändert sich nur diese eine Bedingung.
+    // „Gelöst, aber nicht abgerechnet": gelöst und mit abrechenbarer Zeit, die noch in keinem
+    // festgeschriebenen Abrechnungslauf steht (time_entries.billing_run_id, Tiefe-Audit A3 Paket 1).
+    // Nach dem Monatsabschluss wird die Liste damit wirklich leer.
     if (f.unbilled === "1") {
-      cond("other", "t.status = 'geloest' AND EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.billable = 1)");
+      cond("other", "t.status = 'geloest' AND EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.billable = 1 AND te.billing_run_id IS NULL)");
     }
     // Tickets mit einer Tätigkeit an einem Tag, optional von einem Mitarbeiter — Ziel der Kachel
     // „Heute erfasst" in der Übersicht. `timeAuthor=me` steht für den Angemeldeten.
@@ -2628,9 +2635,9 @@ function createApp() {
       : 0;
     return { times, materials, left: { times: 0, materials: 0 } };
   }
-  // „Offen" = noch keinem Abrechnungslauf zugeordnet. Bis es Abrechnungsläufe gibt, ist alles offen.
+  // „Offen" = noch keinem festgeschriebenen Abrechnungslauf zugeordnet (ein Storno gibt frei).
   function entryOpenSql() {
-    return "";
+    return " AND billing_run_id IS NULL";
   }
 
   // Verlaufseintrag für PUT /api/tickets/:id (Tiefe-Audit A3: Änderungen an Kunde, Vertrag, Titel,
@@ -3178,12 +3185,18 @@ function createApp() {
       const comments = db.prepare(`UPDATE ticket_comments SET ticket_id = ?${otherCustomer ? ", internal = 1" : ""} WHERE ticket_id = ?`).run(target.id, source.id).changes;
       const attachments = db.prepare(`UPDATE attachments SET ticket_id = ?${otherCustomer ? ", public = 0" : ""} WHERE ticket_id = ?`).run(target.id, source.id).changes;
       // Zeiteinträge tragen Kunde und Vertrag denormalisiert; im Ziel gelten dessen Werte.
-      const times = db.prepare("UPDATE time_entries SET ticket_id = ?, customer_id = ?, contract_id = ? WHERE ticket_id = ?")
-        .run(target.id, target.customer_id, target.contract_id, source.id).changes;
+      // Abgerechnete (festgeschriebener Lauf) wandern mit, behalten aber Kunde und Vertrag — ihr
+      // Lauf und ihr Kontingent bleiben unverändert (Tiefe-Audit A3, Paket 1).
+      const times = db.prepare(
+        `UPDATE time_entries SET ticket_id = ?,
+           customer_id = CASE WHEN billing_run_id IS NULL THEN ? ELSE customer_id END,
+           contract_id = CASE WHEN billing_run_id IS NULL THEN ? ELSE contract_id END
+         WHERE ticket_id = ?`
+      ).run(target.id, target.customer_id, target.contract_id, source.id).changes;
       // Geplante Termine gehören zur Arbeit, nicht zur Nummer — sie ziehen ins Ziel mit.
       const appointments = db.prepare("UPDATE ticket_appointments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id).changes;
       // Materialien ebenso (nur Kunde, keinen Vertrag).
-      const materials = db.prepare("UPDATE ticket_materials SET ticket_id = ?, customer_id = ? WHERE ticket_id = ?")
+      const materials = db.prepare("UPDATE ticket_materials SET ticket_id = ?, customer_id = CASE WHEN billing_run_id IS NULL THEN ? ELSE customer_id END WHERE ticket_id = ?")
         .run(target.id, target.customer_id, source.id).changes;
       // Beobachter der Quelle beobachten künftig das Ziel. Der Melder der Quelle kommt dazu,
       // sofern es zu seiner Adresse einen bekannten Benutzer gibt — Beobachter sind Benutzernamen,
@@ -3691,6 +3704,15 @@ function createApp() {
     res.status(201).json({ id, activityType: r.value.activityType });
   });
 
+  // Sperre abgerechneter Zeilen (Zeit oder Material in einem festgeschriebenen Lauf): 409 mit
+  // Laufnummer. Freigeben nur über ein Storno des Laufs.
+  function billedLock(res, row) {
+    if (!row.billing_run_id) return false;
+    const run = db.prepare("SELECT run_no FROM billing_runs WHERE id = ?").get(row.billing_run_id);
+    res.status(409).json({ error: `Bereits abgerechnet (Lauf ${run ? run.run_no : row.billing_run_id}) — ändern nur nach einem Storno des Laufs`, runNo: run ? run.run_no : null });
+    return true;
+  }
+
   // Ändern darf, wer die Tätigkeit erfasst hat, wem sie zugeschrieben ist, oder ein Admin.
   function mayEditActivity(row, u) {
     return u.can("zeiten.fremde-bearbeiten") || row.author === u.username || (row.created_by && row.created_by === u.username);
@@ -3700,6 +3722,7 @@ function createApp() {
   function updateActivity(req, res, row) {
     const u = authUser(req);
     if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie ändern" });
+    if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
@@ -3746,6 +3769,7 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie löschen" });
+    if (billedLock(res, row)) return undefined;
     if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     const now = Date.now();
     db.transaction(() => {
@@ -3815,6 +3839,7 @@ function createApp() {
     // gespeicherte Preis bleibt dann stehen (Review 2026-09-25).
     if (!u.can("preise.sehen") && req.body) req.body = Object.fromEntries(Object.entries(req.body).filter(([k]) => k !== "unitPriceCents"));
     if (!mayEditMaterial(row, u)) return res.status(403).json({ error: "Nur wer das Material erfasst hat oder ein Administrator darf es ändern" });
+    if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
@@ -3845,6 +3870,7 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (!mayEditMaterial(row, u)) return res.status(403).json({ error: "Nur wer das Material erfasst hat oder ein Administrator darf es löschen" });
+    if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
@@ -3856,6 +3882,18 @@ function createApp() {
       db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
     })();
     res.json({ ok: true });
+  });
+
+  // --- Abrechnungsläufe (lib/billing-routes.js, Tiefe-Audit A3 Paket 1) ------------------------------
+  registerBillingRoutes(app, {
+    db, authUser, sendAsAttachment, brandName: BRAND_NAME, branding, drawLogos,
+    pdfBuffer: async (draw) => {
+      const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: "Abrechnung", Author: BRAND_NAME } });
+      const done = pdfToBuffer(doc);
+      draw(doc);
+      doc.end();
+      return done;
+    },
   });
 
   // --- Verwaltung: Wartungspläne ------------------------------------------------------------------

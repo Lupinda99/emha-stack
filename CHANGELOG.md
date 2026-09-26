@@ -9,6 +9,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **tickets** Abrechnungsläufe (Tiefe-Audit A3, Paket 1, Migration 22): neue Seite „Abrechnung“
+  (Mehr-Menü → Abrechnung) mit Monatsübersicht je Kunde und Laufakte. Ablauf Entwurf →
+  Festschreiben (Neuberechnung mit Prüfsumme, 409 bei geänderten Daten, Laufnummer
+  `AB-JJJJ-MM-nnnn`, unveränderlicher Snapshot) → Beleg-PDF → Storno nur mit Grund (Positionen wieder
+  frei, Lauf bleibt sichtbar). Festgeschriebene Zeiten und Materialien sind gesperrt (409 beim
+  Ändern/Löschen, Kunden-/Vertragswechsel und Zusammenführen nehmen sie nicht mit). Nachzügler
+  aus schon abgerechneten Monaten landen im nächsten Lauf. Hinweise als Zeichen + Wort („Preis
+  offen“, „ohne Vertrag“ blockieren das Festschreiben; „Ticket offen“, „Timer läuft“,
+  „Nachzügler“). Festgeschriebene Läufe bleiben als Snapshot erhalten, auch wenn der Kunde
+  endgültig gelöscht wird (GoBD); nur Entwürfe und Rohdaten gehen. Neue Rechte
+  „Abrechnungsläufe“ und „Abrechnungsläufe stornieren“ (Vorgabe aus). „Gelöst, nicht abgerechnet“
+  zählt jetzt wirklich nur nicht abgerechnete Zeit. Demo-Daten: ein festgeschriebener Lauf.
 - **tickets** Vertragsmodell für Geld (Tiefe-Audit A3, Paket 3, Migration 20): Beträge in ganzen
   Cent (`hourly_rate_cents`, alter Euro-Wert bleibt als Abbild), Pauschale je Periode,
   Mehrstundensatz, Steuersatz, Artikel und optionaler Kontingent-Übertrag (eine Periode, Vorgabe

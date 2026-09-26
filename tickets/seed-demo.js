@@ -12,6 +12,7 @@ const { getDb, nextTicketNumber, newPublicToken } = require("./lib/db");
 const { computeDueDates } = require("./lib/sla");
 const { todayIso, addDays } = require("./lib/contracts");
 const recurring = require("./lib/recurring");
+const billing = require("./lib/billing");
 
 const HELP = `Demo-Seed für tickets
 
@@ -118,6 +119,9 @@ const DEMO_AUTOMATIONS = [
 ];
 
 // period_start: erster Tag des laufenden Monats, damit der Kontingentbalken sofort etwas zeigt.
+// Kunde mit dem festgeschriebenen Demo-Abrechnungslauf.
+const DEMO_BILLING_CUSTOMER = "Musterbau GmbH";
+
 function monthStart(today) {
   return today.slice(0, 8) + "01";
 }
@@ -393,6 +397,22 @@ function run({ dryRun = false } = {}) {
       .run(rule.name, rule.trigger, JSON.stringify(rule.conditions), JSON.stringify(rule.actions), now);
   }
 
+  // Abrechnungslauf (Tiefe-Audit A3, Paket 1): ein festgeschriebener Demo-Lauf über den laufenden
+  // Monat des Stundenpaket-Kunden (Pauschale + enthaltene Zeiten). Nur, wenn es für ihn noch
+  // keinen Lauf gibt und der Entwurf keine offenen Punkte hat.
+  summary.billingRunsCreated = 0;
+  const billingLink = contractsByCustomer.get(DEMO_BILLING_CUSTOMER);
+  if (billingLink && !db.prepare("SELECT 1 FROM billing_runs WHERE customer_ref = ?").get(billingLink.customerId)) {
+    const draft = billing.computeDraft(db, { customerId: billingLink.customerId, from: monthStart(today), to: today });
+    if (draft && draft.items.length && !draft.blocking) {
+      summary.billingRunsCreated++;
+      if (!dryRun) {
+        const runId = billing.saveDraft(db, draft, { actor: DEMO_USERS[0].username, now });
+        billing.finalize(db, runId, { actor: DEMO_USERS[0].username, now });
+      }
+    }
+  }
+
   return summary;
 }
 
@@ -405,6 +425,7 @@ function printSummary(summary, dryRun) {
   console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated} · Textvorlagen ${verb}: ${summary.textTemplatesCreated}`);
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
+  console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
   if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }

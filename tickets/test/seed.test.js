@@ -117,3 +117,13 @@ test("Seed-Tätigkeiten: mehrere Zeitarten, billable folgt der Zeitart, Betrifft
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM time_entries WHERE description IS NULL OR description = ''").get().n, 0);
   assert.equal(db.prepare("SELECT default_activity_type AS d FROM contracts WHERE kind = 'flatrate'").get().d, "MSP2");
 });
+
+test("Seed legt genau einen festgeschriebenen Demo-Abrechnungslauf an (Tiefe-Audit A3, Paket 1)", () => {
+  const db = getDb();
+  const runs = db.prepare("SELECT status, run_no FROM billing_runs").all();
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].status, "festgeschrieben");
+  assert.match(runs[0].run_no, /^AB-\d{4}-\d{2}-0001$/);
+  assert.equal(run().billingRunsCreated, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM billing_runs").get().n, 1);
+});

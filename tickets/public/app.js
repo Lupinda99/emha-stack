@@ -472,6 +472,7 @@ function drainFlash() {
 const DAILY_TABS = ["overview", "tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
 const PAGES = {
+  abrechnung: { title: "Abrechnung", group: "Abrechnung", perm: "abrechnung.laeufe" },
   report: { title: "Leistungsnachweis", group: "Abrechnung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Abrechnung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Abrechnung", perm: "abrechnung.sehen" },
@@ -573,6 +574,7 @@ function moduleMenuItemsHtml() {
   const trashUrl = moduleUrl("customers", "/#/papierkorb");
   const groups = [
     ["Abrechnung", [
+      allowed("abrechnung") ? link("#/abrechnung", "Abrechnung", "Monatsabschluss, Läufe") : "",
       allowed("report") ? link("#/report", "Leistungsnachweis") : "",
       allowed("report") && can("abrechnung.export") && can("preise.sehen") ? link("#/report?export=invoice", "Rechnungs-Export (CSV)") : "",
       allowed("stats") ? link("#/stats", "Berichte") : "",
@@ -696,7 +698,9 @@ async function render() {
 // Werkzeugleiste darunter.
 async function renderPage(tab, query) {
   const params = new URLSearchParams(query || "");
-  if (tab === "report") {
+  if (tab === "abrechnung") {
+    await renderBillingPage(query); // billing.js, setzt den Kopf selbst
+  } else if (tab === "report") {
     setPageHeader(tab);
     await renderReport({ focusInvoice: params.get("export") === "invoice" });
   } else if (tab === "monatsbericht") {
@@ -2093,6 +2097,8 @@ function eventTextFor(e) {
   if (e.kind === "folgevorgang") return p.neu ? `Kundenantwort nach Abschluss: Folgevorgang T-${p.neu} angelegt` : `Folgevorgang zu T-${p.von} (${p.grund || "Antwort des Kunden"})`;
   if (e.kind === "sla_pause") return `‖ SLA-Uhr angehalten: Ticket wartet auf den Kunden${p.vertrag ? ` (Vertrag „${p.vertrag}“)` : ""}`;
   if (e.kind === "sla_resume") return `SLA-Uhr läuft wieder nach ${fmtHm(p.dauerMinuten || 0)} Pause${p.loesungBis ? ` · Lösungsfrist jetzt ${fmtDate(p.loesungBis)}` : ""}${p.reaktionBis ? ` · Reaktionsfrist jetzt ${fmtDate(p.reaktionBis)}` : ""}${p.grund ? ` (${p.grund})` : ""}`;
+  if (e.kind === "abgerechnet") return `✓ Abgerechnet im Lauf ${p.lauf}: ${p.taetigkeiten || 0} Tätigkeit(en)${p.minuten ? ` (${fmtHm(p.minuten)})` : ""}${p.material ? `, ${p.material} Material` : ""} — festgeschrieben`;
+  if (e.kind === "abrechnung_storniert") return `✕ Abrechnungslauf ${p.lauf || ""} storniert: ${p.grund || ""} — Positionen wieder frei`;
   if (e.kind === "sla_reset") return `Lösungsfrist nach Wiedereröffnung neu berechnet (bis ${fmtDate(p.neu)})`;
   if (e.kind === "contact") return p.to ? `Ansprechpartner: ${p.name || "geändert"}` : "Ansprechpartner entfernt";
   if (e.kind === "attachment_visibility") return `Anhang „${p.filename}“ ${p.public ? "für den Kunden sichtbar gemacht" : "wieder intern gemacht"}`;
