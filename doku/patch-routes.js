@@ -114,9 +114,12 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     if (!requirePermission(req, res, "rmm.view")) return;
     const customerId = intId(req.query.customerId);
     const { rows } = await pool.query(
-      `SELECT p.update_id, max(p.title) AS title, max(p.kb) AS kb, max(p.severity) AS severity,
+      // Schwere nach Rang (Critical > Important > Moderate > Low), nicht nach Alphabet; Kategorien
+      // aus der jüngsten Meldung per Unterabfrage — array_agg über Arrays verschiedener Länge
+      // scheitert in Postgres (Review R10, M3).
+      `SELECT p.update_id, max(p.title) AS title, max(p.kb) AS kb, COALESCE((ARRAY['Critical','Important','Moderate','Low'])[min(CASE p.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 END)], '') AS severity,
               max(p.update_type) AS update_type, max(p.released_at) AS released_at,
-              (array_agg(p.categories ORDER BY p.last_seen_at DESC))[1] AS categories,
+              (SELECT p2.categories FROM rmm_device_patches p2 WHERE p2.update_id = p.update_id ORDER BY p2.last_seen_at DESC LIMIT 1) AS categories,
               count(*) FILTER (WHERE p.status IN ('detected', 'installing'))::int AS missing,
               count(*) FILTER (WHERE p.status = 'failed')::int AS failed,
               count(*) FILTER (WHERE p.status IN ('installed', 'reboot_required'))::int AS installed
@@ -126,7 +129,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
         WHERE ($1::int IS NULL OR a.customer_id = $1)
         GROUP BY p.update_id
         HAVING count(*) FILTER (WHERE p.status IN ('detected', 'installing', 'failed')) > 0 OR $2::boolean
-        ORDER BY CASE max(p.severity) WHEN 'Critical' THEN 0 WHEN 'Important' THEN 1 ELSE 2 END, max(p.released_at) DESC NULLS LAST
+        ORDER BY COALESCE(min(CASE p.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 END), 5), max(p.released_at) DESC NULLS LAST
         LIMIT 500`,
       [customerId, req.query.all === "1"]);
     const approvals = rows.length ? (await pool.query(
@@ -192,7 +195,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const customerId = intId(req.body?.customerId);
     const days = Math.min(365, Math.max(1, parseInt(req.body?.days, 10) || 31));
     const { rows } = await pool.query(
-      `SELECT p.update_id, max(p.severity) AS severity, (array_agg(p.categories))[1] AS categories
+      `SELECT p.update_id, COALESCE((ARRAY['Critical','Important','Moderate','Low'])[min(CASE p.severity WHEN 'Critical' THEN 1 WHEN 'Important' THEN 2 WHEN 'Moderate' THEN 3 WHEN 'Low' THEN 4 END)], '') AS severity, (SELECT p2.categories FROM rmm_device_patches p2 WHERE p2.update_id = p.update_id ORDER BY p2.last_seen_at DESC LIMIT 1) AS categories
          FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
          JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
         WHERE p.status IN ('detected', 'failed') AND COALESCE(p.released_at, p.first_seen_at) > now() - ($1 || ' days')::interval
@@ -236,8 +239,14 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
         WHERE a.id = ANY($1::int[]) AND a.status IN ('active', 'quarantined')`, [ids, updateId])).rows;
     let queued = 0;
     const skipped = [];
+    const approvals = (await pool.query(`SELECT * FROM rmm_patch_approvals WHERE update_id = $1`, [updateId])).rows;
     for (const agent of agents) {
       const eff = await policyStore.effectiveForAgent(pool, agent);
+      // Abgelehnt (für den Kunden oder alle) heißt nie installieren — auch nicht von Hand in Masse.
+      if (patches.decide({}, approvals, eff.values, agent.customer_id).decision === "declined") {
+        skipped.push({ hostname: agent.hostname, reason: "Update ist abgelehnt" });
+        continue;
+      }
       const reboot = req.body?.reboot === "now" ? "window" : eff.values.rebootPolicy === "force_after_deadline" ? "force_after_deadline" : "notify";
       const out = await commandQueue.enqueue(pool, {
         agent, type: "PATCH_INSTALL", params: { updateIds: [updateId], reboot, deadlineHours: eff.values.rebootDeadlineHours },

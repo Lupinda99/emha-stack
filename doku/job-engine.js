@@ -90,14 +90,20 @@ async function submitStep(db, run, agentId, agent, stepIndex, { logAudit, secret
   if (res.error) {
     await db.query(
       `UPDATE rmm_job_run_targets SET status = 'skipped', step_index = $3, detail = $4, updated_at = now()
-        WHERE run_id = $1 AND agent_id = $2`,
+        WHERE run_id = $1 AND agent_id = $2 AND status = 'pending'`,
       [run.id, agentId, stepIndex, res.error]);
     return false;
   }
-  await db.query(
+  // Nur, wenn der Eintrag noch wartet (Review R9, M2): hat cancelRun ihn inzwischen auf
+  // 'cancelled' gesetzt, wird der eben eingereihte Befehl zurückgezogen statt auszulaufen.
+  const moved = await db.query(
     `UPDATE rmm_job_run_targets SET status = 'running', step_index = $3, command_id = $4, detail = '', updated_at = now()
-      WHERE run_id = $1 AND agent_id = $2`,
+      WHERE run_id = $1 AND agent_id = $2 AND status = 'pending'`,
     [run.id, agentId, stepIndex, res.id]);
+  if (moved.rowCount === 0) {
+    await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE id = $1 AND status IN ('queued', 'delivered')`, [res.id]);
+    return false;
+  }
   return true;
 }
 
@@ -116,7 +122,10 @@ function planRollout(agents, rollout) {
     // Nach Hostname sortiert: nachvollziehbar, welche Geräte zuerst drankommen.
     test = agents.slice().sort((a, b) => String(a.hostname).localeCompare(String(b.hostname), "de") || a.id - b.id).slice(0, n).map((a) => a.id);
   }
-  if (!test.length || test.length >= ids.length) return null;
+  // Nie still auf alle (Review R9, M1): trifft die Testgruppe kein Gerät oder schon alle, ist das
+  // ein Eingabefehler, kein normaler Lauf.
+  if (!test.length) return { error: "Die Testgruppe trifft keines der Zielgeräte." };
+  if (test.length >= ids.length) return { error: `Die Testgruppe umfasst alle ${ids.length} Zielgeräte — dann ist es keine stufenweise Ausrollung.` };
   const max = Number(rollout.maxFailPercent);
   return {
     testIds: new Set(test),
@@ -144,6 +153,7 @@ async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit 
     : await resolveTargets(db, job, { groupMembers });
   const secrets = openJobSecrets(job);
   const plan = planRollout(agents, rollout);
+  if (plan && plan.error) return { error: plan.error };
   const { rows } = await db.query(
     `INSERT INTO rmm_job_runs (job_id, customer_id, job_name, steps, trigger, started_by, expires_at, secret_args, rollout, retry_of)
      VALUES ($1, $2, $3, $4, $5, $6, now() + ($7 || ' minutes')::interval, $8, $9, $10) RETURNING *`,
@@ -186,6 +196,14 @@ async function onCommandFinished(db, command, { logAudit } = {}) {
     [command.id])).rows[0];
   if (!claimed) return;
   const run = (await db.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [claimed.run_id])).rows[0];
+  if (run.cancelled_at) {
+    // Abbruch kam zwischen Ergebnis und Weiterschalten (Review R9, M2): kein nächster Schritt.
+    await db.query(
+      `UPDATE rmm_job_run_targets SET status = 'cancelled', detail = 'abgebrochen', updated_at = now()
+        WHERE run_id = $1 AND agent_id = $2 AND status = 'pending'`, [claimed.run_id, claimed.agent_id]);
+    await finishRunIfDone(db, claimed.run_id);
+    return;
+  }
   const step = run.steps[claimed.step_index] || {};
   const ok = command.status === "success";
   // "warning" (Skriptbibliothekskonvention, docs/module/doku.md: Exitcode 1 = Warnung, kein
@@ -235,8 +253,12 @@ async function finishRunIfDone(db, runId) {
 async function releaseHeld(db, runId, { logAudit = null, actor = "system" } = {}) {
   const run = (await db.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [runId])).rows[0];
   if (!run || run.finished_at || run.cancelled_at || new Date(run.expires_at) < new Date()) return { error: "Der Lauf ist schon beendet." };
+  // Atomar gegen einen gleichzeitigen Abbruch: nur, solange der Lauf nicht abgebrochen ist.
   const held = (await db.query(
-    `UPDATE rmm_job_run_targets SET status = 'pending', detail = '', updated_at = now() WHERE run_id = $1 AND status = 'held' RETURNING agent_id`,
+    `UPDATE rmm_job_run_targets t SET status = 'pending', detail = '', updated_at = now()
+       FROM rmm_job_runs r
+      WHERE r.id = t.run_id AND t.run_id = $1 AND t.status = 'held' AND r.cancelled_at IS NULL AND r.finished_at IS NULL
+      RETURNING t.agent_id`,
     [runId])).rows;
   await db.query(`UPDATE rmm_job_runs SET rollout = COALESCE(rollout, '{}'::jsonb) || '{"stage":"rest"}'::jsonb WHERE id = $1`, [runId]);
   const secrets = open("rmm_job_runs", run);

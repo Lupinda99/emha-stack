@@ -307,6 +307,31 @@ if (!enabled) {
     assert.ok((await q(`SELECT finished_at FROM rmm_job_runs WHERE id = $1`, [r.body.runId])).rows[0].finished_at, "abgebrochen = fertig");
     assert.equal((await call("POST", `/api/rmm/job-runs/${r.body.runId}/cancel`)).status, 409);
     assert.equal((await call("POST", "/api/rmm/mass-action", { type: "RUN_METRICS", params: {}, customerId: c, target: { agentIds: [devs[0].agentId] }, rollout: { testCount: 0 } })).status, 400);
+    // M1: Testgruppe trifft kein Zielgerät bzw. alle → 400, nie still auf alle.
+    const runsBefore = (await q(`SELECT count(*)::int AS n FROM rmm_job_runs`)).rows[0].n;
+    const none = await call("POST", "/api/rmm/mass-action", { type: "RUN_METRICS", params: {}, customerId: c, target: { agentIds: devs.map((d) => d.agentId) }, rollout: { testAgentIds: [999999] } });
+    assert.equal(none.status, 400);
+    assert.match(none.body.error, /keines der Zielgeräte/);
+    const all = await call("POST", "/api/rmm/mass-action", { type: "RUN_METRICS", params: {}, customerId: c, target: { agentIds: devs.map((d) => d.agentId) }, rollout: { testCount: 10 } });
+    assert.equal(all.status, 400);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_job_runs`)).rows[0].n, runsBefore, "kein Lauf angelegt");
+  });
+
+  test("Abbruch zwischen Ergebnis und nächstem Schritt schaltet nichts weiter (M2)", async () => {
+    const c = await customer("Race GmbH");
+    const d = await device(c, "PC-RACE");
+    const job = { id: null, customer_id: c, name: "Zwei Schritte", window_minutes: 60, secret_args: "",
+      steps: [{ key: "aaaaaa1", type: "RUN_METRICS", params: {} }, { key: "aaaaaa2", type: "RUN_INVENTORY", params: {} }], target: { agentIds: [d.agentId] } };
+    const { run } = await jobEngine.startRun(db.pool, job, {});
+    // Abbruch "gleichzeitig": der Lauf ist abgebrochen, der Zieleintrag steht aber noch auf running.
+    await q(`UPDATE rmm_job_runs SET cancelled_at = now(), cancelled_by = 'x' WHERE id = $1`, [run.id]);
+    const cmd = (await q(`UPDATE rmm_commands SET status = 'success', finished_at = now() WHERE job_run_id = $1 RETURNING *`, [run.id])).rows[0];
+    await jobEngine.onCommandFinished(db.pool, cmd, {});
+    const t = await runTargets(run.id);
+    assert.deepEqual(t.map((x) => x.status), ["cancelled"]);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_commands WHERE job_run_id = $1`, [run.id])).rows[0].n, 1, "kein zweiter Schritt eingereicht");
+    assert.ok((await q(`SELECT finished_at FROM rmm_job_runs WHERE id = $1`, [run.id])).rows[0].finished_at);
+    assert.match((await jobEngine.releaseHeld(db.pool, run.id)).error, /beendet/);
   });
 
   test("Stufenweise Ausrollung: zu viele Fehler in der Testgruppe stoppen den Rest; Fehlgeschlagene erneut nur für diese", async () => {
@@ -329,6 +354,9 @@ if (!enabled) {
     assert.equal(retry.body.targets, 1, "nur das fehlgeschlagene Gerät");
     assert.equal((await q(`SELECT retry_of, trigger FROM rmm_job_runs WHERE id = $1`, [retry.body.runId])).rows[0].retry_of, r.body.runId);
     assert.equal((await call("POST", `/api/rmm/job-runs/${retry.body.runId}/retry`)).status, 409, "läuft noch");
+    const twice = await call("POST", `/api/rmm/job-runs/${r.body.runId}/retry`);
+    assert.equal(twice.status, 409, "Doppelklick: zweite Wiederholung binnen 60 s abgelehnt");
+    assert.equal(twice.body.runId, retry.body.runId);
     const list = await call("GET", "/api/rmm/job-runs?state=open&limit=5");
     assert.ok(list.body.items.some((x) => x.id === retry.body.runId));
     assert.ok(list.body.total >= 1);
@@ -367,6 +395,28 @@ if (!enabled) {
     assert.equal(inst.status, 200);
     assert.equal(inst.body.queued + inst.body.skipped.length, 2, JSON.stringify(inst.body));
     assert.equal(inst.body.notPending, 1);
+    // Abgelehnte Updates installiert auch die Sammelaktion nie (die Kundenentscheidung gewinnt).
+    await call("PUT", "/api/rmm/patches/approval-bulk", { updateIds: [U2], customerId: c, decision: "declined" });
+    const declined = await call("POST", `/api/rmm/patches/${U2}/install`, { agentIds: [a.agentId] });
+    assert.equal(declined.body.queued, 0);
+    assert.match(declined.body.skipped[0].reason, /abgelehnt/);
+  });
+
+  test("Patch-Übersicht: Kategorien unterschiedlicher Länge, Schwere nach Rang statt Alphabet (M3)", async () => {
+    const c = await customer("Rang GmbH");
+    const a = await device(c, "PC-RANG-A");
+    const b = await device(c, "PC-RANG-B");
+    const U = "44444444-4444-4444-4444-444444444444";
+    await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, severity, categories, status, last_seen_at) VALUES ($1, $2, 'Rang', 'Low', '{Updates}', 'detected', now() - interval '1 hour')`, [a.agentId, U]);
+    await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, severity, categories, status, last_seen_at) VALUES ($1, $2, 'Rang', 'Critical', '{"Security Updates","Windows 11"}', 'detected', now())`, [b.agentId, U]);
+    const list = await call("GET", `/api/rmm/patches?customerId=${c}`);
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    const row = list.body.items.find((x) => x.update_id === U);
+    assert.equal(row.severity, "Critical", "Critical schlägt Low, obwohl 'Low' > 'Critical' im Alphabet");
+    assert.deepEqual(row.categories, ["Security Updates", "Windows 11"], "Kategorien der jüngsten Meldung");
+    const dry = await call("POST", "/api/rmm/patches/quick-approve", { customerId: c, dryRun: true });
+    assert.equal(dry.status, 200, JSON.stringify(dry.body));
+    assert.equal(dry.body.matching, 1);
   });
 
   test("Agent-Lebenszyklus: veraltet, Dubletten über Kunden, außer Betrieb nehmen, Papierkorb, Wiederherstellen in Quarantäne", async () => {

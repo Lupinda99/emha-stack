@@ -839,8 +839,10 @@ async function renderRmmJobRun(id) {
   view.querySelector("[data-retry]")?.addEventListener("click", async () => {
     const n = count("failed") + count("expired");
     if (!(await stackDialog.confirm(`Den Lauf auf den ${n} fehlgeschlagenen oder verfallenen Geräten wiederholen?`, { title: "Fehlgeschlagene erneut", confirmLabel: "Wiederholen" }))) return;
+    const btn = view.querySelector("[data-retry]");
+    btn.disabled = true;   // Doppelklick-Schutz; der Server lehnt eine zweite Wiederholung binnen 60 s ohnehin ab.
     try { const r = await api(`/api/rmm/job-runs/${run.id}/retry`, { method: "POST" }); location.hash = `#/rmm/jobs/lauf/${r.runId}`; }
-    catch (ex) { stackDialog.error(ex.message); }
+    catch (ex) { btn.disabled = false; stackDialog.error(ex.message); }
   });
   // Auto-Aktualisierung, solange der Lauf offen ist und die Ansicht noch dieselbe ist.
   if (open) {

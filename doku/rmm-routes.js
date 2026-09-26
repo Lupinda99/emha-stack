@@ -229,8 +229,12 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   // --- Checks (Kap. 66–68) ----------------------------------------------------------------------
   // Wie viele Geräte trifft ein Check jetzt (R5: "trifft n Geräte")? Ein Schnappschuss für alle
   // Checks, Ausnahmen abgezogen. SNMP-Checks zählen ihre SNMP-Ziele.
+  // Der Schnappschuss aller Geräte ist teuer (LATERAL je Gerät) — 60 s zwischengespeichert, die
+  // Zahl ist eine Orientierung, keine Buchhaltung.
+  let snapCache = { at: 0, items: null };
   async function matchCounts(items) {
-    const snapshots = await monitor.loadSnapshots(pool, null);
+    if (!snapCache.items || snapCache.at < Date.now() - 60000) snapCache = { at: Date.now(), items: await monitor.loadSnapshots(pool, null) };
+    const snapshots = snapCache.items;
     const groupIds = [...new Set(items.map((c) => c.scope_group_id).filter(Boolean))];
     const groups = new Map(groupIds.length
       ? (await pool.query(`SELECT id, rules FROM rmm_device_groups WHERE id = ANY($1::int[])`, [groupIds])).rows.map((g) => [g.id, g]) : []);
