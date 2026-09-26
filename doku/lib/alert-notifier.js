@@ -190,6 +190,47 @@ async function sendTo(rule, secret, msg, { stackMail }) {
   }
 }
 
+// --- Interne Meldung ohne Alarmzeile (Tiefen-Audit A8, P0-2) ----------------------------------
+//
+// „Agent-Eingang gestört" betrifft keinen Kunden, sondern uns — und rmm_alerts verlangt einen
+// Kunden. Deshalb geht diese Meldung direkt an die kundenübergreifenden Regeln (customer_id NULL)
+// mit passender Schwere, über dieselben Kanäle, mit derselben Ruhezeit-Regel (kritisch darf
+// durch, wenn die Regel es erlaubt). Protokolliert in rmm_notification_log ohne alert_id.
+// event: { kind: "intake-gap" | "intake-restored" | …, severity, title, text }
+async function notifyInternal(pool, event, { openSecret, stackMail, baseUrl, now = new Date() }) {
+  const rules = (await pool.query(`SELECT * FROM rmm_notification_rules WHERE enabled AND customer_id IS NULL`)).rows;
+  let sent = 0, failed = 0;
+  const restored = event.kind === "intake-restored";
+  for (const rule of rules) {
+    // Die Entwarnung geht an dieselben Regeln wie die Warnung (kritisch), sonst bliebe die
+    // Störmeldung beim Empfänger ohne Ende stehen.
+    if (!ruleMatches(rule, { customer_id: null, severity: restored ? "critical" : event.severity })) continue;
+    if (restored && !rule.notify_resolved) continue;
+    if (inQuietHours(rule, now) && !(rule.quiet_except_critical && event.severity === "critical") && !restored) continue;
+    const url = baseUrl ? `${baseUrl}/#/rmm` : "";
+    const msg = {
+      title: String(event.title).slice(0, 250), text: [event.text, url ? `Öffnen: ${url}` : ""].filter(Boolean).join("\n"),
+      url, severity: event.severity, kind: restored ? "resolved" : "opened",
+      dedupe: `rmm-intake-${event.kind}-${rule.id}-${now.getTime()}`,
+      alert: { id: null, customerId: null, customer: "", device: "", title: event.title, severity: event.severity, status: restored ? "resolved" : "open" },
+    };
+    let ok = true, detail = "";
+    try {
+      const secret = rule.channel === "email" ? {} : openSecret(rule);
+      detail = await sendTo(rule, secret || {}, msg, { stackMail });
+      sent++;
+    } catch (err) {
+      ok = false;
+      detail = String(err.message || err).slice(0, 300);
+      failed++;
+    }
+    await pool.query(
+      `INSERT INTO rmm_notification_log (rule_id, alert_id, kind, ok, detail) VALUES ($1, NULL, $2, $3, $4)`,
+      [rule.id, event.kind, ok, detail]).catch(() => {});
+  }
+  return { sent, failed };
+}
+
 // --- Takt -------------------------------------------------------------------------------------
 
 async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
@@ -255,4 +296,4 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
   }
 }
 
-module.exports = { run, dueKind, inQuietHours, ruleMatches, messageFor, sendTo, guardedPost, SEVERITY_LABEL };
+module.exports = { run, notifyInternal, dueKind, inQuietHours, ruleMatches, messageFor, sendTo, guardedPost, SEVERITY_LABEL };

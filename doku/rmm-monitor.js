@@ -13,6 +13,8 @@ const featureFlags = require("./feature-flags");
 const alertTickets = require("./lib/alert-tickets");
 const policyStore = require("./policy-store");
 const maintenance = require("./lib/maintenance");
+const intakeGuard = require("./lib/intake-guard");
+const clockSkew = require("./lib/clock-skew");
 // Spät geladen (in den Funktionen): command-queue zieht policy-store und crypto-fields nach, und
 // dieses Modul wird von Tests ohne Schlüssel geladen.
 let commandQueue = null;
@@ -20,6 +22,127 @@ const queue = () => (commandQueue ||= require("./command-queue"));
 
 const LOCK_CHECKS = 7741;
 const LOCK_RETENTION = 7742;
+
+// --- Fehlalarm-Schutz (Tiefen-Audit A8, P0-2; lib/intake-guard.js) ------------------------------
+//
+// Der Zustand „seit wann hören wir wieder zu, welche Standorte sind gerade still" lebt im Prozess.
+// Der Prozessstart selbst ist das wichtigste Ereignis: noteStartup() liest beim Booten das letzte
+// Lebenszeichen aus der Datenbank. Liegt es länger zurück als eine Eingangslücke, waren wir weg
+// (Ausfall, langer Neustart, Restore) — die Offline-Zeit zählt dann ab dem Start neu.
+const intake = { state: intakeGuard.createState(new Date()), siteAlertsSynced: false };
+
+async function noteStartup(pool) {
+  const { rows } = await pool.query(
+    `SELECT max(COALESCE(CASE WHEN service_mode THEN last_heartbeat_at ELSE last_seen_at END, last_seen_at)) AS last
+       FROM rmm_agents WHERE status IN ('active', 'quarantined')
+        AND COALESCE(CASE WHEN service_mode THEN last_heartbeat_at ELSE last_seen_at END, last_seen_at) < $1`,
+    [intake.state.processStartedAt]);
+  intakeGuard.noteStartup(intake.state, rows[0] ? rows[0].last : null);
+  return rows[0] ? rows[0].last : null;
+}
+
+function intakeStatus(now = new Date()) {
+  return intakeGuard.status(intake.state, { now });
+}
+
+// Nur für Tests: Zustand wie nach einem Prozessstart zu diesem Zeitpunkt.
+function resetIntake(processStartedAt = new Date(), preStartLast) {
+  intake.state = intakeGuard.createState(processStartedAt);
+  intake.siteAlertsSynced = false;
+  if (preStartLast !== undefined) intakeGuard.noteStartup(intake.state, preStartLast);
+}
+
+const SITE_ALERT_TITLE = "Standort offline";
+const berlinTime = (d) => new Date(d).toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
+
+// Sammelalarm je stillem Standort (P0-2, Szenario 13). Geöffnet nur, wenn dort wirklich ein
+// Offline-Check angeschlagen hätte (siteHeld: angehaltene Einzelalarme je Standort) — ein Büro,
+// dessen Arbeitsplätze abends aus sind, hat keinen Offline-Check und bekommt deshalb auch keinen
+// Sammelalarm. Geschlossen, sobald der Standort nicht mehr still ist. Kennung: Kunde + Titel +
+// device_name (der Standortname), ohne Gerät und ohne Check — dafür braucht es keine Migration.
+//
+// Abgefragt wird nur, wenn es etwas zu tun geben kann: ein Standort hält gerade Einzelalarme an,
+// einer ist zurück, oder es ist der erste bewertete Lauf nach dem Start (Aufräumen dessen, was
+// während der Pause zurückkam). Sonst kostete jede Minute einen Scan über rmm_alerts.
+async function syncSiteAlerts(client, { siteHeld, events, now, logAudit, ticketEvents }) {
+  const state = intake.state;
+  const out = { opened: 0, resolved: 0 };
+  // Während einer Eingangslücke oder in der Schonfrist wissen wir über Standorte nichts.
+  if (!intakeGuard.sitesAssessed(state, { now })) return out;
+  if (!siteHeld.size && intake.siteAlertsSynced && !events.some((e) => e.type === "site-back")) return out;
+  intake.siteAlertsSynced = true;
+  const existing = (await client.query(
+    `SELECT id, customer_id, device_name, detail, severity FROM rmm_alerts
+      WHERE check_id IS NULL AND general_device_id IS NULL AND title = $1 AND status IN ('open', 'acknowledged', 'suppressed')`,
+    [SITE_ALERT_TITLE])).rows;
+  if (!siteHeld.size && !existing.length) return out;
+  const locIds = [...new Set([...state.siteOffline.values()].map((s) => s.locationId).filter(Boolean))];
+  const locNames = new Map(locIds.length
+    ? (await client.query(`SELECT id, name FROM locations WHERE id = ANY($1::int[])`, [locIds])).rows.map((l) => [l.id, l.name])
+    : []);
+  const label = (s) => (s.locationId ? `Standort ${locNames.get(s.locationId) || `#${s.locationId}`}` : "ohne Standortangabe");
+  const offlineLabels = new Set([...state.siteOffline.values()].map((s) => `${s.customerId}:${label(s)}`));
+  const byLabel = new Map(existing.map((a) => [`${a.customer_id}:${a.device_name}`, a]));
+  const audit = (customerId, name, action, detail) => logAudit && logAudit(client, { customerId, entityType: "rmm_alerts",
+    entityName: name, action, detail, actor: "system" });
+  const worse = (a, b) => (SEVERITY_RANK[a] ?? 0) > (SEVERITY_RANK[b] ?? 0);
+
+  for (const [key, held] of siteHeld) {
+    const info = state.siteOffline.get(key);
+    if (!info || !held.children.length) continue;
+    const name = label(info);
+    const names = [...new Set(held.children.map((c) => c.device))].sort((a, b) => a.localeCompare(b, "de"));
+    const detail = `${info.silent} von ${info.total} Agenten still seit etwa ${berlinTime(info.since)}. Einzelalarme angehalten für: ` +
+      `${names.slice(0, 20).join(", ")}${names.length > 20 ? ` und ${names.length - 20} weitere` : ""}`;
+    const severity = held.children.map((c) => c.severity).reduce((acc, sv) => (worse(sv, acc) ? sv : acc), "info");
+    const alive = byLabel.get(`${info.customerId}:${name}`);
+    if (alive) {
+      if (alive.detail !== detail || worse(severity, alive.severity)) {
+        await client.query(`UPDATE rmm_alerts SET detail = $2, severity = $3 WHERE id = $1`,
+          [alive.id, detail, worse(severity, alive.severity) ? severity : alive.severity]);
+      }
+      continue;
+    }
+    const res = await client.query(
+      `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity)
+       VALUES ($1, NULL, $2, NULL, $3, $4, $5) RETURNING id`,
+      [info.customerId, name, SITE_ALERT_TITLE, detail, severity]);
+    out.opened++;
+    // Alarm → Ticket: EIN Ticket für den Standort, wenn einer der angehaltenen Checks die
+    // Auto-Regel trägt (force: der Sammelalarm selbst hat keinen Check).
+    if (held.children.some((c) => c.createTicket)) ticketEvents.push({ alertId: res.rows[0].id, state: "firing", force: true });
+    await audit(info.customerId, name, "alert-opened", `${SITE_ALERT_TITLE} (${severity}): ${detail}`);
+  }
+  for (const a of existing) {
+    if (offlineLabels.has(`${a.customer_id}:${a.device_name}`)) continue;
+    const upd = await client.query(
+      `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'auto', detail = detail || $2
+        WHERE id = $1 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
+      [a.id, " — Standort meldet sich wieder"]);
+    if (upd.rowCount === 0) continue;
+    out.resolved++;
+    ticketEvents.push({ alertId: a.id, state: "resolved" });
+    await audit(a.customer_id, a.device_name, "alert-resolved", `${SITE_ALERT_TITLE}: Standort meldet sich wieder — automatisch geschlossen`);
+  }
+  return out;
+}
+
+// Audit der Eingangs-Ereignisse. Kein Kunde: es geht um uns.
+function intakeAuditText(ev) {
+  switch (ev.type) {
+    case "startup-gap":
+      return { action: "intake-restart", detail: `Wiederanlauf: letztes Lebenszeichen eines Agenten vor dem Start ${berlinTime(ev.from)}, Start ${berlinTime(ev.to)}. Offline-Zeiten zählen ab dem Start; die ersten Minuten öffnen sich keine Offline-Alarme.` };
+    case "gap-start":
+      return { action: "intake-gap", result: "error", detail: ev.gap.kind === "total"
+        ? `Agent-Eingang gestört: seit ${berlinTime(ev.gap.since)} kein Lebenszeichen von ${ev.gap.total} zuvor aktiven Agenten (${ev.gap.customers} Kunden). Offline-Alarme angehalten.`
+        : `Agent-Eingang teilweise gestört: ${ev.gap.silent} von ${ev.gap.total} Servern bei ${ev.gap.customers} Kunden gleichzeitig still. Offline-Alarme angehalten.` };
+    case "gap-end":
+      return { action: "intake-restored", detail: `Agent-Eingang wieder da (Störung seit ${berlinTime(ev.gap.since)}). Offline-Zeiten zählen ab jetzt neu.` };
+    default:
+      return null;
+  }
+}
 
 // --- Abgelaufene Befehle (Sicherheitsbericht 1.11/1.13, AP-4) ---------------------------------
 //
@@ -49,7 +172,8 @@ async function loadSnapshots(pool, customerId) {
             c.name AS customer_name,
             a.id AS agent_id, a.status AS agent_status, a.service_mode, a.last_heartbeat_at, a.last_seen_at, a.agent_version,
             a.role AS agent_role, a.detected_role, a.os AS agent_os, a.device_type,
-            m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at, m.watch, m.disk_health, m.vms
+            m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at, m.watch, m.disk_health, m.vms,
+            m.received_at, EXTRACT(EPOCH FROM m.received_at - m.collected_at)::int AS stored_skew
        FROM rmm_agents a
        JOIN general_devices gd ON gd.id = a.general_device_id
        -- 2026-09-21: ein soft-gelöschter Kunde (customers.deleted_at) darf hier nicht mehr
@@ -74,6 +198,10 @@ async function loadSnapshots(pool, customerId) {
     metrics: r.collected_at
       ? { cpu_percent: r.cpu_percent, mem_percent: r.mem_percent, disks: r.disks, pending_reboot: r.pending_reboot,
           defender_ok: r.defender_ok, firewall_ok: r.firewall_ok, uptime_seconds: r.uptime_seconds, collected_at: r.collected_at,
+          received_at: r.received_at || null,
+          // P1-5: Abweichung der Agent-Uhr. Gemessen am rohen Zeitstempel (vorgehende Uhren,
+          // lib/clock-skew.js), sonst aus der Datenbank (dort sind nur nachgehende sichtbar).
+          clock_skew_seconds: clockSkew.get(r.agent_id) ?? (r.stored_skew === null || r.stored_skew === undefined ? null : Number(r.stored_skew)),
           watch: r.watch || null, disk_health: r.disk_health || null, vms: r.vms || null }
       : null,
   }));
@@ -162,7 +290,11 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
       return !!g && deviceGroups.matchesGroup(g.rules, dev, now.getTime());
     };
     const inMaintenance = await maintenance.devicesInMaintenance(client, now);
-    let opened = 0, reopened = 0, resolved = 0, evaluated = 0, heldByMaintenance = 0;
+    let opened = 0, reopened = 0, resolved = 0, evaluated = 0, heldByMaintenance = 0, heldByIntake = 0;
+    // P0-2: Lage des Eingangs (Wiederanlauf, Eingangslücke, stille Standorte) vor der Auswertung.
+    const intakeEvents = intakeGuard.assess(intake.state, snapshots, { now });
+    // Angehaltene Offline-Urteile je stillem Standort — daraus werden Sammelalarme.
+    const siteHeld = new Map();
     // Geänderte Zustände, je Check×Gerät höchstens einmal (ON CONFLICT darf dieselbe Zeile nicht
     // zweimal treffen; SNMP-Ziele desselben Geräts werden vorher zu einem Urteil zusammengefasst).
     const dirty = new Map();
@@ -249,9 +381,11 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
         // Alarm steht. Hat die Behebung ihr Ergebnis und der Check scheitert zwei Messungen
         // später immer noch, wird eskaliert (Kap. 71: "fehlgeschlagen → escalation") — einmal.
         // Nur auf eine Messung NACH der Behebung hin (Review 2026-09-23, Befund 7).
+        // Empfangszeit (P1-5): der Vergleich mit command_finished_at (Serverzeit) darf nicht an
+        // der Uhr des Agenten hängen.
         const fresh = check.type === "script_check" ||
           (target.metrics?.collected_at && alive.command_finished_at &&
-           new Date(target.metrics.collected_at) > new Date(alive.command_finished_at));
+           checks.sampleTime(target.metrics) > new Date(alive.command_finished_at));
         if (fresh && !alive.escalated_at && ["success", "failed", "warning", "expired"].includes(alive.command_status) &&
             step.state.failures >= check.failure_threshold + 2) {
           await client.query(
@@ -277,6 +411,7 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
       }
     }
 
+    let sites = { opened: 0, resolved: 0 };
     await client.query("BEGIN");
     try {
       // R5: gilt ein Check (nach Geltungsbereich oder Ausnahme) nicht mehr für ein Gerät, schließt
@@ -331,7 +466,15 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
             if (lastDone && ["success", "failed", "warning"].includes(last.status)) scriptResult = last;
           }
           const v = checks.verdict(check, { metrics: dev.metrics, agent: dev.agent, now, scriptResult,
-            lastSampleAt: st?.last_sample_at || st?.last_evaluated_at || null });
+            lastSampleAt: st?.last_sample_at || st?.last_evaluated_at || null,
+            offlineGuard: check.type === "agent_offline_minutes" ? intakeGuard.guardFor(intake.state, dev, { now }) : null });
+          if (v.held) {
+            heldByIntake++;
+            if (v.held === "site" && !inMaintenance.has(dev.id)) {
+              if (!siteHeld.has(v.siteKey)) siteHeld.set(v.siteKey, { children: [] });
+              siteHeld.get(v.siteKey).children.push({ device: dev.name, severity: check.severity, createTicket: !!check.create_ticket });
+            }
+          }
           if (v.pending) continue;
           await apply(check, target, v);
         }
@@ -342,7 +485,7 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
       const snmpChecks = checkRows.rows.filter((c) => checks.SNMP_TYPES.includes(c.type));
       if (snmpChecks.length) {
         const targets = (await client.query(
-          `SELECT t.id, t.customer_id, t.general_device_id, t.profile, gd.name AS device_name, s.ok, s.error, s.collected_at, s.data
+          `SELECT t.id, t.customer_id, t.general_device_id, t.profile, gd.name AS device_name, gd.location_id, s.ok, s.error, s.collected_at, s.data
              FROM rmm_snmp_targets t JOIN general_devices gd ON gd.id = t.general_device_id
              JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL
              LEFT JOIN rmm_snmp_status s ON s.target_id = t.id WHERE t.enabled`)).rows;
@@ -352,6 +495,12 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
           for (const t of targets) {
             if (check.customer_id !== null && check.customer_id !== t.customer_id) continue;
             const v = checks.snmpVerdict(check, t.collected_at ? { ok: t.ok, error: t.error, collected_at: t.collected_at, data: t.data } : null, now);
+            // P0-2: „kein Ergebnis seit 20 min" heißt nur „der Poller ist still". Ist er es, weil
+            // WIR nicht zuhören oder weil sein Standort offline ist, kein Alarm je Drucker/USV/Switch.
+            if (check.type === "snmp_unreachable" && v.failed && t.collected_at && now - new Date(t.collected_at) > checks.SNMP_STALE_MS) {
+              const g = intakeGuard.guardFor(intake.state, { customer_id: t.customer_id, location_id: t.location_id }, { now });
+              if (g && (g.hold || now - Math.max(new Date(t.collected_at).getTime(), g.since.getTime()) <= checks.SNMP_STALE_MS)) { heldByIntake++; continue; }
+            }
             if (!byDevice.has(t.general_device_id)) byDevice.set(t.general_device_id, { t, verdicts: [] });
             byDevice.get(t.general_device_id).verdicts.push(v);
           }
@@ -363,6 +512,13 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
           }
         }
       }
+      sites = await syncSiteAlerts(client, { siteHeld, events: intakeEvents, now, logAudit, ticketEvents });
+      opened += sites.opened;
+      resolved += sites.resolved;
+      for (const ev of intakeEvents) {
+        const a = intakeAuditText(ev);
+        if (a && logAudit) await logAudit(client, { entityType: "rmm_intake", entityName: "Agent-Eingang", action: a.action, detail: a.detail, result: a.result, actor: "system" });
+      }
       await writeStates(client, [...dirty.values()]);
       await client.query("COMMIT");
     } catch (e) {
@@ -370,7 +526,9 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
       throw e;
     }
     const enqueued = await runActions(client, actions, { logAudit, now });
-    return { ticketEvents, evaluated, written: dirty.size, opened, reopened, resolved, heldByMaintenance, expired, enqueued, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
+    return { ticketEvents, evaluated, written: dirty.size, opened, reopened, resolved, heldByMaintenance, heldByIntake, siteAlerts: sites,
+      intakeEvents: intakeEvents.filter((e) => e.type === "gap-start" || e.type === "gap-end" || e.type === "startup-gap"),
+      expired, enqueued, ms: Date.now() - started, devices: snapshots.length, checks: checkRows.rows.length };
   });
 }
 
@@ -472,4 +630,5 @@ async function groupMembers(pool, group, customerId) {
 }
 function invalidateGroupCache() { groupCache.clear(); }
 
-module.exports = { loadSnapshots, runChecks, runRetention, groupMembers, invalidateGroupCache, expireStaleCommands };
+module.exports = { loadSnapshots, runChecks, runRetention, groupMembers, invalidateGroupCache, expireStaleCommands,
+  noteStartup, intakeStatus, resetIntake, intakeAuditText, SITE_ALERT_TITLE };

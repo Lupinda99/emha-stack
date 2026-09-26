@@ -64,7 +64,9 @@ if (!enabled) {
     return { id: d, agentId };
   }
   const metric = (dev, cpu, minutesAgo) => q(
-    `INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent) VALUES ($1, $2, now() - ($3 || ' minutes')::interval, $4)`,
+    // Empfangen zur Messzeit: seit P1-5 (Tiefen-Audit A8) zählt für die Frische received_at.
+    `INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, received_at, cpu_percent)
+     VALUES ($1, $2, now() - ($3 || ' minutes')::interval, now() - ($3 || ' minutes')::interval, $4)`,
     [dev.id, dev.agentId, String(minutesAgo), cpu]);
   const alertsOf = (dev, checkId) => q(`SELECT * FROM rmm_alerts WHERE general_device_id = $1 AND check_id = $2 ORDER BY id`, [dev.id, checkId]).then((r) => r.rows);
   const mine = (checkId) => calls.filter((c) => c.body.externalId.startsWith(`check:${checkId}:`));

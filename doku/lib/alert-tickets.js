@@ -167,8 +167,10 @@ async function runLimited(items, limit, fn) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
-// Nach dem Check-Lauf (Sperre frei): events = [{ alertId, state: "firing" | "resolved" }].
+// Nach dem Check-Lauf (Sperre frei): events = [{ alertId, state: "firing" | "resolved", force? }].
 // firing nur, wenn der Check die Auto-Regel trägt; resolved nur, wenn am Alarm ein Ticket hängt.
+// force: der Sammelalarm „Standort offline" (rmm-monitor.js) hat keinen Check — der Check-Lauf
+// hat schon entschieden, dass einer der angehaltenen Checks die Auto-Regel trägt.
 // Meldungen desselben Alarms bleiben in Reihenfolge (eine Kette je externer ID).
 async function flush(db, events, { logAudit } = {}) {
   if (!events.length || !enabled()) return 0;
@@ -176,7 +178,7 @@ async function flush(db, events, { logAudit } = {}) {
   for (const ev of events) {
     const alert = await loadAlert(db, ev.alertId).catch(() => null);
     if (!alert || alert.customer_deleted_at) continue;
-    if (ev.state === "firing" && !alert.check_create_ticket) continue;
+    if (ev.state === "firing" && !alert.check_create_ticket && !ev.force) continue;
     if (ev.state === "resolved" && !alert.ticket_url) continue;
     const key = externalIdOf(alert);
     if (!chains.has(key)) chains.set(key, []);
