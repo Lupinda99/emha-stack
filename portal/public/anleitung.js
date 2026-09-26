@@ -111,8 +111,12 @@
     copySafe(parsed.body, bodyEl);
     docEl.hidden = false;
     if (location.hash) {
-      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-      if (target) target.scrollIntoView();
+      try {
+        const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+        if (target) target.scrollIntoView();
+      } catch {
+        // kaputter Anker in der Adresse: einfach oben bleiben
+      }
     }
   }
 

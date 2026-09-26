@@ -47,6 +47,9 @@ function steps(value) {
 //         streamEntryPdf(res, entry, attachmentNames), apiSecret, contextSecret }
 function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf, apiSecret = process.env.PORTAL_API_SECRET || "", contextSecret = process.env.PORTAL_CONTEXT_SECRET || "" }) {
   const router = express.Router();
+  // async-Handler an einem Router umhüllt der app.get-Wrapper in server.js nicht -- ohne das bliebe
+  // eine Anfrage bei einem Datenbankfehler hängen (Review portal-inhalte).
+  const wrap = (h) => (req, res, next) => Promise.resolve(h(req, res, next)).catch(next);
 
   router.use((req, res, next) => {
     if (!secretOk(req, apiSecret)) return res.status(404).end();
@@ -73,7 +76,7 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
     return rows[0] || null;
   }
 
-  router.get("/entries", async (req, res) => {
+  router.get("/entries", wrap(async (req, res) => {
     const ctx = ctxOf(req);
     if (!ctx) return res.status(404).end();
     const q = String(req.query.q || "").trim().slice(0, SEARCH_MAX);
@@ -91,9 +94,9 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
     res.json({
       entries: rows.map((r) => ({ id: r.id, title: r.title, category: r.category, forYou: r.visibility === "kunde", updatedAt: r.updated_at })),
     });
-  });
+  }));
 
-  router.get("/entries/:id", async (req, res) => {
+  router.get("/entries/:id", wrap(async (req, res) => {
     const ctx = ctxOf(req);
     const id = entryId(req.params.id);
     if (!ctx || !id) return res.status(404).end();
@@ -113,9 +116,9 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
       updatedAt: e.updated_at,
       attachments: atts.rows.map((a) => ({ id: a.id, name: a.original_name, size: Number(a.size_bytes) || 0 })),
     });
-  });
+  }));
 
-  router.get("/entries/:id/pdf", async (req, res) => {
+  router.get("/entries/:id/pdf", wrap(async (req, res) => {
     const ctx = ctxOf(req);
     const id = entryId(req.params.id);
     if (!ctx || !id) return res.status(404).end();
@@ -123,9 +126,9 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
     if (!e) return res.status(404).end();
     const atts = await pool.query("SELECT original_name FROM attachments WHERE entry_id = $1 AND portal_visible = true ORDER BY created_at", [e.id]);
     await streamEntryPdf(res, e, atts.rows.map((a) => a.original_name));
-  });
+  }));
 
-  router.get("/attachments/:id", async (req, res) => {
+  router.get("/attachments/:id", wrap(async (req, res) => {
     const ctx = ctxOf(req);
     const id = entryId(req.params.id);
     if (!ctx || !id) return res.status(404).end();
@@ -143,7 +146,7 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
     res.download(file, rows[0].original_name, (err) => {
       if (err && !res.headersSent) res.status(404).end();
     });
-  });
+  }));
 
   async function enabledChapters() {
     const hb = handbook();
@@ -152,19 +155,19 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
     return hb.chapters.filter((c) => c.audience === "kunde" && enabled.has(c.slug));
   }
 
-  router.get("/handbuch", async (req, res) => {
+  router.get("/handbuch", wrap(async (req, res) => {
     if (!ctxOf(req)) return res.status(404).end();
     const chapters = await enabledChapters();
     res.json({ chapters: chapters.map((c) => ({ slug: c.slug, title: c.title, summary: c.summary })) });
-  });
+  }));
 
-  router.get("/handbuch/:slug", async (req, res) => {
+  router.get("/handbuch/:slug", wrap(async (req, res) => {
     if (!ctxOf(req)) return res.status(404).end();
     const slug = String(req.params.slug || "");
     const chapter = (await enabledChapters()).find((c) => c.slug === slug);
     if (!chapter) return res.status(404).end();
     res.json({ slug: chapter.slug, title: chapter.title, summary: chapter.summary, html: chapter.html });
-  });
+  }));
 
   router.use((req, res) => res.status(404).end());
   return router;

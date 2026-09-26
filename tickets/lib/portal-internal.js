@@ -535,22 +535,31 @@ function registerPortalRoutes(
     const now = Date.now();
     if (action === "bestaetigen") {
       if (ticket.status !== "geloest") return res.status(409).json({ error: "Dieser Vorgang ist nicht als gelöst markiert." });
-      db.transaction(() => {
-        setStatus(ticket, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal bestätigt" });
+      const done = db.transaction(() => {
+        // Status in der Transaktion neu lesen: zwei gleichzeitige Klicks sollen nichts doppelt anlegen.
+        const fresh = q1(ticket.id);
+        if (!fresh || fresh.status !== "geloest") return false;
+        setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal bestätigt" });
         addEvent(ticket.id, null, "portal_confirmed", { contactName: who }, now);
+        return true;
       })();
+      if (!done) return res.status(409).json({ error: "Dieser Vorgang ist nicht als gelöst markiert." });
       notifyStaff(q1(ticket.id), "Lösung vom Kunden im Kundenportal bestätigt");
       return res.json({ ok: true, status: "geschlossen" });
     }
     if (action === "schliessen") {
       if (!CLOSABLE.has(ticket.status)) return res.status(409).json({ error: "Dieser Vorgang ist bereits erledigt." });
-      db.transaction(() => {
+      const done = db.transaction(() => {
+        const fresh = q1(ticket.id);
+        if (!fresh || !CLOSABLE.has(fresh.status)) return false;
         const text = reason ? `Vorgang im Kundenportal geschlossen. Begründung: ${reason}` : "Vorgang im Kundenportal geschlossen.";
         db.prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 0, ?)")
           .run(ticket.id, who, ctx.contactId, text, now);
-        setStatus(ticket, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal geschlossen" });
+        setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal geschlossen" });
         addEvent(ticket.id, null, "portal_closed", { contactName: who, grund: reason || null }, now);
+        return true;
       })();
+      if (!done) return res.status(409).json({ error: "Dieser Vorgang ist bereits erledigt." });
       notifyStaff(q1(ticket.id), "Vom Kunden im Kundenportal geschlossen");
       return res.json({ ok: true, status: "geschlossen" });
     }

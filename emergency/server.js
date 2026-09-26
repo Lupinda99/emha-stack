@@ -362,7 +362,8 @@ function createApp() {
       scenarios: (snap.scenarios || []).map((s) => ({ title: s.title || "", kind: SCENARIO_KIND_LABELS[s.kind] || s.kind || "" })),
     });
   });
-  portalRouter.get("/notfall/handbuch.pdf", async (req, res) => {
+  portalRouter.get("/notfall/handbuch.pdf", (req, res, next) => portalPdf(req, res).catch(next));
+  async function portalPdf(req, res) {
     const found = portalRelease(req);
     if (!found) return res.status(404).end();
     const { row, snap } = found;
@@ -384,7 +385,7 @@ function createApp() {
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Content-Disposition", `attachment; filename="Notfallhandbuch-v${String(row.version_label).replace(/[^\w.-]+/g, "_")}.pdf"`);
     res.send(pdf);
-  });
+  }
   portalRouter.use((req, res) => res.status(404).end());
   app.use("/api/internal/portal", portalRouter);
 

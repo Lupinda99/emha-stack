@@ -481,7 +481,8 @@ function createApp() {
     if (!run) return res.status(404).end();
     res.json(portalNachweis.nachweisOut(run, q.stepsForRun.all(run.id)));
   });
-  portalRouter.get("/wartung/:ref/nachweis.pdf", async (req, res) => {
+  portalRouter.get("/wartung/:ref/nachweis.pdf", (req, res, next) => portalPdf(req, res).catch(next));
+  async function portalPdf(req, res) {
     const run = portalRun(req);
     if (!run) return res.status(404).end();
     const pdf = await portalNachweis.nachweisPdf(portalNachweis.nachweisOut(run, q.stepsForRun.all(run.id)), { brandName: BRAND_NAME, customerName: run.customer_name || "" });
@@ -490,7 +491,7 @@ function createApp() {
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Content-Disposition", `attachment; filename="Wartungsnachweis-${day}.pdf"`);
     res.send(pdf);
-  });
+  }
   portalRouter.use((req, res) => res.status(404).end());
   app.use("/api/internal/portal", portalRouter);
 
