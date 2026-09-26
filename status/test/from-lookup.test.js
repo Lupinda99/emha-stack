@@ -140,3 +140,41 @@ test("from-device: leeres oder zu langes Ziel ist 400", async () => {
     assert.equal((await postDevice(base, { host: "x".repeat(300) })).status, 400);
   });
 });
+
+// --- Tiefe-Paket lookup-go-tiefe (L-1): weitere Arten aus den Ergebnisreitern -------------------
+test("L-1: Blacklist (auch IPv4), Mail-Konfiguration, DNS-Änderungen mit Basis; createTicket wird übernommen", async () => {
+  await withApp(async (base, app) => {
+    const bl = await post(base, { host: "203.0.113.7", type: "blacklist", createTicket: true });
+    assert.equal(bl.status, 201);
+    const blRow = db.prepare("SELECT * FROM monitors WHERE id = ?").get((await bl.json()).monitor.id);
+    assert.deepEqual([blRow.kind, blRow.target, blRow.create_ticket, blRow.interval_seconds], ["blacklist", "203.0.113.7", 1, 6 * 3600]);
+
+    const mail = await post(base, { host: "mail-l1.example.org", type: "emailsec" });
+    assert.equal(mail.status, 201);
+    const mailJ = await mail.json();
+    assert.equal(mailJ.monitor.name, "Mail-Konfiguration mail-l1.example.org");
+    assert.equal(db.prepare("SELECT create_ticket FROM monitors WHERE id = ?").get(mailJ.monitor.id).create_ticket, 0);
+
+    app.locals.snapshotDns = async () => ({ A: ["203.0.113.5"], AAAA: [], MX: ["10 mx.example.org"], NS: [], TXT: [], CNAME: [] });
+    const dns = await post(base, { host: "dns-l1.example.org", type: "dns" });
+    assert.equal(dns.status, 201);
+    const dnsRow = db.prepare("SELECT * FROM monitors WHERE id = ?").get((await dns.json()).monitor.id);
+    assert.equal(dnsRow.kind, "dnsdrift");
+    const cfg = JSON.parse(dnsRow.config);
+    assert.deepEqual(cfg.baseline.A, ["203.0.113.5"]);
+    assert.ok(cfg.baselineAt);
+    // Zweiter Aufruf: derselbe Monitor, keine neue Basis.
+    const again = await (await post(base, { host: "dns-l1.example.org", type: "dns" })).json();
+    assert.equal(again.existing, true);
+  });
+});
+
+test("L-1: IP nur für Blacklist, createTicket nur als Wahrheitswert, leere DNS-Basis abgelehnt", async () => {
+  await withApp(async (base, app) => {
+    assert.equal((await post(base, { host: "203.0.113.7", type: "emailsec" })).status, 400);
+    assert.equal((await post(base, { host: "x-l1.example.org", type: "blacklist", createTicket: "ja" })).status, 400);
+    app.locals.snapshotDns = async () => ({ A: [], AAAA: [], MX: [], NS: [], TXT: [], CNAME: [] });
+    assert.equal((await post(base, { host: "leer-l1.example.org", type: "dns" })).status, 400);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM monitors WHERE target = 'leer-l1.example.org'").get().n, 0);
+  });
+});
