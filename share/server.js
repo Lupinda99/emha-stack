@@ -25,6 +25,7 @@ const QRCode = require("qrcode");
 
 const { createStore } = require("./lib/store");
 const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
+const transfer = require("./lib/transfer");
 const { createRateLimiter } = require("./lib/ratelimit");
 const { sameOriginGuard } = require("./lib/same-origin");
 const { RULES: PERM_RULES, guard: perms, mayManageForeign, PERMS } = require("./lib/permissions");
@@ -194,7 +195,11 @@ app.use((req, res, next) => {
 });
 // Caddy terminates TLS and proxies plain HTTP internally, setting X-Forwarded-Proto — without
 // this, req.protocol always reports "http" and generated share links would be wrong/insecure.
-app.set("trust proxy", true);
+// Härtung Welle 2: nur Caddy im Docker-Netz (private Adressen) und localhost gelten als Proxy.
+// Mit `true` war req.ip der LINKESTE X-Forwarded-For-Eintrag — vom Client frei wählbar, sobald
+// ein Proxy davor den Kopf durchreicht; jede Anfrage mit neuem Fantasie-Eintrag bekam einen
+// frischen Topf im Rate-Limit (Passwort-Raten, Upload-Init). So zählt der Eintrag, den Caddy anhängt.
+app.set("trust proxy", "loopback, uniquelocal");
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
 // re-decode to fix mangled umlauts etc. in names (same fix as convert/server.js).
@@ -418,10 +423,30 @@ setInterval(() => {
   }
 }, 30 * 60e3);
 
+// Nach einem Neustart gehört keine Datei in tmp/ mehr einer Sitzung (pendingUploads ist leer):
+// alles weg. Danach stündlich, was keiner Sitzung gehört und älter als ein Tag ist (auch
+// abgebrochene Multipart-Uploads von /u/:token/simple).
+const tmpSwept = transfer.sweepTmpDir(TMP_DIR, new Set());
+if (tmpSwept) console.log(`share: ${tmpSwept} verwaiste Teildatei(en) aus tmp/ entfernt.`);
+setInterval(() => {
+  const active = new Set([...pendingUploads.values()].map((u) => u.tmpPath));
+  transfer.sweepTmpDir(TMP_DIR, active, { minAgeMs: CHUNK_SESSION_MAX_AGE_MS });
+}, 60 * 60e3).unref();
+
+// Belegung laufender Sitzungen mit ihrer angekündigten Größe (lib/transfer.js, reservedBytes).
 function totalRunningSize() {
-  let sum = 0;
-  for (const u of pendingUploads.values()) sum += u.receivedBytes;
-  return sum;
+  return transfer.reservedBytes(pendingUploads);
+}
+
+// Download-/Eingangsprotokoll (A7 P2): nur innerhalb von store.mutate aufrufen. IP gekürzt,
+// nur die Browserfamilie — genug als Nachweis gegenüber dem Kunden, kein Tracking.
+function logEvent(entry, type, req, extra = {}) {
+  transfer.appendEvent(entry, {
+    type,
+    ip: req ? transfer.truncateIp(clientIp(req)) : "",
+    ua: req ? transfer.uaFamily(req.get("user-agent")) : "",
+    ...extra,
+  });
 }
 
 function startUpload({ shareId, filename, mime, declaredSize, uploaderName }) {
@@ -582,6 +607,8 @@ function toApiShare(req, entry) {
     fileCount: entry.files.length,
     newCount: entry.files.filter((f) => !f.seenAt).length,
     files: entry.files.map((f) => ({ id: f.id, filename: f.filename, size: f.size, mime: f.mime, uploadedAt: f.uploadedAt, uploaderName: f.uploaderName, downloadCount: f.downloadCount, lastDownloadAt: f.lastDownloadAt, seen: !!f.seenAt })),
+    // Protokoll (neueste zuerst): nur hier in der Mitarbeiter-Ansicht, nie öffentlich.
+    events: (entry.events || []).slice().reverse(),
     url: entry.kind === "send" ? `${req.protocol}://${req.get("host")}/d/${entry.token}` : `${req.protocol}://${req.get("host")}/u/${entry.token}`,
     canManage: mayManageForeign(req) || entry.createdBy === requesterOf(req),
   };
@@ -720,11 +747,12 @@ function mutateOwnedShare(req, res, { includeTrash } = {}, fn) {
 
 // Fehlversuch beim Passwort zaehlen — aus /d/:token/unlock, guardRequest und /u/:token/simple, in
 // allen drei Faellen auf dem frischen Index statt auf einer vorher geladenen Kopie.
-function bumpPasswordAttempts(shareId) {
+function bumpPasswordAttempts(shareId, req) {
   return store.mutate((items) => {
     const entry = items.find((s) => s.id === shareId);
     if (!entry) return store.UNCHANGED;
     entry.passwordAttempts = (entry.passwordAttempts || 0) + 1;
+    logEvent(entry, entry.passwordAttempts >= MAX_PASSWORD_ATTEMPTS ? "locked" : "unlock-fail", req);
   });
 }
 
@@ -847,6 +875,33 @@ app.post("/api/shares/:id/files/:fileId/seen", async (req, res) => {
   });
 });
 
+// Mitarbeiter-Download einer Datei (Härtung Welle 2): eingegangene Kundendateien liessen sich
+// bisher nirgends abholen — /u/:token ist nur der Upload-Weg, /d/:token gibt es für Anfragen
+// nicht. Sichtbar wie in der Liste (eigene, sonst „share.alle-sehen“ bzw. fremde verwalten).
+// Immer als Anhang, nosniff und sandbox: eine hochgeladene .html/.svg darf nie im Kontext dieser
+// Mitarbeiter-Oberfläche laufen. Zählt NICHT gegen das Download-Limit des Kunden-Links; der
+// Abruf steht im Protokoll und markiert die Datei als gesehen.
+app.get("/api/shares/:id/files/:fileId", async (req, res) => {
+  const entry = store.loadIndex().find((s) => s.id === req.params.id);
+  const mayView = entry && (entry.createdBy === requesterOf(req) || mayManageForeign(req) || (await perms.has(req, "share.alle-sehen")));
+  if (!mayView) return res.status(404).json({ error: "Nicht gefunden." });
+  const file = entry.files.find((f) => f.id === req.params.fileId);
+  const filePath = file && path.join(FILES_DIR, file.storedName);
+  if (!file || !fs.existsSync(filePath)) return res.status(404).json({ error: "Datei nicht gefunden." });
+  await store.mutate((items) => {
+    const target = items.find((s) => s.id === entry.id);
+    const f = target && target.files.find((x) => x.id === file.id);
+    if (!f) return store.UNCHANGED;
+    if (!f.seenAt) f.seenAt = Date.now();
+    logEvent(target, "staff-download", null, { file: f.filename, by: requesterOf(req) });
+  });
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Content-Security-Policy", "sandbox; default-src 'none'");
+  res.set("Cache-Control", "private, no-store");
+  res.set("Content-Type", "application/octet-stream");
+  res.download(filePath, file.filename);
+});
+
 app.post("/api/shares/:id/branding", (req, res, next) => {
   const found = findOwnedShare(req, res, { includeTrash: true });
   if (!found) return;
@@ -940,6 +995,7 @@ app.post("/api/shares/:id/uploads/:uploadId/complete", async (req, res) => {
       return store.UNCHANGED;
     }
     items[idx].files.push(file);
+    logEvent(items[idx], "staff-upload", null, { file: file.filename, by: requesterOf(req) });
     res.status(201).json(toApiShare(req, items[idx]));
   });
 });
@@ -961,7 +1017,7 @@ app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), async (req, res) => 
   const entry = shareByToken(store.loadIndex(), req.params.token);
   if (!entry || entry.kind !== "send" || !isPubliclyServable(entry)) return res.status(404).send(render.invalidPage({}));
   if (!verifyPassword(req.body.password, entry)) {
-    await bumpPasswordAttempts(entry.id);
+    await bumpPasswordAttempts(entry.id, req);
     const renderEntry = { token: entry.token, title: entry.title, brandingLogoUrl: brandingUrl(entry, "d"), passwordHash: entry.passwordHash };
     return res.status(401).send(render.passwordPage({ entry: renderEntry, action: `/d/${entry.token}/unlock`, wrongPassword: true }));
   }
@@ -1004,6 +1060,8 @@ async function reserveDownload(req, res, selectFileIds) {
         f.lastDownloadAt = Date.now();
       }
     }
+    const single = typeof selectFileIds !== "function" && target.files.find((f) => f.id === reservedFileIds[0]);
+    logEvent(target, single ? "download" : "zip", req, single ? { file: single.filename } : { count: reservedFileIds.length });
     return target;
   });
   if (!outcome && entry) {
@@ -1037,6 +1095,7 @@ function releaseReservation(shareId, fileIds) {
     for (const f of target.files) {
       if (fileIds.includes(f.id)) f.downloadCount = Math.max(0, f.downloadCount - 1);
     }
+    logEvent(target, "aborted", null);
     return target;
   });
 }
@@ -1151,15 +1210,22 @@ app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => 
   const file = entry.files.find((f) => f.id === req.params.fileId);
   const filePath = file && path.join(FILES_DIR, file.storedName);
   if (!file || !isPreviewable(file.mime) || !fs.existsSync(filePath)) return res.status(404).end();
+  // Härtung Welle 2: der gespeicherte MIME-Typ kommt vom Client. Inline nur, was die Kopfbytes
+  // bestätigen (lib/transfer.js previewType) — eine als image/png angekündigte HTML-/SVG-Datei
+  // bekommt keine Vorschau mehr. Bilder und Text zusätzlich in einer CSP-Sandbox; PDF ohne, weil
+  // der eingebaute PDF-Betrachter der Browser in einer Sandbox nicht startet.
+  const head = Buffer.alloc(16);
+  const fd = fs.openSync(filePath, "r");
+  const n = fs.readSync(fd, head, 0, 16, 0);
+  fs.closeSync(fd);
+  const type = transfer.previewType(file.mime, head.subarray(0, n));
+  if (!type) return res.status(404).end();
   res.set("X-Content-Type-Options", "nosniff");
   res.set("Content-Disposition", "inline");
-  if (/^text\//.test(file.mime)) {
-    res.set("Content-Type", "text/plain; charset=utf-8");
-    fs.createReadStream(filePath, { start: 0, end: 2 * 1024 * 1024 }).pipe(res);
-  } else {
-    res.set("Content-Type", file.mime);
-    fs.createReadStream(filePath).pipe(res);
-  }
+  res.set("Content-Type", type);
+  if (type !== "application/pdf") res.set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'");
+  const range = type.startsWith("text/plain") ? { start: 0, end: 2 * 1024 * 1024 } : {};
+  fs.createReadStream(filePath, range).pipe(res);
 });
 
 // Same publicly-servable gate as every other public route: a logo is share content too, and kept
@@ -1202,7 +1268,7 @@ async function guardRequest(req, res, { needPassword } = {}) {
     return null;
   }
   if (needPassword && !verifyPassword((req.body || {}).password, entry)) {
-    await bumpPasswordAttempts(entry.id);
+    await bumpPasswordAttempts(entry.id, req);
     res.status(401).json({ error: "Falsches Passwort." });
     return null;
   }
@@ -1217,13 +1283,28 @@ app.get("/u/:token", rateLimit(publicGetLimiter), (req, res) => {
   res.send(render.requestPage({ entry: renderEntry }));
 });
 
+// Offene Sitzungen derselben Anfrage zählen mit (lib/transfer.js) — sonst liessen sich maxFiles
+// und maxTotalSize mit vielen parallel gestarteten Uploads überschreiten.
 function requestRoomLeft(entry) {
-  const usedFiles = entry.files.length;
-  const usedBytes = entry.files.reduce((s, f) => s + f.size, 0);
-  return {
-    filesLeft: entry.maxFiles ? Math.max(0, entry.maxFiles - usedFiles) : Infinity,
-    bytesLeft: entry.maxTotalSize ? Math.max(0, entry.maxTotalSize - usedBytes) : MAX_TOTAL_SIZE,
-  };
+  return transfer.requestRoomLeft(entry, pendingUploads, { maxTotal: MAX_TOTAL_SIZE });
+}
+
+// Chunk-/Abschluss-Routen einer Anfrage: die uploadId allein reichte bisher. Eine inzwischen
+// gesperrte, abgelaufene, gelöschte oder per Passwort-Fehlversuchen gesperrte Anfrage nahm über
+// eine vorher gestartete Sitzung bis zu 24 Stunden lang weiter Dateien an.
+function openRequestFor(req) {
+  const entry = shareByToken(store.loadIndex(), req.params.token);
+  const u = pendingUploads.get(req.params.uploadId);
+  if (!entry || !u || u.shareId !== entry.id || entry.kind !== "request") return { status: 404 };
+  if (!isPubliclyServable(entry)) {
+    fs.unlink(u.tmpPath, () => {});
+    pendingUploads.delete(req.params.uploadId);
+    return { status: 410 };
+  }
+  return { entry, u };
+}
+function sendRequestClosed(res, status) {
+  return res.status(status).json({ error: status === 410 ? "Diese Anfrage nimmt keine Dateien mehr an." : "Upload nicht gefunden." });
 }
 
 app.post("/u/:token/uploads", rateLimit(publicWriteLimiter), async (req, res) => {
@@ -1257,9 +1338,8 @@ app.post("/u/:token/uploads", rateLimit(publicWriteLimiter), async (req, res) =>
 // MIN_FREE_DISK before a chunk route is ever reached. A per-request counter on top added no
 // additional protection, only broke every transfer big enough to need it.
 app.put("/u/:token/uploads/:uploadId", (req, res) => {
-  const entry = shareByToken(store.loadIndex(), req.params.token);
-  const u = pendingUploads.get(req.params.uploadId);
-  if (!entry || !u || u.shareId !== entry.id) return res.status(404).json({ error: "Upload nicht gefunden." });
+  const open = openRequestFor(req);
+  if (!open.entry) return sendRequestClosed(res, open.status);
   const offset = Number(req.header("X-Chunk-Offset")) || 0;
   appendChunk(req.params.uploadId, offset, req)
     .then((r) => res.json(r))
@@ -1267,32 +1347,36 @@ app.put("/u/:token/uploads/:uploadId", (req, res) => {
 });
 
 app.get("/u/:token/uploads/:uploadId", (req, res) => {
-  const entry = shareByToken(store.loadIndex(), req.params.token);
-  const u = pendingUploads.get(req.params.uploadId);
-  if (!entry || !u || u.shareId !== entry.id) return res.status(404).json({ error: "Upload nicht gefunden." });
-  res.json({ receivedBytes: u.receivedBytes });
+  const open = openRequestFor(req);
+  if (!open.entry) return sendRequestClosed(res, open.status);
+  res.json({ receivedBytes: open.u.receivedBytes });
 });
 
 app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), async (req, res) => {
-  const entry = shareByToken(store.loadIndex(), req.params.token);
-  const u = pendingUploads.get(req.params.uploadId);
-  if (!entry || !u || u.shareId !== entry.id) return res.status(404).json({ error: "Upload nicht gefunden." });
+  const open = openRequestFor(req);
+  if (!open.entry) return sendRequestClosed(res, open.status);
+  const { entry } = open;
   let file;
   try {
     file = finalizeUpload(req.params.uploadId, { checkSecurity: true });
   } catch (e) {
     return res.status(e.status || 500).json({ error: e.message });
   }
-  const saved = await store.mutate((items) => {
+  // Auf dem frischen Stand noch einmal: offen, und passt die Datei noch ins Kontingent (die eigene
+  // Sitzung ist nach finalizeUpload schon aus pendingUploads entfernt)?
+  const outcome = await store.mutate((items) => {
     const target = items.find((s) => s.id === entry.id);
-    if (!target) return store.UNCHANGED;
+    if (!target || !isPubliclyServable(target)) return { status: 410 };
+    const room = transfer.requestRoomLeft(target, pendingUploads, { maxTotal: MAX_TOTAL_SIZE });
+    if (room.filesLeft <= 0 || file.size > room.bytesLeft) return { status: 409 };
     target.files.push(file);
-    return true;
+    logEvent(target, "upload", req, { file: file.filename, by: file.uploaderName });
+    return { status: 201 };
   });
-  if (!saved) {
-    // Freigabe wurde waehrend des Uploads endgueltig geloescht: Datei nicht verwaist liegen lassen.
+  if (outcome.status !== 201) {
+    // Anfrage inzwischen zu, gelöscht oder voll: Datei nicht verwaist liegen lassen.
     fs.unlink(path.join(FILES_DIR, file.storedName), () => {});
-    return res.status(404).json({ error: "Anfrage nicht mehr vorhanden." });
+    return res.status(outcome.status).json({ error: outcome.status === 409 ? "Limit dieser Anfrage erreicht." : "Diese Anfrage nimmt keine Dateien mehr an." });
   }
   announceUpload(entry, { senderName: file.uploaderName, count: 1, filename: file.filename });
   res.status(201).json({ ok: true });
@@ -1311,7 +1395,7 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => 
   async function handleSimpleUpload(err) {
     const senderName = sanitizeFilename(req.body.senderName || "");
     if (!verifyPassword(req.body.password, entry)) {
-      await bumpPasswordAttempts(entry.id);
+      await bumpPasswordAttempts(entry.id, req);
       (req.files || []).forEach((f) => fs.unlink(f.path, () => {}));
       const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash, maxFiles: entry.maxFiles, maxTotalSize: entry.maxTotalSize };
       return res.status(401).send(render.requestPage({ entry: renderEntry, error: "Falsches Passwort.", senderName }));
@@ -1343,10 +1427,14 @@ app.post("/u/:token/simple", rateLimit(publicWriteLimiter), (req, res, next) => 
       const renderEntry = { token: entry.token, title: entry.title, message: entry.message, brandingLogoUrl: brandingUrl(entry, "u"), passwordHash: entry.passwordHash };
       return res.status(400).send(render.requestPage({ entry: renderEntry, error: "Keine der Dateien war erlaubt (Sicherheitsfilter).", senderName }));
     }
+    // Nach dem (langen) Multipart-Parse auf dem frischen Stand erneut: noch offen und noch Platz?
     const saved = await store.mutate((items) => {
       const target = items.find((s) => s.id === entry.id);
-      if (!target) return store.UNCHANGED;
+      if (!target || !isPubliclyServable(target)) return store.UNCHANGED;
+      const room = requestRoomLeft(target);
+      if (accepted.length > room.filesLeft || accepted.reduce((s, f) => s + f.size, 0) > room.bytesLeft) return store.UNCHANGED;
       target.files.push(...accepted);
+      for (const a of accepted) logEvent(target, "upload", req, { file: a.filename, by: senderName });
       return true;
     });
     if (!saved) {

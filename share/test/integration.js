@@ -366,6 +366,122 @@ async function uploadOneChunk(shareIdOrToken, uploadsPath, filename, content, ex
     assert.doesNotMatch(html, /tickets\.example\.test/, "Ticket-URL darf im öffentlichen Download-Pfad nicht erscheinen");
   });
 
+  // --- Härtung Welle 2 (2026-09-26) -----------------------------------------------------------
+  // Jede Gruppe bekommt eine eigene (Dokumentations-)Adresse per X-Forwarded-For, damit die
+  // öffentlichen Rate-Limits der Tests oben nicht mitzählen (localhost gilt als vertrauter Proxy).
+  const FROM = (ip, extra = {}) => PUB({ "X-Forwarded-For": ip, ...extra });
+  async function staffUpload(id, filename, content, mime) {
+    const init = await api("POST", `/api/shares/${id}/uploads`, { filename, size: Buffer.byteLength(content), mime });
+    assert.equal(init.status, 201, JSON.stringify(init.json));
+    const put = await fetch(BASE + `/api/shares/${id}/uploads/${init.json.uploadId}`, { method: "PUT", headers: { ...STAFF, "X-Chunk-Offset": "0", "Content-Type": "application/octet-stream" }, body: content });
+    assert.equal(put.status, 200);
+    return api("POST", `/api/shares/${id}/uploads/${init.json.uploadId}/complete`, {});
+  }
+  async function publicInit(token, ip, filename, size) {
+    return api("POST", `/u/${token}/uploads`, { filename, size, mime: "text/plain", senderName: "Kunde W2" }, FROM(ip, { "Content-Type": "application/json" }));
+  }
+
+  await t("w2: gesperrte Anfrage nimmt über eine vorher gestartete Sitzung keine Datei mehr an", async () => {
+    const c = await api("POST", "/api/shares", { kind: "request", title: "__itest__w2closed", ttl: "1h" });
+    created.push(c.json.id);
+    const init = await publicInit(c.json.token, "198.51.100.11", "a.txt", 3);
+    assert.equal(init.status, 201);
+    await api("PATCH", `/api/shares/${c.json.id}`, { disabled: true });
+    const put = await fetch(BASE + `/u/${c.json.token}/uploads/${init.json.uploadId}`, { method: "PUT", headers: FROM("198.51.100.11", { "X-Chunk-Offset": "0", "Content-Type": "application/octet-stream" }), body: "abc" });
+    assert.equal(put.status, 410);
+    const done = await api("POST", `/u/${c.json.token}/uploads/${init.json.uploadId}/complete`, {}, FROM("198.51.100.11", { "Content-Type": "application/json" }));
+    assert.notEqual(done.status, 201);
+    const list = await api("GET", `/api/shares?id=${c.json.id}&status=all`);
+    assert.equal(list.json.items[0].fileCount, 0);
+  });
+
+  await t("w2: maxFiles zählt parallel gestartete Sitzungen mit", async () => {
+    const c = await api("POST", "/api/shares", { kind: "request", title: "__itest__w2room", ttl: "1h", maxFiles: 1 });
+    created.push(c.json.id);
+    const a = await publicInit(c.json.token, "198.51.100.12", "a.txt", 3);
+    const b = await publicInit(c.json.token, "198.51.100.12", "b.txt", 3);
+    assert.equal(a.status, 201);
+    assert.equal(b.status, 400, "zweite Sitzung darf bei maxFiles:1 nicht starten");
+  });
+
+  await t("w2: Vorschau nur, wenn die Kopfbytes den Typ bestätigen; Bild in CSP-Sandbox", async () => {
+    const c = await api("POST", "/api/shares", { kind: "send", title: "__itest__w2preview", ttl: "1h" });
+    created.push(c.json.id);
+    const fake = await staffUpload(c.json.id, "fake.png", "<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>", "image/png");
+    const fakeId = fake.json.files.find((f) => f.filename === "fake.png").id;
+    const r1 = await fetch(BASE + `/d/${c.json.token}/preview/${fakeId}`, { headers: FROM("198.51.100.13") });
+    assert.equal(r1.status, 404, "als PNG angekündigtes SVG darf nicht inline ausgeliefert werden");
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const real = await staffUpload(c.json.id, "echt.png", png, "image/png");
+    const realId = real.json.files.find((f) => f.filename === "echt.png").id;
+    const r2 = await fetch(BASE + `/d/${c.json.token}/preview/${realId}`, { headers: FROM("198.51.100.13") });
+    assert.equal(r2.status, 200);
+    assert.equal(r2.headers.get("content-type"), "image/png");
+    assert.match(r2.headers.get("content-security-policy") || "", /sandbox/);
+  });
+
+  await t("w2: Mitarbeiter lädt eingegangene Kundendatei herunter (Anhang, Sandbox, gesehen, Protokoll)", async () => {
+    const c = await api("POST", "/api/shares", { kind: "request", title: "__itest__w2fetch", ttl: "1h" });
+    created.push(c.json.id);
+    const init = await publicInit(c.json.token, "198.51.100.14", "rechnung.html", 22);
+    await fetch(BASE + `/u/${c.json.token}/uploads/${init.json.uploadId}`, { method: "PUT", headers: FROM("198.51.100.14", { "X-Chunk-Offset": "0", "Content-Type": "application/octet-stream" }), body: "<script>x()</script>ab" });
+    const done = await api("POST", `/u/${c.json.token}/uploads/${init.json.uploadId}/complete`, {}, FROM("198.51.100.14", { "Content-Type": "application/json" }));
+    assert.equal(done.status, 201);
+    const before = (await api("GET", `/api/shares?id=${c.json.id}`)).json.items[0];
+    const fileId = before.files[0].id;
+    assert.equal(before.files[0].seen, false);
+    const dl = await fetch(BASE + `/api/shares/${c.json.id}/files/${fileId}`, { headers: STAFF });
+    assert.equal(dl.status, 200);
+    assert.match(dl.headers.get("content-disposition") || "", /^attachment/);
+    assert.equal(dl.headers.get("content-type"), "application/octet-stream");
+    assert.match(dl.headers.get("content-security-policy") || "", /sandbox/);
+    assert.equal(await dl.text(), "<script>x()</script>ab");
+    const after = (await api("GET", `/api/shares?id=${c.json.id}`)).json.items[0];
+    assert.equal(after.files[0].seen, true);
+    const types = after.events.map((e) => e.type);
+    assert.ok(types.includes("upload") && types.includes("staff-download"), JSON.stringify(types));
+    const up = after.events.find((e) => e.type === "upload");
+    assert.equal(up.ip, "198.51.100.0/24", "IP nur gekürzt im Protokoll");
+    const missing = await fetch(BASE + `/api/shares/${c.json.id}/files/gibtsnicht`, { headers: STAFF });
+    assert.equal(missing.status, 404);
+  });
+
+  await t("w2: öffentlicher Download steht im Protokoll, /d/ zeigt es nie", async () => {
+    const c = await api("POST", "/api/shares", { kind: "send", title: "__itest__w2log", ttl: "1h" });
+    created.push(c.json.id);
+    const up = await staffUpload(c.json.id, "log.txt", "protokoll", "text/plain");
+    const fid = up.json.files[0].id;
+    const dl = await fetch(BASE + `/d/${c.json.token}/files/${fid}`, { headers: FROM("198.51.100.15", { "User-Agent": "curl/8" }) });
+    assert.equal(dl.status, 200);
+    await dl.text();
+    const item = (await api("GET", `/api/shares?id=${c.json.id}`)).json.items[0];
+    const ev = item.events.find((e) => e.type === "download");
+    assert.ok(ev, JSON.stringify(item.events));
+    assert.equal(ev.file, "log.txt");
+    assert.equal(ev.ip, "198.51.100.0/24");
+    assert.equal(ev.ua, "Skript");
+    const page = await (await fetch(BASE + `/d/${c.json.token}`, { headers: FROM("198.51.100.15") })).text();
+    assert.doesNotMatch(page, /198\.51\.100/);
+  });
+
+  await t("w2: Ticket-URL mit javascript: wird verworfen", async () => {
+    const c = await api("POST", "/api/shares", { kind: "send", title: "__itest__w2url", ttl: "1h", ticket: { number: "__itest__w2", url: "javascript:alert(document.cookie)" } });
+    created.push(c.json.id);
+    assert.equal(c.json.ticketNumber, "__itest__w2");
+    assert.equal(c.json.ticketUrl, null);
+  });
+
+  await t("w2: Rate-Limit lässt sich nicht per gefälschtem X-Forwarded-For umgehen", async () => {
+    const c = await api("POST", "/api/shares", { kind: "send", title: "__itest__w2xff", ttl: "1h", password: "richtig-geheim" });
+    created.push(c.json.id);
+    let last;
+    for (let i = 0; i < 21; i++) {
+      last = await fetch(BASE + `/d/${c.json.token}/unlock`, { method: "POST", headers: PUB({ "X-Forwarded-For": `${i + 20}.1.2.3, 203.0.113.7`, "Content-Type": "application/x-www-form-urlencoded" }), body: "password=falsch", redirect: "manual" });
+      await last.text();
+    }
+    assert.equal(last.status, 429, "die 21. Anfrage derselben echten Adresse muss gebremst werden");
+  });
+
   // Aufraeumen: alle im Test angelegten Freigaben wieder entfernen.
   for (const id of created) {
     await api("DELETE", `/api/shares/${id}/purge`).catch(() => {});
