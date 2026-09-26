@@ -421,6 +421,14 @@ function createApp(options = {}) {
       row = db.transaction(() => {
       let num = number;
       if (num && db.prepare("SELECT 1 FROM customers WHERE number = ?").get(num)) num = null;
+      // Nahtstellen R3 (S2-Audit Bug 3): eine mitgebrachte Kundennummer, die schon Debitor oder
+      // DATEV-Konto eines anderen Kunden ist, landete in DATEV auf demselben Debitor — bisher fiel
+      // das erst beim nächsten Start (debtorConflicts) auf. Jetzt ablehnend vor dem Schreiben.
+      // Vergebene Nummern (nextNumber) überspringen solche Werte selbst.
+      if (num) {
+        const taken = debtorTaken(num, id, "Kundennummer");
+        if (taken) throw Object.assign(new Error(taken.error), { debtorConflict: taken });
+      }
       insertCustomerStmt.run({
         id,
         number: num || nextNumber(db),
@@ -452,6 +460,7 @@ function createApp(options = {}) {
       return created;
       })();
     } catch (err) {
+      if (err && err.debtorConflict) return err.debtorConflict;
       // Seit dem partiellen UNIQUE-Index auf name_norm (lib/db.js) gewinnt die Datenbank das
       // Rennen zwischen Prüfung und Anlage — zwei Apps, die beim Start gleichzeitig adoptieren,
       // sind genau dieser Fall. Der Verlierer bekommt den Bestandskunden, keinen Fehler.
