@@ -5,7 +5,9 @@
 labels erzeugt druckfertige Etiketten für die Asset-Beschriftung beim Kunden: Geräteaufkleber mit
 QR-Code oder Barcode, WLAN-Zugangsetiketten, Kabel- und Patchfeld-Beschriftung. Ausgabe als PDF für
 Bogenetiketten (Zweckform, Herma, Avery) oder als Datei für Etikettendrucker (Brother, Dymo, Zebra).
-labels speichert keine Etikettendaten — jede Anfrage wird erzeugt und ausgeliefert, fertig.
+labels speichert keine Etikettendaten selbst — jede Anfrage wird erzeugt und ausgeliefert, fertig.
+Eine Ausnahme: das Druckprotokoll merkt sich WER WANN WAS (Typ + Anzahl + ein kurzer Beispielwert)
+gedruckt hat, nie den vollen Etiketteninhalt (siehe Funktionen).
 
 ## Für wen
 
@@ -46,6 +48,14 @@ Rollenverwaltung.
   `g<Zahl>`, Rückwärtskompatibilität für Lesezeichen von vor der Geräteakte). Der QR-Code eines
   Asset-/Seriennummer-/URL-Etiketts zeigt auf die Geräteakte des jeweiligen Geräts, nicht auf den
   alten Datensatz-Dialog.
+- **Druckprotokoll** (Tiefe-Audit A7/S4 „Druckprotokoll je Kunde", Paket labels-2, hier nur der
+  Protokoll-Teil): jede erzeugte PDF-/PNG-/ZPL-Ausgabe über `/api/labels/pdf` und
+  `/api/labels/export` trägt sich mit Zeit, Techniker, Kunde (falls gesetzt), Art, Anzahl und einem
+  kurzen Beispielwert (erster/letzter Eintrag) in `lib/printLog.js` ein — Ringpuffer mit 1000
+  Einträgen, nie der volle Etiketteninhalt (kein WLAN-Passwort, kein vollständiger vCard-Inhalt).
+  Einsehbar im aufklappbaren „Druckprotokoll" am Seitenende (`GET /api/labels/print-log`, offen wie
+  die übrigen Leseendpunkte, kein eigenes Recht). Patch-Streifen und das Kalibrier-PDF werden
+  bewusst nicht protokolliert (kein Kundenbezug bzw. kein echter Druckauftrag).
 
 ## Öffentliche Pfade und was sie preisgeben
 
@@ -59,8 +69,9 @@ Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET
 
 ## Datenhaltung und Backup
 
-Volume `labels_data`: nur die gespeicherten Vorlagen (inkl. Logo). Etikettendaten selbst werden
-nicht gespeichert. Im stackweiten Backup.
+Volume `labels_data`: die gespeicherten Vorlagen (inkl. Logo, `templates.json`) und das
+Druckprotokoll (`print-log.json`, Ringpuffer 1000 Einträge). Etikettendaten selbst werden nicht
+gespeichert. Im stackweiten Backup.
 
 ## Demo-Daten
 
@@ -71,3 +82,5 @@ nicht gespeichert. Im stackweiten Backup.
 - Kein Direktdruck aus dem Browser an einen Etikettendrucker — PDF bzw. PNG/ZPL herunterladen und
   mit der Druckersoftware drucken.
 - ZPL nur für feste (gestanzte) Formate.
+- Keine Nummernkreise: das Druckprotokoll zeigt, was schon gedruckt wurde, verhindert aber keine
+  doppelt vergebenen Inventar-/Seriennummern und schlägt keine nächste freie Nummer vor.

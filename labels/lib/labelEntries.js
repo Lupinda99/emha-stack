@@ -134,4 +134,15 @@ function buildCableEntries(rawEntries) {
   return withMeta(results, source.length, skipped);
 }
 
-module.exports = { MAX_ENTRIES, buildEntries, buildTextEntries, buildCableEntries };
+// Druckprotokoll (lib/printLog.js): ein kurzer Beispielwert für einen aufgelösten Eintrag, egal
+// welcher der drei Formen oben er entstammt — anhand der FORM entschieden (lines/label/title),
+// nicht anhand des Typnamens, damit diese Funktion nicht zusätzlich TEXT_TYPES/"cable" aus
+// server.js kennen muss.
+function displayValue(entry) {
+  if (!entry) return "";
+  if (Array.isArray(entry.lines)) return entry.lines[0] || "";
+  if (entry.label) return entry.label;
+  return entry.title || "";
+}
+
+module.exports = { MAX_ENTRIES, buildEntries, buildTextEntries, buildCableEntries, displayValue };

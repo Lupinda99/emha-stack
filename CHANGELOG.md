@@ -13,6 +13,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Download-Knopf an jeder Datei (auch Kunden-Eingänge, die sich bisher nirgends abholen liessen),
   immer als Anhang in CSP-Sandbox, markiert als gesehen. „Protokoll" zeigt Downloads, Eingänge und
   falsche Passwörter mit gekürzter IP und Browserfamilie (höchstens 200 Einträge).
+- **labels: Druckprotokoll** (Härtung Welle 2, Paket w2-klein; Tiefe-Audit A7/S4 „Nummernkreise
+  und Druckprotokoll je Kunde", hier nur der Protokoll-Teil): jede erzeugte PDF-/PNG-/ZPL-Ausgabe
+  trägt sich mit Zeit, Techniker, Kunde, Art, Anzahl und einem kurzen Beispielwert in ein
+  Ringpuffer-Protokoll ein (`lib/printLog.js`, 1000 Einträge, nie der volle Etiketteninhalt),
+  einsehbar im aufklappbaren „Druckprotokoll" am Seitenende. Nummernkreise (automatische, je
+  Kunde eindeutige Inventarnummern) bleiben offen.
 - **labels: Rechte-Katalog** (Re-Audit R4, Paket labels-1; Nutzerbefund: labels kannte bisher nur
   App-Zugang/Admin): `labels.drucken` (Etiketten erzeugen/drucken, CSV einlesen) und
   `labels.vorlagen` (Vorlagen anlegen, ändern, löschen, im-/exportieren), beide ohne Rolle an —
@@ -1245,6 +1251,13 @@ Gutachten-Befunde 2026-09-26 (Review-Nachträge):
 - **doku**: der Assistent behält mit geöffnetem Kunden nur noch die Namen aller Kunden (keine
   Schränke, Geräte, Ports oder Verbindungen fremder Kunden mehr in der Anfrage), damit eine Frage
   zu einem anderen Kunden nicht auf dem gerade geöffneten landet.
+
+### Behoben
+- **convert: /api/contacts/convert ohne Ratenlimit** (Härtung Welle 2, Paket w2-klein, kleiner
+  Fund nebenbei): diese Route parst eine hochgeladene Excel-/CSV-Datei (bis 20 MB, echte
+  CPU-Arbeit) und war die einzige Konvertierungsroute ohne `uploadLimit` — vermutlich älter als
+  der A7-Audit-Umbau (Ressourcen absichern) und dabei nicht mit angefasst. Jetzt wie
+  `/api/upload` gedrosselt (30/Minute je Nutzer).
 
 ## [v2026.09] — 2026-09-24
 

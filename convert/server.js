@@ -379,7 +379,12 @@ const uploadContacts = multer({
 });
 const CONTACTS_EXT = ["csv", "xlsx", "xls", "xlsm"];
 
-app.post("/api/contacts/convert", uploadContacts.single("file"), async (req, res) => {
+// Härtung Welle 2 (kleiner Fund nebenbei): diese Route parst eine hochgeladene Excel-Datei (bis
+// 20 MB, echte CPU-Arbeit, kein reiner Durchreich-Upload) und hatte als einzige Konvertierungsroute
+// in dieser Datei gar kein Ratenlimit — uploadLimit (derselbe Topf wie /api/upload) fehlte einfach,
+// vermutlich weil diese Route älter ist als der A7-Audit-Umbau (Zeile ~580 unten) und dabei nicht
+// mit angefasst wurde. requireDiskSpace bleibt bewusst aus: die Route läuft komplett im Speicher.
+app.post("/api/contacts/convert", uploadLimit, uploadContacts.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Keine Datei erhalten" });
   const ext = path.extname(req.file.originalname).slice(1).toLowerCase();
   if (!CONTACTS_EXT.includes(ext)) {

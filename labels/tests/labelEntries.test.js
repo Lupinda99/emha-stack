@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { buildEntries, buildTextEntries, buildCableEntries, MAX_ENTRIES } = require("../lib/labelEntries");
+const { buildEntries, buildTextEntries, buildCableEntries, MAX_ENTRIES, displayValue } = require("../lib/labelEntries");
 
 test("text type requires a title, subtitle optional", () => {
   const out = buildEntries("text", [{ title: "Switch-01", subtitle: "Serverraum" }, { title: "" }]);
@@ -156,4 +156,21 @@ test("buildCableEntries meldet totalRows/skipped genauso wie buildEntries", () =
   assert.equal(out.length, 1);
   assert.equal(out.totalRows, 2);
   assert.equal(out.skipped, 1);
+});
+
+// Druckprotokoll (lib/printLog.js, S4/A7 "Druckprotokoll je Kunde"): displayValue liest die
+// Kurzkennung anhand der FORM des aufgelösten Eintrags, nicht anhand eines Typnamens.
+test("displayValue: QR-Typen liefern title, Text-Typen die erste Zeile, Kabel das label", () => {
+  const [qr] = buildEntries("asset", [{ inventarnummer: "INV-1", bezeichnung: "Laptop" }]);
+  assert.equal(displayValue(qr), "Laptop");
+  const [text] = buildTextEntries("device", [{ hostname: "srv-01", ip: "10.0.0.1" }]);
+  assert.equal(displayValue(text), "srv-01");
+  const [cable] = buildCableEntries([{ von: "SW1/P1", nach: "Dose 12" }]);
+  assert.equal(displayValue(cable), "SW1/P1 -> Dose 12");
+});
+
+test("displayValue: leerer/unbekannter Eintrag liefert einen leeren String, nie einen Fehler", () => {
+  assert.equal(displayValue(null), "");
+  assert.equal(displayValue(undefined), "");
+  assert.equal(displayValue({}), "");
 });
