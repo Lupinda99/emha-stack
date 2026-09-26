@@ -12,6 +12,7 @@ const http = require("http");
 process.env.EMERGENCY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "emergency-tiefe-"));
 process.env.INTERNAL_SECRET = "test";
 process.env.CUSTOMERS_INTERNAL_SECRET = "console-secret";
+process.env.EMERGENCY_INCIDENT_SECRET = "incident-secret";
 process.env.PORTAL_API_SECRET = "portal-api-secret";
 process.env.PORTAL_CONTEXT_SECRET = "portal-context-secret";
 
@@ -26,7 +27,7 @@ const fakeRunbooks = http.createServer((req, res) => {
     if (req.headers["x-internal-auth"] !== "console-secret") return res.writeHead(404).end("{}");
     if (req.url === "/api/internal/exercise-templates") return res.end(JSON.stringify({ templates: [{ id: 7, name: "Notfallübung Ransomware" }] }));
     if (req.url === "/api/internal/exercise-runs") return res.writeHead(201).end(JSON.stringify({ runId: 55, url: "https://runbooks.example/#/runs/55", status: "offen", progress: 0 }));
-    if (req.url === "/api/internal/runs/55/summary") return res.end(JSON.stringify({ id: 55, status: "erledigt", progress: 100, url: "https://runbooks.example/#/runs/55" }));
+    if (req.url === "/api/internal/runs/55/summary?customer=" + encodeURIComponent(CENTRAL_A)) return res.end(JSON.stringify({ id: 55, status: "erledigt", progress: 100, url: "https://runbooks.example/#/runs/55" }));
     res.writeHead(404).end("{}");
   });
 });
@@ -45,6 +46,8 @@ const STAFF = {
   "X-Authentik-Groups": "admins|tool-emergency",
 };
 const CONSOLE = { "X-Internal-Auth": "console-secret" };
+// Review: eigenes Geheimnis nur doku ↔ emergency; wer handelt, steht im Kopf X-Doku-Actor.
+const DOKU = { "X-Internal-Auth": "incident-secret", "X-Doku-Actor": encodeURIComponent("Max Technik") };
 
 async function call(method, urlPath, { body, headers = STAFF } = {}) {
   const res = await fetch(base + urlPath, { method, headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
@@ -197,11 +200,12 @@ test("doku-Schnittstelle: Vorfall anmelden, Fristen-Uhr, Kenntnisnahme ändern, 
   const pathA = `/api/internal/customers/${CENTRAL_A}/incidents/doku/41`;
   assert.equal((await call("POST", pathA, { headers: { "X-Internal-Auth": "falsch" }, body: { openedAt: Date.now() } })).status, 404);
   assert.equal((await call("GET", pathA, { headers: STAFF })).status, 404, "App-Geheimnis öffnet den Weg nicht");
-  assert.equal((await call("POST", `/api/internal/customers/unbekannt/incidents/doku/41`, { headers: CONSOLE, body: { openedAt: Date.now() } })).status, 404);
-  assert.equal((await call("POST", `/api/internal/customers/${CENTRAL_A}/incidents/fremd/41`, { headers: CONSOLE, body: { openedAt: Date.now() } })).status, 404);
-  assert.equal((await call("GET", pathA, { headers: CONSOLE })).status, 404, "noch nicht angemeldet");
+  assert.equal((await call("POST", pathA, { headers: CONSOLE, body: { openedAt: Date.now() } })).status, 404, "CUSTOMERS_INTERNAL_SECRET öffnet den Weg nicht mehr");
+  assert.equal((await call("POST", `/api/internal/customers/unbekannt/incidents/doku/41`, { headers: DOKU, body: { openedAt: Date.now() } })).status, 404);
+  assert.equal((await call("POST", `/api/internal/customers/${CENTRAL_A}/incidents/fremd/41`, { headers: DOKU, body: { openedAt: Date.now() } })).status, 404);
+  assert.equal((await call("GET", pathA, { headers: DOKU })).status, 404, "noch nicht angemeldet");
   const opened = Date.now() - 2 * 3600 * 1000;
-  const reg = await call("POST", pathA, { headers: CONSOLE, body: { title: "Vorfall #41: PC-07", url: "https://doku.example/#/rmm/vorfaelle/41", openedAt: opened, actor: "Max Technik" } });
+  const reg = await call("POST", pathA, { headers: DOKU, body: { title: "Vorfall #41: PC-07", url: "https://doku.example/#/rmm/vorfaelle/41", openedAt: opened, actor: "Max Technik" } });
   assert.equal(reg.status, 201);
   assert.equal(reg.data.incident.awareAt, opened);
   assert.match(reg.data.disclaimer, /keine Rechtsberatung/);
@@ -211,38 +215,39 @@ test("doku-Schnittstelle: Vorfall anmelden, Fristen-Uhr, Kenntnisnahme ändern, 
   assert.ok(!keys.includes("bank"), "Bank ist deaktiviert");
   assert.equal(reg.data.clock.rows.find((r) => r.key === "insurance").dueAt, opened + 48 * 3600 * 1000);
   // Zweites Anmelden ist idempotent.
-  assert.equal((await call("POST", pathA, { headers: CONSOLE, body: { openedAt: Date.now() } })).status, 200);
+  assert.equal((await call("POST", pathA, { headers: DOKU, body: { openedAt: Date.now() } })).status, 200);
   // Andere Kundenkennung sieht den Vorfall nicht.
-  assert.equal((await call("GET", `/api/internal/customers/${CENTRAL_B}/incidents/doku/41`, { headers: CONSOLE })).status, 404);
-  assert.equal((await call("POST", `/api/internal/customers/${CENTRAL_B}/incidents/doku/41`, { headers: CONSOLE, body: { openedAt: Date.now() } })).status, 409);
+  assert.equal((await call("GET", `/api/internal/customers/${CENTRAL_B}/incidents/doku/41`, { headers: DOKU })).status, 404);
+  assert.equal((await call("POST", `/api/internal/customers/${CENTRAL_B}/incidents/doku/41`, { headers: DOKU, body: { openedAt: Date.now() } })).status, 409);
 
-  const future = await call("PUT", pathA, { headers: CONSOLE, body: { awareAt: Date.now() + 3 * 86400000 } });
+  const future = await call("PUT", pathA, { headers: DOKU, body: { awareAt: Date.now() + 3 * 86400000 } });
   assert.equal(future.status, 400, "Kenntnisnahme nicht in der Zukunft");
   const aware = opened - 20 * 3600 * 1000;
-  const upd = await call("PUT", pathA, { headers: CONSOLE, body: { awareAt: new Date(aware).toISOString(), personalData: "ja", significant: "ja", actor: "Max Technik" } });
+  const upd = await call("PUT", pathA, { headers: DOKU, body: { awareAt: new Date(aware).toISOString(), personalData: "ja", significant: "ja", actor: "Gefälscht" } });
   assert.equal(upd.status, 200);
   assert.equal(upd.data.incident.awareAt, aware);
-  assert.equal(upd.data.incident.awareSetBy, "Max Technik");
+  assert.equal(upd.data.incident.awareSetBy, "über doku: Max Technik", "Name nur aus dem geprüften Kopf, gekennzeichnet");
   const early = upd.data.clock.rows.find((r) => r.key === "nis2_early");
   assert.equal(early.state, "offen");
   assert.ok(early.remainingMs < 3 * 3600 * 1000);
 
-  const noRecipient = await call("POST", `${pathA}/notifications`, { headers: CONSOLE, body: { dutyKey: "nis2_early", reportedAt: Date.now() } });
+  const noRecipient = await call("POST", `${pathA}/notifications`, { headers: DOKU, body: { dutyKey: "nis2_early", reportedAt: Date.now() } });
   assert.equal(noRecipient.status, 400);
-  const noReason = await call("POST", `${pathA}/notifications`, { headers: CONSOLE, body: { dutyKey: "dsgvo34", outcome: "nicht_erforderlich", reportedAt: Date.now() } });
+  const noReason = await call("POST", `${pathA}/notifications`, { headers: DOKU, body: { dutyKey: "dsgvo34", outcome: "nicht_erforderlich", reportedAt: Date.now() } });
   assert.equal(noReason.status, 400, "„nicht erforderlich“ nur mit Begründung");
-  assert.equal((await call("POST", `${pathA}/notifications`, { headers: CONSOLE, body: { dutyKey: "gibtsnicht", recipient: "x", reportedAt: Date.now() } })).status, 400);
+  assert.equal((await call("POST", `${pathA}/notifications`, { headers: DOKU, body: { dutyKey: "gibtsnicht", recipient: "x", reportedAt: Date.now() } })).status, 400);
   const logged = await call("POST", `${pathA}/notifications`, {
-    headers: CONSOLE,
+    headers: DOKU,
     body: { dutyKey: "nis2_early", recipient: "BSI", channel: "BSI-Meldeportal", reference: "BSI-2026-0815", reportedAt: Date.now(), actor: "Max Technik" },
   });
   assert.equal(logged.status, 201);
   assert.equal(logged.data.clock.rows.find((r) => r.key === "nis2_early").state, "gemeldet");
   assert.equal(logged.data.log[0].reference, "BSI-2026-0815");
-  assert.equal(logged.data.log[0].createdBy, "Max Technik");
+  assert.equal(logged.data.log[0].createdBy, "über doku: Max Technik");
+  assert.equal(logged.data.log[0].reportedBy, "Max Technik");
   assert.equal(logged.data.log[0].dutyLabel, "Frühe Erstmeldung an das BSI");
   const rev = (await call("GET", `/api/customers/${idA}/revisions`)).data.revisions[0];
-  assert.equal(rev.actor, "Max Technik");
+  assert.equal(rev.actor, "über doku: Max Technik");
   assert.match(rev.summary, /gemeldet an BSI .*Az\. BSI-2026-0815/);
 });
 
@@ -257,6 +262,14 @@ test("Attention: Meldefristen (kind frist, dueAt) und Übung (kind pruefung); er
   assert.equal(dsgvo.object.url, "https://doku.example/#/rmm/vorfaelle/41");
   const dsgvo34 = frist.find((i) => i.id.endsWith("-dsgvo34"));
   assert.equal(dsgvo34, undefined, "Art. 34 bei „ja“ (Risiko offen) ist eine Prüffrage ohne Frist, kein Eintrag");
+  // Review: kein festes 45-Tage-Fenster — ein alter Vorfall mit offener Frist bleibt in „Heute“.
+  const old = Date.now() - 90 * 86400000;
+  const oldId = Number(db.prepare("INSERT INTO incidents (customer_id, source, source_ref, title, url, opened_at, aware_at, personal_data, significant, created_at) VALUES (?, 'manuell', 'alt-1', 'Alter Vorfall', '', ?, ?, 'ja', 'nein', ?)").run(idA, old, old, old).lastInsertRowid);
+  const withOld = (await call("GET", "/api/internal/attention", { headers: CONSOLE })).data.items;
+  assert.equal(withOld.find((i) => i.id === `emergency:meldefrist-${oldId}-dsgvo33`).severity, "critical");
+  db.prepare("INSERT INTO incident_notifications (incident_id, duty_key, outcome, recipient, reported_at, created_at) VALUES (?, 'dsgvo33', 'gemeldet', 'LfDI', ?, ?)").run(oldId, old + 3600000, Date.now());
+  const afterLog = (await call("GET", "/api/internal/attention", { headers: CONSOLE })).data.items;
+  assert.equal(afterLog.some((i) => i.id === `emergency:meldefrist-${oldId}-dsgvo33`), false, "gemeldet → weg");
   // Beta hat Szenarien → Übungseintrag ohne Frist (nie geübt, nichts geplant).
   await call("POST", `/api/customers/${idB}/scenarios/from-template`, { body: {} });
   const r2 = await call("GET", "/api/internal/attention", { headers: CONSOLE });

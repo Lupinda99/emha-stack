@@ -174,7 +174,8 @@ Fachlich eine sachliche Orientierung, **keine Rechtsberatung**; der Hinweis (`li
 - **Meldepflicht-Matrix** (`notification_duties`, Standard in `lib/duties.js`): DSGVO Art. 33
   (72 h ab Kenntnis, Aufsichtsbehörde), Art. 34 (Betroffene unverzüglich bei hohem Risiko), § 32
   BSIG (Erstmeldung 24 h, Meldung 72 h, Abschlussmeldung einen Monat nach der Meldung), Versicherung
-  (Frist aus der Einstufung), optional ZAC/Strafanzeige und Hausbank. Ohne eigene Zeilen gilt der
+  (Frist aus der Einstufung), optional ZAC/Strafanzeige und Hausbank. Das BSI-Meldeportal setzt die
+  Registrierung der Einrichtung nach § 33 BSIG voraus (Hinweis in der Matrix). Ohne eigene Zeilen gilt der
   Standard; „Standard übernehmen“ legt ihn je Kunde an (idempotent), danach anpassbar, deaktivierbar,
   eigene Pflichten möglich. NIS2-Pflichten entfallen bei „nicht betroffen“ und werden ohne
   Einstufung vorsichtshalber mit „prüfen“ geführt; die Versicherungspflicht nur mit hinterlegter
@@ -192,11 +193,15 @@ Fachlich eine sachliche Orientierung, **keine Rechtsberatung**; der Hinweis (`li
     `GET/PUT /api/rmm/incidents/:id/duties`, `POST …/duties/notifications`; lesen `rmm.view`,
     ändern `rmm.incident`, auch nach Abschluss). Interne Routen hier:
     `POST/GET/PUT /api/internal/customers/:centralId/incidents/doku/:ref` und
-    `POST …/notifications`, Auth `CUSTOMERS_INTERNAL_SECRET` (404 statt 403, Vorfall eines anderen
-    Kunden 404 bzw. 409 beim Anmelden). `actor` ist der Name aus doku.
+    `POST …/notifications`, Auth **`EMERGENCY_INCIDENT_SECRET`** (eigenes Geheimnis nur doku ↔ emergency,
+    timing-sicher, leer = aus; 404 statt 403, Vorfall eines anderen Kunden 404 bzw. 409 beim Anmelden).
+    Wer gehandelt hat, kommt nur aus dem Kopf `X-Doku-Actor` des geprüften doku-Wegs und steht im
+    Protokoll als „über doku: <Name>“ (ein Body-Feld `actor` zählt nicht).
   - **Manuell**: Vorfälle ohne RMM-Gerät im Reiter Meldepflichten („Vorfall erfassen …“, Quelle
     `manuell`), dieselbe Fristen-Uhr im Dialog.
-  - **Attention**: offene Fristen der letzten 45 Tage als `kind: "frist"` mit `dueAt` (Frist bzw.
+  - **Attention**: offene Fristen als `kind: "frist"` — ohne festes Zeitfenster, solange eine Frist
+    offen ist (auch die NIS2-Abschlussmeldung einen Monat nach der Meldung); erledigt erst mit
+    Protokolleintrag oder Einschätzung „nein“; mit `dueAt` (Frist bzw.
     Kenntnisnahme bei „unverzüglich“), `critical` bei überfällig oder < 12 h, sonst `warning`;
     `actions`: Vorfall öffnen, Notfallhandbuch. Erscheint in „Heute“ und der Glocke.
 - **Alarmierungsstufen** Störung / Notfall / Krise (`alarm_levels`, `alarm_chain`,
@@ -219,7 +224,8 @@ Fachlich eine sachliche Orientierung, **keine Rechtsberatung**; der Hinweis (`li
   trägt (`runbooks/lib/exercise-api.js`: `GET /api/internal/exercise-templates`,
   `POST /api/internal/exercise-runs`, `GET /api/internal/runs/:id/summary`, Quelle `emergency`,
   Rückverweis im Feld „Verknüpftes Ticket“). Der Stand wird beim Laden der Übungen nachgezogen
-  (höchstens einmal je Minute, 2,5 s Zeitlimit, Fehler still). Das Ergebnis trägt man in emergency ein.
+  (höchstens einmal je Minute, 2,5 s Zeitlimit, Fehler still; runbooks liefert den Stand nur mit
+  passender Kundenkennung). Das Ergebnis trägt man in emergency ein.
 - **Freigabe, PDF, Portal**: Der Freigabe-Snapshot enthält Einstufung, Matrix, Alarmierung, Prozesse
   und die letzten 20 Übungen; das PDF hat die Kapitel „Alarmierung und Eskalation“, „Meldepflichten
   und Fristen“, „Geschäftsprozesse“ (vor den Systemen) und „Übungen und Tests“. Fassungen von vor
@@ -286,6 +292,7 @@ Keine. Einzig `/healthz` (Docker-Healthcheck, nur im Container-Netz) antwortet o
 | `CUSTOMERS_URL` | optional | Basis-URL des Kundenstamms, Vorgabe `http://customers:3000` |
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich UND für die doku-Übernahme (dasselbe Geheimnis, doku prüft seine `/api/internal/customers/*`-Routen ebenso dagegen); leer = beides aus, emergency läuft rein lokal weiter (siehe „Zweck“) |
 | `DOKU_URL` | optional | Basis-URL von doku für die Fakten-Übernahme, Vorgabe `http://doku:3000` (Docker-Dienstname, wie bei `CUSTOMERS_URL`) |
+| `EMERGENCY_INCIDENT_SECRET` | optional | Nur doku ↔ emergency: Vorfall-Modus → Fristen-Uhr und Meldeprotokoll. Leer = Anbindung aus. Muss in doku denselben Wert haben |
 | `RUNBOOKS_URL` | optional | Basis-URL von runbooks für Übungen als Durchlauf, Vorgabe `http://runbooks:3000`; Auth über `CUSTOMERS_INTERNAL_SECRET` (kein neues Geheimnis) |
 
 Kein E-Mail-Versand, keine externen Dienste außer optional dem Kundenstamm und doku (Fakten-

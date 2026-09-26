@@ -56,9 +56,6 @@ const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `https://emergency.${DOM
 // Monatliche Sammelmail „Notfallhandbücher fällig“ (Ereignis in settings, Vorgabe aus).
 const REMINDER_EVENT = "emergency.review_due";
 const REMINDER_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
-// Meldefristen eines Vorfalls enden spätestens mit der NIS2-Abschlussmeldung (Kenntnis + 72 h +
-// 1 Monat). Danach fragt die Console-Liste den Vorfall nicht mehr ab.
-const INCIDENT_ATTENTION_WINDOW_MS = 45 * 24 * 60 * 60 * 1000;
 const RUNBOOKS_URL = process.env.RUNBOOKS_URL || "http://runbooks:3000";
 
 function headerUtf8(req, name) {
@@ -312,7 +309,10 @@ function createApp() {
 
   function dutyAttentionItems(c, data, customer, handbookUrl, now) {
     const out = [];
-    for (const inc of incQ.recentForCustomer.all(c.id, now - INCIDENT_ATTENTION_WINDOW_MS)) {
+    // Review: kein festes Zeitfenster — ein Vorfall bleibt, solange eine Frist offen ist (z. B. die
+    // NIS2-Abschlussmeldung einen Monat nach der Meldung). Erledigt ist eine Pflicht erst mit
+    // Protokolleintrag („gemeldet“ oder begründet „nicht erforderlich“) oder Einschätzung „nein“.
+    for (const inc of incQ.forCustomer.all(c.id)) {
       const clock = duties.dutyClock({ incident: inc, duties: data.duties, notifications: incQ.notifications.all(inc.id), profile: data.profile, now });
       const incUrl = inc.url || handbookUrl;
       for (const r of clock.rows) {
@@ -422,13 +422,23 @@ function createApp() {
 
   // --- Vorfall-Modus in doku ↔ Meldepflichten (emergency-tiefe E4) ----------------------------------
   // doku meldet einen geöffneten Vorfall an (POST), zeigt Fristen-Uhr und Meldeprotokoll (GET) und
-  // schreibt Kenntnisnahme/Einschätzung (PUT) und Meldungen (POST …/notifications). Auth wie oben
-  // (CUSTOMERS_INTERNAL_SECRET, 404 statt 403). Der Kunde kommt aus der zentralen Kennung im Pfad;
-  // ein Vorfall eines anderen Kunden ist über fremde Kennungen nicht erreichbar (404). `actor` ist
-  // der Name aus doku (dort angemeldet und mit rmm.incident berechtigt) — steht im Protokoll.
+  // schreibt Kenntnisnahme/Einschätzung (PUT) und Meldungen (POST …/notifications). Review: EIGENES
+  // Geheimnis EMERGENCY_INCIDENT_SECRET, das nur doku und emergency kennen (nicht das breite
+  // CUSTOMERS_INTERNAL_SECRET); leer = Anbindung aus, jede Form von „nicht erlaubt“ ist 404. Der Kunde
+  // kommt aus der zentralen Kennung im Pfad; ein Vorfall eines anderen Kunden ist über fremde
+  // Kennungen nicht erreichbar (404). Wer gehandelt hat, schickt doku im Kopf X-Doku-Actor (dort
+  // angemeldet und mit rmm.incident geprüft); emergency übernimmt ihn nur über den geprüften doku-Weg
+  // und kennzeichnet ihn im Protokoll als „über doku: <Name>“ — ein Body-Feld zählt nicht.
+  const EMERGENCY_INCIDENT_SECRET = process.env.EMERGENCY_INCIDENT_SECRET || "";
+  function incidentAuthOk(req) {
+    if (!EMERGENCY_INCIDENT_SECRET) return false;
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(EMERGENCY_INCIDENT_SECRET);
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
   const internalJson = express.json({ limit: "32kb" });
   function internalCustomer(req, res) {
-    if (!customersAuthOk(req)) {
+    if (!incidentAuthOk(req)) {
       res.status(404).json({ error: "Nicht gefunden" });
       return null;
     }
@@ -439,9 +449,16 @@ function createApp() {
     }
     return row;
   }
+  // → { name, label }: name = Person aus doku (Vorgabe für „gemeldet von“), label fürs Protokoll.
   function internalActor(req) {
-    const a = String((req.body && req.body.actor) || "").trim().slice(0, 120);
-    return a || "doku";
+    let name = "";
+    try {
+      name = decodeURIComponent(req.header("X-Doku-Actor") || "");
+    } catch {
+      name = "";
+    }
+    name = name.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 100);
+    return { name, label: name ? `über doku: ${name}` : "über doku" };
   }
   const SOURCES = ["doku"];
   function internalIncident(req, res, customer) {
@@ -471,8 +488,8 @@ function createApp() {
     }
     const actor = internalActor(req);
     const inc = write(() => {
-      const info = incQ.insert.run(customer.id, req.params.source, req.params.ref, v.value.title, v.value.url, v.value.opened_at, v.value.opened_at, actor, Date.now(), actor);
-      logRevision(customer.id, null, `Vorfall angemeldet: ${v.value.title || req.params.ref} — Meldefristen laufen ab ${fmtStamp(v.value.opened_at)}`, { entity: "incident", entityId: Number(info.lastInsertRowid) }, actor);
+      const info = incQ.insert.run(customer.id, req.params.source, req.params.ref, v.value.title, v.value.url, v.value.opened_at, v.value.opened_at, actor.label, Date.now(), actor.label);
+      logRevision(customer.id, null, `Vorfall angemeldet: ${v.value.title || req.params.ref} — Meldefristen laufen ab ${fmtStamp(v.value.opened_at)}`, { entity: "incident", entityId: Number(info.lastInsertRowid) }, actor.label);
       return incQ.byIdOnly.get(Number(info.lastInsertRowid));
     });
     res.status(201).json(incidentView(inc, customer));
@@ -493,7 +510,7 @@ function createApp() {
     if (!inc) return;
     const v = validateIncidentUpdate(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    const updated = updateIncident(inc, v.value, null, internalActor(req));
+    const updated = updateIncident(inc, v.value, null, internalActor(req).label);
     res.json(incidentView(updated, customer));
   });
 
@@ -503,7 +520,7 @@ function createApp() {
     const inc = internalIncident(req, res, customer);
     if (!inc) return;
     const actor = internalActor(req);
-    const r = addNotification(inc, req.body, null, actor);
+    const r = addNotification(inc, req.body, null, actor.label, actor.name);
     if (r.error) return res.status(400).json({ error: r.error });
     res.status(201).json(incidentView(incQ.byIdOnly.get(inc.id), customer));
   });
@@ -815,7 +832,7 @@ function createApp() {
     byIdOnly: db.prepare("SELECT * FROM incidents WHERE id = ?"),
     byId: db.prepare("SELECT * FROM incidents WHERE id = ? AND customer_id = ?"),
     list: db.prepare("SELECT * FROM incidents WHERE customer_id = ? ORDER BY aware_at DESC, id DESC LIMIT 100"),
-    recentForCustomer: db.prepare("SELECT * FROM incidents WHERE customer_id = ? AND aware_at > ? ORDER BY aware_at"),
+    forCustomer: db.prepare("SELECT * FROM incidents WHERE customer_id = ? ORDER BY aware_at DESC LIMIT 500"),
     insert: db.prepare(
       `INSERT INTO incidents (customer_id, source, source_ref, title, url, opened_at, aware_at, aware_set_by, created_at, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -893,7 +910,8 @@ function createApp() {
       return incQ.byIdOnly.get(inc.id);
     });
   }
-  function addNotification(inc, body, req, actorOverride = null) {
+  // personName: Vorgabe für „gemeldet von“ (ohne Kennzeichnung), actorOverride fürs Protokoll.
+  function addNotification(inc, body, req, actorOverride = null, personName = null) {
     const data = content.load(inc.customer_id);
     const keys = duties.effectiveDuties(data.duties).map((d) => d.key);
     const v = validateNotification(body, keys);
@@ -901,7 +919,7 @@ function createApp() {
     const actor = actorOverride || actorOf(req);
     const n = v.value;
     write(() => {
-      const info = incQ.insertNotification.run(inc.id, n.duty_key, n.outcome, n.recipient, n.channel, n.reference, n.note, n.reported_at, n.reported_by || actor, Date.now(), actor);
+      const info = incQ.insertNotification.run(inc.id, n.duty_key, n.outcome, n.recipient, n.channel, n.reference, n.note, n.reported_at, n.reported_by || personName || actor, Date.now(), actor);
       const label = (duties.effectiveDuties(data.duties).find((d) => d.key === n.duty_key) || {}).label || n.duty_key;
       logRevision(
         inc.customer_id, req,
@@ -1552,13 +1570,13 @@ function createApp() {
 
   // Stand verknüpfter runbooks-Durchläufe nachziehen (höchstens einmal je Minute, kurzes Zeitlimit,
   // Fehler still — die Liste darf nie auf runbooks warten).
-  async function refreshRuns(rows) {
-    if (!runbooks.enabled) return;
+  async function refreshRuns(rows, centralId) {
+    if (!runbooks.enabled || !centralId) return;
     const now = Date.now();
     const stale = rows.filter((e) => e.run_id && !RUN_FINAL.includes(e.run_status) && (!e.run_checked_at || now - e.run_checked_at > RUN_REFRESH_MS));
     await Promise.allSettled(
       stale.slice(0, 10).map(async (e) => {
-        const s = await runbooks.runSummary(e.run_id);
+        const s = await runbooks.runSummary(e.run_id, centralId);
         if (!s) {
           exerciseQ.runState.run("nicht_gefunden", null, now, e.id);
           return;
@@ -1568,7 +1586,7 @@ function createApp() {
     );
   }
   async function exercisesPayload(customer) {
-    await refreshRuns(content.load(customer.id).exercises);
+    await refreshRuns(content.load(customer.id).exercises, customer.central_id);
     const d = content.load(customer.id);
     return {
       exercises: d.exercises,

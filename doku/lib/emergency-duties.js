@@ -1,8 +1,10 @@
 // Meldepflichten zum Vorfall-Modus (Tiefe-Runde emergency-tiefe, Audit S3 E4): Fristen-Uhr und
 // Meldeprotokoll liegen in emergency (dort stehen Einstufung, Meldepflicht-Matrix und Kontakte des
 // Kunden); doku zeigt sie im Vorfall und schreibt Kenntnisnahme, Einschätzung und Meldungen durch.
-// Transport: interne Routen von emergency hinter CUSTOMERS_INTERNAL_SECRET (dasselbe Geheimnis wie
-// „Aus doku übernehmen“ und der Geräteakte-Rückverweis, kein neues).
+// Transport: interne Routen von emergency hinter EMERGENCY_INCIDENT_SECRET — ein eigenes Geheimnis,
+// das nur doku und emergency kennen (Review: nicht das breite CUSTOMERS_INTERNAL_SECRET). Leer =
+// Anbindung aus. Wer gehandelt hat, geht als Kopf X-Doku-Actor mit (URL-kodiert); emergency
+// kennzeichnet ihn im Protokoll als „über doku: <Name>“.
 //
 //   POST/GET/PUT {EMERGENCY_URL}/api/internal/customers/:centralId/incidents/doku/:id
 //   POST         …/notifications
@@ -21,16 +23,16 @@ class EmergencyUnavailableError extends Error {
   }
 }
 
-function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://emergency:3000", secret = process.env.CUSTOMERS_INTERNAL_SECRET || "", fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://emergency:3000", secret = process.env.EMERGENCY_INCIDENT_SECRET || "", fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const enabled = !!(baseUrl && secret);
   const pathOf = (centralId, incidentId) => `/api/internal/customers/${encodeURIComponent(centralId)}/incidents/doku/${encodeURIComponent(incidentId)}`;
 
-  async function call(method, path, body) {
+  async function call(method, path, body, actor = "") {
     let res;
     try {
       res = await fetchImpl(`${String(baseUrl).replace(/\/+$/, "")}${path}`, {
         method,
-        headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+        headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", "X-Doku-Actor": encodeURIComponent(String(actor || "").slice(0, 100)), accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -67,8 +69,7 @@ function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://eme
           title: incident.title || "",
           url: incident.url || "",
           openedAt: new Date(incident.openedAt).getTime(),
-          actor: actor || "",
-        });
+        }, actor);
         return r.status < 300 ? r.data : null;
       } catch {
         return null;
@@ -85,19 +86,18 @@ function createDutiesClient({ baseUrl = process.env.EMERGENCY_URL || "http://eme
           title: incident.title || "",
           url: incident.url || "",
           openedAt: new Date(incident.openedAt).getTime(),
-          actor: actor || "",
-        });
+        }, actor);
         if (reg.status === 404) return { available: false, reason: "Kunde im Notfallhandbuch nicht bekannt." };
         r = reg;
       }
       if (r.status === 404) return { available: false, reason: "Kunde im Notfallhandbuch nicht bekannt." };
       return { available: true, ...unwrap(r) };
     },
-    async update(centralId, incidentId, body) {
-      return { available: true, ...unwrap(await call("PUT", pathOf(centralId, incidentId), body)) };
+    async update(centralId, incidentId, body, actor) {
+      return { available: true, ...unwrap(await call("PUT", pathOf(centralId, incidentId), body, actor)) };
     },
-    async log(centralId, incidentId, body) {
-      return { available: true, ...unwrap(await call("POST", `${pathOf(centralId, incidentId)}/notifications`, body)) };
+    async log(centralId, incidentId, body, actor) {
+      return { available: true, ...unwrap(await call("POST", `${pathOf(centralId, incidentId)}/notifications`, body, actor)) };
     },
   };
 }

@@ -65,8 +65,10 @@ function register(app, { express, db, secret, internalAuthOk, getQ, createRun, r
     if (!internalAuthOk(req, secret)) return res.status(404).end();
     const id = Number(req.params.id);
     const row = Number.isInteger(id) && id > 0 ? getQ().runById.get(id) : null;
-    // Kunde im Papierkorb: wie überall sonst nicht sichtbar.
-    if (!row || (row.customer_id != null && !row.customer_active)) return res.status(404).json({ error: "Nicht gefunden" });
+    // Review: nur mit passender Kundenkennung (?customer=) — emergency sieht so nie den Durchlauf
+    // eines anderen Kunden, auch nicht mit geratener ID. Kunde im Papierkorb: nicht sichtbar.
+    const centralId = String(req.query.customer || "").trim();
+    if (!row || !centralId || row.customer_central_id !== centralId || !row.customer_active) return res.status(404).json({ error: "Nicht gefunden" });
     const d = runDetail(id);
     res.json({ id, title: d.title, status: d.status, progress: percentOf(d.progress), progressLabel: d.progress && d.progress.label ? d.progress.label : "", url: runUrl(id, row.customer_central_id) });
   });

@@ -54,8 +54,9 @@ function createRunbooksClient({ baseUrl, secret, fetchImpl = globalThis.fetch, t
     },
     // Stand eines Durchlaufs; null, wenn es ihn nicht (mehr) gibt. Kurzes Zeitlimit — die Übungsliste
     // darf nie auf runbooks warten.
-    async runSummary(runId, { timeout = 2500 } = {}) {
-      const r = await call("GET", `/api/internal/runs/${encodeURIComponent(runId)}/summary`, null, { timeout });
+    // Review: mit Kundenkennung — runbooks liefert nur Durchläufe genau dieses Kunden.
+    async runSummary(runId, customerCentralId, { timeout = 2500 } = {}) {
+      const r = await call("GET", `/api/internal/runs/${encodeURIComponent(runId)}/summary?customer=${encodeURIComponent(customerCentralId || "")}`, null, { timeout });
       return r.notFound ? null : r.data;
     },
   };

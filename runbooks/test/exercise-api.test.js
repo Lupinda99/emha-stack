@@ -67,9 +67,11 @@ test("Durchlauf anlegen: Übungsvorlage, aktiver Kunde, Quelle emergency, Link z
   assert.equal(row.created_by, "Tina");
   assert.equal(new Date(row.due_at).toISOString().slice(0, 10), "2099-01-15");
 
-  const s = await internal("GET", `/api/internal/runs/${r.data.runId}/summary`);
+  assert.equal((await internal("GET", `/api/internal/runs/${r.data.runId}/summary`)).status, 404, "ohne Kundenkennung");
+  assert.equal((await internal("GET", `/api/internal/runs/${r.data.runId}/summary?customer=central-trash`)).status, 404, "fremder Kunde");
+  const s = await internal("GET", `/api/internal/runs/${r.data.runId}/summary?customer=central-ex`);
   assert.equal(s.status, 200);
   assert.deepEqual([s.data.status, s.data.progress], ["offen", 0]);
-  assert.equal((await internal("GET", `/api/internal/runs/${r.data.runId}/summary`, undefined, "")).status, 404);
+  assert.equal((await internal("GET", `/api/internal/runs/${r.data.runId}/summary?customer=central-ex`, undefined, "")).status, 404);
   assert.equal((await internal("GET", "/api/internal/runs/999999/summary")).status, 404);
 });

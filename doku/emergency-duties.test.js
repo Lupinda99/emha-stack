@@ -2,7 +2,7 @@
 // und die doku-Routen /api/rmm/incidents/:id/duties* — ohne Datenbank (Attrappen-Pool) und ohne
 // emergency (Attrappen-fetch bzw. eingesetzter Client).
 "use strict";
-const { test, before, after } = require("node:test");
+const { test, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { createDutiesClient, EmergencyUnavailableError } = require("./lib/emergency-duties");
 
@@ -10,7 +10,7 @@ function fakeFetch(handler) {
   const calls = [];
   const impl = async (url, opts) => {
     const body = opts.body ? JSON.parse(opts.body) : null;
-    calls.push({ url, method: opts.method, auth: opts.headers["X-Internal-Auth"], body });
+    calls.push({ url, method: opts.method, auth: opts.headers["X-Internal-Auth"], actor: decodeURIComponent(opts.headers["X-Doku-Actor"] || ""), body });
     const r = await handler({ url, method: opts.method, body });
     if (r === "down") throw new Error("ECONNREFUSED");
     return { status: r.status, json: async () => r.data };
@@ -37,7 +37,8 @@ test("Client: Anmelden schickt Öffnungszeit in ms und wirft nie", async () => {
   assert.equal(f.calls[0].url, "http://emergency:3000/api/internal/customers/c1/incidents/doku/41");
   assert.equal(f.calls[0].auth, "s");
   assert.equal(f.calls[0].body.openedAt, Date.parse(INC.openedAt));
-  assert.equal(f.calls[0].body.actor, "Anna");
+  assert.equal(f.calls[0].actor, "Anna", "Name im Kopf, nicht im Body");
+  assert.equal(f.calls[0].body.actor, undefined);
   const down = createDutiesClient({ baseUrl: "http://emergency:3000", secret: "s", fetchImpl: fakeFetch(() => "down").impl });
   assert.equal(await down.register("c1", INC), null);
 });
@@ -66,7 +67,9 @@ test("Client: unbekannter Vorfall wird nachgemeldet; unbekannter Kunde ist „ni
 });
 
 // --- Routen mit Attrappen ----------------------------------------------------------------------
-const express = require("express");
+// Ohne node_modules (ci.sh: nacktes node:24-alpine) werden die Routen-Tests übersprungen; die
+// Client-Tests oben laufen immer. express wird erst im Test geladen (Muster console-api.test.js).
+const hasExpress = (() => { try { require.resolve("express"); return true; } catch { return false; } })();
 let server;
 let base;
 const audit = [];
@@ -86,19 +89,25 @@ const view = (extra = {}) => ({ incident: { awareAt: Date.parse("2026-09-26T06:0
 const fakeClient = {
   async register() { return null; },
   async load(centralId, ref, actor) { clientCalls.push({ fn: "load", centralId, ref, actor }); return { available: true, ...view() }; },
-  async update(centralId, id, body) {
-    clientCalls.push({ fn: "update", centralId, id, body });
+  async update(centralId, id, body, actor) {
+    clientCalls.push({ fn: "update", centralId, id, body, actor });
     if (clientMode === "down") throw new EmergencyUnavailableError();
     return { available: true, ...view() };
   },
-  async log(centralId, id, body) {
-    clientCalls.push({ fn: "log", centralId, id, body });
+  async log(centralId, id, body, actor) {
+    clientCalls.push({ fn: "log", centralId, id, body, actor });
     if (clientMode === "invalid") { const e = new Error("Gemeldet an erforderlich"); e.status = 400; throw e; }
     return { available: true, ...view() };
   },
 };
 
-before(async () => {
+let started = null;
+function start() {
+  if (!started) started = startServer();
+  return started;
+}
+async function startServer() {
+  const express = require("express");
   const app = express();
   app.use(express.json());
   require("./incident-routes").register(app, {
@@ -112,15 +121,16 @@ before(async () => {
   app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
   await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
   base = `http://127.0.0.1:${server.address().port}`;
-});
-after(() => new Promise((r) => server.close(r)));
+}
+after(() => (server ? new Promise((r) => server.close(r)) : null));
 
 const http = async (method, url, body, headers = {}) => {
+  await start();
   const res = await fetch(base + url, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, data: await res.json().catch(() => null) };
 };
 
-test("GET …/duties: rmm.view genügt; Kundenkennung und Vorfall-Link gehen an emergency; may = rmm.incident", async () => {
+test("GET …/duties: rmm.view genügt; Kundenkennung und Vorfall-Link gehen an emergency; may = rmm.incident", { skip: !hasExpress }, async () => {
   assert.equal((await http("GET", "/api/rmm/incidents/41/duties", undefined, { "x-deny": "rmm.view" })).status, 403);
   assert.equal((await http("GET", "/api/rmm/incidents/99/duties")).status, 404);
   const r = await http("GET", "/api/rmm/incidents/41/duties", undefined, { "x-deny": "rmm.incident" });
@@ -132,13 +142,13 @@ test("GET …/duties: rmm.view genügt; Kundenkennung und Vorfall-Link gehen an 
   assert.match(call.ref.title, /PC-07/);
 });
 
-test("PUT …/duties: nur mit rmm.incident, auch nach Abschluss; Zeitleiste und Audit; emergency weg → 503", async () => {
+test("PUT …/duties: nur mit rmm.incident, auch nach Abschluss; Zeitleiste und Audit; emergency weg → 503", { skip: !hasExpress }, async () => {
   assert.equal((await http("PUT", "/api/rmm/incidents/41/duties", { personalData: "ja" }, { "x-deny": "rmm.incident" })).status, 403);
   const r = await http("PUT", "/api/rmm/incidents/41/duties", { personalData: "ja", awareAt: "2026-09-26T06:00:00Z", fremd: "x" });
   assert.equal(r.status, 200, "Vorfall ist abgeschlossen — Meldefristen laufen trotzdem weiter");
-  const sent = clientCalls.filter((c) => c.fn === "update").pop().body;
-  assert.deepEqual(Object.keys(sent).sort(), ["actor", "awareAt", "personalData"], "nur erlaubte Felder, Name aus doku");
-  assert.equal(sent.actor, "anna@example.com");
+  const sent = clientCalls.filter((c) => c.fn === "update").pop();
+  assert.deepEqual(Object.keys(sent.body).sort(), ["awareAt", "personalData"], "nur erlaubte Felder");
+  assert.equal(sent.actor, "anna@example.com", "Name aus der doku-Anmeldung");
   assert.equal(events.at(-1).title, "Meldepflichten: Einschätzung");
   assert.match(events.at(-1).detail, /personenbezogene Daten: ja/);
   assert.equal(audit.at(-1).action, "incident-duties-assessed");
@@ -147,7 +157,7 @@ test("PUT …/duties: nur mit rmm.incident, auch nach Abschluss; Zeitleiste und 
   clientMode = "ok";
 });
 
-test("POST …/duties/notifications: Meldung protokolliert, Fehler von emergency als 400 weitergereicht", async () => {
+test("POST …/duties/notifications: Meldung protokolliert, Fehler von emergency als 400 weitergereicht", { skip: !hasExpress }, async () => {
   const ok = await http("POST", "/api/rmm/incidents/41/duties/notifications", { dutyKey: "dsgvo33", recipient: "LfDI BW", reference: "AZ-7", reportedAt: Date.now() });
   assert.equal(ok.status, 201);
   assert.equal(events.at(-1).title, "Meldung protokolliert");

@@ -18,7 +18,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   - **Fristen-Uhr und Meldeprotokoll im Vorfall-Modus** von doku (Karte „Meldepflichten und
     Fristen“: Kenntnisnahme änderbar, Einschätzung, Restzeit je Meldung, „Protokollieren …“ mit
     Empfänger, Zeitpunkt, Aktenzeichen oder begründet „nicht erforderlich“); Vorfälle ohne Gerät
-    direkt im Notfallhandbuch. Fristen in „Heute“ und der Glocke (`kind: frist`, `dueAt`).
+    direkt im Notfallhandbuch. Fristen in „Heute“ und der Glocke (`kind: frist`, `dueAt`), solange
+    eine Frist offen ist. **Neues Geheimnis `EMERGENCY_INCIDENT_SECRET`** (nur doku + emergency, in
+    `.env` ergänzen; leer = Anbindung aus); Einträge aus doku stehen als „über doku: <Name>“ im Protokoll.
   - **Alarmierungsstufen** Störung/Notfall/Krise mit Kriterien, „Wer ruft aus“ und
     Alarmierungskette aus den Kontakten; im PDF und im Kundenportal.
   - **Geschäftsprozesse (BIA light)** mit MTPD, RTO-/RPO-Ziel, Schadensstufen, Notbetrieb und

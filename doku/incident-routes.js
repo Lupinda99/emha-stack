@@ -486,11 +486,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const inc = await loadIncident(intId(req.params.id));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     const b = req.body || {};
-    const body = { actor: currentUser(req) };
+    const body = {};
     for (const k of ["awareAt", "personalData", "significant"]) if (k in b) body[k] = b[k];
     let data;
     try {
-      data = await dutiesClient.update(inc.central_id, inc.id, body);
+      data = await dutiesClient.update(inc.central_id, inc.id, body, currentUser(req));
     } catch (err) {
       return dutiesError(res, err);
     }
@@ -509,11 +509,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const inc = await loadIncident(intId(req.params.id));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     const b = req.body || {};
-    const body = { actor: currentUser(req) };
+    const body = {};
     for (const k of ["dutyKey", "outcome", "recipient", "channel", "reference", "note", "reportedAt", "reportedBy"]) if (k in b) body[k] = b[k];
     let data;
     try {
-      data = await dutiesClient.log(inc.central_id, inc.id, body);
+      data = await dutiesClient.log(inc.central_id, inc.id, body, currentUser(req));
     } catch (err) {
       return dutiesError(res, err);
     }

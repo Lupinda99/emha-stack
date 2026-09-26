@@ -102,8 +102,8 @@ const STANDARD_DUTIES = [
     deadline_hours: 24,
     deadline_rule: "",
     trigger: "significant",
-    channel: "BSI-Meldeportal",
-    notes: "Spätestens 24 Stunden nach Kenntnis eines erheblichen Sicherheitsvorfalls, mit Angabe, ob ein rechtswidriger oder böswilliger Eingriff vermutet wird und ob grenzüberschreitende Auswirkungen möglich sind.",
+    channel: "BSI-Meldeportal (setzt die Registrierung nach § 33 BSIG voraus)",
+    notes: "Spätestens 24 Stunden nach Kenntnis eines erheblichen Sicherheitsvorfalls, mit Angabe, ob ein rechtswidriger oder böswilliger Eingriff vermutet wird und ob grenzüberschreitende Auswirkungen möglich sind. Das BSI-Meldeportal setzt voraus, dass die Einrichtung nach § 33 BSIG beim BSI registriert ist — die Registrierung vorab erledigen, nicht erst im Vorfall.",
   },
   {
     key: "nis2_report",
@@ -113,7 +113,7 @@ const STANDARD_DUTIES = [
     deadline_hours: 72,
     deadline_rule: "",
     trigger: "significant",
-    channel: "BSI-Meldeportal",
+    channel: "BSI-Meldeportal (setzt die Registrierung nach § 33 BSIG voraus)",
     notes: "Spätestens 72 Stunden nach Kenntnis: Bestätigung oder Aktualisierung der Erstmeldung, erste Bewertung (Schweregrad, Auswirkungen, Kompromittierungsindikatoren).",
   },
   {
@@ -124,7 +124,7 @@ const STANDARD_DUTIES = [
     deadline_hours: null,
     deadline_rule: "month_after_report",
     trigger: "significant",
-    channel: "BSI-Meldeportal",
+    channel: "BSI-Meldeportal (setzt die Registrierung nach § 33 BSIG voraus)",
     notes: "Spätestens einen Monat nach der Meldung: ausführliche Beschreibung, Art der Bedrohung bzw. Ursache, getroffene Abhilfemaßnahmen, ggf. grenzüberschreitende Auswirkungen. Dauert der Vorfall noch an, stattdessen eine Fortschrittsmeldung.",
   },
   {

@@ -417,7 +417,8 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   gibt es einen Hinweis im Dialog und in der Antwort (`notes`), die übrigen Schritte laufen.
 - **Meldepflichten und Fristen** (Tiefe-Runde emergency-tiefe, E4; `lib/emergency-duties.js`): beim
   Öffnen meldet doku den Vorfall im Hintergrund beim Notfallhandbuch an (Kenntnisnahme = Öffnen,
-  `EMERGENCY_URL`, `CUSTOMERS_INTERNAL_SECRET`, kein neues Geheimnis). Die Vorfallseite zeigt die
+  `EMERGENCY_URL`, eigenes Geheimnis `EMERGENCY_INCIDENT_SECRET`, leer = aus; der angemeldete Name
+  geht im Kopf `X-Doku-Actor` mit und steht in emergency als „über doku: <Name>“). Die Vorfallseite zeigt die
   Karte „Meldepflichten und Fristen“: Einstufung des Kunden, Einschätzung (personenbezogene Daten,
   erheblicher Vorfall), Fristen-Uhr je Meldung und Meldeprotokoll. Routen `GET/PUT
   /api/rmm/incidents/:id/duties`, `POST …/duties/notifications` (lesen `rmm.view`, ändern
