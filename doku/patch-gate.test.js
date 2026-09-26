@@ -172,3 +172,45 @@ test("Richtlinie patchGateHours: nur Server, Vorgabe 24 Stunden", () => {
   assert.ok(!def.agent, "geht nicht an den Agenten");
   assert.equal(policies.agentView({ ...policies.effectivePolicy([]).values }).patchGateHours, undefined);
 });
+
+// --- Re-Audit R1, N5/N6 ---------------------------------------------------------------------------
+test("N6: Wartung neutralisiert nur das Alarm-Kriterium — gesunde Geräte bleiben im Nenner", () => {
+  const maint = [{ from: ago(200), to: ago(-60) }];
+  const rows = [
+    { agent_id: 1, status: "failed", at: ago(120), last_contact: ago(1), maintenance: maint },   // gescheitert zählt weiter
+    { agent_id: 2, status: "failed", at: ago(120), last_contact: ago(1) },
+    ...Array.from({ length: 20 }, (_, i) => ({ agent_id: 10 + i, status: "installed", at: ago(120), last_contact: ago(1), maintenance: maint,
+      alert_times: i < 3 ? [ago(60)] : [] })),
+  ];
+  const s = patches.gateStats(rows, now);
+  assert.deepEqual([s.considered, s.bad, s.alerts, s.unknown], [22, 2, 0, 0], "2 von 22, Alarme in Wartung zählen nicht");
+  assert.equal(patches.gateTripped(s), false);
+  // Ohne Wartung zählen dieselben Alarme: 5 von 22.
+  const plain = patches.gateStats(rows.map((r) => ({ ...r, maintenance: [] })), now);
+  assert.deepEqual([plain.considered, plain.bad, plain.alerts], [22, 5, 3]);
+  assert.equal(patches.gateTripped(plain), true);
+  // Offline eines Servers in Wartung zählt weiter.
+  const srv = patches.gateStats([{ agent_id: 1, status: "installed", at: ago(120), last_contact: ago(115), always_on: true, maintenance: maint }], now);
+  assert.equal(srv.offline, 1);
+  // Ein Fenster, das VOR der Installation endete, neutralisiert nichts.
+  const before = patches.gateStats([{ agent_id: 1, status: "installed", at: ago(120), last_contact: ago(1), alert_times: [ago(60)], maintenance: [{ from: ago(300), to: ago(200) }] }], now);
+  assert.equal(before.alerts, 1);
+});
+
+test("N5: Offline zählt erst ab „wir hören wieder zu“; stiller Standort: kurz nach der Installation auffällig, sonst unbekannt", () => {
+  const row = { agent_id: 1, status: "installed", at: ago(175), last_contact: ago(170), always_on: true };
+  assert.equal(patches.gateStats([row], now).offline, 1, "ohne Schutz: offline");
+  const since = patches.gateStats([{ ...row, offline_guard: { since: ago(20) } }], now);
+  assert.deepEqual([since.offline, since.considered, since.unknown], [0, 1, 0], "erst 20 min zugehört");
+  assert.equal(patches.gateStats([{ ...row, offline_guard: { since: ago(40) } }], now).offline, 1, "nach 40 min zählt es wieder");
+  // Standort verstummte 5 min nach der Installation: Patch-Verdacht.
+  const suspect = patches.gateStats([{ ...row, offline_guard: { hold: "site", siteKey: "1:0", siteSince: ago(170) } }], now);
+  assert.deepEqual([suspect.offline, suspect.considered, suspect.bad, suspect.unknown], [1, 1, 1, 0]);
+  // Standort verstummte 5 h nach der Installation (Strom): unbekannt.
+  const late = { agent_id: 2, status: "installed", at: ago(600), last_contact: ago(290), always_on: true, offline_guard: { hold: "site", siteKey: "1:0", siteSince: ago(295) } };
+  const power = patches.gateStats([late], now);
+  assert.deepEqual([power.offline, power.considered, power.unknown], [0, 0, 1]);
+  assert.match(patches.gateText({ ...power, bad: 0 }), /\(1 ohne Urteil: Standort still\)/);
+  // Gescheitert bleibt gescheitert, auch bei stillem Standort.
+  assert.equal(patches.gateStats([{ ...late, status: "failed", at: ago(600) }], now).bad, 1);
+});

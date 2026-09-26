@@ -99,26 +99,47 @@ const GATE = { windowHours: 48, offlineMinutes: 30, maxPercent: 10, minDevices: 
 const REPORTED_AFTER_MS = 15 * 60000;
 
 // rows: je Gerät, auf dem das Update zuletzt installiert wurde oder scheiterte:
-//   { agent_id, status, at (Installations- bzw. Versuchszeit), last_contact, always_on, alert_times: [Date] }
+//   { agent_id, status, at (Installations- bzw. Versuchszeit), last_contact, always_on, alert_times: [Date],
+//     maintenance: [{from, to}] (Wartungsfenster), offline_guard (intakeGuard.guardFor: {hold} | {since} | null) }
 // since: nur Installationen danach zählen (nach dem Aufheben eines Tor-Halts).
+//
+// Fehlalarm-Schutz (Re-Audit R1, N5/N6):
+//   - Offline zählt frühestens ab offline_guard.since (ab da hören wir wieder zu).
+//   - Standort still (offline_guard.hold 'site'): verstummte der Standort binnen SITE_SUSPECT_MS
+//     nach der Installation, ist das ein Patch-Verdacht → auffällig („offline"). Sonst (Strom,
+//     Leitung lange danach) „unbekannt": weder gesund noch auffällig, nicht im Nenner.
+//   - Wartung: im Fenster öffnet sich kein gewöhnlicher Alarm. Für ein Gerät, dessen
+//     Beobachtungszeit ein Wartungsfenster berührt, entfällt deshalb nur das Alarm-Kriterium;
+//     gescheitert/offline zählen weiter, und gesund bleibt es im Nenner.
+const SITE_SUSPECT_MS = 4 * 3600000;
+
 function gateStats(rows, now = new Date(), { opts = GATE, since = null } = {}) {
   const from = now.getTime() - opts.windowHours * 3600000;
   const lift = since ? new Date(since).getTime() : -Infinity;
-  const out = { considered: 0, bad: 0, failed: 0, offline: 0, alerts: 0, devices: [] };
+  const out = { considered: 0, bad: 0, failed: 0, offline: 0, alerts: 0, unknown: 0, devices: [] };
   for (const r of rows || []) {
     const at = r.at ? new Date(r.at).getTime() : null;
     if (at === null || at < from || at <= lift) continue;
-    out.considered++;
     const reasons = [];
     if (r.status === "failed") reasons.push("failed");
+    const guard = r.offline_guard || null;
     const contact = r.last_contact ? new Date(r.last_contact).getTime() : null;
-    const silent = contact !== null && now.getTime() - contact > opts.offlineMinutes * 60000;
+    const quietFrom = contact !== null && guard && guard.since ? Math.max(contact, new Date(guard.since).getTime()) : contact;
+    const silent = contact !== null && !(guard && guard.hold) && now.getTime() - quietFrom > opts.offlineMinutes * 60000;
     // Offline erst NACH der Installation (war es vorher schon weg, hat es mit dem Update nichts zu tun)
     // und entweder ein Gerät, das immer an sein soll, oder eins, das sich seitdem nie gemeldet hat.
     const neverSince = contact !== null && contact < at + REPORTED_AFTER_MS;
     if (silent && contact >= at - 10 * 60000 && (r.always_on || neverSince)) reasons.push("offline");
-    if ((r.alert_times || []).some((t) => { const x = new Date(t).getTime(); return x > at && x <= at + opts.windowHours * 3600000; })) reasons.push("alerts");
-    if (!reasons.length) continue;
+    const siteSince = guard && guard.hold === "site" && guard.siteSince ? new Date(guard.siteSince).getTime() : null;
+    if (siteSince !== null && siteSince >= at && siteSince - at <= SITE_SUSPECT_MS && !reasons.includes("offline")) reasons.push("offline");
+    const inMaintenance = (r.maintenance || []).some((w) => new Date(w.from).getTime() < now.getTime() && new Date(w.to).getTime() > at);
+    if (!inMaintenance && (r.alert_times || []).some((t) => { const x = new Date(t).getTime(); return x > at && x <= at + opts.windowHours * 3600000; })) reasons.push("alerts");
+    if (!reasons.length) {
+      if (guard && guard.hold) out.unknown++;
+      else out.considered++;
+      continue;
+    }
+    out.considered++;
     out.bad++;
     for (const k of reasons) out[k]++;
     out.devices.push({ agentId: r.agent_id, reasons });
@@ -135,7 +156,8 @@ function gateText(stats) {
   if (stats.failed) parts.push(`${stats.failed} Installation${stats.failed === 1 ? "" : "en"} gescheitert`);
   if (stats.offline) parts.push(`${stats.offline} Gerät${stats.offline === 1 ? "" : "e"} danach offline`);
   if (stats.alerts) parts.push(`${stats.alerts} mit neuem Fehler-Alarm`);
-  return `${stats.bad} von ${stats.considered} Geräten auffällig nach der Installation: ${parts.join(", ")}`;
+  const unknown = stats.unknown ? ` (${stats.unknown} ohne Urteil: Standort still)` : "";
+  return `${stats.bad} von ${stats.considered} Geräten auffällig nach der Installation: ${parts.join(", ")}${unknown}`;
 }
 
 // ringInfo: Map ring → { devices, firstInstalledAt } für EIN Update bei EINEM Kunden.

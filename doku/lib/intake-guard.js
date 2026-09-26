@@ -234,7 +234,7 @@ function sitesAssessed(state, { now = new Date(), opts = {} } = {}) {
 
 // Schutz für EIN Gerät, wie ihn checks.verdict() für agent_offline_minutes (und rmm-monitor für
 // veraltete SNMP-Ergebnisse) braucht:
-//   { hold: "gap" | "grace" | "site", siteKey? }  → nicht urteilen (kein Öffnen, kein Schließen)
+//   { hold: "gap" | "grace" | "site", siteKey?, siteSince? }  → nicht urteilen (kein Öffnen, kein Schließen)
 //   { since: Date }                               → Offline-Zeit frühestens ab since zählen
 //   null                                          → nichts zu beachten
 function guardFor(state, dev, { now = new Date(), opts = {} } = {}) {
@@ -244,8 +244,22 @@ function guardFor(state, dev, { now = new Date(), opts = {} } = {}) {
   const cands = [ms(state.listeningSince), ms(state.siteRecoveredAt.get(k))].filter((x) => x !== null);
   const since = cands.length ? Math.max(...cands) : null;
   if (since !== null && now.getTime() - since < o.startupGraceMs) return { hold: "grace" };
-  if (state.siteOffline.has(k)) return { hold: "site", siteKey: k };
+  if (state.siteOffline.has(k)) return { hold: "site", siteKey: k, siteSince: state.siteOffline.get(k).since || null };
   return since !== null ? { since: new Date(since) } : null;
+}
+
+// Darf ein kundenübergreifendes Urteil über „wer ist still" fallen (Gesundheits-Tor der
+// Patch-Engine, Re-Audit R1 N5)? Rückgabe: Grund, warum nicht, oder null.
+//   "startup" — der Check-Lauf hat die Lage seit dem Prozessstart noch nicht bewertet (ein
+//               Wiederanlauf wäre noch gar nicht erkannt)
+//   "gap"     — Agent-Eingang gestört
+//   "grace"   — Schonfrist nach Wiederanlauf oder Ende einer Eingangslücke
+function judgeHold(state, { now = new Date(), opts = {} } = {}) {
+  const o = { ...DEFAULTS, ...opts };
+  if (!state.startupChecked) return "startup";
+  if (state.gap) return "gap";
+  if (state.listeningSince && now.getTime() - state.listeningSince.getTime() < o.startupGraceMs) return "grace";
+  return null;
 }
 
 // Für Oberfläche und /api/rmm/overview.
@@ -265,4 +279,4 @@ function status(state, { now = new Date(), opts = {} } = {}) {
   };
 }
 
-module.exports = { DEFAULTS, SERVER_ROLES, stampOf, siteKey, createState, noteStartup, assess, sitesAssessed, guardFor, status };
+module.exports = { DEFAULTS, SERVER_ROLES, stampOf, siteKey, createState, noteStartup, assess, sitesAssessed, guardFor, judgeHold, status };

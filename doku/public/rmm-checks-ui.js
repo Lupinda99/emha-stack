@@ -7,6 +7,8 @@
 "use strict";
 
 let ckState = null;
+// Wie checks.ALWAYS_REPORT_TYPES (Server): neue Checks dieser Arten melden auch in der Wartung.
+const CK_ALWAYS_REPORT_TYPES = new Set(["defender_off", "firewall_off"]);
 
 function ckParamText(meta, c) {
   const def = meta.types[c.type];
@@ -61,7 +63,7 @@ async function renderRmmChecks() {
           <td data-label="Gilt für">${ckScopeText(meta, c)}${c.scope_broken ? ` ${rmmStatusBadge("warn", "Bezug gelöscht — trifft nichts")}` : ""}</td>
           <td data-label="Trifft" class="num">${c.matches} ${c.matches === 1 ? "Gerät" : "Geräte"}${c.override_count ? `<div class="muted" style="font-size:var(--fs-xs);">${c.override_count} ${c.override_count === 1 ? "Ausnahme" : "Ausnahmen"}</div>` : ""}</td>
           <td data-label="Behebung">${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : `<span class="muted">—</span>`}</td>
-          <td data-label="Ticket">${c.create_ticket ? `<span class="status-ok">✓ bei Alarm</span>` : `<span class="muted">– aus</span>`}</td>
+          <td data-label="Ticket">${c.create_ticket ? `<span class="status-ok">✓ bei Alarm</span>` : `<span class="muted">– aus</span>`}${c.ignore_maintenance ? `<div class="muted" style="font-size:var(--fs-xs);">meldet auch in Wartung</div>` : ""}</td>
           <td data-label="Offen" class="num">${c.open_alerts ? `<a href="#/rmm/alarme?q=${encodeURIComponent(c.name)}">${c.open_alerts}</a>` : ""}</td>
           <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm" data-ck-edit="${c.id}">Bearbeiten</button>
@@ -199,6 +201,8 @@ async function ckRenderForm(c) {
       </fieldset>
       <div id="ck-rem">${ckRemediationHtml(c ? c.remediation : null, cust)}</div>
       <label class="switch-line"><input type="checkbox" role="switch" id="ck-ticket"${c && c.create_ticket ? " checked" : ""}> Bei Alarm ein Ticket im Service Desk anlegen</label>
+      <label class="switch-line"><input type="checkbox" role="switch" id="ck-maint" aria-describedby="ck-maint-hint"${(c ? c.ignore_maintenance : CK_ALWAYS_REPORT_TYPES.has(type)) ? " checked" : ""}> Auch im Wartungsfenster melden</label>
+      <p class="hint" id="ck-maint-hint" style="margin:0;">Für Sicherheits- und Backup-Prüfungen: Alarm und Benachrichtigung auch während einer Wartung. Eine automatische Behebung startet in der Wartung trotzdem nicht.</p>
       <p class="field-error" id="ck-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">${ckState.editing ? "Speichern" : "Check anlegen"}</button>
@@ -226,6 +230,8 @@ async function ckRenderForm(c) {
     if (rt) rt.addEventListener("change", () => form.querySelectorAll("[data-rem-for]").forEach((el) => (el.hidden = el.dataset.remFor !== rt.value)));
   };
   typeSel.addEventListener("change", () => {
+    // Neue Checks der Art Defender aus / Firewall aus melden standardmäßig auch in der Wartung.
+    if (!c && CK_ALWAYS_REPORT_TYPES.has(typeSel.value)) form.querySelector("#ck-maint").checked = true;
     form.querySelector("#ck-params").innerHTML = ckParamFieldsHtml(typeSel.value, types[typeSel.value].example || {}, custSel.value);
     applySnmp();
   });
@@ -312,6 +318,7 @@ async function ckSubmit(e) {
     scope_role: snmp ? "" : form.querySelector("#ck-role").value,
     scope_group_id: snmp ? null : form.querySelector("#ck-group").value || null,
     scope_location_id: snmp ? null : form.querySelector("#ck-loc").value || null,
+    ignore_maintenance: !!form.querySelector("#ck-maint")?.checked,
   };
   const rem = ckCollectRemediation(form);
   const editing = ckState.editing;

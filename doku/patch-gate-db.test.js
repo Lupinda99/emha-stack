@@ -241,4 +241,210 @@ if (!enabled) {
     const out = await patchEngine.evaluateGates(db.pool, { now });
     assert.equal(out.held, 0);
   });
+
+  // --- Re-Audit R1: N7 (hängendes „wird installiert"), N5 (Eingangslücke), N6 (Wartung) ---------
+  const rmmMonitor = require("./rmm-monitor");
+  const intakeGuard = require("./lib/intake-guard");
+  const patchRow = async (agentId, updateId) => (await q(
+    `SELECT status, attempts, last_result, last_attempt_at FROM rmm_device_patches WHERE agent_id = $1 AND update_id = $2`, [agentId, updateId])).rows[0];
+  const approve = (updateId) => q(
+    `INSERT INTO rmm_patch_approvals (update_id, customer_id, decision, decided_by, decided_at) VALUES ($1, NULL, 'approved', 'anna', now() - interval '10 days')`, [updateId]);
+  const nextWindow = (a) => q(`UPDATE rmm_agents SET last_patch_install_at = now() - interval '1 day' WHERE id = $1`, [a.id]);
+
+  test("N7 Zeitreihe: verpasstes Fenster → ausstehend, nächstes Fenster installiert wieder; ohne Ergebnis → gescheitert", async () => {
+    const W = "77777777-2222-3333-4444-555555555555";
+    const c = await customer("Kunde Notebook", { patchRing: 0 });
+    const laptop = await agent(c);
+    await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, first_seen_at) VALUES ($1, $2, 'Notebook-Update', '5077777', 'detected', now() - interval '10 days')`, [laptop.id, W]);
+    await approve(W);
+
+    // Fenster 1: eingereiht, das Notebook ist aus → Befehl läuft ab (expireStaleCommands).
+    await patchEngine.tick(db.pool, { now });
+    let cmds = await installsFor(laptop.id);
+    assert.equal(cmds.length, 1);
+    assert.deepEqual({ ...(await patchRow(laptop.id, W)), last_result: undefined, last_attempt_at: undefined },
+      { status: "installing", attempts: 1, last_result: undefined, last_attempt_at: undefined });
+    await q(`UPDATE rmm_commands SET expires_at = now() - interval '1 minute' WHERE id = $1`, [cmds[0].id]);
+    assert.ok((await rmmMonitor.expireStaleCommands(db.pool)) >= 1);
+    // Frisch abgelaufen: noch in der Beruhigungszeit (ein Ergebnis könnte gerade verbucht werden).
+    await patchEngine.tick(db.pool, { now });
+    assert.equal((await patchRow(laptop.id, W)).status, "installing");
+    await q(`UPDATE rmm_commands SET finished_at = now() - interval '5 minutes' WHERE id = $1`, [cmds[0].id]);
+    const t2 = await patchEngine.tick(db.pool, { now });
+    assert.ok(t2.released >= 1);
+    let row = await patchRow(laptop.id, W);
+    assert.equal(row.status, "detected", "wieder ausstehend statt für immer „wird installiert“");
+    assert.equal(row.attempts, 0, "ein verpasstes Fenster ist kein Versuch");
+    assert.match(row.last_result, /Wartungsfenster verpasst/);
+    assert.equal((await installsFor(laptop.id)).length, 1, "im selben Fenster nicht noch einmal");
+
+    // Fenster 2: wieder eingereiht. Zugestellt, dann ohne Ergebnis abgelaufen (Agent starb mittendrin).
+    await nextWindow(laptop);
+    await patchEngine.tick(db.pool, { now });
+    cmds = (await installsFor(laptop.id)).filter((x) => x.status === "queued");
+    assert.equal(cmds.length, 1, "nächstes Fenster installiert wieder");
+    assert.equal((await patchRow(laptop.id, W)).status, "installing");
+    await q(`UPDATE rmm_commands SET status = 'expired', delivered_at = now() - interval '2 hours', finished_at = now() - interval '5 minutes' WHERE id = $1`, [cmds[0].id]);
+    await patchEngine.tick(db.pool, { now });
+    row = await patchRow(laptop.id, W);
+    assert.equal(row.status, "failed");
+    assert.equal(row.attempts, 1, "zugestellt und ohne Ergebnis zählt als Versuch");
+    assert.equal(row.last_attempt_at, null, "kein Befund fürs Gesundheits-Tor");
+    assert.match(row.last_result, /ohne Ergebnis abgebrochen/);
+
+    // Fenster 3: storniert vor der Zustellung (Abbrechen, Token-Widerruf …) → ausstehend, Grund.
+    await nextWindow(laptop);
+    await patchEngine.tick(db.pool, { now });
+    cmds = (await installsFor(laptop.id)).filter((x) => x.status === "queued");
+    assert.equal(cmds.length, 1, "gescheitert mit weniger als 3 Versuchen wird wiederholt");
+    await q(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now() - interval '5 minutes' WHERE id = $1`, [cmds[0].id]);
+    const released = await patchEngine.releaseStuckInstalls(db.pool);
+    assert.deepEqual(released.filter((r) => r.agent_id === laptop.id).map((r) => r.why), ["cancelled"]);
+    row = await patchRow(laptop.id, W);
+    assert.equal(row.status, "detected");
+    assert.equal(row.attempts, 1, "der stornierte Versuch zählt nicht");
+    assert.match(row.last_result, /vor der Zustellung abgebrochen/);
+
+    // Offener Befehl: bleibt unangetastet.
+    await nextWindow(laptop);
+    await patchEngine.tick(db.pool, { now });
+    assert.deepEqual((await patchEngine.releaseStuckInstalls(db.pool)).filter((r) => r.agent_id === laptop.id), []);
+    assert.equal((await patchRow(laptop.id, W)).status, "installing");
+  });
+
+  test("Migration 046: Altbestand „installing“ ohne Befehl, Hilfe-Alarme, Sicherheits-Checks — zweimal ausführbar", async () => {
+    const { applyMigration } = require("./test-db");
+    const old = await freshDb({ upto: "045" });
+    try {
+      const oq = (sql, p) => old.pool.query(sql, p);
+      const c = (await oq(`INSERT INTO customers (name) VALUES ('Alt GmbH') RETURNING id`)).rows[0].id;
+      const d = (await oq(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'PC-ALT') RETURNING id`, [c])).rows[0].id;
+      const mk = async (h, dev) => (await oq(`INSERT INTO rmm_agents (customer_id, hostname, credential_hash, status, general_device_id) VALUES ($1, $2, $3, 'active', $4) RETURNING id`, [c, h, `alt-${h}`, dev])).rows[0].id;
+      const stuck = await mk("ALT-1", d);
+      const busy = await mk("ALT-2", null);
+      await oq(`INSERT INTO rmm_device_patches (agent_id, update_id, title, status, attempts) VALUES ($1, 'u-1', 'x', 'installing', 2), ($2, 'u-1', 'x', 'installing', 1)`, [stuck, busy]);
+      await oq(`INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, status) VALUES ($1, $2, 'PATCH_INSTALL', '{"updateIds":["u-1"]}', 't', now() + interval '1 hour', 'queued')`, [c, busy]);
+      await oq(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity) VALUES ($1, $2, 'PC-ALT', 'Hilfe angefordert von Max', 'warning'), ($1, $2, 'PC-ALT', 'CPU hoch', 'warning')`, [c, d]);
+      await oq(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, template_key)
+                VALUES ($1, 'Defender', 'eventlog_match', '{}', 'critical', 1, 'sec-defender-threat'), ($1, 'Server Defender', 'defender_off', '{}', 'error', 2, 'srv-defender'),
+                       ($1, 'Platte', 'disk_free_percent', '{}', 'error', 2, 'srv-disk-10'), ($1, 'Backup', 'script_check', '{}', 'error', 2, 'bak-last-success')`, [c]);
+      await applyMigration(old.pool, "046");
+      await applyMigration(old.pool, "046");
+      const p = (await oq(`SELECT agent_id, status, attempts, last_result FROM rmm_device_patches ORDER BY agent_id`)).rows;
+      assert.deepEqual(p.map((r) => [r.status, r.attempts]), [["detected", 1], ["installing", 1]], "nur ohne offenen Befehl, Versuch zurück");
+      assert.match(p[0].last_result, /nächsten Wartungsfenster/);
+      const kinds = (await oq(`SELECT title, kind FROM rmm_alerts ORDER BY id`)).rows.map((r) => r.kind);
+      assert.deepEqual(kinds, ["help", ""]);
+      const flags = (await oq(`SELECT template_key, ignore_maintenance FROM rmm_checks WHERE customer_id = $1 ORDER BY id`, [c])).rows;
+      assert.deepEqual(flags.map((f) => f.ignore_maintenance), [true, true, false, true]);
+    } finally {
+      await old.drop();
+    }
+  });
+
+  // Drei Geräte, die sich nach der Installation nie wieder gemeldet haben (wie testring): ohne
+  // Schutz hält das Tor an.
+  async function silentAfterInstall(name, updateId, { n = 3, installedMin = 175, seenMin = 170 } = {}) {
+    const c = await customer(name, { patchRing: 0 });
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const a = await agent(c, { lastSeen: ago(seenMin) });
+      await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, installed_at) VALUES ($1, $2, 'Tor', '5088888', 'installed', $3)`, [a.id, updateId, ago(installedMin)]);
+      out.push(a);
+    }
+    const waiting = await agent(c);
+    await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, status) VALUES ($1, $2, 'Tor', 'detected')`, [waiting.id, updateId]);
+    return { c, agents: out };
+  }
+  const holdsOf = async (updateId) => (await q(`SELECT customer_id, reason FROM rmm_patch_holds WHERE update_id = $1 AND lifted_at IS NULL`, [updateId])).rows;
+  const listening = (sinceMin) => {
+    const st = intakeGuard.createState(ago(24 * 60));
+    st.startupChecked = true;
+    if (sinceMin !== null) st.listeningSince = ago(sinceMin);
+    return st;
+  };
+  const siteSilent = (st, c, sinceMin) => st.siteOffline.set(`${c}:0`,
+    { since: ago(sinceMin), silent: 4, total: 4, servers: 0, members: new Set(), customerId: c, locationId: null });
+
+  test("N5: Gesundheits-Tor urteilt nicht bei gestörtem Eingang, in der Schonfrist, vor der ersten Bewertung; stiller Standort", async () => {
+    const X = "88888888-2222-3333-4444-555555555555";
+    const { c } = await silentAfterInstall("Kunde Eingang", X);
+
+    const fresh = intakeGuard.createState(ago(1));
+    assert.deepEqual(await patchEngine.evaluateGates(db.pool, { now, intakeState: fresh }), { held: 0, skipped: "startup" });
+    const gap = listening(null);
+    gap.gap = { kind: "total", since: ago(10), silent: 50, total: 50, customers: 5 };
+    assert.deepEqual(await patchEngine.evaluateGates(db.pool, { now, intakeState: gap }), { held: 0, skipped: "gap" });
+    assert.deepEqual(await patchEngine.evaluateGates(db.pool, { now, intakeState: listening(1) }), { held: 0, skipped: "grace" });
+    // Wir hören erst seit 20 min wieder zu: „offline" zählt ab dann, nicht ab dem letzten Kontakt.
+    assert.equal((await patchEngine.evaluateGates(db.pool, { now, intakeState: listening(20) })).held, 0);
+    assert.equal((await holdsOf(X)).length, 0);
+
+    // Standort verstummte 5 min nach der Installation: Patch-Verdacht → Halt.
+    const suspect = listening(null);
+    siteSilent(suspect, c, 170);
+    const out = await patchEngine.evaluateGates(db.pool, { now, intakeState: suspect });
+    assert.ok(out.held >= 1);
+    const h = await holdsOf(X);
+    assert.deepEqual(h.map((x) => x.customer_id), [c]);
+    assert.match(h[0].reason, /3 von 3 Geräten auffällig.*3 Geräte danach offline/);
+    // Anderer Kunde, Standort verstummte Stunden nach der Installation (Strom weg): unbekannt, kein Halt, kein Alarm.
+    const Z = "55555555-2222-3333-4444-555555555555";
+    const late = await silentAfterInstall("Kunde Stromausfall", Z, { installedMin: 600, seenMin: 595 });
+    const power = listening(null);
+    siteSilent(power, late.c, 100);
+    await patchEngine.evaluateGates(db.pool, { now, intakeState: power });
+    assert.equal((await holdsOf(Z)).length, 0);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_alerts WHERE kind = 'patch-gate' AND customer_id = $1`, [late.c])).rows[0].n, 0);
+    // Gegenprobe: ohne stillen Standort wären diese Geräte „seit der Installation nie gemeldet".
+    await patchEngine.evaluateGates(db.pool, { now, intakeState: listening(null) });
+    assert.equal((await holdsOf(Z)).length, 1);
+  });
+
+  test("N6: Wartung neutralisiert nur das Alarm-Kriterium — 2 von 22 hält nicht", async () => {
+    const Y = "66666666-2222-3333-4444-555555555555";
+    const c = await customer("Kunde Patchnacht", { patchRing: 0 });
+    for (let i = 0; i < 2; i++) {
+      const a = await agent(c);
+      await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, attempts, last_attempt_at) VALUES ($1, $2, 'Nacht', '5066666', 'failed', 1, $3)`, [a.id, Y, ago(120)]);
+    }
+    const healthy = [];
+    for (let i = 0; i < 20; i++) {
+      const a = await agent(c);
+      healthy.push(a);
+      await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, kb, status, installed_at) VALUES ($1, $2, 'Nacht', '5066666', 'installed', $3)`, [a.id, Y, ago(120)]);
+    }
+    const waiting = await agent(c);
+    await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, status) VALUES ($1, $2, 'Nacht', 'detected')`, [waiting.id, Y]);
+    // Drei „immer melden"-Alarme (z. B. Sicherheit) während der Patchnacht in Wartung.
+    for (const a of healthy.slice(0, 3)) {
+      await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity, opened_at) VALUES ($1, $2, $3, 'Defender aus', 'error', $4)`,
+        [c, a.general_device_id, a.hostname, ago(60)]);
+    }
+    const mw = (await q(`INSERT INTO rmm_maintenance (scope, customer_id, starts_at, ends_at, reason, created_by) VALUES ('customer', $1, $2, now() + interval '2 hours', 'Patchnacht', 't') RETURNING id`, [c, ago(180)])).rows[0].id;
+    await patchEngine.evaluateGates(db.pool, { now });
+    assert.equal((await holdsOf(Y)).length, 0, "2 von 22: gesunde Geräte in Wartung bleiben im Nenner, ihre Alarme zählen nicht");
+    // Gegenprobe: Fenster endete vor der Installation → die Alarme zählen, 5 von 22 hält an.
+    await q(`UPDATE rmm_maintenance SET ends_at = $2 WHERE id = $1`, [mw, ago(150)]);
+    await patchEngine.evaluateGates(db.pool, { now });
+    const h = await holdsOf(Y);
+    assert.equal(h.length, 1);
+    assert.match(h[0].reason, /5 von 22 Geräten auffällig/);
+  });
+
+  test("Check-Flag: PATCH ohne ignore_maintenance lässt den gespeicherten Wert unverändert", async () => {
+    const c = await customer("Kunde Flag", {});
+    const mk = async (body) => (await http("POST", "/api/rmm/checks", { name: "F", params: {}, severity: "error", failure_threshold: 1, customer_id: c, ...body })).body;
+    const on = await mk({ type: "cpu_percent", params: { greaterThan: 90 }, ignore_maintenance: true });
+    const off = await mk({ type: "firewall_off", ignore_maintenance: false });
+    assert.deepEqual([on.ignore_maintenance, off.ignore_maintenance], [true, false]);
+    for (const ck of [on, off]) {
+      const r = await http("PATCH", `/api/rmm/checks/${ck.id}`, { name: "umbenannt", severity: "warning" });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.ignore_maintenance, ck.ignore_maintenance);
+    }
+    const flipped = await http("PATCH", `/api/rmm/checks/${off.id}`, { ignore_maintenance: true });
+    assert.equal(flipped.body.ignore_maintenance, true);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE customer_id = $1`, [c]);
+  });
 }

@@ -44,6 +44,12 @@ function intakeStatus(now = new Date()) {
   return intakeGuard.status(intake.state, { now });
 }
 
+// Der lebende Zustand selbst — für das Gesundheits-Tor der Patch-Engine (Re-Audit R1, N5), das im
+// selben Prozess läuft und dieselbe Lage kennen muss.
+function intakeState() {
+  return intake.state;
+}
+
 // Nur für Tests: Zustand wie nach einem Prozessstart zu diesem Zeitpunkt.
 function resetIntake(processStartedAt = new Date(), preStartLast) {
   intake.state = intakeGuard.createState(processStartedAt);
@@ -345,10 +351,16 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
       // Wartungsmodus (R6): der Zähler läuft weiter (oben geschrieben), aber kein Alarm öffnet sich,
       // nichts eskaliert, keine Behebung. Nach dem Fenster öffnet die nächste neue Fehl-Messung den
       // Alarm (stepCheck: failures >= threshold und kein lebender Alarm).
-      if (inMaintenance.has(target.deviceId) && (step.action === "open" || step.action === "reopen" || step.action === "persist")) {
+      // Ausnahme „immer melden" (Re-Audit R1, N1): Sicherheits- und Backup-Checks öffnen auch im
+      // Fenster — eine zweiwöchige Migration darf die Ransomware-Erkennung nicht blind machen. Nur
+      // Eskalation und automatische Behebung bleiben im Fenster aus.
+      const maint = inMaintenance.has(target.deviceId);
+      const always = maint && checks.alwaysReports(check);
+      if (maint && !always && (step.action === "open" || step.action === "reopen" || step.action === "persist")) {
         if (step.action !== "persist") heldByMaintenance++;
         return;
       }
+      if (always && step.action === "persist") return;
 
       if (step.action === "open" || step.action === "reopen") {
         const res = step.action === "reopen"
@@ -372,7 +384,7 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
             `${check.name} (${check.severity}): ${v.value}${step.action === "reopen" ? " — Unterdrückung abgelaufen, Problem besteht weiter" : ""}`);
           // Kap. 71: Check → Behebung. Ob sie läuft, entscheiden Feature Flag und Richtlinie des
           // Geräts (nach dem COMMIT, in runActions). SNMP-Ziele haben keinen Agenten.
-          if (check.remediation && target.agentId) actions.push({ kind: "remediation", check, dev: target.dev, alertId: res.rows[0].id });
+          if (check.remediation && target.agentId && !maint) actions.push({ kind: "remediation", check, dev: target.dev, alertId: res.rows[0].id });
         }
       } else if (step.action === "persist" && alive && alive.remediation_command_id && alive.status !== "suppressed") {
         // Alarm steht. Hat die Behebung ihr Ergebnis und der Check scheitert zwei Messungen
@@ -628,4 +640,4 @@ async function groupMembers(pool, group, customerId) {
 function invalidateGroupCache() { groupCache.clear(); }
 
 module.exports = { loadSnapshots, runChecks, runRetention, groupMembers, invalidateGroupCache, expireStaleCommands,
-  noteStartup, intakeStatus, resetIntake, intakeAuditText, SITE_ALERT_TITLE };
+  noteStartup, intakeStatus, intakeState, resetIntake, intakeAuditText, SITE_ALERT_TITLE };
