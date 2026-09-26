@@ -207,6 +207,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const ro = readRollout(req.body?.rollout);
     if (ro.error) return res.status(400).json({ error: ro.error });
     const out = await jobEngine.startRun(pool, job, { trigger: "manual", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers, rollout: ro.rollout });
+    if (out.error) return res.status(400).json({ error: out.error });
     res.json({ runId: out.run.id, targets: out.targets });
   });
 
@@ -232,6 +233,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       window_minutes: j.windowMinutes, secret_args: jobEngine.sealJobSecrets(customerId, j.secrets),
     };
     const out = await jobEngine.startRun(pool, job, { trigger: "mass-action", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers, rollout: ro.rollout });
+    if (out.error) return res.status(400).json({ error: out.error });
     res.json({ runId: out.run.id, targets: out.targets });
   });
 
@@ -309,6 +311,10 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const run = id ? (await pool.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [id])).rows[0] : null;
     if (!run) return res.status(404).json({ error: "Lauf nicht gefunden." });
     if (!run.finished_at) return res.status(409).json({ error: "Der Lauf ist noch nicht fertig." });
+    // Doppelklick-Schutz: derselbe Ursprungslauf höchstens einmal je Minute wiederholen.
+    const recent = (await pool.query(
+      `SELECT id FROM rmm_job_runs WHERE retry_of = $1 AND started_at > now() - interval '60 seconds' LIMIT 1`, [id])).rows[0];
+    if (recent) return res.status(409).json({ error: `Dieser Lauf wurde gerade erst wiederholt (Lauf #${recent.id}).`, runId: recent.id });
     for (const s of run.steps) {
       const def = commandState.commandDef(s.type);
       if (!def || !hasPermission(req, def.permission)) return res.status(403).json({ error: `Für den Schritt „${def ? def.label : s.type}" fehlt das Recht.` });
