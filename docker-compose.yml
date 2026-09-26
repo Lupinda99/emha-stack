@@ -1037,6 +1037,9 @@ services:
       EMERGENCY_URL: http://emergency:3000
       RUNBOOKS_URL: http://runbooks:3000
       PUBLIC_BASE_URL: https://portal.${DOMAIN}
+      # Re-Audit R2 (R-P1): Kontakt in /.well-known/security.txt (mailto:… oder https://…);
+      # leer = mailto:security@<DOMAIN>.
+      SECURITY_CONTACT: ${SECURITY_CONTACT:-}
     volumes:
       - portal_data:/data
     networks:
