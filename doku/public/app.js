@@ -825,6 +825,10 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "verwaltung" && parts.length === 1) return dispatchRoute(renderVerwaltungView());
   if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(renderRmmOverview());
   if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(renderRmmChecks());
+  // rmm-worklist-ui.js (Tiefe-Runde R4/R6): Alarm-Arbeitsliste und Wartungsfenster.
+  if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(renderRmmAlarms(query));
+  if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(renderRmmMaintenance(query));
+  if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(renderRmmAgentLifecycle(query));
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
   // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
   if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(renderRmmMonthlyReports());
@@ -1106,6 +1110,9 @@ function dokuStartMoreMenuHtml() {
     { label: "Geräte-Vorlagen", href: "#/vorlagen" },
     { label: "Änderungsverlauf", href: "#/verlauf" },
     { label: "RMM-Monatsberichte", href: "#/rmm/monatsberichte" },
+    { label: "RMM-Alarme", href: "#/rmm/alarme" },
+    { label: "Wartungsfenster", href: "#/rmm/wartung" },
+    { label: "Agent-Lebenszyklus", href: "#/rmm/agenten" },
     { group: "Verwaltung" },
     { label: "Abgleich mit dem Kundenstamm", href: "#/verwaltung/abgleich" },
     { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
@@ -8550,7 +8557,7 @@ async function renderRmmOverview() {
   view.innerHTML = loadingHtml("Lädt RMM-Übersicht...");
   const [o, alerts, flagState] = await Promise.all([
     api("/api/rmm/overview"),
-    api("/api/rmm/alerts?limit=50"),
+    api("/api/rmm/alerts?limit=10"),
     api("/api/rmm/flags").catch(() => null),
   ]);
   setHeaderPath("RMM");
@@ -8566,15 +8573,16 @@ async function renderRmmOverview() {
     <div class="kpi-row">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
       ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, subClass: a.offline ? "is-warn" : "" })}
-      ${kpiTileHtml({ label: "Alerts", value: alertTotal, href: "#/geraete-alle?alarme=1", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
+      ${kpiTileHtml({ label: "Alerts", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
       ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/geraete-alle?neustart=1", sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
       ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm", sub: `${o.groups.length} Gruppen` })}
     </div>
 
     <section class="dash-card">
-      <header class="dash-card-head"><h2>Offene Alerts</h2><span class="muted">${alerts.items.length}${alerts.hasMore ? "+" : ""}</span></header>
+      <header class="dash-card-head"><h2>Offene Alerts</h2><span class="muted">${alerts.total > alerts.items.length ? `die ${alerts.items.length} wichtigsten von ${alerts.total}` : alerts.total}</span></header>
       ${alerts.items.length ? `<ul class="alert-list" id="rmm-alerts">${alerts.items.map((x) => alertRowHtml(x)).join("")}</ul>` : `<p class="muted" style="margin:0;">Nichts offen.</p>`}
+      <p style="margin:var(--space-3) 0 0;"><a href="#/rmm/alarme">Alle Alarme anzeigen</a> · <a href="#/rmm/wartung">Wartungsfenster</a></p>
     </section>
 
     <div class="rmm-grid">
@@ -8583,7 +8591,7 @@ async function renderRmmOverview() {
         ${o.customers.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Kunde</th><th>Agenten</th><th>Offline</th><th>Alerts</th><th>Ohne Gerät</th></tr></thead>
           <tbody>${o.customers.map((c) => `<tr><td><a href="#/kunden/${c.id}/agenten">${escapeHtml(c.name)}</a></td><td>${c.agents}</td>
             <td>${c.offline ? `<a href="#/geraete-alle?kunde=${c.id}&agent=offline">${c.offline}</a>` : ""}</td>
-            <td>${c.open_alerts ? `<a href="#/geraete-alle?kunde=${c.id}&alarme=1">${c.open_alerts}</a>` : ""}</td>
+            <td>${c.open_alerts ? `<a href="#/rmm/alarme?kunde=${c.id}">${c.open_alerts}</a>` : ""}</td>
             <td>${c.unlinked ? `<a href="#/kunden/${c.id}/agenten">${c.unlinked}</a>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch kein Kunde mit Agent.</p>`}
       </section>
       <section class="dash-card">
@@ -8597,95 +8605,7 @@ async function renderRmmOverview() {
   mountComplianceOverview(document.getElementById("rmm-compliance"));
 }
 
-// --- Checks -----------------------------------------------------------------------------------
-async function renderRmmChecks() {
-  view.innerHTML = loadingHtml("Lädt Checks...");
-  const [{ items, types, severities }, { customers }] = await Promise.all([api("/api/rmm/checks"), api("/api/customers")]);
-  setHeaderPath("Checks");
-  const editable = can("rmm.checks.edit");
-  const paramHint = (t) => Object.entries(types[t]?.params || {}).map(([k, v]) => `${k} (${v.startsWith("number") ? "Zahl" : "Text"}${v.endsWith("?") ? ", optional" : ""})`).join(", ") || "keine";
-  view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Checks</h1></div>
-    </div>
-    <p class="muted" style="max-width:62ch;">Ein Check stellt jede Minute eine Frage an jedes Gerät mit Agent. Erst nach der eingestellten Zahl
-      aufeinanderfolgender Fehlschläge entsteht ein Alert (Kap. 68); ist der Wert wieder gut, löst er sich von selbst auf.</p>
-    <section class="dash-card">
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Typ</th><th>Parameter</th><th>Schwere</th><th>Schwelle</th><th>Gilt für</th><th>Behebung</th><th>Ticket</th><th>Offen</th><th></th></tr></thead>
-      <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}"${editable ? ' data-row-menu=""' : ""}>
-        <td>${escapeHtml(c.name)}</td><td>${escapeHtml(types[c.type]?.label || c.type)}</td>
-        <td class="mono">${escapeHtml(JSON.stringify(c.params))}</td><td>${severityBadgeHtml(c.severity)}</td>
-        <td>${c.failure_threshold}×</td><td>${c.customer_name ? escapeHtml(c.customer_name) : "<span class='muted'>alle Kunden</span>"}</td>
-        <td>${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : "<span class='muted'>–</span>"}</td>
-        <td>${c.create_ticket ? '<span class="status-ok">✓ bei Alarm</span>' : "<span class='muted'>– aus</span>"}</td>
-        <td>${c.open_alerts || ""}</td>
-        <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-ghost btn-sm check-toggle" data-id="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
-          <button type="button" class="btn btn-ghost btn-sm check-ticket" data-id="${c.id}" data-enabled="${c.create_ticket ? 0 : 1}">${c.create_ticket ? "Kein Ticket bei Alarm" : "Ticket bei Alarm anlegen"}</button>
-          <button type="button" class="btn btn-danger btn-sm check-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}">Löschen</button></div>` : ""}</td>
-      </tr>`).join("")}</tbody></table></div>
-    </section>
-    ${editable ? `<section class="dash-card" style="margin-top:var(--space-4); max-width:48rem;">
-      <header class="dash-card-head"><h2>Neuer Check</h2></header>
-      <form id="check-form" class="form-grid">
-        <div class="form-field"><label for="ck-name">Name</label><input id="ck-name" name="name" required maxlength="120"></div>
-        <div class="form-field"><label for="ck-type">Typ</label>
-          <select id="ck-type" name="type">${Object.entries(types).map(([k, t]) => `<option value="${k}">${escapeHtml(t.label)}</option>`).join("")}</select>
-          <span class="muted" id="ck-param-hint" style="font-size:var(--fs-xs);"></span></div>
-        <div class="form-field"><label for="ck-params">Parameter (JSON)</label><input id="ck-params" name="params" value='{"drive":"C:","lessThan":10}' class="mono"></div>
-        <div class="form-field"><label for="ck-sev">Schwere</label><select id="ck-sev" name="severity">${severities.map((s) => `<option value="${s}" ${s === "warning" ? "selected" : ""}>${SEVERITY_LABELS[s]}</option>`).join("")}</select></div>
-        <div class="form-field"><label for="ck-th">Fehlschläge bis Alert</label><input id="ck-th" name="failure_threshold" type="number" min="1" max="100" value="3"></div>
-        <div class="form-field"><label for="ck-cust">Gilt für</label><select id="ck-cust" name="customer_id"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
-        ${can("rmm.automation.edit") ? `<div class="form-field"><label for="ck-rem">Automatische Behebung (JSON, optional)</label>
-          <input id="ck-rem" name="remediation" class="mono" placeholder='{"type":"SERVICE_START","params":{"service":"Spooler"}}'>
-          <span class="muted" style="font-size:var(--fs-xs);">Ein Befehl, der beim Öffnen des Alerts läuft — nur wo das Feature Flag „Automatische Behebung" an ist. Skript: {"type":"RUN_SCRIPT","scriptVersionId":12}</span></div>` : ""}
-        <label class="switch-line"><input type="checkbox" role="switch" id="ck-ticket" name="create_ticket"> Bei Alarm ein Ticket im Service Desk anlegen</label>
-        <div class="cluster"><button type="submit" class="btn btn-primary">Check anlegen</button></div>
-      </form>
-    </section>` : ""}`;
-  const typeSel = document.getElementById("ck-type");
-  if (typeSel) {
-    const hint = document.getElementById("ck-param-hint");
-    // Beispielwerte des Typs vorbelegen (checks.js: example) — bei JSON-Eingabe spart das Raten.
-    const update = () => {
-      hint.textContent = `Erwartet: ${paramHint(typeSel.value)}`;
-      const ex = types[typeSel.value]?.example;
-      if (ex) document.getElementById("ck-params").value = JSON.stringify(ex);
-    };
-    typeSel.addEventListener("change", update); update();
-    document.getElementById("check-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const f = new FormData(e.target);
-      let params, remediation = null;
-      try { params = JSON.parse(f.get("params") || "{}"); } catch { stackDialog.warn("Parameter sind kein gültiges JSON."); return; }
-      if (f.get("remediation")) {
-        try { remediation = JSON.parse(f.get("remediation")); } catch { stackDialog.warn("Die Behebung ist kein gültiges JSON."); return; }
-      }
-      try {
-        const created = await api("/api/rmm/checks", { method: "POST", body: JSON.stringify({ name: f.get("name"), type: f.get("type"), params, severity: f.get("severity"), failure_threshold: Number(f.get("failure_threshold")), customer_id: f.get("customer_id") || null, remediation }) });
-        if (document.getElementById("ck-ticket")?.checked && created?.id) {
-          await api(`/api/rmm/checks/${created.id}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: true }) });
-        }
-        await renderRmmChecks();
-      } catch (err) { stackDialog.error(err.message || "Konnte nicht angelegt werden."); }
-    });
-  }
-  view.querySelectorAll(".check-toggle").forEach((b) => b.addEventListener("click", async () => {
-    try { await api(`/api/rmm/checks/${b.dataset.id}`, { method: "PATCH", body: JSON.stringify({ enabled: b.dataset.enabled === "1" }) }); await renderRmmChecks(); }
-    catch (err) { stackDialog.error(err.message); }
-  }));
-  view.querySelectorAll(".check-ticket").forEach((b) => b.addEventListener("click", async () => {
-    try {
-      const r = await api(`/api/rmm/checks/${b.dataset.id}/ticket-rule`, { method: "PUT", body: JSON.stringify({ enabled: b.dataset.enabled === "1" }) });
-      if (r.create_ticket && !r.intake) stackDialog.warn("Gespeichert. Die Ticket-Anbindung ist aber noch nicht eingerichtet (TICKETS_ALERTS_SECRET fehlt) — bis dahin entsteht kein Ticket.");
-      await renderRmmChecks();
-    } catch (err) { stackDialog.error(err.message); }
-  }));
-  view.querySelectorAll(".check-del").forEach((b) => b.addEventListener("click", async () => {
-    if (!await stackDialog.confirm(`Check „${b.dataset.name}" löschen? Offene Alerts bleiben bestehen.`)) return;
-    try { await api(`/api/rmm/checks/${b.dataset.id}`, { method: "DELETE" }); await renderRmmChecks(); }
-    catch (err) { stackDialog.error(err.message); }
-  }));
-}
+// Checks (#/rmm/checks): rmm-checks-ui.js (Formular statt JSON, Tiefe-Runde R5).
 
 // --- Gruppen ----------------------------------------------------------------------------------
 function ruleRowHtml(fields, operators, rule = {}) {

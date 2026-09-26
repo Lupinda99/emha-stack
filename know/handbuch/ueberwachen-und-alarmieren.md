@@ -165,3 +165,66 @@ entsteht daraus ein Alarm:
 - Eine automatische Behebung mit einem kundeneigenen Skript gehört zu diesem Kunden. Soll der
   Check für einen anderen Kunden oder für alle gelten, entferne zuerst die Behebung oder wähle ein
   Skript, das allen Kunden gehört.
+
+## Checks anlegen und eingrenzen
+
+Einen Check legst du unter **RMM → Checks** per Formular an: Art wählen, die passenden Felder
+erscheinen (Laufwerk und Grenze, Dienstname, Host und Port …) und werden vor dem Speichern
+geprüft. Die automatische Behebung wählst du aus einer Liste (Dienst starten oder ein Skript aus
+der Bibliothek). Über das Zeilenmenü lässt sich jeder Check **bearbeiten**, **duplizieren** oder
+abschalten.
+
+- **Geltungsbereich**: Kunde, dazu wahlweise eine **Geräterolle** (etwa „alle Server“), eine
+  dynamische **Gruppe** oder ein **Standort**. Die Spalte „Trifft“ zeigt, auf wie viele Geräte der
+  Check gerade passt. Fällt ein Gerät aus dem Bereich heraus, schließt sich sein Alarm.
+- **Ausnahmen je Gerät** (Zeilenmenü → Ausnahmen): ein Gerät ganz **ausnehmen** oder ihm eine
+  **eigene Schwelle** geben (etwa 99 % CPU für eine Rendermaschine).
+- **Vorlagen** („Vorlage anwenden“): der MSP-Grundschutz für Server bzw. Arbeitsplätze legt die
+  üblichen Checks auf einmal an. Zweimal anwenden legt nichts doppelt an.
+
+## RMM-Alarme abarbeiten
+
+**RMM → Alarme** (auch über die Kachel „Alerts“ der RMM-Übersicht) listet alle Alarme aller Kunden.
+Filtern kannst du nach Kunde, Schwere, Check-Art, Zustand und Alter; die Filter stehen in der
+Adresse, ein Link führt also genau zu dieser Ansicht.
+
+- Mehrere Alarme ankreuzen und gemeinsam **bestätigen** (mit Notiz), **unterdrücken** (für eine
+  Dauer oder bis zu einem Zeitpunkt) oder **auflösen**.
+- Je Alarm lassen sich **Notiz** und **Zuständiger** festhalten; der **Verlauf** zeigt, wer wann
+  was getan hat. Die Benachrichtigungen verlinken direkt auf den einzelnen Alarm.
+
+## Wartungsmodus
+
+Vor geplanten Arbeiten (Serverumzug, Updates) setzt du ein Gerät, einen Standort oder einen ganzen
+Kunden **in Wartung** — in der Geräteakte („Wartungsmodus …“), per Mehrfachauswahl in „Alle
+Geräte“ oder unter **RMM → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
+öffnet sich aber kein Alarm, nichts eskaliert, keine automatische Behebung startet und keine
+Benachrichtigung geht hinaus. Geräte in Wartung tragen das Zeichen „‖ Wartung“. Ein Fenster endet
+von selbst (höchstens 30 Tage) oder vorzeitig über „Wartung beenden“; besteht ein Fehler danach
+weiter, öffnet die nächste Messung den Alarm.
+
+## Leistungsverlauf
+
+Die Geräteakte zeigt für Geräte mit Agent CPU, Arbeitsspeicher und freien Platz auf C: über
+24 Stunden, 7 oder 30 Tage, mit der Schwelle aus den geltenden Checks als gestrichelter Linie.
+Fällt der Plattenplatz stetig, steht dort eine Prognose („C: in etwa 12 Tagen voll“).
+
+## Viele Geräte auf einmal
+
+- **Alle Geräte**: Geräte ankreuzen und gemeinsam ein Skript oder einen Befehl starten, die
+  Geräterolle (und damit die Rollen-Richtlinie) setzen, einen Tag vergeben oder sie in Wartung
+  setzen.
+- **Stufenweise ausrollen** (bei Job-Start und Massenaktion): erst eine Testgruppe, der Rest wartet.
+  Scheitern in der Testgruppe mehr Geräte als erlaubt, wird der Rest gestoppt; sonst gibst du ihn
+  frei (oder er läuft automatisch weiter). Ein laufender Lauf lässt sich **abbrechen**; ein
+  beendeter mit Fehlern über **„Fehlgeschlagene erneut“** nur auf den betroffenen Geräten
+  wiederholen.
+- **Windows Update**: mehrere Updates ankreuzen und gemeinsam freigeben, zurückstellen oder
+  ablehnen; „Sicherheits- und kritische Updates des Monats freigeben“ erledigt die übliche
+  Monatsfreigabe, ohne bestehende Ablehnungen anzutasten. Ein Klick auf ein Update zeigt, auf
+  welchen Geräten es fehlt oder gescheitert ist (Fehlercode im Klartext), und installiert es dort
+  auf Wunsch sofort.
+- **Agent-Lebenszyklus** (RMM → Agent-Lebenszyklus): Agenten, die seit 30/90/180 Tagen still sind,
+  doppelt registrierte Geräte (geklonte Images) und ablaufende Enrollment-Profile. Nicht mehr
+  gebrauchte Agenten nimmst du dort **außer Betrieb**; sie liegen 30 Tage im Papierkorb und
+  kommen beim Wiederherstellen erst einmal in Quarantäne.

@@ -60,6 +60,19 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   noch nicht überschrittenen Fristen um die Pausendauer verschoben und gespeichert (Verlauf „SLA-Uhr
   angehalten“/„läuft wieder“). Anzeige „‖ pausiert“, SLA-Wachen und Console-Hinweis „läuft bald
   ab“ überspringen pausierte Tickets; Prioritäts- und Vertragswechsel behalten die Pausenzeit.
+- **doku/RMM** Arbeitslisten (Tiefe-Runde, Paket rmm-tiefe, Migration `038_rmm_worklist.sql`):
+  **Alarm-Arbeitsliste** `#/rmm/alarme` über alle Kunden (Filter nach Kunde, Schwere, Check-Art,
+  Zustand, Alter in der Adresse; Mehrfachauswahl zum Bestätigen mit Notiz, Unterdrücken bis,
+  Auflösen; Notiz/Zuständiger, Verlauf, Deep-Link je Alarm); **Wartungsmodus** je Gerät, Standort
+  oder Kunde mit Ende (keine Alarme, Eskalation, Behebung oder Benachrichtigung, Audit);
+  **Checks per Formular** mit Geltungsbereich Rolle/Gruppe/Standort, Ausnahmen je Gerät,
+  Vorlagen „MSP-Grundschutz“ Server/Arbeitsplatz, Bearbeiten und Duplizieren;
+  **Leistungsverlauf** (CPU/RAM/C: über 24 h/7/30 Tage, Schwelle, Prognose) in der Geräteakte;
+  **Jobs** abbrechen, Fehlgeschlagene erneut, stufenweise Ausrollung mit Testgruppe;
+  **Mehrfachauswahl in „Alle Geräte“** (Skript/Befehl, Geräterolle, Tag, Wartung);
+  **Patch-Sammelfreigabe**, Schnellregel „Sicherheit/kritisch des Monats“, Drill-down je Update
+  mit Fehlercode im Klartext und „jetzt installieren“; **Agent-Lebenszyklus** (veraltet,
+  Dubletten, Enrollment-Ablauf, außer Betrieb nehmen mit Papierkorb).
 - **shared/customers** Glocke in der App-Shell (neben der Suche, `Alt+Umschalt+N`): Reiter
   **„Heute"** mit allem, was überfällig, heute oder in den nächsten 48 h fällig ist, quer über alle
   Apps und nach Fälligkeit sortiert (SLA, Fristen/Lizenzen/Garantien, RMM- und Monitoring-Alarme,
@@ -150,6 +163,10 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **doku/RMM** Die Alerts-Kachel und die Alarmzahlen der Kundentabelle der RMM-Übersicht führen in die
+  Alarm-Arbeitsliste; die Übersicht zeigt nur noch die zehn wichtigsten Alarme mit „Alle anzeigen“.
+  Alarm-Benachrichtigungen verlinken auf den einzelnen Alarm. Die Massenaktion kann Skripte aus
+  der Bibliothek.
 - **doku** Der Ausdruck der IT-Dokumentation zeigt Passwörter nur noch als „hinterlegt"; mit
   Passwörtern gibt es sie über „Alles exportieren" (Verlauf: „Export mit Passwörtern") oder das
   Notfallblatt. „Erneuerung fällig" zählt nur noch ab einer echten Passwortänderung.
@@ -427,6 +444,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   heute); ausdrücklich gewählt bleibt es möglich.
 - **tickets** `PUT /api/tickets/:id` schreibt einen Verlaufseintrag „Ticket bearbeitet“ mit den
   geänderten Feldern (Kunde, Vertrag, Titel, Beschreibung, Kategorie, Melder, Fälligkeit).
+- **doku/RMM** Ankreuzfelder in Skript-, Geräte-, Benachrichtigungs-, Patch- und Werkzeugansichten
+  nutzten noch `label.checkbox` statt des zentralen `label.check` (Bauregel 23).
 - **status** Verfügbarkeit/SLA: `compact()` addierte stündlich den ganzen 30-Tage-Rohbestand erneut
   auf die Stundenwerte, und ein SLA-Bericht für einen vergangenen Zeitraum las nur die noch
   vorhandenen Rohzeilen. Jetzt mit Wasserstand (`meta.compacted_until`); Migration 10 repariert die

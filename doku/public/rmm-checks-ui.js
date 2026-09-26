@@ -1,0 +1,411 @@
+// Checks per Formular statt JSON (Tiefe-Runde R5, Paket rmm-tiefe, 2026-09-26): typisierte Felder je
+// Check-Art mit Validierung, Geltungsbereich (Kunde, Rolle, Gruppe, Standort), Ausnahmen je Gerät,
+// Vorlagen, Bearbeiten und Duplizieren. Route #/rmm/checks.
+//
+// Geladen nach app.js, rmm-tools-ui.js und rmm-worklist-ui.js; nutzt deren Helfer (api, escapeHtml,
+// can, rmmDialog, rmmStatusBadge, severityBadgeHtml, SEVERITY_LABELS, openDialog, closeDialog).
+"use strict";
+
+let ckState = null;
+
+function ckParamText(meta, c) {
+  const def = meta.types[c.type];
+  if (!def) return JSON.stringify(c.params || {});
+  const parts = Object.keys(def.params).filter((k) => c.params && c.params[k] !== undefined && c.params[k] !== "").map((k) => {
+    const f = meta.paramFields[k] || { label: k };
+    if (f.kind === "script") {
+      const s = (ckState?.scripts || []).find((x) => x.version_id === Number(c.params[k]));
+      return `${f.label}: ${s ? `${s.name} v${s.version}` : `Version #${c.params[k]}`}`;
+    }
+    if (f.kind === "select") return `${f.label}: ${(f.options.find((o) => o[0] === c.params[k]) || [0, c.params[k]])[1]}`;
+    return `${f.label}: ${c.params[k]}`;
+  });
+  return parts.join(" · ") || "—";
+}
+
+function ckScopeText(meta, c) {
+  const parts = [c.customer_name || "alle Kunden"];
+  if (c.scope_role) parts.push(meta.roleGroups[c.scope_role] || meta.roles[c.scope_role] || c.scope_role);
+  if (c.scope_group_id) parts.push(`Gruppe ${c.scope_group_name || `#${c.scope_group_id} (gelöscht)`}`);
+  if (c.scope_location_id) parts.push(`Standort ${c.scope_location_name || `#${c.scope_location_id} (gelöscht)`}`);
+  return parts.map(escapeHtml).join(" · ");
+}
+
+async function renderRmmChecks() {
+  view.innerHTML = loadingHtml("Lädt Checks …");
+  setHeaderPath(["RMM", "#/rmm"], "Checks");
+  const [meta, customers, groups, scripts] = await Promise.all([
+    api("/api/rmm/checks"),
+    api("/api/customers").then((r) => r.customers).catch(() => []),
+    api("/api/rmm/groups").then((r) => r.items).catch(() => []),
+    api("/api/rmm/scripts").then((r) => r.items.filter((s) => s.version_id && !s.archived_at)).catch(() => []),
+  ]);
+  const editable = can("rmm.checks.edit");
+  const items = meta.items;
+  ckState = { meta, customers, groups, scripts, editing: null, byId: (id) => items.find((c) => c.id === Number(id)) };
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Checks</h1>
+        <p>Ein Check stellt jede Minute eine Frage an jedes Gerät in seinem Geltungsbereich. Erst nach der eingestellten Zahl aufeinanderfolgender Fehl-Messungen entsteht ein Alarm; ist der Wert wieder gut, löst er sich von selbst auf.</p></div>
+      ${editable ? `<div class="cluster"><button type="button" class="btn btn-secondary" id="ck-templates">Vorlage anwenden …</button><button type="button" class="btn btn-primary" id="ck-new">Neuer Check</button></div>` : ""}
+    </div>
+    <section class="card">
+      <div class="table-scroll"><table class="data-table is-cards" id="ck-table">
+        <caption class="sr-only">Checks</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Art und Werte</th><th scope="col">Schwere</th><th scope="col" class="num">Schwelle</th><th scope="col">Gilt für</th><th scope="col" class="num">Trifft</th><th scope="col">Behebung</th><th scope="col" class="num">Offen</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}" data-row-menu="">
+          <td data-label="Name">${editable ? `<button type="button" class="row-link" data-ck-edit="${c.id}">${escapeHtml(c.name)}</button>` : `<strong>${escapeHtml(c.name)}</strong>`}${c.enabled ? "" : ` ${rmmStatusBadge("info", "aus")}`}</td>
+          <td data-label="Art und Werte">${escapeHtml(meta.types[c.type]?.label || c.type)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(ckParamText(meta, c))}</div></td>
+          <td data-label="Schwere">${severityBadgeHtml(c.severity)}</td>
+          <td data-label="Schwelle" class="num">${c.failure_threshold}×</td>
+          <td data-label="Gilt für">${ckScopeText(meta, c)}${c.scope_broken ? ` ${rmmStatusBadge("warn", "Bezug gelöscht — trifft nichts")}` : ""}</td>
+          <td data-label="Trifft" class="num">${c.matches} ${c.matches === 1 ? "Gerät" : "Geräte"}${c.override_count ? `<div class="muted" style="font-size:var(--fs-xs);">${c.override_count} ${c.override_count === 1 ? "Ausnahme" : "Ausnahmen"}</div>` : ""}</td>
+          <td data-label="Behebung">${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : `<span class="muted">—</span>`}</td>
+          <td data-label="Offen" class="num">${c.open_alerts ? `<a href="#/rmm/alarme?q=${encodeURIComponent(c.name)}">${c.open_alerts}</a>` : ""}</td>
+          <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden>
+            <button type="button" class="btn btn-ghost btn-sm" data-ck-edit="${c.id}">Bearbeiten</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-ck-dup="${c.id}">Duplizieren</button>
+            ${meta.types[c.type]?.snmp ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-ck-ovr="${c.id}">Ausnahmen je Gerät …</button>`}
+            <button type="button" class="btn btn-ghost btn-sm" data-ck-toggle="${c.id}" data-enabled="${c.enabled ? 0 : 1}">${c.enabled ? "Deaktivieren" : "Aktivieren"}</button>
+            <button type="button" class="btn btn-danger btn-sm" data-ck-del="${c.id}">Löschen</button></div>` : ""}</td>
+        </tr>`).join("")}</tbody></table></div>
+    </section>
+    ${editable ? `<section class="card" id="ck-form-card" style="margin-top:var(--space-4); max-width:52rem;"></section>` : ""}`;
+  if (!editable) return;
+  document.getElementById("ck-table").addEventListener("click", ckTableClick);
+  document.getElementById("ck-new").addEventListener("click", () => { ckRenderForm(null); ckScrollToForm(); });
+  document.getElementById("ck-templates").addEventListener("click", ckTemplatesDialog);
+  ckRenderForm(null);
+}
+
+function ckScrollToForm() {
+  document.getElementById("ck-form-card")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  setTimeout(() => document.getElementById("ck-name")?.focus(), 300);
+}
+
+async function ckTableClick(e) {
+  const t = e.target.closest("[data-ck-edit],[data-ck-dup],[data-ck-ovr],[data-ck-toggle],[data-ck-del]");
+  if (!t || !ckState) return;
+  const c = ckState.byId(t.dataset.ckEdit || t.dataset.ckDup || t.dataset.ckOvr || t.dataset.ckToggle || t.dataset.ckDel);
+  if (!c) return;
+  if (t.dataset.ckEdit) { await ckRenderForm(c); ckScrollToForm(); }
+  else if (t.dataset.ckDup) { await ckRenderForm({ ...c, id: null, name: `${c.name} (Kopie)` }); ckScrollToForm(); }
+  else if (t.dataset.ckOvr) ckOverridesDialog(c);
+  else if (t.dataset.ckToggle) {
+    try { await api(`/api/rmm/checks/${c.id}`, { method: "PATCH", body: JSON.stringify({ enabled: t.dataset.enabled === "1" }) }); renderRmmChecks(); }
+    catch (err) { stackDialog.error(err.message); }
+  } else if (t.dataset.ckDel) {
+    if (!(await stackDialog.confirm(`Check „${c.name}" löschen? Offene Alarme bleiben bestehen, verlieren aber ihren Check.`))) return;
+    try { await api(`/api/rmm/checks/${c.id}`, { method: "DELETE" }); renderRmmChecks(); }
+    catch (err) { stackDialog.error(err.message); }
+  }
+}
+
+// Eingabefelder der Parameter einer Check-Art. values: bisherige Parameter (Bearbeiten) oder Beispiel.
+function ckParamFieldsHtml(type, values, customerId) {
+  const { meta, scripts } = ckState;
+  const def = meta.types[type];
+  if (!def) return "";
+  const entries = Object.entries(def.params);
+  if (!entries.length) return `<p class="muted" style="margin:0;">Diese Art braucht keine weiteren Angaben.</p>`;
+  return `<div class="field-row">${entries.map(([name, kind]) => {
+    const f = meta.paramFields[name] || { label: name };
+    const optional = kind.endsWith("?");
+    const v = values && values[name] !== undefined ? values[name] : "";
+    const id = `ck-p-${name}`;
+    const label = `<label for="${id}">${escapeHtml(f.label)}${optional ? ` <span class="muted">(optional)</span>` : ""}</label>`;
+    let input;
+    if (f.kind === "script") {
+      const list = scripts.filter((s) => !s.customer_id || String(s.customer_id) === String(customerId || ""));
+      input = `<select id="${id}" data-param="${name}" data-kind="number"${optional ? "" : " required"}><option value="">Skript wählen …</option>${list.map((s) => `<option value="${s.version_id}"${Number(v) === s.version_id ? " selected" : ""}>${escapeHtml(s.name)} (v${s.version}${s.customer_name ? `, ${escapeHtml(s.customer_name)}` : ""})</option>`).join("")}</select>`;
+    } else if (f.kind === "select") {
+      input = `<select id="${id}" data-param="${name}" data-kind="string">${f.options.map(([ov, ol]) => `<option value="${ov}"${String(v) === ov ? " selected" : ""}>${escapeHtml(ol)}</option>`).join("")}</select>`;
+    } else if (kind.startsWith("number")) {
+      input = `<input id="${id}" type="number" data-param="${name}" data-kind="number" value="${escapeHtml(String(v))}"${f.min !== undefined ? ` min="${f.min}"` : ""}${f.max !== undefined ? ` max="${f.max}"` : ""}${f.step ? ` step="${f.step}"` : ""}${optional ? "" : " required"}>`;
+    } else {
+      input = `<input id="${id}" data-param="${name}" data-kind="string" value="${escapeHtml(String(v))}" maxlength="${name === "url" ? 500 : 200}" placeholder="${escapeHtml(f.placeholder || "")}"${optional ? "" : " required"}>`;
+    }
+    return `<div class="field">${label}${input}${f.hint ? `<span class="hint">${escapeHtml(f.hint)}</span>` : ""}</div>`;
+  }).join("")}</div>`;
+}
+
+function ckRemediationHtml(rem, customerId) {
+  const { meta, scripts } = ckState;
+  if (!can("rmm.automation.edit")) {
+    return rem ? `<p class="muted" style="margin:0;">Behebung: ${escapeHtml(rem.label || rem.type)} (ändern nur mit dem Recht „Automatik bearbeiten")</p>` : "";
+  }
+  const type = rem ? rem.type : "";
+  const list = scripts.filter((s) => !s.customer_id || String(s.customer_id) === String(customerId || ""));
+  return `<div class="field-row">
+    <div class="field"><label for="ck-rem-type">Automatische Behebung</label>
+      <select id="ck-rem-type"><option value="">keine</option>${meta.remediationTypes.map((r) => `<option value="${r.type}"${type === r.type ? " selected" : ""}>${escapeHtml(r.label)}</option>`).join("")}</select>
+      <span class="hint">Läuft beim Öffnen des Alarms — nur wo das Feature Flag „Automatische Behebung" an ist.</span></div>
+    <div class="field" data-rem-for="SERVICE_START"${type === "SERVICE_START" ? "" : " hidden"}><label for="ck-rem-service">Dienstname</label><input id="ck-rem-service" value="${escapeHtml(rem?.params?.service || "")}" placeholder="Spooler"></div>
+    <div class="field" data-rem-for="RUN_SCRIPT"${type === "RUN_SCRIPT" ? "" : " hidden"}><label for="ck-rem-script">Skript</label>
+      <select id="ck-rem-script"><option value="">Skript wählen …</option>${list.map((s) => `<option value="${s.version_id}"${Number(rem?.params?.versionId) === s.version_id ? " selected" : ""}>${escapeHtml(s.name)} (v${s.version})</option>`).join("")}</select></div>
+  </div>`;
+}
+
+async function ckLocationsOptions(customerId, selected) {
+  if (!customerId) return `<option value="">alle Standorte</option>`;
+  const r = await api(`/api/customers/${customerId}/locations`).catch(() => ({ locations: [] }));
+  return `<option value="">alle Standorte</option>${(r.locations || []).map((l) => `<option value="${l.id}"${Number(selected) === l.id ? " selected" : ""}>${escapeHtml(l.name)}</option>`).join("")}`;
+}
+
+async function ckRenderForm(c) {
+  const card = document.getElementById("ck-form-card");
+  if (!card) return;
+  const { meta, customers, groups } = ckState;
+  ckState.editing = c && c.id ? c : null;
+  const types = meta.types;
+  const type = c ? c.type : "disk_free_percent";
+  const values = c ? c.params : types[type].example || { drive: "C:", lessThan: 10 };
+  const cust = c ? c.customer_id : null;
+  const sel = (a, b) => (String(a ?? "") === String(b ?? "") ? " selected" : "");
+  card.innerHTML = `
+    <h2>${ckState.editing ? `Check bearbeiten: ${escapeHtml(c.name)}` : c ? "Check duplizieren" : "Neuer Check"}</h2>
+    <form id="ck-form" class="stack" novalidate>
+      <div class="field-row">
+        <div class="field"><label for="ck-name">Name</label><input id="ck-name" required maxlength="120" value="${escapeHtml(c ? c.name : "")}"></div>
+        <div class="field"><label for="ck-type">Art</label><select id="ck-type">${Object.entries(types).map(([k, t]) => `<option value="${k}"${sel(k, type)}>${escapeHtml(t.label)}</option>`).join("")}</select></div>
+      </div>
+      <div id="ck-params">${ckParamFieldsHtml(type, values, cust)}</div>
+      <div class="field-row">
+        <div class="field"><label for="ck-sev">Schwere</label><select id="ck-sev">${meta.severities.map((s) => `<option value="${s}"${sel(s, c ? c.severity : "warning")}>${SEVERITY_LABELS[s]}</option>`).join("")}</select></div>
+        <div class="field"><label for="ck-th">Fehl-Messungen bis Alarm</label><input id="ck-th" type="number" min="1" max="100" required value="${c ? c.failure_threshold : 3}"></div>
+      </div>
+      <fieldset class="stack" style="border:0; padding:0; margin:0;">
+        <legend style="font-weight:var(--fw-semibold);">Geltungsbereich</legend>
+        <div class="field-row">
+          <div class="field"><label for="ck-cust">Kunde</label><select id="ck-cust"><option value="">alle Kunden</option>${customers.map((x) => `<option value="${x.id}"${sel(x.id, cust)}>${escapeHtml(x.name)}</option>`).join("")}</select></div>
+          <div class="field" data-scope-extra><label for="ck-role">Geräterolle</label><select id="ck-role"><option value="">alle Rollen</option>
+            ${Object.entries(meta.roleGroups).map(([k, l]) => `<option value="${k}"${sel(k, c?.scope_role)}>${escapeHtml(l)}</option>`).join("")}
+            ${Object.entries(meta.roles).map(([k, l]) => `<option value="${k}"${sel(k, c?.scope_role)}>${escapeHtml(l)}</option>`).join("")}</select></div>
+        </div>
+        <div class="field-row" data-scope-extra>
+          <div class="field"><label for="ck-group">Dynamische Gruppe</label><select id="ck-group"></select></div>
+          <div class="field"><label for="ck-loc">Standort</label><select id="ck-loc"></select><span class="hint">Nur mit einem Kunden.</span></div>
+        </div>
+        <p class="muted" id="ck-snmp-hint" style="margin:0;" hidden>SNMP-Checks gelten für die SNMP-Ziele des Kunden; Rolle, Gruppe und Standort gibt es dort nicht.</p>
+      </fieldset>
+      <div id="ck-rem">${ckRemediationHtml(c ? c.remediation : null, cust)}</div>
+      <p class="field-error" id="ck-error" role="alert" hidden></p>
+      <div class="cluster">
+        <button type="submit" class="btn btn-primary">${ckState.editing ? "Speichern" : "Check anlegen"}</button>
+        ${c ? `<button type="button" class="btn btn-ghost" id="ck-cancel">Abbrechen</button>` : ""}
+      </div>
+    </form>`;
+  const form = card.querySelector("#ck-form");
+  const typeSel = form.querySelector("#ck-type");
+  const custSel = form.querySelector("#ck-cust");
+  const groupSel = form.querySelector("#ck-group");
+  const locSel = form.querySelector("#ck-loc");
+  const fillScope = async () => {
+    const cid = custSel.value;
+    groupSel.innerHTML = `<option value="">keine Einschränkung</option>${groups.filter((g) => !g.customer_id || String(g.customer_id) === cid).map((g) => `<option value="${g.id}"${sel(g.id, c?.scope_group_id)}>${escapeHtml(g.name)}${g.customer_name ? ` (${escapeHtml(g.customer_name)})` : ""}</option>`).join("")}`;
+    locSel.innerHTML = await ckLocationsOptions(cid, c?.scope_location_id);
+    locSel.disabled = !cid;
+  };
+  const applySnmp = () => {
+    const snmp = !!types[typeSel.value]?.snmp;
+    form.querySelectorAll("[data-scope-extra]").forEach((el) => (el.hidden = snmp));
+    form.querySelector("#ck-snmp-hint").hidden = !snmp;
+  };
+  const wireRem = () => {
+    const rt = form.querySelector("#ck-rem-type");
+    if (rt) rt.addEventListener("change", () => form.querySelectorAll("[data-rem-for]").forEach((el) => (el.hidden = el.dataset.remFor !== rt.value)));
+  };
+  typeSel.addEventListener("change", () => {
+    form.querySelector("#ck-params").innerHTML = ckParamFieldsHtml(typeSel.value, types[typeSel.value].example || {}, custSel.value);
+    applySnmp();
+  });
+  custSel.addEventListener("change", () => {
+    fillScope();
+    // Skriptlisten hängen am Kunden (kundeneigene Skripte nur beim selben Kunden).
+    form.querySelector("#ck-params").innerHTML = ckParamFieldsHtml(typeSel.value, ckCollectParams(form), custSel.value);
+    form.querySelector("#ck-rem").innerHTML = ckRemediationHtml(ckCollectRemediation(form) || null, custSel.value);
+    wireRem();
+  });
+  form.querySelector("#ck-cancel")?.addEventListener("click", () => ckRenderForm(null));
+  wireRem();
+  applySnmp();
+  await fillScope();
+  form.addEventListener("submit", ckSubmit);
+}
+
+function ckCollectParams(form) {
+  const params = {};
+  form.querySelectorAll("[data-param]").forEach((el) => {
+    const v = el.value.trim();
+    if (v === "") return;
+    params[el.dataset.param] = el.dataset.kind === "number" ? Number(v) : v;
+  });
+  return params;
+}
+
+// undefined = kein Feld (Recht fehlt) → nicht mitschicken; null = keine Behebung.
+function ckCollectRemediation(form) {
+  const rt = form.querySelector("#ck-rem-type");
+  if (!rt) return undefined;
+  if (!rt.value) return null;
+  if (rt.value === "SERVICE_START") return { type: "SERVICE_START", params: { service: form.querySelector("#ck-rem-service").value.trim() } };
+  if (rt.value === "RUN_SCRIPT") {
+    const id = Number(form.querySelector("#ck-rem-script").value) || null;
+    return { type: "RUN_SCRIPT", scriptVersionId: id, params: { versionId: id } };
+  }
+  return { type: rt.value, params: {} };
+}
+
+// Validierung im Formular (eigener, ablehnender Schritt vor dem Speichern); der Server prüft
+// dasselbe noch einmal (checks.validateCheck).
+function ckValidate(form) {
+  const errors = [];
+  if (!form.querySelector("#ck-name").value.trim()) errors.push("Name fehlt.");
+  form.querySelectorAll("[data-param]").forEach((el) => {
+    const label = (form.querySelector(`label[for="${el.id}"]`)?.textContent || el.dataset.param).replace("(optional)", "").trim();
+    if (el.required && !el.value.trim()) errors.push(`${label} fehlt.`);
+    if (el.type === "number" && el.value !== "") {
+      const n = Number(el.value);
+      if (!Number.isFinite(n)) errors.push(`${label}: keine Zahl.`);
+      else if ((el.min !== "" && n < Number(el.min)) || (el.max !== "" && n > Number(el.max))) errors.push(`${label}: ${el.min} bis ${el.max}.`);
+    }
+  });
+  const th = Number(form.querySelector("#ck-th").value);
+  if (!Number.isInteger(th) || th < 1 || th > 100) errors.push("Fehl-Messungen bis Alarm: 1 bis 100.");
+  if (form.querySelector("#ck-loc").value && !form.querySelector("#ck-cust").value) errors.push("Ein Standort geht nur mit einem Kunden.");
+  const rem = ckCollectRemediation(form);
+  if (rem && rem.type === "SERVICE_START" && !rem.params.service) errors.push("Dienstname der Behebung fehlt.");
+  if (rem && rem.type === "RUN_SCRIPT" && !rem.scriptVersionId) errors.push("Skript der Behebung fehlt.");
+  return errors;
+}
+
+// Hat sich die Behebung gegenüber dem gespeicherten Stand geändert? (Gespeichert ist der vorbereitete
+// Schritt mit Label, Schlüssel und Prüfsumme — verglichen werden nur Art und Ziel.)
+function ckRemediationChanged(rem, saved) {
+  const key = (r) => (!r ? "" : r.type === "RUN_SCRIPT" ? `S:${Number(r.params?.versionId) || ""}` : `${r.type}:${r.params?.service || ""}`);
+  return key(rem) !== key(saved);
+}
+
+async function ckSubmit(e) {
+  e.preventDefault();
+  const form = e.target;
+  const errEl = form.querySelector("#ck-error");
+  const errors = ckValidate(form);
+  if (errors.length) { errEl.textContent = errors.join(" "); errEl.hidden = false; return; }
+  errEl.hidden = true;
+  const snmp = !!ckState.meta.types[form.querySelector("#ck-type").value]?.snmp;
+  const body = {
+    name: form.querySelector("#ck-name").value.trim(), type: form.querySelector("#ck-type").value,
+    params: ckCollectParams(form), severity: form.querySelector("#ck-sev").value,
+    failure_threshold: Number(form.querySelector("#ck-th").value),
+    customer_id: form.querySelector("#ck-cust").value || null,
+    scope_role: snmp ? "" : form.querySelector("#ck-role").value,
+    scope_group_id: snmp ? null : form.querySelector("#ck-group").value || null,
+    scope_location_id: snmp ? null : form.querySelector("#ck-loc").value || null,
+  };
+  const rem = ckCollectRemediation(form);
+  const editing = ckState.editing;
+  // Behebung nur mitschicken, wenn sie sich ändert — sonst scheiterte ein Speichern ohne das Recht
+  // "Automatik bearbeiten" an einer Behebung, die jemand anderes eingetragen hat.
+  if (rem !== undefined && (!editing || ckRemediationChanged(rem, editing.remediation))) body.remediation = rem;
+  try {
+    if (editing) await api(`/api/rmm/checks/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) });
+    else await api("/api/rmm/checks", { method: "POST", body: JSON.stringify(body) });
+    stackDialog.notice(editing ? "Check gespeichert." : "Check angelegt.");
+    renderRmmChecks();
+  } catch (err) { errEl.textContent = err.message; errEl.hidden = false; }
+}
+
+async function ckTemplatesDialog() {
+  const { meta, customers } = ckState;
+  const answer = await rmmDialog(`
+    <h2>Vorlage anwenden</h2>
+    <form id="ck-tpl-form" class="stack">
+      ${Object.entries(meta.templates).map(([k, t], i) => `<label class="check"><input type="radio" name="tpl" value="${k}"${i === 0 ? " checked" : ""}> <span><strong>${escapeHtml(t.label)}</strong> (${t.count} Checks)<br><span class="muted" style="font-size:var(--fs-sm);">${escapeHtml(t.description)}</span></span></label>`).join("")}
+      <div class="field"><label for="ck-tpl-cust">Für</label><select id="ck-tpl-cust"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>
+        <span class="hint">Was es aus dieser Vorlage für diesen Bereich schon gibt, wird nicht doppelt angelegt. Die Checks lassen sich danach einzeln ändern oder abschalten.</span></div>
+      <div class="cluster"><button type="submit" class="btn btn-primary">Anwenden</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+    </form>`, "ck-tpl-form", (form) => ({ key: form.querySelector("input[name=tpl]:checked")?.value, customer_id: form.querySelector("#ck-tpl-cust").value || null }));
+  if (!answer || !answer.key) return;
+  try {
+    const out = await api(`/api/rmm/check-templates/${answer.key}/apply`, { method: "POST", body: JSON.stringify({ customer_id: answer.customer_id }) });
+    stackDialog.notice(out.created ? `${out.created} Checks angelegt${out.skipped ? `, ${out.skipped} gab es schon` : ""}.` : "Alle Checks dieser Vorlage gibt es hier schon.");
+    renderRmmChecks();
+  } catch (err) { stackDialog.error(err.message); }
+}
+
+async function ckOverridesDialog(c) {
+  const { meta } = ckState;
+  const load = async () => (await api(`/api/rmm/checks/${c.id}/overrides`)).items;
+  let items = await load().catch(() => []);
+  const thresholdParams = Object.keys(meta.types[c.type]?.params || {}).filter((p) => meta.overridableParams.includes(p));
+  const render = () => {
+    openDialog(`
+      <h2>Ausnahmen: ${escapeHtml(c.name)}</h2>
+      <div class="stack">
+        <p style="margin:0;">Ein ausgenommenes Gerät prüft dieser Check nicht mehr; ein dort offener Alarm schließt sich beim nächsten Lauf. Eine eigene Schwelle gilt nur für dieses Gerät.</p>
+        ${items.length ? `<ul class="plain-list">${items.map((o) => `<li class="cluster" style="justify-content:space-between;">
+            <span><a href="#/kunden/${o.customer_id}/geraet/g${o.general_device_id}">${escapeHtml(o.device_name)}</a> <span class="muted">(${escapeHtml(o.customer_name)})</span> —
+              ${o.mode === "exclude" ? rmmStatusBadge("info", "ausgenommen") : rmmStatusBadge("warn", `eigene Schwelle ${Object.entries(o.params || {}).map(([k, v]) => `${meta.paramFields[k]?.label || k} ${v}`).join(", ")}${o.failure_threshold ? `, ${o.failure_threshold}×` : ""}`)}
+              ${o.note ? `<span class="muted">· ${escapeHtml(o.note)}</span>` : ""}</span>
+            <button type="button" class="btn btn-ghost btn-sm" data-ovr-del="${o.general_device_id}">Entfernen</button></li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Ausnahme.</p>`}
+        <form id="ovr-form" class="stack">
+          <h3 style="margin:0;">Ausnahme hinzufügen</h3>
+          <div class="field"><label for="ovr-search">Gerät suchen</label><input id="ovr-search" type="search" placeholder="Name, IP, Seriennummer" autocomplete="off"></div>
+          <div class="field"><label for="ovr-device">Gerät</label><select id="ovr-device"><option value="">erst suchen …</option></select></div>
+          <div class="field"><span class="label">Art</span>
+            <label class="check"><input type="radio" name="ovr-mode" value="exclude" checked> Gerät ausnehmen</label>
+            <label class="check"><input type="radio" name="ovr-mode" value="threshold"> Eigene Schwelle</label></div>
+          <div class="field-row" id="ovr-th" hidden>
+            ${thresholdParams.map((p) => `<div class="field"><label for="ovr-p-${p}">${escapeHtml(meta.paramFields[p]?.label || p)}</label><input id="ovr-p-${p}" type="number" data-ovr-param="${p}" placeholder="${escapeHtml(String(c.params[p] ?? ""))}"></div>`).join("")}
+            <div class="field"><label for="ovr-fth">Fehl-Messungen bis Alarm</label><input id="ovr-fth" type="number" min="1" max="100" placeholder="${c.failure_threshold}"></div>
+          </div>
+          <div class="field"><label for="ovr-note">Grund</label><input id="ovr-note" maxlength="300" placeholder="z. B. Rendermaschine, immer voll ausgelastet"></div>
+          <p class="field-error" id="ovr-error" role="alert" hidden></p>
+          <div class="cluster"><button type="submit" class="btn btn-primary">Hinzufügen</button><button type="button" class="btn btn-ghost" id="ovr-close">Schließen</button></div>
+        </form>
+      </div>`);
+    const form = document.getElementById("ovr-form");
+    document.getElementById("ovr-close").addEventListener("click", () => { closeDialog(); renderRmmChecks(); });
+    form.querySelectorAll("input[name=ovr-mode]").forEach((r) => r.addEventListener("change", () => {
+      document.getElementById("ovr-th").hidden = form.querySelector("input[name=ovr-mode]:checked").value !== "threshold";
+    }));
+    let timer = null;
+    document.getElementById("ovr-search").addEventListener("input", (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const qv = e.target.value.trim();
+        const p = new URLSearchParams({ q: qv, agent: "any", pageSize: "20" });
+        if (c.customer_id) p.set("customer", String(c.customer_id));
+        const r = qv ? await api(`/api/device-file-list-all?${p}`).catch(() => ({ items: [] })) : { items: [] };
+        const list = r.items.filter((i) => i.source === "general");
+        document.getElementById("ovr-device").innerHTML = list.length
+          ? list.map((i) => `<option value="${i.key.slice(1)}">${escapeHtml(i.name)} (${escapeHtml(i.customerName || "")})</option>`).join("")
+          : `<option value="">kein Treffer</option>`;
+      }, 250);
+    });
+    document.querySelectorAll("[data-ovr-del]").forEach((b) => b.addEventListener("click", async () => {
+      try { await api(`/api/rmm/checks/${c.id}/overrides/${b.dataset.ovrDel}`, { method: "DELETE" }); items = await load(); render(); }
+      catch (err) { stackDialog.error(err.message); }
+    }));
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const err = document.getElementById("ovr-error");
+      const deviceId = document.getElementById("ovr-device").value;
+      if (!deviceId) { err.textContent = "Bitte ein Gerät suchen und wählen."; err.hidden = false; return; }
+      const mode = form.querySelector("input[name=ovr-mode]:checked").value;
+      const params = {};
+      form.querySelectorAll("[data-ovr-param]").forEach((el) => { if (el.value !== "") params[el.dataset.ovrParam] = Number(el.value); });
+      const fth = document.getElementById("ovr-fth").value;
+      if (mode === "threshold" && !Object.keys(params).length && !fth) { err.textContent = "Eigene Schwelle: mindestens einen Wert angeben."; err.hidden = false; return; }
+      try {
+        await api(`/api/rmm/checks/${c.id}/overrides/${deviceId}`, {
+          method: "PUT", body: JSON.stringify({ mode, params, failure_threshold: fth ? Number(fth) : null, note: document.getElementById("ovr-note").value }),
+        });
+        items = await load();
+        render();
+      } catch (e2) { err.textContent = e2.message; err.hidden = false; }
+    });
+  };
+  render();
+}

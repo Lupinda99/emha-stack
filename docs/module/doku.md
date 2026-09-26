@@ -301,6 +301,54 @@ stehen im Audit (`alert-ticket`, `alert-ticket-failed`).
 - Offen: ein von Hand aufgelöster Alarm meldet (noch) keine Erholung; ein geschlossenes Ticket löst
   den Alarm nicht auf.
 
+## RMM-Arbeitslisten (Stand 26.09.2026, Tiefe-Runde, Paket rmm-tiefe, Migration 038)
+
+- **Alarm-Arbeitsliste** `#/rmm/alarme` (`public/rmm-worklist-ui.js`): `GET /api/rmm/alerts`
+  filtert jetzt `status` (live|open|acknowledged|suppressed|resolved|all), `severity` (Komma),
+  `check_type`, `customer_id`, `device_id`, `age_hours`, `q`, `id` und liefert `total`
+  (`meta=1` zusätzlich die Check-Arten). `POST /api/rmm/alerts/bulk {ids, action, hours|until,
+  note}` (≤ 500, nur passende Zustände, Rest „übersprungen“), `PATCH /api/alerts/:id {note,
+  assignee}`, `GET /api/alerts/:id/history` (Audit: Einträge mit „(Alarm #id)“ plus die der
+  Check-Engine für dasselbe Gerät seit dem Öffnen). Neue Spalten `rmm_alerts.note/assignee/
+  note_by/note_at`. Benachrichtigungen verlinken auf `#/rmm/alarme?alarm=<id>`.
+- **Wartungsmodus** (`lib/maintenance.js`, Tabelle `rmm_maintenance`, Recht `rmm.alerts.ack`):
+  Fenster je Gerät/Standort/Kunde, ≤ 30 Tage, vorzeitig beendbar (`/api/rmm/maintenance`,
+  `…/:id/end`, `deviceIds` für viele Geräte). `runChecks()` schreibt den Zustand weiter, lässt
+  aber `open`/`reopen`/Eskalation/Behebung aus (`heldByMaintenance`); `lib/alert-notifier.js`
+  schweigt für offene Alarme von Geräten in Wartung. „Alle Geräte“, Alarmliste und Geräteakte
+  zeigen „‖ Wartung“.
+- **Checks** (`public/rmm-checks-ui.js`, ersetzt die JSON-Eingabe): `checks.PARAM_FIELDS`
+  beschreibt die Felder, Geltungsbereich `rmm_checks.scope_role` (Rolle aus `policies.ROLES` oder
+  `any-server`/`any-workstation`), `scope_group_id`, `scope_location_id` (ohne Fremdschlüssel:
+  ein verwaister Bezug trifft nichts und wird angezeigt). Ausnahmen `rmm_check_overrides`
+  (`exclude` oder `threshold` mit überschreibbaren Schwellen `OVERRIDABLE_PARAMS`), Routen
+  `/api/rmm/checks/:id/overrides[/:deviceId]`. Vorlagen `checks.CHECK_TEMPLATES` über
+  `POST /api/rmm/check-templates/:key/apply` (idempotent über `template_key`). Fällt ein Gerät
+  aus dem Bereich oder wird ausgenommen, schließt `runChecks()` seinen lebenden Alarm
+  (`resolveOutOfScope`). `GET /api/rmm/checks` liefert `matches` je Check.
+- **Leistungsverlauf** `GET /api/devices/:id/metrics?range=24h|7d|30d`: 24 h aus Rohwerten
+  (5-Minuten-Eimer), 7/30 Tage aus `rmm_device_metrics_hourly` plus noch nicht verdichtete
+  Stunden, Schwellen der geltenden Checks, Prognose `diskFullDays` (lineare Regression, nur bei
+  fallendem Trend). Anzeige in der Geräteakte (`mountDevicePerformance`).
+- **Jobs** (`job-engine.js`): `cancelRun` (wartende Befehle `cancelled`, laufende laufen zu Ende),
+  `POST /api/rmm/job-runs/:id/retry` (nur `failed`/`expired`, `retry_of`; geheime Parameter nur
+  aus dem unveränderten Job, sonst 409), stufenweise Ausrollung `rollout {testCount|testAgentIds,
+  maxFailPercent, auto}` für Job-Start und Massenaktion: Rest steht auf `held`,
+  `advanceRollouts()` im Job-Takt stoppt bei zu vielen Fehlern oder gibt (mit `auto`) frei,
+  sonst `POST …/release`. Laufliste mit `state`, `trigger`, Seiten.
+- **Alle Geräte**: Mehrfachauswahl mit Massenaktion (auch Skripte), Geräterolle
+  (`POST /api/rmm/agents/role`), Tag (je Kunde über `/api/customers/:id/tags/bulk`), Wartung.
+- **Patches**: `PUT /api/rmm/patches/approval-bulk`, `POST /api/rmm/patches/quick-approve`
+  (Sicherheit/kritisch der letzten n Tage, `dryRun`, bestehende Entscheidungen bleiben),
+  `GET /api/rmm/patches/:updateId/devices` (mit Klartext häufiger WU-Fehlercodes),
+  `POST /api/rmm/patches/:updateId/install {agentIds}`.
+- **Agent-Lebenszyklus** `#/rmm/agenten`: `GET /api/rmm/agents/lifecycle?days=30|90|180`
+  (veraltet, Dubletten über `machine_guid`/`smbios_uuid` auch kundenübergreifend,
+  Enrollment-Profile, Papierkorb), `POST /api/rmm/agents/retire` (Recht `rmm.agent.revoke`:
+  `revoked` + `retired_at`, wartende Befehle abgebrochen), `POST /api/rmm/agents/:id/restore`
+  (≤ 30 Tage, zurück in `quarantined`). Die Zeile wird nie gelöscht.
+- Tests: `rmm-worklist-db.test.js` (TEST_DB), `checks-scope.test.js`.
+
 ## RMM-Monatsbericht (seit 24.09.2026, Sammelmail-Umbau ebenfalls 24.09.2026)
 
 PDF je Kunde (Geräte, Patchstand, Speicherplatz, Sicherheit, Alarme des Monats) aus vorhandenen
