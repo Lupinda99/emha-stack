@@ -45,6 +45,7 @@ const { recordEvent, purgeOldEvents } = require("./lib/console/events");
 const { purgeInbox } = require("./lib/console/inbox");
 const { purgeAttentionState } = require("./lib/console/attention-state");
 const reconcile = require("./lib/reconcile");
+const { createCallerAuth, parseAppSecrets } = require("./lib/caller-auth");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
@@ -165,10 +166,20 @@ function createApp(options = {}) {
     }
     next();
   });
+  // Übrige interne API: je aufrufendem Dienst ein eigenes Geheimnis + Allowlist je Route
+  // (lib/caller-auth.js, Härtung 2026-09-26). Das gemeinsame INTERNAL_SECRET gilt dort nur noch
+  // als Übergang für Dienste ohne eigenes Geheimnis.
+  const callerAuth = createCallerAuth({
+    legacySecret: INTERNAL_SECRET,
+    appSecrets: options.appSecrets || parseAppSecrets(process.env),
+    log: options.log || console,
+  });
+  app.use(callerAuth.middleware);
   app.use((req, res, next) => {
-    // Bereits oben geprüft (eigenes Geheimnis) — die allgemeine Sperre unten kennt
-    // PORTAL_API_SECRET nicht und würde jede gültige Portal-Anfrage sonst zurückweisen.
-    if (req.path.toLowerCase().startsWith("/api/internal/portal/")) return next();
+    // Bereits oben geprüft (eigenes Geheimnis bzw. Aufrufer-Prüfung) — die allgemeine Sperre
+    // unten gilt nur noch für Oberfläche und /api/* (Caddy stempelt INTERNAL_SECRET).
+    const lower = req.path.toLowerCase();
+    if (lower === "/api/internal" || lower.startsWith("/api/internal/")) return next();
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
     const want = Buffer.from(INTERNAL_SECRET);
     if (want.length === 0 || got.length !== want.length || !crypto.timingSafeEqual(got, want)) {

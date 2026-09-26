@@ -1,0 +1,73 @@
+// Härtung 2026-09-26 (haert-secrets): eigenes Kundenstamm-Geheimnis je Dienst. Die Kette muss an
+// allen Stellen zusammenpassen, sonst fällt ein Dienst nach dem Setzen der Geheimnisse mit 401 aus:
+//   Allowlist (customers/lib/caller-auth.js) ⇔ Kopie von customers-caller.js + install() in server.js
+//   ⇔ compose (CUSTOMERS_CALLER_SECRET beim Aufrufer, CUSTOMERS_SECRET_<APP> bei customers)
+//   ⇔ scripts/secrets/add-customers-secrets.sh ⇔ Installer (scripts/install/lib.sh) ⇔ .env.example.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const root = path.join(__dirname, "..", "..");
+const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
+const compose = read("docker-compose.yml");
+const { KNOWN_CALLERS } = require(path.join(root, "customers", "lib", "caller-auth.js"));
+const upper = (a) => a.toUpperCase().replace(/-/g, "_");
+
+function serviceBlock(name) {
+  const lines = compose.split("\n");
+  const start = lines.findIndex((l) => l === `  ${name}:`);
+  if (start < 0) return null;
+  const out = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^  \S/.test(lines[i]) || /^\S/.test(lines[i])) break;
+    out.push(lines[i]);
+  }
+  return out.join("\n");
+}
+
+const canonical = fs.readFileSync(path.join(root, "customers", "client", "customers-caller.js"));
+const withCopy = fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, "lib", "customers-caller.js"))).sort();
+
+test("jede App der Allowlist hat eine Kopie, und nur diese", () => {
+  assert.deepEqual(withCopy, [...KNOWN_CALLERS].sort());
+});
+
+test("Kopien sind byteweise identisch mit customers/client/customers-caller.js", () => {
+  for (const app of withCopy) assert.ok(fs.readFileSync(path.join(root, app, "lib", "customers-caller.js")).equals(canonical), app);
+});
+
+test("server.js jeder App installiert den Wrapper mit dem eigenen Namen, vor express", () => {
+  for (const app of withCopy) {
+    const src = read(`${app}/server.js`);
+    const at = src.indexOf(`require("./lib/customers-caller").install({ app: "${app}" });`);
+    assert.ok(at >= 0, `${app}: install fehlt`);
+    const expressAt = src.indexOf('require("express")');
+    assert.ok(expressAt < 0 || at < expressAt, `${app}: install muss vor den übrigen Modulen stehen`);
+  }
+});
+
+test("compose: Aufrufer bekommt CUSTOMERS_CALLER_SECRET, customers alle CUSTOMERS_SECRET_<APP>", () => {
+  const cust = serviceBlock("customers");
+  for (const app of KNOWN_CALLERS) {
+    const v = `CUSTOMERS_SECRET_${upper(app)}`;
+    const block = serviceBlock(app);
+    assert.ok(block, `${app}: kein Dienst`);
+    assert.match(block, new RegExp(`^\\s+CUSTOMERS_CALLER_SECRET: \\$\\{${v}:-\\}\\s*$`, "m"), app);
+    assert.match(cust, new RegExp(`^\\s+${v}: \\$\\{${v}:-\\}\\s*$`, "m"), `customers: ${v}`);
+  }
+});
+
+test("Nachrüst-Skript, Installer und .env.example kennen jeden Schlüssel", () => {
+  const script = read("scripts/secrets/add-customers-secrets.sh");
+  const lib = read("scripts/install/lib.sh");
+  const example = read(".env.example");
+  const appsLine = /APPS="([^"]+)"/.exec(script)[1].split(/\s+/);
+  for (const app of KNOWN_CALLERS) {
+    const v = `CUSTOMERS_SECRET_${upper(app)}`;
+    assert.ok(appsLine.includes(upper(app)), `Skript: ${app}`);
+    assert.ok((lib.match(new RegExp(`\\b${v}\\b`, "g")) || []).length >= 2, `lib.sh (Pflicht + Hex): ${v}`);
+    assert.match(example, new RegExp(`^${v}=$`, "m"), `.env.example: ${v}`);
+  }
+});

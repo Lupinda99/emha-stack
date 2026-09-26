@@ -343,6 +343,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_KNOW:-}
       CUSTOMERS_URL: http://customers:3000
       # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
       # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
@@ -381,6 +383,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_DOKU:-}
       CUSTOMERS_URL: http://customers:3000
       # Meldepflichten im Vorfall-Modus (emergency-tiefe): eigenes Geheimnis nur zwischen doku und
       # emergency. Leer = Karte „Meldepflichten und Fristen“ aus.
@@ -466,6 +470,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_LOOKUP:-}
       CUSTOMERS_URL: http://customers:3000
       # Rechte aus den Rollen (lib/stack-perms.js, Rechte-Katalog 2026-09-26): wie know nur der eine
       # lesende Pfad GET /api/internal/permissions mit dem Kundenstamm-Geheimnis.
@@ -497,6 +503,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_SPEAK:-}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${SPEAK_INTERNAL_SECRET}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY}
@@ -527,6 +535,8 @@ services:
       # 2026-09-24 "Rückverweise": share bekommt erstmals eine Kundenstamm-Anbindung (Zuordnung
       # einer Freigabe zu einem Kunden) -- dasselbe, schon vorhandene Secret, kein neues Geheimnis.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_SHARE:-}
       CUSTOMERS_URL: http://customers:3000
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
       SETTINGS_INTERNAL_SECRET: ${SETTINGS_INTERNAL_SECRET}
@@ -560,6 +570,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_GO:-}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${GO_INTERNAL_SECRET}
       # Woechentlicher Link-Bericht (Ausbau 2026-09-24 Paket H): dasselbe Sekret wie
@@ -624,6 +636,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_STATUS:-}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${STATUS_INTERNAL_SECRET}
       # Zentraler Mail-Konnektor/Benachrichtigungen (settings), Client lib/stack-mail.js.
@@ -671,6 +685,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_LABELS:-}
       CUSTOMERS_URL: http://customers:3000
       # "Aus doku übernehmen" (Paket C, 2026-09-24): dasselbe Geheimnis wie oben — doku sichert
       # seinen Cockpit-Endpunkt (/api/internal/customers/:id/devices) mit CUSTOMERS_INTERNAL_SECRET,
@@ -770,6 +786,20 @@ services:
     environment:
       <<: *branding-env
       INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Je aufrufendem Dienst ein eigenes Geheimnis fuer /api/internal/* (lib/caller-auth.js,
+      # Haertung 2026-09-26). Leer = der Dienst nutzt uebergangsweise INTERNAL_SECRET oben.
+      CUSTOMERS_SECRET_DOKU: ${CUSTOMERS_SECRET_DOKU:-}
+      CUSTOMERS_SECRET_EMERGENCY: ${CUSTOMERS_SECRET_EMERGENCY:-}
+      CUSTOMERS_SECRET_GO: ${CUSTOMERS_SECRET_GO:-}
+      CUSTOMERS_SECRET_KNOW: ${CUSTOMERS_SECRET_KNOW:-}
+      CUSTOMERS_SECRET_LABELS: ${CUSTOMERS_SECRET_LABELS:-}
+      CUSTOMERS_SECRET_LOOKUP: ${CUSTOMERS_SECRET_LOOKUP:-}
+      CUSTOMERS_SECRET_RUNBOOKS: ${CUSTOMERS_SECRET_RUNBOOKS:-}
+      CUSTOMERS_SECRET_SETTINGS: ${CUSTOMERS_SECRET_SETTINGS:-}
+      CUSTOMERS_SECRET_SHARE: ${CUSTOMERS_SECRET_SHARE:-}
+      CUSTOMERS_SECRET_SPEAK: ${CUSTOMERS_SECRET_SPEAK:-}
+      CUSTOMERS_SECRET_STATUS: ${CUSTOMERS_SECRET_STATUS:-}
+      CUSTOMERS_SECRET_TICKETS: ${CUSTOMERS_SECRET_TICKETS:-}
       # Console-API (/api/console/*, Ops-Console 2026-09-22): Caddy stempelt jede Anfrage mit
       # diesem Secret; ohne den Header lehnt customers/console-api.js ab.
       CONSOLE_PROXY_SECRET: ${CONSOLE_PROXY_SECRET}
@@ -822,6 +852,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_TICKETS:-}
       CUSTOMERS_URL: http://customers:3000
       INTERNAL_SECRET: ${TICKETS_INTERNAL_SECRET}
       # Kundenportal (2026-09-24): eigenes Geheimnis fuer lib/portal-internal.js
@@ -896,6 +928,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_RUNBOOKS:-}
       CUSTOMERS_URL: http://customers:3000
       # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
       # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
@@ -935,6 +969,8 @@ services:
       <<: *branding-env
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_EMERGENCY:-}
       CUSTOMERS_URL: http://customers:3000
       # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
       # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
@@ -1014,6 +1050,8 @@ services:
       # Reiter „Werkzeuge": Kundenstamm-Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) ueber
       # die interne API von customers, nach eigener Admin-Pruefung (settings/lib/customers.js).
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
+      # Eigenes Geheimnis fuer Aufrufe an customers (lib/customers-caller.js, Haertung 2026-09-26).
+      CUSTOMERS_CALLER_SECRET: ${CUSTOMERS_SECRET_SETTINGS:-}
       CUSTOMERS_URL: http://customers:3000
       PUBLIC_BASE_URL: https://settings.${DOMAIN}
     volumes:

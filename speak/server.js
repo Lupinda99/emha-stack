@@ -1,3 +1,6 @@
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
+// Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
+require("./lib/customers-caller").install({ app: "speak" });
 const express = require("express");
 const path = require("path");
 const fs = require("fs");

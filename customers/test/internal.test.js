@@ -16,9 +16,9 @@ before(async () => {
 });
 after(() => server.close());
 
-test("403 ohne Internal-Auth, /healthz ohne Anmeldung", async () => {
-  assert.equal((await call("GET", "/api/internal/customers", { headers: {} })).status, 403);
-  assert.equal((await call("GET", "/api/internal/customers", { headers: { "X-Internal-Auth": "falsch" } })).status, 403);
+test("401 ohne Internal-Auth, /healthz ohne Anmeldung", async () => {
+  assert.equal((await call("GET", "/api/internal/customers", { headers: {} })).status, 401);
+  assert.equal((await call("GET", "/api/internal/customers", { headers: { "X-Internal-Auth": "falsch" } })).status, 401);
   const h = await fetch(base + "/healthz");
   assert.equal(h.status, 200);
   assert.equal(await h.text(), "ok");

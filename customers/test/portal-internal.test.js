@@ -170,7 +170,7 @@ test("Geheimnisse sind strikt getrennt: CUSTOMERS_INTERNAL_SECRET öffnet Portal
   const withCustomersSecret = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: AUTH });
   assert.equal(withCustomersSecret.status, 404);
   const withPortalSecret = await call("GET", `/api/internal/customers/${customer.id}`, { headers: PORTAL });
-  assert.equal(withPortalSecret.status, 403);
+  assert.equal(withPortalSecret.status, 401);
   const noAuth = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: {} });
   assert.equal(noAuth.status, 404);
   const wrongAuth = await call("GET", `/api/internal/portal/contacts/${primary.id}`, { headers: { "X-Internal-Auth": "falsch" } });

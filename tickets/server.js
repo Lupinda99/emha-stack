@@ -14,6 +14,9 @@
 // GET /api/internal/customers/:centralId/summary läuft VOR der normalen Internal-Auth-Sperre und
 // prüft ausschließlich CUSTOMERS_INTERNAL_SECRET (Cockpit-Kachel für den zentralen Kundenstamm,
 // siehe docs/module/customers.md); alle anderen /api/*-Pfade bleiben hinter INTERNAL_SECRET.
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
+// Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
+require("./lib/customers-caller").install({ app: "tickets" });
 const express = require("express");
 const crypto = require("crypto");
 const fs = require("fs");

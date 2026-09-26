@@ -186,7 +186,7 @@ test("POST /api/internal/inbox: nur settings, Form wird geprüft, Dubletten sind
   const foreign = await call("POST", "/api/internal/inbox", { headers: { "X-Internal-Auth": "test", "X-Origin-App": "tickets" }, body });
   assert.equal(foreign.status, 403, "eine App schreibt nicht an settings vorbei");
   const noSecret = await call("POST", "/api/internal/inbox", { headers: { "X-Origin-App": "settings" }, body });
-  assert.equal(noSecret.status, 403);
+  assert.equal(noSecret.status, 401);
   for (const bad of [{ ...body, app: "gibtsnicht" }, { ...body, users: [] }, { ...body, url: "javascript:alert(1)" }, { ...body, title: "" }, { ...body, users: ["mit leerzeichen"] }]) {
     const r = await call("POST", "/api/internal/inbox", { headers: SETTINGS_ORIGIN, body: bad });
     assert.equal(r.status, 400, JSON.stringify(bad).slice(0, 80));

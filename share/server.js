@@ -12,6 +12,9 @@
 // created, the public upload side can only ever ADD a file to a request a staff member
 // deliberately created (never list/read/delete), and every share has a hard expiry plus optional
 // password, download cap, and disable switch.
+// Eigenes Kundenstamm-Geheimnis dieses Dienstes (Härtung 2026-09-26): muss vor allen anderen
+// Modulen laufen, damit jeder fetch() an customers umgestempelt wird (lib/customers-caller.js).
+require("./lib/customers-caller").install({ app: "share" });
 const express = require("express");
 const multer = require("multer");
 const fs = require("fs");
