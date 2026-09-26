@@ -34,4 +34,11 @@ function mayManageForeign(req) {
   return !!(req.perms && req.perms.has("share.fremde-verwalten"));
 }
 
-module.exports = { RULES, guard, PERMS, mayManageForeign };
+// Wer eine Freigabe SEHEN (und ihre Dateien intern herunterladen) darf — genau die Regel der
+// Liste: mit „share.alle-sehen“ alle, sonst nur eigene. „share.fremde-verwalten“ allein erweitert
+// das bewusst nicht (Review Welle 2: der Download war breiter als die Liste).
+function canViewShare(entry, requester, { seeAll }) {
+  return !!entry && (seeAll || entry.createdBy === requester);
+}
+
+module.exports = { RULES, guard, PERMS, mayManageForeign, canViewShare };

@@ -87,7 +87,11 @@ Härtung Welle 2 (2026-09-26):
   sonst 410 und die Teildatei wird verworfen.
 - Kontingente zählen offene Sitzungen mit: `maxFiles`/`maxTotalSize` einer Anfrage und der
   Gesamtspeicher rechnen laufende Uploads mit ihrer angekündigten Größe; beim Abschluss wird auf dem
-  frischen Index noch einmal geprüft.
+  frischen Index noch einmal geprüft. Sitzungen ohne Fortschritt verfallen nach 30 Minuten samt
+  Reservierung; ein Anfrage-Link ohne eigenes `maxTotalSize` darf gleichzeitig höchstens ein
+  Viertel des Gesamtspeichers (mindestens eine Maximaldatei) reservieren.
+- Interner Download nach derselben Regel wie die Liste (`canViewShare`: eigene oder
+  `share.alle-sehen`; „fremde verwalten" allein reicht nicht).
 - Vorschau (`/d/<token>/preview/…`) nur, wenn die Kopfbytes den Typ bestätigen (PNG/JPEG/GIF/WebP,
   `%PDF-`); Text immer als `text/plain`. Bilder und Text mit CSP-`sandbox`.
 - Ticket-URLs der Zuordnung nur mit `http(s)://`.
