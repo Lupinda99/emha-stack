@@ -68,7 +68,7 @@ function renderSecretForm() {
       <p class="hint">Wird dem Empfänger auf einem anderen Weg mitgeteilt (Telefon, separate Nachricht) — steht nirgendwo neben dem Link.</p>
     </div>
     <p class="field-error" id="secret-error"></p>
-    <button type="button" class="btn btn-primary" id="secret-create-btn">Link erzeugen</button>`;
+    <button type="button" class="btn btn-primary" id="secret-create-btn" data-perm="pass.anlegen">Link erzeugen</button>`;
 
   document.getElementById("secret-text").addEventListener("input", (ev) => (secretText = ev.target.value));
   document.getElementById("secret-ttl").addEventListener("change", (ev) => (secretTtl = ev.target.value));
@@ -161,7 +161,7 @@ async function loadSecretList() {
         (it) => `
       <li class="history-row" data-id="${it.id}">
         <span class="history-meta muted">${new Date(it.createdAt).toLocaleString("de-DE")} · gültig bis ${new Date(it.expiresAt).toLocaleString("de-DE")} · ${it.readCount}/${it.maxReads} gelesen${it.hasPassphrase ? " · Passphrase" : ""}${it.createdBy ? " · " + escapeHtml(it.createdBy) : ""}${secretStatusText(it)}</span>
-        ${it.consumedAt ? "" : `<button type="button" class="btn btn-ghost secret-revoke-btn" data-id="${it.id}">Widerrufen</button>`}
+        ${it.consumedAt ? "" : `<button type="button" class="btn btn-ghost secret-revoke-btn" data-perm="pass.loeschen" data-id="${it.id}">Widerrufen</button>`}
       </li>`
       )
       .join("")}</ul>`;
@@ -186,3 +186,10 @@ async function loadSecretList() {
     if (listEl) listEl.innerHTML = `<p class="empty-state">Verlauf konnte nicht geladen werden.</p>`;
   }
 }
+
+// Rechte (shared/perms-ui.js, Rechte-Katalog 2026-09-26): deaktiviert „Link erzeugen“ und
+// „Widerrufen“ ohne Recht, auch nachdem die Liste neu gerendert wurde. Der Server prüft ohnehin.
+fetch("/api/me")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((me) => me && window.stackPerms && window.stackPerms.init(me))
+  .catch(() => {});
