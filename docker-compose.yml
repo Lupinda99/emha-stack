@@ -19,6 +19,9 @@ x-service-hardening: &service-hardening
     - no-new-privileges:true
 
 x-branding-env: &branding-env
+  # Re-Audit R2 (R-S2): kennzeichnet den Betrieb — stack-perms ist dann auch ohne Geheimnis
+  # fail-closed (keine Standardrechte). Tests/Entwicklung setzen es nicht.
+  STACK_ENV: production
   DOMAIN: ${DOMAIN:?DOMAIN fehlt in .env (Basisdomain, z. B. emha.app)}
   BRAND_NAME: ${BRAND_NAME:-emha.app}
   BRAND_WORDMARK: ${BRAND_WORDMARK:-emha}
