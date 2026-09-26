@@ -22,6 +22,7 @@
 
 const deviceMatch = require("./device-match");
 const trash = require("./trash");
+const alertTickets = require("./lib/alert-tickets");
 
 class MergeConflictError extends Error {}
 
@@ -243,6 +244,15 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
   await client.query(`UPDATE rmm_policies SET general_device_id = $1 WHERE scope = 'device' AND general_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await client.query(`UPDATE rmm_snmp_targets SET general_device_id = $1 WHERE general_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await moveDeviceFlags(client, keepId, loserIds);
+  // Alarme mit Ticket behalten die externe ID, unter der tickets sie kennt (Nahtstellen R3, B4):
+  // `check:<c>:device:<alt>` hinge sonst nach dem Umhängen an keinem Alarm mehr — die nächste
+  // Meldung öffnete ein zweites Ticket, und „Ticket gelöst → Alarm lösen" fände nichts.
+  const ticketed = await client.query(
+    `SELECT id, kind, check_id, general_device_id, customer_id, location_id, title FROM rmm_alerts
+      WHERE general_device_id = ANY($1::int[]) AND ticket_url <> '' AND ticket_external_id = ''`, [loserIds]);
+  for (const a of ticketed.rows) {
+    await client.query(`UPDATE rmm_alerts SET ticket_external_id = $2 WHERE id = $1`, [a.id, alertTickets.derivedExternalIdOf(a)]);
+  }
   for (const loserId of loserIds) {
     for (const m of MOVABLE) {
       if (!m.unique) {

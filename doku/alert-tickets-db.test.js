@@ -75,7 +75,8 @@ if (!enabled) {
     const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity) VALUES ($1, 'x', 'cpu_percent', '{"greaterThan":90}', 'warning') RETURNING *`, [c])).rows[0];
     assert.equal(check.create_ticket, false);
     const cols = (await q(`SELECT column_name FROM information_schema.columns WHERE table_name = 'rmm_alerts' AND column_name LIKE 'ticket_%'`)).rows.map((r) => r.column_name).sort();
-    assert.deepEqual(cols, ["ticket_label", "ticket_url"]);
+    // ticket_external_id seit Migration 050 (Nahtstellen R3, B4: Ticket-ID nach Zusammenführung).
+    assert.deepEqual(cols, ["ticket_external_id", "ticket_label", "ticket_url"]);
   });
 
   test("Auto-Regel: Öffnen meldet firing mit Gerät und Kunde, Erholung meldet resolved; Ticketnummer steht am Alarm", async () => {
@@ -226,7 +227,8 @@ if (!enabled) {
       `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, severity, kind, location_id)
        VALUES ($1, $2, 'PC-RK', $3, $4, 'error', $5, NULL) RETURNING id`, [c, cols.device ?? null, cols.check ?? null, cols.title, cols.kind || ""])).rows[0].id;
     const normal = await ins({ device: dev.id, check, title: "Platte voll" });
-    const help = await ins({ device: dev.id, title: "Hilfe angefordert: Drucker" });
+    // Wie agent-extras.js sie anlegt (seit Migration 046 kind 'help'; Nahtstellen R3, B1).
+    const help = await ins({ device: dev.id, title: "Hilfe angefordert von Petra", kind: "help" });
     const site = await ins({ title: "Standort offline", kind: "site" });
     const body = { externalIds: [`check:${check}:device:${dev.id}`, `help:device:${dev.id}`, `site:${c}:0`], status: "geloest", ticketLabel: "T-77", actor: "anna" };
     const post = (headers) => fetch(`${base}/api/internal/rmm/alert-ticket-closed`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
@@ -248,6 +250,53 @@ if (!enabled) {
     assert.equal((await st(help)).status, "resolved");
     assert.equal((await st(site)).status, "open", "Standort-Alarm schließt nur mit dem Standort");
     assert.equal(calls.length, 0, "keine Meldung zurück an tickets");
+  });
+
+  test("B1: Hilfe-Alarm aus dem Tray (kind 'help') und Altbestand (kind '') schließen über den Rückkanal", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Hilfe GmbH') RETURNING id`)).rows[0].id;
+    const dev = await device(c, "PC-HILFE");
+    const ins = (kind) => q(
+      `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity, kind)
+       VALUES ($1, $2, 'PC-HILFE', 'Hilfe angefordert von Petra', 'warning', $3) RETURNING id`, [c, dev.id, kind]).then((r) => r.rows[0].id);
+    const now = await ins("help");
+    const legacy = await ins("");
+    const out = await alertTickets.resolveForTicket(db.pool, { externalIds: [`help:device:${dev.id}`], status: "geloest", ticketLabel: "T-5", actor: "anna" });
+    assert.equal(out.resolved, 2);
+    const st = (await q(`SELECT id, status FROM rmm_alerts WHERE id = ANY($1::int[]) ORDER BY id`, [[now, legacy]])).rows;
+    assert.deepEqual(st.map((r) => r.status), ["resolved", "resolved"]);
+  });
+
+  test("B4: Zusammenführung — der gewanderte Alarm meldet und schließt weiter unter der Ticket-ID des alten Geräts", async () => {
+    const deviceMerge = require("./device-merge");
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Merge-Ticket GmbH') RETURNING id`)).rows[0].id;
+    const keep = await device(c, "PC-NEU");
+    const old = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'PC-ALT') RETURNING id`, [c])).rows[0].id;
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, create_ticket) VALUES ($1, 'Platte', 'disk_free_percent', '{}', 'error', true) RETURNING id`, [c])).rows[0].id;
+    const withTicket = (cols) => q(
+      `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, severity, kind, ticket_label, ticket_url)
+       VALUES ($1, $2, 'PC-ALT', $3, $4, 'error', $5, 'T-9', 'https://tickets.example.test/#/tickets/9') RETURNING id`,
+      [c, old, cols.check ?? null, cols.title, cols.kind || ""]).then((r) => r.rows[0].id);
+    const disk = await withTicket({ check, title: "Platte" });
+    const help = await withTicket({ title: "Hilfe angefordert von Petra", kind: "help" });
+    const noTicket = (await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity) VALUES ($1, $2, 'PC-ALT', 'x', 'warning') RETURNING id`, [c, old])).rows[0].id;
+
+    await deviceMerge.mergeDevicesTx(db.pool, { customerId: c, keepId: keep.id, dropIds: [old], actor: "tester" });
+    const rows = (await q(`SELECT id, general_device_id, ticket_external_id FROM rmm_alerts WHERE id = ANY($1::int[]) ORDER BY id`, [[disk, help, noTicket]])).rows;
+    assert.deepEqual(rows.map((r) => r.general_device_id), [keep.id, keep.id, keep.id], "alle Alarme wandern");
+    assert.deepEqual(rows.map((r) => r.ticket_external_id), [`check:${check}:device:${old}`, `help:device:${old}`, ""], "nur Alarme mit Ticket merken sich die ID");
+
+    // Die nächste Meldung geht an dasselbe Ticket, nicht an ein neues unter g<neu>.
+    await alertTickets.flush(db.pool, [{ alertId: disk, state: "resolved" }]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.externalId, `check:${check}:device:${old}`);
+
+    // Ticket gelöst → tickets meldet die alten IDs; beide Alarme schließen.
+    const out = await alertTickets.resolveForTicket(db.pool, { externalIds: [`check:${check}:device:${old}`, `help:device:${old}`], status: "geloest", ticketLabel: "T-9", actor: "anna" });
+    assert.equal(out.resolved, 2);
+    // Die abgeleitete neue ID trifft den gewanderten Alarm nicht (er gehört zum alten Ticket).
+    const again = (await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, severity, ticket_external_id) VALUES ($1, $2, 'PC-NEU', $3, 'Platte', 'error', 'check:1:device:1') RETURNING id`, [c, keep.id, check])).rows[0].id;
+    assert.equal((await alertTickets.resolveForTicket(db.pool, { externalIds: [`check:${check}:device:${keep.id}`], status: "geloest" })).resolved, 0);
+    await q(`UPDATE rmm_alerts SET status = 'resolved' WHERE id = $1`, [again]);
   });
 
   test("Migration 047: die Outbox hält auch „stale“ (Zustand unbekannt), anderes weiter nicht", async () => {

@@ -210,13 +210,25 @@ async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit 
 // können denselben Befehl gleichzeitig sehen, und ein doppelt gemeldetes Ergebnis ebenso. Ohne den
 // Anspruch reichten beide Schritt N+1 ein — ein Neustart oder Skript liefe zweimal. Das UPDATE …
 // WHERE status = 'running' RETURNING gewinnt genau einer.
-async function onCommandFinished(db, command, { logAudit } = {}) {
+//
+// Ein stornierter Befehl (Vorfall, Token-Leck, Abbruch; Nahtstellen R3, B2) beendet den Lauf auf
+// diesem Gerät als „abgebrochen" — nicht als Fehlschlag: „Fehlgeschlagene wiederholen" nimmt das
+// Gerät sonst mitten im Vorfall wieder mit, und continueOnError reichte sonst den nächsten Schritt
+// nach. `reason` steht dann im Detail (Vorgabe „Schritt N: abgebrochen").
+async function onCommandFinished(db, command, { logAudit, reason = "" } = {}) {
   if (!command || !command.job_run_id || !FINAL.has(command.status)) return;
   const claimed = (await db.query(
     `UPDATE rmm_job_run_targets SET status = 'pending', updated_at = now()
       WHERE command_id = $1 AND status = 'running' RETURNING run_id, agent_id, step_index`,
     [command.id])).rows[0];
   if (!claimed) return;
+  if (command.status === "cancelled") {
+    await db.query(
+      `UPDATE rmm_job_run_targets SET status = 'cancelled', detail = $3, updated_at = now() WHERE run_id = $1 AND agent_id = $2`,
+      [claimed.run_id, claimed.agent_id, String(reason || `Schritt ${claimed.step_index + 1}: abgebrochen`).slice(0, 200)]);
+    await finishRunIfDone(db, claimed.run_id);
+    return;
+  }
   const run = (await db.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [claimed.run_id])).rows[0];
   if (run.cancelled_at) {
     // Abbruch kam zwischen Ergebnis und Weiterschalten (Review R9, M2): kein nächster Schritt.

@@ -471,4 +471,56 @@ if (!enabled) {
       deviceMerge.mergeDevicesTx(db.pool, { customerId: s2.customerId, keepId: s2.deviceId, dropIds: [other.deviceId], actor: "tester" }),
       (err) => err instanceof deviceMerge.MergeConflictError && /offenen Vorfall/.test(err.message));
   });
+
+  // --- Nahtstellen R3 -------------------------------------------------------------------------------
+
+  test("B2: vom Vorfall stornierter Job-Schritt steht sofort auf „Wegen Vorfall abgebrochen“, nicht auf „läuft“", async () => {
+    const jobEngine = require("./job-engine");
+    const s = await setup("Job-Vorfall");
+    const job = {
+      id: null, customer_id: s.customerId, name: "Nachtlauf", window_minutes: 60, secret_args: "",
+      steps: [{ type: "RUN_INVENTORY", params: {} }, { type: "RUN_METRICS", params: {} }], target: { agentIds: [s.agent.id] },
+    };
+    const { run } = await jobEngine.startRun(db.pool, { ...job, steps: job.steps.map((st) => ({ ...st, continueOnError: true })) }, { trigger: "schedule", startedBy: "t" });
+    const before = (await q(`SELECT status FROM rmm_job_run_targets WHERE run_id = $1`, [run.id])).rows[0];
+    assert.equal(before.status, "running");
+    const r = await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false, snapshot: false, isolate: false });
+    assert.equal(r.status, 201);
+    const t = (await q(`SELECT status, detail, step_index FROM rmm_job_run_targets WHERE run_id = $1`, [run.id])).rows[0];
+    assert.deepEqual([t.status, t.detail, t.step_index], ["cancelled", "Wegen Vorfall abgebrochen", 0], "kein nächster Schritt, auch nicht mit continueOnError");
+    assert.ok((await q(`SELECT finished_at FROM rmm_job_runs WHERE id = $1`, [run.id])).rows[0].finished_at, "Lauf ist fertig");
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_commands WHERE job_run_id = $1`, [run.id])).rows[0].n, 1, "Schritt 2 nie eingereicht");
+    // „Fehlgeschlagene wiederholen" nimmt das Gerät nicht mit.
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = $1 AND status IN ('failed', 'expired')`, [run.id])).rows[0].n, 0);
+  });
+
+  test("B3: Agent in Sicherheits-Quarantäne bekommt kein Update-Angebot, auch wenn ein Vorfall-Befehl wartet", async () => {
+    const s = await setup("Update-Quarantäne");
+    await q(`INSERT INTO rmm_agent_releases (version, channel, sha256, size, manifest, signature, rollout_ring)
+             VALUES ('9.8.7', 'stable', 'x', 1, '{}', 'sig', 3)`);
+    try {
+      assert.equal((await heartbeat(s)).agentUpdate.version, "9.8.7", "aktiv: Angebot");
+      await q(`UPDATE rmm_agents SET status = 'quarantined' WHERE id = $1`, [s.agent.id]);
+      assert.equal((await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false })).status, 201);
+      const hb = await heartbeat(s);
+      assert.equal(hb.quarantined, false, "Vorfall-Befehl wartet: Agent fragt ab");
+      assert.equal(hb.agentUpdate, null, "aber kein Selbstupdate");
+      assert.equal(hb.update, null);
+    } finally {
+      await q(`DELETE FROM rmm_agent_releases WHERE version = '9.8.7'`);
+    }
+  });
+
+  test("B5: zwei Heartbeats nach Stille gleichzeitig reihen genau EINE Prüfung ein", async () => {
+    const s = await setup("Stille-Doppelt");
+    const r = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false, snapshot: false })).json();
+    const iso = (await q(`SELECT command_id FROM rmm_incident_events WHERE incident_id = $1 AND role = 'isolate'`, [r.id])).rows[0].command_id;
+    await agentResult(s.credential, iso, "success", "ERGEBNIS: Geraet isoliert");
+    const incidentRoutes = require("./incident-routes");
+    const agent = (await q(`SELECT * FROM rmm_agents WHERE id = $1`, [s.agent.id])).rows[0];
+    const quiet = new Date(Date.now() - 3 * 3600000);
+    const outs = await Promise.all(Array.from({ length: 4 }, () => incidentRoutes.verifyAfterSilence(db.pool, agent, quiet)));
+    assert.equal(outs.filter((o) => o && o.id).length, 1);
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_incident_events WHERE incident_id = $1 AND role = 'verify'`, [r.id])).rows[0].n, 1);
+  });
 }

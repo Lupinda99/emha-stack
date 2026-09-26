@@ -1351,7 +1351,10 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         // Kap. 96: Selbstupdate-Angebot (signiertes Manifest). Der Agent entscheidet selbst, ob er
         // ihm traut — Signatur, Prüfsumme, Authenticode.
         // Review M2: im Notaus („alles") kein Selbstupdate-Angebot.
-        agentUpdate: halted ? null : await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
+        // Nahtstellen R3, B3: kein Selbstupdate an einen Agenten, der nicht aktiv ist (Quarantäne,
+        // Freigabe ausstehend) — auch nicht, solange ein Vorfall-Befehl wartet und der Heartbeat ihn
+        // deshalb abfragen lässt.
+        agentUpdate: halted || agent.status !== "active" ? null : await agentReleases.offerFor(pool, { ...agent, agent_version: version || agent.agent_version }, pv)
           .catch((err) => { console.error("Update-Angebot:", err.message); return null; }),
         quarantined: !incidentWaiting && (agent.status === "quarantined" || (halted && !killWaiting)),
         commandsHalted: halted && !incidentWaiting,
@@ -1362,7 +1365,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         scriptsHalted: halt.scripts,
         ...(pendingApproval ? { pendingApproval: true } : {}),
         rotate,
-        update: halted ? null : update,
+        update: halted || agent.status !== "active" ? null : update,
         // P1-5 (vorbereitet für Agent 2.7, P1-8): Serverzeit, damit der Agent Ablaufzeiten von
         // Befehlen mit dem Versatz zu seiner eigenen Uhr vergleichen kann.
         serverTime: new Date().toISOString(),
