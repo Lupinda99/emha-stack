@@ -16,6 +16,8 @@ const commandState = require("./command-state");
 const schedule = require("./job-schedule");
 const commandQueue = require("./command-queue");
 const commandGuard = require("./lib/command-guard");
+const intakeGuard = require("./lib/intake-guard");
+const maintenance = require("./lib/maintenance");
 
 const LOCK_PATCH = 7744;
 const SCAN_EVERY_HOURS = 24;
@@ -83,6 +85,66 @@ async function ingestInstall(db, agent, command, data) {
   }
 }
 
+// --- Hängende Installationen freigeben (Re-Audit R1, N7) ----------------------------------------
+//
+// Beim Einreihen steht ein Update auf 'installing'. Kommt kein Ergebnis — der Befehl lief ab, weil
+// das Gerät im Fenster aus war (expireStaleCommands, Poll-Aufräumen), oder jemand hat ihn storniert
+// (Abbrechen, Token-Widerruf, außer Betrieb, Kunde abbauen) —, setzte ihn bisher niemand zurück:
+// der Tick nimmt nur 'detected'/'failed', der Scan lässt 'installing' stehen. Das Update wäre auf
+// diesem Gerät nie wieder automatisch gekommen.
+//
+// Statt jeden Stornier- und Ablaufpfad einzeln anzufassen, räumt der Patch-Takt zentral auf: jedes
+// 'installing' ohne offenen PATCH_INSTALL seines Geräts bekommt den Zustand, den das Ende seines
+// letzten Befehls nahelegt:
+//   nie zugestellt (abgelaufen/storniert) → 'detected', Versuch zählt nicht, nächstes Fenster
+//   zugestellt, dann abgelaufen/abgebrochen → 'failed' (Versuch zählt, höchstens MAX_ATTEMPTS;
+//                                             kein Befund fürs Gesundheits-Tor)
+//   beendet mit Ergebnis, das nicht ankam   → 'detected' (der nächste Scan klärt es)
+// Ein gerade beendeter Befehl (Ergebnis wird noch verbucht, agent-api.js → ingestInstall) bleibt
+// SETTLE_MINUTES unangetastet.
+const SETTLE_MINUTES = 2;
+const STUCK_REASON = {
+  missed: "Wartungsfenster verpasst (Gerät nicht erreichbar) — neuer Versuch im nächsten Fenster",
+  cancelled: "Installation vor der Zustellung abgebrochen — neuer Versuch im nächsten Fenster",
+  lost: "Installation ohne Ergebnis abgebrochen (Zeit überschritten oder Agent beendet)",
+  noResult: "Installation ohne Ergebnis beendet — der nächste Scan klärt den Stand",
+  orphan: "Installation ohne zugehörigen Befehl — neuer Versuch im nächsten Fenster",
+};
+
+async function releaseStuckInstalls(db) {
+  const { rows } = await db.query(
+    `WITH stuck AS (
+       SELECT p.agent_id, p.update_id, c.status AS cmd_status, c.delivered_at IS NOT NULL AS delivered
+         FROM rmm_device_patches p
+         LEFT JOIN LATERAL (
+           SELECT status, delivered_at, finished_at FROM rmm_commands c
+            WHERE c.agent_id = p.agent_id AND c.type = 'PATCH_INSTALL' AND c.params->'updateIds' ? p.update_id
+            ORDER BY c.created_at DESC LIMIT 1) c ON true
+        WHERE p.status = 'installing'
+          AND NOT EXISTS (SELECT 1 FROM rmm_commands o WHERE o.agent_id = p.agent_id AND o.type = 'PATCH_INSTALL'
+                             AND o.status IN ('queued', 'delivered', 'running'))
+          AND (c.finished_at IS NULL OR c.finished_at < now() - ($1 || ' minutes')::interval)
+     ), decided AS (
+       SELECT agent_id, update_id,
+              CASE WHEN cmd_status IS NULL THEN 'orphan'
+                   WHEN cmd_status IN ('expired', 'cancelled') AND NOT delivered THEN CASE WHEN cmd_status = 'expired' THEN 'missed' ELSE 'cancelled' END
+                   WHEN cmd_status IN ('expired', 'cancelled') THEN 'lost'
+                   ELSE 'noResult' END AS why
+         FROM stuck
+     )
+     UPDATE rmm_device_patches p
+        SET status = CASE WHEN d.why = 'lost' THEN 'failed' ELSE 'detected' END,
+            attempts = CASE WHEN d.why IN ('missed', 'cancelled', 'orphan') THEN GREATEST(p.attempts - 1, 0) ELSE p.attempts END,
+            -- last_attempt_at bleibt: ohne Ergebnis weiß niemand, ob das Update schuld ist — das
+            -- Gesundheits-Tor (failed + last_attempt_at im Fenster) soll daraus keinen Befund machen.
+            last_result = CASE d.why WHEN 'missed' THEN $2 WHEN 'cancelled' THEN $3 WHEN 'lost' THEN $4 WHEN 'noResult' THEN $5 ELSE $6 END
+       FROM decided d
+      WHERE p.agent_id = d.agent_id AND p.update_id = d.update_id AND p.status = 'installing'
+      RETURNING p.agent_id, p.update_id, d.why`,
+    [String(SETTLE_MINUTES), STUCK_REASON.missed, STUCK_REASON.cancelled, STUCK_REASON.lost, STUCK_REASON.noResult, STUCK_REASON.orphan]);
+  return rows;
+}
+
 // Wartungsfenster in der Zeitzone des Betreibers (Kap. 90). Liefert {start, end} des Fensters, in
 // dem `now` liegt, oder null.
 function currentWindow(values, now = new Date()) {
@@ -116,17 +178,32 @@ async function openCommandAgents(db, type) {
 // (kind 'patch-gate'); sind es GATE.globalCustomers Kunden oder mehr, zusätzlich ein Halt für alle.
 // Wurde ein Tor-Halt von Hand aufgehoben, zählen nur Installationen danach — sonst hielte das Tor
 // sofort wieder an.
+//
+// Fehlalarm-Schutz (Re-Audit R1, N5/N6):
+// - Eingang (lib/intake-guard.js, Zustand aus rmm-monitor): solange der Prozess die Lage noch nicht
+//   bewertet hat, bei gestörtem Agent-Eingang und in der Schonfrist danach urteilt das Tor gar
+//   nicht — kein Halt, kein Alarm. „Offline" zählt je Gerät erst ab dem Zeitpunkt, ab dem wir
+//   wieder zuhören; ein stiller Standort (Strom, Leitung) macht das Offline-Signal „unbekannt".
+// - Wartung: im Fenster öffnet sich kein gewöhnlicher Alarm (rmm-monitor.js). Ein Gerät, dessen
+//   Beobachtungszeit ein Wartungsfenster berührt und das sonst unauffällig ist, zählt deshalb als
+//   „unbekannt" — weder gesund noch auffällig (patches.gateStats).
+// intakeState null = kein Schutz (Tests, Aufrufer ohne Check-Lauf).
 const GATE_ALERT_KIND = "patch-gate";
 
-async function evaluateGates(db, { logAudit = null, now = new Date(), opts = patches.GATE } = {}) {
+async function evaluateGates(db, { logAudit = null, now = new Date(), opts = patches.GATE, intakeState = null } = {}) {
+  if (intakeState) {
+    const hold = intakeGuard.judgeHold(intakeState, { now });
+    if (hold) return { held: 0, skipped: hold };
+  }
   const rows = (await db.query(
     `SELECT p.update_id, p.agent_id, p.status, p.kb, p.title,
             CASE WHEN p.status = 'failed' THEN p.last_attempt_at ELSE p.installed_at END AS at,
             GREATEST(a.last_seen_at, a.last_heartbeat_at) AS last_contact, a.customer_id, a.general_device_id, a.hostname,
-            a.role, a.detected_role, a.os, a.device_type
+            a.role, a.detected_role, a.os, a.device_type, gd.location_id
        FROM rmm_device_patches p
        JOIN rmm_agents a ON a.id = p.agent_id AND a.status = 'active'
        JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+       LEFT JOIN general_devices gd ON gd.id = a.general_device_id
       WHERE ((p.status IN ('installed', 'reboot_required') AND p.installed_at > $1::timestamptz - ($2 || ' hours')::interval)
           OR (p.status = 'failed' AND p.last_attempt_at > $1::timestamptz - ($2 || ' hours')::interval))
         AND EXISTS (SELECT 1 FROM rmm_device_patches o WHERE o.update_id = p.update_id AND o.status IN ('detected', 'failed'))`,
@@ -144,11 +221,16 @@ async function evaluateGates(db, { logAudit = null, now = new Date(), opts = pat
       alertTimes.get(a.general_device_id).push(a.opened_at);
     }
   }
+  const windows = deviceIds.length
+    ? await maintenance.windowsForDevices(db, deviceIds, { from: new Date(now.getTime() - opts.windowHours * 3600000), to: now })
+    : new Map();
   const byKey = new Map();
   for (const r of rows) {
     const key = `${r.customer_id}|${r.update_id}`;
     if (!byKey.has(key)) byKey.set(key, []);
-    byKey.get(key).push({ ...r, always_on: commandGuard.isServerAgent(r), alert_times: alertTimes.get(r.general_device_id) || [] });
+    byKey.get(key).push({ ...r, always_on: commandGuard.isServerAgent(r), alert_times: alertTimes.get(r.general_device_id) || [],
+      maintenance: windows.get(r.general_device_id) || [],
+      offline_guard: intakeState ? intakeGuard.guardFor(intakeState, { customer_id: r.customer_id, location_id: r.location_id }, { now }) : null });
   }
   const updateIds = [...new Set(rows.map((r) => r.update_id))];
   const allHolds = (await db.query(
@@ -254,13 +336,16 @@ async function ringStatus(db, agent, eff, updates, { now = new Date() } = {}) {
   return out;
 }
 
-async function tick(pool, { logAudit = null, now = new Date() } = {}) {
+// intakeState: Zustand des Fehlalarm-Schutzes (rmm-monitor.intakeState()); server.js reicht ihn durch.
+async function tick(pool, { logAudit = null, now = new Date(), intakeState = null } = {}) {
   const client = await pool.connect();
-  let scans = 0, installs = 0;
+  let scans = 0, installs = 0, released = 0;
   try {
     const lock = await client.query(`SELECT pg_try_advisory_lock($1) AS ok`, [LOCK_PATCH]);
     if (!lock.rows[0].ok) return null;
     try {
+      // N7: vor allem anderen — ein freigegebenes Update ist im selben Takt wieder Kandidat.
+      released = (await releaseStuckInstalls(client).catch((err) => { console.error("Hängende Installationen:", err.message); return []; })).length;
       const minVersion = commandState.commandDef("PATCH_SCAN").minAgent;
       const agents = (await client.query(
         `SELECT a.* FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
@@ -275,7 +360,7 @@ async function tick(pool, { logAudit = null, now = new Date() } = {}) {
         byUpdate.get(a.update_id).push(a);
       }
       // P1-3: erst das Tor (kann Updates anhalten), dann die lebenden Halte laden.
-      await evaluateGates(client, { logAudit, now }).catch((err) => console.error("Gesundheits-Tor:", err.message));
+      await evaluateGates(client, { logAudit, now, intakeState }).catch((err) => console.error("Gesundheits-Tor:", err.message));
       const holds = (await client.query(`SELECT update_id, customer_id FROM rmm_patch_holds WHERE lifted_at IS NULL`)).rows;
 
       const effOf = new Map();
@@ -343,10 +428,10 @@ async function tick(pool, { logAudit = null, now = new Date() } = {}) {
     } finally {
       await client.query(`SELECT pg_advisory_unlock($1)`, [LOCK_PATCH]);
     }
-    return { scans, installs };
+    return { scans, installs, released };
   } finally {
     client.release();
   }
 }
 
-module.exports = { ingestScan, ingestInstall, tick, currentWindow, evaluateGates, ringStatus, GATE_ALERT_KIND };
+module.exports = { ingestScan, ingestInstall, tick, currentWindow, evaluateGates, ringStatus, releaseStuckInstalls, GATE_ALERT_KIND, STUCK_REASON };

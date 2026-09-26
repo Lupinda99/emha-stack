@@ -172,3 +172,36 @@ test("Richtlinie patchGateHours: nur Server, Vorgabe 24 Stunden", () => {
   assert.ok(!def.agent, "geht nicht an den Agenten");
   assert.equal(policies.agentView({ ...policies.effectivePolicy([]).values }).patchGateHours, undefined);
 });
+
+// --- Re-Audit R1, N5/N6: „unbekannt" statt gesund --------------------------------------------------
+test("N6: Wartung macht unauffällige Geräte zu „unbekannt“ — sie verdünnen den Anteil nicht", () => {
+  const maint = [{ from: ago(200), to: ago(-60) }];
+  const rows = [
+    { agent_id: 1, status: "failed", at: ago(120), last_contact: ago(1), maintenance: maint },   // Befund bleibt Befund
+    { agent_id: 2, status: "failed", at: ago(120), last_contact: ago(1) },
+    ...Array.from({ length: 20 }, (_, i) => ({ agent_id: 10 + i, status: "installed", at: ago(120), last_contact: ago(1), maintenance: maint })),
+  ];
+  const s = patches.gateStats(rows, now);
+  assert.deepEqual([s.considered, s.bad, s.unknown], [2, 2, 20]);
+  assert.ok(patches.gateTripped(s));
+  assert.match(patches.gateText(s), /2 von 2 Geräten auffällig.*\(20 ohne Urteil: Wartung oder Standort still\)/);
+  // Ohne Wartung: 2 von 22 — unter 10 %.
+  const plain = patches.gateStats(rows.map((r) => ({ ...r, maintenance: [] })), now);
+  assert.deepEqual([plain.considered, plain.unknown], [22, 0]);
+  assert.equal(patches.gateTripped(plain), false);
+  // Ein Fenster, das VOR der Installation endete, macht nichts blind.
+  const before = patches.gateStats([{ agent_id: 1, status: "installed", at: ago(120), last_contact: ago(1), maintenance: [{ from: ago(300), to: ago(200) }] }], now);
+  assert.deepEqual([before.considered, before.unknown], [1, 0]);
+});
+
+test("N5: Offline zählt erst ab „wir hören wieder zu“; angehaltener Standort ist unbekannt", () => {
+  const row = { agent_id: 1, status: "installed", at: ago(175), last_contact: ago(170), always_on: true };
+  assert.equal(patches.gateStats([row], now).offline, 1, "ohne Schutz: offline");
+  const since = patches.gateStats([{ ...row, offline_guard: { since: ago(20) } }], now);
+  assert.deepEqual([since.offline, since.considered, since.unknown], [0, 1, 0], "erst 20 min zugehört");
+  assert.equal(patches.gateStats([{ ...row, offline_guard: { since: ago(40) } }], now).offline, 1, "nach 40 min zählt es wieder");
+  const site = patches.gateStats([{ ...row, offline_guard: { hold: "site", siteKey: "1:0" } }], now);
+  assert.deepEqual([site.offline, site.considered, site.unknown], [0, 0, 1]);
+  // Gescheitert bleibt gescheitert, auch bei stillem Standort.
+  assert.equal(patches.gateStats([{ ...row, status: "failed", offline_guard: { hold: "site" } }], now).bad, 1);
+});

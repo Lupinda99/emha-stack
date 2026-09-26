@@ -248,6 +248,20 @@ function guardFor(state, dev, { now = new Date(), opts = {} } = {}) {
   return since !== null ? { since: new Date(since) } : null;
 }
 
+// Darf ein kundenübergreifendes Urteil über „wer ist still" fallen (Gesundheits-Tor der
+// Patch-Engine, Re-Audit R1 N5)? Rückgabe: Grund, warum nicht, oder null.
+//   "startup" — der Check-Lauf hat die Lage seit dem Prozessstart noch nicht bewertet (ein
+//               Wiederanlauf wäre noch gar nicht erkannt)
+//   "gap"     — Agent-Eingang gestört
+//   "grace"   — Schonfrist nach Wiederanlauf oder Ende einer Eingangslücke
+function judgeHold(state, { now = new Date(), opts = {} } = {}) {
+  const o = { ...DEFAULTS, ...opts };
+  if (!state.startupChecked) return "startup";
+  if (state.gap) return "gap";
+  if (state.listeningSince && now.getTime() - state.listeningSince.getTime() < o.startupGraceMs) return "grace";
+  return null;
+}
+
 // Für Oberfläche und /api/rmm/overview.
 function status(state, { now = new Date(), opts = {} } = {}) {
   const o = { ...DEFAULTS, ...opts };
@@ -265,4 +279,4 @@ function status(state, { now = new Date(), opts = {} } = {}) {
   };
 }
 
-module.exports = { DEFAULTS, SERVER_ROLES, stampOf, siteKey, createState, noteStartup, assess, sitesAssessed, guardFor, status };
+module.exports = { DEFAULTS, SERVER_ROLES, stampOf, siteKey, createState, noteStartup, assess, sitesAssessed, guardFor, judgeHold, status };
