@@ -1430,7 +1430,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         `UPDATE rmm_commands
             SET status = CASE WHEN status = 'running' THEN 'expired' ELSE 'cancelled' END,
                 finished_at = now()
-          WHERE agent_id = $1 AND status IN ('queued', 'delivered', 'running') RETURNING id`,
+          WHERE agent_id = $1 AND status IN ('held', 'queued', 'delivered', 'running') RETURNING id`,
         [agent.id]
       );
       // Auch die Credentials sofort ungültig — die Überlappung aus der Rotation soll eine
@@ -1680,7 +1680,7 @@ async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
     `UPDATE rmm_commands
         SET status = CASE WHEN status = 'running' THEN 'expired' ELSE 'cancelled' END,
             finished_at = now()
-      WHERE agent_id = ANY($1::int[]) AND status IN ('queued', 'delivered', 'running') RETURNING id`,
+      WHERE agent_id = ANY($1::int[]) AND status IN ('held', 'queued', 'delivered', 'running') RETURNING id`,
     [ids]
   );
   await pool.query(

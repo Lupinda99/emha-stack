@@ -26,6 +26,7 @@ const { maskSecret } = secretRoutes;
 const commandState = require("./command-state");
 const commandBus = require("./lib/command-bus");
 const commandGuard = require("./lib/command-guard");
+const rmmHold = require("./lib/rmm-hold");
 const enrollGuard = require("./lib/enroll-guard");
 const policyStore = require("./policy-store");
 const policies = require("./policies");
@@ -3383,19 +3384,32 @@ app.post("/api/enrollment-profiles/:id/revoke-agents", async (req, res) => {
   const grund = String(req.body?.reason || "").trim().slice(0, 300);
   if (!grund) return res.status(400).json({ error: "Bitte eine kurze Begründung angeben." });
 
-  const result = await agentApi.revokeAgentsByProfile(pool, profileId);
-  revokeRemoteForAgents((result.agents || []).map((a) => a.id), "profil", currentUser(req));
-  await logAudit(pool, {
-    customerId: prof[0].customer_id,
-    customerName: prof[0].customer_name,
-    entityType: "rmm_enrollment_profiles",
-    entityName: prof[0].name,
-    action: "revoke-agents",
-    detail: `${result.total} ${result.total === 1 ? "Agent" : "Agenten"} gesperrt, ${result.cancelledCommands || 0} Befehle abgebrochen — Begründung: ${grund}`,
-    actor: currentUser(req),
-  });
+  // Bedenkzeit: der Massenwiderruf läuft erst nach Ablauf (revokeProfileNow über rmm-hold).
+  if (await rmmHold.isEnabled(pool, prof[0].customer_id)) {
+    const { hold } = await rmmHold.createHold(pool, {
+      kind: "profile_revoke", customerId: prof[0].customer_id, profileId, riskClass: "profile-revoke",
+      requestedBy: currentUser(req), summary: `Alle Agenten des Profils „${prof[0].name}" sperren`, detail: { reason: grund },
+    }, { logAudit });
+    return res.status(202).json(rmmHold.heldResponse(hold));
+  }
+  const result = await revokeProfileNow(prof[0], grund, currentUser(req));
   res.json({ revoked: result.total, cancelledCommands: result.cancelledCommands || 0 });
 });
+
+async function revokeProfileNow(prof, grund, actor) {
+  const result = await agentApi.revokeAgentsByProfile(pool, prof.id);
+  revokeRemoteForAgents((result.agents || []).map((a) => a.id), "profil", actor);
+  await logAudit(pool, {
+    customerId: prof.customer_id,
+    customerName: prof.customer_name,
+    entityType: "rmm_enrollment_profiles",
+    entityName: prof.name,
+    action: "revoke-agents",
+    detail: `${result.total} ${result.total === 1 ? "Agent" : "Agenten"} gesperrt, ${result.cancelledCommands || 0} Befehle abgebrochen — Begründung: ${grund}`,
+    actor,
+  });
+  return result;
+}
 
 // --- Agenten (Technikerseite) ----------------------------------------------------------------
 
@@ -3405,7 +3419,7 @@ app.get("/api/customers/:id/agents", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT a.id, a.hostname, a.status, a.agent_version, a.enrolled_at, a.last_seen_at,
             a.last_heartbeat_at, a.heartbeat_state, a.service_mode, a.approval_pending_at,
-            (SELECT count(*)::int FROM rmm_commands c WHERE c.agent_id = a.id AND c.status IN ('queued','delivered','running')) AS open_commands,
+            (SELECT count(*)::int FROM rmm_commands c WHERE c.agent_id = a.id AND c.status IN ('held','queued','delivered','running')) AS open_commands,
             a.general_device_id, a.machine_guid, a.smbios_uuid, a.serial,
             a.os, a.device_type, a.ip_address, a.mac_address,
             COALESCE(g.name, '') AS device_name,
@@ -3646,7 +3660,7 @@ async function replaceAgentOnDevice(req, res, { agent, device, old }) {
     }
     await client.query(
       `UPDATE rmm_commands SET status = CASE WHEN status = 'running' THEN 'expired' ELSE 'cancelled' END, finished_at = now()
-        WHERE agent_id = $1 AND status IN ('queued', 'delivered', 'running')`, [old.id]);
+        WHERE agent_id = $1 AND status IN ('held', 'queued', 'delivered', 'running')`, [old.id]);
     await client.query(
       `UPDATE rmm_agent_credentials SET valid_until = now() WHERE agent_id = $1 AND (valid_until IS NULL OR valid_until > now())`, [old.id]);
     await client.query(
@@ -3919,16 +3933,21 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
   // letzten 30 min angelegte Neustarts — dieselbe Regel wie command-queue.js.
   // Zählen und Einfügen unter einem Advisory-Lock (atomar, Review).
   const params = req.body?.params && typeof req.body.params === "object" ? req.body.params : {};
+  // Bedenkzeit (lib/rmm-hold.js): riskant (z. B. PowerShell oder Neustart auf einem Server beim
+  // Kunden mit Bedenkzeit) → der Befehl entsteht als 'held', das Startfenster beginnt später.
+  const risk = await rmmHold.decideCommand(pool, { agent, type, params, source: "manual" });
+  const holdMinutes = risk ? rmmHold.holdMinutes() : 0;
   const insertCommand = (conn) => conn.query(
-    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, run_limit_seconds)
-     VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval, $7)
+    `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, run_limit_seconds, status)
+     VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' minutes')::interval, $7, $8)
      RETURNING id, expires_at`,
     [agent.customer_id, agent.id, type, JSON.stringify(params), currentUser(req),
      // Befehle mit eigenem Zeitlimit (RUN_POWERSHELL/RUN_CMD) laufen mindestens so lange wie dieses
      // plus zehn Minuten — sonst verfiele ein planmäßig laufender Befehl (Review 2026-09-23).
-     String(Math.max(def.expiresMinutes, Number.isInteger(params.timeoutSeconds) ? Math.ceil((params.timeoutSeconds + 600) / 60) : 0)),
+     String(holdMinutes + Math.max(def.expiresMinutes, Number.isInteger(params.timeoutSeconds) ? Math.ceil((params.timeoutSeconds + 600) / 60) : 0)),
      // Laufzeitgrenze getrennt vom Startfenster (Migration 024).
-     Math.max(def.runLimitSeconds || 0, Number.isInteger(params.timeoutSeconds) ? params.timeoutSeconds + 600 : 0)]
+     Math.max(def.runLimitSeconds || 0, Number.isInteger(params.timeoutSeconds) ? params.timeoutSeconds + 600 : 0),
+     risk ? "held" : "queued"]
   );
   let rows;
   if (commandGuard.brakeApplies(type, params, "manual")) {
@@ -3947,6 +3966,22 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
     detail: `${type}${Object.keys(params).length ? " " + JSON.stringify(params) : ""}`,
     actor: currentUser(req),
   });
+  if (risk) {
+    try {
+      const { hold } = await rmmHold.createHold(pool, {
+        kind: "command", customerId: agent.customer_id, commandId: rows[0].id, agentId: agent.id,
+        riskClass: risk.riskClass, requestedBy: currentUser(req),
+        summary: `${def.label || type} auf ${agent.hostname}`, detail: { type, hostname: agent.hostname },
+      }, { logAudit, minutes: holdMinutes });
+      const c = await commandForClient(rows[0].id);
+      return res.status(202).json({ ...c, ...rmmHold.heldResponse(hold) });
+    } catch (err) {
+      await pool.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2 WHERE id = $1 AND status = 'held'`,
+        [rows[0].id, "Bedenkzeit konnte nicht angelegt werden"]).catch(() => {});
+      console.error("Bedenkzeit anlegen:", err.message);
+      return res.status(500).json({ error: "Die Bedenkzeit konnte nicht angelegt werden; der Befehl wurde nicht eingereiht." });
+    }
+  }
   // Den wartenden Long-Poll dieses Agenten wecken (lib/command-bus.js).
   commandBus.notifyAgent(agent.id);
 
@@ -3964,14 +3999,14 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
 // Ein Befehl mit Ergebnis, so wie ihn die Oberfläche braucht.
 async function commandForClient(id) {
   const { rows } = await pool.query(
-    `SELECT id, agent_id, type, params, status, created_by, created_at, expires_at, delivered_at, finished_at,
-            exit_code, output, result
-       FROM rmm_commands WHERE id = $1`,
+    `SELECT c.id, c.agent_id, c.type, c.params, c.status, c.created_by, c.created_at, c.expires_at, c.delivered_at, c.finished_at,
+            c.exit_code, c.output, c.result, h.hold_until
+       FROM rmm_commands c LEFT JOIN rmm_holds h ON h.command_id = c.id AND h.status = 'waiting' WHERE c.id = $1`,
     [id]
   );
   const c = rows[0];
   if (!c) return null;
-  return { ...c, expiresAt: c.expires_at, done: ["success", "failed", "warning", "expired", "cancelled"].includes(c.status) };
+  return { ...c, expiresAt: c.expires_at, held: c.status === "held", done: ["success", "failed", "warning", "expired", "cancelled"].includes(c.status) };
 }
 
 // Nachfragen, ob ein Befehl fertig ist (Oberfläche, nachdem `wait` abgelaufen war). Mit
@@ -3998,8 +4033,10 @@ app.get("/api/agents/:id/commands", async (req, res) => {
   const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
   const agentRow = (await pool.query(`SELECT agent_version FROM rmm_agents WHERE id = $1`, [req.params.id])).rows[0];
   const { rows } = await pool.query(
-    `SELECT id, type, params, status, created_by, created_at, expires_at, delivered_at, finished_at, exit_code, output
-       FROM rmm_commands WHERE agent_id = $1 ORDER BY created_at DESC LIMIT $2`,
+    `SELECT c.id, c.type, c.params, c.status, c.created_by, c.created_at, c.expires_at, c.delivered_at, c.finished_at, c.exit_code, c.output,
+            h.hold_until
+       FROM rmm_commands c LEFT JOIN rmm_holds h ON h.command_id = c.id AND h.status = 'waiting'
+      WHERE c.agent_id = $1 ORDER BY c.created_at DESC LIMIT $2`,
     [req.params.id, limit]
   );
   // Ausgaben nur für Typen, die der Nutzer selbst anlegen dürfte (siehe GET /api/commands/:id).
@@ -4074,33 +4111,52 @@ app.post("/api/agents/:id/quarantine", async (req, res) => {
   res.status(204).end();
 });
 
-app.post("/api/agents/:id/revoke", async (req, res) => {
-  if (!requirePermission(req, res, "rmm.agent.revoke")) return;
+// Die Sperre selbst — aus der Route und nach Ablauf einer Bedenkzeit (lib/rmm-hold.js). true, wenn
+// gesperrt wurde; false, wenn der Agent fehlt oder schon gesperrt war.
+async function revokeAgentNow(agentId, actor, note = "") {
   const { rows } = await pool.query(
     `UPDATE rmm_agents SET status = 'revoked', revoked_at = now()
       WHERE id = $1 AND status <> 'revoked' RETURNING customer_id, hostname`,
-    [req.params.id]
+    [agentId]
   );
+  if (rows.length === 0) return false;
   // Kap. 115: gesperrt heißt auch keine Befehle mehr — was noch wartet, wird abgebrochen, damit
   // ein später neu registrierter Agent nichts Altes vorfindet.
-  if (rows.length > 0) {
-    await pool.query(
-      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now()
-        WHERE agent_id = $1 AND status IN ('queued', 'delivered')`,
-      [req.params.id]
-    );
-  }
-  if (rows.length === 0) return res.status(404).json({ error: "Nicht gefunden oder bereits gesperrt." });
+  await pool.query(
+    `UPDATE rmm_commands SET status = 'cancelled', finished_at = now()
+      WHERE agent_id = $1 AND status IN ('held', 'queued', 'delivered')`,
+    [agentId]
+  );
   await logAudit(pool, {
     customerId: rows[0].customer_id,
     entityType: "rmm_agents",
     entityName: rows[0].hostname,
     action: "revoked",
-    detail: "Agent gesperrt — das Credential ist ab sofort ungültig",
-    actor: currentUser(req),
+    detail: `Agent gesperrt — das Credential ist ab sofort ungültig${note}`,
+    actor,
   });
-  revokeRemoteForLock({ scope: "agent", id: Number(req.params.id), level: "all", reason: "gesperrt", actor: currentUser(req) },
-    { customerId: rows[0].customer_id, agentId: Number(req.params.id), entityName: rows[0].hostname });
+  revokeRemoteForLock({ scope: "agent", id: Number(agentId), level: "all", reason: "gesperrt", actor },
+    { customerId: rows[0].customer_id, agentId: Number(agentId), entityName: rows[0].hostname });
+  return true;
+}
+
+app.post("/api/agents/:id/revoke", async (req, res) => {
+  if (!requirePermission(req, res, "rmm.agent.revoke")) return;
+  const id = Number(req.params.id);
+  const agent = Number.isInteger(id) ? (await pool.query(`SELECT id, customer_id, hostname, status FROM rmm_agents WHERE id = $1`, [id])).rows[0] : null;
+  if (!agent || agent.status === "revoked") return res.status(404).json({ error: "Nicht gefunden oder bereits gesperrt." });
+  // Bedenkzeit: Sperren ist beim Kunden mit Bedenkzeit selbst gehalten.
+  if (await rmmHold.isEnabled(pool, agent.customer_id)) {
+    const waiting = (await pool.query(
+      `SELECT hold_until FROM rmm_holds WHERE kind = 'agent_revoke' AND agent_id = $1 AND status = 'waiting' LIMIT 1`, [id])).rows[0];
+    if (waiting) return res.status(409).json({ error: `Die Sperre ist bereits angefordert (Bedenkzeit bis ${rmmHold.berlinTime(waiting.hold_until)} Uhr).` });
+    const { hold } = await rmmHold.createHold(pool, {
+      kind: "agent_revoke", customerId: agent.customer_id, agentId: id, riskClass: "agent-revoke",
+      requestedBy: currentUser(req), summary: `Agent ${agent.hostname} sperren`, detail: { hostname: agent.hostname },
+    }, { logAudit });
+    return res.status(202).json(rmmHold.heldResponse(hold));
+  }
+  if (!(await revokeAgentNow(id, currentUser(req)))) return res.status(404).json({ error: "Nicht gefunden oder bereits gesperrt." });
   res.status(204).end();
 });
 
@@ -4691,6 +4747,25 @@ require("./policy-routes").register(app, {
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+// Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3, lib/rmm-hold.js): Routen, Abhängigkeiten
+// und unten der Takt, der fällige Anträge freigibt.
+require("./hold-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+rmmHold.configure({
+  logAudit,
+  baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
+  actions: {
+    agent_revoke: async (hold) => ((await revokeAgentNow(hold.agent_id, hold.requested_by, " (nach Ablauf der Bedenkzeit)"))
+      ? {} : { error: "Agent fehlt oder ist schon gesperrt." }),
+    profile_revoke: async (hold) => {
+      const prof = (await pool.query(
+        `SELECT p.id, p.name, p.customer_id, c.name AS customer_name FROM rmm_enrollment_profiles p
+           JOIN customers c ON c.id = p.customer_id WHERE p.id = $1`, [hold.profile_id])).rows[0];
+      if (!prof) return { error: "Registrierungsprofil nicht mehr vorhanden." };
+      const r = await revokeProfileNow(prof, `${(hold.detail && hold.detail.reason) || ""} (nach Ablauf der Bedenkzeit)`, hold.requested_by);
+      return { note: `${r.total} Agenten gesperrt` };
+    },
+  },
+});
 require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 const incidentRoutes = require("./incident-routes").register(app, {
   pool, requirePermission, hasPermission, logAudit, currentUser,
@@ -4895,6 +4970,15 @@ setInterval(async () => {
     console.error("Job-Lauf fehlgeschlagen:", err.message);
   }
 }, 60 * 1000).unref();
+// Bedenkzeit: alle 30 s fällige Anträge freigeben (jeder wird atomar beansprucht).
+setInterval(async () => {
+  try {
+    const r = await rmmHold.releaseDue(pool);
+    if (r.length) console.log(`Bedenkzeit: ${r.length} Anträge abgelaufen (${r.filter((x) => x.error).length} nicht ausgeführt)`);
+  } catch (err) {
+    console.error("Bedenkzeit-Takt fehlgeschlagen:", err.message);
+  }
+}, 30 * 1000).unref();
 // Windows Update (patch-engine.js): alle fünf Minuten fällige Suchen anstoßen und im Wartungsfenster
 // installieren.
 const patchEngine = require("./patch-engine");

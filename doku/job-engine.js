@@ -153,7 +153,10 @@ function testFailPercent(targets, testIds) {
 // rollout (R9): erst die Testgruppe, der Rest wartet als 'held' auf die Freigabe (releaseHeld).
 // retryOf: Lauf, dessen fehlgeschlagene Geräte dieser Lauf wiederholt.
 // notBefore/powerOverride (P1-2): Vorlauf und Freigabe der Neustart-Bremse, nur Massenaktion.
-async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit = null, groupMembers = null, agentIds = null, rollout = null, retryOf = null, notBefore = null, powerOverride = false } = {}) {
+// holdId/holdMinutes (Bedenkzeit, lib/rmm-hold.js): der Lauf entsteht, aber kein Gerät bekommt etwas —
+// alle Ziele stehen auf 'held', bis releaseRunHold() nach Ablauf die (Test-)Geräte startet. Das
+// Zeitfenster verlängert sich um die Wartezeit.
+async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit = null, groupMembers = null, agentIds = null, rollout = null, retryOf = null, notBefore = null, powerOverride = false, holdId = null, holdMinutes = 0 } = {}) {
   let agents = agentIds
     ? await resolveTargets(db, { ...job, target: { agentIds } })
     : await resolveTargets(db, job, { groupMembers });
@@ -171,11 +174,12 @@ async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit 
   if (plan && plan.error) return { error: plan.error };
   const { rows } = await db.query(
     `INSERT INTO rmm_job_runs (job_id, customer_id, job_name, steps, trigger, started_by, expires_at, secret_args, rollout, retry_of,
-                               not_before, power_override)
-     VALUES ($1, $2, $3, $4, $5, $6, COALESCE($11::timestamptz, now()) + ($7 || ' minutes')::interval, $8, $9, $10, $11, $12) RETURNING *`,
-    [job.id, job.customer_id, job.name, JSON.stringify(job.steps), trigger, startedBy, String(job.window_minutes || 480),
+                               not_before, power_override, hold_id)
+     VALUES ($1, $2, $3, $4, $5, $6, COALESCE($11::timestamptz, now()) + ($7 || ' minutes')::interval, $8, $9, $10, $11, $12, $13) RETURNING *`,
+    [job.id, job.customer_id, job.name, JSON.stringify(job.steps), trigger, startedBy,
+     String((job.window_minutes || 480) + (holdId ? holdMinutes : 0)),
      seal("rmm_job_runs", job.customer_id, secrets), plan ? JSON.stringify(plan.rollout) : null, retryOf,
-     notBefore, powerOverride === true]
+     notBefore, powerOverride === true, holdId]
   );
   const run = rows[0];
   if (job.id) await db.query(`UPDATE rmm_jobs SET last_run_at = now() WHERE id = $1`, [job.id]);
@@ -185,10 +189,11 @@ async function startRun(db, job, { trigger = "manual", startedBy = "", logAudit 
       [run.id, agent.id, agent.hostname, "Server/DC ausgelassen (Neustart-Schritt, im Ziel nicht erlaubt)"]);
   }
   for (const agent of agents) {
-    const held = plan && !plan.testIds.has(agent.id);
+    const rolloutHeld = plan && !plan.testIds.has(agent.id);
+    const held = rolloutHeld || Boolean(holdId);
     await db.query(
       `INSERT INTO rmm_job_run_targets (run_id, agent_id, hostname, status, detail) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-      [run.id, agent.id, agent.hostname, held ? "held" : "pending", held ? "wartet auf die Testgruppe" : ""]);
+      [run.id, agent.id, agent.hostname, held ? "held" : "pending", rolloutHeld ? "wartet auf die Testgruppe" : held ? "Bedenkzeit" : ""]);
     if (!held) await submitStep(db, run, agent.id, agent, 0, { logAudit, secrets });
   }
   // Auch wenn jedes Gerät schon beim ersten Schritt abgewiesen wurde (Richtlinie, Flag, zu alt):
@@ -287,11 +292,13 @@ async function finishRunIfDone(db, runId) {
 async function releaseHeld(db, runId, { logAudit = null, actor = "system" } = {}) {
   const run = (await db.query(`SELECT * FROM rmm_job_runs WHERE id = $1`, [runId])).rows[0];
   if (!run || run.finished_at || run.cancelled_at || new Date(run.expires_at) < new Date()) return { error: "Der Lauf ist schon beendet." };
+  if (run.hold_id) return { error: "Der Lauf ist noch in der Bedenkzeit." };
   // Atomar gegen einen gleichzeitigen Abbruch: nur, solange der Lauf nicht abgebrochen ist.
   const held = (await db.query(
     `UPDATE rmm_job_run_targets t SET status = 'pending', detail = '', updated_at = now()
        FROM rmm_job_runs r
       WHERE r.id = t.run_id AND t.run_id = $1 AND t.status = 'held' AND r.cancelled_at IS NULL AND r.finished_at IS NULL
+        AND r.hold_id IS NULL
       RETURNING t.agent_id`,
     [runId])).rows;
   await db.query(`UPDATE rmm_job_runs SET rollout = COALESCE(rollout, '{}'::jsonb) || '{"stage":"rest"}'::jsonb WHERE id = $1`, [runId]);
@@ -308,6 +315,27 @@ async function releaseHeld(db, runId, { logAudit = null, actor = "system" } = {}
   return { released: held.length };
 }
 
+// Bedenkzeit abgelaufen (lib/rmm-hold.js releaseOne): der Lauf startet wie ein normaler — bei einer
+// stufenweisen Ausrollung nur die Testgruppe, der Rest wartet weiter auf sie.
+async function releaseRunHold(db, runId, { logAudit = null } = {}) {
+  const run = (await db.query(
+    `UPDATE rmm_job_runs SET hold_id = NULL
+      WHERE id = $1 AND hold_id IS NOT NULL AND cancelled_at IS NULL AND finished_at IS NULL RETURNING *`, [runId])).rows[0];
+  if (!run) return { error: "Der Lauf ist schon beendet oder abgebrochen." };
+  const testIds = run.rollout && Array.isArray(run.rollout.testAgentIds) ? run.rollout.testAgentIds.map(Number) : null;
+  const start = (await db.query(
+    `UPDATE rmm_job_run_targets SET status = 'pending', detail = '', updated_at = now()
+      WHERE run_id = $1 AND status = 'held' AND ($2::int[] IS NULL OR agent_id = ANY($2::int[]))
+      RETURNING agent_id`, [run.id, testIds])).rows;
+  const secrets = open("rmm_job_runs", run);
+  for (const t of start) {
+    const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [t.agent_id])).rows[0];
+    await submitStep(db, run, t.agent_id, agent, 0, { logAudit, secrets });
+  }
+  await finishRunIfDone(db, run.id);
+  return { started: start.length };
+}
+
 // Ausrollung stoppen: wartende Geräte werden abgebrochen, der Rest läuft zu Ende.
 async function stopHeld(db, run, reason) {
   await db.query(
@@ -321,7 +349,7 @@ async function stopHeld(db, run, reason) {
 // ohne auto). Sonst mit auto → freigeben; ohne auto wartet der Lauf auf einen Menschen.
 async function advanceRollouts(db, { logAudit = null } = {}) {
   const runs = (await db.query(
-    `SELECT * FROM rmm_job_runs WHERE finished_at IS NULL AND cancelled_at IS NULL AND rollout->>'stage' = 'test'`)).rows;
+    `SELECT * FROM rmm_job_runs WHERE finished_at IS NULL AND cancelled_at IS NULL AND hold_id IS NULL AND rollout->>'stage' = 'test'`)).rows;
   for (const run of runs) {
     const targets = (await db.query(`SELECT agent_id, status FROM rmm_job_run_targets WHERE run_id = $1`, [run.id])).rows;
     const testIds = new Set((run.rollout.testAgentIds || []).map(Number));
@@ -404,7 +432,8 @@ async function tick(pool, { logAudit = null, groupMembers = null } = {}) {
 
       // 3. Fällige Jobs.
       const due = await client.query(
-        `SELECT * FROM rmm_jobs WHERE enabled AND next_run_at IS NOT NULL AND next_run_at <= now() ORDER BY next_run_at LIMIT 50`);
+        // hold_id: Anlage/Änderung in der Bedenkzeit (lib/rmm-hold.js) — läuft erst danach.
+        `SELECT * FROM rmm_jobs WHERE enabled AND hold_id IS NULL AND next_run_at IS NOT NULL AND next_run_at <= now() ORDER BY next_run_at LIMIT 50`);
       for (const job of due.rows) {
         // Erst den nächsten Termin setzen, dann starten: scheitert der Start, läuft der Job nicht
         // in jeder Minute erneut los.
@@ -431,7 +460,7 @@ async function tick(pool, { logAudit = null, groupMembers = null } = {}) {
 // jeden, wenn der Job kundenübergreifend ist).
 async function onAgentEnrolled(db, agent, { logAudit = null } = {}) {
   const jobs = (await db.query(
-    `SELECT * FROM rmm_jobs WHERE enabled AND schedule->>'kind' = 'onboarding'
+    `SELECT * FROM rmm_jobs WHERE enabled AND hold_id IS NULL AND schedule->>'kind' = 'onboarding'
         AND (customer_id IS NULL OR customer_id = $1)`, [agent.customer_id])).rows;
   for (const job of jobs) {
     try {
@@ -516,6 +545,6 @@ async function prepareSteps(rawSteps, versionLookup, commandState, { existing = 
 
 module.exports = {
   startRun, onCommandFinished, tick, onAgentEnrolled, resolveTargets, prepareSteps,
-  planRollout, testFailPercent, releaseHeld, advanceRollouts, cancelRun,
+  planRollout, testFailPercent, releaseHeld, releaseRunHold, advanceRollouts, cancelRun,
   sealJobSecrets, openJobSecrets, FINAL,
 };

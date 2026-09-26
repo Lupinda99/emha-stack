@@ -19,6 +19,7 @@ const commandBus = require("./lib/command-bus");
 const commandGuard = require("./lib/command-guard");
 const incidents = require("./lib/incidents");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
+const rmmHold = require("./lib/rmm-hold");
 
 function secretAad(customerId) {
   return fieldAad("rmm_commands", "secret_params", customerId);
@@ -120,16 +121,25 @@ async function enqueue(db, {
   // bzw. das Skript braucht.
   const runLimit = Math.max(def.runLimitSeconds || 0, runSeconds ? runSeconds + 600 : 0);
 
+  // Bedenkzeit (lib/rmm-hold.js): riskante Befehle von Menschen entstehen als 'held' und gehen erst
+  // nach Ablauf in die Warteschlange. Das Startfenster verschiebt sich um die Wartezeit.
+  const risk = await rmmHold.decideCommand(db, { agent, type, params, source, scriptVersionId });
+  const holdMinutes = risk ? rmmHold.holdMinutes() : 0;
+  if (risk) {
+    const base = expiresAt ? new Date(expiresAt) : new Date(Date.now() + def.expiresMinutes * 60000);
+    expiresAt = new Date(base.getTime() + holdMinutes * 60000);
+  }
+
   const secretText = secrets && Object.keys(secrets).length
     ? encryptField(JSON.stringify(secrets), secretAad(agent.customer_id))
     : "";
   const insert = (conn) => conn.query(
     `INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source,
-                               script_version_id, job_run_id, secret_params, run_limit_seconds, not_before)
-     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11, $12, $13)
+                               script_version_id, job_run_id, secret_params, run_limit_seconds, not_before, status)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($6::timestamptz, now() + ($7 || ' minutes')::interval), $8, $9, $10, $11, $12, $13, $14)
      RETURNING id, expires_at`,
     [agent.customer_id, agent.id, type, JSON.stringify(params), createdBy || "", expiresAt,
-     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit, notBefore]
+     String(def.expiresMinutes), source, scriptVersionId, jobRunId, secretText, runLimit, notBefore, risk ? "held" : "queued"]
   );
   // Neustart-Bremse atomar (Review): Zählen und Einfügen unter einem Advisory-Lock, sonst kämen
   // zwei gleichzeitige Läufe beide mit „19 von 20" durch.
@@ -152,6 +162,22 @@ async function enqueue(db, {
       detail: (auditDetail || `${type}${Object.keys(params).length ? " " + JSON.stringify(params) : ""}`) + secretNote + (source !== "manual" ? ` [${source}]` : ""),
       actor: createdBy || "system",
     });
+  }
+  if (risk) {
+    let created;
+    try {
+      created = await rmmHold.createHold(db, {
+        kind: "command", customerId: agent.customer_id, commandId: rows[0].id, agentId: agent.id,
+        riskClass: risk.riskClass, requestedBy: createdBy || "unbekannt",
+        summary: `${def.label || type} auf ${agent.hostname}`, detail: { type, hostname: agent.hostname },
+      }, { logAudit, minutes: holdMinutes });
+    } catch (err) {
+      // Ohne Antrag gäbe es niemanden, der den Befehl je freigibt — dann lieber gar nicht.
+      await db.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = $2 WHERE id = $1 AND status = 'held'`,
+        [rows[0].id, "Bedenkzeit konnte nicht angelegt werden"]).catch(() => {});
+      return { error: "Die Bedenkzeit konnte nicht angelegt werden; der Befehl wurde nicht eingereiht." };
+    }
+    return { id: rows[0].id, expiresAt: rows[0].expires_at, ...rmmHold.heldResponse(created.hold), notice: created.notice };
   }
   commandBus.notifyAgent(agent.id);
   return { id: rows[0].id, expiresAt: rows[0].expires_at };

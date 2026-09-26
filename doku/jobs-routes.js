@@ -11,10 +11,55 @@ const jobEngine = require("./job-engine");
 const schedule = require("./job-schedule");
 const rmmMonitor = require("./rmm-monitor");
 const commandGuard = require("./lib/command-guard");
+const rmmHold = require("./lib/rmm-hold");
 
 const MAX_TARGETS_WITHOUT_CONFIRM = 50;
 
 function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
+  // --- Bedenkzeit (lib/rmm-hold.js) --------------------------------------------------------------
+  // Jobs per Zeitplan/Onboarding laufen ohne Menschen und werden nie gehalten — deshalb wird ihre
+  // ANLAGE bzw. ÄNDERUNG gehalten, wenn ein Lauf riskant wäre. Ein Job „nur von Hand" oder ein
+  // ausgeschalteter braucht das nicht: sein Lauf von Hand wird selbst geprüft (POST …/run).
+  async function jobRisk(j) {
+    if (!j.enabled || !j.schedule || j.schedule.kind === "manual") return null;
+    const agents = await jobEngine.resolveTargets(pool, { customer_id: j.customerId, target: j.target }, { groupMembers: rmmMonitor.groupMembers });
+    const extraTargets = [];
+    if (j.schedule.kind === "onboarding") {
+      // Onboarding trifft künftige Geräte — jedes davon kann ein Server sein.
+      const ids = j.customerId ? [j.customerId]
+        : (await pool.query(`SELECT customer_id FROM rmm_hold_settings WHERE enabled`)).rows.map((r) => r.customer_id);
+      for (const id of ids) extraTargets.push({ customerId: id, server: true });
+    }
+    return rmmHold.decideBatch(pool, { steps: j.steps, agents, extraTargets });
+  }
+  // write(holdId) schreibt den Job (INSERT/UPDATE) gleich MIT hold_id und liefert seine ID — so gibt
+  // es keinen Moment, in dem der Zeitplan den Job schon ohne Bedenkzeit sähe.
+  async function holdJob(req, j, risk, write) {
+    let jobId;
+    const { hold } = await rmmHold.createHold(pool, {
+      kind: "job", customerId: j.customerId, riskClass: "job", requestedBy: currentUser(req),
+      summary: `Job „${j.name}" (${rmmHold.RISK_LABELS[risk.riskClass] || risk.riskClass})`, detail: { stepRisk: risk.riskClass },
+    }, { logAudit, attach: async (h) => { jobId = await write(h.id); return { jobId }; } });
+    return { jobId, hold };
+  }
+  // Lauf in der Bedenkzeit anlegen: alle Ziele 'held', gestartet wird nach Ablauf (releaseRunHold).
+  async function startHeldRun(req, job, runOpts, risk, count) {
+    const minutes = rmmHold.holdMinutes();
+    let out;
+    const { hold } = await rmmHold.createHold(pool, {
+      kind: "job_run", customerId: job.customer_id, riskClass: risk.riskClass, requestedBy: currentUser(req),
+      summary: `${job.name} auf ${count} ${count === 1 ? "Gerät" : "Geräten"}`, detail: { trigger: runOpts.trigger, targets: count },
+    }, {
+      logAudit, minutes,
+      attach: async (h) => {
+        out = await jobEngine.startRun(pool, job, { ...runOpts, holdId: h.id, holdMinutes: minutes });
+        if (out.error) throw Object.assign(new Error(out.error), { userFacing: true });
+        return { jobRunId: out.run.id };
+      },
+    });
+    return { run: out.run, targets: out.targets, held: rmmHold.heldResponse(hold) };
+  }
+
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const versionLookup = async (id) => (id ? (await pool.query(
     `SELECT v.*, s.language, s.archived_at, s.customer_id AS script_customer_id FROM rmm_script_versions v
@@ -150,18 +195,26 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!requirePermission(req, res, "rmm.jobs.edit")) return;
     const j = await readJob(req);
     if (j.error) return res.status(j.status || 400).json({ error: j.error });
+    const risk = await jobRisk(j);
     const next = schedule.nextRunAt(j.schedule, new Date());
-    const { rows } = await pool.query(
+    const insert = async (holdId) => (await pool.query(
       `INSERT INTO rmm_jobs (customer_id, name, description, steps, target, schedule, window_minutes, enabled, next_run_at,
-                             secret_args, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) RETURNING id`,
+                             secret_args, created_by, updated_by, hold_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12) RETURNING id`,
       [j.customerId, j.name, j.description, JSON.stringify(j.steps), JSON.stringify(j.target), JSON.stringify(j.schedule),
-       j.windowMinutes, j.enabled, j.enabled ? next : null, jobEngine.sealJobSecrets(j.customerId, j.secrets), currentUser(req)]);
-    await logAudit(pool, {
+       j.windowMinutes, j.enabled, j.enabled ? next : null, jobEngine.sealJobSecrets(j.customerId, j.secrets), currentUser(req), holdId])).rows[0].id;
+    const audit = () => logAudit(pool, {
       customerId: j.customerId || undefined, entityType: "rmm_jobs", entityName: j.name, action: "created",
       detail: `${j.steps.map((s) => s.type).join(" → ")}; ${schedule.describe(j.schedule)}`, actor: currentUser(req),
     });
-    res.json({ id: rows[0].id });
+    if (risk) {
+      const { jobId, hold } = await holdJob(req, j, risk, insert);
+      await audit();
+      return res.status(202).json({ id: jobId, ...rmmHold.heldResponse(hold) });
+    }
+    const id = await insert(null);
+    await audit();
+    res.json({ id });
   });
 
   app.put("/api/rmm/jobs/:id", async (req, res) => {
@@ -175,18 +228,30 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const j = await readJob(req, req.body, { steps: cur.steps, secrets: jobEngine.openJobSecrets(cur) });
     if (j.error) return res.status(j.status || 400).json({ error: j.error });
     const merged = j.secrets;
+    const risk = await jobRisk(j);
     const next = schedule.nextRunAt(j.schedule, new Date());
-    await pool.query(
-      `UPDATE rmm_jobs SET customer_id = $2, name = $3, description = $4, steps = $5, target = $6, schedule = $7,
-              window_minutes = $8, enabled = $9, next_run_at = $10, secret_args = $11, updated_by = $12, updated_at = now(),
-              paused_reason = ''
-        WHERE id = $1`,
-      [id, j.customerId, j.name, j.description, JSON.stringify(j.steps), JSON.stringify(j.target), JSON.stringify(j.schedule),
-       j.windowMinutes, j.enabled, j.enabled ? next : null, jobEngine.sealJobSecrets(j.customerId, merged), currentUser(req)]);
+    // Eine noch wartende Bedenkzeit gilt der alten Fassung — sie wird durch diese Änderung ersetzt.
+    if (cur.hold_id) {
+      await pool.query(
+        `UPDATE rmm_holds SET status = 'cancelled', cancelled_by = $2, cancelled_at = now(), cancel_reason = 'durch eine neuere Änderung ersetzt'
+          WHERE id = $1 AND status = 'waiting'`, [cur.hold_id, currentUser(req)]);
+    }
+    const update = async (holdId) => {
+      await pool.query(
+        `UPDATE rmm_jobs SET customer_id = $2, name = $3, description = $4, steps = $5, target = $6, schedule = $7,
+                window_minutes = $8, enabled = $9, next_run_at = $10, secret_args = $11, updated_by = $12, updated_at = now(),
+                paused_reason = '', hold_id = $13
+          WHERE id = $1`,
+        [id, j.customerId, j.name, j.description, JSON.stringify(j.steps), JSON.stringify(j.target), JSON.stringify(j.schedule),
+         j.windowMinutes, j.enabled, j.enabled ? next : null, jobEngine.sealJobSecrets(j.customerId, merged), currentUser(req), holdId]);
+      return id;
+    };
+    const held = risk ? (await holdJob(req, j, risk, update)).hold : (await update(null), null);
     await logAudit(pool, {
       customerId: j.customerId || undefined, entityType: "rmm_jobs", entityName: j.name, action: "updated",
       detail: `${j.steps.map((s) => s.type).join(" → ")}; ${schedule.describe(j.schedule)}${j.enabled ? "" : " (aus)"}`, actor: currentUser(req),
     });
+    if (held) return res.status(202).json({ ok: true, ...rmmHold.heldResponse(held) });
     res.json({ ok: true });
   });
 
@@ -219,7 +284,24 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     const ro = readRollout(req.body?.rollout);
     if (ro.error) return res.status(400).json({ error: ro.error });
-    const out = await jobEngine.startRun(pool, job, { trigger: "manual", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers, rollout: ro.rollout });
+    if (job.hold_id) {
+      const h = (await pool.query(`SELECT hold_until FROM rmm_holds WHERE id = $1`, [job.hold_id])).rows[0];
+      return res.status(409).json({ error: `Die letzte Änderung dieses Jobs ist noch in der Bedenkzeit${h ? ` (bis ${rmmHold.berlinTime(h.hold_until)} Uhr)` : ""}.` });
+    }
+    const runOpts = { trigger: "manual", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers, rollout: ro.rollout };
+    // Lauf von Hand: riskant (Server, neue Skriptversion, mehr als 20 Ziele) → Bedenkzeit.
+    const agents = await jobEngine.resolveTargets(pool, job, { groupMembers: rmmMonitor.groupMembers });
+    const risk = await rmmHold.decideBatch(pool, { steps: job.steps, agents });
+    if (risk) {
+      try {
+        const out = await startHeldRun(req, job, runOpts, risk, agents.length);
+        return res.status(202).json({ runId: out.run.id, targets: out.targets, ...out.held });
+      } catch (err) {
+        if (err.userFacing) return res.status(400).json({ error: err.message });
+        throw err;
+      }
+    }
+    const out = await jobEngine.startRun(pool, job, runOpts);
     if (out.error) return res.status(400).json({ error: out.error });
     res.json({ runId: out.run.id, targets: out.targets });
   });
@@ -253,11 +335,27 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       target: { ...j.target, includeServers: b.includeServers === true },
       window_minutes: j.windowMinutes, secret_args: jobEngine.sealJobSecrets(customerId, j.secrets),
     };
-    const out = await jobEngine.startRun(pool, job, {
+    const runOpts = {
       trigger: "mass-action", startedBy: currentUser(req), logAudit, groupMembers: rmmMonitor.groupMembers, rollout: ro.rollout,
       // Server/DC ausgelassen → nur die verbliebenen Ziele (resolveTargets würde sie sonst neu finden).
       ...(power ? { agentIds: agents.map((a) => a.id), notBefore: power.notBefore, powerOverride: power.override } : {}),
-    });
+    };
+    // Bedenkzeit: mehr als 20 Ziele, Server bei Ad-hoc/Neustart, neue Skriptversion.
+    const risk = await rmmHold.decideBatch(pool, { steps: j.steps, agents });
+    let out;
+    let held = null;
+    if (risk) {
+      try {
+        const h = await startHeldRun(req, job, runOpts, risk, agents.length);
+        out = { run: h.run, targets: h.targets };
+        held = h.held;
+      } catch (err) {
+        if (err.userFacing) return res.status(400).json({ error: err.message });
+        throw err;
+      }
+    } else {
+      out = await jobEngine.startRun(pool, job, runOpts);
+    }
     if (out.error) return res.status(400).json({ error: out.error });
     if (power) {
       await logAudit(pool, {
@@ -266,7 +364,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
         actor: currentUser(req),
       });
     }
-    res.json({ runId: out.run.id, targets: out.targets, ...(power ? { notBefore: power.notBefore, skippedServers: power.skippedServers } : {}) });
+    res.status(held ? 202 : 200).json({ runId: out.run.id, targets: out.targets, ...(power ? { notBefore: power.notBefore, skippedServers: power.skippedServers } : {}), ...(held || {}) });
   });
 
   app.get("/api/rmm/job-runs/:id", async (req, res) => {
@@ -368,12 +466,26 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       }
       secretArgs = "";
     }
-    const out = await jobEngine.startRun(pool, {
+    const retryJob = {
       id: run.job_id && job ? run.job_id : null, customer_id: run.customer_id, name: run.job_name, steps: run.steps,
       window_minutes: job ? job.window_minutes : 480, secret_args: secretArgs,
       // includeServers des Jobs gilt auch für die Wiederholung (Review M3).
       target: job ? job.target : undefined,
-    }, { trigger: "retry", startedBy: currentUser(req), logAudit, agentIds, retryOf: run.id });
+    };
+    const runOpts = { trigger: "retry", startedBy: currentUser(req), logAudit, agentIds, retryOf: run.id };
+    // Auch die Wiederholung ist ein Lauf von Hand → dieselbe Bedenkzeit-Prüfung.
+    const agents = await jobEngine.resolveTargets(pool, { ...retryJob, target: { agentIds } });
+    const risk = await rmmHold.decideBatch(pool, { steps: run.steps, agents });
+    if (risk) {
+      try {
+        const h = await startHeldRun(req, retryJob, runOpts, risk, agents.length);
+        return res.status(202).json({ runId: h.run.id, targets: h.targets, ...h.held });
+      } catch (err) {
+        if (err.userFacing) return res.status(400).json({ error: err.message });
+        throw err;
+      }
+    }
+    const out = await jobEngine.startRun(pool, retryJob, runOpts);
     res.json({ runId: out.run.id, targets: out.targets });
   });
 }

@@ -66,6 +66,8 @@ function register(app, { pool, express, requirePermission, logAudit, currentUser
       `INSERT INTO rmm_terminal_sessions (id, agent_id, customer_id, shell, opened_by) VALUES ($1, $2, $3, $4, $5)`,
       [sid, agent.id, agent.customer_id, shell, currentUser(req)]);
     hub.create(sid, { agentId: agent.id, openedBy: currentUser(req), shell });
+    // Bedenkzeit (Server): die Sitzung steht, der Agent öffnet sie erst nach Ablauf.
+    if (out.held) return res.status(202).json({ sessionId: sid, held: true, holdId: out.holdId, holdUntil: out.holdUntil, message: out.message });
     res.json({ sessionId: sid });
   });
 

@@ -178,7 +178,7 @@ async function quarantineLeaked(db, profileId, { since, dryRun = false } = {}) {
           WHERE id = ANY($1::int[]) AND status = 'active'`, [ids]);
       cancelled = (await client.query(
         `UPDATE rmm_commands SET status = 'cancelled', finished_at = now()
-          WHERE agent_id = ANY($1::int[]) AND status IN ('queued', 'delivered') RETURNING id`, [ids])).rowCount;
+          WHERE agent_id = ANY($1::int[]) AND status IN ('held', 'queued', 'delivered') RETURNING id`, [ids])).rowCount;
       // Laufende Befehle lassen sich serverseitig nicht zurückholen (running → cancelled meldet
       // nur der Agent selbst, CANCEL_COMMAND ab 2.7). Sie werden gezählt und im Verlauf vermerkt.
       // Ein Agent, der auf Freigabe wartet, bekommt gar nichts zugestellt — auch keinen Abbruch

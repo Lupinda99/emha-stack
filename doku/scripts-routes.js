@@ -176,6 +176,11 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       auditDetail: `RUN_SCRIPT „${v.name}" v${v.version}${Object.keys(a.values).length ? " " + JSON.stringify(a.values) : ""}`,
     });
     if (out.error) return res.status(409).json({ error: out.error });
+    // Bedenkzeit (lib/rmm-hold.js): nicht warten, der Befehl geht frühestens nach Ablauf raus.
+    if (out.held) {
+      const { notice, ...held } = out;
+      return res.status(202).json({ ...held, status: "held", done: false });
+    }
     const wait = Math.min(30, Math.max(0, parseInt(req.body?.wait, 10) || 0));
     if (wait > 0) await commandBus.waitForCommand(out.id, wait * 1000);
     const c = (await pool.query(`SELECT id, type, status, exit_code, output, created_at, finished_at FROM rmm_commands WHERE id = $1`, [out.id])).rows[0];

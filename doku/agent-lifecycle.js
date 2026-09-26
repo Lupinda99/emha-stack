@@ -16,6 +16,7 @@
 // sind TEXT, die Zustandsübergänge stehen in command-state.js.
 const commandState = require("./command-state");
 const commandQueue = require("./command-queue");
+const rmmHold = require("./lib/rmm-hold");
 
 function ok(status, body) {
   return { status, body };
@@ -26,6 +27,17 @@ function ok(status, body) {
 // cmd: Zeile aus rmm_commands (mit hostname); agent: Zeile aus rmm_agents.
 async function requestCancel(db, { cmd, agent, user, logAudit }) {
   if (!cmd) return ok(404, { error: "Befehl nicht gefunden." });
+  // Bedenkzeit: ein gehaltener Befehl wird mit seinem Antrag abgebrochen (lib/rmm-hold.js) — er
+  // war nie beim Agenten. Das Recht (das des Befehlstyps) hat die Route schon geprüft.
+  if (cmd.status === "held") {
+    const hold = (await db.query(`SELECT id FROM rmm_holds WHERE command_id = $1 AND status = 'waiting'`, [cmd.id])).rows[0];
+    if (hold) {
+      const out = await rmmHold.cancelHold(db, hold.id, { user, logAudit });
+      return out.status === 200 ? ok(204, null) : ok(out.status, out.body);
+    }
+    // Antrag schon freigegeben, Befehl aber noch nicht umgestellt: gleich noch einmal ansehen.
+    cmd = (await db.query(`SELECT * FROM rmm_commands WHERE id = $1`, [cmd.id])).rows[0];
+  }
   if (cmd.status === "queued") {
     const { rows } = await db.query(
       `UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE id = $1 AND status = 'queued' RETURNING id`,
@@ -91,7 +103,7 @@ async function requestUninstall(db, { agent, confirm, user, logAudit }) {
     });
   }
   const pending = (await db.query(
-    `SELECT id FROM rmm_commands WHERE agent_id = $1 AND type = 'UNINSTALL_AGENT' AND status IN ('queued', 'delivered', 'running') LIMIT 1`,
+    `SELECT id FROM rmm_commands WHERE agent_id = $1 AND type = 'UNINSTALL_AGENT' AND status IN ('held', 'queued', 'delivered', 'running') LIMIT 1`,
     [agent.id])).rows[0];
   if (pending) return ok(409, { error: "Die Deinstallation ist bereits angefordert.", commandId: pending.id });
   if (!/^[A-Za-z0-9._-]{1,255}$/.test(String(agent.hostname || ""))) {
@@ -103,7 +115,8 @@ async function requestUninstall(db, { agent, confirm, user, logAudit }) {
     auditDetail: `UNINSTALL_AGENT — Agent auf ${agent.hostname} wird entfernt (Dienst, Aufgaben, Registry, Dateien), danach Abmeldung`,
   });
   if (res.error) return ok(409, { error: res.error });
-  return ok(202, { id: res.id, expiresAt: res.expiresAt });
+  const { notice, ...body } = res;
+  return ok(202, body);
 }
 
 // --- Ergebnisse (aus agent-api.js) ------------------------------------------------------------

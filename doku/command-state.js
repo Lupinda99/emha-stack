@@ -237,7 +237,11 @@ for (const [type, def] of Object.entries(COMMAND_TYPES)) {
 // "cancelled" aus delivered/running (seit Agent 2.7): nur der AGENT meldet das — nach
 // CANCEL_COMMAND hat er den Prozessbaum beendet. Serverseitig bricht ein Techniker weiterhin nur
 // wartende Befehle direkt ab (queued → cancelled); für alles andere fragt er den Agenten.
+//
+// "held" (Bedenkzeit, Migration 051, lib/rmm-hold.js): steht in keiner Zustellabfrage. Nach Ablauf
+// setzt nur releaseDue() ihn auf "queued", ein Abbruch in der Wartezeit auf "cancelled".
 const TRANSITIONS = {
+  held:      ["queued", "cancelled"],
   queued:    ["delivered", "expired", "cancelled"],
   delivered: ["running", "success", "failed", "warning", "expired", "cancelled"],
   running:   ["success", "failed", "warning", "expired", "cancelled"],

@@ -715,7 +715,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         WHERE id = ANY($1::int[]) AND status <> 'revoked' AND ${alive("customer_id")}
         RETURNING id, customer_id, hostname, general_device_id`, [ids, actor]);
     if (rows.length) {
-      await pool.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE agent_id = ANY($1::int[]) AND status IN ('queued', 'delivered')`,
+      await pool.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE agent_id = ANY($1::int[]) AND status IN ('held', 'queued', 'delivered')`,
         [rows.map((r) => r.id)]);
     }
     for (const a of rows) {
