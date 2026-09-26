@@ -576,6 +576,49 @@ function createApp() {
     res.json({ ok: true, ...result });
   });
 
+  // --- Rückkanal runbooks → Ticket (Tiefe-Runde runbooks-tiefe, Audit A5/S3 R3) -----------------
+  // Ein aus diesem Ticket gestarteter Durchlauf meldet Beginn, Abschluss, erneutes Öffnen und Abbruch
+  // als INTERNEN Kommentar (runbooks/lib/ticket-feedback.js, geordnete Outbox dort). Beim Abschluss
+  // setzt er auf Wunsch den Status (gelöst/geschlossen; Einstellung am Durchlauf, Vorgabe aus).
+  // Eigenes Geheimnis TICKETS_RUNBOOKS_SECRET (kennen nur tickets und runbooks), wie die Endpunkte
+  // oben VOR der allgemeinen Sperre und ohne Secret immer 404. Idempotent über `key` (Verlauf).
+  // Antwort 410, wenn es das Ticket nicht (mehr) gibt — runbooks versucht es dann nicht erneut.
+  const TICKETS_RUNBOOKS_SECRET = process.env.TICKETS_RUNBOOKS_SECRET || "";
+  const RUNBOOK_NOTE_KINDS = ["started", "completed", "reopened", "cancelled", "resumed"];
+  app.post("/api/internal/tickets/:id/runbook-note", (req, res, next) => {
+    if (!TICKETS_RUNBOOKS_SECRET) return res.status(404).end();
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(TICKETS_RUNBOOKS_SECRET);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
+    next();
+  }, express.json({ limit: "16kb" }), (req, res) => {
+    const b = req.body || {};
+    const key = typeof b.key === "string" ? b.key.trim().slice(0, 120) : "";
+    const text = typeof b.text === "string" ? b.text.trim().slice(0, 4000) : "";
+    if (!key || !text || !RUNBOOK_NOTE_KINDS.includes(b.kind)) return res.status(400).json({ error: "key, kind und text erforderlich" });
+    const setStatusTo = b.kind === "completed" && ["geloest", "geschlossen"].includes(b.setStatus) ? b.setStatus : "";
+    const row = q.ticket.get(Number(req.params.id));
+    if (!row) return res.status(410).json({ error: "Ticket nicht gefunden" });
+    const seen = db.prepare("SELECT 1 FROM ticket_events WHERE ticket_id = ? AND kind = 'runbook_update' AND json_extract(payload, '$.key') = ?").get(row.id, key);
+    if (seen) return res.json({ ok: true, duplicate: true });
+    const now = Date.now();
+    const actor = "runbooks";
+    let result = { changed: false, resolvedNow: false };
+    db.transaction(() => {
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)").run(row.id, actor, text, now);
+      addEvent(row.id, actor, "runbook_update", {
+        key, kind: b.kind, name: typeof b.title === "string" ? b.title.slice(0, 200) : null,
+        url: typeof b.url === "string" && /^https?:\/\//.test(b.url) ? b.url.slice(0, 500) : null,
+        progress: typeof b.progressLabel === "string" ? b.progressLabel.slice(0, 40) : null,
+      }, now);
+      // Nur vorwärts: ein schon gelöstes/geschlossenes Ticket bleibt, wie es ist.
+      if (setStatusTo && !["geloest", "geschlossen"].includes(row.status)) result = setStatus(row, setStatusTo, actor, now, { via: "runbook" });
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+    })();
+    if (result.changed) afterTicketChangeInBackground(q.ticket.get(row.id), { resolvedNow: result.resolvedNow, notices: [statusNotice(setStatusTo)], actor, now });
+    res.json({ ok: true, statusChanged: result.changed });
+  });
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -3521,12 +3564,23 @@ function createApp() {
     if (!customer || !customer.central_id) return res.status(400).json({ error: "Kunde ist nicht mit dem Kundenstamm verbunden" });
     const templateId = Number((req.body || {}).templateId);
     if (!Number.isInteger(templateId) || templateId <= 0) return res.status(400).json({ error: "Vorlage erforderlich" });
+    // Rückkanal (Tiefe-Runde runbooks-tiefe, R3): Zuständigen, Frist (Fälligkeit, sonst SLA-
+    // Lösungsfrist) und Gerät des Tickets mitgeben; optional „bei Abschluss Ticket auf gelöst/
+    // geschlossen setzen“ (Vorgabe: nicht ändern).
+    const closeStatus = ["geloest", "geschlossen"].includes((req.body || {}).closeStatus) ? req.body.closeStatus : "";
+    const deviceRef = parseJsonObject(row.device_ref_json);
+    const deviceKey = deviceRef ? deviceRef.key || (deviceRef.deviceId ? `g${deviceRef.deviceId}` : "") : "";
     const u = authUser(req);
     const result = await runbooksClient.startRun({
       templateId,
       customerCentralId: customer.central_id,
-      ticket: { id: row.id, number: row.number, title: row.title, url: ticketUrl(row) },
+      ticket: {
+        id: row.id, number: row.number, title: row.title, url: ticketUrl(row),
+        assignee: row.assignee || "", dueAt: row.due_at || row.sla_resolve_due_at || null,
+        device: deviceKey ? { key: deviceKey, name: deviceRef.name || "" } : null,
+      },
       requestedBy: u.username || u.name || "tickets",
+      ticketStatusOnComplete: closeStatus,
     });
     if (!result.available) return res.status(503).json({ error: "runbooks ist nicht erreichbar" });
     addEvent(row.id, u.username, "runbook", { name: result.title || null, url: result.url }, Date.now());
