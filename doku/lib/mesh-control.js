@@ -60,6 +60,19 @@ function shortName(meshUser) {
   return String(meshUser || "").split("/").pop();
 }
 
+// Knoten-ID in der Form, die MeshCentral in Steuerbefehlen erwartet („node//" + Base64 mit
+// + → @ und / → $). Der Agent meldet sie als Hex (Registry NodeId des Mesh-Agenten); `gotonode`
+// im Browser nimmt Hex an, adddeviceuser/endDesktopMultiplex aber nicht — dort blieb die Antwort
+// ohne Fehlermeldung aus (Live-Befund 2026-09-26).
+function meshNodeId(id) {
+  const s = String(id || "").trim();
+  if (s.startsWith("node/")) return s;
+  if (/^[0-9a-f]+$/i.test(s) && s.length % 2 === 0) {
+    return "node//" + Buffer.from(s, "hex").toString("base64").replace(/\+/g, "@").replace(/\//g, "$").replace(/=+$/, "");
+  }
+  return "node//" + s;
+}
+
 // Cookie wie meshctrl.js encodeCookie (AES-256-GCM, erste 32 Byte des Schlüssels, IV 12, Tag 16,
 // Base64 mit + → @ und / → $).
 function authCookie(key, username = "emha") {
@@ -167,7 +180,7 @@ function createClient({
       },
       // Rechte des Benutzers auf genau diesem Knoten setzen; 0 entfernt die Verknüpfung.
       async setDeviceRights(meshUser, nodeId, rights) {
-        const cmd = { action: "adddeviceuser", nodeid: nodeId, userids: [meshUser], rights: rights || 0 };
+        const cmd = { action: "adddeviceuser", nodeid: meshNodeId(nodeId), userids: [meshUser], rights: rights || 0 };
         if (!rights) cmd.remove = true;
         const r = await request(cmd);
         if (r.result !== "ok") throw new MeshError(`MeshCentral: Rechte auf dem Gerät ließen sich nicht setzen (${r.result}).`, "adddeviceuser");
@@ -175,7 +188,7 @@ function createClient({
       // Offene Desktop-Betrachter dieses Benutzers auf dem Knoten trennen. MeshCentral antwortet
       // nur im Fehlerfall — deshalb ohne Warten; der nächste request() folgt in derselben Reihenfolge.
       endDesktop(meshUser, nodeId) {
-        send({ action: "endDesktopMultiplex", nodeid: nodeId, xuserid: meshUser });
+        send({ action: "endDesktopMultiplex", nodeid: meshNodeId(nodeId), xuserid: meshUser });
       },
       // Benutzer löschen: MeshCentral entfernt alle Geräte-Verknüpfungen und trennt seine
       // Web-Sitzungen. „Gibt es nicht" ist kein Fehler.
@@ -196,4 +209,4 @@ function createClient({
   return { configured, withSession };
 }
 
-module.exports = { createClient, rightsFor, meshUserFor, shortName, authCookie, MeshError, MESHRIGHT, TECH_SITE_RIGHTS, MODES };
+module.exports = { createClient, rightsFor, meshUserFor, shortName, meshNodeId, authCookie, MeshError, MESHRIGHT, TECH_SITE_RIGHTS, MODES };
