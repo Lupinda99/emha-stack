@@ -220,6 +220,18 @@ Die Auswahl „Zuständig" speist sich aus allen Benutzern, die runbooks schon e
 (Tabelle `users_seen`, gefüllt über `/api/me`). Neue Kolleginnen und Kollegen erscheinen, sobald sie
 die App einmal aufgerufen haben.
 
+## Wartungsnachweis im Kundenportal (Tiefe-Runde portal-inhalte, A5 R10)
+
+- Schalter **„Wartungsnachweis im Kundenportal zeigen"** in der Durchlauf-Ansicht, nur bei
+  erledigten Durchläufen mit Kunde (`PATCH /api/runs/:id/portal`, Recht `runbooks.ausfuehren`,
+  Protokoll `run_portal`). Migration 8: `runs.portal_visible`, `runs.portal_ref` (opak, eindeutig).
+- Portal-Endpunkte `/api/internal/portal/wartung(/:ref, /:ref/nachweis.pdf)` hinter
+  `PORTAL_API_SECRET` + signiertem Kontext: nur Zugang „alle", Kunde aktiv, `status = 'erledigt'`,
+  Schalter an. Ausgabe `lib/portal-nachweis.js`: Titel, Gerät, Vorlage, Abschluss, je Schritt
+  Titel/Status/Datum — nie Notizen, Nachweis-Links, Übersprung-Gründe oder Namen. PDF mit pdfkit
+  (neue Abhängigkeit, eingebaute Helvetica).
+- Wird der Durchlauf wieder geöffnet, ist er im Portal unsichtbar, bis er erneut erledigt ist.
+
 ## Öffentliche Pfade
 
 Keine. Jeder Pfad (auch `/api/*`) liegt hinter der Authentik-Anmeldung und dem internen Geheimnis.

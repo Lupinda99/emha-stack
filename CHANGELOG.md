@@ -9,6 +9,21 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Kundenportal: freigegebene Inhalte** (Tiefe-Runde portal-inhalte, Audit A5 K2/E3/R10, A4 Paket 8):
+  gemeinsames Freigabemuster — je Datensatz Schalter „Im Kundenportal zeigen" (Vorgabe aus),
+  interner Endpunkt der besitzenden App mit `PORTAL_API_SECRET` + signiertem Kontext, Filter in
+  SQL, Integrationstest „Kunde A sieht nichts von B" je Inhaltsart. **know**: Anleitungen (nur
+  „alle Kunden" oder Kunde aus dem Kundenstamm) mit PDF und einzeln freigegebenen Anhängen,
+  Handbuch-Kundenkapitel; **emergency**: Anrufliste und Handbuch-PDF der jüngsten freigegebenen
+  Fassung; **runbooks**: Wartungsnachweise erledigter Durchläufe (Schritt/Status/Datum, PDF);
+  **tickets**: Monatsberichte, beim Freigeben als PDF festgeschrieben. Notfall, Berichte und
+  Nachweise nur für Kontakte mit „alle Tickets". Portal-Bereiche Anleitungen, IT-Notfall,
+  Berichte & Nachweise.
+- **Kundenportal: Ticketliste mit Tiefe, Bestätigen/Schließen, Zufriedenheit, Mein Profil** (A4
+  Pakete 5–7): Reiter „Alle", Suche in Titel und Nummer, Statusfilter, „Nur meine", Sortierung;
+  „Problem ist behoben"/„Besteht weiter", offenes Ticket selbst schließen, Bewertung 1–5 mit
+  Kommentar (interne Notiz im Ticket); Mein Profil: Name, Telefon, Mobil, Mail-Benachrichtigungen
+  an/aus (customers, Protokoll in der Kundenakte).
 - **Rechte-Katalog für alle Apps mit Datenbestand** (Tiefe-Audit A5 K3/R5/E7, A6, A7): know (lesen,
   schreiben, eigene löschen, Anhänge löschen, exportieren, Freigabelinks), runbooks (ausführen,
   abgeschlossene wieder öffnen, Vorlagen, Zeitpläne/Regeln, Protokoll), emergency (bearbeiten,
@@ -181,6 +196,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **know/runbooks/emergency** bekommen `PORTAL_API_SECRET` und `PORTAL_CONTEXT_SECRET` (bestehende
+  Geheimnisse, keine neuen); runbooks bringt pdfkit mit. Migrationen: tickets 24, customers 12,
+  emergency 6, runbooks 8, know `schema.sql` (additiv).
 - **status/lookup/go/pass/share** Rechte statt fester Gruppe `admins` (Rechte-Katalog 2026-09-26):
   Alarme quittieren/übernehmen/eskalieren per Recht (Vorlage Techniker; befristet höchstens 7 Tage,
   ohne Frist nur admins); Monitore, Wartung, Statusseiten, Alarmregeln, lookup „Dauerhaft überwachen“,
