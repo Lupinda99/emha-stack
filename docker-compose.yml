@@ -775,6 +775,10 @@ services:
       # die lesenden Portal-Endpunkte).
       PORTAL_ADMIN_SECRET: ${PORTAL_ADMIN_SECRET}
       PORTAL_URL: http://portal:3000
+      # Re-Audit R2 (R-T3): DSGVO-Anonymisierung eines Ansprechpartners auch im Service Desk
+      # (tickets POST /api/internal/contacts/:id/anonymize). Kennen nur customers und tickets.
+      # Leer = der Auftrag bleibt in pending_ticket_scrubs liegen, bis das Geheimnis gesetzt ist.
+      CONTACT_SCRUB_SECRET: ${CONTACT_SCRUB_SECRET:-}
     volumes:
       - customers_data:/data
     networks:
@@ -823,6 +827,9 @@ services:
       # (Rechnungsentwurf bei lexoffice/sevDesk anlegen bzw. zuruecknehmen) -- kennen nur tickets und
       # settings, NICHT SETTINGS_INTERNAL_SECRET (das kennen neun Container). Leer = Uebertragen aus.
       BILLING_PUSH_SECRET: ${BILLING_PUSH_SECRET:-}
+      # Re-Audit R2 (R-T3): customers meldet damit anonymisierte Kontakte (Melder, Portal-Antworten,
+      # Bewertungen, Ereignisse werden zu „Ehemaliger Kontakt"). Leer = Endpunkt 404.
+      CONTACT_SCRUB_SECRET: ${CONTACT_SCRUB_SECRET:-}
       PUBLIC_BASE_URL: https://tickets.${DOMAIN}
       # Optional: Benachrichtigung an Melder (Ticketnummer, Loesung). Ohne diese Variablen still aus.
       TICKETS_SMTP_HOST: ${TICKETS_SMTP_HOST:-}

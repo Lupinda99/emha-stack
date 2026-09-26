@@ -23,6 +23,7 @@ const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./
 const { parseCustomerCsv, customersToCsv, csvTemplate, csvCell } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const purgeQueue = require("./lib/portal-purge-queue");
+const ticketScrub = require("./lib/ticket-scrub-queue");
 const V = require("./lib/validate");
 const fields = require("./lib/fields");
 const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
@@ -1234,6 +1235,8 @@ function createApp(options = {}) {
     if (!row.deleted_at) return res.status(409).json({ error: "Zuerst entfernen (Papierkorb), dann anonymisieren" });
     const updated = db.transaction(() => CONTACTS.anonymizeContactRow(db, row, { actor: ctx.actor, app: "customers", reason: "sofort, von Hand" }))();
     purgeQueue.retry(db, { portalAdmin });
+    // Service Desk sofort mitziehen (R-T3); schlägt es fehl, holt der tägliche Lauf es nach.
+    ticketScrub.retry(db, { fetchImpl: options.fetch || null }).catch(() => {});
     res.json({ contact: contactOut(updated) });
   });
 

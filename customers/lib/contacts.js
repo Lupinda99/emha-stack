@@ -17,6 +17,7 @@ const { nextVersion, newId, logChange } = require("./db");
 const V = require("./validate");
 const C = require("./changes");
 const purgeQueue = require("./portal-purge-queue");
+const ticketScrub = require("./ticket-scrub-queue");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CONTACT_COLUMNS = {
@@ -256,6 +257,9 @@ function anonymizeContactRow(db, row, { actor = null, app = null, now = Date.now
     db.prepare("DELETE FROM reconcile_findings WHERE kind = 'kontakt-dublette' AND instr(detail_json, ?) > 0").run(row.id);
   } catch { /* Tabelle noch nicht migriert */ }
   purgeQueue.queue(db, row.id);
+  // Re-Audit R2, Paket R-T3: auch der Service Desk entfernt den Namen (Melder, Portal-Antworten,
+  // Bewertungen, Ereignisse). Nicht bei einer Zusammenführung: dort lebt die Person im Ziel weiter.
+  if (!row.merged_into) ticketScrub.queue(db, row.id, row.email);
   logChange(db, row.customer_id, { actor, app, ts: now, kind: "kontakt", contactId: row.id, summary: `Ansprechpartner anonymisiert (${reason})` });
   return db.prepare("SELECT * FROM contacts WHERE id = ?").get(row.id);
 }

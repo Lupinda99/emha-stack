@@ -352,6 +352,7 @@ const MIGRATIONS = [
         ALTER TABLE customers ADD COLUMN vat_treatment TEXT;
         CREATE TABLE IF NOT EXISTS pending_ticket_scrubs (
           contact_central_id TEXT PRIMARY KEY,
+          email_hash TEXT,
           created_at INTEGER NOT NULL
         );
       `);

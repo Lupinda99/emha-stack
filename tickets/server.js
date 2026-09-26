@@ -48,6 +48,7 @@ const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const PRICING = require("./lib/pricing");
 const BILLING = require("./lib/billing");
+const CONTACT_SCRUB = require("./lib/contact-scrub");
 const { registerBillingRoutes } = require("./lib/billing-routes");
 const { createTemplateClient } = require("./lib/billing-templates");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
@@ -551,6 +552,28 @@ function createApp() {
     res.json({ ok: true, action: out.action, ticket: out.ticket });
     // Anlage-Mail wie bei jedem neuen Ticket, NACH dem Commit (announceNewTicket fängt selbst ab).
     if (out.created && out.ticketId) announceNewTicket(out.ticketId, null);
+  });
+
+  // --- DSGVO: Kontakt anonymisieren (Re-Audit R2, Paket R-T3; lib/contact-scrub.js) --------------
+  // Der Kundenstamm meldet einen anonymisierten Ansprechpartner. Eigenes Geheimnis
+  // CONTACT_SCRUB_SECRET (kennen nur customers und tickets) — ein schreibender Löschpfad gehört
+  // nicht an CUSTOMERS_INTERNAL_SECRET, das fast jede App kennt. Wie die Endpunkte oben VOR der
+  // allgemeinen Sperre und immer 404 statt 403. Rumpf: { emailHash } (SHA-256 der Adresse, optional).
+  const CONTACT_SCRUB_SECRET = process.env.CONTACT_SCRUB_SECRET || "";
+  app.post("/api/internal/contacts/:contactId/anonymize", (req, res, next) => {
+    if (!CONTACT_SCRUB_SECRET) return res.status(404).end();
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(CONTACT_SCRUB_SECRET);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
+    next();
+  }, express.json({ limit: "4kb" }), (req, res) => {
+    const contactId = String(req.params.contactId || "").trim().slice(0, 64);
+    const hash = (req.body || {}).emailHash;
+    if (!contactId) return res.status(400).json({ error: "Kontakt fehlt" });
+    if (hash != null && !/^[0-9a-f]{64}$/.test(String(hash))) return res.status(400).json({ error: "emailHash muss SHA-256 (hex) sein" });
+    const result = CONTACT_SCRUB.scrubContact(db, { contactId, emailHash: hash || null, now: Date.now() });
+    console.log(`tickets: Kontakt ${contactId} anonymisiert (${result.affectedTickets} Tickets, ${result.comments} Kommentare, ${result.ratings} Bewertungen, ${result.events} Ereignisse)`);
+    res.json({ ok: true, ...result });
   });
 
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
