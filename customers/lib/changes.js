@@ -85,17 +85,28 @@ function listChanges(db, customerId, { kind = null, contactId = null, q = null, 
 }
 
 // DSGVO: nach dem Anonymisieren eines Kontakts dürfen seine Angaben auch im Protokoll nicht mehr
-// stehen. Einträge MIT contact_id verlieren ihren Diff; in den Zusammenfassungen der Akte wird der
-// Name ersetzt (auch in alten Einträgen ohne contact_id — dort stand der Name bisher im Klartext).
-function scrubContact(db, { contactId, customerId, name }) {
+// stehen. Betroffen sind NUR Einträge dieses Kontakts (contact_id): sie verlieren ihren Diff, und
+// sein Name wird in der Zusammenfassung ersetzt — nur als ganzes Wort (Review 2026-09-26: kein
+// Teilstring-Ersetzen, „Anna" darf „Johanna" nicht treffen). Einträge ohne contact_id tragen keinen
+// Diff dieses Kontakts und bleiben unangetastet.
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function replaceWord(text, word, by) {
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(word)}(?![\\p{L}\\p{N}])`, "gu");
+  return String(text).replace(re, by);
+}
+function scrubContact(db, { contactId, name }) {
   let n = db.prepare("UPDATE changes SET detail_json = NULL WHERE contact_id = ? AND detail_json IS NOT NULL").run(contactId).changes;
   const clean = String(name || "").trim();
   if (clean && clean !== ANONYMIZED) {
-    const rows = db.prepare("SELECT id, summary FROM changes WHERE (customer_id = ? OR contact_id = ?) AND instr(summary, ?) > 0").all(customerId, contactId, clean);
     const upd = db.prepare("UPDATE changes SET summary = ? WHERE id = ?");
-    for (const r of rows) {
-      upd.run(r.summary.split(clean).join(ANONYMIZED), r.id);
-      n++;
+    for (const r of db.prepare("SELECT id, summary FROM changes WHERE contact_id = ?").all(contactId)) {
+      const next = replaceWord(r.summary, clean, ANONYMIZED);
+      if (next !== r.summary) {
+        upd.run(next, r.id);
+        n++;
+      }
     }
   }
   return n;
@@ -107,4 +118,4 @@ function scrubCustomer(db, customerId) {
   return db.prepare("UPDATE changes SET detail_json = NULL WHERE customer_id = ? AND detail_json IS NOT NULL").run(customerId).changes;
 }
 
-module.exports = { KINDS, KIND_LABELS, ANONYMIZED, show, diffValues, labelsOf, parseDiff, changeOut, listChanges, scrubContact, scrubCustomer };
+module.exports = { KINDS, KIND_LABELS, ANONYMIZED, show, diffValues, labelsOf, parseDiff, changeOut, listChanges, scrubContact, scrubCustomer, replaceWord };

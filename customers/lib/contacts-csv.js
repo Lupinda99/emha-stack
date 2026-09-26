@@ -109,6 +109,7 @@ function planContactImport(db, rows, { mode = "neu" } = {}) {
     byNumber.set(norm(c.number), c);
   }
   const contactsOf = db.prepare("SELECT * FROM contacts WHERE customer_id = ? AND deleted_at IS NULL");
+  const trashedOf = db.prepare("SELECT * FROM contacts WHERE customer_id = ? AND deleted_at IS NOT NULL AND purged_at IS NULL AND merged_into IS NULL");
   const otherByMail = db.prepare("SELECT k.name, c.name AS customer_name FROM contacts k JOIN customers c ON c.id = k.customer_id WHERE k.deleted_at IS NULL AND c.deleted_at IS NULL AND c.merged_into IS NULL AND lower_u(k.email) = ? AND k.customer_id != ? LIMIT 1");
   const seen = new Map();
   // Hauptkontakt/Hauptrollen, die in DIESER Datei schon vergeben wurden (je Kunde).
@@ -150,6 +151,17 @@ function planContactImport(db, rows, { mode = "neu" } = {}) {
     const existing = mailKey
       ? existingList.find((k) => String(k.email || "").toLowerCase() === mailKey)
       : existingList.find((k) => norm(k.name) === norm(value.name));
+    // Dieselbe Person liegt im Papierkorb: nicht neu anlegen (sie würde nach der Frist neben der
+    // neuen Zeile anonymisiert und ihre Verweise gingen verloren) — wiederherstellen ist der Weg.
+    if (!existing) {
+      const trashed = trashedOf.all(customer.id).find((k) => (mailKey ? String(k.email || "").toLowerCase() === mailKey : norm(k.name) === norm(value.name)));
+      if (trashed) {
+        entry.action = "skip";
+        entry.contactId = trashed.id;
+        entry.text = `Liegt im Papierkorb (${trashed.name}) — wiederherstellen statt neu anlegen? (Papierkorb → Ansprechpartner)`;
+        continue;
+      }
+    }
     if (mailKey) {
       const other = otherByMail.get(mailKey, customer.id);
       if (other) entry.warnings.push(`Dieselbe Adresse hat auch ${other.name} bei ${other.customer_name}`);

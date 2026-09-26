@@ -16,6 +16,7 @@ const B = require("./billing");
 const CT = require("./contracts");
 const VIS = require("./visibility");
 const billingPdf = require("./billing-pdf");
+const F = require("./billing-formats");
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -169,12 +170,26 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
       template = await templates.get(String(body.templateId)).catch(() => null);
       if (!template) return res.status(400).json({ error: "Exportvorlage nicht gefunden — ohne Vorlage festschreiben und beim Export wählen, oder später erneut versuchen" });
     }
-    // Abrechnungsstamm des Kunden (customers). Fällt customers aus, wird ohne ihn festgeschrieben —
-    // DATEV/lexoffice/sevDesk nehmen dann wie bisher Kundennummer bzw. Sammeldebitor.
+    // Abrechnungsstamm des Kunden (customers). Er wird Teil des unveränderlichen Snapshots — ist
+    // customers gerade nicht erreichbar, wird NICHT still ohne ihn festgeschrieben (Review
+    // 2026-09-26), sondern abgelehnt: sonst ginge der Beleg an den falschen Debitor.
+    const local = db.prepare("SELECT number, central_id FROM customers WHERE id = ?").get(run.customer_ref);
     let customerBilling = null;
-    if (centralBilling) {
-      const local = db.prepare("SELECT central_id FROM customers WHERE id = ?").get(run.customer_ref);
-      if (local && local.central_id) customerBilling = await centralBilling(local.central_id).catch(() => null);
+    if (centralBilling && local && local.central_id) {
+      try {
+        customerBilling = await centralBilling(local.central_id);
+      } catch {
+        return res.status(503).json({ error: "Kundenstamm nicht erreichbar, bitte später festschreiben." });
+      }
+    }
+    // Mit DATEV-Vorlage gleich prüfen, ob der Debitor passt — ein ausdrücklich gesetztes, aber
+    // unpassendes Debitorenkonto fällt beim Festschreiben auf, nicht erst beim Export.
+    if (template && template.kind === "datev_csv") {
+      const cfg = F.normalizeConfig("datev_csv", template.config);
+      if (cfg.value) {
+        const d = F.datevDebtor({ number: local ? local.number : null, billing: customerBilling }, cfg.value);
+        if (d.error) return res.status(409).json({ error: d.error });
+      }
     }
     try {
       B.finalize(db, run.id, { sha256: typeof body.sha256 === "string" ? body.sha256 : null, actor: authUser(req).username, now: Date.now(), template, customerBilling });

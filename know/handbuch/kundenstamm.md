@@ -51,9 +51,11 @@ Im Zeilenmenü eines Ansprechpartners (Knopf „⋯“):
 
 - **Zusammenführen mit …**: zwei Einträge derselben Person beim selben Kunden zu einem machen. Die
   Vorschau zeigt, welche leeren Felder gefüllt werden und welche Werte abweichen (das Ziel behält
-  seine). Der Portalzugang wird der **engere** der beiden. Der zweite Eintrag wird danach
-  anonymisiert; Tickets, die auf ihn zeigen, landen beim Ziel.
-- **Datenauskunft (DSGVO) herunterladen**: eine Datei mit allem, was zu dieser Person gespeichert
+  seine; die verworfenen Werte stehen im Protokoll des Ziels). Der Portalzugang wird der **engere**
+  der beiden. Der zweite Eintrag kommt in den Papierkorb und wird nach der Frist anonymisiert;
+  Tickets, die auf ihn zeigen, landen beim Ziel.
+- **Datenauskunft (DSGVO) herunterladen** (Recht „Datenauskunft erstellen“, ab Werk nur
+  Administration): eine Datei mit allem, was zu dieser Person gespeichert
   ist — Kontaktdaten, Protokolleinträge, Portal-Aktivität (mit Portal-Recht) und die Tickets, in
   denen sie als Ansprechpartner, Melder oder mit einer Portal-Antwort vorkommt. Die Auskunft selbst
   steht im Protokoll.
@@ -75,8 +77,8 @@ Kundennummer, die Übertragung nach lexoffice/sevDesk nimmt die hinterlegte Kont
 Suche, und das Zahlungsziel des Kunden gilt vor dem der Vorlage. Siehe
 [Abrechnung](kapitel:abrechnung).
 
-Ändern darf die Karte, wer das Recht „Abrechnungsstamm bearbeiten“ hat; solange es im
-Rechte-Katalog noch nicht steht, nur die Administration.
+Ändern darf die Karte, wer das Recht „Abrechnungsstamm bearbeiten“ hat (Rollenvorlage
+„Buchhaltung“, sonst Administration).
 
 # Änderungsprotokoll
 
@@ -90,8 +92,9 @@ ein Kunde endgültig gelöscht, verschwinden seine Werte auch aus dem Protokoll.
 
 Ansehen darf jeder. Anlegen, Bearbeiten, Ansprechpartner pflegen, neue Tags, Portal-Zugänge,
 Import, Deaktivieren und Zusammenführen sind einzelne Rechte in den Rollen. Massenaktionen brauchen
-dieselben Rechte wie die Einzelaktion. Der Export der Ansprechpartner braucht „Kunden importieren“,
-der Abrechnungsstamm vorerst die Administration. Endgültiges Löschen, sofortiges Anonymisieren,
+dieselben Rechte wie die Einzelaktion. Eigene Rechte haben der Export der Ansprechpartner
+(Vorlagen „Techniker“ und „Buchhaltung“), der Abrechnungsstamm (Vorlage „Buchhaltung“) und die
+Datenauskunft (nur Administration, bis ein Admin sie einer Rolle gibt). Endgültiges Löschen, sofortiges Anonymisieren,
 Abgleich und die Einstellungen des Kundenstamms bleiben Administratoren vorbehalten.
 
 # Import und Export

@@ -106,10 +106,11 @@ Durchlaufzeit, SLA-Quote, Auslastung und häufigste Kategorien.
 | PDF-Beleg | Beleg zum Lauf | Kopf- und Fußtext |
 | lexoffice, sevDesk | Rechnungsentwurf per API | API-Schlüssel (maskiert, nach dem Speichern nie wieder angezeigt) |
 
-Debitor im DATEV-Export ist — in dieser Reihenfolge — das **DATEV-Debitorenkonto** aus der Karte
-„Abrechnung“ der Kundenakte, die **Debitorennummer**, dann die Kundennummer, jeweils nur, wenn sie
-eine gültige Debitorennummer ist (Sachkontenlänge + 1 Ziffern); sonst der Sammeldebitor. Ohne
-alles stoppt der Export mit einem Hinweis. lexoffice und sevDesk nehmen die in der Kundenakte
+Debitor im DATEV-Export ist das **DATEV-Debitorenkonto** aus der Karte „Abrechnung“ der
+Kundenakte, sonst die dort eingetragene **Debitorennummer**. Ist eine davon eingetragen, muss sie
+Sachkontenlänge + 1 Ziffern haben — sonst lehnt schon das Festschreiben (mit DATEV-Vorlage) bzw. der
+Export mit einem Hinweis ab, statt auf einen anderen Debitor auszuweichen. Ist nichts eingetragen,
+gilt die Kundennummer, wenn sie passt, sonst der Sammeldebitor. lexoffice und sevDesk nehmen die in der Kundenakte
 hinterlegte **Kontakt-Kennung**; ohne sie suchen sie den Kontakt über die Kundennummer. Ohne
 eindeutigen Treffer bricht die Übertragung mit „Kontakt im Buchhaltungssystem anlegen oder
 zuordnen“ ab. Angelegt wird dort nie etwas von selbst. Ein **Zahlungsziel** am Kunden gilt vor dem
@@ -117,8 +118,9 @@ der Vorlage.
 
 Diese Angaben übernimmt der Lauf beim **Festschreiben** in seinen Beleg. Wer sie danach in der
 Kundenakte ändert, ändert bereits festgeschriebene Läufe nicht — für einen neuen Debitor den Lauf
-stornieren und neu festschreiben. Ist der Kundenstamm beim Festschreiben nicht erreichbar, wird
-ohne diese Angaben festgeschrieben (wie bisher Kundennummer bzw. Sammeldebitor).
+stornieren und neu festschreiben. Ist der Kundenstamm beim Festschreiben nicht erreichbar, lehnt der
+Service Desk ab („Kundenstamm nicht erreichbar, bitte später festschreiben“) — ein Beleg ohne
+Abrechnungsstamm ginge womöglich an den falschen Debitor.
 
 Ohne API-Schlüssel läuft eine lexoffice- oder sevDesk-Vorlage im **Demo-Modus**: die Übertragung
 wird nur simuliert. „Beispieldatei herunterladen“ zeigt, wie eine DATEV- oder CSV-Datei aussieht.

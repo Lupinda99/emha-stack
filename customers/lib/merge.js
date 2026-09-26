@@ -107,6 +107,11 @@ function mergePreview(db, sourceId, targetId) {
 
   const fieldsAdopted = ADOPTABLE.filter(([col]) => isEmpty(target[col]) && !isEmpty(source[col])).map(([col, label]) => ({ field: col, label, value: source[col] }));
   const billingAdopted = BILLING_ADOPTABLE.filter(([col]) => isEmpty(target[col]) && !isEmpty(source[col])).map(([col, label]) => ({ field: col, label, value: source[col] }));
+  // Abweichende Nummern für die Buchhaltung sind ein Konflikt, den ein Mensch sehen muss: das Ziel
+  // behält seine, Rechnungen der Quelle liefen aber auf die andere (Review 2026-09-26).
+  const billingConflicts = BILLING_ADOPTABLE.filter(([col]) => ["debtor_number", "ext_datev_account", "ext_lexoffice_id", "ext_sevdesk_id"].includes(col))
+    .filter(([col]) => !isEmpty(target[col]) && !isEmpty(source[col]) && String(target[col]).trim().toLowerCase() !== String(source[col]).trim().toLowerCase())
+    .map(([col, label]) => ({ field: col, label, kept: target[col], dropped: source[col] }));
 
   const sourceCustom = parseCustomJson(source.custom_json);
   const targetCustom = parseCustomJson(target.custom_json);
@@ -131,6 +136,7 @@ function mergePreview(db, sourceId, targetId) {
       tagsAdded,
       fieldsAdopted,
       billingAdopted,
+      billingConflicts,
       customFieldsAdopted,
       notesAppended: !isEmpty(source.notes),
       changesMoved: changes,
@@ -200,7 +206,7 @@ function mergeCustomers(db, { sourceId, targetId, actor, app } = {}) {
     // 7. Ziel bekommt eine neue Version, sonst holen die Apps die übernommenen Felder nie ab.
     db.prepare("UPDATE customers SET updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), target.id);
 
-    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s), ${plan.customFieldsAdopted.length} Zusatzfeld(er)${plan.portalAccessRevoked.length ? `; Portalzugang entzogen: ${plan.portalAccessRevoked.join(", ")}` : ""}` });
+    logChange(db, target.id, { actor, app, ts: now, summary: `Kunde „${source.name}“${source.number ? ` (${source.number})` : ""} hierher zusammengeführt: ${plan.contactsMoved} Ansprechpartner, ${plan.tagsAdded.length} Tag(s), ${plan.customFieldsAdopted.length} Zusatzfeld(er)${plan.portalAccessRevoked.length ? `; Portalzugang entzogen: ${plan.portalAccessRevoked.join(", ")}` : ""}${plan.billingConflicts.length ? `; abweichend, Ziel behält: ${plan.billingConflicts.map((c) => `${c.label} ${c.kept} (Quelle ${c.dropped})`).join(", ")}` : ""}` });
     return db.prepare("SELECT * FROM customers WHERE id = ?").get(target.id);
   })();
 

@@ -76,7 +76,7 @@ function readContactFormExtras(overlay) {
 function contactRowActionsHtml(k, contacts) {
   const out = [];
   if (can("customers.kontakte") && contacts.length > 1) out.push(`<button type="button" class="btn btn-ghost btn-sm contact-merge" data-id="${escapeHtml(k.id)}">Zusammenführen mit …</button>`);
-  if (can("customers.kontakte")) out.push(`<button type="button" class="btn btn-ghost btn-sm contact-auskunft" data-id="${escapeHtml(k.id)}">Datenauskunft (DSGVO) herunterladen</button>`);
+  if (can("customers.auskunft")) out.push(`<button type="button" class="btn btn-ghost btn-sm contact-auskunft" data-id="${escapeHtml(k.id)}">Datenauskunft (DSGVO) herunterladen</button>`);
   return out.join("");
 }
 function wireContactRowActions(root, customer, contacts) {
@@ -108,7 +108,7 @@ async function openContactMergeDialog(source, contacts) {
   const others = contacts.filter((k) => k.id !== source.id);
   const overlay = openDialog(`
     <h2>Ansprechpartner zusammenführen</h2>
-    <p class="muted">„${escapeHtml(source.name)}“ geht im gewählten Ansprechpartner auf. Das Ziel behält seine Angaben; leere Felder werden aus der Quelle gefüllt, Rollen vereinigt. Der Portalzugang wird der <strong>engere</strong> der beiden. Die Quelle wird danach anonymisiert — Verweise in Tickets zeigen aufs Ziel.</p>
+    <p class="muted">„${escapeHtml(source.name)}“ geht im gewählten Ansprechpartner auf. Das Ziel behält seine Angaben; leere Felder werden aus der Quelle gefüllt, Rollen vereinigt. Der Portalzugang wird der <strong>engere</strong> der beiden. Die Quelle kommt danach in den Papierkorb und wird nach der Frist anonymisiert; Verweise in Tickets zeigen aufs Ziel. Abweichende Werte der Quelle stehen im Protokoll des Ziels.</p>
     <form id="cmerge-form" class="stack">
       ${field(`<label for="cm-target">Ziel <span aria-hidden="true">*</span></label>`, `<select id="cm-target" required><option value="">— Ziel wählen —</option>${others.map((k) => `<option value="${escapeHtml(k.id)}">${escapeHtml(k.name)}${k.email ? ` (${escapeHtml(k.email)})` : ""}</option>`).join("")}</select>`)}
       <div id="cm-preview"></div>
@@ -176,7 +176,7 @@ function billingCardHtml(c) {
   return `<section class="card" data-fold="billing">
       <div class="card-head"><h2>Abrechnung</h2>${editable ? '<button type="button" class="btn btn-ghost btn-sm no-print" id="billing-btn">Bearbeiten</button>' : ""}</div>
       <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
-      <p class="muted small">Der Service Desk nimmt diese Angaben beim Festschreiben eines Abrechnungslaufs: DATEV-Konto bzw. Debitorennummer statt Kundennummer, die lexoffice-/sevDesk-Kontakt-Id ohne Suche, das Zahlungsziel vor dem der Vorlage.${editable ? "" : " Ändern darf, wer den Abrechnungsstamm bearbeiten darf (bis das Recht im Katalog steht: Administration)."}</p>
+      <p class="muted small">Der Service Desk nimmt diese Angaben beim Festschreiben eines Abrechnungslaufs: DATEV-Konto bzw. Debitorennummer statt Kundennummer, die lexoffice-/sevDesk-Kontakt-Id ohne Suche, das Zahlungsziel vor dem der Vorlage.${editable ? "" : " Ändern darf, wer das Recht „Abrechnungsstamm bearbeiten“ hat."}</p>
     </section>`;
 }
 

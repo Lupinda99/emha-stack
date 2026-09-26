@@ -28,6 +28,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „ergänzen“ (nur leere Felder); Kontakt-Dubletten (gleiche E-Mail/Telefonnummer) als Befund im
   Abgleich.
 - **tickets** interne Auskunft `GET /api/internal/contacts/:id/auskunft` für den Kundenstamm.
+- **settings** Rechte-Katalog: `customers.abrechnung` (Vorlage Buchhaltung), `customers.export`
+  (Vorlagen Techniker, Buchhaltung), `customers.auskunft` (nur Admins); alle Standard aus.
+- **shared** `.th-sort`, `.select-cell` und `.bulk-bar` zentral in `tokens.css`.
 - **Rechte-Katalog für alle Apps mit Datenbestand** (Tiefe-Audit A5 K3/R5/E7, A6, A7): know (lesen,
   schreiben, eigene löschen, Anhänge löschen, exportieren, Freigabelinks), runbooks (ausführen,
   abgeschlossene wieder öffnen, Vorlagen, Zeitpläne/Regeln, Protokoll), emergency (bearbeiten,
@@ -201,7 +204,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ### Geändert
 - **tickets/settings** Abrechnungslauf nimmt beim Festschreiben den Abrechnungsstamm des Kunden in
-  den Beleg: DATEV-Debitor = DATEV-Konto → Debitorennummer → Kundennummer → Sammeldebitor;
+  den Beleg: DATEV-Debitor = DATEV-Konto bzw. Debitorennummer (unpassend → Fehler statt
+  Ausweichen), sonst Kundennummer → Sammeldebitor; customers nicht erreichbar → 503 statt
+  Festschreiben ohne Stamm;
   lexoffice/sevDesk nehmen die hinterlegte Kontakt-Id ohne Suche; Zahlungsziel des Kunden vor dem
   der Vorlage; neue CSV-Spalte „Debitorennummer“.
 - **status/lookup/go/pass/share** Rechte statt fester Gruppe `admins` (Rechte-Katalog 2026-09-26):

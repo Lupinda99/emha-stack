@@ -1372,6 +1372,7 @@ async function openMergeDialog(customer, preselectTarget = "") {
         ${(p.portalAccessRevoked || []).length ? `<li>Portalzugang wird entzogen (bei Bedarf danach neu vergeben): ${p.portalAccessRevoked.map(escapeHtml).join(", ")}</li>` : ""}
         <li>${p.tagsAdded.length ? `Tags ergänzt: ${p.tagsAdded.map(escapeHtml).join(", ")}` : "Keine neuen Tags"}</li>
         <li>${p.fieldsAdopted.length ? `Leere Felder des Ziels gefüllt: ${p.fieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine leeren Felder zu füllen"}</li>
+        ${(p.billingConflicts || []).length ? `<li><strong>! Abweichend</strong> — das Ziel behält seine Nummer, Belege der Quelle liefen auf die andere: ${p.billingConflicts.map((f) => `${escapeHtml(f.label)} ${escapeHtml(String(f.kept))} (Quelle: ${escapeHtml(String(f.dropped))})`).join(", ")}</li>` : ""}
         ${(p.billingAdopted || []).length ? `<li>Abrechnungsstamm in leere Felder übernommen: ${p.billingAdopted.map((f) => escapeHtml(f.label)).join(", ")}</li>` : ""}
         <li>${p.customFieldsAdopted.length ? `Weitere Angaben übernommen: ${p.customFieldsAdopted.map((f) => escapeHtml(f.label)).join(", ")}` : "Keine Zusatzfelder zu übernehmen"}</li>
         <li>${p.notesAppended ? "Notizen werden angehängt" : "Keine Notizen zu übernehmen"}</li>

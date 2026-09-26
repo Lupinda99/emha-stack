@@ -162,8 +162,8 @@ test("Kontakt entfernen → Papierkorb → wiederherstellen; nach Frist anonymis
 });
 
 test("Kontakt-Dubletten: Befund bei gleicher Adresse/Nummer, Zusammenführen mit engerem Portalzugang", async () => {
-  const a = (await call("POST", `/api/customers/${kunde.id}/contacts`, { body: { name: "Max Muster", email: "MAX@keller.example", phone: "+49 731 123456", roles: ["notfall"], mainRoles: ["notfall"] } })).data.contact;
-  const b = (await call("POST", `/api/customers/${kunde.id}/contacts`, { body: { name: "M. Muster", email: "max@keller.example", mobile: "0171 1", availability: "24/7" } })).data.contact;
+  const a = (await call("POST", `/api/customers/${kunde.id}/contacts`, { body: { name: "Max Muster", role: "Chef", email: "MAX@keller.example", phone: "+49 731 123456", roles: ["notfall"], mainRoles: ["notfall"] } })).data.contact;
+  const b = (await call("POST", `/api/customers/${kunde.id}/contacts`, { body: { name: "M. Muster", role: "IT-Leitung", email: "max@keller.example", mobile: "0171 1", availability: "24/7" } })).data.contact;
   const c = (await call("POST", `/api/customers/${kunde.id}/contacts`, { body: { name: "Telefon Doppel", phone: "0731 123456" } })).data.contact;
   const db = getDb();
   db.prepare("UPDATE contacts SET portal_access = 'all' WHERE id = ?").run(a.id);
@@ -185,6 +185,14 @@ test("Kontakt-Dubletten: Befund bei gleicher Adresse/Nummer, Zusammenführen mit
   assert.equal(m.data.contact.phone, "+49 731 123456");
   assert.equal(m.data.contact.availability, "24/7");
   assert.deepEqual(m.data.contact.mainRoles, ["notfall"]);
+  // Quelle: Papierkorb statt sofort anonymisiert; verworfene Werte im Protokoll des Ziels.
+  const srcRow = getDb().prepare("SELECT * FROM contacts WHERE id = ?").get(a.id);
+  assert.ok(srcRow.deleted_at > 0);
+  assert.equal(srcRow.purged_at, null);
+  assert.equal(srcRow.name, "Max Muster");
+  const tlog = (await call("GET", `/api/customers/${kunde.id}/changes?contactId=${b.id}`)).data.changes;
+  const dropped = tlog.find((c) => c.summary.startsWith("Beim Zusammenführen nicht übernommen"));
+  assert.ok(dropped && dropped.diff.some((d) => d.from === "Chef" && d.to === "IT-Leitung"), JSON.stringify(tlog));
   const res = await call("GET", `/api/internal/contacts/${a.id}`);
   assert.equal(res.data.state, "zusammengefuehrt");
   assert.equal(res.data.resolved.id, b.id);
@@ -235,9 +243,18 @@ test("CSV: Export mit Protokoll, Import mit Vorschau, Dublettenprüfung und Erg�
   assert.deepEqual(p2.mainRoles, ["buchhaltung"]);
   assert.equal(p2.name, "Petra Keller", "Name wird nie überschrieben");
   assert.equal((await call("POST", "/api/contacts/import?mode=egal", { body: csv })).status, 400);
+  // Papierkorb-Kontakt mit derselben Adresse: kein zweiter Datensatz, Hinweis aufs Wiederherstellen.
+  const tom = (await call("POST", `/api/customers/${kunde.id}/contacts`, { body: { name: "Tom Alt", email: "tom@keller.example" } })).data.contact;
+  await call("DELETE", `/api/contacts/${tom.id}`);
+  const tr = await call("POST", "/api/contacts/import?mode=ergaenzen", { body: `Kundennummer;Name;E-Mail
+${kunde.number};Tom Neu;TOM@keller.example
+` });
+  assert.equal(tr.data.rows[0].action, "skip");
+  assert.match(tr.data.rows[0].text, /Papierkorb.*wiederherstellen/);
 });
 
 test("Auskunft: Kontakt, Protokoll und Service Desk; selbst protokolliert", async () => {
+  assert.equal((await call("GET", `/api/contacts/${petra.id}/auskunft`, { headers: USER })).status, 403, "ohne Recht „Datenauskunft“");
   const r = await call("GET", `/api/contacts/${petra.id}/auskunft`);
   assert.equal(r.status, 200);
   assert.match(r.headers.get("content-disposition"), /auskunft-/);
@@ -263,6 +280,21 @@ test("Kunde endgültig löschen entfernt Diff-Werte und Kontaktnamen aus dem Pro
   const internal = await call("GET", `/api/internal/customers/${c.id}/billing`);
   assert.equal(internal.status, 410);
   assert.equal(internal.data.billing.debtorNumber, "D-77");
+});
+
+test("USt-ID: Länderformat wird geprüft und normalisiert", async () => {
+  assert.equal((await call("PUT", `/api/customers/${kunde.id}`, { body: { vatId: "DE12345" } })).status, 400);
+  const ok = await call("PUT", `/api/customers/${kunde.id}`, { body: { vatId: "de 123 456 789" } });
+  assert.equal(ok.data.customer.vatId, "DE123456789");
+});
+
+test("Kunden-Merge: abweichende Debitorennummer ist ein Konflikt in der Vorschau", async () => {
+  const s1 = (await call("POST", "/api/customers", { body: { name: "Konflikt Quelle" } })).data.customer;
+  const s2 = (await call("POST", "/api/customers", { body: { name: "Konflikt Ziel" } })).data.customer;
+  await call("PUT", `/api/customers/${s1.id}/billing`, { body: { debtorNumber: "30001" } });
+  await call("PUT", `/api/customers/${s2.id}/billing`, { body: { debtorNumber: "30002" } });
+  const prev = await call("POST", `/api/customers/${s1.id}/merge-preview`, { body: { targetId: s2.id } });
+  assert.deepEqual(prev.data.preview.billingConflicts.map((c) => [c.field, c.kept, c.dropped]), [["debtor_number", "30002", "30001"]]);
 });
 
 test("Zusammenführen von Kunden übernimmt den Abrechnungsstamm in leere Felder", async () => {

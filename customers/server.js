@@ -117,10 +117,9 @@ const CUSTOMER_DIFF_SPEC = Object.entries(FIELD_LABELS).map(([key, label]) => {
   return [key, label];
 });
 const BILLING_DIFF_SPEC = V.BILLING_FIELDS.map(([key, , label]) => [key, label]);
-// Neue Rechte (customers.abrechnung, customers.export) stehen noch nicht im Rechte-Katalog der
-// Einstellungen (lib/stack-perms.js ist eine Kopie aus settings und wird hier nicht geändert).
-// Solange ein Schlüssel dort fehlt, gilt das Ersatzrecht bzw. — ohne Ersatz — nur Administratoren.
-// Sobald der Katalog ihn kennt, greift er ohne Codeänderung.
+// Rechte der Tiefe-Runde (customers.abrechnung/export/auskunft) stehen im Rechte-Katalog
+// (lib/stack-perms.js), Standard aus. Fehlt ein Schlüssel im Katalog (ältere Kopie), gilt das
+// Ersatzrecht bzw. — ohne Ersatz — nur Administratoren.
 const CATALOG = new Set(CATALOG_KEYS);
 
 function createApp(options = {}) {
@@ -814,7 +813,7 @@ function createApp(options = {}) {
     res.json({
       username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], brandName: BRAND_NAME,
       // Rechte, die (noch) nicht im Katalog stehen — die Oberfläche blendet danach aus.
-      abilities: { abrechnung: canKey(req, "customers.abrechnung"), kontakteExport: canKey(req, "customers.export", "customers.import") },
+      abilities: { abrechnung: canKey(req, "customers.abrechnung"), kontakteExport: canKey(req, "customers.export"), auskunft: canKey(req, "customers.auskunft") },
     });
   });
 
@@ -1092,7 +1091,7 @@ function createApp(options = {}) {
   // nicht kennt, nur Administratoren (Geld: lieber zu eng als zu weit).
   app.put("/api/customers/:id/billing", (req, res) => {
     const ctx = ctxOf(req);
-    if (!canKey(req, "customers.abrechnung")) return res.status(403).json({ error: "Den Abrechnungsstamm ändert nur, wer das Recht „Abrechnungsstamm bearbeiten“ hat (bis dahin: Administration)." });
+    if (!canKey(req, "customers.abrechnung")) return res.status(403).json({ error: "Den Abrechnungsstamm ändert nur, wer das Recht „Abrechnungsstamm bearbeiten“ hat." });
     const row = writableCustomer(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const v = V.validateBilling(req.body);
@@ -1242,8 +1241,9 @@ function createApp(options = {}) {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     if (row.purged_at) return res.status(410).json({ error: "Dieser Ansprechpartner ist anonymisiert — es sind keine personenbezogenen Daten mehr gespeichert" });
     const customer = q.customer.get(row.customer_id);
-    const protokoll = db.prepare("SELECT id, customer_id, ts, actor, app, summary, kind, contact_id, detail_json FROM changes WHERE contact_id = ? OR (customer_id = ? AND instr(summary, ?) > 0) ORDER BY id ASC LIMIT 2000")
-      .all(row.id, row.customer_id, row.name).map(CHANGES.changeOut)
+    // Nur Einträge dieses Kontakts (contact_id) — nie per Namenssuche, die träfe Namensvettern.
+    const protokoll = db.prepare("SELECT id, customer_id, ts, actor, app, summary, kind, contact_id, detail_json FROM changes WHERE contact_id = ? ORDER BY id ASC LIMIT 2000")
+      .all(row.id).map(CHANGES.changeOut)
       .map((c) => ({ zeitpunkt: new Date(c.ts).toISOString(), wer: c.actor, app: c.app, eintrag: c.summary, felder: c.diff }));
     let portal;
     if (authUser(req).can("customers.portal")) {
@@ -1287,7 +1287,7 @@ function createApp(options = {}) {
   // „Kunden importieren") und Protokolleintrag.
   app.get("/api/contacts/export.csv", (req, res) => {
     const ctx = ctxOf(req);
-    if (!canKey(req, "customers.export", "customers.import")) return res.status(403).json({ error: "Dafür fehlt das Recht „Ansprechpartner exportieren“." });
+    if (!canKey(req, "customers.export")) return res.status(403).json({ error: "Dafür fehlt das Recht „Ansprechpartner exportieren“." });
     const customerId = req.query.customerId ? String(req.query.customerId) : null;
     const rows = db.prepare(
       `SELECT k.*, c.name AS customer_name, c.number AS customer_number FROM contacts k JOIN customers c ON c.id = k.customer_id

@@ -66,12 +66,14 @@ Aufrufer). Der Tag-Filter vergleicht über `lower_u()` (JS-Kleinschreibung, auch
 - **Abrechnung** (Paket 5): `billing` am Kunden — `debtorNumber` (je lebendem Kunden eindeutig,
   partieller Index `ux_customers_debtor_live`), `datevAccount` (4–9 Ziffern), `paymentTermsDays`
   (0–365), `billingName/Street/Zip/City/Country/Email`, `lexofficeId`, `sevdeskId`, dazu `vatId`
-  und `addressDiffers`. Ändern: `PUT /api/customers/:id/billing` (Recht `customers.abrechnung`;
-  solange der Rechte-Katalog es nicht kennt, nur Administratoren). Lesen für Apps:
+  und `addressDiffers`. Ändern: `PUT /api/customers/:id/billing` (Recht `customers.abrechnung`,
+  Standard aus, Vorlage Buchhaltung). Lesen für Apps:
   `GET /api/internal/customers/:id/billing` (folgt Zusammenführungen, gepurgt → 410 mit
   `debtorNumber`); außerdem in jedem `customerOut` (Sync). tickets holt den Stamm beim
   **Festschreiben** eines Abrechnungslaufs und legt ihn in den Snapshot (`customer.billing`):
-  DATEV-Debitor = DATEV-Konto → Debitorennummer → Kundennummer → Sammeldebitor, lexoffice/sevDesk
+  DATEV-Debitor = DATEV-Konto bzw. Debitorennummer, wenn gesetzt (passt sie nicht zur Kontenlänge:
+  Fehler, schon beim Festschreiben mit DATEV-Vorlage), sonst Kundennummer → Sammeldebitor. Ist
+  customers beim Festschreiben nicht erreichbar, antwortet tickets 503 (kein Festschreiben ohne Stamm); lexoffice/sevDesk
   nehmen die Kontakt-Id ohne Suche, das Zahlungsziel des Kunden gilt vor dem der Vorlage.
 - **Zuständig** (`owner`, Freitext/Benutzername) in den Stammdaten, Filter und Massenaktion.
 - **Tags** aus einer gepflegten Vorschlagsliste (mit Farbe) oder frei eingetragen.
@@ -148,21 +150,24 @@ ganzen Kunden). Der tägliche Lauf (`lib/trash.js purgeExpired`) nimmt die Konta
   steht, „Ehemaliger Kontakt“.
 - **Kontakt-Zusammenführung** nur innerhalb eines Kunden: `POST /api/contacts/:id/merge-preview`
   bzw. `/merge {targetId}` (`customers.kontakte`). Ziel behält seine Werte, leere Felder aus der
-  Quelle, Rollen vereinigt, Portalzugang = der **engere** (`none < own < all`), Protokoll der Quelle
-  wandert zum Ziel, die Quelle wird sofort anonymisiert und zeigt per `merged_into` aufs Ziel.
+  Quelle, Rollen vereinigt, Portalzugang = der **engere** (`none < own < all`). Abweichende Werte der
+  Quelle stehen als eigener Eintrag mit Diff im Protokoll des Ziels. Die Quelle kommt in den
+  Papierkorb (`deleted_at`, `merged_into` = Ziel, nicht wiederherstellbar) und wird nach der Frist
+  anonymisiert; ihr Portal-Purge läuft über die Warteschlange.
 - **Dubletten** im Abgleich: Befundart `kontakt-dublette` (`lib/reconcile.js findContactDuplicates`,
   stündlich und nach Import/Merge): gleiche E-Mail (case-insensitiv) oder gleiche Telefonnummer
   (Ziffern, +49/0049 → 0, ab 6 Ziffern) bei lebenden Kontakten lebender Kunden, auch
   kundenübergreifend. `subject_id` enthält nur einen Hash, keine Adresse. Nicht mehr zutreffende
   Befunde werden geschlossen.
-- **DSGVO-Auskunft** `GET /api/contacts/:id/auskunft` (`customers.kontakte`): JSON mit Person,
-  Kunde, Protokolleinträgen, Portal-Aktivität (nur mit `customers.portal`) und Tickets aus tickets
+- **DSGVO-Auskunft** `GET /api/contacts/:id/auskunft` (eigenes Recht `customers.auskunft`,
+  Standard aus = nur Admins; Regel in `lib/permissions.js`): JSON mit Person, Kunde, den
+  Protokolleinträgen dieses Kontakts (nur `contact_id`, nie per Namenssuche), Portal-Aktivität (nur mit `customers.portal`) und Tickets aus tickets
   (`GET http://tickets:3000/api/internal/contacts/:id/auskunft?email=`, `CUSTOMERS_INTERNAL_SECRET`,
   nur Nummer/Titel/Status/Rolle). Die Auskunft selbst wird protokolliert; anonymisiert → 410.
 
 ### Import / Export der Ansprechpartner (Paket 7)
-`lib/contacts-csv.js`. `GET /api/contacts/export.csv[?customerId]` (Recht `customers.export`, bis zum
-Katalog Ersatz `customers.import`; mit Protokolleintrag, ohne Portalzugang).
+`lib/contacts-csv.js`. `GET /api/contacts/export.csv[?customerId]` (Recht `customers.export`, Vorlagen
+Techniker/Buchhaltung; mit Protokolleintrag, ohne Portalzugang).
 `GET /api/contacts/import/template.csv`. `POST /api/contacts/import?mode=neu|ergaenzen&dryRun=1|0`
 (`customers.import`, Standard ist die Vorschau): Kunde über `Kundennummer`, sonst `Kunde` (Name);
 Dublette je Kunde über E-Mail, ohne E-Mail über den Namen; Dubletten in der Datei werden
@@ -562,5 +567,6 @@ Demo-Daten nur in leere Felder.
   ergänzt höchstens leere Felder. Massenänderungen gibt es nur für Tags, Status, Zuständigen und
   Papierkorb.
 - **Keine Standorte je Kunde** (Audit-Paket 10, offen).
-- **Neue Rechte noch nicht im Katalog**: `customers.abrechnung` und `customers.export` greifen
-  automatisch, sobald settings sie im Rechte-Katalog führt; bis dahin Admin bzw. `customers.import`.
+- **Rechte** (Rechte-Katalog, `settings/client/stack-perms.js`, alle Standard aus):
+  `customers.abrechnung` (Vorlage Buchhaltung), `customers.export` (Vorlagen Techniker,
+  Buchhaltung), `customers.auskunft` (nur Admins, bis ein Admin es einer Rolle gibt).

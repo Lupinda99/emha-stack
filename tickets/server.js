@@ -3990,15 +3990,17 @@ function createApp() {
   app.billingTemplates = billingTemplates;
   registerBillingRoutes(app, {
     db, authUser, sendAsAttachment, brandName: BRAND_NAME, branding, drawLogos, templates: billingTemplates,
-    // Abrechnungsstamm aus customers (GET /api/internal/customers/:id/billing), null bei Ausfall.
-    centralBilling: async (centralId) => {
-      if (!CUSTOMERS_INTERNAL_SECRET) return null;
+    // Abrechnungsstamm aus customers (GET /api/internal/customers/:id/billing). Ohne Anbindung
+    // (kein Secret) null; bei Ausfall oder unerwarteter Antwort wirft es — die Route antwortet
+    // dann 503 statt ohne Stamm festzuschreiben. 410 (endgültig gelöscht) trägt die Debitorennummer.
+    centralBilling: CUSTOMERS_INTERNAL_SECRET ? async (centralId) => {
       const r = await fetch(`${CUSTOMERS_URL}/api/internal/customers/${encodeURIComponent(centralId)}/billing`, {
         headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "tickets" }, signal: AbortSignal.timeout(5000),
       });
-      if (!r.ok) return null;
-      return ((await r.json().catch(() => null)) || {}).billing || null;
-    },
+      if (!r.ok && r.status !== 410) throw new Error(`customers antwortet ${r.status}`);
+      const data = await r.json();
+      return data.billing || null;
+    } : null,
     pdfBuffer: async (draw) => {
       const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: "Abrechnung", Author: BRAND_NAME } });
       const done = pdfToBuffer(doc);

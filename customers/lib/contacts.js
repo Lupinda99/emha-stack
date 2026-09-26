@@ -7,7 +7,7 @@
 //   aktiv ──Entfernen──▶ Papierkorb (deleted_at) ──Frist──▶ anonymisiert (purged_at)
 //                          │  ▲ Wiederherstellen            Name „Ehemaliger Kontakt", alle
 //                          └──┘                             Kontaktdaten NULL, Zeile bleibt stehen
-//   aktiv ──Zusammenführen──▶ merged_into = Ziel, sofort anonymisiert
+//   aktiv ──Zusammenführen──▶ merged_into = Ziel, Papierkorb; nach der Frist anonymisiert
 // Die Zeile wird NIE hart gelöscht (außer mit dem endgültigen Löschen ihres Kunden): Tickets,
 // Portal-Antworten und Wissensartikel verweisen per zentraler Id auf sie und sollen „ehemaliger
 // Kontakt" bzw. das Ziel der Zusammenführung anzeigen können (resolveContact) statt ins Leere.
@@ -247,7 +247,7 @@ function anonymizeContactRow(db, row, { actor = null, app = null, now = Date.now
        portal_access = 'none', is_primary = 0, deleted_at = COALESCE(deleted_at, ?), purged_at = ?, updated_at = ?, version = ?
      WHERE id = ?`
   ).run(C.ANONYMIZED, now, now, now, nextVersion(db), row.id);
-  C.scrubContact(db, { contactId: row.id, customerId: row.customer_id, name });
+  C.scrubContact(db, { contactId: row.id, name });
   // Dubletten-Befunde nennen Namen und Kunden des Kontakts — sie gehen mit.
   try {
     db.prepare("DELETE FROM reconcile_findings WHERE kind = 'kontakt-dublette' AND instr(detail_json, ?) > 0").run(row.id);
@@ -339,17 +339,27 @@ function mergeContacts(db, { sourceId, targetId, actor = null, app = null } = {}
     db.prepare("UPDATE contacts SET merged_into = ?, is_primary = 0, main_roles_json = '[]', portal_access = 'none', updated_at = ?, version = ? WHERE id = ?")
       .run(target.id, now, nextVersion(db), source.id);
     db.prepare(`UPDATE contacts SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-    // Protokoll der Quelle gehört jetzt zum Ziel (wie beim Zusammenführen von Kunden).
-    db.prepare("UPDATE changes SET contact_id = ? WHERE contact_id = ?").run(target.id, source.id);
     const after = snapshot(db.prepare("SELECT * FROM contacts WHERE id = ?").get(target.id));
     const diff = C.diffValues(before, after, DIFF_SPEC);
     logChange(db, target.customer_id, {
       actor, app, ts: now, kind: "kontakt", contactId: target.id, diff,
       summary: `Ansprechpartner „${source.name}“ mit „${target.name}“ zusammengeführt${p.portalAccess.source !== p.portalAccess.result || p.portalAccess.target !== p.portalAccess.result ? `; Portalzugang jetzt ${V.PORTAL_ACCESS_LABELS[p.portalAccess.result]}` : ""}`,
     });
-    // Die Quelle hält keine eigenen Daten mehr: sofort anonymisieren (Verweise lösen über
-    // merged_into zum Ziel auf). Ihr Name steht nur noch in der Zusammenfassung oben.
-    anonymizeContactRow(db, { ...source, name: "" }, { actor, app, now, reason: `zusammengeführt mit ${target.name}` });
+    // Werte der Quelle, die das Ziel NICHT übernommen hat (abweichend), stehen im Protokoll des
+    // Ziels — sonst wären sie nach der Anonymisierung der Quelle spurlos weg.
+    if (p.conflicts.length) {
+      logChange(db, target.customer_id, {
+        actor, app, ts: now, kind: "kontakt", contactId: target.id,
+        summary: `Beim Zusammenführen nicht übernommen (abweichende Werte aus „${source.name}“): ${p.conflicts.map((c) => c.label).join(", ")}`,
+        diff: p.conflicts.map((c) => ({ field: c.field, label: `${c.label} (Quelle, verworfen)`, from: C.show(c.dropped), to: C.show(c.kept) })),
+      });
+    }
+    // Die Quelle wandert in den Papierkorb (merged_into zeigt aufs Ziel, Verweise lösen dorthin
+    // auf) und wird wie jeder entfernte Kontakt erst nach der Frist anonymisiert. Portalzugang ist
+    // schon weg; offene Portal-Sitzungen der Quelle räumt die Warteschlange ab.
+    db.prepare("UPDATE contacts SET deleted_at = ? WHERE id = ?").run(now, source.id);
+    logChange(db, target.customer_id, { actor, app, ts: now, kind: "kontakt", contactId: source.id, summary: `Ansprechpartner ${source.name} in ${target.name} aufgegangen (Papierkorb, Anonymisierung nach Frist)` });
+    if (source.portal_access && source.portal_access !== "none") purgeQueue.queue(db, source.id);
     return db.prepare("SELECT * FROM contacts WHERE id = ?").get(target.id);
   })();
   return { value: { target: result, plan: p } };
