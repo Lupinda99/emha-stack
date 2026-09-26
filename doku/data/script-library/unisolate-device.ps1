@@ -87,6 +87,12 @@ try {
             if ($state.lanman.status -eq 'Running') {
                 try { Start-Service -Name LanmanServer; $lines.Add('  Freigaben (Serverdienst) wieder gestartet') }
                 catch { $warn.Add("Serverdienst liess sich nicht starten: $($_.Exception.Message)") }
+                # Mit LanmanServer angehaltene abhaengige Dienste (z. B. Netlogon, DFS) wieder starten.
+                foreach ($d in @($state.lanman.dependents)) {
+                    if (-not $d) { continue }
+                    try { Start-Service -Name $d; $lines.Add("  Dienst $d wieder gestartet") }
+                    catch { $warn.Add("Dienst $d liess sich nicht starten: $($_.Exception.Message)") }
+                }
             }
         }
         Move-Item -Path $StateFile -Destination (Join-Path $StateDir ("state-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))) -Force

@@ -50,7 +50,7 @@ function renderUpdatesTool(panel, agent) {
               <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${p.kb ? `KB${escapeHtml(p.kb)} · ` : ""}${escapeHtml((p.categories || []).join(", "))}${p.size_mb ? ` · ${p.size_mb} MB` : ""}${p.last_result && p.status === "failed" ? ` · ${escapeHtml(p.last_result)}` : ""}</div></th>
             <td data-label="Schwere">${p.severity ? escapeHtml(SEVERITY_DE[p.severity] || p.severity) : '<span class="muted">–</span>'}</td>
             <td data-label="Stand">${patchBadge(PATCH_STATUS, p.status)}</td>
-            <td data-label="Freigabe">${patchBadge(PATCH_DECISION, p.decision)}${p.held ? ` ${rmmStatusBadge("danger", "zurückgehalten")}` : p.decision === "approved" && !p.ringReady ? ` <span class="muted" style="font-size:var(--fs-xs);">wartet auf Ring</span>` : ""}</td>
+            <td data-label="Freigabe">${patchBadge(PATCH_DECISION, p.decision)}${p.held ? ` ${rmmStatusBadge("danger", "zurückgehalten")}` : p.decision === "approved" && !p.ringReady ? ` ${rmmStatusBadge("info", "wartet")} <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(p.waitReason || "wartet auf Ring")}</span>` : ""}${p.gateNote ? ` <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(p.gateNote)}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
         </table>
       </section>`}`;

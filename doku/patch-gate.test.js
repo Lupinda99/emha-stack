@@ -50,12 +50,29 @@ test("Gesundheits-Tor: schon vorher stilles Gerät, alte Installation und Aufheb
   assert.equal(patches.gateStats(rows, now, { since: ago(50) }).considered, 0);
 });
 
-test("gateTripped: Grenze 10 % UND mindestens 3 Geräte", () => {
-  assert.equal(patches.gateTripped({ bad: 2, considered: 2 }), false, "zwei Geräte reichen nicht");
+test("gateTripped: Grenze 10 % UND mindestens 2 Geräte (je Kunde)", () => {
+  assert.equal(patches.gateTripped({ bad: 1, considered: 1 }), false, "ein Gerät reicht nicht");
+  assert.equal(patches.gateTripped({ bad: 2, considered: 2 }), true);
   assert.equal(patches.gateTripped({ bad: 3, considered: 40 }), false, "3 von 40 sind unter 10 %");
   assert.equal(patches.gateTripped({ bad: 4, considered: 40 }), true);
-  assert.equal(patches.gateTripped({ bad: 3, considered: 30 }), true);
   assert.equal(patches.gateTripped({ bad: 1, considered: 1 }, { ...patches.GATE, minDevices: 1 }), true);
+});
+
+test("Feierabend: Arbeitsplätze, die sich nach dem Update noch meldeten und abends ausgingen, zählen nicht", () => {
+  // 16:00 installiert, bis 17:30 gemeldet, jetzt (19:00) still — ganz normal.
+  const t0 = new Date("2026-09-26T19:00:00Z");
+  const at = new Date("2026-09-26T16:00:00Z");
+  const rows = [1, 2, 3, 4].map((id) => ({ agent_id: id, status: "installed", at, last_contact: new Date("2026-09-26T17:30:00Z"), always_on: false }));
+  const s = patches.gateStats(rows, t0);
+  assert.equal(s.considered, 4);
+  assert.equal(s.bad, 0);
+  assert.equal(patches.gateTripped(s), false);
+  // Ein Server, der dasselbe tut, ist ein Befund: der soll immer an sein.
+  const srv = patches.gateStats(rows.map((r) => ({ ...r, always_on: true })), t0);
+  assert.equal(srv.offline, 4);
+  // Arbeitsplätze, die sich seit der Installation NIE wieder gemeldet haben (Bluescreen beim Neustart), schon.
+  const never = patches.gateStats(rows.map((r) => ({ ...r, last_contact: new Date("2026-09-26T16:02:00Z") })), t0);
+  assert.equal(never.offline, 4);
 });
 
 test("soakAllows: Ring 1 wartet, bis Ring 0 das Update seit patchGateHours hat", () => {
@@ -78,16 +95,52 @@ test("soakAllows: Testring hat noch gar nicht installiert → warten; kein Testr
   assert.equal(patches.soakAllows(3, info, 1, now).ok, true);
 });
 
-test("ringInfoByUpdate: verstaubte Geräte (nicht in der Ring-Karte) zählen nicht", () => {
-  const ringOf = new Map([[1, 0], [2, 0], [3, 1]]);
-  const m = patches.ringInfoByUpdate([
+test("soakAllows: höchstens 72 h warten, danach freigeben mit Hinweis", () => {
+  const notYet = new Map([[0, { devices: 3, firstInstalledAt: null }]]);
+  assert.equal(patches.soakAllows(1, notYet, 24, now, { readySince: ago(71 * 60) }).ok, false);
+  const r = patches.soakAllows(1, notYet, 24, now, { readySince: ago(73 * 60) });
+  assert.equal(r.ok, true);
+  assert.equal(r.forced, true);
+  assert.match(r.reason, /nach 72 h Wartezeit trotzdem freigegeben/);
+  assert.equal(patches.ringReadyAt(1, "2026-09-20T00:00:00Z").toISOString(), "2026-09-22T00:00:00.000Z", "Ring 1: 2 Tage nach der Freigabe");
+});
+
+test("ringInfoByCustomer: je Kunde; wer nicht installieren KANN oder verstaubt ist, blockiert nicht", () => {
+  const can = (ok) => () => ok;
+  const agents = new Map([
+    [1, { customer_id: 10, ring: 0, canInstall: can(true) }],
+    [2, { customer_id: 10, ring: 0, canInstall: can(false) }],         // abgelehnt/keine Freigabe
+    [3, { customer_id: 10, ring: 1, canInstall: can(true) }],
+    [4, { customer_id: 20, ring: 0, canInstall: can(true) }],          // anderer Kunde
+    [5, { customer_id: 10, ring: 0, canInstall: can(true), stale: true }],
+  ]);
+  const m = patches.ringInfoByCustomer([
     { agent_id: 1, update_id: "u", status: "installed", installed_at: ago(300) },
-    { agent_id: 2, update_id: "u", status: "installed", installed_at: ago(200) },
+    { agent_id: 2, update_id: "u", status: "detected", installed_at: null },
     { agent_id: 3, update_id: "u", status: "detected", installed_at: null },
+    { agent_id: 4, update_id: "u", status: "installed", installed_at: ago(9000) },
+    { agent_id: 5, update_id: "u", status: "detected", installed_at: null },
     { agent_id: 9, update_id: "u", status: "installed", installed_at: ago(9000) },
-  ], ringOf);
-  assert.deepEqual(m.get("u").get(0), { devices: 2, firstInstalledAt: ago(300) });
-  assert.deepEqual(m.get("u").get(1), { devices: 1, firstInstalledAt: null });
+  ], agents);
+  assert.deepEqual(m.get("10|u").get(0), { devices: 1, firstInstalledAt: ago(300) });
+  assert.deepEqual(m.get("10|u").get(1), { devices: 1, firstInstalledAt: null });
+  assert.deepEqual(m.get("20|u").get(0), { devices: 1, firstInstalledAt: ago(9000) });
+  // Ring 0 bei Kunde 10 besteht nur aus Geräten, die nicht können → blockiert nicht.
+  const only = patches.ringInfoByCustomer([{ agent_id: 2, update_id: "u", status: "detected" }], agents);
+  assert.equal(only.get("10|u"), undefined);
+});
+
+test("canInstall: abgelehnt, ohne Freigabe, Richtlinie aus, endgültig gescheitert, zurückgehalten → nein", () => {
+  const values = { patchMode: "approve", patchAutoApprove: "none" };
+  const approved = [{ update_id: "u", customer_id: null, decision: "approved", decided_at: ago(10) }];
+  const row = { update_id: "u", status: "detected", attempts: 0 };
+  const base = { values, approvals: approved, holds: [], customerId: 1, now, allowsInstall: true };
+  assert.equal(patches.canInstall(row, base), true);
+  assert.equal(patches.canInstall(row, { ...base, approvals: [] }), false, "keine Freigabe");
+  assert.equal(patches.canInstall(row, { ...base, approvals: [{ ...approved[0], decision: "declined" }] }), false);
+  assert.equal(patches.canInstall(row, { ...base, allowsInstall: false }), false);
+  assert.equal(patches.canInstall({ ...row, status: "failed", attempts: 3 }, base), false);
+  assert.equal(patches.canInstall(row, { ...base, holds: [{ update_id: "u", customer_id: 1 }] }), false);
 });
 
 test("heldFor: globaler Halt gilt für jeden Kunden, Kundenhalt nur für ihn", () => {

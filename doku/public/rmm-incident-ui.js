@@ -20,6 +20,11 @@ const INC_STATUS_BADGE = {
 };
 const INC_SOURCE_LABEL = { incident: "Vorfall", alert: "Alarm", command: "Befehl", patch: "Update" };
 
+// Ehrlich (Review M4): nach dem Isolieren gibt es keine automatische Rücknahme (erst mit Agent 2.7).
+const INC_ROLLBACK_HTML = `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Keine automatische Rücknahme.</strong>
+  Nur beim Isolieren selbst prüft das Gerät, ob der Server erreichbar bleibt. Fällt der Server später aus oder ändert sich seine Adresse, bleibt das Gerät isoliert —
+  dann das <a href="/api/rmm/incidents/rollback-script" download>Rücknahme-Skript</a> am Gerät als Administrator ausführen.</p></div>`;
+
 function incBadge(map, key) {
   const [kind, text] = map[key] || ["info", key || "–"];
   return rmmStatusBadge(kind, text);
@@ -61,6 +66,8 @@ async function openIncidentDialog(deviceId, deviceName, p) {
     <form id="inc-form" class="stack">
       <p style="margin:0;">Für einen Verdacht wie Ransomware: das Gerät vom Netz trennen, Beweise sichern, ein kritisches Ticket mit Link zum Notfallhandbuch anlegen und die Automatik für das Gerät anhalten. Jeder Schritt steht danach in der Zeitleiste des Vorfalls.</p>
       ${p.reason ? `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> ${escapeHtml(p.reason)}</p></div>` : ""}
+      ${p.haltNote ? `<p class="muted" style="margin:0;"><span aria-hidden="true">!</span> ${escapeHtml(p.haltNote)}</p>` : ""}
+      ${INC_ROLLBACK_HTML}
       <div class="field-row">
         <div class="field"><label for="inc-kind">Art</label><select id="inc-kind">${Object.entries(p.kinds).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select></div>
       </div>
@@ -71,7 +78,7 @@ async function openIncidentDialog(deviceId, deviceName, p) {
       <label class="check"><input type="checkbox" id="inc-ticket"${p.ticketing ? " checked" : " disabled"}> Kritisches Ticket anlegen${p.ticketing ? "" : " (Ticket-Anbindung nicht eingerichtet)"}</label>
       <details class="fold"><summary>Weitere erlaubte Adressen (Proxy)</summary>
         <div class="field"><label for="inc-hosts">Hostnamen oder IPv4, durch Komma getrennt</label><input id="inc-hosts" maxlength="500" placeholder="proxy.firma.local">
-          <span class="hint">Nur nötig, wenn das Gerät den RMM-Server über einen Proxy erreicht. Ist der Server nach dem Isolieren nicht erreichbar, nimmt das Skript die Isolierung sofort zurück.</span></div>
+          <span class="hint">Nur nötig, wenn das Gerät den RMM-Server über einen Proxy erreicht. Ist der Server gleich nach dem Isolieren nicht erreichbar, nimmt das Skript die Isolierung sofort zurück.</span></div>
       </details>
       ${p.handbook ? `<p class="muted" style="margin:0;">Notfallhandbuch des Kunden: <a href="${escapeHtml(p.handbook)}" target="_blank" rel="noopener">öffnen</a></p>` : ""}
       <div class="field"><label for="inc-confirm">Zur Bestätigung den Gerätenamen eintippen: <strong>${escapeHtml(deviceName)}</strong></label><input id="inc-confirm" autocomplete="off" required></div>
@@ -177,6 +184,7 @@ async function renderRmmIncident(id) {
         <button type="button" class="btn btn-ghost" data-inc="refresh">Aktualisieren</button>
       </div>
     </div>
+    ${isolated && may ? INC_ROLLBACK_HTML : ""}
     <div class="device-file-grid">
       <section class="card" data-fold="vorfall-ueberblick">
         <h2>Überblick</h2>

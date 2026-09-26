@@ -104,7 +104,11 @@ function Undo-Isolation($State) {
         }
         if ($State.lanman -and $State.lanman.stopped) {
             Set-Service -Name LanmanServer -StartupType $State.lanman.startType -ErrorAction SilentlyContinue
-            if ($State.lanman.status -eq 'Running') { Start-Service -Name LanmanServer -ErrorAction SilentlyContinue }
+            if ($State.lanman.status -eq 'Running') {
+                Start-Service -Name LanmanServer -ErrorAction SilentlyContinue
+                # Mit LanmanServer angehaltene abhaengige Dienste (z. B. Netlogon, DFS) wieder starten.
+                foreach ($d in @($State.lanman.dependents)) { if ($d) { Start-Service -Name $d -ErrorAction SilentlyContinue } }
+            }
         }
     }
     Remove-Item -Path $StateFile -Force -ErrorAction SilentlyContinue
@@ -179,7 +183,7 @@ try {
         version = 1; isolatedAt = (Get-Date).ToString('o'); allowHosts = $names; serverIps = $serverIps
         # Bei erneutem Isolieren den URSPRUENGLICHEN Zustand behalten, nicht den schon isolierten.
         profiles = if ($prev) { $prev.profiles } else { $profiles }
-        lanman = if ($prev -and $prev.lanman) { $prev.lanman } elseif ($lanman) { @{ status = [string]$lanman.Status; startType = [string]$lanman.StartType; stopped = $false } } else { $null }
+        lanman = if ($prev -and $prev.lanman) { $prev.lanman } elseif ($lanman) { @{ status = [string]$lanman.Status; startType = [string]$lanman.StartType; stopped = $false; dependents = @() } } else { $null }
     }
     $state | ConvertTo-Json -Depth 5 | Set-Content -Path $StateFile -Encoding UTF8
     Copy-Item -Path $HostsFile -Destination (Join-Path $StateDir 'hosts.bak') -Force -ErrorAction SilentlyContinue
@@ -207,8 +211,35 @@ try {
     $effective = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $GroupName -ErrorAction SilentlyContinue)
     if ($effective.Count -lt 10) { throw "Die Sperrregeln sind nicht wirksam (nur $($effective.Count) von 10 im aktiven Regelsatz)." }
 
+    # --- 4b. Wirkt die Sperre wirklich? ---------------------------------------------------------
+    # Alle Profile muessen im AKTIVEN Regelsatz an sein, und eine nicht erlaubte Adresse darf nicht
+    # erreichbar sein. Sonst uebersteuert eine Gruppenrichtlinie oder eine Fremd-Firewall die Regeln:
+    # dann lieber ehrlich "nicht isoliert" und alles zuruecknehmen.
+    $notIsolated = $null
+    $inactive = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object { [string]$_.Enabled -ne 'True' })
+    if ($inactive.Count) { $notIsolated = "Firewall-Profil $($inactive.Name -join ', ') ist im aktiven Regelsatz aus (Gruppenrichtlinie oder Fremd-Firewall)" }
+    if (-not $notIsolated) {
+        $probes = @('1.1.1.1', '8.8.8.8', '9.9.9.9') | Where-Object { $serverIps -notcontains $_ }
+        $leak = @($probes | Where-Object { Test-TcpReachable $_ 443 3000 })
+        if ($leak.Count) { $notIsolated = "$($leak -join ', ') ist trotz Sperre auf Port 443 erreichbar (Fremd-Firewall oder Gruppenrichtlinie uebersteuert die Regeln)" }
+    }
+    if ($notIsolated) {
+        Undo-Isolation $state
+        Write-Output "ERGEBNIS: NICHT isoliert - $notIsolated. Aenderungen zurueckgenommen; Geraet vor Ort oder am Switch trennen."
+        Write-Output ""
+        Write-Output "Details:"
+        $lines | ForEach-Object { Write-Output $_ }
+        exit 2
+    }
+
     # --- 5. Freigaben stoppen -----------------------------------------------------------------
     if ($StopShares -and $lanman) {
+        # Abhaengige Dienste, die jetzt laufen, merken — die Ruecknahme startet sie wieder.
+        if ((Get-Service -Name LanmanServer).Status -eq 'Running') {
+            $deps = @(Get-Service -Name LanmanServer -DependentServices | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name })
+            if ($state.lanman -is [hashtable]) { $state.lanman['dependents'] = $deps }
+            else { $state.lanman | Add-Member -NotePropertyName dependents -NotePropertyValue $deps -Force }
+        }
         Stop-Service -Name LanmanServer -Force -ErrorAction Stop
         Set-Service -Name LanmanServer -StartupType Disabled
         $state.lanman.stopped = $true

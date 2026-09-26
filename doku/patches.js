@@ -75,24 +75,31 @@ function ringAllows(ring, approvedSince, now = new Date()) {
 //
 // Bis P1-3 schaltete ein Ring allein nach der Zeit weiter (ringAllows). Ein Update, das die
 // Testgeräte in eine Bluescreen-Schleife schickt, rollte zwei Tage später trotzdem auf Ring 1.
-// Jetzt zwei Tore:
+// Jetzt zwei Tore, beide JE KUNDE (Review 2026-09-26, H1/H2):
 //
 // 1. Beobachtungszeit (soakAllows): ein Gerät in Ring n > 0 installiert ein Update erst, wenn der
-//    nächstniedrigere Ring, in dem es Geräte mit diesem Update gibt, es seit patchGateHours
-//    Stunden installiert hat (Richtlinie, Vorgabe 24; 0 = aus). Gibt es darunter keinen Ring mit
-//    diesem Update (kleiner Kunde ohne Testring), gilt wie bisher nur die Zeit. Geräte, die sich
-//    seit STALE_DAYS nicht gemeldet haben, zählen nicht als Ring-Mitglied — ein verstaubtes
-//    Testgerät soll nicht jede Ausrollung blockieren.
-// 2. Gesundheit (gateStats/gateTripped): je Update zählen, wie viele Geräte nach der Installation
-//    binnen WINDOW_HOURS gescheitert sind (failed), offline gingen (> OFFLINE_MINUTES ohne
-//    Lebenszeichen, letztes Lebenszeichen NACH der Installation) oder einen neuen Alarm der Schwere
-//    Fehler/kritisch bekamen (Bluescreen per Ereignis-Check, Dienst-Check, …). Ab MIN_DEVICES
-//    solchen Geräten UND MAX_PERCENT der beobachteten hält patch-engine.js das Update überall an
-//    (rmm_patch_holds, source 'gate') und öffnet einen internen kritischen Alarm.
-const GATE = { windowHours: 48, offlineMinutes: 30, maxPercent: 10, minDevices: 3, staleDays: 7 };
+//    nächstniedrigere Ring DESSELBEN Kunden, in dem es Geräte gibt, die das Update installieren
+//    können, es seit patchGateHours Stunden installiert hat (Richtlinie, Vorgabe 24; 0 = aus).
+//    Kein solcher Ring (kleiner Kunde ohne Testring) → wie bisher nur die Zeit. Nicht als Blocker
+//    zählen Geräte, die es gar nicht installieren können: abgelehnt oder ohne Freigabe,
+//    Richtlinie installiert nicht, nach MAX_ATTEMPTS gescheitert, Update zurückgehalten, seit
+//    STALE_DAYS still. Hat der Ring darunter das Update maxWaitHours nach dem Zeitpunkt, ab dem
+//    der eigene Ring zeitlich dran wäre, immer noch nicht installiert, gibt das Tor frei (mit
+//    Hinweis) — ein hängender Testring blockiert nicht ewig.
+// 2. Gesundheit (gateStats/gateTripped): je Kunde und Update zählen, wie viele Geräte nach der
+//    Installation binnen windowHours gescheitert sind, offline blieben oder einen neuen Alarm der
+//    Schwere Fehler/kritisch bekamen. „Offline" zählt nur, wo es etwas bedeutet: Geräte, die
+//    immer an sein sollten (Server-Rollen), oder Geräte, die sich seit der Installation NIE
+//    wieder gemeldet haben. Ein Arbeitsplatz, der sich danach noch meldete und abends ausging,
+//    ist kein Befund. Ab minDevices UND maxPercent: Halt für diesen Kunden; sind es
+//    globalCustomers Kunden oder mehr, zusätzlich für alle Kunden.
+const GATE = { windowHours: 48, offlineMinutes: 30, maxPercent: 10, minDevices: 2, staleDays: 7, maxWaitHours: 72, globalCustomers: 2, maxAttempts: 3 };
+
+// Nach der Installation noch gemeldet? Die Ergebnismeldung selbst und kurz danach zählen nicht.
+const REPORTED_AFTER_MS = 15 * 60000;
 
 // rows: je Gerät, auf dem das Update zuletzt installiert wurde oder scheiterte:
-//   { agent_id, status, at (Installations- bzw. Meldezeit), last_contact, alert_times: [Date] }
+//   { agent_id, status, at (Installations- bzw. Versuchszeit), last_contact, always_on, alert_times: [Date] }
 // since: nur Installationen danach zählen (nach dem Aufheben eines Tor-Halts).
 function gateStats(rows, now = new Date(), { opts = GATE, since = null } = {}) {
   const from = now.getTime() - opts.windowHours * 3600000;
@@ -105,10 +112,11 @@ function gateStats(rows, now = new Date(), { opts = GATE, since = null } = {}) {
     const reasons = [];
     if (r.status === "failed") reasons.push("failed");
     const contact = r.last_contact ? new Date(r.last_contact).getTime() : null;
-    // Offline NACH der Installation: das letzte Lebenszeichen liegt nach (bzw. kurz vor) dem
-    // Installationsende, und seitdem ist das Gerät still. Ein Gerät, das schon vorher weg war,
-    // hat mit dem Update nichts zu tun.
-    if (contact !== null && contact >= at - 10 * 60000 && now.getTime() - contact > opts.offlineMinutes * 60000) reasons.push("offline");
+    const silent = contact !== null && now.getTime() - contact > opts.offlineMinutes * 60000;
+    // Offline erst NACH der Installation (war es vorher schon weg, hat es mit dem Update nichts zu tun)
+    // und entweder ein Gerät, das immer an sein soll, oder eins, das sich seitdem nie gemeldet hat.
+    const neverSince = contact !== null && contact < at + REPORTED_AFTER_MS;
+    if (silent && contact >= at - 10 * 60000 && (r.always_on || neverSince)) reasons.push("offline");
     if ((r.alert_times || []).some((t) => { const x = new Date(t).getTime(); return x > at && x <= at + opts.windowHours * 3600000; })) reasons.push("alerts");
     if (!reasons.length) continue;
     out.bad++;
@@ -130,41 +138,72 @@ function gateText(stats) {
   return `${stats.bad} von ${stats.considered} Geräten auffällig nach der Installation: ${parts.join(", ")}`;
 }
 
-// ringInfo: Map ring → { devices, firstInstalledAt } für EIN Update (nur aktive, nicht
-// verstaubte Geräte). gateHours aus der Richtlinie des installierenden Geräts.
-function soakAllows(ring, ringInfo, gateHours, now = new Date()) {
+// ringInfo: Map ring → { devices, firstInstalledAt } für EIN Update bei EINEM Kunden.
+// gateHours aus der Richtlinie des installierenden Geräts; readySince: ab wann der Ring zeitlich
+// dran ist (ringAllows) — für die Höchstwartezeit. Liefert { ok, reason?, forced? }.
+function soakAllows(ring, ringInfo, gateHours, now = new Date(), { readySince = null, maxWaitHours = GATE.maxWaitHours } = {}) {
   const r = Math.max(0, Math.min(3, Number(ring) || 0));
   const hours = Number(gateHours) || 0;
   if (r === 0 || hours <= 0) return { ok: true };
   for (let lower = r - 1; lower >= 0; lower--) {
     const info = ringInfo && ringInfo.get(lower);
     if (!info || !info.devices) continue;
-    if (!info.firstInstalledAt) return { ok: false, reason: `Ring ${lower} hat es noch nicht installiert` };
-    const since = now.getTime() - new Date(info.firstInstalledAt).getTime();
-    if (since < hours * 3600000) return { ok: false, reason: `Ring ${lower} beobachtet noch (${Math.ceil((hours * 3600000 - since) / 3600000)} h)` };
-    return { ok: true };
+    let reason = null;
+    if (!info.firstInstalledAt) reason = `Ring ${lower} hat es noch nicht installiert`;
+    else {
+      const since = now.getTime() - new Date(info.firstInstalledAt).getTime();
+      if (since < hours * 3600000) reason = `Ring ${lower} beobachtet noch (${Math.ceil((hours * 3600000 - since) / 3600000)} h)`;
+    }
+    if (!reason) return { ok: true };
+    // Höchstwartezeit nur für einen Ring, der gar nicht installiert (Testgerät klemmt) — hat er
+    // installiert, gilt die Beobachtungszeit (höchstens patchGateHours) ganz.
+    if (!info.firstInstalledAt && readySince && maxWaitHours > 0 && now.getTime() - new Date(readySince).getTime() >= maxWaitHours * 3600000) {
+      return { ok: true, forced: true, reason: `${reason} — nach ${maxWaitHours} h Wartezeit trotzdem freigegeben` };
+    }
+    return { ok: false, reason };
   }
   return { ok: true };
 }
 
-// Ring-Übersicht je Update aus rmm_device_patches-Zeilen ({agent_id, update_id, status, installed_at})
-// und den Ringen der Geräte (Map agentId → ring; wer fehlt, zählt nicht).
-function ringInfoByUpdate(rows, ringOf) {
+// Zeitpunkt, ab dem ringAllows für diesen Ring true wird (für die Höchstwartezeit).
+function ringReadyAt(ring, approvedSince) {
+  if (!approvedSince) return null;
+  const r = Math.max(0, Math.min(3, Number(ring) || 0));
+  return new Date(new Date(approvedSince).getTime() + RING_DELAY_DAYS[r] * 86400000);
+}
+
+// Ring-Übersicht je Kunde und Update. rows: rmm_device_patches-Zeilen ({agent_id, update_id,
+// status, attempts, installed_at, …}). agents: Map agentId → { customer_id, ring, stale,
+// canInstall(updateRow) }. Ein Gerät zählt, wenn es das Update installiert hat oder es
+// installieren KANN; wer fehlt oder verstaubt ist, zählt nicht. Schlüssel `${customer}|${update}`.
+function ringInfoByCustomer(rows, agents) {
   const out = new Map();
   for (const r of rows || []) {
-    if (!ringOf.has(r.agent_id)) continue;
-    const ring = ringOf.get(r.agent_id);
-    if (!out.has(r.update_id)) out.set(r.update_id, new Map());
-    const m = out.get(r.update_id);
-    const info = m.get(ring) || { devices: 0, firstInstalledAt: null };
+    const a = agents.get(r.agent_id);
+    if (!a || a.stale) continue;
+    const installed = (r.status === "installed" || r.status === "reboot_required") && r.installed_at;
+    if (!installed && !(a.canInstall && a.canInstall(r))) continue;
+    const key = `${a.customer_id}|${r.update_id}`;
+    if (!out.has(key)) out.set(key, new Map());
+    const m = out.get(key);
+    const info = m.get(a.ring) || { devices: 0, firstInstalledAt: null };
     info.devices++;
-    if ((r.status === "installed" || r.status === "reboot_required") && r.installed_at) {
+    if (installed) {
       const t = new Date(r.installed_at);
       if (!info.firstInstalledAt || t < info.firstInstalledAt) info.firstInstalledAt = t;
     }
-    m.set(ring, info);
+    m.set(a.ring, info);
   }
   return out;
+}
+
+// Kann dieses Gerät das Update installieren? (Richtlinie installiert, Update freigegeben, nicht
+// zurückgehalten, nicht endgültig gescheitert.) values: effektive Richtlinie.
+function canInstall(row, { values, approvals, holds, customerId, now = new Date(), allowsInstall, maxAttempts = GATE.maxAttempts }) {
+  if (!allowsInstall) return false;
+  if (row.status === "failed" && Number(row.attempts) >= maxAttempts) return false;
+  if (heldFor(holds, row.update_id, customerId)) return false;
+  return decide(row, approvals, values, customerId, now).decision === "approved";
 }
 
 // Gilt ein Halt für dieses Update bei diesem Kunden? holds: lebende Zeilen aus rmm_patch_holds.
@@ -213,5 +252,5 @@ function normalizeInstall(data) {
 
 module.exports = {
   RING_DELAY_DAYS, GUID, GATE, autoApproves, decide, isFeatureUpdate, isDriverUpdate, ringAllows, normalizeScan, normalizeInstall,
-  gateStats, gateTripped, gateText, soakAllows, ringInfoByUpdate, heldFor,
+  gateStats, gateTripped, gateText, soakAllows, ringReadyAt, ringInfoByCustomer, canInstall, heldFor,
 };

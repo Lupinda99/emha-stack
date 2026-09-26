@@ -73,16 +73,23 @@ if (!enabled) {
   }
   const installsFor = async (agentId) => (await q(`SELECT * FROM rmm_commands WHERE agent_id = $1 AND type = 'PATCH_INSTALL'`, [agentId])).rows;
 
-  let ring0, ring1Agent, kunde;
-  test("Szenario 4: Testring nach dem Update offline → Tor hält überall an, Ring 1 installiert nicht", async () => {
-    const test0 = await customer("MSP intern (Ring 0)", { patchRing: 0 });
-    kunde = await customer("Kunde (Ring 1)", { patchRing: 1 });
-    ring0 = [];
-    for (let i = 0; i < 3; i++) {
-      const a = await agent(test0, { lastSeen: ago(170) });   // seit knapp 3 h still — Bluescreen-Schleife
+  // Ring je Gerät über eine Geräte-Richtlinie (die Kundenrichtlinie sagt Ring 1).
+  const setRing = (a, ring) => q(`INSERT INTO rmm_policies (scope, general_device_id, settings) VALUES ('device', $1, $2)`, [a.general_device_id, JSON.stringify({ patchRing: ring })]);
+  async function testring(customerId, n) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const a = await agent(customerId, { lastSeen: ago(170) });   // seit der Installation nie wieder gemeldet — Bluescreen-Schleife
+      await setRing(a, 0);
       await devicePatch(a.id, "installed", ago(175));
-      ring0.push(a);
+      out.push(a);
     }
+    return out;
+  }
+
+  let ring0, ring1Agent, kunde, kundeB, ringOnlyAgent;
+  test("Szenario 4: Testring eines Kunden nach dem Update offline → Halt für diesen Kunden, Ring 1 dort installiert nicht", async () => {
+    kunde = await customer("Kunde A", { patchRing: 1 });
+    ring0 = await testring(kunde, 3);
     ring1Agent = await agent(kunde);
     await devicePatch(ring1Agent.id, "detected");
     await q(`INSERT INTO rmm_patch_approvals (update_id, customer_id, decision, decided_by, decided_at) VALUES ($1, NULL, 'approved', 'anna', now() - interval '10 days')`, [U]);
@@ -93,27 +100,35 @@ if (!enabled) {
     const hold = (await q(`SELECT * FROM rmm_patch_holds WHERE update_id = $1`, [U])).rows;
     assert.equal(hold.length, 1);
     assert.equal(hold[0].source, "gate");
-    assert.equal(hold[0].customer_id, null, "für alle Kunden");
+    assert.equal(hold[0].customer_id, kunde, "nur dieser Kunde — ein Kunde allein hält nicht alle an");
     assert.match(hold[0].reason, /3 von 3 Geräten auffällig.*3 Geräte danach offline/);
     const alert = (await q(`SELECT * FROM rmm_alerts WHERE kind = 'patch-gate'`)).rows;
     assert.equal(alert.length, 1);
-    assert.equal(alert[0].customer_id, test0);
+    assert.equal(alert[0].customer_id, kunde);
     assert.equal(alert[0].severity, "critical");
     assert.match(alert[0].title, /KB5099999/);
-    // Ein zweiter Lauf hält nicht doppelt an.
     await patchEngine.tick(db.pool, { now });
-    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_patch_holds WHERE update_id = $1`, [U])).rows[0].n, 1);
-    // Sichtbar in Windows Update und am Gerät.
-    const list = await http("GET", "/api/rmm/patches");
-    assert.equal(list.body.items.find((i) => i.update_id === U).holds[0].source, "gate");
-    const brake = await http("GET", "/api/rmm/patches/brake");
-    assert.equal(brake.body.holds[0].kb, "5099999");
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_patch_holds WHERE update_id = $1`, [U])).rows[0].n, 1, "nicht doppelt");
     const dev = await http("GET", `/api/agents/${ring1Agent.id}/patches`);
     assert.equal(dev.body.items[0].held.source, "gate");
-    // Sammelinstallation von Hand überspringt das zurückgehaltene Update.
+    assert.equal(dev.body.items[0].ringReady, false);
+    assert.match(dev.body.items[0].waitReason, /zurückgehalten/);
     const mass = await http("POST", `/api/rmm/patches/${U}/install`, { agentIds: [ring1Agent.id] });
     assert.equal(mass.body.queued, 0);
     assert.equal(mass.body.skipped[0].reason, "Update ist zurückgehalten");
+  });
+
+  test("Szenario 4: ab zwei betroffenen Kunden hält das Tor das Update für alle an", async () => {
+    kundeB = await customer("Kunde B", { patchRing: 1 });
+    await testring(kundeB, 2);
+    const c = await customer("Kunde C ohne Testring", { patchRing: 1 });
+    ringOnlyAgent = await agent(c);
+    await devicePatch(ringOnlyAgent.id, "detected");
+    await patchEngine.tick(db.pool, { now });
+    const holds = (await q(`SELECT customer_id FROM rmm_patch_holds WHERE update_id = $1 AND lifted_at IS NULL ORDER BY customer_id NULLS LAST`, [U])).rows.map((h) => h.customer_id);
+    assert.deepEqual(holds, [kunde, kundeB, null]);
+    assert.equal((await installsFor(ringOnlyAgent.id)).length, 0, "globaler Halt gilt auch für Kunden ohne Testring");
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_alerts WHERE kind = 'patch-gate'`)).rows[0].n, 2);
   });
 
   test("Offline-Alarm nennt das zuletzt installierte Update", async () => {
@@ -127,15 +142,19 @@ if (!enabled) {
     assert.equal(h.body.recentPatches[0].kb, "5099999");
   });
 
-  test("Halt aufheben: Tor zählt neu; Ring 1 wartet die Beobachtungszeit ab und installiert dann", async () => {
-    const lifted = await http("POST", `/api/rmm/patches/${U}/release`, {});
-    assert.equal(lifted.status, 200);
-    assert.equal((await q(`SELECT status FROM rmm_alerts WHERE kind = 'patch-gate'`)).rows[0].status, "resolved");
-    // Die Testgeräte kommen wieder (Update zurückgerollt o. Ä.).
+  test("Halt aufheben: Tor zählt neu; Ring 1 wartet die Beobachtungszeit ab (ehrlicher Grund) und installiert dann", async () => {
+    for (const body of [{}, { customerId: kunde }, { customerId: kundeB }]) {
+      assert.equal((await http("POST", `/api/rmm/patches/${U}/release`, body)).status, 200);
+    }
+    assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_alerts WHERE kind = 'patch-gate' AND status <> 'resolved'`)).rows[0].n, 0);
     await q(`UPDATE rmm_agents SET last_seen_at = now(), last_heartbeat_at = now() WHERE id = ANY($1::int[])`, [ring0.map((a) => a.id)]);
     await patchEngine.tick(db.pool, { now });
     assert.equal((await q(`SELECT count(*)::int AS n FROM rmm_patch_holds WHERE update_id = $1 AND lifted_at IS NULL`, [U])).rows[0].n, 0, "kein neuer Halt für alte Installationen");
     assert.equal((await installsFor(ring1Agent.id)).length, 0, "Ring 0 hat das Update erst seit 3 h (Tor 24 h)");
+    assert.equal((await installsFor(ringOnlyAgent.id)).length, 1, "Kunde ohne Testring: nur die Zeit zählt");
+    const dev = await http("GET", `/api/agents/${ring1Agent.id}/patches`);
+    assert.equal(dev.body.items[0].ringReady, false);
+    assert.match(dev.body.items[0].waitReason, /Gesundheits-Tor: Ring 0 beobachtet noch \(\d+ h\)/);
     await q(`UPDATE rmm_policies SET settings = settings || '{"patchGateHours": 2}' WHERE customer_id = $1`, [kunde]);
     await patchEngine.tick(db.pool, { now });
     const inst = await installsFor(ring1Agent.id);
@@ -143,10 +162,38 @@ if (!enabled) {
     assert.deepEqual(inst[0].params.updateIds, [U]);
   });
 
+  test("Ring 0, das nicht installieren kann (abgelehnt), blockiert Ring 1 nicht; nach 72 h gibt das Tor frei", async () => {
+    const d = await customer("Kunde D", { patchRing: 1 });
+    const t = await agent(d);
+    await setRing(t, 0);
+    await devicePatch(t.id, "detected");
+    // Nur für das Testgerät abgelehnt geht nicht direkt — also Richtlinie des Testgeräts: installiert nicht.
+    await q(`UPDATE rmm_policies SET settings = settings || '{"patchMode": "scan"}' WHERE general_device_id = $1`, [t.general_device_id]);
+    const r1 = await agent(d);
+    await devicePatch(r1.id, "detected");
+    await patchEngine.tick(db.pool, { now });
+    assert.equal((await installsFor(r1.id)).length, 1, "Testgerät ohne Installation zählt nicht als Blocker");
+
+    const e = await customer("Kunde E", { patchRing: 1 });
+    const t2 = await agent(e);
+    await setRing(t2, 0);
+    await devicePatch(t2.id, "detected");   // könnte, hat aber nie installiert (Testgerät klemmt)
+    const r2 = await agent(e);
+    await devicePatch(r2.id, "detected");
+    // Freigabe vor 10 Tagen: Ring 1 ist seit 8 Tagen dran → Höchstwartezeit 72 h längst vorbei.
+    // Ring 0 installiert im selben Lauf (Kandidat) — der Test prüft deshalb zuerst die Anzeige.
+    const dev = await http("GET", `/api/agents/${r2.id}/patches`);
+    assert.equal(dev.body.items[0].ringReady, true);
+    assert.match(dev.body.items[0].gateNote, /nach 72 h Wartezeit trotzdem freigegeben/);
+    await patchEngine.tick(db.pool, { logAudit: async (_db, x) => { audit.push(x); }, now });
+    assert.equal((await installsFor(r2.id)).length, 1);
+    assert.ok(audit.some((x) => /Gesundheits-Tor: Ring 0 hat es noch nicht installiert/.test(x.detail || "")), "freigegeben mit Hinweis im Audit");
+  });
+
   test("Notbremse: bricht wartende Installationen ab und sperrt neue — auch von Hand", async () => {
     const r = await http("POST", "/api/rmm/patches/brake", { stop: true, note: "Bluescreen" });
     assert.equal(r.status, 200);
-    assert.equal(r.body.cancelled, 1);
+    assert.ok(r.body.cancelled >= 1);
     assert.equal(r.body.stopped, true);
     assert.equal((await installsFor(ring1Agent.id))[0].status, "cancelled");
     const p = (await q(`SELECT status, attempts FROM rmm_device_patches WHERE agent_id = $1`, [ring1Agent.id])).rows[0];

@@ -24,6 +24,8 @@ const policyStore = require("./policy-store");
 const policies = require("./policies");
 const scripts = require("./scripts");
 const { alive } = require("./lib/alive-customer");
+const commandGuard = require("./lib/command-guard");
+const library = require("./script-library");
 
 const PERM = "rmm.incident";
 
@@ -59,16 +61,34 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const eff = await policyStore.effectiveForAgent(pool, agent);
     const scriptsOk = policies.allows(eff.values, "scriptsEnabled");
     const toolsOk = policies.allows(eff.values, "toolsEnabled");
+    // Notaus: Vorfall-Befehle sind die Ausnahme (lib/command-guard.js, INCIDENT_SOURCE) — sagen,
+    // dass sie trotzdem zugestellt werden, statt still zu hoffen.
+    const halt = await commandGuard.haltState(pool, agent);
+    const haltNote = halt.all || halt.scripts ? `Notaus aktiv (${halt.all ? "alles" : "Skripte und Automatik"}): die Befehle des Vorfalls werden als Ausnahme trotzdem zugestellt.` : "";
     return {
-      agent: true, scripts: scriptsOk, tools: toolsOk,
+      agent: true, scripts: scriptsOk, tools: toolsOk, haltNote,
       reason: scriptsOk ? "" : `Die Richtlinie erlaubt auf diesem Gerät keine Skripte (scriptsEnabled, ${eff.sources.scriptsEnabled?.label || "Standard"}). Isolieren und der Beweis-Snapshot brauchen das — Richtlinie für das Gerät ändern oder vor Ort vom Netz trennen.`,
     };
   }
 
+  // Stand der Isolierung, wie er wirklich ist: ein beauftragter Befehl, der verfallen oder
+  // abgebrochen ist (Gerät war aus), hat nichts bewirkt. Nur lesend — GET schreibt nichts.
+  async function effectiveIsolation(inc) {
+    if (!["requested", "release-requested"].includes(inc.isolation)) return inc.isolation;
+    const role = inc.isolation === "requested" ? "isolate" : "release";
+    const last = (await pool.query(
+      `SELECT c.status FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
+        WHERE e.incident_id = $1 AND e.role = $2 ORDER BY e.id DESC LIMIT 1`, [inc.id, role])).rows[0];
+    if (!last || !["expired", "cancelled"].includes(last.status)) return inc.isolation;
+    return role === "isolate" ? "failed" : "isolated";
+  }
+
   async function loadIncident(id) {
-    return id ? (await pool.query(
+    const inc = id ? (await pool.query(
       `SELECT i.*, c.name AS customer_name, c.central_id FROM rmm_incidents i JOIN customers c ON c.id = i.customer_id
         WHERE i.id = $1 AND ${alive("i.customer_id")}`, [id])).rows[0] || null : null;
+    if (inc) inc.isolation = await effectiveIsolation(inc);
+    return inc;
   }
 
   // Bibliotheksskript auf dem Gerät des Vorfalls starten; Ereignis in die Zeitleiste.
@@ -162,6 +182,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const open = (await pool.query(
       `SELECT id, kind, summary, isolation, isolated_at, automation_paused, opened_at, opened_by, ticket_label, ticket_url
          FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' LIMIT 1`, [x.device.id])).rows[0] || null;
+    if (open) open.isolation = await effectiveIsolation(open);
     const may = hasPermission(req, PERM);
     res.json({
       incident: open ? { ...open, kindLabel: incidents.KINDS[open.kind], isolationLabel: incidents.ISOLATION_LABELS[open.isolation] } : null,
@@ -169,6 +190,25 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       prepare: may && !open ? { ...(await capabilities(x.agent)), allowHosts: incidents.allowHosts(process.env).hosts || [], kinds: incidents.KINDS,
         handbook: emergencyUrl(x.device.central_id), ticketing: alertTickets.enabled() } : null,
     });
+  });
+
+  // Rücknahme VOR ORT (Review M4): ohne Agent 2.7 gibt es keine automatische Rücknahme nach dem
+  // Isolieren. Fällt der Server aus oder ändert sich seine Adresse, bleibt das Gerät isoliert —
+  // dann dieses Skript am Gerät als Administrator ausführen (Apply ist darin schon gesetzt).
+  app.get("/api/rmm/incidents/rollback-script", async (req, res) => {
+    if (!requirePermission(req, res, PERM)) return;
+    const entry = library.get("unisolate-device");
+    if (!entry) return res.status(500).json({ error: "Bibliothekseintrag unisolate-device fehlt." });
+    const head = [
+      "# Isolierung vor Ort aufheben (Vorfall-Modus). Als Administrator ausfuehren:",
+      "#   Rechtsklick > Mit PowerShell ausfuehren, oder: powershell -ExecutionPolicy Bypass -File .\\Isolierung-aufheben.ps1",
+      "$Apply = $true",
+      "",
+    ].join("\r\n");
+    await logAudit(pool, { entityType: "rmm_incidents", entityName: "Rücknahme-Skript", action: "incident-rollback-script", detail: "Skript zum Aufheben der Isolierung vor Ort heruntergeladen", actor: currentUser(req) });
+    res.set("Content-Type", "text/plain; charset=utf-8");
+    res.set("Content-Disposition", 'attachment; filename="Isolierung-aufheben.ps1"');
+    res.send("\uFEFF" + head + entry.body.replace(/^#Requires -Version 5\.1\r?\n/, ""));
   });
 
   app.get("/api/rmm/incidents", async (req, res) => {
@@ -188,18 +228,6 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!requirePermission(req, res, "rmm.view")) return;
     const inc = await loadIncident(intId(req.params.id));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
-    // Isolieren beauftragt, der Befehl aber verfallen/abgebrochen (Gerät war aus): als gescheitert
-    // zeigen, damit „Isolieren …“ wieder angeboten wird.
-    if (inc.isolation === "requested") {
-      const last = (await pool.query(
-        `SELECT c.status FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
-          WHERE e.incident_id = $1 AND e.role = 'isolate' ORDER BY e.id DESC LIMIT 1`, [inc.id])).rows[0];
-      if (last && ["expired", "cancelled"].includes(last.status)) {
-        await pool.query(`UPDATE rmm_incidents SET isolation = 'failed' WHERE id = $1 AND isolation = 'requested'`, [inc.id]);
-        await incidents.addEvent(pool, inc.id, { kind: "isolation", role: "isolate", title: incidents.ISOLATION_LABELS.failed, detail: "Befehl nicht ausgeführt (Gerät nicht erreichbar)", status: "failed", actor: "system" });
-        inc.isolation = "failed";
-      }
-    }
     // Zeitraum: 24 Stunden vor dem Öffnen bis zum Abschluss (bzw. jetzt).
     const from = new Date(new Date(inc.opened_at).getTime() - 24 * 3600000);
     const to = inc.closed_at ? new Date(inc.closed_at) : new Date();
@@ -229,14 +257,14 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       incident: { ...inc, kindLabel: incidents.KINDS[inc.kind], isolationLabel: incidents.ISOLATION_LABELS[inc.isolation], handbook: emergencyUrl(inc.central_id) },
       timeline,
       may: hasPermission(req, PERM),
-      mayEvidence: hasPermission(req, PERM) || hasPermission(req, "rmm.process.read"),
+      mayEvidence: hasPermission(req, PERM),
     });
   });
 
   app.get("/api/rmm/incidents/:id/evidence/:eventId", async (req, res) => {
-    // Beweise können Benutzernamen, Befehlszeilen und Pfade enthalten: lesen darf, wer den Vorfall
-    // führt (rmm.incident) oder die Werkzeuge selbst lesen darf (Prozesse ansehen).
-    if (!hasPermission(req, PERM) && !hasPermission(req, "rmm.process.read")) { requirePermission(req, res, PERM); return; }
+    // Beweise können Benutzernamen, Befehlszeilen und Pfade enthalten: lesen darf nur, wer Vorfälle
+    // führt (rmm.incident).
+    if (!requirePermission(req, res, PERM)) return;
     const inc = await loadIncident(intId(req.params.id));
     if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
     const e = (await pool.query(
@@ -280,6 +308,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       detail: `Vorfall #${inc.id}: ${incidents.KINDS[o.kind]}${o.isolate ? ", isolieren" : ""}${o.snapshot ? ", Beweise sichern" : ""}${o.ticket ? ", Ticket" : ""}${o.summary ? ` — ${o.summary.slice(0, 300)}` : ""}` });
 
     const notes = [];
+    if (caps.haltNote) notes.push(caps.haltNote);
     if (!caps.agent || !caps.scripts) {
       notes.push(caps.reason);
       await incidents.addEvent(pool, inc.id, { kind: "note", title: "Hinweis", detail: caps.reason, actor: "system" });

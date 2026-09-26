@@ -212,20 +212,46 @@ if (!enabled) {
     assert.equal(last.params.args.AllowHosts, "doku.emha.test,remote.emha.test,proxy.firma.local");
   });
 
-  test("Gerät aus: verfallener Isolier-Befehl gilt als gescheitert; Beweise nur mit Recht", async () => {
+  test("Gerät aus: verfallener Isolier-Befehl gilt als gescheitert (ohne DB-Schreiben im GET); Beweise nur mit rmm.incident", async () => {
     const s = await setup("Gerät aus");
     const { id } = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false })).json();
     await q(`UPDATE rmm_commands SET status = 'expired', finished_at = now() WHERE agent_id = $1`, [s.agent.id]);
+    const before = (await q(`SELECT isolation, (SELECT count(*)::int FROM rmm_incident_events WHERE incident_id = $1) AS n FROM rmm_incidents WHERE id = $1`, [id])).rows[0];
     const d = await (await http("GET", `/api/rmm/incidents/${id}`)).json();
     assert.equal(d.incident.isolation, "failed");
-    assert.ok(d.timeline.some((t) => t.kind === "isolation" && /nicht ausgeführt/.test(t.detail)));
+    const after = (await q(`SELECT isolation, (SELECT count(*)::int FROM rmm_incident_events WHERE incident_id = $1) AS n FROM rmm_incidents WHERE id = $1`, [id])).rows[0];
+    assert.deepEqual(after, before, "GET schreibt nichts");
+    assert.equal(before.isolation, "requested");
+    // Erneut isolieren geht, weil der wirksame Stand „gescheitert" ist.
+    assert.equal((await http("POST", `/api/rmm/incidents/${id}/isolate`, {})).status, 200);
     assert.equal(d.timeline.find((t) => t.role === "processes").status, "expired");
     // Beweise lesen: rmm.incident oder Prozesse ansehen.
     const ev = (await q(`SELECT id FROM rmm_incident_events WHERE incident_id = $1 LIMIT 1`, [id])).rows[0];
     await q(`UPDATE rmm_incident_events SET data = '{"output":"x"}' WHERE id = $1`, [ev.id]);
     assert.equal((await http("GET", `/api/rmm/incidents/${id}/evidence/${ev.id}`)).status, 200);
     const denied = await fetch(`${base}/api/rmm/incidents/${id}/evidence/${ev.id}`, { headers: { "x-deny": "rmm.incident" } });
-    assert.equal(denied.status, 200, "mit Prozesse-ansehen reicht es");
+    assert.equal(denied.status, 403, "ohne rmm.incident keine Beweise");
+  });
+
+  test("Notaus „Skripte und Automatik“ aktiv: Vorfall-Befehle werden als Ausnahme zugestellt, mit Hinweis", async () => {
+    const s = await setup("Notaus-Kunde");
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('automation_commands', 'customer', $1, false)`, [s.customerId]);
+    const r = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false })).json();
+    assert.match(r.notes.join(" "), /Notaus aktiv .*Ausnahme/);
+    // Ein normales Skript von Hand stünde jetzt still; die Vorfall-Befehle kommen an.
+    const man = await commandQueue.enqueue(db.pool, { agent: s.agent, type: "RUN_INVENTORY", params: {}, createdBy: "anna" });
+    assert.ok(man.id);
+    const got = await (await agentCall("GET", "/api/agent/v1/commands", s.credential)).json();
+    const types = got.commands.map((c) => c.type).sort();
+    assert.ok(types.includes("RUN_SCRIPT"), "Isolieren/Snapshot trotz Notaus-Stufe zugestellt");
+    assert.ok(types.includes("EVENTLOG_QUERY"));
+    // Vor-Ort-Rücknahme-Skript: nur mit rmm.incident, Apply gesetzt.
+    const dl = await http("GET", "/api/rmm/incidents/rollback-script");
+    assert.equal(dl.status, 200);
+    const text = await dl.text();
+    assert.match(text, /\$Apply = \$true/);
+    assert.match(text, /Remove-NetFirewallRule/);
+    assert.equal((await http("GET", "/api/rmm/incidents/rollback-script", undefined, { "x-deny": "rmm.incident" })).status, 403);
   });
 
   test("Ohne Skript-Richtlinie: klarer Hinweis statt stiller Fehlschlag, Ticket trotzdem", async () => {

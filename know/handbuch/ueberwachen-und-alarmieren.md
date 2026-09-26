@@ -264,11 +264,12 @@ Beweise sichern“). Nach Eintippen des Gerätenamens passiert auf einmal:
    die Verbindungen noch sieht. Alles bleibt in der Zeitleiste des Vorfalls, auch wenn das Gerät
    später neu aufgesetzt wird.
 2. **Isolieren**: das Gerät ist nur noch für unseren Server und die Fernsteuerung erreichbar,
-   Freigaben auf dem Gerät werden gestoppt. Klappt die Verbindung zum Server danach nicht mehr
-   (etwa weil ein Proxy dazwischen steht), nimmt das Gerät die Isolierung sofort selbst zurück —
-   dann im Vorfall „Isolieren …“ mit der Proxy-Adresse wiederholen. Eine Firewall, die per
-   Gruppenrichtlinie keine lokalen Regeln zulässt, lässt sich so nicht isolieren: dann vor Ort bzw.
-   am Switch trennen.
+   Freigaben auf dem Gerät werden gestoppt. Gleich nach dem Isolieren prüft das Gerät zweierlei:
+   Ist der Server noch erreichbar? (Sonst, etwa wegen eines Proxys, nimmt es die Isolierung sofort
+   zurück — dann im Vorfall „Isolieren …“ mit der Proxy-Adresse wiederholen.) Und ist eine fremde
+   Adresse wirklich gesperrt? (Übersteuert eine Gruppenrichtlinie oder eine andere Firewall die
+   Regeln, meldet es „nicht isoliert“ und nimmt ebenfalls zurück — dann vor Ort bzw. am Switch
+   trennen.)
 3. **Ticket** mit Priorität kritisch, darin der Link zum Vorfall und zum
    [Notfallhandbuch](kapitel:it-notfall) des Kunden.
 4. **Automatik angehalten**: für dieses Gerät starten keine Jobs, Patch-Installationen,
@@ -283,6 +284,15 @@ der Vorfall abschließen. Abschließen verlangt ein kurzes Ergebnis und, solange
 ist, entweder erst das Aufheben oder den Haken „Gerät bleibt isoliert“ (etwa, wenn es neu
 aufgesetzt wird).
 
+> [!warnung] **Keine automatische Rücknahme.** Fällt unser Server später aus oder ändert sich
+> seine Adresse, bleibt ein isoliertes Gerät isoliert — auch für uns. Dann das **Rücknahme-Skript**
+> (Link im Vorfall-Dialog und in der Vorfall-Ansicht, Recht „Vorfall-Modus“) auf einen USB-Stick
+> laden und am Gerät als Administrator ausführen. Eine automatische Rücknahme kommt erst mit einer
+> neuen Agent-Version.
+
+> [!hinweis] Ein gezogener Notaus hält die Befehle eines Vorfalls nicht auf: Isolieren, Aufheben
+> und Beweise werden als Ausnahme trotzdem zugestellt (der Dialog sagt es dazu).
+
 > [!hinweis] Isolieren und der Snapshot brauchen eine Richtlinie mit „Skripte und Befehle“ für das
 > Gerät, Prozessliste und Ereignisse die Werkzeuge. Fehlt das, sagt der Dialog es vorher. Die
 > Skripte stehen auch einzeln in der Skriptbibliothek (Kategorie „Vorfall“), ohne „Wirklich …“
@@ -294,12 +304,19 @@ aufgesetzt wird).
   automatisch wie von Hand — für alle Kunden oder einen. Wartende Installationen werden
   abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
   frei; installiert wird dann im nächsten Wartungsfenster.
-- **Gesundheits-Tor**: gehen nach einem Update mindestens drei Geräte (und mindestens 10 % der
-  Geräte, die es installiert haben) offline, scheitern an der Installation oder bekommen einen
-  neuen Fehler-Alarm (etwa einen Bluescreen-Check), hält das RMM das Update für alle Kunden an und
-  meldet einen kritischen Alarm „Update zurückgehalten“. Außerdem installiert ein Gerät ab Ring 1
-  ein Update erst, wenn der Ring darunter es seit 24 Stunden hat (Richtlinie „Gesundheits-Tor:
-  niedrigeren Ring … Stunden beobachten“; 0 schaltet das aus).
+- **Gesundheits-Tor** (je Kunde): scheitern bei einem Kunden nach einem Update mindestens zwei
+  Geräte (und mindestens 10 % der Geräte, die es installiert haben), bekommen einen neuen
+  Fehler-Alarm (etwa einen Bluescreen-Check) oder bleiben offline, hält das RMM das Update für
+  diesen Kunden an und meldet einen kritischen Alarm „Update zurückgehalten“; trifft es zwei oder
+  mehr Kunden, für alle. „Offline“ zählt nur bei Geräten, die immer an sein sollen (Server), oder
+  bei Geräten, die sich seit der Installation nie wieder gemeldet haben — ein Arbeitsplatz, der
+  abends ausgeschaltet wird, ist kein Befund.
+- **Beobachtungszeit je Ring** (je Kunde): ein Gerät ab Ring 1 installiert ein Update erst, wenn
+  der Ring darunter es seit 24 Stunden hat (Richtlinie „Gesundheits-Tor: niedrigeren Ring …
+  Stunden beobachten“; 0 schaltet das aus). Testgeräte, die das Update gar nicht installieren
+  können (abgelehnt, ohne Freigabe, Richtlinie installiert nicht, dreimal gescheitert), halten
+  niemanden auf. Spätestens 72 Stunden, nachdem ein Ring zeitlich dran wäre, gibt das Tor frei.
+  Am Gerät (Windows Update) steht, worauf ein freigegebenes Update gerade wartet.
 - **Zurückhalten / Freigabe zurückziehen** (Zeilenmenü eines Updates): hält ein Update für alle
   oder einen Kunden an; mit „Freigabe zurückziehen“ werden wartende Installationen abgebrochen.
   Zurückgehaltene Updates stehen oben unter der Notbremse; „Halt aufheben“ gibt sie frei.

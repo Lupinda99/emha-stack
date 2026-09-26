@@ -47,9 +47,9 @@ test("isolationAfter: Ergebnis des Skripts → Stand der Isolierung", () => {
 });
 
 test("Automatik im Vorfall: alles ohne Menschen hält an, Werkzeuge und der Vorfall selbst nicht", () => {
-  for (const s of ["job", "onboarding", "check", "automation", "patch", "inventory", "reboot"]) assert.ok(incidents.AUTOMATION_SOURCES.has(s), s);
-  assert.ok(!incidents.AUTOMATION_SOURCES.has("manual"));
-  assert.ok(!incidents.AUTOMATION_SOURCES.has("incident"));
+  for (const s of ["job", "onboarding", "check", "automation", "patch", "inventory", "reboot"]) assert.ok(incidents.AUTOMATION_SOURCES.includes(s), s);
+  assert.ok(!incidents.AUTOMATION_SOURCES.includes("manual"));
+  assert.ok(!incidents.AUTOMATION_SOURCES.includes("incident"));
 });
 
 test("buildTimeline: neueste zuerst, Vorfall-Befehle nicht doppelt, Alarm-Ende als eigener Eintrag", () => {
@@ -127,4 +127,25 @@ test("Prüfskripte der Vorlagen folgen der Check-Konvention: Fehler = Exit 2, ni
   assert.match(body("defender-status-check.ps1"), /if \(\$errors\.Count\) \{ 2 \}/);
   assert.match(body("backup-status-check.ps1"), /kein Sicherungsprodukt erkannt/);
   assert.match(body("local-admins-check.ps1"), /S-1-5-32-544/, "sprachunabhängig über die SID");
+});
+
+test("Notaus: Vorfall-Befehle sind die Ausnahme (wie PROCESS_KILL), Automatik-Liste ist gemeinsam", () => {
+  const g = require("./lib/command-guard");
+  assert.equal(incidents.AUTOMATION_SOURCES, g.AUTOMATION_SOURCES, "eine Liste für Notaus und Vorfall");
+  for (const state of [{ all: true, scripts: false }, { all: false, scripts: true }, { all: true, scripts: true }]) {
+    assert.equal(g.isDeliverable({ type: "RUN_SCRIPT", source: "incident" }, state), true);
+    assert.equal(g.isDeliverable({ type: "RUN_SCRIPT", source: "manual" }, state), false);
+  }
+  assert.match(g.deliverableSql({ all: true, scripts: true }, 3).sql, /source = 'incident'/);
+});
+
+test("Isolieren prüft nach dem Setzen, ob die Sperre wirkt, und nimmt sonst zurück", () => {
+  const s = body("isolate-device.ps1");
+  assert.match(s, /-PolicyStore ActiveStore \| Where-Object \{ \[string\]\$_\.Enabled -ne 'True' \}/);
+  assert.match(s, /'1\.1\.1\.1', '8\.8\.8\.8'/);
+  assert.match(s, /NICHT isoliert/);
+  assert.ok(s.indexOf("$notIsolated") < s.indexOf("# --- 5. Freigaben stoppen"), "Prüfung vor dem Stoppen der Freigaben");
+  assert.match(s, /DependentServices/);
+  assert.match(body("unisolate-device.ps1"), /state\.lanman\.dependents/);
+  assert.match(body("uninstall-kb.ps1"), /\(\^\|\[\^0-9a-z\]\)KB\$KbNumber\(\[\^0-9\]\|\$\)/);
 });

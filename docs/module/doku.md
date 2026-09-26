@@ -382,14 +382,21 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   Bibliotheksskript `incident-snapshot`, `PROCESS_LIST`, drei `EVENTLOG_QUERY` (Defender/Operational,
   Security, System-Fehler, je 24 h), dann `isolate-device` mit `Apply`, `AllowHosts` =
   Host aus `PUBLIC_BASE_URL` (bzw. `doku.<DOMAIN>`) + `REMOTE_HOST` + `INCIDENT_ALLOW_HOSTS` +
-  Dialog-Zusatz. Dazu ein Alarm `kind = 'incident'` (kritisch) und über `lib/alert-tickets.js`
+  Dialog-Zusatz. Nach dem Setzen prüft das Skript, dass alle Firewall-Profile im ActiveStore an
+  sind und 1.1.1.1/8.8.8.8/9.9.9.9 auf 443 NICHT erreichbar sind; sonst Rücknahme und Exit 2
+  („NICHT isoliert“). Vorfall-Befehle (`source = 'incident'`) stellt `lib/command-guard.js` auch bei
+  Notaus („alles“ wie „nur Skripte“) zu — Notfall-Ausnahme wie PROCESS_KILL; der Dialog nennt den
+  Notaus. Keine automatische Rücknahme nach dem Isolieren (erst Agent 2.7):
+  `GET /api/rmm/incidents/rollback-script` (rmm.incident) liefert unisolate-device mit
+  `$Apply = $true` für die Rücknahme vor Ort. Dazu ein Alarm `kind = 'incident'` (kritisch) und über `lib/alert-tickets.js`
   ein Ticket (Priorität nach Schwere = kritisch) mit Link auf den Vorfall und das Notfallhandbuch
   (`https://emergency.<DOMAIN>/?customer=<central_id>`). Die Bibliotheksskripte werden bei Bedarf
   global übernommen bzw. auf die Bibliotheksfassung gehoben (`lib/library-adopt.js
   ensureLibraryVersion`). Ohne `scriptsEnabled` bzw. `toolsEnabled` in der Geräterichtlinie
   gibt es einen Hinweis im Dialog und in der Antwort (`notes`), die übrigen Schritte laufen.
-- **Automatik anhalten**: `command-queue.refusal(…, { source })` weist Befehle der Quellen job,
-  onboarding, check, automation, patch, inventory, reboot ab, solange das Gerät einen offenen
+- **Automatik anhalten**: `command-queue.refusal(…, { source })` weist Befehle der Quellen aus
+  `commandGuard.AUTOMATION_SOURCES` (dieselbe Liste wie die Notaus-Stufe „Skripte und Automatik“:
+  job, check, automation, patch, onboarding, reboot, inventory) ab, solange das Gerät einen offenen
   Vorfall mit `automation_paused` hat; `manual` und `incident` gehen weiter.
 - **Beweise**: `agent-api.js` ruft für `source = 'incident'` `incidents.ingestResult()` auf —
   Ausgabe (16 KB) und Ergebnisdaten werden nach `rmm_incident_events.data` kopiert (überleben das
@@ -399,7 +406,7 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
 - Weitere Routen: `GET /api/devices/:id/incident` (Banner + Voraussetzungen),
   `GET /api/rmm/incidents[?customer_id&status]`, `GET /api/rmm/incidents/:id` (Zeitleiste:
   Ereignisse + Alarme, Befehle, installierte Updates des Geräts ab 24 h vor dem Öffnen),
-  `GET …/evidence/:eventId`, `POST …/isolate|release|evidence|note|automation|close`
+  `GET …/evidence/:eventId` (nur rmm.incident), `POST …/isolate|release|evidence|note|automation|close`
   (Abschluss verlangt ein Ergebnis und bei isoliertem Gerät `keepIsolated` oder vorher Aufheben;
   schließt den Vorfall-Alarm, Automatik wieder an). Alles im Audit (`rmm_incidents`).
 - **Bibliotheksskripte** (`data/script-library/`, jetzt 30): `isolate-device` (Sperrregeln der
@@ -419,14 +426,19 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   lebenden Halte. `POST /api/rmm/patches/:updateId/hold {customerId?, reason, withdraw}` und
   `…/release`; zurückgehaltene Updates installiert weder `patch-engine.tick` noch die
   Sammelinstallation.
-- **Gesundheits-Tor** (`patches.gateStats/gateTripped/soakAllows/ringInfoByUpdate`,
-  `patch-engine.evaluateGates` im Patch-Takt): je Update mit Installationen der letzten 48 h und
-  noch offenen Geräten zählen gescheiterte (`last_attempt_at`), danach > 30 min stille und Geräte
-  mit neuem Alarm der Schwere Fehler/kritisch; ab 3 Geräten UND 10 % → Halt `source = 'gate'`
-  für alle Kunden, Alarm `kind = 'patch-gate'` je betroffenem Kunden, Audit. Nach dem Aufheben
-  zählen nur Installationen danach. Beobachtungszeit: Ring n > 0 installiert erst, wenn der
-  nächstniedrigere Ring mit Geräten das Update seit `patchGateHours` (Richtlinie, nur Server,
-  Vorgabe 24, 0 = aus) hat; Geräte ohne Kontakt seit 7 Tagen zählen nicht als Ring-Mitglied.
+- **Gesundheits-Tor** (`patches.gateStats/gateTripped`, `patch-engine.evaluateGates` im
+  Patch-Takt), je Kunde und Update mit Installationen der letzten 48 h und noch offenen Geräten:
+  gescheiterte (`last_attempt_at`), Geräte mit neuem Alarm der Schwere Fehler/kritisch und
+  offline (> 30 min still, nur Server-Rollen via `commandGuard.isServerAgent` oder seit der
+  Installation nie gemeldet, 15 min Karenz). Ab 2 Geräten UND 10 % → Halt `source = 'gate'` für
+  den Kunden + Alarm `kind = 'patch-gate'`; bei ≥ 2 Kunden zusätzlich Halt für alle. Nach dem
+  Aufheben zählen nur Installationen danach.
+- **Beobachtungszeit** (`soakAllows`, `ringInfoByCustomer`, `canInstall`): Ringe je Kunde; Ring n > 0
+  installiert erst, wenn der nächstniedrigere Ring mit Geräten, die das Update installieren
+  KÖNNEN (freigegeben, Richtlinie installiert, nicht zurückgehalten, < 3 Fehlversuche, Kontakt in
+  7 Tagen), es seit `patchGateHours` (Richtlinie, nur Server, Vorgabe 24, 0 = aus) hat;
+  spätestens 72 h nach `ringReadyAt` frei (Hinweis im Audit). `GET /api/agents/:id/patches` liefert
+  ehrlich `ringReady`, `waitReason`, `gateNote` (`patch-engine.ringStatus`).
   `GET /api/alerts/:id/history` trägt `recentPatches` (24 h vor dem Alarm installiert) und
   `incidentId`.
 - **Laufwerke** (`checks.js diskVerdict`): `disk_free_percent` mit `drive: "*"` (alle gemeldeten

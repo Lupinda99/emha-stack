@@ -6,6 +6,7 @@
 //   rmm.patch.approve freigeben, ablehnen, zurückstellen; Notbremse, Halt, Rückzug (P1-3)
 const patches = require("./patches");
 const featureFlags = require("./feature-flags");
+const patchEngine = require("./patch-engine");
 const policyStore = require("./policy-store");
 const commandQueue = require("./command-queue");
 const commandGuard = require("./lib/command-guard");
@@ -64,11 +65,23 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     const holds = rows.length ? (await pool.query(
       `SELECT update_id, customer_id, reason, source FROM rmm_patch_holds WHERE lifted_at IS NULL AND update_id = ANY($1::text[])`,
       [rows.map((r) => r.update_id)])).rows : [];
+    // Ehrlicher Stand (Review H2): „bereit" nur, wenn Zeit, Halt UND Beobachtungszeit des Rings
+    // darunter passen; sonst der Grund (waitReason).
+    const pending = rows.filter((p) => p.status === "detected" || p.status === "failed");
+    const gate = await patchEngine.ringStatus(pool, agent, eff.values, pending, { now });
     const items = rows.map((p) => {
       const d = patches.decide(p, approvals.filter((a) => a.update_id === p.update_id), eff.values, agent.customer_id, now);
       const hold = patches.heldFor(holds, p.update_id, agent.customer_id);
+      const timeOk = d.decision === "approved" && patches.ringAllows(eff.values.patchRing, d.since, now);
+      const g = gate.get(p.update_id) || { ok: true };
+      let waitReason = "";
+      if (d.decision === "approved" && !timeOk) {
+        const at = patches.ringReadyAt(eff.values.patchRing, d.since);
+        waitReason = `Ring ${eff.values.patchRing} ist ab ${at ? at.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }) : "?"} dran`;
+      } else if (d.decision === "approved" && hold) waitReason = `zurückgehalten: ${hold.reason}`;
+      else if (d.decision === "approved" && !g.ok) waitReason = `Gesundheits-Tor: ${g.reason}`;
       return { ...p, decision: d.decision, decisionLabel: DECISION_LABELS[d.decision], decisionSource: d.source,
-               ringReady: d.decision === "approved" && patches.ringAllows(eff.values.patchRing, d.since, now),
+               ringReady: timeOk && !hold && g.ok, waitReason, gateNote: g.ok && g.forced ? g.reason : "",
                held: hold ? { reason: hold.reason, source: hold.source } : null };
     });
     res.json({

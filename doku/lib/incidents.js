@@ -28,9 +28,9 @@ const ISOLATION_LABELS = {
   released: "Isolierung aufgehoben",
 };
 
-// Befehle, die im Vorfall (automation_paused) NICHT mehr eingereiht werden: alles, was ohne einen
-// Menschen entsteht. "manual" (Werkzeuge, Terminal, Skript von Hand) und "incident" bleiben.
-const AUTOMATION_SOURCES = new Set(["job", "onboarding", "check", "automation", "patch", "inventory", "reboot"]);
+// Befehle, die im Vorfall (automation_paused) NICHT mehr eingereiht werden: dieselbe Liste wie die
+// Notaus-Stufe „Skripte und Automatik“ (lib/command-guard.js). "manual" und "incident" bleiben.
+const { AUTOMATION_SOURCES } = require("./command-guard");
 
 // Rollen der Befehle eines Vorfalls — Beschriftung in der Zeitleiste.
 const COMMAND_ROLES = {

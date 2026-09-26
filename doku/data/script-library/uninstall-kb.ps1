@@ -34,7 +34,7 @@ try {
         exit 2
     }
     $hotfix = Get-HotFix -Id "KB$KbNumber" -ErrorAction SilentlyContinue
-    $package = @(Get-WindowsPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.PackageName -like "*KB$KbNumber*" -and $_.PackageState -eq 'Installed' })
+    $package = @(Get-WindowsPackage -Online -ErrorAction SilentlyContinue | Where-Object { $_.PackageName -match "(?i)(^|[^0-9a-z])KB$KbNumber([^0-9]|$)" -and $_.PackageState -eq 'Installed' })
     if (-not $hotfix -and -not $package.Count) {
         Write-Output "ERGEBNIS: KB$KbNumber ist auf diesem Geraet nicht installiert"
         exit 1
