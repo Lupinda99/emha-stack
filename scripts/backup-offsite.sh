@@ -39,6 +39,9 @@ CMD="${ARGS[0]:-}"
 
 case "$CMD" in
   prepare)
+    # Zwei Abholer gleichzeitig (Aufgabe + Handlauf) schrieben sonst in dieselbe .part-Datei.
+    exec 9>"$WORK/.lock"
+    flock -n 9 || fail "prepare läuft schon"
     # Jüngstes VOLLSTÄNDIGES Nachtbackup: backup.sh legt am Ende .complete ab (ältere Stände
     # erkennt man an der Protokollzeile). Ein Lauf, der gerade schreibt oder abgebrochen ist, zählt nicht.
     NAME=""
@@ -83,7 +86,11 @@ case "$CMD" in
     valid_name "$NAME" || fail "unbekanntes Backup"
     [[ "$SHA" =~ ^[0-9a-f]{64}$ ]] || fail "Hash fehlt"
     [ -s "$WORK/$NAME.tar.gpg.sha256" ] || fail "nichts zu bestätigen"
-    [ "$(cat "$WORK/$NAME.tar.gpg.sha256")" = "$SHA" ] || fail "Hash stimmt nicht — Kopie unvollständig"
+    if [ "$(cat "$WORK/$NAME.tar.gpg.sha256")" != "$SHA" ]; then
+      # Nicht stehen lassen: der nächste prepare verschlüsselt neu, statt täglich am Hash zu scheitern.
+      rm -f "$WORK/$NAME.tar.gpg" "$WORK/$NAME.tar.gpg.sha256"
+      fail "Hash stimmt nicht — Kopie unvollständig, wird beim nächsten prepare neu erzeugt"
+    fi
     echo "$(date -Iseconds) $NAME $SHA" > "$MARKER"
     rm -f "$WORK/$NAME.tar.gpg" "$WORK/$NAME.tar.gpg.sha256"
     echo "OK $NAME"

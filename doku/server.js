@@ -6680,7 +6680,9 @@ async function buildAssistantContext(scopeCustomerId) {
   }
   const id = [scopeCustomerId];
   const [customers, racks, devices, ports, connections] = await Promise.all([
-    pool.query(`SELECT id, name FROM customers WHERE id = $1 AND deleted_at IS NULL`, id),
+    // Alle Namen (ohne Topologie) bleiben drin: nur so erkennt das Modell, dass eine Anfrage einen
+    // ANDEREN Kunden meint, statt sie auf die Schränke des geöffneten zu legen.
+    pool.query(`SELECT id, name FROM customers WHERE deleted_at IS NULL ORDER BY name`),
     pool.query(`SELECT id, customer_id, name, height_u FROM racks WHERE customer_id = $1 ORDER BY name`, id),
     pool.query(
       `SELECT d.id, d.rack_id, d.name, d.type, d.position_u, d.height_u

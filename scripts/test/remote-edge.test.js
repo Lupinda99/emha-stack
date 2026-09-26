@@ -53,9 +53,29 @@ test("remote: öffentlich nur die Agent-Pfade von MeshCentral", () => {
   }
 });
 
-test("Zugriffsprotokoll: Login-Token und Relay-Cookies werden ersetzt, auch im Referer", () => {
+// Seit 2026-09-26 ein regexp je Feld (Caddy kettet keine zwei Filter): geprüft wird deshalb die
+// Wirkung — das Muster aus dem Caddyfile wird wie in Caddy (ReplaceAll, ${n}) angewandt.
+function caddyRegexp(log, field) {
+  const m = log.match(new RegExp(`${field} regexp "([^"]*)" "([^"]*)"`));
+  assert.ok(m, `${field} regexp fehlt`);
+  const re = new RegExp(m[1], "g");
+  return (s) => s.replace(re, (...g) => m[2].replace(/\$\{(\d)\}/g, (_, n) => g[Number(n)] || ""));
+}
+
+test("Zugriffsprotokoll: Login-Token, Relay-Cookies und Pfad-Tokens werden ersetzt, auch im Referer", () => {
   const log = block("(accesslog)");
-  for (const q of ["login", "auth", "rauth", "rd"]) assert.match(log, new RegExp(`replace ${q} REDACTED`));
-  assert.match(log, /request>headers>Referer regexp/);
+  const uri = caddyRegexp(log, "request>uri");
+  for (const q of ["login", "auth", "rauth", "rd", "_gk"]) {
+    const out = uri(`/x?a=1&${q}=GEHEIM123&b=2`);
+    assert.doesNotMatch(out, /GEHEIM123/, q);
+    assert.match(out, /&b=2$/, q);
+  }
+  for (const p of ["/d/", "/u/", "/s/", "/share/", "/f/", "/t/", "/h/", "/p/"]) {
+    assert.equal(uri(`${p}AbCdGEHEIM123/zip`), `${p}AbCd***/zip`, p);
+  }
+  assert.equal(uri("/api/customers/12"), "/api/customers/12");
+  const ref = caddyRegexp(log, "request>headers>Referer");
+  assert.doesNotMatch(ref("https://share.example/d/AbCdGEHEIM123"), /GEHEIM123/);
+  assert.doesNotMatch(ref("https://remote.example/?login=GEHEIM123"), /GEHEIM123/);
   assert.match(log, /resp_headers>Location regexp/);
 });
