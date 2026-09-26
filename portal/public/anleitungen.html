@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Anleitungen -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=3">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>Anleitungen</h1>
+    <p>Schritt-für-Schritt-Hilfen, die wir für Sie freigegeben haben — zum Nachlesen und als PDF.</p>
+  </div>
+
+  <form class="toolbar" id="search-form" role="search" method="get" action="/anleitungen.html">
+    <div class="field">
+      <label for="search" class="sr-only">Anleitungen durchsuchen</label>
+      <input id="search" name="q" type="search" maxlength="100" placeholder="Anleitungen durchsuchen …">
+    </div>
+  </form>
+
+  <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Anleitungen …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
+  <section id="entries-section" aria-labelledby="entries-title" hidden>
+    <h2 id="entries-title">Anleitungen</h2>
+    <div id="entries" class="list"></div>
+  </section>
+  <section id="chapters-section" aria-labelledby="chapters-title" hidden>
+    <h2 id="chapters-title">Handbuch</h2>
+    <div id="chapters" class="list"></div>
+  </section>
+  <p id="partial" class="callout" role="status" hidden>Ein Teil der Anleitungen ist gerade nicht erreichbar. Bitte später erneut versuchen.</p>
+  <div id="empty" class="empty-state" hidden>
+    <h2>Keine Anleitungen</h2>
+    <p id="empty-text">Für Sie sind noch keine Anleitungen freigegeben.</p>
+  </div>
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js"></script>
+<script src="/anleitungen.js"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

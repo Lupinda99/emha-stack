@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="de" data-app="portal">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>Berichte & Nachweise -- Kundenportal</title>
+<link rel="stylesheet" href="/shared/tokens.css">
+<link rel="stylesheet" href="/shared/branding/brand.css">
+<link rel="icon" type="image/svg+xml" href="/shared/branding/favicon.svg">
+<script src="/shared/brand.js"></script>
+<script src="/shared/theme.js"></script>
+<script src="/shared/dialog.js"></script>
+<link rel="stylesheet" href="/portal.css?v=3">
+</head>
+<body>
+<a class="skip-link" href="#main">Zum Hauptinhalt</a>
+<header class="app-header">
+  <span class="brand">
+    <img class="brand-logo" id="portal-it-logo" src="/logo/it" alt="" hidden>
+    <img class="brand-logo" id="portal-customer-logo" src="" alt="" hidden>
+    <span id="portal-customer-name" class="customer-name"></span>
+  </span>
+  <nav aria-label="Kontoaktionen">
+    <button id="theme-toggle" class="icon-btn" aria-label="Dark Mode umschalten"></button>
+    <span class="muted" id="portal-user-name"></span>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-btn">Abmelden</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="logout-all-btn">Überall abmelden</button>
+  </nav>
+</header>
+<main id="main">
+  <div class="view-header">
+    <h1>Berichte &amp; Nachweise</h1>
+    <p>Monatsberichte und Wartungsnachweise, die wir für Ihr Unternehmen freigegeben haben.</p>
+  </div>
+
+  <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Berichte …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
+  <section id="reports-section" aria-labelledby="reports-title" hidden>
+    <h2 id="reports-title">Monatsberichte</h2>
+    <div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Freigegebene Monatsberichte</caption>
+      <thead><tr><th scope="col">Monat</th><th scope="col">Freigegeben am</th><th scope="col"><span class="sr-only">Download</span></th></tr></thead>
+      <tbody id="reports"></tbody>
+    </table></div>
+    <p id="reports-empty" class="muted" hidden>Noch keine Monatsberichte freigegeben.</p>
+  </section>
+  <section id="nachweise-section" aria-labelledby="nachweise-title" hidden>
+    <h2 id="nachweise-title">Wartungsnachweise</h2>
+    <div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Freigegebene Wartungsnachweise</caption>
+      <thead><tr><th scope="col">Wartung</th><th scope="col">Abgeschlossen am</th><th scope="col"><span class="sr-only">Download</span></th></tr></thead>
+      <tbody id="nachweise"></tbody>
+    </table></div>
+    <p id="nachweise-empty" class="muted" hidden>Noch keine Wartungsnachweise freigegeben.</p>
+  </section>
+  <p id="partial" class="callout" role="status" hidden>Ein Teil der Berichte ist gerade nicht erreichbar. Bitte später erneut versuchen.</p>
+  <footer class="app-footer" id="app-footer" hidden>
+    <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>
+  </footer>
+</main>
+<script src="/common.js"></script>
+<script src="/berichte.js"></script>
+<script src="/footer.js"></script>
+</body>
+</html>

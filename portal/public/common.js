@@ -64,10 +64,60 @@ window.portalCommon = (function () {
       logo.onerror = () => { logo.hidden = true; };
       logo.onload = () => { logo.hidden = false; };
     }
+    renderNav();
     const logoutBtn = document.getElementById("logout-btn");
     if (logoutBtn) logoutBtn.addEventListener("click", () => logout(false));
     const logoutAllBtn = document.getElementById("logout-all-btn");
     if (logoutAllBtn) logoutAllBtn.addEventListener("click", () => logout(true));
+  }
+
+  // Bereichsnavigation (Tiefe-Runde portal-inhalte) oben in <main>. „Berichte & Nachweise“ und
+  // „IT-Notfall“ nur für Kontakte mit Zugang „alle Tickets“ -- die Inhalte prüfen die Ziel-Apps
+  // ohnehin selbst, die Navigation soll nur keine leeren Bereiche anbieten.
+  const NAV = [
+    { href: "/tickets.html", label: "Vorgänge", match: ["/tickets.html", "/ticket.html", "/neues-ticket.html"] },
+    { href: "/anleitungen.html", label: "Anleitungen", match: ["/anleitungen.html", "/anleitung.html"] },
+    { href: "/berichte.html", label: "Berichte & Nachweise", match: ["/berichte.html", "/nachweis.html"], all: true },
+    { href: "/notfall.html", label: "IT-Notfall", match: ["/notfall.html"], all: true },
+    { href: "/profil.html", label: "Mein Profil", match: ["/profil.html"] },
+  ];
+  function renderNav() {
+    const main = document.getElementById("main");
+    if (!main || document.getElementById("portal-nav")) return;
+    const nav = document.createElement("nav");
+    nav.id = "portal-nav";
+    nav.className = "tabs portal-nav";
+    nav.setAttribute("aria-label", "Bereiche");
+    for (const item of NAV) {
+      if (item.all && me.access !== "all") continue;
+      const a = document.createElement("a");
+      a.className = "tab-btn";
+      a.href = item.href;
+      a.textContent = item.label;
+      if (item.match.includes(location.pathname)) a.setAttribute("aria-current", "page");
+      nav.appendChild(a);
+    }
+    main.insertBefore(nav, main.firstChild);
+  }
+
+  function formatDate(ms, withTime = false) {
+    if (!ms) return "";
+    try {
+      return new Date(ms).toLocaleString("de-DE", withTime ? { dateStyle: "medium", timeStyle: "short" } : { dateStyle: "medium" });
+    } catch {
+      return "";
+    }
+  }
+
+  function el(tag, attrs = {}, text) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === "className") node.className = v;
+      else node.setAttribute(k, v === true ? "" : String(v));
+    }
+    if (text != null) node.textContent = text;
+    return node;
   }
 
   async function logout(everywhere) {
@@ -79,5 +129,5 @@ window.portalCommon = (function () {
     location.href = "/";
   }
 
-  return { api, apiUpload, requireMe, logout };
+  return { api, apiUpload, requireMe, logout, formatDate, el, me: () => me };
 })();

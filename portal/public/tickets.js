@@ -6,9 +6,13 @@
   const list = document.getElementById("list");
   const empty = document.getElementById("empty");
   const emptyText = document.getElementById("empty-text");
-  const tabOffen = document.getElementById("tab-offen");
-  const tabErledigt = document.getElementById("tab-erledigt");
-  const numberFilter = document.getElementById("number-filter");
+  const tabs = { offen: document.getElementById("tab-offen"), erledigt: document.getElementById("tab-erledigt"), alle: document.getElementById("tab-alle") };
+  const filterForm = document.getElementById("filter-form");
+  const searchFilter = document.getElementById("search-filter");
+  const statusFilter = document.getElementById("status-filter");
+  const sortFilter = document.getElementById("sort-filter");
+  const mineWrap = document.getElementById("mine-wrap");
+  const mineFilter = document.getElementById("mine-filter");
 
   const moreWrap = document.getElementById("more-wrap");
   const loadMoreBtn = document.getElementById("load-more");
@@ -56,8 +60,11 @@
     }
     empty.hidden = true;
     const qs = new URLSearchParams({ state, page: String(page) });
-    const number = numberFilter.value.trim();
-    if (number) qs.set("number", number);
+    const q = searchFilter.value.trim();
+    if (q) qs.set("q", q);
+    if (statusFilter.value) qs.set("status", statusFilter.value);
+    if (sortFilter.value === "created") qs.set("sort", "created");
+    if (!mineWrap.hidden && mineFilter.checked) qs.set("mine", "1");
     loadMoreBtn.disabled = true;
     const r = await C.api("GET", `/api/tickets?${qs.toString()}`);
     loadMoreBtn.disabled = false;
@@ -66,21 +73,34 @@
       return;
     }
     const tickets = r.data.tickets || [];
+    if (!append) fillStatuses(r.data.statuses || []);
     moreWrap.hidden = !r.data.hasMore;
     if (!tickets.length && !append) {
-      emptyText.textContent = state === "offen" ? "Aktuell liegt nichts Offenes vor." : "Es liegt noch nichts Erledigtes vor.";
+      const filtered = searchFilter.value.trim() || statusFilter.value || (!mineWrap.hidden && mineFilter.checked);
+      emptyText.textContent = filtered ? "Keine Vorgänge passen zu Ihrer Suche." : state === "offen" ? "Aktuell liegt nichts Offenes vor." : state === "erledigt" ? "Es liegt noch nichts Erledigtes vor." : "Es liegen noch keine Vorgänge vor.";
       empty.hidden = false;
       return;
     }
     for (const t of tickets) list.appendChild(renderRow(t));
   }
 
+  // Statusauswahl passend zum Reiter (tickets liefert die Liste mit Klartext); die gewählte
+  // Auswahl bleibt, solange es sie im Reiter gibt.
+  function fillStatuses(statuses) {
+    const keep = statusFilter.value;
+    statusFilter.textContent = "";
+    statusFilter.appendChild(C.el("option", { value: "" }, "Alle Status"));
+    for (const st of statuses) statusFilter.appendChild(C.el("option", { value: st.key }, st.word));
+    statusFilter.value = statuses.some((st) => st.key === keep) ? keep : "";
+  }
+
   function setTab(next) {
     state = next;
-    tabOffen.classList.toggle("active", state === "offen");
-    tabOffen.setAttribute("aria-selected", String(state === "offen"));
-    tabErledigt.classList.toggle("active", state === "erledigt");
-    tabErledigt.setAttribute("aria-selected", String(state === "erledigt"));
+    statusFilter.value = "";
+    for (const [key, btn] of Object.entries(tabs)) {
+      btn.classList.toggle("active", key === state);
+      btn.setAttribute("aria-selected", String(key === state));
+    }
     load();
   }
 
@@ -88,14 +108,22 @@
     page += 1;
     load({ append: true });
   });
-  tabOffen.addEventListener("click", () => setTab("offen"));
-  tabErledigt.addEventListener("click", () => setTab("erledigt"));
-  numberFilter.addEventListener("input", () => {
+  for (const [key, btn] of Object.entries(tabs)) btn.addEventListener("click", () => setTab(key));
+  filterForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    clearTimeout(filterTimer);
+    load();
+  });
+  searchFilter.addEventListener("input", () => {
     clearTimeout(filterTimer);
     filterTimer = setTimeout(load, 250);
   });
+  for (const el of [statusFilter, sortFilter, mineFilter]) el.addEventListener("change", () => load());
 
   C.requireMe().then((me) => {
-    if (me) load();
+    if (!me) return;
+    // „Nur meine“ ergibt nur Sinn, wenn der Kontakt überhaupt fremde Vorgänge sieht.
+    mineWrap.hidden = me.access !== "all";
+    load();
   });
 })();

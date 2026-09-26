@@ -36,12 +36,46 @@ async function call(ctx, method, path, { timeoutMs = 5000 } = {}) {
   }
 }
 
-function ticketsList(ctx, { state, page, number } = {}) {
+// Tiefe-Runde portal-inhalte: zusätzlich Reiter „alle“, Status, Suche, „nur meine“, Sortierung --
+// alles nur als Wunsch an tickets weitergereicht, das die Grenzen selbst setzt.
+function ticketsList(ctx, { state, page, number, q, status, mine, sort } = {}) {
   const qs = new URLSearchParams();
-  qs.set("state", state === "erledigt" ? "erledigt" : "offen");
+  qs.set("state", state === "erledigt" || state === "alle" ? state : "offen");
   if (page) qs.set("page", String(page));
   if (number) qs.set("number", String(number));
+  if (q) qs.set("q", String(q).slice(0, 100));
+  if (status) qs.set("status", String(status).slice(0, 30));
+  if (mine === "1") qs.set("mine", "1");
+  if (sort === "created") qs.set("sort", "created");
   return call(ctx, "GET", `/api/internal/portal/tickets?${qs.toString()}`);
+}
+
+// JSON-POST (Bestätigen/Schließen, Bewertung). Fehlertext von tickets (400/409) wird mitgegeben.
+async function postJson(ctx, path, body, { timeoutMs = 8000 } = {}) {
+  const { secret, baseUrl } = config();
+  if (!secret) return { ok: false, reason: "kein-secret" };
+  try {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: { "X-Internal-Auth": secret, Accept: "application/json", "Content-Type": "application/json", ...ctxHeaders(ctx) },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) return { ok: false, status: res.status, data };
+    return { ok: true, status: res.status, data: data || {} };
+  } catch (err) {
+    const timedOut = err && (err.name === "TimeoutError" || err.name === "AbortError");
+    return { ok: false, reason: timedOut ? "zeitueberschreitung" : "nicht-erreichbar" };
+  }
+}
+
+function resolution(ctx, ref, { action, reason }) {
+  return postJson(ctx, `/api/internal/portal/tickets/${encodeURIComponent(ref)}/resolution`, { action, reason });
+}
+
+function rating(ctx, ref, { score, comment }) {
+  return postJson(ctx, `/api/internal/portal/tickets/${encodeURIComponent(ref)}/rating`, { score, comment });
 }
 
 function ticketDetail(ctx, ref) {
@@ -108,4 +142,4 @@ async function attachmentStream(ctx, ref, { timeoutMs = 15000 } = {}) {
   }
 }
 
-module.exports = { ticketsList, ticketDetail, attachmentStream, ticketMeta, createTicket, postReply };
+module.exports = { ticketsList, ticketDetail, attachmentStream, ticketMeta, createTicket, postReply, resolution, rating };

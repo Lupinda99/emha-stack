@@ -341,6 +341,11 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
+      # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
+      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       INTERNAL_SECRET: ${KNOW_INTERNAL_SECRET}
       # Rollen (lib/stack-perms.js, Recht „Globale Portal-Bereiche"): nur der lesende Rechte-Pfad in settings.
       SETTINGS_URL: http://settings:3000
@@ -846,6 +851,11 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
+      # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
+      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       INTERNAL_SECRET: ${RUNBOOKS_INTERNAL_SECRET}
       PUBLIC_BASE_URL: https://runbooks.${DOMAIN}
       # Paket J: Benachrichtigung bei automatisch (per Zeitplan) gestarteten Durchlaeufen, Client
@@ -876,6 +886,11 @@ services:
       # Zentraler Kundenstamm (Cache-Sync + Cockpit-Summary), siehe customers/.
       CUSTOMERS_INTERNAL_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
       CUSTOMERS_URL: http://customers:3000
+      # Kundenportal (Tiefe-Runde portal-inhalte): freigegebene Inhalte unter /api/internal/portal/*.
+      # PORTAL_API_SECRET öffnet nur diesen engen Weg; PORTAL_CONTEXT_SECRET prüft den von customers
+      # signierten Kontakt-Kontext (das Portal selbst kennt es nie). Beide gibt es schon (.env).
+      PORTAL_API_SECRET: ${PORTAL_API_SECRET}
+      PORTAL_CONTEXT_SECRET: ${PORTAL_CONTEXT_SECRET}
       # „Aus doku übernehmen" (Paket K): dasselbe CUSTOMERS_INTERNAL_SECRET, kein neues Geheimnis —
       # doku prüft seine /api/internal/customers/*-Routen ebenfalls dagegen.
       DOKU_URL: http://doku:3000
@@ -990,6 +1005,10 @@ services:
       CUSTOMERS_URL: http://customers:3000
       TICKETS_URL: http://tickets:3000
       SETTINGS_URL: http://settings:3000
+      # Tiefe-Runde portal-inhalte: Anleitungen, IT-Notfall, Wartungsnachweise (Vorgabewerte wie hier).
+      KNOW_URL: http://know:3000
+      EMERGENCY_URL: http://emergency:3000
+      RUNBOOKS_URL: http://runbooks:3000
       PUBLIC_BASE_URL: https://portal.${DOMAIN}
     volumes:
       - portal_data:/data
