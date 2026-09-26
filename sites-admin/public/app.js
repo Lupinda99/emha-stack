@@ -655,11 +655,11 @@
     }
     trashBody.innerHTML = `<div class="table-wrap"><table class="table">
       <caption class="sr-only">Papierkorb</caption>
-      <thead><tr><th scope="col">Website</th><th scope="col">Gelöscht</th><th scope="col">Endgültig weg ab</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <thead><tr><th scope="col">Website</th><th scope="col">Gelöscht</th><th scope="col">Frist</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${items.map((t) => `<tr data-id="${escapeHtml(t.id)}" data-slug="${escapeHtml(t.slug)}" data-label="${escapeHtml(t.label)}">
         <td>${escapeHtml(t.label)} <span class="mono muted">${escapeHtml(t.slug)}</span>${t.customDomain ? `<br><span class="muted">${escapeHtml(t.customDomain)}</span>` : ""}</td>
         <td>${fmtDateTime(t.deletedAt)}${t.deletedBy ? ` · ${escapeHtml(t.deletedBy)}` : ""}</td>
-        <td>${fmtDate(t.purgeAfter)}</td>
+        <td>endgültig weg ab ${fmtDate(t.purgeAfter)}</td>
         <td class="trash-actions">
           <button type="button" class="btn btn-sm btn-ghost trash-restore-btn">Wiederherstellen</button>
           <button type="button" class="btn btn-sm btn-ghost is-danger trash-purge-btn">Endgültig löschen</button>

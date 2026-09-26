@@ -43,7 +43,8 @@ main > .card + .card { margin-top: var(--space-5); }
 }
 .state-word { min-width: 2.2em; display: inline-block; }
 .notify-table td { vertical-align: middle; }
-.notify-table td + td { white-space: nowrap; }
+.notify-table td + td { width: 9rem; }
+.notify-table td:first-child { min-width: 10rem; }
 
 .vcard-qr {
   display: block;
@@ -65,6 +66,3 @@ main > .card + .card { margin-top: var(--space-5); }
   .vp-name { font-weight: 700; font-size: 13pt; }
 }
 
-@media (max-width: 640px) {
-  .notify-table td + td { white-space: normal; }
-}

@@ -181,7 +181,7 @@ function channelCell(e, channel) {
   const id = (inapp ? "ni-" : "n-") + e.event.replace(/\W/g, "-");
   const label = (inapp ? "In der App: " : "Per E-Mail: ") + e.label;
   return `<td><label class="check"><input type="checkbox" id="${id}" data-event="${escapeHtml(key)}" aria-label="${escapeHtml(label)}"${on ? " checked" : ""}> <span class="state-word">${on ? "an" : "aus"}</span></label>
-    <span class="hint">(${own === null ? "Vorgabe" : "eigene Wahl"})</span>
+    <div class="hint">${own === null ? "Vorgabe" : "eigene Wahl"}</div>
     ${own !== null ? `<button type="button" class="btn btn-ghost btn-sm" data-reset="${escapeHtml(key)}">Zurück zur Vorgabe</button>` : ""}</td>`;
 }
 

@@ -265,7 +265,7 @@ function createApp(opts = {}) {
       }
       return respondRegistryError(res, next, err);
     }
-    log(req, 'papierkorb', slug, 'in den Papierkorb gelegt (30 Tage wiederherstellbar)');
+    log(req, 'papierkorb', slug, '30 Tage wiederherstellbar');
     res.status(204).end();
   });
 
