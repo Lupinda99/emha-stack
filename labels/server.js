@@ -19,6 +19,7 @@ const { rasterizePdfToPngs } = require("./lib/rasterize");
 const { buildZplDocument } = require("./lib/zpl");
 const archiver = require("archiver");
 const { ALL_FORMATS, getFormat, mmToPt } = require("./lib/formats");
+const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const {
   renderQrCell,
   renderTextCell,
@@ -82,16 +83,21 @@ app.use(express.json({ limit: "1mb" }));
 // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
 app.use(express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
+// Rechte aus den Rollen der Einstellungen (lib/permissions.js, Re-Audit R4 Paket labels-1) — vor
+// den Routen der Oberfläche; fail-closed: ohne Auskunft von settings (nach Cache) 503.
+app.use("/api", perms.middleware(PERM_RULES));
+
 function headerUtf8(req, name) {
   const val = req.header(name);
   return val ? Buffer.from(val, "latin1").toString("utf8") : "";
 }
-app.get("/api/me", (req, res) => {
+app.get("/api/me", async (req, res) => {
   const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
   res.json({
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email"),
     isAdmin: groups.includes("admins"),
+    ...(await perms.summary(req)),
   });
 });
 

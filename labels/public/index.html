@@ -62,7 +62,7 @@
           <button type="button" class="btn btn-ghost" id="add-row-btn">+ Zeile</button>
           <button type="button" class="btn btn-ghost" id="series-toggle-btn">Serie erzeugen</button>
           <span id="csv-import-wrap">
-            <label class="btn btn-ghost import-label">
+            <label class="btn btn-ghost import-label" data-perm="labels.drucken" data-perm-mode="hide">
               CSV importieren
               <input type="file" id="csv-file" accept=".csv" class="sr-only" aria-label="CSV-Datei für Import auswählen">
             </label>
@@ -152,7 +152,7 @@
       </div>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" id="generate-btn">Erzeugen</button>
+        <button type="button" class="btn btn-primary" id="generate-btn" data-perm="labels.drucken">Erzeugen</button>
       </div>
       <p id="form-status" class="muted" role="status"></p>
       <div id="pdf-result" class="hidden">
@@ -169,16 +169,16 @@
           <option value="">— keine Vorlage —</option>
         </select>
         <button type="button" class="btn btn-ghost btn-sm" id="template-load-btn">Laden</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="template-duplicate-btn">Duplizieren</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="template-duplicate-btn" data-perm="labels.vorlagen">Duplizieren</button>
         <button type="button" class="btn btn-ghost btn-sm" id="template-export-btn">Exportieren</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="template-delete-btn">Löschen</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="template-delete-btn" data-perm="labels.vorlagen">Löschen</button>
       </div>
       <p id="template-active-note" class="muted hidden"></p>
       <a id="template-customer-link" class="hidden" href="#" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>
 
       <div class="actions">
-        <button type="button" class="btn btn-ghost" id="template-save-toggle-btn">Aktuelle Einstellungen als Vorlage speichern</button>
-        <label class="btn btn-ghost import-label">
+        <button type="button" class="btn btn-ghost" id="template-save-toggle-btn" data-perm="labels.vorlagen">Aktuelle Einstellungen als Vorlage speichern</button>
+        <label class="btn btn-ghost import-label" data-perm="labels.vorlagen" data-perm-mode="hide">
           Vorlage importieren (JSON)
           <input type="file" id="template-import-file" accept="application/json" class="sr-only" aria-label="Vorlagen-JSON-Datei importieren">
         </label>
@@ -198,7 +198,7 @@
           <datalist id="template-customer-options"></datalist>
         </div>
         <p id="template-logo-note" class="muted hidden"></p>
-        <button type="button" class="btn btn-primary btn-sm" id="template-save-btn">Vorlage speichern</button>
+        <button type="button" class="btn btn-primary btn-sm" id="template-save-btn" data-perm="labels.vorlagen">Vorlage speichern</button>
       </div>
     </section>
   </main>
@@ -206,6 +206,7 @@
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/row-menu.js"></script>
   <script src="/shared/dialog.js"></script>
+  <script src="/shared/perms-ui.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
   <script src="/app.js?v=20260924-2"></script>

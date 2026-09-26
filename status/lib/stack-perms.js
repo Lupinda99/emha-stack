@@ -2,7 +2,7 @@
 // „so viel wie möglich einstellen, per Kippschalter oder Rechtegruppen").
 //
 // Original: settings/client/stack-perms.js. Byteidentische Kopien liegen unter <app>/lib/ in
-// tickets, doku, customers, know, runbooks, emergency, status, lookup, go, share und pass;
+// tickets, doku, customers, know, runbooks, emergency, status, lookup, go, share, pass und labels;
 // settings/test/client-copies.test.js wacht darüber. Nie eine Kopie allein ändern.
 //
 // Modell:
@@ -31,7 +31,7 @@
 //     tool-<app>) — die Rollen regeln, was er darin tun darf.
 //
 // Keine npm-Abhängigkeiten. Umgebung: SETTINGS_INTERNAL_SECRET oder — für Apps, die das breite
-// Geheimnis nicht haben sollen (customers, know, lookup) — SETTINGS_PERMS_SECRET (=
+// Geheimnis nicht haben sollen (customers, know, lookup, labels) — SETTINGS_PERMS_SECRET (=
 // CUSTOMERS_INTERNAL_SECRET, bei pass = PERMS_READ_SECRET; öffnet in settings nur diesen einen
 // lesenden Pfad); ohne beide: Standardrechte.
 // SETTINGS_URL (Vorgabe http://settings:3000). Grundsatz: nie werfen. Antwort-Form:
@@ -323,6 +323,21 @@ const CATALOG = [
           { key: "pass.alle-sehen", label: "Einmal-Links anderer sehen", standard: false, read: true },
           { key: "pass.loeschen", label: "Eigene Einmal-Links widerrufen", standard: true },
           { key: "pass.fremde-verwalten", label: "Einmal-Links anderer widerrufen", hint: "Nur zusammen mit „Einmal-Links anderer sehen“ sinnvoll", standard: false },
+        ],
+      },
+    ],
+  },
+  {
+    // Re-Audit R4, Paket labels-1 (Nutzerbefund: labels hatte nur App-Zugang/Admin, keine
+    // eigenen Rechte). Standard = alles, was ein Nutzer mit App-Zugang vorher auch schon durfte.
+    app: "labels",
+    label: "Etiketten",
+    groups: [
+      {
+        label: "Etiketten",
+        perms: [
+          { key: "labels.drucken", label: "Etiketten erzeugen und drucken", hint: "PDF/ZPL erstellen, CSV einlesen, Patch-Panel-Beschriftung", standard: true },
+          { key: "labels.vorlagen", label: "Vorlagen anlegen, ändern und löschen", hint: "Auch Import/Export von Vorlagen", standard: true },
         ],
       },
     ],

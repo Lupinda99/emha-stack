@@ -10,7 +10,11 @@ labels speichert keine Etikettendaten — jede Anfrage wird erzeugt und ausgelie
 ## Für wen
 
 Mitglieder der Authentik-Gruppe `tool-labels` (Superuser immer), typischerweise Technik vor einem
-Vor-Ort-Einsatz. Keine feinere Rechtestufe.
+Vor-Ort-Einsatz. Rechte aus den Rollen (Einstellungen → Rollen, seit Re-Audit R4 Paket labels-1;
+Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren
+Einstellungen): `labels.drucken` (Etiketten erzeugen/drucken, CSV einlesen) und `labels.vorlagen`
+(Vorlagen anlegen, ändern, löschen, importieren/exportieren) — beide ohne Rolle an, wie vor der
+Rollenverwaltung.
 
 ## Erste Schritte
 
@@ -50,7 +54,8 @@ Keine. Alles liegt hinter der Anmeldung (Caddy `forward_auth` + `INTERNAL_SECRET
 ## Umgebungsvariablen
 
 `INTERNAL_SECRET` (`LABELS_INTERNAL_SECRET`), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`
-(Kundenstamm), `DOMAIN`/`BRAND_NAME` (Whitelabel).
+(Kundenstamm), `DOMAIN`/`BRAND_NAME` (Whitelabel), `SETTINGS_URL`/`SETTINGS_PERMS_SECRET`
+(Rollen/Rechte, `SETTINGS_PERMS_SECRET` = `CUSTOMERS_INTERNAL_SECRET`, kein neues Geheimnis).
 
 ## Datenhaltung und Backup
 
