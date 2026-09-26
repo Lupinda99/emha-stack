@@ -161,6 +161,9 @@ function register(app, { pool, express, requireAgent, logAudit }) {
 
   // BitLocker-Schlüssel (Satz ersetzt den bisherigen) bzw. ein neues LAPS-Kennwort (ausstehend).
   app.post("/api/agent/v1/secrets", small, requireAgent(async (req, res, agent) => {
+    // P0-5: ein Agent, der auf Freigabe wartet, legt keine Wiederherstellungsschlüssel oder
+    // Kennwörter ab (ein gefälschter Agent könnte sonst falsche Werte unterschieben).
+    if (agent.approval_pending_at) return res.status(403).json({ error: "Agent wartet auf Freigabe." });
     const kind = req.body?.kind;
     const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 32) : [];
     if (!["bitlocker", "laps"].includes(kind) || !items.length) return res.status(400).json({ error: "Ungültig" });
