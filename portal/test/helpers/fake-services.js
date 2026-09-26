@@ -209,7 +209,7 @@ async function startSettings(state) {
         res.end(JSON.stringify({ error: "Versand fehlgeschlagen." }));
         return;
       }
-      state.sentMail.push({ to: [body.to], link: body.link, text: `Anmeldelink:\n\n${body.link}\n` });
+      state.sentMail.push({ to: [body.to], link: body.link, code: body.code || null, text: `Anmeldelink:\n\n${body.link}\n` });
       res.end(JSON.stringify({ ok: true }));
       return;
     }

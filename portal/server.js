@@ -78,7 +78,8 @@ function loginNonceOf(req) {
   const v = readCookie(req, LOGIN_NONCE_COOKIE);
   return v && LOGIN_NONCE_RE.test(v) ? v : null;
 }
-const OTHER_BROWSER_MESSAGE = "Dieser Anmeldelink gilt nur in dem Browser, in dem Sie ihn angefordert haben. Bitte öffnen Sie ihn dort — oder fordern Sie hier einen neuen Link an.";
+const OTHER_BROWSER_MESSAGE = "Dieser Anmeldelink gilt nur in dem Browser, in dem Sie ihn angefordert haben. Öffnen Sie ihn dort — oder geben Sie dort den 6-stelligen Code aus der E-Mail ein. Sie können hier auch einen neuen Link anfordern.";
+const CODE_OTHER_BROWSER_MESSAGE = "Bitte geben Sie den Code in dem Browser ein, in dem Sie den Anmeldelink angefordert haben — oder fordern Sie hier einen neuen Link an.";
 
 function createApp(options = {}) {
   const app = express();
@@ -372,6 +373,10 @@ function createApp(options = {}) {
       if (result.unavailable) return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
       return res.status(401).json({ error: "Der Link ist abgelaufen oder wurde schon benutzt." });
     }
+    startSession(req, res, result);
+  });
+
+  function startSession(req, res, result, via = null) {
     const previousCookie = readCookie(req);
     const { cookie, csrfToken } = sessions.createSession(db, {
       contactId: result.contactId,
@@ -382,8 +387,35 @@ function createApp(options = {}) {
     setCookie(res, cookie, sessions.ABSOLUTE_MS);
     // Die Nonce hat ihren Zweck erfüllt.
     res.append("Set-Cookie", `${LOGIN_NONCE_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
-    audit.record(db, { contactId: result.contactId, customerId: result.customerId, kind: "login", ip: req.ip });
+    audit.record(db, { contactId: result.contactId, customerId: result.customerId, kind: "login", ip: req.ip, detail: via });
     res.json({ ok: true, csrfToken, name: result.name, customerName: result.customerName });
+  }
+
+  // Code statt Link (Nahtstellen R3, S2-Audit Bug 6): wer den Link auf einem anderen Gerät geöffnet
+  // hat, gibt hier — im Browser, in dem er die Anmeldung angefordert hat — den 6-stelligen Code aus
+  // derselben Mail ein. Bindung und Einmaligkeit wie beim Link (lib/redeem.js consumeByCode). Je
+  // Browser 5 Versuche in 15 Minuten, danach verfallen seine offenen Links/Codes; je Adresse 20.
+  const CODE_LIMITS_BROWSER = [{ windowMs: 15 * 60 * 1000, limit: 5 }];
+  const CODE_LIMITS_IP = [{ windowMs: 15 * 60 * 1000, limit: 20 }];
+  app.post("/api/session/code", async (req, res) => {
+    const nonce = loginNonceOf(req);
+    if (!nonce) return res.status(401).json({ error: CODE_OTHER_BROWSER_MESSAGE, code: "anderer-browser" });
+    const now = Date.now();
+    if (!RL.allow(db, `login-code-ip:${bucketIp(req.ip)}`, CODE_LIMITS_IP, now)) {
+      return res.status(429).json({ error: "Zu viele Versuche. Bitte in ein paar Minuten erneut versuchen." });
+    }
+    if (!RL.allow(db, `login-code:${sha256Hex(nonce)}`, CODE_LIMITS_BROWSER, now)) {
+      redeem.burnCodes(db, nonce, now);
+      return res.status(429).json({ error: "Zu viele falsche Codes. Bitte fordern Sie einen neuen Anmeldelink an." });
+    }
+    const code = redeem.normalizeCode((req.body || {}).code);
+    if (!code) return res.status(400).json({ error: "Bitte den 6-stelligen Code aus der E-Mail eingeben." });
+    const result = await redeem.consumeByCode(db, code, now, { browserNonce: nonce });
+    if (!result.ok) {
+      if (result.unavailable) return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
+      return res.status(401).json({ error: "Der Code stimmt nicht oder ist abgelaufen. Bitte prüfen Sie die Ziffern oder fordern Sie einen neuen Link an." });
+    }
+    startSession(req, res, result, "code");
   });
 
   // ================================================================================================

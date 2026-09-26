@@ -1083,6 +1083,53 @@ test("Anmeldelink gilt nur im anfragenden Browser; ein fremder Browser verbrauch
   assert.match(ok.headers.get("set-cookie") || "", /__Host-portal_ln=; Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=0/);
 });
 
+// Nahtstellen R3 (S2-Audit Bug 6): Link am Handy geöffnet, Anmeldung am PC angefordert → den Code
+// aus derselben Mail am PC eingeben.
+test("Code statt Link: nur im anfragenden Browser, genau einmal, Link und Code verbrauchen sich gegenseitig", async () => {
+  db.exec("DELETE FROM rate_events");
+  const login = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" }, raw: true });
+  const mine = (login.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]+)/)[1];
+  const before = state.sentMail.length;
+  await waitFor(() => state.sentMail.length > before);
+  const mail = state.sentMail[state.sentMail.length - 1];
+  assert.match(mail.code, /^\d{6}$/, "die Mail trägt einen 6-stelligen Code");
+  const row = db.prepare("SELECT code_hash FROM login_tokens WHERE used_at IS NULL ORDER BY id DESC LIMIT 1").get();
+  assert.ok(row.code_hash && !row.code_hash.includes(mail.code), "nur der Hash steht in der Datenbank");
+
+  // Fremder Browser (keine oder andere Nonce): nichts, und der Code bleibt gültig.
+  assert.equal((await call("POST", "/api/session/code", { body: { code: mail.code }, nonce: null })).status, 401);
+  assert.equal((await call("POST", "/api/session/code", { body: { code: mail.code }, nonce: "y".repeat(43) })).status, 401);
+  assert.equal((await call("POST", "/api/session/code", { body: { code: "12ab" }, nonce: mine })).status, 400);
+  const wrong = String((Number(mail.code) + 1) % 1000000).padStart(6, "0");
+  assert.equal((await call("POST", "/api/session/code", { body: { code: wrong }, nonce: mine })).status, 401);
+
+  // Im anfragenden Browser, mit Leerzeichen wie aus der Mail abgetippt: angemeldet.
+  const spaced = `${mail.code.slice(0, 3)} ${mail.code.slice(3)}`;
+  const ok = await call("POST", "/api/session/code", { body: { code: spaced }, nonce: mine, raw: true });
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get("set-cookie") || "", /__Host-portal_sid=[^;]+/);
+  // Einmalig: derselbe Code und der Link aus derselben Mail gehen danach nicht mehr.
+  assert.equal((await call("POST", "/api/session/code", { body: { code: mail.code }, nonce: mine })).status, 401);
+  const token = decodeURIComponent(mail.link.split("#t=")[1]);
+  assert.equal((await call("POST", "/api/session", { body: { token }, nonce: mine })).status, 401);
+});
+
+test("Code statt Link: nach 5 Versuchen je Browser 429, die offenen Links dieses Browsers verfallen", async () => {
+  db.exec("DELETE FROM rate_events");
+  const login = await call("POST", "/api/login", { body: { email: "petra@ostermann.example" }, raw: true });
+  const mine = (login.headers.get("set-cookie") || "").match(/__Host-portal_ln=([^;]+)/)[1];
+  const before = state.sentMail.length;
+  await waitFor(() => state.sentMail.length > before);
+  const mail = state.sentMail[state.sentMail.length - 1];
+  const wrong = String((Number(mail.code) + 7) % 1000000).padStart(6, "0");
+  for (let i = 0; i < 5; i++) assert.equal((await call("POST", "/api/session/code", { body: { code: wrong }, nonce: mine })).status, 401);
+  const blocked = await call("POST", "/api/session/code", { body: { code: mail.code }, nonce: mine });
+  assert.equal(blocked.status, 429);
+  assert.match(blocked.data.error, /neuen Anmeldelink/);
+  const token = decodeURIComponent(mail.link.split("#t=")[1]);
+  assert.equal((await call("POST", "/api/session", { body: { token }, nonce: mine })).status, 401, "auch der Link ist verbraucht");
+});
+
 test("Unbekannte Adresse bekommt dieselbe Nonce-Antwort (verrät nichts); ungebundene Einladungslinks gelten weiter", async () => {
   const unknown = await call("POST", "/api/login", { body: { email: "niemand@example.com" }, raw: true, nonce: null });
   assert.equal(unknown.status, 202);
