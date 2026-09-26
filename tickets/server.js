@@ -1085,6 +1085,10 @@ function createApp() {
     // Commit der laufenden Transaktion, nie blockierend.
     if ((status === "geloest" || status === "geschlossen") && actor && row.source === ALERTS.TICKET_SOURCE) {
       setImmediate(() => {
+        // Lief setStatus in einer Transaktion, die zurückgerollt wurde, steht der alte Status noch
+        // in der Datenbank: dann nichts melden.
+        const now = db.prepare("SELECT status FROM tickets WHERE id = ?").get(row.id);
+        if (!now || now.status !== status) return;
         alertIntake.closeSourceAlerts(row, status, actor, {
           baseUrl: process.env.DOKU_URL || "http://doku:3000", secret: process.env.TICKETS_ALERTS_SECRET || "",
         }).catch(() => {});

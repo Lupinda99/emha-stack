@@ -320,12 +320,14 @@ aufgesetzt wird).
 
 > [!warnung] **Totmannschalter.** Fällt unser Server später aus oder ändert sich seine Adresse,
 > erreicht uns ein isoliertes Gerät nicht mehr. Damit es nicht für immer ausgesperrt bleibt, prüft
-> es alle 15 Minuten selbst, ob unser Server erreichbar ist. Ist er es länger als die eingestellte
-> Zeit nicht (Vorgabe 24 Stunden, im Vorfall-Dialog unter „Totmannschalter“ änderbar, 0 schaltet
-> ihn ab), hebt das Gerät die Isolierung selbst auf. Schneller geht es mit dem **Rücknahme-Skript**
-> (Link im Vorfall-Dialog und in der Vorfall-Ansicht, Recht „Vorfall-Modus“): auf einen USB-Stick
-> laden und am Gerät als Administrator ausführen. Hat der Totmannschalter schon aufgehoben, zeigt der
-> Vorfall das erst, wenn du dort „Isolierung aufheben“ wählst („war nicht isoliert“).
+> es im laufenden Betrieb alle 15 Minuten, ob unser Server erreichbar ist. Schlägt das so lange in
+> Folge fehl wie eingestellt (Vorgabe 24 Stunden, im Vorfall-Dialog unter „Totmannschalter“ änderbar,
+> 0 schaltet ihn ab), hebt das Gerät die Isolierung selbst auf. Zeit, in der das Gerät aus war oder
+> schlief, zählt nicht — ein Gerät, das übers Wochenende aus war, bleibt nach dem Einschalten
+> isoliert. Schneller geht es mit dem **Rücknahme-Skript** (Link im Vorfall-Dialog und in der
+> Vorfall-Ansicht, Recht „Vorfall-Modus“): auf einen USB-Stick laden und am Gerät als Administrator
+> ausführen. Ob der Totmannschalter schon aufgehoben hat, zeigt **„Stand vor Ort prüfen“** im
+> Vorfall; meldet sich das Gerät nach längerer Stille zurück, prüft doku das von selbst.
 
 > [!hinweis] Ein gezogener Notaus hält die Befehle eines Vorfalls nicht auf: Isolieren, Aufheben
 > und Beweise werden als Ausnahme trotzdem zugestellt (der Dialog sagt es dazu).

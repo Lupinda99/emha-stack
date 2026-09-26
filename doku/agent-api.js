@@ -267,7 +267,7 @@ function normIdentity(value) {
     .toUpperCase();
 }
 
-function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo }) {
+function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo, onAgentLocked = null }) {
   // SHA-256 der bereitliegenden MSI, nach mtime gecacht — der Heartbeat kommt 3000-mal pro Minute.
   const nodeFs = require("fs");
   let msiDigest = { mtime: 0, sha256: "", size: 0 };
@@ -1171,6 +1171,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         [version, state, b.serviceMode === true, agent.id]
       );
       metrics.inc("agent_heartbeats_total");
+      // Re-Audit R1: zurück nach Stille, Gerät laut Vorfall isoliert → Stand vor Ort prüfen lassen
+      // (Totmannschalter). Im Hintergrund, der Heartbeat wartet nicht.
+      require("./incident-routes").verifyAfterSilence(pool, agent, agent.last_heartbeat_at, { logAudit }).catch(() => {});
       // Kap. 73: der erste Heartbeat im Dienstmodus ist der Moment, in dem ein Agent Befehle
       // annehmen kann — genau dann laufen die Onboarding-Jobs seines Kunden, einmal. Nur für
       // AKTIVE Agenten (P0-5): ein Agent, der auf Freigabe wartet (oder in Quarantäne steht),
@@ -1414,6 +1417,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     heartbeatBody,
     requireAgent(async (req, res, agent) => {
       await pool.query(`UPDATE rmm_agents SET status = 'disabled' WHERE id = $1`, [agent.id]);
+      // Fernsteuerungs-Rechte des abgemeldeten Agenten entziehen (server.js, im Hintergrund).
+      if (onAgentLocked) onAgentLocked([agent.id], "abgemeldet");
       // Wartendes wird abgebrochen (wie beim Widerruf in server.js). Ein Befehl, der schon LÄUFT,
       // wird 'expired' und nicht 'cancelled': running → cancelled meldet seit 2.7 nur der Agent
       // selbst, nachdem er den Prozessbaum beendet hat (CANCEL_COMMAND) — was auf einem Rechner

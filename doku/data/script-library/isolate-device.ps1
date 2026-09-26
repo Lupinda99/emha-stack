@@ -10,7 +10,7 @@
     Ablauf mit $Apply = $true:
       1. Vorab pruefen: Firewall-Dienst laeuft, lokale Regeln wirken (keine GPO-Sperre), Server-
          Adressen aufloesbar und jetzt erreichbar. Scheitert etwas, wird NICHTS geaendert.
-      2. Vorzustand sichern (C:\ProgramData\emha\isolation\state.json): Firewall-Profile,
+      2. Vorzustand sichern (state.json im Zustandsordner, siehe unten): Firewall-Profile,
          Serverdienst (Freigaben), hosts-Datei.
       3. Server-Namen in der hosts-Datei festnageln (DNS ist danach gesperrt).
       4. Sperrregeln (Gruppe "emha-Isolierung"): alles ausser den erlaubten Adressen, IPv6 ganz,
@@ -20,12 +20,20 @@
       6. Selbsttest: TCP-Verbindung zu mindestens einer Server-Adresse (Port $TestPort). Klappt
          das nicht, wird sofort alles zurueckgenommen (Exit 2) - der Agent sperrt sich nie aus.
       7. Totmannschalter ($DeadmanHours, Vorgabe 24, 0 = aus): geplante Aufgabe
-         "emha-Isolierung-Totmann" (SYSTEM, alle 15 Minuten und beim Start). Sie prueft, ob eine
-         Server-Adresse auf Port $TestPort erreichbar ist, und merkt sich den letzten Kontakt.
-         War der Server $DeadmanHours Stunden lang NICHT erreichbar (Serverausfall, neue
-         Server-Adresse, Proxy), hebt sie die Isolierung selbst auf - so bleibt ein Geraet nie
-         dauerhaft ausgesperrt. Protokoll: C:\ProgramData\emha\isolation\deadman.log.
+         "emha-Isolierung-Totmann" (SYSTEM, alle 15 Minuten und beim Start). Der Waechter steht
+         als -EncodedCommand IN der Aufgabe (keine Skriptdatei, die jemand austauschen koennte).
+         Er zaehlt nur Pruefungen im laufenden Betrieb: jede 15-Minuten-Pruefung, bei der keine
+         Server-Adresse erreichbar ist, zaehlt eins; Erfolg setzt auf null. Nach dem Start, nach
+         dem Aufwachen und nach Zeitspruengen wird nicht gezaehlt (erst die naechste regulaere
+         Pruefung), die Wanduhr spielt keine Rolle - ein Geraet, das drei Tage aus war, bleibt
+         isoliert. Erst nach DeadmanHours*4 Fehlschlaegen in Folge hebt er die Isolierung auf.
          Scheitert nur das Einrichten der Aufgabe, bleibt das Geraet isoliert (Exit 1, Hinweis).
+
+    Zustandsordner: %SystemRoot%\System32\config\systemprofile\AppData\Local\emha\isolation
+    (Profil des Kontos SYSTEM), eigene geschuetzte Rechte (nur SYSTEM und Administratoren,
+    keine Vererbung), Eigentuemer wird geprueft. Ein vorhandener Ordner mit anderem Eigentuemer
+    oder weiteren Rechten wird beiseitegeschoben und neu angelegt. Werte aus state.json werden
+    vor jeder Verwendung geprueft (nur bekannte Profile, Starttypen und echte abhaengige Dienste).
 
     Ohne $Apply: nur pruefen und melden, was geschehen wuerde.
     Ruecknahme: Bibliotheksskript "unisolate-device" (liest state.json, entfernt auch den
@@ -61,82 +69,97 @@ if ($null -ne $DeadmanHours -and [string]$DeadmanHours -ne '') {
 }
 
 $GroupName = 'emha-Isolierung'
-$StateDir = Join-Path $env:ProgramData 'emha\isolation'
+# Im Profil von SYSTEM, nicht unter ProgramData: dort darf jeder Benutzer Ordner anlegen.
+$StateDir = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\emha\isolation'
 $StateFile = Join-Path $StateDir 'state.json'
 $HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $MarkBegin = '# emha-isolation BEGIN'
 $MarkEnd = '# emha-isolation END'
 $DeadmanTask = 'emha-Isolierung-Totmann'
-$DeadmanFile = Join-Path $StateDir 'deadman.ps1'
-$ContactFile = Join-Path $StateDir 'last-contact.txt'
+$TrustedSids = @('S-1-5-18', 'S-1-5-32-544')
 
-# Waechter-Skript der geplanten Aufgabe (eigenstaendig: laeuft ohne Agent und ohne Server).
-# Liest state.json (serverIps, deadman.hours, deadman.testPort). Server erreichbar -> letzten
-# Kontakt merken. Laenger als deadman.hours kein Kontakt -> Isolierung aufheben wie
-# unisolate-device, Zustand als state-deadman-<Zeit>.json aufbewahren, Aufgabe entfernen.
+# Waechter der geplanten Aufgabe. Eigenstaendig (laeuft ohne Agent und ohne Server), wird als
+# -EncodedCommand in die Aufgabe geschrieben. Zaehlt Fehlschlaege nur im laufenden Betrieb
+# (TickCount seit dem Start, keine Wanduhr), prueft den Zustandsordner und die Werte aus state.json.
 $DeadmanScript = @'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$StateDir = Join-Path $env:ProgramData 'emha\isolation'
-$StateFile = Join-Path $StateDir 'state.json'
-$ContactFile = Join-Path $StateDir 'last-contact.txt'
-$LogFile = Join-Path $StateDir 'deadman.log'
-$HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
-$TaskName = 'emha-Isolierung-Totmann'
-function Write-Log([string]$Message) { Add-Content -Path $LogFile -Value ('{0} {1}' -f (Get-Date).ToString('o'), $Message) -Encoding UTF8 }
-function Remove-Self {
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -Path $ContactFile -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue
+$Dir = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\emha\isolation'
+$Task = 'emha-Isolierung-Totmann'
+$Trusted = @('S-1-5-18', 'S-1-5-32-544')
+$Every = 15; $Settle = 15; $GapMinutes = 40
+function Write-Log([string]$M) { try { Add-Content -LiteralPath (Join-Path $Dir 'deadman.log') -Value ('{0} {1}' -f (Get-Date).ToString('o'), $M) -Encoding UTF8 } catch { } }
+function Stop-Task { Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue }
+function Get-Sid($Name) { try { return ([System.Security.Principal.NTAccount]$Name).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return [string]$Name } }
+function Test-SecureDir([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or -not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $acl = Get-Acl -LiteralPath $Path
+    if (-not $acl.AreAccessRulesProtected -or $Trusted -notcontains (Get-Sid $acl.Owner)) { return $false }
+    foreach ($r in $acl.Access) { if ([string]$r.AccessControlType -eq 'Allow' -and $Trusted -notcontains (Get-Sid ([string]$r.IdentityReference))) { return $false } }
+    foreach ($f in @(Get-ChildItem -LiteralPath $Path -Force)) {
+        if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($Trusted -notcontains (Get-Sid (Get-Acl -LiteralPath $f.FullName).Owner)) { return $false }
+    }
+    return $true
 }
-function ConvertTo-EmhaDate($Value) {
-    if ($Value -is [datetime]) { return $Value }
-    return [datetime]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
-}
-function Test-TcpReachable([string]$Ip, [int]$Port) {
-    $client = New-Object System.Net.Sockets.TcpClient
-    try { $task = $client.ConnectAsync($Ip, $Port); if (-not $task.Wait(5000)) { return $false }; return $client.Connected }
-    catch { return $false } finally { $client.Dispose() }
+function Test-Tcp([string]$Ip, [int]$Port) {
+    $c = New-Object System.Net.Sockets.TcpClient
+    try { $t = $c.ConnectAsync($Ip, $Port); if (-not $t.Wait(5000)) { return $false }; return $c.Connected } catch { return $false } finally { $c.Dispose() }
 }
 try {
-    if (-not (Test-Path $StateFile)) { Write-Log 'Kein Isolierungszustand mehr - Totmannschalter entfernt sich.'; Remove-Self; exit 0 }
-    $state = Get-Content -Path $StateFile -Raw | ConvertFrom-Json
-    $hours = 0
-    if ($state.deadman) { $hours = [int]$state.deadman.hours }
-    if ($hours -le 0) { Write-Log 'Totmannschalter ist aus - Aufgabe entfernt.'; Remove-Self; exit 0 }
-    $port = 443
-    if ($state.deadman.testPort) { $port = [int]$state.deadman.testPort }
-    $now = Get-Date
-    foreach ($ip in @($state.serverIps)) {
-        if ($ip -and (Test-TcpReachable ([string]$ip) $port)) { Set-Content -Path $ContactFile -Value $now.ToString('o') -Encoding ASCII; exit 0 }
-    }
-    $last = ConvertTo-EmhaDate $state.isolatedAt
-    if (Test-Path $ContactFile) { $last = ConvertTo-EmhaDate ((Get-Content -Path $ContactFile -Raw).Trim()) }
-    $silent = ($now - $last).TotalHours
-    if ($silent -lt $hours) { exit 0 }
+    $stateFile = Join-Path $Dir 'state.json'
+    if (-not (Test-Path -LiteralPath $stateFile)) { Stop-Task; exit 0 }
+    if (-not (Test-SecureDir $Dir)) { Write-Log 'Zustandsordner nicht vertrauenswuerdig (Eigentuemer/Rechte) - nichts getan.'; exit 2 }
+    $s = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    $hours = 0; if ($s.deadman -and ([string]$s.deadman.hours -match '^\d{1,3}$')) { $hours = [int]$s.deadman.hours }
+    if ($hours -le 0 -or $hours -gt 168) { Write-Log 'Totmannschalter aus - Aufgabe entfernt.'; Stop-Task; exit 0 }
+    $port = 443; if ([string]$s.deadman.testPort -match '^\d{1,5}$' -and [int]$s.deadman.testPort -ge 1 -and [int]$s.deadman.testPort -le 65535) { $port = [int]$s.deadman.testPort }
+    $ips = @($s.serverIps | Where-Object { [string]$_ -match '^\d{1,3}(\.\d{1,3}){3}$' })
+    # Zeit seit dem Start (ms, laeuft im Energiesparmodus weiter) statt Wanduhr.
+    $tick = [int64][Environment]::TickCount; if ($tick -lt 0) { $tick += 4294967296 }
+    if ($tick -lt $Settle * 60000) { exit 0 }
+    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHHmm')
+    $wf = Join-Path $Dir 'watch.json'
+    $w = @{ fails = 0; lastTick = -1; boot = '' }
+    if (Test-Path -LiteralPath $wf) { try { $j = Get-Content -LiteralPath $wf -Raw | ConvertFrom-Json; $w = @{ fails = [int]$j.fails; lastTick = [int64]$j.lastTick; boot = [string]$j.boot } } catch { } }
+    $delta = if ($w.lastTick -lt 0) { [int64]::MaxValue } else { ($tick - $w.lastTick + 4294967296) % 4294967296 }
+    $gap = ($w.boot -ne $boot) -or ($delta -gt $GapMinutes * 60000)
+    $w.lastTick = $tick; $w.boot = $boot
+    $save = { $w | ConvertTo-Json | Set-Content -LiteralPath $wf -Encoding UTF8 }
+    # Neustart, Aufwachen, verpasste Laeufe, Zeitsprung: diese Pruefung zaehlt nicht.
+    if ($gap) { & $save; exit 0 }
+    foreach ($ip in $ips) { if (Test-Tcp $ip $port) { $w.fails = 0; & $save; exit 0 } }
+    $w.fails = [int]$w.fails + 1; & $save
+    $limit = [int][math]::Ceiling($hours * 60 / $Every)
+    if ($w.fails -lt $limit) { exit 0 }
 
     Get-NetFirewallRule -Group 'emha-Isolierung' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-    if (Test-Path $HostsFile) {
-        $out = New-Object System.Collections.Generic.List[string]
-        $skip = $false
-        foreach ($l in @(Get-Content -Path $HostsFile -Encoding ASCII)) {
+    $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+    if (Test-Path -LiteralPath $hosts) {
+        $out = New-Object System.Collections.Generic.List[string]; $skip = $false
+        foreach ($l in @(Get-Content -LiteralPath $hosts -Encoding ASCII)) {
             if ($l -eq '# emha-isolation BEGIN') { $skip = $true; continue }
             if ($l -eq '# emha-isolation END') { $skip = $false; continue }
             if (-not $skip) { $out.Add($l) }
         }
-        Set-Content -Path $HostsFile -Value $out.ToArray() -Encoding ASCII
+        Set-Content -LiteralPath $hosts -Value $out.ToArray() -Encoding ASCII
     }
-    foreach ($p in @($state.profiles)) { if (-not $p.enabled) { Set-NetFirewallProfile -Profile $p.name -Enabled False -ErrorAction SilentlyContinue } }
-    if ($state.lanman -and $state.lanman.stopped) {
-        Set-Service -Name LanmanServer -StartupType $state.lanman.startType -ErrorAction SilentlyContinue
-        if ($state.lanman.status -eq 'Running') {
+    foreach ($p in @($s.profiles)) { if (@('Domain', 'Private', 'Public') -contains [string]$p.name -and $p.enabled -eq $false) { Set-NetFirewallProfile -Profile ([string]$p.name) -Enabled False -ErrorAction SilentlyContinue } }
+    if ($s.lanman -and $s.lanman.stopped -eq $true -and @('Automatic', 'Manual', 'Disabled') -contains [string]$s.lanman.startType) {
+        Set-Service -Name LanmanServer -StartupType ([string]$s.lanman.startType) -ErrorAction SilentlyContinue
+        if ([string]$s.lanman.status -eq 'Running') {
             Start-Service -Name LanmanServer -ErrorAction SilentlyContinue
-            foreach ($d in @($state.lanman.dependents)) { if ($d) { Start-Service -Name $d -ErrorAction SilentlyContinue } }
+            $deps = @(Get-Service -Name LanmanServer -DependentServices -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+            foreach ($d in @($s.lanman.dependents)) { if ($deps -contains [string]$d) { Start-Service -Name ([string]$d) -ErrorAction SilentlyContinue } }
         }
     }
-    Move-Item -Path $StateFile -Destination (Join-Path $StateDir ('state-deadman-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))) -Force
-    Write-Log ('Isolierung automatisch aufgehoben: Server seit {0:N1} h nicht erreichbar (Grenze {1} h).' -f $silent, $hours)
-    Remove-Self
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    Move-Item -LiteralPath $stateFile -Destination (Join-Path $Dir "state-deadman-$stamp.json") -Force
+    @{ releasedAt = (Get-Date).ToString('o'); failedChecks = $w.fails; hours = $hours } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Dir 'deadman-released.json') -Encoding UTF8
+    Remove-Item -LiteralPath $wf -Force -ErrorAction SilentlyContinue
+    Write-Log ("Isolierung automatisch aufgehoben: {0} Pruefungen in Folge ohne Server-Kontakt (Grenze {1} h)." -f $w.fails, $hours)
+    Stop-Task
     exit 0
 } catch {
     Write-Log "Fehler: $($_.Exception.Message)"
@@ -144,22 +167,50 @@ try {
 }
 '@
 
-function Remove-Deadman {
-    Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue
-    Remove-Item -Path $DeadmanFile, $ContactFile -Force -ErrorAction SilentlyContinue
+function Get-Sid($Name) { try { return ([System.Security.Principal.NTAccount]$Name).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return [string]$Name } }
+# Nur SYSTEM/Administratoren als Eigentuemer und in den Rechten, keine Vererbung, keine
+# Umleitungen (Junction/Symlink), jede enthaltene Datei gehoert SYSTEM oder Administratoren.
+function Test-SecureDir([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or -not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $acl = Get-Acl -LiteralPath $Path
+    if (-not $acl.AreAccessRulesProtected -or $TrustedSids -notcontains (Get-Sid $acl.Owner)) { return $false }
+    foreach ($r in $acl.Access) { if ([string]$r.AccessControlType -eq 'Allow' -and $TrustedSids -notcontains (Get-Sid ([string]$r.IdentityReference))) { return $false } }
+    foreach ($f in @(Get-ChildItem -LiteralPath $Path -Force)) {
+        if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($TrustedSids -notcontains (Get-Sid (Get-Acl -LiteralPath $f.FullName).Owner)) { return $false }
+    }
+    return $true
 }
-# Aufgabe anlegen (bzw. ersetzen). Wirft bei Fehler; der Aufrufer meldet dann Exit 1.
-function Register-Deadman {
-    Set-Content -Path $DeadmanFile -Value $DeadmanScript -Encoding UTF8
-    Set-Content -Path $ContactFile -Value (Get-Date).ToString('o') -Encoding ASCII
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$DeadmanFile`""
-    $every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
-    $boot = New-ScheduledTaskTrigger -AtStartup
-    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
-    Register-ScheduledTask -TaskName $DeadmanTask -Action $action -Trigger @($every, $boot) -Principal $principal -Settings $settings -Force `
-        -Description 'emha: hebt die Vorfall-Isolierung auf, wenn der RMM-Server laenger nicht erreichbar war (Totmannschalter).' | Out-Null
-    if (-not (Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue)) { throw 'Aufgabe nach dem Anlegen nicht auffindbar.' }
+# Zustandsordner sicher bereitstellen. Ein fremder Ordner wird beiseitegeschoben (umbenannt, nie
+# rekursiv geloescht - eine Junction wuerde sonst ihr Ziel mitnehmen) und neu angelegt.
+function Initialize-SecureDir([string]$Path) {
+    if ((Test-Path -LiteralPath $Path) -and -not (Test-SecureDir $Path)) {
+        Rename-Item -LiteralPath $Path -NewName ('isolation.untrusted-{0}' -f (Get-Date -Format 'yyyyMMddHHmmss')) -Force
+    }
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Path $Path -Force | Out-Null }
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in $TrustedSids) {
+        $id = New-Object System.Security.Principal.SecurityIdentifier($sid)
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    }
+    $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+    Set-Acl -LiteralPath $Path -AclObject $acl
+    if (-not (Test-SecureDir $Path)) { throw 'Zustandsordner laesst sich nicht absichern.' }
+}
+# Vorzustand nur aus dem gesicherten Ordner und nur mit gueltigen Werten.
+function Read-ValidState {
+    if (-not (Test-Path -LiteralPath $StateFile) -or -not (Test-SecureDir $StateDir)) { return $null }
+    $raw = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json
+    $profilesOk = @($raw.profiles | Where-Object { @('Domain', 'Private', 'Public') -contains [string]$_.name } | ForEach-Object { @{ name = [string]$_.name; enabled = ($_.enabled -eq $true) } })
+    $lan = $null
+    if ($raw.lanman -and @('Automatic', 'Manual', 'Disabled') -contains [string]$raw.lanman.startType) {
+        $deps = @(Get-Service -Name LanmanServer -DependentServices -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        $lan = @{ status = [string]$raw.lanman.status; startType = [string]$raw.lanman.startType; stopped = ($raw.lanman.stopped -eq $true)
+                  dependents = @($raw.lanman.dependents | Where-Object { $deps -contains [string]$_ } | ForEach-Object { [string]$_ }) }
+    }
+    return @{ profiles = $profilesOk; lanman = $lan }
 }
 
 function ConvertTo-IpNumber([string]$Ip) {
@@ -204,24 +255,44 @@ function Remove-HostsBlock {
     }
     Set-Content -Path $HostsFile -Value $out.ToArray() -Encoding ASCII
 }
+function Remove-Deadman {
+    Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $StateDir 'watch.json') -Force -ErrorAction SilentlyContinue
+}
+# Aufgabe anlegen (bzw. ersetzen). Der Waechter steht als -EncodedCommand in der Aufgabe selbst
+# (Aufgabendefinitionen darf nur ein Administrator aendern). Wirft bei Fehler.
+function Register-Deadman {
+    Remove-Item -LiteralPath (Join-Path $StateDir 'watch.json'), (Join-Path $StateDir 'deadman-released.json') -Force -ErrorAction SilentlyContinue
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($DeadmanScript))
+    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
+        -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $encoded"
+    $every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
+    $boot = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName $DeadmanTask -Action $action -Trigger @($every, $boot) -Principal $principal -Settings $settings -Force `
+        -Description 'emha: hebt die Vorfall-Isolierung auf, wenn der RMM-Server laengere Zeit im laufenden Betrieb nicht erreichbar war (Totmannschalter).' | Out-Null
+    if (-not (Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue)) { throw 'Aufgabe nach dem Anlegen nicht auffindbar.' }
+}
 function Undo-Isolation($State) {
     Get-NetFirewallRule -Group $GroupName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
     Remove-HostsBlock
     if ($State) {
         foreach ($p in $State.profiles) {
-            if (-not $p.enabled) { Set-NetFirewallProfile -Profile $p.name -Enabled False -ErrorAction SilentlyContinue }
+            if (-not $p.enabled -and @('Domain', 'Private', 'Public') -contains [string]$p.name) { Set-NetFirewallProfile -Profile $p.name -Enabled False -ErrorAction SilentlyContinue }
         }
-        if ($State.lanman -and $State.lanman.stopped) {
+        if ($State.lanman -and $State.lanman.stopped -and @('Automatic', 'Manual', 'Disabled') -contains [string]$State.lanman.startType) {
             Set-Service -Name LanmanServer -StartupType $State.lanman.startType -ErrorAction SilentlyContinue
             if ($State.lanman.status -eq 'Running') {
                 Start-Service -Name LanmanServer -ErrorAction SilentlyContinue
                 # Mit LanmanServer angehaltene abhaengige Dienste (z. B. Netlogon, DFS) wieder starten.
-                foreach ($d in @($State.lanman.dependents)) { if ($d) { Start-Service -Name $d -ErrorAction SilentlyContinue } }
+                $known = @(Get-Service -Name LanmanServer -DependentServices -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+                foreach ($d in @($State.lanman.dependents)) { if ($d -and $known -contains [string]$d) { Start-Service -Name $d -ErrorAction SilentlyContinue } }
             }
         }
     }
     Remove-Deadman
-    Remove-Item -Path $StateFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
 }
 
 $state = $null
@@ -269,7 +340,7 @@ try {
     $lanman = Get-Service -Name LanmanServer -ErrorAction SilentlyContinue
     $shares = @(Get-CimInstance Win32_Share -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 0 } | ForEach-Object { $_.Name })
     $lines.Add("  Freigaben: $(if ($shares.Count) { $shares -join ', ' } else { 'keine' })$(if ($StopShares) { ' -> werden gestoppt' } else { ' -> bleiben' })")
-    $lines.Add("  Totmannschalter: $(if ($DeadmanHoursNumber -gt 0) { "Ruecknahme nach $DeadmanHoursNumber h ohne Server-Kontakt" } else { 'aus' })")
+    $lines.Add("  Totmannschalter: $(if ($DeadmanHoursNumber -gt 0) { "Ruecknahme nach $DeadmanHoursNumber h ohne Server-Kontakt im laufenden Betrieb" } else { 'aus' })")
 
     if ($problems.Count -gt 0) {
         Write-Output "ERGEBNIS: NICHT isoliert - Voraussetzung fehlt: $($problems[0])"
@@ -288,14 +359,13 @@ try {
     }
 
     # --- 2. Vorzustand sichern ----------------------------------------------------------------
-    New-Item -ItemType Directory -Path $StateDir -Force | Out-Null
-    $prev = $null
-    if (Test-Path $StateFile) { $prev = Get-Content -Path $StateFile -Raw | ConvertFrom-Json }
+    $prev = Read-ValidState
+    Initialize-SecureDir $StateDir
     $state = @{
-        version = 2; isolatedAt = (Get-Date).ToString('o'); allowHosts = $names; serverIps = $serverIps
+        version = 3; isolatedAt = (Get-Date).ToString('o'); allowHosts = $names; serverIps = $serverIps
         deadman = @{ hours = $DeadmanHoursNumber; testPort = $TestPortNumber }
         # Bei erneutem Isolieren den URSPRUENGLICHEN Zustand behalten, nicht den schon isolierten.
-        profiles = if ($prev) { $prev.profiles } else { $profiles }
+        profiles = if ($prev -and $prev.profiles.Count) { $prev.profiles } else { $profiles }
         lanman = if ($prev -and $prev.lanman) { $prev.lanman } elseif ($lanman) { @{ status = [string]$lanman.Status; startType = [string]$lanman.StartType; stopped = $false; dependents = @() } } else { $null }
     }
     $state | ConvertTo-Json -Depth 5 | Set-Content -Path $StateFile -Encoding UTF8
@@ -376,7 +446,7 @@ try {
     $deadmanNote = $null
     $deadmanFail = $null
     if ($DeadmanHoursNumber -gt 0) {
-        try { Register-Deadman; $deadmanNote = "Totmannschalter: Ruecknahme nach $DeadmanHoursNumber h ohne Server-Kontakt (Aufgabe $DeadmanTask)" }
+        try { Register-Deadman; $deadmanNote = "Totmannschalter: Ruecknahme nach $DeadmanHoursNumber h ohne Server-Kontakt im laufenden Betrieb (Aufgabe $DeadmanTask)" }
         catch { $deadmanNote = $null; $deadmanFail = $_.Exception.Message }
     } else {
         Remove-Deadman

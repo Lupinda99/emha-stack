@@ -39,7 +39,7 @@ function emergencyUrl(centralId) {
   return domain && centralId ? `https://emergency.${domain}/?customer=${encodeURIComponent(centralId)}` : "";
 }
 
-function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemote = null }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
   async function deviceWithAgent(deviceId) {
@@ -330,6 +330,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     await incidents.addEvent(pool, inc.id, { kind: "opened", title: `Vorfall geöffnet: ${incidents.KINDS[o.kind]}`, detail: o.summary, actor: currentUser(req) });
     await incidents.addEvent(pool, inc.id, { kind: "automation", title: "Automatik für das Gerät angehalten", detail: "Jobs, Patch-Installationen, Prüfskripte, automatische Behebung und Neustart-Fristen reihen nichts mehr ein und werden nicht mehr zugestellt.", actor: currentUser(req) });
     await cancelAutomation(inc, x.device.id);
+    // Review (S5): laufende Fernsteuerungs-Rechte am Gerät entziehen — eine neue Sitzung braucht ab
+    // jetzt rmm.incident (remote-routes.js sessionRefusal). Im Hintergrund.
+    if (revokeRemote) revokeRemote(x.device.id, currentUser(req));
     await logAudit(pool, { customerId: x.device.customer_id, entityType: "rmm_incidents", entityName: x.device.name, action: "incident-opened",
       deviceId: x.device.id, agentId: x.agent ? x.agent.id : undefined, actor: currentUser(req),
       detail: `Vorfall #${inc.id}: ${incidents.KINDS[o.kind]}${o.isolate ? ", isolieren" : ""}${o.snapshot ? ", Beweise sichern" : ""}${o.ticket ? ", Ticket" : ""}${o.summary ? ` — ${o.summary.slice(0, 300)}` : ""}` });
@@ -400,6 +403,19 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     res.json({ ok: true });
   });
 
+  // Stand am Gerät lesen (unisolate-device ohne Apply, ändert nichts). Hat der Totmannschalter die
+  // Isolierung aufgehoben, führt das Ergebnis Zeitleiste und Stand nach (Re-Audit R1).
+  app.post("/api/rmm/incidents/:id/verify", async (req, res) => {
+    const inc = await openIncidentFor(req, res);
+    if (!inc) return;
+    const agent = await agentOf(inc);
+    const caps = await capabilities(agent);
+    if (!caps.scripts) return res.status(409).json({ error: caps.reason });
+    const out = await runLibrary(inc, agent, "verify", "unisolate-device", { Apply: false }, req);
+    if (out.error) return res.status(409).json({ error: out.error });
+    res.json({ ok: true });
+  });
+
   app.post("/api/rmm/incidents/:id/evidence", async (req, res) => {
     const inc = await openIncidentFor(req, res);
     if (!inc) return;
@@ -464,4 +480,41 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   });
 }
 
-module.exports = { register, emergencyUrl };
+// Meldet sich ein Agent nach längerer Stille zurück, während sein Gerät laut Vorfall isoliert ist,
+// kann der Totmannschalter die Isolierung inzwischen aufgehoben haben (Server war nicht erreichbar).
+// Dann einmal den Stand am Gerät lesen lassen (unisolate-device ohne Apply, ändert nichts); das
+// Ergebnis führt Zeitleiste und Stand nach (lib/incidents.js, Rolle verify). Aufruf aus dem
+// Heartbeat (agent-api.js), im Hintergrund, wirft nie.
+const SILENCE_MINUTES = 60;
+async function verifyAfterSilence(pool, agent, previousHeartbeat, { logAudit = null } = {}) {
+  try {
+    if (!agent || !agent.general_device_id || !previousHeartbeat) return null;
+    if (Date.now() - new Date(previousHeartbeat).getTime() < SILENCE_MINUTES * 60000) return null;
+    if (!commandGuard.incidentReachable(agent)) return null;
+    const inc = (await pool.query(
+      `SELECT * FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' AND isolation = 'isolated' LIMIT 1`, [agent.general_device_id])).rows[0];
+    if (!inc) return null;
+    const pending = (await pool.query(
+      `SELECT 1 FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
+        WHERE e.incident_id = $1 AND e.role = 'verify' AND c.status IN ('queued', 'delivered', 'running') LIMIT 1`, [inc.id])).rows.length > 0;
+    if (pending) return null;
+    const v = await ensureLibraryVersion(pool, "unisolate-device", { actor: "system", logAudit });
+    if (v.error) return null;
+    const out = await commandQueue.enqueue(pool, {
+      agent, type: "RUN_SCRIPT", params: { versionId: v.versionId, sha256: v.sha256, args: { Apply: false } },
+      createdBy: "Vorfall (nach Stille)", source: "incident", scriptVersionId: v.versionId, logAudit,
+      auditDetail: `Vorfall #${inc.id}: Stand der Isolierung vor Ort prüfen (Agent meldet sich nach Stille zurück)`,
+    });
+    await incidents.addEvent(pool, inc.id, {
+      kind: "command", role: "verify", title: incidents.COMMAND_ROLES.verify,
+      detail: out.error ? `Nicht beauftragt: ${out.error}` : "Agent meldet sich nach Stille zurück — der Totmannschalter könnte aufgehoben haben.",
+      commandId: out.error ? null : out.id, status: out.error ? "failed" : "queued", actor: "system",
+    });
+    return out;
+  } catch (err) {
+    console.error("Vorfall-Prüfung nach Stille:", err.message);
+    return null;
+  }
+}
+
+module.exports = { register, emergencyUrl, verifyAfterSilence, SILENCE_MINUTES };

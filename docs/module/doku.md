@@ -511,18 +511,30 @@ Umgebungsvariablen, kein neues Recht.
   (`rmm_feature_flags` scope `device`; bei beiden Geräten gewinnt AUS, damit ein Notaus nie
   verschwindet) wandern mit. Zwei offene Vorfälle = 409 vor dem ersten Schreibschritt.
   Fernsteuerungs-Rechte hängen am Agenten und wandern mit ihm.
-- **Totmannschalter** (`isolate-device` v2, Parameter `DeadmanHours`, Vorgabe 24, 0 = aus, höchstens
-  168; Dialogfeld „Totmannschalter“, `POST /api/rmm/incidents` und `/isolate` nehmen
-  `deadmanHours`): nach erfolgreichem Selbsttest legt das Skript die geplante Aufgabe
-  `emha-Isolierung-Totmann` an (SYSTEM, alle 15 min und beim Start). Sie prüft per TCP, ob eine
-  Server-Adresse aus `state.json` erreichbar ist, und merkt sich den letzten Kontakt
-  (`last-contact.txt`). War der Server länger als `DeadmanHours` nicht erreichbar, hebt sie die
-  Isolierung auf wie unisolate-device, bewahrt den Zustand als `state-deadman-<Zeit>.json` auf,
-  schreibt `deadman.log` und entfernt sich. Scheitert nur das Anlegen der Aufgabe: Exit 1 (Warnung,
-  Gerät bleibt isoliert; `isolationAfter` wertet `warning` als isoliert). `unisolate-device` v2
-  entfernt die Aufgabe mit und nennt den letzten Eintrag des Schalters, falls der schon aufgehoben
-  hat (dann „nicht isoliert“, Exit 1 → Stand „aufgehoben“). Das Rücknahme-Skript zum Herunterladen
-  ist dieselbe Datei.
+- **Totmannschalter** (`isolate-device`/`unisolate-device` v3, Parameter `DeadmanHours`, Vorgabe 24,
+  0 = aus, höchstens 168; Dialogfeld „Totmannschalter“, `POST /api/rmm/incidents` und `/isolate`
+  nehmen `deadmanHours`): nach erfolgreichem Selbsttest legt das Skript die geplante Aufgabe
+  `emha-Isolierung-Totmann` an (SYSTEM, alle 15 min und beim Start). Der Wächter steht als
+  `-EncodedCommand` in der Aufgabe selbst (keine Skriptdatei). Zustand liegt im Profil von SYSTEM
+  (`%SystemRoot%\System32\config\systemprofile\AppData\Local\emha\isolation`), mit eigener
+  geschützter ACL (nur SYSTEM und Administratoren, keine Vererbung); ein fremder Ordner wird
+  beiseitegeschoben (nie rekursiv gelöscht) und neu angelegt; Eigentümer, Rechte und
+  Umleitungen (Junction) prüfen Skript und Wächter vor jeder Verwendung, Werte aus `state.json`
+  werden validiert (nur Domain/Private/Public, bekannte Starttypen, echte abhängige Dienste).
+  Gezählt wird nur im laufenden Betrieb: jede 15-Minuten-Prüfung ohne erreichbare Server-Adresse
+  zählt eins (`watch.json`), Erfolg setzt zurück; nach dem Start (15 min Wartezeit), nach dem
+  Aufwachen, nach verpassten Läufen und Zeitsprüngen (Start-Kennung aus `LastBootUpTime`,
+  Abstand über `TickCount` > 40 min) zählt die Prüfung nicht. Aufgehoben wird erst nach
+  `DeadmanHours × 4` Fehlschlägen in Folge — ein Gerät, das Tage aus war, bleibt isoliert.
+  Danach: Zustand als `state-deadman-<Zeit>.json`, Marker `deadman-released.json`, Eintrag in
+  `deadman.log`, Aufgabe entfernt sich. Scheitert nur das Anlegen der Aufgabe: Exit 1 (Warnung,
+  Gerät bleibt isoliert). `unisolate-device` v3 entfernt die Aufgabe mit; aus dem alten Ordner
+  unter ProgramData (v1/v2) nimmt es nur den Serverdienst zurück, schaltet keine Firewall-Profile ab.
+- **Rückmeldung an den Server**: Knopf „Stand vor Ort prüfen“ im Vorfall
+  (`POST /api/rmm/incidents/:id/verify`, unisolate-device ohne Apply, ändert nichts). Meldet sich ein
+  Agent nach über einer Stunde Stille zurück, während der Vorfall „isoliert“ sagt, beauftragt der
+  Heartbeat dieselbe Prüfung selbst (`incident-routes.js verifyAfterSilence`). Das Ergebnis führt
+  den Stand nach (`isolationAfter`, Rolle `verify`; Zeitleiste „Vom Totmannschalter aufgehoben“).
 
 **Fernsteuerung gekoppelt (S5, N12)** — `remote-routes.js sessionRefusal()` vor jedem Sitzungsstart:
 - Agent außer Betrieb (`revoked`, `disabled`, …) oder wartet auf Freigabe → 409, auch mit rmm.incident.
@@ -536,9 +548,13 @@ Umgebungsvariablen, kein neues Recht.
   liefert `blocked` je Modus; der Reiter Fernsteuerung graut gesperrte Knöpfe aus und nennt die Gründe.
 - Entzug laufender Rechte (`lib/mesh-users.js revokeForLock`, im Hintergrund, Unbestätigtes zieht der
   Aufräumlauf nach): Notaus „alles“ → alle Modi + Bildschirm trennen, „Skripte und Automatik“ →
-  Konsole und Dateien (je Ebene global/Kunde/Standort/Gerät, `PUT /api/rmm/flags`); Quarantäne und
-  Sperren eines Agenten → alle Modi. Grund in `rmm_remote_grants.revoke_reason`: `notaus`,
-  `quarantaene`, `gesperrt`.
+  Konsole und Dateien (je Ebene global/Kunde/Standort/Gerät, `PUT /api/rmm/flags`); Quarantäne,
+  Sperren, Massen-Quarantäne (Token geleakt), Profil widerrufen, Abmeldung durch den Agenten und ein
+  neu geöffneter Vorfall am Gerät → alle Modi. Nach jeder Richtlinienänderung und im Aufräumlauf
+  (alle 5 min) entzieht `remote-routes.js revokeByPolicy`, was die heutige Richtlinie bzw. der
+  Agent-Status nicht mehr erlaubt (Fernsteuerung gesperrt, keine Skripte/kein Live-Terminal, kein
+  voller Dateizugriff, Agent außer Betrieb). Grund in `rmm_remote_grants.revoke_reason`: `notaus`,
+  `quarantaene`, `gesperrt`, `vorfall`, `abgemeldet`, `profil`, `richtlinie`.
 
 **Alarm ↔ Ticket (S4)**
 - **„Zustand unbekannt“ ist keine Erholung** (N8): `rmm-monitor.js` meldet `resolve-unknown` als

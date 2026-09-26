@@ -634,6 +634,16 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **Totmannschalter (Review)**: Wächter jetzt als `-EncodedCommand` in der geplanten Aufgabe statt als
+  Datei, Zustand im geschützten Profil von SYSTEM mit eigener ACL und Prüfung von Eigentümer, Rechten
+  und Werten (vorher konnte ein Benutzer unter ProgramData Dateien unterschieben, die SYSTEM
+  ausführt). Aufgehoben wird nur nach Fehlschlägen im laufenden Betrieb (keine Wanduhr): ein Gerät,
+  das Tage aus war, bleibt nach dem Start isoliert. Der Stand wird vor Ort geprüft (Knopf und
+  automatisch nach Stille) und im Vorfall nachgeführt. Bibliotheksskripte v3.
+- **Fernsteuerung (Review)**: laufende Rechte werden auch beim Öffnen eines Vorfalls, bei verschärfter
+  Richtlinie, Massen-Quarantäne, Profil-Widerruf und Abmeldung durch den Agenten entzogen; der
+  Aufräumlauf gleicht alle 5 Minuten mit Richtlinie und Agent-Status ab. Compliance-Bericht ohne
+  interne Alarme; der Ticket-Rückkanal meldet nur, wenn der neue Status gespeichert ist.
 - **doku/RMM Vorfall**: die Automatikpause wirkte nur beim Anlegen — schon eingereihte Job-Schritte,
   Update-Installationen eines Wartungsfensters und Massen-Neustarts gingen an das isolierte Gerät.
   Jetzt storniert das Öffnen Wartendes, und der Zustellpfad hält Automatik zurück (Re-Audit R1, N3).

@@ -286,6 +286,41 @@ function register(app, {
   });
 }
 
+// Laufende Rechte gegen den heutigen Stand prüfen (Review, S5-Lücken): verschärfte Richtlinie
+// (Fernsteuerung gesperrt, keine Skripte/kein Live-Terminal, kein voller Dateizugriff) und Agenten
+// außer Betrieb oder in Wartestellung. Was nicht mehr erlaubt wäre, wird entzogen. Aufruf nach jeder
+// Richtlinienänderung (policy-routes.js) und im Aufräumlauf (server.js, alle 5 Minuten). Quarantäne,
+// Notaus und Vorfall prüft dieser Lauf NICHT — dort darf jemand mit rmm.incident weiterarbeiten;
+// die entziehen server.js/incident-routes.js beim Umlegen.
+// Rein: welche Modi wären für diesen Agenten mit dieser Richtlinie nicht mehr erlaubt?
+function disallowedModes(agent, values) {
+  if (!["active", "quarantined"].includes(agent.status) || (agent.status === "quarantined" && agent.approval_pending_at)) return [...MODES];
+  if (values.remoteConsent === "disabled") return [...MODES];
+  const out = [];
+  if (!policies.allows(values, "scriptsEnabled") || !policies.allows(values, "terminalEnabled")) out.push("terminal");
+  if (!policies.allows(values, "filesAccess", "full")) out.push("files");
+  return out;
+}
+
+async function revokeByPolicy(pool, mesh, meshUsers, { actor = "Richtlinie" } = {}) {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT a.* FROM rmm_agents a JOIN rmm_remote_grants g ON g.agent_id = a.id
+      WHERE g.revoked_at IS NULL AND g.expires_at > now()`);
+  const out = { requested: 0, revoked: 0, errors: [] };
+  for (const agent of rows) {
+    const eff = await policyStore.effectiveForAgent(pool, agent);
+    const modes = disallowedModes(agent, eff.values);
+    if (!modes.length) continue;
+    const r = await meshUsers.revokeGrants(pool, mesh, {
+      filter: { agentIds: [agent.id], modes }, reason: "richtlinie", actor, endSessions: modes.includes("desktop"),
+    });
+    out.requested += r.requested;
+    out.revoked += r.revoked;
+    out.errors.push(...r.errors);
+  }
+  return out;
+}
+
 // Ergebnis von REMOTE_INSTALL/REMOTE_UNINSTALL übernehmen (Aufruf aus agent-api.js).
 async function ingestResult(pool, agent, command, status, data) {
   if (command.type === "REMOTE_INSTALL" && status === "success") {
@@ -297,4 +332,4 @@ async function ingestResult(pool, agent, command, status, data) {
   }
 }
 
-module.exports = { register, ingestResult, loginToken, groupFor, configured, forwardedPath, sessionRefusal, TOKEN_MINUTES, MODES };
+module.exports = { register, ingestResult, loginToken, groupFor, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, TOKEN_MINUTES, MODES };

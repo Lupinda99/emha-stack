@@ -185,11 +185,13 @@ async function renderRmmIncident(id) {
         <p>${escapeHtml(inc.kindLabel)} bei ${escapeHtml(inc.customer_name)}, geöffnet ${escapeHtml(wlDateTime(inc.opened_at))} von ${escapeHtml(inc.opened_by)}. ${open ? rmmStatusBadge("danger", "offen") : rmmStatusBadge("ok", `abgeschlossen ${wlDateTime(inc.closed_at)}`)}</p></div>
       <div class="cluster">
         ${may && isolated && inc.isolation !== "release-requested" ? `<button type="button" class="btn btn-secondary" data-inc="release">Isolierung aufheben …</button>` : ""}
+        ${may && inc.isolation === "isolated" ? `<button type="button" class="btn btn-ghost" data-inc="verify">Stand vor Ort prüfen</button>` : ""}
         ${may && !isolated ? `<button type="button" class="btn btn-danger" data-inc="isolate">Isolieren …</button>` : ""}
         <button type="button" class="btn btn-ghost" data-inc="refresh">Aktualisieren</button>
       </div>
     </div>
     ${isolated && may ? INC_ROLLBACK_HTML : ""}
+    ${inc.isolation === "isolated" && open ? `<p class="hint" style="margin:var(--space-2) 0 0;"><span aria-hidden="true">!</span> „isoliert“ ist der zuletzt gemeldete Stand. Hat der Totmannschalter die Isolierung inzwischen selbst aufgehoben, erfährt doku das erst mit „Stand vor Ort prüfen“ (liest den Zustand am Gerät, ändert nichts).</p>` : ""}
     <div class="device-file-grid">
       <section class="card" data-fold="vorfall-ueberblick">
         <h2>Überblick</h2>
@@ -242,6 +244,7 @@ async function renderRmmIncident(id) {
   view.querySelectorAll("[data-inc]").forEach((b) => b.addEventListener("click", async () => {
     const act = b.dataset.inc;
     if (act === "refresh") return reload();
+    if (act === "verify") return post("verify", {});
     if (act === "isolate") {
       if (await stackDialog.confirm(`${inc.device_name} jetzt vom Netz trennen? Erreichbar bleiben nur der RMM-Server und die Fernsteuerung.`, { title: "Isolieren", confirmLabel: "Isolieren" })) await post("isolate", {});
     } else if (act === "release") {

@@ -246,4 +246,34 @@ if (!enabled) {
     await assert.rejects(meshUsers.revokeForLock(db.pool, idle, { scope: "nirgends", id: 1 }), /unbekannte Ebene/);
   });
 
+  test("Review S5: verschärfte Richtlinie und Agent außer Betrieb entziehen laufende Rechte (revokeByPolicy)", async () => {
+    const remote = require("./remote-routes");
+    const HANS = { uid: "777777777777bbbb", username: "hans", email: "hans@example.test", name: "Hans" };
+    for (const mode of ["desktop", "terminal", "files"]) {
+      await meshUsers.openGrant(db.pool, fakeMesh(), { identity: HANS, agent: agentB, mode, sessionId: await session(agentB, HANS, mode) });
+    }
+    const live = async () => (await db.pool.query(
+      `SELECT mode FROM rmm_remote_grants WHERE mesh_user = 'user//t-777777777777' AND revoked_at IS NULL ORDER BY mode`)).rows.map((r) => r.mode);
+    // Richtlinie des Kunden: Skripte und Live-Terminal an, Dateizugriff nur lesen.
+    await db.pool.query(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, $2)`,
+      [agentB.customer_id, JSON.stringify({ scriptsEnabled: true, terminalEnabled: true, filesAccess: "read" })]);
+    let r = await remote.revokeByPolicy(db.pool, fakeMesh(), meshUsers);
+    assert.deepEqual(await live(), ["desktop", "terminal"], "Dateien entzogen");
+    assert.ok(r.requested >= 1);
+    // Fernsteuerung für das Gerät gesperrt → alles weg.
+    await db.pool.query(`UPDATE rmm_policies SET settings = $2 WHERE scope = 'customer' AND customer_id = $1`,
+      [agentB.customer_id, JSON.stringify({ scriptsEnabled: true, terminalEnabled: true, filesAccess: "read", remoteConsent: "disabled" })]);
+    r = await remote.revokeByPolicy(db.pool, fakeMesh(), meshUsers);
+    assert.deepEqual(await live(), []);
+    const reasons = (await db.pool.query(`SELECT DISTINCT revoke_reason FROM rmm_remote_grants WHERE mesh_user = 'user//t-777777777777'`)).rows.map((x) => x.revoke_reason);
+    assert.deepEqual(reasons, ["richtlinie"]);
+    await db.pool.query(`DELETE FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1`, [agentB.customer_id]);
+    // Agent außer Betrieb → alle Modi.
+    await meshUsers.openGrant(db.pool, fakeMesh(), { identity: HANS, agent: agentB, mode: "desktop", sessionId: await session(agentB, HANS, "desktop") });
+    await db.pool.query(`UPDATE rmm_agents SET status = 'disabled' WHERE id = $1`, [agentB.id]);
+    await remote.revokeByPolicy(db.pool, fakeMesh(), meshUsers);
+    assert.deepEqual(await live(), []);
+    await db.pool.query(`UPDATE rmm_agents SET status = 'active' WHERE id = $1`, [agentB.id]);
+  });
+
 }

@@ -4,14 +4,20 @@
     Isolierung aufheben (Ruecknahme zu isolate-device)
 .DESCRIPTION
     Entfernt die Sperrregeln der Gruppe "emha-Isolierung", nimmt die festgenagelten Server-Namen
-    wieder aus der hosts-Datei und stellt den Vorzustand aus C:\ProgramData\emha\isolation\state.json
-    her: Firewall-Profile, die vorher aus waren, wieder aus; Serverdienst (Freigaben) mit altem
-    Starttyp und, falls er lief, wieder gestartet. Der Zustand wird danach als state-<Zeit>.json
-    aufbewahrt (Nachweis im Vorfall). Entfernt auch den Totmannschalter von isolate-device (geplante
-    Aufgabe "emha-Isolierung-Totmann" samt Waechter-Skript); hat der schon selbst aufgehoben, meldet
-    das Skript "nicht isoliert" und nennt den Eintrag aus deadman.log.
+    wieder aus der hosts-Datei und stellt den Vorzustand aus state.json her: Firewall-Profile, die
+    vorher aus waren, wieder aus; Serverdienst (Freigaben) mit altem Starttyp und, falls er lief,
+    wieder gestartet. Der Zustand wird danach als state-<Zeit>.json aufbewahrt (Nachweis im Vorfall).
+    Entfernt auch den Totmannschalter (geplante Aufgabe "emha-Isolierung-Totmann"). Hat der schon
+    selbst aufgehoben, meldet das Skript "nicht isoliert - der Totmannschalter hat ... aufgehoben".
 
-    Ohne $Apply: nur melden, ob das Geraet isoliert ist und was zurueckgenommen wuerde.
+    Zustand: %SystemRoot%\System32\config\systemprofile\AppData\Local\emha\isolation (geschuetzt,
+    nur SYSTEM und Administratoren). Ein aelterer Zustand unter C:\ProgramData\emha\isolation
+    (isolate-device bis v2) wird nur eingeschraenkt genutzt: dort haette jeder Benutzer schreiben
+    koennen, also werden daraus keine Firewall-Profile abgeschaltet, nur der Serverdienst wird wieder
+    gestartet. Alle Werte werden geprueft (bekannte Profile, Starttypen, echte abhaengige Dienste).
+
+    Ohne $Apply: nur melden, ob das Geraet isoliert ist und was zurueckgenommen wuerde (auch zum
+    Pruefen, ob der Totmannschalter aufgehoben hat).
     Laeuft auch ohne state.json (z. B. nach Handarbeit): dann nur Regeln und hosts-Eintraege weg.
 .NOTES
     emha.app RMM-Skriptbibliothek - unisolate-device
@@ -32,24 +38,61 @@ function ConvertTo-EmhaBool($Value, [bool]$Default = $false) {
 $Apply = ConvertTo-EmhaBool $Apply $false
 
 $GroupName = 'emha-Isolierung'
-$StateDir = Join-Path $env:ProgramData 'emha\isolation'
-$StateFile = Join-Path $StateDir 'state.json'
+$StateDir = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\emha\isolation'
+$LegacyDir = Join-Path $env:ProgramData 'emha\isolation'
 $HostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
 $MarkBegin = '# emha-isolation BEGIN'
 $MarkEnd = '# emha-isolation END'
 $DeadmanTask = 'emha-Isolierung-Totmann'
-$DeadmanFile = Join-Path $StateDir 'deadman.ps1'
-$ContactFile = Join-Path $StateDir 'last-contact.txt'
-$DeadmanLog = Join-Path $StateDir 'deadman.log'
+$TrustedSids = @('S-1-5-18', 'S-1-5-32-544')
+
+function Get-Sid($Name) { try { return ([System.Security.Principal.NTAccount]$Name).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return [string]$Name } }
+function Test-SecureDir([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item -or -not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    $acl = Get-Acl -LiteralPath $Path
+    if (-not $acl.AreAccessRulesProtected -or $TrustedSids -notcontains (Get-Sid $acl.Owner)) { return $false }
+    foreach ($r in $acl.Access) { if ([string]$r.AccessControlType -eq 'Allow' -and $TrustedSids -notcontains (Get-Sid ([string]$r.IdentityReference))) { return $false } }
+    foreach ($f in @(Get-ChildItem -LiteralPath $Path -Force)) {
+        if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($TrustedSids -notcontains (Get-Sid (Get-Acl -LiteralPath $f.FullName).Owner)) { return $false }
+    }
+    return $true
+}
+# Zustand lesen und pruefen. trusted = aus dem geschuetzten Ordner (dann auch Firewall-Profile).
+function Read-ValidState([string]$Dir, [bool]$Trusted) {
+    $file = Join-Path $Dir 'state.json'
+    $item = Get-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+    if (-not $item -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+    $raw = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+    $profilesOk = if ($Trusted) { @($raw.profiles | Where-Object { @('Domain', 'Private', 'Public') -contains [string]$_.name } | ForEach-Object { @{ name = [string]$_.name; enabled = ($_.enabled -eq $true) } }) } else { @() }
+    $lan = $null
+    if ($raw.lanman -and @('Automatic', 'Manual', 'Disabled') -contains [string]$raw.lanman.startType) {
+        $deps = @(Get-Service -Name LanmanServer -DependentServices -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+        $lan = @{ status = [string]$raw.lanman.status; startType = [string]$raw.lanman.startType; stopped = ($raw.lanman.stopped -eq $true)
+                  dependents = @($raw.lanman.dependents | Where-Object { $deps -contains [string]$_ } | ForEach-Object { [string]$_ }) }
+        # Aus einem ungeschuetzten Ordner nie „Disabled“ setzen: nur wiederherstellen, nicht abschalten.
+        if (-not $Trusted -and $lan.startType -eq 'Disabled') { $lan.startType = 'Manual' }
+    }
+    return @{ file = $file; dir = $Dir; trusted = $Trusted; isolatedAt = [string]$raw.isolatedAt; profiles = $profilesOk; lanman = $lan }
+}
 
 try {
     $lines = New-Object System.Collections.Generic.List[string]
     $rules = @(Get-NetFirewallRule -Group $GroupName -ErrorAction SilentlyContinue)
+    $secure = Test-SecureDir $StateDir
     $state = $null
-    if (Test-Path $StateFile) { $state = Get-Content -Path $StateFile -Raw | ConvertFrom-Json }
+    if ($secure) { $state = Read-ValidState $StateDir $true }
+    if (-not $state -and (Test-Path -LiteralPath (Join-Path $LegacyDir 'state.json'))) {
+        $state = Read-ValidState $LegacyDir $false
+        if ($state) { $lines.Add('  Zustand aus dem alten Ordner (ProgramData): Firewall-Profile werden nicht angefasst') }
+    }
     $hostsLines = if (Test-Path $HostsFile) { @(Get-Content -Path $HostsFile -Encoding ASCII) } else { @() }
     $hasHostsBlock = $hostsLines -contains $MarkBegin
     $deadmanTaskFound = [bool](Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue)
+    $released = $null
+    $marker = Join-Path $StateDir 'deadman-released.json'
+    if ($secure -and (Test-Path -LiteralPath $marker)) { try { $released = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json } catch { } }
 
     $lines.Add("  Sperrregeln: $($rules.Count)")
     $lines.Add("  hosts-Eintraege der Isolierung: $(if ($hasHostsBlock) { 'ja' } else { 'nein' })")
@@ -59,14 +102,14 @@ try {
     if ($rules.Count -eq 0 -and -not $hasHostsBlock -and -not $state) {
         if ($Apply -and $deadmanTaskFound) {
             Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue
-            Remove-Item -Path $DeadmanFile, $ContactFile -Force -ErrorAction SilentlyContinue
             $lines.Add('  Totmannschalter entfernt')
         }
-        if (Test-Path $DeadmanLog) {
-            $lastLog = @(Get-Content -Path $DeadmanLog -Encoding UTF8 | Where-Object { $_ -match 'aufgehoben' }) | Select-Object -Last 1
-            if ($lastLog) { $lines.Add("  Letzter Eintrag des Totmannschalters: $lastLog") }
+        if ($released) {
+            $lines.Add("  Totmannschalter: $($released.failedChecks) Pruefungen in Folge ohne Server-Kontakt (Grenze $($released.hours) h)")
+            Write-Output "ERGEBNIS: Geraet ist nicht isoliert - der Totmannschalter hat die Isolierung am $($released.releasedAt) aufgehoben"
+        } else {
+            Write-Output "ERGEBNIS: Geraet ist nicht isoliert - nichts zurueckzunehmen"
         }
-        Write-Output "ERGEBNIS: Geraet ist nicht isoliert - nichts zurueckzunehmen"
         Write-Output ""
         Write-Output "Details:"
         $lines | ForEach-Object { Write-Output $_ }
@@ -83,7 +126,9 @@ try {
     $rules | Remove-NetFirewallRule
     # Totmannschalter zuerst: er soll nicht mitten in der Ruecknahme dazwischenfunken.
     if ($deadmanTaskFound) { Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue; $lines.Add('  Totmannschalter entfernt') }
-    Remove-Item -Path $DeadmanFile, $ContactFile -Force -ErrorAction SilentlyContinue
+    if ($secure) { Remove-Item -LiteralPath (Join-Path $StateDir 'watch.json') -Force -ErrorAction SilentlyContinue }
+    # Reste von isolate-device v2 (Waechter als Datei) - nur Dateien, nie rekursiv.
+    foreach ($old in @('deadman.ps1', 'last-contact.txt')) { Remove-Item -LiteralPath (Join-Path $LegacyDir $old) -Force -ErrorAction SilentlyContinue }
     if ($hasHostsBlock) {
         $out = New-Object System.Collections.Generic.List[string]
         $skip = $false
@@ -115,7 +160,7 @@ try {
                 }
             }
         }
-        Move-Item -Path $StateFile -Destination (Join-Path $StateDir ("state-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))) -Force
+        Move-Item -LiteralPath $state.file -Destination (Join-Path $state.dir ("state-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))) -Force
     }
     $left = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $GroupName -ErrorAction SilentlyContinue)
     if ($left.Count -gt 0) { throw "$($left.Count) Sperrregeln sind noch aktiv." }

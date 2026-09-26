@@ -25,6 +25,7 @@ if (!enabled) {
   let db, server, base;
   const audit = [];
   const ticketCalls = [];
+  const remoteRevoked = [];
 
   before(async () => {
     db = await freshDb();
@@ -48,7 +49,7 @@ if (!enabled) {
       requirePermission: (req, res, p) => { if (req.headers["x-deny"] === p) { res.status(403).json({ error: "Keine Berechtigung." }); return false; } return true; },
       hasPermission: (req, p) => req.headers["x-deny"] !== p,
     };
-    require("./incident-routes").register(app, sso);
+    require("./incident-routes").register(app, { ...sso, revokeRemote: (deviceId, actor) => remoteRevoked.push({ deviceId, actor }) });
     require("./rmm-routes").register(app, sso);
     app.use((err, _req, res, _next) => { res.status(500).json({ error: err.message }); });
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
@@ -389,6 +390,50 @@ if (!enabled) {
     assert.equal(sent.length, 1);
     assert.equal(sent[0].state, "resolved");
     assert.match(sent[0].note, /Vorfall abgeschlossen von anna@example\.com: Fehlalarm/);
+  });
+
+  test("Review S5: Vorfall öffnen entzieht die Fernsteuerung am Gerät", async () => {
+    const s = await setup("Fernsteuer-Kunde");
+    const n = remoteRevoked.length;
+    await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false, snapshot: false, isolate: false });
+    assert.deepEqual(remoteRevoked.slice(n), [{ deviceId: s.deviceId, actor: "anna@example.com" }]);
+  });
+
+  test("Review M: Stand vor Ort prüfen — der Totmannschalter hat aufgehoben → Zeitleiste und Stand; nach Stille automatisch", async () => {
+    const s = await setup("Totmann-Rückmeldung");
+    const { id } = await (await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name, ticket: false, snapshot: false })).json();
+    const iso = (await q(`SELECT command_id FROM rmm_incident_events WHERE incident_id = $1 AND role = 'isolate'`, [id])).rows[0].command_id;
+    await agentResult(s.credential, iso, "success", "ERGEBNIS: Geraet isoliert");
+    assert.equal((await http("POST", `/api/rmm/incidents/${id}/verify`, {})).status, 200);
+    const ev = (await q(`SELECT e.command_id, c.params FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id WHERE e.incident_id = $1 AND e.role = 'verify'`, [id])).rows[0];
+    assert.deepEqual(ev.params.args, { Apply: false }, "nur lesen, nichts ändern");
+    await agentResult(s.credential, ev.command_id, "warning", "ERGEBNIS: Geraet ist nicht isoliert - der Totmannschalter hat die Isolierung am 2026-09-27T03:00:00 aufgehoben");
+    const inc = (await q(`SELECT isolation, released_at FROM rmm_incidents WHERE id = $1`, [id])).rows[0];
+    assert.equal(inc.isolation, "released");
+    assert.ok(inc.released_at);
+    const titles = (await q(`SELECT title FROM rmm_incident_events WHERE incident_id = $1 AND kind = 'isolation'`, [id])).rows.map((r) => r.title);
+    assert.ok(titles.includes("Vom Totmannschalter aufgehoben (vor Ort geprüft)"), titles.join(" | "));
+
+    // Automatisch: Agent meldet sich nach über einer Stunde Stille zurück, Gerät laut Vorfall isoliert.
+    const s2 = await setup("Totmann-Stille");
+    const r2 = await (await http("POST", "/api/rmm/incidents", { deviceId: s2.deviceId, confirmName: s2.name, ticket: false, snapshot: false })).json();
+    const iso2 = (await q(`SELECT command_id FROM rmm_incident_events WHERE incident_id = $1 AND role = 'isolate'`, [r2.id])).rows[0].command_id;
+    await agentResult(s2.credential, iso2, "success", "ERGEBNIS: Geraet isoliert");
+    const verifies = async () => (await q(`SELECT count(*)::int AS n FROM rmm_incident_events WHERE incident_id = $1 AND role = 'verify'`, [r2.id])).rows[0].n;
+    const incidentRoutes = require("./incident-routes");
+    const agentRow = async () => (await q(`SELECT * FROM rmm_agents WHERE id = $1`, [s2.agent.id])).rows[0];
+    assert.equal(await incidentRoutes.verifyAfterSilence(db.pool, await agentRow(), new Date(Date.now() - 5 * 60000)), null, "kurze Pause: nichts");
+    const out = await incidentRoutes.verifyAfterSilence(db.pool, await agentRow(), new Date(Date.now() - 3 * 3600000));
+    assert.ok(out && out.id, "nach Stille: Prüfung beauftragt");
+    assert.equal(await verifies(), 1);
+    assert.equal(await incidentRoutes.verifyAfterSilence(db.pool, await agentRow(), new Date(Date.now() - 3 * 3600000)), null, "nicht doppelt");
+    assert.equal(await verifies(), 1);
+    // Über den Heartbeat: letzter Heartbeat liegt Stunden zurück → Prüfung kommt (im Hintergrund).
+    await q(`UPDATE rmm_commands SET status = 'success', finished_at = now() WHERE agent_id = $1 AND status IN ('queued', 'delivered')`, [s2.agent.id]);
+    await q(`UPDATE rmm_agents SET last_heartbeat_at = now() - interval '3 hours' WHERE id = $1`, [s2.agent.id]);
+    await agentCall("POST", "/api/agent/v1/heartbeat", s2.credential, { agentVersion: "2.6.0", serviceMode: true });
+    for (let i = 0; i < 40 && (await verifies()) < 2; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(await verifies(), 2);
   });
 
   test("N4: Zusammenführen hängt Vorfall, Wartung, Ausnahme und Notaus je Gerät um; zwei offene Vorfälle = Konflikt", async () => {

@@ -356,3 +356,14 @@ test("Übersicht: je Modus der Grund, warum er für diesen Nutzer gesperrt ist",
   assert.match(res.body.blocked.terminal, /Skripte und Automatik/);
   assert.match(res.body.blocked.files, /Skripte und Automatik|Dateizugriff/);
 });
+
+test("Review S5: disallowedModes — was eine verschärfte Richtlinie bzw. der Agent-Status nicht mehr erlaubt", () => {
+  const d = (agent, values) => remote.disallowedModes({ ...AGENT, ...agent }, { ...OPEN_POLICY, ...values });
+  assert.deepEqual(d({}, {}), []);
+  assert.deepEqual(d({}, { terminalEnabled: false }), ["terminal"]);
+  assert.deepEqual(d({}, { scriptsEnabled: false, filesAccess: "read" }), ["terminal", "files"]);
+  assert.deepEqual(d({}, { remoteConsent: "disabled" }), ["desktop", "terminal", "files"]);
+  assert.deepEqual(d({ status: "revoked" }, {}), ["desktop", "terminal", "files"]);
+  assert.deepEqual(d({ status: "quarantined", approval_pending_at: "2026-09-26T10:00:00Z" }, {}), ["desktop", "terminal", "files"]);
+  assert.deepEqual(d({ status: "quarantined" }, {}), [], "Quarantäne entscheidet der Sitzungsstart (rmm.incident), nicht der Aufräumlauf");
+});

@@ -40,6 +40,7 @@ const COMMAND_ROLES = {
   isolate: "Gerät isolieren",
   release: "Isolierung aufheben",
   snapshot: "Beweis-Snapshot (Skript)",
+  verify: "Stand der Isolierung vor Ort prüfen",
   processes: "Prozessliste",
   "events-defender": "Defender-Ereignisse (24 h)",
   "events-security": "Sicherheitsprotokoll (24 h)",
@@ -121,7 +122,14 @@ function validateOpen(body, deviceName) {
 // "warning" beim Isolieren: isoliert, nur der Totmannschalter ließ sich nicht einrichten (Exit 1).
 // Beim Aufheben heißt Exit 1 „aufgehoben mit Hinweis" bzw. „war nicht isoliert" (etwa weil der
 // Totmannschalter schon selbst aufgehoben hat) — beides ist aufgehoben.
-function isolationAfter(role, status) {
+// "verify" (unisolate-device ohne Apply, Re-Audit R1): liest nur den Stand am Gerät — „nicht
+// isoliert“ (etwa weil der Totmannschalter aufgehoben hat) wird zu released, „ist isoliert“ bleibt.
+function isolationAfter(role, status, output = "") {
+  if (role === "verify") {
+    if (status !== "success" && status !== "warning") return null;
+    const first = String(output || "").split(/\r?\n/).find((l) => l.trim()) || "";
+    return /nicht isoliert/i.test(first) ? "released" : /ist isoliert/i.test(first) ? "isolated" : null;
+  }
   if (role === "isolate") return status === "success" || status === "warning" ? "isolated" : status === "failed" || status === "expired" || status === "cancelled" ? "failed" : null;
   if (role === "release") return status === "success" || status === "warning" ? "released" : status === "failed" || status === "expired" || status === "cancelled" ? "isolated" : null;
   return null;
@@ -196,7 +204,7 @@ async function ingestResult(db, command, status, output, data, { logAudit = null
     await db.query(
       `UPDATE rmm_incident_events SET status = $2, finished_at = now(), data = $3 WHERE id = $1`,
       [ev.id, status, JSON.stringify({ output: String(output || "").slice(0, 16384), result: parsed, exitCode: command.exit_code ?? null })]);
-    const next = isolationAfter(ev.role, status);
+    const next = isolationAfter(ev.role, status, output);
     if (next) {
       await db.query(
         `UPDATE rmm_incidents SET isolation = $2,
@@ -204,7 +212,10 @@ async function ingestResult(db, command, status, output, data, { logAudit = null
                 released_at = CASE WHEN $2 = 'released' THEN now() ELSE released_at END
           WHERE id = $1`, [ev.incident_id, next]);
       const firstLine = String(output || "").split(/\r?\n/).find((l) => l.trim()) || "";
-      await addEvent(db, ev.incident_id, { kind: "isolation", role: ev.role, title: ISOLATION_LABELS[next], detail: firstLine.slice(0, 300), status: next, actor: "Agent" });
+      const title = ev.role !== "verify" ? ISOLATION_LABELS[next]
+        : next === "released" ? (/Totmannschalter/.test(firstLine) ? "Vom Totmannschalter aufgehoben (vor Ort geprüft)" : "Nicht mehr isoliert (vor Ort geprüft)")
+        : "Stand vor Ort geprüft: isoliert";
+      await addEvent(db, ev.incident_id, { kind: "isolation", role: ev.role, title, detail: firstLine.slice(0, 300), status: next, actor: "Agent" });
       if (logAudit) {
         await logAudit(db, { customerId: ev.customer_id, entityType: "rmm_incidents", entityName: ev.device_name, action: `incident-${next}`,
           deviceId: ev.general_device_id || undefined, agentId: ev.agent_id || undefined, detail: `Vorfall #${ev.incident_id}: ${ISOLATION_LABELS[next]}${firstLine ? ` — ${firstLine.slice(0, 200)}` : ""}`, actor: "system" });
