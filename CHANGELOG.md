@@ -9,6 +9,18 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Offboarding** (Tiefe-Runde rmm-p1-offboarding, Audit A8 P1-4, Szenarien 7/8, Migration 045):
+  **„Techniker scheidet aus“** in doku (Verwaltung, verlinkt aus settings → Benutzer & Rechte, nur
+  Admins): Authentik-Stand, Fernsteuerung entziehen (Rechte, Desktop-Sitzungen, MeshCentral-Konto),
+  Jobs mit Zeitplan übergeben (`rmm_jobs.owner`) oder pausieren, Alarmregeln abschalten bzw. Adresse
+  ersetzen (eigene ntfy-/Webhook-Ziele „Empfänger prüfen“), Alarme umhängen, Tickets und
+  Runbook-Durchläufe als Liste mit gefiltertem Link (`?assignee=`) zur Sammelaktion, in den letzten
+  90 Tagen aufgedeckte Kennwörter als **„Rotieren empfohlen“** markieren (Plakette am Kennwortfeld,
+  erledigt sich mit neuem Wert) und LAPS neu setzen. **„Kunde abbauen“** an der Kundenübersicht:
+  Checkliste (Export, Übergabe, Abrechnung, Agenten, Profile, Papierkorb), Massenaktion
+  „Fernsteuerung entfernen“ und — serverseitig vorbereitet für Agent 2.7 — `AGENT_UNINSTALL`, nur mit
+  eingetipptem Kundennamen; Profile gesammelt widerrufen. Neue interne, nur lesende Schnittstellen:
+  settings `GET /api/internal/users`, tickets und runbooks `GET /api/internal/offboarding`.
 - **Kundenportal: freigegebene Inhalte** (Tiefe-Runde portal-inhalte, Audit A5 K2/E3/R10, A4 Paket 8):
   gemeinsames Freigabemuster — je Datensatz Schalter „Im Kundenportal zeigen" (Vorgabe aus),
   interner Endpunkt der besitzenden App mit `PORTAL_API_SECRET` + signiertem Kontext, Filter in
@@ -246,6 +258,13 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **Fernsteuerung: eigener MeshCentral-Benutzer je Techniker** (rmm-p1-offboarding, Rest von A1):
+  Sitzungen laufen nicht mehr als Dienstkonto `user//emha` (Site-Admin), sondern als
+  `user//t-<Authentik-UID-Präfix>` ohne Admin-Rechte, von doku über den Steuerkanal angelegt, mit
+  Rechten nur auf das eine Gerät und den Modus, 2 h gültig (`REMOTE_GRANT_MINUTES`). Aufräumlauf alle
+  5 Minuten: Abgelaufenes zurücknehmen, Konten deaktivierter Authentik-Nutzer und 30 Tage unbenutzte
+  löschen. Scheitert MeshCentral, gibt es keine Sitzung statt eines Rückfalls aufs Dienstkonto.
+  Der Passwort-Einzelabruf schreibt Tabelle und Datensatz ins Audit (`record_table/record_id`).
 - **know/runbooks/emergency** bekommen `PORTAL_API_SECRET` und `PORTAL_CONTEXT_SECRET` (bestehende
   Geheimnisse, keine neuen); runbooks bringt pdfkit mit. Migrationen: tickets 24, customers 13,
   emergency 6, runbooks 8, know `schema.sql` (additiv).

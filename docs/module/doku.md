@@ -1251,9 +1251,62 @@ erreichbar. Wer es verwerfen will: `remote` kurz anhalten (Agenten verbinden sic
 neu), `node meshcentral/meshcentral --configfile meshcentral-data/config.json --resetaccount emha
 --pass <zufall>` im Container, starten, die Zeile aus `.env` löschen.
 
-Noch offen (Paket A1, zweiter Teil): alle Techniker teilen sich in MeshCentral das Dienstkonto;
-Aufzeichnungen und MeshCentral-Ereignisse lassen sich nur über `rmm_remote_sessions` einem Menschen
-zuordnen. Geplant ist je Techniker ein eigener, nicht administrativer MeshCentral-Benutzer.
+### Eigener MeshCentral-Benutzer je Techniker (Paket rmm-p1-offboarding, Migration 045)
+
+Sitzungen laufen nicht mehr als Dienstkonto. Beim Sitzungsstart legt doku über den Steuerkanal
+(`ws://remote:4430/control.ashx`, angemeldet als `emha` mit dem Login-Schlüssel wie
+`meshctrl --loginkey`; `doku/lib/mesh-control.js`) den Benutzer `user//t-<erste 12 Zeichen der
+Authentik-UID>` an — kein Site-Admin (Site-Rechte 64|128|1024|4096: keine Gruppen, keine
+Gruppenbefehle, Einstellungen gesperrt, keine neuen Geräte), Zufallskennwort von MeshCentral selbst
+(`randomPassword`), nirgends gespeichert. Er bekommt Rechte nur auf den einen Knoten
+(`adddeviceuser`) und nur für den gewählten Modus: Fernsteuerung (8) plus „kein Terminal/keine
+Dateien/kein Desktop" für die nicht gewählten Modi, nie Intel AMT, Registry oder Software, nur eigene
+Ereignisse. Mehrere Modi auf demselben Gerät werden vereinigt. Jedes Recht steht in
+`rmm_remote_grants` und gilt `REMOTE_GRANT_MINUTES` (Vorgabe 120, 10–720). Das Login-Token nennt
+diesen Benutzer; `loginToken()` verweigert jedes andere Konto. Scheitert MeshCentral beim Anlegen,
+gibt es keine Sitzung (502, Sitzung geschlossen, Verlaufseintrag mit `result=error`).
+
+Aufräumlauf alle 5 Minuten (`lib/mesh-users.js cleanup`, Advisory-Lock): abgelaufene Rechte
+zurücknehmen (eine schon offene Verbindung trennt der Ablauf nicht), Konten löschen, deren
+Authentik-Nutzer deaktiviert oder gelöscht ist (aus settings `GET /api/internal/users`; ist settings
+nicht erreichbar, wird deswegen nichts gelöscht), und Konten, die 30 Tage unbenutzt sind (entstehen
+beim nächsten Sitzungsstart neu). MeshCentral trennt beim Löschen die Web-Sitzungen des Benutzers;
+Desktop-Betrachter trennt doku vorher mit `endDesktopMultiplex`. **Grenze:** eine schon laufende
+Terminal- oder Dateisitzung (Relay) beendet MeshCentral beim Entziehen nicht selbst — sie endet
+mit dem Schließen des Browserfensters; neue Verbindungen sind sofort unmöglich.
+
+Geprüft gegen ein Wegwerf-MeshCentral 1.2.5: `doku/lib/mesh-control.live.test.js` (nur mit
+`MESH_LIVE_URL`/`MESH_LIVE_KEY`), dazu `lib/mesh-control.test.js` und `mesh-users-db.test.js`.
+
+## Offboarding (Paket rmm-p1-offboarding, Tiefe-Audit A8 Szenarien 7 und 8)
+
+Nur für Admins, `doku/offboarding-routes.js` + `public/offboarding-ui.js`.
+
+**Techniker scheidet aus** (`#/verwaltung/ausscheiden?user=<Anmeldename>`, verlinkt aus settings →
+Benutzer & Rechte): Authentik-Stand (nur anzeigen, deaktiviert wird in settings), Fernsteuerung
+entziehen (`POST /api/offboarding/revoke-remote`: Rechte weg, Desktop getrennt, Mesh-Konto gelöscht,
+offene Sitzungen geschlossen), Jobs mit Zeitplan übergeben (`rmm_jobs.owner`; der Zeitplan-Lauf nennt
+den Verantwortlichen) oder pausieren, Alarmregeln abschalten oder seine Mailadresse ersetzen (Regeln,
+die er angelegt hat, mit ntfy/Webhook: „Empfänger prüfen“), zugewiesene Alarme umhängen,
+Wartungsfenster und Ausnahmen als Liste. Tickets und Runbook-Durchläufe/-Zeitpläne kommen über
+`GET /api/internal/offboarding?user=` von tickets bzw. runbooks (nur lesend,
+`CUSTOMERS_INTERNAL_SECRET`) mit Link auf die gefilterte Liste (`#/tickets?assignee=`,
+`#/runs?assignee=`), wo die vorhandene Sammelaktion umhängt.
+
+Kennwörter der letzten 90 Tage: aus dem Verlauf (`secret-revealed`/`secret-copied`). Seit Migration
+045 schreibt der Einzelabruf `audit_log.record_table/record_id`; ältere Einträge erscheinen als
+„ohne Datensatzbezug“. „Rotieren empfohlen“ (`secret_rotation_flags`) zeigt eine Plakette am
+Kennwortfeld (`GET /api/secret-rotation-flags?paths=`) und erledigt sich, sobald ein neuer Wert
+gespeichert wird (`lib/secret-history.js`) oder jemand sie abhakt. Geräte, deren LAPS-Kennwort er sah,
+bekommen auf Knopfdruck `LAPS_ROTATE` (Richtlinie `lapsEnabled` nötig; sonst steht der Grund da).
+
+**Kunde abbauen** (`#/kunden/<id>/abbau`, Mehr-Menü der Kundenübersicht): Checkliste
+(`customer_offboarding`: Export, Übergabe, Abrechnung, Agenten, Profile, Papierkorb), Export über
+`/api/customers/:id/export-all`, Profile gesammelt widerrufen, Papierkorb über das vorhandene Löschen.
+Massenaktion (`POST /api/customers/:id/decommission/uninstall`, nur mit eingetipptem Kundennamen):
+`REMOTE_UNINSTALL` für Geräte mit Fernsteuerung und `AGENT_UNINSTALL` — **nur serverseitig
+vorbereitet** (`minAgent 2.7.0`, `dedicatedRoute`, Recht `rmm.agent.revoke`); bis ein Agent ihn
+kennt, meldet die Antwort je Gerät „zu alt“.
 
 ## Umgebungsvariablen
 
@@ -1272,6 +1325,9 @@ zuordnen. Geplant ist je Techniker ein eigener, nicht administrativer MeshCentra
 | `M365_SYNC_SECRET` | Geheimnis für settings' `/api/internal/m365/*` (Microsoft-365-Abgleich); leer = Abgleich aus |
 | `TICKETS_ALERTS_SECRET` | RMM-Alarm → Ticket (Alarm-Eingang von tickets unter `TICKETS_URL`); leer = Knopf antwortet mit Hinweis, Auto-Regel und Hilfe-Ticket sind aus |
 | `AGENT_DIST_DIR` | Ablage der Collector-Dateien |
+| `REMOTE_GRANT_MINUTES` | wie lange das Fernsteuerungs-Recht eines Technikers auf ein Gerät gilt, Vorgabe 120 (10–720) — kein Geheimnis, optional |
+| `REMOTE_CONTROL_URL` | Steuerkanal zu MeshCentral, Vorgabe `ws://remote:4430/control.ashx` — optional |
+| `RUNBOOKS_URL` | Basisadresse von runbooks für die Offboarding-Liste, Vorgabe `http://runbooks:3000` |
 | `PORT` | Standard 3000 |
 
 ## Datenhaltung und Backup

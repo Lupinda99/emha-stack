@@ -8,6 +8,21 @@ kurz: Was beim Deaktivieren, Wiederherstellen, Zusammenführen und endgültigen 
 
 Weil alle Apps am Kundenstamm hängen, wirkt Löschen **überall**. Deshalb gibt es zwei Stufen.
 
+# Vorher: Kunde kündigt
+
+Kündigt ein Kunde, öffne in der Dokumentation an der Kundenübersicht im Mehr-Menü **„Kunde abbauen
+(Kündigung)“**. Die Seite ist eine Checkliste mit Haken und Notiz je Schritt:
+
+1. **Daten-Export** — die IT-Dokumentation als ZIP für den Kunden herunterladen.
+2. **Übergabe** — Kennwörter, LAPS- und BitLocker-Werte übergebt ihr von Hand mit Protokoll.
+3. **Abrechnung** — die Seite nennt, wie viele Geräte sich diesen Monat gemeldet haben;
+   abgerechnet wird im Service Desk.
+4. **Agenten entfernen** — nach Eintippen des Kundennamens für alle aktiven Geräte die
+   Fernsteuerung entfernen. Den Agenten selbst kann erst eine kommende Agent-Version entfernen; bis
+   dahin bekommt er nach dem Papierkorb nur noch Absagen und muss am Gerät deinstalliert werden.
+5. **Registrierungs-Profile widerrufen** — damit sich kein neues Gerät mehr anmeldet.
+6. **Papierkorb** — erst jetzt, siehe Stufe 1.
+
 # Stufe 1: Papierkorb
 
 In der Kundenakte **„Deaktivieren“** (eigenes Recht) legt den Kunden in den Papierkorb.
