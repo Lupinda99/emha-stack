@@ -75,6 +75,24 @@ test("process: meldet an tickets, merkt Ticket und Zustand; Fehler lässt den Zu
   assert.equal(ok.ticketAlerts.expiry.state, "resolved");
   assert.equal(ok.ticketAlerts.expiry.ticket.label, "T-77", "Ticketbezug bleibt für den Rückverweis");
 
+  // Schwere steigt (Warnung → kritisch): erneutes firing mit neuer Schwere.
+  calls.length = 0;
+  const warn = await wt.process({ ...sslEntry(10), ticketAlerts: undefined });
+  assert.equal(calls[0].body.severity, "warning");
+  const crit = await wt.process({ ...warn, ssl: { daysRemaining: 2 } });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.state, "firing");
+  assert.equal(calls[1].body.severity, "critical");
+  assert.equal(crit.ticketAlerts.expiry.severity, "critical");
+  await wt.process({ ...crit, ssl: { daysRemaining: 1 } });
+  assert.equal(calls.length, 2, "gleiche Schwere: nichts");
+
+  // Ausschalten: offener Befund geht als resolved hinterher.
+  const offed = await wt.process({ ...crit, ticketOnFinding: false }, { disable: true });
+  assert.equal(calls[2].body.state, "resolved");
+  assert.equal(offed.ticketAlerts.expiry.state, "resolved");
+  assert.deepEqual(transitionsOf({ ...offed, ticketOnFinding: false }, { disable: true }), []);
+
   const off = createWatchTickets({ secret: "", fetchImpl: async () => { throw new Error("darf nicht"); } });
   const untouched = await off.process(sslEntry(1));
   assert.equal(untouched.ticketAlerts, undefined);

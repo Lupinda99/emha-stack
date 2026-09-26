@@ -1500,7 +1500,8 @@ app.put("/api/watchlist/:id/ticket-rule", async (req, res) => {
   if (!(await guardTrashedEntry(req.params.id, res))) return;
   const entry = readWatchlist().find((e) => e.id === req.params.id);
   if (!entry) return res.status(404).json({ error: "Nicht gefunden" });
-  const checked = await watchTickets.process({ ...entry, ticketOnFinding: req.body.enabled });
+  // Ausschalten meldet noch offene Befunde als erledigt, Einschalten meldet bestehende sofort.
+  const checked = await watchTickets.process({ ...entry, ticketOnFinding: req.body.enabled }, { disable: !req.body.enabled });
   const list = readWatchlist();
   const cur = list.find((e) => e.id === req.params.id);
   if (!cur) return res.status(404).json({ error: "Nicht gefunden" });

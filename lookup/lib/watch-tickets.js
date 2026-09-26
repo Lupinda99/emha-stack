@@ -19,6 +19,7 @@ const DOMAIN_WARN_DAYS = 30;
 const DOMAIN_CRIT_DAYS = 7;
 const BLACKLIST_PREFIX = "Auf Blacklist gelistet";
 const TIMEOUT_MS = 5000;
+const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 
 function daysText(days) {
   if (days < 0) return `ist seit ${-days} Tag(en) abgelaufen`;
@@ -49,9 +50,18 @@ function findingsOf(entry) {
 }
 
 // Wechsel gegenüber dem gemerkten Zustand: [{ kind, state, finding }]. Rein.
-function transitionsOf(entry) {
-  if (!entry.ticketOnFinding) return [];
+// `disable`: der Schalter wird gerade ausgeschaltet — jeder noch gemeldete Befund geht als
+// „resolved" hinterher, damit im Ticket kein Alarm ewig als ausgelöst steht.
+// Steigt die Schwere eines gemeldeten Befunds (Warnung → kritisch), geht ein erneutes firing mit
+// der neuen Schwere hinaus; tickets vermerkt das als „Schwere erhöht".
+function transitionsOf(entry, { disable = false } = {}) {
   const prev = entry.ticketAlerts || {};
+  if (disable) {
+    return ["expiry", "blacklist"]
+      .filter((kind) => prev[kind] && prev[kind].state === "firing")
+      .map((kind) => ({ kind, state: "resolved", finding: { severity: prev[kind].severity || "warning", title: prev[kind].title || `${entry.host}: Überwachung beendet`, text: "Ticket bei Befund wurde ausgeschaltet." } }));
+  }
+  if (!entry.ticketOnFinding) return [];
   const findings = findingsOf(entry);
   const out = [];
   for (const kind of ["expiry", "blacklist"]) {
@@ -59,6 +69,7 @@ function transitionsOf(entry) {
     if (f === undefined) continue;
     const firing = !!(prev[kind] && prev[kind].state === "firing");
     if (f && !firing) out.push({ kind, state: "firing", finding: f });
+    else if (f && firing && prev[kind].severity && (SEVERITY_RANK[f.severity] || 0) > (SEVERITY_RANK[prev[kind].severity] || 0)) out.push({ kind, state: "firing", finding: f, update: true });
     else if (!f && firing) out.push({ kind, state: "resolved", finding: { severity: prev[kind].severity || "warning", title: prev[kind].title || `${entry.host}: Befund erledigt`, text: "" } });
   }
   return out;
@@ -95,9 +106,9 @@ function createWatchTickets({ baseUrl, secret, publicBase, fetchImpl } = {}) {
 
   // Meldet die Wechsel eines frisch geprüften Eintrags und schreibt entry.ticketAlerts fort. Ein
   // fehlgeschlagener Aufruf lässt den Zustand stehen — der nächste Lauf versucht es erneut.
-  async function process(entry) {
+  async function process(entry, { disable = false } = {}) {
     if (!secret) return entry;
-    const transitions = transitionsOf(entry);
+    const transitions = transitionsOf(entry, { disable });
     if (!transitions.length) return entry;
     const next = { ...(entry.ticketAlerts || {}) };
     for (const t of transitions) {
