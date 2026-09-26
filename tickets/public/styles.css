@@ -269,27 +269,9 @@ button.kpi:hover { background: var(--accent-wash); }
 .board-card-meta { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
 .board-card-hint { margin: var(--space-2) 0 0; font-size: var(--fs-xs); color: var(--accent); }
 
-/* Auswahl für Massenaktionen: 24 px Ziel, eigene Zelle.
-   Die GANZE Zelle liegt über der Zeilenfläche von `.row-link::after`, nicht nur das Kästchen
-   darin: die Anhebung in tokens.css fasst `:where(button, input, select, a:not(.row-link))` —
-   also das Kästchen —, das Zellenpolster ringsum bliebe darunter und öffnete beim Danebentippen
-   das Ticket, statt es auszuwählen (Review 2, E3). Auf dem Telefon wird die Zelle zu einem
-   eigenen Block, dort ist der Rand entsprechend breiter. */
-.data-table .select-cell { width: 40px; position: relative; z-index: 1; }
-.data-table .select-cell input[type="checkbox"] { --check-size: 24px; margin: 0; cursor: pointer; }
-.bulk-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-  background: var(--accent-wash);
-}
-.bulk-bar select { width: auto; min-width: 9rem; }
-.bulk-bar .field-error { flex-basis: 100%; margin: 0; }
+/* Auswahl für Massenaktionen (.select-cell, .bulk-bar) und Sortierköpfe (.th-sort/.th-arrow,
+   unten bei .team-badge) sind seit 2026-09-26 zentral in tokens.css (Drift-Fund UX-Tiefe-Runde,
+   doppelte Regeln hier entfernt). */
 
 /* Verknüpfte Tickets. */
 .link-list { list-style: none; margin: 0; padding: 0; }
@@ -652,24 +634,6 @@ tr.is-inactive td { color: var(--muted); }
 .status-bar .seg-btn .chip-count { font-weight: var(--fw-normal); }
 .team-badge { margin-left: 6px; }
 .assignee-name + .team-badge { vertical-align: baseline; }
-.th-sort {
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 24px;
-  text-transform: inherit;
-  letter-spacing: inherit;
-}
-.th-sort:hover { color: var(--text); }
-.th-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
-.th-sort.is-active { color: var(--text); }
-.th-arrow { min-width: 0.7em; }
 /* Handy: Ansichten, Zuständig und Status je eine Zeile zum Wischen (.scroll-row, tokens.css 7c)
    statt zusammen rund zwölf Zeilen Filter vor dem ersten Ticket (Mobile-Runde 2026-09-25). */
 @media (max-width: 640px) {
