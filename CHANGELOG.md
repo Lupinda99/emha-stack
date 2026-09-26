@@ -9,6 +9,19 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **settings/doku** Microsoft-365-/Entra-Import je Kunde (Tiefe-Runde, Paket M365): eine
+  mandantenfähige App-Registrierung in **Einstellungen → Microsoft 365** (Client-ID, Zertifikat
+  oder Clientschlüssel verschlüsselt über `lib/secrets.js`), je Kunde „Microsoft 365 verbinden“
+  per Admin-Consent-Link (Einmal-`state`, Rücksprung `/m365/callback`, Tenant-ID auch von Hand),
+  Token je Tenant per Client-Credentials mit Paging und 429-Retry-After. doku holt täglich und per
+  „Jetzt abgleichen“ Benutzer, Lizenzen, MFA-Registrierung (ohne Entra ID P1: „unbekannt“) und
+  Admin-Rollen (Migration `037_m365.sql`), zeigt sie im Reiter Benutzer mit Filtern (ohne MFA,
+  deaktiviert aber lizenziert, Gäste, Admins), unter Lizenzen & Verträge, als Kachel „MFA x/y“
+  und Verlängerungen in Abläufen/Fristen-Erinnerungen (Art `m365`). Abweichungen zu Benutzern
+  und Lizenzen nur als Vorschläge (neu, verknüpfen, Offboarding prüfen, Lizenz neu/aktualisieren),
+  nie still überschrieben. Neues Recht `doku.m365`, Demo-Modus mit Beispieldaten (Schalter oder
+  `M365_DEMO=1`, `seed-demo.js --m365`). Neue Umgebungsvariable `M365_SYNC_SECRET` (nur settings
+  und doku). Anleitung: [docs/betrieb/m365.md](docs/betrieb/m365.md).
 - **doku** Papierkorb auch für Standort (mit Netzwerkdaten und WLANs samt Passwörtern),
   WLAN, Schrank, Schrankgerät und Verbindung; Wiederherstellen mit derselben Kennung, 409 mit
   Hinweis, wenn zuerst etwas anderes zurückmuss (Tiefen-Audit A1). Migration

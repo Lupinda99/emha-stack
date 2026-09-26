@@ -102,8 +102,34 @@ Software und Patches, und das Monitoring kann darauf alarmieren. Der Agent ist i
 **Pilotbetrieb** und noch nicht für die breite Verteilung an Kunden freigegeben. Befehle wie
 Dienst- oder Geräteneustart sind eigene Rechte.
 
+# Microsoft 365 abgleichen
+
+Ist der Kunde in den [Einstellungen](app:settings) mit Microsoft 365 verbunden, stehen im Reiter
+**Benutzer** unter der eigenen Liste die Konten aus seinem Tenant. Du siehst, ob ein Konto aktiv
+ist, ob MFA eingerichtet ist (**✓ MFA**, **! ohne MFA**, **? unbekannt**), welche Lizenzen es hat,
+welche Administratorrollen und wann es sich zuletzt angemeldet hat. Die Filter zeigen zum
+Beispiel „Ohne MFA“ oder „Deaktiviert, aber lizenziert“. „Unbekannt“ heißt: Der Tenant hat kein
+Entra ID P1, Microsoft liefert den MFA-Stand dann nicht.
+
+Unter **Lizenzen & Verträge** stehen die gekauften Abonnements mit Menge und Verlängerungsdatum.
+Die Übersicht des Kunden zeigt die Kachel **MFA x/y**, und Verlängerungen erscheinen unter
+**Abläufe** und in den Fristen-Erinnerungen.
+
+Der Abgleich läuft jede Nacht und auf Knopfdruck (**Jetzt abgleichen**). Er ändert deine
+Dokumentation nie von selbst. Was abweicht, steht als **Vorschlag** da:
+
+- **Neuer Benutzer**: Ein aktives, lizenziertes Konto ist noch nicht dokumentiert.
+- **Verknüpfen**: Ein dokumentierter Benutzer hat dieselbe Adresse wie ein Konto.
+- **Offboarding prüfen**: Ein verknüpftes Konto wurde im Tenant deaktiviert oder gelöscht.
+  „Checkliste öffnen“ springt zum Benutzer mit seiner Offboarding-Checkliste.
+- **Neue Lizenz** oder **Lizenz aktualisieren**: gekaufte Menge oder Verlängerung weicht ab.
+
+**Übernehmen** legt an bzw. ändert genau das Beschriebene, **Ignorieren** blendet den Befund aus,
+bis sich die Werte ändern. Mehrere neue Benutzer oder Lizenzen lassen sich auf einmal übernehmen.
+Wie jeder Lauf ausging, steht im aufklappbaren **Abgleich-Protokoll**.
+
 # Wer darf was
 
 Lesen darf jeder mit Zugang zur Dokumentation. Schreiben, Passwörter sehen, Passwörter ändern,
-Löschen und Exportieren sind einzelne Rechte in den Rollen. Näheres unter [Benutzer und
-Rechte](kapitel:benutzer-und-rechte).
+Löschen, Exportieren und Microsoft 365 abgleichen sind einzelne Rechte in den Rollen. Näheres
+unter [Benutzer und Rechte](kapitel:benutzer-und-rechte).
