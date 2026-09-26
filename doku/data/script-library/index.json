@@ -414,9 +414,9 @@
     "id": "isolate-device",
     "name": "Gerät isolieren (Vorfall: nur RMM und Fernsteuerung erreichbar)",
     "category": "Vorfall",
-    "description": "Trennt das Gerät per Windows-Firewall vom Netz: erreichbar bleiben nur die Adressen in AllowHosts (RMM-Server, MeshCentral, ggf. Proxy), der DHCP-Server nur für DHCP. Server-Namen werden in der hosts-Datei festgehalten, IPv6 ganz gesperrt, Freigaben (Serverdienst) auf Wunsch gestoppt. Prüft vorher, ob lokale Regeln wirken und der Server erreichbar ist, und nimmt alles sofort zurück, wenn der Server nach dem Isolieren nicht mehr erreichbar ist. Ohne Apply nur Prüfung. Rücknahme: „Isolierung aufheben“. Im Vorfall-Modus der Geräteakte werden die Serveradressen automatisch gesetzt.",
+    "description": "Trennt das Gerät per Windows-Firewall vom Netz: erreichbar bleiben nur die Adressen in AllowHosts (RMM-Server, MeshCentral, ggf. Proxy), der DHCP-Server nur für DHCP. Server-Namen werden in der hosts-Datei festgehalten, IPv6 ganz gesperrt, Freigaben (Serverdienst) auf Wunsch gestoppt. Prüft vorher, ob lokale Regeln wirken und der Server erreichbar ist, und nimmt alles sofort zurück, wenn der Server nach dem Isolieren nicht mehr erreichbar ist. Totmannschalter (DeadmanHours, Vorgabe 24, 0 = aus): eine geplante Aufgabe (Wächter als -EncodedCommand, keine Datei) hebt die Isolierung selbst auf, wenn der Server so viele Stunden im laufenden Betrieb nicht erreichbar war — Zeit, in der das Gerät aus war, zählt nicht. Zustand im geschützten Profil von SYSTEM. Ohne Apply nur Prüfung. Rücknahme: „Isolierung aufheben“ (entfernt auch den Totmannschalter). Im Vorfall-Modus der Geräteakte werden die Serveradressen automatisch gesetzt.",
     "file": "isolate-device.ps1",
-    "version": 1,
+    "version": 3,
     "language": "powershell",
     "timeoutSeconds": 180,
     "parameters": [
@@ -446,6 +446,13 @@
         "type": "number",
         "required": false,
         "default": 443
+      },
+      {
+        "name": "DeadmanHours",
+        "label": "Totmannschalter: nach so vielen Stunden ohne Server-Kontakt selbst aufheben (0 = aus)",
+        "type": "number",
+        "required": false,
+        "default": 24
       }
     ],
     "requiredRights": "Lokaler Administrator (läuft als SYSTEM)",
@@ -457,9 +464,9 @@
     "id": "unisolate-device",
     "name": "Isolierung aufheben",
     "category": "Vorfall",
-    "description": "Rücknahme zu „Gerät isolieren“: entfernt die Sperrregeln der Gruppe emha-Isolierung und die festgehaltenen Server-Namen aus der hosts-Datei und stellt den gesicherten Vorzustand her (Firewall-Profile, Serverdienst). Ohne Apply nur Prüfung, ob das Gerät isoliert ist.",
+    "description": "Rücknahme zu „Gerät isolieren“: entfernt die Sperrregeln der Gruppe emha-Isolierung und die festgehaltenen Server-Namen aus der hosts-Datei und stellt den gesicherten Vorzustand her (Firewall-Profile, Serverdienst). Entfernt auch den Totmannschalter (geplante Aufgabe emha-Isolierung-Totmann). Ohne Apply nur Prüfung, ob das Gerät isoliert ist — und ob der Totmannschalter schon aufgehoben hat.",
     "file": "unisolate-device.ps1",
-    "version": 1,
+    "version": 3,
     "language": "powershell",
     "timeoutSeconds": 120,
     "parameters": [

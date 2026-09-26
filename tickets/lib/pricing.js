@@ -19,6 +19,28 @@ const CT = require("./contracts");
 
 const DEFAULT_TAX_BP = 1900;
 
+// Steuerfall je Kunde (Re-Audit R2, Paket R-C1; Abrechnungsstamm in customers, billing.vatTreatment).
+//   inland             Steuersatz aus dem Vertrag (19 % bzw. 7 %) — wie bisher, auch ohne Angabe
+//   eu_reverse_charge  Unternehmer im EU-Ausland mit USt-ID: 0 %, die Steuer schuldet der Empfänger
+//   drittland          Empfänger außerhalb der EU: im Inland nicht steuerbar, 0 %
+// Die Hinweistexte stehen auf dem Beleg; DATEV bucht auf das Erlöskonto des Steuerfalls
+// (billing-formats), lexoffice/sevDesk bekommen die passende Steuerart (settings billing-push).
+const VAT_TREATMENTS = {
+  inland: { zeroRate: false, label: "Inland", note: null },
+  eu_reverse_charge: { zeroRate: true, label: "EU-Ausland, Reverse Charge", note: "Steuerschuldnerschaft des Leistungsempfängers (Reverse Charge, Art. 196 MwStSystRL / § 13b UStG)." },
+  drittland: { zeroRate: true, label: "Drittland", note: "Im Inland nicht steuerbare Leistung (§ 3a Abs. 2 UStG)." },
+};
+// EU-Mitgliedstaaten nach USt-ID-Präfix, ohne DE (gleiche Liste wie customers/lib/validate.js).
+const EU_VAT_PREFIXES = ["AT", "BE", "BG", "CY", "CZ", "DK", "EE", "EL", "ES", "FI", "FR", "HR", "HU", "IE", "IT", "LT", "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK"];
+function isEuForeignVatId(vatId) {
+  const v = String(vatId || "").replace(/[\s.-]/g, "").toUpperCase();
+  return v.length >= 4 && EU_VAT_PREFIXES.includes(v.slice(0, 2));
+}
+function vatTreatmentOf(billing) {
+  const t = billing && billing.vatTreatment;
+  return VAT_TREATMENTS[t] ? t : "inland";
+}
+
 // Vertrag aus der Datenbank (snake_case) oder aus einem Bericht (camelCase) in eine Form.
 function money(contract) {
   if (!contract) return null;
@@ -137,4 +159,4 @@ function euro(cents) {
   return cents == null ? null : cents / 100;
 }
 
-module.exports = { DEFAULT_TAX_BP, money, pricesTime, centsFor, hoursMilli, timeAmount, windowsTouching, feeLines, overageLines, lastDay, euro };
+module.exports = { DEFAULT_TAX_BP, VAT_TREATMENTS, vatTreatmentOf, isEuForeignVatId, money, pricesTime, centsFor, hoursMilli, timeAmount, windowsTouching, feeLines, overageLines, lastDay, euro };

@@ -396,6 +396,12 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   im Reiter „Verwaltung“ gepflegt wird; ab Werk kritisch 1 h / 8 h, hoch 4 h / 24 h,
   normal 8 h / 72 h, niedrig 24 h / 168 h.
 - Berechnung ab Anlagezeit; Prioritätswechsel berechnet die Fristen neu.
+- **Basiszeit** (Re-Audit R2, R-T1, Migration 25): öffnet der Kunde ein erledigtes Ticket wieder,
+  läuft die Lösungsfrist ab dann (`tickets.sla_base_at`, die bis dahin angesammelte Pausenzeit in
+  `sla_base_paused_ms` zählt nicht mehr). JEDE spätere Neuberechnung — Priorität, Vertrag, Kunde,
+  Regel „inaktiv“, Massenaktion — nimmt diese Basis (`lib/sla.js` `slaBaseOf`); die
+  Reaktionsfrist rechnet weiter ab der Anlage. PATCH und Massenaktion lesen die Zeile nach einem
+  Statuswechsel neu, damit eine gerade beendete SLA-Pause in der neuen Frist bleibt.
 - Reaktion gilt mit dem ersten **öffentlichen** Kommentar eines Mitarbeiters als erfüllt
   (interne Notizen zählen nicht), Lösung mit `geloest`/`geschlossen`.
 - Zustände: `ok`, `bald_faellig` (weniger als 25 % der Frist übrig), `verletzt`, `erfuellt`.
@@ -489,9 +495,31 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
   = Festschreiben).
 - **Übertragen** (P2): `POST /api/billing/runs/:id/push {templateId}` → settings legt den
   Rechnungsentwurf an; Status `uebertragen`, externe Kennung. Demo-Modus ohne API-Schlüssel.
+  Seit Re-Audit R2 (R-T2, R-S1): Aufruf an settings nur mit `BILLING_PUSH_SECRET` (fehlt es:
+  503 „nicht eingerichtet“). Vor dem Aufruf setzt die Route atomar die Sperre
+  `billing_runs.push_started_at` (5 min, `B.PUSH_LOCK_MS`); solange sind Storno und ein zweites
+  Übertragen 409 (`code: wird_uebertragen`), die Laufakte zeigt „↻ Wird gerade übertragen“.
+  Eindeutiger Fehler löst die Sperre, ein unklarer Ausgang (Zeitüberschreitung/5xx, Aufruf wartet
+  45 s) hält sie bis zum Ablauf. Kommt die Antwort erst nach einem Storno: externe Kennung wird
+  gespeichert und der Entwurf drüben sofort zurückgenommen (409 `storniert_waehrend_uebertragung`
+  mit Hinweis). Meldet settings „bereits übertragen“ mit Kennung, wird sie übernommen.
 - **Storno**: Grund Pflicht (≥ 5 Zeichen), Quellen frei, Lauf bleibt `storniert`, Verlauf
-  `abrechnung_storniert`; übertragen → settings löscht einen sevDesk-Entwurf oder nennt den
-  Handgriff. Entwürfe lassen sich löschen, festgeschriebene Läufe nie.
+  `abrechnung_storniert`; übertragen (oder Übertragung mit unklarem Ausgang) → settings löscht
+  einen sevDesk-Entwurf oder nennt den Handgriff. Entwürfe lassen sich löschen, festgeschriebene
+  Läufe nie.
+- **Export**: Recht `abrechnung.export` zusätzlich; `last_export_format` merkt das Format — die
+  Oberfläche fragt vor einem zweiten CSV/DATEV-Export nach und warnt, wenn beim Festschreiben kein
+  Abrechnungsstamm vorlag (`billingMissing`).
+- **Steuerfall** (R-C1): Entwurf und Festschreiben holen den Abrechnungsstamm (`vatTreatment`,
+  `vatId`); `eu_reverse_charge`/`drittland` setzen jede Position auf 0 % (`lib/pricing.js`
+  `VAT_TREATMENTS`), der Snapshot trägt `vat` {treatment, label, note, vatId}, der PDF-Beleg den
+  Hinweistext, DATEV das Erlöskonto des Steuerfalls. EU ohne gültige USt-ID eines anderen EU-Staats rechnet wie Inland und blockiert (keine 0-%-Rechnung);
+  DATEV-Datei füllt dann Feld 40 „EU-Land u. UStID (Bestimmung)“; ein seit dem Entwurf
+  geänderter Steuerfall ändert die Prüfsumme (409 `geaendert`). Kundenstamm beim Entwurf nicht
+  erreichbar: Hinweis `steuerfall_unbekannt`, geprüft wird beim Festschreiben.
+- **Zusammenführen von Kunden** (R-T2): die Adapter-Hülle in server.js zieht `billing_runs` des
+  Quellkunden zum Ziel (`B.remapCustomer`; Entwürfe der Quelle entfallen, Snapshots bleiben
+  unverändert) — damit kennt `billingStart` des Ziels die Läufe und Nachzügler der Quelle.
 - **Endgültiges Löschen** eines Kunden (Purge): Entwürfe gehen mit, festgeschriebene und
   stornierte Läufe bleiben als Snapshot (GoBD, Nutzerentscheidung 2026-09-26); nur die Rohdaten
   verschwinden. Die Laufakte zeigt dann „Kunde gelöscht, Snapshot bleibt“.
@@ -741,11 +769,23 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
 - **Dedupe:** je (`source`, `externalId`) höchstens ein offenes Ticket (nicht gelöst/geschlossen).
   Doppeltes `firing` ohne Erholung dazwischen zählt nur mit (Antwort `duplicate`, keine Notiz);
   `firing` nach einer Erholung schreibt „Alarm erneut ausgelöst (n×)“ als interne Notiz
-  (`refired`); `resolved` schreibt „Erholt um …“ (Europe/Berlin, `resolved`). Kein offenes
+  (`refired`); `resolved` schreibt „Erholt um …“ (Europe/Berlin, `resolved`), mit `note` des
+  Senders (≤ 500 Zeichen, etwa „Von Hand aufgelöst von …“) stattdessen „Aufgelöst um …“ plus Notiz.
+  `stale` (Re-Audit R1, N8: doku schließt einen Alarm nach 24 h ohne Messwerte) schreibt „Alarm ohne
+  Erholung geschlossen …“, setzt `ticket_alerts.state = 'stale'` und löst nie automatisch — `stale`
+  zählt beim Auto-Lösen als nicht erholt; ein späteres `firing` gilt als erneut ausgelöst. Kein offenes
   Ticket → `ignored`. Ein neuer Alarm nach erledigtem Ticket gibt ein neues Ticket, verknüpft als
   „Bezug“ mit dem alten.
 - **Auto-Lösen:** Einstellung, Vorgabe aus. An: das Ticket geht auf „Gelöst“, sobald alle seine
   Alarme erholt sind (`resolved-ticket`, Verlauf „Alarm erholt“).
+- **Rückkanal nach doku** (Re-Audit R1, N9): Einstellung `resolveSourceOnClose` („RMM-Alarm
+  auflösen, wenn das Ticket gelöst oder geschlossen wird“, Vorgabe aus). An: setzt ein Mensch ein
+  Alarm-Ticket (`source = monitoring`) auf gelöst/geschlossen, schickt `setStatus` nach dem Commit
+  die aktiven, nicht erholten `doku-rmm`-Alarme des Tickets (höchstens 50) an
+  `POST <DOKU_URL>/api/internal/rmm/alert-ticket-closed` (Geheimnis `TICKETS_ALERTS_SECRET`,
+  `lib/alerts.js closeSourceAlerts`, wirft nie) und schreibt das Ergebnis als interne Notiz
+  („n Alarm(e) in RMM (doku) aufgelöst“, „Bleibt offen: …“ für Sonderalarme, oder „nicht
+  aufgelöst: …“ bei Fehlern). Auto-Lösen (ohne Menschen) löst den Rückkanal nicht aus.
 - **Sturmschutz:** mehr als N neue Alarm-Tickets je Kunde in M Minuten (Vorgabe 5 in 5) →
   weitere Alarme dieses Kunden landen als Notiz in EINEM Sammelticket „Alarmsturm bei …“
   (`grouped`). Solange es offen ist, gehen alle neuen Alarme des Kunden dorthin, auch nach dem
@@ -901,6 +941,19 @@ den Papierkorb des Kundenstamms, antworten **alle** öffentlichen Pfade mit 404.
 braucht dafür einen `@public`-Matcher auf
 `/f/* /form.css /form.js /t/* /status.css /status.js /api/public/*`.
 
+### DSGVO: Kontakt anonymisieren (`/api/internal/contacts/:id/anonymize`, Re-Audit R2 R-T3)
+- Aufrufer: customers (`lib/ticket-scrub-queue.js`) nach der Anonymisierung eines Ansprechpartners.
+  Auth: `CONTACT_SCRUB_SECRET` (timing-safe, immer 404), VOR der allgemeinen Sperre. Rumpf
+  `{ emailHash }` (SHA-256 der kleingeschriebenen Adresse, optional).
+- `lib/contact-scrub.js`: Melder der Tickets mit `contact_central_id` oder passender Adresse →
+  „Ehemaliger Kontakt“/ohne Adresse; `ticket_comments.author` der Portal-Antworten
+  (`origin_contact_id`) und Mail-Verfasser mit seiner Adresse; interne Zufriedenheitsnotiz ohne
+  Freitext; `ticket_ratings`: Note bleibt, Kommentar und Kontakt-Kennung weg; Ereignis-Payloads
+  (auch `ticket_changed.felder.melder`) ohne Namen/Adresse; `mail_messages.from_email` der Person
+  → NULL; `ticket_protocols.signer_name` → „Ehemaliger Kontakt“ (Unterschrift/Zeitpunkt bleiben); ein Verlaufseintrag
+  `kontakt_anonymisiert` je Ticket. Idempotent. Bleibt: Nachrichtentexte, Titel, Abrechnungs-
+  Snapshots (GoBD).
+
 ### Kundenportal (`/api/internal/portal/*`)
 
 Seit 2026-09-24 (Spec `docs/superpowers/specs/2026-09-24-kundenportal-design.md`, Schritt 1+2,
@@ -967,6 +1020,8 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
 | `CUSTOMERS_PUBLIC_URL` | optional (Standard `https://customers.${DOMAIN}`) | Nur für den Link „im Kundenstamm wiederherstellen“ bei einem Kunden im Papierkorb |
 | `PORTAL_API_SECRET` | optional | Eigenes Geheimnis für `/api/internal/portal/*` (Kundenportal, lesend UND schreibend seit Schritt 3); leer = die Portal-Pfade antworten immer 404, das Portal zeigt dann keine Tickets |
 | `PORTAL_NOTIFY_SECRET` | optional | Eigenes Geheimnis (seit Review 2026-09-24 Befund 6 NICHT mehr `PORTAL_API_SECRET`, siehe `docs/module/portal.md`) für den ausgehenden Aufruf von `lib/portal-notify-mail.js` an settings' `POST /api/internal/portal/reply-notify`; leer = der separate Portal-Hinweis löst nicht aus (die klassische Antwortmail mit Portal-Link, Nachrunde 2026-09-24, ist davon unberührt) |
+| `BILLING_PUSH_SECRET` | optional | Re-Audit R2 (R-S1): eigenes Geheimnis für settings' `POST /api/internal/billing/push|cancel` (kennen nur tickets und settings); leer = „Übertragen“ antwortet 503, Export geht weiter |
+| `CONTACT_SCRUB_SECRET` | optional | Re-Audit R2 (R-T3): eigenes Geheimnis für `POST /api/internal/contacts/:id/anonymize` (DSGVO-Löschung eines Kontakts, Aufrufer customers); leer = Endpunkt 404, die Aufträge warten in customers |
 | `TICKETS_ALERTS_SECRET` | optional | Eigenes Geheimnis für den Alarm-Eingang `POST /api/internal/alerts` (kennen nur tickets, status, doku, lookup); leer = Eingang 404, die Schalter in den anderen Apps bleiben wirkungslos |
 | `PORTAL_CONTEXT_SECRET` | optional | Prüft den signierten Portal-Kontext (wer fragt, für welchen Kunden, seit wann); leer = kein gültiger Kontext möglich, das Portal zeigt dann keine Tickets. Nur customers und tickets kennen dieses Geheimnis |
 | `DOKU_URL` | optional (Standard `http://doku:3000`) | Basis-URL der IT-Dokumentation für die Geräteliste |

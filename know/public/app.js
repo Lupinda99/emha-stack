@@ -1284,7 +1284,9 @@ async function openDetail(id) {
   const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
   // Kundenportal (Tiefe-Runde portal-inhalte): Schalter je Eintrag; erlaubt nur für „alle Kunden“
   // oder einen aus dem Kundenstamm gewählten Kunden (zentrale Kennung).
-  const canPortal = can("know.schreiben") && can("know.freigeben");
+  // Re-Audit R3 K-R1: eigenes Recht „know.portal“; der Kunde sieht die beim Freigeben
+  // festgeschriebene Fassung, Änderungen erst nach „Neu freigeben“.
+  const canPortal = can("know.portal");
   const portalAllowed = e.visibility === "alle" || (e.visibility === "kunde" && !!e.customer_central_id);
   const attachments = (e.attachments || [])
     .map(
@@ -1296,7 +1298,13 @@ async function openDetail(id) {
       </div>`
     )
     .join("");
-  const canDelete = can("know.loeschen") && (meState.isAdmin || (e.created_by && e.created_by === meState.user));
+  const canDelete = can("know.loeschen") && (meState.isAdmin || (e.created_by && e.created_by === meState.user)) && (!e.portal_visible || canPortal);
+  const releasedLine = e.portal_visible && e.portal_released_at
+    ? `Freigegebene Fassung vom ${new Date(e.portal_released_at).toLocaleDateString("de-DE")}${e.portal_released_by ? ` (${escapeHtml(e.portal_released_by === "übernommen" ? "vor Einführung der Freigabe übernommen" : authorName(e.portal_released_by))})` : ""}`
+    : "";
+  const portalChangedNote = e.portal_changed
+    ? `<div class="callout callout-warn portal-changed-note"><strong>Änderungen seit der Freigabe.</strong> Der Kunde sieht weiter die freigegebene Fassung${e.portal_released_at ? ` vom ${new Date(e.portal_released_at).toLocaleDateString("de-DE")}` : ""}.${canPortal ? ` <button type="button" class="btn btn-sm" id="portal-rerelease-btn">Neu freigeben</button>` : " Neu freigeben darf, wer das Recht „Anleitungen im Kundenportal freigeben“ hat."}</div>`
+    : "";
   const canWrite = can("know.schreiben");
   const canShare = can("know.freigeben") && (meState.isAdmin || (e.created_by && e.created_by === meState.user));
   const reviewReference = e.last_verified_at || e.created_at;
@@ -1312,6 +1320,8 @@ async function openDetail(id) {
       <label class="switch-line"><input type="checkbox" role="switch" id="detail-customer-portal"${e.portal_visible ? " checked" : ""}${portalAllowed ? "" : " disabled"}> Im Kundenportal zeigen</label>
       <span class="muted">${portalAllowed ? (e.visibility === "alle" ? "für alle Kunden mit Portalzugang" : "nur für diesen Kunden") : "nur bei „alle Kunden“ oder einem aus dem Kundenstamm gewählten Kunden"}${e.portal_visible ? " · Anhänge einzeln freigeben" : ""}</span>
     </div>` : e.portal_visible ? `<div class="meta">Im Kundenportal sichtbar</div>` : ""}
+    ${releasedLine ? `<div class="meta muted">${releasedLine}</div>` : ""}
+    ${portalChangedNote}
     ${ticketOriginLine(e)}
     ${
       reviewOverdue
@@ -1384,15 +1394,26 @@ async function openDetail(id) {
     openDetail(e.id);
   });
   if (canDelete) {
-    document.getElementById("detail-delete-btn").addEventListener("click", () => deleteEntry(e.id));
+    document.getElementById("detail-delete-btn").addEventListener("click", () => deleteEntry(e.id, { portalVisible: !!e.portal_visible }));
   }
+  document.getElementById("portal-rerelease-btn")?.addEventListener("click", async () => {
+    const who = e.visibility === "alle" ? "allen Kunden mit Portalzugang" : "den Kontakten dieses Kunden mit Portalzugang";
+    if (!await stackDialog.confirm(`Den aktuellen Stand im Kundenportal ${who} zeigen? Er ersetzt die bisher freigegebene Fassung.`, { title: "Neu freigeben", confirmLabel: "Freigeben" })) return;
+    const r = await fetch(`/api/entries/${e.id}/portal`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ visible: true }) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      stackDialog.error(data.error || "Freigeben fehlgeschlagen");
+      return;
+    }
+    openDetail(e.id);
+  });
   document.getElementById("detail-customer-portal")?.addEventListener("change", async (ev) => {
     const box = ev.target;
     const want = box.checked;
     box.checked = !want;
     if (want) {
       const who = e.visibility === "alle" ? "allen Kunden mit Portalzugang" : "den Kontakten dieses Kunden mit Portalzugang";
-      if (!await stackDialog.confirm(`Diesen Eintrag im Kundenportal ${who} zeigen? Sichtbar sind Titel, Kategorie, Beschreibung und Schritte, Anhänge nur einzeln freigegeben.`, { title: "Im Kundenportal zeigen", confirmLabel: "Zeigen" })) return;
+      if (!await stackDialog.confirm(`Diesen Eintrag im Kundenportal ${who} zeigen? Sichtbar sind Titel, Kategorie, Beschreibung und Schritte im jetzigen Stand, Anhänge nur einzeln freigegeben. Spätere Änderungen sieht der Kunde erst nach einer neuen Freigabe.`, { title: "Im Kundenportal zeigen", confirmLabel: "Zeigen" })) return;
     }
     const r = await fetch(`/api/entries/${e.id}/portal`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ visible: want }) });
     const data = await r.json().catch(() => ({}));
@@ -1521,7 +1542,8 @@ async function openHistory(entry) {
   document.getElementById("history-back-btn").addEventListener("click", () => openDetail(entry.id));
   detailContent.querySelectorAll(".history-restore").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm("Diese Version wiederherstellen? Der aktuelle Stand wird dabei selbst als neue Verlaufsversion gesichert.")) return;
+      const portalHint = entry.portal_visible ? " Der Kunde sieht im Kundenportal weiter die freigegebene Fassung, bis der Eintrag neu freigegeben wird." : "";
+      if (!await stackDialog.confirm(`Diese Version wiederherstellen? Der aktuelle Stand wird dabei selbst als neue Verlaufsversion gesichert.${portalHint}`)) return;
       const restoreRes = await fetch(`/api/entries/${entry.id}/versions/${btn.dataset.versionId}/restore`, { method: "POST" });
       if (restoreRes.ok) {
         openDetail(entry.id);
@@ -1649,6 +1671,7 @@ function editEntry(e) {
     .join("");
   detailContent.innerHTML = `
     <h2>Eintrag bearbeiten</h2>
+    ${e.portal_visible ? `<div class="callout callout-warn portal-changed-note">Dieser Eintrag ist im Kundenportal sichtbar. Der Kunde sieht Änderungen erst, wenn sie neu freigegeben werden.</div>` : ""}
     <label>Titel</label>
     <input id="edit-title" type="text" maxlength="70" value="${escapeHtml(e.title)}">
     <label>Kategorie</label>
@@ -1788,8 +1811,11 @@ window.togglePin = async (id, pinned) => {
   runSearch();
 };
 
-window.deleteEntry = async (id) => {
-  if (!await stackDialog.confirm("Diesen Eintrag wirklich löschen?")) return;
+window.deleteEntry = async (id, { portalVisible = false } = {}) => {
+  const ok = portalVisible
+    ? await stackDialog.confirm("Dieser Eintrag ist im Kundenportal sichtbar. Beim Löschen verschwindet die Anleitung auch beim Kunden. Wirklich löschen?", { title: "Portal-Eintrag löschen", confirmLabel: "Löschen" })
+    : await stackDialog.confirm("Diesen Eintrag wirklich löschen?");
+  if (!ok) return;
   const res = await fetch(`/api/entries/${id}`, { method: "DELETE" });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));

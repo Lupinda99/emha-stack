@@ -19,11 +19,64 @@
 // bleiben nur die Agent-Pfade (agent.ashx, meshrelay.ashx, meshagents?id=…, …, siehe Caddyfile).
 // Wer kein Recht auf Fernsteuerung hat, sieht also weder das Login-Formular noch die Oberfläche,
 // selbst mit einem abgefangenen Token.
+//
+// Kopplung an Notaus, Agent-Status und Richtlinie (Re-Audit R1, N12 / Paket S5): vorher zählten nur
+// das Recht rmm.remote.desktop und remoteConsent — ein MeshCentral-Terminal (SYSTEM-Shell) ging
+// auch bei Notaus, bei scriptsEnabled=false und auf Agenten in Quarantäne. Jetzt (sessionRefusal):
+//   - Agent außer Betrieb (widerrufen, deaktiviert, …) oder wartet auf Freigabe: nichts;
+//   - gesperrt (Quarantäne, Notaus „alles") oder offener Vorfall: nur mit rmm.incident; gesperrt
+//     heißt dazu nur Desktop, kein Terminal und keine Dateien;
+//   - Terminal: zusätzlich Recht rmm.terminal.powershell, Richtlinie scriptsEnabled UND
+//     terminalEnabled, kein Notaus „Skripte und Automatik";
+//   - Dateien: zusätzlich Recht rmm.files.write, Richtlinie filesAccess „full", kein Notaus
+//     „Skripte und Automatik" (die MeshCentral-Dateiansicht kann schreiben und löschen).
+// Beim Umlegen des Notaus und beim Setzen der Quarantäne entzieht server.js laufende Rechte
+// (lib/mesh-users.js revokeForLock).
 const crypto = require("crypto");
 const policyStore = require("./policy-store");
+const policies = require("./policies");
 const commandQueue = require("./command-queue");
+const commandGuard = require("./lib/command-guard");
 const meshControl = require("./lib/mesh-control");
 const meshUsersLib = require("./lib/mesh-users");
+
+const MODES = ["desktop", "terminal", "files"];
+const MODE_LABELS = { desktop: "Bildschirm", terminal: "Konsole", files: "Dateien" };
+
+// Rein: darf eine Sitzung in diesem Modus starten? Liefert null oder { status, error }.
+//   agent        rmm_agents-Zeile
+//   halt         { all, scripts } aus lib/command-guard.js haltState
+//   values       wirksame Richtlinie (policyStore.effectiveForAgent().values)
+//   incidentOpen offener Vorfall am Gerät
+//   may(perm)    Recht des anfragenden Nutzers
+function sessionRefusal({ agent, mode, halt = {}, values = {}, incidentOpen = false, may = () => false }) {
+  if (!["active", "quarantined"].includes(agent.status)) {
+    return { status: 409, error: `Der Agent ist außer Betrieb (${agent.status}) — keine Fernsteuerung.` };
+  }
+  if (agent.status === "quarantined" && agent.approval_pending_at) {
+    return { status: 409, error: "Der Agent wartet auf Freigabe — ein nie freigegebenes Gerät wird nicht ferngesteuert." };
+  }
+  const locked = agent.status === "quarantined" ? "Agent in Quarantäne" : halt.all ? "Notaus „alles anhalten“" : "";
+  if ((locked || incidentOpen) && !may("rmm.incident")) {
+    return { status: 403, error: `${locked || "Offener Vorfall an diesem Gerät"}: Fernsteuerung nur mit dem Recht „Vorfall-Modus“ (rmm.incident).` };
+  }
+  if (locked && mode !== "desktop") {
+    return { status: 409, error: `${locked}: nur der Bildschirm, keine Konsole und keine Dateien.` };
+  }
+  if (mode === "terminal") {
+    if (!may("rmm.terminal.powershell")) return { status: 403, error: "Die Konsole ist eine SYSTEM-Shell: dafür fehlt das Recht „PowerShell-Konsole“ (rmm.terminal.powershell)." };
+    if (halt.scripts) return { status: 409, error: "Notaus „Skripte und Automatik“: keine Konsole." };
+    if (!policies.allows(values, "scriptsEnabled") || !policies.allows(values, "terminalEnabled")) {
+      return { status: 403, error: "Die Richtlinie des Geräts erlaubt keine Konsole (Skripte und Live-Terminal müssen beide erlaubt sein)." };
+    }
+  }
+  if (mode === "files") {
+    if (!may("rmm.files.write")) return { status: 403, error: "Die Dateiansicht kann schreiben und löschen: dafür fehlt das Recht „Dateien hochladen und ändern“ (rmm.files.write)." };
+    if (halt.scripts) return { status: 409, error: "Notaus „Skripte und Automatik“: keine Dateiübertragung." };
+    if (!policies.allows(values, "filesAccess", "full")) return { status: 403, error: "Die Richtlinie des Geräts erlaubt keinen vollen Dateizugriff (filesAccess)." };
+  }
+  return null;
+}
 
 const HOST = process.env.REMOTE_HOST || "";
 const KEY = /^[0-9a-f]{160}$/i.test(process.env.REMOTE_LOGIN_KEY || "") ? Buffer.from(process.env.REMOTE_LOGIN_KEY, "hex") : null;
@@ -97,6 +150,15 @@ function register(app, {
     return a || null;
   };
 
+  // Notaus-Stand und offener Vorfall für sessionRefusal.
+  async function lockContext(agent) {
+    const halt = await commandGuard.haltState(pool, agent);
+    const incidentOpen = agent.general_device_id
+      ? (await pool.query(`SELECT 1 FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' LIMIT 1`, [agent.general_device_id])).rows.length > 0
+      : false;
+    return { halt, incidentOpen };
+  }
+
   app.get("/api/agents/:id/remote", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const agent = await agentFor(req, res);
@@ -107,10 +169,16 @@ function register(app, {
     const pending = (await pool.query(
       `SELECT id, type, status, output, created_at FROM rmm_commands WHERE agent_id = $1 AND type IN ('REMOTE_INSTALL', 'REMOTE_UNINSTALL')
         ORDER BY created_at DESC LIMIT 1`, [agent.id])).rows[0] || null;
+    // Je Modus der Grund, warum er für DIESEN Nutzer gerade nicht geht (Knopf aus, Hinweis dazu).
+    const lock = await lockContext(agent);
+    const blocked = Object.fromEntries(MODES.map((mode) => {
+      const r = sessionRefusal({ agent, mode, halt: lock.halt, values: eff.values, incidentOpen: lock.incidentOpen, may: (p) => hasPermission(req, p) });
+      return [mode, r ? r.error : null];
+    }));
     res.json({
       configured: configured(), installed: Boolean(agent.mesh_node_id), group: agent.mesh_group,
       consent: eff.values.remoteConsent, consentSource: eff.sources.remoteConsent?.label || "Standard",
-      wantedGroup: groupFor(eff.values.remoteConsent), lastCommand: pending, sessions: last,
+      wantedGroup: groupFor(eff.values.remoteConsent), lastCommand: pending, sessions: last, blocked,
     });
   });
 
@@ -173,8 +241,18 @@ function register(app, {
     if (agent.mesh_group === "unattended" && groupFor(consent) === "consent") {
       return res.status(409).json({ error: "Die Richtlinie verlangt jetzt eine Zustimmung — die Fernsteuerung auf diesem Gerät bitte neu einrichten." });
     }
-    const mode = ["desktop", "terminal", "files"].includes(req.body?.mode) ? req.body.mode : "desktop";
+    const mode = MODES.includes(req.body?.mode) ? req.body.mode : "desktop";
     const viewmode = { desktop: 11, terminal: 12, files: 13 }[mode];
+    const lock = await lockContext(agent);
+    const refused = sessionRefusal({ agent, mode, halt: lock.halt, values: eff.values, incidentOpen: lock.incidentOpen, may: (p) => hasPermission(req, p) });
+    if (refused) {
+      await logAudit(pool, {
+        customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-session",
+        agentId: agent.id, deviceId: agent.general_device_id || undefined, result: "denied",
+        detail: `Fernsteuerung (${MODE_LABELS[mode]}) abgelehnt: ${refused.error}`, actor: currentUser(req),
+      }).catch(() => {});
+      return res.status(refused.status).json({ error: refused.error });
+    }
     const identity = meshUsers.identityOf(req, headerUtf8);
     const meshUser = meshControl.meshUserFor(identity.uid);
     if (!meshUser) return res.status(403).json({ error: "Keine Authentik-Kennung in der Anfrage — die Fernsteuerung braucht eine SSO-Anmeldung." });
@@ -208,6 +286,41 @@ function register(app, {
   });
 }
 
+// Laufende Rechte gegen den heutigen Stand prüfen (Review, S5-Lücken): verschärfte Richtlinie
+// (Fernsteuerung gesperrt, keine Skripte/kein Live-Terminal, kein voller Dateizugriff) und Agenten
+// außer Betrieb oder in Wartestellung. Was nicht mehr erlaubt wäre, wird entzogen. Aufruf nach jeder
+// Richtlinienänderung (policy-routes.js) und im Aufräumlauf (server.js, alle 5 Minuten). Quarantäne,
+// Notaus und Vorfall prüft dieser Lauf NICHT — dort darf jemand mit rmm.incident weiterarbeiten;
+// die entziehen server.js/incident-routes.js beim Umlegen.
+// Rein: welche Modi wären für diesen Agenten mit dieser Richtlinie nicht mehr erlaubt?
+function disallowedModes(agent, values) {
+  if (!["active", "quarantined"].includes(agent.status) || (agent.status === "quarantined" && agent.approval_pending_at)) return [...MODES];
+  if (values.remoteConsent === "disabled") return [...MODES];
+  const out = [];
+  if (!policies.allows(values, "scriptsEnabled") || !policies.allows(values, "terminalEnabled")) out.push("terminal");
+  if (!policies.allows(values, "filesAccess", "full")) out.push("files");
+  return out;
+}
+
+async function revokeByPolicy(pool, mesh, meshUsers, { actor = "Richtlinie" } = {}) {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT a.* FROM rmm_agents a JOIN rmm_remote_grants g ON g.agent_id = a.id
+      WHERE g.revoked_at IS NULL AND g.expires_at > now()`);
+  const out = { requested: 0, revoked: 0, errors: [] };
+  for (const agent of rows) {
+    const eff = await policyStore.effectiveForAgent(pool, agent);
+    const modes = disallowedModes(agent, eff.values);
+    if (!modes.length) continue;
+    const r = await meshUsers.revokeGrants(pool, mesh, {
+      filter: { agentIds: [agent.id], modes }, reason: "richtlinie", actor, endSessions: modes.includes("desktop"),
+    });
+    out.requested += r.requested;
+    out.revoked += r.revoked;
+    out.errors.push(...r.errors);
+  }
+  return out;
+}
+
 // Ergebnis von REMOTE_INSTALL/REMOTE_UNINSTALL übernehmen (Aufruf aus agent-api.js).
 async function ingestResult(pool, agent, command, status, data) {
   if (command.type === "REMOTE_INSTALL" && status === "success") {
@@ -219,4 +332,4 @@ async function ingestResult(pool, agent, command, status, data) {
   }
 }
 
-module.exports = { register, ingestResult, loginToken, groupFor, configured, forwardedPath, TOKEN_MINUTES };
+module.exports = { register, ingestResult, loginToken, groupFor, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, TOKEN_MINUTES, MODES };

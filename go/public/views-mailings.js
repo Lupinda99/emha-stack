@@ -104,7 +104,7 @@
       const { items } = await g.api("GET", `/api/mailings/${id}/recipients`);
       document.getElementById("rec-list").innerHTML = items.length
         ? `<div class="table-scroll"><table class="hits-table"><caption class="sr-only">Empfänger</caption><thead><tr><th scope="col">E-Mail</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Öffnungen</th><th scope="col">Klicks</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>${items
-            .map((r) => `<tr><td><a href="#/mailing/${id}/recipient/${r.id}">${esc(r.email)}</a></td><td>${esc(r.name || "")}</td><td>${r.clicks ? g.badge("geklickt", "mode") : r.opens ? g.badge("geöffnet", "proxied") : '<span class="muted">—</span>'}</td><td>${r.opens}</td><td>${r.clicks}</td><td><button type="button" class="btn btn-ghost del-rec" data-perm="go.links" data-id="${r.id}">✕</button></td></tr>`)
+            .map((r) => `<tr><td><a href="#/mailing/${id}/recipient/${r.id}">${r.pseudonymized_at ? "Empfänger (pseudonymisiert)" : esc(r.email)}</a></td><td>${esc(r.name || "")}</td><td>${r.clicks ? g.badge("geklickt", "mode") : r.opens ? g.badge("geöffnet", "proxied") : '<span class="muted">—</span>'}</td><td>${r.opens}</td><td>${r.clicks}</td><td><button type="button" class="btn btn-ghost del-rec" data-perm="go.links" data-id="${r.id}">✕</button></td></tr>`)
             .join("")}</tbody></table></div>`
         : `<p class="muted">Noch keine Empfänger.</p>`;
       document.getElementById("rec-list").querySelectorAll(".del-rec").forEach((b) => b.addEventListener("click", async () => {
@@ -147,7 +147,7 @@
       ? data.hits.map((h) => `<div class="live-item"><span class="live-time">${g.formatDate(h.occurred_at)}</span><span class="live-ev">${esc(h.event)}</span><span class="muted">${esc(h.country || "—")}${h.city ? " · " + esc(h.city) : ""} · ${esc(h.os || "")} ${esc(h.browser || "")} · ${esc(h.email_client || "")}</span>${h.is_bot ? g.badge(h.bot_reason || "Bot", "bot") : ""}</div>`).join("")
       : `<p class="muted">Noch keine Aktivität.</p>`;
     document.getElementById("d").innerHTML = `
-      <h2>${esc(r.email)}</h2>
+      <h2>${r.pseudonymized_at ? "Empfänger (pseudonymisiert nach Aufbewahrungsfrist)" : esc(r.email)}</h2>
       <p class="muted">${esc(r.name || "")} ${data.forwarded_suspected ? g.badge("vermutlich weitergeleitet", "forwarded") : ""}</p>
       <h3>Zeitleiste</h3><div class="live-feed">${timeline}</div>`;
   };

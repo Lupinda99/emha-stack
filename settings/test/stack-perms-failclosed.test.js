@@ -95,3 +95,25 @@ test("settings wieder erreichbar: frische Antwort ersetzt den gesperrten Zustand
   assert.equal(r.source, "standard");
   assert.ok(r.permissions.has("tickets.bearbeiten"));
 });
+
+// Re-Audit R2, Paket R-S2: in Produktion auch ohne Geheimnis gesperrt.
+test("ohne Geheimnis in Produktion (STACK_ENV, NODE_ENV oder STACK_PERMS_STRICT): gesperrt, nicht Standard", async () => {
+  delete process.env.SETTINGS_INTERNAL_SECRET;
+  delete process.env.SETTINGS_PERMS_SECRET;
+  for (const [name, value] of [["STACK_ENV", "production"], ["NODE_ENV", "production"], ["STACK_PERMS_STRICT", "1"]]) {
+    const before = process.env[name];
+    process.env[name] = value;
+    try {
+      assert.equal(PERMS.strictMode(), true, name);
+      const r = await PERMS.permissionsFor("azubi");
+      assert.equal(r.source, "gesperrt", name);
+      assert.equal(r.reason, "kein-secret");
+      assert.equal(r.permissions.size, 0);
+      assert.equal(PERMS.isLocked(r), true);
+    } finally {
+      if (before === undefined) delete process.env[name]; else process.env[name] = before;
+    }
+  }
+  assert.equal(PERMS.strictMode(), false, "Tests/Entwicklung: kein Produktionskennzeichen");
+  assert.equal((await PERMS.permissionsFor("azubi")).source, "standard");
+});

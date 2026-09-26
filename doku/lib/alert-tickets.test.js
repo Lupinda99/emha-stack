@@ -95,3 +95,38 @@ test("report: Fehler von tickets kommt als Text zurück, wirft nicht", async () 
   T.setFetch(async () => { throw new Error("ECONNREFUSED"); });
   assert.match((await T.report(fakeDb(null), base, "firing")).error, /ECONNREFUSED/);
 });
+
+// --- Re-Audit R1 (S4) ---------------------------------------------------------------------------
+
+test("N10: Standort-Alarm hat eine stabile externe ID je Kunde und Standort", () => {
+  const site = { ...base, id: 77, kind: "site", check_id: null, general_device_id: null, location_id: 5 };
+  assert.equal(T.externalIdOf(site), "site:9:5");
+  assert.equal(T.externalIdOf({ ...site, id: 78 }), "site:9:5", "neu geöffnet → dasselbe Ticket");
+  assert.equal(T.externalIdOf({ ...site, location_id: null }), "site:9:0");
+});
+
+test("N8: „Zustand unbekannt“ geht als stale (nur mit Ticket), Notiz reist mit", async () => {
+  await T.flush(fakeDb({ ...base, ticket_url: "" }), [{ alertId: 3, state: "stale" }]);
+  assert.equal(calls.length, 0, "ohne Ticket keine Meldung");
+  await T.flush(fakeDb({ ...base, ticket_url: "https://tickets.example.test/#/tickets/9" }), [{ alertId: 3, state: "stale" }]);
+  assert.equal(calls[0].state, "stale");
+  await T.flush(fakeDb({ ...base, ticket_url: "https://tickets.example.test/#/tickets/9" }), [{ alertId: 3, state: "resolved", note: "Von Hand aufgelöst von anna" }]);
+  assert.equal(calls[1].state, "resolved");
+  assert.equal(calls[1].note, "Von Hand aufgelöst von anna");
+  assert.equal(T.payloadFor(base, "resolved", { publicBase: "https://d" }).note, undefined, "ohne Notiz kein Feld");
+});
+
+test("N9 Rückkanal: Prüfung der Meldung „Ticket gelöst“ und Zuordnung externe ID → Alarm", () => {
+  assert.match(T.validateTicketClosed(null).error, /Objekt/);
+  assert.match(T.validateTicketClosed({ externalIds: [], status: "geloest" }).error, /fehlt/);
+  assert.match(T.validateTicketClosed({ externalIds: ["check:1:device:2; DROP"], status: "geloest" }).error, /ungültig/);
+  assert.match(T.validateTicketClosed({ externalIds: ["alert:1"], status: "offen" }).error, /status/);
+  assert.match(T.validateTicketClosed({ externalIds: Array.from({ length: 51 }, (_, i) => `alert:${i + 1}`), status: "geloest" }).error, /50/);
+  const v = T.validateTicketClosed({ externalIds: ["check:4:device:12", "check:4:device:12", "site:9:5"], status: "geschlossen", ticketLabel: "T-9", actor: "anna" }).value;
+  assert.deepEqual(v.externalIds, ["check:4:device:12", "site:9:5"]);
+  assert.deepEqual(T.alertWhereFor("check:4:device:12").params, [4, 12]);
+  assert.deepEqual(T.alertWhereFor("help:device:12").params, [12]);
+  assert.match(T.alertWhereFor("site:9:5").sql, /kind = 'site'/);
+  assert.deepEqual(T.alertWhereFor("alert:3").params, [3]);
+  assert.equal(T.alertWhereFor("x:1"), null);
+});

@@ -16,6 +16,7 @@
 "use strict";
 const { nextVersion, logChange, getMeta, setMeta } = require("./db");
 const purgeQueue = require("./portal-purge-queue");
+const ticketScrub = require("./ticket-scrub-queue");
 const changes = require("./changes");
 
 const TRASH_DAYS_DEFAULT = 30;
@@ -164,6 +165,8 @@ function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null, p
     } catch (err) {
       log.error("customers: erneuter Portal-Purge fehlgeschlagen:", err);
     }
+    // Re-Audit R2, R-T3: Anonymisierungen, die der Service Desk noch nicht bestätigt hat.
+    ticketScrub.retry(db, { log }).catch((err) => log.error("customers: Anonymisierung im Service Desk fehlgeschlagen:", err));
     if (typeof extra === "function") {
       try {
         extra(db);

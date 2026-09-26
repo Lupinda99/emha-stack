@@ -412,7 +412,10 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
           unknown ? [alive.id, " — geschlossen: Zustand seit über 24 h unbekannt (keine aktuellen Messwerte)"] : [alive.id]);
         if (upd.rowCount > 0) {
           resolved++;
-          ticketEvents.push({ alertId: alive.id, state: "resolved" });
+          // Re-Audit R1 (N8): „Zustand unbekannt" ist keine Erholung — das Gerät ist nur still, das
+          // Problem (Platte voll, Dienst tot) kann weiter bestehen. tickets vermerkt es als interne
+          // Notiz und löst das Ticket NICHT automatisch.
+          ticketEvents.push({ alertId: alive.id, state: unknown ? "stale" : "resolved" });
           await audit("alert-resolved", unknown
             ? `${check.name}: Zustand unbekannt (${v.value}) — automatisch geschlossen`
             : `${check.name}: wieder in Ordnung (${v.value})`);

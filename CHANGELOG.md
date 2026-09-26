@@ -9,6 +9,39 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
+  `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
+  Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
+  24 h, 0 = aus, im Vorfall-Dialog einstellbar); die Rücknahme entfernt sie mit.
+- **Rückkanal Ticket → Alarm** (Re-Audit R1, N9): Einstellung in tickets „RMM-Alarm auflösen, wenn
+  das Ticket gelöst oder geschlossen wird“ (Vorgabe aus) über den neuen internen Endpunkt
+  `POST /api/internal/rmm/alert-ticket-closed` in doku (Geheimnis `TICKETS_ALERTS_SECRET`);
+  Ergebnis als interne Notiz im Ticket.
+- **Steuerfall je Kunde** (Re-Audit R2, Paket R-C1, customers Migration 14): Karte „Abrechnung“
+  im Kundenstamm mit **Inland** (19 %/7 % nach Vertrag), **EU-Ausland, Reverse Charge** (nur mit
+  USt-ID eines anderen EU-Staats) und **Drittland**. Der Abrechnungslauf setzt dann 0 % mit
+  Pflichthinweis auf Beleg und Laufakte, DATEV bucht auf ein eigenes Erlöskonto je Steuerfall
+  (Vorlage, Vorgabe SKR03 8336/8338), lexoffice/sevDesk bekommen die passende Steuerart
+  (externalService13b/thirdPartyCountryService bzw. eu/noteu — mit echten Sandbox-Zugängen noch
+  zu prüfen). Ein seit dem Entwurf geänderter Steuerfall stoppt das Festschreiben („Daten geändert“).
+  Reverse Charge nur mit gültiger USt-ID eines anderen EU-Staats — sonst rechnet der Entwurf wie
+  Inland und das Festschreiben ist gesperrt; die USt-ID eines solchen Kunden lässt sich nicht
+  löschen oder durch eine deutsche ersetzen. DATEV füllt „EU-Land u. UStID (Bestimmung)“.
+- **Kontakt-Anonymisierung erreicht den Service Desk** (R-T3): anonymisiert der Kundenstamm einen
+  Ansprechpartner (Frist oder „Jetzt anonymisieren“), werden in tickets Melder, Portal-Antworten,
+  Mail-Verfasser, Mail-Absender im Mailprotokoll, Unterzeichner von Einsatzprotokollen (Unterschrift
+  und Zeitpunkt bleiben), Freitext der Bewertung und Namen in Verlaufseinträgen zu „Ehemaliger Kontakt“
+  (`POST /api/internal/contacts/:id/anonymize`, neues Geheimnis `CONTACT_SCRUB_SECRET`,
+  Warteschlange `pending_ticket_scrubs` mit Wiederholung). Nachrichtentexte und
+  Abrechnungs-Snapshots bleiben.
+- **Kundenportal: Anmeldelink an den Browser gebunden** (R-P1, portal Migration 3): der Link gilt
+  nur in dem Browser, in dem er angefordert wurde (Cookie-Nonce); ein fremder Browser bekommt einen
+  Hinweis und verbraucht ihn nicht. Dazu `/.well-known/security.txt` (`SECURITY_CONTACT`),
+  `robots.txt` „Disallow: /“, `Permissions-Policy`, kein `X-Powered-By` — Befunde der
+  ZAP-Baseline (siehe docs/module/portal.md, „Go-Live-Gate“).
+- **Debitor-Konflikte als Befund** (R-C1): gleicher wirksamer DATEV-Debitor bei mehreren Kunden
+  erscheint im Abgleich als „Debitor doppelt vergeben“; ohne Konflikt entsteht ein UNIQUE-Index
+  auf das DATEV-Debitorenkonto.
 - **Wartung × Sicherheit** (Re-Audit R1, Paket S1, Befunde N1/N2, Migration 046): Kategorie
   **„Auch im Wartungsfenster melden“** je Check (`rmm_checks.ignore_maintenance`). Checks der
   Vorlagen Sicherheit und Backup sowie Defender/Firewall öffnen ihren Alarm und benachrichtigen
@@ -321,6 +354,47 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
+  keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
+  noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
+  mit `rmm.terminal.powershell`, `scriptsEnabled` + `terminalEnabled` und ohne Notaus „Skripte“,
+  Dateien nur mit `rmm.files.write` und `filesAccess = full`. Notaus, Quarantäne und Sperren
+  entziehen laufende Rechte (Bildschirm wird bei „alles“ getrennt). Gesperrte Modi grau mit Grund.
+- **Vorfall-Befehle auch an Agenten in Quarantäne** (Re-Audit R1, N13): Isolieren und Beweise gehen,
+  ohne die Quarantäne aufzuheben; nie an Agenten, die auf Freigabe warten.
+- **Sonderalarme** (Vorfall, Gesundheits-Tor, Standort offline) lassen sich in der Arbeitsliste nicht
+  mehr von Hand auflösen; die Zeile zeigt die Folgeaktion (Re-Audit R1, N10). Von Hand aufgelöste
+  Alarme und der Vorfall-Abschluss melden sich mit Notiz im Ticket (N9).
+- **Portal-Freigaben mit festgeschriebener Fassung und eigenem Recht** (Re-Audit R3, Paket
+  kre-nachzug): **know** zeigt im Kundenportal nur noch die beim Freigeben festgeschriebene Fassung
+  einer Anleitung; Bearbeiten und Versionen wiederherstellen ändern sie nicht, „Änderungen seit der
+  Freigabe“ mit „Neu freigeben“. Freigeben (auch Anhänge, Handbuch-Kundenkapitel) und
+  portal-sichtbare Einträge löschen brauchen das neue Recht `know.portal` (K-R1). **runbooks**:
+  Wartungsnachweise freigeben mit neuem Recht `runbooks.portal`; das Portal zeigt die Kopie des
+  festgeschriebenen Abschlussstands (PDF mit SHA-256); Zurücksetzen/Wiederöffnen nimmt die Freigabe
+  zurück, nach erneutem Abschluss erst nach neuer Freigabe sichtbar (R-R1, Migration 9). Beide
+  Rechte stehen im Katalog (Standard an, Vorlage Azubi ohne); eigene Rollen bekommen sie nicht
+  automatisch.
+- **go: Aufbewahrung standardmäßig 90 Tage** für neue Installationen und vollständiger: Seitenverlauf,
+  Adress-Parameter, Mailing-Empfänger (pseudonymisiert), Besucher ohne Treffer; optional Treffer
+  ganz löschen; Hinweis in den Einstellungen, wenn der Bestand noch „unbegrenzt“ ist (G-R1).
+- **status: Wartung vererbt sich** über „hängt ab von“; „Ticket anlegen“ an einem gestörten Monitor
+  meldet sofort (S-R1).
+- **lookup: Blacklist-Befund im Stundenlauf** statt erst im Wochen-Digest, Digest-Erstlauf nach
+  10 min (L-R1).
+- **Buchhaltungsweg mit eigenem Geheimnis** (Re-Audit R2, R-S1): settings' `POST
+  /api/internal/billing/push|cancel` nimmt nur noch `BILLING_PUSH_SECRET` (nur tickets und
+  settings), nicht mehr `SETTINGS_INTERNAL_SECRET`; ohne das Geheimnis ist „Übertragen“ aus.
+  Beleg-Plausibilität: Nettosumme = Summe der Positionen. Kontaktsuche erst über die
+  Debitorennummer, dann über die Kundennummer.
+- **Rechte fail-closed auch ohne Geheimnis** (R-S2): in Produktion (`STACK_ENV=production`,
+  setzt docker-compose.yml für jede App) gelten ohne `SETTINGS_INTERNAL_SECRET`/
+  `SETTINGS_PERMS_SECRET` keine Standardrechte mehr, sondern „gesperrt“ mit Start-Log. CI prüft,
+  dass jede App mit stack-perms das Geheimnis in Compose hat.
+- **Export eines Abrechnungslaufs** verlangt zusätzlich „Exportieren“ (R-T2); die Laufakte warnt
+  vor einem zweiten CSV-/DATEV-Export und vor einem Lauf ohne Abrechnungsstamm.
+- **Debitorennummer und DATEV-Debitorenkonto** sind über Debitorenkonto, Debitoren- und
+  Kundennummer aller Kunden eindeutig; Nummern endgültig gelöschter Kunden bleiben 10 Jahre gesperrt.
 - **Fernsteuerung: eigener MeshCentral-Benutzer je Techniker** (rmm-p1-offboarding, Rest von A1):
   Sitzungen laufen nicht mehr als Dienstkonto `user//emha` (Site-Admin), sondern als
   `user//t-<Authentik-UID-Präfix>` ohne Admin-Rechte, von doku über den Steuerkanal angelegt, mit
@@ -654,6 +728,49 @@ Re-Audit R4, Paket `shell-ux`:
   `/api/assistant/interpret` im `/api`-Catch-all landete (404 statt Express' automatischer
   OPTIONS-Antwort mit `Allow: POST`) — dazu ein roter 404 in der Konsole jeder doku-Seite. Der
   Catch-all lässt OPTIONS jetzt durch.
+- **Totmannschalter (Review)**: Wächter jetzt als `-EncodedCommand` in der geplanten Aufgabe statt als
+  Datei, Zustand im geschützten Profil von SYSTEM mit eigener ACL und Prüfung von Eigentümer, Rechten
+  und Werten (vorher konnte ein Benutzer unter ProgramData Dateien unterschieben, die SYSTEM
+  ausführt). Aufgehoben wird nur nach Fehlschlägen im laufenden Betrieb (keine Wanduhr): ein Gerät,
+  das Tage aus war, bleibt nach dem Start isoliert. Der Stand wird vor Ort geprüft (Knopf und
+  automatisch nach Stille) und im Vorfall nachgeführt. Bibliotheksskripte v3.
+- **Fernsteuerung (Review)**: laufende Rechte werden auch beim Öffnen eines Vorfalls, bei verschärfter
+  Richtlinie, Massen-Quarantäne, Profil-Widerruf und Abmeldung durch den Agenten entzogen; der
+  Aufräumlauf gleicht alle 5 Minuten mit Richtlinie und Agent-Status ab. Compliance-Bericht ohne
+  interne Alarme; der Ticket-Rückkanal meldet nur, wenn der neue Status gespeichert ist.
+- **doku/RMM Vorfall**: die Automatikpause wirkte nur beim Anlegen — schon eingereihte Job-Schritte,
+  Update-Installationen eines Wartungsfensters und Massen-Neustarts gingen an das isolierte Gerät.
+  Jetzt storniert das Öffnen Wartendes, und der Zustellpfad hält Automatik zurück (Re-Audit R1, N3).
+- **doku Gerätezusammenführung** vergaß Vorfälle, Wartungsfenster, Check-Ausnahmen und Notaus je
+  Gerät (ein offener Vorfall ließ sich danach nicht mehr aufheben); zwei offene Vorfälle sind jetzt
+  ein Konflikt (Re-Audit R1, N4).
+- **Alarm → Ticket**: „Zustand seit 24 h unbekannt“ ging als Erholung an tickets und konnte das
+  Ticket automatisch lösen, obwohl das Problem weiter bestand — jetzt eigener Zustand `stale`, nur
+  Notiz (Re-Audit R1, N8; doku-Migration 047). Standort-Alarme bekommen eine stabile externe ID,
+  ein wieder geöffneter landet im offenen Ticket statt in einem zweiten (N10).
+- **RMM-Monatsbericht** zeigte interne Alarme (Vorfall, Gesundheits-Tor, Standort offline) als
+  kritische Alarme im Kunden-PDF (Re-Audit R1, N11).
+- **emergency: übernommene Alt-Freigaben** (Migration 5) gelten nicht mehr als geprüft: gekennzeichnet
+  „übernommen, nicht geprüft“, nie im Kundenportal, zählen nicht als „Freigabe aktuell“; die nächste
+  Freigabe zählt nicht rückwärts (nach „3.2“ kommt „4.0“) (E-R1, Migration 7).
+- **status: Folgestörung bleibt nicht stumm** — erholt sich der Eltern-Monitor und der abhängige
+  bleibt gestört, kommen Alarm, Mail und Ticket nach; die Ticket-Warteschlange hält die Reihenfolge,
+  ein späteres `resolved` verschluckt kein wartendes `firing` mehr (S-R1, Migration 13).
+- **lookup: Befund-Tickets** — Löschen eines Eintrags meldet `resolved`, gescheiterte Meldungen
+  warten in einer Outbox, Stunden- und Wochenlauf überschreiben den Ticket-Zustand nicht mehr (L-R1).
+- **runbooks: Protokoll-Löschschutz** greift auch für Kunden im Papierkorb — gelöscht wird nur beim
+  endgültigen Löschen (R-R1).
+- **SLA nach Wiedereröffnung** (Re-Audit R2, R-T1, tickets Migration 25): Priorität, Vertrag,
+  Kunde, Regeln und Massenaktion rechneten die Lösungsfrist wieder ab der Anlage und machten ein
+  vom Kunden wiedereröffnetes Ticket sofort „verletzt“. Basis ist jetzt die Wiedereröffnung
+  (`tickets.sla_base_at`). PATCH/Massenaktion mit Status **und** Priorität verloren die gerade
+  beendete SLA-Pause — die Zeile wird nach dem Statuswechsel neu gelesen.
+- **Übertragen × Storno** (R-T2): ein Storno während der Übertragung ließ einen verwaisten
+  Rechnungsentwurf in lexoffice/sevDesk zurück. Jetzt Sperre „wird übertragen“ (Storno 409),
+  externe Kennung wird auch nach einem Storno gespeichert und der Entwurf drüben zurückgenommen
+  bzw. ein Hinweis gegeben; Storno nach unklarer Übertragung fragt settings trotzdem.
+- **Kunden-Zusammenführung × Abrechnung** (R-T2): Läufe des Quellkunden ziehen zum Ziel mit;
+  Nachzügler der Quelle fielen vorher aus jedem Entwurf.
 - **Windows Update: Update blieb nach verpasstem Wartungsfenster für immer „wird installiert“**
   (Re-Audit R1, N7, Migration 046): ein abgelaufener oder vor der Zustellung abgebrochener
   `PATCH_INSTALL` setzt das Update jetzt zentral im Patch-Takt zurück (ausstehend, Versuch zählt

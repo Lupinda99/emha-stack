@@ -16,6 +16,9 @@ const RULES = [
   // Abrechnungsläufe (Tiefe-Audit A3, Paket 1): alles nur mit „Abrechnungsläufe" und „Preise
   // sehen" (ein Lauf besteht aus Beträgen); das Storno zusätzlich mit eigenem Recht.
   [/^POST$/, /^\/api\/billing\/runs\/\d+\/cancel$/, ["abrechnung.laeufe", "abrechnung.storno", "preise.sehen"]],
+  // Export eines Laufs (PDF/CSV/DATEV) gibt Beträge nach außen — wie der Monatsbericht zusätzlich
+  // mit „Exportieren" (Re-Audit R2, Bug 14).
+  [/^GET$/, /^\/api\/billing\/runs\/\d+\/export$/, ["abrechnung.laeufe", "abrechnung.export", "preise.sehen"]],
   [/./, /^\/api\/billing(\/|$)/, ["abrechnung.laeufe", "preise.sehen"]],
   [WRITE, /^\/api\/(teams|categories|tags|templates|activity-types)(\/|$)/, "stammdaten.verwalten"],
   [/./, /^\/api\/settings(\/|$)/, "einstellungen.verwalten"],

@@ -24,6 +24,7 @@
 const R = require("./lib/rmm-monthly-report");
 const { attachmentHeader } = require("./lib/content-disposition");
 const rateLimit = require("./rate-limit");
+const alertKinds = require("./lib/alert-kinds");
 
 const LAST_CONTACT = (a) => `COALESCE(CASE WHEN ${a}.service_mode THEN ${a}.last_heartbeat_at ELSE ${a}.last_seen_at END, ${a}.last_seen_at)`;
 const ALERT_STATUS_LABEL = { open: "Offen", acknowledged: "Bestätigt", resolved: "Behoben", suppressed: "Unterdrückt" };
@@ -80,25 +81,29 @@ async function agentsWithData(db, customerId, bounds) {
   return rows;
 }
 
+// Re-Audit R1 (N11): interne Sonderalarme (Vorfall, Gesundheits-Tor, Standort offline;
+// lib/alert-kinds.js) sind unsere Werkzeuge, nicht der Zustand beim Kunden — ein vom Tor
+// zurückgehaltenes Update stand sonst als „kritischer Alarm" im Kunden-PDF.
 async function alertStats(db, customerId, bounds) {
+  const internal = alertKinds.INTERNAL_KINDS;
   const [monthRes, openRes, listRes] = await Promise.all([
     db.query(
       `SELECT severity, count(*)::int AS n FROM rmm_alerts
-        WHERE customer_id = $1 AND opened_at >= $2 AND opened_at < $3 GROUP BY severity`,
-      [customerId, bounds.start, bounds.end]
+        WHERE customer_id = $1 AND opened_at >= $2 AND opened_at < $3 AND NOT (kind = ANY($4::text[])) GROUP BY severity`,
+      [customerId, bounds.start, bounds.end, internal]
     ),
     db.query(
       `SELECT severity, count(*)::int AS n FROM rmm_alerts
-        WHERE customer_id = $1 AND status IN ('open', 'acknowledged') GROUP BY severity`,
-      [customerId]
+        WHERE customer_id = $1 AND status IN ('open', 'acknowledged') AND NOT (kind = ANY($2::text[])) GROUP BY severity`,
+      [customerId, internal]
     ),
     // Für die Alarmtabelle im PDF — auf 200 begrenzt, damit ein sehr unruhiger Monat den Bericht
     // nicht sprengt; die Summen oben zählen trotzdem alle.
     db.query(
       `SELECT device_name, title, severity, status, opened_at FROM rmm_alerts
-        WHERE customer_id = $1 AND opened_at >= $2 AND opened_at < $3
+        WHERE customer_id = $1 AND opened_at >= $2 AND opened_at < $3 AND NOT (kind = ANY($4::text[]))
         ORDER BY opened_at DESC LIMIT 200`,
-      [customerId, bounds.start, bounds.end]
+      [customerId, bounds.start, bounds.end, internal]
     ),
   ]);
   const byMonthSeverity = {};
@@ -454,5 +459,5 @@ function createMonthlyReportJob({ listCustomers, buildReport, buildPdf, notify, 
 }
 
 module.exports = {
-  EVENT, register, buildMonthlyReport, buildReportPdf, customersWithAgents, inSendWindow, createMonthlyReportJob,
+  EVENT, register, buildMonthlyReport, buildReportPdf, customersWithAgents, inSendWindow, createMonthlyReportJob, alertStats,
 };

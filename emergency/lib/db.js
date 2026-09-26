@@ -235,6 +235,19 @@ const MIGRATIONS = [
   // Tiefe-Runde portal-inhalte (Audit A5 E3): Schalter „Im Kundenportal zeigen“ je Handbuch,
   // Vorgabe aus. Das Portal zeigt dann ausschließlich die jüngste FREIGEGEBENE Fassung. Rein additiv.
   { version: 6, up: (db) => db.exec("ALTER TABLE handbook_meta ADD COLUMN portal_visible INTEGER NOT NULL DEFAULT 0") },
+  // Re-Audit R3 E-R1 (2026-09-26): Alt-Freigaben aus Migration 5 ehrlich kennzeichnen. Sie tragen
+  // den Stand ZUM ZEITPUNKT DER UMSTELLUNG, nicht den damals freigegebenen, und wurden von niemandem
+  // geprüft. `legacy = 1` → nicht im Kundenportal, nicht „Freigabe aktuell“, in der Oberfläche
+  // „übernommen, nicht geprüft“. Die Zeilen selbst (Snapshot, Prüfsumme, version_no) bleiben
+  // unverändert; die Versionszählung berücksichtigt künftig die Hauptnummer des Labels
+  // (lib/releases.js nextVersionNo), damit die nächste echte Freigabe nicht rückwärts zählt.
+  {
+    version: 7,
+    up: (db) => {
+      db.exec("ALTER TABLE handbook_releases ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0");
+      db.prepare("UPDATE handbook_releases SET legacy = 1 WHERE released_by = ?").run(releases.LEGACY_RELEASED_BY);
+    },
+  },
 ];
 
 function migrate(db) {
@@ -267,4 +280,4 @@ function getDb() {
   return db;
 }
 
-module.exports = { getDb, migrate, DATA_DIR };
+module.exports = { getDb, migrate, DATA_DIR, MIGRATIONS };

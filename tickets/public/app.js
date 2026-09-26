@@ -4623,7 +4623,9 @@ function alertSettingsHtml(a) {
           <p class="hint">Darüber hinaus landen weitere Alarme dieses Kunden als Notiz in einem Sammelticket. Vorgabe: 5 in 5 Minuten.</p>
         </fieldset>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-auto-resolve" ${a.autoResolve ? "checked" : ""}> Ticket automatisch lösen, wenn sich alle seine Alarme erholt haben</label>
-        <p class="hint">Vorgabe: aus — die Erholung steht dann nur als Notiz im Ticket, gelöst wird von Hand.</p>
+        <p class="hint">Vorgabe: aus — die Erholung steht dann nur als Notiz im Ticket, gelöst wird von Hand. „Zustand unbekannt“ (Gerät meldet sich nicht) zählt nie als Erholung.</p>
+        <label class="switch-line"><input type="checkbox" role="switch" id="al-resolve-source" ${a.resolveSourceOnClose ? "checked" : ""}> RMM-Alarm auflösen, wenn das Ticket gelöst oder geschlossen wird</label>
+        <p class="hint">Vorgabe: aus. An: wer ein Alarm-Ticket löst oder schließt, löst die noch offenen RMM-Alarme dazu in doku mit auf. Vorfall-, Gesundheits-Tor- und Standort-Alarme bleiben offen, bis ihr Zustand endet; das Ergebnis steht als interne Notiz im Ticket.</p>
         <label class="switch-line"><input type="checkbox" role="switch" id="al-portal" ${a.portalVisible ? "checked" : ""}> Alarm-Tickets im Kundenportal zeigen</label>
         <p class="hint">Vorgabe: aus — Alarm-Tickets (auch Sammeltickets) entstehen im Portal verborgen; einzeln freigeben geht in der Ticketakte.</p>
         <p class="field-error form-error" hidden></p>
@@ -4641,6 +4643,7 @@ function wireAlertSettings(root) {
         priorities,
         autoResolve: document.getElementById("al-auto-resolve").checked,
         portalVisible: document.getElementById("al-portal").checked,
+        resolveSourceOnClose: document.getElementById("al-resolve-source").checked,
         stormLimit: Number(document.getElementById("al-storm-limit").value),
         stormWindowMin: Number(document.getElementById("al-storm-window").value),
       } });

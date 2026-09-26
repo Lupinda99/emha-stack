@@ -110,7 +110,11 @@ function totalsOf(items) {
 }
 
 // Positionen eines Kunden für [from, to]. Liefert null, wenn es den Kunden nicht gibt.
-function computeDraft(db, { customerId, from, to }) {
+// `billing` (Re-Audit R2, R-C1): Abrechnungsstamm aus customers oder null. Sein Steuerfall setzt
+// bei EU-Reverse-Charge und Drittland jede Position auf 0 % — das geht in die Prüfsumme ein, ein
+// zwischen Entwurf und Festschreiben geänderter Steuerfall ergibt also „Daten haben sich geändert".
+// `billingUnknown`: customers war beim Rechnen nicht erreichbar (Hinweis, nicht blockierend).
+function computeDraft(db, { customerId, from, to, billing = null, billingUnknown = false }) {
   const customer = db.prepare("SELECT * FROM customers WHERE id = ?").get(customerId);
   if (!customer) return null;
   const start = billingStart(db, customerId);
@@ -248,13 +252,27 @@ function computeDraft(db, { customerId, from, to }) {
   const timers = db.prepare("SELECT t.number FROM time_timers tt JOIN tickets t ON t.id = tt.ticket_id WHERE t.customer_id = ?").all(customerId);
   for (const t of timers) warn("timer_laeuft", `Auf ${label(t.number)} läuft noch eine Zeitmessung`, { once: `timer:${t.number}` });
 
+  // Steuerfall des Kunden (R-C1).
+  // Reverse Charge nur mit der USt-ID eines ANDEREN EU-Staats (Review R2, M1): fehlt sie, ist sie
+  // deutsch oder gelöscht, rechnet der Entwurf wie Inland (keine 0-%-Rechnung) und das
+  // Festschreiben ist blockiert, bis Stammdaten oder Steuerfall stimmen.
+  let treatment = PRICING.vatTreatmentOf(billing);
+  if (treatment === "eu_reverse_charge" && !PRICING.isEuForeignVatId(billing && billing.vatId)) {
+    warn("ust_id_fehlt", "EU-Reverse-Charge ohne gültige USt-ID eines anderen EU-Staats — gerechnet wie Inland. Im Kundenstamm USt-ID oder Steuerfall korrigieren.", { blocking: true });
+    treatment = "inland";
+  }
+  const vatRule = PRICING.VAT_TREATMENTS[treatment];
+  if (vatRule.zeroRate) for (const it of items) it.taxRateBp = 0;
+  if (billingUnknown) warn("steuerfall_unbekannt", "Kundenstamm nicht erreichbar — Steuerfall und Debitor werden beim Festschreiben geprüft");
+  const vat = { treatment, label: vatRule.label, note: vatRule.note, vatId: (billing && billing.vatId) || null };
+
   items.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.day < b.day ? -1 : a.day > b.day ? 1 : 0) || (a.sourceId || 0) - (b.sourceId || 0));
   items.forEach((it, i) => { it.position = i + 1; });
   const totals = totalsOf(items);
   const hash = sha256({ customerId, from, to, items: items.map(canonicalItem) });
   return {
     customer: customerSnapshot(customer), customerActive: customer.active == null ? true : !!customer.active,
-    from, to, items, warnings, totals, sha256: hash, blocking: warnings.some((w) => w.blocking),
+    from, to, items, warnings, totals, sha256: hash, blocking: warnings.some((w) => w.blocking), vat,
   };
 }
 
@@ -327,7 +345,7 @@ class BillingError extends Error {
 // `customerBilling` (Tiefe-Runde 2026-09-26): Abrechnungsstamm aus customers zum Zeitpunkt des
 // Festschreibens (Debitor, externe IDs, Zahlungsziel, Rechnungsanschrift) — oder null, dann wie
 // bisher Kundennummer/Sammeldebitor. Er wird Teil des unveränderlichen Snapshots.
-const BILLING_KEYS = ["debtorNumber", "datevAccount", "lexofficeId", "sevdeskId", "paymentTermsDays", "billingName", "billingStreet", "billingZip", "billingCity", "billingCountry", "billingEmail", "vatId"];
+const BILLING_KEYS = ["debtorNumber", "datevAccount", "lexofficeId", "sevdeskId", "paymentTermsDays", "billingName", "billingStreet", "billingZip", "billingCity", "billingCountry", "billingEmail", "vatId", "vatTreatment"];
 function pickBilling(b) {
   if (!b || typeof b !== "object") return null;
   const out = {};
@@ -340,7 +358,7 @@ function finalize(db, runId, { sha256: clientSha = null, actor, now, template = 
     const run = db.prepare("SELECT * FROM billing_runs WHERE id = ?").get(runId);
     if (!run) throw new BillingError(404, "Abrechnungslauf nicht gefunden");
     if (run.status !== "entwurf") throw new BillingError(409, "Nur ein Entwurf lässt sich festschreiben");
-    const draft = computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to });
+    const draft = computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to, billing: customerBilling });
     if (!draft) throw new BillingError(404, "Kunde nicht gefunden");
     if (draft.sha256 !== run.content_sha256 || (clientSha && clientSha !== run.content_sha256)) {
       throw new BillingError(409, "Die Daten haben sich seit dem Entwurf geändert — bitte den Entwurf aktualisieren und erneut prüfen.", { code: "geaendert" });
@@ -366,6 +384,8 @@ function finalize(db, runId, { sha256: clientSha = null, actor, now, template = 
     const snapshot = {
       version: 1, runNo, customer, periodFrom: run.period_from, periodTo: run.period_to,
       items: draft.items, totals: draft.totals, warnings: draft.warnings,
+      // Steuerfall und Hinweistext (R-C1) — Beleg, DATEV und Übertragung lesen ihn von hier.
+      vat: draft.vat.treatment !== "inland" ? draft.vat : null,
       template: template || null, finalizedAt: now, finalizedBy: actor || null,
     };
     const contentSha = sha256(snapshot);
@@ -383,6 +403,16 @@ function finalize(db, runId, { sha256: clientSha = null, actor, now, template = 
   })();
 }
 
+// Sperre „wird übertragen" (Re-Audit R2, Bug 8 / Paket R-T2): billing_runs.push_started_at wird VOR
+// dem Aufruf an settings gesetzt. Solange sie gilt, sind Storno und ein zweites Übertragen 409 —
+// sonst entstand drüben ein Rechnungsentwurf zu einem hier schon stornierten Lauf. Nach
+// PUSH_LOCK_MS gilt sie als abgelaufen (settings bricht jeden eigenen Aufruf nach 10 s ab und sperrt
+// dieselbe Laufnummer ebenfalls höchstens 5 Minuten).
+const PUSH_LOCK_MS = 5 * 60 * 1000;
+function pushPending(run, now = Date.now()) {
+  return !!run && run.status === "festgeschrieben" && !!run.push_started_at && now - run.push_started_at < PUSH_LOCK_MS;
+}
+
 // Storno: nur mit Grund. Gibt die Quellen frei; der Lauf bleibt sichtbar.
 function cancel(db, runId, { reason, actor, now }) {
   const why = String(reason == null ? "" : reason).replace(/\s+/g, " ").trim().slice(0, 500);
@@ -390,6 +420,7 @@ function cancel(db, runId, { reason, actor, now }) {
     const run = db.prepare("SELECT * FROM billing_runs WHERE id = ?").get(runId);
     if (!run) throw new BillingError(404, "Abrechnungslauf nicht gefunden");
     if (!LOCKED_STATES.includes(run.status)) throw new BillingError(409, run.status === "storniert" ? "Dieser Lauf ist bereits storniert" : "Nur festgeschriebene Läufe lassen sich stornieren; einen Entwurf einfach löschen");
+    if (pushPending(run, now)) throw new BillingError(409, "Der Lauf wird gerade übertragen. Bitte warten, bis die Übertragung abgeschlossen ist (höchstens 5 Minuten), dann stornieren.", { code: "wird_uebertragen" });
     if (why.length < MIN_REASON) throw new BillingError(400, `Bitte einen Grund angeben (mindestens ${MIN_REASON} Zeichen)`);
     const tickets = new Set([
       ...db.prepare("SELECT DISTINCT ticket_id FROM time_entries WHERE billing_run_id = ?").all(run.id).map((r) => r.ticket_id),
@@ -399,7 +430,24 @@ function cancel(db, runId, { reason, actor, now }) {
     db.prepare("UPDATE ticket_materials SET billing_run_id = NULL WHERE billing_run_id = ?").run(run.id);
     db.prepare("UPDATE billing_runs SET status = 'storniert', cancelled_by = ?, cancelled_at = ?, cancel_reason = ?, updated_at = ? WHERE id = ?").run(actor || null, now, why, now, run.id);
     for (const ticketId of tickets) addEvent(db, ticketId, actor, "abrechnung_storniert", { lauf: run.run_no, grund: why }, now);
-    return { wasTransferred: run.status === "uebertragen", externalId: run.external_id || null };
+    // pushAttempted: eine Übertragung wurde begonnen, ihr Ausgang ist unklar (Sperre abgelaufen) —
+    // dann fragt die Route settings trotzdem, ob drüben ein Entwurf entstanden ist.
+    return { wasTransferred: run.status === "uebertragen", pushAttempted: !!run.push_started_at, externalId: run.external_id || null };
+  })();
+}
+
+// Kunden-Zusammenführung (Re-Audit R2, Bug 11): die Läufe des Quellkunden gehören danach dem
+// Ziel — sonst fehlen sie in dessen Laufliste, und billingStart() des Ziels kennt sie nicht, womit
+// Nachzügler der Quelle vor dem ersten Lauf des Ziels aus jedem Entwurf fielen. Festgeschriebene
+// und stornierte Läufe ziehen mit (der Snapshot bleibt unverändert, er nennt weiter den
+// Quellkunden); Entwürfe der Quelle gehen weg — der nächste Entwurf des Ziels rechnet sie neu.
+// Bewusst NICHT über VIS.CUSTOMER_REFS: dort würde der Purge die Läufe mitlöschen (GoBD).
+function remapCustomer(db, fromId, toId) {
+  if (!fromId || !toId || fromId === toId) return { moved: 0, draftsDropped: 0 };
+  return db.transaction(() => {
+    const draftsDropped = db.prepare("DELETE FROM billing_runs WHERE customer_ref = ? AND status = 'entwurf'").run(fromId).changes;
+    const moved = db.prepare("UPDATE billing_runs SET customer_ref = ? WHERE customer_ref = ?").run(toId, fromId).changes;
+    return { moved, draftsDropped };
   })();
 }
 
@@ -449,7 +497,14 @@ function runRow(db, run, { withItems = false } = {}) {
     warnings: parse(run.warnings_json, []), sha256: run.content_sha256, intact: intact(run),
     template: run.template_json ? parse(run.template_json, null) : null,
     externalId: run.external_id, externalUrl: run.external_url, transferredAt: run.transferred_at, transferredBy: run.transferred_by,
-    exportedAt: run.exported_at, exportedBy: run.exported_by,
+    exportedAt: run.exported_at, exportedBy: run.exported_by, lastExportFormat: run.last_export_format || null,
+    // Übertragung läuft gerade (Sperre, siehe PUSH_LOCK_MS) — die Oberfläche blendet Übertragen
+    // und Storno so lange aus.
+    pushPending: pushPending(run) ? { since: run.push_started_at, by: run.push_started_by || null } : null,
+    // Beim Festschreiben lag kein Abrechnungsstamm vor (customers ohne Anbindung oder Kunde ohne
+    // Stamm): Debitor ist dann Kundennummer bzw. Sammeldebitor — der Export warnt davor.
+    billingMissing: !!snap && !(snap.customer && snap.customer.billing),
+    vat: snap ? snap.vat || null : null,
     createdBy: run.created_by, createdAt: run.created_at, updatedAt: run.updated_at,
     finalizedBy: run.finalized_by, finalizedAt: run.finalized_at,
     cancelledBy: run.cancelled_by, cancelledAt: run.cancelled_at, cancelReason: run.cancel_reason,
@@ -461,6 +516,6 @@ function runRow(db, run, { withItems = false } = {}) {
 }
 
 module.exports = {
-  LOCKED_STATES, BillingError, computeDraft, saveDraft, finalize, cancel, deleteDraft, purgeDraftsOf, nextRunNo,
+  LOCKED_STATES, PUSH_LOCK_MS, BillingError, computeDraft, saveDraft, finalize, cancel, deleteDraft, purgeDraftsOf, remapCustomer, pushPending, nextRunNo,
   runRow, snapshotOf, intact, totalsOf, sha256, periodText, billingStart, contractHasBilledPeriods, contractHasBilledItems,
 };

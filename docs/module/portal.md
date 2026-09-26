@@ -1,9 +1,10 @@
 # portal — Kundenportal
 
 Status: **Schritt 1–4 von 4 fertig** (Datenbasis, Anmeldung, Ticketliste/-detail, Schreiben,
-Verwaltung/DSGVO/Verzahnung), gebaut seit 2026-09-24. Vor der Freischaltung echter Kunden steht
-noch ein externer Sicherheitsblick (Opus-Review + ZAP-Baseline gegen Staging) aus — Portal ist nach
-share die zweite öffentliche App mit Schreibrechten. Konzept:
+Verwaltung/DSGVO/Verzahnung), gebaut seit 2026-09-24. Go-Live-Gate (Re-Audit R2, R-P1): ZAP-Baseline
+gegen einen lokalen portal-Container gelaufen, Befunde behoben oder begründet (Abschnitt
+„Go-Live-Gate“ unten); offen bleibt der Durchlauf gegen Staging/Live hinter dem echten Caddy und
+die Playwright-E2E. Portal ist nach share die zweite öffentliche App mit Schreibrechten. Konzept:
 `docs/superpowers/specs/2026-09-24-kundenportal-design.md`.
 
 ## Zweck
@@ -66,7 +67,13 @@ Magic-Link, kein Passwort:
 2. Ist die Adresse bei einem oder mehreren Kunden mit Portalzugang hinterlegt, kommt eine Mail mit
    einem Anmeldelink je Firma (mehrere Firmen mit derselben Adresse → mehrere separate Mails,
    eine je Link).
-3. Der Link ist **15 Minuten** gültig und funktioniert **genau einmal**. Ein Klick öffnet eine
+3. Der Link ist **15 Minuten** gültig, funktioniert **genau einmal** und **nur in dem Browser, in
+   dem er angefordert wurde** (Re-Audit R2, R-P1): `POST /api/login` setzt — für jede Adresse,
+   auch unbekannte — die Nonce `__Host-portal_ln` (HttpOnly, Secure, SameSite=Lax, 15 min), der
+   Token speichert ihren SHA-256 (`login_tokens.browser_hash`, Migration 3). Vorschau und
+   Einlösen in einem anderen Browser: 401 `anderer-browser` mit Hinweis, der Link wird dabei
+   nicht verbraucht und zeigt keinen Namen. Einladungslinks aus dem Kundenstamm (ohne Nonce)
+   bleiben ungebunden. Ein Klick öffnet eine
    Bestätigungsseite („Anmelden als … für …"); erst der Knopf meldet an — ein bloßes Öffnen des
    Links (z. B. durch einen Mail-Sicherheitsscanner) verbraucht ihn nicht.
 4. Fordert derselbe Kontakt einen neuen Link an, bevor der vorherige benutzt wurde, gilt **nur der
@@ -181,6 +188,9 @@ läuft über eine feste, von Hand gepflegte Feldliste, nie über eine ganze Date
 - `POST /api/session/preview`, `POST /api/session`: nehmen einen Anmelde-Token entgegen (nur im
   Rumpf, nie im Pfad oder in einer Adresszeile). `preview` zeigt Name und Firma, ohne den Token zu
   verbrauchen; `session` verbraucht ihn und setzt die Sitzung.
+- `GET /.well-known/security.txt` (RFC 9116; Contact aus `SECURITY_CONTACT`, sonst
+  `mailto:security@<DOMAIN>`, Expires ≤ 1 Jahr, Canonical) und `GET /robots.txt`
+  („Disallow: /“) — ohne Sitzung.
 - Alles andere (`/api/tickets*`, `/api/attachments/*`, `/api/me`, `/api/logout*`, `/api/meta`,
   `/logo/*`) braucht eine gültige Sitzung (Cookie `__Host-portal_sid`) und, für schreibende
   Anfragen, das CSRF-Token `X-Portal-CSRF` aus `/api/me` sowie eine passende Origin.
@@ -258,7 +268,8 @@ Geheimnis für die internen, lesenden Portal-Endpunkte in customers/tickets UND 
 Mailversand-Pfad `login-mail` in settings, siehe unten), `PORTAL_ADMIN_SECRET` (eigenes Geheimnis
 NUR für die eigenen `/api/internal/contacts/*`-Verwaltungspfade, die customers aufruft — seit dem
 Sicherheitsreview 2026-09-24 §12 Befund 6 getrennt von `PORTAL_API_SECRET`), `CUSTOMERS_URL`,
-`TICKETS_URL`, `SETTINGS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`. Portal bekommt **nie**
+`TICKETS_URL`, `SETTINGS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`, optional
+`SECURITY_CONTACT` (security.txt). Portal bekommt **nie**
 `CUSTOMERS_INTERNAL_SECRET`, `TICKETS_INTERNAL_SECRET`, `SETTINGS_INTERNAL_SECRET`,
 `PORTAL_CONTEXT_SECRET`, `PORTAL_NOTIFY_SECRET`, `PORTAL_INVITE_SECRET` oder `ANTHROPIC_API_KEY`
 (Sicherheitsreview 2026-09-24, Spec §10 Befund 2+3, §12 Befund 6).
@@ -290,6 +301,28 @@ durch und kann sie nicht selbst fälschen, weil es das Geheimnis nicht kennt.
 `customers` bekommt zusätzlich `SETTINGS_URL` (für die Einladungsmail) und `PORTAL_URL` (für die
 vier `/api/internal/contacts/*`-Verwaltungspfade oben) — beides Docker-interne Adressen, keine
 neuen Geheimnisse.
+
+## Go-Live-Gate (Re-Audit R2, R-P1)
+
+ZAP-Baseline (`ghcr.io/zaproxy/zaproxy:stable`, `zap-baseline.py -a`) am 2026-09-26 gegen einen
+lokalen portal-Container (Stand Branch feat/tickets-geld-sla) hinter einem Mini-Caddy, der wie der
+Perimeter `X-Internal-Auth` setzt; customers/tickets/settings bewusst nicht erreichbar. 17 URLs,
+**0 FAIL**. Behoben: `X-Powered-By` (10037), `Permissions-Policy` fehlte (10063), `robots.txt`
+nur als 404. Begründet (bleiben WARN):
+
+| Befund | Begründung |
+|---|---|
+| Storable and Cacheable Content (10049) | Nur statische Dateien (CSS, SVG, robots.txt) und 404-Antworten ohne Personenbezug; alle `/api/*` tragen `no-store`, HTML `no-cache`. In Produktion liefert `/shared/*` der shared-Container mit denselben Headern. |
+| Absence of Anti-CSRF Tokens (10202) | Das Anmeldeformular sendet per `fetch` JSON; jede schreibende Anfrage prüft Sec-Fetch-Site/Origin (403), angemeldete Schreibwege zusätzlich `X-Portal-CSRF`. Die Anmeldung selbst ist nicht CSRF-relevant (keine Sitzung, gleiche Antwort für jede Adresse). |
+| Sec-Fetch-Dest Header is Missing (90005) | Betrifft ZAPs eigene Anfragen, nicht die Antworten des Portals. |
+| Modern Web Application (10109) | Information. |
+
+Checkliste vor dem ersten echten Kunden:
+- [x] security.txt, robots.txt, Permissions-Policy, kein X-Powered-By
+- [x] Anmeldelink an den Browser gebunden
+- [ ] ZAP-Baseline gegen Staging/Live (`https://portal.<domain>`, echter Caddy mit HSTS)
+- [ ] Playwright-E2E: Magic-Link, Ticket, Antwort, Bestätigen/Bewerten, Inhalte, Abmelden, hell/dunkel, Handy
+- [ ] `SECURITY_CONTACT` gesetzt oder Postfach `security@<DOMAIN>` eingerichtet
 
 ## Datenhaltung und Backup
 

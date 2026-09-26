@@ -267,3 +267,110 @@ test("Einstellungen: lesen, prüfen, speichern", async () => {
   db.prepare("UPDATE settings SET value = '{kaputt' WHERE key = ?").run(ALERTS.SETTINGS_KEY);
   assert.equal(ALERTS.readSettings(db).stormLimit, 5);
 });
+
+// --- Re-Audit R1 (S4): Zustand unbekannt, Notiz, Rückkanal nach doku --------------------------------
+
+test("N8: „stale“ ist keine Erholung — nur Notiz, kein Auto-Lösen; danach Erholung bzw. erneut ausgelöst wie gewohnt", async () => {
+  const cur = ALERTS.readSettings(db);
+  await call("PUT", "/api/settings/alerts", { body: { ...cur, autoResolve: true } });
+  try {
+    const b = { source: "doku-rmm", externalId: "check:41:device:7", customerCentralId: "cent-a", severity: "error", title: "Platte voll" };
+    const t = (await alert(b)).data.ticket.id;
+    const st = await alert({ ...b, state: "stale" });
+    assert.equal(st.data.action, "stale");
+    assert.ok(!["geloest", "geschlossen"].includes(db.prepare("SELECT status FROM tickets WHERE id = ?").get(t).status), "nicht gelöst trotz „automatisch lösen“");
+    assert.equal(db.prepare("SELECT state FROM ticket_alerts WHERE ticket_id = ?").get(t).state, "stale");
+    assert.ok(comments(t).some((c) => /^Alarm ohne Erholung geschlossen um .*\nZustand unbekannt/.test(c)), comments(t).join(" | "));
+    assert.equal((await alert({ ...b, state: "stale" })).data.action, "duplicate");
+    // Kommt der Alarm wieder: erneut ausgelöst, dasselbe Ticket.
+    const again = await alert(b);
+    assert.equal(again.data.action, "refired");
+    assert.equal(again.data.ticket.id, t);
+    // Echte Erholung löst wie bisher.
+    assert.equal((await alert({ ...b, state: "resolved" })).data.action, "resolved-ticket");
+  } finally {
+    await call("PUT", "/api/settings/alerts", { body: { ...cur, autoResolve: false } });
+  }
+});
+
+test("N8: ein „stale“-Alarm hält das Ticket offen, auch wenn ein anderer Alarm desselben Tickets sich erholt", () => {
+  const intake = ALERTS.createAlertIntake({
+    db, createTicket: () => { throw new Error("nicht erwartet"); }, setStatus: () => { throw new Error("darf nicht lösen"); },
+    addEvent: () => {}, unassignedCustomerId: () => custA, ticketLabel: (n) => `T-${n}`, ticketUrl: () => "",
+  });
+  const tid = db.prepare("SELECT id FROM tickets ORDER BY id DESC LIMIT 1").get().id;
+  const now = Date.now();
+  db.prepare(`INSERT INTO ticket_alerts (ticket_id, source, external_id, grouped, severity, title, state, fire_count, first_at, last_at)
+              VALUES (?, 'doku-rmm', 'check:90:device:1', 0, 'error', 'A', 'stale', 1, ?, ?), (?, 'doku-rmm', 'check:91:device:1', 0, 'error', 'B', 'firing', 1, ?, ?)`)
+    .run(tid, now, now, tid, now, now);
+  db.prepare("UPDATE tickets SET status = 'offen' WHERE id = ?").run(tid);
+  const cur = ALERTS.readSettings(db);
+  ALERTS.writeSettings(db, { ...cur, autoResolve: true });
+  try {
+    const out = intake.handle({ source: "doku-rmm", externalId: "check:91:device:1", state: "resolved", title: "B", severity: "error" });
+    assert.equal(out.action, "resolved");
+  } finally {
+    ALERTS.writeSettings(db, cur);
+  }
+});
+
+test("Notiz des Senders: „Aufgelöst um …“ statt „Erholt“", async () => {
+  const b = { source: "doku-rmm", externalId: "alert:4711", customerCentralId: "cent-a", title: "Dienst gestoppt" };
+  const t = (await alert(b)).data.ticket.id;
+  assert.equal((await alert({ ...b, state: "resolved", note: "x".repeat(501) })).status, 400);
+  assert.equal((await alert({ ...b, state: "resolved", note: "Von Hand aufgelöst von anna: vor Ort erledigt" })).data.action, "resolved");
+  assert.ok(comments(t).some((c) => /^Aufgelöst um .*\nVon Hand aufgelöst von anna: vor Ort erledigt$/.test(c)), comments(t).join(" | "));
+});
+
+test("N9 Rückkanal: Ticket von Hand gelöst → offene doku-Alarme an doku, Ergebnis als interne Notiz; Einstellung aus → nichts", async () => {
+  const http = require("http");
+  const got = [];
+  let reply = { resolved: 1, skipped: [{ externalId: "site:1:0", title: "Standort offline", reason: "Standort offline: schließt von selbst" }] };
+  const doku = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => {
+      got.push({ url: req.url, auth: req.headers["x-internal-auth"], body: JSON.parse(raw) });
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(reply));
+    });
+  });
+  await new Promise((r) => doku.listen(0, "127.0.0.1", r));
+  process.env.DOKU_URL = `http://127.0.0.1:${doku.address().port}`;
+  const waitFor = async (fn) => { for (let i = 0; i < 50; i++) { if (fn()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
+  const cur = ALERTS.readSettings(db);
+  try {
+    const mk = async (id) => (await alert({ source: "doku-rmm", externalId: id, customerCentralId: "cent-b", title: `Rückkanal ${id}` })).data.ticket.id;
+    // Einstellung aus (Vorgabe): kein Aufruf.
+    const off = await mk("alert:9001");
+    assert.equal((await call("PATCH", `/api/tickets/${off}`, { body: { status: "geloest" } })).status, 200);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(got.length, 0);
+
+    await call("PUT", "/api/settings/alerts", { body: { ...cur, resolveSourceOnClose: true } });
+    assert.equal(ALERTS.readSettings(db).resolveSourceOnClose, true);
+    const t = await mk("alert:9002");
+    assert.equal((await call("PATCH", `/api/tickets/${t}`, { body: { status: "geloest" } })).status, 200);
+    assert.ok(await waitFor(() => comments(t).some((c) => /in RMM \(doku\) aufgelöst/.test(c))), comments(t).join(" | "));
+    assert.equal(got.length, 1);
+    assert.equal(got[0].url, "/api/internal/rmm/alert-ticket-closed");
+    assert.equal(got[0].auth, "alerts-test-secret");
+    assert.deepEqual(got[0].body.externalIds, ["alert:9002"]);
+    assert.equal(got[0].body.status, "geloest");
+    assert.equal(got[0].body.actor, "a.schmidt");
+    assert.match(got[0].body.ticketLabel, /\d/);
+    const note = comments(t).find((c) => /in RMM \(doku\) aufgelöst/.test(c));
+    assert.match(note, /1 Alarm\(e\) in RMM \(doku\) aufgelöst\.\nBleibt offen: Standort offline — Standort offline: schließt von selbst/);
+
+    // doku nicht erreichbar → Notiz statt Fehler, Ticket bleibt gelöst.
+    reply = null;
+    doku.close();
+    const t2 = await mk("alert:9003");
+    assert.equal((await call("PATCH", `/api/tickets/${t2}`, { body: { status: "geschlossen" } })).status, 200);
+    assert.ok(await waitFor(() => comments(t2).some((c) => /nicht aufgelöst/.test(c))), comments(t2).join(" | "));
+  } finally {
+    await call("PUT", "/api/settings/alerts", { body: { ...cur, resolveSourceOnClose: false } });
+    delete process.env.DOKU_URL;
+    doku.close();
+  }
+});

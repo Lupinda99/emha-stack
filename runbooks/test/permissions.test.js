@@ -20,6 +20,8 @@ const rule = (method, p) => PERMS.ruleFor(RULES, method, p);
 test("Regeltabelle: Aktion → Recht", () => {
   assert.deepEqual(rule("POST", "/api/runs"), ["runbooks.ausfuehren"]);
   assert.deepEqual(rule("PATCH", "/api/runs/5/steps/9"), ["runbooks.ausfuehren"]);
+  // Re-Audit R3 R-R1: Portal-Freigabe braucht ein eigenes Recht.
+  assert.deepEqual(rule("PATCH", "/api/runs/5/portal"), ["runbooks.portal"]);
   assert.deepEqual(rule("POST", "/api/templates"), ["runbooks.vorlagen"]);
   assert.deepEqual(rule("POST", "/api/templates/3/duplicate"), ["runbooks.vorlagen"]);
   assert.deepEqual(rule("PATCH", "/api/templates/3/archive"), ["runbooks.vorlagen"]);
@@ -47,6 +49,15 @@ test("erlaubt / verboten: Vorlagen bearbeiten", async () => {
   const r = await callMiddleware(mw, { method: "PUT", path: "/api/templates/1", user: "azubi" });
   assert.equal(r.status, 403);
   assert.equal(r.body.permission, "runbooks.vorlagen");
+});
+
+test("R-R1: Ausführender ohne runbooks.portal darf nicht im Kundenportal freigeben", async () => {
+  fake.set("azubi", ["runbooks.ausfuehren"]);
+  const r = await callMiddleware(mw, { method: "PATCH", path: "/api/runs/5/portal", user: "azubi" });
+  assert.equal(r.status, 403);
+  assert.equal(r.body.permission, "runbooks.portal");
+  fake.set("teamleitung", ["runbooks.ausfuehren", "runbooks.portal"]);
+  assert.equal((await callMiddleware(mw, { method: "PATCH", path: "/api/runs/5/portal", user: "teamleitung" })).passed, true);
 });
 
 test("gesperrt: settings nicht erreichbar → 503", async () => {

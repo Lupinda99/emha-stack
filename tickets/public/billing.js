@@ -121,7 +121,7 @@ async function renderBillingPage(query) {
 // einem stornierten Lauf). Vorlagen pflegt die Verwaltung unter Einstellungen → Abrechnung.
 function exportMenuHtml(run, templates) {
   const base = `/api/billing/runs/${run.id}/export`;
-  const item = (href, label, hint) => `<a class="menu-item" role="menuitem" href="${escapeHtml(href)}" download>${escapeHtml(label)}${hint ? `<span class="menu-hint">${escapeHtml(hint)}</span>` : ""}</a>`;
+  const item = (href, label, hint) => `<a class="menu-item" role="menuitem" href="${escapeHtml(href)}" data-export="${escapeHtml(new URL(href, location.origin).searchParams.get("format") || "pdf")}" download>${escapeHtml(label)}${hint ? `<span class="menu-hint">${escapeHtml(hint)}</span>` : ""}</a>`;
   const storno = run.status === "storniert" ? " (Storno)" : "";
   const csv = templates.filter((t) => t.kind === "csv");
   const datev = templates.filter((t) => t.kind === "datev_csv");
@@ -133,6 +133,22 @@ function exportMenuHtml(run, templates) {
   ].join("");
 }
 
+// Vor dem Export warnen (Re-Audit R2, Paket R-T2): ein zweiter Buchhaltungsimport (CSV/DATEV) bucht
+// doppelt, und ohne Abrechnungsstamm beim Festschreiben ist der Debitor nur die Kundennummer bzw.
+// der Sammeldebitor. Liefert true, wenn exportiert werden soll.
+async function confirmBillingExport(run, format) {
+  const accounting = format === "csv" || format === "datev";
+  const notes = [];
+  if (accounting && run.exportedAt && (run.lastExportFormat === "csv" || run.lastExportFormat === "datev")) {
+    notes.push(`Dieser Lauf wurde bereits am ${fmtDate(run.exportedAt)}${run.exportedBy ? ` von ${run.exportedBy}` : ""} für die Buchhaltung exportiert. Ein zweiter Import bucht doppelt.`);
+  }
+  if (accounting && run.billingMissing) {
+    notes.push("Beim Festschreiben lag kein Abrechnungsstamm aus dem Kundenstamm vor: Debitor ist die Kundennummer bzw. der Sammeldebitor der Vorlage. Bitte den Debitor vor dem Import prüfen.");
+  }
+  if (!notes.length) return true;
+  return stackDialog.confirm(notes.join("\n\n"), { title: "Trotzdem exportieren?", confirmLabel: "Exportieren" });
+}
+
 async function renderBillingRun(id) {
   const [run, tpl] = await Promise.all([api(`/api/billing/runs/${id}`), api("/api/billing/templates").catch(() => ({ templates: [], stale: true }))]);
   const title = run.runNo ? `Abrechnung ${run.runNo}` : `Entwurf: ${run.customer.name}`;
@@ -140,21 +156,23 @@ async function renderBillingRun(id) {
   const locked = run.status === "festgeschrieben" || run.status === "uebertragen";
   const pushTemplates = tpl.templates.filter((t) => t.capabilities && t.capabilities.push);
   const menu = [
-    isDraft ? "" : exportMenuHtml(run, tpl.templates),
+    isDraft || !can("abrechnung.export") ? "" : exportMenuHtml(run, tpl.templates),
     isDraft ? `<button type="button" class="menu-item is-critical" role="menuitem" id="bl-delete">Entwurf löschen</button>` : "",
-    locked && can("abrechnung.storno") ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-critical" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
+    locked && !run.pushPending && can("abrechnung.storno") ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-critical" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
   ].join("");
   setHeader({
     crumb: `<a href="#/overview">Service Desk</a> / <a href="#/abrechnung?month=${escapeHtml(run.periodTo.slice(0, 7))}">Abrechnung</a>`,
     title,
     after: `${runStatusBadge(run.status)} <span class="muted">${isDraft ? "Entwurf: noch nichts ist markiert. Prüfen, bei Bedarf in den Tickets korrigieren, „Neu rechnen“, dann festschreiben." : "Die Positionen sind gesperrt und als unveränderlicher Snapshot gespeichert."}</span>`,
-    primary: isDraft ? { id: "bl-finalize", label: "Festschreiben" } : { id: "bl-pdf", label: "Beleg (PDF)" },
-    secondary: isDraft ? { id: "bl-refresh", label: "Neu rechnen" } : run.status === "festgeschrieben" && pushTemplates.length ? { id: "bl-push", label: "Übertragen …" } : null,
+    primary: isDraft ? { id: "bl-finalize", label: "Festschreiben" } : can("abrechnung.export") ? { id: "bl-pdf", label: "Beleg (PDF)" } : null,
+    secondary: isDraft ? { id: "bl-refresh", label: "Neu rechnen" } : run.status === "festgeschrieben" && !run.pushPending && pushTemplates.length ? { id: "bl-push", label: "Übertragen …" } : null,
     menuHtml: menu || null,
   });
   const taxes = (run.taxes || []).map((t) => `<tr><th scope="row">USt ${(t.rateBp / 100).toLocaleString("de-DE")} % auf ${escapeHtml(fmtEuroCents(t.netCents))}</th><td class="num">${escapeHtml(fmtEuroCents(t.taxCents))}</td></tr>`).join("");
   const blocking = (run.warnings || []).filter((w) => w.blocking);
   view.innerHTML = `
+    ${run.pushPending ? `<p class="callout callout-warn" role="status">↻ Wird gerade übertragen (seit ${escapeHtml(fmtDate(run.pushPending.since))}${run.pushPending.by ? ` von ${escapeHtml(run.pushPending.by)}` : ""}). Stornieren und erneutes Übertragen sind bis zum Abschluss gesperrt, höchstens 5 Minuten.</p>` : ""}
+    ${run.billingMissing && run.status !== "storniert" ? `<p class="callout callout-warn" role="status">! Beim Festschreiben lag kein Abrechnungsstamm vor. Debitor im Export: Kundennummer bzw. Sammeldebitor der Vorlage.</p>` : ""}
     ${run.status === "storniert" ? `<p class="callout callout-warn" role="status">✕ Storniert am ${escapeHtml(fmtDate(run.cancelledAt))}${run.cancelledBy ? ` von ${escapeHtml(run.cancelledBy)}` : ""}: ${escapeHtml(run.cancelReason || "")}. Die Positionen sind wieder frei.</p>` : ""}
     <section class="card">
       <h2>Überblick</h2>
@@ -164,6 +182,7 @@ async function renderBillingRun(id) {
         <tr><th scope="row">Summe netto</th><td class="num"><strong>${billingEuro(run.netCents)}</strong></td></tr>
         ${taxes}
         <tr><th scope="row">Summe brutto</th><td class="num">${billingEuro(run.grossCents)}</td></tr>
+        ${run.vat ? `<tr><th scope="row">Steuerfall</th><td>${escapeHtml(run.vat.label)}${run.vat.vatId ? ` · USt-ID <span class="mono">${escapeHtml(run.vat.vatId)}</span>` : ""}<br><span class="muted">${escapeHtml(run.vat.note || "")}</span></td></tr>` : ""}
         ${run.finalizedAt ? `<tr><th scope="row">Festgeschrieben</th><td>${escapeHtml(fmtDate(run.finalizedAt))}${run.finalizedBy ? ` von ${escapeHtml(run.finalizedBy)}` : ""}</td></tr>` : ""}
         ${run.intact != null ? `<tr><th scope="row">Prüfsumme</th><td>${run.intact ? '<span class="status-ok">✓ stimmt</span>' : '<span class="badge badge-danger">✕ weicht ab — Snapshot verändert</span>'} <code class="muted">${escapeHtml((run.sha256 || "").slice(0, 16))}…</code></td></tr>` : ""}
         ${run.exportedAt ? `<tr><th scope="row">Zuletzt exportiert</th><td>${escapeHtml(fmtDate(run.exportedAt))}${run.exportedBy ? ` von ${escapeHtml(run.exportedBy)}` : ""}</td></tr>` : ""}
@@ -233,13 +252,17 @@ async function renderBillingRun(id) {
     wireDialogForm(overlay, "#bl-push-form", async () => {
       const r = await api(`/api/billing/runs/${run.id}/push`, { method: "POST", body: { templateId: overlay.querySelector("#bl-push-template").value } });
       overlay.remove();
-      flash(r.demo ? `Demo-Modus: Übertragung simuliert (${r.externalId}).` : `Übertragen als Entwurf ${r.externalId}.`, r.demo ? "warn" : "ok");
+      flash(r.recovered ? `Bereits übertragen — Entwurf ${r.externalId} übernommen.` : r.demo ? `Demo-Modus: Übertragung simuliert (${r.externalId}).` : `Übertragen als Entwurf ${r.externalId}.`, r.demo ? "warn" : "ok");
       render();
     });
   });
   document.getElementById("bl-pdf")?.addEventListener("click", () => {
     window.location.href = `/api/billing/runs/${run.id}/export?format=pdf`;
   });
+  document.querySelectorAll("[data-export]").forEach((a) => a.addEventListener("click", async (ev) => {
+    ev.preventDefault();
+    if (await confirmBillingExport(run, a.dataset.export)) window.location.href = a.getAttribute("href");
+  }));
   document.getElementById("bl-delete")?.addEventListener("click", async () => {
     const ok = await stackDialog.confirm("Diesen Entwurf löschen? Es wurde noch nichts markiert.", { title: "Entwurf löschen", confirmLabel: "Löschen", danger: true });
     if (!ok) return;

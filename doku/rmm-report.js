@@ -124,7 +124,9 @@ async function buildReport(db, customerId) {
          SELECT count(*)::int AS n,
                 (array_agg(x.severity ORDER BY CASE x.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END))[1] AS worst
            FROM rmm_alerts x
-          WHERE a.general_device_id IS NOT NULL AND x.general_device_id = a.general_device_id AND x.status IN ('open', 'acknowledged')) al ON true
+          WHERE a.general_device_id IS NOT NULL AND x.general_device_id = a.general_device_id AND x.status IN ('open', 'acknowledged')
+            -- Review: interne Sonderalarme (lib/alert-kinds.js) sind nicht der Zustand beim Kunden.
+            AND x.kind NOT IN ('incident', 'patch-gate', 'site')) al ON true
       WHERE a.customer_id = $1 AND a.status <> 'revoked'
       ORDER BY lower(a.hostname)`,
     [customerId]);

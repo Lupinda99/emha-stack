@@ -94,7 +94,7 @@
     // Im Teil „Für Kunden“ sagt die Teilzeile schon dasselbe wie das Abzeichen.
     const badgeText = AUDIENCE_BADGE[c.audience];
     const badge = badgeText && badgeText !== c.part ? `<span class="badge">${esc(badgeText)}</span>` : "";
-    const mayRelease = !window.stackPerms || typeof window.stackPerms.can !== "function" || window.stackPerms.can("know.freigeben");
+    const mayRelease = !window.stackPerms || typeof window.stackPerms.can !== "function" || window.stackPerms.can("know.portal");
     const customerNote = c.audience === "kunde"
       ? `<div class="callout hb-kunde-note">Dieses Kapitel ist für Kunden geschrieben und siezt. Zum Weitergeben „Drucken“ wählen und als PDF speichern.
           <label class="switch-line"><input type="checkbox" role="switch" id="hb-portal"${portalSlugs.has(c.slug) ? " checked" : ""}${mayRelease ? "" : " disabled"}> Im Kundenportal zeigen</label>

@@ -11,6 +11,7 @@ const policyStore = require("./policy-store");
 const commandQueue = require("./command-queue");
 const commandGuard = require("./lib/command-guard");
 const commandBus = require("./lib/command-bus");
+const alertTickets = require("./lib/alert-tickets");
 
 const DECISION_LABELS = { approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt", pending: "wartet auf Freigabe" };
 
@@ -452,10 +453,15 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
       [updateId, customerId, currentUser(req)]);
     if (!rows.length) return res.status(404).json({ error: "Für diesen Bereich ist das Update nicht zurückgehalten." });
     if (rows.some((r) => r.source === "gate")) {
-      await pool.query(
+      const closed = await pool.query(
         `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = $2
-          WHERE kind = 'patch-gate' AND status IN ('open', 'acknowledged', 'suppressed') AND detail LIKE $1`,
+          WHERE kind = 'patch-gate' AND status IN ('open', 'acknowledged', 'suppressed') AND detail LIKE $1 RETURNING id`,
         [`%(Update ${updateId})%`, currentUser(req)]);
+      // Re-Audit R1 (N9): Tor-Alarme mit Ticket erfahren das Aufheben des Halts (interne Notiz).
+      if (closed.rows.length) {
+        await alertTickets.flush(pool, closed.rows.map((a) => ({ alertId: a.id, state: "resolved", note: `Halt aufgehoben von ${currentUser(req)}` })), { logAudit })
+          .catch((err) => console.error("Tor-Alarm-Ticket:", err.message));
+      }
     }
     const title = (await pool.query(`SELECT title FROM rmm_device_patches WHERE update_id = $1 LIMIT 1`, [updateId])).rows[0]?.title || updateId;
     await logAudit(pool, {

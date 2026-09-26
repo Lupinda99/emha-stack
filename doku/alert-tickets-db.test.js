@@ -31,6 +31,7 @@ if (!enabled) {
         original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
     });
     alertTickets.register(app, { pool: db.pool, requirePermission: () => true, logAudit: async () => {}, currentUser: () => "tester" });
+    app.use("/api/internal/rmm/alert-ticket-closed", alertTickets.ticketClosedRouter({ express, getPool: () => db.pool }));
     await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
     base = `http://127.0.0.1:${server.address().port}`;
   });
@@ -213,5 +214,47 @@ if (!enabled) {
     } finally {
       process.env.TICKETS_ALERTS_SECRET = saved;
     }
+  });
+
+  // --- Re-Audit R1 (S4) -------------------------------------------------------------------------
+
+  test("N9 Rückkanal: Ticket gelöst → normale Alarme aufgelöst, Sonderalarme bleiben; ohne Geheimnis 404", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Rückkanal GmbH') RETURNING id`)).rows[0].id;
+    const dev = await device(c, "PC-RK");
+    const check = (await q(`INSERT INTO rmm_checks (customer_id, name, type) VALUES ($1, 'Platte', 'disk_free') RETURNING id`, [c])).rows[0].id;
+    const ins = async (cols) => (await q(
+      `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, severity, kind, location_id)
+       VALUES ($1, $2, 'PC-RK', $3, $4, 'error', $5, NULL) RETURNING id`, [c, cols.device ?? null, cols.check ?? null, cols.title, cols.kind || ""])).rows[0].id;
+    const normal = await ins({ device: dev.id, check, title: "Platte voll" });
+    const help = await ins({ device: dev.id, title: "Hilfe angefordert: Drucker" });
+    const site = await ins({ title: "Standort offline", kind: "site" });
+    const body = { externalIds: [`check:${check}:device:${dev.id}`, `help:device:${dev.id}`, `site:${c}:0`], status: "geloest", ticketLabel: "T-77", actor: "anna" };
+    const post = (headers) => fetch(`${base}/api/internal/rmm/alert-ticket-closed`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+    assert.equal((await post({})).status, 404, "ohne Geheimnis");
+    assert.equal((await post({ "X-Internal-Auth": "falsch" })).status, 404);
+    const bad = await fetch(`${base}/api/internal/rmm/alert-ticket-closed`, { method: "POST", headers: { "content-type": "application/json", "X-Internal-Auth": "alerts-secret" }, body: JSON.stringify({ externalIds: ["x"], status: "geloest" }) });
+    assert.equal(bad.status, 400);
+    const res = await post({ "X-Internal-Auth": "alerts-secret" });
+    assert.equal(res.status, 200);
+    const out = await res.json();
+    assert.equal(out.resolved, 2);
+    assert.equal(out.skipped.length, 1);
+    assert.match(out.skipped[0].reason, /Standort offline/);
+    const st = async (id) => (await q(`SELECT status, resolved_by, detail FROM rmm_alerts WHERE id = $1`, [id])).rows[0];
+    assert.equal((await st(normal)).status, "resolved");
+    assert.match((await st(normal)).resolved_by, /Ticket T-77 \(anna\)/);
+    assert.match((await st(normal)).detail, /aufgelöst: Ticket T-77/);
+    assert.equal((await st(help)).status, "resolved");
+    assert.equal((await st(site)).status, "open", "Standort-Alarm schließt nur mit dem Standort");
+    assert.equal(calls.length, 0, "keine Meldung zurück an tickets");
+  });
+
+  test("Migration 047: die Outbox hält auch „stale“ (Zustand unbekannt), anderes weiter nicht", async () => {
+    const c = (await q(`INSERT INTO customers (name) VALUES ('Outbox GmbH') RETURNING id`)).rows[0].id;
+    const a = (await q(`INSERT INTO rmm_alerts (customer_id, device_name, title, severity) VALUES ($1, 'x', 'y', 'warning') RETURNING id`, [c])).rows[0].id;
+    await q(`INSERT INTO rmm_ticket_outbox (external_id, alert_id, state, attempts, next_at) VALUES ('alert:999001', $1, 'stale', 1, now())`, [a]);
+    await assert.rejects(q(`INSERT INTO rmm_ticket_outbox (external_id, alert_id, state, attempts, next_at) VALUES ('alert:999002', $1, 'kaputt', 1, now())`, [a]), /check/i);
+    await q(`DELETE FROM rmm_ticket_outbox WHERE external_id = 'alert:999001'`);
   });
 }

@@ -55,8 +55,8 @@ exportieren, Kunden zusammenführen, Portalzugänge vergeben.
 
 | App | Rechte | ohne Rolle |
 |---|---|---|
-| Wissen | lesen · anlegen und bearbeiten · eigene Einträge löschen · Anhänge löschen · alles exportieren · Freigabelinks erstellen · geteilte Portal-Bereiche verwalten | alles außer geteilten Portal-Bereichen |
-| Runbooks | Durchläufe starten und abarbeiten · abgeschlossene Durchläufe wieder öffnen (Nachweis) · Vorlagen · Zeitpläne und Regeln · Protokoll sehen | alles außer Protokoll |
+| Wissen | lesen · anlegen und bearbeiten · eigene Einträge löschen · Anhänge löschen · alles exportieren · Freigabelinks erstellen · **Anleitungen im Kundenportal freigeben** · geteilte Portal-Bereiche verwalten | alles außer geteilten Portal-Bereichen |
+| Runbooks | Durchläufe starten und abarbeiten · abgeschlossene Durchläufe wieder öffnen (Nachweis) · **Wartungsnachweise im Kundenportal freigeben** · Vorlagen · Zeitpläne und Regeln · Protokoll sehen | alles außer Protokoll |
 | Notfallhandbuch | bearbeiten · **freigeben** (eigenes Recht, für das Vier-Augen-Prinzip) · drucken und PDF | alles |
 | Status | Alarme quittieren (höchstens 7 Tage; ohne Frist nur Administratoren), übernehmen, eskalieren · Monitore · Wartungsfenster und Störungsmeldungen · Statusseiten · Alarmregeln und Kanäle | nichts davon (wie vorher); die Vorlage Techniker darf quittieren |
 | Lookup | Watchlist pflegen · dauerhaft in Status überwachen | Watchlist |
@@ -95,6 +95,15 @@ Grund. Manche Aktionen erscheinen ohne Recht gar nicht erst (etwa „Löschen“
 > am Gerät unter „Letzte Sitzungen“ und im Verlauf. In der Fernsteuerung bist du mit deinem eigenen
 > Namen angemeldet und siehst nur das eine Gerät; das Recht darauf erlischt nach zwei Stunden (eine
 > offene Sitzung läuft weiter, für eine neue öffnest du sie einfach erneut aus der Dokumentation).
+>
+> **Konsole** und **Dateien** in der Fernsteuerung sind mehr als ein Bildschirm: die Konsole braucht
+> zusätzlich das Recht „PowerShell-Konsole“ und eine Geräterichtlinie mit Skripten und Live-Terminal,
+> die Dateien das Recht „Dateien hochladen und ändern“ und vollen Dateizugriff. Liegt ein Gerät in
+> Quarantäne oder ist der Notaus „alles“ gezogen, geht nur noch der Bildschirm — und nur mit dem
+> Recht „Vorfall-Modus“; dasselbe Recht braucht jede Fernsteuerung eines Geräts mit offenem Vorfall.
+> Beim Ziehen des Notaus und beim Sperren oder In-Quarantäne-Stellen eines Agenten werden laufende
+> Rechte entzogen, ein offener Bildschirm wird getrennt. Warum ein Knopf ausgegraut ist, steht im
+> Reiter Fernsteuerung darunter.
 
 # Passwort zurücksetzen
 

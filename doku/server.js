@@ -193,6 +193,14 @@ app.use(
   })
 );
 
+// Rückkanal tickets → doku (Re-Audit R1, N9): Alarm-Ticket gelöst/geschlossen → passende Alarme
+// auflösen. Eigenes Geheimnis TICKETS_ALERTS_SECRET (lib/alert-tickets.js), daher VOR der
+// App-eigenen Sperre; ohne gesetztes Geheimnis 404.
+app.use(
+  "/api/internal/rmm/alert-ticket-closed",
+  require("./lib/alert-tickets").ticketClosedRouter({ express, getPool: () => pool, logAudit: (...args) => logAudit(...args) })
+);
+
 const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
 app.use((req, res, next) => {
   const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -3307,6 +3315,7 @@ app.post("/api/enrollment-profiles/:id/leaked", async (req, res) => {
   }
   const out = await enrollGuard.quarantineLeaked(pool, profileId, { since });
   const actor = currentUser(req);
+  revokeRemoteForAgents(out.agents.map((a) => a.id), "quarantaene", actor);
   await logAudit(pool, {
     customerId: prof.customer_id, customerName: prof.customer_name, entityType: "rmm_enrollment_profiles", entityName: prof.name,
     action: "leaked", actor,
@@ -3360,6 +3369,7 @@ app.post("/api/enrollment-profiles/:id/revoke-agents", async (req, res) => {
   if (!grund) return res.status(400).json({ error: "Bitte eine kurze Begründung angeben." });
 
   const result = await agentApi.revokeAgentsByProfile(pool, profileId);
+  revokeRemoteForAgents((result.agents || []).map((a) => a.id), "profil", currentUser(req));
   await logAudit(pool, {
     customerId: prof[0].customer_id,
     customerName: prof[0].customer_name,
@@ -3789,8 +3799,35 @@ app.put("/api/rmm/flags", async (req, res) => {
     deviceId: scope === "device" ? scopeId : undefined, locationId: scope === "location" ? scopeId : undefined,
     detail: `${scope}${scopeId ? " " + scopeId : ""}`, actor: currentUser(req),
   });
+  // Re-Audit R1 (N12): der Notaus nimmt auch die Fernsteuerung mit — „alles" entzieht alle
+  // laufenden Rechte und trennt den Bildschirm, „Skripte und Automatik" Konsole und Dateien.
+  if (!enabled && (flag === "agent_commands" || flag === "automation_commands")) {
+    revokeRemoteForLock({ scope, id: scopeId, level: flag === "agent_commands" ? "all" : "scripts", reason: "notaus", actor: currentUser(req) },
+      { customerId: scope === "customer" ? scopeId : undefined, deviceId: scope === "device" ? scopeId : undefined, entityName: `Notaus ${scope}${scopeId ? " " + scopeId : ""}` });
+  }
   res.json(rows[0]);
 });
+
+// Mehrere Agenten auf einmal (Massen-Quarantäne, Profil widerrufen, Abmeldung durch den Agenten).
+function revokeRemoteForAgents(ids, reason, actor = "system") {
+  for (const id of [...new Set((ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]) {
+    revokeRemoteForLock({ scope: "agent", id, level: "all", reason, actor }, { agentId: id, entityName: `Agent ${id}` });
+  }
+}
+
+// Laufende Fernsteuerungs-Rechte entziehen, wenn ein Notaus umgelegt oder ein Agent in Quarantäne
+// gestellt wird (lib/mesh-users.js revokeForLock). Im Hintergrund: MeshCentral darf den Notaus nie
+// verzögern oder scheitern lassen; was MeshCentral nicht bestätigt, zieht der Aufräumlauf nach.
+function revokeRemoteForLock(opts, auditBase) {
+  if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
+  meshUsers.revokeForLock(pool, meshClient, opts).then((r) => {
+    if (!r.requested) return null;
+    return logAudit(pool, {
+      ...auditBase, entityType: "rmm_remote_sessions", action: "remote-revoke", result: r.errors.length ? "error" : "ok", actor: opts.actor,
+      detail: `Fernsteuerungs-Rechte entzogen (${opts.reason === "notaus" ? `Notaus ${opts.level === "all" ? "alles" : "Skripte und Automatik"}` : ({ gesperrt: "Agent gesperrt", vorfall: "Vorfall geöffnet", abgemeldet: "Agent abgemeldet", profil: "Registrierungsprofil widerrufen" }[opts.reason] || "Quarantäne")}): ${r.revoked} von ${r.requested} von MeshCentral bestätigt`,
+    });
+  }).catch((err) => console.error("Fernsteuerung entziehen:", err.message));
+}
 
 app.delete("/api/rmm/flags/:id", async (req, res) => {
   if (!requirePermission(req, res, "rmm.flags.edit")) return;
@@ -4015,6 +4052,10 @@ app.post("/api/agents/:id/quarantine", async (req, res) => {
     detail: on ? "Agent in Quarantäne: meldet weiter, führt nichts mehr aus" : "Quarantäne aufgehoben",
     actor: currentUser(req),
   });
+  if (on) {
+    revokeRemoteForLock({ scope: "agent", id: Number(req.params.id), level: "all", reason: "quarantaene", actor: currentUser(req) },
+      { customerId: rows[0].customer_id, agentId: Number(req.params.id), deviceId: rows[0].general_device_id || undefined, entityName: rows[0].hostname });
+  }
   res.status(204).end();
 });
 
@@ -4043,6 +4084,8 @@ app.post("/api/agents/:id/revoke", async (req, res) => {
     detail: "Agent gesperrt — das Credential ist ab sofort ungültig",
     actor: currentUser(req),
   });
+  revokeRemoteForLock({ scope: "agent", id: Number(req.params.id), level: "all", reason: "gesperrt", actor: currentUser(req) },
+    { customerId: rows[0].customer_id, agentId: Number(req.params.id), entityName: rows[0].hostname });
   res.status(204).end();
 });
 
@@ -4616,14 +4659,28 @@ Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 
 // --- Die Agent-API selbst --------------------------------------------------------------------
 // Eigene Datei, weil die Sicherheitsgrenze auch im Quelltext eine sein soll.
-const agentChannels = agentApi.register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo });
+const agentChannels = agentApi.register(app, {
+  pool, express, deviceMatch, logAudit, syncSuggestions, commandState, metrics, agentFileInfo,
+  onAgentLocked: (ids, reason) => revokeRemoteForAgents(ids, reason),
+});
 rmmRoutes.register(app, { pool, requirePermission, logAudit, currentUser, isAdminReq, hasPermission });
-require("./policy-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+require("./policy-routes").register(app, {
+  pool, requirePermission, logAudit, currentUser,
+  onPolicyChanged: (actor) => {
+    if (!meshClient.configured() || !process.env.REMOTE_HOST) return;
+    require("./remote-routes").revokeByPolicy(pool, meshClient, meshUsers, { actor })
+      .then((r) => r.requested && console.log(`Fernsteuerung: ${r.requested} Rechte nach Richtlinienänderung entzogen`))
+      .catch((err) => console.error("Fernsteuerung (Richtlinie):", err.message));
+  },
+});
 require("./scripts-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, express });
 require("./script-library-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./jobs-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
 require("./patch-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
-require("./incident-routes").register(app, { pool, requirePermission, hasPermission, logAudit, currentUser });
+require("./incident-routes").register(app, {
+  pool, requirePermission, hasPermission, logAudit, currentUser,
+  revokeRemote: (deviceId, actor) => revokeRemoteForLock({ scope: "device", id: deviceId, level: "all", reason: "vorfall", actor }, { deviceId, entityName: `Gerät ${deviceId}` }),
+});
 require("./terminal-routes").register(app, { pool, express, requirePermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent });
 const fileTransfers = require("./files-routes").register(app, {
   pool, express, requirePermission, hasPermission, logAudit, currentUser, requireAgent: agentChannels.requireAgent, uploadDir: UPLOAD_DIR,
@@ -4642,6 +4699,9 @@ async function runMeshCleanup() {
   try {
     const directory = await require("./lib/settings-users").fetchUsers();
     const r = await meshUsers.cleanup(pool, meshClient, { directory, logAudit });
+    // Review (S5): Rechte, die die heutige Richtlinie bzw. der Agent-Status nicht mehr erlauben.
+    const p = await require("./remote-routes").revokeByPolicy(pool, meshClient, meshUsers, { actor: "Aufräumlauf" });
+    if (p.requested) console.log(`Fernsteuerung: ${p.requested} Rechte entzogen (Richtlinie/Agent-Status)`);
     if (r.expired || r.retried || r.deleted.length) console.log(`Fernsteuerung: ${r.expired} Rechte abgelaufen, ${r.retried} nachgezogen, ${r.deleted.length} MeshCentral-Konten gelöscht`);
     if (r.errors.length) console.error(`Fernsteuerung: ${r.errors.length} Abgleich-Fehler, nächster Versuch in 5 Minuten`);
   } catch (err) {

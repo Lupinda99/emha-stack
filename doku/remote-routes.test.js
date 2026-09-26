@@ -89,7 +89,7 @@ test("forwardedPath schneidet die Query (mit dem Token) ab", () => {
 
 // ---- Routen mit Attrappen ----------------------------------------------------------------------
 
-function harness({ perms = [], agent = null, grantError = null, admin = false } = {}) {
+function harness({ perms = [], agent = null, grantError = null, admin = false, flags = [], incidentOpen = false } = {}) {
   const routes = {};
   const app = {
     get: (p, h) => { routes[`GET ${p}`] = h; },
@@ -102,6 +102,9 @@ function harness({ perms = [], agent = null, grantError = null, admin = false } 
     query: async (sql, params) => {
       queries.push({ sql, params });
       if (/FROM rmm_agents/.test(sql)) return { rows: agent ? [agent] : [] };
+      // Notaus (lib/command-guard.js haltState): Zeilen wie in rmm_feature_flags.
+      if (/FROM rmm_feature_flags/.test(sql)) return { rows: flags };
+      if (/FROM rmm_incidents/.test(sql)) return { rows: incidentOpen ? [{ "?column?": 1 }] : [] };
       if (/INSERT INTO rmm_remote_sessions/.test(sql)) return { rows: [{ id: 55 }] };
       return { rows: [] };
     },
@@ -182,7 +185,10 @@ test("Schranke: Ablehnung wird nur für den Seitenaufruf protokolliert, ohne Tok
   assert.doesNotMatch(JSON.stringify(h.audits[0]), /GEHEIM/);
 });
 
-const AGENT = { id: 7, customer_id: 3, hostname: "PC-07", mesh_node_id: "node//abcdefghijklmnop", mesh_group: "consent", general_device_id: 11 };
+const AGENT = { id: 7, customer_id: 3, hostname: "PC-07", mesh_node_id: "node//abcdefghijklmnop", mesh_group: "consent", general_device_id: 11, status: "active" };
+// Richtlinie, unter der Konsole und Dateien erlaubt sind.
+const OPEN_POLICY = { remoteConsent: "user-consent", scriptsEnabled: true, terminalEnabled: true, filesAccess: "full" };
+const ALL_TOOLS = ["rmm.remote.desktop", "rmm.terminal.powershell", "rmm.files.write"];
 
 test("Sitzung: ohne Recht Fernsteuerung kein Token und kein Protokolleintrag", async (t) => {
   t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: {} }));
@@ -203,8 +209,8 @@ test("Sitzung: Richtlinie gesperrt → 403 ohne Token", async (t) => {
 });
 
 test("Sitzung: mit Recht → Protokoll (wer, welches Gerät, Modus) und kurzlebiges Einmal-Token", async (t) => {
-  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { remoteConsent: "user-consent" }, sources: {} }));
-  const h = harness({ perms: ["rmm.remote.desktop"], agent: AGENT });
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
+  const h = harness({ perms: ALL_TOOLS, agent: AGENT });
   const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" }, body: { mode: "terminal" } });
   assert.equal(res.statusCode, 200);
   assert.equal(res.headers["cache-control"], "no-store");
@@ -265,4 +271,99 @@ test("Rechte jetzt entziehen: nur Admins, je Gerät, trennt Desktop, steht im Ve
   assert.deepEqual(h.grants[0].revoke.filter, { nodeId: AGENT.mesh_node_id });
   assert.equal(h.grants[0].revoke.endSessions, true);
   assert.equal(h.audits[0].action, "remote-revoke");
+});
+
+// ---- Re-Audit R1 (N12, Paket S5): Notaus, Agent-Status, Richtlinie ----------------------------
+
+const may = (...perms) => (p) => perms.includes(p);
+const refuse = (o) => remote.sessionRefusal({ agent: AGENT, mode: "desktop", halt: {}, values: OPEN_POLICY, may: may(...ALL_TOOLS), ...o });
+
+test("sessionRefusal: Agent außer Betrieb oder wartet auf Freigabe — gar nichts, auch nicht mit rmm.incident", () => {
+  for (const status of ["revoked", "disabled", "retired"]) {
+    const r = refuse({ agent: { ...AGENT, status }, may: may(...ALL_TOOLS, "rmm.incident") });
+    assert.equal(r.status, 409, status);
+    assert.match(r.error, /außer Betrieb/);
+  }
+  const pending = refuse({ agent: { ...AGENT, status: "quarantined", approval_pending_at: "2026-09-26T10:00:00Z" }, may: may(...ALL_TOOLS, "rmm.incident") });
+  assert.match(pending.error, /wartet auf Freigabe/);
+});
+
+test("sessionRefusal: Quarantäne und Notaus „alles“ — nur Bildschirm und nur mit rmm.incident", () => {
+  for (const o of [{ agent: { ...AGENT, status: "quarantined" } }, { halt: { all: true } }]) {
+    assert.equal(refuse(o).status, 403, "ohne rmm.incident");
+    assert.match(refuse(o).error, /rmm\.incident/);
+    const withIncident = { ...o, may: may(...ALL_TOOLS, "rmm.incident") };
+    assert.equal(refuse(withIncident), null, "Bildschirm mit rmm.incident");
+    for (const mode of ["terminal", "files"]) {
+      const r = refuse({ ...withIncident, mode });
+      assert.equal(r.status, 409, mode);
+      assert.match(r.error, /nur der Bildschirm/);
+    }
+  }
+});
+
+test("sessionRefusal: offener Vorfall — Fernsteuerung nur mit rmm.incident, dann nach den normalen Regeln", () => {
+  assert.equal(refuse({ incidentOpen: true }).status, 403);
+  assert.equal(refuse({ incidentOpen: true, mode: "terminal", may: may(...ALL_TOOLS, "rmm.incident") }), null);
+});
+
+test("sessionRefusal: Konsole braucht PowerShell-Recht, Skripte UND Live-Terminal in der Richtlinie, keinen Notaus „Skripte“", () => {
+  assert.equal(refuse({ mode: "terminal" }), null);
+  assert.match(refuse({ mode: "terminal", may: may("rmm.remote.desktop") }).error, /rmm\.terminal\.powershell/);
+  assert.equal(refuse({ mode: "terminal", values: { ...OPEN_POLICY, scriptsEnabled: false } }).status, 403);
+  assert.equal(refuse({ mode: "terminal", values: { ...OPEN_POLICY, terminalEnabled: false } }).status, 403);
+  assert.equal(refuse({ mode: "terminal", halt: { scripts: true } }).status, 409);
+  // Der Bildschirm bleibt bei „nur Skripte“ frei.
+  assert.equal(refuse({ halt: { scripts: true } }), null);
+});
+
+test("sessionRefusal: Dateien brauchen rmm.files.write, vollen Dateizugriff und keinen Notaus „Skripte“", () => {
+  assert.equal(refuse({ mode: "files" }), null);
+  assert.match(refuse({ mode: "files", may: may("rmm.remote.desktop") }).error, /rmm\.files\.write/);
+  assert.equal(refuse({ mode: "files", values: { ...OPEN_POLICY, filesAccess: "read" } }).status, 403);
+  assert.equal(refuse({ mode: "files", halt: { scripts: true } }).status, 409);
+});
+
+test("Sitzung: Notaus „alles“ am Kunden → Konsole abgelehnt, kein Token, Ablehnung im Verlauf", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
+  const flags = [{ flag: "agent_commands", scope: "customer", scope_id: 3, enabled: false }];
+  const h = harness({ perms: [...ALL_TOOLS, "rmm.incident"], agent: AGENT, flags });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" }, body: { mode: "terminal" } });
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.url, undefined);
+  assert.equal(h.grants.length, 0, "kein MeshCentral-Recht");
+  assert.ok(!h.queries.some((q) => /INSERT INTO rmm_remote_sessions/.test(q.sql)));
+  assert.equal(h.audits[0].result, "denied");
+  // Bildschirm mit rmm.incident geht.
+  const ok = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" }, body: { mode: "desktop" } });
+  assert.equal(ok.statusCode, 200);
+});
+
+test("Sitzung: Agent in Quarantäne ohne rmm.incident → 403", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: OPEN_POLICY, sources: {} }));
+  const h = harness({ perms: ALL_TOOLS, agent: { ...AGENT, status: "quarantined" } });
+  const res = await call(h.routes["POST /api/agents/:id/remote/session"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.statusCode, 403);
+  assert.equal(h.grants.length, 0);
+});
+
+test("Übersicht: je Modus der Grund, warum er für diesen Nutzer gesperrt ist", async (t) => {
+  t.mock.method(policyStore, "effectiveForAgent", async () => ({ values: { ...OPEN_POLICY, filesAccess: "none" }, sources: {} }));
+  const flags = [{ flag: "automation_commands", scope: "global", scope_id: null, enabled: false }];
+  const h = harness({ perms: ["rmm.view", ...ALL_TOOLS], agent: AGENT, flags });
+  const res = await call(h.routes["GET /api/agents/:id/remote"], { headers: TECH, params: { id: "7" } });
+  assert.equal(res.body.blocked.desktop, null);
+  assert.match(res.body.blocked.terminal, /Skripte und Automatik/);
+  assert.match(res.body.blocked.files, /Skripte und Automatik|Dateizugriff/);
+});
+
+test("Review S5: disallowedModes — was eine verschärfte Richtlinie bzw. der Agent-Status nicht mehr erlaubt", () => {
+  const d = (agent, values) => remote.disallowedModes({ ...AGENT, ...agent }, { ...OPEN_POLICY, ...values });
+  assert.deepEqual(d({}, {}), []);
+  assert.deepEqual(d({}, { terminalEnabled: false }), ["terminal"]);
+  assert.deepEqual(d({}, { scriptsEnabled: false, filesAccess: "read" }), ["terminal", "files"]);
+  assert.deepEqual(d({}, { remoteConsent: "disabled" }), ["desktop", "terminal", "files"]);
+  assert.deepEqual(d({ status: "revoked" }, {}), ["desktop", "terminal", "files"]);
+  assert.deepEqual(d({ status: "quarantined", approval_pending_at: "2026-09-26T10:00:00Z" }, {}), ["desktop", "terminal", "files"]);
+  assert.deepEqual(d({ status: "quarantined" }, {}), [], "Quarantäne entscheidet der Sitzungsstart (rmm.incident), nicht der Aufräumlauf");
 });

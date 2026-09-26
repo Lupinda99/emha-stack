@@ -211,4 +211,69 @@ if (!enabled) {
     assert.equal(stillB, 1);
   });
 
+  // Re-Audit R1 (N12): Notaus/Quarantäne entziehen laufende Rechte.
+  test("Notaus „Skripte“ entzieht Konsole und Dateien des Kunden, der Bildschirm bleibt; „alles“ trennt auch ihn", async () => {
+    const GINA = { uid: "999999999999aaaa", username: "gina", email: "gina@example.test", name: "Gina" };
+    const other = (await db.pool.query(`INSERT INTO customers (name) VALUES ('Kunde B') RETURNING id`)).rows[0].id;
+    const agentC = (await db.pool.query(
+      `INSERT INTO rmm_agents (customer_id, hostname, credential_hash, status, mesh_node_id, mesh_group)
+       VALUES ($1, 'PC-C', md5('PC-C'), 'active', 'node//cccc', 'consent') RETURNING *`, [other])).rows[0];
+    for (const mode of ["desktop", "terminal", "files"]) {
+      await meshUsers.openGrant(db.pool, fakeMesh(), { identity: GINA, agent: agentA, mode, sessionId: await session(agentA, GINA, mode) });
+    }
+    await meshUsers.openGrant(db.pool, fakeMesh(), { identity: GINA, agent: agentC, mode: "terminal", sessionId: await session(agentC, GINA, "terminal") });
+    const live = async (agent) => (await db.pool.query(
+      `SELECT mode FROM rmm_remote_grants WHERE mesh_user = 'user//t-999999999999' AND agent_id = $1 AND revoked_at IS NULL ORDER BY mode`, [agent.id])).rows.map((r) => r.mode);
+
+    const mesh = fakeMesh();
+    const r = await meshUsers.revokeForLock(db.pool, mesh, { scope: "customer", id: agentA.customer_id, level: "scripts", reason: "notaus", actor: "anna" });
+    assert.equal(r.requested, 2);
+    assert.deepEqual(await live(agentA), ["desktop"]);
+    assert.deepEqual(await live(agentC), ["terminal"], "anderer Kunde unberührt");
+    assert.ok(!mesh.ops.some((o) => o[0] === "endDesktop"), "Bildschirm bleibt verbunden");
+    const reason = (await db.pool.query(`SELECT DISTINCT revoke_reason FROM rmm_remote_grants WHERE agent_id = $1 AND mode = 'terminal' AND mesh_user = 'user//t-999999999999'`, [agentA.id])).rows;
+    assert.deepEqual(reason.map((x) => x.revoke_reason), ["notaus"]);
+
+    const all = fakeMesh();
+    await meshUsers.revokeForLock(db.pool, all, { scope: "global", level: "all", reason: "notaus" });
+    assert.deepEqual(await live(agentA), []);
+    assert.deepEqual(await live(agentC), []);
+    assert.ok(all.ops.some((o) => o[0] === "endDesktop" && o[2] === "node//aaaa"), "offener Bildschirm getrennt");
+    // Nichts mehr offen → kein Aufruf.
+    const idle = fakeMesh();
+    assert.equal((await meshUsers.revokeForLock(db.pool, idle, { scope: "agent", id: agentA.id, level: "all", reason: "quarantaene" })).requested, 0);
+    assert.equal(idle.ops.length, 0);
+    await assert.rejects(meshUsers.revokeForLock(db.pool, idle, { scope: "nirgends", id: 1 }), /unbekannte Ebene/);
+  });
+
+  test("Review S5: verschärfte Richtlinie und Agent außer Betrieb entziehen laufende Rechte (revokeByPolicy)", async () => {
+    const remote = require("./remote-routes");
+    const HANS = { uid: "777777777777bbbb", username: "hans", email: "hans@example.test", name: "Hans" };
+    for (const mode of ["desktop", "terminal", "files"]) {
+      await meshUsers.openGrant(db.pool, fakeMesh(), { identity: HANS, agent: agentB, mode, sessionId: await session(agentB, HANS, mode) });
+    }
+    const live = async () => (await db.pool.query(
+      `SELECT mode FROM rmm_remote_grants WHERE mesh_user = 'user//t-777777777777' AND revoked_at IS NULL ORDER BY mode`)).rows.map((r) => r.mode);
+    // Richtlinie des Kunden: Skripte und Live-Terminal an, Dateizugriff nur lesen.
+    await db.pool.query(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, $2)`,
+      [agentB.customer_id, JSON.stringify({ scriptsEnabled: true, terminalEnabled: true, filesAccess: "read" })]);
+    let r = await remote.revokeByPolicy(db.pool, fakeMesh(), meshUsers);
+    assert.deepEqual(await live(), ["desktop", "terminal"], "Dateien entzogen");
+    assert.ok(r.requested >= 1);
+    // Fernsteuerung für das Gerät gesperrt → alles weg.
+    await db.pool.query(`UPDATE rmm_policies SET settings = $2 WHERE scope = 'customer' AND customer_id = $1`,
+      [agentB.customer_id, JSON.stringify({ scriptsEnabled: true, terminalEnabled: true, filesAccess: "read", remoteConsent: "disabled" })]);
+    r = await remote.revokeByPolicy(db.pool, fakeMesh(), meshUsers);
+    assert.deepEqual(await live(), []);
+    const reasons = (await db.pool.query(`SELECT DISTINCT revoke_reason FROM rmm_remote_grants WHERE mesh_user = 'user//t-777777777777'`)).rows.map((x) => x.revoke_reason);
+    assert.deepEqual(reasons, ["richtlinie"]);
+    await db.pool.query(`DELETE FROM rmm_policies WHERE scope = 'customer' AND customer_id = $1`, [agentB.customer_id]);
+    // Agent außer Betrieb → alle Modi.
+    await meshUsers.openGrant(db.pool, fakeMesh(), { identity: HANS, agent: agentB, mode: "desktop", sessionId: await session(agentB, HANS, "desktop") });
+    await db.pool.query(`UPDATE rmm_agents SET status = 'disabled' WHERE id = $1`, [agentB.id]);
+    await remote.revokeByPolicy(db.pool, fakeMesh(), meshUsers);
+    assert.deepEqual(await live(), []);
+    await db.pool.query(`UPDATE rmm_agents SET status = 'active' WHERE id = $1`, [agentB.id]);
+  });
+
 }

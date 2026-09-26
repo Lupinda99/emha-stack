@@ -21,9 +21,11 @@
 //     Rolle (z. B. Azubi ohne Passwörter) darf sich durch einen Ausfall nie öffnen; die zuletzt
 //     bekannte Rolle ist genau das, was der Nutzer vor dem Ausfall durfte, und eine Rechte-
 //     Rücknahme wirkt spätestens nach der begrenzten Lebensdauer. Ohne Benutzernamen ebenfalls
-//     gesperrt. Nur ohne konfiguriertes Geheimnis (Entwicklung, Tests, Installation ohne
-//     Rollenverwaltung) gelten weiter die Standardrechte — das ist ein Einrichtungszustand, kein
-//     Ausfall.
+//     gesperrt. Ohne konfiguriertes Geheimnis gelten die Standardrechte NUR in Entwicklung und
+//     Tests; in Produktion (NODE_ENV=production, STACK_ENV=production — docker-compose.yml setzt
+//     es für jede App — oder STACK_PERMS_STRICT=1) ist auch das gesperrt, mit lautem Log beim
+//     Laden (Re-Audit R2, Paket R-S2): ein vergessenes Geheimnis (neue App, Installer,
+//     Compose-Fehler) darf eine einschränkende Rolle nicht öffnen.
 //   - Admins (Gruppe `admins`) dürfen immer alles; das prüfen die Apps selbst vorher.
 //   - Ob jemand eine App überhaupt öffnen darf, bleibt der App-Zugang (Authentik-Gruppe
 //     tool-<app>) — die Rollen regeln, was er darin tun darf.
@@ -212,6 +214,7 @@ const CATALOG = [
       {
         label: "Portal",
         perms: [
+          { key: "know.portal", label: "Anleitungen im Kundenportal freigeben", hint: "Einträge, Anhänge und Handbuch-Kundenkapitel im Kundenportal zeigen, Änderungen neu freigeben, portal-sichtbare Einträge löschen. Der Kunde sieht immer die zuletzt freigegebene Fassung", standard: true },
           { key: "know.portal-global", label: "Geteilte Portal-Bereiche verwalten", hint: "Alle geteilten Bereiche ändern und ordnen. Eigene Bereiche (nur ich oder geteilt) pflegt jeder selbst", standard: false },
         ],
       },
@@ -228,6 +231,7 @@ const CATALOG = [
           { key: "runbooks.nachweis-zuruecksetzen", label: "Abgeschlossene Durchläufe wieder öffnen oder ändern", hint: "Der festgeschriebene Nachweis bleibt im Protokoll; spätere Änderungen erscheinen als „nach Abschluss geändert“", standard: true },
           { key: "runbooks.vorlagen", label: "Vorlagen anlegen, bearbeiten und archivieren", standard: true },
           { key: "runbooks.automatik", label: "Zeitpläne und Regeln verwalten", standard: true },
+          { key: "runbooks.portal", label: "Wartungsnachweise im Kundenportal freigeben", hint: "Der Kunde sieht den beim Freigeben festgeschriebenen Stand; nach Zurücksetzen oder Wiederöffnen ist eine neue Freigabe nötig", standard: true },
           { key: "runbooks.protokoll", label: "Protokoll der Automatisierung sehen", standard: false, read: true },
         ],
       },
@@ -341,6 +345,12 @@ const CACHE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 const cache = new Map(); // username → { at, value }
 let lastWarn = 0;
 
+// Produktion? Dann gibt es ohne Geheimnis keine Standardrechte (fail-closed, R-S2).
+function strictMode() {
+  const env = (name) => String(process.env[name] || "").trim().toLowerCase();
+  return env("NODE_ENV") === "production" || env("STACK_ENV") === "production" || env("STACK_PERMS_STRICT") === "1";
+}
+
 function config() {
   return {
     secret: process.env.SETTINGS_INTERNAL_SECRET || process.env.SETTINGS_PERMS_SECRET || "",
@@ -371,7 +381,11 @@ function warnOnce(text) {
 async function permissionsFor(username) {
   const user = String(username || "");
   const { secret, baseUrl } = config();
-  if (!secret || typeof fetch !== "function") return standardAnswer("kein-secret");
+  if (!secret || typeof fetch !== "function") {
+    if (!strictMode()) return standardAnswer("kein-secret");
+    warnOnce("stack-perms: SETTINGS_INTERNAL_SECRET/SETTINGS_PERMS_SECRET fehlt in Produktion — alle Nutzer ohne Admin-Gruppe sind gesperrt (nur lesen).");
+    return lockedAnswer("kein-secret");
+  }
   if (!user) return lockedAnswer("kein-nutzer");
   const hit = cache.get(user);
   if (hit && Date.now() - hit.at < FRESH_MS) return hit.value;
@@ -497,7 +511,13 @@ function createGuard({ isAdmin, username }) {
   return { load, has, check, deny, requirePerm, middleware, summary };
 }
 
+// Lauter Hinweis schon beim Start, nicht erst bei der ersten Anfrage.
+if (strictMode() && !config().secret) {
+  console.error("stack-perms: KEIN Geheimnis für die Rollenverwaltung (SETTINGS_INTERNAL_SECRET oder SETTINGS_PERMS_SECRET) — Produktion ist fail-closed, Rechte bleiben gesperrt, bis es gesetzt ist.");
+}
+
 module.exports = {
+  strictMode,
   CATALOG, ALL_KEYS, STANDARD_KEYS, READ_KEYS, CACHE_MAX_AGE_MS, LOCKED_MESSAGE,
   keysOfApp, permissionsFor, isLocked, clearCache, labelOf, normPath, ruleFor, createGuard,
 };

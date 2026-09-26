@@ -179,10 +179,10 @@ async function quarantineLeaked(db, profileId, { since, dryRun = false } = {}) {
       cancelled = (await client.query(
         `UPDATE rmm_commands SET status = 'cancelled', finished_at = now()
           WHERE agent_id = ANY($1::int[]) AND status IN ('queued', 'delivered') RETURNING id`, [ids])).rowCount;
-      // Laufende Befehle lassen sich serverseitig nicht zurückholen (running → cancelled kennt der
-      // Zustandsautomat nicht, und bis Agent 2.6 gibt es kein CANCEL_COMMAND). Sie werden gezählt
-      // und im Verlauf vermerkt; abbrechen lässt sich ein laufendes Skript per PROCESS_KILL —
-      // aber erst nach einer Freigabe, denn Quarantäne liefert nichts mehr aus. Offen: Agent 2.7.
+      // Laufende Befehle lassen sich serverseitig nicht zurückholen (running → cancelled meldet
+      // nur der Agent selbst, CANCEL_COMMAND ab 2.7). Sie werden gezählt und im Verlauf vermerkt.
+      // Ein Agent, der auf Freigabe wartet, bekommt gar nichts zugestellt — auch keinen Abbruch
+      // und keinen Vorfall-Befehl (lib/command-guard.js incidentReachable); erst nach der Freigabe.
       running = (await client.query(
         `SELECT count(*)::int AS n FROM rmm_commands WHERE agent_id = ANY($1::int[]) AND status = 'running'`, [ids])).rows[0].n;
     }

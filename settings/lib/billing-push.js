@@ -18,6 +18,11 @@ const HOSTS = { lexoffice: "https://api.lexoffice.io", sevdesk: "https://my.sevd
 const TIMEOUT_MS = 10000;
 const RUN_NO = /^AB-\d{4}-\d{2}-\d{4}$/;
 
+// Steuerart je Steuerfall (R-C1). Werte nach den öffentlichen API-Beschreibungen — mit echten
+// Sandbox-Zugängen noch zu prüfen (siehe CHANGELOG).
+const LEXOFFICE_TAX_TYPE = { inland: "net", eu_reverse_charge: "externalService13b", drittland: "thirdPartyCountryService" };
+const SEVDESK_TAX_TYPE = { inland: "default", eu_reverse_charge: "eu", drittland: "noteu" };
+
 function money(cents) {
   return Math.round(cents) / 100;
 }
@@ -30,6 +35,11 @@ function validateDocument(doc) {
   if (!Array.isArray(doc.lines) || !doc.lines.length || doc.lines.length > 1000) return "Positionen fehlen";
   for (const l of doc.lines) {
     if (typeof l.text !== "string" || !Number.isInteger(l.qtyMilli) || !Number.isInteger(l.amountCents) || !Number.isInteger(l.taxRateBp)) return "Ungültige Position";
+  }
+  // Plausibilität (Re-Audit R2, Paket R-S1): die Nettosumme des Belegs ist die Summe der Positionen.
+  if (doc.totals && doc.totals.netCents != null) {
+    const sum = doc.lines.reduce((s, l) => s + l.amountCents, 0);
+    if (!Number.isInteger(doc.totals.netCents) || sum !== doc.totals.netCents) return "Summe passt nicht zu den Positionen";
   }
   return null;
 }
@@ -83,16 +93,22 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
   }
 
   // Abrechnungsstamm (customers, im Beleg unter customer.billing): eine dort hinterlegte
-  // lexoffice-/sevDesk-Kontakt-Id gilt ohne Suche; sonst wie bisher über die Kundennummer.
+  // lexoffice-/sevDesk-Kontakt-Id gilt ohne Suche. Sonst sucht settings zuerst über die
+  // Debitorennummer (sie steht im Buchhaltungssystem meist als Kundennummer), dann über die
+  // Kundennummer des Kundenstamms (Re-Audit R2, Bug 13). Mehrere Treffer: Abbruch, nie raten.
   async function findContact(kind, key, number, billing) {
     const known = billing && (kind === "lexoffice" ? billing.lexofficeId : billing.sevdeskId);
     if (known) return { id: String(known) };
-    if (!number) return { error: "Der Kunde hat keine Kundennummer — Kontakt im Buchhaltungssystem anlegen oder zuordnen." };
-    const list = kind === "lexoffice"
-      ? ((await request("lexoffice", key, "GET", `/v1/contacts?number=${encodeURIComponent(number)}`)) || {}).content || []
-      : ((await request("sevdesk", key, "GET", `/Contact?customerNumber=${encodeURIComponent(number)}&depth=1`)) || {}).objects || [];
-    if (list.length !== 1) return { error: `Kein eindeutiger Kontakt mit Kundennummer ${number} — Kontakt im Buchhaltungssystem anlegen oder zuordnen.` };
-    return { id: String(list[0].id) };
+    const candidates = [...new Set([billing && billing.debtorNumber, number].filter(Boolean).map(String))];
+    if (!candidates.length) return { error: "Der Kunde hat weder Debitoren- noch Kundennummer — Kontakt im Buchhaltungssystem anlegen oder zuordnen." };
+    for (const n of candidates) {
+      const list = kind === "lexoffice"
+        ? ((await request("lexoffice", key, "GET", `/v1/contacts?number=${encodeURIComponent(n)}`)) || {}).content || []
+        : ((await request("sevdesk", key, "GET", `/Contact?customerNumber=${encodeURIComponent(n)}&depth=1`)) || {}).objects || [];
+      if (list.length === 1) return { id: String(list[0].id) };
+      if (list.length > 1) return { error: `Mehrere Kontakte mit Nummer ${n} im Buchhaltungssystem — Kontakt-Id im Kundenstamm (Karte „Abrechnung“) eintragen.` };
+    }
+    return { error: `Kein Kontakt mit Nummer ${candidates.join(" oder ")} — Kontakt im Buchhaltungssystem anlegen oder zuordnen.` };
   }
 
   function lexofficeInvoice(doc, contactId) {
@@ -104,7 +120,8 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
         return { type: "custom", name: p.name, quantity: p.quantity, unitName: p.unit, unitPrice: { currency: "EUR", netAmount: p.price, taxRatePercentage: l.taxRateBp / 100 } };
       }),
       totalPrice: { currency: "EUR" },
-      taxConditions: { taxType: "net" },
+      // Steuerfall (Re-Audit R2, R-C1): Reverse Charge EU bzw. Drittland statt „net".
+      taxConditions: { taxType: LEXOFFICE_TAX_TYPE[(doc.vat && doc.vat.treatment) || "inland"] || "net" },
       shippingConditions: { shippingType: "serviceperiod", shippingDate: `${doc.periodFrom}T00:00:00.000+01:00`, shippingEndDate: `${doc.periodTo}T00:00:00.000+01:00` },
       paymentConditions: { paymentTermLabel: `Zahlbar innerhalb von ${doc.paymentTermDays} Tagen`, paymentTermDuration: doc.paymentTermDays },
       title: "Rechnung",
@@ -117,7 +134,7 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
       invoice: {
         objectName: "Invoice", mapAll: true, contact: { id: contactId, objectName: "Contact" },
         invoiceDate: doc.periodTo, deliveryDate: doc.periodFrom, deliveryDateUntil: doc.periodTo,
-        status: 100, invoiceType: "RE", currency: "EUR", taxType: "default", timeToPay: doc.paymentTermDays,
+        status: 100, invoiceType: "RE", currency: "EUR", taxType: SEVDESK_TAX_TYPE[(doc.vat && doc.vat.treatment) || "inland"] || "default", timeToPay: doc.paymentTermDays,
         header: "Rechnung", headText: `Leistungen laut Abrechnung ${doc.runNo}`,
       },
       invoicePosSave: doc.lines.map((l) => {
@@ -141,6 +158,8 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
     const existing = db.prepare("SELECT * FROM billing_pushes WHERE run_no = ?").get(runNo);
     if (existing && existing.status === "entwurf") return { status: 409, error: `Lauf ${runNo} wurde bereits übertragen`, externalId: existing.external_id };
     if (existing && existing.status === "laeuft" && t - existing.updated_at < 5 * 60 * 1000) return { status: 409, error: "Die Übertragung läuft bereits" };
+    // Ein stornierter Lauf wird nie (wieder) übertragen — die Laufnummer ist verbraucht.
+    if (existing && existing.status === "storniert") return { status: 409, error: `Lauf ${runNo} wurde storniert und wird nicht übertragen` };
     // „unklar" (Zeitüberschreitung, Netz- oder Serverfehler beim Anlegen) und ein abgebrochenes
     // „läuft": der Entwurf kann drüben trotzdem entstanden sein — vor einer Wiederholung wird
     // deshalb nach der Laufnummer gesucht.
@@ -211,6 +230,13 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
   // Storno eines übertragenen Laufs: sevDesk-Entwurf löschen, sonst Hinweis zum Stornieren von Hand.
   async function cancel({ runNo }) {
     const row = db.prepare("SELECT * FROM billing_pushes WHERE run_no = ?").get(String(runNo || ""));
+    // Ausgang einer Übertragung unklar oder noch nicht abgeschlossen (Re-Audit R2, Bug 8): drüben
+    // kann ein Entwurf entstanden sein. Merken (ein späterer Übertragungsversuch lehnt ab) und
+    // sagen, was von Hand zu prüfen ist — nie stillschweigend „nichts zu tun".
+    if (row && (row.status === "unklar" || row.status === "laeuft")) {
+      db.prepare("UPDATE billing_pushes SET status = 'storniert', updated_at = ? WHERE run_no = ?").run(now(), row.run_no);
+      return { deleted: false, manual: true, hint: `Die Übertragung von ${row.run_no} war nicht abgeschlossen. Bitte im Buchhaltungssystem nach ${row.run_no} suchen und einen dort angelegten Entwurf löschen.` };
+    }
     if (!row || row.status !== "entwurf") return { deleted: false, manual: false };
     const template = BT.get(db, row.template_id);
     const mark = () => db.prepare("UPDATE billing_pushes SET status = 'storniert', updated_at = ? WHERE run_no = ?").run(now(), row.run_no);
@@ -232,4 +258,4 @@ function createPush({ db, fetchImpl = null, now = () => Date.now() } = {}) {
   return { test, push, cancel };
 }
 
-module.exports = { createPush, validateDocument, positionOf, HOSTS };
+module.exports = { createPush, validateDocument, positionOf, HOSTS, LEXOFFICE_TAX_TYPE, SEVDESK_TAX_TYPE };

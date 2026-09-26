@@ -5,7 +5,8 @@ const crypto = require("crypto");
 const path = require("path");
 
 const { getDb } = require("./lib/db");
-const { start: startScheduler, evaluateMonitor, acquire, release } = require("./lib/scheduler");
+const { start: startScheduler, evaluateMonitor, acquire, release, inMaintenanceWithParents, monitorUrl: schedulerMonitorUrl } = require("./lib/scheduler");
+const ticketAlerts = require("./lib/ticket-alerts");
 const { runCheck, snapshotDns, DRIFT_TYPES, DEFAULT_DRIFT_TYPES } = require("./lib/checkers");
 const { MONITOR_KINDS, KIND_INTERVALS, intervalBoundsFor, intervalErrorFor, validateKindConfig, pickKnownConfigKeys } = require("./lib/kinds");
 const { runInternalCheck, INTERNAL_NAMES } = require("./lib/internal-checks");
@@ -701,8 +702,28 @@ function createApp() {
       Date.now(),
       row.id
     );
+    // Re-Audit R3 S-R1: „Ticket anlegen bei Störung“ auf einem GERADE gestörten Monitor einschalten
+    // meldet sofort — sonst entstünde das Ticket erst beim nächsten Zustandswechsel (also nie für
+    // diesen Ausfall). Nicht für eine noch ungelöste Folgestörung und nicht in Wartung.
+    if (!row.create_ticket && createTicketCheck.value && req.body.active !== false) {
+      await reportOpenOutage(row.id).catch((err) => console.error("ticket on enable failed", row.id, err));
+    }
     res.json({ ok: true });
   });
+
+  async function reportOpenOutage(monitorId) {
+    const now = Date.now();
+    const monitor = db.prepare("SELECT * FROM monitors WHERE id = ?").get(monitorId);
+    const state = db.prepare("SELECT state, last_detail FROM monitor_state WHERE monitor_id = ?").get(monitorId);
+    if (!monitor || !state || !["down", "flapping"].includes(state.state)) return;
+    const incident = db
+      .prepare("SELECT consequence_of_id, consequence_released_at FROM incidents WHERE monitor_id = ? AND resolved_at IS NULL ORDER BY started_at DESC LIMIT 1")
+      .get(monitorId);
+    if (!incident) return;
+    if (incident.consequence_of_id != null && incident.consequence_released_at == null) return;
+    if (inMaintenanceWithParents(db, loadActiveWindows(db), monitor, now)) return;
+    await ticketAlerts.reportMonitor(db, monitor, "firing", { detail: state.last_detail, now, url: schedulerMonitorUrl(monitor.id) });
+  }
 
   app.delete("/api/monitors/:id", requireAdmin, (req, res) => {
     const row = findVisibleMonitor(req, res);

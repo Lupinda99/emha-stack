@@ -38,7 +38,10 @@ Auf jeder Alarmkarte:
 
 Hängt ein Monitor von einem anderen ab (etwa alle Dienste hinter einer Firewall), steht bei einem
 Ausfall der Firewall nur **eine** Karte da. Die Folgeausfälle hängen als „Folge von …“ darunter und
-alarmieren nicht einzeln.
+alarmieren nicht einzeln. Ist die Firewall wieder da, ein Dienst dahinter aber weiter gestört (nach
+seinen eingestellten Fehlversuchen), wird daraus eine eigene Störung: Alarm, Mail und — falls
+eingeschaltet — Ticket kommen dann nach, im Alarmprotokoll steht „Folge aufgehoben — Alarm
+nachgeholt“. Ein Wartungsfenster an der Firewall gilt auch für alle Monitore, die von ihr abhängen.
 
 # Einen Monitor anlegen
 
@@ -80,16 +83,40 @@ So verhält es sich:
 - Erholt sich der Dienst, steht „Erholt um …“ im Ticket. Gelöst wird von Hand, außer du schaltest
   im Service Desk unter Verwaltung → Einstellungen → „Alarme als Tickets“ das automatische Lösen
   ein.
+- Schließt sich ein RMM-Alarm nur, weil das Gerät sich 24 Stunden nicht gemeldet hat („Zustand
+  unbekannt“), ist das **keine** Erholung: im Ticket steht „Alarm ohne Erholung geschlossen“, und
+  es bleibt offen — die Platte kann immer noch voll sein.
+- Löst du einen RMM-Alarm in der Arbeitsliste von Hand auf, steht im Ticket „Aufgelöst um …“ mit
+  deinem Namen und deiner Notiz; beim Abschluss eines Vorfalls steht dort sein Ausgang.
+- Umgekehrt: Mit dem Schalter „RMM-Alarm auflösen, wenn das Ticket gelöst oder geschlossen wird“
+  (Vorgabe aus, an derselben Stelle) löst das Schließen eines Alarm-Tickets die noch offenen
+  RMM-Alarme dazu mit auf. Was dabei offen bleibt (siehe Sonderalarme unten), steht als Notiz im
+  Ticket.
 - Die Priorität folgt der Schwere des Alarms (einstellbar an derselben Stelle), Vertrag und SLA
   gelten wie bei jedem Ticket.
 - Fallen bei einem Kunden viele Dinge gleichzeitig aus (Vorgabe: mehr als 5 neue Alarm-Tickets in
   5 Minuten), sammelt ein **Sammelticket** alle weiteren Alarme als Notizen.
-- Im Wartungsfenster und für Folgestörungen („Folge von …“) entsteht kein Ticket.
+- Im Wartungsfenster (auch dem eines Eltern-Monitors) und für Folgestörungen („Folge von …“)
+  entsteht kein Ticket. Bleibt ein Monitor gestört, nachdem sich sein Eltern-Monitor erholt hat,
+  kommt das Ticket nach.
+- Schaltest du „Ticket anlegen bei Störung“ an einem gerade gestörten Monitor ein, entsteht das
+  Ticket sofort.
 - Solange ein Sammelticket offen ist, landen alle neuen Alarme dieses Kunden dort.
 - Im Kundenportal sind Alarm-Tickets zunächst verborgen. Freigeben geht einzeln in der Ticketakte
   oder für alle unter „Alarme als Tickets“ → „Alarm-Tickets im Kundenportal zeigen“.
-- Ist der Service Desk kurz nicht erreichbar, wird die Meldung später nachgeholt.
+- Ist der Service Desk kurz nicht erreichbar, wird die Meldung später nachgeholt — in der
+  richtigen Reihenfolge: Ein kurzer Ausfall hinterlässt auch dann ein Ticket (mit „Erholt um …“),
+  wenn die Erholung schon da ist, bevor der Service Desk wieder antwortet.
+- Watchlist: Blacklist-Einträge prüft die Netzwerkanalyse bei „Ticket bei Befund“ stündlich
+  (nicht erst im Wochenbericht). Löschst du einen Eintrag mit offenem Befund, wird der Befund im
+  Ticket als erledigt vermerkt.
 - Am Monitor, am RMM-Alarm und am Watchlist-Eintrag steht danach die Ticketnummer als Link.
+
+> [!hinweis] **Sonderalarme** lassen sich in der Arbeitsliste nicht von Hand auflösen, weil sie einen
+> Zustand spiegeln: „Vorfall: …“ schließt mit dem Vorfall, „Update zurückgehalten“ (Gesundheits-Tor)
+> mit „Halt aufheben“ unter Windows Update, „Standort offline“ von selbst, sobald sich der Standort
+> meldet. Statt „Auflösen“ steht dort der passende Weg. Bestätigen und Unterdrücken gehen. Diese
+> internen Alarme erscheinen auch nicht im Monatsbericht für den Kunden.
 
 > [!hinweis] Die Anbindung braucht das Geheimnis `TICKETS_ALERTS_SECRET` in der Umgebung. Fehlt
 > es, zeigt der Service Desk unter „Alarme als Tickets“ „Eingang aus“, und die Schalter wirken
@@ -121,7 +148,8 @@ fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des
 # Geplante Arbeiten und Störungsmeldungen
 
 - **Wartungsfenster** (einmalig oder wöchentlich, je Monitor oder Kunde): in dieser Zeit gibt es
-  keine Alarme, und die Zeit zählt nicht gegen die Verfügbarkeit. Vor jedem geplanten Neustart
+  keine Alarme, und die Zeit zählt nicht gegen die Verfügbarkeit. Ein Fenster an einem Monitor gilt
+  auch für alle, die (direkt oder über mehrere Stufen) von ihm abhängen. Vor jedem geplanten Neustart
   anlegen. Die Uhrzeit wöchentlicher Fenster gibst du in deutscher Ortszeit ein, Sommer- und
   Winterzeit werden berücksichtigt; ein Fenster darf über Mitternacht gehen. Ältere Fenster mit
   dem Zusatz „UTC“ laufen noch in Weltzeit, bei Bedarf neu anlegen.
@@ -162,7 +190,8 @@ entsteht daraus ein Alarm:
   damit keinen Alarm aus.
 - Ist die letzte Messung älter als 15 Minuten (Gerät aus, Agent gestoppt), steht der Check auf
   **unbekannt**. Ein offener Alarm bleibt dann erst einmal stehen und schließt sich nach 24 Stunden
-  ohne neue Messung von selbst. Ob ein Gerät offline ist, meldet der eigene Check „Agent offline“.
+  ohne neue Messung von selbst — ein Ticket dazu bleibt aber offen (siehe „Alarme als Tickets“).
+  Ob ein Gerät offline ist, meldet der eigene Check „Agent offline“.
 - Maßgeblich ist unsere Uhr, nicht die des Geräts: die Messzeit wird um die übliche Abweichung
   des Geräts korrigiert. Geht die Uhr eines Geräts falsch, prüfen die Checks trotzdem weiter, und
   Messwerte, die ein Gerät nach einer Störung nachreicht, zählen als alt; der Check „Uhrzeit weicht ab" (in beiden
@@ -284,8 +313,15 @@ Beweise sichern“). Nach Eintippen des Gerätenamens passiert auf einmal:
 3. **Ticket** mit Priorität kritisch, darin der Link zum Vorfall und zum
    [Notfallhandbuch](kapitel:it-notfall) des Kunden.
 4. **Automatik angehalten**: für dieses Gerät starten keine Jobs, Patch-Installationen,
-   Prüfskripte, automatischen Behebungen und Neustart-Fristen mehr. Werkzeuge, Terminal und
-   Fernsteuerung von Hand gehen weiter.
+   Prüfskripte, automatischen Behebungen und Neustart-Fristen mehr. Was schon wartete (etwa die
+   Update-Installation des nächsten Wartungsfensters oder ein geplanter Neustart), wird storniert
+   und geht auch nicht mehr an das Gerät — ein Neustart würde Spuren vernichten. Werkzeuge,
+   Terminal und Fernsteuerung von Hand gehen weiter (die Fernsteuerung nur mit dem Recht
+   „Vorfall-Modus“).
+
+Liegt der Agent schon in **Quarantäne** (etwa weil er dir verdächtig vorkam), musst du sie dafür
+nicht aufheben: Isolieren und Beweise sichern kommen trotzdem an, sonst nichts. Nur ein Agent, der
+noch auf seine Freigabe wartet, bekommt gar nichts — den vor Ort vom Netz trennen.
 
 Die Geräteakte zeigt danach „Vorfall offen seit …“ und den Stand der Isolierung. Unter **RMM →
 Vorfälle** stehen alle Vorfälle; ein Vorfall zeigt eine **Zeitleiste** mit seinen Schritten,
@@ -295,11 +331,16 @@ der Vorfall abschließen. Abschließen verlangt ein kurzes Ergebnis und, solange
 ist, entweder erst das Aufheben oder den Haken „Gerät bleibt isoliert“ (etwa, wenn es neu
 aufgesetzt wird).
 
-> [!warnung] **Keine automatische Rücknahme.** Fällt unser Server später aus oder ändert sich
-> seine Adresse, bleibt ein isoliertes Gerät isoliert — auch für uns. Dann das **Rücknahme-Skript**
-> (Link im Vorfall-Dialog und in der Vorfall-Ansicht, Recht „Vorfall-Modus“) auf einen USB-Stick
-> laden und am Gerät als Administrator ausführen. Eine automatische Rücknahme kommt erst mit einer
-> neuen Agent-Version.
+> [!warnung] **Totmannschalter.** Fällt unser Server später aus oder ändert sich seine Adresse,
+> erreicht uns ein isoliertes Gerät nicht mehr. Damit es nicht für immer ausgesperrt bleibt, prüft
+> es im laufenden Betrieb alle 15 Minuten, ob unser Server erreichbar ist. Schlägt das so lange in
+> Folge fehl wie eingestellt (Vorgabe 24 Stunden, im Vorfall-Dialog unter „Totmannschalter“ änderbar,
+> 0 schaltet ihn ab), hebt das Gerät die Isolierung selbst auf. Zeit, in der das Gerät aus war oder
+> schlief, zählt nicht — ein Gerät, das übers Wochenende aus war, bleibt nach dem Einschalten
+> isoliert. Schneller geht es mit dem **Rücknahme-Skript** (Link im Vorfall-Dialog und in der
+> Vorfall-Ansicht, Recht „Vorfall-Modus“): auf einen USB-Stick laden und am Gerät als Administrator
+> ausführen. Ob der Totmannschalter schon aufgehoben hat, zeigt **„Stand vor Ort prüfen“** im
+> Vorfall; meldet sich das Gerät nach längerer Stille zurück, prüft doku das von selbst.
 
 > [!hinweis] Ein gezogener Notaus hält die Befehle eines Vorfalls nicht auf: Isolieren, Aufheben
 > und Beweise werden als Ausnahme trotzdem zugestellt (der Dialog sagt es dazu).

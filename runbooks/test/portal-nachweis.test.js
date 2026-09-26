@@ -130,3 +130,66 @@ test("wieder geöffnet oder Kunde inaktiv: unsichtbar; Schalter aus: sofort weg"
   const events = await call("GET", `/api/runs/${runA.id}/events`);
   assert.ok(events.data.events.some((e) => e.action === "run_portal"));
 });
+
+// --- Re-Audit R3 R-R1: festgeschriebene Fassung, Rücknahme beim Wiederöffnen -------------------------
+
+test("R-R1: Portal zeigt den festgeschriebenen Stand, nicht den Live-Stand; PDF mit Prüfsumme", async () => {
+  const db = getDb();
+  const custA = db.prepare("SELECT id FROM customers WHERE central_id = 'cust-a'").get().id;
+  const tpl = db.prepare("SELECT template_id FROM runs WHERE id = ?").get(runA.id).template_id;
+  const run = await completedRun(tpl, custA, "Server Gamma");
+  const on = await call("PATCH", `/api/runs/${run.id}/portal`, { body: { visible: true } });
+  assert.equal(on.status, 200);
+  assert.ok(on.data.portalReleasedAt);
+  assert.match(on.data.portalSha256, /^[0-9a-f]{64}$/);
+  const ref = db.prepare("SELECT portal_ref FROM runs WHERE id = ?").get(run.id).portal_ref;
+
+  // Live-Stand ändern (am Protokoll vorbei, wie ein späterer Eingriff) — der Kunde sieht ihn nicht.
+  db.prepare("UPDATE run_steps SET title = 'LIVE GEÄNDERT' WHERE run_id = ?").run(run.id);
+  db.prepare("UPDATE runs SET title = 'LIVE GEÄNDERT' WHERE id = ?").run(run.id);
+  const detail = await call("GET", `/api/internal/portal/wartung/${encodeURIComponent(ref)}`, { headers: portal("cust-a") });
+  assert.equal(detail.status, 200);
+  assert.ok(!JSON.stringify(detail.data).includes("LIVE GEÄNDERT"));
+  assert.deepEqual(detail.data.steps.map((s) => s.title), ["Updates einspielen", "Sicherung prüfen"]);
+  assert.equal(detail.data.sha256, on.data.portalSha256);
+  const list = await call("GET", "/api/internal/portal/wartung", { headers: portal("cust-a") });
+  assert.ok(list.data.nachweise.some((n) => n.ref === ref && n.title !== "LIVE GEÄNDERT"));
+  const pdf = await call("GET", `/api/internal/portal/wartung/${encodeURIComponent(ref)}/nachweis.pdf`, { headers: portal("cust-a") });
+  assert.equal(pdf.status, 200);
+});
+
+test("R-R1: Zurücksetzen nimmt die Freigabe zurück; erneuter Abschluss erscheint erst nach neuer Freigabe", async () => {
+  const db = getDb();
+  const custA = db.prepare("SELECT id FROM customers WHERE central_id = 'cust-a'").get().id;
+  const tpl = db.prepare("SELECT template_id FROM runs WHERE id = ?").get(runA.id).template_id;
+  let run = await completedRun(tpl, custA, "Server Delta");
+  await call("PATCH", `/api/runs/${run.id}/portal`, { body: { visible: true } });
+  const ref = db.prepare("SELECT portal_ref FROM runs WHERE id = ?").get(run.id).portal_ref;
+  const firstSha = db.prepare("SELECT portal_sha256 FROM runs WHERE id = ?").get(run.id).portal_sha256;
+
+  const step = run.steps[1];
+  const reopened = await call("PATCH", `/api/runs/${run.id}/steps/${step.id}`, { body: { done: false, reason: "Sicherung erneut prüfen" } });
+  assert.equal(reopened.status, 200, JSON.stringify(reopened.data));
+  assert.equal(reopened.data.status === "erledigt", false);
+  assert.equal(reopened.data.portalVisible, false, "Zurücksetzen nimmt die Freigabe zurück");
+  assert.equal((await call("GET", `/api/internal/portal/wartung/${encodeURIComponent(ref)}`, { headers: portal("cust-a") })).status, 404);
+  const ev = (await call("GET", `/api/runs/${run.id}/events`)).data.events.filter((e) => e.action === "run_portal");
+  assert.ok(ev.some((e) => e.after && e.after.portalVisible === false && /neu freigeben/.test(e.reason)));
+
+  run = (await call("PATCH", `/api/runs/${run.id}/steps/${step.id}`, { body: { done: true, note: "zweiter Abschluss" } })).data;
+  assert.equal(run.status, "erledigt");
+  assert.equal(run.portalVisible, false, "erneuter Abschluss: NICHT automatisch sichtbar");
+  assert.equal((await call("GET", `/api/internal/portal/wartung/${encodeURIComponent(ref)}`, { headers: portal("cust-a") })).status, 404);
+
+  const again = await call("PATCH", `/api/runs/${run.id}/portal`, { body: { visible: true } });
+  assert.equal(again.data.portalVisible, true);
+  assert.notEqual(again.data.portalSha256, firstSha, "neue Freigabe hängt am neuen Abschlussstand");
+  assert.equal((await call("GET", `/api/internal/portal/wartung/${encodeURIComponent(ref)}`, { headers: portal("cust-a") })).status, 200);
+});
+
+test("R-R1: ohne festgeschriebene Freigabe-Kopie zeigt das Portal nichts", async () => {
+  const db = getDb();
+  db.prepare("UPDATE runs SET portal_visible = 1, portal_ref = 'ohne-kopie', portal_snapshot = NULL WHERE id = ?").run(runB.id);
+  assert.equal((await call("GET", "/api/internal/portal/wartung/ohne-kopie", { headers: portal("cust-b") })).status, 404);
+  assert.ok(!(await call("GET", "/api/internal/portal/wartung", { headers: portal("cust-b") })).data.nachweise.some((n) => n.ref === "ohne-kopie"));
+});

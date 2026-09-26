@@ -392,6 +392,8 @@ function ticketRuleHtml(e) {
       const label = `${a.state === "firing" ? "! " : "✓ "}Ticket ${escapeHtml(a.ticket.label)}`;
       return a.ticket.url && /^https?:\/\//.test(a.ticket.url) ? `<a href="${escapeHtml(a.ticket.url)}">${label}</a>` : label;
     });
+  // Re-Audit R3 L-R1: Meldung wartet in der Outbox (tickets war nicht erreichbar).
+  if (Object.values(alerts).some((a) => a && a.pending)) refs.push("… Meldung an tickets wartet");
   return `<label class="switch-line wl-ticket-rule"><input type="checkbox" role="switch" class="wl-ticket-toggle" data-id="${e.id}" ${e.ticketOnFinding ? "checked" : ""}> Ticket bei Befund</label>${refs.length ? ` <span class="muted">${refs.join(" · ")}</span>` : ""}`;
 }
 
