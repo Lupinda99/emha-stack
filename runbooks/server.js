@@ -9,7 +9,7 @@ const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 
-const { getDb } = require("./lib/db");
+const { getDb, withPurgeMarker } = require("./lib/db");
 const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
   validateScheduleCreate, validateSchedulePatch, validateRuleCreate,
@@ -100,6 +100,7 @@ function createApp() {
   // den Kundenstamm (createCustomerSync). Ohne CUSTOMERS_INTERNAL_SECRET bleibt sync = null: die App
   // läuft mit der lokalen Liste wie bisher weiter, Kunden anlegen/umbenennen/löschen antwortet 503.
   const CUSTOMERS_URL = process.env.CUSTOMERS_URL || "http://customers:3000";
+
   const CUSTOMERS_INTERNAL_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || "";
   const sync = CUSTOMERS_INTERNAL_SECRET
     ? createCustomerSync({
@@ -108,12 +109,13 @@ function createApp() {
         secret: CUSTOMERS_INTERNAL_SECRET,
         // customers.created_at ist NOT NULL ohne eigenen DEFAULT; `defaults` lässt die Bibliothek
         // sie beim Anlegen trotzdem mitschreiben (kein Tabellen-Rebuild nötig).
-        adapter: sqliteAdapter(db, {
+        // Re-Audit R3 R-R1: Protokoll nur beim ENDGÜLTIGEN Löschen (lib/db.js withPurgeMarker).
+        adapter: withPurgeMarker(db, sqliteAdapter(db, {
           table: "customers",
           // audit_log: Snapshots enthalten Kundendaten und gehen beim endgültigen Löschen mit.
           refs: [["runs", "customer_id"], ["audit_log", "customer_id"]],
           defaults: () => ({ created_at: Date.now() }),
-        }),
+        })),
       })
     : null;
   if (!sync) console.warn("runbooks: CUSTOMERS_INTERNAL_SECRET fehlt — Kundenstamm-Sync ist aus, lokale Kundenliste bleibt wie bisher.");
@@ -480,7 +482,10 @@ function createApp() {
        FROM runs r
        JOIN customers c ON c.id = r.customer_id
        LEFT JOIN templates t ON t.id = r.template_id
-      WHERE c.central_id = ? AND c.active = 1 AND r.portal_visible = 1 AND r.status = 'erledigt' AND r.portal_ref IS NOT NULL`;
+      WHERE c.central_id = ? AND c.active = 1 AND r.portal_visible = 1 AND r.status = 'erledigt' AND r.portal_ref IS NOT NULL
+        AND r.portal_snapshot IS NOT NULL`;
+  // Re-Audit R3 R-R1: nach außen NUR die beim Freigeben festgeschriebene Kopie (runs.portal_snapshot,
+  // aus dem run_completed-Snapshot), nie der Live-Stand der Schritte.
   function portalCustomer(req) {
     if (!internalAuthOk(req, PORTAL_API_SECRET) || !PORTAL_CONTEXT_SECRET) return null;
     const ctx = portalContext.verify(req.header("X-Portal-Context"), PORTAL_CONTEXT_SECRET);
@@ -502,21 +507,23 @@ function createApp() {
     const centralId = portalCustomer(req);
     if (!centralId) return res.json({ nachweise: [] });
     const rows = db.prepare(`${PORTAL_RUNS_SQL} ORDER BY r.completed_at DESC, r.id DESC LIMIT 200`).all(centralId);
+    const views = rows.map(portalNachweis.portalView).filter(Boolean);
     res.json({
-      nachweise: rows.map((r) => ({ ref: r.portal_ref, title: r.title, deviceName: r.device_name || "", templateName: r.template_name || "", completedAt: r.completed_at })),
+      nachweise: views.map((v) => ({ ref: v.ref, title: v.title, deviceName: v.deviceName || "", templateName: v.templateName || "", completedAt: v.completedAt })),
     });
   });
   portalRouter.get("/wartung/:ref", (req, res) => {
-    const run = portalRun(req);
-    if (!run) return res.status(404).end();
-    res.json(portalNachweis.nachweisOut(run, q.stepsForRun.all(run.id)));
+    const view = portalNachweis.portalView(portalRun(req));
+    if (!view) return res.status(404).end();
+    res.json(view);
   });
   portalRouter.get("/wartung/:ref/nachweis.pdf", (req, res, next) => portalPdf(req, res).catch(next));
   async function portalPdf(req, res) {
     const run = portalRun(req);
-    if (!run) return res.status(404).end();
-    const pdf = await portalNachweis.nachweisPdf(portalNachweis.nachweisOut(run, q.stepsForRun.all(run.id)), { brandName: BRAND_NAME, customerName: run.customer_name || "" });
-    const day = run.completed_at ? new Date(run.completed_at).toISOString().slice(0, 10) : "offen";
+    const view = portalNachweis.portalView(run);
+    if (!view) return res.status(404).end();
+    const pdf = await portalNachweis.nachweisPdf(view, { brandName: BRAND_NAME, customerName: run.customer_name || "" });
+    const day = view.completedAt ? new Date(view.completedAt).toISOString().slice(0, 10) : "offen";
     res.set("Content-Type", "application/pdf");
     res.set("X-Content-Type-Options", "nosniff");
     res.set("Content-Disposition", `attachment; filename="Wartungsnachweis-${day}.pdf"`);
@@ -1233,6 +1240,9 @@ function createApp() {
       completedAt: r.completed_at,
       firstCompletedAt: r.first_completed_at ?? null,
       portalVisible: !!r.portal_visible,
+      portalReleasedAt: r.portal_visible ? r.portal_released_at ?? null : null,
+      portalReleasedBy: r.portal_visible ? r.portal_released_by || "" : "",
+      portalSha256: r.portal_visible ? r.portal_sha256 || null : null,
       progress: computeProgress(steps),
     };
   }
@@ -1379,6 +1389,22 @@ function createApp() {
   // Wechsel. `prevStatus` ist der tatsächlich gespeicherte Status (bei der Wiederaufnahme ruft PATCH
   // mit dem gewünschten Status auf). Beim Wechsel auf „erledigt“ wird der Stand festgeschrieben
   // (JSON + SHA-256, R2).
+  // Re-Audit R3 R-R1: Verlässt ein freigegebener Durchlauf den Status „erledigt“ (Schritt
+  // zurückgesetzt, wieder aufgenommen, abgebrochen), fällt die Portal-Freigabe weg — nach erneutem
+  // Abschluss erscheint er erst wieder, wenn jemand mit „runbooks.portal“ neu freigibt.
+  function withdrawPortal(runId, now, actor, reason) {
+    const info = db.prepare("UPDATE runs SET portal_visible = 0 WHERE id = ? AND portal_visible = 1").run(runId);
+    if (info.changes) {
+      logEvent({ runId, entityId: runId, action: "run_portal", actor, at: now, reason, before: { portalVisible: true }, after: { portalVisible: false } });
+    }
+  }
+  // Letzter festgeschriebener Abschlussstand ({ sha256, snapshot }) aus dem Protokoll.
+  function latestCompletion(runId) {
+    const e = db.prepare("SELECT after_json FROM audit_log WHERE run_id = ? AND action = 'run_completed' ORDER BY at DESC, id DESC LIMIT 1").get(runId);
+    const c = e ? parseJson(e.after_json) : null;
+    return c && c.snapshot ? c : null;
+  }
+
   function syncRunStatus(run, steps, now, actor, prevStatus = run.status) {
     const status = deriveStatus(run.status, steps);
     const p = computeProgress(steps);
@@ -1389,6 +1415,7 @@ function createApp() {
       logEvent({ runId: run.id, entityId: run.id, action: "run_status", actor, at: now, before: { status: prevStatus }, after: { status } });
       if (status === "erledigt") logEvent({ runId: run.id, entityId: run.id, action: "run_completed", actor, at: now, after: completionSnapshot(run.id) });
     }
+    if (status !== "erledigt") withdrawPortal(run.id, now, actor, "Durchlauf wieder geöffnet — nach erneutem Abschluss neu freigeben");
     return status;
   }
 
@@ -1435,6 +1462,7 @@ function createApp() {
       if (p.status !== undefined) {
         if (p.status === "abgebrochen") {
           q.updateRunStatus.run("abgebrochen", run.started_at, null, null, run.id);
+          withdrawPortal(run.id, now, actor, "Durchlauf abgebrochen");
           if (run.status !== "abgebrochen") {
             logEvent({ runId: run.id, entityId: run.id, action: "run_cancelled", actor, at: now, reason, before: { status: run.status }, after: { status: "abgebrochen" } });
           }
@@ -1532,9 +1560,26 @@ function createApp() {
     if (body.visible && run.status !== "erledigt") return res.status(409).json({ error: "Nur abgeschlossene Durchläufe können im Kundenportal erscheinen." });
     if (body.visible && run.customer_id == null) return res.status(409).json({ error: "Der Durchlauf hat keinen Kunden." });
     const ref = run.portal_ref || crypto.randomBytes(18).toString("base64url");
+    const actor = actorName(req);
     db.transaction(() => {
-      db.prepare("UPDATE runs SET portal_visible = ?, portal_ref = ? WHERE id = ?").run(body.visible ? 1 : 0, ref, run.id);
-      logEvent({ runId: run.id, action: "run_portal", before: { portalVisible: !!run.portal_visible }, after: { portalVisible: body.visible }, actor: actorName(req) });
+      if (body.visible) {
+        // Re-Audit R3 R-R1: Freigabe = Kopie des festgeschriebenen Abschlussstands (run_completed).
+        // Fehlt er (Abschluss vor dem Protokoll), wird er jetzt aus dem erledigten Stand erzeugt und
+        // als eigener run_completed-Eintrag festgeschrieben.
+        let completion = latestCompletion(run.id);
+        if (!completion) {
+          completion = completionSnapshot(run.id);
+          logEvent({ runId: run.id, entityId: run.id, action: "run_completed", actor, reason: "Für die Portal-Freigabe festgeschrieben", after: completion });
+        }
+        const view = portalNachweis.portalFromCompletion(completion);
+        db.prepare(
+          "UPDATE runs SET portal_visible = 1, portal_ref = ?, portal_snapshot = ?, portal_sha256 = ?, portal_released_at = ?, portal_released_by = ? WHERE id = ?"
+        ).run(ref, JSON.stringify(view), completion.sha256 || null, Date.now(), actor, run.id);
+        logEvent({ runId: run.id, action: "run_portal", before: { portalVisible: !!run.portal_visible }, after: { portalVisible: true, sha256: completion.sha256 || null }, actor });
+      } else {
+        db.prepare("UPDATE runs SET portal_visible = 0, portal_ref = ? WHERE id = ?").run(ref, run.id);
+        logEvent({ runId: run.id, action: "run_portal", before: { portalVisible: !!run.portal_visible }, after: { portalVisible: false }, actor });
+      }
     })();
     res.json(runDetail(run.id));
   });

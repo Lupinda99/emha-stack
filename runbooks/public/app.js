@@ -822,8 +822,9 @@ async function renderRunDetail(id, { focusId } = {}) {
           ${totalMinutes ? `<div class="fact"><dt>Geschätzt</dt><dd>${fmtMinutes(totalMinutes)}</dd></div>` : ""}
         </dl>
         ${run.status === "erledigt" && run.customerId != null ? `<div class="portal-toggle" style="margin-top:var(--space-4);">
-          <label class="switch-line"><input type="checkbox" role="switch" id="rd-portal"${run.portalVisible ? " checked" : ""}${can("runbooks.ausfuehren") ? "" : " disabled"}> Wartungsnachweis im Kundenportal zeigen</label>
-          <span class="hint">Kontakte des Kunden mit Zugang „alle Tickets“ sehen Titel, Gerät, Datum und je Schritt Titel/Status/Datum — nie Notizen, Nachweis-Links oder Namen.</span>
+          <label class="switch-line"><input type="checkbox" role="switch" id="rd-portal"${run.portalVisible ? " checked" : ""}${can("runbooks.portal") ? "" : " disabled"}> Wartungsnachweis im Kundenportal zeigen</label>
+          <span class="hint">Kontakte des Kunden mit Zugang „alle Tickets“ sehen den festgeschriebenen Abschlussstand: Titel, Gerät, Datum und je Schritt Titel/Status/Datum — nie Notizen, Nachweis-Links oder Namen. Wird der Durchlauf wieder geöffnet, verschwindet er aus dem Portal, bis er neu freigegeben wird.</span>
+          ${run.portalVisible && run.portalReleasedAt ? `<span class="hint">Freigegeben am ${fmtDate(run.portalReleasedAt)}${run.portalReleasedBy ? ` von ${escapeHtml(run.portalReleasedBy === "übernommen" ? "Übernahme (vor Einführung der Freigabe)" : run.portalReleasedBy)}` : ""}${run.portalSha256 ? ` · Prüfsumme ${escapeHtml(run.portalSha256.slice(0, 12))}…` : ""}</span>` : ""}
         </div>` : ""}
         <div class="field" style="margin-top:var(--space-4);">
           <label for="rd-notes">Notizen zum Durchlauf</label>
@@ -863,7 +864,7 @@ function wireRunPortal(run) {
     const want = box.checked;
     box.checked = !want;
     if (want) {
-      const ok = await stackDialog.confirm("Den Wartungsnachweis dieses Durchlaufs im Kundenportal zeigen? Sichtbar für Kontakte des Kunden mit Zugang „alle Tickets“ — ohne Notizen, Nachweis-Links und Namen.", { title: "Im Kundenportal zeigen", confirmLabel: "Zeigen" });
+      const ok = await stackDialog.confirm("Den Wartungsnachweis dieses Durchlaufs im Kundenportal zeigen? Sichtbar ist der festgeschriebene Abschlussstand für Kontakte des Kunden mit Zugang „alle Tickets“ — ohne Notizen, Nachweis-Links und Namen.", { title: "Im Kundenportal freigeben", confirmLabel: "Freigeben" });
       if (!ok) return;
     }
     box.disabled = true;

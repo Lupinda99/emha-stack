@@ -32,6 +32,42 @@ function nachweisOut(run, steps) {
   };
 }
 
+// Re-Audit R3 R-R1: Kundensicht aus dem FESTGESCHRIEBENEN Abschlussstand (run_completed-Snapshot
+// { sha256, snapshot }, server.js completionSnapshot) statt aus dem Live-Stand. Wird beim Freigeben
+// in runs.portal_snapshot gespeichert; das Portal liest nur diese Kopie. Gleiche Feld-Whitelist wie
+// nachweisOut, dazu die Prüfsumme des Abschlussstands.
+function portalFromCompletion(completion) {
+  const snap = (completion && completion.snapshot) || {};
+  const run = snap.run || {};
+  const steps = Array.isArray(snap.steps) ? snap.steps : [];
+  return {
+    title: String(run.title || ""),
+    subject: String(run.subject || ""),
+    templateName: String(run.template || ""),
+    deviceName: String(run.device || ""),
+    completedAt: run.completedAt ?? null,
+    sha256: (completion && completion.sha256) || null,
+    steps: steps.map((s) => {
+      const status = stepStatus(s);
+      return { position: s.position, title: String(s.title || ""), status, statusWord: STEP_STATUS[status], doneAt: s.done ? s.doneAt || null : null };
+    }),
+  };
+}
+
+// Gespeicherte Freigabe (runs.portal_snapshot) + opake Kennung → Antwort fürs Portal. null = keine
+// gültige Freigabe (Portal zeigt dann nichts).
+function portalView(run) {
+  if (!run || !run.portal_snapshot) return null;
+  let s;
+  try {
+    s = JSON.parse(run.portal_snapshot);
+  } catch {
+    return null;
+  }
+  if (!s || typeof s !== "object") return null;
+  return { ref: run.portal_ref, ...s, releasedAt: run.portal_released_at ?? null };
+}
+
 function fmtDay(ts) {
   return ts ? new Date(ts).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }) : "—";
 }
@@ -58,6 +94,7 @@ function nachweisPdf(n, { brandName = "", customerName = "" } = {}) {
       n.deviceName ? ["Gerät", n.deviceName] : null,
       n.templateName ? ["Ablauf", n.templateName] : null,
       ["Abgeschlossen am", fmtDay(n.completedAt)],
+      n.releasedAt ? ["Freigegeben am", fmtDay(n.releasedAt)] : null,
     ].filter(Boolean);
     for (const [label, value] of facts) {
       doc.font("Helvetica-Bold").fontSize(9).fillColor("#555").text(label, { width });
@@ -97,9 +134,13 @@ function nachweisPdf(n, { brandName = "", customerName = "" } = {}) {
     if (!n.steps.length) doc.font("Helvetica").fontSize(10).fillColor("#555").text("Keine Schritte.", 50, doc.y, { width });
 
     doc.moveDown(1.2);
-    doc.font("Helvetica").fontSize(8).fillColor("#777").text(`Erstellt am ${fmtDay(Date.now())} aus dem abgeschlossenen Durchlauf.`, 50, doc.y, { width });
+    doc.font("Helvetica").fontSize(8).fillColor("#777").text(`Erstellt am ${fmtDay(Date.now())} aus dem festgeschriebenen Abschlussstand.`, 50, doc.y, { width });
+    if (n.sha256) {
+      doc.moveDown(0.3);
+      doc.font("Helvetica").fontSize(7.5).fillColor("#777").text(`Prüfsumme des Abschlussstands (SHA-256): ${n.sha256}`, 50, doc.y, { width });
+    }
     doc.end();
   });
 }
 
-module.exports = { nachweisOut, nachweisPdf, stepStatus };
+module.exports = { nachweisOut, nachweisPdf, stepStatus, portalFromCompletion, portalView };
