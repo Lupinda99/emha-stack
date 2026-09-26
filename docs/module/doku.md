@@ -415,6 +415,15 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   global übernommen bzw. auf die Bibliotheksfassung gehoben (`lib/library-adopt.js
   ensureLibraryVersion`). Ohne `scriptsEnabled` bzw. `toolsEnabled` in der Geräterichtlinie
   gibt es einen Hinweis im Dialog und in der Antwort (`notes`), die übrigen Schritte laufen.
+- **Meldepflichten und Fristen** (Tiefe-Runde emergency-tiefe, E4; `lib/emergency-duties.js`): beim
+  Öffnen meldet doku den Vorfall im Hintergrund beim Notfallhandbuch an (Kenntnisnahme = Öffnen,
+  `EMERGENCY_URL`, `CUSTOMERS_INTERNAL_SECRET`, kein neues Geheimnis). Die Vorfallseite zeigt die
+  Karte „Meldepflichten und Fristen“: Einstufung des Kunden, Einschätzung (personenbezogene Daten,
+  erheblicher Vorfall), Fristen-Uhr je Meldung und Meldeprotokoll. Routen `GET/PUT
+  /api/rmm/incidents/:id/duties`, `POST …/duties/notifications` (lesen `rmm.view`, ändern
+  `rmm.incident`, auch nach Abschluss; Einträge in Zeitleiste und Audit). Die Daten liegen in
+  emergency (siehe `docs/module/emergency.md`); ist emergency nicht erreichbar, zeigt die Karte das
+  mit „Erneut versuchen“, der Vorfall-Modus selbst läuft weiter.
 - **Automatik anhalten**: `command-queue.refusal(…, { source })` weist Befehle der Quellen aus
   `commandGuard.AUTOMATION_SOURCES` (dieselbe Liste wie die Notaus-Stufe „Skripte und Automatik“:
   job, check, automation, patch, onboarding, reboot, inventory) ab, solange das Gerät einen offenen

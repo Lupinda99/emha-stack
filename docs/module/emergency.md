@@ -63,10 +63,12 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
   erhalten. Räumt der Kundenstamm den Papierkorb nach 30 Tagen endgültig aus, entfernt der nächste
   Pull über `adapter.purge()` (customers-sync.js) den Kunden und alle seine Kontakte, Systeme,
   Szenarien, Handbuch-Angaben und Protokollzeilen unwiderruflich.
-- **Vollständigkeits-Prüfliste** (acht Punkte): mindestens zwei Kontakte; ein Bereitschaftskontakt;
+- **Vollständigkeits-Prüfliste** (13 Punkte): mindestens zwei Kontakte; ein Bereitschaftskontakt;
   mindestens ein System mit Kritikalität „hoch“ und Wiederanlaufschritten; Szenarien Ransomware,
-  Stromausfall und Internetausfall vorhanden; „Gültig bis“ in der Zukunft; „Freigegeben durch“
-  gesetzt.
+  Stromausfall und Internetausfall vorhanden; „Gültig bis“ in der Zukunft; Geschäftsprozess mit
+  MTPD und Systemen; keine BIA-Widersprüche; Einstufung (NIS2 + Datenschutz-Aufsicht);
+  Alarmierungskette für den Notfall; Übung in den letzten 12 Monaten; Freigabe aktuell. Die fünf
+  emergency-tiefe-Punkte erscheinen nur, wenn der Aufrufer die Daten mitgibt (der Server tut es immer).
 - **Änderungsprotokoll**: jeder Speichervorgang schreibt eine Zeile mit Person (aus dem
   Authentik-Namen) und Zusammenfassung („Kontakt „Hotline“ geändert“). Erscheint im Handbuch als
   Anhang (letzte 50 Einträge) und im Reiter Handbuch (letzte 200).
@@ -160,6 +162,72 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
   Nachbearbeitung eines übernommenen Eintrags meldet nichts, eine spätere Änderung in doku öffnet
   ihn wieder. Vorher verschwand der Hinweis nach jeder Teilübernahme.
 
+### BSI 200-4 / NIS2: Meldepflichten, Alarmierung, BIA, Übungen (Tiefe-Runde emergency-tiefe, Audit S3 E4–E6)
+
+Fachlich eine sachliche Orientierung, **keine Rechtsberatung**; der Hinweis (`lib/duties.js`
+`DISCLAIMER`) steht in jeder Antwort und Ansicht mit Fristen, auch im PDF.
+
+- **Einstufung je Kunde** (Reiter Meldepflichten, `notification_profile`): NIS2-Klasse (nicht
+  betroffen / wichtige / besonders wichtige Einrichtung, leer = nicht eingestuft), KRITIS, Bundesland
+  der Datenschutz-Aufsicht (Liste mit Behörde und Website), Hinweis, Cyberversicherung mit Police,
+  Schaden-Hotline und Meldefrist in Stunden.
+- **Meldepflicht-Matrix** (`notification_duties`, Standard in `lib/duties.js`): DSGVO Art. 33
+  (72 h ab Kenntnis, Aufsichtsbehörde), Art. 34 (Betroffene unverzüglich bei hohem Risiko), § 32
+  BSIG (Erstmeldung 24 h, Meldung 72 h, Abschlussmeldung einen Monat nach der Meldung), Versicherung
+  (Frist aus der Einstufung), optional ZAC/Strafanzeige und Hausbank. Ohne eigene Zeilen gilt der
+  Standard; „Standard übernehmen“ legt ihn je Kunde an (idempotent), danach anpassbar, deaktivierbar,
+  eigene Pflichten möglich. NIS2-Pflichten entfallen bei „nicht betroffen“ und werden ohne
+  Einstufung vorsichtshalber mit „prüfen“ geführt; die Versicherungspflicht nur mit hinterlegter
+  Versicherung.
+- **Fristen-Uhr und Meldeprotokoll je Vorfall** (`incidents`, `incident_notifications`,
+  `lib/duties.js dutyClock`): Start = Kenntnisnahme (änderbar), Einschätzung „personenbezogene
+  Daten betroffen?“ (unklar/nein/ja/ja mit hohem Risiko) und „erheblicher Sicherheitsvorfall?“
+  (unklar/nein/ja). Je Pflicht Stand `offen`/`ueberfaellig`/`unverzueglich`/`pruefen`/
+  `gemeldet`/`nicht_erforderlich`/`entfaellt`/`optional` mit Restzeit. „Unklar“ lässt die Frist
+  vorsichtshalber laufen. Protokoll: Ergebnis (gemeldet / nicht erforderlich — dann Begründung
+  Pflicht), an wen, Meldeweg, Aktenzeichen, gemeldet am/von, erfasst von. Jede Änderung auch im
+  Änderungsprotokoll (Art `incident`, zählt nicht als Inhaltsänderung).
+  - **doku-Vorfall-Modus**: doku meldet einen geöffneten Vorfall im Hintergrund an und zeigt auf der
+    Vorfallseite die Karte „Meldepflichten und Fristen“ (`doku/lib/emergency-duties.js`, Routen
+    `GET/PUT /api/rmm/incidents/:id/duties`, `POST …/duties/notifications`; lesen `rmm.view`,
+    ändern `rmm.incident`, auch nach Abschluss). Interne Routen hier:
+    `POST/GET/PUT /api/internal/customers/:centralId/incidents/doku/:ref` und
+    `POST …/notifications`, Auth `CUSTOMERS_INTERNAL_SECRET` (404 statt 403, Vorfall eines anderen
+    Kunden 404 bzw. 409 beim Anmelden). `actor` ist der Name aus doku.
+  - **Manuell**: Vorfälle ohne RMM-Gerät im Reiter Meldepflichten („Vorfall erfassen …“, Quelle
+    `manuell`), dieselbe Fristen-Uhr im Dialog.
+  - **Attention**: offene Fristen der letzten 45 Tage als `kind: "frist"` mit `dueAt` (Frist bzw.
+    Kenntnisnahme bei „unverzüglich“), `critical` bei überfällig oder < 12 h, sonst `warning`;
+    `actions`: Vorfall öffnen, Notfallhandbuch. Erscheint in „Heute“ und der Glocke.
+- **Alarmierungsstufen** Störung / Notfall / Krise (`alarm_levels`, `alarm_chain`,
+  `lib/alarm.js`): Kriterien, „Wer ruft aus“, Maßnahmen, Vorlage je Stufe (idempotent); Kette aus
+  den Kontakten mit Reihenfolge, „erreichbar binnen … min“ und Hinweis (Erreichbarkeit vom Kontakt).
+  Ein gelöschter Kontakt fällt aus der Kette.
+- **Geschäftsprozesse / BIA light** (`processes`, `process_systems`, `lib/bia.js`): Name,
+  Verantwortlicher (Kontakt), Kritikalität, MTPD, RTO- und RPO-Ziel, Schaden 1–4 (Finanzen,
+  Recht/Vertrag, Ansehen, Betrieb), Notbetrieb, Systeme n:m. Systeme haben dafür das
+  **Sicherungsintervall** (`systems.backup_interval_hours`). Prüfung: RTO > MTPD (Warnung), RTO >
+  RTO-Ziel, Sicherungsintervall > min(RPO-Ziel, System-RPO), RTO-Ziel > MTPD; fehlende RTO als
+  Hinweis. Vorschlag Wiederanlauf-Reihenfolge (kürzeste MTPD, dann Kritikalität), im Reiter Systeme
+  übernehmbar.
+- **Übungen mit Nachweis** (`exercises`, `lib/exercises.js`): Alarmierungstest, Planspiel,
+  Wiederherstellungstest, Notfallübung; geplant/durchgeführt, Szenario, Teilnehmende, Ergebnis,
+  Feststellungen, Maßnahmen mit Frist und „erledigt“. Fälligkeit ein Jahr nach der letzten
+  Durchführung (je Kunde, je geübtem Szenario), „bald“ ab 30 Tagen. Attention `kind: "pruefung"`
+  (nur Handbücher mit Szenarien), Zeile in der monatlichen Sammelmail bei Überfälligkeit.
+  **Als runbooks-Durchlauf**: „Als Durchlauf starten …“ mit einer Vorlage, die „Übung“ im Namen
+  trägt (`runbooks/lib/exercise-api.js`: `GET /api/internal/exercise-templates`,
+  `POST /api/internal/exercise-runs`, `GET /api/internal/runs/:id/summary`, Quelle `emergency`,
+  Rückverweis im Feld „Verknüpftes Ticket“). Der Stand wird beim Laden der Übungen nachgezogen
+  (höchstens einmal je Minute, 2,5 s Zeitlimit, Fehler still). Das Ergebnis trägt man in emergency ein.
+- **Freigabe, PDF, Portal**: Der Freigabe-Snapshot enthält Einstufung, Matrix, Alarmierung, Prozesse
+  und die letzten 20 Übungen; das PDF hat die Kapitel „Alarmierung und Eskalation“, „Meldepflichten
+  und Fristen“, „Geschäftsprozesse“ (vor den Systemen) und „Übungen und Tests“. Fassungen von vor
+  dieser Runde bleiben ohne diese Kapitel. Die **Prüfsumme** (`releases.contentOf`) nimmt die neuen
+  Teile nur auf, wenn sie erfasst sind — Handbücher ohne diese Angaben bleiben „freigegeben“. Übungen
+  zählen nicht zum Inhalt. Portal: `validity` (`expired` → Warnung „Gültigkeit abgelaufen“) und
+  `alarmLevels` (nur festgelegte Stufen; Kette mit Rolle, Name, Telefon, Erreichbarkeit).
+
 ### API (alle Pfade hinter der Internal-Auth-Sperre)
 
 | Pfad | Zweck |
@@ -177,6 +245,12 @@ angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, s
 | `GET …/:id/doku-import/preview` | Vorschau der doku-Fakten mit Diff (neu/geändert/unverändert); 409 ohne doku-Verknüpfung, 503 wenn doku nicht erreichbar |
 | `GET …/:id/doku-import/status` | Aktualitäts-Hinweis, mit Zeitlimit; liefert bei jedem Fehler nur `{ checked: false }`, nie einen Fehlerstatus |
 | `POST …/:id/doku-import/apply` `{ keys: [...] }` | übernimmt die ausgewählten Fakten (`"contacts:<key>"`/`"systems:<key>"`), holt sie dafür erneut aus doku statt einem Client-Stand zu vertrauen |
+| `GET/PUT …/:id/profile` | Einstufung + Meldepflicht-Matrix (emergency-tiefe) |
+| `POST …/:id/duties/from-standard`, `POST …/:id/duties`, `PUT/DELETE …/:id/duties/:did` | Meldepflichten |
+| `GET …/:id/alarm`, `POST …/:id/alarm/from-template`, `PUT …/:id/alarm/:level` | Alarmierungsstufen mit Kette |
+| `GET/POST …/:id/processes`, `PUT/DELETE …/:id/processes/:pid`, `PATCH …/processes/order` | Geschäftsprozesse, Befunde, Vorschlag |
+| `GET/POST …/:id/exercises`, `PUT/DELETE …/:id/exercises/:eid`, `POST …/:eid/run`, `GET /api/exercise-templates` | Übungen, runbooks-Durchlauf |
+| `GET/POST …/:id/incidents`, `GET/PUT …/:id/incidents/:iid`, `POST …/:iid/notifications` | Vorfälle, Fristen-Uhr, Meldeprotokoll |
 | `GET /api/kinds`, `GET /api/me` | Konstanten für die Oberfläche, aktueller Benutzer |
 
 Untereinträge (Kontakt, System, Szenario) werden immer zusammen mit dem Kunden aus der URL
@@ -212,6 +286,7 @@ Keine. Einzig `/healthz` (Docker-Healthcheck, nur im Container-Netz) antwortet o
 | `CUSTOMERS_URL` | optional | Basis-URL des Kundenstamms, Vorgabe `http://customers:3000` |
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm-Abgleich UND für die doku-Übernahme (dasselbe Geheimnis, doku prüft seine `/api/internal/customers/*`-Routen ebenso dagegen); leer = beides aus, emergency läuft rein lokal weiter (siehe „Zweck“) |
 | `DOKU_URL` | optional | Basis-URL von doku für die Fakten-Übernahme, Vorgabe `http://doku:3000` (Docker-Dienstname, wie bei `CUSTOMERS_URL`) |
+| `RUNBOOKS_URL` | optional | Basis-URL von runbooks für Übungen als Durchlauf, Vorgabe `http://runbooks:3000`; Auth über `CUSTOMERS_INTERNAL_SECRET` (kein neues Geheimnis) |
 
 Kein E-Mail-Versand, keine externen Dienste außer optional dem Kundenstamm und doku (Fakten-
 Übernahme).
@@ -221,7 +296,12 @@ Kein E-Mail-Versand, keine externen Dienste außer optional dem Kundenstamm und 
 SQLite (`better-sqlite3`, WAL, Fremdschlüssel an) in `EMERGENCY_DATA_DIR`, Datei
 `emergency.sqlite` (+ `-wal`/`-shm`). Docker-Volume `emergency_data` → `/data`. Tabellen:
 `customers`, `contacts`, `systems`, `scenarios`, `handbook_meta`, `revisions`, `doku_import_state`,
-`schema_version`.
+`schema_version`, seit Migration 8 (emergency-tiefe, rein additiv) außerdem `notification_profile`,
+`notification_duties`, `alarm_levels`, `alarm_chain`, `processes`, `process_systems`, `exercises`,
+`incidents`, `incident_notifications` und `systems.backup_interval_hours`. Die Tabellen mit
+`customer_id` hängen in den `refs` des Kundenstamm-Abgleichs (Zusammenführen, endgültiges Löschen);
+`notification_profile`/`alarm_levels` haben deshalb eine eigene `id` statt `customer_id` als
+Schlüssel (gelesen wird die jüngste Zeile).
 `customers` ist zugleich der Cache des Kundenstamms: `central_id` (eindeutig, über einen eigenen
 Index statt einer Spalten-UNIQUE-Klausel — SQLite erlaubt UNIQUE nicht per `ADD COLUMN`),
 `number`, `active`, `central_version` (`lib/customers-sync.js`, byteidentische Kopie aus
@@ -244,8 +324,11 @@ Verweis, nie als Wert).
 `node seed-demo.js [--dry-run] [--help]` (im Container: `docker compose exec emergency node
 seed-demo.js`). Legt drei fiktive Kunden an, erkannt am Namen, idempotent:
 
-- **Musterbau GmbH** (Ulm) — vollständig: 5 Kontakte, 7 Systeme, 5 Szenarien, freigegeben, gültig
-  bis in einem Jahr → 100 %.
+- **Musterbau GmbH** (Ulm) — 5 Kontakte, 7 Systeme, 5 Szenarien, freigegeben, gültig bis in einem
+  Jahr; dazu Einstufung (NIS2 wichtig, Aufsicht BW, Cyberversicherung), Standard-Meldepflichten,
+  Alarmierungsstufen mit Kette, zwei Geschäftsprozesse, eine durchgeführte und eine geplante Übung.
+  Ein bestehender Demo-Musterbau ohne diese Teile wird idempotent ergänzt (neue Demo-Freigabe, wenn
+  die alte aktuell war).
 - **Zahnarztpraxis Dr. Beispiel** (Augsburg) — 3 Kontakte, 2 Systeme, 2 Szenarien, keine
   Freigabe → 63 %.
 - **Kanzlei Muster & Partner** (Stuttgart) — nur 2 Kontakte → 25 %.
@@ -261,8 +344,9 @@ Alle Telefonnummern sind erfunden (0800-/0731-/0821-/0711-Muster), Domains `.exa
 - Die DIN-lang-Karte ist zweiseitig (Vorder-/Rückseite); bei sehr vielen Kontakten läuft die
   Rückseite weiter. Die A4-Karte bleibt bis acht Kontakte (jeweils mit Alternativnummer und
   Erreichbarkeit) eine Seite; ab dem neunten Kontakt läuft sie auf eine zweite Seite.
-- Kein Versand an den Kunden, keine Freigabe-Workflows, keine Erinnerung bei ablaufendem
-  „Gültig bis“ (die Kundenliste zeigt es, mehr nicht).
+- Kein Versand an den Kunden. Meldungen an Behörden/Versicherung laufen außerhalb (Meldeportale);
+  emergency hält nur Fristen und Protokoll fest. Szenario ↔ Meldepflicht ist nicht einzeln verknüpft
+  (die Einschätzung im Vorfall entscheidet), Abhängigkeiten zwischen Systemen bleiben Freitext.
 - Kein Import/Export außer über die JSON-API und die doku-Übernahme (nur Kontakte/Systeme, kein
   automatischer Abgleich — jede Übernahme ist eine bewusste, bestätigte Handlung).
 - Die Adresse für die Notfallkarte wird vom Kundenstamm nicht mitsynchronisiert (die Bibliothek

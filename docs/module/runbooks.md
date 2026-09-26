@@ -134,6 +134,7 @@ app-eigenen `INTERNAL_SECRET` — tickets kennt dieses Secret bereits, kein neue
 | `GET /api/internal/rules?category=<K>` | Welche Vorlage(n) zur Kategorie passen (Regeln oben). |
 | `POST /api/internal/runs` | Legt den Durchlauf für den Kunden des Tickets an (`{templateId, customerCentralId, ticket:{id,number,title,url}, requestedBy}`); setzt `runs.source = "ticket"`, `runs.ticket_id` (für die Rückfrage unten) und `runs.ticket_ref` auf die absolute Ticket-URL — die rendert im Durchlauf automatisch als Link (`ticket_ref` prüft schon `/^https?:\/\//`, keine eigene Oberflächen-Änderung nötig). 404 bei unbekanntem/inaktivem Kunden, 400 bei archivierter Vorlage. |
 | `GET /api/internal/tickets/:ticketId/runs` | Mit dem Ticket verknüpfte Durchläufe samt Fortschritt und Link — tickets zeigt sie in der Ticketakte, keine tickets-Migration nötig (die Verknüpfung steht in runbooks, `runs.ticket_id`). |
+| `GET /api/internal/exercise-templates`, `POST /api/internal/exercise-runs`, `GET /api/internal/runs/:id/summary` | Notfallübungen aus emergency (emergency-tiefe E6, `lib/exercise-api.js`): nur nicht archivierte Vorlagen mit „Übung“ im Namen, nur aktive Kunden; `runs.source = "emergency"`, `ticket_ref` = Link zur Übung, Fälligkeit aus dem Übungstermin; Stand mit Fortschritt in Prozent. Auth `CUSTOMERS_INTERNAL_SECRET`, 404 statt 403. |
 
 ### Optionales Gerät am Durchlauf + Anbindung an doku (Ausbau-Runde 2026-09-24 "Rückverweise")
 
