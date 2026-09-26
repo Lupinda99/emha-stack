@@ -1173,6 +1173,25 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
 - **tickets** `public/styles.css`: doppelte `.th-sort`/`.select-cell`/`.bulk-bar`-Regeln entfernt,
   die seit 2026-09-26 zentral in `shared/tokens.css` stehen.
 
+Gutachten-Befunde 2026-09-26 (Review-Nachträge):
+- **Off-Site-Backup** (`scripts/backup-offsite.sh`, neu): ein Rechner außerhalb des VPS holt das
+  jüngste vollständige Nachtbackup GPG-verschlüsselt ab (öffentlicher Schlüssel, `prepare`),
+  erzwungener SSH-Befehl (`prepare`/`get`/`confirm`), Hash-Bestätigung, Marker `last-confirmed`;
+  `backup.sh` legt `.complete` ab und schreibt eine WARNUNG, wenn die letzte bestätigte Abholung
+  älter als 3 Tage ist. Details [betrieb/backup.md](betrieb/backup.md). Damit ist die seit
+  2026-09-14 offene Off-Site-Lücke geschlossen; als nächster Ausbauschritt bleibt eine zweite,
+  unabhängige Kopie (z. B. Storage Box) neben dem ersten Abholrechner.
+- **Caddy**: Tokens im Pfad öffentlicher Links (`/d /u /s /share /f /t /h /p`) im Zugriffslog und
+  im Referer auf 4 Zeichen gekürzt statt im Klartext mitgeloggt; Query-Schlüssel wie bisher
+  vollständig geschwärzt.
+- **settings/Rechte-Katalog**: `doku.secrets`, `doku.secrets-edit` und `doku.export` sind kein
+  Standardrecht mehr — wer ohne eigene Rolle in doku landet, sieht keine Zugangsdaten und kann
+  nicht exportieren. Die Vorlagen Techniker und Techniker mit RMM-Vollzugriff bekommen alle drei
+  ausdrücklich zurück, Werkstatt nur die beiden Passwortrechte (`settings/lib/roles.js`); Details
+  [betrieb/rechte.md](betrieb/rechte.md).
+- **doku**: der Assistent behält mit geöffnetem Kunden nur noch die Namen aller Kunden (keine
+  Schränke, Geräte, Ports oder Verbindungen fremder Kunden mehr in der Anfrage), damit eine Frage
+  zu einem anderen Kunden nicht auf dem gerade geöffneten landet.
 
 ## [v2026.09] — 2026-09-24
 

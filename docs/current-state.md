@@ -1,3 +1,56 @@
+# Aktualisierung 2026-09-26 — Tiefe-Runde (Fernsteuerung, Kundenportal, Rechte-Katalog, Abrechnung, M365)
+
+Zwischen 2026-09-21 und 2026-09-26 kamen zwei neue Apps dazu — `settings` (23.09) und `portal`
+(24.09), zusätzlich zu `customers`, `tickets`, `runbooks` und `emergency`, die schon vor dem
+21.09 entstanden und in der Modulübersicht vom 21.09 bereits erfasst waren — und ein neuer Dienst
+ohne eigene Web-Oberfläche: **`remote`** (MeshCentral, selbst gehostet hinter `remote.<domain>`,
+Volume `remote_data`) für die Fernsteuerung von RMM-Geräten. Damit sind mehrere Punkte aus Teil B unten
+(Stand 16.09) überholt, ohne dass die Tabellen dort nachgezogen wurden: **#41/#42** (Control-/Remote
+Plane) existieren jetzt als `doku` (Control Plane) und `remote`/MeshCentral (Remote Plane), **#47**
+(Remote Desktop + Consent-Policies) und **#48** (granulare `rmm.*`-Rechte für Fernsteuerung) sind
+weitgehend EXISTS — Details siehe Handbuch-Kapitel „Benutzer und Rechte“ und `docs/module/doku.md`.
+Teil B/C unten bleiben unverändert als historische Momentaufnahme vom 16.09 stehen.
+
+Wesentliche Ausbauten dieser Runde (vollständig im `CHANGELOG.md`-Abschnitt `[Unreleased]`):
+
+- **Rechte-Katalog / Rollen** (seit 25.09): Rechte werden nicht mehr nur über Authentik-Gruppen,
+  sondern über **Rollen** mit Kippschaltern vergeben (Einstellungen → Rollen), serverseitig geprüft
+  für praktisch jede App mit eigenem Datenbestand. Seit dem Gutachten vom 26.09 sind
+  `doku.secrets`, `doku.secrets-edit` und `doku.export` **kein Standardrecht** mehr — siehe
+  [betrieb/rechte.md](betrieb/rechte.md).
+- **RMM-Tiefe**: Sicherheitsvorfall-Modus (Isolieren, Beweise sichern, Totmannschalter), Notaus in
+  zwei Stufen, abgesicherter Massen-Neustart, Freigabe-Quarantäne für neue Agenten, Windows-Update-
+  Notbremse und Gesundheits-Tor zwischen Ringen, verdichtete Messwerte für 3.000 Geräte. Agent
+  **2.7.0 ist gebaut** (Befehlsabbruch, Deinstallation per Befehl, Credential-Rückfall nach
+  Server-Restore), aber **nicht ausgeliefert** — blockiert auf das bestellte Code-Signing-Zertifikat
+  (unverändert gegenüber Kap. „Reifegrad des Agenten“ unten).
+- **Kundenportal** (`portal`, seit 24.09): Magic-Link-Anmeldung mit Code-Eingabe für ein zweites
+  Gerät, Tickets ansehen/melden/beantworten/bestätigen/bewerten, freigegebene Inhalte (Anleitungen,
+  Notfallkarte, Monatsberichte, Wartungsnachweise). Go-Live-Gate (ZAP-Baseline, Playwright) bestanden;
+  offen bleiben ein überwachtes Sicherheitspostfach und ein Magic-Link-Test mit echtem Testkontakt
+  (siehe `docs/module/portal.md`, Abschnitt „Go-Live-Gate“).
+- **Abrechnung**: Abrechnungslauf mit Steuerfall (Inland/EU-Reverse-Charge/Drittland),
+  DATEV-Export, und **Push nach lexoffice/sevDesk** als Rechnungsentwurf (`BILLING_PUSH_SECRET`).
+  Bisher nur im Demo-Modus gegen Attrappen getestet — **vor der ersten echten Übertragung** ist ein
+  Lauf gegen einen Sandbox-/Testzugang von lexoffice bzw. sevDesk fällig.
+- **Microsoft 365** (`M365_SYNC_SECRET`): doku gleicht Benutzer, Lizenzen und MFA-Stand verbundener
+  Kunden-Tenants ab, nur lesend, Vorschläge statt Automatik. Braucht zusätzlich eine einmalige,
+  vom Betreiber selbst anzulegende **App-Registrierung in Entra ID** — die steht noch aus (siehe
+  `docs/betrieb/m365.md`); ohne sie bleibt der Abgleich aus, auch mit gesetztem Secret.
+- **Benachrichtigungs-Glocke**: „Heute“ (fällige/überfällige Dinge quer über alle Apps) und
+  „Posteingang“ (persönliche Meldungen), mit Quittieren/Zurückstellen.
+- **Papierkorb/Offboarding**: Ansprechpartner-Anonymisierung erreicht jetzt auch den Service Desk
+  (`CONTACT_SCRUB_SECRET`); „Techniker scheidet aus“ in doku (Fernsteuerung entziehen, Jobs/Alarme/
+  Tickets umhängen, Kennwort-Rotation vormerken) und „Kunde abbauen“ mit Checkliste
+  (Export, Übergabe, Agenten entfernen/deinstallieren ab Agent 2.7, Papierkorb).
+- **Off-Site-Backup**: seit 26.09 umgesetzt (`scripts/backup-offsite.sh`, GPG-Pull, auf Produktion
+  bestätigt) — schließt die seit 2026-09-14 offene Lücke aus Teil D unten. Empfohlener nächster
+  Schritt: eine zweite, unabhängige Kopie neben dem ersten Abholrechner.
+
+Sieben neue schmale Inter-App-Geheimnisse (`TICKETS_ALERTS_SECRET`, `TICKETS_RUNBOOKS_SECRET`,
+`EMERGENCY_INCIDENT_SECRET`, `M365_SYNC_SECRET`, `PERMS_READ_SECRET`, `BILLING_PUSH_SECRET`,
+`CONTACT_SCRUB_SECRET`) kamen zur `.env` dazu, siehe [betrieb/installation.md](betrieb/installation.md).
+
 # Aktualisierung 2026-09-18 — Whitelabel (Domain, Branding, Demo-Daten)
 
 Der Stack kennt seine Domain und seinen Markennamen nur noch aus `.env` (`DOMAIN`, `ACME_EMAIL`,

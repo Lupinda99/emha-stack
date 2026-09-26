@@ -7,6 +7,17 @@
 > (`doku-readonly`, `doku-no-secrets`, `rmm-*`) wirken dann nicht mehr. Ohne Rolle gilt weiter
 > alles unten Beschriebene. Neu in doku: `doku.secrets-edit` (Passwörter ändern), `doku.delete`
 > (Papierkorb), `doku.export` (Alles exportieren) — im Gruppenmodell hängen sie am Schreibrecht.
+>
+> **Seit 2026-09-26 (Gutachten-Befund 2): `doku.secrets`, `doku.secrets-edit` und `doku.export`
+> sind im Rollen-Katalog keine Standardrechte mehr** (`doku/lib/stack-perms.js`, Kopien in
+> tickets/customers/…). Die Tabelle unten zeigt für diese drei weiterhin ✔ in der Spalte
+> „ohne Gruppe“ — das ist ausschließlich das alte Gruppenmodell (gilt nur, solange ein Nutzer
+> wirklich keine Rolle hat *und* die Rollenverwaltung noch nicht läuft). Sobald Rollen aktiv
+> sind, trägt die „Standard – alle ohne Rolle“-Rolle diese drei Rechte nicht mehr automatisch:
+> wer ohne eigene Rolle in doku landet, sieht keine Zugangsdaten und kann nicht exportieren. Die
+> Vorlagen **Techniker** und **Techniker mit RMM-Vollzugriff** bekommen alle drei ausdrücklich
+> zurück, **Werkstatt** nur `doku.secrets`/`doku.secrets-edit` (nicht `doku.export`); siehe
+> `TECH_EXTRA`/`DOKU_SECRETS` in `settings/lib/roles.js`.
 
 Stand 2026-09-16 (D2 aus dem Rundumschlag-Plan). Quelle der Wahrheit: `doku/permissions.js`,
 Tests in `doku/permissions.test.js`. Die Auswertung passiert **nur serverseitig** (Masterplan
