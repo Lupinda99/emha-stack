@@ -25,7 +25,8 @@ Ticket anlegen.
 - **Backup-Jobs und Skripte** melden sich mit einem GET auf ihre Heartbeat-Adresse (`/h/<Token>`).
 
 Alle angemeldeten Nutzer dürfen lesen. Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen): `status.quittieren` (quittieren, übernehmen,
-eskalieren, Ticketbezug — ohne Rolle erlaubt), `status.monitore` (Monitore, Heartbeats, Kunden in
+eskalieren, Ticketbezug — ohne Rolle aus, Vorlage Techniker an; befristet höchstens 7 Tage, ohne
+Frist nur `admins`), `status.monitore` (Monitore, Heartbeats, Kunden in
 status; dazu `customers.*` des Kundenstamms), `status.wartung` (Wartungsfenster, Störungsmeldungen),
 `status.statusseiten`, `status.alarmregeln` (Regeln, Kanäle, Versandprotokoll) — ohne Rolle aus.
 `requireAdmin` in server.js lässt durch, wem die Regeltabelle das Recht bestätigt hat; Routen ohne

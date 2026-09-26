@@ -601,11 +601,12 @@ function openAckDialog(monitorId) {
     <form id="ack-form" class="field-group">
       ${field(`<label for="ack-note">Notiz (optional)</label>`, `<input id="ack-note" maxlength="500" placeholder="Ursache bekannt, Techniker unterwegs">`)}
       ${field(`<label for="ack-until">Ruhig stellen für</label>`, `<select id="ack-until">
-        <option value="">bis der Monitor sich erholt</option>
+        ${me.isAdmin ? `<option value="">bis der Monitor sich erholt</option>` : ""}
         <option value="60">1 Stunde</option>
         <option value="240">4 Stunden</option>
-        <option value="1440">24 Stunden</option>
-      </select>`)}
+        <option value="1440"${me.isAdmin ? "" : " selected"}>24 Stunden</option>
+        <option value="10080">7 Tage</option>
+      </select>${me.isAdmin ? "" : `<span class="hint">Ohne Frist quittieren dürfen nur Administratoren.</span>`}`)}
       <p id="ack-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="ack-cancel">Abbrechen</button>

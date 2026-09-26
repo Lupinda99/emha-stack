@@ -27,6 +27,9 @@ test("Regeltabelle: Aktion → Recht", () => {
   assert.deepEqual(rule("GET", "/api/hits.csv"), ["go.statistiken"]);
   assert.deepEqual(rule("GET", "/api/stats/overview"), ["go.statistiken"]);
   assert.deepEqual(rule("GET", "/api/live"), ["go.statistiken"]);
+  assert.deepEqual(rule("GET", "/api/mailings/3/recipients"), ["go.statistiken"]);
+  assert.deepEqual(rule("GET", "/api/mailings/3/recipient/9"), ["go.statistiken"]);
+  assert.deepEqual(rule("POST", "/api/mailings/3/recipients"), ["go.links"], "Empfänger hinzufügen ist Pflege");
   assert.deepEqual(rule("POST", "/api/beacon"), [], "öffentlich");
   assert.deepEqual(rule("POST", "/api/hits/tok/gps"), [], "öffentlich");
   assert.equal(rule("GET", "/api/links"), null, "Liste bleibt offen");

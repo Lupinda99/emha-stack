@@ -20,8 +20,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   bisher (503 im gesperrten Zustand), Admins immer. Oberfläche: `shared/perms-ui.js`
   (`data-perm` deaktiviert mit Hinweis, Hinweis bei nicht erreichbarer Rechteverwaltung).
 - **settings** Neue Katalog-Schlüssel werden beim Start einmalig in bestehende Rollen einsortiert
-  (`catalog_keys`): Standard-Rolle und eigene Rollen nach Standard, Vorlagen nach ihrem Umfang —
-  ohne das verlöre jeder Nicht-Admin z. B. das Lesen in know. Neues enges Geheimnis
+  (`catalog_keys`, Protokoll „rolle.katalog-ergaenzt“): Standard-Rolle nach Standard, Vorlagen nach
+  ihrem Umfang, eigene Rollen nur lesende Standardrechte (`read: true`) — ohne das verlöre jeder
+  Nicht-Admin z. B. das Lesen in know. go: Mailing-Empfänger ansehen braucht `go.statistiken`. Neues enges Geheimnis
   `PERMS_READ_SECRET` (nur settings + pass, öffnet nur `GET /api/internal/permissions`).
 - **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
   Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
@@ -181,8 +182,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ### Geändert
 - **status/lookup/go/pass/share** Rechte statt fester Gruppe `admins` (Rechte-Katalog 2026-09-26):
-  Alarme quittieren/übernehmen/eskalieren darf ohne Rolle jetzt jeder mit App-Zugang (vorher nur
-  admins); Monitore, Wartung, Statusseiten, Alarmregeln, lookup „Dauerhaft überwachen“,
+  Alarme quittieren/übernehmen/eskalieren per Recht (Vorlage Techniker; befristet höchstens 7 Tage,
+  ohne Frist nur admins); Monitore, Wartung, Statusseiten, Alarmregeln, lookup „Dauerhaft überwachen“,
   go-Einstellungen sowie fremde Einmal-Links/Freigaben verwalten sind vergebbare Rechte (ohne
   Rolle weiter aus). runbooks/emergency/status: Kunden im Kundenstamm anlegen/umbenennen/
   deaktivieren braucht zusätzlich die Kundenstamm-Rechte (runbooks: deaktivieren vorher für jeden).

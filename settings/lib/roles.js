@@ -17,7 +17,7 @@
 // entscheidet der Admin, was „ohne Rolle“ heißt).
 "use strict";
 
-const { CATALOG, ALL_KEYS, STANDARD_KEYS } = require("../client/stack-perms");
+const { CATALOG, ALL_KEYS, STANDARD_KEYS, READ_KEYS } = require("../client/stack-perms");
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS roles (
@@ -47,8 +47,9 @@ const RMM_OPERATOR = [
 ];
 const without = (keys, ...drop) => keys.filter((k) => !drop.includes(k));
 // Techniker arbeiten auch in status, lookup und runbooks über den Standard hinaus (Rechte-Katalog
-// 2026-09-26): Wartungsfenster, Monitore aus lookup übernehmen, Protokoll der Automatisierung.
-const TECH_EXTRA = ["status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll"];
+// 2026-09-26): Alarme quittieren, Monitore, Wartungsfenster, Monitore aus lookup übernehmen,
+// Protokoll der Automatisierung.
+const TECH_EXTRA = ["status.quittieren", "status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll"];
 const TEMPLATES = [
   {
     name: "Techniker",
@@ -85,7 +86,7 @@ const TEMPLATES = [
       "tickets.offene-pool-sehen", "tickets.anlegen", "tickets.bearbeiten", "tickets.kommentieren", "tickets.planen",
       "zeiten.erfassen", "material.erfassen", "doku.write", "rmm.view",
       "know.lesen", "know.schreiben", "runbooks.ausfuehren", "lookup.watchlist",
-      "share.anlegen", "share.alle-sehen", "share.loeschen", "pass.anlegen", "pass.loeschen",
+      "share.anlegen", "share.alle-sehen", "pass.anlegen",
     ],
   },
   {
@@ -135,8 +136,10 @@ function ensureRolesSchema(db) {
 // Regel je neuem Schlüssel (merkt sich in catalog_keys, was schon eingeordnet ist; idempotent):
 //   - Standard-Rolle („alle ohne Rolle“): wenn der Katalog ihn als Standard führt.
 //   - Rolle mit dem Namen einer Vorlage: wenn die Vorlage ihn enthält (Techniker, Azubi …).
-//   - jede andere Rolle: wenn der Katalog ihn als Standard führt — die App hatte vorher keine
-//     Prüfung, eigene Rollen behalten so, was sie bisher durften; Engeres stellt der Admin ein.
+//   - jede andere (eigene) Rolle: nur, wenn er Standard UND lesend ist (`read: true` im Katalog).
+//     Schreibende Rechte schaltet dort der Admin selbst ein (Review 2026-09-26, N2) — eine eigene
+//     Rolle bekommt nie still mehr Handlungsrechte, als der Admin ihr gegeben hat.
+// Jede Änderung steht im Protokoll (Aktion „rolle.katalog-ergaenzt“, Akteur „system“).
 // Gilt auch für spätere Katalog-Erweiterungen anderer Pakete.
 function syncCatalog(db, { fresh = false } = {}) {
   db.exec("CREATE TABLE IF NOT EXISTS catalog_keys (key TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)");
@@ -153,12 +156,21 @@ function syncCatalog(db, { fresh = false } = {}) {
   const added = ALL_KEYS.filter((k) => !seen.has(k));
   if (added.length === 0) return [];
   const standard = new Set(STANDARD_KEYS);
+  const readOnly = new Set(READ_KEYS);
   const templates = new Map(TEMPLATES.map((t) => [t.name.toLowerCase(), new Set(t.permissions)]));
   const update = db.prepare("UPDATE roles SET permissions_json = ?, updated_at = ? WHERE id = ?");
+  const hasAudit = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit'").get();
+  const log = hasAudit
+    ? db.prepare("INSERT INTO audit (ts, actor, action, target, before_json, after_json) VALUES (?, 'system', 'rolle.katalog-ergaenzt', ?, ?, ?)")
+    : null;
   db.transaction(() => {
     for (const r of db.prepare("SELECT * FROM roles").all()) {
       const tpl = r.is_default ? null : templates.get(String(r.name).toLowerCase());
-      const extra = added.filter((k) => (tpl ? tpl.has(k) : standard.has(k)));
+      const extra = added.filter((k) => {
+        if (r.is_default) return standard.has(k);
+        if (tpl) return tpl.has(k);
+        return standard.has(k) && readOnly.has(k);
+      });
       if (extra.length === 0) continue;
       let current = [];
       try {
@@ -167,6 +179,8 @@ function syncCatalog(db, { fresh = false } = {}) {
         current = [];
       }
       update.run(JSON.stringify(normalizeKeys([...current, ...extra])), now, r.id);
+      const regel = r.is_default ? "Standard-Rolle: Standardrechte" : tpl ? "Vorlage: vorgesehener Umfang" : "eigene Rolle: nur lesende Standardrechte";
+      if (log) log.run(now, `Rolle „${r.name}“`, JSON.stringify({ neueRechteImKatalog: added }), JSON.stringify({ ergaenzt: extra, regel }));
     }
     added.forEach((k) => remember.run(k, now));
   })();

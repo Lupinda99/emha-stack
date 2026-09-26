@@ -194,7 +194,7 @@ const CATALOG = [
       {
         label: "Einträge",
         perms: [
-          { key: "know.lesen", label: "Einträge lesen", hint: "Auch Suche, Assistent, PDF und Wissensportal. Aus: know zeigt nur das Handbuch", standard: true },
+          { key: "know.lesen", label: "Einträge lesen", hint: "Auch Suche, Assistent, PDF und Wissensportal. Aus: know zeigt nur das Handbuch", standard: true, read: true },
           { key: "know.schreiben", label: "Einträge anlegen und bearbeiten", hint: "Auch Anhänge hochladen, importieren, verknüpfen, prüfen, anheften, Versionen wiederherstellen", standard: true },
           { key: "know.loeschen", label: "Eigene Einträge löschen", hint: "Fremde Einträge löschen nur Admins", standard: true },
           { key: "know.anhaenge-loeschen", label: "Anhänge löschen", standard: true },
@@ -221,7 +221,7 @@ const CATALOG = [
           { key: "runbooks.nachweis-zuruecksetzen", label: "Abgeschlossene Durchläufe wieder öffnen oder ändern", hint: "Der festgeschriebene Nachweis bleibt im Protokoll; spätere Änderungen erscheinen als „nach Abschluss geändert“", standard: true },
           { key: "runbooks.vorlagen", label: "Vorlagen anlegen, bearbeiten und archivieren", standard: true },
           { key: "runbooks.automatik", label: "Zeitpläne und Regeln verwalten", standard: true },
-          { key: "runbooks.protokoll", label: "Protokoll der Automatisierung sehen", standard: false },
+          { key: "runbooks.protokoll", label: "Protokoll der Automatisierung sehen", standard: false, read: true },
         ],
       },
     ],
@@ -247,7 +247,7 @@ const CATALOG = [
       {
         label: "Überwachung",
         perms: [
-          { key: "status.quittieren", label: "Alarme quittieren, übernehmen, eskalieren und mit Tickets verknüpfen", standard: true },
+          { key: "status.quittieren", label: "Alarme quittieren, übernehmen, eskalieren und mit Tickets verknüpfen", hint: "Quittieren höchstens 7 Tage; ohne Frist nur Admins", standard: false },
           { key: "status.monitore", label: "Monitore anlegen, ändern, testen und löschen", hint: "Auch Heartbeat-Adressen und Kunden in status. Die Übernahme aus lookup regelt dort „Domains dauerhaft in status überwachen“", standard: false },
           { key: "status.wartung", label: "Wartungsfenster und Störungsmeldungen pflegen", standard: false },
           { key: "status.statusseiten", label: "Öffentliche Statusseiten verwalten", standard: false },
@@ -277,7 +277,7 @@ const CATALOG = [
         label: "go",
         perms: [
           { key: "go.links", label: "Links, Kampagnen und Mailings verwalten", hint: "Auch Pixel, Seiten, Bilder und Dateien", standard: true },
-          { key: "go.statistiken", label: "Statistiken sehen und exportieren", standard: true },
+          { key: "go.statistiken", label: "Statistiken sehen und exportieren", standard: true, read: true },
           { key: "go.einstellungen", label: "Einstellungen ändern", hint: "Aufbewahrung der IP-Adressen und öffentlicher Datenschutztext", standard: false },
         ],
       },
@@ -291,7 +291,7 @@ const CATALOG = [
         label: "Freigaben",
         perms: [
           { key: "share.anlegen", label: "Freigaben und Upload-Links anlegen und eigene ändern", standard: true },
-          { key: "share.alle-sehen", label: "Freigaben anderer sehen", hint: "Aus: nur eigene Freigaben", standard: true },
+          { key: "share.alle-sehen", label: "Freigaben anderer sehen", hint: "Aus: nur eigene Freigaben", standard: true, read: true },
           { key: "share.loeschen", label: "Eigene Freigaben löschen", hint: "In den Papierkorb legen und endgültig löschen, auch einzelne Dateien", standard: true },
           { key: "share.fremde-verwalten", label: "Freigaben anderer ändern und löschen", standard: false },
         ],
@@ -306,7 +306,7 @@ const CATALOG = [
         label: "Einmal-Links",
         perms: [
           { key: "pass.anlegen", label: "Einmal-Links anlegen", standard: true },
-          { key: "pass.alle-sehen", label: "Einmal-Links anderer sehen", standard: false },
+          { key: "pass.alle-sehen", label: "Einmal-Links anderer sehen", standard: false, read: true },
           { key: "pass.loeschen", label: "Eigene Einmal-Links widerrufen", standard: true },
           { key: "pass.fremde-verwalten", label: "Einmal-Links anderer widerrufen", hint: "Nur zusammen mit „Einmal-Links anderer sehen“ sinnvoll", standard: false },
         ],
@@ -317,6 +317,9 @@ const CATALOG = [
 
 const ALL_KEYS = CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.map((p) => p.key)));
 const STANDARD_KEYS = CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.filter((p) => p.standard).map((p) => p.key)));
+// Nur lesende Rechte (`read: true`): settings trägt sie bei einer Katalog-Erweiterung auch in eigene
+// Rollen ein; schreibende dort erst, wenn ein Admin sie einschaltet (roles.js syncCatalog).
+const READ_KEYS = CATALOG.flatMap((a) => a.groups.flatMap((g) => g.perms.filter((p) => p.read).map((p) => p.key)));
 
 function keysOfApp(app) {
   const entry = CATALOG.find((a) => a.app === app);
@@ -488,6 +491,6 @@ function createGuard({ isAdmin, username }) {
 }
 
 module.exports = {
-  CATALOG, ALL_KEYS, STANDARD_KEYS, CACHE_MAX_AGE_MS, LOCKED_MESSAGE,
+  CATALOG, ALL_KEYS, STANDARD_KEYS, READ_KEYS, CACHE_MAX_AGE_MS, LOCKED_MESSAGE,
   keysOfApp, permissionsFor, isLocked, clearCache, labelOf, normPath, ruleFor, createGuard,
 };

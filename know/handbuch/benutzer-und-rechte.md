@@ -40,7 +40,7 @@ Mitgeliefert sind diese Vorlagen, die du anpassen oder kopieren kannst:
 
 | Rolle | Umfang |
 |---|---|
-| Techniker | Tickets, Zeiten und Dokumentation, dazu Agent-Werkzeuge zum Ansehen und Dienste steuern; in Status Monitore und Wartungsfenster, in Lookup „Dauerhaft überwachen“ |
+| Techniker | Tickets, Zeiten und Dokumentation, dazu Agent-Werkzeuge zum Ansehen und Dienste steuern; in Status Alarme quittieren, Monitore und Wartungsfenster, in Lookup „Dauerhaft überwachen“ |
 | Techniker mit RMM-Vollzugriff | wie Techniker, dazu alle Agent-Werkzeuge (Konsole, Skripte, Updates, Fernsteuerung) |
 | Werkstatt | Tickets und Zeiten ohne Abrechnung und Preise, Dokumentation bearbeiten |
 | Buchhaltung | Abrechnung, Preise, Verträge und Kundenstamm; keine Passwörter, Dokumentation und Wissen nur lesen |
@@ -58,7 +58,7 @@ exportieren, Kunden zusammenführen, Portalzugänge vergeben.
 | Wissen | lesen · anlegen und bearbeiten · eigene Einträge löschen · Anhänge löschen · alles exportieren · Freigabelinks erstellen · geteilte Portal-Bereiche verwalten | alles außer geteilten Portal-Bereichen |
 | Runbooks | Durchläufe starten und abarbeiten · abgeschlossene Durchläufe wieder öffnen (Nachweis) · Vorlagen · Zeitpläne und Regeln · Protokoll sehen | alles außer Protokoll |
 | Notfallhandbuch | bearbeiten · **freigeben** (eigenes Recht, für das Vier-Augen-Prinzip) · drucken und PDF | alles |
-| Status | Alarme quittieren, übernehmen, eskalieren · Monitore · Wartungsfenster und Störungsmeldungen · Statusseiten · Alarmregeln und Kanäle | nur Alarme bearbeiten (vorher nur Administratoren) |
+| Status | Alarme quittieren (höchstens 7 Tage; ohne Frist nur Administratoren), übernehmen, eskalieren · Monitore · Wartungsfenster und Störungsmeldungen · Statusseiten · Alarmregeln und Kanäle | nichts davon (wie vorher); die Vorlage Techniker darf quittieren |
 | Lookup | Watchlist pflegen · dauerhaft in Status überwachen | Watchlist |
 | go | Links, Kampagnen und Mailings · Statistiken und Export · Einstellungen | Links und Statistiken |
 | Dateifreigaben | anlegen und eigene ändern · Freigaben anderer sehen · eigene löschen · Freigaben anderer ändern und löschen | alles außer fremden ändern |
@@ -82,8 +82,10 @@ Grund. Manche Aktionen erscheinen ohne Recht gar nicht erst (etwa „Löschen“
   Apps zeigen das oben als Hinweis. Eine Rolle mit wenigen Rechten öffnet sich so nie.
   Administratoren sind nicht betroffen.
 - Kommen mit einem Update neue Rechte dazu, ordnet das System sie einmalig ein: die Standard-Rolle
-  und eigene Rollen bekommen, was ohne Rolle gilt; die mitgelieferten Vorlagen (Techniker, Azubi …)
-  bekommen ihren vorgesehenen Umfang. Danach entscheidest du.
+  bekommt, was ohne Rolle gilt; die mitgelieferten Vorlagen (Techniker, Azubi …) bekommen ihren
+  vorgesehenen Umfang; **eigene Rollen** bekommen nur neue **lesende** Rechte (etwa „Einträge
+  lesen“ in Wissen) — Schreibrechte schaltest du dort selbst ein. Jede Ergänzung steht im
+  Protokoll.
 - **„Was darf dieser Nutzer?“** am Benutzer zeigt das Ergebnis aller Rollen zusammen. Jeder sieht
   seine eigenen Rechte unter „Mein Konto“ → „Meine Rechte“.
 

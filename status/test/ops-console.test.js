@@ -369,6 +369,21 @@ test("Alarmbearbeitung braucht das Recht „status.quittieren“ und kennt keine
     assert.equal(res.status, 403);
     assert.equal((await res.json()).permission, "status.quittieren");
 
+    // Mit dem Recht: befristet ja (höchstens 7 Tage), ohne Frist nur Admins (Review M2).
+    fake.set("tech", ["status.quittieren"]);
+    const asTech = (body) =>
+      fetch(`${base}/api/monitors/${downId}/ack`, {
+        method: "POST",
+        headers: { "X-Internal-Auth": "app-secret", "X-Authentik-Groups": "tool-status", "X-Authentik-Username": "tech", "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const endless = await asTech({ untilMinutes: null });
+    assert.equal(endless.status, 400);
+    assert.match((await endless.json()).error, /Ohne Frist/);
+    assert.equal((await asTech({ untilMinutes: 8 * 24 * 60 })).status, 400, "mehr als 7 Tage");
+    assert.equal((await asTech({ untilMinutes: 60 })).status, 200);
+    assert.equal((await callApp(base, "POST", `/api/monitors/${downId}/unack`, {})).status, 200, "Zustand zurück");
+
     const unknown = await callApp(base, "POST", "/api/monitors/999999/ack", {});
     assert.equal(unknown.status, 404);
   } finally {

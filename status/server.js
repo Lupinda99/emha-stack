@@ -858,6 +858,11 @@ function createApp() {
     const note = optionalText(req.body?.note, 500, "Notiz", res);
     if (note === undefined) return;
     const minutes = req.body?.untilMinutes == null ? null : Number(req.body.untilMinutes);
+    // Ohne Frist („bis der Monitor sich erholt“) nur Admins — mit dem Recht status.quittieren
+    // höchstens 7 Tage, damit kein Alarm dauerhaft still bleibt (Review Rechte-Katalog, M2).
+    if (minutes == null && !authUser(req).isAdmin) {
+      return res.status(400).json({ error: "Ohne Frist quittieren dürfen nur Administratoren — bitte eine Dauer bis 7 Tage wählen." });
+    }
     if (minutes != null && (!Number.isFinite(minutes) || minutes <= 0 || minutes > 7 * 24 * 60)) {
       return res.status(400).json({ error: "Dauer muss zwischen 1 Minute und 7 Tagen liegen" });
     }

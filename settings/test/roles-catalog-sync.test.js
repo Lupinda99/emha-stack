@@ -47,17 +47,30 @@ test("bestehende Installation: neue Rechte je Rolle nach Standard bzw. Vorlage e
   for (const k of R.INTRODUCED_2026_09_26) {
     assert.equal(std.includes(k), PERMS.STANDARD_KEYS.includes(k), `Standard-Rolle: ${k}`);
   }
+  // Eigene Rolle: nur lesende Standardrechte, schreibende schaltet der Admin selbst ein (N2).
   const eigene = R.getRole(db, custom.id).permissions;
-  assert.ok(eigene.includes("tickets.anlegen") && eigene.includes("know.lesen") && eigene.includes("status.quittieren"));
-  assert.ok(!eigene.includes("status.monitore"), "was vorher nur admins durften, bleibt aus");
+  assert.ok(eigene.includes("tickets.anlegen"), "Bestehendes bleibt");
+  for (const k of R.INTRODUCED_2026_09_26) {
+    assert.equal(eigene.includes(k), PERMS.STANDARD_KEYS.includes(k) && PERMS.READ_KEYS.includes(k), `eigene Rolle: ${k}`);
+  }
+  assert.ok(eigene.includes("know.lesen") && eigene.includes("share.alle-sehen") && eigene.includes("go.statistiken"));
+  assert.ok(!eigene.includes("know.schreiben") && !eigene.includes("status.quittieren") && !eigene.includes("status.monitore"));
 
   const azubi = perms(db, "Azubi");
   assert.ok(azubi.includes("know.schreiben") && azubi.includes("runbooks.ausfuehren"));
   assert.ok(!azubi.includes("know.loeschen") && !azubi.includes("emergency.freigeben") && !azubi.includes("runbooks.nachweis-zuruecksetzen"));
+  assert.ok(!azubi.includes("share.loeschen") && !azubi.includes("pass.loeschen"), "Azubi löscht nichts (N1)");
   const lesend = perms(db, "Nur lesen");
   assert.ok(lesend.includes("know.lesen") && !lesend.includes("know.schreiben"));
   const tech = perms(db, "Techniker");
-  assert.ok(tech.includes("status.monitore") && tech.includes("lookup.nach-status") && tech.includes("emergency.freigeben"));
+  assert.ok(tech.includes("status.quittieren") && tech.includes("status.monitore") && tech.includes("lookup.nach-status") && tech.includes("emergency.freigeben"));
+  assert.ok(!std.includes("status.quittieren"), "Quittieren nur über Vorlage Techniker oder Admin (M2)");
+
+  // Protokoll: je geänderter Rolle ein Eintrag mit der angewandten Regel.
+  const logs = db.prepare("SELECT * FROM audit WHERE action = 'rolle.katalog-ergaenzt'").all();
+  assert.ok(logs.length >= 4);
+  const eigeneLog = logs.find((l) => l.target === "Rolle „Eigene Rolle“");
+  assert.match(eigeneLog.after_json, /nur lesende Standardrechte/);
 
   assert.deepEqual(R.syncCatalog(db), [], "zweiter Lauf ändert nichts");
   assert.deepEqual(perms(db, "Azubi"), azubi);

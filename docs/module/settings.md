@@ -126,8 +126,9 @@ Tests) gelten weiter die Standardrechte. Administratoren prüfen die Apps vorher
 
 Kommt ein neuer Schlüssel in den Katalog, trägt `syncCatalog` (lib/roles.js, bei jedem Start,
 idempotent) ihn einmalig in die bestehenden Rollen ein und merkt sich das in `catalog_keys`:
-Standard-Rolle und eigene Rollen bekommen ihn, wenn er `standard: true` ist; Rollen mit dem Namen
-einer Vorlage bekommen, was die Vorlage vorsieht. Ohne diesen Schritt hätte ein Update die neuen
+die Standard-Rolle bekommt ihn, wenn er `standard: true` ist; Rollen mit dem Namen einer Vorlage
+bekommen, was die Vorlage vorsieht; eigene Rollen nur, wenn er `standard: true` UND `read: true`
+(lesend) ist. Jede Ergänzung steht im Protokoll (`rolle.katalog-ergaenzt`, Akteur `system`). Ohne diesen Schritt hätte ein Update die neuen
 Rechte in keiner Rolle. Die Apps hängen den Baustein `createGuard` (in `stack-perms.js`) mit einer
 Regeltabelle je App vor ihre Routen (`<app>/lib/permissions.js`); die Oberfläche nutzt
 `shared/perms-ui.js` (docs/ui-playbook.md, 7c). `PERMS_READ_SECRET` öffnet nur

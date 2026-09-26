@@ -15,7 +15,7 @@ Aktion zusammen und werten sie gemeinsam aus.
 
 Zugang über die Authentik-Gruppe `tool-go` (Superuser immer). Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen): `go.links` (Links,
 Pixel, Seiten, Bilder, Dateien, Mailings, Kampagnen; ohne Rolle erlaubt), `go.statistiken`
-(Übersicht, Aufrufe, Live, CSV; ohne Rolle erlaubt), `go.einstellungen` (ohne Rolle aus).
+(Übersicht, Aufrufe, Live, CSV, Mailing-Empfänger mit Öffnungen/Klicks; ohne Rolle erlaubt), `go.einstellungen` (ohne Rolle aus).
 
 ## Erste Schritte
 
