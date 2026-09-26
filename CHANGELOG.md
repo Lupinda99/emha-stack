@@ -261,7 +261,10 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
 
 ### Geändert
 - **doku/RMM** Registrierung: Grenze je Token 600 statt 120 und je Quelle 300 statt 120 pro Minute
-  (Rollouts hinter einem NAT); ein neuer Agent wird nicht mehr über die Seriennummer allein einem
+  (Rollouts hinter einem NAT); Updates mit Neustart zählen in der Neustart-Bremse und brauchen in
+  Masse dieselbe Bestätigung; Jobs mit Neustart-Schritt lassen Server/DC aus; der Notaus beendet
+  Terminal-Sitzungen und Dateiübertragungen, Aufheben nur mit dem neuen Recht „Notaus lösen“
+  (`rmm.notaus.loesen`); ein neuer Agent wird nicht mehr über die Seriennummer allein einem
   Gerät zugeordnet (nur MachineGuid, SMBIOS-UUID, AD-Konto). Neustart-Bremse zählt auch Neustarts
   der letzten 30 Minuten und hat eine globale Grenze (100).
 - **know/runbooks/emergency** bekommen `PORTAL_API_SECRET` und `PORTAL_CONTEXT_SECRET` (bestehende

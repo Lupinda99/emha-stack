@@ -275,12 +275,16 @@ Fällt der Plattenplatz stetig, steht dort eine Prognose („C: in etwa 12 Tagen
   raus, und „Lauf abbrechen“ in der Laufansicht nimmt alles zurück. Mehr als 100 Geräte auf einmal
   gehen nur mit demselben Recht. Die Neustart-Bremse lässt je Kunde höchstens 20 und insgesamt
   höchstens 100 Neustarts in 30 Minuten zu (auch erledigte zählen); tagsüber (Mo–Fr 7–18 Uhr) weist
-  die Rückfrage auf die Geschäftszeit hin.
+  die Rückfrage auf die Geschäftszeit hin. Dasselbe gilt für **Updates mit Neustart** (auf vielen
+  Geräten installieren) und für **Jobs mit Neustart-Schritt**: Server und DCs bleiben außen vor,
+  außer der Job erlaubt sie ausdrücklich.
 - **Notaus in zwei Stufen** (RMM → Feature Flags): **„Skripte und Automatik ausliefern“ aus** hält
   Skripte und alles an, was Jobs, Checks, Automatik und Patchverwaltung anlegen — die Werkzeuge am
   Gerät gehen weiter. **„Befehle ausliefern“ aus** hält alles an, außer **Prozesse anzeigen** und
   **Prozess beenden**: so lässt sich ein Skript, das auf vielen Geräten Amok läuft, trotzdem
-  beenden. Beides gibt es global, je Kunde, Standort oder Gerät.
+  beenden. Beides gibt es global, je Kunde, Standort oder Gerät. Im Notaus werden offene
+  Terminal-Sitzungen und Dateiübertragungen beendet, und es gibt keine Agent-Updates. **Aufheben**
+  darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins).
 - **Ein Agent je Gerät**: An einem Gerät hängt immer nur ein aktiver Agent. Nach einem
   Hardwaretausch oder einer Neuinstallation meldet sich ein neuer Agent; er wird nicht still
   danebengelegt, sondern steht unter **Dubletten** als „Mehrere Agenten für …“. Mit

@@ -37,6 +37,14 @@ if (!enabled) {
     });
     require("./agent-extras").register(app, { pool: db.pool, express, requireAgent: channels.requireAgent, logAudit: async (_db, e) => { audit.push(e); } });
     app.use(express.json());
+    const sso = {
+      pool: db.pool, express, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "tester@example.com",
+      requirePermission: (req, res, p) => (perms.has(p) ? true : (res.status(403).json({ error: `Recht ${p} fehlt` }), false)),
+      hasPermission: (req, p) => perms.has(p), requireAgent: channels.requireAgent,
+    };
+    require("./terminal-routes").register(app, sso);
+    require("./files-routes").register(app, { ...sso, uploadDir: require("os").tmpdir() });
+    require("./patch-routes").register(app, sso);
     require("./jobs-routes").register(app, {
       pool: db.pool, logAudit: async (_db, e) => { audit.push(e); }, currentUser: () => "tester@example.com",
       requirePermission: (req, res, p) => (perms.has(p) ? true : (res.status(403).json({ error: `Recht ${p} fehlt` }), false)),
@@ -355,5 +363,152 @@ if (!enabled) {
     await q(`UPDATE rmm_commands SET created_at = now() - interval '31 minutes' WHERE customer_id = $1`, [c]);
     const later = await commandQueue.enqueue(db.pool, { agent: agents[0], type: "REBOOT", params: {}, createdBy: "t" });
     assert.equal(later.error, undefined, "nach 30 min ist wieder Platz");
+  });
+
+  // --- Review-Nachträge (M1–M3, Niedrig) ---------------------------------------------------------
+
+  test("M1: PATCH_INSTALL mit Neustart zählt in der Bremse; Massenaktion verlangt die Zahl", async () => {
+    const c = await customer("PatchBoot");
+    const a = await activeAgent(c);
+    for (let i = 0; i < 20; i++) {
+      await q(`INSERT INTO rmm_commands (customer_id, agent_id, type, params, expires_at, source) VALUES ($1, $2, 'PATCH_INSTALL', '{"reboot":"window","updateIds":[]}', now() + interval '1 hour', 'manual')`, [c, a.id]);
+    }
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('reboot_command', 'customer', $1, true)`, [c]);
+    const refused = await commandQueue.enqueue(db.pool, { agent: a, type: "REBOOT", params: {}, createdBy: "t" });
+    assert.match(refused.error || "", /Zu viele Neustarts für diesen Kunden/);
+    // Ohne Neustart zählt ein Patch nicht
+    const g = require("./lib/command-guard");
+    assert.equal(g.isPowerCommand("PATCH_INSTALL", { reboot: "notify" }), false);
+    assert.equal(g.isPowerCommand("PATCH_INSTALL", { reboot: "force_after_deadline" }), true);
+
+    const c2 = await customer("PatchMass");
+    await activeAgent(c2);
+    await activeAgent(c2, { os: "Windows Server 2022" });
+    perms = new Set(["rmm.jobs.edit", "rmm.patch.install"]);
+    const r = await ui("/api/rmm/mass-action", { type: "PATCH_INSTALL", params: { updateIds: ["11111111-1111-1111-1111-111111111111"], reboot: "window" }, target: { customerId: c2 }, customerId: c2 });
+    assert.equal(r.status, 409);
+    const d = await r.json();
+    assert.equal(d.code, "power-confirm");
+    assert.equal(d.total, 1);
+    assert.equal(d.skippedServers, 1);
+  });
+
+  test("M1: Update-Sammelinstallation mit Neustart durchläuft Server-Ausschluss und Zahlbestätigung", async () => {
+    const c = await customer("PatchBulk");
+    await q(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"patchMode":"approve"}')`, [c]);
+    const w = await activeAgent(c);
+    const srv = await activeAgent(c, { os: "Windows Server 2019" });
+    const upd = "22222222-2222-2222-2222-222222222222";
+    for (const x of [w, srv]) await q(`INSERT INTO rmm_device_patches (agent_id, update_id, title, status) VALUES ($1, $2, 'KB1', 'detected')`, [x.id, upd]);
+    perms = new Set(["rmm.patch.install"]);
+    let r = await ui(`/api/rmm/patches/${upd}/install`, { agentIds: [w.id, srv.id], reboot: "now" });
+    assert.equal(r.status, 409);
+    const d = await r.json();
+    assert.equal(d.code, "power-confirm");
+    assert.equal(d.total, 1);
+    r = await ui(`/api/rmm/patches/${upd}/install`, { agentIds: [w.id, srv.id], reboot: "now", confirmCount: 1 });
+    assert.equal(r.status, 200);
+    const out = await r.json();
+    assert.equal(out.queued, 1);
+    assert.ok(out.skipped.some((x) => /Server\/DC/.test(x.reason)));
+    const cmd = (await q(`SELECT agent_id, not_before FROM rmm_commands WHERE customer_id = $1 AND type = 'PATCH_INSTALL'`, [c])).rows;
+    assert.deepEqual(cmd.map((x) => x.agent_id), [w.id]);
+    assert.ok(new Date(cmd[0].not_before) > new Date(), "Vorlauf");
+  });
+
+  test("M2: Notaus beendet Terminal-Sitzungen und Dateiübertragungen, kein Update-Angebot", async () => {
+    const hub = require("./lib/terminal-hub");
+    const c = await customer("Kanal");
+    const a = await activeAgent(c);
+    const sid = require("crypto").randomUUID();
+    await q(`INSERT INTO rmm_terminal_sessions (id, agent_id, customer_id, shell, opened_by) VALUES ($1, $2, $3, 'powershell', 't')`, [sid, a.id, c]);
+    hub.create(sid, { agentId: a.id, openedBy: "t", shell: "powershell" });
+    const tr = (await q(`INSERT INTO rmm_file_transfers (agent_id, customer_id, direction, path, expires_at) VALUES ($1, $2, 'from_device', 'C:/x.txt', now() + interval '1 hour') RETURNING id`, [a.id, c])).rows[0].id;
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('agent_commands', 'customer', $1, false)`, [c]);
+    try {
+      const t = await (await call("GET", `/api/agent/v1/terminal/${sid}/input`, a.token)).json();
+      assert.equal(t.closed, true);
+      assert.ok((await q(`SELECT closed_at FROM rmm_terminal_sessions WHERE id = $1`, [sid])).rows[0].closed_at, "Sitzung geschlossen");
+      const chunk = await fetch(`${base}/api/agent/v1/transfers/${tr}/chunk?offset=0`, { method: "PUT", headers: { authorization: `Bearer ${a.token}`, "content-type": "application/octet-stream" }, body: Buffer.from("abc") });
+      assert.equal(chunk.status, 423);
+      assert.equal((await q(`SELECT status FROM rmm_file_transfers WHERE id = $1`, [tr])).rows[0].status, "failed");
+      const hb = await (await call("POST", "/api/agent/v1/heartbeat", a.token, { agentVersion: "2.6.0", serviceMode: true })).json();
+      assert.equal(hb.agentUpdate, null);
+      assert.equal(hb.update, null);
+    } finally {
+      await q(`DELETE FROM rmm_feature_flags WHERE flag = 'agent_commands' AND scope_id = $1`, [c]);
+    }
+  });
+
+  test("M2: Stufe „nur Skripte“ hält TERMINAL_OPEN zurück und schließt offene Terminals", async () => {
+    const g = require("./lib/command-guard");
+    assert.equal(g.isDeliverable({ type: "TERMINAL_OPEN", source: "manual" }, { all: false, scripts: true }), false);
+    const hub = require("./lib/terminal-hub");
+    const c = await customer("Kanal2");
+    const a = await activeAgent(c);
+    const sid = require("crypto").randomUUID();
+    await q(`INSERT INTO rmm_terminal_sessions (id, agent_id, customer_id, shell, opened_by) VALUES ($1, $2, $3, 'cmd', 't')`, [sid, a.id, c]);
+    hub.create(sid, { agentId: a.id, openedBy: "t", shell: "cmd" });
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('automation_commands', 'customer', $1, false)`, [c]);
+    const t = await (await call("POST", `/api/agent/v1/terminal/${sid}/output`, a.token, { text: "x" })).json();
+    assert.equal(t.closed, true);
+  });
+
+  test("M3: Job mit Neustart-Schritt lässt Server/DC aus, außer das Ziel erlaubt sie (mit Recht)", async () => {
+    const c = await customer("JobBoot");
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('reboot_command', 'customer', $1, true)`, [c]);
+    const w = await activeAgent(c);
+    const srv = await activeAgent(c, { os: "Windows Server 2022" });
+    const job = { id: null, customer_id: c, name: "Nachts", steps: [{ type: "REBOOT", params: {} }], target: { customerId: c }, window_minutes: 60, secret_args: "" };
+    const out = await jobEngine.startRun(db.pool, job, { trigger: "schedule", startedBy: "t" });
+    const t = (await q(`SELECT agent_id, status, detail FROM rmm_job_run_targets WHERE run_id = $1 ORDER BY agent_id`, [out.run.id])).rows;
+    assert.equal(t.find((x) => x.agent_id === srv.id).status, "skipped");
+    assert.match(t.find((x) => x.agent_id === srv.id).detail, /Server\/DC ausgelassen/);
+    assert.notEqual(t.find((x) => x.agent_id === w.id).status, "skipped");
+    const both = await jobEngine.startRun(db.pool, { ...job, target: { customerId: c, includeServers: true } }, { trigger: "manual", startedBy: "t" });
+    assert.equal(both.targets, 2);
+    // Anlegen mit includeServers nur mit rmm.mass.unlimited
+    perms = new Set(["rmm.jobs.edit", "rmm.command.reboot"]);
+    const r = await ui("/api/rmm/jobs", { name: "J", customerId: c, steps: [{ type: "REBOOT", params: {} }], target: { customerId: c, includeServers: true } });
+    assert.equal(r.status, 403);
+  });
+
+  test("Niedrig: Quarantäne sperrt SNMP, Hilfe und LAPS-Bestätigung; Bremse ist atomar", async () => {
+    const c = await customer("Quar");
+    const a = await activeAgent(c);
+    const dev = (await q(`INSERT INTO general_devices (customer_id, name) VALUES ($1, 'Drucker') RETURNING id`, [c])).rows[0].id;
+    await q(`INSERT INTO rmm_snmp_targets (customer_id, general_device_id, poller_agent_id, host, community_enc) VALUES ($1, $2, $3, '10.0.0.8', $4)`,
+      [c, dev, a.id, encryptField("public-geheim", snmpAad(c))]);
+    let hb = await (await call("POST", "/api/agent/v1/heartbeat", a.token, { agentVersion: "2.6.0", serviceMode: true })).json();
+    assert.equal(hb.watch.snmp.length, 1);
+    await q(`UPDATE rmm_agents SET status = 'quarantined' WHERE id = $1`, [a.id]);
+    hb = await (await call("POST", "/api/agent/v1/heartbeat", a.token, { agentVersion: "2.6.0", serviceMode: true })).json();
+    assert.deepEqual(hb.watch.snmp, []);
+    assert.equal((await call("POST", "/api/agent/v1/help", a.token, { text: "Hilfe" })).status, 403);
+    assert.equal((await call("POST", "/api/agent/v1/secrets/confirm", a.token, { id: 1 })).status, 403);
+    assert.equal((await call("POST", "/api/agent/v1/secrets/discard", a.token, { id: 1 })).status, 403);
+
+    // 25 gleichzeitige Neustarts für einen Kunden: genau 20 kommen durch.
+    const c2 = await customer("Atomar");
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled) VALUES ('reboot_command', 'customer', $1, true)`, [c2]);
+    const agents = [];
+    for (let i = 0; i < 25; i++) agents.push(await activeAgent(c2));
+    const results = await Promise.all(agents.map((x) => commandQueue.enqueue(db.pool, { agent: x, type: "REBOOT", params: {}, createdBy: "t" })));
+    assert.equal(results.filter((x) => !x.error).length, 20);
+    await q(`UPDATE rmm_commands SET created_at = now() - interval '31 minutes', status = 'success' WHERE customer_id = $1`, [c2]);
+  });
+
+  test("Niedrig: Token geleakt zählt laufende Befehle (Abbrechen erst ab Agent 2.7)", async () => {
+    const c = await customer("LeakRun");
+    const p = await profile(c);
+    const e = await enroll(p.token, { hostname: "LR-1", machineGuid: "LR-G1", smbiosUuid: "LR-U1" });
+    await q(`INSERT INTO rmm_commands (customer_id, agent_id, type, status, expires_at) VALUES ($1, $2, 'RUN_POWERSHELL', 'running', now() + interval '1 hour')`, [c, e.body.agentId]);
+    const out = await enrollGuard.quarantineLeaked(db.pool, p.id, { since: new Date(Date.now() - 3600000) });
+    assert.equal(out.agents.length, 1);
+    assert.equal(out.runningCommands, 1);
+    const empty = await profile(c);
+    const none = await enrollGuard.quarantineLeaked(db.pool, empty.id, { since: new Date(0) });
+    assert.equal(none.agents.length, 0, "auch ohne Agenten: Zugang wird gesperrt");
+    assert.equal((await q(`SELECT enabled FROM rmm_enrollment_profiles WHERE id = $1`, [empty.id])).rows[0].enabled, false);
   });
 }

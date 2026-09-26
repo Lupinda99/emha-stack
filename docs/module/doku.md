@@ -204,6 +204,19 @@ Was sich am 22.09.2026 dafür geändert hat:
   Profil (429). „Token geleakt": `POST /api/enrollment-profiles/:id/leaked {since, confirm}`
   (Vorschau ohne `confirm`; Zugang gesperrt, Agenten seit `since` zurück in die Freigabe, wartende
   Befehle zurückgezogen).
+- **Review-Nachträge P0-5/P1-2**: PATCH_INSTALL mit `reboot` window/force_after_deadline zählt als
+  Neustart (`isPowerCommand`, `POWER_SQL`, Index `idx_commands_power`) und durchläuft in der
+  Massenaktion und in `POST /api/rmm/patches/:updateId/install` dieselben Hürden
+  (`massPowerCheck`); Wartungsfenster der Patchverwaltung (source `patch`) werden gezählt, aber
+  nicht gebremst. Bremse atomar (Advisory-Lock 7761, `withPowerLock`, auch in
+  `POST /api/agents/:id/commands`). Jobs/Zeitpläne mit Neustart-Schritt lassen Server/DC aus
+  (Zieleintrag `skipped`), außer `target.includeServers` (Anlegen nur mit `rmm.mass.unlimited`).
+  Notaus „alles" und Quarantäne schließen Terminal-Sitzungen und brechen Dateiübertragungen ab
+  (423), kein Selbstupdate-Angebot und kein Paket-Download; Stufe „nur Skripte" hält auch
+  `TERMINAL_OPEN` zurück und schließt Terminals. Notaus **lösen** (Flag an, AUS-Zeile löschen)
+  nur mit `rmm.notaus.loesen` (keine rmm-*-Gruppe, nicht in der Vorlage). Quarantäne: keine
+  SNMP-Communities, `/help`, `/secrets/confirm`, `/secrets/discard` 403. „Token geleakt" in einer
+  Transaktion, zählt laufende Befehle (`runningCommands`; Abbrechen erst mit Agent 2.7).
 - **Registrierung** (P0-5): Grenze je Token 600/min, je Quelle 300/min; 429 zählen in
   `agent_enroll_rejected_total{reason=token|source|pending}` und je Profil (Rollout-Spalte:
   24 h, wartend, abgewiesen). Automatisch verknüpft wird nur über `machine_guid`/`smbios_uuid`/
