@@ -59,3 +59,10 @@ Keine — ohne Datenbestand nicht nötig.
 - Große Image (Debian mit LibreOffice, Poppler, Ghostscript, qpdf, Tesseract, ffmpeg, libheif).
 - Video wird nur verkleinert, nie vergrößert; kein Schnitt mehrerer Stellen.
 - Keine Sprachausgabe (→ speak), keine Etiketten (→ labels), keine Dateifreigabe (→ share).
+
+## Download und Aufbewahrung (Re-Audit S4)
+
+Bild, Audio und Video: die hochgeladene Datei bleibt nach dem Download bis zu 30 Minuten nach dem
+Hochladen liegen. Ein abgebrochener Download oder ein zweites Zielformat braucht so kein neues
+Hochladen; „Andere Datei wählen" löscht sie sofort (`DELETE /api/jobs/:id`). Das Ergebnis selbst
+wird nach dem Download gelöscht.

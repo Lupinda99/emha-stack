@@ -21,7 +21,9 @@ In [Passwörter](app:pass) unter **Einmal-Link**:
 Das Geheimnis wird im Browser verschlüsselt. Der Schlüssel steckt nur im Link, unser Server kennt
 den Inhalt nie. Link-Vorschauen in Teams oder Outlook verbrauchen keinen Abruf, erst der Knopf
 „Anzeigen“. Nach dem letzten Abruf oder dem Ablauf ist das Geheimnis gelöscht. „Meine Links“ zeigt,
-ob er schon abgerufen wurde, und kann ihn vorher widerrufen.
+ob er schon abgerufen wurde, und kann ihn vorher widerrufen. Wann er abgerufen oder widerrufen
+wurde, bleibt noch 30 Tage als Nachweis sichtbar; ein schon abgerufener Link lässt sich nicht mehr
+widerrufen.
 
 Außerdem in Passwörter:
 
@@ -47,8 +49,10 @@ Aus einem Ticket geht es direkt: Karte „Hilfen“ → **„Datei sicher teilen
 # Dateien empfangen: Datei-Anfrage
 
 **Neue Datei-Anfrage**: Titel und ein Hinweistext für den Kunden („Bitte die Rechnungen als PDF
-hochladen“), Gültigkeit, optional Passwort. Der Kunde lädt über den Link hoch, du bekommst eine
-Mail, sobald etwas angekommen ist.
+hochladen“), Gültigkeit, optional Passwort. Der Kunde lädt über den Link hoch. Was ankommt, steht
+in **Heute** auf der Übersicht und im **Posteingang** der Glocke; mit „Bei Upload benachrichtigen“
+kommt zusätzlich eine Mail. Ungesehene Eingänge gelten nach 4 Stunden als fällig. Freigaben findest
+du auch über die Suche (Strg+K) nach Titel, Dateiname, Kunde oder Ticketnummer.
 
 # Was der Kunde sieht
 

@@ -97,3 +97,9 @@ gesprochen mit Piper — ohne externe Dienste; idempotent über Kunde und Titel.
   nur die Pause *zwischen* Deutsch und Englisch im „eine Datei“-Modus ist ein eigenes Feld.
 - Kein Modellwahl (Qualität/günstig) je Sprache bei zweisprachigen Sets — beide Sprachen nutzen das
   Standardmodell der jeweiligen Engine.
+
+## Fehlertexte der Online-Stimmen (Re-Audit S4)
+
+Antwortet Azure Speech mit einem Fehler, zeigt die Oberfläche einen festen Text je Statusklasse
+(Schlüssel abgelehnt, Anfrage abgelehnt, Anfragelimit, Störung); die Antwort von Azure steht nur
+gekürzt im Container-Log.
