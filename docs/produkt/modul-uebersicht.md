@@ -143,11 +143,13 @@ Assistenten (sendet Chatnachricht und sichtbaren Kontext an Anthropic).
 für Netz-Discovery/Konfigdrift (Liongard, Domotz) gibt es hier kein Gegenstück.
 
 **Nicht enthalten:** Windows-Agent 2.7.0 ist gebaut, aber noch nicht ausgeliefert — blockiert auf
-das bestellte Code-Signing-Zertifikat; bis dahin bleibt Agent 2.0.x im Feld. Kein Remote-Desktop
-für macOS/Linux (nur Windows-Agent), keine App-Registrierung für Microsoft 365 ist ab Werk
-hinterlegt (einmalig vom Betreiber selbst anzulegen, siehe `docs/betrieb/m365.md`). Der
-Windows-Agent trägt im Installationspaket, in Dienst- und Pfadnamen noch den Herstellernamen
-(„EMHA Collector“); ein Whitelabel des Agenten ist geplant, aber nicht gebaut.
+das bestellte Code-Signing-Zertifikat; wie jede bisherige Version bleibt er unsigniert und läuft
+nur im Pilotbetrieb (Installationspaket selbst auf die Freigabe gelegt, kein automatisches
+Update). Kein Remote-Desktop für macOS/Linux (nur Windows-Agent), keine App-Registrierung für
+Microsoft 365 ist ab Werk hinterlegt (einmalig vom Betreiber selbst anzulegen, siehe
+`docs/betrieb/m365.md`). Der Windows-Agent trägt im Installationspaket, in Dienst- und Pfadnamen
+noch den Herstellernamen („EMHA Collector“); ein Whitelabel des Agenten ist geplant, aber nicht
+gebaut.
 
 ---
 

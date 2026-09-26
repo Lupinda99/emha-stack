@@ -1,9 +1,10 @@
 # Aktualisierung 2026-09-26 — Tiefe-Runde (Fernsteuerung, Kundenportal, Rechte-Katalog, Abrechnung, M365)
 
-Zwischen 2026-09-21 und 2026-09-26 kamen vier neue Apps dazu (`customers`, `tickets`, `runbooks`,
-`emergency`, dazu `settings` am 23.09 und `portal` am 24.09) und ein neuer Dienst ohne eigene
-Web-Oberfläche: **`remote`** (MeshCentral, selbst gehostet hinter `remote.<domain>`, Volume
-`remote_data`) für die Fernsteuerung von RMM-Geräten. Damit sind mehrere Punkte aus Teil B unten
+Zwischen 2026-09-21 und 2026-09-26 kamen zwei neue Apps dazu — `settings` (23.09) und `portal`
+(24.09), zusätzlich zu `customers`, `tickets`, `runbooks` und `emergency`, die schon vor dem
+21.09 entstanden und in der Modulübersicht vom 21.09 bereits erfasst waren — und ein neuer Dienst
+ohne eigene Web-Oberfläche: **`remote`** (MeshCentral, selbst gehostet hinter `remote.<domain>`,
+Volume `remote_data`) für die Fernsteuerung von RMM-Geräten. Damit sind mehrere Punkte aus Teil B unten
 (Stand 16.09) überholt, ohne dass die Tabellen dort nachgezogen wurden: **#41/#42** (Control-/Remote
 Plane) existieren jetzt als `doku` (Control Plane) und `remote`/MeshCentral (Remote Plane), **#47**
 (Remote Desktop + Consent-Policies) und **#48** (granulare `rmm.*`-Rechte für Fernsteuerung) sind
