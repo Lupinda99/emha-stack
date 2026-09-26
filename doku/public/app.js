@@ -8365,6 +8365,8 @@ async function renderAgentsView(customerId) {
 
     ${notausBannerHtml(flagState)}
 
+    <div id="rmm-bedenkzeit"></div>
+
     ${reenrollmentsSectionHtml(reenrollments)}
 
     ${
@@ -8420,6 +8422,8 @@ async function renderAgentsView(customerId) {
   `;
 
   wireAgentsView(customerId);
+  // Bedenkzeit je Kunde (rmm-hold-ui.js) — lädt nach, die Agentenliste wartet nicht darauf.
+  mountBedenkzeitCard(document.getElementById("rmm-bedenkzeit"), customerId);
 }
 
 
@@ -8717,6 +8721,7 @@ async function renderRmmOverview() {
     </div>
     ${notausBannerHtml(flagState)}
     ${intakeBannerHtml(o.intake)}
+    <div id="rmm-holds"></div>
     <div class="kpi-row">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
       ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, subClass: a.offline ? "is-warn" : "" })}
@@ -8748,6 +8753,8 @@ async function renderRmmOverview() {
     </div>
     <div id="rmm-compliance"></div>`;
   wireAlertActions(view, renderRmmOverview);
+  // Bedenkzeit (rmm-hold-ui.js): wartende riskante Aktionen, nur sichtbar, wenn es welche gibt.
+  mountHoldsOverview(document.getElementById("rmm-holds"));
   // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit die Übersicht nicht darauf wartet.
   mountComplianceOverview(document.getElementById("rmm-compliance"));
 }
@@ -9073,7 +9080,7 @@ function agentActionsHtml(agent) {
 }
 
 const COMMAND_STATUS_LABELS = {
-  queued: "wartet", delivered: "zugestellt", running: "läuft", success: "erledigt", failed: "fehlgeschlagen",
+  held: "gehalten (Bedenkzeit)", queued: "wartet", delivered: "zugestellt", running: "läuft", success: "erledigt", failed: "fehlgeschlagen",
   warning: "Warnung", expired: "abgelaufen", cancelled: "abgebrochen",
 };
 // features (Agent 2.7): zugestellte und laufende Befehle lassen sich dann ebenfalls abbrechen.
@@ -9086,10 +9093,11 @@ function commandHistoryHtml(items, types, features) {
       const perm = (types && types[c.type] && types[c.type].permission) || "rmm.command.inventory";
       const inFlight = (c.status === "delivered" || c.status === "running") && features && features.cancel
         && c.type !== "CANCEL_COMMAND" && c.type !== "UNINSTALL_AGENT";
-      const open = c.status === "queued" || inFlight;
+      // Bedenkzeit (rmm-hold-ui.js): gehalten = Zeichen + Wort + Restzeit, abbrechbar wie „wartet".
+      const open = c.status === "queued" || c.status === "held" || inFlight;
       return `<li class="cmd-row cmd-${escapeHtml(c.status)}">
         <span class="cmd-type">${escapeHtml(label)}${params}</span>
-        <span class="cmd-status">${COMMAND_STATUS_LABELS[c.status] || escapeHtml(c.status)}${
+        <span class="cmd-status">${c.status === "held" ? holdBadgeHtml(c.hold_until) : COMMAND_STATUS_LABELS[c.status] || escapeHtml(c.status)}${
           Number.isInteger(c.exit_code) && c.status !== "success" ? ` (Exit ${c.exit_code})` : ""}</span>
         <span class="muted cmd-meta">${new Date(c.created_at).toLocaleString("de-DE")} · ${escapeHtml(c.created_by || "")}</span>
         ${c.output ? `<span class="cmd-output mono">${escapeHtml(c.output.slice(0, 300))}</span>` : ""}
@@ -9205,8 +9213,12 @@ function wireAgentsView(customerId) {
 
   view.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`Agent „${btn.dataset.name}" sperren?\n\nDas Credential wird sofort ungültig. Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
-      await api(`/api/agents/${btn.dataset.agentId}/revoke`, { method: "POST" });
+      if (!await stackDialog.confirm(`Agent „${btn.dataset.name}" sperren?\n\nDas Credential wird sofort ungültig (beim Kunden mit Bedenkzeit erst nach deren Ablauf). Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
+      try {
+        rmmHoldNotice(await api(`/api/agents/${btn.dataset.agentId}/revoke`, { method: "POST" }));
+      } catch (err) {
+        stackDialog.error(err.message || "Sperren fehlgeschlagen.");
+      }
       await reload();
     });
   });
@@ -9225,7 +9237,7 @@ function wireAgentsView(customerId) {
       if (type === "REBOOT" && !await stackDialog.confirm(`„${btn.dataset.name}" jetzt neu starten?\n\nDer Befehl gilt 10 Minuten; der Rechner startet 30 Sekunden nach Empfang neu.`)) return;
       btn.disabled = true;
       try {
-        await api(`/api/agents/${btn.dataset.agentId}/commands`, { method: "POST", body: JSON.stringify({ type, params }) });
+        rmmHoldNotice(await api(`/api/agents/${btn.dataset.agentId}/commands`, { method: "POST", body: JSON.stringify({ type, params }) }));
         await reload();
       } catch (err) {
         btn.disabled = false;
@@ -9245,8 +9257,8 @@ function wireAgentsView(customerId) {
       if (!typed) return;
       btn.disabled = true;
       try {
-        await api(`/api/agents/${btn.dataset.agentId}/uninstall`, { method: "POST", body: JSON.stringify({ confirm: typed.trim() }) });
-        stackDialog.notice(`Deinstallation angefordert. „${name}“ entfernt den Agenten, sobald er den Befehl abholt, und meldet sich danach ab.`);
+        const r = await api(`/api/agents/${btn.dataset.agentId}/uninstall`, { method: "POST", body: JSON.stringify({ confirm: typed.trim() }) });
+        if (!rmmHoldNotice(r)) stackDialog.notice(`Deinstallation angefordert. „${name}“ entfernt den Agenten, sobald er den Befehl abholt, und meldet sich danach ab.`);
         await reload();
       } catch (err) {
         btn.disabled = false;

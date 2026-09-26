@@ -18,6 +18,8 @@ async function rmmRun(agentId, type, params = {}, { onWaiting, rounds = 3 } = {}
     method: "POST",
     body: JSON.stringify({ type, params, wait: 25 }),
   });
+  // Bedenkzeit (rmm-hold-ui.js): nicht warten — der Befehl geht frühestens nach Ablauf raus.
+  if (c && c.held) { rmmHoldNotice(c); return c; }
   for (let i = 0; i < rounds && !c.done; i++) {
     if (onWaiting) onWaiting(c);
     c = await api(`/api/commands/${c.id}?wait=25`);
@@ -27,6 +29,7 @@ async function rmmRun(agentId, type, params = {}, { onWaiting, rounds = 3 } = {}
 
 function rmmFailureText(c) {
   if (!c) return "Keine Antwort.";
+  if (c.status === "held") return c.message || "Gehalten (Bedenkzeit) — wird später ausgeführt, falls niemand abbricht.";
   if (c.status === "queued") return "Der Agent hat den Auftrag nicht abgeholt — ist das Gerät eingeschaltet und online?";
   if (c.status === "delivered" || c.status === "running") return "Der Agent arbeitet noch daran. Später erneut laden.";
   if (c.status === "expired") return "Der Auftrag ist abgelaufen, bevor der Agent ihn ausführen konnte.";

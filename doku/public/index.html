@@ -92,7 +92,7 @@
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
   <script src="/deep-link.js"></script>
-  <script src="/app.js?v=20260926-p1ob"></script>
+  <script src="/app.js?v=20260926-w3"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
   <script src="/documents-ui.js?v=20260925-3"></script>
@@ -123,9 +123,11 @@
        nach app.js und ebenfalls erst zur Laufzeit aufgerufen. -->
   <script src="/completeness-ui.js"></script>
   <!-- Fernwartung am Gerät (Dienste, Prozesse, Ereignisse …) und Richtlinien — Agent-Ausbau 2026-09-23. -->
-  <script src="/rmm-tools-ui.js?v=20260926-rmmt"></script>
+  <script src="/rmm-tools-ui.js?v=20260926-w3"></script>
+  <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
+  <script src="/rmm-hold-ui.js?v=20260926-w3"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-automation-ui.js?v=20260926-rmmt"></script>
+  <script src="/rmm-automation-ui.js?v=20260926-w3"></script>
   <!-- Skript-Vorlagenbibliothek "Bibliothek" innerhalb von #/rmm/skripte (Ausbau-Playbook
        2026-09-24, Paket M): fertige PowerShell-Bausteine zum Übernehmen. Nach rmm-automation-ui.js
        (dieselben globalen Helfer: api, escapeHtml, can, loadingHtml) und nach documents-ui.js
@@ -134,7 +136,7 @@
   <!-- Windows Update am Gerät und Freigaben (Agent-Ausbau 2026-09-23). -->
   <script src="/rmm-patches-ui.js?v=20260926-p1vf"></script>
   <!-- Dateien, Registry, Live-Terminal am Gerät (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-access-ui.js"></script>
+  <script src="/rmm-access-ui.js?v=20260926-w3"></script>
   <script src="/rmm-software-ui.js?v=20260924-2"></script>
   <script src="/rmm-notify-ui.js?v=20260926-rmmt"></script>
   <script src="/rmm-device-ui.js?v=20260926-rmmt"></script>

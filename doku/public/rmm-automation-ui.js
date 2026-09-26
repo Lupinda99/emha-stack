@@ -10,7 +10,7 @@ const RUN_STATUS = {
   queued: ["info", "wartet"], delivered: ["info", "zugestellt"], running: ["warn", "läuft"],
   success: ["ok", "erfolgreich"], failed: ["danger", "fehlgeschlagen"], warning: ["warn", "Warnung"],
   expired: ["warn", "abgelaufen"], cancelled: ["info", "abgebrochen"], pending: ["info", "wartet"], skipped: ["warn", "übersprungen"],
-  held: ["info", "wartet auf Freigabe"],
+  held: ["warn", "gehalten"],
 };
 const RUN_TRIGGER = { manual: "von Hand", schedule: "Zeitplan", onboarding: "Onboarding", "mass-action": "Massenaktion", retry: "Wiederholung" };
 
@@ -162,7 +162,8 @@ function renderScriptsTool(panel, agent) {
       go.disabled = true;
       go.textContent = "Läuft …";
       try {
-        await api(`/api/agents/${agent.id}/scripts/run`, { method: "POST", body: JSON.stringify({ versionId: selected.version_id, args: collectArgs(argsBox), wait: 25 }) });
+        const r = await api(`/api/agents/${agent.id}/scripts/run`, { method: "POST", body: JSON.stringify({ versionId: selected.version_id, args: collectArgs(argsBox), wait: 25 }) });
+        rmmHoldNotice(r);
         const runs = await api(`/api/agents/${agent.id}/script-runs`);
         draw(runs.items);
       } catch (ex) {
@@ -749,11 +750,13 @@ async function renderJobEditor(view, id) {
       enabled: view.querySelector("#jb-enabled").checked,
     };
     try {
+      // Bedenkzeit: ein riskanter Job mit Zeitplan läuft erst nach Ablauf (rmm-hold-ui.js).
       if (job) {
-        await api(`/api/rmm/jobs/${job.id}`, { method: "PUT", body: JSON.stringify(body) });
+        rmmHoldNotice(await api(`/api/rmm/jobs/${job.id}`, { method: "PUT", body: JSON.stringify(body) }));
         renderRmmJobs(String(job.id));
       } else {
         const r = await api("/api/rmm/jobs", { method: "POST", body: JSON.stringify(body) });
+        rmmHoldNotice(r);
         location.hash = `#/rmm/jobs/${r.id}`;
       }
     } catch (ex) {
@@ -772,6 +775,7 @@ async function renderJobEditor(view, id) {
     if (!answer) return;
     try {
       const r = await api(`/api/rmm/jobs/${job.id}/run`, { method: "POST", body: JSON.stringify(answer) });
+      rmmHoldNotice(r);
       location.hash = `#/rmm/jobs/lauf/${r.runId}`;
     } catch (ex) { stackDialog.error(ex.message); }
   });
@@ -971,7 +975,10 @@ async function openMassAction(catalog, preset = null) {
     form.querySelector("#ma-target").addEventListener("change", count);
     count();
   });
-  if (answer && answer.runId) location.hash = `#/rmm/jobs/lauf/${answer.runId}`;
+  if (answer && answer.runId) {
+    rmmHoldNotice(answer);
+    location.hash = `#/rmm/jobs/lauf/${answer.runId}`;
+  }
 }
 
 function readMassTarget(form) {

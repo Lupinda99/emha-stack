@@ -344,7 +344,9 @@ function renderTerminalTool(panel, agent) {
       const r = await api(`/api/agents/${agent.id}/terminal`, { method: "POST", body: JSON.stringify({ shell: panel.querySelector("#term-shell").value }) });
       sid = r.sessionId; after = 0; alive = true;
       out.textContent = "";
-      state.textContent = "wartet auf den Agenten …";
+      // Bedenkzeit (Server beim Kunden mit Bedenkzeit): der Agent öffnet die Sitzung erst nach Ablauf.
+      state.textContent = r.held ? `gehalten (Bedenkzeit) — öffnet sich um ${holdClock(r.holdUntil)} Uhr, falls niemand abbricht` : "wartet auf den Agenten …";
+      rmmHoldNotice(r);
       input.disabled = false;
       panel.querySelector("#term-form button").disabled = false;
       openBtn.hidden = true;
