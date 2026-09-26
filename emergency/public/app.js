@@ -1,5 +1,10 @@
 const view = document.getElementById("view");
 
+// Anzeigename statt App-Kurzname (Re-Audit R4, Nutzerbefund): "doku" ist der Slug, kein
+// Nutzerwort. window.stack.appName() kommt aus shared/links.js (dieselbe Quelle wie Kopfzeile
+// und Dashboard-Kacheln).
+const DOKU_NAME = window.stack.appName("doku");
+
 // textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
 // stehen. Die Formularfelder setzen Fremddaten aber in `value="…"`, wo ein `"` aus dem Attribut
 // ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
@@ -1566,11 +1571,11 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
         </section>
         ${customer.dokuAvailable ? `
         <section class="card" id="doku-import-card">
-          <div class="card-head"><h2>Aus doku übernehmen</h2></div>
+          <div class="card-head"><h2>Aus ${DOKU_NAME} übernehmen</h2></div>
           <p class="muted" style="margin:var(--space-2) 0 var(--space-3)">Holt Kontakte, kritische Systeme, Internetanschluss, Backup, Microsoft 365 und Dienstleister aus der IT-Dokumentation — nie Passwörter. Jede Übernahme mit Vorschau, nichts wird ohne Auswahl geschrieben.</p>
           <div id="doku-freshness" class="hidden" style="margin-bottom:var(--space-3)"></div>
           <div class="cluster">
-            <button type="button" class="btn btn-primary" id="doku-import-btn" data-perm="emergency.bearbeiten">Aus doku übernehmen</button>
+            <button type="button" class="btn btn-primary" id="doku-import-btn" data-perm="emergency.bearbeiten">Aus ${DOKU_NAME} übernehmen</button>
           </div>
         </section>` : ""}
       </div>
@@ -1683,7 +1688,7 @@ function dokuImportItemHtml(it) {
     </label>
     ${badge}
     ${before ? `<p class="muted" style="margin:2px 0 0 28px; font-size:var(--fs-xs)">Bisher hier: ${escapeHtml(before)}</p>` : ""}
-    ${it.source_url ? `<p style="margin:2px 0 0 28px; font-size:var(--fs-xs)"><a href="${escapeHtml(it.source_url)}" target="_blank" rel="noopener">In doku ansehen ↗</a></p>` : ""}
+    ${it.source_url ? `<p style="margin:2px 0 0 28px; font-size:var(--fs-xs)"><a href="${escapeHtml(it.source_url)}" target="_blank" rel="noopener">In ${DOKU_NAME} ansehen ↗</a></p>` : ""}
   </li>`;
 }
 
@@ -1695,7 +1700,7 @@ function orphanedContactsHtml(orphaned) {
   if (!orphaned || orphaned.length === 0) return "";
   return `<section class="card" style="margin-bottom:var(--space-3)">
     <div class="card-head"><h2>Nicht mehr in der Quelle</h2></div>
-    <p class="muted" style="margin:var(--space-2) 0 var(--space-2)">Diese Kontakte kamen früher aus dem Domänen-Admin-Konto je Standort — doku liefert sie seither nicht mehr. Sie werden nicht automatisch entfernt; bei Bedarf bitte selbst im Reiter „Kontakte" löschen.</p>
+    <p class="muted" style="margin:var(--space-2) 0 var(--space-2)">Diese Kontakte kamen früher aus dem Domänen-Admin-Konto je Standort — ${DOKU_NAME} liefert sie seither nicht mehr. Sie werden nicht automatisch entfernt; bei Bedarf bitte selbst im Reiter „Kontakte" löschen.</p>
     <ul style="list-style:none; margin:0; padding:0">${orphaned
       .map((c) => `<li style="padding:var(--space-2) 0; border-bottom:1px solid var(--border)">${escapeHtml(c.name || "—")} — ${escapeHtml(c.role || "—")}</li>`)
       .join("")}</ul>
@@ -1707,7 +1712,7 @@ async function openDokuImportDialog(customerId) {
   try {
     preview = await api(`/api/customers/${customerId}/doku-import/preview`);
   } catch (err) {
-    stackDialog.error(err.message || "doku ist gerade nicht erreichbar.");
+    stackDialog.error(err.message || `${DOKU_NAME} ist gerade nicht erreichbar.`);
     return;
   }
   const groups = groupDokuPreview(preview);
@@ -1717,7 +1722,7 @@ async function openDokuImportDialog(customerId) {
     return;
   }
   const overlay = openDialog(
-    `<h2>Aus doku übernehmen</h2>
+    `<h2>Aus ${DOKU_NAME} übernehmen</h2>
      <form id="doku-import-form">
        <p class="muted">Vorschau der Fakten aus der Dokumentation — nie Passwörter. Ausgewählte Einträge werden als Kontakt bzw. System angelegt oder aktualisiert; alles andere bleibt unverändert.</p>
        ${groups.length > 0 ? `<div class="cluster" style="margin:var(--space-2) 0">

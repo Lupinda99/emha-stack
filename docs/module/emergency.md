@@ -196,7 +196,7 @@ Fachlich eine sachliche Orientierung, **keine Rechtsberatung**; der Hinweis (`li
     `POST …/notifications`, Auth **`EMERGENCY_INCIDENT_SECRET`** (eigenes Geheimnis nur doku ↔ emergency,
     timing-sicher, leer = aus; 404 statt 403, Vorfall eines anderen Kunden 404 bzw. 409 beim Anmelden).
     Wer gehandelt hat, kommt nur aus dem Kopf `X-Doku-Actor` des geprüften doku-Wegs und steht im
-    Protokoll als „über doku: <Name>“ (ein Body-Feld `actor` zählt nicht).
+    Protokoll als „über Dokumentation: <Name>“ (ein Body-Feld `actor` zählt nicht).
   - **Manuell**: Vorfälle ohne RMM-Gerät im Reiter Meldepflichten („Vorfall erfassen …“, Quelle
     `manuell`), dieselbe Fristen-Uhr im Dialog.
   - **Attention**: offene Fristen als `kind: "frist"` — ohne festes Zeitfenster, solange eine Frist

@@ -855,7 +855,9 @@ async function answerAssistant(req, res, askedBy) {
 
     if (candidates.rows.length === 0) {
       return res.json({
-        answer: "In know sind noch keine Einträge vorhanden, dazu kann ich also nichts finden.",
+        // "Wissen" statt Slug "know" — Anzeigename aus APP_NAMES (shared/links.js), server-seitig
+        // ohne Zugriff auf shared/ (eigenes Image), deshalb hier wörtlich.
+        answer: "In Wissen sind noch keine Einträge vorhanden, dazu kann ich also nichts finden.",
         found: false,
         sources: [],
       });
