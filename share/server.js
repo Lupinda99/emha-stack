@@ -28,7 +28,7 @@ const { sanitizeFilename, rejectReason, sniffImage } = require("./lib/uploads");
 const transfer = require("./lib/transfer");
 const { createRateLimiter } = require("./lib/ratelimit");
 const { sameOriginGuard } = require("./lib/same-origin");
-const { RULES: PERM_RULES, guard: perms, mayManageForeign, PERMS } = require("./lib/permissions");
+const { RULES: PERM_RULES, guard: perms, mayManageForeign, canViewShare, PERMS } = require("./lib/permissions");
 const { createNotifier } = require("./lib/notify");
 const rawRender = require("./lib/render");
 // Kundenstamm (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 3): eine Freigabe lässt sich
@@ -230,6 +230,10 @@ const TRASH_RETENTION_MS = 7 * 24 * 3600e3;
 const MAX_EXTEND_HOURS = 30 * 24; // eine Verlaengerung um hoechstens 30 Tage (laengste TTL)
 const STALE_EXPIRED_PURGE_MS = 30 * 24 * 3600e3;
 const CHUNK_SESSION_MAX_AGE_MS = 24 * 3600e3;
+const CHUNK_SESSION_IDLE_MS = 30 * 60e3; // ohne Fortschritt verfällt eine Sitzung samt Reservierung
+// Höchstens so viel dürfen die offenen Sitzungen EINES Anfrage-Links ohne eigenes maxTotalSize
+// gleichzeitig reservieren (Review Welle 2): ein Viertel des Gesamtspeichers, mindestens eine Datei.
+const REQUEST_PENDING_CAP = Math.max(MAX_FILE_SIZE, Math.floor(MAX_TOTAL_SIZE / 4));
 
 const notifier = createNotifier();
 
@@ -413,15 +417,12 @@ setInterval(() => {
 // "Verbindungsabbruch waehrend des Uploads" gedacht ist (derselbe Tab versucht automatisch erneut,
 // Fortschritt bleibt erhalten), nicht fuer "Server neu gestartet mitten im Upload".
 const pendingUploads = new Map(); // uploadId -> { tmpPath, shareId, filename, mime, declaredSize, receivedBytes, busy, createdAt, uploaderName }
-setInterval(() => {
-  const now = Date.now();
-  for (const [id, u] of pendingUploads) {
-    if (now - u.createdAt > CHUNK_SESSION_MAX_AGE_MS) {
-      fs.unlink(u.tmpPath, () => {});
-      pendingUploads.delete(id);
-    }
+function expireStaleUploads() {
+  for (const u of transfer.expireSessions(pendingUploads, { idleMs: CHUNK_SESSION_IDLE_MS, maxAgeMs: CHUNK_SESSION_MAX_AGE_MS })) {
+    fs.unlink(u.tmpPath, () => {});
   }
-}, 30 * 60e3);
+}
+setInterval(expireStaleUploads, 5 * 60e3).unref();
 
 // Nach einem Neustart gehört keine Datei in tmp/ mehr einer Sitzung (pendingUploads ist leer):
 // alles weg. Danach stündlich, was keiner Sitzung gehört und älter als ein Tag ist (auch
@@ -453,7 +454,7 @@ function startUpload({ shareId, filename, mime, declaredSize, uploaderName }) {
   const uploadId = crypto.randomUUID();
   const tmpPath = path.join(TMP_DIR, uploadId);
   fs.writeFileSync(tmpPath, Buffer.alloc(0));
-  pendingUploads.set(uploadId, { tmpPath, shareId, filename, mime, declaredSize, receivedBytes: 0, busy: false, createdAt: Date.now(), uploaderName: uploaderName || null });
+  pendingUploads.set(uploadId, { tmpPath, shareId, filename, mime, declaredSize, receivedBytes: 0, busy: false, createdAt: Date.now(), lastProgressAt: Date.now(), uploaderName: uploaderName || null });
   return uploadId;
 }
 
@@ -492,6 +493,7 @@ function appendChunk(uploadId, offset, req) {
     });
     ws.on("finish", () => {
       u.receivedBytes = offset + written;
+      if (written > 0) u.lastProgressAt = Date.now();
       u.busy = false;
       if (u.receivedBytes > u.declaredSize || u.receivedBytes > MAX_FILE_SIZE) {
         fs.unlink(u.tmpPath, () => {});
@@ -568,9 +570,9 @@ app.get("/api/me", async (req, res) => {
 
 // Ohne „share.alle-sehen“ nur eigene Freigaben (Liste und Speicher-Übersicht).
 async function visibleShares(req, items) {
-  if (await perms.has(req, "share.alle-sehen")) return items;
+  const seeAll = await perms.has(req, "share.alle-sehen");
   const me = requesterOf(req);
-  return items.filter((s) => s.createdBy === me);
+  return items.filter((s) => canViewShare(s, me, { seeAll }));
 }
 
 function toApiShare(req, entry) {
@@ -883,8 +885,7 @@ app.post("/api/shares/:id/files/:fileId/seen", async (req, res) => {
 // Abruf steht im Protokoll und markiert die Datei als gesehen.
 app.get("/api/shares/:id/files/:fileId", async (req, res) => {
   const entry = store.loadIndex().find((s) => s.id === req.params.id);
-  const mayView = entry && (entry.createdBy === requesterOf(req) || mayManageForeign(req) || (await perms.has(req, "share.alle-sehen")));
-  if (!mayView) return res.status(404).json({ error: "Nicht gefunden." });
+  if (!canViewShare(entry, requesterOf(req), { seeAll: await perms.has(req, "share.alle-sehen") })) return res.status(404).json({ error: "Nicht gefunden." });
   const file = entry.files.find((f) => f.id === req.params.fileId);
   const filePath = file && path.join(FILES_DIR, file.storedName);
   if (!file || !fs.existsSync(filePath)) return res.status(404).json({ error: "Datei nicht gefunden." });
@@ -1286,7 +1287,7 @@ app.get("/u/:token", rateLimit(publicGetLimiter), (req, res) => {
 // Offene Sitzungen derselben Anfrage zählen mit (lib/transfer.js) — sonst liessen sich maxFiles
 // und maxTotalSize mit vielen parallel gestarteten Uploads überschreiten.
 function requestRoomLeft(entry) {
-  return transfer.requestRoomLeft(entry, pendingUploads, { maxTotal: MAX_TOTAL_SIZE });
+  return transfer.requestRoomLeft(entry, pendingUploads, { maxTotal: MAX_TOTAL_SIZE, pendingCap: REQUEST_PENDING_CAP });
 }
 
 // Chunk-/Abschluss-Routen einer Anfrage: die uploadId allein reichte bisher. Eine inzwischen
@@ -1308,6 +1309,7 @@ function sendRequestClosed(res, status) {
 }
 
 app.post("/u/:token/uploads", rateLimit(publicWriteLimiter), async (req, res) => {
+  expireStaleUploads(); // verfallene Reservierungen sofort freigeben, nicht erst im Takt
   const entry = await guardRequest(req, res, { needPassword: true });
   if (!entry) return;
   const { filename, size, mime, senderName } = req.body || {};
@@ -1367,7 +1369,7 @@ app.post("/u/:token/uploads/:uploadId/complete", rateLimit(publicWriteLimiter), 
   const outcome = await store.mutate((items) => {
     const target = items.find((s) => s.id === entry.id);
     if (!target || !isPubliclyServable(target)) return { status: 410 };
-    const room = transfer.requestRoomLeft(target, pendingUploads, { maxTotal: MAX_TOTAL_SIZE });
+    const room = requestRoomLeft(target);
     if (room.filesLeft <= 0 || file.size > room.bytesLeft) return { status: 409 };
     target.files.push(file);
     logEvent(target, "upload", req, { file: file.filename, by: file.uploaderName });

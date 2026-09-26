@@ -26,15 +26,35 @@ function pendingCount(pendingUploads, shareId, exceptUploadId) {
   return n;
 }
 
+// Review Welle 2: weil die angekündigte Größe reserviert wird, könnte ein anonymer Anfrage-Link
+// Sitzungen bis zur Gesamtgrenze ankündigen, nie etwas senden und damit 24 Stunden lang alle
+// Uploads sperren. Sitzungen ohne Fortschritt verfallen deshalb nach `idleMs` (Vorgabe 30 min),
+// alle nach `maxAgeMs`. Entfernt sie aus der Map und gibt sie zurück (Aufrufer löscht tmpPath).
+function expireSessions(pendingUploads, { now = Date.now(), idleMs = 30 * 60e3, maxAgeMs = 24 * 3600e3 } = {}) {
+  const removed = [];
+  for (const [id, u] of pendingUploads) {
+    if (u.busy) continue;
+    const idle = now - (u.lastProgressAt || u.createdAt) > idleMs;
+    if (idle || now - u.createdAt > maxAgeMs) {
+      pendingUploads.delete(id);
+      removed.push(u);
+    }
+  }
+  return removed;
+}
+
 // Restplatz einer Datei-Anfrage. Offene Sitzungen derselben Anfrage zählen mit, sonst konnte ein
 // Kunde mit vielen parallel gestarteten Uploads `maxFiles`/`maxTotalSize` beliebig überschreiten
 // (die Prüfung sah nur fertige Dateien). `exceptUploadId` nimmt beim Abschluss die eigene Sitzung aus.
-function requestRoomLeft(entry, pendingUploads, { maxTotal, exceptUploadId } = {}) {
+// Ohne eigenes maxTotalSize deckelt `pendingCap` die gleichzeitig reservierten Bytes EINES Links,
+// damit ein einzelner anonymer Link nie den ganzen Gesamtspeicher blockieren kann.
+function requestRoomLeft(entry, pendingUploads, { maxTotal, exceptUploadId, pendingCap = Infinity } = {}) {
   const usedFiles = entry.files.length + pendingCount(pendingUploads, entry.id, exceptUploadId);
-  const usedBytes = entry.files.reduce((s, f) => s + f.size, 0) + reservedBytes(pendingUploads, { shareId: entry.id, exceptUploadId });
+  const pendingBytes = reservedBytes(pendingUploads, { shareId: entry.id, exceptUploadId });
+  const usedBytes = entry.files.reduce((s, f) => s + f.size, 0) + pendingBytes;
   return {
     filesLeft: entry.maxFiles ? Math.max(0, entry.maxFiles - usedFiles) : Infinity,
-    bytesLeft: entry.maxTotalSize ? Math.max(0, entry.maxTotalSize - usedBytes) : maxTotal,
+    bytesLeft: entry.maxTotalSize ? Math.max(0, entry.maxTotalSize - usedBytes) : Math.max(0, Math.min(maxTotal, pendingCap - pendingBytes)),
   };
 }
 
@@ -62,8 +82,15 @@ function truncateIp(ip) {
   const raw = String(ip || "").replace(/^::ffff:/, "");
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) return raw.split(".").slice(0, 3).join(".") + ".0/24";
   if (raw.includes(":")) {
-    const parts = raw.split("::")[0].split(":").filter(Boolean).slice(0, 3);
-    return parts.length ? parts.join(":") + "::/48" : "";
+    // Erst auf 8 Gruppen expandieren: in "2001:db8::1" stehen vor "::" nur zwei Gruppen, die
+    // dritte ist 0 — ohne Expansion wurde das /48 aus zu wenigen bzw. falschen Gruppen gebildet.
+    const halves = raw.split("::");
+    if (halves.length > 2) return "";
+    const head = halves[0] ? halves[0].split(":") : [];
+    const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+    const groups = halves.length === 2 ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail] : head;
+    if (groups.length !== 8 || !groups.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return "";
+    return groups.slice(0, 3).map((g) => parseInt(g, 16).toString(16)).join(":") + "::/48";
   }
   return "";
 }
@@ -112,4 +139,4 @@ function sweepTmpDir(dir, activePaths, { minAgeMs = 0, now = Date.now() } = {}) 
   return removed;
 }
 
-module.exports = { reservedBytes, requestRoomLeft, previewType, truncateIp, uaFamily, appendEvent, sweepTmpDir, MAX_EVENTS };
+module.exports = { reservedBytes, expireSessions, requestRoomLeft, previewType, truncateIp, uaFamily, appendEvent, sweepTmpDir, MAX_EVENTS };
