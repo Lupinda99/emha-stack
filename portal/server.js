@@ -314,6 +314,14 @@ function createApp(options = {}) {
   // Für Tests: eine in settings geänderte URL sofort sehen statt nach bis zu 60 s.
   app.clearPublicConfigCache = () => { publicConfigCache = null; };
 
+  // Laufende Hintergrund-Verarbeitungen von POST /api/login (siehe dort). Nur für Tests: statt
+  // fester Wartezeiten warten sie hierauf, bis Kandidatensuche und Mailversand wirklich durch sind
+  // (Härtung 2026-09-26: feste Sleeps machten die Login-Tests unter CI-Last flaky).
+  const pendingLogins = new Set();
+  app.whenLoginsSettled = async () => {
+    while (pendingLogins.size) await Promise.all([...pendingLogins]);
+  };
+
   // Sicherheitskontakt nach RFC 9116 — ohne Sitzung, vor allem anderen erreichbar.
   app.get(["/.well-known/security.txt", "/security.txt"], (req, res) => {
     const contact = /^(mailto:|https:\/\/)/i.test(SECURITY_CONTACT) ? SECURITY_CONTACT : `mailto:security@${DOMAIN}`;
@@ -343,11 +351,11 @@ function createApp(options = {}) {
     res.status(202).json({ ok: true, message: "Wenn die Adresse bei uns hinterlegt ist, kommt in wenigen Minuten eine E-Mail mit einem Anmeldelink." });
     if (!email || email.length > EMAIL_MAX) return;
     const ip = req.ip;
-    setImmediate(() => {
-      loginFlow
-        .requestLogin(db, { email, ip, publicBaseUrl: PUBLIC_BASE_URL, notifyFn: notifyMailLimit, browserHash })
-        .catch((err) => console.error("portal: Login-Verarbeitung fehlgeschlagen:", err && err.message));
-    });
+    const job = new Promise((resolve) => setImmediate(resolve))
+      .then(() => loginFlow.requestLogin(db, { email, ip, publicBaseUrl: PUBLIC_BASE_URL, notifyFn: notifyMailLimit, browserHash }))
+      .catch((err) => console.error("portal: Login-Verarbeitung fehlgeschlagen:", err && err.message))
+      .finally(() => pendingLogins.delete(job));
+    pendingLogins.add(job);
   });
 
   app.post("/api/session/preview", redeemLimiter, async (req, res) => {

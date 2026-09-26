@@ -65,6 +65,13 @@ async function startCustomers(state) {
     res.setHeader("Content-Type", "application/json");
     if (req.method === "POST" && url.pathname === "/api/internal/portal/login-candidates") {
       const body = await readJson(req);
+      // state.holdCandidates (Härtung 2026-09-26): hält die Kandidatensuche an, bis der Test sie
+      // freigibt (state.releaseCandidates()) -- belegt deterministisch, dass POST /api/login
+      // antwortet, BEVOR die Suche fertig ist, statt das über eine Stoppuhr zu erraten.
+      if (state.holdCandidates) {
+        await new Promise((resolve) => (state.heldCandidates || (state.heldCandidates = [])).push(resolve));
+      }
+      state.candidateAnswers = (state.candidateAnswers || 0) + 1;
       const candidates = state.candidatesByEmail.get(String(body.email || "").toLowerCase()) || [];
       res.end(JSON.stringify({ candidates }));
       return;
@@ -231,4 +238,9 @@ async function startSettings(state) {
   return { server, port, close: () => new Promise((r) => server.close(r)) };
 }
 
-module.exports = { startCustomers, startTickets, startSettings, encodeContext, decodeContext };
+function releaseCandidates(state) {
+  state.holdCandidates = false;
+  for (const resolve of (state.heldCandidates || []).splice(0)) resolve();
+}
+
+module.exports = { releaseCandidates, startCustomers, startTickets, startSettings, encodeContext, decodeContext };
