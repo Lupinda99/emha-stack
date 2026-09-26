@@ -291,23 +291,32 @@
     if (!queue.loaded) { renderSummary(); renderProblems(); }
     const params = new URLSearchParams();
     if (activeCustomer?.id) params.set("customer", activeCustomer.id);
-    const mineParams = new URLSearchParams(params);
-    mineParams.set("mine", "1");
+    // Ein Fan-out statt zwei (A7-Audit: "doppelter Fan-out pro Tab und Minute") — der Server
+    // liefert "alles" und "meine Arbeit" aus demselben Durchlauf zurueck.
+    params.set("includeMine", "1");
     try {
-      const [base, mine] = await Promise.allSettled([
-        json("/api/console/attention?" + params, { signal: controller.signal }),
-        json("/api/console/attention?" + mineParams, { signal: controller.signal })
-      ]);
+      const data = await json("/api/console/attention?" + params, { signal: controller.signal });
       if (id !== requestNumber) return;
       queue.loaded = true;
-      queue.available = base.status === "fulfilled" && Array.isArray(base.value.items);
-      queue.mineAvailable = mine.status === "fulfilled" && Array.isArray(mine.value.items);
-      queue.items = queue.available ? base.value.items : [];
-      queue.mine = queue.mineAvailable ? mine.value.items : [];
-      queue.degraded = queue.available && Array.isArray(base.value.degraded) ? base.value.degraded : [];
+      queue.available = Array.isArray(data.items);
+      queue.mineAvailable = Array.isArray(data.mine);
+      queue.items = queue.available ? data.items : [];
+      queue.mine = queue.mineAvailable ? data.mine : [];
+      queue.degraded = queue.available && Array.isArray(data.degraded) ? data.degraded : [];
       if (!queue.mineAvailable) queue.mineOn = false;
       renderSummary(); renderProblems();
       announce(queue.available ? queue.items.length + " offene Probleme, davon " + queue.items.filter(i => i.severity === "critical").length + " kritisch." : "Problemübersicht momentan nicht verfügbar.");
+    } catch (err) {
+      if (id !== requestNumber) return;
+      queue.loaded = true;
+      queue.available = false;
+      queue.mineAvailable = false;
+      queue.items = [];
+      queue.mine = [];
+      queue.degraded = [];
+      queue.mineOn = false;
+      renderSummary(); renderProblems();
+      announce("Problemübersicht momentan nicht verfügbar.");
     } finally {
       clearTimeout(timer);
       if (id === requestNumber) {
@@ -350,7 +359,29 @@
     else if (dialog.open) renderProblems();
   });
   // Preserve dialog focus, page and scroll during reading. Refresh on demand there.
-  setInterval(() => { if (document.visibilityState === "visible" && !dialog.open) loadAttention(); }, 60000);
+  // Nur bei sichtbarem Tab pollen (A7-Audit): der Timer laeuft komplett nicht mehr im
+  // Hintergrund-Tab, statt jede Minute ungenutzt aufzuwachen und wieder einzuschlafen. Wird der
+  // Tab wieder sichtbar, gibt es sofort eine frische Antwort statt bis zu 60 s auf den naechsten
+  // Tick zu warten.
+  let attentionTimer = null;
+  function startAttentionPolling() {
+    if (attentionTimer) return;
+    attentionTimer = setInterval(() => { if (!dialog.open) loadAttention(); }, 60000);
+  }
+  function stopAttentionPolling() {
+    if (!attentionTimer) return;
+    clearInterval(attentionTimer);
+    attentionTimer = null;
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      startAttentionPolling();
+      if (!dialog.open) loadAttention();
+    } else {
+      stopAttentionPolling();
+    }
+  });
+  if (document.visibilityState === "visible") startAttentionPolling();
   window.addEventListener("focus", () => { if (!dialog.open && !saving) loadNav(); });
   applyFilter(); renderRecent(); loadNav(); loadAttention();
 })();

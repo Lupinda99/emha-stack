@@ -43,6 +43,10 @@ function findValid(db, id) {
     db.prepare("DELETE FROM secrets WHERE id = ?").run(id);
     return null;
   }
+  // Bereits abgerufen oder durch zu viele falsche Passphrasen zerstoert: das Chiffrat ist schon
+  // geloescht (siehe reveal()), die Zeile bleibt nur noch als Abruf-Nachweis fuer den Ersteller
+  // stehen — fuer jeden anderen Aufruf verhaelt sich das wie "nicht mehr gueltig".
+  if (row.consumed_at) return null;
   return row;
 }
 
@@ -59,7 +63,9 @@ function reveal(db, id, passphrase) {
   const row = findValid(db, id);
   if (!row) return { ok: false, reason: "invalid" };
   if (row.passphrase_hash && row.passphrase_attempts >= MAX_PASSPHRASE_ATTEMPTS) {
-    db.prepare("DELETE FROM secrets WHERE id = ?").run(id);
+    // Zerstoert, aber nicht geloescht: der Ersteller sieht in "Meine Links" spaeter, dass zu oft
+    // eine falsche Passphrase versucht wurde, statt dass der Link kommentarlos verschwindet.
+    db.prepare("UPDATE secrets SET ciphertext = NULL, iv = NULL, consumed_at = ?, destroyed_reason = 'passphrase_attempts' WHERE id = ?").run(Date.now(), id);
     return { ok: false, reason: "invalid" };
   }
   if (!verifyPassphrase(passphrase, row)) {
@@ -68,7 +74,10 @@ function reveal(db, id, passphrase) {
   }
   const newCount = row.read_count + 1;
   if (newCount >= row.max_reads) {
-    db.prepare("DELETE FROM secrets WHERE id = ?").run(id);
+    // Letzter Abruf: Chiffrat weg (nichts mehr zu entschluesseln), aber die Zeile bleibt als
+    // Nachweis stehen ("wann wurde abgerufen") bis zum natuerlichen Ablauf, statt sie sofort zu
+    // loeschen — sonst gibt es gegenueber dem Kunden keinen Nachweis, dass abgerufen wurde.
+    db.prepare("UPDATE secrets SET ciphertext = NULL, iv = NULL, read_count = ?, consumed_at = ?, destroyed_reason = 'consumed' WHERE id = ?").run(newCount, Date.now(), id);
   } else {
     db.prepare("UPDATE secrets SET read_count = ? WHERE id = ?").run(newCount, id);
   }
@@ -87,6 +96,8 @@ function listActive(db, { createdBy, isAdmin }) {
     readCount: r.read_count,
     hasPassphrase: !!r.passphrase_hash,
     createdBy: r.created_by,
+    consumedAt: r.consumed_at || null,
+    destroyedReason: r.destroyed_reason || null,
   }));
 }
 

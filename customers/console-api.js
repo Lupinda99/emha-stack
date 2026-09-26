@@ -160,6 +160,9 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
       ...fanoutOpts(c),
       customer: req.query.customer ? String(req.query.customer).slice(0, 64) : null,
       mine: req.query.mine === "1" || req.query.mine === "true",
+      // Ein Aufrufer, der beide Sichten braucht (Dashboard), bekommt "items" (alles) und "mine"
+      // aus demselben Fan-out zurueck, statt zwei komplette Anfragen zu schicken.
+      includeMine: req.query.includeMine === "1" || req.query.includeMine === "true",
       username: c.username,
     });
     res.json(result);

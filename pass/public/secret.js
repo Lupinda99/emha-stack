@@ -139,6 +139,14 @@ function renderSecretResult() {
   document.getElementById("secret-link-qr").addEventListener("click", () => showQrModal(r.fullUrl));
 }
 
+// Statuswort je Zeile — nie nur per Farbe erkennbar (Bauregel 21). Ein bereits abgerufener oder
+// zerstoerter Link hat kein Chiffrat mehr; "Widerrufen" bleibt daher nur bei aktiven Links.
+function secretStatusText(it) {
+  if (!it.consumedAt) return "";
+  if (it.destroyedReason === "passphrase_attempts") return " · zerstört (zu viele falsche Passphrasen)";
+  return ` · abgerufen am ${new Date(it.consumedAt).toLocaleString("de-DE")}`;
+}
+
 async function loadSecretList() {
   const listEl = document.getElementById("secret-list");
   try {
@@ -152,19 +160,25 @@ async function loadSecretList() {
       .map(
         (it) => `
       <li class="history-row" data-id="${it.id}">
-        <span class="history-meta muted">${new Date(it.createdAt).toLocaleString("de-DE")} · gültig bis ${new Date(it.expiresAt).toLocaleString("de-DE")} · ${it.readCount}/${it.maxReads} gelesen${it.hasPassphrase ? " · Passphrase" : ""}${it.createdBy ? " · " + escapeHtml(it.createdBy) : ""}</span>
-        <button type="button" class="btn btn-ghost secret-revoke-btn" data-id="${it.id}">Widerrufen</button>
+        <span class="history-meta muted">${new Date(it.createdAt).toLocaleString("de-DE")} · gültig bis ${new Date(it.expiresAt).toLocaleString("de-DE")} · ${it.readCount}/${it.maxReads} gelesen${it.hasPassphrase ? " · Passphrase" : ""}${it.createdBy ? " · " + escapeHtml(it.createdBy) : ""}${secretStatusText(it)}</span>
+        ${it.consumedAt ? "" : `<button type="button" class="btn btn-ghost secret-revoke-btn" data-id="${it.id}">Widerrufen</button>`}
       </li>`
       )
       .join("")}</ul>`;
     listEl.querySelectorAll(".secret-revoke-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
+        const confirmed = await stackDialog.confirm(
+          "Diesen Link wirklich widerrufen? Er kann danach nicht mehr abgerufen werden.",
+          { title: "Link widerrufen", confirmLabel: "Widerrufen" }
+        );
+        if (!confirmed) return;
         btn.disabled = true;
         try {
           await secretsApi(`/api/secrets/${btn.dataset.id}`, { method: "DELETE" });
           loadSecretList();
         } catch (e) {
           btn.disabled = false;
+          stackDialog.error(e.message || "Widerrufen fehlgeschlagen.");
         }
       });
     });

@@ -1460,6 +1460,81 @@ async function toggleTrashedCustomers() {
     .join("");
 }
 
+// A7-Audit (Papierkorb für einzelne Ansagen): "Löschen" legt einen Eintrag jetzt für 30 Tage in
+// diesen Papierkorb statt ihn samt WAV-Datei sofort und ohne Rückweg zu entfernen. Gleiches
+// Auf/Zu-Muster wie toggleTrashedCustomers oben.
+async function toggleLibraryTrash() {
+  const el = document.getElementById("lib-item-trash-list");
+  if (!el) return;
+  if (el.dataset.open === "1") {
+    el.dataset.open = "0";
+    el.innerHTML = "";
+    return;
+  }
+  el.dataset.open = "1";
+  el.innerHTML = `<p class="muted">Lade...</p>`;
+  await reloadLibraryTrash();
+}
+
+async function reloadLibraryTrash() {
+  const el = document.getElementById("lib-item-trash-list");
+  if (!el || el.dataset.open !== "1") return;
+  let items = [];
+  try {
+    const res = await fetch("/api/library/trash");
+    const data = await res.json();
+    items = data.items || [];
+  } catch {
+    el.innerHTML = `<p class="field-error">Papierkorb konnte nicht geladen werden.</p>`;
+    return;
+  }
+  if (items.length === 0) {
+    el.innerHTML = `<p class="muted">Papierkorb ist leer.</p>`;
+    return;
+  }
+  el.innerHTML = items
+    .map(
+      (item) => `
+    <div class="library-item" data-id="${item.id}">
+      <div class="library-item-info">
+        <div class="library-item-name">${escapeHtml(item.name)}${item.customerName ? ` <span class="muted">· ${escapeHtml(item.customerName)}</span>` : ""}</div>
+        <div class="muted">Gelöscht am ${new Date(item.deleted_at).toLocaleString("de-DE")}</div>
+      </div>
+      <div class="library-item-actions">
+        <button type="button" class="btn btn-ghost lib-trash-restore" data-id="${item.id}">Wiederherstellen</button>
+        <button type="button" class="btn btn-ghost lib-trash-purge" data-id="${item.id}" style="color:var(--danger);">Endgültig löschen</button>
+      </div>
+    </div>`
+    )
+    .join("");
+
+  el.querySelectorAll(".lib-trash-restore").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const res = await fetch(`/api/library/${btn.dataset.id}/restore`, { method: "POST" });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Wiederherstellen fehlgeschlagen.");
+        await reloadLibraryTrash();
+        await reloadLibrary();
+        await reloadTags();
+      } catch (err) {
+        stackDialog.error(err.message || "Wiederherstellen fehlgeschlagen.");
+      }
+    });
+  });
+  el.querySelectorAll(".lib-trash-purge").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!(await stackDialog.confirm("Endgültig löschen? Das kann nicht mehr zurückgeholt werden.", { title: "Endgültig löschen", confirmLabel: "Endgültig löschen" }))) return;
+      try {
+        const res = await fetch(`/api/library/${btn.dataset.id}/purge`, { method: "DELETE" });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Löschen fehlgeschlagen.");
+        await reloadLibraryTrash();
+      } catch (err) {
+        stackDialog.error(err.message || "Löschen fehlgeschlagen.");
+      }
+    });
+  });
+}
+
 function renderBibliothekSection(panel) {
   panel.innerHTML = `
     <div class="lib-filters">
@@ -1483,11 +1558,13 @@ function renderBibliothekSection(panel) {
     <div class="lib-actions">
       <button type="button" class="btn btn-ghost" id="lib-new-customer-btn">+ Neuer Kunde</button>
       <button type="button" class="btn btn-ghost" id="lib-trashed-toggle">Inaktive anzeigen</button>
+      <button type="button" class="btn btn-ghost" id="lib-item-trash-toggle">Papierkorb (Ansagen)</button>
       ${libFilters.customerId && libFilters.customerId !== "none" ? `<a class="btn btn-ghost" href="/api/customers/${libFilters.customerId}/zip">Alle als ZIP herunterladen</a>` : ""}
       ${selectedCustomerCockpitLinkHtml()}
     </div>
     <div id="lib-new-customer-form"></div>
     <div id="lib-trashed-list" data-open="0"></div>
+    <div id="lib-item-trash-list" data-open="0"></div>
 
     <div id="library-list"><p class="muted">Lade...</p></div>
   `;
@@ -1506,6 +1583,7 @@ function renderBibliothekSection(panel) {
     bibSearchDebounce = setTimeout(reloadLibrary, 300);
   });
   document.getElementById("lib-trashed-toggle").addEventListener("click", toggleTrashedCustomers);
+  document.getElementById("lib-item-trash-toggle").addEventListener("click", toggleLibraryTrash);
   document.getElementById("lib-new-customer-btn").addEventListener("click", () => {
     const el = document.getElementById("lib-new-customer-form");
     el.innerHTML = `
@@ -1566,10 +1644,11 @@ function renderLibraryList() {
 
   el.querySelectorAll(".lib-delete").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm("Diese gespeicherte Ansage wirklich löschen?")) return;
+      if (!await stackDialog.confirm("Diese gespeicherte Ansage in den Papierkorb legen? Sie lässt sich 30 Tage lang über „Papierkorb (Ansagen)“ wiederherstellen.")) return;
       await fetch(`/api/library/${btn.dataset.id}`, { method: "DELETE" });
       await reloadLibrary();
       await reloadTags();
+      await reloadLibraryTrash();
     });
   });
 

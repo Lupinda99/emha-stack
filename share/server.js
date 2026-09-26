@@ -312,6 +312,24 @@ function hasGrant(req, entry) {
   const grant = grants.get(g);
   return !!grant && grant.shareId === entry.id && grant.expiresAt > Date.now();
 }
+// A7-Audit (Speicherleck + stehengebliebene Freigabe): grants wurde nie aufgeraeumt. Ein Sweep
+// entfernt abgelaufene Eintraege stuendlich; revokeGrantsFor() entfernt gezielt alle Grants einer
+// Freigabe, wenn ihr Passwort sich aendert oder sie gesperrt wird — sonst bliebe ein Cookie, das
+// das ALTE Passwort belegt, bis zu 6 Stunden lang gueltig.
+function revokeGrantsFor(shareId) {
+  for (const [token, g] of grants) {
+    if (g.shareId === shareId) grants.delete(token);
+  }
+}
+const grantsSweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [token, g] of grants) {
+    if (g.expiresAt <= now) grants.delete(token);
+  }
+}, 60 * 60e3);
+// Review: darf einen Testlauf, der server.js requirt, nicht am Beenden hindern (gleiches Muster
+// wie der Temp-Sweep in convert/speak).
+if (typeof grantsSweepTimer.unref === "function") grantsSweepTimer.unref();
 
 // --- Rate-Limits fuer oeffentliche Pfade --------------------------------------------------------
 const publicGetLimiter = createRateLimiter({ windowMs: 60e3, max: 90 });
@@ -655,7 +673,11 @@ app.patch("/api/shares/:id", async (req, res) => {
       }
       entry.expiresAt = Math.max(entry.expiresAt, Date.now()) + hours * 3600e3;
     }
-    if (typeof b.disabled === "boolean") entry.disabled = b.disabled;
+    if (typeof b.disabled === "boolean") {
+      entry.disabled = b.disabled;
+      // Gesperrt: ein noch gueltiges Freigabe-Cookie darf die Sperre nicht umgehen (A7-Audit).
+      if (b.disabled) revokeGrantsFor(entry.id);
+    }
     if (typeof b.title === "string") entry.title = sanitizeFilename(b.title) || entry.title;
     if (typeof b.message === "string") entry.message = b.message.slice(0, 2000);
     if (typeof b.notifyOnDownload === "boolean") entry.notifyOnDownload = notifier.enabled && b.notifyOnDownload;
@@ -690,9 +712,14 @@ app.patch("/api/shares/:id", async (req, res) => {
       delete entry.passwordHash;
       delete entry.passwordSalt;
       entry.passwordAttempts = 0;
+      revokeGrantsFor(entry.id);
     } else if (typeof b.password === "string" && b.password) {
+      // Ein bestehendes Freigabe-Cookie bewies bisher nur "kannte irgendwann mal EIN gueltiges
+      // Passwort" — nach einem Passwortwechsel muss es das NEUE beweisen, sonst bliebe der Zugang
+      // mit dem alten Passwort bis zu 6 Stunden offen (A7-Audit).
       Object.assign(entry, hashPassword(b.password));
       entry.passwordAttempts = 0;
+      revokeGrantsFor(entry.id);
     }
     res.json(toApiShare(req, entry));
   });
@@ -873,38 +900,87 @@ app.post("/d/:token/unlock", rateLimit(publicWriteLimiter), async (req, res) => 
   res.redirect(303, `/d/${entry.token}`);
 });
 
-// Zaehler auf dem frischen Index hochsetzen (nicht auf der Kopie, die guardDownload geladen hat);
-// die Benachrichtigung geht erst raus, wenn der Stand geschrieben ist.
-async function registerDownloadEvent(shareId, fileIds) {
+// A7-Audit (TOCTOU): guardDownload() las bisher eine Kopie des Index und prüfte maxDownloads
+// darauf; die eigentliche Erhöhung passierte erst später in einem EIGENEN store.mutate(). Zwei
+// gleichzeitige Anfragen auf einen Einmal-Download konnten beide die (noch alte) Kopie sehen und
+// beide durchkommen. reserveDownload() macht Prüfung UND Erhöhung jetzt in EINEM store.mutate-
+// Schritt — dieselbe Warteschlange serialisiert das wie jede andere Änderung, ein zweiter Aufruf
+// sieht garantiert den schon erhöhten Stand. `selectFileIds(target)` läuft ebenfalls innerhalb
+// des mutate-Schritts (braucht z. B. beim ZIP-Download die Dateiliste des frisch geladenen
+// Eintrags). Bei Erfolg sendet die Funktion NICHTS; bei Ablehnung (nicht gefunden/kein Zugriff/
+// Limit erreicht) schreibt sie die passende Antwort selbst und gibt null zurück.
+async function reserveDownload(req, res, selectFileIds) {
+  let outcome = null;
+  let reservedFileIds = null;
   const entry = await store.mutate((items) => {
-    const target = items.find((s) => s.id === shareId);
-    if (!target) return store.UNCHANGED;
+    const target = shareByToken(items, req.params.token);
+    if (!target || target.kind !== "send" || !isPubliclyServable(target)) {
+      outcome = { status: 404 };
+      return store.UNCHANGED;
+    }
+    if (!hasGrant(req, target)) {
+      outcome = { status: 401, reason: "Bitte zuerst das Passwort eingeben." };
+      return store.UNCHANGED;
+    }
+    if (target.maxDownloads && target.downloadCount >= target.maxDownloads) {
+      outcome = { status: 410, reason: "Diese Freigabe hat ihr Download-Limit erreicht." };
+      return store.UNCHANGED;
+    }
+    reservedFileIds = typeof selectFileIds === "function" ? selectFileIds(target) : selectFileIds;
     target.downloadCount += 1;
     target.lastDownloadAt = Date.now();
     for (const f of target.files) {
-      if (fileIds.includes(f.id)) {
+      if (reservedFileIds.includes(f.id)) {
         f.downloadCount += 1;
         f.lastDownloadAt = Date.now();
       }
     }
     return target;
   });
-  if (entry && entry.notifyOnDownload) {
-    notifyCreator(entry, {
-      subject: `Freigabe „${entry.title}“ wurde heruntergeladen`,
-      text: `Deine Freigabe „${entry.title}“ wurde soeben heruntergeladen.`,
-      dedupeKey: `share.activity:${entry.id}:download:${Math.floor(Date.now() / ACTIVITY_BUCKET_MS)}`,
-    });
+  if (!outcome && entry) {
+    if (entry.notifyOnDownload) {
+      notifyCreator(entry, {
+        subject: `Freigabe „${entry.title}“ wurde heruntergeladen`,
+        text: `Deine Freigabe „${entry.title}“ wurde soeben heruntergeladen.`,
+        dedupeKey: `share.activity:${entry.id}:download:${Math.floor(Date.now() / ACTIVITY_BUCKET_MS)}`,
+      });
+    }
+    return { entry, fileIds: reservedFileIds };
   }
+  if (!outcome || outcome.status === 404) res.status(404).send(render.invalidPage({}));
+  else res.status(outcome.status).send(render.invalidPage({ reason: outcome.reason }));
+  return null;
 }
 
-// Once the download cap is used up, the share is already permanently inaccessible (guardDownload
+// Macht eine Reservierung rückgängig. Zwei Aufrufer:
+// 1. Die Datei ist nach der Reservierung gar nicht mehr auffindbar (nichts wurde je gesendet).
+// 2. Der Client trennt die Verbindung, BEVOR auch nur ein Byte der Antwort das Netz verlassen hat
+//    (res.headersSent noch false beim "close"-Event der beiden Download-Routen).
+// Sobald mit dem eigentlichen Senden begonnen wurde, bleibt die Reservierung stehen, auch wenn
+// der Transfer danach abbricht (Review MITTEL, A7-Nachbesserung): sonst liesse sich ein
+// Einmal-Download beliebig oft bis knapp vor Ende laden und dann absichtlich trennen, um ihn
+// erneut zu "verbrauchen" — das war der ursprüngliche Fix (Zähler stieg vor dem Senden) zu grob.
+function releaseReservation(shareId, fileIds) {
+  return store.mutate((items) => {
+    const target = items.find((s) => s.id === shareId);
+    if (!target) return store.UNCHANGED;
+    target.downloadCount = Math.max(0, target.downloadCount - 1);
+    for (const f of target.files) {
+      if (fileIds.includes(f.id)) f.downloadCount = Math.max(0, f.downloadCount - 1);
+    }
+    return target;
+  });
+}
+
+// Once the download cap is used up, the share is already permanently inaccessible (reserveDownload
 // and the preview route both check downloadCount >= maxDownloads) — free the disk space now rather
 // than waiting for the 30-day stale-expired sweep. Metadata (title, counts, timestamps) stays so
 // staff still see it happened; only the bytes are gone. MUST run only after the response that hit
-// the limit has actually finished sending — deleting the file any earlier (e.g. right inside
-// registerDownloadEvent, before res.download()/the zip stream has read it) races the download
-// itself and can turn the one download the limit was supposed to allow into a 404.
+// the limit has actually finished sending ("finish", not just "close") — deleting the file any
+// earlier (e.g. right after reserveDownload(), before res.download()/the zip stream has read it)
+// races the download itself and can turn the one download the limit was supposed to allow into a
+// 404. If the transfer is aborted instead, releaseReservation() runs (see the two routes below),
+// never this function — an aborted download must not free the disk space either.
 function cleanupIfLimitReached(shareId) {
   const items = store.loadIndex();
   const entry = items.find((s) => s.id === shareId);
@@ -930,13 +1006,26 @@ function guardDownload(req, res) {
 }
 
 app.get("/d/:token/files/:fileId", rateLimit(publicGetLimiter), async (req, res) => {
-  const entry = guardDownload(req, res);
-  if (!entry) return;
+  const reservation = await reserveDownload(req, res, [req.params.fileId]);
+  if (!reservation) return; // reserveDownload hat die Antwort schon gesendet
+  const { entry, fileIds } = reservation;
   const file = entry.files.find((f) => f.id === req.params.fileId);
   const filePath = file && path.join(FILES_DIR, file.storedName);
-  if (!file || !fs.existsSync(filePath)) return res.status(410).send(render.invalidPage({}));
-  await registerDownloadEvent(entry.id, [file.id]);
+  if (!file || !fs.existsSync(filePath)) {
+    await releaseReservation(entry.id, fileIds); // Reservierung war für nichts — Datei ist schon weg
+    return res.status(410).send(render.invalidPage({}));
+  }
   res.on("finish", () => cleanupIfLimitReached(entry.id));
+  // Review (MITTEL): "Freigabe bei Abbruch" galt bisher fuer JEDEN Abbruch, auch kurz vor dem
+  // Ende — ein Einmal-Link liesse sich damit beliebig oft bis knapp vor Schluss laden und dann
+  // absichtlich trennen, um ihn erneut zu "verbrauchen". Jetzt zaehlt die Uebertragung als
+  // begonnen und damit verbraucht, sobald der erste Byte (bzw. die Kopfzeilen) das Netz verlassen
+  // hat: res.headersSent wird erst beim ersten res.write() wahr, nicht beim reinen res.set()
+  // vorher — ein Abbruch DAVOR (Client trennt, bevor überhaupt etwas gesendet wurde) gibt die
+  // Reservierung weiterhin zurück, ein Abbruch DANACH nicht mehr.
+  res.on("close", () => {
+    if (!res.headersSent) releaseReservation(entry.id, fileIds).catch((err) => console.error("share: releaseReservation fehlgeschlagen", err));
+  });
   res.set("X-Content-Type-Options", "nosniff");
   res.download(filePath, file.filename);
 });
@@ -951,8 +1040,9 @@ app.post("/d/:token/file", rateLimit(publicGetLimiter), (req, res) => {
 });
 
 app.get("/d/:token/zip", rateLimit(publicGetLimiter), async (req, res) => {
-  const entry = guardDownload(req, res);
-  if (!entry) return;
+  const reservation = await reserveDownload(req, res, (target) => target.files.map((f) => f.id));
+  if (!reservation) return; // reserveDownload hat die Antwort schon gesendet
+  const { entry, fileIds } = reservation;
   // res.attachment kodiert den Namen nach RFC 6266 (ASCII-Ersatz + filename*=UTF-8): ein Titel
   // mit „…“ oder € liess res.set() vorher mit ERR_INVALID_CHAR scheitern — der ZIP-Download
   // endete dann als 500.
@@ -973,8 +1063,12 @@ app.get("/d/:token/zip", rateLimit(publicGetLimiter), async (req, res) => {
     archive.file(p, { name });
   }
   res.on("finish", () => cleanupIfLimitReached(entry.id));
+  // Siehe /d/:token/files/:fileId oben (Review MITTEL): nur ein Abbruch VOR dem ersten
+  // gesendeten Byte gibt die Reservierung zurück, keiner mehr danach.
+  res.on("close", () => {
+    if (!res.headersSent) releaseReservation(entry.id, fileIds).catch((err) => console.error("share: releaseReservation fehlgeschlagen", err));
+  });
   archive.finalize();
-  await registerDownloadEvent(entry.id, entry.files.map((f) => f.id));
 });
 
 app.get("/d/:token/preview/:fileId", rateLimit(publicGetLimiter), (req, res) => {

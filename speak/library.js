@@ -26,9 +26,13 @@ function createCustomer(db, name) {
 function listCustomers(db, { includeInactive = false } = {}) {
   return db
     .prepare(
+      // Review-Nachbesserung (NIEDRIG): itemCount zaehlte bisher auch getrashte Ansagen mit
+      // (deleted_at IS NULL fehlte) und liess einen getrashten Head weiterhin als "Kopf" gelten,
+      // wodurch die Version davor (die eigentlich sichtbar sein sollte) doppelt gezaehlt wurde.
+      // Gleiche Logik wie listLibrary().
       `SELECT c.id, c.name, c.created_at, c.central_id AS centralId, c.number, c.active,
-              (SELECT COUNT(*) FROM library l WHERE l.customer_id = c.id
-                 AND l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)) AS itemCount
+              (SELECT COUNT(*) FROM library l WHERE l.customer_id = c.id AND l.deleted_at IS NULL
+                 AND l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL AND deleted_at IS NULL)) AS itemCount
        FROM customers c ${includeInactive ? "" : "WHERE c.active = 1"} ORDER BY c.name COLLATE NOCASE`
     )
     .all();
@@ -52,6 +56,11 @@ const VISIBLE_CUSTOMER_SQL = "(c.id IS NULL OR c.active = 1)";
 // im Papierkorb ist: eigene 404-Meldung statt der generischen "Nicht gefunden", weil der
 // Datensatz existiert, nur ausgeblendet ist — Wiederherstellen passiert im Kundenstamm.
 const CUSTOMER_TRASHED_MESSAGE = "Kunde im Papierkorb";
+// A7-Audit (Papierkorb für einzelne Einträge, nicht nur für Kunden-Ordner): eigene Meldung, damit
+// die Oberfläche unterscheiden kann, WESHALB ein Eintrag nicht mehr da ist.
+const ITEM_TRASHED_MESSAGE = "Eintrag im Papierkorb";
+// Gleiche Frist wie beim Kunden-Ordner selbst (30 Tage) — eine Zahl für beide Papierkörbe.
+const LIBRARY_TRASH_DAYS = 30;
 
 function isCustomerActive(db, customerId) {
   if (!customerId) return true; // kein Kunde zugeordnet -> nie betroffen
@@ -59,12 +68,14 @@ function isCustomerActive(db, customerId) {
   return !!row && !!row.active;
 }
 
-// Liefert { item, trashed }: item ist null, wenn der Datensatz gar nicht existiert ODER sein
-// Kunde im Papierkorb ist (trashed unterscheidet die beiden Fälle für die passende Fehlermeldung).
+// Liefert { item, trashed, reason }: item ist null, wenn der Datensatz gar nicht existiert, er
+// selbst im Papierkorb ist (reason "item") ODER sein Kunde im Papierkorb ist (reason "customer") —
+// reason waehlt die passende Fehlermeldung am Aufrufer.
 function visibleLibraryItem(db, id) {
   const item = getLibraryItem(db, id);
   if (!item) return { item: null, trashed: false };
-  if (!isCustomerActive(db, item.customer_id)) return { item: null, trashed: true };
+  if (item.deleted_at) return { item: null, trashed: true, reason: "item" };
+  if (!isCustomerActive(db, item.customer_id)) return { item: null, trashed: true, reason: "customer" };
   return { item, trashed: false };
 }
 
@@ -76,9 +87,14 @@ function visibleLibraryItem(db, id) {
 function listLibrary(db, filters = {}) {
   const rows = db
     .prepare(
+      // Die Head-Erkennung ("worauf zeigt keine andere, noch lebende Zeile per parent_id")
+      // schließt trashte Zeilen aus dem Verweis-Kreis aus: wird die neueste Version in den
+      // Papierkorb gelegt, taucht die Version davor automatisch wieder als Head auf — genau wie
+      // vor dem Papierkorb beim harten Löschen, nur jetzt umkehrbar.
       `SELECT l.*, c.name AS customerName, c.active AS customerActive, c.central_id AS customerCentralId
        FROM library l LEFT JOIN customers c ON c.id = l.customer_id
-       WHERE l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL)
+       WHERE l.deleted_at IS NULL
+         AND l.id NOT IN (SELECT parent_id FROM library WHERE parent_id IS NOT NULL AND deleted_at IS NULL)
          AND ${VISIBLE_CUSTOMER_SQL}
        ORDER BY l.created_at DESC`
     )
@@ -167,9 +183,68 @@ function insertLibraryItem(db, entry) {
   return parseRow(row);
 }
 
+// Harter Löschvorgang — nur für den internen Rückbau eines fehlgeschlagenen zweisprachigen Sets
+// (server.js, bilingual-set-Rollback), NIE als Reaktion auf einen Nutzer-Klick. Der Nutzerpfad ist
+// trashLibraryItem() (Papierkorb).
 function deleteLibraryItem(db, id) {
   const info = db.prepare("DELETE FROM library WHERE id = ?").run(id);
   return info.changes > 0;
+}
+
+// --- Papierkorb für einzelne Einträge (A7-Audit: server.js:878-885 löschte bisher hart, ohne
+// Papierkorb und ohne Protokoll) ---
+
+function trashLibraryItem(db, id) {
+  const info = db.prepare("UPDATE library SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").run(new Date().toISOString(), id);
+  return info.changes > 0;
+}
+
+function listTrash(db) {
+  return db
+    .prepare(
+      `SELECT l.*, c.name AS customerName FROM library l LEFT JOIN customers c ON c.id = l.customer_id
+       WHERE l.deleted_at IS NOT NULL AND ${VISIBLE_CUSTOMER_SQL}
+       ORDER BY l.deleted_at DESC`
+    )
+    .all()
+    .map(parseRow);
+}
+
+// Direkter, papierkorb-bewusster Nachschlag für restore/purge — visibleLibraryItem() liefert für
+// einen bereits getrashten Eintrag bewusst null (er ist ja "nicht sichtbar"), hier wird er
+// gebraucht.
+function getTrashedItem(db, id) {
+  const item = getLibraryItem(db, id);
+  return item && item.deleted_at ? item : null;
+}
+
+function restoreLibraryItem(db, id) {
+  const info = db.prepare("UPDATE library SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL").run(id);
+  return info.changes > 0;
+}
+
+// Sofortiges, endgültiges Löschen aus dem Papierkorb (Nutzer-Aktion "endgültig löschen"). Gibt
+// zurück, ob eine Zeile getroffen wurde — server.js löscht die WAV-Datei nur dann.
+function purgeLibraryItem(db, id) {
+  const info = db.prepare("DELETE FROM library WHERE id = ? AND deleted_at IS NOT NULL").run(id);
+  return info.changes > 0;
+}
+
+// Periodischer Sweep (server.js): alle Einträge, deren Papierkorb-Frist abgelaufen ist, endgültig
+// entfernen. Gibt die IDs zurück, damit der Aufrufer auch ihre WAV-Dateien löschen kann — die
+// Datei-Löschung selbst passiert bewusst NICHT hier (library.js kennt keine Pfade).
+function purgeExpiredLibraryItems(db, days = LIBRARY_TRASH_DAYS) {
+  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  const rows = db.prepare("SELECT id FROM library WHERE deleted_at IS NOT NULL AND deleted_at < ?").all(cutoff);
+  const ids = rows.map((r) => r.id);
+  if (ids.length) {
+    const stmt = db.prepare("DELETE FROM library WHERE id = ?");
+    const purgeAll = db.transaction((list) => {
+      for (const id of list) stmt.run(id);
+    });
+    purgeAll(ids);
+  }
+  return ids;
 }
 
 // Alle Dateien eines zweisprachigen Sets (getrennter Modus) — für den gemeinsamen ZIP-Download.
@@ -180,7 +255,7 @@ function listBySetId(db, setId) {
     .prepare(
       `SELECT l.*, c.name AS customerName, c.active AS customerActive
        FROM library l LEFT JOIN customers c ON c.id = l.customer_id
-       WHERE l.set_id = ? AND ${VISIBLE_CUSTOMER_SQL} ORDER BY l.language`
+       WHERE l.set_id = ? AND l.deleted_at IS NULL AND ${VISIBLE_CUSTOMER_SQL} ORDER BY l.language`
     )
     .all(setId)
     .map(parseRow);
@@ -189,7 +264,7 @@ function listBySetId(db, setId) {
 
 function distinctTags(db) {
   const rows = db
-    .prepare(`SELECT l.tags FROM library l LEFT JOIN customers c ON c.id = l.customer_id WHERE ${VISIBLE_CUSTOMER_SQL}`)
+    .prepare(`SELECT l.tags FROM library l LEFT JOIN customers c ON c.id = l.customer_id WHERE l.deleted_at IS NULL AND ${VISIBLE_CUSTOMER_SQL}`)
     .all();
   const set = new Set();
   for (const r of rows) {
@@ -216,4 +291,12 @@ module.exports = {
   isCustomerActive,
   visibleLibraryItem,
   CUSTOMER_TRASHED_MESSAGE,
+  ITEM_TRASHED_MESSAGE,
+  LIBRARY_TRASH_DAYS,
+  trashLibraryItem,
+  listTrash,
+  getTrashedItem,
+  restoreLibraryItem,
+  purgeLibraryItem,
+  purgeExpiredLibraryItems,
 };

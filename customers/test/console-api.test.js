@@ -175,6 +175,35 @@ test("mine=1 filtert über den ANMELDENAMEN, nicht über den Anzeigenamen", asyn
   assert.ok(!r.data.items.some((i) => i.id === "tickets:43"), "ein Eintrag mit nur Anzeigenamen wird nicht geraten");
 });
 
+// A7-Audit (dashboard/app.js:297-300): das Dashboard fragte bisher "alles" und "meine Arbeit" mit
+// zwei kompletten Anfragen pro Tab und Minute ab. includeMine liefert beides aus einem einzigen
+// Aufruf zurück — der Fan-out an die Module läuft dadurch nur noch einmal statt zweimal.
+test("includeMine=1 liefert 'alles' und 'meine Arbeit' aus einem einzigen Aufruf zurück", async () => {
+  const r = await call("GET", "/api/console/attention?includeMine=1", { headers: CONSOLE });
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray(r.data.items), "items bleibt die volle Liste");
+  assert.ok(r.data.items.some((i) => i.id === "tickets:43"), "includeMine filtert 'items' NICHT — anders als mine=1");
+  assert.ok(Array.isArray(r.data.mine));
+  assert.ok(r.data.mine.every((i) => i.owner === "a.schmidt"));
+  assert.ok(r.data.mine.some((i) => i.id === "tickets:42"));
+  assert.ok(!r.data.mine.some((i) => i.id === "tickets:43"));
+
+  // Ganz ohne Identität (kein Anmeldename, keine E-Mail — theoretisch, falls Caddy beides einmal
+  // nicht setzt) gibt es kein "mine" im Vertrag, statt eine leere, aber "verfügbare" Liste zu
+  // zeigen. authUser() faellt sonst auf die E-Mail zurueck (siehe server.js:70).
+  const ohneIdentitaet = { ...CONSOLE, "X-Authentik-Username": "", "X-Authentik-Email": "" };
+  const leer = await call("GET", "/api/console/attention?includeMine=1", { headers: ohneIdentitaet });
+  assert.equal(leer.data.mine, undefined);
+});
+
+test("includeMine=1 fächert nur einmal auf, nicht zweimal wie vorher mine=1 als zweite Anfrage", async () => {
+  const mitGruppen = { ...CONSOLE, "X-Authentik-Groups": "admins|tool-zzz-includemine", "X-Authentik-Username": "z.includemine" };
+  const ticketRufe = () => asked.filter((u) => u.includes("//tickets:") && u.includes("/attention")).length;
+  asked.length = 0;
+  await call("GET", "/api/console/attention?includeMine=1", { headers: mitGruppen });
+  assert.equal(ticketRufe(), 1, "ein Aufruf mit includeMine loest genau einen Fan-out aus, nicht zwei");
+});
+
 test("Der Fan-out-Cache trennt nach Gruppen, weil der Aufrufer-Kontext mitgeschickt wird", async () => {
   const mitGruppen = (g) => ({ ...CONSOLE, "X-Authentik-Groups": g, "X-Authentik-Username": "c.cache" });
   const ticketRufe = () => asked.filter((u) => u.includes("//tickets:") && u.includes("/attention")).length;

@@ -4,7 +4,7 @@ const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { isValidSlug, loadRegistry, getEntry, saveRegistry } = require('./registry');
+const { isValidSlug, loadRegistry, getEntry, withRegistry, cleanupStaleTmp } = require('./registry');
 const { hashPassword } = require('./auth');
 const { normalizeHost, isValidDomainHost, isOwnDomain, counterpartHost, domainOwner } = require('./domain');
 const { createDnsVerifier } = require('./dns-verify');
@@ -45,8 +45,27 @@ function headerUtf8(req, name) {
   return val ? Buffer.from(val, 'latin1').toString('utf8') : '';
 }
 
+// Wirft eine Route innerhalb von withRegistry() einen Fehler mit .status (z. B. "Kunde nicht
+// gefunden" -> 404, "Slug vergeben" -> 409), landet sie hier als klare Antwort. loadRegistry()
+// wirft bei einer kaputten Registry ebenfalls mit .status (503) -- derselbe Pfad greift dann
+// automatisch mit. Alles andere (Tippfehler, kaputte Erwartung) geht an die zentrale
+// Fehlerbehandlung am Dateiende.
+function fail(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+function respondRegistryError(res, next, err) {
+  if (Number.isInteger(err.status)) return res.status(err.status).json({ error: err.message });
+  return next(err);
+}
+
 function createApp(opts = {}) {
   const DATA_DIR = opts.dataDir || process.env.DATA_DIR || '/data/sites';
+  // Review-Nachbesserung (MITTEL): eine ".tmp-<pid>-<ts>"-Datei von einem Absturz mitten in
+  // saveRegistry() (zwischen Schreiben und rename) blockiert sonst dauerhaft Platz. Einmal beim
+  // Start, nicht bei jedem Zugriff.
+  cleanupStaleTmp(DATA_DIR);
   const DOMAIN = opts.domain || process.env.DOMAIN || 'localhost';
   const SITE_SUFFIX = opts.siteSuffix || process.env.SITE_DOMAIN_SUFFIX || `.sites.${DOMAIN}`;
   const INTERNAL_SECRET = opts.internalSecret ?? (process.env.INTERNAL_SECRET || '');
@@ -111,8 +130,13 @@ function createApp(opts = {}) {
     };
   }
 
-  app.get('/api/clients', (req, res) => {
-    const registry = loadRegistry(DATA_DIR);
+  app.get('/api/clients', (req, res, next) => {
+    let registry;
+    try {
+      registry = loadRegistry(DATA_DIR);
+    } catch (err) {
+      return respondRegistryError(res, next, err);
+    }
     const list = Object.keys(registry)
       .filter((slug) => getEntry(registry, slug))
       .map((slug) => toApiClient(slug, registry[slug]))
@@ -122,7 +146,7 @@ function createApp(opts = {}) {
 
   // Validierung als eigener, ablehnender Schritt vor dem Anlegen -- nicht in eine best-effort-
   // Funktion verwoben, die einen ungueltigen Wert nur protokolliert und trotzdem weiterspeichert.
-  app.post('/api/clients', (req, res) => {
+  app.post('/api/clients', async (req, res, next) => {
     const { slug, label, password } = req.body || {};
     if (!isValidSlug(slug)) {
       return res.status(400).json({ error: SLUG_ERROR });
@@ -133,53 +157,68 @@ function createApp(opts = {}) {
     if (password !== undefined && password !== '' && !validatePassword(password)) {
       return res.status(400).json({ error: PASSWORD_ERROR });
     }
-    const registry = loadRegistry(DATA_DIR);
-    if (Object.hasOwn(registry, slug)) {
-      return res.status(409).json({ error: 'Dieser Slug ist bereits vergeben.' });
+    try {
+      const entry = await withRegistry(DATA_DIR, (registry) => {
+        // Die Pruefung "schon vergeben" laeuft auf der FRISCH geladenen Registry innerhalb der
+        // Sperre -- sonst koennten zwei gleichzeitige Anfragen fuer denselben Slug beide die
+        // Pruefung bestehen (A7-Audit: Sperre gegen parallele Schreiber).
+        if (Object.hasOwn(registry, slug)) throw fail(409, 'Dieser Slug ist bereits vergeben.');
+        const e = {
+          label: label.trim(),
+          createdAt: new Date().toISOString(),
+          passwordHash: password ? hashPassword(password) : null,
+        };
+        fs.mkdirSync(path.join(DATA_DIR, slug), { recursive: true });
+        registry[slug] = e;
+        return e;
+      });
+      res.status(201).json(toApiClient(slug, entry));
+    } catch (err) {
+      respondRegistryError(res, next, err);
     }
-    const entry = {
-      label: label.trim(),
-      createdAt: new Date().toISOString(),
-      passwordHash: password ? hashPassword(password) : null,
-    };
-    fs.mkdirSync(path.join(DATA_DIR, slug), { recursive: true });
-    registry[slug] = entry;
-    saveRegistry(DATA_DIR, registry);
-    res.status(201).json(toApiClient(slug, entry));
   });
 
   // Slug-Pruefung auch hier als eigener Schritt VOR dem Registry-Zugriff: `__proto__` oder
   // `constructor` als :slug duerfen nie bis zu registry[slug] kommen (Audit 2026-09-21, N5).
-  app.patch('/api/clients/:slug', (req, res) => {
+  app.patch('/api/clients/:slug', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    const entry = getEntry(registry, slug);
-    if (!entry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
-
     const body = req.body || {};
     if (!('password' in body)) {
       return res.status(400).json({ error: 'Ungueltige Anfrage.' });
     }
     const { password } = body;
-    if (password === null || password === '') {
-      entry.passwordHash = null;
-    } else if (validatePassword(password)) {
-      entry.passwordHash = hashPassword(password);
-    } else {
+    if (!(password === null || password === '') && password !== undefined && !validatePassword(password)) {
       return res.status(400).json({ error: PASSWORD_ERROR });
     }
-    saveRegistry(DATA_DIR, registry);
-    res.json(toApiClient(slug, entry));
+    try {
+      const entry = await withRegistry(DATA_DIR, (registry) => {
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        if (password === null || password === '') {
+          e.passwordHash = null;
+        } else {
+          e.passwordHash = hashPassword(password);
+        }
+        return e;
+      });
+      res.json(toApiClient(slug, entry));
+    } catch (err) {
+      respondRegistryError(res, next, err);
+    }
   });
 
-  app.delete('/api/clients/:slug', (req, res) => {
+  app.delete('/api/clients/:slug', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    if (!getEntry(registry, slug)) return res.status(404).json({ error: 'Unbekannter Kunde.' });
-    delete registry[slug];
-    saveRegistry(DATA_DIR, registry);
+    try {
+      await withRegistry(DATA_DIR, (registry) => {
+        if (!getEntry(registry, slug)) throw fail(404, 'Unbekannter Kunde.');
+        delete registry[slug];
+      });
+    } catch (err) {
+      return respondRegistryError(res, next, err);
+    }
     // slug ist durch isValidSlug auf [a-z0-9][a-z0-9-]{1,62} geprueft -- kein Pfad-Traversal
     // ueber diesen Join moeglich.
     fs.rmSync(path.join(DATA_DIR, slug), { recursive: true, force: true });
@@ -191,21 +230,15 @@ function createApp(opts = {}) {
   // Domain/Subdomain ausgeschlossen, nicht anderswo vergeben. Jede Aenderung setzt die Pruef-Marken
   // zurueck -- "aktiv" wird eine Domain erst wieder nach einer erneuten, erfolgreichen DNS-Pruefung
   // (derselbe Grundsatz wie bei einem geaenderten Mailserver in settings/lib/validate.js).
-  app.post('/api/clients/:slug/domain', (req, res) => {
+  app.post('/api/clients/:slug/domain', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    const entry = getEntry(registry, slug);
-    if (!entry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
 
     const host = normalizeHost(req.body && req.body.host);
     if (!isValidDomainHost(host)) return res.status(400).json({ error: DOMAIN_ERROR });
     if (isOwnDomain(host, DOMAIN)) {
       return res.status(400).json({ error: 'Das ist die eigene Basisdomain (oder eine Unterdomain davon) -- dafür gibt es schon eigene Adressen.' });
     }
-    const owner = domainOwner(registry, host, slug);
-    if (owner) return res.status(409).json({ error: 'Diese Domain ist bereits bei einem anderen Kunden hinterlegt.' });
-
     const withRedirect = req.body && req.body.withRedirect === true;
     let redirectHost = null;
     if (withRedirect) {
@@ -213,60 +246,107 @@ function createApp(opts = {}) {
       if (!isValidDomainHost(redirectHost) || isOwnDomain(redirectHost, DOMAIN)) {
         return res.status(400).json({ error: DOMAIN_ERROR });
       }
-      const redirectOwner = domainOwner(registry, redirectHost, slug);
-      if (redirectOwner) return res.status(409).json({ error: 'Die Gegenstück-Domain (www/Apex) ist bereits bei einem anderen Kunden hinterlegt.' });
     }
 
-    entry.customDomain = {
-      host,
-      hostVerified: false,
-      hostVerifiedAt: null,
-      redirectHost,
-      redirectVerified: false,
-      redirectVerifiedAt: null,
-      createdAt: new Date().toISOString(),
-    };
-    saveRegistry(DATA_DIR, registry);
-    res.status(201).json(toApiClient(slug, entry));
+    try {
+      const entry = await withRegistry(DATA_DIR, (registry) => {
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        // "bereits vergeben" auf dem frisch geladenen Stand pruefen -- sonst koennten zwei
+        // gleichzeitige Anfragen dieselbe Domain fuer zwei Kunden eintragen.
+        const owner = domainOwner(registry, host, slug);
+        if (owner) throw fail(409, 'Diese Domain ist bereits bei einem anderen Kunden hinterlegt.');
+        if (withRedirect) {
+          const redirectOwner = domainOwner(registry, redirectHost, slug);
+          if (redirectOwner) throw fail(409, 'Die Gegenstück-Domain (www/Apex) ist bereits bei einem anderen Kunden hinterlegt.');
+        }
+        e.customDomain = {
+          host,
+          hostVerified: false,
+          hostVerifiedAt: null,
+          redirectHost,
+          redirectVerified: false,
+          redirectVerifiedAt: null,
+          createdAt: new Date().toISOString(),
+        };
+        return e;
+      });
+      res.status(201).json(toApiClient(slug, entry));
+    } catch (err) {
+      respondRegistryError(res, next, err);
+    }
   });
 
-  app.delete('/api/clients/:slug/domain', (req, res) => {
+  app.delete('/api/clients/:slug/domain', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    const entry = getEntry(registry, slug);
-    if (!entry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
-    entry.customDomain = null;
-    saveRegistry(DATA_DIR, registry);
-    res.json(toApiClient(slug, entry));
+    try {
+      const entry = await withRegistry(DATA_DIR, (registry) => {
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        e.customDomain = null;
+        return e;
+      });
+      res.json(toApiClient(slug, entry));
+    } catch (err) {
+      respondRegistryError(res, next, err);
+    }
   });
 
   // DNS-Pruefung per Knopf: prueft CNAME (Regelfall fuer eine www-Subdomain) bzw. A-Eintrag auf die
   // aktuelle Server-IP (Regelfall fuer eine Apex-Domain, die kein CNAME erlaubt) -- fuer host UND,
   // falls hinterlegt, redirectHost unabhaengig voneinander. Erst danach gilt die jeweilige Domain
   // im Ask-Endpunkt/Routing als vorhanden (sites/lib/registry.js `findCustomDomain`).
-  app.post('/api/clients/:slug/domain/verify', async (req, res) => {
+  app.post('/api/clients/:slug/domain/verify', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    const entry = getEntry(registry, slug);
-    if (!entry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
-    const cd = entry.customDomain;
-    if (!cd || !cd.host) return res.status(400).json({ error: 'Keine Domain hinterlegt.' });
+
+    // Nur lesen, um die DNS-Abfrage ueberhaupt starten zu koennen -- dieser Stand wird NICHT
+    // zurueckgeschrieben. Die eigentliche DNS-Pruefung dauert Sekunden; wuerde man die Registry
+    // schon jetzt fuer den spaeteren Schreibvorgang festhalten, wuerde eine waehrenddessen
+    // erfolgte Aenderung (Domain geaendert/entfernt, Kunde geloescht) beim Zurueckschreiben
+    // stillschweigend ueberschrieben (A7-Audit TOCTOU, app.js:251-269).
+    let snapshotEntry;
+    try {
+      snapshotEntry = getEntry(loadRegistry(DATA_DIR), slug);
+    } catch (err) {
+      return respondRegistryError(res, next, err);
+    }
+    if (!snapshotEntry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
+    const cd0 = snapshotEntry.customDomain;
+    if (!cd0 || !cd0.host) return res.status(400).json({ error: 'Keine Domain hinterlegt.' });
 
     const target = `${slug}${SITE_SUFFIX}`;
     const now = new Date().toISOString();
-    const hostResult = await dnsVerifier.verifyHost(cd.host, target, DOMAIN);
-    cd.hostVerified = hostResult.ok;
-    cd.hostVerifiedAt = hostResult.ok ? now : cd.hostVerifiedAt;
-
+    const hostResult = await dnsVerifier.verifyHost(cd0.host, target, DOMAIN);
     let redirectResult = null;
-    if (cd.redirectHost) {
-      redirectResult = await dnsVerifier.verifyHost(cd.redirectHost, target, DOMAIN);
-      cd.redirectVerified = redirectResult.ok;
-      cd.redirectVerifiedAt = redirectResult.ok ? now : cd.redirectVerifiedAt;
+    if (cd0.redirectHost) {
+      redirectResult = await dnsVerifier.verifyHost(cd0.redirectHost, target, DOMAIN);
     }
-    saveRegistry(DATA_DIR, registry);
+
+    // Erst JETZT, nach dem Warten, frisch laden und gezielt genau diese Domain aktualisieren --
+    // nie den vor dem Warten geladenen Stand zurückschreiben.
+    let entry;
+    try {
+      entry = await withRegistry(DATA_DIR, (registry) => {
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        const cd = e.customDomain;
+        if (!cd || !cd.host) throw fail(400, 'Keine Domain hinterlegt.');
+        if (cd.host !== cd0.host) {
+          throw fail(409, 'Die Domain wurde inzwischen geändert -- bitte erneut prüfen.');
+        }
+        cd.hostVerified = hostResult.ok;
+        cd.hostVerifiedAt = hostResult.ok ? now : cd.hostVerifiedAt;
+        if (cd0.redirectHost) {
+          cd.redirectVerified = redirectResult.ok;
+          cd.redirectVerifiedAt = redirectResult.ok ? now : cd.redirectVerifiedAt;
+        }
+        return e;
+      });
+    } catch (err) {
+      return respondRegistryError(res, next, err);
+    }
 
     let referenceIp = null;
     try {
@@ -276,20 +356,17 @@ function createApp(opts = {}) {
     }
     res.json({
       client: toApiClient(slug, entry),
-      host: { value: cd.host, ...hostResult },
-      redirect: cd.redirectHost ? { value: cd.redirectHost, ...redirectResult } : null,
+      host: { value: cd0.host, ...hostResult },
+      redirect: cd0.redirectHost ? { value: cd0.redirectHost, ...redirectResult } : null,
       referenceIp,
       target,
     });
   });
 
   // --- Ziel 2: Kontaktformular ueber den Mail-Konnektor -------------------------------------------
-  app.post('/api/clients/:slug/contact-form', (req, res) => {
+  app.post('/api/clients/:slug/contact-form', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    const entry = getEntry(registry, slug);
-    if (!entry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
 
     const body = req.body || {};
     const enabled = body.enabled === true;
@@ -309,20 +386,33 @@ function createApp(opts = {}) {
         redirectTo = null;
       }
     }
-    entry.contactForm = { enabled, to: enabled ? to : entry.contactForm?.to || null, redirectTo };
-    saveRegistry(DATA_DIR, registry);
-    res.status(201).json(toApiClient(slug, entry));
+    try {
+      const entry = await withRegistry(DATA_DIR, (registry) => {
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        e.contactForm = { enabled, to: enabled ? to : e.contactForm?.to || null, redirectTo };
+        return e;
+      });
+      res.status(201).json(toApiClient(slug, entry));
+    } catch (err) {
+      respondRegistryError(res, next, err);
+    }
   });
 
-  app.delete('/api/clients/:slug/contact-form', (req, res) => {
+  app.delete('/api/clients/:slug/contact-form', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    const entry = getEntry(registry, slug);
-    if (!entry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
-    entry.contactForm = null;
-    saveRegistry(DATA_DIR, registry);
-    res.json(toApiClient(slug, entry));
+    try {
+      const entry = await withRegistry(DATA_DIR, (registry) => {
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        e.contactForm = null;
+        return e;
+      });
+      res.json(toApiClient(slug, entry));
+    } catch (err) {
+      respondRegistryError(res, next, err);
+    }
   });
 
   // --- Ziel 3: Website als ZIP veroeffentlichen -----------------------------------------------
@@ -344,12 +434,21 @@ function createApp(opts = {}) {
     });
   }
 
-  app.post('/api/clients/:slug/publish', uploadZip, (req, res) => {
+  app.post('/api/clients/:slug/publish', uploadZip, async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    const entry = getEntry(registry, slug);
-    if (!entry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
+    // Nur lesen, um ueberhaupt zu wissen, ob der Kunde existiert und welchen bisherigen
+    // Veroeffentlichungsstand publishVersion() als Grundlage braucht -- das eigentliche
+    // Zurueckschreiben (entry.publish = publish) passiert unten NACH dem ZIP-Entpacken auf einem
+    // frisch geladenen Stand, damit ein zwischenzeitlicher Domain-/Kontaktformular-Schreibvorgang
+    // nicht verloren geht.
+    let snapshotEntry;
+    try {
+      snapshotEntry = getEntry(loadRegistry(DATA_DIR), slug);
+    } catch (err) {
+      return respondRegistryError(res, next, err);
+    }
+    if (!snapshotEntry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
     if (!req.file || !req.file.buffer || !req.file.buffer.length) {
       return res.status(400).json({ error: 'Keine ZIP-Datei hochgeladen (Feld "zip").' });
     }
@@ -370,44 +469,69 @@ function createApp(opts = {}) {
 
     let publish;
     try {
-      publish = publishVersion(DATA_DIR, slug, files, entry);
+      publish = publishVersion(DATA_DIR, slug, files, snapshotEntry);
     } catch (err) {
       console.error('sites-admin: Veroeffentlichen fehlgeschlagen', slug, err);
       return res.status(500).json({ error: 'Veröffentlichen fehlgeschlagen.' });
     }
-    entry.publish = publish;
-    saveRegistry(DATA_DIR, registry);
-    res.status(201).json(toApiClient(slug, entry));
+
+    try {
+      const entry = await withRegistry(DATA_DIR, (registry) => {
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        e.publish = publish;
+        return e;
+      });
+      res.status(201).json(toApiClient(slug, entry));
+    } catch (err) {
+      respondRegistryError(res, next, err);
+    }
   });
 
-  app.post('/api/clients/:slug/publish/rollback', (req, res) => {
+  app.post('/api/clients/:slug/publish/rollback', async (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const registry = loadRegistry(DATA_DIR);
-    const entry = getEntry(registry, slug);
-    if (!entry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
     const version = Number(req.body && req.body.version);
     if (!Number.isInteger(version) || version < 1) return res.status(400).json({ error: 'Ungültige Version.' });
 
+    let snapshotEntry;
+    try {
+      snapshotEntry = getEntry(loadRegistry(DATA_DIR), slug);
+    } catch (err) {
+      return respondRegistryError(res, next, err);
+    }
+    if (!snapshotEntry) return res.status(404).json({ error: 'Unbekannter Kunde.' });
+
     let publish;
     try {
-      publish = rollbackVersion(DATA_DIR, slug, entry, version);
+      publish = rollbackVersion(DATA_DIR, slug, snapshotEntry, version);
     } catch (err) {
       return res.status(err.status || 500).json({ error: err.status ? err.message : 'Zurücksetzen fehlgeschlagen.' });
     }
-    entry.publish = publish;
-    saveRegistry(DATA_DIR, registry);
-    res.json(toApiClient(slug, entry));
+
+    try {
+      const entry = await withRegistry(DATA_DIR, (registry) => {
+        const e = getEntry(registry, slug);
+        if (!e) throw fail(404, 'Unbekannter Kunde.');
+        e.publish = publish;
+        return e;
+      });
+      res.json(toApiClient(slug, entry));
+    } catch (err) {
+      respondRegistryError(res, next, err);
+    }
   });
 
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
-  // Ein Client-Fehler (z. B. kaputtes JSON aus express.json, status 400) bleibt ein 4xx; alles
-  // andere wird zu 500 ohne interne Details.
+  // Ein Client-Fehler (z. B. kaputtes JSON aus express.json, status 400) bleibt ein 4xx; ein von
+  // uns erzeugter Fehler mit .status 5xx (z. B. eine kaputte Registry, 503) wird durchgereicht;
+  // alles andere wird zu 500 ohne interne Details.
   app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
     console.error(err);
-    const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 500 ? err.status : 500;
-    res.status(status).json({ error: status === 500 ? 'Interner Fehler.' : 'Ungültige Anfrage.' });
+    const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+    const message = status === 500 ? 'Interner Fehler.' : status < 500 ? 'Ungültige Anfrage.' : err.message;
+    res.status(status).json({ error: message });
   });
 
   return app;

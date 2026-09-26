@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const { PDFDocument } = require("pdf-lib");
 const pdftools = require("../pdftools");
@@ -140,4 +141,53 @@ test("unprotectPdf rejects a wrong password (skipped without qpdf)", async (t) =
   const pdf = await makePdf(1);
   const protectedPdf = await pdftools.protectPdf(pdf, "RichtigesPasswort");
   await assert.rejects(() => pdftools.unprotectPdf(protectedPdf, "FalschesPasswort"), /Passwort/);
+});
+
+// A7-Audit (pdftools.js:206/223): das Passwort darf nie in argv stehen (sichtbar in
+// /proc/<pid>/cmdline). qpdf bekommt es jetzt ausschliesslich über eine @Argumentdatei.
+test("protectPdf/unprotectPdf: a password starting with '@' round-trips (not re-expanded as another file)", async (t) => {
+  if (!hasBinary("qpdf")) {
+    t.skip("qpdf not available in this environment (present in the Docker image)");
+    return;
+  }
+  const pdf = await makePdf(1);
+  const protectedPdf = await pdftools.protectPdf(pdf, "@nicht-eine-datei");
+  const restored = await pdftools.unprotectPdf(protectedPdf, "@nicht-eine-datei");
+  assert.equal((await pdftools.getInfo(restored)).pageCount, 1);
+});
+
+test("protectPdf/unprotectPdf: a password with spaces and special characters round-trips", async (t) => {
+  if (!hasBinary("qpdf")) {
+    t.skip("qpdf not available in this environment (present in the Docker image)");
+    return;
+  }
+  const pdf = await makePdf(1);
+  const password = "ein Passwort mit -- Bindestrichen und \"Zitat\"";
+  const protectedPdf = await pdftools.protectPdf(pdf, password);
+  const restored = await pdftools.unprotectPdf(protectedPdf, password);
+  assert.equal((await pdftools.getInfo(restored)).pageCount, 1);
+});
+
+test("protectPdf/unprotectPdf: a password with an embedded newline is rejected before qpdf ever runs", async () => {
+  const pdf = await makePdf(1);
+  await assert.rejects(() => pdftools.protectPdf(pdf, "zeile1\nzeile2"), /Zeilenumbruch/);
+  await assert.rejects(() => pdftools.unprotectPdf(pdf, "zeile1\nzeile2"), /Zeilenumbruch/);
+});
+
+test("protectPdf/unprotectPdf: no leftover argument file remains in the temp dir (0600, deleted after use)", async (t) => {
+  if (!hasBinary("qpdf")) {
+    t.skip("qpdf not available in this environment (present in the Docker image)");
+    return;
+  }
+  const { TMP_DIR } = require("../lib");
+  const before = new Set(fs.readdirSync(TMP_DIR));
+  const pdf = await makePdf(1);
+  const protectedPdf = await pdftools.protectPdf(pdf, "AufraeumTest1234");
+  await pdftools.unprotectPdf(protectedPdf, "AufraeumTest1234");
+  // Nur Dateien pruefen, die protectPdf/unprotectPdf selbst anlegen koennten (.pdf/.txt via
+  // tmpPath) -- TMP_DIR wird von mehreren Testdateien geteilt, die parallel laufen (node --test
+  // startet je Datei einen eigenen Prozess); ein bloss-UUID-Verzeichnis (tmpSubdir(), von
+  // pdfToImages in einer ANDEREN, gleichzeitig laufenden Testdatei) ist kein Leck dieser Funktion.
+  const after = fs.readdirSync(TMP_DIR).filter((f) => !before.has(f) && /\.(pdf|txt)$/.test(f));
+  assert.deepEqual(after, [], "keine Temp-Dateien (PDF oder Argumentdatei) dieser Funktion bleiben liegen");
 });

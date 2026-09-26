@@ -65,6 +65,12 @@ function authUser(req) {
   return {
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username"),
+    // Review-Entscheidung: eine eigene Gruppe "pass-admins" fuer delegiertes "alle Links
+    // verwalten" haette hier zwar gepasst, existiert aber in keinem Authentik-Blueprint — ohne
+    // Blueprint-Aenderung waere die Pruefung nur totes, irrefuehrendes Code, weil niemand je
+    // Mitglied werden kann. Bewusst zurueckgebaut auf den einen tatsaechlich funktionierenden
+    // Bypass: "admins". Ein echter Rechtekatalog mit eigener Delegationsgruppe bleibt ein
+    // groesseres Paket (Memory: Rollen/Rechte 09-25, OFFEN).
     isAdmin: groups.includes("admins"),
   };
 }

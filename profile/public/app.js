@@ -52,12 +52,15 @@ form.addEventListener("submit", async (ev) => {
         telefon: telefonEl.value.trim(),
       }),
     });
-    if (!res.ok) throw new Error();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Fehler beim Speichern.");
     saveStatus.textContent = "Gespeichert.";
     setTimeout(() => (saveStatus.textContent = ""), 3000);
     loadVcard();
   } catch (err) {
-    saveStatus.textContent = "Fehler beim Speichern.";
+    // Bei einer abgelehnten PLZ/Telefonnummer (400) sieht man jetzt, WARUM — statt nur "Fehler
+    // beim Speichern" ohne jeden Hinweis, welches Feld gemeint ist (A7-Audit profile:28-40).
+    saveStatus.textContent = err.message || "Fehler beim Speichern.";
   }
 });
 

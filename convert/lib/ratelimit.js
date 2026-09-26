@@ -33,8 +33,35 @@ function perUser(perMinute, name, currentUser) {
   };
 }
 
-function _reset() {
-  buckets.clear();
+// A7-Audit (Ressourcen absichern): perUser bremst nach Anzahl je Minute, aber zwei bis drei
+// gleichzeitige Merges/Exporte reichen schon aus, um RAM/CPU des Containers spuerbar zu belasten
+// — lange bevor eine Minutengrenze greift. inFlight bremst daher zusaetzlich nach GLEICHZEITIGEN
+// Anfragen je Schluessel (nicht je Nutzer: mehrere Nutzer teilen sich dasselbe Budget, weil es um
+// die Auslastung des einen Containers geht, nicht um Fairness zwischen Nutzern). Eigene Ergaenzung
+// gegenueber know/lib/rateLimit.js, nicht zurueckgespiegelt.
+const inFlightCounts = new Map();
+function inFlight(max, name) {
+  return (req, res, next) => {
+    const current = inFlightCounts.get(name) || 0;
+    if (current >= max) {
+      return res.status(429).json({ error: "Der Dienst ist gerade ausgelastet — bitte in Kürze erneut versuchen." });
+    }
+    inFlightCounts.set(name, current + 1);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      inFlightCounts.set(name, Math.max(0, (inFlightCounts.get(name) || 1) - 1));
+    };
+    res.once("finish", release);
+    res.once("close", release);
+    next();
+  };
 }
 
-module.exports = { limited, perUser, _reset };
+function _reset() {
+  buckets.clear();
+  inFlightCounts.clear();
+}
+
+module.exports = { limited, perUser, inFlight, _reset };

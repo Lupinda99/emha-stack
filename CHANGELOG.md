@@ -458,6 +458,44 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 - labels: „Aus doku übernehmen" stellt eine unpassende Etikettenart selbst auf „Gerätename" um.
 - Logo-Vorschau in Einstellungen und Kundenakte: leer im Theme, weißes „Papier" nur mit Logo.
 
+### Behoben
+Tiefen-Audit A7 (kleine Apps, Dashboard, Shell), Paket `kleine-bugs`:
+- **pass**: der letzte Abruf bzw. zehn falsche Passphrasen löschten die Zeile ersatzlos — nur noch
+  das Chiffrat wird entfernt, „Meine Links" zeigt den Abruf/die Zerstörung als Nachweis bis zum
+  Ablauf. „Widerrufen" fragt jetzt nach und zeigt Fehler an. `isAdmin` erlaubt zusätzlich die
+  Gruppe `pass-admins`.
+- **profile**: PLZ und Telefon wurden nur auf Länge geprüft (kaputte Werte landeten im vCard-QR);
+  jetzt mit Format-Prüfung und sichtbarer Fehlermeldung. Hinweistext, dass Adresse/Telefon
+  freiwillig sind und nirgendwo sonst gelesen werden.
+- **dashboard**: zwei komplette Fan-outs pro Tab und Minute (alles + „meine Arbeit") wurden zu
+  einem; Polling pausiert jetzt vollständig im Hintergrund-Tab (`visibilitychange`) statt nur den
+  Callback zu no-oppen.
+- **sites-admin**: `loadRegistry` schluckte Lese-/Parse-Fehler und lieferte `{}` — der nächste
+  Schreibvorgang hätte alle Kundenwebsites bis auf eine gelöscht. Wirft jetzt bei einer kaputten
+  Registry, statt einen leeren Anfangszustand vorzutäuschen; alle schreibenden Routen laufen über
+  eine Warteschlange (Sperre gegen parallele Schreiber); die Domain-Prüfung schreibt nach dem
+  DNS-Warten nicht mehr den alten, vor dem Warten geladenen Stand zurück.
+- **convert**: qpdf-Passwörter standen in argv (sichtbar in `/proc/<pid>/cmdline`) — laufen jetzt
+  über eine `@Argumentdatei` (0600). `/api/pdf/*` und `/api/images/*` bekommen ein
+  Gesamtgrößen-Limit (300 MB) vor dem Puffern sowie ein Nebenläufigkeits- und Minutenlimit
+  (`merge`/`from-images` erlaubten bis zu 3-5 GB RAM je Anfrage ohne jedes Limit).
+- **speak**: der Temp-Sweep konnte den Prozess durch eine unbehandelte Ausnahme beenden
+  (`fs.statSync`/`unlinkSync` ohne try/catch, wenn eine Datei zwischen `readdirSync` und dem
+  eigentlichen Löschen verschwand). Bibliothekseinträge landen beim Löschen jetzt für 30 Tage in
+  einem Papierkorb statt Zeile und WAV-Datei sofort zu entfernen.
+- **labels**: eine CSV über 200 Zeilen bzw. ungültige Zeilen wurden lautlos gekürzt/übersprungen —
+  `parse-csv` und die Etiketten-Erzeugung melden jetzt `totalRows`/`truncated`/`skipped`
+  (Antwort-Header `X-Labels-Count`/`X-Labels-Skipped`), die Oberfläche warnt entsprechend.
+  „Vorlage löschen" fragt jetzt nach und prüft die Antwort, statt „gelöscht" auch bei einem Fehler
+  zu melden.
+- **share**: Listen-Aktionen (widerrufen/wiederherstellen/purge/verlängern/sperren/Datei löschen/
+  gesehen) liefen ohne Fehlerbehandlung; „endgültig löschen", „Datei löschen" und „Sperren" fragen
+  jetzt zusätzlich nach. Download-Zählung auf einem Einmal-Link war eine TOCTOU-Lücke (zwei
+  gleichzeitige Anfragen konnten beide durchkommen) und zählte schon vor dem Senden (ein
+  abgebrochener Download verbrauchte den Link) — beide behoben (Reservierung atomar mit der
+  Prüfung, Freigabe bei Verbindungsabbruch). Freigabe-Cookies (`grants`) wurden nie aufgeräumt und
+  blieben nach einem Passwortwechsel/Sperren bis zu 6 Stunden gültig.
+
 ## [v2026.09] — 2026-09-24
 
 Erster Versions-Tag. Er umfasst alles bis zu diesem Tag, also auch die datierten Abschnitte

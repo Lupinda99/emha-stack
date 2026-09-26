@@ -155,10 +155,108 @@ test("PUT /api/profile lehnt zu lange und nicht-textliche Felder mit 400 ab, ohn
   });
 });
 
+// A7-Audit (profile/lib/app.js:28-40): bisher wurden PLZ/Telefon nur auf Typ und Laenge geprueft,
+// eine kaputte Nummer landete ungeprueft im vCard-QR.
+test("PUT /api/profile lehnt eine falsch formatierte PLZ oder Telefonnummer mit 400 ab", async () => {
+  const pool = fakePool();
+  await withServer(pool, async (base) => {
+    const badPlz = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { plz: "89AB3" } });
+    assert.equal(badPlz.status, 400);
+    assert.match(badPlz.json.error, /PLZ/);
+
+    // Review-Nachbesserung: 3 Ziffern bleiben ungueltig (unter dem AT/CH-Minimum von 4).
+    const shortPlz = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { plz: "890" } });
+    assert.equal(shortPlz.status, 400);
+
+    const badPhone = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { telefon: "ruf-mich-an" } });
+    assert.equal(badPhone.status, 400);
+    assert.match(badPhone.json.error, /Telefonnummer/);
+
+    assert.equal(pool.rows.size, 0, "abgelehnte PLZ/Telefon duerfen nicht persistiert werden");
+
+    const good = await call(base, "/api/profile", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: { plz: "89073", telefon: "+49 (731) 123-456" },
+    });
+    assert.equal(good.status, 200);
+
+    // Leere Werte bleiben erlaubt — die Felder sind freiwillig, kein Pflichtformat.
+    const empty = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { plz: "", telefon: "" } });
+    assert.equal(empty.status, 200);
+  });
+});
+
+// Review-Nachbesserung: 5 Ziffern hätte österreichische/schweizer PLZ (4-stellig) ausgeschlossen;
+// Telefon war bei 20 Zeichen zu knapp fuer Durchwahl-Schreibweisen.
+test("PUT /api/profile akzeptiert eine 4-stellige PLZ (AT/CH) und eine Telefonnummer bis 30 Zeichen", async () => {
+  const pool = fakePool();
+  await withServer(pool, async (base) => {
+    const atPlz = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { plz: "1010" } });
+    assert.equal(atPlz.status, 200, JSON.stringify(atPlz.json));
+
+    const longPhone = "+49 (731) 123456-4567"; // > 20 Zeichen, waere unter der alten Grenze abgelehnt worden
+    assert.ok(longPhone.length <= 30 && longPhone.length > 20, `Testannahme falsch: Länge ist ${longPhone.length}`);
+    const phoneRes = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { telefon: longPhone } });
+    assert.equal(phoneRes.status, 200, JSON.stringify(phoneRes.json));
+
+    const tooLongPhone = await call(base, "/api/profile", { method: "PUT", headers: authHeaders(), body: { telefon: "0" + "1".repeat(30) } }); // 31 Ziffern
+    assert.equal(tooLongPhone.status, 400);
+  });
+});
+
+// Review-Nachbesserung: ein unveraendertes Altfeld darf das Speichern ANDERER Felder nicht
+// blockieren, auch wenn es nach dem (verschaerften) Muster fuer sich allein ungueltig waere --
+// sonst kaeme niemand mit einer alten, vor dieser Pruefung gespeicherten Nummer mehr an sein
+// Profil heran.
+test("PUT /api/profile: ein unveränderter, nach heutigem Muster ungültiger Altwert blockiert das Speichern nicht", async () => {
+  const pool = fakePool();
+  pool.rows.set("jmueller", { strasse: "Alte Str. 1", plz: "12A34", ort: "Alt-Stadt", telefon: "0731 alte-nummer" }); // vor der Pruefung gespeichert
+  await withServer(pool, async (base) => {
+    // Nur die Strasse aendern, PLZ/Telefon unveraendert mitschicken -> darf NICHT an der jetzt
+    // strengeren Pruefung scheitern, weil sich an diesen Feldern nichts geaendert hat.
+    const r = await call(base, "/api/profile", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: { strasse: "Neue Str. 2", plz: "12A34", ort: "Alt-Stadt", telefon: "0731 alte-nummer" },
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+
+    // Aendert sich der Wert tatsaechlich, greift die Pruefung wie gewohnt.
+    const r2 = await call(base, "/api/profile", {
+      method: "PUT",
+      headers: authHeaders(),
+      body: { strasse: "Neue Str. 2", plz: "99Z99", ort: "Alt-Stadt", telefon: "0731 alte-nummer" },
+    });
+    assert.equal(r2.status, 400);
+  });
+});
+
 test("validateProfileBody: fehlende Felder sind leer, Objekt-Fremdkoerper werden ignoriert", () => {
   assert.deepEqual(validateProfileBody(undefined), { values: { strasse: "", plz: "", ort: "", telefon: "" } });
   assert.deepEqual(validateProfileBody({ ort: "Ulm", evil: "x" }), { values: { strasse: "", plz: "", ort: "Ulm", telefon: "" } });
   assert.match(validateProfileBody({ telefon: ["1"] }).error, /telefon/);
+});
+
+test("validateProfileBody: PLZ (4-5 Ziffern, DE/AT/CH) und Telefon (bis 30 Zeichen) haben ein eigenes Format-Muster", () => {
+  assert.equal(validateProfileBody({ plz: "1234" }).values.plz, "1234", "4-stellig (AT/CH) ist gültig");
+  assert.equal(validateProfileBody({ plz: "12345" }).values.plz, "12345", "5-stellig (DE) ist gültig");
+  assert.match(validateProfileBody({ plz: "123" }).error, /PLZ/, "3-stellig bleibt ungültig");
+  assert.match(validateProfileBody({ plz: "123456" }).error, /PLZ/, "6-stellig bleibt ungültig");
+  assert.match(validateProfileBody({ telefon: "abc" }).error, /Telefonnummer/);
+  assert.equal(validateProfileBody({ telefon: "+49 731 12 34 56" }).values.telefon, "+49 731 12 34 56");
+  assert.equal(validateProfileBody({ telefon: "0" + "1".repeat(29) }).values.telefon.length, 30, "genau 30 Zeichen sind erlaubt");
+  assert.match(validateProfileBody({ telefon: "0" + "1".repeat(30) }).error, /Telefonnummer/, "31 Zeichen sind zu viel");
+});
+
+// Review-Nachbesserung: unveraenderte Altwerte umgehen die Format-Pruefung gezielt nur fuer SICH,
+// nicht fuer andere, tatsaechlich geaenderte Felder.
+test("validateProfileBody: ein unveränderter Altwert (currentValues) blockiert die Prüfung NICHT, ein geänderter schon", () => {
+  const current = { plz: "12A34", telefon: "kaputt-alt" };
+  assert.equal(validateProfileBody({ plz: "12A34" }, current).values.plz, "12A34", "unveränderte, altbekannt kaputte PLZ wird durchgelassen");
+  assert.equal(validateProfileBody({ telefon: "kaputt-alt" }, current).values.telefon, "kaputt-alt");
+  assert.match(validateProfileBody({ plz: "12A99" }, current).error, /PLZ/, "ein GEÄNDERTER, aber weiterhin ungültiger Wert bleibt abgelehnt");
+  assert.equal(validateProfileBody({ plz: "54321" }, current).values.plz, "54321", "ein geänderter, jetzt gültiger Wert wird angenommen");
 });
 
 test("vCard: Sonderzeichen werden escaped, TEL nur mit Telefonnummer", () => {

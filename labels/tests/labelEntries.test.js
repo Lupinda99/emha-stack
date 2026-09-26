@@ -33,6 +33,30 @@ test("caps at MAX_ENTRIES rows", () => {
   assert.equal(out.length, MAX_ENTRIES);
 });
 
+// A7-Audit ("ehrliche Mengenmeldung"): der Cap und das Überspringen ungültiger Zeilen dürfen nicht
+// mehr lautlos sein. Die Metadaten hängen als Eigenschaften am zurückgegebenen Array (kein Bruch
+// bestehender .length/[i]-Aufrufer).
+test("meldet totalRows und truncated=true, wenn mehr als MAX_ENTRIES Zeilen gesendet wurden", () => {
+  const rows = Array.from({ length: MAX_ENTRIES + 50 }, (_, i) => ({ title: `T${i}` }));
+  const out = buildEntries("text", rows);
+  assert.equal(out.totalRows, MAX_ENTRIES + 50);
+  assert.equal(out.truncated, true);
+});
+
+test("truncated=false und totalRows=length, wenn alle Zeilen innerhalb des Limits liegen", () => {
+  const out = buildEntries("text", [{ title: "A" }, { title: "B" }]);
+  assert.equal(out.totalRows, 2);
+  assert.equal(out.truncated, false);
+  assert.equal(out.skipped, 0);
+});
+
+test("zählt übersprungene (ungültige) Zeilen in .skipped, ohne sie stillschweigend zu verlieren", () => {
+  const out = buildEntries("vcard", [{ name: "Max" }, { name: "" }, { name: "" }, { name: "Anna" }]);
+  assert.equal(out.length, 2);
+  assert.equal(out.skipped, 2);
+  assert.equal(out.totalRows, 4);
+});
+
 test("unknown type falls back to text behavior", () => {
   const out = buildEntries("bogus", [{ title: "X" }]);
   assert.equal(out.length, 1);
@@ -117,4 +141,19 @@ test("buildCableEntries accepts a single side and the flag layout", () => {
   const out = buildCableEntries([{ von: "SW1/P1", layout: "flag" }]);
   assert.equal(out[0].label, "SW1/P1");
   assert.equal(out[0].layout, "flag");
+});
+
+test("buildTextEntries meldet totalRows/skipped genauso wie buildEntries", () => {
+  const out = buildTextEntries("device", [{ hostname: "srv-01" }, { hostname: "" }]);
+  assert.equal(out.length, 1);
+  assert.equal(out.totalRows, 2);
+  assert.equal(out.skipped, 1);
+  assert.equal(out.truncated, false);
+});
+
+test("buildCableEntries meldet totalRows/skipped genauso wie buildEntries", () => {
+  const out = buildCableEntries([{ von: "SW1/P1" }, { von: "", nach: "" }]);
+  assert.equal(out.length, 1);
+  assert.equal(out.totalRows, 2);
+  assert.equal(out.skipped, 1);
 });

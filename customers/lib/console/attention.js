@@ -57,7 +57,7 @@ function ownItems(db, { env = process.env, limit = 25 } = {}) {
   }));
 }
 
-async function attention(db, { groups = [], actor = "", customer = null, mine = false, username = "", secret, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
+async function attention(db, { groups = [], actor = "", customer = null, mine = false, includeMine = false, username = "", secret, fetchImpl, cache, timeoutMs, env = process.env } = {}) {
   const mods = allowedWithCapability("attention", groups);
   const { results, degraded } = await fanout(mods, {
     capability: "attention",
@@ -71,6 +71,16 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
   items = items.concat(ownItems(db, { env }));
 
   if (customer) items = items.filter((i) => i.customer && i.customer.id === customer);
+
+  // `includeMine` liefert "alles" UND "meine Arbeit" aus demselben Fan-out zurück (ein
+  // Netzwerk-Roundtrip statt zwei), fuer Aufrufer wie das Dashboard, die beide Sichten auf einen
+  // Blick brauchen. `mine` bleibt fuer Rueckwaertskompatibilitaet erhalten (filtert `items` selbst).
+  let mineItems = null;
+  if (includeMine && username) {
+    mineItems = items.filter((i) => i.owner && i.owner === username);
+    mineItems.sort(bySeverityThenSince);
+  }
+
   // `owner` ist der Anmeldename, `ownerName` nur die Anzeige. Verglichen wird ausschließlich der
   // Anmeldename — ein Modul, das nur „Anna Schmidt" kennt, taucht unter „Meine Arbeit" nicht auf.
   if (mine && username) items = items.filter((i) => i.owner && i.owner === username);
@@ -83,12 +93,14 @@ async function attention(db, { groups = [], actor = "", customer = null, mine = 
   const asked = results.length + 1; // die gefragten Module plus der Kundenstamm selbst
   const quiet = Math.max(0, asked - loud.size);
 
-  return {
+  const result = {
     items: items.slice(0, MAX_TOTAL),
     degraded,
     healthy: { modules: quiet, summary: quiet === 1 ? "1 System ohne Befund" : `${quiet} Systeme ohne Befund` },
     generatedAt: new Date().toISOString(),
   };
+  if (mineItems) result.mine = mineItems.slice(0, MAX_TOTAL);
+  return result;
 }
 
 module.exports = { attention, ownItems, TTL_MS, FINDING_PROBLEM };

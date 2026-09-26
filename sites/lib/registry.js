@@ -19,13 +19,29 @@ function slugFromHost(host, suffix) {
   return isValidSlug(slug) ? slug : null;
 }
 
+// Review-Nachbesserung (MITTEL): ein Lese-/Parse-Fehler lieferte bisher immer {} — jede
+// Kundenwebsite wäre für die Dauer des Fehlers unsichtbar gewesen (404, kein Zertifikat mehr über
+// /ask), obwohl der letzte GUTE Stand noch im Speicher dieses Prozesses steht. lastGoodByDir
+// merkt sich je dataDir (dieser Gateway bedient DATA_DIR UND, bei aktivierter Staging-Delegation,
+// eine ZWEITE, unabhängige DELEGATE_DATA_DIR — ein einzelner globaler Cache hätte die beiden
+// Registries beim Zurückfallen verwechseln können) den zuletzt erfolgreich gelesenen Stand; ein
+// Treffer hier fällt auf ihn zurück, statt so zu tun, als gäbe es gar keine Kunden mehr. Nur eine
+// wirklich FEHLENDE Datei (frischer Stack, noch nie geschrieben) bleibt {} — das ist der legitime
+// Ausgangszustand, kein Fehler.
+const lastGoodByDir = new Map();
+
 function loadRegistry(dataDir) {
   try {
     const raw = fs.readFileSync(path.join(dataDir, 'registry.json'), 'utf8');
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      lastGoodByDir.set(dataDir, parsed);
+      return parsed;
+    }
+    return lastGoodByDir.get(dataDir) || {};
+  } catch (err) {
+    if (err.code === 'ENOENT') return {};
+    return lastGoodByDir.get(dataDir) || {};
   }
 }
 

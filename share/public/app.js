@@ -566,49 +566,75 @@ function wireListEvents(el) {
       setTimeout(() => (btn.textContent = orig), 1200);
     });
   });
+  // A7-Audit ("Sicherheitsnetz in der Liste"): jede Listen-Aktion lief bisher als nacktes
+  // `await apiFetch(...)` ohne try/catch — ein 403/500 wurde zur unbehandelten Ablehnung, die
+  // Zeile blieb einfach stehen, ohne dass der Nutzer je erfuhr, dass nichts passiert ist. Eine
+  // zentrale Hülle fängt das jetzt für alle Aktionen unten; Purge, Datei löschen und Sperren
+  // fragen zusätzlich per stackDialog.confirm nach, weil sie destruktiv bzw. für den Empfänger
+  // sofort wirksam sind.
+  async function runShareAction(action) {
+    try {
+      await action();
+      await loadShares();
+    } catch (err) {
+      stackDialog.error(err.message || "Aktion fehlgeschlagen.");
+    }
+  }
+
   el.querySelectorAll("[data-revoke]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      await apiFetch(`/api/shares/${btn.dataset.revoke}`, { method: "DELETE" });
-      loadShares();
-    })
+    btn.addEventListener("click", () =>
+      runShareAction(() => apiFetch(`/api/shares/${btn.dataset.revoke}`, { method: "DELETE" }))
+    )
   );
   el.querySelectorAll("[data-restore]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      await apiFetch(`/api/shares/${btn.dataset.restore}/restore`, { method: "POST" });
-      loadShares();
-    })
+    btn.addEventListener("click", () =>
+      runShareAction(() => apiFetch(`/api/shares/${btn.dataset.restore}/restore`, { method: "POST" }))
+    )
   );
   el.querySelectorAll("[data-purge]").forEach((btn) =>
     btn.addEventListener("click", async () => {
-      await apiFetch(`/api/shares/${btn.dataset.purge}/purge`, { method: "DELETE" });
-      loadShares();
+      const confirmed = await stackDialog.confirm(
+        "Diese Freigabe endgültig löschen? Die Dateien werden sofort entfernt — das lässt sich nicht rückgängig machen.",
+        { title: "Endgültig löschen", confirmLabel: "Endgültig löschen" }
+      );
+      if (!confirmed) return;
+      runShareAction(() => apiFetch(`/api/shares/${btn.dataset.purge}/purge`, { method: "DELETE" }));
     })
   );
   el.querySelectorAll("[data-extend]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
-      await apiFetch(`/api/shares/${btn.dataset.extend}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extendHours: 24 }) });
-      loadShares();
-    })
+    btn.addEventListener("click", () =>
+      runShareAction(() =>
+        apiFetch(`/api/shares/${btn.dataset.extend}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extendHours: 24 }) })
+      )
+    )
   );
   el.querySelectorAll("[data-toggle-disabled]").forEach((btn) =>
     btn.addEventListener("click", async () => {
       const s = shares.find((x) => x.id === btn.dataset.toggleDisabled);
-      await apiFetch(`/api/shares/${btn.dataset.toggleDisabled}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ disabled: !s.disabled }) });
-      loadShares();
+      if (!s.disabled) {
+        const confirmed = await stackDialog.confirm(
+          "Diese Freigabe sperren? Der Link funktioniert dann nicht mehr, bis sie wieder aktiviert wird.",
+          { title: "Sperren", confirmLabel: "Sperren" }
+        );
+        if (!confirmed) return;
+      }
+      runShareAction(() =>
+        apiFetch(`/api/shares/${btn.dataset.toggleDisabled}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ disabled: !s.disabled }) })
+      );
     })
   );
   el.querySelectorAll("[data-delete-file]").forEach((btn) =>
     btn.addEventListener("click", async () => {
+      const confirmed = await stackDialog.confirm("Diese Datei wirklich löschen? Sie wird sofort entfernt.", { title: "Datei löschen", confirmLabel: "Löschen" });
+      if (!confirmed) return;
       const card = btn.closest(".share-item");
-      await apiFetch(`/api/shares/${card.dataset.id}/files/${btn.dataset.deleteFile}`, { method: "DELETE" });
-      loadShares();
+      runShareAction(() => apiFetch(`/api/shares/${card.dataset.id}/files/${btn.dataset.deleteFile}`, { method: "DELETE" }));
     })
   );
   el.querySelectorAll("[data-mark-seen]").forEach((btn) =>
-    btn.addEventListener("click", async () => {
+    btn.addEventListener("click", () => {
       const card = btn.closest(".share-item");
-      await apiFetch(`/api/shares/${card.dataset.id}/files/${btn.dataset.markSeen}/seen`, { method: "POST" });
-      loadShares();
+      return runShareAction(() => apiFetch(`/api/shares/${card.dataset.id}/files/${btn.dataset.markSeen}/seen`, { method: "POST" }));
     })
   );
   el.querySelectorAll("[data-branding]").forEach((btn) =>

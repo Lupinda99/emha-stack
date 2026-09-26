@@ -99,6 +99,27 @@ test("GET /api/internal/customers/:centralId/summary mit richtigem Secret liefer
   assert.ok(!data.items[0].url.includes(created.data.item.id));
 });
 
+// Review-Nachbesserung (NIEDRIG): die Zähler in der Kundenübersicht schlossen getrashte Ansagen
+// bisher nicht aus.
+test("GET .../summary schließt getrashte Ansagen aus beiden Zählern aus", async () => {
+  const created = await call("POST", "/api/customers", { name: "Papierkorb-Zähl GmbH" });
+  const libraryDb = require("../library");
+  const item = libraryDb.insertLibraryItem(serverModule.db, { customerId: created.data.item.id, name: "Wird getrasht", text: "…", engine: "piper", voice: "de" });
+
+  const before = await fetch(base + `/api/internal/customers/${created.data.item.centralId}/summary`, { headers: { "X-Internal-Auth": "central-secret" } });
+  const beforeData = await before.json();
+  const beforeActive = beforeData.items.find((i) => i.label === "Ansagen in der Bibliothek").value;
+  const beforeTotal = beforeData.items.find((i) => i.label === "Versionen insgesamt").value;
+  assert.ok(beforeActive >= 1 && beforeTotal >= 1);
+
+  libraryDb.trashLibraryItem(serverModule.db, item.id);
+
+  const after = await fetch(base + `/api/internal/customers/${created.data.item.centralId}/summary`, { headers: { "X-Internal-Auth": "central-secret" } });
+  const afterData = await after.json();
+  assert.equal(afterData.items.find((i) => i.label === "Ansagen in der Bibliothek").value, beforeActive - 1);
+  assert.equal(afterData.items.find((i) => i.label === "Versionen insgesamt").value, beforeTotal - 1);
+});
+
 test("GET .../summary bei unbekannter central_id -> 404", async () => {
   const res = await fetch(base + "/api/internal/customers/does-not-exist/summary", {
     headers: { "X-Internal-Auth": "central-secret" },
