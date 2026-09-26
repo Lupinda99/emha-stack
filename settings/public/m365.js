@@ -15,6 +15,9 @@
     "tenant-fehlt": "Microsoft hat keine Tenant-ID zurückgegeben.",
     "keine-zustimmung": "Microsoft meldet keine Administratorzustimmung.",
     "tenant-vergeben": "Dieser Tenant ist bereits einem anderen Kunden zugeordnet.",
+    "tenant-verbunden": "Für diesen Kunden ist bereits ein anderer Tenant verbunden. Erst „Verbindung trennen“, dann neu verbinden.",
+    "state-fremder-browser": "Der Rücksprung kam in einem anderen Browser an als dem, in dem der Link erzeugt wurde. Bitte im selben Browser öffnen oder die Tenant-ID von Hand eintragen.",
+    "state-fremder-nutzer": "Der Link wurde von einem anderen Administrator erzeugt. Bitte selbst einen neuen Link erzeugen.",
   };
 
   function render(container, ctx, rest) {
@@ -71,7 +74,7 @@
         '<button type="button" class="btn btn-secondary" id="m365-verify">Anmeldung testen</button></div>' +
         "</form>" +
         '<label class="switch-line"><input type="checkbox" role="switch" id="m365-demo"' + (cfg.demo.active ? " checked" : "") + (cfg.demo.fromEnv ? " disabled" : "") + "> Demo-Modus " +
-        '<span class="hint">' + (cfg.demo.fromEnv ? "Durch die Umgebung eingeschaltet (M365_DEMO=1)." : "An: „Verbinden“ legt ohne Microsoft einen Demo-Tenant mit Beispieldaten an, und jeder Abgleich liefert Demo-Daten.") + "</span></label>" +
+        '<span class="hint">' + (cfg.demo.fromEnv ? "Durch die Umgebung eingeschaltet (M365_DEMO=1)." : "An: „Verbinden“ legt ohne Microsoft einen Demo-Tenant mit Beispieldaten an. Echte Tenants liefern immer echte Daten; einschalten geht nur, solange kein echter Tenant verbunden ist.") + "</span></label>" +
         "</section>"
       );
     }
@@ -144,7 +147,7 @@
       const cfg = data.config;
       container.innerHTML =
         '<div class="stack-lg">' +
-        (cfg.demo.active ? '<div class="callout callout-warn">! Demo-Modus: Alle Microsoft-365-Daten sind erfundene Beispieldaten (Adressen unter *.example), es wird keine Verbindung zu Microsoft aufgebaut.</div>' : "") +
+        (cfg.demo.active ? '<div class="callout callout-warn">! Demo-Modus: „Verbinden“ legt Demo-Tenants mit erfundenen Beispieldaten an (Adressen unter *.example, ohne Verbindung zu Microsoft). Sie tragen in der Liste das Wort „Demo“.</div>' : "") +
         appCard(cfg) + tenantsCard() + "</div>";
       if (window.stackFold) window.stackFold.wire(container, { storageKey: "settings.folds" });
       wire();

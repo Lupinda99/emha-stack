@@ -12,13 +12,16 @@ function fail(status, code, message) {
   return Object.assign(new Error(message), { status, code });
 }
 
-function usesDemo(db, tenant, env = process.env) {
-  return !!tenant.demo || store.demoActive(db, env);
+// Demo-Daten NUR für Tenants, die als Demo angelegt wurden (Sicherheitsreview 2026-09-26): der
+// Demo-Modus entscheidet allein, was „Verbinden“ anlegt — ein echter Tenant liefert immer echte
+// Daten, sonst überschriebe doku echte Konten mit der Attrappe und markierte sie als entfernt.
+function usesDemo(tenant) {
+  return !!(tenant && tenant.demo);
 }
 
-function clientFor(db, tenant, { deps = {}, env = process.env } = {}) {
+function clientFor(db, tenant, { deps = {} } = {}) {
   if (!tenant || !tenant.tenantId) throw fail(409, "kein-tenant", "Für diesen Kunden ist noch kein Tenant verbunden.");
-  if (usesDemo(db, tenant, env)) return createFakeTenantGraph(tenant.customerCentralId, { customerName: tenant.customerName });
+  if (usesDemo(tenant)) return createFakeTenantGraph(tenant.customerCentralId, { customerName: tenant.customerName });
   const cred = store.credentials(db);
   if (!cred) throw fail(409, "nicht-eingerichtet", "Die App-Registrierung ist nicht vollständig eingerichtet (Client-ID und Clientschlüssel bzw. Zertifikat).");
   return createTenantGraph({ tenantId: tenant.tenantId, ...cred }, deps);

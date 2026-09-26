@@ -22,11 +22,26 @@ const { createTenantGraph } = require("../lib/graph");
 const secrets = require("../lib/secrets");
 
 const { store } = m365;
+const crypto = require("crypto");
+
+// Browser-Bindung des Admin-Consents: ein Zufallswert im Cookie des Browsers, der den Link erzeugt.
+// SameSite=Lax, weil Microsoft per Top-Level-GET zurückspringt; Pfad nur der Rücksprung.
+const CONSENT_COOKIE = "m365_consent";
+const COOKIE_RE = /^[A-Za-z0-9_-]{43}$/;
+function cookieOf(req, name) {
+  for (const part of String(req.get("cookie") || "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return "";
+}
 
 function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, deps = {}, env = process.env }) {
   store.ensureSchema(db);
 
-  const redirectUriOf = (req) => `https://${req.hostname}/m365/callback`;
+  // Fest aus DOMAIN, nie aus Host-Kopfzeilen der Anfrage (Sicherheitsreview 2026-09-26). Muss exakt
+  // so in der App-Registrierung stehen.
+  const redirectUriOf = () => `https://settings.${String(env.DOMAIN || "localhost").trim()}/m365/callback`;
   const badRequest = (res, fields) => res.status(400).json({ error: "Bitte die markierten Felder prüfen.", fields });
   const centralIdOk = (id) => typeof id === "string" && id.length > 0 && id.length <= 80 && /^[A-Za-z0-9_-]+$/.test(id);
 
@@ -112,6 +127,10 @@ function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, d
 
   app.put("/api/m365/demo", requireAdmin, async (req, res) => {
     const enabled = !!(req.body && req.body.enabled === true);
+    // Nie Demo und echte Kunden-Tenants gemischt einschalten (Sicherheitsreview 2026-09-26).
+    if (enabled && store.listTenants(db).some((t) => t.tenantId && !t.demo)) {
+      return res.status(409).json({ error: "Demo-Modus geht nur, solange kein echter Tenant verbunden ist. Zuerst die echten Verbindungen trennen." });
+    }
     store.setDemoSwitch(db, enabled, actorOf(req));
     audit(req, { action: "m365.demo", target: "Microsoft 365: Demo-Modus", after: { eingeschaltet: enabled } });
     res.json(view(req, await customerList()));
@@ -138,7 +157,10 @@ function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, d
     }
     const cfg = store.publicConfig(db, env);
     if (!cfg.configured) return res.status(409).json({ error: "Zuerst die App-Registrierung eintragen (Client-ID und Clientschlüssel oder Zertifikat)." });
-    const { state, expiresAt } = store.createConsentState(db, { centralId, actor: actorOf(req) });
+    let browser = cookieOf(req, CONSENT_COOKIE);
+    if (!COOKIE_RE.test(browser)) browser = crypto.randomBytes(32).toString("base64url");
+    res.append("Set-Cookie", `${CONSENT_COOKIE}=${browser}; Path=/m365/callback; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(store.CONSENT_TTL_MS / 1000)}`);
+    const { state, expiresAt } = store.createConsentState(db, { centralId, actor: actorOf(req), browser });
     store.markPending(db, { centralId, customerName: customer.name });
     const url = store.consentUrl({ clientId: cfg.clientId, redirectUri: redirectUriOf(req), state });
     audit(req, { action: "m365.consent.link", target: customer.name, after: { gueltigBis: new Date(expiresAt).toISOString() } });
@@ -200,7 +222,7 @@ function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, d
   app.get("/m365/callback", async (req, res) => {
     const back = (p) => res.redirect(303, `/#/m365/${p}`);
     if (!(await isAdmin(req))) return back("fehler/kein-admin");
-    const st = store.consumeConsentState(db, String(req.query.state || ""));
+    const st = store.consumeConsentState(db, String(req.query.state || ""), { browser: cookieOf(req, CONSENT_COOKIE), actor: actorOf(req) });
     if (st.error) return back(`fehler/${st.error}`);
     const centralId = st.centralId;
     const customer = (await liveCustomer(centralId)) || { name: "" };
@@ -217,8 +239,8 @@ function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, d
     let tenant;
     try {
       tenant = store.linkTenant(db, { centralId, customerName: customer.name, tenantId, consentState: "pending", actor: actorOf(req) });
-    } catch {
-      return back("fehler/tenant-vergeben");
+    } catch (err) {
+      return back(`fehler/${err.code === "tenant-verbunden" ? "tenant-verbunden" : "tenant-vergeben"}`);
     }
     const check = await m365.checkTenant(db, tenant, { deps, env });
     // Microsoft verteilt eine frische Zustimmung mit etwas Verzug; scheitert das erste Token, bleibt
@@ -238,7 +260,7 @@ function register(app, { db, requireAdmin, isAdmin, audit, actorOf, customers, d
     const tenants = store
       .listTenants(db)
       .filter((t) => t.tenantId && t.enabled && t.consentState === "granted")
-      .map((t) => ({ customerCentralId: t.customerCentralId, tenantId: t.tenantId, tenantName: t.tenantName, primaryDomain: t.primaryDomain, demo: m365.usesDemo(db, t, env) }));
+      .map((t) => ({ customerCentralId: t.customerCentralId, tenantId: t.tenantId, tenantName: t.tenantName, primaryDomain: t.primaryDomain, demo: m365.usesDemo(t) }));
     res.json({ demoMode: store.demoActive(db, env), tenants });
   });
 

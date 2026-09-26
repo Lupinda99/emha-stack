@@ -83,6 +83,11 @@ async function seedM365(db) {
     console.error(`Microsoft 365: Kundenstamm nicht erreichbar (${(r.data && r.data.error) || r.status}) — übersprungen.`);
     return 1;
   }
+  // Nie Demo neben echten Tenants (Sicherheitsreview 2026-09-26).
+  if (have.some((t) => t.tenantId && !t.demo)) {
+    console.log("Microsoft 365: echte Tenants verbunden — Demo-Modus bleibt aus.");
+    return 0;
+  }
   const taken = new Set(have.map((t) => t.customerCentralId));
   const free = (r.data.customers || []).filter((c) => c && c.id && !c.deletedAt && !c.mergedInto && !taken.has(c.id)).slice(0, 3 - have.length);
   if (dryRun) {

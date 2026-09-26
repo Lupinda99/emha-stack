@@ -58,12 +58,15 @@ CREATE TABLE IF NOT EXISTS m365_consent_states (
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  used_at INTEGER
+  used_at INTEGER,
+  browser_hash TEXT NOT NULL DEFAULT ''
 );
 `;
 
 function ensureSchema(db) {
   db.exec(SCHEMA);
+  const cols = db.prepare("PRAGMA table_info(m365_consent_states)").all().map((c) => c.name);
+  if (!cols.includes("browser_hash")) db.exec("ALTER TABLE m365_consent_states ADD COLUMN browser_hash TEXT NOT NULL DEFAULT ''");
 }
 
 // --- App-Registrierung -------------------------------------------------------------------------
@@ -225,6 +228,13 @@ function linkTenant(db, { centralId, customerName, tenantId, consentState = "pen
   const tid = String(tenantId).toLowerCase();
   const other = db.prepare("SELECT customer_central_id FROM m365_tenants WHERE tenant_id = ? AND customer_central_id <> ?").get(tid, String(centralId));
   if (other) throw Object.assign(new Error("Dieser Tenant ist bereits einem anderen Kunden zugeordnet."), { code: "tenant-vergeben" });
+  // Ein verbundener Tenant wird nie ersetzt (Sicherheitsreview 2026-09-26) — weder per Rücksprung
+  // noch von Hand. Erst „Verbindung trennen“, dann neu verbinden. Derselbe Tenant erneut (erneute
+  // Zustimmung, z. B. nach neuen Berechtigungen) ist erlaubt.
+  const mine = db.prepare("SELECT tenant_id FROM m365_tenants WHERE customer_central_id = ?").get(String(centralId));
+  if (mine && mine.tenant_id && mine.tenant_id !== tid) {
+    throw Object.assign(new Error("Für diesen Kunden ist bereits ein anderer Tenant verbunden. Zuerst die Verbindung trennen."), { code: "tenant-verbunden" });
+  }
   const now = Date.now();
   db.prepare(
     `INSERT INTO m365_tenants (customer_central_id, customer_name, tenant_id, consent_state, consent_at, consent_by, demo, enabled, last_error, created_at, updated_at)
@@ -272,21 +282,29 @@ function removeTenant(db, centralId) {
 // --- Admin-Consent -----------------------------------------------------------------------------
 const hash = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
 
-function createConsentState(db, { centralId, actor, now = Date.now(), ttlMs = CONSENT_TTL_MS }) {
+// `browser`: Zufallswert aus dem Cookie des Browsers, der den Link erzeugt hat. Der Rücksprung muss
+// in genau diesem Browser und von genau diesem Admin ankommen (Sicherheitsreview 2026-09-26).
+function createConsentState(db, { centralId, actor, browser, now = Date.now(), ttlMs = CONSENT_TTL_MS }) {
+  if (!browser) throw new Error("Browser-Bindung fehlt");
   db.prepare("DELETE FROM m365_consent_states WHERE expires_at < ?").run(now - 7 * 24 * 60 * 60 * 1000);
   const nonce = crypto.randomBytes(32).toString("base64url");
-  db.prepare("INSERT INTO m365_consent_states (nonce_hash, customer_central_id, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
-    .run(hash(nonce), String(centralId), String(actor || ""), now, now + ttlMs);
+  db.prepare("INSERT INTO m365_consent_states (nonce_hash, customer_central_id, created_by, created_at, expires_at, browser_hash) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(hash(nonce), String(centralId), String(actor || ""), now, now + ttlMs, hash(browser));
   return { state: nonce, expiresAt: now + ttlMs };
 }
 
-// Einmal einlösbar, nur innerhalb der Frist. Liefert { centralId, createdBy } oder { error }.
-function consumeConsentState(db, state, now = Date.now()) {
+// Einmal einlösbar, nur innerhalb der Frist, nur im erzeugenden Browser durch den erzeugenden Admin.
+// Liefert { centralId, createdBy } oder { error }. Ein fremder Browser/Nutzer verbraucht den Wert nicht.
+function consumeConsentState(db, state, { browser = "", actor = "", now = Date.now() } = {}) {
   if (typeof state !== "string" || !/^[A-Za-z0-9_-]{20,100}$/.test(state)) return { error: "state-ungueltig" };
   const row = db.prepare("SELECT * FROM m365_consent_states WHERE nonce_hash = ?").get(hash(state));
   if (!row) return { error: "state-unbekannt" };
   if (row.used_at) return { error: "state-verbraucht" };
   if (row.expires_at < now) return { error: "state-abgelaufen" };
+  const want = Buffer.from(row.browser_hash || "");
+  const got = Buffer.from(browser ? hash(browser) : "");
+  if (!want.length || want.length !== got.length || !crypto.timingSafeEqual(want, got)) return { error: "state-fremder-browser" };
+  if (String(actor || "") !== row.created_by) return { error: "state-fremder-nutzer" };
   const upd = db.prepare("UPDATE m365_consent_states SET used_at = ? WHERE nonce_hash = ? AND used_at IS NULL").run(now, row.nonce_hash);
   if (upd.changes !== 1) return { error: "state-verbraucht" };
   return { centralId: row.customer_central_id, createdBy: row.created_by };

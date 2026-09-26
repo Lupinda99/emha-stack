@@ -167,16 +167,21 @@ test("validateConfig/saveConfig: Geheimnis verschlüsselt, Client-ID-Wechsel ver
   assert.ok(!JSON.stringify(cfg).includes("PRIVATE KEY"));
 });
 
-test("Consent-state: einmalig, befristet, nur als Hash gespeichert", () => {
+test("Consent-state: einmalig, befristet, an Browser und Admin gebunden, nur als Hash gespeichert", () => {
   const db = getDb();
   store.ensureSchema(db);
-  const { state } = store.createConsentState(db, { centralId: "c-1", actor: "a", now: 1000, ttlMs: 500 });
-  assert.equal(db.prepare("SELECT count(*) AS n FROM m365_consent_states WHERE nonce_hash = ?").get(state).n, 0);
-  assert.equal(store.consumeConsentState(db, state, 2000).error, "state-abgelaufen");
-  const s2 = store.createConsentState(db, { centralId: "c-2", actor: "a" }).state;
-  assert.equal(store.consumeConsentState(db, s2).centralId, "c-2");
-  assert.equal(store.consumeConsentState(db, s2).error, "state-verbraucht");
+  const B = "b".repeat(43);
+  const { state } = store.createConsentState(db, { centralId: "c-1", actor: "a", browser: B, now: 1000, ttlMs: 500 });
+  assert.equal(db.prepare("SELECT count(*) AS n FROM m365_consent_states WHERE nonce_hash = ? OR browser_hash = ?").get(state, B).n, 0);
+  assert.equal(store.consumeConsentState(db, state, { browser: B, actor: "a", now: 2000 }).error, "state-abgelaufen");
+  const s2 = store.createConsentState(db, { centralId: "c-2", actor: "a", browser: B }).state;
+  assert.equal(store.consumeConsentState(db, s2, { browser: "x".repeat(43), actor: "a" }).error, "state-fremder-browser");
+  assert.equal(store.consumeConsentState(db, s2, { browser: "", actor: "a" }).error, "state-fremder-browser");
+  assert.equal(store.consumeConsentState(db, s2, { browser: B, actor: "jemand" }).error, "state-fremder-nutzer");
+  assert.equal(store.consumeConsentState(db, s2, { browser: B, actor: "a" }).centralId, "c-2", "fremde Versuche verbrauchen nichts");
+  assert.equal(store.consumeConsentState(db, s2, { browser: B, actor: "a" }).error, "state-verbraucht");
   assert.equal(store.consumeConsentState(db, "x").error, "state-ungueltig");
+  assert.throws(() => store.createConsentState(db, { centralId: "c-3", actor: "a" }));
 });
 
 // --- HTTP --------------------------------------------------------------------------------------------
@@ -196,6 +201,7 @@ const directory = H.fakeDirectory({
   users: {
     "a.schmidt": { username: "a.schmidt", isActive: true, isSuperuser: true },
     "b.keller": { username: "b.keller", isActive: true },
+    "c.berg": { username: "c.berg", isActive: true, isSuperuser: true },
   },
 });
 
@@ -203,7 +209,20 @@ let server;
 let base;
 const call = H.caller(() => base);
 let ms;
-const env = { M365_SYNC_SECRET: SYNC };
+const env = { M365_SYNC_SECRET: SYNC, DOMAIN: "example.test" };
+const ADMIN2 = { ...H.ADMIN, "X-Authentik-Username": "c.berg", "X-Authentik-Email": "c.berg@example.test" };
+
+// Link erzeugen wie der Browser: Set-Cookie (Browser-Bindung) mitnehmen.
+async function connectLink(id, headers = H.ADMIN) {
+  const res = await fetch(`${base}/api/m365/customers/${id}/connect`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: "{}" });
+  const data = await res.json();
+  const setCookie = res.headers.get("set-cookie") || "";
+  const cookie = (/m365_consent=([^;]+)/.exec(setCookie) || [])[1] || "";
+  return { status: res.status, data, setCookie, cookie, state: data.url ? new URL(data.url).searchParams.get("state") : null };
+}
+function callback(qs, cookie, headers = H.ADMIN) {
+  return fetch(`${base}/m365/callback?${qs}`, { headers: { ...headers, ...(cookie ? { cookie: `m365_consent=${cookie}` } : {}) }, redirect: "manual" });
+}
 
 before(async () => {
   ms = fakeMs();
@@ -264,23 +283,28 @@ test("Demo-Modus: verbinden legt Demo-Tenant an, doku bekommt Schnappschuss", as
   assert.equal((await call("POST", "/api/m365/customers/cust-x/connect", { body: {} })).status, 404);
 });
 
-test("Consent-Ablauf: Link → Rücksprung → verbunden; state nur einmal; Nicht-Admin abgewiesen", async () => {
-  assert.equal((await call("POST", "/api/m365/customers/cust-a/connect", { body: {} })).status, 409, "ohne App-Registrierung kein Link");
+test("Consent-Ablauf: Link → Rücksprung → verbunden; Browser/Admin gebunden; state nur einmal", async () => {
+  assert.equal((await connectLink("cust-a")).status, 409, "ohne App-Registrierung kein Link");
   await configure();
-  const r = await call("POST", "/api/m365/customers/cust-a/connect", { body: {} });
+  const r = await connectLink("cust-a");
   assert.equal(r.status, 200);
+  assert.match(r.setCookie, /HttpOnly/);
+  assert.match(r.setCookie, /Secure/);
+  assert.match(r.setCookie, /SameSite=Lax/);
+  assert.match(r.setCookie, /Path=\/m365\/callback/);
   const u = new URL(r.data.url);
   assert.equal(u.origin + u.pathname, "https://login.microsoftonline.com/organizations/v2.0/adminconsent");
   assert.equal(u.searchParams.get("client_id"), CLIENT);
-  assert.equal(u.searchParams.get("redirect_uri"), "https://127.0.0.1/m365/callback");
-  const state = u.searchParams.get("state");
+  assert.equal(u.searchParams.get("redirect_uri"), "https://settings.example.test/m365/callback", "fest aus DOMAIN");
+  const q = `admin_consent=True&tenant=${TENANT}&state=${r.state}`;
   assert.equal((await call("GET", "/api/m365")).data.tenants[0].tenantId, null, "wartet auf Zustimmung");
 
-  const noAdmin = await fetch(`${base}/m365/callback?admin_consent=True&tenant=${TENANT}&state=${state}`, { headers: H.USER, redirect: "manual" });
-  assert.equal(noAdmin.status, 303);
-  assert.match(noAdmin.headers.get("location"), /#\/m365\/fehler\/kein-admin$/);
+  assert.match((await callback(q, r.cookie, H.USER)).headers.get("location"), /#\/m365\/fehler\/kein-admin$/);
+  assert.match((await callback(q, "")).headers.get("location"), /fehler\/state-fremder-browser$/, "ohne Cookie");
+  assert.match((await callback(q, "z".repeat(43))).headers.get("location"), /fehler\/state-fremder-browser$/, "fremder Browser");
+  assert.match((await callback(q, r.cookie, ADMIN2)).headers.get("location"), /fehler\/state-fremder-nutzer$/, "anderer Admin");
 
-  const cb = await fetch(`${base}/m365/callback?admin_consent=True&tenant=${TENANT}&state=${state}`, { headers: H.ADMIN, redirect: "manual" });
+  const cb = await callback(q, r.cookie);
   assert.equal(cb.status, 303);
   assert.match(cb.headers.get("location"), /#\/m365\/verbunden\/cust-a$/);
   const t = (await call("GET", "/api/m365")).data.tenants[0];
@@ -288,31 +312,60 @@ test("Consent-Ablauf: Link → Rücksprung → verbunden; state nur einmal; Nich
   assert.equal(t.consentState, "granted");
   assert.equal(t.tenantName, "Muster GmbH");
   assert.ok(ms.calls.some((c) => c.url.startsWith(`https://login.microsoftonline.com/${TENANT}/`)), "Token im Kunden-Tenant geholt");
-
-  const again = await fetch(`${base}/m365/callback?admin_consent=True&tenant=${TENANT}&state=${state}`, { headers: H.ADMIN, redirect: "manual" });
-  assert.match(again.headers.get("location"), /fehler\/state-verbraucht$/);
+  assert.match((await callback(q, r.cookie)).headers.get("location"), /fehler\/state-verbraucht$/);
 
   // Derselbe Tenant für einen zweiten Kunden: abgelehnt, nie still umhängen.
-  const r2 = await call("POST", "/api/m365/customers/cust-b/connect", { body: {} });
-  const s2 = new URL(r2.data.url).searchParams.get("state");
-  const cb2 = await fetch(`${base}/m365/callback?admin_consent=True&tenant=${TENANT}&state=${s2}`, { headers: H.ADMIN, redirect: "manual" });
-  assert.match(cb2.headers.get("location"), /fehler\/tenant-vergeben$/);
+  const r2 = await connectLink("cust-b");
+  assert.match((await callback(`admin_consent=True&tenant=${TENANT}&state=${r2.state}`, r2.cookie)).headers.get("location"), /fehler\/tenant-vergeben$/);
+
+  // Verbundener Tenant wird nie ersetzt — weder per Rücksprung noch von Hand; erneute Zustimmung
+  // für DENSELBEN Tenant geht.
+  const OTHER = "cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const r3 = await connectLink("cust-a");
+  assert.match((await callback(`admin_consent=True&tenant=${OTHER}&state=${r3.state}`, r3.cookie)).headers.get("location"), /fehler\/tenant-verbunden$/);
+  assert.equal((await call("POST", "/api/m365/customers/cust-a/tenant", { body: { tenantId: OTHER } })).status, 409);
+  assert.equal((await call("GET", "/api/m365")).data.tenants[0].tenantId, TENANT);
+  const r4 = await connectLink("cust-a");
+  assert.match((await callback(`admin_consent=True&tenant=${TENANT}&state=${r4.state}`, r4.cookie)).headers.get("location"), /verbunden\/cust-a$/);
+  // Erst nach dem Trennen ein anderer Tenant.
+  assert.equal((await call("DELETE", "/api/m365/customers/cust-a")).status, 200);
+  const r5 = await connectLink("cust-a");
+  assert.match((await callback(`admin_consent=True&tenant=${OTHER}&state=${r5.state}`, r5.cookie)).headers.get("location"), /verbunden\/cust-a$/);
+});
+
+test("Demo nur für Demo-Tenants: Schalter 409 bei echtem Tenant, echter Tenant liefert echte Daten", async () => {
+  await configure();
+  const r = await connectLink("cust-a");
+  assert.match((await callback(`admin_consent=True&tenant=${TENANT}&state=${r.state}`, r.cookie)).headers.get("location"), /verbunden/);
+  const sw = await call("PUT", "/api/m365/demo", { body: { enabled: true } });
+  assert.equal(sw.status, 409);
+  assert.equal((await call("GET", "/api/m365")).data.config.demo.active, false);
+  // Auch wenn der Demo-Modus anderweitig an ist: echter Tenant → Microsoft, nie die Attrappe.
+  store.setDemoSwitch(getDb(), true, "test");
+  ms = fakeMs({ routes: { "/users": () => json(200, { value: [{ id: "echt-1", userPrincipalName: "echt@muster.example", accountEnabled: true }] }) } });
+  clearTokenCache();
+  const list = await call("GET", "/api/internal/m365/tenants", { headers: { "X-Internal-Auth": SYNC } });
+  assert.equal(list.data.tenants[0].demo, false);
+  const snap = await call("GET", `/api/internal/m365/tenants/${TENANT}/snapshot`, { headers: { "X-Internal-Auth": SYNC } });
+  assert.equal(snap.status, 200);
+  assert.equal(snap.data.demo, false);
+  assert.deepEqual(snap.data.users.map((u) => u.upn), ["echt@muster.example"]);
+  // Demo-Verbinden für einen Kunden mit echtem Tenant ersetzt ihn nicht.
+  assert.equal((await call("POST", "/api/m365/customers/cust-a/connect", { body: {} })).status, 409);
 });
 
 test("Consent abgelehnt und Token scheitert: Status bleibt „wartet“, Fehler sichtbar", async () => {
   await configure();
-  const r = await call("POST", "/api/m365/customers/cust-a/connect", { body: {} });
-  const state = new URL(r.data.url).searchParams.get("state");
-  const denied = await fetch(`${base}/m365/callback?error=access_denied&error_description=${encodeURIComponent("AADSTS65004: User declined.\r\nTrace ID: 1")}&state=${state}`, { headers: H.ADMIN, redirect: "manual" });
+  const r = await connectLink("cust-a");
+  const denied = await callback(`error=access_denied&error_description=${encodeURIComponent("AADSTS65004: User declined.\r\nTrace ID: 1")}&state=${r.state}`, r.cookie);
   assert.match(denied.headers.get("location"), /fehler\/abgelehnt\/cust-a$/);
   const t = (await call("GET", "/api/m365")).data.tenants[0];
   assert.match(t.lastError, /AADSTS65004/);
   assert.ok(!/Trace ID/.test(t.lastError));
 
   ms = fakeMs({ tokenStatus: 400 });
-  const r2 = await call("POST", "/api/m365/customers/cust-a/connect", { body: {} });
-  const s2 = new URL(r2.data.url).searchParams.get("state");
-  const cb = await fetch(`${base}/m365/callback?admin_consent=True&tenant=${TENANT}&state=${s2}`, { headers: H.ADMIN, redirect: "manual" });
+  const r2 = await connectLink("cust-a");
+  const cb = await callback(`admin_consent=True&tenant=${TENANT}&state=${r2.state}`, r2.cookie);
   assert.match(cb.headers.get("location"), /#\/m365\/pruefen\/cust-a$/);
   const t2 = (await call("GET", "/api/m365")).data.tenants[0];
   assert.equal(t2.consentState, "pending");
