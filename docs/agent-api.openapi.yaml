@@ -114,6 +114,10 @@ components:
             true, wenn dieser Agent in Quarantäne ist ODER der Notaus (Feature Flag
             `agent_commands`) für ihn greift. Der Agent behandelt beides gleich: nicht pollen,
             weiter melden. Ab 1.3.
+        serverTime:
+          type: string
+          format: date-time
+          description: "Uhrzeit des Servers beim Antworten. Für Ablaufvergleiche mit dem Versatz zur eigenen Uhr (ab Agent 2.7). Seit 2026-09-26."
         commandsHalted:
           type: boolean
           description: "Nur der Notaus-Anteil von `quarantined`. Für Anzeige und Fehlersuche; das Verhalten hängt an `quarantined`. Ab 1.3."

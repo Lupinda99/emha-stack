@@ -9,6 +9,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku** Betriebsfestigkeit RMM (Tiefen-Audit A8, P0-2/P1-5/P1-7): Schonfrist nach Ausfall,
+  Neustart oder Restore — Offline-Zeiten zählen ab dem Wiederanlauf, kein Alarmsturm. Erkennung
+  „Agent-Eingang gestört" (Zertifikat, Netz) mit EINER Meldung an die kundenübergreifenden
+  Alarmregeln statt Offline-Alarmen je Gerät. Sammelalarm „Standort offline" (Stromausfall beim
+  Kunden) statt eines Alarms und Tickets je Server. Check-Typ `clock_skew` („Uhrzeit weicht ab",
+  in beiden Grundschutz-Vorlagen), Uhrzeit-Hinweis in der Geräteakte, `serverTime` im Heartbeat.
+  Wiederanlauf nach Restore: Liste der seitdem stillen Agenten und der abgewiesenen Credentials,
+  „Neu registrieren über MeshCentral" mit Einmal-Token je Kunde (RMM → Agent-Lebenszyklus).
+  Runbook `docs/betrieb/wiederanlauf.md`. Keine Migration.
 - **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
   Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
   `TICKETS_ALERTS_SECRET`, neu in `.env`). Ein offenes Ticket je Alarm (Quelle + externe ID),
@@ -166,6 +175,9 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **doku** Check-Engine: Frische und „neue Messung" nach der Empfangszeit auf dem Server statt
+  nach der Uhr des Agenten (A8 P1-5). Ein Agent mit nachgehender Uhr stand bisher still auf
+  „unbekannt".
 - **doku/RMM** Die Alerts-Kachel und die Alarmzahlen der Kundentabelle der RMM-Übersicht führen in die
   Alarm-Arbeitsliste; die Übersicht zeigt nur noch die zehn wichtigsten Alarme mit „Alle anzeigen“.
   Alarm-Benachrichtigungen verlinken auf den einzelnen Alarm. Die Massenaktion kann Skripte aus

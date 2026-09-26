@@ -240,8 +240,8 @@ Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine F
 `checks.stepCheck()`, das Urteil samt Messzeitpunkt `checks.verdict()` bzw. `snmpVerdict()`:
 
 - **Messungen statt Minuten.** Messwert-Checks (alles außer `agent_offline_minutes` und dem
-  Prüfskript) zählen nur eine NEUE Messung: `rmm_device_metrics.collected_at` >
-  `rmm_check_state.last_sample_at` (Migration 035). Das Prüfskript zählt je `finished_at`.
+  Prüfskript) zählen nur eine NEUE Messung: Empfangszeit `rmm_device_metrics.received_at` (seit
+  A8 P1-5; vorher `collected_at` von der Agent-Uhr) > `rmm_check_state.last_sample_at` (Migration 035). Das Prüfskript zählt je `finished_at`.
   `agent_offline_minutes` und `snmp_unreachable` ohne frisches Ergebnis bleiben zeitbasiert.
 - **Frische.** Messung älter als 3 Intervalle (15 min; SNMP 20 min) oder SNMP-Gerät antwortet
   nicht → Zustand **unbekannt** (`unknown_since`, Wert „unbekannt: …“): Zähler bleibt stehen,
@@ -271,6 +271,47 @@ Minuten (`metricsIntervalSeconds: 300`). Die Übergänge entscheidet die reine F
 - Tests: `check-engine.test.js` (Zeitreihen: Spitze, Dauerlast, Gerät aus, über Nacht aus,
   Wiederkehr, von Hand aufgelöst, Unterdrückung, Offline, Prüfskript, SNMP),
   `check-engine-db.test.js` (TEST_DB), `jobs-db.test.js` (Skript-Kundensperre).
+
+## Betriebsfestigkeit: Wiederanlauf, Standort offline, Uhrzeit (seit 26.09.2026, Tiefen-Audit A8 P0-2/P1-5/P1-7)
+
+Runbook: [docs/betrieb/wiederanlauf.md](../betrieb/wiederanlauf.md). Keine Migration, keine neue
+Umgebungsvariable.
+
+- **Fehlalarm-Schutz** (`lib/intake-guard.js`, rein; Zustand im Prozess, `rmm-monitor.js`):
+  `noteStartup()` beim Booten (server.js) liest das letzte Lebenszeichen vor dem Start; mehr als
+  3 min → `listeningSince` = Start, 3 min Schonfrist, Offline-Zeit zählt ab `listeningSince`
+  (`checks.verdict(…, { offlineGuard })`, angehaltene Urteile sind `pending` mit `held`).
+  Eingangslücke im Betrieb (totale Stille ≥ 3 min bei ≥ 3 Agenten/≥ 2 Kunden, oder > 30 % der
+  Server bei ≥ 3 Kunden) → keine Offline-Alarme, EINE Meldung über
+  `alert-notifier.notifyInternal()` an Regeln mit `customer_id IS NULL` (Log ohne `alert_id`,
+  Art `intake-gap`/`intake-restored`), Audit `rmm_intake`. Veraltete SNMP-Ergebnisse
+  (`snmp_unreachable`) werden genauso gehalten.
+- **Standort offline**: ≥ 3 Agenten, ≥ 60 % innerhalb von 6 min verstummt, bei Standorten mit
+  Servern mindestens ein Server darunter. Offline-Urteile dort `held: "site"`; `syncSiteAlerts()`
+  öffnet je Standort EINEN Alarm (`check_id` und `general_device_id` NULL, Titel „Standort
+  offline", `device_name` = „Standort <Name>" bzw. „ohne Standortangabe" — das ist die Kennung),
+  Schwere = schwerster angehaltener Check, Ticket-Ereignis mit `force`, wenn einer davon
+  `create_ticket` trägt (`lib/alert-tickets.js flush`). Geschlossen, wenn der Standort wieder
+  meldet — nicht in Schonfrist oder Eingangslücke. Rückkehr setzt je Standort ein neues
+  `since` (Offline-Zeit der Nachzügler zählt ab dort). `GET /api/rmm/overview` trägt `intake`.
+- **Uhrzeit** (`lib/clock-skew.js`): Frische und „neue Messung" nach `received_at` (Serverzeit);
+  `loadSnapshots` liefert `received_at` und `clock_skew_seconds` (im Prozess am rohen
+  `collectedAt` gemessen, sonst `received_at − collected_at`). Check-Typ `clock_skew`
+  (`maxSkewMinutes`, Vorlagen Server/Arbeitsplatz: 5 min, Warnung). Geräteakte zeigt ab 2 min.
+  Heartbeat-Antwort trägt `serverTime`.
+- **Wiederanlauf nach Restore** (`lib/agent-recovery.js`): 401 mit Agent-Token wird je
+  Hash-Präfix (12 Zeichen) gezählt, eine Logzeile je Stunde, Metrik `agent_auth_unknown_total`;
+  erfolgreiche Quelladressen je Kunde merken („vermutlich"). `GET /api/rmm/recovery[?since=]`
+  (rmm.view): seit dem Stichtag nicht gemeldete aktive Agenten + abgewiesene Credentials.
+  `POST /api/rmm/recovery/reenroll {agentIds}` (rmm.enrollment.manage): je Kunde ein Profil
+  „Wiederanlauf <Zeit>" (`max_uses` = n, 24 h, `token_enc` leer) + PowerShell für MeshCentral.
+  Die Wiederanmeldung überspringt die Freigabe nur für gebundene Agenten, die seit dem Ausstellen
+  still sind (Bindung im Prozess, einmal je Agent).
+- Oberfläche: Hinweise über der RMM-Übersicht (`intakeBannerHtml`), Abschnitt „Wiederanlauf nach
+  Ausfall" unter RMM → Agent-Lebenszyklus.
+- Tests: `intake-guard.test.js` (Zeitreihen ohne DB), `agent-recovery.test.js`,
+  `resilienz-db.test.js` (TEST_DB: Serverausfall 2 h, Stromausfall 200 Geräte, Uhr ±3 h, Restore
+  mit rotiertem Credential).
 
 ## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
 
