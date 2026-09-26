@@ -642,3 +642,112 @@ async function mountDevicePerformance(container, deviceId, range = "24h") {
   container.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => mountDevicePerformance(container, deviceId, b.dataset.range)));
   perfWireHover(container, pts);
 }
+
+// ============================================================================
+// A2 — Agent-Lebenszyklus (#/rmm/agenten)
+// ============================================================================
+
+function lcAgentRow(a, { select = true, extra = "" } = {}) {
+  const seen = a.seen_at ? `${wlAge(a.seen_at)} her` : "nie";
+  return `<tr data-row-menu="">
+    ${select ? `<td class="select-cell"><input type="checkbox" class="lc-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}
+    <td data-label="Agent">${a.general_device_id ? `<a class="row-link" href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>` : `<a class="row-link" href="#/kunden/${a.customer_id}/agenten">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a> ${rmmStatusBadge("info", "ohne Gerät")}`}</td>
+    <td data-label="Kunde">${escapeHtml(a.customer_name)}</td>
+    <td data-label="Zuletzt gesehen" title="${escapeHtml(wlDateTime(a.seen_at))}">${a.seen_at ? escapeHtml(seen) : rmmStatusBadge("warn", "nie")}</td>
+    <td data-label="Version">${escapeHtml(a.agent_version || "—")}</td>
+    <td data-label="Status">${a.status === "quarantined" ? rmmStatusBadge("warn", "Quarantäne") : a.status === "revoked" ? rmmStatusBadge("info", "gesperrt") : rmmStatusBadge("ok", "aktiv")}</td>
+    ${extra}
+  </tr>`;
+}
+
+async function renderRmmAgentLifecycle(query) {
+  view.innerHTML = loadingHtml("Lädt Agenten …");
+  setHeaderPath(["RMM", "#/rmm"], "Agent-Lebenszyklus");
+  const days = query && ["90", "180"].includes(query.get("tage")) ? query.get("tage") : "30";
+  const data = await api(`/api/rmm/agents/lifecycle?days=${days}`);
+  const may = can("rmm.agent.revoke");
+  const soon = (p) => p.expires_at && new Date(p.expires_at).getTime() < Date.now() + 14 * 86400000;
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Agent-Lebenszyklus</h1>
+        <p>Agenten, die lange still sind, doppelt registrierte Geräte (geklonte Images) und Enrollment-Profile mit Ablauf. Außer Betrieb genommene Agenten liegen ${data.retireDays} Tage im Papierkorb.</p></div>
+    </div>
+    ${may ? `<div class="toolbar" id="lc-bulk" role="region" aria-label="Sammelaktionen" hidden>
+      <strong id="lc-count" role="status"></strong>
+      <button type="button" class="btn btn-danger btn-sm" id="lc-retire">Außer Betrieb nehmen …</button>
+    </div>` : ""}
+    <section class="card" data-fold="lc-stale">
+      <div class="toolbar"><h2 style="margin:0;">Veraltet</h2>
+        <select id="lc-days" aria-label="Still seit">${[["30", "seit über 30 Tagen still"], ["90", "seit über 90 Tagen still"], ["180", "seit über 180 Tagen still"]].map(([v, l]) => `<option value="${v}"${v === days ? " selected" : ""}>${l}</option>`).join("")}</select>
+        <span class="spacer"></span><span class="muted">${data.stale.length}</span></div>
+      ${data.stale.length ? `<div class="table-scroll"><table class="data-table is-cards">
+        <caption class="sr-only">Veraltete Agenten</caption>
+        <thead><tr>${may ? `<th class="select-cell"><input type="checkbox" class="lc-all" data-for="stale" aria-label="Alle veralteten auswählen"></th>` : ""}<th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Zuletzt gesehen</th><th scope="col">Version</th><th scope="col">Status</th></tr></thead>
+        <tbody data-group="stale">${data.stale.map((a) => lcAgentRow(a, { select: may })).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">✓ Kein Agent ist so lange still.</p>`}
+    </section>
+    <section class="card" data-fold="lc-dup" style="margin-top:var(--space-4);">
+      <h2>Dubletten</h2>
+      ${data.duplicates.length ? data.duplicates.map((g) => `
+        <h3 style="margin:var(--space-3) 0 var(--space-1);">${g.kind === "machine_guid" ? "Gleiche MachineGuid" : "Gleiche SMBIOS-UUID"} <span class="muted mono" style="font-size:var(--fs-xs);">${escapeHtml(g.value)}</span></h3>
+        <p class="muted" style="margin:0 0 var(--space-2); font-size:var(--fs-sm);">${g.kind === "machine_guid" ? "Meist ein geklontes Image ohne Sysprep — jeder Klon braucht eine eigene MachineGuid." : "Dieselbe Hardware ist mehrfach registriert, z. B. nach einer Neuinstallation."} Der zuletzt gesehene steht oben.</p>
+        <div class="table-scroll"><table class="data-table is-cards">
+          <thead><tr>${may ? `<th class="select-cell"><span class="sr-only">Auswahl</span></th>` : ""}<th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Zuletzt gesehen</th><th scope="col">Version</th><th scope="col">Status</th></tr></thead>
+          <tbody>${g.agents.map((a) => lcAgentRow(a, { select: may })).join("")}</tbody></table></div>`).join("") : `<p class="muted" style="margin:0;">✓ Keine doppelt registrierten Geräte.</p>`}
+    </section>
+    <section class="card" data-fold="lc-profiles" style="margin-top:var(--space-4);">
+      <h2>Enrollment-Profile</h2>
+      ${data.profiles.length ? `<div class="table-scroll"><table class="data-table is-cards">
+        <caption class="sr-only">Aktive Enrollment-Profile</caption>
+        <thead><tr><th scope="col">Profil</th><th scope="col">Kunde</th><th scope="col">Läuft ab</th><th scope="col" class="num">Benutzt</th><th scope="col">Zuletzt benutzt</th></tr></thead>
+        <tbody>${data.profiles.map((p) => `<tr data-row-menu="">
+          <td data-label="Profil"><a class="row-link" href="#/kunden/${p.customer_id}/agenten">${escapeHtml(p.name || `Profil #${p.id}`)}</a></td>
+          <td data-label="Kunde">${escapeHtml(p.customer_name)}</td>
+          <td data-label="Läuft ab">${p.expires_at ? `${escapeHtml(wlDateTime(p.expires_at))} ${new Date(p.expires_at) < new Date() ? rmmStatusBadge("danger", "abgelaufen") : soon(p) ? rmmStatusBadge("warn", "bald") : ""}` : rmmStatusBadge("warn", "nie — unbefristet")}</td>
+          <td data-label="Benutzt" class="num">${p.use_count}${p.max_uses ? ` / ${p.max_uses}` : ""}</td>
+          <td data-label="Zuletzt benutzt">${p.last_used_at ? escapeHtml(wlDateTime(p.last_used_at)) : `<span class="muted">nie</span>`}</td>
+        </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Kein aktives Enrollment-Profil.</p>`}
+    </section>
+    <section class="card" data-fold="lc-trash" style="margin-top:var(--space-4);">
+      <h2>Papierkorb</h2>
+      ${data.trash.length ? `<div class="table-scroll"><table class="data-table is-cards">
+        <caption class="sr-only">Außer Betrieb genommene Agenten</caption>
+        <thead><tr><th scope="col">Agent</th><th scope="col">Kunde</th><th scope="col">Zuletzt gesehen</th><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Außer Betrieb</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>${data.trash.map((a) => lcAgentRow(a, {
+          select: false,
+          extra: `<td data-label="Außer Betrieb">${escapeHtml(wlDateTime(a.retired_at))} · ${escapeHtml(a.retired_by)}</td>
+            <td class="row-menu-cell">${may ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${a.hostname}`) : ""}<div data-row-actions hidden><button type="button" class="btn btn-ghost btn-sm" data-restore="${a.id}">Wiederherstellen (in Quarantäne)</button></div>` : ""}</td>`,
+        })).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Leer.</p>`}
+    </section>`;
+  document.getElementById("lc-days").addEventListener("change", (e) => { location.hash = e.target.value === "30" ? "#/rmm/agenten" : `#/rmm/agenten?tage=${e.target.value}`; });
+  const selected = new Set();
+  const refresh = () => {
+    const bar = document.getElementById("lc-bulk");
+    if (!bar) return;
+    bar.hidden = selected.size === 0;
+    document.getElementById("lc-count").textContent = `${selected.size} ${selected.size === 1 ? "Agent" : "Agenten"} ausgewählt`;
+  };
+  view.querySelectorAll(".lc-select").forEach((cb) => cb.addEventListener("change", () => {
+    // Derselbe Agent kann unter "Veraltet" und "Dubletten" stehen — beide Kästchen gleich halten.
+    view.querySelectorAll(`.lc-select[data-id="${cb.dataset.id}"]`).forEach((x) => (x.checked = cb.checked));
+    if (cb.checked) selected.add(Number(cb.dataset.id)); else selected.delete(Number(cb.dataset.id));
+    refresh();
+  }));
+  view.querySelectorAll(".lc-all").forEach((all) => all.addEventListener("change", () => {
+    view.querySelectorAll(`[data-group="${all.dataset.for}"] .lc-select`).forEach((cb) => { if (cb.checked !== all.checked) { cb.checked = all.checked; cb.dispatchEvent(new Event("change")); } });
+  }));
+  document.getElementById("lc-retire")?.addEventListener("click", async () => {
+    const reason = await stackDialog.prompt(`${selected.size} ${selected.size === 1 ? "Agent" : "Agenten"} außer Betrieb nehmen? Das Credential ist sofort ungültig, wartende Befehle werden abgebrochen. ${data.retireDays} Tage lang lässt sich das rückgängig machen (der Agent kommt dann in Quarantäne).\n\nGrund (optional):`,
+      { title: "Außer Betrieb nehmen", value: "", confirmLabel: "Außer Betrieb nehmen" });
+    if (reason === null) return;
+    try {
+      const out = await api("/api/rmm/agents/retire", { method: "POST", body: JSON.stringify({ agentIds: [...selected], reason }) });
+      stackDialog.notice(`${out.retired} ${out.retired === 1 ? "Agent" : "Agenten"} außer Betrieb genommen.`);
+      renderRmmAgentLifecycle(query);
+    } catch (err) { stackDialog.error(err.message); }
+  });
+  view.querySelectorAll("[data-restore]").forEach((b) => b.addEventListener("click", async () => {
+    try { await api(`/api/rmm/agents/${b.dataset.restore}/restore`, { method: "POST" }); stackDialog.notice("Wiederhergestellt — der Agent steht in Quarantäne, bis er freigegeben wird."); renderRmmAgentLifecycle(query); }
+    catch (err) { stackDialog.error(err.message); }
+  }));
+  if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
+}

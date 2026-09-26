@@ -562,6 +562,88 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     res.json({ updated: rows.length, skipped: ids.length - rows.length, roles: policies.ROLES });
   });
 
+  // --- Agent-Lebenszyklus (A2) -------------------------------------------------------------------
+  // Veraltete Agenten (seit n Tagen still), Dubletten (gleiche MachineGuid oder SMBIOS-UUID, auch
+  // über Kunden hinweg — geklonte Images), Enrollment-Profile mit Ablauf und der Papierkorb der
+  // außer Betrieb genommenen Agenten (30 Tage wiederherstellbar).
+  const SEEN_SQL = "COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at)";
+  const RETIRE_DAYS = 30;
+
+  app.get("/api/rmm/agents/lifecycle", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const days = [30, 90, 180].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+    const base = `SELECT a.id, a.hostname, a.customer_id, c.name AS customer_name, a.general_device_id, a.status, a.agent_version,
+                         a.machine_guid, a.smbios_uuid, a.serial, a.enrolled_at, ${SEEN_SQL} AS seen_at
+                    FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL`;
+    const [stale, dup, profiles, trash] = await Promise.all([
+      pool.query(`${base} WHERE a.status <> 'revoked'
+                    AND (${SEEN_SQL} < now() - ($1 || ' days')::interval OR (${SEEN_SQL} IS NULL AND a.enrolled_at < now() - ($1 || ' days')::interval))
+                  ORDER BY ${SEEN_SQL} NULLS FIRST LIMIT 1000`, [String(days)]),
+      pool.query(`WITH live AS (${base} WHERE a.status <> 'revoked'),
+                       keys AS (SELECT 'machine_guid' AS kind, machine_guid AS value FROM live WHERE machine_guid <> '' GROUP BY 2 HAVING count(*) > 1
+                                UNION ALL
+                                SELECT 'smbios_uuid', smbios_uuid FROM live WHERE smbios_uuid <> '' GROUP BY 2 HAVING count(*) > 1)
+                  SELECT k.kind, k.value, l.* FROM keys k
+                    JOIN live l ON (k.kind = 'machine_guid' AND l.machine_guid = k.value) OR (k.kind = 'smbios_uuid' AND l.smbios_uuid = k.value)
+                  ORDER BY k.kind, k.value, l.seen_at DESC NULLS LAST LIMIT 1000`),
+      pool.query(`SELECT p.id, p.name, p.customer_id, c.name AS customer_name, p.expires_at, p.use_count, p.max_uses, p.last_used_at
+                    FROM rmm_enrollment_profiles p JOIN customers c ON c.id = p.customer_id AND c.deleted_at IS NULL
+                   WHERE p.enabled AND p.revoked_at IS NULL
+                   ORDER BY p.expires_at NULLS LAST, c.name LIMIT 500`),
+      pool.query(`${base.replace("a.enrolled_at,", "a.enrolled_at, a.retired_at, a.retired_by,")}
+                   WHERE a.retired_at IS NOT NULL AND a.retired_at > now() - interval '${RETIRE_DAYS} days' ORDER BY a.retired_at DESC`),
+    ]);
+    // Dubletten gruppieren: je Schlüssel die Agenten, der zuletzt gesehene zuerst.
+    const groups = new Map();
+    for (const r of dup.rows) {
+      const k = `${r.kind}:${r.value}`;
+      if (!groups.has(k)) groups.set(k, { kind: r.kind, value: r.value, agents: [] });
+      const { kind: _k, value: _v, ...agent } = r;
+      groups.get(k).agents.push(agent);
+    }
+    res.json({ days, stale: stale.rows, duplicates: [...groups.values()], profiles: profiles.rows, trash: trash.rows, retireDays: RETIRE_DAYS });
+  });
+
+  // Außer Betrieb nehmen: gesperrt wie POST /api/agents/:id/revoke, wartende Befehle weg, dazu im
+  // Papierkorb (retired_at). Die Zeile bleibt; Wiederherstellen geht 30 Tage lang.
+  app.post("/api/rmm/agents/retire", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.agent.revoke")) return;
+    const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return res.status(400).json({ error: "Keine Agenten gewählt." });
+    if (ids.length > 1000) return res.status(400).json({ error: "Höchstens 1000 Agenten auf einmal." });
+    const reason = String(req.body?.reason || "").trim().slice(0, 300);
+    const actor = currentUser(req);
+    const { rows } = await pool.query(
+      `UPDATE rmm_agents SET status = 'revoked', revoked_at = now(), retired_at = now(), retired_by = $2
+        WHERE id = ANY($1::int[]) AND status <> 'revoked' AND ${alive("customer_id")}
+        RETURNING id, customer_id, hostname, general_device_id`, [ids, actor]);
+    if (rows.length) {
+      await pool.query(`UPDATE rmm_commands SET status = 'cancelled', finished_at = now() WHERE agent_id = ANY($1::int[]) AND status IN ('queued', 'delivered')`,
+        [rows.map((r) => r.id)]);
+    }
+    for (const a of rows) {
+      await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_agents", entityName: a.hostname, action: "retired", agentId: a.id,
+        deviceId: a.general_device_id || undefined, actor,
+        detail: `Außer Betrieb genommen (Papierkorb, ${RETIRE_DAYS} Tage wiederherstellbar) — das Credential ist ab sofort ungültig${reason ? `; ${reason}` : ""}` });
+    }
+    res.json({ retired: rows.length, skipped: ids.length - rows.length });
+  });
+
+  // Wiederherstellen: nur aus dem Papierkorb und nur in Quarantäne — der Agent meldet wieder, holt
+  // aber erst nach ausdrücklicher Freigabe Befehle ab.
+  app.post("/api/rmm/agents/:id/restore", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.agent.revoke")) return;
+    const { rows } = await pool.query(
+      `UPDATE rmm_agents SET status = 'quarantined', revoked_at = NULL, retired_at = NULL, retired_by = ''
+        WHERE id = $1 AND retired_at IS NOT NULL AND retired_at > now() - interval '${RETIRE_DAYS} days' AND ${alive("customer_id")}
+        RETURNING id, customer_id, hostname, general_device_id`, [intId(req.params.id)]);
+    if (!rows[0]) return res.status(409).json({ error: `Nur außer Betrieb genommene Agenten der letzten ${RETIRE_DAYS} Tage lassen sich wiederherstellen.` });
+    const a = rows[0];
+    await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_agents", entityName: a.hostname, action: "restored", agentId: a.id,
+      deviceId: a.general_device_id || undefined, actor: currentUser(req), detail: "Aus dem Papierkorb wiederhergestellt — steht in Quarantäne bis zur Freigabe" });
+    res.json({ ok: true });
+  });
+
   // --- Leistungsverlauf je Gerät (R8) ----------------------------------------------------------
   // 24h: Rohwerte in 5-Minuten-Eimern. 7d/30d: Stundenwerte (rmm_device_metrics_hourly), für die
   // noch nicht verdichteten letzten Stunden aus den Rohwerten ergänzt. Dazu die Schwellen der

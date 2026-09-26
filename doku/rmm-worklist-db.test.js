@@ -369,6 +369,35 @@ if (!enabled) {
     assert.equal(inst.body.notPending, 1);
   });
 
+  test("Agent-Lebenszyklus: veraltet, Dubletten über Kunden, außer Betrieb nehmen, Papierkorb, Wiederherstellen in Quarantäne", async () => {
+    const c1 = await customer("Klon Eins GmbH");
+    const c2 = await customer("Klon Zwei GmbH");
+    const old = await device(c1, "PC-ALT");
+    await q(`UPDATE rmm_agents SET last_seen_at = now() - interval '40 days', last_heartbeat_at = now() - interval '40 days' WHERE id = $1`, [old.agentId]);
+    const k1 = await device(c1, "PC-KLON-1");
+    const k2 = await device(c2, "PC-KLON-2");
+    await q(`UPDATE rmm_agents SET machine_guid = 'GUID-KLON' WHERE id = ANY($1::int[])`, [[k1.agentId, k2.agentId]]);
+    const lc = await call("GET", "/api/rmm/agents/lifecycle?days=30");
+    assert.ok(lc.body.stale.some((a) => a.id === old.agentId));
+    assert.ok(!lc.body.stale.some((a) => a.id === k1.agentId));
+    const g = lc.body.duplicates.find((x) => x.value === "GUID-KLON");
+    assert.deepEqual(g.agents.map((a) => a.id).sort(), [k1.agentId, k2.agentId].sort());
+
+    const cmd = await q(`INSERT INTO rmm_commands (customer_id, agent_id, type, params, status, expires_at) VALUES ($2, $1, 'RUN_METRICS', '{}', 'queued', now() + interval '1 hour') RETURNING id`, [old.agentId, c1]);
+    const ret = await call("POST", "/api/rmm/agents/retire", { agentIds: [old.agentId], reason: "Gerät verschrottet" });
+    assert.equal(ret.body.retired, 1);
+    assert.equal((await q(`SELECT status FROM rmm_commands WHERE id = $1`, [cmd.rows[0].id])).rows[0].status, "cancelled");
+    const after = await call("GET", "/api/rmm/agents/lifecycle?days=30");
+    assert.ok(!after.body.stale.some((a) => a.id === old.agentId), "gesperrt → nicht mehr veraltet");
+    assert.ok(after.body.trash.some((a) => a.id === old.agentId && a.retired_by === "tester"));
+    assert.ok(audit.some((e) => e.action === "retired" && /verschrottet/.test(e.detail)));
+
+    assert.equal((await call("POST", `/api/rmm/agents/${k1.agentId}/restore`)).status, 409, "nicht im Papierkorb");
+    assert.equal((await call("POST", `/api/rmm/agents/${old.agentId}/restore`)).status, 200);
+    const back = (await q(`SELECT status, retired_at, revoked_at FROM rmm_agents WHERE id = $1`, [old.agentId])).rows[0];
+    assert.deepEqual([back.status, back.retired_at, back.revoked_at], ["quarantined", null, null]);
+  });
+
   test("Vorlage anwenden: legt an, zweimal anwenden legt nichts doppelt an", async () => {
     const c = await customer("Vorlage GmbH");
     const first = await call("POST", "/api/rmm/check-templates/workstation/apply", { customer_id: c });

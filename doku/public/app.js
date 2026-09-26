@@ -828,6 +828,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // rmm-worklist-ui.js (Tiefe-Runde R4/R6): Alarm-Arbeitsliste und Wartungsfenster.
   if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(renderRmmAlarms(query));
   if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(renderRmmMaintenance(query));
+  if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(renderRmmAgentLifecycle(query));
   if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
   // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
   if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(renderRmmMonthlyReports());
@@ -1111,6 +1112,7 @@ function dokuStartMoreMenuHtml() {
     { label: "RMM-Monatsberichte", href: "#/rmm/monatsberichte" },
     { label: "RMM-Alarme", href: "#/rmm/alarme" },
     { label: "Wartungsfenster", href: "#/rmm/wartung" },
+    { label: "Agent-Lebenszyklus", href: "#/rmm/agenten" },
     { group: "Verwaltung" },
     { label: "Abgleich mit dem Kundenstamm", href: "#/verwaltung/abgleich" },
     { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
