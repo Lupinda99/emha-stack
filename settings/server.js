@@ -327,6 +327,8 @@ function createApp(options = {}) {
     const n = v.value;
     const planned = await notify.plan(db, n, { directory });
     pushInbox(n, planned.inappTargets);
+    // Nur Posteingang (Nahtstellen R3): die App verschickt ihre Mails selbst.
+    if (n.inappOnly) return res.json({ ok: true, inappOnly: true, recipients: planned.inappTargets.length, sent: 0, skipped: planned.skipped });
     const sendFn = (msg) => sendValidated(msg);
     if (planned.targets.length > 5) {
       res.status(202).json({ accepted: true, queued: true, recipients: planned.targets.length, sent: 0, skipped: planned.skipped });

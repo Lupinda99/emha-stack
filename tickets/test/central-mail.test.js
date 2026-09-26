@@ -329,7 +329,10 @@ test("SLA: ein seit über einem Tag gerissenes Ticket bekommt nur den Verlaufsei
   assert.ok(getDb().prepare("SELECT 1 FROM ticket_events WHERE ticket_id = ? AND kind = 'sla_breached'").get(id));
 });
 
-test("Mit Umgebungs-SMTP geht kein Ereignis an settings (alter Weg bleibt)", async () => {
+// Nahtstellen R3 (S2-Audit Bug 7): mit eigenem SMTP verschickt tickets die Mails weiter selbst,
+// meldet aber jedes Ereignis mit channels ["inapp"] an settings — sonst bliebe der zentrale
+// Posteingang (seit shell-ux die einzige Glocke) leer.
+test("Mit Umgebungs-SMTP: Mails auf dem alten Weg, an settings nur der Posteingang (channels inapp)", async () => {
   process.env.TICKETS_SMTP_HOST = "smtp.example";
   process.env.TICKETS_SMTP_PORT = "587";
   process.env.TICKETS_SMTP_FROM = "env@example";
@@ -338,8 +341,12 @@ test("Mit Umgebungs-SMTP geht kein Ereignis an settings (alter Weg bleibt)", asy
     calls.length = 0;
     const id = (await call("POST", "/api/tickets", { body: { customerId, title: "Umgebung" } })).data.id;
     await call("PATCH", `/api/tickets/${id}`, { body: { assignee: "b.keller" } });
-    assert.equal(notifies().length, 0);
+    await N.settle();
+    const sent = notifies();
+    assert.ok(sent.some((x) => x.event === "tickets.assigned"), JSON.stringify(sent.map((x) => x.event)));
+    for (const x of sent) assert.deepEqual(x.channels, ["inapp"], x.event);
     assert.equal(N.centralEnabled(), false);
+    assert.equal(N.inboxReachable(), true);
   } finally {
     delete process.env.TICKETS_SMTP_HOST;
     delete process.env.TICKETS_SMTP_PORT;

@@ -4937,6 +4937,9 @@ function start() {
   // Zentraler Konnektor (settings): Zustand im Minutentakt merken, damit emailAvailable() ohne
   // Netzaufruf antworten kann. Mit eigenem Umgebungs-SMTP unnötig, aber harmlos.
   if (!envSmtpAvailable()) startCentralStatusPolling();
+  // Nahtstellen R3 (S2-Audit Bug 7): ohne dieses Geheimnis erreicht keine Meldung den zentralen
+  // Posteingang — und eine zweite, lokale Glocke gibt es seit shell-ux nicht mehr.
+  if (!N.inboxReachable()) console.warn("tickets: SETTINGS_INTERNAL_SECRET fehlt — Meldungen (Zuweisung, Kundenantwort, Termine, SLA) erreichen den zentralen Posteingang nicht.");
   // Minutenjob: fällige Wartungspläne und Regeln mit Auslöser „inaktiv". Ebenfalls unref'd — er
   // hält den Prozess nicht am Leben und blockiert kein sauberes Beenden. Ein Fehler wird geloggt
   // und der nächste Durchlauf versucht es erneut; der Dienst darf daran nie sterben.
