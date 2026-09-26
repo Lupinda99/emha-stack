@@ -72,16 +72,20 @@ Worauf es ankommt:
   Schritt Titel, Status und Datum, nie Notizen, Nachweis-Links oder wer etwas abgehakt hat. Wird
   der Durchlauf wieder geöffnet, verschwindet der Nachweis, bis er erneut erledigt ist.
 - **Monatsbericht**: Beim Einschalten wird das PDF **festgeschrieben**; spätere Nachbuchungen
-  ändern die freigegebene Fassung nicht (neu freigeben ersetzt sie). Der Bericht enthält Beträge
-  und alle Tickets des Monats. Enthält er im Portal verborgene Tickets, warnt der Dialog, denn
-  deren Titel stehen dann im PDF.
+  ändern die freigegebene Fassung nicht (neu freigeben ersetzt sie). Der Bericht enthält Beträge.
+  Tickets, die der Kunde im Portal nicht sieht (verborgen oder vor dem Stichtag und nicht einzeln
+  freigegeben), stehen nur als Sammelzeile „N vertrauliche/interne Vorgänge, X Min.“ darin; ihre
+  Minuten zählen in den Summen mit. Technikernamen erscheinen nur mit **„Techniker anzeigen“**,
+  sonst „Unser Team“. Die interne Fassung (PDF-Knopf) bleibt vollständig.
 
 # Lösung bestätigen und Zufriedenheit
 
 Auf einem **gelösten** Ticket kann der Kunde **„Problem ist behoben“** wählen (das Ticket wird
 geschlossen) oder **„Besteht weiter“** (er antwortet, das Ticket geht wieder auf offen). Offene
 Tickets kann er selbst **schließen**, der Grund steht dann als Nachricht im Verlauf. Danach kann er
-einmal je Ticket **1 bis 5** vergeben, mit Kommentar. Die Bewertung landet als **interne Notiz** im
+einmal je Ticket **1 bis 5** vergeben, mit Kommentar. Bestätigen und schließen darf auch ein
+Kollege mit „alle Tickets“ (im Verlauf steht, wer es war), **bewerten nur, wer das Ticket gemeldet
+hat**. Die Bewertung landet als **interne Notiz** im
 Ticket; der Zuständige und die Beobachter bekommen bei Bestätigen und Schließen eine
 Benachrichtigung.
 

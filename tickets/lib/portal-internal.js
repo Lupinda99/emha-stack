@@ -290,7 +290,8 @@ function registerPortalRoutes(
       // Tiefe-Runde portal-inhalte (A4 Paket 6): was der Kontakt hier gerade tun darf.
       canConfirm: ticket.status === "geloest",
       canClose: CLOSABLE.has(ticket.status),
-      canRate: DONE.has(ticket.status) && !rating,
+      // Bewerten nur, wer den Vorgang gemeldet hat; schließen darf auch ein Kollege mit „alle Tickets“.
+      canRate: DONE.has(ticket.status) && !rating && !!ticket.contact_central_id && ticket.contact_central_id === ctx.contactId,
       rating,
       attachments: ticketAttachments,
       messages: comments.map((c) => ({
@@ -540,7 +541,7 @@ function registerPortalRoutes(
         const fresh = q1(ticket.id);
         if (!fresh || fresh.status !== "geloest") return false;
         setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal bestätigt" });
-        addEvent(ticket.id, null, "portal_confirmed", { contactName: who }, now);
+        addEvent(ticket.id, null, "portal_confirmed", { contactName: who, contactCentralId: ctx.contactId, eigenerVorgang: ticket.contact_central_id === ctx.contactId }, now);
         return true;
       })();
       if (!done) return res.status(409).json({ error: "Dieser Vorgang ist nicht als gelöst markiert." });
@@ -556,7 +557,7 @@ function registerPortalRoutes(
         db.prepare("INSERT INTO ticket_comments (ticket_id, author, origin, origin_contact_id, body, internal, created_at) VALUES (?, ?, 'portal', ?, ?, 0, ?)")
           .run(ticket.id, who, ctx.contactId, text, now);
         setStatus(fresh, "geschlossen", null, now, { auto: true, grund: "Vom Kunden im Kundenportal geschlossen" });
-        addEvent(ticket.id, null, "portal_closed", { contactName: who, grund: reason || null }, now);
+        addEvent(ticket.id, null, "portal_closed", { contactName: who, contactCentralId: ctx.contactId, eigenerVorgang: ticket.contact_central_id === ctx.contactId, grund: reason || null }, now);
         return true;
       })();
       if (!done) return res.status(409).json({ error: "Dieser Vorgang ist bereits erledigt." });
@@ -571,6 +572,7 @@ function registerPortalRoutes(
     if (!ctx) return res.status(404).end();
     const ticket = ticketByRef(req.params.ref, ctx);
     if (!ticket) return res.status(404).end();
+    if (!ticket.contact_central_id || ticket.contact_central_id !== ctx.contactId) return res.status(403).json({ error: "Bewerten kann nur, wer den Vorgang gemeldet hat." });
     if (!DONE.has(ticket.status)) return res.status(409).json({ error: "Eine Bewertung ist erst nach der Lösung möglich." });
     const body = req.body || {};
     const score = typeof body.score === "number" ? body.score : NaN;

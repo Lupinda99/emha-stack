@@ -181,7 +181,8 @@ test("Bewertung: 1–5 geprüft, landet als interne Notiz im Ticket, nur einmal"
   // Die interne Notiz erscheint nicht im Kundenverlauf.
   assert.ok(detail.data.messages.every((m) => !/von 5/.test(m.body)));
   // Offener Vorgang: noch keine Bewertung.
-  assert.equal((await call("POST", `/api/internal/portal/tickets/${t.vpn.portal_ref}/rating`, { headers: A_ALL(), body: { score: 5 } })).status, 409);
+  // Fremder Vorgang (gemeldet von Kolja): ein „alle Tickets“-Kontakt darf ihn nicht bewerten.
+  assert.equal((await call("POST", `/api/internal/portal/tickets/${t.vpn.portal_ref}/rating`, { headers: A_ALL(), body: { score: 5 } })).status, 403);
 });
 
 // --- Monatsberichte ------------------------------------------------------------------------------
@@ -191,7 +192,9 @@ test("Monatsbericht: Vorgabe nicht freigegeben, Portal sieht nichts", async () =
   const st = await call("GET", `/api/reports/monatsbericht/portal?customerId=${custA}&month=${month}`);
   assert.equal(st.status, 200);
   assert.equal(st.data.released, false);
-  assert.equal(st.data.hiddenTickets, 1, "der verborgene Vorgang wird vor der Freigabe gemeldet");
+  // Ohne Kundenstamm (kein Stichtag bekannt) gilt jedes nicht einzeln freigegebene Ticket als nicht
+  // sichtbar -- fail closed; der verborgene ist in jedem Fall dabei.
+  assert.ok(st.data.withheldTickets >= 1, "nicht sichtbare Vorgänge werden vor der Freigabe gemeldet");
   const list = await call("GET", "/api/internal/portal/reports", { headers: A_ALL() });
   assert.deepEqual(list.data.reports, []);
 });
@@ -228,4 +231,46 @@ test("Monatsbericht freigeben braucht Export- und Preisrecht (Rechtetabelle)", (
   if (typeof ruleFor !== "function") return;
   assert.deepEqual(ruleFor("PUT", "/api/reports/monatsbericht/portal").sort(), ["abrechnung.export", "abrechnung.sehen", "preise.sehen"]);
   assert.deepEqual(ruleFor("GET", "/api/reports/monatsbericht/portal"), ["abrechnung.sehen"]);
+});
+
+test("Kollege mit „alle Tickets“ darf einen fremden Vorgang schließen (dokumentiert), aber nicht bewerten", async () => {
+  const fremd = await newTicket(custA, "Monitor flackert", "contact-a2");
+  db.prepare("UPDATE tickets SET status = 'geloest', resolved_at = ? WHERE id = ?").run(Date.now(), fremd.id);
+  const d = await call("GET", `/api/internal/portal/tickets/${fremd.portal_ref}`, { headers: A_ALL() });
+  assert.equal(d.data.canConfirm, true);
+  assert.equal(d.data.canRate, false);
+  const r = await call("POST", `/api/internal/portal/tickets/${fremd.portal_ref}/resolution`, { headers: A_ALL(), body: { action: "bestaetigen" } });
+  assert.equal(r.status, 200);
+  const ev = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'portal_confirmed'").get(fremd.id);
+  const payload = JSON.parse(ev.payload);
+  assert.equal(payload.contactCentralId, "contact-a1");
+  assert.equal(payload.eigenerVorgang, false);
+  assert.equal((await call("POST", `/api/internal/portal/tickets/${fremd.portal_ref}/rating`, { headers: A_ALL(), body: { score: 5 } })).status, 403);
+});
+
+test("Portal-Fassung des Monatsberichts: nicht sichtbare Vorgänge nur als Sammelzeile, Techniker nur auf Wunsch", () => {
+  const MR = require("../lib/monthly-report");
+  const report = {
+    customer: { id: 1, name: "X" },
+    tickets: { new: 2, closed: 0, openNow: 2, list: [
+      { ticketId: 1, number: 1, title: "Drucker", minutes: 30, billableMinutes: 30 },
+      { ticketId: 2, number: 2, title: "Personalsache geheim", minutes: 45, billableMinutes: 15 },
+    ] },
+    activities: { totals: { entries: 2 }, types: [], byUser: [
+      { authorName: "Anna Technik", minutes: 30, billedMinutes: 30, types: { WA: { minutes: 30, billedMinutes: 30 } } },
+      { authorName: "Bernd Technik", minutes: 45, billedMinutes: 15, types: { WA: { minutes: 45, billedMinutes: 15 } } },
+    ] },
+  };
+  const p = MR.portalVersion(report, { withheldIds: new Set([2]) });
+  assert.deepEqual(p.tickets.list.map((t) => t.title), ["Drucker"]);
+  assert.deepEqual(p.tickets.withheld, { count: 1, minutes: 45, billableMinutes: 15 });
+  assert.equal(p.activities.byUser.length, 1);
+  assert.equal(p.activities.byUser[0].authorName, "Unser Team");
+  assert.equal(p.activities.byUser[0].minutes, 75);
+  assert.deepEqual(p.activities.byUser[0].types.WA, { minutes: 75, billedMinutes: 45 });
+  assert.ok(!JSON.stringify(p).includes("Personalsache"));
+  assert.ok(!JSON.stringify(p).includes("Technik\""));
+  assert.equal(report.tickets.list.length, 2, "interner Bericht bleibt unverändert");
+  const withTechs = MR.portalVersion(report, { withheldIds: new Set(), showTechnicians: true });
+  assert.deepEqual(withTechs.activities.byUser.map((u) => u.authorName), ["Anna Technik", "Bernd Technik"]);
 });

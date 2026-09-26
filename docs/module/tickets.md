@@ -853,7 +853,8 @@ Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
 
 - Portal-Liste (`GET /api/internal/portal/tickets`): `state=offen|erledigt|alle`, `status` (nur
   innerhalb des Reiters), `q` (Titel `LIKE` mit entschärften Platzhaltern, Ziffern auch Nummer),
-  `mine=1`, `sort=created`; Antwort zusätzlich `statuses`. Mandanten-/Stichtag-/Verborgen-Filter
+  `mine=1`, `sort=created`; Antwort zusätzlich `statuses`. Bestätigen/Schließen darf jeder, der das
+  Ticket sieht (Ereignis mit `contactCentralId`, `eigenerVorgang`); Bewerten nur der Melder (sonst 403). Mandanten-/Stichtag-/Verborgen-Filter
   unverändert zuerst.
 - `POST /api/internal/portal/tickets/:ref/resolution`: `bestaetigen` (nur `geloest` → `geschlossen`,
   Ereignis `portal_confirmed`) oder `schliessen` (neu/offen/wartet_kunde → `geschlossen`, Grund als
@@ -865,8 +866,10 @@ Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
 - Monatsbericht → Portal: Schalter „Im Kundenportal zeigen" im Monatsbericht
   (`GET|PUT|DELETE /api/reports/monatsbericht/portal`, Freigeben braucht `abrechnung.sehen` +
   `abrechnung.export` + `preise.sehen`). Das PDF wird festgeschrieben (Migration 24
-  `portal_reports`, in `CUSTOMER_REFS`), neu freigeben ersetzt es. Der Dialog warnt vor im Portal
-  verborgenen Tickets im Bericht. Portal: `GET /api/internal/portal/reports(/:ref)`, nur Zugang „alle".
+  `portal_reports`, in `CUSTOMER_REFS`), neu freigeben ersetzt es. Portal-Fassung
+  (`MR.portalVersion`): im Portal nicht sichtbare Tickets (verborgen oder vor dem Stichtag, Stichtag
+  live aus dem Kundenstamm, ohne Antwort fail closed) nur als Sammelzeile mit Minuten; Technikernamen
+  nur mit `showTechnicians` („Techniker anzeigen“, Vorgabe aus), sonst „Unser Team“. Portal: `GET /api/internal/portal/reports(/:ref)`, nur Zugang „alle".
 - Hat ein Portal-Kontakt unter „Mein Profil" Mail-Benachrichtigungen abgeschaltet
   (`portalNotify` aus dem Kundenstamm-Sync), gehen Antwort-Hinweis und „gelöst"-Mail an ihn nicht raus.
 

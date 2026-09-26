@@ -83,8 +83,10 @@ function createCustomerPortalRouter({ pool, handbook, uploadDir, streamEntryPdf,
     const params = [ctx.customerCentralId];
     let where = visibleEntrySql("$1");
     if (q) {
-      params.push(q);
-      where += ` AND (search_tsv @@ websearch_to_tsquery('german', $2) OR search_text ILIKE '%' || $2 || '%')`;
+      // Nur Felder, die der Kunde auch sieht (Titel, Beschreibung, Schritte) -- nie Schlagwörter oder
+      // Kundennamen (search_tsv/search_text enthalten beides). Platzhalter der Eingabe entschärft.
+      params.push(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+      where += ` AND (title ILIKE $2 ESCAPE '\\' OR context ILIKE $2 ESCAPE '\\' OR coalesce(jsonb_text_array_join(solution_steps), '') ILIKE $2 ESCAPE '\\')`;
     }
     params.push(LIST_LIMIT);
     const { rows } = await pool.query(

@@ -120,7 +120,8 @@ test("Suche bleibt innerhalb der Grenze", { skip }, async () => {
   const r = await get("/api/internal/portal/entries?q=Scanner", headers("cust-a"));
   assert.deepEqual(r.data.entries.map((e) => e.id), [ids.a]);
   // „Lager“ steht nur im Eintrag von Kunde B, „Checkliste“ nur im internen, „Firewall“ nur im nicht freigegebenen.
-  for (const q of ["Lager", "Checkliste", "Firewall"]) {
+  // Platzhalter entschärft; Kundenname („Kunde cust-a“) und Kategorie werden nicht durchsucht.
+  for (const q of ["Lager", "Checkliste", "Firewall", "%", "_", "Kunde cust"]) {
     assert.deepEqual((await get(`/api/internal/portal/entries?q=${encodeURIComponent(q)}`, headers("cust-a"))).data.entries, [], q);
   }
 });

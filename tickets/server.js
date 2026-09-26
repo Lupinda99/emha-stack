@@ -4297,10 +4297,23 @@ function createApp() {
     const row = db.prepare("SELECT released_by, released_at FROM portal_reports WHERE customer_id = ? AND month = ? ORDER BY released_at DESC LIMIT 1").get(customerId, month);
     return row ? { released: true, releasedBy: row.released_by, releasedAt: row.released_at } : { released: false };
   }
-  function hiddenTicketsIn(report) {
+  // Tickets des Berichts, die im Portal NICHT sichtbar sind: verborgen, oder vor dem Stichtag und
+  // nicht einzeln freigegeben (dieselbe Regel wie VISIBLE_SQL in lib/portal-internal.js). Ohne
+  // bekannten Stichtag (Kundenstamm nicht erreichbar) gilt jedes nicht einzeln freigegebene Ticket
+  // als nicht sichtbar -- fail closed.
+  async function withheldTicketIds(report) {
     const ids = report.tickets.list.map((t) => t.ticketId);
-    if (!ids.length) return 0;
-    return db.prepare(`SELECT COUNT(*) AS n FROM tickets WHERE portal_hidden = 1 AND id IN (${ids.map(() => "?").join(",")})`).get(...ids).n;
+    if (!ids.length) return new Set();
+    const centralId = report.customer.centralId;
+    const info = centralId && CUSTOMERS_INTERNAL_SECRET
+      ? await PORTAL_STATUS.customerPortalInfo(centralId, { baseUrl: CUSTOMERS_URL, secret: CUSTOMERS_INTERNAL_SECRET }).catch(() => null)
+      : null;
+    const enabledAt = info && Number.isFinite(Number(info.enabledAt)) && info.enabledAt != null ? Number(info.enabledAt) : null;
+    const rows = db.prepare(
+      `SELECT id FROM tickets WHERE id IN (${ids.map(() => "?").join(",")})
+         AND (COALESCE(portal_hidden, 0) = 1 OR (COALESCE(portal_visible, 0) = 0 AND (? IS NULL OR created_at < ?)))`
+    ).all(...ids, enabledAt, enabledAt);
+    return new Set(rows.map((r) => r.id));
   }
   function portalReportTarget(req, res) {
     const src = req.method === "GET" ? req.query : req.body || {};
@@ -4314,19 +4327,23 @@ function createApp() {
     if (!month) return null;
     return { customerId, month };
   }
-  app.get("/api/reports/monatsbericht/portal", (req, res) => {
+  app.get("/api/reports/monatsbericht/portal", async (req, res) => {
     const t = portalReportTarget(req, res);
     if (!t) return undefined;
     const report = MR.buildMonthlyReport(db, t.customerId, t.month);
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    res.json({ ...portalReportState(t.customerId, t.month), hiddenTickets: hiddenTicketsIn(report) });
+    res.json({ ...portalReportState(t.customerId, t.month), withheldTickets: (await withheldTicketIds(report)).size });
   });
   app.put("/api/reports/monatsbericht/portal", async (req, res) => {
     const t = portalReportTarget(req, res);
     if (!t) return undefined;
     const report = MR.buildMonthlyReport(db, t.customerId, t.month);
     if (!report) return res.status(404).json({ error: "Kunde nicht gefunden" });
-    const buffer = await monthlyReportPdfBuffer(report);
+    // Portal-Fassung: nicht sichtbare Vorgänge nur als Sammelzeile, Technikernamen nur auf Wunsch
+    // („Techniker anzeigen“, Vorgabe aus). Die interne Fassung (/api/reports/monatsbericht) bleibt vollständig.
+    const showTechnicians = (req.body || {}).showTechnicians === true;
+    const portalReport = MR.portalVersion(report, { withheldIds: await withheldTicketIds(report), showTechnicians });
+    const buffer = await monthlyReportPdfBuffer(portalReport);
     const now = Date.now();
     const ref = crypto.randomBytes(18).toString("base64url");
     // Ein Bericht je Kunde und Monat: eine erneute Freigabe ersetzt die alte Fassung (neue Kennung).

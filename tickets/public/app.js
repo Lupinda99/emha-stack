@@ -3708,6 +3708,7 @@ async function loadMonatsbericht() {
     </div>
     ${can("abrechnung.export") && can("preise.sehen") ? `<div class="toolbar no-print" id="mb-portal-row">
       <label class="switch-line"><input type="checkbox" role="switch" id="mb-portal"> Im Kundenportal zeigen</label>
+      <label class="check"><input type="checkbox" id="mb-portal-techs"> Techniker anzeigen</label>
       <span class="muted" id="mb-portal-state" role="status"></span>
     </div>` : ""}
     <ul class="kpi-grid kpi-row" aria-label="Tickets im Monat">
@@ -3773,16 +3774,15 @@ async function setupMonatsberichtPortal(qs) {
     const want = box.checked;
     box.checked = !want;
     if (want) {
-      const hidden = st.hiddenTickets ? `
-
-Achtung: Der Bericht enthält ${st.hiddenTickets} im Portal verborgene${st.hiddenTickets === 1 ? "s Ticket" : " Tickets"} — deren Titel stehen dann im PDF beim Kunden.` : "";
-      const ok = await stackDialog.confirm(`Den Monatsbericht in dieser Fassung im Kundenportal zeigen? Sichtbar für Kontakte mit Zugang „alle Tickets“. Spätere Nachbuchungen ändern die freigegebene Fassung nicht.${hidden}`, { title: "Im Kundenportal zeigen", confirmLabel: "Freigeben" });
+      const hidden = st.withheldTickets ? ` ${st.withheldTickets} im Portal nicht sichtbare${st.withheldTickets === 1 ? "r Vorgang erscheint" : " Vorgänge erscheinen"} nur als Sammelzeile mit Minuten, ohne Titel.` : "";
+      const techs = document.getElementById("mb-portal-techs").checked ? " Technikernamen werden gezeigt." : " Technikernamen erscheinen nicht (nur „Unser Team“).";
+      const ok = await stackDialog.confirm(`Den Monatsbericht in dieser Fassung im Kundenportal zeigen? Sichtbar für Kontakte mit Zugang „alle Tickets“. Spätere Nachbuchungen ändern die freigegebene Fassung nicht.${hidden}${techs}`, { title: "Im Kundenportal zeigen", confirmLabel: "Freigeben" });
       if (!ok) return;
     }
     box.disabled = true;
     try {
       const params = Object.fromEntries(new URLSearchParams(qs));
-      const next = await api("/api/reports/monatsbericht/portal", { method: want ? "PUT" : "DELETE", body: { customerId: Number(params.customerId), month: params.month } });
+      const next = await api("/api/reports/monatsbericht/portal", { method: want ? "PUT" : "DELETE", body: { customerId: Number(params.customerId), month: params.month, showTechnicians: document.getElementById("mb-portal-techs").checked } });
       st = { ...st, ...next };
       showState(st);
     } catch (err) {
