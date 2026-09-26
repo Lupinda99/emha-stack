@@ -1,0 +1,150 @@
+// DSGVO-Löschung eines Kontakts in tickets (Re-Audit R2, Paket R-T3). Der Kundenstamm anonymisiert
+// einen Ansprechpartner nach der Papierkorb-Frist (oder sofort, von Hand) und ruft dann
+// POST /api/internal/contacts/:id/anonymize auf (Geheimnis CONTACT_SCRUB_SECRET, server.js).
+//
+// Was hier verschwindet — nur Personenbezug, nie Vorgänge:
+//   tickets            reporter_name → „Ehemaliger Kontakt", reporter_email → NULL, wenn das Ticket
+//                      an diesem Kontakt hängt (contact_central_id) oder die Melderadresse die des
+//                      Kontakts war (Vergleich über SHA-256 der kleingeschriebenen Adresse — der
+//                      Kundenstamm hat sie da schon gelöscht und schickt nur den Hash).
+//   ticket_comments    author der Portal-Antworten dieses Kontakts (origin_contact_id) und
+//                      Mail-Antworten mit seiner Adresse als Verfasser → „Ehemaliger Kontakt";
+//                      bei der internen Notiz „Zufriedenheit aus dem Kundenportal" auch die Zeile
+//                      mit dem Freitext-Kommentar.
+//   mail_messages      from_email der Person → NULL (Review R2, M2)
+//   ticket_protocols   signer_name → „Ehemaliger Kontakt"; Unterschrift und Zeitpunkt bleiben (M2)
+//   ticket_ratings     comment → leer, contact_central_id → NULL (die Note bleibt für die Statistik)
+//   ticket_events      contactName/author/name/reporterName/reporterEmail in den Payloads der
+//                      betroffenen Tickets, wenn sie den Kontakt nennen → „Ehemaliger Kontakt"
+// Was bleibt: Nachrichtentexte (berechtigtes Interesse, Nachvollziehbarkeit des Vorgangs) und die
+// Abrechnungs-Snapshots (billing_runs, GoBD) — siehe docs/module/tickets.md.
+// Idempotent: ein zweiter Aufruf findet nichts mehr und meldet Nullen.
+"use strict";
+const crypto = require("crypto");
+
+const ANONYMIZED = "Ehemaliger Kontakt";
+const NAME_KEYS = ["contactName", "author", "name", "reporterName", "von", "melder"];
+
+function emailHash(email) {
+  const v = String(email || "").trim().toLowerCase();
+  return v ? crypto.createHash("sha256").update(v).digest("hex") : null;
+}
+
+function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.now() }) {
+  const id = String(contactId || "").trim();
+  if (!id) throw Object.assign(new Error("Kontakt fehlt"), { status: 400 });
+  const hash = wantHash && /^[0-9a-f]{64}$/.test(String(wantHash)) ? String(wantHash) : null;
+  return db.transaction(() => {
+    // Betroffene Tickets und die Namen/Adressen, unter denen der Kontakt dort steht.
+    const byContact = db.prepare("SELECT id, reporter_name, reporter_email FROM tickets WHERE contact_central_id = ?").all(id);
+    const byMail = hash
+      ? db.prepare("SELECT id, reporter_name, reporter_email FROM tickets WHERE reporter_email IS NOT NULL AND reporter_email != ''").all().filter((t) => emailHash(t.reporter_email) === hash)
+      : [];
+    const reported = new Map([...byContact, ...byMail].map((t) => [t.id, t]));
+    const commentRows = db.prepare("SELECT id, ticket_id, author, body, internal FROM ticket_comments WHERE origin_contact_id = ?").all(id);
+    const names = new Set();
+    const mails = new Set();
+    for (const t of reported.values()) {
+      if (t.reporter_name && t.reporter_name !== ANONYMIZED) names.add(t.reporter_name);
+      if (t.reporter_email && (!hash || emailHash(t.reporter_email) === hash || byContact.some((b) => b.id === t.id))) mails.add(String(t.reporter_email).toLowerCase());
+    }
+    for (const c of commentRows) if (c.author && c.author !== ANONYMIZED) names.add(c.author);
+    const ticketIds = new Set([...reported.keys(), ...commentRows.map((c) => c.ticket_id)]);
+
+    // 1) Melder.
+    const upTicket = db.prepare("UPDATE tickets SET reporter_name = ?, reporter_email = NULL WHERE id = ?");
+    let tickets = 0;
+    for (const t of reported.values()) {
+      if (t.reporter_name === ANONYMIZED && !t.reporter_email) continue;
+      upTicket.run(ANONYMIZED, t.id);
+      tickets += 1;
+    }
+
+    // 2) Kommentare: Verfasser (Portal über die Kennung, Mail über die Adresse); die interne
+    //    Zufriedenheitsnotiz verliert zusätzlich den Freitext.
+    let comments = 0;
+    const upAuthor = db.prepare("UPDATE ticket_comments SET author = ? WHERE id = ?");
+    const upBody = db.prepare("UPDATE ticket_comments SET author = ?, body = ? WHERE id = ?");
+    for (const c of commentRows) {
+      if (c.internal && String(c.body || "").startsWith("Zufriedenheit aus dem Kundenportal:")) {
+        const firstLine = String(c.body).split("\n")[0];
+        if (c.author !== ANONYMIZED || c.body !== firstLine) { upBody.run(ANONYMIZED, firstLine, c.id); comments += 1; }
+      } else if (c.author !== ANONYMIZED) {
+        upAuthor.run(ANONYMIZED, c.id);
+        comments += 1;
+      }
+    }
+    if (mails.size && ticketIds.size) {
+      const place = [...ticketIds].map(() => "?").join(",");
+      for (const c of db.prepare(`SELECT id, author FROM ticket_comments WHERE ticket_id IN (${place})`).all(...ticketIds)) {
+        if (c.author && mails.has(String(c.author).trim().toLowerCase())) { upAuthor.run(ANONYMIZED, c.id); comments += 1; }
+      }
+    }
+
+    // 2b) Mail-Protokoll (Review R2, M2): Absenderadresse der Person, auf jedem Ticket.
+    let mailsScrubbed = 0;
+    const upMail = db.prepare("UPDATE mail_messages SET from_email = NULL WHERE id = ?");
+    for (const m of db.prepare("SELECT id, from_email FROM mail_messages WHERE from_email IS NOT NULL AND from_email != ''").all()) {
+      const addr = String(m.from_email).trim().toLowerCase();
+      const bare = (addr.match(/<([^>]+)>/) || [null, addr])[1].trim();
+      if (mails.has(bare) || (hash && emailHash(bare) === hash)) { upMail.run(m.id); mailsScrubbed += 1; }
+    }
+    // 2c) Einsatzprotokolle: der Name des Unterzeichners wird ersetzt; Unterschrift und Zeitpunkt
+    //     bleiben als Nachweis, dass abgezeichnet wurde.
+    let protocols = 0;
+    if (ticketIds.size && names.size) {
+      const place = [...ticketIds].map(() => "?").join(",");
+      const lower = new Set([...names].map((n) => String(n).trim().toLowerCase()));
+      const upProt = db.prepare("UPDATE ticket_protocols SET signer_name = ? WHERE id = ?");
+      for (const pr of db.prepare(`SELECT id, signer_name FROM ticket_protocols WHERE ticket_id IN (${place}) AND signer_name IS NOT NULL`).all(...ticketIds)) {
+        if (lower.has(String(pr.signer_name).trim().toLowerCase())) { upProt.run(ANONYMIZED, pr.id); protocols += 1; }
+      }
+    }
+
+    // 3) Bewertungen: Note bleibt, Freitext und Personenbezug gehen.
+    const ratings = db.prepare("UPDATE ticket_ratings SET comment = '', contact_central_id = NULL WHERE contact_central_id = ?").run(id).changes;
+
+    // 4) Ereignisse der betroffenen Tickets.
+    let events = 0;
+    if (ticketIds.size) {
+      const place = [...ticketIds].map(() => "?").join(",");
+      const upEvent = db.prepare("UPDATE ticket_events SET payload = ? WHERE id = ?");
+      const lowerNames = new Set([...names].map((n) => String(n).trim().toLowerCase()));
+      for (const e of db.prepare(`SELECT id, ticket_id, kind, payload FROM ticket_events WHERE ticket_id IN (${place})`).all(...ticketIds)) {
+        let p;
+        try { p = JSON.parse(e.payload || "{}"); } catch { continue; }
+        if (!p || typeof p !== "object") continue;
+        // Nennt das Ereignis ausdrücklich diesen Kontakt (Portal-Bestätigung, Ansprechpartner-Wechsel)?
+        const mine = (p.contactCentralId != null && String(p.contactCentralId) === id) || (e.kind === "contact" && String(p.to) === id);
+        // War er Melder dieses Tickets, gehört auch der Melder-Verlauf (frühere Schreibweisen) weg.
+        const wasReporter = reported.has(e.ticket_id);
+        let changed = false;
+        // Rekursiv, damit auch ticket_changed { felder: { melder: { from, to } } } erfasst wird.
+        // Ein Name wird nur unter Namens-Schlüsseln ersetzt (nie im Titel), eine Adresse überall.
+        const walk = (obj, ctx) => {
+          for (const k of Object.keys(obj)) {
+            const v = obj[k];
+            const here = ctx || (k === "melder" || k === "melderMail" ? "melder" : NAME_KEYS.includes(k) ? "name" : null);
+            if (v && typeof v === "object") { walk(v, Array.isArray(v) ? null : here === "melder" ? "melder" : null); continue; }
+            if (typeof v !== "string" || v === ANONYMIZED) continue;
+            const low = v.trim().toLowerCase();
+            if (mails.has(low) || (here === "melder" && wasReporter) || (here && (lowerNames.has(low) || (mine && NAME_KEYS.includes(k))))) {
+              obj[k] = ANONYMIZED;
+              changed = true;
+            }
+          }
+        };
+        walk(p, null);
+        if (changed) { upEvent.run(JSON.stringify(p), e.id); events += 1; }
+      }
+      // Ein Verlaufseintrag je betroffenem Ticket — ohne Personenbezug.
+      const ins = db.prepare("INSERT INTO ticket_events (ticket_id, actor, kind, payload, created_at) VALUES (?, NULL, 'kontakt_anonymisiert', ?, ?)");
+      const had = db.prepare("SELECT 1 FROM ticket_events WHERE ticket_id = ? AND kind = 'kontakt_anonymisiert' AND payload = ?");
+      const payload = JSON.stringify({ grund: "DSGVO-Löschung im Kundenstamm" });
+      for (const tid of ticketIds) if (!had.get(tid, payload)) ins.run(tid, payload, now);
+    }
+    return { tickets, comments, ratings, events, mails: mailsScrubbed, protocols, affectedTickets: ticketIds.size };
+  })();
+}
+
+module.exports = { scrubContact, emailHash, ANONYMIZED };

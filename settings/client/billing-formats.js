@@ -48,10 +48,15 @@ const CSV_COLUMNS = {
 const DEFAULT_CSV_COLUMNS = ["laufnummer", "kunde", "kundennummer", "position", "datum", "ticket", "text", "menge", "einheit", "einzelpreis", "betrag", "steuersatz"];
 const KIND_WORDS = { zeit: "Tätigkeit", material: "Material", pauschale: "Pauschale", mehrstunden: "Mehrstunden" };
 const PLACEHOLDERS = ["text", "ticket", "titel", "datum", "mitarbeiter", "zeitart", "beschreibung", "vertrag"];
+// Steuerfälle mit eigenem Erlöskonto (Schlüssel in revenueAccounts neben den Basispunkten).
+const SPECIAL_ACCOUNTS = ["eu_reverse_charge", "drittland"];
 
 const DEFAULTS = {
   common: { positionText: "{text}", privacy: false, paymentTermDays: 14 },
-  datev_csv: { consultantNo: "", clientNo: "", fiscalYearStart: "01-01", accountLength: 4, chart: "SKR03", revenueAccounts: { 1900: "8400", 700: "8300", 0: "8120" }, defaultDebtor: "" },
+  // Erlöskonten je Steuersatz (Basispunkte) und — Re-Audit R2, R-C1 — je Steuerfall mit 0 %:
+  // eu_reverse_charge (SKR03 8336: sonstige Leistungen EU, Steuerschuld Empfänger), drittland
+  // (SKR03 8338: im Drittland steuerbare Leistungen). SKR04: 4336 bzw. 4338.
+  datev_csv: { consultantNo: "", clientNo: "", fiscalYearStart: "01-01", accountLength: 4, chart: "SKR03", revenueAccounts: { 1900: "8400", 700: "8300", 0: "8120", eu_reverse_charge: "8336", drittland: "8338" }, defaultDebtor: "" },
   csv: { delimiter: ";", decimal: ",", dateFormat: "DD.MM.YYYY", bom: true, header: true, columns: DEFAULT_CSV_COLUMNS },
   pdf: { headerText: "", footerText: "" },
   lexoffice: {},
@@ -99,11 +104,11 @@ function normalizeConfig(kind, raw) {
     for (const [bp, acc] of Object.entries(accounts)) {
       const v = line(acc, 8);
       if (!v) continue;
-      if (!digits(bp)) { errors.revenueAccounts = "Steuersatz in Basispunkten (1900 = 19 %)"; continue; }
+      if (!digits(bp) && !SPECIAL_ACCOUNTS.includes(bp)) { errors.revenueAccounts = "Steuersatz in Basispunkten (1900 = 19 %)"; continue; }
       if (!digits(v) || v.length !== out.accountLength) errors.revenueAccounts = `Erlöskonto ${v}: ${out.accountLength} Ziffern`;
       out.revenueAccounts[bp] = v;
     }
-    if (!Object.keys(out.revenueAccounts).length) errors.revenueAccounts = "Mindestens ein Erlöskonto";
+    if (!Object.keys(out.revenueAccounts).some((k) => digits(k))) errors.revenueAccounts = "Mindestens ein Erlöskonto";
     out.defaultDebtor = line(r.defaultDebtor, 9);
     if (out.defaultDebtor && (!digits(out.defaultDebtor) || out.defaultDebtor.length !== out.accountLength + 1)) {
       errors.defaultDebtor = `Sammeldebitor: ${out.accountLength + 1} Ziffern`;
@@ -166,6 +171,8 @@ function document(snapshot, config) {
       taxRateBp: it.taxRateBp, articleRef: it.articleRef || null,
     })),
     totals: snapshot.totals,
+    // Steuerfall (R-C1) oder null = Inland.
+    vat: snapshot.vat || null,
     // Zahlungsziel des Kunden (Abrechnungsstamm) vor dem der Vorlage.
     paymentTermDays: snapshot.customer && snapshot.customer.billing && Number.isInteger(snapshot.customer.billing.paymentTermsDays)
       ? snapshot.customer.billing.paymentTermsDays
@@ -262,9 +269,12 @@ function renderDatev(doc, config, { storno = false, now = Date.now() } = {}) {
   if (d.error) return { error: d.error };
   const debtor = d.debtor;
   const bookings = [];
+  // Steuerfall des Laufs (R-C1): Reverse Charge bzw. Drittland bucht auf sein eigenes Erlöskonto.
+  const special = doc.vat && SPECIAL_ACCOUNTS.includes(doc.vat.treatment) ? doc.vat.treatment : null;
+  const SPECIAL_WORDS = { eu_reverse_charge: "EU-Reverse-Charge", drittland: "Drittland" };
   for (const t of doc.totals.taxes) {
-    const account = c.revenueAccounts[String(t.rateBp)];
-    if (!account) return { error: `Kein Erlöskonto für ${t.rateBp / 100} % in der DATEV-Vorlage` };
+    const account = special ? c.revenueAccounts[special] : c.revenueAccounts[String(t.rateBp)];
+    if (!account) return { error: special ? `Kein Erlöskonto für ${SPECIAL_WORDS[special]} in der DATEV-Vorlage` : `Kein Erlöskonto für ${t.rateBp / 100} % in der DATEV-Vorlage` };
     if (!t.netCents) continue;
     bookings.push({ gross: t.netCents + t.taxCents, account });
   }
@@ -273,11 +283,18 @@ function renderDatev(doc, config, { storno = false, now = Date.now() } = {}) {
     c.consultantNo, c.clientNo, fiscalStart(doc.periodTo, c.fiscalYearStart), c.accountLength, ymd(doc.periodFrom), ymd(doc.periodTo),
     q(`${storno ? "Storno " : ""}${doc.runNo}`.slice(0, 30)), q(""), 1, 0, 0, q("EUR"), "", q(""), "", "", q(c.chart === "SKR04" ? "04" : "03"), "", "", q(""), q(""),
   ].join(";");
-  const columns = ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Kurs", "Basis-Umsatz", "WKZ Basis-Umsatz", "Konto", "Gegenkonto (ohne BU-Schlüssel)", "BU-Schlüssel", "Belegdatum", "Belegfeld 1", "Belegfeld 2", "Skonto", "Buchungstext"].join(";");
+  // Reverse Charge (Review R2, N2): Feld 40 „EU-Land u. UStID (Bestimmung)" trägt die USt-ID des
+  // Empfängers (für ZM/UStVA). Nur dann die längere Spaltenliste — Inlandsdateien bleiben wie bisher.
+  const euVatId = special === "eu_reverse_charge" && doc.vat && doc.vat.vatId ? String(doc.vat.vatId).replace(/[\s.-]/g, "").toUpperCase() : null;
+  const baseColumns = ["Umsatz (ohne Soll/Haben-Kz)", "Soll/Haben-Kennzeichen", "WKZ Umsatz", "Kurs", "Basis-Umsatz", "WKZ Basis-Umsatz", "Konto", "Gegenkonto (ohne BU-Schlüssel)", "BU-Schlüssel", "Belegdatum", "Belegfeld 1", "Belegfeld 2", "Skonto", "Buchungstext"];
+  const euColumns = ["Postensperre", "Diverse Adressnummer", "Geschäftspartnerbank", "Sachverhalt", "Zinssperre", "Beleglink",
+    ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) => [`Beleginfo - Art ${n}`, `Beleginfo - Inhalt ${n}`]), "KOST1 - Kostenstelle", "KOST2 - Kostenstelle", "Kost-Menge", "EU-Land u. UStID (Bestimmung)"];
+  const columns = (euVatId ? [...baseColumns, ...euColumns] : baseColumns).join(";");
   const belegdatum = `${doc.periodTo.slice(8, 10)}${doc.periodTo.slice(5, 7)}`;
   const text = `${doc.customer.name} ${isoToDe(doc.periodFrom)}-${isoToDe(doc.periodTo)}`.slice(0, 60);
   const rows = bookings.map((b) => [
     decimal(b.gross, ","), q(storno ? "H" : "S"), q("EUR"), "", "", q(""), debtor, b.account, q(""), belegdatum, q(doc.runNo.slice(0, 36)), q(""), "", q(text),
+    ...(euVatId ? [...new Array(25).fill(""), q(euVatId)] : []),
   ].join(";"));
   const body = toCp1252([header, columns, ...rows].join("\r\n") + "\r\n");
   return { name: `EXTF_Buchungsstapel_${storno ? "Storno_" : ""}${doc.runNo}.csv`, type: "text/csv; charset=windows-1252", body };
@@ -326,4 +343,4 @@ function sampleSnapshot() {
   };
 }
 
-module.exports = { KINDS, CSV_COLUMNS, DEFAULT_CSV_COLUMNS, DEFAULTS, PLACEHOLDERS, normalizeConfig, positionText, document, renderFile, renderDatev, renderCsv, toCp1252, sampleSnapshot, datevDebtor };
+module.exports = { SPECIAL_ACCOUNTS, KINDS, CSV_COLUMNS, DEFAULT_CSV_COLUMNS, DEFAULTS, PLACEHOLDERS, normalizeConfig, positionText, document, renderFile, renderDatev, renderCsv, toCp1252, sampleSnapshot, datevDebtor };

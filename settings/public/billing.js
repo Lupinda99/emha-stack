@@ -126,7 +126,7 @@
         return `<div class="field-row">${text("consultantNo", "Beraternummer", c.consultantNo, { inputmode: "numeric" })}${text("clientNo", "Mandantennummer", c.clientNo, { inputmode: "numeric" })}</div>
           <div class="field-row">${text("fiscalYearStart", "Wirtschaftsjahr-Beginn (MM-TT)", c.fiscalYearStart)}${select("accountLength", "Sachkontenlänge", c.accountLength, [4, 5, 6, 7, 8].map((n) => [n, String(n)]))}${select("chart", "Kontenrahmen", c.chart, [["SKR03", "SKR 03"], ["SKR04", "SKR 04"]])}</div>
           <fieldset class="field-group" data-error-for="config.revenueAccounts"><legend>Erlöskonten je Steuersatz</legend><div class="field-row">
-            ${[["1900", "19 %"], ["700", "7 %"], ["0", "0 %"]].map(([bp, l]) => field(`acc-${bp}`, `Erlöskonto ${l}`, `<input id="bt-acc-${bp}" data-account="${bp}" inputmode="numeric" value="${esc(acc[bp] || "")}">`)).join("")}
+            ${[["1900", "19 %"], ["700", "7 %"], ["0", "0 %"], ["eu_reverse_charge", "EU-Reverse-Charge"], ["drittland", "Drittland"]].map(([bp, l]) => field(`acc-${bp}`, `Erlöskonto ${l}`, `<input id="bt-acc-${bp}" data-account="${bp}" inputmode="numeric" value="${esc(acc[bp] || "")}">`)).join("")}
           </div></fieldset>
           ${text("defaultDebtor", "Sammeldebitor (optional)", c.defaultDebtor, { inputmode: "numeric", hint: "Debitor ist die Kundennummer, wenn sie eine gültige Debitorennummer ist (Sachkontenlänge + 1 Ziffern). Sonst dieser Sammeldebitor; ohne ihn stoppt der Export mit einem Hinweis." })}
           ${common}`;

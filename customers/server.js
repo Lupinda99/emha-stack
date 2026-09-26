@@ -23,6 +23,7 @@ const { mergeCustomers, mergePreview, parseTags, parseCustomJson } = require("./
 const { parseCustomerCsv, customersToCsv, csvTemplate, csvCell } = require("./lib/csv");
 const { trashDays, setTrashDays, validateTrashDays, purgeCustomerRow, schedulePurge, TRASH_DAYS_MIN, TRASH_DAYS_MAX } = require("./lib/trash");
 const purgeQueue = require("./lib/portal-purge-queue");
+const ticketScrub = require("./lib/ticket-scrub-queue");
 const V = require("./lib/validate");
 const fields = require("./lib/fields");
 const { createConsoleRouter, createInternalConsoleRouter, createRateLimiter } = require("./console-api");
@@ -465,6 +466,11 @@ function createApp(options = {}) {
   }
 
   function updateCustomer(row, value, { actor = null, app = null } = {}) {
+    // Review R2, M1: ein Kunde mit Steuerfall „EU-Ausland, Reverse Charge“ braucht die USt-ID eines
+    // anderen EU-Staats — sie lässt sich nicht still löschen oder durch eine deutsche ersetzen.
+    if (value.vatId !== undefined && row.vat_treatment === "eu_reverse_charge" && !V.isEuForeignVatId(value.vatId)) {
+      return { status: 400, error: "Dieser Kunde ist als „EU-Ausland, Reverse Charge“ eingestuft und braucht die USt-ID eines anderen EU-Staats. Erst den Steuerfall in der Karte „Abrechnung“ ändern." };
+    }
     if (value.name !== undefined && normalizeName(value.name) !== row.name_norm) {
       const other = findByNormalizedName(db, value.name);
       if (other && other.id !== row.id) {
@@ -596,10 +602,34 @@ function createApp(options = {}) {
 
   // Abrechnungsstamm ändern: nur echte Änderungen, Debitorennummer eindeutig (eigener, ablehnender
   // Schritt vor dem Schreiben — der partielle Index in lib/db.js ist die zweite Sicherung).
+  // Re-Audit R2, Paket R-C1: Debitorennummer UND DATEV-Debitorenkonto sind über alle drei
+  // Nummern eindeutig (Debitorenkonto, Debitorennummer, Kundennummer eines anderen Kunden) — sonst
+  // landen zwei Kunden in DATEV auf demselben Debitor. Gesperrt sind auch die Nummern endgültig
+  // gelöschter Kunden innerhalb der Aufbewahrungsfrist (10 Jahre, GoBD), sonst ginge eine Nummer
+  // mit noch offenen Belegen an einen neuen Kunden.
+  const RETIRED_MS = Math.round(10 * 365.25 * 24 * 60 * 60 * 1000);
+  function debtorTaken(value, rowId, label) {
+    const v = String(value || "").trim().toLowerCase();
+    if (!v) return null;
+    const other = db.prepare(
+      `SELECT id, name, number, purged_at FROM customers
+        WHERE id != ? AND merged_into IS NULL AND (purged_at IS NULL OR purged_at > ?)
+          AND (lower_u(ext_datev_account) = ? OR lower_u(debtor_number) = ? OR lower_u(number) = ?)
+        LIMIT 1`
+    ).get(rowId, Date.now() - RETIRED_MS, v, v, v);
+    if (!other) return null;
+    const who = other.purged_at ? "einen endgültig gelöschten Kunden (Aufbewahrungsfrist)" : `„${other.name}“`;
+    return { status: 409, error: `${label} ${value} ist schon an ${who} vergeben`, existing: other.purged_at ? null : { id: other.id, name: other.name, number: other.number } };
+  }
   function updateBilling(row, value, { actor = null, app = null } = {}) {
-    if (value.debtorNumber) {
-      const other = db.prepare("SELECT id, name, number FROM customers WHERE lower_u(debtor_number) = ? AND id != ? AND merged_into IS NULL AND purged_at IS NULL").get(value.debtorNumber.toLowerCase(), row.id);
-      if (other) return { status: 409, error: `Debitorennummer ${value.debtorNumber} ist schon an „${other.name}“ vergeben`, existing: other };
+    for (const [key, label] of [["debtorNumber", "Debitorennummer"], ["datevAccount", "DATEV-Debitorenkonto"]]) {
+      if (!value[key]) continue;
+      const taken = debtorTaken(value[key], row.id, label);
+      if (taken) return taken;
+    }
+    // EU-Reverse-Charge nur mit der USt-ID eines anderen EU-Staats (Stammdaten des Kunden).
+    if (value.vatTreatment === "eu_reverse_charge" && !V.isEuForeignVatId(row.vat_id)) {
+      return { status: 400, error: "Für „EU-Ausland, Reverse Charge“ braucht der Kunde die USt-ID eines anderen EU-Staats (Stammdaten → USt-ID)." };
     }
     const diff = CHANGES.diffValues(billingOut(row), value, BILLING_DIFF_SPEC);
     if (!diff.length) return { customer: row };
@@ -1210,6 +1240,8 @@ function createApp(options = {}) {
     if (!row.deleted_at) return res.status(409).json({ error: "Zuerst entfernen (Papierkorb), dann anonymisieren" });
     const updated = db.transaction(() => CONTACTS.anonymizeContactRow(db, row, { actor: ctx.actor, app: "customers", reason: "sofort, von Hand" }))();
     purgeQueue.retry(db, { portalAdmin });
+    // Service Desk sofort mitziehen (R-T3); schlägt es fehl, holt der tägliche Lauf es nach.
+    ticketScrub.retry(db, { fetchImpl: options.fetch || null }).catch(() => {});
     res.json({ contact: contactOut(updated) });
   });
 

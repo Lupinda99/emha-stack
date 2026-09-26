@@ -29,6 +29,7 @@ function render(doc, snap, { brandName = "", branding = null, drawLogos = null, 
   const facts = [
     ["Kunde", `${snap.customer.name}${snap.customer.number ? ` (Kundennr. ${snap.customer.number})` : ""}`],
     ["Leistungszeitraum", period],
+    ...(snap.vat && snap.vat.vatId ? [["USt-ID Kunde", snap.vat.vatId]] : []),
     ["Festgeschrieben", `${new Date(snap.finalizedAt).toLocaleString("de-DE")}${snap.finalizedBy ? ` von ${snap.finalizedBy}` : ""}`],
     ["Status", status === "storniert" ? `STORNIERT${cancelReason ? ` - ${cancelReason}` : ""}` : status === "uebertragen" ? "übertragen" : "festgeschrieben"],
   ];
@@ -65,6 +66,11 @@ function render(doc, snap, { brandName = "", branding = null, drawLogos = null, 
     doc.y = Math.max(doc.y, y + 13);
   }
   doc.y += 10;
+  // Steuerfall (R-C1): Pflichthinweis bei 0 % (Reverse Charge bzw. nicht steuerbar).
+  if (snap.vat && snap.vat.note) {
+    doc.font(N.FONT_BOLD).fontSize(9).fillColor(N.TEXT).text(N.winAnsi(snap.vat.note), N.MARGIN, doc.y, { width: doc.page.width - 2 * N.MARGIN });
+    doc.y += 6;
+  }
   if (footerText) {
     doc.font(N.FONT).fontSize(9).fillColor(N.TEXT).text(N.winAnsi(footerText), N.MARGIN, doc.y, { width: doc.page.width - 2 * N.MARGIN });
     doc.y += 6;

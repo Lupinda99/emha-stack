@@ -19,6 +19,9 @@ x-service-hardening: &service-hardening
     - no-new-privileges:true
 
 x-branding-env: &branding-env
+  # Re-Audit R2 (R-S2): kennzeichnet den Betrieb — stack-perms ist dann auch ohne Geheimnis
+  # fail-closed (keine Standardrechte). Tests/Entwicklung setzen es nicht.
+  STACK_ENV: production
   DOMAIN: ${DOMAIN:?DOMAIN fehlt in .env (Basisdomain, z. B. emha.app)}
   BRAND_NAME: ${BRAND_NAME:-emha.app}
   BRAND_WORDMARK: ${BRAND_WORDMARK:-emha}
@@ -775,6 +778,10 @@ services:
       # die lesenden Portal-Endpunkte).
       PORTAL_ADMIN_SECRET: ${PORTAL_ADMIN_SECRET}
       PORTAL_URL: http://portal:3000
+      # Re-Audit R2 (R-T3): DSGVO-Anonymisierung eines Ansprechpartners auch im Service Desk
+      # (tickets POST /api/internal/contacts/:id/anonymize). Kennen nur customers und tickets.
+      # Leer = der Auftrag bleibt in pending_ticket_scrubs liegen, bis das Geheimnis gesetzt ist.
+      CONTACT_SCRUB_SECRET: ${CONTACT_SCRUB_SECRET:-}
     volumes:
       - customers_data:/data
     networks:
@@ -819,6 +826,13 @@ services:
       # Alarm → Ticket (Paket alarm-ticket): EIGENES Geheimnis nur fuer tickets' POST
       # /api/internal/alerts; kennen nur tickets, status, doku und lookup. Leer = Anbindung aus.
       TICKETS_ALERTS_SECRET: ${TICKETS_ALERTS_SECRET:-}
+      # Re-Audit R2 (R-S1): EIGENES Geheimnis fuer settings' POST /api/internal/billing/push|cancel
+      # (Rechnungsentwurf bei lexoffice/sevDesk anlegen bzw. zuruecknehmen) -- kennen nur tickets und
+      # settings, NICHT SETTINGS_INTERNAL_SECRET (das kennen neun Container). Leer = Uebertragen aus.
+      BILLING_PUSH_SECRET: ${BILLING_PUSH_SECRET:-}
+      # Re-Audit R2 (R-T3): customers meldet damit anonymisierte Kontakte (Melder, Portal-Antworten,
+      # Bewertungen, Ereignisse werden zu „Ehemaliger Kontakt"). Leer = Endpunkt 404.
+      CONTACT_SCRUB_SECRET: ${CONTACT_SCRUB_SECRET:-}
       PUBLIC_BASE_URL: https://tickets.${DOMAIN}
       # Optional: Benachrichtigung an Melder (Ticketnummer, Loesung). Ohne diese Variablen still aus.
       TICKETS_SMTP_HOST: ${TICKETS_SMTP_HOST:-}
@@ -963,6 +977,9 @@ services:
       # Rechte-Katalog 2026-09-26: oeffnet NUR GET /api/internal/permissions (kennt ausser settings
       # nur pass, das weder SETTINGS_INTERNAL_SECRET noch CUSTOMERS_INTERNAL_SECRET hat).
       PERMS_READ_SECRET: ${PERMS_READ_SECRET:-}
+      # Re-Audit R2 (R-S1): oeffnet NUR POST /api/internal/billing/push|cancel (Buchhaltungsweg);
+      # kennt ausser settings nur tickets. Leer = der Weg ist zu.
+      BILLING_PUSH_SECRET: ${BILLING_PUSH_SECRET:-}
       AUTHENTIK_API_URL: http://authentik-server:9000
       TICKETS_URL: http://tickets:3000
       # Reiter „Werkzeuge": Kundenstamm-Einstellungen (Nummernkreis, Papierkorb-Frist, Tags) ueber
@@ -1020,6 +1037,9 @@ services:
       EMERGENCY_URL: http://emergency:3000
       RUNBOOKS_URL: http://runbooks:3000
       PUBLIC_BASE_URL: https://portal.${DOMAIN}
+      # Re-Audit R2 (R-P1): Kontakt in /.well-known/security.txt (mailto:… oder https://…);
+      # leer = mailto:security@<DOMAIN>.
+      SECURITY_CONTACT: ${SECURITY_CONTACT:-}
     volumes:
       - portal_data:/data
     networks:

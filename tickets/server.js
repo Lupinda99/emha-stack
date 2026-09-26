@@ -25,7 +25,7 @@ const PDFDocument = require("pdfkit");
 const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken } = require("./lib/db");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { rateLimiter } = require("./lib/ratelimit");
-const { computeDueDates, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = require("./lib/sla");
+const { computeDueDates, slaBaseOf, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = require("./lib/sla");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
 const V = require("./lib/validate");
 const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling } = require("./lib/mail");
@@ -48,6 +48,7 @@ const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
 const PRICING = require("./lib/pricing");
 const BILLING = require("./lib/billing");
+const CONTACT_SCRUB = require("./lib/contact-scrub");
 const { registerBillingRoutes } = require("./lib/billing-routes");
 const { createTemplateClient } = require("./lib/billing-templates");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
@@ -553,6 +554,28 @@ function createApp() {
     if (out.created && out.ticketId) announceNewTicket(out.ticketId, null);
   });
 
+  // --- DSGVO: Kontakt anonymisieren (Re-Audit R2, Paket R-T3; lib/contact-scrub.js) --------------
+  // Der Kundenstamm meldet einen anonymisierten Ansprechpartner. Eigenes Geheimnis
+  // CONTACT_SCRUB_SECRET (kennen nur customers und tickets) — ein schreibender Löschpfad gehört
+  // nicht an CUSTOMERS_INTERNAL_SECRET, das fast jede App kennt. Wie die Endpunkte oben VOR der
+  // allgemeinen Sperre und immer 404 statt 403. Rumpf: { emailHash } (SHA-256 der Adresse, optional).
+  const CONTACT_SCRUB_SECRET = process.env.CONTACT_SCRUB_SECRET || "";
+  app.post("/api/internal/contacts/:contactId/anonymize", (req, res, next) => {
+    if (!CONTACT_SCRUB_SECRET) return res.status(404).end();
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(CONTACT_SCRUB_SECRET);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
+    next();
+  }, express.json({ limit: "4kb" }), (req, res) => {
+    const contactId = String(req.params.contactId || "").trim().slice(0, 64);
+    const hash = (req.body || {}).emailHash;
+    if (!contactId) return res.status(400).json({ error: "Kontakt fehlt" });
+    if (hash != null && !/^[0-9a-f]{64}$/.test(String(hash))) return res.status(400).json({ error: "emailHash muss SHA-256 (hex) sein" });
+    const result = CONTACT_SCRUB.scrubContact(db, { contactId, emailHash: hash || null, now: Date.now() });
+    console.log(`tickets: Kontakt ${contactId} anonymisiert (${result.affectedTickets} Tickets, ${result.comments} Kommentare, ${result.ratings} Bewertungen, ${result.events} Ereignisse)`);
+    res.json({ ok: true, ...result });
+  });
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -625,6 +648,14 @@ function createApp() {
   function purgeWithAttachments(adapter) {
     return {
       ...adapter,
+      // Zusammenführung (Re-Audit R2, Bug 11): Abrechnungsläufe ziehen zum Zielkunden mit — nicht
+      // über CUSTOMER_REFS (der Purge würde sie sonst löschen), sondern hier (lib/billing.js).
+      remapRefs(fromLocalId, toLocalId) {
+        db.transaction(() => {
+          adapter.remapRefs(fromLocalId, toLocalId);
+          BILLING.remapCustomer(db, fromLocalId, toLocalId);
+        })();
+      },
       purge(localId) {
         // Abrechnungsläufe: nur Entwürfe gehen mit, festgeschriebene bleiben als Snapshot (GoBD).
         BILLING.purgeDraftsOf(db, localId);
@@ -1134,7 +1165,12 @@ function createApp() {
     // fest (sla_breached der Wache bzw. sla_reset mit alter Frist).
     const due = now + resolveHours * 60 * 60 * 1000;
     const firstResponse = ticket.first_response_at || ticket.resolved_at || ticket.closed_at || null;
-    db.prepare("UPDATE tickets SET sla_resolve_due_at = ?, first_response_at = ? WHERE id = ?").run(due, firstResponse, ticket.id);
+    // Re-Audit R2, Paket R-T1: die Wiedereröffnung ist ab jetzt die Basis jeder späteren
+    // Neuberechnung (Priorität, Vertrag, Kunde, Regeln, Massenaktion — lib/sla.js slaBaseOf).
+    // Die bis hierher angesammelte Pausenzeit gehört zur alten Frist.
+    const pausedSoFar = (q.ticket.get(ticket.id) || ticket).sla_paused_ms || 0;
+    db.prepare("UPDATE tickets SET sla_resolve_due_at = ?, first_response_at = ?, sla_base_at = ?, sla_base_paused_ms = ? WHERE id = ?")
+      .run(due, firstResponse, now, pausedSoFar, ticket.id);
     addEvent(ticket.id, null, "sla_reset", { frist: "loesung", alt: ticket.sla_resolve_due_at || null, neu: due, grund: "Wiedereröffnung" }, now);
   }
 
@@ -1449,7 +1485,7 @@ function createApp() {
       }
       if (c.priority && c.priority !== ticket.priority) {
         const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
-        const due = keepBreaches(ticket, computeDueDates({ createdAt: ticket.created_at, priority: c.priority, contract, defaults: slaDefaults(), pausedMs: ticket.sla_paused_ms }), now);
+        const due = keepBreaches(ticket, computeDueDates({ ...slaBaseOf(ticket), priority: c.priority, contract, defaults: slaDefaults() }), now);
         db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
           .run(c.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, ticketId);
         addEvent(ticketId, null, "priority", { from: ticket.priority, to: c.priority, auto: true, regel: result.name }, now);
@@ -2732,7 +2768,7 @@ function createApp() {
       // auch am neuen Vertrag und wartet das Ticket weiter, beginnt sie unten neu.
       const pausedMs = contractChanged && row.sla_paused_at ? (row.sla_paused_ms || 0) + endSlaPause(row, u.username, now, "Vertragswechsel") : row.sla_paused_ms || 0;
       const due = contractChanged
-        ? keepBreaches(row, computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults(), pausedMs }), now)
+        ? keepBreaches(row, computeDueDates({ ...slaBaseOf(row, pausedMs), priority: row.priority, contract, defaults: slaDefaults() }), now)
         : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at };
       db.prepare(
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
@@ -2926,7 +2962,10 @@ function createApp() {
       }
       if (p.priority !== undefined && p.priority !== row.priority) {
         const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
-        const due = keepBreaches(row, computeDueDates({ createdAt: row.created_at, priority: p.priority, contract, defaults: slaDefaults(), pausedMs: row.sla_paused_ms }), now);
+        // Frisch lesen (Re-Audit R2, Bug 2): ein Statuswechsel in DERSELBEN Anfrage hat eine
+        // SLA-Pause beendet und die Fristen verschoben — mit dem alten `row` gingen beide verloren.
+        const cur = q.ticket.get(row.id) || row;
+        const due = keepBreaches(cur, computeDueDates({ ...slaBaseOf(cur), priority: p.priority, contract, defaults: slaDefaults() }), now);
         db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?").run(p.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
         addEvent(row.id, u.username, "priority", { from: row.priority, to: p.priority }, now);
         notices.push({ kind: "priority", text: `Priorität geändert auf „${p.priority}“` });
@@ -3146,7 +3185,9 @@ function createApp() {
         }
         if (changes.priority !== undefined && changes.priority !== row.priority) {
           const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
-          const due = keepBreaches(row, computeDueDates({ createdAt: row.created_at, priority: changes.priority, contract, defaults: slaDefaults(), pausedMs: row.sla_paused_ms }), now);
+          // Frisch lesen (Re-Audit R2, Bug 2): der Statuswechsel oben kann eine SLA-Pause beendet haben.
+          const cur = q.ticket.get(row.id) || row;
+          const due = keepBreaches(cur, computeDueDates({ ...slaBaseOf(cur), priority: changes.priority, contract, defaults: slaDefaults() }), now);
           db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
             .run(changes.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
           addEvent(row.id, u.username, "priority", { from: row.priority, to: changes.priority, bulk: true }, now);
@@ -3158,8 +3199,10 @@ function createApp() {
           // werden aus dem Standard neu gerechnet. Bestehende Zeiten und Material bleiben beim
           // bisherigen Kunden, außer moveEntries ist gewählt — dann nur die offenen (wie PUT).
           // Eine laufende SLA-Pause endet mit dem Vertrag (Paket 5); die Pausendauer bleibt erhalten.
-          const pausedMs = (row.sla_paused_ms || 0) + (row.sla_paused_at ? endSlaPause(row, u.username, now, "Kundenwechsel") : 0);
-          const due = keepBreaches(row, computeDueDates({ createdAt: row.created_at, priority: row.priority, contract: null, defaults: slaDefaults(), pausedMs }), now);
+          // Frisch lesen: Status (Pause) und Priorität können in derselben Massenaktion schon geändert sein.
+          const cur = q.ticket.get(row.id) || row;
+          const pausedMs = (cur.sla_paused_ms || 0) + (cur.sla_paused_at ? endSlaPause(cur, u.username, now, "Kundenwechsel") : 0);
+          const due = keepBreaches(cur, computeDueDates({ ...slaBaseOf(cur, pausedMs), priority: cur.priority, contract: null, defaults: slaDefaults() }), now);
           db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
             .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
           const out = entryMoveOutcome(row.id, { customerId: changes.customerId, contractId: null, customerChanged: true, contractChanged: true, move: !!changes.moveEntries });

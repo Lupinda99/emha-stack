@@ -27,6 +27,11 @@ const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || `https://portal.${DOMAIN}`).replace(/\/+$/, "");
 const SESSION_COOKIE = "__Host-portal_sid";
+// Re-Audit R2, Paket R-P1: Nonce des Browsers, der den Anmeldelink angefordert hat.
+const LOGIN_NONCE_COOKIE = "__Host-portal_ln";
+const LOGIN_NONCE_RE = /^[A-Za-z0-9_-]{32,128}$/;
+// security.txt (RFC 9116): Kontakt aus SECURITY_CONTACT (mailto:/https:), sonst security@<DOMAIN>.
+const SECURITY_CONTACT = String(process.env.SECURITY_CONTACT || "").trim();
 const EMAIL_MAX = 254;
 
 // Dieselbe Prüfung wie customers/settings/server.js: Sec-Fetch-Site zuerst (fälschungssicher),
@@ -58,17 +63,22 @@ function setCookie(res, value, maxAgeMs) {
 function clearCookie(res) {
   res.append("Set-Cookie", `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
 }
-function readCookie(req) {
+function readCookie(req, cookieName = SESSION_COOKIE) {
   const header = req.headers.cookie;
   if (!header) return null;
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
     const name = part.slice(0, eq).trim();
-    if (name === SESSION_COOKIE) return part.slice(eq + 1).trim();
+    if (name === cookieName) return part.slice(eq + 1).trim();
   }
   return null;
 }
+function loginNonceOf(req) {
+  const v = readCookie(req, LOGIN_NONCE_COOKIE);
+  return v && LOGIN_NONCE_RE.test(v) ? v : null;
+}
+const OTHER_BROWSER_MESSAGE = "Dieser Anmeldelink gilt nur in dem Browser, in dem Sie ihn angefordert haben. Bitte öffnen Sie ihn dort — oder fordern Sie hier einen neuen Link an.";
 
 function createApp(options = {}) {
   const app = express();
@@ -225,8 +235,18 @@ function createApp(options = {}) {
     res.set("Cross-Origin-Resource-Policy", "same-origin");
     res.set("Cross-Origin-Embedder-Policy", "require-corp");
     res.set("X-Content-Type-Options", "nosniff");
+    // ZAP-Baseline (Re-Audit R2, R-P1): keine Browser-Funktionen, die das Portal nicht braucht.
+    res.set("Permissions-Policy", "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()");
     if (req.path.startsWith("/api/")) res.set("Cache-Control", "no-store");
     next();
+  });
+  // ZAP-Baseline: kein „X-Powered-By: Express".
+  app.disable("x-powered-by");
+
+  // Kein Suchmaschinen-Index für das Kundenportal (ZAP fand robots.txt nur als 404).
+  app.get("/robots.txt", (req, res) => {
+    res.set("Cache-Control", "public, max-age=86400");
+    res.type("text/plain; charset=utf-8").send("User-agent: *\nDisallow: /\n");
   });
 
   app.use(express.json({ limit: "8kb" }));
@@ -297,8 +317,30 @@ function createApp(options = {}) {
   // Für Tests: eine in settings geänderte URL sofort sehen statt nach bis zu 60 s.
   app.clearPublicConfigCache = () => { publicConfigCache = null; };
 
+  // Sicherheitskontakt nach RFC 9116 — ohne Sitzung, vor allem anderen erreichbar.
+  app.get(["/.well-known/security.txt", "/security.txt"], (req, res) => {
+    const contact = /^(mailto:|https:\/\/)/i.test(SECURITY_CONTACT) ? SECURITY_CONTACT : `mailto:security@${DOMAIN}`;
+    // Ablauf: 180 Tage ab jetzt, auf den Monatsanfang gerundet (stabil über viele Anfragen).
+    const d = new Date();
+    const expires = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 6, 1)).toISOString();
+    res.set("Cache-Control", "public, max-age=86400");
+    res.type("text/plain; charset=utf-8").send([
+      `Contact: ${contact}`,
+      `Expires: ${expires}`,
+      "Preferred-Languages: de, en",
+      `Canonical: ${PUBLIC_BASE_URL}/.well-known/security.txt`,
+      "",
+    ].join("\n"));
+  });
+
   app.post("/api/login", (req, res) => {
     const email = normalizeEmail((req.body || {}).email);
+    // Browserbindung (R-P1): jeder Anmeldewunsch bekommt — unabhängig davon, ob die Adresse
+    // bekannt ist (keine Auskunft über Adressen) — eine Nonce im Cookie; der Link gilt nur hier.
+    // Ein vorhandenes gültiges Cookie wird weiterverwendet (zwei Links aus demselben Browser).
+    const nonce = loginNonceOf(req) || randomToken();
+    res.append("Set-Cookie", `${LOGIN_NONCE_COOKIE}=${nonce}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(loginFlow.TOKEN_TTL_MS / 1000)}`);
+    const browserHash = sha256Hex(nonce);
     // Immer dieselbe Antwort, sofort -- die eigentliche Arbeit läuft NACH dem Response, damit
     // bekannte und unbekannte Adressen keinen messbaren Laufzeitunterschied ergeben (Spec §2.1).
     res.status(202).json({ ok: true, message: "Wenn die Adresse bei uns hinterlegt ist, kommt in wenigen Minuten eine E-Mail mit einem Anmeldelink." });
@@ -306,15 +348,16 @@ function createApp(options = {}) {
     const ip = req.ip;
     setImmediate(() => {
       loginFlow
-        .requestLogin(db, { email, ip, publicBaseUrl: PUBLIC_BASE_URL, notifyFn: notifyMailLimit })
+        .requestLogin(db, { email, ip, publicBaseUrl: PUBLIC_BASE_URL, notifyFn: notifyMailLimit, browserHash })
         .catch((err) => console.error("portal: Login-Verarbeitung fehlgeschlagen:", err && err.message));
     });
   });
 
   app.post("/api/session/preview", redeemLimiter, async (req, res) => {
     const token = (req.body || {}).token;
-    const result = await redeem.preview(db, typeof token === "string" ? token : "");
+    const result = await redeem.preview(db, typeof token === "string" ? token : "", Date.now(), { browserNonce: loginNonceOf(req) });
     if (!result.ok) {
+      if (result.otherBrowser) return res.status(401).json({ error: OTHER_BROWSER_MESSAGE, code: "anderer-browser" });
       if (result.unavailable) return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
       return res.status(401).json({ error: "Der Link ist abgelaufen oder wurde schon benutzt." });
     }
@@ -323,8 +366,9 @@ function createApp(options = {}) {
 
   app.post("/api/session", redeemLimiter, async (req, res) => {
     const token = (req.body || {}).token;
-    const result = await redeem.consume(db, typeof token === "string" ? token : "");
+    const result = await redeem.consume(db, typeof token === "string" ? token : "", Date.now(), { browserNonce: loginNonceOf(req) });
     if (!result.ok) {
+      if (result.otherBrowser) return res.status(401).json({ error: OTHER_BROWSER_MESSAGE, code: "anderer-browser" });
       if (result.unavailable) return res.status(503).json({ error: "Der Kundenstamm ist gerade nicht erreichbar. Bitte gleich noch einmal versuchen." });
       return res.status(401).json({ error: "Der Link ist abgelaufen oder wurde schon benutzt." });
     }
@@ -336,6 +380,8 @@ function createApp(options = {}) {
       previousCookie,
     });
     setCookie(res, cookie, sessions.ABSOLUTE_MS);
+    // Die Nonce hat ihren Zweck erfüllt.
+    res.append("Set-Cookie", `${LOGIN_NONCE_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
     audit.record(db, { contactId: result.contactId, customerId: result.customerId, kind: "login", ip: req.ip });
     res.json({ ok: true, csrfToken, name: result.name, customerName: result.customerName });
   });
