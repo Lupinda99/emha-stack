@@ -10,8 +10,15 @@
 //     „erneut ausgelöst (n×)" als interne Notiz; ein doppeltes „firing" ohne Erholung dazwischen
 //     (Wiederholung des Senders) zählt nur mit, ohne Notiz — sonst füllt ein gesprächiger Sender
 //     das Ticket.
-//   • „resolved" schreibt „Erholt um …" als interne Notiz. Lösen nur, wenn die Einstellung
+//   • „resolved" schreibt „Erholt um …" als interne Notiz (mit `note` des Senders: „Aufgelöst um
+//     … — <note>", etwa „Von Hand aufgelöst von …"). Lösen nur, wenn die Einstellung
 //     „automatisch lösen" an ist (Vorgabe: aus) und alle Alarme des Tickets erholt sind.
+//   • „stale" (Re-Audit R1, N8): der Sender hat den Alarm ohne Erholung geschlossen („Zustand seit
+//     über 24 h unbekannt" — Gerät still). Nur interne Notiz; zählt weiter als NICHT erholt, löst
+//     also nie automatisch. Ein späteres „firing" gilt als erneut ausgelöst, „resolved" als Erholung.
+//   • Rückkanal (Einstellung „Alarm beim Lösen des Tickets auflösen", Vorgabe aus): wird ein
+//     Alarm-Ticket von Hand gelöst oder geschlossen, meldet server.js die noch nicht erholten
+//     doku-Alarme an doku (closeSourceAlerts) und vermerkt das Ergebnis als interne Notiz.
 //   • Sturmschutz: mehr als N neue Alarm-Tickets je Kunde in M Minuten → weitere Alarme landen in
 //     EINEM Sammelticket des Kunden (je Alarm eine Notiz). Solange es offen ist, gehen ALLE neuen
 //     Alarme des Kunden dorthin, auch nach dem Zeitfenster. Für den Sammelkunden „Unzugeordnet"
@@ -28,7 +35,7 @@ const SOURCES = ["status", "doku-rmm", "lookup"];
 const SOURCE_LABELS = { status: "Monitoring (status)", "doku-rmm": "RMM (doku)", lookup: "Watchlist (lookup)", sammel: "Sammelticket" };
 const SEVERITIES = ["critical", "error", "warning", "info"];
 const SEVERITY_LABELS = { critical: "kritisch", error: "Fehler", warning: "Warnung", info: "Hinweis" };
-const STATES = ["firing", "resolved"];
+const STATES = ["firing", "resolved", "stale"];
 const CATEGORY = "Alarm";
 const TICKET_SOURCE = "monitoring";
 const COMMENT_AUTHOR = "Alarm";
@@ -42,11 +49,13 @@ const DEFAULT_SETTINGS = Object.freeze({
   portalVisible: false,
   stormLimit: 5,
   stormWindowMin: 5,
+  // Rückkanal: Ticket gelöst/geschlossen → Alarm in doku auflösen (nur doku-rmm, keine Sonderalarme).
+  resolveSourceOnClose: false,
 });
 const STORM_LIMIT_MAX = 100;
 const STORM_WINDOW_MAX = 240;
 
-const LIMITS = { externalId: 200, title: 200, text: 4000, url: 500, ref: 200, centralId: 64 };
+const LIMITS = { externalId: 200, title: 200, text: 4000, url: 500, ref: 200, centralId: 64, note: 500 };
 const EXTERNAL_ID_RE = /^[A-Za-z0-9._:\-\/]+$/;
 const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 
@@ -74,7 +83,9 @@ function validateAlert(body, { sanitizeDevice, domain = process.env.DOMAIN || "l
   if (!externalId) return { error: "externalId fehlt" };
   if (externalId.length > LIMITS.externalId || !EXTERNAL_ID_RE.test(externalId)) return { error: "externalId ist ungültig" };
   const state = body.state == null || body.state === "" ? "firing" : str(body.state);
-  if (!STATES.includes(state)) return { error: "state muss firing oder resolved sein" };
+  if (!STATES.includes(state)) return { error: "state muss firing, resolved oder stale sein" };
+  const note = str(body.note);
+  if (note.length > LIMITS.note) return { error: `note darf höchstens ${LIMITS.note} Zeichen haben` };
   const severity = body.severity == null || body.severity === "" ? "warning" : str(body.severity).toLowerCase();
   if (!SEVERITIES.includes(severity)) return { error: `severity muss eine aus ${SEVERITIES.join(", ")} sein` };
   const title = str(body.title);
@@ -105,13 +116,13 @@ function validateAlert(body, { sanitizeDevice, domain = process.env.DOMAIN || "l
     if (!Number.isFinite(n) || n <= 0) return { error: "at ist kein gültiger Zeitpunkt" };
     at = Math.round(n);
   }
-  return { value: { source, externalId, state, severity, title, text, url, customerCentralId, ref: ref || (deviceRef ? deviceRef.name : null), deviceRef, at } };
+  return { value: { source, externalId, state, severity, title, text, url, customerCentralId, ref: ref || (deviceRef ? deviceRef.name : null), deviceRef, at, note } };
 }
 
 // --- Einstellungen (Verwaltung → „Alarme") -------------------------------------------------------
 function readSettings(db) {
   const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(SETTINGS_KEY);
-  const out = { priorities: { ...DEFAULT_SETTINGS.priorities }, autoResolve: DEFAULT_SETTINGS.autoResolve, portalVisible: DEFAULT_SETTINGS.portalVisible, stormLimit: DEFAULT_SETTINGS.stormLimit, stormWindowMin: DEFAULT_SETTINGS.stormWindowMin };
+  const out = { priorities: { ...DEFAULT_SETTINGS.priorities }, autoResolve: DEFAULT_SETTINGS.autoResolve, portalVisible: DEFAULT_SETTINGS.portalVisible, stormLimit: DEFAULT_SETTINGS.stormLimit, stormWindowMin: DEFAULT_SETTINGS.stormWindowMin, resolveSourceOnClose: DEFAULT_SETTINGS.resolveSourceOnClose };
   if (!row) return out;
   let parsed;
   try { parsed = JSON.parse(row.value); } catch { return out; }
@@ -121,6 +132,7 @@ function readSettings(db) {
   }
   if (typeof parsed.autoResolve === "boolean") out.autoResolve = parsed.autoResolve;
   if (typeof parsed.portalVisible === "boolean") out.portalVisible = parsed.portalVisible;
+  if (typeof parsed.resolveSourceOnClose === "boolean") out.resolveSourceOnClose = parsed.resolveSourceOnClose;
   if (Number.isInteger(parsed.stormLimit) && parsed.stormLimit >= 1 && parsed.stormLimit <= STORM_LIMIT_MAX) out.stormLimit = parsed.stormLimit;
   if (Number.isInteger(parsed.stormWindowMin) && parsed.stormWindowMin >= 1 && parsed.stormWindowMin <= STORM_WINDOW_MAX) out.stormWindowMin = parsed.stormWindowMin;
   return out;
@@ -136,11 +148,12 @@ function validateSettings(body) {
   }
   if (typeof body.autoResolve !== "boolean") return { error: "autoResolve muss ein Wahrheitswert sein" };
   if (body.portalVisible !== undefined && typeof body.portalVisible !== "boolean") return { error: "portalVisible muss ein Wahrheitswert sein" };
+  if (body.resolveSourceOnClose !== undefined && typeof body.resolveSourceOnClose !== "boolean") return { error: "resolveSourceOnClose muss ein Wahrheitswert sein" };
   const stormLimit = Number(body.stormLimit);
   if (!Number.isInteger(stormLimit) || stormLimit < 1 || stormLimit > STORM_LIMIT_MAX) return { error: `Sturmschutz: Anzahl muss eine ganze Zahl von 1 bis ${STORM_LIMIT_MAX} sein` };
   const stormWindowMin = Number(body.stormWindowMin);
   if (!Number.isInteger(stormWindowMin) || stormWindowMin < 1 || stormWindowMin > STORM_WINDOW_MAX) return { error: `Sturmschutz: Zeitraum muss eine ganze Zahl von 1 bis ${STORM_WINDOW_MAX} Minuten sein` };
-  return { value: { priorities, autoResolve: body.autoResolve, portalVisible: body.portalVisible === true, stormLimit, stormWindowMin } };
+  return { value: { priorities, autoResolve: body.autoResolve, portalVisible: body.portalVisible === true, stormLimit, stormWindowMin, resolveSourceOnClose: body.resolveSourceOnClose === true } };
 }
 
 function writeSettings(db, value, actor) {
@@ -197,6 +210,7 @@ function createAlertIntake(deps) {
     ),
     refire: db.prepare("UPDATE ticket_alerts SET fire_count = fire_count + 1, state = 'firing', resolved_at = NULL, last_at = ?, severity = ?, url = COALESCE(?, url) WHERE id = ?"),
     resolve: db.prepare("UPDATE ticket_alerts SET state = 'resolved', resolved_at = ?, last_at = ? WHERE id = ?"),
+    stale: db.prepare("UPDATE ticket_alerts SET state = 'stale', last_at = ? WHERE id = ?"),
     bump: db.prepare("UPDATE ticket_alerts SET fire_count = fire_count + 1, last_at = ? WHERE id = ?"),
     comment: db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)"),
     touch: db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?"),
@@ -212,7 +226,11 @@ function createAlertIntake(deps) {
         WHERE t.customer_id = ? AND a.grouped = 0 AND a.source = ? AND a.first_at >= ?`
     ),
     ensureCategory: db.prepare("INSERT OR IGNORE INTO categories (name, sort_order, active, created_at) VALUES (?, 50, 1, ?)"),
-    stillFiring: db.prepare("SELECT COUNT(*) AS n FROM ticket_alerts WHERE ticket_id = ? AND source <> 'sammel' AND state = 'firing'"),
+    // „stale" zählt als nicht erholt: ein ohne Erholung geschlossener Alarm darf das Ticket nie
+    // über die Erholung eines anderen Alarms automatisch lösen lassen.
+    stillFiring: db.prepare("SELECT COUNT(*) AS n FROM ticket_alerts WHERE ticket_id = ? AND source <> 'sammel' AND state IN ('firing', 'stale')"),
+    // Rückkanal: noch nicht erholte Alarme eines Tickets je Quelle.
+    unresolvedFor: db.prepare("SELECT external_id FROM ticket_alerts WHERE ticket_id = ? AND source = ? AND active = 1 AND state IN ('firing', 'stale') ORDER BY id LIMIT 50"),
   };
 
   function addNote(ticketId, body, now) {
@@ -293,12 +311,24 @@ function createAlertIntake(deps) {
     const settings = readSettings(db);
     const open = q.openFor.get(a.source, a.externalId);
 
+    if (a.state === "stale") {
+      if (!open) return { action: "ignored", ticketId: null };
+      if (open.state !== "firing") return { action: "duplicate", ticketId: open.ticket_id };
+      q.stale.run(now, open.id);
+      addNote(open.ticket_id, `Alarm ohne Erholung geschlossen um ${fmtTime(at)}: ${alertLine({ ...a, ref: a.ref || open.ref_label })}` +
+        `\n${a.note || "Zustand unbekannt (keine aktuellen Messwerte) — das Problem kann weiter bestehen. Ticket bleibt offen."}`, now);
+      deps.addEvent(open.ticket_id, null, "alarm_unbekannt", { quelle: a.source, alarm: a.externalId }, now);
+      return { action: "stale", ticketId: open.ticket_id };
+    }
+
     if (a.state === "resolved") {
       if (!open) return { action: "ignored", ticketId: null };
       if (open.state === "resolved") return { action: "duplicate", ticketId: open.ticket_id };
       q.resolve.run(at, now, open.id);
-      addNote(open.ticket_id, `Erholt um ${fmtTime(at)}: ${alertLine({ ...a, ref: a.ref || open.ref_label })}`, now);
-      deps.addEvent(open.ticket_id, null, "alarm_erholt", { quelle: a.source, alarm: a.externalId }, now);
+      addNote(open.ticket_id, a.note
+        ? `Aufgelöst um ${fmtTime(at)}: ${alertLine({ ...a, ref: a.ref || open.ref_label })}\n${a.note}`
+        : `Erholt um ${fmtTime(at)}: ${alertLine({ ...a, ref: a.ref || open.ref_label })}`, now);
+      deps.addEvent(open.ticket_id, null, a.note ? "alarm_aufgeloest" : "alarm_erholt", { quelle: a.source, alarm: a.externalId }, now);
       let resolvedTicket = false;
       if (settings.autoResolve && !open.grouped && q.stillFiring.get(open.ticket_id).n === 0) {
         const row = q.ticket.get(open.ticket_id);
@@ -379,7 +409,52 @@ function createAlertIntake(deps) {
       }));
   }
 
-  return { handle, alertsForTicket };
+  // Rückkanal (Re-Audit R1, N9): ein Alarm-Ticket wurde von Hand gelöst oder geschlossen. Ist die
+  // Einstellung „Alarm beim Lösen des Tickets auflösen" an, gehen die noch nicht erholten
+  // doku-Alarme des Tickets an doku (POST /api/internal/rmm/alert-ticket-closed, Geheimnis
+  // TICKETS_ALERTS_SECRET); doku löst normale Alarme auf und meldet Sonderalarme (Vorfall,
+  // Gesundheits-Tor, Standort) als übersprungen. Beides landet als interne Notiz im Ticket.
+  // Läuft nach dem Commit, wirft nie. opts: { baseUrl, secret, fetchImpl, timeoutMs, now }.
+  async function closeSourceAlerts(row, status, actor, opts = {}) {
+    try {
+      if (!row || !["geloest", "geschlossen"].includes(status) || !actor) return { skipped: "kein-anlass" };
+      const settings = readSettings(db);
+      if (!settings.resolveSourceOnClose) return { skipped: "aus" };
+      if (!opts.secret) return { skipped: "kein-secret" };
+      const ids = q.unresolvedFor.all(row.id, "doku-rmm").map((r) => r.external_id);
+      if (!ids.length) return { skipped: "keine-alarme" };
+      const doFetch = opts.fetchImpl || ((...args) => globalThis.fetch(...args));
+      const root = String(opts.baseUrl || "http://doku:3000").replace(/\/+$/, "");
+      let text;
+      let out = null;
+      try {
+        const res = await doFetch(`${root}/api/internal/rmm/alert-ticket-closed`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "X-Internal-Auth": opts.secret, "X-Origin-App": "tickets" },
+          body: JSON.stringify({ externalIds: ids, status, ticketLabel: deps.ticketLabel(row.number), actor: String(actor).slice(0, 200) }),
+          signal: AbortSignal.timeout(opts.timeoutMs || 5000),
+        });
+        out = res.ok ? await res.json().catch(() => null) : null;
+        if (!out) text = `Alarme in RMM (doku) nicht aufgelöst: doku antwortet mit HTTP ${res.status}.`;
+      } catch (err) {
+        text = `Alarme in RMM (doku) nicht aufgelöst: ${err && err.name === "TimeoutError" ? "doku antwortet nicht" : (err && err.message) || String(err)}.`;
+      }
+      if (out) {
+        const skipped = Array.isArray(out.skipped) ? out.skipped : [];
+        text = [
+          `Ticket ${status === "geschlossen" ? "geschlossen" : "gelöst"}: ${Number(out.resolved) || 0} Alarm(e) in RMM (doku) aufgelöst.`,
+          ...skipped.slice(0, 10).map((s) => `Bleibt offen: ${String(s.title || s.externalId || "").slice(0, 120)} — ${String(s.reason || "").slice(0, 200)}`),
+        ].join("\n");
+      }
+      addNote(row.id, text, opts.now || Date.now());
+      return { ok: !!out, resolved: out ? Number(out.resolved) || 0 : 0 };
+    } catch (err) {
+      console.error("Alarm-Rückkanal:", err.message);
+      return { error: err.message };
+    }
+  }
+
+  return { handle, alertsForTicket, closeSourceAlerts };
 }
 
 module.exports = {

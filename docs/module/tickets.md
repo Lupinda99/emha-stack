@@ -762,11 +762,23 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
 - **Dedupe:** je (`source`, `externalId`) höchstens ein offenes Ticket (nicht gelöst/geschlossen).
   Doppeltes `firing` ohne Erholung dazwischen zählt nur mit (Antwort `duplicate`, keine Notiz);
   `firing` nach einer Erholung schreibt „Alarm erneut ausgelöst (n×)“ als interne Notiz
-  (`refired`); `resolved` schreibt „Erholt um …“ (Europe/Berlin, `resolved`). Kein offenes
+  (`refired`); `resolved` schreibt „Erholt um …“ (Europe/Berlin, `resolved`), mit `note` des
+  Senders (≤ 500 Zeichen, etwa „Von Hand aufgelöst von …“) stattdessen „Aufgelöst um …“ plus Notiz.
+  `stale` (Re-Audit R1, N8: doku schließt einen Alarm nach 24 h ohne Messwerte) schreibt „Alarm ohne
+  Erholung geschlossen …“, setzt `ticket_alerts.state = 'stale'` und löst nie automatisch — `stale`
+  zählt beim Auto-Lösen als nicht erholt; ein späteres `firing` gilt als erneut ausgelöst. Kein offenes
   Ticket → `ignored`. Ein neuer Alarm nach erledigtem Ticket gibt ein neues Ticket, verknüpft als
   „Bezug“ mit dem alten.
 - **Auto-Lösen:** Einstellung, Vorgabe aus. An: das Ticket geht auf „Gelöst“, sobald alle seine
   Alarme erholt sind (`resolved-ticket`, Verlauf „Alarm erholt“).
+- **Rückkanal nach doku** (Re-Audit R1, N9): Einstellung `resolveSourceOnClose` („RMM-Alarm
+  auflösen, wenn das Ticket gelöst oder geschlossen wird“, Vorgabe aus). An: setzt ein Mensch ein
+  Alarm-Ticket (`source = monitoring`) auf gelöst/geschlossen, schickt `setStatus` nach dem Commit
+  die aktiven, nicht erholten `doku-rmm`-Alarme des Tickets (höchstens 50) an
+  `POST <DOKU_URL>/api/internal/rmm/alert-ticket-closed` (Geheimnis `TICKETS_ALERTS_SECRET`,
+  `lib/alerts.js closeSourceAlerts`, wirft nie) und schreibt das Ergebnis als interne Notiz
+  („n Alarm(e) in RMM (doku) aufgelöst“, „Bleibt offen: …“ für Sonderalarme, oder „nicht
+  aufgelöst: …“ bei Fehlern). Auto-Lösen (ohne Menschen) löst den Rückkanal nicht aus.
 - **Sturmschutz:** mehr als N neue Alarm-Tickets je Kunde in M Minuten (Vorgabe 5 in 5) →
   weitere Alarme dieses Kunden landen als Notiz in EINEM Sammelticket „Alarmsturm bei …“
   (`grouped`). Solange es offen ist, gehen alle neuen Alarme des Kunden dorthin, auch nach dem

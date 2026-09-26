@@ -396,20 +396,29 @@ function renderRemoteTool(panel, agent) {
     const may = can("rmm.remote.desktop");
     const disabled = r.consent === "disabled";
     const cmd = r.lastCommand;
+    // Je Modus gesperrt? (Notaus, Quarantäne, Vorfall, Richtlinie, eigene Rechte — remote-routes.js)
+    const blocked = r.blocked || {};
+    const openBtn = (mode, label, cls) => blocked[mode]
+      ? `<button type="button" class="btn ${cls} btn-sm" disabled title="${escapeHtml(blocked[mode])}">${label}</button>`
+      : `<button type="button" class="btn ${cls} btn-sm" data-open="${mode}">${label}</button>`;
+    const blockedList = Object.entries(blocked).filter(([, why]) => why);
+    const MODE_NAMES = { desktop: "Bildschirm", terminal: "Konsole", files: "Dateien" };
     panel.innerHTML = `
       <section class="card stack">
         <div class="toolbar">
           <div><strong>Fernsteuerung</strong> ${r.installed ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("info", "nicht eingerichtet")}
             <div class="muted" style="font-size:var(--fs-sm);">Richtlinie: ${escapeHtml(CONSENT_TEXT[r.consent] || r.consent)} (${escapeHtml(r.consentSource)})</div></div>
           <span class="spacer"></span>
-          ${may && r.installed && !disabled ? `<button type="button" class="btn btn-primary btn-sm" data-open="desktop">Bildschirm</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-open="terminal">Konsole</button>
-            <button type="button" class="btn btn-ghost btn-sm" data-open="files">Dateien</button>` : ""}
+          ${may && r.installed && !disabled ? `${openBtn("desktop", "Bildschirm", "btn-primary")}
+            ${openBtn("terminal", "Konsole", "btn-ghost")}
+            ${openBtn("files", "Dateien", "btn-ghost")}` : ""}
           ${may && !disabled ? `<button type="button" class="btn btn-ghost btn-sm" data-install>${r.installed ? "Neu einrichten" : "Einrichten"}</button>` : ""}
           ${may && r.installed ? `<button type="button" class="btn btn-ghost btn-sm" data-uninstall>Entfernen</button>` : ""}
         </div>
         ${!r.configured ? `<div class="callout callout-warn">Auf diesem Server ist die Fernsteuerung noch nicht eingerichtet (scripts/remote-setup.sh).</div>` : ""}
         ${disabled ? `<div class="callout">Die Richtlinie sperrt die Fernsteuerung für dieses Gerät.</div>` : ""}
+        ${may && r.installed && !disabled && blockedList.length ? `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Eingeschränkt:</strong></p>
+          <ul style="margin:var(--space-1) 0 0;">${blockedList.map(([mode, why]) => `<li>${escapeHtml(MODE_NAMES[mode] || mode)}: ${escapeHtml(why)}</li>`).join("")}</ul></div>` : ""}
         ${cmd && !["success", "failed", "expired", "cancelled"].includes(cmd.status) ? `<p class="muted" role="status" style="margin:0;">${escapeHtml(cmd.type === "REMOTE_INSTALL" ? "Einrichtung" : "Entfernen")} läuft …</p>` : ""}
         ${cmd && cmd.status === "failed" ? rmmErrorHtml(`Letzter Versuch fehlgeschlagen: ${cmd.output || ""}`, false) : ""}
         <p class="hint" style="margin:0;">Die Sitzung öffnet sich in einem neuen Fenster auf remote-Server. Jede Sitzung wird protokolliert${r.consent !== "unattended" ? "; der angemeldete Benutzer muss zustimmen" : ""}.</p>

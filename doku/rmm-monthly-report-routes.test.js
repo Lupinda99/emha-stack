@@ -173,3 +173,15 @@ test("runOnce: ohne SETTINGS_INTERNAL_SECRET läuft nichts an", async () => {
   assert.equal(r.skipped, "kein-secret");
   assert.equal(job.start(), null);
 });
+
+// Re-Audit R1 (N11): interne Sonderalarme (Vorfall, Gesundheits-Tor, Standort) nicht im Kunden-PDF.
+test("alertStats: alle drei Abfragen schließen interne Alarmarten aus", async () => {
+  const seen = [];
+  const db = { query: async (sql, params) => { seen.push({ sql, params }); return { rows: [] }; } };
+  await RR.alertStats(db, 7, { start: new Date("2026-09-01"), end: new Date("2026-10-01") });
+  assert.equal(seen.length, 3);
+  for (const { sql, params } of seen) {
+    assert.match(sql, /NOT \(kind = ANY\(\$\d::text\[\]\)\)/, sql);
+    assert.deepEqual(params[params.length - 1].slice().sort(), ["incident", "patch-gate", "site"]);
+  }
+});

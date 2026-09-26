@@ -400,9 +400,10 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   sind und 1.1.1.1/8.8.8.8/9.9.9.9 auf 443 NICHT erreichbar sind; sonst Rücknahme und Exit 2
   („NICHT isoliert“). Vorfall-Befehle (`source = 'incident'`) stellt `lib/command-guard.js` auch bei
   Notaus („alles“ wie „nur Skripte“) zu — Notfall-Ausnahme wie PROCESS_KILL; der Dialog nennt den
-  Notaus. Keine automatische Rücknahme nach dem Isolieren (erst Agent 2.7):
-  `GET /api/rmm/incidents/rollback-script` (rmm.incident) liefert unisolate-device mit
-  `$Apply = $true` für die Rücknahme vor Ort. Dazu ein Alarm `kind = 'incident'` (kritisch) und über `lib/alert-tickets.js`
+  Notaus. Automatische Rücknahme seit Re-Audit R1 per **Totmannschalter** im Isolier-Skript
+  (siehe Abschnitt „Vorfall konsequent“ unten); für die sofortige Rücknahme vor Ort liefert
+  `GET /api/rmm/incidents/rollback-script` (rmm.incident) unisolate-device mit
+  `$Apply = $true`. Dazu ein Alarm `kind = 'incident'` (kritisch) und über `lib/alert-tickets.js`
   ein Ticket (Priorität nach Schwere = kritisch) mit Link auf den Vorfall und das Notfallhandbuch
   (`https://emergency.<DOMAIN>/?customer=<central_id>`). Die Bibliotheksskripte werden bei Bedarf
   global übernommen bzw. auf die Bibliotheksfassung gehoben (`lib/library-adopt.js
@@ -483,6 +484,99 @@ Migration `043_rmm_incidents_patch_gate.sql` (additiv): `rmm_incidents`, `rmm_in
   Prüfskript; Kanarienvogel-Dateien/FileSystemWatcher für Massenumbenennung; Isolieren als
   eigener Agent-Befehl ohne `scriptsEnabled` und mit automatischer Rücknahme nach Frist, wenn der
   Server nicht mehr antwortet; Bluescreen-Erkennung (BugCheck 1001) als fester Messwert.
+
+## Vorfall konsequent, Fernsteuerung gekoppelt, Alarm ↔ Ticket (Re-Audit R1, Paket rmm-vorfall-fernst)
+
+Befunde N3, N4, N8–N13 aus `R1-doku-rmm.md`, Pakete S3/S4/S5. Migration `047_ticket_outbox_stale.sql`
+(nur die CHECK-Bedingung von `rmm_ticket_outbox.state` um `stale` erweitert). Keine neuen
+Umgebungsvariablen, kein neues Recht.
+
+**Vorfall konsequent (S3)**
+- **Automatikpause auch beim Ausliefern** (N3): `lib/command-guard.js deliveryState()` =
+  Notaus-Stufen + offener Vorfall mit `automation_paused` am Gerät; `deliverableSql`/`isDeliverable`
+  halten dann alle `AUTOMATION_SOURCES` zurück (Job-Schritte, `PATCH_INSTALL` eines Wartungsfensters,
+  Massen-Neustart mit Vorlauf, Prüfskripte …), `manual` und `incident` gehen durch. Beim Öffnen des
+  Vorfalls (und beim Wieder-Anhalten der Automatik) werden wartende (`queued`) Automatik-Befehle aller
+  Agenten des Geräts storniert (`incidents.cancelQueuedAutomation`, Eintrag in der Zeitleiste);
+  hängende Installationen setzt der Patch-Takt zurück (`releaseStuckInstalls`).
+- **Quarantäne-Agenten eindämmbar** (N13): Vorfall-Befehle (`source = 'incident'`, nur mit
+  `rmm.incident`) auch an Agenten in Sicherheits-Quarantäne (`commandGuard.incidentReachable`: aktiv
+  oder Quarantäne OHNE `approval_pending_at`). Der Heartbeat meldet dann weder Quarantäne noch Notaus,
+  solange ein Vorfall-Befehl wartet (`quarantined`/`agentQuarantined`/`commandsHalted` = false), und
+  `GET /api/agent/v1/commands` stellt einem Agenten in Quarantäne nur `source = 'incident'` zu
+  (`quarantineDeliverableSql`). Die Quarantäne selbst bleibt stehen. Ein Agent, der auf Freigabe
+  wartet, bekommt weiterhin nichts (Dialog: klarer Hinweis).
+- **Gerätezusammenführung** (N4, `device-merge.js`): `rmm_incidents`, `rmm_maintenance`,
+  `rmm_check_overrides` (Ausnahme des Behalters gewinnt) und Feature Flags je Gerät
+  (`rmm_feature_flags` scope `device`; bei beiden Geräten gewinnt AUS, damit ein Notaus nie
+  verschwindet) wandern mit. Zwei offene Vorfälle = 409 vor dem ersten Schreibschritt.
+  Fernsteuerungs-Rechte hängen am Agenten und wandern mit ihm.
+- **Totmannschalter** (`isolate-device`/`unisolate-device` v3, Parameter `DeadmanHours`, Vorgabe 24,
+  0 = aus, höchstens 168; Dialogfeld „Totmannschalter“, `POST /api/rmm/incidents` und `/isolate`
+  nehmen `deadmanHours`): nach erfolgreichem Selbsttest legt das Skript die geplante Aufgabe
+  `emha-Isolierung-Totmann` an (SYSTEM, alle 15 min und beim Start). Der Wächter steht als
+  `-EncodedCommand` in der Aufgabe selbst (keine Skriptdatei). Zustand liegt im Profil von SYSTEM
+  (`%SystemRoot%\System32\config\systemprofile\AppData\Local\emha\isolation`), mit eigener
+  geschützter ACL (nur SYSTEM und Administratoren, keine Vererbung); ein fremder Ordner wird
+  beiseitegeschoben (nie rekursiv gelöscht) und neu angelegt; Eigentümer, Rechte und
+  Umleitungen (Junction) prüfen Skript und Wächter vor jeder Verwendung, Werte aus `state.json`
+  werden validiert (nur Domain/Private/Public, bekannte Starttypen, echte abhängige Dienste).
+  Gezählt wird nur im laufenden Betrieb: jede 15-Minuten-Prüfung ohne erreichbare Server-Adresse
+  zählt eins (`watch.json`), Erfolg setzt zurück; nach dem Start (15 min Wartezeit), nach dem
+  Aufwachen, nach verpassten Läufen und Zeitsprüngen (Start-Kennung aus `LastBootUpTime`,
+  Abstand über `TickCount` > 40 min) zählt die Prüfung nicht. Aufgehoben wird erst nach
+  `DeadmanHours × 4` Fehlschlägen in Folge — ein Gerät, das Tage aus war, bleibt isoliert.
+  Danach: Zustand als `state-deadman-<Zeit>.json`, Marker `deadman-released.json`, Eintrag in
+  `deadman.log`, Aufgabe entfernt sich. Scheitert nur das Anlegen der Aufgabe: Exit 1 (Warnung,
+  Gerät bleibt isoliert). `unisolate-device` v3 entfernt die Aufgabe mit; aus dem alten Ordner
+  unter ProgramData (v1/v2) nimmt es nur den Serverdienst zurück, schaltet keine Firewall-Profile ab.
+- **Rückmeldung an den Server**: Knopf „Stand vor Ort prüfen“ im Vorfall
+  (`POST /api/rmm/incidents/:id/verify`, unisolate-device ohne Apply, ändert nichts). Meldet sich ein
+  Agent nach über einer Stunde Stille zurück, während der Vorfall „isoliert“ sagt, beauftragt der
+  Heartbeat dieselbe Prüfung selbst (`incident-routes.js verifyAfterSilence`). Das Ergebnis führt
+  den Stand nach (`isolationAfter`, Rolle `verify`; Zeitleiste „Vom Totmannschalter aufgehoben“).
+
+**Fernsteuerung gekoppelt (S5, N12)** — `remote-routes.js sessionRefusal()` vor jedem Sitzungsstart:
+- Agent außer Betrieb (`revoked`, `disabled`, …) oder wartet auf Freigabe → 409, auch mit rmm.incident.
+- „Gesperrt“ = Quarantäne oder Notaus „alles“: nur mit `rmm.incident`, und dann nur der Bildschirm
+  (keine Konsole, keine Dateien). Offener Vorfall am Gerät: nur mit `rmm.incident`, sonst normale Regeln.
+- Konsole (viewmode 12, SYSTEM-Shell): zusätzlich Recht `rmm.terminal.powershell`, Richtlinie
+  `scriptsEnabled` UND `terminalEnabled`, kein Notaus „Skripte und Automatik“.
+- Dateien (viewmode 13, schreibt und löscht): zusätzlich Recht `rmm.files.write`, Richtlinie
+  `filesAccess = full`, kein Notaus „Skripte und Automatik“.
+- Ablehnungen stehen im Verlauf (`remote-session`, Ergebnis `denied`). `GET /api/agents/:id/remote`
+  liefert `blocked` je Modus; der Reiter Fernsteuerung graut gesperrte Knöpfe aus und nennt die Gründe.
+- Entzug laufender Rechte (`lib/mesh-users.js revokeForLock`, im Hintergrund, Unbestätigtes zieht der
+  Aufräumlauf nach): Notaus „alles“ → alle Modi + Bildschirm trennen, „Skripte und Automatik“ →
+  Konsole und Dateien (je Ebene global/Kunde/Standort/Gerät, `PUT /api/rmm/flags`); Quarantäne,
+  Sperren, Massen-Quarantäne (Token geleakt), Profil widerrufen, Abmeldung durch den Agenten und ein
+  neu geöffneter Vorfall am Gerät → alle Modi. Nach jeder Richtlinienänderung und im Aufräumlauf
+  (alle 5 min) entzieht `remote-routes.js revokeByPolicy`, was die heutige Richtlinie bzw. der
+  Agent-Status nicht mehr erlaubt (Fernsteuerung gesperrt, keine Skripte/kein Live-Terminal, kein
+  voller Dateizugriff, Agent außer Betrieb). Grund in `rmm_remote_grants.revoke_reason`: `notaus`,
+  `quarantaene`, `gesperrt`, `vorfall`, `abgemeldet`, `profil`, `richtlinie`.
+
+**Alarm ↔ Ticket (S4)**
+- **„Zustand unbekannt“ ist keine Erholung** (N8): `rmm-monitor.js` meldet `resolve-unknown` als
+  `state: "stale"`; tickets schreibt „Alarm ohne Erholung geschlossen …“ als interne Notiz, löst
+  nie automatisch, und der Alarm zählt dort weiter als nicht erholt.
+- **Von Hand auflösen meldet** (N9): Einzel- und Sammel-Auflösen in der Arbeitsliste schicken
+  `resolved` mit `note` („Von Hand aufgelöst von …: <Notiz>“), der Vorfall-Abschluss mit dem Ausgang.
+  tickets schreibt dann „Aufgelöst um …“ statt „Erholt um …“. Die Notiz geht bei einer Wiederholung
+  aus der Outbox verloren, die Meldung nicht.
+- **Rückkanal Ticket → Alarm** (N9): Einstellung in tickets „RMM-Alarm auflösen, wenn das Ticket gelöst
+  oder geschlossen wird“ (`resolveSourceOnClose`, Vorgabe aus). An: tickets schickt die noch nicht
+  erholten doku-Alarme an `POST /api/internal/rmm/alert-ticket-closed` (Geheimnis
+  `TICKETS_ALERTS_SECRET`, vor der App-eigenen Sperre, ohne Geheimnis 404; `lib/alert-tickets.js
+  ticketClosedRouter`). doku löst normale Alarme auf (`resolved_by = "Ticket T-… (<wer>)"`, Audit),
+  Sonderalarme bleiben offen und kommen als „übersprungen“ zurück; beides als interne Notiz im Ticket.
+- **Sonderalarme** (N10, `lib/alert-kinds.js`: `incident`, `patch-gate`, `site`): in der Arbeitsliste
+  nicht von Hand auflösbar (Einzeln 409 `special-alert` mit Hinweis, Sammelaktion zählt sie als
+  `special`); die Zeile zeigt statt „Auflösen“ die Folgeaktion (Vorfall öffnen, Zurückgehaltene
+  Updates) bzw. den Hinweis. Bestätigen und Unterdrücken bleiben. Standort-Alarme haben die stabile
+  externe ID `site:<Kunde>:<Standort>` — ein wieder geöffneter Standort-Alarm landet im offenen Ticket.
+- **Kunden-Monatsbericht ohne interne Alarme** (N11): `rmm-monthly-report-routes.js alertStats`
+  schließt `incident`, `patch-gate` und `site` aus Summen und Tabelle aus.
 
 ## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
 

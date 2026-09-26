@@ -36,7 +36,12 @@ async function refusal(db, agent, type, { source = "manual", powerOverride = fal
   const def = commandState.commandDef(type);
   if (!def) return "Unbekannter Befehlstyp.";
   if (!agent) return "Agent nicht gefunden.";
-  if (agent.status !== "active") return `Agent ist ${agent.status}.`;
+  // Vorfall-Befehle auch an Agenten in Sicherheits-Quarantäne (Re-Audit R1, N13) — nie an einen,
+  // der auf Freigabe wartet. Zugestellt wird dort nur source 'incident' (agent-api.js).
+  const incidentOk = source === commandGuard.INCIDENT_SOURCE && commandGuard.incidentReachable(agent);
+  if (agent.status !== "active" && !incidentOk) {
+    return agent.status === "quarantined" && agent.approval_pending_at ? "Agent wartet auf Freigabe." : `Agent ist ${agent.status}.`;
+  }
   if (!agent.service_mode && type !== "RUN_INVENTORY" && type !== "RUN_METRICS") return "Agent läuft nicht als Dienst.";
   if (def.minAgent && commandState.compareVersions(agent.agent_version || "0.0.0", def.minAgent) < 0) {
     return `Agent ${agent.agent_version || "?"} ist zu alt (nötig ${def.minAgent}).`;

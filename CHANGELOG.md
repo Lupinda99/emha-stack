@@ -9,6 +9,14 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
+  `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
+  Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
+  24 h, 0 = aus, im Vorfall-Dialog einstellbar); die Rücknahme entfernt sie mit.
+- **Rückkanal Ticket → Alarm** (Re-Audit R1, N9): Einstellung in tickets „RMM-Alarm auflösen, wenn
+  das Ticket gelöst oder geschlossen wird“ (Vorgabe aus) über den neuen internen Endpunkt
+  `POST /api/internal/rmm/alert-ticket-closed` in doku (Geheimnis `TICKETS_ALERTS_SECRET`);
+  Ergebnis als interne Notiz im Ticket.
 - **Steuerfall je Kunde** (Re-Audit R2, Paket R-C1, customers Migration 14): Karte „Abrechnung“
   im Kundenstamm mit **Inland** (19 %/7 % nach Vertrag), **EU-Ausland, Reverse Charge** (nur mit
   USt-ID eines anderen EU-Staats) und **Drittland**. Der Abrechnungslauf setzt dann 0 % mit
@@ -335,6 +343,17 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
+  keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
+  noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
+  mit `rmm.terminal.powershell`, `scriptsEnabled` + `terminalEnabled` und ohne Notaus „Skripte“,
+  Dateien nur mit `rmm.files.write` und `filesAccess = full`. Notaus, Quarantäne und Sperren
+  entziehen laufende Rechte (Bildschirm wird bei „alles“ getrennt). Gesperrte Modi grau mit Grund.
+- **Vorfall-Befehle auch an Agenten in Quarantäne** (Re-Audit R1, N13): Isolieren und Beweise gehen,
+  ohne die Quarantäne aufzuheben; nie an Agenten, die auf Freigabe warten.
+- **Sonderalarme** (Vorfall, Gesundheits-Tor, Standort offline) lassen sich in der Arbeitsliste nicht
+  mehr von Hand auflösen; die Zeile zeigt die Folgeaktion (Re-Audit R1, N10). Von Hand aufgelöste
+  Alarme und der Vorfall-Abschluss melden sich mit Notiz im Ticket (N9).
 - **Portal-Freigaben mit festgeschriebener Fassung und eigenem Recht** (Re-Audit R3, Paket
   kre-nachzug): **know** zeigt im Kundenportal nur noch die beim Freigeben festgeschriebene Fassung
   einer Anleitung; Bearbeiten und Versionen wiederherstellen ändern sie nicht, „Änderungen seit der
@@ -670,6 +689,28 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **Totmannschalter (Review)**: Wächter jetzt als `-EncodedCommand` in der geplanten Aufgabe statt als
+  Datei, Zustand im geschützten Profil von SYSTEM mit eigener ACL und Prüfung von Eigentümer, Rechten
+  und Werten (vorher konnte ein Benutzer unter ProgramData Dateien unterschieben, die SYSTEM
+  ausführt). Aufgehoben wird nur nach Fehlschlägen im laufenden Betrieb (keine Wanduhr): ein Gerät,
+  das Tage aus war, bleibt nach dem Start isoliert. Der Stand wird vor Ort geprüft (Knopf und
+  automatisch nach Stille) und im Vorfall nachgeführt. Bibliotheksskripte v3.
+- **Fernsteuerung (Review)**: laufende Rechte werden auch beim Öffnen eines Vorfalls, bei verschärfter
+  Richtlinie, Massen-Quarantäne, Profil-Widerruf und Abmeldung durch den Agenten entzogen; der
+  Aufräumlauf gleicht alle 5 Minuten mit Richtlinie und Agent-Status ab. Compliance-Bericht ohne
+  interne Alarme; der Ticket-Rückkanal meldet nur, wenn der neue Status gespeichert ist.
+- **doku/RMM Vorfall**: die Automatikpause wirkte nur beim Anlegen — schon eingereihte Job-Schritte,
+  Update-Installationen eines Wartungsfensters und Massen-Neustarts gingen an das isolierte Gerät.
+  Jetzt storniert das Öffnen Wartendes, und der Zustellpfad hält Automatik zurück (Re-Audit R1, N3).
+- **doku Gerätezusammenführung** vergaß Vorfälle, Wartungsfenster, Check-Ausnahmen und Notaus je
+  Gerät (ein offener Vorfall ließ sich danach nicht mehr aufheben); zwei offene Vorfälle sind jetzt
+  ein Konflikt (Re-Audit R1, N4).
+- **Alarm → Ticket**: „Zustand seit 24 h unbekannt“ ging als Erholung an tickets und konnte das
+  Ticket automatisch lösen, obwohl das Problem weiter bestand — jetzt eigener Zustand `stale`, nur
+  Notiz (Re-Audit R1, N8; doku-Migration 047). Standort-Alarme bekommen eine stabile externe ID,
+  ein wieder geöffneter landet im offenen Ticket statt in einem zweiten (N10).
+- **RMM-Monatsbericht** zeigte interne Alarme (Vorfall, Gesundheits-Tor, Standort offline) als
+  kritische Alarme im Kunden-PDF (Re-Audit R1, N11).
 - **emergency: übernommene Alt-Freigaben** (Migration 5) gelten nicht mehr als geprüft: gekennzeichnet
   „übernommen, nicht geprüft“, nie im Kundenportal, zählen nicht als „Freigabe aktuell“; die nächste
   Freigabe zählt nicht rückwärts (nach „3.2“ kommt „4.0“) (E-R1, Migration 7).

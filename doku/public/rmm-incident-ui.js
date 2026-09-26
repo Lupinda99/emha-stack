@@ -21,9 +21,9 @@ const INC_STATUS_BADGE = {
 const INC_SOURCE_LABEL = { incident: "Vorfall", alert: "Alarm", command: "Befehl", patch: "Update" };
 
 // Ehrlich (Review M4): nach dem Isolieren gibt es keine automatische Rücknahme (erst mit Agent 2.7).
-const INC_ROLLBACK_HTML = `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Keine automatische Rücknahme.</strong>
-  Nur beim Isolieren selbst prüft das Gerät, ob der Server erreichbar bleibt. Fällt der Server später aus oder ändert sich seine Adresse, bleibt das Gerät isoliert —
-  dann das <a href="/api/rmm/incidents/rollback-script" download>Rücknahme-Skript</a> am Gerät als Administrator ausführen.</p></div>`;
+const INC_ROLLBACK_HTML = `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Rücknahme nur per Totmannschalter oder vor Ort.</strong>
+  Fällt der Server später aus oder ändert sich seine Adresse, hebt das Gerät die Isolierung erst nach der eingestellten Zeit ohne Server-Kontakt selbst auf (Vorgabe 24 Stunden) —
+  schneller geht es mit dem <a href="/api/rmm/incidents/rollback-script" download>Rücknahme-Skript</a>, am Gerät als Administrator ausgeführt.</p></div>`;
 
 function incBadge(map, key) {
   const [kind, text] = map[key] || ["info", key || "–"];
@@ -80,6 +80,10 @@ async function openIncidentDialog(deviceId, deviceName, p) {
         <div class="field"><label for="inc-hosts">Hostnamen oder IPv4, durch Komma getrennt</label><input id="inc-hosts" maxlength="500" placeholder="proxy.firma.local">
           <span class="hint">Nur nötig, wenn das Gerät den RMM-Server über einen Proxy erreicht. Ist der Server gleich nach dem Isolieren nicht erreichbar, nimmt das Skript die Isolierung sofort zurück.</span></div>
       </details>
+      <details class="fold"><summary>Totmannschalter (automatische Rücknahme)</summary>
+        <div class="field"><label for="inc-deadman">Isolierung selbst aufheben nach … Stunden ohne Server-Kontakt</label><input id="inc-deadman" type="number" min="0" max="168" step="1" value="24" inputmode="numeric">
+          <span class="hint">Eine geplante Aufgabe auf dem Gerät prüft alle 15 Minuten, ob der RMM-Server erreichbar ist. Ist er so lange nicht erreichbar (Serverausfall, neue Adresse), hebt sie die Isolierung auf — das Gerät bleibt nie dauerhaft ausgesperrt. 0 schaltet den Schalter ab.</span></div>
+      </details>
       ${p.handbook ? `<p class="muted" style="margin:0;">Notfallhandbuch des Kunden: <a href="${escapeHtml(p.handbook)}" target="_blank" rel="noopener">öffnen</a></p>` : ""}
       <div class="field"><label for="inc-confirm">Zur Bestätigung den Gerätenamen eintippen: <strong>${escapeHtml(deviceName)}</strong></label><input id="inc-confirm" autocomplete="off" required></div>
       <p class="field-error" id="inc-error" role="alert" hidden></p>
@@ -97,6 +101,7 @@ async function openIncidentDialog(deviceId, deviceName, p) {
       isolate: form.querySelector("#inc-isolate").checked, stopShares: form.querySelector("#inc-shares").checked,
       snapshot: form.querySelector("#inc-snapshot").checked, ticket: form.querySelector("#inc-ticket").checked,
       extraHosts: form.querySelector("#inc-hosts").value.trim(),
+      deadmanHours: form.querySelector("#inc-deadman").value.trim(),
     };
   });
   if (!answer) return null;
@@ -180,11 +185,13 @@ async function renderRmmIncident(id) {
         <p>${escapeHtml(inc.kindLabel)} bei ${escapeHtml(inc.customer_name)}, geöffnet ${escapeHtml(wlDateTime(inc.opened_at))} von ${escapeHtml(inc.opened_by)}. ${open ? rmmStatusBadge("danger", "offen") : rmmStatusBadge("ok", `abgeschlossen ${wlDateTime(inc.closed_at)}`)}</p></div>
       <div class="cluster">
         ${may && isolated && inc.isolation !== "release-requested" ? `<button type="button" class="btn btn-secondary" data-inc="release">Isolierung aufheben …</button>` : ""}
+        ${may && inc.isolation === "isolated" ? `<button type="button" class="btn btn-ghost" data-inc="verify">Stand vor Ort prüfen</button>` : ""}
         ${may && !isolated ? `<button type="button" class="btn btn-danger" data-inc="isolate">Isolieren …</button>` : ""}
         <button type="button" class="btn btn-ghost" data-inc="refresh">Aktualisieren</button>
       </div>
     </div>
     ${isolated && may ? INC_ROLLBACK_HTML : ""}
+    ${inc.isolation === "isolated" && open ? `<p class="hint" style="margin:var(--space-2) 0 0;"><span aria-hidden="true">!</span> „isoliert“ ist der zuletzt gemeldete Stand. Hat der Totmannschalter die Isolierung inzwischen selbst aufgehoben, erfährt doku das erst mit „Stand vor Ort prüfen“ (liest den Zustand am Gerät, ändert nichts).</p>` : ""}
     <div class="device-file-grid">
       <section class="card" data-fold="vorfall-ueberblick">
         <h2>Überblick</h2>
@@ -237,6 +244,7 @@ async function renderRmmIncident(id) {
   view.querySelectorAll("[data-inc]").forEach((b) => b.addEventListener("click", async () => {
     const act = b.dataset.inc;
     if (act === "refresh") return reload();
+    if (act === "verify") return post("verify", {});
     if (act === "isolate") {
       if (await stackDialog.confirm(`${inc.device_name} jetzt vom Netz trennen? Erreichbar bleiben nur der RMM-Server und die Fernsteuerung.`, { title: "Isolieren", confirmLabel: "Isolieren" })) await post("isolate", {});
     } else if (act === "release") {

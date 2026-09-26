@@ -3,7 +3,7 @@
 const policies = require("./policies");
 const policyStore = require("./policy-store");
 
-function register(app, { pool, requirePermission, logAudit, currentUser }) {
+function register(app, { pool, requirePermission, logAudit, currentUser, onPolicyChanged = null }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
 
   // Katalog für die Oberfläche: Einstellungen mit Typ, Grenzen, Standard, Gruppen.
@@ -118,6 +118,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
         detail: changes.join("; ").slice(0, 2000), actor: currentUser(req),
       });
     }
+    // Verschärfte Richtlinie entzieht laufende Fernsteuerungs-Rechte (remote-routes.js revokeByPolicy).
+    if (changes.length && onPolicyChanged) onPolicyChanged(currentUser(req));
     res.json({ ok: true, changed: changes.length });
   });
 

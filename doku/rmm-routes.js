@@ -17,6 +17,8 @@ const agentRecovery = require("./lib/agent-recovery");
 const { ensureLibraryVersion } = require("./lib/library-adopt");
 const enrollGuard = require("./lib/enroll-guard");
 const remoteRoutes = require("./remote-routes");
+const alertKinds = require("./lib/alert-kinds");
+const alertTickets = require("./lib/alert-tickets");
 
 const ALERT_TRANSITIONS = {
   ack:      { from: ["open"], to: "acknowledged" },
@@ -99,6 +101,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const { rows } = await pool.query(
       `SELECT al.*, COALESCE(c.name, '') AS customer_name, COALESCE(ck.type, '') AS check_type,
               (gd.id IS NOT NULL AND ${maintenance.DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance,
+              CASE WHEN al.kind = 'incident' THEN (SELECT i.id FROM rmm_incidents i WHERE i.alert_id = al.id LIMIT 1) END AS incident_id,
               count(*) OVER ()::int AS total_count
          FROM rmm_alerts al LEFT JOIN customers c ON c.id = al.customer_id
          LEFT JOIN rmm_checks ck ON ck.id = al.check_id
@@ -131,11 +134,21 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     return { seconds: hours * 3600, label: `für ${hours} h` };
   }
 
+  // Re-Audit R1 (N9, N10): Sonderalarme (Vorfall, Gesundheits-Tor, Standort offline) lassen sich
+  // nicht von Hand auflösen — sie schließen mit ihrem Zustand (lib/alert-kinds.js); sie zählen als
+  // übersprungen (special). Von Hand aufgelöste Alarme mit Ticket melden das an tickets (interne
+  // Notiz „von Hand aufgelöst von …"; lösen nur nach der Einstellung „automatisch lösen").
   async function transitionAlerts(ids, action, body, actor) {
     const t = ALERT_TRANSITIONS[action];
     const sup = t.to === "suppressed" ? suppressInterval(body) : { seconds: 0, label: "" };
     if (sup.error) return { error: sup.error };
     const note = body && typeof body.note === "string" ? body.note.trim().slice(0, 1000) : null;
+    let special = [];
+    if (t.to === "resolved") {
+      special = (await pool.query(`SELECT id, kind FROM rmm_alerts WHERE id = ANY($1::int[]) AND kind = ANY($2::text[])`, [ids, alertKinds.SPECIAL_KINDS])).rows;
+      if (special.length) ids = ids.filter((id) => !special.some((s) => s.id === id));
+      if (!ids.length) return { rows: [], special };
+    }
     const { rows } = await pool.query(
       `UPDATE rmm_alerts SET status = $2,
               acknowledged_at = CASE WHEN $2 = 'acknowledged' THEN now() ELSE acknowledged_at END,
@@ -154,7 +167,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         deviceId: a.general_device_id || undefined, actor,
         detail: `${a.title} (Alarm #${a.id})${t.to === "suppressed" ? ` ${sup.label}` : ""}${note ? ` — Notiz: ${note.slice(0, 200)}` : ""}` });
     }
-    return { rows };
+    if (t.to === "resolved") {
+      const events = rows.filter((a) => a.ticket_url).map((a) => ({
+        alertId: a.id, state: "resolved", note: `Von Hand aufgelöst von ${actor}${note ? `: ${note.slice(0, 300)}` : ""}`,
+      }));
+      if (events.length) await alertTickets.flush(pool, events, { logAudit }).catch((err) => console.error("Alarm-Ticket (von Hand aufgelöst):", err.message));
+    }
+    return { rows, special };
   }
 
   // Sammelaktion (R4): höchstens 500 Alarme je Aufruf.
@@ -167,7 +186,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (ids.length > 500) return res.status(400).json({ error: "Höchstens 500 Alarme auf einmal." });
     const out = await transitionAlerts(ids, action, req.body, currentUser(req));
     if (out.error) return res.status(400).json({ error: out.error });
-    res.json({ updated: out.rows.length, skipped: ids.length - out.rows.length, ids: out.rows.map((a) => a.id) });
+    res.json({ updated: out.rows.length, skipped: ids.length - out.rows.length, ids: out.rows.map((a) => a.id), special: out.special.length });
   });
 
   // Notiz und Zuständiger je Alarm (R4). Leerer Text löscht.
@@ -235,6 +254,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (!id) return res.status(404).json({ error: "Alarm nicht gefunden." });
     const out = await transitionAlerts([id], req.params.action, req.body, currentUser(req));
     if (out.error) return res.status(400).json({ error: out.error });
+    if (out.special.length) return res.status(409).json({ error: alertKinds.resolveRefusal(out.special[0]), code: "special-alert" });
     if (out.rows.length === 0) return res.status(409).json({ error: "Dieser Übergang ist im aktuellen Zustand nicht möglich." });
     res.json(out.rows[0]);
   });

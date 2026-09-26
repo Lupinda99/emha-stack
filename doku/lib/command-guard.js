@@ -11,7 +11,8 @@
 //                       Neue Automatik-Befehle werden gar nicht erst angelegt (Zeitpläne laufen
 //                       sonst weiter und erzeugen Befehle, die dann verfallen).
 // Ausgewertet im AUSLIEFERPFAD (agent-api.js): was vor dem Umlegen in der Warteschlange stand,
-// bleibt dort liegen und geht nach dem Zurücklegen weiter.
+// bleibt dort liegen und geht nach dem Zurücklegen weiter. Dasselbe gilt für einen offenen
+// Vorfall am Gerät (deliveryState, Re-Audit R1 N3): Automatik bleibt liegen, der Vorfall nicht.
 //
 // Seit Agent 2.7: CANCEL_COMMAND beendet den Prozessbaum eines laufenden Befehls (ALWAYS_DELIVER).
 //
@@ -81,12 +82,30 @@ async function haltState(db, agent) {
   return { all: !on("agent_commands"), scripts: !on("automation_commands") };
 }
 
-// Rein: darf dieser Befehl bei diesem Notaus-Stand zugestellt werden?
+// Zustell-Stand eines Agenten: Notaus-Stufen (haltState) plus offener Vorfall mit angehaltener
+// Automatik am Gerät (Re-Audit R1, N3). Vorher hielt der Vorfall die Automatik nur beim ANLEGEN
+// an (command-queue.js): schon eingereihte Job-Schritte, PATCH_INSTALL eines Wartungsfensters und
+// Massen-Neustarts mit Vorlauf gingen trotzdem an das isolierte Gerät — ein Neustart vernichtet
+// dabei flüchtige Beweise. { all, scripts, incident }.
+async function deliveryState(db, agent) {
+  const halt = await haltState(db, agent);
+  let incident = false;
+  if (agent.general_device_id) {
+    const { rows } = await db.query(
+      `SELECT 1 FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' AND automation_paused LIMIT 1`,
+      [agent.general_device_id]);
+    incident = rows.length > 0;
+  }
+  return { ...halt, incident };
+}
+
+// Rein: darf dieser Befehl bei diesem Notaus-/Vorfall-Stand zugestellt werden?
 function isDeliverable(cmd, state, now = new Date()) {
   if (cmd.not_before && new Date(cmd.not_before) > now) return false;
   if (cmd.source === INCIDENT_SOURCE) return true;
   if (state.all && !ALWAYS_DELIVER.includes(cmd.type)) return false;
   if (state.scripts && (SCRIPT_TYPES.includes(cmd.type) || AUTOMATION_SOURCES.includes(cmd.source))) return false;
+  if (state.incident && AUTOMATION_SOURCES.includes(cmd.source)) return false;
   return true;
 }
 
@@ -103,7 +122,24 @@ function deliverableSql(state, first) {
     params.push(SCRIPT_TYPES, AUTOMATION_SOURCES);
     parts.push(`(source = '${INCIDENT_SOURCE}' OR NOT (type = ANY($${first + params.length - 2}::text[]) OR source = ANY($${first + params.length - 1}::text[])))`);
   }
+  if (state.incident) {
+    params.push(AUTOMATION_SOURCES);
+    parts.push(`NOT (source = ANY($${first + params.length - 1}::text[]))`);
+  }
   return { sql: parts.join(" AND "), params };
+}
+
+// Agent in Sicherheits-Quarantäne (nicht: wartet auf Freigabe): zugestellt werden nur die Befehle
+// eines Vorfalls (Isolieren, Aufheben, Beweise; Re-Audit R1, N13). Wer einen verdächtigen Agenten
+// zuerst in Quarantäne legt, muss ihn sonst erst wieder freilassen, um ihn einzudämmen.
+function quarantineDeliverableSql() {
+  return { sql: `(not_before IS NULL OR not_before <= now()) AND source = '${INCIDENT_SOURCE}'`, params: [] };
+}
+
+// Darf dieser Agent Vorfall-Befehle bekommen? Aktiv, oder in Quarantäne, ohne auf Freigabe zu
+// warten (ein nie freigegebener Agent ist ein unbekanntes Gerät — dort wird nichts ausgeführt).
+function incidentReachable(agent) {
+  return !!agent && (agent.status === "active" || (agent.status === "quarantined" && !agent.approval_pending_at));
 }
 
 // Darf ein Agent gerade Terminal-Sitzungen bzw. Dateiübertragungen bedienen? (Review M2)
@@ -259,6 +295,6 @@ module.exports = {
   ALWAYS_DELIVER, SCRIPT_TYPES, AUTOMATION_SOURCES, INCIDENT_SOURCE, POWER_TYPES, POWER_REBOOT_MODES, POWER_SQL,
   isPowerCommand, brakeApplies, channelStop, withPowerLock, massPowerCheck,
   POWER_WINDOW_MINUTES, POWER_PER_CUSTOMER, POWER_GLOBAL, MASS_POWER_MAX, MASS_POWER_DELAY_DEFAULT, MASS_POWER_DELAY_MAX,
-  haltState, isDeliverable, deliverableSql, creationRefusal,
+  haltState, deliveryState, isDeliverable, deliverableSql, quarantineDeliverableSql, incidentReachable, creationRefusal,
   powerUsage, powerBrake, planPower, isServerAgent, businessHours,
 };

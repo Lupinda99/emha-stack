@@ -82,7 +82,7 @@ const body = (f) => fs.readFileSync(path.join(LIB, f), "utf8");
 test("Isolieren: nur mit Apply, erlaubte Server, Vorprüfung ohne Änderung, Selbsttest mit Rücknahme", () => {
   const e = library.get("isolate-device");
   assert.ok(e && e.changesSystem, "isolate-device fehlt oder ist nicht als ändernd markiert");
-  assert.deepEqual(e.parameters.map((p) => p.name).sort(), ["AllowHosts", "Apply", "StopShares", "TestPort"]);
+  assert.deepEqual(e.parameters.map((p) => p.name).sort(), ["AllowHosts", "Apply", "DeadmanHours", "StopShares", "TestPort"]);
   assert.equal(e.parameters.find((p) => p.name === "Apply").default, false);
   const s = body("isolate-device.ps1");
   assert.match(s, /if \(-not \$Apply\)/, "ohne Apply nur prüfen");
@@ -137,6 +137,122 @@ test("Notaus: Vorfall-Befehle sind die Ausnahme (wie PROCESS_KILL), Automatik-Li
     assert.equal(g.isDeliverable({ type: "RUN_SCRIPT", source: "manual" }, state), false);
   }
   assert.match(g.deliverableSql({ all: true, scripts: true }, 3).sql, /source = 'incident'/);
+});
+
+// --- Re-Audit R1 (S3) ---------------------------------------------------------------------------
+
+test("Totmannschalter: Vorgabe 24 h, 0 = aus, höchstens 168 h; validateOpen reicht ihn durch", () => {
+  assert.deepEqual(incidents.deadmanHours(undefined), { value: 24 });
+  assert.deepEqual(incidents.deadmanHours(""), { value: 24 });
+  assert.deepEqual(incidents.deadmanHours("0"), { value: 0 });
+  assert.deepEqual(incidents.deadmanHours(168), { value: 168 });
+  for (const bad of [169, -1, 1.5, "x", "12h"]) assert.match(incidents.deadmanHours(bad).error, /0 \(aus\) bis 168/, String(bad));
+  assert.equal(incidents.validateOpen({ confirmName: "a" }, "A").value.deadmanHours, 24);
+  assert.equal(incidents.validateOpen({ confirmName: "a", deadmanHours: 0 }, "A").value.deadmanHours, 0);
+  assert.match(incidents.validateOpen({ confirmName: "a", deadmanHours: 500 }, "A").error, /Totmannschalter/);
+  // Exit 1 beim Isolieren = isoliert, nur der Schalter fehlt.
+  assert.equal(incidents.isolationAfter("isolate", "warning"), "isolated");
+});
+
+test("Totmannschalter im Skript: nach dem Selbsttest, geplante Aufgabe als SYSTEM, Rücknahme wie unisolate, räumt sich weg", () => {
+  const s = body("isolate-device.ps1");
+  const u = body("unisolate-device.ps1");
+  const task = (x) => (x.match(/\$DeadmanTask = '([^']+)'/) || [])[1];
+  assert.equal(task(s), "emha-Isolierung-Totmann");
+  assert.equal(task(u), task(s), "Rücknahme-Skript kennt dieselbe Aufgabe");
+  const e = library.get("isolate-device");
+  assert.equal(e.parameters.find((p) => p.name === "DeadmanHours").default, 24);
+  // Eingerichtet wird erst nach dem Selbsttest (Schritt 6) — nie auf einem Gerät, das gar nicht isoliert ist.
+  assert.ok(s.indexOf("# --- 6. Selbsttest") < s.indexOf("try { Register-Deadman"), "Register nach dem Selbsttest");
+  assert.match(s, /-UserId 'SYSTEM'/);
+  assert.match(s, /-RepetitionInterval \(New-TimeSpan -Minutes 15\)/);
+  assert.match(s, /New-ScheduledTaskTrigger -AtStartup/);
+  assert.match(s, /if \(\$DeadmanHoursNumber -gt 0\)[\s\S]*else \{\s*Remove-Deadman/, "0 schaltet ab und entfernt eine alte Aufgabe");
+  assert.match(s, /exit \$\(if \(\$deadmanFail\) \{ 1 \} else \{ 0 \}\)/, "scheitert nur der Schalter: Warnung, isoliert bleibt isoliert");
+  const undo = s.slice(s.indexOf("function Undo-Isolation"), s.indexOf("\n$state = $null"));
+  assert.match(undo, /Remove-Deadman/, "jede Rücknahme entfernt auch den Schalter");
+  // Wächter (Review H1/H2): steht als -EncodedCommand in der Aufgabe, keine Datei; zählt nur
+  // Fehlschläge im laufenden Betrieb (TickCount, Start-Kennung), keine Wanduhr.
+  const w = s.slice(s.indexOf("$DeadmanScript = @'"), s.indexOf("'@", s.indexOf("$DeadmanScript = @'")));
+  assert.match(s, /-EncodedCommand \$encoded/);
+  assert.match(s, /\[Text\.Encoding\]::Unicode\.GetBytes\(\$DeadmanScript\)/);
+  assert.doesNotMatch(s, /deadman\.ps1|last-contact/, "keine Wächter-Datei, kein Zeitstempel des letzten Kontakts");
+  assert.doesNotMatch(s, /$env:ProgramData/, "Zustand nicht mehr unter ProgramData (dort darf jeder Benutzer anlegen)");
+  assert.match(s, /System32\\config\\systemprofile\\AppData\\Local\\emha\\isolation/);
+  assert.match(s, /SetAccessRuleProtection\(\$true, \$false\)/, "Vererbung aus");
+  assert.match(s, /'S-1-5-18', 'S-1-5-32-544'/, "nur SYSTEM und Administratoren");
+  assert.match(s, /Rename-Item -LiteralPath \$Path/, "fremden Ordner beiseiteschieben statt rekursiv löschen");
+  assert.ok(s.indexOf("Initialize-SecureDir $StateDir") < s.indexOf("Set-Content -Path $StateFile"), "erst absichern, dann schreiben");
+  assert.match(w, /Test-SecureDir \$Dir/, "Wächter prüft den Ordner vor jeder Verwendung");
+  assert.match(w, /\[Environment\]::TickCount/);
+  assert.match(w, /LastBootUpTime/);
+  assert.match(w, /if \(\$gap\) \{ & \$save; exit 0 \}/, "Start, Aufwachen, Zeitsprung zählen nicht");
+  assert.match(w, /if \(\$tick -lt \$Settle \* 60000\) \{ exit 0 \}/, "nach dem Start erst Netz abwarten");
+  assert.match(w, /\$limit = \[int\]\[math\]::Ceiling\(\$hours \* 60 \/ \$Every\)/);
+  assert.doesNotMatch(w, /isolatedAt|Get-Date\)\s*-/, "keine Wanduhr-Differenz");
+  assert.match(w, /Get-NetFirewallRule -Group 'emha-Isolierung'/, "dieselbe Regelgruppe");
+  assert.match(w, /emha-isolation BEGIN/);
+  assert.match(w, /@\('Domain', 'Private', 'Public'\) -contains/, "nur bekannte Profile");
+  assert.match(w, /@\('Automatic', 'Manual', 'Disabled'\) -contains/, "nur bekannte Starttypen");
+  assert.match(w, /\$deps -contains \[string\]\$d/, "nur echte abhängige Dienste");
+  assert.match(w, /deadman-released\.json/, "Marker für die spätere Meldung an den Server");
+  assert.match(w, /Stop-Task/);
+  assert.doesNotMatch(w, /Invoke-WebRequest|Invoke-RestMethod/, "der Wächter spricht nicht mit dem Server, er prüft nur die Erreichbarkeit");
+  assert.equal((s.match(/'@/g) || []).length, 1, "genau ein Here-String");
+  // Kodiert passt der Wächter in eine Befehlszeile (Grenze 32767 Zeichen).
+  const wbody = w.replace("$DeadmanScript = @'\n", "").replace("$DeadmanScript = @'\r\n", "");
+  assert.ok(Buffer.from(wbody, "utf16le").toString("base64").length < 30000);
+  // Rücknahme-Skript: entfernt die Aufgabe, nutzt den geschützten Ordner, Altbestand nur eingeschränkt,
+  // meldet eine Rücknahme durch den Totmannschalter.
+  assert.match(u, /Get-ScheduledTask -TaskName \$DeadmanTask -ErrorAction SilentlyContinue \| Unregister-ScheduledTask/);
+  // Review: eigener Aufgabenordner, vorher entfernen, danach Konto/Rechtestufe/Aktion prüfen.
+  assert.match(s, /\$DeadmanTaskPath = '\\emha\\'/);
+  assert.match(s, /-TaskPath \$DeadmanTaskPath/);
+  assert.ok(s.indexOf("Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop") < s.indexOf("Register-ScheduledTask -TaskName"), "erst entfernen, dann anlegen");
+  assert.match(s, /\(Get-Sid \$t\.Principal\.UserId\) -ne 'S-1-5-18'/);
+  assert.match(s, /RunLevel -ne 'Highest'/);
+  assert.match(s, /Arguments -ne \$arguments/);
+  assert.match(s, /throw "Aufgabe verworfen: \$why"/);
+  assert.match(s, /OHNE Totmannschalter/);
+  assert.match(w, /if \(\$sinceCount -lt \$MinCountMinutes \* 60000\) \{ & \$save; exit 0 \}/, "Mindestabstand 10 min zwischen gezählten Fehlschlägen");
+  assert.match(w, /\$MinCountMinutes = 10/);
+  assert.match(u, /Read-ValidState \$LegacyDir \$false/);
+  assert.match(u, /profilesOk = if \(\$Trusted\)/, "aus dem alten Ordner keine Firewall-Profile abschalten");
+  assert.match(u, /der Totmannschalter hat die Isolierung am/);
+  assert.doesNotMatch(u, /-Recurse/);
+  assert.equal(library.get("isolate-device").version, 3);
+  assert.equal(library.get("unisolate-device").version, 3);
+  // Server: Prüfen ohne Apply führt den Stand nach.
+  assert.equal(incidents.isolationAfter("verify", "warning", "ERGEBNIS: Geraet ist nicht isoliert - der Totmannschalter hat die Isolierung am x aufgehoben"), "released");
+  assert.equal(incidents.isolationAfter("verify", "success", "ERGEBNIS: Geraet ist isoliert - mit Apply wird die Isolierung aufgehoben"), "isolated");
+  assert.equal(incidents.isolationAfter("verify", "failed", "ERGEBNIS: Fehler"), null);
+});
+
+test("N3: offener Vorfall hält Automatik im Zustellpfad zurück — Werkzeuge und Vorfall-Befehle nicht", () => {
+  const g = require("./lib/command-guard");
+  const inc = { all: false, scripts: false, incident: true };
+  for (const source of g.AUTOMATION_SOURCES) assert.equal(g.isDeliverable({ type: "RUN_INVENTORY", source }, inc), false, source);
+  assert.equal(g.isDeliverable({ type: "REBOOT", source: "job", not_before: null }, inc), false, "Massen-Neustart (Job) wartet");
+  assert.equal(g.isDeliverable({ type: "PATCH_INSTALL", source: "patch" }, inc), false);
+  assert.equal(g.isDeliverable({ type: "PROCESS_LIST", source: "manual" }, inc), true);
+  assert.equal(g.isDeliverable({ type: "RUN_SCRIPT", source: "incident" }, inc), true);
+  const sql = g.deliverableSql(inc, 3);
+  assert.deepEqual(sql.params, [g.AUTOMATION_SOURCES]);
+  assert.match(sql.sql, /NOT \(source = ANY\(\$3::text\[\]\)\)/);
+  const both = g.deliverableSql({ all: true, scripts: true, incident: true }, 3);
+  assert.equal(both.params.length, 4);
+  assert.match(both.sql, /\$6::text\[\]/, "Platzhalter laufen weiter");
+});
+
+test("N13: Vorfall-Befehle an Agenten in Sicherheits-Quarantäne, nie an einen, der auf Freigabe wartet", () => {
+  const g = require("./lib/command-guard");
+  assert.equal(g.incidentReachable({ status: "active" }), true);
+  assert.equal(g.incidentReachable({ status: "quarantined" }), true);
+  assert.equal(g.incidentReachable({ status: "quarantined", approval_pending_at: "2026-09-26T10:00:00Z" }), false);
+  assert.equal(g.incidentReachable({ status: "revoked" }), false);
+  assert.equal(g.incidentReachable(null), false);
+  assert.match(g.quarantineDeliverableSql().sql, /source = 'incident'/);
+  assert.deepEqual(g.quarantineDeliverableSql().params, []);
 });
 
 test("Isolieren prüft nach dem Setzen, ob die Sperre wirkt, und nimmt sonst zurück", () => {

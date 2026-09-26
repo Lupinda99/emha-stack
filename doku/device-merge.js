@@ -13,8 +13,11 @@
 // Jetzt: EINE Transaktion (der Aufrufer öffnet sie, siehe mergeDevicesTx), alles wird umgehängt,
 // die alten Zeilen gehen in den Papierkorb (trash.moveToTrash, 30 Tage wiederherstellbar) und
 // device_key_aliases (Migration 034) leitet g<alt> auf g<neu> weiter. Was sich nicht sauber
-// zusammenführen lässt (zwei Geräte mit je eigenem RMM-Agenten, eigener Geräte-Richtlinie oder
-// eigenem SNMP-Ziel), ist ein 409 VOR dem ersten Schreibschritt — kein stilles Wegwerfen.
+// zusammenführen lässt (zwei Geräte mit je eigenem RMM-Agenten, eigener Geräte-Richtlinie,
+// eigenem SNMP-Ziel oder je einem offenen Vorfall), ist ein 409 VOR dem ersten Schreibschritt —
+// kein stilles Wegwerfen. Seit Re-Audit R1 (N4) wandern auch Vorfälle, Wartungsfenster,
+// Check-Ausnahmen und Feature Flags je Gerät (Notaus) mit. Fernsteuerungs-Rechte
+// (rmm_remote_grants) hängen am Agenten und wandern mit ihm.
 "use strict";
 
 const deviceMatch = require("./device-match");
@@ -34,6 +37,14 @@ const MOVABLE = [
   { table: "rmm_device_metrics_daily", unique: ["day"] },
   { table: "rmm_sync_suggestions", unique: ["field_name"], where: "status = 'pending'" },
   { table: "rmm_sync_field_rules", unique: ["customer_id", "field_name"] },
+  // Re-Audit R1 (N4): Wartungsfenster, Check-Ausnahmen und Vorfälle verschwanden vorher mit dem
+  // entfernten Gerät (CASCADE beim Löschen aus dem Papierkorb bzw. general_device_id → NULL beim
+  // Vorfall): ein offener Vorfall ließ sich danach nicht mehr aufheben, die Automatikpause fiel weg.
+  // Ausnahme je Check: hat der Behalter schon eine, gewinnt seine. Vorfälle: zwei OFFENE sind ein
+  // Konflikt (EXCLUSIVE), abgeschlossene wandern alle mit.
+  { table: "rmm_maintenance", unique: null },
+  { table: "rmm_check_overrides", unique: ["check_id"] },
+  { table: "rmm_incidents", unique: null },
 ];
 
 // Genau-eins-Tabellen: zwei beteiligte Geräte mit je einem Eintrag lassen sich nicht zusammenführen,
@@ -43,7 +54,29 @@ const EXCLUSIVE = [
   { key: "agents", label: "einen verbundenen RMM-Agenten" },
   { key: "policies", label: "eine eigene Geräte-Richtlinie" },
   { key: "snmpTargets", label: "ein eigenes SNMP-Ziel" },
+  { key: "openIncidents", label: "einen offenen Vorfall" },
 ];
+
+// Feature Flags je Gerät (Notaus, Freischaltungen; rmm_feature_flags scope 'device', ohne
+// Fremdschlüssel — sie verwaisten vorher still). Hat nur das entfernte Gerät eine Zeile, wandert
+// sie; haben beide eine, gilt die strengere (AUS gewinnt): ein Notaus auf einem der beiden Geräte
+// darf durch das Zusammenführen nie verschwinden.
+async function moveDeviceFlags(client, keepId, loserIds) {
+  for (const loserId of loserIds) {
+    await client.query(
+      `UPDATE rmm_feature_flags l SET scope_id = $1
+        WHERE l.scope = 'device' AND l.scope_id = $2
+          AND NOT EXISTS (SELECT 1 FROM rmm_feature_flags k WHERE k.scope = 'device' AND k.scope_id = $1 AND k.flag = l.flag)`,
+      [keepId, loserId]);
+  }
+  // Was noch an den entfernten Geräten hängt, hat ein Gegenstück am Behalter: AUS gewinnt.
+  await client.query(
+    `UPDATE rmm_feature_flags k SET enabled = false, updated_at = now()
+      WHERE k.scope = 'device' AND k.scope_id = $1 AND k.enabled
+        AND EXISTS (SELECT 1 FROM rmm_feature_flags l WHERE l.scope = 'device' AND l.scope_id = ANY($2::int[]) AND l.flag = k.flag AND NOT l.enabled)`,
+    [keepId, loserIds]);
+  await client.query(`DELETE FROM rmm_feature_flags WHERE scope = 'device' AND scope_id = ANY($1::int[])`, [loserIds]);
+}
 
 // Je beteiligtem Gerät: was hängt daran? Für die Vorschau (Oberfläche) und für die Konfliktprüfung.
 async function attachedCounts(db, ids) {
@@ -52,7 +85,7 @@ async function attachedCounts(db, ids) {
     const { rows } = await db.query(sql, [intIds]);
     return new Map(rows.map((r) => [Number(r.id), Number(r.n)]));
   };
-  const [relations, documentLinks, attachments, tags, deviceRelations, users, agents, policies, snmp] = await Promise.all([
+  const [relations, documentLinks, attachments, tags, deviceRelations, users, agents, policies, snmp, incidents, openIncidents, maintenance, overrides] = await Promise.all([
     q(`SELECT x.id, count(*) AS n FROM unnest($1::int[]) AS x(id) JOIN relations r
           ON (r.a_type = 'general_device' AND r.a_id = x.id) OR (r.b_type = 'general_device' AND r.b_id = x.id) GROUP BY x.id`),
     q(`SELECT entity_id AS id, count(*) AS n FROM document_links WHERE entity_type = 'general_device' AND entity_id = ANY($1::int[]) GROUP BY entity_id`),
@@ -64,6 +97,10 @@ async function attachedCounts(db, ids) {
     q(`SELECT general_device_id AS id, count(*) AS n FROM rmm_agents WHERE general_device_id = ANY($1::int[]) AND revoked_at IS NULL GROUP BY general_device_id`),
     q(`SELECT general_device_id AS id, count(*) AS n FROM rmm_policies WHERE scope = 'device' AND general_device_id = ANY($1::int[]) GROUP BY general_device_id`),
     q(`SELECT general_device_id AS id, count(*) AS n FROM rmm_snmp_targets WHERE general_device_id = ANY($1::int[]) GROUP BY general_device_id`),
+    q(`SELECT general_device_id AS id, count(*) AS n FROM rmm_incidents WHERE general_device_id = ANY($1::int[]) GROUP BY general_device_id`),
+    q(`SELECT general_device_id AS id, count(*) AS n FROM rmm_incidents WHERE general_device_id = ANY($1::int[]) AND status = 'open' GROUP BY general_device_id`),
+    q(`SELECT general_device_id AS id, count(*) AS n FROM rmm_maintenance WHERE general_device_id = ANY($1::int[]) GROUP BY general_device_id`),
+    q(`SELECT general_device_id AS id, count(*) AS n FROM rmm_check_overrides WHERE general_device_id = ANY($1::int[]) GROUP BY general_device_id`),
   ]);
   const out = new Map();
   for (const id of intIds) {
@@ -77,6 +114,10 @@ async function attachedCounts(db, ids) {
       agents: agents.get(id) || 0,
       policies: policies.get(id) || 0,
       snmpTargets: snmp.get(id) || 0,
+      incidents: incidents.get(id) || 0,
+      openIncidents: openIncidents.get(id) || 0,
+      maintenance: maintenance.get(id) || 0,
+      checkOverrides: overrides.get(id) || 0,
     });
   }
   return out;
@@ -201,6 +242,7 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
   await client.query(`UPDATE rmm_agents SET link_conflict_device_id = $1 WHERE link_conflict_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await client.query(`UPDATE rmm_policies SET general_device_id = $1 WHERE scope = 'device' AND general_device_id = ANY($2::int[])`, [keepId, loserIds]);
   await client.query(`UPDATE rmm_snmp_targets SET general_device_id = $1 WHERE general_device_id = ANY($2::int[])`, [keepId, loserIds]);
+  await moveDeviceFlags(client, keepId, loserIds);
   for (const loserId of loserIds) {
     for (const m of MOVABLE) {
       if (!m.unique) {
@@ -242,7 +284,7 @@ async function mergeDevices(client, { customerId, keepId, dropIds, actor }) {
     });
   }
 
-  const moved = { relations: 0, documentLinks: 0, attachments: 0, agents: 0, policies: 0, snmpTargets: 0, linkedUsers: 0 };
+  const moved = { relations: 0, documentLinks: 0, attachments: 0, agents: 0, policies: 0, snmpTargets: 0, linkedUsers: 0, incidents: 0, maintenance: 0, checkOverrides: 0 };
   for (const id of loserIds) {
     const c = counts.get(id);
     for (const k of Object.keys(moved)) moved[k] += c[k];
@@ -276,6 +318,9 @@ function movedSummary(moved) {
   add(moved.agents, "RMM-Agent", "RMM-Agenten");
   add(moved.policies, "Geräte-Richtlinie", "Geräte-Richtlinien");
   add(moved.snmpTargets, "SNMP-Ziel", "SNMP-Ziele");
+  add(moved.incidents, "Vorfall", "Vorfälle");
+  add(moved.maintenance, "Wartungsfenster", "Wartungsfenster");
+  add(moved.checkOverrides, "Check-Ausnahme", "Check-Ausnahmen");
   return parts.join(", ");
 }
 
