@@ -12,15 +12,18 @@ const PROFILE_FIELDS = ["strasse", "plz", "ort", "telefon"];
 // A7-Audit (profile/lib/app.js:28-40): bislang wurde nur Typ und Länge geprüft — eine kaputte PLZ
 // oder Telefonnummer landete ungeprüft im vCard-QR. Nur für die Felder mit einem klaren, engen
 // Format gibt es ein Muster; Straße/Ort bleiben bewusst frei (zu viele gültige Schreibweisen).
+// Review-Nachbesserung: 5 Ziffern hätte Kolleg:innen mit österreichischer/schweizer PLZ (4-stellig)
+// ausgeschlossen -- 4-5 Ziffern deckt DE/AT/CH ab, ohne ein eigenes Länderfeld einzuführen.
+// Telefon auf 30 statt 20 Zeichen angehoben (Durchwahl-Schreibweisen wie "+49 731 123456-4567").
 const FIELD_PATTERNS = {
-  plz: /^\d{5}$/,
+  plz: /^\d{4,5}$/,
   // Grosszuegig genug fuer +49/0-Schreibweisen, Durchwahlen und Trenner, aber lehnt Buchstaben-
   // Muell und Ein-Zeichen-Eingaben ab.
-  telefon: /^\+?[\d\s()/-]{6,20}$/,
+  telefon: /^\+?[\d\s()/-]{6,30}$/,
 };
 const FIELD_PATTERN_HINTS = {
-  plz: "PLZ muss aus 5 Ziffern bestehen.",
-  telefon: "Telefonnummer sieht ungültig aus (nur Ziffern, Leerzeichen und + ( ) / - erlaubt).",
+  plz: "PLZ muss aus 4-5 Ziffern bestehen.",
+  telefon: "Telefonnummer sieht ungültig aus (nur Ziffern, Leerzeichen und + ( ) / - erlaubt, max. 30 Zeichen).",
 };
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
@@ -41,7 +44,14 @@ function currentUsername(req) {
 // (bei plz/telefon) falsch formatiertes Feld wird mit 400 zurueckgewiesen, nicht stillschweigend
 // gekuerzt oder unformatiert durchgelassen. Fehlende Felder gelten als leer und bleiben optional —
 // die Angaben sind freiwillig (siehe Hinweistext im Formular).
-function validateProfileBody(body) {
+//
+// `currentValues` (Review-Nachbesserung): der schon gespeicherte Stand, falls vorhanden. Ein Wert,
+// der unveraendert aus der DB zurueckkommt (der Nutzer hat z. B. nur die Strasse geaendert),
+// blockiert das Speichern NICHT, selbst wenn er nach dem neuen, strengeren Muster ungueltig waere
+// -- sonst kaeme niemand mit einer alten, vor dieser Pruefung gespeicherten Nummer mehr an sein
+// Profil heran, ohne sie zwangsweise zu aendern. Nur ein NEU eingegebener, ungueltiger Wert wird
+// abgelehnt.
+function validateProfileBody(body, currentValues = {}) {
   const src = body && typeof body === "object" ? body : {};
   const values = {};
   for (const field of PROFILE_FIELDS) {
@@ -50,7 +60,8 @@ function validateProfileBody(body) {
     const value = raw.trim();
     if (value.length > MAX_FIELD_LEN) return { error: `Feld ${field} darf höchstens ${MAX_FIELD_LEN} Zeichen haben.` };
     const pattern = FIELD_PATTERNS[field];
-    if (value && pattern && !pattern.test(value)) return { error: FIELD_PATTERN_HINTS[field] };
+    const unchanged = currentValues[field] !== undefined && currentValues[field] !== null && value === currentValues[field];
+    if (value && pattern && !unchanged && !pattern.test(value)) return { error: FIELD_PATTERN_HINTS[field] };
     values[field] = value;
   }
   return { values };
@@ -163,7 +174,14 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", p
   app.put("/api/profile", async (req, res) => {
     const username = currentUsername(req);
     if (!username) return res.status(401).json({ error: "Nicht angemeldet" });
-    const { error, values } = validateProfileBody(req.body);
+    // Review-Nachbesserung: der schon gespeicherte Stand geht in die Validierung, damit ein
+    // unveraendertes Altfeld (z. B. eine vor der Format-Pruefung gespeicherte PLZ) das Speichern
+    // anderer Felder nicht blockiert -- siehe validateProfileBody().
+    const { rows: currentRows } = await pool.query(
+      "SELECT strasse, plz, ort, telefon FROM user_profiles WHERE authentik_username = $1",
+      [username]
+    );
+    const { error, values } = validateProfileBody(req.body, currentRows[0] || {});
     if (error) return res.status(400).json({ error });
     await pool.query(
       `INSERT INTO user_profiles (authentik_username, strasse, plz, ort, telefon, updated_at)
