@@ -15,6 +15,8 @@
 // Richtlinie rebootPolicy "notify" oder "force_after_deadline" ist (patch-engine.js).
 const commandQueue = require("./command-queue");
 const commandState = require("./command-state");
+const commandGuard = require("./lib/command-guard");
+const rmmHold = require("./lib/rmm-hold");
 
 const LOCK = 7753;
 
@@ -141,6 +143,13 @@ async function ingestResult(db, agent, command, status, data) {
 
 function register(app, { pool, requirePermission, logAudit, currentUser }) {
   const agentById = async (id) => (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [Number(id)])).rows[0] || null;
+  rmmHold.registerAction("reboot_request", async (hold) => {
+    const agent = await agentById(hold.agent_id);
+    if (!agent || agent.status !== "active") return { error: "Agent fehlt oder ist nicht aktiv." };
+    const d = hold.detail || {};
+    const out = await create(pool, agent, { reason: d.reason || "Wartung", requestedBy: hold.requested_by, deadlineHours: d.deadlineHours ?? null, deferMinutes: d.deferMinutes || 60, logAudit });
+    return out.error ? { error: out.error } : { note: out.existing ? "offene Anfrage übernommen" : "" };
+  });
 
   app.get("/api/agents/:id/reboot-request", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
@@ -157,6 +166,18 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const defer = Number(req.body?.deferMinutes || 60);
     if (!(Number.isInteger(defer) && defer >= 15 && defer <= 1440)) return res.status(400).json({ error: "Aufschub: 15 bis 1440 Minuten." });
     const reason = String(req.body?.reason || "").trim().slice(0, 200);
+    // Bedenkzeit (lib/rmm-hold.js): eine Rückfrage an einen Server startet ihn neu, sobald niemand
+    // angemeldet ist („nobody" → nach 1 min) — wie REBOOT auf einem Server gehalten. Danach legt der
+    // Takt die Anfrage an (Aktion reboot_request unten); die Rückfragen selbst sind Automatik.
+    if (commandGuard.isServerAgent(agent) && (await rmmHold.isEnabled(pool, agent.customer_id))) {
+      if (commandState.compareVersions(agent.agent_version || "0.0.0", "2.6.0") < 0) return res.status(409).json({ error: "Agent zu alt für Neustart-Rückfragen (ab 2.6)." });
+      const { hold } = await rmmHold.createHold(pool, {
+        kind: "reboot_request", customerId: agent.customer_id, agentId: agent.id, riskClass: "reboot-request",
+        requestedBy: currentUser(req), summary: `Neustart-Rückfrage an ${agent.hostname}`,
+        detail: { hostname: agent.hostname, reason: reason || "Wartung", deadlineHours: hours, deferMinutes: defer },
+      }, { logAudit });
+      return res.status(202).json(rmmHold.heldResponse(hold));
+    }
     const out = await create(pool, agent, { reason: reason || "Wartung", requestedBy: currentUser(req), deadlineHours: hours, deferMinutes: defer, logAudit });
     if (out.error) return res.status(409).json({ error: out.error });
     res.json(out);

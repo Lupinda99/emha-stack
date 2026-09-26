@@ -274,7 +274,8 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
     const allSnapshots = await loadSnapshots(client, null);
     const demo = await demoCustomers.among(client, allSnapshots.map((s) => s.customer_id));
     const snapshots = allSnapshots.filter((s) => !demo.has(s.customer_id));
-    const checkRows = await client.query(`SELECT * FROM rmm_checks WHERE enabled`);
+    // hold_id: Check in der Bedenkzeit (lib/rmm-hold.js) — läuft erst nach Ablauf.
+    const checkRows = await client.query(`SELECT * FROM rmm_checks WHERE enabled AND hold_id IS NULL`);
     const stateRows = await client.query(`SELECT * FROM rmm_check_state`);
     // Lebende Alarme (höchstens einer je Check×Gerät, idx_alerts_live_unique) samt Behebung —
     // für Wiederöffnen, Auflösen und die Eskalation (Kap. 71) in EINER Abfrage.

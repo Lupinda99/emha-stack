@@ -12,6 +12,7 @@ const commandQueue = require("./command-queue");
 const commandGuard = require("./lib/command-guard");
 const commandBus = require("./lib/command-bus");
 const alertTickets = require("./lib/alert-tickets");
+const rmmHold = require("./lib/rmm-hold");
 
 const DECISION_LABELS = { approved: "freigegeben", declined: "abgelehnt", deferred: "zurückgestellt", pending: "wartet auf Freigabe" };
 
@@ -126,8 +127,11 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     await pool.query(
       `UPDATE rmm_device_patches SET status = 'installing', attempts = attempts + 1 WHERE agent_id = $1 AND update_id = ANY($2::text[])`,
       [agent.id, known]);
+    // Bedenkzeit (Server + Neustart): enqueue hat den Befehl gehalten und niemanden geweckt.
+    const { notice, ...body } = out;
+    if (out.held) return res.status(202).json({ ...body, count: known.length });
     commandBus.notifyAgent(agent.id);
-    res.json({ ...out, count: known.length });
+    res.json({ ...body, count: known.length });
   });
 
   // Übersicht über alle Geräte: je Update, auf wie vielen es fehlt, scheiterte, installiert wurde.
@@ -297,23 +301,51 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
       if (power.reject) return res.status(power.reject.status).json(power.reject.body);
     }
     const allowed = power ? new Set(power.agents.map((a) => a.id)) : null;
+    const go = plan.filter(({ agent, reboot }) => !commandGuard.isPowerCommand("PATCH_INSTALL", { reboot }) || allowed.has(agent.id));
+    // Bedenkzeit (lib/rmm-hold.js): mehr als 20 Geräte bei Kunden mit Bedenkzeit oder ein Neustart
+    // auf einem Server → EIN Sammelantrag (kind command_batch) für die Geräte dieser Kunden; ihre
+    // Befehle entstehen gehalten und tragen seine Nummer. Übrige Kunden laufen wie bisher.
+    const risk = await rmmHold.decideBatch(pool, {
+      steps: [{ type: "PATCH_INSTALL", params: { reboot: go.some((x) => commandGuard.isPowerCommand("PATCH_INSTALL", { reboot: x.reboot })) ? "window" : "notify" } }],
+      agents: go.map((x) => x.agent),
+    });
+    let batch = null;
+    let enabledSet = new Set();
+    const batchMinutes = rmmHold.holdMinutes();
+    if (risk) {
+      enabledSet = await rmmHold.enabledCustomers(pool, go.map((x) => x.agent.customer_id));
+      const inHold = go.filter((x) => enabledSet.has(x.agent.customer_id));
+      const customerIds = [...new Set(inHold.map((x) => x.agent.customer_id))];
+      ({ hold: batch } = await rmmHold.createHold(pool, {
+        kind: "command_batch", customerId: customerIds.length === 1 ? customerIds[0] : null, riskClass: risk.riskClass,
+        requestedBy: currentUser(req), summary: `Update ${updateId.slice(0, 8)} auf ${inHold.length} Geräten installieren`,
+        detail: { type: "PATCH_INSTALL", count: inHold.length, updateId },
+      }, { logAudit, minutes: batchMinutes }));
+    }
+    let heldCount = 0;
     for (const { agent, reboot, deadlineHours } of plan) {
       const isPower = commandGuard.isPowerCommand("PATCH_INSTALL", { reboot });
       if (isPower && !allowed.has(agent.id)) {
         skipped.push({ hostname: agent.hostname, reason: "Server/DC ausgelassen (Neustart)" });
         continue;
       }
+      const inBatch = batch && enabledSet.has(agent.customer_id);
       const out = await commandQueue.enqueue(pool, {
         agent, type: "PATCH_INSTALL", params: { updateIds: [updateId], reboot, deadlineHours },
         createdBy: currentUser(req), logAudit, auditDetail: `PATCH_INSTALL als Sammelaktion: ${updateId}${reboot === "window" ? ", mit Neustart" : ""}`,
         ...(isPower ? { notBefore: power.notBefore, powerOverride: power.override } : {}),
+        ...(inBatch ? { holdId: batch.id, batchHoldMinutes: batchMinutes } : {}),
       });
       if (out.error) { skipped.push({ hostname: agent.hostname, reason: out.error }); continue; }
       await pool.query(`UPDATE rmm_device_patches SET status = 'installing', attempts = attempts + 1 WHERE agent_id = $1 AND update_id = $2`, [agent.id, updateId]);
-      commandBus.notifyAgent(agent.id);
+      if (out.held) heldCount++; else commandBus.notifyAgent(agent.id);
       queued++;
     }
-    res.json({ queued, skipped, notPending: ids.length - agents.length, ...(power ? { notBefore: power.notBefore, skippedServers: power.skippedServers } : {}) });
+    res.status(batch ? 202 : 200).json({
+      queued, skipped, notPending: ids.length - agents.length, held: heldCount,
+      ...(power ? { notBefore: power.notBefore, skippedServers: power.skippedServers } : {}),
+      ...(batch ? rmmHold.heldResponse(batch) : {}),
+    });
   });
 
   // Freigabe setzen oder zurücknehmen (decision null). customerId null = für alle Kunden.

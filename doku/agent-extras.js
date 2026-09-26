@@ -21,7 +21,7 @@ async function probesFor(pool, customerId) {
   const hit = probeCache.get(customerId);
   if (hit && hit.at > Date.now() - 60000) return hit.value;
   const { rows } = await pool.query(
-    `SELECT type, params FROM rmm_checks WHERE enabled AND type = ANY($2::text[]) AND (customer_id IS NULL OR customer_id = $1)`,
+    `SELECT type, params FROM rmm_checks WHERE enabled AND hold_id IS NULL AND type = ANY($2::text[]) AND (customer_id IS NULL OR customer_id = $1)`,
     [customerId, checks.PROBE_TYPES]);
   const seen = new Map();
   for (const r of rows) {

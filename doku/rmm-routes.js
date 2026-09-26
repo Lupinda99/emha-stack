@@ -19,6 +19,7 @@ const enrollGuard = require("./lib/enroll-guard");
 const remoteRoutes = require("./remote-routes");
 const alertKinds = require("./lib/alert-kinds");
 const alertTickets = require("./lib/alert-tickets");
+const rmmHold = require("./lib/rmm-hold");
 
 const ALERT_TRANSITIONS = {
   ack:      { from: ["open"], to: "acknowledged" },
@@ -419,6 +420,36 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       `liefe es auf fremden Geräten. Entferne zuerst die Behebung oder wähle ein Skript, das allen Kunden gehört.`;
   }
 
+  // --- Bedenkzeit für Checks (Härtung Welle 3, lib/rmm-hold.js) ---------------------------------
+  // Prüfskripte (source 'check') und Behebungen (source 'automation') laufen ohne Menschen auf allen
+  // Geräten im Geltungsbereich — deshalb wird die ANLAGE bzw. ÄNDERUNG eines Checks gehalten, dessen
+  // Skriptversion bei einem Kunden mit Bedenkzeit noch nie erfolgreich lief (wie Jobs, jobs-routes.js).
+  // Bis zum Ablauf überspringen Check-Lauf und Agenten-Watchliste den Check (hold_id).
+  const scriptVersionsOf = (type, params, remediation) => [
+    ...(type === "script_check" && params && params.versionId ? [Number(params.versionId)] : []),
+    ...(remediation && remediation.type === "RUN_SCRIPT" && remediation.params ? [Number(remediation.params.versionId)] : []),
+  ].filter((n) => Number.isInteger(n) && n > 0);
+  async function checkRisk(customerId, versions) {
+    if (!versions.length) return null;
+    const ids = customerId ? [customerId]
+      : (await pool.query(`SELECT customer_id FROM rmm_hold_settings WHERE enabled`)).rows.map((r) => r.customer_id);
+    const enabled = [...(await rmmHold.enabledCustomers(pool, ids))];
+    if (!enabled.length) return null;
+    for (const v of versions) {
+      const known = await rmmHold.knownScriptCustomers(pool, v, enabled);
+      if (enabled.some((id) => !known.has(id))) return { riskClass: "new-script" };
+    }
+    return null;
+  }
+  // write(holdId) schreibt den Check gleich MIT hold_id — kein Moment ohne Bedenkzeit.
+  async function holdCheck(req, customerId, name, write) {
+    let result;
+    const { hold } = await rmmHold.createHold(pool, {
+      kind: "check", customerId, riskClass: "check", requestedBy: currentUser(req), summary: `Check „${name}"`,
+    }, { logAudit, attach: async (h) => { result = await write(h.id); } });
+    return { result, hold };
+  }
+
   app.post("/api/rmm/checks", async (req, res) => {
     if (!requirePermission(req, res, "rmm.checks.edit")) return;
     const c = checkBody(req);
@@ -428,16 +459,20 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (sc) return res.status(sc.status || 400).json({ error: sc.error });
     const rem = await prepareRemediation(req, c.remediation, c.customer_id);
     if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
-    const { rows } = await pool.query(
+    const risk = c.enabled ? await checkRisk(c.customer_id, scriptVersionsOf(c.type, c.params, rem.remediation)) : null;
+    const insert = async (holdId) => (await pool.query(
       `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, remediation,
-                               scope_role, scope_group_id, scope_location_id, ignore_maintenance)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+                               scope_role, scope_group_id, scope_location_id, ignore_maintenance, hold_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
       [c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled, currentUser(req),
-       rem.remediation ? JSON.stringify(rem.remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance]
-    );
+       rem.remediation ? JSON.stringify(rem.remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance, holdId]
+    )).rows[0];
+    const held = risk ? await holdCheck(req, c.customer_id, c.name, insert) : null;
+    const row = held ? held.result : await insert(null);
     invalidateWatchCache();
     await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "created", detail: `${c.type} ${JSON.stringify(c.params)}`, actor: currentUser(req) });
-    res.json(rows[0]);
+    if (held) return res.status(202).json({ ...row, ...rmmHold.heldResponse(held.hold) });
+    res.json(row);
   });
 
   app.patch("/api/rmm/checks/:id", async (req, res) => {
@@ -465,16 +500,31 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       const scopeErr = await remediationScopeError(remediation, c.customer_id);
       if (scopeErr) return res.status(400).json({ error: scopeErr });
     }
-    const { rows } = await pool.query(
+    // Bedenkzeit: nur wenn sich am Riskanten etwas ändert — neue Skriptversion (Prüfskript oder
+    // Behebung), anderer Kunde oder Wiedereinschalten. Name, Schwelle, Schweregrad halten nicht.
+    const oldVersions = scriptVersionsOf(cur.type, cur.params, cur.remediation).join(",");
+    const newVersions = scriptVersionsOf(c.type, c.params, remediation);
+    const riskyChange = c.enabled && (newVersions.join(",") !== oldVersions || (cur.customer_id ?? null) !== (c.customer_id ?? null) || !cur.enabled);
+    const risk = riskyChange ? await checkRisk(c.customer_id, newVersions) : null;
+    // Eine noch wartende Bedenkzeit gilt der alten Fassung: mit Audit abbrechen (die Zeile wird unten
+    // ohnehin neu geschrieben, samt neuer oder ohne hold_id).
+    if (cur.hold_id && (risk || riskyChange || !c.enabled)) {
+      await rmmHold.cancelHold(pool, cur.hold_id, { user: currentUser(req), reason: "durch eine neuere Änderung ersetzt", logAudit });
+    }
+    const keepHold = cur.hold_id && !(risk || riskyChange || !c.enabled) ? cur.hold_id : null;
+    const update = async (holdId) => (await pool.query(
       `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8, remediation=$9,
-              scope_role=$10, scope_group_id=$11, scope_location_id=$12, ignore_maintenance=$13 WHERE id=$1 RETURNING *`,
+              scope_role=$10, scope_group_id=$11, scope_location_id=$12, ignore_maintenance=$13, hold_id=$14 WHERE id=$1 RETURNING *`,
       [cur.id, c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled,
-       remediation ? JSON.stringify(remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance]
-    );
+       remediation ? JSON.stringify(remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id, c.ignore_maintenance, holdId]
+    )).rows;
+    const held = risk ? await holdCheck(req, c.customer_id, c.name, update) : null;
+    const rows = held ? held.result : await update(keepHold);
     // Neue Check-Art: eigene Schwellen je Gerät gehörten zur alten Art und passen nicht mehr.
     if (cur.type !== c.type) await pool.query(`DELETE FROM rmm_check_overrides WHERE check_id = $1 AND mode = 'threshold'`, [cur.id]);
     invalidateWatchCache();
     await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "updated", detail: `${c.enabled ? "aktiv" : "deaktiviert"}; ${c.type} ${JSON.stringify(c.params)}${scopeText(c)}${c.ignore_maintenance ? "; meldet auch in Wartung" : ""}`, actor: currentUser(req) });
+    if (held) return res.status(202).json({ ...rows[0], ...rmmHold.heldResponse(held.hold) });
     res.json(rows[0]);
   });
 
@@ -574,6 +624,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       if (v.error) return res.status(500).json({ error: v.error });
       libVersions.set(id, v.versionId);
     }
+    // Bedenkzeit: Prüfskripte der Vorlage, die bei einem Kunden mit Bedenkzeit noch nie erfolgreich
+    // liefen → EIN Antrag für alle neu angelegten Checks dieser Vorlage (rmm_checks.hold_id).
+    let templateHold = null;
+    const risk = await checkRisk(customerId, [...libVersions.values()]);
+    if (risk) {
+      ({ hold: templateHold } = await rmmHold.createHold(pool, {
+        kind: "check", customerId, riskClass: "check", requestedBy: currentUser(req), summary: `Check-Vorlage „${tpl.label}"`,
+      }, { logAudit }));
+    }
     for (const t of tpl.checks) {
       if (existing.has(t.key)) continue;
       const params = t.library ? { ...t.params, versionId: libVersions.get(t.library) } : t.params;
@@ -581,16 +640,16 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       const err = checks.validateCheck(c);
       if (err) return res.status(500).json({ error: `Vorlage fehlerhaft (${t.name}): ${err}` });
       await pool.query(
-        `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket, ignore_maintenance)
-         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $11)`,
+        `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket, ignore_maintenance, hold_id)
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $11, $12)`,
         [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key, t.create_ticket === true,
-         checks.templateAlwaysReports(key, t)]);
+         checks.templateAlwaysReports(key, t), t.library && templateHold ? templateHold.id : null]);
       created.push(t.name);
     }
     if (created.length) invalidateWatchCache();
     await logAudit(pool, { customerId: customerId || undefined, entityType: "rmm_checks", entityName: tpl.label, action: "template-applied",
       detail: created.length ? `${created.length} Checks angelegt: ${created.join(", ")}`.slice(0, 2000) : "nichts angelegt (alles schon vorhanden)", actor: currentUser(req) });
-    res.json({ created: created.length, skipped: tpl.checks.length - created.length });
+    res.status(templateHold ? 202 : 200).json({ created: created.length, skipped: tpl.checks.length - created.length, ...(templateHold ? rmmHold.heldResponse(templateHold) : {}) });
   });
 
   // --- Geräterolle für viele Agenten (R3, Mehrfachauswahl in "Alle Geräte") ----------------------
@@ -710,6 +769,38 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     if (ids.length > 1000) return res.status(400).json({ error: "Höchstens 1000 Agenten auf einmal." });
     const reason = String(req.body?.reason || "").trim().slice(0, 300);
     const actor = currentUser(req);
+    // Bedenkzeit (lib/rmm-hold.js): Agenten von Kunden mit Bedenkzeit gehen je Kunde in EINEN
+    // Sammelantrag (kind agent_retire), die übrigen sofort — dieselbe Weiche wie beim Einzel-Sperren.
+    const cand = (await pool.query(
+      `SELECT id, customer_id, hostname FROM rmm_agents WHERE id = ANY($1::int[]) AND status <> 'revoked' AND ${alive("customer_id")}`, [ids])).rows;
+    const enabled = await rmmHold.enabledCustomers(pool, cand.map((a) => a.customer_id));
+    const byCustomer = new Map();
+    for (const a of cand.filter((x) => enabled.has(x.customer_id))) {
+      if (!byCustomer.has(a.customer_id)) byCustomer.set(a.customer_id, []);
+      byCustomer.get(a.customer_id).push(a);
+    }
+    const holds = [];
+    for (const [customerId, list] of byCustomer) {
+      const { hold } = await rmmHold.createHold(pool, {
+        kind: "agent_retire", customerId, riskClass: "agent-retire", requestedBy: actor,
+        summary: list.length === 1 ? `Agent ${list[0].hostname} außer Betrieb nehmen` : `${list.length} Agenten außer Betrieb nehmen`,
+        detail: { agentIds: list.map((a) => a.id), hostnames: list.slice(0, 20).map((a) => a.hostname), reason },
+      }, { logAudit });
+      holds.push(hold);
+    }
+    const heldIds = new Set([...byCustomer.values()].flat().map((a) => a.id));
+    const now = await retireNow(ids.filter((id) => !heldIds.has(id)), actor, reason);
+    const heldCount = heldIds.size;
+    res.status(holds.length ? 202 : 200).json({
+      retired: now, skipped: ids.length - now - heldCount, heldAgents: heldCount,
+      ...(holds.length ? { ...rmmHold.heldResponse(holds[0]), holdIds: holds.map((h) => h.id),
+        message: `${now ? `${now} sofort außer Betrieb. ` : ""}${heldCount} ${heldCount === 1 ? "Agent wartet" : "Agenten warten"} in der Bedenkzeit bis ${rmmHold.berlinTime(holds[0].hold_until)} Uhr; alle Admins sind benachrichtigt.` } : {}),
+    });
+  });
+
+  // Die Außerbetriebnahme selbst (Route und Ablauf der Bedenkzeit). Liefert die Zahl der Agenten.
+  async function retireNow(ids, actor, reason) {
+    if (!ids.length) return 0;
     const { rows } = await pool.query(
       `UPDATE rmm_agents SET status = 'revoked', revoked_at = now(), retired_at = now(), retired_by = $2
         WHERE id = ANY($1::int[]) AND status <> 'revoked' AND ${alive("customer_id")}
@@ -723,7 +814,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
         deviceId: a.general_device_id || undefined, actor,
         detail: `Außer Betrieb genommen (Papierkorb, ${RETIRE_DAYS} Tage wiederherstellbar) — das Credential ist ab sofort ungültig${reason ? `; ${reason}` : ""}` });
     }
-    res.json({ retired: rows.length, skipped: ids.length - rows.length });
+    return rows.length;
+  }
+  rmmHold.registerAction("agent_retire", async (hold) => {
+    const d = hold.detail || {};
+    const n = await retireNow(Array.isArray(d.agentIds) ? d.agentIds.map(Number) : [], hold.requested_by,
+      `${d.reason ? `${d.reason} ` : ""}(nach Ablauf der Bedenkzeit)`);
+    return n ? { note: `${n} Agenten außer Betrieb` } : { error: "Alle Agenten fehlen oder sind schon gesperrt." };
   });
 
   // Wiederherstellen: nur aus dem Papierkorb und nur in Quarantäne — der Agent meldet wieder, holt
@@ -815,7 +912,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       `SELECT role, detected_role, os, device_type FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY id DESC LIMIT 1`, [id])).rows[0];
     const role = policyStore.roleOf(agent ? { ...agent, os: agent.os || dev.os } : { os: dev.os });
     const cks = (await pool.query(
-      `SELECT * FROM rmm_checks WHERE enabled AND type IN ('cpu_percent', 'mem_percent', 'disk_free_percent')
+      `SELECT * FROM rmm_checks WHERE enabled AND hold_id IS NULL AND type IN ('cpu_percent', 'mem_percent', 'disk_free_percent')
           AND (customer_id IS NULL OR customer_id = $1)`, [dev.customer_id])).rows;
     const ovr = new Map((await pool.query(`SELECT * FROM rmm_check_overrides WHERE general_device_id = $1`, [id])).rows.map((o) => [o.check_id, o]));
     const thresholds = { cpu: null, mem: null, disk: null };

@@ -231,10 +231,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const risk = await jobRisk(j);
     const next = schedule.nextRunAt(j.schedule, new Date());
     // Eine noch wartende Bedenkzeit gilt der alten Fassung — sie wird durch diese Änderung ersetzt.
+    // Mit Audit (hold-cancel); das UPDATE unten schreibt enabled und hold_id danach neu.
     if (cur.hold_id) {
-      await pool.query(
-        `UPDATE rmm_holds SET status = 'cancelled', cancelled_by = $2, cancelled_at = now(), cancel_reason = 'durch eine neuere Änderung ersetzt'
-          WHERE id = $1 AND status = 'waiting'`, [cur.hold_id, currentUser(req)]);
+      await rmmHold.cancelHold(pool, cur.hold_id, { user: currentUser(req), reason: "durch eine neuere Änderung ersetzt", logAudit });
     }
     const update = async (holdId) => {
       await pool.query(
