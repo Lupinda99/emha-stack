@@ -62,6 +62,9 @@ const SETTINGS = {
   rebootDeadlineHours: { group: "Updates", label: "Frist bis zum erzwungenen Neustart (Stunden)", type: "int", min: 1, max: 720, default: 72, agent: true },
   patchRing:        { group: "Updates", label: "Rollout-Ring", type: "int", min: 0, max: 3, default: 3, agent: true,
                       help: "0 intern, 1 Pilot, 2 Teilmenge, 3 Rest (Kap. 92)." },
+  // Gesundheits-Tor (Tiefen-Audit A8, P1-3): nur Server, geht nicht an den Agenten.
+  patchGateHours:   { group: "Updates", label: "Gesundheits-Tor: niedrigeren Ring … Stunden beobachten", type: "int", min: 0, max: 336, default: 24,
+                      help: "Ein Gerät ab Ring 1 installiert ein Update erst, wenn der Ring darunter es seit so vielen Stunden hat. 0 = nur die Zeit nach der Freigabe zählt." },
   // Seit Agent 2.6 (Kap. 90/91): Treiber/Firmware und Funktionsupdates über Windows Update steuern.
   driverUpdates:    { group: "Updates", label: "Treiber und Firmware über Windows Update", type: "enum", values: ["block", "approve", "auto"], default: "approve", agent: true,
                       valueLabels: { block: "nicht anbieten", approve: "anzeigen, nach Freigabe installieren", auto: "wie andere Updates automatisch freigeben" } },

@@ -24,6 +24,12 @@ const FLAGS = {
   // scope='global' auf false gesetzt hält er die gesamte Flotte an, ohne dass ein einzelner Agent
   // angefasst werden muss; je Kunde/Standort/Gerät entsprechend enger.
   agent_commands:          { label: "Befehle ausliefern",    description: "Agenten dürfen Befehle abholen. AUS = Notaus: die Warteschlange bleibt stehen, die Agenten melden weiter. Standard an; ein AUS auf einer beliebigen Ebene gewinnt.", defaultEnabled: true, killSwitch: true },
+  // Patch-Notbremse (Tiefen-Audit A8, P1-3, Szenario 4). Ausgewertet beim Einreihen jeder
+  // Update-Installation (command-state.js: PATCH_INSTALL flag) — automatisch wie von Hand. Der
+  // Knopf „Notbremse" in Windows Update schaltet dieses Flag und bricht zusätzlich die noch
+  // wartenden Installationen ab (patch-routes.js). Wie der Notaus ein Veto: ein AUS gewinnt.
+  patch_rollout:           { label: "Patch-Ausrollung",      description: "Windows-Updates dürfen installiert werden. AUS = Patch-Notbremse: keine neuen Installationen (auch nicht von Hand), Suchen laufen weiter. Standard an; ein AUS auf einer beliebigen Ebene gewinnt.", defaultEnabled: true, killSwitch: true,
+                             offText: "Patch-Ausrollung ist angehalten (Notbremse)." },
 };
 
 const SCOPES = ["global", "customer", "location", "device"];
