@@ -78,10 +78,22 @@ verweisen, live von tickets abgefragt — Ausbau-Runde 2026-09-24 "Rückverweise
 ## Kundenportal: Anleitungen (Tiefe-Runde portal-inhalte, A5 K2)
 
 - Schalter **„Im Kundenportal zeigen"** in der Eintragsansicht (`PATCH /api/entries/:id/portal`,
-  Rechte `know.schreiben` + `know.freigeben`), nur für `alle` oder `kunde` mit zentraler Kennung
-  (Freitext-Kundenname reicht nicht). Anhänge je Anhang „für Kunden" (`PATCH
-  /api/attachments/:id/portal`). Handbuch-Kundenkapitel je Kapitel (`PUT
-  /api/handbuch/kapitel/:slug/portal`, `know.freigeben`, nur `zielgruppe: kunde`).
+  Recht **`know.portal`** — seit Re-Audit R3 K-R1, vorher `know.schreiben` + `know.freigeben`), nur
+  für `alle` oder `kunde` mit zentraler Kennung (Freitext-Kundenname reicht nicht). Anhänge je
+  Anhang „für Kunden" (`PATCH /api/attachments/:id/portal`, `know.portal`). Handbuch-Kundenkapitel
+  je Kapitel (`PUT /api/handbuch/kapitel/:slug/portal`, `know.portal`, nur `zielgruppe: kunde`).
+- **Festgeschriebene Fassung (Re-Audit R3 K-R1):** `visible=true` kopiert den Arbeitsstand nach
+  `portal_title/_category/_template/_context/_steps` und setzt `portal_released_at/_by` — auch als
+  „Neu freigeben" eines schon sichtbaren Eintrags (Ereignis `portal_released`). Das Portal (Liste,
+  Suche, Detail, PDF) liest nur diese Spalten und zeigt ohne `portal_released_at` nichts.
+  Bearbeiten (`PATCH /api/entries/:id`) und Wiederherstellen einer Version ändern nur den
+  Arbeitsstand; die Antworten und `GET /api/entries/:id` tragen `portal_changed` (Arbeitsstand ≠
+  Freigabe) — die Oberfläche zeigt dann „Änderungen seit der Freigabe" mit „Neu freigeben" (nur mit
+  `know.portal`), der Editor und der Wiederherstellen-Dialog weisen darauf hin.
+- Einen **portal-sichtbaren Eintrag löschen** braucht zusätzlich `know.portal` (403 sonst) und hat
+  einen eigenen Warn-Dialog.
+- Übernahme beim Update: schon sichtbare Einträge bekommen einmalig ihren jetzigen Stand als
+  Fassung (`portal_released_by = 'übernommen'`) — der Kunde sieht nach dem Update dasselbe wie davor.
 - Wird ein freigegebener Eintrag auf `intern` oder einen anderen Kunden umgestellt (Bearbeiten,
   Version wiederherstellen), fällt `portal_visible` im selben UPDATE zurück.
 - Portal-Endpunkte: `lib/customer-portal.js`, gemountet unter `/api/internal/portal` VOR der
@@ -90,7 +102,8 @@ verweisen, live von tickets abgefragt — Ausbau-Runde 2026-09-24 "Rückverweise
   `created_by`/Versionen. PDF über `streamEntryPdf(…, { customerView: true })`: Firmenname statt
   „Interne Wissensdatenbank", ohne Ersteller/Tags/Prüfdatum.
 - Schema additiv in `schema.sql`: `entries.portal_visible`, `attachments.portal_visible`, Tabelle
-  `handbook_portal`.
+  `handbook_portal`; seit K-R1 `entries.portal_title/_category/_template/_context/_steps/
+  _released_at/_released_by`.
 - Test: `test/customer-portal-db.test.js` läuft nur mit `KNOW_TEST_DATABASE_URL` (Wegwerf-Postgres,
   wird geleert!), sonst Skip.
 

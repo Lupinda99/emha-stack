@@ -23,8 +23,9 @@ const RULES = [
   [/^PATCH$/, new RegExp(`^/api/templates/${ID}/archive$`), "runbooks.vorlagen"],
   [/^POST$/, /^\/api\/runs$/, "runbooks.ausfuehren"],
   [/^PATCH$/, new RegExp(`^/api/runs/${ID}(/steps/${ID})?$`), "runbooks.ausfuehren"],
-  // Wartungsnachweis im Kundenportal zeigen (Tiefe-Runde portal-inhalte).
-  [/^PATCH$/, new RegExp(`^/api/runs/${ID}/portal$`), "runbooks.ausfuehren"],
+  // Wartungsnachweis im Kundenportal zeigen (Tiefe-Runde portal-inhalte) — eigenes Recht wie in
+  // know/emergency (Re-Audit R3 R-R1): Ausführen allein veröffentlicht nichts beim Kunden.
+  [/^PATCH$/, new RegExp(`^/api/runs/${ID}/portal$`), "runbooks.portal"],
   [/^GET$/, /^\/api\/audit-log$/, "runbooks.protokoll"],
 ];
 

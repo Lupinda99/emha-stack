@@ -321,6 +321,39 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    // Re-Audit R3 S-R1 (2026-09-26), rein additiv:
+    //   - incidents.consequence_released_at: Zeitpunkt, zu dem eine beim Öffnen als Folge markierte
+    //     Störung nachträglich zur eigenen wurde (Eltern-Monitor erholt, dieser Monitor weiter
+    //     gestört; lib/scheduler.js releaseConsequences). Dann gelten Alarm/Ticket als nachgeholt,
+    //     und die Erholung wird wieder gemeldet.
+    //   - ticket_outbox_queue: Warteschlange mit Reihenfolge je externer ID (mehrere Zeilen je ID).
+    //     Die Ein-Zeilen-Outbox ticket_outbox bleibt als Tabelle stehen; wartende Zeilen ziehen um.
+    version: 13,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE incidents ADD COLUMN consequence_released_at INTEGER;
+        CREATE TABLE IF NOT EXISTS ticket_outbox_queue (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          external_id TEXT NOT NULL,
+          monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+          state TEXT NOT NULL,
+          detail TEXT,
+          url TEXT,
+          event_at INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_at INTEGER NOT NULL,
+          last_error TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ticket_outbox_queue_ext ON ticket_outbox_queue(external_id, id);
+        INSERT INTO ticket_outbox_queue (external_id, monitor_id, state, detail, url, event_at, attempts, next_at, last_error, created_at)
+          SELECT external_id, monitor_id, state, detail, url, event_at, attempts, next_at, last_error, created_at
+            FROM ticket_outbox ORDER BY created_at ASC;
+        DELETE FROM ticket_outbox;
+      `);
+    },
+  },
 ];
 
 // Schritt 3 kann kein normaler MIGRATIONS-Eintrag sein: `customers.created_at` ist NOT NULL ohne
@@ -486,4 +519,4 @@ function getDb() {
   return db;
 }
 
-module.exports = { getDb, DATA_DIR, migrate };
+module.exports = { getDb, DATA_DIR, migrate, MIGRATIONS };

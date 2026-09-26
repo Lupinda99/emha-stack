@@ -52,11 +52,11 @@ Protokoll der jeweiligen App.
 
 | Inhalt | Wo freigeben | Wer sieht es | Recht |
 |---|---|---|---|
-| Anleitung | [Wissen](app:know) → Eintrag öffnen → „Im Kundenportal zeigen“ | Sichtbarkeit „alle Kunden“: jeder Portal-Kontakt; „Kunde“: nur Kontakte dieses Kunden | Schreiben + Freigabelinks |
-| Anhang einer Anleitung | im Eintrag je Anhang „für Kunden“ | wie der Eintrag | Schreiben + Freigabelinks |
-| Handbuch-Kapitel „Für Kunden“ | [Handbuch](app:know/handbuch) → Kapitel → „Im Kundenportal zeigen“ | jeder Portal-Kontakt | Freigabelinks |
+| Anleitung | [Wissen](app:know) → Eintrag öffnen → „Im Kundenportal zeigen“ | Sichtbarkeit „alle Kunden“: jeder Portal-Kontakt; „Kunde“: nur Kontakte dieses Kunden | Anleitungen im Kundenportal freigeben |
+| Anhang einer Anleitung | im Eintrag je Anhang „für Kunden“ | wie der Eintrag | Anleitungen im Kundenportal freigeben |
+| Handbuch-Kapitel „Für Kunden“ | [Handbuch](app:know/handbuch) → Kapitel → „Im Kundenportal zeigen“ | jeder Portal-Kontakt | Anleitungen im Kundenportal freigeben |
 | Notfallkarte und -handbuch | [Notfall](app:emergency) → Kunde → Reiter Handbuch → Freigabe | nur Kontakte mit **alle Tickets** | Notfallhandbücher freigeben |
-| Wartungsnachweis | [Runbooks](app:runbooks) → erledigter Durchlauf → Schalter | nur Kontakte mit **alle Tickets** | Durchläufe abarbeiten |
+| Wartungsnachweis | [Runbooks](app:runbooks) → erledigter Durchlauf → Schalter | nur Kontakte mit **alle Tickets** | Wartungsnachweise im Kundenportal freigeben |
 | Monatsbericht | [Service Desk](app:tickets#/monatsbericht) → Kunde und Monat → Schalter | nur Kontakte mit **alle Tickets** | Abrechnung sehen + exportieren + Preise |
 
 Worauf es ankommt:
@@ -65,12 +65,22 @@ Worauf es ankommt:
   dem Kundenstamm gewählten** Kunden gehören. Interne Einträge nie. Stellst du einen freigegebenen
   Eintrag auf intern oder einen anderen Kunden um, fällt der Schalter automatisch zurück. Der Kunde
   sieht Titel, Kategorie, Beschreibung und Schritte, nie den Rohtext, den Ersteller oder Versionen.
+  Einschalten **schreibt den jetzigen Stand fest**: Bearbeitest du den Eintrag später oder stellst
+  eine ältere Version wieder her, sieht der Kunde weiter die freigegebene Fassung. Im Eintrag steht
+  dann „Änderungen seit der Freigabe“ mit dem Knopf **„Neu freigeben“**. Freigeben, neu freigeben
+  und einen im Portal sichtbaren Eintrag löschen darf nur, wer das Recht „Anleitungen im
+  Kundenportal freigeben“ hat.
 - **Notfall**: Das Portal zeigt immer die **jüngste freigegebene Fassung** (Anrufliste und
   Handbuch-PDF, ohne Änderungsprotokoll). Änderungen danach sieht der Kunde erst nach der nächsten
-  Freigabe. Ohne Freigabe erscheint trotz Schalter nichts.
-- **Wartungsnachweis**: Nur erledigte Durchläufe. Der Kunde sieht Titel, Gerät, Datum und je
-  Schritt Titel, Status und Datum, nie Notizen, Nachweis-Links oder wer etwas abgehakt hat. Wird
-  der Durchlauf wieder geöffnet, verschwindet der Nachweis, bis er erneut erledigt ist.
+  Freigabe. Ohne Freigabe erscheint trotz Schalter nichts. Eine bei der Umstellung auf Freigaben
+  nur **übernommene** Fassung („übernommen, nicht geprüft“) zeigt das Portal nicht; das Handbuch
+  muss einmal echt freigegeben werden.
+- **Wartungsnachweis**: Nur erledigte Durchläufe. Der Kunde sieht den beim Freigeben
+  **festgeschriebenen Abschlussstand**: Titel, Gerät, Datum und je Schritt Titel, Status und Datum,
+  nie Notizen, Nachweis-Links oder wer etwas abgehakt hat; das PDF trägt die Prüfsumme (SHA-256).
+  Wird der Durchlauf wieder geöffnet (Schritt zurückgesetzt, wieder aufgenommen, abgebrochen),
+  verschwindet der Nachweis und erscheint auch nach erneutem Abschluss erst, wenn jemand **neu
+  freigibt**.
 - **Monatsbericht**: Beim Einschalten wird das PDF **festgeschrieben**; spätere Nachbuchungen
   ändern die freigegebene Fassung nicht (neu freigeben ersetzt sie). Der Bericht enthält Beträge.
   Tickets, die der Kunde im Portal nicht sieht (verborgen oder vor dem Stichtag und nicht einzeln

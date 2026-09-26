@@ -38,7 +38,10 @@ Auf jeder Alarmkarte:
 
 Hängt ein Monitor von einem anderen ab (etwa alle Dienste hinter einer Firewall), steht bei einem
 Ausfall der Firewall nur **eine** Karte da. Die Folgeausfälle hängen als „Folge von …“ darunter und
-alarmieren nicht einzeln.
+alarmieren nicht einzeln. Ist die Firewall wieder da, ein Dienst dahinter aber weiter gestört (nach
+seinen eingestellten Fehlversuchen), wird daraus eine eigene Störung: Alarm, Mail und — falls
+eingeschaltet — Ticket kommen dann nach, im Alarmprotokoll steht „Folge aufgehoben — Alarm
+nachgeholt“. Ein Wartungsfenster an der Firewall gilt auch für alle Monitore, die von ihr abhängen.
 
 # Einen Monitor anlegen
 
@@ -84,11 +87,20 @@ So verhält es sich:
   gelten wie bei jedem Ticket.
 - Fallen bei einem Kunden viele Dinge gleichzeitig aus (Vorgabe: mehr als 5 neue Alarm-Tickets in
   5 Minuten), sammelt ein **Sammelticket** alle weiteren Alarme als Notizen.
-- Im Wartungsfenster und für Folgestörungen („Folge von …“) entsteht kein Ticket.
+- Im Wartungsfenster (auch dem eines Eltern-Monitors) und für Folgestörungen („Folge von …“)
+  entsteht kein Ticket. Bleibt ein Monitor gestört, nachdem sich sein Eltern-Monitor erholt hat,
+  kommt das Ticket nach.
+- Schaltest du „Ticket anlegen bei Störung“ an einem gerade gestörten Monitor ein, entsteht das
+  Ticket sofort.
 - Solange ein Sammelticket offen ist, landen alle neuen Alarme dieses Kunden dort.
 - Im Kundenportal sind Alarm-Tickets zunächst verborgen. Freigeben geht einzeln in der Ticketakte
   oder für alle unter „Alarme als Tickets“ → „Alarm-Tickets im Kundenportal zeigen“.
-- Ist der Service Desk kurz nicht erreichbar, wird die Meldung später nachgeholt.
+- Ist der Service Desk kurz nicht erreichbar, wird die Meldung später nachgeholt — in der
+  richtigen Reihenfolge: Ein kurzer Ausfall hinterlässt auch dann ein Ticket (mit „Erholt um …“),
+  wenn die Erholung schon da ist, bevor der Service Desk wieder antwortet.
+- Watchlist: Blacklist-Einträge prüft die Netzwerkanalyse bei „Ticket bei Befund“ stündlich
+  (nicht erst im Wochenbericht). Löschst du einen Eintrag mit offenem Befund, wird der Befund im
+  Ticket als erledigt vermerkt.
 - Am Monitor, am RMM-Alarm und am Watchlist-Eintrag steht danach die Ticketnummer als Link.
 
 > [!hinweis] Die Anbindung braucht das Geheimnis `TICKETS_ALERTS_SECRET` in der Umgebung. Fehlt
@@ -121,7 +133,8 @@ fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des
 # Geplante Arbeiten und Störungsmeldungen
 
 - **Wartungsfenster** (einmalig oder wöchentlich, je Monitor oder Kunde): in dieser Zeit gibt es
-  keine Alarme, und die Zeit zählt nicht gegen die Verfügbarkeit. Vor jedem geplanten Neustart
+  keine Alarme, und die Zeit zählt nicht gegen die Verfügbarkeit. Ein Fenster an einem Monitor gilt
+  auch für alle, die (direkt oder über mehrere Stufen) von ihm abhängen. Vor jedem geplanten Neustart
   anlegen. Die Uhrzeit wöchentlicher Fenster gibst du in deutscher Ortszeit ein, Sommer- und
   Winterzeit werden berücksichtigt; ein Fenster darf über Mitternacht gehen. Ältere Fenster mit
   dem Zusatz „UTC“ laufen noch in Weltzeit, bei Bedarf neu anlegen.

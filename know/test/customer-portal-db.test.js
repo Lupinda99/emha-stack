@@ -43,7 +43,13 @@ async function entry({ title, visibility, central = null, portal = false }) {
      VALUES ($1, 'Drucker', 'Beschreibung', '["Schritt eins","Schritt zwei"]', 'ROHTEXT-GEHEIM', 'm.mitarbeiter', $2, $3, $4, $5) RETURNING id`,
     [title, visibility, visibility === "kunde" ? `Kunde ${central}` : "", central, portal]
   );
+  // K-R1: sichtbar ist nur eine freigegebene (festgeschriebene) Fassung — wie PATCH …/portal.
+  if (portal) await release(rows[0].id);
   return rows[0].id;
+}
+async function release(id, by = "t.freigeber") {
+  const { releaseSnapshotSql } = require("../lib/customer-portal");
+  await pool.query(`UPDATE entries SET portal_visible = true, ${releaseSnapshotSql("$2")} WHERE id = $1`, [id, by]);
 }
 async function attachment(entryId, name, portal) {
   const file = `f-${entryId}-${name}`;
@@ -174,4 +180,79 @@ test("Handbuch: nur freigeschaltete Kapitel mit Zielgruppe Kunde", { skip }, asy
   assert.equal((await get("/api/internal/portal/handbuch/kunden-portal", headers("cust-a"))).data.html, "<p>Kunde</p>");
   assert.equal((await get("/api/internal/portal/handbuch/kunden-statusseite", headers("cust-a"))).status, 404);
   assert.equal((await get("/api/internal/portal/handbuch/intern-kapitel", headers("cust-a"))).status, 404, "freigeschaltet, aber nicht für Kunden");
+});
+
+// --- Re-Audit R3 K-R1: festgeschriebene Portal-Fassung ------------------------------------------
+
+test("K-R1: Bearbeiten nach Freigabe ändert das Portal nicht — erst die neue Freigabe", { skip }, async () => {
+  const { portalChanged } = require("../lib/customer-portal");
+  const id = await entry({ title: "Alpha: WLAN Gäste", visibility: "kunde", central: "cust-a", portal: true });
+  // Arbeitsstand ändern (wie PATCH /api/entries/:id oder Wiederherstellen einer Version).
+  await pool.query(
+    `UPDATE entries SET title = 'Alpha: WLAN Gäste NEU', context = 'Admin-Zugang: geheim', solution_steps = '["Interner Schritt mit Kennwort"]' WHERE id = $1`,
+    [id]
+  );
+  const r = await get(`/api/internal/portal/entries/${id}`, headers("cust-a"));
+  assert.equal(r.status, 200);
+  assert.equal(r.data.title, "Alpha: WLAN Gäste");
+  assert.deepEqual(r.data.steps, ["Schritt eins", "Schritt zwei"]);
+  assert.ok(!JSON.stringify(r.data).includes("geheim"));
+  const pdf = await get(`/api/internal/portal/entries/${id}/pdf`, headers("cust-a"));
+  assert.match(pdf.buf.toString(), /Alpha: WLAN Gäste \|/);
+  // Suche findet nur die freigegebene Fassung.
+  assert.deepEqual((await get(`/api/internal/portal/entries?q=${encodeURIComponent("Kennwort")}`, headers("cust-a"))).data.entries, []);
+  const list = await get(`/api/internal/portal/entries?q=${encodeURIComponent("WLAN")}`, headers("cust-a"));
+  assert.deepEqual(list.data.entries.map((e) => e.title), ["Alpha: WLAN Gäste"]);
+  const row = (await pool.query("SELECT * FROM entries WHERE id = $1", [id])).rows[0];
+  assert.equal(portalChanged(row), true, "Hinweis „Änderungen seit Freigabe“");
+
+  await release(id);
+  const after = await get(`/api/internal/portal/entries/${id}`, headers("cust-a"));
+  assert.equal(after.data.title, "Alpha: WLAN Gäste NEU");
+  assert.deepEqual(after.data.steps, ["Interner Schritt mit Kennwort"]);
+  assert.equal(portalChanged((await pool.query("SELECT * FROM entries WHERE id = $1", [id])).rows[0]), false);
+});
+
+test("K-R1: Schalter an ohne Freigabe-Fassung zeigt nichts", { skip }, async () => {
+  const id = await entry({ title: "Alpha: ohne Fassung", visibility: "kunde", central: "cust-a", portal: false });
+  await pool.query("UPDATE entries SET portal_visible = true WHERE id = $1", [id]);
+  assert.equal((await get(`/api/internal/portal/entries/${id}`, headers("cust-a"))).status, 404);
+});
+
+test("K-R1: Übernahme — sichtbare Alt-Einträge bekommen einmalig ihren jetzigen Stand, idempotent", { skip }, async () => {
+  const id = await entry({ title: "Alpha: Altbestand", visibility: "kunde", central: "cust-a", portal: false });
+  await pool.query("UPDATE entries SET portal_visible = true, portal_released_at = NULL WHERE id = $1", [id]);
+  await pool.query(fs.readFileSync(path.join(__dirname, "..", "schema.sql"), "utf8"));
+  const row = (await pool.query("SELECT portal_title, portal_released_by, portal_released_at FROM entries WHERE id = $1", [id])).rows[0];
+  assert.equal(row.portal_title, "Alpha: Altbestand");
+  assert.equal(row.portal_released_by, "übernommen");
+  const first = row.portal_released_at.getTime();
+  await pool.query("UPDATE entries SET title = 'geändert' WHERE id = $1", [id]);
+  await pool.query(fs.readFileSync(path.join(__dirname, "..", "schema.sql"), "utf8"));
+  const again = (await pool.query("SELECT portal_title, portal_released_at FROM entries WHERE id = $1", [id])).rows[0];
+  assert.equal(again.portal_title, "Alpha: Altbestand", "zweiter Start überschreibt die Fassung nicht");
+  assert.equal(again.portal_released_at.getTime(), first);
+});
+
+test("Review: Sichtbarkeit kunde → alle nimmt die Portal-Freigabe zurück — Kunde B sieht nichts", { skip }, async () => {
+  const { keepPortalSql } = require("../lib/customer-portal");
+  const id = await entry({ title: "Alpha: nur für A", visibility: "kunde", central: "cust-a", portal: true });
+  assert.equal((await get(`/api/internal/portal/entries/${id}`, headers("cust-a"))).status, 200);
+  // Wie PATCH /api/entries/:id bzw. Wiederherstellen: auf „alle“ umstellen.
+  await pool.query(
+    `UPDATE entries SET visibility = $1, customer_central_id = $2, portal_visible = ${keepPortalSql("$1", "$2")} WHERE id = $3`,
+    ["alle", null, id]
+  );
+  assert.equal((await pool.query("SELECT portal_visible FROM entries WHERE id = $1", [id])).rows[0].portal_visible, false);
+  assert.equal((await get(`/api/internal/portal/entries/${id}`, headers("cust-b"))).status, 404);
+  assert.ok(!(await get("/api/internal/portal/entries", headers("cust-b"))).data.entries.some((e) => e.id === id));
+  // Gleicher Bereich bleibt freigegeben (Kunde A → Kunde A, alle → alle).
+  const same = await entry({ title: "Alpha: bleibt", visibility: "kunde", central: "cust-a", portal: true });
+  await pool.query(`UPDATE entries SET title = 'x', portal_visible = ${keepPortalSql("$1", "$2")} WHERE id = $3`, ["kunde", "cust-a", same]);
+  assert.equal((await pool.query("SELECT portal_visible FROM entries WHERE id = $1", [same])).rows[0].portal_visible, true);
+  await pool.query(`UPDATE entries SET portal_visible = ${keepPortalSql("$1", "$2")} WHERE id = $3`, ["alle", null, ids.alle]);
+  assert.equal((await pool.query("SELECT portal_visible FROM entries WHERE id = $1", [ids.alle])).rows[0].portal_visible, true);
+  // Anderer Kunde: ebenfalls zurück.
+  await pool.query(`UPDATE entries SET customer_central_id = $2, portal_visible = ${keepPortalSql("$1", "$2")} WHERE id = $3`, ["kunde", "cust-b", same]);
+  assert.equal((await pool.query("SELECT portal_visible FROM entries WHERE id = $1", [same])).rows[0].portal_visible, false);
 });

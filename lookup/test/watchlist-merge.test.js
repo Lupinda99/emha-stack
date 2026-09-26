@@ -116,3 +116,22 @@ test("refreshOne: 404-Fall bei unbekannter ID und bei Löschung während der Pr�
   assert.equal(ok.lastChecked, "t2");
   assert.equal(store.get()[0].lastChecked, "t2");
 });
+
+test("L-R1: Stunden- und Wochenlauf gleichzeitig — ticketAlerts geht unter dem Schloss nicht verloren", async () => {
+  const { createLock } = require("../lib/watchlist-merge");
+  let list = [{ id: "x", host: "h", ticketAlerts: {} }];
+  const store = { readList: () => JSON.parse(JSON.stringify(list)), saveList: (l) => { list = l; } };
+  const lock = createLock();
+  // Zwei Läufe melden je einen anderen Befund; jeder braucht „Netz“ (await) zwischen Lesen und Schreiben.
+  const mkProcess = (kind, delay) => async (entry) => {
+    await new Promise((r) => setTimeout(r, delay));
+    return { ...entry, ticketAlerts: { ...(entry.ticketAlerts || {}), [kind]: { state: "firing" } } };
+  };
+  await Promise.all([
+    runRefreshPass({ ...store, refreshEntry: async (e) => ({ ...e, ssl: { daysRemaining: 3 } }), fields: CHECK_FIELDS, process: mkProcess("expiry", 30), lock }),
+    runRefreshPass({ ...store, refreshEntry: async (e) => ({ ...e, digest: { issues: [] } }), fields: DIGEST_FIELDS, process: mkProcess("blacklist", 5), lock }),
+  ]);
+  assert.deepEqual(Object.keys(list[0].ticketAlerts).sort(), ["blacklist", "expiry"]);
+  assert.equal(list[0].ssl.daysRemaining, 3);
+  assert.ok(list[0].digest);
+});

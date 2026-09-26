@@ -114,3 +114,37 @@ test("Schalter aus: sofort weg, auch per PDF-URL; Änderung steht im Protokoll",
   assert.ok(revs.data.revisions.some((r) => /Kundenportal/.test(r.summary)));
   assert.equal((await call("PUT", `/api/customers/${idA}/portal`, { body: { visible: "ja" } })).status, 400);
 });
+
+// --- Re-Audit R3 E-R1: übernommene Alt-Freigaben (Migration 5) ----------------------------------
+test("E-R1: Alt-Freigabe „übernommen“ erscheint nicht im Portal; nächste echte Freigabe zählt nicht rückwärts", async () => {
+  const db = getDb();
+  const idC = (await call("POST", "/api/customers", { body: { name: "Gamma GmbH" } })).data.id;
+  db.prepare("UPDATE customers SET central_id = 'cust-c' WHERE id = ?").run(idC);
+  await call("POST", `/api/customers/${idC}/contacts`, { body: { role: "Systemhaus Bereitschaft", name: "Hotline Gamma", phone: "0800 3333333", is_primary: true } });
+  // Stand wie nach Migration 5: Version „3.2“ von Hand eingetragen, Alt-Freigabe mit version_no 1.
+  const snap = JSON.stringify({ customer: { name: "Gamma GmbH", address: "" }, contacts: [{ role: "Alt", name: "Altkontakt", phone: "1" }], systems: [], scenarios: [], meta: {} });
+  db.prepare(
+    `INSERT INTO handbook_releases (customer_id, version_no, version_label, approved_by, approved_on, note, released_by, released_at, content_hash, snapshot_json, snapshot_sha256, legacy)
+     VALUES (?, 1, '3.2', 'GF Gamma', '2025-01-01', 'übernommen', 'Übernahme', ?, 'x', ?, 'y', 1)`
+  ).run(idC, Date.now(), snap);
+
+  const on = await call("PUT", `/api/customers/${idC}/portal`, { body: { visible: true } });
+  assert.deepEqual(on.data, { portalVisible: true, released: false }, "Alt-Freigabe zählt fürs Portal nicht");
+  assert.deepEqual((await call("GET", "/api/internal/portal/notfall", { headers: portal("cust-c") })).data, { available: false });
+  assert.equal((await call("GET", "/api/internal/portal/notfall/handbuch.pdf", { headers: portal("cust-c") })).status, 404);
+
+  const list = await call("GET", `/api/customers/${idC}/releases`);
+  assert.equal(list.data.status.legacy, true);
+  assert.equal(list.data.releases[0].legacy, true);
+
+  const rel = await call("POST", `/api/customers/${idC}/releases`, { body: { approvedBy: "GF Gamma" } });
+  assert.equal(rel.status, 201);
+  assert.equal(rel.data.versionLabel, "4.0", "nach „3.2“ kommt „4.0“, nicht „2.0“");
+  assert.equal(rel.data.legacy, false);
+  const r = await call("GET", "/api/internal/portal/notfall", { headers: portal("cust-c") });
+  assert.equal(r.data.available, true);
+  assert.equal(r.data.versionLabel, "4.0");
+  assert.deepEqual(r.data.contacts.map((c) => c.name), ["Hotline Gamma"]);
+  const after = await call("GET", `/api/customers/${idC}/releases`);
+  assert.equal(after.data.status.legacy, false);
+});

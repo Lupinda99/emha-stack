@@ -328,6 +328,10 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 }
 .close:hover { color: var(--text); }
 
+/* K-R1: Hinweis „Änderungen seit der Freigabe“ (zentrale .callout aus tokens.css, nur Abstand). */
+.portal-changed-note { margin-top: var(--space-3); }
+.portal-changed-note .btn { margin-left: var(--space-2); }
+
 .verify-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .review-overdue-banner {
   display: flex;

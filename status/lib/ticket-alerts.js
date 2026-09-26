@@ -9,15 +9,23 @@
 // Antwort (Ticketnummer + Link) am Monitor vermerkt, damit Monitor und Alarmkarte sie zeigen.
 //
 // Zustellung mit Wiederholung: scheitert eine Meldung vorübergehend (Netz, Zeitüberschreitung,
-// 5xx, 429), landet sie in `ticket_outbox` (Migration 12) und wird im Prüftakt mit wachsendem
+// 5xx, 429), landet sie in der Warteschlange `ticket_outbox_queue` (Migration 13, löst die
+// Ein-Zeilen-Outbox `ticket_outbox` aus Migration 12 ab) und wird im Prüftakt mit wachsendem
 // Abstand erneut versucht (30 s, 1, 2, 4 … min, höchstens 1 h; nach 20 Versuchen verworfen, im
-// Änderungslog). Je externer ID steht höchstens EINE Meldung in der Outbox — eine neuere ersetzt
-// die ältere (Dedupe), und solange eine wartet, reihen sich neue dahinter statt sie zu überholen.
+// Änderungslog). Re-Audit R3 S-R1: je externer ID bleibt die REIHENFOLGE erhalten — ein späteres
+// `resolved` ersetzt ein wartendes `firing` nicht mehr (sonst hinterließ ein kurzer Ausfall, während
+// tickets nicht erreichbar war, gar kein Ticket), sondern reiht sich dahinter. Nur eine Meldung mit
+// GLEICHEM Zustand wie die letzte wartende ersetzt diese (Dedupe). Zugestellt wird je externer ID
+// immer nur die älteste Meldung; neue Meldungen überholen wartende nie.
 "use strict";
 
 const TIMEOUT_MS = 5000;
 const MAX_ATTEMPTS = 20;
 const BATCH = 20;
+// Obergrenze wartender Meldungen je externer ID (ein flatternder Monitor bei langem tickets-Ausfall).
+// Darüber fällt das älteste Paar NACH der ersten Meldung weg — die erste Störung und die jüngste
+// Meldung bleiben, die Abfolge firing/resolved bleibt gültig.
+const MAX_QUEUED_PER_ID = 20;
 
 let fetchImpl = (...args) => globalThis.fetch(...args);
 // Nur für Tests: Netzaufruf ersetzen.
@@ -103,13 +111,28 @@ function applySuccess(db, monitorId, out, now) {
   logEntry(db, monitorId, now, true, `${ACTION_WORDS[out.action] || out.action}${ticket && ticket.label ? `: ${ticket.label}` : ""}`);
 }
 
+function queued(db, externalId) {
+  return db.prepare("SELECT * FROM ticket_outbox_queue WHERE external_id = ? ORDER BY id ASC").all(externalId);
+}
+
+// Hinten anhängen; gleicher Zustand wie die letzte wartende Meldung ersetzt deren Inhalt (Versuchs-
+// zahl und Takt bleiben).
 function enqueue(db, monitorId, externalId, msg, now, attempts, error) {
+  const rows = queued(db, externalId);
+  const last = rows[rows.length - 1];
+  const detail = msg.detail == null ? null : String(msg.detail);
+  if (last && last.state === msg.state) {
+    db.prepare("UPDATE ticket_outbox_queue SET detail = ?, url = ?, event_at = ? WHERE id = ?").run(detail, msg.url || null, msg.at, last.id);
+    return;
+  }
   db.prepare(
-    `INSERT INTO ticket_outbox (external_id, monitor_id, state, detail, url, event_at, attempts, next_at, last_error, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(external_id) DO UPDATE SET monitor_id = excluded.monitor_id, state = excluded.state, detail = excluded.detail,
-       url = excluded.url, event_at = excluded.event_at, attempts = excluded.attempts, next_at = excluded.next_at, last_error = excluded.last_error`
-  ).run(externalId, monitorId, msg.state, msg.detail == null ? null : String(msg.detail), msg.url || null, msg.at, attempts, now + (attempts ? backoffMs(attempts) : 0), error || null, now);
+    `INSERT INTO ticket_outbox_queue (external_id, monitor_id, state, detail, url, event_at, attempts, next_at, last_error, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(externalId, monitorId, msg.state, detail, msg.url || null, msg.at, attempts, now + (attempts ? backoffMs(attempts) : 0), error || null, now);
+  const all = queued(db, externalId);
+  if (all.length > MAX_QUEUED_PER_ID) {
+    db.prepare("DELETE FROM ticket_outbox_queue WHERE id IN (?, ?)").run(all[1].id, all[2].id);
+  }
 }
 
 // monitor: Zeile aus `monitors`; state: "firing" | "resolved". Wirft nie — ein nicht erreichbares
@@ -118,8 +141,8 @@ async function reportMonitor(db, monitor, state, { detail = null, now = Date.now
   if (!enabled()) return { skipped: true };
   const externalId = externalIdOf(monitor);
   const msg = { state, detail, url, at: now };
-  // Wartet schon eine Meldung zu diesem Monitor: dahinter einreihen (ersetzt sie), nicht überholen.
-  if (db.prepare("SELECT 1 FROM ticket_outbox WHERE external_id = ?").get(externalId)) {
+  // Wartet schon eine Meldung zu diesem Monitor: dahinter einreihen, nicht überholen.
+  if (db.prepare("SELECT 1 FROM ticket_outbox_queue WHERE external_id = ?").get(externalId)) {
     enqueue(db, monitor.id, externalId, msg, now, 0, "wartet hinter einer älteren Meldung");
     return { ok: false, queued: true };
   }
@@ -137,33 +160,43 @@ async function reportMonitor(db, monitor, state, { detail = null, now = Date.now
   return out;
 }
 
-// Im Prüftakt: fällige Meldungen der Outbox erneut zustellen.
+// Im Prüftakt: fällige Meldungen der Warteschlange erneut zustellen — je externer ID nur die
+// älteste, in Reihenfolge. Ist sie zugestellt, folgt die nächste derselben ID noch im selben Lauf.
 async function retryPending(db, now = Date.now()) {
   if (!enabled()) return 0;
-  const due = db.prepare("SELECT * FROM ticket_outbox WHERE next_at <= ? ORDER BY created_at ASC LIMIT ?").all(now, BATCH);
+  const heads = db
+    .prepare(
+      `SELECT q.* FROM ticket_outbox_queue q
+        WHERE q.id = (SELECT MIN(id) FROM ticket_outbox_queue WHERE external_id = q.external_id) AND q.next_at <= ?
+        ORDER BY q.id ASC LIMIT ?`
+    )
+    .all(now, BATCH);
   let sent = 0;
-  for (const row of due) {
-    const monitor = db.prepare("SELECT * FROM monitors WHERE id = ?").get(row.monitor_id);
-    if (!monitor) {
-      db.prepare("DELETE FROM ticket_outbox WHERE external_id = ?").run(row.external_id);
-      continue;
-    }
-    const out = await deliver(payloadFor(db, monitor, { state: row.state, detail: row.detail, url: row.url, at: row.event_at }));
-    // Nur die Zeile löschen/fortschreiben, die gesendet wurde — kam inzwischen eine neuere
-    // Meldung (anderer next_at), bleibt sie stehen.
-    if (out.ok) {
-      db.prepare("DELETE FROM ticket_outbox WHERE external_id = ? AND next_at = ?").run(row.external_id, row.next_at);
-      applySuccess(db, monitor.id, out, now);
-      sent++;
-    } else if (!out.retry || row.attempts + 1 >= MAX_ATTEMPTS) {
-      db.prepare("DELETE FROM ticket_outbox WHERE external_id = ? AND next_at = ?").run(row.external_id, row.next_at);
-      logEntry(db, monitor.id, now, false, `Ticket-Meldung verworfen nach ${row.attempts + 1} Versuch(en): ${out.error}`);
-    } else {
-      db.prepare("UPDATE ticket_outbox SET attempts = ?, next_at = ?, last_error = ? WHERE external_id = ? AND next_at = ?")
-        .run(row.attempts + 1, now + backoffMs(row.attempts + 1), out.error, row.external_id, row.next_at);
+  for (let row of heads) {
+    // Eine ID abarbeiten, bis ihre Warteschlange leer ist oder eine Zustellung scheitert.
+    while (row) {
+      const monitor = db.prepare("SELECT * FROM monitors WHERE id = ?").get(row.monitor_id);
+      if (!monitor) {
+        db.prepare("DELETE FROM ticket_outbox_queue WHERE external_id = ?").run(row.external_id);
+        break;
+      }
+      const out = await deliver(payloadFor(db, monitor, { state: row.state, detail: row.detail, url: row.url, at: row.event_at }));
+      if (out.ok) {
+        db.prepare("DELETE FROM ticket_outbox_queue WHERE id = ?").run(row.id);
+        applySuccess(db, monitor.id, out, now);
+        sent++;
+      } else if (!out.retry || row.attempts + 1 >= MAX_ATTEMPTS) {
+        db.prepare("DELETE FROM ticket_outbox_queue WHERE id = ?").run(row.id);
+        logEntry(db, monitor.id, now, false, `Ticket-Meldung verworfen nach ${row.attempts + 1} Versuch(en): ${out.error}`);
+      } else {
+        db.prepare("UPDATE ticket_outbox_queue SET attempts = ?, next_at = ?, last_error = ? WHERE id = ?")
+          .run(row.attempts + 1, now + backoffMs(row.attempts + 1), out.error, row.id);
+        break;
+      }
+      row = db.prepare("SELECT * FROM ticket_outbox_queue WHERE external_id = ? ORDER BY id ASC LIMIT 1").get(row.external_id);
     }
   }
   return sent;
 }
 
-module.exports = { reportMonitor, retryPending, enabled, setFetch, backoffMs, MAX_ATTEMPTS };
+module.exports = { reportMonitor, retryPending, enabled, setFetch, backoffMs, MAX_ATTEMPTS, MAX_QUEUED_PER_ID };

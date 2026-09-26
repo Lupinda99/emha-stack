@@ -19,13 +19,20 @@ test("teure Einzelchecks laufen durch expensiveLimit (10/min je Nutzer)", () => 
   assert.match(src, /headerUtf8\(req, "X-Authentik-Username"\) \|\| currentUser\(req\)/, "Schlüssel ist der Authentik-Nutzername");
 });
 
-test("Watchlist-Läufe melden Befundwechsel an tickets und mergen ticketAlerts mit (Paket alarm-ticket)", () => {
-  assert.match(src, /refreshEntry: async \(entry\) => watchTickets\.process\(await refreshWatchlistEntry\(entry\)\)/);
-  assert.match(src, /refreshEntry: async \(entry\) => watchTickets\.process\(await refreshDigestEntry\(entry\)\)/);
-  assert.match(src, /fields: \[\.\.\.watchlistMerge\.CHECK_FIELDS, "ticketAlerts"\]/);
-  assert.match(src, /fields: \[\.\.\.watchlistMerge\.DIGEST_FIELDS, "ticketAlerts"\]/);
+test("Watchlist-Läufe melden Befundwechsel an tickets — unter EINEM Schloss (Re-Audit R3 L-R1)", () => {
+  assert.match(src, /const ticketLock = watchlistMerge\.createLock\(\);/);
+  assert.match(src, /refreshEntry: async \(entry\) => refreshBlacklistEntry\(await refreshWatchlistEntry\(entry\)\)/);
+  assert.match(src, /refreshEntry: refreshDigestEntry,/);
+  // Beide Läufe melden über dieselbe Funktion und dasselbe Schloss.
+  assert.equal((src.match(/process: processTickets,\s*lock: ticketLock,/g) || []).length, 2);
+  assert.match(src, /fields: watchlistMerge\.CHECK_FIELDS,/);
+  assert.match(src, /fields: watchlistMerge\.DIGEST_FIELDS,/);
   assert.match(src, /app\.put\("\/api\/watchlist\/:id\/ticket-rule", async/);
   assert.match(src, /secret: process\.env\.TICKETS_ALERTS_SECRET \|\| ""/);
+  // Löschen meldet feuernde Befunde als erledigt; Outbox wird nachgeholt; Digest-Erstlauf nach 10 min.
+  assert.match(src, /watchTickets\.process\(\{ \.\.\.entry \}, \{ disable: true, reason: "Eintrag wurde von der Watchlist gelöscht\." \}\)/);
+  assert.match(src, /watchTickets\.retryPending\(\)/);
+  assert.match(src, /firstRunDelayMs: 10 \* 60 \* 1000/);
 });
 
 test("Watchlist-Läufe ersetzen die Liste nicht mehr, sondern mergen je ID", () => {

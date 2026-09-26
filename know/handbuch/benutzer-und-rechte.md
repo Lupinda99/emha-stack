@@ -55,8 +55,8 @@ exportieren, Kunden zusammenführen, Portalzugänge vergeben.
 
 | App | Rechte | ohne Rolle |
 |---|---|---|
-| Wissen | lesen · anlegen und bearbeiten · eigene Einträge löschen · Anhänge löschen · alles exportieren · Freigabelinks erstellen · geteilte Portal-Bereiche verwalten | alles außer geteilten Portal-Bereichen |
-| Runbooks | Durchläufe starten und abarbeiten · abgeschlossene Durchläufe wieder öffnen (Nachweis) · Vorlagen · Zeitpläne und Regeln · Protokoll sehen | alles außer Protokoll |
+| Wissen | lesen · anlegen und bearbeiten · eigene Einträge löschen · Anhänge löschen · alles exportieren · Freigabelinks erstellen · **Anleitungen im Kundenportal freigeben** · geteilte Portal-Bereiche verwalten | alles außer geteilten Portal-Bereichen |
+| Runbooks | Durchläufe starten und abarbeiten · abgeschlossene Durchläufe wieder öffnen (Nachweis) · **Wartungsnachweise im Kundenportal freigeben** · Vorlagen · Zeitpläne und Regeln · Protokoll sehen | alles außer Protokoll |
 | Notfallhandbuch | bearbeiten · **freigeben** (eigenes Recht, für das Vier-Augen-Prinzip) · drucken und PDF | alles |
 | Status | Alarme quittieren (höchstens 7 Tage; ohne Frist nur Administratoren), übernehmen, eskalieren · Monitore · Wartungsfenster und Störungsmeldungen · Statusseiten · Alarmregeln und Kanäle | nichts davon (wie vorher); die Vorlage Techniker darf quittieren |
 | Lookup | Watchlist pflegen · dauerhaft in Status überwachen | Watchlist |

@@ -40,6 +40,10 @@ function validityHtml(iso) {
 function releaseStatusHtml(release) {
   if (!release || !release.released) return `<span class="status-warn">– noch nicht freigegeben</span>`;
   const label = release.latest ? release.latest.versionLabel : release.versionLabel;
+  // Re-Audit R3 E-R1: Alt-Freigabe aus der Umstellung — hat niemand geprüft.
+  if (release.legacy || (release.latest && release.latest.legacy)) {
+    return `<span class="status-warn">! Version ${escapeHtml(label || "—")} übernommen, nicht geprüft — bitte einmal freigeben</span>`;
+  }
   if (release.current) return `<span class="status-ok">✓ freigegeben (Version ${escapeHtml(label || "—")})</span>`;
   const n = release.changesSince;
   return `<span class="status-warn">! geändert seit Freigabe ${escapeHtml(label || "")}${n ? ` (${n} ${n === 1 ? "Änderung" : "Änderungen"})` : ""}</span>`;
@@ -774,18 +778,21 @@ function revisionDiffHtml(r) {
 function releaseCardHtml(customer, releaseData) {
   const status = (releaseData && releaseData.status) || customer.release;
   const list = (releaseData && releaseData.releases) || [];
+  const realReleases = list.filter((r) => !r.legacy);
+  const legacyOnly = list.length > 0 && realReleases.length === 0;
   return `<section class="card" id="release-card">
     <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-primary" id="release-btn" data-perm="emergency.freigeben">Freigeben …</button></div>
     <p style="margin:var(--space-2) 0">${releaseStatusHtml(status)}</p>
     <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-xs)">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
     <label class="switch-line"><input type="checkbox" role="switch" id="portal-visible" data-perm="emergency.freigeben"${customer.meta && customer.meta.portal_visible ? " checked" : ""}> Im Kundenportal zeigen</label>
     <p class="muted" id="portal-visible-hint" style="margin:var(--space-1) 0 var(--space-3); font-size:var(--fs-xs)">Nur für Kontakte mit Zugang „alle Tickets“. Gezeigt werden Anrufliste und Handbuch-PDF der jüngsten <strong>freigegebenen</strong> Fassung, nie der Entwurf und nie das Änderungsprotokoll.${list.length === 0 ? " Noch keine Freigabe — im Portal erscheint erst nach der ersten Freigabe etwas." : ""}</p>
+    ${legacyOnly ? `<div class="callout callout-warn legacy-release-note">Die vorhandene Fassung wurde bei der Umstellung auf Freigaben <strong>übernommen, nicht geprüft</strong>. Das Kundenportal zeigt nichts, bis das Handbuch einmal echt freigegeben ist.</div>` : ""}
     ${
       list.length === 0
         ? ""
         : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Freigegebene Fassungen</caption><thead><tr><th scope="col">Version</th><th scope="col">Freigegeben</th><th scope="col">Durch</th><th scope="col"><span class="sr-only">PDF</span></th></tr></thead><tbody>${list
             .map(
-              (r) => `<tr><td class="num">${escapeHtml(r.versionLabel)}</td><td>${fmtIsoDay(r.approvedOn)}<br><small class="muted">erfasst ${fmtDateTime(r.releasedAt)} von ${escapeHtml(r.releasedBy || "—")}</small></td><td>${escapeHtml(r.approvedBy)}${r.note ? `<br><small class="muted">${escapeHtml(r.note)}</small>` : ""}</td><td><a class="btn btn-ghost btn-sm" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/releases/${r.id}/handbook.pdf">${ICON_PRINT} PDF</a></td></tr>`
+              (r) => `<tr><td class="num">${escapeHtml(r.versionLabel)}</td><td>${fmtIsoDay(r.approvedOn)}<br><small class="muted">erfasst ${fmtDateTime(r.releasedAt)} von ${escapeHtml(r.releasedBy || "—")}</small></td><td>${escapeHtml(r.approvedBy)}${r.legacy ? `<br><span class="status-warn">! übernommen, nicht geprüft</span>` : ""}${r.note ? `<br><small class="muted">${escapeHtml(r.note)}</small>` : ""}</td><td><a class="btn btn-ghost btn-sm" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/releases/${r.id}/handbook.pdf">${ICON_PRINT} PDF</a></td></tr>`
             )
             .join("")}</tbody></table></div>`
     }
