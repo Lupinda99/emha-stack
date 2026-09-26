@@ -416,7 +416,8 @@ share.{$DOMAIN} {
 	# pattern as auth's @ownui/@shared. Everything else on this host (create/list/revoke a share)
 	# still requires a logged-in session via the second handle block below. The public side can
 	# only ever fetch a share, or add a file to a request, that a staff member already
-	# deliberately created — never list/delete anything.
+	# deliberately created — never list/delete anything. The two progressive-enhancement scripts the
+	# /u/ page loads are static files and must be public too, or the browser gets the login redirect.
 	#
 	# IMPORTANT: `handle` blocks must not be mixed with bare top-level directives (forward_auth,
 	# reverse_proxy) in the same site block — Caddy sorts directives by its own internal priority
@@ -424,7 +425,7 @@ share.{$DOMAIN} {
 	# ones matched by an earlier `handle` block. Every branch here is wrapped in `handle`, exactly
 	# like auth's, so the mutual-exclusivity Caddy provides between handle blocks actually takes
 	# effect.
-	@public path /d/* /u/*
+	@public path /d/* /u/* /chunked-upload.js /upload-request.js
 	handle @public {
 		reverse_proxy share:3000 {
 			header_up X-Internal-Auth {env.SHARE_INTERNAL_SECRET}
