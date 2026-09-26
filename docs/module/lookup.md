@@ -9,7 +9,9 @@ nach Schwere. Dauerhafte Überwachung mit Alarm gehört in **status**; lookup pr
 
 ## Für wen
 
-Alle Mitglieder der Authentik-Gruppe `tool-lookup` (Superuser immer). Keine feinere Rechtestufe.
+Alle Mitglieder der Authentik-Gruppe `tool-lookup` (Superuser immer). Die Prüfwerkzeuge sind für
+alle offen. Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen): `lookup.watchlist` (aufnehmen, entfernen, neu prüfen, Bericht; ohne Rolle
+erlaubt) und `lookup.nach-status` („Dauerhaft überwachen“, vorher nur `admins`; ohne Rolle aus).
 Ziele sind frei wählbar (jede Domain, jede IP) — deshalb steht das Werkzeug nur angemeldeten
 Mitarbeitern zur Verfügung.
 

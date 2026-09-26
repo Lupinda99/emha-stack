@@ -9,6 +9,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Rechte-Katalog für alle Apps mit Datenbestand** (Tiefe-Audit A5 K3/R5/E7, A6, A7): know (lesen,
+  schreiben, eigene löschen, Anhänge löschen, exportieren, Freigabelinks), runbooks (ausführen,
+  abgeschlossene wieder öffnen, Vorlagen, Zeitpläne/Regeln, Protokoll), emergency (bearbeiten,
+  **freigeben** als eigenes Recht, drucken/PDF), status (quittieren, Monitore, Wartung,
+  Statusseiten, Alarmregeln), lookup (Watchlist, nach status übernehmen), go (Links,
+  Statistiken/Export, Einstellungen), share und pass (anlegen, fremde sehen, löschen, fremde
+  verwalten). Kippschalter in Einstellungen → Rollen; Server prüft über eine Regeltabelle je App
+  (`<app>/lib/permissions.js`, Baustein `createGuard` in `stack-perms.js`), fail-closed wie
+  bisher (503 im gesperrten Zustand), Admins immer. Oberfläche: `shared/perms-ui.js`
+  (`data-perm` deaktiviert mit Hinweis, Hinweis bei nicht erreichbarer Rechteverwaltung).
+- **settings** Neue Katalog-Schlüssel werden beim Start einmalig in bestehende Rollen einsortiert
+  (`catalog_keys`): Standard-Rolle und eigene Rollen nach Standard, Vorlagen nach ihrem Umfang —
+  ohne das verlöre jeder Nicht-Admin z. B. das Lesen in know. Neues enges Geheimnis
+  `PERMS_READ_SECRET` (nur settings + pass, öffnet nur `GET /api/internal/permissions`).
 - **settings/tickets** Abrechnungslauf als Rechnungs**entwurf** nach lexoffice oder sevDesk
   übertragen (P2): Laufakte → „Übertragen …“. Feste Ziel-Hosts, Kontakt über die Kundennummer
   (kein Treffer → Abbruch mit Hinweis, nie stilles Anlegen), doppelte Übertragung über die
@@ -139,6 +153,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Handbuch“ (`shared/account-menu.js`, `stack.links.help` in `shared/links.js`).
 
 ### Geändert
+- **status/lookup/go/pass/share** Rechte statt fester Gruppe `admins` (Rechte-Katalog 2026-09-26):
+  Alarme quittieren/übernehmen/eskalieren darf ohne Rolle jetzt jeder mit App-Zugang (vorher nur
+  admins); Monitore, Wartung, Statusseiten, Alarmregeln, lookup „Dauerhaft überwachen“,
+  go-Einstellungen sowie fremde Einmal-Links/Freigaben verwalten sind vergebbare Rechte (ohne
+  Rolle weiter aus). runbooks/emergency/status: Kunden im Kundenstamm anlegen/umbenennen/
+  deaktivieren braucht zusätzlich die Kundenstamm-Rechte (runbooks: deaktivieren vorher für jeden).
 - **doku** Der Ausdruck der IT-Dokumentation zeigt Passwörter nur noch als „hinterlegt"; mit
   Passwörtern gibt es sie über „Alles exportieren" (Verlauf: „Export mit Passwörtern") oder das
   Notfallblatt. „Erneuerung fällig" zählt nur noch ab einer echten Passwortänderung.

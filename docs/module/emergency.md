@@ -18,8 +18,11 @@ eigenständig mit rein lokaler Kundenliste weiter.
   den Kunden.
 - **Der Kunde** bekommt nur die Druckstücke; er hat keinen Zugang zur Anwendung.
 
-Zugang: Authentik-Gruppe `tool-emergency` (Administratoren immer). Jeder mit Zugang darf Kunden
-anlegen und bearbeiten; **Kunden löschen** dürfen nur Administratoren (Gruppe `admins`) — mit
+Zugang: Authentik-Gruppe `tool-emergency` (Administratoren immer). Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen):
+`emergency.bearbeiten`, `emergency.freigeben` (eigenes Recht, damit Bearbeiten und Freigeben
+getrennt vergeben werden können) und `emergency.exportieren` (Notfallkarte, Handbuch-Druck, PDF);
+ohne Rolle alle drei. Kunden anlegen/umbenennen braucht zusätzlich `customers.anlegen` bzw.
+`customers.bearbeiten`. **Kunden löschen** dürfen nur Administratoren (Gruppe `admins`) — mit
 angebundenem Kundenstamm ein Deaktivieren (Kunde wandert in dessen Papierkorb, siehe
 „Papierkorb“), ohne Kundenstamm wie bisher inklusive aller Daten darunter.
 

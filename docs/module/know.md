@@ -9,10 +9,13 @@ Fragen ausschließlich aus den gespeicherten Einträgen (nie aus allgemeinem Mod
 
 ## Für wen
 
-Alle angemeldeten Nutzer dürfen Einträge lesen, erfassen, bearbeiten und mit „hilfreich"/„nicht
-hilfreich" bewerten. Löschen darf nur der Ersteller oder ein Mitglied der Gruppe `admins`. know hat
-keine feinere Rechtestufe (keine Entwürfe/Freigabe-Workflows) — `visibility` (intern/kunde/alle) ist
-reine Einordnung/Filterung, keine Zugriffskontrolle.
+Rechte aus den Rollen (Einstellungen → Rollen, seit 2026-09-26; Admins immer alles, Server prüft über `lib/permissions.js`, fail-closed bei nicht erreichbaren Einstellungen): `know.lesen` (auch Suche, Assistent, PDF, Portal; ohne es nur das Handbuch),
+`know.schreiben` (anlegen, bearbeiten, Anhänge hochladen, Import, Verknüpfen, Prüfen, Anheften,
+Versionen), `know.loeschen` (eigene Einträge; fremde nur `admins`), `know.anhaenge-loeschen`,
+`know.exportieren` (CSV), `know.freigeben` (Freigabelinks für eigene Einträge; Widerrufen darf jeder
+mit Lesen) und `know.portal-global`. Ohne Rolle: alles außer `know.portal-global`. Im gesperrten
+Zustand ist auch das Lesen gesperrt (503). `visibility` (intern/kunde/alle) ist reine
+Einordnung/Filterung, keine Zugriffskontrolle.
 
 ## Erste Schritte
 
