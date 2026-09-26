@@ -23,7 +23,7 @@ let base;
 const call = H.caller(() => base);
 
 before(async () => {
-  const app = createApp({ directory, deps: { nodemailer: nm } });
+  const app = createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: nm } });
   server = await H.listen(app);
   base = `http://127.0.0.1:${server.address().port}`;
   // SMTP konfigurieren, sonst gibt es nichts zu versenden (wie settings/test/api.test.js).
@@ -125,7 +125,7 @@ test("Mengenbremse: 5 je Empfänger pro Stunde, danach 429 (unabhängig von ande
 
 test("ein Fehlschlag beim Versand loggt nur eine Fehlerklasse, nie den rohen Text der Gegenstelle (Befund 11)", async () => {
   const failing = H.fakeNodemailer({ fail: "535 Authentication failed for user it@firma.de password Sehr-Geheim-123" });
-  const failApp = createApp({ directory, deps: { nodemailer: failing } });
+  const failApp = createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: failing } });
   const failServer = await H.listen(failApp);
   const failBase = `http://127.0.0.1:${failServer.address().port}`;
   const failCall = H.caller(() => failBase);

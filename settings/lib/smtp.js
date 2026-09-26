@@ -17,12 +17,17 @@ const { imapSecurity, forbiddenHost, STACK_SERVICES } = require("./validate");
 const STACK_IPS_TTL_MS = 5 * 60 * 1000;
 let stackIps = null;
 let stackIpsAt = 0;
-async function stackAddresses(lookup) {
+// Dazu der VPS selbst (Folgeauftrag 2026-09-26): die öffentliche Adresse der Basisdomain (DOMAIN,
+// Hairpin auf den eigenen Host) und das Gateway der Docker-Standardbrücke (docker0).
+const DOCKER0_GATEWAY = "172.17.0.1";
+async function stackAddresses(lookup, env = process.env) {
   if (stackIps && Date.now() - stackIpsAt < STACK_IPS_TTL_MS) return stackIps;
+  const names = [...STACK_SERVICES];
+  if (env.DOMAIN) names.push(env.DOMAIN);
   const found = await Promise.all(
-    [...STACK_SERVICES].map((name) => lookup(name, { all: true }).catch(() => []))
+    names.map((name) => lookup(name, { all: true }).catch(() => []))
   );
-  stackIps = new Set(found.flat().map((a) => a.address));
+  stackIps = new Set([...found.flat().map((a) => a.address), DOCKER0_GATEWAY]);
   stackIpsAt = Date.now();
   return stackIps;
 }
@@ -93,14 +98,19 @@ function addressForbidden(address, own, subnets) {
 }
 
 // Prüft ALLE Adressen des Namens und liefert die erste (zum Festnageln). Nicht auflösbar →
-// undefined (die Bibliothek meldet den Fehler dann selbst).
+// Fehler (Folgeauftrag 2026-09-26): sonst verbände die Bibliothek ungepinnt mit dem Namen und
+// löste ihn selbst ein zweites Mal auf — ein Angreifer-DNS könnte die erste Antwort scheitern
+// lassen und die zweite auf eine interne Adresse zeigen (Rebinding). IP-Literale brauchen kein DNS.
 async function assertHostAllowed(host, lookup = dns.promises.lookup, { interfaces } = {}) {
   let addrs;
+  const bare = String(host || "").replace(/^\[|\]$/g, "");
+  const literal = net.isIP(bare);
   try {
-    addrs = await lookup(host, { all: true });
+    addrs = literal ? [{ address: bare, family: literal }] : await lookup(host, { all: true });
   } catch {
-    return undefined;
+    throw new Error(`Der Server ${host} lässt sich nicht auflösen.`);
   }
+  if (!addrs || !addrs.length) throw new Error(`Der Server ${host} lässt sich nicht auflösen.`);
   const own = await stackAddresses(lookup);
   const subnets = ownSubnets(interfaces);
   for (const { address } of addrs || []) {
@@ -108,7 +118,7 @@ async function assertHostAllowed(host, lookup = dns.promises.lookup, { interface
       throw new Error(`Der Server ${host} ist nicht erlaubt: er zeigt auf eine interne Adresse (${address}).`);
     }
   }
-  return addrs && addrs[0] ? addrs[0].address : undefined;
+  return addrs[0].address;
 }
 
 // Festgenagelte Verbindungsziele: IP statt Name, Name bleibt für SNI/Zertifikat.
@@ -259,4 +269,5 @@ function createImap(imap, password, deps = {}) {
 module.exports = {
   createSmtp, createImap, transportOptions, imapOptions, assertHostAllowed,
   pinnedTransportOptions, pinnedImapOptions, embeddedIpv4, inSubnet,
+  resetStackAddresses: () => { stackIps = null; stackIpsAt = 0; },
 };

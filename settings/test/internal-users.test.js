@@ -22,7 +22,7 @@ before(async () => {
     client: createClient({ baseUrl: "http://127.0.0.1:3531", token: "t-int", publicHost: "auth.example.test" }),
     cacheMs: 0,
   });
-  server = await H.listen(createApp({ directory: H.fakeDirectory(), usersDirectory, deps: { nodemailer: H.fakeNodemailer() } }));
+  server = await H.listen(createApp({ directory: H.fakeDirectory(), usersDirectory, deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() } }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => {

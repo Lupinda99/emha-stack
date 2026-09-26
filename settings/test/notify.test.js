@@ -29,7 +29,7 @@ before(async () => {
   const db = getDb();
   const v = V.validateMailConfig({ kind: "smtp", smtp: { host: "smtp.firma.de", security: "tls", from: "it@firma.de" } });
   connector.saveConfig(db, v.value, "test");
-  server = await H.listen(createApp({ directory, deps: { nodemailer: nm } }));
+  server = await H.listen(createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: nm } }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server && server.close());

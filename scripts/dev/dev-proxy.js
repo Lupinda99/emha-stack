@@ -33,7 +33,7 @@ const SECRET = process.env.INTERNAL_SECRET || "dev-secret";
 // einer lokal laufenden customers-Instanz; ohne Angabe geht /api/console/* wie alles andere an die
 // App (die dann 404 liefert, die Shell laeuft trotzdem im statischen Modus).
 const CONSOLE = Number(arg("console", "0"));
-const CONSOLE_SECRET = process.env.CUSTOMERS_INTERNAL_SECRET || SECRET;
+const CONSOLE_SECRET = process.env.CUSTOMERS_UI_SECRET || process.env.CUSTOMERS_INTERNAL_SECRET || SECRET;
 // Zweites Console-Geheimnis (X-Console-Auth, nur Caddy + customers): die customers-Instanz muss
 // mit demselben CONSOLE_PROXY_SECRET laufen (Vorgabe "dev-secret").
 const CONSOLE_PROXY_SECRET = process.env.CONSOLE_PROXY_SECRET || "dev-secret";

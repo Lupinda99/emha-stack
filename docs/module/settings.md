@@ -28,8 +28,9 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
      Adressen auf Loopback, Link-Local, einen Container dieses Stacks oder ein eigenes Docker-Netz
      (auch das Gateway) zeigt — IPv4-gemappte IPv6-Adressen eingeschlossen. Verbunden wird dann mit
      genau der geprüften Adresse (Schutz gegen DNS-Rebinding), das Zertifikat wird weiter gegen den
-     eingetragenen Namen geprüft (`lib/smtp.js`, Härtung 2026-09-26). Relays im übrigen LAN
-     bleiben erlaubt.
+     eingetragenen Namen geprüft (`lib/smtp.js`, Härtung 2026-09-26). Ein nicht auflösbarer Name
+     wird abgelehnt; gesperrt sind auch die öffentliche Adresse der Basisdomain (der Server
+     selbst) und das Docker-Gateway 172.17.0.1. Relays im übrigen LAN bleiben erlaubt.
    - *Microsoft 365*: Verzeichnis-ID, Anwendungs-ID, geheimer Clientschlüssel und Postfach einer
      App-Registrierung mit `Mail.Send` (für den Eingang zusätzlich `Mail.ReadWrite`), optional
      „Ordner für DMARC-Berichte" (per Anzeigename gesucht, braucht ebenfalls `Mail.ReadWrite` —

@@ -237,12 +237,21 @@ wirklich braucht (Allowlist in `customers/lib/caller-auth.js`, Übersicht in
 | `CUSTOMERS_SECRET_GO`, `_KNOW`, `_LABELS`, `_LOOKUP`, `_SHARE` | nur Kundenliste (und Logos) lesen |
 | `CUSTOMERS_SECRET_SETTINGS` | Tags, Zusatzfelder, Einstellungen, Glocke |
 
+Dazu kommt `CUSTOMERS_UI_SECRET`: das Geheimnis, das Caddy auf die **Oberfläche** von customers
+(Kundenstamm-Host und `/api/console/*`) stempelt. Es kennen nur Caddy und customers — bisher war es
+dasselbe `CUSTOMERS_INTERNAL_SECRET`, das jede App hat, und ein kompromittierter Dienst hätte sich
+mit gefälschten Authentik-Headern als Administrator ausgeben können.
+
 `install.sh` erzeugt sie bei Neuinstallationen. Bestehende Installation nachrüsten:
 
 ```bash
 scripts/secrets/add-customers-secrets.sh        # hängt nur fehlende Schlüssel an, zeigt keine Werte
-docker compose up -d customers doku emergency go know labels lookup runbooks settings share speak status tickets
+docker compose up -d caddy customers doku emergency go know labels lookup runbooks settings share speak status tickets
 ```
+
+Alle in **einem** Aufruf (Caddy braucht einen neuen Container, kein `reload`). Bis
+`CUSTOMERS_UI_SECRET` gesetzt ist, stempelt Caddy den alten Wert (`${CUSTOMERS_UI_SECRET:-${CUSTOMERS_INTERNAL_SECRET}}`)
+und customers akzeptiert ihn (Warnung „CUSTOMERS_UI_SECRET fehlt“).
 
 Übergang ohne Ausfall: Solange ein Dienst sein Geheimnis noch nicht hat, akzeptiert customers für
 ihn weiter `CUSTOMERS_INTERNAL_SECRET` und schreibt einmalig „… nutzt noch das gemeinsame
@@ -251,8 +260,8 @@ CUSTOMERS_INTERNAL_SECRET“ ins Log (`docker compose logs customers | grep CUST
 abgewiesen — vorher klären. Sind alle zwölf gesetzt, öffnet das gemeinsame Geheimnis
 `/api/internal/*` nicht mehr (401). `CUSTOMERS_INTERNAL_SECRET` bleibt trotzdem nötig: Caddy
 stempelt es auf die Oberfläche von customers, und die Apps nutzen es untereinander weiter.
-customers immer **zusammen mit oder vor** den Aufrufern neu erstellen — ein Aufrufer mit neuem
-Geheimnis gegen ein altes customers-Image bekommt 401.
+Nach dem Setzen customers, Caddy und die Aufrufer immer gemeinsam neu erstellen — ein Aufrufer mit
+neuem Geheimnis gegen ein customers mit alter Umgebung bekommt 401.
 
 Vor der **ersten echten** Übertragung über `BILLING_PUSH_SECRET` nach lexoffice oder sevDesk einmal
 gegen einen Sandbox-/Testzugang prüfen — bisher nur im Demo-Modus und gegen Attrappen getestet,

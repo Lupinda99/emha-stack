@@ -24,7 +24,7 @@ const call = H.caller(() => base);
 before(async () => {
   const app = createApp({
     directory,
-    deps: { nodemailer: nm },
+    deps: { lookup: H.fakeLookup, nodemailer: nm },
     usersRouter: (ctx) => {
       usersCtx = ctx;
       const r = express.Router();
@@ -149,7 +149,7 @@ test("Interne API: Status und Versand", async () => {
 
 test("Kaputter Versand: 502 mit Klartext, Status zeigt letzten Fehler ohne Passwort", async () => {
   const failing = H.fakeNodemailer({ fail: "Authentication failed for Sehr-Geheim-123" });
-  const app = createApp({ directory, deps: { nodemailer: failing } });
+  const app = createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: failing } });
   const s = await H.listen(app);
   const c = H.caller(() => `http://127.0.0.1:${s.address().port}`);
   const r = await c("POST", "/api/internal/mail/send", { headers: H.INTERNAL, body: { app: "tickets", to: ["a@b.de"], subject: "x", text: "y" } });
@@ -271,7 +271,7 @@ test("Sicherheitsreview 3: CSRF — ändernde Oberflächen-Anfragen nur aus ders
 
 test("Sicherheitsreview 2: Mengenbremse je App auf /mail/send und /notify → 429 mit Klartext", async () => {
   const { createLimiter } = require("../lib/ratelimit");
-  const app = createApp({ directory, deps: { nodemailer: nm }, limiter: createLimiter({ perApp: 3, total: 5 }) });
+  const app = createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: nm }, limiter: createLimiter({ perApp: 3, total: 5 }) });
   const s = await H.listen(app);
   const c = H.caller(() => `http://127.0.0.1:${s.address().port}`);
   const send = (appName) => c("POST", "/api/internal/mail/send", { headers: H.INTERNAL, body: { app: appName, to: ["a@b.de"], subject: "x", text: "y" } });
@@ -288,7 +288,7 @@ test("Sicherheitsreview 2: Mengenbremse je App auf /mail/send und /notify → 42
 });
 
 test("Ohne gesetztes Proxy-Secret ist die Oberfläche zu (kein leeres Secret als Schlüssel)", async () => {
-  const app = createApp({ directory, deps: { nodemailer: nm }, proxySecret: "" });
+  const app = createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: nm }, proxySecret: "" });
   const s = await H.listen(app);
   const c = H.caller(() => `http://127.0.0.1:${s.address().port}`);
   assert.equal((await c("GET", "/api/me", { headers: { ...H.ADMIN, "X-Internal-Auth": "" } })).status, 403);

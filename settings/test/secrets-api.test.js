@@ -33,7 +33,7 @@ function useKeys(active, retired = "") {
 const SMTP = (password) => ({ kind: "smtp", smtp: { host: "smtp.firma.de", port: 587, security: "starttls", user: "it@firma.de", password, from: "it@firma.de" } });
 
 before(async () => {
-  server = await H.listen(createApp({ directory, deps: { nodemailer: H.fakeNodemailer() } }));
+  server = await H.listen(createApp({ directory, deps: { lookup: H.fakeLookup, nodemailer: H.fakeNodemailer() } }));
   base = `http://127.0.0.1:${server.address().port}`;
 });
 after(() => server && server.close());

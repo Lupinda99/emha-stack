@@ -16,7 +16,7 @@ const nm = H.fakeNodemailer();
 let server;
 
 before(async () => {
-  server = await H.listen(createApp({ directory: H.fakeDirectory({ users: { ben: { username: "ben", email: "ben@x.de", isActive: true } } }), deps: { nodemailer: nm } }));
+  server = await H.listen(createApp({ directory: H.fakeDirectory({ users: { ben: { username: "ben", email: "ben@x.de", isActive: true } } }), deps: { lookup: H.fakeLookup, nodemailer: nm } }));
   process.env.SETTINGS_URL = `http://127.0.0.1:${server.address().port}`;
   process.env.SETTINGS_INTERNAL_SECRET = "internal-test";
 });
