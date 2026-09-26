@@ -18,6 +18,14 @@ const EVENTS = {
   watchUpdate: "tickets.watch_update",
   slaAtRisk: "tickets.sla_at_risk",
   slaBreached: "tickets.sla_breached",
+  // Regression-Fix (Re-Audit R4, D1-Nacharbeit): appointments.js ruft appointmentChanged direkt
+  // über sendEvent() auf (kein eigener notifyTicket()-Aufruf dort, siehe dortigen Kommentar);
+  // automationMatched setzt server.js explizit als `event`-Override auf notifyTicket(), statt sich
+  // auf den Standardzweig (kind unbekannt -> watchUpdate) zu verlassen — beide Ereignisse sollen
+  // in settings/„Mein Konto" eigenständig sichtbar und einzeln abschaltbar sein, nicht unter
+  // „Beobachtetes Ticket geändert" verschwinden.
+  appointmentChanged: "tickets.appointment_changed",
+  automationMatched: "tickets.automation_matched",
 };
 const TEXT_MAX = 300;
 const LIST_LIMIT = 50;

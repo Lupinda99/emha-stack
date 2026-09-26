@@ -1519,7 +1519,7 @@ function createApp() {
         }
         // Auch ohne sichtbare Änderung soll der Zuständige wissen, dass die Regel gegriffen hat.
         if (notices.length === 0) {
-          await N.notifyTicket(db, { ticket: updated, kind: "automation", text: `Regel „${rule.name}“ hat angeschlagen (seit ${rule.conditions.days} Tag(en) unverändert)`, actor: null, url: ticketUrl(updated), now });
+          await N.notifyTicket(db, { ticket: updated, kind: "automation", event: N.EVENTS.automationMatched, text: `Regel „${rule.name}“ hat angeschlagen (seit ${rule.conditions.days} Tag(en) unverändert)`, actor: null, url: ticketUrl(updated), now });
         }
         done.push({ automationId: rule.id, ticketId: fresh.id });
       }
@@ -3928,7 +3928,7 @@ function createApp() {
   });
 
   // --- Planung: Termine am Ticket und Wochenansicht (lib/appointments.js) --------------------------
-  APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel });
+  APPT.registerAppointmentRoutes(app, { db, authUser, addEvent, userDisplayNames, ticketLabel, ticketUrl });
   // --- Einsatzprotokoll (lib/protocols.js, PDF in lib/protocol-pdf.js) ------------------------------
   PROT.registerProtocolRoutes(app, { db, authUser, addEvent, userDisplayNames, activityRow, checklistFor, sendAsAttachment, requireAdmin: (req, res, next) => next() /* Recht „Einsatzprotokolle löschen" prüft lib/permissions.js */, brandName: BRAND_NAME, todayIso, branding, drawLogos });
   // --- Gespeicherte Ansichten (je Benutzer) und Textvorlagen (für alle) ----------------------------

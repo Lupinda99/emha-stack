@@ -12,6 +12,11 @@
 // in der Zeitzone des Betriebs (TICKETS_TZ, Standard Europe/Berlin) und nicht in der des
 // Containers — der läuft in UTC, und „Montag 00:00" wäre sonst Montag 02:00 Ortszeit.
 const VIS = require("./visibility");
+// Regression-Fix (Re-Audit R4, D1-Nacharbeit): Terminmeldungen liefen bisher NUR in die lokale
+// notifications-Tabelle (die jetzt entfernte zweite Glocke) — ohne den zentralen Weg wären sie mit
+// ihr spurlos verschwunden. N.sendEvent() ist die central-only Hälfte von notifyTicket() (kein
+// zweiter lokaler Insert, den gibt es hier schon per insertNotification).
+const N = require("./notify");
 
 const STATUSES = ["geplant", "erledigt", "abgesagt"];
 const LOCATIONS = ["remote", "vor_ort"];
@@ -239,7 +244,7 @@ function listOf(v) {
 // --- Routen ----------------------------------------------------------------------------------------
 // deps: { db, authUser, addEvent, userDisplayNames, ticketLabel }
 function registerAppointmentRoutes(app, deps) {
-  const { db, authUser, addEvent, userDisplayNames, ticketLabel } = deps;
+  const { db, authUser, addEvent, userDisplayNames, ticketLabel, ticketUrl } = deps;
   const getTicket = db.prepare("SELECT * FROM tickets WHERE id = ?");
   const getAppointment = db.prepare("SELECT a.*, tm.name AS team_name FROM ticket_appointments a LEFT JOIN teams tm ON tm.id = a.team_id WHERE a.id = ?");
   const touchTicket = db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?");
@@ -268,6 +273,10 @@ function registerAppointmentRoutes(app, deps) {
     const by = actorUser.name || actorUser.username || "jemand";
     const text = `${ticketLabel(ticket.number)}: Termin ${verb} – ${fmtSpan(a.startsAt, a.endsAt)} (${a.location === "remote" ? "remote" : "vor Ort"}), von ${by}`;
     insertNotification.run(a.username, ticket.id, text.slice(0, 300), now);
+    N.sendEvent({
+      event: "tickets.appointment_changed", ticket, text, url: ticketUrl(ticket), actor: actorUser.username,
+      recipients: { users: [a.username] }, dedupeKey: `tickets.appointment_changed:${ticket.id}:${a.username}:${now}`,
+    });
   }
 
   // Die BISHERIGE Person erfährt, wenn ihr Termin abgesagt, gelöscht oder jemand anderem gegeben
@@ -277,6 +286,10 @@ function registerAppointmentRoutes(app, deps) {
     const by = actorUser.name || actorUser.username || "jemand";
     const text = `${ticketLabel(ticket.number)}: Termin ${fmtSpan(row.starts_at, row.ends_at)} ${what}, von ${by}`;
     insertNotification.run(row.username, ticket.id, text.slice(0, 300), now);
+    N.sendEvent({
+      event: "tickets.appointment_changed", ticket, text, url: ticketUrl(ticket), actor: actorUser.username,
+      recipients: { users: [row.username] }, dedupeKey: `tickets.appointment_changed:${ticket.id}:${row.username}:${now}`,
+    });
   }
 
   function loadTicketOr404(id, res) {

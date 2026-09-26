@@ -14,6 +14,12 @@
 //
 // `audience` beschreibt in Worten, wer es bekommt — die tatsächlichen Empfänger nennt die
 // aufrufende App (recipients.users/groups), settings löst nur auf und filtert.
+//
+// tickets.appointment_changed/tickets.automation_matched (Regression-Fix nach D1): beide liefen
+// vor D1 NUR in der jetzt entfernten zweiten Glocke — ohne eigenes Ereignis wären sie mit ihr
+// spurlos verschwunden. Beide bewusst inapp-only (mail: false): ein Termin, der im Disponier-
+// Alltag mehrfach am Tag verschoben wird, oder eine Automatisierungsregel, die regelmäßig greift,
+// wäre als Mail-Flut zu viel — genau die Abwägung, die bei tickets.watch_update schon galt.
 "use strict";
 
 const EVENTS = [
@@ -21,6 +27,8 @@ const EVENTS = [
   { event: "tickets.new_unassigned", app: "tickets", label: "Neues Ticket ohne Zuständigen", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },
   { event: "tickets.customer_reply", app: "tickets", label: "Kunde hat geantwortet", audience: "Zuständiger und Beobachter", mail: true, inapp: true },
   { event: "tickets.watch_update", app: "tickets", label: "Beobachtetes Ticket geändert", audience: "Beobachter (Status, Kommentar)", mail: false, inapp: true },
+  { event: "tickets.appointment_changed", app: "tickets", label: "Termin geplant/verschoben/abgesagt", audience: "Zugeteilter Techniker (nicht bei eigener Änderung)", mail: false, inapp: true },
+  { event: "tickets.automation_matched", app: "tickets", label: "Automatisierungsregel hat angeschlagen", audience: "Zuständiger, sonst Beobachter", mail: false, inapp: true },
   { event: "tickets.sla_at_risk", app: "tickets", label: "SLA droht zu reißen", audience: "Zuständiger, sonst alle mit Zugriff auf den Service Desk", mail: true, inapp: true },
   { event: "tickets.sla_breached", app: "tickets", label: "SLA gerissen", audience: "Zuständiger und Administratoren", mail: true, inapp: true },
   { event: "tickets.report_monthly", app: "tickets", label: "Monatsbericht (PDF)", audience: "Alle mit Zugriff auf den Service Desk", mail: false, inapp: false },
