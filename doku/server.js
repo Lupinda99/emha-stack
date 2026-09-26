@@ -2273,7 +2273,14 @@ app.get("/api/customers/:id/dashboard", async (req, res) => {
          -- Standorte fehlten bisher als Zahl, obwohl sie eigene Ansichten haben.
          (SELECT count(*)::int FROM documents WHERE customer_id = $1 AND deleted_at IS NULL) AS documents,
          (SELECT count(*)::int FROM assets WHERE customer_id = $1 AND deleted_at IS NULL) AS assets,
-         (SELECT count(*)::int FROM locations WHERE customer_id = $1) AS locations`,
+         (SELECT count(*)::int FROM locations WHERE customer_id = $1) AS locations,
+         -- Kachel „MFA x/y" (M365-Import, Migration 037): aktive Mitgliedskonten verbundener Tenants.
+         (SELECT count(*)::int FROM m365_users u JOIN m365_tenants t ON t.id = u.tenant_row_id
+           WHERE u.customer_id = $1 AND t.connected AND u.removed_in_tenant_at IS NULL AND u.account_enabled AND u.user_type = 'Member') AS m365_members,
+         (SELECT count(*)::int FROM m365_users u JOIN m365_tenants t ON t.id = u.tenant_row_id
+           WHERE u.customer_id = $1 AND t.connected AND u.removed_in_tenant_at IS NULL AND u.account_enabled AND u.user_type = 'Member' AND u.mfa_state = 'registered') AS m365_mfa,
+         (SELECT count(*)::int FROM m365_users u JOIN m365_tenants t ON t.id = u.tenant_row_id
+           WHERE u.customer_id = $1 AND t.connected AND u.removed_in_tenant_at IS NULL AND u.account_enabled AND u.user_type = 'Member' AND u.mfa_state = 'unknown') AS m365_mfa_unknown`,
       [customerId]
     ),
     pool.query(`SELECT count(*)::int AS n FROM general_devices WHERE customer_id = $1 AND location_id IS NULL`, [customerId]),
@@ -7308,6 +7315,43 @@ assetsRoutes.register(app, {
 
 // --- Fristen-Erinnerungen: Fristart-Vorgaben + Frist-Überschreibungen (Welle 3, Paket I) -------
 require("./deadline-reminder-routes").register(app, { pool, logAudit, currentUser, isAdminReq });
+
+// --- Microsoft 365 (Tiefe-Runde, Paket M365): Abgleich über settings, nur Vorschläge -----------
+// createRecord legt über denselben Weg wie die Oberfläche an (insertRecordRow: Verschlüsselung,
+// Verlauf) — der Import schreibt it_users/licenses ausschließlich, wenn ein Mensch übernimmt.
+{
+  const m365 = require("./lib/m365-sync");
+  const settingsM365 = m365.createSettingsM365Client();
+  const m365Sync = m365.createM365Sync({ pool, settings: settingsM365, logAudit });
+  require("./m365-routes").register(app, {
+    pool, requirePermission, hasPermission, logAudit, currentUser, sync: m365Sync, settings: settingsM365,
+    createRecord: async (req, urlSegment, customerId, body, detail) => {
+      const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === urlSegment);
+      return insertRecordRow(req, rt, customerId, await customerNameOf(customerId), body, currentUser(req), detail);
+    },
+    // Ändern auf demselben Weg wie PATCH /api/<typ>/:id: nur Felder des Datensatztyps (nie das
+    // verschlüsselte), Datumsfelder über dateFieldValue, derselbe Verlaufseintrag "updated".
+    updateRecord: async (req, urlSegment, id, fields, detail) => {
+      const rt = RECORD_TYPE_REGISTRY.find((r) => r.urlSegment === urlSegment);
+      const existing = (await pool.query(`SELECT * FROM ${rt.table} WHERE id = $1`, [id])).rows[0];
+      if (!existing) return null;
+      const keys = Object.keys(fields).filter((f) => rt.fields.includes(f) && f !== rt.encryptedField);
+      if (!keys.length) return existing;
+      const values = keys.map((f) => (rt.dateFields.includes(f) ? dateFieldValue(f, fields[f], DATE_FIELD_LABELS[f]) : String(fields[f] ?? "").trim()));
+      const { rows } = await pool.query(
+        `UPDATE ${rt.table} SET ${keys.map((f, i) => `${f} = $${i + 1}`).join(", ")} WHERE id = $${keys.length + 1} RETURNING *`,
+        [...values, id]
+      );
+      await logAudit(pool, {
+        customerId: existing.customer_id, customerName: await customerNameOf(existing.customer_id),
+        entityType: rt.entityType, entityName: rows[0][rt.nameField] || rt.entityLabel,
+        action: "updated", detail, actor: currentUser(req),
+      });
+      return rows[0];
+    },
+  });
+  m365Sync.start();
+}
 
 // --- Werkzeuge: IP-Plan, Reifegrad, Notfallblatt, Checklisten (Spec Runde 3 §6) -----------------
 // Wie die beiden Router darüber: Rechte, Verlauf und Entschlüsselung kommen von hier herein, damit

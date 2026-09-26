@@ -48,6 +48,10 @@ function createCustomersClient({ baseUrl, secret, fetch: fetchImpl, timeoutMs = 
   }
 
   return {
+    // Kundenliste für die Auswahl „Microsoft 365 verbinden" (voller Abzug inkl. Tombstones; der
+    // Aufrufer blendet gelöschte und zusammengeführte Kunden aus) und ein einzelner Kunde.
+    list: () => request("GET", "/customers?since=0"),
+    get: (id) => request("GET", `/customers/${encodeURIComponent(id)}`),
     settings: () => request("GET", "/settings"),
     saveSettings: (body, actor) => request("PUT", "/settings", { body, actor }),
     tags: () => request("GET", "/tags"),

@@ -78,6 +78,15 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 - **Werkzeuge**: Kundenstamm-Einstellungen (Etiketten, Pflichtfelder) direkt hier, für die übrigen
   Apps ein Sprung in deren eigene Einstellungen.
 - **Protokoll** aller Änderungen an Einstellungen, Konnektor und Benutzern.
+- **Microsoft 365** (seit 26.09.2026): die eine mandantenfähige App-Registrierung (Client-ID,
+  Clientschlüssel oder Zertifikat über `lib/secrets.js`, Ablage „m365“), je zentralem Kunden
+  der Tenant nach Admin-Consent (`GET /m365/callback`, `state` = Einmalwert, 72 h, nur als
+  SHA-256 gespeichert; Zustimmung gilt erst, wenn ein Token im Kunden-Tenant kommt), Tenant-ID
+  von Hand, Verbindung prüfen/trennen, Demo-Modus (`lib/m365/fake.js`, Schalter oder
+  `M365_DEMO=1`). Token je Tenant per Client-Credentials (`lib/graph.js` `createTenantGraph`,
+  Zertifikat als Client-Assertion, Paging, 429-Retry-After). Interne API für doku
+  `/api/internal/m365/*` NUR mit `M365_SYNC_SECRET`. Anleitung:
+  [../betrieb/m365.md](../betrieb/m365.md).
 
 ### Rechte aus Rollen: fail-closed
 
@@ -131,7 +140,7 @@ andere Apps), `SETTINGS_PROXY_SECRET` (Caddy↔settings), `PORTAL_API_SECRET` (K
 `reply-notify`, ausgelöst von tickets), `PORTAL_INVITE_SECRET` (nur `invite-mail`, ausgelöst von
 customers), `TICKETS_INBOUND_SECRET`/`TICKETS_URL`
 (Mail-Eingang an tickets), `AUTHENTIK_SETTINGS_TOKEN`/`AUTHENTIK_API_URL` (Benutzerverwaltung),
-`CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
+`M365_SYNC_SECRET` (nur `/api/internal/m365/*`, nur doku), `M365_DEMO` (1 = Microsoft-365-Demo-Daten), `CUSTOMERS_INTERNAL_SECRET`/`CUSTOMERS_URL`, `PUBLIC_BASE_URL`, `DOMAIN`/`BRAND_NAME`.
 
 ## Datenhaltung und Backup
 
@@ -145,6 +154,8 @@ Vor jeder Umschlüsselung und vor dem Verwerfen unlesbarer Geheimnisse legt sett
 
 `node seed-demo.js` (`--dry-run`, `--help`) legt nur fiktive Firmendaten an, keine Geheimnisse und
 keinen Konnektor.
+Mit `--m365` zusätzlich den Microsoft-365-Demo-Modus und Demo-Tenants für bis zu drei Kunden
+(braucht den Kundenstamm).
 
 ## Grenzen / nicht enthalten
 

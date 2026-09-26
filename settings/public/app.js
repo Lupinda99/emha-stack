@@ -1,6 +1,7 @@
 // settings — Oberfläche der Einstellungen. Vanilla JS, kein Build-Schritt, keine Inline-Skripte
 // (CSP script-src 'self'). Reiter oben (Standardaufbau): Mein Konto (alle) · Unternehmen · E-Mail ·
-// Benutzer & Rechte · Werkzeuge · Protokoll (nur Administratoren; der Server prüft jede Admin-Route
+// Benutzer & Rechte · Rollen · Werkzeuge · Microsoft 365 (public/m365.js) · Protokoll (nur
+// Administratoren; der Server prüft jede Admin-Route
 // selbst). „Werkzeuge" bündelt die Einstellungen der Apps: den Kundenstamm direkt hier, die übrigen
 // als Karte mit Sprung in die Einstellungsseite der jeweiligen App.
 //
@@ -147,6 +148,7 @@
     { id: "benutzer", label: "Benutzer & Rechte", admin: true, render: renderUsers },
     { id: "rollen", label: "Rollen", admin: true, render: renderRoles },
     { id: "werkzeuge", label: "Werkzeuge", admin: true, render: renderTools },
+    { id: "m365", label: "Microsoft 365", admin: true, render: renderM365 },
     { id: "protokoll", label: "Protokoll", admin: true, render: renderAudit },
   ];
   function visibleTabs() {
@@ -760,6 +762,30 @@
     window.settingsRoles.render(view, { api, escapeHtml, toast });
   }
 
+  // Microsoft 365 (App-Registrierung, Tenant je Kunde): eigene Datei wie roles.js.
+  let m365Script = null;
+  function loadM365Script() {
+    if (window.settingsM365) return Promise.resolve(true);
+    if (!m365Script) {
+      m365Script = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "/m365.js?v=20260926-1";
+        s.onload = () => resolve(!!window.settingsM365);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+    return m365Script;
+  }
+  async function renderM365() {
+    if (!(await loadM365Script())) {
+      view.innerHTML = '<p class="field-error">Der Bereich Microsoft 365 konnte nicht geladen werden.</p>';
+      return;
+    }
+    const rest = location.hash.replace(/^#\/?/, "").split("/").slice(1).join("/");
+    await window.settingsM365.render(view, { api, escapeHtml, toast, fmtDate, secretField, showFieldErrors }, rest);
+  }
+
   async function renderUsers() {
     const ok = await loadUsersScript();
     if (!ok || !window.settingsUsers || typeof window.settingsUsers.render !== "function") {
@@ -1143,6 +1169,17 @@
 
   // --- Protokoll --------------------------------------------------------------------------------
   const ACTION_LABELS = {
+    "m365.app.update": "Microsoft 365: App-Registrierung geändert",
+    "m365.app.verify": "Microsoft 365: Anmeldung getestet",
+    "m365.demo": "Microsoft 365: Demo-Modus geschaltet",
+    "m365.connect.demo": "Microsoft 365: Demo-Tenant verbunden",
+    "m365.consent.link": "Microsoft 365: Zustimmungs-Link erzeugt",
+    "m365.consent": "Microsoft 365: Zustimmung erhalten",
+    "m365.consent.denied": "Microsoft 365: Zustimmung abgelehnt",
+    "m365.tenant.manual": "Microsoft 365: Tenant-ID eingetragen",
+    "m365.check": "Microsoft 365: Verbindung geprüft",
+    "m365.enabled": "Microsoft 365: Abgleich geschaltet",
+    "m365.disconnect": "Microsoft 365: Verbindung getrennt",
     "company.update": "Unternehmen geändert",
     "mail.update": "E-Mail-Konnektor geändert",
     "mail.verify": "Verbindung getestet",
@@ -1159,7 +1196,7 @@
     "tools.customers.field.update": "Kundenstamm: Zusatzfeld geändert",
     "tools.customers.field.delete": "Kundenstamm: Zusatzfeld gelöscht",
   };
-  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"]];
+  const AUDIT_FILTERS = [["", "Alle"], ["user", "Benutzer & Rechte"], ["mail", "E-Mail"], ["company", "Unternehmen"], ["notifications", "Benachrichtigungen"], ["tools", "Werkzeuge"], ["m365", "Microsoft 365"]];
   function auditRows(entries) {
     return entries
       .map((e) => {

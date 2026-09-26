@@ -3,7 +3,7 @@ titel: Einstellungen
 teil: verwaltung
 reihenfolge: 2
 zielgruppe: admin
-kurz: Firmendaten und Logo, der E-Mail-Konnektor für Versand und Eingang, Benachrichtigungen und die Einstellungen der einzelnen Apps.
+kurz: Firmendaten und Logo, der E-Mail-Konnektor für Versand und Eingang, Benachrichtigungen, die Einstellungen der einzelnen Apps und die Anbindung an Microsoft 365.
 ---
 
 Die [Einstellungen](app:settings) sind die eine Stelle für alles, was einmal eingerichtet wird und
@@ -74,6 +74,27 @@ Desk funktionieren trotzdem.
   Zusatzfelder für den Kundenstamm.
 - Für die übrigen Apps ein Sprung in deren eigene Einstellungen, etwa Kategorien, Vorlagen und
   SLA-Standard im Service Desk oder Prüfintervalle in der Wissensdatenbank.
+
+# Microsoft 365
+
+Damit die Dokumentation Benutzer, Lizenzen und den MFA-Stand eines Kunden aus dessen Microsoft 365
+holt, gibt es eine App-Registrierung in deinem eigenen Microsoft-Tenant. Jeder Kunde stimmt ihr
+einmal zu, ein Kundenpasswort braucht es dafür nicht.
+
+1. **App-Registrierung**: Anwendungs-ID (Client-ID), die Verzeichnis-ID deines Tenants und ein
+   Zertifikat (empfohlen) oder einen Clientschlüssel eintragen und speichern. Die
+   **Umleitungs-URI** darunter trägst du in Microsoft Entra bei der App als „Web“ ein.
+   **Anmeldung testen** prüft die Angaben. Die Schritt-für-Schritt-Anleitung für Entra steht in
+   der Betriebsdokumentation (`docs/betrieb/m365.md`).
+2. **Kunden-Tenants**: Kunde wählen, **Microsoft 365 verbinden**. Den angezeigten Link bekommt der
+   globale Administrator des Kunden, oder du öffnest ihn selbst und melden sich mit dessen Konto
+   an. Nach der Zustimmung steht der Kunde auf **✓ Verbunden**. Landet der Rücksprung beim
+   Kunden statt hier, trägst du über das Zeilenmenü die **Tenant-ID** ein.
+3. Im Zeilenmenü außerdem: **Verbindung prüfen**, **Abgleich ausschalten** und **Verbindung
+   trennen**. Beim Trennen bleiben bereits übernommene Daten in der Dokumentation stehen.
+
+Mit dem Schalter **Demo-Modus** entsteht beim Verbinden ohne Microsoft ein Demo-Tenant mit
+erfundenen Beispieldaten, gekennzeichnet mit „Demo“. Das eignet sich für Vorführungen.
 
 # Protokoll
 

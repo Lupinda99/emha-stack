@@ -56,8 +56,9 @@ PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e P
   -v "$PWD/doku/jobs-db.test.js:/app/jobs-db.test.js:ro" \
   -v "$PWD/doku/check-engine-db.test.js:/app/check-engine-db.test.js:ro" \
   -v "$PWD/doku/secret-routes-db.test.js:/app/secret-routes-db.test.js:ro" \
+  -v "$PWD/doku/m365-db.test.js:/app/m365-db.test.js:ro" \
   -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
-  -w /app stack-doku node --test agent-api.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js secret-routes-db.test.js
+  -w /app stack-doku node --test agent-api.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js secret-routes-db.test.js m365-db.test.js
 
 # Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
 # Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur
