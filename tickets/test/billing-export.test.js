@@ -17,6 +17,7 @@ const F = require("../lib/billing-formats");
 const { createApp } = require("../server");
 
 const AUTH = { "X-Internal-Auth": "test", "X-Authentik-Username": "a.schmidt", "X-Authentik-Name": "Anna Schmidt", "X-Authentik-Email": "a.schmidt@example.test", "X-Authentik-Groups": "admins" };
+let app;
 let server;
 let base;
 let runId;
@@ -32,7 +33,8 @@ async function call(method, url, { body, raw = false } = {}) {
 }
 
 before(async () => {
-  server = createApp().listen(0);
+  app = createApp();
+  server = app.listen(0);
   await new Promise((r) => server.once("listening", r));
   base = `http://127.0.0.1:${server.address().port}`;
   await call("GET", "/api/me");
@@ -82,4 +84,21 @@ test("Vorlagen-Client: Liste aus settings, Zwischenspeicher bei Ausfall, Wahl na
   const storno = await client.render(snap, { format: "csv", templateId: 8, storno: true });
   assert.ok(storno.body.toString("utf8").includes("-120,00"));
   assert.equal(F.KINDS.datev_csv.file, "datev");
+});
+
+test("Übertragen (P2): nur festgeschriebene Läufe, danach „übertragen“, kein zweites Mal; Storno meldet den Rest", async () => {
+  const pushed = [];
+  app.billingTemplates.push = async (snap, { templateId }) => { pushed.push({ runNo: snap.runNo, templateId }); return { externalId: `demo-${snap.runNo}`, demo: true }; };
+  app.billingTemplates.cancelPush = async () => ({ deleted: false, manual: true });
+  assert.equal((await call("POST", `/api/billing/runs/${runId}/push`, { body: {} })).status, 400);
+  const r = await call("POST", `/api/billing/runs/${runId}/push`, { body: { templateId: 3 } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.status, "uebertragen");
+  assert.equal(r.data.externalId, "demo-AB-2026-04-0001");
+  assert.equal(r.data.demo, true);
+  assert.deepEqual(pushed, [{ runNo: "AB-2026-04-0001", templateId: 3 }]);
+  assert.equal((await call("POST", `/api/billing/runs/${runId}/push`, { body: { templateId: 3 } })).status, 409);
+  const c = await call("POST", `/api/billing/runs/${runId}/cancel`, { body: { reason: "Doppelt erfasst" } });
+  assert.equal(c.status, 200);
+  assert.match(c.data.hint, /im Buchhaltungssystem stornieren/);
 });

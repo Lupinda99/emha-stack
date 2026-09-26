@@ -7,6 +7,7 @@
 //   GET    /api/billing/runs/:id                    Lauf mit Positionen
 //   POST   /api/billing/runs/:id/refresh            Entwurf neu rechnen
 //   POST   /api/billing/runs/:id/finalize           { sha256 } → festschreiben
+//   POST   /api/billing/runs/:id/push               { templateId } → Rechnungsentwurf (P2)
 //   POST   /api/billing/runs/:id/cancel             { reason } → stornieren
 //   DELETE /api/billing/runs/:id                    nur Entwurf
 //   GET    /api/billing/runs/:id/export?format=pdf  Beleg aus dem Snapshot
@@ -169,6 +170,24 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     const out = B.runRow(db, getRun(run.id), { withItems: true });
     if (onFinalized) onFinalized(out);
     res.json(out);
+  });
+
+  // P2: festgeschriebenen Lauf als Rechnungsentwurf übertragen (lexoffice/sevDesk über settings).
+  // Doppelt ist ausgeschlossen: hier über den Status, in settings über die Laufnummer.
+  app.post("/api/billing/runs/:id/push", async (req, res) => {
+    const run = getRun(req.params.id);
+    if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
+    if (run.status === "uebertragen") return res.status(409).json({ error: `Bereits übertragen (${run.external_id || "extern"})` });
+    if (run.status !== "festgeschrieben") return res.status(409).json({ error: "Nur ein festgeschriebener Lauf lässt sich übertragen" });
+    const templateId = (req.body || {}).templateId;
+    if (!templateId) return res.status(400).json({ error: "Bitte eine Vorlage (lexoffice oder sevDesk) wählen" });
+    if (!templates || !templates.push) return res.status(503).json({ error: "Übertragen ist nicht eingerichtet" });
+    const u = authUser(req);
+    const r = await templates.push(B.snapshotOf(run), { templateId, actor: u.username });
+    if (r.error) return res.status(r.status || 502).json({ error: r.error });
+    db.prepare("UPDATE billing_runs SET status = 'uebertragen', external_id = ?, external_url = ?, transferred_by = ?, transferred_at = ?, updated_at = ? WHERE id = ? AND status = 'festgeschrieben'")
+      .run(r.externalId, r.externalUrl || null, u.username || null, Date.now(), Date.now(), run.id);
+    res.json({ ...B.runRow(db, getRun(run.id), { withItems: true }), demo: !!r.demo });
   });
 
   app.post("/api/billing/runs/:id/cancel", async (req, res) => {

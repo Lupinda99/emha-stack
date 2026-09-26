@@ -90,7 +90,31 @@ function createTemplateClient({ db, baseUrl = process.env.SETTINGS_URL || "http:
     return file;
   }
 
-  return { list, get, pick, render, call };
+  // P2: Rechnungsentwurf über settings anlegen (lexoffice/sevDesk). Die Vorlage muss aktuell in
+  // settings existieren und übertragen können — ein zwischengespeicherter Stand reicht hier nicht.
+  async function push(snapshot, { templateId, actor }) {
+    let template;
+    try {
+      template = ((await call("GET", `/api/internal/billing/templates/${encodeURIComponent(templateId)}`)) || {}).template;
+    } catch (err) {
+      return { status: err.status === 404 ? 404 : 503, error: err.status === 404 ? "Exportvorlage nicht gefunden" : "Die Einstellungen sind gerade nicht erreichbar — Übertragen später erneut versuchen" };
+    }
+    if (!template || !template.capabilities || !template.capabilities.push) return { status: 400, error: "Diese Vorlage überträgt nicht (nur lexoffice, sevDesk)" };
+    const cfg = F.normalizeConfig(template.kind, template.config);
+    if (cfg.errors) return { status: 400, error: `Die Vorlage „${template.name}“ ist unvollständig` };
+    try {
+      const r = await call("POST", "/api/internal/billing/push", { runNo: snapshot.runNo, templateId: template.id, document: F.document(snapshot, cfg.value), actor });
+      return { ...r, template };
+    } catch (err) {
+      return { status: err.status || 502, error: err.message, externalId: err.data && err.data.externalId };
+    }
+  }
+
+  async function cancelPush(runNo) {
+    return call("POST", "/api/internal/billing/cancel", { runNo });
+  }
+
+  return { list, get, pick, render, call, push, cancelPush };
 }
 
 module.exports = { createTemplateClient, BUILTIN_CSV, FORMAT_KIND };

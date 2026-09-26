@@ -137,6 +137,7 @@ async function renderBillingRun(id) {
   const title = run.runNo ? `Abrechnung ${run.runNo}` : `Entwurf: ${run.customer.name}`;
   const isDraft = run.status === "entwurf";
   const locked = run.status === "festgeschrieben" || run.status === "uebertragen";
+  const pushTemplates = tpl.templates.filter((t) => t.capabilities && t.capabilities.push);
   const menu = [
     isDraft ? "" : exportMenuHtml(run, tpl.templates),
     isDraft ? `<button type="button" class="menu-item is-critical" role="menuitem" id="bl-delete">Entwurf löschen</button>` : "",
@@ -147,7 +148,7 @@ async function renderBillingRun(id) {
     title,
     after: `${runStatusBadge(run.status)} <span class="muted">${isDraft ? "Entwurf: noch nichts ist markiert. Prüfen, bei Bedarf in den Tickets korrigieren, „Neu rechnen“, dann festschreiben." : "Die Positionen sind gesperrt und als unveränderlicher Snapshot gespeichert."}</span>`,
     primary: isDraft ? { id: "bl-finalize", label: "Festschreiben" } : { id: "bl-pdf", label: "Beleg (PDF)" },
-    secondary: isDraft ? { id: "bl-refresh", label: "Neu rechnen" } : null,
+    secondary: isDraft ? { id: "bl-refresh", label: "Neu rechnen" } : run.status === "festgeschrieben" && pushTemplates.length ? { id: "bl-push", label: "Übertragen …" } : null,
     menuHtml: menu || null,
   });
   const taxes = (run.taxes || []).map((t) => `<tr><th scope="row">USt ${(t.rateBp / 100).toLocaleString("de-DE")} % auf ${escapeHtml(fmtEuroCents(t.netCents))}</th><td class="num">${escapeHtml(fmtEuroCents(t.taxCents))}</td></tr>`).join("");
@@ -166,7 +167,7 @@ async function renderBillingRun(id) {
         ${run.intact != null ? `<tr><th scope="row">Prüfsumme</th><td>${run.intact ? '<span class="status-ok">✓ stimmt</span>' : '<span class="badge badge-danger">✕ weicht ab — Snapshot verändert</span>'} <code class="muted">${escapeHtml((run.sha256 || "").slice(0, 16))}…</code></td></tr>` : ""}
         ${run.exportedAt ? `<tr><th scope="row">Zuletzt exportiert</th><td>${escapeHtml(fmtDate(run.exportedAt))}${run.exportedBy ? ` von ${escapeHtml(run.exportedBy)}` : ""}</td></tr>` : ""}
         ${run.template ? `<tr><th scope="row">Exportvorlage</th><td>${escapeHtml(run.template.name)} <span class="muted">(${escapeHtml(run.template.kindLabel || run.template.kind)}, Stand beim Festschreiben)</span></td></tr>` : ""}
-        ${run.externalId ? `<tr><th scope="row">Im Buchhaltungssystem</th><td>${escapeHtml(run.externalId)}${run.transferredAt ? ` · übertragen ${escapeHtml(fmtDate(run.transferredAt))}` : ""}</td></tr>` : ""}
+        ${run.externalId ? `<tr><th scope="row">Im Buchhaltungssystem</th><td>${run.externalUrl ? `<a href="${escapeHtml(run.externalUrl)}" target="_blank" rel="noopener">${escapeHtml(run.externalId)}</a>` : escapeHtml(run.externalId)}${run.externalId.startsWith("demo-") ? ' <span class="badge">– Demo-Modus</span>' : ""}${run.transferredAt ? ` · übertragen ${escapeHtml(fmtDate(run.transferredAt))}${run.transferredBy ? ` von ${escapeHtml(run.transferredBy)}` : ""}` : ""}</td></tr>` : ""}
       </tbody></table></div>
       ${run.warnings && run.warnings.length ? `<h3>Hinweise</h3>${warningListHtml(run.warnings)}` : ""}
     </section>
@@ -214,6 +215,24 @@ async function renderBillingRun(id) {
       const done = await api(`/api/billing/runs/${run.id}/finalize`, { method: "POST", body: { sha256: run.sha256, templateId } });
       overlay.remove();
       flash(`Festgeschrieben als ${done.runNo}.`);
+      render();
+    });
+  });
+  // P2: Rechnungsentwurf in lexoffice/sevDesk. Ohne API-Schlüssel (Demo-Modus) wird nur simuliert.
+  document.getElementById("bl-push")?.addEventListener("click", () => {
+    const def = pushTemplates.find((t) => t.isDefault) || pushTemplates[0];
+    const overlay = openDialog(`
+      <h2>Als Rechnungsentwurf übertragen</h2>
+      <form id="bl-push-form" class="stack" novalidate>
+        <p>Legt im Buchhaltungssystem einen Rechnungs<strong>entwurf</strong> für ${escapeHtml(run.customer.name)} an (${escapeHtml(fmtEuroCents(run.netCents))} netto). Die Rechnungsnummer vergibt das Buchhaltungssystem beim Fertigstellen dort. Jeder Lauf wird höchstens einmal übertragen.</p>
+        ${field(`<label for="bl-push-template">Ziel</label>`, `<select id="bl-push-template">${pushTemplates.map((t) => `<option value="${escapeHtml(String(t.id))}"${def && def.id === t.id ? " selected" : ""}>${escapeHtml(t.name)} · ${escapeHtml(t.kindLabel)}${t.hasSecret ? "" : " (Demo-Modus)"}</option>`).join("")}</select>`, `<span class="hint">Demo-Modus: ohne API-Schlüssel wird die Übertragung nur simuliert.</span>`)}
+        <p class="field-error form-error" hidden></p>
+        <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Übertragen</button></div>
+      </form>`);
+    wireDialogForm(overlay, "#bl-push-form", async () => {
+      const r = await api(`/api/billing/runs/${run.id}/push`, { method: "POST", body: { templateId: overlay.querySelector("#bl-push-template").value } });
+      overlay.remove();
+      flash(r.demo ? `Demo-Modus: Übertragung simuliert (${r.externalId}).` : `Übertragen als Entwurf ${r.externalId}.`, r.demo ? "warn" : "ok");
       render();
     });
   });

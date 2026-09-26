@@ -25,6 +25,7 @@ const path = require("path");
 const { getDb } = require("./lib/db");
 const roles = require("./lib/roles");
 const billingTemplates = require("./lib/billing");
+const { createPush: createBillingPush } = require("./lib/billing-push");
 const { EVENTS, APP_LABELS, getEvent } = require("./lib/events");
 const V = require("./lib/validate");
 const connector = require("./lib/connector");
@@ -697,12 +698,26 @@ function createApp(options = {}) {
 
   // Exportvorlagen der Abrechnung (Tiefe-Audit A3 Paket 2): Verwaltung für Admins, für tickets
   // intern lesbar — nie mit Geheimnis (routes/billing.js, lib/billing.js).
-  app.use("/api/billing", require("./routes/billing")({ db, requireAdmin, audit }));
+  // P2: Übertragung als Rechnungsentwurf nach lexoffice/sevDesk (lib/billing-push.js), ohne
+  // API-Schlüssel im Demo-Modus. `options.billingFetch` ersetzt fetch in Tests.
+  const billingPush = createBillingPush({ db, fetchImpl: options.billingFetch || null });
+  app.use("/api/billing", require("./routes/billing")({ db, requireAdmin, audit, push: billingPush }));
   app.get("/api/internal/billing/templates", (req, res) => res.json({ templates: billingTemplates.list(db, { activeOnly: true }) }));
   app.get("/api/internal/billing/templates/:id", (req, res) => {
     const t = billingTemplates.get(db, req.params.id);
     if (!t) return res.status(404).json({ error: "Vorlage nicht gefunden" });
     res.json({ template: t });
+  });
+  app.post("/api/internal/billing/push", async (req, res) => {
+    const b = req.body || {};
+    const r = await billingPush.push({ runNo: String(b.runNo || ""), templateId: b.templateId, document: b.document });
+    audit({ actor: `tickets:${String(b.actor || "").slice(0, 100)}`, action: "billing.push", target: `Abrechnungslauf ${String(b.runNo || "").slice(0, 20)}`, after: { vorlage: b.templateId, ergebnis: r.error ? "fehler" : "entwurf", demo: !!r.demo, fehler: r.error || null, extern: r.externalId || null } });
+    if (r.error) return res.status(r.status || 400).json({ error: r.error, externalId: r.externalId || null });
+    res.json(r);
+  });
+  app.post("/api/internal/billing/cancel", async (req, res) => {
+    const r = await billingPush.cancel({ runNo: String((req.body || {}).runNo || "") });
+    res.json(r);
   });
 
   app.get("*", (req, res) => {

@@ -9,6 +9,13 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **settings/tickets** Abrechnungslauf als Rechnungs**entwurf** nach lexoffice oder sevDesk
+  übertragen (P2): Laufakte → „Übertragen …“. Feste Ziel-Hosts, Kontakt über die Kundennummer
+  (kein Treffer → Abbruch mit Hinweis, nie stilles Anlegen), doppelte Übertragung über die
+  Laufnummer gesperrt, fehlgeschlagene darf wiederholt werden. Ohne API-Schlüssel Demo-Modus
+  (simuliert, nichts verlässt den Server). „Verbindung testen“ in den Einstellungen. Storno eines
+  übertragenen Laufs löscht einen sevDesk-Entwurf; bei lexoffice kommt der Hinweis, den Beleg dort
+  zu stornieren. Mit echten Zugangsdaten noch nicht gegen die Live-APIs geprüft.
 - **settings/tickets** Exportvorlagen der Abrechnung zentral in den Einstellungen (neuer Reiter
   „Abrechnung“, nur Admins): DATEV-Buchungsstapel (EXTF 700, CP1252, eine Buchung je Steuersatz,
   Belegfeld 1 = Laufnummer, Debitor = Kundennummer oder Sammeldebitor, Storno als Gegenbuchung),
