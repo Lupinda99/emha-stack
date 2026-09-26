@@ -5,7 +5,7 @@
   const esc = g.escapeHtml;
 
   window.renderMailingList = async function () {
-    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings", actions: `<button type="button" class="btn btn-primary" id="new-btn">+ Neues Mailing</button>` })}<div class="card">
+    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings", actions: `<button type="button" class="btn btn-primary" id="new-btn" data-perm="go.links">+ Neues Mailing</button>` })}<div class="card">
       <p class="muted">Personalisierte E-Mails mit Pixel + Links pro Empfänger. Versand: fertiges HTML kopieren oder als ZIP herunterladen (SMTP-Versand folgt).</p>
       <div class="filter-bar"><label class="check"><input type="checkbox" id="show-inactive"> Inaktive Kunden</label></div>
       <div id="create-slot"></div>
@@ -59,11 +59,11 @@
         <div>
           <h3>Vorlage</h3>
           <textarea id="m-body" rows="10">${esc(m.body_html)}</textarea>
-          <div class="create-actions"><button type="button" class="btn btn-ghost" id="save-body">Vorlage speichern</button><button type="button" class="btn btn-ghost" id="refresh-preview">Vorschau aktualisieren</button></div>
+          <div class="create-actions"><button type="button" class="btn btn-ghost" id="save-body" data-perm="go.links">Vorlage speichern</button><button type="button" class="btn btn-ghost" id="refresh-preview">Vorschau aktualisieren</button></div>
           <h3>Empfänger einfügen (CSV)</h3>
           <p class="muted">Format: <code>email;name;feld1…</code> — erste Zeile Kopfzeile. Trennzeichen ; oder ,.</p>
           <textarea id="rec-csv" rows="5" placeholder="email;name&#10;anna@kunde.de;Anna"></textarea>
-          <button type="button" class="btn btn-primary" id="add-rec">Empfänger hinzufügen</button>
+          <button type="button" class="btn btn-primary" id="add-rec" data-perm="go.links">Empfänger hinzufügen</button>
           <div id="rec-result"></div>
         </div>
         <div>
@@ -72,9 +72,9 @@
           <div id="unknown-slot"></div>
         </div>
       </div>
-      <div class="view-header"><h3>Empfänger</h3><a class="btn btn-ghost" id="export-btn" href="/api/mailings/${id}/export.zip">Alle als ZIP</a></div>
+      <div class="view-header"><h3>Empfänger</h3><a class="btn btn-ghost" id="export-btn" data-perm="go.links" href="/api/mailings/${id}/export.zip">Alle als ZIP</a></div>
       <div id="rec-list"><p class="muted">Lade …</p></div>
-      <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" style="color:var(--danger)">Mailing löschen</button></div>`;
+      <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" data-perm="go.links" style="color:var(--danger)">Mailing löschen</button></div>`;
 
     const preview = async () => {
       try {
@@ -104,7 +104,7 @@
       const { items } = await g.api("GET", `/api/mailings/${id}/recipients`);
       document.getElementById("rec-list").innerHTML = items.length
         ? `<div class="table-scroll"><table class="hits-table"><caption class="sr-only">Empfänger</caption><thead><tr><th scope="col">E-Mail</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Öffnungen</th><th scope="col">Klicks</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>${items
-            .map((r) => `<tr><td><a href="#/mailing/${id}/recipient/${r.id}">${esc(r.email)}</a></td><td>${esc(r.name || "")}</td><td>${r.clicks ? g.badge("geklickt", "mode") : r.opens ? g.badge("geöffnet", "proxied") : '<span class="muted">—</span>'}</td><td>${r.opens}</td><td>${r.clicks}</td><td><button type="button" class="btn btn-ghost del-rec" data-id="${r.id}">✕</button></td></tr>`)
+            .map((r) => `<tr><td><a href="#/mailing/${id}/recipient/${r.id}">${esc(r.email)}</a></td><td>${esc(r.name || "")}</td><td>${r.clicks ? g.badge("geklickt", "mode") : r.opens ? g.badge("geöffnet", "proxied") : '<span class="muted">—</span>'}</td><td>${r.opens}</td><td>${r.clicks}</td><td><button type="button" class="btn btn-ghost del-rec" data-perm="go.links" data-id="${r.id}">✕</button></td></tr>`)
             .join("")}</tbody></table></div>`
         : `<p class="muted">Noch keine Empfänger.</p>`;
       document.getElementById("rec-list").querySelectorAll(".del-rec").forEach((b) => b.addEventListener("click", async () => {
