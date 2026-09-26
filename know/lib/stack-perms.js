@@ -212,6 +212,7 @@ const CATALOG = [
       {
         label: "Portal",
         perms: [
+          { key: "know.portal", label: "Anleitungen im Kundenportal freigeben", hint: "Einträge, Anhänge und Handbuch-Kundenkapitel im Kundenportal zeigen, Änderungen neu freigeben, portal-sichtbare Einträge löschen. Der Kunde sieht immer die zuletzt freigegebene Fassung", standard: true },
           { key: "know.portal-global", label: "Geteilte Portal-Bereiche verwalten", hint: "Alle geteilten Bereiche ändern und ordnen. Eigene Bereiche (nur ich oder geteilt) pflegt jeder selbst", standard: false },
         ],
       },
@@ -228,6 +229,7 @@ const CATALOG = [
           { key: "runbooks.nachweis-zuruecksetzen", label: "Abgeschlossene Durchläufe wieder öffnen oder ändern", hint: "Der festgeschriebene Nachweis bleibt im Protokoll; spätere Änderungen erscheinen als „nach Abschluss geändert“", standard: true },
           { key: "runbooks.vorlagen", label: "Vorlagen anlegen, bearbeiten und archivieren", standard: true },
           { key: "runbooks.automatik", label: "Zeitpläne und Regeln verwalten", standard: true },
+          { key: "runbooks.portal", label: "Wartungsnachweise im Kundenportal freigeben", hint: "Der Kunde sieht den beim Freigeben festgeschriebenen Stand; nach Zurücksetzen oder Wiederöffnen ist eine neue Freigabe nötig", standard: true },
           { key: "runbooks.protokoll", label: "Protokoll der Automatisierung sehen", standard: false, read: true },
         ],
       },
