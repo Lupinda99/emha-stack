@@ -77,6 +77,14 @@ Kundennummer, die Übertragung nach lexoffice/sevDesk nimmt die hinterlegte Kont
 Suche, und das Zahlungsziel des Kunden gilt vor dem der Vorlage. Siehe
 [Abrechnung](kapitel:abrechnung).
 
+Debitorennummer und DATEV-Debitorenkonto müssen eindeutig sein — auch gegenüber den Kundennummern
+anderer Kunden und den Nummern endgültig gelöschter Kunden (10 Jahre Aufbewahrung). Doppelte
+Debitoren aus älteren Daten erscheinen im **Abgleich** als „Debitor doppelt vergeben“.
+
+Der **Steuerfall** legt fest, wie der Service Desk die Umsatzsteuer rechnet: **Inland** (19 % bzw.
+7 % nach Vertrag), **EU-Ausland, Reverse Charge** (0 %, nur mit der USt-ID eines anderen EU-Staats
+in den Stammdaten) oder **Drittland** (0 %, nicht steuerbar).
+
 Ändern darf die Karte, wer das Recht „Abrechnungsstamm bearbeiten“ hat (Rollenvorlage
 „Buchhaltung“, sonst Administration).
 

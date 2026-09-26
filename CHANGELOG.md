@@ -9,6 +9,27 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Steuerfall je Kunde** (Re-Audit R2, Paket R-C1, customers Migration 14): Karte „Abrechnung“
+  im Kundenstamm mit **Inland** (19 %/7 % nach Vertrag), **EU-Ausland, Reverse Charge** (nur mit
+  USt-ID eines anderen EU-Staats) und **Drittland**. Der Abrechnungslauf setzt dann 0 % mit
+  Pflichthinweis auf Beleg und Laufakte, DATEV bucht auf ein eigenes Erlöskonto je Steuerfall
+  (Vorlage, Vorgabe SKR03 8336/8338), lexoffice/sevDesk bekommen die passende Steuerart
+  (externalService13b/thirdPartyCountryService bzw. eu/noteu — mit echten Sandbox-Zugängen noch
+  zu prüfen). Ein seit dem Entwurf geänderter Steuerfall stoppt das Festschreiben („Daten geändert“).
+- **Kontakt-Anonymisierung erreicht den Service Desk** (R-T3): anonymisiert der Kundenstamm einen
+  Ansprechpartner (Frist oder „Jetzt anonymisieren“), werden in tickets Melder, Portal-Antworten,
+  Mail-Verfasser, Freitext der Bewertung und Namen in Verlaufseinträgen zu „Ehemaliger Kontakt“
+  (`POST /api/internal/contacts/:id/anonymize`, neues Geheimnis `CONTACT_SCRUB_SECRET`,
+  Warteschlange `pending_ticket_scrubs` mit Wiederholung). Nachrichtentexte und
+  Abrechnungs-Snapshots bleiben.
+- **Kundenportal: Anmeldelink an den Browser gebunden** (R-P1, portal Migration 3): der Link gilt
+  nur in dem Browser, in dem er angefordert wurde (Cookie-Nonce); ein fremder Browser bekommt einen
+  Hinweis und verbraucht ihn nicht. Dazu `/.well-known/security.txt` (`SECURITY_CONTACT`),
+  `robots.txt` „Disallow: /“, `Permissions-Policy`, kein `X-Powered-By` — Befunde der
+  ZAP-Baseline (siehe docs/module/portal.md, „Go-Live-Gate“).
+- **Debitor-Konflikte als Befund** (R-C1): gleicher wirksamer DATEV-Debitor bei mehreren Kunden
+  erscheint im Abgleich als „Debitor doppelt vergeben“; ohne Konflikt entsteht ein UNIQUE-Index
+  auf das DATEV-Debitorenkonto.
 - **Offboarding** (Tiefe-Runde rmm-p1-offboarding, Audit A8 P1-4, Szenarien 7/8, Migration 045):
   **„Techniker scheidet aus“** in doku (Verwaltung, verlinkt aus settings → Benutzer & Rechte, nur
   Admins): Authentik-Stand, Fernsteuerung entziehen (Rechte, Desktop-Sitzungen, MeshCentral-Konto),
@@ -304,6 +325,19 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **Buchhaltungsweg mit eigenem Geheimnis** (Re-Audit R2, R-S1): settings' `POST
+  /api/internal/billing/push|cancel` nimmt nur noch `BILLING_PUSH_SECRET` (nur tickets und
+  settings), nicht mehr `SETTINGS_INTERNAL_SECRET`; ohne das Geheimnis ist „Übertragen“ aus.
+  Beleg-Plausibilität: Nettosumme = Summe der Positionen. Kontaktsuche erst über die
+  Debitorennummer, dann über die Kundennummer.
+- **Rechte fail-closed auch ohne Geheimnis** (R-S2): in Produktion (`STACK_ENV=production`,
+  setzt docker-compose.yml für jede App) gelten ohne `SETTINGS_INTERNAL_SECRET`/
+  `SETTINGS_PERMS_SECRET` keine Standardrechte mehr, sondern „gesperrt“ mit Start-Log. CI prüft,
+  dass jede App mit stack-perms das Geheimnis in Compose hat.
+- **Export eines Abrechnungslaufs** verlangt zusätzlich „Exportieren“ (R-T2); die Laufakte warnt
+  vor einem zweiten CSV-/DATEV-Export und vor einem Lauf ohne Abrechnungsstamm.
+- **Debitorennummer und DATEV-Debitorenkonto** sind über Debitorenkonto, Debitoren- und
+  Kundennummer aller Kunden eindeutig; Nummern endgültig gelöschter Kunden bleiben 10 Jahre gesperrt.
 - **Fernsteuerung: eigener MeshCentral-Benutzer je Techniker** (rmm-p1-offboarding, Rest von A1):
   Sitzungen laufen nicht mehr als Dienstkonto `user//emha` (Site-Admin), sondern als
   `user//t-<Authentik-UID-Präfix>` ohne Admin-Rechte, von doku über den Steuerkanal angelegt, mit
@@ -609,6 +643,17 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **SLA nach Wiedereröffnung** (Re-Audit R2, R-T1, tickets Migration 25): Priorität, Vertrag,
+  Kunde, Regeln und Massenaktion rechneten die Lösungsfrist wieder ab der Anlage und machten ein
+  vom Kunden wiedereröffnetes Ticket sofort „verletzt“. Basis ist jetzt die Wiedereröffnung
+  (`tickets.sla_base_at`). PATCH/Massenaktion mit Status **und** Priorität verloren die gerade
+  beendete SLA-Pause — die Zeile wird nach dem Statuswechsel neu gelesen.
+- **Übertragen × Storno** (R-T2): ein Storno während der Übertragung ließ einen verwaisten
+  Rechnungsentwurf in lexoffice/sevDesk zurück. Jetzt Sperre „wird übertragen“ (Storno 409),
+  externe Kennung wird auch nach einem Storno gespeichert und der Entwurf drüben zurückgenommen
+  bzw. ein Hinweis gegeben; Storno nach unklarer Übertragung fragt settings trotzdem.
+- **Kunden-Zusammenführung × Abrechnung** (R-T2): Läufe des Quellkunden ziehen zum Ziel mit;
+  Nachzügler der Quelle fielen vorher aus jedem Entwurf.
 - **doku/RMM** Long-Poll-Aufräumen und `expireStaleCommands` liefen als Seq Scan über
   `rmm_commands` (0,5–1 s je Abruf bei 864.000 Befehlen; 3.000 Agenten sättigten die Datenbank),
   jetzt Index-Scan unter 1 ms. Stündliche Verdichtung las alle Rohwerte (23 s), jetzt nur frisch

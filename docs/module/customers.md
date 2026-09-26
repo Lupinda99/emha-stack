@@ -63,6 +63,19 @@ Aufrufer). Der Tag-Filter vergleicht über `lower_u()` (JS-Kleinschreibung, auch
   je Rolle, je Kunde höchstens einer — `lib/contacts.js claimMainRoles` nimmt ihn dem bisherigen ab
   und protokolliert das), `preferredChannel` (email/telefon/mobil/teams/portal), `availability`
   (Freitext ≤ 120). Die Felder gehen mit in den Sync (`contactOut`).
+- **Debitoren eindeutig und Steuerfall** (Re-Audit R2, R-C1, Migration 14): `debtorNumber` und
+  `datevAccount` dürfen keinem anderen Kunden als Debitorenkonto, Debitoren- oder Kundennummer
+  gehören (409 mit Namen); Nummern endgültig gelöschter Kunden bleiben 10 Jahre gesperrt.
+  `ensureDebtorUniqueIndex()` legt bei jedem Start `ux_customers_datev_live` an, wenn es keine
+  Dubletten gibt, und schreibt Konflikte (gleicher wirksamer Debitor = Debitorenkonto, sonst
+  Debitoren-, sonst Kundennummer) als Befund `debitor-konflikt` — nie stilles Überschreiben.
+  `vatTreatment` (`vat_treatment`, NULL = `inland`, sonst `eu_reverse_charge` — nur mit USt-ID
+  eines anderen EU-Staats — oder `drittland`) geht mit `billing` an tickets (0 % mit Hinweis).
+- **Kontakt-Anonymisierung → tickets** (R-T3): `anonymizeContactRow` legt (außer bei
+  Zusammenführung) einen Auftrag in `pending_ticket_scrubs` (Kennung + SHA-256 der Adresse) an;
+  `lib/ticket-scrub-queue.js` ruft tickets' `POST /api/internal/contacts/:id/anonymize` mit
+  `CONTACT_SCRUB_SECRET` sofort („Jetzt anonymisieren“) bzw. im täglichen Aufräumlauf, bis tickets
+  bestätigt.
 - **Abrechnung** (Paket 5): `billing` am Kunden — `debtorNumber` (je lebendem Kunden eindeutig,
   partieller Index `ux_customers_debtor_live`), `datevAccount` (4–9 Ziffern), `paymentTermsDays`
   (0–365), `billingName/Street/Zip/City/Country/Email`, `lexofficeId`, `sevdeskId`, dazu `vatId`
@@ -525,6 +538,8 @@ genutzt in lookup, Portal-Kandidaten, Tag-Filter und Debitor-Prüfung.
 | `CONSOLE_PROXY_SECRET` | für die Console | Drittes Geheimnis, das **nur** Caddy und customers kennen — in keiner anderen App-Umgebung. Ohne es antwortet `/api/console/*` mit 503. |
 | `PORTAL_API_SECRET` | für das Kundenportal | Viertes Geheimnis, nur `/api/internal/portal/*` (siehe oben). Ohne es antworten diese Pfade immer 404. |
 | `PORTAL_CONTEXT_SECRET` | für das Kundenportal | Fünftes Geheimnis: customers signiert damit den kurzlebigen Kontext beim Live-Check, tickets prüft ihn. Nur customers und tickets kennen es — das Portal selbst nicht. Ohne es liefert der Live-Check keinen verwertbaren Kontext, das Portal zeigt dann keine Tickets. |
+| `CONTACT_SCRUB_SECRET` | für DSGVO in tickets | Re-Audit R2 (R-T3): eigenes Geheimnis (nur customers und tickets) für tickets' `POST /api/internal/contacts/:id/anonymize`. Ohne es bleiben die Aufträge in `pending_ticket_scrubs` liegen, bis es gesetzt ist. |
+| `TICKETS_INTERNAL_URL` | nein (Standard `http://tickets:3000`) | Adresse von tickets für Auskunft und Anonymisierung. |
 | `PORTAL_ADMIN_SECRET` | für Schritt-4-Verwaltung | Eigenes Geheimnis NUR für `/api/internal/contacts/*` im Portal (siehe oben) — seit dem Sicherheitsreview 2026-09-24 §12 Befund 6 getrennt von `PORTAL_API_SECRET`. Ohne es antworten „Einladung senden"/„Sitzungen beenden"/Aktivität/Purge mit 404. |
 | `PORTAL_INVITE_SECRET` | für „Einladung senden" | Eigenes Geheimnis NUR für settings' `POST /api/internal/portal/invite-mail` — seit §12 Befund 6 nicht mehr `CUSTOMERS_INTERNAL_SECRET`. Ohne es schlägt der Versand mit 403 fehl. |
 | `SETTINGS_URL` | für „Einladung senden" | Docker-interne Adresse von settings (Standard `http://settings:3000`), kein Geheimnis. Ohne Erreichbarkeit schlägt der Versand mit 503 fehl. |

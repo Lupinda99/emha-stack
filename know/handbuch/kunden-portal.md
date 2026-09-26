@@ -20,7 +20,9 @@ Ansprechpartner mit Zugang zu **allen Tickets** Ihres Unternehmens.
 2. Ihre **E-Mail-Adresse** eingeben. Es ist die Adresse, die wir von Ihnen als Ansprechpartner
    gespeichert haben.
 3. Sie bekommen eine Mail mit einem **Anmeldelink**. Er gilt **15 Minuten** und nur **einmal**.
-4. Auf den Link klicken, dann auf der Bestätigungsseite **„Anmelden“**.
+4. Auf den Link klicken, dann auf der Bestätigungsseite **„Anmelden“**. Öffnen Sie den Link bitte
+   im **selben Browser**, in dem Sie ihn angefordert haben — in einem anderen Browser oder auf einem
+   anderen Gerät gilt er aus Sicherheitsgründen nicht. Fordern Sie dort einfach einen neuen an.
 
 Kommt keine Mail an, prüfen Sie bitte den Spam-Ordner und ob Sie die richtige Adresse eingegeben
 haben. Die Anmeldeseite sagt aus Sicherheitsgründen nicht, ob eine Adresse bekannt ist.
