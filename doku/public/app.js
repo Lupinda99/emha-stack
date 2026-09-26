@@ -8203,6 +8203,46 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
       if (reload) await reload();
     });
   });
+  // Freigabe-Modus eines Zugangs (Tiefen-Audit A8, P0-5): gilt für Agenten, die sich ab jetzt melden.
+  view.querySelectorAll(".token-approve-mode-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const toAuto = b.dataset.auto !== "1";
+      const text = toAuto
+        ? `Neue Agenten von „${b.dataset.name}" ab jetzt sofort aktivieren?\n\nDann bekommt jedes Gerät, das den Token hat, sofort Befehle, Onboarding-Jobs und deren geheime Parameter. Nur für einen laufenden, geplanten Rollout.`
+        : `Neue Agenten von „${b.dataset.name}" ab jetzt erst nach Freigabe aktivieren?`;
+      if (!await stackDialog.confirm(text, { title: "Freigabe", confirmLabel: toAuto ? "Sofort aktivieren" : "Freigabe verlangen" })) return;
+      try {
+        await api(`/api/enrollment-profiles/${b.dataset.id}`, { method: "PATCH", body: JSON.stringify({ autoApprove: toAuto }) });
+        if (reload) await reload();
+      } catch (err) { stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
+    });
+  });
+  // „Token geleakt" (P0-5, Szenario 6): Zugang sperren und die seither registrierten Agenten
+  // zurück in die Freigabe. Anders als „Agenten sperren" bleiben die Credentials gültig — echte
+  // Geräte lassen sich danach einzeln oder gesammelt wieder freigeben.
+  view.querySelectorAll(".token-leaked-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const since = await stackDialog.prompt(`Seit wann ist der Token von „${b.dataset.name}" vermutlich abgeflossen?\n\nDatum und Uhrzeit (TT.MM.JJJJ HH:MM) — leer = seit dem Anlegen des Zugangs.`,
+        { title: "Token geleakt", value: "", confirmLabel: "Weiter" });
+      if (since === null) return;
+      let iso = "";
+      const m = /^\s*(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(\d{1,2}):(\d{2}))?\s*$/.exec(since);
+      if (since.trim()) {
+        if (!m) { stackDialog.error("Bitte als TT.MM.JJJJ oder TT.MM.JJJJ HH:MM angeben."); return; }
+        iso = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0)).toISOString();
+      }
+      try {
+        const preview = await api(`/api/enrollment-profiles/${b.dataset.id}/leaked`, { method: "POST", body: JSON.stringify(iso ? { since: iso } : {}) });
+        const names = preview.hostnames.length ? `\n\n${preview.hostnames.join(", ")}${preview.agents > preview.hostnames.length ? " …" : ""}` : "";
+        const ok = await stackDialog.confirm(`Zugang „${b.dataset.name}" sperren und ${preview.agents} ${preview.agents === 1 ? "Agent" : "Agenten"} (registriert seit ${new Date(preview.since).toLocaleString("de-DE")}) zurück in die Freigabe setzen? Wartende Befehle dieser Agenten werden zurückgezogen.${names}`,
+          { title: "Token geleakt", confirmLabel: "Sperren und in Freigabe", danger: true });
+        if (!ok) return;
+        const out = await api(`/api/enrollment-profiles/${b.dataset.id}/leaked`, { method: "POST", body: JSON.stringify({ confirm: true, ...(iso ? { since: iso } : {}) }) });
+        stackDialog.notice(`Zugang gesperrt. ${out.quarantined} ${out.quarantined === 1 ? "Agent wartet" : "Agenten warten"} wieder auf Freigabe, ${out.cancelledCommands} Befehl(e) zurückgezogen.`);
+        if (reload) await reload();
+      } catch (err) { stackDialog.error(err.message || "Fehlgeschlagen."); }
+    });
+  });
   // Massenwiderruf (AP-8 / Befund 1.9): einen Zugang zu widerrufen hindert nur NEUE
   // Installationen. Ist der Token abgeflossen, laufen die damit registrierten Agenten weiter —
   // dafür gab es bis jetzt keinen Hebel. Zwei Schritte: erst die Vorschau vom Server holen
@@ -8409,8 +8449,12 @@ async function renderFeatureFlags() {
         ${
           defaultOn && !effectiveOn
             ? `<div class="callout callout-warn" role="status"><p><span aria-hidden="true">!</span>
-                 <strong>Befehlsauslieferung angehalten.</strong> Die Agenten melden weiter, holen aber
-                 keine Befehle mehr ab. Warteschlangen bleiben stehen, bis dieses Flag wieder an ist.</p></div>`
+                 ${key === "automation_commands"
+                   ? `<strong>Skripte und Automatik angehalten.</strong> Werkzeuge am Gerät gehen weiter; Skripte
+                      bleiben in der Warteschlange, Jobs, Checks und Patchverwaltung legen keine neuen Befehle an.`
+                   : `<strong>Befehlsauslieferung angehalten.</strong> Die Agenten melden weiter, holen aber
+                      keine Befehle mehr ab — außer „Prozesse anzeigen“ und „Prozess beenden“, damit sich ein
+                      laufendes Skript stoppen lässt. Warteschlangen bleiben stehen, bis dieses Flag wieder an ist.`}</p></div>`
             : ""
         }
         <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm);">${escapeHtml(def.description)}</p>
@@ -8439,10 +8483,13 @@ async function renderFeatureFlags() {
       if (cb.dataset.defaultOn === "1" && !cb.checked) {
         const overview = await api("/api/rmm/overview").catch(() => null);
         const n = overview?.agents?.total ?? null;
+        const scriptsOnly = cb.dataset.flag === "automation_commands";
         const frage =
-          `Befehlsauslieferung für ALLE Agenten anhalten?\n\n` +
+          (scriptsOnly ? `Skripte und Automatik für ALLE Agenten anhalten?\n\n` : `Befehlsauslieferung für ALLE Agenten anhalten?\n\n`) +
           (n === null ? "" : `${n} ${n === 1 ? "Gerät ist" : "Geräte sind"} betroffen.\n\n`) +
-          `Die Agenten melden weiter; wartende Befehle bleiben in der Warteschlange stehen, bis der Schalter wieder an ist.`;
+          (scriptsOnly
+            ? `Werkzeuge am Gerät bleiben nutzbar. Skripte bleiben in der Warteschlange; Jobs, Checks, Automatik und Patchverwaltung legen keine neuen Befehle an.`
+            : `Die Agenten melden weiter; wartende Befehle bleiben in der Warteschlange stehen, bis der Schalter wieder an ist. „Prozesse anzeigen“ und „Prozess beenden“ gehen weiter durch.`);
         if (!await stackDialog.confirm(frage)) {
           cb.checked = true;
           return;
@@ -8552,24 +8599,34 @@ function wireAlertActions(root, onDone) {
 // betroffenen Agenten keine Befehle mehr ab. Das ist ein Zustand, in dem jemand auf einen
 // Neustart wartet, der nie kommt; er gehört auf jede Seite, auf der man Befehle auslöst. Wort
 // und Zeichen, nicht nur Farbe (Bauregel 21).
+// Seit P1-2 zwei Stufen: agent_commands („alles", PROCESS_LIST/KILL gehen durch) und
+// automation_commands („nur Skripte und Automatik").
 function notausBannerHtml(flagState) {
   if (!flagState || !flagState.items) return "";
-  const def = flagState.flags && flagState.flags.agent_commands;
-  if (!def) return "";
-  const rows = flagState.items.filter((i) => i.flag === "agent_commands");
-  const global = rows.find((r) => r.scope === "global");
-  const globalOff = global ? !global.enabled : def.defaultEnabled !== true;
-  const partial = rows.filter((r) => r.scope !== "global" && !r.enabled);
-  if (!globalOff && partial.length === 0) return "";
-  const wo = globalOff
-    ? "für <strong>alle Agenten</strong>"
-    : `für ${partial.length} ${partial.length === 1 ? "Bereich" : "Bereiche"} (${partial
-        .map((p) => escapeHtml(p.scope_name || `#${p.scope_id}`))
-        .join(", ")})`;
+  const where = (flag) => {
+    const def = flagState.flags && flagState.flags[flag];
+    if (!def) return "";
+    const rows = flagState.items.filter((i) => i.flag === flag);
+    const global = rows.find((r) => r.scope === "global");
+    const globalOff = global ? !global.enabled : def.defaultEnabled !== true;
+    const partial = rows.filter((r) => r.scope !== "global" && !r.enabled);
+    if (!globalOff && partial.length === 0) return "";
+    return globalOff
+      ? "für <strong>alle Agenten</strong>"
+      : `für ${partial.length} ${partial.length === 1 ? "Bereich" : "Bereiche"} (${partial
+          .map((p) => escapeHtml(p.scope_name || `#${p.scope_id}`))
+          .join(", ")})`;
+  };
+  const all = where("agent_commands");
+  const scripts = where("automation_commands");
+  if (!all && !scripts) return "";
+  const link = can("rmm.flags.edit") ? ` <a href="#/rmm/flags">Feature Flags öffnen</a>` : "";
   return `<div class="callout callout-warn" role="status" style="margin-bottom:var(--space-4);">
-    <p><span aria-hidden="true">!</span> <strong>Befehlsauslieferung angehalten</strong> ${wo}.
-    Die Agenten melden weiter, holen aber keine Befehle mehr ab; alles Wartende bleibt in der
-    Warteschlange stehen.${can("rmm.flags.edit") ? ` <a href="#/rmm/flags">Feature Flags öffnen</a>` : ""}</p>
+    ${all ? `<p><span aria-hidden="true">!</span> <strong>Befehlsauslieferung angehalten</strong> ${all}.
+    Die Agenten melden weiter, holen aber keine Befehle mehr ab — außer „Prozesse anzeigen“ und
+    „Prozess beenden“; alles Wartende bleibt in der Warteschlange stehen.${link}</p>` : ""}
+    ${scripts ? `<p><span aria-hidden="true">!</span> <strong>Skripte und Automatik angehalten</strong> ${scripts}.
+    Werkzeuge gehen weiter; Jobs, Checks und Patchverwaltung legen keine neuen Befehle an.${all ? "" : link}</p>` : ""}
   </div>`;
 }
 
@@ -8936,8 +8993,10 @@ function agentContact(agent) {
   if (!stamp) return { dot: "is-never", label: "noch nie gemeldet" };
   const ageMin = (Date.now() - new Date(stamp).getTime()) / 60000;
   const onlineLimit = agent.service_mode ? 3 : DEVICE_ONLINE_MINUTES;
-  if (ageMin <= onlineLimit) return { dot: "is-ok", label: agent.status === "quarantined" ? "Online (Quarantäne)" : "Online" };
-  if (ageMin <= 24 * 60) return { dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMin * 60000)}` };
+  // P0-5: ein neuer Agent, der auf Freigabe wartet, steht mit genau diesem Wort in der Liste.
+  const held = agent.approval_pending_at ? " (wartet auf Freigabe)" : agent.status === "quarantined" ? " (Quarantäne)" : "";
+  if (ageMin <= onlineLimit) return { dot: "is-ok", label: `Online${held}` };
+  if (ageMin <= 24 * 60) return { dot: "is-stale", label: `Zuletzt ${relativeTimeDe(ageMin * 60000)}${held}` };
   return { dot: "is-never", label: `Offline seit ${relativeTimeDe(ageMin * 60000).replace(/^vor /, "")}` };
 }
 
@@ -8966,8 +9025,8 @@ function agentActionsHtml(agent) {
   }
   if (can("rmm.agent.quarantine")) {
     b.push(`<button type="button" class="btn btn-ghost btn-sm agent-quarantine-btn" data-agent-id="${agent.id}"
-              data-on="${agent.status === "quarantined" ? "0" : "1"}" data-name="${escapeHtml(agent.hostname)}">
-              ${agent.status === "quarantined" ? "Quarantäne aufheben" : "Quarantäne"}</button>`);
+              data-on="${agent.status === "quarantined" ? "0" : "1"}" data-pending="${agent.approval_pending_at ? "1" : "0"}" data-name="${escapeHtml(agent.hostname)}">
+              ${agent.approval_pending_at ? "Freigeben" : agent.status === "quarantined" ? "Quarantäne aufheben" : "Quarantäne"}</button>`);
   }
   if (can("rmm.agent.revoke")) {
     b.push(`<button type="button" class="btn btn-ghost btn-sm agent-revoke-btn" data-agent-id="${agent.id}"
@@ -9140,6 +9199,9 @@ function wireAgentsView(customerId) {
     btn.addEventListener("click", async () => {
       const on = btn.dataset.on === "1";
       if (on && !await stackDialog.confirm(`„${btn.dataset.name}" in Quarantäne?\n\nDas Gerät meldet weiter Zustand und Inventar, führt aber keine Befehle mehr aus.`)) return;
+      // P0-5: Freigabe eines neuen Agenten — danach bekommt er Befehle, Onboarding-Jobs und ihre
+      // geheimen Parameter. Hardware- und Netzdaten stehen in der Freigabeliste (Agent-Lebenszyklus).
+      if (btn.dataset.pending === "1" && !await stackDialog.confirm(`„${btn.dataset.name}" freigeben?\n\nDanach bekommt der Agent Befehle, Onboarding-Jobs und deren geheime Parameter. Nur freigeben, wenn das Gerät wirklich zu diesem Kunden gehört.`, { title: "Agent freigeben", confirmLabel: "Freigeben" })) return;
       try {
         await api(`/api/agents/${btn.dataset.agentId}/quarantine`, { method: "POST", body: JSON.stringify({ quarantined: on }) });
         await reload();
@@ -9269,6 +9331,13 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
           <input id="enroll-max" type="number" min="1" max="10000" placeholder="unbegrenzt">
         </div>
 
+        <div class="field-group">
+          <label class="check"><input type="checkbox" id="enroll-auto"> Neue Agenten sofort aktivieren (ohne Freigabe)</label>
+          <span class="field-hint">Standard: aus. Dann meldet ein neuer Agent zwar schon, bekommt aber erst nach der Freigabe
+            (einzeln oder gesammelt unter RMM › Agent-Lebenszyklus) Befehle, Onboarding-Jobs und geheime Parameter.
+            Sofort aktivieren nur für einen geplanten Rollout, bei dem der Token nicht aus der Hand gegeben wird.</span>
+        </div>
+
         <div class="dialog-actions">
           <button type="button" class="btn btn-ghost" id="enroll-cancel">Abbrechen</button>
           <button type="submit" class="btn btn-primary">Token erzeugen</button>
@@ -9290,6 +9359,7 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
           locationId: document.getElementById("enroll-location").value || null,
           expiresInDays: days ? Number(days) : undefined,
           maxUses: max ? Number(max) : null,
+          autoApprove: document.getElementById("enroll-auto").checked,
         }),
       });
       showEnrollToken(result.token, result.id, onCreated);
@@ -9431,9 +9501,14 @@ function enrollTokenListHtml(tokens) {
                              data-id="${t.id}" data-name="${escapeHtml(t.name)}">Agenten sperren</button>`
                      : ""
                  }
+                 ${t.purpose === "recovery" ? "" : `<button type="button" class="btn btn-ghost btn-sm token-approve-mode-btn"
+                         data-id="${t.id}" data-auto="${t.auto_approve ? "1" : "0"}" data-name="${escapeHtml(t.name)}">${t.auto_approve ? "Freigabe verlangen" : "Sofort aktivieren"}</button>`}
                </span>`
         }
-        <span class="token-meta">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)</span>
+        ${t.agent_count > 0 ? `<button type="button" class="btn btn-ghost btn-sm token-leaked-btn" data-id="${t.id}" data-name="${escapeHtml(t.name)}">Token geleakt …</button>` : ""}
+        <span class="token-meta">${escapeHtml(note)} · ${uses} verwendet · ${t.agent_count} Agent(en)
+          · neue Agenten: ${t.auto_approve ? "sofort aktiv" : "<strong>warten auf Freigabe</strong>"}
+          · ${t.enrolled_24h || 0} in 24 h${t.pending ? ` · <strong>${t.pending} wartend</strong>` : ""}${t.rejected_429 ? ` · ${t.rejected_429}× abgewiesen (Ratengrenze)` : ""}</span>
       </li>`;
     })
     .join("")}</ul>`;

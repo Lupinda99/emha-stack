@@ -810,6 +810,7 @@ async function renderRmmJobRun(id) {
         · ${open ? rmmStatusBadge("warn", "läuft") : run.cancelled_at ? rmmStatusBadge("info", `abgebrochen ${fmtTime(run.cancelled_at)} von ${run.cancelled_by || "–"}`) : rmmStatusBadge("ok", `abgeschlossen ${fmtTime(run.finished_at)}`)}
         ${run.retry_of ? ` · Wiederholung von <a href="#/rmm/jobs/lauf/${run.retry_of}">Lauf #${run.retry_of}</a>` : ""}</p>
       ${roText ? `<p style="margin:0;">${escapeHtml(roText)}</p>` : ""}
+      ${run.not_before && open && new Date(run.not_before) > new Date() ? `<p style="margin:0;">${rmmStatusBadge("warn", "Vorlauf")} Ausgeliefert wird ab ${escapeHtml(fmtTime(run.not_before))} — bis dahin lässt sich der Lauf ohne Folgen abbrechen.</p>` : ""}
       ${open ? `<p class="muted" style="margin:0; font-size:var(--fs-xs);">Aktualisiert sich alle 15 Sekunden.</p>` : ""}
       <p style="margin:0; font-size:var(--fs-sm);">${run.steps.map((s, i) => `${i + 1}. ${escapeHtml(s.label || s.type)}`).join(" → ")}</p>
     </section>
@@ -869,6 +870,12 @@ async function openMassAction(catalog, preset = null) {
     <form id="mass-form" class="stack">
       <div class="field"><label for="ma-type">Befehl</label><select id="ma-type">${types.map(([k, d]) => `<option value="${k}">${escapeHtml(d.label)}</option>`).join("")}</select></div>
       <div id="ma-params"></div>
+      <div id="ma-power" class="stack" hidden>
+        <label class="check"><input type="checkbox" id="ma-servers"> Server und Domänencontroller einschließen</label>
+        <p class="field-hint" style="margin:0;">Ohne Haken werden Server, Domänencontroller, Terminalserver und Hyper-V-Hosts ausgelassen. Mit Haken nur mit dem Recht „Massen-Neustarts ohne Obergrenze“.</p>
+        <div class="field"><label for="ma-delay">Vorlauf (Minuten)</label><input id="ma-delay" type="number" min="0" max="60" value="5" style="max-width:8rem;">
+          <span class="field-hint">So lange wird nichts ausgeliefert — in der Laufansicht lässt sich der Lauf bis dahin abbrechen.</span></div>
+      </div>
       ${preset ? `<p style="margin:0;"><strong>Ziel:</strong> ${escapeHtml(preset.label)}</p>` : `<div class="field"><label for="ma-target">Ziel</label><select id="ma-target">
         ${groups.map((g) => `<option value="g${g.id}">Gruppe: ${escapeHtml(g.name)}</option>`).join("")}
         ${customers.map((c) => `<option value="c${c.id}">Kunde: ${escapeHtml(c.name)}</option>`).join("")}</select></div>`}
@@ -889,12 +896,34 @@ async function openMassAction(catalog, preset = null) {
       extra.scriptVersionId = sv;
       extra.args = collectArgs(form.querySelector("[data-args]") || form);
     }
+    // Neustart/Abschalten (Tiefen-Audit A8, P1-2): Server nur mit Haken, Vorlauf, Bestätigung per Zahl.
+    const isPower = type === "REBOOT" || type === "SHUTDOWN";
+    if (isPower) {
+      extra.includeServers = form.querySelector("#ma-servers").checked;
+      extra.delayMinutes = Number(form.querySelector("#ma-delay").value || 0);
+    }
     const body = { type, params, target, rollout: readRolloutFields(form, "ma"), ...extra, ...(preset && preset.customerId ? { customerId: preset.customerId } : {}) };
-    if (preset && !(await stackDialog.confirm(`„${form.querySelector("#ma-type").selectedOptions[0].textContent}" auf ${preset.agentIds.length} ${preset.agentIds.length === 1 ? "Gerät" : "Geräten"} ausführen?`, { title: "Massenaktion", confirmLabel: "Ausführen" }))) return undefined;
-    const send = (confirmFlag) => api("/api/rmm/mass-action", { method: "POST", body: JSON.stringify({ ...body, confirm: confirmFlag }) });
+    if (preset && !isPower && !(await stackDialog.confirm(`„${form.querySelector("#ma-type").selectedOptions[0].textContent}" auf ${preset.agentIds.length} ${preset.agentIds.length === 1 ? "Gerät" : "Geräten"} ausführen?`, { title: "Massenaktion", confirmLabel: "Ausführen" }))) return undefined;
+    const send = (confirmFlag, more = {}) => api("/api/rmm/mass-action", { method: "POST", body: JSON.stringify({ ...body, confirm: confirmFlag, ...more }) });
     try {
       return await send(false);
     } catch (ex) {
+      if (ex.status === 409 && ex.data && ex.data.code === "power-confirm") {
+        const d = ex.data;
+        const lines = [
+          ex.message,
+          d.servers ? `Darunter ${d.servers} Server/DC: ${d.serverNames.join(", ")}${d.servers > d.serverNames.length ? " …" : ""}.` : "",
+          d.skippedServers ? `${d.skippedServers} Server/DC werden ausgelassen.` : "",
+          d.businessHours ? "Achtung: Es ist Geschäftszeit (Mo–Fr 7–18 Uhr) — angemeldete Benutzer verlieren ungesicherte Arbeit." : "",
+          d.delayMinutes ? `Start in ${d.delayMinutes} min; bis dahin lässt sich der Lauf abbrechen.` : "Start sofort, ohne Vorlauf.",
+          d.overrideBrake ? "Die Neustart-Bremse wird für diesen Lauf aufgehoben (Recht „Massen-Neustarts ohne Obergrenze“)." : "",
+          `Zur Bestätigung ${d.total} eintippen:`,
+        ].filter(Boolean);
+        const typed = await stackDialog.prompt(lines.join("\n\n"), { title: "Massen-Neustart bestätigen", value: "", confirmLabel: "Neu starten" });
+        if (typed === null) return undefined;
+        if (String(typed).trim() !== String(d.total)) { err.textContent = "Die eingetippte Anzahl stimmt nicht — nichts ausgeführt."; err.hidden = false; return undefined; }
+        try { return await send(true, { confirmCount: d.total }); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
+      }
       if (/bestätigen/.test(ex.message) && await stackDialog.confirm(`${ex.message}\n\nWirklich ausführen?`)) {
         try { return await send(true); } catch (ex2) { err.textContent = ex2.message; err.hidden = false; return undefined; }
       }
@@ -905,6 +934,7 @@ async function openMassAction(catalog, preset = null) {
   }, (form) => {
     const typeSel = form.querySelector("#ma-type");
     const drawParams = () => {
+      form.querySelector("#ma-power").hidden = !["REBOOT", "SHUTDOWN"].includes(typeSel.value);
       form.querySelector("#ma-params").innerHTML = stepParamsHtml(typeSel.value, {}, "ma", scriptList);
       const sel = form.querySelector("[data-script]");
       if (sel) {
