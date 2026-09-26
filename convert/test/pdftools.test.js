@@ -184,6 +184,10 @@ test("protectPdf/unprotectPdf: no leftover argument file remains in the temp dir
   const pdf = await makePdf(1);
   const protectedPdf = await pdftools.protectPdf(pdf, "AufraeumTest1234");
   await pdftools.unprotectPdf(protectedPdf, "AufraeumTest1234");
-  const after = fs.readdirSync(TMP_DIR).filter((f) => !before.has(f));
-  assert.deepEqual(after, [], "keine Temp-Dateien (PDF oder Argumentdatei) bleiben liegen");
+  // Nur Dateien pruefen, die protectPdf/unprotectPdf selbst anlegen koennten (.pdf/.txt via
+  // tmpPath) -- TMP_DIR wird von mehreren Testdateien geteilt, die parallel laufen (node --test
+  // startet je Datei einen eigenen Prozess); ein bloss-UUID-Verzeichnis (tmpSubdir(), von
+  // pdfToImages in einer ANDEREN, gleichzeitig laufenden Testdatei) ist kein Leck dieser Funktion.
+  const after = fs.readdirSync(TMP_DIR).filter((f) => !before.has(f) && /\.(pdf|txt)$/.test(f));
+  assert.deepEqual(after, [], "keine Temp-Dateien (PDF oder Argumentdatei) dieser Funktion bleiben liegen");
 });

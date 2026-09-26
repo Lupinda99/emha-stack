@@ -115,14 +115,31 @@ const pdfImagesInFlight = rateLimit.inFlight(2, "pdf-images");
 // Statt jede einzelne Route umzubauen, wird die GESAMTGRÖSSE der Anfrage vorab anhand von
 // Content-Length gedeckelt, bevor multer überhaupt etwas puffert — das trifft vor allem
 // /api/pdf/merge (bisher 100 MB × 30 Dateien = bis zu 3 GB) und /api/pdf/from-images (100 MB × 50
-// = bis zu 5 GB). Ein Klient ohne Content-Length (praktisch nie bei einem FormData-Upload aus dem
-// Browser) fällt weiterhin unter die einzelnen multer-limits.fileSize/files-Grenzen.
+// = bis zu 5 GB).
 const MAX_MEM_REQUEST_BYTES = 300 * 1024 * 1024;
 function capRequestBytes(req, res, next) {
   const len = Number(req.headers["content-length"]);
   if (Number.isFinite(len) && len > MAX_MEM_REQUEST_BYTES) {
     return res.status(413).json({ error: `Anfrage zu groß (max. ${Math.floor(MAX_MEM_REQUEST_BYTES / 1024 / 1024)} MB insgesamt).` });
   }
+  // Review (MITTEL): Content-Length ist nur eine Beschleunigung für den ehrlichen Regelfall
+  // (ein Browser-FormData-Upload kennt seine Größe vorher) — ein Client ohne Content-Length
+  // (chunked Transfer-Encoding) oder mit einem zu niedrig angegebenen Wert würde die Prüfung
+  // oben sonst komplett umgehen. Deshalb zusätzlich im Rohstrom mitzählen: ein rein lesender
+  // Beobachter auf `req` (kein pause()/resume()/read() — nur .length auslesen), der die
+  // Verbindung kappt, sobald tatsächlich mehr als das Limit angekommen ist, unabhängig davon,
+  // was der Client vorher behauptet hat. Mehrere "data"-Listener auf demselben Node-Stream
+  // bekommen alle denselben Chunk gleichzeitig — multer/busboy liest parallel normal weiter.
+  let received = 0;
+  let rejected = false;
+  req.on("data", (chunk) => {
+    if (rejected) return;
+    received += chunk.length;
+    if (received > MAX_MEM_REQUEST_BYTES) {
+      rejected = true;
+      req.destroy();
+    }
+  });
   next();
 }
 
@@ -584,13 +601,13 @@ app.post("/api/documents/convert", documentLimit, requireDiskSpace, uploadMem.si
 
 // --- PDF-Werkzeuge ---
 
-app.post("/api/pdf/info", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/info", requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   res.json(await pdftools.getInfo(file.buffer));
 }));
 
-app.post("/api/pdf/merge", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMemMulti.array("files", 30), asyncRoute(async (req, res) => {
+app.post("/api/pdf/merge", requireDiskSpace, uploadMemMulti.array("files", 30), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const files = req.files || [];
   if (files.length < 2) throw userErr("Bitte mindestens zwei PDFs hochladen.");
   files.forEach((f) => checkMagic("pdf", f.buffer));
@@ -598,7 +615,7 @@ app.post("/api/pdf/merge", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, 
   sendBuffer(res, out, "zusammengefuehrt.pdf", "application/pdf");
 }));
 
-app.post("/api/pdf/split", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/split", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   const parts = await pdftools.splitPdf(file.buffer, req.body.ranges || "");
@@ -606,7 +623,7 @@ app.post("/api/pdf/split", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, 
   await sendZipFiles(res, "geteilt.zip", parts.map((p) => ({ name: p.name, buf: p.buf })));
 }));
 
-app.post("/api/pdf/rotate", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/rotate", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   let rotations = {};
@@ -619,7 +636,7 @@ app.post("/api/pdf/rotate", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace,
   sendBuffer(res, out, file.originalname.replace(/\.[^./]+$/, "") + "-gedreht.pdf", "application/pdf");
 }));
 
-app.post("/api/pdf/remove-pages", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/remove-pages", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   let pages = [];
@@ -633,34 +650,34 @@ app.post("/api/pdf/remove-pages", pdfImagesInFlight, pdfImagesLimit, requireDisk
   sendBuffer(res, out, file.originalname.replace(/\.[^./]+$/, "") + "-bearbeitet.pdf", "application/pdf");
 }));
 
-app.post("/api/pdf/compress", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/compress", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   const out = await pdftools.compressPdf(file.buffer, req.body.level || "ebook");
   sendBuffer(res, out, file.originalname.replace(/\.[^./]+$/, "") + "-komprimiert.pdf", "application/pdf");
 }));
 
-app.post("/api/pdf/to-images", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/to-images", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   const images = await pdftools.pdfToImages(file.buffer, req.body.format || "png", req.body.dpi || 150);
   await sendZipFiles(res, "seiten.zip", images.map((im) => ({ name: im.name, buf: im.buf })));
 }));
 
-app.post("/api/pdf/from-images", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMemMulti.array("files", 50), asyncRoute(async (req, res) => {
+app.post("/api/pdf/from-images", requireDiskSpace, uploadMemMulti.array("files", 50), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const files = req.files || [];
   if (files.length === 0) throw userErr("Bitte mindestens ein Bild hochladen.");
   const out = await pdftools.imagesToPdf(files.map((f) => f.buffer));
   sendBuffer(res, out, "bilder.pdf", "application/pdf");
 }));
 
-app.post("/api/pdf/metadata", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/metadata", requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   res.json(await pdftools.getMetadata(file.buffer));
 }));
 
-app.post("/api/pdf/metadata/set", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/metadata/set", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   const fields = {};
@@ -671,14 +688,14 @@ app.post("/api/pdf/metadata/set", pdfImagesInFlight, pdfImagesLimit, requireDisk
   sendBuffer(res, out, file.originalname, "application/pdf");
 }));
 
-app.post("/api/pdf/strip-metadata", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/strip-metadata", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   const out = await pdftools.stripMetadata(file.buffer);
   sendBuffer(res, out, file.originalname.replace(/\.[^./]+$/, "") + "-ohne-metadaten.pdf", "application/pdf");
 }));
 
-app.post("/api/pdf/protect", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/protect", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   const password = String(req.body.password || "");
@@ -687,7 +704,7 @@ app.post("/api/pdf/protect", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace
   sendBuffer(res, out, file.originalname.replace(/\.[^./]+$/, "") + "-geschuetzt.pdf", "application/pdf");
 }));
 
-app.post("/api/pdf/unprotect", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/pdf/unprotect", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   checkMagic("pdf", file.buffer);
   const out = await pdftools.unprotectPdf(file.buffer, String(req.body.password || ""));
@@ -837,13 +854,13 @@ app.post("/api/contacts2/convert", requireDiskSpace, uploadMem.single("file"), a
 
 // --- Bild-Presets, Wasserzeichen, Favicon-Set ---
 
-app.post("/api/images/preset", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/images/preset", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   const { buf, format } = await imagepresets.applyPreset(file.buffer, req.body.preset || "web");
   sendBuffer(res, buf, file.originalname.replace(/\.[^./]+$/, "") + "." + format, "image/" + format);
 }));
 
-app.post("/api/images/strip-exif", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/images/strip-exif", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   const ext = extOf(file.originalname);
   const format = ext === "jpg" ? "jpeg" : ["jpeg", "png", "webp", "tiff", "avif"].includes(ext) ? ext : "jpeg";
@@ -851,7 +868,7 @@ app.post("/api/images/strip-exif", pdfImagesInFlight, pdfImagesLimit, requireDis
   sendBuffer(res, out, file.originalname, "image/" + format);
 }));
 
-app.post("/api/images/watermark", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadWatermarkFields, asyncRoute(async (req, res) => {
+app.post("/api/images/watermark", requireDiskSpace, uploadWatermarkFields, pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = req.files?.file?.[0] || null;
   if (!file) throw userErr("Keine Datei erhalten.");
   let out;
@@ -866,7 +883,7 @@ app.post("/api/images/watermark", pdfImagesInFlight, pdfImagesLimit, requireDisk
   sendBuffer(res, out, file.originalname, "image/" + meta.format);
 }));
 
-app.post("/api/images/favicon-set", pdfImagesInFlight, pdfImagesLimit, requireDiskSpace, uploadMem.single("file"), asyncRoute(async (req, res) => {
+app.post("/api/images/favicon-set", requireDiskSpace, uploadMem.single("file"), pdfImagesInFlight, pdfImagesLimit, asyncRoute(async (req, res) => {
   const file = requireFile(req);
   const set = await imagepresets.faviconSet(file.buffer);
   await sendZipFiles(res, "favicon-set.zip", Object.entries(set).map(([name, buf]) => ({ name, buf })));

@@ -121,3 +121,34 @@ test("server.js: Upload-, OCR- und Dokument-Routen sind vor multer gedrosselt", 
     assert.match(fs.readFileSync(dockerfilePath, "utf8"), /^COPY lib \.\/lib$/m, "lib/ muss ins Image kopiert werden");
   }
 });
+
+// Review-Nachbesserung (MITTEL): pdfImagesInFlight/pdfImagesLimit sollen erst NACH dem Upload
+// greifen (nicht während multer puffert) und billige, reine Lese-Routen (info/metadata) ganz
+// auslassen. Quelltextprüfung statt eines echten HTTP-Laufs, weil server.js keine `app` exportiert.
+test("server.js: pdf-images-Sperre greift erst NACH dem Upload, billige Info-Routen sind ausgenommen", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  // Ausgenommen: reine Leseroute ohne jede Drosselung.
+  assert.match(src, /app\.post\("\/api\/pdf\/info", requireDiskSpace, uploadMem\.single\("file"\), asyncRoute/);
+  assert.match(src, /app\.post\("\/api\/pdf\/metadata", requireDiskSpace, uploadMem\.single\("file"\), asyncRoute/);
+  assert.doesNotMatch(src, /"\/api\/pdf\/info", pdfImagesInFlight/);
+  assert.doesNotMatch(src, /"\/api\/pdf\/metadata", pdfImagesInFlight/);
+  // Gedrosselt, aber die Sperre steht NACH der Upload-Middleware, nicht davor.
+  assert.match(src, /app\.post\("\/api\/pdf\/merge", requireDiskSpace, uploadMemMulti\.array\("files", 30\), pdfImagesInFlight, pdfImagesLimit, asyncRoute/);
+  assert.match(src, /app\.post\("\/api\/pdf\/from-images", requireDiskSpace, uploadMemMulti\.array\("files", 50\), pdfImagesInFlight, pdfImagesLimit, asyncRoute/);
+  assert.match(src, /app\.post\("\/api\/pdf\/protect", requireDiskSpace, uploadMem\.single\("file"\), pdfImagesInFlight, pdfImagesLimit, asyncRoute/);
+  assert.match(src, /app\.post\("\/api\/pdf\/unprotect", requireDiskSpace, uploadMem\.single\("file"\), pdfImagesInFlight, pdfImagesLimit, asyncRoute/);
+  assert.match(src, /app\.post\("\/api\/images\/watermark", requireDiskSpace, uploadWatermarkFields, pdfImagesInFlight, pdfImagesLimit, asyncRoute/);
+  // Kein "pdfImagesInFlight, ..., requireDiskSpace" (die alte, falsche Reihenfolge) mehr irgendwo.
+  assert.doesNotMatch(src, /pdfImagesInFlight, pdfImagesLimit, requireDiskSpace/);
+});
+
+// Review-Nachbesserung (MITTEL): eine Anfrage ohne (oder mit falschem) Content-Length darf die
+// 300-MB-Grenze nicht umgehen -- capRequestBytes muss zusätzlich im Rohstrom mitzählen.
+test("server.js: capRequestBytes zählt zusätzlich im Rohstrom mit (nicht nur Content-Length)", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  assert.match(src, /function capRequestBytes\(req, res, next\)/);
+  assert.match(src, /req\.on\("data", \(chunk\) => \{/);
+  assert.match(src, /received \+= chunk\.length/);
+  assert.match(src, /received > MAX_MEM_REQUEST_BYTES/);
+  assert.match(src, /req\.destroy\(\)/);
+});
