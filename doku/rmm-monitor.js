@@ -12,6 +12,7 @@ const commandState = require("./command-state");
 const featureFlags = require("./feature-flags");
 const alertTickets = require("./lib/alert-tickets");
 const policyStore = require("./policy-store");
+const demoCustomers = require("./lib/demo-customers");
 const maintenance = require("./lib/maintenance");
 const intakeGuard = require("./lib/intake-guard");
 // Spät geladen (in den Funktionen): command-queue zieht policy-store und crypto-fields nach, und
@@ -268,7 +269,11 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
     const started = Date.now();
     const now = nowOverride || new Date();
     // Nacheinander: EIN Client verträgt keine parallelen Abfragen (pg reiht sie nur still ein).
-    const snapshots = await loadSnapshots(client, null);
+    // Demo-Kunden (lib/demo-customers.js): erfundene Agenten, die sich nie melden — kein Urteil,
+    // kein Alarm, kein Beitrag zur Eingangslage und zu „Standort offline".
+    const allSnapshots = await loadSnapshots(client, null);
+    const demo = await demoCustomers.among(client, allSnapshots.map((s) => s.customer_id));
+    const snapshots = allSnapshots.filter((s) => !demo.has(s.customer_id));
     const checkRows = await client.query(`SELECT * FROM rmm_checks WHERE enabled`);
     const stateRows = await client.query(`SELECT * FROM rmm_check_state`);
     // Lebende Alarme (höchstens einer je Check×Gerät, idx_alerts_live_unique) samt Behebung —
@@ -496,11 +501,13 @@ async function runChecksLocked(pool, { logAudit, now: nowOverride } = {}) {
       // (Wiederöffnen, Frische, Audit beim Auflösen; Tiefe-Runde R2).
       const snmpChecks = checkRows.rows.filter((c) => checks.SNMP_TYPES.includes(c.type));
       if (snmpChecks.length) {
-        const targets = (await client.query(
+        const allTargets = (await client.query(
           `SELECT t.id, t.customer_id, t.general_device_id, t.profile, gd.name AS device_name, gd.location_id, s.ok, s.error, s.collected_at, s.data
              FROM rmm_snmp_targets t JOIN general_devices gd ON gd.id = t.general_device_id
              JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL
              LEFT JOIN rmm_snmp_status s ON s.target_id = t.id WHERE t.enabled`)).rows;
+        const demoSnmp = await demoCustomers.among(client, allTargets.map((t) => t.customer_id));
+        const targets = allTargets.filter((t) => !demoSnmp.has(t.customer_id));
         for (const check of snmpChecks) {
           // Je dokumentiertem Gerät EIN Urteil über alle seine Ziele (checks.combineVerdicts).
           const byDevice = new Map();

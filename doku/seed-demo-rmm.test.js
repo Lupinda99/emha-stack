@@ -1,0 +1,114 @@
+"use strict";
+
+// Prüft die RMM-Demo-Daten ohne Datenbank (CI: nacktes node:20-alpine, kein node_modules).
+//
+// Wichtigster Test: jede rmm_*-Tabelle aus den Migrationen ist in seed-demo-rmm.js entweder
+// befüllt (SEEDED_TABLES) oder mit Begründung ausgenommen (EXCLUDED_TABLES). Wer eine Migration mit
+// neuer rmm_-Tabelle schreibt, muss hier entscheiden — sonst bleibt sie in der Demo wieder leer.
+
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const rmm = require("./seed-demo-rmm");
+const seed = require("./seed-demo");
+const intakeGuard = require("./lib/intake-guard");
+
+const MIGRATIONS = path.join(__dirname, "migrations");
+
+function migrationTables(prefix) {
+  const out = new Set();
+  for (const f of fs.readdirSync(MIGRATIONS).filter((x) => /^\d{3}_.+\.sql$/.test(x))) {
+    const sql = fs.readFileSync(path.join(MIGRATIONS, f), "utf8");
+    for (const m of sql.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?([a-z0-9_]+)/gi)) {
+      const t = m[1].toLowerCase();
+      if (t.startsWith(prefix)) out.add(t);
+    }
+    for (const m of sql.matchAll(/DROP TABLE (?:IF EXISTS )?([a-z0-9_]+)/gi)) out.delete(m[1].toLowerCase());
+  }
+  return out;
+}
+
+test("jede rmm_*-Tabelle der Migrationen ist befüllt oder bewusst ausgenommen", () => {
+  const tables = migrationTables("rmm_");
+  assert.ok(tables.size >= 40, `nur ${tables.size} rmm_-Tabellen gefunden — Suchmuster kaputt?`);
+  const seeded = new Set(rmm.SEEDED_TABLES);
+  const excluded = new Set(Object.keys(rmm.EXCLUDED_TABLES));
+  const missing = [...tables].filter((t) => !seeded.has(t) && !excluded.has(t));
+  assert.deepStrictEqual(missing, [], `weder befüllt noch ausgenommen: ${missing.join(", ")}`);
+  const both = [...seeded].filter((t) => excluded.has(t));
+  assert.deepStrictEqual(both, [], `befüllt UND ausgenommen: ${both.join(", ")}`);
+  const unknown = [...seeded, ...excluded].filter((t) => t.startsWith("rmm_") && !tables.has(t));
+  assert.deepStrictEqual(unknown, [], `in keiner Migration: ${unknown.join(", ")}`);
+  for (const [t, why] of Object.entries(rmm.EXCLUDED_TABLES)) assert.ok(why.length > 20, `${t}: Begründung fehlt`);
+});
+
+test("der Trockenlauf füllt jede als befüllt geführte Tabelle wirklich", async () => {
+  const { total } = await rmm.dryRunCounts(seed.DEMO_CUSTOMERS);
+  // Die M365-Vorschläge rechnet erst refreshSuggestions() gegen die Datenbank aus.
+  const computed = new Set(["m365_suggestions"]);
+  const empty = rmm.SEEDED_TABLES.filter((t) => !computed.has(t) && !(total[t] > 0));
+  assert.deepStrictEqual(empty, [], `im Trockenlauf leer: ${empty.join(", ")}`);
+  for (const t of Object.keys(rmm.EXCLUDED_TABLES)) assert.ok(!total[t], `${t} ist ausgenommen, wird aber befüllt`);
+});
+
+test("jedes Szenario zeigt auf Geräte, die es beim Demo-Kunden gibt", () => {
+  for (const c of seed.DEMO_CUSTOMERS) {
+    const sc = rmm.SCENARIOS[c.name];
+    assert.ok(sc, `kein RMM-Szenario für ${c.name}`);
+    const names = new Set(c.devices.map((d) => d.name));
+    const refs = [
+      ...Object.keys(rmm.AGENT_STAMPS[c.name]),
+      ...sc.alerts.map((a) => a.device), ...Object.keys(sc.metrics), ...sc.patchHosts,
+      ...sc.snmp.flatMap((s) => [s.device, s.poller]), ...sc.syncSuggestions.map((s) => s.device),
+      ...(sc.incidents || []).map((i) => i.device), ...sc.commands.map((x) => x.host),
+    ];
+    const bad = refs.filter((r) => !names.has(r));
+    assert.deepStrictEqual(bad, [], `${c.name}: unbekannte Geräte ${bad.join(", ")}`);
+    // Alles, was einen Agenten braucht, hat auch einen.
+    const withAgent = new Set(Object.keys(rmm.AGENT_STAMPS[c.name]));
+    const needsAgent = [...Object.keys(sc.metrics), ...sc.patchHosts, ...sc.commands.map((x) => x.host), ...sc.snmp.map((s) => s.poller)];
+    const noAgent = needsAgent.filter((h) => !withAgent.has(h));
+    assert.deepStrictEqual(noAgent, [], `${c.name}: ohne Agent ${noAgent.join(", ")}`);
+  }
+});
+
+test("Demo-Daten bleiben erfunden: .example, keine Marke im Text", () => {
+  const text = JSON.stringify(rmm.SCENARIOS);
+  assert.doesNotMatch(text, /emha/i);
+  for (const m of text.matchAll(/[a-z0-9.-]+@([a-z0-9.-]+)/gi)) assert.match(m[1], /\.example$/, `Adresse außerhalb .example: ${m[0]}`);
+  for (const m of text.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) assert.match(m[1], /\.(example|invalid)$/, `Host außerhalb .example/.invalid: ${m[0]}`);
+});
+
+// Die Agenten melden sich nach dem Seed nie wieder. Ihre gestaffelten Lebenszeichen dürfen den
+// Fehlalarm-Schutz nicht auslösen: keine „Agent-Eingang gestört"-Meldung (die schaltet ALLE
+// Offline-Alarme stumm) und kein Sammelalarm „Standort offline" — über eine Woche hinweg.
+test("die Lebenszeichen der Demo-Agenten lösen weder Eingangslücke noch Standort-offline aus", () => {
+  const seedAt = Date.parse("2026-09-26T10:00:00Z");
+  const devices = [];
+  let id = 1;
+  for (const c of seed.DEMO_CUSTOMERS) {
+    const locIds = new Map(c.locations.map((l, i) => [l.name, i + 1]));
+    for (const [host, min] of Object.entries(rmm.AGENT_STAMPS[c.name])) {
+      const d = c.devices.find((x) => x.name === host);
+      const stamp = new Date(seedAt - min * 60000);
+      const role = { "SRV-DC01": "domain-controller", "HV-01": "hyper-v-host", "SRV-KANZLEI01": "domain-controller", "SRV-TS01": "terminal-server" }[host]
+        || (/^SRV-/.test(host) ? "windows-server" : "windows-workstation");
+      devices.push({
+        id: id, customer_id: c.name, location_id: locIds.get(d.ort), role,
+        agent: { id: id++, status: "active", service_mode: true, last_heartbeat_at: stamp, last_seen_at: stamp },
+      });
+    }
+  }
+  // Prozess läuft schon eine Stunde, als der Seed kommt; dann jede Minute ein Check-Lauf, 8 Tage lang
+  // (in den ersten Stunden minütlich, danach stündlich).
+  const state = intakeGuard.createState(new Date(seedAt - 3600000));
+  intakeGuard.noteStartup(state, new Date(seedAt - 3600000));
+  const events = [];
+  for (let m = 0; m <= 8 * 24 * 60; m += m < 6 * 60 ? 1 : 60) {
+    events.push(...intakeGuard.assess(state, devices, { now: new Date(seedAt + m * 60000) }));
+  }
+  const bad = events.filter((e) => e.type === "gap-start" || e.type === "site-offline");
+  assert.deepStrictEqual(bad.map((e) => `${e.type} ${e.gap ? e.gap.kind : e.customerId}`), []);
+});

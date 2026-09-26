@@ -31,6 +31,8 @@ function fakePool(state) {
           if (/pg_advisory_unlock/.test(sql)) return { rows: [] };
           if (/FROM doku_reminder_settings/.test(sql)) return { rows: state.settings || [] };
           if (/FROM doku_reminder_overrides/.test(sql)) return { rows: state.overrides || [] };
+          // Demo-Kunden (lib/demo-customers.js) — hier keine, ausser der Test setzt state.demo.
+          if (/FROM audit_log/.test(sql)) return { rows: (state.demo || []).map((customer_id) => ({ customer_id })) };
           if (/FROM doku_reminder_log/.test(sql)) {
             const keys = params[0];
             return { rows: log.filter((r) => keys.includes(`${r.kind}:${r.record_id}:${r.field_key}`)) };

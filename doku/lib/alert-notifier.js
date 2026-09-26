@@ -16,6 +16,7 @@
 const https = require("https");
 const { resolveGuardedTarget } = require("./ssrf");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./maintenance");
+const demoCustomers = require("./demo-customers");
 
 const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 const SEVERITY_LABEL = { info: "Hinweis", warning: "Warnung", error: "Fehler", critical: "Kritisch" };
@@ -254,7 +255,7 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
       // in_maintenance (R6): Gerät steht gerade in einem Wartungsfenster — dann schweigt der Takt für
       // offene Alarme (auch Erinnerungen) und holt nach dem Fenster nach, was dann noch fällig ist.
       // Ausnahmen: mutedByMaintenance().
-      const alerts = (await client.query(
+      const allAlerts = (await client.query(
         `SELECT al.*, c.name AS customer_name, (gd.id IS NOT NULL AND ${DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance,
                 ck.ignore_maintenance AS check_ignore_maintenance
            FROM rmm_alerts al JOIN customers c ON c.id = al.customer_id
@@ -262,6 +263,9 @@ async function run(pool, { openSecret, stackMail, baseUrl, now = new Date() }) {
            LEFT JOIN rmm_checks ck ON ck.id = al.check_id
           WHERE al.status IN ('open', 'acknowledged')
              OR (al.status = 'resolved' AND al.resolved_at > now() - interval '12 hours')`)).rows;
+      // Alarme erfundener Demo-Kunden gehen an niemanden (lib/demo-customers.js).
+      const demo = await demoCustomers.among(client, allAlerts.map((a) => a.customer_id));
+      const alerts = allAlerts.filter((a) => !demo.has(a.customer_id));
       if (!alerts.length) return { sent: 0 };
       const logRows = (await client.query(
         `SELECT rule_id, alert_id, kind, ok, created_at FROM rmm_notification_log WHERE alert_id = ANY($1::int[])`,
