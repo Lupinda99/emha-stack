@@ -12,6 +12,9 @@
 # Ältere Installationen haben noch REMOTE_ADMIN_PASS in .env; es wird nicht mehr gelesen. Das alte
 # Kennwort gilt in MeshCentral aber weiter, bis es verworfen wird (docs/module/doku.md,
 # Abschnitt Fernsteuerung).
+# Seit dem Paket rmm-p1-offboarding öffnet doku Sitzungen nicht mehr als Dienstkonto, sondern als
+# eigener Benutzer je Techniker (user//t-…), den doku mit demselben Schlüssel über den Steuerkanal
+# selbst anlegt und löscht — hier ist dafür nichts einzurichten.
 #   3. Zwei Gerätegruppen anlegen und ihre IDs in .env schreiben:
 #        REMOTE_MESH_UNATTENDED  ohne Rückfrage, mit Hinweisleiste für den Benutzer
 #        REMOTE_MESH_CONSENT     Benutzer muss zustimmen (Desktop, Terminal, Dateien)

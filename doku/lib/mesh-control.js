@@ -1,0 +1,199 @@
+// MeshCentral-Steuerkanal (control.ashx) für doku — Paket rmm-p1-offboarding (Tiefe-Audit A8, P1-4).
+//
+// Dieselbe Mechanik wie meshctrl.js aus MeshCentral 1.2.5 (`--loginuser emha --loginkey …`):
+// WebSocket an control.ashx mit `?auth=<Cookie>`, der Cookie ist mit dem gemeinsamen Login-Schlüssel
+// (REMOTE_LOGIN_KEY, bei MeshCentral loginCookieEncryptionKey) verschlüsselt und nennt das
+// Dienstkonto `user//emha`. Danach JSON-Befehle mit `responseid`, die Antwort trägt dieselbe
+// `responseid` (meshuser.js). Belegt im Image-Quellcode meshcentral 1.2.5:
+//   meshctrl.js encodeCookie / Verbindungsaufbau (Zeilen ~1362–1392)
+//   meshuser.js serverCommandAddUser  (adduser, randomPassword, siteadmin, realname)
+//               serverCommandAddDeviceUser (adddeviceuser: userids, nodeid, rights, remove)
+//               case 'deleteuser'  (entfernt alle Verknüpfungen, trennt die Sitzungen des Benutzers)
+//               case 'endDesktopMultiplex' (trennt Desktop-Betrachter eines Benutzers auf einem Knoten)
+//
+// Nie werfen ohne verständliche Meldung; nie den Schlüssel oder Cookie ausgeben.
+"use strict";
+
+const crypto = require("crypto");
+
+// Rechte auf einem Gerät (meshuser.js MESHRIGHT_*). Der Techniker bekommt Fernsteuerung, aber
+// nie Verwaltung (EDITMESH/MANAGEUSERS/MANAGECOMPUTERS lehnt MeshCentral für Geräte-Links ohnehin
+// ab), keine Intel-AMT-, Registry- oder Software-Reiter und nur seine eigenen Ereignisse.
+const MESHRIGHT = {
+  REMOTECONTROL: 0x8,
+  NOTERMINAL: 0x200,
+  NOFILES: 0x400,
+  NOAMT: 0x800,
+  LIMITEVENTS: 0x2000,
+  NODESKTOP: 0x10000,
+  NOREGISTRY: 0x400000,
+  NOSOFTWARE: 0x800000,
+};
+// Site-Rechte des Technikerkontos (SITERIGHT_*): keine Gerätegruppen anlegen (64), keine
+// Befehle an Gruppen (128), Kontoeinstellungen gesperrt (1024), keine neuen Geräte (4096).
+// Kein Bit 2 (Benutzer verwalten), kein 0xFFFFFFFF — also kein Site-Admin.
+const TECH_SITE_RIGHTS = 64 | 128 | 1024 | 4096;
+
+const MODES = ["desktop", "terminal", "files"];
+
+// Vereinigung der erlaubten Modi → Rechte-Bitmaske für adddeviceuser. Leere Menge → 0 (entziehen).
+function rightsFor(modes) {
+  const set = new Set([...(modes || [])].filter((m) => MODES.includes(m)));
+  if (!set.size) return 0;
+  let r = MESHRIGHT.REMOTECONTROL | MESHRIGHT.NOAMT | MESHRIGHT.NOREGISTRY | MESHRIGHT.NOSOFTWARE | MESHRIGHT.LIMITEVENTS;
+  if (!set.has("desktop")) r |= MESHRIGHT.NODESKTOP;
+  if (!set.has("terminal")) r |= MESHRIGHT.NOTERMINAL;
+  if (!set.has("files")) r |= MESHRIGHT.NOFILES;
+  return r;
+}
+
+// MeshCentral-Benutzer je Authentik-Nutzer: `user//t-<erste 12 Zeichen der Authentik-UID>`.
+// Die UID ist in Authentik ein SHA-256-Hex je Nutzer und Installation — nicht der Anmeldename, der
+// sich ändern kann. Ohne brauchbare UID gibt es keinen Benutzer (null).
+function meshUserFor(uid) {
+  const clean = String(uid || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+  if (clean.length < 12) return null;
+  return `user//t-${clean.slice(0, 12)}`;
+}
+
+function shortName(meshUser) {
+  return String(meshUser || "").split("/").pop();
+}
+
+// Cookie wie meshctrl.js encodeCookie (AES-256-GCM, erste 32 Byte des Schlüssels, IV 12, Tag 16,
+// Base64 mit + → @ und / → $).
+function authCookie(key, username = "emha") {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key.subarray(0, 32), iv);
+  const body = Buffer.concat([
+    cipher.update(JSON.stringify({ userid: `user//${username}`, domainid: "", time: Math.floor(Date.now() / 1000) }), "utf8"),
+    cipher.final(),
+  ]);
+  return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64").replace(/\+/g, "@").replace(/\//g, "$");
+}
+
+class MeshError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code || "mesh";
+  }
+}
+
+function envKey() {
+  const hex = process.env.REMOTE_LOGIN_KEY || "";
+  return /^[0-9a-f]{160}$/i.test(hex) ? Buffer.from(hex, "hex") : null;
+}
+
+// Ein Steuerkanal für eine Handvoll Befehle, danach wieder zu. Kein Dauerkanal: doku braucht ihn
+// nur beim Sitzungsstart, beim Entziehen und im Aufräumlauf.
+function createClient({
+  url = process.env.REMOTE_CONTROL_URL || "ws://remote:4430/control.ashx",
+  key = envKey(),
+  WebSocketImpl = globalThis.WebSocket,
+  timeoutMs = 8000,
+} = {}) {
+  function configured() {
+    return Boolean(url && key && WebSocketImpl);
+  }
+
+  async function withSession(fn) {
+    if (!configured()) throw new MeshError("Der Steuerkanal zu MeshCentral ist nicht eingerichtet (REMOTE_LOGIN_KEY).", "not-configured");
+    const ws = new WebSocketImpl(`${url}${url.includes("?") ? "&" : "?"}auth=${authCookie(key)}`);
+    const pending = new Map();
+    let seq = 0;
+    let closed = false;
+    let closeReason = "";
+    const failAll = (err) => {
+      for (const p of pending.values()) { clearTimeout(p.timer); p.reject(err); }
+      pending.clear();
+    };
+    ws.addEventListener("message", (ev) => {
+      let msg;
+      try { msg = JSON.parse(typeof ev.data === "string" ? ev.data : Buffer.from(ev.data).toString("utf8")); } catch { return; }
+      if (msg && msg.action === "close") {
+        // MeshCentral meldet eine abgelehnte Anmeldung mit {action:"close", cause:"noauth"}.
+        closeReason = String(msg.cause || msg.msg || "close");
+        failAll(new MeshError(`MeshCentral hat die Anmeldung des Dienstkontos abgelehnt (${closeReason}).`, "auth"));
+        return;
+      }
+      const p = msg && msg.responseid ? pending.get(msg.responseid) : null;
+      if (!p) return;
+      pending.delete(msg.responseid);
+      clearTimeout(p.timer);
+      p.resolve(msg);
+    });
+    ws.addEventListener("close", () => {
+      closed = true;
+      failAll(new MeshError(closeReason ? `MeshCentral hat den Steuerkanal beendet (${closeReason}).` : "MeshCentral hat den Steuerkanal beendet.", closeReason ? "auth" : "closed"));
+    });
+    // Scheitert der Aufbau (Fehler, Zeitüberschreitung), den Socket sofort schließen — sonst hinge
+    // ein halb offener Kanal bis zum Betriebssystem-Timeout (Review 2026-09-26).
+    const abandon = () => { closed = true; try { ws.close(); } catch { /* schon zu */ } };
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new MeshError("MeshCentral antwortet nicht (Zeitüberschreitung).", "timeout")), timeoutMs);
+        ws.addEventListener("open", () => { clearTimeout(timer); resolve(); });
+        ws.addEventListener("error", () => { clearTimeout(timer); reject(new MeshError("MeshCentral ist nicht erreichbar.", "unreachable")); });
+      });
+    } catch (err) {
+      abandon();
+      throw err;
+    }
+
+    const send = (cmd) => {
+      if (closed) throw new MeshError("MeshCentral hat den Steuerkanal beendet.", "closed");
+      ws.send(JSON.stringify(cmd));
+    };
+    const request = (cmd) => new Promise((resolve, reject) => {
+      const responseid = `doku-${++seq}`;
+      const timer = setTimeout(() => {
+        pending.delete(responseid);
+        reject(new MeshError(`MeshCentral antwortet nicht auf „${cmd.action}“.`, "timeout"));
+      }, timeoutMs);
+      pending.set(responseid, { resolve, reject, timer });
+      try { send({ ...cmd, responseid }); } catch (err) { clearTimeout(timer); pending.delete(responseid); reject(err); }
+    });
+
+    const api = {
+      // Legt den Benutzer an; „existiert schon" ist kein Fehler. Kennwort erzeugt MeshCentral selbst
+      // (randomPassword) — es verlässt den Server nie und wird nirgends gespeichert.
+      async ensureUser(meshUser, realname) {
+        const r = await request({
+          action: "adduser", username: shortName(meshUser), randomPassword: true, siteadmin: TECH_SITE_RIGHTS,
+          realname: String(realname || "").slice(0, 200) || undefined,
+        });
+        if (r.result === "ok" || r.result === "User already exists") return r.result === "ok" ? "created" : "exists";
+        throw new MeshError(`MeshCentral: Benutzer ließ sich nicht anlegen (${r.result}).`, "adduser");
+      },
+      // Rechte des Benutzers auf genau diesem Knoten setzen; 0 entfernt die Verknüpfung.
+      async setDeviceRights(meshUser, nodeId, rights) {
+        const cmd = { action: "adddeviceuser", nodeid: nodeId, userids: [meshUser], rights: rights || 0 };
+        if (!rights) cmd.remove = true;
+        const r = await request(cmd);
+        if (r.result !== "ok") throw new MeshError(`MeshCentral: Rechte auf dem Gerät ließen sich nicht setzen (${r.result}).`, "adddeviceuser");
+      },
+      // Offene Desktop-Betrachter dieses Benutzers auf dem Knoten trennen. MeshCentral antwortet
+      // nur im Fehlerfall — deshalb ohne Warten; der nächste request() folgt in derselben Reihenfolge.
+      endDesktop(meshUser, nodeId) {
+        send({ action: "endDesktopMultiplex", nodeid: nodeId, xuserid: meshUser });
+      },
+      // Benutzer löschen: MeshCentral entfernt alle Geräte-Verknüpfungen und trennt seine
+      // Web-Sitzungen. „Gibt es nicht" ist kein Fehler.
+      async deleteUser(meshUser) {
+        const r = await request({ action: "deleteuser", userid: meshUser });
+        if (r.result === "ok" || r.result === "User does not exists") return r.result === "ok" ? "deleted" : "missing";
+        throw new MeshError(`MeshCentral: Benutzer ließ sich nicht löschen (${r.result}).`, "deleteuser");
+      },
+    };
+    try {
+      return await fn(api);
+    } finally {
+      failAll(new MeshError("Steuerkanal geschlossen.", "closed"));
+      try { ws.close(); } catch { /* schon zu */ }
+    }
+  }
+
+  return { configured, withSession };
+}
+
+module.exports = { createClient, rightsFor, meshUserFor, shortName, authCookie, MeshError, MESHRIGHT, TECH_SITE_RIGHTS, MODES };

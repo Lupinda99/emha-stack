@@ -56,6 +56,11 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
   Server gesperrt.
 - Versand für andere Apps über `/api/internal/mail/send` und `/api/internal/notify`; Apps mit
   eigenem SMTP in ihrer Umgebung nutzen weiter ihren Versand.
+- **`GET /api/internal/users`** (seit Paket rmm-p1-offboarding, `SETTINGS_INTERNAL_SECRET`): wer in
+  Authentik existiert und aktiv ist — nur `uid`, Anmeldename, Name, Mail, aktiv; keine Gruppen,
+  keine Dienstkonten. doku löscht damit die MeshCentral-Konten deaktivierter Techniker und zeigt
+  den Kontostand im Offboarding. Am Benutzer (Benutzer & Rechte → Konto) führt „Ausscheiden in
+  doku vorbereiten“ in die Offboarding-Ansicht von doku.
 - **Kanal „In der App"** (seit 2026-09-26): jedes Ereignis im Katalog (`lib/events.js`) hat neben
   `mail` eine Werksvorgabe `inapp` (an für Zuweisung, Kundenantwort, SLA droht/gerissen, Monitor
   ausgefallen, RMM-Alarm, Freigabe-Aktivität, automatisch gestarteter Durchlauf). Vorgaben und

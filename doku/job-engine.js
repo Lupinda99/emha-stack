@@ -399,7 +399,8 @@ async function tick(pool, { logAudit = null, groupMembers = null } = {}) {
         const next = schedule.nextRunAt(job.schedule, new Date());
         await client.query(`UPDATE rmm_jobs SET next_run_at = $2 WHERE id = $1`, [job.id, next]);
         try {
-          await startRun(client, job, { trigger: "schedule", startedBy: `Zeitplan (${job.created_by})`, logAudit, groupMembers });
+          // owner (Migration 045): wer den Job nach einer Übergabe (Offboarding) verantwortet.
+          await startRun(client, job, { trigger: "schedule", startedBy: `Zeitplan (${job.owner || job.created_by})`, logAudit, groupMembers });
           started++;
         } catch (err) {
           console.error(`Job ${job.id} konnte nicht starten:`, err.message);

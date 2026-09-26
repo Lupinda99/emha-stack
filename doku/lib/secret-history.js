@@ -47,6 +47,12 @@ async function recordChange(db, { customerId, table, recordId, field, oldEnc, ne
     [customerId, table, recordId, field, oldEnc, actor || ""]
   );
   await prune(db, table, recordId, field);
+  // Neuer Wert gespeichert → „rotieren empfohlen" (Offboarding, Migration 045) ist erledigt.
+  await db.query(
+    `UPDATE secret_rotation_flags SET cleared_at = now(), cleared_by = $4
+      WHERE table_name = $1 AND record_id = $2 AND field = $3 AND cleared_at IS NULL`,
+    [table, recordId, field, actor ? `${actor} (neuer Wert)` : "neuer Wert"]
+  );
   return true;
 }
 

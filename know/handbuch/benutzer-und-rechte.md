@@ -92,7 +92,9 @@ Grund. Manche Aktionen erscheinen ohne Recht gar nicht erst (etwa „Löschen“
 > [!hinweis] Das Recht **„Fernsteuerung (Remote Desktop)“** gilt doppelt: Es erlaubt, in der
 > Dokumentation eine Fernsitzung zu öffnen, und nur damit kommt man überhaupt auf die Seite der
 > Fernsteuerung. Der Link aus der Dokumentation gilt fünf Minuten und nur einmal. Jede Sitzung steht
-> am Gerät unter „Letzte Sitzungen“ und im Verlauf.
+> am Gerät unter „Letzte Sitzungen“ und im Verlauf. In der Fernsteuerung bist du mit deinem eigenen
+> Namen angemeldet und siehst nur das eine Gerät; das Recht darauf erlischt nach zwei Stunden (eine
+> offene Sitzung läuft weiter, für eine neue öffnest du sie einfach erneut aus der Dokumentation).
 
 # Passwort zurücksetzen
 
@@ -103,9 +105,27 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
 
 1. Am Benutzer **„Deaktivieren“**. Das sperrt die Anmeldung sofort und beendet laufende
    Sitzungen. Gelöscht wird niemand, damit Verlauf, Tickets und Zeiten ihren Namen behalten.
-2. Offene Tickets und Runbook-Durchläufe neu zuweisen.
-3. In der Dokumentation Passwörter ändern, die die Person kannte und die nicht über die Anmeldung
-   laufen (Kunden-Admin-Konten, Provider-Portale).
+2. Darunter **„Ausscheiden in doku vorbereiten“** öffnen. Die Seite zeigt alles, was an der
+   Person hängt, und erledigt es Schritt für Schritt:
+   - **Fernsteuerung entziehen**: alle Rechte auf Geräte weg, offene Bildschirm-Sitzungen getrennt,
+     ihr Konto in der Fernsteuerung gelöscht. (Das passiert nach dem Deaktivieren ohnehin innerhalb
+     von fünf Minuten von selbst — der Knopf macht es sofort.)
+   - **Jobs mit Zeitplan** einem Kollegen übergeben oder pausieren — sonst laufen sie weiter unter
+     ihrem Namen.
+   - **Alarmregeln**: ihre Mailadresse durch eine andere ersetzen oder die Regel abschalten. Regeln,
+     die sie selbst angelegt hat (ntfy-Thema, Webhook), sind als „Empfänger prüfen“ markiert — die
+     können auf ein privates Handy zeigen.
+   - **Alarme, Tickets, Runbook-Durchläufe** umhängen. Tickets und Durchläufe öffnen gefiltert in
+     ihrer App; dort alle auswählen und per Sammelaktion neu zuweisen.
+   - **Kennwörter, die sie kannte**: alles, was sie in den letzten 90 Tagen aufgedeckt oder kopiert
+     hat, als „Rotieren empfohlen“ markieren. Die Markierung steht dann am Kennwortfeld, bis jemand
+     einen neuen Wert speichert. Für Geräte, deren LAPS-Kennwort sie gesehen hat, setzt ein Knopf das
+     Kennwort neu (wenn die Richtlinie LAPS erlaubt). BitLocker-Schlüssel erzeugst du am Gerät neu.
+3. Kennwörter, die nicht über die Dokumentation laufen (etwa privat notierte Provider-Zugänge),
+   trotzdem wechseln.
+
+Jeder Schritt steht im Änderungsverlauf der Dokumentation. Die Seite erreichst du auch direkt:
+Dokumentation → Verwaltung → **Ausscheiden (Offboarding)**.
 
 Der letzte Administrator und das eigene Konto lassen sich nicht deaktivieren.
 

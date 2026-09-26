@@ -368,6 +368,33 @@ function createApp() {
     res.json({ open, closed });
   });
 
+  // --- Offboarding (doku, Paket rmm-p1-offboarding): offene Tickets eines Technikers -----------
+  // Nur lesend, dieselbe Auth/Antwortregel wie oben. `user` ist der Anmeldename (tickets.assignee).
+  // Umgehängt wird in tickets selbst (Liste gefiltert nach Zuständigem → Sammelaktion), deshalb
+  // liefert die Antwort den passenden Link mit.
+  app.get("/api/internal/offboarding", (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    const user = String(req.query.user || "").trim().slice(0, 150);
+    if (!user) return res.status(404).end();
+    logConsoleCaller(req, "offboarding");
+    const rows = db
+      .prepare(
+        `SELECT t.id, t.number, t.title, t.status, t.updated_at, c.name AS customer_name FROM tickets t
+           LEFT JOIN customers c ON c.id = t.customer_id
+          WHERE lower(t.assignee) = lower(?) ORDER BY t.updated_at DESC`
+      )
+      .all(user)
+      .filter((r) => !DEVICE_TICKET_CLOSED.has(r.status));
+    res.json({
+      count: rows.length,
+      items: rows.slice(0, 50).map((r) => ({
+        id: r.id, label: ticketLabel(r.number), title: r.title, customer: r.customer_name || "",
+        statusWord: STATUS_WORDS[r.status] || r.status, url: `${PUBLIC_BASE_URL}/#/tickets/${r.id}`,
+      })),
+      listUrl: `${PUBLIC_BASE_URL}/#/tickets?assignee=${encodeURIComponent(user)}`,
+    });
+  });
+
   // --- Geräteliste (doku, Paket T2 2026-09-24): offene Tickets je Gerät, gebündelt ---------------
   //
   // Dieselbe Auth/Antwortregel wie oben. `devices` ist eine kommagetrennte Liste von

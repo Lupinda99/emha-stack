@@ -7,6 +7,12 @@
 // und stellt dann ein kurzlebiges Login-Token aus. Jede Sitzung steht in rmm_remote_sessions und im
 // Audit.
 //
+// Eigener MeshCentral-Benutzer je Techniker (Paket rmm-p1-offboarding, Tiefe-Audit A8 P1-4): das
+// Login-Token nennt nicht mehr das Dienstkonto, sondern user//t-<UID-Präfix>. doku legt ihn beim
+// Sitzungsstart über den Steuerkanal an (lib/mesh-control.js) und gibt ihm Rechte nur auf dieses
+// eine Gerät, nur für den Modus und nur für begrenzte Zeit (lib/mesh-users.js). Scheitert das,
+// gibt es keine Sitzung — nie ein Rückfall auf das Dienstkonto.
+//
 // Zweite Schranke (Paket remote-sicher, 2026-09-26): die MeshCentral-Oberfläche selbst liegt hinter
 // SSO (Caddy forward_auth, Anwendung "remote" in Authentik) und danach hinter GET /api/remote/gate
 // hier in doku, das dasselbe Recht rmm.remote.desktop aus dem Rollen-Katalog prüft. Öffentlich
@@ -16,6 +22,8 @@
 const crypto = require("crypto");
 const policyStore = require("./policy-store");
 const commandQueue = require("./command-queue");
+const meshControl = require("./lib/mesh-control");
+const meshUsersLib = require("./lib/mesh-users");
 
 const HOST = process.env.REMOTE_HOST || "";
 const KEY = /^[0-9a-f]{160}$/i.test(process.env.REMOTE_LOGIN_KEY || "") ? Buffer.from(process.env.REMOTE_LOGIN_KEY, "hex") : null;
@@ -29,8 +37,10 @@ const TOKEN_MINUTES = 5;
 
 // Dasselbe Format wie MeshCentrals encodeCookie (AES-256-GCM, erste 32 Byte des Schlüssels, IV 12,
 // Tag 16, Base64 mit + → @ und / → $). MeshCentral nimmt es als ?login=… an und legt eine Sitzung
-// für den genannten Benutzer an.
-function loginToken(userid = "user//emha", key = KEY) {
+// für den genannten Benutzer an. Der Benutzer ist Pflicht und nie das Dienstkonto: ein Token für
+// user//emha wäre eine Site-Admin-Sitzung.
+function loginToken(userid, key = KEY) {
+  if (!/^user\/\/t-[0-9a-f]{12}$/.test(String(userid || ""))) throw new Error("loginToken: nur Technikerkonten (user//t-…)");
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key.subarray(0, 32), iv);
   const payload = {
@@ -58,7 +68,10 @@ function forwardedPath(req) {
   return String(req.header("X-Forwarded-Uri") || "").split("?")[0] || "/";
 }
 
-function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser }) {
+function register(app, {
+  pool, requirePermission, hasPermission, logAudit, currentUser, headerUtf8 = null, isAdminReq = () => false,
+  mesh = meshControl.createClient(), meshUsers = meshUsersLib,
+}) {
   // Schranke vor der MeshCentral-Oberfläche (Caddy: forward_auth nach Authentik, dann hierher).
   // 204 = durchlassen, sonst antwortet Caddy dem Browser mit genau dieser Antwort. Kein
   // requirePermission: die Oberfläche lädt Dutzende Dateien, ein Verlaufseintrag je Datei wäre
@@ -90,7 +103,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!agent) return;
     const eff = await policyStore.effectiveForAgent(pool, agent);
     const last = (await pool.query(
-      `SELECT opened_by, mode, opened_at FROM rmm_remote_sessions WHERE agent_id = $1 ORDER BY opened_at DESC LIMIT 5`, [agent.id])).rows;
+      `SELECT opened_by, mode, opened_at, closed_at FROM rmm_remote_sessions WHERE agent_id = $1 ORDER BY opened_at DESC LIMIT 5`, [agent.id])).rows;
     const pending = (await pool.query(
       `SELECT id, type, status, output, created_at FROM rmm_commands WHERE agent_id = $1 AND type IN ('REMOTE_INSTALL', 'REMOTE_UNINSTALL')
         ORDER BY created_at DESC LIMIT 1`, [agent.id])).rows[0] || null;
@@ -128,6 +141,24 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     res.json(out);
   });
 
+  // Rechte jetzt entziehen (nur Admins): alle Techniker-Rechte auf diesem Gerät zurücknehmen und
+  // offene Desktop-Sitzungen trennen. Als entzogen zählt nur, was MeshCentral bestätigt; der Rest
+  // bleibt „ausstehend" und der Aufräumlauf zieht nach.
+  app.post("/api/agents/:id/remote/revoke", async (req, res) => {
+    if (!isAdminReq(req)) return res.status(403).json({ error: "Nur Admins." });
+    const agent = await agentFor(req, res);
+    if (!agent) return;
+    if (!agent.mesh_node_id) return res.json({ revoked: 0, requested: 0, errors: [] });
+    const r = await meshUsers.revokeGrants(pool, mesh, { filter: { nodeId: agent.mesh_node_id }, reason: "entzogen", actor: currentUser(req), endSessions: true });
+    await logAudit(pool, {
+      customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-revoke",
+      agentId: agent.id, deviceId: agent.general_device_id || undefined, result: r.errors.length ? "error" : "ok",
+      detail: `Fernsteuerungs-Rechte entzogen: ${r.revoked} von ${r.requested} von MeshCentral bestätigt${r.errors.length ? ` — ${r.errors[0].slice(0, 200)}` : ""}`,
+      actor: currentUser(req),
+    });
+    res.json(r);
+  });
+
   // Sitzung öffnen: prüft Recht und Richtlinie, protokolliert, liefert die Adresse zum Öffnen.
   app.post("/api/agents/:id/remote/session", async (req, res) => {
     if (!requirePermission(req, res, "rmm.remote.desktop")) return;
@@ -144,18 +175,36 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     }
     const mode = ["desktop", "terminal", "files"].includes(req.body?.mode) ? req.body.mode : "desktop";
     const viewmode = { desktop: 11, terminal: 12, files: 13 }[mode];
-    await pool.query(`INSERT INTO rmm_remote_sessions (agent_id, customer_id, opened_by, mode, consent) VALUES ($1, $2, $3, $4, $5)`,
-      [agent.id, agent.customer_id, currentUser(req), mode, consent]);
+    const identity = meshUsers.identityOf(req, headerUtf8);
+    const meshUser = meshControl.meshUserFor(identity.uid);
+    if (!meshUser) return res.status(403).json({ error: "Keine Authentik-Kennung in der Anfrage — die Fernsteuerung braucht eine SSO-Anmeldung." });
+    const actor = currentUser(req);
+    const sessionId = (await pool.query(
+      `INSERT INTO rmm_remote_sessions (agent_id, customer_id, opened_by, mode, consent, mesh_user) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [agent.id, agent.customer_id, actor, mode, consent, meshUser])).rows[0]?.id;
+    res.set("Cache-Control", "no-store");
+    let grant;
+    try {
+      grant = await meshUsers.openGrant(pool, mesh, { identity, agent, mode, sessionId, actor });
+    } catch (err) {
+      if (sessionId) await pool.query(`UPDATE rmm_remote_sessions SET closed_at = now() WHERE id = $1`, [sessionId]).catch(() => {});
+      await logAudit(pool, {
+        customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-session",
+        agentId: agent.id, deviceId: agent.general_device_id || undefined, result: "error",
+        detail: `Fernsteuerung (${mode}) nicht gestartet: ${String(err.message || err).slice(0, 300)}`, actor,
+      }).catch(() => {});
+      return res.status(err.status || 502).json({ error: err.status ? err.message : `Fernsteuerung gerade nicht verfügbar: ${err.message}` });
+    }
     await logAudit(pool, {
       customerId: agent.customer_id, entityType: "rmm_remote_sessions", entityName: agent.hostname, action: "remote-session",
       agentId: agent.id, deviceId: agent.general_device_id || undefined,
-      detail: `Fernsteuerung (${mode}), Einwilligung: ${consent}`, actor: currentUser(req),
+      detail: `Fernsteuerung (${mode}), Einwilligung: ${consent}, MeshCentral-Benutzer ${grant.meshUser}, Recht bis ${new Date(grant.expiresAt).toISOString()}`,
+      actor,
     });
     // hide=31: Kopf-, Tab- und Seitenleisten von MeshCentral aus — der Techniker sieht nur das Gerät.
     // Das Token gilt TOKEN_MINUTES und nur einmal; Caddy schreibt ?login= nicht ins Zugriffsprotokoll.
-    const url = `https://${HOST}/?login=${encodeURIComponent(loginToken())}&gotonode=${encodeURIComponent(agent.mesh_node_id)}&viewmode=${viewmode}&hide=31`;
-    res.set("Cache-Control", "no-store");
-    res.json({ url, expiresInMinutes: TOKEN_MINUTES });
+    const url = `https://${HOST}/?login=${encodeURIComponent(loginToken(grant.meshUser))}&gotonode=${encodeURIComponent(agent.mesh_node_id)}&viewmode=${viewmode}&hide=31`;
+    res.json({ url, expiresInMinutes: TOKEN_MINUTES, meshUser: grant.meshUser, grantMinutes: meshUsers.GRANT_MINUTES });
   });
 }
 

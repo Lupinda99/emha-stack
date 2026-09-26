@@ -1,0 +1,340 @@
+// Offboarding (Paket rmm-p1-offboarding, Tiefe-Audit A8 Szenarien 7 und 8) — offboarding-routes.js.
+//   #/verwaltung/ausscheiden[?user=<Anmeldename>]  Techniker scheidet aus (nur Admins)
+//   #/kunden/<id>/abbau                             Kunde kündigt: Checkliste + Massenaktion (nur Admins)
+// Außerdem „Rotieren empfohlen" an Kennwortfeldern (decorateRotationFlags, aus app.js aufgerufen).
+//
+// Geladen nach app.js (api, escapeHtml, view, setHeaderPath, loadingHtml, meState, wireExportAllButton,
+// confirmDeleteCustomer) und rmm-tools-ui.js (rmmStatusBadge).
+"use strict";
+
+function obDate(iso) {
+  return iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "—";
+}
+function obBadge(kind, text) {
+  return typeof rmmStatusBadge === "function" ? rmmStatusBadge(kind, text) : `<span class="badge">${escapeHtml(text)}</span>`;
+}
+function obEmpty(text) {
+  return `<p class="muted" style="margin:0;">${escapeHtml(text)}</p>`;
+}
+// Tabelle mit Ankreuzfeldern (zentral gestaltet) — `rows`: [{id, cells:[html…]}].
+function obTable(key, caption, heads, rows, { selectable = true } = {}) {
+  if (!rows.length) return "";
+  return `<div class="table-scroll"><table class="data-table is-cards" data-ob-table="${key}">
+    <caption class="sr-only">${escapeHtml(caption)}</caption>
+    <thead><tr>${selectable ? `<th scope="col"><label class="check"><input type="checkbox" data-ob-all="${key}"><span class="sr-only">Alle auswählen</span></label></th>` : ""}${heads.map((h) => `<th scope="col">${escapeHtml(h)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${selectable ? `<td data-label="Auswahl"><label class="check"><input type="checkbox" data-ob-pick="${key}" value="${escapeHtml(String(r.id))}"><span class="sr-only">Auswählen</span></label></td>` : ""}${r.cells.map((c, i) => `<td data-label="${escapeHtml(heads[i])}">${c}</td>`).join("")}</tr>`).join("")}</tbody>
+  </table></div>`;
+}
+function obPicked(key) {
+  return [...view.querySelectorAll(`[data-ob-pick="${key}"]:checked`)].map((i) => i.value);
+}
+
+// --- Techniker scheidet aus ------------------------------------------------------------------------
+
+async function renderOffboarding(query) {
+  setHeaderPath(["Verwaltung", "#/verwaltung"], "Ausscheiden");
+  if (!meState.isAdmin) {
+    view.innerHTML = `<div class="view-header"><div><h1>Ausscheiden</h1></div></div><div class="empty-state"><h2>Nur für Admins</h2><p>Das Offboarding greift in fremde Zuständigkeiten ein.</p></div>`;
+    return;
+  }
+  const user = (query && query.get("user")) || "";
+  const email = (query && query.get("email")) || "";
+  if (!user && !email) return renderOffboardingPick();
+  view.innerHTML = loadingHtml("Sammelt, was an dieser Person hängt …");
+  const d = await api(`/api/offboarding/person?user=${encodeURIComponent(user)}&email=${encodeURIComponent(email)}`);
+  const p = d.person;
+  const who = p.name || p.username || p.email;
+  const account = p.active === false ? obBadge("ok", "in Authentik deaktiviert")
+    : p.active === true ? obBadge("warn", "in Authentik noch aktiv")
+    : obBadge("info", "Authentik-Stand unbekannt");
+  const settingsUrl = window.stack && window.stack.url ? `${window.stack.url("settings")}/#/benutzer` : "";
+  const liveMesh = d.remote.meshUsers.filter((u) => !u.deletedAt);
+  const remoteOpen = d.remote.grants.length || d.remote.openSessions || liveMesh.length;
+  const s = d.secrets;
+  const ext = (label, x) => !x.available
+    ? obEmpty(`${label}: nicht erreichbar — bitte dort direkt nachsehen.`)
+    : x.count
+      ? `<p style="margin:0 0 var(--space-2);">${obBadge("warn", `${x.count} offen`)} ${x.listUrl ? `<a href="${escapeHtml(x.listUrl)}" target="_blank" rel="noopener">In ${escapeHtml(label)} gefiltert öffnen und per Sammelaktion umhängen</a>` : ""}</p>
+         <ul class="stack" style="margin:0; padding-left:1.2rem;">${x.items.slice(0, 10).map((i) => `<li><a href="${escapeHtml(i.url)}" target="_blank" rel="noopener">${escapeHtml(i.label || "")} ${escapeHtml(i.title)}</a>${i.customer ? ` <span class="muted">· ${escapeHtml(i.customer)}</span>` : ""} <span class="muted">· ${escapeHtml(i.statusWord || "")}</span></li>`).join("")}</ul>`
+      : `<p style="margin:0;">${obBadge("ok", "nichts offen")}</p>`;
+
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/verwaltung/ausscheiden">Ausscheiden</a></div><h1>${escapeHtml(who)} scheidet aus</h1>
+        <p>Alles, was in doku an dieser Person hängt — entziehen, übergeben, Kennwörter wechseln. Jede Aktion steht im Änderungsverlauf.</p></div>
+      <div class="cluster"><a class="btn btn-secondary" href="#/verlauf">Änderungsverlauf</a></div>
+    </div>
+    <section class="card" data-fold="ob-account">
+      <h2>1. Anmeldung sperren</h2>
+      <p>${account} <span class="muted">${escapeHtml([p.username, p.email].filter(Boolean).join(" · "))}</span></p>
+      ${p.active === false ? obEmpty("Die Anmeldung ist gesperrt; doku, Fernsteuerung und alle Apps sind zu.")
+        : `<p style="margin:0;">Deaktiviert wird in den Einstellungen unter Benutzer &amp; Rechte (sperrt sofort alle Apps und beendet die Sitzungen).${settingsUrl ? ` <a href="${escapeHtml(settingsUrl)}" target="_blank" rel="noopener">Benutzer &amp; Rechte öffnen</a>` : ""}</p>`}
+    </section>
+    <section class="card" data-fold="ob-remote" style="margin-top:var(--space-4);">
+      <h2>2. Fernsteuerung entziehen</h2>
+      <p>${remoteOpen ? obBadge("warn", `${d.remote.grants.length} gültige Rechte, ${d.remote.openSessions} offene Sitzungen`) : obBadge("ok", "keine offenen Rechte")}
+        ${liveMesh.length ? `<span class="muted">MeshCentral-Konto ${escapeHtml(liveMesh.map((u) => u.meshUser).join(", "))}</span>` : ""}</p>
+      ${obTable("grants", "Gültige Fernsteuerungs-Rechte", ["Gerät", "Kunde", "Modus", "seit", "bis"], d.remote.grants.map((g) => ({
+        id: g.id, cells: [escapeHtml(g.hostname || "—"), escapeHtml(g.customer || "—"), escapeHtml(g.mode), escapeHtml(obDate(g.granted_at)), g.revoke_pending ? obBadge("warn", "Entzug noch nicht bestätigt") : escapeHtml(obDate(g.expires_at))],
+      })), { selectable: false })}
+      ${remoteOpen ? `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-danger" id="ob-revoke">Alles entziehen und Konto löschen</button></div>` : ""}
+    </section>
+    <section class="card" data-fold="ob-jobs" style="margin-top:var(--space-4);">
+      <h2>3. Jobs mit Zeitplan</h2>
+      ${d.jobs.length ? `<p class="muted">Laufen sonst weiter unter seinem Namen.</p>` : obEmpty("Keine Jobs mit Zeitplan.")}
+      ${obTable("jobs", "Jobs mit Zeitplan", ["Job", "Kunde", "Zustand", "nächster Lauf"], d.jobs.map((j) => ({
+        id: j.id, cells: [`<a href="#/rmm/jobs/${j.id}">${escapeHtml(j.name)}</a>`, escapeHtml(j.customer), j.enabled ? obBadge("warn", "aktiv") : obBadge("info", "pausiert"), escapeHtml(obDate(j.next_run_at))],
+      })))}
+      ${d.jobs.length ? `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="jobs:transfer">Ausgewählte übergeben …</button><button type="button" class="btn btn-secondary" data-ob-act="jobs:pause">Ausgewählte pausieren</button></div>` : ""}
+    </section>
+    <section class="card" data-fold="ob-rules" style="margin-top:var(--space-4);">
+      <h2>4. Alarmregeln und Bereitschaft</h2>
+      ${d.rules.length ? `<p class="muted">Regeln, die er angelegt hat oder die an seine Adresse gehen. Ein ntfy-Thema oder Webhook von ihm kann auf ein privates Gerät zeigen.</p>` : obEmpty("Keine Alarmregeln von ihm oder an ihn.")}
+      ${obTable("rules", "Alarmregeln", ["Regel", "Kunde", "Kanal", "Empfänger", "Zustand"], d.rules.map((r) => ({
+        id: r.id, cells: [escapeHtml(r.name), escapeHtml(r.customer), escapeHtml(r.channel), `${escapeHtml(r.recipients || "—")}${r.matchesRecipient ? `<br>${obBadge("warn", "seine Adresse")}` : ""}${r.reviewRecipient ? `<br>${obBadge("warn", "Empfänger prüfen")}` : ""}`, r.enabled ? obBadge("warn", "aktiv") : obBadge("info", "aus")],
+      })))}
+      ${d.rules.length ? `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="rules:replace">Seine Adresse ersetzen …</button><button type="button" class="btn btn-secondary" data-ob-act="rules:disable">Ausgewählte abschalten</button></div>` : ""}
+    </section>
+    <section class="card" data-fold="ob-alerts" style="margin-top:var(--space-4);">
+      <h2>5. Zuständigkeiten</h2>
+      <h3>Alarme</h3>
+      ${d.alerts.length ? obTable("alerts", "Zugewiesene Alarme", ["Alarm", "Kunde", "Gerät", "Zustand"], d.alerts.map((a) => ({
+        id: a.id, cells: [escapeHtml(a.title), escapeHtml(a.customer), escapeHtml(a.device_name || "—"), escapeHtml(a.status === "open" ? "offen" : "bestätigt")],
+      }))) + `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="alerts">Ausgewählte umhängen …</button></div>` : obEmpty("Keine offenen Alarme zugewiesen.")}
+      <h3>Tickets</h3>${ext("tickets", d.external.tickets)}
+      <h3>Runbooks</h3>${ext("runbooks", d.external.runbooks)}
+      <h3>Wartungsfenster und Ausnahmen</h3>
+      ${d.maintenance.length || d.overrides.length ? `<ul style="margin:0; padding-left:1.2rem;">
+        ${d.maintenance.map((m) => `<li>Wartung ${escapeHtml(m.customer)}${m.target ? ` · ${escapeHtml(m.target)}` : ""} bis ${escapeHtml(obDate(m.ends_at))}${m.reason ? ` <span class="muted">(${escapeHtml(m.reason)})</span>` : ""}</li>`).join("")}
+        ${d.overrides.map((o) => `<li>Ausnahme „${escapeHtml(o.check_name)}“ an ${escapeHtml(o.device)} <span class="muted">· ${escapeHtml(o.customer)} · ${o.mode === "exclude" ? "ausgenommen" : "eigene Schwelle"}</span></li>`).join("")}
+      </ul><p class="muted">Laufen von selbst aus bzw. bleiben fachlich gültig — prüfen, nicht übergeben. <a href="#/rmm/wartung">Wartungsfenster</a> · <a href="#/rmm/checks">Checks</a></p>` : obEmpty("Keine laufenden Wartungsfenster oder Ausnahmen von ihm.")}
+    </section>
+    <section class="card" data-fold="ob-secrets" style="margin-top:var(--space-4);">
+      <h2>6. Kennwörter, die er kannte</h2>
+      <p class="muted">In den letzten ${s.days} Tagen aufgedeckt oder kopiert (Änderungsverlauf). Markierte zeigen in der Doku „Rotieren empfohlen“, bis ein neuer Wert gespeichert ist.</p>
+      ${s.records.length ? obTable("secrets", "Aufgedeckte Kennwörter", ["Datensatz", "Kunde", "wie oft", "zuletzt", "Zustand"], s.records.map((r) => ({
+        id: `${r.table}:${r.recordId}`, cells: [`${escapeHtml(r.label)} „${escapeHtml(r.name)}“`, escapeHtml(r.customer || "—"), String(r.count), escapeHtml(obDate(r.lastAt)), r.flagged ? obBadge("warn", "rotieren empfohlen") : obBadge("info", "nicht markiert")],
+      }))) + `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-primary" data-ob-act="secrets">„Rotieren empfohlen“ markieren</button></div>` : obEmpty("Keine Kennwörter aus der Doku aufgedeckt.")}
+      <h3>LAPS und BitLocker</h3>
+      ${s.devices.length ? obTable("laps", "Aufgedeckte Geräte-Geheimnisse", ["Gerät", "Kunde", "Art", "zuletzt", "LAPS neu setzen"], s.devices.map((x) => ({
+        id: x.agentId, cells: [escapeHtml(x.hostname), escapeHtml(x.customer || "—"), escapeHtml(x.kinds.map((k) => (k === "laps" ? "LAPS" : "BitLocker")).join(", ")), escapeHtml(obDate(x.lastAt)),
+          x.lapsRotatable ? obBadge("ok", "möglich") : x.kinds.includes("laps") ? obBadge("warn", x.lapsReason || "nicht möglich") : obBadge("info", "BitLocker: Schlüssel am Gerät neu erzeugen")],
+      }))) + `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="laps">LAPS für Ausgewählte neu setzen</button></div>` : obEmpty("Keine LAPS- oder BitLocker-Werte aufgedeckt.")}
+      ${s.unmatchedCount ? `<details class="fold" style="margin-top:var(--space-3);"><summary>${s.unmatchedCount} ältere Abrufe ohne Datensatzbezug</summary>
+        <ul>${s.unmatched.map((u) => `<li>${escapeHtml(u.entity)} <span class="muted">· ${escapeHtml(u.customer || "—")} · ${u.count}× · ${escapeHtml(obDate(u.lastAt))}</span></li>`).join("")}</ul>
+        <p class="muted">Vor dem Offboarding-Paket protokolliert: bitte von Hand prüfen und wechseln.</p></details>` : ""}
+    </section>`;
+  if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
+  view.querySelectorAll("[data-ob-all]").forEach((all) => all.addEventListener("change", () => {
+    view.querySelectorAll(`[data-ob-pick="${all.dataset.obAll}"]`).forEach((i) => { i.checked = all.checked; });
+  }));
+  const body = (extra) => JSON.stringify({ user: p.username || p.email, email: p.email, ...extra });
+  const run = async (fn) => {
+    try {
+      const msg = await fn();
+      if (msg) stackDialog.notice(msg);
+      renderOffboarding(query);
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  };
+  document.getElementById("ob-revoke")?.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm(`Alle Fernsteuerungs-Rechte von ${who} entziehen, offene Desktop-Sitzungen trennen und das MeshCentral-Konto löschen?`, { title: "Fernsteuerung entziehen", confirmLabel: "Entziehen", danger: true }))) return;
+    run(async () => {
+      const r = await api("/api/offboarding/revoke-remote", { method: "POST", body: body({}) });
+      const failed = r.results.filter((x) => !x.deleted || x.error);
+      if (failed.length) stackDialog.warn(`MeshCentral hat noch nicht alles bestätigt: ${failed.map((x) => x.error).filter(Boolean).join("; ") || "keine Antwort"} — der Aufräumlauf versucht es beim nächsten Lauf (spätestens in 5 Minuten) wieder.`);
+      return `${r.results.filter((x) => x.deleted).length} Konto gelöscht, ${r.closedSessions} Sitzungen geschlossen.`;
+    });
+  });
+  view.querySelectorAll("[data-ob-act]").forEach((btn) => btn.addEventListener("click", async () => {
+    const [what, action] = btn.dataset.obAct.split(":");
+    const ids = obPicked(what);
+    if (!ids.length) return stackDialog.warn("Bitte zuerst etwas auswählen.");
+    if (what === "jobs") {
+      let to = "";
+      if (action === "transfer") {
+        to = await stackDialog.prompt("Wer übernimmt die Jobs? (Anmeldename oder Mail)", { title: "Jobs übergeben", value: "", confirmLabel: "Übergeben" });
+        if (!to) return;
+      }
+      return run(async () => `${(await api("/api/offboarding/jobs", { method: "POST", body: body({ action, ids, to }) })).updated} Job(s) ${action === "transfer" ? "übergeben" : "pausiert"}.`);
+    }
+    if (what === "rules") {
+      let to = "";
+      if (action === "replace") {
+        to = await stackDialog.prompt(`Neue Adresse statt ${p.email || "seiner Adresse"}:`, { title: "Empfänger ersetzen", value: "", confirmLabel: "Ersetzen" });
+        if (!to) return;
+      }
+      return run(async () => `${(await api("/api/offboarding/rules", { method: "POST", body: body({ action, ids: ids.map(Number), to }) })).updated} Regel(n) angepasst.`);
+    }
+    if (what === "alerts") {
+      const to = await stackDialog.prompt("An wen? (leer = niemand)", { title: "Alarme umhängen", value: "", confirmLabel: "Umhängen" });
+      if (to === null) return;
+      return run(async () => `${(await api("/api/offboarding/alerts", { method: "POST", body: body({ ids: ids.map(Number), to }) })).updated} Alarm(e) umgehängt.`);
+    }
+    if (what === "secrets") {
+      const records = ids.map((k) => { const [table, id] = k.split(":"); return { table, recordId: Number(id) }; });
+      return run(async () => `${(await api("/api/offboarding/flag-secrets", { method: "POST", body: body({ records }) })).flagged} Kennwort/Kennwörter markiert.`);
+    }
+    if (what === "laps") {
+      if (!(await stackDialog.confirm(`LAPS-Kennwort auf ${ids.length} Gerät(en) neu setzen?`, { title: "LAPS neu setzen", confirmLabel: "Neu setzen" }))) return;
+      return run(async () => {
+        const r = await api("/api/offboarding/laps-rotate", { method: "POST", body: body({ agentIds: ids.map(Number) }) });
+        const bad = r.results.filter((x) => !x.ok);
+        if (bad.length) stackDialog.warn(bad.map((x) => `${x.hostname}: ${x.error}`).join("\n"));
+        return `${r.results.filter((x) => x.ok).length} LAPS-Befehl(e) angelegt.`;
+      });
+    }
+  }));
+}
+
+async function renderOffboardingPick() {
+  view.innerHTML = loadingHtml("Lädt Nutzer …");
+  const d = await api("/api/offboarding/people");
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/verwaltung">Verwaltung</a></div><h1>Ausscheiden</h1>
+        <p>Scheidet jemand aus, zeigt diese Seite alles, was in doku an ihm hängt: Fernsteuerung, Jobs, Alarmregeln, Zuständigkeiten und Kennwörter, die er gesehen hat.</p></div>
+    </div>
+    <section class="card">
+      ${d.directoryAvailable ? (d.people.length ? `<div class="table-scroll"><table class="data-table is-cards">
+        <caption class="sr-only">Nutzer</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Anmeldename</th><th scope="col">Mail</th><th scope="col">Konto</th></tr></thead>
+        <tbody>${d.people.map((u) => `<tr>
+          <td data-label="Name"><a class="row-link" href="#/verwaltung/ausscheiden?user=${encodeURIComponent(u.username)}&amp;email=${encodeURIComponent(u.email || "")}">${escapeHtml(u.name || u.username)}</a></td>
+          <td data-label="Anmeldename">${escapeHtml(u.username)}</td><td data-label="Mail">${escapeHtml(u.email || "—")}</td>
+          <td data-label="Konto">${u.active ? obBadge("ok", "aktiv") : obBadge("info", "deaktiviert")}</td></tr>`).join("")}</tbody></table></div>`
+        : `<div class="empty-state"><h2>Keine Nutzer</h2></div>`)
+        : `<form id="ob-manual" class="stack" style="max-width:32rem;">
+            <p class="muted" style="margin:0;">Die Einstellungen sind gerade nicht erreichbar — Anmeldenamen von Hand eingeben.</p>
+            <div class="field"><label for="ob-user">Anmeldename oder Mail</label><input id="ob-user" required maxlength="150"></div>
+            <div class="cluster"><button type="submit" class="btn btn-primary">Anzeigen</button></div></form>`}
+    </section>`;
+  document.getElementById("ob-manual")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = document.getElementById("ob-user").value.trim();
+    if (v) location.hash = `#/verwaltung/ausscheiden?${v.includes("@") ? "email" : "user"}=${encodeURIComponent(v)}`;
+  });
+}
+
+// --- Kunde kündigt ---------------------------------------------------------------------------------
+
+async function renderDecommission(customerId) {
+  view.innerHTML = loadingHtml("Lädt …");
+  if (!meState.isAdmin) {
+    view.innerHTML = `<div class="view-header"><div><h1>Kunde abbauen</h1></div></div><div class="empty-state"><h2>Nur für Admins</h2></div>`;
+    return;
+  }
+  const d = await api(`/api/customers/${customerId}/decommission`);
+  const c = d.customer;
+  setHeaderPath(["Kunden", "#/kunden"], [c.name, `#/kunden/${customerId}`], "Abbau");
+  const active = d.agents.filter((a) => a.status === "active");
+  const withMesh = active.filter((a) => a.mesh).length;
+  const ready = active.filter((a) => a.uninstallReady).length;
+  const stepHtml = (s) => {
+    const done = Boolean(s.done_at);
+    const extra = {
+      export: `<button type="button" class="btn btn-secondary btn-sm" id="dc-export">IT-Doku als ZIP herunterladen</button>`,
+      handover: `<span class="muted">Kennwörter, LAPS- und BitLocker-Werte übergibt ihr von Hand (Übergabeprotokoll) — ein Schlüsselpaket gibt es noch nicht.</span>`,
+      billing: `<span class="muted">${d.agentsSeenThisMonth} Geräte haben sich diesen Monat gemeldet. Abgerechnet wird in tickets (Abrechnung).</span>`,
+      agents: `<span class="muted">${active.length} aktive Agenten, ${withMesh} mit Fernsteuerung.</span>`,
+      profiles: d.openProfiles ? `<button type="button" class="btn btn-secondary btn-sm" id="dc-profiles">${d.openProfiles} Profil(e) widerrufen</button>` : `<span class="muted">Keine offenen Profile.</span>`,
+      trash: c.deleted_at ? `<span class="muted">Liegt seit ${escapeHtml(obDate(c.deleted_at))} im Papierkorb.</span>` : `<button type="button" class="btn btn-danger btn-sm" id="dc-trash">Kunde in den Papierkorb …</button>`,
+    }[s.key] || "";
+    return `<li class="stack" style="gap:var(--space-1);">
+      <label class="check"><input type="checkbox" data-dc-step="${s.key}"${done ? " checked" : ""}> ${escapeHtml(s.label)}</label>
+      <div class="cluster" style="padding-left:1.8rem;">${done ? obBadge("ok", `erledigt ${obDate(s.done_at)} · ${s.done_by}`) : obBadge("info", "offen")} ${extra}</div>
+      ${s.note ? `<p class="muted" style="margin:0 0 0 1.8rem;">${escapeHtml(s.note)}</p>` : ""}</li>`;
+  };
+  view.innerHTML = `
+    <div class="view-header">
+      <div><div class="crumb"><a href="#/kunden/${customerId}">${escapeHtml(c.name)}</a></div><h1>Kunde abbauen</h1>
+        <p>Der Kunde kündigt: Daten übergeben, Abrechnung abschließen, Agenten und Fernsteuerung entfernen, dann in den Papierkorb (30 Tage wiederherstellbar). Jeder Schritt steht im Änderungsverlauf.</p></div>
+    </div>
+    <section class="card">
+      <h2>Checkliste</h2>
+      <ol class="stack" style="list-style:none; padding:0; margin:0;">${d.steps.map(stepHtml).join("")}</ol>
+    </section>
+    <section class="card" style="margin-top:var(--space-4);">
+      <h2>Agenten entfernen</h2>
+      <p>Fernsteuerung entfernen geht heute auf jedem Agenten ab 2.4. Agenten ab Version 2.7 deinstallieren sich selbst (geplante Aufgabe, danach Abmeldung) — derselbe Befehl wie am einzelnen Gerät. Ältere Agenten bekommen nach dem Papierkorb nur noch Absagen (410) und müssen am Gerät entfernt werden.</p>
+      <p>${obBadge(withMesh ? "warn" : "ok", `${withMesh} mit Fernsteuerung`)} ${obBadge(ready ? "warn" : "info", `${ready} von ${active.length} können sich selbst deinstallieren`)}</p>
+      ${d.agents.length ? `<div class="table-scroll"><table class="data-table is-cards"><caption class="sr-only">Agenten</caption>
+        <thead><tr><th scope="col">Gerät</th><th scope="col">Zustand</th><th scope="col">Version</th><th scope="col">Fernsteuerung</th><th scope="col">Selbst deinstallieren</th></tr></thead>
+        <tbody>${d.agents.map((a) => `<tr><td data-label="Gerät">${escapeHtml(a.hostname)}</td><td data-label="Zustand">${escapeHtml(a.status)}</td><td data-label="Version">${escapeHtml(a.agentVersion || "—")}</td>
+          <td data-label="Fernsteuerung">${a.mesh ? obBadge("warn", "eingerichtet") : obBadge("ok", "keine")}</td>
+          <td data-label="Selbst deinstallieren">${a.uninstallReady ? obBadge("ok", "möglich") : obBadge("info", a.uninstallReason || "nicht möglich")}</td></tr>`).join("")}</tbody></table></div>` : obEmpty("Keine Agenten.")}
+      ${d.uninstallCommands.length ? `<p class="muted">Bisher angelegt: ${d.uninstallCommands.map((x) => `${escapeHtml(x.type === "UNINSTALL_AGENT" ? "Agent deinstallieren" : "Fernsteuerung entfernen")} ${escapeHtml(x.status)} ${x.n}×`).join(", ")}</p>` : ""}
+      ${active.length ? `<form id="dc-uninstall" class="stack" style="max-width:36rem; margin-top:var(--space-3);">
+        <label class="check"><input type="checkbox" id="dc-mesh" checked> Fernsteuerung entfernen (MeshCentral-Agent)</label>
+        <label class="check"><input type="checkbox" id="dc-agent"${ready ? "" : " disabled"}> Agent deinstallieren${ready ? "" : " (kein Agent ab 2.7 dabei)"}</label>
+        <div class="field"><label for="dc-confirm">Zur Bestätigung den Kundennamen eintippen</label><input id="dc-confirm" autocomplete="off" required maxlength="200" placeholder="${escapeHtml(c.name)}"></div>
+        <div class="cluster"><button type="submit" class="btn btn-danger">Für alle aktiven Agenten anlegen</button></div>
+      </form>` : ""}
+    </section>`;
+  wireExportAllButton("dc-export", customerId, c.name);
+  view.querySelectorAll("[data-dc-step]").forEach((box) => box.addEventListener("change", async () => {
+    let note = "";
+    if (box.checked) {
+      note = await stackDialog.prompt("Notiz (optional):", { title: "Schritt erledigt", value: "", confirmLabel: "Speichern" });
+      if (note === null) { box.checked = false; return; }
+    }
+    try {
+      await api(`/api/customers/${customerId}/decommission/steps/${box.dataset.dcStep}`, { method: "POST", body: JSON.stringify({ done: box.checked, note }) });
+      renderDecommission(customerId);
+    } catch (err) {
+      box.checked = !box.checked;
+      stackDialog.error(err.message);
+    }
+  }));
+  document.getElementById("dc-profiles")?.addEventListener("click", async () => {
+    if (!(await stackDialog.confirm(`Alle offenen Registrierungs-Profile von „${c.name}“ widerrufen? Neue Agenten können sich dann nicht mehr anmelden.`, { title: "Profile widerrufen", confirmLabel: "Widerrufen" }))) return;
+    try {
+      const r = await api(`/api/customers/${customerId}/decommission/revoke-profiles`, { method: "POST", body: "{}" });
+      stackDialog.notice(`${r.revoked} Profil(e) widerrufen.`);
+      renderDecommission(customerId);
+    } catch (err) { stackDialog.error(err.message); }
+  });
+  document.getElementById("dc-trash")?.addEventListener("click", () => confirmDeleteCustomer(customerId, c));
+  document.getElementById("dc-uninstall")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const confirmName = document.getElementById("dc-confirm").value.trim();
+    if (confirmName !== c.name) return stackDialog.warn("Der Kundenname stimmt nicht.");
+    try {
+      const r = await api(`/api/customers/${customerId}/decommission/uninstall`, {
+        method: "POST", body: JSON.stringify({ confirm: confirmName, mesh: document.getElementById("dc-mesh").checked, agent: document.getElementById("dc-agent").checked }),
+      });
+      const ok = (k) => r.results.filter((x) => x[k] && x[k].ok).length;
+      const bad = r.results.flatMap((x) => ["mesh", "agent"].filter((k) => x[k] && !x[k].ok).map((k) => `${x.hostname}: ${x[k].error}`));
+      if (bad.length) stackDialog.warn(bad.slice(0, 8).join("\n") + (bad.length > 8 ? `\n… und ${bad.length - 8} weitere` : ""));
+      stackDialog.notice(`${ok("mesh")} × Fernsteuerung entfernen, ${ok("agent")} × Agent deinstallieren angelegt.`);
+      renderDecommission(customerId);
+    } catch (err) { stackDialog.error(err.message); }
+  });
+}
+
+// --- „Rotieren empfohlen" an Kennwortfeldern --------------------------------------------------------
+// Aus wireSensitiveDisplays (app.js): EIN Abruf je Bereich für alle sichtbaren Einzelabruf-Pfade.
+async function decorateRotationFlags(scopeEl) {
+  if (!meState.canViewSecrets || !scopeEl) return;
+  const wraps = [...scopeEl.querySelectorAll(".sensitive-wrap[data-reveal-url]")].filter((w) => !w.dataset.rotationChecked);
+  if (!wraps.length) return;
+  wraps.forEach((w) => { w.dataset.rotationChecked = "1"; });
+  const paths = [...new Set(wraps.map((w) => w.dataset.revealUrl))].slice(0, 200);
+  let flags = [];
+  try {
+    flags = (await api(`/api/secret-rotation-flags?paths=${encodeURIComponent(paths.join(","))}`)).flags || [];
+  } catch {
+    return;
+  }
+  for (const f of flags) {
+    wraps.filter((w) => w.dataset.revealUrl === f.path).forEach((w) => {
+      if (w.nextElementSibling && w.nextElementSibling.classList.contains("rotation-flag")) return;
+      const b = document.createElement("span");
+      b.className = "badge badge-warn rotation-flag";
+      b.title = f.reason || "";
+      b.textContent = "! Rotieren empfohlen";
+      w.insertAdjacentElement("afterend", b);
+    });
+  }
+}

@@ -656,6 +656,12 @@ async function render() {
     else if (tab === "contracts") contractFilter = { customerId: localId };
     else if (tab === "report") reportState = { ...reportState, customerId: localId };
   }
+  // Offboarding (doku, Paket rmm-p1-offboarding): #/tickets?assignee=<Anmeldename> zeigt die
+  // Tickets eines Technikers — von dort aus per Sammelaktion umhängen.
+  const assigneeParam = tab === "tickets" && !activeTicketId && query ? new URLSearchParams(query).get("assignee") : "";
+  if (assigneeParam) {
+    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: ticketFilter.customerId || "", assignee: assigneeParam.slice(0, 150) };
+  }
 
   syncTabAttrs();
   // Arbeitsansichten (Liste, Board, Akte) nutzen die volle Breite großer Bildschirme — dort will

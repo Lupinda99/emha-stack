@@ -50,6 +50,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
       agentId: row.agent_id, deviceId: row.general_device_id || undefined,
       detail: `${row.kind === "bitlocker" ? "BitLocker-Schlüssel" : "LAPS-Kennwort"} ${row.label}${row.key_id ? ` (${row.key_id})` : ""} angezeigt`,
       actor: currentUser(req),
+      recordTable: "rmm_device_secrets", recordId: row.id,
     });
     res.json({ secret });
   });

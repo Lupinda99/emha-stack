@@ -246,6 +246,22 @@ function createApp(options = {}) {
   // --- Interne API (nur Docker-Netz) ----------------------------------------------------------------
   app.get("/api/internal/mail/status", (req, res) => res.json(connector.status(db)));
 
+  // Wer in Authentik existiert und aktiv ist (Paket rmm-p1-offboarding): doku löscht damit die
+  // MeshCentral-Konten deaktivierter Techniker und zeigt im Offboarding den Kontostand. Nur
+  // Kennung, Name, Mail, aktiv — keine Gruppen, keine Rechte, keine internen Dienstkonten. Nur mit
+  // dem breiten SETTINGS_INTERNAL_SECRET (Middleware oben), das die Apps im Docker-Netz haben.
+  app.get("/api/internal/users", async (req, res) => {
+    try {
+      const dir = options.usersDirectory || require("./lib/authentik").getDirectory();
+      const users = await dir.listUsers({ includeInternal: false });
+      res.set("Cache-Control", "no-store");
+      res.json({ users: users.map((u) => ({ uid: u.uid || "", username: u.username, name: u.name || "", email: u.email || "", active: Boolean(u.active) })) });
+    } catch (err) {
+      const code = err && err.code === "nicht-eingerichtet" ? 503 : 502;
+      res.status(code).json({ error: code === 503 ? "authentik-nicht-eingerichtet" : "authentik-nicht-erreichbar" });
+    }
+  });
+
   // Rechte eines Nutzers aus seinen Rollen (lib/roles.js). Die Apps fragen hier über
   // client/stack-perms.js nach; Admins prüfen sie selbst vorher.
   roles.ensureRolesSchema(db);

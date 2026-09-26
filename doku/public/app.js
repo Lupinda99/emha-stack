@@ -298,6 +298,8 @@ function flashCopied(btn) {
 // Verbergen/Anzeigen nicht jedes Mal einen neuen Abruf auslöst. Ohne URL (Altaufrufer) liefert
 // resolveValue(field, wrapEl) den Wert.
 function wireSensitiveDisplays(scopeEl, resolveValue) {
+  // „Rotieren empfohlen" (offboarding-ui.js, Paket rmm-p1-offboarding): ein Abruf je Bereich.
+  if (typeof decorateRotationFlags === "function") decorateRotationFlags(scopeEl);
   scopeEl.querySelectorAll(".sensitive-wrap").forEach((wrap) => {
     if (wrap.classList.contains("sensitive-locked") || wrap.classList.contains("sensitive-empty")) return; // no reveal/copy buttons to wire up
     if (wrap.dataset.wired === "true") return;
@@ -852,6 +854,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // der Papierkorb stand unter der Kundenliste und war dort für die tägliche Arbeit im Weg.
   if (parts[0] === "verwaltung" && parts[1] === "papierkorb") return dispatchRoute(renderTrashView());
   if (parts[0] === "verwaltung" && parts[1] === "abgleich") return dispatchRoute(renderReconcileView());
+  // offboarding-ui.js (Paket rmm-p1-offboarding): Techniker scheidet aus.
+  if (parts[0] === "verwaltung" && parts[1] === "ausscheiden") return dispatchRoute(renderOffboarding(query));
   if (parts[0] === "verwaltung" && parts.length === 1) return dispatchRoute(renderVerwaltungView());
   if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(renderRmmOverview());
   if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(renderRmmChecks());
@@ -907,6 +911,9 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(renderAgentsView(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "bericht")
     return dispatchRoute(renderRmmReport(parts[1]));
+  // Kunde kündigt (offboarding-ui.js, Paket rmm-p1-offboarding).
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "abbau")
+    return dispatchRoute(renderDecommission(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "alerts")
     return dispatchRoute(renderCustomerAlerts(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete")
@@ -1151,6 +1158,7 @@ function dokuStartMoreMenuHtml() {
     { label: "Abgleich mit dem Kundenstamm", href: "#/verwaltung/abgleich" },
     { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
     ...(meState.isAdmin ? [{ label: "Fristen-Erinnerungen", href: "#/verwaltung/fristen-erinnerungen" }] : []),
+    ...(meState.isAdmin ? [{ label: "Ausscheiden (Offboarding)", href: "#/verwaltung/ausscheiden" }] : []),
     { label: "Papierkorb", href: "#/verwaltung/papierkorb" },
     ...(rmmAdmin ? [{ group: "RMM-Einstellungen" }] : []),
     ...(can("rmm.policies.edit") ? [{ label: "Richtlinien", href: "#/rmm/richtlinien" }] : []),
@@ -1487,6 +1495,12 @@ async function renderVerwaltungView() {
         <a href="#/verwaltung/fristen-erinnerungen" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
           <div class="name">Fristen-Erinnerungen</div>
           <div class="meta">Vorlaufstufen je Fristart, zusätzlich zum Wochen-Digest</div>
+        </a>
+      </div>
+      <div class="list-row">
+        <a href="#/verwaltung/ausscheiden" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+          <div class="name">Ausscheiden (Offboarding)</div>
+          <div class="meta">Fernsteuerung entziehen, Jobs und Zuständigkeiten übergeben, gesehene Kennwörter wechseln</div>
         </a>
       </div>`
           : ""
@@ -1877,6 +1891,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
           ...(can("doku.export") ? [{ label: "Alles exportieren", id: "dash-export-all-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Standort anlegen", id: "dash-new-location-btn" }] : []),
           ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "dash-edit-customer-btn" }] : []),
+          ...(meState.isAdmin ? [{ label: "Kunde abbauen (Kündigung)", href: `#/kunden/${customerId}/abbau` }] : []),
           ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "dash-delete-customer-btn", danger: true }] : []),
         ])}
       </div>

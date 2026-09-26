@@ -140,6 +140,9 @@ function register(app, { pool, requirePermission, logAudit, currentUser, registr
       actor: currentUser(req),
       deviceId: rec.deviceId,
       locationId: rec.locationId,
+      // Offboarding (Migration 045): genau dieser Datensatz wurde gesehen → „rotieren empfohlen".
+      recordTable: kind.table,
+      recordId: rec.recordId,
     });
   }
 
@@ -208,7 +211,51 @@ function register(app, { pool, requirePermission, logAudit, currentUser, registr
     res.json({ value, replaced_at: h.replaced_at, replaced_by: h.replaced_by });
   });
 
-  return { kinds };
+  // „Rotieren empfohlen" (Offboarding, Migration 045). Die Oberfläche fragt für die sichtbaren
+  // Kennwortfelder nach — über deren Einzelabruf-Pfade, die sie ohnehin kennt (data-reveal-url).
+  // Die Markierung verschwindet, sobald ein neuer Wert gespeichert wird (lib/secret-history.js)
+  // oder jemand sie hier abhakt.
+  const pathToRecord = (p) => {
+    for (const kind of kinds.values()) {
+      const re = new RegExp(`^${kind.base.replace(":id", "(\\d{1,9})")}/reveal$`);
+      const m = re.exec(String(p || ""));
+      if (m) return { kind, recordId: Number(m[1]) };
+    }
+    return null;
+  };
+  app.get("/api/secret-rotation-flags", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!requirePermission(req, res, "doku.secrets")) return;
+    const paths = String(req.query.paths || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 200);
+    const wanted = paths.map((p) => ({ path: p, hit: pathToRecord(p) })).filter((w) => w.hit);
+    if (!wanted.length) return res.json({ flags: [] });
+    const { rows } = await pool.query(
+      `SELECT id, table_name, record_id, field, reason, flagged_by, flagged_at FROM secret_rotation_flags
+        WHERE cleared_at IS NULL AND (table_name, record_id) IN (SELECT * FROM unnest($1::text[], $2::int[]))`,
+      [wanted.map((w) => w.hit.kind.table), wanted.map((w) => w.hit.recordId)]
+    );
+    const flags = [];
+    for (const w of wanted) {
+      const f = rows.find((r) => r.table_name === w.hit.kind.table && r.record_id === w.hit.recordId && r.field === w.hit.kind.field);
+      if (f) flags.push({ id: f.id, path: w.path, reason: f.reason, flaggedBy: f.flagged_by, flaggedAt: f.flagged_at });
+    }
+    res.json({ flags });
+  });
+  app.post("/api/secret-rotation-flags/:id/clear", async (req, res) => {
+    if (!requirePermission(req, res, "doku.secrets")) return;
+    const { rows } = await pool.query(
+      `UPDATE secret_rotation_flags SET cleared_at = now(), cleared_by = $2 WHERE id = $1 AND cleared_at IS NULL RETURNING table_name, record_id, customer_id`,
+      [Number(req.params.id), currentUser(req)]
+    );
+    if (!rows[0]) return res.status(404).json({ error: "Nicht gefunden." });
+    await logAudit(pool, {
+      customerId: rows[0].customer_id || undefined, entityType: "secret_rotation_flags", entityName: `${rows[0].table_name} #${rows[0].record_id}`,
+      action: "rotation-cleared", detail: "„Rotieren empfohlen“ von Hand abgehakt", actor: currentUser(req),
+    });
+    res.json({ ok: true });
+  });
+
+  return { kinds, pathToRecord };
 }
 
 module.exports = { register, maskSecret, isRevealPath, parsePurpose, PURPOSES, REVEAL_PER_MINUTE };
