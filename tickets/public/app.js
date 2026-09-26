@@ -165,7 +165,7 @@ const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig
 const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok", pausiert: "" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
 const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓", pausiert: "‖" };
-const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal" };
+const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal", monitoring: "Monitoring" };
 // Bugfix 2026-09-24, Befund 5: die vier Anzeigezustaende des Schalters "Im Kundenportal
 // sichtbar" (server-seitig berechnet, siehe lib/portal-link.js portalVisibilityState()).
 const PORTAL_VISIBILITY_LABELS = { stichtag: "✓ sichtbar (neu seit Freischaltung)", freigegeben: "✓ sichtbar (freigegeben)", nicht_sichtbar: "– nicht sichtbar", verborgen: "✕ verborgen" };
@@ -746,7 +746,7 @@ async function renderPage(tab, query) {
     await renderAdmin(["mail", "sig"]);
   } else {
     setPageHeader(tab);
-    await renderAdmin(["sla", "reopen", "reportauto"]);
+    await renderAdmin(["sla", "reopen", "alerts", "reportauto"]);
   }
 }
 
@@ -1957,6 +1957,21 @@ function deviceLinkHtml(t) {
   const url = t.customerCentralId ? moduleUrl("doku", "/#/geraet", { customer: t.customerCentralId, device: key }) : null;
   return url ? `<a href="${url}">${name}</a>` : name;
 }
+// Alarm → Ticket (Paket alarm-ticket): woher das Ticket kam. Zustand mit Zeichen UND Wort, nicht
+// nur Farbe; der Link führt zurück zum Alarm (Monitor in status, Alarm in doku, Watchlist in lookup).
+const ALERT_STATE_HTML = { firing: '<span class="status-fail">! ausgelöst</span>', resolved: '<span class="status-ok">✓ erholt</span>' };
+function alertOriginHtml(t) {
+  if (!t.alerts || !t.alerts.length) return "";
+  const grouped = t.alerts.some((a) => a.grouped);
+  const items = t.alerts.map((a) => `<li>${ALERT_STATE_HTML[a.state] || escapeHtml(a.state)} <strong>${escapeHtml(a.title)}</strong>${a.ref ? ` · ${escapeHtml(a.ref)}` : ""}
+      <span class="muted">· ${escapeHtml(a.sourceLabel)} · ${escapeHtml(a.severityLabel)}${a.fireCount > 1 ? ` · ${a.fireCount}× ausgelöst` : ""} · zuletzt ${fmtDate(a.lastAt)}${a.resolvedAt && a.state === "resolved" ? `, erholt ${fmtDate(a.resolvedAt)}` : ""}</span>
+      ${a.url ? `<a href="${escapeHtml(a.url)}">Zum Alarm</a>` : ""}</li>`).join("");
+  return `<div class="callout ${t.alerts.some((a) => a.state === "firing") ? "callout-warn" : "callout-ok"} alert-origin" aria-label="Alarm">
+    <p><strong>${grouped ? "Gesammelte Alarme (Sturmschutz)" : "Aus Alarm entstanden"}</strong></p>
+    <ul>${items}</ul>
+  </div>`;
+}
+
 // Ziel eines Deep-Links in ein anderes Modul. Der Hostname kommt immer aus window.stack.url()
 // (Bauregel 1: kein Hostname im Code); ohne links.js gibt es schlicht keinen Link.
 function moduleUrl(slug, path, params = {}) {
@@ -2412,6 +2427,7 @@ async function renderTicketDetail(id) {
         ${tagsCache.length > 0 ? `<span class="no-print tag-add"><label class="sr-only" for="tag-select">Tag hinzufügen</label><select id="tag-select" class="fact-select">${tagOptionsHtml("", { empty: "+ Tag" })}</select></span>` : ""}
       </div>
     </div>
+    ${alertOriginHtml(t)}
     <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
     <datalist id="inline-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
     <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
@@ -4211,22 +4227,22 @@ async function loadStats() {
 }
 
 // --- Verwaltung ---------------------------------------------------------------------------------
-async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "mail", "sig", "reportauto"]) {
+async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla", "reopen", "alerts", "mail", "sig", "reportauto"]) {
   // Je Abschnitt ein eigenes Recht (Einstellungen → „Rollen“); nur was erlaubt ist, wird geladen
   // und gezeigt.
-  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", reportauto: "einstellungen.verwalten" };
+  const SEC_PERM = { cat: "stammdaten.verwalten", team: "stammdaten.verwalten", tag: "stammdaten.verwalten", tpl: "stammdaten.verwalten", rec: "wartungsplaene.verwalten", aut: "automatisierungen.verwalten", sla: "einstellungen.verwalten", mail: "einstellungen.verwalten", sig: "einstellungen.verwalten", reopen: "einstellungen.verwalten", alerts: "einstellungen.verwalten", reportauto: "einstellungen.verwalten" };
   sections = sections.filter((s) => can(SEC_PERM[s]));
   if (!sections.length) {
     view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Einstellungen fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
     return;
   }
   const needs = (...secs) => secs.some((s) => sections.includes(s));
-  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14 };
+  const noCfg = { builtinSla: { response: {}, resolve: {} }, slaDefaults: { response: {}, resolve: {} }, mail: { inbound: {}, outbound: {} }, signature: "", reportMonthlyAuto: false, reopenWindowDays: 14, alerts: null };
   const [cats, tags, templates, cfg, plans, rules] = await Promise.all([
     needs("cat", "team", "tag", "tpl") ? api("/api/categories") : { categories: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/tags") : { tags: [] },
     needs("cat", "team", "tag", "tpl") ? api("/api/templates") : { templates: [] },
-    needs("sla", "reopen", "mail", "sig", "reportauto") ? api("/api/settings") : noCfg,
+    needs("sla", "reopen", "alerts", "mail", "sig", "reportauto") ? api("/api/settings") : noCfg,
     needs("rec") ? api("/api/recurring") : { recurring: [] },
     needs("aut") ? api("/api/automations") : { automations: [] },
   ]);
@@ -4391,6 +4407,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       </form>
     </section>
 
+    ${alertSettingsHtml(cfg.alerts)}
+
     <section class="card admin-sec" data-sec="reportauto">
       <h2>Monatsbericht</h2>
       <p class="muted">Verschickt am 1. jedes Monats, 06:00–07:59 Uhr, automatisch den <a href="#/monatsbericht">Monatsbericht</a> jedes Kunden mit Aktivität im Vormonat an <code>tool-tickets</code> (PDF-Anhang). Vorgabe: aus.</p>
@@ -4500,6 +4518,8 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
     } catch (err) { showFormError(reopenForm, err.message); }
   });
 
+  wireAlertSettings(view);
+
   const raSection = view.querySelector("#ra-enabled")?.closest("section");
   view.querySelector("#ra-enabled")?.addEventListener("change", async (e) => {
     const enabled = e.target.checked;
@@ -4526,6 +4546,49 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
   // bisher; was nicht zur Seite gehört, fällt danach wieder heraus.
   view.querySelectorAll(".admin-sec[data-sec]").forEach((sec) => { if (!sections.includes(sec.dataset.sec)) sec.remove(); });
   if (sections.includes("team")) await mountTeamsAdmin(view.querySelector('.admin-sec[data-sec="cat"]'));
+}
+
+// Alarm → Ticket (Paket alarm-ticket): Schwere → Priorität, automatisch lösen, Sturmschutz.
+const ALERT_SEVERITIES = [["critical", "Kritisch"], ["error", "Fehler"], ["warning", "Warnung"], ["info", "Hinweis"]];
+function alertSettingsHtml(a) {
+  if (!a) return "";
+  return `<section class="card admin-sec" data-sec="alerts">
+      <h2>Alarme als Tickets</h2>
+      <p class="muted">Monitoring (status), RMM (doku) und die Watchlist (lookup) legen hier Tickets an, wenn es dort für den Monitor, Check oder Eintrag eingeschaltet ist. Ein offenes Ticket je Alarm wird fortgeschrieben statt neu angelegt; die Erholung steht als interne Notiz im Ticket.</p>
+      <p>${a.intake ? '<span class="status-ok">✓ Eingang bereit</span>' : '<span class="status-unknown">– Eingang aus</span> <span class="muted">(in der Umgebung fehlt <code>TICKETS_ALERTS_SECRET</code>)</span>'}</p>
+      <form id="alerts-form" class="stack">
+        <fieldset class="field-group"><legend>Priorität nach Schwere des Alarms</legend>
+          <div class="field-row">${ALERT_SEVERITIES.map(([sev, label]) => field(`<label for="al-prio-${sev}">${label}</label>`, `<select id="al-prio-${sev}">${meta.priorities.map((p) => `<option value="${p}" ${a.priorities[sev] === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)).join("")}</div>
+        </fieldset>
+        <fieldset class="field-group"><legend>Sturmschutz</legend>
+          <div class="field-row">
+            ${field(`<label for="al-storm-limit">Neue Alarm-Tickets je Kunde, höchstens</label>`, `<input id="al-storm-limit" type="number" min="1" max="100" step="1" required value="${a.stormLimit}">`)}
+            ${field(`<label for="al-storm-window">innerhalb von (Minuten)</label>`, `<input id="al-storm-window" type="number" min="1" max="240" step="1" required value="${a.stormWindowMin}">`)}
+          </div>
+          <p class="hint">Darüber hinaus landen weitere Alarme dieses Kunden als Notiz in einem Sammelticket. Vorgabe: 5 in 5 Minuten.</p>
+        </fieldset>
+        <label class="switch-line"><input type="checkbox" role="switch" id="al-auto-resolve" ${a.autoResolve ? "checked" : ""}> Ticket automatisch lösen, wenn sich alle seine Alarme erholt haben</label>
+        <p class="hint">Vorgabe: aus — die Erholung steht dann nur als Notiz im Ticket, gelöst wird von Hand.</p>
+        <p class="field-error form-error" hidden></p>
+        <div class="actions"><button type="submit" class="btn btn-primary">Speichern</button></div>
+      </form>
+    </section>`;
+}
+function wireAlertSettings(root) {
+  const form = root.querySelector("#alerts-form");
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const priorities = Object.fromEntries(ALERT_SEVERITIES.map(([sev]) => [sev, document.getElementById(`al-prio-${sev}`).value]));
+    try {
+      await api("/api/settings/alerts", { method: "PUT", body: {
+        priorities,
+        autoResolve: document.getElementById("al-auto-resolve").checked,
+        stormLimit: Number(document.getElementById("al-storm-limit").value),
+        stormWindowMin: Number(document.getElementById("al-storm-window").value),
+      } });
+      flash("Alarm-Einstellungen gespeichert. Sie gelten ab dem nächsten Alarm.");
+    } catch (err) { showFormError(form, err.message); }
+  });
 }
 
 // Gruppen (Warteschlangen wie „Ad-hoc", „Werkstatt"): anlegen, umbenennen, sortieren, deaktivieren.
@@ -4753,7 +4816,7 @@ function openAutomationDialog(existing) {
         </div>
         <div class="field-row">
           ${field(`<label for="au-priority">Priorität</label>`, `<select id="au-priority"><option value="">Alle</option>${meta.priorities.map((p) => `<option value="${p}" ${c.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
-          ${field(`<label for="au-source">Quelle</label>`, `<select id="au-source"><option value="">Alle</option>${(meta.sources || ["intern", "formular", "email", "wartungsplan", "portal"]).map((s) => `<option value="${s}" ${c.source === s ? "selected" : ""}>${SOURCE_LABELS[s] || s}</option>`).join("")}</select>`)}
+          ${field(`<label for="au-source">Quelle</label>`, `<select id="au-source"><option value="">Alle</option>${(meta.sources || ["intern", "formular", "email", "wartungsplan", "portal", "monitoring"]).map((s) => `<option value="${s}" ${c.source === s ? "selected" : ""}>${SOURCE_LABELS[s] || s}</option>`).join("")}</select>`)}
           <div class="field" id="au-days-field">
             <label for="au-days">Unverändert seit (Tagen) <span aria-hidden="true">*</span></label>
             <input id="au-days" type="number" min="1" max="365" step="1" value="${c.days || 7}">

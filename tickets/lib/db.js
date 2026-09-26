@@ -779,6 +779,37 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Tiefe-Runde, Paket alarm-ticket: Alarme aus status/doku/lookup am Ticket (lib/alerts.js). Eine
+  // Zeile je Alarm und Ticket; Dedupe über (source, external_id) + offenes Ticket. Die Sammelticket-
+  // Markierung des Sturmschutzes ist eine Zeile mit source = 'sammel'. Kein customer_id (der Kunde
+  // steht am Ticket; ein Purge nimmt die Zeilen über ON DELETE CASCADE mit). Rein additiv. Die
+  // Kategorie „Alarm" legt erst das erste Alarm-Ticket an (lib/alerts.js), nicht die Migration.
+  {
+    version: 23,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ticket_alerts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+          source TEXT NOT NULL,
+          external_id TEXT NOT NULL,
+          grouped INTEGER NOT NULL DEFAULT 0,
+          severity TEXT,
+          title TEXT NOT NULL,
+          ref_label TEXT,
+          url TEXT,
+          state TEXT NOT NULL DEFAULT 'firing',
+          fire_count INTEGER NOT NULL DEFAULT 1,
+          first_at INTEGER NOT NULL,
+          last_at INTEGER NOT NULL,
+          resolved_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_ticket_alerts_key ON ticket_alerts(source, external_id);
+        CREATE INDEX IF NOT EXISTS idx_ticket_alerts_ticket ON ticket_alerts(ticket_id);
+        CREATE INDEX IF NOT EXISTS idx_ticket_alerts_first ON ticket_alerts(first_at);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit
