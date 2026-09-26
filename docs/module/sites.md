@@ -66,7 +66,11 @@ ja/nein" für Caddy. sites-admin ist nicht öffentlich.
 
 sites-gateway: `SITE_DOMAIN_SUFFIX` (z. B. `.sites.<domain>`), `STAGING_DELEGATE_SUFFIX`,
 `STAGING_DATA_DIR`, `SETTINGS_INTERNAL_SECRET`/`SETTINGS_URL` (Kontaktformular-Versand über
-`settings`, bereits vorhandene Werte, dieselben wie bei tickets/status/share/doku/go/runbooks).
+`settings`, bereits vorhandene Werte, dieselben wie bei tickets/status/share/doku/go/runbooks),
+`CUSTOMERS_INTERNAL_SECRET` (Attention Queue, `GET /api/internal/attention`, T-S2 — kein neues
+Geheimnis, dieselbe Variable wie bei tickets/status/runbooks/…; die Route liegt im Gateway, nicht
+in sites-admin, weil der Kundenstamm das Modul „sites“ über den Docker-Dienstnamen
+`sites-gateway` anspricht, siehe `containerName` in `customers/lib/console/modules.js`).
 sites-admin: `INTERNAL_SECRET` (`SITES_ADMIN_INTERNAL_SECRET`), `SITE_DOMAIN_SUFFIX`,
 `DOMAIN`/`BRAND_NAME`. Die eigene Kundendomain braucht keine neue Variable: die Referenz-IP für die
 A-Eintrag-Prüfung wird zur Laufzeit aus dem A-Eintrag der eigenen Basisdomain (`DOMAIN`) aufgelöst,
@@ -147,9 +151,21 @@ Keine; die Demo-Landingpage läuft als eigene Website.
 - **404-Seite:** liefert eine Website eine `404.html` (die Starter bauen eine), bekommt der
   Besucher sie mit Status 404; sonst weiter „Not found".
 - **Kontaktformular-Postfach:** jede gültige Einsendung wird vor dem Mailversand als JSON-Datei
-  unter `/opt/client-sites/.inbox/<slug>/` abgelegt (einziger beschreibbarer Mount des Gateways,
+  unter `/opt/client-sites/.inbox/<siteId>/` abgelegt (einziger beschreibbarer Mount des Gateways,
   `INBOX_DIR=/data/inbox`). Scheitert der Mail-Konnektor, bekommt der Besucher trotzdem eine
   Bestätigung und die Nachricht steht als „nicht gemailt" im Postfach der Website (sites-admin →
   Verwalten → Kontaktformular). Aufbewahrung 90 Tage.
+- **Postfach an der Website, nicht am Slug (T-S1, Tiefe-Audit T2):** der Ordnername ist die
+  dauerhafte `siteId` jeder Website (UUID, einmal bei der Anlage vergeben, siehe
+  `registry.js ensureSiteIds`), nicht ihr Slug — der Slug kann innerhalb der Papierkorb-Frist neu
+  vergeben werden, die siteId nie. Vorher löschte der stündliche Aufräumlauf sonst das Postfach
+  einer inzwischen neu vergebenen Adresse; bestehende, nach Slug benannte Postfach-Ordner werden
+  beim Start einmalig auf die passende siteId umgezogen (additiv, kein Datenverlust). Versandstatus
+  (`<id>.mail.json`, vom Gateway) und Gelesen-Markierung (`<id>.read.json`, von sites-admin) stehen
+  seither in getrennten Dateien — vorher konnten beide Prozesse dieselbe Datei gegenseitig
+  überschreiben (Lost Update).
+- **„Heute“ (Attention Queue, T-S2):** ein gescheiterter Kontaktformular-Versand erscheint als
+  Karte im Kundenstamm-Dashboard (`GET /api/internal/attention`, `CUSTOMERS_INTERNAL_SECRET`),
+  nicht mehr nur als Badge in der zugeklappten „Verwalten“-Zeile.
 - Betrieb: `/opt/client-sites/.inbox` muss dem Container-Benutzer (uid 1000) gehören, sonst kann der
   Gateway nicht ablegen (der Installer legt es so an; bestehende Server einmal von Hand).

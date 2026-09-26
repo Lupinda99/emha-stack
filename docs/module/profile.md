@@ -34,10 +34,25 @@ Angabe des Browsers. Auch an settings gibt profile nur diesen Benutzernamen weit
 | Wer | Pfad | Was | Bedingung |
 |---|---|---|---|
 | tickets | `GET /api/internal/profiles/:username` | Telefon, Mobil (Signatur-Platzhalter) | `signatur_freigabe` |
-| tickets | `GET /api/internal/absences` | laufende/kommende Abwesenheiten + Vertreter | — |
-| emergency | `GET /api/internal/staff-contacts` | Name, E-Mail, Telefon, Mobil | `notfall_freigabe` und eine Nummer |
+| tickets | `GET /api/internal/absences` | laufende/kommende Abwesenheiten + Vertreter | — (nur aktive Konten, siehe unten) |
+| emergency | `GET /api/internal/staff-contacts` | Name, E-Mail, Telefon, Mobil | `notfall_freigabe`, eine Nummer, aktives Konto |
 
 Alle drei nur im Docker-Netz mit `CUSTOMERS_INTERNAL_SECRET` (sonst 404), nur lesend.
+
+**Aktivfilter (T-P1, Tiefe-Audit T2):** `staff-contacts` und `absences` prüfen jede Zeile gegen die
+aktiven Authentik-Konten (über settings `GET /api/internal/users`, dasselbe Muster wie
+`/api/colleagues`) — ein deaktiviertes Konto verschwindet sofort aus beiden Listen, auch bevor der
+Hintergrund-Abgleich seine profile-Zeile geleert hat. Bei einer abwesenden Person mit einem
+inzwischen deaktivierten Vertreter bleibt die Abwesenheit stehen, `vertreter`/`vertreterName`
+werden aber `null`. Ist settings gerade nicht erreichbar, liefern beide Endpunkte eine LEERE Liste
+(fail-closed) statt ungeprüfter Daten.
+
+**Hintergrund-Abgleich (`lib/directory-sync.js`, alle 15 Minuten, auch beim Start):** führt
+`anzeige_name`/`email` für aktive Konten aus Authentik nach (das lief vorher bei jedem
+`GET /api/profile` mit — ein lesender Endpunkt sollte nicht schreiben) und **leert das Profil
+eines in Authentik deaktivierten Kontos** (Kontakt, Freigaben, Abwesenheit, Vertreter). Ein in
+Authentik unbekannter Benutzername (Tippfehler, gelöschtes Konto) wird nie angefasst. `settings`
+nicht erreichbar → der Lauf ändert nichts (lieber zu spät als ein aktives Konto fälschlich leeren).
 
 ## Öffentliche Pfade und was sie preisgeben
 

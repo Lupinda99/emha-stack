@@ -860,6 +860,39 @@ Re-Audit R4, Paket `shell-ux`:
 - **lookup: Verlauf endgültig gelöschter Kunden** (L-10) wird entfernt (samt Watchlist-Einträgen);
   die Altdatei `history.json` wird 30 Tage nach der Übernahme in SQLite gelöscht.
 
+- **sites-admin/sites: Postfach an die Website (siteId) statt an den Slug gebunden** (Tiefe-Audit
+  T2, Paket feinschliff-b, T-S1): wurde eine Adresse innerhalb der 30-Tage-Papierkorb-Frist neu
+  vergeben, löschte der stündliche Aufräumlauf bislang das Postfach der NEU angelegten Website
+  (Befund 1), und beim endgültigen Löschen blieben alte Nachrichten unter der wiederverwendeten
+  Adresse sichtbar (Befund 2). Jeder Registry-/Papierkorb-Eintrag bekommt jetzt eine eigene,
+  dauerhafte `siteId` (additiv, bestehende Einträge werden beim Start einmalig nachgetragen,
+  bestehende Postfach-Ordner werden auf die passende siteId umbenannt). Dazu getrennte
+  Statusdateien für Versand (`<id>.mail.json`, vom Gateway) und Gelesen-Markierung
+  (`<id>.read.json`, von sites-admin) statt einer gemeinsam beschriebenen Datei — ein Lost Update
+  zwischen den beiden Prozessen ist damit strukturell ausgeschlossen (Befund 3).
+- **sites: gescheiterter Kontaktformular-Versand erscheint in „Heute“** (Tiefe-Audit T2, T-S2,
+  Befund 4): neuer Endpunkt `GET /api/internal/attention` im Gateway (`sites/lib/app.js`, nicht
+  sites-admin — der Kundenstamm ruft das Modul „sites“ über den Docker-Dienst `sites-gateway`),
+  sites ist jetzt an die Attention Queue des Kundenstamms angebunden
+  (`capabilities: ["attention"]` in `customers/lib/console/modules.js`) — eine Karte je Website mit
+  „n Kontaktanfrage(n) nicht gemailt“, nicht mehr nur ein Badge in der zugeklappten
+  „Verwalten“-Zeile von sites-admin. Kein neues Geheimnis: dieselbe `CUSTOMERS_INTERNAL_SECRET`,
+  jetzt auch im sites-gateway-Dienst verdrahtet.
+  **Nebenbefund beim Bauen:** die Modultabelle kannte für den Slug „sites“ keinen passenden
+  Docker-Dienstnamen (`docker-compose.yml` hat nur `sites-gateway`/`sites-admin`, keinen Dienst
+  „sites“) — jeder Fan-out-Aufruf wäre auf einen DNS-Fehler gelaufen und die Karte nie erschienen.
+  Neues Feld `containerName` in `customers/lib/console/modules.js` (`fanout.js` ruft
+  `mod.containerName || mod.slug`), bislang nur bei „sites“ nötig.
+- **profile: Ausgeschiedene bleiben nicht Notfallkontakt oder Vertretung** (Tiefe-Audit T2, Paket
+  feinschliff-b, T-P1, Befund 5): `/api/internal/staff-contacts` und `/api/internal/absences`
+  prüfen jetzt gegen die aktiven Authentik-Konten (über settings, wie `/api/colleagues`) und
+  blenden ausgeschiedene Personen bzw. einen ausgeschiedenen Vertreter aus — fail-closed (leere
+  Liste), solange settings nicht erreichbar ist. Neuer Hintergrund-Abgleich
+  (`lib/directory-sync.js`, alle 15 Minuten): leert das Profil eines in Authentik deaktivierten
+  Kontos (Offboarding) und führt `anzeige_name`/`email` für aktive Konten nach — dieses Nachführen
+  lief vorher bei JEDEM `GET /api/profile` mit, ein lesender Endpunkt sollte nie schreiben
+  (Befund 7). Dazu ein Startup-Check: `INTERNAL_SECRET` und `CUSTOMERS_INTERNAL_SECRET` dürfen bei
+  profile nicht denselben Wert haben (Befund 6).
 - **status: Folgestörung nach Wartung** (Tiefe-Audit S3): Fehlprüfungen des Kinds im Wartungsfenster
   des Eltern-Monitors zählten beim Lösen der „Folge von …“-Markierung mit; die eigene Störung wurde
   direkt nach Fensterende gemeldet, bevor das Kind neu geprüft war.

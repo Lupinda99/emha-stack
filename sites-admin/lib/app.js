@@ -4,7 +4,7 @@ const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { isValidSlug, loadRegistry, getEntry, withRegistry, cleanupStaleTmp } = require('./registry');
+const { isValidSlug, loadRegistry, getEntry, withRegistry, cleanupStaleTmp, ensureSiteIds } = require('./registry');
 const { hashPassword } = require('./auth');
 const { normalizeHost, isValidDomainHost, isOwnDomain, counterpartHost, domainOwner } = require('./domain');
 const { createDnsVerifier } = require('./dns-verify');
@@ -83,12 +83,28 @@ function createApp(opts = {}) {
   const INBOX_DIR = opts.inboxDir || path.join(DATA_DIR, inbox.INBOX_DIRNAME);
   const log = (req, action, slug, detail) => appendLog(DATA_DIR, { action, slug, by: req ? actor(req) : 'system', detail });
 
+  // T-S1 (Postfach an Website-ID statt an den Slug binden, siehe registry.js/trash.js/inbox.js):
+  // erst fehlende siteIds nachtragen (Registry, dann Papierkorb -- die Migration der Postfach-
+  // Ordner braucht beide), dann die alten, nach Slug benannten Postfach-Ordner umbenennen. Einmal
+  // beim Start, nicht bei jedem Zugriff -- wie cleanupStaleTmp() oben.
+  if (opts.migrateSiteIds !== false) {
+    ensureSiteIds(DATA_DIR);
+    trash.ensureSiteIds(DATA_DIR);
+    inbox.migrateFoldersToSiteIds(DATA_DIR, INBOX_DIR);
+  }
+
   // Papierkorb (30 Tage) und Postfach (90 Tage) aufräumen: einmal beim Start, dann stündlich.
   // unref(), damit ein Test-Server ohne Timer-Abbau beenden kann.
   function sweep() {
     try {
       for (const item of trash.purgeExpiredTrash(DATA_DIR)) {
-        inbox.deleteAllForSlug(INBOX_DIR, item.slug);
+        // Seit T-S1 hängt das Postfach an der siteId, nicht mehr am Slug -- die alte "reused"-
+        // Prüfung (nur löschen, wenn der Slug nicht inzwischen neu vergeben ist) ist damit
+        // hinfällig: eine neu angelegte Website bekommt IMMER eine frische siteId, kann also nie
+        // denselben Postfach-Ordner wie die gelöschte alte Website treffen (Tiefe-Audit T2,
+        // Befund 1 -- vorher löschte der Sweep sonst das Postfach der neu vergebenen Adresse).
+        const id = (item.entry && item.entry.siteId) || item.slug;
+        inbox.deleteAllForSlug(INBOX_DIR, id);
         log(null, 'endgueltig-geloescht', item.slug, 'Papierkorb-Frist abgelaufen');
       }
       inbox.purgeExpiredMessages(INBOX_DIR);
@@ -157,7 +173,8 @@ function createApp(opts = {}) {
         : null,
       contactForm: cf ? { enabled: !!cf.enabled, to: cf.to || null, redirectTo: cf.redirectTo || null } : null,
       publish: pub ? { current: pub.current, versions: Array.isArray(pub.versions) ? pub.versions : [] } : null,
-      inbox: inbox.summarize(INBOX_DIR, slug),
+      // T-S1: das Postfach hängt an der siteId, nicht am Slug (Kopfkommentar oben).
+      inbox: inbox.summarize(INBOX_DIR, entry.siteId || slug),
     };
   }
 
@@ -198,6 +215,9 @@ function createApp(opts = {}) {
           label: label.trim(),
           createdAt: new Date().toISOString(),
           passwordHash: password ? hashPassword(password) : null,
+          // T-S1: eigene, dauerhafte ID für das Postfach -- überlebt Papierkorb/Wiederherstellen
+          // und bindet das Postfach an DIESE Website, nicht an den (wiederverwendbaren) Slug.
+          siteId: crypto.randomUUID(),
         };
         fs.mkdirSync(path.join(DATA_DIR, slug), { recursive: true });
         registry[slug] = e;
@@ -317,10 +337,10 @@ function createApp(opts = {}) {
       return res.status(400).json({ error: 'Zum endgültigen Löschen die Adresse (Slug) als Bestätigung mitschicken.' });
     }
     trash.purgeTrashItem(DATA_DIR, id);
-    // Postfach nur löschen, wenn die Adresse nicht inzwischen wieder vergeben ist.
-    let reused = false;
-    try { reused = !!getEntry(loadRegistry(DATA_DIR), item.slug); } catch { reused = true; }
-    if (!reused) inbox.deleteAllForSlug(INBOX_DIR, item.slug);
+    // T-S1: das Postfach hängt an der siteId dieses (gelöschten) Eintrags, nie an der aktuell im
+    // Slug vergebenen Website -- die frühere "reused"-Prüfung (nur löschen, wenn die Adresse nicht
+    // inzwischen neu vergeben ist) ist damit hinfällig, siehe Kopfkommentar bei sweep() oben.
+    inbox.deleteAllForSlug(INBOX_DIR, (item.entry && item.entry.siteId) || item.slug);
     log(req, 'endgueltig-geloescht', item.slug);
     res.status(204).end();
   });
@@ -333,24 +353,49 @@ function createApp(opts = {}) {
   });
 
   // --- Kontaktformular-Postfach -------------------------------------------------------------------
-  app.get('/api/clients/:slug/inbox', (req, res) => {
+  // T-S1: das Postfach hängt an der siteId der (lebenden) Website, nicht am Slug -- erst den
+  // Eintrag nachschlagen, dann dessen siteId als Ordnername verwenden (Kopfkommentar oben bei
+  // sweep()). Ein Slug ohne lebenden Eintrag (unbekannt oder im Papierkorb) liefert 404 statt
+  // versehentlich einen fremden Ordner zu treffen.
+  function inboxIdFor(slug, res, next) {
+    let entry;
+    try {
+      entry = getEntry(loadRegistry(DATA_DIR), slug);
+    } catch (err) {
+      respondRegistryError(res, next, err);
+      return undefined;
+    }
+    if (!entry) {
+      res.status(404).json({ error: 'Unbekannter Kunde.' });
+      return undefined;
+    }
+    return entry.siteId || slug;
+  }
+
+  app.get('/api/clients/:slug/inbox', (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    res.json(inbox.listMessages(INBOX_DIR, slug));
+    const id = inboxIdFor(slug, res, next);
+    if (id === undefined) return;
+    res.json(inbox.listMessages(INBOX_DIR, id));
   });
 
-  app.post('/api/clients/:slug/inbox/:id/read', (req, res) => {
+  app.post('/api/clients/:slug/inbox/:id/read', (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    const msg = inbox.markRead(INBOX_DIR, slug, req.params.id, actor(req));
+    const id = inboxIdFor(slug, res, next);
+    if (id === undefined) return;
+    const msg = inbox.markRead(INBOX_DIR, id, req.params.id, actor(req));
     if (!msg) return res.status(404).json({ error: 'Nachricht nicht gefunden.' });
     res.json(msg);
   });
 
-  app.delete('/api/clients/:slug/inbox/:id', (req, res) => {
+  app.delete('/api/clients/:slug/inbox/:id', (req, res, next) => {
     const slug = req.params.slug;
     if (!isValidSlug(slug)) return res.status(400).json({ error: SLUG_ERROR });
-    if (!inbox.deleteMessage(INBOX_DIR, slug, req.params.id)) return res.status(404).json({ error: 'Nachricht nicht gefunden.' });
+    const id = inboxIdFor(slug, res, next);
+    if (id === undefined) return;
+    if (!inbox.deleteMessage(INBOX_DIR, id, req.params.id)) return res.status(404).json({ error: 'Nachricht nicht gefunden.' });
     log(req, 'nachricht-geloescht', slug);
     res.status(204).end();
   });

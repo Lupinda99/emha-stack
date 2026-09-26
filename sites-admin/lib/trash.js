@@ -10,6 +10,7 @@
 // (rename statt Kopie, auch für große Sites sofort).
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { isValidSlug } = require('./registry');
 
 const TRASH_DIRNAME = '.trash';
@@ -117,6 +118,28 @@ function purgeTrashItem(dataDir, id) {
   return true;
 }
 
+// T-S1 (Postfach an Website-ID binden, siehe registry.js ensureSiteIds): Papierkorb-Einträge, die
+// VOR dieser Änderung angelegt wurden, tragen im gespeicherten `entry` noch keine `siteId`. Ohne
+// sie könnte purgeExpiredTrash() beim endgültigen Löschen kein Postfach zuordnen. Einmalig beim
+// Start nachtragen und meta.json neu schreiben (additiv -- alle anderen Felder bleiben gleich).
+function ensureSiteIds(dataDir) {
+  for (const item of listTrash(dataDir)) {
+    if (!item.entry || item.entry.siteId) continue;
+    item.entry.siteId = crypto.randomUUID();
+    try {
+      writeJsonAtomic(path.join(trashRoot(dataDir), item.id, 'meta.json'), {
+        slug: item.slug,
+        entry: item.entry,
+        deletedAt: item.deletedAt,
+        deletedBy: item.deletedBy,
+        purgeAfter: item.purgeAfter,
+      });
+    } catch (err) {
+      console.error('sites-admin: siteId im Papierkorb-Eintrag konnte nicht nachgetragen werden', item.id, err);
+    }
+  }
+}
+
 // Liefert die endgültig gelöschten Einträge (für das Protokoll).
 function purgeExpiredTrash(dataDir, now = Date.now()) {
   const purged = [];
@@ -139,4 +162,5 @@ module.exports = {
   restoreFolder,
   purgeTrashItem,
   purgeExpiredTrash,
+  ensureSiteIds,
 };

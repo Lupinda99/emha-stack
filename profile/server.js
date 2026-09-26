@@ -9,8 +9,14 @@ const path = require("path");
 const fs = require("fs");
 const { Pool } = require("pg");
 const { createApp } = require("./lib/app");
+const { createSettingsClient } = require("./lib/settings-client");
+const { syncWithDirectory } = require("./lib/directory-sync");
 
 const PORT = 3000;
+// T-P1 (Tiefe-Audit T2, Befund 5+7): alle 15 Minuten reicht -- kein Blueprint-Recht hängt daran
+// (anders als doku's 5-Minuten-MeshCentral-Aufräumlauf), nur Anzeigename/E-Mail-Frische und wie
+// schnell ein Offboarding beim Notfallkontakt/Vertretung ankommt.
+const SYNC_INTERVAL_MS = 15 * 60 * 1000;
 
 async function initDb(pool) {
   const schema = fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8");
@@ -25,6 +31,7 @@ function start() {
     database: process.env.PGDATABASE || "profile",
   });
   const app = createApp({ pool });
+  const settingsClient = createSettingsClient();
 
   // Safety net (2026-09-12, stack-wide after the doku ambiguous-column crash): Express 4 doesn't
   // catch a rejected promise inside an async route handler, so one bad query would otherwise take
@@ -33,9 +40,24 @@ function start() {
     console.error("Unhandled rejection (request failed, service kept running):", err);
   });
 
+  // Läuft einmal kurz nach dem Start und danach alle 15 Minuten; unref(), damit ein Test-Prozess
+  // ohne Timer-Abbau beenden kann. Ein Fehler hier (settings nicht erreichbar) darf den Dienst
+  // nicht stoppen -- siehe "null = unbekannt" in lib/directory-sync.js.
+  function runSync() {
+    syncWithDirectory(pool, settingsClient)
+      .then((r) => {
+        if (r.ok && (r.synced || r.cleared)) {
+          console.log(`profile: Abgleich mit Authentik -- ${r.synced} Namen/E-Mail aktualisiert, ${r.cleared} Profil(e) beim Offboarding geleert`);
+        }
+      })
+      .catch((err) => console.error("profile: Abgleich mit Authentik fehlgeschlagen", err));
+  }
+
   initDb(pool)
     .then(() => {
       app.listen(PORT, () => console.log(`profile listening on ${PORT}`));
+      runSync();
+      setInterval(runSync, SYNC_INTERVAL_MS).unref();
     })
     .catch((err) => {
       console.error("initDb failed", err);
@@ -45,4 +67,4 @@ function start() {
 
 if (require.main === module) start();
 
-module.exports = { createApp, initDb, start };
+module.exports = { createApp, initDb, start, syncWithDirectory };

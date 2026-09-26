@@ -2,12 +2,14 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { slugFromHost, loadRegistry, getEntry, endsWithSuffix, findCustomDomain } = require('./registry');
 const { createVerifyCache, parseBasicAuth } = require('./auth');
 const { createFailureLimiter } = require('./ratelimit');
 const { createFormTokens } = require('./formtoken');
 const { sendMail } = require('./stack-mail');
 const inbox = require('./inbox');
+const attention = require('./attention');
 
 // Express 4 (send/mime@1) kennt AVIF nicht und lieferte .avif als application/octet-stream —
 // mit nosniff ist das formal kein Bild. Astro erzeugt AVIF standardmäßig (Befund 2026-09-19).
@@ -51,6 +53,9 @@ function createApp(opts = {}) {
   const mailer = opts.sendMail || sendMail;
   // Kontaktformular-Postfach: leer = aus (bisheriges Verhalten, nur Mail).
   const INBOX_DIR = opts.inboxDir ?? (process.env.INBOX_DIR || '');
+  // Attention Queue des Kundenstamms (T-S2, Tiefe-Audit T2) -- eigenes Geheimnis, NICHT
+  // SETTINGS_INTERNAL_SECRET (Mail-Konnektor oben): der Kundenstamm kennt das nicht.
+  const CUSTOMERS_INTERNAL_SECRET = opts.customersInternalSecret ?? (process.env.CUSTOMERS_INTERNAL_SECRET || '');
 
   const app = express();
   app.disable('x-powered-by');
@@ -60,6 +65,39 @@ function createApp(opts = {}) {
   app.set('trust proxy', true);
 
   app.get('/healthz', (req, res) => res.status(200).send('ok'));
+
+  // --- Console-Endpunkt: Attention Queue ("Heute") -----------------------------------------------
+  // T-S2 (Tiefe-Audit T2, Befund 4): ein gescheiterter Kontaktformular-Versand zeigte bislang nur
+  // ein Badge in der zugeklappten sites-admin-Zeile "Verwalten" -- unbemerkt, bis jemand die Seite
+  // ohnehin öffnet. Registriert VOR der öffentlichen Weiche unten (die für JEDEN Host eine Site
+  // aufzulösen versucht): eigenes Geheimnis, immer 404 statt 403 bei falschem/fehlendem Geheimnis,
+  // damit ein falscher Aufrufer nicht unterscheiden kann, was genau nicht passte (dasselbe Muster
+  // wie die Console-Routen in tickets/status/runbooks/…).
+  function consoleAuthOk(req) {
+    if (!CUSTOMERS_INTERNAL_SECRET) return false;
+    const got = Buffer.from(req.header('X-Internal-Auth') || '');
+    const want = Buffer.from(CUSTOMERS_INTERNAL_SECRET);
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  app.get('/api/internal/attention', (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    let registry;
+    try {
+      registry = loadRegistry(DATA_DIR);
+    } catch {
+      return res.json({ items: [] }); // kaputte Registry: die Queue bleibt leer statt zu kippen
+    }
+    const baseUrl = `https://sites.${opts.domain || process.env.DOMAIN || 'localhost'}`;
+    const clients = Object.keys(registry)
+      .filter((slug) => getEntry(registry, slug))
+      .map((slug) => {
+        const entry = registry[slug];
+        const id = entry.siteId || slug;
+        const { failedCount, oldestFailedAt } = INBOX_DIR ? attention.scanFailed(INBOX_DIR, id) : { failedCount: 0, oldestFailedAt: null };
+        return { slug, label: entry.label, failedCount, oldestFailedAt };
+      });
+    res.json({ items: attention.buildAttentionItems(clients, { baseUrl }) });
+  });
 
   // Caddy's on_demand_tls calls this with ?domain=<sni> before it will issue a cert for a
   // *.sites.emha.app / *.sites.staging.emha.app hostname. Only a slug that already exists in the
@@ -240,9 +278,14 @@ function createApp(opts = {}) {
       if (!message) return done(false, 'Bitte eine Nachricht eingeben.');
       if (email && !EMAIL_RE.test(email)) return done(false, 'Bitte eine gültige E-Mail-Adresse angeben.');
 
+      // T-S1 (Tiefe-Audit T2): das Postfach hängt an der siteId der Website, nicht am Slug -- ein
+      // Slug ohne siteId (Registry vor dieser Änderung, noch nicht migriert) fällt auf den Slug
+      // zurück, wie bisher.
+      const siteId = entry.siteId || req.siteSlug;
+
       // Zuerst ablegen, dann mailen: faellt der Konnektor aus, liegt die Nachricht im Postfach
       // (sites-admin) und der Besucher bekommt trotzdem eine Bestaetigung.
-      const storedId = inbox.storeMessage(INBOX_DIR, req.siteSlug, { name, email, subject: subjectField, message });
+      const storedId = inbox.storeMessage(INBOX_DIR, siteId, { name, email, subject: subjectField, message });
 
       const subject = `Kontaktformular ${req.siteSlug}${subjectField ? ': ' + subjectField : ''}`;
       const text = [name ? `Name: ${name}` : null, email ? `E-Mail: ${email}` : null, '', message]
@@ -256,7 +299,7 @@ function createApp(opts = {}) {
         result = { ok: false, reason: String(err && err.message) };
       }
       const sent = !!(result && result.ok);
-      inbox.setMailStatus(INBOX_DIR, req.siteSlug, storedId, sent);
+      inbox.setMailStatus(INBOX_DIR, siteId, storedId, sent);
       if (!sent) {
         console.error('sites: Kontaktformular-Versand fehlgeschlagen', req.siteSlug, result && result.reason, storedId ? '(im Postfach abgelegt)' : '(NICHT abgelegt)');
         if (!storedId) return done(false, 'Nachricht konnte gerade nicht gesendet werden. Bitte später erneut versuchen.');

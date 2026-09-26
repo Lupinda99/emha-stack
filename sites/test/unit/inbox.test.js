@@ -47,14 +47,24 @@ function token() {
   clock += 3100;
   return t;
 }
+// Seit T-S1/Befund-3-Fix liegt der Versandstatus in einer eigenen `<id>.mail.json` (Kopfkommentar
+// lib/inbox.js) -- hier zum Basis-Objekt zusammengeführt, damit die Tests unten unverändert auf
+// `mail`/`mailError` prüfen können, ohne das interne Dateilayout zu kennen.
 function messages() {
   const dir = path.join(inboxDir, 'kunde');
   if (!fs.existsSync(dir)) return [];
   return fs
     .readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
+    .filter((f) => f.endsWith('.json') && !f.endsWith('.mail.json') && !f.endsWith('.read.json'))
     .sort()
-    .map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
+    .map((f) => {
+      const base = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      let mail = { mail: 'ausstehend', mailError: null };
+      try {
+        mail = JSON.parse(fs.readFileSync(path.join(dir, f.replace(/\.json$/, '.mail.json')), 'utf8'));
+      } catch { /* noch kein Versandstatus geschrieben */ }
+      return { ...base, ...mail, readAt: base.readAt ?? null };
+    });
 }
 
 before(async () => {

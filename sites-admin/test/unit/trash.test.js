@@ -26,12 +26,21 @@ async function api(method, urlPath, body) {
   return { status: res.status, json };
 }
 
-function writeInboxMsg(slug, ts, extra = {}) {
-  const dir = path.join(dataDir, ".inbox", slug);
+// `dirKey` ist der Ordnername unter `.inbox/` -- seit T-S1 die `siteId` einer lebenden Website
+// (siehe siteIdOf() unten), nicht mehr ihr Slug. Direkt geschriebene Nachrichten hier simulieren
+// bewusst noch das ALTE, eingebettete Format (mail/readAt direkt im Objekt, keine `.mail.json`) --
+// inbox.js liest das als Rückfallebene, siehe deren Kopfkommentar.
+function writeInboxMsg(dirKey, ts, extra = {}) {
+  const dir = path.join(dataDir, ".inbox", dirKey);
   fs.mkdirSync(dir, { recursive: true });
   const id = `${ts}-${"a".repeat(12)}`;
-  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, slug, receivedAt: new Date(ts).toISOString(), name: "Anna", message: "Hallo", mail: "gesendet", readAt: null, ...extra }));
+  fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ id, slug: dirKey, receivedAt: new Date(ts).toISOString(), name: "Anna", message: "Hallo", mail: "gesendet", readAt: null, ...extra }));
   return id;
+}
+
+// Die siteId eines lebenden Eintrags -- seit T-S1 der Ordnername für dessen Postfach.
+function siteIdOf(slug) {
+  return loadRegistry(dataDir)[slug].siteId;
 }
 
 before(async () => {
@@ -105,7 +114,8 @@ test("Wiederherstellen scheitert mit 409, wenn Adresse oder Domain inzwischen ve
 
 test("Endgültig löschen verlangt Bestätigung und entfernt Ordner und Postfach", async () => {
   await api("POST", "/api/clients", { slug: "weg", label: "Weg" });
-  writeInboxMsg("weg", Date.now());
+  const wegId = siteIdOf("weg");
+  writeInboxMsg(wegId, Date.now());
   await api("DELETE", "/api/clients/weg", { confirm: "weg" });
   const id = (await api("GET", "/api/trash")).json.find((t) => t.slug === "weg").id;
   let r = await api("DELETE", `/api/trash/${id}`);
@@ -113,9 +123,35 @@ test("Endgültig löschen verlangt Bestätigung und entfernt Ordner und Postfach
   r = await api("DELETE", `/api/trash/${id}`, { confirm: "weg" });
   assert.equal(r.status, 204);
   assert.equal(fs.existsSync(path.join(dataDir, ".trash", id)), false);
-  assert.equal(fs.existsSync(path.join(dataDir, ".inbox", "weg")), false);
+  assert.equal(fs.existsSync(path.join(dataDir, ".inbox", wegId)), false, "Postfach hängt an der siteId, nicht am Slug (T-S1)");
   r = await api("DELETE", "/api/trash/..%2Fregistry.json-1234567890123", { confirm: "x" });
   assert.equal(r.status, 400);
+});
+
+test("Aufräumlauf löscht das Postfach der ALTEN siteId, auch wenn der Slug inzwischen neu vergeben ist (T-S1, Befund 1)", async () => {
+  await api("POST", "/api/clients", { slug: "wiederverwendet", label: "Erste Website" });
+  const ersteId = siteIdOf("wiederverwendet");
+  writeInboxMsg(ersteId, Date.now());
+  await api("DELETE", "/api/clients/wiederverwendet", { confirm: "wiederverwendet" });
+
+  // Derselbe Slug wird (innerhalb der 30-Tage-Frist) für eine ANDERE Website neu vergeben --
+  // deren Postfach bekommt eine eigene, neue siteId und darf vom Aufräumlauf nie getroffen werden.
+  await api("POST", "/api/clients", { slug: "wiederverwendet", label: "Zweite Website" });
+  const zweiteId = siteIdOf("wiederverwendet");
+  assert.notEqual(ersteId, zweiteId, "jede Anlage bekommt eine frische siteId");
+  writeInboxMsg(zweiteId, Date.now());
+
+  // Papierkorb-Frist manuell abgelaufen setzen und den Sweep erneut anstoßen (statt eine Stunde
+  // zu warten) -- direkt über die Bibliothek, wie im übrigen Papierkorb-Test.
+  const trashId = trash.listTrash(dataDir).find((t) => t.slug === "wiederverwendet" && t.entry.siteId === ersteId).id;
+  const metaPath = path.join(dataDir, ".trash", trashId, "meta.json");
+  const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+  meta.deletedAt = new Date(Date.now() - trash.TRASH_RETENTION_MS - 1000).toISOString();
+  fs.writeFileSync(metaPath, JSON.stringify(meta));
+  for (const item of trash.purgeExpiredTrash(dataDir)) inbox.deleteAllForSlug(path.join(dataDir, ".inbox"), item.entry.siteId || item.slug);
+
+  assert.equal(fs.existsSync(path.join(dataDir, ".inbox", ersteId)), false, "Postfach der gelöschten ersten Website ist weg");
+  assert.equal(fs.existsSync(path.join(dataDir, ".inbox", zweiteId)), true, "Postfach der aktuellen (neu vergebenen) Website bleibt unberührt");
 });
 
 test("purgeExpiredTrash räumt erst nach 30 Tagen ab", () => {
@@ -147,8 +183,9 @@ test("Protokoll hält Anlegen, Papierkorb und Wiederherstellen mit Person fest",
 
 test("Postfach: Liste, Zähler in /api/clients, gelesen markieren, löschen", async () => {
   await api("POST", "/api/clients", { slug: "postfach", label: "Postfach" });
-  const id1 = writeInboxMsg("postfach", Date.now() - 1000);
-  writeInboxMsg("postfach", Date.now(), { mail: "fehlgeschlagen" });
+  const postfachId = siteIdOf("postfach");
+  const id1 = writeInboxMsg(postfachId, Date.now() - 1000);
+  writeInboxMsg(postfachId, Date.now(), { mail: "fehlgeschlagen" });
   let r = await api("GET", "/api/clients");
   assert.deepEqual(r.json.find((c) => c.slug === "postfach").inbox, { total: 2, unread: 2, failed: 1 });
   r = await api("GET", "/api/clients/postfach/inbox");
@@ -167,6 +204,10 @@ test("Postfach: Liste, Zähler in /api/clients, gelesen markieren, löschen", as
 });
 
 test("purgeExpiredMessages löscht Nachrichten nach 90 Tagen", () => {
+  // Eigener, isolierter Ordner (literal "postfach", nicht die siteId von oben): die vorigen Tests
+  // legen ihre Nachrichten seit T-S1 unter der siteId ab, dieser Test prüft purgeExpiredMessages()
+  // bewusst auf Bibliotheksebene mit einer frischen (aktuellen) und einer abgelaufenen Nachricht.
+  writeInboxMsg("postfach", Date.now());
   const old = writeInboxMsg("postfach", Date.now() - inbox.INBOX_RETENTION_MS - 5000);
   inbox.purgeExpiredMessages(path.join(dataDir, ".inbox"));
   assert.equal(inbox.readMessage(path.join(dataDir, ".inbox"), "postfach", old), null);
