@@ -67,8 +67,9 @@ PGPASSWORD="$PG_PASS" docker run --rm --network stack_internal -e TEST_DB=1 -e P
   -v "$PWD/doku/patch-gate-db.test.js:/app/patch-gate-db.test.js:ro" \
   -v "$PWD/doku/mesh-users-db.test.js:/app/mesh-users-db.test.js:ro" \
   -v "$PWD/doku/offboarding-db.test.js:/app/offboarding-db.test.js:ro" \
+  -v "$PWD/doku/job-owner-guard-db.test.js:/app/job-owner-guard-db.test.js:ro" \
   -v "$PWD/doku/test-db.js:/app/test-db.js:ro" \
-  -w /app stack-doku node --test agent-api.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js rmm-worklist-db.test.js secret-routes-db.test.js m365-db.test.js rmm-scale-db.test.js resilienz-db.test.js alert-tickets-db.test.js deadline-reminder-db.test.js rmm-enroll-guard-db.test.js incident-db.test.js patch-gate-db.test.js mesh-users-db.test.js offboarding-db.test.js
+  -w /app stack-doku node --test agent-api.test.js documents.test.js assets-db.test.js central-db.test.js rmm-visibility-db.test.js data-migrations.test.js trash-db.test.js rack-db.test.js tools-db.test.js jobs-db.test.js check-engine-db.test.js rmm-worklist-db.test.js secret-routes-db.test.js m365-db.test.js rmm-scale-db.test.js resilienz-db.test.js alert-tickets-db.test.js deadline-reminder-db.test.js rmm-enroll-guard-db.test.js incident-db.test.js patch-gate-db.test.js mesh-users-db.test.js offboarding-db.test.js job-owner-guard-db.test.js
 
 # Unit-Tests aller übrigen Apps. Die Abhängigkeiten liegen jeweils nur im Image (npm ci im
 # Dockerfile), nicht auf dem Host — deshalb läuft jede Testsuite in ihrem eigenen Image, und nur
@@ -103,7 +104,7 @@ docker run --rm -e CI=1 -v "$PWD:/repo:ro" -w /repo node:24-alpine node --test \
   customers/test/console-modules.test.js customers/test/client-copies.test.js \
   customers/test/portal-context-copy.test.js \
   settings/test/client-copies.test.js scripts/test/ui-conventions.test.js scripts/test/app-names.test.js scripts/test/caddy-env.test.js scripts/test/staging-edge.test.js \
-  scripts/test/remote-edge.test.js scripts/test/stack-perms-env.test.js
+  scripts/test/remote-edge.test.js scripts/test/stack-perms-env.test.js scripts/test/inbox-env.test.js
 
 echo "== Docker-Builds =="
 # Nur die Apps, die sich seit CI_BASE geändert haben — ein voller Build aller 14 Dienste dauert

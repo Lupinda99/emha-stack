@@ -35,6 +35,16 @@
       <button type="submit" class="btn btn-primary" id="login-submit">Anmeldelink anfordern</button>
     </form>
     <div id="login-result" class="callout callout-ok" hidden></div>
+    <p id="code-toggle-line" class="muted"><button type="button" class="btn btn-ghost btn-sm" id="code-toggle" aria-expanded="false" aria-controls="code-form">Link auf einem anderen Gerät geöffnet? Code eingeben</button></p>
+    <form id="code-form" class="stack" method="post" novalidate hidden>
+      <p>Geben Sie hier den 6-stelligen Code aus der E-Mail ein — in diesem Browser, in dem Sie den Anmeldelink angefordert haben.</p>
+      <div class="field">
+        <label for="login-code">Code aus der E-Mail</label>
+        <input id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" required aria-describedby="code-error">
+        <p class="field-error" id="code-error"></p>
+      </div>
+      <button type="submit" class="btn btn-primary" id="code-submit">Mit Code anmelden</button>
+    </form>
   </div>
   <footer class="app-footer" id="app-footer" hidden>
     <a id="app-footer-privacy" href="#" target="_blank" rel="noopener noreferrer">Datenschutz</a>

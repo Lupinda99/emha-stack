@@ -36,10 +36,16 @@
   <div id="loading" class="loading-state" role="status"><span class="sr-only">Lädt Notfallkarte …</span><div class="skeleton-line"></div><div class="skeleton-line"></div></div>
   <div id="notfall" class="stack" hidden>
     <p id="notfall-meta" class="muted"></p>
+    <div id="notfall-expired" class="callout callout-warn" role="status" hidden></div>
     <div class="actions actions-start"><a class="btn btn-primary" href="/api/notfall/handbuch.pdf">Notfallhandbuch als PDF</a></div>
     <section aria-labelledby="contacts-title">
       <h2 id="contacts-title">Anrufliste</h2>
       <div id="contacts" class="stack"></div>
+    </section>
+    <section aria-labelledby="alarm-title" id="alarm-section" hidden>
+      <h2 id="alarm-title">Alarmierungsstufen</h2>
+      <p class="muted">Wer im Ernstfall entscheidet und wer in welcher Reihenfolge informiert wird.</p>
+      <div id="alarm-levels" class="stack"></div>
     </section>
     <section aria-labelledby="scenarios-title" id="scenarios-section" hidden>
       <h2 id="scenarios-title">Beschriebene Notfälle</h2>

@@ -358,6 +358,68 @@ const MIGRATIONS = [
       }
     },
   },
+  // Tiefe-Runde runbooks-tiefe (Audit A5/S3 R3, R4, R6, R7, R8). Rein additiv: neue Spalten mit
+  // Vorgabe, neue Tabellen, Indizes — kein Bestand wird umgeschrieben.
+  //   - runs.ticket_status_on_complete: Ticket-Status beim Abschluss setzen ('' = nicht ändern).
+  //   - run_steps.fields_json/values_json/condition_json/role_group: Formularfelder mit Werten,
+  //     Bedingung und Gruppe je Schritt (Kopie aus der Vorlage).
+  //   - run_files: hochgeladene Nachweis-Dateien je Schrittfeld (Ablage /data/files/<runId>/<uuid>).
+  //   - ticket_outbox: geordnete Rückmeldungen an das verknüpfte Ticket (lib/ticket-feedback.js).
+  //   - run_reminders: welche Erinnerung (morgen fällig/überfällig) für welche Frist schon raus ist.
+  //   - Indizes für die Liste in SQL (Status + Frist, Kunde, Vorlage).
+  {
+    version: 10,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN ticket_status_on_complete TEXT NOT NULL DEFAULT '';
+        ALTER TABLE run_steps ADD COLUMN fields_json TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE run_steps ADD COLUMN values_json TEXT NOT NULL DEFAULT '{}';
+        ALTER TABLE run_steps ADD COLUMN condition_json TEXT;
+        ALTER TABLE run_steps ADD COLUMN role_group TEXT NOT NULL DEFAULT '';
+        CREATE TABLE IF NOT EXISTS run_files (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+          step_id INTEGER NOT NULL REFERENCES run_steps(id) ON DELETE CASCADE,
+          field_key TEXT NOT NULL,
+          filename TEXT NOT NULL,
+          mime TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          sha256 TEXT NOT NULL,
+          path TEXT NOT NULL,
+          uploaded_by TEXT,
+          uploaded_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_run_files_step ON run_files(step_id, field_key);
+        CREATE INDEX IF NOT EXISTS idx_run_files_run ON run_files(run_id);
+        CREATE TABLE IF NOT EXISTS ticket_outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+          ticket_id INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          dedupe_key TEXT NOT NULL UNIQUE,
+          created_at INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_attempt_at INTEGER NOT NULL,
+          delivered_at INTEGER,
+          failed_at INTEGER,
+          last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_ticket_outbox_due ON ticket_outbox(next_attempt_at) WHERE delivered_at IS NULL AND failed_at IS NULL;
+        CREATE INDEX IF NOT EXISTS idx_ticket_outbox_run ON ticket_outbox(run_id);
+        CREATE TABLE IF NOT EXISTS run_reminders (
+          run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL,
+          due_at INTEGER NOT NULL,
+          sent_at INTEGER NOT NULL,
+          PRIMARY KEY (run_id, kind, due_at)
+        );
+        CREATE INDEX IF NOT EXISTS idx_runs_status_due ON runs(status, due_at);
+        CREATE INDEX IF NOT EXISTS idx_runs_customer ON runs(customer_id);
+        CREATE INDEX IF NOT EXISTS idx_runs_template ON runs(template_id);
+      `);
+    },
+  },
 ];
 
 // Re-Audit R3 R-R1: Protokollzeilen eines Kunden darf nur das ENDGÜLTIGE Löschen entfernen. Der

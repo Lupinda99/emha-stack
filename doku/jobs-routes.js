@@ -99,7 +99,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     if (!requirePermission(req, res, "rmm.view")) return;
     const customerId = intId(req.query.customerId);
     const { rows } = await pool.query(
-      `SELECT j.id, j.customer_id, j.name, j.description, j.steps, j.target, j.schedule, j.window_minutes, j.enabled,
+      `SELECT j.id, j.customer_id, j.name, j.description, j.steps, j.target, j.schedule, j.window_minutes, j.enabled, j.paused_reason,
               j.next_run_at, j.last_run_at, j.created_by, j.updated_at, c.name AS customer_name,
               r.id AS last_run_id, r.finished_at AS last_run_finished,
               (SELECT json_object_agg(status, n) FROM (SELECT status, count(*)::int AS n FROM rmm_job_run_targets WHERE run_id = r.id GROUP BY status) x) AS last_run_counts
@@ -178,7 +178,8 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     const next = schedule.nextRunAt(j.schedule, new Date());
     await pool.query(
       `UPDATE rmm_jobs SET customer_id = $2, name = $3, description = $4, steps = $5, target = $6, schedule = $7,
-              window_minutes = $8, enabled = $9, next_run_at = $10, secret_args = $11, updated_by = $12, updated_at = now()
+              window_minutes = $8, enabled = $9, next_run_at = $10, secret_args = $11, updated_by = $12, updated_at = now(),
+              paused_reason = ''
         WHERE id = $1`,
       [id, j.customerId, j.name, j.description, JSON.stringify(j.steps), JSON.stringify(j.target), JSON.stringify(j.schedule),
        j.windowMinutes, j.enabled, j.enabled ? next : null, jobEngine.sealJobSecrets(j.customerId, merged), currentUser(req)]);

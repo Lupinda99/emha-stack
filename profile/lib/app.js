@@ -1,13 +1,28 @@
 // App-Fabrik fuer profile: alles, was eine Anfrage beantwortet, ohne Nebenwirkung beim require
 // (kein Pool, kein listen). server.js baut den echten Pool und startet; die Tests uebergeben einen
 // gemockten Pool. Gleiches Muster wie sites-admin/lib/app.js.
+//
+// Re-Audit S4: profile ist „Mein Konto" — die EINE Seite, die bündelt statt dupliziert:
+//   - Kontakt (Adresse, Telefon, Mobil) wird jetzt GENUTZT: tickets setzt Telefon/Mobil als
+//     Platzhalter in die Mail-Signatur, emergency übernimmt sie in die Anrufliste — beides nur mit
+//     der jeweiligen Einwilligung (signatur_freigabe / notfall_freigabe, Standard aus) und nur
+//     lesend über /api/internal/* (CUSTOMERS_INTERNAL_SECRET).
+//   - Benachrichtigungen: die Vorlieben liegen weiter in settings; profile zeigt und schaltet sie
+//     über die interne settings-API (lib/settings-client.js).
+//   - Sicherheit: letzte Anmeldung aus Authentik (über settings), Links zu Passwort/MFA/Sitzungen.
+//   - Abwesenheit & Vertretung: Zeitraum + Vertreter; tickets zeigt beim Zuweisen einen Hinweis.
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 const QRCode = require("qrcode");
+const { createSettingsClient } = require("./settings-client");
 
 const MAX_FIELD_LEN = 200;
-const PROFILE_FIELDS = ["strasse", "plz", "ort", "telefon"];
+const PROFILE_FIELDS = ["strasse", "plz", "ort", "telefon", "mobil"];
+const CONSENT_FIELDS = { signaturFreigabe: "signatur_freigabe", notfallFreigabe: "notfall_freigabe" };
+const MAX_ABSENCE_DAYS = 366;
+const USERNAME_RE = /^[A-Za-z0-9._@+-]{1,150}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // A7-Audit (profile/lib/app.js:28-40): bislang wurde nur Typ und Länge geprüft — eine kaputte PLZ
 // oder Telefonnummer landete ungeprüft im vCard-QR. Nur für die Felder mit einem klaren, engen
@@ -15,15 +30,18 @@ const PROFILE_FIELDS = ["strasse", "plz", "ort", "telefon"];
 // Review-Nachbesserung: 5 Ziffern hätte Kolleg:innen mit österreichischer/schweizer PLZ (4-stellig)
 // ausgeschlossen -- 4-5 Ziffern deckt DE/AT/CH ab, ohne ein eigenes Länderfeld einzuführen.
 // Telefon auf 30 statt 20 Zeichen angehoben (Durchwahl-Schreibweisen wie "+49 731 123456-4567").
+const PHONE_RE = /^\+?[\d\s()/-]{6,30}$/;
 const FIELD_PATTERNS = {
   plz: /^\d{4,5}$/,
   // Grosszuegig genug fuer +49/0-Schreibweisen, Durchwahlen und Trenner, aber lehnt Buchstaben-
   // Muell und Ein-Zeichen-Eingaben ab.
-  telefon: /^\+?[\d\s()/-]{6,30}$/,
+  telefon: PHONE_RE,
+  mobil: PHONE_RE,
 };
 const FIELD_PATTERN_HINTS = {
   plz: "PLZ muss aus 4-5 Ziffern bestehen.",
   telefon: "Telefonnummer sieht ungültig aus (nur Ziffern, Leerzeichen und + ( ) / - erlaubt, max. 30 Zeichen).",
+  mobil: "Mobilnummer sieht ungültig aus (nur Ziffern, Leerzeichen und + ( ) / - erlaubt, max. 30 Zeichen).",
 };
 
 // Authentik sends UTF-8 header values, but Node's http parser decodes headers as latin1 —
@@ -36,14 +54,22 @@ function headerUtf8(req, name) {
 // The row key is ALWAYS derived from this trusted, Caddy-set header — never from a client-
 // supplied id/param anywhere in this file. That makes reading/editing another user's profile
 // structurally impossible, not just checked: there is no code path that accepts a target user.
+// (Die internen Lesepfade /api/internal/* nennen einen Nutzer — sie sind nicht über Caddy
+// erreichbar, nur mit CUSTOMERS_INTERNAL_SECRET, und liefern nur, was der Nutzer freigegeben hat.)
 function currentUsername(req) {
   return headerUtf8(req, "X-Authentik-Username");
 }
 
+function isValidDate(v) {
+  if (!DATE_RE.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
 // Validierung als eigener, ablehnender Schritt (Bauregel 16): ein zu langes, nicht-textliches oder
-// (bei plz/telefon) falsch formatiertes Feld wird mit 400 zurueckgewiesen, nicht stillschweigend
-// gekuerzt oder unformatiert durchgelassen. Fehlende Felder gelten als leer und bleiben optional —
-// die Angaben sind freiwillig (siehe Hinweistext im Formular).
+// (bei plz/telefon/mobil) falsch formatiertes Feld wird mit 400 zurueckgewiesen, nicht
+// stillschweigend gekuerzt oder unformatiert durchgelassen. Fehlende Felder gelten als leer bzw.
+// "aus" und bleiben optional — die Angaben sind freiwillig (siehe Hinweistext im Formular).
 //
 // `currentValues` (Review-Nachbesserung): der schon gespeicherte Stand, falls vorhanden. Ein Wert,
 // der unveraendert aus der DB zurueckkommt (der Nutzer hat z. B. nur die Strasse geaendert),
@@ -51,7 +77,9 @@ function currentUsername(req) {
 // -- sonst kaeme niemand mit einer alten, vor dieser Pruefung gespeicherten Nummer mehr an sein
 // Profil heran, ohne sie zwangsweise zu aendern. Nur ein NEU eingegebener, ungueltiger Wert wird
 // abgelehnt.
-function validateProfileBody(body, currentValues = {}) {
+//
+// `self`: eigener Benutzername — man kann sich nicht selbst vertreten.
+function validateProfileBody(body, currentValues = {}, { self = "" } = {}) {
   const src = body && typeof body === "object" ? body : {};
   const values = {};
   for (const field of PROFILE_FIELDS) {
@@ -64,6 +92,26 @@ function validateProfileBody(body, currentValues = {}) {
     if (value && pattern && !unchanged && !pattern.test(value)) return { error: FIELD_PATTERN_HINTS[field] };
     values[field] = value;
   }
+  for (const key of Object.keys(CONSENT_FIELDS)) {
+    const raw = src[key] == null ? false : src[key];
+    if (typeof raw !== "boolean") return { error: `Feld ${key} muss ja/nein sein.` };
+    values[key] = raw;
+  }
+  const von = src.abwesendVon == null ? "" : src.abwesendVon;
+  const bis = src.abwesendBis == null ? "" : src.abwesendBis;
+  const vertreter = src.vertreter == null ? "" : src.vertreter;
+  if (typeof von !== "string" || typeof bis !== "string" || typeof vertreter !== "string") return { error: "Abwesenheit: ungültige Angaben." };
+  if ((von && !bis) || (!von && bis)) return { error: "Abwesenheit: bitte Beginn und Ende angeben (oder beide leer lassen)." };
+  if (von && (!isValidDate(von) || !isValidDate(bis))) return { error: "Abwesenheit: Datum im Format JJJJ-MM-TT angeben." };
+  if (von && von > bis) return { error: "Abwesenheit: das Ende liegt vor dem Beginn." };
+  if (von && (Date.parse(bis) - Date.parse(von)) / 86400e3 > MAX_ABSENCE_DAYS) return { error: `Abwesenheit: höchstens ${MAX_ABSENCE_DAYS} Tage am Stück.` };
+  const v = vertreter.trim();
+  if (v && !USERNAME_RE.test(v)) return { error: "Vertretung: ungültiger Benutzername." };
+  if (v && self && v === self) return { error: "Vertretung: du kannst dich nicht selbst vertreten." };
+  if (v && !von) return { error: "Vertretung: bitte auch den Zeitraum der Abwesenheit angeben." };
+  values.abwesendVon = von || null;
+  values.abwesendBis = bis || null;
+  values.vertreter = v;
   return { values };
 }
 
@@ -77,16 +125,30 @@ function escapeVcardField(v) {
     .replace(/([\\;,])/g, "\\$1")
     .replace(/\r\n|\r|\n/g, "\\n");
 }
-function buildVcardQrContent({ name, phone, email }) {
+function buildVcardQrContent({ name, phone, mobile, email }) {
   const lines = ["BEGIN:VCARD", "VERSION:3.0", `N:;${escapeVcardField(name)};;;`, `FN:${escapeVcardField(name)}`];
   if (phone) lines.push(`TEL:${escapeVcardField(phone)}`);
+  if (mobile) lines.push(`TEL;TYPE=CELL:${escapeVcardField(mobile)}`);
   if (email) lines.push(`EMAIL:${escapeVcardField(email)}`);
   lines.push("END:VCARD");
   return lines.join("\n");
 }
 
-function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", publicDir } = {}) {
+const SELECT_OWN = `SELECT strasse, plz, ort, telefon, mobil, signatur_freigabe, notfall_freigabe,
+       to_char(abwesend_von, 'YYYY-MM-DD') AS abwesend_von, to_char(abwesend_bis, 'YYYY-MM-DD') AS abwesend_bis,
+       vertreter, anzeige_name, email FROM user_profiles WHERE authentik_username = $1`;
+const EMPTY_ROW = { strasse: "", plz: "", ort: "", telefon: "", mobil: "", signatur_freigabe: false, notfall_freigabe: false, abwesend_von: null, abwesend_bis: null, vertreter: "", anzeige_name: "", email: "" };
+
+function timingSafeMatch(header, secret) {
+  if (!secret) return false;
+  const got = Buffer.from(header || "");
+  const want = Buffer.from(secret);
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
+
+function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", customersSecret = process.env.CUSTOMERS_INTERNAL_SECRET || "", settings, publicDir } = {}) {
   if (!pool) throw new Error("createApp: pool fehlt");
+  const settingsClient = settings || createSettingsClient();
   const app = express();
 
   // Express 4's router does not catch a promise rejected inside an async handler — left alone, such a
@@ -118,6 +180,58 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", p
     } catch {
       res.status(503).send("db");
     }
+  });
+
+  // --- Interne Lesepfade für andere Apps (Re-Audit S4) --------------------------------------------
+  // Nur im Docker-Netz, nur mit CUSTOMERS_INTERNAL_SECRET (dasselbe Muster wie die Console-Routen
+  // der anderen Apps), immer 404 statt 403 bei falschem Geheimnis. Registriert VOR der App-Sperre,
+  // weil die Aufrufer (tickets, emergency) das app-eigene INTERNAL_SECRET nicht kennen. Nur lesend,
+  // und nur, was der Nutzer ausdrücklich freigegeben hat.
+  app.use("/api/internal", (req, res, next) => {
+    if (!timingSafeMatch(req.header("X-Internal-Auth"), customersSecret)) return res.status(404).end();
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+
+  // tickets: Telefon/Mobil für die Platzhalter der Mail-Signatur — nur mit signatur_freigabe.
+  app.get("/api/internal/profiles/:username", async (req, res) => {
+    const username = String(req.params.username || "");
+    if (!USERNAME_RE.test(username)) return res.status(400).json({ error: "Ungültiger Benutzername." });
+    const { rows } = await pool.query("SELECT telefon, mobil, signatur_freigabe FROM user_profiles WHERE authentik_username = $1", [username]);
+    const row = rows[0];
+    const ok = !!(row && row.signatur_freigabe);
+    res.json({ username, telefon: ok ? row.telefon || "" : "", mobil: ok ? row.mobil || "" : "", freigegeben: ok });
+  });
+
+  // emergency: Kolleg:innen, die ihre Nummern für Notfallhandbücher freigegeben haben.
+  app.get("/api/internal/staff-contacts", async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT authentik_username, anzeige_name, email, telefon, mobil FROM user_profiles
+        WHERE notfall_freigabe AND (telefon <> '' OR mobil <> '') ORDER BY anzeige_name, authentik_username`
+    );
+    res.json({
+      contacts: rows.map((r) => ({ username: r.authentik_username, name: r.anzeige_name || r.authentik_username, email: r.email || "", telefon: r.telefon || "", mobil: r.mobil || "" })),
+    });
+  });
+
+  // tickets: laufende und kommende Abwesenheiten (Ende heute oder später).
+  app.get("/api/internal/absences", async (req, res) => {
+    const { rows } = await pool.query(
+      `SELECT p.authentik_username, p.anzeige_name, to_char(p.abwesend_von, 'YYYY-MM-DD') AS abwesend_von,
+              to_char(p.abwesend_bis, 'YYYY-MM-DD') AS abwesend_bis, p.vertreter, v.anzeige_name AS vertreter_name
+         FROM user_profiles p LEFT JOIN user_profiles v ON v.authentik_username = p.vertreter
+        WHERE p.abwesend_bis IS NOT NULL AND p.abwesend_bis >= CURRENT_DATE ORDER BY p.abwesend_von`
+    );
+    res.json({
+      absences: rows.map((r) => ({
+        username: r.authentik_username,
+        name: r.anzeige_name || r.authentik_username,
+        von: r.abwesend_von,
+        bis: r.abwesend_bis,
+        vertreter: r.vertreter || null,
+        vertreterName: r.vertreter ? r.vertreter_name || r.vertreter : null,
+      })),
+    });
   });
 
   // --- Interne Aufruf-Sperre ---
@@ -153,57 +267,137 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", p
     });
   });
 
-  app.get("/api/profile", async (req, res) => {
+  function requireUser(req, res) {
     const username = currentUsername(req);
-    if (!username) return res.status(401).json({ error: "Nicht angemeldet" });
-    const { rows } = await pool.query(
-      "SELECT strasse, plz, ort, telefon FROM user_profiles WHERE authentik_username = $1",
-      [username]
-    );
-    const row = rows[0] || { strasse: "", plz: "", ort: "", telefon: "" };
+    if (!username) {
+      res.status(401).json({ error: "Nicht angemeldet" });
+      return null;
+    }
+    return username;
+  }
+
+  app.get("/api/profile", async (req, res) => {
+    const username = requireUser(req, res);
+    if (!username) return;
+    const name = headerUtf8(req, "X-Authentik-Name");
+    const email = headerUtf8(req, "X-Authentik-Email");
+    const { rows } = await pool.query(SELECT_OWN, [username]);
+    const row = { ...EMPTY_ROW, ...(rows[0] || {}) };
+    // Name/E-Mail aus Authentik mitführen, damit die Notfall-Kontaktliste (staff-contacts) sie
+    // kennt — nur für bestehende Zeilen, und nur, wenn sich etwas geändert hat.
+    if (rows[0] && (row.anzeige_name !== name || row.email !== email)) {
+      await pool.query("UPDATE user_profiles SET anzeige_name = $2, email = $3 WHERE authentik_username = $1", [username, name, email]);
+    }
     res.json({
-      name: headerUtf8(req, "X-Authentik-Name"),
-      email: headerUtf8(req, "X-Authentik-Email"),
+      name,
+      email,
       strasse: row.strasse,
       plz: row.plz,
       ort: row.ort,
       telefon: row.telefon,
+      mobil: row.mobil,
+      signaturFreigabe: !!row.signatur_freigabe,
+      notfallFreigabe: !!row.notfall_freigabe,
+      abwesendVon: row.abwesend_von || null,
+      abwesendBis: row.abwesend_bis || null,
+      vertreter: row.vertreter || "",
     });
   });
 
   app.put("/api/profile", async (req, res) => {
-    const username = currentUsername(req);
-    if (!username) return res.status(401).json({ error: "Nicht angemeldet" });
+    const username = requireUser(req, res);
+    if (!username) return;
     // Review-Nachbesserung: der schon gespeicherte Stand geht in die Validierung, damit ein
     // unveraendertes Altfeld (z. B. eine vor der Format-Pruefung gespeicherte PLZ) das Speichern
     // anderer Felder nicht blockiert -- siehe validateProfileBody().
-    const { rows: currentRows } = await pool.query(
-      "SELECT strasse, plz, ort, telefon FROM user_profiles WHERE authentik_username = $1",
-      [username]
-    );
-    const { error, values } = validateProfileBody(req.body, currentRows[0] || {});
+    const { rows: currentRows } = await pool.query(SELECT_OWN, [username]);
+    const { error, values } = validateProfileBody(req.body, currentRows[0] || {}, { self: username });
     if (error) return res.status(400).json({ error });
     await pool.query(
-      `INSERT INTO user_profiles (authentik_username, strasse, plz, ort, telefon, updated_at)
-       VALUES ($1, $2, $3, $4, $5, now())
+      `INSERT INTO user_profiles (authentik_username, strasse, plz, ort, telefon, mobil, signatur_freigabe, notfall_freigabe,
+                                  abwesend_von, abwesend_bis, vertreter, anzeige_name, email, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
        ON CONFLICT (authentik_username)
-       DO UPDATE SET strasse = $2, plz = $3, ort = $4, telefon = $5, updated_at = now()`,
-      [username, values.strasse, values.plz, values.ort, values.telefon]
+       DO UPDATE SET strasse = $2, plz = $3, ort = $4, telefon = $5, mobil = $6, signatur_freigabe = $7, notfall_freigabe = $8,
+                     abwesend_von = $9, abwesend_bis = $10, vertreter = $11, anzeige_name = $12, email = $13, updated_at = now()`,
+      [
+        username, values.strasse, values.plz, values.ort, values.telefon, values.mobil,
+        values.signaturFreigabe, values.notfallFreigabe, values.abwesendVon, values.abwesendBis, values.vertreter,
+        headerUtf8(req, "X-Authentik-Name"), headerUtf8(req, "X-Authentik-Email"),
+      ]
     );
     res.json({ ok: true });
   });
 
+  // --- Benachrichtigungen (settings) ----------------------------------------------------------
+  function settingsUnavailable(res, r) {
+    const text = r.reason === "nicht-verbunden"
+      ? "Die Einstellungen sind mit dieser Seite nicht verbunden — Benachrichtigungen bitte in den Einstellungen ändern."
+      : "Die Einstellungen sind gerade nicht erreichbar — bitte später erneut versuchen.";
+    return res.status(503).json({ error: text, reason: r.reason || "fehler" });
+  }
+
+  app.get("/api/notifications", async (req, res) => {
+    const username = requireUser(req, res);
+    if (!username) return;
+    const r = await settingsClient.notifications(username);
+    if (!r.ok) return r.status && r.status < 500 ? res.status(r.status).json(r.data || {}) : settingsUnavailable(res, r);
+    res.json({ ...r.data, email: headerUtf8(req, "X-Authentik-Email") });
+  });
+
+  // Eigener, ablehnender Schritt vor der Weitergabe: nur ein flaches Objekt aus Ereignisschlüsseln
+  // mit true/false/null — was genau erlaubt ist, prüft settings noch einmal (validatePrefChanges).
+  app.put("/api/notifications", async (req, res) => {
+    const username = requireUser(req, res);
+    if (!username) return;
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return res.status(400).json({ error: "Ungültige Anfrage." });
+    const entries = Object.entries(body);
+    if (!entries.length || entries.length > 60) return res.status(400).json({ error: "Ungültige Anfrage." });
+    for (const [k, v] of entries) {
+      if (!/^(inapp:)?[a-z_]+\.[a-z_.]+$/.test(k) || !(v === true || v === false || v === null)) return res.status(400).json({ error: "Ungültige Anfrage." });
+    }
+    const r = await settingsClient.setNotifications(username, body);
+    if (!r.ok) return r.status && r.status < 500 ? res.status(r.status).json(r.data || {}) : settingsUnavailable(res, r);
+    res.json(r.data);
+  });
+
+  // --- Sicherheit ----------------------------------------------------------------------------
+  // Letzte Anmeldung aus Authentik (über settings). MFA-Stand ist mit den Rechten des settings-
+  // Dienstkontos nicht lesbar — `mfa: null`, die Oberfläche zeigt dann nur die Links zu Authentik.
+  app.get("/api/security", async (req, res) => {
+    const username = requireUser(req, res);
+    if (!username) return;
+    const r = await settingsClient.security(username);
+    if (!r.ok || !r.data) return res.json({ available: false, lastLogin: null, mfa: null });
+    res.json({ available: true, lastLogin: r.data.lastLogin || null, active: r.data.active !== false, mfa: r.data.mfa ?? null });
+  });
+
+  // Auswahl für die Vertretung: aktive Kolleg:innen aus Authentik (über settings), ohne einen selbst.
+  app.get("/api/colleagues", async (req, res) => {
+    const username = requireUser(req, res);
+    if (!username) return;
+    const r = await settingsClient.users();
+    if (!r.ok || !r.data || !Array.isArray(r.data.users)) return res.json({ available: false, users: [] });
+    const users = r.data.users
+      .filter((u) => u && u.active && u.username && u.username !== username)
+      .map((u) => ({ username: u.username, name: u.name || u.username }))
+      .sort((a, b) => a.name.localeCompare(b.name, "de"));
+    res.json({ available: true, users });
+  });
+
   app.get("/api/vcard-qr", async (req, res) => {
-    const username = currentUsername(req);
-    if (!username) return res.status(401).json({ error: "Nicht angemeldet" });
+    const username = requireUser(req, res);
+    if (!username) return;
     const name = headerUtf8(req, "X-Authentik-Name");
     const email = headerUtf8(req, "X-Authentik-Email");
     if (!name) return res.status(400).json({ error: "Kein Name im Konto hinterlegt" });
-    const { rows } = await pool.query("SELECT telefon FROM user_profiles WHERE authentik_username = $1", [username]);
+    const { rows } = await pool.query("SELECT telefon, mobil FROM user_profiles WHERE authentik_username = $1", [username]);
     const phone = rows[0] ? rows[0].telefon : "";
-    const vcard = buildVcardQrContent({ name, phone, email });
+    const mobile = rows[0] ? rows[0].mobil || "" : "";
+    const vcard = buildVcardQrContent({ name, phone, mobile, email });
     const qr = await QRCode.toDataURL(vcard, { margin: 1, width: 200 });
-    res.json({ name, email, phone, qr, vcard });
+    res.json({ name, email, phone, mobile, qr, vcard });
   });
 
   // Central error handler (4-arg signature, registered last as Express requires). It never returns

@@ -109,14 +109,17 @@ const REPORTED_AFTER_MS = 15 * 60000;
 //     nach der Installation, ist das ein Patch-Verdacht → auffällig („offline"). Sonst (Strom,
 //     Leitung lange danach) „unbekannt": weder gesund noch auffällig, nicht im Nenner.
 //   - Wartung: im Fenster öffnet sich kein gewöhnlicher Alarm. Für ein Gerät, dessen
-//     Beobachtungszeit ein Wartungsfenster berührt, entfällt deshalb nur das Alarm-Kriterium;
-//     gescheitert/offline zählen weiter, und gesund bleibt es im Nenner.
+//     Beobachtungszeit ein Wartungsfenster berührt, entfällt deshalb das Alarm-Kriterium;
+//     gescheitert/offline zählen weiter. An die Stelle des Alarms tritt der Check-Zustand
+//     (check_signal: { failing, lastEvaluatedAt } — Checks der Schwere Fehler/kritisch über ihrer
+//     Schwelle, ohne lebenden Alarm von vorher). Ohne Messung nach der Installation: kein Urteil,
+//     nicht im Nenner (Nahtstellen R3, B6 — sonst verdünnten Wartungsfenster die Schwelle).
 const SITE_SUSPECT_MS = 4 * 3600000;
 
 function gateStats(rows, now = new Date(), { opts = GATE, since = null } = {}) {
   const from = now.getTime() - opts.windowHours * 3600000;
   const lift = since ? new Date(since).getTime() : -Infinity;
-  const out = { considered: 0, bad: 0, failed: 0, offline: 0, alerts: 0, unknown: 0, devices: [] };
+  const out = { considered: 0, bad: 0, failed: 0, offline: 0, alerts: 0, unknown: 0, maintenance: 0, devices: [] };
   for (const r of rows || []) {
     const at = r.at ? new Date(r.at).getTime() : null;
     if (at === null || at < from || at <= lift) continue;
@@ -134,8 +137,19 @@ function gateStats(rows, now = new Date(), { opts = GATE, since = null } = {}) {
     if (siteSince !== null && siteSince >= at && siteSince - at <= SITE_SUSPECT_MS && !reasons.includes("offline")) reasons.push("offline");
     const inMaintenance = (r.maintenance || []).some((w) => new Date(w.from).getTime() < now.getTime() && new Date(w.to).getTime() > at);
     if (!inMaintenance && (r.alert_times || []).some((t) => { const x = new Date(t).getTime(); return x > at && x <= at + opts.windowHours * 3600000; })) reasons.push("alerts");
+    // Nahtstellen R3, B6: im Wartungsfenster öffnet sich kein Alarm — statt des Alarms zählt der
+    // Check-Zustand (Fehlschläge über der Schwelle, patch-engine.js checkSignal). Ohne Messung nach
+    // der Installation gibt es kein Urteil: das Gerät zählt dann weder als gesund noch im Nenner.
+    let noVerdict = false;
+    if (inMaintenance) {
+      const sig = r.check_signal || null;
+      const measured = sig && sig.lastEvaluatedAt && new Date(sig.lastEvaluatedAt).getTime() > at;
+      if (measured && sig.failing > 0) reasons.push("alerts");
+      else if (!measured) noVerdict = true;
+    }
     if (!reasons.length) {
       if (guard && guard.hold) out.unknown++;
+      else if (noVerdict) { out.unknown++; out.maintenance++; }
       else out.considered++;
       continue;
     }
@@ -156,7 +170,11 @@ function gateText(stats) {
   if (stats.failed) parts.push(`${stats.failed} Installation${stats.failed === 1 ? "" : "en"} gescheitert`);
   if (stats.offline) parts.push(`${stats.offline} Gerät${stats.offline === 1 ? "" : "e"} danach offline`);
   if (stats.alerts) parts.push(`${stats.alerts} mit neuem Fehler-Alarm`);
-  const unknown = stats.unknown ? ` (${stats.unknown} ohne Urteil: Standort still)` : "";
+  const site = (stats.unknown || 0) - (stats.maintenance || 0);
+  const why = stats.maintenance
+    ? [site > 0 ? `${site} Standort still` : "", `${stats.maintenance} in Wartung ohne Messung`].filter(Boolean).join(", ")
+    : "Standort still";
+  const unknown = stats.unknown ? ` (${stats.unknown} ohne Urteil: ${why})` : "";
   return `${stats.bad} von ${stats.considered} Geräten auffällig nach der Installation: ${parts.join(", ")}${unknown}`;
 }
 

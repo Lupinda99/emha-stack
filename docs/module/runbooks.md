@@ -55,7 +55,10 @@ Alternativ startet „Durchlauf starten" in der Vorlagenliste den Neu-Dialog mit
   Liste der überfälligen Durchläufe, „Meine Durchläufe" (mir persönlich zugewiesen oder — ohne
   Person — einer meiner Gruppen), offene Durchläufe je Zuständigem (Gruppen als eigene Zeile
   „Gruppe …“).
-- **Durchläufe**: Filter nach Status, Kunde, Zuständigem, Vorlage, Freitext und „Überfällig";
+- **Durchläufe**: Filter nach Status (auch „Offen + In Arbeit“), Kunde, Zuständigem (auch „Nicht
+  zugewiesen“), Vorlage, Freitext und „Überfällig“, Sortierung; die Liste kommt seitenweise aus
+  SQL („Mehr laden“, „n von m Durchläufen“), mit Mehrfachauswahl für **Massenaktionen** und
+  **CSV-Export** (siehe „Tiefe-Runde runbooks-tiefe“);
   Tabelle mit Fortschrittsbalken inklusive Prozent und „n von m"; Detailansicht mit Schrittliste,
   Zuständigkeit und Fälligkeit änderbar, Notizen, Abbrechen / Wieder aufnehmen, Drucken, Karte
   **Verlauf** (unveränderliches Ereignisprotokoll, siehe „Revisionssicherer Nachweis“).
@@ -132,8 +135,9 @@ app-eigenen `INTERNAL_SECRET` — tickets kennt dieses Secret bereits, kein neue
 | Endpunkt | Zweck |
 |---|---|
 | `GET /api/internal/rules?category=<K>` | Welche Vorlage(n) zur Kategorie passen (Regeln oben). |
-| `POST /api/internal/runs` | Legt den Durchlauf für den Kunden des Tickets an (`{templateId, customerCentralId, ticket:{id,number,title,url}, requestedBy}`); setzt `runs.source = "ticket"`, `runs.ticket_id` (für die Rückfrage unten) und `runs.ticket_ref` auf die absolute Ticket-URL — die rendert im Durchlauf automatisch als Link (`ticket_ref` prüft schon `/^https?:\/\//`, keine eigene Oberflächen-Änderung nötig). 404 bei unbekanntem/inaktivem Kunden, 400 bei archivierter Vorlage. |
-| `GET /api/internal/tickets/:ticketId/runs` | Mit dem Ticket verknüpfte Durchläufe samt Fortschritt und Link — tickets zeigt sie in der Ticketakte, keine tickets-Migration nötig (die Verknüpfung steht in runbooks, `runs.ticket_id`). |
+| `POST /api/internal/runs` | Legt den Durchlauf für den Kunden des Tickets an (`{templateId, customerCentralId, ticket:{id,number,title,url,assignee?,dueAt?,device?:{key,name}}, requestedBy, ticketStatusOnComplete?}`; Zuständiger, Frist und Gerät kommen seit runbooks-tiefe aus dem Ticket, Ungültiges fällt still weg); setzt `runs.source = "ticket"`, `runs.ticket_id` (für die Rückfrage unten) und `runs.ticket_ref` auf die absolute Ticket-URL — die rendert im Durchlauf automatisch als Link (`ticket_ref` prüft schon `/^https?:\/\//`, keine eigene Oberflächen-Änderung nötig). 404 bei unbekanntem/inaktivem Kunden, 400 bei archivierter Vorlage. |
+| `GET /api/internal/tickets/:ticketId/runs` | Mit dem Ticket verknüpfte Durchläufe samt Fortschritt, Frist, Zuständigem, Abschluss-Option und Link — tickets zeigt sie in der Ticketakte, keine tickets-Migration nötig (die Verknüpfung steht in runbooks, `runs.ticket_id`). |
+| `GET /api/internal/exercise-templates`, `POST /api/internal/exercise-runs`, `GET /api/internal/runs/:id/summary` | Notfallübungen aus emergency (emergency-tiefe E6, `lib/exercise-api.js`): nur nicht archivierte Vorlagen mit „Übung“ im Namen, nur aktive Kunden; `runs.source = "emergency"`, `ticket_ref` = Link zur Übung, Fälligkeit aus dem Übungstermin; Stand mit Fortschritt in Prozent, nur mit passender Kundenkennung `?customer=<centralId>`. Auth `CUSTOMERS_INTERNAL_SECRET`, 404 statt 403. |
 
 ### Optionales Gerät am Durchlauf + Anbindung an doku (Ausbau-Runde 2026-09-24 "Rückverweise")
 
@@ -248,6 +252,92 @@ die App einmal aufgerufen haben.
   `withPurgeMarker` (`lib/db.js`) nur innerhalb der Purge-Transaktion. Ein Kunde im Papierkorb
   (`active = 0`) reicht nicht mehr.
 
+## Tiefe-Runde runbooks-tiefe (Audit A5/S3 R3, R4, R6, R7, R8)
+
+### Rückkanal Durchlauf → Ticket (R3)
+- **Start aus dem Ticket** übernimmt Zuständigen, Frist (Fälligkeit des Tickets, sonst
+  SLA-Lösungsfrist) und Gerät. In der Ticketakte gibt es beim Vorschlag „Runbook starten“ das
+  Häkchen **„Bei Abschluss Ticket auf ‚gelöst‘ setzen“** (Vorgabe aus). Am Durchlauf lässt sich die
+  Option jederzeit ändern (Kopfdaten „Bei Abschluss“: nicht ändern / gelöst / geschlossen,
+  `runs.ticket_status_on_complete`, im Verlauf protokolliert).
+- **Meldungen**: Beginn (offen → in Arbeit), Abschluss, erneutes Öffnen, Wiederaufnahme und Abbruch
+  (mit Begründung) schreiben einen **internen** Kommentar ins Ticket (Titel, Fortschritt „n von m“,
+  wer, Link auf den Nachweis). Beim Abschluss setzt tickets auf Wunsch den Status — nur vorwärts,
+  ein schon gelöstes/geschlossenes Ticket bleibt, wie es ist; „gelöst“ löst dieselben Folgen aus wie
+  von Hand (Melder-Mail „gelöst“).
+- **Zustellung** über die Outbox `ticket_outbox` (`lib/ticket-feedback.js`): der Eintrag entsteht in
+  derselben Transaktion wie der Statuswechsel, zugestellt wird direkt danach und jede Minute erneut
+  (Wartezeit 1, 2, 4 … Minuten, höchstens 6 h, nach 12 Versuchen „fehlgeschlagen“; 400/410 von
+  tickets beenden sofort). tickets erkennt Wiederholungen am `key` (idempotent). Die Detailansicht
+  zeigt unter „Rückmeldungen ans Ticket“ je Meldung ✓ zugestellt / … ausstehend / ! fehlgeschlagen.
+- Endpunkt in tickets: `POST /api/internal/tickets/:id/runbook-note`, eigenes Geheimnis
+  **`TICKETS_RUNBOOKS_SECRET`** (kennen nur tickets und runbooks; leer = Rückkanal aus, es entstehen
+  keine Outbox-Einträge). Ein schreibender Weg in tickets gehört nicht an
+  `CUSTOMERS_INTERNAL_SECRET`, das fast jede App kennt.
+- Die Ticketakte zeigt verknüpfte Durchläufe mit Zeichen + Wort, „! Überfällig“, Zuständigem und
+  Frist; der Verlauf nennt jede Meldung („Runbook „…“: abgeschlossen (3 von 3)“).
+
+### Formularfelder und Uploads je Schritt (R4)
+- Im Vorlagen-Editor je Schritt **„Felder & Logik“**: Felder vom Typ Text, Zahl, Ja/Nein, Auswahl,
+  Datum, Datei; je Feld „Pflichtfeld“. Der Schlüssel entsteht aus der Beschriftung und bleibt beim
+  Umbenennen stabil. Höchstens 12 Felder je Schritt, Auswahl mit 1–30 Optionen.
+- Im Durchlauf (Liste und Arbeitsmodus) werden die Felder ausgefüllt und sofort gespeichert
+  (`PATCH …/steps/:id { values: {schluessel: wert} }`, eigener Prüfschritt vor dem Speichern,
+  Protokoll „Formularwerte geändert“). **Pflichtfelder blockieren „Erledigt“** („Pflichtfelder fehlen:
+  …“); Überspringen bleibt mit Begründung möglich.
+- **Datei-Upload** (`POST /api/runs/:id/steps/:stepId/files?field=<schlüssel>`, Rumpf = Datei, Name
+  im Kopf `X-Filename`): Whitelist jpg/png/gif/webp/pdf/txt/log/csv/docx/xlsx/odt/ods, 10 MB,
+  **Magic-Bytes-Prüfung** (Muster `tickets/lib/attachments.js`), höchstens 10 Dateien je Feld.
+  Ablage `/data/files/<runId>/<uuid>` (Volume `runbooks_data`, also im Backup), Name nur in der
+  Datenbank; Download mit `nosniff`, Sandbox-CSP, nur Bilder/PDF inline. Entfernen nur, solange der
+  Schritt nicht abgehakt ist; Hochladen und Entfernen stehen mit Name und SHA-256 im Verlauf.
+- Werte und Dateien (Name + SHA-256) stehen im **gedruckten Nachweis** (Zusatzzeile je Schritt) und
+  im festgeschriebenen Abschlussstand (`run_completed`, geht in die Prüfsumme ein). Das Kundenportal
+  zeigt sie nicht (wie Notizen); entfallene Schritte fehlen dort ganz.
+- Löschen eines Durchlaufs und das endgültige Löschen eines Kunden entfernen die Dateien von der
+  Platte (`lib/files.js` `withFileCleanup`).
+
+### Liste skalieren, Massenaktionen, CSV (R6)
+- `GET /api/runs` filtert, sortiert (`sort=status|due|created|completed|customer|title`, `dir`) und
+  blättert in SQL (`limit` Vorgabe 50, höchstens 200, `offset`); Antwort `{runs, total, limit,
+  offset, hasMore}`. Fortschritt wird nur für die Zeilen der Seite berechnet. Indizes
+  `runs(status, due_at)`, `runs(customer_id)`, `runs(template_id)` (Migration 10).
+- Die Übersicht rechnet Kennzahlen per `GROUP BY` und zeigt höchstens 50 Zeilen je Liste („Alle n
+  anzeigen“).
+- **Massenaktionen** (`POST /api/runs/bulk`, Recht „Durchläufe starten und abarbeiten“): Zuständig
+  setzen/entfernen, Frist setzen/entfernen, **Abbrechen mit Begründung** (mind. 5 Zeichen, steht im
+  Verlauf und geht über den Rückkanal ins verknüpfte Ticket). Abgeschlossene Durchläufe ändert nur,
+  wer „Abgeschlossene Durchläufe wieder öffnen oder ändern“ hat; die übrigen werden einzeln mit
+  Grund gemeldet. Je Durchlauf eine eigene Transaktion und ein eigener Protokolleintrag.
+- **CSV-Export** (`GET /api/runs/export.csv`, dieselben Filter, höchstens 5000 Zeilen): Semikolon,
+  UTF-8 mit BOM (Excel), **Formelschutz** (Zellen, die mit = + - @ Tab/CR beginnen, bekommen ein
+  Hochkomma). Spalten: ID, Titel, Kunde, Kundennummer, Vorlage, Version, Status, Überfällig,
+  Zuständig, Fällig, Angelegt, Begonnen, Abgeschlossen, Fortschritt, Geschätzte Minuten, Quelle,
+  Ticket, Gerät.
+
+### Erinnerungen (R7)
+- „Heute“/Glocke: `GET /api/internal/attention` meldet zusätzlich jeden Durchlauf, der in den
+  nächsten 24 Stunden fällig wird (`info`, mit `dueAt`; Wartung weiterhin mit 7 Tagen Vorlauf,
+  überfällige wie bisher).
+- Mail/Posteingang über das Ereignis **`runbooks.run_due`** (Katalog `settings/lib/events.js`,
+  **Vorgabe aus** für Mail und Posteingang): je Durchlauf und Frist höchstens eine Erinnerung
+  „fällig am …“ (24 h vorher) und eine „überfällig“ (Tabelle `run_reminders`); wird die Frist
+  verschoben, erinnert die neue Frist erneut. Empfänger: zuständige Person, sonst Gruppe, sonst
+  `tool-runbooks`. Läuft im 15-Minuten-Takt des Zeitplan-Jobs, nur mit `SETTINGS_INTERNAL_SECRET`.
+  Beim ersten Einschalten des Ereignisses gibt es für schon überfällige Durchläufe keine
+  nachträgliche Mail (der Termin gilt als bedient).
+
+### Bedingungen und Gruppe je Schritt (R8)
+- **Bedingung**: „nur zeigen, wenn in Schritt n das Feld X den Wert Y hat“ (nur frühere Schritte,
+  keine Datei-Felder; Ja/Nein als „ja“/„nein“). Ein Schritt, dessen Bedingung nicht erfüllt ist —
+  oder dessen Bezugsschritt selbst entfällt —, erscheint als „– entfällt“, lässt sich nicht abhaken
+  und zählt weder im Fortschritt noch für den Abschluss. Im Editor zeigt die Bedingung auf den
+  Schritt, nicht auf die Nummer: Verschieben passt sie an, Entfernen des Bezugsschritts löscht sie.
+- **Gruppe je Schritt**: „nur diese Gruppe darf den Schritt bearbeiten“ (Authentik-Gruppenname,
+  Administratoren immer). Andere sehen den Schritt mit „Nur Gruppe: …“, können ihn aber weder
+  abhaken, überspringen noch ausfüllen (Server antwortet 403).
+- Abhängigkeiten „Schritt B erst nach A“ (ohne Feldbedingung) gibt es weiterhin nicht.
+
 ## Öffentliche Pfade
 
 Keine. Jeder Pfad (auch `/api/*`) liegt hinter der Authentik-Anmeldung und dem internen Geheimnis.
@@ -268,6 +358,8 @@ Container-Netz erreichbar.
 | `CUSTOMERS_INTERNAL_SECRET` | optional | Geheimnis für den Kundenstamm (`X-Internal-Auth` dort). Fehlt es, ist der Sync aus: Kunden anlegen/umbenennen/löschen antwortet `503`, die lokale Liste bleibt lesbar, Tests brauchen keinen Kundenstamm. Dasselbe Secret gilt für die drei internen Endpunkte, die tickets abfragt (siehe „Anbindung an tickets“). |
 | `SETTINGS_INTERNAL_SECRET` | optional | Geheimnis für den zentralen Mail-Konnektor (`settings`, `lib/stack-mail.js`). Fehlt es, bleibt die Benachrichtigung bei automatisch gestarteten Durchläufen still — der Zeitplan-Job legt den Durchlauf trotzdem an. |
 | `SETTINGS_URL` | optional | Basis-URL von `settings`, Vorgabe `http://settings:3000`. |
+| `TICKETS_RUNBOOKS_SECRET` | optional | Rückkanal Durchlauf → Ticket (R3). Muss in tickets denselben Wert haben. Leer = aus. |
+| `TICKETS_URL` | optional | Basis-URL von tickets für den Rückkanal, Vorgabe `http://tickets:3000`. |
 
 Kein eigener E-Mail-Versand — Benachrichtigungen laufen über den zentralen Konnektor (`settings`).
 
@@ -315,9 +407,14 @@ ist, bekommen ihn als `assignee_group`; offene Zeitplan-Durchläufe ohne Frist b
 Unix-Millisekunden. Löscht man einen Zeitplan, bleiben die von ihm gestarteten Durchläufe erhalten
 (`runs.schedule_id` fällt per `ON DELETE SET NULL` weg, nur `schedule_customers`/`schedule_runs`
 fallen per `CASCADE`).
+Migration 10 (runbooks-tiefe, rein additiv): `runs.ticket_status_on_complete`,
+`run_steps.fields_json`/`values_json`/`condition_json`/`role_group`, Tabellen `run_files`
+(Nachweis-Dateien, Ablage `/data/files`), `ticket_outbox` (Rückkanal), `run_reminders`
+(Erinnerungen) — alle hängen per `ON DELETE CASCADE` am Durchlauf — und drei Indizes für die Liste.
 
 Backup: das Volume sichern (WAL-Datei `runbooks.sqlite-wal` gehört dazu, oder vorher
-`PRAGMA wal_checkpoint`). Keine Geheimnisse in der Datenbank.
+`PRAGMA wal_checkpoint`; seit runbooks-tiefe auch `/data/files` mit den hochgeladenen Nachweisen).
+Keine Geheimnisse in der Datenbank.
 
 ## Demo-Daten
 
@@ -356,22 +453,28 @@ Endpunkte für tickets samt Secret-Gate, der Zeitplan-Job selbst: legt je aktive
 einen Durchlauf an, lässt Papierkorb-Kunden aus, ein zweiter Lauf für dieselbe Fälligkeit legt
 nichts doppelt an, eine archivierte Vorlage wird übersprungen und der Zeitplan trotzdem
 weitergeschaltet, Regressionstest „monatlich am 31.“ übersteht mehrere Läufe ohne den Zieltag zu
-verlieren). Lokal unter Windows mit Node 24 fehlt ein Prebuild für `better-sqlite3`; dann mit
+verlieren), `test/tiefe-lib.test.js` (Felder/Bedingungen/Werte, Upload-Prüfung, SQL-Liste,
+CSV-Formelschutz, Massenaktion-Prüfung, Rückkanal-Texte, Migration 10 auf einem v9-Bestand) und
+`test/tiefe-api.test.js` (Felder + Pflicht blockiert „Erledigt“, Bedingung blendet ein/aus, Gruppe
+je Schritt, Upload mit falschen Magic Bytes/Download/Entfernen, Werte im Abschlussstand, Seiten +
+Sortierung, CSV, Massenaktionen, Rückkanal mit Attrappe von tickets inkl. Wiederholung und 410,
+Erinnerungen und „Heute“). Lokal unter Windows mit Node 24 fehlt ein Prebuild für `better-sqlite3`; dann mit
 Node 20/22 ausführen (`node --test "test/*.test.js"`).
 
 ## Grenzen / nicht enthalten
 
 - Zeitplan-Job prüft alle 15 Minuten, nicht minütlich — eine Fälligkeit kann sich also um bis zu
   15 Minuten verzögern (unkritisch, da Zeitpläne ohnehin nur auf den Kalendertag genau sind).
-- Keine Abhängigkeiten zwischen Schritten (Schritt B erst nach A) und keine Unteraufgaben.
-- Keine echten Datei-Anhänge an Schritten (kein Upload) — nur ein Nachweis-Link (`proof_url`) plus
-  Notiz; Seriennummern o. Ä. ohne eigenen Link gehören weiter in die Notiz.
-- Keine PDF-Erzeugung auf dem Server; der Nachweis entsteht über den Browser-Druck.
+- Keine Abhängigkeiten zwischen Schritten (Schritt B erst nach A) und keine Unteraufgaben —
+  nur Bedingungen auf Feldwerte früherer Schritte (R8).
+- Datei-Uploads nur über Formularfelder vom Typ „Datei“ (kein freier Anhang am Schritt); kein
+  Virenscan (ClamAV ist stackweit noch offen), die Magic-Bytes-Prüfung sperrt nur falsche Formate.
+- Keine PDF-Erzeugung für den internen Nachweis auf dem Server; er entsteht über den Browser-Druck.
+  Der Rückkanal hängt deshalb auch kein PDF ans Ticket, sondern den Link auf den Nachweis.
 - Keine Rechte je Kunde: wer runbooks öffnen darf, sieht alle Durchläufe (Rechte je Aktion siehe
   „Für wen“). Änderungen sind seit R2 lückenlos protokolliert.
-- Durchläufe aus Tickets übernehmen noch keinen Zuständigen, keine Frist und kein Gerät aus dem
-  Ticket, und es gibt noch keine Rückmeldung ins Ticket (eigenes Folgepaket R3).
-- Listen und Übersicht laden alle Durchläufe und filtern im Speicher (keine Seitenweise-Abfrage).
+- Kein Zeitbuchungs-Vorschlag aus den geschätzten Minuten ins Ticket (Audit R3, optional).
+- Zeitpläne und fällige Durchläufe erscheinen noch nicht im Wartungskalender von tickets (R7-Rest).
 - Vorlagen werden nicht gelöscht, nur archiviert (die Versionshistorie bleibt erhalten).
 - `GET /api/assistant/profile` liefert Titel/Beispiele („Runbook-Assistent") für das gemeinsame
   Assistent-Widget; eigene, ausführende Assistant-Aktionen (`POST /api/assistant/interpret`) gibt

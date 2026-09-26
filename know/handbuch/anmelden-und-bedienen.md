@@ -28,8 +28,8 @@ gegen Passwort-Raten.
 
 Oben rechts, der Kreis mit deinem Anfangsbuchstaben. Das Menü ist in jeder App gleich:
 
-- **Profil bearbeiten**: Adresse, Telefonnummern und deine Visitenkarte mit QR-Code
-  ([Mein Profil](app:profile)).
+- **Profil bearbeiten**: dein Konto — Kontakt, Benachrichtigungen, Sicherheit, Abwesenheit und
+  Visitenkarte mit QR-Code ([Mein Profil](app:profile)).
 - **Einstellungen**: dort legst du unter „Mein Konto“ fest, bei welchen Ereignissen du eine
   E-Mail bekommst und welche in der Glocke landen, und siehst unter „Meine Rechte“, was du darfst.
 - **Passwort ändern**

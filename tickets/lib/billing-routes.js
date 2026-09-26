@@ -17,6 +17,7 @@ const CT = require("./contracts");
 const VIS = require("./visibility");
 const billingPdf = require("./billing-pdf");
 const F = require("./billing-formats");
+const PRICING = require("./pricing");
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -204,6 +205,14 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
       if (cfg.value) {
         const d = F.datevDebtor({ number: local ? local.number : null, billing: customerBilling }, cfg.value);
         if (d.error) return res.status(409).json({ error: d.error });
+        // Nahtstellen R3 (S2-Audit Bug 2): Reverse Charge/Drittland braucht ein eigenes Erlöskonto,
+        // alte Vorlagen haben keins. Ohne diese Prüfung ließe sich der Lauf mit der Vorlage im
+        // unveränderlichen Snapshot festschreiben, aber nie exportieren. Der Steuerfall wie in
+        // B.finalize (ohne EU-USt-ID blockiert der Entwurf ohnehin).
+        let treatment = PRICING.vatTreatmentOf(customerBilling);
+        if (treatment === "eu_reverse_charge" && !PRICING.isEuForeignVatId(customerBilling && customerBilling.vatId)) treatment = "inland";
+        const problem = F.datevAccountProblem(cfg.value, treatment);
+        if (problem) return res.status(409).json({ error: problem });
       }
     }
     try {
@@ -323,7 +332,13 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
       if (out) file = out;
     }
     if (!file) return res.status(400).json({ error: "Unbekanntes Format" });
-    db.prepare("UPDATE billing_runs SET exported_at = ?, exported_by = ?, last_export_format = ? WHERE id = ?").run(Date.now(), u.username || null, format, run.id);
+    const at = Date.now();
+    db.prepare("UPDATE billing_runs SET exported_at = ?, exported_by = ?, last_export_format = ? WHERE id = ?").run(at, u.username || null, format, run.id);
+    // Nur CSV/DATEV gehen in die Buchhaltung — ein PDF zum Nachsehen darf die Warnung vor einem
+    // zweiten Import nicht löschen (Nahtstellen R3, S2-Audit Bug 1).
+    if (format === "csv" || format === "datev") {
+      db.prepare("UPDATE billing_runs SET accounting_exported_at = ?, accounting_exported_by = ? WHERE id = ?").run(at, u.username || null, run.id);
+    }
     sendAsAttachment(res, file.name, file.type);
     res.send(file.body);
   });

@@ -136,6 +136,11 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
 Jeder Schritt steht im Änderungsverlauf der Dokumentation. Die Seite erreichst du auch direkt:
 Dokumentation → Verwaltung → **Ausscheiden (Offboarding)**.
 
+Jobs mit Zeitplan, deren Besitzer in Authentik **deaktiviert** ist, schaltet die Dokumentation
+stündlich selbst aus (Protokoll „Offboarding-Abgleich“, Grund in der Jobliste). Übergib sie im
+Offboarding einem aktiven Techniker — nur einschalten reicht nicht, beim nächsten Abgleich gehen
+sie sonst wieder aus.
+
 Der letzte Administrator und das eigene Konto lassen sich nicht deaktivieren.
 
 # Protokoll

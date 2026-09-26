@@ -219,6 +219,10 @@ async function renderRmmIncident(id) {
         </div>
       </section>` : ""}
     </div>
+    <section class="card" data-fold="vorfall-meldepflichten" style="margin-top:var(--space-4);">
+      <h2>Meldepflichten und Fristen</h2>
+      <div id="inc-duties-body"><p class="muted" style="margin:0;" role="status">Lädt Fristen aus dem Notfallhandbuch …</p></div>
+    </section>
     <section class="card" data-fold="vorfall-zeitleiste" style="margin-top:var(--space-4);">
       <h2>Zeitleiste</h2>
       <p class="muted" style="margin:0 0 var(--space-3);">Schritte des Vorfalls, dazu Alarme, Befehle und Updates des Geräts ab 24 Stunden vor dem Öffnen. Neueste zuerst.</p>
@@ -270,10 +274,165 @@ async function renderRmmIncident(id) {
     if (!(await post("automation", { paused: e.target.checked }))) e.target.checked = !e.target.checked;
   });
   view.querySelectorAll("[data-evidence]").forEach((b) => b.addEventListener("click", () => openIncidentEvidence(inc.id, b.dataset.evidence)));
+  mountIncidentDuties(document.getElementById("inc-duties-body"), inc.id);
   // Solange Befehle unterwegs sind, alle 15 Sekunden nachsehen.
   if (open && data.timeline.some((t) => t.source === "incident" && ["queued", "delivered", "running"].includes(t.status))) {
     incRefreshTimer = setTimeout(reload, 15000);
   }
+}
+
+// --- Meldepflichten und Fristen (emergency-tiefe E4) ------------------------------------------------
+// Fristen-Uhr und Meldeprotokoll kommen aus dem Notfallhandbuch (emergency): Einstufung des Kunden
+// (NIS2, Aufsicht, Versicherung) und Meldepflicht-Matrix liegen dort. Start der Fristen ist die
+// Kenntnisnahme (Vorgabe: Öffnen des Vorfalls), änderbar. Status immer mit Zeichen und Wort.
+const DUTY_STATE = {
+  ueberfaellig: ["danger", "überfällig"],
+  unverzueglich: ["danger", "unverzüglich"],
+  offen: ["warn", "offen"],
+  pruefen: ["info", "prüfen"],
+  gemeldet: ["ok", "gemeldet"],
+  nicht_erforderlich: ["info", "nicht erforderlich"],
+  entfaellt: ["info", "entfällt"],
+  optional: ["info", "optional"],
+};
+
+function dutyStateHtml(r) {
+  const [kind, word] = DUTY_STATE[r.state] || ["info", r.state];
+  let extra = "";
+  if (r.state === "offen" || r.state === "ueberfaellig") extra = `${r.remainingText.replace(/^überfällig /, "")} (Frist ${wlDateTime(r.dueAt)})`;
+  else if (r.state === "gemeldet" && r.last) extra = `${wlDateTime(r.last.reportedAt)}${r.last.reference ? `, Az. ${r.last.reference}` : ""}`;
+  return `${rmmStatusBadge(kind, word)}${extra ? ` <span style="font-size:var(--fs-sm);">${escapeHtml(extra)}</span>` : ""}${r.check ? `<div class="muted" style="font-size:var(--fs-xs);"><span aria-hidden="true">?</span> ${escapeHtml(r.checkReason)}</div>` : ""}`;
+}
+
+async function mountIncidentDuties(container, incidentId) {
+  if (!container) return;
+  let data;
+  try {
+    data = await api(`/api/rmm/incidents/${incidentId}/duties`);
+  } catch (err) {
+    if (!container.isConnected) return;
+    container.innerHTML = rmmErrorHtml(err.message || "Das Notfallhandbuch ist gerade nicht erreichbar — Fristen bitte dort prüfen.", true);
+    container.querySelector("[data-tool-retry]")?.addEventListener("click", () => mountIncidentDuties(container, incidentId));
+    return;
+  }
+  if (!container.isConnected) return;
+  renderIncidentDuties(container, incidentId, data);
+}
+
+function renderIncidentDuties(container, incidentId, data) {
+  if (!data.available) {
+    container.innerHTML = `<p class="muted" style="margin:0;"><span aria-hidden="true">–</span> Keine Fristen-Uhr: ${escapeHtml(data.reason || "Notfallhandbuch nicht verfügbar.")}</p>`;
+    return;
+  }
+  const inc = data.incident;
+  const p = data.profile || {};
+  const may = !!data.may;
+  const labels = data.labels || { personalData: {}, significant: {} };
+  const options = (map, sel) => Object.entries(map).map(([k, v]) => `<option value="${escapeHtml(k)}" ${k === sel ? "selected" : ""}>${escapeHtml(v)}</option>`).join("");
+  const rows = data.clock.rows;
+  container.innerHTML = `
+    <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm);"><span aria-hidden="true">i</span> ${escapeHtml(data.disclaimer || "")}</p>
+    <dl class="def-list">
+      <dt>Kenntnisnahme</dt>
+      <dd>${escapeHtml(wlDateTime(inc.awareAt))}${inc.awareSetBy ? ` <span class="muted">(${escapeHtml(inc.awareSetBy)})</span>` : ""}
+        ${may ? ` <button type="button" class="btn btn-ghost btn-sm" data-duty="aware">Ändern …</button>` : ""}</dd>
+      <dt>Einstufung</dt>
+      <dd>NIS2: ${escapeHtml(p.nis2Label || "noch nicht eingestuft")}${p.kritis ? " · KRITIS" : ""}
+        ${p.dpaName ? `<br>Datenschutz-Aufsicht: ${p.dpaUrl ? `<a href="${escapeHtml(p.dpaUrl)}" target="_blank" rel="noopener">${escapeHtml(p.dpaName)}</a>` : escapeHtml(p.dpaName)}` : ""}
+        ${p.insurer ? `<br>Cyberversicherung: ${escapeHtml(p.insurer)}${p.insurancePolicy ? `, Police ${escapeHtml(p.insurancePolicy)}` : ""}${p.insuranceHotline ? `, Hotline <a href="tel:${escapeHtml(p.insuranceHotline.replace(/[^\d+]/g, ""))}">${escapeHtml(p.insuranceHotline)}</a>` : ""}` : ""}
+        ${data.handbookUrl ? `<br><a href="${escapeHtml(data.handbookUrl)}" target="_blank" rel="noopener">Einstufung und Meldepflichten im Notfallhandbuch</a>` : ""}</dd>
+    </dl>
+    <div class="cluster" style="margin:var(--space-3) 0; align-items:flex-end;">
+      <div class="field" style="margin:0;"><label for="duty-pd">Personenbezogene Daten betroffen?</label>
+        <select id="duty-pd" ${may ? "" : "disabled"}>${options(labels.personalData, inc.personalData)}</select></div>
+      <div class="field" style="margin:0;"><label for="duty-sig">Erheblicher Sicherheitsvorfall (NIS2)?</label>
+        <select id="duty-sig" ${may ? "" : "disabled"}>${options(labels.significant, inc.significant)}</select></div>
+    </div>
+    ${rows.length ? `<div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Meldepflichten mit Fristen</caption>
+      <thead><tr><th scope="col">Meldung</th><th scope="col">An</th><th scope="col">Frist</th><th scope="col">Stand</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td data-label="Meldung"><strong>${escapeHtml(r.label)}</strong><div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(r.legalBasis)}</div></td>
+        <td data-label="An">${escapeHtml(r.recipient)}${r.channel ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(r.channel)}</div>` : ""}</td>
+        <td data-label="Frist">${escapeHtml(r.deadlineText)}</td>
+        <td data-label="Stand">${dutyStateHtml(r)}</td>
+        <td>${may && r.state !== "gemeldet" && r.state !== "entfaellt" ? `<button type="button" class="btn btn-secondary btn-sm" data-duty-log="${escapeHtml(r.key)}">Protokollieren …</button>` : ""}</td>
+      </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Für diesen Kunden sind keine Meldepflichten hinterlegt.</p>`}
+    <h3 style="margin:var(--space-4) 0 var(--space-2); font-size:var(--fs-md);">Meldeprotokoll</h3>
+    ${data.log.length ? `<div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Meldeprotokoll</caption>
+      <thead><tr><th scope="col">Gemeldet am</th><th scope="col">Meldung</th><th scope="col">An / Begründung</th><th scope="col">Referenz</th><th scope="col">Wer</th></tr></thead>
+      <tbody>${data.log.map((l) => `<tr>
+        <td data-label="Gemeldet am">${escapeHtml(wlDateTime(l.reportedAt))}</td>
+        <td data-label="Meldung">${escapeHtml(l.dutyLabel)} ${rmmStatusBadge(l.outcome === "gemeldet" ? "ok" : "info", l.outcomeLabel)}</td>
+        <td data-label="An / Begründung">${escapeHtml(l.outcome === "gemeldet" ? [l.recipient, l.channel].filter(Boolean).join(" · ") : l.note)}</td>
+        <td data-label="Referenz">${escapeHtml(l.reference || "—")}</td>
+        <td data-label="Wer">${escapeHtml(l.reportedBy || l.createdBy)}${l.createdBy && l.createdBy !== l.reportedBy ? ` <span class="muted">(erfasst: ${escapeHtml(l.createdBy)})</span>` : ""}</td>
+      </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch keine Meldung protokolliert.</p>`}`;
+
+  const save = async (body) => {
+    try {
+      const next = await api(`/api/rmm/incidents/${incidentId}/duties`, { method: "PUT", body: JSON.stringify(body) });
+      renderIncidentDuties(container, incidentId, next);
+      return true;
+    } catch (err) {
+      stackDialog.error(err.message);
+      return false;
+    }
+  };
+  const pd = container.querySelector("#duty-pd");
+  const sig = container.querySelector("#duty-sig");
+  pd?.addEventListener("change", async () => { if (!(await save({ personalData: pd.value }))) pd.value = inc.personalData; });
+  sig?.addEventListener("change", async () => { if (!(await save({ significant: sig.value }))) sig.value = inc.significant; });
+  container.querySelector('[data-duty="aware"]')?.addEventListener("click", async () => {
+    const answer = await rmmDialog(`
+      <h2>Kenntnisnahme ändern</h2>
+      <form id="duty-aware" class="stack">
+        <div class="field"><label for="duty-aware-at">Wann wurde der Vorfall bekannt?</label>
+          <input type="datetime-local" id="duty-aware-at" required value="${escapeHtml(wlLocalInput(new Date(inc.awareAt)))}"></div>
+        <p class="muted" style="margin:0;">Alle Meldefristen (24 h, 72 h, Versicherung) rechnen ab diesem Zeitpunkt. Im Zweifel den früheren Zeitpunkt nehmen.</p>
+        <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      </form>`, "duty-aware", (form) => {
+      const v = form.querySelector("#duty-aware-at").value;
+      return v ? { awareAt: new Date(v).toISOString() } : undefined;
+    });
+    if (answer) await save(answer);
+  });
+  container.querySelectorAll("[data-duty-log]").forEach((b) => b.addEventListener("click", async () => {
+    const r = rows.find((x) => x.key === b.dataset.dutyLog);
+    const answer = await rmmDialog(`
+      <h2>${escapeHtml(r.label)}</h2>
+      <form id="duty-log" class="stack">
+        <div class="field"><label for="duty-log-outcome">Ergebnis</label>
+          <select id="duty-log-outcome"><option value="gemeldet">gemeldet</option><option value="nicht_erforderlich">nicht erforderlich (mit Begründung)</option></select></div>
+        <div class="field"><label for="duty-log-recipient">Gemeldet an</label><input id="duty-log-recipient" maxlength="300" value="${escapeHtml(r.recipient)}"></div>
+        <div class="field"><label for="duty-log-channel">Meldeweg</label><input id="duty-log-channel" maxlength="200" value="${escapeHtml(r.channel)}"></div>
+        <div class="field"><label for="duty-log-ref">Aktenzeichen / Referenz</label><input id="duty-log-ref" maxlength="200" placeholder="z. B. Vorgangsnummer der Behörde"></div>
+        <div class="field"><label for="duty-log-at">Gemeldet am</label><input type="datetime-local" id="duty-log-at" required value="${escapeHtml(wlLocalInput(new Date()))}"></div>
+        <div class="field"><label for="duty-log-by">Gemeldet von</label><input id="duty-log-by" maxlength="120" placeholder="leer = ich; z. B. Geschäftsführung des Kunden"></div>
+        <div class="field"><label for="duty-log-note">Bemerkung / Begründung</label><textarea id="duty-log-note" rows="2" maxlength="2000"></textarea></div>
+        <p class="field-error" id="duty-log-error" role="alert"></p>
+        <div class="cluster"><button type="submit" class="btn btn-primary">Protokollieren</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      </form>`, "duty-log", async (form) => {
+      const body = {
+        dutyKey: r.key,
+        outcome: form.querySelector("#duty-log-outcome").value,
+        recipient: form.querySelector("#duty-log-recipient").value,
+        channel: form.querySelector("#duty-log-channel").value,
+        reference: form.querySelector("#duty-log-ref").value,
+        reportedAt: form.querySelector("#duty-log-at").value ? new Date(form.querySelector("#duty-log-at").value).toISOString() : "",
+        reportedBy: form.querySelector("#duty-log-by").value,
+        note: form.querySelector("#duty-log-note").value,
+      };
+      try {
+        return await api(`/api/rmm/incidents/${incidentId}/duties/notifications`, { method: "POST", body: JSON.stringify(body) });
+      } catch (err) {
+        form.querySelector("#duty-log-error").textContent = err.message;
+        return undefined; // Dialog bleibt offen
+      }
+    });
+    if (answer) renderIncidentDuties(container, incidentId, answer);
+  }));
 }
 
 async function openIncidentEvidence(incidentId, eventId) {

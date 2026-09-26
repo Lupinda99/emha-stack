@@ -165,6 +165,13 @@ function schedulePurge(db, { intervalMs = DAY_MS, log = console, extra = null, p
     } catch (err) {
       log.error("customers: erneuter Portal-Purge fehlgeschlagen:", err);
     }
+    // Nahtstellen R3 (S2-Audit Bug 3): Debitor-Konflikte auch im täglichen Lauf, nicht nur beim
+    // Start — Befund „debitor-konflikt" auf- bzw. zumachen, UNIQUE-Index nachziehen, sobald es geht.
+    try {
+      require("./db").ensureDebtorUniqueIndex(db);
+    } catch (err) {
+      log.error("customers: Debitor-Abgleich fehlgeschlagen:", err);
+    }
     // Re-Audit R2, R-T3: Anonymisierungen, die der Service Desk noch nicht bestätigt hat.
     ticketScrub.retry(db, { log }).catch((err) => log.error("customers: Anonymisierung im Service Desk fehlgeschlagen:", err));
     if (typeof extra === "function") {

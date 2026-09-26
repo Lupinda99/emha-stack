@@ -11,7 +11,10 @@
 //                      Mail-Antworten mit seiner Adresse als Verfasser → „Ehemaliger Kontakt";
 //                      bei der internen Notiz „Zufriedenheit aus dem Kundenportal" auch die Zeile
 //                      mit dem Freitext-Kommentar.
-//   mail_messages      from_email der Person → NULL (Review R2, M2)
+//   mail_messages      from_email der Person → NULL (Review R2, M2); Name/Adresse im Betreff
+//                      (betroffene Tickets und Mails der Person) → „Ehemaliger Kontakt" (Nahtstellen R3)
+//   customers          lokaler Kundenspiegel: war sie Ansprechpartner, contact_name → „Ehemaliger
+//                      Kontakt", contact_email → NULL (Nahtstellen R3)
 //   ticket_protocols   signer_name → „Ehemaliger Kontakt"; Unterschrift und Zeitpunkt bleiben (M2)
 //   ticket_ratings     comment → leer, contact_central_id → NULL (die Note bleibt für die Statistik)
 //   ticket_events      contactName/author/name/reporterName/reporterEmail in den Payloads der
@@ -83,12 +86,52 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
 
     // 2b) Mail-Protokoll (Review R2, M2): Absenderadresse der Person, auf jedem Ticket.
     let mailsScrubbed = 0;
+    const fromPerson = [];
     const upMail = db.prepare("UPDATE mail_messages SET from_email = NULL WHERE id = ?");
     for (const m of db.prepare("SELECT id, from_email FROM mail_messages WHERE from_email IS NOT NULL AND from_email != ''").all()) {
       const addr = String(m.from_email).trim().toLowerCase();
       const bare = (addr.match(/<([^>]+)>/) || [null, addr])[1].trim();
-      if (mails.has(bare) || (hash && emailHash(bare) === hash)) { upMail.run(m.id); mailsScrubbed += 1; }
+      if (mails.has(bare) || (hash && emailHash(bare) === hash)) { upMail.run(m.id); mailsScrubbed += 1; fromPerson.push(m.id); }
     }
+    // 2b') Betreffzeilen im Mail-Protokoll (Nahtstellen R3, S2-Audit Bug 5): „Re: Drucker — Petra
+    //      Muster" nennt die Person. Name und Adresse werden im Betreff ersetzt, auf den betroffenen
+    //      Tickets und bei Mails von ihrer Adresse. Nur Namen ab 3 Zeichen (sonst träfe „Al" jedes Wort).
+    let subjects = 0;
+    const subjectNames = [...names].map((n) => String(n).trim()).filter((n) => n.length >= 3 && n !== ANONYMIZED);
+    if (subjectNames.length || mails.size) {
+      const escapeRe = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const patterns = [...subjectNames, ...mails].sort((a, b) => b.length - a.length).map(escapeRe);
+      const re = new RegExp(patterns.join("|"), "gi");
+      const upSubject = db.prepare("UPDATE mail_messages SET subject = ? WHERE id = ?");
+      const ids = new Set(fromPerson);
+      if (ticketIds.size) {
+        const place = [...ticketIds].map(() => "?").join(",");
+        for (const r of db.prepare(`SELECT id FROM mail_messages WHERE ticket_id IN (${place})`).all(...ticketIds)) ids.add(r.id);
+      }
+      const getSubject = db.prepare("SELECT id, subject FROM mail_messages WHERE id = ? AND subject IS NOT NULL AND subject != ''");
+      for (const id of ids) {
+        const m = getSubject.get(id);
+        if (!m) continue;
+        const next = String(m.subject).replace(re, ANONYMIZED);
+        if (next !== m.subject) { upSubject.run(next, m.id); subjects += 1; }
+      }
+    }
+
+    // 2b'') Lokaler Kundenspiegel (tickets.customers.contact_name/contact_email): war die Person
+    //      dort als Ansprechpartner eingetragen, verschwindet sie auch hier. Der Kundenabgleich
+    //      schreibt später den neuen Ansprechpartner, falls es einen gibt.
+    let mirror = 0;
+    const lowerNamesMirror = new Set([...names].map((n) => String(n).trim().toLowerCase()));
+    const upMirror = db.prepare("UPDATE customers SET contact_name = ?, contact_email = ? WHERE id = ?");
+    for (const cu of db.prepare("SELECT id, contact_name, contact_email FROM customers WHERE contact_email IS NOT NULL OR contact_name IS NOT NULL").all()) {
+      const mail = String(cu.contact_email || "").trim().toLowerCase();
+      const byMailMatch = mail && (mails.has(mail) || (hash && emailHash(mail) === hash));
+      const byName = cu.contact_name && lowerNamesMirror.has(String(cu.contact_name).trim().toLowerCase()) && (!mail || byMailMatch);
+      if (!byMailMatch && !byName) continue;
+      upMirror.run(cu.contact_name ? ANONYMIZED : null, null, cu.id);
+      mirror += 1;
+    }
+
     // 2c) Einsatzprotokolle: der Name des Unterzeichners wird ersetzt; Unterschrift und Zeitpunkt
     //     bleiben als Nachweis, dass abgezeichnet wurde.
     let protocols = 0;
@@ -143,7 +186,7 @@ function scrubContact(db, { contactId, emailHash: wantHash = null, now = Date.no
       const payload = JSON.stringify({ grund: "DSGVO-Löschung im Kundenstamm" });
       for (const tid of ticketIds) if (!had.get(tid, payload)) ins.run(tid, payload, now);
     }
-    return { tickets, comments, ratings, events, mails: mailsScrubbed, protocols, affectedTickets: ticketIds.size };
+    return { tickets, comments, ratings, events, mails: mailsScrubbed, subjects, customers: mirror, protocols, affectedTickets: ticketIds.size };
   })();
 }
 

@@ -9,16 +9,23 @@ const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 
-const { getDb, withPurgeMarker } = require("./lib/db");
+const { getDb, withPurgeMarker, DATA_DIR } = require("./lib/db");
 const {
   validateSteps, validateTemplate, validateRunCreate, validateRunPatch, validateCustomer,
-  validateScheduleCreate, validateSchedulePatch, validateRuleCreate,
+  validateScheduleCreate, validateSchedulePatch, validateRuleCreate, validateBulk, validateDueAt,
 } = require("./lib/validate");
-const { computeProgress, deriveStatus, isOverdue, applyStepPatch, describeStepChange, STATUSES } = require("./lib/progress");
-const { DEFAULT_DUE_DAYS, LIMITS } = require("./lib/validate");
+const { computeProgress, deriveStatus, isOverdue, applyStepPatch, describeStepChange } = require("./lib/progress");
+const { DEFAULT_DUE_DAYS, LIMITS, TICKET_CLOSE_STATUSES, DEVICE_KEY_RE } = require("./lib/validate");
+// Tiefe-Runde runbooks-tiefe: Formularfelder/Bedingungen/Gruppe je Schritt (R4, R8), Datei-Uploads
+// (R4), Rückkanal ins Ticket (R3), Liste in SQL (R6), Erinnerungen (R7).
+const stepFields = require("./lib/step-fields");
+const FILES = require("./lib/files");
+const { createTicketOutbox, kindForTransition, buildNote } = require("./lib/ticket-feedback");
+const runsQuery = require("./lib/runs-query");
+const reminders = require("./lib/reminders");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError, UNAVAILABLE_MESSAGE } = require("./lib/customers-sync");
 const { sameOriginGuard } = require("./lib/sameOrigin");
-const { RULES: PERM_RULES, guard: perms, mayChangeCompleted } = require("./lib/permissions");
+const { RULES: PERM_RULES, guard: perms, mayChangeCompleted, NACHWEIS } = require("./lib/permissions");
 const schedule = require("./lib/schedule");
 const { notifyAutoStart } = require("./lib/notify");
 // Geräteauswahl aus doku (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2) — Kopie des
@@ -94,6 +101,16 @@ function createApp() {
   });
 
   const db = getDb();
+  const FILES_DIR = FILES.filesDir(DATA_DIR);
+
+  // Rückkanal ins Ticket (R3): eigenes, enges Geheimnis TICKETS_RUNBOOKS_SECRET (kennen nur tickets
+  // und runbooks) — ein schreibender Weg in tickets gehört nicht an CUSTOMERS_INTERNAL_SECRET, das
+  // fast jede App kennt. Leer = Rückkanal aus (es entstehen keine Outbox-Einträge).
+  const outbox = createTicketOutbox(db, {
+    baseUrl: process.env.TICKETS_URL || "http://tickets:3000",
+    secret: () => process.env.TICKETS_RUNBOOKS_SECRET || "",
+  });
+  app.locals.outbox = outbox;
 
   // --- Zentraler Kundenstamm (customers) ----------------------------------------------------------
   // Die lokale Tabelle `customers` ist ab hier nur noch ein Cache; Schreiben geht immer zuerst über
@@ -110,12 +127,14 @@ function createApp() {
         // customers.created_at ist NOT NULL ohne eigenen DEFAULT; `defaults` lässt die Bibliothek
         // sie beim Anlegen trotzdem mitschreiben (kein Tabellen-Rebuild nötig).
         // Re-Audit R3 R-R1: Protokoll nur beim ENDGÜLTIGEN Löschen (lib/db.js withPurgeMarker).
-        adapter: withPurgeMarker(db, sqliteAdapter(db, {
+        // Nachweis-Dateien (run_files) verschwinden per CASCADE mit den Durchläufen; die Dateien
+        // auf der Platte räumt withFileCleanup nach dem Purge weg.
+        adapter: FILES.withFileCleanup(db, withPurgeMarker(db, sqliteAdapter(db, {
           table: "customers",
           // audit_log: Snapshots enthalten Kundendaten und gehen beim endgültigen Löschen mit.
           refs: [["runs", "customer_id"], ["audit_log", "customer_id"]],
           defaults: () => ({ created_at: Date.now() }),
-        })),
+        })), FILES_DIR),
       })
     : null;
   if (!sync) console.warn("runbooks: CUSTOMERS_INTERNAL_SECRET fehlt — Kundenstamm-Sync ist aus, lokale Kundenliste bleibt wie bisher.");
@@ -236,6 +255,37 @@ function createApp() {
         customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
         object: { type: "run", label: r.title, url },
         problem: `Wartungs-Runbook fällig am ${new Date(r.due_at).toLocaleDateString("de-DE")}`,
+        since: new Date(r.due_at).toISOString(),
+        impact: null,
+        ...ownerFields(r),
+        action: { label: "Öffnen", url },
+        kind: "runbook",
+        dueAt: new Date(r.due_at).toISOString(),
+      });
+    }
+
+    // Erinnerung (R7): alle übrigen Durchläufe, die innerhalb der nächsten 24 Stunden fällig werden
+    // (Wartung steht schon oben mit 7 Tagen Vorlauf) — info mit dueAt, damit „Heute“ und die Glocke
+    // sie nach Fälligkeit einsortieren.
+    const dueSoonRows = db
+      .prepare(
+        `SELECT r.id, r.title, r.due_at, r.assignee, r.assignee_group, u.name AS assignee_name,
+                c.name AS customer_name, c.central_id AS customer_central_id
+         FROM runs r LEFT JOIN customers c ON c.id = r.customer_id LEFT JOIN templates t ON t.id = r.template_id
+         LEFT JOIN users_seen u ON u.username = r.assignee
+         WHERE r.due_at IS NOT NULL AND r.due_at >= ? AND r.due_at <= ? AND r.status IN ('offen','in_arbeit')
+           AND (t.category IS NULL OR t.category NOT LIKE '%wartung%') AND (r.customer_id IS NULL OR c.active = 1)`
+      )
+      .all(now, now + reminders.DUE_SOON_MS);
+    for (const r of dueSoonRows) {
+      const url = runUrl(r.id, r.customer_central_id);
+      items.push({
+        id: `runbooks:run-due-${r.id}`,
+        severity: "info",
+        module: "runbooks",
+        customer: r.customer_central_id ? { id: r.customer_central_id, name: r.customer_name } : null,
+        object: { type: "run", label: r.title, url },
+        problem: `Durchlauf fällig am ${new Date(r.due_at).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" })}`,
         since: new Date(r.due_at).toISOString(),
         impact: null,
         ...ownerFields(r),
@@ -395,12 +445,20 @@ function createApp() {
     const ticketLabel = ticket.number ? `Ticket ${ticket.number}` : `Ticket ${ticketId}`;
     const title = `${template.name} – ${ticketLabel}`;
     const ticketRef = typeof ticket.url === "string" ? ticket.url.slice(0, 500) : "";
+    // R3: Zuständigen, Frist und Gerät aus dem Ticket übernehmen (alles optional; Ungültiges fällt
+    // still weg, statt den Start zu blockieren). Frist: Fälligkeit des Tickets, sonst SLA-Lösungsfrist.
+    const assignee = typeof ticket.assignee === "string" ? ticket.assignee.trim().slice(0, LIMITS.assignee) : "";
+    const due = validateDueAt(ticket.dueAt);
+    const device = ticket.device && typeof ticket.device === "object" ? ticket.device : null;
+    const deviceKey = device && DEVICE_KEY_RE.test(String(device.key || "").toLowerCase()) ? String(device.key).toLowerCase() : "";
+    const deviceName = deviceKey ? String(device.name || "").trim().slice(0, LIMITS.deviceName) : "";
+    const closeStatus = TICKET_CLOSE_STATUSES.includes(body.ticketStatusOnComplete) ? body.ticketStatusOnComplete : "";
     const runId = createRun(
-      { customerId: customer.id, title, subject: "", assignee: "", dueAt: null, notes: "" },
+      { customerId: customer.id, title, subject: "", assignee, dueAt: due.error ? null : due.value, notes: "", deviceKey, deviceName, ticketStatusOnComplete: closeStatus },
       template, by, { source: "ticket", ticketId, ticketRef }
     );
     const detail = runDetail(runId);
-    res.status(201).json({ runId, url: runUrl(runId, centralId), title: detail.title, status: detail.status, progress: detail.progress });
+    res.status(201).json({ runId, url: runUrl(runId, centralId), title: detail.title, status: detail.status, progress: detail.progress, assignee: detail.assignee, dueAt: detail.dueAt });
   });
 
   // Welche Durchläufe sind mit diesem Ticket verknüpft (mit Fortschritt) — tickets zeigt sie in der
@@ -410,12 +468,22 @@ function createApp() {
     const ticketId = Number(req.params.ticketId);
     if (!Number.isInteger(ticketId) || ticketId <= 0) return res.json({ runs: [] });
     const now = Date.now();
+    // R3: Status, Frist, Zuständige und Stand des Rückkanals je Durchlauf für die Ticketakte.
     const rows = q.runsByTicketId.all(ticketId).map((r) => {
-      const steps = q.stepsForRun.all(r.id);
-      const row = runRow(r, steps, now);
-      return { id: row.id, title: row.title, status: row.status, overdue: row.overdue, progress: row.progress, url: runUrl(row.id, row.customerCentralId) };
+      const row = runRow(r, loadSteps(r.id), now);
+      return {
+        id: row.id, title: row.title, status: row.status, overdue: row.overdue, progress: row.progress, url: runUrl(row.id, row.customerCentralId),
+        dueAt: row.dueAt, assigneeName: row.assigneeName, ticketStatusOnComplete: row.ticketStatusOnComplete,
+      };
     });
     res.json({ runs: rows });
+  });
+
+  // Notfallübungen aus emergency (emergency-tiefe E6): Vorlagen, Durchlauf anlegen, Stand abfragen.
+  // q/createRun/runDetail werden weiter unten definiert — deshalb als späte Aufrufe übergeben.
+  require("./lib/exercise-api").register(app, {
+    express, db, secret: CUSTOMERS_INTERNAL_SECRET, internalAuthOk, getQ: () => q,
+    createRun: (...a) => createRun(...a), runDetail: (id) => runDetail(id), runUrl,
   });
 
   // Offboarding (doku, Paket rmm-p1-offboarding): offene Durchläufe und aktive Zeitpläne eines
@@ -461,8 +529,7 @@ function createApp() {
     if (!customer) return res.json({ runs: [] });
     const now = Date.now();
     const rows = q.runsByDeviceKey.all(customer.id, deviceKey).map((r) => {
-      const steps = q.stepsForRun.all(r.id);
-      const row = runRow(r, steps, now);
+      const row = runRow(r, loadSteps(r.id), now);
       return { id: row.id, title: row.title, status: row.status, overdue: row.overdue, progress: row.progress, url: runUrl(row.id, row.customerCentralId) };
     });
     res.json({ runs: rows });
@@ -592,31 +659,26 @@ function createApp() {
        LEFT JOIN users_seen u ON u.username = r.assignee
        WHERE r.id = ?`
     ),
-    // Zentraler Sichtbarkeits-Filter (VISIBLE_CUSTOMER_SQL): Durchläufe eines Kunden mit active = 0
-    // gelten überall als nicht vorhanden — Liste, Dashboard-Kennzahlen und Report hängen alle an
-    // dieser einen Abfrage statt an verstreuten Bedingungen.
-    runsAll: db.prepare(
-      `SELECT r.*, c.name AS customer_name, t.name AS template_name, u.name AS assignee_name
-       FROM runs r
-       LEFT JOIN customers c ON c.id = r.customer_id
-       LEFT JOIN templates t ON t.id = r.template_id
-       LEFT JOIN users_seen u ON u.username = r.assignee
-       WHERE ${VISIBLE_CUSTOMER_SQL}
-       ORDER BY CASE r.status WHEN 'in_arbeit' THEN 0 WHEN 'offen' THEN 1 WHEN 'erledigt' THEN 2 ELSE 3 END,
-                COALESCE(r.due_at, 9223372036854775807) ASC, r.created_at DESC`
-    ),
     insertRun: db.prepare(
-      `INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, assignee_group, due_at, status, notes, created_by, created_at, source, schedule_id, ticket_id, ticket_ref, device_key, device_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO runs (template_id, template_version, customer_id, title, subject, assignee, assignee_group, due_at, status, notes, created_by, created_at, source, schedule_id, ticket_id, ticket_ref, device_key, device_name, ticket_status_on_complete)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'offen', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
     deleteRun: db.prepare("DELETE FROM runs WHERE id = ?"),
     insertRunStep: db.prepare(
-      `INSERT INTO run_steps (run_id, position, title, description, role, required, estimate_minutes)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO run_steps (run_id, position, title, description, role, required, estimate_minutes, fields_json, condition_json, role_group)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
     stepsForRun: db.prepare("SELECT * FROM run_steps WHERE run_id = ? ORDER BY position ASC, id ASC"),
     stepById: db.prepare("SELECT * FROM run_steps WHERE id = ? AND run_id = ?"),
-    stepProgressAll: db.prepare("SELECT run_id, done, skipped FROM run_steps"),
+    filesForRun: db.prepare("SELECT id, step_id, field_key, filename, mime, size, sha256, uploaded_by, uploaded_at FROM run_files WHERE run_id = ? ORDER BY id ASC"),
+    fileById: db.prepare("SELECT * FROM run_files WHERE id = ? AND run_id = ?"),
+    fileCountForField: db.prepare("SELECT COUNT(*) AS n FROM run_files WHERE step_id = ? AND field_key = ?"),
+    insertFile: db.prepare(
+      `INSERT INTO run_files (run_id, step_id, field_key, filename, mime, size, sha256, path, uploaded_by, uploaded_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+    deleteFile: db.prepare("DELETE FROM run_files WHERE id = ?"),
+    filePathsForRun: db.prepare("SELECT path FROM run_files WHERE run_id = ?"),
     updateRunStatus: db.prepare(
       "UPDATE runs SET status = ?, started_at = ?, completed_at = ?, first_completed_at = COALESCE(first_completed_at, ?) WHERE id = ?"
     ),
@@ -640,7 +702,7 @@ function createApp() {
        ORDER BY sr.due_at DESC`
     ),
     runsByTicketId: db.prepare(
-      `SELECT r.*, c.name AS customer_name, t.name AS template_name, u.name AS assignee_name
+      `SELECT r.*, c.name AS customer_name, c.central_id AS customer_central_id, t.name AS template_name, u.name AS assignee_name
        FROM runs r
        LEFT JOIN customers c ON c.id = r.customer_id
        LEFT JOIN templates t ON t.id = r.template_id
@@ -742,9 +804,12 @@ function createApp() {
     step_changed: "Schritt geändert",
     schedule_skipped: "Zeitplan-Termin übersprungen (dieser Durchlauf war noch offen)",
     run_portal: "Sichtbarkeit im Kundenportal geändert",
+    step_values: "Formularwerte geändert",
+    step_file_added: "Datei hochgeladen",
+    step_file_removed: "Datei entfernt",
   };
   // Änderungen nach dem ersten Abschluss, die den Nachweis inhaltlich betreffen.
-  const CONTENT_ACTIONS = new Set(["run_changed", "step_done", "step_skipped", "step_reopened", "step_note", "step_proof", "step_changed"]);
+  const CONTENT_ACTIONS = new Set(["run_changed", "step_done", "step_skipped", "step_reopened", "step_note", "step_proof", "step_changed", "step_values", "step_file_added", "step_file_removed"]);
   function parseJson(text) {
     if (!text) return null;
     try {
@@ -779,16 +844,24 @@ function createApp() {
   }
   // Festgeschriebener Abschlussstand: Kopfdaten + alle Schritte als JSON, dazu SHA-256 — eine
   // spätere Änderung ist damit gegen den unterschriebenen Stand nachweisbar.
+  // R4/R8: Formularwerte (als Anzeigetext), Dateien (Name + SHA-256) und „entfällt“ gehören mit in
+  // den festgeschriebenen Stand. Die Felder erscheinen nur, wo es welche gibt — alte Snapshots und
+  // Schritte ohne Felder behalten dieselbe Form.
   function completionSnapshot(runId) {
     const r = q.runById.get(runId);
-    const steps = q.stepsForRun.all(runId).map(stepRow);
+    const steps = loadSteps(runId).map(stepRow);
     const snapshot = {
       run: {
         id: r.id, title: r.title, subject: r.subject, customer: r.customer_name || null, template: r.template_name || null,
         templateVersion: r.template_version, assignee: r.assignee || null, assigneeGroup: r.assignee_group || null,
         dueAt: r.due_at, ticketRef: r.ticket_ref || "", device: r.device_name || "", source: r.source, completedAt: r.completed_at,
       },
-      steps: steps.map((s) => ({ position: s.position, title: s.title, required: s.required, done: s.done, skipped: s.skipped, skipReason: s.skipReason, doneBy: s.doneBy, doneAt: s.doneAt, note: s.note, proofUrl: s.proofUrl })),
+      steps: steps.map((s) => {
+        const out = { position: s.position, title: s.title, required: s.required, done: s.done, skipped: s.skipped, skipReason: s.skipReason, doneBy: s.doneBy, doneAt: s.doneAt, note: s.note, proofUrl: s.proofUrl };
+        if (s.hidden) out.hidden = true;
+        if (s.fields.length) out.values = s.fields.map((f) => ({ label: f.label, value: f.type === "file" ? s.files.filter((x) => x.fieldKey === f.key).map((x) => `${x.filename} (SHA-256 ${x.sha256})`).join(", ") : f.display }));
+        return out;
+      }),
     };
     const sha256 = crypto.createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
     return { sha256, snapshot };
@@ -800,7 +873,7 @@ function createApp() {
     const u = rememberUser(req);
     try {
       // Rechte für die Oberfläche (ausblenden/deaktivieren); geprüft wird im Server.
-      res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, ...(await perms.summary(req)) });
+      res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, groups: u.groups, ...(await perms.summary(req)) });
     } catch (err) {
       next(err);
     }
@@ -1190,7 +1263,36 @@ function createApp() {
   });
 
   // --- Durchläufe --------------------------------------------------------------------------------
+  // Schritte eines Durchlaufs mit Feldern, Werten, Bedingung (hidden) und Dateien — Grundlage für
+  // Fortschritt, Status und Anzeige (R4/R8). Jede Stelle, die Schritte eines Durchlaufs braucht,
+  // geht hierüber, damit ausgeblendete Schritte überall gleich zählen.
+  function loadSteps(runId) {
+    const steps = stepFields.annotateSteps(q.stepsForRun.all(runId));
+    const files = q.filesForRun.all(runId);
+    for (const s of steps) {
+      s.files = files.filter((f) => f.step_id === s.id);
+      s.conditionText = stepFields.describeCondition(s.condition, steps);
+    }
+    return steps;
+  }
+  // Schritte mehrerer Durchläufe auf einmal (Seite der Liste, Übersicht) — nur für den Fortschritt.
+  function stepsForRuns(ids) {
+    const map = new Map(ids.map((id) => [id, []]));
+    if (!ids.length) return map;
+    const rows = db
+      .prepare(`SELECT id, run_id, position, done, skipped, fields_json, values_json, condition_json FROM run_steps WHERE run_id IN (${ids.map(() => "?").join(",")}) ORDER BY run_id, position, id`)
+      .all(...ids);
+    for (const row of rows) map.get(row.run_id).push(row);
+    for (const [id, list] of map) map.set(id, stepFields.annotateSteps(list));
+    return map;
+  }
+  function fileRow(f) {
+    return { id: f.id, stepId: f.step_id, fieldKey: f.field_key, filename: f.filename, mime: f.mime, size: f.size, sha256: f.sha256, uploadedBy: f.uploaded_by || "", uploadedAt: f.uploaded_at };
+  }
+
   function stepRow(s) {
+    const fields = s.fields || [];
+    const values = s.values || {};
     return {
       id: s.id,
       position: s.position,
@@ -1206,6 +1308,12 @@ function createApp() {
       skipReason: s.skip_reason,
       note: s.note,
       proofUrl: s.proof_url || "",
+      fields: fields.map((f) => ({ ...f, value: values[f.key] ?? null, display: stepFields.displayValue(f, values[f.key]) })),
+      condition: s.condition || null,
+      conditionText: s.conditionText || "",
+      hidden: !!s.hidden,
+      roleGroup: s.role_group || "",
+      files: (s.files || []).map(fileRow),
     };
   }
 
@@ -1243,76 +1351,109 @@ function createApp() {
       portalReleasedAt: r.portal_visible ? r.portal_released_at ?? null : null,
       portalReleasedBy: r.portal_visible ? r.portal_released_by || "" : "",
       portalSha256: r.portal_visible ? r.portal_sha256 || null : null,
+      ticketStatusOnComplete: r.ticket_status_on_complete || "",
       progress: computeProgress(steps),
     };
   }
-  // „Meine“ Durchläufe: mir persönlich zugewiesen oder — ohne Person — einer meiner Gruppen (R1).
-  function isMine(r, me) {
-    if (r.assignee) return r.assignee === me.username;
-    return !!r.assigneeGroup && me.groups.includes(r.assigneeGroup);
-  }
-
-  // Fortschritt aller Durchläufe in einem Rutsch (statt einer Abfrage je Zeile).
-  function stepsByRun() {
-    const map = new Map();
-    for (const s of q.stepProgressAll.all()) {
-      if (!map.has(s.run_id)) map.set(s.run_id, []);
-      map.get(s.run_id).push(s);
-    }
-    return map;
-  }
-
-  function listRuns(query) {
-    const now = Date.now();
-    const steps = stepsByRun();
-    let rows = q.runsAll.all();
-    if (query.status && STATUSES.includes(query.status)) rows = rows.filter((r) => r.status === query.status);
-    if (query.customerId) rows = rows.filter((r) => String(r.customer_id) === String(query.customerId));
-    if (query.assignee) {
-      const a = String(query.assignee);
-      rows = a.startsWith("group:") ? rows.filter((r) => !r.assignee && r.assignee_group === a.slice(6)) : rows.filter((r) => r.assignee === a);
-    }
-    if (query.templateId) rows = rows.filter((r) => String(r.template_id) === String(query.templateId));
-    if (query.overdue === "true" || query.overdue === "1") rows = rows.filter((r) => isOverdue(r, now));
-    if (query.q) {
-      const needle = String(query.q).toLowerCase();
-      rows = rows.filter((r) => [r.title, r.subject, r.customer_name, r.template_name, r.assignee, r.assignee_name, r.assignee_group].some((v) => v && String(v).toLowerCase().includes(needle)));
-    }
+  // --- Liste in SQL (R6) ---------------------------------------------------------------------------
+  // Filter, Sortierung und Seiten in der Datenbank (lib/runs-query.js); Fortschritt nur für die Zeilen
+  // der Seite. Sichtbarkeit (Kunde im Papierkorb) steckt im WHERE.
+  function rowsWithProgress(rows, now) {
+    const steps = stepsForRuns(rows.map((r) => r.id));
     return rows.map((r) => runRow(r, steps.get(r.id) || [], now));
+  }
+  function listRuns(query, { maxLimit } = {}) {
+    const now = Date.now();
+    const b = runsQuery.buildRunsQuery(query, now, maxLimit ? { maxLimit } : undefined);
+    if (b.error) return { error: b.error };
+    const total = db.prepare(`SELECT COUNT(*) AS n ${runsQuery.FROM} WHERE ${b.where}`).get(...b.params).n;
+    const rows = db.prepare(`${runsQuery.SELECT} ${runsQuery.FROM} WHERE ${b.where} ORDER BY ${b.orderBy} LIMIT ? OFFSET ?`).all(...b.params, b.limit, b.offset);
+    return { runs: rowsWithProgress(rows, now), total, limit: b.limit, offset: b.offset, hasMore: b.offset + rows.length < total, sort: b.sort, dir: b.dir };
   }
 
   app.get("/api/runs", (req, res) => {
-    res.json({ runs: listRuns(req.query) });
+    const list = listRuns(req.query);
+    if (list.error) return res.status(400).json({ error: list.error });
+    res.json(list);
   });
 
+  // CSV-Export (R6) mit denselben Filtern wie die Liste, ohne Seiten (höchstens EXPORT_MAX Zeilen),
+  // Semikolon + BOM für Excel, Formelschutz je Zelle (lib/runs-query.js csvCell).
+  const CSV_STATUS = { offen: "offen", in_arbeit: "in Arbeit", erledigt: "erledigt", abgebrochen: "abgebrochen" };
+  const CSV_SOURCE = { manual: "von Hand", schedule: "Zeitplan", ticket: "Ticket" };
+  const csvDay = (ts) => (ts ? new Date(ts).toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }) : "");
+  const csvTime = (ts) => (ts ? new Date(ts).toLocaleString("de-DE", { timeZone: "Europe/Berlin" }) : "");
+  app.get("/api/runs/export.csv", (req, res) => {
+    const list = listRuns({ ...req.query, limit: runsQuery.EXPORT_MAX, offset: 0 }, { maxLimit: runsQuery.EXPORT_MAX });
+    if (list.error) return res.status(400).json({ error: list.error });
+    const minutes = new Map(
+      list.runs.length
+        ? db.prepare(`SELECT run_id, SUM(COALESCE(estimate_minutes, 0)) AS m FROM run_steps WHERE run_id IN (${list.runs.map(() => "?").join(",")}) GROUP BY run_id`)
+          .all(...list.runs.map((r) => r.id)).map((r) => [r.run_id, r.m])
+        : []
+    );
+    const lines = [runsQuery.csvLine(["ID", "Titel", "Kunde", "Kundennummer", "Vorlage", "Version", "Status", "Überfällig", "Zuständig", "Fällig", "Angelegt", "Begonnen", "Abgeschlossen", "Fortschritt", "Geschätzte Minuten", "Quelle", "Ticket", "Gerät"])];
+    const numbers = new Map(db.prepare("SELECT id, number FROM customers").all().map((c) => [c.id, c.number || ""]));
+    for (const r of list.runs) {
+      lines.push(runsQuery.csvLine([
+        r.id, r.title, r.customerName || "", numbers.get(r.customerId) || "", r.templateName || "", r.templateVersion, CSV_STATUS[r.status] || r.status,
+        r.overdue ? "ja" : "nein", r.assigneeName || "", csvDay(r.dueAt), csvTime(r.createdAt), csvTime(r.startedAt), csvTime(r.completedAt),
+        r.progress.label, minutes.get(r.id) || 0, CSV_SOURCE[r.source] || r.source, r.ticketRef || "", r.deviceName || "",
+      ]));
+    }
+    const day = new Date().toISOString().slice(0, 10);
+    res.set("Content-Type", "text/csv; charset=utf-8");
+    res.set("Content-Disposition", `attachment; filename="durchlaeufe-${day}.csv"`);
+    res.set("Cache-Control", "no-store");
+    res.send(`\ufeff${lines.join("\r\n")}\r\n`);
+  });
+
+  // Übersicht: Zahlen per GROUP BY, Listen „Überfällig“/„Meine“ mit LIMIT — nie alle Durchläufe.
+  const DASH_LIST_MAX = 50;
+  const OPEN_SQL = "r.status IN ('offen','in_arbeit')";
   app.get("/api/dashboard", (req, res) => {
     const me = rememberUser(req);
     const now = Date.now();
-    const steps = stepsByRun();
-    const rows = q.runsAll.all().map((r) => runRow(r, steps.get(r.id) || [], now));
+    const visible = `${runsQuery.FROM} WHERE ${VISIBLE_CUSTOMER_SQL}`;
     const counts = { offen: 0, inArbeit: 0, erledigt: 0, abgebrochen: 0, ueberfaellig: 0 };
-    const byAssignee = new Map();
-    for (const r of rows) {
-      if (r.status === "offen") counts.offen++;
-      else if (r.status === "in_arbeit") counts.inArbeit++;
-      else if (r.status === "erledigt") counts.erledigt++;
-      else counts.abgebrochen++;
-      if (r.overdue) counts.ueberfaellig++;
-      if (r.status === "offen" || r.status === "in_arbeit") {
-        const key = r.assignee || (r.assigneeGroup ? `group:${r.assigneeGroup}` : "");
-        if (!byAssignee.has(key)) byAssignee.set(key, { assignee: key, assigneeName: key ? r.assigneeName : "Nicht zugewiesen", offen: 0, inArbeit: 0, ueberfaellig: 0 });
-        const a = byAssignee.get(key);
-        if (r.status === "offen") a.offen++;
-        else a.inArbeit++;
-        if (r.overdue) a.ueberfaellig++;
-      }
+    for (const row of db.prepare(`SELECT r.status, COUNT(*) AS n, SUM(CASE WHEN r.due_at IS NOT NULL AND r.due_at < ? AND ${OPEN_SQL} THEN 1 ELSE 0 END) AS overdue ${visible} GROUP BY r.status`).all(now)) {
+      if (row.status === "offen") counts.offen = row.n;
+      else if (row.status === "in_arbeit") counts.inArbeit = row.n;
+      else if (row.status === "erledigt") counts.erledigt = row.n;
+      else counts.abgebrochen += row.n;
+      counts.ueberfaellig += row.overdue || 0;
     }
-    res.json({
-      counts,
-      byAssignee: [...byAssignee.values()].sort((a, b) => b.ueberfaellig - a.ueberfaellig || b.inArbeit + b.offen - (a.inArbeit + a.offen) || a.assigneeName.localeCompare(b.assigneeName, "de")),
-      overdue: rows.filter((r) => r.overdue),
-      mine: rows.filter((r) => isMine(r, me) && (r.status === "offen" || r.status === "in_arbeit")),
-    });
+    const byAssignee = db
+      .prepare(
+        `SELECT CASE WHEN r.assignee <> '' THEN r.assignee WHEN r.assignee_group <> '' THEN 'group:' || r.assignee_group ELSE '' END AS akey,
+                MAX(u.name) AS uname, MAX(r.assignee_group) AS agroup,
+                SUM(CASE WHEN r.status = 'offen' THEN 1 ELSE 0 END) AS offen,
+                SUM(CASE WHEN r.status = 'in_arbeit' THEN 1 ELSE 0 END) AS in_arbeit,
+                SUM(CASE WHEN r.due_at IS NOT NULL AND r.due_at < ? THEN 1 ELSE 0 END) AS overdue
+           ${visible} AND ${OPEN_SQL} GROUP BY akey`
+      )
+      .all(now)
+      .map((a) => ({
+        assignee: a.akey,
+        assigneeName: !a.akey ? "Nicht zugewiesen" : a.akey.startsWith("group:") ? `Gruppe ${a.akey.slice(6)}` : a.uname || a.akey,
+        offen: a.offen, inArbeit: a.in_arbeit, ueberfaellig: a.overdue,
+      }))
+      .sort((a, b) => b.ueberfaellig - a.ueberfaellig || b.inArbeit + b.offen - (a.inArbeit + a.offen) || a.assigneeName.localeCompare(b.assigneeName, "de"));
+    const order = "ORDER BY COALESCE(r.due_at, 9223372036854775807) ASC, r.id DESC";
+    const overdueWhere = `${OPEN_SQL} AND r.due_at IS NOT NULL AND r.due_at < ?`;
+    const overdueTotal = counts.ueberfaellig;
+    const overdue = rowsWithProgress(db.prepare(`${runsQuery.SELECT} ${visible} AND ${overdueWhere} ${order} LIMIT ?`).all(now, DASH_LIST_MAX), now);
+    // „Meine“: mir persönlich zugewiesen oder — ohne Person — einer meiner Gruppen (R1).
+    const groups = me.groups.length ? me.groups : [""];
+    // Ohne Anmeldenamen nie „r.assignee = ''“ vergleichen — das träfe alle nicht zugewiesenen.
+    const mineWhere = `${OPEN_SQL} AND ((r.assignee <> '' AND r.assignee = ?) OR (r.assignee = '' AND r.assignee_group <> '' AND r.assignee_group IN (${groups.map(() => "?").join(",")})))`;
+    const mineArgs = [me.username || "", ...groups];
+    const mineTotal = db.prepare(`SELECT COUNT(*) AS n ${visible} AND ${mineWhere}`).get(...mineArgs).n;
+    const mine = rowsWithProgress(
+      db.prepare(`${runsQuery.SELECT} ${visible} AND ${mineWhere} ORDER BY CASE r.status WHEN 'in_arbeit' THEN 0 ELSE 1 END, COALESCE(r.due_at, 9223372036854775807) ASC, r.id DESC LIMIT ?`).all(...mineArgs, DASH_LIST_MAX),
+      now
+    );
+    res.json({ counts, byAssignee, overdue, overdueTotal, mine, mineTotal });
   });
 
   // extra: { source, scheduleId, ticketId, ticketRef } — alle optional, Vorgabe = von Hand
@@ -1324,11 +1465,16 @@ function createApp() {
     const info = q.insertRun.run(
       template.id, template.version, v.customerId, title.slice(0, 200), v.subject, v.assignee, v.assigneeGroup || "", v.dueAt, v.notes, by, now,
       extra.source || "manual", extra.scheduleId ?? null, extra.ticketId ?? null, extra.ticketRef || "",
-      v.deviceKey || "", v.deviceName || ""
+      v.deviceKey || "", v.deviceName || "", v.ticketStatusOnComplete || ""
     );
     const steps = parseSteps(template.steps_json);
+    // Felder, Bedingung und Gruppe je Schritt kopieren (R4/R8) — wie Titel/Beschreibung: spätere
+    // Änderungen an der Vorlage wirken nicht auf laufende Durchläufe.
     steps.forEach((s, i) => {
-      q.insertRunStep.run(info.lastInsertRowid, i + 1, s.title, s.description || "", s.role || "", s.required ? 1 : 0, s.estimate_minutes == null ? null : s.estimate_minutes);
+      q.insertRunStep.run(
+        info.lastInsertRowid, i + 1, s.title, s.description || "", s.role || "", s.required ? 1 : 0, s.estimate_minutes == null ? null : s.estimate_minutes,
+        JSON.stringify(Array.isArray(s.fields) ? s.fields : []), s.condition ? JSON.stringify(s.condition) : null, s.role_group || ""
+      );
     });
     const runId = Number(info.lastInsertRowid);
     logEvent({
@@ -1357,7 +1503,7 @@ function createApp() {
   function runDetail(id) {
     const r = q.runById.get(id);
     if (!r) return null;
-    const steps = q.stepsForRun.all(r.id);
+    const steps = loadSteps(r.id);
     const out = runRow(r, steps, Date.now());
     out.steps = steps.map(stepRow);
     return out;
@@ -1405,6 +1551,21 @@ function createApp() {
     return c && c.snapshot ? c : null;
   }
 
+  // --- Rückkanal ins Ticket (R3) -------------------------------------------------------------------
+  // Eintrag in die Outbox in DERSELBEN Transaktion wie der Statuswechsel; zugestellt wird danach
+  // (setImmediate läuft erst nach dem synchronen Commit) und vom Hintergrund-Takt erneut.
+  function queueTicketFeedback(runId, kind, { actor, now, reason = null }) {
+    const r = q.runById.get(runId);
+    if (!r || !r.ticket_id || !outbox.enabled()) return;
+    const p = computeProgress(loadSteps(runId));
+    const url = runUrl(r.id, r.customer_central_id);
+    const setStatus = kind === "completed" ? r.ticket_status_on_complete || "" : "";
+    const text = buildNote({ kind, title: r.title, progressLabel: p.label, url, reason, actor, setStatus });
+    if (outbox.enqueue({ runId, ticketId: r.ticket_id, kind, now, payload: { title: r.title, status: r.status, progressLabel: p.label, url, text, setStatus, actor } })) {
+      setImmediate(() => outbox.flush().catch((err) => console.error("runbooks: Rückmeldung ans Ticket fehlgeschlagen:", err.message)));
+    }
+  }
+
   function syncRunStatus(run, steps, now, actor, prevStatus = run.status) {
     const status = deriveStatus(run.status, steps);
     const p = computeProgress(steps);
@@ -1414,9 +1575,56 @@ function createApp() {
     if (status !== prevStatus) {
       logEvent({ runId: run.id, entityId: run.id, action: "run_status", actor, at: now, before: { status: prevStatus }, after: { status } });
       if (status === "erledigt") logEvent({ runId: run.id, entityId: run.id, action: "run_completed", actor, at: now, after: completionSnapshot(run.id) });
+      const kind = kindForTransition(prevStatus, status);
+      if (kind) queueTicketFeedback(run.id, kind, { actor, now });
     }
     if (status !== "erledigt") withdrawPortal(run.id, now, actor, "Durchlauf wieder geöffnet — nach erneutem Abschluss neu freigeben");
     return status;
+  }
+
+  // Kopfdaten und Status eines Durchlaufs ändern — gemeinsamer Weg für PATCH und Massenaktionen (R6).
+  // Muss innerhalb einer Transaktion laufen. Liefert { error } oder {}.
+  function applyRunPatch(run, p, { actor, reason, now }) {
+    // Abgebrochen = schreibgeschützt (wie die Schritte); nur die Wiederaufnahme selbst darf im
+    // selben Aufruf Zuständigkeit/Frist/Notizen mitbringen. Erledigtes lässt sich nicht abbrechen.
+    if (run.status === "abgebrochen" && p.status === undefined) return { error: "Durchlauf ist abgebrochen — erst wieder aufnehmen" };
+    if (run.status === "erledigt" && p.status === "abgebrochen") return { error: "Erledigter Durchlauf kann nicht abgebrochen werden" };
+    const sets = [];
+    const args = [];
+    const before = {};
+    const after = {};
+    const change = (field, column, value) => {
+      if (value === undefined) return;
+      sets.push(`${column} = ?`);
+      args.push(value);
+      if ((run[column] ?? null) !== (value ?? null)) {
+        before[field] = run[column] ?? null;
+        after[field] = value ?? null;
+      }
+    };
+    change("assignee", "assignee", p.assignee);
+    change("dueAt", "due_at", p.dueAt);
+    change("notes", "notes", p.notes);
+    change("subject", "subject", p.subject);
+    change("ticketRef", "ticket_ref", p.ticketRef);
+    change("ticketStatusOnComplete", "ticket_status_on_complete", p.ticketStatusOnComplete);
+    if (sets.length) db.prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...args, run.id);
+    // Kopfdaten (auch fremder Durchläufe) nur mit Protokoll (R2).
+    if (Object.keys(after).length) logEvent({ runId: run.id, entityId: run.id, action: "run_changed", actor, at: now, reason, before, after });
+    if (p.status !== undefined) {
+      if (p.status === "abgebrochen") {
+        q.updateRunStatus.run("abgebrochen", run.started_at, null, null, run.id);
+        withdrawPortal(run.id, now, actor, "Durchlauf abgebrochen");
+        if (run.status !== "abgebrochen") {
+          logEvent({ runId: run.id, entityId: run.id, action: "run_cancelled", actor, at: now, reason, before: { status: run.status }, after: { status: "abgebrochen" } });
+          queueTicketFeedback(run.id, "cancelled", { actor, now, reason });
+        }
+      } else {
+        // „offen“/„in_arbeit“ von Hand = Wiederaufnahme; der Schrittstand entscheidet dann mit.
+        syncRunStatus({ ...run, status: p.status }, loadSteps(run.id), now, actor, run.status);
+      }
+    }
+    return {};
   }
 
   app.patch("/api/runs/:id", (req, res) => {
@@ -1425,55 +1633,43 @@ function createApp() {
     if (!mayChangeCompleted(req, res, run)) return;
     const v = validateRunPatch(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
-    const p = v.value;
-    // Abgebrochen = schreibgeschützt (wie die Schritte); nur die Wiederaufnahme selbst darf im
-    // selben Aufruf Zuständigkeit/Frist/Notizen mitbringen. Erledigtes lässt sich nicht abbrechen.
-    if (run.status === "abgebrochen" && p.status === undefined) {
-      return res.status(400).json({ error: "Durchlauf ist abgebrochen — erst wieder aufnehmen" });
-    }
-    if (run.status === "erledigt" && p.status === "abgebrochen") {
-      return res.status(400).json({ error: "Erledigter Durchlauf kann nicht abgebrochen werden" });
-    }
     const actor = actorName(req);
     const reason = reasonOf(req.body);
-    const tx = db.transaction(() => {
-      const now = Date.now();
-      const sets = [];
-      const args = [];
-      const before = {};
-      const after = {};
-      const change = (field, column, value) => {
-        if (value === undefined) return;
-        sets.push(`${column} = ?`);
-        args.push(value);
-        if ((run[column] ?? null) !== (value ?? null)) {
-          before[field] = run[column] ?? null;
-          after[field] = value ?? null;
-        }
-      };
-      change("assignee", "assignee", p.assignee);
-      change("dueAt", "due_at", p.dueAt);
-      change("notes", "notes", p.notes);
-      change("subject", "subject", p.subject);
-      change("ticketRef", "ticket_ref", p.ticketRef);
-      if (sets.length) db.prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...args, run.id);
-      // Kopfdaten (auch fremder Durchläufe) nur mit Protokoll (R2).
-      if (Object.keys(after).length) logEvent({ runId: run.id, entityId: run.id, action: "run_changed", actor, at: now, reason, before, after });
-      if (p.status !== undefined) {
-        if (p.status === "abgebrochen") {
-          q.updateRunStatus.run("abgebrochen", run.started_at, null, null, run.id);
-          withdrawPortal(run.id, now, actor, "Durchlauf abgebrochen");
-          if (run.status !== "abgebrochen") {
-            logEvent({ runId: run.id, entityId: run.id, action: "run_cancelled", actor, at: now, reason, before: { status: run.status }, after: { status: "abgebrochen" } });
-          }
-        } else {
-          // „offen“/„in_arbeit“ von Hand = Wiederaufnahme; der Schrittstand entscheidet dann mit.
-          syncRunStatus({ ...run, status: p.status }, q.stepsForRun.all(run.id), now, actor, run.status);
-        }
-      }
-    });
-    tx();
+    const result = db.transaction(() => applyRunPatch(run, v.value, { actor, reason, now: Date.now() }))();
+    if (result.error) return res.status(400).json({ error: result.error });
     res.json(runDetail(run.id));
+  });
+
+  // Massenaktionen (R6): zuweisen, Frist setzen, abbrechen (mit Grund). Recht „runbooks.ausfuehren“
+  // (Regeltabelle); abgeschlossene Durchläufe ändert nur, wer den Nachweis zurücksetzen darf — ohne
+  // das Recht werden sie übersprungen und einzeln gemeldet. Je Durchlauf eine eigene Transaktion und
+  // ein eigener Protokolleintrag, wie beim Einzeländern.
+  app.post("/api/runs/bulk", (req, res) => {
+    const v = validateBulk(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const { ids, action } = v.value;
+    const actor = actorName(req);
+    const mayCompleted = authUser(req).isAdmin || !!(req.permAnswer && req.permAnswer.permissions.has(NACHWEIS));
+    const patch = action === "assign" ? { assignee: v.value.assignee } : action === "due" ? { dueAt: v.value.dueAt } : { status: "abgebrochen" };
+    const results = [];
+    for (const id of ids) {
+      const run = q.runById.get(id);
+      if (!run || (run.customer_id != null && !run.customer_active)) {
+        results.push({ id, ok: false, error: "Nicht gefunden" });
+        continue;
+      }
+      if (run.status === "erledigt" && !mayCompleted) {
+        results.push({ id, ok: false, error: "Abgeschlossen — Ändern erfordert das Recht „Abgeschlossene Durchläufe wieder öffnen oder ändern“" });
+        continue;
+      }
+      if (action === "cancel" && run.status === "abgebrochen") {
+        results.push({ id, ok: true, unchanged: true });
+        continue;
+      }
+      const r = db.transaction(() => applyRunPatch(run, patch, { actor, reason: action === "cancel" ? v.value.reason : "Massenaktion", now: Date.now() }))();
+      results.push(r.error ? { id, ok: false, error: r.error } : { id, ok: true });
+    }
+    res.json({ results, changed: results.filter((r) => r.ok && !r.unchanged).length, failed: results.filter((r) => !r.ok).length });
   });
 
   app.delete("/api/runs/:id", (req, res) => {
@@ -1483,25 +1679,69 @@ function createApp() {
     // Das Protokoll überlebt das Löschen (audit_log ohne Fremdschlüssel): wer hat welchen
     // Durchlauf mit welchem Stand entfernt.
     const snapshot = completionSnapshot(run.id);
+    const paths = q.filePathsForRun.all(run.id).map((f) => f.path);
     db.transaction(() => {
       q.deleteRun.run(run.id);
       logEvent({ runId: run.id, entityId: run.id, action: "run_deleted", actor: actorName(req), reason: reasonOf(req.body), before: snapshot, customerId: run.customer_id ?? null });
     })();
+    // Nachweis-Dateien (R4) erst nach dem Commit von der Platte.
+    for (const p of paths) FILES.removeFile(FILES_DIR, p);
     res.json({ ok: true });
   });
+
+  // Gruppe je Schritt (R8): nur Mitglieder (und Administratoren) dürfen ihn bearbeiten.
+  function stepGroupDenied(req, step) {
+    const group = step.role_group || "";
+    if (!group) return null;
+    const u = authUser(req);
+    if (u.isAdmin || u.groups.includes(group)) return null;
+    return `Dieser Schritt ist der Gruppe „${group}“ vorbehalten`;
+  }
+  // Der Schritt samt Feldern/Bedingung (hidden) aus dem annotierten Stand des Durchlaufs.
+  function annotatedStep(runId, stepId) {
+    return loadSteps(runId).find((s) => s.id === Number(stepId)) || null;
+  }
 
   app.patch("/api/runs/:id/steps/:stepId", (req, res) => {
     const run = loadVisibleRun(req, res);
     if (!run) return;
     if (!mayChangeCompleted(req, res, run)) return;
-    const step = q.stepById.get(req.params.stepId, run.id);
+    const step = annotatedStep(run.id, req.params.stepId);
     if (!step) return res.status(404).json({ error: "Schritt nicht gefunden" });
     if (run.status === "abgebrochen") return res.status(400).json({ error: "Durchlauf ist abgebrochen — erst wieder aufnehmen" });
+    const denied = stepGroupDenied(req, step);
+    if (denied) return res.status(403).json({ error: denied });
+    const body = req.body || {};
+    if (step.hidden && (body.done === true || body.skipped === true || body.values !== undefined)) {
+      return res.status(400).json({ error: "Dieser Schritt entfällt (Bedingung nicht erfüllt)" });
+    }
     const me = rememberUser(req);
     const actor = me.name || me.username;
     const now = Date.now();
-    const r = applyStepPatch(step, req.body, { by: actor, now });
+    // Formularwerte (R4): eigener, ablehnender Prüfschritt vor dem Speichern.
+    let values = null;
+    if (body.values !== undefined) {
+      const mv = stepFields.mergeValues(step.fields, step.values, body.values);
+      if (mv.error) return res.status(400).json({ error: mv.error });
+      values = mv.value;
+    }
+    const patchBody = { ...body };
+    delete patchBody.values;
+    const hasOther = ["done", "skipped", "note", "proofUrl"].some((k) => patchBody[k] !== undefined);
+    const r = hasOther ? applyStepPatch(step, patchBody, { by: actor, now }) : { value: {} };
     if (r.error) return res.status(400).json({ error: r.error });
+    if (values) r.value.values_json = JSON.stringify(values);
+    if (Object.keys(r.value).length === 0) return res.status(400).json({ error: "Nichts zu ändern" });
+    // Pflichtfelder blockieren „Erledigt“ (R4) — mit dem Stand NACH dieser Änderung. Gilt auch für
+    // reine Wertänderungen an einem schon erledigten Schritt (Review: Pflichtwert nachträglich
+    // leeren darf den Nachweis nicht aushöhlen).
+    const staysDone = r.value.done === 1 || (step.done && r.value.done === undefined);
+    if (staysDone) {
+      const counts = new Map();
+      for (const f of step.files) counts.set(f.field_key, (counts.get(f.field_key) || 0) + 1);
+      const missing = stepFields.missingRequired(step.fields, values || step.values, counts);
+      if (missing.length) return res.status(400).json({ error: `Pflichtfelder fehlen: ${missing.join(", ")}` });
+    }
     const cols = Object.keys(r.value);
     const change = describeStepChange(step, r.value);
     const tx = db.transaction(() => {
@@ -1510,9 +1750,99 @@ function createApp() {
         const reason = change.action === "step_skipped" ? r.value.skip_reason : reasonOf(req.body);
         logEvent({ runId: run.id, stepId: step.id, entity: "step", entityId: step.id, action: change.action, actor, at: now, reason, before: change.before, after: change.after });
       }
-      syncRunStatus(run, q.stepsForRun.all(run.id), now, actor);
+      syncRunStatus(run, loadSteps(run.id), now, actor);
     });
     tx();
+    res.json(runDetail(run.id));
+  });
+
+  // --- Datei-Upload je Schrittfeld (R4) -------------------------------------------------------------
+  // Rumpf = rohe Datei (application/octet-stream), Name im Kopf X-Filename (URI-kodiert). Prüfung:
+  // Endung/MIME-Whitelist, 10 MB, Magic Bytes (lib/files.js). Ablage /data/files/<runId>/<uuid>.
+  const rawUpload = express.raw({ type: () => true, limit: FILES.MAX_FILE_BYTES + 1024 });
+  app.post("/api/runs/:id/steps/:stepId/files", rawUpload, (req, res) => {
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
+    if (!mayChangeCompleted(req, res, run)) return;
+    if (run.status === "abgebrochen") return res.status(400).json({ error: "Durchlauf ist abgebrochen — erst wieder aufnehmen" });
+    const step = annotatedStep(run.id, req.params.stepId);
+    if (!step) return res.status(404).json({ error: "Schritt nicht gefunden" });
+    const denied = stepGroupDenied(req, step);
+    if (denied) return res.status(403).json({ error: denied });
+    if (step.hidden) return res.status(400).json({ error: "Dieser Schritt entfällt (Bedingung nicht erfüllt)" });
+    const fieldKey = String(req.query.field || "");
+    const field = step.fields.find((f) => f.key === fieldKey && f.type === "file");
+    if (!field) return res.status(400).json({ error: "Kein Datei-Feld mit diesem Schlüssel" });
+    if (step.files.filter((f) => f.field_key === fieldKey).length >= FILES.MAX_FILES_PER_FIELD) {
+      return res.status(400).json({ error: `Höchstens ${FILES.MAX_FILES_PER_FIELD} Dateien je Feld` });
+    }
+    let filename = "";
+    try {
+      filename = decodeURIComponent(String(req.header("X-Filename") || ""));
+    } catch {
+      return res.status(400).json({ error: "Dateiname ungültig" });
+    }
+    const check = FILES.checkUpload({ filename, mime: req.header("content-type"), buffer: Buffer.isBuffer(req.body) ? req.body : null });
+    if (check.error) return res.status(400).json({ error: check.error });
+    const f = check.value;
+    const relative = FILES.writeFile(FILES_DIR, run.id, req.body);
+    if (!relative) return res.status(500).json({ error: "Datei konnte nicht gespeichert werden" });
+    const me = rememberUser(req);
+    const actor = me.name || me.username;
+    const now = Date.now();
+    try {
+      db.transaction(() => {
+        const info = q.insertFile.run(run.id, step.id, fieldKey, f.filename, f.mime, f.size, f.sha256, relative, actor, now);
+        logEvent({ runId: run.id, stepId: step.id, entity: "step", entityId: step.id, action: "step_file_added", actor, at: now, after: { fileId: Number(info.lastInsertRowid), field: field.label, filename: f.filename, size: f.size, sha256: f.sha256 } });
+      })();
+    } catch (err) {
+      FILES.removeFile(FILES_DIR, relative);
+      throw err;
+    }
+    res.status(201).json(runDetail(run.id));
+  });
+
+  app.get("/api/runs/:id/files/:fileId", (req, res) => {
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
+    const file = q.fileById.get(req.params.fileId, run.id);
+    if (!file) return res.status(404).json({ error: "Datei nicht gefunden" });
+    const full = FILES.absolutePath(FILES_DIR, file.path);
+    if (!full) return res.status(404).json({ error: "Datei nicht gefunden" });
+    const inline = FILES.INLINE_TYPES.has(file.mime) && req.query.download !== "1";
+    res.set("Content-Type", file.mime);
+    res.set("X-Content-Type-Options", "nosniff");
+    // Sandbox-CSP für alles außer PDF: Chromes PDF-Betrachter zeigt ein PDF unter `sandbox` nicht an
+    // (Review). PDF bleibt durch nosniff + festen Typ + Content-Disposition abgesichert.
+    if (file.mime !== "application/pdf") res.set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+    res.set("Cache-Control", "private, no-store");
+    res.set("Content-Disposition", FILES.contentDisposition(file.filename, inline));
+    res.sendFile(full, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ error: "Datei nicht gefunden" });
+    });
+  });
+
+  app.delete("/api/runs/:id/files/:fileId", (req, res) => {
+    const run = loadVisibleRun(req, res);
+    if (!run) return;
+    if (!mayChangeCompleted(req, res, run)) return;
+    if (run.status === "abgebrochen") return res.status(400).json({ error: "Durchlauf ist abgebrochen — erst wieder aufnehmen" });
+    const file = q.fileById.get(req.params.fileId, run.id);
+    if (!file) return res.status(404).json({ error: "Datei nicht gefunden" });
+    const step = annotatedStep(run.id, file.step_id);
+    if (step) {
+      const denied = stepGroupDenied(req, step);
+      if (denied) return res.status(403).json({ error: denied });
+      // Ein abgehakter Schritt behält seinen Nachweis: erst zurücksetzen, dann Datei entfernen.
+      if (step.done) return res.status(400).json({ error: "Schritt ist erledigt — erst zurücksetzen, dann die Datei entfernen" });
+    }
+    const actor = actorName(req);
+    const now = Date.now();
+    db.transaction(() => {
+      q.deleteFile.run(file.id);
+      logEvent({ runId: run.id, stepId: file.step_id, entity: "step", entityId: file.step_id, action: "step_file_removed", actor, at: now, reason: reasonOf(req.body), before: { fileId: file.id, filename: file.filename, sha256: file.sha256 } });
+    })();
+    FILES.removeFile(FILES_DIR, file.path);
     res.json(runDetail(run.id));
   });
 
@@ -1536,15 +1866,23 @@ function createApp() {
       changesAfterCompletion: changesAfterCompletion(run, events),
       completionHash: completed && completed.after ? completed.after.sha256 : null,
       events,
+      // R3: Stand des Rückkanals ins verknüpfte Ticket (zugestellt/ausstehend/fehlgeschlagen).
+      ticketFeedback: run.ticket_id ? outbox.statusForRun(run.id) : [],
+      ticketFeedbackEnabled: outbox.enabled(),
       steps: out.steps.map((s) => ({
         position: s.position,
         title: s.title,
         required: s.required,
-        status: s.done ? "erledigt" : s.skipped ? "übersprungen" : "offen",
+        status: s.hidden ? "entfällt" : s.done ? "erledigt" : s.skipped ? "übersprungen" : "offen",
         by: s.doneBy,
         at: s.doneAt,
         note: [s.note, s.skipped && s.skipReason ? `Grund: ${s.skipReason}` : ""].filter(Boolean).join(" — "),
         proofUrl: s.proofUrl,
+        // R4: Formularwerte und Dateien (Name + SHA-256) gehören auf den Nachweis.
+        values: s.fields
+          .filter((f) => f.type !== "file")
+          .map((f) => ({ label: f.label, value: f.display })),
+        files: s.files.map((f) => ({ field: (s.fields.find((x) => x.key === f.fieldKey) || {}).label || f.fieldKey, filename: f.filename, sha256: f.sha256, size: f.size })),
       })),
     });
   });
@@ -1685,6 +2023,13 @@ function createApp() {
   }
   app.runDueSchedules = runDueSchedules;
 
+  // Erinnerungen (R7) und Rückkanal ins Ticket (R3) laufen im selben Hintergrund-Takt; beide sind
+  // idempotent (run_reminders bzw. ticket_outbox) und werfen nie.
+  const stackMail = require("./lib/stack-mail");
+  app.sendReminders = (now = Date.now()) =>
+    reminders.sendReminders(db, { now, notify: stackMail.notify, runUrl, enabled: !!process.env.SETTINGS_INTERNAL_SECRET });
+  app.flushTicketOutbox = (now = Date.now()) => outbox.flush(now);
+
   // Central error handler (4-arg signature, registered last as Express requires). It never returns
   // err.message: anything arriving here is by definition an error no route turned into its own clear
   // message, so it carries internal detail that must not reach a client.
@@ -1716,7 +2061,13 @@ async function start() {
   // Ein Fehler wird geloggt, der nächste Durchlauf versucht es erneut (wie tickets.runMinuteJob).
   setInterval(() => {
     app.runDueSchedules().catch((err) => console.error("runbooks: Zeitplan-Job fehlgeschlagen:", err.message));
+    app.sendReminders().catch((err) => console.error("runbooks: Erinnerungen fehlgeschlagen:", err.message));
   }, SCHEDULE_CHECK_INTERVAL_MS).unref();
+  // Rückkanal ins Ticket: ausstehende Meldungen jede Minute nachschieben (Wartezeit je Eintrag
+  // steuert lib/ticket-feedback.js).
+  setInterval(() => {
+    app.flushTicketOutbox().catch((err) => console.error("runbooks: Rückkanal-Job fehlgeschlagen:", err.message));
+  }, 60 * 1000).unref();
   // Im Container immer 3000; PORT nur für die lokale Prüfung neben anderen Apps.
   const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, () => console.log(`runbooks listening on ${PORT} (${PUBLIC_BASE_URL})`));

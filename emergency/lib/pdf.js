@@ -171,7 +171,10 @@ function numberedLines(doc, text, { fontSize = 9, gap = 2 } = {}) {
 // Freigabezeitpunkt statt „heute“.
 // `withRevisions: false` lässt den Anhang „Änderungsprotokoll“ ganz weg -- für die Fassung im
 // Kundenportal (Tiefe-Runde portal-inhalte), die keine Mitarbeiternamen aus dem Protokoll zeigt.
-async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, revisions, scenarioKindLabel, branding, releaseNote = "", standDate = null, withRevisions = true }) {
+// emergency-tiefe (BSI 200-4/NIS2): `alarm`, `profile`/`dutyMatrix`/`disclaimer`, `processes`/
+// `biaFindings`, `exercises`/`exerciseStatus` (aus server.js pdfPartsOf). Fehlen sie (Fassung von
+// vor dieser Runde), bleiben die Kapitel weg.
+async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, revisions, scenarioKindLabel, branding, releaseNote = "", standDate = null, withRevisions = true, alarm, profile, dutyMatrix, disclaimer = "", processes, biaFindings = [], exercises, exerciseStatus = null }) {
   const doc = pdfNewDoc();
   doc.stackBranding = branding || null;
   const bufferPromise = pdfToBuffer(doc);
@@ -227,6 +230,125 @@ async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, 
     doc.moveDown(0.4);
   });
 
+  const fullWidth = () => doc.page.width - PDF_MARGIN * 2;
+  const para = (text, { color = PDF_TEXT, size = 9, bold = false } = {}) => {
+    doc.x = PDF_MARGIN;
+    doc.font(bold ? "Body-Bold" : "Body").fontSize(size).fillColor(color).text(text, { width: fullWidth() });
+  };
+  const label = (text, color = PDF_MUTED) => {
+    doc.x = PDF_MARGIN;
+    doc.font("Body-Bold").fontSize(8.5).fillColor(color).text(text);
+  };
+  const hours = (v) => (v == null ? "—" : `${String(v).replace(".", ",")} h`);
+
+  // --- Alarmierung und Eskalation (BSI 200-4: Störung → Notfall → Krise) ---
+  if (alarm !== undefined) {
+    pdfSectionHeading(doc, "Alarmierung und Eskalation");
+    const defined = (alarm || []).filter((l) => l.defined || (l.chain || []).length > 0);
+    if (defined.length === 0) para("Noch keine Alarmierungsstufen festgelegt.", { color: PDF_MUTED });
+    for (const l of defined) {
+      pdfSubHeading(doc, `Stufe: ${l.label || l.level}`);
+      if (l.criteria) {
+        label("Woran erkennbar");
+        numberedLines(doc, l.criteria);
+      }
+      if (l.decidedBy) para(`Wer ruft aus: ${l.decidedBy}`, { color: PDF_MUTED });
+      if (l.actions) {
+        label("Was dann passiert");
+        numberedLines(doc, l.actions);
+      }
+      if ((l.chain || []).length) {
+        label("Alarmierungskette (in dieser Reihenfolge)", PDF_ACCENT);
+        pdfTable(doc, {
+          columns: [
+            { label: "Nr.", weight: 0.6 },
+            { label: "Rolle / Name", weight: 3 },
+            { label: "Telefon", weight: 2.2 },
+            { label: "Erreichbar", weight: 2.4 },
+          ],
+          rows: l.chain.map((c, i) => [
+            i + 1,
+            `${c.role ? `${c.role}: ` : ""}${c.name}`,
+            c.phone + (c.phoneAlt ? ` / ${c.phoneAlt}` : ""),
+            [c.reachMinutes != null ? `binnen ${c.reachMinutes} min` : "", c.availability, c.note].filter(Boolean).join(" · "),
+          ]),
+        });
+      }
+    }
+  }
+
+  // --- Meldepflichten (DSGVO, NIS2, Versicherung) ---
+  if (dutyMatrix !== undefined) {
+    pdfSectionHeading(doc, "Meldepflichten und Fristen");
+    if (disclaimer) para(disclaimer, { color: PDF_MUTED, size: 8 });
+    doc.moveDown(0.3);
+    const p = profile || {};
+    const facts = [
+      ["NIS2-Einstufung", `${p.nis2Label || "noch nicht eingestuft"}${p.kritis ? " · KRITIS-Betreiber" : ""}`],
+      ["Datenschutz-Aufsicht", p.dpaName ? `${p.dpaName}${p.dpaUrl ? ` (${p.dpaUrl})` : ""}` : "nicht hinterlegt"],
+      ["Cyberversicherung", p.insurer ? `${p.insurer}${p.insurancePolicy ? `, Police ${p.insurancePolicy}` : ""}${p.insuranceHotline ? `, Hotline ${p.insuranceHotline}` : ""}${p.insuranceDeadlineHours != null ? `, Meldefrist ${hours(p.insuranceDeadlineHours)}` : ""}` : "keine hinterlegt"],
+    ];
+    if (p.dpaContact) facts.splice(2, 0, ["Hinweis Aufsicht", p.dpaContact]);
+    for (const [k, v] of facts) {
+      doc.x = PDF_MARGIN;
+      doc.font("Body-Bold").fontSize(8.5).fillColor(PDF_MUTED).text(k);
+      doc.font("Body").fontSize(9.5).fillColor(PDF_TEXT).text(v, { width: fullWidth() });
+      doc.moveDown(0.2);
+    }
+    para("Die Fristen laufen ab Kenntnis des Vorfalls. Kenntnisnahme sofort mit Uhrzeit notieren.", { bold: true, size: 9 });
+    doc.moveDown(0.3);
+    pdfTable(doc, {
+      columns: [
+        { label: "Meldung", weight: 3 },
+        { label: "An", weight: 2.4 },
+        { label: "Frist", weight: 1.6 },
+        { label: "Wann", weight: 2 },
+        { label: "Grundlage", weight: 1.6 },
+      ],
+      rows: (dutyMatrix || []).map((d) => [
+        d.label + (d.applies ? (d.check ? " (Einstufung prüfen)" : "") : " — entfällt"),
+        [d.recipient, d.channel].filter(Boolean).join(" · "),
+        d.deadlineText,
+        d.applies ? d.triggerLabel : d.reason,
+        d.legalBasis,
+      ]),
+      emptyText: "Keine Meldepflichten hinterlegt.",
+    });
+  }
+
+  // --- Geschäftsprozesse (BIA light), vor den Systemen ---
+  if (processes !== undefined) {
+    pdfSectionHeading(doc, "Geschäftsprozesse und tolerierbare Ausfallzeiten");
+    para("MTPD = maximal tolerierbare Ausfallzeit des Prozesses; RTO-/RPO-Ziel = bis wann die Systeme wieder laufen müssen bzw. wie viel Datenverlust höchstens hinnehmbar ist.", { color: PDF_MUTED, size: 8.5 });
+    doc.moveDown(0.3);
+    pdfTable(doc, {
+      columns: [
+        { label: "Prozess", weight: 3 },
+        { label: "Krit.", weight: 1 },
+        { label: "MTPD", weight: 1 },
+        { label: "RTO-/RPO-Ziel", weight: 1.7 },
+        { label: "Systeme", weight: 3 },
+      ],
+      rows: (processes || []).map((pr) => [
+        pr.name + (pr.ownerName ? `\nverantwortlich: ${pr.ownerName}` : ""),
+        pr.criticality,
+        hours(pr.mtpd_hours),
+        `${hours(pr.rto_target_hours)} / ${hours(pr.rpo_target_hours)}`,
+        (pr.systemNames || []).join(", "),
+      ]),
+      emptyText: "Keine Geschäftsprozesse erfasst.",
+    });
+    for (const pr of processes || []) {
+      if (!pr.emergency_operation) continue;
+      pdfSubHeading(doc, `Notbetrieb: ${pr.name}`);
+      numberedLines(doc, pr.emergency_operation);
+    }
+    if (biaFindings.length) {
+      label("Prüfung Wiederanlauf gegen Prozesse", PDF_ACCENT);
+      for (const f of biaFindings) para(`${f.severity === "warn" ? "! " : "i "}${f.text}`, { size: 8.5 });
+    }
+  }
+
   // --- Kritische Systeme mit Wiederanlaufplan ---
   // Kopfzeilen bewusst kurz (Live-Test-Befund, Zusatz zu K2): "Reihenfolge" und "Kritikalität" sind
   // je einzelnes Wort breiter als ihre Spalte (fontSize 8, GROSSBUCHSTABEN aus pdfTable) und pdfkit
@@ -251,6 +373,7 @@ async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, 
     pdfSubHeading(doc, s.name);
     if (s.depends_on) { doc.x = PDF_MARGIN; doc.font("Body").fontSize(9).fillColor(PDF_MUTED).text(`Abhängig von: ${s.depends_on}`, { width: doc.page.width - PDF_MARGIN * 2 }); }
     if (s.backup_location) { doc.x = PDF_MARGIN; doc.font("Body").fontSize(9).fillColor(PDF_MUTED).text(`Sicherungsort: ${s.backup_location}`, { width: doc.page.width - PDF_MARGIN * 2 }); }
+    if (s.backup_interval_hours != null) { doc.x = PDF_MARGIN; doc.font("Body").fontSize(9).fillColor(PDF_MUTED).text(`Sicherungsintervall: ${String(s.backup_interval_hours).replace(".", ",")} h`, { width: doc.page.width - PDF_MARGIN * 2 }); }
     if (s.recovery_steps) numberedLines(doc, s.recovery_steps);
     if (s.notes) { doc.x = PDF_MARGIN; doc.font("Body").fontSize(9).fillColor(PDF_TEXT).text(s.notes, { width: doc.page.width - PDF_MARGIN * 2 }); }
   }
@@ -276,6 +399,39 @@ async function buildHandbookPdf({ customer, contacts, systems, scenarios, meta, 
       doc.font("Body").fontSize(9).fillColor(PDF_TEXT).text(s.escalation, { width: doc.page.width - PDF_MARGIN * 2 });
     }
     doc.moveDown(0.3);
+  }
+
+  // --- Übungen mit Nachweis ---
+  if (exercises !== undefined) {
+    pdfSectionHeading(doc, "Übungen und Tests (Nachweis)");
+    const st = exerciseStatus;
+    if (st) {
+      const fmt = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString("de-DE") : "—");
+      para(
+        st.lastPerformed
+          ? `Letzte Übung: ${fmt(st.lastPerformed)} · nächste fällig: ${fmt(st.nextDue)}${st.state === "due" ? " (überfällig)" : ""}`
+          : `Noch keine Übung durchgeführt${st.planned ? ` · geplant: ${fmt(st.planned)}` : ""}`,
+        { bold: true, size: 9.5 }
+      );
+      doc.moveDown(0.3);
+    }
+    pdfTable(doc, {
+      columns: [
+        { label: "Datum", weight: 1.4 },
+        { label: "Übung", weight: 3.2 },
+        { label: "Teilnehmende", weight: 2.2 },
+        { label: "Ergebnis", weight: 1.4 },
+        { label: "Maßnahmen", weight: 3 },
+      ],
+      rows: (exercises || []).map((e) => [
+        e.performed_on ? new Date(`${e.performed_on}T00:00:00`).toLocaleDateString("de-DE") : `geplant ${e.planned_on ? new Date(`${e.planned_on}T00:00:00`).toLocaleDateString("de-DE") : ""}`,
+        `${e.kindLabel || e.kind}: ${e.title}${e.scenarioTitle ? ` (${e.scenarioTitle})` : ""}${e.run_url ? "\nDurchlauf in runbooks" : ""}`,
+        e.participants,
+        e.resultLabel,
+        [e.measures, e.measures_due ? `bis ${new Date(`${e.measures_due}T00:00:00`).toLocaleDateString("de-DE")}${Number(e.measures_done) ? " (erledigt)" : ""}` : ""].filter(Boolean).join("\n"),
+      ]),
+      emptyText: "Keine Übungen erfasst.",
+    });
   }
 
   // --- Anhang: Änderungsprotokoll (letzte 50, wie im Handbuch-Reiter) ---

@@ -147,6 +147,18 @@ test("tokens.css Abschnitt 7c (Handy) enthält nur Regeln unter @media (max-widt
   assert.equal(rest.trim(), "", "Regeln außerhalb von @media (max-width: 640px) in Abschnitt 7c:\n" + rest.trim().slice(0, 300));
 });
 
+// Live-Befund 2026-09-26 (doku „Windows Update", 320/390 px): ein Knopf mit langer Beschriftung in
+// einer .toolbar ließ die Seite waagerecht scrollen (.btn ist nowrap). Zentral gelöst im Handy-
+// Abschnitt — diese Probe hält die Regel dort fest.
+test("tokens.css Handy-Abschnitt: Knöpfe in .toolbar/.cluster/.actions brechen um statt überzulaufen", () => {
+  const css = fs.readFileSync(path.join(ROOT, "shared/tokens.css"), "utf8");
+  const section = css.slice(css.indexOf("7c  HANDY"), css.indexOf("8  BEWEGUNG UND DRUCK"));
+  const rule = /:where\(\.toolbar, \.cluster, \.actions\) > \.btn \{([^}]*)\}/.exec(section);
+  assert.ok(rule, "Regel für Knöpfe in Leisten im Abschnitt 7c erwartet");
+  assert.match(rule[1], /white-space:\s*normal/);
+  assert.match(rule[1], /max-width:\s*100%/);
+});
+
 test("shared/mobile.js greift nur unter der Handy-Grenze (640px)", () => {
   const js = fs.readFileSync(path.join(ROOT, "shared/mobile.js"), "utf8");
   assert.match(js, /matchMedia\("\(max-width: 640px\)"\)/);
@@ -162,12 +174,45 @@ test("shared/mobile.js greift nur unter der Handy-Grenze (640px)", () => {
 // darüber. go/lib/pages.js ist bewusst nicht Teil von browserJs/appPages: das sind
 // serverseitige Landing-Pages für externe Linkklicks (eigenes Mini-Layout ohne App-Shell,
 // keine `.view-header`-Ansicht) — geprüft in go/test/unit/pages.test.js stattdessen.
-test("kein <h1> als erstes Element in einer .card (Bauregel 5 — Seitenkopf gehört in .view-header)", () => {
-  const HEAD_IN_CARD = /<div\s+class=["'][^"']*\bcard\b[^"']*["'][^>]*>\s*<h1\b/;
+// Re-Audit S4 (D10): vorher nur `<div class="card">` mit H1 als ERSTEM Kind — `<section|article
+// class="card">` (sites-admin) und ein H1 nach `toolBackLink()`/`<p>` in der Karte rutschten durch.
+// Jetzt: jedes öffnende div/section/article mit der Klasse `card` (exakt, nicht `card-body`), H1
+// irgendwo bis zum passenden schließenden Tag desselben Namens (Tiefe mitgezählt). Fehlt der
+// schließende Tag im Quelltext (Karte per String-Verkettung zusammengesetzt), sucht die Prüfung
+// höchstens CARD_WINDOW Zeichen weit, damit ein H1 einer späteren Ansicht nicht zählt.
+const CARD_WINDOW = 1500;
+function h1InsideCard(src) {
+  const open = /<(div|section|article)\b[^>]*\bclass=["']([^"']*)["'][^>]*>/g;
+  let m;
+  while ((m = open.exec(src))) {
+    if (!/(?:^|\s)card(?:\s|$)/.test(m[2])) continue;
+    const rest = src.slice(open.lastIndex, open.lastIndex + CARD_WINDOW);
+    const scan = new RegExp(`<(/?)${m[1]}\\b[^>]*>|<h1\\b`, "g");
+    let depth = 1;
+    let t;
+    while ((t = scan.exec(rest))) {
+      if (t[0].startsWith("<h1")) return true;
+      depth += t[1] ? -1 : 1;
+      if (depth === 0) break;
+    }
+  }
+  return false;
+}
+
+test("h1InsideCard: erkennt section/article und H1 nach anderem Inhalt, ignoriert H1 nach der Karte", () => {
+  assert.equal(h1InsideCard('<section class="card"><h1>x</h1></section>'), true);
+  assert.equal(h1InsideCard('<article class="card wide"><a>zurück</a><p>t</p><h1>x</h1></article>'), true);
+  assert.equal(h1InsideCard('<div class="card"><div class="row"></div><h1>x</h1></div>'), true);
+  assert.equal(h1InsideCard('<div class="card"><div><p></p></div></div><h1>x</h1>'), false);
+  assert.equal(h1InsideCard('<div class="card-body"><h1>x</h1></div>'), false);
+  assert.equal(h1InsideCard('<header class="view-header"><h1>x</h1></header><section class="card"><h2>y</h2></section>'), false);
+});
+
+test("kein <h1> in einer .card (div/section/article; Bauregel 5 — Seitenkopf gehört in .view-header)", () => {
   const hits = [];
   for (const f of [...browserJs, ...appPages]) {
     const s = fs.readFileSync(f, "utf8");
-    if (HEAD_IN_CARD.test(s)) hits.push(rel(f));
+    if (h1InsideCard(s)) hits.push(rel(f));
   }
   assert.deepEqual(hits, [], "H1 aus der .card vor die Karte in ein .view-header verschieben (z.B. convert/public/shared.js#toolHeader)");
 });

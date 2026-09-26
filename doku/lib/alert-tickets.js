@@ -56,11 +56,17 @@ const SEVERITIES = new Set(["critical", "error", "warning", "info"]);
 
 // Stabil je Standort (Re-Audit R1, N10): ein neu geöffneter Standort-Alarm (etwa nach
 // Wiederkehr und erneutem Ausfall) landet im offenen Ticket statt in einem zweiten.
-function externalIdOf(alert) {
+// Nach einer Gerätezusammenführung (Nahtstellen R3, B4) behält ein gewanderter Alarm die ID seines
+// Tickets (rmm_alerts.ticket_external_id, gesetzt von device-merge.js) — sonst eröffnete die
+// nächste Meldung ein zweites Ticket unter der neuen Geräte-ID.
+function derivedExternalIdOf(alert) {
   if (alert.kind === "site") return `site:${alert.customer_id}:${alert.location_id || 0}`;
   if (alert.check_id && alert.general_device_id) return `check:${alert.check_id}:device:${alert.general_device_id}`;
   if (!alert.check_id && alert.general_device_id && /^Hilfe angefordert/.test(alert.title || "")) return `help:device:${alert.general_device_id}`;
   return `alert:${alert.id}`;
+}
+function externalIdOf(alert) {
+  return alert.ticket_external_id || derivedExternalIdOf(alert);
 }
 
 function alertUrl(alert, publicBase) {
@@ -273,7 +279,8 @@ function validateTicketClosed(body) {
 function alertWhereFor(externalId) {
   let m;
   if ((m = /^check:(\d+):device:(\d+)$/.exec(externalId))) return { sql: "check_id = $1 AND general_device_id = $2", params: [Number(m[1]), Number(m[2])] };
-  if ((m = /^help:device:(\d+)$/.exec(externalId))) return { sql: "check_id IS NULL AND general_device_id = $1 AND kind = '' AND title LIKE 'Hilfe angefordert%'", params: [Number(m[1])] };
+  // Hilfe-Alarme tragen seit Migration 046 kind 'help' (ältere Zeilen noch ''), Nahtstellen R3, B1.
+  if ((m = /^help:device:(\d+)$/.exec(externalId))) return { sql: "check_id IS NULL AND general_device_id = $1 AND kind IN ('', 'help') AND title LIKE 'Hilfe angefordert%'", params: [Number(m[1])] };
   if ((m = /^site:(\d+):(\d+)$/.exec(externalId))) return { sql: "kind = 'site' AND customer_id = $1 AND COALESCE(location_id, 0) = $2", params: [Number(m[1]), Number(m[2])] };
   if ((m = /^alert:(\d+)$/.exec(externalId))) return { sql: "id = $1", params: [Number(m[1])] };
   return null;
@@ -285,9 +292,13 @@ async function resolveForTicket(db, { externalIds, status, ticketLabel, actor },
   for (const externalId of externalIds) {
     const w = alertWhereFor(externalId);
     if (!w) continue;
+    // Ein Alarm, der mit einer Gerätezusammenführung gewandert ist, hört weiter auf die alte ID
+    // seines Tickets (B4); einer, der eine andere ID mitgebracht hat, nicht mehr auf die abgeleitete.
+    const idParam = `$${w.params.length + 1}`;
     const { rows } = await db.query(
       `SELECT id, kind, title, device_name, customer_id, general_device_id FROM rmm_alerts
-        WHERE ${w.sql} AND status IN ('open', 'acknowledged', 'suppressed')`, w.params);
+        WHERE ((${w.sql}) AND ticket_external_id IN ('', ${idParam}) OR ticket_external_id = ${idParam})
+          AND status IN ('open', 'acknowledged', 'suppressed')`, [...w.params, externalId]);
     for (const a of rows) {
       const why = alertKinds.resolveRefusal(a);
       if (why) { out.skipped.push({ externalId, title: a.title, reason: why }); continue; }
@@ -368,6 +379,6 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
 }
 
 module.exports = {
-  register, report, send, flush, retryOutbox, payloadFor, externalIdOf, enabled, setFetch, loadAlert, backoffMs, PARALLEL,
+  register, report, send, flush, retryOutbox, payloadFor, externalIdOf, derivedExternalIdOf, enabled, setFetch, loadAlert, backoffMs, PARALLEL,
   ticketClosedRouter, validateTicketClosed, alertWhereFor, resolveForTicket,
 };

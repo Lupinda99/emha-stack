@@ -5,7 +5,12 @@
 // HTML-Mail lässt sich leichter tarnen als Klartext (Spec §5 "Phishing mit echten Magic-Links").
 "use strict";
 
-function loginMail({ brandName, link }) {
+// `code` (Nahtstellen R3): 6 Ziffern für den Fall „Link auf einem anderen Gerät geöffnet" — der
+// Link gilt nur im Browser, in dem die Anmeldung angefordert wurde; dort lässt sich stattdessen
+// der Code eingeben. Ohne gültigen Code bleibt der Text wie bisher.
+const CODE_RE = /^\d{6}$/;
+function loginMail({ brandName, link, code = null }) {
+  const withCode = typeof code === "string" && CODE_RE.test(code);
   const text = [
     "Guten Tag,",
     "",
@@ -15,7 +20,16 @@ function loginMail({ brandName, link }) {
     "",
     "Der Link ist 15 Minuten gültig und funktioniert nur einmal.",
     "",
-    "Bitte geben Sie diesen Link niemals weiter -- wir fragen nie danach, auch nicht am Telefon.",
+    ...(withCode ? [
+      "Der Link funktioniert nur in dem Browser, in dem Sie ihn angefordert haben. Lesen Sie diese",
+      "E-Mail auf einem anderen Gerät, geben Sie dort stattdessen diesen Code ein:",
+      "",
+      `    ${code.slice(0, 3)} ${code.slice(3)}`,
+      "",
+    ] : []),
+    withCode
+      ? "Bitte geben Sie diesen Link und diesen Code niemals weiter -- wir fragen nie danach, auch nicht am Telefon."
+      : "Bitte geben Sie diesen Link niemals weiter -- wir fragen nie danach, auch nicht am Telefon.",
     "",
     "Wenn Sie diese Anmeldung nicht angefordert haben, können Sie diese E-Mail einfach ignorieren.",
     "Es wurde noch nichts freigeschaltet.",
@@ -39,4 +53,4 @@ function validLoginLink(link, domain) {
   return TOKEN_RE.test(token);
 }
 
-module.exports = { loginMail, validLoginLink, TOKEN_RE };
+module.exports = { loginMail, validLoginLink, TOKEN_RE, CODE_RE };

@@ -31,14 +31,16 @@ function reasonFor(status) {
 
 // {to, link}: `link` muss die vom Aufrufer bereits fertig gebaute Anmelde-URL sein (ein Kontakt mit
 // Zugang zu mehreren Kunden bekommt mehrere separate Mails, eine je Link -- siehe lib/login-flow.js).
-async function sendLoginMail({ to, link }, { timeoutMs = 10000 } = {}) {
+// `code` (Nahtstellen R3): 6-stelliger Code für den Browser, in dem die Anmeldung angefordert
+// wurde — settings baut ihn in den Text ein (prüft das Format selbst).
+async function sendLoginMail({ to, link, code = null }, { timeoutMs = 10000 } = {}) {
   const { secret, baseUrl } = config();
   if (!secret) return { ok: false, reason: "kein-secret" };
   try {
     const res = await fetch(`${baseUrl}/api/internal/portal/login-mail`, {
       method: "POST",
       headers: { "X-Internal-Auth": secret, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ to, link }),
+      body: JSON.stringify(code ? { to, link, code } : { to, link }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status >= 200 && res.status < 300) return { ok: true };

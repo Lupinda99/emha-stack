@@ -21,6 +21,75 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Conversions, je Träger, Gerät/Land/OS/Browser; CSV und Druck/PDF mit beiden Logos.
 - **go: Link-Gesundheit** (G-6): täglicher Check der Link-Ziele mit Statuswort am Link und
   „Jetzt prüfen“; zweimal kaputt → Hinweis unter „Heute“. Schema additiv (`links.health_*`).
+- **Notfallhandbuch nach BSI 200-4 / NIS2** (Tiefe-Runde emergency-tiefe, Audit S3 E4–E6; emergency
+  Migration 8, rein additiv; Hinweis „keine Rechtsberatung“ überall):
+  - **Meldepflichten**: Einstufung je Kunde (NIS2-Klasse, KRITIS, Datenschutz-Aufsicht je Bundesland,
+    Cyberversicherung mit Meldefrist/Hotline) und Meldepflicht-Matrix (DSGVO Art. 33 72 h, Art. 34
+    unverzüglich bei hohem Risiko, § 32 BSIG 24 h/72 h/1 Monat, Versicherung laut Police, optional
+    ZAC und Bank), Standard oder je Kunde angepasst.
+  - **Fristen-Uhr und Meldeprotokoll im Vorfall-Modus** von doku (Karte „Meldepflichten und
+    Fristen“: Kenntnisnahme änderbar, Einschätzung, Restzeit je Meldung, „Protokollieren …“ mit
+    Empfänger, Zeitpunkt, Aktenzeichen oder begründet „nicht erforderlich“); Vorfälle ohne Gerät
+    direkt im Notfallhandbuch. Fristen in „Heute“ und der Glocke (`kind: frist`, `dueAt`), solange
+    eine Frist offen ist. **Neues Geheimnis `EMERGENCY_INCIDENT_SECRET`** (nur doku + emergency, in
+    `.env` ergänzen; leer = Anbindung aus); Einträge aus doku stehen als „über doku: <Name>“ im Protokoll.
+  - **Alarmierungsstufen** Störung/Notfall/Krise mit Kriterien, „Wer ruft aus“ und
+    Alarmierungskette aus den Kontakten; im PDF und im Kundenportal.
+  - **Geschäftsprozesse (BIA light)** mit MTPD, RTO-/RPO-Ziel, Schadensstufen, Notbetrieb und
+    Systemen; Warnung bei RTO > MTPD oder Sicherungsintervall > RPO, Vorschlag der
+    Wiederanlauf-Reihenfolge; Systeme haben ein Sicherungsintervall.
+  - **Übungen mit Nachweis** (jährlich fällig je Kunde/Szenario, Ergebnis, Maßnahmen mit Frist),
+    optional als runbooks-Durchlauf (neue interne Endpunkte in runbooks); Fälligkeit in „Heute“ und
+    in der Sammelmail.
+  - Vollständigkeit (13 Punkte), Offline-PDF, Druckansicht und Freigabe-Snapshot um die neuen
+    Kapitel ergänzt; bestehende Freigaben bleiben gültig, solange nichts Neues erfasst ist.
+- **Kundenportal: Code für ein anderes Gerät** (Nahtstellen R3, S2-Audit Bug 6; portal Migration 4):
+  Wird der Anmeldelink am Handy geöffnet, aber am PC angefordert, steht in derselben Mail ein
+  6-stelliger Code, den man am PC eingibt („Link auf einem anderen Gerät geöffnet? Code eingeben“).
+  Gleiche Browserbindung und Einmaligkeit wie der Link, 5 Versuche je Browser/20 je Adresse in 15 min,
+  danach verfallen die offenen Links dieses Browsers. settings nimmt `code` (genau 6 Ziffern) für
+  die Anmeldemail an.
+- **doku: Offboarding-Automatik für Jobs** (S1-Audit S6/N14, Migration 050): stündlicher Abgleich mit
+  settings; Jobs mit Zeitplan, deren Besitzer in Authentik deaktiviert ist, gehen aus (Grund in der
+  Jobliste, Protokoll „Offboarding-Abgleich“). Bei unbekanntem Verzeichnis oder unbekanntem Besitzer
+  passiert nichts.
+- **customers: „Anonymisierung im Service Desk offen“** in Queue und „Heute“ (S2-Audit Bug 4), als
+  Fehler mit Hinweis, wenn `CONTACT_SCRUB_SECRET` fehlt.
+- **settings: `channels` für `/api/internal/notify`** — `["inapp"]` füllt nur den Posteingang.
+- **runbooks: Rückkanal ins Ticket** (Tiefe-Runde runbooks-tiefe, Audit A5/S3 R3): ein aus einem
+  Ticket gestarteter Durchlauf übernimmt Zuständigen, Frist und Gerät des Tickets und meldet Beginn,
+  Abschluss, erneutes Öffnen, Wiederaufnahme und Abbruch (mit Begründung) als internen Kommentar ins
+  Ticket — über eine geordnete Outbox mit Wiederholung (`ticket_outbox`) und den neuen tickets-Endpunkt
+  `POST /api/internal/tickets/:id/runbook-note` (neues Geheimnis `TICKETS_RUNBOOKS_SECRET`, leer =
+  aus). Optional setzt der Abschluss das Ticket auf „gelöst“/„geschlossen“ (Häkchen beim Start bzw.
+  „Bei Abschluss“ am Durchlauf, Vorgabe aus, nur vorwärts). Die Ticketakte zeigt verknüpfte
+  Durchläufe mit Status, „! Überfällig“, Zuständigem und Frist.
+- **runbooks: Formularfelder und Datei-Uploads je Schritt** (R4, Migration 10): Text, Zahl, Ja/Nein,
+  Auswahl, Datum, Datei; Pflichtfelder blockieren „Erledigt“; Uploads mit Whitelist, 10 MB und
+  Magic-Bytes-Prüfung, Ablage im Volume `runbooks_data`. Werte und Dateien (mit SHA-256) stehen im
+  gedruckten Nachweis und im festgeschriebenen Abschlussstand, nicht im Kundenportal.
+- **runbooks: Bedingungen und Gruppe je Schritt** (R8): „nur zeigen, wenn Feld X = Y“ (entfallene
+  Schritte zählen nicht zum Fortschritt) und „nur Gruppe G darf diesen Schritt bearbeiten“.
+- **runbooks: Massenaktionen und CSV-Export** (R6): Durchläufe ankreuzen und zuweisen, Frist setzen
+  oder mit Begründung abbrechen (Recht „Durchläufe starten und abarbeiten“, Abgeschlossene nur mit
+  „wieder öffnen oder ändern“); CSV mit denselben Filtern, Semikolon + BOM, Formelschutz.
+- **runbooks: Erinnerungen** (R7): fällig in den nächsten 24 Stunden erscheint in „Heute“/Glocke;
+  neues Ereignis `runbooks.run_due` (Mail/Posteingang „morgen fällig“/„überfällig“, je Frist einmal,
+  Vorgabe aus).
+- **Websites: Papierkorb, Protokoll, 404-Seite, Kontaktformular-Postfach** (Re-Audit S4, sites P1):
+  Löschen verschiebt die Website 30 Tage in den Papierkorb (Wiederherstellen, solange Adresse und
+  Domain frei sind; Bestätigung serverseitig), Protokoll aller Verwaltungsaktionen, die
+  `404.html` einer Kundensite wird mit Status 404 ausgeliefert, und jede Kontaktformular-Nachricht
+  liegt 90 Tage im Postfach der Website — auch wenn der Mail-Konnektor ausfällt (neuer
+  beschreibbarer Mount `/opt/client-sites/.inbox` für den Gateway).
+- **Mein Profil als „Mein Konto“** (Re-Audit S4, profile P1/P2): Mobil, Einwilligungen für
+  Ticket-Signatur und Notfallhandbuch, Benachrichtigungen je Ereignis (über settings), Sicherheit
+  (letzte Anmeldung, Links zu Passwort/MFA/Sitzungen), Abwesenheit und Vertretung.
+  tickets: Signatur-Platzhalter `{{techniker.name|email|telefon|mobil}}` und Abwesenheitshinweis
+  beim Zuweisen; emergency: Kontakt aus Mitarbeiterprofil übernehmen.
+- **Dateiversand in Heute, Posteingang und Suche** (Re-Audit S4, share P1): ungesehene
+  Kunden-Uploads als Eingang (fällig nach 4 h), leere Anfragen kurz vor Ablauf als Frist,
+  Freigaben in der Befehlspalette; neues Ereignis `share.upload.received` (Vorgabe nur Posteingang).
 - **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
   `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
   Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
@@ -372,6 +441,27 @@ Re-Audit R4, Paket `shell-ux`:
   180 Tage Aufbewahrung statt der festen 500 Einträge.
 - **lookup: nach status übernommene Watchlist-Einträge** prüft lookup nicht mehr selbst (keine
   Doppelüberwachung); „Ticket bei Befund“ wird zu „Ticket anlegen“ am Monitor.
+- **doku: Gesundheits-Tor in Wartung** (S1-Audit B6): Im Wartungsfenster zählt statt des stummen
+  Alarms der Check-Zustand (Fehler/kritisch über der Schwelle); ohne Messung seit der Installation
+  gibt es kein Urteil, das Gerät steht nicht mehr als „gesund“ im Nenner („in Wartung ohne Messung“).
+- **tickets: Meldungen auch mit eigenem SMTP im zentralen Posteingang** (S2-Audit Bug 7): mit
+  `TICKETS_SMTP_HOST` gehen Ereignisse mit `channels: ["inapp"]` an settings (Mail weiter selbst);
+  Start-Warnung ohne `SETTINGS_INTERNAL_SECRET`, CI-Test `scripts/test/inbox-env.test.js`.
+- **Handy: lange Knöpfe in Leisten brechen um** (tokens.css 7c): `.toolbar/.cluster/.actions > .btn`
+  unter 640px mit Zeilenumbruch — doku „Windows Update“ scrollte bei 320/390 px waagerecht.
+- **Kundenportal-Doku: Go-Live-Gate** ZAP live (0 FAIL/4 WARN/63 PASS, 10015 begründet) und
+  Playwright-Abnahme abgehakt; offen: überwachtes `security@<DOMAIN>` bzw. `SECURITY_CONTACT`,
+  echter Magic-Link-Test mit eigenem Testkontakt.
+- **runbooks: Durchlaufliste und Übersicht in SQL** (R6): Filter, Sortierung (Status, Fälligkeit,
+  neueste, zuletzt abgeschlossen, Kunde, Titel) und Seiten („Mehr laden“) in der Datenbank statt
+  alle Durchläufe samt Schritten in den Speicher zu laden; `GET /api/runs` liefert zusätzlich
+  `total`/`hasMore`, die Übersicht zeigt höchstens 50 Zeilen je Liste. Neue Indizes
+  `runs(status, due_at)`, `runs(customer_id)`, `runs(template_id)`.
+- **Umwandeln** (Re-Audit R4/S4): die hochgeladene Datei bleibt nach dem Download bis zu 30 Minuten
+  gewählt — zweites Format oder erneuter Download ohne neues Hochladen.
+- **CI** (Re-Audit S4, D10): die H1-in-Karte-Prüfung erkennt auch `<section|article class="card">`
+  und ein H1 an beliebiger Stelle in der Karte; die öffentliche Ticket-Statusseite hat ihren Titel
+  jetzt in einem Seitenkopf.
 - **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
   keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
   noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
@@ -737,6 +827,35 @@ Re-Audit R4, Paket `shell-ux`:
 - **status: Folgestörung nach Wartung** (Tiefe-Audit S3): Fehlprüfungen des Kinds im Wartungsfenster
   des Eltern-Monitors zählten beim Lösen der „Folge von …“-Markierung mit; die eigene Störung wurde
   direkt nach Fensterende gemeldet, bevor das Kind neu geprüft war.
+- **emergency**: Das Kundenportal zeigt eine abgelaufene freigegebene Notfallkarte mit dem Warnwort
+  „Gültigkeit abgelaufen“ statt nur mit Datum (Re-Audit S3).
+- **emergency**: Die Attention-Liste antwortete mit 500, sobald eine Notfallkarte über zwölf Monate
+  nicht geprüft war (fehlender Import von `STALE_REVIEW_MS`).
+
+- **doku: Ticket gelöst schließt Hilfe-Alarme** (S1-Audit B1): der Rückkanal suchte nur `kind ''`,
+  Hilfe-Alarme haben seit 046 `kind 'help'`.
+- **doku: vom Vorfall stornierte Job-Schritte** (B2) stehen sofort auf „Wegen Vorfall abgebrochen“
+  statt bis zum Fensterende auf „läuft“; stornierte Schritte zählen nie als Fehlschlag (kein
+  Wiederholen, kein nächster Schritt).
+- **doku: kein Update-Angebot an Agenten in Quarantäne** (B3), auch nicht, solange ein Vorfall-Befehl wartet.
+- **doku: Zusammenführung behält die Ticket-Verknüpfung** (B4, Migration 050
+  `rmm_alerts.ticket_external_id`): kein zweites Ticket, „Ticket gelöst → Alarm lösen“ greift weiter.
+- **doku: Prüfung nach Stille atomar** (B5): gleichzeitige Heartbeats reihen genau eine Prüfung ein.
+- **tickets: PDF-Export löscht die Doppelimport-Warnung nicht mehr** (S2-Audit Bug 1, Migration 30
+  `accounting_exported_at/_by`, nur CSV/DATEV).
+- **tickets: Reverse Charge/Drittland mit alter DATEV-Vorlage** (Bug 2): Festschreiben 409 mit
+  klarer Meldung statt eines nie exportierbaren Laufs.
+- **customers: Debitor-Konflikt über die Kundennummer sofort** (Bug 3): Import-Nummer = Debitor
+  eines anderen → abgelehnt; vergebene Nummern überspringen Debitoren; Abgleich auch täglich.
+- **tickets: Anonymisierung auch im lokalen Kundenspiegel und in Mail-Betreffzeilen** (Bug 5).
+- **runbooks**: die mit einem Ticket verknüpften Durchläufe (`/api/internal/tickets/:id/runs`)
+  verlinkten ohne `?customer=<centralId>` und verloren beim Sprung aus der Ticketakte den
+  Kundenkontext.
+- **pass**: Widerruf nur für aktive Links (sonst 409) — der Nachweis „abgerufen“ wird nicht mehr
+  überschrieben; abgelaufene Chiffrate werden sofort geleert, die Metadaten bleiben 30 Tage.
+- **Brotkrumen auf dem Handy**: ein Endzeichen wie „)“ springt nicht mehr an den linken Rand (LRM).
+- **Ansagen**: Azure-Fehler erscheinen als feste Texte, der Antwortkörper nur im Log.
+- **Dateiversand**: Widerspruch „keine Zuordnung zu Kunden“ in der Moduldoku bereinigt.
 Re-Audit R4, Paket `shell-ux`:
 - **Handy-Kopfleiste**: `.shell-bar` (Suche, Glocke, Menü) schrumpfte unter ihren eigenen Inhalt,
   sobald die Glocke dazukam (+48px) — der Menüknopf lief bei unter ~345px rechts aus dem Bild

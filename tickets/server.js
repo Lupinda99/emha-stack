@@ -64,6 +64,7 @@ const CONSOLE = require("./lib/console");
 const APPT = require("./lib/appointments");
 const PROT = require("./lib/protocols");
 const PERMISSIONS = require("./lib/permissions");
+const { createProfileClient, renderSignature } = require("./lib/profile-client");
 const PORTAL_INTERNAL = require("./lib/portal-internal");
 const PORTAL_STATUS = require("./lib/customer-portal-status");
 const PORTAL_LINK = require("./lib/portal-link");
@@ -172,7 +173,7 @@ function decodeFilename(name) {
   return decoded.includes("�") ? s : decoded;
 }
 
-function createApp() {
+function createApp(options = {}) {
   const app = express();
   const db = getDb();
   const ATTACHMENTS_DIR = attachmentsDir();
@@ -576,6 +577,60 @@ function createApp() {
     res.json({ ok: true, ...result });
   });
 
+  // --- Rückkanal runbooks → Ticket (Tiefe-Runde runbooks-tiefe, Audit A5/S3 R3) -----------------
+  // Ein aus diesem Ticket gestarteter Durchlauf meldet Beginn, Abschluss, erneutes Öffnen und Abbruch
+  // als INTERNEN Kommentar (runbooks/lib/ticket-feedback.js, geordnete Outbox dort). Beim Abschluss
+  // setzt er auf Wunsch den Status (gelöst/geschlossen; Einstellung am Durchlauf, Vorgabe aus).
+  // Eigenes Geheimnis TICKETS_RUNBOOKS_SECRET (kennen nur tickets und runbooks), wie die Endpunkte
+  // oben VOR der allgemeinen Sperre und ohne Secret immer 404. Idempotent über `key` (Verlauf).
+  // Antwort 410, wenn es das Ticket nicht (mehr) gibt — runbooks versucht es dann nicht erneut.
+  const TICKETS_RUNBOOKS_SECRET = process.env.TICKETS_RUNBOOKS_SECRET || "";
+  const RUNBOOK_NOTE_KINDS = ["started", "completed", "reopened", "cancelled", "resumed"];
+  app.post("/api/internal/tickets/:id/runbook-note", (req, res, next) => {
+    if (!TICKETS_RUNBOOKS_SECRET) return res.status(404).end();
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(TICKETS_RUNBOOKS_SECRET);
+    if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(404).end();
+    next();
+  }, express.json({ limit: "16kb" }), (req, res) => {
+    const b = req.body || {};
+    const key = typeof b.key === "string" ? b.key.trim().slice(0, 120) : "";
+    const text = typeof b.text === "string" ? b.text.trim().slice(0, 4000) : "";
+    if (!key || !text || !RUNBOOK_NOTE_KINDS.includes(b.kind)) return res.status(400).json({ error: "key, kind und text erforderlich" });
+    const setStatusTo = b.kind === "completed" && ["geloest", "geschlossen"].includes(b.setStatus) ? b.setStatus : "";
+    const runId = Number(b.runId);
+    if (!Number.isInteger(runId) || runId <= 0) return res.status(400).json({ error: "runId erforderlich" });
+    const row = q.ticket.get(Number(req.params.id));
+    if (!row) return res.status(410).json({ error: "Ticket nicht gefunden" });
+    // Nur Durchläufe, die aus DIESEM Ticket gestartet wurden (Verlaufseintrag „runbook“ mit runId
+    // bzw. — ältere Einträge — der Durchlauf-URL), dürfen hierher melden (Review).
+    const linked = db.prepare("SELECT payload FROM ticket_events WHERE ticket_id = ? AND kind = 'runbook'").all(row.id).some((e) => {
+      const p = parseJsonObject(e.payload) || {};
+      if (Number(p.runId) === runId) return true;
+      const m = /\/runs\/(\d+)(?:[?#/]|$)/.exec(String(p.url || ""));
+      return !!m && Number(m[1]) === runId;
+    });
+    if (!linked) return res.status(404).json({ error: "Durchlauf ist nicht mit diesem Ticket verknüpft" });
+    const seen =db.prepare("SELECT 1 FROM ticket_events WHERE ticket_id = ? AND kind = 'runbook_update' AND json_extract(payload, '$.key') = ?").get(row.id, key);
+    if (seen) return res.json({ ok: true, duplicate: true });
+    const now = Date.now();
+    const actor = "runbooks";
+    let result = { changed: false, resolvedNow: false };
+    db.transaction(() => {
+      db.prepare("INSERT INTO ticket_comments (ticket_id, author, body, internal, created_at) VALUES (?, ?, ?, 1, ?)").run(row.id, actor, text, now);
+      addEvent(row.id, actor, "runbook_update", {
+        key, kind: b.kind, name: typeof b.title === "string" ? b.title.slice(0, 200) : null,
+        url: typeof b.url === "string" && /^https?:\/\//.test(b.url) ? b.url.slice(0, 500) : null,
+        progress: typeof b.progressLabel === "string" ? b.progressLabel.slice(0, 40) : null,
+      }, now);
+      // Nur vorwärts: ein schon gelöstes/geschlossenes Ticket bleibt, wie es ist.
+      if (setStatusTo && !["geloest", "geschlossen"].includes(row.status)) result = setStatus(row, setStatusTo, actor, now, { via: "runbook" });
+      db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.id);
+    })();
+    if (result.changed) afterTicketChangeInBackground(q.ticket.get(row.id), { resolvedNow: result.resolvedNow, notices: [statusNotice(setStatusTo)], actor, now });
+    res.json({ ok: true, statusChanged: result.changed });
+  });
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -779,6 +834,18 @@ function createApp() {
     const map = new Map();
     for (const u of db.prepare("SELECT username, name FROM users_seen").all()) map.set(u.username, u.name || u.username);
     return map;
+  }
+
+  // „Mein Konto" (Re-Audit S4): Signatur mit Platzhaltern {{techniker.name|email|telefon|mobil}}.
+  // Name/E-Mail aus users_seen, Telefon/Mobil aus profile (nur mit Freigabe des Technikers).
+  // Ohne Platzhalter im Text wird profile gar nicht gefragt.
+  const profileClient = options.profileClient || createProfileClient();
+  async function signatureFor(username) {
+    const template = settings.signature(db);
+    if (!/\{\{\s*techniker\./.test(template)) return template;
+    const seen = username ? db.prepare("SELECT name, email FROM users_seen WHERE username = ?").get(username) : null;
+    const phones = await profileClient.phones(username);
+    return renderSignature(template, { name: (seen && seen.name) || "", email: (seen && seen.email) || "", ...phones });
   }
 
   function customerRow(row) {
@@ -1855,7 +1922,7 @@ function createApp() {
     res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], emailAvailable: emailAvailable(), brandName: BRAND_NAME });
   });
 
-  app.get("/api/users", (req, res) => {
+  app.get("/api/users", async (req, res) => {
     // workCount = Tickets, Tätigkeiten und Kommentare dieser Person. Die Personenleiste der Liste
     // zeigt nur, wer im Service Desk tatsächlich arbeitet — Test- und Zweitkonten, die die App nur
     // einmal geöffnet haben, fallen so heraus.
@@ -1865,7 +1932,10 @@ function createApp() {
     add(db.prepare("SELECT author AS k, COUNT(*) AS n FROM time_entries GROUP BY author").all());
     add(db.prepare("SELECT author AS k, COUNT(*) AS n FROM ticket_comments GROUP BY author").all());
     const rows = db.prepare("SELECT username, name, email, last_seen_at AS lastSeenAt FROM users_seen ORDER BY name COLLATE NOCASE ASC, username ASC").all();
-    res.json({ users: rows.map((u) => ({ ...u, workCount: work.get(u.username) || 0 })) });
+    // Abwesenheit aus „Mein Konto" (profile): die Auswahl „Zuständig" zeigt sie als Hinweis. Ist
+    // profile nicht erreichbar, fehlt der Hinweis — die Liste selbst kommt immer.
+    const absent = await profileClient.absences();
+    res.json({ users: rows.map((u) => ({ ...u, workCount: work.get(u.username) || 0, absence: absent.get(u.username) || null })) });
   });
 
   // Gruppen (Warteschlangen) für die Zuständigkeit — gepflegt per Migration, Verwaltung folgt.
@@ -2907,7 +2977,7 @@ function createApp() {
   async function notifyResolved(ticket) {
     const contact = await resolvePortalContact(ticket).catch(() => null);
     if (contact && contact.portalNotify === false) return;
-    await notify("resolved", ticket, { signature: settings.signature(db), statusUrl: contact ? `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}` : statusUrl(ticket) });
+    await notify("resolved", ticket, { signature: await signatureFor(ticket.assignee), statusUrl: contact ? `${PORTAL_PUBLIC_URL}/ticket.html?ref=${ticket.portal_ref}` : statusUrl(ticket) });
   }
   async function afterTicketChange(ticket, { resolvedNow = false, notices = [], actor, now }) {
     if (resolvedNow) await notifyResolved(ticket);
@@ -3055,7 +3125,7 @@ function createApp() {
     })();
 
     let mail = null;
-    if (v.value.sendMail) mail = await sendCommentMail({ ticket: row, commentId: id, body: v.value.body, attachments: pending, now });
+    if (v.value.sendMail) mail = await sendCommentMail({ ticket: row, commentId: id, body: v.value.body, attachments: pending, now, actor: u.username });
     // Ein Kunde mit eigenem Portalzugang bekommt einen kurzen Hinweis "es gibt eine neue Antwort"
     // -- ausgelöst von tickets, nicht vom Portal (Spec Schritt 3). Nutzerentscheidung 2026-09-24
     // ("keine doppelte Mail"): schickt der Techniker gerade die klassische Antwortmail ("An Melder
@@ -3080,7 +3150,7 @@ function createApp() {
   // contactLinkFor() -- bei einem Melder mit Portalzugang der Kundenportal-Link statt des
   // öffentlichen Statuslinks, genau wie bei den Vorlagenmails (angelegt/gelöst). Damit erübrigt
   // sich der separate Portal-Hinweis für diesen Fall (siehe Aufrufer oben).
-  async function sendCommentMail({ ticket, commentId, body, attachments, now }) {
+  async function sendCommentMail({ ticket, commentId, body, attachments, now, actor = null }) {
     const thread = db
       .prepare("SELECT message_id FROM mail_messages WHERE ticket_id = ? AND direction = 'in' ORDER BY created_at DESC, id DESC LIMIT 1")
       .get(ticket.id);
@@ -3098,7 +3168,7 @@ function createApp() {
       files.push({ filename: a.filename, path: full, contentType: a.mime || undefined });
     }
     const result = await sendReply({
-      ticket, body, signature: settings.signature(db), attachments: files,
+      ticket, body, signature: await signatureFor(actor), attachments: files,
       inReplyTo: thread ? thread.message_id : null, references,
       statusUrl: await contactLinkFor(ticket),
     });
@@ -3521,15 +3591,26 @@ function createApp() {
     if (!customer || !customer.central_id) return res.status(400).json({ error: "Kunde ist nicht mit dem Kundenstamm verbunden" });
     const templateId = Number((req.body || {}).templateId);
     if (!Number.isInteger(templateId) || templateId <= 0) return res.status(400).json({ error: "Vorlage erforderlich" });
+    // Rückkanal (Tiefe-Runde runbooks-tiefe, R3): Zuständigen, Frist (Fälligkeit, sonst SLA-
+    // Lösungsfrist) und Gerät des Tickets mitgeben; optional „bei Abschluss Ticket auf gelöst/
+    // geschlossen setzen“ (Vorgabe: nicht ändern).
+    const closeStatus = ["geloest", "geschlossen"].includes((req.body || {}).closeStatus) ? req.body.closeStatus : "";
+    const deviceRef = parseJsonObject(row.device_ref_json);
+    const deviceKey = deviceRef ? deviceRef.key || (deviceRef.deviceId ? `g${deviceRef.deviceId}` : "") : "";
     const u = authUser(req);
     const result = await runbooksClient.startRun({
       templateId,
       customerCentralId: customer.central_id,
-      ticket: { id: row.id, number: row.number, title: row.title, url: ticketUrl(row) },
+      ticket: {
+        id: row.id, number: row.number, title: row.title, url: ticketUrl(row),
+        assignee: row.assignee || "", dueAt: row.due_at || row.sla_resolve_due_at || null,
+        device: deviceKey ? { key: deviceKey, name: deviceRef.name || "" } : null,
+      },
       requestedBy: u.username || u.name || "tickets",
+      ticketStatusOnComplete: closeStatus,
     });
     if (!result.available) return res.status(503).json({ error: "runbooks ist nicht erreichbar" });
-    addEvent(row.id, u.username, "runbook", { name: result.title || null, url: result.url }, Date.now());
+    addEvent(row.id, u.username, "runbook", { name: result.title || null, url: result.url, runId: Number(result.runId) || null }, Date.now());
     db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(Date.now(), row.id);
     res.status(201).json({ runId: result.runId, url: result.url });
   });
@@ -4559,7 +4640,7 @@ function createApp() {
     const result = createTicket({ value, source: "formular", actor: null, now: Date.now() });
     if (result.error) return res.status(result.status).json({ error: result.error });
     announceNewTicket(result.ticket.id, null);
-    await notify("created", result.ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(result.ticket) });
+    await notify("created", result.ticket, { signature: await signatureFor(result.ticket.assignee), statusUrl: await contactLinkFor(result.ticket) });
     res.status(201).json({ ok: true, number: result.ticket.number, label: ticketLabel(result.ticket.number) });
   });
 
@@ -4874,7 +4955,7 @@ function createApp() {
     confirm: (ticket) => {
       if (!emailAvailable()) return;
       const p = (async () => {
-        const sent = await notify("created", ticket, { signature: settings.signature(db), statusUrl: await contactLinkFor(ticket) });
+        const sent = await notify("created", ticket, { signature: await signatureFor(ticket.assignee), statusUrl: await contactLinkFor(ticket) });
         if (sent && sent.messageId) {
           try {
             db.prepare("INSERT OR IGNORE INTO mail_messages (message_id, ticket_id, direction, from_email, subject, outcome, created_at) VALUES (?, ?, 'out', ?, ?, 'bestaetigung', ?)")
@@ -4937,6 +5018,9 @@ function start() {
   // Zentraler Konnektor (settings): Zustand im Minutentakt merken, damit emailAvailable() ohne
   // Netzaufruf antworten kann. Mit eigenem Umgebungs-SMTP unnötig, aber harmlos.
   if (!envSmtpAvailable()) startCentralStatusPolling();
+  // Nahtstellen R3 (S2-Audit Bug 7): ohne dieses Geheimnis erreicht keine Meldung den zentralen
+  // Posteingang — und eine zweite, lokale Glocke gibt es seit shell-ux nicht mehr.
+  if (!N.inboxReachable()) console.warn("tickets: SETTINGS_INTERNAL_SECRET fehlt — Meldungen (Zuweisung, Kundenantwort, Termine, SLA) erreichen den zentralen Posteingang nicht.");
   // Minutenjob: fällige Wartungspläne und Regeln mit Auslöser „inaktiv". Ebenfalls unref'd — er
   // hält den Prozess nicht am Leben und blockiert kein sauberes Beenden. Ein Fehler wird geloggt
   // und der nächste Durchlauf versucht es erneut; der Dienst darf daran nie sterben.

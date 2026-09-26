@@ -737,6 +737,17 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
   den Durchlauf sonst keinem Kunden zuordnen); ist runbooks nicht erreichbar, meldet der Start
   einen Fehler statt eines halb angelegten Durchlaufs. Der Start trägt sich in den Verlauf ein
   (`runbook`).
+  **Rückkanal (Tiefe-Runde runbooks-tiefe, R3)**: der Start gibt Zuständigen, Frist (`due_at`, sonst
+  SLA-Lösungsfrist) und Gerät (`device_ref_json`) mit; das Häkchen „Bei Abschluss Ticket auf
+  ‚gelöst‘ setzen“ (Vorgabe aus) schickt `ticketStatusOnComplete: "geloest"`. runbooks meldet
+  Beginn, Abschluss, erneutes Öffnen, Wiederaufnahme und Abbruch über `POST
+  /api/internal/tickets/:id/runbook-note` (eigenes Geheimnis `TICKETS_RUNBOOKS_SECRET`, kennen nur
+  tickets und runbooks; ohne Secret 404, unbekanntes Ticket 410). Jede Meldung wird ein
+  **interner** Kommentar (Autor `runbooks`) plus Verlaufseintrag `runbook_update`; Wiederholungen
+  mit demselben `key` sind ein No-op. Beim Abschluss mit Option setzt tickets den Status auf
+  gelöst/geschlossen — nur vorwärts (schon gelöst/geschlossen bleibt), mit denselben Folgen wie
+  von Hand (Melder-Mail „gelöst“, Hinweis an Beobachter). Die Karte zeigt je Durchlauf Zeichen +
+  Status, „! Überfällig“, Zuständigen und Frist.
 - **Wissensdatenbank — Rückverweis (Ausbau-Runde 2026-09-24 "Rückverweise")**: `GET
   /api/internal/tickets/by-know-entry/<id>` (Auth wie oben) liefert die Ticket(s), deren
   `know_entry_id` auf diesen Wissensartikel zeigt — know ruft das für den Abschnitt „Verwendet in
@@ -919,6 +930,30 @@ Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
   nur mit `showTechnicians` („Techniker anzeigen“, Vorgabe aus), sonst „Unser Team“. Portal: `GET /api/internal/portal/reports(/:ref)`, nur Zugang „alle".
 - Hat ein Portal-Kontakt unter „Mein Profil" Mail-Benachrichtigungen abgeschaltet
   (`portalNotify` aus dem Kundenstamm-Sync), gehen Antwort-Hinweis und „gelöst"-Mail an ihn nicht raus.
+
+## Nahtstellen Runde 3 (S2-Audit, Paket nahtstellen-r3, Migration 30)
+
+- **Buchhaltungsexport getrennt vom letzten Export**: `billing_runs.accounting_exported_at/_by`
+  (Migration 30, Altbestand aus `last_export_format` csv/datev übernommen) setzen nur CSV und DATEV.
+  Die Warnung vor einem zweiten Import (`confirmBillingExport`) liest diese Spalten — ein PDF zum
+  Nachsehen zwischen zwei DATEV-Exporten löscht sie nicht mehr. `last_export_format` bleibt „letztes Format“.
+  Migration 30 statt 26: 26–29 bleiben für parallel laufende Pakete frei (`migrate()` geht über die
+  Menge der angewendeten Versionen).
+- **Reverse Charge/Drittland mit alter DATEV-Vorlage**: Festschreiben mit einer DATEV-Vorlage ohne
+  Erlöskonto für den Steuerfall des Kunden → 409 mit Hinweis (Vorlage in den Einstellungen ergänzen,
+  SKR03 8336/8338, SKR04 4336/4338, oder ohne Vorlage festschreiben). Vorher war der Lauf
+  festgeschrieben, ließ sich aber nie exportieren. `billing-formats.js datevAccountProblem` (Kopie
+  von settings/client, byteweise gleich).
+- **Kontakt-Anonymisierung vollständiger**: zusätzlich Name und Adresse in den Betreffzeilen des
+  Mail-Protokolls (betroffene Tickets und Mails der Person) und der lokale Kundenspiegel
+  (`customers.contact_name` → „Ehemaliger Kontakt“, `contact_email` → leer), wenn die Person dort
+  Ansprechpartner war.
+- **Alle Meldungen im zentralen Posteingang**: geprüft — jede Glocken-Meldung (Zuweisung,
+  Kommentar/Status, Kundenantwort per Mail/Statuslink/Portal, Termine, Automatik, SLA, neue Tickets)
+  geht auch an settings. Neu: mit eigenem Umgebungs-SMTP (`TICKETS_SMTP_HOST`) meldet tickets
+  jedes Ereignis mit `channels: ["inapp"]` (nur Posteingang, die Mail verschickt tickets weiter
+  selbst) — vorher blieb der Posteingang in diesem Betrieb leer. Ohne `SETTINGS_INTERNAL_SECRET`
+  warnt tickets beim Start; `scripts/test/inbox-env.test.js` prüft, dass Compose es tickets gibt.
 
 ## Öffentliche Pfade und was sie preisgeben
 

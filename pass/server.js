@@ -140,6 +140,7 @@ app.delete("/api/secrets/:id", async (req, res) => {
   // „isAdmin“ heißt in lib/secrets.js „fremde widerrufen“ — das ist jetzt pass.fremde-verwalten.
   const foreign = await perms.has(req, "pass.fremde-verwalten");
   const result = secrets.revoke(db, req.params.id, { createdBy: user.email, createdByUid: user.uid || undefined, isAdmin: foreign });
+  if (result.status === 409) return res.status(409).json({ error: `Der Link ist nicht mehr aktiv (${result.current}) und kann nicht widerrufen werden.`, status: result.current });
   if (!result.ok) return res.status(result.status).json({ error: result.status === 403 ? "Nur eigene Links können widerrufen werden — Links anderer nur mit dem Recht „Einmal-Links anderer widerrufen“." : "Nicht gefunden." });
   res.status(204).end();
 });

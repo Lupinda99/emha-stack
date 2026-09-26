@@ -25,13 +25,15 @@ function render(data) {
     return;
   }
   main.innerHTML = `
-    <div class="card">
+    <header class="view-header">
       <div class="status-head">
         <span class="ticket-number">${escapeHtml(data.label)}</span>
         <h1>${escapeHtml(data.title)}</h1>
         <span class="badge">${STATUS_SIGN[data.status] || ""} ${escapeHtml(data.statusWord)}</span>
       </div>
-      <dl class="facts" style="margin-top:var(--space-3);">
+    </header>
+    <div class="card">
+      <dl class="facts">
         <div><dt>Eingegangen</dt><dd>${fmtDate(data.createdAt)}</dd></div>
         <div><dt>Zuletzt bearbeitet</dt><dd>${fmtDate(data.updatedAt)}</dd></div>
       </dl>

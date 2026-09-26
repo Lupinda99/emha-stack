@@ -170,14 +170,23 @@ async function automationPausedFor(db, deviceId) {
 // Wartende (noch nicht zugestellte) Automatik-Befehle aller Agenten des Geräts stornieren
 // (Re-Audit R1, N3). Zugestellte und laufende bleiben — die lassen sich serverseitig nicht
 // zurückholen. Liefert die Zahl.
-async function cancelQueuedAutomation(db, deviceId) {
+// onCancelled(command): für jeden stornierten Befehl (Nahtstellen R3, B2) — incident-routes.js
+// schaltet damit Job-Schritte sofort auf „Wegen Vorfall abgebrochen", statt sie bis zum Ende des
+// Zeitfensters als „läuft" stehen zu lassen. Ein Fehler dort bricht das Stornieren nicht ab.
+async function cancelQueuedAutomation(db, deviceId, { onCancelled = null } = {}) {
   if (!deviceId) return 0;
-  const { rowCount } = await db.query(
+  const { rows } = await db.query(
     `UPDATE rmm_commands c SET status = 'cancelled', finished_at = now()
        FROM rmm_agents a
-      WHERE a.id = c.agent_id AND a.general_device_id = $1 AND c.status = 'queued' AND c.source = ANY($2::text[])`,
+      WHERE a.id = c.agent_id AND a.general_device_id = $1 AND c.status = 'queued' AND c.source = ANY($2::text[])
+      RETURNING c.*`,
     [deviceId, AUTOMATION_SOURCES]);
-  return rowCount || 0;
+  if (onCancelled) {
+    for (const c of rows) {
+      await Promise.resolve(onCancelled(c)).catch((err) => console.error(`Vorfall: Job-Schritt ${c.id} nicht nachgeführt:`, err.message));
+    }
+  }
+  return rows.length;
 }
 
 async function addEvent(db, incidentId, { kind, role = "", title = "", detail = "", commandId = null, status = "", data = null, actor = "" }) {

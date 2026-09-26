@@ -26,6 +26,7 @@ const scripts = require("./scripts");
 const { alive } = require("./lib/alive-customer");
 const commandGuard = require("./lib/command-guard");
 const library = require("./script-library");
+const { createDutiesClient } = require("./lib/emergency-duties");
 
 const PERM = "rmm.incident";
 
@@ -39,8 +40,15 @@ function emergencyUrl(centralId) {
   return domain && centralId ? `https://emergency.${domain}/?customer=${encodeURIComponent(centralId)}` : "";
 }
 
-function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemote = null }) {
+function register(app, { pool, requirePermission, hasPermission, logAudit, currentUser, revokeRemote = null, dutiesClient = createDutiesClient() }) {
   const intId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  // Meldepflichten (emergency-tiefe E4): so kennt emergency den Vorfall.
+  const dutyRef = (inc, deviceName) => ({
+    id: inc.id,
+    title: `Vorfall #${inc.id}: ${deviceName || inc.device_name} (${incidents.KINDS[inc.kind] || inc.kind})`,
+    url: `${publicBase()}/#/rmm/vorfaelle/${inc.id}`,
+    openedAt: inc.opened_at,
+  });
 
   async function deviceWithAgent(deviceId) {
     const d = deviceId ? (await pool.query(
@@ -145,7 +153,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
   // (lib/command-guard.js deliveryState), nach dem Abschluss liefe es aber sonst mitten in die
   // Aufräumarbeit. Hängende Installationen setzt der Patch-Takt zurück (releaseStuckInstalls).
   async function cancelAutomation(inc, deviceId) {
-    const n = await incidents.cancelQueuedAutomation(pool, deviceId);
+    const n = await incidents.cancelQueuedAutomation(pool, deviceId, {
+      onCancelled: (c) => require("./job-engine").onCommandFinished(pool, c, { logAudit, reason: "Wegen Vorfall abgebrochen" }),
+    });
     if (n) {
       await incidents.addEvent(pool, inc.id, { kind: "automation", title: `${n} wartende${n === 1 ? "r" : ""} Automatik-Befehl${n === 1 ? "" : "e"} storniert`,
         detail: "Schon eingereihte Jobs, Patch-Installationen, Neustarts und Prüfskripte gehen nicht mehr an das Gerät.", actor: "system" });
@@ -356,6 +366,9 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
       notes.push(`Alarm/Ticket: ${err.message}`);
       await incidents.addEvent(pool, inc.id, { kind: "ticket", title: "Kein Ticket angelegt", detail: err.message, status: "failed", actor: "system" });
     });
+    // Meldefristen starten (emergency-tiefe E4): Kenntnisnahme = Öffnen, in emergency änderbar.
+    // Im Hintergrund und fehlertolerant — die Anzeige meldet notfalls nach.
+    dutiesClient.register(x.device.central_id, dutyRef(inc, x.device.name), currentUser(req));
     res.status(201).json({ id: inc.id, notes });
   });
 
@@ -449,6 +462,74 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     res.json({ ok: true });
   });
 
+  // --- Meldepflichten (emergency-tiefe E4) ---------------------------------------------------------
+  // Fristen-Uhr und Meldeprotokoll aus emergency. Lesen: rmm.view; ändern: rmm.incident — auch nach
+  // dem Abschluss, denn Meldefristen laufen über das technische Ende hinaus (NIS2-Abschlussmeldung
+  // einen Monat nach der Meldung).
+  function dutiesError(res, err) {
+    const status = err.status === 400 || err.status === 409 ? err.status : 503;
+    res.status(status).json({ error: err.message || "Das Notfallhandbuch (emergency) ist gerade nicht erreichbar." });
+  }
+
+  app.get("/api/rmm/incidents/:id/duties", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
+    try {
+      const data = await dutiesClient.load(inc.central_id, dutyRef(inc), currentUser(req));
+      res.json({ ...data, may: hasPermission(req, PERM) });
+    } catch (err) {
+      dutiesError(res, err);
+    }
+  });
+
+  app.put("/api/rmm/incidents/:id/duties", async (req, res) => {
+    if (!requirePermission(req, res, PERM)) return;
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
+    const b = req.body || {};
+    const body = {};
+    for (const k of ["awareAt", "personalData", "significant"]) if (k in b) body[k] = b[k];
+    let data;
+    try {
+      data = await dutiesClient.update(inc.central_id, inc.id, body, currentUser(req));
+    } catch (err) {
+      return dutiesError(res, err);
+    }
+    const parts = [];
+    if ("awareAt" in b) parts.push(`Kenntnisnahme ${new Date(data.incident.awareAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}`);
+    if ("personalData" in b) parts.push(`personenbezogene Daten: ${(data.labels && data.labels.personalData[data.incident.personalData]) || data.incident.personalData}`);
+    if ("significant" in b) parts.push(`erheblicher Sicherheitsvorfall: ${(data.labels && data.labels.significant[data.incident.significant]) || data.incident.significant}`);
+    await incidents.addEvent(pool, inc.id, { kind: "note", title: "Meldepflichten: Einschätzung", detail: parts.join(", "), actor: currentUser(req) });
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-duties-assessed",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}: ${parts.join(", ")}`, actor: currentUser(req) });
+    res.json({ ...data, may: true });
+  });
+
+  app.post("/api/rmm/incidents/:id/duties/notifications", async (req, res) => {
+    if (!requirePermission(req, res, PERM)) return;
+    const inc = await loadIncident(intId(req.params.id));
+    if (!inc) return res.status(404).json({ error: "Vorfall nicht gefunden." });
+    const b = req.body || {};
+    const body = {};
+    for (const k of ["dutyKey", "outcome", "recipient", "channel", "reference", "note", "reportedAt", "reportedBy"]) if (k in b) body[k] = b[k];
+    let data;
+    try {
+      data = await dutiesClient.log(inc.central_id, inc.id, body, currentUser(req));
+    } catch (err) {
+      return dutiesError(res, err);
+    }
+    const row = (data.clock && data.clock.rows || []).find((r) => r.key === b.dutyKey);
+    const label = row ? row.label : String(b.dutyKey || "");
+    const detail = b.outcome === "nicht_erforderlich"
+      ? `${label}: nicht erforderlich — ${String(b.note || "").slice(0, 500)}`
+      : `${label} an ${String(b.recipient || "").slice(0, 200)}${b.reference ? ` (Az. ${String(b.reference).slice(0, 100)})` : ""}`;
+    await incidents.addEvent(pool, inc.id, { kind: "note", title: "Meldung protokolliert", detail, actor: currentUser(req) });
+    await logAudit(pool, { customerId: inc.customer_id, entityType: "rmm_incidents", entityName: inc.device_name, action: "incident-duty-logged",
+      deviceId: inc.general_device_id || undefined, detail: `Vorfall #${inc.id}: ${detail}`, actor: currentUser(req) });
+    res.status(201).json({ ...data, may: true });
+  });
+
   app.post("/api/rmm/incidents/:id/close", async (req, res) => {
     const inc = await openIncidentFor(req, res);
     if (!inc) return;
@@ -494,27 +575,48 @@ async function verifyAfterSilence(pool, agent, previousHeartbeat, { logAudit = n
     const inc = (await pool.query(
       `SELECT * FROM rmm_incidents WHERE general_device_id = $1 AND status = 'open' AND isolation = 'isolated' LIMIT 1`, [agent.general_device_id])).rows[0];
     if (!inc) return null;
-    const pending = (await pool.query(
-      `SELECT 1 FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
-        WHERE e.incident_id = $1 AND e.role = 'verify' AND c.status IN ('queued', 'delivered', 'running') LIMIT 1`, [inc.id])).rows.length > 0;
-    if (pending) return null;
-    const v = await ensureLibraryVersion(pool, "unisolate-device", { actor: "system", logAudit });
-    if (v.error) return null;
-    const out = await commandQueue.enqueue(pool, {
-      agent, type: "RUN_SCRIPT", params: { versionId: v.versionId, sha256: v.sha256, args: { Apply: false } },
-      createdBy: "Vorfall (nach Stille)", source: "incident", scriptVersionId: v.versionId, logAudit,
-      auditDetail: `Vorfall #${inc.id}: Stand der Isolierung vor Ort prüfen (Agent meldet sich nach Stille zurück)`,
-    });
-    await incidents.addEvent(pool, inc.id, {
-      kind: "command", role: "verify", title: incidents.COMMAND_ROLES.verify,
-      detail: out.error ? `Nicht beauftragt: ${out.error}` : "Agent meldet sich nach Stille zurück — der Totmannschalter könnte aufgehoben haben.",
-      commandId: out.error ? null : out.id, status: out.error ? "failed" : "queued", actor: "system",
-    });
-    return out;
+    // Atomar je Vorfall (Nahtstellen R3, B5): zwei Heartbeats kurz nacheinander (Wiederverbindung,
+    // Wiederholung) sähen sonst beide „kein Prüfbefehl offen" und reihten zwei ein. Wer die Sperre
+    // nicht bekommt, lässt es — der andere reiht gerade ein.
+    const client = await pool.connect();
+    try {
+      const got = (await client.query(`SELECT pg_try_advisory_lock($1, $2) AS ok`, [VERIFY_LOCK, inc.id])).rows[0].ok;
+      if (!got) return null;
+      try {
+        return await enqueueVerify(pool, agent, inc, { logAudit });
+      } finally {
+        await client.query(`SELECT pg_advisory_unlock($1, $2)`, [VERIFY_LOCK, inc.id]).catch(() => {});
+      }
+    } finally {
+      client.release();
+    }
   } catch (err) {
     console.error("Vorfall-Prüfung nach Stille:", err.message);
     return null;
   }
+}
+
+// Zwei-Schlüssel-Sperre (Klasse, Vorfall-ID) — getrennt vom Ein-Schlüssel-Raum der Takt-Sperren.
+const VERIFY_LOCK = 7761;
+
+async function enqueueVerify(pool, agent, inc, { logAudit = null } = {}) {
+  const pending = (await pool.query(
+    `SELECT 1 FROM rmm_incident_events e JOIN rmm_commands c ON c.id = e.command_id
+      WHERE e.incident_id = $1 AND e.role = 'verify' AND c.status IN ('queued', 'delivered', 'running') LIMIT 1`, [inc.id])).rows.length > 0;
+  if (pending) return null;
+  const v = await ensureLibraryVersion(pool, "unisolate-device", { actor: "system", logAudit });
+  if (v.error) return null;
+  const out = await commandQueue.enqueue(pool, {
+    agent, type: "RUN_SCRIPT", params: { versionId: v.versionId, sha256: v.sha256, args: { Apply: false } },
+    createdBy: "Vorfall (nach Stille)", source: "incident", scriptVersionId: v.versionId, logAudit,
+    auditDetail: `Vorfall #${inc.id}: Stand der Isolierung vor Ort prüfen (Agent meldet sich nach Stille zurück)`,
+  });
+  await incidents.addEvent(pool, inc.id, {
+    kind: "command", role: "verify", title: incidents.COMMAND_ROLES.verify,
+    detail: out.error ? `Nicht beauftragt: ${out.error}` : "Agent meldet sich nach Stille zurück — der Totmannschalter könnte aufgehoben haben.",
+    commandId: out.error ? null : out.id, status: out.error ? "failed" : "queued", actor: "system",
+  });
+  return out;
 }
 
 module.exports = { register, emergencyUrl, verifyAfterSilence, SILENCE_MINUTES };
