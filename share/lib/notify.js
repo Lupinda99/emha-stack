@@ -58,9 +58,10 @@ function createNotifier(env = process.env, deps = {}) {
   }
   // `username` = Ersteller der Freigabe. Ohne ihn (Freigaben von vor dem Update tragen nur die
   // Adresse) gibt es auf diesem Weg keine Mail — settings adressiert Nutzer, keine Adressen.
-  async function notify({ username, subject, text, url, dedupeKey }) {
+  // `event`: share.activity (Vorgabe) oder share.upload.received (Kunden-Upload ohne Mail-Häkchen).
+  async function notify({ username, subject, text, url, dedupeKey, event = "share.activity" }) {
     if (!username) return { ok: false, reason: "kein-benutzer" };
-    const payload = { app: "share", event: "share.activity", recipients: { users: [username] }, subject, text };
+    const payload = { app: "share", event, recipients: { users: [username] }, subject, text };
     if (url) payload.url = url;
     if (dedupeKey) payload.dedupeKey = dedupeKey;
     const r = await stackMail.notify(payload);

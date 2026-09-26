@@ -619,6 +619,9 @@ main {
     direction: rtl;
     text-align: left;
   }
+  /* Re-Audit S4: endet die letzte Ebene auf ein bidi-neutrales Zeichen („)", „?", „…"), sprang es
+     in der rtl-Zeile an den linken Rand. Ein LRM am Ende bindet es an den LTR-Text davor. */
+  .view-header .crumb::after { content: "\200E"; }
 }
 .view-header .crumb {
   color: var(--muted);

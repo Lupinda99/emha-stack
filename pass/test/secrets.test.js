@@ -194,6 +194,43 @@ test("revoke only allows the creator or an admin", () => {
   assert.equal(preview(db, id), null);
 });
 
+test("revoke auf einen abgerufenen Link liefert 409 und laesst den Nachweis unveraendert", () => {
+  const db = freshDb();
+  const { id } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "7d", maxReads: 1, label: "x", createdBy: "alice@emha.app" });
+  reveal(db, id);
+  const before = db.prepare("SELECT consumed_at, revoked_at FROM secrets WHERE id = ?").get(id);
+  const result = revoke(db, id, { createdBy: "alice@emha.app", isAdmin: false });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 409);
+  assert.equal(result.current, "abgerufen");
+  const after = db.prepare("SELECT consumed_at, revoked_at FROM secrets WHERE id = ?").get(id);
+  assert.deepEqual(after, before);
+});
+
+test("revoke auf abgelaufenen oder bereits widerrufenen Link liefert 409 (Frist wird nicht verlaengert)", () => {
+  const db = freshDb();
+  const { id: exp } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, label: "x", createdBy: "alice@emha.app" });
+  db.prepare("UPDATE secrets SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, exp);
+  assert.equal(revoke(db, exp, { createdBy: "alice@emha.app", isAdmin: false }).status, 409);
+  const { id: rev } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, label: "x", createdBy: "alice@emha.app" });
+  assert.equal(revoke(db, rev, { createdBy: "alice@emha.app", isAdmin: false }).ok, true);
+  const first = db.prepare("SELECT revoked_at FROM secrets WHERE id = ?").get(rev).revoked_at;
+  assert.equal(revoke(db, rev, { createdBy: "alice@emha.app", isAdmin: false }).status, 409);
+  assert.equal(db.prepare("SELECT revoked_at FROM secrets WHERE id = ?").get(rev).revoked_at, first);
+});
+
+test("sweepExpired leert das Chiffrat abgelaufener Links sofort, behaelt aber die Zeile", () => {
+  const db = freshDb();
+  const { id: expired } = createSecret(db, { ciphertext: "ct", iv: "iv", ttl: "1h", maxReads: 1, createdBy: "a@b.de" });
+  const { id: fresh } = createSecret(db, { ciphertext: "ct2", iv: "iv2", ttl: "7d", maxReads: 1, createdBy: "a@b.de" });
+  db.prepare("UPDATE secrets SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, expired);
+  sweepExpired(db);
+  const row = db.prepare("SELECT ciphertext, iv FROM secrets WHERE id = ?").get(expired);
+  assert.equal(row.ciphertext, null);
+  assert.equal(row.iv, null);
+  assert.equal(db.prepare("SELECT ciphertext FROM secrets WHERE id = ?").get(fresh).ciphertext, "ct2");
+});
+
 test("revoking an unknown id returns 404", () => {
   const db = freshDb();
   const result = revoke(db, "does-not-exist", { createdBy: "alice@emha.app", isAdmin: true });

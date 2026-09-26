@@ -75,3 +75,10 @@ Keine; pass hat keinen dauerhaften Datenbestand, den man zeigen müsste.
 - Ein verlorener Link lässt sich nicht wiederherstellen — neuen Link erzeugen.
 - Wer den vollständigen Link (mit `#…`) abfängt, kann das Geheimnis lesen; für Sensibles zusätzlich
   eine Passphrase auf anderem Weg übermitteln.
+
+## Nachweis und Widerruf (Re-Audit S4)
+
+- Widerrufen geht nur bei einem **aktiven** Link; ein abgerufener, abgelaufener, zerstörter oder
+  schon widerrufener Link antwortet mit 409 — der Nachweis bleibt unverfälscht.
+- Beim Ablauf wird das Chiffrat sofort geleert; die Nachweis-Metadaten (erstellt, abgerufen,
+  widerrufen, von wem) bleiben 30 Tage stehen.

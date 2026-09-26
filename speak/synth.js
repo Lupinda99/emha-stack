@@ -34,6 +34,14 @@ function runPiper(text, voiceId, speed, outPath) {
   });
 }
 
+function azureErrorMessage(status) {
+  if (status === 401 || status === 403) return "Azure Speech hat den API-Schlüssel abgelehnt (Schlüssel oder Region prüfen).";
+  if (status === 400) return "Azure Speech hat die Anfrage abgelehnt (Stimme oder Text ungültig).";
+  if (status === 429) return "Azure Speech: Anfragelimit oder Kontingent erreicht — bitte später erneut versuchen.";
+  if (status >= 500) return "Azure Speech ist gerade gestört — bitte später erneut versuchen.";
+  return `Azure Speech-Fehler (${status}).`;
+}
+
 async function synthesizeAzure(text, voiceId) {
   const key = process.env.AZURE_SPEECH_KEY;
   const region = process.env.AZURE_SPEECH_REGION;
@@ -67,8 +75,11 @@ async function synthesizeAzure(text, voiceId) {
     throw e;
   }
   if (!res.ok) {
+    // Re-Audit R4/S4: der Azure-Antwortkörper (kann Regions-/Ressourcendetails enthalten) geht nur
+    // gekürzt ins Log, die Oberfläche bekommt einen festen Text je Statusklasse.
     const bodyText = await res.text().catch(() => "");
-    const err = new Error(bodyText || `Azure-Fehler (${res.status})`);
+    console.error(`[speak] Azure TTS ${res.status}: ${bodyText.replace(/\s+/g, " ").slice(0, 300)}`);
+    const err = new Error(azureErrorMessage(res.status));
     err.code = res.status === 401 || res.status === 403 ? "NO_API_KEY" : "AZURE_ERROR";
     throw err;
   }
@@ -365,6 +376,7 @@ module.exports = {
   escapeXml,
   runPiper,
   synthesizeAzure,
+  azureErrorMessage,
   synthesizeElevenLabs,
   synthesizeRawSegment,
   probeDurationSeconds,

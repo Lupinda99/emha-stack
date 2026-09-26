@@ -27,7 +27,9 @@ Soll etwas dauerhaft beobachtet werden, gehört es ins [Monitoring](kapitel:uebe
 Bilder (auch HEIC vom iPhone), Audio und Video, Office-Dokumente, PDFs (zusammenführen, aus
 Bildern), Texterkennung aus Scans, Kontakte (auch für 3CX), Outlook-Nachrichten (.msg),
 Zertifikatsformate, Zeichensätze. Die Suche auf der Startseite findet das passende Werkzeug.
-Gespeichert wird nichts.
+Gespeichert wird nichts auf Dauer: bei Bild, Audio und Video bleibt die hochgeladene Datei nach dem
+Download noch kurz gewählt (höchstens 30 Minuten), damit du ein zweites Format erzeugen oder einen
+abgebrochenen Download wiederholen kannst.
 
 # Ansagen
 
@@ -71,8 +73,26 @@ sich Treffer nach 1 bis 3 Jahren ganz löschen.
 unserer Domain oder auf der eigenen Domain des Kunden, optionaler Passwortschutz (etwa für eine
 Vorschau), Veröffentlichen per ZIP mit Rückkehr zur vorigen Fassung, Kontaktformular.
 
+- **Löschen legt in den Papierkorb**: die Website ist sofort offline, lässt sich aber 30 Tage lang
+  wiederherstellen (solange Adresse und Domain nicht neu vergeben sind). Danach ist sie endgültig weg.
+- **Postfach**: jede Nachricht aus dem Kontaktformular liegt zusätzlich 90 Tage bei der Website
+  (Verwalten → Kontaktformular) — auch wenn der Mailversand gescheitert ist. „! nicht gemailt" in
+  der Liste heißt: bitte selbst nachsehen und weitergeben.
+- **Protokoll** unten auf der Seite: wer wann angelegt, veröffentlicht, gelöscht oder
+  wiederhergestellt hat.
+
 # Mein Profil
 
-[Mein Profil](app:profile) hält Adresse und Telefonnummern fest, die die Anmeldung selbst nicht
-speichert, und erzeugt daraus deine **Visitenkarte** mit QR-Code zum Einscannen ins Handy.
-Erreichbar in jeder App über das Kontomenü → „Profil bearbeiten“.
+[Mein Profil](app:profile) ist dein Konto an einer Stelle. Erreichbar in jeder App über das
+Kontomenü → „Profil bearbeiten“.
+
+- **Kontakt**: Adresse, Telefon, Mobil. Zwei Schalter entscheiden, ob deine Nummern in der
+  **Ticket-Signatur** erscheinen und ob Kolleg:innen dich in ein **Notfallhandbuch** übernehmen
+  dürfen — beide sind aus, bis du sie einschaltest.
+- **Benachrichtigungen**: je Ereignis per E-Mail und/oder in der Glocke (dieselbe Auswahl wie in
+  den Einstellungen unter „Mein Konto“).
+- **Sicherheit**: wann du dich zuletzt angemeldet hast; Passwort ändern, Zwei-Faktor/Passkeys und
+  angemeldete Sitzungen verwalten.
+- **Abwesenheit und Vertretung**: Zeitraum und Vertretung eintragen — der Service Desk zeigt es
+  beim Zuweisen („abwesend bis …, Vertretung: …“, mit Knopf „Vertretung zuweisen“).
+- **Visitenkarte** mit QR-Code zum Einscannen ins Handy.

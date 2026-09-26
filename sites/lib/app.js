@@ -7,6 +7,7 @@ const { createVerifyCache, parseBasicAuth } = require('./auth');
 const { createFailureLimiter } = require('./ratelimit');
 const { createFormTokens } = require('./formtoken');
 const { sendMail } = require('./stack-mail');
+const inbox = require('./inbox');
 
 // Express 4 (send/mime@1) kennt AVIF nicht und lieferte .avif als application/octet-stream —
 // mit nosniff ist das formal kein Bild. Astro erzeugt AVIF standardmäßig (Befund 2026-09-19).
@@ -48,6 +49,8 @@ function createApp(opts = {}) {
   const formLimiter = opts.formLimiter || createFailureLimiter({ windowMs: FORM_LIMIT_WINDOW_MS, max: FORM_LIMIT_MAX });
   const formTokens = opts.formTokens || createFormTokens();
   const mailer = opts.sendMail || sendMail;
+  // Kontaktformular-Postfach: leer = aus (bisheriges Verhalten, nur Mail).
+  const INBOX_DIR = opts.inboxDir ?? (process.env.INBOX_DIR || '');
 
   const app = express();
   app.disable('x-powered-by');
@@ -237,6 +240,10 @@ function createApp(opts = {}) {
       if (!message) return done(false, 'Bitte eine Nachricht eingeben.');
       if (email && !EMAIL_RE.test(email)) return done(false, 'Bitte eine gültige E-Mail-Adresse angeben.');
 
+      // Zuerst ablegen, dann mailen: faellt der Konnektor aus, liegt die Nachricht im Postfach
+      // (sites-admin) und der Besucher bekommt trotzdem eine Bestaetigung.
+      const storedId = inbox.storeMessage(INBOX_DIR, req.siteSlug, { name, email, subject: subjectField, message });
+
       const subject = `Kontaktformular ${req.siteSlug}${subjectField ? ': ' + subjectField : ''}`;
       const text = [name ? `Name: ${name}` : null, email ? `E-Mail: ${email}` : null, '', message]
         .filter((l) => l !== null)
@@ -248,9 +255,11 @@ function createApp(opts = {}) {
       } catch (err) {
         result = { ok: false, reason: String(err && err.message) };
       }
-      if (!result || !result.ok) {
-        console.error('sites: Kontaktformular-Versand fehlgeschlagen', req.siteSlug, result && result.reason);
-        return done(false, 'Nachricht konnte gerade nicht gesendet werden. Bitte später erneut versuchen.');
+      const sent = !!(result && result.ok);
+      inbox.setMailStatus(INBOX_DIR, req.siteSlug, storedId, sent);
+      if (!sent) {
+        console.error('sites: Kontaktformular-Versand fehlgeschlagen', req.siteSlug, result && result.reason, storedId ? '(im Postfach abgelegt)' : '(NICHT abgelegt)');
+        if (!storedId) return done(false, 'Nachricht konnte gerade nicht gesendet werden. Bitte später erneut versuchen.');
       }
       return done(true);
     }
@@ -270,7 +279,25 @@ function createApp(opts = {}) {
     express.static(req.siteDir, options)(req, res, next);
   });
 
-  app.use((req, res) => res.status(404).send('Not found'));
+  // Re-Audit R4/S4: die Starter bauen eine eigene 404.html -- die bekommt der Besucher jetzt (mit
+  // Status 404), statt nur "Not found" als Text. Nur wenn eine Site aufgeloest wurde (req.siteDir)
+  // und die Datei wirklich eine Datei ist; Cache-Regeln wie beim statischen Ausliefern oben.
+  app.use((req, res) => {
+    if (req.siteDir && (req.method === 'GET' || req.method === 'HEAD')) {
+      const notFoundPage = path.join(req.siteDir, '404.html');
+      let isFile = false;
+      try {
+        isFile = fs.statSync(notFoundPage).isFile();
+      } catch { /* keine eigene 404-Seite */ }
+      if (isFile) {
+        res.set('Cache-Control', req.siteProtected ? 'private, no-store' : 'public, max-age=300');
+        return res.status(404).sendFile(notFoundPage, (err) => {
+          if (err && !res.headersSent) res.status(404).type('text/plain').send('Not found');
+        });
+      }
+    }
+    res.status(404).send('Not found');
+  });
 
   app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
     console.error(err);

@@ -11,7 +11,7 @@
 <script src="/shared/theme.js"></script>
 <script src="/shared/links.js"></script>
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/styles.css?v=20260926-konto">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -36,21 +36,30 @@
   </header>
 
   <main class="no-print" id="main">
-    <div class="view-header"><div><h1>Mein Profil</h1><p>Name und E-Mail kommen aus deinem Konto und werden hier nur angezeigt. Adresse und Telefonnummer sind für dich persönlich hinterlegt.</p></div></div>
-    <section class="card">
-      <div class="field">
-        <label>Name</label>
-        <div class="readonly-value" id="p-name" aria-busy="true"><span class="skeleton-line" style="width:140px"></span></div>
-      </div>
-      <div class="field">
-        <label>E-Mail</label>
-        <div class="readonly-value" id="p-email" aria-busy="true"><span class="skeleton-line" style="width:180px"></span></div>
+    <div class="view-header"><div><h1>Mein Profil</h1><p>Dein Konto an einer Stelle: Kontakt, Benachrichtigungen, Sicherheit und Abwesenheit. Name und E-Mail kommen aus deiner Anmeldung und werden hier nur angezeigt.</p></div></div>
+
+    <nav class="konto-nav" aria-label="Abschnitte">
+      <a href="#kontakt">Kontakt</a>
+      <a href="#benachrichtigungen">Benachrichtigungen</a>
+      <a href="#sicherheit">Sicherheit</a>
+      <a href="#abwesenheit">Abwesenheit</a>
+      <a href="#visitenkarte">Visitenkarte</a>
+    </nav>
+
+    <section class="card" id="kontakt" aria-labelledby="h-kontakt">
+      <h2 id="h-kontakt">Kontakt</h2>
+      <div class="field-row">
+        <div class="field">
+          <label>Name</label>
+          <div class="readonly-value" id="p-name" aria-busy="true"><span class="skeleton-line" style="width:140px"></span></div>
+        </div>
+        <div class="field">
+          <label>E-Mail</label>
+          <div class="readonly-value" id="p-email" aria-busy="true"><span class="skeleton-line" style="width:180px"></span></div>
+        </div>
       </div>
 
-      <hr>
-
-      <p class="hint">Freiwillig, rein persönlich. Wird nur hier gespeichert — für deine eigene Visitenkarte unten — und von keiner anderen App im Stack gelesen.</p>
-      <form id="profile-form">
+      <form id="profile-form" novalidate>
         <div class="field">
           <label for="p-strasse">Straße und Hausnummer</label>
           <input id="p-strasse" type="text" maxlength="200" autocomplete="street-address">
@@ -65,20 +74,86 @@
             <input id="p-ort" type="text" maxlength="200" autocomplete="address-level2">
           </div>
         </div>
-        <div class="field">
-          <label for="p-telefon">Telefon</label>
-          <input id="p-telefon" type="tel" maxlength="200" autocomplete="tel">
+        <div class="field-row">
+          <div class="field">
+            <label for="p-telefon">Telefon</label>
+            <input id="p-telefon" type="tel" maxlength="30" autocomplete="tel">
+          </div>
+          <div class="field">
+            <label for="p-mobil">Mobil</label>
+            <input id="p-mobil" type="tel" maxlength="30" autocomplete="tel">
+          </div>
         </div>
+
+        <fieldset class="field-group consent">
+          <legend>Wo deine Nummern verwendet werden dürfen</legend>
+          <label class="switch-line"><input type="checkbox" role="switch" id="p-sig"> In meiner Ticket-Signatur</label>
+          <p class="hint">Antwortest du im Service Desk einem Kunden (oder bist zuständig), setzt die Signatur deine Nummern ein — sofern die Signatur die Platzhalter dafür enthält.</p>
+          <label class="switch-line"><input type="checkbox" role="switch" id="p-notfall"> In Notfallhandbüchern</label>
+          <p class="hint">Kolleg:innen können dich im Notfallhandbuch als Kontakt übernehmen. Die Nummern werden dort kopiert; die Notfallkarte kann an Kunden gehen (PDF, Kundenportal).</p>
+        </fieldset>
+        <p class="hint">Adresse und Nummern sind freiwillig. Ohne die Schalter oben liest keine andere App sie.</p>
         <div class="actions">
           <button type="submit" class="btn btn-primary">Speichern</button>
-          <span id="save-status" class="muted" role="status"></span>
+          <span class="muted save-status" role="status"></span>
         </div>
       </form>
     </section>
 
-    <section class="card" style="margin-top: var(--space-5);">
-      <h2>Meine Visitenkarte</h2>
-      <p class="muted">QR-Code mit deinem Namen, Telefon und E-Mail — scannen legt den Kontakt direkt an. Telefonnummer kommt aus dem Profil oben.</p>
+    <section class="card" id="benachrichtigungen" aria-labelledby="h-benachrichtigungen">
+      <h2 id="h-benachrichtigungen">Benachrichtigungen</h2>
+      <p class="muted">Jedes Ereignis kann per E-Mail kommen und in der App — im Posteingang der Glocke oben rechts. Die Vorgaben setzt die Verwaltung; hier stellst du deine eigene Wahl ein.</p>
+      <div id="notify-area" role="status" aria-busy="true">
+        <div class="skeleton-line" style="width:60%"></div>
+        <div class="skeleton-block"></div>
+      </div>
+    </section>
+
+    <section class="card" id="sicherheit" aria-labelledby="h-sicherheit">
+      <h2 id="h-sicherheit">Sicherheit</h2>
+      <dl class="facts" id="security-facts">
+        <div><dt>Letzte Anmeldung</dt><dd id="sec-last-login" aria-busy="true">…</dd></div>
+        <div><dt>Zwei-Faktor und Passkeys</dt><dd id="sec-mfa">Verwaltest du in deinem Konto bei der Anmeldung — dort siehst du auch, welche Geräte eingerichtet sind.</dd></div>
+      </dl>
+      <div class="actions">
+        <a class="btn btn-ghost" href="#" data-link="password">Passwort ändern</a>
+        <a class="btn btn-ghost" href="#" data-link="account-mfa">Zwei-Faktor und Passkeys verwalten</a>
+        <a class="btn btn-ghost" href="#" data-link="account-sessions">Angemeldete Sitzungen</a>
+      </div>
+      <p class="hint">Unbekannte Sitzung gefunden? Dort abmelden und sofort das Passwort ändern.</p>
+    </section>
+
+    <section class="card" id="abwesenheit" aria-labelledby="h-abwesenheit">
+      <h2 id="h-abwesenheit">Abwesenheit und Vertretung</h2>
+      <p class="muted">Urlaub oder Krankheit eintragen: der Service Desk zeigt beim Zuweisen eines Tickets, dass du nicht da bist und wer dich vertritt.</p>
+      <p class="callout callout-warn" id="absence-now" hidden></p>
+      <form id="absence-form" novalidate>
+        <div class="field-row">
+          <div class="field">
+            <label for="p-von">Von</label>
+            <input id="p-von" type="date">
+          </div>
+          <div class="field">
+            <label for="p-bis">Bis (einschließlich)</label>
+            <input id="p-bis" type="date">
+          </div>
+        </div>
+        <div class="field">
+          <label for="p-vertreter">Vertretung</label>
+          <select id="p-vertreter"><option value="">— keine —</option></select>
+          <span class="hint" id="vertreter-hint"></span>
+        </div>
+        <div class="actions">
+          <button type="submit" class="btn btn-primary">Abwesenheit speichern</button>
+          <button type="button" class="btn btn-ghost" id="absence-clear">Abwesenheit entfernen</button>
+          <span class="muted save-status" role="status"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" id="visitenkarte" aria-labelledby="h-visitenkarte">
+      <h2 id="h-visitenkarte">Meine Visitenkarte</h2>
+      <p class="muted">QR-Code mit deinem Namen, Telefon, Mobil und E-Mail — scannen legt den Kontakt direkt an.</p>
       <div id="vcard-area" role="status" aria-busy="true">
         <span class="sr-only">Lädt...</span>
         <div class="skeleton-block" style="width:140px;height:140px"></div>
@@ -93,6 +168,6 @@
   <script src="/shared/dialog.js"></script>
   <script src="/shared/app-shell.js"></script>
   <script src="/shared/assistant-widget.js"></script>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20260926-konto"></script>
 </body>
 </html>

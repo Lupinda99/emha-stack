@@ -47,3 +47,23 @@ tr.detail-row > td { padding: 0; border-top: none; }
   .col-pw .input-with-actions { max-width: none; }
   .manage-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Papierkorb, Protokoll und Kontaktformular-Postfach (Re-Audit S4). Nur Abstände und das
+   Nachrichtenlayout -- Badges, .fold, .table, .hint kommen aus tokens.css. */
+#trash-section, #log-section { margin-top: var(--space-6); }
+.trash-actions { white-space: nowrap; }
+.inbox-fold { margin-top: var(--space-3); }
+.inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.inbox-msg { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); background: var(--card); }
+.inbox-msg.is-unread { border-left: 3px solid var(--accent); }
+.inbox-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; font-size: var(--fs-xs); color: var(--muted); margin-bottom: var(--space-1); }
+.inbox-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-sm); margin: var(--space-1) 0 var(--space-2); }
+@media (max-width: 640px) {
+  /* Papierkorb und Protokoll als Blöcke statt breiter Tabelle. */
+  #trash-body table, #trash-body tbody, #trash-body tr, #trash-body td,
+  #log-body table, #log-body tbody, #log-body tr, #log-body td { display: block; width: 100%; }
+  #trash-body thead, #log-body thead { display: none; }
+  #trash-body tr, #log-body tr { border-top: 1px solid var(--border); padding: var(--space-2) 0; }
+  #trash-body td, #log-body td { border: 0; padding: var(--space-1) 0; }
+  .trash-actions { white-space: normal; }
+}

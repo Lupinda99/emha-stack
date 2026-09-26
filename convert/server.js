@@ -349,11 +349,22 @@ app.post("/api/convert/:jobId", async (req, res) => {
   }
 
   const downloadName = job.originalName.replace(/\.[^./]+$/, "") + "." + target;
+  // Re-Audit R4/S4: die hochgeladene Quelle bleibt nach dem Download bis zum Ablauf (JOB_TTL_MS)
+  // liegen — ein abgebrochener Download oder ein zweites Zielformat braucht so kein neues
+  // Hochladen. Das Ergebnis selbst wird sofort gelöscht, die Quelle räumt der Sweep oben oder
+  // DELETE /api/jobs/:jobId ("Andere Datei wählen") weg.
   res.download(outPath, downloadName, () => {
-    if (fs.existsSync(job.path)) fs.unlinkSync(job.path);
     if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
-    jobs.delete(req.params.jobId);
   });
+});
+
+app.delete("/api/jobs/:jobId", (req, res) => {
+  const job = ownJob(req, req.params.jobId);
+  if (job) {
+    if (fs.existsSync(job.path)) fs.unlinkSync(job.path);
+    jobs.delete(req.params.jobId);
+  }
+  res.status(204).end();
 });
 
 // --- Kontakte für 3CX ---

@@ -272,6 +272,47 @@ function createApp(options = {}) {
     }
   });
 
+  // „Mein Konto" in profile (Re-Audit S4): dieselben Benachrichtigungs-Vorlieben wie
+  // /api/me/notifications, aber für den Benutzer, den profile aus SEINEM vertrauten Header
+  // X-Authentik-Username nennt. Nur mit dem breiten SETTINGS_INTERNAL_SECRET (Middleware oben) —
+  // dieselbe Stufe, mit der Apps ohnehin im Namen jedes Nutzers benachrichtigen dürfen.
+  const internalUserOf = (req) => {
+    const user = String((req.query && req.query.user) || "").trim();
+    return user && user.length <= 150 ? user : null;
+  };
+  app.get("/api/internal/user-notifications", (req, res) => {
+    const user = internalUserOf(req);
+    if (!user) return res.status(400).json({ error: "user erforderlich" });
+    res.set("Cache-Control", "no-store");
+    res.json({ mailConfigured: connector.status(db).configured, events: notify.listForUser(db, user), apps: APP_LABELS });
+  });
+  app.put("/api/internal/user-notifications", (req, res) => {
+    const user = internalUserOf(req);
+    if (!user) return res.status(400).json({ error: "user erforderlich" });
+    const v = notify.validatePrefChanges(req.body, { allowNull: true });
+    if (v.errors) return badRequest(res, v.errors);
+    notify.setPrefs(db, user, v.value);
+    res.json({ events: notify.listForUser(db, user) });
+  });
+  // Sicherheitskarte in profile: letzte Anmeldung und ob das Konto aktiv ist (view_user genügt).
+  // Der MFA-Stand ist mit den Rechten des Dienstkontos NICHT lesbar (Authenticator-Geräte bräuchten
+  // eigene view_*device-Rechte im Blueprint) — `mfa: null` heißt „unbekannt", profile zeigt dann
+  // nur die Links zu Authentik.
+  app.get("/api/internal/user-security", async (req, res) => {
+    const user = internalUserOf(req);
+    if (!user) return res.status(400).json({ error: "user erforderlich" });
+    try {
+      const dir = options.usersDirectory || require("./lib/authentik").getDirectory();
+      const u = await dir.findByUsername(user);
+      res.set("Cache-Control", "no-store");
+      if (!u) return res.status(404).json({ error: "unbekannt" });
+      res.json({ username: u.username, active: Boolean(u.active), lastLogin: u.lastLogin || null, mfa: null });
+    } catch (err) {
+      const code = err && err.code === "nicht-eingerichtet" ? 503 : 502;
+      res.status(code).json({ error: code === 503 ? "authentik-nicht-eingerichtet" : "authentik-nicht-erreichbar" });
+    }
+  });
+
   // Rechte eines Nutzers aus seinen Rollen (lib/roles.js). Die Apps fragen hier über
   // client/stack-perms.js nach; Admins prüfen sie selbst vorher.
   roles.ensureRolesSchema(db);
