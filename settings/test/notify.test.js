@@ -137,3 +137,16 @@ test("Ungültige Anfrage: 400 mit Feldern", async () => {
   assert.equal(r.status, 400);
   assert.ok(r.data.fields.event);
 });
+
+test("notifyActor (doku.rmm_hold): der Auslöser bekommt Mail und Posteingang trotzdem", async () => {
+  nm.sent.length = 0;
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: {
+    app: "doku", event: "doku.rmm_hold", actor: "anna", recipients: { groups: ["tool-tickets"] },
+    subject: "Bedenkzeit: Agent sperren", text: "Eine riskante RMM-Aktion wartet.", dedupeKey: "rmm-hold-notify-actor",
+  } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.sent, 2);
+  const reasons = Object.fromEntries(r.data.skipped.map((s) => [s.username, s.reason]));
+  assert.deepEqual(reasons, { carl: "keine-adresse", dora: "inaktiv" });
+  assert.ok(nm.sent.some((m) => String(m.to).includes("anna@example.test")));
+});

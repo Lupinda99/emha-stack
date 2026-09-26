@@ -39,7 +39,9 @@ const EVENTS = [
   { event: "doku.rmm_alert_resolved", app: "doku", label: "RMM-Alarm behoben", audience: "Gruppen aus der Alarmregel", mail: true, inapp: false },
   // Härtung Welle 3: riskante RMM-Aktion in der Bedenkzeit (lib/rmm-hold.js in doku) — Mail und
   // Posteingang an, damit jemand in den 10 Minuten abbrechen kann.
-  { event: "doku.rmm_hold", app: "doku", label: "RMM-Aktion in der Bedenkzeit (abbrechbar)", audience: "Administratoren", mail: true, inapp: true },
+  // notifyActor: auch der Auslöser bekommt die Meldung. Im Ein-Personen-Betrieb ist er der einzige
+  // Admin, und bei einer gestohlenen Sitzung ist genau diese Meldung das Signal zum Abbrechen.
+  { event: "doku.rmm_hold", app: "doku", label: "RMM-Aktion in der Bedenkzeit (abbrechbar)", audience: "Administratoren", mail: true, inapp: true, notifyActor: true },
   { event: "doku.rmm_report_monthly", app: "doku", label: "RMM-Monatsbericht (PDF)", audience: "Alle mit Zugriff auf die Dokumentation", mail: false, inapp: false },
   { event: "share.activity", app: "share", label: "Aktivität an meiner Freigabe", audience: "Ersteller der Freigabe", mail: true, inapp: true },
   // Re-Audit S4: jeder Kunden-Upload zu einer Anfrage, auch ohne „Bei Upload benachrichtigen" —

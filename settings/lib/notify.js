@@ -151,16 +151,19 @@ async function plan(db, n, { directory, now = Date.now() }) {
   db.prepare("DELETE FROM notify_dedupe WHERE ts < ?").run(now - DEDUPE_MS);
   const seenDedupe = db.prepare("SELECT 1 FROM notify_dedupe WHERE key = ? AND ts >= ?");
   const targets = [];
+  // Den Auslöser überspringen, außer das Ereignis verlangt es ausdrücklich (events.js notifyActor).
+  const ev = getEvent(n.event);
+  const isSelf = (u) => !(ev && ev.notifyActor) && !!n.actor && u.username === n.actor;
   // Kanal „In-App": dieselben Kandidaten, eigene Filter — keine Adresse nötig, kein Mail-Dedupe
   // (der Posteingang im Kundenstamm entdoppelt selbst über den dedupeKey).
   const inappTargets = [];
   for (const u of candidates.values()) {
-    if (n.actor && u.username === n.actor) continue;
+    if (isSelf(u)) continue;
     if (!u.isActive) continue;
     if (effective(db, u.username, n.event, "inapp")) inappTargets.push(u.username);
   }
   for (const u of candidates.values()) {
-    if (n.actor && u.username === n.actor) skipped.push({ username: u.username, reason: "selbst-ausgeloest" });
+    if (isSelf(u)) skipped.push({ username: u.username, reason: "selbst-ausgeloest" });
     else if (!u.isActive) skipped.push({ username: u.username, reason: "inaktiv" });
     else if (!effectiveMail(db, u.username, n.event)) skipped.push({ username: u.username, reason: "abgeschaltet" });
     else if (!u.email) skipped.push({ username: u.username, reason: "keine-adresse" });
