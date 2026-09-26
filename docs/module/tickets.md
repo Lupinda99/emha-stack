@@ -396,19 +396,43 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 - Reaktion gilt mit dem ersten **öffentlichen** Kommentar eines Mitarbeiters als erfüllt
   (interne Notizen zählen nicht), Lösung mit `geloest`/`geschlossen`.
 - Zustände: `ok`, `bald_faellig` (weniger als 25 % der Frist übrig), `verletzt`, `erfuellt`.
-- **Die Uhr pausiert nicht** bei „Wartet auf Kunde“ — bewusst nicht gebaut, weil es für kleine
-  Systemhäuser schwer erklärbar ist und Streit mit dem Kunden provoziert. Wer es braucht, setzt
-  im Vertrag großzügigere Lösungszeiten.
+- **SLA-Pause** (Tiefe-Audit A3, Paket 5): Standard ist, dass die Uhr bei „Wartet auf Kunde“
+  weiterläuft. Pro Vertrag lässt sie sich anhalten (`contracts.sla_pause_waiting`, Vorgabe aus).
+  Der Schalter wird beim **Pausenbeginn** aus dem aktuellen Vertrag gelesen (`setStatus`):
+  `tickets.sla_paused_at` = Beginn, Ereignis `sla_pause`. Beim Verlassen (auch über die
+  Kundenantwort) verschiebt `endSlaPause` die Fristen, die bei Pausenbeginn weder erfüllt noch
+  überschritten waren, um die Dauer, **speichert** sie, addiert `sla_paused_ms` und schreibt
+  `sla_resume` (Dauer, neue Fristen). Liste, Console, Portal, Berichte und Wachen rechnen danach
+  ohne Sonderlogik. Während der Pause meldet `ticketSla()` den Zustand `pausiert` mit
+  eingefrorenem Rest; SLA-Wachen und die Console-Regel „läuft bald ab“ überspringen das Ticket.
+  Neuberechnungen (Priorität, Vertrag, Automationen) rechnen `sla_paused_ms` mit ein; ein
+  Vertrags- oder Kundenwechsel beendet eine laufende Pause sauber. Offen: Obergrenze
+  `sla_pause_max_days`, Spalte „davon pausiert“ im Monatsbericht.
 
 ### Verträge und Kontingent
 - Periodenfenster aus Periode + Periodenbeginn (Monatstag bleibt, Ende exklusiv; `einmalig`
   läuft offen).
-- Verbrauch = Summe der **abrechenbaren** Minuten im Fenster. Nicht abrechenbare Einträge
-  (Kulanz) verbrauchen kein Kontingent.
+- Verbrauch = Summe der Minuten mit Zeitart „zählt aufs Kontingent“ im Fenster. Nicht
+  abrechenbare Einträge (Kulanz) verbrauchen kein Kontingent.
+- **Kontingent-Übertrag** (`quota_carryover`, Vorgabe aus): ungenutzte Minuten der unmittelbar
+  vorigen Periode kommen dazu (eine Periode, keine Kette, nicht bei `einmalig`).
 - Balken mit Prozent als Text, Wort „verfügbar / fast aufgebraucht (ab 80 %) / überschritten“.
-- Ablaufdatum als Wort: „gültig“, „läuft bald ab“ (30 Tage), „abgelaufen“.
-- Flatrate und Einzelabrechnung haben kein Kontingent; Einzelabrechnung × Stundensatz ergibt im
-  Leistungsnachweis einen Betrag.
+- Ablaufdatum als Wort: „gültig“, „läuft bald ab“ (30 Tage), „abgelaufen“. Automatisch zugeordnet
+  wird einem neuen Ticket nur der älteste **gültige** aktive Vertrag (kein oder künftiges
+  Ablaufdatum); ausdrücklich gewählt geht auch ein abgelaufener.
+- **Geld in Cent** (Migration 20): `hourly_rate_cents` (aus `hourly_rate` übernommen, die alte
+  Spalte bleibt als Abbild), `period_fee_cents` (Pauschale je Periode), `overage_rate_cents`
+  (Mehrstundensatz), `tax_rate_bp` (1900 = 19 %), `billing_article`. Gerechnet wird an EINER
+  Stelle, `lib/pricing.js`: Einzelabrechnung bepreist jede abgerechnete Minute (Cent je Position);
+  Stundenpaket und Flatrate sind „im Vertrag enthalten“ (Betrag 0, früher Doppelabrechnung);
+  Pauschale je Periodenfenster, dessen Beginn im Zeitraum liegt (nur aktiv, nicht abgelaufen);
+  Mehrstunden je Periode, deren letzter Tag im Zeitraum liegt, zum Mehrstundensatz (sonst
+  Stundensatz). Beträge fallen ohne „Preise sehen“ aus allen Antworten (`stripPrices`).
+- **Kunden-/Vertragswechsel am Ticket** (`PUT /api/tickets/:id`, Massenaktion): gilt für neue
+  Einträge. Bestehende Zeiten/Material ziehen nur mit `moveEntries: true` mit und nur, wenn sie
+  nicht abgerechnet sind. Der Verlauf (`ticket_changed` bzw. `customer`) nennt, was mitging und
+  was blieb. `PUT` protokolliert außerdem Titel, Beschreibung (nur „geändert“), Kategorie, Melder
+  und Fälligkeit.
 
 ### Leistungsnachweis
 - Kunde + Zeitraum (Tage, inklusive) → Zeiteinträge je Ticket mit Summen gesamt / abrechenbar /
@@ -425,12 +449,52 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   eigene Schriftdatei liegt bewusst nicht im Image, genau wie in `labels`, `know` und `doku`.
   Typografiezeichen außerhalb von Latin-1 („ – …) werden vorher durch ihre ASCII-Entsprechung
   ersetzt.
-- **Rechnungsexport** (`?format=invoice-csv`): eine Zeile je Zeiteintrag, gruppiert nach Vertrag,
-  Spalten `Vertrag;Ticket;Datum;Beschreibung;Minuten;Stunden;Stundensatz;Betrag`, je Vertrag eine
-  **Sammelzeile** und am Ende eine Gesamtzeile. Nicht abrechenbare Positionen stehen mit Betrag
-  0 und dem Zusatz „(nicht abrechenbar)“ drin, statt zu fehlen — sonst müsste man raten, warum
-  Minuten fehlen.
+- **Rechnungsexport** (`?format=invoice-csv`): Kopfzeile
+  `Zeitart;Vertrag;Ticket;Datum;Beschreibung;Betrifft;Ort;Minuten erfasst;Minuten abgerechnet;Stunden abgerechnet;Stundensatz;Betrag;Kilometer;Typ`,
+  eine Zeile je Tätigkeit, gruppiert nach Zeitart mit **Sammelzeile**; dann Pauschalen
+  (`Typ=pauschale`), Mehrstunden (`Typ=mehrstunden`), Material (`Typ=material`) und die
+  Gesamtzeile. Nicht abrechenbare Positionen stehen mit Betrag 0 und „(ohne Berechnung)“ drin,
+  Zeit unter Stundenpaket/Flatrate mit 0 und „(im Vertrag enthalten)“. Gerechnet in Cent.
 - Druckansicht über den Knopf „Drucken“ (`@media print` blendet Kopfzeile, Reiter und Formular aus).
+
+### Abrechnungslauf (Tiefe-Audit A3, Pakete 1 und 2)
+Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechnung.laeufe` und
+`preise.sehen`, Storno zusätzlich `abrechnung.storno`, beide ab Werk aus).
+- Tabellen (Migration 22): `billing_runs` (Laufnummer, `customer_ref` **ohne** Fremdschlüssel und
+  bewusst nicht in `CUSTOMER_REFS`, Kunde zusätzlich als `customer_json`, Zeitraum, Status
+  `entwurf|festgeschrieben|uebertragen|storniert`, Summen, Hinweise, `content_sha256`,
+  `snapshot_json`, Vorlage, externe Kennung, wer/wann je Schritt, Stornogrund),
+  `billing_run_items` (Positionen), `time_entries.billing_run_id`, `ticket_materials.billing_run_id`.
+- **Entwurf** (`lib/billing.js` `computeDraft`): offene abrechenbare Zeiten und Material des
+  Kunden bis Zeitraumende, Pauschalen und Mehrstunden-Rest je Vertragsschlüssel
+  (`pauschale:<vertrag>:<periode>`, `mehrstunden:…`; schon festgeschriebene zählen nicht doppelt).
+  Nachzügler (Datum vor dem Zeitraum) nur ab dem ersten festgeschriebenen Lauf des Kunden.
+  Hinweise: blockierend `preis_offen`, `ohne_vertrag`; nicht blockierend `ticket_offen`,
+  `timer_laeuft`, `nachzuegler`. Markiert nichts.
+- **Festschreiben**: in einer Transaktion neu rechnen und mit der Prüfsumme des Entwurfs
+  vergleichen (409 `geaendert`), Quellen sperren (`billing_run_id`), Laufnummer
+  `AB-<Monat des Zeitraumendes>-nnnn`, Snapshot (Kopf, Positionen, Summen je Steuersatz, gewählte
+  Vorlage) mit eigener SHA-256 (`intact` in der Antwort), Verlaufseintrag `abgerechnet` je Ticket.
+- **Sperre**: Tätigkeit/Material ändern oder löschen → 409 mit Laufnummer; Mitnahme bei Kunden-/
+  Vertragswechsel und Zusammenführen lässt Kunde/Vertrag abgerechneter Zeilen stehen; Badge
+  „✓ festgeschrieben“ in der Akte. „Gelöst, nicht abgerechnet“ = `billing_run_id IS NULL`.
+- **Export** aus dem Snapshot: PDF-Beleg (`lib/billing-pdf.js`), CSV und DATEV über die
+  Exportvorlagen aus settings (`lib/billing-templates.js`, gemeinsamer Baustein
+  `lib/billing-formats.js` = Kopie von `settings/client/billing-formats.js`). Ohne settings gilt die
+  zuletzt bekannte Vorlagenliste (Tabelle `settings`, Schlüssel `billing.templates.cache`); CSV hat
+  eine eingebaute Vorgabe, DATEV braucht eine Vorlage. Dateien sind deterministisch (Zeitstempel
+  = Festschreiben).
+- **Übertragen** (P2): `POST /api/billing/runs/:id/push {templateId}` → settings legt den
+  Rechnungsentwurf an; Status `uebertragen`, externe Kennung. Demo-Modus ohne API-Schlüssel.
+- **Storno**: Grund Pflicht (≥ 5 Zeichen), Quellen frei, Lauf bleibt `storniert`, Verlauf
+  `abrechnung_storniert`; übertragen → settings löscht einen sevDesk-Entwurf oder nennt den
+  Handgriff. Entwürfe lassen sich löschen, festgeschriebene Läufe nie.
+- **Endgültiges Löschen** eines Kunden (Purge): Entwürfe gehen mit, festgeschriebene und
+  stornierte Läufe bleiben als Snapshot (GoBD, Nutzerentscheidung 2026-09-26); nur die Rohdaten
+  verschwinden. Die Laufakte zeigt dann „Kunde gelöscht, Snapshot bleibt“.
+- Routen: `GET /api/billing/overview?month=`, `GET|POST /api/billing/runs`,
+  `GET /api/billing/runs/:id`, `POST …/refresh|finalize|push|cancel`, `DELETE …` (Entwurf),
+  `GET …/export?format=pdf|csv|datev&templateId=`, `GET /api/billing/templates`.
 
 ### Monatsbericht (Paket Q, Ausbau-Runde 2026-09-24)
 - SLA-/Leistungsbericht **je Kunde und Kalendermonat** (`JJJJ-MM`, Europe/Berlin — anders als die

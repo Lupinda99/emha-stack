@@ -2,12 +2,13 @@
 titel: Zeiten und Abrechnung
 teil: ablaeufe
 reihenfolge: 8
-kurz: Zeit richtig erfassen, Verträge und Kontingente, Leistungsnachweis, Monatsbericht und Rechnungsexport zum Monatsende.
+kurz: Zeit richtig erfassen, Verträge mit Pauschale und Mehrstunden, SLA-Pause, Abrechnungslauf zum Monatsende, Export nach DATEV, CSV, lexoffice und sevDesk.
 ---
 
-Abgerechnet wird, was im [Service Desk](app:tickets) als Zeit an Tickets steht. Eine Rechnung
-schreibt das System nicht selbst. Es liefert den Leistungsnachweis und einen Export für die
-Buchhaltung.
+Abgerechnet wird, was im [Service Desk](app:tickets) als Zeit und Material an Tickets steht, dazu
+die Pauschalen und Mehrstunden der Verträge. Die Rechnung mit Rechnungsnummer stellt weiter das
+Buchhaltungssystem aus. Der Service Desk liefert den festgeschriebenen **Abrechnungslauf** und
+daraus die Datei oder den Rechnungsentwurf.
 
 # Zeit erfassen
 
@@ -23,27 +24,99 @@ Buchhaltung.
 
 | Vertragsart | Wie abgerechnet wird |
 |---|---|
-| Stundenpaket | Abrechenbare Zeit läuft gegen das Kontingent der Periode (Monat, Quartal, Jahr oder einmalig). |
-| Flatrate | Pauschal, kein Kontingent. Die Zeit dient dem Überblick. |
-| Einzelabrechnung | Jede abrechenbare Minute × Stundensatz. |
+| Stundenpaket | Pauschale je Periode (falls eingetragen). Zeit im Kontingent ist damit bezahlt („im Vertrag enthalten“). Was über das Kontingent der Periode hinausgeht, sind **Mehrstunden** zum Mehrstundensatz (ohne eigenen Satz zum Stundensatz). |
+| Flatrate | Pauschale je Periode. Die Zeit ist enthalten und dient dem Überblick. |
+| Einzelabrechnung | Jede abrechenbare Minute × Stundensatz, optional zusätzlich eine Pauschale. |
+
+Im Vertrag stehen außerdem Steuersatz (19 %, 7 % oder 0 %) und optional ein Artikel für das
+Buchhaltungssystem. Beträge sieht und ändert nur, wer das Recht „Stundensätze und Materialpreise
+sehen“ hat.
+
+**Kontingent-Übertrag** (Schalter am Vertrag, Vorgabe aus): ungenutzte Stunden einer Periode kommen
+in der nächsten Periode dazu, genau eine Periode weit. Der Balken zeigt dann „davon … Übertrag“.
 
 Der Kontingentbalken zeigt Prozent und Wort: „verfügbar“, „fast aufgebraucht“ (ab 80 %),
-„überschritten“. Läuft ein Vertrag in 30 Tagen ab, steht „läuft bald ab“ daneben.
+„überschritten“. Läuft ein Vertrag in 30 Tagen ab, steht „läuft bald ab“ daneben. Ein
+**abgelaufener** Vertrag wird neuen Tickets nicht mehr automatisch zugeordnet; ausdrücklich
+wählen geht weiter.
 
-# Zum Monatsende
+## Kunde oder Vertrag am Ticket ändern
 
-1. Gespeicherte Ansicht **„Gelöst, nicht abgerechnet“** durchgehen: fehlen Zeiten, stimmen die
-   Beschreibungen?
-2. **Leistungsnachweis** (Verwaltung → Leistungsnachweis): Kunde und Zeitraum wählen. Ausgabe als
-   Tabelle, **PDF** mit beiden Logos, **CSV** oder **Rechnungsexport** (eine Zeile je Zeiteintrag,
-   gruppiert nach Vertrag, mit Stundensatz und Betrag) für die Buchhaltung.
-3. **Monatsbericht** (Mehr → Monatsberichte): je Kunde und Monat ein PDF mit Kennzahlen, SLA-Quote,
-   Ticketliste und Kontingentverbrauch. Für alle Kunden mit Aktivität gibt es „Alle als ZIP“.
-   Auf Wunsch verschickt der Service Desk ihn am Monatsersten automatisch an das Team (Schalter in
-   der Verwaltung, Vorgabe aus).
+Wechselt am Ticket der Kunde oder der Vertrag, gilt das für **neue** Zeiten und neues Material.
+Bestehende bleiben beim bisherigen Kunden und Vertrag, damit Kontingent und Nachweise vergangener
+Monate stimmen. Sollen sie mit, im Dialog „Bestehende, noch nicht abgerechnete Tätigkeiten und
+Material mitnehmen“ ankreuzen. Schon abgerechnete gehen nie mit. Der Verlauf nennt, was mitging
+und was blieb.
+
+## SLA-Pause bei „Wartet auf Kunde“
+
+Standard: die SLA-Fristen laufen auch weiter, wenn das Ticket auf den Kunden wartet. Am Vertrag
+lässt sich das ändern: **„SLA-Uhr anhalten, solange das Ticket auf den Kunden wartet“**. Dann
+steht die Uhr ab dem Wechsel auf „Wartet auf Kunde“ (Anzeige „‖ pausiert“). Sobald das Ticket den
+Zustand verlässt, auch durch eine Antwort des Kunden, verschieben sich die offenen Fristen um die
+Wartezeit. Beides steht im Verlauf. Eine schon überschrittene Frist bleibt überschritten.
+
+# Zum Monatsende: der Abrechnungslauf
+
+Mehr → **Abrechnung** (Recht „Abrechnungsläufe“).
+
+1. Monat wählen. Die Liste zeigt je Kunde, was offen ist: Zeit, Material, Pauschale, Mehrstunden,
+   Betrag, dazu Hinweise.
+2. **Entwurf** je Kunde (Kundenname anklicken) oder „Entwürfe für alle erstellen“. Ein Entwurf
+   markiert noch nichts.
+3. Hinweise klären. **„! muss geklärt werden“** sperrt das Festschreiben: Preis offen (Material
+   ohne Preis, Vertrag ohne Stundensatz) oder Tätigkeit ohne Vertrag. **„! Hinweis“** sperrt nicht:
+   Ticket noch offen, Stoppuhr läuft, Nachzügler. Danach „Neu rechnen“.
+4. **Festschreiben** und dabei die Exportvorlage wählen. Der Lauf bekommt eine Nummer
+   (AB-JJJJ-MM-nnnn). Seine Zeiten und Materialien sind ab dann gesperrt, erkennbar an
+   „✓ festgeschrieben“. Hat sich seit dem Entwurf etwas geändert, kommt eine Meldung. Dann den
+   Entwurf neu rechnen.
+5. **Export** (Mehr-Menü der Laufakte): Beleg als PDF, CSV oder DATEV-Buchungsstapel. Oder
+   **„Übertragen …“** als Rechnungsentwurf nach lexoffice oder sevDesk. Jeder Lauf wird höchstens
+   einmal übertragen.
+
+Zeit, die jemand später mit einem Datum im schon abgerechneten Monat nachträgt, kommt als
+**Nachzügler** in den nächsten Lauf. Ältere offene Zeiten aus der Zeit vor dem ersten Lauf nimmt
+der erste Lauf nicht mit.
+
+**Storno** (eigenes Recht „Abrechnungsläufe stornieren“): nur mit Grund. Die Positionen sind
+danach wieder frei, der Lauf bleibt als „✕ storniert“ sichtbar. Ein übertragener sevDesk-Entwurf
+wird gelöscht. Bei lexoffice erscheint der Hinweis, den Beleg dort zu stornieren. Der DATEV-Export
+eines stornierten Laufs ist die Gegenbuchung.
+
+> [!hinweis] Festgeschriebene Läufe werden nie gelöscht, auch nicht, wenn der Kunde endgültig aus
+> dem Kundenstamm gelöscht wird (Aufbewahrung, GoBD). Es verschwinden nur die Rohdaten (Zeiten,
+> Material). Die Prüfsumme in der Laufakte zeigt, ob der gespeicherte Lauf unverändert ist.
+
+Weiterhin da: der **Leistungsnachweis** (Kunde und Zeitraum; Tabelle, PDF, CSV,
+Rechnungs-CSV mit Pauschale und Mehrstunden) und der **Monatsbericht** (Mehr → Monatsberichte, PDF
+je Kunde, „Alle als ZIP“, auf Wunsch automatisch am Monatsersten).
 
 **Berichte** (Verwaltung → Berichte) zeigen über alle Kunden: Tickets je Kunde und Monat,
 Durchlaufzeit, SLA-Quote, Auslastung und häufigste Kategorien.
 
+# Exportvorlagen einrichten (Administration)
+
+[Einstellungen](app:settings) → **Abrechnung**. Die erste Vorlage ist der Standard.
+
+| Art | Was sie liefert | Einzustellen |
+|---|---|---|
+| DATEV-Buchungsstapel | CSV für das Steuerbüro (EXTF), eine Buchung je Steuersatz, Belegfeld 1 = Laufnummer | Berater- und Mandantennummer, Wirtschaftsjahr-Beginn, Sachkontenlänge, SKR 03/04, Erlöskonto je Steuersatz, optional Sammeldebitor |
+| CSV | Datei für ein Fakturaprogramm | Spalten und Reihenfolge, Trennzeichen, Dezimalzeichen, Datum, BOM |
+| PDF-Beleg | Beleg zum Lauf | Kopf- und Fußtext |
+| lexoffice, sevDesk | Rechnungsentwurf per API | API-Schlüssel (maskiert, nach dem Speichern nie wieder angezeigt) |
+
+Debitor im DATEV-Export ist die Kundennummer, wenn sie eine gültige Debitorennummer ist
+(Sachkontenlänge + 1 Ziffern), sonst der Sammeldebitor. Ohne beides stoppt der Export mit einem
+Hinweis. lexoffice und sevDesk suchen den Kontakt über die Kundennummer. Ohne eindeutigen Treffer
+bricht die Übertragung mit „Kontakt im Buchhaltungssystem anlegen oder zuordnen“ ab. Angelegt
+wird dort nie etwas von selbst.
+
+Ohne API-Schlüssel läuft eine lexoffice- oder sevDesk-Vorlage im **Demo-Modus**: die Übertragung
+wird nur simuliert. „Beispieldatei herunterladen“ zeigt, wie eine DATEV- oder CSV-Datei aussieht.
+Der Schalter „Datensparsam“ schreibt statt Beschreibung und Mitarbeiter nur Zeitart, Datum und
+Ticketnummer in die Positionen.
+
 > [!hinweis] Wer Preise und Beträge sehen und Exporte mit Beträgen ziehen darf, ist ein eigenes
 > Recht in den Rollen (zum Beispiel für die Buchhaltung). Ohne das Recht fehlen die Beträge.
+> Abrechnungsläufe und ihr Storno sind zwei weitere Rechte, ab Werk aus.
