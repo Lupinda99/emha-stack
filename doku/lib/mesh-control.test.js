@@ -144,3 +144,10 @@ test("Steuerkanal: abgelehnte Anmeldung, nicht erreichbar, keine Antwort", async
   assert.equal(unset.configured(), false);
   await assert.rejects(unset.withSession(async () => {}), /nicht eingerichtet/);
 });
+
+test("meshNodeId: Hex-NodeId des Agenten wird zur node//-Form (Live-Befund 2026-09-26)", () => {
+  const hex = "C77B4C33502C83CC15F0DBDB52CDBA709B8359A53464B02C74B3B5A10495B9D055A17E71A830FC568D811BF4B0432019";
+  assert.equal(mc.meshNodeId(hex), "node//x3tMM1Asg8wV8NvbUs26cJuDWaU0ZLAsdLO1oQSVudBVoX5xqDD8Vo2BG$SwQyAZ");
+  assert.equal(mc.meshNodeId("node//abc$@"), "node//abc$@");
+  assert.equal(mc.meshNodeId("x3tMM1As$@"), "node//x3tMM1As$@");
+});
