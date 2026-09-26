@@ -7,6 +7,8 @@ const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("./lib/alive-customer");
 const commandState = require("./command-state");
 const jobEngine = require("./job-engine");
+const policies = require("./policies");
+const maintenance = require("./lib/maintenance");
 // Nur für invalidateWatchCache: eine neue Dienst-/Prozess-Überwachung soll mit dem nächsten
 // Heartbeat beim Agenten ankommen, nicht erst nach Ablauf des Caches.
 const { invalidateWatchCache } = require("./agent-api");
@@ -53,17 +55,161 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     res.json({ items: rows, hasMore: rows.length === limit });
   });
 
+  // Alarm-Arbeitsliste (Tiefe-Runde R4): kundenübergreifend, gefiltert, seitenweise, mit
+  // Gesamtzahl. Ohne Filter verhält sich die Route wie bisher (lebende Alarme, nach Schwere).
+  //   status    live (Vorgabe: offen/bestätigt/unterdrückt) | open | acknowledged | suppressed | resolved | all
+  //   severity  Liste mit Komma (critical,error)       check_type  Check-Art (rmm_checks.type)
+  //   customer_id, device_id, age_hours (älter als … Stunden), q (Titel, Gerät, Kunde), id (genau einer)
+  const STATUS_SQL = {
+    live: "al.status IN ('open','acknowledged','suppressed')", all: "TRUE",
+    open: "al.status = 'open'", acknowledged: "al.status = 'acknowledged'", suppressed: "al.status = 'suppressed'", resolved: "al.status = 'resolved'",
+  };
+  function alertFilter(query) {
+    const where = [alive("al.customer_id")];
+    const params = [];
+    const add = (v) => { params.push(v); return `$${params.length}`; };
+    const status = Object.prototype.hasOwnProperty.call(STATUS_SQL, String(query.status || "")) ? String(query.status) : "live";
+    where.push(STATUS_SQL[status]);
+    const sev = String(query.severity || "").split(",").filter((s) => checks.SEVERITIES.includes(s));
+    if (sev.length) where.push(`al.severity = ANY(${add(sev)}::text[])`);
+    if (intId(query.customer_id)) where.push(`al.customer_id = ${add(intId(query.customer_id))}`);
+    if (intId(query.device_id)) where.push(`al.general_device_id = ${add(intId(query.device_id))}`);
+    if (intId(query.id)) where.push(`al.id = ${add(intId(query.id))}`);
+    if (query.check_type && checks.CHECK_TYPES[String(query.check_type)]) where.push(`ck.type = ${add(String(query.check_type))}`);
+    const age = Number(query.age_hours);
+    if (Number.isFinite(age) && age > 0 && age <= 24 * 366) where.push(`al.opened_at < now() - (${add(String(age))} || ' hours')::interval`);
+    const q = String(query.q || "").trim().slice(0, 100);
+    if (q) {
+      const p = add(`%${q.replace(/[\\%_]/g, (m) => "\\" + m)}%`);
+      where.push(`(al.title ILIKE ${p} OR al.device_name ILIKE ${p} OR c.name ILIKE ${p} OR al.note ILIKE ${p})`);
+    }
+    return { where, params, status };
+  }
+
   app.get("/api/rmm/alerts", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const { offset, limit } = page(req);
-    const customerId = intId(req.query.customer_id);
+    const f = alertFilter({ ...req.query, status: req.query.status === "" || req.query.status === undefined ? "live" : req.query.status });
+    const p = f.params.length;
     const { rows } = await pool.query(
-      `${ALERT_SELECT} WHERE ${liveOrAll(String(req.query.status || ""))} AND ${alive("al.customer_id")} ${customerId ? "AND al.customer_id = $3" : ""}
-        ORDER BY CASE al.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END, al.opened_at DESC
-        LIMIT $1 OFFSET $2`,
-      customerId ? [limit, offset, customerId] : [limit, offset]
+      `SELECT al.*, COALESCE(c.name, '') AS customer_name, COALESCE(ck.type, '') AS check_type,
+              (gd.id IS NOT NULL AND ${maintenance.DEVICE_IN_MAINTENANCE_SQL("gd")}) AS in_maintenance,
+              count(*) OVER ()::int AS total_count
+         FROM rmm_alerts al LEFT JOIN customers c ON c.id = al.customer_id
+         LEFT JOIN rmm_checks ck ON ck.id = al.check_id
+         LEFT JOIN general_devices gd ON gd.id = al.general_device_id
+        WHERE ${f.where.join(" AND ")}
+        ORDER BY al.status = 'resolved', CASE al.severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END, al.opened_at DESC, al.id DESC
+        LIMIT $${p + 1} OFFSET $${p + 2}`,
+      [...f.params, limit, offset]
     );
-    res.json({ items: rows, hasMore: rows.length === limit });
+    const total = rows.length ? rows[0].total_count : 0;
+    for (const r of rows) delete r.total_count;
+    // meta=1: Check-Arten für den Filter der Arbeitsliste (spart dort den Aufruf von /api/rmm/checks).
+    const meta = req.query.meta === "1" ? { types: Object.fromEntries(Object.entries(checks.CHECK_TYPES).map(([k, t]) => [k, t.label])) } : {};
+    res.json({ items: rows, total, offset, limit, hasMore: offset + rows.length < total, ...meta });
+  });
+
+  // Ein Übergang für einen oder viele Alarme. Nur Alarme, die im passenden Zustand sind, werden
+  // geändert; der Rest zählt als "übersprungen". until (ISO) oder hours bestimmen das Ende einer
+  // Unterdrückung (1 h bis 30 Tage). note: Notiz, die zusammen mit dem Übergang gespeichert wird
+  // ("quittieren mit Notiz").
+  function suppressInterval(body) {
+    if (body && body.until) {
+      const until = new Date(body.until);
+      if (Number.isNaN(until.getTime())) return { error: "Ungültiges Ende der Unterdrückung." };
+      const h = (until.getTime() - Date.now()) / 3600000;
+      if (h < 0.25 || h > 24 * 30) return { error: "Unterdrücken: 15 Minuten bis 30 Tage." };
+      return { seconds: Math.round(h * 3600), label: `bis ${until.toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}` };
+    }
+    const hours = Math.min(24 * 30, Math.max(1, parseInt(body?.hours, 10) || 24));
+    return { seconds: hours * 3600, label: `für ${hours} h` };
+  }
+
+  async function transitionAlerts(ids, action, body, actor) {
+    const t = ALERT_TRANSITIONS[action];
+    const sup = t.to === "suppressed" ? suppressInterval(body) : { seconds: 0, label: "" };
+    if (sup.error) return { error: sup.error };
+    const note = body && typeof body.note === "string" ? body.note.trim().slice(0, 1000) : null;
+    const { rows } = await pool.query(
+      `UPDATE rmm_alerts SET status = $2,
+              acknowledged_at = CASE WHEN $2 = 'acknowledged' THEN now() ELSE acknowledged_at END,
+              acknowledged_by = CASE WHEN $2 = 'acknowledged' THEN $3 ELSE acknowledged_by END,
+              resolved_at = CASE WHEN $2 = 'resolved' THEN now() ELSE resolved_at END,
+              resolved_by = CASE WHEN $2 = 'resolved' THEN $3 ELSE resolved_by END,
+              suppressed_until = CASE WHEN $2 = 'suppressed' THEN now() + ($4 || ' seconds')::interval ELSE NULL END,
+              note = CASE WHEN $6::text IS NULL OR $6 = '' THEN note ELSE $6 END,
+              note_by = CASE WHEN $6::text IS NULL OR $6 = '' THEN note_by ELSE $3 END,
+              note_at = CASE WHEN $6::text IS NULL OR $6 = '' THEN note_at ELSE now() END
+        WHERE id = ANY($1::int[]) AND status = ANY($5::text[]) AND ${alive("customer_id")} RETURNING *`,
+      [ids, t.to, actor, String(sup.seconds), t.from, note]
+    );
+    for (const a of rows) {
+      await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_alerts", entityName: a.device_name, action: `alert-${t.to}`,
+        deviceId: a.general_device_id || undefined, actor,
+        detail: `${a.title} (Alarm #${a.id})${t.to === "suppressed" ? ` ${sup.label}` : ""}${note ? ` — Notiz: ${note.slice(0, 200)}` : ""}` });
+    }
+    return { rows };
+  }
+
+  // Sammelaktion (R4): höchstens 500 Alarme je Aufruf.
+  app.post("/api/rmm/alerts/bulk", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.alerts.ack")) return;
+    const action = String(req.body?.action || "");
+    if (!Object.prototype.hasOwnProperty.call(ALERT_TRANSITIONS, action)) return res.status(400).json({ error: "Unbekannte Aktion." });
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return res.status(400).json({ error: "Keine Alarme gewählt." });
+    if (ids.length > 500) return res.status(400).json({ error: "Höchstens 500 Alarme auf einmal." });
+    const out = await transitionAlerts(ids, action, req.body, currentUser(req));
+    if (out.error) return res.status(400).json({ error: out.error });
+    res.json({ updated: out.rows.length, skipped: ids.length - out.rows.length, ids: out.rows.map((a) => a.id) });
+  });
+
+  // Notiz und Zuständiger je Alarm (R4). Leerer Text löscht.
+  app.patch("/api/alerts/:id", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.alerts.ack")) return;
+    const id = intId(req.params.id);
+    const b = req.body || {};
+    const hasNote = typeof b.note === "string";
+    const hasAssignee = typeof b.assignee === "string";
+    if (!id || (!hasNote && !hasAssignee)) return res.status(400).json({ error: "Notiz oder Zuständiger fehlt." });
+    const actor = currentUser(req);
+    const { rows } = await pool.query(
+      `UPDATE rmm_alerts SET
+              note = CASE WHEN $2 THEN $3 ELSE note END,
+              note_by = CASE WHEN $2 THEN $6 ELSE note_by END,
+              note_at = CASE WHEN $2 THEN now() ELSE note_at END,
+              assignee = CASE WHEN $4 THEN $5 ELSE assignee END
+        WHERE id = $1 AND ${alive("customer_id")} RETURNING *`,
+      [id, hasNote, hasNote ? b.note.trim().slice(0, 1000) : "", hasAssignee, hasAssignee ? b.assignee.trim().slice(0, 120) : "", actor]);
+    if (!rows[0]) return res.status(404).json({ error: "Alarm nicht gefunden." });
+    const a = rows[0];
+    await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_alerts", entityName: a.device_name, action: "alert-noted",
+      deviceId: a.general_device_id || undefined, actor,
+      detail: `${a.title} (Alarm #${a.id})${hasNote ? ` — Notiz: ${a.note.slice(0, 200) || "(gelöscht)"}` : ""}${hasAssignee ? ` — zuständig: ${a.assignee || "niemand"}` : ""}` });
+    res.json(a);
+  });
+
+  // Verlauf eines Alarms aus dem Audit (R4): alles mit "Alarm #id" im Text, dazu die Einträge der
+  // Check-Engine (öffnen, eskalieren, auflösen) für dasselbe Gerät seit dem Öffnen.
+  app.get("/api/alerts/:id/history", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const id = intId(req.params.id);
+    const a = id ? (await pool.query(
+      `SELECT al.*, COALESCE(c.name, '') AS customer_name, COALESCE(ck.type, '') AS check_type
+         FROM rmm_alerts al LEFT JOIN customers c ON c.id = al.customer_id LEFT JOIN rmm_checks ck ON ck.id = al.check_id
+        WHERE al.id = $1 AND ${alive("al.customer_id")}`, [id])).rows[0] : null;
+    if (!a) return res.status(404).json({ error: "Alarm nicht gefunden." });
+    const { rows } = await pool.query(
+      `SELECT created_at, action, detail, actor FROM audit_log
+        WHERE entity_type = 'rmm_alerts'
+          AND (detail LIKE $1
+               OR (device_id = $2 AND created_at >= $3::timestamptz - interval '1 minute'
+                   AND ($4::timestamptz IS NULL OR created_at <= $4::timestamptz + interval '1 minute')
+                   AND actor = 'system' AND left(detail, length($5)) = $5))
+        ORDER BY created_at, id LIMIT 200`,
+      [`%(Alarm #${a.id})%`, a.general_device_id, a.opened_at, a.resolved_at, a.title]);
+    res.json({ alert: a, items: rows });
   });
 
   app.post("/api/alerts/:id/:action", async (req, res) => {
@@ -71,40 +217,73 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const t = Object.prototype.hasOwnProperty.call(ALERT_TRANSITIONS, req.params.action) ? ALERT_TRANSITIONS[req.params.action] : null;
     if (!t) return res.status(404).json({ error: "Unbekannte Aktion." });
     if (!requirePermission(req, res, "rmm.alerts.ack")) return;
-    const actor = currentUser(req);
-    const hours = Math.min(24 * 30, Math.max(1, parseInt(req.body?.hours, 10) || 24));
-    const { rows } = await pool.query(
-      `UPDATE rmm_alerts SET status = $2,
-              acknowledged_at = CASE WHEN $2 = 'acknowledged' THEN now() ELSE acknowledged_at END,
-              acknowledged_by = CASE WHEN $2 = 'acknowledged' THEN $3 ELSE acknowledged_by END,
-              resolved_at = CASE WHEN $2 = 'resolved' THEN now() ELSE resolved_at END,
-              resolved_by = CASE WHEN $2 = 'resolved' THEN $3 ELSE resolved_by END,
-              suppressed_until = CASE WHEN $2 = 'suppressed' THEN now() + ($4 || ' hours')::interval ELSE NULL END
-        WHERE id = $1 AND status = ANY($5::text[]) RETURNING *`,
-      [req.params.id, t.to, actor, String(hours), t.from]
-    );
-    if (rows.length === 0) return res.status(409).json({ error: "Dieser Übergang ist im aktuellen Zustand nicht möglich." });
-    const a = rows[0];
-    await logAudit(pool, { customerId: a.customer_id, entityType: "rmm_alerts", entityName: a.device_name, action: `alert-${t.to}`,
-      deviceId: a.general_device_id || undefined, detail: `${a.title}${t.to === "suppressed" ? ` für ${hours} h` : ""}`, actor });
-    res.json(a);
+    const id = intId(req.params.id);
+    if (!id) return res.status(404).json({ error: "Alarm nicht gefunden." });
+    const out = await transitionAlerts([id], req.params.action, req.body, currentUser(req));
+    if (out.error) return res.status(400).json({ error: out.error });
+    if (out.rows.length === 0) return res.status(409).json({ error: "Dieser Übergang ist im aktuellen Zustand nicht möglich." });
+    res.json(out.rows[0]);
   });
 
   // --- Checks (Kap. 66–68) ----------------------------------------------------------------------
+  // Wie viele Geräte trifft ein Check jetzt (R5: "trifft n Geräte")? Ein Schnappschuss für alle
+  // Checks, Ausnahmen abgezogen. SNMP-Checks zählen ihre SNMP-Ziele.
+  async function matchCounts(items) {
+    const snapshots = await monitor.loadSnapshots(pool, null);
+    const groupIds = [...new Set(items.map((c) => c.scope_group_id).filter(Boolean))];
+    const groups = new Map(groupIds.length
+      ? (await pool.query(`SELECT id, rules FROM rmm_device_groups WHERE id = ANY($1::int[])`, [groupIds])).rows.map((g) => [g.id, g]) : []);
+    const now = Date.now();
+    const groupMatch = (gid, dev) => { const g = groups.get(gid); return !!g && deviceGroups.matchesGroup(g.rules, dev, now); };
+    const excluded = new Set((await pool.query(`SELECT check_id, general_device_id FROM rmm_check_overrides WHERE mode = 'exclude'`)).rows
+      .map((o) => `${o.check_id}:${o.general_device_id}`));
+    const snmp = (await pool.query(
+      `SELECT t.customer_id, count(DISTINCT t.general_device_id)::int AS n FROM rmm_snmp_targets t
+         JOIN customers c ON c.id = t.customer_id AND c.deleted_at IS NULL WHERE t.enabled GROUP BY t.customer_id`)).rows;
+    const out = new Map();
+    for (const c of items) {
+      if (checks.SNMP_TYPES.includes(c.type)) {
+        out.set(c.id, snmp.filter((s) => c.customer_id === null || s.customer_id === c.customer_id).reduce((n, s) => n + s.n, 0));
+        continue;
+      }
+      out.set(c.id, snapshots.filter((d) => checks.checkApplies(c, d, { groupMatch }) && !excluded.has(`${c.id}:${d.id}`)).length);
+    }
+    return out;
+  }
+
   app.get("/api/rmm/checks", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const { rows } = await pool.query(
-      `SELECT ck.*, COALESCE(c.name, '') AS customer_name,
-              (SELECT count(*)::int FROM rmm_alerts al WHERE al.check_id = ck.id AND al.status IN ('open','acknowledged')) AS open_alerts
+      `SELECT ck.*, COALESCE(c.name, '') AS customer_name, g.name AS scope_group_name, l.name AS scope_location_name,
+              (SELECT count(*)::int FROM rmm_alerts al WHERE al.check_id = ck.id AND al.status IN ('open','acknowledged')) AS open_alerts,
+              (SELECT count(*)::int FROM rmm_check_overrides o WHERE o.check_id = ck.id) AS override_count
          FROM rmm_checks ck LEFT JOIN customers c ON c.id = ck.customer_id
+         LEFT JOIN rmm_device_groups g ON g.id = ck.scope_group_id
+         LEFT JOIN locations l ON l.id = ck.scope_location_id
         WHERE ${aliveOrGlobal("ck.customer_id")}
         ORDER BY ck.customer_id NULLS FIRST, ck.name`
     );
-    res.json({ items: rows, types: checks.CHECK_TYPES, severities: checks.SEVERITIES });
+    const counts = await matchCounts(rows);
+    for (const r of rows) {
+      r.matches = counts.get(r.id) ?? 0;
+      // Verwaister Bezug (Gruppe/Standort gelöscht): trifft kein Gerät mehr — die Oberfläche sagt das.
+      r.scope_broken = (r.scope_group_id && !r.scope_group_name) || (r.scope_location_id && !r.scope_location_name) ? true : false;
+    }
+    res.json({
+      items: rows, types: checks.CHECK_TYPES, severities: checks.SEVERITIES, paramFields: checks.PARAM_FIELDS,
+      roles: policies.ROLES, roleGroups: Object.fromEntries(Object.entries(checks.ROLE_GROUPS).map(([k, v]) => [k, v.label])),
+      templates: Object.fromEntries(Object.entries(checks.CHECK_TEMPLATES).map(([k, t]) => [k, { label: t.label, description: t.description, count: t.checks.length, names: t.checks.map((c) => c.name) }])),
+      overridableParams: checks.OVERRIDABLE_PARAMS,
+      remediationTypes: REMEDIATION_TYPES.map((t) => ({ type: t, label: commandState.commandDef(t)?.label || t })),
+    });
   });
+
+  // Befehle, die das Formular als Behebung anbietet (R5). Andere gehen weiter über die API.
+  const REMEDIATION_TYPES = ["SERVICE_START", "SERVICE_RESTART", "RUN_SCRIPT"].filter((t) => commandState.commandDef(t));
 
   function checkBody(req) {
     const b = req.body || {};
+    const role = String(b.scope_role || "");
     return {
       name: String(b.name || "").trim().slice(0, 120), type: String(b.type || ""),
       params: checks.normalizeParams(String(b.type || ""), b.params && typeof b.params === "object" ? b.params : {}),
@@ -113,7 +292,28 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       enabled: b.enabled !== false,
       customer_id: b.customer_id === null || b.customer_id === undefined || b.customer_id === "" ? null : intId(b.customer_id),
       remediation: b.remediation && typeof b.remediation === "object" ? b.remediation : null,
+      scope_role: role,
+      scope_group_id: intId(b.scope_group_id),
+      scope_location_id: intId(b.scope_location_id),
     };
+  }
+
+  // Geltungsbereich gegen die Datenbank: Gruppe vorhanden und für diesen Kunden sichtbar (global
+  // oder desselben Kunden), Standort gehört dem Kunden. Fehlertext oder null.
+  async function scopeError(c) {
+    const pure = checks.validateScope(c, policies.ROLES);
+    if (pure) return pure;
+    if (c.scope_group_id) {
+      const g = (await pool.query(`SELECT customer_id FROM rmm_device_groups WHERE id = $1`, [c.scope_group_id])).rows[0];
+      if (!g) return "Gruppe nicht gefunden.";
+      if (g.customer_id && g.customer_id !== c.customer_id) return "Die Gruppe gehört zu einem anderen Kunden als der Check.";
+    }
+    if (c.scope_location_id) {
+      const l = (await pool.query(`SELECT customer_id FROM locations WHERE id = $1`, [c.scope_location_id])).rows[0];
+      if (!l) return "Standort nicht gefunden.";
+      if (l.customer_id !== c.customer_id) return "Der Standort gehört zu einem anderen Kunden.";
+    }
+    return null;
   }
 
   // Automatische Behebung (Kap. 71): ein einzelner Schritt wie in einem Job. Braucht das Recht,
@@ -180,17 +380,18 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   app.post("/api/rmm/checks", async (req, res) => {
     if (!requirePermission(req, res, "rmm.checks.edit")) return;
     const c = checkBody(req);
-    const err = checks.validateCheck(c);
+    const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
     const sc = await checkScriptCheck(req, c);
     if (sc) return res.status(sc.status || 400).json({ error: sc.error });
     const rem = await prepareRemediation(req, c.remediation, c.customer_id);
     if (rem.error) return res.status(rem.status || 400).json({ error: rem.error });
     const { rows } = await pool.query(
-      `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, remediation)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, remediation,
+                               scope_role, scope_group_id, scope_location_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
       [c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled, currentUser(req),
-       rem.remediation ? JSON.stringify(rem.remediation) : null]
+       rem.remediation ? JSON.stringify(rem.remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id]
     );
     invalidateWatchCache();
     await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "created", detail: `${c.type} ${JSON.stringify(c.params)}`, actor: currentUser(req) });
@@ -202,7 +403,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const cur = (await pool.query(`SELECT * FROM rmm_checks WHERE id = $1`, [req.params.id])).rows[0];
     if (!cur) return res.status(404).json({ error: "Check nicht gefunden." });
     const c = { ...cur, ...checkBody({ body: { ...cur, ...req.body } }) };
-    const err = checks.validateCheck(c);
+    const err = checks.validateCheck(c) || (await scopeError(c));
     if (err) return res.status(400).json({ error: err });
     if (req.body && (req.body.params || req.body.type || Object.prototype.hasOwnProperty.call(req.body, "customer_id"))) {
       const sc = await checkScriptCheck(req, c);
@@ -223,12 +424,15 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       if (scopeErr) return res.status(400).json({ error: scopeErr });
     }
     const { rows } = await pool.query(
-      `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8, remediation=$9 WHERE id=$1 RETURNING *`,
+      `UPDATE rmm_checks SET customer_id=$2, name=$3, type=$4, params=$5, severity=$6, failure_threshold=$7, enabled=$8, remediation=$9,
+              scope_role=$10, scope_group_id=$11, scope_location_id=$12 WHERE id=$1 RETURNING *`,
       [cur.id, c.customer_id, c.name, c.type, JSON.stringify(c.params), c.severity, c.failure_threshold, c.enabled,
-       remediation ? JSON.stringify(remediation) : null]
+       remediation ? JSON.stringify(remediation) : null, c.scope_role, c.scope_group_id, c.scope_location_id]
     );
+    // Neue Check-Art: eigene Schwellen je Gerät gehörten zur alten Art und passen nicht mehr.
+    if (cur.type !== c.type) await pool.query(`DELETE FROM rmm_check_overrides WHERE check_id = $1 AND mode = 'threshold'`, [cur.id]);
     invalidateWatchCache();
-    await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "updated", detail: c.enabled ? "aktiv" : "deaktiviert", actor: currentUser(req) });
+    await logAudit(pool, { customerId: c.customer_id || undefined, entityType: "rmm_checks", entityName: c.name, action: "updated", detail: `${c.enabled ? "aktiv" : "deaktiviert"}; ${c.type} ${JSON.stringify(c.params)}${scopeText(c)}`, actor: currentUser(req) });
     res.json(rows[0]);
   });
 
@@ -239,6 +443,186 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     invalidateWatchCache();
     await logAudit(pool, { customerId: rows[0].customer_id || undefined, entityType: "rmm_checks", entityName: rows[0].name, action: "deleted", detail: "offene Alerts bleiben, verlieren aber ihren Check", actor: currentUser(req) });
     res.status(204).end();
+  });
+
+  function scopeText(c) {
+    const parts = [];
+    if (c.scope_role) parts.push(`Rolle ${checks.ROLE_GROUPS[c.scope_role]?.label || policies.ROLES[c.scope_role] || c.scope_role}`);
+    if (c.scope_group_id) parts.push(`Gruppe #${c.scope_group_id}`);
+    if (c.scope_location_id) parts.push(`Standort #${c.scope_location_id}`);
+    return parts.length ? `; nur ${parts.join(", ")}` : "";
+  }
+
+  // --- Ausnahmen je Gerät (R5) ------------------------------------------------------------------
+  app.get("/api/rmm/checks/:id/overrides", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const id = intId(req.params.id);
+    const { rows } = await pool.query(
+      `SELECT o.*, gd.name AS device_name, gd.customer_id, c.name AS customer_name
+         FROM rmm_check_overrides o JOIN general_devices gd ON gd.id = o.general_device_id
+         JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL
+        WHERE o.check_id = $1 ORDER BY lower(gd.name)`, [id]);
+    res.json({ items: rows });
+  });
+
+  app.put("/api/rmm/checks/:id/overrides/:deviceId", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const check = (await pool.query(`SELECT * FROM rmm_checks WHERE id = $1`, [intId(req.params.id)])).rows[0];
+    if (!check) return res.status(404).json({ error: "Check nicht gefunden." });
+    const dev = (await pool.query(
+      `SELECT gd.id, gd.name, gd.customer_id FROM general_devices gd JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL WHERE gd.id = $1`,
+      [intId(req.params.deviceId)])).rows[0];
+    if (!dev) return res.status(404).json({ error: "Gerät nicht gefunden." });
+    if (check.customer_id && check.customer_id !== dev.customer_id) return res.status(400).json({ error: "Das Gerät gehört nicht zum Kunden dieses Checks." });
+    const v = checks.validateOverride(check, req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const o = v.value;
+    await pool.query(
+      `INSERT INTO rmm_check_overrides (check_id, general_device_id, mode, params, failure_threshold, note, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (check_id, general_device_id) DO UPDATE SET mode = EXCLUDED.mode, params = EXCLUDED.params,
+         failure_threshold = EXCLUDED.failure_threshold, note = EXCLUDED.note, created_by = EXCLUDED.created_by, created_at = now()`,
+      [check.id, dev.id, o.mode, JSON.stringify(o.params), o.failure_threshold, o.note, currentUser(req)]);
+    // Neue Schwelle: der Zähler beginnt neu, damit nicht ein Stand nach der alten Schwelle sofort
+    // einen Alarm auslöst oder einen stehenden hält. Ausnehmen schließt einen lebenden Alarm im
+    // nächsten Check-Lauf (rmm-monitor.js, resolveOutOfScope).
+    await pool.query(`DELETE FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [check.id, dev.id]);
+    await logAudit(pool, { customerId: dev.customer_id, entityType: "rmm_checks", entityName: check.name, action: "override-set", deviceId: dev.id,
+      detail: `${dev.name}: ${o.mode === "exclude" ? "ausgenommen" : `eigene Schwelle ${JSON.stringify(o.params)}${o.failure_threshold ? `, ${o.failure_threshold}×` : ""}`}${o.note ? ` — ${o.note}` : ""}`,
+      actor: currentUser(req) });
+    res.json({ ok: true });
+  });
+
+  app.delete("/api/rmm/checks/:id/overrides/:deviceId", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const { rows } = await pool.query(
+      `DELETE FROM rmm_check_overrides o USING rmm_checks ck, general_devices gd
+        WHERE o.check_id = $1 AND o.general_device_id = $2 AND ck.id = o.check_id AND gd.id = o.general_device_id
+        RETURNING ck.name AS check_name, gd.name AS device_name, gd.customer_id, gd.id AS device_id`,
+      [intId(req.params.id), intId(req.params.deviceId)]);
+    if (!rows[0]) return res.status(404).json({ error: "Ausnahme nicht gefunden." });
+    await pool.query(`DELETE FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [intId(req.params.id), rows[0].device_id]);
+    await logAudit(pool, { customerId: rows[0].customer_id, entityType: "rmm_checks", entityName: rows[0].check_name, action: "override-removed",
+      deviceId: rows[0].device_id, detail: `${rows[0].device_name}: Ausnahme entfernt`, actor: currentUser(req) });
+    res.status(204).end();
+  });
+
+  // --- Vorlagen (R5) ----------------------------------------------------------------------------
+  // Legt die Checks einer Vorlage an — für einen Kunden oder alle. Idempotent über template_key:
+  // was es (für diesen Kunden bzw. global) schon gibt, bleibt unberührt.
+  app.post("/api/rmm/check-templates/:key/apply", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.checks.edit")) return;
+    const key = String(req.params.key || "");
+    const tpl = Object.prototype.hasOwnProperty.call(checks.CHECK_TEMPLATES, key) ? checks.CHECK_TEMPLATES[key] : null;
+    if (!tpl) return res.status(404).json({ error: "Vorlage nicht gefunden." });
+    const customerId = req.body?.customer_id ? intId(req.body.customer_id) : null;
+    if (req.body?.customer_id && !customerId) return res.status(400).json({ error: "Ungültiger Kunde." });
+    if (customerId && !(await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rowCount) {
+      return res.status(404).json({ error: "Kunde nicht gefunden." });
+    }
+    const existing = new Set((await pool.query(
+      `SELECT template_key FROM rmm_checks WHERE template_key <> '' AND customer_id IS NOT DISTINCT FROM $1`, [customerId])).rows.map((r) => r.template_key));
+    const created = [];
+    for (const t of tpl.checks) {
+      if (existing.has(t.key)) continue;
+      const c = { ...t, customer_id: customerId, scope_role: tpl.scope_role, enabled: true };
+      const err = checks.validateCheck(c);
+      if (err) return res.status(500).json({ error: `Vorlage fehlerhaft (${t.name}): ${err}` });
+      await pool.query(
+        `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key)
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9)`,
+        [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, t.params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key]);
+      created.push(t.name);
+    }
+    if (created.length) invalidateWatchCache();
+    await logAudit(pool, { customerId: customerId || undefined, entityType: "rmm_checks", entityName: tpl.label, action: "template-applied",
+      detail: created.length ? `${created.length} Checks angelegt: ${created.join(", ")}`.slice(0, 2000) : "nichts angelegt (alles schon vorhanden)", actor: currentUser(req) });
+    res.json({ created: created.length, skipped: tpl.checks.length - created.length });
+  });
+
+  // --- Wartungsmodus (R6) ------------------------------------------------------------------------
+  // Liste: aktive und geplante Fenster (Vorgabe) oder auch vergangene (all=1), optional je Kunde/Gerät.
+  app.get("/api/rmm/maintenance", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const customerId = intId(req.query.customer_id);
+    const deviceId = intId(req.query.device_id);
+    const all = String(req.query.all || "") === "1";
+    const { rows } = await pool.query(
+      `SELECT m.*, c.name AS customer_name, l.name AS location_name, gd.name AS device_name,
+              (${maintenance.ACTIVE_SQL("m")}) AS active
+         FROM rmm_maintenance m JOIN customers c ON c.id = m.customer_id AND c.deleted_at IS NULL
+         LEFT JOIN locations l ON l.id = m.location_id
+         LEFT JOIN general_devices gd ON gd.id = m.general_device_id
+        WHERE ($1::int IS NULL OR m.customer_id = $1)
+          AND ($2::int IS NULL OR m.scope = 'customer'
+               OR (m.scope = 'device' AND m.general_device_id = $2)
+               OR (m.scope = 'location' AND m.location_id = (SELECT location_id FROM general_devices WHERE id = $2)))
+          AND ($2::int IS NULL OR m.customer_id = (SELECT customer_id FROM general_devices WHERE id = $2))
+          AND ($3 OR (m.ended_at IS NULL AND m.ends_at > now()))
+        ORDER BY (${maintenance.ACTIVE_SQL("m")}) DESC, m.starts_at DESC
+        LIMIT 200`,
+      [customerId, deviceId, all]);
+    res.json({ items: rows, scopes: maintenance.SCOPE_LABELS, maxDays: maintenance.MAX_DAYS });
+  });
+
+  // Anlegen — einzeln oder für viele Geräte auf einmal (deviceIds, aus "Alle Geräte").
+  app.post("/api/rmm/maintenance", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.alerts.ack")) return;
+    const b = req.body || {};
+    const deviceIds = Array.isArray(b.deviceIds)
+      ? [...new Set(b.deviceIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 1000) : null;
+    if (deviceIds && !deviceIds.length) return res.status(400).json({ error: "Keine Geräte gewählt." });
+    const targets = deviceIds ? deviceIds.map((id) => ({ ...b, scope: "device", deviceId: id })) : [b];
+    const values = [];
+    for (const t of targets) {
+      const v = maintenance.validateWindow(t);
+      if (v.error) return res.status(400).json({ error: v.error });
+      values.push(v.value);
+    }
+    // Bezug gegen die Datenbank: Kunde des Geräts/Standorts; nie ein Kunde im Papierkorb.
+    for (const v of values) {
+      if (v.scope === "device") {
+        const d = (await pool.query(`SELECT gd.customer_id, gd.name FROM general_devices gd JOIN customers c ON c.id = gd.customer_id AND c.deleted_at IS NULL WHERE gd.id = $1`, [v.deviceId])).rows[0];
+        if (!d) return res.status(404).json({ error: "Gerät nicht gefunden." });
+        v.customerId = d.customer_id; v.label = d.name;
+      } else if (v.scope === "location") {
+        const l = (await pool.query(`SELECT l.customer_id, l.name FROM locations l JOIN customers c ON c.id = l.customer_id AND c.deleted_at IS NULL WHERE l.id = $1`, [v.locationId])).rows[0];
+        if (!l) return res.status(404).json({ error: "Standort nicht gefunden." });
+        v.customerId = l.customer_id; v.label = l.name;
+      } else {
+        const c = (await pool.query(`SELECT name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [v.customerId])).rows[0];
+        if (!c) return res.status(404).json({ error: "Kunde nicht gefunden." });
+        v.label = c.name;
+      }
+    }
+    const actor = currentUser(req);
+    const ids = [];
+    for (const v of values) {
+      const row = (await pool.query(
+        `INSERT INTO rmm_maintenance (scope, customer_id, location_id, general_device_id, starts_at, ends_at, reason, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [v.scope, v.customerId, v.scope === "location" ? v.locationId : null, v.scope === "device" ? v.deviceId : null,
+         v.startsAt, v.endsAt, v.reason, actor])).rows[0];
+      ids.push(row.id);
+      await logAudit(pool, { customerId: v.customerId, entityType: "rmm_maintenance", entityName: v.label, action: "maintenance-started",
+        deviceId: v.scope === "device" ? v.deviceId : undefined, locationId: v.scope === "location" ? v.locationId : undefined, actor,
+        detail: `Wartung (${maintenance.SCOPE_LABELS[v.scope]}) bis ${v.endsAt.toLocaleString("de-DE", { timeZone: "Europe/Berlin" })}${v.reason ? ` — ${v.reason}` : ""}` });
+    }
+    res.json({ created: ids.length, ids });
+  });
+
+  app.post("/api/rmm/maintenance/:id/end", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.alerts.ack")) return;
+    const actor = currentUser(req);
+    const { rows } = await pool.query(
+      `UPDATE rmm_maintenance m SET ended_at = now(), ended_by = $2
+        WHERE m.id = $1 AND m.ended_at IS NULL AND m.ends_at > now() RETURNING m.*`,
+      [intId(req.params.id), actor]);
+    if (!rows[0]) return res.status(409).json({ error: "Dieses Wartungsfenster ist schon beendet." });
+    const m = rows[0];
+    await logAudit(pool, { customerId: m.customer_id, entityType: "rmm_maintenance", entityName: `Wartung #${m.id}`, action: "maintenance-ended",
+      deviceId: m.general_device_id || undefined, locationId: m.location_id || undefined, actor, detail: "vorzeitig beendet" });
+    res.json(m);
   });
 
   // --- Gruppen (Kap. 63–65) ---------------------------------------------------------------------

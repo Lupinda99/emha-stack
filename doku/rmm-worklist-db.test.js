@@ -1,0 +1,248 @@
+// RMM-Arbeitslisten gegen eine Wegwerf-Datenbank (Tiefe-Runde, Paket rmm-tiefe, Migration 038):
+// Alarm-Arbeitsliste mit Filtern und Sammelaktionen (R4), Wartungsmodus (R6), Checks mit
+// Geltungsbereich, Ausnahmen und Vorlagen (R5).
+// Läuft nur mit TEST_DB=1 (siehe test-db.js).
+"use strict";
+
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { enabled, freshDb } = require("./test-db");
+
+if (!enabled) {
+  test("rmm-worklist-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
+} else {
+  process.env.DOKU_ENCRYPTION_KEY = process.env.DOKU_ENCRYPTION_KEY || "c".repeat(64);
+  const express = require("express");
+  const rmmMonitor = require("./rmm-monitor");
+  const notifier = require("./lib/alert-notifier");
+  let db, server, base;
+  const audit = [];
+  // Wie server.js' logAudit, nur die Spalten, die der Verlauf (/api/alerts/:id/history) liest.
+  const logAudit = async (dbc, e) => {
+    audit.push(e);
+    await dbc.query(`INSERT INTO audit_log (customer_id, entity_type, entity_name, action, detail, actor, device_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [e.customerId || null, e.entityType, e.entityName || "", e.action, e.detail || "", e.actor || "", Number.isInteger(e.deviceId) ? e.deviceId : null]);
+  };
+
+  before(async () => {
+    db = await freshDb();
+    // Die Standard-Checks aus Migration 011 laufen sonst bei jedem Gerät mit.
+    await db.pool.query(`UPDATE rmm_checks SET enabled = false`);
+    const app = express();
+    app.use(express.json());
+    ["get", "post", "put", "patch", "delete"].forEach((method) => {
+      const original = app[method].bind(app);
+      app[method] = (routePath, ...handlers) =>
+        original(routePath, ...handlers.map((h) => (typeof h === "function" && h.length < 4 ? (q, s, n) => Promise.resolve(h(q, s, n)).catch(n) : h)));
+    });
+    require("./rmm-routes").register(app, {
+      pool: db.pool, requirePermission: () => true, hasPermission: () => true,
+      logAudit, currentUser: () => "tester", isAdminReq: () => true,
+    });
+    app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+    await new Promise((r) => { server = app.listen(0, "127.0.0.1", r); });
+    base = `http://127.0.0.1:${server.address().port}`;
+  });
+  after(async () => {
+    await new Promise((r) => server.close(r));
+    await db.drop();
+  });
+
+  const q = (sql, params) => db.pool.query(sql, params);
+  const run = () => rmmMonitor.runChecks(db.pool, { logAudit });
+  async function call(method, path, body) {
+    const r = await fetch(base + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const text = await r.text();
+    return { status: r.status, body: text ? JSON.parse(text) : null };
+  }
+
+  let seq = 0;
+  async function customer(name) { return (await q(`INSERT INTO customers (name) VALUES ($1) RETURNING id`, [name])).rows[0].id; }
+  async function device(customerId, name, extra = {}) {
+    seq += 1;
+    const d = (await q(`INSERT INTO general_devices (customer_id, name, geraetetyp, os, location_id) VALUES ($1, $2, 'Client', $3, $4) RETURNING id`,
+      [customerId, name, extra.os || "Windows 11 Pro", extra.locationId || null])).rows[0].id;
+    const agentId = (await q(
+      `INSERT INTO rmm_agents (customer_id, general_device_id, hostname, credential_hash, status, service_mode, last_seen_at, last_heartbeat_at, os, role)
+       VALUES ($1, $2, $3, $4, 'active', true, now(), now(), $5, $6) RETURNING id`,
+      [customerId, d, name, `wl-hash-${seq}`, extra.os || "Windows 11 Pro", extra.role || ""])).rows[0].id;
+    return { id: d, agentId };
+  }
+  const metric = (dev, cpu, minutesAgo = 0) => q(
+    `INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent) VALUES ($1, $2, now() - ($3 || ' minutes')::interval, $4)`,
+    [dev.id, dev.agentId, String(minutesAgo), cpu]);
+  const cpuCheck = async (customerId, extra = {}) => (await q(
+    `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, scope_role)
+     VALUES ($1, $2, 'cpu_percent', '{"greaterThan":90}', $3, 1, $4) RETURNING id`,
+    [customerId, extra.name || "CPU hoch", extra.severity || "warning", extra.role || ""])).rows[0].id;
+  const alertsOf = (dev, checkId) => q(`SELECT * FROM rmm_alerts WHERE general_device_id = $1 AND check_id = $2 ORDER BY id`, [dev.id, checkId]).then((r) => r.rows);
+
+  test("Alarm-Arbeitsliste: Filter, Gesamtzahl, Sammelaktion mit Notiz, Verlauf", async () => {
+    const c1 = await customer("Liste Eins GmbH");
+    const c2 = await customer("Liste Zwei GmbH");
+    const d1 = await device(c1, "PC-LISTE-1");
+    const d2 = await device(c2, "PC-LISTE-2");
+    const ck = await cpuCheck(null, { name: "CPU Liste", severity: "error" });
+    await metric(d1, 99, 1);
+    await metric(d2, 99, 1);
+    await run();
+    const all = await call("GET", `/api/rmm/alerts?check_type=cpu_percent&q=LISTE`);
+    assert.equal(all.status, 200);
+    assert.equal(all.body.total, 2);
+    const only1 = await call("GET", `/api/rmm/alerts?customer_id=${c1}&severity=error,critical`);
+    assert.equal(only1.body.total, 1);
+    assert.equal(only1.body.items[0].general_device_id, d1.id);
+    assert.equal((await call("GET", `/api/rmm/alerts?customer_id=${c1}&severity=warning`)).body.total, 0);
+    assert.equal((await call("GET", `/api/rmm/alerts?customer_id=${c1}&age_hours=2`)).body.total, 0, "frisch geöffnet ist jünger als 2 h");
+
+    const ids = all.body.items.map((a) => a.id);
+    const ack = await call("POST", "/api/rmm/alerts/bulk", { ids, action: "ack", note: "Kunde informiert" });
+    assert.deepEqual([ack.body.updated, ack.body.skipped], [2, 0]);
+    const again = await call("POST", "/api/rmm/alerts/bulk", { ids, action: "ack" });
+    assert.deepEqual([again.body.updated, again.body.skipped], [0, 2], "schon bestätigt → übersprungen");
+    const acked = await call("GET", `/api/rmm/alerts?status=acknowledged&q=LISTE`);
+    assert.equal(acked.body.total, 2);
+    assert.ok(acked.body.items.every((a) => a.note === "Kunde informiert" && a.acknowledged_by === "tester"));
+
+    const until = new Date(Date.now() + 3 * 3600000).toISOString();
+    const sup = await call("POST", "/api/rmm/alerts/bulk", { ids: [ids[0]], action: "suppress", until });
+    assert.equal(sup.body.updated, 1);
+    const row = (await q(`SELECT status, suppressed_until FROM rmm_alerts WHERE id = $1`, [ids[0]])).rows[0];
+    assert.equal(row.status, "suppressed");
+    assert.ok(Math.abs(new Date(row.suppressed_until) - new Date(until)) < 5000);
+    assert.equal((await call("POST", "/api/rmm/alerts/bulk", { ids, action: "suppress", until: new Date(Date.now() + 40 * 86400000).toISOString() })).status, 400);
+
+    const noted = await call("PATCH", `/api/alerts/${ids[1]}`, { assignee: "Moritz" });
+    assert.equal(noted.body.assignee, "Moritz");
+    assert.equal(noted.body.note, "Kunde informiert", "Zuständiger ändert die Notiz nicht");
+
+    const hist = await call("GET", `/api/alerts/${ids[1]}/history`);
+    assert.equal(hist.status, 200);
+    const actions = hist.body.items.map((i) => i.action);
+    assert.ok(actions.includes("alert-opened"), `Öffnen der Engine im Verlauf: ${actions}`);
+    assert.ok(actions.includes("alert-acknowledged") && actions.includes("alert-noted"), `eigene Einträge im Verlauf: ${actions}`);
+    assert.ok(audit.some((e) => e.action === "alert-acknowledged" && /Alarm #\d+.*Notiz: Kunde informiert/.test(e.detail)));
+
+    const res = await call("POST", "/api/rmm/alerts/bulk", { ids, action: "resolve" });
+    assert.equal(res.body.updated, 2);
+    assert.equal((await call("GET", `/api/rmm/alerts?q=LISTE`)).body.total, 0, "Vorgabe: nur lebende");
+    assert.equal((await call("GET", `/api/rmm/alerts?status=resolved&q=LISTE`)).body.total, 2);
+    assert.equal((await call("POST", "/api/rmm/alerts/bulk", { ids: [], action: "ack" })).status, 400);
+    assert.equal((await call("POST", "/api/rmm/alerts/bulk", { ids, action: "constructor" })).status, 400);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [ck]);
+  });
+
+  test("Wartungsmodus: kein Alarm während des Fensters, Zähler läuft, danach öffnet der Alarm; Benachrichtigung schweigt", async () => {
+    const c = await customer("Wartung GmbH");
+    const loc = (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Werk 2') RETURNING id`, [c])).rows[0].id;
+    const dev = await device(c, "SRV-WARTUNG", { locationId: loc });
+    const ck = await cpuCheck(c, { name: "CPU Wartung" });
+    const bad = await call("POST", "/api/rmm/maintenance", { scope: "location", locationId: loc, hours: 24 * 31 });
+    assert.equal(bad.status, 400, "höchstens 30 Tage");
+    const m = await call("POST", "/api/rmm/maintenance", { scope: "location", locationId: loc, hours: 2, reason: "Serverumzug" });
+    assert.equal(m.status, 200);
+    assert.ok(audit.some((e) => e.action === "maintenance-started" && /Serverumzug/.test(e.detail)));
+
+    await metric(dev, 99, 1);
+    const r = await run();
+    assert.equal((await alertsOf(dev, ck)).length, 0, "in Wartung kein Alarm");
+    assert.ok(r.heldByMaintenance >= 1);
+    const st = (await q(`SELECT consecutive_failures FROM rmm_check_state WHERE check_id = $1 AND general_device_id = $2`, [ck, dev.id])).rows[0];
+    assert.equal(st.consecutive_failures, 1, "der Zähler läuft trotzdem");
+
+    const list = await call("GET", `/api/rmm/maintenance?device_id=${dev.id}`);
+    assert.equal(list.body.items.length, 1);
+    assert.equal(list.body.items[0].active, true);
+
+    // Bestehender offener Alarm eines anderen Checks + Benachrichtigungsregel: schweigt in Wartung.
+    const other = await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity) VALUES ($1, $2, 'SRV-WARTUNG', 'Alt', 'critical') RETURNING id`, [c, dev.id]);
+    await q(`INSERT INTO rmm_notification_rules (name, channel, recipients, min_severity, created_at) VALUES ('Alle', 'email', 'a@b.de', 'info', now() - interval '1 day')`);
+    const free = await device(c, "PC-FREI");
+    await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, title, severity) VALUES ($1, $2, 'PC-FREI', 'Frei', 'critical')`, [c, free.id]);
+    const sent = [];
+    const stackMail = { sendMail: async (m) => { sent.push(m.subject); return { ok: true }; }, notify: async () => ({ ok: true, sent: 0 }) };
+    await notifier.run(db.pool, { openSecret: () => ({}), stackMail, baseUrl: "" });
+    assert.ok(sent.some((s) => s.includes("Frei")), "Gerät ohne Wartung wird gemeldet");
+    assert.ok(!sent.some((s) => s.includes("Alt")), "keine Meldung für Geräte in Wartung");
+
+    const end = await call("POST", `/api/rmm/maintenance/${m.body.ids[0]}/end`);
+    assert.equal(end.status, 200);
+    assert.equal((await call("POST", `/api/rmm/maintenance/${m.body.ids[0]}/end`)).status, 409);
+    await metric(dev, 99, 0);
+    await run();
+    assert.equal((await alertsOf(dev, ck)).length, 1, "nach dem Fenster öffnet die nächste Fehl-Messung den Alarm");
+    await q(`DELETE FROM rmm_alerts WHERE id = $1`, [other.rows[0].id]);
+    await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [ck]);
+  });
+
+  test("Wartung für viele Geräte auf einmal (deviceIds)", async () => {
+    const c = await customer("Viele GmbH");
+    const a = await device(c, "PC-V1");
+    const b = await device(c, "PC-V2");
+    const out = await call("POST", "/api/rmm/maintenance", { deviceIds: [a.id, b.id], until: new Date(Date.now() + 3600000).toISOString() });
+    assert.equal(out.body.created, 2);
+    assert.equal((await call("POST", "/api/rmm/maintenance", { deviceIds: [999999], hours: 1 })).status, 404);
+  });
+
+  test("Check-Geltungsbereich Rolle, Ausnahme je Gerät, eigene Schwelle, Treffer-Zahl", async () => {
+    const c = await customer("Bereich GmbH");
+    const srv = await device(c, "SRV-BEREICH", { os: "Windows Server 2022 Standard" });
+    const pc = await device(c, "PC-BEREICH");
+    const created = await call("POST", "/api/rmm/checks", {
+      name: "CPU Server", type: "cpu_percent", params: { greaterThan: "90" }, severity: "warning", failure_threshold: 1,
+      customer_id: c, scope_role: "any-server",
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const ck = created.body.id;
+    assert.equal((await call("POST", "/api/rmm/checks", { name: "x", type: "cpu_percent", params: { greaterThan: 90 }, severity: "warning", failure_threshold: 1, scope_role: "quatsch" })).status, 400);
+    const loc = (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Fremd') RETURNING id`, [await customer("Fremd GmbH")])).rows[0].id;
+    assert.equal((await call("POST", "/api/rmm/checks", { name: "x", type: "cpu_percent", params: { greaterThan: 90 }, severity: "warning", failure_threshold: 1, customer_id: c, scope_location_id: loc })).status, 400, "fremder Standort");
+
+    const list = await call("GET", "/api/rmm/checks");
+    assert.equal(list.body.items.find((x) => x.id === ck).matches, 1, "nur der Server");
+
+    await metric(srv, 99, 1);
+    await metric(pc, 99, 1);
+    await run();
+    assert.equal((await alertsOf(srv, ck)).length, 1);
+    assert.equal((await alertsOf(pc, ck)).length, 0, "Arbeitsplatz ist nicht im Geltungsbereich");
+
+    // Eigene Schwelle: 99 % liegt unter 100 → in Ordnung, der Alarm löst sich mit der nächsten Messung.
+    assert.equal((await call("PUT", `/api/rmm/checks/${ck}/overrides/${srv.id}`, { mode: "threshold", params: { greaterThan: 100 } })).status, 200);
+    assert.equal((await call("PUT", `/api/rmm/checks/${ck}/overrides/${srv.id}`, { mode: "threshold", params: { service: "x" } })).status, 400);
+    await metric(srv, 99, 0);
+    await run();
+    assert.equal((await alertsOf(srv, ck)).filter((a) => a.status !== "resolved").length, 0);
+
+    // Ausnehmen: der Check zählt das Gerät nicht mehr, ein lebender Alarm schließt sich.
+    await q(`DELETE FROM rmm_check_overrides WHERE check_id = $1`, [ck]);
+    await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, severity) VALUES ($1, $2, 'SRV-BEREICH', $3, 'CPU Server', 'warning')`, [c, srv.id, ck]);
+    assert.equal((await call("PUT", `/api/rmm/checks/${ck}/overrides/${srv.id}`, { mode: "exclude", note: "Rendermaschine" })).status, 200);
+    await run();
+    assert.equal((await alertsOf(srv, ck)).filter((a) => a.status !== "resolved").length, 0, "ausgenommen → geschlossen");
+    const after = await call("GET", "/api/rmm/checks");
+    assert.equal(after.body.items.find((x) => x.id === ck).matches, 0);
+    assert.equal((await call("GET", `/api/rmm/checks/${ck}/overrides`)).body.items[0].note, "Rendermaschine");
+    assert.equal((await call("DELETE", `/api/rmm/checks/${ck}/overrides/${srv.id}`)).status, 204);
+
+    // Rolle nachträglich auf Arbeitsplätze: der Server-Alarm (falls einer steht) schließt sich.
+    await q(`INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, severity) VALUES ($1, $2, 'SRV-BEREICH', $3, 'CPU Server', 'warning')`, [c, srv.id, ck]);
+    assert.equal((await call("PATCH", `/api/rmm/checks/${ck}`, { scope_role: "any-workstation" })).status, 200);
+    await run();
+    assert.equal((await alertsOf(srv, ck)).filter((a) => a.status !== "resolved").length, 0, "außerhalb des Geltungsbereichs → geschlossen");
+    await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [ck]);
+  });
+
+  test("Vorlage anwenden: legt an, zweimal anwenden legt nichts doppelt an", async () => {
+    const c = await customer("Vorlage GmbH");
+    const first = await call("POST", "/api/rmm/check-templates/workstation/apply", { customer_id: c });
+    assert.equal(first.status, 200);
+    assert.ok(first.body.created >= 3);
+    const second = await call("POST", "/api/rmm/check-templates/workstation/apply", { customer_id: c });
+    assert.equal(second.body.created, 0);
+    const rows = (await q(`SELECT scope_role, template_key FROM rmm_checks WHERE customer_id = $1`, [c])).rows;
+    assert.equal(rows.length, first.body.created);
+    assert.ok(rows.every((r) => r.scope_role === "any-workstation" && r.template_key));
+    assert.equal((await call("POST", "/api/rmm/check-templates/__proto__/apply", {})).status, 404);
+  });
+}
