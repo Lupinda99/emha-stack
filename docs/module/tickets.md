@@ -920,6 +920,30 @@ Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
 - Hat ein Portal-Kontakt unter „Mein Profil" Mail-Benachrichtigungen abgeschaltet
   (`portalNotify` aus dem Kundenstamm-Sync), gehen Antwort-Hinweis und „gelöst"-Mail an ihn nicht raus.
 
+## Nahtstellen Runde 3 (S2-Audit, Paket nahtstellen-r3, Migration 30)
+
+- **Buchhaltungsexport getrennt vom letzten Export**: `billing_runs.accounting_exported_at/_by`
+  (Migration 30, Altbestand aus `last_export_format` csv/datev übernommen) setzen nur CSV und DATEV.
+  Die Warnung vor einem zweiten Import (`confirmBillingExport`) liest diese Spalten — ein PDF zum
+  Nachsehen zwischen zwei DATEV-Exporten löscht sie nicht mehr. `last_export_format` bleibt „letztes Format“.
+  Migration 30 statt 26: 26–29 bleiben für parallel laufende Pakete frei (`migrate()` geht über die
+  Menge der angewendeten Versionen).
+- **Reverse Charge/Drittland mit alter DATEV-Vorlage**: Festschreiben mit einer DATEV-Vorlage ohne
+  Erlöskonto für den Steuerfall des Kunden → 409 mit Hinweis (Vorlage in den Einstellungen ergänzen,
+  SKR03 8336/8338, SKR04 4336/4338, oder ohne Vorlage festschreiben). Vorher war der Lauf
+  festgeschrieben, ließ sich aber nie exportieren. `billing-formats.js datevAccountProblem` (Kopie
+  von settings/client, byteweise gleich).
+- **Kontakt-Anonymisierung vollständiger**: zusätzlich Name und Adresse in den Betreffzeilen des
+  Mail-Protokolls (betroffene Tickets und Mails der Person) und der lokale Kundenspiegel
+  (`customers.contact_name` → „Ehemaliger Kontakt“, `contact_email` → leer), wenn die Person dort
+  Ansprechpartner war.
+- **Alle Meldungen im zentralen Posteingang**: geprüft — jede Glocken-Meldung (Zuweisung,
+  Kommentar/Status, Kundenantwort per Mail/Statuslink/Portal, Termine, Automatik, SLA, neue Tickets)
+  geht auch an settings. Neu: mit eigenem Umgebungs-SMTP (`TICKETS_SMTP_HOST`) meldet tickets
+  jedes Ereignis mit `channels: ["inapp"]` (nur Posteingang, die Mail verschickt tickets weiter
+  selbst) — vorher blieb der Posteingang in diesem Betrieb leer. Ohne `SETTINGS_INTERNAL_SECRET`
+  warnt tickets beim Start; `scripts/test/inbox-env.test.js` prüft, dass Compose es tickets gibt.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 Alle ohne Anmeldung erreichbar, alle rate-limitiert (in-memory, je IP):

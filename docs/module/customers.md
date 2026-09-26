@@ -530,6 +530,19 @@ genutzt in lookup, Portal-Kandidaten, Tag-Filter und Debitor-Prüfung.
 - `lib/portal-context.js` ist die kanonische Datei; Kopien in tickets, know, runbooks, emergency
   (Kopie-Test `test/portal-context-copy.test.js`).
 
+## Nahtstellen Runde 3 (S2-Audit, Paket nahtstellen-r3)
+
+- **Debitor-Konflikt über die Kundennummer sofort**: Eine mitgebrachte Kundennummer (CSV-Import),
+  die schon Debitorennummer oder DATEV-Konto eines anderen Kunden ist (auch gelöschter Kunden in der
+  10-Jahres-Frist), wird beim Anlegen abgelehnt („Kundennummer … ist schon an … vergeben“, im
+  Importbericht als Fehler). Vergebene Nummern (`lib/numbers.js nextNumber`) überspringen solche
+  Werte. `ensureDebtorUniqueIndex` läuft zusätzlich im täglichen Lauf (Befund `debitor-konflikt`
+  auf/zu, Index nachziehen), nicht mehr nur beim Start.
+- **„Anonymisierung im Service Desk offen“** in der Attention Queue und — einen Tag nach dem
+  ältesten offenen Auftrag fällig — in „Heute“ (`lib/console/attention.js scrubItems`): Anzahl der
+  Kontakte, ohne Kennungen. Fehlt `CONTACT_SCRUB_SECRET`, steht es als Fehler mit genau diesem
+  Hinweis da; sonst „seit N Tagen nicht bestätigt“.
+
 ## Umgebungsvariablen
 
 | Name | Pflicht | Bedeutung |

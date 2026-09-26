@@ -73,7 +73,7 @@ Mehr → **Abrechnung** (Recht „Abrechnungsläufe“).
    Entwurf neu rechnen.
 5. **Export** (Mehr-Menü der Laufakte, Recht „Exportieren“): Beleg als PDF, CSV oder
    DATEV-Buchungsstapel. Wurde der Lauf schon einmal als CSV oder DATEV exportiert, fragt die Seite
-   nach — ein zweiter Import bucht doppelt. Lag beim Festschreiben kein Abrechnungsstamm vor, weist
+   nach — ein zweiter Import bucht doppelt (ein PDF zum Nachsehen dazwischen ändert daran nichts). Lag beim Festschreiben kein Abrechnungsstamm vor, weist
    die Laufakte darauf hin (Debitor ist dann die Kundennummer bzw. der Sammeldebitor). Oder
    **„Übertragen …“** als Rechnungsentwurf nach lexoffice oder sevDesk. Jeder Lauf wird höchstens
    einmal übertragen. Während der Übertragung zeigt die Laufakte „↻ Wird gerade übertragen“;
@@ -86,7 +86,9 @@ Mehr → **Abrechnung** (Recht „Abrechnungsläufe“).
 
 **Steuerfall:** Steht im Kundenstamm „EU-Ausland, Reverse Charge“ oder „Drittland“, rechnet der
 Lauf mit 0 % Umsatzsteuer und druckt den Pflichthinweis auf den Beleg; DATEV bucht auf das
-Erlöskonto dieses Steuerfalls aus der Vorlage. Für Reverse Charge braucht der Kunde eine USt-ID
+Erlöskonto dieses Steuerfalls aus der Vorlage. Fehlt der gewählten DATEV-Vorlage dieses Konto
+(ältere Vorlagen), lässt sich der Lauf mit ihr nicht festschreiben — die Meldung nennt das Konto
+(SKR03 8336 bzw. 8338); Vorlage in den Einstellungen ergänzen oder ohne Vorlage festschreiben. Für Reverse Charge braucht der Kunde eine USt-ID
 eines anderen EU-Staats; fehlt sie oder ist sie deutsch, rechnet der Entwurf wie Inland und das
 Festschreiben ist gesperrt, bis Stammdaten oder Steuerfall stimmen. Der DATEV-Export trägt die
 USt-ID des Kunden dann in das Feld „EU-Land u. UStID“ ein. Wer den Steuerfall nach dem Entwurf ändert, muss den Entwurf neu rechnen.

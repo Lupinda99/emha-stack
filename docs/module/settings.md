@@ -156,6 +156,12 @@ Regeltabelle je App vor ihre Routen (`<app>/lib/permissions.js`); die Oberfläch
 `shared/perms-ui.js` (docs/ui-playbook.md, 7c). `PERMS_READ_SECRET` öffnet nur
 `GET /api/internal/permissions` (für pass, das weder das interne noch das Kundenstamm-Geheimnis hat).
 
+Nahtstellen R3: `POST /api/internal/notify` nimmt optional `channels` (`["mail"]`, `["inapp"]` oder
+beide; Vorgabe beide). `["inapp"]` füllt nur den Posteingang und verschickt keine Mail — für Apps
+mit eigenem Mailweg (tickets mit `TICKETS_SMTP_HOST`). `POST /api/internal/portal/login-mail`
+nimmt optional `code` (genau 6 Ziffern, sonst 400) und schreibt ihn als „anderes Gerät“-Absatz in
+die Anmeldemail.
+
 ## Öffentliche Pfade und was sie preisgeben
 
 Keine. `/api/internal/*` nur mit `SETTINGS_INTERNAL_SECRET` (Mailversand, Benachrichtigung,

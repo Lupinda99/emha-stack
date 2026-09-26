@@ -22,7 +22,12 @@ Ansprechpartner mit Zugang zu **allen Tickets** Ihres Unternehmens.
 3. Sie bekommen eine Mail mit einem **Anmeldelink**. Er gilt **15 Minuten** und nur **einmal**.
 4. Auf den Link klicken, dann auf der Bestätigungsseite **„Anmelden“**. Öffnen Sie den Link bitte
    im **selben Browser**, in dem Sie ihn angefordert haben — in einem anderen Browser oder auf einem
-   anderen Gerät gilt er aus Sicherheitsgründen nicht. Fordern Sie dort einfach einen neuen an.
+   anderen Gerät gilt er aus Sicherheitsgründen nicht.
+5. Lesen Sie die Mail auf einem anderen Gerät (zum Beispiel am Handy, angefordert aber am PC)?
+   Dann steht in der Mail zusätzlich ein **6-stelliger Code**. Klicken Sie im Browser, in dem Sie
+   die Anmeldung angefordert haben, auf **„Link auf einem anderen Gerät geöffnet? Code eingeben“**
+   und geben Sie die Ziffern ein. Auch der Code gilt 15 Minuten und nur einmal; nach fünf falschen
+   Versuchen fordern Sie bitte einen neuen Link an.
 
 Kommt keine Mail an, prüfen Sie bitte den Spam-Ordner und ob Sie die richtige Adresse eingegeben
 haben. Die Anmeldeseite sagt aus Sicherheitsgründen nicht, ob eine Adresse bekannt ist.

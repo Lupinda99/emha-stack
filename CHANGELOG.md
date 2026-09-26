@@ -9,6 +9,19 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **Kundenportal: Code für ein anderes Gerät** (Nahtstellen R3, S2-Audit Bug 6; portal Migration 4):
+  Wird der Anmeldelink am Handy geöffnet, aber am PC angefordert, steht in derselben Mail ein
+  6-stelliger Code, den man am PC eingibt („Link auf einem anderen Gerät geöffnet? Code eingeben“).
+  Gleiche Browserbindung und Einmaligkeit wie der Link, 5 Versuche je Browser/20 je Adresse in 15 min,
+  danach verfallen die offenen Links dieses Browsers. settings nimmt `code` (genau 6 Ziffern) für
+  die Anmeldemail an.
+- **doku: Offboarding-Automatik für Jobs** (S1-Audit S6/N14, Migration 050): stündlicher Abgleich mit
+  settings; Jobs mit Zeitplan, deren Besitzer in Authentik deaktiviert ist, gehen aus (Grund in der
+  Jobliste, Protokoll „Offboarding-Abgleich“). Bei unbekanntem Verzeichnis oder unbekanntem Besitzer
+  passiert nichts.
+- **customers: „Anonymisierung im Service Desk offen“** in Queue und „Heute“ (S2-Audit Bug 4), als
+  Fehler mit Hinweis, wenn `CONTACT_SCRUB_SECRET` fehlt.
+- **settings: `channels` für `/api/internal/notify`** — `["inapp"]` füllt nur den Posteingang.
 - **Totmannschalter beim Isolieren** (Re-Audit R1, Paket S3; Bibliotheksskripte `isolate-device`/
   `unisolate-device` v2, ohne Agent-Update): geplante Aufgabe `emha-Isolierung-Totmann` hebt die
   Vorfall-Isolierung selbst auf, wenn der Server `DeadmanHours` lang nicht erreichbar war (Vorgabe
@@ -354,6 +367,17 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **doku: Gesundheits-Tor in Wartung** (S1-Audit B6): Im Wartungsfenster zählt statt des stummen
+  Alarms der Check-Zustand (Fehler/kritisch über der Schwelle); ohne Messung seit der Installation
+  gibt es kein Urteil, das Gerät steht nicht mehr als „gesund“ im Nenner („in Wartung ohne Messung“).
+- **tickets: Meldungen auch mit eigenem SMTP im zentralen Posteingang** (S2-Audit Bug 7): mit
+  `TICKETS_SMTP_HOST` gehen Ereignisse mit `channels: ["inapp"]` an settings (Mail weiter selbst);
+  Start-Warnung ohne `SETTINGS_INTERNAL_SECRET`, CI-Test `scripts/test/inbox-env.test.js`.
+- **Handy: lange Knöpfe in Leisten brechen um** (tokens.css 7c): `.toolbar/.cluster/.actions > .btn`
+  unter 640px mit Zeilenumbruch — doku „Windows Update“ scrollte bei 320/390 px waagerecht.
+- **Kundenportal-Doku: Go-Live-Gate** ZAP live (0 FAIL/4 WARN/63 PASS, 10015 begründet) und
+  Playwright-Abnahme abgehakt; offen: überwachtes `security@<DOMAIN>` bzw. `SECURITY_CONTACT`,
+  echter Magic-Link-Test mit eigenem Testkontakt.
 - **Fernsteuerung an Notaus, Agent-Status und Richtlinie gekoppelt** (Re-Audit R1, Paket S5, N12):
   keine Sitzung auf Agenten außer Betrieb oder in Wartestellung; Quarantäne und Notaus „alles“ nur
   noch Bildschirm und nur mit `rmm.incident` (ebenso jedes Gerät mit offenem Vorfall); Konsole nur
@@ -716,6 +740,22 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **doku: Ticket gelöst schließt Hilfe-Alarme** (S1-Audit B1): der Rückkanal suchte nur `kind ''`,
+  Hilfe-Alarme haben seit 046 `kind 'help'`.
+- **doku: vom Vorfall stornierte Job-Schritte** (B2) stehen sofort auf „Wegen Vorfall abgebrochen“
+  statt bis zum Fensterende auf „läuft“; stornierte Schritte zählen nie als Fehlschlag (kein
+  Wiederholen, kein nächster Schritt).
+- **doku: kein Update-Angebot an Agenten in Quarantäne** (B3), auch nicht, solange ein Vorfall-Befehl wartet.
+- **doku: Zusammenführung behält die Ticket-Verknüpfung** (B4, Migration 050
+  `rmm_alerts.ticket_external_id`): kein zweites Ticket, „Ticket gelöst → Alarm lösen“ greift weiter.
+- **doku: Prüfung nach Stille atomar** (B5): gleichzeitige Heartbeats reihen genau eine Prüfung ein.
+- **tickets: PDF-Export löscht die Doppelimport-Warnung nicht mehr** (S2-Audit Bug 1, Migration 30
+  `accounting_exported_at/_by`, nur CSV/DATEV).
+- **tickets: Reverse Charge/Drittland mit alter DATEV-Vorlage** (Bug 2): Festschreiben 409 mit
+  klarer Meldung statt eines nie exportierbaren Laufs.
+- **customers: Debitor-Konflikt über die Kundennummer sofort** (Bug 3): Import-Nummer = Debitor
+  eines anderen → abgelehnt; vergebene Nummern überspringen Debitoren; Abgleich auch täglich.
+- **tickets: Anonymisierung auch im lokalen Kundenspiegel und in Mail-Betreffzeilen** (Bug 5).
 Re-Audit R4, Paket `shell-ux`:
 - **Handy-Kopfleiste**: `.shell-bar` (Suche, Glocke, Menü) schrumpfte unter ihren eigenen Inhalt,
   sobald die Glocke dazukam (+48px) — der Menüknopf lief bei unter ~345px rechts aus dem Bild

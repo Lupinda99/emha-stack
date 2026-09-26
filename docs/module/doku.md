@@ -584,6 +584,39 @@ Umgebungsvariablen, kein neues Recht.
 - **Kunden-Monatsbericht ohne interne Alarme** (N11): `rmm-monthly-report-routes.js alertStats`
   schließt `incident`, `patch-gate` und `site` aus Summen und Tabelle aus.
 
+## Nahtstellen Runde 3 (S1-Audit, Paket nahtstellen-r3, Migration 050)
+
+- **B1 Rückkanal schließt Hilfe-Alarme**: `alertWhereFor` sucht `help:device:<id>` jetzt unter
+  `kind IN ('', 'help')` (seit 046 tragen Hilfe-Alarme `kind 'help'`). Der Test legt den Alarm wie
+  `agent-extras.js` an.
+- **B2 Vorfall storniert Job-Schritte sauber**: `cancelQueuedAutomation` meldet jeden stornierten
+  Befehl an `jobEngine.onCommandFinished` (`reason: "Wegen Vorfall abgebrochen"`). Ein stornierter
+  Befehl beendet den Lauf auf diesem Gerät als **abgebrochen** — nicht als Fehlschlag (kein
+  „Fehlgeschlagene wiederholen“ mitten im Vorfall, kein nächster Schritt trotz `continueOnError`).
+  Gilt auch für Stornos über Token-Leck/Abbruch, die der Minutentakt nachzieht.
+- **B3 kein Update-Angebot an nicht aktive Agenten**: Heartbeat liefert `agentUpdate` und `update`
+  nur bei `status 'active'` — auch nicht, solange ein Vorfall-Befehl wartet (`incidentWaiting`).
+- **B4 Zusammenführung × Ticket**: Alarme mit Ticket merken sich beim Umhängen die externe ID des
+  alten Geräts (`rmm_alerts.ticket_external_id`, 050). `externalIdOf` nimmt sie zuerst — weitere
+  Meldungen gehen an dasselbe Ticket, und „Ticket gelöst → Alarm lösen“ findet den Alarm unter der
+  alten ID; die neu abgeleitete ID trifft ihn nicht mehr.
+- **B5 Prüfung nach Stille atomar**: `verifyAfterSilence` nimmt je Vorfall eine Zwei-Schlüssel-
+  Sperre (`pg_try_advisory_lock(7761, <Vorfall>)`); gleichzeitige Heartbeats reihen genau einen
+  Prüfbefehl ein.
+- **B6 Gesundheits-Tor in Wartung**: Im Wartungsfenster tritt der Check-Zustand an die Stelle des
+  stummen Alarms (`patch-engine.js checkSignal`: Checks Fehler/kritisch über ihrer Schwelle ohne
+  lebenden Alarm). Ohne Messung nach der Installation gibt es **kein Urteil** — das Gerät zählt
+  weder als gesund noch im Nenner („N ohne Urteil: N in Wartung ohne Messung“). Wartungsfenster
+  verdünnen die 10-%-Schwelle damit nicht mehr.
+- **S6/N14 Offboarding-Automatik**: `lib/job-owner-guard.js`, stündlich und beim Start. Gleicht
+  mit settings `GET /api/internal/users` ab und schaltet Jobs mit Zeitplan aus, deren Besitzer
+  (`owner`, sonst `created_by`, Anmeldename oder Mail) in Authentik **deaktiviert** ist. Grund in
+  `rmm_jobs.paused_reason` (050, in der Jobliste sichtbar, beim Speichern geleert), Protokoll
+  `job-paused` mit Akteur „Offboarding-Abgleich“. Nicht ausgeschaltet wird bei unbekanntem
+  Verzeichnis (settings nicht erreichbar) und bei Besitzern, die Authentik gar nicht kennt (Import,
+  Systemkonto) — das bleibt dem Offboarding-Assistenten. Wieder eingeschaltet ohne Übergabe →
+  beim nächsten Abgleich wieder aus.
+
 ## RMM-Alarm → Ticket (seit 26.09.2026, Tiefe-Runde Paket alarm-ticket, Audit A2 R1)
 
 doku meldet an den Alarm-Eingang von tickets (`lib/alert-tickets.js`, `TICKETS_ALERTS_SECRET`,
