@@ -163,6 +163,15 @@ async function renderRmmUpdates() {
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Windows Update</h1></div>
     </div>
+    ${mayApprove ? `<div class="toolbar">
+      <button type="button" class="btn btn-secondary" data-quick>Sicherheits- und kritische Updates des Monats freigeben …</button>
+    </div>
+    <div class="toolbar" id="upd-bulk" role="region" aria-label="Sammelfreigabe" hidden>
+      <strong id="upd-count" role="status"></strong>
+      <button type="button" class="btn btn-primary btn-sm" data-bulk-decide="approved">Freigeben …</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-bulk-decide="deferred">Zurückstellen …</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-bulk-decide="declined">Ablehnen …</button>
+    </div>` : ""}
     <section class="card stack">
       <p style="margin:0;">Ausstehende Updates über alle Geräte. Freigaben gelten für alle Kunden oder für einen; die Kundenfreigabe gewinnt.
         Installiert wird im Wartungsfenster aus der <a href="#/rmm/richtlinien">Richtlinie</a> — bei „automatisch nach Regel" auch ohne ausdrückliche Freigabe, je nach Einstellung.
@@ -172,19 +181,88 @@ async function renderRmmUpdates() {
     <section class="card" style="margin-top:var(--space-4);">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Ausstehende Updates</caption>
-        <thead><tr><th scope="col">Update</th><th scope="col">Schwere</th><th scope="col" class="num">Fehlt</th><th scope="col" class="num">Fehlgeschl.</th><th scope="col" class="num">Installiert</th><th scope="col">Freigabe</th>${mayApprove ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
-        <tbody>${data.items.map((u) => `<tr>
-          <th scope="row" data-label="Update">${escapeHtml(u.title)}
+        <thead><tr>${mayApprove ? `<th class="select-cell"><input type="checkbox" id="upd-all" aria-label="Alle Updates auswählen"></th>` : ""}<th scope="col">Update</th><th scope="col">Schwere</th><th scope="col" class="num">Fehlt</th><th scope="col" class="num">Fehlgeschl.</th><th scope="col" class="num">Installiert</th><th scope="col">Freigabe</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>${data.items.map((u) => `<tr data-row-menu="">
+          ${mayApprove ? `<td class="select-cell"><input type="checkbox" class="upd-select" data-id="${escapeHtml(u.update_id)}" aria-label="${escapeHtml(u.title)} auswählen"></td>` : ""}
+          <th scope="row" data-label="Update"><button type="button" class="row-link" data-devices="${escapeHtml(u.update_id)}">${escapeHtml(u.title)}</button>
             <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${u.kb ? `KB${escapeHtml(u.kb)} · ` : ""}${escapeHtml((u.categories || []).join(", "))}${u.released_at ? ` · ${escapeHtml(new Date(u.released_at).toLocaleDateString("de-DE"))}` : ""}</div></th>
           <td data-label="Schwere">${u.severity ? escapeHtml(SEVERITY_DE[u.severity] || u.severity) : '<span class="muted">–</span>'}</td>
           <td data-label="Fehlt" class="num">${u.missing}</td>
-          <td data-label="Fehlgeschl." class="num">${u.failed}</td>
+          <td data-label="Fehlgeschl." class="num">${u.failed ? rmmStatusBadge("danger", String(u.failed)) : "0"}</td>
           <td data-label="Installiert" class="num">${u.installed}</td>
           <td data-label="Freigabe"><div class="cluster">${u.approvals.length ? u.approvals.map((a) => `${patchBadge(PATCH_DECISION, a.decision)}<span style="font-size:var(--fs-xs);">${a.customerName ? escapeHtml(a.customerName) : "alle Kunden"}</span>`).join(" ") : '<span class="muted">nach Richtlinie</span>'}</div></td>
-          ${mayApprove ? `<td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-decide="${escapeHtml(u.update_id)}">Entscheiden …</button></td>` : ""}
+          <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${u.title}`) : ""}<div data-row-actions hidden>
+            <button type="button" class="btn btn-ghost btn-sm" data-devices="${escapeHtml(u.update_id)}">Geräte anzeigen</button>
+            ${mayApprove ? `<button type="button" class="btn btn-ghost btn-sm" data-decide="${escapeHtml(u.update_id)}">Entscheiden …</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table>
     </section>`}`;
+  // Sammelfreigabe (Tiefe-Runde R10).
+  const selected = new Set();
+  const bar = document.getElementById("upd-bulk");
+  const refreshBar = () => {
+    if (!bar) return;
+    bar.hidden = selected.size === 0;
+    document.getElementById("upd-count").textContent = `${selected.size} ${selected.size === 1 ? "Update" : "Updates"} ausgewählt`;
+    const all = document.getElementById("upd-all");
+    const boxes = [...view.querySelectorAll(".upd-select")];
+    if (all) { all.checked = boxes.length > 0 && boxes.every((x) => x.checked); all.indeterminate = !all.checked && boxes.some((x) => x.checked); }
+  };
+  view.querySelectorAll(".upd-select").forEach((cb) => cb.addEventListener("change", () => { if (cb.checked) selected.add(cb.dataset.id); else selected.delete(cb.dataset.id); refreshBar(); }));
+  document.getElementById("upd-all")?.addEventListener("change", (e) => {
+    view.querySelectorAll(".upd-select").forEach((cb) => { cb.checked = e.target.checked; if (cb.checked) selected.add(cb.dataset.id); else selected.delete(cb.dataset.id); });
+    refreshBar();
+  });
+  view.querySelectorAll("[data-bulk-decide]").forEach((b) => b.addEventListener("click", async () => {
+    const decision = b.dataset.bulkDecide;
+    const answer = await rmmDialog(`
+      <h2>${selected.size} ${selected.size === 1 ? "Update" : "Updates"} ${PATCH_DECISION[decision][1] === "freigegeben" ? "freigeben" : decision === "declined" ? "ablehnen" : "zurückstellen"}</h2>
+      <form id="bulk-ap-form" class="stack">
+        <div class="field"><label for="bap-scope">Gilt für</label><select id="bap-scope"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+        ${decision === "deferred" ? `<div class="field"><label for="bap-days">Zurückstellen um (Tage)</label><input id="bap-days" type="number" min="1" max="90" value="7"></div>` : ""}
+        <div class="field"><label for="bap-note">Notiz</label><input id="bap-note" maxlength="500"></div>
+        <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      </form>`, "bulk-ap-form", (form) => ({
+      customerId: form.querySelector("#bap-scope").value || null, decision,
+      deferDays: decision === "deferred" ? Number(form.querySelector("#bap-days").value) : undefined,
+      note: form.querySelector("#bap-note").value,
+    }));
+    if (!answer) return;
+    try {
+      const out = await api("/api/rmm/patches/approval-bulk", { method: "PUT", body: JSON.stringify({ ...answer, updateIds: [...selected] }) });
+      stackDialog.notice(`${out.updated} ${out.updated === 1 ? "Update" : "Updates"} gespeichert.`);
+      renderRmmUpdates();
+    } catch (err) { stackDialog.error(err.message); }
+  }));
+  view.querySelector("[data-quick]")?.addEventListener("click", async () => {
+    const answer = await rmmDialog(`
+      <h2>Sicherheits- und kritische Updates freigeben</h2>
+      <form id="quick-form" class="stack">
+        <p style="margin:0;">Gibt alle ausstehenden Updates mit Schwere kritisch/wichtig oder der Kategorie Sicherheit/kritisch frei, die im gewählten Zeitraum erschienen sind. Bestehende Entscheidungen (auch Ablehnungen) bleiben unberührt.</p>
+        <div class="field-row">
+          <div class="field"><label for="q-scope">Gilt für</label><select id="q-scope"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+          <div class="field"><label for="q-days">Erschienen in den letzten … Tagen</label><input id="q-days" type="number" min="1" max="365" value="31"></div>
+        </div>
+        <p class="muted" id="q-preview" role="status" style="margin:0;"></p>
+        <div class="cluster"><button type="submit" class="btn btn-primary">Freigeben</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
+      </form>`, "quick-form", (form) => ({ customerId: form.querySelector("#q-scope").value || null, days: Number(form.querySelector("#q-days").value) }), (form) => {
+      const preview = async () => {
+        const out = await api("/api/rmm/patches/quick-approve", { method: "POST", body: JSON.stringify({ customerId: form.querySelector("#q-scope").value || null, days: Number(form.querySelector("#q-days").value), dryRun: true }) }).catch(() => null);
+        form.querySelector("#q-preview").textContent = out ? `Trifft ${out.matching} ${out.matching === 1 ? "Update" : "Updates"}.` : "";
+      };
+      form.querySelector("#q-scope").addEventListener("change", preview);
+      form.querySelector("#q-days").addEventListener("change", preview);
+      preview();
+    });
+    if (!answer) return;
+    try {
+      const out = await api("/api/rmm/patches/quick-approve", { method: "POST", body: JSON.stringify(answer) });
+      stackDialog.notice(out.approved ? `${out.approved} ${out.approved === 1 ? "Update" : "Updates"} freigegeben.` : "Nichts freizugeben.");
+      renderRmmUpdates();
+    } catch (err) { stackDialog.error(err.message); }
+  });
+  view.querySelectorAll("[data-devices]").forEach((b) => b.addEventListener("click", () => openPatchDevices(data.items.find((x) => x.update_id === b.dataset.devices))));
+
   view.querySelectorAll("[data-decide]").forEach((b) => b.addEventListener("click", async () => {
     const u = data.items.find((x) => x.update_id === b.dataset.decide);
     const answer = await rmmDialog(`
@@ -209,4 +287,49 @@ async function renderRmmUpdates() {
       renderRmmUpdates();
     } catch (err) { stackDialog.error(err.message); }
   }));
+}
+
+// Drill-down je Update (Tiefe-Runde R10): wo fehlt es, wo ist es gescheitert (Fehlercode im
+// Klartext), und von dort "jetzt installieren" für die ausgewählten Geräte.
+async function openPatchDevices(u) {
+  if (!u) return;
+  let data;
+  try { data = await api(`/api/rmm/patches/${u.update_id}/devices`); }
+  catch (err) { stackDialog.error(err.message); return; }
+  const mayInstall = can("rmm.patch.install");
+  const pending = (i) => i.status === "detected" || i.status === "failed";
+  openDialog(`
+    <h2>${escapeHtml(u.title)}</h2>
+    <div class="stack">
+      <p class="muted" style="margin:0;">${u.kb ? `KB${escapeHtml(u.kb)} · ` : ""}${data.items.length} ${data.items.length === 1 ? "Gerät" : "Geräte"} kennen dieses Update.</p>
+      ${data.items.length ? `<div class="table-scroll"><table class="data-table is-compact no-cards">
+        <caption class="sr-only">Geräte zu diesem Update</caption>
+        <thead><tr>${mayInstall ? `<th class="select-cell"><input type="checkbox" id="pd-all" aria-label="Alle ausstehenden Geräte auswählen"></th>` : ""}<th scope="col">Gerät</th><th scope="col">Kunde</th><th scope="col">Stand</th><th scope="col">Fehler</th></tr></thead>
+        <tbody>${data.items.map((i) => `<tr>
+          ${mayInstall ? `<td class="select-cell">${pending(i) ? `<input type="checkbox" class="pd-select" data-agent="${i.agent_id}" aria-label="${escapeHtml(i.hostname)} auswählen">` : ""}</td>` : ""}
+          <td>${i.general_device_id ? `<a href="#/kunden/${i.customer_id}/geraet/g${i.general_device_id}" target="_blank" rel="noopener">${escapeHtml(i.hostname)}</a>` : escapeHtml(i.hostname)}</td>
+          <td>${escapeHtml(i.customer_name)}</td>
+          <td>${patchBadge(PATCH_STATUS, i.status)}${i.attempts ? ` <span class="muted" style="font-size:var(--fs-xs);">${i.attempts}×</span>` : ""}</td>
+          <td>${i.status === "failed" ? `${i.errorText ? `<strong>${escapeHtml(i.errorText)}</strong><br>` : ""}<span class="muted mono" style="font-size:var(--fs-xs);">${escapeHtml(i.last_result || "")}</span>` : '<span class="muted">–</span>'}</td>
+        </tr>`).join("")}</tbody></table></div>` : ""}
+      ${mayInstall ? `<label class="check"><input type="checkbox" id="pd-reboot"> Falls nötig, danach neu starten (5 Minuten Vorwarnung)</label>` : ""}
+      <div class="cluster">
+        ${mayInstall ? `<button type="button" class="btn btn-primary" id="pd-install">Auf ausgewählten Geräten jetzt installieren</button>` : ""}
+        <button type="button" class="btn btn-ghost" id="pd-close">Schließen</button>
+      </div>
+    </div>`);
+  document.getElementById("pd-close").addEventListener("click", closeDialog);
+  document.getElementById("pd-all")?.addEventListener("change", (e) => document.querySelectorAll(".pd-select").forEach((cb) => (cb.checked = e.target.checked)));
+  document.getElementById("pd-install")?.addEventListener("click", async () => {
+    const agentIds = [...document.querySelectorAll(".pd-select:checked")].map((cb) => Number(cb.dataset.agent));
+    if (!agentIds.length) { stackDialog.warn("Keine Geräte ausgewählt."); return; }
+    const reboot = document.getElementById("pd-reboot").checked;
+    if (!(await stackDialog.confirm(`„${u.title}" jetzt auf ${agentIds.length} ${agentIds.length === 1 ? "Gerät" : "Geräten"} installieren?`, { title: "Jetzt installieren", confirmLabel: "Installieren" }))) return;
+    try {
+      const out = await api(`/api/rmm/patches/${u.update_id}/install`, { method: "POST", body: JSON.stringify({ agentIds, reboot: reboot ? "now" : "" }) });
+      stackDialog.notice(`${out.queued} ${out.queued === 1 ? "Gerät" : "Geräte"} beauftragt${out.skipped.length ? `, ${out.skipped.length} abgewiesen (${out.skipped.map((x) => `${x.hostname}: ${x.reason}`).join("; ").slice(0, 200)})` : ""}.`);
+      closeDialog();
+      renderRmmUpdates();
+    } catch (err) { stackDialog.error(err.message); }
+  });
 }

@@ -39,6 +39,7 @@ if (!enabled) {
       pool: db.pool, requirePermission: () => true, hasPermission: () => true,
       logAudit, currentUser: () => "tester", isAdminReq: () => true,
     });
+    require("./patch-routes").register(app, { pool: db.pool, requirePermission: () => true, logAudit, currentUser: () => "tester" });
     require("./jobs-routes").register(app, {
       pool: db.pool, requirePermission: () => true, hasPermission: () => true, logAudit, currentUser: () => "tester",
     });
@@ -331,6 +332,41 @@ if (!enabled) {
     const list = await call("GET", "/api/rmm/job-runs?state=open&limit=5");
     assert.ok(list.body.items.some((x) => x.id === retry.body.runId));
     assert.ok(list.body.total >= 1);
+  });
+
+  test("Patches: Sammelfreigabe, Schnellregel (Ablehnung bleibt), Drill-down mit Klartext, Installieren je Gerät", async () => {
+    const c = await customer("Patch GmbH");
+    const a = await device(c, "PC-PATCH-A");
+    const b = await device(c, "PC-PATCH-B");
+    const U1 = "11111111-1111-1111-1111-111111111111", U2 = "22222222-2222-2222-2222-222222222222", U3 = "33333333-3333-3333-3333-333333333333";
+    const ins = (agentId, u, sev, cats, status, result = "") => q(
+      `INSERT INTO rmm_device_patches (agent_id, update_id, title, severity, categories, status, released_at, last_result)
+       VALUES ($1, $2, $3, $4, $5, $6, now() - interval '3 days', $7)`, [agentId, u, `Update ${u.slice(0, 1)}`, sev, cats, status, result]);
+    await ins(a.agentId, U1, "Critical", ["Security Updates"], "detected");
+    await ins(b.agentId, U1, "Critical", ["Security Updates"], "failed", "Installation fehlgeschlagen: 0x80070070");
+    await ins(a.agentId, U2, "", ["Definition Updates"], "detected");
+    await ins(a.agentId, U3, "Important", ["Sicherheitsupdates"], "detected");
+    // U3 ist für den Kunden abgelehnt — die Schnellregel darf das nicht überschreiben.
+    await q(`INSERT INTO rmm_patch_approvals (update_id, customer_id, decision, decided_by) VALUES ($1, $2, 'declined', 'x')`, [U3, c]);
+
+    const dry = await call("POST", "/api/rmm/patches/quick-approve", { customerId: c, dryRun: true });
+    assert.deepEqual([dry.body.matching, dry.body.approved], [1, 0], "nur U1: U2 ist keine Sicherheit, U3 schon entschieden");
+    const quick = await call("POST", "/api/rmm/patches/quick-approve", { customerId: c });
+    assert.equal(quick.body.approved, 1);
+    assert.equal((await q(`SELECT decision FROM rmm_patch_approvals WHERE update_id = $1 AND customer_id = $2`, [U3, c])).rows[0].decision, "declined");
+
+    const bulk = await call("PUT", "/api/rmm/patches/approval-bulk", { updateIds: [U2, U3, "kaputt"], customerId: c, decision: "deferred", deferDays: 5 });
+    assert.equal(bulk.body.updated, 2);
+    assert.equal((await call("PUT", "/api/rmm/patches/approval-bulk", { updateIds: [U2], decision: "quatsch" })).status, 400);
+
+    const drill = await call("GET", `/api/rmm/patches/${U1}/devices?customerId=${c}`);
+    assert.deepEqual(drill.body.items.map((i) => [i.hostname, i.status]), [["PC-PATCH-B", "failed"], ["PC-PATCH-A", "detected"]]);
+    assert.equal(drill.body.items[0].errorText, "Zu wenig Speicherplatz");
+
+    const inst = await call("POST", `/api/rmm/patches/${U1}/install`, { agentIds: [a.agentId, b.agentId, 999999] });
+    assert.equal(inst.status, 200);
+    assert.equal(inst.body.queued + inst.body.skipped.length, 2, JSON.stringify(inst.body));
+    assert.equal(inst.body.notPending, 1);
   });
 
   test("Vorlage anwenden: legt an, zweimal anwenden legt nichts doppelt an", async () => {
