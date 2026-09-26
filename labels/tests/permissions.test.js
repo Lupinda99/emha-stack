@@ -26,6 +26,9 @@ test("Regeltabelle: Aktion → Recht", () => {
   assert.deepEqual(rule("DELETE", "/api/labels/templates/abc-123"), ["labels.vorlagen"]);
   assert.deepEqual(rule("POST", "/api/labels/templates/abc-123/duplicate"), ["labels.vorlagen"]);
   assert.deepEqual(rule("POST", "/api/labels/templates/import"), ["labels.vorlagen"]);
+  // Review-Nachbesserung: Druckprotokoll zeigt Kunde/Techniker/Zeit vergangener Druckaufträge --
+  // dasselbe Recht wie die Vorlagenpflege (Verwaltung/Einblick), kein eigener dritter Katalogeintrag.
+  assert.deepEqual(rule("GET", "/api/labels/print-log"), ["labels.vorlagen"]);
   assert.equal(rule("GET", "/api/labels/templates"), null, "Lesen bleibt offen");
   assert.equal(rule("GET", "/api/labels/calibration.pdf"), null, "Kalibrierseite bleibt offen");
   assert.equal(rule("GET", "/api/customers"), null);
@@ -54,6 +57,15 @@ test("Vorlagen: eigenes Recht, unabhängig vom Drucken-Recht", async () => {
   assert.equal(r.body.permission, "labels.vorlagen");
   fake.set("vorlagenpfleger", ["labels.vorlagen"]);
   assert.equal((await callMiddleware(mw, { method: "DELETE", path: "/api/labels/templates/abc-123", user: "vorlagenpfleger" })).passed, true);
+});
+
+test("Druckprotokoll: braucht labels.vorlagen, wie die Vorlagenpflege", async () => {
+  fake.set("drucker", ["labels.drucken"]);
+  const denied = await callMiddleware(mw, { method: "GET", path: "/api/labels/print-log", user: "drucker" });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.permission, "labels.vorlagen");
+  fake.set("vorlagenpfleger", ["labels.vorlagen"]);
+  assert.equal((await callMiddleware(mw, { method: "GET", path: "/api/labels/print-log", user: "vorlagenpfleger" })).passed, true);
 });
 
 test("gesperrt: settings nicht erreichbar → 503", async () => {

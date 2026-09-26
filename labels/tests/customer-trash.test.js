@@ -72,3 +72,14 @@ test("trashedIds(): Fehlschlag behält den letzten bekannten Stand, abgelaufen =
   assert.equal((await proxy.trashedIds()).has("c1"), true);
   assert.equal(calls, 2, "nach dem Fehlschlag kein weiterer Abruf innerhalb cacheMs");
 });
+
+// Review-Nachbesserung (Druckprotokoll): Einträge von Kunden im zentralen Papierkorb sollen dort
+// genauso wenig auftauchen wie in der Vorlagenliste oben. Quelltextprüfung wie bei den ratenlimit-
+// Tests in convert, weil server.js keine app für einen echten HTTP-Lauf exportiert.
+test("server.js: GET /api/labels/print-log filtert Kunden im Papierkorb wie die Vorlagenliste", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  const routeMatch = src.match(/app\.get\("\/api\/labels\/print-log",[\s\S]*?\n\}\);/);
+  assert.ok(routeMatch, "Route nicht gefunden");
+  assert.match(routeMatch[0], /customersProxy\.trashedIds\(\)/);
+  assert.match(routeMatch[0], /withoutTrashed\(/);
+});
