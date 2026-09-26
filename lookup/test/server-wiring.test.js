@@ -58,7 +58,7 @@ test("L-1: übernommene Einträge prüft lookup nicht mehr selbst; Übernahme-Ro
   assert.match(src, /app\.post\("\/api\/status-monitors", async/);
   assert.match(src, /app\.post\("\/api\/status-monitors\/bulk", async/);
   // Übernahme meldet noch offene lookup-Befunde als erledigt und schaltet den eigenen Schalter aus.
-  assert.match(src, /watchTickets\.process\(\{ \.\.\.cur \}, \{ disable: true, reason: "In status übernommen/);
+  assert.match(src, /watchTickets\.process\(\{ \.\.\.cur \}, \{ disable: true, reason: "In Monitoring übernommen/);
   assert.match(src, /found\.ticketOnFinding = false;/);
 });
 

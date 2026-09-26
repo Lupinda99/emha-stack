@@ -24,6 +24,9 @@ const pdfDownloadLink = document.getElementById("pdf-download-link");
 
 // --- "Aus doku übernehmen" (Paket C, docs/plans/2026-09-24-ausbau-playbook.md) ------------------
 const dokuImportToggleBtn = document.getElementById("doku-import-toggle-btn");
+// Anzeigename statt App-Kurzname (Re-Audit R4, Nutzerbefund): der Knopftext im HTML ist nur ein
+// Platzhalter, hier durch window.stack.appName() (shared/links.js) ersetzt.
+dokuImportToggleBtn.textContent = `Aus ${window.stack.appName("doku")} übernehmen`;
 const dokuImportPanel = document.getElementById("doku-import-panel");
 const dokuCustomerSelect = document.getElementById("doku-customer-select");
 const dokuImportStatus = document.getElementById("doku-import-status");
@@ -1380,3 +1383,10 @@ renderRecent();
 loadFormats();
 updateCodetypeUi();
 loadTemplateList();
+
+// Rechte (shared/perms-ui.js, Re-Audit R4 Paket labels-1): deaktiviert Knöpfe mit data-perm, auch
+// in später gerenderten Ansichten. Der Server prüft ohnehin; ohne Antwort bleibt alles wie gerendert.
+fetch("/api/me")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((me) => me && window.stackPerms && window.stackPerms.init(me))
+  .catch(() => {});

@@ -93,7 +93,7 @@ test("E11: Abschluss aus doku — ohne „Fristen laufen weiter“ verschwindet 
   assert.equal(r.status, 200);
   assert.ok(r.data.incident.closedAt);
   assert.equal(r.data.incident.continueDuties, false);
-  assert.match(r.data.incident.closedBy, /über doku: Max Technik/);
+  assert.match(r.data.incident.closedBy, /über Dokumentation: Max Technik/);
   assert.equal((await fristen()).length, 0, "abgeschlossen → nicht mehr in Heute");
   // Idempotent: ein zweiter Abschluss ändert nichts.
   const again = await call("POST", `${p}/close`, { headers: DOKU, body: { closedAt: Date.now(), continueDuties: true } });

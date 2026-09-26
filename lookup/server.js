@@ -1614,7 +1614,9 @@ async function transferEntry(id) {
     if (!cur) return;
     let alerts = cur.ticketAlerts;
     if (cur.ticketOnFinding) {
-      const checked = await watchTickets.process({ ...cur }, { disable: true, reason: "In status übernommen — weitere Meldungen kommen vom Monitor in status." });
+      // "Monitoring" statt Slug "status" — Anzeigename aus APP_NAMES (shared/links.js), landet als
+      // Text am Ticket, kein server-seitiger Zugriff auf shared/ moeglich (eigenes Image).
+      const checked = await watchTickets.process({ ...cur }, { disable: true, reason: "In Monitoring übernommen — weitere Meldungen kommen vom Monitor in Monitoring." });
       alerts = checked.ticketAlerts;
     }
     const list = readWatchlist();

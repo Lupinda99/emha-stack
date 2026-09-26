@@ -677,6 +677,11 @@ services:
       # nicht mit einem eigenen. Kein neues Secret nötig, siehe lib/doku-proxy.js.
       DOKU_URL: http://doku:3000
       INTERNAL_SECRET: ${LABELS_INTERNAL_SECRET}
+      SETTINGS_URL: http://settings:3000
+      # Rechte-Katalog (Re-Audit R4, Paket labels-1, lib/stack-perms.js): settings lässt mit dem
+      # Kundenstamm-Geheimnis genau den lesenden Pfad GET /api/internal/permissions zu — nicht das
+      # breite SETTINGS_INTERNAL_SECRET, das labels nicht kennt. Kein neues Secret nötig.
+      SETTINGS_PERMS_SECRET: ${CUSTOMERS_INTERNAL_SECRET}
     volumes:
       - labels_data:/data
     networks:

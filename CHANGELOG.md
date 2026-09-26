@@ -9,6 +9,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **labels: Rechte-Katalog** (Re-Audit R4, Paket labels-1; Nutzerbefund: labels kannte bisher nur
+  App-Zugang/Admin): `labels.drucken` (Etiketten erzeugen/drucken, CSV einlesen) und
+  `labels.vorlagen` (Vorlagen anlegen, ändern, löschen, im-/exportieren), beide ohne Rolle an —
+  wie vor der Rollenverwaltung. Server prüft über `lib/permissions.js`/`lib/stack-perms.js` (Kopie
+  aus `settings/client/`), Oberfläche blendet über `data-perm` aus.
 - **lookup ↔ status: Abgleich übernommener Monitore** (Feinschliff A, L-9): wird ein aus der
   Watchlist übernommener Monitor in status gelöscht, prüft lookup den Eintrag wieder selbst und zeigt
   „! Monitor in status gelöscht“ mit **Erneut nach status übernehmen** und **Hinweis ausblenden**;
@@ -861,6 +866,16 @@ Re-Audit R4, Paket `shell-ux`:
   den nächsten Test hinein. Tests warten jetzt auf `app.whenLoginsSettled()`; der Beleg „Antwort
   hängt nicht an der Kandidatensuche“ ist deterministisch (angehaltene Suche), die Stoppuhr nimmt
   den Bestwert aus drei Läufen nach einer Aufwärm-Anfrage.
+- **UI-Texte nannten App-Kurznamen statt Anzeigenamen** (Re-Audit R4, Nutzerbefund; u. a. „In
+  status überwachen“, „Aus doku übernehmen“): lookup, doku (Mehr-Menü der Geräteakte), labels,
+  emergency, runbooks und know nennen jetzt die Anzeigenamen aus `APP_NAMES`
+  (`window.stack.appName()`, `shared/links.js`); serverseitig (kein Zugriff auf `shared/`) fest als
+  Text. Handbuch-Zitate (`know/handbuch/it-notfall.md`, `werkzeuge.md`, `zusammenhaenge.md`)
+  mitgezogen.
+- **know: Tag-Wolke und Handbuch-Inhaltsverzeichnis unter 44px Touch-Ziel auf dem Handy**: die
+  Tag-Pillen hatten den Bauregel-5-Fix schon (`::before`, unsichtbar auf 44px vergrößert); das
+  Inhaltsverzeichnis (`.hb-toc a`) bekommt jetzt dieselbe Mindesthöhe unter 640px, Desktop bleibt
+  unverändert.
 - **doku/emergency: Ansehen eines alten Vorfalls startete Meldefristen** (E11): die Fristen-Karte
   meldete jeden in emergency unbekannten Vorfall nach, auch abgeschlossene und bei reinem Lesezugriff —
   mit sofort „überfälligen“ Art.-33-/NIS2-Fristen in „Heute“. Jetzt nur offene Vorfälle und nur mit

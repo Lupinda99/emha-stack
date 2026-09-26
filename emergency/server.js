@@ -483,7 +483,9 @@ function createApp() {
       name = "";
     }
     name = name.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 100);
-    return { name, label: name ? `über doku: ${name}` : "über doku" };
+    // "Dokumentation" statt Slug "doku" — Anzeigename aus APP_NAMES (shared/links.js), landet im
+    // Änderungsprotokoll, server-seitig ohne Zugriff auf shared/ (eigenes Image).
+    return { name, label: name ? `über Dokumentation: ${name}` : "über Dokumentation" };
   }
   const SOURCES = ["doku"];
   function internalIncident(req, res, customer) {

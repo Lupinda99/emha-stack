@@ -1,5 +1,12 @@
 const view = document.getElementById("view");
 
+// Anzeigenamen statt App-Kurznamen in Fließtext (Re-Audit R4, Nutzerbefund): "status" ist der
+// Docker-/URL-Slug, kein Nutzerwort. window.stack.appName() kommt aus shared/links.js, derselben
+// Quelle wie Kopfzeile und Dashboard-Kacheln — so bleibt der Text richtig, wenn der Name sich
+// dort mal ändert.
+const STATUS_NAME = window.stack.appName("status");
+const LOOKUP_NAME = window.stack.appName("lookup");
+
 // textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
 // stehen. Mehrere Stellen setzen Werte in `value="…"`/`data-…="…"`, wo ein `"` aus dem Attribut
 // ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
@@ -130,7 +137,7 @@ function appendTransferOffer(el, forMode, host) {
   if (!types || !host || !canTransfer()) return;
   const box = document.createElement("div");
   box.className = "transfer-offer";
-  const label = types.length > 1 ? `In status überwachen (${types.map((t) => TRANSFER_LABELS[t]).join(", ")})` : `In status überwachen (${TRANSFER_LABELS[types[0]]})`;
+  const label = types.length > 1 ? `In ${STATUS_NAME} überwachen (${types.map((t) => TRANSFER_LABELS[t]).join(", ")})` : `In ${STATUS_NAME} überwachen (${TRANSFER_LABELS[types[0]]})`;
   box.innerHTML = `<button type="button" class="btn btn-ghost">${escapeHtml(label)}</button>`;
   el.appendChild(box);
   const btn = box.querySelector("button");
@@ -140,7 +147,7 @@ function appendTransferOffer(el, forMode, host) {
       const data = await api("/api/status-monitors/bulk", { items: types.map((type) => ({ host, type })) });
       const text = transferResultText(data);
       if (data.failed) await window.stackDialog.warn(text, { title: "Teilweise übernommen" });
-      else await window.stackDialog.notice(`${text}\n\nWarnungen kommen ab jetzt über die Benachrichtigungen von status.`, { title: "In status überwacht" });
+      else await window.stackDialog.notice(`${text}\n\nWarnungen kommen ab jetzt über die Benachrichtigungen von ${STATUS_NAME}.`, { title: `In ${STATUS_NAME} überwacht` });
     } catch (err) {
       await window.stackDialog.error(err.message, { title: "Nicht übernommen" });
     } finally {
@@ -492,18 +499,18 @@ function statusAction(e) {
   if (e.statusMonitorId) {
     const href = `${window.stack.url("status")}#/monitors?monitor=${encodeURIComponent(e.statusMonitorId)}`;
     if (e.statusInactiveSince) {
-      return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener" title="Der Monitor ist in status pausiert — lookup prüft solange selbst">! In status pausiert</a>`;
+      return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener" title="Der Monitor ist in ${STATUS_NAME} pausiert — ${LOOKUP_NAME} prüft solange selbst">! In ${STATUS_NAME} pausiert</a>`;
     }
-    return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener">&#10003; In status überwacht</a>`;
+    return `<a class="btn btn-ghost wl-digest-btn" href="${href}" target="_blank" rel="noopener">&#10003; In ${STATUS_NAME} überwacht</a>`;
   }
   if (!window.stackPerms || !window.stackPerms.can("lookup.nach-status")) return "";
-  const label = e.statusLost ? "Erneut nach status übernehmen" : "Dauerhaft überwachen";
+  const label = e.statusLost ? `Erneut nach ${STATUS_NAME} übernehmen` : "Dauerhaft überwachen";
   return `<button type="button" class="btn btn-ghost wl-digest-btn wl-to-status" data-id="${e.id}" title="Als Monitor im Monitoring anlegen — mit Warnung per Mail/Teams">${label}</button>`;
 }
 function statusLostHtml(e) {
   if (!e.statusLost) return "";
   const when = new Date(e.statusLost.at).toLocaleDateString("de-DE");
-  return `<div class="callout callout-warn wl-status-lost"><span class="status-warn">! Monitor in status gelöscht</span> (festgestellt am ${escapeHtml(when)}) — lookup prüft diesen Eintrag wieder selbst.
+  return `<div class="callout callout-warn wl-status-lost"><span class="status-warn">! Monitor in ${STATUS_NAME} gelöscht</span> (festgestellt am ${escapeHtml(when)}) — ${LOOKUP_NAME} prüft diesen Eintrag wieder selbst.
     <button type="button" class="btn btn-ghost btn-sm wl-status-dismiss" data-perm="lookup.watchlist" data-id="${e.id}">Hinweis ausblenden</button></div>`;
 }
 
@@ -530,8 +537,8 @@ let watchlistFilter = null; // null = noch nicht gesetzt → Vorgabe aus dem Kun
 async function transferWatchlistEntries(ids, what, btn, reload) {
   if (!ids.length) return;
   const ok = await window.stackDialog.confirm(
-    `${what} nach status übernehmen? Dort entstehen Monitore mit Alarm über die Benachrichtigungen von status; lookup prüft diese Einträge danach nicht mehr selbst. Ein eingeschaltetes „Ticket bei Befund“ geht als „Ticket anlegen“ an den Monitor.`,
-    { title: "Nach status übernehmen", confirmLabel: "Übernehmen" }
+    `${what} nach ${STATUS_NAME} übernehmen? Dort entstehen Monitore mit Alarm über die Benachrichtigungen von ${STATUS_NAME}; ${LOOKUP_NAME} prüft diese Einträge danach nicht mehr selbst. Ein eingeschaltetes „Ticket bei Befund“ geht als „Ticket anlegen“ an den Monitor.`,
+    { title: `Nach ${STATUS_NAME} übernehmen`, confirmLabel: "Übernehmen" }
   );
   if (!ok) return;
   if (btn) btn.disabled = true;
@@ -561,9 +568,9 @@ function wireTransferOffer(el, groups, reload) {
   }
   el.innerHTML = `
     <div class="callout callout-warn transfer-offer-banner" role="note">
-      <p><strong>! ${pending.length} ${pending.length === 1 ? "Eintrag wird" : "Einträge werden"} noch von lookup selbst geprüft.</strong>
-      Dauerhafte Überwachung mit Alarm gehört nach status — dort gibt es Wartungsfenster, Eskalation und Verfügbarkeit.</p>
-      <button type="button" class="btn btn-primary" id="wl-transfer-all">Alle ${pending.length} nach status übernehmen</button>
+      <p><strong>! ${pending.length} ${pending.length === 1 ? "Eintrag wird" : "Einträge werden"} noch von ${LOOKUP_NAME} selbst geprüft.</strong>
+      Dauerhafte Überwachung mit Alarm gehört nach ${STATUS_NAME} — dort gibt es Wartungsfenster, Eskalation und Verfügbarkeit.</p>
+      <button type="button" class="btn btn-primary" id="wl-transfer-all">Alle ${pending.length} nach ${STATUS_NAME} übernehmen</button>
     </div>`;
   const btn = document.getElementById("wl-transfer-all");
   btn.addEventListener("click", () => transferWatchlistEntries(pending.map((e) => e.id), `Alle ${pending.length} angezeigten Einträge`, btn, reload));
@@ -695,12 +702,12 @@ async function renderWatchlistTab() {
           <h3>${escapeHtml(customer)}${entries.some((e) => e.customerInactive) ? ` <span class="badge">inaktiv</span>` : ""}</h3>
           ${centralLink}
           <button type="button" class="btn btn-ghost wl-group-digest-btn" data-perm="lookup.watchlist" data-gi="${gi}">Bericht für Gruppe</button>
-          ${canTransfer() && entries.some((e) => !e.statusMonitorId) ? `<button type="button" class="btn btn-ghost wl-group-transfer-btn" data-gi="${gi}">Alle nach status übernehmen</button>` : ""}
+          ${canTransfer() && entries.some((e) => !e.statusMonitorId) ? `<button type="button" class="btn btn-ghost wl-group-transfer-btn" data-gi="${gi}">Alle nach ${STATUS_NAME} übernehmen</button>` : ""}
         </div>
         <div class="wl-group-digest-result hidden" id="wl-group-digest-${gi}"></div>
         ${entries
           .map((e) => {
-            const value = checkedByStatus(e) ? { cls: "muted", text: "Prüfung und Alarm in status" } : watchlistRowValue(e);
+            const value = checkedByStatus(e) ? { cls: "muted", text: `Prüfung und Alarm in ${STATUS_NAME}` } : watchlistRowValue(e);
             return `
           <div class="result-row wl-row">
             <span>${escapeHtml(e.host)} <span class="muted mono">(${escapeHtml(WATCHLIST_TYPE_LABELS[e.type] || WATCHLIST_TYPE_LABELS.ssl)})</span></span>
@@ -752,8 +759,8 @@ async function renderWatchlistTab() {
         }
         await window.stackDialog.notice(
           data.existing
-            ? `In status gibt es für diesen Host schon den Monitor „${data.monitor.name}“ — der Eintrag ist jetzt damit verknüpft.`
-            : `In status wurde der Monitor „${data.monitor.name}“ angelegt. Warnungen kommen ab jetzt über die Benachrichtigungen von status.`,
+            ? `In ${STATUS_NAME} gibt es für diesen Host schon den Monitor „${data.monitor.name}“ — der Eintrag ist jetzt damit verknüpft.`
+            : `In ${STATUS_NAME} wurde der Monitor „${data.monitor.name}“ angelegt. Warnungen kommen ab jetzt über die Benachrichtigungen von ${STATUS_NAME}.`,
           { title: "Dauerhaft überwacht" }
         );
         await loadList();
@@ -807,7 +814,7 @@ async function renderWatchlistTab() {
     tableEl.querySelectorAll(".wl-remove").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const entry = data.entries.find((x) => String(x.id) === btn.dataset.id);
-        const ok = await window.stackDialog.confirm(`„${entry ? entry.host : "Eintrag"}“ von der Watchlist entfernen? Ein daraus angelegter Monitor in status bleibt bestehen.`, {
+        const ok = await window.stackDialog.confirm(`„${entry ? entry.host : "Eintrag"}“ von der Watchlist entfernen? Ein daraus angelegter Monitor in ${STATUS_NAME} bleibt bestehen.`, {
           title: "Watchlist-Eintrag entfernen",
           confirmLabel: "Entfernen",
         });
@@ -1005,7 +1012,7 @@ async function renderBatchTab() {
         </div>
         <button type="submit" class="btn btn-primary" id="batch-start-btn">Batch starten</button>
         <button type="button" class="btn btn-ghost hidden" id="batch-export-btn">Als CSV herunterladen</button>
-        <button type="button" class="btn btn-ghost hidden" id="batch-transfer-btn">Alle nach status übernehmen</button>
+        <button type="button" class="btn btn-ghost hidden" id="batch-transfer-btn">Alle nach ${STATUS_NAME} übernehmen</button>
       </form>
       <p id="batch-progress" class="muted" role="status" style="margin-top:var(--space-3)"></p>
       <div id="batch-table"></div>
@@ -1069,8 +1076,8 @@ async function renderBatchTab() {
     const items = batchTransferItems(lastResults, lastChecks);
     const hosts = new Set(items.map((i) => i.host)).size;
     const ok = await window.stackDialog.confirm(
-      `${items.length} Überwachungen für ${hosts} Domain(s) in status anlegen${checkCustomer ? ` (Kunde „${checkCustomer.name}“)` : " (ohne Kunde)"}? Vorhandene Monitore werden nur verknüpft.`,
-      { title: "Nach status übernehmen", confirmLabel: "Übernehmen" }
+      `${items.length} Überwachungen für ${hosts} Domain(s) in ${STATUS_NAME} anlegen${checkCustomer ? ` (Kunde „${checkCustomer.name}“)` : " (ohne Kunde)"}? Vorhandene Monitore werden nur verknüpft.`,
+      { title: `Nach ${STATUS_NAME} übernehmen`, confirmLabel: "Übernehmen" }
     );
     if (!ok) return;
     transferBtn.disabled = true;
@@ -1083,10 +1090,10 @@ async function renderBatchTab() {
         all.transferred += part.transferred;
         all.failed += part.failed;
       }
-      progressEl.textContent = `${all.transferred} Überwachung(en) in status, ${all.failed} nicht übernommen.`;
+      progressEl.textContent = `${all.transferred} Überwachung(en) in ${STATUS_NAME}, ${all.failed} nicht übernommen.`;
       const text = transferResultText(all);
       if (all.failed) await window.stackDialog.warn(text, { title: "Teilweise übernommen" });
-      else await window.stackDialog.notice(text, { title: "In status überwacht" });
+      else await window.stackDialog.notice(text, { title: `In ${STATUS_NAME} überwacht` });
     } catch (err) {
       await window.stackDialog.error(err.message, { title: "Nicht übernommen" });
     } finally {

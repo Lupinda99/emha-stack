@@ -71,7 +71,8 @@ test("Kopien von stack-branding.js sind byteweise identisch", (t) => {
 
 // Rechte-Katalog und Client der Rollen (Nutzerwunsch 2026-09-25): gleiche Regel wie stack-mail.
 // runbooks, emergency, status, lookup, go, share, pass seit dem Rechte-Katalog 2026-09-26.
-const PERMS_APPS = ["tickets", "doku", "customers", "know", "runbooks", "emergency", "status", "lookup", "go", "share", "pass"];
+// labels seit Re-Audit R4 Paket labels-1 (Nutzerbefund: nur App-Zugang/Admin, keine eigenen Rechte).
+const PERMS_APPS = ["tickets", "doku", "customers", "know", "runbooks", "emergency", "status", "lookup", "go", "share", "pass", "labels"];
 const PERMS_CANONICAL = path.join(__dirname, "..", "client", "stack-perms.js");
 
 test("client/stack-perms.js: Katalog ohne doppelte Schlüssel, Standardrechte Teil des Katalogs", () => {

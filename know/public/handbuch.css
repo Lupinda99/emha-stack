@@ -139,6 +139,13 @@
   .hb-pager-next { text-align: left; align-items: flex-start; }
 }
 
+/* Handy (Mobile-Runde-Muster, Re-Audit R4 Paket know-2): das Inhaltsverzeichnis bleibt auf dem
+   Handy sichtbar (kein Ausklappmenü) statt umzuklappen, seine Zeilen waren dort mit ~30px unter
+   dem 44px-Touch-Ziel. Desktop bleibt unverändert (Regel greift nur unter 640px). */
+@media (max-width: 640px) {
+  .hb-toc a { min-height: 44px; display: flex; align-items: center; }
+}
+
 @media print {
   .app-header, .shell-nav, .skip-link, .view-header, .hb-side, .hb-chapter-actions, .hb-pager, .hb-onpage { display: none !important; }
   .hb-layout { display: block; margin: 0; }

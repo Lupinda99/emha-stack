@@ -203,8 +203,8 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
           { label: "Etikett drucken", href: centralId ? `${moduleUrlDF("labels", "", { doku: centralId, devices: key })}` : null },
           // lookup hat (Stand Paket T) keine eigene Deep-Link-Konvention zum Vorbelegen eines
           // Ziels — der Menüpunkt öffnet die App, die IP muss dort von Hand eingetragen werden.
-          ip ? { label: "In lookup prüfen", href: moduleUrlDF("lookup", "", {}) } : null,
-          ip ? { label: "In status überwachen", action: "monitor" } : null,
+          ip ? { label: `In ${window.stack.appName("lookup")} prüfen`, href: moduleUrlDF("lookup", "", {}) } : null,
+          ip ? { label: `In ${window.stack.appName("status")} überwachen`, action: "monitor" } : null,
           detail.agent ? { label: "Im RMM öffnen", href: `#/kunden/${customerId}/geraete/${d.id}?tab=werkzeuge` } : null,
           { label: "Bearbeiten", href: `#/kunden/${customerId}/geraete/${d.id}` },
           // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.

@@ -226,7 +226,7 @@ test("doku-Schnittstelle: Vorfall anmelden, Fristen-Uhr, Kenntnisnahme ändern, 
   const upd = await call("PUT", pathA, { headers: DOKU, body: { awareAt: new Date(aware).toISOString(), personalData: "ja", significant: "ja", actor: "Gefälscht" } });
   assert.equal(upd.status, 200);
   assert.equal(upd.data.incident.awareAt, aware);
-  assert.equal(upd.data.incident.awareSetBy, "über doku: Max Technik", "Name nur aus dem geprüften Kopf, gekennzeichnet");
+  assert.equal(upd.data.incident.awareSetBy, "über Dokumentation: Max Technik", "Name nur aus dem geprüften Kopf, gekennzeichnet");
   const early = upd.data.clock.rows.find((r) => r.key === "nis2_early");
   assert.equal(early.state, "offen");
   assert.ok(early.remainingMs < 3 * 3600 * 1000);
@@ -243,11 +243,11 @@ test("doku-Schnittstelle: Vorfall anmelden, Fristen-Uhr, Kenntnisnahme ändern, 
   assert.equal(logged.status, 201);
   assert.equal(logged.data.clock.rows.find((r) => r.key === "nis2_early").state, "gemeldet");
   assert.equal(logged.data.log[0].reference, "BSI-2026-0815");
-  assert.equal(logged.data.log[0].createdBy, "über doku: Max Technik");
+  assert.equal(logged.data.log[0].createdBy, "über Dokumentation: Max Technik");
   assert.equal(logged.data.log[0].reportedBy, "Max Technik");
   assert.equal(logged.data.log[0].dutyLabel, "Frühe Erstmeldung an das BSI");
   const rev = (await call("GET", `/api/customers/${idA}/revisions`)).data.revisions[0];
-  assert.equal(rev.actor, "über doku: Max Technik");
+  assert.equal(rev.actor, "über Dokumentation: Max Technik");
   assert.match(rev.summary, /gemeldet an BSI .*Az\. BSI-2026-0815/);
 });
 
