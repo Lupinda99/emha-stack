@@ -47,7 +47,7 @@ test("Kopien in tickets/status/share/doku/go/runbooks/sites/portal sind byteweis
 // dem Kundenportal (2026-09-24): nur das Firmenlogo (createBranding().companyLogo()) — das
 // Kundenlogo holt portal über den eigenen, sitzungsgebundenen internen Pfad in customers, nicht
 // über diese Datei (die kennt kein PORTAL_API_SECRET).
-const BRANDING_APPS = ["customers", "doku", "tickets", "know", "lookup", "status", "runbooks", "emergency", "portal"];
+const BRANDING_APPS = ["customers", "doku", "tickets", "know", "lookup", "status", "runbooks", "emergency", "portal", "go"];
 const BRANDING = path.join(__dirname, "..", "client", "stack-branding.js");
 
 test("client/stack-branding.js exportiert die vereinbarten Namen und prüft Logos", () => {

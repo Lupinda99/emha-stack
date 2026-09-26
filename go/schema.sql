@@ -202,3 +202,13 @@ INSERT INTO settings (key, value) VALUES ('privacy_text', '') ON CONFLICT (key) 
 -- pseudonymisiert (lib/retention.js); der Zeitpunkt steht hier, damit es genau einmal geschieht und
 -- die Oberfläche „pseudonymisiert“ zeigen kann. Rein additiv.
 ALTER TABLE mailing_recipients ADD COLUMN IF NOT EXISTS pseudonymized_at TIMESTAMPTZ;
+
+-- Tiefe-Paket lookup-go-tiefe (G-6, 2026-09-26): Link-Gesundheit. Einmal am Tag wird das Ziel jedes
+-- aktiven Links angefragt (lib/link-health.js); Statuswort ok/eingeschränkt/kaputt/übersprungen.
+-- Rein additiv.
+ALTER TABLE links ADD COLUMN IF NOT EXISTS health_status TEXT;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS health_code INTEGER;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS health_detail TEXT;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS health_checked_at TIMESTAMPTZ;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS health_fail_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE links ADD COLUMN IF NOT EXISTS health_broken_since TIMESTAMPTZ;

@@ -13,6 +13,8 @@ const RULES = [
   [/^POST$/, /^\/api\/(conversions|beacon(\/[^/]+\/engagement)?|hits\/[^/]+\/(client|gps))$/, []],
   [/^PUT$/, /^\/api\/settings$/, "go.einstellungen"],
   [/^GET$/, /^\/api\/(stats\/.+|hits(\.csv)?|hits\/[^/]+|visitors\/[^/]+|live)$/, "go.statistiken"],
+  // Berichte je Kampagne/Kunde (Tiefe-Paket lookup-go-tiefe, G-5).
+  [/^GET$/, /^\/api\/reports(\.csv)?$/, "go.statistiken"],
   // Empfänger eines Mailings mit ihren Öffnungen/Klicks sind personenbezogene Auswertung (Review M3).
   [/^GET$/, /^\/api\/mailings\/[^/]+\/(recipients|recipient\/[^/]+)$/, "go.statistiken"],
   [/^GET$/, /^\/api\/mailings\/[^/]+\/export\.zip$/, "go.links"],

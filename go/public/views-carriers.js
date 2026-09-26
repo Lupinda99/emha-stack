@@ -107,6 +107,17 @@
     return ` · ${esc(it.customer_name)}${it.customer_inactive ? " (inaktiv)" : ""}`;
   }
 
+  // Link-Gesundheit (G-6): Zeile unter dem Ziel mit Statuswort, Zeitpunkt und „Jetzt prüfen“.
+  const HEALTH_WORDS = { ok: "✓ erreichbar", "eingeschränkt": "~ eingeschränkt", kaputt: "! kaputt", "übersprungen": "– nicht geprüft (internes Ziel)" };
+  function healthLine(it) {
+    const word = it.health_status ? HEALTH_WORDS[it.health_status] || it.health_status : "noch nicht geprüft";
+    const cls = it.health_status === "kaputt" ? "status-fail" : it.health_status === "ok" ? "status-ok" : "muted";
+    const when = it.health_checked_at ? ` · geprüft ${g.formatDate(it.health_checked_at)}` : "";
+    const since = it.health_status === "kaputt" && it.health_broken_since ? ` · seit ${g.formatDate(it.health_broken_since)}` : "";
+    const detail = it.health_detail ? ` — ${esc(it.health_detail)}` : "";
+    return `<p class="health-line" id="health-line">Ziel: <span class="${cls}">${esc(word)}</span>${detail}<span class="muted">${when}${since}</span> <button type="button" class="btn btn-ghost" id="health-btn" data-perm="go.links">Jetzt prüfen</button></p>`;
+  }
+
   // Status-Kürzel der neuen Link-Felder für die Listenzeile (Ausbau 2026-09-24 Paket H) — nie nur
   // über Farbe, deshalb Wort + Zahl statt bloßem Punkt/Icon.
   function linkFlags(it) {
@@ -115,6 +126,9 @@
     if (it.click_limit) flags.push(`<span class="badge">Limit ${g.fmtNum(it.click_limit)}</span>`);
     if (Array.isArray(it.rules) && it.rules.length) flags.push(`<span class="badge">${it.rules.length} Regel${it.rules.length === 1 ? "" : "n"}</span>`);
     if (it.weekly_report) flags.push(`<span class="badge">Wochenbericht</span>`);
+    // Link-Gesundheit (G-6): nur Auffälliges in der Liste, immer mit Zeichen und Wort.
+    if (it.health_status === "kaputt") flags.push(`<span class="badge badge-danger">! Ziel kaputt</span>`);
+    else if (it.health_status === "eingeschränkt") flags.push(`<span class="badge">Ziel eingeschränkt</span>`);
     return flags.join(" ");
   }
 
@@ -369,6 +383,7 @@
       ${snippetBlock(type, item)}
       ${type === "link" ? `<p class="muted target-line">→ ${esc(item.target_url)} <span class="badge badge-mode">${esc(item.capture_mode)}</span></p>` : ""}
       ${type === "link" && linkFlags(item) ? `<p class="link-detail-flags">${linkFlags(item)}</p>` : ""}
+      ${type === "link" ? healthLine(item) : ""}
       ${type === "link" ? `<h3>QR-Code</h3><img src="/api/links/${item.id}/qr.png" alt="QR" class="qr-image"><a class="btn btn-ghost" href="/api/links/${item.id}/qr.png" download="${esc(item.short_code)}-qr.png">QR herunterladen</a>` : ""}
       <div id="${rangeId}"></div>
       <div id="stats-body"><p class="muted">Lade …</p></div>
@@ -402,6 +417,18 @@
     await loadStats();
 
     if (type === "link") document.getElementById("edit-btn").addEventListener("click", () => editLink(item, () => window.renderCarrierDetail(type, id)));
+    const healthBtn = document.getElementById("health-btn");
+    if (healthBtn) healthBtn.addEventListener("click", async () => {
+      healthBtn.disabled = true;
+      try {
+        const out = await g.api("POST", `/api/links/${id}/health-check`);
+        g.announce(`Ziel geprüft: ${HEALTH_WORDS[out.item.health_status] || out.item.health_status}`);
+        window.renderCarrierDetail(type, id);
+      } catch (e) {
+        healthBtn.disabled = false;
+        stackDialog.error(e.message);
+      }
+    });
     document.getElementById("archive-btn").addEventListener("click", async () => {
       await g.api("POST", `/api/${c.api}/${id}/${item.archived_at ? "restore" : "archive"}`);
       window.renderCarrierDetail(type, id);

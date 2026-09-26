@@ -14,12 +14,17 @@ const mailings = require("./routes/mailings");
 const campaigns = require("./routes/campaigns");
 const stats = require("./routes/stats");
 const internal = require("./routes/internal");
+const reports = require("./routes/reports");
 const { sameOriginGuard } = require("./lib/same-origin");
 const { RULES: PERM_RULES, guard: perms } = require("./lib/permissions");
 const { BASE_URL, BRAND_NAME } = require("./lib/util");
 const { notify } = require("./lib/stack-mail");
 const { createDigestJob } = require("./lib/link-digest");
 const { runRetention: retentionPass } = require("./lib/retention");
+const { createHealthJob } = require("./lib/link-health");
+// Logos für die Druckansicht der Berichte (G-5): /api/branding/company-logo und …/customer-logo/:id,
+// Kopie von settings/client/stack-branding.js.
+const { createBranding } = require("./lib/stack-branding");
 
 const app = express();
 
@@ -84,6 +89,8 @@ carriers.mount(app);
 mailings.mount(app);
 campaigns.mount(app);
 stats.mount(app);
+reports.mount(app);
+createBranding({ app: "go" }).mountRoutes(app);
 // HTML nie aus dem Cache: sonst laufen nach einem Deploy bis zu 5 min alte Seite + neue Skripte.
 app.use("/app", express.static(path.join(__dirname, "public"), { maxAge: "5m", setHeaders: (res, filePath) => { if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-cache"); } }));
 
@@ -118,6 +125,9 @@ setInterval(runRetention, 24 * 3600 * 1000).unref();
 // in der Umgebung bleibt start() ein No-Op — siehe Bericht.
 const linkDigest = createDigestJob({ pool, notify, baseUrl: BASE_URL, brandName: BRAND_NAME });
 linkDigest.start();
+
+// Link-Gesundheit (G-6): täglich die Ziele aller aktiven Links prüfen, erster Lauf 15 min nach dem Start.
+createHealthJob({ pool }).start();
 
 loadAsnDb();
 initDb()

@@ -80,7 +80,7 @@ test("buildAttention/buildSearch lassen Zeilen von Papierkorb-Kunden weg", async
   const fakeDb = {
     async query(sql) {
       if (/FROM mailing_recipients/.test(sql)) return { rows: [{ id: 1, email: "a@x", mailing_id: 5, mailing_name: "M", customer_central_id: "c1", customer_name: "Weg" }] };
-      if (/FROM links/.test(sql) && /expires_at/.test(sql)) return { rows: [{ id: 7, title: "L", short_code: "l", expires_at: "2026-01-01", customer_central_id: "c2", customer_name: "Da" }] };
+      if (/FROM links/.test(sql) && /expires_at < now/.test(sql)) return { rows: [{ id: 7, title: "L", short_code: "l", expires_at: "2026-01-01", customer_central_id: "c2", customer_name: "Da" }] };
       if (/FROM campaigns/.test(sql)) return { rows: [{ id: 1, name: "sommer weg", customer_central_id: "c1" }, { id: 2, name: "sommer da", customer_central_id: null }] };
       return { rows: [] };
     },
