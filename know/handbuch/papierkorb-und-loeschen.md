@@ -75,8 +75,14 @@ Anonymisierung. Portalzugang und Hauptkontakt-Merker entfallen sofort, seine Por
 Die **Datenauskunft** zu einer Person (Zeilenmenü des Ansprechpartners) gibt es bis zur
 Anonymisierung.
 
+Mit der Anonymisierung verschwindet der Name auch im **Service Desk**: als Melder, als Verfasser
+seiner Portal- und Mail-Antworten, im Kommentar seiner Bewertung (die Note bleibt) und im Verlauf
+steht dann „Ehemaliger Kontakt“. Ist der Service Desk gerade nicht erreichbar, wird das beim
+nächsten täglichen Aufräumen nachgeholt.
+
 > [!hinweis] Was in Tickets selbst steht — Betreff, Beschreibung, Antworten mit Namen im Text —
-> ändert die Anonymisierung nicht. Das bleibt Sache des Service Desk.
+> ändert die Anonymisierung nicht. Das bleibt Sache des Service Desk. Abrechnungsläufe behalten
+> ihren Stand (Aufbewahrung).
 
 # Einzelne Datensätze
 

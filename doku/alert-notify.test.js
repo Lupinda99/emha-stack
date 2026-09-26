@@ -65,3 +65,16 @@ test("Webhook: nur https, keine internen Ziele", async () => {
   await assert.rejects(notifier.guardedPost("https://127.0.0.1/x", {}), /nicht erlaubt/);
   await assert.rejects(notifier.guardedPost("https://settings/x", {}), /nicht erlaubt/);
 });
+
+// --- Re-Audit R1, N1/N2: was die Wartung nicht stumm schaltet ------------------------------------
+test("Wartung: gewöhnliche Alarme schweigen, Vorfall/Hilfe/„immer melden“ und Entwarnungen nicht", () => {
+  const m = (o) => notifier.mutedByMaintenance({ in_maintenance: true, status: "open", kind: "", check_ignore_maintenance: false, ...o });
+  assert.equal(m({}), true);
+  assert.equal(m({ status: "acknowledged" }), true, "auch Erinnerungen an bestätigte schweigen");
+  assert.equal(m({ kind: "incident" }), false);
+  assert.equal(m({ kind: "help" }), false);
+  assert.equal(m({ check_ignore_maintenance: true }), false);
+  assert.equal(m({ check_ignore_maintenance: null }), true, "Alarm ohne Check");
+  assert.equal(m({ status: "resolved" }), false);
+  assert.equal(m({ in_maintenance: false }), false);
+});

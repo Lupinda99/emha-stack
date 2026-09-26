@@ -5,6 +5,7 @@
 //   consume() verbraucht GENAU EINMAL (die UPDATE-Zeile unten trifft höchstens eine Zeile) und
 //             bestätigt den Kontakt noch einmal live beim Kundenstamm, bevor er als gültig gilt.
 "use strict";
+const crypto = require("crypto");
 const { sha256Hex } = require("./tokens");
 const customersClient = require("./customers-client");
 
@@ -13,20 +14,34 @@ function findUnusedToken(db, token, now = Date.now()) {
   return db.prepare("SELECT * FROM login_tokens WHERE hash = ? AND used_at IS NULL AND expires_at > ?").get(sha256Hex(token), now) || null;
 }
 
+// Browserbindung (Re-Audit R2, Paket R-P1): ein Link, der über POST /api/login angefordert wurde,
+// trägt den Hash der Nonce aus dem Cookie des anfragenden Browsers. Öffnet ihn ein anderer Browser
+// (weitergeleitete oder abgefangene Mail), gilt er dort nicht — und wird dabei NICHT verbraucht.
+// `browserNonce` ist der Cookie-Wert (oder null).
+function browserMatches(row, browserNonce) {
+  if (!row.browser_hash) return true;
+  const got = browserNonce ? sha256Hex(String(browserNonce)) : "";
+  return got.length === row.browser_hash.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(row.browser_hash));
+}
+
 // {ok:false} für jede Form von "ungültig" (unbekannt/abgelaufen/schon benutzt/nicht mehr
 // berechtigt) -- absichtlich EIN Ergebnis für all das, siehe Spec §2.2 "Fehlerbild".
 // {ok:false, unavailable:true} nur, wenn der Kundenstamm nicht erreichbar war (503, nicht 401).
-async function preview(db, token, now = Date.now()) {
+async function preview(db, token, now = Date.now(), { browserNonce = null } = {}) {
   const row = findUnusedToken(db, token, now);
   if (!row) return { ok: false };
+  if (!browserMatches(row, browserNonce)) return { ok: false, otherBrowser: true };
   const live = await customersClient.liveContact(row.contact_id);
   if (!live.ok) return { ok: false, unavailable: live.reason !== "nicht-gefunden" };
   if (live.contact.customerId !== row.customer_id || live.contact.emailHash !== row.email_hash) return { ok: false };
   return { ok: true, name: live.contact.name, customerName: (live.contact.customer && live.contact.customer.name) || "" };
 }
 
-async function consume(db, token, now = Date.now()) {
+async function consume(db, token, now = Date.now(), { browserNonce = null } = {}) {
   const hash = sha256Hex(token);
+  // Erst die Bindung prüfen, dann verbrauchen: ein fremder Browser verbrennt den Link nicht.
+  const pre = findUnusedToken(db, token, now);
+  if (pre && !browserMatches(pre, browserNonce)) return { ok: false, otherBrowser: true };
   // Atomar: diese eine UPDATE-Zeile trifft höchstens eine Zeile (used_at IS NULL) -- wer sie trifft,
   // "besitzt" den Token exklusiv, auch bei zwei gleichzeitigen Anfragen mit demselben Link.
   const info = db.prepare("UPDATE login_tokens SET used_at = ? WHERE hash = ? AND used_at IS NULL AND expires_at > ?").run(now, hash, now);

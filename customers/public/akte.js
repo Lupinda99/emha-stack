@@ -157,6 +157,12 @@ async function openContactMergeDialog(source, contacts) {
 }
 
 // --- Abrechnungsstamm ----------------------------------------------------------------------------------
+// Steuerfall (Re-Audit R2, R-C1) — gleiche Werte wie customers/lib/validate.js VAT_TREATMENTS.
+const VAT_TREATMENT_TEXT = {
+  inland: "Inland (19 % / 7 % nach Vertrag)",
+  eu_reverse_charge: "EU-Ausland, Reverse Charge (0 %, USt-ID nötig)",
+  drittland: "Drittland (0 %, nicht steuerbar)",
+};
 function billingCardHtml(c) {
   const b = c.billing || {};
   const editable = ability("abrechnung") && !c.purgedAt;
@@ -167,6 +173,7 @@ function billingCardHtml(c) {
     ["Debitorennummer", b.debtorNumber ? `<span class="mono">${escapeHtml(b.debtorNumber)}</span>` : EMPTY],
     ["DATEV-Debitorenkonto", b.datevAccount ? `<span class="mono">${escapeHtml(b.datevAccount)}</span>` : EMPTY],
     ["USt-ID", b.vatId ? `<span class="mono">${escapeHtml(b.vatId)}</span>` : EMPTY],
+    ["Steuerfall", escapeHtml(VAT_TREATMENT_TEXT[b.vatTreatment || "inland"] || b.vatTreatment)],
     ["Zahlungsziel", b.paymentTermsDays != null ? `${b.paymentTermsDays} Tage` : '<span class="muted">Standard der Exportvorlage</span>'],
     ["Rechnungsanschrift", address],
     ["Rechnungs-E-Mail", b.billingEmail ? `<a href="mailto:${escapeHtml(b.billingEmail)}">${escapeHtml(b.billingEmail)}</a>` : EMPTY],
@@ -190,6 +197,7 @@ function openBillingDialog(c) {
         ${field(`<label for="bf-debtor">Debitorennummer</label>`, `<input id="bf-debtor" maxlength="20" value="${v(b.debtorNumber)}" autocomplete="off">`, '<span class="hint">Eindeutig je Kunde.</span>')}
         ${field(`<label for="bf-datev">DATEV-Debitorenkonto</label>`, `<input id="bf-datev" maxlength="9" inputmode="numeric" value="${v(b.datevAccount)}" autocomplete="off">`, '<span class="hint">4–9 Ziffern, Länge wie in der DATEV-Vorlage.</span>')}
       </div>
+      ${field(`<label for="bf-vat">Steuerfall</label>`, `<select id="bf-vat">${Object.entries(VAT_TREATMENT_TEXT).map(([k, l]) => `<option value="${k}"${(b.vatTreatment || "inland") === k ? " selected" : ""}>${escapeHtml(l)}</option>`).join("")}</select>`, '<span class="hint">EU-Ausland nur mit der USt-ID eines anderen EU-Staats in den Stammdaten; die Abrechnung setzt dann 0 % mit Hinweistext.</span>')}
       <div class="field-row">
         ${field(`<label for="bf-terms">Zahlungsziel (Tage)</label>`, `<input id="bf-terms" type="number" min="0" max="365" step="1" value="${v(b.paymentTermsDays)}">`, '<span class="hint">Leer = Standard der Exportvorlage.</span>')}
         ${field(`<label for="bf-email">Rechnungs-E-Mail</label>`, `<input id="bf-email" type="email" maxlength="254" value="${v(b.billingEmail)}">`)}
@@ -226,7 +234,7 @@ function openBillingDialog(c) {
     const body = {
       debtorNumber: val("#bf-debtor"), datevAccount: val("#bf-datev"), paymentTermsDays: val("#bf-terms"), billingEmail: val("#bf-email"),
       billingName: val("#bf-name"), billingStreet: val("#bf-street"), billingZip: val("#bf-zip"), billingCity: val("#bf-city"), billingCountry: val("#bf-country"),
-      lexofficeId: val("#bf-lex"), sevdeskId: val("#bf-sev"),
+      lexofficeId: val("#bf-lex"), sevdeskId: val("#bf-sev"), vatTreatment: val("#bf-vat"),
     };
     try {
       await api(`/api/customers/${encodeURIComponent(c.id)}/billing`, { method: "PUT", body });

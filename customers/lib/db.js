@@ -339,6 +339,25 @@ const MIGRATIONS = [
   // Benachrichtigungen zu seinen Vorgängen selbst ab. Vorgabe 1 = wie bisher (Mails gehen raus) --
   // für bestehende Kontakte ändert sich nichts. Rein additiv. (Nummer 13: 12 hat customers-tiefe belegt.)
   { version: 13, up: (db) => { db.exec("ALTER TABLE contacts ADD COLUMN portal_notify INTEGER NOT NULL DEFAULT 1"); } },
+  // Re-Audit R2, Paket R-C1: Steuerfall je Kunde (NULL = Inland wie bisher). Rein additiv. Der
+  // UNIQUE-Index auf das DATEV-Debitorenkonto entsteht NICHT hier, sondern bei jedem Start in
+  // ensureDebtorUniqueIndex() — bei vorhandenen Konflikten wird er nicht angelegt, die Konflikte
+  // stehen als Befund im Abgleich (statt dass der Dienst wegen Altdaten nicht startet).
+  // Tabelle pending_ticket_scrubs (Paket R-T3): Kontakte, deren Anonymisierung tickets noch nicht
+  // bestätigt hat (Wiederholung im täglichen Aufräumlauf, wie pending_portal_purges).
+  {
+    version: 14,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE customers ADD COLUMN vat_treatment TEXT;
+        CREATE TABLE IF NOT EXISTS pending_ticket_scrubs (
+          contact_central_id TEXT PRIMARY KEY,
+          email_hash TEXT,
+          created_at INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.
@@ -409,6 +428,57 @@ function ensureNameUniqueIndex(db, { now = Date.now() } = {}) {
   return { created: true, duplicates: 0 };
 }
 
+// Debitoren eindeutig (Re-Audit R2, Paket R-C1). Der DATEV-Debitor eines Kunden ist sein
+// DATEV-Debitorenkonto, sonst die Debitorennummer, sonst die Kundennummer (tickets
+// billing-formats datevDebtor). Zwei lebende Kunden mit demselben wirksamen Debitor vermischen die
+// Offene-Posten-Liste in DATEV. debtorConflicts() findet solche Gruppen; ensureDebtorUniqueIndex()
+// legt bei jedem Start den UNIQUE-Index auf ext_datev_account an, wenn es dort keine Dubletten gibt,
+// und schreibt jeden Konflikt als Befund „debitor-konflikt" — nie stilles Überschreiben.
+function effectiveDebtor(row) {
+  return String(row.ext_datev_account || row.debtor_number || row.number || "").trim().toLowerCase();
+}
+function debtorConflicts(db) {
+  const rows = db.prepare("SELECT id, name, number, debtor_number, ext_datev_account FROM customers WHERE merged_into IS NULL AND purged_at IS NULL").all();
+  const groups = new Map();
+  for (const r of rows) {
+    const key = effectiveDebtor(r);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  return [...groups.entries()].filter(([, list]) => list.length > 1).map(([key, list]) => ({ key, customers: list }));
+}
+function ensureDebtorUniqueIndex(db, { now = Date.now() } = {}) {
+  const conflicts = debtorConflicts(db);
+  const seen = new Set();
+  for (const c of conflicts) {
+    seen.add(c.key);
+    upsertFinding(db, {
+      kind: "debitor-konflikt",
+      app: "customers",
+      subjectId: c.key,
+      subjectLabel: `Debitor ${c.key}`,
+      customerId: c.customers[0].id,
+      detail: { reason: "gleicher Debitor bei mehreren Kunden", candidates: c.customers.map((r) => ({ id: r.id, name: r.name, number: r.number, debtorNumber: r.debtor_number, datevAccount: r.ext_datev_account })) },
+      now,
+    });
+  }
+  // Aufgelöste Konflikte schließen sich von selbst (der Befund lebt wieder auf, wenn er zurückkommt).
+  try {
+    for (const f of db.prepare("SELECT subject_id FROM reconcile_findings WHERE kind = 'debitor-konflikt' AND resolved_at IS NULL").all()) {
+      if (!seen.has(f.subject_id)) db.prepare("UPDATE reconcile_findings SET resolved_at = ? WHERE kind = 'debitor-konflikt' AND subject_id = ?").run(now, f.subject_id);
+    }
+  } catch { /* ältere Tabelle ohne resolved_at: kein Schließen */ }
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'ux_customers_datev_live'").get();
+  if (exists) return { created: false, conflicts: conflicts.length };
+  const dupes = db.prepare(
+    "SELECT 1 FROM customers WHERE ext_datev_account IS NOT NULL AND merged_into IS NULL AND purged_at IS NULL GROUP BY ext_datev_account HAVING COUNT(*) > 1 LIMIT 1"
+  ).get();
+  if (dupes) return { created: false, conflicts: conflicts.length };
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_customers_datev_live ON customers(ext_datev_account) WHERE ext_datev_account IS NOT NULL AND merged_into IS NULL AND purged_at IS NULL");
+  return { created: true, conflicts: conflicts.length };
+}
+
 function migrate(db) {
   db.exec(SCHEMA);
   const applied = new Set(db.prepare("SELECT version FROM schema_version").all().map((r) => r.version));
@@ -421,6 +491,7 @@ function migrate(db) {
     })();
   }
   ensureNameUniqueIndex(db);
+  ensureDebtorUniqueIndex(db);
 }
 
 let dbInstance = null;
@@ -483,5 +554,5 @@ function findByNormalizedName(db, name) {
 module.exports = {
   getDb, openDb, migrate, dataDir,
   getMeta, setMeta, currentVersion, nextVersion, newId, logChange, findByNormalizedName,
-  upsertFinding, ensureNameUniqueIndex,
+  upsertFinding, ensureNameUniqueIndex, ensureDebtorUniqueIndex, debtorConflicts, effectiveDebtor,
 };

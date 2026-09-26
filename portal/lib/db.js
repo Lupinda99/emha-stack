@@ -92,6 +92,10 @@ const MIGRATIONS = [
       db.exec("ALTER TABLE rate_events ADD COLUMN value INTEGER NOT NULL DEFAULT 1;");
     },
   },
+  // Re-Audit R2, Paket R-P1: Anmeldelink an den anfragenden Browser binden. browser_hash =
+  // SHA-256 der Zufalls-Nonce im Cookie __Host-portal_ln, das POST /api/login setzt. NULL (Bestand,
+  // Einladungslinks aus dem Kundenstamm) = ungebunden wie bisher. Additiv.
+  { version: 3, up: (db) => { db.exec("ALTER TABLE login_tokens ADD COLUMN browser_hash TEXT;"); } },
 ];
 
 function migrate(db) {

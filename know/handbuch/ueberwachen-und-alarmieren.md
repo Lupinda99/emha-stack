@@ -261,6 +261,14 @@ Benachrichtigung geht hinaus. Geräte in Wartung tragen das Zeichen „‖ Wartu
 von selbst (höchstens 30 Tage) oder vorzeitig über „Wartung beenden“; besteht ein Fehler danach
 weiter, öffnet die nächste Messung den Alarm.
 
+**Sicherheitsprüfungen bleiben aktiv.** Die Wartung macht die Sicherheits-Erkennung nicht blind:
+Checks mit dem Schalter **„Auch im Wartungsfenster melden“** öffnen ihren Alarm und benachrichtigen
+auch während der Wartung. Die Vorlagen „Sicherheit“ und „Backup-Überwachung“ setzen ihn für alle
+ihre Checks, die Grundschutz-Vorlagen für „Defender aus“ und „Firewall aus“; ein neuer Check dieser
+beiden Arten hat ihn von Anfang an. Du kannst ihn am Check (Bearbeiten) ab- oder für eigene Checks
+anschalten; die Checkliste zeigt „meldet auch in Wartung“. Ebenso melden **Vorfälle** und
+**Hilfe-Anfragen** vom Gerät immer. Eine automatische Behebung startet in der Wartung trotzdem nicht.
+
 ## Leistungsverlauf
 
 Die Geräteakte zeigt für Geräte mit Agent CPU, Arbeitsspeicher und freien Platz auf C: über
@@ -326,7 +334,17 @@ aufgesetzt wird).
   diesen Kunden an und meldet einen kritischen Alarm „Update zurückgehalten“; trifft es zwei oder
   mehr Kunden, für alle. „Offline“ zählt nur bei Geräten, die immer an sein sollen (Server), oder
   bei Geräten, die sich seit der Installation nie wieder gemeldet haben — ein Arbeitsplatz, der
-  abends ausgeschaltet wird, ist kein Befund.
+  abends ausgeschaltet wird, ist kein Befund. Ist unser eigener Agent-Eingang gestört (oder gerade
+  wieder da), urteilt das Tor nicht; „offline“ zählt erst ab dem Zeitpunkt, ab dem wir wieder
+  zuhören. Geräte eines stillen Standorts (Stromausfall) zählen als **ohne Urteil** — weder gesund
+  noch auffällig; der Grund des Halts nennt ihre Zahl. Verstummt ein Standort aber binnen 4 Stunden
+  nach einer Installation dort, gilt das als Verdacht auf das Update: seine Geräte zählen als
+  auffällig. Bei Geräten in Wartung zählen neue Alarme nicht (dort öffnen nur „immer melden“-Checks);
+  gescheitert und offline zählen weiter, und gesunde Geräte in Wartung zählen als gesund.
+- **Verpasstes Wartungsfenster**: war ein Gerät im Fenster aus oder wurde die Installation vor der
+  Zustellung abgebrochen, steht das Update danach wieder auf „ausstehend“ (mit Grund in der Zeile)
+  und kommt im nächsten Fenster erneut — der Versuch zählt nicht. Wurde die Installation zugestellt,
+  kam aber kein Ergebnis, steht es auf „fehlgeschlagen“ und wird bis zu dreimal wiederholt.
 - **Beobachtungszeit je Ring** (je Kunde): ein Gerät ab Ring 1 installiert ein Update erst, wenn
   der Ring darunter es seit 24 Stunden hat (Richtlinie „Gesundheits-Tor: niedrigeren Ring …
   Stunden beobachten“; 0 schaltet das aus). Testgeräte, die das Update gar nicht installieren

@@ -4,6 +4,11 @@
 // dem Fenster sofort der richtige Stand gilt —, aber es öffnet sich kein Alarm, nichts eskaliert,
 // keine automatische Behebung startet und die Benachrichtigung schweigt (auch Erinnerungen an
 // schon offene Alarme). Das Fenster selbst steht im Audit (angelegt, beendet).
+//
+// Ausnahme „immer melden" (Re-Audit R1, N1/N2): Checks mit rmm_checks.ignore_maintenance (Vorlagen
+// Sicherheit und Backup, Defender/Firewall; checks.alwaysReports) öffnen ihren Alarm auch im Fenster
+// und werden gemeldet — nur die automatische Behebung bleibt aus. Ebenso melden Vorfall- und
+// Hilfe-Alarme (rmm_alerts.kind 'incident'/'help') weiter (lib/alert-notifier.js).
 "use strict";
 
 const SCOPES = ["device", "location", "customer"];
@@ -33,6 +38,28 @@ async function devicesInMaintenance(db, now = null) {
       GROUP BY gd.id`,
     now ? [now] : []);
   return new Map(rows.map((r) => [r.id, r.ends_at]));
+}
+
+// Wartungsfenster, die den Zeitraum [from, to] berühren, je Gerät: Map deviceId → [{from, to}]
+// (to = tatsächliches Ende, also auch ein von Hand beendetes Fenster). Für das Gesundheits-Tor der
+// Patch-Engine: in einem Fenster öffnet sich kein gewöhnlicher Alarm, das Alarm-Signal ist blind.
+async function windowsForDevices(db, deviceIds, { from, to }) {
+  if (!deviceIds.length) return new Map();
+  const { rows } = await db.query(
+    `SELECT gd.id, m.starts_at, LEAST(m.ends_at, COALESCE(m.ended_at, m.ends_at)) AS ends_at
+       FROM rmm_maintenance m
+       JOIN general_devices gd ON gd.customer_id = m.customer_id
+        AND (m.scope = 'customer' OR (m.scope = 'location' AND gd.location_id = m.location_id)
+             OR (m.scope = 'device' AND gd.id = m.general_device_id))
+      WHERE gd.id = ANY($1::int[]) AND m.starts_at <= $3::timestamptz
+        AND LEAST(m.ends_at, COALESCE(m.ended_at, m.ends_at)) > $2::timestamptz`,
+    [deviceIds, from, to]);
+  const out = new Map();
+  for (const r of rows) {
+    if (!out.has(r.id)) out.set(r.id, []);
+    out.get(r.id).push({ from: r.starts_at, to: r.ends_at });
+  }
+  return out;
 }
 
 // Eingabe prüfen (rein). body: { scope, customerId, locationId, deviceId, until | hours, reason, startsAt? }.
@@ -68,4 +95,4 @@ function validateWindow(body, now = new Date()) {
   return { value: { scope, customerId, locationId, deviceId, startsAt, endsAt, reason } };
 }
 
-module.exports = { SCOPES, SCOPE_LABELS, MAX_DAYS, ACTIVE_SQL, DEVICE_IN_MAINTENANCE_SQL, devicesInMaintenance, validateWindow };
+module.exports = { SCOPES, SCOPE_LABELS, MAX_DAYS, ACTIVE_SQL, DEVICE_IN_MAINTENANCE_SQL, devicesInMaintenance, windowsForDevices, validateWindow };

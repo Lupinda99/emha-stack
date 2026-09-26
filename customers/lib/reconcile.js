@@ -14,10 +14,11 @@
 const crypto = require("crypto");
 const { upsertFinding } = require("./db");
 
-const KINDS = ["dubletten-verdacht", "kontakt-dublette", "sync-fehler", "merge-nicht-nachgezogen", "unadoptiert", "waise"];
+const KINDS = ["dubletten-verdacht", "kontakt-dublette", "debitor-konflikt", "sync-fehler", "merge-nicht-nachgezogen", "unadoptiert", "waise"];
 const KIND_LABELS = {
   "dubletten-verdacht": "Dubletten-Verdacht",
   "kontakt-dublette": "Doppelter Ansprechpartner",
+  "debitor-konflikt": "Debitor doppelt vergeben",
   "sync-fehler": "Syncfehler",
   "merge-nicht-nachgezogen": "Zusammenführung nicht nachgezogen",
   unadoptiert: "Nicht übernommen",

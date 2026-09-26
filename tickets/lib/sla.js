@@ -47,12 +47,31 @@ function slaHoursFor(contract, priority, defaults) {
 
 // `pausedMs`: bisher abgeschlossene SLA-Pausen des Tickets (tickets.sla_paused_ms) — bei einer
 // Neuberechnung (Priorität, Vertrag) bleibt die schon pausierte Zeit so erhalten.
-function computeDueDates({ createdAt, priority, contract, defaults, pausedMs = 0 }) {
+// `baseAt` (Re-Audit R2, Paket R-T1): Basiszeit der LÖSUNGSfrist, wenn sie nicht die Anlage ist —
+// nach einer Wiedereröffnung durch den Kunden (tickets.sla_base_at). `basePausedMs` ist die bis
+// dahin angesammelte Pausenzeit (tickets.sla_base_paused_ms): sie gehört zur alten Lösungsfrist und
+// verschiebt die neue nicht. Die Reaktionsfrist rechnet immer ab der Anlage.
+function computeDueDates({ createdAt, baseAt = null, basePausedMs = 0, priority, contract, defaults, pausedMs = 0 }) {
   const { responseHours, resolveHours } = slaHoursFor(contract, priority, defaults);
   const shift = Number(pausedMs) || 0;
+  const base = Number(baseAt) || 0;
+  const resolveShift = base ? Math.max(0, shift - (Number(basePausedMs) || 0)) : shift;
   return {
     slaResponseDueAt: createdAt + responseHours * HOUR + shift,
-    slaResolveDueAt: createdAt + resolveHours * HOUR + shift,
+    slaResolveDueAt: (base || createdAt) + resolveHours * HOUR + resolveShift,
+  };
+}
+
+// Basis einer Neuberechnung aus der Ticketzeile: Anlage, ggf. Wiedereröffnung, Pausen. EINE
+// Stelle für alle Neuberechnungen (Priorität, Vertrag, Kunde, Regeln, Massenaktion) — vorher
+// rechneten sie ab created_at und machten eine Wiedereröffnung rückgängig (Re-Audit R2, Bug 1).
+// `pausedMs` überschreibt die gespeicherte Summe (wenn eine Pause gerade eben beendet wurde).
+function slaBaseOf(row, pausedMs = null) {
+  return {
+    createdAt: row.created_at,
+    baseAt: row.sla_base_at || null,
+    basePausedMs: row.sla_base_paused_ms || 0,
+    pausedMs: pausedMs == null ? row.sla_paused_ms || 0 : pausedMs,
   };
 }
 
@@ -103,7 +122,8 @@ function ticketSla(ticket, realNow = Date.now()) {
   const resolve = {
     dueAt: ticket.sla_resolve_due_at || null,
     doneAt: resolvedAt,
-    state: slaState({ startAt, dueAt: ticket.sla_resolve_due_at, doneAt: resolvedAt, now }),
+    // Nach einer Wiedereröffnung misst „bald fällig" den Anteil an der neuen Laufzeit (sla_base_at).
+    state: slaState({ startAt: ticket.sla_base_at || startAt, dueAt: ticket.sla_resolve_due_at, doneAt: resolvedAt, now }),
   };
   const states = [response.state, resolve.state].filter(Boolean);
   const worst = states.sort((a, b) => STATE_RANK[b] - STATE_RANK[a])[0] || null;
@@ -118,4 +138,4 @@ function ticketSla(ticket, realNow = Date.now()) {
   return result;
 }
 
-module.exports = { PRIORITIES, DEFAULT_SLA, slaHoursFor, computeDueDates, keepBreaches, slaState, ticketSla, parseHours };
+module.exports = { PRIORITIES, DEFAULT_SLA, slaHoursFor, computeDueDates, slaBaseOf, keepBreaches, slaState, ticketSla, parseHours };

@@ -71,9 +71,25 @@ Mehr → **Abrechnung** (Recht „Abrechnungsläufe“).
    (AB-JJJJ-MM-nnnn). Seine Zeiten und Materialien sind ab dann gesperrt, erkennbar an
    „✓ festgeschrieben“. Hat sich seit dem Entwurf etwas geändert, kommt eine Meldung. Dann den
    Entwurf neu rechnen.
-5. **Export** (Mehr-Menü der Laufakte): Beleg als PDF, CSV oder DATEV-Buchungsstapel. Oder
+5. **Export** (Mehr-Menü der Laufakte, Recht „Exportieren“): Beleg als PDF, CSV oder
+   DATEV-Buchungsstapel. Wurde der Lauf schon einmal als CSV oder DATEV exportiert, fragt die Seite
+   nach — ein zweiter Import bucht doppelt. Lag beim Festschreiben kein Abrechnungsstamm vor, weist
+   die Laufakte darauf hin (Debitor ist dann die Kundennummer bzw. der Sammeldebitor). Oder
    **„Übertragen …“** als Rechnungsentwurf nach lexoffice oder sevDesk. Jeder Lauf wird höchstens
-   einmal übertragen.
+   einmal übertragen. Während der Übertragung zeigt die Laufakte „↻ Wird gerade übertragen“;
+   Stornieren geht erst danach (höchstens 5 Minuten).
+
+> [!warnung] **Vor der ersten echten Übertragung nach lexoffice oder sevDesk** einmal mit einem
+> Sandbox- bzw. Testzugang prüfen: Kontaktsuche, Steuerart (Inland, EU-Reverse-Charge, Drittland)
+> und Beträge des angelegten Entwurfs. Die Übertragung ist bisher nur im Demo-Modus und gegen
+> Attrappen getestet, nicht gegen die echten Schnittstellen.
+
+**Steuerfall:** Steht im Kundenstamm „EU-Ausland, Reverse Charge“ oder „Drittland“, rechnet der
+Lauf mit 0 % Umsatzsteuer und druckt den Pflichthinweis auf den Beleg; DATEV bucht auf das
+Erlöskonto dieses Steuerfalls aus der Vorlage. Für Reverse Charge braucht der Kunde eine USt-ID
+eines anderen EU-Staats; fehlt sie oder ist sie deutsch, rechnet der Entwurf wie Inland und das
+Festschreiben ist gesperrt, bis Stammdaten oder Steuerfall stimmen. Der DATEV-Export trägt die
+USt-ID des Kunden dann in das Feld „EU-Land u. UStID“ ein. Wer den Steuerfall nach dem Entwurf ändert, muss den Entwurf neu rechnen.
 
 Zeit, die jemand später mit einem Datum im schon abgerechneten Monat nachträgt, kommt als
 **Nachzügler** in den nächsten Lauf. Ältere offene Zeiten aus der Zeit vor dem ersten Lauf nimmt
