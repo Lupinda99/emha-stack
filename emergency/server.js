@@ -295,6 +295,99 @@ function createApp() {
     res.json({ results: results.slice(0, limit) });
   });
 
+  // --- Kundenportal: Notfallkarte und Handbuch (Tiefe-Runde portal-inhalte, Audit A5 E3) ----------
+  // Eigenes Geheimnis PORTAL_API_SECRET (nicht CUSTOMERS_INTERNAL_SECRET) plus der von customers
+  // signierte Kontext (X-Portal-Context, lib/portal-context.js, PORTAL_CONTEXT_SECRET). Sichtbar
+  // NUR: Kontakte mit Zugang „alle Tickets“ (Geschäftsführung/IT-Verantwortliche), Kunde aktiv,
+  // Schalter „Im Kundenportal zeigen“ am Handbuch an (handbook_meta.portal_visible, Vorgabe aus)
+  // UND es gibt eine freigegebene Fassung -- geliefert wird ausschließlich deren festgeschriebener
+  // Stand, nie der Entwurf, nie das Änderungsprotokoll mit Mitarbeiternamen. Jede Form von „nicht
+  // berechtigt“ ist 404 bzw. {available:false}.
+  const PORTAL_API_SECRET = process.env.PORTAL_API_SECRET || "";
+  const PORTAL_CONTEXT_SECRET = process.env.PORTAL_CONTEXT_SECRET || "";
+  const portalContext = require("./lib/portal-context");
+  function portalAuthOk(req) {
+    if (!PORTAL_API_SECRET) return false;
+    const got = Buffer.from(req.header("X-Internal-Auth") || "");
+    const want = Buffer.from(PORTAL_API_SECRET);
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  // Liefert die freigegebene Fassung für den Kunden des Kontexts oder null. Filter in SQL: Kunde über
+  // die signierte zentrale Kennung, aktiv, Schalter an, jüngste Freigabe.
+  function portalRelease(req) {
+    if (!portalAuthOk(req) || !PORTAL_CONTEXT_SECRET) return null;
+    const ctx = portalContext.verify(req.header("X-Portal-Context"), PORTAL_CONTEXT_SECRET);
+    if (!ctx || ctx.scope !== "all") return null;
+    const row = db
+      .prepare(
+        `SELECT c.id AS customer_id, c.central_id, c.name, r.*
+           FROM customers c
+           JOIN handbook_meta m ON m.customer_id = c.id AND m.portal_visible = 1
+           JOIN handbook_releases r ON r.customer_id = c.id
+          WHERE c.central_id = ? AND c.active = 1
+          ORDER BY r.version_no DESC, r.id DESC LIMIT 1`
+      )
+      .get(ctx.customerCentralId);
+    if (!row) return null;
+    let snap;
+    try {
+      snap = JSON.parse(row.snapshot_json);
+    } catch {
+      return null;
+    }
+    return { row, snap };
+  }
+  const portalRouter = express.Router();
+  portalRouter.use((req, res, next) => {
+    if (!portalAuthOk(req)) return res.status(404).end();
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  portalRouter.get("/notfall", (req, res) => {
+    const found = portalRelease(req);
+    if (!found) return res.json({ available: false });
+    const { row, snap } = found;
+    const meta = snap.meta || {};
+    res.json({
+      available: true,
+      versionLabel: row.version_label,
+      approvedOn: row.approved_on || null,
+      approvedBy: row.approved_by,
+      releasedAt: row.released_at,
+      validUntil: meta.valid_until || null,
+      // Die Anrufliste der Notfallkarte -- Felder ausdrücklich gewählt, nie die ganze Zeile.
+      contacts: (snap.contacts || []).map((c) => ({
+        role: c.role || "", name: c.name || "", phone: c.phone || "", phoneAlt: c.phone_alt || "", availability: c.availability || "", primary: !!c.is_primary,
+      })),
+      scenarios: (snap.scenarios || []).map((s) => ({ title: s.title || "", kind: SCENARIO_KIND_LABELS[s.kind] || s.kind || "" })),
+    });
+  });
+  portalRouter.get("/notfall/handbuch.pdf", async (req, res) => {
+    const found = portalRelease(req);
+    if (!found) return res.status(404).end();
+    const { row, snap } = found;
+    const stackBranding = await branding.load(row.central_id).catch(() => null);
+    const pdf = await buildHandbookPdf({
+      customer: { name: snap.customer.name, address: snap.customer.address },
+      contacts: snap.contacts || [],
+      systems: snap.systems || [],
+      scenarios: snap.scenarios || [],
+      meta: snap.meta || {},
+      revisions: [],
+      withRevisions: false,
+      scenarioKindLabel: (kind) => SCENARIO_KIND_LABELS[kind] || kind,
+      branding: { ...(stackBranding || {}), companyName: (stackBranding && stackBranding.companyName) || BRAND_NAME },
+      releaseNote: `Freigegebene Fassung ${row.version_label} (freigegeben am ${fmtDay(row.approved_on)} durch ${row.approved_by})`,
+      standDate: new Date(row.released_at),
+    });
+    res.set("Content-Type", "application/pdf");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Content-Disposition", `attachment; filename="Notfallhandbuch-v${String(row.version_label).replace(/[^\w.-]+/g, "_")}.pdf"`);
+    res.send(pdf);
+  });
+  portalRouter.use((req, res) => res.status(404).end());
+  app.use("/api/internal/portal", portalRouter);
+
   const INTERNAL_SECRET = process.env.INTERNAL_SECRET || "";
   app.use((req, res, next) => {
     const got = Buffer.from(req.header("X-Internal-Auth") || "");
@@ -1061,6 +1154,24 @@ function createApp() {
       return q.release.get(Number(info.lastInsertRowid), req.customer.id);
     });
     res.status(201).json(releases.releaseRow(row));
+  });
+
+  // Schalter „Im Kundenportal zeigen“ (Tiefe-Runde portal-inhalte, Audit A5 E3). Vorgabe aus; an
+  // heißt: Kontakte mit Zugang „alle Tickets“ sehen im Portal die jüngste FREIGEGEBENE Fassung
+  // (Anrufliste + Handbuch-PDF ohne Änderungsprotokoll). Steht im Änderungsprotokoll.
+  app.put("/api/customers/:id/portal", loadCustomer, (req, res) => {
+    const body = req.body || {};
+    if (typeof body.visible !== "boolean") return res.status(400).json({ error: "visible (true/false) erforderlich" });
+    const visible = body.visible ? 1 : 0;
+    write(() => {
+      db.prepare(
+        `INSERT INTO handbook_meta (customer_id, portal_visible) VALUES (?, ?)
+         ON CONFLICT(customer_id) DO UPDATE SET portal_visible = excluded.portal_visible`
+      ).run(req.customer.id, visible);
+      logRevision(req.customer.id, req, visible ? "Im Kundenportal sichtbar geschaltet (freigegebene Fassung)" : "Im Kundenportal ausgeblendet", { entity: "portal" });
+    });
+    const latest = q.latestRelease.get(req.customer.id);
+    res.json({ portalVisible: !!visible, released: !!latest });
   });
 
   function loadRelease(req, res) {
