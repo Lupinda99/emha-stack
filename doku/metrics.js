@@ -13,6 +13,9 @@ const counters = {
   agent_inventory_failures_total: 0,
   agent_command_results_total: new Map(), // key: success | failed | warning
   audit_denied_total: 0,
+  // Tiefen-Audit A8, P1-7: vorgelegte, aber unbekannte Agent-Credentials (nach einem Restore die
+  // ausgesperrten Agenten; sonst Rateversuche).
+  agent_auth_unknown_total: 0,
 };
 
 function observeRequest(status, ms) {
@@ -46,6 +49,8 @@ function render(gauges) {
   for (const [k, v] of counters.agent_command_results_total) lines.push(`agent_command_results_total{status="${k}"} ${v}`);
   help("audit_denied_total", "counter", "Abgelehnte Aktionen");
   lines.push(`audit_denied_total ${counters.audit_denied_total}`);
+  help("agent_auth_unknown_total", "counter", "Abgewiesene unbekannte Agent-Credentials");
+  lines.push(`agent_auth_unknown_total ${counters.agent_auth_unknown_total}`);
   for (const [k, v] of Object.entries(gauges || {})) {
     help(k, "gauge", k.replace(/_/g, " "));
     lines.push(`${k} ${Number.isFinite(v) ? v : 0}`);
