@@ -82,7 +82,8 @@ function classify(row, now, bounds) {
       impact: `Priorität ${PRIORITY_WORDS[row.priority] || row.priority}`,
     };
   }
-  if (sla.remainingMs != null && sla.remainingMs > 0 && sla.remainingMs < 2 * HOUR) {
+  // Pausiert (SLA-Pause bei „wartet auf Kunde"): keine „läuft bald ab"-Meldung, die Uhr steht.
+  if (!sla.paused && sla.remainingMs != null && sla.remainingMs > 0 && sla.remainingMs < 2 * HOUR) {
     const minutes = Math.max(1, Math.round(sla.remainingMs / 60000));
     return {
       key: "sla_bald",

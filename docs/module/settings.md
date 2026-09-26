@@ -78,6 +78,25 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
 - **Werkzeuge**: Kundenstamm-Einstellungen (Etiketten, Pflichtfelder) direkt hier, für die übrigen
   Apps ein Sprung in deren eigene Einstellungen.
 - **Protokoll** aller Änderungen an Einstellungen, Konnektor und Benutzern.
+- **Abrechnung** (Exportvorlagen, Tiefe-Audit A3 Paket 2 / A4 Paket 1, nur Admins): Tabellen
+  `billing_templates` und `billing_pushes` (additiv, `CREATE TABLE IF NOT EXISTS`). Arten
+  `datev_csv`, `csv`, `pdf`, `lexoffice`, `sevdesk`; `config_json` nie geheim, geprüft mit
+  `client/billing-formats.js` (`normalizeConfig`; byteidentische Kopie in `tickets/lib/`, Drift-Test
+  in `test/client-copies.test.js`). API-Schlüssel über `lib/secrets.js` (AAD
+  `billing_templates.secret:<id>`, Ablage „billing“ für Inventur und Umschlüsselung), nie
+  ausgeliefert, beim Wechsel der Art verworfen; ohne Schlüssel bzw. mit unlesbaren Altwerten kein
+  neues Geheimnis (503/409 wie beim Konnektor). Beispieldatei je DATEV-/CSV-Vorlage, jede Änderung
+  im Protokoll. tickets liest die aktiven Vorlagen über `GET /api/internal/billing/templates`
+  (bestehendes `SETTINGS_INTERNAL_SECRET`).
+- **Übertragung als Rechnungsentwurf** (P2, `lib/billing-push.js`): `POST
+  /api/internal/billing/push {runNo, templateId, document}` legt in lexoffice (`POST /v1/invoices`,
+  ohne `finalize`) bzw. sevDesk (`saveInvoice`, Status 100) einen Entwurf an. Feste Hosts, Kontakt
+  über die Kundennummer (kein eindeutiger Treffer → 422, nie stilles Anlegen), Sperre gegen
+  doppelte Übertragung über `billing_pushes.run_no`. Ohne API-Schlüssel **Demo-Modus** (simuliert,
+  kein Netzaufruf). `POST /api/internal/billing/cancel {runNo}` löscht einen sevDesk-Entwurf, bei
+  lexoffice kommt ein Hinweis. „Verbindung testen“ im Reiter. Mit echten Zugangsdaten noch nicht
+  live geprüft; AV-Vertrag mit dem Anbieter ist Sache des Betreibers (Positionen gehen an einen
+  externen Dienst).
 - **Microsoft 365** (seit 26.09.2026): die eine mandantenfähige App-Registrierung (Client-ID,
   Clientschlüssel oder Zertifikat über `lib/secrets.js`, Ablage „m365“), je zentralem Kunden
   der Tenant nach Admin-Consent (`GET /m365/callback`, `state` = Einmalwert, 72 h, nur als

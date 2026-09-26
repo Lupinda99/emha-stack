@@ -13,6 +13,10 @@ const WRITE = /^(POST|PUT|PATCH|DELETE)$/;
 
 // Reihenfolge zählt: die erste passende Zeile entscheidet.
 const RULES = [
+  // Abrechnungsläufe (Tiefe-Audit A3, Paket 1): alles nur mit „Abrechnungsläufe" und „Preise
+  // sehen" (ein Lauf besteht aus Beträgen); das Storno zusätzlich mit eigenem Recht.
+  [/^POST$/, /^\/api\/billing\/runs\/\d+\/cancel$/, ["abrechnung.laeufe", "abrechnung.storno", "preise.sehen"]],
+  [/./, /^\/api\/billing(\/|$)/, ["abrechnung.laeufe", "preise.sehen"]],
   [WRITE, /^\/api\/(teams|categories|tags|templates|activity-types)(\/|$)/, "stammdaten.verwalten"],
   [/./, /^\/api\/settings(\/|$)/, "einstellungen.verwalten"],
   // Die Kundenrouten von tickets ändern über sync.rename/remove den zentralen Kundenstamm — dafür
@@ -69,7 +73,12 @@ function deny(res, key, locked = false) {
 }
 
 // Alles mit Geld in den JSON-Antworten; ohne „Preise sehen" fällt es heraus.
-const PRICE_KEYS = new Set(["hourlyRate", "unitPriceCents", "totalCents", "materialsTotalCents", "materialCents", "amount", "amountInMonth", "amountInRange", "positionAmount"]);
+const PRICE_KEYS = new Set([
+  "hourlyRate", "unitPriceCents", "totalCents", "materialsTotalCents", "materialCents", "amount", "amountInMonth", "amountInRange", "positionAmount",
+  // Vertragsmodell in Cent und Abrechnungsläufe (Tiefe-Audit A3, Pakete 1 und 3).
+  "hourlyRateCents", "periodFeeCents", "overageRateCents", "rateCents", "amountCents", "amountInRangeCents", "amountInMonthCents",
+  "netCents", "feeCents", "overageCents", "timeCents", "fees", "overage",
+]);
 function stripPrices(value) {
   if (Array.isArray(value)) return value.map(stripPrices);
   if (value && typeof value === "object" && !(value instanceof Date) && !Buffer.isBuffer(value)) {

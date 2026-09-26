@@ -1,6 +1,6 @@
 // settings — Oberfläche der Einstellungen. Vanilla JS, kein Build-Schritt, keine Inline-Skripte
 // (CSP script-src 'self'). Reiter oben (Standardaufbau): Mein Konto (alle) · Unternehmen · E-Mail ·
-// Benutzer & Rechte · Rollen · Werkzeuge · Microsoft 365 (public/m365.js) · Protokoll (nur
+// Benutzer & Rechte · Rollen · Werkzeuge · Abrechnung · Microsoft 365 (public/m365.js) · Protokoll (nur
 // Administratoren; der Server prüft jede Admin-Route
 // selbst). „Werkzeuge" bündelt die Einstellungen der Apps: den Kundenstamm direkt hier, die übrigen
 // als Karte mit Sprung in die Einstellungsseite der jeweiligen App.
@@ -148,6 +148,7 @@
     { id: "benutzer", label: "Benutzer & Rechte", admin: true, render: renderUsers },
     { id: "rollen", label: "Rollen", admin: true, render: renderRoles },
     { id: "werkzeuge", label: "Werkzeuge", admin: true, render: renderTools },
+    { id: "abrechnung", label: "Abrechnung", admin: true, render: renderBilling },
     { id: "m365", label: "Microsoft 365", admin: true, render: renderM365 },
     { id: "protokoll", label: "Protokoll", admin: true, render: renderAudit },
   ];
@@ -760,6 +761,29 @@
       return;
     }
     window.settingsRoles.render(view, { api, escapeHtml, toast });
+  }
+
+  // Abrechnung (Exportvorlagen, Tiefe-Audit A3 Paket 2): eigene Datei wie roles.js.
+  let billingScript = null;
+  function loadBillingScript() {
+    if (window.settingsBilling) return Promise.resolve(true);
+    if (!billingScript) {
+      billingScript = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = "/billing.js?v=20260926-ab";
+        s.onload = () => resolve(!!window.settingsBilling);
+        s.onerror = () => resolve(false);
+        document.body.appendChild(s);
+      });
+    }
+    return billingScript;
+  }
+  async function renderBilling() {
+    if (!(await loadBillingScript())) {
+      view.innerHTML = '<p class="field-error">Die Abrechnungsvorlagen konnten nicht geladen werden.</p>';
+      return;
+    }
+    window.settingsBilling.render(view, { api, escapeHtml, toast, secretField, showFieldErrors, formError, fmtDate });
   }
 
   // Microsoft 365 (App-Registrierung, Tenant je Kunde): eigene Datei wie roles.js.

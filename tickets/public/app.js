@@ -161,10 +161,10 @@ const STATUS_SIGN = { neu: "•", offen: "›", wartet_kunde: "…", geloest: "�
 const PRIORITY_LABELS = { niedrig: "Niedrig", normal: "Normal", hoch: "Hoch", kritisch: "Kritisch" };
 const PRIORITY_BADGE = { niedrig: "", normal: "", hoch: "badge-warn", kritisch: "badge-danger" };
 const PRIORITY_SIGN = { niedrig: "↓", normal: "–", hoch: "↑", kritisch: "!!" };
-const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig", ok: "✓ im Rahmen", erfuellt: "✓ erfüllt" };
-const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok" };
+const SLA_LABELS = { verletzt: "✕ SLA verletzt", bald_faellig: "! bald fällig", ok: "✓ im Rahmen", erfuellt: "✓ erfüllt", pausiert: "‖ SLA pausiert" };
+const SLA_BADGE = { verletzt: "badge-danger", bald_faellig: "badge-warn", ok: "badge-ok", erfuellt: "badge-ok", pausiert: "" };
 // Zeichen vor der Restzeit: der Zustand darf nie allein an der Farbe des Etiketts hängen.
-const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓" };
+const SLA_SIGN = { verletzt: "✕", bald_faellig: "!", ok: "✓", erfuellt: "✓", pausiert: "‖" };
 const SOURCE_LABELS = { intern: "intern", formular: "Meldeformular", email: "E-Mail", wartungsplan: "Wartungsplan", portal: "Kundenportal" };
 // Bugfix 2026-09-24, Befund 5: die vier Anzeigezustaende des Schalters "Im Kundenportal
 // sichtbar" (server-seitig berechnet, siehe lib/portal-link.js portalVisibilityState()).
@@ -196,6 +196,8 @@ function slaCell(t) {
   if (!s || !s.worst) return "—";
   if (t.status === "geloest" || t.status === "geschlossen") return `<span class="badge ${SLA_BADGE[s.worst]}">${SLA_LABELS[s.worst]}</span>`;
   const rest = fmtRemaining(s.remainingMs);
+  // SLA-Pause (Vertragsschalter): Zeichen UND Wort, der Rest steht eingefroren daneben.
+  if (s.paused) return `<span class="badge ${SLA_BADGE[s.worst]}" title="Die SLA-Uhr steht, solange das Ticket auf den Kunden wartet">${SLA_SIGN[s.worst]} pausiert${s.remainingMs != null ? ` · ${rest}` : ""}</span>`;
   return `<span class="badge ${SLA_BADGE[s.worst]}" title="${SLA_LABELS[s.worst]}">${SLA_SIGN[s.worst] || "✓"} ${rest}</span>`;
 }
 function userLabel(username) {
@@ -236,7 +238,7 @@ function quotaHtml(usage) {
   const word = usage.exceeded ? "überschritten" : usage.percent >= 80 ? "fast aufgebraucht" : "verfügbar";
   return `<div class="quota" role="img" aria-label="${usage.percent} % des Kontingents verbraucht, ${word}">
     <div class="quota-bar"><div class="quota-fill ${cls}" style="width:${pct}%"></div></div>
-    <span class="quota-text">${usage.percent.toLocaleString("de-DE")} % · ${fmtHours(usage.minutesUsed)} von ${fmtHours(usage.includedMinutes)} · ${word}</span>
+    <span class="quota-text">${usage.percent.toLocaleString("de-DE")} % · ${fmtHours(usage.minutesUsed)} von ${fmtHours(usage.includedMinutes + (usage.carryoverMinutes || 0))}${usage.carryoverMinutes ? ` (davon ${fmtHours(usage.carryoverMinutes)} Übertrag)` : ""} · ${word}</span>
   </div>`;
 }
 
@@ -470,6 +472,7 @@ function drainFlash() {
 const DAILY_TABS = ["overview", "tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
 const PAGES = {
+  abrechnung: { title: "Abrechnung", group: "Abrechnung", perm: "abrechnung.laeufe" },
   report: { title: "Leistungsnachweis", group: "Abrechnung", perm: "abrechnung.sehen" },
   monatsbericht: { title: "Monatsberichte", group: "Abrechnung", perm: "abrechnung.sehen" },
   stats: { title: "Berichte", group: "Abrechnung", perm: "abrechnung.sehen" },
@@ -571,6 +574,7 @@ function moduleMenuItemsHtml() {
   const trashUrl = moduleUrl("customers", "/#/papierkorb");
   const groups = [
     ["Abrechnung", [
+      allowed("abrechnung") ? link("#/abrechnung", "Abrechnung", "Monatsabschluss, Läufe") : "",
       allowed("report") ? link("#/report", "Leistungsnachweis") : "",
       allowed("report") && can("abrechnung.export") && can("preise.sehen") ? link("#/report?export=invoice", "Rechnungs-Export (CSV)") : "",
       allowed("stats") ? link("#/stats", "Berichte") : "",
@@ -694,7 +698,9 @@ async function render() {
 // Werkzeugleiste darunter.
 async function renderPage(tab, query) {
   const params = new URLSearchParams(query || "");
-  if (tab === "report") {
+  if (tab === "abrechnung") {
+    await renderBillingPage(query); // billing.js, setzt den Kopf selbst
+  } else if (tab === "report") {
     setPageHeader(tab);
     await renderReport({ focusInvoice: params.get("export") === "invoice" });
   } else if (tab === "monatsbericht") {
@@ -1426,6 +1432,14 @@ function wireBulkBar(scope) {
       "Jetzt anwenden"
     );
     if (!ok) return;
+    // Kundenwechsel: bestehende Zeiten/Material bleiben ohne ausdrückliche Wahl beim bisherigen
+    // Kunden (abgerechnete ziehen nie mit).
+    if (customerId && window.stackDialog) {
+      body.moveEntries = await window.stackDialog.confirm(
+        "Sollen bestehende, noch nicht abgerechnete Tätigkeiten und Materialien zum neuen Kunden mitgehen? Ohne Mitnahme bleiben sie beim bisherigen Kunden; neue Einträge gehen immer auf den neuen.",
+        { title: "Tätigkeiten und Material", confirmLabel: "Mitnehmen", cancelLabel: "Beim bisherigen Kunden lassen" }
+      ) === true;
+    }
     try {
       const r = await api("/api/tickets/bulk", { method: "POST", body });
       flash(`${r.changed} von ${r.requested} Ticket(s) geändert.`, r.changed === 0 ? "warn" : "ok");
@@ -1730,6 +1744,10 @@ async function openTicketDialog(existing, template, prefill) {
           <p class="hint">Das Ticket wird mit dieser Tätigkeit angelegt und gleich auf „Gelöst“ gesetzt.</p>
         </div>
       </div>`}
+      ${existing ? `<div class="stack hidden" id="tf-move-wrap">
+        <label class="check"><input type="checkbox" id="tf-move"> Bestehende, noch nicht abgerechnete Tätigkeiten und Material mitnehmen</label>
+        <p class="hint">Ohne Haken bleiben sie beim bisherigen Kunden bzw. Vertrag (Kontingent und Nachweise vergangener Monate ändern sich nicht). Neue Einträge gehen immer auf den neuen.</p>
+      </div>` : ""}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
@@ -1744,6 +1762,15 @@ async function openTicketDialog(existing, template, prefill) {
   const typeSel = overlay.querySelector("#tfa-type");
   let typeTouched = false;
   typeSel?.addEventListener("change", () => { typeTouched = true; });
+  // Bearbeiten: die Mitnahme-Wahl erscheint erst, wenn Kunde oder Vertrag wirklich wechseln.
+  const moveWrap = overlay.querySelector("#tf-move-wrap");
+  const syncMoveChoice = () => {
+    if (!moveWrap) return;
+    const changed = String(customerSel.value) !== String(t.customerId) || (contractSel.value && String(contractSel.value) !== String(t.contractId || ""));
+    moveWrap.classList.toggle("hidden", !changed);
+  };
+  customerSel.addEventListener("change", syncMoveChoice);
+  contractSel.addEventListener("change", syncMoveChoice);
 
   async function loadContractOptions() {
     const cid = customerSel.value;
@@ -1874,6 +1901,8 @@ async function openTicketDialog(existing, template, prefill) {
       dueAt: dueVal ? new Date(dueVal + "T17:00:00").getTime() : null,
     };
     if (existing) {
+      const move = overlay.querySelector("#tf-move");
+      if (move && move.checked && !overlay.querySelector("#tf-move-wrap").classList.contains("hidden")) body.moveEntries = true;
       await api(`/api/tickets/${existing.id}`, { method: "PUT", body });
       overlay.remove();
       render();
@@ -2021,6 +2050,26 @@ function timelineHtml(t, mode, eventText) {
 // änderbar). Hauptspalte: Beschreibung → Tätigkeiten → Kommunikation → eingeklappt Checkliste,
 // Anhänge, Verknüpfte Tickets, Verlauf. Seitenspalte schmal: Melder/Details, SLA, Wissen, Runbook,
 // Statuslink.
+// Kunden-/Vertragswechsel: was an Zeiten und Material mitging oder beim bisherigen Kunden blieb.
+function entryMoveText(p) {
+  const parts = [];
+  if (p.zeitenMitgenommen) parts.push(`${p.zeitenMitgenommen} Tätigkeit(en) mitgenommen`);
+  if (p.materialMitgenommen) parts.push(`${p.materialMitgenommen} Material mitgenommen`);
+  if (p.zeitenGeblieben) parts.push(`${p.zeitenGeblieben} Tätigkeit(en) beim bisherigen Kunden/Vertrag geblieben`);
+  if (p.materialGeblieben) parts.push(`${p.materialGeblieben} Material beim bisherigen Kunden geblieben`);
+  return parts.length ? ` (${parts.join(", ")})` : "";
+}
+const TICKET_FIELD_LABELS = { kunde: "Kunde", vertrag: "Vertrag", titel: "Titel", kategorie: "Kategorie", melder: "Melder", melderMail: "Melder-E-Mail", faellig: "Fällig" };
+function ticketChangedText(p) {
+  const f = p.felder || {};
+  const parts = Object.keys(TICKET_FIELD_LABELS).filter((k) => f[k]).map((k) => {
+    const show = (v) => (v == null || v === "" ? "—" : k === "faellig" ? fmtDate(v) : String(v));
+    return `${TICKET_FIELD_LABELS[k]}: ${show(f[k].from)} → ${show(f[k].to)}`;
+  });
+  if (f.beschreibung) parts.push("Beschreibung geändert");
+  return `Ticket bearbeitet: ${parts.join("; ") || "ohne sichtbare Änderung"}${entryMoveText(p)}`;
+}
+
 function eventTextFor(e) {
   const p = e.payload || {};
   if (e.kind === "created") return `Ticket angelegt (${SOURCE_LABELS[p.source] || p.source || "intern"}, Priorität ${PRIORITY_LABELS[p.priority] || p.priority || "—"})`;
@@ -2034,7 +2083,8 @@ function eventTextFor(e) {
   if (e.kind === "wartungsplan") return `Aus Wartungsplan „${p.name}“ (${p.takt || ""})`;
   if (e.kind === "device") return `Gerät zugeordnet: ${p.name}`;
   if (e.kind === "public_reply") return p.quelle === "portal" ? `Antwort über das Kundenportal${p.author ? ` (${p.author})` : ""}` : "Antwort des Melders über den Statuslink";
-  if (e.kind === "customer") return "Kunde geändert";
+  if (e.kind === "customer") return `Kunde geändert${p.von || p.nach ? `: ${p.von || "—"} → ${p.nach || "—"}` : ""}${entryMoveText(p)}`;
+  if (e.kind === "ticket_changed") return ticketChangedText(p);
   if (e.kind === "tag") return p.added ? "Tag hinzugefügt" : "Tag entfernt";
   if (e.kind === "template") return `Aus Vorlage „${p.name}“ angelegt`;
   if (e.kind === "mail_in") return "Aus einer E-Mail angelegt";
@@ -2045,6 +2095,10 @@ function eventTextFor(e) {
   if (e.kind === "mail_unverified") return "E-Mail mit nicht verifiziertem Absender angehängt (keine Statusänderung)";
   if (e.kind === "portal_mode") return `Im Kundenportal: ${PORTAL_MODE_LABELS[p.from] || p.from} → ${PORTAL_MODE_LABELS[p.to] || p.to}`;
   if (e.kind === "folgevorgang") return p.neu ? `Kundenantwort nach Abschluss: Folgevorgang T-${p.neu} angelegt` : `Folgevorgang zu T-${p.von} (${p.grund || "Antwort des Kunden"})`;
+  if (e.kind === "sla_pause") return `‖ SLA-Uhr angehalten: Ticket wartet auf den Kunden${p.vertrag ? ` (Vertrag „${p.vertrag}“)` : ""}`;
+  if (e.kind === "sla_resume") return `SLA-Uhr läuft wieder nach ${fmtHm(p.dauerMinuten || 0)} Pause${p.loesungBis ? ` · Lösungsfrist jetzt ${fmtDate(p.loesungBis)}` : ""}${p.reaktionBis ? ` · Reaktionsfrist jetzt ${fmtDate(p.reaktionBis)}` : ""}${p.grund ? ` (${p.grund})` : ""}`;
+  if (e.kind === "abgerechnet") return `✓ Abgerechnet im Lauf ${p.lauf}: ${p.taetigkeiten || 0} Tätigkeit(en)${p.minuten ? ` (${fmtHm(p.minuten)})` : ""}${p.material ? `, ${p.material} Material` : ""} — festgeschrieben`;
+  if (e.kind === "abrechnung_storniert") return `✕ Abrechnungslauf ${p.lauf || ""} storniert: ${p.grund || ""} — Positionen wieder frei`;
   if (e.kind === "sla_reset") return `Lösungsfrist nach Wiedereröffnung neu berechnet (bis ${fmtDate(p.neu)})`;
   if (e.kind === "contact") return p.to ? `Ansprechpartner: ${p.name || "geändert"}` : "Ansprechpartner entfernt";
   if (e.kind === "attachment_visibility") return `Anhang „${p.filename}“ ${p.public ? "für den Kunden sichtbar gemacht" : "wieder intern gemacht"}`;
@@ -3313,7 +3367,7 @@ async function renderContracts() {
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge</caption>
         <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Periode</th><th scope="col">Kontingent (laufende Periode)</th><th scope="col">Ablauf</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${list.map((c) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link contract-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.hourlyRate ? `<br><span class="muted" style="font-size:var(--fs-xs)">${c.hourlyRate.toLocaleString("de-DE")} €/h</span>` : ""}</td>
+          <td><button type="button" class="row-link contract-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${contractMoneyHint(c)}</td>
           <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted" style="font-size:var(--fs-xs)">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted" style="font-size:var(--fs-xs)">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
@@ -3335,6 +3389,17 @@ async function renderContracts() {
   }));
 }
 
+// Kurzinfo unter dem Vertragsnamen: Stundensatz, Pauschale, Mehrstundensatz, Übertrag.
+function contractMoneyHint(c) {
+  const parts = [];
+  if (c.hourlyRateCents) parts.push(`${fmtEuroCents(c.hourlyRateCents)}/h`);
+  if (c.periodFeeCents) parts.push(`Pauschale ${fmtEuroCents(c.periodFeeCents)}/${PERIOD_LABELS[c.period] || c.period}`);
+  if (c.overageRateCents) parts.push(`Mehrstunden ${fmtEuroCents(c.overageRateCents)}/h`);
+  if (c.quotaCarryover) parts.push("mit Übertrag");
+  if (c.slaPauseWaiting) parts.push("‖ SLA-Pause bei „Wartet auf Kunde“");
+  return parts.length ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(parts.join(" · "))}</span>` : "";
+}
+
 async function openContractDialog(existing) {
   await loadActivityTypes().catch(() => ({}));
   const c = existing || {};
@@ -3352,15 +3417,26 @@ async function openContractDialog(existing) {
         ${field(`<label for="co-period">Periode</label>`, `<select id="co-period">${Object.entries(PERIOD_LABELS).map(([v, l]) => `<option value="${v}" ${(c.period || "monat") === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
         ${field(`<label for="co-start">Periodenbeginn <span aria-hidden="true">*</span></label>`, `<input id="co-start" type="date" required value="${c.periodStart || todayIso().slice(0, 8) + "01"}">`)}
       </div>
-      <div class="field-row">
-        ${field(`<label for="co-renews">Ablaufdatum</label>`, `<input id="co-renews" type="date" value="${c.renewsAt || ""}">`)}
-        ${field(`<label for="co-rate">Stundensatz (€)</label>`, `<input id="co-rate" type="number" min="0" step="0.01" value="${c.hourlyRate ?? ""}" placeholder="95">`)}
-      </div>
+      ${field(`<label for="co-renews">Ablaufdatum</label>`, `<input id="co-renews" type="date" value="${c.renewsAt || ""}">`, `<span class="hint">Nach Ablauf wird der Vertrag neuen Tickets nicht mehr automatisch zugeordnet.</span>`)}
+      ${can("preise.sehen") ? `<fieldset class="field-group"><legend>Abrechnung (Beträge netto)</legend>
+        <div class="field-row">
+          ${field(`<label for="co-rate">Stundensatz (€)</label>`, `<input id="co-rate" inputmode="decimal" value="${centsToEuroInput(c.hourlyRateCents)}" placeholder="95,00">`, `<span class="hint">Einzelabrechnung: jede Stunde. Stundenpaket: Mehrstunden, wenn kein eigener Satz.</span>`)}
+          ${field(`<label for="co-fee">Pauschale je Periode (€)</label>`, `<input id="co-fee" inputmode="decimal" value="${centsToEuroInput(c.periodFeeCents)}" placeholder="leer = keine">`)}
+        </div>
+        <div class="field-row">
+          ${field(`<label for="co-overage">Mehrstundensatz (€)</label>`, `<input id="co-overage" inputmode="decimal" value="${centsToEuroInput(c.overageRateCents)}" placeholder="leer = Stundensatz">`, `<span class="hint">Nur Stundenpaket: Stunden über dem Kontingent.</span>`)}
+          ${field(`<label for="co-tax">Steuersatz</label>`, `<select id="co-tax">${[[1900, "19 %"], [700, "7 %"], [0, "0 % (steuerfrei/Reverse Charge)"]].map(([v, l]) => `<option value="${v}" ${(c.taxRateBp ?? 1900) === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+        </div>
+        ${field(`<label for="co-article">Artikel im Buchhaltungssystem</label>`, `<input id="co-article" maxlength="60" value="${escapeHtml(c.billingArticle || "")}" placeholder="optional, z. B. WARTUNG-10">`)}
+        <label class="switch-line"><input type="checkbox" role="switch" id="co-carry" ${c.quotaCarryover ? "checked" : ""}> <span>Kontingent-Übertrag: ungenutzte Stunden gehen eine Periode weiter</span></label>
+      </fieldset>` : ""}
       ${field(`<label for="co-type">Vorgabe-Zeitart für Tätigkeiten</label>`, `<select id="co-type"><option value="">— keine (zuletzt benutzte, sonst AZ0) —</option>${activityOptionsHtml(c.defaultActivityType || "")}</select>`, `<span class="hint">Zum Beispiel MSP Level 2 bei einem MSP-Vertrag.</span>`)}
       <fieldset class="field-group"><legend>Reaktionszeit in Stunden (leer = Standard 1 / 4 / 8 / 24)</legend>${slaInputs("co-resp", c.slaResponseHours)}</fieldset>
       <fieldset class="field-group"><legend>Lösungszeit in Stunden (leer = Standard 8 / 24 / 72 / 168)</legend>${slaInputs("co-res", c.slaResolveHours)}</fieldset>
+      <label class="switch-line"><input type="checkbox" role="switch" id="co-sla-pause" aria-describedby="co-sla-pause-hint" ${c.slaPauseWaiting ? "checked" : ""}> <span>SLA-Uhr anhalten, solange das Ticket auf den Kunden wartet</span></label>
+      <p class="hint" id="co-sla-pause-hint">Aus (Standard): die Fristen laufen durch. An: bei „Wartet auf Kunde“ steht die Uhr; danach verschieben sich die offenen Fristen um die Wartezeit, beides steht im Verlauf. Gilt für Pausen, die nach dem Umschalten beginnen.</p>
       ${field(`<label for="co-notes">Notizen</label>`, `<textarea id="co-notes" rows="2" maxlength="5000">${escapeHtml(c.notes || "")}</textarea>`)}
-      <label style="display:flex;gap:8px;align-items:center;font-size:var(--fs-sm)"><input type="checkbox" id="co-active" ${c.active === false ? "" : "checked"}> Aktiv</label>
+      <label class="check"><input type="checkbox" id="co-active" ${c.active === false ? "" : "checked"}> Aktiv</label>
       <p class="field-error form-error" hidden></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button>
@@ -3386,13 +3462,24 @@ async function openContractDialog(existing) {
       period: overlay.querySelector("#co-period").value,
       periodStart: overlay.querySelector("#co-start").value,
       renewsAt: overlay.querySelector("#co-renews").value,
-      hourlyRate: overlay.querySelector("#co-rate").value,
       slaResponseHours: slaValues("co-resp"),
       slaResolveHours: slaValues("co-res"),
       notes: overlay.querySelector("#co-notes").value,
       active: overlay.querySelector("#co-active").checked,
       defaultActivityType: overlay.querySelector("#co-type").value || null,
+      slaPauseWaiting: overlay.querySelector("#co-sla-pause").checked,
     };
+    // Beträge nur mit „Preise sehen" — sonst behält der Server die gespeicherten.
+    if (can("preise.sehen")) {
+      for (const [id, key, label] of [["co-rate", "hourlyRateCents", "Stundensatz"], ["co-fee", "periodFeeCents", "Pauschale"], ["co-overage", "overageRateCents", "Mehrstundensatz"]]) {
+        const r = parseEuroToCents(overlay.querySelector(`#${id}`).value);
+        if (r.error) { showFormError(overlay, `${label}: ${r.error}`); overlay.querySelector(`#${id}`).focus(); return; }
+        body[key] = r.value;
+      }
+      body.taxRateBp = Number(overlay.querySelector("#co-tax").value);
+      body.billingArticle = overlay.querySelector("#co-article").value;
+      body.quotaCarryover = overlay.querySelector("#co-carry").checked;
+    }
     await saveRecord("/api/contracts", existing, body);
     overlay.remove();
     if (activeTab === "contracts") render();

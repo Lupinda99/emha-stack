@@ -291,7 +291,13 @@ function activitySummaryHtml(t) {
 }
 
 function mayEditActivity(e) {
+  // In einem festgeschriebenen Abrechnungslauf gesperrt (Server antwortet sonst 409).
+  if (e.billingRunId) return false;
   return can("zeiten.fremde-bearbeiten") || e.author === me.username || e.createdBy === me.username;
+}
+// Zeichen + Wort, nie nur Farbe: diese Zeile steht in einem festgeschriebenen Abrechnungslauf.
+function billedRunBadge(row) {
+  return row.billingRunId ? `<span class="badge badge-ok" title="In einem festgeschriebenen Abrechnungslauf — Änderung nur nach Storno">✓ festgeschrieben</span>` : "";
 }
 
 const DOTS_ICON =
@@ -310,7 +316,7 @@ function activityTableHtml(entries) {
       return `<tr>
         <td data-label="Datum" class="date-cell">${fmtDay(e.workedOn)}</td>
         <td data-label="Zeitart">${activityPillHtml(e.activityType, { label: e.activityLabel })}</td>
-        <td data-label="Dauer" class="num"><strong>${fmtHm(e.minutes)}</strong>${billed}${noBill}</td>
+        <td data-label="Dauer" class="num"><strong>${fmtHm(e.minutes)}</strong>${billed}${noBill}${billedRunBadge(e)}</td>
         <td data-label="Mitarbeiter">${escapeHtml(e.authorName || e.author)}</td>
         <td data-label="Betrifft">${e.subject ? `${e.subject.kind === "user" ? '<span class="sr-only">Benutzer: </span>' : e.subject.kind === "device" ? '<span class="sr-only">Gerät: </span>' : ""}${escapeHtml(e.subject.name)}` : '<span class="muted">—</span>'}</td>
         <td data-label="Beschreibung" class="act-desc-cell"><span class="act-desc-text">${escapeHtml(e.description || "—")}</span>${meta ? `<span class="act-meta">${escapeHtml(meta)}</span>` : ""}${travelMeta ? `<span class="act-meta">${travelMeta}</span>` : ""}${e.internalNote ? `<span class="act-note"><span class="badge">intern</span> ${escapeHtml(e.internalNote)}</span>` : ""}</td>

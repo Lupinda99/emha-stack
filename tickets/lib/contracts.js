@@ -77,25 +77,40 @@ function minutesInWindow(db, contractId, window) {
 }
 
 // Verbrauch relativ zum Kontingent. Ohne hours_included (Flatrate, Einzelabrechnung) gibt es
-// keinen Prozentwert, nur die Minuten.
-function usageFromMinutes(contract, minutesUsed) {
+// keinen Prozentwert, nur die Minuten. `carryMinutes` (Übertrag aus der Vorperiode, siehe
+// carryoverMinutes) erhöht das verfügbare Kontingent dieser Periode.
+function usageFromMinutes(contract, minutesUsed, carryMinutes = 0) {
   const included = Number(contract.hours_included);
   const hasQuota = Number.isFinite(included) && included > 0;
   const includedMinutes = hasQuota ? Math.round(included * 60) : null;
-  const percent = hasQuota ? Math.round((minutesUsed / includedMinutes) * 1000) / 10 : null;
+  const available = hasQuota ? includedMinutes + carryMinutes : null;
+  const percent = hasQuota ? Math.round((minutesUsed / available) * 1000) / 10 : null;
   return {
     minutesUsed,
     includedMinutes,
-    remainingMinutes: hasQuota ? includedMinutes - minutesUsed : null,
+    carryoverMinutes: hasQuota ? carryMinutes : 0,
+    remainingMinutes: hasQuota ? available - minutesUsed : null,
     percent,
-    exceeded: hasQuota ? minutesUsed > includedMinutes : false,
+    exceeded: hasQuota ? minutesUsed > available : false,
   };
+}
+
+// Kontingent-Übertrag (Vertragsschalter quota_carryover, Vorgabe aus): unverbrauchte Minuten der
+// unmittelbar vorigen Periode kommen dazu — nur eine Periode zurück, keine Kette, höchstens ein
+// volles Kontingent. Nicht bei „einmalig".
+function carryoverMinutes(db, contract, window) {
+  if (!contract.quota_carryover || contract.period === "einmalig" || !window || !isIsoDay(contract.period_start) || window.start <= contract.period_start) return 0;
+  const included = Math.round(Number(contract.hours_included || 0) * 60);
+  if (!(included > 0)) return 0;
+  const prev = periodWindow(contract, addDays(window.start, -1));
+  if (!prev || prev.start === window.start) return 0;
+  return Math.max(0, included - minutesInWindow(db, contract.id, prev));
 }
 
 function contractUsage(db, contract, today = todayIso()) {
   const window = periodWindow(contract, today);
   const minutesUsed = minutesInWindow(db, contract.id, window);
-  return { window, ...usageFromMinutes(contract, minutesUsed) };
+  return { window, ...usageFromMinutes(contract, minutesUsed, carryoverMinutes(db, contract, window)) };
 }
 
 // Ablauf-Zustand als Wort: "abgelaufen", "laeuft_ab" (innerhalb 30 Tagen), "ok" oder null ohne Datum.
@@ -111,4 +126,4 @@ function addDays(isoDay, days) {
   return toIsoDay(new Date(Date.UTC(y, m - 1, d + days)));
 }
 
-module.exports = { KINDS, PERIODS, isIsoDay, addMonths, addDays, todayIso, periodWindow, minutesInWindow, usageFromMinutes, contractUsage, renewalState };
+module.exports = { KINDS, PERIODS, isIsoDay, addMonths, addDays, todayIso, periodWindow, minutesInWindow, usageFromMinutes, carryoverMinutes, contractUsage, renewalState };

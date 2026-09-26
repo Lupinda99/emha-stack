@@ -12,6 +12,7 @@ const { getDb, nextTicketNumber, newPublicToken } = require("./lib/db");
 const { computeDueDates } = require("./lib/sla");
 const { todayIso, addDays } = require("./lib/contracts");
 const recurring = require("./lib/recurring");
+const billing = require("./lib/billing");
 
 const HELP = `Demo-Seed für tickets
 
@@ -118,6 +119,9 @@ const DEMO_AUTOMATIONS = [
 ];
 
 // period_start: erster Tag des laufenden Monats, damit der Kontingentbalken sofort etwas zeigt.
+// Kunde mit dem festgeschriebenen Demo-Abrechnungslauf.
+const DEMO_BILLING_CUSTOMER = "Musterbau GmbH";
+
 function monthStart(today) {
   return today.slice(0, 8) + "01";
 }
@@ -130,7 +134,7 @@ function demoCustomers(today) {
       contactEmail: "it@musterbau.example",
       notes: "Bauunternehmen in Ulm, 25 Arbeitsplätze, ein Server, Baustellen-Tablets.",
       formEnabled: true,
-      contract: { name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 200), hourlyRate: 95, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
+      contract: { name: "Wartung Basis 10 h", kind: "stundenpaket", hoursIncluded: 10, period: "monat", periodStart: monthStart(today), renewsAt: addDays(today, 200), hourlyRate: 95, feeCents: 85000, overageCents: 11000, sla: { response: { kritisch: 1, hoch: 4, normal: 8, niedrig: 24 }, resolve: { kritisch: 8, hoch: 24, normal: 48, niedrig: 120 } } },
     },
     {
       name: "Zahnarztpraxis Dr. Beispiel",
@@ -139,7 +143,7 @@ function demoCustomers(today) {
       notes: "Praxis in Augsburg, Praxissoftware auf Terminalserver, Röntgen-PC.",
       formEnabled: false,
       // MSP-Flatrate: Tätigkeiten laufen standardmäßig als MSP Level 2 (pauschal, zählt aufs Kontingent).
-      contract: { name: "Rundum-sorglos Flatrate", kind: "flatrate", hoursIncluded: null, period: "jahr", periodStart: addDays(today, -100), renewsAt: addDays(today, 20), hourlyRate: null, defaultActivityType: "MSP2", sla: { response: { kritisch: 1, hoch: 2, normal: 4, niedrig: 24 }, resolve: { kritisch: 4, hoch: 8, normal: 24, niedrig: 72 } } },
+      contract: { name: "Rundum-sorglos Flatrate", kind: "flatrate", hoursIncluded: null, period: "jahr", periodStart: addDays(today, -100), renewsAt: addDays(today, 20), hourlyRate: null, feeCents: 1250000, defaultActivityType: "MSP2", sla: { response: { kritisch: 1, hoch: 2, normal: 4, niedrig: 24 }, resolve: { kritisch: 4, hoch: 8, normal: 24, niedrig: 72 } } },
     },
     {
       name: "Kanzlei Muster & Partner",
@@ -285,10 +289,12 @@ function run({ dryRun = false } = {}) {
         const c = def.contract;
         const info = db
           .prepare(
-            `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?)`
+            `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
+               hourly_rate_cents, period_fee_cents, overage_rate_cents)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?, ?, ?, ?)`
           )
-          .run(customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.sla ? JSON.stringify(c.sla.response) : null, c.sla ? JSON.stringify(c.sla.resolve) : null, c.defaultActivityType || null, now);
+          .run(customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.sla ? JSON.stringify(c.sla.response) : null, c.sla ? JSON.stringify(c.sla.resolve) : null, c.defaultActivityType || null, now,
+            c.hourlyRate != null ? Math.round(c.hourlyRate * 100) : null, c.feeCents || null, c.overageCents || null);
         contract = db.prepare("SELECT * FROM contracts WHERE id = ?").get(info.lastInsertRowid);
       }
     }
@@ -391,6 +397,22 @@ function run({ dryRun = false } = {}) {
       .run(rule.name, rule.trigger, JSON.stringify(rule.conditions), JSON.stringify(rule.actions), now);
   }
 
+  // Abrechnungslauf (Tiefe-Audit A3, Paket 1): ein festgeschriebener Demo-Lauf über den laufenden
+  // Monat des Stundenpaket-Kunden (Pauschale + enthaltene Zeiten). Nur, wenn es für ihn noch
+  // keinen Lauf gibt und der Entwurf keine offenen Punkte hat.
+  summary.billingRunsCreated = 0;
+  const billingLink = contractsByCustomer.get(DEMO_BILLING_CUSTOMER);
+  if (billingLink && !db.prepare("SELECT 1 FROM billing_runs WHERE customer_ref = ?").get(billingLink.customerId)) {
+    const draft = billing.computeDraft(db, { customerId: billingLink.customerId, from: monthStart(today), to: today });
+    if (draft && draft.items.length && !draft.blocking) {
+      summary.billingRunsCreated++;
+      if (!dryRun) {
+        const runId = billing.saveDraft(db, draft, { actor: DEMO_USERS[0].username, now });
+        billing.finalize(db, runId, { actor: DEMO_USERS[0].username, now });
+      }
+    }
+  }
+
   return summary;
 }
 
@@ -403,7 +425,8 @@ function printSummary(summary, dryRun) {
   console.log(`  Tags ${verb}: ${summary.tagsCreated} · Vorlagen ${verb}: ${summary.templatesCreated} · Textvorlagen ${verb}: ${summary.textTemplatesCreated}`);
   console.log(`  Wartungspläne ${verb}: ${summary.recurringCreated} (bereits vorhanden: ${summary.recurringExisting})`);
   console.log(`  Automatisierungsregeln ${verb}: ${summary.automationsCreated} (bereits vorhanden: ${summary.automationsExisting})`);
-  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0) {
+  console.log(`  Abrechnungsläufe ${verb}: ${summary.billingRunsCreated || 0}`);
+  if (!dryRun && summary.customersCreated === 0 && summary.contractsCreated === 0 && summary.ticketsCreated === 0 && !summary.billingRunsCreated) {
     console.log("  Bereits vorhanden — nichts zu tun.");
   }
 }

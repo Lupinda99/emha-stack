@@ -25,7 +25,7 @@ const PDFDocument = require("pdfkit");
 const { getDb, nextTicketNumber, attachmentsDir, unassignedCustomerId, deactivateUnassignedCentrally, newPublicToken } = require("./lib/db");
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { rateLimiter } = require("./lib/ratelimit");
-const { computeDueDates, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = require("./lib/sla");
+const { computeDueDates, keepBreaches, ticketSla, DEFAULT_SLA, slaHoursFor, parseHours } = require("./lib/sla");
 const { contractUsage, renewalState, todayIso } = require("./lib/contracts");
 const V = require("./lib/validate");
 const { emailAvailable, notify, ticketLabel, sendReply, replySubject, fromAddress, mailRoute, envSmtpAvailable, startCentralStatusPolling } = require("./lib/mail");
@@ -46,6 +46,12 @@ const knowSearch = require("./lib/know-search");
 const sharesClient = require("./lib/shares-client");
 const knowEntry = require("./lib/know-entry");
 const nachweisPdf = require("./lib/nachweis-pdf");
+const PRICING = require("./lib/pricing");
+const BILLING = require("./lib/billing");
+const { registerBillingRoutes } = require("./lib/billing-routes");
+const { createTemplateClient } = require("./lib/billing-templates");
+// Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
+const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null };
 const MR = require("./lib/monthly-report");
 const monthlyReportPdf = require("./lib/monthly-report-pdf");
 const { buildZip } = require("./lib/simple-zip");
@@ -517,6 +523,8 @@ function createApp() {
     return {
       ...adapter,
       purge(localId) {
+        // Abrechnungsläufe: nur Entwürfe gehen mit, festgeschriebene bleiben als Snapshot (GoBD).
+        BILLING.purgeDraftsOf(db, localId);
         const paths = db
           .prepare("SELECT a.path FROM attachments a JOIN tickets t ON t.id = a.ticket_id WHERE t.customer_id = ?")
           .all(localId)
@@ -677,7 +685,14 @@ function createApp() {
       periodStart: row.period_start,
       renewsAt: row.renews_at,
       renewalState: renewalState(row, today),
-      hourlyRate: row.hourly_rate,
+      hourlyRate: row.hourly_rate_cents != null ? row.hourly_rate_cents / 100 : row.hourly_rate,
+      hourlyRateCents: PRICING.money(row).hourlyRateCents,
+      periodFeeCents: row.period_fee_cents,
+      overageRateCents: row.overage_rate_cents,
+      taxRateBp: row.tax_rate_bp,
+      billingArticle: row.billing_article || null,
+      quotaCarryover: !!row.quota_carryover,
+      slaPauseWaiting: !!row.sla_pause_waiting,
       slaResponseHours: parseHours(row.sla_response_hours),
       slaResolveHours: parseHours(row.sla_resolve_hours),
       active: !!row.active,
@@ -715,6 +730,8 @@ function createApp() {
       travelMode: e.travel_mode || null,
       subject: subject && subject.name ? { kind: e.subject_kind || null, id: subject.id || null, name: subject.name } : null,
       contractId: e.contract_id,
+      // Abgerechnet (festgeschriebener Lauf): gesperrt für Ändern, Löschen, Verschieben.
+      billingRunId: e.billing_run_id || null,
       createdAt: e.created_at,
     };
   }
@@ -809,6 +826,7 @@ function createApp() {
       serialNo: m.serial_no,
       note: m.note,
       usedOn: m.used_on,
+      billingRunId: m.billing_run_id || null,
       createdBy: m.created_by,
       createdByName: m.created_by ? names.get(m.created_by) || m.created_by : null,
       createdAt: m.created_at,
@@ -881,6 +899,8 @@ function createApp() {
       slaResponseDueAt: row.sla_response_due_at,
       slaResolveDueAt: row.sla_resolve_due_at,
       sla: ticketSla(row, now),
+      slaPausedAt: row.sla_paused_at || null,
+      slaPausedMs: row.sla_paused_ms || 0,
       deviceRef: parseJsonObject(row.device_ref_json),
       createdBy: row.created_by,
       createdAt: row.created_at,
@@ -902,8 +922,41 @@ function createApp() {
   // Statuswechsel an einer Stelle: „gelöst" hält resolved_at fest, „geschlossen" zusätzlich
   // closed_at, jeder andere Wechsel räumt beide wieder ab (Wiedereröffnung). Einzeländerung und
   // Massenaktion gehen denselben Weg — sonst driften die beiden Pfade auseinander.
+  // --- SLA-Pause bei „wartet auf Kunde" (Tiefe-Audit A3, Paket 5) ------------------------------------
+  // Nur bei Verträgen mit Schalter sla_pause_waiting (Vorgabe aus). Der Schalter wird beim
+  // PAUSENBEGINN aus dem aktuellen Vertrag gelesen; Umschalten am Vertrag wirkt auf künftige Pausen.
+  // Beim Ende werden die Fristen, die bei Pausenbeginn weder erfüllt noch schon überschritten waren,
+  // um die Pausendauer verschoben und gespeichert; eine schon verletzte Frist bleibt, wie sie war.
+  function startSlaPause(row, actor, now) {
+    if (row.sla_paused_at) return false;
+    const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
+    if (!contract || !contract.sla_pause_waiting) return false;
+    db.prepare("UPDATE tickets SET sla_paused_at = ? WHERE id = ?").run(now, row.id);
+    addEvent(row.id, actor, "sla_pause", { vertrag: contract.name }, now);
+    return true;
+  }
+  function endSlaPause(row, actor, now, grund = null) {
+    const pausedAt = row.sla_paused_at;
+    if (!pausedAt) return 0;
+    const delta = Math.max(0, now - pausedAt);
+    const shift = (due, done) => (due && !done && due > pausedAt ? due + delta : due);
+    const response = shift(row.sla_response_due_at, row.first_response_at || row.resolved_at);
+    const resolve = shift(row.sla_resolve_due_at, row.resolved_at || row.closed_at);
+    db.prepare("UPDATE tickets SET sla_paused_at = NULL, sla_paused_ms = COALESCE(sla_paused_ms, 0) + ?, sla_response_due_at = ?, sla_resolve_due_at = ? WHERE id = ?")
+      .run(delta, response, resolve, row.id);
+    addEvent(row.id, actor, "sla_resume", {
+      dauerMinuten: Math.round(delta / 60000),
+      reaktionBis: response !== row.sla_response_due_at ? response : undefined,
+      loesungBis: resolve !== row.sla_resolve_due_at ? resolve : undefined,
+      grund: grund || undefined,
+    }, now);
+    return delta;
+  }
+
   function setStatus(row, status, actor, now, extra = null) {
     if (status === row.status) return { changed: false, resolvedNow: false };
+    // Pause endet VOR dem Statuswechsel (verschiebt die Fristen), beginnt danach.
+    if (row.status === "wartet_kunde" && row.sla_paused_at) endSlaPause(row, actor, now);
     const sets = ["status = ?"];
     const params = [status];
     let resolvedNow = false;
@@ -920,21 +973,27 @@ function createApp() {
     sets.push("updated_at = ?"); params.push(now, row.id);
     db.prepare(`UPDATE tickets SET ${sets.join(", ")} WHERE id = ?`).run(...params);
     addEvent(row.id, actor, "status", { from: row.status, to: status, ...(extra || {}) }, now);
+    if (status === "wartet_kunde") startSlaPause({ ...row, sla_paused_at: null }, actor, now);
     // `ticket.closed` gilt für den endgültigen Abschluss — „gelöst" ist im Service Desk noch ein
     // offener Zustand (der Melder kann widersprechen, siehe lib/mail-inbound.js).
     if (status === "geschlossen") emitTicketEvent("ticket.closed", { ...row, status }, { actor, now });
     return { changed: true, resolvedNow };
   }
 
-  // Vertrag für ein neues Ticket: explizit gewählt (muss zum Kunden gehören) oder der erste
-  // aktive Vertrag des Kunden, sonst keiner (dann gilt der Standard-SLA).
-  function resolveContract(customerId, contractId) {
+  // Vertrag für ein neues Ticket: explizit gewählt (muss zum Kunden gehören) oder automatisch der
+  // erste GÜLTIGE aktive Vertrag des Kunden, sonst keiner (dann gilt der Standard-SLA). Gültig heißt:
+  // kein Ablaufdatum oder eines ab heute (Tiefe-Audit A3: vorher bekamen neue Tickets SLA und
+  // Kontingent eines abgelaufenen Vertrags). Bei mehreren gewinnt wie bisher der älteste.
+  // Ausdrücklich gewählt bleibt auch ein abgelaufener Vertrag möglich.
+  function resolveContract(customerId, contractId, now = Date.now()) {
     if (contractId) {
       const c = q.contract.get(contractId);
       if (!c || c.customer_id !== customerId) return { error: "Vertrag gehört nicht zu diesem Kunden" };
       return { contract: c };
     }
-    const c = db.prepare("SELECT * FROM contracts WHERE customer_id = ? AND active = 1 ORDER BY id ASC LIMIT 1").get(customerId);
+    const c = db.prepare(
+      "SELECT * FROM contracts WHERE customer_id = ? AND active = 1 AND (renews_at IS NULL OR renews_at = '' OR renews_at >= ?) ORDER BY id ASC LIMIT 1"
+    ).get(customerId, todayIso(now));
     return { contract: c || null };
   }
 
@@ -967,6 +1026,9 @@ function createApp() {
     if (!wasDone) return;
     const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
     const { resolveHours } = slaHoursFor(contract, ticket.priority, slaDefaults());
+    // Bewusst KEIN keepBreaches (Paket 4, festgelegt): nach einer Wiedereröffnung läuft die
+    // Lösungsfrist neu. Eine verfehlte alte Frist geht dabei nicht verloren: der Verlauf hält sie
+    // fest (sla_breached der Wache bzw. sla_reset mit alter Frist).
     const due = now + resolveHours * 60 * 60 * 1000;
     const firstResponse = ticket.first_response_at || ticket.resolved_at || ticket.closed_at || null;
     db.prepare("UPDATE tickets SET sla_resolve_due_at = ?, first_response_at = ? WHERE id = ?").run(due, firstResponse, ticket.id);
@@ -1284,7 +1346,7 @@ function createApp() {
       }
       if (c.priority && c.priority !== ticket.priority) {
         const contract = ticket.contract_id ? q.contract.get(ticket.contract_id) : null;
-        const due = computeDueDates({ createdAt: ticket.created_at, priority: c.priority, contract, defaults: slaDefaults() });
+        const due = keepBreaches(ticket, computeDueDates({ createdAt: ticket.created_at, priority: c.priority, contract, defaults: slaDefaults(), pausedMs: ticket.sla_paused_ms }), now);
         db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
           .run(c.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, ticketId);
         addEvent(ticketId, null, "priority", { from: ticket.priority, to: c.priority, auto: true, regel: result.name }, now);
@@ -1459,7 +1521,7 @@ function createApp() {
     const rows = db
       .prepare(
         `SELECT t.* FROM tickets t
-          WHERE t.status NOT IN ('geloest','geschlossen')
+          WHERE t.status NOT IN ('geloest','geschlossen') AND t.sla_paused_at IS NULL
             AND ${VIS.activeCustomerSql("t.customer_id")}`
       )
       .all();
@@ -1499,6 +1561,8 @@ function createApp() {
   // (Altbestand, Dienst war lange aus), wird nur der Verlaufseintrag geschrieben — eine Mailflut
   // über alte Kamellen hilft niemandem.
   const SLA_BREACH_MAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
+  // Pausierte Tickets bleiben drin: ticketSla() bewertet sie zum Pausenbeginn, gemeldet wird also
+  // nur eine Frist, die schon VOR der Pause gerissen war (sonst bliebe sie bis zum Ende unerwähnt).
   function runSlaBreachWatch(now) {
     const rows = db
       .prepare(
@@ -1911,7 +1975,8 @@ function createApp() {
         .run(t.label, t.billable, t.countsQuota, t.factor, t.roundMinutes, t.color, t.sort, t.active, existing.code);
       // `billable` an der Tätigkeit ist nur ein Abbild der Zeitart — es zieht mit, damit Abfragen,
       // die noch auf die Spalte schauen (Berichte, „gelöst, nicht abgerechnet"), stimmen.
-      if (!!t.billable !== existing.billable) db.prepare("UPDATE time_entries SET billable = ? WHERE activity_type = ?").run(t.billable, existing.code);
+      // Festgeschriebene Zeiten behalten ihr Abbild (Review 2026-09-26): nur offene folgen der Zeitart.
+      if (!!t.billable !== existing.billable) db.prepare("UPDATE time_entries SET billable = ? WHERE activity_type = ? AND billing_run_id IS NULL").run(t.billable, existing.code);
     })();
     res.json(AT.get(db, existing.code));
   }
@@ -2135,7 +2200,7 @@ function createApp() {
   }
 
   app.post("/api/contracts", (req, res) => {
-    if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, hourlyRate: null };
+    if (!authUser(req).can("preise.sehen") && req.body) req.body = { ...req.body, ...NO_PRICES };
     const v = V.validateContract(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
     if (!q.customer.get(v.value.customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
@@ -2145,10 +2210,12 @@ function createApp() {
     if (typeErr) return res.status(400).json({ error: typeErr });
     const info = db
       .prepare(
-        `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO contracts (customer_id, name, kind, hours_included, period, period_start, renews_at, hourly_rate, sla_response_hours, sla_resolve_hours, active, notes, default_activity_type, created_at,
+           hourly_rate_cents, period_fee_cents, overage_rate_cents, tax_rate_bp, billing_article, quota_carryover, sla_pause_waiting)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now());
+      .run(c.customerId, c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, Date.now(),
+        c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting);
     res.status(201).json({ id: info.lastInsertRowid });
   });
 
@@ -2158,22 +2225,45 @@ function createApp() {
     // Ein Client, der das Feld noch nicht kennt, soll die Vorgabe nicht versehentlich löschen.
     const body = { ...req.body, customerId: row.customer_id };
     if (body.defaultActivityType === undefined) body.defaultActivityType = row.default_activity_type;
-    // Ohne „Preise sehen" bleibt der Stundensatz, wie er ist (die Oberfläche kennt ihn nicht).
-    if (!authUser(req).can("preise.sehen")) body.hourlyRate = row.hourly_rate;
+    // Ohne „Preise sehen" bleiben alle Beträge, wie sie sind (die Oberfläche kennt sie nicht).
+    if (!authUser(req).can("preise.sehen")) {
+      const m = PRICING.money(row);
+      Object.assign(body, { hourlyRate: undefined, hourlyRateCents: m.hourlyRateCents, periodFeeCents: m.periodFeeCents, overageRateCents: m.overageRateCents });
+    }
+    // Ein Client, der die neuen Felder noch nicht kennt, soll sie nicht versehentlich leeren.
+    if (body.periodFeeCents === undefined) body.periodFeeCents = row.period_fee_cents;
+    if (body.overageRateCents === undefined) body.overageRateCents = row.overage_rate_cents;
+    if (body.taxRateBp === undefined) body.taxRateBp = row.tax_rate_bp;
+    if (body.billingArticle === undefined) body.billingArticle = row.billing_article;
+    if (body.quotaCarryover === undefined) body.quotaCarryover = !!row.quota_carryover;
+    if (body.slaPauseWaiting === undefined) body.slaPauseWaiting = !!row.sla_pause_waiting;
     const v = V.validateContract(body);
     if (v.error) return res.status(400).json({ error: v.error });
     const c = v.value;
     const typeErr = checkContractActivityType(c.defaultActivityType, row.default_activity_type);
     if (typeErr) return res.status(400).json({ error: typeErr });
+    // Periode und Periodenbeginn bestimmen, welche Pauschale/Mehrstunden zu welcher Periode gehören.
+    // Sind dafür schon Positionen festgeschrieben, würde eine Änderung die Fenster verschieben und
+    // eine zweite Pauschale erzeugen (Review 2026-09-26) — dann gesperrt.
+    if ((c.period !== row.period || c.periodStart !== row.period_start) && BILLING.contractHasBilledPeriods(db, row.id)) {
+      return res.status(409).json({ error: "Periode und Periodenbeginn sind gesperrt: für diesen Vertrag sind schon Pauschalen oder Mehrstunden abgerechnet. Für ein neues Modell einen neuen Vertrag anlegen." });
+    }
     db.prepare(
-      `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ?, default_activity_type = ? WHERE id = ?`
-    ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType, row.id);
+      `UPDATE contracts SET name = ?, kind = ?, hours_included = ?, period = ?, period_start = ?, renews_at = ?, hourly_rate = ?, sla_response_hours = ?, sla_resolve_hours = ?, active = ?, notes = ?, default_activity_type = ?,
+         hourly_rate_cents = ?, period_fee_cents = ?, overage_rate_cents = ?, tax_rate_bp = ?, billing_article = ?, quota_carryover = ?, sla_pause_waiting = ? WHERE id = ?`
+    ).run(c.name, c.kind, c.hoursIncluded, c.period, c.periodStart, c.renewsAt, c.hourlyRate, c.slaResponseHours ? JSON.stringify(c.slaResponseHours) : null, c.slaResolveHours ? JSON.stringify(c.slaResolveHours) : null, c.active, c.notes, c.defaultActivityType,
+      c.hourlyRateCents, c.periodFeeCents, c.overageRateCents, c.taxRateBp, c.billingArticle, c.quotaCarryover, c.slaPauseWaiting, row.id);
     res.json({ ok: true });
   });
 
   app.delete("/api/contracts/:id", (req, res) => {
     const row = q.contract.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    // Abgerechnete Positionen hängen am Vertrag (Kontingent, Nachweis, Lauf): Löschen würde ihre
+    // Vertragszuordnung leeren. Stattdessen archivieren (auf „inaktiv" setzen).
+    if (BILLING.contractHasBilledItems(db, row.id)) {
+      return res.status(409).json({ error: "Dieser Vertrag hat abgerechnete Positionen und lässt sich nicht löschen — bitte stattdessen auf „inaktiv“ setzen (archivieren)." });
+    }
     db.prepare("DELETE FROM contracts WHERE id = ?").run(row.id);
     res.json({ ok: true });
   });
@@ -2259,11 +2349,11 @@ function createApp() {
       const bounds = CONSOLE.dayBounds(nowMs);
       cond("other", "t.due_at IS NOT NULL AND t.due_at BETWEEN ? AND ?", bounds.start, bounds.end);
     }
-    // „Gelöst, aber nicht abgerechnet": tickets kennt keine Rechnungsmarke an der Zeitbuchung
-    // (time_entries hat keine), deshalb gilt laut Auftrag der Ersatz: gelöst und mit abrechenbarer
-    // Zeit daran. Kommt die Marke später, ändert sich nur diese eine Bedingung.
+    // „Gelöst, aber nicht abgerechnet": gelöst und mit abrechenbarer Zeit, die noch in keinem
+    // festgeschriebenen Abrechnungslauf steht (time_entries.billing_run_id, Tiefe-Audit A3 Paket 1).
+    // Nach dem Monatsabschluss wird die Liste damit wirklich leer.
     if (f.unbilled === "1") {
-      cond("other", "t.status = 'geloest' AND EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.billable = 1)");
+      cond("other", "t.status = 'geloest' AND EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = t.id AND te.billable = 1 AND te.billing_run_id IS NULL)");
     }
     // Tickets mit einer Tätigkeit an einem Tag, optional von einem Mitarbeiter — Ziel der Kachel
     // „Heute erfasst" in der Übersicht. `timeAuthor=me` steht für den Angemeldeten.
@@ -2519,26 +2609,84 @@ function createApp() {
     // Kunde/Vertrag geändert → SLA neu aus dem (neuen) Vertrag, Anlagezeit bleibt der Bezug. Sonst
     // bleiben die Fristen, wie sie sind.
     const contractChanged = val.customerId !== row.customer_id || contractId !== row.contract_id;
-    const due = contractChanged
-      ? computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults() })
-      : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at };
-    db.transaction(() => {
+    const u = authUser(req);
+    const moved = db.transaction(() => {
+      // Eine laufende SLA-Pause endet mit dem Vertrags-/Kundenwechsel (Paket 5); gilt die Pause
+      // auch am neuen Vertrag und wartet das Ticket weiter, beginnt sie unten neu.
+      const pausedMs = contractChanged && row.sla_paused_at ? (row.sla_paused_ms || 0) + endSlaPause(row, u.username, now, "Vertragswechsel") : row.sla_paused_ms || 0;
+      const due = contractChanged
+        ? keepBreaches(row, computeDueDates({ createdAt: row.created_at, priority: row.priority, contract, defaults: slaDefaults(), pausedMs }), now)
+        : { slaResponseDueAt: row.sla_response_due_at, slaResolveDueAt: row.sla_resolve_due_at };
       db.prepare(
         `UPDATE tickets SET customer_id = ?, contract_id = ?, title = ?, description = ?, category = ?, reporter_name = ?, reporter_email = ?, due_at = ?,
            sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?`
       ).run(val.customerId, contractId, val.title, val.description, val.category, val.reporterName, val.reporterEmail, val.dueAt, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
-      // Zeiteinträge tragen Kunde und Vertrag denormalisiert (Leistungsnachweis, Kontingent) — sie
-      // folgen dem Ticket, sonst zählte die Zeit beim alten Kunden weiter.
-      if (val.customerId !== row.customer_id || contractId !== row.contract_id) {
-        db.prepare("UPDATE time_entries SET customer_id = ?, contract_id = ? WHERE ticket_id = ?").run(val.customerId, contractId, row.id);
-      }
-      // Materialien tragen nur den Kunden denormalisiert (keinen Vertrag) — folgen genauso.
-      if (val.customerId !== row.customer_id) {
-        db.prepare("UPDATE ticket_materials SET customer_id = ? WHERE ticket_id = ?").run(val.customerId, row.id);
-      }
+      if (contractChanged && row.status === "wartet_kunde") startSlaPause({ ...row, contract_id: contractId, sla_paused_at: null }, u.username, now);
+      // Zeiteinträge und Material tragen Kunde (Zeiten auch den Vertrag) denormalisiert. Sie wurden
+      // früher bei jedem Wechsel ALLE umgeschrieben — auch vergangene Perioden, Kontingent und
+      // Nachweise änderten sich rückwirkend (Tiefe-Audit A3). Jetzt gilt der neue Kunde/Vertrag nur
+      // für NEUE Einträge; bestehende ziehen nur mit, wenn ausdrücklich gewählt (moveEntries), und
+      // auch dann nur die noch nicht abgerechneten.
+      const out = entryMoveOutcome(row.id, { customerId: val.customerId, contractId, customerChanged: val.customerId !== row.customer_id, contractChanged, move: req.body && req.body.moveEntries === true });
+      addTicketChangedEvent(row, { ...val, contractId }, { actor: u.username, now, moved: out });
+      return out;
     })();
-    res.json({ ok: true });
+    res.json({ ok: true, moved });
   });
+
+  // Bestehende Zeiten und Material bei einem Kunden-/Vertragswechsel: nur mit ausdrücklicher Wahl,
+  // nur offene (nicht abgerechnete). Liefert die Zahlen für Verlauf und Antwort. In der Transaktion
+  // des Aufrufers.
+  function entryMoveOutcome(ticketId, { customerId, contractId, customerChanged, contractChanged, move }) {
+    const open = entryOpenSql();
+    const count = (sql) => db.prepare(sql).get(ticketId).n;
+    const pending = {
+      times: customerChanged || contractChanged ? count(`SELECT COUNT(*) AS n FROM time_entries WHERE ticket_id = ?${open}`) : 0,
+      materials: customerChanged ? count(`SELECT COUNT(*) AS n FROM ticket_materials WHERE ticket_id = ?${open}`) : 0,
+    };
+    if (!move) return { times: 0, materials: 0, left: pending };
+    const times = customerChanged || contractChanged
+      ? db.prepare(`UPDATE time_entries SET customer_id = ?, contract_id = ? WHERE ticket_id = ?${open}`).run(customerId, contractId, ticketId).changes
+      : 0;
+    const materials = customerChanged
+      ? db.prepare(`UPDATE ticket_materials SET customer_id = ? WHERE ticket_id = ?${open}`).run(customerId, ticketId).changes
+      : 0;
+    return { times, materials, left: { times: 0, materials: 0 } };
+  }
+  // „Offen" = noch keinem festgeschriebenen Abrechnungslauf zugeordnet (ein Storno gibt frei).
+  function entryOpenSql() {
+    return " AND billing_run_id IS NULL";
+  }
+
+  // Verlaufseintrag für PUT /api/tickets/:id (Tiefe-Audit A3: Änderungen an Kunde, Vertrag, Titel,
+  // Beschreibung, Melder und Fälligkeit waren nicht nachvollziehbar). Die Beschreibung steht nur als
+  // „geändert" drin — ihr Text kann lang sein und steht ohnehin in der Akte.
+  function addTicketChangedEvent(before, after, { actor, now, moved }) {
+    const changes = {};
+    const diff = (key, from, to) => {
+      if ((from ?? null) !== (to ?? null)) changes[key] = { from: from ?? null, to: to ?? null };
+    };
+    if (before.customer_id !== after.customerId) changes.kunde = { from: customerName(before.customer_id), to: customerName(after.customerId) };
+    if ((before.contract_id || null) !== (after.contractId || null)) {
+      const name = (id) => (id ? (q.contract.get(id) || {}).name || `#${id}` : null);
+      changes.vertrag = { from: name(before.contract_id), to: name(after.contractId) };
+    }
+    diff("titel", before.title, after.title);
+    if ((before.description || "") !== (after.description || "")) changes.beschreibung = true;
+    diff("kategorie", before.category || null, after.category || null);
+    diff("melder", before.reporter_name || null, after.reporterName || null);
+    diff("melderMail", before.reporter_email || null, after.reporterEmail || null);
+    diff("faellig", before.due_at || null, after.dueAt || null);
+    if (!Object.keys(changes).length) return;
+    const payload = { felder: changes };
+    if (changes.kunde || changes.vertrag) {
+      payload.zeitenMitgenommen = moved.times;
+      payload.materialMitgenommen = moved.materials;
+      payload.zeitenGeblieben = moved.left.times;
+      payload.materialGeblieben = moved.left.materials;
+    }
+    addEvent(before.id, actor, "ticket_changed", payload, now);
+  }
 
   // Folgen einer Änderung NACH dem Commit, für PATCH und „Schon erledigt" beim Anlegen gleich:
   // Gelöst-Mail an den Melder (nur wenn Versand eingerichtet und Melder-Adresse da — das prüft
@@ -2651,7 +2799,7 @@ function createApp() {
       }
       if (p.priority !== undefined && p.priority !== row.priority) {
         const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
-        const due = computeDueDates({ createdAt: row.created_at, priority: p.priority, contract, defaults: slaDefaults() });
+        const due = keepBreaches(row, computeDueDates({ createdAt: row.created_at, priority: p.priority, contract, defaults: slaDefaults(), pausedMs: row.sla_paused_ms }), now);
         db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?").run(p.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
         addEvent(row.id, u.username, "priority", { from: row.priority, to: p.priority }, now);
         notices.push({ kind: "priority", text: `Priorität geändert auf „${p.priority}“` });
@@ -2871,7 +3019,7 @@ function createApp() {
         }
         if (changes.priority !== undefined && changes.priority !== row.priority) {
           const contract = row.contract_id ? q.contract.get(row.contract_id) : null;
-          const due = computeDueDates({ createdAt: row.created_at, priority: changes.priority, contract, defaults: slaDefaults() });
+          const due = keepBreaches(row, computeDueDates({ createdAt: row.created_at, priority: changes.priority, contract, defaults: slaDefaults(), pausedMs: row.sla_paused_ms }), now);
           db.prepare("UPDATE tickets SET priority = ?, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
             .run(changes.priority, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
           addEvent(row.id, u.username, "priority", { from: row.priority, to: changes.priority, bulk: true }, now);
@@ -2879,15 +3027,20 @@ function createApp() {
           touched = true;
         }
         if (changes.customerId != null && changes.customerId !== row.customer_id) {
-          // Kundenwechsel: wie in PUT /api/tickets/:id fällt der Vertrag weg (er gehört dem alten
-          // Kunden), die SLA-Fristen werden aus dem Standard neu gerechnet, und die Zeiteinträge
-          // ziehen mit — sonst zählte die Zeit weiter beim alten Kunden.
-          const due = computeDueDates({ createdAt: row.created_at, priority: row.priority, contract: null, defaults: slaDefaults() });
+          // Kundenwechsel: der Vertrag fällt weg (er gehört dem alten Kunden), die SLA-Fristen
+          // werden aus dem Standard neu gerechnet. Bestehende Zeiten und Material bleiben beim
+          // bisherigen Kunden, außer moveEntries ist gewählt — dann nur die offenen (wie PUT).
+          // Eine laufende SLA-Pause endet mit dem Vertrag (Paket 5); die Pausendauer bleibt erhalten.
+          const pausedMs = (row.sla_paused_ms || 0) + (row.sla_paused_at ? endSlaPause(row, u.username, now, "Kundenwechsel") : 0);
+          const due = keepBreaches(row, computeDueDates({ createdAt: row.created_at, priority: row.priority, contract: null, defaults: slaDefaults(), pausedMs }), now);
           db.prepare("UPDATE tickets SET customer_id = ?, contract_id = NULL, sla_response_due_at = ?, sla_resolve_due_at = ?, updated_at = ? WHERE id = ?")
             .run(changes.customerId, due.slaResponseDueAt, due.slaResolveDueAt, now, row.id);
-          db.prepare("UPDATE time_entries SET customer_id = ?, contract_id = NULL WHERE ticket_id = ?").run(changes.customerId, row.id);
-          db.prepare("UPDATE ticket_materials SET customer_id = ? WHERE ticket_id = ?").run(changes.customerId, row.id);
-          addEvent(row.id, u.username, "customer", { from: row.customer_id, to: changes.customerId, bulk: true }, now);
+          const out = entryMoveOutcome(row.id, { customerId: changes.customerId, contractId: null, customerChanged: true, contractChanged: true, move: !!changes.moveEntries });
+          addEvent(row.id, u.username, "customer", {
+            from: row.customer_id, to: changes.customerId, bulk: true,
+            von: customerName(row.customer_id), nach: customerName(changes.customerId),
+            zeitenMitgenommen: out.times, materialMitgenommen: out.materials, zeitenGeblieben: out.left.times, materialGeblieben: out.left.materials,
+          }, now);
           touched = true;
         }
         if (changes.addTagId) {
@@ -3050,12 +3203,18 @@ function createApp() {
       const comments = db.prepare(`UPDATE ticket_comments SET ticket_id = ?${otherCustomer ? ", internal = 1" : ""} WHERE ticket_id = ?`).run(target.id, source.id).changes;
       const attachments = db.prepare(`UPDATE attachments SET ticket_id = ?${otherCustomer ? ", public = 0" : ""} WHERE ticket_id = ?`).run(target.id, source.id).changes;
       // Zeiteinträge tragen Kunde und Vertrag denormalisiert; im Ziel gelten dessen Werte.
-      const times = db.prepare("UPDATE time_entries SET ticket_id = ?, customer_id = ?, contract_id = ? WHERE ticket_id = ?")
-        .run(target.id, target.customer_id, target.contract_id, source.id).changes;
+      // Abgerechnete (festgeschriebener Lauf) wandern mit, behalten aber Kunde und Vertrag — ihr
+      // Lauf und ihr Kontingent bleiben unverändert (Tiefe-Audit A3, Paket 1).
+      const times = db.prepare(
+        `UPDATE time_entries SET ticket_id = ?,
+           customer_id = CASE WHEN billing_run_id IS NULL THEN ? ELSE customer_id END,
+           contract_id = CASE WHEN billing_run_id IS NULL THEN ? ELSE contract_id END
+         WHERE ticket_id = ?`
+      ).run(target.id, target.customer_id, target.contract_id, source.id).changes;
       // Geplante Termine gehören zur Arbeit, nicht zur Nummer — sie ziehen ins Ziel mit.
       const appointments = db.prepare("UPDATE ticket_appointments SET ticket_id = ? WHERE ticket_id = ?").run(target.id, source.id).changes;
       // Materialien ebenso (nur Kunde, keinen Vertrag).
-      const materials = db.prepare("UPDATE ticket_materials SET ticket_id = ?, customer_id = ? WHERE ticket_id = ?")
+      const materials = db.prepare("UPDATE ticket_materials SET ticket_id = ?, customer_id = CASE WHEN billing_run_id IS NULL THEN ? ELSE customer_id END WHERE ticket_id = ?")
         .run(target.id, target.customer_id, source.id).changes;
       // Beobachter der Quelle beobachten künftig das Ziel. Der Melder der Quelle kommt dazu,
       // sofern es zu seiner Adresse einen bekannten Benutzer gibt — Beobachter sind Benutzernamen,
@@ -3563,6 +3722,15 @@ function createApp() {
     res.status(201).json({ id, activityType: r.value.activityType });
   });
 
+  // Sperre abgerechneter Zeilen (Zeit oder Material in einem festgeschriebenen Lauf): 409 mit
+  // Laufnummer. Freigeben nur über ein Storno des Laufs.
+  function billedLock(res, row) {
+    if (!row.billing_run_id) return false;
+    const run = db.prepare("SELECT run_no FROM billing_runs WHERE id = ?").get(row.billing_run_id);
+    res.status(409).json({ error: `Bereits abgerechnet (Lauf ${run ? run.run_no : row.billing_run_id}) — ändern nur nach einem Storno des Laufs`, runNo: run ? run.run_no : null });
+    return true;
+  }
+
   // Ändern darf, wer die Tätigkeit erfasst hat, wem sie zugeschrieben ist, oder ein Admin.
   function mayEditActivity(row, u) {
     return u.can("zeiten.fremde-bearbeiten") || row.author === u.username || (row.created_by && row.created_by === u.username);
@@ -3572,6 +3740,7 @@ function createApp() {
   function updateActivity(req, res, row) {
     const u = authUser(req);
     if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie ändern" });
+    if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
@@ -3618,6 +3787,7 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (!mayEditActivity(row, u)) return res.status(403).json({ error: "Nur wer die Tätigkeit erfasst hat oder ein Administrator darf sie löschen" });
+    if (billedLock(res, row)) return undefined;
     if (!VIS.guardCustomer(db, row.customer_id, res)) return undefined;
     const now = Date.now();
     db.transaction(() => {
@@ -3687,6 +3857,7 @@ function createApp() {
     // gespeicherte Preis bleibt dann stehen (Review 2026-09-25).
     if (!u.can("preise.sehen") && req.body) req.body = Object.fromEntries(Object.entries(req.body).filter(([k]) => k !== "unitPriceCents"));
     if (!mayEditMaterial(row, u)) return res.status(403).json({ error: "Nur wer das Material erfasst hat oder ein Administrator darf es ändern" });
+    if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
@@ -3717,6 +3888,7 @@ function createApp() {
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
     const u = authUser(req);
     if (!mayEditMaterial(row, u)) return res.status(403).json({ error: "Nur wer das Material erfasst hat oder ein Administrator darf es löschen" });
+    if (billedLock(res, row)) return undefined;
     const ticket = q.ticket.get(row.ticket_id);
     if (!ticket) return res.status(404).json({ error: "Nicht gefunden" });
     if (!VIS.guardCustomer(db, ticket.customer_id, res)) return undefined;
@@ -3728,6 +3900,20 @@ function createApp() {
       db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
     })();
     res.json({ ok: true });
+  });
+
+  // --- Abrechnungsläufe (lib/billing-routes.js, Tiefe-Audit A3 Paket 1) ------------------------------
+  const billingTemplates = createTemplateClient({ db });
+  app.billingTemplates = billingTemplates;
+  registerBillingRoutes(app, {
+    db, authUser, sendAsAttachment, brandName: BRAND_NAME, branding, drawLogos, templates: billingTemplates,
+    pdfBuffer: async (draw) => {
+      const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: "Abrechnung", Author: BRAND_NAME } });
+      const done = pdfToBuffer(doc);
+      draw(doc);
+      doc.end();
+      return done;
+    },
   });
 
   // --- Verwaltung: Wartungspläne ------------------------------------------------------------------

@@ -9,6 +9,46 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **settings/tickets** Abrechnungslauf als Rechnungs**entwurf** nach lexoffice oder sevDesk
+  übertragen (P2): Laufakte → „Übertragen …“. Feste Ziel-Hosts, Kontakt über die Kundennummer
+  (kein Treffer → Abbruch mit Hinweis, nie stilles Anlegen), doppelte Übertragung über die
+  Laufnummer gesperrt, fehlgeschlagene darf wiederholt werden. Ohne API-Schlüssel Demo-Modus
+  (simuliert, nichts verlässt den Server). „Verbindung testen“ in den Einstellungen. Storno eines
+  übertragenen Laufs löscht einen sevDesk-Entwurf; bei lexoffice kommt der Hinweis, den Beleg dort
+  zu stornieren. Mit echten Zugangsdaten noch nicht gegen die Live-APIs geprüft.
+- **settings/tickets** Exportvorlagen der Abrechnung zentral in den Einstellungen (neuer Reiter
+  „Abrechnung“, nur Admins): DATEV-Buchungsstapel (EXTF 700, CP1252, eine Buchung je Steuersatz,
+  Belegfeld 1 = Laufnummer, Debitor = Kundennummer oder Sammeldebitor, Storno als Gegenbuchung),
+  frei konfigurierbares CSV (Spalten wählen und sortieren, Trennzeichen, Dezimal, Datum, BOM),
+  PDF-Beleg mit Kopf-/Fußtext, lexoffice und sevDesk (API-Schlüssel verschlüsselt über
+  `lib/secrets.js`, nie ausgeliefert, beim Artwechsel verworfen). Positionstext mit Platzhaltern
+  und datensparsamer Variante. Beispieldatei je Vorlage, jede Änderung im Protokoll. Gemeinsamer
+  Baustein `settings/client/billing-formats.js` (byteidentische Kopie in tickets, Drift-Test).
+  tickets holt die Vorlagen über `GET /api/internal/billing/templates` (bestehendes
+  `SETTINGS_INTERNAL_SECRET`, keine neue Variable), merkt sich die letzte Liste für Ausfälle; die
+  beim Festschreiben gewählte Vorlage wird Teil des Snapshots (gleiche Datei bei jedem Export).
+- **tickets** Abrechnungsläufe (Tiefe-Audit A3, Paket 1, Migration 22): neue Seite „Abrechnung“
+  (Mehr-Menü → Abrechnung) mit Monatsübersicht je Kunde und Laufakte. Ablauf Entwurf →
+  Festschreiben (Neuberechnung mit Prüfsumme, 409 bei geänderten Daten, Laufnummer
+  `AB-JJJJ-MM-nnnn`, unveränderlicher Snapshot) → Beleg-PDF → Storno nur mit Grund (Positionen wieder
+  frei, Lauf bleibt sichtbar). Festgeschriebene Zeiten und Materialien sind gesperrt (409 beim
+  Ändern/Löschen, Kunden-/Vertragswechsel und Zusammenführen nehmen sie nicht mit). Nachzügler
+  aus schon abgerechneten Monaten landen im nächsten Lauf. Hinweise als Zeichen + Wort („Preis
+  offen“, „ohne Vertrag“ blockieren das Festschreiben; „Ticket offen“, „Timer läuft“,
+  „Nachzügler“). Festgeschriebene Läufe bleiben als Snapshot erhalten, auch wenn der Kunde
+  endgültig gelöscht wird (GoBD); nur Entwürfe und Rohdaten gehen. Neue Rechte
+  „Abrechnungsläufe“ und „Abrechnungsläufe stornieren“ (Vorgabe aus). „Gelöst, nicht abgerechnet“
+  zählt jetzt wirklich nur nicht abgerechnete Zeit. Demo-Daten: ein festgeschriebener Lauf.
+- **tickets** Vertragsmodell für Geld (Tiefe-Audit A3, Paket 3, Migration 20): Beträge in ganzen
+  Cent (`hourly_rate_cents`, alter Euro-Wert bleibt als Abbild), Pauschale je Periode,
+  Mehrstundensatz, Steuersatz, Artikel und optionaler Kontingent-Übertrag (eine Periode, Vorgabe
+  aus). Eine Rechenstelle `lib/pricing.js` für Leistungsnachweis, Rechnungs-CSV (neue Zeilen
+  `pauschale`/`mehrstunden`), Monatsbericht und Abrechnungslauf. Beträge nur mit „Preise sehen“.
+- **tickets** SLA-Pause bei „Wartet auf Kunde“ als Schalter je Vertrag (Vorgabe aus, Migration 21):
+  die Uhr steht, solange das Ticket auf den Kunden wartet; beim Verlassen werden die offenen,
+  noch nicht überschrittenen Fristen um die Pausendauer verschoben und gespeichert (Verlauf „SLA-Uhr
+  angehalten“/„läuft wieder“). Anzeige „‖ pausiert“, SLA-Wachen und Console-Hinweis „läuft bald
+  ab“ überspringen pausierte Tickets; Prioritäts- und Vertragswechsel behalten die Pausenzeit.
 - **shared/customers** Glocke in der App-Shell (neben der Suche, `Alt+Umschalt+N`): Reiter
   **„Heute"** mit allem, was überfällig, heute oder in den nächsten 48 h fällig ist, quer über alle
   Apps und nach Fälligkeit sortiert (SLA, Fristen/Lizenzen/Garantien, RMM- und Monitoring-Alarme,
@@ -358,6 +398,24 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **tickets/settings** Abrechnung nach Review: unklare Übertragung (Zeitüberschreitung, 5xx) sucht
+  vor einer Wiederholung nach der Laufnummer; Positionen gehen centgenau hinaus; Pauschale
+  doppelt nach geändertem Periodenbeginn ausgeschlossen (Periodenfelder gesperrt, solange
+  Pauschalen/Mehrstunden abgerechnet sind); Mehrstunden-Nachberechnung für Nachzügler; Zeitart-
+  Umschalten ändert keine festgeschriebenen Zeiten; Vertrag mit abgerechneten Positionen nur
+  archivierbar; SLA-Neuberechnung heilt keine eingetretene Verletzung; DATEV lehnt Läufe über die
+  Wirtschaftsjahresgrenze ab.
+- **tickets** Rechnungs-CSV bepreiste Zeit unter Stundenpaket und Flatrate mit dem Stundensatz des
+  Vertrags (Doppelabrechnung); jetzt Betrag 0 „im Vertrag enthalten“, nur Einzelabrechnung
+  bepreist Zeit (Tiefe-Audit A3).
+- **tickets** Kunden- oder Vertragswechsel am Ticket (Bearbeiten und Massenaktion) schrieb alle
+  bestehenden Zeiteinträge um, auch vergangener Perioden. Jetzt gilt der neue Kunde/Vertrag für neue
+  Einträge; bestehende, nicht abgerechnete ziehen nur mit, wenn im Dialog ausdrücklich gewählt
+  (`moveEntries`). Der Verlauf nennt, was mitging und was blieb.
+- **tickets** Neue Tickets bekommen keinen abgelaufenen Vertrag mehr automatisch (Ablaufdatum vor
+  heute); ausdrücklich gewählt bleibt es möglich.
+- **tickets** `PUT /api/tickets/:id` schreibt einen Verlaufseintrag „Ticket bearbeitet“ mit den
+  geänderten Feldern (Kunde, Vertrag, Titel, Beschreibung, Kategorie, Melder, Fälligkeit).
 - **status** Verfügbarkeit/SLA: `compact()` addierte stündlich den ganzen 30-Tage-Rohbestand erneut
   auf die Stundenwerte, und ein SLA-Bericht für einen vergangenen Zeitraum las nur die noch
   vorhandenen Rohzeilen. Jetzt mit Wasserstand (`meta.compacted_until`); Migration 10 repariert die

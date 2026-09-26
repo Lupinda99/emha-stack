@@ -205,19 +205,19 @@ test("Zusammenführen: Materialien wandern zum Ziel und übernehmen dessen Kunde
   assert.ok(t.events.some((e) => e.kind === "merge" && e.payload.richtung === "ziel" && e.payload.materials === 1));
 });
 
-test("PUT /api/tickets/:id (Kundenwechsel) zieht Materialien mit", async () => {
+test("PUT /api/tickets/:id (Kundenwechsel mit moveEntries) zieht Materialien mit", async () => {
   const t = (await call("POST", "/api/tickets", { body: { customerId, title: "Wechselt den Kunden" } })).data.id;
   await call("POST", `/api/tickets/${t}/materials`, { body: { name: "HDMI-Kabel 3m", quantity: 1, unitPriceCents: 1200 } });
   const before = (await call("GET", `/api/tickets/${t}`)).data;
-  await call("PUT", `/api/tickets/${t}`, { body: { customerId: otherCustomerId, title: before.title, description: "" } });
+  await call("PUT", `/api/tickets/${t}`, { body: { customerId: otherCustomerId, title: before.title, description: "", moveEntries: true } });
   const after1 = (await call("GET", `/api/tickets/${t}`)).data;
   assert.equal(after1.materials[0].customerId, otherCustomerId);
 });
 
-test("Bulk-Kundenwechsel zieht Materialien mit", async () => {
+test("Bulk-Kundenwechsel mit moveEntries zieht Materialien mit", async () => {
   const t = (await call("POST", "/api/tickets", { body: { customerId, title: "Bulk-Kundenwechsel" } })).data.id;
   await call("POST", `/api/tickets/${t}/materials`, { body: { name: "Netzwerkdose", quantity: 1 } });
-  const r = await call("POST", "/api/tickets/bulk", { body: { ticketIds: [t], customerId: otherCustomerId } });
+  const r = await call("POST", "/api/tickets/bulk", { body: { ticketIds: [t], customerId: otherCustomerId, moveEntries: true } });
   assert.equal(r.status, 200);
   const after1 = (await call("GET", `/api/tickets/${t}`)).data;
   assert.equal(after1.materials[0].customerId, otherCustomerId);

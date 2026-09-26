@@ -1,0 +1,253 @@
+// Routen der Abrechnungsläufe (#/abrechnung). Logik: lib/billing.js; Rechte: lib/permissions.js
+// („Abrechnungsläufe" für alles, zusätzlich „Stornieren" fürs Storno; Beträge nur mit „Preise sehen").
+//
+//   GET    /api/billing/overview?month=JJJJ-MM      Kunden mit offenen Positionen + Läufe im Monat
+//   GET    /api/billing/runs?month=&customerId=     Läufe (ohne Positionen)
+//   POST   /api/billing/runs                        { customerId, from, to } oder { month, all: true }
+//   GET    /api/billing/runs/:id                    Lauf mit Positionen
+//   POST   /api/billing/runs/:id/refresh            Entwurf neu rechnen
+//   POST   /api/billing/runs/:id/finalize           { sha256 } → festschreiben
+//   POST   /api/billing/runs/:id/push               { templateId } → Rechnungsentwurf (P2)
+//   POST   /api/billing/runs/:id/cancel             { reason } → stornieren
+//   DELETE /api/billing/runs/:id                    nur Entwurf
+//   GET    /api/billing/runs/:id/export?format=pdf  Beleg aus dem Snapshot
+"use strict";
+const B = require("./billing");
+const CT = require("./contracts");
+const VIS = require("./visibility");
+const billingPdf = require("./billing-pdf");
+
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function monthRange(key) {
+  if (!MONTH_RE.test(String(key || ""))) return null;
+  const from = `${key}-01`;
+  return { from, to: CT.addDays(CT.addMonths(from, 1), -1) };
+}
+
+function previousMonthKey(now = Date.now()) {
+  const d = new Date(now);
+  const y = d.getUTCMonth() === 0 ? d.getUTCFullYear() - 1 : d.getUTCFullYear();
+  const m = d.getUTCMonth() === 0 ? 12 : d.getUTCMonth();
+  return `${y}-${String(m).padStart(2, "0")}`;
+}
+
+function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer, brandName, branding, drawLogos, templates = null, onFinalized = null }) {
+  const fail = (res, err) => {
+    if (err instanceof B.BillingError) return res.status(err.status).json({ error: err.message, ...err.extra });
+    throw err;
+  };
+  const getRun = (id) => db.prepare("SELECT * FROM billing_runs WHERE id = ?").get(Number(id) || 0);
+
+  app.get("/api/billing/overview", (req, res) => {
+    const month = req.query.month ? String(req.query.month) : previousMonthKey();
+    const range = monthRange(month);
+    if (!range) return res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein" });
+    const runs = db.prepare("SELECT * FROM billing_runs WHERE period_from <= ? AND period_to >= ? ORDER BY id DESC").all(range.to, range.from).map((r) => B.runRow(db, r));
+    const customers = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")} ORDER BY name COLLATE NOCASE`).all();
+    const rows = [];
+    for (const c of customers) {
+      const draft = B.computeDraft(db, { customerId: c.id, from: range.from, to: range.to });
+      const mine = runs.filter((r) => r.customerId === c.id);
+      if (!draft || (!draft.items.length && !mine.length)) continue;
+      const sum = (kind) => draft.items.filter((i) => i.kind === kind).reduce((s, i) => s + (i.amountCents || 0), 0);
+      rows.push({
+        customerId: c.id, customer: draft.customer,
+        open: {
+          positions: draft.items.length,
+          minutes: draft.totals.minutesBilled,
+          materials: draft.items.filter((i) => i.kind === "material").length,
+          timeCents: sum("zeit"), materialCents: sum("material"), feeCents: sum("pauschale"), overageCents: sum("mehrstunden"),
+          netCents: draft.totals.netCents,
+        },
+        warnings: draft.warnings, blocking: draft.blocking,
+        runs: mine.map((r) => ({ id: r.id, runNo: r.runNo, status: r.status, netCents: r.netCents })),
+      });
+    }
+    // Nachzügler (offene Zeit/Material aus schon abgerechneten Zeiträumen, Mehrstunden-
+    // Nachberechnung) sichtbar machen, damit sie nicht liegen bleiben.
+    const late = rows.filter((r) => r.warnings.some((w) => w.code === "nachzuegler" || w.code === "nachberechnung")).map((r) => r.customer.name);
+    res.json({ month, from: range.from, to: range.to, customers: rows, runs, lateCustomers: late });
+  });
+
+  // Vorlagen für die Auswahl beim Festschreiben und im Export-Menü (ohne Geheimnisse). `stale`:
+  // settings war nicht erreichbar, es gilt die zuletzt bekannte Liste.
+  app.get("/api/billing/templates", async (req, res) => {
+    if (!templates) return res.json({ templates: [], stale: true });
+    const { templates: list, stale } = await templates.list();
+    res.json({
+      stale,
+      templates: list.map((t) => ({ id: t.id, name: t.name, kind: t.kind, kindLabel: t.kindLabel || t.kind, isDefault: !!t.isDefault, capabilities: t.capabilities || {}, hasSecret: !!t.hasSecret })),
+    });
+  });
+
+  app.get("/api/billing/runs", (req, res) => {
+    const where = [];
+    const params = [];
+    if (req.query.month) {
+      const range = monthRange(req.query.month);
+      if (!range) return res.status(400).json({ error: "Monat muss im Format JJJJ-MM sein" });
+      where.push("period_from <= ? AND period_to >= ?");
+      params.push(range.to, range.from);
+    }
+    if (req.query.customerId) { where.push("customer_ref = ?"); params.push(Number(req.query.customerId) || 0); }
+    const rows = db.prepare(`SELECT * FROM billing_runs ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT 500`).all(...params);
+    res.json({ runs: rows.map((r) => B.runRow(db, r)) });
+  });
+
+  // Validierung als eigener, ablehnender Schritt vor dem Schreiben.
+  function validateCreate(body) {
+    const b = body || {};
+    if (b.all === true || b.month) {
+      const range = monthRange(b.month);
+      if (!range) return { error: "Monat muss im Format JJJJ-MM sein" };
+      if (b.all === true) return { value: { all: true, ...range } };
+      const customerId = Number(b.customerId);
+      if (!Number.isInteger(customerId) || customerId <= 0) return { error: "Kunde erforderlich" };
+      return { value: { customerIds: [customerId], ...range } };
+    }
+    const customerId = Number(b.customerId);
+    if (!Number.isInteger(customerId) || customerId <= 0) return { error: "Kunde erforderlich" };
+    if (!CT.isIsoDay(b.from) || !CT.isIsoDay(b.to)) return { error: "Zeitraum from/to als JJJJ-MM-TT angeben" };
+    if (b.to < b.from) return { error: "Ende liegt vor dem Anfang" };
+    if (b.to > CT.addMonths(b.from, 12)) return { error: "Ein Abrechnungslauf umfasst höchstens ein Jahr" };
+    return { value: { customerIds: [customerId], from: b.from, to: b.to } };
+  }
+
+  app.post("/api/billing/runs", (req, res) => {
+    const v = validateCreate(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const { from, to } = v.value;
+    const u = authUser(req);
+    const now = Date.now();
+    let ids = v.value.customerIds;
+    if (v.value.all) ids = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")}`).all().map((r) => r.id);
+    const created = [];
+    for (const customerId of ids) {
+      if (!v.value.all) {
+        if (!db.prepare("SELECT 1 FROM customers WHERE id = ?").get(customerId)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+        if (!VIS.guardCustomer(db, customerId, res)) return undefined;
+      }
+      const draft = B.computeDraft(db, { customerId, from, to });
+      // „Alle mit Aktivität": Kunden ohne offene Positionen bekommen keinen leeren Entwurf.
+      if (!draft || (v.value.all && !draft.items.length)) continue;
+      created.push(B.saveDraft(db, draft, { actor: u.username, now }));
+    }
+    const runs = created.map((id) => B.runRow(db, getRun(id)));
+    res.status(201).json({ runs, run: runs.length === 1 ? B.runRow(db, getRun(created[0]), { withItems: true }) : undefined });
+  });
+
+  app.get("/api/billing/runs/:id", (req, res) => {
+    const run = getRun(req.params.id);
+    if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
+    res.json(B.runRow(db, run, { withItems: true }));
+  });
+
+  app.post("/api/billing/runs/:id/refresh", (req, res) => {
+    const run = getRun(req.params.id);
+    if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
+    if (run.status !== "entwurf") return res.status(409).json({ error: "Nur ein Entwurf lässt sich neu rechnen" });
+    if (!VIS.guardCustomer(db, run.customer_ref, res)) return undefined;
+    const draft = B.computeDraft(db, { customerId: run.customer_ref, from: run.period_from, to: run.period_to });
+    if (!draft) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const id = B.saveDraft(db, draft, { actor: authUser(req).username, now: Date.now() });
+    res.json(B.runRow(db, getRun(id), { withItems: true }));
+  });
+
+  app.post("/api/billing/runs/:id/finalize", async (req, res) => {
+    const run = getRun(req.params.id);
+    if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
+    const body = req.body || {};
+    // Vorlage (ohne Geheimnisse) aus settings. Festschreiben OHNE Vorlage geht immer, auch wenn
+    // settings ausfällt; der Export wählt dann die Vorlage (Standard der Art). Wurde eine Vorlage
+    // ausdrücklich gewählt, muss es sie geben — in der aktuellen Liste oder, bei einem Ausfall, in
+    // der zuletzt bekannten (lib/billing-templates.js). Fehlt sie, gibt es 400 statt stillschweigend
+    // ohne sie festzuschreiben: eine bewusste Wahl darf nicht unbemerkt wegfallen, denn die Vorlage
+    // wird Teil des unveränderlichen Snapshots (Review 2026-09-26, Punkt 8).
+    let template = null;
+    if (templates && body.templateId) {
+      template = await templates.get(String(body.templateId)).catch(() => null);
+      if (!template) return res.status(400).json({ error: "Exportvorlage nicht gefunden — ohne Vorlage festschreiben und beim Export wählen, oder später erneut versuchen" });
+    }
+    try {
+      B.finalize(db, run.id, { sha256: typeof body.sha256 === "string" ? body.sha256 : null, actor: authUser(req).username, now: Date.now(), template });
+    } catch (err) {
+      return fail(res, err);
+    }
+    const out = B.runRow(db, getRun(run.id), { withItems: true });
+    if (onFinalized) onFinalized(out);
+    res.json(out);
+  });
+
+  // P2: festgeschriebenen Lauf als Rechnungsentwurf übertragen (lexoffice/sevDesk über settings).
+  // Doppelt ist ausgeschlossen: hier über den Status, in settings über die Laufnummer.
+  app.post("/api/billing/runs/:id/push", async (req, res) => {
+    const run = getRun(req.params.id);
+    if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
+    if (run.status === "uebertragen") return res.status(409).json({ error: `Bereits übertragen (${run.external_id || "extern"})` });
+    if (run.status !== "festgeschrieben") return res.status(409).json({ error: "Nur ein festgeschriebener Lauf lässt sich übertragen" });
+    const templateId = (req.body || {}).templateId;
+    if (!templateId) return res.status(400).json({ error: "Bitte eine Vorlage (lexoffice oder sevDesk) wählen" });
+    if (!templates || !templates.push) return res.status(503).json({ error: "Übertragen ist nicht eingerichtet" });
+    const u = authUser(req);
+    const r = await templates.push(B.snapshotOf(run), { templateId, actor: u.username });
+    if (r.error) return res.status(r.status || 502).json({ error: r.error });
+    db.prepare("UPDATE billing_runs SET status = 'uebertragen', external_id = ?, external_url = ?, transferred_by = ?, transferred_at = ?, updated_at = ? WHERE id = ? AND status = 'festgeschrieben'")
+      .run(r.externalId, r.externalUrl || null, u.username || null, Date.now(), Date.now(), run.id);
+    res.json({ ...B.runRow(db, getRun(run.id), { withItems: true }), demo: !!r.demo });
+  });
+
+  app.post("/api/billing/runs/:id/cancel", async (req, res) => {
+    const run = getRun(req.params.id);
+    if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
+    let result;
+    try {
+      result = B.cancel(db, run.id, { reason: (req.body || {}).reason, actor: authUser(req).username, now: Date.now() });
+    } catch (err) {
+      return fail(res, err);
+    }
+    let hint = null;
+    if (result.wasTransferred) {
+      const remote = templates && templates.cancelPush ? await templates.cancelPush(run.run_no).catch(() => null) : null;
+      hint = remote && remote.deleted
+        ? "Der Rechnungsentwurf im Buchhaltungssystem wurde gelöscht."
+        : `Bitte den Beleg${result.externalId ? ` ${result.externalId}` : ""} im Buchhaltungssystem stornieren — ein übertragener Beleg wird dort nicht automatisch entfernt.`;
+    }
+    res.json({ ...B.runRow(db, getRun(run.id), { withItems: true }), hint });
+  });
+
+  app.delete("/api/billing/runs/:id", (req, res) => {
+    try {
+      B.deleteDraft(db, Number(req.params.id) || 0);
+    } catch (err) {
+      return fail(res, err);
+    }
+    res.json({ ok: true });
+  });
+
+  app.get("/api/billing/runs/:id/export", async (req, res) => {
+    const run = getRun(req.params.id);
+    if (!run) return res.status(404).json({ error: "Abrechnungslauf nicht gefunden" });
+    const snap = B.snapshotOf(run);
+    if (!snap) return res.status(409).json({ error: "Ein Entwurf wird nicht exportiert — erst festschreiben" });
+    const format = String(req.query.format || "pdf");
+    const u = authUser(req);
+    let file = null;
+    if (format === "pdf") {
+      const logos = branding ? await branding.load(snap.customer.centralId).catch(() => null) : null;
+      const texts = snap.template && snap.template.kind === "pdf" ? snap.template.config || {} : {};
+      const buffer = await pdfBuffer((doc) => billingPdf.render(doc, snap, { brandName, branding: logos, drawLogos, status: run.status, cancelReason: run.cancel_reason, headerText: texts.headerText, footerText: texts.footerText }));
+      file = { name: `${snap.runNo}.pdf`, type: "application/pdf", body: buffer };
+    } else if (templates && templates.render) {
+      const out = await templates.render(snap, { format, templateId: req.query.templateId ? String(req.query.templateId) : null, storno: run.status === "storniert" }).catch((err) => ({ error: err.message }));
+      if (out && out.error) return res.status(out.status || 400).json({ error: out.error });
+      if (out) file = out;
+    }
+    if (!file) return res.status(400).json({ error: "Unbekanntes Format" });
+    db.prepare("UPDATE billing_runs SET exported_at = ?, exported_by = ? WHERE id = ?").run(Date.now(), u.username || null, run.id);
+    sendAsAttachment(res, file.name, file.type);
+    res.send(file.body);
+  });
+}
+
+module.exports = { registerBillingRoutes, monthRange, previousMonthKey };

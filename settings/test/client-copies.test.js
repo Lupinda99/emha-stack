@@ -92,3 +92,27 @@ test("Kopien von stack-perms.js in tickets/doku/customers/know sind byteweise id
     assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/stack-perms.js weicht vom Original ab`);
   }
 });
+
+// Exportformate der Abrechnung (Tiefe-Audit A3 Paket 2): settings prüft Vorlagen damit, tickets
+// rendert daraus die Dateien eines Laufs — gleiche Regel wie stack-mail.
+const FORMATS_APPS = ["tickets"];
+const FORMATS_CANONICAL = path.join(__dirname, "..", "client", "billing-formats.js");
+
+test("client/billing-formats.js exportiert die vereinbarten Namen", () => {
+  const mod = require(FORMATS_CANONICAL);
+  for (const name of ["normalizeConfig", "document", "renderFile", "sampleSnapshot"]) assert.equal(typeof mod[name], "function", name);
+  assert.ok(mod.KINDS.datev_csv && mod.KINDS.lexoffice.push);
+});
+
+test("Kopien von billing-formats.js sind byteweise identisch", (t) => {
+  if (!repoAvailable()) {
+    t.skip("Repo liegt nicht daneben (Image-Kontext)");
+    return;
+  }
+  const bytes = fs.readFileSync(FORMATS_CANONICAL);
+  for (const app of FORMATS_APPS) {
+    const copy = path.join(REPO, app, "lib", "billing-formats.js");
+    assert.ok(fs.existsSync(copy), `${app}/lib/billing-formats.js fehlt — aus settings/client/ kopieren`);
+    assert.ok(bytes.equals(fs.readFileSync(copy)), `${app}/lib/billing-formats.js weicht vom Original ab`);
+  }
+});

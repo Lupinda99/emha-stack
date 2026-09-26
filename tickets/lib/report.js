@@ -8,6 +8,7 @@
 // zählen nicht in die abgerechnete Summe.
 const { contractUsage, renewalState, isIsoDay, todayIso } = require("./contracts");
 const AT = require("./activity-types");
+const PRICING = require("./pricing");
 
 const LOCATION_WORDS = { remote: "remote", vor_ort: "vor Ort" };
 // Reihenfolge ab Werk, wenn ein Bericht ohne Zeitarten-Tabelle gruppiert wird (Tests, Altdaten).
@@ -114,21 +115,30 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
   }));
   const materialsTotalCents = materials.reduce((s, m) => s + (m.totalCents || 0), 0);
 
-  const contracts = db.prepare("SELECT * FROM contracts WHERE customer_id = ? ORDER BY active DESC, id ASC").all(customerId).map((c) => {
+  const contractRows = db.prepare("SELECT * FROM contracts WHERE customer_id = ? ORDER BY active DESC, id ASC").all(customerId);
+  const contracts = contractRows.map((c) => {
     const mine = allEntries.filter((x) => x.contractId === c.id);
     const billableMinutesInRange = mine.filter((x) => x.billable).reduce((s, x) => s + x.minutes, 0);
     const billedMinutesInRange = mine.reduce((s, x) => s + x.billedMinutes, 0);
     const usage = contractUsage(db, c, today);
+    const m = PRICING.money(c);
+    const amountInRangeCents = c.kind === "einzelabrechnung" && m.hourlyRateCents ? PRICING.centsFor(billedMinutesInRange, m.hourlyRateCents) : null;
     return {
       id: c.id, name: c.name, kind: c.kind, period: c.period, active: !!c.active,
-      hoursIncluded: c.hours_included, hourlyRate: c.hourly_rate, renewsAt: c.renews_at, renewalState: renewalState(c, today),
+      hoursIncluded: c.hours_included, hourlyRate: PRICING.euro(m.hourlyRateCents), renewsAt: c.renews_at, renewalState: renewalState(c, today),
+      hourlyRateCents: m.hourlyRateCents, periodFeeCents: m.periodFeeCents, overageRateCents: m.overageRateCents, taxRateBp: m.taxRateBp,
       defaultActivityType: c.default_activity_type || null,
       billableMinutesInRange,
       billedMinutesInRange,
       currentPeriod: usage,
-      amountInRange: c.kind === "einzelabrechnung" && c.hourly_rate ? Math.round((billedMinutesInRange / 60) * c.hourly_rate * 100) / 100 : null,
+      amountInRangeCents,
+      amountInRange: PRICING.euro(amountInRangeCents),
     };
   });
+  // Pauschalen und Mehrstunden gehören zum Kunden, nicht zu einem Ticket — im Nachweis eines
+  // einzelnen Tickets stehen sie deshalb nicht.
+  const fees = ticketId ? [] : contractRows.flatMap((c) => PRICING.feeLines(c, from, to).map((f) => ({ ...f, contractName: c.name, period: c.period })));
+  const overage = ticketId ? [] : contractRows.flatMap((c) => PRICING.overageLines(db, c, from, to).map((o) => ({ ...o, contractName: c.name, period: c.period })));
 
   return {
     customer: { id: customer.id, name: customer.name, contactName: customer.contact_name, contactEmail: customer.contact_email },
@@ -139,6 +149,8 @@ function leistungsnachweis(db, { customerId, from, to, ticketId = null, today = 
     contracts,
     materials,
     materialsTotalCents,
+    fees,
+    overage,
   };
 }
 

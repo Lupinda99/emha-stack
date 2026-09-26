@@ -51,6 +51,7 @@ function materialUnitOptionsHtml(selected) {
 }
 
 function mayEditMaterial(m) {
+  if (m.billingRunId) return false; // festgeschrieben (Abrechnungslauf)
   return can("zeiten.fremde-bearbeiten") || m.createdBy === me.username;
 }
 
@@ -68,7 +69,7 @@ function materialsTableHtml(materials) {
       <td data-label="Bezeichnung" class="act-desc-cell"><span class="act-desc-text">${escapeHtml(m.name)}</span>${m.articleNo ? `<span class="act-meta">Art.-Nr. ${escapeHtml(m.articleNo)}</span>` : ""}${m.note ? `<span class="act-note">${escapeHtml(m.note)}</span>` : ""}</td>
       <td data-label="Seriennr.">${m.serialNo ? escapeHtml(m.serialNo) : '<span class="muted">—</span>'}</td>
       <td data-label="Einzelpreis" class="num">${m.unitPriceCents != null ? fmtEuroCents(m.unitPriceCents) : '<span class="muted">Preis offen</span>'}</td>
-      <td data-label="Summe" class="num">${m.totalCents != null ? `<strong>${fmtEuroCents(m.totalCents)}</strong>` : '<span class="muted">—</span>'}</td>
+      <td data-label="Summe" class="num">${m.totalCents != null ? `<strong>${fmtEuroCents(m.totalCents)}</strong>` : '<span class="muted">—</span>'}${billedRunBadge(m)}</td>
       <td class="no-print act-actions">${mayEditMaterial(m) ? `<div class="more-menu">
         <button type="button" class="btn-icon" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="mm-${m.id}" aria-label="Aktionen für ${escapeHtml(m.name)}">${DOTS_ICON}</button>
         <div class="menu more-menu-list" id="mm-${m.id}" role="menu" hidden>

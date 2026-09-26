@@ -136,6 +136,14 @@ function parseSlaTable(input, label) {
   return { value: Object.keys(out).length ? out : null };
 }
 
+// Geldbetrag in ganzen Cent, leer = null. Obergrenze wie beim Material (1.000.000 €).
+function centsField(v, label) {
+  if (v == null || v === "") return { value: null };
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_UNIT_PRICE_CENTS) return { error: `${label} muss ein Betrag zwischen 0 und 1.000.000 € sein` };
+  return { value: n };
+}
+
 function validateContract(body) {
   const b = body || {};
   const customerId = Number(b.customerId);
@@ -152,11 +160,28 @@ function validateContract(body) {
     if (!Number.isFinite(hoursIncluded) || hoursIncluded < 0 || hoursIncluded > 100000) return { error: "Enthaltene Stunden müssen eine Zahl ab 0 sein" };
   }
   if (b.kind === "stundenpaket" && !(hoursIncluded > 0)) return { error: "Ein Stundenpaket braucht enthaltene Stunden" };
-  let hourlyRate = null;
-  if (b.hourlyRate != null && b.hourlyRate !== "") {
-    hourlyRate = Number(b.hourlyRate);
-    if (!Number.isFinite(hourlyRate) || hourlyRate < 0 || hourlyRate > 100000) return { error: "Stundensatz muss eine Zahl ab 0 sein" };
+  // Geld in ganzen Cent (Paket 3). Der Stundensatz kommt als hourlyRateCents oder — ältere
+  // Oberflächen, Assistent — als Euro-Zahl hourlyRate.
+  let hourlyRateCents = null;
+  if (b.hourlyRateCents != null && b.hourlyRateCents !== "") {
+    const c = centsField(b.hourlyRateCents, "Stundensatz");
+    if (c.error) return c;
+    hourlyRateCents = c.value;
+  } else if (b.hourlyRate != null && b.hourlyRate !== "") {
+    const euro = Number(b.hourlyRate);
+    if (!Number.isFinite(euro) || euro < 0 || euro > 100000) return { error: "Stundensatz muss eine Zahl ab 0 sein" };
+    hourlyRateCents = Math.round(euro * 100);
   }
+  const fee = centsField(b.periodFeeCents, "Pauschale");
+  if (fee.error) return fee;
+  const overage = centsField(b.overageRateCents, "Mehrstundensatz");
+  if (overage.error) return overage;
+  let taxRateBp = 1900;
+  if (b.taxRateBp != null && b.taxRateBp !== "") {
+    taxRateBp = Number(b.taxRateBp);
+    if (!Number.isInteger(taxRateBp) || taxRateBp < 0 || taxRateBp > 10000) return { error: "Steuersatz muss zwischen 0 und 100 % liegen" };
+  }
+  if (tooLong(b.billingArticle, 60)) return { error: "Artikel darf höchstens 60 Zeichen haben" };
   const resp = parseSlaTable(b.slaResponseHours, "Reaktionszeit");
   if (resp.error) return { error: resp.error };
   const resolve = parseSlaTable(b.slaResolveHours, "Lösungszeit");
@@ -179,7 +204,16 @@ function validateContract(body) {
       periodStart: b.periodStart,
       renewsAt: b.renewsAt ? b.renewsAt : null,
       hoursIncluded,
-      hourlyRate,
+      hourlyRateCents,
+      // Abbild in Euro für die alte Spalte hourly_rate (Leser von vor Paket 3, Rückschritt).
+      hourlyRate: hourlyRateCents == null ? null : hourlyRateCents / 100,
+      periodFeeCents: fee.value,
+      overageRateCents: overage.value,
+      taxRateBp,
+      billingArticle: optLine(b.billingArticle, 60),
+      quotaCarryover: truthy(b.quotaCarryover) ? 1 : 0,
+      // SLA-Pause bei „wartet auf Kunde" (Paket 5), Vorgabe aus.
+      slaPauseWaiting: truthy(b.slaPauseWaiting) ? 1 : 0,
       slaResponseHours: resp.value,
       slaResolveHours: resolve.value,
       active: b.active === false || b.active === 0 ? 0 : 1,
@@ -668,6 +702,8 @@ function validateBulk(body) {
     const customerId = posInt(b.customerId);
     if (customerId == null) return { error: "Ungültiger Kunde" };
     changes.customerId = customerId;
+    // Bestehende, nicht abgerechnete Zeiten/Material ziehen nur mit, wenn ausdrücklich gewählt.
+    if (b.moveEntries === true) changes.moveEntries = true;
   }
   for (const key of ["addTagId", "removeTagId"]) {
     if (!given(b[key])) continue;

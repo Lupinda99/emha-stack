@@ -668,6 +668,117 @@ const MIGRATIONS = [
       db.exec("ALTER TABLE tickets ADD COLUMN portal_hidden INTEGER NOT NULL DEFAULT 0;");
     },
   },
+  // Tiefe-Audit A3, Paket 3 (Vertragsmodell für Geld): Beträge in ganzen Cent statt Euro-REAL,
+  // Pauschale je Periode, eigener Mehrstundensatz, Steuersatz (Basispunkte, 1900 = 19 %), Artikel
+  // für den Buchhaltungsexport und der Kontingent-Übertrag (Vorgabe aus). Rein additiv:
+  // hourly_rate bleibt als Abbild stehen (alte Leser, Rückschritt), hourly_rate_cents wird aus ihm
+  // übernommen.
+  {
+    version: 20,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contracts ADD COLUMN hourly_rate_cents INTEGER;
+        ALTER TABLE contracts ADD COLUMN period_fee_cents INTEGER;
+        ALTER TABLE contracts ADD COLUMN overage_rate_cents INTEGER;
+        ALTER TABLE contracts ADD COLUMN tax_rate_bp INTEGER NOT NULL DEFAULT 1900;
+        ALTER TABLE contracts ADD COLUMN billing_article TEXT;
+        ALTER TABLE contracts ADD COLUMN quota_carryover INTEGER NOT NULL DEFAULT 0;
+        UPDATE contracts SET hourly_rate_cents = CAST(ROUND(hourly_rate * 100) AS INTEGER) WHERE hourly_rate IS NOT NULL;
+      `);
+    },
+  },
+  // Tiefe-Audit A3, Paket 5: SLA-Pause bei „wartet auf Kunde" als Schalter je Vertrag (Vorgabe aus
+  // — bestehende Verträge verhalten sich unverändert). tickets.sla_paused_at = Beginn der laufenden
+  // Pause, sla_paused_ms = Summe der abgeschlossenen Pausen (für Neuberechnungen der Fristen).
+  {
+    version: 21,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contracts ADD COLUMN sla_pause_waiting INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE tickets ADD COLUMN sla_paused_at INTEGER;
+        ALTER TABLE tickets ADD COLUMN sla_paused_ms INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
+  // Tiefe-Audit A3, Paket 1: Abrechnungsläufe. Ein Lauf ist erst Entwurf (nichts markiert), dann
+  // festgeschrieben (Laufnummer, Prüfsumme, unveränderlicher Snapshot, Quellen tragen
+  // billing_run_id und sind gesperrt), optional übertragen, und nur mit Grund stornierbar (Quellen
+  // wieder frei, der Lauf bleibt als „storniert" sichtbar).
+  // GoBD (Nutzerentscheidung 2026-09-26): festgeschriebene Läufe bleiben als Snapshot erhalten, auch
+  // wenn der Kunde später endgültig gelöscht wird — deshalb heißt die Kundenspalte bewusst
+  // customer_ref (kein Fremdschlüssel, NICHT in VIS.CUSTOMER_REFS) und der Kunde steht zusätzlich
+  // im Snapshot (customer_json). Nur Rohdaten (Zeiten, Material) verschwinden beim Purge; die
+  // Positionen des Laufs haben deshalb auch keinen Fremdschlüssel auf ihre Quelle.
+  {
+    version: 22,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS billing_runs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_no TEXT UNIQUE,
+          customer_ref INTEGER,
+          customer_json TEXT NOT NULL,
+          period_from TEXT NOT NULL,
+          period_to TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'entwurf',
+          template_id TEXT,
+          template_json TEXT,
+          net_cents INTEGER NOT NULL DEFAULT 0,
+          minutes_billed INTEGER NOT NULL DEFAULT 0,
+          taxes_json TEXT NOT NULL DEFAULT '[]',
+          warnings_json TEXT NOT NULL DEFAULT '[]',
+          content_sha256 TEXT,
+          snapshot_json TEXT,
+          external_id TEXT,
+          external_url TEXT,
+          transferred_by TEXT,
+          transferred_at INTEGER,
+          exported_by TEXT,
+          exported_at INTEGER,
+          created_by TEXT,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          finalized_by TEXT,
+          finalized_at INTEGER,
+          cancelled_by TEXT,
+          cancelled_at INTEGER,
+          cancel_reason TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_billing_runs_customer ON billing_runs(customer_ref, period_from);
+        CREATE INDEX IF NOT EXISTS idx_billing_runs_status ON billing_runs(status, period_to);
+        CREATE TABLE IF NOT EXISTS billing_run_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id INTEGER NOT NULL REFERENCES billing_runs(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          source_table TEXT,
+          source_id INTEGER,
+          source_key TEXT,
+          ticket_id INTEGER,
+          ticket_number INTEGER,
+          contract_id INTEGER,
+          contract_name TEXT,
+          day TEXT,
+          text TEXT NOT NULL,
+          detail_json TEXT NOT NULL DEFAULT '{}',
+          minutes INTEGER,
+          qty_milli INTEGER NOT NULL,
+          unit TEXT NOT NULL,
+          unit_price_cents INTEGER,
+          amount_cents INTEGER,
+          tax_rate_bp INTEGER NOT NULL DEFAULT 1900,
+          article_ref TEXT,
+          mode TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_billing_items_run ON billing_run_items(run_id, position);
+        CREATE INDEX IF NOT EXISTS idx_billing_items_key ON billing_run_items(source_key);
+        ALTER TABLE time_entries ADD COLUMN billing_run_id INTEGER;
+        ALTER TABLE ticket_materials ADD COLUMN billing_run_id INTEGER;
+        CREATE INDEX IF NOT EXISTS idx_time_billing_run ON time_entries(billing_run_id);
+        CREATE INDEX IF NOT EXISTS idx_materials_billing_run ON ticket_materials(billing_run_id);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

@@ -10,6 +10,7 @@
 // Geschrieben wird immer in ein vom Aufrufer erzeugtes PDFDocument ({ bufferPages: true }) — so
 // kann der Test das Dokument in einen Puffer laufen lassen, ohne eine Datei anzufassen.
 const { groupByActivity, csvCell, kmCell, addKm, qtyText } = require("./report");
+const PRICING = require("./pricing");
 
 const MARGIN = 45;
 const FONT = "Helvetica";
@@ -251,6 +252,14 @@ function render(doc, report, { brandName = "", branding = null, drawLogos = null
       const parts = [`${c.billedMinutesInRange != null ? c.billedMinutesInRange : c.billableMinutesInRange} Minuten abgerechnet im Zeitraum`];
       if (c.hourlyRate) parts.push(`Stundensatz ${fmtEuro(c.hourlyRate)}`);
       if (c.amountInRange != null) parts.push(`Betrag ${fmtEuro(c.amountInRange)}`);
+      const feeCents = (report.fees || []).filter((f) => f.contractId === c.id).reduce((s, f) => s + f.amountCents, 0);
+      if (feeCents) parts.push(`Pauschale ${fmtEuro(feeCents / 100)}`);
+      const over = (report.overage || []).filter((o) => o.contractId === c.id);
+      const overMinutes = over.reduce((s, o) => s + o.overMinutes, 0);
+      if (overMinutes) {
+        const overCents = over.reduce((s, o) => s + (o.amountCents || 0), 0);
+        parts.push(`Mehrstunden ${fmtHours(overMinutes)} h${overCents ? ` = ${fmtEuro(overCents / 100)}` : " (Satz offen)"}`);
+      }
       if (!c.active) parts.push("inaktiv");
       doc.font(FONT).fontSize(9).fillColor(MUTED).text(winAnsi(parts.join(" - ")), MARGIN + 170, y, { width: 330 });
       doc.y = Math.max(doc.y, y + 13);
@@ -301,26 +310,21 @@ function optNum(value, digits) {
   return value == null ? "" : num(value, digits);
 }
 
-// Betrag einer Position: nicht abrechenbar ist ausdrücklich 0 und nicht „nichts"; abrechenbar
-// ohne Stundensatz am Vertrag bleibt offen (null), damit der Rechnungssteller es selbst einsetzt.
-function positionAmount(hours, hourlyRate, billable) {
-  if (!billable) return 0;
-  if (!hourlyRate) return null;
-  return Math.round(hours * hourlyRate * 100) / 100;
-}
-
+// Preis einer Position über lib/pricing.js (dieselbe Regel wie Abrechnungslauf und Monatsbericht):
+// nicht abrechenbar ist ausdrücklich 0 und nicht „nichts"; Stundenpaket und Flatrate sind „im
+// Vertrag enthalten" (0 — sonst Doppelabrechnung, Tiefe-Audit A3); abrechenbar ohne Stundensatz
+// bleibt offen (null), damit der Rechnungssteller es selbst einsetzt. Gerechnet wird in Cent.
 function invoicePositions(report) {
   const contractsById = new Map((report.contracts || []).map((c) => [c.id, c]));
   const groups = [];
   for (const g of report.activityTypes || groupByActivity(report)) {
-    const group = { code: g.code, label: g.label, billable: g.billable, positions: [], minutes: 0, billedMinutes: 0, amount: 0, km: 0 };
+    const group = { code: g.code, label: g.label, billable: g.billable, positions: [], minutes: 0, billedMinutes: 0, amount: 0, amountCents: 0, km: 0 };
     const rates = new Set();
     for (const entry of g.entries) {
       const contract = entry.contractId != null ? contractsById.get(entry.contractId) : null;
-      const rate = contract && contract.hourlyRate ? contract.hourlyRate : null;
       const billed = g.billable ? entry.billedMinutes : 0;
+      const price = PRICING.timeAmount(contract, billed, g.billable);
       const hours = billed / 60;
-      const amount = positionAmount(hours, rate, g.billable);
       group.positions.push({
         activityType: g.code,
         contractId: contract ? contract.id : null,
@@ -333,28 +337,38 @@ function invoicePositions(report) {
         minutes: entry.minutes,
         billedMinutes: billed,
         hours: Math.round(hours * 100) / 100,
-        hourlyRate: g.billable ? rate : null,
-        amount,
+        rateCents: price.rateCents,
+        hourlyRate: PRICING.euro(price.rateCents),
+        amountCents: price.amountCents,
+        amount: PRICING.euro(price.amountCents),
         billable: g.billable,
+        included: price.mode === "enthalten",
         km: entry.km != null ? entry.km : null,
       });
-      if (g.billable && rate) rates.add(rate);
+      if (price.rateCents) rates.add(price.rateCents);
       group.minutes += entry.minutes;
       group.billedMinutes += billed;
       group.km = addKm(group.km, entry.km);
-      if (amount) group.amount = Math.round((group.amount + amount) * 100) / 100;
+      if (price.amountCents) group.amountCents += price.amountCents;
     }
+    group.amount = group.amountCents / 100;
     // Einheitlicher Satz der Gruppe, wenn alle Positionen denselben haben — sonst leer.
-    group.hourlyRate = rates.size === 1 ? [...rates][0] : null;
+    const rateCents = rates.size === 1 ? [...rates][0] : null;
+    group.rateCents = rateCents;
+    group.hourlyRate = PRICING.euro(rateCents);
     groups.push(group);
   }
   return groups;
 }
 
+function euroCell(cents) {
+  return cents == null ? "" : num(cents / 100, 2);
+}
+
 function invoiceCsv(report) {
   const lines = [INVOICE_HEADER.join(";")];
   const addLine = (values) => lines.push(values.map(csvCell).join(";"));
-  let grandTotal = 0;
+  let grandCents = 0;
   let billedTotal = 0;
   let kmTotal = 0;
   for (const group of invoicePositions(report)) {
@@ -364,14 +378,14 @@ function invoiceCsv(report) {
         p.contractName,
         `T-${p.ticketNumber}`,
         fmtDay(p.workedOn),
-        p.description + (p.billable ? "" : " (ohne Berechnung)"),
+        p.description + (!p.billable ? " (ohne Berechnung)" : p.included ? " (im Vertrag enthalten)" : ""),
         p.subjectName,
         LOCATION_WORDS[p.location] || p.location,
         p.minutes,
         p.billedMinutes,
         num(p.hours, 2),
-        optNum(p.hourlyRate, 2),
-        optNum(p.amount, 2),
+        euroCell(p.rateCents),
+        euroCell(p.amountCents),
         kmCell(p.km),
         "taetigkeit",
       ]);
@@ -387,23 +401,36 @@ function invoiceCsv(report) {
       group.minutes,
       group.billedMinutes,
       num(group.billedMinutes / 60, 2),
-      optNum(group.hourlyRate, 2),
-      num(group.amount, 2),
+      euroCell(group.rateCents),
+      num(group.amountCents / 100, 2),
       kmCell(group.km),
       "taetigkeit",
     ]);
-    grandTotal = Math.round((grandTotal + group.amount) * 100) / 100;
+    grandCents += group.amountCents;
     billedTotal += group.billedMinutes;
     kmTotal = addKm(kmTotal, group.km);
+  }
+
+  // Vertragspositionen (Paket 3): Pauschale je Periode und Mehrstunden über dem Kontingent. Nur im
+  // Nachweis eines Kunden, nicht eines einzelnen Tickets (lib/report.js).
+  for (const f of report.fees || []) {
+    addLine(["PAUSCHALE", f.contractName, "", fmtDay(f.window.start), `Pauschale ${periodText(f.window)}`, "", "", "", "", "", euroCell(f.amountCents), euroCell(f.amountCents), "", "pauschale"]);
+    grandCents += f.amountCents;
+  }
+  for (const o of report.overage || []) {
+    addLine([
+      "MEHRSTUNDEN", o.contractName, "", fmtDay(o.window.start), `Mehrstunden über dem Kontingent ${periodText(o.window)}`, "", "",
+      o.overMinutes, o.overMinutes, num(o.overMinutes / 60, 2), euroCell(o.rateCents), euroCell(o.amountCents), "", "mehrstunden",
+    ]);
+    if (o.amountCents) grandCents += o.amountCents;
   }
 
   // Materialien: eigene Zeilen, Kennzeichnung über die Typ-Spalte. Fließen mit in „Gesamt" ein —
   // eine Rechnung soll die tatsächliche Summe zeigen, nicht nur die abgerechnete Zeit.
   const materials = report.materials || [];
-  let materialTotal = 0;
+  let materialCents = 0;
   for (const m of materials) {
-    const amount = m.totalCents != null ? m.totalCents / 100 : null;
-    if (amount != null) materialTotal = Math.round((materialTotal + amount) * 100) / 100;
+    if (m.totalCents != null) materialCents += m.totalCents;
     addLine([
       "MATERIAL",
       "",
@@ -415,19 +442,25 @@ function invoiceCsv(report) {
       "",
       "",
       "",
-      optNum(m.unitPriceCents != null ? m.unitPriceCents / 100 : null, 2),
-      optNum(amount, 2),
+      euroCell(m.unitPriceCents),
+      euroCell(m.totalCents),
       "",
       "material",
     ]);
   }
   if (materials.length) {
-    addLine(["MATERIAL", "Sammelzeile", "", "", `Material: ${materials.length} Position(en)`, "", "", "", "", "", "", num(materialTotal, 2), "", "material"]);
-    grandTotal = Math.round((grandTotal + materialTotal) * 100) / 100;
+    addLine(["MATERIAL", "Sammelzeile", "", "", `Material: ${materials.length} Position(en)`, "", "", "", "", "", "", num(materialCents / 100, 2), "", "material"]);
+    grandCents += materialCents;
   }
 
-  addLine(["Gesamt", "", "", "", "", "", "", report.totals.minutes, billedTotal, num(billedTotal / 60, 2), "", num(grandTotal, 2), kmCell(kmTotal), ""]);
+  addLine(["Gesamt", "", "", "", "", "", "", report.totals.minutes, billedTotal, num(billedTotal / 60, 2), "", num(grandCents / 100, 2), kmCell(kmTotal), ""]);
   return "﻿" + lines.join("\r\n") + "\r\n";
+}
+
+// „01.03.2026–31.03.2026" für ein Periodenfenster (Ende exklusiv), „ab 01.03.2026" ohne Ende.
+function periodText(window) {
+  if (!window.end) return `ab ${fmtDay(window.start)}`;
+  return `${fmtDay(window.start)}–${fmtDay(PRICING.lastDay(window))}`;
 }
 
 module.exports = {
