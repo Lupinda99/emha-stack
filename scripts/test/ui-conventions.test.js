@@ -147,6 +147,18 @@ test("tokens.css Abschnitt 7c (Handy) enthält nur Regeln unter @media (max-widt
   assert.equal(rest.trim(), "", "Regeln außerhalb von @media (max-width: 640px) in Abschnitt 7c:\n" + rest.trim().slice(0, 300));
 });
 
+// Live-Befund 2026-09-26 (doku „Windows Update", 320/390 px): ein Knopf mit langer Beschriftung in
+// einer .toolbar ließ die Seite waagerecht scrollen (.btn ist nowrap). Zentral gelöst im Handy-
+// Abschnitt — diese Probe hält die Regel dort fest.
+test("tokens.css Handy-Abschnitt: Knöpfe in .toolbar/.cluster/.actions brechen um statt überzulaufen", () => {
+  const css = fs.readFileSync(path.join(ROOT, "shared/tokens.css"), "utf8");
+  const section = css.slice(css.indexOf("7c  HANDY"), css.indexOf("8  BEWEGUNG UND DRUCK"));
+  const rule = /:where\(\.toolbar, \.cluster, \.actions\) > \.btn \{([^}]*)\}/.exec(section);
+  assert.ok(rule, "Regel für Knöpfe in Leisten im Abschnitt 7c erwartet");
+  assert.match(rule[1], /white-space:\s*normal/);
+  assert.match(rule[1], /max-width:\s*100%/);
+});
+
 test("shared/mobile.js greift nur unter der Handy-Grenze (640px)", () => {
   const js = fs.readFileSync(path.join(ROOT, "shared/mobile.js"), "utf8");
   assert.match(js, /matchMedia\("\(max-width: 640px\)"\)/);
