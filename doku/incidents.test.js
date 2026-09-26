@@ -204,7 +204,18 @@ test("Totmannschalter im Skript: nach dem Selbsttest, geplante Aufgabe als SYSTE
   assert.ok(Buffer.from(wbody, "utf16le").toString("base64").length < 30000);
   // Rücknahme-Skript: entfernt die Aufgabe, nutzt den geschützten Ordner, Altbestand nur eingeschränkt,
   // meldet eine Rücknahme durch den Totmannschalter.
-  assert.match(u, /Unregister-ScheduledTask -TaskName \$DeadmanTask/);
+  assert.match(u, /Get-ScheduledTask -TaskName \$DeadmanTask -ErrorAction SilentlyContinue \| Unregister-ScheduledTask/);
+  // Review: eigener Aufgabenordner, vorher entfernen, danach Konto/Rechtestufe/Aktion prüfen.
+  assert.match(s, /\$DeadmanTaskPath = '\\emha\\'/);
+  assert.match(s, /-TaskPath \$DeadmanTaskPath/);
+  assert.ok(s.indexOf("Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop") < s.indexOf("Register-ScheduledTask -TaskName"), "erst entfernen, dann anlegen");
+  assert.match(s, /\(Get-Sid \$t\.Principal\.UserId\) -ne 'S-1-5-18'/);
+  assert.match(s, /RunLevel -ne 'Highest'/);
+  assert.match(s, /Arguments -ne \$arguments/);
+  assert.match(s, /throw "Aufgabe verworfen: \$why"/);
+  assert.match(s, /OHNE Totmannschalter/);
+  assert.match(w, /if \(\$sinceCount -lt \$MinCountMinutes \* 60000\) \{ & \$save; exit 0 \}/, "Mindestabstand 10 min zwischen gezählten Fehlschlägen");
+  assert.match(w, /\$MinCountMinutes = 10/);
   assert.match(u, /Read-ValidState \$LegacyDir \$false/);
   assert.match(u, /profilesOk = if \(\$Trusted\)/, "aus dem alten Ordner keine Firewall-Profile abschalten");
   assert.match(u, /der Totmannschalter hat die Isolierung am/);

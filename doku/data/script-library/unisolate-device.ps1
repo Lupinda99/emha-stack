@@ -101,7 +101,7 @@ try {
 
     if ($rules.Count -eq 0 -and -not $hasHostsBlock -and -not $state) {
         if ($Apply -and $deadmanTaskFound) {
-            Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue
+            Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
             $lines.Add('  Totmannschalter entfernt')
         }
         if ($released) {
@@ -125,7 +125,7 @@ try {
 
     $rules | Remove-NetFirewallRule
     # Totmannschalter zuerst: er soll nicht mitten in der Ruecknahme dazwischenfunken.
-    if ($deadmanTaskFound) { Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue; $lines.Add('  Totmannschalter entfernt') }
+    if ($deadmanTaskFound) { Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue; $lines.Add('  Totmannschalter entfernt') }
     if ($secure) { Remove-Item -LiteralPath (Join-Path $StateDir 'watch.json') -Force -ErrorAction SilentlyContinue }
     # Reste von isolate-device v2 (Waechter als Datei) - nur Dateien, nie rekursiv.
     foreach ($old in @('deadman.ps1', 'last-contact.txt')) { Remove-Item -LiteralPath (Join-Path $LegacyDir $old) -Force -ErrorAction SilentlyContinue }

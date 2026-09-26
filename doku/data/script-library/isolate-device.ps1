@@ -87,9 +87,9 @@ $ProgressPreference = 'SilentlyContinue'
 $Dir = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\emha\isolation'
 $Task = 'emha-Isolierung-Totmann'
 $Trusted = @('S-1-5-18', 'S-1-5-32-544')
-$Every = 15; $Settle = 15; $GapMinutes = 40
+$Every = 15; $Settle = 15; $GapMinutes = 40; $MinCountMinutes = 10
 function Write-Log([string]$M) { try { Add-Content -LiteralPath (Join-Path $Dir 'deadman.log') -Value ('{0} {1}' -f (Get-Date).ToString('o'), $M) -Encoding UTF8 } catch { } }
-function Stop-Task { Unregister-ScheduledTask -TaskName $Task -Confirm:$false -ErrorAction SilentlyContinue }
+function Stop-Task { Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue }
 function Get-Sid($Name) { try { return ([System.Security.Principal.NTAccount]$Name).Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return [string]$Name } }
 function Test-SecureDir([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
@@ -121,8 +121,8 @@ try {
     if ($tick -lt $Settle * 60000) { exit 0 }
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('yyyyMMddHHmm')
     $wf = Join-Path $Dir 'watch.json'
-    $w = @{ fails = 0; lastTick = -1; boot = '' }
-    if (Test-Path -LiteralPath $wf) { try { $j = Get-Content -LiteralPath $wf -Raw | ConvertFrom-Json; $w = @{ fails = [int]$j.fails; lastTick = [int64]$j.lastTick; boot = [string]$j.boot } } catch { } }
+    $w = @{ fails = 0; lastTick = -1; lastCount = -1; boot = '' }
+    if (Test-Path -LiteralPath $wf) { try { $j = Get-Content -LiteralPath $wf -Raw | ConvertFrom-Json; $w = @{ fails = [int]$j.fails; lastTick = [int64]$j.lastTick; lastCount = [int64]$j.lastCount; boot = [string]$j.boot } } catch { } }
     $delta = if ($w.lastTick -lt 0) { [int64]::MaxValue } else { ($tick - $w.lastTick + 4294967296) % 4294967296 }
     $gap = ($w.boot -ne $boot) -or ($delta -gt $GapMinutes * 60000)
     $w.lastTick = $tick; $w.boot = $boot
@@ -130,7 +130,11 @@ try {
     # Neustart, Aufwachen, verpasste Laeufe, Zeitsprung: diese Pruefung zaehlt nicht.
     if ($gap) { & $save; exit 0 }
     foreach ($ip in $ips) { if (Test-Tcp $ip $port) { $w.fails = 0; & $save; exit 0 } }
-    $w.fails = [int]$w.fails + 1; & $save
+    # Mindestabstand zwischen gezaehlten Fehlschlaegen: nachgeholte Laeufe (kurzer Schlaf,
+    # StartWhenAvailable) zaehlen nicht mehrfach.
+    $sinceCount = if ($w.lastCount -lt 0) { [int64]::MaxValue } else { ($tick - $w.lastCount + 4294967296) % 4294967296 }
+    if ($sinceCount -lt $MinCountMinutes * 60000) { & $save; exit 0 }
+    $w.fails = [int]$w.fails + 1; $w.lastCount = $tick; & $save
     $limit = [int][math]::Ceiling($hours * 60 / $Every)
     if ($w.fails -lt $limit) { exit 0 }
 
@@ -256,23 +260,42 @@ function Remove-HostsBlock {
     Set-Content -Path $HostsFile -Value $out.ToArray() -Encoding ASCII
 }
 function Remove-Deadman {
-    Unregister-ScheduledTask -TaskName $DeadmanTask -Confirm:$false -ErrorAction SilentlyContinue
+    # Jede Aufgabe dieses Namens, egal in welchem Ordner und von wem angelegt.
+    Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $StateDir 'watch.json') -Force -ErrorAction SilentlyContinue
 }
-# Aufgabe anlegen (bzw. ersetzen). Der Waechter steht als -EncodedCommand in der Aufgabe selbst
-# (Aufgabendefinitionen darf nur ein Administrator aendern). Wirft bei Fehler.
+# Aufgabe anlegen (bzw. ersetzen). Der Waechter steht als -EncodedCommand in der Aufgabe selbst,
+# die Aufgabe im eigenen Ordner \emha\ (im Stammordner duerfen Standardbenutzer Aufgaben anlegen).
+# Vorher jede gleichnamige Aufgabe entfernen, danach nachpruefen: Konto SYSTEM, hoechste Rechte,
+# genau diese eine Aktion. Weicht etwas ab, wird die Aufgabe wieder entfernt und die Isolierung
+# bleibt ohne Totmannschalter (Aufrufer: Exit 1 mit Hinweis). Wirft bei Fehler.
+$DeadmanTaskPath = '\emha\'
 function Register-Deadman {
     Remove-Item -LiteralPath (Join-Path $StateDir 'watch.json'), (Join-Path $StateDir 'deadman-released.json') -Force -ErrorAction SilentlyContinue
+    Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop
+    if (Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue) { throw 'Eine gleichnamige Aufgabe liess sich nicht entfernen.' }
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($DeadmanScript))
-    $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
-        -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $encoded"
+    $exe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $encoded"
+    $action = New-ScheduledTaskAction -Execute $exe -Argument $arguments
     $every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
     $boot = New-ScheduledTaskTrigger -AtStartup
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
-    Register-ScheduledTask -TaskName $DeadmanTask -Action $action -Trigger @($every, $boot) -Principal $principal -Settings $settings -Force `
+    Register-ScheduledTask -TaskName $DeadmanTask -TaskPath $DeadmanTaskPath -Action $action -Trigger @($every, $boot) -Principal $principal -Settings $settings -Force `
         -Description 'emha: hebt die Vorfall-Isolierung auf, wenn der RMM-Server laengere Zeit im laufenden Betrieb nicht erreichbar war (Totmannschalter).' | Out-Null
-    if (-not (Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue)) { throw 'Aufgabe nach dem Anlegen nicht auffindbar.' }
+    $all = @(Get-ScheduledTask -TaskName $DeadmanTask -ErrorAction SilentlyContinue)
+    $t = $all | Where-Object { $_.TaskPath -eq $DeadmanTaskPath } | Select-Object -First 1
+    $why = $null
+    if (-not $t) { $why = 'Aufgabe nach dem Anlegen nicht auffindbar' }
+    elseif ($all.Count -ne 1) { $why = 'weitere gleichnamige Aufgabe gefunden' }
+    elseif ((Get-Sid $t.Principal.UserId) -ne 'S-1-5-18') { $why = "falsches Konto ($($t.Principal.UserId))" }
+    elseif ([string]$t.Principal.RunLevel -ne 'Highest') { $why = "falsche Rechtestufe ($($t.Principal.RunLevel))" }
+    elseif (@($t.Actions).Count -ne 1 -or [string]$t.Actions[0].Execute -ne $exe -or [string]$t.Actions[0].Arguments -ne $arguments) { $why = 'Aktion weicht ab' }
+    if ($why) {
+        $all | Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue
+        throw "Aufgabe verworfen: $why"
+    }
 }
 function Undo-Isolation($State) {
     Get-NetFirewallRule -Group $GroupName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
@@ -453,7 +476,7 @@ try {
         $deadmanNote = 'Totmannschalter: aus'
     }
 
-    $warnText = if ($deadmanFail) { " - HINWEIS: Totmannschalter nicht eingerichtet ($deadmanFail)" } else { '' }
+    $warnText = if ($deadmanFail) { " - OHNE Totmannschalter: Aufgabe nicht eingerichtet ($deadmanFail); Ruecknahme nur per Rollback-Skript oder vom Server" } else { '' }
     Write-Output "ERGEBNIS: Geraet isoliert - erreichbar nur noch $($serverIps -join ', ')$(if ($StopShares -and $lanman) { ', Freigaben gestoppt' })$warnText"
     Write-Output ""
     Write-Output "Details:"
