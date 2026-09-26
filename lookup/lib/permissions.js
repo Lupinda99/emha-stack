@@ -12,9 +12,9 @@ const PERMS = require("./stack-perms");
 const ID = "[^/]+";
 const RULES = [
   [/^POST$/, new RegExp(`^/api/watchlist/${ID}/to-status$`), "lookup.nach-status"],
-  [/^POST$/, /^\/api\/watchlist$/, "lookup.watchlist"],
-  [/^DELETE$/, new RegExp(`^/api/watchlist/${ID}$`), "lookup.watchlist"],
-  [/^POST$/, new RegExp(`^/api/watchlist/${ID}/(recheck|digest)$`), "lookup.watchlist"],
+  // Alles andere, was die Watchlist ändert: aufnehmen, entfernen, neu prüfen, Bericht und künftige
+  // Einstellungen je Eintrag.
+  [/^(POST|PUT|PATCH|DELETE)$/, /^\/api\/watchlist(\/.*)?$/, "lookup.watchlist"],
 ];
 
 function headerUtf8(req, name) {

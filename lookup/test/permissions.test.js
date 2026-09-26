@@ -22,6 +22,7 @@ test("Regeltabelle: Watchlist und status-Übernahme", () => {
   assert.deepEqual(rule("DELETE", "/api/watchlist/ab12"), ["lookup.watchlist"]);
   assert.deepEqual(rule("POST", "/api/watchlist/ab12/recheck"), ["lookup.watchlist"]);
   assert.deepEqual(rule("POST", "/api/watchlist/ab12/digest"), ["lookup.watchlist"]);
+  assert.deepEqual(rule("PUT", "/api/watchlist/ab12/einstellung"), ["lookup.watchlist"], "auch künftige Watchlist-Routen");
   assert.deepEqual(rule("POST", "/api/watchlist/ab12/to-status"), ["lookup.nach-status"]);
 });
 
