@@ -4765,6 +4765,7 @@ const deadlineDigest = require("./lib/deadline-digest").createDigestJob({
   notify: require("./lib/stack-mail").notify,
   baseUrl: (process.env.PUBLIC_BASE_URL || `https://doku.${DOMAIN}`).replace(/\/+$/, ""),
   brandName: BRAND_NAME,
+  excludeCustomers: () => require("./lib/demo-customers").ids(pool),
 });
 deadlineDigest.start();
 

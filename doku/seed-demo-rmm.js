@@ -20,6 +20,10 @@
 //     Agent-Releases, Feature-Flags, Fristen-Vorgaben oder Schwachstellen-Caches — das würde echte
 //     Kunden und echte Agenten mit betreffen. Siehe EXCLUDED_TABLES.
 //
+// Die Marke im Prüfprotokoll macht den Kunden zum Demo-Kunden (lib/demo-customers.js): Check-Lauf,
+// Alarm-Benachrichtigungen und Fristen-Mails überspringen ihn. Sonst gingen Offline-Alarme und
+// Fristen-Erinnerungen über erfundene Kunden an echte Empfänger.
+//
 // Zeitstempel liegen RELATIV zum Lauf. Die Agenten melden sich nie wieder; ihre letzten
 // Lebenszeichen sind so gestaffelt, dass die Fehlalarm-Schutzlogik (lib/intake-guard.js) daraus
 // weder eine Eingangslücke noch einen „Standort offline" ableitet — siehe AGENT_STAMPS.
@@ -169,10 +173,10 @@ const SCENARIOS = {
     ],
     overrides: [{ check: "cpu", device: "HV-01", mode: "threshold", params: { greaterThan: 97 }, failureThreshold: 10, note: "Hyper-V-Host läuft nachts unter Last (Sicherung)" }],
     alerts: [
-      { key: "disk", device: "SRV-FILE01", title: "C: unter 10 % frei", detail: "Wert: 6,2 % frei (14,7 GB von 237 GB)", severity: "error", status: "open", openedMin: 5 * 60, assignee: TECH.a, note: "Alte Veeam-Protokolle prüfen, ggf. D: erweitern", failures: 5, value: "6.2" },
-      { key: "reboot", device: "PC-VOGEL", title: "Neustart ausstehend", detail: "Seit dem Patchtag wartet ein Neustart", severity: "warning", status: "acknowledged", openedMin: 30 * 60, ackMin: 26 * 60, ackBy: TECH.b, note: "Nutzer hat Neustart für heute Abend zugesagt", failures: 12, value: "true" },
+      { key: "disk", check: "@global:disk_free_percent", device: "SRV-FILE01", title: "C: unter 10 % frei", detail: "Wert: 6,2 % frei (14,7 GB von 237 GB)", severity: "error", status: "open", openedMin: 5 * 60, assignee: TECH.a, note: "Alte Veeam-Protokolle prüfen, ggf. D: erweitern", failures: 5, value: "6.2" },
+      { key: "reboot", check: "@global:pending_reboot", device: "PC-VOGEL", title: "Neustart ausstehend", detail: "Seit dem Patchtag wartet ein Neustart", severity: "warning", status: "acknowledged", openedMin: 30 * 60, ackMin: 26 * 60, ackBy: TECH.b, note: "Nutzer hat Neustart für heute Abend zugesagt", failures: 12, value: "true" },
       { key: "cpu", check: "cpu", device: "HV-01", title: "CPU dauerhaft über 90 %", detail: "Wert: 97 %", severity: "warning", status: "resolved", openedMin: 27 * 60, resolvedMin: 25 * 60, resolvedBy: "Check", failures: 0, value: "34" },
-      { key: "defender", device: "NB-HOFFMANN", title: "Defender ausgeschaltet", detail: "Echtzeitschutz aus (Drittanbieter-Test)", severity: "critical", status: "suppressed", openedMin: 4 * 24 * 60, ackMin: 4 * 24 * 60 - 30, ackBy: TECH.a, suppressDays: 14, note: "ESET-Umstellung läuft, Defender bewusst aus", failures: 3, value: "false" },
+      { key: "defender", check: "@global:defender_off", device: "NB-HOFFMANN", title: "Defender ausgeschaltet", detail: "Echtzeitschutz aus (Drittanbieter-Test)", severity: "critical", status: "suppressed", openedMin: 4 * 24 * 60, ackMin: 4 * 24 * 60 - 30, ackBy: TECH.a, suppressDays: 14, note: "ESET-Umstellung läuft, Defender bewusst aus", failures: 3, value: "false" },
       { key: "help", kind: "help", device: "PC-WEBER", title: "Hilfe angefordert: Anna Weber", detail: "„Der Plotter im Planungsbüro druckt seit heute Morgen nichts mehr.“", severity: "warning", status: "open", openedMin: 50, ticketLabel: "T-2026-0417" },
     ],
     notificationRules: [
@@ -349,7 +353,7 @@ const SCENARIOS = {
     ],
     overrides: [],
     alerts: [
-      { key: "offline", check: "@global-offline", device: "SRV-PRAXIS01", title: "Agent seit 30 min offline", detail: "Letztes Lebenszeichen vor 3 Stunden", severity: "error", status: "open", openedMin: 150, failures: 1, value: "150" },
+      { key: "offline", check: "@global:agent_offline_minutes", device: "SRV-PRAXIS01", title: "Agent seit 30 min offline", detail: "Letztes Lebenszeichen vor 3 Stunden", severity: "error", status: "open", openedMin: 150, failures: 1, value: "150" },
       { key: "malware", kind: "incident", device: "PC-EMPFANG-01", title: "Sicherheitsvorfall: Schadsoftware erkannt", detail: "Defender: Trojan:Win32/Demo.A!ml in einem Mail-Anhang", severity: "critical", status: "resolved", openedMin: 12 * 24 * 60, resolvedMin: 11 * 24 * 60, resolvedBy: TECH.a },
     ],
     notificationRules: [{ name: "Praxis-Alarme an Technik", channel: "email", minSeverity: "error", recipients: "technik@praxis-beispiel.example", repeat: 0 }],
@@ -415,7 +419,7 @@ const SCENARIOS = {
     overrides: [],
     alerts: [
       { key: "incident", kind: "incident", device: "PC-BUERO-03", title: "Sicherheitsvorfall: Ransomware-Verdacht", detail: "Viele umbenannte Dateien (*.lockdemo) auf dem Netzlaufwerk K:", severity: "critical", status: "open", openedMin: 200, assignee: TECH.a, ticketLabel: "T-2026-0421" },
-      { key: "cert", device: "SRV-TS01", title: "Zertifikat Terminalserver", detail: "Läuft in 21 Tagen ab", severity: "warning", status: "acknowledged", openedMin: 2 * 24 * 60, ackMin: 2 * 24 * 60 - 60, ackBy: TECH.b, note: "Verlängerung beim Anbieter beauftragt", failures: 2, value: "21" },
+      { key: "cert", check: "cert", device: "SRV-TS01", title: "Zertifikat Terminalserver", detail: "Läuft in 21 Tagen ab", severity: "warning", status: "acknowledged", openedMin: 2 * 24 * 60, ackMin: 2 * 24 * 60 - 60, ackBy: TECH.b, note: "Verlängerung beim Anbieter beauftragt", failures: 2, value: "21" },
       { key: "backup", check: "backup", device: "SRV-KANZLEI01", title: "Backup-Fehler im Ereignisprotokoll", detail: "Veeam Agent: Sicherung auf NAS-KANZLEI fehlgeschlagen (Ziel voll)", severity: "error", status: "resolved", openedMin: 4 * 24 * 60, resolvedMin: 3 * 24 * 60, resolvedBy: TECH.c, failures: 0, value: "0" },
     ],
     notificationRules: [],
@@ -526,14 +530,20 @@ function createWriter(db, counts) {
   let fakeId = 1000;
   return {
     dry: !db,
-    async ins(table, row) {
-      counts[table] = (counts[table] || 0) + 1;
-      if (!db) return { id: ++fakeId, ...row };
+    // skipConflict: ON CONFLICT DO NOTHING — nur für Zeilen, die die App selbst schon angelegt haben
+    // kann (doku_reminder_log). Gezählt wird nur, was wirklich eingefügt wurde.
+    async ins(table, row, { skipConflict = false } = {}) {
+      if (!db) {
+        counts[table] = (counts[table] || 0) + 1;
+        return { id: ++fakeId, ...row };
+      }
       const cols = Object.keys(row);
       const vals = cols.map((c) => row[c]);
       const ph = cols.map((_, i) => `$${i + 1}`);
-      const { rows } = await db.query(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${ph.join(", ")}) RETURNING *`, vals);
-      return rows[0];
+      const { rows } = await db.query(
+        `INSERT INTO ${table} (${cols.join(", ")}) VALUES (${ph.join(", ")})${skipConflict ? " ON CONFLICT DO NOTHING" : ""} RETURNING *`, vals);
+      if (rows[0]) counts[table] = (counts[table] || 0) + 1;
+      return rows[0] || null;
     },
     async query(sql, params) {
       if (!db) return { rows: [], rowCount: 0 };
@@ -649,7 +659,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
       customer_id: customerId, location_id: d.location_id || null, profile_id: profile.id, general_device_id: d.id,
       hostname: host, machine_guid: demoGuid(`${c.name}/${host}/mg`), smbios_uuid: demoGuid(`${c.name}/${host}/smbios`).toUpperCase(),
       serial: `DEMO-${nodeCrypto.createHash("md5").update(host).digest("hex").slice(0, 8).toUpperCase()}`,
-      credential_hash: randomHash(), agent_version: (sc.outdatedAgents || []).includes(host) ? "2.5.0" : "2.7.1",
+      credential_hash: randomHash(), agent_version: (sc.outdatedAgents || []).includes(host) ? "2.6.0" : "2.7.0",
       status: "active", enrolled_at: at(60 * 24 * 60 + stampMin), last_seen_at: seen, last_heartbeat_at: seen,
       heartbeat_state: "ok", service_mode: true, os: d.os || (server ? "Windows Server 2022" : "Windows 11 Pro"),
       device_type: server ? "server" : isNotebook(host) ? "notebook" : "desktop", ip_address: d.ip_adresse || "", mac_address: d.mac_adresse || "",
@@ -673,7 +683,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     const a = await w.ins("rmm_agents", {
       customer_id: customerId, location_id: x.location ? locations.get(x.location) || null : null, profile_id: profile.id,
       hostname: x.hostname, machine_guid: demoGuid(`${c.name}/${x.hostname}/mg`), smbios_uuid: demoGuid(`${c.name}/${x.hostname}/smbios`).toUpperCase(),
-      serial: `DEMO-${x.hostname}`, credential_hash: randomHash(), agent_version: "2.7.1", status: x.status,
+      serial: `DEMO-${x.hostname}`, credential_hash: randomHash(), agent_version: "2.7.0", status: x.status,
       enrolled_at: at(x.stamp + 60), last_seen_at: at(x.stamp), last_heartbeat_at: at(x.stamp), os: "Windows 11 Pro",
       device_type: x.hostname.startsWith("NB-") ? "notebook" : "desktop", detected_role: x.hostname.startsWith("NB-") ? "windows-notebook" : "windows-workstation",
       revoked_at: x.status === "revoked" ? at(x.stamp - 60) : null,
@@ -690,7 +700,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     if (!a) continue;
     await w.ins("rmm_agent_reenrollments", {
       agent_id: a.id, customer_id: customerId, location_id: a.location_id, profile_id: profile.id, hostname: r.host,
-      machine_guid: demoGuid(`${c.name}/${r.host}/mg-neu`), smbios_uuid: a.smbios_uuid, serial: a.serial, agent_version: "2.7.1",
+      machine_guid: demoGuid(`${c.name}/${r.host}/mg-neu`), smbios_uuid: a.smbios_uuid, serial: a.serial, agent_version: "2.7.0",
       os: "Windows 11 Pro", device_type: "desktop", ip_address: a.ip_address, mac_address: a.mac_address,
       credential_hash: randomHash(), status: "pending", source_ip: r.sourceIp, requested_at: at(r.minutesAgo),
     });
@@ -731,49 +741,46 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
       note: o.note, created_by: TECH.b, created_at: at(10 * 24 * 60),
     });
   }
-  // Der kundenübergreifende Offline-Check (Migration 011, „Agent seit 30 min offline") würde jeden
-  // Demo-Agenten nach 30 Minuten als offline melden — ~20 gleichlautende Alarme, und eine
-  // vorhandene Alarmregel verschickte sie. Die Demo-Geräte werden deshalb einzeln davon
-  // ausgenommen (Ausnahme je Gerät, sichtbar in der Oberfläche); nur SRV-PRAXIS01 bleibt drin und
-  // trägt den vorbereiteten Offline-Alarm. Die Metrik-Checks stören nicht: ohne frische Messwerte
-  // urteilen sie „unbekannt".
-  const globalOffline = w.dry
-    ? [{ id: w.fake() }]
-    : (await w.query(`SELECT id FROM rmm_checks WHERE customer_id IS NULL AND enabled AND type = 'agent_offline_minutes' ORDER BY id`)).rows;
-  const linkedToGlobal = new Set(sc.alerts.filter((al) => al.check === "@global-offline").map((al) => al.device));
-  for (const g of globalOffline) {
-    for (const [host, a] of agents) {
-      if (linkedToGlobal.has(host) || !a.general_device_id) continue;
-      await w.ins("rmm_check_overrides", {
-        check_id: g.id, general_device_id: a.general_device_id, mode: "exclude",
-        note: "Demo-Gerät: der Agent ist erfunden und meldet sich nie", created_by: ACTOR, created_at: at(60),
-      });
+  // Standard-Checks ohne Kunde (Migration 011) — die vorbereiteten Alarme hängen, wo es passt, an
+  // ihnen wie ein echter Alarm. Der Check-Lauf fasst Demo-Kunden nicht an (lib/demo-customers.js),
+  // die Alarme bleiben also so stehen, wie sie hier angelegt werden.
+  const globalChecks = new Map();
+  const checkFor = async (key) => {
+    if (!key) return null;
+    if (!key.startsWith("@global:")) return checks.get(key) || null;
+    const type = key.slice(8);
+    if (!globalChecks.has(type)) {
+      globalChecks.set(type, w.dry
+        ? { id: w.fake(), name: "" }
+        : (await w.query(`SELECT id, name FROM rmm_checks WHERE customer_id IS NULL AND enabled AND type = $1 ORDER BY id LIMIT 1`, [type])).rows[0] || null);
     }
-  }
-  const checkFor = (key) => (key === "@global-offline" ? globalOffline[0] || null : checks.get(key) || null);
+    return globalChecks.get(type);
+  };
 
   // --- Alarme ----------------------------------------------------------------------------------
   //
-  // Die vorbereiteten Alarme hängen nur dann an einem Check, wenn der Check-Lauf sie so lässt:
-  // behobene Alarme, und der Offline-Alarm am globalen Offline-Check (das Gerät bleibt ja offline).
-  // Offene Metrik-Alarme ohne Check: an einem Check würde der Lauf sie nach 24 h ohne Messwerte
-  // als „unbekannt" auflösen (checks.UNKNOWN_RESOLVE_MS) — die Demo wäre nach einem Tag leer.
   const alerts = new Map();
+  const alertShift = new Map();
   for (const al of sc.alerts) {
     const d = devInfo(al.device);
     if (!d || !d.id) continue;
-    const ck = al.check ? checkFor(al.check) : null;
+    const ck = await checkFor(al.check);
     const opened = alertTime(al.openedMin);
+    // Musste opened_at vor eine bestehende Alarmregel rücken, rücken Bestätigung, Notiz, Behebung
+    // und Protokoll um dasselbe Stück mit — die Reihenfolge bleibt stimmig.
+    const shift = opened.getTime() - (now - al.openedMin * MIN);
+    const atA = (minAgo) => new Date(now - minAgo * MIN + shift);
+    alertShift.set(al.key, shift);
     const row = {
       customer_id: customerId, general_device_id: d.id, device_name: al.device, check_id: ck ? ck.id : null,
-      title: al.title, detail: al.detail, severity: al.severity, status: al.status, opened_at: opened,
+      title: ck && ck.name ? ck.name : al.title, detail: al.detail, severity: al.severity, status: al.status, opened_at: opened,
       kind: al.kind || "", location_id: d.location_id || null, assignee: al.assignee || "",
       ticket_label: al.ticketLabel || "",
     };
-    if (al.note) Object.assign(row, { note: al.note, note_by: al.ackBy || al.assignee || TECH.a, note_at: at((al.ackMin || al.openedMin) - 5) });
-    if (al.ackMin) Object.assign(row, { acknowledged_at: at(al.ackMin), acknowledged_by: al.ackBy });
+    if (al.note) Object.assign(row, { note: al.note, note_by: al.ackBy || al.assignee || TECH.a, note_at: atA((al.ackMin || al.openedMin) - 5) });
+    if (al.ackMin) Object.assign(row, { acknowledged_at: atA(al.ackMin), acknowledged_by: al.ackBy });
     if (al.status === "suppressed") row.suppressed_until = inMin(al.suppressDays * 24 * 60);
-    if (al.status === "resolved") Object.assign(row, { resolved_at: at(al.resolvedMin), resolved_by: al.resolvedBy || "Check" });
+    if (al.status === "resolved") Object.assign(row, { resolved_at: atA(al.resolvedMin), resolved_by: al.resolvedBy || "Check" });
     const a = await w.ins("rmm_alerts", row);
     alerts.set(al.key, a);
     if (ck) {
@@ -799,7 +806,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     const rule = rules[l.rule];
     const al = alerts.get(l.alert);
     if (!rule || !al) continue;
-    await w.ins("rmm_notification_log", { rule_id: rule.id, alert_id: al.id, kind: l.kind, ok: l.ok, detail: l.detail, created_at: at(l.min) });
+    await w.ins("rmm_notification_log", { rule_id: rule.id, alert_id: al.id, kind: l.kind, ok: l.ok, detail: l.detail, created_at: new Date(now - l.min * MIN + (alertShift.get(l.alert) || 0)) });
   }
 
   // --- Messwerte ---------------------------------------------------------------------------------
@@ -1153,12 +1160,12 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
       snap.suggestions = created;
     }
     await w.ins("m365_sync_runs", {
-      tenant_row_id: tenant.id, customer_id: customerId, tenant_id: tenantId, trigger: "taeglich", started_by: "system",
+      tenant_row_id: tenant.id, customer_id: customerId, tenant_id: tenantId, trigger: "manuell", started_by: TECH.a,
       started_at: at(36), finished_at: at(35), status: "ok", users_count: snap.users.length, subscriptions_count: snap.subscriptions.length,
       suggestions_created: snap.suggestions || 0, warnings: J([]),
     });
     await w.ins("m365_sync_runs", {
-      tenant_row_id: tenant.id, customer_id: customerId, tenant_id: tenantId, trigger: "taeglich", started_by: "system",
+      tenant_row_id: tenant.id, customer_id: customerId, tenant_id: tenantId, trigger: "manuell", started_by: TECH.a,
       started_at: at(24 * 60 + 36), finished_at: at(24 * 60 + 35), status: "warnung", users_count: snap.users.length,
       subscriptions_count: snap.subscriptions.length, suggestions_created: 0, warnings: J(["Anmeldeprotokolle nur 7 Tage verfügbar (ohne Entra ID P1 im Test-Tenant)"]),
     });
@@ -1191,7 +1198,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     // der sie danach nicht noch einmal verschickt.
     for (const stage of [60, 30, 7]) {
       if (daysLeft > stage) continue;
-      await w.ins("doku_reminder_log", { kind: "license", record_id: id, field_key: "ablaufdatum", stage_days: stage, due_date: date, sent_at: new Date(due - stage * DAY + 7 * HOUR) });
+      await w.ins("doku_reminder_log", { kind: "license", record_id: id, field_key: "ablaufdatum", stage_days: stage, due_date: date, sent_at: new Date(due - stage * DAY + 7 * HOUR) }, { skipConflict: true });
     }
   }
   if (rem.overrideLicense) {

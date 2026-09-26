@@ -1604,7 +1604,8 @@ async function runRmm(pool) {
   return { seeded, skipped, total };
 }
 
-const RMM_MARKER = "rmm_demo";
+// Dieselbe Marke liest lib/demo-customers.js (Check-Lauf, Benachrichtigungen, Fristen-Mails).
+const RMM_MARKER = require("./lib/demo-customers").MARKER_TYPE;
 
 function formatRmmCounts(counts, indent) {
   const labels = rmmSeed.COUNT_LABELS;

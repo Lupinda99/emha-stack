@@ -182,7 +182,9 @@ function buildReminderMail(events, { baseUrl, brandName } = {}) {
 // typeName, title, field, date, ...} — `daysLeft` wird HIER aus `date` neu berechnet (Berliner
 // Kalendertag, wie beim Digest), damit beide Jobs bei einem Datum immer zum selben Tag kommen.
 // `force` umgeht Fenster und Tagesmerker (für Tests und einen späteren "jetzt senden"-Knopf).
-function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log = console }) {
+// `excludeCustomers()` liefert die Kunden, deren Fristen nie gemeldet werden (Standard: Demo-Kunden,
+// lib/demo-customers.js — deren Fristen sind erfunden).
+function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log = console, excludeCustomers = null }) {
   let lastDay = null;
   let running = false;
 
@@ -213,7 +215,8 @@ function createReminderJob({ pool, collectDeps, notify, baseUrl, brandName, log 
           maxOf(overrideRows.rows.flatMap((r) => r.stages_json || []))
         );
 
-        const rawItems = (await collectDeps.collect({ days: window })) || [];
+        const skip = excludeCustomers ? await excludeCustomers() : await require("./demo-customers").ids(client);
+        const rawItems = ((await collectDeps.collect({ days: window })) || []).filter((i) => !skip.has(i.customerId));
         const items = rawItems
           .map((i) => ({ ...i, daysLeft: daysUntil(i.date, now) }))
           .filter((i) => i.daysLeft !== null);
