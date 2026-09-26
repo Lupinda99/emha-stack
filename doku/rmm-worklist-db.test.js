@@ -233,6 +233,32 @@ if (!enabled) {
     await q(`UPDATE rmm_checks SET enabled = false WHERE id = $1`, [ck]);
   });
 
+  test("Leistungsverlauf: 24 h in 5-Minuten-Eimern, 7 Tage aus Stundenwerten + Rohwerten, Schwelle aus geltendem Check, Prognose", async () => {
+    const c = await customer("Leistung GmbH");
+    const dev = await device(c, "PC-LEISTUNG");
+    for (let i = 0; i < 6; i++) {
+      await q(`INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent, mem_percent, disks)
+               VALUES ($1, $2, now() - ($3 || ' minutes')::interval, $4, 50, $5)`,
+        [dev.id, dev.agentId, String(i * 10), 20 + i, JSON.stringify([{ drive: "C:", freeGb: 40, totalGb: 100 }])]);
+    }
+    // Stundenwerte: C: fällt über 5 Tage von 50 % auf 25 % → ~5 Tage bis voll.
+    for (let d = 5; d >= 1; d--) {
+      await q(`INSERT INTO rmm_device_metrics_hourly (general_device_id, hour, cpu_avg, mem_avg, disk_c_free_min, samples)
+               VALUES ($1, date_trunc('hour', now()) - ($2 || ' days')::interval, 10, 40, $3, 12)`, [dev.id, String(d), 25 + d * 5]);
+    }
+    await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold) VALUES ($1, 'CPU streng', 'cpu_percent', '{"greaterThan":80}', 'warning', 1)`, [c]);
+    await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, scope_role) VALUES ($1, 'CPU Server', 'cpu_percent', '{"greaterThan":50}', 'warning', 1, 'any-server')`, [c]);
+    const day = await call("GET", `/api/devices/${dev.id}/metrics?range=24h`);
+    assert.equal(day.status, 200);
+    assert.ok(day.body.points.length >= 5 && day.body.points.length <= 6);
+    assert.equal(day.body.points[day.body.points.length - 1].disk, 40);
+    assert.equal(day.body.thresholds.cpu, 80, "der Server-Check gilt für den Arbeitsplatz nicht");
+    const week = await call("GET", `/api/devices/${dev.id}/metrics?range=7d`);
+    assert.ok(week.body.points.length >= 6, "Stundenwerte plus die jüngsten Rohwerte");
+    assert.equal(typeof week.body.forecast.diskFullDays, "number");
+    assert.equal((await call("GET", `/api/devices/999999/metrics`)).status, 404);
+  });
+
   test("Vorlage anwenden: legt an, zweimal anwenden legt nichts doppelt an", async () => {
     const c = await customer("Vorlage GmbH");
     const first = await call("POST", "/api/rmm/check-templates/workstation/apply", { customer_id: c });

@@ -8,6 +8,7 @@ const { alive, aliveOrGlobal } = require("./lib/alive-customer");
 const commandState = require("./command-state");
 const jobEngine = require("./job-engine");
 const policies = require("./policies");
+const policyStore = require("./policy-store");
 const maintenance = require("./lib/maintenance");
 // Nur für invalidateWatchCache: eine neue Dienst-/Prozess-Überwachung soll mit dem nächsten
 // Heartbeat beim Agenten ankommen, nicht erst nach Ablauf des Caches.
@@ -539,6 +540,93 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       detail: created.length ? `${created.length} Checks angelegt: ${created.join(", ")}`.slice(0, 2000) : "nichts angelegt (alles schon vorhanden)", actor: currentUser(req) });
     res.json({ created: created.length, skipped: tpl.checks.length - created.length });
   });
+
+  // --- Leistungsverlauf je Gerät (R8) ----------------------------------------------------------
+  // 24h: Rohwerte in 5-Minuten-Eimern. 7d/30d: Stundenwerte (rmm_device_metrics_hourly), für die
+  // noch nicht verdichteten letzten Stunden aus den Rohwerten ergänzt. Dazu die Schwellen der
+  // Checks, die für dieses Gerät gelten, und eine grobe Prognose "C: voll in ~n Tagen".
+  const DISK_C_SQL = `(SELECT CASE WHEN jsonb_typeof(d->'freeGb') = 'number' AND jsonb_typeof(d->'totalGb') = 'number'
+                             THEN (d->>'freeGb')::real / NULLIF((d->>'totalGb')::real, 0) * 100 END
+                        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(disks) = 'array' THEN disks ELSE '[]'::jsonb END) d
+                       WHERE jsonb_typeof(d) = 'object' AND upper(d->>'drive') = 'C:' LIMIT 1)`;
+  const RANGES = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
+
+  app.get("/api/devices/:id/metrics", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const id = intId(req.params.id);
+    const range = Object.prototype.hasOwnProperty.call(RANGES, String(req.query.range)) ? String(req.query.range) : "24h";
+    const hours = RANGES[range];
+    const dev = id ? (await pool.query(
+      `SELECT gd.id, gd.customer_id, gd.location_id, gd.os FROM general_devices gd WHERE gd.id = $1 AND ${alive("gd.customer_id")}`, [id])).rows[0] : null;
+    if (!dev) return res.status(404).json({ error: "Gerät nicht gefunden." });
+    let points;
+    if (range === "24h") {
+      points = (await pool.query(
+        `SELECT to_timestamp(floor(extract(epoch FROM collected_at) / 300) * 300) AS t,
+                avg(cpu_percent) AS cpu, avg(mem_percent) AS mem, min(${DISK_C_SQL}) AS disk
+           FROM rmm_device_metrics WHERE general_device_id = $1 AND collected_at > now() - interval '24 hours'
+          GROUP BY 1 ORDER BY 1`, [id])).rows;
+    } else {
+      points = (await pool.query(
+        `WITH h AS (SELECT hour AS t, cpu_avg AS cpu, mem_avg AS mem, disk_c_free_min AS disk FROM rmm_device_metrics_hourly
+                     WHERE general_device_id = $1 AND hour > now() - ($2 || ' hours')::interval)
+         SELECT * FROM h
+         UNION ALL
+         SELECT date_trunc('hour', collected_at), avg(cpu_percent), avg(mem_percent), min(${DISK_C_SQL})
+           FROM rmm_device_metrics
+          WHERE general_device_id = $1 AND collected_at > now() - ($2 || ' hours')::interval
+            AND date_trunc('hour', collected_at) > COALESCE((SELECT max(t) FROM h), '-infinity'::timestamptz)
+          GROUP BY 1
+         ORDER BY 1`, [id, String(hours)])).rows;
+    }
+    const num = (v) => (v === null || v === undefined ? null : Math.round(Number(v) * 10) / 10);
+    points = points.map((p) => ({ t: p.t, cpu: num(p.cpu), mem: num(p.mem), disk: num(p.disk) }));
+
+    // Schwellen der geltenden Checks (die strengste je Messgröße).
+    const agent = (await pool.query(
+      `SELECT role, detected_role, os, device_type FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY id DESC LIMIT 1`, [id])).rows[0];
+    const role = policyStore.roleOf(agent ? { ...agent, os: agent.os || dev.os } : { os: dev.os });
+    const cks = (await pool.query(
+      `SELECT * FROM rmm_checks WHERE enabled AND type IN ('cpu_percent', 'mem_percent', 'disk_free_percent')
+          AND (customer_id IS NULL OR customer_id = $1)`, [dev.customer_id])).rows;
+    const ovr = new Map((await pool.query(`SELECT * FROM rmm_check_overrides WHERE general_device_id = $1`, [id])).rows.map((o) => [o.check_id, o]));
+    const thresholds = { cpu: null, mem: null, disk: null };
+    // Gruppen-Checks lassen sich hier nur mit dem Schnappschuss prüfen — die Schwellenlinie ist eine
+    // Orientierung, deshalb zählen sie nur, wenn die Gruppe das Gerät gerade enthält.
+    const snaps = cks.some((c) => c.scope_group_id) ? await monitor.loadSnapshots(pool, dev.customer_id) : [];
+    const snap = snaps.find((s) => s.id === id);
+    const groupRules = new Map(cks.some((c) => c.scope_group_id)
+      ? (await pool.query(`SELECT id, rules FROM rmm_device_groups WHERE id = ANY($1::int[])`, [cks.map((c) => c.scope_group_id).filter(Boolean)])).rows.map((g) => [g.id, g.rules]) : []);
+    for (const raw of cks) {
+      const applies = checks.checkApplies(raw, { customer_id: dev.customer_id, location_id: dev.location_id, role },
+        { groupMatch: (gid) => !!snap && groupRules.has(gid) && deviceGroups.matchesGroup(groupRules.get(gid), snap, Date.now()) });
+      const c = applies ? checks.applyOverride(raw, ovr.get(raw.id)) : null;
+      if (!c) continue;
+      const p = c.params || {};
+      if (c.type === "cpu_percent") thresholds.cpu = thresholds.cpu === null ? Number(p.greaterThan) : Math.min(thresholds.cpu, Number(p.greaterThan));
+      if (c.type === "mem_percent") thresholds.mem = thresholds.mem === null ? Number(p.greaterThan) : Math.min(thresholds.mem, Number(p.greaterThan));
+      if (c.type === "disk_free_percent" && String(p.drive || "C:").toUpperCase() === "C:") {
+        thresholds.disk = thresholds.disk === null ? Number(p.lessThan) : Math.max(thresholds.disk, Number(p.lessThan));
+      }
+    }
+    res.json({ range, points, thresholds, forecast: { diskFullDays: diskForecast(points) } });
+  });
+
+  // Lineare Regression über den freien Platz auf C: (Prozent über Tage). Nur bei fallendem Trend
+  // und mindestens zwei Tagen Daten; sonst null.
+  function diskForecast(points) {
+    const pts = points.filter((p) => p.disk !== null).map((p) => ({ x: new Date(p.t).getTime() / 86400000, y: p.disk }));
+    if (pts.length < 6 || pts[pts.length - 1].x - pts[0].x < 2) return null;
+    const n = pts.length;
+    const mx = pts.reduce((s, p) => s + p.x, 0) / n;
+    const my = pts.reduce((s, p) => s + p.y, 0) / n;
+    const sxx = pts.reduce((s, p) => s + (p.x - mx) ** 2, 0);
+    if (!sxx) return null;
+    const slope = pts.reduce((s, p) => s + (p.x - mx) * (p.y - my), 0) / sxx;   // Prozentpunkte je Tag
+    if (slope >= -0.05) return null;
+    const days = pts[n - 1].y / -slope;
+    return days > 365 ? null : Math.max(0, Math.round(days));
+  }
 
   // --- Wartungsmodus (R6) ------------------------------------------------------------------------
   // Liste: aktive und geplante Fenster (Vorgabe) oder auch vergangene (all=1), optional je Kunde/Gerät.

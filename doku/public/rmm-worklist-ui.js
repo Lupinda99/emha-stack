@@ -34,7 +34,7 @@ function wlStatusBadge(a) {
   return rmmStatusBadge(kind, a.status === "suppressed" && a.suppressed_until ? `${text} bis ${wlDateTime(a.suppressed_until)}` : text);
 }
 function wlMaintBadge() {
-  return `<span class="badge badge-info">⏸ Wartung</span>`;
+  return `<span class="badge badge-info">‖ Wartung</span>`;
 }
 
 // ============================================================================
@@ -510,7 +510,7 @@ async function mountDeviceMaintenance(container, customerId, deviceId, deviceNam
   const planned = data.items.filter((m) => !m.active);
   const may = can("rmm.alerts.ack");
   container.innerHTML = `
-    ${active.length ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">⏸</span> <strong>In Wartung</strong> bis ${escapeHtml(wlDateTime(active[0].ends_at))} (${escapeHtml(maintenanceScopeText(active[0]))}${active[0].reason ? ` — ${escapeHtml(active[0].reason)}` : ""}). Alarme und Benachrichtigungen ruhen.</p></div>` : ""}
+    ${active.length ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">‖</span> <strong>In Wartung</strong> bis ${escapeHtml(wlDateTime(active[0].ends_at))} (${escapeHtml(maintenanceScopeText(active[0]))}${active[0].reason ? ` — ${escapeHtml(active[0].reason)}` : ""}). Alarme und Benachrichtigungen ruhen.</p></div>` : ""}
     ${planned.length ? `<p class="muted" style="margin:0;">Geplant: ${planned.map((m) => `${escapeHtml(wlDateTime(m.starts_at))}–${escapeHtml(wlDateTime(m.ends_at))}`).join(", ")}</p>` : ""}
     ${may ? `<div class="cluster">
       ${active.filter((m) => m.scope === "device").map((m) => `<button type="button" class="btn btn-secondary btn-sm" data-mw-end="${m.id}">Wartung beenden</button>`).join("")}
@@ -522,4 +522,123 @@ async function mountDeviceMaintenance(container, customerId, deviceId, deviceNam
   container.querySelectorAll("[data-mw-end]").forEach((b) => b.addEventListener("click", async () => {
     if (await endMaintenance(b.dataset.mwEnd)) mountDeviceMaintenance(container, customerId, deviceId, deviceName);
   }));
+}
+
+// ============================================================================
+// R8 — Leistungsverlauf in der Geräteakte
+// ============================================================================
+//
+// Drei kleine Liniendiagramme (CPU, RAM, C: frei) mit je EINER Achse (0–100 %), einer gestrichelten
+// Schwellenlinie aus den geltenden Checks, Fadenkreuz mit Wert beim Überfahren und einer Tabelle
+// (Ø/min/max) für Screenreader. Zustand steht in Worten und Zeichen daneben, nie nur als Farbe.
+
+const PERF_RANGES = [["24h", "24 Stunden"], ["7d", "7 Tage"], ["30d", "30 Tage"]];
+const PERF_SERIES = [
+  { key: "cpu", label: "CPU-Auslastung", worse: "above" },
+  { key: "mem", label: "Arbeitsspeicher", worse: "above" },
+  { key: "disk", label: "C: frei", worse: "below" },
+];
+
+function perfChartHtml(series, points, threshold, range) {
+  const W = 600, H = 120;
+  const vals = points.filter((p) => p[series.key] !== null);
+  if (!vals.length) return `<p class="muted" style="margin:0;">Keine Messwerte in diesem Zeitraum.</p>`;
+  const t0 = new Date(points[0].t).getTime();
+  const t1 = Math.max(t0 + 1, new Date(points[points.length - 1].t).getTime());
+  const x = (t) => ((new Date(t).getTime() - t0) / (t1 - t0)) * W;
+  const y = (v) => H - (Math.max(0, Math.min(100, v)) / 100) * H;
+  // Lücken (Gerät aus) nicht überbrücken: neuer Linienzug, wenn der Abstand > 3 Takte ist.
+  const step = range === "24h" ? 5 * 60000 : 3600000;
+  let d = "";
+  let prev = null;
+  for (const p of vals) {
+    const tm = new Date(p.t).getTime();
+    d += `${prev === null || tm - prev > 3 * step ? "M" : "L"}${x(p.t).toFixed(1)},${y(p[series.key]).toFixed(1)} `;
+    prev = tm;
+  }
+  const nums = vals.map((p) => p[series.key]);
+  const avg = nums.reduce((s, v) => s + v, 0) / nums.length;
+  const min = Math.min(...nums), max = Math.max(...nums);
+  const breaches = threshold === null ? 0 : nums.filter((v) => (series.worse === "above" ? v > threshold : v < threshold)).length;
+  const last = nums[nums.length - 1];
+  const fmt = (v) => `${Math.round(v)} %`;
+  const state = threshold === null
+    ? ""
+    : breaches
+      ? rmmStatusBadge("warn", `${breaches}× ${series.worse === "above" ? "über" : "unter"} ${threshold} %`)
+      : rmmStatusBadge("ok", `nie ${series.worse === "above" ? "über" : "unter"} ${threshold} %`);
+  return `
+    <div class="perf-chart" data-series="${series.key}">
+      <div class="cluster" style="justify-content:space-between; align-items:baseline;">
+        <strong>${escapeHtml(series.label)}</strong>
+        <span class="cluster"><span class="muted" style="font-variant-numeric:tabular-nums;">jetzt ${fmt(last)} · Ø ${fmt(avg)} · min ${fmt(min)} · max ${fmt(max)}</span>${state}</span>
+      </div>
+      <div class="perf-plot" style="position:relative;">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" width="100%" height="120" role="img" aria-label="${escapeHtml(series.label)}: Ø ${fmt(avg)}, höchstens ${fmt(max)}" style="display:block; overflow:visible;">
+          ${[25, 50, 75].map((g) => `<line x1="0" x2="${W}" y1="${y(g)}" y2="${y(g)}" stroke="var(--border)" stroke-width="1" vector-effect="non-scaling-stroke"></line>`).join("")}
+          <line x1="0" x2="${W}" y1="${H}" y2="${H}" stroke="var(--border-strong, var(--border))" stroke-width="1" vector-effect="non-scaling-stroke"></line>
+          ${threshold !== null ? `<line x1="0" x2="${W}" y1="${y(threshold)}" y2="${y(threshold)}" stroke="var(--text-muted, var(--muted))" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></line>` : ""}
+          <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
+          <line class="perf-cross" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--text-muted, var(--muted))" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"></line>
+        </svg>
+        <div class="perf-tip badge" role="status" hidden style="position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; pointer-events:none;"></div>
+      </div>
+      <div class="cluster muted" style="justify-content:space-between; font-size:var(--fs-xs);">
+        <span>${escapeHtml(wlDateTime(points[0].t))}</span>
+        ${threshold !== null ? `<span>- - - Schwelle ${threshold} % (aus den Checks)</span>` : ""}
+        <span>${escapeHtml(wlDateTime(points[points.length - 1].t))}</span>
+      </div>
+    </div>`;
+}
+
+function perfWireHover(root, points) {
+  root.querySelectorAll(".perf-chart").forEach((chart) => {
+    const key = chart.dataset.series;
+    const svg = chart.querySelector("svg");
+    const cross = chart.querySelector(".perf-cross");
+    const tip = chart.querySelector(".perf-tip");
+    const vals = points.filter((p) => p[key] !== null);
+    if (!svg || !vals.length) return;
+    const t0 = new Date(points[0].t).getTime();
+    const t1 = Math.max(t0 + 1, new Date(points[points.length - 1].t).getTime());
+    svg.addEventListener("mousemove", (e) => {
+      const r = svg.getBoundingClientRect();
+      const tm = t0 + ((e.clientX - r.left) / r.width) * (t1 - t0);
+      let best = vals[0];
+      for (const p of vals) if (Math.abs(new Date(p.t).getTime() - tm) < Math.abs(new Date(best.t).getTime() - tm)) best = p;
+      const px = ((new Date(best.t).getTime() - t0) / (t1 - t0)) * 600;
+      cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+      tip.hidden = false;
+      tip.style.left = `${(px / 600) * 100}%`;
+      tip.textContent = `${wlDateTime(best.t)}: ${Math.round(best[key])} %`;
+    });
+    svg.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; });
+  });
+}
+
+async function mountDevicePerformance(container, deviceId, range = "24h") {
+  if (!container) return;
+  container.innerHTML = loadingHtml("Lädt Messwerte …");
+  let data;
+  try { data = await api(`/api/devices/${deviceId}/metrics?range=${range}`); }
+  catch (err) { container.innerHTML = `<p class="muted">${escapeHtml(err.message)}</p>`; return; }
+  const pts = data.points;
+  const fc = data.forecast && data.forecast.diskFullDays;
+  container.innerHTML = `
+    <div class="stack">
+      <div class="tabs is-pills" role="group" aria-label="Zeitraum">
+        ${PERF_RANGES.map(([k, l]) => `<button type="button" class="tab-btn" data-range="${k}" aria-pressed="${k === range}">${l}</button>`).join("")}
+      </div>
+      ${fc !== null && fc !== undefined ? `<div class="callout callout-warn" role="status"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>C: ist bei diesem Trend in etwa ${fc} ${fc === 1 ? "Tag" : "Tagen"} voll.</strong></p></div>` : ""}
+      ${pts.length ? PERF_SERIES.map((s) => perfChartHtml(s, pts, data.thresholds[s.key], range)).join("") : `<p class="muted" style="margin:0;">Keine Messwerte in diesem Zeitraum.</p>`}
+      ${pts.length ? `<details class="fold"><summary>Als Tabelle</summary>
+        <table class="data-table is-compact no-cards"><thead><tr><th scope="col">Messgröße</th><th scope="col" class="num">Ø</th><th scope="col" class="num">min</th><th scope="col" class="num">max</th><th scope="col" class="num">Schwelle</th></tr></thead>
+        <tbody>${PERF_SERIES.map((s) => {
+          const n = pts.map((p) => p[s.key]).filter((v) => v !== null);
+          if (!n.length) return `<tr><th scope="row">${escapeHtml(s.label)}</th><td colspan="4" class="muted">keine Werte</td></tr>`;
+          return `<tr><th scope="row">${escapeHtml(s.label)}</th><td class="num">${Math.round(n.reduce((a, b) => a + b, 0) / n.length)} %</td><td class="num">${Math.round(Math.min(...n))} %</td><td class="num">${Math.round(Math.max(...n))} %</td><td class="num">${data.thresholds[s.key] === null ? "—" : `${data.thresholds[s.key]} %`}</td></tr>`;
+        }).join("")}</tbody></table></details>` : ""}
+    </div>`;
+  container.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => mountDevicePerformance(container, deviceId, b.dataset.range)));
+  perfWireHover(container, pts);
 }
