@@ -163,12 +163,34 @@ entsteht daraus ein Alarm:
 - Ist die letzte Messung älter als 15 Minuten (Gerät aus, Agent gestoppt), steht der Check auf
   **unbekannt**. Ein offener Alarm bleibt dann erst einmal stehen und schließt sich nach 24 Stunden
   ohne neue Messung von selbst. Ob ein Gerät offline ist, meldet der eigene Check „Agent offline“.
+- Maßgeblich ist unsere Uhr, nicht die des Geräts: die Messzeit wird um die übliche Abweichung
+  des Geräts korrigiert. Geht die Uhr eines Geräts falsch, prüfen die Checks trotzdem weiter, und
+  Messwerte, die ein Gerät nach einer Störung nachreicht, zählen als alt; der Check „Uhrzeit weicht ab" (in beiden
+  Grundschutz-Vorlagen, ab 5 Minuten) meldet das, und die Geräteakte zeigt ab 2 Minuten „Uhrzeit:
+  geht … vor/nach". Eine falsche Uhr lässt Befehle an das Gerät verfallen.
 - Löst du einen Alarm von Hand auf und der Fehler besteht weiter, öffnet die nächste Messung einen
   neuen Alarm. Ein **unterdrückter** Alarm öffnet sich wieder, sobald die Frist abläuft und der
   Fehler noch da ist.
 - Eine automatische Behebung mit einem kundeneigenen Skript gehört zu diesem Kunden. Soll der
   Check für einen anderen Kunden oder für alle gelten, entferne zuerst die Behebung oder wähle ein
   Skript, das allen Kunden gehört.
+
+## Wenn wir selbst weg waren oder ein ganzer Standort ausfällt
+
+- **Nach einem Ausfall oder Neustart des Servers** zählt „Agent offline" erst ab dem Moment, ab
+  dem wir wieder zuhören. Die ersten drei Minuten öffnet sich gar kein Offline-Alarm; die
+  RMM-Übersicht zeigt „Schonfrist nach Wiederanlauf". Ein Gerät, das wirklich fehlt, meldet sich
+  nach der üblichen Schwelle (etwa 15 Minuten) ab dem Neustart.
+- **Kommt bei uns nichts mehr an** (Zertifikat, Netz des Servers), obwohl der Server läuft, gibt
+  es keine Offline-Alarme je Gerät, sondern eine Meldung „Agent-Eingang gestört" an die Alarmregeln
+  für alle Kunden — und eine Entwarnung, wenn es wieder geht.
+- **Fällt ein ganzer Standort aus** (Strom, Leitung), gibt es einen Alarm „Standort offline"
+  statt eines Alarms je Server — und höchstens ein Ticket. Er nennt die betroffenen Server und
+  schließt sich, sobald der Standort wieder meldet. Wer dann noch fehlt, alarmiert einzeln.
+- **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **RMM →
+  Agent-Lebenszyklus → Wiederanlauf nach Ausfall** stehen sie in einer Liste; „Neu registrieren
+  über MeshCentral" liefert ein Skript, das du in MeshCentral ausführst (der Token darin gilt
+  4 Stunden und nur für die gewählten Geräte). Gerät, Verlauf und Checks bleiben erhalten. Einzelheiten stehen im Betriebshandbuch („Wiederanlauf nach Ausfall").
 
 ## Checks anlegen und eingrenzen
 

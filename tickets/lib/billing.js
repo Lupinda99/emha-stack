@@ -324,7 +324,18 @@ class BillingError extends Error {
 
 // Festschreiben. `template` ist die Exportvorlage ohne Geheimnisse (oder null) — sie wird Teil des
 // Snapshots, damit ein späterer Export dieselbe Datei ergibt, auch wenn die Vorlage geändert wurde.
-function finalize(db, runId, { sha256: clientSha = null, actor, now, template = null }) {
+// `customerBilling` (Tiefe-Runde 2026-09-26): Abrechnungsstamm aus customers zum Zeitpunkt des
+// Festschreibens (Debitor, externe IDs, Zahlungsziel, Rechnungsanschrift) — oder null, dann wie
+// bisher Kundennummer/Sammeldebitor. Er wird Teil des unveränderlichen Snapshots.
+const BILLING_KEYS = ["debtorNumber", "datevAccount", "lexofficeId", "sevdeskId", "paymentTermsDays", "billingName", "billingStreet", "billingZip", "billingCity", "billingCountry", "billingEmail", "vatId"];
+function pickBilling(b) {
+  if (!b || typeof b !== "object") return null;
+  const out = {};
+  for (const k of BILLING_KEYS) if (b[k] != null && b[k] !== "") out[k] = b[k];
+  return Object.keys(out).length ? out : null;
+}
+
+function finalize(db, runId, { sha256: clientSha = null, actor, now, template = null, customerBilling = null }) {
   return db.transaction(() => {
     const run = db.prepare("SELECT * FROM billing_runs WHERE id = ?").get(runId);
     if (!run) throw new BillingError(404, "Abrechnungslauf nicht gefunden");
@@ -350,8 +361,10 @@ function finalize(db, runId, { sha256: clientSha = null, actor, now, template = 
       }
     }
     const runNo = nextRunNo(db, run.period_to);
+    const billing = pickBilling(customerBilling);
+    const customer = billing ? { ...draft.customer, billing } : draft.customer;
     const snapshot = {
-      version: 1, runNo, customer: draft.customer, periodFrom: run.period_from, periodTo: run.period_to,
+      version: 1, runNo, customer, periodFrom: run.period_from, periodTo: run.period_to,
       items: draft.items, totals: draft.totals, warnings: draft.warnings,
       template: template || null, finalizedAt: now, finalizedBy: actor || null,
     };
@@ -360,7 +373,7 @@ function finalize(db, runId, { sha256: clientSha = null, actor, now, template = 
     db.prepare(
       `UPDATE billing_runs SET status = 'festgeschrieben', run_no = ?, customer_json = ?, net_cents = ?, minutes_billed = ?, taxes_json = ?, warnings_json = ?,
          snapshot_json = ?, content_sha256 = ?, template_id = ?, template_json = ?, finalized_by = ?, finalized_at = ?, updated_at = ? WHERE id = ?`
-    ).run(runNo, JSON.stringify(draft.customer), draft.totals.netCents, draft.totals.minutesBilled, JSON.stringify(draft.totals.taxes), JSON.stringify(draft.warnings),
+    ).run(runNo, JSON.stringify(customer), draft.totals.netCents, draft.totals.minutesBilled, JSON.stringify(draft.totals.taxes), JSON.stringify(draft.warnings),
       JSON.stringify(snapshot), contentSha, template ? String(template.id) : null, template ? JSON.stringify(template) : null, actor || null, now, now, run.id);
     for (const [ticketId, t] of perTicket) {
       addEvent(db, ticketId, actor, "abgerechnet", { lauf: runNo, taetigkeiten: t.taetigkeiten, material: t.material, minuten: t.minuten }, now);

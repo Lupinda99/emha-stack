@@ -49,7 +49,7 @@ const without = (keys, ...drop) => keys.filter((k) => !drop.includes(k));
 // Techniker arbeiten auch in status, lookup und runbooks über den Standard hinaus (Rechte-Katalog
 // 2026-09-26): Alarme quittieren, Monitore, Wartungsfenster, Monitore aus lookup übernehmen,
 // Protokoll der Automatisierung.
-const TECH_EXTRA = ["status.quittieren", "status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll"];
+const TECH_EXTRA = ["status.quittieren", "status.monitore", "status.wartung", "lookup.nach-status", "runbooks.protokoll", "customers.export"];
 const TEMPLATES = [
   {
     name: "Techniker",
@@ -74,7 +74,7 @@ const TEMPLATES = [
       "zeiten.fremde-bearbeiten", "abrechnung.sehen", "abrechnung.export", "preise.sehen",
       "vertraege.verwalten", "vertraege.loeschen", "kunden.verwalten",
       "rmm.view",
-      "customers.anlegen", "customers.bearbeiten", "customers.kontakte", "customers.import",
+      "customers.anlegen", "customers.bearbeiten", "customers.kontakte", "customers.import", "customers.abrechnung", "customers.export",
       "know.lesen", "go.statistiken",
       "share.anlegen", "share.alle-sehen", "share.loeschen", "pass.anlegen", "pass.loeschen",
     ],

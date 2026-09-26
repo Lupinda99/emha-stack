@@ -12,7 +12,9 @@ const policyStore = require("./policy-store");
 const maintenance = require("./lib/maintenance");
 // Nur für invalidateWatchCache: eine neue Dienst-/Prozess-Überwachung soll mit dem nächsten
 // Heartbeat beim Agenten ankommen, nicht erst nach Ablauf des Caches.
-const { invalidateWatchCache } = require("./agent-api");
+const { invalidateWatchCache, newToken, sha256 } = require("./agent-api");
+const agentRecovery = require("./lib/agent-recovery");
+const remoteRoutes = require("./remote-routes");
 
 const ALERT_TRANSITIONS = {
   ack:      { from: ["open"], to: "acknowledged" },
@@ -944,7 +946,98 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       checks: checksRes.rows[0].n,
       matrix: matrix.rows[0],
       customers: perCustomer.rows,
+      // P0-2: Wiederanlauf, Eingangslücke, stille Standorte (für den Hinweis über der Übersicht).
+      intake: monitor.intakeStatus(),
     });
+  });
+
+  // --- Wiederanlauf nach Ausfall oder Restore (Tiefen-Audit A8, P1-7) ----------------------------
+  //
+  // Wer war kurz vor der Unterbrechung noch da und hat sich seitdem nicht mehr gemeldet? Nach einem
+  // Restore sind das vor allem Agenten, deren Credential nach dem Backup rotiert wurde (401). Der
+  // Stichtag ist das Ende der zuletzt erkannten Unterbrechung (lib/intake-guard.js) oder ein
+  // eigener (?since=). Dazu die abgewiesenen Credentials der letzten 24 h (lib/agent-recovery.js).
+  const RECOVERY_WINDOW_MS = 2 * 3600000;
+  app.get("/api/rmm/recovery", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const intake = monitor.intakeStatus();
+    let since = intake.lastOutage ? new Date(intake.lastOutage.to) : null;
+    let from = intake.lastOutage ? new Date(new Date(intake.lastOutage.from).getTime() - RECOVERY_WINDOW_MS) : null;
+    if (req.query.since) {
+      const t = Date.parse(String(req.query.since));
+      if (!Number.isFinite(t) || t > Date.now() || t < Date.now() - 30 * 86400000) {
+        return res.status(400).json({ error: "Stichtag: ein Zeitpunkt in den letzten 30 Tagen." });
+      }
+      since = new Date(t);
+      from = new Date(t - 24 * 3600000);
+    }
+    let agents = [];
+    if (since) {
+      agents = (await pool.query(
+        `SELECT a.id, a.hostname, a.customer_id, c.name AS customer_name, a.general_device_id, a.agent_version,
+                COALESCE(l.name, '') AS location_name, ${SEEN_SQL} AS seen_at, (a.mesh_node_id <> '') AS mesh_ready
+           FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+           LEFT JOIN locations l ON l.id = a.location_id
+          WHERE a.status = 'active' AND ${SEEN_SQL} < $1 AND ${SEEN_SQL} >= $2
+          ORDER BY c.name, lower(a.hostname) LIMIT 2000`, [since, from])).rows;
+    }
+    const failures = agentRecovery.listFailures();
+    const custIds = [...new Set(failures.flatMap((f) => f.customerIds))];
+    const names = new Map(custIds.length
+      ? (await pool.query(`SELECT id, name FROM customers WHERE id = ANY($1::int[]) AND deleted_at IS NULL`, [custIds])).rows.map((c) => [c.id, c.name])
+      : []);
+    res.json({
+      since: since ? since.toISOString() : null, from: from ? from.toISOString() : null, intake, agents,
+      failures: failures.slice(0, 200).map((f) => ({ ...f, customers: f.customerIds.map((id) => names.get(id)).filter(Boolean) })),
+      failureTotal: failures.length,
+      meshConfigured: remoteRoutes.configured(),
+    });
+  });
+
+  // Neu registrieren über MeshCentral: je Kunde ein Einmal-Profil (so viele Nutzungen wie
+  // gewählte Agenten, 4 h) samt PowerShell-Skript. Der Token steht nur in dieser Antwort; der
+  // Server behält den Hash, keine verschlüsselte Kopie (kein erneuter Download). Die Bindung an
+  // genau diese Agenten (purpose 'recovery', recovery_agent_ids, Migration 041) erlaubt die
+  // Wiederanmeldung ohne Freigabe — und nur für sie (agent-api.js).
+  app.post("/api/rmm/recovery/reenroll", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
+    const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return res.status(400).json({ error: "Keine Agenten gewählt." });
+    if (ids.length > 1000) return res.status(400).json({ error: "Höchstens 1000 Agenten auf einmal." });
+    const { rows } = await pool.query(
+      `SELECT a.id, a.hostname, a.customer_id, c.name AS customer_name, a.general_device_id, a.mesh_node_id
+         FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+        WHERE a.id = ANY($1::int[]) AND a.status = 'active' ORDER BY c.name, lower(a.hostname)`, [ids]);
+    if (!rows.length) return res.status(400).json({ error: "Keiner der gewählten Agenten ist aktiv." });
+    const byCustomer = new Map();
+    for (const a of rows) {
+      if (!byCustomer.has(a.customer_id)) byCustomer.set(a.customer_id, { customerId: a.customer_id, customerName: a.customer_name, agents: [] });
+      byCustomer.get(a.customer_id).agents.push(a);
+    }
+    const actor = currentUser(req);
+    const createdAt = new Date();
+    const expiresAt = new Date(createdAt.getTime() + agentRecovery.RECOVERY_TOKEN_MS);
+    const stamp = createdAt.toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    const groups = [];
+    for (const g of byCustomer.values()) {
+      const token = newToken();
+      const name = `Wiederanlauf ${stamp}`;
+      const profile = (await pool.query(
+        `INSERT INTO rmm_enrollment_profiles (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by,
+                                              purpose, recovery_agent_ids)
+         VALUES ($1, NULL, $2, $3, '', $4, $5, $6, 'recovery', $7::int[]) RETURNING id, created_at`,
+        [g.customerId, name, sha256(token), expiresAt, g.agents.length, actor, g.agents.map((a) => a.id)])).rows[0];
+      await logAudit(pool, { customerId: g.customerId, customerName: g.customerName, entityType: "rmm_enrollment_profiles", entityName: name,
+        action: "created", actor,
+        detail: `Wiederanlauf-Token für ${g.agents.length} ${g.agents.length === 1 ? "Agent" : "Agenten"} (${g.agents.slice(0, 10).map((a) => a.hostname).join(", ")}${g.agents.length > 10 ? " …" : ""}), einmalig je Agent, gültig 4 h` });
+      groups.push({
+        customerId: g.customerId, customerName: g.customerName, profileId: profile.id, expiresAt: expiresAt.toISOString(), token,
+        script: agentRecovery.reenrollScript({ token, expiresAt, label: g.customerName }),
+        agents: g.agents.map((a) => ({ id: a.id, hostname: a.hostname, generalDeviceId: a.general_device_id, meshReady: Boolean(a.mesh_node_id) })),
+      });
+    }
+    res.set("Cache-Control", "no-store");
+    res.json({ groups, skipped: ids.length - rows.length });
   });
 }
 

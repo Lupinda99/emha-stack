@@ -39,6 +39,9 @@ const agentReleases = require("./agent-releases");
 const remoteRoutes = require("./remote-routes");
 const networkRoutes = require("./network-routes");
 const agentExtras = require("./agent-extras");
+// Tiefen-Audit A8: Wiederanlauf nach Restore (P1-7) und Uhrzeit-Abweichung (P1-5).
+const agentRecovery = require("./lib/agent-recovery");
+const clockSkew = require("./lib/clock-skew");
 
 const TOKEN_PREFIX = "emha_";
 // Seit Agent 2.6 fahren Proben, Festplattenzustand, VMs und SNMP-Ergebnisse (Switch mit 128 Ports)
@@ -421,7 +424,20 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     return async (req, res) => {
       const token = bearerOf(req);
       const agent = await agentFromToken(token);
-      if (!agent) return res.status(401).json({ error: "Ungültiges oder gesperrtes Credential." });
+      const sourceIp = (req.ctx && req.ctx.sourceIp) || req.ip || "";
+      if (!agent) {
+        // P1-7: abgewiesene Credentials sichtbar machen (nach einem Restore die ausgesperrten
+        // Agenten). Nur Tokens in Agent-Form, nur ein Hash-Präfix, eine Logzeile je Stunde.
+        if (token.startsWith(TOKEN_PREFIX)) {
+          const hash = sha256(token);
+          if (agentRecovery.recordAuthFailure({ tokenHash: hash, sourceIp, path: req.path })) {
+            console.warn(`Agent-API: unbekanntes Credential ${hash.slice(0, 12)}… von ${sourceIp || "unbekannt"} (${req.path})`);
+          }
+          if (metrics && metrics.inc) metrics.inc("agent_auth_unknown_total");
+        }
+        return res.status(401).json({ error: "Ungültiges oder gesperrtes Credential." });
+      }
+      agentRecovery.noteSource(sourceIp, agent);
       // Kunde im Papierkorb (Auftrag 2026-09-21, Zusatz "Bopp taucht im RMM weiterhin auf"): der
       // Agent soll aufhören, Daten zu liefern, bis ein Mensch den Kunden wiederherstellt — 410
       // statt 401/403, damit ein Collector das von einem echten Zugangsproblem unterscheiden kann.
@@ -507,6 +523,24 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     //       ist wirkungslos, bis freigegeben ist (agentFromToken kennt die Warteschlange nicht),
     //       und danach läuft er von selbst weiter, ohne dass jemand noch einmal hin muss.
     //   (c) sonst — Tausch wie bisher, aber mit eigenem Verlaufseintrag.
+    //
+    // P1-7 (Review M1): ein Wiederanlauf-Profil (purpose 'recovery', Migration 041) gilt NUR für
+    // die Agenten, für die es ausgestellt wurde — über MachineGuid/SMBIOS-UUID gefunden, nie für
+    // eine neue Identität und nie für einen anderen Rechner desselben Kunden.
+    const isRecovery = profile.purpose === "recovery";
+    if (isRecovery) {
+      const prev = existing.rows[0];
+      const bound = (profile.recovery_agent_ids || []).map(Number);
+      if (!prev || !bound.includes(prev.id)) {
+        await logAudit(pool, {
+          customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
+          action: "enroll-denied", agentId: prev ? prev.id : undefined, result: "denied",
+          detail: `Wiederanlauf-Token „${profile.name}" für eine nicht ausgewählte Identität abgelehnt`,
+          actor: "agent",
+        });
+        return res.status(403).json({ error: "Dieser Wiederanlauf-Token gilt nur für die ausgewählten Agenten." });
+      }
+    }
     if (existing.rows.length > 0) {
       const prev = existing.rows[0];
 
@@ -523,7 +557,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       }
 
       const lastSeenMs = prev.last_seen_at ? Date.now() - new Date(prev.last_seen_at).getTime() : Infinity;
-      const alive = prev.status === "active" && lastSeenMs < REENROLL_GRACE_MS;
+      // P1-7: ein Wiederanlauf-Profil für genau diesen Agenten, der sich seit dem Ausstellen nicht
+      // gemeldet hat, ist kein Übernahmeverdacht: nach einem Restore ist „zuletzt gesehen" der
+      // Stand des Backups. Meldet er sich doch, gilt die Freigabe wie immer. Quarantäne bleibt.
+      const recovery = isRecovery && prev.status === "active" &&
+        (!prev.last_seen_at || new Date(prev.last_seen_at) < new Date(profile.created_at));
+      const alive = prev.status === "active" && lastSeenMs < REENROLL_GRACE_MS && !recovery;
       if (alive || prev.status === "quarantined") {
         await pool.query(
           `INSERT INTO rmm_agent_reenrollments
@@ -603,6 +642,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // Wer es noch hat, soll es nicht weitere 48 Stunden benutzen können — die Wiederanmeldung
       // ist der Fall, in dem der bisherige Inhaber gerade NICHT mehr der ist, der senden soll.
       await recordCredential(pool, agent.id, sha256(credential), "reenroll", { overlapHours: 0 });
+      const viaRecovery = isRecovery;
+      if (viaRecovery) {
+        await pool.query(`UPDATE rmm_enrollment_profiles SET recovery_agent_ids = array_remove(recovery_agent_ids, $2) WHERE id = $1`,
+          [profile.id, agent.id]);
+      }
       // (c) Jeder Credential-Tausch bekommt seinen eigenen Eintrag. Der allgemeine
       // "enrolled"-Eintrag unten sagt nicht, dass hier ein bestehender Zugang ersetzt wurde —
       // genau das ist aber das sicherheitsrelevante Ereignis.
@@ -612,7 +656,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         deviceId: agent.general_device_id || undefined,
         detail: `Bestehender Agent hat bei Wiederanmeldung ein neues Credential bekommen (zuletzt gesehen: ${
           existing.rows[0].last_seen_at ? new Date(existing.rows[0].last_seen_at).toISOString() : "nie"
-        })`,
+        })${viaRecovery ? " — Wiederanlauf über MeshCentral" : ""}`,
         actor: "agent",
       });
     } else {
@@ -673,6 +717,13 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     metricsBody,
     requireAgent(async (req, res, agent) => {
       const m = req.body || {};
+      // P1-5: agenttypische Uhr-Abweichung fortschreiben (lib/clock-skew.js: Minimum, wächst nur im
+      // normalen Takt, nachgereichte Pakete aus der Warteschlange zählen nicht) und die Sammelzeit
+      // damit auf unsere Uhr umrechnen.
+      const skew = clockSkew.observe(agent.id, agent.clock_offset_seconds ?? null, m.collectedAt);
+      if (skew.persist) {
+        await pool.query(`UPDATE rmm_agents SET clock_offset_seconds = $2, clock_offset_at = now() WHERE id = $1`, [agent.id, skew.offset]);
+      }
 
       await pool.query(`UPDATE rmm_agents SET last_seen_at = now() WHERE id = $1`, [agent.id]);
       // SNMP-Ergebnisse gehören zu den abgefragten Geräten, nicht zum Poller — auch ein Poller ohne
@@ -704,7 +755,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
          VALUES ($1,$2, COALESCE($3::timestamptz, now()), $4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
         [
           agent.general_device_id, agent.id,
-          collectedAtOrNull(m.collectedAt),
+          clockSkew.correctedCollectedAt(m.collectedAt, skew.offset),
           num(m.cpuPercent), num(m.memPercent), num(m.memTotalGb),
           JSON.stringify(normalizeDisks(m.disks)),
           num(m.uptimeSeconds),
@@ -1018,6 +1069,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
         commandsHalted: halted,
         rotate,
         update,
+        // P1-5 (vorbereitet für Agent 2.7, P1-8): Serverzeit, damit der Agent Ablaufzeiten von
+        // Befehlen mit dem Versatz zu seiner eigenen Uhr vergleichen kann.
+        serverTime: new Date().toISOString(),
       });
     })
   );

@@ -2,6 +2,7 @@
 // Geräts (letzte Messwerte + Agent) und ein Check-Objekt, gibt ein Urteil zurück. Was daraus wird
 // (Zähler, Alert), entscheidet der Auswertungsjob in rmm-monitor.js anhand von stepCheck().
 const crypto = require("crypto");
+const clockSkew = require("./lib/clock-skew");
 
 // Parameterarten: "string"/"number" Pflicht, "string?"/"number?" optional. example: Vorbelegung
 // in der Oberfläche.
@@ -33,6 +34,9 @@ const CHECK_TYPES = {
                            params: { host: "string", port: "number?", days: "number" }, example: { host: "mail.firma.de", port: 443, days: 21 } },
   disk_health:           { label: "Festplattenzustand (SMART/Speicher-Subsystem) nicht in Ordnung", params: {}, example: {} },
   hyperv_vm:             { label: "Hyper-V-VM läuft nicht („*“ = alle mit automatischem Start)", params: { vm: "string" }, example: { vm: "*" } },
+  // Tiefen-Audit A8, P1-5: Uhrzeit des Geräts gegen die Serverzeit (Abweichung beim Empfang der
+  // Messwerte, lib/clock-skew.js). Eine falsche Uhr lässt Befehle beim Agenten still verfallen.
+  clock_skew:            { label: "Uhrzeit des Geräts weicht um mehr als … Minuten ab", params: { maxSkewMinutes: "number" }, example: { maxSkewMinutes: 5 } },
   // SNMP-Geräte (snmp: true): gelten für die eingerichteten SNMP-Ziele, nicht für Agenten-Geräte.
   snmp_unreachable:      { label: "SNMP-Gerät antwortet nicht", snmp: true, params: {}, example: {} },
   printer_supply_low:    { label: "Drucker: Verbrauchsmaterial unter …%", snmp: true, params: { lessThan: "number" }, example: { lessThan: 10 } },
@@ -104,6 +108,11 @@ function diskFree(metrics, drive) {
   return d && Number(d.totalGb) > 0 ? Math.round((Number(d.freeGb) / Number(d.totalGb)) * 100) : null;
 }
 
+// Lebenszeichen für agent_offline_minutes: im Dienstmodus der Heartbeat, sonst der letzte Kontakt.
+function offlineStamp(agent) {
+  return agent?.service_mode ? agent.last_heartbeat_at || agent.last_seen_at : agent?.last_seen_at;
+}
+
 // Rückgabe { failed, value }. Unbekanntes ist NICHT kaputt: ohne Messwert kein Fehlschlag —
 // sonst würde jedes frisch angelegte Gerät sofort alarmieren.
 function evaluateCheck(check, { metrics, agent, now, scriptResult }) {
@@ -122,7 +131,7 @@ function evaluateCheck(check, { metrics, agent, now, scriptResult }) {
       return v == null ? { failed: false, value: "" } : { failed: Number(v) > Number(p.greaterThan), value: `${Math.round(v)} %` };
     }
     case "agent_offline_minutes": {
-      const stamp = agent?.service_mode ? agent.last_heartbeat_at || agent.last_seen_at : agent?.last_seen_at;
+      const stamp = offlineStamp(agent);
       if (!stamp || agent.status !== "active") return { failed: false, value: "" };
       const min = (now - new Date(stamp)) / 60000;
       // Im Normalfall ein fester Wert: rmm-monitor.js schreibt den Zustand nur bei Änderung, und
@@ -182,6 +191,13 @@ function evaluateCheck(check, { metrics, agent, now, scriptResult }) {
       const vm = vms.find((v) => String(v.name).toLowerCase() === want.toLowerCase());
       if (!vm) return { failed: false, value: "nicht vorhanden" };
       return { failed: vm.state !== "Running", value: vm.state };
+    }
+    case "clock_skew": {
+      const s = metrics?.clock_skew_seconds;
+      if (s === null || s === undefined || !Number.isFinite(Number(s))) return { failed: false, value: "" };
+      const failed = Math.abs(Number(s)) > Number(p.maxSkewMinutes) * 60;
+      // Im Normalfall ein fester Wert (Zustand wird nur bei Änderung geschrieben).
+      return { failed, value: failed ? clockSkew.describe(Number(s)) : `Abweichung unter ${Number(p.maxSkewMinutes)} min` };
     }
     default:
       return { failed: false, value: "" };
@@ -265,8 +281,33 @@ const SNMP_STALE_MS = 20 * 60000;
 // Urteil möglich (keine oder veraltete Messung). pending = Prüfskript ohne fertiges Ergebnis.
 // lastSampleAt (nur Prüfskript): Zeitpunkt des zuletzt gezählten Ergebnisses aus rmm_check_state —
 // ohne neues Ergebnis (Gerät aus, Läufe verfallen) wird der Zustand daran gemessen.
-function verdict(check, { metrics, agent, now, scriptResult, lastSampleAt = null }) {
-  if (check.type === "agent_offline_minutes") return { ...evaluateCheck(check, { metrics, agent, now }), sampleAt: null };
+//
+// Seit P1-5 (Tiefen-Audit A8, Szenario 12) ist collected_at die KORRIGIERTE Sammelzeit
+// (agent-api.js: collectedAt + agenttypische Abweichung, lib/clock-skew.js). Vorher ging die rohe
+// Agent-Uhr ein: ging sie mehr als 15 Minuten nach, galt jede Messung als veraltet und alle Checks
+// standen still auf „unbekannt". Nicht die Empfangszeit (received_at): nachgereichte Pakete aus
+// der Warteschlange des Agenten kämen damit als frisch an und urteilten mit alten Werten.
+//
+// offlineGuard (P0-2, lib/intake-guard.js guardFor): Schutz vor Fehl-Offline-Alarmen, wenn WIR
+// nicht zugehört haben. hold → kein Urteil (pending, held nennt den Grund); since → die
+// Offline-Zeit zählt frühestens ab since.
+function sampleTime(metrics) {
+  return new Date(metrics.collected_at);
+}
+
+function offlineVerdict(check, { agent, now, guard }) {
+  const r = { ...evaluateCheck(check, { agent, now }), sampleAt: null };
+  if (!r.failed || !guard) return r;
+  if (guard.hold) return { failed: false, pending: true, held: guard.hold, siteKey: guard.siteKey || null, value: r.value, sampleAt: null };
+  if (guard.since) {
+    const from = Math.max(new Date(offlineStamp(agent)).getTime(), new Date(guard.since).getTime());
+    if ((now - from) / 60000 <= Number(check.params?.greaterThan)) return { failed: false, pending: true, held: "grace", value: r.value, sampleAt: null };
+  }
+  return r;
+}
+
+function verdict(check, { metrics, agent, now, scriptResult, lastSampleAt = null, offlineGuard = null }) {
+  if (check.type === "agent_offline_minutes") return offlineVerdict(check, { agent, now, guard: offlineGuard });
   if (check.type === "script_check") {
     // Frische wie bei Messwerten: drei Prüfintervalle ohne neues Ergebnis = unbekannt.
     const staleMs = 3 * Math.max(5, Number(check.params?.intervalMinutes) || 15) * 60000;
@@ -277,7 +318,7 @@ function verdict(check, { metrics, agent, now, scriptResult, lastSampleAt = null
     return { ...r, sampleAt: at };
   }
   if (!metrics || !metrics.collected_at) return { failed: false, unknown: true, value: "unbekannt: keine Messwerte", sampleAt: null };
-  const at = new Date(metrics.collected_at);
+  const at = sampleTime(metrics);
   if (now - at > STALE_AFTER_MS) {
     return { failed: false, unknown: true, value: "unbekannt: keine aktuellen Messwerte", sampleAt: null };
   }
@@ -405,6 +446,7 @@ function validateCheck(check) {
   if (["printer_supply_low", "ups_charge_low"].includes(check.type) && !(Number(p.lessThan) >= 1 && Number(p.lessThan) <= 100)) return "Prozent: 1 bis 100.";
   if (check.type === "service_running" && !/^[A-Za-z0-9_.\-]{1,80}$/.test(p.service)) return "Ungültiger Dienstname.";
   if (check.type === "process_running" && !/^[A-Za-z0-9_. \-]{1,100}$/.test(p.process)) return "Ungültiger Prozessname.";
+  if (check.type === "clock_skew" && !(Number.isInteger(Number(p.maxSkewMinutes)) && p.maxSkewMinutes >= 1 && p.maxSkewMinutes <= 1440)) return "Abweichung: 1 bis 1440 Minuten.";
   if (check.type === "script_check") {
     if (!Number.isInteger(Number(p.versionId)) || Number(p.versionId) < 1) return "Skriptversion fehlt.";
     const iv = Number(p.intervalMinutes);
@@ -442,6 +484,7 @@ const PARAM_FIELDS = {
   days:           { label: "Warnen ab … Tagen", min: 1, max: 365, step: 1 },
   vm:             { label: "VM-Name", placeholder: "*", hint: "„*“ = alle VMs mit automatischem Start" },
   interface:      { label: "Portname", placeholder: "GigabitEthernet1/0/1" },
+  maxSkewMinutes: { label: "Höchstens … Minuten Abweichung", min: 1, max: 1440, step: 1, hint: "Gegen die Serverzeit beim Empfang der Messwerte" },
 };
 
 // Sammelrollen für den Geltungsbereich: "alle Server" / "alle Arbeitsplätze" über die Einzelrollen
@@ -478,7 +521,7 @@ function applyOverride(check, override) {
 
 // Zahl-Parameter, die eine Ausnahme überschreiben darf: die Schwellen, nie der Gegenstand der
 // Prüfung (Laufwerk, Dienst, Host) — sonst prüfte die "Ausnahme" etwas ganz anderes.
-const OVERRIDABLE_PARAMS = ["lessThan", "greaterThan", "maxMs", "days", "minCount"];
+const OVERRIDABLE_PARAMS = ["lessThan", "greaterThan", "maxMs", "days", "minCount", "maxSkewMinutes"];
 
 function validateOverride(check, body) {
   const b = body || {};
@@ -525,7 +568,7 @@ function validateScope(check, roles) {
 const CHECK_TEMPLATES = {
   server: {
     label: "MSP-Grundschutz Server",
-    description: "Offline, Plattenplatz, Defender, Firewall, Festplattenzustand, Hyper-V-VMs und die üblichen Serverdienste. Gilt für alle Server; Dienste, die es auf einem Server nicht gibt, lösen keinen Alarm aus.",
+    description: "Offline, Plattenplatz, Defender, Firewall, Festplattenzustand, Hyper-V-VMs, Uhrzeit und die üblichen Serverdienste. Gilt für alle Server; Dienste, die es auf einem Server nicht gibt, lösen keinen Alarm aus.",
     scope_role: "any-server",
     checks: [
       { key: "srv-offline", name: "Server seit 15 min offline", type: "agent_offline_minutes", params: { greaterThan: 15 }, severity: "critical", failure_threshold: 1 },
@@ -540,24 +583,26 @@ const CHECK_TEMPLATES = {
       { key: "srv-sql", name: "SQL Server läuft nicht", type: "service_running", params: { service: "MSSQLSERVER" }, severity: "error", failure_threshold: 2 },
       { key: "srv-veeam", name: "Veeam Backup-Dienst läuft nicht", type: "service_running", params: { service: "VeeamBackupSvc" }, severity: "error", failure_threshold: 2 },
       { key: "srv-reboot", name: "Server: Neustart ausstehend", type: "pending_reboot", params: {}, severity: "info", failure_threshold: 3 },
+      { key: "srv-clock", name: "Server: Uhrzeit weicht ab", type: "clock_skew", params: { maxSkewMinutes: 5 }, severity: "warning", failure_threshold: 2 },
     ],
   },
   workstation: {
     label: "MSP-Grundschutz Arbeitsplatz",
-    description: "Plattenplatz, Defender, Firewall und Festplattenzustand für Arbeitsplätze und Notebooks. Kein Offline-Check: Arbeitsplätze sind abends aus.",
+    description: "Plattenplatz, Defender, Firewall, Festplattenzustand und Uhrzeit für Arbeitsplätze und Notebooks. Kein Offline-Check: Arbeitsplätze sind abends aus.",
     scope_role: "any-workstation",
     checks: [
       { key: "ws-disk-10", name: "Arbeitsplatz: C: unter 10 % frei", type: "disk_free_percent", params: { drive: "C:", lessThan: 10 }, severity: "warning", failure_threshold: 3 },
       { key: "ws-defender", name: "Arbeitsplatz: Defender aus", type: "defender_off", params: {}, severity: "error", failure_threshold: 2 },
       { key: "ws-firewall", name: "Arbeitsplatz: Firewall aus", type: "firewall_off", params: {}, severity: "warning", failure_threshold: 3 },
       { key: "ws-smart", name: "Arbeitsplatz: Festplatte nicht in Ordnung", type: "disk_health", params: {}, severity: "error", failure_threshold: 1 },
+      { key: "ws-clock", name: "Arbeitsplatz: Uhrzeit weicht ab", type: "clock_skew", params: { maxSkewMinutes: 5 }, severity: "warning", failure_threshold: 3 },
     ],
   },
 };
 
 module.exports = {
-  CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS,
+  CHECK_TYPES, SEVERITIES, PROBE_TYPES, SNMP_TYPES, STALE_AFTER_MS, UNKNOWN_RESOLVE_MS, SNMP_STALE_MS,
   PARAM_FIELDS, ROLE_GROUPS, CHECK_TEMPLATES, OVERRIDABLE_PARAMS,
-  evaluateSnmp, normalizeParams, evaluateCheck, verdict, snmpVerdict, combineVerdicts, stepCheck, validateCheck, diskFree, probeKey, probeParams,
+  evaluateSnmp, normalizeParams, evaluateCheck, verdict, offlineStamp, sampleTime, snmpVerdict, combineVerdicts, stepCheck, validateCheck, diskFree, probeKey, probeParams,
   roleMatches, checkApplies, applyOverride, validateOverride, validateScope,
 };

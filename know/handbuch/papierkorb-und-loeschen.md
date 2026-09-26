@@ -3,7 +3,7 @@ titel: Papierkorb und Löschen
 teil: verwaltung
 reihenfolge: 4
 zielgruppe: admin
-kurz: Was beim Deaktivieren, Wiederherstellen, Zusammenführen und endgültigen Löschen eines Kunden in allen Apps passiert.
+kurz: Was beim Deaktivieren, Wiederherstellen, Zusammenführen und endgültigen Löschen eines Kunden in allen Apps passiert — und was mit entfernten Ansprechpartnern.
 ---
 
 Weil alle Apps am Kundenstamm hängen, wirkt Löschen **überall**. Deshalb gibt es zwei Stufen.
@@ -28,8 +28,9 @@ auslösen: **„Jetzt endgültig löschen“**.
 > Zeiteinträge, Verträge, Dokumentation mit Zugängen, Geräte, Messwerte, Notfallhandbuch,
 > Durchläufe, Statusseiten. Das lässt sich nicht rückgängig machen. Nur das Backup hilft dann noch.
 
-Im Kundenstamm bleiben nur Name und Kundennummer als Merker stehen, etwa weil die Nummer auf alten
-Rechnungen steht. Ansprechpartner werden gelöscht, der Name ist danach wieder frei.
+Im Kundenstamm bleiben nur Name, Kundennummer und Debitorennummer als Merker stehen, etwa weil die
+Nummer auf alten Rechnungen steht. Ansprechpartner werden gelöscht, der Name ist danach wieder frei.
+Auch aus dem Änderungsprotokoll verschwinden die alten Werte und die Namen der Ansprechpartner.
 
 **Vor dem endgültigen Löschen prüfen:** Brauchen wir Leistungsnachweise oder die Dokumentation noch
 (Aufbewahrungsfristen, Übergabe an einen Nachfolger)? Dann vorher exportieren: Leistungsnachweis
@@ -40,6 +41,27 @@ als PDF und CSV, die Dokumentation über „Alles exportieren“.
 Dubletten werden zusammengeführt statt gelöscht. Das Ziel behält seine Nummer, alles andere wandert
 hinüber, und jede App hängt ihre Daten auf das Ziel um. Der zusammengeführte Kunde bleibt als
 Verweis stehen und wird nie endgültig gelöscht. Auch das lässt sich nicht rückgängig machen.
+
+# Ansprechpartner
+
+Ein Ansprechpartner, der in der Kundenakte **entfernt** wird, kommt in den Papierkorb — im Reiter
+**Papierkorb** von [Kunden](app:customers) steht er unter „Ansprechpartner“ mit dem Termin der
+Anonymisierung. Portalzugang und Hauptkontakt-Merker entfallen sofort, seine Portal-Sitzungen enden.
+
+- **Wiederherstellen** geht bis zum Ablauf der Frist (dieselbe Papierkorb-Frist wie bei Kunden).
+  Portalzugang und Hauptkontakt vergibt danach ein Mensch neu.
+- Nach der Frist wird er **anonymisiert** statt gelöscht: Name wird „Ehemaliger Kontakt“, E-Mail,
+  Telefon, Mobil, Notiz, Rollen und Erreichbarkeit werden geleert — auch im Änderungsprotokoll. Die
+  Zeile selbst bleibt, damit Tickets und Portal-Antworten, die auf ihn zeigen, „Ehemaliger Kontakt“
+  anzeigen statt ins Leere zu laufen.
+- Ein Administrator kann im Papierkorb **„Jetzt anonymisieren“** (etwa bei einem Löschersuchen
+  der Person). Das ist endgültig.
+
+Die **Datenauskunft** zu einer Person (Zeilenmenü des Ansprechpartners) gibt es bis zur
+Anonymisierung.
+
+> [!hinweis] Was in Tickets selbst steht — Betreff, Beschreibung, Antworten mit Namen im Text —
+> ändert die Anonymisierung nicht. Das bleibt Sache des Service Desk.
 
 # Einzelne Datensätze
 

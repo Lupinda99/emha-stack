@@ -31,6 +31,11 @@ const portalAdmin = require("./lib/portal-admin-client");
 const settingsMail = require("./lib/settings-mail-client");
 const { createCache } = require("./lib/console/cache");
 const { allowedWithCapability } = require("./lib/console/modules");
+const CONTACTS = require("./lib/contacts");
+const CHANGES = require("./lib/changes");
+const CONTACTS_CSV = require("./lib/contacts-csv");
+const PREFS = require("./lib/console/prefs");
+const { ALL_KEYS: CATALOG_KEYS } = require("./lib/stack-perms");
 
 // Die Kundenakte darf öfter geladen werden als die Attention Queue (man klickt sich durch
 // mehrere Kunden), aber nicht in einer Schleife.
@@ -44,6 +49,9 @@ const DOMAIN = process.env.DOMAIN || "localhost";
 const BRAND_NAME = process.env.BRAND_NAME || DOMAIN;
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `https://customers.${DOMAIN}`;
 const LIST_LIMIT = 500;
+const PAGE_SIZES = [25, 50, 100, 200];
+const BULK_MAX = 500;
+const TICKETS_INTERNAL_URL = String(process.env.TICKETS_INTERNAL_URL || "http://tickets:3000").replace(/\/+$/, "");
 
 function headerUtf8(req, name) {
   const val = req.header(name);
@@ -94,13 +102,25 @@ const COLUMNS = {
   country: "country",
   vatId: "vat_id",
   notes: "notes",
+  owner: "owner",
   portalEnabled: "portal_enabled",
 };
 const FIELD_LABELS = {
   name: "Name", shortName: "Kurzname", status: "Status", industry: "Branche", website: "Website",
   email: "E-Mail", phone: "Telefon", street: "Straße", zip: "PLZ", city: "Ort", country: "Land",
-  vatId: "USt-ID", notes: "Notizen", tags: "Tags", portalEnabled: "Kundenportal",
+  vatId: "USt-ID", notes: "Notizen", tags: "Tags", owner: "Zuständig", portalEnabled: "Kundenportal",
 };
+// Feld-Diff der Stammdaten (lib/changes.js): Status und Portal als Wort, Tags als Liste.
+const CUSTOMER_DIFF_SPEC = Object.entries(FIELD_LABELS).map(([key, label]) => {
+  if (key === "status") return [key, label, (v) => (v ? V.STATUS_LABELS[v] || v : null)];
+  if (key === "portalEnabled") return [key, label, (v) => (v == null ? null : v ? "eingeschaltet" : "ausgeschaltet")];
+  return [key, label];
+});
+const BILLING_DIFF_SPEC = V.BILLING_FIELDS.map(([key, , label]) => [key, label]);
+// Rechte der Tiefe-Runde (customers.abrechnung/export/auskunft) stehen im Rechte-Katalog
+// (lib/stack-perms.js), Standard aus. Fehlt ein Schlüssel im Katalog (ältere Kopie), gilt das
+// Ersatzrecht bzw. — ohne Ersatz — nur Administratoren.
+const CATALOG = new Set(CATALOG_KEYS);
 
 function createApp(options = {}) {
   const app = express();
@@ -249,30 +269,27 @@ function createApp(options = {}) {
       // Review 2026-09-24, Befund 1 ("Stichtag"): wann das Portal für diesen Kunden zum ersten Mal
       // eingeschaltet wurde -- die Kundenakte zeigt das als "freigeschaltet seit …" an.
       portalEnabledAt: row.portal_enabled_at || null,
+      owner: row.owner || null,
+      billing: billingOut(row),
       version: row.version,
     };
   }
-  function contactOut(row) {
-    if (!row) return null;
-    return {
-      id: row.id,
-      customerId: row.customer_id,
-      name: row.name,
-      role: row.role,
-      email: row.email,
-      phone: row.phone,
-      mobile: row.mobile,
-      portalAccess: row.portal_access || "none",
-      // Tiefe-Runde portal-inhalte: vom Kontakt selbst im Portal abgeschaltete Mail-Benachrichtigungen
-      // (tickets liest das über den Sync, lib/customers-sync.js listContacts()).
-      portalNotify: row.portal_notify !== 0,
-      isPrimary: !!row.is_primary,
-      notes: row.notes,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      deletedAt: row.deleted_at,
-      version: row.version,
-    };
+  // Abrechnungsstamm (Tiefe-Runde 2026-09-26, Paket 5). Geht mit in den Sync, damit Apps wie
+  // tickets ihn ohne zusätzlichen Aufruf kennen; `addressDiffers` sagt, ob die Rechnung an eine
+  // andere Anschrift als die Firmenanschrift geht.
+  function billingOut(row) {
+    const b = {};
+    for (const [key, column] of V.BILLING_FIELDS) b[key] = row[column] ?? null;
+    b.vatId = row.vat_id || null;
+    b.addressDiffers = !!(row.billing_name || row.billing_street || row.billing_zip || row.billing_city);
+    return b;
+  }
+  const contactOut = CONTACTS.contactOut;
+  function canKey(req, key, fallback = null) {
+    const u = authUser(req);
+    if (u.isAdmin) return true;
+    if (CATALOG.has(key)) return u.can(key);
+    return fallback ? u.can(fallback) : false;
   }
 
   function ctxOf(req) {
@@ -377,6 +394,10 @@ function createApp(options = {}) {
     }
   }
 
+  // Die CSV kommt als Text (eine Datei kann deutlich größer als ein JSON-Formular sein), deshalb
+  // ein eigener Parser mit 2 MB statt der 256 kB des JSON-Parsers (Kunden- und Kontakt-Import).
+  const csvBody = express.text({ type: ["text/csv", "text/plain"], limit: "2mb" });
+
   // --- Schreibpfade -------------------------------------------------------------------------------
   const insertCustomerStmt = db.prepare(
     `INSERT INTO customers (id, number, name, name_norm, short_name, status, industry, website, email, phone, street, zip, city,
@@ -424,7 +445,7 @@ function createApp(options = {}) {
         updated_at: now,
         version: nextVersion(db),
       });
-      logChange(db, id, { actor, app, ts: now, summary: `Kunde angelegt: ${value.name}` });
+      logChange(db, id, { actor, app, ts: now, kind: "kunde", summary: `Kunde angelegt: ${value.name}` });
       const created = q.customer.get(id);
       emitCustomerEvent("customer.created", created, { actor }, { originApp, number: created.number });
       return created;
@@ -474,6 +495,7 @@ function createApp(options = {}) {
       }
     }
     if (!sets.length) return { customer: row, changed: [] };
+    const diff = CHANGES.diffValues(customerOut(row), value, CUSTOMER_DIFF_SPEC);
     const now = Date.now();
     // Kundenportal (Spec §9, Entscheidung des Betreibers 2026-09-24): beim Einschalten (0 → 1)
     // bekommt der Hauptansprechpartner automatisch "alle Tickets" — sonst wäre das Portal für
@@ -493,12 +515,17 @@ function createApp(options = {}) {
       sets.push("updated_at = ?", "version = ?");
       params.push(now, nextVersion(db), row.id);
       db.prepare(`UPDATE customers SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-      logChange(db, row.id, { actor, app, ts: now, summary: `Geändert: ${changed.join(", ")}` });
+      const onlyPortal = changed.length === 1 && changed[0] === FIELD_LABELS.portalEnabled;
+      logChange(db, row.id, { actor, app, ts: now, kind: onlyPortal ? "portal" : "kunde", diff, summary: `Geändert: ${changed.join(", ")}` });
       if (togglesPortalOn) {
         const primary = db.prepare("SELECT id, name FROM contacts WHERE customer_id = ? AND is_primary = 1 AND deleted_at IS NULL").get(row.id);
         if (primary) {
           db.prepare("UPDATE contacts SET portal_access = 'all', updated_at = ?, version = ? WHERE id = ?").run(now, nextVersion(db), primary.id);
-          logChange(db, row.id, { actor, app, ts: now, summary: `Portalzugang „Alle Tickets" für Hauptansprechpartner ${primary.name} gesetzt (Kundenportal eingeschaltet)` });
+          logChange(db, row.id, {
+            actor, app, ts: now, kind: "portal", contactId: primary.id,
+            diff: [{ field: "portalAccess", label: "Portalzugang", from: V.PORTAL_ACCESS_LABELS.none, to: V.PORTAL_ACCESS_LABELS.all }],
+            summary: `Portalzugang „Alle Tickets" für Hauptansprechpartner ${primary.name} gesetzt (Kundenportal eingeschaltet)`,
+          });
         }
       }
       const next = q.customer.get(row.id);
@@ -521,10 +548,15 @@ function createApp(options = {}) {
     const defs = fields.listFieldDefs(db).map(fieldDefOut);
     const v = fields.validateCustomFieldValues(defs, rawValues, { enforceRequired: true });
     if (v.error) return { status: 400, error: v.error };
+    const beforeValues = parseCustomJson(row.custom_json);
+    const labelOf = new Map(defs.map((d) => [d.key, d.label]));
+    const keys = [...new Set([...Object.keys(beforeValues), ...Object.keys(v.value)])];
+    const diff = CHANGES.diffValues(beforeValues, Object.fromEntries(keys.map((k) => [k, v.value[k] ?? null])), keys.map((k) => [k, labelOf.get(k) || k]));
+    if (!diff.length) return { customer: row };
     const now = Date.now();
     const updated = db.transaction(() => {
       db.prepare("UPDATE customers SET custom_json = ?, updated_at = ?, version = ? WHERE id = ?").run(JSON.stringify(v.value), now, nextVersion(db), row.id);
-      logChange(db, row.id, { actor, app, ts: now, summary: "Weitere Angaben geändert" });
+      logChange(db, row.id, { actor, app, ts: now, kind: "felder", diff, summary: "Weitere Angaben geändert" });
       const next = q.customer.get(row.id);
       emitCustomerEvent("customer.updated", next, { actor }, { fields: ["Weitere Angaben"] });
       return next;
@@ -554,68 +586,45 @@ function createApp(options = {}) {
     })();
   }
 
+  // Ansprechpartner: Schreibwege in lib/contacts.js (Diff-Protokoll, Rollen, Papierkorb).
   function insertContact(customerId, value, { actor = null, app = null } = {}) {
-    const now = Date.now();
-    const id = newId();
-    return db.transaction(() => {
-      if (value.isPrimary) clearPrimary(customerId, now);
-      db.prepare(
-        `INSERT INTO contacts (id, customer_id, name, role, email, phone, mobile, is_primary, notes, created_at, updated_at, version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(id, customerId, value.name, value.role ?? null, value.email ?? null, value.phone ?? null, value.mobile ?? null, value.isPrimary ? 1 : 0, value.notes ?? null, now, now, nextVersion(db));
-      logChange(db, customerId, { actor, app, ts: now, summary: `Ansprechpartner angelegt: ${value.name}` });
-      return q.contact.get(id);
-    })();
+    return CONTACTS.insertContact(db, customerId, value, { actor, app });
   }
-
-  function clearPrimary(customerId, now) {
-    const others = db.prepare("SELECT id FROM contacts WHERE customer_id = ? AND is_primary = 1 AND deleted_at IS NULL").all(customerId);
-    const stmt = db.prepare("UPDATE contacts SET is_primary = 0, updated_at = ?, version = ? WHERE id = ?");
-    for (const o of others) stmt.run(now, nextVersion(db), o.id);
-  }
-
-  const CONTACT_COLUMNS = { name: "name", role: "role", email: "email", phone: "phone", mobile: "mobile", notes: "notes", portalAccess: "portal_access" };
-
   function updateContact(row, value, { actor = null, app = null } = {}) {
+    return CONTACTS.updateContact(db, row, value, { actor, app }).contact;
+  }
+
+  // Abrechnungsstamm ändern: nur echte Änderungen, Debitorennummer eindeutig (eigener, ablehnender
+  // Schritt vor dem Schreiben — der partielle Index in lib/db.js ist die zweite Sicherung).
+  function updateBilling(row, value, { actor = null, app = null } = {}) {
+    if (value.debtorNumber) {
+      const other = db.prepare("SELECT id, name, number FROM customers WHERE lower_u(debtor_number) = ? AND id != ? AND merged_into IS NULL AND purged_at IS NULL").get(value.debtorNumber.toLowerCase(), row.id);
+      if (other) return { status: 409, error: `Debitorennummer ${value.debtorNumber} ist schon an „${other.name}“ vergeben`, existing: other };
+    }
+    const diff = CHANGES.diffValues(billingOut(row), value, BILLING_DIFF_SPEC);
+    if (!diff.length) return { customer: row };
     const now = Date.now();
-    return db.transaction(() => {
-      const sets = [];
-      const params = [];
-      for (const [key, column] of Object.entries(CONTACT_COLUMNS)) {
-        if (value[key] === undefined) continue;
-        sets.push(`${column} = ?`);
-        params.push(value[key] ?? null);
-      }
-      if (value.isPrimary !== undefined) {
-        if (value.isPrimary) clearPrimary(row.customer_id, now);
-        sets.push("is_primary = ?");
-        params.push(value.isPrimary ? 1 : 0);
-      }
-      if (!sets.length) return row;
+    const sets = [];
+    const params = [];
+    for (const [key, column] of V.BILLING_FIELDS) {
+      if (value[key] === undefined) continue;
+      sets.push(`${column} = ?`);
+      params.push(value[key]);
+    }
+    const updated = db.transaction(() => {
       sets.push("updated_at = ?", "version = ?");
       params.push(now, nextVersion(db), row.id);
-      db.prepare(`UPDATE contacts SET ${sets.join(", ")} WHERE id = ?`).run(...params);
-      // Tiefe-Audit A4 (customers, Befund 3): Portalzugang und Adresse eines Portal-Kontakts stehen
-      // ausdrücklich im Protokoll -- wer wann "alle Tickets" vergeben oder den Zugang an ein anderes
-      // Postfach gelegt hat, muss nachweisbar sein (ohne die Adressen selbst ins Protokoll zu kopieren).
-      const name = value.name || row.name;
-      const details = [];
-      const oldAccess = row.portal_access || "none";
-      if (value.portalAccess !== undefined && value.portalAccess !== oldAccess) {
-        details.push(`Portalzugang ${V.PORTAL_ACCESS_LABELS[oldAccess] || oldAccess} → ${V.PORTAL_ACCESS_LABELS[value.portalAccess] || value.portalAccess}`);
-      }
-      if (hasPortalAccess(row) && emailChanges(row, value)) details.push("E-Mail-Adresse eines Portal-Kontakts geändert, Portal-Sitzungen beendet");
-      logChange(db, row.customer_id, { actor, app, ts: now, summary: `Ansprechpartner geändert: ${name}${details.length ? ` (${details.join("; ")})` : ""}` });
-      return q.contact.get(row.id);
+      db.prepare(`UPDATE customers SET ${sets.join(", ")} WHERE id = ?`).run(...params);
+      logChange(db, row.id, { actor, app, ts: now, kind: "abrechnung", diff, summary: `Abrechnung geändert: ${CHANGES.labelsOf(diff)}` });
+      const next = q.customer.get(row.id);
+      emitCustomerEvent("customer.updated", next, { actor }, { fields: diff.map((d) => d.label) });
+      return next;
     })();
+    return { customer: updated };
   }
 
   function deleteContact(row, { actor = null, app = null } = {}) {
-    const now = Date.now();
-    const result = db.transaction(() => {
-      db.prepare("UPDATE contacts SET deleted_at = ?, is_primary = 0, updated_at = ?, version = ? WHERE id = ?").run(now, now, nextVersion(db), row.id);
-      logChange(db, row.customer_id, { actor, app, ts: now, summary: `Ansprechpartner entfernt: ${row.name}` });
-    })();
+    const result = CONTACTS.softDeleteContact(db, row, { actor, app });
     // DSGVO (Kundenportal Schritt 4, Spec §6.4): "Löschen eines Kontakts pseudonymisiert
     // Portal-Audit und beendet Sitzungen" -- im Hintergrund, wirft nie. Ein gerade nicht
     // erreichbares Portal darf das Löschen des Kontakts hier nicht verhindern. Review 2026-09-24,
@@ -677,12 +686,12 @@ function createApp(options = {}) {
   app.get("/api/internal/lookup", (req, res) => {
     const email = normalizeEmail(req.query.email);
     if (!email || email.length > V.LIMITS.email) return res.status(400).json({ error: "Parameter email erforderlich" });
-    const contacts = db.prepare("SELECT * FROM contacts WHERE email IS NOT NULL AND lower(email) = ? AND deleted_at IS NULL ORDER BY is_primary DESC, created_at ASC").all(email);
+    const contacts = db.prepare("SELECT * FROM contacts WHERE email IS NOT NULL AND lower_u(email) = ? AND deleted_at IS NULL ORDER BY is_primary DESC, created_at ASC").all(email);
     for (const c of contacts) {
       const customer = liveCustomer(c.customer_id);
       if (customer && !customer.deleted_at) return res.json({ customer: customerOut(customer), contact: contactOut(c) });
     }
-    const byCustomer = db.prepare("SELECT * FROM customers WHERE email IS NOT NULL AND lower(email) = ? AND deleted_at IS NULL AND merged_into IS NULL ORDER BY created_at ASC").get(email);
+    const byCustomer = db.prepare("SELECT * FROM customers WHERE email IS NOT NULL AND lower_u(email) = ? AND deleted_at IS NULL AND merged_into IS NULL ORDER BY created_at ASC").get(email);
     if (byCustomer) return res.json({ customer: customerOut(byCustomer), contact: null });
     res.status(404).json({ error: "Keine Zuordnung zu dieser Adresse" });
   });
@@ -739,6 +748,24 @@ function createApp(options = {}) {
     res.json({ customer: customerOut(restoreCustomer(row, { actor: ctx.actor, app: ctx.app })) });
   });
 
+  // Abrechnungsstamm für tickets (Abrechnungslauf festschreiben/exportieren). Zusammengeführt →
+  // der Stamm des Ziels, endgültig gelöscht → 410 (die Debitorennummer bleibt als Grabstein).
+  app.get("/api/internal/customers/:id/billing", (req, res) => {
+    let row = q.customer.get(req.params.id);
+    if (row && row.merged_into) row = q.customer.get(row.merged_into) || row;
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (row.purged_at) return res.status(410).json({ error: "Endgültig gelöscht", billing: { debtorNumber: row.debtor_number || null } });
+    res.json({ customerId: row.id, number: row.number, name: row.name, billing: billingOut(row) });
+  });
+
+  // Verweis auf einen Kontakt auflösen (tickets, portal, know): lebend → Name; im Papierkorb →
+  // „Name (ehemaliger Kontakt)"; anonymisiert → „Ehemaliger Kontakt"; zusammengeführt → das Ziel.
+  app.get("/api/internal/contacts/:id", (req, res) => {
+    const r = CONTACTS.resolveContact(db, req.params.id);
+    if (!r) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json(r);
+  });
+
   app.get("/api/internal/customers/:id/contacts", (req, res) => {
     const row = q.customer.get(req.params.id);
     if (!row) return res.status(404).json({ error: "Nicht gefunden" });
@@ -783,7 +810,11 @@ function createApp(options = {}) {
   // --- Oberfläche: Stammdaten -----------------------------------------------------------------------
   app.get("/api/me", (req, res) => {
     const u = authUser(req);
-    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], brandName: BRAND_NAME });
+    res.json({
+      username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], brandName: BRAND_NAME,
+      // Rechte, die (noch) nicht im Katalog stehen — die Oberfläche blendet danach aus.
+      abilities: { abrechnung: canKey(req, "customers.abrechnung"), kontakteExport: canKey(req, "customers.export"), auskunft: canKey(req, "customers.auskunft") },
+    });
   });
 
   app.get("/api/meta", (req, res) => {
@@ -797,41 +828,185 @@ function createApp(options = {}) {
       trashDays: trashDays(db),
       limits: V.LIMITS,
       baseUrl: PUBLIC_BASE_URL,
+      contactRoles: V.CONTACT_ROLE_LABELS,
+      contactChannels: V.CONTACT_CHANNEL_LABELS,
+      changeKinds: CHANGES.KIND_LABELS,
+      pageSizes: PAGE_SIZES,
     });
   });
 
-  function listCustomers({ q: search, status, tag, trash }) {
+  // Kundenliste (Tiefe-Runde 2026-09-26, Paket 8): Filter, Sortierung und Seiten serverseitig in
+  // SQL — vorher schnitt LIMIT 500 hart ab und der Tag-Filter lief erst danach in JS. Der Tag-
+  // Vergleich nutzt lower_u() (lib/db.js), damit auch „Büro"/„BÜRO" zusammenpassen.
+  const SORTS = {
+    name: (dir) => `c.name COLLATE NOCASE ${dir}`,
+    number: (dir) => `(c.number IS NULL) ASC, c.number COLLATE NOCASE ${dir}`,
+    city: (dir) => `(c.city IS NULL OR c.city = '') ASC, c.city COLLATE NOCASE ${dir}`,
+    updated: (dir) => `c.updated_at ${dir}`,
+  };
+  function listWhere({ q: search, status, tag, owner, trash }) {
     const where = trash ? ["c.deleted_at IS NOT NULL"] : ["c.deleted_at IS NULL"];
     where.push("c.merged_into IS NULL");
     const params = [];
     if (status && V.STATUSES.includes(status)) { where.push("c.status = ?"); params.push(status); }
     if (search) {
       const like = `%${String(search).slice(0, 100)}%`;
-      where.push("(c.name LIKE ? OR c.short_name LIKE ? OR c.number LIKE ? OR c.city LIKE ? OR c.email LIKE ? OR c.id IN (SELECT customer_id FROM contacts WHERE deleted_at IS NULL AND (name LIKE ? OR email LIKE ?)))");
-      params.push(like, like, like, like, like, like, like);
+      where.push("(c.name LIKE ? OR c.short_name LIKE ? OR c.number LIKE ? OR c.city LIKE ? OR c.email LIKE ? OR c.debtor_number LIKE ? OR c.id IN (SELECT customer_id FROM contacts WHERE deleted_at IS NULL AND (name LIKE ? OR email LIKE ?)))");
+      params.push(like, like, like, like, like, like, like, like);
     }
-    const rows = db.prepare(`SELECT c.* FROM customers c WHERE ${where.join(" AND ")} ORDER BY c.name COLLATE NOCASE ASC LIMIT ${LIST_LIMIT}`).all(...params);
-    const wanted = tag ? String(tag).toLowerCase() : null;
-    const out = [];
-    for (const row of rows) {
+    if (tag) {
+      where.push("EXISTS (SELECT 1 FROM json_each(c.tags_json) WHERE lower_u(json_each.value) = ?)");
+      params.push(String(tag).toLowerCase());
+    }
+    if (owner === "-") where.push("c.owner IS NULL");
+    else if (owner) { where.push("c.owner = ?"); params.push(String(owner).slice(0, V.LIMITS.owner)); }
+    return { where: where.join(" AND "), params };
+  }
+  function listCustomers(opts = {}) {
+    const { where, params } = listWhere(opts);
+    const sort = SORTS[opts.sort] ? opts.sort : "name";
+    const dir = opts.dir === "desc" ? "DESC" : "ASC";
+    const limit = Math.min(Math.max(1, Number(opts.limit) || LIST_LIMIT), 10000);
+    const offset = Math.max(0, Number(opts.offset) || 0);
+    const rows = db.prepare(`SELECT c.* FROM customers c WHERE ${where} ORDER BY ${SORTS[sort](dir)}, c.name COLLATE NOCASE ASC, c.id ASC LIMIT ? OFFSET ?`).all(...params, limit, offset);
+    return rows.map((row) => {
       const customer = customerOut(row);
-      if (wanted && !customer.tags.some((t) => t.toLowerCase() === wanted)) continue;
       const contacts = q.contactsOf.all(row.id);
       const primary = contacts.find((c) => c.is_primary) || contacts[0] || null;
-      out.push({ ...customer, contactCount: contacts.length, primaryContact: primary ? { name: primary.name, email: primary.email, phone: primary.phone || primary.mobile, isPrimary: !!primary.is_primary } : null });
-    }
-    return out;
+      return { ...customer, contactCount: contacts.length, primaryContact: primary ? { name: primary.name, email: primary.email, phone: primary.phone || primary.mobile, isPrimary: !!primary.is_primary } : null };
+    });
+  }
+  function countCustomers(opts) {
+    const { where, params } = listWhere(opts);
+    return db.prepare(`SELECT COUNT(*) AS n FROM customers c WHERE ${where}`).get(...params).n;
+  }
+  function listQuery(query) {
+    return { q: query.q, status: query.status, tag: query.tag, owner: query.owner, sort: query.sort, dir: query.dir };
   }
 
+  // Ohne `page` wie bisher bis zu LIST_LIMIT Kunden am Stück (Zusammenführen-Dialog, ältere
+  // Aufrufer); mit `page` seitenweise (Kundenliste).
   app.get("/api/customers", (req, res) => {
-    const customers = listCustomers({ q: req.query.q, status: req.query.status, tag: req.query.tag, trash: false });
+    const opts = listQuery(req.query);
+    const paged = req.query.page !== undefined;
+    const pageSize = PAGE_SIZES.includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 50;
+    const matched = countCustomers(opts);
+    const pages = Math.max(1, Math.ceil(matched / pageSize));
+    const page = paged ? Math.min(pages, Math.max(1, Math.floor(Number(req.query.page)) || 1)) : 1;
+    const customers = paged ? listCustomers({ ...opts, limit: pageSize, offset: (page - 1) * pageSize }) : listCustomers(opts);
     const total = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NULL AND merged_into IS NULL").get().n;
     const trash = db.prepare("SELECT COUNT(*) AS n FROM customers WHERE deleted_at IS NOT NULL AND merged_into IS NULL").get().n;
-    res.json({ customers, total, trashCount: trash, limit: LIST_LIMIT });
+    res.json({
+      customers, total, matched, trashCount: trash, limit: LIST_LIMIT,
+      page, pageSize: paged ? pageSize : customers.length, pages: paged ? pages : 1,
+      sort: SORTS[opts.sort] ? opts.sort : "name", dir: opts.dir === "desc" ? "desc" : "asc",
+    });
+  });
+
+  // Zuständige, die schon vergeben sind (Vorschläge für Filter und Massenaktion).
+  app.get("/api/owners", (req, res) => {
+    const rows = db.prepare("SELECT owner, COUNT(*) AS n FROM customers WHERE owner IS NOT NULL AND deleted_at IS NULL AND merged_into IS NULL GROUP BY owner ORDER BY owner COLLATE NOCASE").all();
+    res.json({ owners: rows.map((r) => ({ name: r.owner, count: r.n })) });
+  });
+
+  // Gespeicherte Filter der Kundenliste je Nutzer — in den Console-Einstellungen
+  // (console_prefs.savedFilters.customers, lib/console/prefs.js prüft Name und Abfrage).
+  app.get("/api/saved-filters", (req, res) => {
+    const u = authUser(req);
+    res.json({ filters: (PREFS.readPrefs(db, u.username).savedFilters || {}).customers || [] });
+  });
+  app.put("/api/saved-filters", (req, res) => {
+    const u = authUser(req);
+    if (!u.username) return res.status(400).json({ error: "Ohne Anmeldung lassen sich keine Filter speichern" });
+    const list = Array.isArray(req.body && req.body.filters) ? req.body.filters : null;
+    if (!list) return res.status(400).json({ error: "filters (Liste) erforderlich" });
+    if (list.length > 12) return res.status(400).json({ error: "Höchstens 12 gespeicherte Filter" });
+    for (const f of list) {
+      if (!f || typeof f.name !== "string" || !f.name.trim()) return res.status(400).json({ error: "Jeder Filter braucht einen Namen" });
+      if (f.name.trim().length > 60) return res.status(400).json({ error: "Name eines Filters: höchstens 60 Zeichen" });
+      if (typeof f.query !== "string" || f.query.length > 300) return res.status(400).json({ error: "Filter ungültig" });
+    }
+    const saved = PREFS.mergePrefs(db, u.username, { savedFilters: { customers: list.length ? list : null } });
+    res.json({ filters: (saved.savedFilters || {}).customers || [] });
+  });
+
+  // Massenaktionen (Paket 8): Tags hinzufügen/entfernen, Status, Zuständigen setzen, in den
+  // Papierkorb. Erst ALLES prüfen (Recht, Wert, jede Id), dann in EINER Transaktion schreiben — je
+  // Kunde mit eigenem Protokolleintrag über dieselben Schreibwege wie die Kundenakte.
+  const BULK_ACTIONS = { "tag-add": "customers.bearbeiten", "tag-remove": "customers.bearbeiten", status: "customers.bearbeiten", owner: "customers.bearbeiten", trash: "customers.deaktivieren" };
+  app.post("/api/customers/bulk", (req, res) => {
+    const ctx = ctxOf(req);
+    const b = req.body || {};
+    const action = String(b.action || "");
+    if (!BULK_ACTIONS[action]) return res.status(400).json({ error: "Unbekannte Massenaktion" });
+    if (!authUser(req).can(BULK_ACTIONS[action])) return res.status(403).json({ error: "Dafür fehlt das Recht.", permission: BULK_ACTIONS[action] });
+    const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(String))] : [];
+    if (!ids.length) return res.status(400).json({ error: "Keine Kunden ausgewählt" });
+    if (ids.length > BULK_MAX) return res.status(400).json({ error: `Höchstens ${BULK_MAX} Kunden auf einmal` });
+    let value = null;
+    if (action === "tag-add" || action === "tag-remove") {
+      const t = V.checkTagName(b.value);
+      if (t.error) return res.status(400).json({ error: t.error });
+      value = t.value;
+      if (action === "tag-add") {
+        const tagError = rejectUnknownTags(req, [value], null);
+        if (tagError) return res.status(400).json({ error: tagError });
+      }
+    } else if (action === "status") {
+      if (!V.STATUSES.includes(String(b.value))) return res.status(400).json({ error: "Status muss aktiv, inaktiv oder interessent sein" });
+      value = String(b.value);
+    } else if (action === "owner") {
+      const o = V.validateCustomer({ owner: b.value }, { partial: true });
+      if (o.error) return res.status(400).json({ error: o.error });
+      value = o.value.owner;
+    }
+    const rows = ids.map((id) => writableCustomer(id));
+    const missing = ids.filter((id, i) => !rows[i] || (rows[i].deleted_at && action !== "trash"));
+    if (missing.length) return res.status(404).json({ error: `${missing.length} der gewählten Kunden gibt es nicht (mehr) oder sie liegen im Papierkorb`, missing });
+    // Änderung je Kunde vorab berechnen — ein Kunde, der die Tag-Grenze sprengen würde, lehnt die
+    // ganze Aktion ab, bevor irgendetwas geschrieben ist.
+    const patches = rows.map((row) => {
+      if (action === "trash") return row.deleted_at ? null : "trash";
+      const tags = parseTags(row.tags_json);
+      const has = tags.some((t) => t.toLowerCase() === value.toLowerCase());
+      if (action === "tag-add") return has ? null : { tags: tags.concat(value) };
+      if (action === "tag-remove") return has ? { tags: tags.filter((t) => t.toLowerCase() !== value.toLowerCase()) } : null;
+      if (action === "status") return { status: value };
+      return { owner: value };
+    });
+    const tooMany = rows.find((row, i) => patches[i] && patches[i].tags && patches[i].tags.length > V.MAX_TAGS);
+    if (tooMany) return res.status(400).json({ error: `„${tooMany.name}“ hätte danach mehr als ${V.MAX_TAGS} Tags` });
+    const result = { changed: 0, unchanged: 0 };
+    db.transaction(() => {
+      rows.forEach((row, i) => {
+        const patch = patches[i];
+        if (!patch) { result.unchanged++; return; }
+        if (patch === "trash") {
+          softDeleteCustomer(row, { actor: ctx.actor, app: "customers" });
+          result.changed++;
+          return;
+        }
+        const r = updateCustomer(row, patch, { actor: ctx.actor, app: "customers" });
+        if (r.changed && r.changed.length) result.changed++;
+        else result.unchanged++;
+      });
+    })();
+    res.json(result);
   });
 
   app.get("/api/trash", (req, res) => {
     res.json({ customers: listCustomers({ trash: true }) });
+  });
+
+  // Papierkorb der Ansprechpartner (Paket 3): einzeln entfernte Kontakte lebender Kunden, mit
+  // Termin der Anonymisierung. Kontakte eines Kunden im Papierkorb stehen dort mit ihrem Kunden.
+  app.get("/api/contacts/trash", (req, res) => {
+    const rows = db.prepare(
+      `SELECT k.*, c.name AS customer_name, c.number AS customer_number FROM contacts k JOIN customers c ON c.id = k.customer_id
+        WHERE k.deleted_at IS NOT NULL AND k.purged_at IS NULL AND k.merged_into IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL
+        ORDER BY k.deleted_at DESC LIMIT 500`
+    ).all();
+    res.json({ contacts: rows.map((r) => ({ ...contactOut(r), customerName: r.customer_name, customerNumber: r.customer_number })), trashDays: trashDays(db) });
   });
 
   // --- Kundenlogo (lib/customer-logos.js) ---------------------------------------------------------
@@ -870,7 +1045,7 @@ function createApp(options = {}) {
       logo: logos.info(db, row.id),
       customer: customerOut(row),
       contacts: q.contactsOf.all(row.id).map(contactOut),
-      changes: q.changesOf.all(row.id),
+      changes: CHANGES.listChanges(db, row.id),
       mergedFrom: db.prepare("SELECT id, name, number FROM customers WHERE merged_into = ?").all(row.id),
     });
   });
@@ -910,6 +1085,30 @@ function createApp(options = {}) {
     const result = updateCustomFields(row, (req.body && req.body.values) || {}, { actor: ctx.actor, app: "customers" });
     if (result.error) return res.status(result.status || 400).json({ error: result.error });
     res.json({ customer: customerOut(result.customer) });
+  });
+
+  // Abrechnungsstamm (Paket 5). Recht „customers.abrechnung" — solange der Rechte-Katalog es
+  // nicht kennt, nur Administratoren (Geld: lieber zu eng als zu weit).
+  app.put("/api/customers/:id/billing", (req, res) => {
+    const ctx = ctxOf(req);
+    if (!canKey(req, "customers.abrechnung")) return res.status(403).json({ error: "Den Abrechnungsstamm ändert nur, wer das Recht „Abrechnungsstamm bearbeiten“ hat." });
+    const row = writableCustomer(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateBilling(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const result = updateBilling(row, v.value, { actor: ctx.actor, app: "customers" });
+    if (result.error) return res.status(result.status).json({ error: result.error, existing: result.existing });
+    res.json({ customer: customerOut(result.customer) });
+  });
+
+  // Änderungsprotokoll einer Akte mit Filtern (Bereich, Ansprechpartner, Suchtext).
+  app.get("/api/customers/:id/changes", (req, res) => {
+    const row = q.customer.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    res.json({
+      changes: CHANGES.listChanges(db, row.id, { kind: req.query.kind || null, contactId: req.query.contactId || null, q: req.query.q || null, limit: req.query.limit }),
+      kinds: CHANGES.KIND_LABELS,
+    });
   });
 
   app.delete("/api/customers/:id", (req, res) => {
@@ -987,6 +1186,143 @@ function createApp(options = {}) {
     if (!row || row.deleted_at) return res.status(404).json({ error: "Nicht gefunden" });
     deleteContact(row, { actor: ctx.actor, app: "customers" });
     res.json({ ok: true });
+  });
+
+  // --- Ansprechpartner: Papierkorb, Anonymisieren, Zusammenführen, Auskunft (Pakete 3, 9) -----------
+  app.post("/api/contacts/:id/restore", (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (row.purged_at || row.merged_into) return res.status(409).json({ error: "Dieser Ansprechpartner wurde bereits anonymisiert und lässt sich nicht wiederherstellen" });
+    if (!row.deleted_at) return res.status(409).json({ error: "Dieser Ansprechpartner liegt nicht im Papierkorb" });
+    const customer = writableCustomer(row.customer_id);
+    if (!customer) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    res.json({ contact: contactOut(CONTACTS.restoreContact(db, row, { actor: ctx.actor, app: "customers" })) });
+  });
+
+  // Sofort statt nach der Frist (Auskunfts-/Löschersuchen einer Person). Nur Administratoren, wie
+  // das endgültige Löschen eines Kunden; der Kontakt muss vorher im Papierkorb liegen.
+  app.post("/api/contacts/:id/anonymize", requireAdmin, (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (row.purged_at) return res.status(409).json({ error: "Bereits anonymisiert" });
+    if (!row.deleted_at) return res.status(409).json({ error: "Zuerst entfernen (Papierkorb), dann anonymisieren" });
+    const updated = db.transaction(() => CONTACTS.anonymizeContactRow(db, row, { actor: ctx.actor, app: "customers", reason: "sofort, von Hand" }))();
+    purgeQueue.retry(db, { portalAdmin });
+    res.json({ contact: contactOut(updated) });
+  });
+
+  app.post("/api/contacts/:id/merge-preview", (req, res) => {
+    const r = CONTACTS.contactMergePreview(db, req.params.id, String((req.body || {}).targetId || ""));
+    if (r.error) return res.status(400).json({ error: r.error });
+    res.json({ preview: r.value });
+  });
+  app.post("/api/contacts/:id/merge", (req, res) => {
+    const ctx = ctxOf(req);
+    const targetId = String((req.body || {}).targetId || "");
+    const source = q.contact.get(req.params.id);
+    if (source && !writableCustomer(source.customer_id)) return res.status(404).json({ error: "Kunde nicht gefunden" });
+    const r = CONTACTS.mergeContacts(db, { sourceId: req.params.id, targetId, actor: ctx.actor, app: "customers" });
+    if (r.error) return res.status(400).json({ error: r.error });
+    // Hat die Quelle einen Portalzugang gehabt, sind ihre Sitzungen jetzt zu beenden
+    // (anonymizeContactRow hat sie in die Warteschlange gelegt).
+    purgeQueue.retry(db, { portalAdmin });
+    reconcile.findContactDuplicates(db);
+    res.json({ contact: contactOut(r.value.target), plan: r.value.plan });
+  });
+
+  // DSGVO-Auskunft (Art. 15): alles, was der Kundenstamm zu dieser Person weiß, plus — soweit die
+  // internen Schnittstellen es hergeben — Portal-Aktivität und Tickets. JSON zum Herunterladen.
+  // Die Auskunft selbst steht im Protokoll (wer hat wann Daten dieser Person exportiert).
+  app.get("/api/contacts/:id/auskunft", async (req, res) => {
+    const ctx = ctxOf(req);
+    const row = q.contact.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    if (row.purged_at) return res.status(410).json({ error: "Dieser Ansprechpartner ist anonymisiert — es sind keine personenbezogenen Daten mehr gespeichert" });
+    const customer = q.customer.get(row.customer_id);
+    // Nur Einträge dieses Kontakts (contact_id) — nie per Namenssuche, die träfe Namensvettern.
+    const protokoll = db.prepare("SELECT id, customer_id, ts, actor, app, summary, kind, contact_id, detail_json FROM changes WHERE contact_id = ? ORDER BY id ASC LIMIT 2000")
+      .all(row.id).map(CHANGES.changeOut)
+      .map((c) => ({ zeitpunkt: new Date(c.ts).toISOString(), wer: c.actor, app: c.app, eintrag: c.summary, felder: c.diff }));
+    let portal;
+    if (authUser(req).can("customers.portal")) {
+      const a = await portalAdmin.activity(row.id);
+      portal = a.ok ? { zuletztAngemeldet: a.data.lastLoginAt ? new Date(a.data.lastLoginAt).toISOString() : null, ereignisse: (a.data.events || []).map((e) => ({ zeitpunkt: new Date(e.ts).toISOString(), ereignis: e.label || e.kind })) } : { fehler: "Kundenportal nicht erreichbar" };
+    } else portal = { hinweis: "Nicht abgefragt — dafür fehlt das Recht „Kundenportal freischalten“." };
+    let tickets;
+    try {
+      const url = `${TICKETS_INTERNAL_URL}/api/internal/contacts/${encodeURIComponent(row.id)}/auskunft${row.email ? `?email=${encodeURIComponent(row.email)}` : ""}`;
+      const r = await fetchImpl(url, { headers: { "X-Internal-Auth": INTERNAL_SECRET, "X-Console-Actor": ctx.actor || "" }, signal: AbortSignal.timeout(5000) });
+      tickets = r.ok ? await r.json() : { fehler: `Service Desk antwortet mit ${r.status}` };
+    } catch {
+      tickets = { fehler: "Service Desk nicht erreichbar" };
+    }
+    const k = contactOut(row);
+    const out = {
+      art: "Auskunft nach Art. 15 DSGVO",
+      erstellt: new Date().toISOString(),
+      erstelltVon: ctx.actor,
+      person: {
+        name: k.name, funktion: k.role, email: k.email, telefon: k.phone, mobil: k.mobile, notiz: k.notes,
+        rollen: k.roles.map((r) => V.CONTACT_ROLE_LABELS[r]), hauptkontaktFuer: k.mainRoles.map((r) => V.CONTACT_ROLE_LABELS[r]),
+        bevorzugterKanal: k.preferredChannel ? V.CONTACT_CHANNEL_LABELS[k.preferredChannel] : null, erreichbarkeit: k.availability,
+        hauptkontakt: k.isPrimary, portalzugang: V.PORTAL_ACCESS_LABELS[k.portalAccess], angelegt: new Date(k.createdAt).toISOString(),
+        geaendert: new Date(k.updatedAt).toISOString(), entfernt: k.deletedAt ? new Date(k.deletedAt).toISOString() : null,
+      },
+      kunde: customer ? { name: customer.name, nummer: customer.number } : null,
+      protokoll,
+      kundenportal: portal,
+      serviceDesk: tickets,
+    };
+    logChange(db, row.customer_id, { actor: ctx.actor, app: "customers", kind: "kontakt", contactId: row.id, summary: `Datenauskunft zu ${row.name} erstellt` });
+    res.set("Content-Type", "application/json; charset=utf-8");
+    res.set("Content-Disposition", `attachment; filename="auskunft-${row.id}.json"`);
+    res.set("X-Content-Type-Options", "nosniff");
+    res.send(JSON.stringify(out, null, 2));
+  });
+
+  // --- Ansprechpartner: CSV-Export und -Import (Paket 7) ----------------------------------------------
+  // Personenbezogene Massendaten: Export mit eigenem Recht (bis der Rechte-Katalog es kennt:
+  // „Kunden importieren") und Protokolleintrag.
+  app.get("/api/contacts/export.csv", (req, res) => {
+    const ctx = ctxOf(req);
+    if (!canKey(req, "customers.export")) return res.status(403).json({ error: "Dafür fehlt das Recht „Ansprechpartner exportieren“." });
+    const customerId = req.query.customerId ? String(req.query.customerId) : null;
+    const rows = db.prepare(
+      `SELECT k.*, c.name AS customer_name, c.number AS customer_number FROM contacts k JOIN customers c ON c.id = k.customer_id
+        WHERE k.deleted_at IS NULL AND c.deleted_at IS NULL AND c.merged_into IS NULL AND c.purged_at IS NULL ${customerId ? "AND c.id = ?" : ""}
+        ORDER BY c.name COLLATE NOCASE, k.is_primary DESC, k.name COLLATE NOCASE`
+    ).all(...(customerId ? [customerId] : []));
+    const list = rows.map((r) => ({ ...contactOut(r), customerName: r.customer_name, customerNumber: r.customer_number }));
+    logChange(db, customerId, { actor: ctx.actor, app: "customers", kind: "kontakt", summary: `Ansprechpartner exportiert (CSV, ${list.length} Einträge)` });
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="ansprechpartner.csv"`);
+    res.send(CONTACTS_CSV.contactsToCsv(list));
+  });
+  app.get("/api/contacts/import/template.csv", (req, res) => {
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="ansprechpartner-vorlage.csv"');
+    res.send(CONTACTS_CSV.contactsTemplate());
+  });
+  app.post("/api/contacts/import", csvBody, (req, res) => {
+    const ctx = ctxOf(req);
+    const dryRun = !(req.query.dryRun === "0" || req.query.dryRun === "false");
+    const mode = String(req.query.mode || "neu");
+    const text = typeof req.body === "string" ? req.body : "";
+    if (!text.trim()) return res.status(400).json({ error: "Keine CSV-Daten empfangen" });
+    const parsed = CONTACTS_CSV.parseContactCsv(text);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const plan = CONTACTS_CSV.planContactImport(db, parsed.value.rows, { mode });
+    if (plan.error) return res.status(400).json({ error: plan.error });
+    const report = { dryRun, delimiter: parsed.value.delimiter, ...plan.value };
+    if (!dryRun && (report.created || report.updated)) {
+      CONTACTS_CSV.applyContactImport(db, plan.value, { actor: ctx.actor });
+      logChange(db, null, { actor: ctx.actor, app: "customers", kind: "kontakt", summary: `CSV-Import Ansprechpartner: ${report.created} angelegt, ${report.updated} ergänzt, ${report.skipped} übersprungen` });
+      reconcile.findContactDuplicates(db);
+    }
+    report.rows = report.rows.map(({ value, ...rest }) => rest);
+    res.json(report);
   });
 
   // --- Kundenportal Schritt 4: Verwaltung je Ansprechpartner ---------------------------------------
@@ -1327,7 +1663,7 @@ function createApp(options = {}) {
 
   // --- Import und Export ----------------------------------------------------------------------------
   app.get("/api/export.csv", (req, res) => {
-    const customers = listCustomers({ q: req.query.q, status: req.query.status, tag: req.query.tag, trash: false });
+    const customers = listCustomers({ ...listQuery(req.query), limit: 10000 });
     const activeFields = fields.listFieldDefs(db).map(fieldDefOut);
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", 'attachment; filename="kunden.csv"');
@@ -1341,9 +1677,6 @@ function createApp(options = {}) {
     res.send(csvTemplate(activeFields));
   });
 
-  // Die CSV kommt als Text (eine Datei kann deutlich größer als ein JSON-Formular sein), deshalb
-  // hier ein eigener Parser mit 2 MB statt der 256 kB des JSON-Parsers.
-  const csvBody = express.text({ type: ["text/csv", "text/plain"], limit: "2mb" });
 
   app.post("/api/import", csvBody, (req, res) => {
     const ctx = ctxOf(req);

@@ -290,6 +290,16 @@ function wireAccessCard() {
   wireSensitiveDisplays(view);
 }
 
+// Uhrzeit des Geräts (Tiefen-Audit A8, P1-5): erst ab 2 Minuten Abweichung erwähnenswert — eine
+// falsche Uhr lässt Befehle beim Agenten still verfallen. Zeichen + Wort, nicht nur Farbe.
+function clockSkewRow(m) {
+  const s = m ? m.clock_skew_seconds : null;
+  if (s === null || s === undefined || Math.abs(s) < 120) return "";
+  const abs = Math.abs(s);
+  const amount = abs < 7200 ? `${Math.round(abs / 60)} min` : `ca. ${String(Math.round(abs / 360) / 10).replace(".", ",")} h`;
+  return defRow("Uhrzeit", stateBadge(abs > 300 ? "bad" : "unknown", `geht ${amount} ${s > 0 ? "nach" : "vor"}`), true);
+}
+
 function renderRmmCard(customerId, d, detail) {
   const a = detail.agent;
   const m = detail.metrics;
@@ -302,6 +312,7 @@ function renderRmmCard(customerId, d, detail) {
       <dl class="def-list">
         ${defRow("Betriebssystem", d.os)}
         ${defRow("Letzter Kontakt", a.last_seen_at ? fmtDateTime(a.last_seen_at) : null)}
+        ${clockSkewRow(m)}
         ${m ? defRow("CPU", m.cpu_percent != null ? `${m.cpu_percent}%` : null) : ""}
         ${m ? defRow("RAM", m.ram_percent != null ? `${m.ram_percent}%` : null) : ""}
         ${defRow("Offene Änderungsvorschläge", String(patches))}

@@ -24,6 +24,28 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   „Problem ist behoben"/„Besteht weiter", offenes Ticket selbst schließen, Bewertung 1–5 mit
   Kommentar (interne Notiz im Ticket); Mein Profil: Name, Telefon, Mobil, Mail-Benachrichtigungen
   an/aus (customers, Protokoll in der Kundenakte).
+- **customers** Änderungsprotokoll mit Feld-Diff (alt → neu) für Stammdaten, Ansprechpartner,
+  Abrechnung und Zusatzfelder; in der Kundenakte filterbar nach Bereich, Ansprechpartner und Text.
+  Nur echte Änderungen erzeugen einen Eintrag. Migration 12 (additiv).
+- **customers** Ansprechpartner mit Rollen (Entscheider, Technik, Buchhaltung, Notfall),
+  Hauptkontakt je Rolle, bevorzugtem Kanal und Erreichbarkeit; Kontakt-Zusammenführung mit
+  Vorschau (Portalzugang = der engere); DSGVO-Auskunft je Person als JSON (inkl. Tickets aus dem
+  Service Desk und Portal-Aktivität).
+- **customers** Ansprechpartner-Papierkorb: Entfernen legt in den Papierkorb (wiederherstellbar),
+  nach der Frist wird anonymisiert statt gelöscht — Verweise in Tickets zeigen „Ehemaliger
+  Kontakt“, interne API `GET /api/internal/contacts/:id` löst auf (auch über Zusammenführungen).
+- **customers** Abrechnungsstamm am Kunden: Debitorennummer (eindeutig), DATEV-Debitorenkonto,
+  Zahlungsziel, abweichende Rechnungsanschrift/-E-Mail, lexoffice-/sevDesk-Kontakt-Id; interne API
+  `GET /api/internal/customers/:id/billing`.
+- **customers** Kundenliste mit Spaltensortierung, serverseitigen Seiten, Filter „Zuständig“,
+  gespeicherten Filtern je Nutzer und Massenaktionen (Tag, Status, Zuständiger, Papierkorb).
+- **customers** CSV-Import/-Export der Ansprechpartner mit Vorschau, Dublettenprüfung und Modus
+  „ergänzen“ (nur leere Felder); Kontakt-Dubletten (gleiche E-Mail/Telefonnummer) als Befund im
+  Abgleich.
+- **tickets** interne Auskunft `GET /api/internal/contacts/:id/auskunft` für den Kundenstamm.
+- **settings** Rechte-Katalog: `customers.abrechnung` (Vorlage Buchhaltung), `customers.export`
+  (Vorlagen Techniker, Buchhaltung), `customers.auskunft` (nur Admins); alle Standard aus.
+- **shared** `.th-sort`, `.select-cell` und `.bulk-bar` zentral in `tokens.css`.
 - **Rechte-Katalog für alle Apps mit Datenbestand** (Tiefe-Audit A5 K3/R5/E7, A6, A7): know (lesen,
   schreiben, eigene löschen, Anhänge löschen, exportieren, Freigabelinks), runbooks (ausführen,
   abgeschlossene wieder öffnen, Vorlagen, Zeitpläne/Regeln, Protokoll), emergency (bearbeiten,
@@ -39,6 +61,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   ihrem Umfang, eigene Rollen nur lesende Standardrechte (`read: true`) — ohne das verlöre jeder
   Nicht-Admin z. B. das Lesen in know. go: Mailing-Empfänger ansehen braucht `go.statistiken`. Neues enges Geheimnis
   `PERMS_READ_SECRET` (nur settings + pass, öffnet nur `GET /api/internal/permissions`).
+- **doku** Betriebsfestigkeit RMM (Tiefen-Audit A8, P0-2/P1-5/P1-7): Schonfrist nach Ausfall,
+  Neustart oder Restore — Offline-Zeiten zählen ab dem Wiederanlauf, kein Alarmsturm. Erkennung
+  „Agent-Eingang gestört" (Zertifikat, Netz) mit EINER Meldung an die kundenübergreifenden
+  Alarmregeln statt Offline-Alarmen je Gerät. Sammelalarm „Standort offline" (Stromausfall beim
+  Kunden) statt eines Alarms und Tickets je Server. Check-Typ `clock_skew` („Uhrzeit weicht ab",
+  in beiden Grundschutz-Vorlagen), Uhrzeit-Hinweis in der Geräteakte, `serverTime` im Heartbeat.
+  Wiederanlauf nach Restore: Liste der seitdem stillen Agenten und der abgewiesenen Credentials,
+  „Neu registrieren über MeshCentral" mit Einmal-Token je Kunde (RMM → Agent-Lebenszyklus).
+  Runbook `docs/betrieb/wiederanlauf.md`. Migration `041_rmm_resilienz.sql` (additiv).
 - **tickets/status/doku/lookup** Alarm → Ticket (Tiefe-Runde, Paket alarm-ticket): zentraler
   Alarm-Eingang `POST /api/internal/alerts` in tickets (eigenes Geheimnis
   `TICKETS_ALERTS_SECRET`, neu in `.env`). Ein offenes Ticket je Alarm (Quelle + externe ID),
@@ -197,14 +228,23 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ### Geändert
 - **know/runbooks/emergency** bekommen `PORTAL_API_SECRET` und `PORTAL_CONTEXT_SECRET` (bestehende
-  Geheimnisse, keine neuen); runbooks bringt pdfkit mit. Migrationen: tickets 24, customers 12,
+  Geheimnisse, keine neuen); runbooks bringt pdfkit mit. Migrationen: tickets 24, customers 13,
   emergency 6, runbooks 8, know `schema.sql` (additiv).
+- **tickets/settings** Abrechnungslauf nimmt beim Festschreiben den Abrechnungsstamm des Kunden in
+  den Beleg: DATEV-Debitor = DATEV-Konto bzw. Debitorennummer (unpassend → Fehler statt
+  Ausweichen), sonst Kundennummer → Sammeldebitor; customers nicht erreichbar → 503 statt
+  Festschreiben ohne Stamm;
+  lexoffice/sevDesk nehmen die hinterlegte Kontakt-Id ohne Suche; Zahlungsziel des Kunden vor dem
+  der Vorlage; neue CSV-Spalte „Debitorennummer“.
 - **status/lookup/go/pass/share** Rechte statt fester Gruppe `admins` (Rechte-Katalog 2026-09-26):
   Alarme quittieren/übernehmen/eskalieren per Recht (Vorlage Techniker; befristet höchstens 7 Tage,
   ohne Frist nur admins); Monitore, Wartung, Statusseiten, Alarmregeln, lookup „Dauerhaft überwachen“,
   go-Einstellungen sowie fremde Einmal-Links/Freigaben verwalten sind vergebbare Rechte (ohne
   Rolle weiter aus). runbooks/emergency/status: Kunden im Kundenstamm anlegen/umbenennen/
   deaktivieren braucht zusätzlich die Kundenstamm-Rechte (runbooks: deaktivieren vorher für jeden).
+- **doku** Agent-API speichert die korrigierte Sammelzeit (collectedAt + agenttypische
+  Uhr-Abweichung, A8 P1-5): ein Agent mit nachgehender Uhr stand bisher still auf „unbekannt";
+  nachgereichte Pakete aus seiner Warteschlange urteilen nicht als frisch.
 - **doku/RMM** Die Alerts-Kachel und die Alarmzahlen der Kundentabelle der RMM-Übersicht führen in die
   Alarm-Arbeitsliste; die Übersicht zeigt nur noch die zehn wichtigsten Alarme mit „Alle anzeigen“.
   Alarm-Benachrichtigungen verlinken auf den einzelnen Alarm. Die Massenaktion kann Skripte aus
@@ -468,6 +508,11 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   (Kunde, Zuständig). Runbook-Zeitpläne stehen weiterhin nicht im Kalender (dokumentierte Grenze).
 
 ### Behoben
+- **customers** E-Mail-Zuordnung (lookup, Portal-Kandidaten) und Tag-Filter vergleichen Umlaute
+  richtig (`lower_u()` statt SQLite-`lower()`, Tiefe-Audit A4 Befund 7).
+- **customers** Tag-Filter der Kundenliste wirkte erst nach der 500er-Grenze — jetzt in SQL.
+- **customers** Entfernte Ansprechpartner blieben unbefristet mit allen Daten stehen (Audit-Befund
+  4); Protokoll und Befunde hielten nach dem Löschen eines Kunden Namen und Adressen fest.
 - **tickets/settings** Abrechnung nach Review: unklare Übertragung (Zeitüberschreitung, 5xx) sucht
   vor einer Wiederholung nach der Laufnummer; Positionen gehen centgenau hinaus; Pauschale
   doppelt nach geändertem Periodenbeginn ausgeschlossen (Periodenfelder gesperrt, solange
@@ -625,6 +670,7 @@ Tiefen-Audit A7 (kleine Apps, Dashboard, Shell), Paket `kleine-bugs`:
   abgebrochener Download verbrauchte den Link) — beide behoben (Reservierung atomar mit der
   Prüfung, Freigabe bei Verbindungsabbruch). Freigabe-Cookies (`grants`) wurden nie aufgeräumt und
   blieben nach einem Passwortwechsel/Sperren bis zu 6 Stunden gültig.
+
 
 ## [v2026.09] — 2026-09-24
 
