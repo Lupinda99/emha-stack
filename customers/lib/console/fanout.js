@@ -27,6 +27,11 @@ const SEVERITY_ORDER = { critical: 0, warning: 1, info: 2 };
 // „Letzte Tätigkeiten" in der Kundenakte — label = Beschreibung, value = Zeitart + Dauer,
 // meta = { date, author, ticket }. Das Cockpit führt sie mit eigener Obergrenze (lib/cockpit.js).
 const SUMMARY_KINDS = ["ticket", "device", "alarm", "backup", "license", "runbook", "contract", "change", "count", "activity"];
+// Vertrag 2.3 (Heute-Runde 2026-09-26): welche Art von Fälligkeit ein Attention-Eintrag ist.
+// Die Oberfläche übersetzt sie in ein Wort ("SLA", "Frist", "Alarm" …); unbekannte Werte fallen auf
+// null (keine Angabe) statt eine fremde Zeichenkette als Etikett anzuzeigen.
+const ATTENTION_KINDS = ["sla", "frist", "alarm", "runbook", "pruefung", "eingang", "abgleich"];
+const MAX_ACTIONS = 2;
 
 function text(value, max) {
   if (value == null) return null;
@@ -72,6 +77,29 @@ function bySeverityThenSince(a, b) {
 // `mine=1` über `owner`, das Dashboard zeigt `ownerName || owner` (Vertrag 2.1, präzisiert in
 // Korrekturrunde 1). Ein Modul, das nur einen Anzeigenamen kennt, lässt `owner` leer — dann
 // taucht der Eintrag unter „Meine Arbeit" nicht auf, und das ist richtig so: geraten wird nicht.
+function isoOrNull(value) {
+  const s = text(value, 40);
+  return s && Number.isFinite(Date.parse(s)) ? new Date(Date.parse(s)).toISOString() : null;
+}
+
+// Vertrag 2.3: zusätzliche Aktionen eines Eintrags — reine Sprungziele (Deep-Links in die App,
+// in der die fachliche Erledigung stattfindet, z. B. „Alarm quittieren"). Höchstens zwei, nur
+// http(s), ohne Beschriftung oder Ziel fällt die Aktion weg. Die Console führt nie selbst etwas
+// in einem Modul aus.
+function sanitizeActions(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const a of raw.slice(0, 10)) {
+    if (!a || typeof a !== "object") continue;
+    const label = text(a.label, 60);
+    const url = httpUrl(a.url);
+    if (!label || !url) continue;
+    out.push({ label, url });
+    if (out.length >= MAX_ACTIONS) break;
+  }
+  return out;
+}
+
 function sanitizeAttentionItems(raw, slug) {
   if (!raw || !Array.isArray(raw.items)) return [];
   const out = [];
@@ -85,6 +113,11 @@ function sanitizeAttentionItems(raw, slug) {
     const action = item.action && typeof item.action === "object" ? item.action : {};
     const since = text(item.since, 40);
     out.push({
+      // Vertrag 2.3: `dueAt` (wann es reißt bzw. seit wann es fällig ist), `kind` und `actions`.
+      // Alle drei sind optional; ein Modul, das sie (noch) nicht liefert, bleibt voll gültig.
+      dueAt: isoOrNull(item.dueAt),
+      kind: ATTENTION_KINDS.includes(item.kind) ? item.kind : null,
+      actions: sanitizeActions(item.actions),
       id,
       severity: SEVERITIES.includes(item.severity) ? item.severity : "info",
       module: slug,
@@ -277,7 +310,7 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
 
 module.exports = {
   fanout, callModule, groupScope, bySeverityThenSince,
-  sanitizeAttentionItems, sanitizeSearchResults, sanitizeSummaryItems,
+  sanitizeAttentionItems, sanitizeSearchResults, sanitizeSummaryItems, sanitizeActions,
   text, httpUrl, customerRef,
-  TIMEOUT_MS, SEVERITIES, SEVERITY_ORDER, SUMMARY_KINDS, MAX_ITEMS, MAX_ATTENTION_ITEMS,
+  TIMEOUT_MS, SEVERITIES, SEVERITY_ORDER, SUMMARY_KINDS, ATTENTION_KINDS, MAX_ITEMS, MAX_ATTENTION_ITEMS,
 };

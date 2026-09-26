@@ -25,6 +25,10 @@ const { search } = require("./lib/console/search");
 const { readPrefs, mergePrefs, pushRecent } = require("./lib/console/prefs");
 const { timeline } = require("./lib/console/timeline");
 const { ingest } = require("./lib/console/events");
+const { today } = require("./lib/console/today");
+const attentionState = require("./lib/console/attention-state");
+const inbox = require("./lib/console/inbox");
+const { zoneOf } = require("./lib/console/clock");
 const { recordSyncStatus } = require("./lib/reconcile");
 
 const QUICK_TTL_MS = 15000;
@@ -33,6 +37,11 @@ const QUICK_TTL_MS = 15000;
 // Browser eines angemeldeten Nutzers den halben Stack fluten (Review 1, Sicherheit A6).
 const SEARCH_LIMIT_PER_MIN = 60;
 const ATTENTION_LIMIT_PER_MIN = 30;
+// Glocke (Heute-Runde 2026-09-26): jede offene Seite fragt den Zähler einmal je Minute ab, „Heute"
+// beim Öffnen des Panels. Beides läuft über den gecachten Fan-out; die Bremse fängt nur Ausreißer
+// (viele Tabs, ein Skript). Schreibende Aufrufe (gelesen, quittieren) sind billig, aber auch begrenzt.
+const BELL_LIMIT_PER_MIN = 40;
+const BELL_WRITE_LIMIT_PER_MIN = 120;
 const RATE_WINDOW_MS = 60000;
 
 // Gleitendes Fenster im Arbeitsspeicher, wie `rateLimit.perUser` in know. Ein Neustart setzt es
@@ -218,6 +227,62 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     }));
   });
 
+  // --- Glocke: „Heute" und Posteingang (Heute-Runde 2026-09-26) -------------------------------
+  // „Heute" ist die Attention Queue nach Fälligkeit, mit dem Nutzerzustand quittiert/zurückgestellt
+  // (lib/console/today.js). Der Posteingang sind persönliche Meldungen aus settings
+  // (lib/console/inbox.js), gefiltert auf die Module, die der Nutzer jetzt sehen darf.
+  const bellLimiter = createRateLimiter({ limit: BELL_LIMIT_PER_MIN });
+  const bellWriteLimiter = createRateLimiter({ limit: BELL_WRITE_LIMIT_PER_MIN });
+  const needUser = (c, res) => {
+    if (c.username) return true;
+    res.status(400).json({ error: "Kein Benutzer im Kontext" });
+    return false;
+  };
+
+  router.get("/today", limitBy(bellLimiter), safe(async (req, res) => {
+    const c = ctx(req);
+    res.json(await today(db, { ...fanoutOpts(c), username: c.username }));
+  }));
+
+  // Zähler der Glocke: ungelesen im Posteingang plus aktive „Heute"-Einträge (überfällig und heute
+  // fällig). Die nächsten 48 h zählen nicht mit — sie stehen im Panel, sind aber noch nicht dran.
+  router.get("/bell", limitBy(bellLimiter), safe(async (req, res) => {
+    const c = ctx(req);
+    const unread = inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups) });
+    let due = null;
+    try {
+      const t = await today(db, { ...fanoutOpts(c), username: c.username });
+      due = { overdue: t.counts.overdue, today: t.counts.today, soon: t.counts.soon, degraded: t.degraded.length };
+    } catch {
+      due = null; // Fan-out gescheitert: der Posteingang zählt trotzdem.
+    }
+    res.json({ unread, due });
+  }));
+
+  router.post("/attention/state", limitBy(bellWriteLimiter), (req, res) => {
+    const c = ctx(req);
+    if (!needUser(c, res)) return;
+    const v = attentionState.validateStateChange(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    res.json(attentionState.applyStateChange(db, c.username, v.value, { tz: zoneOf(env) }));
+  });
+
+  router.get("/inbox", limitBy(bellLimiter), (req, res) => {
+    const c = ctx(req);
+    const apps = allowedSlugs(c.groups);
+    const page = inbox.list(db, c.username, { apps, before: req.query.before, limit: req.query.limit });
+    res.json({ ...page, unread: inbox.unreadCount(db, c.username, { apps }) });
+  });
+
+  router.post("/inbox/read", limitBy(bellWriteLimiter), (req, res) => {
+    const c = ctx(req);
+    if (!needUser(c, res)) return;
+    const v = inbox.validateRead(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    const changed = inbox.markRead(db, c.username, v.value);
+    res.json({ changed, unread: inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups) }) });
+  });
+
   // Modulliste für Debug-Zwecke der Shell: welche Module sieht dieser Nutzer überhaupt.
   router.get("/modules", (req, res) => {
     const c = ctx(req);
@@ -240,6 +305,17 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
     res.json(result.value);
   });
 
+  // Posteingang der Glocke: NUR settings schreibt hierher (lib/console/inbox.js, Kopf). settings
+  // hat Empfänger und Kanal „In-App" schon aufgelöst; jede andere Herkunft wird abgewiesen, damit
+  // kein Modul an den Benachrichtigungs-Vorgaben vorbei in fremde Glocken schreibt.
+  router.post("/inbox", (req, res) => {
+    const app = headerUtf8(req, "X-Origin-App");
+    if (app !== "settings") return res.status(403).json({ error: "Nur settings darf den Posteingang füllen" });
+    const v = inbox.validatePush(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    res.json(inbox.push(db, v.value));
+  });
+
   router.post("/sync-status", (req, res) => {
     const app = headerUtf8(req, "X-Origin-App");
     const result = recordSyncStatus(db, req.body, { app });
@@ -254,5 +330,5 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
 module.exports = {
   createConsoleRouter, createInternalConsoleRouter, createRateLimiter,
   quickActions, maySeeCredentials, timingSafeEqual,
-  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN,
+  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN, BELL_LIMIT_PER_MIN,
 };

@@ -36,6 +36,8 @@ const { allowedWithCapability } = require("./lib/console/modules");
 // mehrere Kunden), aber nicht in einer Schleife.
 const COCKPIT_LIMIT_PER_MIN = 30;
 const { recordEvent, purgeOldEvents } = require("./lib/console/events");
+const { purgeInbox } = require("./lib/console/inbox");
+const { purgeAttentionState } = require("./lib/console/attention-state");
 const reconcile = require("./lib/reconcile");
 
 const DOMAIN = process.env.DOMAIN || "localhost";
@@ -1433,8 +1435,15 @@ function start() {
   const app = createApp();
   // Papierkorb-Aufräumung: einmal sofort, danach alle 24 h (unref, siehe lib/trash.js). getDb()
   // liefert dieselbe Instanz, die createApp() gerade schon geöffnet hat (Singleton in lib/db.js).
-  // Im selben Takt läuft die Aufbewahrungsfrist der Ereignisbasis (180 Tage).
-  schedulePurge(getDb(), { extra: (db) => purgeOldEvents(db) });
+  // Im selben Takt läuft die Aufbewahrungsfrist der Ereignisbasis (180 Tage), des Posteingangs der
+  // Glocke (90 Tage) und des Nutzerzustands zu Attention-Einträgen (lib/console/attention-state.js).
+  schedulePurge(getDb(), {
+    extra: (db) => {
+      purgeOldEvents(db);
+      purgeInbox(db);
+      purgeAttentionState(db);
+    },
+  });
   // Abgleich: stündlich nach fast gleichen Namen suchen (nur Vorschläge, nie eine Änderung).
   reconcile.scheduleReconcile(getDb());
   // Im Stack immer 3000; PORT nur für die lokale Prüfung, wenn 3000 schon belegt ist.
