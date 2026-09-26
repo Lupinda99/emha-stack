@@ -3,8 +3,10 @@
 // `/api/assistant/interpret` endpoint (relative path, no cross-origin calls, no CORS needed).
 // On a surface that doesn't implement that endpoint, the button is not rendered at all (see
 // backendAvailable below) — a customer must never see a button that can't do anything. This means
-// the script can be added to every app from day one; the button appears the moment that app's
-// backend grows a POST /api/assistant/interpret route, with no widget changes needed.
+// the script can be added to every app from day one; the button appears once that app's backend
+// grows a POST /api/assistant/interpret route AND its HTML declares
+// `<meta name="stack-assistant" content="on">` (only then does this script ask at all — see
+// announcesAssistant/backendAvailable, UX-Tiefe-Runde 2026-09-26).
 //
 // Design: the assistant NEVER executes anything itself. It only ever returns a structured
 // {understood, description, params, api:{method,path}} proposal that the human must click
@@ -171,15 +173,28 @@
   }
 
   // --- Gibt es auf dieser Herkunft überhaupt ein Backend? -----------------------------------------
-  // Geprüft wird per OPTIONS, nicht per GET/HEAD: die meisten Apps beantworten jeden unbekannten
-  // GET mit 200 und index.html (SPA-Fallback `app.get("*")`), ein 404 wäre also kein verlässliches
-  // Signal. Express beantwortet OPTIONS dagegen selbst — mit einem `Allow`-Header, der genau die
-  // Methoden nennt, für die es unter diesem Pfad eine Route gibt. „POST“ steht nur dort drin, wo der
-  // Endpunkt existiert; der SPA-Fallback liefert höchstens „GET,HEAD“, ohne Fallback kommt 404.
-  // Diese automatische Antwort läuft durch keinen Route-Handler: kein Rate-Limiter, kein Modellaufruf,
-  // kein Audit-Eintrag. Für doku ändert sich also nichts außer dem Zeitpunkt, an dem der Knopf
-  // erscheint. Ein Backend, das OPTIONS selbst beantwortet, muss `Allow: POST` mitsenden.
+  // UX-Tiefe-Runde 2026-09-26: erst die Selbstauskunft der Seite ansehen, dann erst (nur dann)
+  // nachfragen. Vorher fragte dieses Skript per OPTIONS auf JEDER Seite nach, auf der es
+  // eingebunden ist — auf den meisten Apps gibt es unter `/api/assistant/interpret` gar keine
+  // Route, Express beantwortet die Anfrage also selbst mit 404, und das erscheint in der Konsole
+  // als roter Fehler, obwohl nichts kaputt ist. Eine Seite mit Backend meldet das jetzt selbst per
+  // `<meta name="stack-assistant" content="on">` im `<head>` — ohne diese Meta-Angabe fragt das
+  // Skript gar nicht erst nach (kein Request, kein Rauschen), der Knopf bleibt einfach verborgen.
+  //
+  // Die Meta-Angabe alleine reicht nicht als Beweis: sie kann veralten (Route entfernt, Meta
+  // vergessen). Deshalb bestätigt eine Seite MIT der Meta-Angabe sich zusätzlich per OPTIONS, nicht
+  // per GET/HEAD: die meisten Apps beantworten jeden unbekannten GET mit 200 und index.html
+  // (SPA-Fallback `app.get("*")`), ein 404 wäre also kein verlässliches Signal. Express beantwortet
+  // OPTIONS dagegen selbst — mit einem `Allow`-Header, der genau die Methoden nennt, für die es
+  // unter diesem Pfad eine Route gibt. „POST“ steht nur dort drin, wo der Endpunkt existiert. Diese
+  // automatische Antwort läuft durch keinen Route-Handler: kein Rate-Limiter, kein Modellaufruf,
+  // kein Audit-Eintrag. Ein Backend, das OPTIONS selbst beantwortet, muss `Allow: POST` mitsenden.
+  function announcesAssistant() {
+    const meta = document.querySelector('meta[name="stack-assistant"]');
+    return !!meta && meta.getAttribute("content") === "on";
+  }
   async function backendAvailable() {
+    if (!announcesAssistant()) return false;
     try {
       const res = await fetch("/api/assistant/interpret", { method: "OPTIONS", credentials: "same-origin" });
       return /\bPOST\b/i.test(res.headers.get("Allow") || "");

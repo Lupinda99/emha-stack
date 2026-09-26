@@ -281,12 +281,14 @@
     );
   }
 
+  // Gibt die rohen Daten zurück (auch ohne Tenant, `tenants: []`) — nur bei einem echten
+  // Ladefehler null. Ob "kein Tenant" beim Aufrufer schweigt (Lizenzen) oder einen Hinweis zeigt
+  // (Benutzer, s. u.), entscheidet mountUsers/mountLicenses selbst.
   async function loadFor(el, customerId) {
     if (!el) return null;
     el.innerHTML = "";
     try {
-      const data = await api(`/api/customers/${customerId}/m365`);
-      return data.tenants.length ? data : null;
+      return await api(`/api/customers/${customerId}/m365`);
     } catch (err) {
       // Beiwerk: ein Fehler hier darf die Liste darüber nicht mitnehmen.
       console.warn("M365-Abschnitt:", err.message);
@@ -298,6 +300,16 @@
   async function mountUsers(el, customerId) {
     const data = await loadFor(el, customerId);
     if (!data) return;
+    if (!data.tenants.length) {
+      // Kein Tenant verbunden: dezenter Hinweis statt stummer Leere -- nur für Nutzer, die den
+      // Abgleich überhaupt anstoßen dürften (Recht doku.m365), sonst wäre der Link ein Ziel ohne
+      // Zweck (UX-Tiefe-Runde 2026-09-26).
+      if (can("doku.m365")) {
+        el.innerHTML = `<p class="muted small m365-hint">Microsoft 365 verbinden — <a href="#" data-link="app:settings">in den Einstellungen</a>.</p>`;
+        if (window.stack) window.stack.apply(el);
+      }
+      return;
+    }
     const draw = () => {
       el.innerHTML = `
         <section class="doku-subsection m365-section" aria-labelledby="m365-users-h">
@@ -315,7 +327,7 @@
 
   async function mountLicenses(el, customerId) {
     const data = await loadFor(el, customerId);
-    if (!data) return;
+    if (!data || !data.tenants.length) return;
     el.innerHTML = `
       <section class="doku-subsection m365-section" aria-labelledby="m365-lic-h">
         <h2 class="doku-subsection-title" id="m365-lic-h">Microsoft 365 (synchronisiert)</h2>

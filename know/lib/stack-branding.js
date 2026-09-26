@@ -109,9 +109,14 @@ function createBranding({
 
   // Druckansichten im Browser: die App liefert die Logos selbst aus (dieselbe Origin, CSP img-src
   // 'self'). Nur für angemeldete Nutzer — die Routen hängen hinter der Anmeldung der App.
+  //
+  // Fehlt das Logo, gibt es 204 statt 404 (UX-Tiefe-Runde 2026-09-26): ein fehlendes Firmen- oder
+  // Kundenlogo ist der Normalfall (nicht jeder Kunde hat eins), kein Fehler — 404 erzeugte bei
+  // jedem Laden unnötiges Konsolen-/Netzwerk-Rauschen. Das <img> bleibt so oder so `hidden`, bis
+  // `load` feuert (siehe shared/print-brand.js) — daran ändert der Statuscode nichts.
   function mountRoutes(expressApp) {
     const send = (res, logo) => {
-      if (!logo) return res.status(404).end();
+      if (!logo) return res.status(204).end();
       res.set("Content-Type", logo.type);
       res.set("Cache-Control", "private, max-age=300");
       res.set("X-Content-Type-Options", "nosniff");

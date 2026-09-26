@@ -1146,7 +1146,10 @@ Einrichtung (App-Registrierung, Zustimmung je Kunde): [../betrieb/m365.md](../be
   deaktiviert aber lizenziert / Gäste / Admins / gelöscht, Vorschläge, Protokoll), Reiter
   Lizenzen & Verträge mit den Abonnements, Kachel „MFA x/y“ in der Kunden-Übersicht,
   Verlängerungen in `#/ablauf` (Art „nur Microsoft-365-Verlängerungen“) und in den
-  Fristen-Erinnerungen (Fristart `m365`).
+  Fristen-Erinnerungen (Fristart `m365`). Ohne verbundenen Tenant bleibt „Lizenzen & Verträge“
+  leer; „Benutzer“ zeigt seit 26.09.2026 stattdessen einen dezenten Hinweis „Microsoft 365
+  verbinden — in den Einstellungen“ (Link auf settings), aber nur für Nutzer mit dem Recht
+  `doku.m365`.
 - **API**: `GET /api/customers/:id/m365` (ohne eigenes Recht), `POST
   /api/customers/:id/m365/sync`, `POST /api/m365/suggestions/:id/accept|ignore` (Recht
   `doku.m365`, im Gruppenmodell am Schreibrecht).

@@ -346,4 +346,7 @@ Node 20/22 ausführen (`node --test "test/*.test.js"`).
 - Listen und Übersicht laden alle Durchläufe und filtern im Speicher (keine Seitenweise-Abfrage).
 - Vorlagen werden nicht gelöscht, nur archiviert (die Versionshistorie bleibt erhalten).
 - `GET /api/assistant/profile` liefert Titel/Beispiele („Runbook-Assistent") für das gemeinsame
-  Assistent-Widget; eigene, ausführende Assistant-Aktionen gibt es (noch) nicht.
+  Assistent-Widget; eigene, ausführende Assistant-Aktionen (`POST /api/assistant/interpret`) gibt
+  es (noch) nicht. `index.html` hat deshalb (seit 26.09.2026) auch KEIN
+  `<meta name="stack-assistant">` — das Widget fragt so gar nicht erst per `OPTIONS` nach (kein
+  Konsolen-404) und blendet seinen Knopf aus, bis die Aktion nachgezogen wird.

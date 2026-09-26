@@ -1026,7 +1026,8 @@ test("Mandantengrenze: Kunde A erreicht über keine Portal-Route Vorgänge, Anh�
     assert.equal((await multipartCall(`/api/tickets/${own}/replies`, { fields: { body: "x" }, cookie: who.cookie, csrfToken: other.csrfToken })).status, 403, "CSRF-Token ist an die Sitzung gebunden");
   }
   // Das Kundenlogo kommt nur aus der eigenen Sitzung, einen Kunden-Parameter gibt es nicht.
-  assert.equal((await call("GET", "/logo/kunde?customer=cust-b", { cookie: A.cookie, raw: true })).status, 404);
+  // 204 statt 404 (UX-Tiefe-Runde 2026-09-26): kein Logo ist kein Fehler.
+  assert.equal((await call("GET", "/logo/kunde?customer=cust-b", { cookie: A.cookie, raw: true })).status, 204);
   state.tickets.delete("ref-a");
   state.tickets.delete("ref-b");
 });
