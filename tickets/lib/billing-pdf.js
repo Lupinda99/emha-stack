@@ -22,7 +22,7 @@ function qty(milli) {
   return (milli / 1000).toLocaleString("de-DE", { minimumFractionDigits: 0, maximumFractionDigits: 3 });
 }
 
-function render(doc, snap, { brandName = "", branding = null, drawLogos = null, status = "festgeschrieben", cancelReason = null } = {}) {
+function render(doc, snap, { brandName = "", branding = null, drawLogos = null, status = "festgeschrieben", cancelReason = null, headerText = "", footerText = "" } = {}) {
   const period = `${N.fmtDay(snap.periodFrom)} - ${N.fmtDay(snap.periodTo)}`;
   const ctx = { title: `Abrechnung ${snap.runNo}`, brandName, subtitle: snap.customer.name, metaLine: `Leistungszeitraum ${period}`, columns: COLUMNS, branding, drawLogos };
   N.headerBand(doc, ctx);
@@ -37,6 +37,10 @@ function render(doc, snap, { brandName = "", branding = null, drawLogos = null, 
     doc.font(N.FONT_BOLD).fontSize(9).fillColor(N.TEXT).text(N.winAnsi(label), N.MARGIN, y, { width: 110 });
     doc.font(N.FONT).fontSize(9).fillColor(N.TEXT).text(N.winAnsi(value), N.MARGIN + 110, y, { width: 390 });
     doc.y = Math.max(doc.y, y + 13);
+  }
+  if (headerText) {
+    doc.y += 4;
+    doc.font(N.FONT).fontSize(9).fillColor(N.TEXT).text(N.winAnsi(headerText), N.MARGIN, doc.y, { width: doc.page.width - 2 * N.MARGIN });
   }
   doc.y += 8;
   N.tableHead(doc, COLUMNS);
@@ -61,6 +65,10 @@ function render(doc, snap, { brandName = "", branding = null, drawLogos = null, 
     doc.y = Math.max(doc.y, y + 13);
   }
   doc.y += 10;
+  if (footerText) {
+    doc.font(N.FONT).fontSize(9).fillColor(N.TEXT).text(N.winAnsi(footerText), N.MARGIN, doc.y, { width: doc.page.width - 2 * N.MARGIN });
+    doc.y += 6;
+  }
   doc.font(N.FONT).fontSize(7.5).fillColor(N.MUTED).text(
     N.winAnsi("Abrechnungsgrundlage, keine Rechnung. Die Rechnung mit Rechnungsnummer stellt das Buchhaltungssystem aus."),
     N.MARGIN, doc.y, { width: doc.page.width - 2 * N.MARGIN }

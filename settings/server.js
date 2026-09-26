@@ -24,6 +24,7 @@ const path = require("path");
 
 const { getDb } = require("./lib/db");
 const roles = require("./lib/roles");
+const billingTemplates = require("./lib/billing");
 const { EVENTS, APP_LABELS, getEvent } = require("./lib/events");
 const V = require("./lib/validate");
 const connector = require("./lib/connector");
@@ -693,6 +694,16 @@ function createApp(options = {}) {
   }
   // Rollen (Rechtegruppen): Kippschalter je Recht, Zuordnung zu Nutzern.
   app.use("/api/roles", require("./routes/roles")({ db, requireAdmin, audit }));
+
+  // Exportvorlagen der Abrechnung (Tiefe-Audit A3 Paket 2): Verwaltung für Admins, für tickets
+  // intern lesbar — nie mit Geheimnis (routes/billing.js, lib/billing.js).
+  app.use("/api/billing", require("./routes/billing")({ db, requireAdmin, audit }));
+  app.get("/api/internal/billing/templates", (req, res) => res.json({ templates: billingTemplates.list(db, { activeOnly: true }) }));
+  app.get("/api/internal/billing/templates/:id", (req, res) => {
+    const t = billingTemplates.get(db, req.params.id);
+    if (!t) return res.status(404).json({ error: "Vorlage nicht gefunden" });
+    res.json({ template: t });
+  });
 
   app.get("*", (req, res) => {
     if (req.path.startsWith("/api/")) return res.status(404).json({ error: "Nicht gefunden" });

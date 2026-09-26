@@ -9,6 +9,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **settings/tickets** Exportvorlagen der Abrechnung zentral in den Einstellungen (neuer Reiter
+  „Abrechnung“, nur Admins): DATEV-Buchungsstapel (EXTF 700, CP1252, eine Buchung je Steuersatz,
+  Belegfeld 1 = Laufnummer, Debitor = Kundennummer oder Sammeldebitor, Storno als Gegenbuchung),
+  frei konfigurierbares CSV (Spalten wählen und sortieren, Trennzeichen, Dezimal, Datum, BOM),
+  PDF-Beleg mit Kopf-/Fußtext, lexoffice und sevDesk (API-Schlüssel verschlüsselt über
+  `lib/secrets.js`, nie ausgeliefert, beim Artwechsel verworfen). Positionstext mit Platzhaltern
+  und datensparsamer Variante. Beispieldatei je Vorlage, jede Änderung im Protokoll. Gemeinsamer
+  Baustein `settings/client/billing-formats.js` (byteidentische Kopie in tickets, Drift-Test).
+  tickets holt die Vorlagen über `GET /api/internal/billing/templates` (bestehendes
+  `SETTINGS_INTERNAL_SECRET`, keine neue Variable), merkt sich die letzte Liste für Ausfälle; die
+  beim Festschreiben gewählte Vorlage wird Teil des Snapshots (gleiche Datei bei jedem Export).
 - **tickets** Abrechnungsläufe (Tiefe-Audit A3, Paket 1, Migration 22): neue Seite „Abrechnung“
   (Mehr-Menü → Abrechnung) mit Monatsübersicht je Kunde und Laufakte. Ablauf Entwurf →
   Festschreiben (Neuberechnung mit Prüfsumme, 409 bei geänderten Daten, Laufnummer

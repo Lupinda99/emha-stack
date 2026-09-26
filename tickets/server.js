@@ -49,6 +49,7 @@ const nachweisPdf = require("./lib/nachweis-pdf");
 const PRICING = require("./lib/pricing");
 const BILLING = require("./lib/billing");
 const { registerBillingRoutes } = require("./lib/billing-routes");
+const { createTemplateClient } = require("./lib/billing-templates");
 // Ohne „Preise sehen" kommen beim Anlegen eines Vertrags keine Beträge an.
 const NO_PRICES = { hourlyRate: null, hourlyRateCents: null, periodFeeCents: null, overageRateCents: null };
 const MR = require("./lib/monthly-report");
@@ -3885,8 +3886,10 @@ function createApp() {
   });
 
   // --- Abrechnungsläufe (lib/billing-routes.js, Tiefe-Audit A3 Paket 1) ------------------------------
+  const billingTemplates = createTemplateClient({ db });
+  app.billingTemplates = billingTemplates;
   registerBillingRoutes(app, {
-    db, authUser, sendAsAttachment, brandName: BRAND_NAME, branding, drawLogos,
+    db, authUser, sendAsAttachment, brandName: BRAND_NAME, branding, drawLogos, templates: billingTemplates,
     pdfBuffer: async (draw) => {
       const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true, info: { Title: "Abrechnung", Author: BRAND_NAME } });
       const done = pdfToBuffer(doc);

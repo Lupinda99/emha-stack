@@ -116,20 +116,37 @@ async function renderBillingPage(query) {
   });
 }
 
+// Export-Einträge im Mehr-Menü: PDF-Beleg, je CSV-/DATEV-Vorlage eine Datei (Storno-Datei bei
+// einem stornierten Lauf). Vorlagen pflegt die Verwaltung unter Einstellungen → Abrechnung.
+function exportMenuHtml(run, templates) {
+  const base = `/api/billing/runs/${run.id}/export`;
+  const item = (href, label, hint) => `<a class="menu-item" role="menuitem" href="${escapeHtml(href)}" download>${escapeHtml(label)}${hint ? `<span class="menu-hint">${escapeHtml(hint)}</span>` : ""}</a>`;
+  const storno = run.status === "storniert" ? " (Storno)" : "";
+  const csv = templates.filter((t) => t.kind === "csv");
+  const datev = templates.filter((t) => t.kind === "datev_csv");
+  return [
+    '<div class="menu-label">Export</div>',
+    item(`${base}?format=pdf`, "Beleg (PDF)", "aus dem Snapshot"),
+    ...(csv.length ? csv.map((t) => item(`${base}?format=csv&templateId=${t.id}`, `CSV${storno}: ${t.name}`)) : [item(`${base}?format=csv`, `CSV${storno}`, "Standardspalten")]),
+    ...datev.map((t) => item(`${base}?format=datev&templateId=${t.id}`, `DATEV-Buchungsstapel${storno}: ${t.name}`)),
+  ].join("");
+}
+
 async function renderBillingRun(id) {
-  const run = await api(`/api/billing/runs/${id}`);
+  const [run, tpl] = await Promise.all([api(`/api/billing/runs/${id}`), api("/api/billing/templates").catch(() => ({ templates: [], stale: true }))]);
   const title = run.runNo ? `Abrechnung ${run.runNo}` : `Entwurf: ${run.customer.name}`;
   const isDraft = run.status === "entwurf";
   const locked = run.status === "festgeschrieben" || run.status === "uebertragen";
   const menu = [
+    isDraft ? "" : exportMenuHtml(run, tpl.templates),
     isDraft ? `<button type="button" class="menu-item is-critical" role="menuitem" id="bl-delete">Entwurf löschen</button>` : "",
-    locked && can("abrechnung.storno") ? `<button type="button" class="menu-item is-critical" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
+    locked && can("abrechnung.storno") ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-critical" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
   ].join("");
   setHeader({
     crumb: `<a href="#/overview">Service Desk</a> / <a href="#/abrechnung?month=${escapeHtml(run.periodTo.slice(0, 7))}">Abrechnung</a>`,
     title,
     after: `${runStatusBadge(run.status)} <span class="muted">${isDraft ? "Entwurf: noch nichts ist markiert. Prüfen, bei Bedarf in den Tickets korrigieren, „Neu rechnen“, dann festschreiben." : "Die Positionen sind gesperrt und als unveränderlicher Snapshot gespeichert."}</span>`,
-    primary: isDraft ? { id: "bl-finalize", label: "Festschreiben" } : run.status !== "entwurf" ? { id: "bl-pdf", label: "Beleg (PDF)" } : null,
+    primary: isDraft ? { id: "bl-finalize", label: "Festschreiben" } : { id: "bl-pdf", label: "Beleg (PDF)" },
     secondary: isDraft ? { id: "bl-refresh", label: "Neu rechnen" } : null,
     menuHtml: menu || null,
   });
@@ -148,6 +165,7 @@ async function renderBillingRun(id) {
         ${run.finalizedAt ? `<tr><th scope="row">Festgeschrieben</th><td>${escapeHtml(fmtDate(run.finalizedAt))}${run.finalizedBy ? ` von ${escapeHtml(run.finalizedBy)}` : ""}</td></tr>` : ""}
         ${run.intact != null ? `<tr><th scope="row">Prüfsumme</th><td>${run.intact ? '<span class="status-ok">✓ stimmt</span>' : '<span class="badge badge-danger">✕ weicht ab — Snapshot verändert</span>'} <code class="muted">${escapeHtml((run.sha256 || "").slice(0, 16))}…</code></td></tr>` : ""}
         ${run.exportedAt ? `<tr><th scope="row">Zuletzt exportiert</th><td>${escapeHtml(fmtDate(run.exportedAt))}${run.exportedBy ? ` von ${escapeHtml(run.exportedBy)}` : ""}</td></tr>` : ""}
+        ${run.template ? `<tr><th scope="row">Exportvorlage</th><td>${escapeHtml(run.template.name)} <span class="muted">(${escapeHtml(run.template.kindLabel || run.template.kind)}, Stand beim Festschreiben)</span></td></tr>` : ""}
         ${run.externalId ? `<tr><th scope="row">Im Buchhaltungssystem</th><td>${escapeHtml(run.externalId)}${run.transferredAt ? ` · übertragen ${escapeHtml(fmtDate(run.transferredAt))}` : ""}</td></tr>` : ""}
       </tbody></table></div>
       ${run.warnings && run.warnings.length ? `<h3>Hinweise</h3>${warningListHtml(run.warnings)}` : ""}
@@ -179,13 +197,25 @@ async function renderBillingRun(id) {
       stackDialog.warn(`Vor dem Festschreiben ${blocking.length === 1 ? "einen offenen Punkt" : `${blocking.length} offene Punkte`} klären (siehe „Hinweise“), dann „Neu rechnen“.`);
       return;
     }
-    const ok = await stackDialog.confirm(`${run.items.length} Position(en) über ${fmtEuroCents(run.netCents)} netto festschreiben? Danach sind diese Zeiten und Materialien gesperrt; ändern geht nur über ein Storno mit Grund.`, { title: "Festschreiben", confirmLabel: "Festschreiben", danger: false });
-    if (!ok) return;
-    try {
-      const done = await api(`/api/billing/runs/${run.id}/finalize`, { method: "POST", body: { sha256: run.sha256 } });
+    // Die gewählte Vorlage wird Teil des Snapshots: spätere Exporte ergeben dieselbe Datei, auch
+    // wenn die Vorlage in den Einstellungen geändert wird.
+    const choices = tpl.templates;
+    const def = choices.find((t) => t.isDefault);
+    const overlay = openDialog(`
+      <h2>Festschreiben</h2>
+      <form id="bl-finalize-form" class="stack" novalidate>
+        <p>${run.items.length} Position(en) über <strong>${escapeHtml(fmtEuroCents(run.netCents))}</strong> netto für ${escapeHtml(run.customer.name)}. Danach sind diese Zeiten und Materialien gesperrt; ändern geht nur über ein Storno mit Grund.</p>
+        ${field(`<label for="bl-template">Exportvorlage</label>`, `<select id="bl-template"><option value="">— keine (beim Export wählen) —</option>${choices.map((t) => `<option value="${escapeHtml(String(t.id))}"${def && def.id === t.id ? " selected" : ""}>${escapeHtml(t.name)} · ${escapeHtml(t.kindLabel)}</option>`).join("")}</select>`, `<span class="hint">${tpl.stale ? "! Einstellungen gerade nicht erreichbar — zuletzt bekannte Vorlagen. " : ""}Vorlagen pflegt die Verwaltung unter Einstellungen → Abrechnung.</span>`)}
+        <p class="field-error form-error" hidden></p>
+        <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Festschreiben</button></div>
+      </form>`);
+    wireDialogForm(overlay, "#bl-finalize-form", async () => {
+      const templateId = overlay.querySelector("#bl-template").value || null;
+      const done = await api(`/api/billing/runs/${run.id}/finalize`, { method: "POST", body: { sha256: run.sha256, templateId } });
+      overlay.remove();
       flash(`Festgeschrieben als ${done.runNo}.`);
       render();
-    } catch (err) { stackDialog.error(err.message); }
+    });
   });
   document.getElementById("bl-pdf")?.addEventListener("click", () => {
     window.location.href = `/api/billing/runs/${run.id}/export?format=pdf`;

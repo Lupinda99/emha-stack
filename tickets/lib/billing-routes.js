@@ -66,6 +66,17 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     res.json({ month, from: range.from, to: range.to, customers: rows, runs });
   });
 
+  // Vorlagen für die Auswahl beim Festschreiben und im Export-Menü (ohne Geheimnisse). `stale`:
+  // settings war nicht erreichbar, es gilt die zuletzt bekannte Liste.
+  app.get("/api/billing/templates", async (req, res) => {
+    if (!templates) return res.json({ templates: [], stale: true });
+    const { templates: list, stale } = await templates.list();
+    res.json({
+      stale,
+      templates: list.map((t) => ({ id: t.id, name: t.name, kind: t.kind, kindLabel: t.kindLabel || t.kind, isDefault: !!t.isDefault, capabilities: t.capabilities || {}, hasSecret: !!t.hasSecret })),
+    });
+  });
+
   app.get("/api/billing/runs", (req, res) => {
     const where = [];
     const params = [];
@@ -198,7 +209,8 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     let file = null;
     if (format === "pdf") {
       const logos = branding ? await branding.load(snap.customer.centralId).catch(() => null) : null;
-      const buffer = await pdfBuffer((doc) => billingPdf.render(doc, snap, { brandName, branding: logos, drawLogos, status: run.status, cancelReason: run.cancel_reason }));
+      const texts = snap.template && snap.template.kind === "pdf" ? snap.template.config || {} : {};
+      const buffer = await pdfBuffer((doc) => billingPdf.render(doc, snap, { brandName, branding: logos, drawLogos, status: run.status, cancelReason: run.cancel_reason, headerText: texts.headerText, footerText: texts.footerText }));
       file = { name: `${snap.runNo}.pdf`, type: "application/pdf", body: buffer };
     } else if (templates && templates.render) {
       const out = await templates.render(snap, { format, templateId: req.query.templateId ? String(req.query.templateId) : null, storno: run.status === "storniert" }).catch((err) => ({ error: err.message }));
