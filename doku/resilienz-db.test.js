@@ -97,7 +97,7 @@ if (!enabled) {
       [customerId, createTicket])).rows[0].id;
   }
   const openAlerts = (checkId) => q(`SELECT * FROM rmm_alerts WHERE check_id = $1 AND status IN ('open','acknowledged') ORDER BY id`, [checkId]).then((r) => r.rows);
-  const siteAlerts = (customerId) => q(`SELECT * FROM rmm_alerts WHERE customer_id = $1 AND check_id IS NULL AND title = 'Standort offline' ORDER BY id`, [customerId]).then((r) => r.rows);
+  const siteAlerts = (customerId) => q(`SELECT * FROM rmm_alerts WHERE customer_id = $1 AND kind = 'site' ORDER BY id`, [customerId]).then((r) => r.rows);
 
   test("Serverausfall 2 h: beim Wiederanlauf kein Alarmsturm, der wirklich tote Server alarmiert 15 min nach dem Start", async () => {
     const c = await customer("Wiederanlauf GmbH");
@@ -147,6 +147,8 @@ if (!enabled) {
     assert.ok(sa, "Sammelalarm fehlt");
     assert.equal(sa.status, "open");
     assert.equal(sa.device_name, "Standort Werk Nord");
+    assert.equal(sa.kind, "site");
+    assert.equal(sa.location_id, loc);
     assert.equal(sa.severity, "critical");
     assert.match(sa.detail, /200 von 200 Agenten still/);
     assert.match(sa.detail, /Einzelalarme angehalten für: SRV-/);
@@ -182,21 +184,36 @@ if (!enabled) {
     assert.equal((await openAlerts(check)).length, 0, "der langsame Server bekommt nach der Rückkehr seine 15 Minuten");
   });
 
-  test("Uhr geht 3 h nach bzw. 3 h vor: Checks urteilen weiter nach Serverzeit, clock_skew meldet die Abweichung", async () => {
+  // Agent über die echte Agent-API: registrieren, mit Gerät verknüpfen.
+  const hook = (method, path, token, body) => fetch(base + path, { method,
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  async function apiAgent(customerId, hostname) {
+    const token = agentApi.newToken();
+    await q(`INSERT INTO rmm_enrollment_profiles (customer_id, name, token_hash) VALUES ($1, 'p', $2)`, [customerId, agentApi.sha256(token)]);
+    const out = await (await hook("POST", "/api/agent/v1/enroll", token, { hostname, machineGuid: `guid-${hostname}`, smbiosUuid: `uuid-${hostname}` })).json();
+    const d = (await q(`INSERT INTO general_devices (customer_id, name, geraetetyp) VALUES ($1, $2, 'Server') RETURNING id`, [customerId, hostname])).rows[0].id;
+    await q(`UPDATE rmm_agents SET general_device_id = $2, service_mode = true, role = 'windows-server', last_seen_at = now(), last_heartbeat_at = now() WHERE id = $1`, [out.agentId, d]);
+    return { id: d, agentId: out.agentId, credential: out.credential };
+  }
+  const send = (a, collectedAt, extra = {}) => hook("POST", "/api/agent/v1/metrics", a.credential, { collectedAt: new Date(collectedAt).toISOString(), ...extra });
+
+  test("Uhr geht 3 h nach bzw. 3 h vor: korrigierte Sammelzeit, Checks urteilen weiter, clock_skew meldet die Abweichung", async () => {
     rmmMonitor.resetIntake(ago(24 * 60), ago(24 * 60 + 0.2));
+    clockSkew.clear();
     const c = await customer("Uhrzeit KG");
-    const behind = await device(c, { seen: new Date() });
-    const ahead = await device(c, { seen: new Date() });
+    const behind = await apiAgent(c, "SRV-NACH");
+    const ahead = await apiAgent(c, "SRV-VOR");
     const cpu = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
                           VALUES ($1, 'CPU hoch', 'cpu_percent', '{"greaterThan":90}', 'warning', 1) RETURNING id`, [c])).rows[0].id;
     const clock = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
                             VALUES ($1, 'Uhrzeit weicht ab', 'clock_skew', '{"maxSkewMinutes":5}', 'warning', 1) RETURNING id`, [c])).rows[0].id;
-    // Nachgehend: collected_at 3 h alt, aber eben erst empfangen.
-    await q(`INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, received_at, cpu_percent)
-             VALUES ($1, $2, now() - interval '180 minutes', now(), 99)`, [behind.id, behind.agentId]);
-    // Vorgehend: agent-api verwirft den Zeitstempel (die Datenbank nimmt now()), misst aber am rohen Wert.
-    clockSkew.record(ahead.agentId, new Date(Date.now() + 3 * 3600000).toISOString());
-    await q(`INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent) VALUES ($1, $2, now(), 12)`, [ahead.id, ahead.agentId]);
+    assert.equal((await send(behind, Date.now() - 3 * 3600000, { cpuPercent: 99 })).status, 200);
+    assert.equal((await send(ahead, Date.now() + 3 * 3600000, { cpuPercent: 12 })).status, 200);
+    const rows = (await q(`SELECT a.id, a.clock_offset_seconds, m.collected_at FROM rmm_agents a JOIN rmm_device_metrics m ON m.agent_id = a.id WHERE a.id = ANY($1::int[])`,
+      [[behind.agentId, ahead.agentId]])).rows;
+    for (const r of rows) assert.ok(Math.abs(new Date(r.collected_at) - Date.now()) < 60000, "gespeichert ist die Sammelzeit nach unserer Uhr");
+    assert.ok(Math.abs(rows.find((r) => r.id === behind.agentId).clock_offset_seconds - 10800) < 60);
+    assert.ok(Math.abs(rows.find((r) => r.id === ahead.agentId).clock_offset_seconds + 10800) < 60);
 
     await run(new Date());
     const cpuAlerts = await openAlerts(cpu);
@@ -206,11 +223,38 @@ if (!enabled) {
       [[behind.id, "Wert: geht ca. 3 h nach"], [ahead.id, "Wert: geht ca. 3 h vor"]].sort());
   });
 
+  test("Agent leert eine 36-h-Warteschlange: alte Plattenwerte öffnen keinen Alarm, die Uhr gilt nicht als verstellt (H1/H2)", async () => {
+    rmmMonitor.resetIntake(ago(24 * 60), ago(24 * 60 + 0.2));
+    clockSkew.clear();   // wie nach einem Neustart von doku: nur der gespeicherte Wert zählt
+    const c = await customer("Warteschlange GmbH");
+    const a = await apiAgent(c, "SRV-QUEUE");
+    await q(`UPDATE rmm_agents SET clock_offset_seconds = 8 WHERE id = $1`, [a.agentId]);
+    const disk = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
+                           VALUES ($1, 'C: fast voll', 'disk_free_percent', '{"drive":"C:","lessThan":10}', 'critical', 1) RETURNING id`, [c])).rows[0].id;
+    const clock = (await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold)
+                            VALUES ($1, 'Uhrzeit weicht ab', 'clock_skew', '{"maxSkewMinutes":5}', 'warning', 1) RETURNING id`, [c])).rows[0].id;
+    // 36 h lang lag alles in der Warteschlange, die Platte war damals fast voll. Die Pakete kommen
+    // Schlag auf Schlag; zwischendurch läuft der Check-Takt.
+    const full = { disks: [{ drive: "C:", freeGb: 2, totalGb: 100 }] };
+    for (let i = 0; i < 60; i++) {
+      assert.equal((await send(a, Date.now() - 36 * 3600000 + i * 5 * MIN, full)).status, 200);
+      if (i % 20 === 19) await run(new Date());
+    }
+    assert.equal((await openAlerts(disk)).length, 0, "nachgereichte 31–36 h alte Messung darf nicht urteilen");
+    assert.equal((await openAlerts(clock)).length, 0, "die Warteschlange ist keine verstellte Uhr");
+    assert.equal((await q(`SELECT clock_offset_seconds FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0].clock_offset_seconds, 8);
+    const newest = (await q(`SELECT max(collected_at) AS t FROM rmm_device_metrics WHERE agent_id = $1`, [a.agentId])).rows[0].t;
+    assert.ok(Date.now() - new Date(newest) > 30 * 3600000, "gespeichert mit der echten Sammelzeit");
+    // Danach das aktuelle Paket: Platte inzwischen aufgeräumt — kein Alarm, Urteil wieder möglich.
+    assert.equal((await send(a, Date.now(), { disks: [{ drive: "C:", freeGb: 60, totalGb: 100 }] })).status, 200);
+    await run(new Date());
+    assert.equal((await openAlerts(disk)).length, 0);
+    assert.equal((await q(`SELECT last_value FROM rmm_check_state WHERE check_id = $1`, [disk])).rows[0].last_value, "60 %");
+  });
+
   test("Restore mit rotiertem Credential: 401 sichtbar, Wiederanlauf per Einmal-Profil ohne Freigabeschleife, altes Credential bleibt tot", async () => {
     agentRecovery._reset();
     const c = await customer("Restore GmbH");
-    const hook = (method, path, token, body) => fetch(base + path, { method,
-      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     const enrollToken = agentApi.newToken();
     await q(`INSERT INTO rmm_enrollment_profiles (customer_id, name, token_hash) VALUES ($1, 'p', $2)`, [c, agentApi.sha256(enrollToken)]);
     const identity = { hostname: "SRV-RESTORE", machineGuid: "guid-restore", smbiosUuid: "uuid-restore" };
@@ -236,10 +280,20 @@ if (!enabled) {
     const g = out.groups[0];
     assert.equal(g.agents.length, 2);
     assert.ok(g.script.includes(g.token));
-    const prof = (await q(`SELECT max_uses, token_enc, expires_at FROM rmm_enrollment_profiles WHERE id = $1`, [g.profileId])).rows[0];
+    const prof = (await q(`SELECT max_uses, token_enc, expires_at, purpose, recovery_agent_ids FROM rmm_enrollment_profiles WHERE id = $1`, [g.profileId])).rows[0];
     assert.equal(prof.max_uses, 2);
     assert.equal(prof.token_enc, "", "keine wiederherstellbare Kopie des Tokens");
-    assert.ok(new Date(prof.expires_at) - Date.now() <= 24 * 3600000 + 5000);
+    assert.ok(new Date(prof.expires_at) - Date.now() <= 4 * 3600000 + 5000, "4 Stunden");
+    assert.equal(prof.purpose, "recovery");
+    assert.deepEqual([...prof.recovery_agent_ids].sort(), [enrolled.agentId, other.agentId].sort());
+
+    // M1: der Wiederanlauf-Token taugt für keinen anderen Rechner — weder neu noch bestehend.
+    const stranger = await hook("POST", "/api/agent/v1/enroll", g.token, { hostname: "FREMD", machineGuid: "guid-fremd", smbiosUuid: "uuid-fremd" });
+    assert.equal(stranger.status, 403);
+    const third = await (await hook("POST", "/api/agent/v1/enroll", enrollToken, { hostname: "SRV-DRITT", machineGuid: "guid-dritt", smbiosUuid: "uuid-dritt" })).json();
+    assert.ok(third.agentId);
+    assert.equal((await hook("POST", "/api/agent/v1/enroll", g.token, { hostname: "SRV-DRITT", machineGuid: "guid-dritt", smbiosUuid: "uuid-dritt" })).status, 403);
+    assert.ok(audit.some((e) => e.action === "enroll-denied" && /Wiederanlauf-Token/.test(e.detail)));
 
     // SRV-LEBT meldet sich NACH dem Ausstellen mit seinem gültigen Credential — er ist nicht
     // ausgesperrt, eine Wiederanmeldung auf ihn bleibt begründungsbedürftig (Freigabe).
@@ -257,9 +311,10 @@ if (!enabled) {
     assert.equal((await hook("POST", "/api/agent/v1/heartbeat", enrolled.credential, { agentVersion: "2.6.0", serviceMode: true })).status, 401,
       "das Credential aus dem Backup gilt nach der Wiederanmeldung nicht mehr");
     assert.ok(audit.some((e) => e.action === "credential-rotated" && /Wiederanlauf über MeshCentral/.test(e.detail)));
-    // Zweimal geht nicht: die Bindung ist verbraucht, und ohne Freigabe kommt nichts durch.
+    // Zweimal geht nicht: der Agent ist aus der Bindung gefallen.
+    assert.deepEqual((await q(`SELECT recovery_agent_ids FROM rmm_enrollment_profiles WHERE id = $1`, [g.profileId])).rows[0].recovery_agent_ids, [other.agentId]);
     const twice = await hook("POST", "/api/agent/v1/enroll", g.token, identity);
-    assert.notEqual(twice.status, 200);
+    assert.equal(twice.status, 403);
     const hb = await (await hook("POST", "/api/agent/v1/heartbeat", fresh.credential, { agentVersion: "2.6.0", serviceMode: true })).json();
     assert.ok(Math.abs(new Date(hb.serverTime) - Date.now()) < 5000, "Heartbeat liefert die Serverzeit");
   });

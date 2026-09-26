@@ -14,19 +14,17 @@
 //      Dazu die Liste „seit dem Wiederanlauf nicht gemeldet" (rmm-routes.js).
 //   2. Einen RÜCKWEG anbieten, der nicht vom Agenten abhängt: MeshCentral läuft unabhängig vom
 //      Agenten-Credential. Die Aktion „Neu registrieren" stellt je Kunde ein Einmal-Profil aus
-//      (max_uses = Anzahl gewählter Agenten, 24 Stunden) und liefert ein PowerShell-Skript, das
+//      (max_uses = Anzahl gewählter Agenten, 4 Stunden) und liefert ein PowerShell-Skript, das
 //      in MeshCentral (Terminal oder „Befehle ausführen" für mehrere Geräte) läuft. Die
 //      Wiederanmeldung findet die Identität (MachineGuid/SMBIOS-UUID) und tauscht das Credential;
 //      Gerät, Verlauf und Checks bleiben.
 //   3. Die FREIGABE-Schleife nur dort abkürzen, wo sie nichts schützt: eine Wiederanmeldung auf
 //      einen Agenten, der vor weniger als 24 h gesehen wurde, wartet sonst auf einen Menschen
 //      (Befund 4, Übernahmeschutz). Nach einem Restore ist „zuletzt gesehen" aber der Stand des
-//      Backups. Übersprungen wird die Freigabe nur, wenn ALLES stimmt: das Profil ist ein hier
-//      ausgestelltes Wiederanlauf-Profil, der Agent steht auf dessen Liste, und er hat sich seit
-//      dem Ausstellen nicht erfolgreich gemeldet (sonst ist er nicht ausgesperrt, und die
-//      Anmeldung ist begründungsbedürftig wie jede andere). Die Bindung lebt im Prozess; nach
-//      einem Neustart fällt sie weg, und die Anmeldung landet wieder in der Freigabe — sicher,
-//      nur einen Klick langsamer.
+//      Backups. Das Wiederanlauf-Profil ist dauerhaft als solches markiert (purpose 'recovery',
+//      recovery_agent_ids, Migration 041) und gilt NUR für die gebundenen Agenten; ohne Freigabe
+//      geht es nur für einen gebundenen Agenten, der sich seit dem Ausstellen nicht erfolgreich
+//      gemeldet hat (agent-api.js). Einmal je Agent: nach der Anmeldung fällt er aus der Liste.
 //
 // Das vorige Credential beim AGENTEN aufzuheben (48 h Rückfall) ist Sache der Agent-Version 2.7
 // (P1-8); dieses Modul ist der Weg für alle heute installierten Agenten.
@@ -35,11 +33,10 @@ const FAILURE_KEEP_MS = 24 * 3600000;
 const FAILURE_MAX = 2000;
 const SOURCE_MAX = 5000;
 const LOG_EVERY_MS = 3600000;
-const BINDING_MAX_MS = 24 * 3600000;
+const RECOVERY_TOKEN_MS = 4 * 3600000;
 
 const failures = new Map();   // Hash-Präfix → { hashPrefix, sourceIp, path, count, firstAt, lastAt, loggedAt }
 const sources = new Map();    // Quelladresse → Map(customerId → { customerId, locationId, at })
-const bindings = new Map();   // Profil-ID → { agentIds: Set, createdAt, expiresAt }
 
 function evictOldest(map, max) {
   while (map.size >= max) map.delete(map.keys().next().value);
@@ -91,59 +88,42 @@ function listFailures(now = Date.now()) {
     }));
 }
 
-// --- Wiederanlauf-Profile -----------------------------------------------------------------------
-
-function bind(profileId, agentIds, { createdAt = new Date(), expiresAt } = {}) {
-  const created = new Date(createdAt).getTime();
-  bindings.set(Number(profileId), {
-    agentIds: new Set(agentIds.map(Number)),
-    createdAt: created,
-    expiresAt: expiresAt ? new Date(expiresAt).getTime() : created + BINDING_MAX_MS,
-  });
-}
-
-// Darf eine Wiederanmeldung über dieses Profil auf diesen (vor Kurzem gesehenen) Agenten ohne
-// Freigabe durchgehen? Siehe Punkt 3 oben.
-function allowsWithoutApproval(profileId, agentId, lastSeenAt, now = Date.now()) {
-  const b = bindings.get(Number(profileId));
-  if (!b) return false;
-  if (now > b.expiresAt) { bindings.delete(Number(profileId)); return false; }
-  if (!b.agentIds.has(Number(agentId))) return false;
-  const seen = lastSeenAt ? new Date(lastSeenAt).getTime() : null;
-  return seen === null || seen < b.createdAt;
-}
-
-function consume(profileId, agentId) {
-  const b = bindings.get(Number(profileId));
-  if (!b) return;
-  b.agentIds.delete(Number(agentId));
-  if (!b.agentIds.size) bindings.delete(Number(profileId));
-}
-
-function isRecoveryProfile(profileId) {
-  return bindings.has(Number(profileId));
-}
-
 // PowerShell für MeshCentral (Terminal „PowerShell" oder „Befehle ausführen", läuft als SYSTEM).
-// Das bisherige Credential wird beiseitegelegt, nicht gelöscht: scheitert die Registrierung, kommt
-// es zurück — ein versehentlich auf einem gesunden Gerät ausgeführtes Skript richtet so nichts an.
-// Pfade sind die festen Installationspfade des Agenten (Installer/Package.wxs, Config.cs).
+// Der Token geht NICHT über die Kommandozeile (Prozessliste, Ereignis 4688, EDR-Protokolle):
+// EmhaCollector.exe liest ihn bei `--enroll` ohne Argument aus HKLM\SOFTWARE\EMHA\Collector\
+// EnrollmentToken — dem Weg, den auch das MSI-Paket nimmt. Das Skript legt ihn dort nur für die
+// Dauer des Aufrufs ab und entfernt ihn im finally (der Agent selbst löscht ihn nach Erfolg und
+// nach endgültiger Ablehnung). Eine Datei kann der Agent nicht lesen; der Registrierungswert ist
+// die einzige Übergabe ohne Kommandozeile. Das bisherige Credential wird beiseitegelegt, nicht
+// gelöscht: scheitert die Registrierung, kommt es zurück — ein versehentlich auf einem gesunden
+// Gerät ausgeführtes Skript richtet so nichts an. Pfade sind die festen Installationspfade des
+// Agenten (Installer/Package.wxs, Config.cs). Hinweis: mit aktivem ScriptBlock-Logging steht
+// das Skript (samt Token) im PowerShell-Protokoll — der Token gilt nur für die gewählten Agenten
+// und 4 Stunden (Runbook docs/betrieb/wiederanlauf.md).
 function reenrollScript({ token, expiresAt, label = "" }) {
   if (!/^emha_[A-Za-z0-9_-]{20,}$/.test(String(token || ""))) throw new Error("Ungültiger Token.");
   const until = new Date(expiresAt).toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   return [
-    `# Wiederanlauf${label ? ` ${label}` : ""}: Agent neu registrieren (Einmal-Token, gültig bis ${until})`,
+    `# Wiederanlauf${label ? ` ${label}` : ""}: Agent neu registrieren (Einmal-Token nur für die gewählten Agenten, gültig bis ${until})`,
     "# In MeshCentral als PowerShell ausführen (Terminal des Geräts oder „Befehle ausführen\" für mehrere).",
     "$ErrorActionPreference = 'Stop'",
     "$exe  = Join-Path $env:ProgramFiles 'EMHA\\Collector\\EmhaCollector.exe'",
     "$cred = Join-Path $env:ProgramData 'EMHA\\Collector\\credential.bin'",
     "$keep = \"$cred.vor-wiederanlauf\"",
+    "$reg  = 'HKLM:\\SOFTWARE\\EMHA\\Collector'",
     "if (-not (Test-Path $exe)) { throw \"Agent nicht installiert: $exe\" }",
     "if (Test-Path $cred) { Move-Item $cred $keep -Force }",
-    `& $exe --enroll '${token}'`,
-    "if ($LASTEXITCODE -ne 0) {",
+    "$code = 1",
+    "try {",
+    `  New-ItemProperty -Path $reg -Name EnrollmentToken -Value '${token}' -PropertyType String -Force | Out-Null`,
+    "  & $exe --enroll",
+    "  $code = $LASTEXITCODE",
+    "} finally {",
+    "  Remove-ItemProperty -Path $reg -Name EnrollmentToken -ErrorAction SilentlyContinue",
+    "}",
+    "if ($code -ne 0) {",
     "  if ((Test-Path $keep) -and -not (Test-Path $cred)) { Move-Item $keep $cred -Force }",
-    "  throw \"Registrierung fehlgeschlagen (Exitcode $LASTEXITCODE) - bisheriges Credential wiederhergestellt.\"",
+    "  throw \"Registrierung fehlgeschlagen (Exitcode $code) - bisheriges Credential wiederhergestellt.\"",
     "}",
     "if (Test-Path $keep) { Remove-Item $keep -Force }",
     "'Neu registriert. Der Dienst übernimmt das neue Credential innerhalb einer Minute.'",
@@ -153,10 +133,8 @@ function reenrollScript({ token, expiresAt, label = "" }) {
 function _reset() {
   failures.clear();
   sources.clear();
-  bindings.clear();
 }
 
 module.exports = {
-  recordAuthFailure, noteSource, listFailures, bind, allowsWithoutApproval, consume, isRecoveryProfile,
-  reenrollScript, _reset, BINDING_MAX_MS,
+  recordAuthFailure, noteSource, listFailures, reenrollScript, _reset, RECOVERY_TOKEN_MS,
 };

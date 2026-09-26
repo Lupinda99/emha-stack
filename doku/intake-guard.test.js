@@ -204,30 +204,96 @@ test("Feierabend: Arbeitsplätze gehen über Stunden aus — der Standort bleibt
   assert.equal(offlineVerdict(servers[0], state, at(150)).failed, true);
 });
 
-test("Uhr des Agenten geht 3 h nach: Frische nach Serverzeit, Checks urteilen weiter, clock_skew schlägt an", () => {
-  const now = at(0);
-  const metrics = { cpu_percent: 97, collected_at: new Date(T0 - 180 * MIN), received_at: new Date(T0 - 30000), clock_skew_seconds: 10770 };
-  const cpu = checks.verdict({ type: "cpu_percent", params: { greaterThan: 90 } }, { metrics, now });
+test("Uhr des Agenten geht 3 h nach: korrigierte Sammelzeit ist frisch, Checks urteilen weiter, clock_skew schlägt an", () => {
+  clockSkew.clear();
+  const now = T0;
+  // Zwei Pakete im normalen Takt, beide 3 h hinter unserer Uhr.
+  clockSkew.observe(7, null, new Date(now - 3 * 3600000 - 10 * MIN).toISOString(), now - 10 * MIN);
+  const r = clockSkew.observe(7, null, new Date(now - 3 * 3600000 - 5 * MIN).toISOString(), now - 5 * MIN);
+  assert.equal(r.offset, 10800);
+  const corrected = clockSkew.correctedCollectedAt(new Date(now - 3 * 3600000 - 5 * MIN).toISOString(), r.offset, now);
+  assert.equal(corrected, new Date(now - 5 * MIN).toISOString());
+  const metrics = { cpu_percent: 97, collected_at: new Date(corrected), clock_skew_seconds: r.offset };
+  const cpu = checks.verdict({ type: "cpu_percent", params: { greaterThan: 90 } }, { metrics, now: new Date(now) });
   assert.equal(cpu.unknown, undefined, "vorher: „unbekannt: keine aktuellen Messwerte“");
   assert.equal(cpu.failed, true);
-  assert.equal(cpu.sampleAt.getTime(), metrics.received_at.getTime());
-  const skew = checks.verdict({ type: "clock_skew", params: { maxSkewMinutes: 5 } }, { metrics, now });
+  const skew = checks.verdict({ type: "clock_skew", params: { maxSkewMinutes: 5 } }, { metrics, now: new Date(now) });
   assert.equal(skew.failed, true);
   assert.equal(skew.value, "geht ca. 3 h nach");
 });
 
-test("Uhr des Agenten geht 3 h vor: gemessen am rohen Zeitstempel, obwohl die Datenbank now() nimmt", () => {
+test("Uhr des Agenten geht 3 h vor: sofort erkannt, Sammelzeit auf unsere Uhr umgerechnet", () => {
   clockSkew.clear();
-  const received = T0;
-  assert.equal(clockSkew.record(42, new Date(received + 3 * 3600000).toISOString(), received), -10800);
-  assert.equal(clockSkew.get(42, received + MIN), -10800);
-  assert.equal(clockSkew.get(42, received + 31 * MIN), null, "nach 30 min ohne Messung verfällt der Wert");
-  const metrics = { collected_at: new Date(received), received_at: new Date(received), clock_skew_seconds: clockSkew.get(42, received) };
-  const v = checks.verdict({ type: "clock_skew", params: { maxSkewMinutes: 5 } }, { metrics, now: new Date(received + MIN) });
-  assert.equal(v.failed, true);
+  const now = T0;
+  const r = clockSkew.observe(8, 0, new Date(now + 3 * 3600000).toISOString(), now);
+  assert.equal(r.offset, -10800, "kleiner wird die Abweichung sofort");
+  assert.equal(r.persist, true);
+  assert.equal(clockSkew.correctedCollectedAt(new Date(now + 3 * 3600000).toISOString(), r.offset, now), new Date(now).toISOString());
+  assert.equal(clockSkew.correctedCollectedAt(new Date(now + 3 * 3600000).toISOString(), 0, now), null, "unkorrigiert Zukunft → Datenbank nimmt now()");
+  const v = checks.verdict({ type: "clock_skew", params: { maxSkewMinutes: 5 } },
+    { metrics: { collected_at: new Date(now), clock_skew_seconds: r.offset }, now: new Date(now + MIN) });
   assert.equal(v.value, "geht ca. 3 h vor");
-  assert.equal(clockSkew.record(1, "kaputt"), null);
-  assert.equal(clockSkew.record(1, 12345), null);
+  assert.equal(clockSkew.observe(8, 0, "kaputt", now + MIN).offset, -10800);
+});
+
+test("Warteschlange geleert (36 h): nachgereichte Pakete verschieben die Abweichung nicht und bleiben alt (H1/H2)", () => {
+  clockSkew.clear();
+  const now = T0;
+  // Nach einem Neustart von doku: gespeicherter Wert 12 s, der Agent war 36 h weg.
+  const burst = [];
+  for (let i = 0; i < 400; i++) {
+    const collected = now - 36 * 3600000 + i * 5 * MIN;
+    const r = clockSkew.observe(9, 12, new Date(collected).toISOString(), now + i * 200);   // Schlag auf Schlag
+    burst.push({ collected, r });
+  }
+  assert.ok(burst.every((b) => b.r.offset === 12), "Abweichung bleibt bei 12 s");
+  const first = clockSkew.correctedCollectedAt(new Date(burst[0].collected).toISOString(), 12, now);
+  assert.ok(now - Date.parse(first) > 35 * 3600000, "gespeichert mit der echten, alten Sammelzeit");
+  const old = checks.verdict({ type: "disk_free_percent", params: { drive: "C:", lessThan: 10 } },
+    { metrics: { collected_at: new Date(first), disks: [{ drive: "C:", freeGb: 1, totalGb: 100 }] }, now: new Date(now + MIN) });
+  assert.equal(old.unknown, true, "alte Messung urteilt nicht");
+  assert.equal(old.failed, false);
+  // Ein älter gesammeltes Paket nach einem neueren zählt gar nicht (H2).
+  assert.equal(clockSkew.observe(9, 12, new Date(now - 40 * 3600000).toISOString(), now + 10 * MIN).offset, 12);
+  // Eine echte Umstellung der Uhr braucht zwei Pakete im normalen Takt.
+  clockSkew.observe(9, 12, new Date(now + 20 * MIN - 3600000).toISOString(), now + 20 * MIN);
+  assert.equal(clockSkew.observe(9, 12, new Date(now + 25 * MIN - 3600000).toISOString(), now + 25 * MIN).offset, 3600);
+});
+
+test("M2: erster Lauf nach dem Start ohne jede Meldung ist keine Eingangslücke — erst nach der Schonfrist", () => {
+  const state = guard.createState(at(120));
+  guard.noteStartup(state, at(0));
+  const devices = fleet(0);
+  let events = guard.assess(state, devices, { now: at(121) });
+  assert.deepEqual(events.map((e) => e.type), ["startup-gap"]);
+  assert.equal(state.gap, null);
+  events = guard.assess(state, devices, { now: at(122.5) });
+  assert.deepEqual(events, []);
+  // Nach der Schonfrist immer noch niemand: jetzt hören wir wirklich nichts.
+  events = guard.assess(state, devices, { now: at(124) });
+  assert.deepEqual(events.map((e) => e.type), ["gap-start"]);
+  assert.equal(events[0].gap.since.getTime(), at(120).getTime(), "Stille zählt ab dem Start");
+});
+
+test("M3: ein Agent an USV/LTE meldet weiter — der Standort bleibt offline, bis die Betroffenen zurück sind", () => {
+  const state = guard.createState(at(-600));
+  const site = [];
+  for (let i = 0; i < 4; i++) site.push(dev({ customer: 11, location: 110, seen: 0 }));
+  for (let i = 0; i < 20; i++) site.push(dev({ customer: 11, location: 110, role: "windows-workstation", seen: 0 }));
+  const lte = dev({ customer: 11, location: 110, role: "windows-workstation", seen: 0 });
+  const devices = [...site, lte, ...fleet(0)];
+  const others = devices.slice(site.length + 1);
+  for (let m = 5; m <= 120; m += 5) {
+    touch([lte], m);
+    touch(others, m);
+    guard.assess(state, devices, { now: at(m) });
+    if (m >= 10) assert.ok(state.siteOffline.has("11:110"), `Minute ${m}: Standort muss offline bleiben`);
+  }
+  for (const d of site.slice(0, 4)) assert.equal(offlineVerdict(d, state, at(120)).held, "site");
+  touch(site.slice(0, 20), 125);
+  touch([lte], 125);
+  const events = guard.assess(state, devices, { now: at(125) });
+  assert.ok(events.some((e) => e.type === "site-back" && e.key === "11:110"));
 });
 
 test("clock_skew: kleine Abweichung ist in Ordnung, Wert bleibt fest; Vorlagen und Prüfung kennen den Typ", () => {

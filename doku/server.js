@@ -2950,7 +2950,7 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
 
   // Der verknüpfte Agent für den Gerätekopf (Kap. 120): Version, letzter Kontakt, Dienst-Modus.
   const agentRes = await pool.query(
-    `SELECT id, customer_id, location_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state
+    `SELECT id, customer_id, location_id, agent_version, status, service_mode, last_heartbeat_at, last_seen_at, heartbeat_state, clock_offset_seconds
        FROM rmm_agents WHERE general_device_id = $1 AND status <> 'revoked' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`,
     [device.id]
   );
@@ -2962,14 +2962,9 @@ app.get("/api/general-devices/:id/detail", async (req, res) => {
   // Verknüpfte Kundendokumente (2026-09-21) gleich mit: es sind ein bis drei Zeilen, und eine
   // zweite Anfrage aus dem Browser wäre eine zusätzliche Wartezeit für genau diese drei Zeilen.
   const documents = await documentsRoutes.documentsFor(pool, "general_device", device.id);
-  // P1-5: Uhrzeit-Abweichung des Agenten für die Geräteakte (gemessen beim Empfang, sonst aus
-  // der letzten Messung — dort sind nur nachgehende Uhren sichtbar).
+  // P1-5: agenttypische Uhrzeit-Abweichung des Agenten für die Geräteakte (lib/clock-skew.js).
   const lastMetrics = metrics.rows[0] || null;
-  if (lastMetrics) {
-    const measured = lastMetrics.agent_id ? require("./lib/clock-skew").get(lastMetrics.agent_id) : null;
-    lastMetrics.clock_skew_seconds = measured ?? (lastMetrics.received_at && lastMetrics.collected_at
-      ? Math.round((new Date(lastMetrics.received_at) - new Date(lastMetrics.collected_at)) / 1000) : null);
-  }
+  if (lastMetrics) lastMetrics.clock_skew_seconds = agentRes.rows[0] ? agentRes.rows[0].clock_offset_seconds ?? null : null;
   res.json({
     device,
     relations: relations.rows,

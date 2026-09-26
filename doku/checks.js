@@ -282,16 +282,17 @@ const SNMP_STALE_MS = 20 * 60000;
 // lastSampleAt (nur Prüfskript): Zeitpunkt des zuletzt gezählten Ergebnisses aus rmm_check_state —
 // ohne neues Ergebnis (Gerät aus, Läufe verfallen) wird der Zustand daran gemessen.
 //
-// Seit P1-5 (Tiefen-Audit A8, Szenario 12) zählt für Frische und „neue Messung" die Empfangszeit
-// auf dem Server (received_at), nicht collected_at von der Uhr des Agenten: ging die mehr als
-// 15 Minuten nach, galt jede Messung als veraltet, alle Checks des Geräts standen still auf
-// „unbekannt", und offene Alarme schlossen sich nach 24 h — ohne jeden Hinweis.
+// Seit P1-5 (Tiefen-Audit A8, Szenario 12) ist collected_at die KORRIGIERTE Sammelzeit
+// (agent-api.js: collectedAt + agenttypische Abweichung, lib/clock-skew.js). Vorher ging die rohe
+// Agent-Uhr ein: ging sie mehr als 15 Minuten nach, galt jede Messung als veraltet und alle Checks
+// standen still auf „unbekannt". Nicht die Empfangszeit (received_at): nachgereichte Pakete aus
+// der Warteschlange des Agenten kämen damit als frisch an und urteilten mit alten Werten.
 //
 // offlineGuard (P0-2, lib/intake-guard.js guardFor): Schutz vor Fehl-Offline-Alarmen, wenn WIR
 // nicht zugehört haben. hold → kein Urteil (pending, held nennt den Grund); since → die
 // Offline-Zeit zählt frühestens ab since.
 function sampleTime(metrics) {
-  return new Date(metrics.received_at || metrics.collected_at);
+  return new Date(metrics.collected_at);
 }
 
 function offlineVerdict(check, { agent, now, guard }) {

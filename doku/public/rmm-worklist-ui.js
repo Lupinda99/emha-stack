@@ -742,9 +742,9 @@ function lcShowRecoveryScripts(out) {
   openDialog(`
     <div class="dialog-card">
       <h2>Neu registrieren über MeshCentral</h2>
-      <p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">Je Kunde ein Einmal-Token, gültig 24 Stunden, einmal je gewähltem Agenten. Er wird
+      <p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">Je Kunde ein Einmal-Token, gültig 4 Stunden, nur für die gewählten Agenten. Er wird
         <strong>nicht noch einmal angezeigt</strong>. Skript in MeshCentral als PowerShell ausführen — im Terminal des Geräts
-        oder über „Befehle ausführen" für mehrere Geräte. Das bisherige Credential wird beiseitegelegt und bei einem Fehlschlag zurückgelegt.</p>
+        oder über „Befehle ausführen" für mehrere Geräte. Der Token geht nicht über die Kommandozeile; das bisherige Credential wird beiseitegelegt und bei einem Fehlschlag zurückgelegt. Ist PowerShell-ScriptBlock-Logging aktiv, steht das Skript samt Token im Ereignisprotokoll — der Token taugt aber nur für diese Agenten und 4 Stunden.</p>
       ${out.groups.map((g, i) => `
         <h3 class="enroll-step">${escapeHtml(g.customerName)} · ${g.agents.length} ${g.agents.length === 1 ? "Agent" : "Agenten"}</h3>
         <p class="muted" style="margin:0 0 var(--space-1); font-size:var(--fs-sm);">${escapeHtml(g.agents.map((a) => a.hostname + (a.meshReady ? "" : " (ohne MeshCentral)")).join(", "))}</p>
@@ -792,7 +792,7 @@ function wireLcRecovery(rec, query) {
     view.querySelectorAll(".rc-select").forEach((cb) => { if (cb.checked !== e.target.checked) { cb.checked = e.target.checked; cb.dispatchEvent(new Event("change")); } });
   });
   document.getElementById("rc-reenroll")?.addEventListener("click", async () => {
-    const ok = await stackDialog.confirm(`Für ${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} je Kunde einen Einmal-Token (24 h) ausstellen? Die Wiederanmeldung behält Gerät, Verlauf und Checks; nur das Credential wird getauscht.`,
+    const ok = await stackDialog.confirm(`Für ${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} je Kunde einen Einmal-Token (4 h) ausstellen? Die Wiederanmeldung behält Gerät, Verlauf und Checks; nur das Credential wird getauscht.`,
       { title: "Neu registrieren", confirmLabel: "Token ausstellen" });
     if (!ok) return;
     try {

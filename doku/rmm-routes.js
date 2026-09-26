@@ -995,9 +995,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   });
 
   // Neu registrieren über MeshCentral: je Kunde ein Einmal-Profil (so viele Nutzungen wie
-  // gewählte Agenten, 24 h) samt PowerShell-Skript. Der Token steht nur in dieser Antwort; der
+  // gewählte Agenten, 4 h) samt PowerShell-Skript. Der Token steht nur in dieser Antwort; der
   // Server behält den Hash, keine verschlüsselte Kopie (kein erneuter Download). Die Bindung an
-  // genau diese Agenten erlaubt die Wiederanmeldung ohne Freigabe (lib/agent-recovery.js).
+  // genau diese Agenten (purpose 'recovery', recovery_agent_ids, Migration 041) erlaubt die
+  // Wiederanmeldung ohne Freigabe — und nur für sie (agent-api.js).
   app.post("/api/rmm/recovery/reenroll", async (req, res) => {
     if (!requirePermission(req, res, "rmm.enrollment.manage")) return;
     const ids = [...new Set((Array.isArray(req.body?.agentIds) ? req.body.agentIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
@@ -1015,20 +1016,20 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     }
     const actor = currentUser(req);
     const createdAt = new Date();
-    const expiresAt = new Date(createdAt.getTime() + agentRecovery.BINDING_MAX_MS);
+    const expiresAt = new Date(createdAt.getTime() + agentRecovery.RECOVERY_TOKEN_MS);
     const stamp = createdAt.toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
     const groups = [];
     for (const g of byCustomer.values()) {
       const token = newToken();
       const name = `Wiederanlauf ${stamp}`;
       const profile = (await pool.query(
-        `INSERT INTO rmm_enrollment_profiles (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by)
-         VALUES ($1, NULL, $2, $3, '', $4, $5, $6) RETURNING id, created_at`,
-        [g.customerId, name, sha256(token), expiresAt, g.agents.length, actor])).rows[0];
-      agentRecovery.bind(profile.id, g.agents.map((a) => a.id), { createdAt: profile.created_at, expiresAt });
+        `INSERT INTO rmm_enrollment_profiles (customer_id, location_id, name, token_hash, token_enc, expires_at, max_uses, created_by,
+                                              purpose, recovery_agent_ids)
+         VALUES ($1, NULL, $2, $3, '', $4, $5, $6, 'recovery', $7::int[]) RETURNING id, created_at`,
+        [g.customerId, name, sha256(token), expiresAt, g.agents.length, actor, g.agents.map((a) => a.id)])).rows[0];
       await logAudit(pool, { customerId: g.customerId, customerName: g.customerName, entityType: "rmm_enrollment_profiles", entityName: name,
         action: "created", actor,
-        detail: `Wiederanlauf-Token für ${g.agents.length} ${g.agents.length === 1 ? "Agent" : "Agenten"} (${g.agents.slice(0, 10).map((a) => a.hostname).join(", ")}${g.agents.length > 10 ? " …" : ""}), einmalig je Agent, gültig 24 h` });
+        detail: `Wiederanlauf-Token für ${g.agents.length} ${g.agents.length === 1 ? "Agent" : "Agenten"} (${g.agents.slice(0, 10).map((a) => a.hostname).join(", ")}${g.agents.length > 10 ? " …" : ""}), einmalig je Agent, gültig 4 h` });
       groups.push({
         customerId: g.customerId, customerName: g.customerName, profileId: profile.id, expiresAt: expiresAt.toISOString(), token,
         script: agentRecovery.reenrollScript({ token, expiresAt, label: g.customerName }),

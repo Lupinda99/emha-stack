@@ -73,9 +73,7 @@ if (!enabled) {
     return { id: d, agentId };
   }
   const metric = (dev, cpu, minutesAgo = 0) => q(
-    // Empfangen zur Messzeit: seit P1-5 (Tiefen-Audit A8) zählt für die Frische received_at.
-    `INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, received_at, cpu_percent)
-     VALUES ($1, $2, now() - ($3 || ' minutes')::interval, now() - ($3 || ' minutes')::interval, $4)`,
+    `INSERT INTO rmm_device_metrics (general_device_id, agent_id, collected_at, cpu_percent) VALUES ($1, $2, now() - ($3 || ' minutes')::interval, $4)`,
     [dev.id, dev.agentId, String(minutesAgo), cpu]);
   const cpuCheck = async (customerId, extra = {}) => (await q(
     `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, scope_role)

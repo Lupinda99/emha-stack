@@ -42,6 +42,12 @@ const DEFAULTS = Object.freeze({
   siteMin: 3,
   siteShare: 0.6,
   simultaneousMs: 6 * MIN,
+  // Grundgesamtheit eines Standorts: seine aktiven Agenten, die sich in den letzten 7 Tagen
+  // gemeldet haben (Karteileichen zählen nicht). Einmal als offline erkannt, bleibt ein Standort
+  // es, solange mindestens die Hälfte der damals Betroffenen still ist — ein einzelner Agent an
+  // USV oder LTE-Router, der weiter meldet, schließt den Sammelalarm nicht vorzeitig.
+  sitePopMs: 7 * 24 * 60 * MIN,
+  siteStayShare: 0.5,
   // Totale Stille zählt als Eingangslücke erst ab so vielen Agenten bei mindestens so vielen
   // Kunden — ein Ein-Kunden-Bestand ist sonst nicht von „Standort offline" zu unterscheiden.
   fleetMin: 3,
@@ -121,16 +127,20 @@ function assess(state, devices, { now = new Date(), opts = {} } = {}) {
     }
   }
 
-  // 2. Eingangslücke im laufenden Betrieb.
+  // 2. Eingangslücke im laufenden Betrieb. Nicht in den ersten Minuten nach dem Prozessstart: dann
+  //    hat sich schlicht noch niemand wieder gemeldet (das ist Fall 1, nicht „Eingang gestört").
+  //    Stille zählt frühestens ab dem Start.
+  const start = state.processStartedAt.getTime();
+  const quietSince = (x) => t - Math.max(x.t, start);
   let gap = null;
-  if (fleetLast !== null) {
+  if (fleetLast !== null && t - start >= o.startupGraceMs) {
     const pop = live.filter((x) => x.t >= fleetLast - o.lookbackMs);
     const customers = new Set(pop.map((x) => x.d.customer_id));
-    if (t - fleetLast > o.intakeGapMs && pop.length >= o.fleetMin && customers.size >= o.fleetMinCustomers) {
-      gap = { kind: "total", since: new Date(fleetLast), silent: pop.length, total: pop.length, customers: customers.size };
+    if (t - Math.max(fleetLast, start) > o.intakeGapMs && pop.length >= o.fleetMin && customers.size >= o.fleetMinCustomers) {
+      gap = { kind: "total", since: new Date(Math.max(fleetLast, start)), silent: pop.length, total: pop.length, customers: customers.size };
     } else {
       const servers = live.filter((x) => SERVER_ROLES.has(x.d.role) && x.t >= fleetLast - o.serverLookbackMs);
-      const silent = servers.filter((x) => t - x.t > o.silentMs);
+      const silent = servers.filter((x) => quietSince(x) > o.silentMs);
       const silentCustomers = new Set(silent.map((x) => x.d.customer_id));
       if (servers.length >= o.serverMin && silent.length / servers.length > o.serverShare && silentCustomers.size >= o.serverMinCustomers) {
         gap = { kind: "partial", since: new Date(Math.max(...silent.map((x) => x.t))), silent: silent.length, total: servers.length, customers: silentCustomers.size };
@@ -162,20 +172,38 @@ function assess(state, devices, { now = new Date(), opts = {} } = {}) {
       bySite.get(k).push(x);
     }
     const seen = new Set();
+    const isServer = (x) => SERVER_ROLES.has(x.d.role);
+    const isSilent = (x) => quietSince(x) > o.silentMs;
+    // Gleichzeitig verstummt: letzte Lebenszeichen höchstens simultaneousMs vor dem jüngsten.
+    const together = (xs) => {
+      if (!xs.length) return [];
+      const last = Math.max(...xs.map((x) => x.t));
+      return xs.filter((x) => x.t >= last - o.simultaneousMs);
+    };
     for (const [k, xs] of bySite) {
       seen.add(k);
-      const siteLast = Math.max(...xs.map((x) => x.t));
-      const pop = xs.filter((x) => x.t >= siteLast - o.lookbackMs);
-      const silent = pop.filter((x) => t - x.t > o.silentMs);
-      const lastSilent = silent.length ? Math.max(...silent.map((x) => x.t)) : null;
-      const together = silent.filter((x) => x.t >= lastSilent - o.simultaneousMs);
-      const isServer = (x) => SERVER_ROLES.has(x.d.role);
-      const offline = pop.length >= o.siteMin && together.length / pop.length >= o.siteShare &&
-        (!pop.some(isServer) || together.some(isServer));
+      const pop = xs.filter((x) => t - x.t <= o.sitePopMs);
+      const silent = pop.filter(isSilent);
       const was = state.siteOffline.get(k);
+      let offline;
+      let since = was ? was.since : null;
+      if (was) {
+        // Bleiben: die Betroffenen von damals sind noch überwiegend still.
+        const members = pop.filter((x) => was.members.has(x.d.agent.id));
+        offline = members.length > 0 && members.filter(isSilent).length / members.length >= o.siteStayShare;
+      } else {
+        // Eintreten: genug still, und zwar gleichzeitig — mit Servern entscheiden die Server
+        // (Arbeitsplätze gehen abends ohnehin aus), ohne Server alle.
+        const servers = pop.filter(isServer);
+        const base = servers.length ? servers : pop;
+        const tog = together(base.filter(isSilent));
+        offline = pop.length >= o.siteMin && silent.length / pop.length >= o.siteShare && tog.length / base.length >= o.siteShare;
+        if (offline) since = new Date(Math.max(...tog.map((x) => x.t)));
+      }
       if (offline) {
-        const info = { since: was ? was.since : new Date(lastSilent), silent: silent.length, total: pop.length,
-          servers: silent.filter(isServer).length, customerId: xs[0].d.customer_id, locationId: xs[0].d.location_id || null };
+        const info = { since, silent: silent.length, total: pop.length, servers: silent.filter(isServer).length,
+          members: was ? was.members : new Set(silent.map((x) => x.d.agent.id)),
+          customerId: xs[0].d.customer_id, locationId: xs[0].d.location_id || null };
         state.siteOffline.set(k, info);
         if (!was) events.push({ type: "site-offline", key: k, ...info });
       } else if (was) {

@@ -1,5 +1,5 @@
 // Wiederanlauf nach Restore (Tiefen-Audit A8, P1-7) ohne Datenbank: abgewiesene Credentials,
-// Bindung der Wiederanlauf-Profile, das MeshCentral-Skript und die interne Meldung
+// das MeshCentral-Skript und die interne Meldung
 // „Agent-Eingang gestört" (alert-notifier.notifyInternal). Ende-zu-Ende: resilienz-db.test.js.
 "use strict";
 const { test, beforeEach } = require("node:test");
@@ -27,33 +27,18 @@ test("abgewiesene Credentials: nur Hash-Präfix, gezählt, eine Logzeile je Stun
   assert.equal(recovery.recordAuthFailure({ tokenHash: "", sourceIp: "x" }), false);
 });
 
-test("Wiederanlauf-Profil: ohne Freigabe nur für gebundene Agenten, die seit dem Ausstellen still sind", () => {
-  const created = new Date("2026-09-26T10:00:00Z");
-  recovery.bind(77, [1, 2], { createdAt: created });
-  const before = new Date("2026-09-26T08:00:00Z");   // Stand des Backups
-  const after = new Date("2026-09-26T10:05:00Z");    // hat sich nach dem Ausstellen gemeldet → lebt
-  const now = created.getTime() + 60000;
-  assert.equal(recovery.allowsWithoutApproval(77, 1, before, now), true);
-  assert.equal(recovery.allowsWithoutApproval(77, 1, null, now), true);
-  assert.equal(recovery.allowsWithoutApproval(77, 1, after, now), false, "ein lebender Agent bleibt im Freigabeweg");
-  assert.equal(recovery.allowsWithoutApproval(77, 3, before, now), false, "nicht gebunden");
-  assert.equal(recovery.allowsWithoutApproval(78, 1, before, now), false, "fremdes Profil");
-  recovery.consume(77, 1);
-  assert.equal(recovery.allowsWithoutApproval(77, 1, before, now), false, "einmal je Agent");
-  assert.equal(recovery.allowsWithoutApproval(77, 2, before, now), true);
-  assert.equal(recovery.allowsWithoutApproval(77, 2, before, created.getTime() + 25 * 3600000), false, "nach 24 h verfallen");
-  assert.equal(recovery.isRecoveryProfile(77), false);
-});
-
-test("MeshCentral-Skript: Token drin, altes Credential beiseitegelegt und bei Fehlschlag zurück", () => {
+test("MeshCentral-Skript: Token nicht auf der Kommandozeile, nur kurz in der Registry, altes Credential bei Fehlschlag zurück", () => {
   const token = `emha_${"A".repeat(43)}`;
   const s = recovery.reenrollScript({ token, expiresAt: new Date("2026-09-27T10:00:00Z"), label: "Muster GmbH" });
   assert.match(s, /Wiederanlauf Muster GmbH/);
-  assert.ok(s.includes(`--enroll '${token}'`));
+  assert.ok(!s.includes(`--enroll '${token}'`) && !/--enroll\s+'?emha_/.test(s), "kein Token als Argument");
+  assert.match(s, /& \$exe --enroll\r?\n/);
+  assert.match(s, /New-ItemProperty -Path \$reg -Name EnrollmentToken -Value 'emha_A+'/);
+  assert.match(s, /finally \{\r?\n\s+Remove-ItemProperty -Path \$reg -Name EnrollmentToken/);
   assert.match(s, /Move-Item \$cred \$keep/);
   assert.match(s, /Move-Item \$keep \$cred/);
-  assert.match(s, /LASTEXITCODE -ne 0/);
   assert.match(s, /27\.09\.2026/);
+  assert.equal(recovery.RECOVERY_TOKEN_MS, 4 * 3600000);
   assert.throws(() => recovery.reenrollScript({ token: "emha_x'; Remove-Item C:\\", expiresAt: new Date() }), /Ungültiger Token/);
 });
 

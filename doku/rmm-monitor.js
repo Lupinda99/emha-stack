@@ -14,7 +14,6 @@ const alertTickets = require("./lib/alert-tickets");
 const policyStore = require("./policy-store");
 const maintenance = require("./lib/maintenance");
 const intakeGuard = require("./lib/intake-guard");
-const clockSkew = require("./lib/clock-skew");
 // Spät geladen (in den Funktionen): command-queue zieht policy-store und crypto-fields nach, und
 // dieses Modul wird von Tests ohne Schlüssel geladen.
 let commandQueue = null;
@@ -59,8 +58,9 @@ const SEVERITY_RANK = { info: 0, warning: 1, error: 2, critical: 3 };
 // Sammelalarm je stillem Standort (P0-2, Szenario 13). Geöffnet nur, wenn dort wirklich ein
 // Offline-Check angeschlagen hätte (siteHeld: angehaltene Einzelalarme je Standort) — ein Büro,
 // dessen Arbeitsplätze abends aus sind, hat keinen Offline-Check und bekommt deshalb auch keinen
-// Sammelalarm. Geschlossen, sobald der Standort nicht mehr still ist. Kennung: Kunde + Titel +
-// device_name (der Standortname), ohne Gerät und ohne Check — dafür braucht es keine Migration.
+// Sammelalarm. Geschlossen, sobald der Standort nicht mehr still ist. Kennung: kind 'site' +
+// Kunde + location_id (Migration 041, eindeutig solange lebend); device_name trägt nur den
+// Standortnamen für Liste und Benachrichtigung.
 //
 // Abgefragt wird nur, wenn es etwas zu tun geben kann: ein Standort hält gerade Einzelalarme an,
 // einer ist zurück, oder es ist der erste bewertete Lauf nach dem Start (Aufräumen dessen, was
@@ -73,17 +73,16 @@ async function syncSiteAlerts(client, { siteHeld, events, now, logAudit, ticketE
   if (!siteHeld.size && intake.siteAlertsSynced && !events.some((e) => e.type === "site-back")) return out;
   intake.siteAlertsSynced = true;
   const existing = (await client.query(
-    `SELECT id, customer_id, device_name, detail, severity FROM rmm_alerts
-      WHERE check_id IS NULL AND general_device_id IS NULL AND title = $1 AND status IN ('open', 'acknowledged', 'suppressed')`,
-    [SITE_ALERT_TITLE])).rows;
+    `SELECT id, customer_id, location_id, device_name, detail, severity FROM rmm_alerts
+      WHERE kind = 'site' AND status IN ('open', 'acknowledged', 'suppressed')`)).rows;
   if (!siteHeld.size && !existing.length) return out;
   const locIds = [...new Set([...state.siteOffline.values()].map((s) => s.locationId).filter(Boolean))];
   const locNames = new Map(locIds.length
     ? (await client.query(`SELECT id, name FROM locations WHERE id = ANY($1::int[])`, [locIds])).rows.map((l) => [l.id, l.name])
     : []);
   const label = (s) => (s.locationId ? `Standort ${locNames.get(s.locationId) || `#${s.locationId}`}` : "ohne Standortangabe");
-  const offlineLabels = new Set([...state.siteOffline.values()].map((s) => `${s.customerId}:${label(s)}`));
-  const byLabel = new Map(existing.map((a) => [`${a.customer_id}:${a.device_name}`, a]));
+  const keyOf = (a) => `${a.customer_id}:${a.location_id || 0}`;
+  const byKey = new Map(existing.map((a) => [keyOf(a), a]));
   const audit = (customerId, name, action, detail) => logAudit && logAudit(client, { customerId, entityType: "rmm_alerts",
     entityName: name, action, detail, actor: "system" });
   const worse = (a, b) => (SEVERITY_RANK[a] ?? 0) > (SEVERITY_RANK[b] ?? 0);
@@ -96,7 +95,7 @@ async function syncSiteAlerts(client, { siteHeld, events, now, logAudit, ticketE
     const detail = `${info.silent} von ${info.total} Agenten still seit etwa ${berlinTime(info.since)}. Einzelalarme angehalten für: ` +
       `${names.slice(0, 20).join(", ")}${names.length > 20 ? ` und ${names.length - 20} weitere` : ""}`;
     const severity = held.children.map((c) => c.severity).reduce((acc, sv) => (worse(sv, acc) ? sv : acc), "info");
-    const alive = byLabel.get(`${info.customerId}:${name}`);
+    const alive = byKey.get(key);
     if (alive) {
       if (alive.detail !== detail || worse(severity, alive.severity)) {
         await client.query(`UPDATE rmm_alerts SET detail = $2, severity = $3 WHERE id = $1`,
@@ -105,9 +104,9 @@ async function syncSiteAlerts(client, { siteHeld, events, now, logAudit, ticketE
       continue;
     }
     const res = await client.query(
-      `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity)
-       VALUES ($1, NULL, $2, NULL, $3, $4, $5) RETURNING id`,
-      [info.customerId, name, SITE_ALERT_TITLE, detail, severity]);
+      `INSERT INTO rmm_alerts (customer_id, general_device_id, device_name, check_id, title, detail, severity, kind, location_id)
+       VALUES ($1, NULL, $2, NULL, $3, $4, $5, 'site', $6) RETURNING id`,
+      [info.customerId, name, SITE_ALERT_TITLE, detail, severity, info.locationId]);
     out.opened++;
     // Alarm → Ticket: EIN Ticket für den Standort, wenn einer der angehaltenen Checks die
     // Auto-Regel trägt (force: der Sammelalarm selbst hat keinen Check).
@@ -115,7 +114,7 @@ async function syncSiteAlerts(client, { siteHeld, events, now, logAudit, ticketE
     await audit(info.customerId, name, "alert-opened", `${SITE_ALERT_TITLE} (${severity}): ${detail}`);
   }
   for (const a of existing) {
-    if (offlineLabels.has(`${a.customer_id}:${a.device_name}`)) continue;
+    if (state.siteOffline.has(keyOf(a))) continue;
     const upd = await client.query(
       `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = 'auto', detail = detail || $2
         WHERE id = $1 AND status IN ('open', 'acknowledged', 'suppressed') RETURNING id`,
@@ -172,8 +171,8 @@ async function loadSnapshots(pool, customerId) {
             c.name AS customer_name,
             a.id AS agent_id, a.status AS agent_status, a.service_mode, a.last_heartbeat_at, a.last_seen_at, a.agent_version,
             a.role AS agent_role, a.detected_role, a.os AS agent_os, a.device_type,
-            m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at, m.watch, m.disk_health, m.vms,
-            m.received_at, EXTRACT(EPOCH FROM m.received_at - m.collected_at)::int AS stored_skew
+            a.clock_offset_seconds,
+            m.cpu_percent, m.mem_percent, m.disks, m.pending_reboot, m.defender_ok, m.firewall_ok, m.uptime_seconds, m.collected_at, m.watch, m.disk_health, m.vms
        FROM rmm_agents a
        JOIN general_devices gd ON gd.id = a.general_device_id
        -- 2026-09-21: ein soft-gelöschter Kunde (customers.deleted_at) darf hier nicht mehr
@@ -198,10 +197,8 @@ async function loadSnapshots(pool, customerId) {
     metrics: r.collected_at
       ? { cpu_percent: r.cpu_percent, mem_percent: r.mem_percent, disks: r.disks, pending_reboot: r.pending_reboot,
           defender_ok: r.defender_ok, firewall_ok: r.firewall_ok, uptime_seconds: r.uptime_seconds, collected_at: r.collected_at,
-          received_at: r.received_at || null,
-          // P1-5: Abweichung der Agent-Uhr. Gemessen am rohen Zeitstempel (vorgehende Uhren,
-          // lib/clock-skew.js), sonst aus der Datenbank (dort sind nur nachgehende sichtbar).
-          clock_skew_seconds: clockSkew.get(r.agent_id) ?? (r.stored_skew === null || r.stored_skew === undefined ? null : Number(r.stored_skew)),
+          // P1-5: agenttypische Abweichung der Agent-Uhr (lib/clock-skew.js, Migration 041).
+          clock_skew_seconds: r.clock_offset_seconds ?? null,
           watch: r.watch || null, disk_health: r.disk_health || null, vms: r.vms || null }
       : null,
   }));
