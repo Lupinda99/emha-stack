@@ -111,6 +111,15 @@ test("createApp hat keine Nebenwirkung und verlangt einen Pool", () => {
   assert.equal(typeof createApp({ pool: fakePool(), internalSecret: SECRET }), "function");
 });
 
+// Befund 6 (Tiefe-Audit T2, "Secrets paarweise verschieden"): INTERNAL_SECRET (Caddy) und
+// CUSTOMERS_INTERNAL_SECRET (Kundenstamm) sichern unterschiedliche Vertrauensstufen -- wären sie
+// gleich, käme jeder Aufrufer mit dem einen auch durch die andere Sperre.
+test("createApp: internalSecret und customersSecret dürfen nicht gleich sein", () => {
+  assert.throws(() => createApp({ pool: fakePool(), internalSecret: "geheim", customersSecret: "geheim" }), /dürfen nicht gleich sein/);
+  assert.doesNotThrow(() => createApp({ pool: fakePool(), internalSecret: "a", customersSecret: "b" }));
+  assert.doesNotThrow(() => createApp({ pool: fakePool(), internalSecret: "", customersSecret: "" }), "beide leer ist kein Vergleichsfall");
+});
+
 test("ohne X-Internal-Auth: 403 auf jeder Route ausser /healthz und /readyz", async () => {
   const pool = fakePool();
   await withServer(pool, async (base) => {
@@ -165,6 +174,24 @@ test("GET/PUT /api/profile: 401 ohne Nutzername, leeres Profil, Roundtrip mit Um
 
     const got = await call(base, "/api/profile", { headers: authHeaders() });
     assert.deepEqual(got.json, { name: "Jörg Müller", email: "j.mueller@example.test", strasse: "Königstraße 1", plz: "89073", ort: "Ulm", telefon: "+49 731 123456", mobil: "", signaturFreigabe: false, notfallFreigabe: false, abwesendVon: null, abwesendBis: null, vertreter: "" });
+  });
+});
+
+// Befund 7 (Tiefe-Audit T2, "GET schreibt"): GET /api/profile führte früher bei JEDEM Aufruf
+// anzeige_name/email nach, sobald sie vom Header abwichen -- ein lesender Endpunkt darf nicht
+// nebenbei schreiben. Das Nachführen läuft jetzt nur noch in PUT und im Hintergrund-Abgleich
+// (lib/directory-sync.js).
+test("GET /api/profile schreibt nicht mehr (Befund 7): kein Nachführen von Anzeigename/E-Mail beim Lesen", async () => {
+  const pool = fakePool();
+  pool.rows.set("jmueller", { anzeige_name: "Veralteter Name", email: "veraltet@x.test" });
+  await withServer(pool, async (base) => {
+    const before = pool.queries.length;
+    const r = await call(base, "/api/profile", { headers: authHeaders() });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.name, "Jörg Müller", "die Antwort selbst kommt weiterhin frisch aus dem Header");
+    const wroteAnything = pool.queries.slice(before).some((q) => /^UPDATE|^INSERT/i.test(q.sql.trim()));
+    assert.equal(wroteAnything, false, "GET darf keine Schreib-Abfrage absetzen");
+    assert.equal(pool.rows.get("jmueller").anzeige_name, "Veralteter Name", "der veraltete Stand bleibt bis zum nächsten PUT/Abgleich stehen");
   });
 });
 
@@ -394,6 +421,37 @@ test("interne Lesepfade: nur mit CUSTOMERS_INTERNAL_SECRET (sonst 404), liefern 
     r = await call(base, "/api/internal/absences", { headers: H });
     assert.deepEqual(r.json.absences, [{ username: "jmueller", name: "Jörg Müller", von: "2026-09-20", bis: "2026-09-30", vertreter: "akeller", vertreterName: "Anna Keller" }], "abgelaufene Abwesenheit fällt weg");
   });
+});
+
+// T-P1 (Tiefe-Audit T2, Befund 5): ein in Authentik deaktiviertes Konto ("alt", active:false in
+// fakeSettings) darf weder als Notfallkontakt noch als Vertretung erscheinen -- unabhängig davon,
+// ob sein profile-Datensatz selbst schon geleert wurde (das macht lib/directory-sync.js separat).
+test("T-P1: Ausgeschiedene (in Authentik deaktiviert) erscheinen nicht als Notfallkontakt oder als Vertretung", async () => {
+  const pool = fakePool();
+  pool.rows.set("jmueller", { telefon: "0731 1", mobil: "0171 2", notfall_freigabe: true, anzeige_name: "Jörg Müller", email: "j@x.test", abwesend_von: "2026-09-20", abwesend_bis: "2026-09-30", vertreter: "alt" });
+  pool.rows.set("alt", { telefon: "0731 9", mobil: "0171 9", notfall_freigabe: true, anzeige_name: "Alt", email: "alt@x.test", abwesend_von: "2026-09-01", abwesend_bis: "2026-09-10", vertreter: "" });
+  await withServer(pool, async (base) => {
+    const H = { "X-Internal-Auth": CUSTOMERS_SECRET };
+    let r = await call(base, "/api/internal/staff-contacts", { headers: H });
+    assert.deepEqual(r.json.contacts.map((c) => c.username), ["jmueller"], "'alt' bleibt draußen, obwohl notfall_freigabe gesetzt ist");
+
+    r = await call(base, "/api/internal/absences", { headers: H });
+    assert.equal(r.json.absences.length, 1, "die Abwesenheit der ausgeschiedenen Person 'alt' selbst fällt weg");
+    assert.equal(r.json.absences[0].username, "jmueller");
+    assert.equal(r.json.absences[0].vertreter, null, "ein ausgeschiedener Vertreter wird nicht mehr genannt");
+    assert.equal(r.json.absences[0].vertreterName, null);
+  });
+});
+
+test("T-P1: ohne settings-Verbindung liefern staff-contacts/absences leer statt ungeprüft (fail-closed)", async () => {
+  const pool = fakePool();
+  pool.rows.set("jmueller", { telefon: "0731 1", mobil: "0171 2", notfall_freigabe: true, anzeige_name: "Jörg Müller", abwesend_bis: "2026-09-30" });
+  const offline = fakeSettings({ async users() { return { ok: false, reason: "nicht-erreichbar" }; } });
+  await withServer(pool, async (base) => {
+    const H = { "X-Internal-Auth": CUSTOMERS_SECRET };
+    assert.deepEqual((await call(base, "/api/internal/staff-contacts", { headers: H })).json, { contacts: [] });
+    assert.deepEqual((await call(base, "/api/internal/absences", { headers: H })).json, { absences: [] });
+  }, { settings: offline });
 });
 
 test("Benachrichtigungen: Weitergabe an settings immer für den Header-Nutzer, Eingabe vorab geprüft", async () => {

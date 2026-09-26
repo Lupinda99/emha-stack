@@ -148,6 +148,14 @@ function timingSafeMatch(header, secret) {
 
 function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", customersSecret = process.env.CUSTOMERS_INTERNAL_SECRET || "", settings, publicDir } = {}) {
   if (!pool) throw new Error("createApp: pool fehlt");
+  // Tiefe-Audit T2, Befund 6 ("Secrets paarweise verschieden"): internalSecret (Caddy, App-Gate)
+  // und customersSecret (Kundenstamm, /api/internal/*) sichern zwei verschiedene Vertrauensstufen.
+  // Wären sie gleich, käme JEDER Aufrufer mit dem einen Geheimnis auch durch die andere Sperre --
+  // das app-eigene Caddy-Secret würde plötzlich auch die internen Lesepfade öffnen. Laut beim
+  // Start scheitern statt eine stillschweigend zu schwache Absicherung zu betreiben.
+  if (internalSecret && customersSecret && internalSecret === customersSecret) {
+    throw new Error("PROFILE_INTERNAL_SECRET und CUSTOMERS_INTERNAL_SECRET dürfen nicht gleich sein.");
+  }
   const settingsClient = settings || createSettingsClient();
   const app = express();
 
@@ -203,19 +211,37 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", c
     res.json({ username, telefon: ok ? row.telefon || "" : "", mobil: ok ? row.mobil || "" : "", freigegeben: ok });
   });
 
+  // Aktive Benutzernamen aus Authentik (über settings, wie /api/colleagues) -- oder `null`, wenn
+  // settings gerade nicht antwortet. T-P1 (Tiefe-Audit T2, Befund 5): Ausgeschiedene (in Authentik
+  // deaktiviert) sollen nie als Notfallkontakt oder Vertretung erscheinen, auch wenn ihre
+  // profile-Zeile (noch) nicht durch das Offboarding geleert wurde (lib/directory-sync.js). Bei
+  // Unerreichbarkeit fällt diese Liste auf LEER zurück (wie /api/colleagues) -- private
+  // Kontaktdaten lieber kurz gar nicht zeigen als riskieren, eine ausgeschiedene Person zu zeigen.
+  async function activeUsernames() {
+    const r = await settingsClient.users();
+    if (!r.ok || !r.data || !Array.isArray(r.data.users)) return null;
+    return new Set(r.data.users.filter((u) => u && u.active && u.username).map((u) => u.username));
+  }
+
   // emergency: Kolleg:innen, die ihre Nummern für Notfallhandbücher freigegeben haben.
   app.get("/api/internal/staff-contacts", async (req, res) => {
+    const active = await activeUsernames();
+    if (!active) return res.json({ contacts: [] });
     const { rows } = await pool.query(
       `SELECT authentik_username, anzeige_name, email, telefon, mobil FROM user_profiles
         WHERE notfall_freigabe AND (telefon <> '' OR mobil <> '') ORDER BY anzeige_name, authentik_username`
     );
     res.json({
-      contacts: rows.map((r) => ({ username: r.authentik_username, name: r.anzeige_name || r.authentik_username, email: r.email || "", telefon: r.telefon || "", mobil: r.mobil || "" })),
+      contacts: rows
+        .filter((r) => active.has(r.authentik_username))
+        .map((r) => ({ username: r.authentik_username, name: r.anzeige_name || r.authentik_username, email: r.email || "", telefon: r.telefon || "", mobil: r.mobil || "" })),
     });
   });
 
   // tickets: laufende und kommende Abwesenheiten (Ende heute oder später).
   app.get("/api/internal/absences", async (req, res) => {
+    const active = await activeUsernames();
+    if (!active) return res.json({ absences: [] });
     const { rows } = await pool.query(
       `SELECT p.authentik_username, p.anzeige_name, to_char(p.abwesend_von, 'YYYY-MM-DD') AS abwesend_von,
               to_char(p.abwesend_bis, 'YYYY-MM-DD') AS abwesend_bis, p.vertreter, v.anzeige_name AS vertreter_name
@@ -223,14 +249,22 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", c
         WHERE p.abwesend_bis IS NOT NULL AND p.abwesend_bis >= CURRENT_DATE ORDER BY p.abwesend_von`
     );
     res.json({
-      absences: rows.map((r) => ({
-        username: r.authentik_username,
-        name: r.anzeige_name || r.authentik_username,
-        von: r.abwesend_von,
-        bis: r.abwesend_bis,
-        vertreter: r.vertreter || null,
-        vertreterName: r.vertreter ? r.vertreter_name || r.vertreter : null,
-      })),
+      absences: rows
+        // Eine ausgeschiedene abwesende Person hat hier nichts mehr zu suchen (T-P1).
+        .filter((r) => active.has(r.authentik_username))
+        .map((r) => {
+          // Ein ausgeschiedener Vertreter ist ebenfalls kein gültiges Ziel mehr -- lieber "keine
+          // Vertretung angegeben" zeigen als auf ein deaktiviertes Konto verweisen.
+          const vertreterActive = r.vertreter && active.has(r.vertreter);
+          return {
+            username: r.authentik_username,
+            name: r.anzeige_name || r.authentik_username,
+            von: r.abwesend_von,
+            bis: r.abwesend_bis,
+            vertreter: vertreterActive ? r.vertreter : null,
+            vertreterName: vertreterActive ? r.vertreter_name || r.vertreter : null,
+          };
+        }),
     });
   });
 
@@ -283,11 +317,12 @@ function createApp({ pool, internalSecret = process.env.INTERNAL_SECRET || "", c
     const email = headerUtf8(req, "X-Authentik-Email");
     const { rows } = await pool.query(SELECT_OWN, [username]);
     const row = { ...EMPTY_ROW, ...(rows[0] || {}) };
-    // Name/E-Mail aus Authentik mitführen, damit die Notfall-Kontaktliste (staff-contacts) sie
-    // kennt — nur für bestehende Zeilen, und nur, wenn sich etwas geändert hat.
-    if (rows[0] && (row.anzeige_name !== name || row.email !== email)) {
-      await pool.query("UPDATE user_profiles SET anzeige_name = $2, email = $3 WHERE authentik_username = $1", [username, name, email]);
-    }
+    // Befund 7 (Tiefe-Audit T2, "GET schreibt"): dieses Nachführen von anzeige_name/email aus
+    // Authentik lief bis hierher bei JEDEM Aufruf von GET /api/profile -- ein lesender Endpunkt,
+    // der nebenbei schreibt, gehört nicht in eine best-effort-Verzweigung eines GETs (Bauregel 16
+    // sinngemäß). Es passiert jetzt in PUT /api/profile (jede Speicherung führt den aktuellen
+    // Namen/E-Mail mit) UND regelmäßig im Hintergrund für alle Profile, siehe
+    // lib/directory-sync.js/server.js -- nicht mehr hier.
     res.json({
       name,
       email,
