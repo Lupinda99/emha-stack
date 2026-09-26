@@ -287,6 +287,10 @@ const MIGRATIONS = [
   // `dedupe_key` darf NULL sein: SQLite zählt NULLs im UNIQUE-Index als verschieden, eine Meldung
   // ohne Schlüssel wird also nie verschluckt.
   { version: 11, up: (db) => { db.exec(HEUTE_SCHEMA); } },
+  // Tiefe-Runde portal-inhalte („Mein Profil“ im Kundenportal): der Kontakt schaltet Mail-
+  // Benachrichtigungen zu seinen Vorgängen selbst ab. Vorgabe 1 = wie bisher (Mails gehen raus) --
+  // für bestehende Kontakte ändert sich nichts. Rein additiv.
+  { version: 12, up: (db) => { db.exec("ALTER TABLE contacts ADD COLUMN portal_notify INTEGER NOT NULL DEFAULT 1"); } },
 ];
 
 // Befund des Abgleichs anlegen oder auffrischen.

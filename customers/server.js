@@ -263,6 +263,9 @@ function createApp(options = {}) {
       phone: row.phone,
       mobile: row.mobile,
       portalAccess: row.portal_access || "none",
+      // Tiefe-Runde portal-inhalte: vom Kontakt selbst im Portal abgeschaltete Mail-Benachrichtigungen
+      // (tickets liest das über den Sync, lib/customers-sync.js listContacts()).
+      portalNotify: row.portal_notify !== 0,
       isPrimary: !!row.is_primary,
       notes: row.notes,
       createdAt: row.created_at,
