@@ -35,6 +35,9 @@ function buildAttentionItems(rows, publicBaseUrl) {
       owner: null,
       ownerName: null,
       action: { label: "Prüfen", url },
+      // Vertrag 2.3 (Heute-Runde 2026-09-26): seit wann die Prüfung fällig ist.
+      kind: "pruefung",
+      dueAt: new Date(r.due_since).toISOString(),
     };
   });
 }

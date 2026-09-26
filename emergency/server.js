@@ -185,6 +185,10 @@ function createApp() {
           owner: null,
           ownerName: null,
           action: { label: "Öffnen", url },
+          // Vertrag 2.3 (Heute-Runde 2026-09-26): die jährliche Prüfung war ein Jahr nach der
+          // letzten fällig. Nie geprüft hat keine Frist — der Eintrag bleibt in der Queue.
+          kind: "pruefung",
+          dueAt: reviewedAt ? new Date(reviewedAt + STALE_REVIEW_MS).toISOString() : null,
         });
       }
     }

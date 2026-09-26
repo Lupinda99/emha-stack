@@ -288,6 +288,10 @@ test("attention: falsches/leeres Secret 404, unvollständiges Handbuch + nie gep
   assert.ok(mine.some((i) => /unvollständig/.test(i.problem)));
   assert.ok(mine.some((i) => /nie geprüft/.test(i.problem)));
   assert.ok(mine.every((i) => i.severity === "info" && i.module === "emergency"));
+  // Vertrag 2.3: nie geprüft hat keine Frist (bleibt in der Queue, nicht in „Heute").
+  const never = mine.find((i) => /nie geprüft/.test(i.problem));
+  assert.equal(never.kind, "pruefung");
+  assert.equal(never.dueAt, null);
 });
 
 test("search: unter 2 Zeichen leer, Treffer nach Name mit uuid-Deep-Link", async () => {
