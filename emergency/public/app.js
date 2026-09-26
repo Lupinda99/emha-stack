@@ -499,7 +499,9 @@ function renderContacts(panel, customer) {
                   <td class="num">${i + 1}</td>
                   <td>${escapeHtml(c.role)}</td>
                   <td>${escapeHtml(c.name)}${c.is_primary ? ` <span class="badge badge-info">Hauptkontakt</span>` : ""}${dokuSourceLinkHtml(c)}</td>
-                  <td class="mono phone-cell">${escapeHtml(c.phone)}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}</td>
+                  <td class="mono phone-cell">${c.consent_revoked_at
+                    ? `<span class="status-warn">! Einwilligung entzogen</span><br><span class="muted" style="font-size:var(--fs-xs)">Nummern entfernt — Kontakt prüfen</span>`
+                    : `${escapeHtml(c.phone)}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}${c.source_username ? `<br><span class="muted" style="font-size:var(--fs-xs)">aus „Mein Profil“</span>` : ""}`}</td>
                   <td>${escapeHtml(c.email || "—")}</td>
                   <td>${escapeHtml(c.availability || "—")}</td>
                   <td>${orderButtons("Kontakt", i, contacts.length)}</td>
@@ -554,6 +556,9 @@ async function wireStaffPicker(overlay) {
     const c = data.contacts[Number(select.value)];
     if (!c) return;
     const set = (id, v) => { const el = overlay.querySelector(`#${id}`); if (el) el.value = v || ""; };
+    // E13: der Kontakt merkt sich die Person — zieht sie die Einwilligung zurück, entfernt
+    // emergency die Nummern wieder.
+    overlay.dataset.sourceUsername = c.username;
     if (!overlay.querySelector("#kf-role").value.trim()) set("kf-role", "Systemhaus Bereitschaft");
     set("kf-name", c.name);
     set("kf-phone", c.telefon || c.mobil);
@@ -566,7 +571,7 @@ function openContactDialog(customer, contact) {
   const overlay = formDialog({
     title: contact ? "Kontakt bearbeiten" : "Kontakt anlegen",
     bodyHtml: `
-      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">Lädt …</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert, nicht verknüpft; die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
+      <div id="kf-staff-wrap">${field(`<label for="kf-staff">Aus Mitarbeiterprofil übernehmen</label>`, `<select id="kf-staff" disabled><option value="">Lädt …</option></select>`, "Nur Kolleg:innen, die in „Mein Profil“ zugestimmt haben. Die Nummern werden kopiert; zieht die Person die Zustimmung zurück, entfernt das Notfallhandbuch sie wieder. Die Notfallkarte kann an den Kunden gehen (PDF, Kundenportal).")}</div>
       ${field(`<label for="kf-role">${required("Rolle")}</label>`, `<input id="kf-role" list="role-list" required maxlength="80" value="${escapeHtml(contact?.role || "")}"><datalist id="role-list">${ROLE_SUGGESTIONS.map((r) => `<option value="${escapeHtml(r)}">`).join("")}</datalist>`, "Enthält die Rolle „Bereitschaft“, zählt der Kontakt als Bereitschaft.")}
       ${field(`<label for="kf-name">${required("Name")}</label>`, `<input id="kf-name" required maxlength="120" value="${escapeHtml(contact?.name || "")}">`)}
       <div class="field-row">
@@ -588,6 +593,7 @@ function openContactDialog(customer, contact) {
         availability: val(o, "kf-avail"),
         is_primary: o.querySelector("#kf-primary").checked,
       };
+      if (o.dataset.sourceUsername) body.source_username = o.dataset.sourceUsername;
       if (contact) await api(`/api/customers/${customer.id}/contacts/${contact.id}`, { method: "PUT", body });
       else await api(`/api/customers/${customer.id}/contacts`, { method: "POST", body });
       await renderCustomer(customer.id);
@@ -1092,7 +1098,7 @@ async function renderDuties(panel, customer) {
         <p class="muted" style="margin:var(--space-2) 0 var(--space-3); font-size:var(--fs-sm)">Vorfälle aus dem Vorfall-Modus der IT-Dokumentation erscheinen hier von selbst; Anruf, Phishing-Meldung oder verlorenes Notebook erfasst du direkt. Die Fristen laufen ab Kenntnisnahme.</p>
         ${inc.incidents.length === 0 ? `<p class="muted" style="margin:0">Keine Vorfälle.</p>` : `<ul class="plain-list">${inc.incidents.map((i) => `<li>
           <button type="button" class="btn btn-ghost btn-sm" data-incident="${i.id}">${escapeHtml(i.title || "Vorfall")}</button>
-          <span class="muted" style="font-size:var(--fs-xs)">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}</span><br>
+          <span class="muted" style="font-size:var(--fs-xs)">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}${i.closedAt ? ` · abgeschlossen ${fmtDateTime(i.closedAt)}${i.continueDuties ? " (Fristen laufen weiter)" : ""}` : ""}</span><br>
           ${i.summary.overdue ? `<span class="status-fail">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="status-warn">! ${i.summary.open} offen</span>` : `<span class="status-ok">✓ nichts offen</span>`}${i.summary.next ? ` <span class="muted" style="font-size:var(--fs-xs)">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
         </li>`).join("")}</ul>`}
       </section>
@@ -1468,6 +1474,7 @@ function releaseCardHtml(customer, releaseData) {
     <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-xs)">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
     <label class="switch-line"><input type="checkbox" role="switch" id="portal-visible" data-perm="emergency.freigeben"${customer.meta && customer.meta.portal_visible ? " checked" : ""}> Im Kundenportal zeigen</label>
     <p class="muted" id="portal-visible-hint" style="margin:var(--space-1) 0 var(--space-3); font-size:var(--fs-xs)">Nur für Kontakte mit Zugang „alle Tickets“. Gezeigt werden Anrufliste und Handbuch-PDF der jüngsten <strong>freigegebenen</strong> Fassung, nie der Entwurf und nie das Änderungsprotokoll.${list.length === 0 ? " Noch keine Freigabe — im Portal erscheint erst nach der ersten Freigabe etwas." : ""}</p>
+    ${status && status.revokedInRelease ? `<div class="callout callout-warn consent-revoked-note"><strong>! Einwilligung entzogen:</strong> Die freigegebene Fassung enthält eine Nummer, deren Übernahme eine Kollegin oder ein Kollege in „Mein Profil“ zurückgenommen hat. Das Kundenportal blendet sie aus; bitte den Kontakt prüfen, neu freigeben und die Fassung beim Kunden austauschen.</div>` : ""}
     ${legacyOnly ? `<div class="callout callout-warn legacy-release-note">Die vorhandene Fassung wurde bei der Umstellung auf Freigaben <strong>übernommen, nicht geprüft</strong>. Das Kundenportal zeigt nichts, bis das Handbuch einmal echt freigegeben ist.</div>` : ""}
     ${
       list.length === 0

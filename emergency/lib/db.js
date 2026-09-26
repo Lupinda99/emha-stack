@@ -401,6 +401,40 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Feinschliff A (Tiefe-Audit T1, E11), rein additiv: Lebenszyklus des Vorfalls. doku meldet den
+  // Abschluss (closed_at/closed_by). duties_continue = 1: beim Abschluss war noch eine Meldefrist
+  // offen und jemand hat bestätigt „Fristen laufen weiter“ — dann bleiben die offenen Fristen in
+  // „Heute“; sonst verschwindet der abgeschlossene Vorfall dort.
+  {
+    version: 9,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE incidents ADD COLUMN closed_at INTEGER;
+        ALTER TABLE incidents ADD COLUMN closed_by TEXT NOT NULL DEFAULT '';
+        ALTER TABLE incidents ADD COLUMN duties_continue INTEGER NOT NULL DEFAULT 0;
+      `);
+    },
+  },
+  // Feinschliff A (E13), rein additiv: Kontakt aus „Mein Profil“ merkt die Person
+  // (source_username); consent_revoked_at = Einwilligung entzogen, Nummern entfernt.
+  // revoked_numbers: SHA-256 der entfernten Nummern je Kunde (nie die Nummer selbst) — damit blendet
+  // das Kundenportal sie auch aus bereits freigegebenen Fassungen aus (lib/staff-consent.js).
+  {
+    version: 10,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE contacts ADD COLUMN source_username TEXT NOT NULL DEFAULT '';
+        ALTER TABLE contacts ADD COLUMN consent_revoked_at INTEGER;
+        CREATE TABLE IF NOT EXISTS revoked_numbers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+          phone_hash TEXT NOT NULL,
+          revoked_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_revoked_numbers_customer ON revoked_numbers(customer_id, phone_hash);
+      `);
+    },
+  },
 ];
 
 function migrate(db) {

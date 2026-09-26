@@ -12,6 +12,8 @@ const { STANDARD_SCENARIOS, SCENARIO_KINDS, SCENARIO_KIND_LABELS } = require("./
 const { createCustomerSync, sqliteAdapter, CustomersUnavailableError } = require("./lib/customers-sync");
 const { DokuUnavailableError, fetchDokuFacts, checksumOf, buildPreview, openChanges, previewKeys } = require("./lib/doku-import");
 const releases = require("./lib/releases");
+const staffConsent = require("./lib/staff-consent");
+const { withMergeDedupe } = require("./lib/merge-dedupe");
 // STALE_REVIEW_MS fehlte hier (Heute-Runde): der Attention-Punkt „seit über 12 Monaten nicht
 // geprüft“ warf einen ReferenceError und die ganze Liste antwortete 500.
 const { validityState, reviewState, reminderLines, fmtDay, STALE_REVIEW_MS } = require("./lib/reminders");
@@ -153,7 +155,8 @@ function createApp() {
       app: "emergency",
       baseUrl: CUSTOMERS_URL,
       secret: CUSTOMERS_INTERNAL_SECRET,
-      adapter: sqliteAdapter(db, {
+      // Feinschliff A (E12): Zusammenführen ohne Dubletten (lib/merge-dedupe.js).
+      adapter: withMergeDedupe(db, sqliteAdapter(db, {
         table: "customers",
         refs: [
           ["contacts", "customer_id"],
@@ -171,8 +174,10 @@ function createApp() {
           ["processes", "customer_id"],
           ["exercises", "customer_id"],
           ["incidents", "customer_id"],
+          // Feinschliff A (E13, Migration 10).
+          ["revoked_numbers", "customer_id"],
         ],
-      }),
+      })),
       log: console,
     });
   } else {
@@ -261,6 +266,23 @@ function createApp() {
           action: { label: "Öffnen", url },
         });
       }
+      // E13: freigegebene Fassung enthält eine Nummer mit entzogener Einwilligung — das Portal blendet
+      // sie aus, der Ordner beim Kunden (PDF) nicht: neu freigeben und austauschen.
+      if (data.release.revokedInRelease) {
+        items.push({
+          id: `emergency:consent-revoked-${c.id}`,
+          severity: "warning",
+          module: "emergency",
+          customer,
+          object: { type: "handbook", label: `Notfallhandbuch ${c.name}`, url },
+          problem: `Freigabe ${data.release.latest.versionLabel} enthält eine Nummer ohne Einwilligung — neu freigeben`,
+          since: null,
+          impact: null,
+          owner: null,
+          ownerName: null,
+          action: { label: "Öffnen", url },
+        });
+      }
       // E1: Änderungen nach der letzten Freigabe — die Kundenfassung im Ordner ist nicht mehr aktuell.
       if (data.release.released && !data.release.current) {
         items.push({
@@ -313,6 +335,9 @@ function createApp() {
     // NIS2-Abschlussmeldung einen Monat nach der Meldung). Erledigt ist eine Pflicht erst mit
     // Protokolleintrag („gemeldet“ oder begründet „nicht erforderlich“) oder Einschätzung „nein“.
     for (const inc of incQ.forCustomer.all(c.id)) {
+      // Feinschliff A (E11): ein abgeschlossener Vorfall verschwindet aus „Heute“ — außer beim
+      // Abschluss wurde bestätigt, dass offene Meldefristen weiterlaufen (duties_continue).
+      if (inc.closed_at && !inc.duties_continue) continue;
       const clock = duties.dutyClock({ incident: inc, duties: data.duties, notifications: incQ.notifications.all(inc.id), profile: data.profile, now });
       const incUrl = inc.url || handbookUrl;
       for (const r of clock.rows) {
@@ -525,6 +550,34 @@ function createApp() {
     res.status(201).json(incidentView(incQ.byIdOnly.get(inc.id), customer));
   });
 
+  // Feinschliff A (E11): doku meldet den Abschluss des Vorfalls. { closedAt (ms), continueDuties }
+  //   - continueDuties true: beim Abschluss waren Meldefristen offen und es wurde bestätigt, dass
+  //     sie weiterlaufen → offene Fristen bleiben in „Heute“.
+  //   - false: der Vorfall verschwindet aus „Heute“.
+  //   - nicht angegeben (Nachzug abgeschlossener Vorfälle beim Start von doku): wurde der Vorfall
+  //     hier erst NACH seinem Abschluss angemeldet (Lesezugriff auf einen Altfall), zählt er nicht;
+  //     sonst vorsichtshalber „laufen weiter“.
+  // Idempotent: ein schon abgeschlossener Vorfall bleibt, wie er ist. Unbekannt → 404 (kein Anlegen).
+  app.post(`${INCIDENT_PATH}/close`, internalJson, (req, res) => {
+    const customer = internalCustomer(req, res);
+    if (!customer) return;
+    const inc = internalIncident(req, res, customer);
+    if (!inc) return;
+    const b = req.body || {};
+    const closedAt = Number(b.closedAt);
+    if (!Number.isFinite(closedAt) || closedAt <= 0) return res.status(400).json({ error: "closedAt fehlt" });
+    if (b.continueDuties !== undefined && typeof b.continueDuties !== "boolean") return res.status(400).json({ error: "continueDuties muss ein Wahrheitswert sein" });
+    if (inc.closed_at) return res.json({ ...incidentView(inc, customer), alreadyClosed: true });
+    const cont = b.continueDuties === undefined ? inc.created_at <= closedAt : b.continueDuties;
+    const actor = internalActor(req);
+    const updated = write(() => {
+      incQ.close.run(Math.round(closedAt), actor.label, cont ? 1 : 0, inc.id);
+      logRevision(customer.id, null, `Vorfall abgeschlossen: ${inc.title || inc.source_ref}${cont ? " — offene Meldefristen laufen weiter" : ""}`, { entity: "incident", entityId: inc.id }, actor.label);
+      return incQ.byIdOnly.get(inc.id);
+    });
+    res.json(incidentView(updated, customer));
+  });
+
   // --- Kundenportal: Notfallkarte und Handbuch (Tiefe-Runde portal-inhalte, Audit A5 E3) ----------
   // Eigenes Geheimnis PORTAL_API_SECRET (nicht CUSTOMERS_INTERNAL_SECRET) plus der von customers
   // signierte Kontext (X-Portal-Context, lib/portal-context.js, PORTAL_CONTEXT_SECRET). Sichtbar
@@ -566,7 +619,8 @@ function createApp() {
     } catch {
       return null;
     }
-    return { row, snap };
+    // E13: Nummern mit entzogener Einwilligung zeigt das Portal auch aus der Freigabe nicht mehr.
+    return { row, snap: staffConsent.redactSnapshot(snap, revokedHashes(row.customer_id)) };
   }
   const portalRouter = express.Router();
   portalRouter.use((req, res, next) => {
@@ -745,7 +799,18 @@ function createApp() {
     const latest = q.latestRelease.get(customerId);
     if (!latest) return releases.releaseStatus(null);
     const hash = releases.contentHash({ customer: q.customer.get(customerId), ...data });
-    return releases.releaseStatus(latest, hash, q.contentRevisionsSince.get(customerId, latest.released_at).n);
+    const status = releases.releaseStatus(latest, hash, q.contentRevisionsSince.get(customerId, latest.released_at).n);
+    // E13: enthält die jüngste Freigabe eine Nummer, deren Einwilligung entzogen wurde?
+    status.revokedInRelease = false;
+    const hashes = revokedHashes(customerId);
+    if (hashes.size) {
+      try {
+        status.revokedInRelease = staffConsent.snapshotHasRevoked(JSON.parse(latest.snapshot_json), hashes);
+      } catch {
+        status.revokedInRelease = false;
+      }
+    }
+    return status;
   }
   // Protokollzeile mit altem und neuem Stand (E2): `entity` ordnet sie ein (contact/system/scenario/
   // meta/customer/order/import/release/export), before/after sind die geänderten Felder.
@@ -838,6 +903,7 @@ function createApp() {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
     notifications: db.prepare("SELECT * FROM incident_notifications WHERE incident_id = ? ORDER BY reported_at DESC, id DESC"),
+    close: db.prepare("UPDATE incidents SET closed_at = ?, closed_by = ?, duties_continue = ? WHERE id = ? AND closed_at IS NULL"),
     insertNotification: db.prepare(
       `INSERT INTO incident_notifications (incident_id, duty_key, outcome, recipient, channel, reference, note, reported_at, reported_by, created_at, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -870,6 +936,9 @@ function createApp() {
         awareSetAt: inc.aware_set_at,
         personalData: inc.personal_data,
         significant: inc.significant,
+        closedAt: inc.closed_at || null,
+        closedBy: inc.closed_by || "",
+        continueDuties: !!inc.duties_continue,
       },
       clock,
       log: notes.map((n) => ({
@@ -1067,8 +1136,10 @@ function createApp() {
   // keine Verknüpfung, eine spätere Änderung im Profil wirkt hier nicht. Dasselbe Geheimnis wie
   // der Kundenstamm-Abgleich; ohne es oder ohne erreichbares profile: leere Liste.
   const PROFILE_URL = (process.env.PROFILE_URL || "http://profile:3000").replace(/\/+$/, "");
-  app.get("/api/staff-contacts", async (req, res) => {
-    if (!CUSTOMERS_INTERNAL_SECRET) return res.json({ available: false, contacts: [] });
+  // Feinschliff A (E13): der Kontakt merkt sich seitdem die Person (source_username); zieht sie die
+  // Einwilligung zurück, entfernt der Abgleich unten die kopierten Nummern (lib/staff-consent.js).
+  async function fetchStaffContacts({ limit = 200 } = {}) {
+    if (!CUSTOMERS_INTERNAL_SECRET) return { available: false, contacts: [] };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
     try {
@@ -1076,23 +1147,65 @@ function createApp() {
         headers: { "X-Internal-Auth": CUSTOMERS_INTERNAL_SECRET, "X-Origin-App": "emergency", accept: "application/json" },
         signal: controller.signal,
       });
-      if (!r.ok) return res.json({ available: false, contacts: [] });
+      if (!r.ok) return { available: false, contacts: [] };
       const data = await r.json();
+      if (!data || !Array.isArray(data.contacts)) return { available: false, contacts: [] };
       const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
-      const contacts = (Array.isArray(data && data.contacts) ? data.contacts : []).slice(0, 200).map((c) => ({
-        username: str(c.username, 150),
-        name: str(c.name, 120),
-        email: str(c.email, 200),
-        telefon: str(c.telefon, 40),
-        mobil: str(c.mobil, 40),
+      const contacts = data.contacts.slice(0, limit).map((c) => ({
+        username: str(c && c.username, 150),
+        name: str(c && c.name, 120),
+        email: str(c && c.email, 200),
+        telefon: str(c && c.telefon, 40),
+        mobil: str(c && c.mobil, 40),
       })).filter((c) => c.username && (c.telefon || c.mobil));
-      res.json({ available: true, contacts });
+      return { available: true, contacts };
     } catch {
-      res.json({ available: false, contacts: [] });
+      return { available: false, contacts: [] };
     } finally {
       clearTimeout(timer);
     }
+  }
+  app.get("/api/staff-contacts", async (req, res) => {
+    res.json(await fetchStaffContacts());
   });
+
+  // Einwilligungs-Abgleich (E13): täglich (start() unten) und nach Bedarf in Tests. Ist profile
+  // nicht erreichbar, passiert nichts. Kontakte von Personen ohne Zustimmung verlieren ihre Nummern
+  // (Entwurf), die Fingerabdrücke landen in revoked_numbers (Portal blendet sie aus freigegebenen
+  // Fassungen aus), das Änderungsprotokoll hält es fest. Name und Rolle bleiben — die Oberfläche
+  // zeigt „Einwilligung entzogen — Kontakt prüfen“.
+  const revokedQ = {
+    forCustomer: db.prepare("SELECT phone_hash FROM revoked_numbers WHERE customer_id = ?"),
+    insert: db.prepare("INSERT OR IGNORE INTO revoked_numbers (customer_id, phone_hash, revoked_at) VALUES (?, ?, ?)"),
+    linked: db.prepare("SELECT * FROM contacts WHERE source_username <> '' AND consent_revoked_at IS NULL"),
+  };
+  function revokedHashes(customerId) {
+    return new Set(revokedQ.forCustomer.all(customerId).map((r) => r.phone_hash));
+  }
+  async function runStaffConsentSync({ now = Date.now() } = {}) {
+    const staff = await fetchStaffContacts({ limit: 5000 });
+    if (!staff.available) return { checked: false, revoked: 0 };
+    const consenting = new Set(staff.contacts.map((c) => c.username));
+    const affected = staffConsent.planRevocations(revokedQ.linked.all(), consenting);
+    if (affected.length && staffConsent.looksLikeOutage(consenting, affected)) {
+      console.warn(`emergency: Einwilligungs-Abgleich übersprungen — profile meldet niemanden mit Zustimmung, betroffen wären ${affected.length} Kontakte`);
+      return { checked: false, revoked: 0, skipped: affected.length };
+    }
+    for (const c of affected) {
+      write(() => {
+        for (const h of staffConsent.hashesOfContact(c)) revokedQ.insert.run(c.customer_id, h, now);
+        db.prepare("UPDATE contacts SET phone = '', phone_alt = '', consent_revoked_at = ? WHERE id = ?").run(now, c.id);
+        logRevision(c.customer_id, null, `Einwilligung entzogen: Nummern von ${quoted(c.name)} entfernt (Mein Profil) — Kontakt prüfen und neu freigeben`, {
+          entity: "contact",
+          entityId: c.id,
+          ...diffFields({ phone: "entfernt", phone_alt: c.phone_alt ? "entfernt" : "" }, { phone: "", phone_alt: "" }, ["phone", "phone_alt"]),
+        }, "System (Einwilligungs-Abgleich)");
+      });
+    }
+    if (affected.length) console.log(`emergency: Einwilligungs-Abgleich — Nummern von ${affected.length} Kontakt(en) entfernt`);
+    return { checked: true, revoked: affected.length };
+  }
+  app.runStaffConsentSync = runStaffConsentSync;
 
   // --- Kontakte -------------------------------------------------------------------------------
   app.get("/api/customers/:id/contacts", loadCustomer, (req, res) => {
@@ -1102,12 +1215,14 @@ function createApp() {
   app.post("/api/customers/:id/contacts", loadCustomer, (req, res) => {
     const v = validateContact(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    const src = staffConsent.sourceUsernameOf(req.body);
+    if (src.error) return res.status(400).json({ error: src.error });
     const c = v.value;
     const id = write(() => {
       const next = db.prepare("SELECT COALESCE(MAX(order_index), -1) + 1 AS n FROM contacts WHERE customer_id = ?").get(req.customer.id).n;
       const info = db
-        .prepare("INSERT INTO contacts (customer_id, role, name, phone, phone_alt, email, availability, order_index, is_primary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(req.customer.id, c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, next, c.is_primary);
+        .prepare("INSERT INTO contacts (customer_id, role, name, phone, phone_alt, email, availability, order_index, is_primary, source_username) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(req.customer.id, c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, next, c.is_primary, src.value || "");
       logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} angelegt`, { entity: "contact", entityId: Number(info.lastInsertRowid), ...diffFields(null, c, releases.CONTACT_FIELDS) });
       return Number(info.lastInsertRowid);
     });
@@ -1117,10 +1232,23 @@ function createApp() {
   app.put("/api/customers/:id/contacts/:cid", loadCustomer, childOf(q.contact, "cid", "Kontakt"), (req, res) => {
     const v = validateContact(req.body);
     if (v.error) return res.status(400).json({ error: v.error });
+    const src = staffConsent.sourceUsernameOf(req.body);
+    if (src.error) return res.status(400).json({ error: src.error });
     const c = v.value;
+    // E13: neu aus dem Mitarbeiterprofil übernommen → Verknüpfung setzen; nach entzogener
+    // Einwilligung von Hand neue Nummern eingetragen → ab jetzt ein normaler Kontakt ohne Verknüpfung.
+    let source = req.child.source_username || "";
+    let revokedAt = req.child.consent_revoked_at || null;
+    if (src.value !== undefined) {
+      source = src.value;
+      revokedAt = null;
+    } else if (revokedAt) {
+      source = "";
+      revokedAt = null;
+    }
     write(() => {
-      db.prepare("UPDATE contacts SET role = ?, name = ?, phone = ?, phone_alt = ?, email = ?, availability = ?, is_primary = ? WHERE id = ?")
-        .run(c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, c.is_primary, req.child.id);
+      db.prepare("UPDATE contacts SET role = ?, name = ?, phone = ?, phone_alt = ?, email = ?, availability = ?, is_primary = ?, source_username = ?, consent_revoked_at = ? WHERE id = ?")
+        .run(c.role, c.name, c.phone, c.phone_alt, c.email, c.availability, c.is_primary, source, revokedAt, req.child.id);
       logRevision(req.customer.id, req, `Kontakt ${quoted(c.name)} geändert`, { entity: "contact", entityId: req.child.id, ...diffFields(req.child, c, releases.CONTACT_FIELDS) });
     });
     res.json({ ok: true });
@@ -1681,7 +1809,7 @@ function createApp() {
       disclaimer: duties.DISCLAIMER,
       incidents: incQ.list.all(req.customer.id).map((inc) => {
         const clock = duties.dutyClock({ incident: inc, duties: d.duties, notifications: incQ.notifications.all(inc.id), profile: d.profile, now });
-        return { id: inc.id, source: inc.source, title: inc.title, url: inc.url, awareAt: inc.aware_at, summary: clock.summary };
+        return { id: inc.id, source: inc.source, title: inc.title, url: inc.url, awareAt: inc.aware_at, closedAt: inc.closed_at || null, continueDuties: !!inc.duties_continue, summary: clock.summary };
       }),
     });
   });
@@ -2146,6 +2274,10 @@ function start() {
   setInterval(() => {
     app.runReminders().catch((err) => console.error("emergency: Erinnerungs-Job fehlgeschlagen:", err.message));
   }, REMINDER_CHECK_INTERVAL_MS).unref();
+  // E13: Einwilligungs-Abgleich mit profile kurz nach dem Start und dann täglich.
+  const consentSync = () => app.runStaffConsentSync().catch((err) => console.error("emergency: Einwilligungs-Abgleich fehlgeschlagen:", err.message));
+  setTimeout(consentSync, 2 * 60 * 1000).unref();
+  setInterval(consentSync, 24 * 60 * 60 * 1000).unref();
   app.listen(PORT, () => console.log(`emergency listening on ${PORT}`));
 }
 
