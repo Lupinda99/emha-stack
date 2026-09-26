@@ -17,6 +17,7 @@ const policyStore = require("./policy-store");
 const policies = require("./policies");
 const commandBus = require("./lib/command-bus");
 const commandGuard = require("./lib/command-guard");
+const incidents = require("./lib/incidents");
 const { encryptField, decryptField, fieldAad } = require("./crypto-fields");
 
 function secretAad(customerId) {
@@ -24,8 +25,9 @@ function secretAad(customerId) {
 }
 
 // Prüft, ob ein Befehl an diesen Agenten gehen darf. Liefert null oder einen deutschen Grund.
-//   source         Herkunft (manual|job|check|automation|patch|onboarding|reboot|…) — die
-//                  Notaus-Stufe „Skripte und Automatik" lehnt Automatik schon hier ab (P1-2).
+//   source         Herkunft (manual|job|check|automation|patch|onboarding|reboot|incident|…) — die
+//                  Notaus-Stufe „Skripte und Automatik" lehnt Automatik schon hier ab (P1-2); ein
+//                  offener Vorfall am Gerät hält die Automatik für dieses Gerät an (P1-1).
 //   powerOverride  Massen-Neustart mit rmm.mass.unlimited und eingetippter Anzahl: die
 //                  Neustart-Bremse gilt dann nicht (jobs-routes.js, Migration 042).
 //   params/brake   PATCH_INSTALL mit Neustart zählt als Neustart (Review M1); brake: false, wenn
@@ -40,10 +42,15 @@ async function refusal(db, agent, type, { source = "manual", powerOverride = fal
     return `Agent ${agent.agent_version || "?"} ist zu alt (nötig ${def.minAgent}).`;
   }
   const ctx = { customerId: agent.customer_id, locationId: agent.location_id, deviceId: agent.general_device_id };
-  if (def.flag && !(await featureFlags.isEnabled(db, def.flag, ctx))) return `Funktion ${def.flag} ist für dieses Gerät nicht freigeschaltet.`;
+  if (def.flag && !(await featureFlags.isEnabled(db, def.flag, ctx))) {
+    return featureFlags.FLAGS[def.flag]?.offText || `Funktion ${def.flag} ist für dieses Gerät nicht freigeschaltet.`;
+  }
   if (source !== "manual") {
     const halted = commandGuard.creationRefusal(await commandGuard.haltState(db, agent), { source });
     if (halted) return halted;
+  }
+  if (commandGuard.AUTOMATION_SOURCES.includes(source) && (await incidents.automationPausedFor(db, agent.general_device_id))) {
+    return "Gerät im Vorfall-Modus: Automatik angehalten.";
   }
   // Massenschaden-Bremse (Kap. 162, Tiefen-Audit A8 P1-2), dieselbe wie in server.js: je Kunde
   // und global, offene UND in den letzten 30 min angelegte Neustarts — gerade ein Job über eine

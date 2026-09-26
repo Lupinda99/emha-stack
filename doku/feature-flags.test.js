@@ -54,9 +54,9 @@ test("seit dem Agent-Ausbau ist kein Flag mehr nur geplant — auto_remediation 
 // kein Test versehentlich die gewöhnliche Flag-Semantik prüft und sich darüber freut.
 const NOTAUS = { fallback: true, veto: true };
 
-// Seit P1-2 (Notaus in Stufen) sind es genau zwei: agent_commands („alles") und
-// automation_commands („nur Skripte und Automatik").
-const NOTAUS_FLAGS = ["agent_commands", "automation_commands"];
+// Seit P1-2 (Notaus in Stufen) und P1-3 (Patch-Notbremse) sind es genau drei: agent_commands
+// („alles"), automation_commands („nur Skripte und Automatik") und patch_rollout.
+const NOTAUS_FLAGS = ["agent_commands", "automation_commands", "patch_rollout"];
 test("nur die Notaus-Flags haben Standard AN und Veto", () => {
   const { FLAGS } = require("./feature-flags");
   for (const name of NOTAUS_FLAGS) {

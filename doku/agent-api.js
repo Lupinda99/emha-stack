@@ -1555,6 +1555,8 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           // Ohne WinGet (Server, LTSC) scheitert die Abfrage dauerhaft — trotzdem als geprüft vermerken,
           // sonst reiht der Tagestakt sie alle 6 Stunden neu ein.
           if (cur.type === "SOFTWARE_UPGRADES" && next === "failed") await pool.query(`UPDATE rmm_agents SET upgrades_scanned_at = now() WHERE id = $1`, [agent.id]);
+          // Vorfall-Modus (P1-1): Beweise in die Zeitleiste kopieren, Stand der Isolierung nachführen.
+          if (cur.source === "incident") await require("./lib/incidents").ingestResult(pool, { ...cur, exit_code: exitCode }, next, output, data, { logAudit });
         } catch (err) {
           console.error("Patchergebnis übernehmen:", err.message);
         }

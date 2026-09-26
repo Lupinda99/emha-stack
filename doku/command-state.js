@@ -102,7 +102,7 @@ const COMMAND_TYPES = {
     audit: "read", result: true, runLimitSeconds: 35 * 60, params: {},
   },
   PATCH_INSTALL: {
-    label: "Updates installieren", expiresMinutes: 240, permission: "rmm.patch.install", lane: "job", capability: "patchMode",
+    label: "Updates installieren", expiresMinutes: 240, permission: "rmm.patch.install", lane: "job", capability: "patchMode", flag: "patch_rollout",
     result: true, runLimitSeconds: 3 * 3600 + 600,
     params: {
       updateIds: { kind: "list", maxItems: 200, item: { kind: "text", max: 36, re: /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/ } },

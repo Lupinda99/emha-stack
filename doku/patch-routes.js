@@ -3,8 +3,10 @@
 //   rmm.view          ausstehende Updates ansehen (je Gerät, über alle Geräte)
 //   rmm.patch.scan    Suche anstoßen
 //   rmm.patch.install von Hand installieren
-//   rmm.patch.approve freigeben, ablehnen, zurückstellen
+//   rmm.patch.approve freigeben, ablehnen, zurückstellen; Notbremse, Halt, Rückzug (P1-3)
 const patches = require("./patches");
+const featureFlags = require("./feature-flags");
+const patchEngine = require("./patch-engine");
 const policyStore = require("./policy-store");
 const commandQueue = require("./command-queue");
 const commandGuard = require("./lib/command-guard");
@@ -60,10 +62,27 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
       `SELECT * FROM rmm_patch_approvals WHERE update_id = ANY($1::text[]) AND (customer_id IS NULL OR customer_id = $2)`,
       [rows.map((r) => r.update_id), agent.customer_id])).rows : [];
     const now = new Date();
+    const holds = rows.length ? (await pool.query(
+      `SELECT update_id, customer_id, reason, source FROM rmm_patch_holds WHERE lifted_at IS NULL AND update_id = ANY($1::text[])`,
+      [rows.map((r) => r.update_id)])).rows : [];
+    // Ehrlicher Stand (Review H2): „bereit" nur, wenn Zeit, Halt UND Beobachtungszeit des Rings
+    // darunter passen; sonst der Grund (waitReason).
+    const pending = rows.filter((p) => p.status === "detected" || p.status === "failed");
+    const gate = await patchEngine.ringStatus(pool, agent, eff.values, pending, { now });
     const items = rows.map((p) => {
       const d = patches.decide(p, approvals.filter((a) => a.update_id === p.update_id), eff.values, agent.customer_id, now);
+      const hold = patches.heldFor(holds, p.update_id, agent.customer_id);
+      const timeOk = d.decision === "approved" && patches.ringAllows(eff.values.patchRing, d.since, now);
+      const g = gate.get(p.update_id) || { ok: true };
+      let waitReason = "";
+      if (d.decision === "approved" && !timeOk) {
+        const at = patches.ringReadyAt(eff.values.patchRing, d.since);
+        waitReason = `Ring ${eff.values.patchRing} ist ab ${at ? at.toLocaleDateString("de-DE", { timeZone: "Europe/Berlin" }) : "?"} dran`;
+      } else if (d.decision === "approved" && hold) waitReason = `zurückgehalten: ${hold.reason}`;
+      else if (d.decision === "approved" && !g.ok) waitReason = `Gesundheits-Tor: ${g.reason}`;
       return { ...p, decision: d.decision, decisionLabel: DECISION_LABELS[d.decision], decisionSource: d.source,
-               ringReady: d.decision === "approved" && patches.ringAllows(eff.values.patchRing, d.since, now) };
+               ringReady: timeOk && !hold && g.ok, waitReason, gateNote: g.ok && g.forced ? g.reason : "",
+               held: hold ? { reason: hold.reason, source: hold.source } : null };
     });
     res.json({
       items,
@@ -136,9 +155,16 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     const approvals = rows.length ? (await pool.query(
       `SELECT ap.*, c.name AS customer_name FROM rmm_patch_approvals ap LEFT JOIN customers c ON c.id = ap.customer_id
         WHERE ap.update_id = ANY($1::text[])`, [rows.map((r) => r.update_id)])).rows : [];
+    const holds = rows.length ? (await pool.query(
+      `SELECT h.update_id, h.customer_id, h.source, h.reason, h.held_by, h.held_at, c.name AS customer_name
+         FROM rmm_patch_holds h LEFT JOIN customers c ON c.id = h.customer_id
+        WHERE h.lifted_at IS NULL AND h.update_id = ANY($1::text[])`, [rows.map((r) => r.update_id)])).rows : [];
     res.json({
       items: rows.map((r) => ({
         ...r,
+        holds: holds.filter((h) => h.update_id === r.update_id).map((h) => ({
+          customerId: h.customer_id, customerName: h.customer_name || "", source: h.source, reason: h.reason, heldBy: h.held_by, heldAt: h.held_at,
+        })),
         approvals: approvals.filter((a) => a.update_id === r.update_id).map((a) => ({
           customerId: a.customer_id, customerName: a.customer_name || "", decision: a.decision, deferUntil: a.defer_until,
           decidedBy: a.decided_by, decidedAt: a.decided_at, note: a.note,
@@ -241,6 +267,7 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     let queued = 0;
     const skipped = [];
     const approvals = (await pool.query(`SELECT * FROM rmm_patch_approvals WHERE update_id = $1`, [updateId])).rows;
+    const liveHolds = (await pool.query(`SELECT update_id, customer_id FROM rmm_patch_holds WHERE lifted_at IS NULL AND update_id = $1`, [updateId])).rows;
     // Erst planen, dann einreihen: je Gerät Richtlinie, Ablehnung und Neustart-Art.
     const plan = [];
     for (const agent of agents) {
@@ -248,6 +275,11 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
       // Abgelehnt (für den Kunden oder alle) heißt nie installieren — auch nicht von Hand in Masse.
       if (patches.decide({}, approvals, eff.values, agent.customer_id).decision === "declined") {
         skipped.push({ hostname: agent.hostname, reason: "Update ist abgelehnt" });
+        continue;
+      }
+      // Zurückgehalten (Gesundheits-Tor, Halt, Rückzug — P1-3): auch nicht in Masse von Hand.
+      if (patches.heldFor(liveHolds, updateId, agent.customer_id)) {
+        skipped.push({ hostname: agent.hostname, reason: "Update ist zurückgehalten" });
         continue;
       }
       const reboot = req.body?.reboot === "now" ? "window" : eff.values.rebootPolicy === "force_after_deadline" ? "force_after_deadline" : "notify";
@@ -292,6 +324,146 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
     if (d.error) return res.status(400).json({ error: d.error });
     await decide(req, updateId, d);
     res.json({ ok: true });
+  });
+
+  // --- Patch-Notbremse, Halt und Rückzug (Tiefen-Audit A8, P1-3, Szenario 4) ----------------------
+  //
+  // Wartende Installationen (status queued) werden abgebrochen und die Updates auf dem Gerät wieder
+  // auf „ausstehend" gesetzt; der Versuch zählt nicht. Schon zugestellte oder laufende
+  // Installationen kann der Server nicht mehr zurückholen — die laufen zu Ende (die Antwort sagt,
+  // wie viele das sind).
+  async function cancelQueuedInstalls(db, { customerId = null, updateId = null }) {
+    const { rows } = await db.query(
+      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = 'Abgebrochen: Patch-Notbremse bzw. Rückzug'
+        WHERE type = 'PATCH_INSTALL' AND status = 'queued'
+          AND ($1::int IS NULL OR customer_id = $1)
+          AND ($2::text IS NULL OR params->'updateIds' ? $2)
+        RETURNING id, agent_id, params`, [customerId, updateId]);
+    for (const c of rows) {
+      const ids = Array.isArray(c.params && c.params.updateIds) ? c.params.updateIds.map((x) => String(x).toLowerCase()) : [];
+      if (!ids.length) continue;
+      await db.query(
+        `UPDATE rmm_device_patches SET status = 'detected', attempts = GREATEST(attempts - 1, 0)
+          WHERE agent_id = $1 AND update_id = ANY($2::text[]) AND status = 'installing'`, [c.agent_id, ids]);
+    }
+    const running = (await db.query(
+      `SELECT count(*)::int AS n FROM rmm_commands WHERE type = 'PATCH_INSTALL' AND status IN ('delivered', 'running')
+          AND ($1::int IS NULL OR customer_id = $1) AND ($2::text IS NULL OR params->'updateIds' ? $2)`, [customerId, updateId])).rows[0].n;
+    return { cancelled: rows.length, running };
+  }
+
+  // Stand der Notbremse und alle lebenden Halte (für den Kopf von Windows Update).
+  app.get("/api/rmm/patches/brake", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const flags = (await pool.query(
+      `SELECT f.scope, f.scope_id, f.enabled, f.updated_by, f.updated_at, c.name AS customer_name
+         FROM rmm_feature_flags f LEFT JOIN customers c ON f.scope = 'customer' AND c.id = f.scope_id
+        WHERE f.flag = 'patch_rollout' AND f.enabled = false`)).rows;
+    const holds = (await pool.query(
+      `SELECT h.id, h.update_id, h.customer_id, h.source, h.reason, h.held_by, h.held_at, c.name AS customer_name,
+              (SELECT p.kb FROM rmm_device_patches p WHERE p.update_id = h.update_id LIMIT 1) AS kb,
+              (SELECT p.title FROM rmm_device_patches p WHERE p.update_id = h.update_id LIMIT 1) AS title
+         FROM rmm_patch_holds h LEFT JOIN customers c ON c.id = h.customer_id
+        WHERE h.lifted_at IS NULL ORDER BY h.held_at DESC LIMIT 200`)).rows;
+    const global = flags.find((f) => f.scope === "global");
+    res.json({
+      stopped: global ? { by: global.updated_by, at: global.updated_at } : null,
+      customers: flags.filter((f) => f.scope === "customer").map((f) => ({ customerId: f.scope_id, customerName: f.customer_name || `#${f.scope_id}`, by: f.updated_by, at: f.updated_at })),
+      other: flags.filter((f) => f.scope === "location" || f.scope === "device").length,
+      holds: holds.map((h) => ({ id: h.id, updateId: h.update_id, kb: h.kb || "", title: h.title || h.update_id, customerId: h.customer_id,
+        customerName: h.customer_name || "", source: h.source, reason: h.reason, heldBy: h.held_by, heldAt: h.held_at })),
+    });
+  });
+
+  // Notbremse ziehen oder lösen. customerId null = alle Kunden. Lösen für einen Kunden entfernt
+  // dessen Zeile (ein AN auf Kundenebene könnte ein globales AUS nicht überstimmen — Veto).
+  app.post("/api/rmm/patches/brake", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.patch.approve")) return;
+    const customerId = intId(req.body?.customerId);
+    const stop = req.body?.stop === true;
+    if (req.body?.customerId && !customerId) return res.status(400).json({ error: "Ungültiger Kunde." });
+    let customerName = "";
+    if (customerId) {
+      const c = (await pool.query(`SELECT name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rows[0];
+      if (!c) return res.status(404).json({ error: "Kunde nicht gefunden." });
+      customerName = c.name;
+    }
+    const note = String(req.body?.note || "").trim().slice(0, 300);
+    let out = { cancelled: 0, running: 0 };
+    if (!customerId) {
+      await pool.query(
+        `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ('patch_rollout', 'global', NULL, $1, $2)
+         ON CONFLICT (flag) WHERE scope = 'global' DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [!stop, currentUser(req)]);
+    } else if (stop) {
+      await pool.query(
+        `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ('patch_rollout', 'customer', $1, false, $2)
+         ON CONFLICT (flag, scope, scope_id) WHERE scope_id IS NOT NULL DO UPDATE SET enabled = false, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [customerId, currentUser(req)]);
+    } else {
+      await pool.query(`DELETE FROM rmm_feature_flags WHERE flag = 'patch_rollout' AND scope = 'customer' AND scope_id = $1`, [customerId]);
+    }
+    if (stop) out = await cancelQueuedInstalls(pool, { customerId });
+    await logAudit(pool, {
+      customerId: customerId || undefined, entityType: "rmm_feature_flags", entityName: "patch_rollout", action: stop ? "patch-brake" : "patch-brake-released",
+      detail: `${stop ? "Patch-Notbremse gezogen" : "Patch-Notbremse gelöst"} (${customerId ? customerName : "alle Kunden"})${stop ? `: ${out.cancelled} wartende Installationen abgebrochen, ${out.running} laufen zu Ende` : ""}${note ? ` — ${note}` : ""}`,
+      actor: currentUser(req),
+    });
+    // Wirkt die Bremse jetzt für diesen Bereich? (Kundenbremse lösen hilft nicht gegen eine globale.)
+    res.json({ ok: true, stopped: !(await featureFlags.isEnabled(pool, "patch_rollout", { customerId })), ...out });
+  });
+
+  // Halt bzw. Rückzug einer Freigabe für ein Update. withdraw: zusätzlich wartende Installationen
+  // abbrechen. customerId null = alle Kunden.
+  app.post("/api/rmm/patches/:updateId/hold", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.patch.approve")) return;
+    const updateId = String(req.params.updateId || "").toLowerCase();
+    if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
+    const customerId = intId(req.body?.customerId);
+    if (customerId && !(await pool.query(`SELECT 1 FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rowCount) {
+      return res.status(404).json({ error: "Kunde nicht gefunden." });
+    }
+    const withdraw = req.body?.withdraw === true;
+    const reason = String(req.body?.reason || "").trim().slice(0, 500);
+    if (!reason) return res.status(400).json({ error: "Bitte einen Grund angeben." });
+    const ins = await pool.query(
+      `INSERT INTO rmm_patch_holds (update_id, customer_id, source, reason, held_by) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT DO NOTHING RETURNING id`, [updateId, customerId, withdraw ? "withdraw" : "manual", reason, currentUser(req)]);
+    if (!ins.rowCount) return res.status(409).json({ error: "Dieses Update ist hier schon zurückgehalten." });
+    const out = withdraw ? await cancelQueuedInstalls(pool, { customerId, updateId }) : { cancelled: 0, running: 0 };
+    const title = (await pool.query(`SELECT title FROM rmm_device_patches WHERE update_id = $1 LIMIT 1`, [updateId])).rows[0]?.title || updateId;
+    await logAudit(pool, {
+      customerId: customerId || undefined, entityType: "rmm_patch_holds", entityName: title.slice(0, 200), action: withdraw ? "patch-withdrawn" : "patch-held",
+      detail: `${withdraw ? "Freigabe zurückgezogen" : "Zurückgehalten"}${customerId ? "" : " (alle Kunden)"}: ${reason}${withdraw ? ` — ${out.cancelled} wartende Installationen abgebrochen, ${out.running} laufen zu Ende` : ""}`,
+      actor: currentUser(req),
+    });
+    res.json({ ok: true, ...out });
+  });
+
+  // Halt aufheben (alle lebenden Halte dieses Updates für den Bereich). Tor-Alarme dazu schließen.
+  app.post("/api/rmm/patches/:updateId/release", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.patch.approve")) return;
+    const updateId = String(req.params.updateId || "").toLowerCase();
+    if (!patches.GUID.test(updateId)) return res.status(400).json({ error: "Ungültige Update-ID." });
+    const customerId = intId(req.body?.customerId);
+    const { rows } = await pool.query(
+      `UPDATE rmm_patch_holds SET lifted_at = now(), lifted_by = $3
+        WHERE update_id = $1 AND lifted_at IS NULL AND COALESCE(customer_id, 0) = COALESCE($2::int, 0) RETURNING source`,
+      [updateId, customerId, currentUser(req)]);
+    if (!rows.length) return res.status(404).json({ error: "Für diesen Bereich ist das Update nicht zurückgehalten." });
+    if (rows.some((r) => r.source === "gate")) {
+      await pool.query(
+        `UPDATE rmm_alerts SET status = 'resolved', resolved_at = now(), resolved_by = $2
+          WHERE kind = 'patch-gate' AND status IN ('open', 'acknowledged', 'suppressed') AND detail LIKE $1`,
+        [`%(Update ${updateId})%`, currentUser(req)]);
+    }
+    const title = (await pool.query(`SELECT title FROM rmm_device_patches WHERE update_id = $1 LIMIT 1`, [updateId])).rows[0]?.title || updateId;
+    await logAudit(pool, {
+      customerId: customerId || undefined, entityType: "rmm_patch_holds", entityName: title.slice(0, 200), action: "patch-hold-lifted",
+      detail: `Halt aufgehoben${customerId ? "" : " (alle Kunden)"}${rows.some((r) => r.source === "gate") ? " — das Gesundheits-Tor zählt ab jetzt neu" : ""}`,
+      actor: currentUser(req),
+    });
+    res.json({ ok: true, lifted: rows.length });
   });
 }
 

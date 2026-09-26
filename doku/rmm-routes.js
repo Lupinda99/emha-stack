@@ -14,6 +14,7 @@ const maintenance = require("./lib/maintenance");
 // Heartbeat beim Agenten ankommen, nicht erst nach Ablauf des Caches.
 const { invalidateWatchCache, newToken, sha256 } = require("./agent-api");
 const agentRecovery = require("./lib/agent-recovery");
+const { ensureLibraryVersion } = require("./lib/library-adopt");
 const enrollGuard = require("./lib/enroll-guard");
 const remoteRoutes = require("./remote-routes");
 
@@ -213,7 +214,16 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                    AND actor = 'system' AND left(detail, length($5)) = $5))
         ORDER BY created_at, id LIMIT 200`,
       [`%(Alarm #${a.id})%`, a.general_device_id, a.opened_at, a.resolved_at, a.title]);
-    res.json({ alert: a, items: rows });
+    // P1-3 (Szenario 4): Bluescreen-Schleife nach einem Update — am Alarm steht, was auf dem Gerät
+    // in den 24 Stunden davor installiert wurde.
+    const recentPatches = a.general_device_id ? (await pool.query(
+      `SELECT p.update_id, p.kb, p.title, p.status, p.installed_at
+         FROM rmm_device_patches p JOIN rmm_agents ag ON ag.id = p.agent_id AND ag.general_device_id = $1
+        WHERE p.installed_at IS NOT NULL AND p.installed_at <= $2::timestamptz + interval '5 minutes'
+          AND p.installed_at > $2::timestamptz - interval '24 hours'
+        ORDER BY p.installed_at DESC LIMIT 10`, [a.general_device_id, a.opened_at])).rows : [];
+    const incident = a.kind === "incident" ? (await pool.query(`SELECT id FROM rmm_incidents WHERE alert_id = $1`, [a.id])).rows[0] || null : null;
+    res.json({ alert: a, items: rows, recentPatches, incidentId: incident ? incident.id : null });
   });
 
   app.post("/api/alerts/:id/:action", async (req, res) => {
@@ -531,15 +541,25 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     const existing = new Set((await pool.query(
       `SELECT template_key FROM rmm_checks WHERE template_key <> '' AND customer_id IS NOT DISTINCT FROM $1`, [customerId])).rows.map((r) => r.template_key));
     const created = [];
+    // P1-1/P1-6: Prüfskripte der Vorlage kommen aus der Skriptbibliothek — einmal global übernehmen
+    // (bzw. auf die Bibliotheksfassung heben) und die Versionsnummer eintragen.
+    const libVersions = new Map();
+    for (const id of checks.templateLibraryIds(key)) {
+      if (tpl.checks.every((t) => t.library !== id || existing.has(t.key))) continue;
+      const v = await ensureLibraryVersion(pool, id, { actor: currentUser(req), logAudit });
+      if (v.error) return res.status(500).json({ error: v.error });
+      libVersions.set(id, v.versionId);
+    }
     for (const t of tpl.checks) {
       if (existing.has(t.key)) continue;
-      const c = { ...t, customer_id: customerId, scope_role: tpl.scope_role, enabled: true };
+      const params = t.library ? { ...t.params, versionId: libVersions.get(t.library) } : t.params;
+      const c = { ...t, params, customer_id: customerId, scope_role: tpl.scope_role, enabled: true };
       const err = checks.validateCheck(c);
       if (err) return res.status(500).json({ error: `Vorlage fehlerhaft (${t.name}): ${err}` });
       await pool.query(
-        `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key)
-         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9)`,
-        [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, t.params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key]);
+        `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket)
+         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10)`,
+        [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key, t.create_ticket === true]);
       created.push(t.name);
     }
     if (created.length) invalidateWatchCache();
@@ -788,12 +808,42 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       const p = c.params || {};
       if (c.type === "cpu_percent") thresholds.cpu = thresholds.cpu === null ? Number(p.greaterThan) : Math.min(thresholds.cpu, Number(p.greaterThan));
       if (c.type === "mem_percent") thresholds.mem = thresholds.mem === null ? Number(p.greaterThan) : Math.min(thresholds.mem, Number(p.greaterThan));
-      if (c.type === "disk_free_percent" && String(p.drive || "C:").toUpperCase() === "C:") {
+      const drive = String(p.drive || "C:").toUpperCase();
+      if (c.type === "disk_free_percent" && (drive === "C:" || drive === "*") && Number.isFinite(Number(p.lessThan)) && p.lessThan !== "" && p.lessThan !== null) {
         thresholds.disk = thresholds.disk === null ? Number(p.lessThan) : Math.max(thresholds.disk, Number(p.lessThan));
       }
     }
-    res.json({ range, points, thresholds, forecast: { diskFullDays: diskForecast(points) } });
+    res.json({ range, points, thresholds, forecast: { diskFullDays: diskForecast(points), drives: await driveForecasts(id) } });
   });
+
+  // P1-6 (Szenario 3): Prognose je Laufwerk, nicht nur C:. Aus den Rohwerten der letzten 14 Tage
+  // (Aufbewahrung 30 Tage, retention.js) je Laufwerk das Minimum je 6 Stunden, dann dieselbe
+  // Regression wie für C:. Nur Laufwerke mit fallendem Trend erscheinen.
+  async function driveForecasts(deviceId) {
+    const { rows } = await pool.query(
+      `SELECT upper(d->>'drive') AS drive, to_timestamp(floor(extract(epoch FROM m.collected_at) / 21600) * 21600) AS t,
+              min((d->>'freeGb')::real / NULLIF((d->>'totalGb')::real, 0) * 100) AS disk,
+              (array_agg((d->>'freeGb')::real ORDER BY m.collected_at DESC))[1] AS free_gb
+         FROM rmm_device_metrics m,
+              jsonb_array_elements(CASE WHEN jsonb_typeof(m.disks) = 'array' THEN m.disks ELSE '[]'::jsonb END) d
+        WHERE m.general_device_id = $1 AND m.collected_at > now() - interval '14 days'
+          AND jsonb_typeof(d) = 'object' AND jsonb_typeof(d->'freeGb') = 'number' AND jsonb_typeof(d->'totalGb') = 'number'
+        GROUP BY 1, 2 ORDER BY 1, 2`, [deviceId]);
+    const byDrive = new Map();
+    for (const r of rows) {
+      if (!r.drive) continue;
+      if (!byDrive.has(r.drive)) byDrive.set(r.drive, []);
+      byDrive.get(r.drive).push({ t: r.t, disk: r.disk === null ? null : Number(r.disk), freeGb: r.free_gb === null ? null : Number(r.free_gb) });
+    }
+    const out = [];
+    for (const [drive, pts] of byDrive) {
+      const days = diskForecast(pts);
+      if (days === null) continue;
+      const last = pts[pts.length - 1];
+      out.push({ drive, days, freePercent: last.disk === null ? null : Math.round(last.disk), freeGb: last.freeGb === null ? null : Math.round(last.freeGb * 10) / 10 });
+    }
+    return out.sort((a, b) => a.days - b.days);
+  }
 
   // Lineare Regression über den freien Platz auf C: (Prozent über Tage). Nur bei fallendem Trend
   // und mindestens zwei Tagen Daten; sonst null.

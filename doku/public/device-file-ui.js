@@ -213,6 +213,7 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
       </div>
     </div>
 
+    <div id="device-file-incident" class="stack" style="margin-bottom:var(--space-3);"></div>
     <div id="device-file-maint" class="stack" style="margin-bottom:var(--space-3);"></div>
 
     <div class="device-file-grid">
@@ -264,6 +265,8 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
   loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.geraetetyp), d.os].filter(Boolean).join(" "));
   // Tiefe-Runde (rmm-worklist-ui.js): Wartungsmodus (R6) und Leistungsverlauf (R8).
   if (typeof mountDeviceMaintenance === "function") mountDeviceMaintenance(document.getElementById("device-file-maint"), customerId, d.id, d.name);
+  // Vorfall-Modus (rmm-incident-ui.js, P1-1): Banner bzw. Knopf „Vorfall melden …".
+  if (typeof mountDeviceIncident === "function") mountDeviceIncident(document.getElementById("device-file-incident"), customerId, d.id, d.name);
   if (detail.agent && typeof mountDevicePerformance === "function") mountDevicePerformance(document.getElementById("device-file-perf"), d.id);
 }
 

@@ -25,7 +25,14 @@ const policyStore = require("../policy-store");
 const ALWAYS_DELIVER = ["PROCESS_LIST", "PROCESS_KILL"];
 // TERMINAL_OPEN (Review M2): eine interaktive Shell ist ein Skript in Raten.
 const SCRIPT_TYPES = ["RUN_SCRIPT", "RUN_POWERSHELL", "RUN_CMD", "TERMINAL_OPEN"];
-const AUTOMATION_SOURCES = ["job", "check", "automation", "patch", "onboarding", "reboot"];
+// Alles, was ohne Menschen entsteht. Gemeinsame Liste für die Notaus-Stufe „Skripte und Automatik"
+// (P1-2) und den Vorfall-Modus (P1-1, command-queue.js: Automatik je Gerät angehalten).
+// inventory = Softwarebestand (software-inventory.js).
+const AUTOMATION_SOURCES = ["job", "check", "automation", "patch", "onboarding", "reboot", "inventory"];
+// Vorfall-Befehle (Isolieren, Aufheben, Beweise; source 'incident', nur über incident-routes.js
+// mit dem Recht rmm.incident anlegbar) sind die Notfall-Ausnahme wie PROCESS_KILL: der Notaus —
+// ganz oder „nur Skripte" — darf das Eindämmen eines Vorfalls nicht blockieren (Review M5).
+const INCIDENT_SOURCE = "incident";
 
 const POWER_TYPES = ["REBOOT", "SHUTDOWN"];
 // Review M1: PATCH_INSTALL mit Neustart direkt danach („window") oder nach Frist erzwungen zählt
@@ -76,6 +83,7 @@ async function haltState(db, agent) {
 // Rein: darf dieser Befehl bei diesem Notaus-Stand zugestellt werden?
 function isDeliverable(cmd, state, now = new Date()) {
   if (cmd.not_before && new Date(cmd.not_before) > now) return false;
+  if (cmd.source === INCIDENT_SOURCE) return true;
   if (state.all && !ALWAYS_DELIVER.includes(cmd.type)) return false;
   if (state.scripts && (SCRIPT_TYPES.includes(cmd.type) || AUTOMATION_SOURCES.includes(cmd.source))) return false;
   return true;
@@ -88,11 +96,11 @@ function deliverableSql(state, first) {
   const params = [];
   if (state.all) {
     params.push(ALWAYS_DELIVER);
-    parts.push(`type = ANY($${first + params.length - 1}::text[])`);
+    parts.push(`(type = ANY($${first + params.length - 1}::text[]) OR source = '${INCIDENT_SOURCE}')`);
   }
   if (state.scripts) {
     params.push(SCRIPT_TYPES, AUTOMATION_SOURCES);
-    parts.push(`NOT (type = ANY($${first + params.length - 2}::text[]) OR source = ANY($${first + params.length - 1}::text[]))`);
+    parts.push(`(source = '${INCIDENT_SOURCE}' OR NOT (type = ANY($${first + params.length - 2}::text[]) OR source = ANY($${first + params.length - 1}::text[])))`);
   }
   return { sql: parts.join(" AND "), params };
 }
@@ -247,7 +255,7 @@ function businessHours(date = new Date()) {
 }
 
 module.exports = {
-  ALWAYS_DELIVER, SCRIPT_TYPES, AUTOMATION_SOURCES, POWER_TYPES, POWER_REBOOT_MODES, POWER_SQL,
+  ALWAYS_DELIVER, SCRIPT_TYPES, AUTOMATION_SOURCES, INCIDENT_SOURCE, POWER_TYPES, POWER_REBOOT_MODES, POWER_SQL,
   isPowerCommand, brakeApplies, channelStop, withPowerLock, massPowerCheck,
   POWER_WINDOW_MINUTES, POWER_PER_CUSTOMER, POWER_GLOBAL, MASS_POWER_MAX, MASS_POWER_DELAY_DEFAULT, MASS_POWER_DELAY_MAX,
   haltState, isDeliverable, deliverableSql, creationRefusal,

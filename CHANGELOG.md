@@ -9,6 +9,20 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Hinzugefügt
+- **doku** Vorfall-Modus (Ransomware-Verdacht): „Vorfall melden …“ in der Geräteakte isoliert das
+  Gerät (nur RMM-Server und MeshCentral bleiben erreichbar, Freigaben gestoppt, Selbsttest mit
+  sofortiger Rücknahme), sichert Beweise (Prozesse, Ereignisse, Verbindungen, Sitzungen, Autostart),
+  legt ein kritisches Ticket mit Link zum Notfallhandbuch an und hält die Automatik für das Gerät an.
+  Liste und Zeitleiste unter RMM → Vorfälle; eigenes Recht „Vorfall-Modus“. Migration 043 (additiv).
+- **doku** Skriptbibliothek: Gerät isolieren / Isolierung aufheben, Beweis-Snapshot, Prüfskripte für
+  Virenschutz, BitLocker, neue lokale Admins und letzte erfolgreiche Sicherung, KB deinstallieren.
+- **doku** Check-Vorlagen „Sicherheit“ (Defender-Ereignisse 1116/1015/1118 sofort mit Ticket,
+  Echtzeitschutz aus, Prüfskripte) und „Backup-Überwachung Server“ (Veeam, Windows-Server-Sicherung).
+- **doku** Patch-Notbremse (alle Kunden oder einer; bricht wartende Installationen ab),
+  Gesundheits-Tor zwischen den Ringen (Halt bei auffälligen Geräten nach der Installation,
+  Beobachtungszeit je Ring), Zurückhalten bzw. Rückzug einer Freigabe; am Alarm „zuletzt installiert“.
+- **doku** Plattencheck für alle Laufwerke (`*`) mit Grenze in Prozent und/oder GB, Prognose je
+  Laufwerk im Leistungsverlauf.
 - **doku/RMM** Freigabe-Quarantäne für neue Agenten (Tiefen-Audit A8, P0-5, Migration 042): neue
   Installationszugänge lassen neue Agenten auf Freigabe warten — ohne Befehle, Onboarding-Jobs,
   geheime Parameter, SNMP-Zugangsdaten und Geräteverknüpfung. Liste „Wartet auf Freigabe“ mit
@@ -260,6 +274,11 @@ UX-Tiefe-Runde 2026-09-26, Paket `ux-tiefe`:
   bleiben unverändert, nur die Interpretation wechselt von UTC auf Europe/Berlin).
 
 ### Geändert
+- **doku** Server- und Arbeitsplatz-Vorlage prüfen den Plattenplatz aller Laufwerke (Prozent und GB)
+  statt nur C:; bestehende Anwendungen der Vorlage bleiben unverändert.
+- **doku** Update-Installationen hängen am neuen Notschalter `patch_rollout` (Standard an); ab Ring 1
+  wird erst installiert, wenn der Ring darunter das Update seit 24 Stunden hat (Richtlinie
+  „Gesundheits-Tor“, 0 = aus).
 - **doku/RMM** Registrierung: Grenze je Token 600 statt 120 und je Quelle 300 statt 120 pro Minute
   (Rollouts hinter einem NAT); Updates mit Neustart zählen in der Neustart-Bremse und brauchen in
   Masse dieselbe Bestätigung; Jobs mit Neustart-Schritt lassen Server/DC aus; der Notaus beendet

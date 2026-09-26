@@ -206,7 +206,23 @@ abschalten.
 - **Ausnahmen je Gerät** (Zeilenmenü → Ausnahmen): ein Gerät ganz **ausnehmen** oder ihm eine
   **eigene Schwelle** geben (etwa 99 % CPU für eine Rendermaschine).
 - **Vorlagen** („Vorlage anwenden“): der MSP-Grundschutz für Server bzw. Arbeitsplätze legt die
-  üblichen Checks auf einmal an. Zweimal anwenden legt nichts doppelt an.
+  üblichen Checks auf einmal an. Zweimal anwenden legt nichts doppelt an. Dazu kommen:
+  - **Sicherheit** (alle Geräte): Defender meldet eine Bedrohung, verdächtiges Verhalten oder eine
+    gescheiterte Entfernung (sofort kritisch, mit Ticket), Echtzeitschutz abgeschaltet, Defender
+    oder Firewall aus, und drei Prüfskripte: Virenschutz aktiv und Signaturen aktuell (auch
+    Fremd-Virenschutz auf Arbeitsplätzen), BitLocker auf dem Systemlaufwerk, **neue** Mitglieder der
+    lokalen Administratoren (der erste Lauf merkt sich den Stand; ein neues Mitglied bestätigst du,
+    indem du das Skript „Prüfskript: neue lokale Administratoren“ einmal mit „Aktuelle Mitglieder
+    übernehmen“ auf dem Gerät ausführst).
+  - **Backup-Überwachung Server**: Veeam-Job oder Windows-Server-Sicherung fehlgeschlagen, und ein
+    Prüfskript meldet, wenn die letzte erfolgreiche Sicherung älter als 26 Stunden ist.
+  Prüfskripte laufen nur auf Geräten, deren Richtlinie Skripte erlaubt.
+- **Plattenplatz aller Laufwerke**: Laufwerk **`*`** prüft alle festen Laufwerke, das knappste
+  zählt und steht im Wert („D: 2 %“). Die Grenze gibst du in Prozent, in GB oder beides an. Mit
+  beiden meldet der Check erst, wenn **beide** unterschritten sind — 5 % eines 8-TB-Datenlaufwerks
+  sind 400 GB und kein Notfall. Die Server-Vorlage nutzt seit September 2026 `*` mit 10 % und
+  50 GB (bzw. 5 % und 20 GB); wer sie vorher angewendet hat, stellt das Laufwerk in den beiden
+  Plattenchecks von C: auf `*` um.
 
 ## RMM-Alarme abarbeiten
 
@@ -233,7 +249,80 @@ weiter, öffnet die nächste Messung den Alarm.
 
 Die Geräteakte zeigt für Geräte mit Agent CPU, Arbeitsspeicher und freien Platz auf C: über
 24 Stunden, 7 oder 30 Tage, mit der Schwelle aus den geltenden Checks als gestrichelter Linie.
-Fällt der Plattenplatz stetig, steht dort eine Prognose („C: in etwa 12 Tagen voll“).
+Fällt der Plattenplatz stetig, steht dort eine Prognose („C: in etwa 12 Tagen voll“) — auch für
+die anderen Laufwerke („D: in etwa 5 Tagen, jetzt 40 GB frei“).
+
+## Sicherheitsvorfall (Ransomware-Verdacht)
+
+Meldet Defender eine Bedrohung oder benennt jemand massenhaft Dateien um, zählt jede Minute. In der
+Geräteakte steht dafür **„Vorfall melden …“** (nur mit dem Recht „Vorfall-Modus: Gerät isolieren und
+Beweise sichern“). Nach Eintippen des Gerätenamens passiert auf einmal:
+
+1. **Beweise sichern**: Prozessliste mit Pfaden, Defender-, Sicherheits- und Systemereignisse der
+   letzten 24 Stunden und ein Snapshot mit angemeldeten Benutzern, Netzwerkverbindungen, Autostart,
+   Schattenkopien und kürzlich geänderten Dateien. Der Snapshot läuft vor dem Isolieren, damit er
+   die Verbindungen noch sieht. Alles bleibt in der Zeitleiste des Vorfalls, auch wenn das Gerät
+   später neu aufgesetzt wird.
+2. **Isolieren**: das Gerät ist nur noch für unseren Server und die Fernsteuerung erreichbar,
+   Freigaben auf dem Gerät werden gestoppt. Gleich nach dem Isolieren prüft das Gerät zweierlei:
+   Ist der Server noch erreichbar? (Sonst, etwa wegen eines Proxys, nimmt es die Isolierung sofort
+   zurück — dann im Vorfall „Isolieren …“ mit der Proxy-Adresse wiederholen.) Und ist eine fremde
+   Adresse wirklich gesperrt? (Übersteuert eine Gruppenrichtlinie oder eine andere Firewall die
+   Regeln, meldet es „nicht isoliert“ und nimmt ebenfalls zurück — dann vor Ort bzw. am Switch
+   trennen.)
+3. **Ticket** mit Priorität kritisch, darin der Link zum Vorfall und zum
+   [Notfallhandbuch](kapitel:it-notfall) des Kunden.
+4. **Automatik angehalten**: für dieses Gerät starten keine Jobs, Patch-Installationen,
+   Prüfskripte, automatischen Behebungen und Neustart-Fristen mehr. Werkzeuge, Terminal und
+   Fernsteuerung von Hand gehen weiter.
+
+Die Geräteakte zeigt danach „Vorfall offen seit …“ und den Stand der Isolierung. Unter **RMM →
+Vorfälle** stehen alle Vorfälle; ein Vorfall zeigt eine **Zeitleiste** mit seinen Schritten,
+den Alarmen, Befehlen und Updates des Geräts ab 24 Stunden vorher, und die Beweise („Beweis
+ansehen“). Dort lassen sich Beweise erneut sichern, Notizen festhalten, die Isolierung aufheben und
+der Vorfall abschließen. Abschließen verlangt ein kurzes Ergebnis und, solange das Gerät isoliert
+ist, entweder erst das Aufheben oder den Haken „Gerät bleibt isoliert“ (etwa, wenn es neu
+aufgesetzt wird).
+
+> [!warnung] **Keine automatische Rücknahme.** Fällt unser Server später aus oder ändert sich
+> seine Adresse, bleibt ein isoliertes Gerät isoliert — auch für uns. Dann das **Rücknahme-Skript**
+> (Link im Vorfall-Dialog und in der Vorfall-Ansicht, Recht „Vorfall-Modus“) auf einen USB-Stick
+> laden und am Gerät als Administrator ausführen. Eine automatische Rücknahme kommt erst mit einer
+> neuen Agent-Version.
+
+> [!hinweis] Ein gezogener Notaus hält die Befehle eines Vorfalls nicht auf: Isolieren, Aufheben
+> und Beweise werden als Ausnahme trotzdem zugestellt (der Dialog sagt es dazu).
+
+> [!hinweis] Isolieren und der Snapshot brauchen eine Richtlinie mit „Skripte und Befehle“ für das
+> Gerät, Prozessliste und Ereignisse die Werkzeuge. Fehlt das, sagt der Dialog es vorher. Die
+> Skripte stehen auch einzeln in der Skriptbibliothek (Kategorie „Vorfall“), ohne „Wirklich …“
+> prüfen sie nur.
+
+## Windows Update: Notbremse und Gesundheits-Tor
+
+- **Notbremse** (RMM → Windows Update, oben): hält jede Update-Installation sofort an —
+  automatisch wie von Hand — für alle Kunden oder einen. Wartende Installationen werden
+  abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
+  frei; installiert wird dann im nächsten Wartungsfenster.
+- **Gesundheits-Tor** (je Kunde): scheitern bei einem Kunden nach einem Update mindestens zwei
+  Geräte (und mindestens 10 % der Geräte, die es installiert haben), bekommen einen neuen
+  Fehler-Alarm (etwa einen Bluescreen-Check) oder bleiben offline, hält das RMM das Update für
+  diesen Kunden an und meldet einen kritischen Alarm „Update zurückgehalten“; trifft es zwei oder
+  mehr Kunden, für alle. „Offline“ zählt nur bei Geräten, die immer an sein sollen (Server), oder
+  bei Geräten, die sich seit der Installation nie wieder gemeldet haben — ein Arbeitsplatz, der
+  abends ausgeschaltet wird, ist kein Befund.
+- **Beobachtungszeit je Ring** (je Kunde): ein Gerät ab Ring 1 installiert ein Update erst, wenn
+  der Ring darunter es seit 24 Stunden hat (Richtlinie „Gesundheits-Tor: niedrigeren Ring …
+  Stunden beobachten“; 0 schaltet das aus). Testgeräte, die das Update gar nicht installieren
+  können (abgelehnt, ohne Freigabe, Richtlinie installiert nicht, dreimal gescheitert), halten
+  niemanden auf. Spätestens 72 Stunden, nachdem ein Ring zeitlich dran wäre, gibt das Tor frei.
+  Am Gerät (Windows Update) steht, worauf ein freigegebenes Update gerade wartet.
+- **Zurückhalten / Freigabe zurückziehen** (Zeilenmenü eines Updates): hält ein Update für alle
+  oder einen Kunden an; mit „Freigabe zurückziehen“ werden wartende Installationen abgebrochen.
+  Zurückgehaltene Updates stehen oben unter der Notbremse; „Halt aufheben“ gibt sie frei.
+- Ein schon installiertes Update entfernt das Bibliotheksskript **„Windows-Update (KB)
+  deinstallieren“** als Job. Am Offline-Alarm eines Geräts steht, was kurz vorher installiert
+  wurde („Zuletzt installiert: KB…, 20 min vor dem Alarm“).
 
 ## Viele Geräte auf einmal
 
