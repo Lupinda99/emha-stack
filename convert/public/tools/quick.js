@@ -13,8 +13,8 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader("Schnellwerkzeuge")}
         <div class="card">
-          <h1>Schnellwerkzeuge</h1>
           <div class="tabs" role="tablist" aria-label="Werkzeug" id="quick-tabs">
             ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
           </div>

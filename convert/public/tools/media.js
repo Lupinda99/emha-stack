@@ -13,9 +13,8 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader("Bild, Audio & Video umwandeln", "Datei(en) hochladen (auch mehrere auf einmal) — passende Zielformate werden automatisch vorgeschlagen. Dateien werden direkt auf dem Server verarbeitet und danach sofort wieder gelöscht.")}
       <div class="card">
-        <h1>Bild, Audio & Video umwandeln</h1>
-        <p class="muted">Datei(en) hochladen (auch mehrere auf einmal) — passende Zielformate werden automatisch vorgeschlagen. Dateien werden direkt auf dem Server verarbeitet und danach sofort wieder gelöscht.</p>
         ${dropzoneHtml("file-input", "Datei(en) hierher ziehen oder klicken", "Bilder: JPG, PNG, WebP, AVIF, TIFF, GIF, HEIC · Audio: MP3, WAV, OGG, FLAC, AAC, M4A · Video: MP4, MOV, AVI, MKV, WebM", "multiple")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       </div>
@@ -161,11 +160,13 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader(
+          escapeHtml(job.originalName),
+          `${CATEGORY_LABELS[job.category]} erkannt (.${job.sourceExt}) · ${formatBytes(job.size)}${
+            job.dimensions ? ` · ${job.dimensions.width}×${job.dimensions.height}px` : ""
+          }`
+        )}
         <div class="card">
-          <h1>${escapeHtml(job.originalName)}</h1>
-          <p class="muted">${CATEGORY_LABELS[job.category]} erkannt (.${job.sourceExt}) · ${formatBytes(job.size)}${
-        job.dimensions ? ` · ${job.dimensions.width}×${job.dimensions.height}px` : ""
-      }</p>
           ${
             job.category === "audio"
               ? `<button type="button" class="btn btn-ghost" id="preset-3cx-btn" style="margin-bottom:var(--space-4);">3CX-Ansage (WAV, 8 kHz, Mono, 8 Bit)</button>`
@@ -308,8 +309,8 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader(`${batch.jobs.length} Dateien (${CATEGORY_LABELS[batch.category]})`)}
         <div class="card">
-          <h1>${batch.jobs.length} Dateien (${CATEGORY_LABELS[batch.category]})</h1>
           <ul class="result-list" style="margin-bottom:var(--space-4);">
             ${batch.jobs.map((j) => `<li>${escapeHtml(j.originalName)}</li>`).join("")}
           </ul>

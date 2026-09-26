@@ -8,9 +8,8 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader("Kontakte für 3CX", "CSV oder Excel-Datei hochladen (Outlook-Export, alte TK-Anlage, CRM, eigene Tabelle) — wird ins 3CX-Import-Format gebracht: Umlaute vereinheitlicht, Anrede/Titel vom Namen getrennt, Rufnummern bereinigt (Amtsholung entfernt, Auslandsnummern erhalten), Mobilnummer immer an erster Stelle.")}
       <div class="card">
-        <h1>Kontakte für 3CX</h1>
-        <p class="muted">CSV oder Excel-Datei hochladen (Outlook-Export, alte TK-Anlage, CRM, eigene Tabelle) — wird ins 3CX-Import-Format gebracht: Umlaute vereinheitlicht, Anrede/Titel vom Namen getrennt, Rufnummern bereinigt (Amtsholung entfernt, Auslandsnummern erhalten), Mobilnummer immer an erster Stelle.</p>
         ${dropzoneHtml("contacts-file-input", "Datei hierher ziehen oder klicken", "CSV, XLSX, XLS", 'accept=".csv,.xlsx,.xls,.xlsm"')}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       </div>
@@ -35,9 +34,8 @@
     const downloadName = originalName.replace(/\.[^./]+$/, "") + "_3cx.csv";
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader(`${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt`, "Kurz gegenprüfen — Namen sauber getrennt? Mobilnummer gefüllt?")}
       <div class="card">
-        <h1>${data.count} Kontakt${data.count === 1 ? "" : "e"} umgewandelt</h1>
-        <p class="muted">Kurz gegenprüfen — Namen sauber getrennt? Mobilnummer gefüllt?</p>
         ${
           data.preview.length > 0
             ? `<div class="table-scroll">

@@ -6,9 +6,8 @@
   function renderIdle(error) {
     view.innerHTML = `
       ${toolBackLink()}
+      ${toolHeader("Dokumente umwandeln", "Word, Excel, PowerPoint, OpenDocument oder RTF hochladen — läuft lokal über LibreOffice im Container, nichts verlässt den Server.")}
       <div class="card">
-        <h1>Dokumente umwandeln</h1>
-        <p class="muted">Word, Excel, PowerPoint, OpenDocument oder RTF hochladen — läuft lokal über LibreOffice im Container, nichts verlässt den Server.</p>
         ${dropzoneHtml("doc-input", "Datei hierher ziehen oder klicken", "DOCX, DOC, ODT, RTF, XLSX, XLS, ODS, PPTX, PPT, ODP, PDF")}
         ${error ? `<p class="field-error">${escapeHtml(error)}</p>` : ""}
       </div>
@@ -34,9 +33,8 @@
     function draw() {
       view.innerHTML = `
         ${toolBackLink()}
+        ${toolHeader(escapeHtml(file.name), `${info.label} erkannt · ${formatBytes(file.size)}`)}
         <div class="card">
-          <h1>${escapeHtml(file.name)}</h1>
-          <p class="muted">${info.label} erkannt · ${formatBytes(file.size)}</p>
           <p class="muted">In welches Format umwandeln?</p>
           <div class="target-grid">
             ${info.targets.map((t) => `<button type="button" class="btn ${t === target ? "btn-primary" : "btn-ghost"} target-btn" data-target="${t}">${LABELS[t] || t.toUpperCase()}</button>`).join("")}
