@@ -313,7 +313,8 @@ function createApp() {
     return got.length === want.length && crypto.timingSafeEqual(got, want);
   }
   // Liefert die freigegebene Fassung für den Kunden des Kontexts oder null. Filter in SQL: Kunde über
-  // die signierte zentrale Kennung, aktiv, Schalter an, jüngste Freigabe.
+  // die signierte zentrale Kennung, aktiv, Schalter an, jüngste Freigabe. Re-Audit R3 E-R1: NIE eine
+  // übernommene Alt-Freigabe (legacy, Migration 5) — die hat niemand geprüft.
   function portalRelease(req) {
     if (!portalAuthOk(req) || !PORTAL_CONTEXT_SECRET) return null;
     const ctx = portalContext.verify(req.header("X-Portal-Context"), PORTAL_CONTEXT_SECRET);
@@ -323,7 +324,7 @@ function createApp() {
         `SELECT c.id AS customer_id, c.central_id, c.name, r.*
            FROM customers c
            JOIN handbook_meta m ON m.customer_id = c.id AND m.portal_visible = 1
-           JOIN handbook_releases r ON r.customer_id = c.id
+           JOIN handbook_releases r ON r.customer_id = c.id AND r.legacy = 0
           WHERE c.central_id = ? AND c.active = 1
           ORDER BY r.version_no DESC, r.id DESC LIMIT 1`
       )
@@ -459,7 +460,8 @@ function createApp() {
     latestRelease: db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ? ORDER BY version_no DESC, id DESC LIMIT 1"),
     releases: db.prepare("SELECT * FROM handbook_releases WHERE customer_id = ? ORDER BY version_no DESC, id DESC"),
     release: db.prepare("SELECT * FROM handbook_releases WHERE id = ? AND customer_id = ?"),
-    maxReleaseNo: db.prepare("SELECT COALESCE(MAX(version_no), 0) AS n FROM handbook_releases WHERE customer_id = ?"),
+    releaseNumbers: db.prepare("SELECT version_no, version_label FROM handbook_releases WHERE customer_id = ?"),
+    hasRealRelease: db.prepare("SELECT 1 FROM handbook_releases WHERE customer_id = ? AND legacy = 0 LIMIT 1"),
     insertRelease: db.prepare(
       `INSERT INTO handbook_releases (customer_id, version_no, version_label, approved_by, approved_on, note, released_by, released_at, content_hash, snapshot_json, snapshot_sha256)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -1090,6 +1092,7 @@ function createApp() {
     if (!release || !release.released) return "Entwurf — noch nicht freigegeben";
     const l = release.latest;
     const on = l.approvedOn ? fmtDay(l.approvedOn) : new Date(l.releasedAt).toLocaleDateString("de-DE");
+    if (l.legacy) return `Entwurf — Version ${l.versionLabel} nur übernommen (vor Einführung der Freigabe eingetragen), nicht geprüft`;
     return release.current
       ? `Freigegebene Fassung ${l.versionLabel} (freigegeben am ${on} durch ${l.approvedBy})`
       : `Entwurf — geändert seit Freigabe ${l.versionLabel} vom ${on}`;
@@ -1121,7 +1124,8 @@ function createApp() {
     const actor = actorOf(req);
     const now = Date.now();
     const row = write(() => {
-      const versionNo = q.maxReleaseNo.get(req.customer.id).n + 1;
+      // Re-Audit R3 E-R1: nie rückwärts — auch nicht hinter die Hauptnummer einer Alt-Freigabe.
+      const versionNo = releases.nextVersionNo(q.releaseNumbers.all(req.customer.id));
       const versionLabel = releases.nextVersionLabel(versionNo);
       const before = metaRow(req.customer.id);
       // Version/Freigegeben durch/letzte Prüfung gehören zur Freigabe, nicht zum Inhalt.
@@ -1171,8 +1175,8 @@ function createApp() {
       ).run(req.customer.id, visible);
       logRevision(req.customer.id, req, visible ? "Im Kundenportal sichtbar geschaltet (freigegebene Fassung)" : "Im Kundenportal ausgeblendet", { entity: "portal" });
     });
-    const latest = q.latestRelease.get(req.customer.id);
-    res.json({ portalVisible: !!visible, released: !!latest });
+    // Re-Audit R3 E-R1: eine übernommene Alt-Freigabe zählt fürs Portal nicht.
+    res.json({ portalVisible: !!visible, released: !!q.hasRealRelease.get(req.customer.id) });
   });
 
   function loadRelease(req, res) {
@@ -1217,7 +1221,9 @@ function createApp() {
       revisions: snap.revisions || [],
       scenarioKindLabel: (kind) => SCENARIO_KIND_LABELS[kind] || kind,
       branding: { ...(stackBranding || {}), companyName: (stackBranding && stackBranding.companyName) || BRAND_NAME },
-      releaseNote: `Freigegebene Fassung ${row.version_label} (freigegeben am ${fmtDay(row.approved_on)} durch ${row.approved_by}) · SHA-256 ${row.snapshot_sha256.slice(0, 16)}…`,
+      releaseNote: row.legacy
+        ? `Übernommene Fassung ${row.version_label} (Stand bei der Umstellung auf Freigaben, nicht geprüft) · SHA-256 ${row.snapshot_sha256.slice(0, 16)}…`
+        : `Freigegebene Fassung ${row.version_label} (freigegeben am ${fmtDay(row.approved_on)} durch ${row.approved_by}) · SHA-256 ${row.snapshot_sha256.slice(0, 16)}…`,
       standDate: new Date(row.released_at),
     });
     write(() => logRevision(req.customer.id, req, `Freigegebene Fassung ${row.version_label} als PDF exportiert`, { entity: "export", entityId: row.id }));

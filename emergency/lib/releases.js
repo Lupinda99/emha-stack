@@ -10,6 +10,9 @@
 
 const crypto = require("crypto");
 
+// released_by der Alt-Freigaben aus Migration 5.
+const LEGACY_RELEASED_BY = "Übernahme";
+
 const CONTACT_FIELDS = ["role", "name", "phone", "phone_alt", "email", "availability", "is_primary"];
 const SYSTEM_FIELDS = ["name", "kind", "criticality", "location", "depends_on", "recovery_steps", "rto_hours", "rpo_hours", "backup_location", "notes"];
 const SCENARIO_FIELDS = ["kind", "title", "immediate_steps", "dont_do", "escalation"];
@@ -46,12 +49,16 @@ function contentHash(data) {
 
 // latest: jüngste Freigabe-Zeile (oder null); currentHash: contentHash() des aktuellen Stands;
 // changesSince: Zahl der Protokolleinträge seit der Freigabe, die den Inhalt betreffen.
+// Re-Audit R3 E-R1: `legacy` = jüngste Freigabe ist eine aus Migration 5 übernommene Alt-Freigabe
+// (Stand zum Zeitpunkt der Umstellung, nie von jemandem geprüft). Sie zählt nicht als Freigabe fürs
+// Portal und nicht als „Freigabe aktuell“ — ein Admin muss einmal echt freigeben.
 function releaseStatus(latest, currentHash, changesSince = 0) {
-  if (!latest) return { released: false, current: false, latest: null, changesSince: 0 };
+  if (!latest) return { released: false, current: false, legacy: false, latest: null, changesSince: 0 };
   const current = latest.content_hash === currentHash;
   return {
     released: true,
     current,
+    legacy: !!latest.legacy,
     // Stimmt der Inhalt wieder mit der Freigabe überein (Änderung zurückgenommen), zählt nichts.
     changesSince: current ? 0 : Math.max(1, changesSince),
     latest: releaseRow(latest),
@@ -69,6 +76,7 @@ function releaseRow(r) {
     releasedBy: r.released_by,
     releasedAt: r.released_at,
     sha256: r.snapshot_sha256,
+    legacy: !!r.legacy,
   };
 }
 
@@ -76,4 +84,18 @@ function nextVersionLabel(versionNo) {
   return `${versionNo}.0`;
 }
 
-module.exports = { contentOf, contentHash, releaseStatus, releaseRow, nextVersionLabel, sha256, CONTACT_FIELDS, SYSTEM_FIELDS, SCENARIO_FIELDS, META_FIELDS };
+// Hauptnummer eines Versions-Labels („3.2“ → 3, „v4“ → 4); unlesbare Labels zählen nicht.
+function majorOf(label) {
+  const m = /^\s*v?(\d{1,4})(?:[.-]\d+)*\s*$/i.exec(String(label == null ? "" : label));
+  return m ? Number(m[1]) : 0;
+}
+
+// Re-Audit R3 E-R1: Die nächste Freigabe ist nie kleiner als eine vorhandene — weder als laufende
+// Nummer noch als Hauptnummer des Labels (Alt-Freigabe „3.2“ mit version_no 1 → nächste „4.0“).
+function nextVersionNo(rows = []) {
+  let max = 0;
+  for (const r of rows) max = Math.max(max, Number(r.version_no) || 0, majorOf(r.version_label));
+  return max + 1;
+}
+
+module.exports = { contentOf, contentHash, releaseStatus, releaseRow, nextVersionLabel, nextVersionNo, majorOf, LEGACY_RELEASED_BY, sha256, CONTACT_FIELDS, SYSTEM_FIELDS, SCENARIO_FIELDS, META_FIELDS };

@@ -83,7 +83,7 @@ test("releases.contentHash: Inhalt zählt, Version/Freigegeben durch/letzte Prü
 });
 
 test("releases.releaseStatus: nicht freigegeben / aktuell / geändert", () => {
-  assert.deepEqual(releases.releaseStatus(null), { released: false, current: false, latest: null, changesSince: 0 });
+  assert.deepEqual(releases.releaseStatus(null), { released: false, current: false, legacy: false, latest: null, changesSince: 0 });
   const row = { id: 1, version_no: 2, version_label: "2.0", approved_by: "GF", approved_on: "2026-09-01", note: "", released_by: "T", released_at: 5, content_hash: "abc", snapshot_sha256: "f" };
   assert.equal(releases.releaseStatus(row, "abc", 3).current, true);
   assert.equal(releases.releaseStatus(row, "abc", 3).changesSince, 0);
@@ -257,4 +257,45 @@ test("E2: Sammelmail geht einmal je Monat an tool-emergency (Ereignis emergency.
     delete process.env.SETTINGS_URL;
     stub.close();
   }
+});
+
+// --- Re-Audit R3 E-R1 ----------------------------------------------------------------------------
+test("E-R1: Versionszählung nie rückwärts (Hauptnummer des Labels zählt mit)", () => {
+  assert.equal(releases.majorOf("3.2"), 3);
+  assert.equal(releases.majorOf("v4"), 4);
+  assert.equal(releases.majorOf("Entwurf"), 0);
+  assert.equal(releases.nextVersionNo([]), 1);
+  assert.equal(releases.nextVersionNo([{ version_no: 1, version_label: "3.2" }]), 4);
+  assert.equal(releases.nextVersionNo([{ version_no: 1, version_label: "3.2" }, { version_no: 4, version_label: "4.0" }]), 5);
+  assert.equal(releases.nextVersionNo([{ version_no: 2, version_label: "2.0" }]), 3);
+});
+
+test("E-R1: Alt-Freigabe ist gekennzeichnet und erfüllt „Freigabe aktuell“ nicht", () => {
+  const s = releases.releaseStatus({ id: 1, version_no: 1, version_label: "3.2", content_hash: "h", legacy: 1 }, "h");
+  assert.equal(s.legacy, true);
+  assert.equal(s.latest.legacy, true);
+  const c = computeCompleteness({ release: s });
+  const item = c.items.find((i) => i.key === "release_current");
+  assert.equal(item.ok, false);
+  assert.match(item.label, /nicht geprüft/);
+  const real = releases.releaseStatus({ id: 2, version_no: 4, version_label: "4.0", content_hash: "h", legacy: 0 }, "h");
+  assert.equal(computeCompleteness({ release: real }).items.find((i) => i.key === "release_current").ok, true);
+});
+
+test("E-R1: Migration 7 kennzeichnet die Übernahme-Freigaben aus Migration 5 als legacy", () => {
+  const Database = require("better-sqlite3");
+  const { migrate, MIGRATIONS } = require("../lib/db");
+  const mem = new Database(":memory:");
+  mem.pragma("foreign_keys = ON");
+  for (const m of MIGRATIONS.filter((x) => x.version <= 4)) m.up(mem);
+  mem.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)");
+  for (let v = 1; v <= 4; v++) mem.prepare("INSERT INTO schema_version (version) VALUES (?)").run(v);
+  const cid = mem.prepare("INSERT INTO customers (name, created_at) VALUES ('Alt GmbH', ?)").run(Date.now()).lastInsertRowid;
+  mem.prepare("INSERT INTO handbook_meta (customer_id, version, approved_by) VALUES (?, '3.2', 'GF Alt')").run(cid);
+  migrate(mem);
+  const row = mem.prepare("SELECT * FROM handbook_releases WHERE customer_id = ?").get(cid);
+  assert.equal(row.legacy, 1);
+  assert.equal(row.version_label, "3.2");
+  assert.equal(row.version_no, 1, "Zeile selbst bleibt unverändert");
+  assert.equal(releases.nextVersionNo(mem.prepare("SELECT version_no, version_label FROM handbook_releases WHERE customer_id = ?").all(cid)), 4);
 });
