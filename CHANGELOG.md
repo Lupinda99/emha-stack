@@ -1242,6 +1242,13 @@ Gutachten-Befunde 2026-09-26 (Review-Nachträge):
   Schränke, Geräte, Ports oder Verbindungen fremder Kunden mehr in der Anfrage), damit eine Frage
   zu einem anderen Kunden nicht auf dem gerade geöffneten landet.
 
+### Behoben
+- **convert: /api/contacts/convert ohne Ratenlimit** (Härtung Welle 2, Paket w2-klein, kleiner
+  Fund nebenbei): diese Route parst eine hochgeladene Excel-/CSV-Datei (bis 20 MB, echte
+  CPU-Arbeit) und war die einzige Konvertierungsroute ohne `uploadLimit` — vermutlich älter als
+  der A7-Audit-Umbau (Ressourcen absichern) und dabei nicht mit angefasst. Jetzt wie
+  `/api/upload` gedrosselt (30/Minute je Nutzer).
+
 ## [v2026.09] — 2026-09-24
 
 Erster Versions-Tag. Er umfasst alles bis zu diesem Tag, also auch die datierten Abschnitte

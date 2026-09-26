@@ -142,6 +142,15 @@ test("server.js: pdf-images-Sperre greift erst NACH dem Upload, billige Info-Rou
   assert.doesNotMatch(src, /pdfImagesInFlight, pdfImagesLimit, requireDiskSpace/);
 });
 
+// Härtung Welle 2 (kleiner Fund nebenbei, Paket w2-klein): /api/contacts/convert parst eine
+// hochgeladene Excel-/CSV-Datei (echte Arbeit, nicht nur ein Durchreich-Upload) und hatte als
+// einzige Konvertierungsroute in dieser Datei gar kein Ratenlimit — vermutlich, weil sie älter ist
+// als der A7-Audit-Umbau und dabei nicht mit angefasst wurde.
+test("server.js: /api/contacts/convert ist wie /api/upload vor multer gedrosselt", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "server.js"), "utf8");
+  assert.match(src, /app\.post\("\/api\/contacts\/convert", uploadLimit, uploadContacts\.single/);
+});
+
 // Review-Nachbesserung (MITTEL): eine Anfrage ohne (oder mit falschem) Content-Length darf die
 // 300-MB-Grenze nicht umgehen -- capRequestBytes muss zusätzlich im Rohstrom mitzählen.
 test("server.js: capRequestBytes zählt zusätzlich im Rohstrom mit (nicht nur Content-Length)", () => {
