@@ -151,39 +151,115 @@ test("a consumed link cannot be revealed or previewed again even though the row 
   assert.equal(reveal(db, id).ok, false);
 });
 
-test("getDb migrates a pre-existing database file that predates consumed_at/destroyed_reason", () => {
+// Exaktes Schema von origin/main (Stand vor diesem Paket): ciphertext/iv NOT NULL, kein
+// consumed_at/destroyed_reason. Genau dieses Schema erzeugt jede bislang laufende pass-Instanz.
+const LEGACY_SCHEMA_SQL = `
+  CREATE TABLE secrets (
+    id TEXT PRIMARY KEY,
+    ciphertext TEXT NOT NULL,
+    iv TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    max_reads INTEGER NOT NULL,
+    read_count INTEGER NOT NULL DEFAULT 0,
+    passphrase_hash TEXT,
+    passphrase_salt TEXT,
+    passphrase_attempts INTEGER NOT NULL DEFAULT 0,
+    revoked_at INTEGER,
+    created_by TEXT NOT NULL
+  );
+`;
+
+function withLegacyDbFile(setupRows, fn) {
   const path = require("node:path");
   const os = require("node:os");
   const fs = require("node:fs");
   const Database = require("better-sqlite3");
   const file = path.join(os.tmpdir(), `pass-migrate-test-${Date.now()}-${Math.random().toString(36).slice(2)}.db`);
   const legacy = new Database(file);
-  legacy.exec(`
-    CREATE TABLE secrets (
-      id TEXT PRIMARY KEY,
-      ciphertext TEXT NOT NULL,
-      iv TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL,
-      max_reads INTEGER NOT NULL,
-      read_count INTEGER NOT NULL DEFAULT 0,
-      passphrase_hash TEXT,
-      passphrase_salt TEXT,
-      passphrase_attempts INTEGER NOT NULL DEFAULT 0,
-      revoked_at INTEGER,
-      created_by TEXT NOT NULL
-    );
-  `);
+  legacy.exec(LEGACY_SCHEMA_SQL);
+  if (setupRows) setupRows(legacy);
   legacy.close();
   try {
-    const migrated = getDb(file);
-    const cols = migrated.prepare("PRAGMA table_info(secrets)").all().map((c) => c.name);
-    assert.ok(cols.includes("consumed_at"));
-    assert.ok(cols.includes("destroyed_reason"));
-    migrated.close();
+    return fn(file);
   } finally {
     fs.rmSync(file, { force: true });
     fs.rmSync(`${file}-wal`, { force: true });
     fs.rmSync(`${file}-shm`, { force: true });
   }
+}
+
+test("getDb rebuilt eine Alt-DB (origin/main-Schema, ciphertext/iv NOT NULL) auf nullable, ohne bestehende Zeilen zu verlieren", () => {
+  withLegacyDbFile(
+    (legacy) => {
+      legacy
+        .prepare(
+          `INSERT INTO secrets (id, ciphertext, iv, created_at, expires_at, max_reads, read_count, revoked_at, created_by)
+           VALUES ('alt-1', 'alte-verschluesselung', 'alte-iv', ?, ?, 1, 0, NULL, 'alice@emha.app')`
+        )
+        .run(Date.now(), Date.now() + 3600e3);
+    },
+    (file) => {
+      const migrated = getDb(file);
+      const cols = migrated.prepare("PRAGMA table_info(secrets)").all();
+      const byName = Object.fromEntries(cols.map((c) => [c.name, c]));
+      assert.ok(byName.consumed_at);
+      assert.ok(byName.destroyed_reason);
+      // Der eigentliche Blocker: ciphertext/iv duerfen nach dem Rebuild NICHT mehr NOT NULL sein.
+      assert.equal(byName.ciphertext.notnull, 0, "ciphertext muss nullable sein");
+      assert.equal(byName.iv.notnull, 0, "iv muss nullable sein");
+      // Die bestehende Zeile aus der Alt-DB darf beim Rebuild nicht verloren gehen.
+      const row = migrated.prepare("SELECT * FROM secrets WHERE id = ?").get("alt-1");
+      assert.ok(row, "bestehende Zeile muss den Rebuild ueberleben");
+      assert.equal(row.ciphertext, "alte-verschluesselung");
+      assert.equal(row.created_by, "alice@emha.app");
+      assert.equal(row.consumed_at, null);
+      migrated.close();
+    }
+  );
+});
+
+test("getDb ist beim Rebuild idempotent: ein zweiter Aufruf auf derselben Datei rebuildet nicht nochmal", () => {
+  withLegacyDbFile(
+    (legacy) => {
+      legacy.prepare(`INSERT INTO secrets (id, ciphertext, iv, created_at, expires_at, max_reads, created_by) VALUES ('alt-2', 'x', 'y', ?, ?, 1, 'a@b.de')`).run(Date.now(), Date.now() + 3600e3);
+    },
+    (file) => {
+      const first = getDb(file);
+      first.close();
+      const second = getDb(file); // zweiter Aufruf auf derselben, schon migrierten Datei
+      const cols = second.prepare("PRAGMA table_info(secrets)").all();
+      assert.equal(cols.find((c) => c.name === "ciphertext").notnull, 0);
+      assert.equal(second.prepare("SELECT COUNT(*) AS c FROM secrets").get().c, 1, "keine Verdopplung/Verlust durch einen zweiten Rebuild-Versuch");
+      second.close();
+    }
+  );
+});
+
+// A7-Audit-Review (BLOCKER): reveal() auf einer Alt-DB muss beim letzten Abruf tatsaechlich
+// funktionieren -- vorher scheiterte genau dieses UPDATE an der NOT-NULL-Constraint (500).
+test("reveal() setzt ciphertext/iv auf einer migrierten Alt-DB erfolgreich auf NULL (der eigentliche Blocker)", () => {
+  withLegacyDbFile(
+    (legacy) => {
+      legacy
+        .prepare(
+          `INSERT INTO secrets (id, ciphertext, iv, created_at, expires_at, max_reads, read_count, created_by)
+           VALUES ('alt-3', 'geheimer-text', 'iv-wert', ?, ?, 1, 0, 'a@b.de')`
+        )
+        .run(Date.now(), Date.now() + 3600e3);
+    },
+    (file) => {
+      const db = getDb(file);
+      const result = reveal(db, "alt-3");
+      assert.equal(result.ok, true);
+      assert.equal(result.ciphertext, "geheimer-text");
+      const row = db.prepare("SELECT * FROM secrets WHERE id = ?").get("alt-3");
+      assert.equal(row.ciphertext, null, "letzter Abruf muss das Chiffrat auf NULL setzen koennen, ohne zu werfen");
+      assert.equal(row.iv, null);
+      assert.ok(row.consumed_at > 0);
+      // Ein zweiter Abruf muss wie gewohnt scheitern (bereits konsumiert).
+      assert.equal(reveal(db, "alt-3").ok, false);
+      db.close();
+    }
+  );
 });

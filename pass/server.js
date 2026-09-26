@@ -65,10 +65,13 @@ function authUser(req) {
   return {
     name: headerUtf8(req, "X-Authentik-Name"),
     email: headerUtf8(req, "X-Authentik-Email") || headerUtf8(req, "X-Authentik-Username"),
-    // "admins" ist der globale Bypass; "pass-admins" erlaubt, das Verwalten aller Links gezielt
-    // an Techniker zu delegieren, ohne dass sie gleich globale admins werden. Ein echter
-    // Rechtekatalog (Memory: Rollen/Rechte 09-25, OFFEN) ersetzt das perspektivisch.
-    isAdmin: groups.includes("admins") || groups.includes("pass-admins"),
+    // Review-Entscheidung: eine eigene Gruppe "pass-admins" fuer delegiertes "alle Links
+    // verwalten" haette hier zwar gepasst, existiert aber in keinem Authentik-Blueprint — ohne
+    // Blueprint-Aenderung waere die Pruefung nur totes, irrefuehrendes Code, weil niemand je
+    // Mitglied werden kann. Bewusst zurueckgebaut auf den einen tatsaechlich funktionierenden
+    // Bypass: "admins". Ein echter Rechtekatalog mit eigener Delegationsgruppe bleibt ein
+    // groesseres Paket (Memory: Rollen/Rechte 09-25, OFFEN).
+    isAdmin: groups.includes("admins"),
   };
 }
 
