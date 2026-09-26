@@ -871,6 +871,21 @@ const MIGRATIONS = [
       `);
     },
   },
+  // Nahtstellen R3 (S2-Audit, Bug 1): der letzte BUCHHALTUNGS-Export (CSV/DATEV) eigens, damit ein
+  // PDF zum Nachsehen die Warnung vor einem zweiten Import nicht mehr löscht. Altbestand: was als
+  // letztes CSV/DATEV exportiert wurde, gilt als Buchhaltungsexport. Nummer 30 (26–29 bleiben frei
+  // für parallel laufende Pakete; migrate() geht über die Menge der angewendeten Versionen).
+  {
+    version: 30,
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE billing_runs ADD COLUMN accounting_exported_at INTEGER;
+        ALTER TABLE billing_runs ADD COLUMN accounting_exported_by TEXT;
+        UPDATE billing_runs SET accounting_exported_at = exported_at, accounting_exported_by = exported_by
+         WHERE last_export_format IN ('csv', 'datev') AND exported_at IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

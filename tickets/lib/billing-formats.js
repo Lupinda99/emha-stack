@@ -236,6 +236,23 @@ function fiscalStart(iso, mmdd) {
 // AUSDRÜCKLICH gesetzt, muss sie die Kontenlänge der Vorlage haben — sonst Fehler statt stillem
 // Ausweichen auf Kundennummer oder Sammeldebitor (Review 2026-09-26). Ohne Angabe wie bisher:
 // Kundennummer, wenn sie passt, sonst der Sammeldebitor.
+// Erlöskonto für den Steuerfall eines Laufs vorhanden? Vorlagen von vor R-C1 kennen in
+// revenueAccounts weder eu_reverse_charge noch drittland — renderDatev scheiterte dann erst beim
+// Export, der Lauf wäre aber schon mit dieser Vorlage festgeschrieben (Nahtstellen R3, S2-Audit
+// Bug 2). null = passt, sonst der Text für die 409 beim Festschreiben.
+const SPECIAL_HINTS = {
+  eu_reverse_charge: { word: "EU-Reverse-Charge", skr03: "8336", skr04: "4336" },
+  drittland: { word: "Drittland", skr03: "8338", skr04: "4338" },
+};
+function datevAccountProblem(c, treatment) {
+  if (!SPECIAL_ACCOUNTS.includes(treatment)) return null;
+  if (c && c.revenueAccounts && c.revenueAccounts[treatment]) return null;
+  const h = SPECIAL_HINTS[treatment];
+  return `Die DATEV-Vorlage hat kein Erlöskonto für ${h.word} — der Buchungsstapel ließe sich später nicht erzeugen. `
+    + `Bitte die Vorlage in den Einstellungen (Abrechnung → Exportvorlagen) um das Erlöskonto für ${h.word} ergänzen `
+    + `(SKR03 ${h.skr03}, SKR04 ${h.skr04}) oder ohne Vorlage festschreiben.`;
+}
+
 function datevDebtor(customer, c) {
   const billing = (customer && customer.billing) || {};
   const len = c.accountLength + 1;
@@ -343,4 +360,4 @@ function sampleSnapshot() {
   };
 }
 
-module.exports = { SPECIAL_ACCOUNTS, KINDS, CSV_COLUMNS, DEFAULT_CSV_COLUMNS, DEFAULTS, PLACEHOLDERS, normalizeConfig, positionText, document, renderFile, renderDatev, renderCsv, toCp1252, sampleSnapshot, datevDebtor };
+module.exports = { SPECIAL_ACCOUNTS, KINDS, CSV_COLUMNS, DEFAULT_CSV_COLUMNS, DEFAULTS, PLACEHOLDERS, normalizeConfig, positionText, document, renderFile, renderDatev, renderCsv, toCp1252, sampleSnapshot, datevDebtor, datevAccountProblem };
