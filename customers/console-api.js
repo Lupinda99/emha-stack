@@ -40,7 +40,8 @@ const ATTENTION_LIMIT_PER_MIN = 30;
 // Glocke (Heute-Runde 2026-09-26): jede offene Seite fragt den Zähler einmal je Minute ab, „Heute"
 // beim Öffnen des Panels. Beides läuft über den gecachten Fan-out; die Bremse fängt nur Ausreißer
 // (viele Tabs, ein Skript). Schreibende Aufrufe (gelesen, quittieren) sind billig, aber auch begrenzt.
-const BELL_LIMIT_PER_MIN = 40;
+const BELL_LIMIT_PER_MIN = 60; // Zähler (/bell), eigenes Kontingent
+const PANEL_LIMIT_PER_MIN = 60; // Panel (/today, /inbox); die Glocke lädt höchstens alle 30 s neu
 const BELL_WRITE_LIMIT_PER_MIN = 120;
 const RATE_WINDOW_MS = 60000;
 
@@ -232,6 +233,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
   // (lib/console/today.js). Der Posteingang sind persönliche Meldungen aus settings
   // (lib/console/inbox.js), gefiltert auf die Module, die der Nutzer jetzt sehen darf.
   const bellLimiter = createRateLimiter({ limit: BELL_LIMIT_PER_MIN });
+  const panelLimiter = createRateLimiter({ limit: PANEL_LIMIT_PER_MIN });
   const bellWriteLimiter = createRateLimiter({ limit: BELL_WRITE_LIMIT_PER_MIN });
   const needUser = (c, res) => {
     if (c.username) return true;
@@ -239,7 +241,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     return false;
   };
 
-  router.get("/today", limitBy(bellLimiter), safe(async (req, res) => {
+  router.get("/today", limitBy(panelLimiter), safe(async (req, res) => {
     const c = ctx(req);
     res.json(await today(db, { ...fanoutOpts(c), username: c.username }));
   }));
@@ -267,7 +269,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
     res.json(attentionState.applyStateChange(db, c.username, v.value, { tz: zoneOf(env) }));
   });
 
-  router.get("/inbox", limitBy(bellLimiter), (req, res) => {
+  router.get("/inbox", limitBy(panelLimiter), (req, res) => {
     const c = ctx(req);
     const apps = allowedSlugs(c.groups);
     const page = inbox.list(db, c.username, { apps, before: req.query.before, limit: req.query.limit });
@@ -330,5 +332,5 @@ function createInternalConsoleRouter({ db, headerUtf8, log = console } = {}) {
 module.exports = {
   createConsoleRouter, createInternalConsoleRouter, createRateLimiter,
   quickActions, maySeeCredentials, timingSafeEqual,
-  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN, BELL_LIMIT_PER_MIN,
+  QUICK_TTL_MS, SEARCH_LIMIT_PER_MIN, ATTENTION_LIMIT_PER_MIN, BELL_LIMIT_PER_MIN, PANEL_LIMIT_PER_MIN,
 };

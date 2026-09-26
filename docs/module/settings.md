@@ -64,7 +64,9 @@ Werkzeuge. Jeder Nutzer findet hier außerdem seine eigenen Benachrichtigungen.
   `inapp:<ereignis>` (ohne Präfix wie bisher = Mail). `/api/internal/notify` reicht die Empfänger
   mit In-App an (aktiv, nicht der Auslöser; keine Adresse nötig, auch ohne Konnektor) im
   Hintergrund an den Kundenstamm (`POST /api/internal/inbox`, `CUSTOMERS_INTERNAL_SECRET`); die
-  Antwort von notify bleibt unverändert, ein nicht erreichbarer Kundenstamm kostet nur den Eintrag.
+  Antwort von notify bleibt unverändert, ein nicht erreichbarer Kundenstamm kostet nur den Eintrag. Der
+  `dedupeKey` eines notify-Aufrufs gilt dort 90 Tage (Mail-Dedupe hier: 1 h) — er muss also je
+  Ereignis für genau eine Meldung stehen, sonst fehlen spätere Einträge im Posteingang.
 - Eingang (IMAP oder Microsoft 365): settings holt ungelesene Mails ab und übergibt sie an
   tickets; Mails, die dreimal scheitern, werden als „giftig" übersprungen. Gelöscht wird im
   Postfach nichts. Übersprungene Mails listet E-Mail → „Übersprungene Eingangsmails“ (Schlüssel

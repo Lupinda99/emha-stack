@@ -267,7 +267,11 @@
   padding: var(--space-3) var(--space-4) 0;
 }
 .shell-bell-head h2 { margin: 0; font-size: var(--fs-md); }
-.shell-bell-close { width: 36px; height: 36px; border-color: transparent; background: none; }
+/* 44 px wie jedes Ziel für den Finger (WCAG 2.5.8), nur ohne Rahmen. */
+.shell-bell-close { border-color: transparent; background: none; }
+/* Rahmen um Kopf, Reiter, Liste und Fuß: das Panel bleibt die Flex-Spalte, die Live-Region
+   daneben bleibt beim Neuzeichnen stehen. */
+.shell-bell-frame { display: contents; }
 .shell-bell-tabs { margin: 0; padding: 0 var(--space-4); gap: var(--space-4); flex-wrap: nowrap; }
 /* Kopf, Reiter und Fuß behalten ihre Höhe; nur die Liste scrollt (sonst drückt eine lange Liste
    auf dem Telefon die Reiter zusammen). */

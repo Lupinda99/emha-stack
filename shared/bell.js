@@ -33,6 +33,9 @@
   if (window.stackBell) return;
 
   const POLL_MS = 60000;
+  // Das Panel lädt „Heute" und den Posteingang nur neu, wenn die letzte Antwort älter ist —
+  // schnelles Öffnen und Schließen soll keine Anfragen (und keine 429) produzieren.
+  const PANEL_FRESH_MS = 30000;
   const SHORTCUT = { key: "n", label: "Alt+Umschalt+N", aria: "Alt+Shift+N" };
   const SEVERITY = {
     critical: { word: "Kritisch", glyph: "!", cls: "badge-danger" },
@@ -64,6 +67,11 @@
   let backdrop = null;
   let started = false;
   let pollTimer = null;
+  let pollingOff = false; // nach 401/403/404/503: Console gibt es hier (noch) nicht — Ruhe
+  let todayLoadedAt = 0;
+  let inboxLoadedAt = 0;
+  let panelLive = null; // Live-Region IM Dialog (aria-modal blendet alles außerhalb aus)
+  let panelBody = null;
   let lastUnread = null;
   let tab = "today"; // today | inbox
   let filter = "all"; // all | mine | customer
@@ -102,7 +110,11 @@
     }
     const res = await fetch(path, opts);
     if (res.type === "opaqueredirect" || res.status === 0) throw new Error("session");
-    if (!res.ok) throw new Error("http-" + res.status);
+    if (!res.ok) {
+      const err = new Error("http-" + res.status);
+      err.status = res.status;
+      throw err;
+    }
     return res.json();
   }
   function moduleName(slug) {
@@ -189,16 +201,28 @@
       const unread = Number(data.unread) || 0;
       bell = { unread, due: data.due && typeof data.due === "object" ? data.due : null };
       if (lastUnread !== null && unread > lastUnread) {
-        live.textContent = unread - lastUnread === 1 ? "Neue Meldung im Posteingang." : unread - lastUnread + " neue Meldungen im Posteingang.";
+        announce(unread - lastUnread === 1 ? "Neue Meldung im Posteingang." : unread - lastUnread + " neue Meldungen im Posteingang.");
       }
       lastUnread = unread;
       renderButton();
     } catch (err) {
-      /* Zähler bleibt stehen; die Glocke ist Rahmen, nicht Inhalt */
+      // Zähler bleibt stehen; die Glocke ist Rahmen, nicht Inhalt. Antwortet die Console gar
+      // nicht (404 = Route fehlt, 401/403/503 = nicht eingerichtet), wird nicht weiter gefragt —
+      // sonst stünde jede Minute ein Fehler in der Browserkonsole.
+      if (err && [401, 403, 404, 503].includes(err.status)) stopPolling();
     }
   }
+  function stopPolling() {
+    pollingOff = true;
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  function announce(text) {
+    const target = isOpen() && panelLive ? panelLive : live;
+    if (target) target.textContent = text;
+  }
   function startPolling() {
-    if (pollTimer) return;
+    if (pollTimer || pollingOff) return;
     pollTimer = setInterval(() => {
       if (document.visibilityState === "visible") refreshCount();
     }, POLL_MS);
@@ -237,6 +261,12 @@
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");
     panel.setAttribute("aria-labelledby", "shell-bell-title");
+    panelLive = node("span", "sr-only");
+    panelLive.setAttribute("role", "status");
+    panelLive.setAttribute("aria-live", "polite");
+    panelBody = node("div", "shell-bell-frame");
+    panel.appendChild(panelLive);
+    panel.appendChild(panelBody);
     document.body.appendChild(backdrop);
     document.body.appendChild(panel);
   }
@@ -249,8 +279,9 @@
     const d = window.stackDialog;
     if (d && typeof d.trap === "function") d.trap(panel, { onClose: close, returnFocusTo: button });
     focusActiveTab();
-    loadToday();
-    loadInbox();
+    const now = Date.now();
+    if (now - todayLoadedAt > PANEL_FRESH_MS) loadToday();
+    if (now - inboxLoadedAt > PANEL_FRESH_MS) loadInbox();
   }
   function close() {
     if (!isOpen()) return;
@@ -259,7 +290,6 @@
     button.setAttribute("aria-expanded", "false");
     if (window.stackDialog && typeof window.stackDialog.release === "function") window.stackDialog.release();
     else button.focus();
-    refreshCount();
   }
   function focusActiveTab() {
     const t = panel && panel.querySelector('[role="tab"][aria-selected="true"]');
@@ -272,6 +302,7 @@
     try {
       todayData = await api("/api/console/today");
       todayState = "ready";
+      todayLoadedAt = Date.now();
       if (todayData && todayData.counts) {
         bell.due = { overdue: todayData.counts.overdue, today: todayData.counts.today, soon: todayData.counts.soon, degraded: (todayData.degraded || []).length };
         renderButton();
@@ -292,6 +323,7 @@
       bell.unread = inboxData.unread;
       lastUnread = bell.unread;
       inboxState = "ready";
+      if (!more) inboxLoadedAt = Date.now();
       renderButton();
     } catch (err) {
       inboxState = inboxData.items.length ? "ready" : "error";
@@ -316,7 +348,7 @@
     if (!panel) return;
     keepFocus(() => {
       parkedOpen = new Set(Array.from(panel.querySelectorAll("details.shell-bell-parked[open]")).map((d) => d.dataset.kind));
-      panel.textContent = "";
+      panelBody.textContent = "";
       const head = node("div", "shell-bell-head");
       const title = node("h2", "", "Heute und Posteingang");
       title.id = "shell-bell-title";
@@ -328,7 +360,7 @@
       closeBtn.innerHTML = CLOSE_ICON;
       closeBtn.addEventListener("click", close);
       head.appendChild(closeBtn);
-      panel.appendChild(head);
+      panelBody.appendChild(head);
 
       const tabs = node("div", "tabs shell-bell-tabs");
       tabs.setAttribute("role", "tablist");
@@ -336,14 +368,14 @@
       const todayCount = todayData && todayData.counts ? todayData.counts.total : null;
       tabs.appendChild(tabButton("today", "Heute", todayCount));
       tabs.appendChild(tabButton("inbox", "Posteingang", inboxData.unread || bell.unread || 0, "ungelesen"));
-      panel.appendChild(tabs);
+      panelBody.appendChild(tabs);
       wireTabs(tabs);
 
       const body = node("div", "shell-bell-body");
       body.id = "shell-bell-tabpanel";
       body.setAttribute("role", "tabpanel");
       body.setAttribute("aria-labelledby", "shell-bell-tab-" + tab);
-      panel.appendChild(body);
+      panelBody.appendChild(body);
       if (tab === "today") renderToday(body);
       else renderInbox(body);
 
@@ -355,7 +387,7 @@
         foot.appendChild(a);
       }
       foot.appendChild(node("span", "muted", SHORTCUT.label + " öffnet und schließt"));
-      panel.appendChild(foot);
+      panelBody.appendChild(foot);
     });
   }
 
@@ -501,6 +533,7 @@
 
   function todayRow(item, now) {
     const li = node("li", "shell-bell-item is-" + (SEVERITY[item.severity] ? item.severity : "info"));
+    li.dataset.itemId = item.id;
     const meta = node("div", "cluster shell-bell-meta");
     meta.appendChild(severityBadge(item.severity));
     if (item.kind && KIND_WORDS[item.kind]) meta.appendChild(node("span", "badge", KIND_WORDS[item.kind]));
@@ -605,6 +638,11 @@
   }
 
   async function changeState(item, change, message) {
+    // Der Eintrag, der nach dem Quittieren/Zurückstellen den Fokus bekommt: der nächste in der
+    // Liste, sonst der vorige (Tastatur-Bedienung: Quittieren, Quittieren, Quittieren …).
+    const order = Array.from(panel.querySelectorAll("li[data-item-id]")).map((li) => li.dataset.itemId);
+    const at = order.indexOf(item.id);
+    const nextId = at >= 0 ? order[at + 1] || order[at - 1] || null : null;
     try {
       const r = await api("/api/console/attention/state", { method: "POST", body: Object.assign({ id: item.id }, change) });
       // Zurückgestellt geht vor; sonst entscheidet die eben ausgeführte Aktion. (Ob eine ältere
@@ -613,17 +651,26 @@
       item.snoozedUntil = r.snoozedUntil ? new Date(r.snoozedUntil).toISOString() : null;
       recount();
       render();
-      live.textContent = message;
-      focusAfterChange();
+      announce(message);
+      focusAfterChange(nextId);
     } catch (err) {
       const d = window.stackDialog;
       if (d && typeof d.error === "function") d.error("Das hat nicht geklappt. Bitte erneut versuchen.");
     }
   }
-  // Nach Quittieren/Zurückstellen ist die Zeile weg — der Fokus bleibt im
-  // Panel, auf dem ersten Eintrag bzw. dem Reiter.
-  function focusAfterChange() {
-    if (!panel || panel.contains(document.activeElement)) return;
+  // Nach Quittieren/Zurückstellen ist die Zeile weg — der Fokus geht auf den
+  // nächsten Eintrag (dessen „Quittieren"), sonst auf den ersten, sonst den Reiter.
+  function focusAfterChange(nextId) {
+    if (!panel) return;
+    if (nextId) {
+      const li = panel.querySelector('li[data-item-id="' + CSS.escape(nextId) + '"]');
+      const target = li && (li.querySelector('[data-focus-key^="ack-"]') || li.querySelector("a, button"));
+      if (target) {
+        target.focus();
+        return;
+      }
+    }
+    if (panel.contains(document.activeElement)) return;
     const next = panel.querySelector(".shell-bell-actions button, .shell-bell-actions a");
     if (next) next.focus();
     else focusActiveTab();
@@ -723,7 +770,7 @@
       renderButton();
       if (!silent && isOpen()) {
         render();
-        live.textContent = change.all ? "Alle Meldungen als gelesen markiert." : "Als gelesen markiert.";
+        announce(change.all ? "Alle Meldungen als gelesen markiert." : "Als gelesen markiert.");
         focusAfterChange();
       }
     } catch (err) {
@@ -741,7 +788,7 @@
     refreshCount();
     startPolling();
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") refreshCount();
+      if (document.visibilityState === "visible" && !pollingOff) refreshCount();
     });
     document.addEventListener("stack:customer", () => {
       if (isOpen() && tab === "today") render();
@@ -752,6 +799,9 @@
     if (!ev.altKey || !ev.shiftKey || ev.ctrlKey || ev.metaKey) return;
     if (String(ev.key).toLowerCase() !== SHORTCUT.key && ev.code !== "KeyN") return;
     if (!button) return;
+    // In Eingabefeldern gehört die Taste dem Feld (Sonderzeichen auf manchen Tastaturen).
+    const t = ev.target;
+    if (t && (t.isContentEditable || (t.matches && t.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])")))) return;
     if (isOpen()) {
       ev.preventDefault();
       close();

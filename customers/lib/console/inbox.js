@@ -14,6 +14,12 @@
 // Alles wird als Text gerendert, nie als HTML; Links nur http(s).
 //
 // AUFBEWAHRUNG: 90 Tage, im täglichen Lauf von schedulePurge. Die Tabelle ist Anzeige, kein Protokoll.
+//
+// VERTRAG dedupeKey: je (app, event) muss ein dedupeKey über die ganze Aufbewahrung (90 Tage)
+// eindeutig für GENAU EINE Meldung stehen. Derselbe Schlüssel innerhalb dieser Zeit ist „dieselbe
+// Meldung noch einmal" und wird je Empfänger verschluckt — ein Schlüssel wie „ticket:42" würde
+// also die zweite Zuweisung desselben Tickets unterdrücken. Einen Zeitanteil hineinnehmen
+// (tickets: `…:${now}` bzw. 10-Minuten-Fenster). Ohne dedupeKey wird nie entdoppelt.
 "use strict";
 
 const crypto = require("crypto");

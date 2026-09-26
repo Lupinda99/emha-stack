@@ -257,3 +257,12 @@ test("Migration 11 legt inbox_items und attention_state an", () => {
   assert.ok(db.prepare("SELECT 1 FROM schema_version WHERE version = 11").get());
   for (const t of ["inbox_items", "attention_state"]) assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t), t);
 });
+
+test("Bremse: /bell hat ein eigenes Kontingent — ein ausgeschöpftes Panel sperrt den Zähler nicht", async () => {
+  const H = { ...TECH, "X-Authentik-Username": "r.rate" };
+  let last = null;
+  for (let i = 0; i < 61; i++) last = await call("GET", "/api/console/inbox", { headers: H });
+  assert.equal(last.status, 429, "Panel-Kontingent (60/min) ist erschöpft");
+  const bell = await call("GET", "/api/console/bell", { headers: H });
+  assert.equal(bell.status, 200);
+});

@@ -254,7 +254,10 @@ Glocke, sobald `/api/console/nav` antwortet. Zwei Datenquellen, bewusst getrennt
   bisher an settings `/api/internal/notify`, settings löst Empfänger auf, filtert nach dem Kanal
   „In-App" (Vorgabe + eigene Wahl) und reicht die Anmeldenamen hierher. Beim Lesen gilt der
   Rechtefilter `allowedSlugs(groups)`: Meldungen aus Modulen ohne Zugriff erscheinen nicht.
-  Dedupe je Nutzer über `sha256(app|event|dedupeKey)`; Aufbewahrung 90 Tage.
+  Dedupe je Nutzer über `sha256(app|event|dedupeKey)`; Aufbewahrung 90 Tage. **Vertrag:** ein
+  `dedupeKey` muss je `app`+`event` 90 Tage lang eindeutig für genau eine Meldung stehen — ein
+  wiederverwendeter Schlüssel (etwa nur die Ticketnummer) verschluckt spätere Meldungen im
+  Posteingang. Zeitanteil in den Schlüssel (tickets tut das: Zeitstempel bzw. 10-Minuten-Fenster).
 
 **Quittieren/Zurückstellen** (`lib/console/attention-state.js`, Tabelle `attention_state`) ist ein
 Anzeigezustand je Nutzer, keine fachliche Erledigung. Quittieren merkt sich eine Signatur aus
