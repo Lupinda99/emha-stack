@@ -69,6 +69,13 @@ funktioniert wie vor der Anbindung — ohne den Dienst laufen alle bestehenden T
 - **Papierkorb** (seit 22.09.2026 unter `#/verwaltung/papierkorb`, nicht mehr unter der
   Kundenliste): Löschen deaktiviert zusätzlich zentral (Soft-Delete im Kundenstamm); dokus eigener
   Papierkorb bleibt bestehen und ist weiterhin die verlässliche Quelle für 30-Tage-Wiederherstellung.
+  Datensätze eines Kunden im Papierkorb sind auch per ID nicht erreichbar (404, `lib/trashed-customer-guard.js`,
+  eine Middleware vor allen Routen; nur Löschen/Wiederherstellen des Kunden bleiben offen). Seit 26.09.2026
+  deckt sie alle kundengebundenen ID-Routen ab, auch Tags, Beziehungen, Verbindungen, Dokumentfassungen
+  und -verknüpfungen, Vorschläge, Sync-Regeln, Enrollment-Profile, Alarme, Neustart-Anfragen sowie die
+  UUID-Routen Befehle, Dateiübertragungen und Terminal-Sitzungen. Ein Test gleicht die Liste gegen jede
+  `/api/<segment>/:id`-Route ab; eine neue Route braucht einen Eintrag in `LOOKUPS`/`UUID_LOOKUPS` oder eine
+  begründete Ausnahme in `NOT_CUSTOMER_SCOPED`.
 - **Abgleich nach einer Zusammenführung** (`#/verwaltung/abgleich`, Migration
   `019_customer_merge_reconcile.sql`): Führt der Kundenstamm zwei Kunden zusammen, hängen dokus
   Fremdschlüssel weiterhin an der ursprünglichen Zeile (kein automatisches Umbiegen bei echten

@@ -1031,4 +1031,28 @@ if (!enabled) {
     assert.equal(await deviceMerge.mergeDevicesTx(db.pool, { customerId: k1, keepId: a, dropIds: [b], actor: "tester" }), null);
     assert.equal((await db.pool.query(`SELECT 1 FROM general_devices WHERE id = $1`, [b])).rows.length, 1);
   });
+
+  // Härtung 2026-09-26: jede Abfrage der Papierkorb-Sperre (lib/trashed-customer-guard.js) läuft
+  // gegen das echte Schema — ein Tippfehler in Tabelle oder Spalte wäre sonst erst live ein 500.
+  test("Papierkorb-Sperre: alle LOOKUPS laufen gegen das Schema, Unterressource eines Papierkorb-Kunden → 404", async () => {
+    const { LOOKUPS, UUID_LOOKUPS, trashedCustomerGuard } = require("./lib/trashed-customer-guard");
+    const probes = [
+      ...Object.entries(LOOKUPS).map(([s, sql]) => [s, sql, 1]),
+      ...Object.entries(UUID_LOOKUPS).map(([s, sql]) => [s, sql, "0b4f6c1e-8d2a-4c3b-9e7f-1a2b3c4d5e6f"]),
+    ];
+    for (const [segment, sql, id] of probes) {
+      await db.pool.query(`SELECT c.deleted_at IS NOT NULL AS trashed FROM customers c WHERE c.id = (${sql})`, [id]).catch((err) => {
+        throw new Error(`LOOKUPS.${segment}: ${err.message}`);
+      });
+    }
+    const kunde = await customer("Kunde Sperre");
+    const { rows } = await db.pool.query(`INSERT INTO tags (customer_id, name) VALUES ($1, 'sperre') RETURNING id`, [kunde]);
+    const call = () => new Promise((resolve) => {
+      const res = { status(code) { return { json: () => resolve(code) }; } };
+      trashedCustomerGuard(() => db.pool)({ method: "DELETE", path: `/api/tags/${rows[0].id}` }, res, (err) => resolve(err || "next"));
+    });
+    assert.equal(await call(), "next");
+    await softDeleteCustomer(kunde);
+    assert.equal(await call(), 404);
+  });
 }
