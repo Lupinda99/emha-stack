@@ -50,6 +50,15 @@ test("Gruppe → Nutzer: inaktive und adresslose werden übersprungen, Auslöser
   assert.match(nm.sent[0].text, /settings\.example\.test\/#\/konto/);
 });
 
+test("Auslöser als E-Mail (doku meldet X-Authentik-Email) wird ebenfalls übersprungen", async () => {
+  nm.sent.length = 0;
+  const r = await call("POST", "/api/internal/notify", { headers: H.INTERNAL, body: payload({ actor: "Anna@Example.test", recipients: { groups: ["tool-tickets"] } }) });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const reasons = Object.fromEntries(r.data.skipped.map((s) => [s.username, s.reason]));
+  assert.equal(reasons.anna, "selbst-ausgeloest");
+  assert.deepEqual(nm.sent[0].to, ["ben@example.test"]);
+});
+
 test("Anhang (z. B. doku's RMM-Monatsbericht-PDF) kommt beim Empfänger an", async () => {
   nm.sent.length = 0;
   const pdf = Buffer.from("%PDF-1.4 fake report").toString("base64");
