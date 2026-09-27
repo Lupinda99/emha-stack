@@ -624,21 +624,26 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
       if (v.error) return res.status(500).json({ error: v.error });
       libVersions.set(id, v.versionId);
     }
+    // Erst alles prüfen, dann Antrag und Checks anlegen — sonst bliebe bei einer fehlerhaften
+    // Vorlage ein Antrag ohne Checks zurück (samt Meldung).
+    const todo = [];
+    for (const t of tpl.checks) {
+      if (existing.has(t.key)) continue;
+      const params = t.library ? { ...t.params, versionId: libVersions.get(t.library) } : t.params;
+      const err = checks.validateCheck({ ...t, params, customer_id: customerId, scope_role: tpl.scope_role, enabled: true });
+      if (err) return res.status(500).json({ error: `Vorlage fehlerhaft (${t.name}): ${err}` });
+      todo.push({ t, params });
+    }
     // Bedenkzeit: Prüfskripte der Vorlage, die bei einem Kunden mit Bedenkzeit noch nie erfolgreich
     // liefen → EIN Antrag für alle neu angelegten Checks dieser Vorlage (rmm_checks.hold_id).
     let templateHold = null;
-    const risk = await checkRisk(customerId, [...libVersions.values()]);
+    const risk = todo.some(({ t }) => t.library) ? await checkRisk(customerId, [...libVersions.values()]) : null;
     if (risk) {
       ({ hold: templateHold } = await rmmHold.createHold(pool, {
         kind: "check", customerId, riskClass: "check", requestedBy: currentUser(req), summary: `Check-Vorlage „${tpl.label}"`,
       }, { logAudit }));
     }
-    for (const t of tpl.checks) {
-      if (existing.has(t.key)) continue;
-      const params = t.library ? { ...t.params, versionId: libVersions.get(t.library) } : t.params;
-      const c = { ...t, params, customer_id: customerId, scope_role: tpl.scope_role, enabled: true };
-      const err = checks.validateCheck(c);
-      if (err) return res.status(500).json({ error: `Vorlage fehlerhaft (${t.name}): ${err}` });
+    for (const { t, params } of todo) {
       await pool.query(
         `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket, ignore_maintenance, hold_id)
          VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $11, $12)`,

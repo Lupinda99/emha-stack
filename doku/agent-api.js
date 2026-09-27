@@ -448,7 +448,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     if (hit && hit.at > Date.now() - 60000) return hit.value;
     const { rows } = await pool.query(
       `SELECT type, params FROM rmm_checks
-        WHERE enabled AND type IN ('service_running', 'process_running') AND (customer_id IS NULL OR customer_id = $1)`,
+        WHERE enabled AND hold_id IS NULL AND type IN ('service_running', 'process_running') AND (customer_id IS NULL OR customer_id = $1)`,
       [customerId]);
     const services = [...new Set(rows.filter((r) => r.type === "service_running").map((r) => String(r.params?.service || "")).filter(Boolean))].slice(0, 50);
     const processes = [...new Set(rows.filter((r) => r.type === "process_running").map((r) => String(r.params?.process || "")).filter(Boolean))].slice(0, 50);
