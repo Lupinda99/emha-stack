@@ -248,7 +248,7 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 /* Eigene Zeile am Ende der Quellen -- eine Einschätzung, keine weitere klickbare Quelle. */
 .ai-confidence { font-size: var(--fs-2xs); flex-basis: 100%; }
 
-.results { display: flex; flex-direction: column; gap: var(--space-2); }
+.results { display: flex; flex-direction: column; gap: var(--space-1); }
 .result-item {
   display: block;
   width: 100%;
@@ -260,25 +260,25 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 0.9rem 1.1rem;
+  padding: var(--space-2) var(--space-3);
   cursor: pointer;
   transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
 }
 .result-item:hover { border-color: var(--accent-solid); background: var(--accent-wash); }
 .result-item .title { font-weight: var(--fw-semibold); }
 .result-item .meta { color: var(--muted); font-size: var(--fs-xs); margin-top: 2px; }
-/* Kundenbadge/Tags/Prüfung-fällig-Abzeichen in einer Zeile, umbrechend -- .badge kommt aus
-   shared/tokens.css (badge-warn = Warnfarbe, nie nur über Farbe: Text + Warndreieck-Icon). */
-.result-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-top: var(--space-1); }
-.result-badges:empty { display: none; }
-.result-feedback { display: flex; align-items: center; gap: 0.3rem; font-size: var(--fs-xs); margin-top: var(--space-1); }
-.result-feedback svg { flex-shrink: 0; }
+/* Kompakte Trefferzeile (Design-Runde 2): Titel, Kategorie und Abzeichen in einer Zeile,
+   Datum/Autor rechts; der Auszug darunter höchstens einzeilig. */
+.result-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.result-cat { color: var(--muted); font-size: var(--fs-sm); }
+.result-line .result-meta { margin: 0 0 0 auto; }
+.result-item .snippet { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Ladeandeutung statt reinem "Suche läuft..."-Text (Auftrag 2026-09-22). Rein dekorativ -- die
    eigentliche Ansage für Screenreader ist der sr-only-Text daneben (siehe renderResultsSkeleton in
    app.js), nicht das Pulsieren selbst. */
 .skeleton-row {
-  height: 4.4rem;
+  height: 3.2rem;
   pointer-events: none;
   background: linear-gradient(90deg, var(--card) 25%, var(--border) 37%, var(--card) 63%);
   background-size: 400% 100%;
