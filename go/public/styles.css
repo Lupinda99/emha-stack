@@ -4,7 +4,6 @@
    Siehe https://auth.emha.app/shared/design.html */
 
 :root {
-  --page-max: var(--w-page);
   /* Alias-Ebene für Farben, die bewusst NICHT mit dem Theme wechseln (QR-Code-Hintergrund, weiße
      Vorschau-Fläche, Overlay-Abdunklung, Schrift auf farbigen Badges) — benannt statt an vier
      Stellen als Hex/rgba wiederholt. */

@@ -3,8 +3,6 @@
    .muted und .field-error kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-tool); }
-
 /* Die Reiterleiste steht hier in der Pillen-Bauform (.tabs.is-pills im Markup):
    zwölf Diagnosearten in vier Fachgruppen stehen in mehreren Zeilen, und ein
    Unterstrich wäre dort sinnlos — die Linie läge nur unter der letzten Zeile.

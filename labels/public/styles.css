@@ -3,8 +3,6 @@
    Schaltflächen kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-tool); }
-
 /* --- Eine Etikettenzeile -------------------------------------------------- */
 .label-row {
   display: flex;

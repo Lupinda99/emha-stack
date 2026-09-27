@@ -539,7 +539,9 @@
       '<div class="shell-customer-slot"></div>' +
       // Platz für die Glocke (shared/bell.js baut den Knopf hinein, sobald die API antwortet).
       '<div class="shell-bell-slot"></div>' +
-      '<button type="button" class="shell-search" aria-label="Suchen (Strg + K)">' +
+      // title: unter 1600px steht die Suche nur als Zeichen (app-shell.css) — der Tooltip
+      // verrät dann Namen und Kürzel, die sonst auf dem Knopf stehen.
+      '<button type="button" class="shell-search" aria-label="Suchen (Strg + K)" title="Suchen (Strg + K)">' +
       icon("search", 18) + '<span class="shell-search-label">Suche</span><kbd>Ctrl K</kbd></button>' +
       '<button type="button" class="icon-btn shell-burger" aria-label="Menü" aria-expanded="false">' +
       icon("burger", 20) + "</button>" +
@@ -892,6 +894,9 @@
     }
     // Die Wörter bleiben immer stehen (Nutzerwunsch 2026-09-23). Passt die Reihe nicht neben
     // Kundenchip, Suche und Konto, wandert sie in eine zweite Zeile der Kopfleiste.
+    // Seit 2026-09-28 nur noch das Netz: die Stufen (<1280 zwei Zeilen, ab 1280 eine) legt
+    // app-shell.css fest, und der Platzplan dort geht ab 1280px in jeder App auf. Greift
+    // diese Messung ab 1280px doch, ist der Platzplan verletzt (Zoom, neuer Knopf) — nachmessen.
     // Gemessen wird in der einzeiligen Lage, an der Reihe selbst und an der Nav: beide melden
     // den Überlauf, je nach App an der einen oder der anderen Stelle (der überstehende Teil
     // liegt UNTER dem, was rechts folgt, statt über den Rand der Leiste hinaus).

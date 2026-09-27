@@ -1,6 +1,7 @@
 /* Öffentliche Statusseite (/t/:token) — kein Kontomenü, kein Assistent, kein Weg in den Stack:
    der Besucher hat kein Konto. Alles Übrige kommt aus shared/tokens.css. */
-:root { --page-max: var(--w-form); }
+/* Öffentliche Einzelseite: bewusst schmaler als --w-narrow (720px), eine Spalte Formular. */
+:root { --page-max: 560px; }
 
 /* Honeypot: für Menschen unsichtbar und nicht per Tab erreichbar, für Formular-Bots ein ganz
    normales Feld. Nicht display:none — manche Bots überspringen versteckte Felder gezielt. */

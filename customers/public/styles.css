@@ -2,8 +2,6 @@
    .data-table, .dialog-card, .chip, .card, .empty-state, .facts, .timeline usw. kommen aus
    shared/tokens.css (siehe shared/design.html). Farben nur über Tokens, nie als Hex-Wert. */
 
-:root { --page-max: var(--w-page); }
-
 #view { margin-top: var(--space-5); }
 
 /* Sprungmarke zum Hauptinhalt (Vertrag 2.5). Bewusst mit :where() und damit ohne Gewicht:

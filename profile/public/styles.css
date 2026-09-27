@@ -3,8 +3,6 @@
    .callout, .data-table, .check/.switch-line und die Schaltflächen kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-form); }
-
 /* Abstand zwischen den Karten von „Mein Konto". */
 main > .card + .card { margin-top: var(--space-5); }
 

@@ -2,8 +2,6 @@
    Seitenrahmen, Überschriften, .badge/.data-table/.dialog-card/.chip/.empty-state usw.
    kommen aus shared/tokens.css. Siehe /shared/design.html */
 
-:root { --page-max: var(--w-page); }
-
 #view { margin-top: var(--space-5); }
 
 /* --- Übersicht: Kacheln mit Wort + Zahl ------------------------------------------------------ */

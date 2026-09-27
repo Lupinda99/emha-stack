@@ -7,8 +7,6 @@
    Original, aus dem die gemeinsame Regel entstanden ist — hier stand sie also
    doppelt. */
 
-:root { --page-max: var(--w-tool); }
-
 .eleven-hint { margin: 0 0 var(--space-3); }
 
 /* Aufklappbare Hinweise. Zusammengeklappt, weil sie beim zweiten Mal stören —

@@ -2,8 +2,6 @@
    Seitenrahmen, Karte, Felder, Schaltflächen, .muted und .field-error kommen
    aus shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-tool); }
-
 .text-link { color: var(--accent); cursor: pointer; text-decoration: underline; }
 .label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
 .hidden { display: none !important; }

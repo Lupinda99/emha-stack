@@ -2,8 +2,6 @@
    Seitenrahmen, Karte, Schaltflächen, Felder, Fehlertext und .muted kommen aus
    shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-tool); }
-
 /* Ablagefläche für Dateien. Der gestrichelte Rand ist hier Aussage und nicht
    Verzierung: er sagt "hier ist noch nichts, leg etwas hinein" — dieselbe
    Sprache wie .empty-state. */

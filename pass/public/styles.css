@@ -2,8 +2,6 @@
    Seitenrahmen, Karte, Reiter, Felder, .btn-icon, .muted, .chip, .dialog-card und Schaltflächen
    kommen aus shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-tool); }
-
 #pass-options label:not(.checkbox-row label),
 #pass-panel label:not(.checkbox-row label) {
   display: block;

@@ -683,9 +683,10 @@ async function render() {
   }
 
   syncTabAttrs();
-  // Arbeitsansichten (Liste, Board, Akte) nutzen die volle Breite großer Bildschirme — dort will
-  // man alles auf einen Blick; Formularseiten bleiben schmal.
-  document.documentElement.classList.toggle("is-wide", tab === "tickets" || tab === "board" || tab === "planung");
+  // Alle Reiter haben dieselbe Breite (<main class="page-full">, 1760px — die Ticketliste braucht mit
+  // allen Spalten rund 1450px). Bis 2026-09-28 schalteten nur Liste, Board, Planung und Akte hier
+  // auf 1760px um, Übersicht und die übrigen Seiten blieben bei 1280px — H1 und „Ticket anlegen"
+  // sprangen beim Reiterwechsel zur Seite (Design-Runde 2026-09-28).
   // In der Ticketakte führt die Brotkrume „Tickets / T-…" zurück; die Reiter darunter standen dort
   // nur verloren zwischen Titel und Inhalt.
   const tablist = document.querySelector('.tabs[role="tablist"]');

@@ -12,9 +12,6 @@
    ========================================================================= */
 
 :root {
-  /* Arbeitsbreite wie customers/tickets; eine Schrankansicht passt hinein. */
-  --page-max: var(--w-page);
-
   /* Gerätetypen als eigene Kennfarben — eine fachliche Einteilung, bewusst
      getrennt vom Produktakzent. Sie erscheinen nur als schmaler Streifen oder
      Punkt, nie als Schrift auf farbigem Grund, brauchen also keine

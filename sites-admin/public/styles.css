@@ -2,7 +2,7 @@
    .btn/.btn-icon/.badge/.table/.dialog-card kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
-main { max-width: var(--w-page); margin: 0 auto; padding: var(--space-5) var(--space-4); }
+main { padding: var(--space-5) var(--space-4); }
 
 .lede { margin-bottom: var(--space-6); }
 .lede h1 { font-size: var(--fs-xl); margin: 0 0 var(--space-1); }

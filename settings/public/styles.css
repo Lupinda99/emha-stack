@@ -2,8 +2,6 @@
    .field, .callout, .fold, .facts, .toast usw. kommen aus shared/tokens.css (shared/design.html).
    Farben nur über Tokens, nie als Hex-Wert — so stimmen hell und dunkel ohne eigenen Block. */
 
-:root { --page-max: var(--w-page); }
-
 #view { margin-top: var(--space-5); }
 #view:focus { outline: none; }
 #view .stack-lg { display: flex; flex-direction: column; gap: var(--space-5); }

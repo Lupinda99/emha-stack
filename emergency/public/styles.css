@@ -2,8 +2,6 @@
    Seitenrahmen, Überschriften, .badge/.data-table/.dialog-card/.empty-state usw.
    kommen aus shared/tokens.css (Katalog: /shared/design.html). */
 
-:root { --page-max: var(--w-page); }
-
 #view { margin-top: var(--space-5); }
 /* Re-Audit R3 E-R1: Hinweis „übernommen, nicht geprüft“ (zentrale .callout, nur Abstand). */
 .legacy-release-note { margin: 0 0 var(--space-3); }

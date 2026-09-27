@@ -8,19 +8,34 @@
    ihre Höhe, ihr Rand und das Umbruchverhalten auf schmalen Schirmen kommen
    weiter aus shared/tokens.css. Diese Datei beschreibt nur, was neu dazukommt.
 
-   Drei Breiten, und der Grund dafür:
+   Feste Breitenstufen, in JEDER App gleich (Design-Runde 2026-09-28). Vorher
+   entschied eine Messung je Seite, ob die Bereiche in eine zweite Zeile
+   rutschen: mit Kundenchip (go, lookup, alle Kernbereiche) war die Leiste bei
+   1440px 93px hoch, ohne (pass, share, profile) 64px — der Inhalt sprang beim
+   Wechsel zwischen Apps um 29px.
 
-     < 640px   Das Telefon. Sieben Bereiche passen nicht nebeneinander, und
-               nebeneinander gequetscht trifft man sie ohnehin nicht. Also:
-               Hamburger → Sheet von unten. Der Kundenchip bleibt sichtbar
-               (eigene Zeile unter der Leiste), weil er sagt, WORAN man gerade
-               arbeitet — das darf ein Menü nicht verstecken.
+     < 640px     Das Telefon. Sieben Bereiche passen nicht nebeneinander, und
+                 nebeneinander gequetscht trifft man sie ohnehin nicht. Also:
+                 Hamburger → Sheet von unten. Der Kundenchip bleibt sichtbar
+                 (eigene Zeile unter der Leiste), weil er sagt, WORAN man
+                 gerade arbeitet — das darf ein Menü nicht verstecken.
 
-     640–880   Die Bereiche stehen ausgeschrieben in einer zweiten Zeile der
-               Kopfleiste (nie nur als Zeichen, Nutzerwunsch 2026-09-23).
+     641–1279    Zwei Zeilen, immer: die Bereiche stehen ausgeschrieben in der
+                 zweiten Zeile der Kopfleiste (nie nur als Zeichen,
+                 Nutzerwunsch 2026-09-23). Suche nur als Zeichen.
 
-     ≥ 880     Alles mit Wort, dazu "Suche" und die Tastenangabe; wird die
-               Zeile zu eng, wandert die Reihe ebenfalls in die zweite Zeile.
+     1280–1599   Eine Zeile, 64px. Bereiche als Wort ohne Zeichen davor, Suche
+                 als Zeichen, Kundenchip höchstens 9rem (Name mit „…").
+
+     ≥ 1600      Eine Zeile, dazu "Suche" mit Tastenangabe.
+
+   Platzplan für 1280px (gemessen 2026-09-28, längster App-Name + Glocke +
+   „Kunde wählen" bzw. 9rem-Chip): 2×26 Rand + Marke ≤185 + Bereiche ≈640 +
+   Werkzeuge ≈250 + Konto 100 + Abstände ≈ 1240. Wer hier etwas Breites
+   hinzufügt (ein neuer Bereich, ein Knopf in der Konto-nav), muss bei 1280px
+   nachmessen. fitNav in app-shell.js bleibt das Netz: passt es trotzdem nicht
+   (Browser-Zoom, Riesenschrift), rückt die Reihe in die zweite Zeile, statt
+   überzulaufen.
 
    Alle Farben über die Alias-Namen aus tokens.css — dadurch stimmt jedes
    Element in hell und dunkel, ohne dass hier ein einziger Dark-Block steht.
@@ -33,7 +48,7 @@
 .shell-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -49,15 +64,15 @@
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: var(--space-1);
+  gap: 0;
   min-width: 0;
 }
 /* Die Bereiche bleiben immer ausgeschrieben (Nutzerwunsch 2026-09-23: „die
    Liste oben mit den Tools soll sich nicht einklappen"). Früher wichen die
    Wörter bei Platzmangel Zeichen. Jetzt rutscht die ganze Reihe in eine eigene
    zweite Zeile der Kopfleiste — gesetzt von app-shell.js (fitNav), sobald die
-   Reihe neben Kundenchip, Suche und Konto nicht mehr passt, und unter 880px
-   immer. Reicht selbst die volle Breite nicht, schiebt sich die Reihe
+   Reihe neben Kundenchip, Suche und Konto nicht mehr passt, und unter 1280px
+   immer (Media-Block „Tablet" unten). Reicht selbst die volle Breite nicht, schiebt sich die Reihe
    waagerecht (ohne sichtbare Rollleiste); die Seite scrollt nie zur Seite. */
 .app-header.nav-below { flex-wrap: wrap; row-gap: 0; }
 /* Die Leiste löst sich auf, damit die Reihe die volle Breite der Kopfleiste
@@ -86,8 +101,17 @@
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: var(--space-1);
+  /* Kein Abstand zwischen den Links: das Polster (6px je Seite) trennt die Wörter
+     schon, und jeder Pixel hier fehlt bei 1280px im Platzplan oben. */
+  gap: 0;
   min-width: 0;
+}
+/* Oberhalb des Telefons stehen die Bereiche als Wort ohne Zeichen davor (Design-
+   Runde 2026-09-28): acht Zeichen mit Abstand sind rund 190px — genau der Platz,
+   der bei 1280px zur einen Zeile fehlte. Die Wörter bleiben (Nutzerwunsch
+   2026-09-23), die Zeichen stehen weiter im Werkzeugmenü und im Sheet. */
+@media (min-width: 641px) {
+  .app-header .shell-link > svg { display: none; }
 }
 
 /* flex-shrink: 0 — ein Bereichsname darf nicht gequetscht werden. Ohne diese
@@ -501,10 +525,12 @@
   flex-wrap: wrap;
 }
 
-/* --- Tablet ----------------------------------------------------------------
-   Unter 880px steht die Reihe immer in der zweiten Zeile, ohne dass gemessen
-   werden muss — das Netz unter fitNav, falls eine Messung zu spät kommt. */
-@media (min-width: 641px) and (max-width: 880px) {
+/* --- Tablet und kleiner Laptop -----------------------------------------------
+   Unter 1280px steht die Reihe immer in der zweiten Zeile, ohne dass gemessen
+   wird — in jeder App gleich, ob mit Kundenchip oder ohne. Vorher entschied
+   fitNav das je Seite, und dieselbe Breite ergab je nach App eine oder zwei
+   Zeilen (siehe Kopfkommentar). */
+@media (min-width: 641px) and (max-width: 1279px) {
   .app-header { flex-wrap: wrap; row-gap: 0; }
   .app-header .shell-bar { display: contents; }
   .app-header .shell-tools { margin-left: auto; }
@@ -516,10 +542,18 @@
   }
   .app-header .shell-links { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 }
-@media (max-width: 880px) {
+/* Suche als Zeichen unter 1600px; Name und Kürzel stehen in aria-label und title. */
+@media (max-width: 1599px) {
   .shell-search-label,
   .shell-search kbd { display: none; }
   .shell-search { padding: 0 12px; min-width: 44px; justify-content: center; }
+}
+/* Der Chip ist das einzige Stück der Leiste, dessen Breite von Daten abhängt (Kundenname).
+   9rem ist die Obergrenze, mit der die einzeilige Leiste bei 1280px noch aufgeht. */
+@media (min-width: 881px) and (max-width: 1599px) {
+  .shell-customer-btn { max-width: 9rem; }
+}
+@media (max-width: 880px) {
   .shell-customer-btn { max-width: 12rem; }
   /* Der Name weicht nur, wenn die Nummer ihn ersetzen kann — sonst stünde auf
      dem Tablet ein leerer Chip. */

@@ -182,22 +182,25 @@
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
 
   /* --- Seitenbreite --------------------------------------------------------
-     Jede App setzt --page-max einmal auf :root und schreibt nie wieder eine
-     eigene main-Regel. Drei Werte decken alles ab:
+     Zwei Breiten (plus eine Ausnahme), gewählt über eine Klasse am <main> (Abschnitt 3 „Aufbau"),
+     nie über eine app-eigene main- oder --page-max-Regel (Design-Runde
+     2026-09-28; vorher drei Werte 560/640/1280, je App auf :root gesetzt, und
+     tickets schaltete zwischen 1280 und 1760 um — H1 und Knöpfe sprangen):
 
-       --w-form  560px   ein einzelnes schmales Formular (profile)
-       --w-tool  640px   ein Werkzeug auf einer Karte (convert, lookup, pass,
-                         share, speak, labels)
-       --w-page 1280px   Arbeitsbereich mit Listen und Tabellen (customers,
-                         tickets, know, go, status, runbooks, emergency,
-                         settings) — seit 2026-09-23 eine Breite für alle,
-                         vorher 960px, zu schmal für die Tabellen
+       --w-narrow  720px  <main class="page-narrow">  Einzelwerkzeug auf einer
+                          Karte (pass, share, convert, lookup, speak, labels,
+                          profile)
+       --w-page   1280px  <main class="page-wide">    Arbeitsbereich mit Listen
+                          und Tabellen (alle übrigen, auch go und sites)
 
-     doku setzt einen eigenen, breiteren Wert: eine Schrankansicht ist so
-     breit, wie der Schrank ist. */
-  --w-form: 560px;
-  --w-tool: 640px;
+     Dazu eine Ausnahme für Apps, deren Hauptansicht eine breite Tabelle oder
+     ein Board ist (bisher nur tickets: elf Spalten brauchen rund 1450px):
+
+       --w-full   1760px  <main class="page-full">    für ALLE Reiter der App,
+                          damit H1 und Knöpfe beim Reiterwechsel stehen bleiben */
+  --w-narrow: 720px;
   --w-page: 1280px;
+  --w-full: 1760px;
   --page-max: var(--w-page);
 
   /* Höhe der Kopfleiste. Steht als Token da, weil sich etwas darunter daran
@@ -518,14 +521,19 @@ a { color: var(--accent-solid); text-underline-offset: 2px; }
    3  AUFBAU
    ========================================================================= */
 
-/* Der Seitenrahmen. Eine Regel für alle — jede App sagt nur noch, wie breit sie
-   ist, indem sie --page-max auf :root setzt. */
+/* Der Seitenrahmen. Eine Regel für alle — jede App sagt nur noch, welche der
+   zwei Breiten sie hat: <main class="page-narrow"> oder <main class="page-wide">.
+   Ohne Klasse gilt die breite Fassung. Die Klasse setzt die Variable (nicht
+   max-width direkt), damit ein Druckblock o. Ä. weiter nur max-width braucht. */
 main {
   width: 100%;
   max-width: var(--page-max);
   margin-inline: auto;
   padding: var(--space-7) var(--space-4) var(--space-8);
 }
+main.page-narrow { --page-max: var(--w-narrow); }
+main.page-wide { --page-max: var(--w-page); }
+main.page-full { --page-max: var(--w-full); }
 
 @media (max-width: 640px) {
   main { padding-top: var(--space-5); }
@@ -592,9 +600,20 @@ main {
   letter-spacing: -.04em;
 }
 .view-header p { max-width: 60ch; margin: var(--space-2) 0 0; color: var(--muted); }
-.view-header :where(.actions, .toolbar) { margin-left: auto; }
+/* Aktionen-Slot: der Platz rechts im Kopf, an dem die Primäraktion der Ansicht steht
+   („<Objekt> anlegen", SVG-Plus, .btn-primary) — daneben höchstens eine Sekundäraktion
+   und das Mehr-Menü. `.view-header-actions` ist der Name für neuen Code; `.view-actions`
+   (tickets, settings), `.actions` und `.toolbar` sind ältere Namen derselben Stelle und
+   bekommen dasselbe Verhalten, damit keine App ihn selbst gestalten muss. */
+.view-header :where(.view-header-actions, .view-actions, .actions, .toolbar) { margin-left: auto; }
+.view-header :where(.view-header-actions, .view-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
 /* Der Textblock (H1 + Einleitung) darf schrumpfen: sonst nimmt die 60ch-Einleitung die ganze Zeile
-   und der Aktionsknopf rutscht auf schmalen Werkzeug-Seiten (--w-tool) unter den Text. */
+   und der Aktionsknopf rutscht auf schmalen Werkzeug-Seiten (--w-narrow) unter den Text. */
 .view-header > :where(:first-child:not(:only-child)) { flex: 1 1 18rem; min-width: 0; }
 /* Direkt über Reitern nur EINE Linie (die der Reiterleiste), nicht zwei. */
 .view-header:has(+ .tabs) { border-bottom: 0; padding-bottom: 0; }
@@ -602,7 +621,7 @@ main {
   .view-header { align-items: flex-start; flex-direction: column; }
   /* In der Spalte wäre die 18rem-Basis von oben eine Höhe: großes Loch zwischen Text und Knopf. */
   .view-header > :where(:first-child:not(:only-child)) { flex-basis: auto; }
-  .view-header :where(.actions, .toolbar) { margin-left: 0; }
+  .view-header :where(.view-header-actions, .view-actions, .actions, .toolbar) { margin-left: 0; }
   /* Re-Audit R4: tief verschachtelte Pfade (doku-RMM-Unterseiten, bis zu vier Ebenen mit " / "
      dazwischen) sprengten auf dem Handy die Breite. Statt jede Ebene einzeln zu verstecken (die
      Trennzeichen sind reiner Text, kein CSS trifft sie einzeln), kürzt eine einzeilige Ellipse den
@@ -1480,6 +1499,10 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
   background: var(--table-head-bg);
   text-transform: uppercase;
   letter-spacing: .03em;
+  /* Mittig statt oben: ein sortierbarer Kopf trägt einen 24px hohen .th-sort-Knopf, ein
+     einfacher nur seine Textzeile — oben ausgerichtet stand die Beschriftung der sortierbaren
+     Spalten rund 4px tiefer als die der übrigen (customers-Liste, Design-Runde 2026-09-28). */
+  vertical-align: middle;
 }
 /* Trägt die erste Spalte den Namen der Zeile, gehört dort ein
    <th scope="row"> hin — damit eine Vorlesehilfe jede Zelle der Zeile diesem
@@ -1541,7 +1564,14 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 
 /* Waagerecht scrollbar auf schmalen Schirmen — die einzige Ausnahme von
    "nichts scrollt waagerecht", und genau dafür gedacht. */
-.table-wrap { overflow-x: auto; }
+.table-wrap {
+  overflow-x: auto;
+  /* Bezugsrahmen für absolut gesetzte Nachfahren ohne eigenen (.sr-only-Beschriftungen in
+     Zellen): ohne ihn bemaßen sie sich an einem Vorfahren AUSSERHALB des Scrollbereichs, wurden
+     nicht mitgeschnitten und schoben die ganze Seite waagerecht (tickets-Liste bei 1280px:
+     140px Überlauf, Design-Runde 2026-09-28). */
+  position: relative;
+}
 
 /* --- Faktenliste -----------------------------------------------------------
    Bezeichnung links, Wert rechts, feine Trennlinien. Bewusst kein Raster aus
@@ -1836,7 +1866,10 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   width: 100%;
   align-self: stretch;
   min-height: var(--header-h);
-  padding: 0 clamp(var(--space-4), 4vw, var(--space-7));
+  /* 2vw statt 4vw, höchstens 32px statt 48px: die 32px, die das bei 1280px spart, gehören
+     zum Platzplan, der die Kopfleiste ab 1280px in jeder App einzeilig hält
+     (shared/app-shell.css, Abschnitt „Rahmen in der Kopfzeile"). */
+  padding: 0 clamp(var(--space-4), 2vw, var(--space-6));
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }

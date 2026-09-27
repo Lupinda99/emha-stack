@@ -2,8 +2,6 @@
    Seitenrahmen, Überschriften, .dot, .badge/.data-table/.dialog-card/.chip usw.
    kommen aus shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
 
-:root { --page-max: var(--w-page); }
-
 /* Ein echtes <ul>, damit ein Screenreader "N Einträge" ansagt — die
    Listenpunkte werden nur optisch entfernt. Weiterhin für die Stack-Dienste-
    Kacheln in der Übersicht genutzt; alles andere (Monitore, Heartbeats, ...)

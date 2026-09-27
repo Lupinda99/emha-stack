@@ -2,10 +2,6 @@
    .dialog-card, .chip, .card, .empty-state usw. kommen aus shared/tokens.css (siehe
    shared/design.html). */
 
-:root { --page-max: var(--w-page); }
-/* Liste, Board und Akte: volle Breite großer Bildschirme (app.js setzt .is-wide). */
-:root.is-wide { --page-max: 1760px; }
-
 #view { margin-top: var(--space-5); }
 
 /* Kennzahlen-Kacheln der Übersicht: Wort + Zahl, Streifen links wie beim .callout. Der Zustand
