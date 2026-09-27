@@ -532,3 +532,15 @@ test("Eingang: durch Umgebung belegt (TICKETS_IMAP_*) → 503 mit Retry-After, G
     delete process.env.TICKETS_IMAP_PASS;
   }
 });
+
+test("SLA gerissen ohne Zuständigen: an admins UND tool-tickets", async () => {
+  const created = (await call("POST", "/api/tickets", { body: { customerId, title: "Niemand zuständig", priority: "kritisch" } })).data;
+  const id = created.id;
+  const t0 = getDb().prepare("SELECT created_at FROM tickets WHERE id = ?").get(id).created_at;
+  calls.length = 0;
+  await app.runMinuteJob(t0 + 90 * 60 * 1000);
+  await app.settleFollowUps();
+  const breach = notifies().filter((x) => x.event === "tickets.sla_breached" && x.dedupeKey.startsWith(`tickets.sla_breached:${id}:reaktion:`));
+  assert.equal(breach.length, 1);
+  assert.deepEqual(breach[0].recipients, { groups: ["admins", "tool-tickets"] });
+});

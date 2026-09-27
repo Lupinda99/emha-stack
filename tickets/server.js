@@ -1809,7 +1809,9 @@ function createApp(options = {}) {
         N.sendEvent({
           event: N.EVENTS.slaBreached, ticket: row, url: ticketUrl(row),
           text: frist === "reaktion" ? "SLA-Reaktionsfrist überschritten" : "SLA-Lösungsfrist überschritten",
-          recipients: row.assignee ? { users: [row.assignee], groups: ["admins"] } : { groups: ["admins"] },
+          // Ohne Zuständigen auch ans Ticket-Team: in „admins" steht nur das interne Notfallkonto, das
+          // settings beim Auflösen weglässt — sonst erreicht die Meldung niemanden.
+          recipients: row.assignee ? { users: [row.assignee], groups: ["admins"] } : { groups: ["admins", "tool-tickets"] },
           dedupeKey: `${N.EVENTS.slaBreached}:${row.id}:${frist}:${dueAt}`,
         });
       }
