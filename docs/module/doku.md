@@ -28,7 +28,7 @@ der Wahrheit ist `doku/permissions.js`.
 
 | Bereich | Pfad in der Oberfläche | Was darin steht |
 |---|---|---|
-| Kundenliste | `#/kunden` | alle Kunden mit Risikozeile (nicht erreichbare Agenten, offene Alarme, Abläufe, offene Vorschläge) und letzter Aktivität, darunter der Bestand; ein Suchfeld für Kundenfilter **und** Volltextsuche, im Kundenstamm inaktive Kunden ein-/ausblendbar |
+| Kundenliste | `#/kunden` | sortierbare Tabelle (Kunde, Kundennr., Doku-Stand, Geräte gesamt/offline, offene Alarme, letzte Änderung; Abläufe/Vorschläge klein unter dem Namen), Standard-Sortierung „Dringlichkeit" (`public/customer-list.js`); `.list-toolbar` mit einem Suchfeld für Kundenfilter **und** Volltextsuche, Sortierauswahl, im Kundenstamm inaktive Kunden ein-/ausblendbar. `GET /api/customer-risks` liefert dafür zusätzlich `agentsTotal` |
 | **Verwaltung** | `#/verwaltung` | Papierkorb, Abgleich mit dem Kundenstamm, Asset-Typen, Änderungsverlauf |
 | **Papierkorb** | `#/verwaltung/papierkorb` | gelöschte Kunden 30 Tage lang zurückholen (nur `admins`) |
 | **Abgleich** | `#/verwaltung/abgleich` | nicht übernommene Kunden, Zusammenführungen des Kundenstamms mit Datenbestand, Übernahme mit Vorschau |

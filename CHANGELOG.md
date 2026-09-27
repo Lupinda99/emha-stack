@@ -475,6 +475,15 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **doku, emergency, know: Arbeitslisten statt Kacheln** (Design-Runde 2, Paket d2-doku): die
+  doku-Kundenliste ist eine sortierbare Tabelle (Standard „Dringlichkeit": Alarme und nicht
+  erreichbare Agenten zuerst) mit Suche in der gemeinsamen `.list-toolbar` und Handy-Karten
+  (`data-card`); `/api/customer-risks` liefert zusätzlich `agentsTotal`. RMM-Übersicht: je Alarm
+  eine Primäraktion plus „⋯"-Menü, offene Alarme ankreuzen und „Ausgewählte bestätigen"
+  (bestehende Route `/api/rmm/alerts/bulk`); alle doku-Kennzahlen nutzen `.kpi-grid/.kpi` aus
+  tokens.css (eigene `.kpi-row/.kpi-tile` gelöscht). Kundendetail ohne Leerraum unter den
+  Reitern, Stammdaten als Karte. Notfallhandbuch-Liste als Tabelle, H1 auf der Höhe der anderen
+  Apps. know-Suchergebnisse als kompakte Zeilen, 25 je Schritt mit „Mehr laden".
 - **Kopfleiste und Seitenbreiten einheitlich** (Design-Runde 2026-09-28, Paket d1-shell): die
   Kopfleiste ist ab 1280 px in jeder App einzeilig und 64 px hoch (vorher mit Kundenchip 93 px,
   ohne 64 px — der Inhalt sprang beim App-Wechsel), unter 1280 px in jeder App zweizeilig. Dafür

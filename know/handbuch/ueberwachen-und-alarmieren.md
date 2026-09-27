@@ -263,6 +263,13 @@ abschalten.
 
 ## RMM-Alarme abarbeiten
 
+Auf der **RMM-Übersicht** hat jeder offene Alarm genau einen Knopf für den nächsten Schritt —
+bei einem offenen Alarm **Bestätigen**, bei einem bestätigten **Auflösen**, bei einem
+unterdrückten **Wieder öffnen**, bei einer Hilfeanfrage ohne Ticket **Ticket anlegen**, bei
+einem Vorfall **Vorfall öffnen**. Alles andere (Unterdrücken, Ticket anlegen, Arbeitsliste mit
+Notiz und Verlauf) steht im Menü **⋯** daneben. Offene Alarme lassen sich dort ankreuzen und mit
+**Ausgewählte bestätigen** gemeinsam bestätigen.
+
 **RMM → Alarme** (auch über die Kachel „Alarme“ der RMM-Übersicht) listet alle Alarme aller Kunden.
 Filtern kannst du nach Kunde, Schwere, Check-Art, Zustand und Alter; die Filter stehen in der
 Adresse, ein Link führt also genau zu dieser Ansicht.
