@@ -296,8 +296,11 @@ async function logPrint(req, type, entries) {
     if (!user || !Array.isArray(entries) || entries.length === 0) return;
     let customerName = req.body.customerName;
     let customerCentralId = req.body.customerCentralId;
-    const known = customerCentralId ? (await customersProxy.directory()).names.get(String(customerCentralId)) : null;
-    if (known) ({ id: customerCentralId, name: customerName } = known);
+    const known = customerCentralId ? (await customersProxy.directory()).names.get(String(customerCentralId).trim()) : null;
+    if (known) {
+      customerCentralId = known.id;
+      customerName = known.name.slice(0, 200); // printLog.record lehnt längere Namen ab
+    }
     printLog.record({
       user,
       type: String(type || "text"),

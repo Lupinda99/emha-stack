@@ -156,7 +156,7 @@ async function plan(db, n, { directory, now = Date.now() }) {
   // Manche Apps (doku) melden den Auslöser als E-Mail (X-Authentik-Email) statt als Username.
   const actor = String(n.actor || "").toLowerCase();
   const isSelf = (u) => !(ev && ev.notifyActor) && !!actor
-    && (u.username.toLowerCase() === actor || (!!u.email && u.email.toLowerCase() === actor));
+    && (String(u.username || "").toLowerCase() === actor || (!!u.email && u.email.toLowerCase() === actor));
   // Kanal „In-App": dieselben Kandidaten, eigene Filter — keine Adresse nötig, kein Mail-Dedupe
   // (der Posteingang im Kundenstamm entdoppelt selbst über den dedupeKey).
   const inappTargets = [];

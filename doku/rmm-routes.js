@@ -636,20 +636,25 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     }
     // Bedenkzeit: Prüfskripte der Vorlage, die bei einem Kunden mit Bedenkzeit noch nie erfolgreich
     // liefen → EIN Antrag für alle neu angelegten Checks dieser Vorlage (rmm_checks.hold_id).
+    const insertAll = async (holdId) => {
+      for (const { t, params } of todo) {
+        await pool.query(
+          `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket, ignore_maintenance, hold_id)
+           VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $11, $12)`,
+          [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key, t.create_ticket === true,
+           checks.templateAlwaysReports(key, t), t.library && holdId ? holdId : null]);
+        created.push(t.name);
+      }
+    };
+    // Mit Antrag über attach: scheitert ein INSERT, wird der Antrag 'failed' statt gemeldet.
     let templateHold = null;
     const risk = todo.some(({ t }) => t.library) ? await checkRisk(customerId, [...libVersions.values()]) : null;
     if (risk) {
       ({ hold: templateHold } = await rmmHold.createHold(pool, {
         kind: "check", customerId, riskClass: "check", requestedBy: currentUser(req), summary: `Check-Vorlage „${tpl.label}"`,
-      }, { logAudit }));
-    }
-    for (const { t, params } of todo) {
-      await pool.query(
-        `INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by, scope_role, template_key, create_ticket, ignore_maintenance, hold_id)
-         VALUES ($1, $2, $3, $4, $5, $6, true, $7, $8, $9, $10, $11, $12)`,
-        [customerId, t.name, t.type, JSON.stringify(checks.normalizeParams(t.type, params)), t.severity, t.failure_threshold, currentUser(req), tpl.scope_role, t.key, t.create_ticket === true,
-         checks.templateAlwaysReports(key, t), t.library && templateHold ? templateHold.id : null]);
-      created.push(t.name);
+      }, { logAudit, attach: (h) => insertAll(h.id) }));
+    } else {
+      await insertAll(null);
     }
     if (created.length) invalidateWatchCache();
     await logAudit(pool, { customerId: customerId || undefined, entityType: "rmm_checks", entityName: tpl.label, action: "template-applied",
