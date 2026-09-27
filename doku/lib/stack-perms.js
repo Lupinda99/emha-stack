@@ -206,7 +206,7 @@ const CATALOG = [
       {
         label: "Einträge",
         perms: [
-          { key: "know.lesen", label: "Einträge lesen", hint: "Auch Suche, Assistent, PDF und Wissensportal. Aus: know zeigt nur das Handbuch", standard: true, read: true },
+          { key: "know.lesen", label: "Einträge lesen", hint: "Auch Suche, Assistent, PDF und Wissensportal. Aus: Wissen zeigt nur das Handbuch", standard: true, read: true },
           { key: "know.schreiben", label: "Einträge anlegen und bearbeiten", hint: "Auch Anhänge hochladen, importieren, verknüpfen, prüfen, anheften, Versionen wiederherstellen", standard: true },
           { key: "know.loeschen", label: "Eigene Einträge löschen", hint: "Fremde Einträge löschen nur Admins", standard: true },
           { key: "know.anhaenge-loeschen", label: "Anhänge löschen", standard: true },
@@ -247,7 +247,7 @@ const CATALOG = [
       {
         label: "Notfallhandbuch",
         perms: [
-          { key: "emergency.bearbeiten", label: "Notfallhandbücher bearbeiten", hint: "Kontakte, Systeme, Szenarien, Kopfdaten und Übernahme aus doku", standard: true },
+          { key: "emergency.bearbeiten", label: "Notfallhandbücher bearbeiten", hint: "Kontakte, Systeme, Szenarien, Kopfdaten und Übernahme aus der Dokumentation", standard: true },
           { key: "emergency.freigeben", label: "Notfallhandbücher freigeben", hint: "Eigenes Recht, damit Bearbeiten und Freigeben getrennt vergeben werden können", standard: true },
           { key: "emergency.exportieren", label: "Notfallhandbücher drucken und als PDF exportieren", standard: true },
         ],
@@ -262,7 +262,7 @@ const CATALOG = [
         label: "Überwachung",
         perms: [
           { key: "status.quittieren", label: "Alarme quittieren, übernehmen, eskalieren und mit Tickets verknüpfen", hint: "Quittieren höchstens 7 Tage; ohne Frist nur Admins", standard: false },
-          { key: "status.monitore", label: "Monitore anlegen, ändern, testen und löschen", hint: "Auch Heartbeat-Adressen und Kunden in status. Die Übernahme aus lookup regelt dort „Domains dauerhaft in status überwachen“", standard: false },
+          { key: "status.monitore", label: "Monitore anlegen, ändern, testen und löschen", hint: "Auch Heartbeat-Adressen und Kunden im Monitoring. Die Übernahme aus der Netzwerkanalyse regelt dort „Domains dauerhaft im Monitoring überwachen“", standard: false },
           { key: "status.wartung", label: "Wartungsfenster und Störungsmeldungen pflegen", standard: false },
           { key: "status.statusseiten", label: "Öffentliche Statusseiten verwalten", standard: false },
           { key: "status.alarmregeln", label: "Alarmregeln und Benachrichtigungskanäle verwalten", hint: "Auch das Versandprotokoll", standard: false },
@@ -278,7 +278,7 @@ const CATALOG = [
         label: "Watchlist",
         perms: [
           { key: "lookup.watchlist", label: "Watchlist pflegen", hint: "Domains aufnehmen, entfernen, neu prüfen, Wochenbericht einstellen", standard: true },
-          { key: "lookup.nach-status", label: "Domains dauerhaft in status überwachen", hint: "Legt Monitore in status an", standard: false },
+          { key: "lookup.nach-status", label: "Domains dauerhaft im Monitoring überwachen", hint: "Legt dafür Monitore an", standard: false },
         ],
       },
     ],

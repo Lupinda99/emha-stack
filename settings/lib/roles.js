@@ -55,7 +55,7 @@ const TECH_EXTRA = ["doku.export", ...DOKU_SECRETS, "status.quittieren", "status
 const TEMPLATES = [
   {
     name: "Techniker",
-    description: "Tickets, Zeiten und Dokumentation wie bisher, dazu RMM-Werkzeuge zum Ansehen und Dienste steuern, Monitore und Wartungsfenster in status.",
+    description: "Tickets, Zeiten und Dokumentation wie bisher, dazu RMM-Werkzeuge zum Ansehen und Dienste steuern, Monitore und Wartungsfenster im Monitoring.",
     permissions: [...STD, ...RMM_OPERATOR, ...TECH_EXTRA],
   },
   {
