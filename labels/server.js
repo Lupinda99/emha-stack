@@ -287,16 +287,23 @@ function setLabelsCountHeaders(res, entries) {
 
 // Best-effort: ein Protokollierungsfehler (z. B. Volume kurz nicht beschreibbar) darf niemals den
 // tatsächlichen Druckauftrag verhindern — nur ins Log, die Antwort läuft normal weiter.
-function logPrint(req, type, entries) {
+// Kundenname nicht aus der Anfrage übernehmen, wenn der Kundenstamm den Kunden kennt (sonst
+// ließe sich ins Protokoll ein beliebiger Name zur echten ID schreiben); zusammengeführte Kunden
+// landen unter der Ziel-ID. Freitext ohne ID und Kundenstamm nicht erreichbar: Angabe wie gesendet.
+async function logPrint(req, type, entries) {
   try {
     const user = headerUtf8(req, "X-Authentik-Username") || headerUtf8(req, "X-Authentik-Name");
     if (!user || !Array.isArray(entries) || entries.length === 0) return;
+    let customerName = req.body.customerName;
+    let customerCentralId = req.body.customerCentralId;
+    const known = customerCentralId ? (await customersProxy.directory()).names.get(String(customerCentralId)) : null;
+    if (known) ({ id: customerCentralId, name: customerName } = known);
     printLog.record({
       user,
       type: String(type || "text"),
       count: entries.length,
-      customerName: req.body.customerName,
-      customerCentralId: req.body.customerCentralId,
+      customerName,
+      customerCentralId,
       firstValue: displayValue(entries[0]),
       lastValue: displayValue(entries[entries.length - 1]),
     });
