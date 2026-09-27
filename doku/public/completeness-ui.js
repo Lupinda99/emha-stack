@@ -92,25 +92,13 @@ function completenessBadgeHtml(score) {
   )}</span> Doku ${score}&nbsp;%</span>`;
 }
 
-// Kurzform in der Kundenliste — für ALLE Karten mit EINER Anfrage (`/api/customer-completeness`).
-// Je Karte eine eigene Anfrage hätte pro Kunde rund ein Dutzend Zählabfragen ausgelöst; die
-// Sammelroute rechnet dieselben Zahlen in vier Abfragen für den ganzen Bestand.
-// Bewusst nicht Teil des Listenaufbaus: die Liste steht sofort, die Zahlen tropfen nach — genau
-// wie die Risiken daneben. `listEl` ist der Bereich, in dem die Plätze (`data-completeness-for`)
-// stehen; Kunden ohne Wert in der Antwort bleiben leer statt eine 0 zu behaupten.
-async function mountCompletenessBadges(listEl) {
-  const slots = Array.from((listEl || document).querySelectorAll("[data-completeness-for]"));
-  if (slots.length === 0) return;
-  let items;
-  try {
-    items = (await api("/api/customer-completeness")).items || [];
-  } catch {
-    slots.forEach((el) => { el.innerHTML = `<span class="muted">– Reifegrad nicht abrufbar</span>`; });
-    return;
-  }
-  const byId = new Map(items.map((i) => [String(i.customer_id), Number(i.score) || 0]));
-  slots.forEach((el) => {
-    const score = byId.get(String(el.dataset.completenessFor));
-    el.innerHTML = score === undefined ? "" : completenessBadgeHtml(score);
-  });
+// Spalte „Doku-Stand" der Kundenliste — für ALLE Zeilen mit EINER Anfrage
+// (`/api/customer-completeness`). Je Zeile eine eigene Anfrage hätte pro Kunde rund ein Dutzend
+// Zählabfragen ausgelöst; die Sammelroute rechnet dieselben Zahlen in vier Abfragen für den
+// ganzen Bestand. Bewusst nicht Teil des Listenaufbaus: die Liste steht sofort, die Zahlen
+// tropfen nach. Liefert eine Map customer_id (als Text) → Prozent; Kunden ohne Wert fehlen in
+// der Map (die Liste zeigt dann „–" statt eine 0 zu behaupten). Ein Fehler geht an den Aufrufer.
+async function loadCompletenessScores() {
+  const items = (await api("/api/customer-completeness")).items || [];
+  return new Map(items.map((i) => [String(i.customer_id), Number(i.score) || 0]));
 }

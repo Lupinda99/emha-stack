@@ -637,38 +637,9 @@ button.summary-row:hover { background: var(--accent-wash); }
 /* ============================================================================
    Kunden-Dashboard
    ----------------------------------------------------------------------------
-   Vier gleich große Kacheln, keine Leitzahl: keine dieser vier ist wichtiger
-   als die anderen, und eine davon groß zu setzen wäre eine Behauptung darüber,
-   weswegen man hergekommen ist. Der Streifen links ist die Portmarkierung des
-   Patchfelds — er ist der Grund, warum eine Reihe Zahlen hier wie Felder auf
-   einer Leiste liest und nicht wie eine Reihe Dashboard-Kacheln.
+   Die Kennzahlen sind seit Design-Runde 2 der gemeinsame
+   Kennzahlen-Baustein aus shared/tokens.css (vorher eigene Kacheln hier).
    ========================================================================= */
-
-.kpi-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: var(--space-3);
-}
-.kpi-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius-md);
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  text-decoration: none;
-  color: var(--text);
-  transition: border-color var(--dur-1) var(--ease-out);
-}
-.kpi-tile:hover { border-color: var(--accent); }
-.kpi-label { font-size: var(--fs-sm); color: var(--muted); }
-/* Hier absichtlich proportionale Ziffern: das sind einzeln stehende
-   Schauzahlen, keine Spalte, die senkrecht fluchten muss. */
-.kpi-value { font-size: var(--fs-2xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight); }
-.kpi-sub { font-size: var(--fs-xs); color: var(--muted); min-height: 1.1em; }
 
 /* Zwei feste Spalten statt auto-fit: mit drei Spuren brach die vierte Karte in
    eine ausgefranste 3+1-Zeile mit einem Loch daneben. */
@@ -1020,7 +991,7 @@ button.summary-row:hover { background: var(--accent-wash); }
    Das eine Element, das laut sein darf. Alles andere auf dieser Seite bleibt
    ruhig, damit "wie geht es diesem Gerät" beim Öffnen sofort beantwortet ist.
 
-   Ziffern hier tabellarisch, anders als bei .kpi-value: das sind nebeneinander
+   Ziffern hier tabellarisch, anders als bei den Kennzahlen darüber: das sind nebeneinander
    liegende Messwerte, die sich beim Aktualisieren ändern — proportionale Ziffern
    würden die Spaltenbreite bei jedem Wert sichtbar verschieben. */
 .health-strip {
@@ -1394,16 +1365,27 @@ button.summary-row:hover { background: var(--accent-wash); }
 .alert-main { grid-column: 1; grid-row: 1; display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; }
 .alert-row .meta { grid-column: 1; grid-row: 2; font-size: var(--fs-xs); color: var(--text-muted); }
 .alert-actions { grid-column: 2; grid-row: 1 / span 2; }
+.alert-actions { flex-wrap: nowrap; align-items: center; }
+/* Ankreuzfeld für „Ausgewählte bestätigen" (RMM-Übersicht): eigene erste Spalte über beide Zeilen. */
+.alert-list.has-select .alert-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.alert-list.has-select .alert-select { grid-column: 1; grid-row: 1 / span 2; align-self: start; }
+.alert-list.has-select .alert-main, .alert-list.has-select .alert-row .meta { grid-column: 2; }
+.alert-list.has-select .alert-actions { grid-column: 3; }
+.alert-bulk { align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.dash-card-empty { margin: 0; }
+.rel-item-end { margin-left: auto; }
 .alert-panel { border-left: 3px solid var(--danger); margin-bottom: var(--space-4); }
 .sev-badge { display: inline-block; padding: 0 var(--space-2); border-radius: var(--radius-sm, 4px); font-size: var(--fs-xs); font-weight: 600; line-height: 1.6; background: var(--surface-2); }
 .sev-warning  { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
 .sev-error, .sev-critical { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
-.kpi-sub.is-warn { color: var(--warning); }
-.kpi-sub.is-danger { color: var(--danger); }
 .rule-row { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
 .rule-row .rule-value { min-width: 8rem; }
 tr.is-disabled td { opacity: .55; }
 @media (max-width: 720px) { .alert-row { grid-template-columns: 1fr; } .alert-actions { grid-row: auto; } }
+@media (max-width: 720px) {
+  .alert-list.has-select .alert-row { grid-template-columns: auto minmax(0, 1fr); }
+  .alert-list.has-select .alert-actions { grid-column: 2; }
+}
 
 /* RMM-Uebersicht: Kunden breit, Gruppen schmal */
 .rmm-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-4); margin-top: var(--space-4); }
@@ -1564,12 +1546,6 @@ tr.is-disabled td { opacity: .55; }
 
 /* --- Ops-Console 2026-09-22 ------------------------------------------------------------------ */
 
-/* Risikozeile in der Kundenliste: steht zwischen Name und Bestand, weil sie zuerst gelesen werden
-   soll. Jede Angabe trägt ihr Wort und ein Zeichen; die Farbe ist nur die Zugabe (Bauregel 21). */
-.kunden-risiko { display: flex; flex-wrap: wrap; gap: var(--space-1) 0; align-items: baseline;
-  font-size: var(--fs-sm); margin: var(--space-1) 0; }
-.kunden-risiko-slot { min-height: 1.4em; }
-
 /* Bereichsgruppe der Kundenakte mit Zählern. */
 .akte-bereiche { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .bereich-zahl { display: inline-block; margin-left: var(--space-1); padding: 0 0.4em; border-radius: 999px;
@@ -1602,7 +1578,6 @@ tr.is-disabled td { opacity: .55; }
 @media (max-width: 720px) {
   .app-header .brand { flex-wrap: wrap; }
   .view-header { flex-wrap: wrap; }
-  .kunden-risiko { gap: var(--space-1) var(--space-2); }
 }
 
 /* --- Runde 3, Paket C: IP-Plan, Reifegrad, Zeilenaktionen ------------------------------------ */
@@ -1674,11 +1649,6 @@ tr.is-disabled td { opacity: .55; }
 .reifegrad-text { min-width: 0; }
 .reifegrad-hint { display: block; font-size: var(--fs-xs); margin-top: 1px; }
 
-/* Kurzform in der Kundenliste — sitzt in der Bestandszeile hinter Schränken und Notiz.
-   `nowrap`, damit Zeichen und Prozentwert am Ende einer langen Notiz nicht auseinandergerissen
-   werden ("✓" am Zeilenende, "Doku 90 %" in der nächsten Zeile). */
-.kunden-reifegrad-slot { display: inline-block; margin-left: var(--space-2); white-space: nowrap; }
-
 @media print {
   /* Gedruckt wird der Text, nicht die Bedienung. Der Rest traegt bereits no-print. */
   .doc-page { display: block; }
@@ -1695,19 +1665,13 @@ tr.is-disabled td { opacity: .55; }
 a.tab-btn { display: inline-flex; align-items: center; }
 .view-header + .tabs { margin-top: var(--space-4); }
 
-/* Kundenkarte: eine ganze, klickbare Karte in drei ruhigen Zeilen. */
-.kunde-karte { display: grid; gap: 2px; align-items: start; justify-content: stretch; }
-/* „⋯" oben rechts in der Karte (Zeilenmenü, Playbook 7a); der Kopf lässt ihm Platz. */
-.kunde-karte { padding-right: calc(var(--space-4) + 32px); }
-.kunde-karte-menu { position: absolute; top: var(--space-3); right: var(--space-2); }
-.kunde-karte-kopf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; }
-.kunde-karte-nr { font-size: var(--fs-sm); }
-.kunde-karte .kunden-reifegrad-slot { margin-left: auto; }
-.kunde-karte-meta { display: flex; gap: var(--space-2); min-width: 0; }
-.kunde-karte-schraenke { flex: none; }
-/* Beschreibung höchstens eine Zeile — der volle Text steht im title und auf der Kundenseite. */
-.kunde-karte-notiz { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kunde-karte-notiz::before { content: "·"; margin-right: var(--space-2); }
+/* Kundenliste als Tabelle (Design-Runde 2): Name mit kleinen Hinweisen darunter, Zahlen
+   tabellarisch. Doku-Stand bleibt einzeilig ("✓ Doku 90 %" nicht auseinanderreißen). */
+#customer-table td { vertical-align: top; }
+#customer-table td[data-card="status"] { white-space: nowrap; }
+.kunden-changed { font-variant-numeric: tabular-nums; }
+.kunden-name-cell .status-fail { margin-left: var(--space-2); font-size: var(--fs-sm); }
+.kunden-hinweise { display: block; font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
 
 /* Kundenseite: sieben Reiter. Auf dem Telefon eine waagerecht wischbare Zeile statt zwei
    umbrochener Reihen, bei denen der aktive Reiter unten nicht mehr als Leiste erkennbar wäre. */
@@ -1718,6 +1682,15 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .kunde-kopf-nr { font-weight: 400; font-size: 0.6em; margin-left: var(--space-2); }
 
 /* Netzwerk-Reiter: Stammdaten oben, darunter WLAN / IP-Plan / VLANs als aufklappbare Abschnitte. */
+/* Kundendetail (Design-Runde 2): kein Leerraum mehr zwischen Reitern und erstem Abschnitt.
+   main ist hier eine Flex-Spalte mit Lücke — leere Leisten (keine Fristen, kein Standort-
+   wähler) dürfen deshalb gar nicht erst mitzählen, und die Reiter bringen keinen eigenen
+   Abstand nach unten mit. Der Standortwähler rückt an die Stammdaten-Karte heran. */
+#itdoku-tabs { margin-bottom: 0; }
+#itdoku-fristen:empty, #itdoku-location-bar:empty { display: none; }
+#itdoku-location-bar { display: flex; align-items: center; gap: var(--space-2); }
+#itdoku-location-bar + #itdoku-content { margin-top: calc(-1 * var(--space-3)); }
+.itdoku-location-label { margin: 0; }
 .netz-folds { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-top: var(--space-4); }
 .netz-folds > .fold { min-width: 0; }
 
