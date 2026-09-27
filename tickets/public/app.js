@@ -29,12 +29,11 @@ function escapeHtml(str) {
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function fmtDate(ts) {
-  return ts ? new Date(ts).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "—";
+  // Bug 2026-09-28: dateStyle:"short" lieferte ein zweistelliges Jahr ("26.09.26, 20:37").
+  return window.stackFormat.dateTime(ts);
 }
 function fmtDay(iso) {
-  if (!iso) return "—";
-  const [y, m, d] = iso.split("-");
-  return `${d}.${m}.${y}`;
+  return window.stackFormat.date(iso);
 }
 function fmtMinutes(min) {
   if (min == null) return "—";
@@ -635,7 +634,9 @@ function setHeader({ crumb = null, title, titleHtml = null, after = "", primary 
       ${headerButtonHtml(primary, "btn-primary")}
       ${menuHtml ? moreMenuHtml(menuHtml) : ""}
     </div>`;
-  document.title = title && title !== APP_TITLE ? `${title} · ${APP_TITLE}` : APP_TITLE;
+  // Marke am Ende, wie know/handbuch.js es vormacht -- nicht hart codiert (window.stack.name).
+  const brand = (window.stack && window.stack.name) || "";
+  document.title = [title && title !== APP_TITLE ? title : null, APP_TITLE, brand].filter(Boolean).join(" · ");
 }
 
 // Kopf der Arbeitsansichten (Übersicht, Tickets, Board): Modulname, „Ticket anlegen", Mehr-Menü.
@@ -3293,7 +3294,7 @@ async function renderCustomers() {
       <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail)}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
       <td class="num">${c.activeContracts}</td>
-      <td>${c.formEnabled ? `<span class="status-ok">✓ aktiv</span>` : `<span class="status-unknown">– aus</span>`}</td>
+      <td>${c.formEnabled ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– aus</span>`}</td>
       <td class="row-menu-cell">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}</td>
     </tr>`).join("")}</tbody>
   </table></div>`;
@@ -3364,7 +3365,7 @@ async function openFormTokenDialog(customerId) {
     const body = overlay.querySelector("#ft-body");
     body.innerHTML = `
       <p class="muted">Über diesen Link melden Mitarbeiter des Kunden Störungen ohne Anmeldung. Der Link enthält ein Geheimnis — nur an den Kunden weitergeben.</p>
-      <div class="facts" style="margin:var(--space-3) 0;"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="status-ok">✓ aktiv</span>` : `<span class="status-unknown">– deaktiviert</span>`}</dd></div></div>
+      <div class="facts" style="margin:var(--space-3) 0;"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– deaktiviert</span>`}</dd></div></div>
       ${c.formEnabled ? field(`<label for="ft-url">Formular-Link</label>`, maskedFieldHtml("ft-url", c.formUrl)) : ""}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -3426,7 +3427,7 @@ async function renderContracts() {
           <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted" style="font-size:var(--fs-xs)">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
           <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : '<span class="muted">unbefristet</span>'}</td>
-          <td>${c.active ? `<span class="status-ok">✓ aktiv</span>` : `<span class="status-unknown">– inaktiv</span>`}</td>
+          <td>${c.active ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– inaktiv</span>`}</td>
 <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>${can("vertraege.loeschen") ? `<button type="button" class="btn btn-danger btn-sm contract-delete-btn" data-id="${c.id}">Löschen</button>` : ""}</div></td>
         </tr>`).join("")}</tbody>
       </table></div>
@@ -4350,7 +4351,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td><button type="button" class="row-link cat-edit" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-sort="${c.sortOrder}" data-active="${c.active ? 1 : 0}" data-portal="${c.portalVisible ? 1 : 0}">${escapeHtml(c.name)}</button></td>
           <td class="num">${c.sortOrder}</td>
           <td class="num">${c.ticketCount}</td>
-          <td>${c.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
+          <td>${c.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
           <td>${c.portalVisible ? '<span class="status-ok">✓ wählbar</span>' : '<span class="muted">– nicht wählbar</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${c.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm cat-del" data-id="${c.id}" data-name="${escapeHtml(c.name)}" data-count="${c.ticketCount}">Löschen</button>
@@ -4422,7 +4423,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td>${escapeHtml(p.rhythm)}</td>
           <td class="date-cell">${fmtDate(p.nextRunAt)}</td>
           <td>${priorityBadge(p.priority)}</td>
-          <td>${p.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– pausiert</span>'}</td>
+          <td>${p.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${p.title}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm rec-run" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Jetzt ausführen</button>
             <button type="button" class="btn btn-danger btn-sm rec-del" data-id="${p.id}" data-title="${escapeHtml(p.title)}">Löschen</button>
@@ -4442,7 +4443,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           <td><button type="button" class="row-link aut-edit" data-id="${a.id}">${escapeHtml(a.name)}</button>${a.customerName ? `<br><span class="muted" style="font-size:var(--fs-xs)">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
           <td>${escapeHtml(a.summary)}</td>
-          <td>${a.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– pausiert</span>'}</td>
+          <td>${a.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– pausiert</span>'}</td>
           <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${a.name}`)}<div data-row-actions hidden>
             <button type="button" class="btn btn-danger btn-sm aut-del" data-id="${a.id}" data-name="${escapeHtml(a.name)}">Löschen</button>
           </div></td>
@@ -4700,7 +4701,7 @@ async function mountTeamsAdmin(afterEl) {
         <td><button type="button" class="row-link team-edit" data-id="${g.id}">${escapeHtml(g.name)}</button></td>
         <td class="num">${g.sortOrder}</td>
         <td class="num">${g.ticketCount}</td>
-        <td>${g.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
+        <td>${g.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– inaktiv</span>'}</td>
         <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${g.name}`)}<div data-row-actions hidden>
           <button type="button" class="btn btn-danger btn-sm team-del" data-id="${g.id}" ${g.ticketCount ? `disabled title="Hängt an ${g.ticketCount} Ticket(s) — deaktivieren statt löschen"` : ""}>Löschen</button>
         </div></td>

@@ -72,7 +72,7 @@ function renderFilesTool(panel, agent) {
               : `<button type="button" class="btn btn-ghost btn-sm" data-go="${escapeHtml(e.path)}">${e.type === "drive" ? DRIVE_ICON : FOLDER_ICON} ${escapeHtml(e.name)}${e.label ? ` (${escapeHtml(e.label)})` : ""}</button>`}
               ${e.hidden || e.system || e.link ? `<span class="muted" style="font-size:var(--fs-xs);">${[e.hidden && "versteckt", e.system && "System", e.link && "Verknüpfung"].filter(Boolean).join(", ")}</span>` : ""}</th>
             <td data-label="Größe" class="num">${e.type === "drive" ? `${fmtBytes(e.free)} frei von ${fmtBytes(e.size)}` : e.type === "file" ? fmtBytes(e.size) : ""}</td>
-            <td data-label="Geändert" style="font-size:var(--fs-xs);">${e.modified ? escapeHtml(new Date(e.modified).toLocaleString("de-DE")) : ""}</td>
+            <td data-label="Geändert" style="font-size:var(--fs-xs);">${e.modified ? escapeHtml(window.stackFormat.dateTime(e.modified)) : ""}</td>
             <td data-label="Aktionen"><div class="cluster">
               ${e.type === "file" ? `<button type="button" class="btn btn-ghost btn-sm" data-download="${escapeHtml(e.path)}">Herunterladen</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-hash="${escapeHtml(e.path)}">SHA-256</button>` : ""}
@@ -426,7 +426,7 @@ function renderRemoteTool(panel, agent) {
         <p class="hint" style="margin:0;">Die Sitzung öffnet sich in einem neuen Fenster auf remote-Server. Jede Sitzung wird protokolliert${r.consent !== "unattended" ? "; der angemeldete Benutzer muss zustimmen" : ""}.</p>
       </section>
       ${r.sessions.length ? `<section class="card" style="margin-top:var(--space-4);"><h3 style="margin-top:0;">Letzte Sitzungen</h3>
-        <ul class="run-list">${r.sessions.map((s) => `<li>${escapeHtml(new Date(s.opened_at).toLocaleString("de-DE"))} · ${escapeHtml(s.opened_by)} · ${escapeHtml(s.mode)}</li>`).join("")}</ul></section>` : ""}`;
+        <ul class="run-list">${r.sessions.map((s) => `<li>${escapeHtml(window.stackFormat.dateTime(s.opened_at))} · ${escapeHtml(s.opened_by)} · ${escapeHtml(s.mode)}</li>`).join("")}</ul></section>` : ""}`;
     panel.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", async () => {
       // Das Fenster sofort öffnen (sonst blockiert der Browser es als Popup), die Adresse folgt.
       const win = window.open("about:blank", "_blank");

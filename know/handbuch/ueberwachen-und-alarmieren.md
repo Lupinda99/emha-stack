@@ -50,7 +50,7 @@ wieder so oft wie eingestellt fehlschlagen, bevor aus der Folge eine eigene Stö
 
 # Einen Monitor anlegen
 
-**Monitore** → „+ Monitor“:
+**Monitore** → „Monitor anlegen“ oben rechts im Kopf:
 
 | Art | prüft |
 |---|---|
@@ -132,7 +132,7 @@ So verhält es sich:
 Ein **Heartbeat** ist ein Monitor andersherum: Der Backup-Job ruft nach jedem erfolgreichen Lauf
 eine geheime Adresse auf. Bleibt der Aufruf länger aus als eingestellt, gibt es Alarm.
 
-**Heartbeats** → „+ Heartbeat“. Die Adresse steht maskiert im Dialog, mit Kopieren-Knopf und
+**Heartbeats** → „Heartbeat anlegen“ oben rechts im Kopf. Die Adresse steht maskiert im Dialog, mit Kopieren-Knopf und
 fertigen Schnipseln für PowerShell, Bash und curl. Die Zeile kommt ans Ende des Backup-Skripts.
 
 # Damit Alarme ankommen
@@ -263,7 +263,7 @@ abschalten.
 
 ## RMM-Alarme abarbeiten
 
-**RMM → Alarme** (auch über die Kachel „Alerts“ der RMM-Übersicht) listet alle Alarme aller Kunden.
+**RMM → Alarme** (auch über die Kachel „Alarme“ der RMM-Übersicht) listet alle Alarme aller Kunden.
 Filtern kannst du nach Kunde, Schwere, Check-Art, Zustand und Alter; die Filter stehen in der
 Adresse, ein Link führt also genau zu dieser Ansicht.
 

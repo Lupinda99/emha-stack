@@ -207,7 +207,7 @@ function renderNetworkTool(panel, agent) {
     const unknown = all.filter((d) => !d.known).length;
     return `
       <div class="toolbar">
-        <span>${escapeHtml(scan.network)} · ${all.length} Geräte · Stand ${escapeHtml(new Date(scan.created_at).toLocaleString("de-DE"))}</span>
+        <span>${escapeHtml(scan.network)} · ${all.length} Geräte · Stand ${escapeHtml(window.stackFormat.dateTime(scan.created_at))}</span>
         <span class="spacer"></span>
         <div class="chips" role="group" aria-label="Filter">
           <button type="button" class="chip" data-only="0" aria-pressed="${!state.onlyUnknown}">Alle<span class="chip-count">${all.length}</span></button>
@@ -403,7 +403,7 @@ async function renderRmmReport(customerId) {
     <div class="view-header">
       <div><div class="crumb"><a href="#/kunden/${r.customer.id}">${escapeHtml(r.customer.name)}</a> / <a href="#/kunden/${r.customer.id}/agenten">Agenten</a></div>
         <h1>Compliance-Bericht</h1>
-        <p class="muted" style="margin:0;">Stand ${escapeHtml(new Date(r.generatedAt).toLocaleString("de-DE"))}${r.recommended ? ` · empfohlene Agent-Version ${escapeHtml(r.recommended)}` : ""}</p></div>
+        <p class="muted" style="margin:0;">Stand ${escapeHtml(window.stackFormat.dateTime(r.generatedAt))}${r.recommended ? ` · empfohlene Agent-Version ${escapeHtml(r.recommended)}` : ""}</p></div>
       <div class="cluster no-print">
         <a class="btn btn-ghost" href="/api/customers/${r.customer.id}/rmm-report?format=csv" download>CSV</a>
         <button type="button" class="btn btn-ghost" data-print>Drucken</button>

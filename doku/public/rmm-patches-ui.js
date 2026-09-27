@@ -32,7 +32,7 @@ function renderUpdatesTool(panel, agent) {
       <section class="card stack">
         <div class="toolbar">
           <div><strong>${open.length}</strong> ausstehend${data.agent.pendingReboot ? ` · ${rmmStatusBadge("warn", "Neustart ausstehend")}` : ""}
-            <div class="muted" style="font-size:var(--fs-sm);">Zuletzt gesucht: ${escapeHtml(data.agent.lastScanAt ? new Date(data.agent.lastScanAt).toLocaleString("de-DE") : "noch nie")}</div></div>
+            <div class="muted" style="font-size:var(--fs-sm);">Zuletzt gesucht: ${escapeHtml(data.agent.lastScanAt ? window.stackFormat.dateTime(data.agent.lastScanAt) : "noch nie")}</div></div>
           <span class="spacer"></span>
           ${can("rmm.patch.scan") ? `<button type="button" class="btn btn-ghost btn-sm" data-scan>Jetzt suchen</button>` : ""}
           ${mayInstall && open.length ? `<button type="button" class="btn btn-primary btn-sm" data-install>Ausgewählte installieren …</button>` : ""}
@@ -107,7 +107,7 @@ async function mountAgentReleases(container) {
         <thead><tr><th scope="col">Version</th><th scope="col">Kanal</th><th scope="col">Authenticode</th><th scope="col">Ring</th><th scope="col">Stand der Geräte</th>${may ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${data.items.map((r) => `<tr>
           <th scope="row" data-label="Version">${escapeHtml(r.version)}${r.withdrawn_at ? ` ${rmmStatusBadge("warn", "zurückgezogen")}` : ""}
-            <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(new Date(r.published_at).toLocaleString("de-DE"))} · ${escapeHtml(r.published_by)}</div></th>
+            <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(window.stackFormat.dateTime(r.published_at))} · ${escapeHtml(r.published_by)}</div></th>
           <td data-label="Kanal">${escapeHtml(r.channel)}</td>
           <td data-label="Authenticode">${r.authenticode ? rmmStatusBadge("ok", "signiert") : rmmStatusBadge("danger", "fehlt — wird nicht installiert")}</td>
           <td data-label="Ring">${may ? `<select data-ring="${r.id}" aria-label="Ring für ${escapeHtml(r.version)}">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${n === r.rollout_ring ? "selected" : ""}>bis Ring ${n}</option>`).join("")}</select>` : `bis Ring ${r.rollout_ring}`}</td>
@@ -164,7 +164,7 @@ function patchBrakeHtml(brake, mayApprove) {
     <section class="card stack" id="upd-brake">
       <div class="cluster" style="justify-content:space-between;">
         <h2 style="margin:0;">Notbremse</h2>
-        ${stopped ? rmmStatusBadge("danger", `gezogen für alle Kunden — ${stopped.by}, ${new Date(stopped.at).toLocaleString("de-DE")}`)
+        ${stopped ? rmmStatusBadge("danger", `gezogen für alle Kunden — ${stopped.by}, ${window.stackFormat.dateTime(stopped.at)}`)
           : brake.customers.length ? rmmStatusBadge("warn", `gezogen für ${brake.customers.length} ${brake.customers.length === 1 ? "Kunde" : "Kunden"}`) : rmmStatusBadge("ok", "nicht gezogen")}
       </div>
       <p style="margin:0;">Hält jede Update-Installation sofort an — automatisch wie von Hand — und bricht wartende Installationen ab. Schon laufende Installationen laufen zu Ende. Suchen laufen weiter.</p>
@@ -175,7 +175,7 @@ function patchBrakeHtml(brake, mayApprove) {
       ${holds.length ? `<h3 style="margin:var(--space-2) 0 0;">Zurückgehaltene Updates</h3>
         <ul class="plain-list">${holds.map((h) => `<li>
           <div class="cluster" style="align-items:baseline;">${rmmStatusBadge(h.source === "gate" ? "danger" : "warn", SOURCE[h.source] || h.source)}
-            <strong>${h.kb ? `KB${escapeHtml(h.kb)}` : ""} ${escapeHtml(h.title)}</strong> <span class="muted">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"} · ${escapeHtml(new Date(h.heldAt).toLocaleString("de-DE"))} · ${escapeHtml(h.heldBy)}</span>
+            <strong>${h.kb ? `KB${escapeHtml(h.kb)}` : ""} ${escapeHtml(h.title)}</strong> <span class="muted">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"} · ${escapeHtml(window.stackFormat.dateTime(h.heldAt))} · ${escapeHtml(h.heldBy)}</span>
             ${mayApprove ? `<button type="button" class="btn btn-ghost btn-sm" data-hold-release="${escapeHtml(h.updateId)}" data-hold-customer="${h.customerId || ""}">Halt aufheben …</button>` : ""}</div>
           <div style="font-size:var(--fs-sm);">${escapeHtml(h.reason)}</div></li>`).join("")}</ul>` : ""}
     </section>`;

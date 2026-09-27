@@ -475,6 +475,20 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Design-Runde, Paket d1-apps**: `shared/format.js` (neu, de-DE/Europe-Berlin, `date`/`dateTime`/
+  `dateTimeSeconds`/`number`/`percent`/`relative`) ersetzt app-eigene Datums-/Prozentformatierer in
+  tickets, customers, status, runbooks, settings und doku-RMM -- behebt u. a. das zweistellige Jahr
+  in tickets ("26.09.26, 20:37") und das englische Dezimalkomma in status ("100.0 %"). status: der
+  `stack:customer`-Listener sprang beim Laden ohne Kundenwahl immer auf „Monitore", `#/overview`
+  liess sich nie öffnen (Bug behoben, nur bei echtem Kundenwechsel umschalten). Primäraktion
+  „<Objekt> anlegen" jetzt einheitlich rechts im `.view-header-actions`-Slot mit SVG-Plus (Vorbild
+  tickets/customers/emergency): status (Monitor/Heartbeat/Alarmregel, je nach Reiter), runbooks
+  (Durchlauf/Vorlage), settings (Benutzer), doku (SVG-Plus im bestehenden Reiterkopf ergänzt).
+  Begriffe nach Glossar: „Nutzer" → „Benutzer" (settings, doku-Offboarding), „Alerts" → „Alarme"
+  (doku-RMM), „✓ aktiv" → „✓ Aktiv" (tickets, settings, doku, sites-admin), doku-Start-H1 „Kunden"
+  → „Dokumentation" mit Einleitung, emergency-Anlegen-Knopf „Kunde anlegen" → „Notfallhandbuch
+  anlegen", sites-admin „Uebernehmen" → „Übernehmen", `<title>` von tickets/customers jetzt mit
+  Markenname (`window.stack.name`, nicht hart codiert) wie know/handbuch.js es vormacht.
 - **customers: eigenes Geheimnis je aufrufendem Dienst + Allowlist je Route** (Härtung, haert-secrets):
   `/api/internal/*` prüft `CUSTOMERS_SECRET_<APP>` (zwölf neue `.env`-Schlüssel, Nachrüsten mit
   `scripts/secrets/add-customers-secrets.sh`) statt des von allen geteilten

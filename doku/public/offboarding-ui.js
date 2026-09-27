@@ -189,7 +189,7 @@ async function renderOffboarding(query) {
 }
 
 async function renderOffboardingPick() {
-  view.innerHTML = loadingHtml("Lädt Nutzer …");
+  view.innerHTML = loadingHtml("Lädt Benutzer …");
   const d = await api("/api/offboarding/people");
   view.innerHTML = `
     <div class="view-header">
@@ -198,13 +198,13 @@ async function renderOffboardingPick() {
     </div>
     <section class="card">
       ${d.directoryAvailable ? (d.people.length ? `<div class="table-scroll"><table class="data-table is-cards">
-        <caption class="sr-only">Nutzer</caption>
+        <caption class="sr-only">Benutzer</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Anmeldename</th><th scope="col">Mail</th><th scope="col">Konto</th></tr></thead>
         <tbody>${d.people.map((u) => `<tr>
           <td data-label="Name"><a class="row-link" href="#/verwaltung/ausscheiden?user=${encodeURIComponent(u.username)}&amp;email=${encodeURIComponent(u.email || "")}">${escapeHtml(u.name || u.username)}</a></td>
           <td data-label="Anmeldename">${escapeHtml(u.username)}</td><td data-label="Mail">${escapeHtml(u.email || "—")}</td>
           <td data-label="Konto">${u.active ? obBadge("ok", "aktiv") : obBadge("info", "deaktiviert")}</td></tr>`).join("")}</tbody></table></div>`
-        : `<div class="empty-state"><h2>Keine Nutzer</h2></div>`)
+        : `<div class="empty-state"><h2>Keine Benutzer</h2></div>`)
         : `<form id="ob-manual" class="stack" style="max-width:32rem;">
             <p class="muted" style="margin:0;">Die Einstellungen sind gerade nicht erreichbar — Anmeldenamen von Hand eingeben.</p>
             <div class="field"><label for="ob-user">Anmeldename oder Mail</label><input id="ob-user" required maxlength="150"></div>

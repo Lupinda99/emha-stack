@@ -49,7 +49,7 @@
   function statusText(u) {
     if (u.removed_in_tenant_at) return '<span class="badge">– im Tenant gelöscht</span>';
     const parts = [];
-    parts.push(u.account_enabled ? '<span class="badge badge-ok">✓ aktiv</span>' : '<span class="badge badge-warn">– deaktiviert</span>');
+    parts.push(u.account_enabled ? '<span class="badge badge-ok">✓ Aktiv</span>' : '<span class="badge badge-warn">– deaktiviert</span>');
     if (u.user_type === "Guest") parts.push('<span class="badge badge-info">Gast</span>');
     if (u.on_prem_synced) parts.push('<span class="badge">AD-synchronisiert</span>');
     return parts.join("");
@@ -185,7 +185,7 @@
           const status = s.removed_in_tenant_at
             ? '<span class="badge">– nicht mehr im Tenant</span>'
             : String(s.capability_status).toLowerCase() === "enabled"
-              ? '<span class="badge badge-ok">✓ aktiv</span>'
+              ? '<span class="badge badge-ok">✓ Aktiv</span>'
               : `<span class="badge badge-warn">! ${esc(s.capability_status || "unbekannt")}</span>`;
           return `<tr>
             <td><strong>${esc(s.friendly_name || s.sku_part_number)}</strong><div class="muted small mono">${esc(s.sku_part_number)}</div>${s.free ? '<div class="muted small">kostenlos / Test</div>' : ""}</td>

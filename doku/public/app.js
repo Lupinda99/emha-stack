@@ -1202,9 +1202,12 @@ async function renderCustomerList() {
       `;
   view.innerHTML = `
     <div class="view-header">
-      <h1>Kunden</h1>
+      <div class="view-title">
+        <h1>Dokumentation</h1>
+        <p class="muted">IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.</p>
+      </div>
       <div class="cluster">
-        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn">Kunde anbinden</button>` : ""}
+        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn">${PLUS_ICON} Kunde anbinden</button>` : ""}
         ${rmmButtonHtml()}
         ${dokuStartMoreMenuHtml()}
       </div>
@@ -1916,7 +1919,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
               : `${counts.rack_devices} davon im Schrank`,
       })}
       ${kpiTileHtml({
-        label: "Alerts",
+        label: "Alarme",
         value: counts.open_alerts || 0,
         href: `#/kunden/${customerId}/alerts`,
         sub: counts.open_alerts ? `${SEVERITY_LABELS[counts.worst_alert] || counts.worst_alert} als schlimmste` : "nichts offen",
@@ -4033,6 +4036,9 @@ let itDokuTabGeneration = 0;
 function itDokuTabToken() {
   return itDokuTabGeneration;
 }
+const PLUS_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+
 function setItDokuTabActions(actions) {
   const primarySlot = document.getElementById("itdoku-primary");
   const menuSlot = document.getElementById("itdoku-tab-menu");
@@ -4052,7 +4058,7 @@ function setItDokuTabActions(actions) {
       b.type = "button";
       b.className = "btn btn-primary";
       if (actions.primary.id) b.id = actions.primary.id;
-      b.textContent = actions.primary.label;
+      b.innerHTML = PLUS_ICON + " " + escapeHtml(actions.primary.label);
       if (actions.primary.run) b.addEventListener("click", actions.primary.run);
       primarySlot.appendChild(b);
     }
@@ -7876,7 +7882,7 @@ function liveInventoryHtml(inv) {
 
 function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, liveInventory, alerts, documents }, customerId) {
   return `
-    ${alerts && alerts.length ? `<section class="dash-card alert-panel"><header class="dash-card-head"><h2>${alerts.length} ${alerts.length === 1 ? "offener Alert" : "offene Alerts"}</h2></header>
+    ${alerts && alerts.length ? `<section class="dash-card alert-panel"><header class="dash-card-head"><h2>${alerts.length} ${alerts.length === 1 ? "offener Alarm" : "offene Alarme"}</h2></header>
       <ul class="alert-list">${alerts.map((a) => alertRowHtml({ ...a, customer_id: device.customer_id, general_device_id: device.id, device_name: device.name }, { showCustomer: false, showDevice: false })).join("")}</ul></section>` : ""}
     ${suggestionsPanelHtml(suggestions)}
     <div class="ov-grid">
@@ -8725,14 +8731,14 @@ async function renderRmmOverview() {
     <div class="kpi-row">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
       ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, subClass: a.offline ? "is-warn" : "" })}
-      ${kpiTileHtml({ label: "Alerts", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
+      ${kpiTileHtml({ label: "Alarme", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
       ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/geraete-alle?neustart=1", sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
       ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm", sub: `${o.groups.length} Gruppen` })}
     </div>
 
     <section class="dash-card">
-      <header class="dash-card-head"><h2>Offene Alerts</h2><span class="muted">${alerts.total > alerts.items.length ? `die ${alerts.items.length} wichtigsten von ${alerts.total}` : alerts.total}</span></header>
+      <header class="dash-card-head"><h2>Offene Alarme</h2><span class="muted">${alerts.total > alerts.items.length ? `die ${alerts.items.length} wichtigsten von ${alerts.total}` : alerts.total}</span></header>
       ${alerts.items.length ? `<ul class="alert-list" id="rmm-alerts">${alerts.items.map((x) => alertRowHtml(x)).join("")}</ul>` : `<p class="muted" style="margin:0;">Nichts offen.</p>`}
       <p style="margin:var(--space-3) 0 0;"><a href="#/rmm/alarme">Alle Alarme anzeigen</a> · <a href="#/rmm/wartung">Wartungsfenster</a></p>
     </section>
@@ -8740,7 +8746,7 @@ async function renderRmmOverview() {
     <div class="rmm-grid">
       <section class="dash-card">
         <header class="dash-card-head"><h2>Kunden</h2></header>
-        ${o.customers.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Kunde</th><th>Agenten</th><th>Offline</th><th>Alerts</th><th>Ohne Gerät</th></tr></thead>
+        ${o.customers.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Kunde</th><th>Agenten</th><th>Offline</th><th>Alarme</th><th>Ohne Gerät</th></tr></thead>
           <tbody>${o.customers.map((c) => `<tr><td><a href="#/kunden/${c.id}/agenten">${escapeHtml(c.name)}</a></td><td>${c.agents}</td>
             <td>${c.offline ? `<a href="#/geraete-alle?kunde=${c.id}&agent=offline">${c.offline}</a>` : ""}</td>
             <td>${c.open_alerts ? `<a href="#/rmm/alarme?kunde=${c.id}">${c.open_alerts}</a>` : ""}</td>
@@ -8893,15 +8899,15 @@ async function renderAgentVersions() {
 }
 
 async function renderCustomerAlerts(customerId) {
-  view.innerHTML = loadingHtml("Lädt Alerts...");
+  view.innerHTML = loadingHtml("Lädt Alarme...");
   const [{ customer }, live, done] = await Promise.all([
     api(`/api/customers/${customerId}`), api(`/api/customers/${customerId}/alerts`), api(`/api/customers/${customerId}/alerts?status=resolved&limit=20`),
   ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Alerts");
+  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Alarme");
   setShellCustomer(customer);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div><h1>Alerts</h1></div>
+      <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div><h1>Alarme</h1></div>
       <div class="cluster">${rmmButtonHtml(customerId)}</div>
     </div>
     <section class="dash-card"><header class="dash-card-head"><h2>Offen</h2></header>

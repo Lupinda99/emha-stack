@@ -12,16 +12,33 @@ let templatesCache = [];
 // textContent/innerHTML escaped nur & < > und geschützte Leerzeichen — Anführungszeichen bleiben
 // stehen. Die Formularfelder setzen Fremddaten aber in `value="…"`, wo ein `"` aus dem Attribut
 // ausbräche; deshalb hier zusätzlich beide Anführungszeichen.
+const PLUS_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+
+// Primäraktion im Kopf je aktivem Reiter (Durchlauf/Vorlage anlegen) -- Bauregel: SVG-Plus +
+// "<Objekt> anlegen", rechts im .view-header, statt "+ X" im Kartenkopf/der Werkzeugleiste.
+function setHeaderAction(action) {
+  const el = document.getElementById("view-head-actions");
+  if (!el) return;
+  if (!action) {
+    el.innerHTML = "";
+    return;
+  }
+  const perm = action.perm ? ` data-perm="${action.perm}"` : "";
+  el.innerHTML = `<button type="button" class="btn btn-primary" id="hdr-new-btn"${perm}>${PLUS_ICON} ${escapeHtml(action.label)}</button>`;
+  document.getElementById("hdr-new-btn").addEventListener("click", action.onClick);
+}
+
 function escapeHtml(str) {
   const d = document.createElement("div");
   d.textContent = str ?? "";
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function fmtDate(ts) {
-  return ts ? new Date(ts).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" }) : "—";
+  return window.stackFormat.dateTime(ts);
 }
 function fmtDay(ts) {
-  return ts ? new Date(ts).toLocaleDateString("de-DE", { dateStyle: "medium" }) : "—";
+  return window.stackFormat.date(ts);
 }
 function fmtMinutes(min) {
   if (min == null || min === "") return "";
@@ -257,6 +274,7 @@ async function render() {
   detachWorkModeKeys();
   const route = parseHash();
   syncTabAttrs(route.tab);
+  setHeaderAction(null); // je Reiter neu gesetzt (renderOverview/renderRuns/renderTemplates); sonst leer.
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
     switch (route.tab) {
@@ -404,7 +422,7 @@ async function renderOverview() {
     </section>
 
     <section class="card" style="margin-top:var(--space-5);">
-      <div class="card-head"><h2>Meine Durchläufe</h2><button class="btn btn-primary btn-sm" id="ov-new-run" data-perm="runbooks.ausfuehren">+ Durchlauf</button></div>
+      <div class="card-head"><h2>Meine Durchläufe</h2></div>
       ${dash.mine.length ? runsTableHtml(dash.mine, { showAssignee: false }) : `<p class="muted">Kein offener Durchlauf ist ${escapeHtml(me.name || "dir")} zugewiesen.</p>`}
       ${moreLink(dash.mine.length, mineTotal, "mine")}
     </section>
@@ -429,7 +447,7 @@ async function renderOverview() {
       navigate("#/runs");
     })
   );
-  document.getElementById("ov-new-run").addEventListener("click", () => openNewRunDialog());
+  setHeaderAction({ label: "Durchlauf anlegen", perm: "runbooks.ausfuehren", onClick: () => openNewRunDialog() });
 }
 
 // --- Durchläufe --------------------------------------------------------------------------------
@@ -499,7 +517,6 @@ async function renderRuns() {
       <span class="spacer"></span>
       ${anyFilter ? `<button class="btn btn-ghost btn-sm" id="f-reset">Filter zurücksetzen</button>` : ""}
       <a class="btn btn-ghost" id="runs-export" href="/api/runs/export.csv?${runsParams()}" download>CSV exportieren</a>
-      <button class="btn btn-primary" id="add-run-btn" data-perm="runbooks.ausfuehren">+ Durchlauf</button>
     </div>
     <div id="runs-bulk" class="bulk-bar no-print" hidden></div>
     <div id="runs-body"></div>
@@ -532,7 +549,7 @@ async function renderRuns() {
     renderRuns();
   };
   document.getElementById("f-reset")?.addEventListener("click", resetFilter);
-  document.getElementById("add-run-btn").addEventListener("click", () => openNewRunDialog());
+  setHeaderAction({ label: "Durchlauf anlegen", perm: "runbooks.ausfuehren", onClick: () => openNewRunDialog() });
 
   const body = document.getElementById("runs-body");
   if (runs.length === 0) {
@@ -1510,7 +1527,6 @@ async function renderTemplates() {
     <div class="toolbar" style="margin-bottom:var(--space-4);">
       ${archivedCount ? `<button type="button" class="chip" id="tpl-show-archived" aria-pressed="${showArchived}">Archivierte anzeigen <span class="chip-count">${archivedCount}</span></button>` : ""}
       <span class="spacer"></span>
-      <button class="btn btn-primary" id="add-template-btn" data-perm="runbooks.vorlagen">+ Vorlage</button>
     </div>
     <div id="templates-body"></div>
   `;
@@ -1518,7 +1534,7 @@ async function renderTemplates() {
     showArchived = !showArchived;
     renderTemplates();
   });
-  document.getElementById("add-template-btn").addEventListener("click", () => navigate("#/templates/new"));
+  setHeaderAction({ label: "Vorlage anlegen", perm: "runbooks.vorlagen", onClick: () => navigate("#/templates/new") });
 
   const body = document.getElementById("templates-body");
   if (shown.length === 0) {

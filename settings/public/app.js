@@ -27,7 +27,12 @@
     return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
   function fmtDate(ts) {
-    return ts ? new Date(ts).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "—";
+    // Bug 2026-09-28: dateStyle:"short" lieferte ein zweistelliges Jahr.
+    return window.stackFormat.dateTime(ts);
+  }
+  // Nur fürs Protokoll (Audit-Log): Sekunden gehören laut Glossar in Protokolle/Monitoring-Logs.
+  function fmtDateSeconds(ts) {
+    return window.stackFormat.dateTimeSeconds(ts);
   }
   async function api(path, opts) {
     const o = opts || {};
@@ -1233,7 +1238,7 @@
             (e.after ? '<div><div class="small muted">nachher</div><pre>' + escapeHtml(JSON.stringify(e.after, null, 2)) + "</pre></div>" : "") +
             "</div></details>"
           : "—";
-        return "<tr><td class=\"nowrap\">" + fmtDate(e.ts) + "</td><td>" + escapeHtml(e.actor) + "</td><td>" + escapeHtml(ACTION_LABELS[e.action] || e.action) + "</td><td>" + escapeHtml(e.target || "—") + "</td><td>" + detail + "</td></tr>";
+        return "<tr><td class=\"nowrap\">" + fmtDateSeconds(e.ts) + "</td><td>" + escapeHtml(e.actor) + "</td><td>" + escapeHtml(ACTION_LABELS[e.action] || e.action) + "</td><td>" + escapeHtml(e.target || "—") + "</td><td>" + detail + "</td></tr>";
       })
       .join("");
   }

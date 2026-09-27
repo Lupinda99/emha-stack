@@ -35,7 +35,7 @@ function readRolloutFields(root, prefix) {
   };
 }
 const runBadge = (status) => { const [k, t] = RUN_STATUS[status] || ["info", status]; return rmmStatusBadge(k, t); };
-const fmtTime = (t) => (t ? new Date(t).toLocaleString("de-DE") : "–");
+const fmtTime = (t) => window.stackFormat.dateTime(t);
 
 // Auge und Kopieren für geheime Felder (Bauregel 4: maskiert, aufdecken, kopieren) — EYE_ICON und
 // COPY_ICON kommen aus app.js (dieselben Symbole wie bei den Zugängen).

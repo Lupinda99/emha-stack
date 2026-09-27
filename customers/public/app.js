@@ -24,10 +24,10 @@ function escapeHtml(str) {
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function fmtDate(ts) {
-  return ts ? new Date(ts).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "—";
+  return window.stackFormat.dateTime(ts);
 }
 function fmtDay(ts) {
-  return ts ? new Date(ts).toLocaleDateString("de-DE", { dateStyle: "medium" }) : "—";
+  return window.stackFormat.date(ts);
 }
 // Fälligkeitsdatum des endgültigen Löschens: deletedAt + Papierkorb-Frist. Der Kunde selbst kennt
 // diesen Termin nicht (er steht nirgends gespeichert) — er ergibt sich aus der Einstellung.
@@ -245,7 +245,9 @@ function renderHead({ title, crumb = "", metaHtml = "", primary = "", secondary 
     </div>
     <div class="head-actions no-print">${secondary}${primary}${moreMenuHtml(groups)}</div>`;
   updateReconcileCount(reconcileOpen);
-  document.title = title === "Kunden" ? "Kunden" : `${title} · Kunden`;
+  // Marke am Ende, wie know/handbuch.js es vormacht -- nicht hart codiert (window.stack.name).
+  const brand = (window.stack && window.stack.name) || "";
+  document.title = [title === "Kunden" ? null : title, "Kunden", brand].filter(Boolean).join(" · ");
 }
 
 function wireHead() {

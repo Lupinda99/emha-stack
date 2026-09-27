@@ -36,7 +36,7 @@ function holdsTableHtml(items, { showCustomer = true, focusId = null } = {}) {
       <td>${escapeHtml(h.summary)}</td>
       ${showCustomer ? `<td>${h.customer_id ? `<a href="#/kunden/${h.customer_id}/agenten">${escapeHtml(h.customer_name || "")}</a>` : "–"}</td>` : ""}
       <td>${escapeHtml(h.risk_label || h.risk_class)}</td>
-      <td>${escapeHtml(h.requested_by)} <span class="muted">· ${new Date(h.requested_at).toLocaleString("de-DE")}</span></td>
+      <td>${escapeHtml(h.requested_by)} <span class="muted">· ${window.stackFormat.dateTime(h.requested_at)}</span></td>
       <td>${holdBadgeHtml(h.hold_until)}${h.notify_error ? ` <span class="badge badge-danger" title="${escapeHtml(h.notify_error)}">! Nachricht nicht zugestellt</span>` : ""}</td>
       <td class="hold-cell-actions">${h.can_cancel
         ? `<button type="button" class="btn btn-ghost btn-sm hold-cancel-btn" data-id="${h.id}" data-summary="${escapeHtml(h.summary)}">Abbrechen</button>` : ""}</td>

@@ -29,7 +29,7 @@ function wlAgeBetween(fromIso, toIso) {
   return `${Math.round(min / 1440)} Tage`;
 }
 function wlDateTime(iso) {
-  return iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
+  return iso ? window.stackFormat.dateTime(iso) : "";
 }
 // Wert für <input type="datetime-local"> in Ortszeit.
 function wlLocalInput(date) {
@@ -734,7 +734,7 @@ function lcDeviceGroup(g, { may, mayLink }) {
 // vor allem Agenten mit inzwischen rotiertem Credential (401). Rückweg: neu registrieren über ein
 // Einmal-Skript in MeshCentral. Runbook: docs/betrieb/wiederanlauf.md, Handbuch „RMM".
 function lcTime(iso) {
-  return iso ? new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+  return iso ? window.stackFormat.dateTime(iso) : "—";
 }
 
 function lcRecoveryHtml(rec, { mayEnroll, mayRemote }) {
