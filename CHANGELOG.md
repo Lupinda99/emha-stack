@@ -475,6 +475,20 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Kopfleiste und Seitenbreiten einheitlich** (Design-Runde 2026-09-28, Paket d1-shell): die
+  Kopfleiste ist ab 1280 px in jeder App einzeilig und 64 px hoch (vorher mit Kundenchip 93 px,
+  ohne 64 px — der Inhalt sprang beim App-Wechsel), unter 1280 px in jeder App zweizeilig. Dafür
+  stehen die Bereiche oberhalb 640 px als Wort ohne Zeichen, die Suche unter 1600 px nur als
+  Zeichen (Name und Strg+K im Tooltip), der Kundenchip ist dort höchstens 9rem breit. Zwei
+  Seitenbreiten über eine Klasse am `<main>`: `page-narrow` 720 px (pass, share, convert, lookup,
+  speak, labels, profile; vorher 560/640) und `page-wide` 1280 px (alle übrigen), dazu die
+  Ausnahme `page-full` 1760 px für tickets; keine app-eigenen `--page-max`-/`max-width`-Regeln
+  mehr. tickets: alle Reiter gleich breit (vorher Liste/Board/Planung/Akte 1760 px, Übersicht und
+  übrige Seiten 1280 px — H1 und „Ticket anlegen" sprangen beim Reiterwechsel).
+  Neuer Aktionen-Slot `.view-header-actions` im Seitenkopf; Playbook und Katalog um Regeln für
+  Anlegen-Knopf, Reiter-Ort, Layoutbreiten und ein verbindliches Glossar ergänzt.
+- **Tabellenköpfe**: Beschriftungen sortierbarer und nicht sortierbarer Spalten stehen auf einer
+  Höhe (vorher sortierbare rund 4 px tiefer, z. B. Kundenliste).
 - **customers: eigenes Geheimnis je aufrufendem Dienst + Allowlist je Route** (Härtung, haert-secrets):
   `/api/internal/*` prüft `CUSTOMERS_SECRET_<APP>` (zwölf neue `.env`-Schlüssel, Nachrüsten mit
   `scripts/secrets/add-customers-secrets.sh`) statt des von allen geteilten

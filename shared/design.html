@@ -109,6 +109,7 @@
     <a href="#laden">Laden und Leere</a>
     <a href="#konsole">Konsole — Toast, Teilausfall, Filter, Panel</a>
     <a href="#shell">App-Shell</a>
+    <a href="#begriffe">Begriffe und Formate</a>
     <a href="#bewegung">Bewegung</a>
     <a href="#barrierefrei">Barrierefreiheit</a>
   </nav>
@@ -234,14 +235,19 @@
   <!-- ================================================================== -->
   <section id="aufbau">
     <h2>Seitenaufbau</h2>
-    <p>Eine App schreibt <strong>keine eigene <code>main</code>-Regel</strong> mehr. Sie sagt nur,
-       wie breit sie ist.</p>
-<pre>:root { --page-max: var(--w-tool); }   /* 640px — ein Werkzeug auf einer Karte */
-:root { --page-max: var(--w-form); }   /* 560px — ein schmales Formular        */
-:root { --page-max: var(--w-page); }   /* 960px — Übersicht mit Raster/Tabelle */</pre>
+    <p>Eine App schreibt <strong>keine eigene <code>main</code>-Regel</strong> und kein
+       <code>--page-max</code> mehr. Es gibt zwei Breiten und eine Ausnahme; welche, sagt eine Klasse am
+       <code>&lt;main&gt;</code> in der <code>index.html</code>.</p>
+<pre>&lt;main class="page-narrow" id="view"&gt;   /* --w-narrow  720px — Einzelwerkzeug auf einer Karte
+                                          pass, share, convert, lookup, speak, labels, profile */
+&lt;main class="page-wide" id="main"&gt;     /* --w-page   1280px — Arbeitsbereich mit Listen/Tabellen
+                                          alle übrigen, auch go und sites */
+&lt;main class="page-full" id="main"&gt;     /* --w-full   1760px — Ausnahme: sehr breite Tabelle/Board
+                                          nur tickets, dann für ALLE Reiter */</pre>
     <div class="callout">
-      Vorher stand <code>main { max-width; margin:0 auto; padding }</code> neunmal kopiert im
-      Bestand — mit drei verschiedenen Breiten und zwei verschiedenen Innenabständen.
+      Alle Reiter einer App haben dieselbe Breite: H1 und Knöpfe im Kopf springen beim
+      Reiterwechsel nicht. Vorher standen drei Breiten (560/640/1280) je App auf
+      <code>:root</code>, und tickets schaltete nur für Liste, Board und Planung auf 1760px um.
     </div>
     <p>Dazu vier Anordnungshilfen, die die meisten einzelnen <code>margin-top</code>-Angaben
        ersetzen:</p>
@@ -273,6 +279,37 @@
       keine von beiden wichtig. Die Beschriftung sagt, was passiert — „Speichern“, nicht
       „Absenden“ — und behält denselben Namen durch den ganzen Vorgang: was „Veröffentlichen“
       heißt, meldet danach „Veröffentlicht“.
+    </div>
+
+    <h3 id="anlegen">Anlegen — die Primäraktion einer Liste</h3>
+    <p>Überall gleich und an derselben Stelle: rechts im <code>.view-header</code>, im
+       Aktionen-Slot <code>.view-header-actions</code>, <code>.btn-primary</code> mit Plus-Zeichen
+       und „<em>Objekt</em> anlegen“ — nie „Neu“, „Erstellen“ oder „Hinzufügen“. Reiter folgen
+       direkt darunter.</p>
+    <div class="demo block">
+      <div class="view-header">
+        <div><h1 style="font-size:var(--fs-xl)">Kunden</h1><p>Alle Kunden mit Ansprechpartner und Status.</p></div>
+        <div class="view-header-actions">
+          <button type="button" class="btn btn-ghost">Importieren</button>
+          <button type="button" class="btn btn-primary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Kunde anlegen</button>
+        </div>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Beispiel Anlegen">
+        <button class="tab-btn" role="tab" aria-selected="true">Aktiv</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Alle</button>
+      </div>
+    </div>
+<pre>&lt;div class="view-header"&gt;
+  &lt;div&gt;&lt;h1&gt;Kunden&lt;/h1&gt;&lt;p&gt;Einleitung …&lt;/p&gt;&lt;/div&gt;
+  &lt;div class="view-header-actions"&gt;            &lt;!-- Aktionen-Slot, rechtsbündig --&gt;
+    &lt;button class="btn btn-primary"&gt;&lt;svg …plus…&gt;&lt;/svg&gt;Kunde anlegen&lt;/button&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+&lt;div class="tabs" role="tablist"&gt;…&lt;/div&gt;     &lt;!-- direkt darunter, nie in einer .card --&gt;</pre>
+    <div class="callout">
+      <code>.view-actions</code>, <code>.actions</code> und <code>.toolbar</code> im Kopf verhalten
+      sich wie <code>.view-header-actions</code> (ältere Namen derselben Stelle); neuer Code nimmt
+      <code>.view-header-actions</code>. Höchstens ein Primärknopf je Ansicht.
     </div>
   </section>
 
@@ -358,7 +395,10 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
   <!-- ================================================================== -->
   <section id="reiter">
     <h2>Reiter und Filter</h2>
-    <p>Zwei Bauformen, und eine klare Regel, wann welche.</p>
+    <p>Zwei Bauformen, und eine klare Regel, wann welche. Und eine Regel für den Ort:
+       Reiter stehen <strong>immer direkt unter dem <code>.view-header</code></strong>, nie in einer
+       <code>.card</code> — sie wechseln die Ansicht, in einer Karte sähen sie aus wie ein Teil
+       davon (Beispiel unter <a href="#anlegen">Anlegen</a>).</p>
 
     <h3>Unterstrich — gliedert eine Ansicht</h3>
     <p>Bis etwa sechs Einträge, eine Zeile. Sie ordnen die Seite und konkurrieren nicht mit den
@@ -740,8 +780,10 @@ window.stackDialog.release();                          // beim Schließen, gibt 
           <tr><td><code>&lt;html data-shell-customer="off"&gt;</code></td><td>Werkzeug ohne Kundenbezug: der Chip wird gedämpft angezeigt, nie stillschweigend entfernt</td></tr>
           <tr><td><code>&lt;main id="…"&gt;</code></td><td>Ziel des Skip-Links; fehlt die id, setzt die Shell <code>id="main"</code></td></tr>
           <tr><td>Strg/Cmd + K</td><td>Command Palette. <code>/</code> bleibt den Apps</td></tr>
+          <tr><td>≥ 1600&nbsp;px</td><td>eine Zeile, 64&nbsp;px; Bereiche als Wort, „Suche“ mit Tastenkürzel</td></tr>
+          <tr><td>1280–1599&nbsp;px</td><td>eine Zeile, 64&nbsp;px; Suche als Zeichen, Kundenchip höchstens 9rem</td></tr>
+          <tr><td>641–1279&nbsp;px</td><td>zwei Zeilen in jeder App: die Bereiche stehen in der zweiten Zeile</td></tr>
           <tr><td>&lt; 640&nbsp;px</td><td>Hamburger → Sheet; Kundenchip in eigener Zeile unter der Leiste</td></tr>
-          <tr><td>640–880&nbsp;px</td><td>Bereiche als Zeichen mit <code>aria-label</code> und <code>title</code></td></tr>
         </tbody>
       </table>
     </div>
@@ -779,6 +821,43 @@ window.stackShell.customer                 // {id,name,number} | null  (Getter)
 document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder null */);</code></pre>
       <p><code>links.js</code> friert <code>window.stack</code> ein — verbindlich ist deshalb
          <code>window.stackShell</code>.</p>
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="begriffe">
+    <h2>Begriffe und Formate</h2>
+    <p>Verbindlich für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht
+       (Glossar in <code>docs/ui-playbook.md</code>, Abschnitt 1c). Code-Bezeichner bleiben.</p>
+    <div class="demo block">
+      <table class="data-table">
+        <caption class="sr-only">Glossar</caption>
+        <thead><tr><th scope="col">So</th><th scope="col">Nicht so</th></tr></thead>
+        <tbody>
+          <tr><td>Alarm</td><td>Alert</td></tr>
+          <tr><td>Benutzer</td><td>Nutzer, User</td></tr>
+          <tr><td>Kunde</td><td>Client, Mandant</td></tr>
+          <tr><td>Notfallhandbuch</td><td>Notfall-Handbuch</td></tr>
+          <tr><td>Ticket</td><td>Issue</td></tr>
+          <tr><td>Monitor</td><td>Check</td></tr>
+          <tr><td>Runbook (Vorlage) · Durchlauf (Ausführung)</td><td>Playbook, Run</td></tr>
+          <tr><td>Gerät</td><td>Device</td></tr>
+          <tr><td>… anlegen (Primäraktion)</td><td>Neu, Erstellen, Hinzufügen</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="demo">
+      <span class="badge badge-ok">✓ Aktiv</span>
+      <span class="badge badge-danger">✕ Fehler</span>
+      <span>24.09.2026</span>
+      <span>24.09.2026, 20:37</span>
+      <span>99,9&nbsp;%</span>
+    </div>
+    <div class="callout">
+      Status-Wörter groß und mit Zeichen. Umlaute immer echt, nie „ae/oe/ue“. Datum
+      <code>24.09.2026</code>, mit Zeit <code>24.09.2026, 20:37</code> — Sekunden nur in
+      Protokollen und Monitoring-Logs. Zahlen und Prozent nach de-DE (<code>99,9&nbsp;%</code>).
+      Umgesetzt über <code>shared/format.js</code>, nie von Hand zusammengesetzt.
     </div>
   </section>
 

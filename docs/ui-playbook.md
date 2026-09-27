@@ -1,6 +1,6 @@
 # UI-Playbook — wie wir Oberflächen bauen
 
-Stand 2026-09-23. Gilt für jede App im Stack. Die Bausteine selbst stehen in `shared/tokens.css`
+Stand 2026-09-28. Gilt für jede App im Stack. Die Bausteine selbst stehen in `shared/tokens.css`
 und sind in `shared/design.html` (auf jedem Host unter `/shared/design.html`) mit Beispiel zu sehen.
 Dieses Dokument sagt, **welchen Baustein man wann nimmt** — damit jede App gleich funktioniert und
 niemand ein Problem zum zweiten Mal löst.
@@ -9,12 +9,88 @@ niemand ein Problem zum zweiten Mal löst.
 
 1. `.view-header` — in JEDER App, auch in einfachen Werkzeugen (H1 und Einleitung stehen darin,
    nicht in der ersten Karte): Brotkrume, H1, höchstens zwei Knöpfe, dazu genau ein „Mehr"-Menü
-   (`shared/more-menu.js`) für Seltenes (Import/Export, Papierkorb …).
-2. Darunter höchstens fünf Reiter (`.tabs`) für Tägliches.
+   (`shared/more-menu.js`) für Seltenes (Import/Export, Papierkorb …). Die Knöpfe stehen rechts im
+   **Aktionen-Slot** `<div class="view-header-actions">` (siehe 1b).
+2. Darunter höchstens fünf Reiter (`.tabs`) für Tägliches — **immer direkt unter dem
+   `.view-header`** (Geschwister, kein Zwischenelement), **nie in einer `.card`**. Reiter wechseln
+   die Ansicht; in einer Karte sähen sie aus wie ein Teil dieser Karte.
 3. Dann Werkzeugleiste (`.toolbar`/`.filter-bar`): Suche und Filter **linksbündig in einer Reihe**,
    Zähler rechts. Keine zweite, rechts abgesetzte Leiste.
 4. Inhalt als Karten (`section.card`). Oben steht, was man zuerst wissen muss (Überblick,
    Kennzahlen, Risiken) — als **eine** Karte, nicht als lose Kacheln.
+
+## 1a. Layoutbreiten (seit 2026-09-28)
+
+Es gibt genau zwei Breiten für den Hauptcontainer, gewählt über eine Klasse am `<main>` in der
+`index.html` — nie über eine eigene `main`-/`max-width`-Regel oder `--page-max` in der App-CSS:
+
+| Klasse | Breite | Für | Apps |
+|---|---|---|---|
+| `<main class="page-narrow">` | `--w-narrow` 720 px | Einzelwerkzeug auf einer Karte | pass, share, convert, lookup, speak, labels, profile |
+| `<main class="page-wide">` | `--w-page` 1280 px | Arbeitsbereich mit Listen, Tabellen, Board | alle übrigen (customers, doku, status, runbooks, emergency, know, go, settings, sites) |
+| `<main class="page-full">` | `--w-full` 1760 px | Ausnahme: Hauptansicht ist eine sehr breite Tabelle/ein Board | nur tickets (Ticketliste mit allen Spalten ≈ 1450 px) |
+
+Innerhalb einer App haben **alle Reiter dieselbe Breite** — H1 und Knöpfe im Kopf dürfen beim
+Reiterwechsel nicht springen. Kein Umschalten der Breite per Skript (tickets schaltete bis
+2026-09-28 Liste/Board/Planung auf 1760 px, Übersicht blieb bei 1280 px).
+Ohne Klasse gilt die breite Fassung. Öffentliche Einzelseiten ohne Shell (Meldeformular, Statusseite,
+Portal) dürfen einen festen schmaleren Wert setzen.
+
+## 1b. Anlegen-Button (Primäraktion)
+
+Die Aktion, mit der man in einer Liste ein neues Objekt anlegt, sieht überall gleich aus und steht
+überall an derselben Stelle:
+
+- **Ort:** rechts im `.view-header`, im Aktionen-Slot `.view-header-actions`, als letzter Knopf vor
+  dem Mehr-Menü. Nicht in einer Werkzeugleiste, nicht über der Tabelle, nicht in einer Karte.
+  (Ältere Namen derselben Stelle — `.view-actions`, `.actions`, `.toolbar` — verhalten sich gleich;
+  neuer Code nimmt `.view-header-actions`.)
+- **Aussehen:** `.btn.btn-primary`, davor das Plus-Zeichen als Inline-SVG (16 px,
+  `stroke="currentColor"`), Text **„<Objekt> anlegen"** („Kunde anlegen", „Ticket anlegen",
+  „Monitor anlegen"). Nicht „Neu", „Neuer …", „Erstellen" oder „Hinzufügen".
+- Pro Ansicht höchstens **ein** Primärknopf. Ein leerer Zustand (`.empty-state`) darf denselben
+  Knopf zusätzlich zeigen („Ersten Kunden anlegen").
+
+```html
+<div class="view-header">
+  <div><h1>Kunden</h1><p>Alle Kunden mit Ansprechpartner und Status.</p></div>
+  <div class="view-header-actions">
+    <button type="button" class="btn btn-primary" id="customer-new">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      Kunde anlegen
+    </button>
+  </div>
+</div>
+<div class="tabs" role="tablist">…</div>
+```
+
+## 1c. Glossar (verbindlich)
+
+Gleiche Dinge heißen in jeder App gleich. Code-Bezeichner bleiben, wie sie sind — das Glossar gilt
+für alles, was auf dem Bildschirm, in Meldungen, Mails und im Handbuch steht.
+
+| So | Nicht so |
+|---|---|
+| **Alarm** | Alert |
+| **Benutzer** | Nutzer, User |
+| **Kunde** | Client, Mandant |
+| **Notfallhandbuch** | Notfall-Handbuch, Emergency |
+| **Ticket** | Issue |
+| **Monitor** | Check (für das überwachte Objekt) |
+| **Runbook** (Vorlage) / **Durchlauf** (eine Ausführung) | Playbook, Run |
+| **Gerät** | Device |
+| **anlegen** (Primäraktion, siehe 1b) | Neu, Erstellen, Hinzufügen |
+
+- **Status-Wörter** groß und immer mit Zeichen: „✓ Aktiv", „✕ Fehler", „! Überfällig", „– Offen"
+  (siehe 5).
+- **Umlaute immer echt** (ä, ö, ü, ß) — nie „ae/oe/ue/ss" als Ersatz, auch nicht in Meldungen,
+  Dateinamen-Vorschlägen oder Mails.
+- **Datum** `24.09.2026`, **Datum mit Zeit** `24.09.2026, 20:37`. Sekunden nur in Protokollen und
+  Monitoring-Logs (`24.09.2026, 20:37:05`).
+- **Zahlen und Prozent** nach de-DE: `1.234`, `99,9 %` (geschütztes Leerzeichen vor %, wie `Intl.NumberFormat("de-DE")` es setzt).
+- Umgesetzt über **`shared/format.js`** — Datum, Zeit, Zahl und Prozent nie von Hand mit
+  `toLocaleString`/Verkettung zusammensetzen.
 
 ## 2. Ein- und Ausklappen (überall)
 
@@ -101,8 +177,21 @@ eigene Seite zu haben. Erreichbar über Kontomenü, Dashboard unten links und Da
 
 ## 7. Kopfleiste
 
-Die Bereiche (Übersicht, Kunden, Service Desk …) stehen immer ausgeschrieben. Wird es eng, rücken
-sie in eine zweite Zeile — nie Zeichen ohne Wort. Unter 640 px übernimmt das Menü (Hamburger):
+Die Kopfleiste ist in jeder App gleich hoch und gleich angeordnet (seit 2026-09-28 feste Stufen
+statt einer Messung je Seite — vorher war sie mit Kundenchip 93 px, ohne 64 px hoch, und der Inhalt
+sprang beim App-Wechsel):
+
+| Breite | Kopfleiste |
+|---|---|
+| ab 1600 px | eine Zeile, 64 px; Bereiche als Wort, „Suche" mit Tastenkürzel |
+| 1280–1599 px | eine Zeile, 64 px; Suche nur als Zeichen, Kundenchip höchstens 9rem (Name mit „…") |
+| 641–1279 px | zwei Zeilen, immer: die Bereiche stehen in der zweiten Zeile |
+| bis 640 px | eine Zeile mit Menü (Hamburger), siehe unten |
+
+Die Bereiche (Übersicht, Kunden, Service Desk …) stehen immer ausgeschrieben, oberhalb 640 px ohne
+Zeichen davor — nie Zeichen ohne Wort. Wer der Kopfleiste etwas Breites hinzufügt (ein neuer
+Bereich, ein Knopf in der Konto-nav), misst bei 1280 px nach: der Platzplan steht im Kopfkommentar
+von `shared/app-shell.css`. Unter 640 px übernimmt das Menü (Hamburger):
 die Leiste ist dann eine Zeile (App-Name, Konto-Knöpfe, Suche, Menü ganz rechts), „emha /" und
 Hell/Dunkel stehen im Menü. `.shell-bar` (Suche, Glocke, Menü) wächst/schrumpft dort NICHT
 (Re-Audit R4: mit der Glocke reichte „darf schrumpfen" nicht mehr, der Menüknopf lief bei sehr

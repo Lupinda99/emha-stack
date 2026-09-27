@@ -44,8 +44,10 @@ Apps und bleibt gespeichert.
 
 Oben in jeder App steht die **Hauptnavigation** mit den Apps, die man am häufigsten braucht
 (Übersicht, Kunden, Service Desk, Dokumentation, Monitoring …). Alle übrigen stecken im
-Menü **Werkzeuge** rechts daneben. Auf dem Handy klappt das Ganze in ein Menü hinter
-dem Symbol mit den drei Strichen.
+Menü **Werkzeuge** rechts daneben. Auf großen Bildschirmen (ab 1280 Pixel Breite) steht die
+Kopfleiste in einer Zeile, auf kleineren stehen die Apps in einer zweiten Zeile darunter — in
+jeder App gleich. Auf dem Handy klappt das Ganze in ein Menü hinter dem Symbol mit den drei
+Strichen.
 
 Die [Übersicht](app:dashboard) ist die Startseite: was gerade Aufmerksamkeit braucht (offene
 Alarme, verletzte Fristen, fällige Prüfungen), zuletzt geöffnete Kunden und alle Apps mit
@@ -55,7 +57,8 @@ Suchfeld.
 
 <kbd>Strg</kbd> + <kbd>K</kbd> (auf dem Mac <kbd>⌘</kbd> + <kbd>K</kbd>) öffnet aus jeder App
 die **globale Suche**. Sie findet Apps, Kunden und Treffer aus Tickets, Dokumentation, Wissen und
-den anderen angebundenen Apps. Mit den Pfeiltasten auswählen, mit <kbd>Enter</kbd> öffnen. Du
+den anderen angebundenen Apps. Mit der Maus erreichst du sie über die Lupe oben rechts (auf sehr
+breiten Bildschirmen steht dort „Suche“). Mit den Pfeiltasten auswählen, mit <kbd>Enter</kbd> öffnen. Du
 findest nur, was du auch sehen darfst.
 
 # Glocke: Heute und Posteingang
