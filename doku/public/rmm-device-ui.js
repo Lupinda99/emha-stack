@@ -24,7 +24,7 @@ function renderHardwareTool(panel, agent) {
     const disks = Array.isArray(h.disks) ? h.disks : null;
     const vms = Array.isArray(h.vms) ? h.vms : null;
     panel.innerHTML = `
-      <p class="muted" style="margin-top:0;">Stand ${h.collectedAt ? escapeHtml(new Date(h.collectedAt).toLocaleString("de-DE")) : "–"} · kommt mit den Messwerten alle 5 Minuten (ab Agent 2.6).</p>
+      <p class="muted" style="margin-top:0;">Stand ${h.collectedAt ? escapeHtml(window.stackFormat.dateTime(h.collectedAt)) : "–"} · kommt mit den Messwerten alle 5 Minuten (ab Agent 2.6).</p>
       <section class="card">
         <h3 style="margin-top:0;">Festplatten</h3>
         ${!disks ? `<p class="muted" style="margin:0;">Noch keine Angaben${commandVersionHint(h.agentVersion)}.</p>` : `
@@ -95,7 +95,7 @@ function renderUserTool(panel, agent) {
       <section class="card stack" style="margin-top:var(--space-4);">
         <h3 style="margin:0;">Neustart mit Rückfrage</h3>
         <p class="hint" style="margin:0;">Der Benutzer wird gefragt „Jetzt neu starten?“. Bei „Nein“ fragt der Agent nach der Aufschubzeit erneut; ist die Frist erreicht, startet der Rechner mit einer Minute Vorwarnung neu. Ohne angemeldeten Benutzer startet er sofort neu.</p>
-        ${open ? `<p style="margin:0;">${rmmStatusBadge(...(STATUS[open.status] || ["info", open.status]))} ${escapeHtml(open.reason)} · ${open.prompts} Rückfrage(n)${open.last_answer ? ` · zuletzt: ${escapeHtml(open.last_answer)}` : ""}${open.deadline_at ? ` · Frist ${escapeHtml(new Date(open.deadline_at).toLocaleString("de-DE"))}` : ""}
+        ${open ? `<p style="margin:0;">${rmmStatusBadge(...(STATUS[open.status] || ["info", open.status]))} ${escapeHtml(open.reason)} · ${open.prompts} Rückfrage(n)${open.last_answer ? ` · zuletzt: ${escapeHtml(open.last_answer)}` : ""}${open.deadline_at ? ` · Frist ${escapeHtml(window.stackFormat.dateTime(open.deadline_at))}` : ""}
           ${can("rmm.command.reboot") ? `<button type="button" class="btn btn-ghost btn-sm" data-cancel-req="${open.id}">Abbrechen</button>` : ""}</p>`
           : can("rmm.command.reboot") ? `<form data-reboot class="cluster" style="align-items:flex-end;">
             <div class="field"><label for="rr-reason">Grund</label><input id="rr-reason" maxlength="200" value="Wartung"></div>
@@ -103,7 +103,7 @@ function renderUserTool(panel, agent) {
             <div class="field"><label for="rr-deadline">Spätestens nach</label><select id="rr-deadline"><option value="">keine Frist</option>${[[4, "4 Stunden"], [8, "8 Stunden"], [24, "1 Tag"], [72, "3 Tagen"]].map(([v, l]) => `<option value="${v}" ${v === 24 ? "selected" : ""}>${l}</option>`).join("")}</select></div>
             <button type="submit" class="btn btn-primary btn-sm">Neustart anfragen</button>
           </form>` : ""}
-        ${r.items.filter((x) => x !== open).length ? `<ul class="run-list">${r.items.filter((x) => x !== open).map((x) => `<li>${escapeHtml(new Date(x.created_at).toLocaleString("de-DE"))} · ${escapeHtml(x.reason)} · ${escapeHtml((STATUS[x.status] || ["", x.status])[1])}${x.last_answer ? ` (${escapeHtml(x.last_answer)})` : ""}</li>`).join("")}</ul>` : ""}
+        ${r.items.filter((x) => x !== open).length ? `<ul class="run-list">${r.items.filter((x) => x !== open).map((x) => `<li>${escapeHtml(window.stackFormat.dateTime(x.created_at))} · ${escapeHtml(x.reason)} · ${escapeHtml((STATUS[x.status] || ["", x.status])[1])}${x.last_answer ? ` (${escapeHtml(x.last_answer)})` : ""}</li>`).join("")}</ul>` : ""}
       </section>`;
     panel.querySelector("[data-msg]")?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -146,7 +146,7 @@ function renderKeysTool(panel, agent) {
     const row = (s) => `<tr>
       <th scope="row" data-label="${s.kind === "bitlocker" ? "Laufwerk" : "Konto"}">${escapeHtml(s.label || "–")}${s.key_id ? `<div class="muted mono" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(s.key_id)}</div>` : ""}</th>
       <td data-label="Status">${rmmStatusBadge(...(STATE[s.state] || ["info", s.state]))}</td>
-      <td data-label="Seit">${escapeHtml(new Date(s.confirmed_at || s.created_at).toLocaleString("de-DE"))}</td>
+      <td data-label="Seit">${escapeHtml(window.stackFormat.dateTime(s.confirmed_at || s.created_at))}</td>
       <td data-label="Wert">${mayReveal ? `<div class="input-with-actions"><input id="sec-${s.id}" type="${state.revealed[s.id] ? "text" : "password"}" class="mono" readonly value="${escapeHtml(state.revealed[s.id] || "••••••••••••")}" aria-label="Geheimnis">
         <button type="button" class="btn-icon" data-reveal="${s.id}" title="${state.revealed[s.id] ? "Verbergen" : "Anzeigen"}">${EYE_ICON}</button>
         <button type="button" class="btn-icon" data-copy="${s.id}" title="Kopieren">${COPY_ICON}</button></div>` : '<span class="muted">nur mit Recht auf Kennwörter</span>'}</td>
@@ -223,7 +223,7 @@ async function mountDeviceSnmp(el, device) {
       <div class="toolbar"><h3 style="margin:0;">SNMP-Überwachung</h3> ${status}<span class="spacer"></span>
         ${mayEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-snmp-edit>${t ? "Bearbeiten" : "Einrichten"}</button>` : ""}</div>
       ${!t ? `<p class="muted" style="margin:0;">Drucker, USV und Switches lassen sich über einen Agenten am Standort per SNMP überwachen (Toner, Batterie, Ports). Alarme dazu unter RMM → Checks (Typen „SNMP …“, „Drucker …“, „USV …“).</p>` : `
-      <p class="muted" style="margin:0;">${escapeHtml(t.host)} · ${escapeHtml(SNMP_PROFILES[t.profile] || t.profile)} · abgefragt von ${escapeHtml(t.poller_hostname || "–")}${t.collected_at ? ` · Stand ${escapeHtml(new Date(t.collected_at).toLocaleString("de-DE"))}` : ""}${t.enabled ? "" : " · pausiert"}</p>
+      <p class="muted" style="margin:0;">${escapeHtml(t.host)} · ${escapeHtml(SNMP_PROFILES[t.profile] || t.profile)} · abgefragt von ${escapeHtml(t.poller_hostname || "–")}${t.collected_at ? ` · Stand ${escapeHtml(window.stackFormat.dateTime(t.collected_at))}` : ""}${t.enabled ? "" : " · pausiert"}</p>
       ${d.sysName || d.sysDescr ? `<p style="margin:0;">${escapeHtml(d.sysName || "")}${d.uptimeSec != null ? ` · läuft seit ${escapeHtml(fmtUptime(d.uptimeSec))}` : ""}<br><span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(d.sysDescr || "")}</span></p>` : ""}
       ${Array.isArray(d.supplies) && d.supplies.length ? `<ul class="run-list">${d.supplies.map((x) => `<li>${escapeHtml(x.name)}: ${x.percent == null ? "–" : `${rmmStatusBadge(x.percent < 10 ? "danger" : x.percent < 25 ? "warn" : "ok", `${x.percent} %`)}`}</li>`).join("")}</ul>` : ""}
       ${d.ups ? `<p style="margin:0;">${d.ups.onBattery ? rmmStatusBadge("danger", "auf Batterie") : rmmStatusBadge("ok", "Netzbetrieb")} ${d.ups.chargePercent != null ? `Ladung ${escapeHtml(String(d.ups.chargePercent))} %` : ""}${d.ups.minutesLeft != null ? ` · Restlaufzeit ${escapeHtml(String(d.ups.minutesLeft))} min` : ""}${d.ups.batteryLow ? ` ${rmmStatusBadge("warn", "Batterie schwach")}` : ""}</p>` : ""}
@@ -373,7 +373,7 @@ async function renderVulnerabilities(body) {
     <section class="card stack" style="margin-top:var(--space-4);">
       <p style="margin:0;">Abgleich der installierten Programme mit der National Vulnerability Database (NIST) und der CISA-Liste bekannt ausgenutzter Lücken.
         Es ist ein Namens- und Versionsabgleich, kein Scan — „möglich“ heißt: prüfen und aktualisieren. Falsche Zuordnungen im Reiter „Bestand“ ausschließen.</p>
-      <p class="muted" style="margin:0; font-size:var(--fs-sm);">${r.mapped} Programme zugeordnet · ${r.checked} Versionen geprüft${r.last_check ? ` · zuletzt ${escapeHtml(new Date(r.last_check).toLocaleString("de-DE"))}` : " · der erste Abgleich läuft nach und nach (Ratenlimit der NVD)"}</p>
+      <p class="muted" style="margin:0; font-size:var(--fs-sm);">${r.mapped} Programme zugeordnet · ${r.checked} Versionen geprüft${r.last_check ? ` · zuletzt ${escapeHtml(window.stackFormat.dateTime(r.last_check))}` : " · der erste Abgleich läuft nach und nach (Ratenlimit der NVD)"}</p>
     </section>
     ${r.items.length ? `<section class="card" style="margin-top:var(--space-4);"><div class="table-scroll"><table class="data-table is-compact is-cards">
       <caption class="sr-only">Mögliche Schwachstellen</caption>

@@ -42,11 +42,31 @@ function escapeHtml(str) {
   d.textContent = str ?? "";
   return d.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
+const PLUS_ICON =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+
+// Primäraktion im Kopf je aktivem Reiter (Monitor/Heartbeat/Alarmregel anlegen) -- Bauregel: SVG-
+// Plus + "<Objekt> anlegen", rechts im .view-header, statt "+ X" in der Werkzeugleiste darunter.
+function setHeaderAction(action) {
+  const el = document.getElementById("view-head-actions");
+  if (!el) return;
+  if (!action) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `<button type="button" class="btn btn-primary" id="hdr-new-btn">${PLUS_ICON} ${escapeHtml(action.label)}</button>`;
+  document.getElementById("hdr-new-btn").addEventListener("click", action.onClick);
+}
+
 function fmtDate(ts) {
-  return ts ? new Date(ts).toLocaleString("de-DE") : "—";
+  // Bug 2026-09-28: toLocaleString() ohne Optionen liefert ein nicht genulltes Datum
+  // ("28.9.2026, 00:19:27") -- die Sekunden bleiben, weil diese Zeitstempel Prüf-/
+  // Monitoring-Protokolle sind (Glossar).
+  return window.stackFormat.dateTimeSeconds(ts);
 }
 function fmtPct(v) {
-  return v == null ? "—" : v.toFixed(1) + " %";
+  // Bug 2026-09-28: toFixed() kennt kein deutsches Komma ("100.0 %").
+  return window.stackFormat.percent(v);
 }
 
 async function api(path, opts) {
@@ -226,6 +246,10 @@ function sparklineSvg(points, width = 240, height = 40) {
 // --- Tabs ---------------------------------------------------------------------------------------
 const TABS = ["overview", "monitors", "heartbeats", "alerts", "maintenance", "public", "reports"];
 let activeTab = "overview";
+// Vertrag 2.5: nur bei tatsächlichem Kundenwechsel auf „Monitore“ springen -- das initiale
+// stack:customer-Ereignis der Shell beim Laden (ohne Kundenwahl) darf die Übersicht nicht mehr
+// verdrängen (Bug 2026-09-28: #/overview ließ sich nie öffnen).
+let lastStackCustomerId = undefined;
 
 // The top-level tab bar lives in index.html and is wired once at boot (unlike each render()'s
 // tab bars further down, which rebuild their own markup from scratch every time and so get fresh
@@ -279,6 +303,7 @@ function wireTableRegions(scopeEl) {
 
 async function render() {
   view.innerHTML = `<div class="stack"><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
+  setHeaderAction(null); // je Reiter neu gesetzt (renderMonitors/renderHeartbeats/renderAlerts); sonst leer.
   try {
     if (activeTab === "overview") await renderOverview();
     else if (activeTab === "monitors") await renderMonitors();
@@ -679,7 +704,7 @@ async function renderMonitors() {
           .join("")}
       </select>
       <span class="spacer"></span>
-      ${can("status.monitore") ? `<button class="btn btn-ghost" id="manage-customers-btn">Kunden verwalten</button><button class="btn btn-primary" id="add-monitor-btn">+ Monitor</button>` : ""}
+      ${can("status.monitore") ? `<button class="btn btn-ghost" id="manage-customers-btn">Kunden verwalten</button>` : ""}
     </div>
     <div id="monitors-body"></div>
   `;
@@ -688,9 +713,9 @@ async function renderMonitors() {
     renderMonitors();
   });
   if (can("status.monitore")) {
-    document.getElementById("add-monitor-btn").addEventListener("click", () => openMonitorDialog(null));
     document.getElementById("manage-customers-btn").addEventListener("click", () => openCustomersDialog());
   }
+  setHeaderAction(can("status.monitore") ? { label: "Monitor anlegen", onClick: () => openMonitorDialog(null) } : null);
 
   const body = document.getElementById("monitors-body");
   if (filtered.length === 0) {
@@ -1433,10 +1458,9 @@ async function renderHeartbeats() {
   await loadCustomers();
   const data = await api("/api/monitors?kind=heartbeat&locked=false");
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-4);"><span class="spacer"></span>${can("status.monitore") ? `<button class="btn btn-primary" id="add-hb-btn">+ Heartbeat</button>` : ""}</div>
     <div id="hb-body"></div>
   `;
-  if (can("status.monitore")) document.getElementById("add-hb-btn").addEventListener("click", () => openHeartbeatDialog(null));
+  setHeaderAction(can("status.monitore") ? { label: "Heartbeat anlegen", onClick: () => openHeartbeatDialog(null) } : null);
   const body = document.getElementById("hb-body");
   if (data.monitors.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p></div>`;
@@ -1567,7 +1591,7 @@ async function renderAlerts() {
       }
     </section>
     <section class="card" style="margin-top:var(--space-5);">
-      <div class="toolbar"><h2 style="margin:0;">Regeln</h2><span class="spacer"></span>${can("status.alarmregeln") && channels.channels.length > 0 ? `<button class="btn btn-primary" id="add-rule-btn">+ Regel</button>` : ""}</div>
+      <div class="toolbar"><h2 style="margin:0;">Regeln</h2></div>
       ${
         rules.rules.length === 0
           ? `<p class="muted">Noch keine Alarmregel — ohne Regel wird kein Kanal benachrichtigt.</p>`
@@ -1642,9 +1666,12 @@ async function renderAlerts() {
     );
     const addChBtn = document.getElementById("add-channel-btn");
     if (addChBtn) addChBtn.addEventListener("click", () => openChannelDialog(emailInfo.available));
-    const addRuleBtn = document.getElementById("add-rule-btn");
-    if (addRuleBtn) addRuleBtn.addEventListener("click", () => openRuleDialog(monitors, channels.channels));
   }
+  setHeaderAction(
+    can("status.alarmregeln") && channels.channels.length > 0
+      ? { label: "Alarmregel anlegen", onClick: () => openRuleDialog(monitors, channels.channels) }
+      : null
+  );
 }
 
 function openChannelDialog(emailAvailable) {
@@ -2202,9 +2229,13 @@ function handleHashNavigation() {
   window.addEventListener("hashchange", handleHashNavigation);
   document.addEventListener("stack:customer", (ev) => {
     const centralId = ev.detail && ev.detail.id ? ev.detail.id : (window.stack && window.stack.customer && window.stack.customer.id) || null;
+    const changed = centralId !== lastStackCustomerId;
+    lastStackCustomerId = centralId;
     monitorsFilter.customerId = centralId ? resolveCustomerParam(centralId) : "";
     if (activeTab === "monitors") renderMonitors();
-    else setActiveTab("monitors");
+    // Nur umschalten, wenn sich die Kundenwahl wirklich geändert hat UND ein Kunde gewählt ist --
+    // sonst reißt das initiale Shell-Ereignis (kein Kunde) jeden Deep-Link auf #/overview zurück.
+    else if (changed && centralId) setActiveTab("monitors");
   });
   await render();
   // Ein Deep-Link auf einen einzelnen Monitor öffnet dessen Detailansicht direkt — das ist das

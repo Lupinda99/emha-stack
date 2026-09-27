@@ -112,7 +112,7 @@
         <div class="su-callouts"></div>
         <div class="toolbar su-toolbar" role="search">
           <div class="field su-search">
-            <label class="sr-only" for="su-q">Nutzer suchen</label>
+            <label class="sr-only" for="su-q">Benutzer suchen</label>
             <input id="su-q" type="search" placeholder="Name, Benutzername oder E-Mail" autocomplete="off">
           </div>
           <div class="field">
@@ -130,10 +130,9 @@
           <label class="cluster su-internal-toggle"><input type="checkbox" id="su-internal"> Interne Konten</label>
           <button type="button" class="btn btn-ghost btn-sm su-reset hidden">Zurücksetzen</button>
           <span class="spacer"></span>
-          <button type="button" class="btn btn-primary su-new">${ICON.plus} Nutzer anlegen</button>
         </div>
         <p class="muted su-count" aria-live="polite"></p>
-        <div class="su-list"><div class="loading-state"><span class="spinner" aria-hidden="true"></span> Nutzer werden aus Authentik geladen …</div></div>
+        <div class="su-list"><div class="loading-state"><span class="spinner" aria-hidden="true"></span> Benutzer werden aus Authentik geladen …</div></div>
         <div class="sr-only su-live" role="status" aria-live="polite"></div>
       </div>`;
 
@@ -163,7 +162,10 @@
       $("#su-module").value = "";
       renderList();
     });
-    $(".su-new").addEventListener("click", (e) => openPanel(null, e.currentTarget));
+    if (ctx.actionsEl) {
+      ctx.actionsEl.innerHTML = '<button type="button" class="btn btn-primary" id="su-new-hdr">' + ICON.plus + " Benutzer anlegen</button>";
+      ctx.actionsEl.querySelector("#su-new-hdr").addEventListener("click", (e) => openPanel(null, e.currentTarget));
+    }
 
     function moduleLabel(slug) {
       const m = state.data && state.data.modules.find((x) => x.slug === slug);
@@ -199,7 +201,7 @@
     }
 
     function statusCell(u) {
-      return u.active ? '<span class="status-ok">✓ aktiv</span>' : '<span class="status-unknown">– inaktiv</span>';
+      return u.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– inaktiv</span>';
     }
 
     function modsCell(u) {
@@ -224,15 +226,15 @@
       if (!state.data) return;
       const rows = filtered();
       const total = state.data.users.length;
-      $(".su-count").textContent = rows.length === total ? `${total} Nutzer` : `${rows.length} von ${total} Nutzern`;
+      $(".su-count").textContent = rows.length === total ? `${total} Benutzer` : `${rows.length} von ${total} Benutzern`;
       if (!rows.length) {
-        list.innerHTML = `<div class="empty-state"><p>${total ? "Kein Nutzer passt zu den Filtern." : "Noch keine Nutzer."}</p></div>`;
+        list.innerHTML = `<div class="empty-state"><p>${total ? "Kein Benutzer passt zu den Filtern." : "Noch keine Benutzer."}</p></div>`;
         return;
       }
       list.innerHTML = `
         <div class="table-wrap">
           <table class="data-table su-table">
-            <caption class="sr-only">Nutzer mit Status, letztem Login und freigeschalteten Modulen</caption>
+            <caption class="sr-only">Benutzer mit Status, letztem Login und freigeschalteten Modulen</caption>
             <thead><tr>
               <th scope="col">Name</th><th scope="col" class="su-col-user">Benutzername</th><th scope="col" class="su-col-email">E-Mail</th>
               <th scope="col">Status</th><th scope="col" class="su-col-login">Letzter Login</th><th scope="col">Module</th>
@@ -300,7 +302,7 @@
       return data;
     }
 
-    // Was darf dieser Nutzer? Aus der Auskunft von /api/roles/user/:name, nach App gruppiert.
+    // Was darf dieser Benutzer? Aus der Auskunft von /api/roles/user/:name, nach App gruppiert.
     function effectiveHtml(eff, isAdmin) {
       if (isAdmin) return '<p class="su-effective">Administrator — darf in allen Apps alles, unabhängig von Rollen.</p>';
       const on = new Set(eff.permissions);
@@ -314,7 +316,7 @@
           return `<div><strong>${esc(a.label)}</strong>${items.length ? `<ul>${items.join("")}</ul>` : '<p class="muted">– keine Rechte</p>'}</div>`;
         })
         .join("");
-      return `<details class="fold su-effective"><summary>Was darf dieser Nutzer?</summary><p>${intro}</p>${apps}</details>`;
+      return `<details class="fold su-effective"><summary>Was darf dieser Benutzer?</summary><p>${intro}</p>${apps}</details>`;
     }
 
     function rolesFormHtml(u, readonly) {
@@ -326,14 +328,14 @@
         .join("");
       return `<form class="su-section su-roles-form stack" novalidate>
           <h3>Rollen</h3>
-          <p class="hint">Rollen regeln, was der Nutzer in den Apps tun darf (Abrechnung, Passwörter, RMM …). Die Rollen selbst stellst du im Reiter „Rollen“ ein.</p>
+          <p class="hint">Rollen regeln, was der Benutzer in den Apps tun darf (Abrechnung, Passwörter, RMM …). Die Rollen selbst stellst du im Reiter „Rollen“ ein.</p>
           <div class="su-roles">${boxes || '<p class="muted">Noch keine Rollen angelegt.</p>'}</div>
           <div class="su-effective-box"><p class="muted">Lädt …</p></div>
           ${readonly ? "" : '<div class="su-actions"><button type="submit" class="btn btn-secondary">Rollen speichern</button></div>'}
         </form>`;
     }
 
-    // --- Panel: Nutzer anlegen / bearbeiten -------------------------------------------------
+    // --- Panel: Benutzer anlegen / bearbeiten -------------------------------------------------
     function closePanel() {
       if (!panel) return;
       panel.overlay.remove();
@@ -457,7 +459,7 @@
       el.setAttribute("role", "dialog");
       el.setAttribute("aria-modal", "true");
       el.setAttribute("aria-labelledby", "su-panel-title");
-      const title = isNew ? "Nutzer anlegen" : user.name || user.username;
+      const title = isNew ? "Benutzer anlegen" : user.name || user.username;
       el.innerHTML = `
         <div class="sidepanel-head">
           <h2 id="su-panel-title">${esc(title)}</h2>
@@ -472,8 +474,8 @@
                   ${fieldHtml("su-f-username", "Benutzername", "", 'class="mono" autocomplete="off" spellcheck="false" required')}
                   ${fieldHtml("su-f-email", "E-Mail", "", 'type="email" autocomplete="off" required')}
                   ${modulesHtml(null, false)}
-                  <p class="hint">${state.data.mailConfigured === false ? "Nach dem Anlegen wird ein Einladungslink angezeigt (kein E-Mail-Konnektor)." : "Der neue Nutzer bekommt eine Einladung per E-Mail und legt darüber sein Passwort fest."}</p>
-                  <div class="su-actions"><button type="submit" class="btn btn-primary">Nutzer anlegen</button></div>
+                  <p class="hint">${state.data.mailConfigured === false ? "Nach dem Anlegen wird ein Einladungslink angezeigt (kein E-Mail-Konnektor)." : "Der neue Benutzer bekommt eine Einladung per E-Mail und legt darüber sein Passwort fest."}</p>
+                  <div class="su-actions"><button type="submit" class="btn btn-primary">Benutzer anlegen</button></div>
                 </form>`
               : `
                 ${readonly ? `<div class="callout">i ${user.internal ? "Internes Konto bzw. Dienstkonto – hier nur lesend." : "Superuser können nur von Superusern geändert werden."}</div>` : ""}
@@ -637,7 +639,7 @@
           if (deactivate && !await stackDialog.confirm(`${user.name || user.username} deaktivieren? Die Anmeldung wird sofort gesperrt.`)) return;
           busy(toggle, async () => {
             const r = await api(`/${user.pk}/${deactivate ? "deactivate" : "activate"}`, { method: "POST" });
-            toast(deactivate ? "Nutzer deaktiviert." : "Nutzer aktiviert.");
+            toast(deactivate ? "Benutzer deaktiviert." : "Benutzer aktiviert.");
             const fresh = await afterChange(r.user);
             openPanel(fresh, opener);
           });

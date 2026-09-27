@@ -76,7 +76,7 @@ Tickets, offenen Patches, Überwachung und Garantie. Die Liste über alle Kunden
 (100 je Seite); Suche (Name, IP, Seriennummer, Kunde) und Filter (Typ, Standort, Agent online oder
 offline, offener Alarm, Neustart ausstehend, nur mit Problemen) gelten für den ganzen Bestand und
 stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen kannst. Die Kacheln
-der RMM-Übersicht (Agenten, Offline, Alerts, Neustart ausstehend) führen direkt dorthin.
+der RMM-Übersicht (Agenten, Offline, Alarme, Neustart ausstehend) führen direkt dorthin.
 
 # Schränke und Netzwerkplan
 

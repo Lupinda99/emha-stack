@@ -18,12 +18,12 @@ es zwei Werkzeuge:
 In [Runbooks](app:runbooks) ist eine **Vorlage** die Schrittliste, ein **Durchlauf** die einzelne
 Ausführung für einen Kunden.
 
-1. **Vorlagen** → „+ Vorlage“: Name, Kategorie, Schritte. Je Schritt Titel, Beschreibung, Rolle,
+1. **Vorlagen** → „Vorlage anlegen“ oben rechts im Kopf: Name, Kategorie, Schritte. Je Schritt Titel, Beschreibung, Rolle,
    geschätzte Minuten und ob er Pflicht ist. Über **„Felder & Logik“** bekommt ein Schritt
    Formularfelder (Text, Zahl, Ja/Nein, Auswahl, Datum, Datei — etwa „Seriennummer“ oder „Foto vom
    Übergabeprotokoll“), eine **Bedingung** („nur zeigen, wenn in Schritt 2 ‚Postfach nötig‘ = Ja“)
    und eine **Gruppe**, die ihn allein bearbeiten darf (etwa „Buchhaltung“).
-2. **Durchläufe** → „+ Durchlauf“: Vorlage, Kunde, Betreff (etwa der Name der neuen Mitarbeiterin),
+2. **Durchläufe** → „Durchlauf anlegen“ oben rechts im Kopf: Vorlage, Kunde, Betreff (etwa der Name der neuen Mitarbeiterin),
    Zuständige Person, Fälligkeitsdatum.
 3. Im Durchlauf Schritte **abhaken**, Felder ausfüllen, Dateien hochladen (Bilder, PDF, Text,
    Office bis 10 MB), Notizen und einen Nachweis-Link je Schritt eintragen. Solange ein

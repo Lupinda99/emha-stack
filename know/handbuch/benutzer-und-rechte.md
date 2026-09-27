@@ -22,7 +22,7 @@ und **Rollen**. Beides sehen nur Administratoren.
 
 # Einen Mitarbeiter einladen
 
-1. **Benutzer & Rechte** → **„Nutzer anlegen“**: Name, E-Mail, Benutzername.
+1. **Benutzer & Rechte** → **„Benutzer anlegen“** oben rechts im Kopf: Name, E-Mail, Benutzername.
 2. App-Zugänge anhaken.
 3. Eine oder mehrere **Rollen** zuweisen, etwa „Techniker“.
 4. Speichern. Der Mitarbeiter bekommt eine Mail mit einem Link zum Passwortsetzen und richtet beim

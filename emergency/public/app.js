@@ -298,9 +298,9 @@ async function renderList() {
   view.innerHTML = `
     <div class="view-header">
       <h1>Notfallhandbuch</h1>
-      <div class="cluster">
+      <div class="view-header-actions">
         ${hasInactive ? `<label class="cluster" style="font-size:var(--fs-sm)"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
-        <button type="button" class="btn btn-primary" id="customer-new" data-perm="customers.anlegen emergency.bearbeiten">Kunde anlegen</button>
+        <button type="button" class="btn btn-primary" id="customer-new" data-perm="customers.anlegen emergency.bearbeiten">Notfallhandbuch anlegen</button>
       </div>
     </div>
     ${
@@ -309,7 +309,7 @@ async function renderList() {
              <span class="icon">${ICON_BOOK}</span>
              <h2>${customers.length === 0 ? "Noch kein Kunde" : "Kein aktiver Kunde"}</h2>
              <p>Das Notfallhandbuch hält je Kunde fest, wer im Ernstfall in welcher Reihenfolge anzurufen ist, welche Systeme kritisch sind und wie sie wieder anlaufen, und was bei Ransomware, Stromausfall oder Internetausfall sofort zu tun ist. Daraus entstehen zwei Druckstücke: die einseitige Notfallkarte zum Aushängen und das mehrseitige Handbuch.</p>
-             ${customers.length === 0 ? `<button type="button" class="btn btn-primary" id="customer-new-empty" data-perm="customers.anlegen emergency.bearbeiten">Ersten Kunden anlegen</button>` : ""}
+             ${customers.length === 0 ? `<button type="button" class="btn btn-primary" id="customer-new-empty" data-perm="customers.anlegen emergency.bearbeiten">Erstes Notfallhandbuch anlegen</button>` : ""}
            </div>`
         : `<ul class="customer-grid" style="margin-top:var(--space-5)">${visible.map(customerCardHtml).join("")}</ul>`
     }
@@ -365,7 +365,7 @@ function openCustomerDialog(customer) {
   const isEdit = !!customer;
   const showAddress = isEdit || !kinds.customersSyncEnabled;
   formDialog({
-    title: isEdit ? "Kunde bearbeiten" : "Kunde anlegen",
+    title: isEdit ? "Kunde bearbeiten" : "Notfallhandbuch anlegen",
     bodyHtml: `
       ${field(`<label for="cf-name">${required("Name")}</label>`, `<input id="cf-name" required maxlength="120" value="${escapeHtml(customer?.name || "")}">`)}
       ${!showAddress ? `<p class="hint" style="margin:0">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>` : field(`<label for="cf-address">Adresse</label>`, `<input id="cf-address" maxlength="500" value="${escapeHtml(customer?.address || "")}">`, "Erscheint auf der Notfallkarte.")}
@@ -423,7 +423,7 @@ async function renderCustomer(id) {
         <h1>${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
         <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
-      <div class="cluster">
+      <div class="view-header-actions">
         <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
         <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${id}/handbuch">${ICON_PRINT} Handbuch</a>
         ${centralLink ? `<a class="btn btn-ghost" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}

@@ -183,7 +183,7 @@
   // Status nie nur ueber Farbe: jedes Badge traegt zusaetzlich ein Zeichen/Wort.
   function verifyBadge(verified) {
     return verified
-      ? `<span class="badge badge-ok">✓ aktiv</span>`
+      ? `<span class="badge badge-ok">✓ Aktiv</span>`
       : `<span class="badge badge-warn">… ausstehend</span>`;
   }
 
@@ -569,7 +569,7 @@
           <td>${fmtDate(c.createdAt)}</td>
           <td>${statusBadge(c.hasPassword)}</td>
           <td class="col-pw">${passwordInputHtml(pwId)}
-            <button type="button" class="btn btn-sm btn-ghost pw-save-btn" data-slug="${escapeHtml(c.slug)}" data-target="${pwId}">Uebernehmen</button>
+            <button type="button" class="btn btn-sm btn-ghost pw-save-btn" data-slug="${escapeHtml(c.slug)}" data-target="${pwId}">Übernehmen</button>
             ${c.hasPassword ? `<button type="button" class="btn btn-sm btn-ghost pw-remove-btn" data-slug="${escapeHtml(c.slug)}">Entfernen</button>` : ""}
           </td>
           <td><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${TRASH_ICON}</button></td>
