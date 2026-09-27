@@ -65,7 +65,7 @@ async function renderRmmNotifications() {
         <caption class="sr-only">Zuletzt versandte Benachrichtigungen</caption>
         <thead><tr><th scope="col">Zeit</th><th scope="col">Regel</th><th scope="col">Art</th><th scope="col">Alarm</th><th scope="col">Ergebnis</th></tr></thead>
         <tbody>${log.items.map((l) => `<tr>
-          <td data-label="Zeit">${escapeHtml(window.stackFormat.dateTime(l.created_at))}</td>
+          <td data-label="Zeit">${escapeHtml(window.stackFormat.dateTimeSeconds(l.created_at))}</td>
           <th scope="row" data-label="Regel">${escapeHtml(l.rule_name)}</th>
           <td data-label="Art">${escapeHtml(NOTIFY_KIND[l.kind] || l.kind)}</td>
           <td data-label="Alarm">${l.alert_title ? `${escapeHtml(l.device_name || "")}: ${escapeHtml(l.alert_title)}` : '<span class="muted">–</span>'}</td>

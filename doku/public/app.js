@@ -572,7 +572,7 @@ function wireSecretHistory(scopeEl) {
                 ${items
                   .map(
                     (h) => `<li>
-                      <span class="muted">bis ${escapeHtml(new Date(h.replaced_at).toLocaleString("de-DE"))} · geändert von ${escapeHtml(h.replaced_by || "—")}</span>
+                      <span class="muted">bis ${escapeHtml(window.stackFormat.dateTime(h.replaced_at))} · geändert von ${escapeHtml(h.replaced_by || "—")}</span>
                       <span class="mono sensitive-cell">${sensitiveWrapHtml(`hist_${h.id}`, true, `/api/secret-history/${h.id}/reveal`)}</span>
                     </li>`
                   )
@@ -652,7 +652,7 @@ async function linkAgentToDevice(agentId, deviceId) {
   } catch (err) {
     const c = err.status === 409 && err.data && err.data.conflict;
     if (!c) throw err;
-    const seen = c.agent.lastSeenAt ? new Date(c.agent.lastSeenAt).toLocaleString("de-DE") : "nie";
+    const seen = c.agent.lastSeenAt ? window.stackFormat.dateTime(c.agent.lastSeenAt) : "nie";
     const ok = await stackDialog.confirm(
       `Am Gerät „${c.deviceName}“ hängt schon der aktive Agent „${c.agent.hostname}“ (zuletzt gesehen: ${seen}).\n\n` +
       `Ersetzen nimmt ihn außer Betrieb (Papierkorb, 30 Tage wiederherstellbar), bricht seine offenen Befehle ab und übernimmt die Identität (MachineGuid, SMBIOS-UUID, Seriennummer) vom neuen Agenten.`,
@@ -1206,7 +1206,7 @@ async function renderCustomerList() {
         <h1>Dokumentation</h1>
         <p class="muted">IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.</p>
       </div>
-      <div class="cluster">
+      <div class="view-header-actions">
         ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn">${PLUS_ICON} Kunde anbinden</button>` : ""}
         ${rmmButtonHtml()}
         ${dokuStartMoreMenuHtml()}
@@ -1538,7 +1538,7 @@ async function renderTrashView() {
             .map(
               (c) => `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
           <strong>${escapeHtml(c.name)}</strong>
-          <span class="muted" style="font-size:var(--fs-xs);">gelöscht ${new Date(c.deleted_at).toLocaleString("de-DE")} · ${escapeHtml(c.deleted_by)} · ${c.device_count} Geräte · endgültig am ${new Date(c.purge_at).toLocaleDateString("de-DE")}</span>
+          <span class="muted" style="font-size:var(--fs-xs);">gelöscht ${window.stackFormat.dateTime(c.deleted_at)} · ${escapeHtml(c.deleted_by)} · ${c.device_count} Geräte · endgültig am ${window.stackFormat.date(c.purge_at)}</span>
           <button type="button" class="btn btn-ghost btn-sm customer-restore-btn" data-id="${c.id}" data-name="${escapeHtml(c.name)}" style="margin-left:auto;">Wiederherstellen</button>
         </li>`
             )
@@ -2105,7 +2105,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
               <span class="dash-list-main">${AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type)} „${escapeHtml(
                 e.entity_name
               )}" ${AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action)}</span>
-              <span class="dash-list-meta muted">${new Date(e.created_at).toLocaleString("de-DE")} · ${escapeHtml(e.actor)}</span>
+              <span class="dash-list-meta muted">${window.stackFormat.dateTimeSeconds(e.created_at)} · ${escapeHtml(e.actor)}</span>
             </li>`
             )
             .join("")}
@@ -7357,7 +7357,7 @@ const AUDIT_ENTITY_LABELS = {
 };
 
 function auditRowHtml(e, showCustomer) {
-  const when = new Date(e.created_at).toLocaleString("de-DE");
+  const when = window.stackFormat.dateTimeSeconds(e.created_at);
   const entityLabel = AUDIT_ENTITY_LABELS[e.entity_type] || escapeHtml(e.entity_type);
   const actionLabel = AUDIT_ACTION_LABELS[e.action] || escapeHtml(e.action);
   // Ergebnis als Text UND Farbe (nicht nur Farbe — Regel aus dem Barrierefreiheits-Durchgang).
@@ -7862,7 +7862,7 @@ function liveInventoryHtml(inv) {
   const srv = inv.server;
   const list = (a) => (Array.isArray(a) && a.length ? a.join(", ") : "");
   return `<div class="dash-subsection live-inv">
-    <h3>Live-Inventar <span class="muted">schreibgeschützt, vom Agenten am ${new Date(inv.received_at).toLocaleString("de-DE")}</span></h3>
+    <h3>Live-Inventar <span class="muted">schreibgeschützt, vom Agenten am ${window.stackFormat.dateTime(inv.received_at)}</span></h3>
     <dl class="facts">
       ${factHtml("Hersteller / Modell", [srv.manufacturer, srv.model].filter(Boolean).join(" "))}
       ${factHtml("Seriennummer", srv.serialNumber, true)}
@@ -7899,7 +7899,7 @@ function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, 
           ${factHtml("Seriennummer", device.serial, true)}
           ${metrics ? factHtml("Angemeldet", metrics.logged_on_user) : ""}
           ${metrics ? factHtml("Laufzeit", uptimeText(metrics.uptime_seconds)) : ""}
-          ${factHtml("Zuletzt gemeldet", device.last_seen_at ? new Date(device.last_seen_at).toLocaleString("de-DE") : "")}
+          ${factHtml("Zuletzt gemeldet", device.last_seen_at ? window.stackFormat.dateTime(device.last_seen_at) : "")}
           ${factHtml("Quelle", device.last_source)}
           ${factHtml("Bemerkungen", device.bemerkungen)}
         </dl>
@@ -8101,7 +8101,7 @@ function activityHtml(audit, limit) {
     .map(
       (a) => `<li class="act-item">
         <div class="act-main">${escapeHtml(a.action)}${a.detail ? ` — ${escapeHtml(a.detail)}` : ""}</div>
-        <div class="act-meta">${escapeHtml(a.actor || "unbekannt")} · ${new Date(a.created_at).toLocaleString("de-DE")}</div>
+        <div class="act-meta">${escapeHtml(a.actor || "unbekannt")} · ${window.stackFormat.dateTimeSeconds(a.created_at)}</div>
       </li>`
     )
     .join("")}</ul>`;
@@ -8259,7 +8259,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
       try {
         const preview = await api(`/api/enrollment-profiles/${b.dataset.id}/leaked`, { method: "POST", body: JSON.stringify(iso ? { since: iso } : {}) });
         const names = preview.hostnames.length ? `\n\n${preview.hostnames.join(", ")}${preview.agents > preview.hostnames.length ? " …" : ""}` : "";
-        const ok = await stackDialog.confirm(`Zugang „${b.dataset.name}" sperren und ${preview.agents} ${preview.agents === 1 ? "Agent" : "Agenten"} (registriert seit ${new Date(preview.since).toLocaleString("de-DE")}) zurück in die Freigabe setzen? Wartende Befehle dieser Agenten werden zurückgezogen.${names}`,
+        const ok = await stackDialog.confirm(`Zugang „${b.dataset.name}" sperren und ${preview.agents} ${preview.agents === 1 ? "Agent" : "Agenten"} (registriert seit ${window.stackFormat.dateTime(preview.since)}) zurück in die Freigabe setzen? Wartende Befehle dieser Agenten werden zurückgezogen.${names}`,
           { title: "Token geleakt", confirmLabel: "Sperren und in Freigabe", danger: true });
         if (!ok) return;
         const out = await api(`/api/enrollment-profiles/${b.dataset.id}/leaked`, { method: "POST", body: JSON.stringify({ confirm: true, ...(iso ? { since: iso } : {}) }) });
@@ -8571,7 +8571,7 @@ function severityBadgeHtml(sev) {
 }
 
 function alertRowHtml(a, { showCustomer = true, showDevice = true } = {}) {
-  const when = new Date(a.opened_at).toLocaleString("de-DE");
+  const when = window.stackFormat.dateTimeSeconds(a.opened_at);
   // Alarm → Ticket (Paket alarm-ticket): Rückverweis auf das Ticket bzw. Knopf zum Anlegen.
   const ticket = a.ticket_url && /^https?:\/\//.test(a.ticket_url)
     ? ` · <a href="${escapeHtml(a.ticket_url)}">Ticket ${escapeHtml(a.ticket_label || "")}</a>`
@@ -8879,7 +8879,7 @@ async function renderAgentVersions() {
         ${field("minimum_version", "Mindestversion", m.minimum_version, "Darunter „nicht unterstützt“ — Pflichtfeld.")}
         <div class="cluster" style="margin-top:var(--space-3);">
           <button type="submit" class="btn btn-primary" ${can("rmm.versions.edit") ? "" : "disabled"}>Speichern</button>
-          <span class="muted" style="font-size:var(--fs-xs);">${m.updated_by ? `Zuletzt ${new Date(m.updated_at).toLocaleString("de-DE")} · ${escapeHtml(m.updated_by)}` : ""}</span>
+          <span class="muted" style="font-size:var(--fs-xs);">${m.updated_by ? `Zuletzt ${window.stackFormat.dateTime(m.updated_at)} · ${escapeHtml(m.updated_by)}` : ""}</span>
         </div>
       </form>
     </section>
@@ -8947,7 +8947,7 @@ function reenrollmentsSectionHtml(items) {
             <strong>${escapeHtml(r.hostname)}</strong>
             <span class="muted" style="font-size:var(--fs-xs);">
               ${escapeHtml(facts.join(" · "))} · ${escapeHtml(seen)} · Anfrage von ${escapeHtml(r.source_ip || "unbekannt")}
-              am ${new Date(r.requested_at).toLocaleString("de-DE")}
+              am ${window.stackFormat.dateTime(r.requested_at)}
             </span>
             ${
               mayDecide
@@ -9105,7 +9105,7 @@ function commandHistoryHtml(items, types, features) {
         <span class="cmd-type">${escapeHtml(label)}${params}</span>
         <span class="cmd-status">${c.status === "held" ? holdBadgeHtml(c.hold_until) : COMMAND_STATUS_LABELS[c.status] || escapeHtml(c.status)}${
           Number.isInteger(c.exit_code) && c.status !== "success" ? ` (Exit ${c.exit_code})` : ""}</span>
-        <span class="muted cmd-meta">${new Date(c.created_at).toLocaleString("de-DE")} · ${escapeHtml(c.created_by || "")}</span>
+        <span class="muted cmd-meta">${window.stackFormat.dateTimeSeconds(c.created_at)} · ${escapeHtml(c.created_by || "")}</span>
         ${c.output ? `<span class="cmd-output mono">${escapeHtml(c.output.slice(0, 300))}</span>` : ""}
         ${open && can(perm) ? `<button type="button" class="btn btn-ghost btn-sm cmd-cancel-btn" data-id="${c.id}" data-running="${inFlight ? "1" : "0"}">Abbrechen</button>` : ""}
       </li>`;
@@ -9143,7 +9143,7 @@ function uploadRowHtml(customerId, upload) {
   return `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
     <strong>${escapeHtml(upload.source_host)}</strong>
     <span class="muted" style="font-size:var(--fs-xs);">
-      ${new Date(upload.received_at).toLocaleString("de-DE")}${parts.length ? " · " + escapeHtml(parts.join(" · ")) : ""}
+      ${window.stackFormat.dateTime(upload.received_at)}${parts.length ? " · " + escapeHtml(parts.join(" · ")) : ""}
     </span>
     <span style="margin-left:auto; display:flex; gap:6px;">
       <button type="button" class="btn btn-primary btn-sm upload-review-btn" data-id="${upload.id}">Prüfen</button>

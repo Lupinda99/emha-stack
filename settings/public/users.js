@@ -201,7 +201,7 @@
     }
 
     function statusCell(u) {
-      return u.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– inaktiv</span>';
+      return u.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Inaktiv</span>';
     }
 
     function modsCell(u) {

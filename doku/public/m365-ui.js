@@ -43,13 +43,13 @@
   }
   function signInText(v) {
     if (!v) return "—";
-    return `<span title="${esc(new Date(v).toLocaleString("de-DE"))}">${esc(relativeTimeDe(Date.now() - new Date(v).getTime()))}</span>`;
+    return `<span title="${esc(window.stackFormat.dateTime(v))}">${esc(relativeTimeDe(Date.now() - new Date(v).getTime()))}</span>`;
   }
 
   function statusText(u) {
     if (u.removed_in_tenant_at) return '<span class="badge">– im Tenant gelöscht</span>';
     const parts = [];
-    parts.push(u.account_enabled ? '<span class="badge badge-ok">✓ Aktiv</span>' : '<span class="badge badge-warn">– deaktiviert</span>');
+    parts.push(u.account_enabled ? '<span class="badge badge-ok">✓ Aktiv</span>' : '<span class="badge badge-warn">– Deaktiviert</span>');
     if (u.user_type === "Guest") parts.push('<span class="badge badge-info">Gast</span>');
     if (u.on_prem_synced) parts.push('<span class="badge">AD-synchronisiert</span>');
     return parts.join("");

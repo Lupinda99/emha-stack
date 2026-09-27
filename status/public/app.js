@@ -250,6 +250,9 @@ let activeTab = "overview";
 // stack:customer-Ereignis der Shell beim Laden (ohne Kundenwahl) darf die Übersicht nicht mehr
 // verdrängen (Bug 2026-09-28: #/overview ließ sich nie öffnen).
 let lastStackCustomerId = undefined;
+// Das erste je empfangene Ereignis stellt nur den beim Laden schon gewählten Kunden wieder her
+// (egal ob per Cache-Restaurierung oder per Deep-Link) -- erst ab dem zweiten zählt ein Wechsel.
+let sawFirstStackCustomerEvent = false;
 
 // The top-level tab bar lives in index.html and is wired once at boot (unlike each render()'s
 // tab bars further down, which rebuild their own markup from scratch every time and so get fresh
@@ -715,7 +718,7 @@ async function renderMonitors() {
   if (can("status.monitore")) {
     document.getElementById("manage-customers-btn").addEventListener("click", () => openCustomersDialog());
   }
-  setHeaderAction(can("status.monitore") ? { label: "Monitor anlegen", onClick: () => openMonitorDialog(null) } : null);
+  if (activeTab === "monitors") setHeaderAction(can("status.monitore") ? { label: "Monitor anlegen", onClick: () => openMonitorDialog(null) } : null);
 
   const body = document.getElementById("monitors-body");
   if (filtered.length === 0) {
@@ -1460,7 +1463,7 @@ async function renderHeartbeats() {
   view.innerHTML = `
     <div id="hb-body"></div>
   `;
-  setHeaderAction(can("status.monitore") ? { label: "Heartbeat anlegen", onClick: () => openHeartbeatDialog(null) } : null);
+  if (activeTab === "heartbeats") setHeaderAction(can("status.monitore") ? { label: "Heartbeat anlegen", onClick: () => openHeartbeatDialog(null) } : null);
   const body = document.getElementById("hb-body");
   if (data.monitors.length === 0) {
     body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p></div>`;
@@ -1667,11 +1670,13 @@ async function renderAlerts() {
     const addChBtn = document.getElementById("add-channel-btn");
     if (addChBtn) addChBtn.addEventListener("click", () => openChannelDialog(emailInfo.available));
   }
-  setHeaderAction(
-    can("status.alarmregeln") && channels.channels.length > 0
-      ? { label: "Alarmregel anlegen", onClick: () => openRuleDialog(monitors, channels.channels) }
-      : null
-  );
+  if (activeTab === "alerts") {
+    setHeaderAction(
+      can("status.alarmregeln") && channels.channels.length > 0
+        ? { label: "Alarmregel anlegen", onClick: () => openRuleDialog(monitors, channels.channels) }
+        : null
+    );
+  }
 }
 
 function openChannelDialog(emailAvailable) {
@@ -2229,7 +2234,12 @@ function handleHashNavigation() {
   window.addEventListener("hashchange", handleHashNavigation);
   document.addEventListener("stack:customer", (ev) => {
     const centralId = ev.detail && ev.detail.id ? ev.detail.id : (window.stack && window.stack.customer && window.stack.customer.id) || null;
-    const changed = centralId !== lastStackCustomerId;
+    // Wann genau das erste Ereignis eintrifft, ist ein Wettlauf (Shell-Init vs. der eigene
+    // api("/api/me")-Aufruf) -- deshalb nicht "beim Start vorlesen", sondern schlicht das erste
+    // beobachtete Ereignis als Wiederherstellung behandeln, nie als Wechsel.
+    const isFirst = !sawFirstStackCustomerEvent;
+    sawFirstStackCustomerEvent = true;
+    const changed = !isFirst && centralId !== lastStackCustomerId;
     lastStackCustomerId = centralId;
     monitorsFilter.customerId = centralId ? resolveCustomerParam(centralId) : "";
     if (activeTab === "monitors") renderMonitors();

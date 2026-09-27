@@ -93,7 +93,7 @@
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
   <script src="/deep-link.js"></script>
-  <script src="/app.js?v=20260926-w3"></script>
+  <script src="/app.js?v=20260928-d1"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
   <script src="/documents-ui.js?v=20260925-3"></script>
@@ -106,7 +106,7 @@
   <script src="/fristen-ui.js"></script>
   <script src="/deadline-reminders-ui.js?v=20260925-3"></script>
   <!-- Microsoft 365 (synchronisiert): Abschnitte in den Reitern Benutzer und Lizenzen. -->
-  <script src="/m365-ui.js?v=20260926-1"></script>
+  <script src="/m365-ui.js?v=20260928-d1"></script>
   <!-- Anhaenge (Liste, Hochladen, Loeschen) als EIN Baustein fuer Schraenke, Rack-Geraete, alle
        Datensatztypen, Dokumente und Assets. Vor trash-ui.js, aber die Reihenfolge ist nur Ordnung:
        aufgerufen wird beides erst zur Laufzeit aus app.js/documents-ui.js/assets-ui.js. -->
@@ -126,21 +126,21 @@
   <!-- Fernwartung am Gerät (Dienste, Prozesse, Ereignisse …) und Richtlinien — Agent-Ausbau 2026-09-23. -->
   <script src="/rmm-tools-ui.js?v=20260926-w3"></script>
   <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
-  <script src="/rmm-hold-ui.js?v=20260926-w3b"></script>
+  <script src="/rmm-hold-ui.js?v=20260928-d1"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-automation-ui.js?v=20260926-w3"></script>
+  <script src="/rmm-automation-ui.js?v=20260928-d1"></script>
   <!-- Skript-Vorlagenbibliothek "Bibliothek" innerhalb von #/rmm/skripte (Ausbau-Playbook
        2026-09-24, Paket M): fertige PowerShell-Bausteine zum Übernehmen. Nach rmm-automation-ui.js
        (dieselben globalen Helfer: api, escapeHtml, can, loadingHtml) und nach documents-ui.js
        (docDiffRowHtml/DokuDiff für den Versionsvergleich). -->
   <script src="/rmm-script-library-ui.js"></script>
   <!-- Windows Update am Gerät und Freigaben (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-patches-ui.js?v=20260926-w3b"></script>
+  <script src="/rmm-patches-ui.js?v=20260928-d1"></script>
   <!-- Dateien, Registry, Live-Terminal am Gerät (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-access-ui.js?v=20260926-w3"></script>
-  <script src="/rmm-software-ui.js?v=20260924-2"></script>
-  <script src="/rmm-notify-ui.js?v=20260926-rmmt"></script>
-  <script src="/rmm-device-ui.js?v=20260926-w3b"></script>
+  <script src="/rmm-access-ui.js?v=20260928-d1"></script>
+  <script src="/rmm-software-ui.js?v=20260928-d1"></script>
+  <script src="/rmm-notify-ui.js?v=20260928-d1"></script>
+  <script src="/rmm-device-ui.js?v=20260928-d1"></script>
   <!-- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): Monat wählen, PDF/ZIP herunterladen.
        Nach rmm-tools-ui.js (rmmDialog) und app.js; der Aufruf aus rmm-software-ui.js passiert erst
        beim Klick, die Reihenfolge der beiden Dateien untereinander ist also nur Ordnung. -->
@@ -148,12 +148,12 @@
   <!-- RMM-Arbeitslisten (Tiefe-Runde, Paket rmm-tiefe): Alarm-Arbeitsliste #/rmm/alarme, Wartungs-
        fenster #/rmm/wartung, Checks per Formular #/rmm/checks. Nach rmm-tools-ui.js (rmmDialog,
        rmmStatusBadge) und app.js (severityBadgeHtml, SEVERITY_LABELS). -->
-  <script src="/rmm-worklist-ui.js?v=20260926-w3b"></script>
+  <script src="/rmm-worklist-ui.js?v=20260928-d1"></script>
   <script src="/rmm-incident-ui.js?v=20260926-p1vf"></script>
   <script src="/rmm-checks-ui.js?v=20260926-w3b"></script>
   <!-- Offboarding (Paket rmm-p1-offboarding): #/verwaltung/ausscheiden, #/kunden/:id/abbau und
        „Rotieren empfohlen" an Kennwortfeldern. Nach app.js und rmm-tools-ui.js (rmmStatusBadge). -->
-  <script src="/offboarding-ui.js?v=20260926-p1ob"></script>
+  <script src="/offboarding-ui.js?v=20260928-d1"></script>
   <!-- Geräteakte (Paket T, Ausbau-Playbook 2026-09-24): #/kunden/:id/geraet/:key und
        #/kunden/:id/geraete-alle. Eigene Datei statt eines Blocks in app.js (Merge-Trennung zu
        Paket „Fristen-Erinnerungen", das zeitgleich an app.js/server.js arbeitet). -->

@@ -28,7 +28,7 @@
     }
 
     function statusHtml(t) {
-      if (!t.active) return '<span class="badge">– inaktiv</span>';
+      if (!t.active) return '<span class="badge">– Inaktiv</span>';
       if (!t.capabilities.push) return '<span class="badge badge-ok">✓ bereit</span>';
       if (!t.hasSecret) return '<span class="badge">– Schlüssel fehlt (Demo-Modus)</span>';
       if (t.checkOk === true) return `<span class="badge badge-ok">✓ verbunden</span> <span class="muted">geprüft ${esc(fmtDate(t.checkedAt))}</span>`;

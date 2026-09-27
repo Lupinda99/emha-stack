@@ -365,7 +365,7 @@ function openCustomerDialog(customer) {
   const isEdit = !!customer;
   const showAddress = isEdit || !kinds.customersSyncEnabled;
   formDialog({
-    title: isEdit ? "Kunde bearbeiten" : "Notfallhandbuch anlegen",
+    title: isEdit ? "Notfallhandbuch bearbeiten" : "Notfallhandbuch anlegen",
     bodyHtml: `
       ${field(`<label for="cf-name">${required("Name")}</label>`, `<input id="cf-name" required maxlength="120" value="${escapeHtml(customer?.name || "")}">`)}
       ${!showAddress ? `<p class="hint" style="margin:0">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>` : field(`<label for="cf-address">Adresse</label>`, `<input id="cf-address" maxlength="500" value="${escapeHtml(customer?.address || "")}">`, "Erscheint auf der Notfallkarte.")}
