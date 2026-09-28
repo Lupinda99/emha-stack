@@ -145,6 +145,8 @@ async function renderRmmFleet(query) {
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Geräte</h1>
         <p class="measure muted">Jedes Gerät mit Agent in einer Zeile: Zustand, Ort und was gerade nicht stimmt — das Dringendste oben. Ein Klick öffnet das Gerät mit allen Daten und Werkzeugen.</p></div>
+      ${customer ? `<div class="cluster"><a class="btn btn-ghost" href="#/kunden/${encodeURIComponent(customer)}">Zum Kunden</a>
+        <a class="btn btn-secondary" href="#/kunden/${encodeURIComponent(customer)}/agenten">Agenten und Installation</a></div>` : ""}
     </div>
     <nav class="tabs" aria-label="Nach Zustand filtern">${FLEET_FILTERS.map((f) => {
       const n = f.key === "" ? data.counts.all : data.counts[f.key];

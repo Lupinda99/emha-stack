@@ -10,7 +10,9 @@ function roleOf(agent) {
   return policies.deriveRole({ os: agent.os, deviceType: agent.device_type });
 }
 
-// ctx: { role, customerId, locationId, deviceId } — fehlende Ebenen werden übersprungen.
+// ctx: { role, customerId, locationId, deviceId } — fehlende Ebenen werden übersprungen. Der
+// Standort des verknüpften Geräts geht vor: rmm_agents.location_id stammt aus dem
+// Installationsprofil und wird beim Verknüpfen nicht nachgezogen (2026-09-28).
 async function loadLayers(db, ctx) {
   const { rows } = await db.query(
     `SELECT p.*, c.name AS customer_name, l.name AS location_name, d.name AS device_name
@@ -21,7 +23,7 @@ async function loadLayers(db, ctx) {
       WHERE p.scope = 'global'
          OR (p.scope = 'role' AND p.role = $1)
          OR (p.scope = 'customer' AND p.customer_id = $2)
-         OR (p.scope = 'location' AND p.location_id = $3)
+         OR (p.scope = 'location' AND p.location_id = COALESCE((SELECT location_id FROM general_devices WHERE id = $4), $3))
          OR (p.scope = 'device' AND p.general_device_id = $4)`,
     [ctx.role || "", ctx.customerId || 0, ctx.locationId || 0, ctx.deviceId || 0]
   );

@@ -1134,12 +1134,13 @@ function kundenHintsHtml(risk) {
 }
 
 // RMM-Knopf oben rechts (Nutzerwunsch 2026-09-24): auf der Kundenliste zur RMM-Übersicht, in
-// einem Kunden direkt in dessen RMM (Agenten des Kunden). Ersetzt den früheren Reiter „Kunden · RMM".
+// einem Kunden direkt in dessen RMM — seit 2026-09-28 die Geräteliste des Kunden (alle Zustände)
+// statt der Agenten-Seite. Ersetzt den früheren Reiter „Kunden · RMM".
 const RMM_BTN_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path><path d="M7 11l2-2 2 3 2-4 2 3h2"></path></svg>';
 function rmmButtonHtml(customerId) {
   if (!can("rmm.view")) return "";
-  const href = customerId ? `#/kunden/${customerId}/agenten` : "#/rmm";
+  const href = customerId ? `#/rmm/geraete?zustand=&kunde=${customerId}` : "#/rmm";
   return `<a class="btn btn-secondary" href="${href}" title="${customerId ? "RMM dieses Kunden" : "RMM-Übersicht"}">${RMM_BTN_ICON} RMM</a>`;
 }
 

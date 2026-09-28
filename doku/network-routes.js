@@ -39,20 +39,58 @@ function subnet24(ip) {
   return m ? m[1] : "";
 }
 
-// Welcher Agent weckt? Aktiv, Dienstmodus, neu genug, in den letzten 3 Minuten gemeldet, gleicher
-// Kunde und — wenn bekannt — gleicher Standort. Bestes Ergebnis: gleiches /24 wie das Ziel.
+// Online wie in der Oberfläche (rmm-routes.js: 10 Minuten). Der Weckruf wartet ohnehin, bis der
+// Weckende ihn beim nächsten Heartbeat abholt — und die Richtlinie erlaubt bis zu 600 s Abstand.
+const RELAY_ONLINE_SECONDS = 10 * 60;
+
+// Standort eines Agenten: der des verknüpften Geräts in der Doku, sonst der aus dem
+// Installationsprofil. rmm_agents.location_id wird beim Verknüpfen nicht nachgezogen — zwei PCs,
+// die in der Doku am selben Standort stehen, trugen deshalb verschiedene (oder keine) Standorte
+// (Nutzermeldung 2026-09-28: Wecken zwischen zwei PCs am selben Standort ging nicht).
+const EFFECTIVE_LOCATION = (a, d) => `COALESCE(${d}.location_id, ${a}.location_id)`;
+
+// Warum ein Agent nicht wecken kann — "" wenn er kann. Ohne bekannten Standort genügt dasselbe
+// /24 wie das Ziel (dann liegt er im selben Broadcast-Netz).
+function relayRejection(a, target, net) {
+  if (a.silent_seconds === null || a.silent_seconds === undefined) return "hat sich noch nie gemeldet";
+  if (a.silent_seconds > RELAY_ONLINE_SECONDS) return `offline seit ${Math.round(a.silent_seconds / 60)} Minuten`;
+  if (!a.service_mode) return "läuft nicht als Dienst";
+  if (commandState.compareVersions(a.agent_version || "0.0.0", "2.5.0") < 0) return `Version ${a.agent_version || "unbekannt"}, Wecken ab 2.5`;
+  if (target.location_id && a.eff_location_id && Number(a.eff_location_id) !== Number(target.location_id)) return "anderer Standort";
+  if (target.location_id && !a.eff_location_id && !(net && subnet24(a.ip_address) === net)) return "Standort unbekannt und anderes Netz";
+  return "";
+}
+
+// Alle aktiven Agenten desselben Kunden (außer dem Ziel), jeder mit Grund, falls er nicht weckt.
 // target: {customer_id, id (Agent, der selbst nicht weckt; 0 bei Geräten ohne Agent), location_id, ip_address}
-async function pickRelay(db, target) {
+async function relayCandidates(db, target) {
   const { rows } = await db.query(
-    `SELECT a.* FROM rmm_agents a
-      WHERE a.customer_id = $1 AND a.id <> $2 AND a.status = 'active' AND a.service_mode
-        AND ($3::int IS NULL OR a.location_id = $3)
-        AND ${LAST_CONTACT("a")} > now() - interval '3 minutes'
-      ORDER BY ${LAST_CONTACT("a")} DESC`,
-    [target.customer_id, target.id, target.location_id]);
-  const fit = rows.filter((a) => commandState.compareVersions(a.agent_version || "0.0.0", "2.5.0") >= 0);
+    `SELECT a.*, ${EFFECTIVE_LOCATION("a", "d")} AS eff_location_id,
+            EXTRACT(EPOCH FROM (now() - ${LAST_CONTACT("a")}))::int AS silent_seconds
+       FROM rmm_agents a LEFT JOIN general_devices d ON d.id = a.general_device_id
+      WHERE a.customer_id = $1 AND a.id <> $2 AND a.status = 'active'
+      ORDER BY ${LAST_CONTACT("a")} DESC NULLS LAST`,
+    [target.customer_id, target.id]);
+  const net = subnet24(target.ip_address);
+  return rows.map((a) => ({ ...a, why: relayRejection(a, target, net) }));
+}
+
+// Welcher Agent weckt? Bestes Ergebnis: gleiches /24 wie das Ziel — Broadcasts gehen nicht über Router.
+function bestRelay(candidates, target) {
+  const fit = candidates.filter((a) => !a.why);
   const net = subnet24(target.ip_address);
   return fit.find((a) => net && subnet24(a.ip_address) === net) || fit[0] || null;
+}
+
+async function pickRelay(db, target) {
+  return bestRelay(await relayCandidates(db, target), target);
+}
+
+// Satz für die Oberfläche, wenn keiner weckt: wer da wäre und woran es scheitert.
+function noRelayText(candidates) {
+  if (!candidates.length) return "Beim Kunden ist kein weiterer Agent aktiv, der das Gerät wecken könnte.";
+  const list = candidates.slice(0, 5).map((a) => `${a.hostname || `Agent #${a.id}`}: ${a.why}`).join("; ");
+  return `Kein Agent an diesem Standort kann gerade wecken (${list}${candidates.length > 5 ? "; …" : ""}).`;
 }
 
 // Beobachtete Geräte gegen Doku und Agenten abgleichen.
@@ -82,14 +120,26 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     const n = Number(id);
     return Number.isInteger(n) ? (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [n])).rows[0] || null : null;
   };
+  const agentTarget = async (a) => {
+    const d = a.general_device_id
+      ? (await pool.query(`SELECT location_id FROM general_devices WHERE id = $1`, [a.general_device_id])).rows[0]
+      : null;
+    return { customer_id: a.customer_id, id: a.id, location_id: (d && d.location_id) || a.location_id, ip_address: a.ip_address };
+  };
+  // Vorschau und Auftrag: Weckender oder der Grund, warum keiner da ist.
+  const planWake = async (target) => {
+    const candidates = await relayCandidates(pool, target);
+    const relay = bestRelay(candidates, target);
+    return { relay, blocked: relay ? "" : noRelayText(candidates) };
+  };
 
   // Wer könnte wecken? Für die Oberfläche, bevor jemand klickt.
   app.get("/api/agents/:id/wake", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const target = await agentById(req.params.id);
     if (!target) return res.status(404).json({ error: "Agent nicht gefunden." });
-    const relay = await pickRelay(pool, target);
-    res.json({ mac: normMac(target.mac_address), relay: relay ? { id: relay.id, hostname: relay.hostname } : null });
+    const { relay, blocked } = await planWake(await agentTarget(target));
+    res.json({ mac: normMac(target.mac_address), relay: relay ? { id: relay.id, hostname: relay.hostname } : null, blocked });
   });
 
   app.post("/api/agents/:id/wake", async (req, res) => {
@@ -98,8 +148,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     if (!target) return res.status(404).json({ error: "Agent nicht gefunden." });
     const mac = normMac(target.mac_address);
     if (!MAC.test(mac)) return res.status(409).json({ error: "Für dieses Gerät ist keine MAC-Adresse bekannt." });
-    const relay = await pickRelay(pool, target);
-    if (!relay) return res.status(409).json({ error: "Kein anderer Agent an diesem Standort ist gerade online (ab Version 2.5)." });
+    const { relay, blocked } = await planWake(await agentTarget(target));
+    if (!relay) return res.status(409).json({ error: blocked });
     const out = await commandQueue.enqueue(pool, {
       agent: relay, type: "WAKE_ON_LAN", params: { mac }, createdBy: currentUser(req), logAudit,
       auditDetail: `Wake-on-LAN für ${target.hostname} (${mac}) über ${relay.hostname}`,
@@ -122,8 +172,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     if (!requirePermission(req, res, "rmm.view")) return;
     const d = await deviceById(req.params.id);
     if (!d) return res.status(404).json({ error: "Gerät nicht gefunden." });
-    const relay = await pickRelay(pool, deviceTarget(d));
-    res.json({ mac: firstMac(d.mac_adresse), relay: relay ? { id: relay.id, hostname: relay.hostname } : null });
+    const { relay, blocked } = await planWake(deviceTarget(d));
+    res.json({ mac: firstMac(d.mac_adresse), relay: relay ? { id: relay.id, hostname: relay.hostname } : null, blocked });
   });
 
   app.post("/api/devices/:id/wake", async (req, res) => {
@@ -132,8 +182,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser }) {
     if (!d) return res.status(404).json({ error: "Gerät nicht gefunden." });
     const mac = firstMac(d.mac_adresse);
     if (!mac) return res.status(409).json({ error: "Für dieses Gerät ist keine MAC-Adresse dokumentiert." });
-    const relay = await pickRelay(pool, deviceTarget(d));
-    if (!relay) return res.status(409).json({ error: "Kein Agent an diesem Standort ist gerade online (ab Version 2.5)." });
+    const { relay, blocked } = await planWake(deviceTarget(d));
+    if (!relay) return res.status(409).json({ error: blocked });
     const out = await commandQueue.enqueue(pool, {
       agent: relay, type: "WAKE_ON_LAN", params: { mac }, createdBy: currentUser(req), logAudit,
       auditDetail: `Wake-on-LAN für ${d.name || "Gerät " + d.id} (${mac}) über ${relay.hostname}`,
@@ -192,4 +242,4 @@ async function ingestScan(db, agent, command, data) {
      JSON.stringify(devices), command.created_by || ""]);
 }
 
-module.exports = { register, ingestScan, matchDevices, normMac, subnet24, pickRelay, isPrivateCidr };
+module.exports = { register, ingestScan, matchDevices, normMac, subnet24, pickRelay, relayRejection, noRelayText, isPrivateCidr };

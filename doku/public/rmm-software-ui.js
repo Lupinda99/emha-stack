@@ -241,7 +241,7 @@ function renderNetworkTool(panel, agent) {
         <div class="toolbar">
           <div><strong>Aufwecken (Wake-on-LAN)</strong>
             <div class="text-sm muted">MAC ${escapeHtml(wake.mac || "unbekannt")} · ${wake.relay
-              ? `weckt über ${escapeHtml(wake.relay.hostname)}` : "kein anderer Agent an diesem Standort online"}</div></div>
+              ? `weckt über ${escapeHtml(wake.relay.hostname)}` : escapeHtml(wake.blocked || "kein anderer Agent an diesem Standort online")}</div></div>
           <span class="spacer"></span>
           ${mayWake ? `<button type="button" class="btn btn-ghost btn-sm" data-wake ${wake.relay && wake.mac ? "" : "disabled"}>Aufwecken</button>` : ""}
         </div>

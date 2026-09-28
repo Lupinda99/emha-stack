@@ -79,6 +79,27 @@ test("MAC normalisieren und /24 bestimmen", () => {
   assert.equal(network.subnet24("fe80::1"), "");
 });
 
+test("Wecken: wer wecken kann und warum nicht", () => {
+  const target = { location_id: 3, ip_address: "192.168.1.20" };
+  const net = network.subnet24(target.ip_address);
+  const ok = { silent_seconds: 40, service_mode: true, agent_version: "2.7.3", eff_location_id: 3, ip_address: "10.0.0.5" };
+  assert.equal(network.relayRejection(ok, target, net), "");
+  // Heartbeat alle 5 Minuten (Richtlinie) zählt noch als online.
+  assert.equal(network.relayRejection({ ...ok, silent_seconds: 300 }, target, net), "");
+  assert.match(network.relayRejection({ ...ok, silent_seconds: 900 }, target, net), /offline seit 15 Minuten/);
+  assert.equal(network.relayRejection({ ...ok, silent_seconds: null }, target, net), "hat sich noch nie gemeldet");
+  assert.equal(network.relayRejection({ ...ok, service_mode: false }, target, net), "läuft nicht als Dienst");
+  assert.match(network.relayRejection({ ...ok, agent_version: "2.4.0" }, target, net), /ab 2\.5/);
+  assert.equal(network.relayRejection({ ...ok, eff_location_id: 4 }, target, net), "anderer Standort");
+  // Ohne Standort: im selben /24 darf er, sonst nicht.
+  assert.equal(network.relayRejection({ ...ok, eff_location_id: null, ip_address: "192.168.1.7" }, target, net), "");
+  assert.equal(network.relayRejection({ ...ok, eff_location_id: null }, target, net), "Standort unbekannt und anderes Netz");
+  // Ziel ohne Standort: jeder Agent des Kunden.
+  assert.equal(network.relayRejection({ ...ok, eff_location_id: 9 }, { location_id: null, ip_address: "" }, ""), "");
+  assert.match(network.noRelayText([{ hostname: "PC-TAB", why: "anderer Standort" }]), /PC-TAB: anderer Standort/);
+  assert.match(network.noRelayText([]), /kein weiterer Agent/);
+});
+
 function fakeDb(tables) {
   return {
     async query(sql) {
