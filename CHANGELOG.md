@@ -502,6 +502,17 @@ Re-Audit R4, Paket `shell-ux`:
   `shared/tokens.css` §10c) statt Hex-Wert, lookups Batch-Tabellen und pass' Crack-Zeiten-Tabelle
   bekommen `data-table`, know/public/styles.css von einer doppelten Werkzeugleiste befreit
   (`.filter-bar` statt eigener Kopie).
+- **Nachbesserung Runde „Einheitlich" (Paket e1-fix)**: das Ersetzungsskript der drei e1-Pakete hatte
+  beim `style=""`→Klassen-Umbau stellenweise alle Attribute zwischen `class="…"` und `style="…"`
+  mitgelöscht — ein Skript-gestützter Abgleich jeder geänderten Zeile gegen `origin/main` deckt
+  genau die bekannten Fälle auf (sonst keine): tickets' Verwaltung (`id="cat-form"`/`"tag-form"`/
+  `"team-form"`, brach mit TypeError), Kalender-Reiter (`role`/`aria-label`), runbooks' `#tf-error`
+  (`aria-live`) — alle wiederhergestellt. Dazu: `.pre-box` jetzt echte Komponente ohne `!important`
+  (Bauregel 20), tickets blendet Spalten in „Spalten und Dichte" nicht mehr aus, wenn die Auswahl
+  einmal gespeichert wurde, lookups Reiterzeile wird unter 640px zur wischbaren Zeile je Fachgruppe
+  (Eingabefeld bei 375×812 wieder ohne Scrollen sichtbar), share stellt Überschrift/Reiter/Suche der
+  Freigabenliste als eine Einheit über der Karte zusammen, `shared/design.html` verlor sein
+  Range-Regler-Beispiel beim Einfügen des neuen Reiter-Abschnitts (wiederhergestellt).
 - **Deep-Links, Leerzustände, Speicher-Rückmeldung** (Design-Runde 4, Paket d4-rest): lookup öffnet
   mit `?host=<Eingabe>` (streng geprüft — nur Hostname/Domain/IPv4, sonst ignoriert, kein
   Auto-Start) vorbelegt und startet den Gesamt-Check; die Befehlspalette bietet dazu passend
