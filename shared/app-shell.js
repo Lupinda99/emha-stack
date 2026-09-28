@@ -1629,6 +1629,10 @@
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
     setTimeout(() => { if (observer) observer.disconnect(); }, 8500);
   }
+  // Palette-Sprung innerhalb derselben App ändert nur den Hash (kein Neuladen) — dann ebenfalls
+  // auswerten. Kurz warten, damit die App ihre Ansicht zuerst umschaltet und nicht der Knopf der
+  // vorherigen Ansicht ausgelöst wird.
+  window.addEventListener("hashchange", () => setTimeout(openPrimaryFromUrl, 250));
 
   // ==========================================================================
   // Mobiles Sheet
