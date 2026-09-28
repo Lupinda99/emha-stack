@@ -475,6 +475,26 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Arbeitslisten zentral (Design-Runde 2, Paket d2-listen)**: neue Bausteine in shared/tokens.css —
+  Kennzahlen `.kpi-grid/.kpi` (Zahl oben, Wort darunter, Ton als Kante + Zeichen ✕/!, als Link ein
+  Filter), Listen-Werkzeugleiste `.list-toolbar` (Filter · Suche · Aktionen in einer Zeile, auf dem
+  Handy Suche zuerst), Segmente `.segmented/.seg-btn` (aus tickets übernommen), Tabellendichte für
+  alle Apps über den Schalter „Kompakte Tabellen" im Kontomenü (`html[data-density="compact"]`,
+  Cookie `stack_density`, Zeilen ~36–40 px), Handy-Karten mit Rollen (`data-card="title|status|
+  meta|hide"`, ≤ 100 px je Eintrag). Katalog `/shared/design.html#arbeitslisten`, Playbook 7d; die
+  CI meldet app-eigene `.kpi*`/`.list-toolbar*`/`.segmented`-Regeln.
+- **tickets**: Ticketliste mit EINER Werkzeugleiste statt vier Filterreihen — Select „Ansicht"
+  (gespeicherte Ansichten + Zuständigkeit, „Nicht zugewiesen" nur noch einmal), Status-Segmente,
+  Suche; Kunde und Sortierung unter „Weitere Filter", Ansicht speichern/umbenennen/löschen über „⋯".
+  Die Knöpfe „+"/Uhr je Zeile sind weg (Tätigkeit erfassen / Zeit messen stehen im Zeilenmenü),
+  „Aktualisiert" nur als Datum, Titelspalte nimmt den Rest: bei 1280 px kein waagerechtes Scrollen
+  mehr. Handy-Karten mit Titel, Status und einer Metazeile. Ticketakte: Status/Priorität nicht mehr
+  doppelt als Etikett unter dem Titel; „Im Kundenportal" als eigene Karte. Kennzahlen (Übersicht,
+  Berichte, Monatsbericht) auf die zentralen Kacheln umgestellt.
+- **customers**: Kundenliste mit `.list-toolbar`, Seitenleiste nur bei mehr als einer Seite, Spalten
+  ohne jeden Wert auf der Seite ausgeblendet, Handy-Karten; Kennzahlen der Kundenakte auf `.kpi`.
+- **runbooks**: Kennzahlen der Übersicht auf `.kpi` („Überfällig" nur bei > 0 als Warnung).
+
 - **Kopfleiste und Seitenbreiten einheitlich** (Design-Runde 2026-09-28, Paket d1-shell): die
   Kopfleiste ist ab 1280 px in jeder App einzeilig und 64 px hoch (vorher mit Kundenchip 93 px,
   ohne 64 px — der Inhalt sprang beim App-Wechsel), unter 1280 px in jeder App zweizeilig. Dafür
@@ -916,6 +936,7 @@ Re-Audit R4, Paket `shell-ux`:
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
 
 ### Behoben
+- **shared/mobile.js**: automatische Kartenbeschriftungen verloren jedes „s" (`/s+/` statt `/\s+/`).
 - **share: Härtung öffentlicher Pfade** (Welle 2): gesperrte/abgelaufene Anfragen nehmen über
   angefangene Sitzungen keine Dateien mehr an; `maxFiles`/`maxTotalSize` und der Gesamtspeicher
   zählen parallel gestartete Uploads mit (angekündigte Größe); Vorschau nur bei passenden Kopfbytes,
