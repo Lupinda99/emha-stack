@@ -475,6 +475,16 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Dashboard „Dein Arbeitsplatz“ (Design-Runde 3, Paket d3-dashboard)**: normale App-Shell statt
+  eigener 72-px-Kopfleiste und Seitenleiste (`main.page-wide`, Kopfleisten-Stufen wie überall).
+  Oben Kennzahlen (`.kpi-grid`: Meine Tickets, SLA gefährdet, Offene Alarme, Runbooks fällig,
+  Geräte offline — je ein Link `#probleme=<art>` auf die gefilterte Problemliste), darunter
+  zweispaltig ab 1280 px „Meine Tickets“ und „Offene Probleme“ (je 5, zentrale `.attention-row`).
+  Quelle bleibt der eine Fan-out `/api/console/attention?includeMine=1`; jeder Block lädt und
+  scheitert für sich. App-Katalog kompakt (Icon, Name, Beschreibung, ~80 px, 4 Spalten; Handy 2),
+  ohne technische Kurznamen, Favoriten als eigene Gruppe oben, Bereiche als `.segmented`. Der
+  Problem-Dialog hat einen Filter „Art“ und „In der App öffnen“ (Service Desk nach Zuständigem,
+  Runbooks überfällig). Entfallen: „Zuletzt verwendet“ (Apps nach Nutzung) und die Fußzeile.
 - **Arbeitslisten zentral (Design-Runde 2, Paket d2-listen)**: neue Bausteine in shared/tokens.css —
   Kennzahlen `.kpi-grid/.kpi` (Zahl oben, Wort darunter, Ton als Kante + Zeichen ✕/!, als Link ein
   Filter), Listen-Werkzeugleiste `.list-toolbar` (Filter · Suche · Aktionen in einer Zeile, auf dem
