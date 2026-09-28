@@ -3232,8 +3232,10 @@ button.row-link {
 /* --- Range-Regler ------------------------------------------------------------
    Eine gemeinsame Regel statt Browser-Blau je App (pass: Länge, labels:
    Kalibrierung …). Lauffläche dünn und neutral, Griff in --accent-solid, immer
-   44px hohe Klickfläche fürs Handy trotz dünner Spur. */
-input[type="range"] {
+   44px hohe Klickfläche fürs Handy trotz dünner Spur. Grundregel mit input:where() (0,0,1)
+   wie die übrigen Feld-Grundregeln (Bauregel 20); Zustände (:focus-visible, :disabled)
+   getrennt darunter und damit schwerer als die Grundregel. */
+input:where([type="range"]) {
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
@@ -3243,17 +3245,17 @@ input[type="range"] {
   background: transparent;
   cursor: pointer;
 }
-input[type="range"]::-webkit-slider-runnable-track {
+input:where([type="range"])::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: var(--radius-sm);
   background: var(--border-strong);
 }
-input[type="range"]::-moz-range-track {
+input:where([type="range"])::-moz-range-track {
   height: 4px;
   border-radius: var(--radius-sm);
   background: var(--border-strong);
 }
-input[type="range"]::-webkit-slider-thumb {
+input:where([type="range"])::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 20px;
   height: 20px;
@@ -3263,7 +3265,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 2px solid var(--card);
   box-shadow: 0 0 0 1px var(--border-strong);
 }
-input[type="range"]::-moz-range-thumb {
+input:where([type="range"])::-moz-range-thumb {
   width: 20px;
   height: 20px;
   border: 2px solid var(--card);
@@ -3271,10 +3273,10 @@ input[type="range"]::-moz-range-thumb {
   background: var(--accent-solid);
   box-shadow: 0 0 0 1px var(--border-strong);
 }
-input[type="range"]:focus-visible { outline: none; }
-input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
-input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
-input[type="range"]:disabled { cursor: not-allowed; opacity: 0.5; }
+input:where([type="range"]):focus-visible { outline: none; }
+input:where([type="range"]):focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+input:where([type="range"]):focus-visible::-moz-range-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
 
 /* Regler mit Zahl daneben (Passwortlänge: 20). */
 .range-row { display: flex; align-items: center; gap: var(--space-3); }

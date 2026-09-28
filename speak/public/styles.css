@@ -44,14 +44,8 @@
   margin: var(--space-3) 0 5px;
 }
 #speak-form select,
-#speak-form textarea,
-#speak-form input[type="range"] { width: 100%; }
-#speak-form input[type="range"] {
-  padding: 0;
-  border: 0;
-  background: none;
-  accent-color: var(--accent-solid);
-}
+#speak-form textarea { width: 100%; }
+/* Regler kommen zentral aus tokens.css („Range-Regler"). */
 #speak-form .btn { margin-top: var(--space-4); }
 
 #speak-result { margin-top: var(--space-4); }
