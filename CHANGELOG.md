@@ -959,7 +959,21 @@ Re-Audit R4, Paket `shell-ux`:
   Warnung (Hinweise nicht im roten Punkt) — vor dem ersten Öffnen des Panels zeigt er noch den
   groben, ungefilterten Wert aus `/api/console/bell` (die Schwere je Eintrag liefert erst
   `/api/console/today`, keine Serveränderung in diesem Paket).
-
+- **Werkzeug-Muster (Design-Runde 3, Paket d3-werkzeuge)**: neuer Abschnitt in shared/tokens.css —
+  `.tool-input` (Hauptfeld(er) + Primärknopf in einer Zeile), `.tool-result` (Ergebnis-Karte mit
+  Kopieren/Download rechts oben), Range-Regler zentral in Akzentfarbe statt Browser-Blau. Katalog
+  `/shared/design.html#werkzeug-muster`, Playbook 7e. Umgestellt: **pass** (Ergebnis mit Kopieren
+  ganz oben, Einstellungen/Presets/Verlauf unter „Erweitert" bzw. zentralem `.fold`), **lookup**
+  (Host-Feld + „Prüfen" vor der gruppierten Werkzeugauswahl, Feld „Kunde" übernimmt automatisch den
+  in der Kopfzeile gewählten Kunden statt einer zweiten Auswahl), **labels** (CSV-Import/„Aus doku
+  übernehmen" ins Mehr-Menü, Spaltenköpfe über der Zeilenliste statt Platzhaltertext als einziger
+  Beschriftung, Kalibrierung unter „Erweitert", Primärknopf nennt das Zielformat), **speak**
+  (Anbieter Azure/ElevenLabs/Piper als Select statt verschachtelter Reiter, „Mehr" im
+  Aktionen-Slot, ElevenLabs-Kontingent-Hinweis nur für Admins als `.callout-warn`), **convert** (H1
+  „Umwandeln", Werkzeug-Kacheln statt einspaltiger Liste), **share** (Dateiwähler im Sendeformular
+  von Anfang an sichtbar statt erst nach dem Erstellen, zentrale `.list-toolbar` statt eigener
+  Kopie), **profile** (Kontakt/Benachrichtigungen/Sicherheit/Abwesenheit/Visitenkarte als Reiter
+  mit Hash-Deep-Link statt einer 4500-px-Seite mit Ankerlinks).
 ### Behoben
 - **shared/mobile.js**: automatische Kartenbeschriftungen verloren jedes „s" (`/s+/` statt `/\s+/`).
 - **share: Härtung öffentlicher Pfade** (Welle 2): gesperrte/abgelaufene Anfragen nehmen über

@@ -106,6 +106,7 @@
     <a href="#etiketten">Etiketten und Zustand</a>
     <a href="#tabelle">Tabelle und Fakten</a>
     <a href="#arbeitslisten">Arbeitslisten</a>
+    <a href="#werkzeug-muster">Werkzeug-Muster</a>
     <a href="#flaechen">Flächen</a>
     <a href="#laden">Laden und Leere</a>
     <a href="#konsole">Konsole — Toast, Teilausfall, Filter, Panel</a>
@@ -594,6 +595,73 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
       </table>
       <pre><code>&lt;td data-card="meta"&gt;T-1001&lt;/td&gt;&lt;td data-card="title"&gt;…&lt;/td&gt;&lt;td data-card="meta"&gt;Musterbau GmbH&lt;/td&gt;
 &lt;td data-card="status"&gt;&lt;span class="badge"&gt;…&lt;/span&gt;&lt;/td&gt;&lt;td data-card="hide"&gt;26.09.2026&lt;/td&gt;</code></pre>
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="werkzeug-muster">
+    <h2>Werkzeug-Muster — Eingabe → Ergebnis</h2>
+    <p>Seit Design-Runde 3 (2026-09-28) die eine Fassung für ein Einzelwerkzeug auf einer Karte
+       (pass, lookup, labels, speak, convert, share, profile — <code>main.page-narrow</code>):
+       Hauptfeld(er) und Primärknopf in einer Zeile, direkt darunter das Ergebnis mit
+       Kopieren/Download rechts oben. Seltene Optionen kommen in <code>&lt;details
+       class="fold"&gt;</code>, Verlauf/Vorlagen ganz unten.</p>
+
+    <h3>Eingabe und Ergebnis</h3>
+    <div class="demo block">
+      <div class="tool-input">
+        <div class="field">
+          <label for="demo-tool-host">Host / Domain / IP</label>
+          <input id="demo-tool-host" type="text" value="example.com">
+        </div>
+        <button type="button" class="btn btn-primary">Prüfen</button>
+      </div>
+      <section class="tool-result">
+        <div class="tool-result-head">
+          <h2>Ergebnis</h2>
+          <div class="tool-result-actions">
+            <button type="button" class="btn-icon" title="Kopieren"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
+          </div>
+        </div>
+        <div class="tool-result-body">example.com löst auf 93.184.216.34 auf.</div>
+      </section>
+      <pre><code>&lt;div class="tool-input"&gt;
+  &lt;div class="field"&gt;&lt;label&gt;…&lt;/label&gt;&lt;input&gt;&lt;/div&gt;   Hauptfeld(er)
+  &lt;button class="btn btn-primary"&gt;Prüfen&lt;/button&gt;      Primärknopf, gleiche Zeile
+&lt;/div&gt;
+&lt;section class="tool-result"&gt;
+  &lt;div class="tool-result-head"&gt;&lt;h2&gt;Ergebnis&lt;/h2&gt;
+    &lt;div class="tool-result-actions"&gt;&lt;button class="btn-icon"&gt;Kopieren&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;
+  &lt;div class="tool-result-body"&gt;…&lt;/div&gt;
+&lt;/section&gt;</code></pre>
+    </div>
+
+    <h3>Erweitert und Verlauf</h3>
+    <p>Seltene Optionen stecken in einem zentralen <code>&lt;details class="fold"&gt;</code>
+       (Playbook Abschnitt 2) — nicht in einer app-eigenen Aufklapp-Kopie. Verlauf oder Vorlagen
+       stehen ganz unten, ebenfalls als <code>.fold</code> oder in <code>.tool-history</code>.</p>
+    <div class="demo block">
+      <details class="fold">
+        <summary>Erweitert</summary>
+        <div class="fold-body">
+          <div class="field"><label for="demo-tool-port">Port <span class="muted">(optional, Standard 443)</span></label><input id="demo-tool-port" type="number" placeholder="443"></div>
+        </div>
+      </details>
+    </div>
+
+    <h3>Range-Regler</h3>
+    <p>Eine gemeinsame Regel statt Browser-Blau je App: Lauffläche dünn und neutral, Griff in
+       <code>--accent-solid</code>, 44&nbsp;px Klickfläche fürs Handy trotz dünner Spur.</p>
+    <div class="demo block">
+      <div class="range-row">
+        <label class="sr-only" for="demo-range">Länge</label>
+        <input id="demo-range" type="range" min="4" max="64" value="20">
+        <output>20</output>
+      </div>
+      <pre><code>&lt;div class="range-row"&gt;
+  &lt;input type="range" min="4" max="64" value="20"&gt;
+  &lt;output&gt;20&lt;/output&gt;
+&lt;/div&gt;</code></pre>
     </div>
   </section>
 

@@ -299,6 +299,29 @@ Katalog mit Beispielen: `/shared/design.html#arbeitslisten`.
 Die CI (`ui-conventions.test.js`) meldet app-eigene Regeln für `.kpi*`, `.list-toolbar*`,
 `.segmented` und `.seg-btn`.
 
+## 7e. Einzelwerkzeug: Eingabe → Ergebnis (seit 2026-09-28)
+
+Ein Werkzeug auf einer Karte (`main.page-narrow`: pass, lookup, labels, speak, convert, share,
+profile) hat genau diesen Aufbau. Katalog mit Beispielen: `/shared/design.html#werkzeug-muster`.
+
+1. **Eingabe**: `<div class="tool-input">` — Hauptfeld(er) (`.field`) und der Primärknopf
+   (`.btn.btn-primary`) stehen in einer Zeile, brechen auf dem Handy untereinander um.
+2. **Ergebnis direkt darunter**: `<section class="tool-result">` mit `.tool-result-head`
+   (Überschrift + `.tool-result-actions` rechts: Kopieren/Herunterladen als `.btn-icon`) und
+   `.tool-result-body`. Ein Werkzeug ohne Ergebnis (reines Formular) lässt es weg. Soll das
+   Ergebnis sofort sichtbar sein (z. B. ein erzeugtes Passwort), steht es vor den Optionen, nicht
+   danach.
+3. **Seltene Optionen** in `<details class="fold">` „Erweitert" (Abschnitt 2) — keine app-eigene
+   Aufklapp-Kopie (`.card-section` o. Ä.).
+4. **Verlauf/Vorlagen ganz unten**, nach den Optionen — ebenfalls als `.fold` oder in
+   `<div class="tool-history">`.
+5. **Range-Regler** (`input[type="range"]`) sind zentral gestaltet (Griff in `--accent-solid`,
+   nie Browser-Blau) — App-CSS setzt daran nichts eigenes. Ein Wert daneben:
+   `<div class="range-row"><input type="range">…<output>…</output></div>`.
+6. **Mehrere Werkzeuge in einer App** (z. B. convert, pass) bekommen einen kompakten
+   Kachel-Raster/Reiter-Umschalter — keine Werkzeugauswahl, die mit dem Ergebnis um den oberen
+   Platz konkurriert.
+
 ## 8. Automatisch geprüft
 
 `scripts/test/ui-conventions.test.js` läuft in jeder CI (Abschnitt „Modulübergreifend") und
