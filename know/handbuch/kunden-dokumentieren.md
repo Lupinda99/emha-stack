@@ -6,8 +6,11 @@ kurz: IT-Dokumentation mit sechs Reitern, verschlüsselten Zugängen, Geräteakt
 ---
 
 Die [Dokumentation](app:doku) ist das Gedächtnis zu jedem Kunden: was steht wo, wie ist es
-verbunden, wie kommt man drauf. Die Kundenliste zeigt oben je Kunde eine Risikozeile (Agenten
-nicht erreichbar, offene Alarme, bald ablaufende Lizenzen) und die letzte Aktivität.
+verbunden, wie kommt man drauf. Die Kundenliste ist eine Tabelle: je Kunde Kundennummer,
+Doku-Stand, Geräte (wie viele offline), offene Alarme und letzte Änderung; bald ablaufende
+Lizenzen und offene Vorschläge stehen klein unter dem Namen. Standardmäßig stehen die dringenden
+Kunden oben (Alarme und nicht erreichbare Agenten zuerst); ein Klick auf einen Spaltenkopf oder
+die Auswahl „Sortierung" ordnet anders. Die ganze Zeile öffnet den Kunden.
 
 # Die sechs Reiter
 

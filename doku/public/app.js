@@ -1087,24 +1087,32 @@ function notfallblattMenuItems(customerId) {
 // die einzige Einstellung, die im Cookie überlebt); ein Neuladen zeigt wieder nur aktive Kunden.
 let kundenShowInactive = false;
 
-// Eine Risikozeile je Kunde (Auftrag Punkt 1). Status nie nur farbig — jede Angabe trägt ihr
-// Wort, und die Zeichen ✕ / ! / – stehen zusätzlich davor (Bauregel 21).
-function customerRiskHtml(risk) {
+// Zellen der Kundentabelle (Design-Runde 2). Status nie nur farbig — jede Angabe trägt ihr Wort
+// oder ihre Einheit, und die Zeichen ✕ / ! / i stehen zusätzlich davor (Bauregel 21). Solange
+// die Zahlen nachladen, steht ein Gedankenstrich mit Klartext für Screenreader.
+const KUNDEN_PENDING = `<span class="muted" aria-hidden="true">…</span><span class="sr-only">wird geladen</span>`;
+function kundenDevicesCell(risk) {
+  if (!risk) return KUNDEN_PENDING;
+  if (!risk.agentsTotal) return `<span class="muted">keine</span>`;
+  return risk.agentsOffline > 0
+    ? `<span class="status-fail"><span aria-hidden="true">✕</span> ${risk.agentsOffline} von ${risk.agentsTotal} offline</span>`
+    : `<span class="status-ok"><span aria-hidden="true">✓</span> ${risk.agentsTotal} erreichbar</span>`;
+}
+function kundenAlertsCell(risk) {
+  if (!risk) return KUNDEN_PENDING;
+  return risk.openAlerts > 0
+    ? `<span class="status-warn"><span aria-hidden="true">!</span> ${risk.openAlerts} ${risk.openAlerts === 1 ? "Alarm" : "Alarme"}</span>`
+    : `<span class="muted">keine</span>`;
+}
+// Was es sonst zu tun gibt, klein unter dem Namen — nur, wenn es etwas gibt.
+function kundenHintsHtml(risk) {
   if (!risk) return "";
   const parts = [];
-  if (risk.agentsOffline > 0)
-    parts.push({ level: "fail", text: `${risk.agentsOffline} ${risk.agentsOffline === 1 ? "Agent" : "Agenten"} nicht erreichbar` });
-  if (risk.openAlerts > 0) parts.push({ level: "warn", text: `${risk.openAlerts} offene ${risk.openAlerts === 1 ? "Alarm" : "Alarme"}` });
-  if (risk.expiring > 0) parts.push({ level: "warn", text: `${risk.expiring} ${risk.expiring === 1 ? "Ablauf" : "Abläufe"} in 30 Tagen` });
+  if (risk.expiring > 0) parts.push(`<span class="status-warn"><span aria-hidden="true">!</span> ${risk.expiring} ${risk.expiring === 1 ? "Ablauf" : "Abläufe"} in 30 Tagen</span>`);
   if (risk.pendingSuggestions > 0)
-    parts.push({ level: "info", text: `${risk.pendingSuggestions} ${risk.pendingSuggestions === 1 ? "Vorschlag" : "Vorschläge"} offen` });
-  if (risk.mergePending) parts.push({ level: "warn", text: "Zusammenführung nicht nachgezogen" });
-  if (parts.length === 0) parts.push({ level: "ok", text: "ohne Befund" });
-  const mark = { fail: "✕", warn: "!", info: "i", ok: "✓" };
-  const cls = { fail: "status-fail", warn: "status-warn", info: "muted", ok: "status-ok" };
-  return `<div class="kunden-risiko">${parts
-    .map((p) => `<span class="${cls[p.level]}"><span aria-hidden="true">${mark[p.level]}</span> ${escapeHtml(p.text)}</span>`)
-    .join('<span class="muted" aria-hidden="true"> · </span>')}</div>`;
+    parts.push(`<span><span aria-hidden="true">i</span> ${risk.pendingSuggestions} ${risk.pendingSuggestions === 1 ? "Vorschlag" : "Vorschläge"} offen</span>`);
+  if (risk.mergePending) parts.push(`<span class="status-warn"><span aria-hidden="true">!</span> Zusammenführung nicht nachgezogen</span>`);
+  return parts.length ? `<span class="kunden-hinweise">${parts.join('<span aria-hidden="true"> · </span>')}</span>` : "";
 }
 
 // RMM-Knopf oben rechts (Nutzerwunsch 2026-09-24): auf der Kundenliste zur RMM-Übersicht, in
@@ -1173,33 +1181,31 @@ function dokuStartMoreMenuHtml() {
   ]);
 }
 
+// Sortierung der Kundenliste: modulweit wie kundenShowInactive (flüchtig, kein localStorage).
+// Standard „Dringlichkeit" — Kunden mit Alarmen oder nicht erreichbaren Agenten zuerst.
+let kundenSort = { field: "urgency", dir: "asc" };
+
+// Kundenliste als sortierbare Tabelle (Design-Runde 2, Paket d2-doku; vorher eine Karte je Kunde).
+// Die Liste steht sofort mit Name und Nummer; Befund (Geräte, Alarme, letzte Änderung) und
+// Doku-Stand laden danach mit je EINER Sammelanfrage nach und sortieren die Zeilen dann neu.
 async function renderCustomerList() {
   setHeaderPath();
   view.innerHTML = loadingHtml("Lädt Kundenliste...");
   const { customers: allCustomers } = await api("/api/customers");
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
-  // Eine ruhige Karte je Kunde (Übersicht-Runde 2026-09-22): Name + Nummer, Befund, Reifegrad,
-  // Schränke, Beschreibung höchstens eine Zeile. Die ganze Karte führt auf die Kundenseite — vorher
-  // standen dort zwei Knöpfe („Doku", „Schränke"); die Schränke sind jetzt ein Reiter der Kundenseite.
-  const customerRowHtml = (c) => `
-        <div class="list-row kunde-karte" data-customer-row data-row-menu="doku-customer"
-           data-customer-id="${c.id}" data-central="${escapeHtml(c.central_id || "")}"
-           data-name="${escapeHtml((c.name + " " + (c.number || "")).toLowerCase())}">
-          <span class="kunde-karte-kopf">
-            <a class="name row-link" href="#/kunden/${c.id}/it-doku">${escapeHtml(c.name)}</a>
-            ${c.number ? `<span class="muted kunde-karte-nr">${escapeHtml(c.number)}</span>` : ""}
-            ${c.active === false ? `<span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
-            <span class="kunden-reifegrad-slot" data-completeness-for="${c.id}"></span>
-          </span>
-          <span class="kunden-risiko-slot" data-risk-for="${c.id}"><span class="muted">Befund wird geprüft …</span></span>
-          <span class="meta kunde-karte-meta">
-            <span class="kunde-karte-schraenke">${c.rack_count} ${c.rack_count === 1 ? "Schrank" : "Schränke"}</span>
-            ${c.notes ? `<span class="kunde-karte-notiz" title="${escapeHtml(c.notes)}">${escapeHtml(c.notes)}</span>` : ""}
-          </span>
-          <span class="kunde-karte-menu">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}</span>
-        </div>
-      `;
+  const L = window.dokuCustomerList;
+  const rows = customers.map((c) => ({ id: c.id, name: c.name, number: c.number, active: c.active, central: c.central_id, risk: undefined, score: undefined }));
+  let risksFailed = false;
+  let scoresFailed = false;
+  let query = "";
+
+  const sortHead = (field, label) =>
+    `<th scope="col" aria-sort="none" data-sort-field="${field}"><button type="button" class="th-sort">${label}<span class="sort-arrow" aria-hidden="true"></span></button></th>`;
+  const sortOptions = Object.entries(L.FIELDS)
+    .map(([k, f]) => `<option value="${k}"${kundenSort.field === k ? " selected" : ""}>${escapeHtml(f.label)}</option>`)
+    .join("");
+
   view.innerHTML = `
     <div class="view-header">
       <div class="view-title">
@@ -1212,79 +1218,128 @@ async function renderCustomerList() {
         ${dokuStartMoreMenuHtml()}
       </div>
     </div>
-    <div class="kunden-search-wrap">
-      <svg class="kunden-search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-      <label class="sr-only" for="kunden-search">Kunden und Dokumentation durchsuchen</label>
-      <input id="kunden-search" class="kunden-search-input" type="text" placeholder="Kunden, Geräte, IPs, Benutzer durchsuchen...">
+    ${
+      customers.length === 0 && inactiveCount === 0
+        ? `<div class="empty-state">
+            <svg class="icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
+            <h2>Noch kein Kunde angebunden</h2>
+            <p>Kunden werden im Kundenstamm gepflegt und hier angebunden — so gibt es sie im ganzen Stack genau einmal.</p>
+            ${meState.canWrite ? `<button class="btn btn-primary" id="empty-link-customer-btn">Kunde anbinden</button>` : ""}
+          </div>`
+        : `<div class="list-toolbar">
+      <div class="list-toolbar-search" role="search">
+        <label class="sr-only" for="kunden-search">Kunden und Dokumentation durchsuchen</label>
+        <input id="kunden-search" type="search" placeholder="Kunden, Geräte, IPs, Benutzer durchsuchen …" autocomplete="off">
+      </div>
+      <div class="list-toolbar-filters">
+        <label class="sr-only" for="kunden-sort">Sortierung</label>
+        <select id="kunden-sort" title="Sortierung">${sortOptions}</select>
+        ${
+          inactiveCount > 0
+            ? `<label class="check"><input type="checkbox" id="kunden-show-inactive" ${kundenShowInactive ? "checked" : ""}> ${inactiveCount} inaktive anzeigen</label>`
+            : ""
+        }
+      </div>
+      <div class="list-toolbar-actions"><span class="muted" id="kunden-count" role="status"></span></div>
     </div>
     <div id="kunden-search-results" class="hidden"></div>
-    ${
-      inactiveCount > 0
-        ? `<label class="muted" style="display:flex; align-items:center; gap:6px; margin:0 0 var(--space-3);">
-             <input type="checkbox" id="kunden-show-inactive" ${kundenShowInactive ? "checked" : ""}>
-             ${inactiveCount} im Kundenstamm inaktive ${inactiveCount === 1 ? "Kunde" : "Kunden"} anzeigen
-           </label>`
-        : ""
+    <div class="table-wrap"><table class="data-table" id="customer-table" data-caption="Kunden">
+      <thead><tr>
+        ${sortHead("name", "Kunde")}
+        ${sortHead("number", "Kundennr.")}
+        ${sortHead("score", "Doku-Stand")}
+        ${sortHead("devices", "Geräte")}
+        ${sortHead("alerts", "Offene Alarme")}
+        ${sortHead("changed", "Letzte Änderung")}
+        <th scope="col"><span class="sr-only">Aktionen</span></th>
+      </tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="muted hidden" id="kunden-filter-empty">Kein Kunde passt zu diesem Filter. <button type="button" class="btn btn-ghost btn-sm" id="kunden-filter-reset">Filter zurücksetzen</button></p>`
     }
-    <div class="list" id="customer-list">
-      ${
-        customers.length === 0
-          ? `<div class="empty-state">
-              <svg class="icon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="5" rx="1"></rect><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path><line x1="10" y1="12" x2="14" y2="12"></line></svg>
-              <h2>Noch kein Kunde angebunden</h2>
-              <p>Kunden werden im Kundenstamm gepflegt und hier angebunden — so gibt es sie im ganzen Stack genau einmal.</p>
-              ${meState.canWrite ? `<button class="btn btn-primary" id="empty-link-customer-btn">Kunde anbinden</button>` : ""}
-            </div>`
-          : customers.map(customerRowHtml).join("")
-      }
-      <p class="muted hidden" id="kunden-filter-empty">Kein Kunde passt zu diesem Filter. <button type="button" class="btn btn-ghost btn-sm" id="kunden-filter-reset">Filter zurücksetzen</button></p>
-    </div>
   `;
   document.getElementById("link-customer-btn")?.addEventListener("click", () => openLinkCustomerDialog());
   document.getElementById("empty-link-customer-btn")?.addEventListener("click", () => openLinkCustomerDialog());
+  wireToolsMenu();
+  const table = document.getElementById("customer-table");
+  if (!table) return;
+  const tbody = table.querySelector("tbody");
+
+  const rowHtml = (r) => {
+    const risk = risksFailed ? null : r.risk;
+    const fail = `<span class="muted">– nicht abrufbar</span>`;
+    const scoreCell = scoresFailed ? fail : r.score === undefined ? KUNDEN_PENDING : r.score === null ? `<span class="muted">–</span>` : completenessBadgeHtml(r.score);
+    const changed = risk && risk.lastActivityAt ? window.stackFormat.date(risk.lastActivityAt) : risk ? `<span class="muted">–</span>` : risksFailed ? fail : KUNDEN_PENDING;
+    return `<tr data-row-menu="doku-customer" data-customer-id="${r.id}" data-central="${escapeHtml(r.central || "")}">
+      <td data-card="title" class="kunden-name-cell">
+        <a class="row-link" href="#/kunden/${r.id}/it-doku">${escapeHtml(r.name)}</a>
+        ${r.active === false ? `<span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+        ${kundenHintsHtml(risk)}
+      </td>
+      <td data-card="meta" class="muted">${r.number ? escapeHtml(r.number) : "–"}</td>
+      <td data-card="status">${scoreCell}</td>
+      <td data-card="meta">${risksFailed ? fail : kundenDevicesCell(risk)}</td>
+      <td data-card="meta">${risksFailed ? fail : kundenAlertsCell(risk)}</td>
+      <td data-card="meta" class="kunden-changed">${changed}</td>
+      <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${r.name}`) : ""}</td>
+    </tr>`;
+  };
+
+  function draw() {
+    const shown = L.sortCustomers(L.filterCustomers(rows, query), kundenSort.field, kundenSort.dir);
+    tbody.innerHTML = rows.length
+      ? shown.map(rowHtml).join("")
+      : `<tr><td colspan="7" class="muted">Kein aktiver Kunde — die inaktiven blendet das Kästchen oben ein.</td></tr>`;
+    table.querySelectorAll("th[data-sort-field]").forEach((th) => {
+      const active = th.dataset.sortField === kundenSort.field;
+      th.setAttribute("aria-sort", active ? (kundenSort.dir === "asc" ? "ascending" : "descending") : "none");
+      th.querySelector(".sort-arrow").textContent = active ? (kundenSort.dir === "asc" ? "↑" : "↓") : "";
+    });
+    document.getElementById("kunden-sort").value = kundenSort.field;
+    document.getElementById("kunden-count").textContent = query
+      ? `${shown.length} von ${rows.length}`
+      : `${rows.length} ${rows.length === 1 ? "Kunde" : "Kunden"}`;
+    document.getElementById("kunden-filter-empty").classList.toggle("hidden", shown.length > 0 || !query);
+  }
+  draw();
+
+  table.querySelectorAll("th[data-sort-field] .th-sort").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const field = btn.closest("th").dataset.sortField;
+      if (kundenSort.field === field) kundenSort.dir = kundenSort.dir === "asc" ? "desc" : "asc";
+      else kundenSort = { field, dir: L.FIELDS[field].firstDir };
+      draw();
+    })
+  );
+  document.getElementById("kunden-sort").addEventListener("change", (ev) => {
+    const field = ev.target.value;
+    kundenSort = { field, dir: L.FIELDS[field].firstDir };
+    draw();
+  });
   document.getElementById("kunden-show-inactive")?.addEventListener("change", (ev) => {
     kundenShowInactive = ev.target.checked;
     renderCustomerList();
   });
-  wireToolsMenu();
 
-  // Risiken und letzte Aktivität (Auftrag Punkt 1: zuerst Risiken, dann Bestand). Nachgeladen,
-  // damit die Liste selbst sofort steht — die Abfrage geht über sechs Tabellen.
+  // Befund je Kunde (/api/customer-risks) und Doku-Reifegrad (/api/customer-completeness):
+  // beide nachgeladen, damit die Liste nicht auf sie wartet; jede darf für sich scheitern.
   api("/api/customer-risks")
     .then(({ risks }) => {
       const byId = new Map(risks.map((r) => [String(r.id), r]));
-      view.querySelectorAll("[data-risk-for]").forEach((slot) => {
-        const r = byId.get(slot.dataset.riskFor);
-        slot.innerHTML = customerRiskHtml(r);
-      });
+      rows.forEach((r) => (r.risk = byId.get(String(r.id)) || null));
     })
-    .catch(() => {
-      view.querySelectorAll("[data-risk-for]").forEach((slot) => {
-        slot.innerHTML = `<span class="muted">– Befund nicht abrufbar</span>`;
-      });
-    });
-
-  // Doku-Reifegrad je Karte (Spec §6.2, completeness-ui.js): EINE Anfrage für alle Karten
-  // zusammen, bewusst NACH dem Zeichnen angestoßen, damit die Liste nicht auf sie wartet.
-  mountCompletenessBadges(document.getElementById("customer-list"));
+    .catch(() => (risksFailed = true))
+    .then(() => view.contains(table) && draw());
+  loadCompletenessScores()
+    .then((scores) => rows.forEach((r) => (r.score = scores.has(String(r.id)) ? scores.get(String(r.id)) : null)))
+    .catch(() => (scoresFailed = true))
+    .then(() => view.contains(table) && draw());
 
   // Ein Feld für beides: tippen filtert sofort die Kundenliste (lokal, ohne Anfrage), und ab
   // zwei Zeichen kommen zusätzlich die Volltexttreffer aus der ganzen Dokumentation dazu.
   const searchInput = document.getElementById("kunden-search");
   const searchResultsEl = document.getElementById("kunden-search-results");
-  const filterEmptyEl = document.getElementById("kunden-filter-empty");
   let kundenSearchTimeout;
-
-  function applyLocalFilter(q) {
-    const needle = q.toLowerCase();
-    let shown = 0;
-    view.querySelectorAll("[data-customer-row]").forEach((row) => {
-      const hit = !needle || row.dataset.name.includes(needle);
-      row.classList.toggle("hidden", !hit);
-      if (hit) shown += 1;
-    });
-    filterEmptyEl?.classList.toggle("hidden", shown > 0 || !needle);
-  }
 
   document.getElementById("kunden-filter-reset")?.addEventListener("click", () => {
     searchInput.value = "";
@@ -1295,7 +1350,8 @@ async function renderCustomerList() {
   searchInput.addEventListener("input", () => {
     clearTimeout(kundenSearchTimeout);
     const q = searchInput.value.trim();
-    applyLocalFilter(q);
+    query = q;
+    draw();
     if (q.length < 2) {
       searchResultsEl.classList.add("hidden");
       searchResultsEl.innerHTML = "";
@@ -1834,11 +1890,14 @@ function wireExportAllButton(btnId, customerId, customerName) {
   });
 }
 
-function kpiTileHtml({ label, value, sub, subClass, href }) {
-  return `<a class="kpi-tile" href="${href}">
-    <span class="kpi-label">${escapeHtml(label)}</span>
+// Kennzahl im gemeinsamen Baustein `.kpi-grid > .kpi` (shared/tokens.css, Design-Runde 2): Zahl
+// oben, Bezeichnung darunter, Zusatz als `.kpi-meta`. `tone` ("danger" | "warn" | "ok" | "info")
+// färbt die linke Kante; Zeichen vor der Bezeichnung setzt tokens.css (Status nie nur Farbe).
+function kpiTileHtml({ label, value, sub, tone, href }) {
+  return `<a class="kpi${tone ? ` is-${tone}` : ""}" href="${href}">
     <span class="kpi-value">${escapeHtml(String(value ?? ""))}</span>
-    <span class="kpi-sub ${subClass || ""}">${escapeHtml(sub || "")}</span>
+    <span class="kpi-label">${escapeHtml(label)}</span>
+    ${sub ? `<span class="kpi-meta">${escapeHtml(sub)}</span>` : ""}
   </a>`;
 }
 
@@ -1901,7 +1960,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
     </div>
 
 
-    <div class="kpi-row">
+    <div class="kpi-grid">
       ${kpiTileHtml({
         label: "Geräte",
         value: counts.devices,
@@ -1923,7 +1982,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         value: counts.open_alerts || 0,
         href: `#/kunden/${customerId}/alerts`,
         sub: counts.open_alerts ? `${SEVERITY_LABELS[counts.worst_alert] || counts.worst_alert} als schlimmste` : "nichts offen",
-        subClass: counts.worst_alert === "critical" || counts.worst_alert === "error" ? "is-danger" : counts.open_alerts ? "is-warn" : "",
+        tone: counts.worst_alert === "critical" || counts.worst_alert === "error" ? "danger" : counts.open_alerts ? "warn" : "",
       })}
       ${kpiTileHtml({
         label: "Benutzer",
@@ -1941,7 +2000,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
           value: allUnknown ? "?" : `${counts.m365_mfa}/${counts.m365_members}`,
           href: `#/kunden/${customerId}/it-doku?tab=users`,
           sub: allUnknown ? "Status unbekannt (ohne Entra ID P1)" : missing > 0 ? `! ${missing} ohne MFA` : "✓ alle mit MFA",
-          subClass: allUnknown ? "status-unknown" : missing > 0 ? "status-fail" : "status-ok",
+          tone: allUnknown ? "" : missing > 0 ? "danger" : "ok",
         });
       })() : ""}
       ${kpiTileHtml({
@@ -1949,7 +2008,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         value: counts.licenses,
         href: `#/kunden/${customerId}/it-doku?tab=licenses`,
         sub: expiringSoon > 0 ? `${expiringSoon} laufen bald ab` : counts.licenses > 0 ? "keine laufen bald ab" : "",
-        subClass: expiringSoon > 0 ? "status-warn" : "",
+        tone: expiringSoon > 0 ? "warn" : "",
       })}
       ${kpiTileHtml({
         label: "Schränke",
@@ -1967,7 +2026,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
           value: e.total,
           href: `#/ablauf?tage=${e.days}&kunde=${customerId}`,
           sub: overdue > 0 ? `${overdue} davon abgelaufen` : e.total > 0 ? "nichts überfällig" : "nichts in Sicht",
-          subClass: overdue > 0 ? "status-fail" : e.total > 0 ? "status-warn" : "",
+          tone: overdue > 0 ? "danger" : e.total > 0 ? "warn" : "",
         });
       })()}
     </div>
@@ -4313,9 +4372,9 @@ function drawItDoku(customerId, locations) {
   if (itDokuActiveTab === "network-overview" && locations.length > 0) {
     locationBarEl.innerHTML =
       locations.length === 1
-        ? `<p class="muted" style="margin:0 0 0.6rem;">Standort: ${escapeHtml(locations[0].name)}</p>`
-        : `<label for="itdoku-location-select" class="muted" style="margin-right:8px;">Standort:</label>
-           <select id="itdoku-location-select" style="margin-bottom:0.8rem;">
+        ? `<p class="muted itdoku-location-label">Standort: ${escapeHtml(locations[0].name)}</p>`
+        : `<label for="itdoku-location-select" class="muted itdoku-location-label">Standort:</label>
+           <select id="itdoku-location-select">
              ${locations.map((l) => `<option value="${l.id}" ${l.id === itDokuActiveLocationId ? "selected" : ""}>${escapeHtml(l.name)}</option>`).join("")}
            </select>`;
     document.getElementById("itdoku-location-select")?.addEventListener("change", (ev) => {
@@ -4799,7 +4858,7 @@ async function renderNetworkOverviewSection(container, locationId, opts = {}) {
   };
   const filled = NETWORK_OVERVIEW_LAYOUT.filter((f) => (f.sensitive ? overview.has_secret : String(overview[f.name] || "").trim())).length;
   container.innerHTML = `
-    <section class="netz-stamm" data-fold="netz-stamm" aria-labelledby="netz-stamm-title">
+    <section class="card netz-stamm" data-fold="netz-stamm" aria-labelledby="netz-stamm-title">
       <div class="netz-stamm-head card-head">
         <h2 class="doku-subsection-title" id="netz-stamm-title">Stammdaten <span class="muted netz-stamm-count">${filled} von ${NETWORK_OVERVIEW_LAYOUT.length} Feldern ausgefüllt</span></h2>
         ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="netz-edit-btn">Bearbeiten</button>` : ""}
@@ -4845,7 +4904,7 @@ function networkSelectOptions(options, current) {
 
 function drawNetworkOverviewForm(container, locationId, overview) {
   container.innerHTML = `
-    <form id="network-overview-form" class="netz-stamm">
+    <form id="network-overview-form" class="card netz-stamm">
       <div class="netz-stamm-head">
         <h2 class="doku-subsection-title">Stammdaten bearbeiten</h2>
       </div>
@@ -7439,7 +7498,7 @@ async function renderAuditLog(customerId, requestId = "") {
 // Erst routen, wenn auch die nach app.js eingebundenen Dateien (documents-ui.js … completeness-ui.js)
 // ausgeführt sind. Vorher lief route() gleich nach /api/me — kam die Antwort schneller als die
 // restlichen Skripte (kalter Cache direkt nach einem Deploy), brach die Kundenliste mit
-// „mountCompletenessBadges is not defined" ab (live gesehen 2026-09-23).
+// „mountCompletenessBadges is not defined" ab (live gesehen 2026-09-23; heute loadCompletenessScores).
 const domReady = document.readyState === "loading"
   ? new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }))
   : Promise.resolve();
@@ -8570,21 +8629,82 @@ function severityBadgeHtml(sev) {
   return `<span class="sev-badge sev-${escapeHtml(sev)}">${SEVERITY_LABELS[sev] || escapeHtml(sev)}</span>`;
 }
 
-function alertRowHtml(a, { showCustomer = true, showDevice = true } = {}) {
+// Sonderalarme (lib/alert-kinds.js) schließen nicht von Hand — kein „Auflösen" für sie.
+const ALERT_SPECIAL_KINDS = new Set(["incident", "patch-gate", "site"]);
+
+// Je Alarm genau EINE Primäraktion (Design-Runde 2): die, die man bei diesem Alarm fast immer
+// als Nächstes tut. Alles Weitere steht im „⋯"-Menü daneben.
+//   Hilfeanfrage ohne Ticket → Ticket anlegen (jemand wartet auf einen Rückruf)
+//   Vorfall                  → Vorfall öffnen (er schließt den Alarm)
+//   offen                    → Bestätigen („gesehen, kümmere mich")
+//   unterdrückt              → Wieder öffnen
+//   bestätigt                → Auflösen (bei Sonderalarmen: Gesundheits-Tor → Updates, sonst keine)
+function alertPrimaryAction(a) {
+  if (a.kind === "help" && !a.ticket_label) return { action: "ticket", label: "Ticket anlegen" };
+  if (a.kind === "incident" && a.incident_id) return { href: `#/rmm/vorfaelle/${a.incident_id}`, label: "Vorfall öffnen" };
+  if (a.status === "open") return { action: "ack", label: "Bestätigen" };
+  if (a.status === "suppressed") return { action: "reopen", label: "Wieder öffnen" };
+  if (a.kind === "patch-gate" && can("rmm.patch.approve")) return { href: "#/rmm/updates", label: "Zurückgehaltene Updates" };
+  if (ALERT_SPECIAL_KINDS.has(a.kind)) return null;
+  return { action: "resolve", label: "Auflösen" };
+}
+
+// Die übrigen Aktionen fürs „⋯"-Menü, ohne die Primäraktion.
+function alertMenuActions(a, primary) {
+  const p = primary && primary.action;
+  return [
+    !a.ticket_label && p !== "ticket" ? { action: "ticket", label: "Ticket anlegen" } : null,
+    a.status === "open" && p !== "ack" ? { action: "ack", label: "Bestätigen" } : null,
+    a.status === "open" || a.status === "acknowledged" ? { action: "suppress", label: "Unterdrücken (24 Stunden)" } : null,
+    a.status === "suppressed" && p !== "reopen" ? { action: "reopen", label: "Wieder öffnen" } : null,
+    !ALERT_SPECIAL_KINDS.has(a.kind) && p !== "resolve" ? { action: "resolve", label: "Auflösen" } : null,
+  ].filter(Boolean);
+}
+
+function alertActionButtonHtml(a, act, cls) {
+  const kind = act.action === "ticket" ? "alert-ticket" : "alert-act";
+  return `<button type="button" class="${cls} ${kind}" data-id="${a.id}"${act.action === "ticket" ? "" : ` data-action="${act.action}"`}${cls.includes("menu-item") ? ' role="menuitem"' : ""}>${escapeHtml(act.label)}</button>`;
+}
+
+// opts.select: Ankreuzfeld je Zeile für „Ausgewählte bestätigen" (nur offene Alarme sind wählbar).
+function alertRowHtml(a, { showCustomer = true, showDevice = true, select = false } = {}) {
   const when = window.stackFormat.dateTimeSeconds(a.opened_at);
   // Alarm → Ticket (Paket alarm-ticket): Rückverweis auf das Ticket bzw. Knopf zum Anlegen.
   const ticket = a.ticket_url && /^https?:\/\//.test(a.ticket_url)
     ? ` · <a href="${escapeHtml(a.ticket_url)}">Ticket ${escapeHtml(a.ticket_label || "")}</a>`
     : a.ticket_label ? ` · Ticket ${escapeHtml(a.ticket_label)}` : "";
-  const acts = can("rmm.alerts.ack") && a.status !== "resolved"
-    ? `<span class="cluster alert-actions">
-         ${a.ticket_label ? "" : `<button type="button" class="btn btn-ghost btn-sm alert-ticket" data-id="${a.id}">Ticket anlegen</button>`}
-         ${a.status === "open" ? `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="ack">Bestätigen</button>` : ""}
-         ${a.status !== "suppressed" ? `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="suppress" title="24 Stunden ruhig">Unterdrücken</button>` : `<button type="button" class="btn btn-ghost btn-sm alert-act" data-id="${a.id}" data-action="reopen">Wieder öffnen</button>`}
-         <button type="button" class="btn btn-primary btn-sm alert-act" data-id="${a.id}" data-action="resolve">Auflösen</button>
-       </span>`
+  let acts = "";
+  if (can("rmm.alerts.ack") && a.status !== "resolved") {
+    const primary = alertPrimaryAction(a);
+    const primaryHtml = !primary
+      ? ""
+      : primary.href
+        ? `<a class="btn btn-secondary btn-sm" href="${primary.href}">${escapeHtml(primary.label)}</a>`
+        : alertActionButtonHtml(a, primary, "btn btn-secondary btn-sm");
+    const menu = alertMenuActions(a, primary);
+    const menuId = `alert-menu-${a.id}`;
+    acts = `<div class="cluster alert-actions">
+         ${primaryHtml}
+         <div class="more-menu">
+           <button type="button" class="btn-icon" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="${menuId}"
+                   aria-label="Weitere Aktionen: ${escapeHtml(a.title)}" title="Weitere Aktionen">${MORE_ICON}</button>
+           <div class="menu more-menu-list" id="${menuId}" role="menu" hidden>
+             ${menu.map((act) => alertActionButtonHtml(a, act, "menu-item")).join("")}
+             ${menu.length ? '<div class="menu-sep" role="separator"></div>' : ""}
+             <a class="menu-item" role="menuitem" href="#/rmm/alarme?alarm=${a.id}">In der Arbeitsliste öffnen (Notiz, Verlauf)</a>
+           </div>
+         </div>
+       </div>`;
+  }
+  const box = select
+    ? `<label class="check alert-select">${
+        a.status === "open"
+          ? `<input type="checkbox" class="alert-select-box" data-id="${a.id}">`
+          : `<input type="checkbox" disabled title="Nur offene Alarme lassen sich bestätigen">`
+      }<span class="sr-only">${escapeHtml(a.title)} auswählen</span></label>`
     : "";
   return `<li class="alert-row alert-${escapeHtml(a.status)}">
+    ${box}
     <div class="alert-main">
       ${severityBadgeHtml(a.severity)}
       <strong>${escapeHtml(a.title)}</strong>
@@ -8622,6 +8742,40 @@ function wireAlertActions(root, onDone) {
       }
     })
   );
+}
+
+// Massenaktion „Ausgewählte bestätigen" über dieselbe Route wie die Arbeitsliste
+// (POST /api/rmm/alerts/bulk, action "ack"). Die Leiste steht nur, solange etwas gewählt ist.
+function wireAlertBulkAck(root, onDone) {
+  const bar = root.querySelector("#rmm-alert-bulk");
+  if (!bar) return;
+  const boxes = () => [...root.querySelectorAll(".alert-select-box")];
+  const countEl = bar.querySelector("#rmm-alert-bulk-count");
+  const update = () => {
+    const n = boxes().filter((b) => b.checked).length;
+    bar.hidden = n === 0;
+    countEl.textContent = `${n} ${n === 1 ? "Alarm" : "Alarme"} ausgewählt`;
+  };
+  root.querySelectorAll(".alert-select-box").forEach((b) => b.addEventListener("change", update));
+  bar.querySelector("#rmm-alert-bulk-clear").addEventListener("click", () => {
+    boxes().forEach((b) => (b.checked = false));
+    update();
+  });
+  bar.querySelector("#rmm-alert-bulk-ack").addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    const ids = boxes().filter((b) => b.checked).map((b) => Number(b.dataset.id));
+    if (!ids.length) return;
+    btn.disabled = true;
+    try {
+      const out = await api("/api/rmm/alerts/bulk", { method: "POST", body: JSON.stringify({ ids, action: "ack" }) });
+      const skipped = ids.length - (out.updated || 0);
+      stackDialog.notice(`${out.updated} ${out.updated === 1 ? "Alarm" : "Alarme"} bestätigt${skipped > 0 ? `, ${skipped} übersprungen (Zustand passt nicht mehr)` : ""}.`);
+      await onDone();
+    } catch (err) {
+      btn.disabled = false;
+      stackDialog.error(err.message || "Konnte nicht gespeichert werden.");
+    }
+  });
 }
 
 // Notaus sichtbar machen (AP-2, Wunsch 6a des RMM-Agenten). `agent_commands` ist das einzige
@@ -8706,7 +8860,7 @@ function unlinkedTileHtml(count, customers) {
   const withUnlinked = (customers || []).filter((c) => c.unlinked > 0);
   const href = withUnlinked.length ? `#/kunden/${withUnlinked[0].id}/agenten` : "#/geraete-alle?agent=mit";
   const sub = withUnlinked.length > 1 ? `Agenten ohne Gerät bei ${withUnlinked.length} Kunden` : "Agenten ohne Gerät";
-  return kpiTileHtml({ label: "Nicht zugeordnet", value: count, href, sub, subClass: count ? "is-warn" : "" });
+  return kpiTileHtml({ label: "Nicht zugeordnet", value: count, href, sub, tone: count ? "warn" : "" });
 }
 
 async function renderRmmOverview() {
@@ -8720,6 +8874,8 @@ async function renderRmmOverview() {
   const a = o.agents;
   const alertTotal = Object.values(o.alerts).reduce((n, x) => n + x, 0);
   const worst = ["critical", "error", "warning", "info"].find((s) => o.alerts[s]);
+  // Ankreuzfelder nur, wenn es etwas zu bestätigen gibt (offene Alarme) und das Recht dazu.
+  const mayBulk = can("rmm.alerts.ack") && alerts.items.some((x) => x.status === "open");
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>RMM</h1></div>
@@ -8728,10 +8884,10 @@ async function renderRmmOverview() {
     ${notausBannerHtml(flagState)}
     ${intakeBannerHtml(o.intake)}
     <div id="rmm-holds"></div>
-    <div class="kpi-row">
+    <div class="kpi-grid">
       ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
-      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, subClass: a.offline ? "is-warn" : "" })}
-      ${kpiTileHtml({ label: "Alarme", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", subClass: worst === "critical" || worst === "error" ? "is-danger" : worst ? "is-warn" : "" })}
+      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, tone: a.offline ? "warn" : "" })}
+      ${kpiTileHtml({ label: "Alarme", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", tone: worst === "critical" || worst === "error" ? "danger" : worst ? "warn" : "" })}
       ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/geraete-alle?neustart=1", sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
       ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm", sub: `${o.groups.length} Gruppen` })}
@@ -8739,8 +8895,13 @@ async function renderRmmOverview() {
 
     <section class="dash-card">
       <header class="dash-card-head"><h2>Offene Alarme</h2><span class="muted">${alerts.total > alerts.items.length ? `die ${alerts.items.length} wichtigsten von ${alerts.total}` : alerts.total}</span></header>
-      ${alerts.items.length ? `<ul class="alert-list" id="rmm-alerts">${alerts.items.map((x) => alertRowHtml(x)).join("")}</ul>` : `<p class="muted" style="margin:0;">Nichts offen.</p>`}
-      <p style="margin:var(--space-3) 0 0;"><a href="#/rmm/alarme">Alle Alarme anzeigen</a> · <a href="#/rmm/wartung">Wartungsfenster</a></p>
+      ${mayBulk ? `<div class="toolbar alert-bulk" id="rmm-alert-bulk" role="region" aria-label="Sammelaktion" hidden>
+        <span id="rmm-alert-bulk-count" role="status"></span>
+        <button type="button" class="btn btn-primary btn-sm" id="rmm-alert-bulk-ack">Ausgewählte bestätigen</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="rmm-alert-bulk-clear">Auswahl aufheben</button>
+      </div>` : ""}
+      ${alerts.items.length ? `<ul class="alert-list${mayBulk ? " has-select" : ""}" id="rmm-alerts">${alerts.items.map((x) => alertRowHtml(x, { select: mayBulk })).join("")}</ul>` : `<p class="muted dash-card-empty">Nichts offen.</p>`}
+      <p class="doku-subsection-foot"><a href="#/rmm/alarme">Alle Alarme anzeigen</a> · <a href="#/rmm/wartung">Wartungsfenster</a></p>
     </section>
 
     <div class="rmm-grid">
@@ -8750,15 +8911,16 @@ async function renderRmmOverview() {
           <tbody>${o.customers.map((c) => `<tr><td><a href="#/kunden/${c.id}/agenten">${escapeHtml(c.name)}</a></td><td>${c.agents}</td>
             <td>${c.offline ? `<a href="#/geraete-alle?kunde=${c.id}&agent=offline">${c.offline}</a>` : ""}</td>
             <td>${c.open_alerts ? `<a href="#/rmm/alarme?kunde=${c.id}">${c.open_alerts}</a>` : ""}</td>
-            <td>${c.unlinked ? `<a href="#/kunden/${c.id}/agenten">${c.unlinked}</a>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch kein Kunde mit Agent.</p>`}
+            <td>${c.unlinked ? `<a href="#/kunden/${c.id}/agenten">${c.unlinked}</a>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted dash-card-empty">Noch kein Kunde mit Agent.</p>`}
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>Gruppen</h2></header>
-        ${o.groups.length ? `<ul class="rel-list">${o.groups.map((g) => `<li class="rel-item"><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a><span class="muted" style="margin-left:auto;">${g.count} Geräte</span></li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Gruppe. ${can("rmm.checks.edit") ? `<a href="#/rmm/gruppen">Anlegen</a>` : ""}</p>`}
+        ${o.groups.length ? `<ul class="rel-list">${o.groups.map((g) => `<li class="rel-item"><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a><span class="muted rel-item-end">${g.count} Geräte</span></li>`).join("")}</ul>` : `<p class="muted dash-card-empty">Noch keine Gruppe. ${can("rmm.checks.edit") ? `<a href="#/rmm/gruppen">Anlegen</a>` : ""}</p>`}
       </section>
     </div>
     <div id="rmm-compliance"></div>`;
   wireAlertActions(view, renderRmmOverview);
+  wireAlertBulkAck(view, renderRmmOverview);
   // Bedenkzeit (rmm-hold-ui.js): wartende riskante Aktionen, nur sichtbar, wenn es welche gibt.
   mountHoldsOverview(document.getElementById("rmm-holds"));
   // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit die Übersicht nicht darauf wartet.

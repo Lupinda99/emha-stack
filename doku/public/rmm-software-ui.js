@@ -411,12 +411,12 @@ async function renderRmmReport(customerId) {
       </div>
     </div>
     ${r.total === 0 ? `<div class="empty-state"><h2>Keine Agenten</h2><p>Für diesen Kunden meldet noch kein Gerät.</p></div>` : `
-    <section class="kpi-row">
-      ${kpiTileHtml({ label: "Konform", href: `#/kunden/${r.customer.id}/agenten`, value: `${pct} %`, sub: `${r.compliant} von ${r.total} Geräten`, subClass: pct < 100 ? "is-warn" : "" })}
+    <section class="kpi-grid">
+      ${kpiTileHtml({ label: "Konform", href: `#/kunden/${r.customer.id}/agenten`, value: `${pct} %`, sub: `${r.compliant} von ${r.total} Geräten`, tone: pct < 100 ? "warn" : "" })}
       ${r.criteria.map((c) => {
         const s = r.summary[c.key];
         return kpiTileHtml({ label: c.label, href: `#/kunden/${r.customer.id}/agenten`, value: `${s.ok}/${r.total}`, sub: [s.fail ? `${s.fail} Verstoß` : "", s.warn ? `${s.warn} prüfen` : "", s.unknown ? `${s.unknown} ohne Daten` : ""].filter(Boolean).join(" · ") || "alles in Ordnung",
-          subClass: s.fail ? "is-danger" : s.warn ? "is-warn" : "" });
+          tone: s.fail ? "danger" : s.warn ? "warn" : "" });
       }).join("")}
     </section>
     <section class="card" style="margin-top:var(--space-4);"><div class="table-scroll">

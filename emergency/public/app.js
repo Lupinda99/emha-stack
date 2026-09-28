@@ -107,6 +107,7 @@ function icon(paths, size = 16) {
 const ICON_UP = icon('<polyline points="18 15 12 9 6 15"></polyline>');
 const ICON_DOWN = icon('<polyline points="6 9 12 15 18 9"></polyline>');
 const ICON_EDIT = icon('<path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"></path>');
+const ICON_PLUS = icon('<line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line>');
 const ICON_TRASH = icon('<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>');
 const ICON_PRINT = icon('<polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect>');
 const ICON_CHECK = icon('<polyline points="20 6 9 17 4 12"></polyline>', 18);
@@ -295,23 +296,33 @@ async function renderList() {
   const { customers } = await api("/api/customers");
   const hasInactive = customers.some((c) => !c.active);
   const visible = showInactive ? customers : customers.filter((c) => c.active);
+  // Design-Runde 2: Tabelle statt Kachelraster — ein Kunde je Zeile, die ganze Zeile öffnet ihn
+  // (Playbook 7a), Rechtsklick/„⋯" geben das gemeinsame Zeilenmenü.
   view.innerHTML = `
     <div class="view-header">
       <h1>Notfallhandbuch</h1>
       <div class="view-header-actions">
-        ${hasInactive ? `<label class="cluster" style="font-size:var(--fs-sm)"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
-        <button type="button" class="btn btn-primary" id="customer-new" data-perm="customers.anlegen emergency.bearbeiten">Notfallhandbuch anlegen</button>
+        ${hasInactive ? `<label class="check"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
+        <button type="button" class="btn btn-primary" id="customer-new" data-perm="customers.anlegen emergency.bearbeiten">${ICON_PLUS} Notfallhandbuch anlegen</button>
       </div>
     </div>
     ${
       visible.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-5)">
+        ? `<div class="empty-state">
              <span class="icon">${ICON_BOOK}</span>
              <h2>${customers.length === 0 ? "Noch kein Kunde" : "Kein aktiver Kunde"}</h2>
              <p>Das Notfallhandbuch hält je Kunde fest, wer im Ernstfall in welcher Reihenfolge anzurufen ist, welche Systeme kritisch sind und wie sie wieder anlaufen, und was bei Ransomware, Stromausfall oder Internetausfall sofort zu tun ist. Daraus entstehen zwei Druckstücke: die einseitige Notfallkarte zum Aushängen und das mehrseitige Handbuch.</p>
              ${customers.length === 0 ? `<button type="button" class="btn btn-primary" id="customer-new-empty" data-perm="customers.anlegen emergency.bearbeiten">Erstes Notfallhandbuch anlegen</button>` : ""}
            </div>`
-        : `<ul class="customer-grid" style="margin-top:var(--space-5)">${visible.map(customerCardHtml).join("")}</ul>`
+        : `<div class="table-wrap"><table class="data-table customer-table">
+             <caption class="sr-only">Notfallhandbücher je Kunde</caption>
+             <thead><tr>
+               <th scope="col">Kunde</th><th scope="col">Kundennr.</th><th scope="col">Freigabe</th>
+               <th scope="col">Vollständigkeit</th><th scope="col">Gültig bis</th><th scope="col">Letzte Prüfung</th>
+               <th scope="col"><span class="sr-only">Aktionen</span></th>
+             </tr></thead>
+             <tbody>${visible.map(customerRowHtml).join("")}</tbody>
+           </table></div>`
     }
   `;
   view.querySelectorAll("#customer-new, #customer-new-empty").forEach((btn) => btn.addEventListener("click", () => openCustomerDialog(null)));
@@ -322,40 +333,37 @@ function customerNumberHtml(number) {
   return number ? `<span class="badge badge-info mono">${escapeHtml(number)}</span> ` : "";
 }
 
-// Ein Kunde im Papierkorb (active = false) ist über die Kundenliste nicht mehr in die App hinein
-// verlinkt — GET /api/customers/:id würde 404 "Kunde im Papierkorb" liefern. Die Karte zeigt nur
-// das Nötigste zum Wiedererkennen; Wiederherstellen geht ausschließlich im Kundenstamm.
-function trashedCustomerCardHtml(c) {
-  const centralLink = c.centralId ? `${window.stack.url("customers")}#/kunden/${encodeURIComponent(c.centralId)}` : null;
-  return `<li>
-    <div class="customer-card is-trashed">
-      <h2>${customerNumberHtml(c.number)}${escapeHtml(c.name)}</h2>
-      <span class="status-warn">! im Papierkorb</span>
-      ${centralLink ? `<a class="btn btn-ghost" href="${centralLink}" target="_blank" rel="noopener">Im Kundenstamm öffnen</a>` : ""}
-    </div>
-  </li>`;
+function rowMenuCellHtml(label) {
+  return `<td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(label) : ""}</td>`;
 }
 
-function customerCardHtml(c) {
-  if (!c.active) return trashedCustomerCardHtml(c);
+// Ein Kunde im Papierkorb (active = false) ist über die Kundenliste nicht mehr in die App hinein
+// verlinkt — GET /api/customers/:id würde 404 "Kunde im Papierkorb" liefern. Die Zeile zeigt nur
+// das Nötigste zum Wiedererkennen; Wiederherstellen geht ausschließlich im Kundenstamm.
+function trashedCustomerRowHtml(c) {
+  const centralLink = c.centralId ? `${window.stack.url("customers")}#/kunden/${encodeURIComponent(c.centralId)}` : null;
+  return `<tr class="is-trashed">
+    <td data-card="title">${escapeHtml(c.name)}</td>
+    <td data-card="meta">${escapeHtml(c.number || "–")}</td>
+    <td data-card="status"><span class="status-warn">! im Papierkorb</span></td>
+    <td colspan="3">${centralLink ? `<a href="${centralLink}">Im Kundenstamm öffnen</a>` : ""}</td>
+    <td></td>
+  </tr>`;
+}
+
+function customerRowHtml(c) {
+  if (!c.active) return trashedCustomerRowHtml(c);
   const pct = c.completeness.percent;
-  const word = c.completeness.complete ? "vollständig" : "lückenhaft";
-  return `<li>
-    <a class="customer-card" href="#/kunden/${c.id}">
-      <h2>${customerNumberHtml(c.number)}${escapeHtml(c.name)}</h2>
-      <span class="address">${escapeHtml(c.address || "Keine Adresse hinterlegt")}</span>
-      <span class="completeness-bar ${c.completeness.complete ? "is-complete" : ""}" aria-hidden="true"><span style="width:${pct}%"></span></span>
-      <span><strong class="num">${pct} %</strong> <span class="${c.completeness.complete ? "status-ok" : "status-warn"}">${c.completeness.complete ? "✓" : "!"} ${word}</span></span>
-      <span class="meta-row">
-        <span>Letzte Prüfung: ${fmtDay(c.last_reviewed_at)}</span>
-        <span>Gültig bis: ${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</span>
-      </span>
-      <span class="meta-row"><span>${releaseStatusHtml(c.release)}</span></span>
-      <span class="meta-row">
-        <span>${c.counts.contacts} Kontakte · ${c.counts.systems} Systeme · ${c.counts.scenarios} Szenarien</span>
-      </span>
-    </a>
-  </li>`;
+  const complete = c.completeness.complete;
+  return `<tr>
+    <td data-card="title"><a class="row-link" href="#/kunden/${c.id}">${escapeHtml(c.name)}</a></td>
+    <td data-card="meta">${escapeHtml(c.number || "–")}</td>
+    <td data-card="meta">${releaseStatusHtml(c.release)}</td>
+    <td data-card="status"><span class="num">${pct}&nbsp;%</span> <span class="${complete ? "status-ok" : "status-warn"}">${complete ? "✓ vollständig" : "! lückenhaft"}</span></td>
+    <td data-card="meta">${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</td>
+    <td data-card="meta">${fmtDay(c.last_reviewed_at)}</td>
+    ${rowMenuCellHtml(`Aktionen für ${c.name}`)}
+  </tr>`;
 }
 
 // Beim Anlegen (Kundenstamm angebunden) nur Name + App-eigene Felder (Notizen); die Adresse kommt

@@ -918,21 +918,21 @@ async function renderAblaufView(query) {
       </select>
     </form>
 
-    <div class="kpi-row">
+    <div class="kpi-grid">
       ${kpiTileHtml({ label: "Insgesamt", value: data.items.length, href: "#/ablauf", sub: `in ${days} Tagen` })}
       ${kpiTileHtml({
         label: "Abgelaufen",
         value: overdue,
         href: "#/ablauf",
         sub: overdue > 0 ? "sofort ansehen" : "nichts überfällig",
-        subClass: overdue > 0 ? "status-fail" : "",
+        tone: overdue > 0 ? "danger" : "",
       })}
       ${kpiTileHtml({
         label: "Nächste 30 Tage",
         value: soon,
         href: "#/ablauf?tage=30",
         sub: soon > 0 ? "läuft demnächst ab" : "nichts in Sicht",
-        subClass: soon > 0 ? "status-warn" : "",
+        tone: soon > 0 ? "warn" : "",
       })}
     </div>
 

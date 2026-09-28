@@ -911,6 +911,8 @@ app.get("/api/customer-risks", async (req, res) => {
   const { rows } = await pool.query(
     `SELECT c.id,
             (SELECT count(*)::int FROM rmm_agents a
+              WHERE a.customer_id = c.id AND a.status <> 'revoked')                                  AS agents_total,
+            (SELECT count(*)::int FROM rmm_agents a
               WHERE a.customer_id = c.id AND a.status <> 'revoked'
                 AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at)
                        < now() - interval '1 hour' OR a.last_seen_at IS NULL))                       AS agents_offline,
@@ -933,6 +935,7 @@ app.get("/api/customer-risks", async (req, res) => {
   res.json({
     risks: rows.map((r) => ({
       id: r.id,
+      agentsTotal: r.agents_total,
       agentsOffline: r.agents_offline,
       openAlerts: r.open_alerts,
       pendingSuggestions: r.pending_suggestions,

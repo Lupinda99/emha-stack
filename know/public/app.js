@@ -987,6 +987,11 @@ function currentCustomerScopeName() {
 const ENTRIES_PAGE_SIZE = 50;
 let searchOffset = 0;
 let currentEntries = [];
+// Design-Runde 2: die Liste zeigt 25 Treffer, „Mehr laden" legt 25 nach. Der Server liefert
+// weiter 50 je Seite; erst wenn die geladenen aufgebraucht sind, holt „Mehr laden" die nächste.
+const RESULTS_STEP = 25;
+let resultsShown = RESULTS_STEP;
+let resultsHasMore = false;
 
 const resultsHeadingEl = document.getElementById("results-heading");
 
@@ -994,6 +999,7 @@ async function runSearch(reset = true) {
   if (reset) {
     searchOffset = 0;
     currentEntries = [];
+    resultsShown = RESULTS_STEP;
     resultsEl.setAttribute("aria-busy", "true");
     if (currentEntries.length === 0) renderResultsSkeleton();
   }
@@ -1009,7 +1015,8 @@ async function runSearch(reset = true) {
     if (!res.ok) throw new Error(`Fehler (${res.status})`);
     const data = await res.json();
     currentEntries = reset ? data.entries || [] : currentEntries.concat(data.entries || []);
-    renderResults(currentEntries, !!data.hasMore);
+    resultsHasMore = !!data.hasMore;
+    renderResults(currentEntries, resultsHasMore);
   } catch (err) {
     resultsEl.innerHTML = `
       <div class="empty">
@@ -1023,6 +1030,11 @@ async function runSearch(reset = true) {
 }
 
 async function loadMoreResults() {
+  resultsShown += RESULTS_STEP;
+  if (currentEntries.length >= resultsShown || !resultsHasMore) {
+    renderResults(currentEntries, resultsHasMore);
+    return;
+  }
   searchOffset += ENTRIES_PAGE_SIZE;
   await runSearch(false);
 }
@@ -1140,48 +1152,52 @@ function renderResultsSkeleton() {
   resultsEl.innerHTML = `<span class="sr-only" role="status">Ergebnisse werden geladen…</span>${rows}`;
 }
 
+// Kompakte Trefferzeilen (Design-Runde 2): Zeile 1 Titel, Kategorie, Kunde/Tags/Prüfung fällig
+// und rechts Datum · Autor; Zeile 2 der Auszug, höchstens eine Zeile.
 function renderResults(entries, hasMore) {
   resultsEl.innerHTML = "";
   const suffix = hasMore ? "+" : "";
-  resultsHeadingEl.textContent = `Ergebnisse (${entries.length}${suffix})`;
+  const shown = entries.slice(0, resultsShown);
+  resultsHeadingEl.textContent =
+    shown.length < entries.length || hasMore ? `Ergebnisse (${shown.length} von ${entries.length}${suffix})` : `Ergebnisse (${entries.length})`;
   if (entries.length === 0) {
     resultsEl.innerHTML = '<div class="empty">Keine Einträge gefunden.</div>';
     return;
   }
-  for (const e of entries) {
+  for (const e of shown) {
     const item = document.createElement("button");
     item.type = "button";
     item.className = "result-item";
-    item.onclick = () => openDetail(e.id);
+    item.addEventListener("click", () => openDetail(e.id));
     const tags = (e.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join("");
     const customerBadge =
       e.visibility === "kunde" ? `<span class="tag customer-tag">${escapeHtml(e.customer)}${e.customer_inactive ? " · inaktiv" : ""}</span>` : "";
-    // Verknüpfungen, soweit know sie kennt: nur Kunde (Badge oben) + "Siehe auch"-Verlinkungen zu
+    // Verknüpfungen, soweit know sie kennt: nur Kunde (Badge) + "Siehe auch"-Verlinkungen zu
     // anderen Einträgen -- know hat kein Geräte-/Ticket-/Runbook-Datenmodell, anders als andere
     // Console-Module (UX-Konzept Abschnitt 5, "soweit Datenmodell es kennt").
     const linkCount = e.link_count || 0;
-    const metaParts = [escapeHtml(e.category), new Date(e.created_at).toLocaleDateString("de-DE"), escapeHtml(authorName(e.created_by))];
+    const metaParts = [new Date(e.created_at).toLocaleDateString("de-DE"), escapeHtml(authorName(e.created_by))];
     if (linkCount > 0) metaParts.push(`${linkCount} Verknüpfung${linkCount === 1 ? "" : "en"}`);
+    const feedbackLabel = feedbackSummaryLabel(e.helpful_count);
+    if (feedbackLabel) metaParts.push(escapeHtml(feedbackLabel));
     const reviewOverdue = isReviewDue(e.last_verified_at || e.created_at, reviewIntervalMonthsFor(e.category));
     const overdueBadge = reviewOverdue ? `<span class="badge badge-warn">${WARN_ICON}Prüfung fällig</span>` : "";
-    const feedbackLabel = feedbackSummaryLabel(e.helpful_count);
-    const feedbackHtml = feedbackLabel
-      ? `<div class="result-feedback muted">${THUMBS_UP_ICON}<span>${escapeHtml(feedbackLabel)}</span></div>`
-      : "";
     item.innerHTML = `
-      <div class="title">${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</div>
-      <div class="meta">${metaParts.join(" · ")}</div>
+      <span class="result-line">
+        <span class="title">${e.pinned ? PIN_ICON : ""}${escapeHtml(e.title)}</span>
+        <span class="result-cat">${escapeHtml(e.category)}</span>
+        ${customerBadge}${tags}${overdueBadge}
+        <span class="meta result-meta">${metaParts.join(" · ")}</span>
+      </span>
       ${renderSnippet(e.snippet)}
-      <div class="result-badges">${customerBadge}${tags}${overdueBadge}</div>
-      ${feedbackHtml}
     `;
     resultsEl.appendChild(item);
   }
-  if (hasMore) {
+  if (entries.length > shown.length || hasMore) {
     const moreBtn = document.createElement("button");
     moreBtn.type = "button";
     moreBtn.className = "btn btn-ghost load-more-btn";
-    moreBtn.textContent = "Mehr laden";
+    moreBtn.textContent = hasMore ? "Mehr laden" : `Mehr laden (${Math.min(RESULTS_STEP, entries.length - shown.length)} weitere)`;
     moreBtn.addEventListener("click", loadMoreResults);
     resultsEl.appendChild(moreBtn);
   }
