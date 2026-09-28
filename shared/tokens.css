@@ -1240,6 +1240,20 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 .callout-danger { border-left-color: var(--danger); }
 .callout-ok { border-left-color: var(--ok); }
 
+/* Vorformatierter Code-/Snippet-Block (z. B. bash/cron in status). Echte
+   Komponente statt Hilfsklasse: sie ersetzt ein ganzes style="" mit
+   Kurzformen (background, border, padding), die laut Bauregel 20 nur auf
+   Longhands `!important` tragen dürfen — hier daher ohne `!important`, wie
+   .callout darüber. Kollidiert mit keiner Basisregel (der nackte `pre`-Selektor
+   oben setzt nur Schriftart/-größe), braucht also keine höhere Spezifität. */
+.pre-box {
+  white-space: pre-wrap;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+}
+
 /* --- Reiter ----------------------------------------------------------------
    Zwei Bauformen, und die Regel, wann welche:
 
@@ -3364,8 +3378,9 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
 .mw-420 { max-width: 420px !important; }
 .mw-9rem { max-width: 9rem !important; }
 .mw-10rem { max-width: 10rem !important; }
-/* status: vorformatierter Code-Block (bash/cron-Snippet) — vorher style="" mit denselben Tokens. */
-.pre-box { white-space: pre-wrap !important; background: var(--card) !important; border: 1px solid var(--border) !important; border-radius: var(--radius-sm) !important; padding: var(--space-2) !important; }
+/* status: vorformatierter Code-Block (bash/cron-Snippet) — jetzt echte Komponente
+   `.pre-box` bei .callout in Abschnitt „Textwerkzeuge" (Bauregel 20: Kurzformen
+   dürfen kein !important tragen; als Hilfsklasse hier verletzte es das). */
 /* go: Skeleton-Ladezeilen unterschiedlicher Breite (rein optisch, keine Daten). */
 .w-35 { width: 35% !important; }
 .w-55 { width: 55% !important; }
