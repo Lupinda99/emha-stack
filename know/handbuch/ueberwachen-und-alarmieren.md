@@ -76,9 +76,9 @@ ist es zunächst **aus**:
 | Wo | Schalter |
 |---|---|
 | Monitoring, Monitor bearbeiten | „Ticket anlegen bei Störung“ |
-| Dokumentation, RMM → Verwaltung → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
+| Dokumentation, RMM → Konfiguration → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
 | Dokumentation, an einem einzelnen RMM-Alarm | Knopf „Ticket anlegen“ |
-| Dokumentation, RMM → Verwaltung → Feature Flags | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
+| Dokumentation, RMM → Konfiguration → Funktionsschalter und Notaus | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
 | Netzwerkanalyse, Watchlist | „Ticket bei Befund“ (Zertifikat oder Domain läuft bald ab, Blacklist) |
 
 So verhält es sich:
@@ -187,7 +187,7 @@ DKIM dabei passen.
 # Checks auf Geräten mit Agent
 
 Neben den Monitoren prüft die [Dokumentation](app:doku) auf jedem Gerät mit Agent die
-eingerichteten **Checks** (RMM → Verwaltung → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
+eingerichteten **Checks** (RMM → Konfiguration → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
 entsteht daraus ein Alarm:
 
 - Der Agent misst alle fünf Minuten. Die **Fehlerschwelle** zählt Messungen, nicht Minuten:
@@ -213,7 +213,7 @@ entsteht daraus ein Alarm:
 
 - **Nach einem Ausfall oder Neustart des Servers** zählt „Agent offline" erst ab dem Moment, ab
   dem wir wieder zuhören. Die ersten drei Minuten öffnet sich gar kein Offline-Alarm; die
-  RMM-Übersicht zeigt „Schonfrist nach Wiederanlauf". Ein Gerät, das wirklich fehlt, meldet sich
+  RMM-Lagebild zeigt „Schonfrist nach Wiederanlauf". Ein Gerät, das wirklich fehlt, meldet sich
   nach der üblichen Schwelle (etwa 15 Minuten) ab dem Neustart.
 - **Kommt bei uns nichts mehr an** (Zertifikat, Netz des Servers), obwohl der Server läuft, gibt
   es keine Offline-Alarme je Gerät, sondern eine Meldung „Agent-Eingang gestört" an die Alarmregeln
@@ -221,8 +221,8 @@ entsteht daraus ein Alarm:
 - **Fällt ein ganzer Standort aus** (Strom, Leitung), gibt es einen Alarm „Standort offline"
   statt eines Alarms je Server — und höchstens ein Ticket. Er nennt die betroffenen Server und
   schließt sich, sobald der Standort wieder meldet. Wer dann noch fehlt, alarmiert einzeln.
-- **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **RMM →
-  Agent-Lebenszyklus → Wiederanlauf nach Ausfall** stehen sie in einer Liste; „Neu registrieren
+- **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **RMM → Konfiguration →
+  Freigaben und Lebenszyklus → Wiederanlauf nach Ausfall** stehen sie in einer Liste; „Neu registrieren
   über MeshCentral" liefert ein Skript, das du in MeshCentral ausführst (der Token darin gilt
   4 Stunden und nur für die gewählten Geräte). Gerät, Verlauf und Checks bleiben erhalten. Einzelheiten stehen im Betriebshandbuch („Wiederanlauf nach Ausfall").
   Ab Agent 2.7 kommen viele Agenten nach einem Restore von selbst zurück: sie behalten das
@@ -231,7 +231,7 @@ entsteht daraus ein Alarm:
 
 ## Checks anlegen und eingrenzen
 
-Einen Check legst du unter **RMM → Verwaltung → Checks** per Formular an: Art wählen, die passenden Felder
+Einen Check legst du unter **RMM → Konfiguration → Checks** per Formular an: Art wählen, die passenden Felder
 erscheinen (Laufwerk und Grenze, Dienstname, Host und Port …) und werden vor dem Speichern
 geprüft. Die automatische Behebung wählst du aus einer Liste (Dienst starten oder ein Skript aus
 der Bibliothek). Über das Zeilenmenü lässt sich jeder Check **bearbeiten**, **duplizieren** oder
@@ -263,14 +263,14 @@ abschalten.
 
 ## RMM-Alarme abarbeiten
 
-Auf der **RMM-Übersicht** hat jeder offene Alarm genau einen Knopf für den nächsten Schritt —
+Unter **RMM → Alarme** (und beim Kunden im Reiter Alarme) hat jeder offene Alarm genau einen Knopf für den nächsten Schritt —
 bei einem offenen Alarm **Bestätigen**, bei einem bestätigten **Auflösen**, bei einem
 unterdrückten **Wieder öffnen**, bei einer Hilfeanfrage ohne Ticket **Ticket anlegen**, bei
 einem Vorfall **Vorfall öffnen**. Alles andere (Unterdrücken, Ticket anlegen, Arbeitsliste mit
-Notiz und Verlauf) steht im Menü **⋯** daneben. Offene Alarme lassen sich dort ankreuzen und mit
-**Ausgewählte bestätigen** gemeinsam bestätigen.
+Notiz und Verlauf) steht im Menü **⋯** daneben. Alarme lassen sich unter RMM → Alarme ankreuzen
+und gemeinsam bestätigen, unterdrücken oder auflösen.
 
-**RMM → Alarme** (auch über die Kachel „Alarme“ der RMM-Übersicht) listet alle Alarme aller Kunden.
+**RMM → Alarme** (auch über die Kachel „Alarme“ im RMM-Lagebild) listet alle Alarme aller Kunden.
 Filtern kannst du nach Kunde, Schwere, Check-Art, Zustand und Alter; die Filter stehen in der
 Adresse, ein Link führt also genau zu dieser Ansicht.
 
@@ -283,7 +283,7 @@ Adresse, ein Link führt also genau zu dieser Ansicht.
 
 Vor geplanten Arbeiten (Serverumzug, Updates) setzt du ein Gerät, einen Standort oder einen ganzen
 Kunden **in Wartung** — in der Geräteakte („Wartungsmodus …“), per Mehrfachauswahl in „Alle
-Geräte“ oder unter **RMM → Verwaltung → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
+Geräte“ oder unter **RMM → Konfiguration → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
 öffnet sich aber kein Alarm, nichts eskaliert, keine automatische Behebung startet und keine
 Benachrichtigung geht hinaus. Geräte in Wartung tragen das Zeichen „‖ Wartung“. Ein Fenster endet
 von selbst (höchstens 30 Tage) oder vorzeitig über „Wartung beenden“; besteht ein Fehler danach
@@ -364,7 +364,7 @@ aufgesetzt wird).
 
 ## Windows Update: Notbremse und Gesundheits-Tor
 
-- **Notbremse** (RMM → Verwaltung → Windows Update, oben): hält jede Update-Installation sofort an —
+- **Notbremse** (RMM → Konfiguration → Windows Update, oben): hält jede Update-Installation sofort an —
   automatisch wie von Hand — für alle Kunden oder einen. Wartende Installationen werden
   abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
   frei; installiert wird dann im nächsten Wartungsfenster.
@@ -398,25 +398,37 @@ aufgesetzt wird).
   deinstallieren“** als Job. Am Offline-Alarm eines Geräts steht, was kurz vorher installiert
   wurde („Zuletzt installiert: KB…, 20 min vor dem Alarm“).
 
-## RMM-Verwaltung
+## RMM: Lagebild, Alarme, Konfiguration
 
-Alles Einstellbare des RMM steht unter dem Reiter **Verwaltung** (RMM hat nur noch die Reiter
-Übersicht, Geräte, Alarme, Verwaltung). Links die Bereiche — Richtlinien; Checks und Vorlagen,
-Benachrichtigungen, Wartungsfenster, Gerätegruppen; Softwarekatalog, Windows Update; Skripte und
-Bibliothek, Jobs; Lebenszyklus und Freigaben, Agent-Versionen, Feature Flags und Notaus;
-Monatsberichte. Der **Überblick** zeigt den Stand jedes Bereichs: Vorgabe-Stufe der Fernwartung,
-ob ein Notaus oder die Patch-Notbremse greift, wer auf Freigabe wartet, laufende Wartungsfenster.
+RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei Reiter:
 
-Oben in der Leiste wählst du einen **Kunden**. Seine Seite zeigt die Richtlinie, die für ihn gilt
-(mit Herkunft je Einstellung), die Ausnahmen seiner Standorte und Geräte, seine
-Installationspakete, Bedenkzeit, Notbremse und alles, was nur ihm gehört (eigene Checks, Skripte,
-Software). Von dort bearbeitest du seine Richtlinie direkt; „Agenten und Installation“ öffnet
-seine Agenten-Seite in der Verwaltung. Vorfälle hängen am Reiter Alarme.
+- **Lagebild**: Kennzahlen (Agenten, offline, Alarme, Warten auf Freigabe, Updates und Neustart
+  ausstehend, nicht zugeordnete Agenten) und ein Umschalter. **Nach Kunden** zeigt je Kunde
+  Agenten, offline, Warnungen, kritische Alarme und ausstehende Updates; ein Klick öffnet den Kunden
+  bei Geräte › Probleme. **Alle Geräte** hat zwei Darstellungen: **Zustand** (jedes Gerät mit
+  Agent, das Dringendste oben, mit Befunden, Auslastung und Sicherheit) und **Inventar und
+  Sammelaktionen** (jedes dokumentierte Gerät mit und ohne Agent, Filter, Mehrfachauswahl).
+- **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden.
+- **Konfiguration**: links die Bereiche — Zustand; **Regeln** (Richtlinien, Checks und Vorlagen,
+  Benachrichtigungen, Wartungsfenster); **Software** (Softwarekatalog, Windows Update);
+  **Automatisierung** (Skripte und Bibliothek, Jobs); **Agent** (Freigaben und Lebenszyklus,
+  Agent-Versionen, Gerätegruppen, Funktionsschalter und Notaus); **Berichte** (Monatsberichte).
+  Der **Zustand** zeigt den Stand jedes Bereichs: Vorgabe-Stufe der Fernwartung, ob ein Notaus oder
+  die Patch-Notbremse greift, wer auf Freigabe wartet, laufende Wartungsfenster.
+
+Was nur für einen Kunden gilt, steht **beim Kunden im Reiter RMM-Einstellungen**: die Richtlinie
+mit Herkunft je Einstellung (dort auch **Richtlinie bearbeiten …**), die Ausnahmen seiner Standorte
+und Geräte, **Agent installieren** (Installationsdatei je Standort, Zugänge verwalten), seine
+**Agenten** (Freigeben, Quarantäne, Sperren, Deinstallieren, Befehle, eingegangenes Inventar),
+Windows Update (Modus, Notbremse, zurückgehaltene Updates), Wartungsfenster, **Notaus des Kunden**
+(auslösen und lösen), die Bedenkzeit und „Nur für diesen Kunden“: eigene Checks, Benachrichtigungen,
+Software, Skripte und Gerätegruppen. Deren Links öffnen die Konfiguration **gefiltert auf den
+Kunden** („Filter entfernen“ zeigt wieder alles).
 
 ## Richtlinien und Fernwartungs-Stufen
 
 Was auf einem Gerät erlaubt ist, kommt aus bis zu fünf Ebenen: **Global → Geräterolle → Kunde →
-Standort → Gerät**; die spezifischste gewinnt. Die Ebenen bearbeitest du unter RMM → Verwaltung → Richtlinien
+Standort → Gerät**; die spezifischste gewinnt. Die Ebenen bearbeitest du unter RMM → Konfiguration → Richtlinien
 („Neue Ebene …“ für Kunde, Standort oder Rolle), die Ebene eines einzelnen Geräts in dessen
 Reiter **Richtlinie**.
 
@@ -435,7 +447,7 @@ LAPS), blendet der Editor aus.
 
 ## Viele Geräte auf einmal
 
-- **Alle Geräte**: Geräte ankreuzen und gemeinsam ein Skript oder einen Befehl starten, die
+- **Alle Geräte** (RMM → Lagebild → Alle Geräte → Inventar und Sammelaktionen): Geräte ankreuzen und gemeinsam ein Skript oder einen Befehl starten, die
   Geräterolle (und damit die Rollen-Richtlinie) setzen, einen Tag vergeben oder sie in Wartung
   setzen.
 - **Stufenweise ausrollen** (bei Job-Start und Massenaktion): erst eine Testgruppe, der Rest wartet.
@@ -448,19 +460,19 @@ LAPS), blendet der Editor aus.
   Monatsfreigabe, ohne bestehende Ablehnungen anzutasten. Ein Klick auf ein Update zeigt, auf
   welchen Geräten es fehlt oder gescheitert ist (Fehlercode im Klartext), und installiert es dort
   auf Wunsch sofort.
-- **Agent-Lebenszyklus** (RMM → Verwaltung → Lebenszyklus und Freigaben): Agenten, die seit 30/90/180 Tagen still sind,
+- **Agent-Lebenszyklus** (RMM → Konfiguration → Freigaben und Lebenszyklus): Agenten, die seit 30/90/180 Tagen still sind,
   doppelt registrierte Geräte (geklonte Images) und ablaufende Enrollment-Profile. Nicht mehr
   gebrauchte Agenten nimmst du dort **außer Betrieb**; sie liegen 30 Tage im Papierkorb und
   kommen beim Wiederherstellen erst einmal in Quarantäne.
 - **Neue Agenten freigeben**: Ein neu angelegter Installationszugang lässt neue Agenten erst einmal
   **warten** („wartet auf Freigabe“). Sie melden schon, bekommen aber keine Befehle, keine
-  Onboarding-Jobs und keine Kennwörter und werden mit keinem Gerät verknüpft. Unter RMM →
-  Agent-Lebenszyklus → **Wartet auf Freigabe** stehen Name, Kunde, Zugang, Netz (IP, MAC, Herkunft),
+  Onboarding-Jobs und keine Kennwörter und werden mit keinem Gerät verknüpft. Unter RMM → Konfiguration →
+  Freigaben und Lebenszyklus → **Wartet auf Freigabe** stehen Name, Kunde, Zugang, Netz (IP, MAC, Herkunft),
   Hardware und das vermutlich passende Gerät; ankreuzen und **Freigeben …** (auch gesammelt, bis
-  1.000 auf einmal) oder einzeln unter Kunde → Agenten → **Freigeben**. Für einen geplanten Rollout
+  1.000 auf einmal) oder einzeln beim Kunden unter RMM-Einstellungen → Agenten → **Freigeben**. Für einen geplanten Rollout
   lässt sich ein Zugang unter „Zugänge verwalten“ auf **Sofort aktivieren** stellen; Zugänge von
   vor diesem Update laufen weiter wie bisher (sofort aktiv).
-- **Token geleakt?** Unter Kunde → Agenten → Zugänge verwalten → **Token geleakt …**: der Zugang wird
+- **Token geleakt?** Unter Kunde → RMM-Einstellungen → Agent installieren → Zugänge verwalten → **Token geleakt …**: der Zugang wird
   gesperrt, alle seit dem angegebenen Zeitpunkt darüber registrierten Agenten warten wieder auf
   Freigabe, ihre wartenden Befehle werden zurückgezogen. Echte Geräte gibst du danach wieder frei.
 - **Seriennummer**: Ein neuer Agent wird nur über MachineGuid, SMBIOS-UUID oder das AD-Konto
@@ -476,22 +488,22 @@ LAPS), blendet der Editor aus.
   die Rückfrage auf die Geschäftszeit hin. Dasselbe gilt für **Updates mit Neustart** (auf vielen
   Geräten installieren) und für **Jobs mit Neustart-Schritt**: Server und DCs bleiben außen vor,
   außer der Job erlaubt sie ausdrücklich.
-- **Notaus in zwei Stufen** (RMM → Verwaltung → Feature Flags): **„Skripte und Automatik ausliefern“ aus** hält
+- **Notaus in zwei Stufen** (RMM → Konfiguration → Funktionsschalter und Notaus): **„Skripte und Automatik ausliefern“ aus** hält
   Skripte und alles an, was Jobs, Checks, Automatik und Patchverwaltung anlegen — die Werkzeuge am
   Gerät gehen weiter. **„Befehle ausliefern“ aus** hält alles an, außer **Prozesse anzeigen** und
   **Prozess beenden**: so lässt sich ein Skript, das auf vielen Geräten Amok läuft, trotzdem
   beenden. Beides gibt es global, je Kunde, Standort oder Gerät. Im Notaus werden offene
   Terminal-Sitzungen und Dateiübertragungen beendet, und es gibt keine Agent-Updates. **Aufheben**
   darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins).
-- **Bedenkzeit für riskante Aktionen** (je Kunde, Standard aus; Kunde → Agenten → Karte
-  „Bedenkzeit für riskante Aktionen“, Recht „Feature Flags“): Ist sie an, laufen riskante Aktionen,
+- **Bedenkzeit für riskante Aktionen** (je Kunde, Standard aus; Kunde → RMM-Einstellungen → Karte
+  „Bedenkzeit für riskante Aktionen“, Recht „Funktionsschalter“): Ist sie an, laufen riskante Aktionen,
   die ein Mensch anstößt, erst nach **10 Minuten**. Riskant heißt: PowerShell, CMD oder Terminal
   auf einem Server, Neustart oder Herunterfahren eines Servers, ein Skript in einer Version, die bei
   diesem Kunden noch nie erfolgreich lief, eine Massenaktion oder ein Joblauf von Hand mit mehr als
   20 Geräten (auch „Update auf vielen Geräten installieren“), ein Update mit Neustart oder eine
   Neustart-Rückfrage an einen Server, Agent sperren, außer Betrieb nehmen oder deinstallieren. Beim Anlegen steht „wird um … ausgeführt“, alle
   Admins und das doku-Team (auch wer die Aktion ausgelöst hat) bekommen eine Mail und eine Nachricht in der Glocke mit Link. In der Wartezeit steht die
-  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten, auf der RMM-Übersicht
+  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten, auf der RMM-Lagebild
   und in der Karte beim Kunden — und jeder mit dem passenden Recht kann sie **abbrechen**. Eine
   Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,
   Agent noch aktiv, Neustart-Bremse), ein gezogener Notaus hält die Aktion weiter zurück.
@@ -500,21 +512,21 @@ LAPS), blendet der Editor aus.
   mit einem Prüf- oder Behebungsskript, das beim Kunden noch nie erfolgreich lief (auch aus einer
   Vorlage) — bis dahin laufen sie nicht, ein Abbruch schaltet sie aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
   (einschalten wirkt sofort). Im Änderungsverlauf stehen Anlage, Abbruch (mit Namen) und Ablauf.
-- **Laufenden Befehl abbrechen** (ab Agent 2.7): Unter Kunde → Agenten → **Befehle** hat auch ein
+- **Laufenden Befehl abbrechen** (ab Agent 2.7): Unter Kunde → RMM-Einstellungen → Agenten → **Befehle** hat auch ein
   zugestellter oder laufender Befehl den Knopf **Abbrechen**. Der Agent beendet dann alle
   Prozesse, die der Befehl gestartet hat, und meldet ihn als „abgebrochen“. Was bis dahin
   geändert wurde, bleibt geändert. Auch bei Notaus kommt der Abbruch an. Ältere Agenten können
   nur wartende Befehle abbrechen — die Agentenliste zeigt unter der Version, was ein Agent kann.
   (Agent 2.7 ist gebaut und wird verteilt, sobald das Code-Signing-Zertifikat da ist.)
 - **Agent deinstallieren** (ab Agent 2.7, Recht „Agenten per Befehl deinstallieren“): Unter
-  Kunde → Agenten → **Deinstallieren…**, zur Bestätigung den Rechnernamen eingeben. Der Agent
+  Kunde → RMM-Einstellungen → Agenten → **Deinstallieren…**, zur Bestätigung den Rechnernamen eingeben. Der Agent
   entfernt Dienst, Aufgaben, Registry-Einträge, Zugangsdaten und Programmdateien und meldet sich
   danach ab; in der Liste steht er dann auf „abgemeldet (deinstalliert)“. Das Gerät bleibt in der
   Dokumentation. Holt der Agent den Befehl nicht innerhalb von drei Tagen ab, verfällt er.
 - **Ein Agent je Gerät**: An einem Gerät hängt immer nur ein aktiver Agent. Nach einem
   Hardwaretausch oder einer Neuinstallation meldet sich ein neuer Agent; er wird nicht still
   danebengelegt, sondern steht unter **Dubletten** als „Mehrere Agenten für …“. Mit
-  **Ersetzen …** (dort oder beim Zuordnen unter Kunde → Agenten) übernimmt der neue Agent das
+  **Ersetzen …** (dort oder beim Zuordnen unter Kunde → Geräte → „nur Agent“) übernimmt der neue Agent das
   Gerät samt Seriennummer und Kennungen; der alte geht in den Papierkorb.
 - **Wie lange Messwerte bleiben**: Einzelwerte 30 Tage, Stundenwerte ein Jahr, Tageswerte fünf
   Jahre. Das Messwert-Intervall ist mindestens 5 Minuten. Agent-Inventare, die ein neueres

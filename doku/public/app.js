@@ -879,7 +879,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(withRmmTabs("alarme", renderRmmAlarmsPage(query)));
   // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): ein Vorfall.
   if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(withRmmTabs("alarme", renderRmmIncident(parts[2])));
-  // RMM-Verwaltung (rmm-admin-ui.js, 2026-09-28): alles Einstellbare mit Seitenleiste. Die
+  // RMM › Konfiguration (rmm-admin-ui.js, 2026-09-28): alles Einstellbare mit Seitenleiste. Die
   // Bereiche sind die bisherigen Seiten unter ihren alten Adressen — Lesezeichen bleiben gültig.
   // Die Kundenseiten (…/verwaltung/kunde/:id und …/agenten) sind seit Welle 2 der Reiter
   // RMM-Einstellungen beim Kunden; legacyRedirect (nav-map.js) leitet dorthin um.
@@ -8616,12 +8616,12 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
 async function renderFeatureFlags() {
   view.innerHTML = loadingHtml("Lädt...");
   const [{ flags, items }, { customers }] = await Promise.all([api("/api/rmm/flags"), api("/api/customers")]);
-  setHeaderPath("Feature Flags");
+  setHeaderPath(["RMM", "#/rmm"], "Funktionsschalter und Notaus");
   const editable = can("rmm.flags.edit");
   const scopeLabel = { customer: "Kunde", location: "Standort", device: "Gerät" };
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>Feature Flags</h1></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Funktionsschalter und Notaus</h1></div>
     </div>
     <p class="measure muted">Riskante Funktionen sind aus, bis jemand sie freischaltet — global oder nur für einen
       Kunden, Standort oder ein Gerät. Die spezifischste Ebene gewinnt.</p>
@@ -8889,7 +8889,7 @@ function notausBannerHtml(flagState) {
   const all = where("agent_commands");
   const scripts = where("automation_commands");
   if (!all && !scripts) return "";
-  const link = can("rmm.flags.edit") ? ` <a href="#/rmm/flags">Feature Flags öffnen</a>` : "";
+  const link = can("rmm.flags.edit") ? ` <a href="#/rmm/flags">Funktionsschalter und Notaus öffnen</a>` : "";
   return `<div class="mb-4 callout callout-warn" role="status">
     ${all ? `<p><span aria-hidden="true">!</span> <strong>Befehlsauslieferung angehalten</strong> ${all}.
     Die Agenten melden weiter, holen aber keine Befehle mehr ab — außer „Prozesse anzeigen“ und
@@ -9139,7 +9139,7 @@ async function renderRmmGroups(groupId) {
 async function renderAgentVersions() {
   view.innerHTML = loadingHtml("Lädt...");
   const m = await api("/api/rmm/agent-versions");
-  setHeaderPath("Agent-Versionen");
+  setHeaderPath(["RMM", "#/rmm"], "Agent-Versionen");
   const field = (name, label, value, hint) => `
     <div class="form-field">
       <label for="ver-${name}">${label}</label>
@@ -9148,7 +9148,7 @@ async function renderAgentVersions() {
     </div>`;
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>Agent-Versionen</h1></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Agent-Versionen</h1></div>
     </div>
     <section class="dash-card mw-agentver">
       <form id="ver-form" class="form-grid">

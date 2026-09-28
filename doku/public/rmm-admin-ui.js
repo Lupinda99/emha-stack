@@ -1,27 +1,26 @@
-// rmm-admin-ui.js — RMM-Verwaltung (Portal, Nutzerwunsch 2026-09-28).
+// rmm-admin-ui.js — RMM › Konfiguration (Portal, Nutzerwunsch 2026-09-28; bis zum Navigations-Umbau
+// Welle 2 „RMM-Verwaltung").
 //
-// „Die Einstellungen sind so verstreut": alles Einstellbare des RMM hängt jetzt unter dem Reiter
-// Verwaltung — links eine Seitenleiste mit allen Bereichen, rechts der Bereich. Die Bereiche sind
+// „Die Einstellungen sind so verstreut": alles Einstellbare des RMM hängt unter dem Reiter
+// Konfiguration — links eine Seitenleiste mit allen Bereichen, rechts der Bereich. Die Bereiche sind
 // die bestehenden Seiten (Richtlinien, Checks, Softwarekatalog …); sie bekommen die Leiste von
 // außen, genau wie die Reiterleiste (withRmmTabs), und brauchen dafür keine eigene Änderung.
 //
-// Dazu zwei neue Seiten: der Überblick (#/rmm/verwaltung, Stand jedes Bereichs) und die Seite
-// eines Kunden (#/rmm/verwaltung/kunde/:id: seine Richtlinie, Standorte, Ausnahmen, Installation,
-// Notbremse, Bedenkzeit). Der Kundenwähler oben in der Leiste merkt sich den Kunden, solange man
-// in der Verwaltung blättert.
+// Seit Welle 2 ohne Kundenwähler und ohne Kundenseiten: was nur für einen Kunden gilt, steht beim
+// Kunden (Reiter RMM-Einstellungen, renderCustomerRmmSettings unten). Von dort öffnen die Links
+// „Nur für diesen Kunden" die Bereiche hier mit ?kunde=<id> (Filter, s. rmmAdminApplyCustomerFilter).
 
+// Gruppen und Reihenfolge laut Spec (2026-09-28-navigation-design.md, „Konfiguration"); die
+// can()-Bedingungen je Eintrag sind unverändert aus der früheren Verwaltung übernommen.
 const RMM_ADMIN_SECTIONS = () => [
-  { title: "", items: [{ key: "start", label: "Überblick", href: "#/rmm/verwaltung" }] },
-  { title: "Richtlinien", items: [
+  { title: "", items: [{ key: "start", label: "Zustand", href: "#/rmm/konfiguration" }] },
+  { title: "Regeln", items: [
     { key: "richtlinien", label: "Richtlinien", href: "#/rmm/richtlinien", count: (s) => s.policy.customers + s.policy.locations + s.policy.devices + s.policy.roles },
-  ] },
-  { title: "Überwachung", items: [
     can("rmm.checks.edit") && { key: "checks", label: "Checks und Vorlagen", href: "#/rmm/checks", count: (s) => s.checks.global + s.checks.customers },
     can("rmm.notifications.edit") && { key: "benachrichtigungen", label: "Benachrichtigungen", href: "#/rmm/benachrichtigungen", count: (s) => s.notifications.global + s.notifications.customers },
     { key: "wartung", label: "Wartungsfenster", href: "#/rmm/wartung", count: (s) => s.maintenanceActive },
-    can("rmm.checks.edit") && { key: "gruppen", label: "Gerätegruppen", href: "#/rmm/gruppen", count: (s) => s.groups.global + s.groups.customers },
   ] },
-  { title: "Software und Updates", items: [
+  { title: "Software", items: [
     can("rmm.software.read") && { key: "software", label: "Softwarekatalog", href: "#/rmm/software", count: (s) => s.software.global + s.software.customers },
     can("rmm.patch.approve") && { key: "updates", label: "Windows Update", href: "#/rmm/updates" },
   ] },
@@ -30,73 +29,46 @@ const RMM_ADMIN_SECTIONS = () => [
     can("rmm.jobs.edit") && { key: "jobs", label: "Jobs", href: "#/rmm/jobs", count: (s) => s.jobs.enabled },
   ] },
   { title: "Agent", items: [
-    { key: "agenten", label: "Lebenszyklus und Freigaben", href: "#/rmm/agenten", count: (s) => s.agents.pending },
+    { key: "agenten", label: "Freigaben und Lebenszyklus", href: "#/rmm/agenten", count: (s) => s.agents.pending },
     can("rmm.versions.edit") && { key: "agent-versionen", label: "Agent-Versionen", href: "#/rmm/agent-versionen" },
-    can("rmm.flags.edit") && { key: "flags", label: "Feature Flags und Notaus", href: "#/rmm/flags", count: (s) => s.stops.length },
+    can("rmm.checks.edit") && { key: "gruppen", label: "Gerätegruppen", href: "#/rmm/gruppen", count: (s) => s.groups.global + s.groups.customers },
+    can("rmm.flags.edit") && { key: "flags", label: "Funktionsschalter und Notaus", href: "#/rmm/flags", count: (s) => s.stops.length },
   ] },
   { title: "Berichte", items: [
     { key: "monatsberichte", label: "Monatsberichte", href: "#/rmm/monatsberichte" },
   ] },
 ].map((g) => ({ ...g, items: g.items.filter(Boolean) })).filter((g) => g.items.length);
 
-let rmmAdminActive = null;           // Schlüssel des aktiven Eintrags, null = keine Verwaltungsseite
-let rmmAdminCustomer = null;         // {id, name} — gewählter Kunde, bleibt beim Blättern
+let rmmAdminActive = null;           // Schlüssel des aktiven Eintrags, null = keine Konfigurationsseite
 let rmmAdminObserver = null;
-let rmmAdminCustomers = null;        // Kundenliste für den Wähler (einmal je Sitzung)
-let rmmAdminSummary = { at: 0, customerId: undefined, data: null };
+let rmmAdminSummary = { at: 0, data: null };
 let rmmAdminNavEl = null;            // zuletzt gebaute Leiste, wiederverwendet beim Neuzeichnen
 let rmmAdminNavKey = "";
 
 function rmmAdminNavHtml() {
-  const c = rmmAdminCustomer;
   const link = (key, label, href, count = "") => `<a class="side-nav-link" href="${href}"${key === rmmAdminActive ? ' aria-current="page"' : ""} data-nav="${key}">${escapeHtml(label)}<span class="side-nav-count">${count}</span></a>`;
-  const customerOptions = (rmmAdminCustomers || [])
-    .map((k) => `<option value="${k.id}"${c && c.id === k.id ? " selected" : ""}>${escapeHtml(k.name)}</option>`).join("");
-  return `<nav class="side-nav" aria-label="RMM-Verwaltung">
-    <div class="field"><label for="rmm-admin-customer" class="sr-only">Kunde</label>
-      <select id="rmm-admin-customer"><option value="">Alle Kunden</option>${customerOptions}</select></div>
-    ${c ? `<div class="side-nav-group"><p class="side-nav-title">${escapeHtml(c.name)}</p>
-      ${link("kunde", "Einstellungen des Kunden", `#/rmm/verwaltung/kunde/${c.id}`)}
-      ${link("kunde-agenten", "Agenten und Installation", `#/rmm/verwaltung/kunde/${c.id}/agenten`)}
-      ${link("kunde-geraete", "Geräte", `#/rmm/geraete?zustand=&kunde=${c.id}`)}
-    </div>` : ""}
-    ${RMM_ADMIN_SECTIONS().map((g) => `<div class="side-nav-group">${g.title ? `<p class="side-nav-title">${c ? `${escapeHtml(g.title)} (alle Kunden)` : escapeHtml(g.title)}</p>` : ""}
+  return `<nav class="side-nav" aria-label="RMM-Konfiguration">
+    ${RMM_ADMIN_SECTIONS().map((g) => `<div class="side-nav-group">${g.title ? `<p class="side-nav-title">${escapeHtml(g.title)}</p>` : ""}
       ${g.items.map((i) => link(i.key, i.label, i.href)).join("")}</div>`).join("")}
   </nav>`;
 }
 
 // Zähler in der Leiste nachtragen, sobald der Stand da ist (höchstens einmal je Minute geladen).
-async function rmmAdminLoadSummary(customerId = null) {
-  const fresh = Date.now() - rmmAdminSummary.at < 60000 && rmmAdminSummary.customerId === customerId;
-  if (!fresh) {
-    rmmAdminSummary = { at: Date.now(), customerId, data: await api(`/api/rmm/admin/summary${customerId ? `?customerId=${customerId}` : ""}`) };
+async function rmmAdminLoadSummary() {
+  if (Date.now() - rmmAdminSummary.at >= 60000 || !rmmAdminSummary.data) {
+    rmmAdminSummary = { at: Date.now(), data: await api("/api/rmm/admin/summary") };
   }
   return rmmAdminSummary.data;
 }
 async function rmmAdminFillCounts(nav) {
   let s;
-  try { s = await rmmAdminLoadSummary(null); } catch { return; }
+  try { s = await rmmAdminLoadSummary(); } catch { return; }
   for (const g of RMM_ADMIN_SECTIONS()) for (const i of g.items) {
     if (!i.count) continue;
     const el = nav.querySelector(`[data-nav="${i.key}"] .side-nav-count`);
     const v = i.count(s);
     if (el) el.textContent = v ? String(v) : "";
   }
-}
-
-function rmmAdminWireNav(nav) {
-  nav.querySelector("#rmm-admin-customer").addEventListener("change", (e) => {
-    const id = Number(e.target.value);
-    if (!id) {
-      rmmAdminCustomer = null;
-      window.location.hash = "/rmm/verwaltung";
-      return;
-    }
-    const k = (rmmAdminCustomers || []).find((x) => x.id === id);
-    rmmAdminCustomer = { id, name: k ? k.name : `Kunde ${id}` };
-    window.location.hash = `/rmm/verwaltung/kunde/${id}`;
-  });
-  rmmAdminFillCounts(nav);
 }
 
 // Kopf und Reiter bleiben oben über der ganzen Breite (Playbook: Reiter direkt unter dem Kopf);
@@ -108,7 +80,7 @@ function ensureRmmAdmin() {
   if (!layout) {
     // Zeichnet eine Seite sich neu (Filter, Aktualisieren), bleibt die Leiste dieselbe — samt
     // Auswahl und Zählern, ohne erneutes Laden.
-    const key = `${rmmAdminActive}|${rmmAdminCustomer ? rmmAdminCustomer.id : ""}|${rmmAdminCustomers ? rmmAdminCustomers.length : -1}`;
+    const key = String(rmmAdminActive);
     view.insertAdjacentHTML("beforeend", `<div class="side-nav-layout rmm-admin"><div class="side-nav-main"></div></div>`);
     layout = view.lastElementChild;
     if (rmmAdminNavEl && rmmAdminNavKey === key) {
@@ -117,7 +89,7 @@ function ensureRmmAdmin() {
       layout.insertAdjacentHTML("afterbegin", rmmAdminNavHtml());
       rmmAdminNavEl = layout.querySelector(".side-nav");
       rmmAdminNavKey = key;
-      rmmAdminWireNav(rmmAdminNavEl);
+      rmmAdminFillCounts(rmmAdminNavEl);
     }
   }
   if (stray.length) layout.querySelector(".side-nav-main").append(...stray);
@@ -183,40 +155,11 @@ function withRmmAdmin(key, rendering, query) {
     rmmAdminObserver = new MutationObserver(ensureRmmAdmin);
     rmmAdminObserver.observe(view, { childList: true });
   }
-  if (!rmmAdminCustomers) {
-    api("/api/customers").then(({ customers }) => {
-      rmmAdminCustomers = (customers || []).filter((k) => k.active !== false).map((k) => ({ id: k.id, name: k.name }));
-      if (rmmAdminCustomer) {
-        const k = rmmAdminCustomers.find((x) => x.id === rmmAdminCustomer.id);
-        rmmAdminCustomer = k ? { id: k.id, name: k.name } : null;
-      }
-      rmmAdminNavKey = "";           // Liste da: Leiste mit Kundenwähler neu bauen
-      const nav = view.querySelector(".rmm-admin .side-nav");
-      if (nav) {
-        nav.outerHTML = rmmAdminNavHtml();
-        rmmAdminNavEl = view.querySelector(".rmm-admin .side-nav");
-        rmmAdminNavKey = `${rmmAdminActive}|${rmmAdminCustomer ? rmmAdminCustomer.id : ""}|${rmmAdminCustomers.length}`;
-        rmmAdminWireNav(rmmAdminNavEl);
-      }
-    }).catch(() => { rmmAdminCustomers = []; });
-  }
   ensureRmmAdmin();
   return out.then((result) => { ensureRmmAdmin(); rmmAdminApplyCustomerFilter(); return result; });
 }
 
-// Kunde aus der Adresse übernehmen (Seiten unter #/rmm/verwaltung/kunde/:id). Der Name kommt aus
-// der Kundenliste, sobald sie da ist.
-function rmmAdminSelectCustomer(id) {
-  const n = Number(id);
-  if (!Number.isInteger(n) || n <= 0) return;
-  if (rmmAdminCustomer && rmmAdminCustomer.id === n) return;
-  // Liste schon da: nur bekannte Kunden (sonst bliebe eine Gruppe mit toten Links stehen).
-  if (rmmAdminCustomers && !rmmAdminCustomers.some((x) => x.id === n)) return;
-  const k = (rmmAdminCustomers || []).find((x) => x.id === n);
-  rmmAdminCustomer = { id: n, name: k ? k.name : "Kunde" };
-}
-
-// --- Überblick (#/rmm/verwaltung) ----------------------------------------------------------------
+// --- Zustand (#/rmm/konfiguration) ----------------------------------------------------------------
 
 function rmmAdminStopsText(stops) {
   const names = { agent_commands: "Notaus (alle Befehle)", automation_commands: "Notaus (Skripte und Automatik)", patch_rollout: "Patch-Notbremse" };
@@ -232,7 +175,7 @@ function rmmAdminStopHref(stops) {
   const onlyBrake = stops.length && stops.every((x) => x.flag === "patch_rollout");
   if (onlyBrake && can("rmm.patch.approve")) return "#/rmm/updates";
   if (can("rmm.flags.edit")) return "#/rmm/flags";
-  return can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm/verwaltung";
+  return can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm/konfiguration";
 }
 
 function rmmAdminLevelText(level) {
@@ -240,11 +183,10 @@ function rmmAdminLevelText(level) {
 }
 
 async function renderRmmAdmin() {
-  rmmAdminCustomer = null;
-  view.innerHTML = loadingHtml("Lädt Verwaltung …");
-  setHeaderPath(["RMM", "#/rmm"], "Verwaltung");
+  view.innerHTML = loadingHtml("Lädt Konfiguration …");
+  setHeaderPath(["RMM", "#/rmm"], "Konfiguration");
   rmmAdminSummary.at = 0;
-  const s = await rmmAdminLoadSummary(null);
+  const s = await rmmAdminLoadSummary();
   const p = s.policy;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const own = (o, word) => `${o.global} global${o.customers ? `, ${o.customers} kundeneigen bei ${plural(o.customer_count, "Kunde", "Kunden")}` : ""}${word ? ` ${word}` : ""}`;
@@ -260,8 +202,8 @@ async function renderRmmAdmin() {
 
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Verwaltung</h1>
-        <p class="measure muted">Alle Einstellungen des RMM an einer Stelle. Links die Bereiche; oben in der Leiste ein Kunde, um zu sehen und zu ändern, was nur für ihn gilt.</p></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Konfiguration</h1>
+        <p class="measure muted">Alle Einstellungen des RMM an einer Stelle, links die Bereiche. Was nur für einen Kunden gilt, steht beim Kunden im Reiter RMM-Einstellungen.</p></div>
     </div>
     <section class="card">
       <h2 class="mt-0">Zustand</h2>
@@ -273,16 +215,13 @@ async function renderRmmAdmin() {
       </div>
     </section>
     <div class="dash-grid mt-4">
-      ${card("Richtlinien", [
+      ${card("Regeln", [
         row("richtlinien", "Richtlinien", "#/rmm/richtlinien", `Fernwartung <strong>${escapeHtml(rmmAdminLevelText(p.level))}</strong>, Windows Update ${escapeHtml(({ off: "nicht verwaltet", scan: "nur erkennen", approve: "nach Freigabe", auto: "automatisch" })[p.patchMode] || String(p.patchMode))}; eigene Ebenen: ${plural(p.roles, "Rolle", "Rollen")}, ${plural(p.customers, "Kunde", "Kunden")}, ${plural(p.locations, "Standort", "Standorte")}, ${plural(p.devices, "Gerät", "Geräte")}`),
-      ])}
-      ${card("Überwachung", [
         row("checks", "Checks und Vorlagen", "#/rmm/checks", `${own(s.checks, "aktiv")}; ${plural(s.checks.templates, "Vorlage", "Vorlagen")} im Einsatz`),
         row("benachrichtigungen", "Benachrichtigungen", "#/rmm/benachrichtigungen", s.notifications.global + s.notifications.customers ? own(s.notifications, "Regeln aktiv") : `<span class="status-warn"><span aria-hidden="true">!</span> keine Regel — Alarme gehen an niemanden</span>`),
         row("wartung", "Wartungsfenster", "#/rmm/wartung", s.maintenanceActive ? `${s.maintenanceActive} aktiv` : "keins aktiv"),
-        row("gruppen", "Gerätegruppen", "#/rmm/gruppen", own(s.groups)),
       ])}
-      ${card("Software und Updates", [
+      ${card("Software", [
         row("software", "Softwarekatalog", "#/rmm/software", own(s.software, "Pakete")),
         row("updates", "Windows Update", "#/rmm/updates", `${s.stops.some((x) => x.flag === "patch_rollout") ? `<span class="status-fail"><span aria-hidden="true">✕</span> Notbremse gezogen</span>` : "Ausrollung läuft"}${s.patchHolds ? `; ${plural(s.patchHolds, "Update", "Updates")} zurückgehalten` : ""}`),
       ])}
@@ -291,9 +230,10 @@ async function renderRmmAdmin() {
         row("jobs", "Jobs", "#/rmm/jobs", `${s.jobs.enabled} aktiv, ${s.jobs.scheduled} mit Zeitplan${s.jobs.paused ? `, <span class="status-warn"><span aria-hidden="true">!</span> ${s.jobs.paused} angehalten</span>` : ""}${s.jobs.nextRunAt ? `; nächster Lauf ${escapeHtml(new Date(s.jobs.nextRunAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }))}` : ""}`),
       ])}
       ${card("Agent", [
-        row("agenten", "Lebenszyklus und Freigaben", "#/rmm/agenten", `${s.agents.active} aktiv${s.agents.pending ? `, <strong>${s.agents.pending} warten auf Freigabe</strong>` : ""}`),
+        row("agenten", "Freigaben und Lebenszyklus", "#/rmm/agenten", `${s.agents.active} aktiv${s.agents.pending ? `, <strong>${s.agents.pending} warten auf Freigabe</strong>` : ""}`),
         row("agent-versionen", "Agent-Versionen", "#/rmm/agent-versionen", s.agentVersions ? `empfohlen ${escapeHtml(s.agentVersions.recommended || s.agentVersions.current || "–")}, mindestens ${escapeHtml(s.agentVersions.minimum || "–")}` : "noch nichts festgelegt"),
-        row("flags", "Feature Flags und Notaus", "#/rmm/flags", s.stops.length ? `<span class="status-fail"><span aria-hidden="true">✕</span> ${escapeHtml(rmmAdminStopsText(s.stops))}</span>` : "kein Notaus"),
+        row("gruppen", "Gerätegruppen", "#/rmm/gruppen", own(s.groups)),
+        row("flags", "Funktionsschalter und Notaus", "#/rmm/flags", s.stops.length ? `<span class="status-fail"><span aria-hidden="true">✕</span> ${escapeHtml(rmmAdminStopsText(s.stops))}</span>` : "kein Notaus"),
       ])}
     </div>`;
 }
