@@ -194,7 +194,10 @@ function viewSelectHtml(facets) {
   const own = ownViews();
   const opt = (value, label) => `<option value="${escapeHtml(value)}"${value === current ? " selected" : ""}>${escapeHtml(label)}</option>`;
   const known = new Set(["resp:all", ...builtinViews().map((v) => `view:${v.key}`), ...own.map((v) => `view:${v.key}`), ...respOptions.map((o) => o.value)]);
-  const extra = known.has(current) ? "" : `<option value="" selected disabled>Zuständig: ${escapeHtml(respDescription(resp))}</option>`;
+  // Nicht mehr `disabled` (Nachbesserung d2-fix): eine Team+Person-Kombination — auch aus einer
+  // gespeicherten Ansicht — lässt sich seit den Selects „Team"/„Person" unter „Weitere Filter"
+  // wieder bedienen; dieser Eintrag beschreibt sie nur noch, statt tatenlos gesperrt dazustehen.
+  const extra = known.has(current) ? "" : `<option value="" selected>Zuständig: ${escapeHtml(respDescription(resp))}</option>`;
   return `<label class="sr-only" for="f-view">Ansicht</label>
     <select id="f-view" class="view-select">
       ${extra}

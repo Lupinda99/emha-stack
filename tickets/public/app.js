@@ -864,10 +864,14 @@ const TICKET_COLUMNS = [
   { key: "updated", label: "Aktualisiert" },
 ];
 const TABLE_PREFS_KEY = "tickets.table";
-// Spaltenwahl und Dichte sind eine Bequemlichkeit dieses einen Browsers — sie gehören nicht in die
+// Spaltenwahl ist eine Bequemlichkeit dieses einen Browsers — sie gehört nicht in die
 // serverseitigen Prefs. Ein blockierter oder geleerter Speicher darf die Liste nie zerlegen.
+// Dichte stand hier früher als eigener Schalter (`compact`), doppelt zum globalen „Kompakte
+// Tabellen" im Kontomenü (window.stackDensity, html[data-density="compact"] in tokens.css) — zwei
+// Schalter für dieselbe Sache (Nachbesserung d2-fix). Die Ticketliste folgt jetzt nur noch dem
+// globalen Schalter, ganz ohne eigene Zeile in den Prefs.
 function loadTablePrefs() {
-  const fallback = { columns: TICKET_COLUMNS.filter((c) => !c.off).map((c) => c.key), compact: false };
+  const fallback = { columns: TICKET_COLUMNS.filter((c) => !c.off).map((c) => c.key) };
   try {
     const raw = JSON.parse(localStorage.getItem(TABLE_PREFS_KEY) || "null");
     if (!raw || typeof raw !== "object") return fallback;
@@ -877,7 +881,7 @@ function loadTablePrefs() {
     // sähe, wer die Spalten einmal angepasst hat, eine neue Spalte nie.
     const seen = Array.isArray(raw.known) ? raw.known : known.filter((k) => k !== "time");
     for (const c of TICKET_COLUMNS) if (!c.off && !seen.includes(c.key) && !columns.includes(c.key)) columns = [...columns, c.key];
-    return { columns: columns.length ? columns : fallback.columns, compact: !!raw.compact };
+    return { columns: columns.length ? columns : fallback.columns };
   } catch {
     return fallback;
   }
@@ -943,7 +947,7 @@ function columnHeadHtml(c, sort) {
 function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste", sort = null } = {}) {
   rememberTickets(tickets);
   const cols = visibleColumns({ showCustomer, showTime: selectable });
-  const cls = `data-table is-cards${tablePrefs.compact ? " is-compact" : ""}`;
+  const cls = `data-table is-cards`;
   return `<div class="table-wrap"><table class="${cls}">
     <caption class="sr-only">${escapeHtml(caption)}</caption>
     <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}${cols
@@ -988,8 +992,6 @@ function tableMenuHtml() {
       ${TICKET_COLUMNS.filter((c) => !c.core)
         .map((c) => `<label class="check-line"><input type="checkbox" class="col-box" data-key="${c.key}" ${tablePrefs.columns.includes(c.key) ? "checked" : ""}> ${c.label}</label>`)
         .join("")}
-      <hr>
-      <label class="check-line"><input type="checkbox" id="density-box" ${tablePrefs.compact ? "checked" : ""}> Kompakte Darstellung</label>
     </div>
   </div>`;
 }
@@ -1020,11 +1022,6 @@ function wireTableMenu(onChange) {
       onChange();
     })
   );
-  document.getElementById("density-box")?.addEventListener("change", (e) => {
-    tablePrefs.compact = e.target.checked;
-    saveTablePrefs(tablePrefs);
-    onChange();
-  });
 }
 
 // --- Übersicht ----------------------------------------------------------------------------------
@@ -1249,6 +1246,22 @@ const SORT_OPTIONS = [
 // Neue Sortierung: Texte von A nach Z, Zeiten und Priorität mit dem Neuesten/Dringendsten zuerst.
 const SORT_DEFAULT_DIR = { updated: "desc", created: "desc", number: "desc", priority: "desc", due: "asc" };
 
+// Team UND Person zusammen filtern (Nachbesserung d2-fix): das "Ansicht"-Select oben (Design-Runde
+// 2) kann nur EINEN Zuständigen auf einmal setzen — eine Kombination landete seither als
+// deaktivierter Platzhalter ohne Bedienelement, auch aus einer gespeicherten Ansicht. Diese beiden
+// Selects unter „Weitere Filter" setzen teamId und assignee unabhängig voneinander, wie vor
+// Design-Runde 2 — zusammen ergibt das wieder „Team X UND Person Y".
+function teamOptionsForFilter() {
+  return teamsCache.filter((t) => t.active || String(ticketFilter.teamId) === String(t.id)).map((t) => ({ id: t.id, name: t.name }));
+}
+function personOptionsForFilter() {
+  const people = usersCache
+    .filter((u) => u.workCount > 0 || ticketFilter.assignee === u.username)
+    .map((u) => ({ username: u.username, name: u.name || u.username }));
+  if (ticketFilter.assignee && !people.some((p) => p.username === ticketFilter.assignee)) people.push({ username: ticketFilter.assignee, name: ticketFilter.assignee });
+  return people;
+}
+
 async function renderTickets() {
   await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews()]);
   const params = new URLSearchParams();
@@ -1272,7 +1285,10 @@ async function renderTickets() {
   // ist, und „⋯" für Ansichten speichern/verwalten. Spalten & Dichte sitzen als Symbolknopf am Kopf
   // der Tabelle. Vorher standen hier vier Reihen übereinander.
   const dirAsc = ticketFilter.dir === "asc";
-  const moreCount = chips.length + (ticketFilter.customerId ? 1 : 0);
+  // Team+Person zählen hier nur als Kombination mit — steht nur einer von beiden, zeigt das
+  // "Ansicht"-Select oben schon, welcher (Nachbesserung d2-fix).
+  const comboActive = !!(ticketFilter.teamId && ticketFilter.assignee);
+  const moreCount = chips.length + (ticketFilter.customerId ? 1 : 0) + (comboActive ? 1 : 0);
   view.innerHTML = `
     <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
       <div class="list-toolbar-filters">
@@ -1294,6 +1310,10 @@ async function renderTickets() {
         ${field(`<label for="f-customer">Kunde</label>`, `<select id="f-customer">${customerOptionsHtml(ticketFilter.customerId, { empty: "Alle Kunden" })}</select>`)}
         ${field(`<label for="f-sort">Sortierung</label>`, `<select id="f-sort">${SORT_OPTIONS.map(([v, l]) => `<option value="${v}" ${ticketFilter.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
         ${field(`<label for="f-dir">Richtung</label>`, `<select id="f-dir"><option value="desc" ${dirAsc ? "" : "selected"}>↓ absteigend</option><option value="asc" ${dirAsc ? "selected" : ""}>↑ aufsteigend</option></select>`)}
+      </div>
+      <div class="field-row">
+        ${field(`<label for="f-team">Team</label>`, `<select id="f-team"><option value="">Alle Teams</option>${teamOptionsForFilter().map((t) => `<option value="${t.id}" ${String(ticketFilter.teamId) === String(t.id) ? "selected" : ""}>${escapeHtml(t.name)}</option>`).join("")}</select>`)}
+        ${field(`<label for="f-person">Person</label>`, `<select id="f-person"><option value="">Alle Personen</option>${personOptionsForFilter().map((p) => `<option value="${escapeHtml(p.username)}" ${ticketFilter.assignee === p.username ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</select>`)}
       </div>
       <div class="field-row">
         ${field(`<label for="f-priority">Priorität</label>`, `<select id="f-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${ticketFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
@@ -1341,6 +1361,11 @@ async function renderTickets() {
   const setSort = (sort, dir) => { ticketFilter = { ...ticketFilter, sort, dir, page: 1 }; renderTickets(); };
   document.getElementById("f-sort").addEventListener("change", (e) => setSort(e.target.value, SORT_DEFAULT_DIR[e.target.value] || "asc"));
   document.getElementById("f-dir").addEventListener("change", (e) => setSort(ticketFilter.sort, e.target.value === "asc" ? "asc" : "desc"));
+  // Eigene Handler statt in apply() (Nachbesserung d2-fix): teamId/assignee können aus dem Board
+  // noch eine Mehrfachauswahl (kommagetrennt) tragen, die dieses Select nicht abbilden kann — ein
+  // Speichern über apply() würde sie sonst beim nächsten unbeteiligten Feld verwerfen.
+  document.getElementById("f-team").addEventListener("change", (e) => { ticketFilter = { ...ticketFilter, teamId: e.target.value, page: 1 }; renderTickets(); });
+  document.getElementById("f-person").addEventListener("change", (e) => { ticketFilter = { ...ticketFilter, assignee: e.target.value, page: 1 }; renderTickets(); });
   view.querySelectorAll(".status-seg").forEach((b) => b.addEventListener("click", () => {
     ticketFilter = { ...ticketFilter, status: toggleStatus(b.dataset.key), page: 1 };
     renderTickets();
