@@ -28,6 +28,12 @@
 .drop-zone:has(:focus-visible) { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
 .drop-zone-sm { padding: var(--space-3); margin-top: var(--space-2); font-size: var(--fs-sm); }
 
+/* Der Dateiwähler steht von Anfang an im Sendeformular (Design-Runde 3, 2026-09-28) statt erst
+   nach dem Erstellen aufzutauchen — er kann aber erst nach dem Anlegen tatsächlich hochladen
+   (Dateien hängen serverseitig an einer bereits erzeugten Freigabe). Bis dahin nur gedämpft. */
+#send-files-panel.is-disabled .drop-zone { cursor: not-allowed; opacity: 0.6; }
+#send-files-panel:not(.is-disabled) #send-files-hint { display: none; }
+
 /* --- Freigabe einstellen -------------------------------------------------- */
 #create-panel select,
 #create-panel input[type="text"],
@@ -88,9 +94,9 @@
 /* --- Liste: Werkzeugleiste -------------------------------------------------- */
 .list-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-5) 0 var(--space-1); padding-top: var(--space-5); border-top: 1px solid var(--border); }
 .list-heading-flat { margin: 0; }
-.list-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0; }
-.list-toolbar input[type="search"] { max-width: 220px; }
-@media (max-width: 480px) { .list-toolbar input[type="search"] { max-width: none; width: 100%; } }
+/* .list-toolbar selbst kommt jetzt zentral aus shared/tokens.css (Design-Runde 3, 2026-09-28) —
+   der Allowlist-Zähler in scripts/test/ui-conventions.test.js gehört d3-palette, hier nur entfernt
+   (siehe Bericht: Übergabe). */
 
 /* --- Bestehende Freigaben ------------------------------------------------- */
 #share-list { display: flex; flex-direction: column; gap: var(--space-2); }
