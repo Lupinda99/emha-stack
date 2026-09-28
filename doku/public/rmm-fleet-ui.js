@@ -184,7 +184,7 @@ async function mountFleetProblems(container) {
   }
   container.innerHTML = `
     <section class="dash-card">
-      <header class="dash-card-head"><h2>Geräte mit Befund</h2><span class="muted">${data.counts.problems} von ${data.counts.all}</span></header>
+      <header class="dash-card-head"><h2>Geräte mit Befund</h2><span class="muted">${data.counts.problems > data.items.length ? `die ${data.items.length} dringendsten von ${data.counts.problems}` : `${data.counts.problems} von ${data.counts.all} Geräten`}</span></header>
       ${data.items.length ? fleetTableHtml(data.items) : `<p class="muted dash-card-empty">Alle ${data.counts.all} Geräte in Ordnung.</p>`}
       <p class="doku-subsection-foot"><a href="#/rmm/geraete">Alle Geräte im Lagebild</a> · <a href="#/rmm/geraete?zustand=offline">nur offline</a></p>
     </section>`;
