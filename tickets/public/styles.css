@@ -28,16 +28,6 @@
    Wird die Tabelle dadurch breiter als die Seite, scrollt .table-wrap waagerecht. */
 .data-table td.name-cell { min-width: 16rem; }
 
-/* Filterleiste: Felder in einer umbrechenden Zeile, Suchfeld darf wachsen. */
-.filter-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-bottom: var(--space-4); }
-.filter-bar select, .filter-bar input { width: auto; min-width: 9rem; }
-.filter-bar input[type="search"] { flex: 1 1 14rem; }
-
-/* Ticketdetail: Kopf mit Nummer/Titel, darunter zwei Spalten (Verlauf links, Fakten rechts). */
-.ticket-head { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: baseline; }
-.ticket-head h2 { margin: 0; font-size: var(--fs-lg); }
-.ticket-head .ticket-number { font-family: var(--font-mono); color: var(--muted); }
-.ticket-head .spacer { flex: 1; }
 /* In der schmalen Seitenspalte darf die Beschriftung nicht 11rem beanspruchen. */
 .ticket-layout aside .facts dt { flex-basis: 6.5rem; }
 .ticket-layout aside .facts > div { flex-wrap: wrap; }
@@ -71,9 +61,6 @@
 .quota-fill.is-warn { background: var(--warn); }
 .quota-fill.is-over { background: var(--danger); }
 .quota-text { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-/* Statuswechsel-Leiste im Detail: Knöpfe umbrechen, der aktuelle ist markiert. */
-.status-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 /* Tags: feste Palette, die nur die Zustandstokens des Designsystems benutzt. Die Farbe verstärkt,
    der Name steht immer daneben — ein Tag ohne Text gibt es nicht. */
@@ -273,57 +260,6 @@
 .table-menu-panel .muted { font-size: var(--fs-xs); margin: 0 0 var(--space-1); }
 .table-menu-panel hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-2) 0; width: 100%; }
 
-/* --- „⋯"-Menü für kritische Aktionen ---------------------------------------------------------- */
-.overflow-menu { position: relative; }
-.overflow-panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 40;
-  min-width: 16rem;
-  display: grid;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  box-shadow: var(--shadow-lg);
-  padding: var(--space-1);
-}
-.overflow-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  text-decoration: none;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  padding: var(--space-2) var(--space-3);
-  min-height: 40px;
-  cursor: pointer;
-}
-.overflow-item:hover { background: var(--accent-wash); }
-.overflow-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* Die Trennlinie setzt die kritische Aktion sichtbar ab — sie ist nicht „noch ein Menüpunkt". */
-.overflow-panel hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-1) 0; width: 100%; }
-.overflow-item.is-critical { color: var(--danger); }
-.overflow-item.is-critical:hover { background: color-mix(in srgb, var(--danger) 12%, var(--card)); }
-
-/* --- Ticketkopf: die vier Kernangaben nebeneinander -------------------------------------------
-   Datenblatt-Form (.facts-grid, Beschriftung über dem Wert) statt Faktenliste: vier kurze
-   Angaben nebeneinander, nicht vier Zeilen mit 11rem breiter Beschriftung. */
-.ticket-facts {
-  margin-top: var(--space-3);
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-}
-.ticket-facts dd.is-empty,
-.ticket-facts .is-empty { color: var(--muted); }
-
 /* Spalten, die es in der Kartenansicht unter 640 px nicht gibt — sechs Felder je Karte statt
    neun (siehe TICKET_COLUMNS in app.js). */
 @media (max-width: 640px) {
@@ -345,7 +281,6 @@
 .view-title-after { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .view-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .view-actions .btn svg { flex: none; }
-.menu-item.is-critical { color: var(--danger); }
 .menu-item[aria-current="page"] { font-weight: var(--fw-semibold); }
 .menu-item[disabled] { opacity: 0.5; cursor: not-allowed; }
 @media (max-width: 640px) {
@@ -497,7 +432,6 @@ tr.is-inactive td { color: var(--muted); }
 .report-table tbody + tbody .group-row th { border-top: 2px solid var(--border); }
 .report-table tfoot th, .report-table tfoot td { border-top: 2px solid var(--border); }
 
-
 /* Leistungsnachweis-Kopf für den Druck. */
 .report-head { display: none; }
 
@@ -522,7 +456,6 @@ tr.is-inactive td { color: var(--muted); }
 }
 
 .scope-note { margin: 0 0 var(--space-3); }
-
 
 /* Akte: Karten ein-/ausklappen kommt jetzt aus shared/fold.js + shared/tokens.css (.fold-head,
    .fold-toggle, .is-folded). Hier nur noch, was für .side-card zusätzlich gilt — andere Kopfstruktur
@@ -691,7 +624,7 @@ textarea.inline-editor { resize: vertical; }
 }
 
 @media print {
-  .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-head, .filter-more, .active-chips, .report-form, .no-print, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
+  .tabs, .view-header .crumb, .view-actions, .bar-row, .list-head, .filter-more, .active-chips, .report-form, .no-print, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
   #view { margin-top: 0; }
   .report-head { display: block; margin-bottom: var(--space-4); }
   body:has(.report-head) .view-header { display: none !important; }

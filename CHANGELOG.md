@@ -1053,6 +1053,7 @@ Re-Audit R4, Paket `shell-ux`:
   von Anfang an sichtbar statt erst nach dem Erstellen, zentrale `.list-toolbar` statt eigener
   Kopie), **profile** (Kontakt/Benachrichtigungen/Sicherheit/Abwesenheit/Visitenkarte als Reiter
   mit Hash-Deep-Link statt einer 4500-px-Seite mit Ankerlinks).
+- **tickets: CSS entschlackt** (Paket c1-tickets, CSS-Entschlackung 2026-09-28): `styles.css` 749→682 Zeilen — tote Regeln entfernt (`.filter-bar`, `.ticket-head`, `.ticket-facts`, `.status-actions`, `.overflow-*`, unbenutzt bzw. durch shared/-Komponenten ersetzt); „Löschen"-Menüpunkte von app-eigenem `.is-critical` auf zentrales `.is-danger` umgestellt.
 ### Behoben
 - **shared/mobile.js**: automatische Kartenbeschriftungen verloren jedes „s" (`/s+/` statt `/\s+/`).
 - **share: Härtung öffentlicher Pfade** (Welle 2): gesperrte/abgelaufene Anfragen nehmen über

@@ -74,7 +74,7 @@ function materialsTableHtml(materials) {
         <button type="button" class="btn-icon" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="mm-${m.id}" aria-label="Aktionen für ${escapeHtml(m.name)}">${DOTS_ICON}</button>
         <div class="menu more-menu-list" id="mm-${m.id}" role="menu" hidden>
           <button type="button" class="menu-item" role="menuitem" data-mat-edit="${m.id}">Bearbeiten</button>
-          <button type="button" class="menu-item is-critical" role="menuitem" data-mat-del="${m.id}">Löschen</button>
+          <button type="button" class="menu-item is-danger" role="menuitem" data-mat-del="${m.id}">Löschen</button>
         </div>
       </div>` : ""}</td>
     </tr>`).join("")}</tbody>

@@ -158,8 +158,8 @@ async function renderBillingRun(id) {
   const pushTemplates = tpl.templates.filter((t) => t.capabilities && t.capabilities.push);
   const menu = [
     isDraft || !can("abrechnung.export") ? "" : exportMenuHtml(run, tpl.templates),
-    isDraft ? `<button type="button" class="menu-item is-critical" role="menuitem" id="bl-delete">Entwurf löschen</button>` : "",
-    locked && !run.pushPending && can("abrechnung.storno") ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-critical" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
+    isDraft ? `<button type="button" class="menu-item is-danger" role="menuitem" id="bl-delete">Entwurf löschen</button>` : "",
+    locked && !run.pushPending && can("abrechnung.storno") ? `<div class="menu-sep" role="separator"></div><button type="button" class="menu-item is-danger" role="menuitem" id="bl-cancel">Lauf stornieren …</button>` : "",
   ].join("");
   setHeader({
     crumb: `<a href="#/overview">Service Desk</a> / <a href="#/abrechnung?month=${escapeHtml(run.periodTo.slice(0, 7))}">Abrechnung</a>`,

@@ -112,7 +112,7 @@ function appointmentItemHtml(a) {
         ${a.status !== "erledigt" ? `<button type="button" class="menu-item" role="menuitem" data-appt-status="erledigt" data-id="${a.id}">Erledigt</button>` : ""}
         ${a.status !== "abgesagt" ? `<button type="button" class="menu-item" role="menuitem" data-appt-status="abgesagt" data-id="${a.id}">Absagen</button>` : ""}
         ${a.status !== "geplant" ? `<button type="button" class="menu-item" role="menuitem" data-appt-status="geplant" data-id="${a.id}">Wieder auf geplant</button>` : ""}
-        <button type="button" class="menu-item is-critical" role="menuitem" data-appt-del="${a.id}">Löschen</button>
+        <button type="button" class="menu-item is-danger" role="menuitem" data-appt-del="${a.id}">Löschen</button>
       </div>
     </div>` : "";
   return `<li class="appt-item is-${escapeHtml(a.status)}">

@@ -324,7 +324,7 @@ function activityTableHtml(entries) {
           <button type="button" class="btn-icon" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="am-${e.id}" aria-label="Aktionen für die Tätigkeit vom ${fmtDay(e.workedOn)}">${DOTS_ICON}</button>
           <div class="menu more-menu-list" id="am-${e.id}" role="menu" hidden>
             <button type="button" class="menu-item" role="menuitem" data-act-edit="${e.id}">Bearbeiten</button>
-            <button type="button" class="menu-item is-critical" role="menuitem" data-act-del="${e.id}">Löschen</button>
+            <button type="button" class="menu-item is-danger" role="menuitem" data-act-del="${e.id}">Löschen</button>
           </div>
         </div>` : ""}</td>
       </tr>`;
