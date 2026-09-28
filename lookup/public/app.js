@@ -289,7 +289,6 @@ function render() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
-      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       ${CONTEXT_MODES.includes(mode) ? customerContextHtml() : ""}
       <form id="lookup-form" class="tool-input">
         <div class="field">
@@ -346,6 +345,7 @@ function render() {
           : ""
       }
       ${tabsHtml()}
+      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <section class="tool-result"><div id="lookup-result"></div></section>
       </div>
     </div>
@@ -597,7 +597,6 @@ async function renderWatchlistTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
-      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       ${monitoringHintHtml("Diese Watchlist prüft nur auf Zuruf.")}
       <form id="watchlist-add-form" class="tool-input">
         <div class="field"><label for="wl-host" class="sr-only">Host</label>
@@ -613,6 +612,8 @@ async function renderWatchlistTab() {
           </select></div>
         <button type="submit" class="btn btn-primary" data-perm="lookup.watchlist">Hinzufügen</button>
       </form>
+      ${tabsHtml()}
+      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <p id="wl-status" class="muted" role="status"></p>
       <div class="toolbar wl-toolbar">
         <label for="wl-filter" class="sr-only">Nach Kunde filtern</label>
@@ -621,7 +622,6 @@ async function renderWatchlistTab() {
       </div>
       <div id="wl-transfer-offer"></div>
       <section class="tool-result"><div id="wl-table"></div></section>
-      ${tabsHtml()}
       </div>
     </div>
   `;
@@ -1015,7 +1015,6 @@ async function renderBatchTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
-      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       ${customerContextHtml()}
       <form id="batch-form" class="tool-input">
         <div class="field">
@@ -1024,6 +1023,8 @@ async function renderBatchTab() {
         </div>
         <button type="submit" class="btn btn-primary" id="batch-start-btn">Batch starten</button>
       </form>
+      ${tabsHtml()}
+      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <details class="fold">
         <summary>Erweitert</summary>
         <div class="fold-body">
@@ -1043,7 +1044,6 @@ async function renderBatchTab() {
         </div>
         <div id="batch-table"></div>
       </section>
-      ${tabsHtml()}
       </div>
     </div>
   `;
@@ -1193,7 +1193,6 @@ async function renderHistoryTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
-      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <div class="history-toolbar">
         <p class="muted">Sicherheitsrelevante Prüfungen werden automatisch gesammelt und 180 Tage aufbewahrt. Zwei Einträge auswählen, um Änderungen zu vergleichen.</p>
         <button type="button" class="btn btn-primary" id="history-compare-btn" disabled>Vergleichen</button>
@@ -1211,10 +1210,11 @@ async function renderHistoryTab() {
         <input id="hf-user" type="text" placeholder="Geprüft von" value="${escapeHtml(historyFilter.user)}">
         <button type="submit" class="btn btn-ghost">Filtern</button>
       </form>
+      ${tabsHtml()}
+      <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <div id="history-list"><p class="muted">Lädt...</p></div>
       <div class="toolbar history-pager" id="history-pager"></div>
       <div id="history-compare-result"></div>
-      ${tabsHtml()}
       </div>
     </div>
   `;
