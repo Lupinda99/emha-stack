@@ -1597,6 +1597,10 @@ const { getRackFullData, racksForCustomer } = registerRackRoutes(app, {
 // TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
 require("./device-file-routes").register(app, { pool });
 
+// --- Reiter-Zähler der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28) --------------
+// GET /api/customers/:id/tab-counts → { geraete, tickets, alarme }, s. customer-tab-counts.js.
+require("./customer-tab-counts").register(app, { pool });
+
 // --- Kunden-IT-Dokumentation (Netzwerk-Übersicht, Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen) ---
 // Ported from the customer's existing "neueVorlage040825.xlsx" spreadsheet template. Every entry
 // here is scoped to one customer and follows the same audit-log discipline as racks/devices above.

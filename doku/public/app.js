@@ -923,26 +923,35 @@ function routeAfterCustomer(hash, parts, query, queryString) {
       window.location.hash = `/kunden/${parts[1]}/it-doku?${queryString}`;
       return;
     }
-    return dispatchRoute(renderCustomerDashboard(parts[1], { scrollToAgent: query.get("agent") === "1" }));
+    return dispatchRoute(withCustomerTabs(parts[1], "ueberblick", renderCustomerDashboard(parts[1], { scrollToAgent: query.get("agent") === "1" })));
   }
+  // Kunde › RMM-Einstellungen (Task 2, Navigations-Umbau Welle 1): Welle 1 befüllt den Reiter mit
+  // dem vorhandenen renderRmmAdminCustomer (bisher nur unter der RMM-Verwaltung erreichbar) im
+  // Kundenrahmen statt in der RMM-Seitenleiste — Welle 2 räumt die Seite selbst noch auf
+  // (Abweichung von Welle-1-Entscheidung, s. Bericht).
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "rmm")
+    return dispatchRoute(withCustomerTabs(parts[1], "rmm", renderRmmAdminCustomer(parts[1])));
+  // Kunde › Tickets (Task 2, Schritt 5): kein App-übergreifender Aufruf für die offenen Tickets
+  // EINES Kunden vorhanden — renderCustomerTickets zeigt einen Link ins Modul statt einer Liste.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "tickets")
+    return dispatchRoute(withCustomerTabs(parts[1], "tickets", renderCustomerTickets(parts[1])));
+  // Kunde › Alarme: Umschalter Offen/Vorfälle (?ansicht=vorfaelle) in renderCustomerAlertsTab.
+  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "alarme")
+    return dispatchRoute(withCustomerTabs(parts[1], "alarme", renderCustomerAlertsTab(parts[1], query)));
   // Geräteansicht: Liste links, gewähltes Gerät rechts. Die Geräte-ID steckt im Pfad und nicht in
   // einem Zustand im Speicher, damit ein Gerät verlinkbar bleibt — "schau dir mal DC01 an" ist der
   // häufigste Grund, warum jemand diese Seite überhaupt öffnet.
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "agenten")
-    return dispatchRoute(renderAgentsView(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "bericht")
     return dispatchRoute(renderRmmReport(parts[1]));
   // Kunde kündigt (offboarding-ui.js, Paket rmm-p1-offboarding).
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "abbau")
     return dispatchRoute(renderDecommission(parts[1]));
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "alerts")
-    return dispatchRoute(renderCustomerAlerts(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete")
-    return dispatchRoute(renderDevicesView(parts[1], null));
+    return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderDevicesView(parts[1], null, query)));
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete") {
     // ?tab=werkzeuge (RMM-Symbol an Geräten): gleich im Reiter Werkzeuge landen.
     if (query.get("tab")) { deviceTab = query.get("tab"); deviceTabFromLink = true; }
-    return dispatchRoute(renderDevicesView(parts[1], parts[3]));
+    return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderDevicesView(parts[1], parts[3], query)));
   }
   // Geräteakte (Paket T, 2026-09-24, device-file-ui.js): EIN Gerät, ein Schlüssel (`g<id>`/`r<id>`,
   // eindeutig über devices UND general_devices). `/geraete-alle` ist die kombinierte Liste beider
@@ -977,7 +986,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "assets")
     return dispatchRoute(renderAssetPage(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
-    return dispatchRoute(renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open")));
+    return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"))));
   // Die Schränke sind seit der Übersicht-Runde 2026-09-22 ein Reiter der Kundenseite; alte Lesezeichen
   // und Links landen dort.
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "schraenke") {
@@ -1938,7 +1947,10 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       api(`/api/agent/info`).catch(() => null),
       api(`/api/customers/${customerId}/enrollment-profiles`).catch(() => ({ items: [] })),
     ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Übersicht");
+  // Die Kundenseite (#/kunden/:id) ist seit dem Navigations-Umbau selbst die Basis — kein eigenes
+  // Ziel mehr dahinter (Konvention von setHeaderPath: das letzte Segment ohne href, wenn es auf
+  // die Seite zeigen würde, auf der man schon steht).
+  setHeaderPath(customer.name);
   setShellCustomer(customer);
   const expiringSoon = expiringLicenses.filter((l) => l.days_left <= 30).length;
   // Top types by count, with everything past the seventh folded into one "Weitere" row rather than
@@ -1949,44 +1961,11 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   const typeRows = restCount > 0 ? [...topTypes, { typ: "Weitere", n: restCount, rest: true }] : topTypes;
   const maxTypeCount = Math.max(1, ...typeRows.map((t) => t.n));
 
+  // Kopf (Name/Nummer/Notiz) und Reiterleiste kommen seit dem Navigations-Umbau (Welle 1,
+  // 2026-09-28) einheitlich vom Rahmen (customer-tabs-ui.js, withCustomerTabs) — nicht mehr aus
+  // jeder Kundenseite einzeln. Was hier vorher als Bereichsknöpfe im Mehr-Menü stand (Geräte,
+  // Assets, Dokumente, VLANs …), sind jetzt die Reiter selbst.
   view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
-        <h1>Übersicht${customer.number ? ` <span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? ` <span class="status-fail kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</h1>
-        ${customer.notes ? `<p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.notes)}</p>` : ""}
-      </div>
-      <div class="cluster">
-        <!-- Übersicht-Runde 2026-09-22: eine Hauptaktion (zur Kundenseite) und ein Mehr-Menü. Die
-             Bereichsknöpfe (Geräte, Standorte, Schränke, Assets, Dokumente, Verbindungen) stehen
-             jetzt im Menü — die Kennzahlkacheln darunter führen ohnehin in dieselben Bereiche. -->
-        <a class="btn btn-primary" href="#/kunden/${customerId}/it-doku">Zur Kundenseite</a>
-        ${rmmButtonHtml(customerId)}
-        ${toolsMenuHtml([
-          { group: "Bereiche" },
-          { label: `Geräte (${counts.devices})`, href: `#/kunden/${customerId}/geraete` },
-          { label: `Schränke und Standorte (${counts.racks} / ${counts.locations})`, href: `#/kunden/${customerId}/it-doku?tab=racks` },
-          { label: `Assets (${counts.assets})`, href: `#/kunden/${customerId}/assets` },
-          { label: `Dokumente (${counts.documents})`, href: `#/kunden/${customerId}/dokumente` },
-          { label: "Verbindungen", href: `#/kunden/${customerId}/verbindungen` },
-          { label: "VLANs", href: `#/kunden/${customerId}/vlans` },
-          { group: "Kunde" },
-          { label: "Abläufe", href: `#/ablauf?kunde=${customerId}` },
-          { label: "Änderungsverlauf", href: `#/verlauf/${customerId}` },
-          ...notfallblattMenuItems(customerId),
-          ...customerModuleItems(customer.central_id),
-          { group: "Werkzeuge" },
-          { label: "Daten importieren", id: "dash-import-btn" },
-          ...(can("doku.export") ? [{ label: "Alles exportieren", id: "dash-export-all-btn" }] : []),
-          ...(meState.canWrite ? [{ label: "Standort anlegen", id: "dash-new-location-btn" }] : []),
-          ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "dash-edit-customer-btn" }] : []),
-          ...(meState.isAdmin ? [{ label: "Kunde abbauen (Kündigung)", href: `#/kunden/${customerId}/abbau` }] : []),
-          ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "dash-delete-customer-btn", danger: true }] : []),
-        ])}
-      </div>
-    </div>
-
-
     <div class="kpi-grid">
       ${kpiTileHtml({
         label: "Geräte",
@@ -2205,7 +2184,6 @@ async function renderCustomerDashboard(customerId, opts = {}) {
     </div>
   `;
 
-  wireToolsMenu();
   mountCompletenessCard(document.getElementById("dash-completeness-mount"), customerId);
   wireAgentCard(customerId, locations, () => renderCustomerDashboard(customerId, opts));
   // Der Weg von "Dieses Gerät meldet sich noch nicht" zur Installationsdatei: die Geräteansicht
@@ -2214,34 +2192,18 @@ async function renderCustomerDashboard(customerId, opts = {}) {
   if (opts.scrollToAgent) {
     document.getElementById("agent")?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
-  wireExportAllButton("dash-export-all-btn", customerId, customer.name);
+  // Bearbeiten/Löschen/Exportieren/kundenweit Importieren kommen seit dem Navigations-Umbau aus
+  // dem gemeinsamen Kopf (customer-tabs-ui.js); hier bleibt nur, was standort-spezifisch ist.
   const redrawDashboard = () => renderCustomerDashboard(customerId);
-  document.getElementById("dash-new-location-btn")?.addEventListener("click", () => openLocationDialog(customerId, null, redrawDashboard));
   document.getElementById("dash-add-location")?.addEventListener("click", () => openLocationDialog(customerId, null, redrawDashboard));
-  // Der Import-Einstieg: einmal kundenweit (Werkzeuge-Menü und Kopfzeile der Standorte-Karte) und
-  // einmal pro Standort — der Standort wird dann im Import vorausgewählt, damit die importierten
-  // Geräte gleich dort landen statt ohne Zuordnung.
+  // Der Import-Einstieg: einmal je Standort (Kopfzeile der Standorte-Karte) — der Standort wird
+  // dann im Import vorausgewählt, damit die importierten Geräte gleich dort landen statt ohne
+  // Zuordnung. Der kundenweite Import steht im Kopf (ctabs-import-btn, ohne Standortvorwahl).
   const openImport = (locationId, locationName) =>
     openImportStartDialog(customerId, customer.name, { locationId, locationName });
-  document.getElementById("dash-import-btn")?.addEventListener("click", () => openImport(null, ""));
   document.getElementById("dash-import-btn-2")?.addEventListener("click", () => openImport(null, ""));
   view.querySelectorAll(".loc-import-btn").forEach((btn) => {
     btn.addEventListener("click", () => openImport(btn.dataset.id, btn.dataset.name));
-  });
-  document.getElementById("dash-edit-customer-btn")?.addEventListener("click", () => openCustomerDialog(customer, redrawDashboard));
-  document.getElementById("dash-delete-customer-btn")?.addEventListener("click", async () => {
-    if (
-      !await stackDialog.confirm(
-        `"${customer.name}" wirklich löschen? Das entfernt UNWIDERRUFLICH alle Schränke, Geräte, Verbindungen, Zugänge, Lizenzen, Dokumente und die Netzwerk-Übersicht dieses Kunden.`
-      )
-    )
-      return;
-    try {
-      await api(`/api/customers/${customerId}`, { method: "DELETE" });
-      window.location.hash = "#/kunden";
-    } catch (err) {
-      stackDialog.error(err.message);
-    }
   });
 }
 
