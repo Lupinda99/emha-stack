@@ -475,6 +475,16 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Dashboard „Dein Arbeitsplatz“ (Design-Runde 3, Paket d3-dashboard)**: normale App-Shell statt
+  eigener 72-px-Kopfleiste und Seitenleiste (`main.page-wide`, Kopfleisten-Stufen wie überall).
+  Oben Kennzahlen (`.kpi-grid`: Meine Tickets, SLA gefährdet, Offene Alarme, Runbooks fällig,
+  Geräte offline — je ein Link `#probleme=<art>` auf die gefilterte Problemliste), darunter
+  zweispaltig ab 1280 px „Meine Tickets“ und „Offene Probleme“ (je 5, zentrale `.attention-row`).
+  Quelle bleibt der eine Fan-out `/api/console/attention?includeMine=1`; jeder Block lädt und
+  scheitert für sich. App-Katalog kompakt (Icon, Name, Beschreibung, ~80 px, 4 Spalten; Handy 2),
+  ohne technische Kurznamen, Favoriten als eigene Gruppe oben, Bereiche als `.segmented`. Der
+  Problem-Dialog hat einen Filter „Art“ und „In der App öffnen“ (Service Desk nach Zuständigem,
+  Runbooks überfällig). Entfallen: „Zuletzt verwendet“ (Apps nach Nutzung) und die Fußzeile.
 - **Arbeitslisten zentral (Design-Runde 2, Paket d2-listen)**: neue Bausteine in shared/tokens.css —
   Kennzahlen `.kpi-grid/.kpi` (Zahl oben, Wort darunter, Ton als Kante + Zeichen ✕/!, als Link ein
   Filter), Listen-Werkzeugleiste `.list-toolbar` (Filter · Suche · Aktionen in einer Zeile, auf dem
@@ -959,7 +969,21 @@ Re-Audit R4, Paket `shell-ux`:
   Warnung (Hinweise nicht im roten Punkt) — vor dem ersten Öffnen des Panels zeigt er noch den
   groben, ungefilterten Wert aus `/api/console/bell` (die Schwere je Eintrag liefert erst
   `/api/console/today`, keine Serveränderung in diesem Paket).
-
+- **Werkzeug-Muster (Design-Runde 3, Paket d3-werkzeuge)**: neuer Abschnitt in shared/tokens.css —
+  `.tool-input` (Hauptfeld(er) + Primärknopf in einer Zeile), `.tool-result` (Ergebnis-Karte mit
+  Kopieren/Download rechts oben), Range-Regler zentral in Akzentfarbe statt Browser-Blau. Katalog
+  `/shared/design.html#werkzeug-muster`, Playbook 7e. Umgestellt: **pass** (Ergebnis mit Kopieren
+  ganz oben, Einstellungen/Presets/Verlauf unter „Erweitert" bzw. zentralem `.fold`), **lookup**
+  (Host-Feld + „Prüfen" vor der gruppierten Werkzeugauswahl, Feld „Kunde" übernimmt automatisch den
+  in der Kopfzeile gewählten Kunden statt einer zweiten Auswahl), **labels** (CSV-Import/„Aus doku
+  übernehmen" ins Mehr-Menü, Spaltenköpfe über der Zeilenliste statt Platzhaltertext als einziger
+  Beschriftung, Kalibrierung unter „Erweitert", Primärknopf nennt das Zielformat), **speak**
+  (Anbieter Azure/ElevenLabs/Piper als Select statt verschachtelter Reiter, „Mehr" im
+  Aktionen-Slot, ElevenLabs-Kontingent-Hinweis nur für Admins als `.callout-warn`), **convert** (H1
+  „Umwandeln", Werkzeug-Kacheln statt einspaltiger Liste), **share** (Dateiwähler im Sendeformular
+  von Anfang an sichtbar statt erst nach dem Erstellen, zentrale `.list-toolbar` statt eigener
+  Kopie), **profile** (Kontakt/Benachrichtigungen/Sicherheit/Abwesenheit/Visitenkarte als Reiter
+  mit Hash-Deep-Link statt einer 4500-px-Seite mit Ankerlinks).
 ### Behoben
 - **shared/mobile.js**: automatische Kartenbeschriftungen verloren jedes „s" (`/s+/` statt `/\s+/`).
 - **share: Härtung öffentlicher Pfade** (Welle 2): gesperrte/abgelaufene Anfragen nehmen über

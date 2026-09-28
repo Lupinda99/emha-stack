@@ -26,7 +26,22 @@
    einer Zeile. */
 .label-row > input,
 .label-row > select,
+.label-row > .field,
 .label-row > .input-with-actions { flex: 1; min-width: 170px; }
+
+/* Kopfzeile über der Liste statt Platzhaltertext als einziger Beschriftung (Design-Runde 3,
+   2026-09-28) — dieselben Breiten wie die Felder darunter, damit die Spalten sich decken. */
+.label-row-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--muted);
+}
+.label-row-header > span { flex: 1; min-width: 170px; }
+.label-row-header:empty { display: none; }
 
 .row-checkbox {
   display: flex;
@@ -101,7 +116,8 @@
 #outputformat-wrap { display: flex; align-items: center; gap: var(--space-2); }
 #outputformat-select { min-width: 140px; }
 .format-picker #format-note { flex-basis: 100%; margin: 0; }
-#calibration-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex-basis: 100%; }
+#calibration-wrap { margin-top: var(--space-3); }
+#calibration-wrap .label-row { align-items: flex-end; }
 #calibration-wrap input[type="number"] { width: 80px; }
 
 /* --- Vorlagen ----------------------------------------------------------------- */
@@ -124,6 +140,7 @@
   .label-row input,
   .label-row select,
   .label-row .input-with-actions { min-width: 0; width: 100%; }
+  .label-row-header { display: none; }
 }
 
 /* Handy (Mobile-Runde 2026-09-25): lange Beschriftungen („Schwarz-Weiß-Modus (für

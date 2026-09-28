@@ -38,15 +38,15 @@
   <main class="page-narrow no-print" id="main">
     <div class="view-header"><div><h1>Mein Profil</h1><p>Dein Konto an einer Stelle: Kontakt, Benachrichtigungen, Sicherheit und Abwesenheit. Name und E-Mail kommen aus deiner Anmeldung und werden hier nur angezeigt.</p></div></div>
 
-    <nav class="konto-nav" aria-label="Abschnitte">
-      <a href="#kontakt">Kontakt</a>
-      <a href="#benachrichtigungen">Benachrichtigungen</a>
-      <a href="#sicherheit">Sicherheit</a>
-      <a href="#abwesenheit">Abwesenheit</a>
-      <a href="#visitenkarte">Visitenkarte</a>
-    </nav>
+    <div class="tabs" role="tablist" aria-label="Abschnitte" id="profile-tabs">
+      <button type="button" role="tab" id="tab-kontakt" aria-selected="true" aria-controls="kontakt" class="tab-btn active" data-tab="kontakt">Kontakt</button>
+      <button type="button" role="tab" id="tab-benachrichtigungen" aria-selected="false" aria-controls="benachrichtigungen" class="tab-btn" data-tab="benachrichtigungen">Benachrichtigungen</button>
+      <button type="button" role="tab" id="tab-sicherheit" aria-selected="false" aria-controls="sicherheit" class="tab-btn" data-tab="sicherheit">Sicherheit</button>
+      <button type="button" role="tab" id="tab-abwesenheit" aria-selected="false" aria-controls="abwesenheit" class="tab-btn" data-tab="abwesenheit">Abwesenheit</button>
+      <button type="button" role="tab" id="tab-visitenkarte" aria-selected="false" aria-controls="visitenkarte" class="tab-btn" data-tab="visitenkarte">Visitenkarte</button>
+    </div>
 
-    <section class="card" id="kontakt" aria-labelledby="h-kontakt">
+    <section class="card" id="kontakt" role="tabpanel" aria-labelledby="tab-kontakt">
       <h2 id="h-kontakt">Kontakt</h2>
       <div class="field-row">
         <div class="field">
@@ -100,7 +100,7 @@
       </form>
     </section>
 
-    <section class="card" id="benachrichtigungen" aria-labelledby="h-benachrichtigungen">
+    <section class="card" id="benachrichtigungen" role="tabpanel" aria-labelledby="tab-benachrichtigungen" hidden>
       <h2 id="h-benachrichtigungen">Benachrichtigungen</h2>
       <p class="muted">Jedes Ereignis kann per E-Mail kommen und in der App — im Posteingang der Glocke oben rechts. Die Vorgaben setzt die Verwaltung; hier stellst du deine eigene Wahl ein.</p>
       <div id="notify-area" role="status" aria-busy="true">
@@ -109,7 +109,7 @@
       </div>
     </section>
 
-    <section class="card" id="sicherheit" aria-labelledby="h-sicherheit">
+    <section class="card" id="sicherheit" role="tabpanel" aria-labelledby="tab-sicherheit" hidden>
       <h2 id="h-sicherheit">Sicherheit</h2>
       <dl class="facts" id="security-facts">
         <div><dt>Letzte Anmeldung</dt><dd id="sec-last-login" aria-busy="true">…</dd></div>
@@ -123,7 +123,7 @@
       <p class="hint">Unbekannte Sitzung gefunden? Dort abmelden und sofort das Passwort ändern.</p>
     </section>
 
-    <section class="card" id="abwesenheit" aria-labelledby="h-abwesenheit">
+    <section class="card" id="abwesenheit" role="tabpanel" aria-labelledby="tab-abwesenheit" hidden>
       <h2 id="h-abwesenheit">Abwesenheit und Vertretung</h2>
       <p class="muted">Urlaub oder Krankheit eintragen: der Service Desk zeigt beim Zuweisen eines Tickets, dass du nicht da bist und wer dich vertritt.</p>
       <p class="callout callout-warn" id="absence-now" hidden></p>
@@ -151,7 +151,7 @@
       </form>
     </section>
 
-    <section class="card" id="visitenkarte" aria-labelledby="h-visitenkarte">
+    <section class="card" id="visitenkarte" role="tabpanel" aria-labelledby="tab-visitenkarte" hidden>
       <h2 id="h-visitenkarte">Meine Visitenkarte</h2>
       <p class="muted">QR-Code mit deinem Namen, Telefon, Mobil und E-Mail — scannen legt den Kontakt direkt an.</p>
       <div id="vcard-area" role="status" aria-busy="true">
@@ -164,6 +164,7 @@
   <div id="print-area"></div>
 
   <script src="/shared/account-menu.js"></script>
+  <script src="/shared/tablist.js"></script>
   <script src="/shared/row-menu.js"></script>
   <script src="/shared/dialog.js"></script>
   <script src="/shared/app-shell.js"></script>

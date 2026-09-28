@@ -3172,3 +3172,118 @@ button.row-link {
   .print-brand img[hidden] { display: none; }
   .print-brand .print-brand-customer { margin-left: auto; }
 }
+
+/* ============================================================================
+   WERKZEUG-MUSTER (Design-Runde 3, 2026-09-28)
+   ============================================================================
+   Einzelwerkzeug auf einer Karte (pass, lookup, labels, speak, convert, share,
+   profile — main.page-narrow): „Eingabe → Ergebnis" statt eines langen
+   Formulars mit dem Ergebnis irgendwo darunter.
+     <div class="tool-input">
+       <div class="field">…</div>                 Hauptfeld(er)
+       <button class="btn btn-primary">Erzeugen</button>   Primärknopf, gleiche Zeile
+     </div>
+     <section class="tool-result">
+       <div class="tool-result-head"><h2>Ergebnis</h2>
+         <div class="tool-result-actions">
+           <button class="icon-btn" title="Kopieren">…</button>
+           <button class="icon-btn" title="Herunterladen">…</button>
+       <div class="tool-result-body">…</div>       Karte selbst kommt aus .card
+     </section>
+     <details class="fold"><summary>Erweitert</summary>…</details>   seltene Optionen
+     <div class="tool-history">…</div>             Verlauf/Vorlagen ganz unten
+   Ein Werkzeug ohne Ergebnis (reines Formular) lässt .tool-result einfach weg. */
+.tool-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+}
+.tool-input > .field { flex: 1 1 12rem; min-width: 0; margin: 0; }
+.tool-input > .btn { flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .tool-input { flex-direction: column; align-items: stretch; }
+  .tool-input > .field { flex-basis: auto; }
+  .tool-input > .btn { width: 100%; }
+}
+
+.tool-result { margin: 0 0 var(--space-4); }
+.tool-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin: 0 0 var(--space-3);
+}
+.tool-result-head > :where(h2, h3) { margin: 0; }
+.tool-result-actions { display: flex; gap: var(--space-1); flex-wrap: wrap; }
+.tool-result-body {
+  font-size: var(--fs-lg);
+  line-height: var(--lh-snug);
+  overflow-wrap: anywhere;
+}
+
+/* Verlauf/Vorlagen ganz unten, nach den Optionen. */
+.tool-history { margin-top: var(--space-4); }
+.tool-history > :where(h2, h3) { font-size: var(--fs-sm); color: var(--muted); margin: 0 0 var(--space-2); }
+
+/* --- Range-Regler ------------------------------------------------------------
+   Eine gemeinsame Regel statt Browser-Blau je App (pass: Länge, labels:
+   Kalibrierung …). Lauffläche dünn und neutral, Griff in --accent-solid, immer
+   44px hohe Klickfläche fürs Handy trotz dünner Spur. */
+input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--border-strong);
+}
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--border-strong);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  border: 2px solid var(--card);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--card);
+  border-radius: 50%;
+  background: var(--accent-solid);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+input[type="range"]:focus-visible { outline: none; }
+input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="range"]:disabled { cursor: not-allowed; opacity: 0.5; }
+
+/* Regler mit Zahl daneben (Passwortlänge: 20). */
+.range-row { display: flex; align-items: center; gap: var(--space-3); }
+.range-row > input[type="range"] { flex: 1 1 auto; min-width: 0; }
+.range-row > output,
+.range-row > .range-value {
+  flex: 0 0 auto;
+  min-width: 2.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-semibold);
+}

@@ -233,11 +233,12 @@ function renderCreatePanel() {
       <div id="create-result"></div>
       ${
         isSend
-          ? `<div id="send-files-panel" class="hidden">
+          ? `<div id="send-files-panel" class="is-disabled">
               <label for="file-input" id="drop-zone" class="drop-zone">
                 <span>Datei(en) hierher ziehen oder <span class="text-link">zum Hochladen auswählen</span></span>
-                <input type="file" id="file-input" class="sr-only" multiple aria-label="Datei hierher ziehen oder zum Hochladen auswählen">
+                <input type="file" id="file-input" class="sr-only" multiple disabled aria-label="Datei hierher ziehen oder zum Hochladen auswählen">
               </label>
+              <p class="hint" id="send-files-hint">Wird aktiv, sobald die Freigabe unten erstellt ist.</p>
               <p id="upload-announce" class="sr-only" role="status" aria-live="polite"></p>
               <div id="upload-queue"></div>
             </div>`
@@ -426,8 +427,8 @@ function render() {
           : ""
       }
       <div class="list-toolbar">
-        ${tabsHtml()}
-        <input type="search" id="search-input" placeholder="Suchen…" aria-label="Freigaben durchsuchen" value="${escapeHtml(filters.q)}">
+        <div class="list-toolbar-filters">${tabsHtml()}</div>
+        <div class="list-toolbar-search"><input type="search" id="search-input" placeholder="Suchen…" aria-label="Freigaben durchsuchen" value="${escapeHtml(filters.q)}"></div>
       </div>
       <div id="share-list" class="loading-state" role="status" aria-busy="true">
         <div class="skeleton-line" style="width:40%"></div>
@@ -514,9 +515,12 @@ function wireCreateForm() {
       });
       if (created.kind === "send") {
         const panel = document.getElementById("send-files-panel");
-        panel.classList.remove("hidden");
+        panel.classList.remove("is-disabled");
         panel.dataset.shareId = created.id;
-        wireFileQueue(panel.querySelector("#file-input"), panel.querySelector("#drop-zone"), panel.querySelector("#upload-queue"), created.id, panel.querySelector("#upload-announce"));
+        const fileInput = panel.querySelector("#file-input");
+        fileInput.disabled = false;
+        document.getElementById("send-files-hint")?.remove();
+        wireFileQueue(fileInput, panel.querySelector("#drop-zone"), panel.querySelector("#upload-queue"), created.id, panel.querySelector("#upload-announce"));
       }
       loadShares();
     } catch (e) {

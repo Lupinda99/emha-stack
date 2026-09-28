@@ -2,6 +2,24 @@
    Seitenrahmen, Karte, Schaltflächen, Felder, Fehlertext und .muted kommen aus
    shared/tokens.css. Siehe https://auth.emha.app/shared/design.html */
 
+.tool-back-link { margin-bottom: var(--space-4); }
+
+/* --- Startseite: Werkzeug-Kacheln statt einspaltiger Liste (Design-Runde 3, 2026-09-28) -------- */
+.tool-group-title { margin: var(--space-6) 0 0; }
+.tool-group-title:first-of-type { margin-top: var(--space-5); }
+.tool-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--text);
+  text-decoration: none;
+}
+.tool-tile:hover { background: var(--accent-wash); border-color: var(--accent-solid); }
+.tool-tile:hover .tool-tile-title { color: var(--accent); }
+.tool-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tool-tile-title { font-weight: var(--fw-semibold); }
+.tool-tile-desc { font-size: var(--fs-sm); }
+
 /* Ablagefläche für Dateien. Der gestrichelte Rand ist hier Aussage und nicht
    Verzierung: er sagt "hier ist noch nichts, leg etwas hinein" — dieselbe
    Sprache wie .empty-state. */

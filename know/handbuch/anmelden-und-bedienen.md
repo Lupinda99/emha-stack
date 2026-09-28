@@ -49,9 +49,25 @@ Kopfleiste in einer Zeile, auf kleineren stehen die Apps in einer zweiten Zeile 
 jeder App gleich. Auf dem Handy klappt das Ganze in ein Menü hinter dem Symbol mit den drei
 Strichen.
 
-Die [Übersicht](app:dashboard) ist die Startseite: was gerade Aufmerksamkeit braucht (offene
-Alarme, verletzte Fristen, fällige Prüfungen), zuletzt geöffnete Kunden und alle Apps mit
-Suchfeld.
+Die [Übersicht](app:dashboard) ist die Startseite für den Arbeitstag, **Dein Arbeitsplatz**.
+Sie hat dieselbe Kopfleiste wie jede App (Kunde wählen, Glocke, Suche) und zeigt von oben nach
+unten:
+
+- **Kennzahlen**: Meine Tickets (deine Tickets mit drängender Frist oder SLA), SLA gefährdet
+  (gerissen und bald fällig), Offene Alarme, Runbooks fällig und Geräte offline. Ein Klick auf
+  eine Kachel öffnet genau diese Einträge in der Liste „Offene Probleme“. Kacheln für Apps, die
+  du nicht nutzen darfst, erscheinen nicht. Ist ein Kunde gewählt, zählen nur seine Einträge.
+- **Meine Tickets** und **Offene Probleme** nebeneinander (auf kleinen Bildschirmen
+  untereinander): je die fünf dringlichsten, darüber „Alle meine Tickets“ (Service Desk, nach dir
+  gefiltert) bzw. „Alle ansehen“. Die ganze Liste lässt sich nach Dringlichkeit und Art filtern.
+- **Zuletzt geöffnet**: die Kunden, die du zuletzt aufgerufen hast.
+- **Apps**: kleine Kacheln mit Name und kurzer Beschreibung. Mit dem Stern markierte Apps stehen
+  als **Favoriten** oben, darunter die übrigen. Die Reihenfolge bleibt immer gleich; über die
+  Bereiche (Kunden & Doku, Service & Prozesse, Infrastruktur, Werkzeuge) oder das Suchfeld
+  (Taste <kbd>/</kbd>) grenzt du ein.
+
+Antwortet eine Quelle nicht, steht darüber ein Hinweis mit „Erneut versuchen“; die übrigen
+Blöcke und alle Apps bleiben bedienbar.
 
 # Suche mit Strg+K
 

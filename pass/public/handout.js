@@ -56,7 +56,7 @@ function renderHandoutForm() {
         <div class="field"><label>Benutzername</label><input type="text" class="handout-input" data-i="${i}" data-key="benutzername" value="${escapeHtml(s.benutzername)}"></div>
       </div>
       <div class="field"><label>Passwort</label><input type="text" class="handout-input mono" data-i="${i}" data-key="passwort" value="${escapeHtml(s.passwort)}"></div>
-      <label class="switch-row"><input type="checkbox" class="handout-hinweis" data-i="${i}" ${s.hinweis ? "checked" : ""}> Hinweis „Bitte nach der ersten Anmeldung ändern“ anzeigen</label>
+      <label class="switch-line"><input type="checkbox" role="switch" class="handout-hinweis" data-i="${i}" ${s.hinweis ? "checked" : ""}> Hinweis „Bitte nach der ersten Anmeldung ändern“ anzeigen</label>
     </fieldset>`
     )
     .join("");

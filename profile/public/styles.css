@@ -6,9 +6,8 @@
 /* Abstand zwischen den Karten von „Mein Konto". */
 main > .card + .card { margin-top: var(--space-5); }
 
-/* Sprungleiste zu den Abschnitten: schlichte Textlinks, auf dem Handy umbrechend. */
-.konto-nav { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-4); font-size: var(--fs-sm); }
-.card[id] { scroll-margin-top: var(--space-6); }
+/* Abschnitte stehen seit Design-Runde 3 (2026-09-28) als Reiter (.tabs, shared/tablist.js) statt
+   als Sprungleiste mit unterstrichenen Ankerlinks — .tabs selbst kommt zentral. */
 
 /* Ein Wert, den man hier nicht ändern kann (kommt aus der Anmeldung). Er steht
    bewusst ohne Feldrahmen da: ein deaktiviertes Eingabefeld sähe aus, als wäre

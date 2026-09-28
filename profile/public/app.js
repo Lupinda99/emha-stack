@@ -293,3 +293,27 @@ load().then(loadColleagues);
 loadNotifications();
 loadSecurity();
 loadVcard();
+
+// Abschnitte als Reiter statt einer Sprungleiste mit Ankerlinks (Design-Runde 3, 2026-09-28):
+// Deep-Link über den Hash bleibt (`#sicherheit` öffnet direkt den Sicherheit-Reiter), aber es wird
+// nicht mehr gescrollt — nur noch der eine passende Abschnitt eingeblendet. Kein wholesale
+// Re-Render wie in anderen Apps (das Formular hier ist statisches Markup, nur mit Daten befüllt),
+// deshalb aktualisiert diese Funktion aria-selected/tabIndex selbst, statt sich auf einen frischen
+// render() zu verlassen (siehe Kommentar in shared/tablist.js).
+const PROFILE_TABS = ["kontakt", "benachrichtigungen", "sicherheit", "abwesenheit", "visitenkarte"];
+function activateProfileTab(id, { updateHash = false, focus = false } = {}) {
+  if (!PROFILE_TABS.includes(id)) id = PROFILE_TABS[0];
+  PROFILE_TABS.forEach((key) => {
+    const tab = $("tab-" + key);
+    const isActive = key === id;
+    tab.setAttribute("aria-selected", String(isActive));
+    tab.classList.toggle("active", isActive);
+    tab.tabIndex = isActive ? 0 : -1;
+    $(key).hidden = !isActive;
+  });
+  if (updateHash) history.replaceState(null, "", "#" + id);
+  if (focus) $("tab-" + id).focus();
+}
+wireTablist($("profile-tabs"), (tab) => activateProfileTab(tab.dataset.tab, { updateHash: true, focus: true }));
+window.addEventListener("hashchange", () => activateProfileTab(location.hash.slice(1)));
+activateProfileTab(location.hash.slice(1));

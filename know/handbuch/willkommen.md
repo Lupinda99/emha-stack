@@ -32,7 +32,7 @@ Oben links steht die Suche. Sie findet Wörter in allen Kapiteln, auch ohne Umla
 
 | App | Wofür | Öffnen |
 |---|---|---|
-| Übersicht | Startseite: was gerade Aufmerksamkeit braucht, zuletzt geöffnete Kunden, alle Apps | [Übersicht](app:dashboard) |
+| Übersicht | Startseite „Dein Arbeitsplatz“: Kennzahlen, meine Tickets, offene Probleme, zuletzt geöffnete Kunden, alle Apps | [Übersicht](app:dashboard) |
 | Kunden | Der zentrale Kundenstamm: Stammdaten, Ansprechpartner, Logo, Cockpit | [Kunden](app:customers) |
 | Service Desk | Tickets, Zeiterfassung, Verträge, Leistungsnachweis | [Service Desk](app:tickets) |
 | Dokumentation | IT-Dokumentation je Kunde: Netze, Geräte, Zugänge, Lizenzen, Schränke | [Dokumentation](app:doku) |

@@ -5,6 +5,9 @@ const addRowBtn = document.getElementById("add-row-btn");
 const generateBtn = document.getElementById("generate-btn");
 const csvFile = document.getElementById("csv-file");
 const csvImportWrap = document.getElementById("csv-import-wrap");
+// Der Dateiauswahl-Knopf steht seit Design-Runde 3 im Mehr-Menü (Kopfzeile) statt in der
+// Werkzeugleiste — er löst weiterhin nur das versteckte <input type="file"> aus.
+document.getElementById("csv-import-btn").addEventListener("click", () => csvFile.click());
 const formStatus = document.getElementById("form-status");
 const typeSelect = document.getElementById("type-select");
 const codetypeWrap = document.getElementById("codetype-wrap");
@@ -356,6 +359,17 @@ function updateCodetypeUi() {
 
 codetypeSelect.addEventListener("change", updateCodetypeUi);
 
+// Spaltenüberschriften statt Platzhaltertext als einzige Beschriftung (Design-Runde 3,
+// 2026-09-28): eine Kopfzeile über der Liste statt einer Wiederholung je Zeile — TYPE_FIELDS ist
+// dieselbe Quelle, die auch die CSV-Zuordnung und den Serien-Generator speist, bleibt also in
+// Reihenfolge und Wortlaut zwangsläufig gleich. Auf dem Handy ausgeblendet (@media in styles.css):
+// dort steht ohnehin nur ein Feld je Zeile im Bild.
+function renderRowsHeader() {
+  const rowsHeader = document.getElementById("rows-header");
+  const fields = TYPE_FIELDS[labelType] || [];
+  rowsHeader.innerHTML = fields.map((f) => `<span>${escapeHtml(f.label)}</span>`).join("");
+}
+
 function onTypeChanged() {
   const isPatch = labelType === "patch";
   rowsWrap.classList.toggle("hidden", isPatch);
@@ -364,6 +378,7 @@ function onTypeChanged() {
   seriesPanel.classList.add("hidden");
   csvMapping.classList.add("hidden");
   csvParsed = null;
+  renderRowsHeader();
   if (!isPatch) {
     rowsEl.innerHTML = "";
     addRow();
@@ -716,7 +731,16 @@ function updateOutputformatUi(f) {
   const zplOption = outputformatSelect.querySelector('option[value="zpl"]');
   zplOption.disabled = f.kind !== "single";
   if (outputformatSelect.value === "zpl" && f.kind !== "single") outputformatSelect.value = "pdf";
+  updateGenerateBtnLabel();
 }
+
+// Primärknopf klar statt eines allgemeinen „Erzeugen" (Design-Runde 3, 2026-09-28) — nennt genau
+// das Dateiformat, das ein Klick tatsächlich herunterlädt.
+function updateGenerateBtnLabel() {
+  const outputFormat = labelType === "patch" || outputformatWrap.classList.contains("hidden") ? "pdf" : outputformatSelect.value;
+  generateBtn.textContent = outputFormat === "png" ? "Als PNG erzeugen" : outputFormat === "zpl" ? "Als ZPL erzeugen" : "Als PDF erzeugen";
+}
+outputformatSelect.addEventListener("change", updateGenerateBtnLabel);
 
 function updateCalibrationLink() {
   const f = currentFormat();
@@ -1421,6 +1445,7 @@ if (printLogFold) {
 }
 
 renderTypeSelect();
+renderRowsHeader();
 addRow();
 addRow();
 renumberRows();

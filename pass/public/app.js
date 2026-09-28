@@ -172,28 +172,30 @@ function presetsPanelHtml() {
   const byCategory = {};
   for (const p of all) (byCategory[p.category || "Eigene"] = byCategory[p.category || "Eigene"] || []).push(p);
   return `
-    <details class="card-section" id="presets-details">
+    <details class="fold" id="presets-details">
       <summary>Richtlinien-Presets</summary>
-      <p class="muted">Setzt Modus und Optionen passend zur gewählten Richtlinie — die Begründung steht jeweils dabei.</p>
-      ${Object.entries(byCategory)
-        .map(
-          ([cat, presets]) => `
-        <div class="preset-group">
-          <div class="preset-group-label">${escapeHtml(cat)}</div>
-          <div class="preset-chips">
-            ${presets.map((p) => `<button type="button" class="chip preset-chip" aria-pressed="${activePresetId === p.id}" data-preset="${p.id}" title="${escapeHtml(p.why)}">${escapeHtml(p.name)}</button>`).join("")}
-          </div>
-        </div>`
-        )
-        .join("")}
-      ${activePresetId ? `<p class="preset-why muted">${escapeHtml(activePresetWhy)}</p>` : ""}
-      <div class="preset-actions">
-        <button type="button" class="btn btn-ghost" id="save-preset-btn">Aktuelle Einstellungen als Preset speichern</button>
-        <button type="button" class="btn btn-ghost" id="export-presets-btn">Eigene Presets exportieren</button>
-        <label class="btn btn-ghost file-btn">Eigene Presets importieren<input type="file" id="import-presets-input" accept="application/json" hidden></label>
+      <div class="fold-body">
+        <p class="muted">Setzt Modus und Optionen passend zur gewählten Richtlinie — die Begründung steht jeweils dabei.</p>
+        ${Object.entries(byCategory)
+          .map(
+            ([cat, presets]) => `
+          <div class="preset-group">
+            <div class="preset-group-label">${escapeHtml(cat)}</div>
+            <div class="preset-chips">
+              ${presets.map((p) => `<button type="button" class="chip preset-chip" aria-pressed="${activePresetId === p.id}" data-preset="${p.id}" title="${escapeHtml(p.why)}">${escapeHtml(p.name)}</button>`).join("")}
+            </div>
+          </div>`
+          )
+          .join("")}
+        ${activePresetId ? `<p class="preset-why muted">${escapeHtml(activePresetWhy)}</p>` : ""}
+        <div class="preset-actions">
+          <button type="button" class="btn btn-ghost" id="save-preset-btn">Aktuelle Einstellungen als Preset speichern</button>
+          <button type="button" class="btn btn-ghost" id="export-presets-btn">Eigene Presets exportieren</button>
+          <label class="btn btn-ghost file-btn">Eigene Presets importieren<input type="file" id="import-presets-input" accept="application/json" hidden></label>
+        </div>
+        <p class="hint" id="preset-status"></p>
+        ${custom.length ? `<ul class="custom-preset-list">${custom.map((p) => `<li>${escapeHtml(p.name)} <button type="button" class="btn-icon" data-remove-preset="${p.id}" title="Löschen">${TRASH_ICON}</button></li>`).join("")}</ul>` : ""}
       </div>
-      <p class="hint" id="preset-status"></p>
-      ${custom.length ? `<ul class="custom-preset-list">${custom.map((p) => `<li>${escapeHtml(p.name)} <button type="button" class="btn-icon" data-remove-preset="${p.id}" title="Löschen">${TRASH_ICON}</button></li>`).join("")}</ul>` : ""}
     </details>`;
 }
 
@@ -284,6 +286,7 @@ function wirePresetsPanel() {
   });
 }
 let presetsWasOpen = false;
+let optionsWasOpen = false;
 
 // --- Verlauf (lib/history.js) ---
 let historyWasOpen = false;
@@ -291,27 +294,29 @@ function historyPanelHtml() {
   const enabled = PassHistory.isEnabled();
   const list = enabled ? PassHistory.loadList() : [];
   return `
-    <details class="card-section" id="history-details">
+    <details class="fold" id="history-details">
       <summary>Verlauf</summary>
-      <label class="switch-row"><input type="checkbox" id="history-toggle" ${enabled ? "checked" : ""}> Verlauf auf diesem Gerät speichern (lokal verschlüsselt, max. ${PassHistory.MAX_ENTRIES} Einträge)</label>
-      ${
-        enabled
-          ? list.length
-            ? `<ul class="history-list">${list
-                .map(
-                  (e) => `
-              <li class="history-row" data-id="${e.id}">
-                <span class="history-meta muted">${new Date(e.ts).toLocaleString("de-DE")} · ${MODE_LABELS[e.mode] || e.mode} · ~${Math.round(e.entropyBits)} Bit</span>
-                <span class="history-value mono" data-revealed="false">••••••••</span>
-                <button type="button" class="btn-icon history-reveal" data-id="${e.id}" title="Anzeigen">${EYE_ICON}</button>
-                <button type="button" class="btn-icon history-copy" data-id="${e.id}" title="Kopieren">${COPY_ICON}</button>
-                <button type="button" class="btn-icon history-remove" data-id="${e.id}" title="Löschen">${TRASH_ICON}</button>
-              </li>`
-                )
-                .join("")}</ul><button type="button" class="btn btn-ghost" id="history-clear-btn">Verlauf löschen</button>`
-            : `<p class="empty-state">Noch keine Einträge.</p>`
-          : `<p class="hint">Aus — es wird nichts gespeichert.</p>`
-      }
+      <div class="fold-body">
+        <label class="switch-line"><input type="checkbox" role="switch" id="history-toggle" ${enabled ? "checked" : ""}> Verlauf auf diesem Gerät speichern (lokal verschlüsselt, max. ${PassHistory.MAX_ENTRIES} Einträge)</label>
+        ${
+          enabled
+            ? list.length
+              ? `<ul class="history-list">${list
+                  .map(
+                    (e) => `
+                <li class="history-row" data-id="${e.id}">
+                  <span class="history-meta muted">${new Date(e.ts).toLocaleString("de-DE")} · ${MODE_LABELS[e.mode] || e.mode} · ~${Math.round(e.entropyBits)} Bit</span>
+                  <span class="history-value mono" data-revealed="false">••••••••</span>
+                  <button type="button" class="btn-icon history-reveal" data-id="${e.id}" title="Anzeigen">${EYE_ICON}</button>
+                  <button type="button" class="btn-icon history-copy" data-id="${e.id}" title="Kopieren">${COPY_ICON}</button>
+                  <button type="button" class="btn-icon history-remove" data-id="${e.id}" title="Löschen">${TRASH_ICON}</button>
+                </li>`
+                  )
+                  .join("")}</ul><button type="button" class="btn btn-ghost" id="history-clear-btn">Verlauf löschen</button>`
+              : `<p class="empty-state">Noch keine Einträge.</p>`
+            : `<p class="hint">Aus — es wird nichts gespeichert.</p>`
+        }
+      </div>
     </details>`;
 }
 function wireHistoryPanel() {
@@ -497,45 +502,56 @@ function renderGenerator() {
     <div class="card">
       <h2>Passwort-Generator</h2>
       <p class="muted">Erzeugt Passwörter, Passphrasen und Benutzernamen-Vorschläge direkt im Browser — nichts wird an den Server gesendet.</p>
-      ${presetsPanelHtml()}
-      ${historyPanelHtml()}
       <div class="tabs is-pills" role="tablist" aria-label="Generator-Art">
         ${Object.entries(MODE_LABELS)
           .map(([id, label]) => `<button type="button" role="tab" id="mode-tab-${id}" aria-selected="${mode === id}" aria-controls="pass-panel" class="tab-btn ${mode === id ? "active" : ""}" data-mode="${id}">${label}</button>`)
           .join("")}
       </div>
-      <div role="tabpanel" id="pass-panel" aria-labelledby="mode-tab-${mode}">${optionsHtml()}</div>
 
-      ${mode !== "username" ? `<label for="opt-count">Anzahl <span class="muted" id="count-val">${batchCount}</span></label><input id="opt-count" type="range" min="1" max="50" step="1" value="${batchCount}">` : ""}
-
-      <div id="pass-output">
-        ${
-          mode !== "username"
-            ? `
-        <div id="pass-single">
-          <div class="pass-value" id="pass-value">—</div>
-          <div class="pass-strength-bar" id="pass-strength-bar" aria-hidden="true"></div>
-          <div class="pass-meta muted" id="pass-entropy"></div>
-          <div class="pass-actions">
-            <button type="button" class="btn btn-primary" id="copy-btn">Kopieren</button>
-            <button type="button" class="btn btn-ghost" id="regen-btn">Neu erzeugen</button>
-            <button type="button" class="btn-icon" id="qr-btn" title="Als QR-Code anzeigen">${QR_ICON}</button>
+      <section class="tool-result">
+        <div id="pass-output">
+          ${
+            mode !== "username"
+              ? `
+          <div id="pass-single">
+            <div class="pass-value" id="pass-value">—</div>
+            <div class="pass-strength-bar" id="pass-strength-bar" aria-hidden="true"></div>
+            <div class="pass-meta muted" id="pass-entropy"></div>
+            <div class="pass-actions tool-result-actions">
+              <button type="button" class="btn btn-primary" id="copy-btn">Kopieren</button>
+              <button type="button" class="btn btn-ghost" id="regen-btn">Neu erzeugen</button>
+              <button type="button" class="btn-icon" id="qr-btn" title="Als QR-Code anzeigen">${QR_ICON}</button>
+            </div>
+            <p class="hint">Kürzel: Leertaste = neu erzeugen, Eingabetaste = kopieren (wenn kein Eingabefeld fokussiert ist).</p>
           </div>
-          <p class="hint">Kürzel: Leertaste = neu erzeugen, Eingabetaste = kopieren (wenn kein Eingabefeld fokussiert ist).</p>
+          <div id="pass-batch" class="hidden"></div>
+          <div class="pass-actions batch-actions tool-result-actions hidden" id="batch-actions">
+            <button type="button" class="btn btn-primary" id="copy-all-btn">Alle kopieren</button>
+            <button type="button" class="btn btn-ghost" id="regen-all-btn">Alle neu erzeugen</button>
+          </div>`
+              : ""
+          }
         </div>
-        <div id="pass-batch" class="hidden"></div>
-        <div class="pass-actions batch-actions hidden" id="batch-actions">
-          <button type="button" class="btn btn-primary" id="copy-all-btn">Alle kopieren</button>
-          <button type="button" class="btn btn-ghost" id="regen-all-btn">Alle neu erzeugen</button>
-        </div>`
-            : ""
-        }
-      </div>
-      <label class="switch-row"><input type="checkbox" id="clipboard-autoclear-toggle" ${clipboardAutoClearEnabled() ? "checked" : ""}> Zwischenablage nach 30 Sekunden automatisch leeren</label>
+      </section>
+
+      <details class="fold" id="options-details">
+        <summary>Erweitert</summary>
+        <div class="fold-body" role="tabpanel" id="pass-panel" aria-labelledby="mode-tab-${mode}">
+          ${optionsHtml()}
+          ${mode !== "username" ? `<label for="opt-count">Anzahl <span class="muted" id="count-val">${batchCount}</span></label><input id="opt-count" type="range" min="1" max="50" step="1" value="${batchCount}">` : ""}
+          <label class="switch-line"><input type="checkbox" role="switch" id="clipboard-autoclear-toggle" ${clipboardAutoClearEnabled() ? "checked" : ""}> Zwischenablage nach 30 Sekunden automatisch leeren</label>
+        </div>
+      </details>
+
+      ${presetsPanelHtml()}
+      ${historyPanelHtml()}
     </div>`;
 
   wirePresetsPanel();
   wireHistoryPanel();
+  const optionsDetails = document.getElementById("options-details");
+  optionsDetails.open = optionsWasOpen;
+  optionsDetails.addEventListener("toggle", () => (optionsWasOpen = optionsDetails.open));
 
   wireTablist(panel.querySelector('[role="tablist"]'), (tab) => {
     mode = tab.dataset.mode;

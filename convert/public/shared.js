@@ -63,7 +63,7 @@ function resetPanelWithError(panel, renderFn, err) {
 }
 
 function toolBackLink() {
-  return `<a href="#/" class="btn btn-ghost btn-sm" style="margin-bottom:var(--space-4);">← Zur Übersicht</a>`;
+  return `<a href="#/" class="btn btn-ghost btn-sm tool-back-link">← Zur Übersicht</a>`;
 }
 
 // Seitenkopf für jede Werkzeugansicht (Bauregel 5, Re-Audit R4 Paket convert-1): H1 (+ Einleitung)

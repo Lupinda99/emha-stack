@@ -12,12 +12,6 @@
 #pass-panel select,
 #pass-panel input[type="range"],
 #pass-panel input[type="text"] { width: 100%; }
-#pass-panel input[type="range"] {
-  padding: 0;
-  border: 0;
-  background: none;
-  accent-color: var(--accent-solid);
-}
 
 .checkbox-row { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
 .checkbox-row label {
@@ -36,7 +30,7 @@ label[for="opt-count"] {
   font-weight: var(--fw-semibold);
   margin: var(--space-4) 0 5px;
 }
-#opt-count { width: 100%; padding: 0; border: 0; background: none; }
+#opt-count { width: 100%; }
 
 /* --- Ergebnis ------------------------------------------------------------
    Das Passwort selbst ist das eine Element auf dieser Seite, das laut sein
@@ -95,31 +89,8 @@ label[for="opt-count"] {
 .batch-value { word-break: break-all; }
 .batch-actions .btn { flex: 1; }
 
-/* --- Aufklappbare Abschnitte (Presets, Verlauf) --------------------------- */
-.card-section {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--space-3) var(--space-4);
-  margin: var(--space-4) 0;
-  background: var(--bg);
-}
-.card-section > summary {
-  cursor: pointer;
-  font-weight: var(--fw-semibold);
-  font-size: var(--fs-sm);
-  list-style: none;
-}
-.card-section > summary::-webkit-details-marker { display: none; }
-.card-section > summary::before {
-  content: "▸";
-  display: inline-block;
-  margin-right: var(--space-2);
-  transition: transform var(--dur-1) var(--ease-out);
-  color: var(--muted);
-}
-.card-section[open] > summary::before { transform: rotate(90deg); }
-.card-section > summary + * { margin-top: var(--space-3); }
-
+/* Presets/Verlauf/Erweitert nutzen das zentrale .fold (shared/tokens.css) statt einer eigenen
+   Aufklapp-Regel — Design-Runde 3, 2026-09-28. */
 .preset-group { margin-top: var(--space-3); }
 .preset-group:first-of-type { margin-top: 0; }
 .preset-group-label { font-size: var(--fs-xs); color: var(--muted); margin-bottom: var(--space-1); }
@@ -129,16 +100,6 @@ label[for="opt-count"] {
 .file-btn { cursor: pointer; }
 .custom-preset-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .custom-preset-list li { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-sm); }
-
-.switch-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-normal);
-  margin-top: var(--space-4);
-  cursor: pointer;
-}
 
 .history-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .history-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; font-size: var(--fs-sm); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
@@ -166,6 +127,7 @@ label[for="opt-count"] {
   background: var(--bg);
 }
 #secret-text { resize: vertical; }
+#secret-link-value { width: 100%; }
 
 /* --- Übergabe-Zettel --------------------------------------------------------
    Auf dem Bildschirm eine Vorschau in der normalen Kartenoptik; im Druck (siehe

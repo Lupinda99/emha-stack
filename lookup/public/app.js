@@ -51,6 +51,21 @@ let checkCustomer = null; // { id, name }
 let centralCustomers = null; // Liste aus GET /api/customers, einmal geladen
 const initialCustomerId = new URLSearchParams(location.search).get("customer");
 if (initialCustomerId) checkCustomer = { id: initialCustomerId, name: "" };
+else if (window.stackShell && window.stackShell.customer) checkCustomer = window.stackShell.customer;
+
+// Das Feld „Kunde“ übernimmt den in der Kopfzeile gewählten Kunden, statt ihn ein zweites Mal
+// abzufragen (Design-Runde 3, 2026-09-28): die Shell meldet jeden Kundenwechsel (auch die erste
+// Wiederherstellung aus Cache/Adresse) über dieses Ereignis. Wer die Prüfung ohne Kunde speichern
+// will, überschreibt das Feld weiterhin frei per Hand (`change`-Listener in wireCustomerContext).
+document.addEventListener("stack:customer", (ev) => {
+  const c = ev.detail;
+  checkCustomer = c && c.id ? { id: String(c.id), name: c.name || "" } : null;
+  const input = document.getElementById("ctx-customer");
+  if (!input) return;
+  input.value = checkCustomer ? checkCustomer.name : "";
+  const state = document.getElementById("ctx-customer-state");
+  if (state) state.textContent = checkCustomer ? `✓ Prüfungen werden „${checkCustomer.name}“ zugeordnet.` : "";
+});
 
 async function loadCentralCustomers() {
   if (centralCustomers) return centralCustomers;
@@ -274,62 +289,64 @@ function render() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
-      ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       ${CONTEXT_MODES.includes(mode) ? customerContextHtml() : ""}
-      <form id="lookup-form">
-        <label for="lf-host">${mode === "mac" ? "MAC-Adresse" : mode === "subnet" ? "IP-Adresse / Prefix (CIDR)" : "Host / Domain / IP"}</label>
-        <input id="lf-host" name="host" type="text" required placeholder="${
-          mode === "mac" ? "z.B. AA:BB:CC:DD:EE:FF" : mode === "subnet" ? "z.B. 192.168.1.10/24" : "z.B. example.com"
-        }" value="${mode === "mac" || mode === "subnet" ? "" : escapeHtml(lastHost)}" autofocus>
-        ${
-          recent.length > 0 && mode !== "mac" && mode !== "subnet"
-            ? `<div class="recent-chips">${recent
-                .map((h) => `<button type="button" class="chip" data-host="${escapeHtml(h)}">${escapeHtml(h)}</button>`)
-                .join("")}</div>`
-            : ""
-        }
+      <form id="lookup-form" class="tool-input">
+        <div class="field">
+          <label for="lf-host">${mode === "mac" ? "MAC-Adresse" : mode === "subnet" ? "IP-Adresse / Prefix (CIDR)" : "Host / Domain / IP"}</label>
+          <input id="lf-host" name="host" type="text" required placeholder="${
+            mode === "mac" ? "z.B. AA:BB:CC:DD:EE:FF" : mode === "subnet" ? "z.B. 192.168.1.10/24" : "z.B. example.com"
+          }" value="${mode === "mac" || mode === "subnet" ? "" : escapeHtml(lastHost)}" autofocus>
+        </div>
         ${
           mode === "dns"
-            ? `<label for="lf-type">Record-Typ</label>
+            ? `<div class="field"><label for="lf-type">Record-Typ</label>
                <select id="lf-type" name="type">
                  ${Object.keys(DNS_TYPE_LABELS)
                    .map((t) => `<option value="${t}">${DNS_TYPE_LABELS[t]}</option>`)
                    .join("")}
-               </select>`
+               </select></div>`
             : ""
         }
         ${
           mode === "dnsprop"
-            ? `<label for="lf-type">Record-Typ</label>
+            ? `<div class="field"><label for="lf-type">Record-Typ</label>
                <select id="lf-type" name="type">
                  ${Object.keys(PROPAGATION_TYPE_LABELS)
                    .map((t) => `<option value="${t}">${PROPAGATION_TYPE_LABELS[t]}</option>`)
                    .join("")}
-               </select>`
+               </select></div>`
             : ""
         }
         ${
           mode === "port"
-            ? `<label for="lf-port">Port</label>
-               <input id="lf-port" name="port" type="number" min="1" max="65535" value="443" required>`
+            ? `<div class="field"><label for="lf-port">Port</label>
+               <input id="lf-port" name="port" type="number" min="1" max="65535" value="443" required></div>`
             : ""
         }
         ${
           mode === "ssl" || mode === "tlsdeep"
-            ? `<label for="lf-port">Port <span class="muted">(optional, Standard 443)</span></label>
-               <input id="lf-port" name="port" type="number" min="1" max="65535" placeholder="443">`
+            ? `<div class="field"><label for="lf-port">Port <span class="muted">(optional, Standard 443)</span></label>
+               <input id="lf-port" name="port" type="number" min="1" max="65535" placeholder="443"></div>`
             : ""
         }
         ${
           mode === "emailsec"
-            ? `<label for="lf-selector">DKIM-Selector <span class="muted">(optional, falls bekannt — sonst werden gängige Selectoren automatisch versucht)</span></label>
-               <input id="lf-selector" name="selector" type="text" placeholder="z.B. selector1">`
+            ? `<div class="field"><label for="lf-selector">DKIM-Selector <span class="muted">(optional, falls bekannt — sonst werden gängige Selectoren automatisch versucht)</span></label>
+               <input id="lf-selector" name="selector" type="text" placeholder="z.B. selector1"></div>`
             : ""
         }
         <button type="submit" class="btn btn-primary" id="lf-submit">Prüfen</button>
       </form>
-      <div id="lookup-result"></div>
+      ${
+        recent.length > 0 && mode !== "mac" && mode !== "subnet"
+          ? `<div class="recent-chips">${recent
+              .map((h) => `<button type="button" class="chip" data-host="${escapeHtml(h)}">${escapeHtml(h)}</button>`)
+              .join("")}</div>`
+          : ""
+      }
+      ${tabsHtml()}
+      <section class="tool-result"><div id="lookup-result"></div></section>
       </div>
     </div>
   `;
@@ -580,21 +597,20 @@ async function renderWatchlistTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
-      ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       ${monitoringHintHtml("Diese Watchlist prüft nur auf Zuruf.")}
-      <form id="watchlist-add-form" class="responsive-row" style="display:flex; gap:0.6rem; flex-wrap:wrap;">
-        <label for="wl-host" class="sr-only">Host</label>
-        <input id="wl-host" type="text" placeholder="z.B. example.com" required style="flex:2; min-width:160px">
-        <label for="wl-customer" class="sr-only">Kunde</label>
-        <input id="wl-customer" type="text" placeholder="Kunde (optional)" list="wl-customer-options" autocomplete="off" style="flex:1; min-width:140px">
-        <datalist id="wl-customer-options"></datalist>
-        <label for="wl-type" class="sr-only">Typ</label>
-        <select id="wl-type" style="flex:0 0 auto">
-          ${Object.keys(WATCHLIST_TYPE_LABELS)
-            .map((t) => `<option value="${t}">${WATCHLIST_TYPE_LABELS[t]}</option>`)
-            .join("")}
-        </select>
+      <form id="watchlist-add-form" class="tool-input">
+        <div class="field"><label for="wl-host" class="sr-only">Host</label>
+          <input id="wl-host" type="text" placeholder="z.B. example.com" required></div>
+        <div class="field"><label for="wl-customer" class="sr-only">Kunde</label>
+          <input id="wl-customer" type="text" placeholder="Kunde (optional)" list="wl-customer-options" autocomplete="off">
+          <datalist id="wl-customer-options"></datalist></div>
+        <div class="field"><label for="wl-type" class="sr-only">Typ</label>
+          <select id="wl-type">
+            ${Object.keys(WATCHLIST_TYPE_LABELS)
+              .map((t) => `<option value="${t}">${WATCHLIST_TYPE_LABELS[t]}</option>`)
+              .join("")}
+          </select></div>
         <button type="submit" class="btn btn-primary" data-perm="lookup.watchlist">Hinzufügen</button>
       </form>
       <p id="wl-status" class="muted" role="status"></p>
@@ -604,7 +620,8 @@ async function renderWatchlistTab() {
         <label class="check"><input type="checkbox" id="wl-show-inactive"${watchlistShowInactive ? " checked" : ""}> Inaktive Kunden zeigen</label>
       </div>
       <div id="wl-transfer-offer"></div>
-      <div id="wl-table"></div>
+      <section class="tool-result"><div id="wl-table"></div></section>
+      ${tabsHtml()}
       </div>
     </div>
   `;
@@ -998,24 +1015,35 @@ async function renderBatchTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
-      ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       ${customerContextHtml()}
-      <form id="batch-form">
-        <label for="batch-domains">Domains <span class="muted">(eine pro Zeile oder durch Komma getrennt, max. ${BATCH_MAX_DOMAINS})</span></label>
-        <textarea id="batch-domains" rows="6" placeholder="example.com&#10;example.org&#10;example.net" style="width:100%; font-family:var(--font-mono); font-size:var(--fs-sm);"></textarea>
-        <div class="batch-checks">
-          <label class="batch-check-label"><input type="checkbox" id="batch-check-ssl" checked> SSL-Zertifikat</label>
-          <label class="batch-check-label"><input type="checkbox" id="batch-check-email" checked> E-Mail (SPF/DMARC)</label>
-          <label class="batch-check-label"><input type="checkbox" id="batch-check-http" checked> HTTP-Sicherheit</label>
-          <label class="batch-check-label"><input type="checkbox" id="batch-check-blacklist" checked> Blacklist</label>
+      <form id="batch-form" class="tool-input">
+        <div class="field">
+          <label for="batch-domains">Domains <span class="muted">(eine pro Zeile oder durch Komma getrennt, max. ${BATCH_MAX_DOMAINS})</span></label>
+          <textarea id="batch-domains" rows="6" placeholder="example.com&#10;example.org&#10;example.net" class="mono"></textarea>
         </div>
         <button type="submit" class="btn btn-primary" id="batch-start-btn">Batch starten</button>
-        <button type="button" class="btn btn-ghost hidden" id="batch-export-btn">Als CSV herunterladen</button>
-        <button type="button" class="btn btn-ghost hidden" id="batch-transfer-btn">Alle nach ${STATUS_NAME} übernehmen</button>
       </form>
+      <details class="fold">
+        <summary>Erweitert</summary>
+        <div class="fold-body">
+          <div class="batch-checks">
+            <label class="batch-check-label"><input type="checkbox" id="batch-check-ssl" checked> SSL-Zertifikat</label>
+            <label class="batch-check-label"><input type="checkbox" id="batch-check-email" checked> E-Mail (SPF/DMARC)</label>
+            <label class="batch-check-label"><input type="checkbox" id="batch-check-http" checked> HTTP-Sicherheit</label>
+            <label class="batch-check-label"><input type="checkbox" id="batch-check-blacklist" checked> Blacklist</label>
+          </div>
+        </div>
+      </details>
       <p id="batch-progress" class="muted" role="status" style="margin-top:var(--space-3)"></p>
-      <div id="batch-table"></div>
+      <section class="tool-result">
+        <div class="tool-result-actions">
+          <button type="button" class="btn btn-ghost hidden" id="batch-export-btn">Als CSV herunterladen</button>
+          <button type="button" class="btn btn-ghost hidden" id="batch-transfer-btn">Alle nach ${STATUS_NAME} übernehmen</button>
+        </div>
+        <div id="batch-table"></div>
+      </section>
+      ${tabsHtml()}
       </div>
     </div>
   `;
@@ -1165,7 +1193,6 @@ async function renderHistoryTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
     <div class="card">
-      ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <div class="history-toolbar">
         <p class="muted">Sicherheitsrelevante Prüfungen werden automatisch gesammelt und 180 Tage aufbewahrt. Zwei Einträge auswählen, um Änderungen zu vergleichen.</p>
@@ -1187,6 +1214,7 @@ async function renderHistoryTab() {
       <div id="history-list"><p class="muted">Lädt...</p></div>
       <div class="toolbar history-pager" id="history-pager"></div>
       <div id="history-compare-result"></div>
+      ${tabsHtml()}
       </div>
     </div>
   `;
