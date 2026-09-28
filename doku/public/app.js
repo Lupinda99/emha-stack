@@ -4575,7 +4575,7 @@ async function renderRacksSection(container, customerId) {
     <div id="locations-list">
       ${
         locations.length === 0 && unassigned.length === 0
-          ? `<div class="empty-state"><h2>Noch keine Schränke</h2><p>Ein Schrank hält fest, welche Geräte wo im Rack stehen.</p><button type="button" class="btn btn-primary" id="rack-new-empty">Schrank anlegen</button></div>`
+          ? `<div class="empty-state"><h2>Noch keine Schränke</h2><p>Ein Schrank hält fest, welche Geräte wo im Rack stehen.</p>${meState.canWrite ? `<button type="button" class="btn btn-primary" id="rack-new-empty">Schrank anlegen</button>` : ""}</div>`
           : locations
               .map(
                 (l) => `
