@@ -1172,25 +1172,23 @@
       .filter((r) => r.url);
   }
 
-  // Derselbe Kunde kommt aus zwei Quellen (Kundenstamm mit Nummer, Dokumentation ohne) —
-  // einmal zeigen, und zwar den Treffer mit Kundenkennung bzw. Nummer.
+  // Derselbe Kunde kommt aus zwei Quellen: Kundenstamm (mit Kennung und Nummer) und
+  // Dokumentation (nur Name, ohne Kennung). Zusammengelegt wird deshalb NUR ein Treffer ohne
+  // Kennung mit einem namensgleichen Treffer mit Kennung; zwei Kunden mit gleichem Namen, aber
+  // verschiedener Kennung bleiben beide stehen (Review Runde 3). Gleiche Kennung doppelt: einmal.
+  function customerKey(r) {
+    return r.customer && r.customer.id ? "id:" + r.customer.id : "";
+  }
   function dedupeCustomers(results) {
-    const seen = new Map();
-    const out = [];
-    results.forEach((r) => {
-      const key = String(r.label || "").trim().toLowerCase();
-      if (!key) return;
-      const rank = (r.customer ? 2 : 0) + (r.sub ? 1 : 0);
-      const prev = seen.get(key);
-      if (!prev) {
-        seen.set(key, { rank: rank, index: out.length });
-        out.push(r);
-      } else if (rank > prev.rank) {
-        out[prev.index] = r;
-        prev.rank = rank;
-      }
+    const name = (r) => String(r.label || "").trim().toLowerCase();
+    const namesWithId = new Set(results.filter(customerKey).map(name));
+    const seen = new Set();
+    return results.filter((r) => {
+      const key = customerKey(r) || (namesWithId.has(name(r)) ? null : "name:" + name(r) + "|" + String(r.sub || ""));
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
     });
-    return out;
   }
 
   function renderEmptyState() {

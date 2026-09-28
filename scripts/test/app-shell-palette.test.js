@@ -56,3 +56,22 @@ test("Kürzel n: der sichtbare Anlegen-Knopf mit data-shortcut=\"new\" wird gew�
   assert.equal(primaryAction().label, "Ticket anlegen");
 });
 
+test("dedupeCustomers: gleiche Kennung einmal, namensgleicher Treffer ohne Kennung fällt weg", () => {
+  const { dedupeCustomers } = load(["customerKey", "dedupeCustomers"]);
+  const out = dedupeCustomers([
+    { label: "Musterbau GmbH", sub: "", customer: null }, // aus der Dokumentation, ohne Kennung
+    { label: "Musterbau GmbH", sub: "K-1001", customer: { id: "a" } },
+    { label: "Musterbau GmbH", sub: "K-1001", customer: { id: "a" } },
+  ]);
+  assert.deepEqual(out.map((r) => r.sub), ["K-1001"]);
+});
+
+test("dedupeCustomers: zwei Kunden mit gleichem Namen und verschiedener Kennung bleiben beide", () => {
+  const { dedupeCustomers } = load(["customerKey", "dedupeCustomers"]);
+  const out = dedupeCustomers([
+    { label: "Müller GmbH", sub: "K-1005 · Ulm", customer: { id: "a" } },
+    { label: "Müller GmbH", sub: "K-1006 · Berlin", customer: { id: "b" } },
+    { label: "Schmidt KG", sub: "", customer: null },
+  ]);
+  assert.deepEqual(out.map((r) => r.sub), ["K-1005 · Ulm", "K-1006 · Berlin", ""]);
+});
