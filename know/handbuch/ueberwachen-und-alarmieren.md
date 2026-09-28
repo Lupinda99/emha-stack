@@ -404,11 +404,13 @@ RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei 
 
 - **Lagebild**: Kennzahlen (Agenten, offline, Alarme, Warten auf Freigabe, Updates und Neustart
   ausstehend, nicht zugeordnete Agenten) und ein Umschalter. **Nach Kunden** zeigt je Kunde
-  Agenten, offline, Warnungen, kritische Alarme und ausstehende Updates; ein Klick öffnet den Kunden
-  bei Geräte › Probleme. **Alle Geräte** hat zwei Darstellungen: **Zustand** (jedes Gerät mit
-  Agent, das Dringendste oben, mit Befunden, Auslastung und Sicherheit) und **Inventar und
-  Sammelaktionen** (jedes dokumentierte Gerät mit und ohne Agent, Filter, Mehrfachauswahl).
-- **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden.
+  Agenten, offline, Hinweise, Warnungen, Fehler/kritische Alarme und ausstehende Updates; ein Klick
+  öffnet den Kunden bei Geräte › Probleme. Darunter wartende Aktionen der **Bedenkzeit** (dort
+  abbrechen). **Alle Geräte** ist eine Liste aller Geräte mit und ohne Agent: Spalte und Filter
+  **Zustand** (Mit Befund, Offline, Kritisch, Warnung, In Ordnung) mit den Befunden, dazu Filter und
+  Mehrfachauswahl für Sammelaktionen. Die Geräte eines einzelnen Kunden stehen beim Kunden.
+- **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden; ein Klick auf den Kundennamen öffnet
+  die Alarme dieses Kunden (dort dieselbe Liste mit Filtern und Sammelaktionen).
 - **Konfiguration**: links die Bereiche — Zustand; **Regeln** (Richtlinien, Checks und Vorlagen,
   Benachrichtigungen, Wartungsfenster); **Software** (Softwarekatalog, Windows Update);
   **Automatisierung** (Skripte und Bibliothek, Jobs); **Agent** (Freigaben und Lebenszyklus,
@@ -418,19 +420,20 @@ RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei 
 
 Was nur für einen Kunden gilt, steht **beim Kunden im Reiter RMM-Einstellungen**: die Richtlinie
 mit Herkunft je Einstellung (dort auch **Richtlinie bearbeiten …**), die Ausnahmen seiner Standorte
-und Geräte, **Agent installieren** (Installationsdatei je Standort, Zugänge verwalten), seine
-**Agenten** (Freigeben, Quarantäne, Sperren, Deinstallieren, Befehle, eingegangenes Inventar),
-Windows Update (Modus, Notbremse, zurückgehaltene Updates), Wartungsfenster, **Notaus des Kunden**
-(auslösen und lösen), die Bedenkzeit und „Nur für diesen Kunden“: eigene Checks, Benachrichtigungen,
+und Geräte, **Agent installieren** (Installationsdatei je Standort, Zugänge verwalten), die Zahl
+der Agenten (Link auf Geräte › Mit Agent), Windows Update (Modus, Notbremse, zurückgehaltene
+Updates), Wartungsfenster, **Notaus** des Kunden und einzelner Standorte oder Geräte (auslösen und
+lösen), die Bedenkzeit (an/aus) und „Nur für diesen Kunden“: eigene Checks, Benachrichtigungen,
 Software, Skripte und Gerätegruppen. Deren Links öffnen die Konfiguration **gefiltert auf den
 Kunden** („Filter entfernen“ zeigt wieder alles).
 
 ## Richtlinien und Fernwartungs-Stufen
 
 Was auf einem Gerät erlaubt ist, kommt aus bis zu fünf Ebenen: **Global → Geräterolle → Kunde →
-Standort → Gerät**; die spezifischste gewinnt. Die Ebenen bearbeitest du unter RMM → Konfiguration → Richtlinien
-(„Neue Ebene …“ für Kunde, Standort oder Rolle), die Ebene eines einzelnen Geräts in dessen
-Reiter **Richtlinie**.
+Standort → Gerät**; die spezifischste gewinnt. Global und die Geräterollen bearbeitest du unter
+RMM → Konfiguration → Richtlinien („Neue Rollen-Ebene …“), Kunde und Standorte beim Kunden unter
+RMM-Einstellungen, ein einzelnes Gerät in dessen Reiter **Richtlinie**. Die Liste unter
+Konfiguration → Richtlinien zeigt alle Ebenen und führt zu diesem einen Ort.
 
 Die Fernwartung stellst du als **Stufe** ein:
 
@@ -447,7 +450,7 @@ LAPS), blendet der Editor aus.
 
 ## Viele Geräte auf einmal
 
-- **Alle Geräte** (RMM → Lagebild → Alle Geräte → Inventar und Sammelaktionen): Geräte ankreuzen und gemeinsam ein Skript oder einen Befehl starten, die
+- **Alle Geräte** (RMM → Lagebild → Alle Geräte): Geräte ankreuzen und gemeinsam ein Skript oder einen Befehl starten, die
   Geräterolle (und damit die Rollen-Richtlinie) setzen, einen Tag vergeben oder sie in Wartung
   setzen.
 - **Stufenweise ausrollen** (bei Job-Start und Massenaktion): erst eine Testgruppe, der Rest wartet.
@@ -469,7 +472,7 @@ LAPS), blendet der Editor aus.
   Onboarding-Jobs und keine Kennwörter und werden mit keinem Gerät verknüpft. Unter RMM → Konfiguration →
   Freigaben und Lebenszyklus → **Wartet auf Freigabe** stehen Name, Kunde, Zugang, Netz (IP, MAC, Herkunft),
   Hardware und das vermutlich passende Gerät; ankreuzen und **Freigeben …** (auch gesammelt, bis
-  1.000 auf einmal) oder einzeln beim Kunden unter RMM-Einstellungen → Agenten → **Freigeben**. Für einen geplanten Rollout
+  1.000 auf einmal) oder beim Kunden im Reiter Geräte in der Hinweisleiste **Freigeben …**. Für einen geplanten Rollout
   lässt sich ein Zugang unter „Zugänge verwalten“ auf **Sofort aktivieren** stellen; Zugänge von
   vor diesem Update laufen weiter wie bisher (sofort aktiv).
 - **Token geleakt?** Unter Kunde → RMM-Einstellungen → Agent installieren → Zugänge verwalten → **Token geleakt …**: der Zugang wird
@@ -492,7 +495,8 @@ LAPS), blendet der Editor aus.
   Skripte und alles an, was Jobs, Checks, Automatik und Patchverwaltung anlegen — die Werkzeuge am
   Gerät gehen weiter. **„Befehle ausliefern“ aus** hält alles an, außer **Prozesse anzeigen** und
   **Prozess beenden**: so lässt sich ein Skript, das auf vielen Geräten Amok läuft, trotzdem
-  beenden. Beides gibt es global, je Kunde, Standort oder Gerät. Im Notaus werden offene
+  beenden. Beides gibt es global (hier) und je Kunde, Standort oder Gerät (beim Kunden unter
+  RMM-Einstellungen → Notaus). Im Notaus werden offene
   Terminal-Sitzungen und Dateiübertragungen beendet, und es gibt keine Agent-Updates. **Aufheben**
   darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins).
 - **Bedenkzeit für riskante Aktionen** (je Kunde, Standard aus; Kunde → RMM-Einstellungen → Karte
@@ -503,8 +507,9 @@ LAPS), blendet der Editor aus.
   20 Geräten (auch „Update auf vielen Geräten installieren“), ein Update mit Neustart oder eine
   Neustart-Rückfrage an einen Server, Agent sperren, außer Betrieb nehmen oder deinstallieren. Beim Anlegen steht „wird um … ausgeführt“, alle
   Admins und das doku-Team (auch wer die Aktion ausgelöst hat) bekommen eine Mail und eine Nachricht in der Glocke mit Link. In der Wartezeit steht die
-  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten, auf der RMM-Lagebild
-  und in der Karte beim Kunden — und jeder mit dem passenden Recht kann sie **abbrechen**. Eine
+  Aktion auf **◷ gehalten** mit Restzeit — im Befehlsverlauf des Agenten und im RMM-Lagebild (die
+  Karte beim Kunden nennt die Zahl und verlinkt dorthin); im Lagebild kann jeder mit dem passenden
+  Recht sie **abbrechen**. Eine
   Umgehung gibt es nicht. Nach Ablauf wird alles noch einmal geprüft (Richtlinie, Feature Flag,
   Agent noch aktiv, Neustart-Bremse), ein gezogener Notaus hält die Aktion weiter zurück.
   Automatik (Zeitpläne, Patches, Checks, automatische Behebung) läuft unverändert; stattdessen
@@ -512,14 +517,14 @@ LAPS), blendet der Editor aus.
   mit einem Prüf- oder Behebungsskript, das beim Kunden noch nie erfolgreich lief (auch aus einer
   Vorlage) — bis dahin laufen sie nicht, ein Abbruch schaltet sie aus. **Ausschalten** der Bedenkzeit wartet selbst 10 Minuten
   (einschalten wirkt sofort). Im Änderungsverlauf stehen Anlage, Abbruch (mit Namen) und Ablauf.
-- **Laufenden Befehl abbrechen** (ab Agent 2.7): Unter Kunde → RMM-Einstellungen → Agenten → **Befehle** hat auch ein
+- **Laufenden Befehl abbrechen** (ab Agent 2.7): Unter Kunde → Geräte → Gerät → Block Agent → **Befehle** hat auch ein
   zugestellter oder laufender Befehl den Knopf **Abbrechen**. Der Agent beendet dann alle
   Prozesse, die der Befehl gestartet hat, und meldet ihn als „abgebrochen“. Was bis dahin
   geändert wurde, bleibt geändert. Auch bei Notaus kommt der Abbruch an. Ältere Agenten können
   nur wartende Befehle abbrechen — die Agentenliste zeigt unter der Version, was ein Agent kann.
   (Agent 2.7 ist gebaut und wird verteilt, sobald das Code-Signing-Zertifikat da ist.)
 - **Agent deinstallieren** (ab Agent 2.7, Recht „Agenten per Befehl deinstallieren“): Unter
-  Kunde → RMM-Einstellungen → Agenten → **Deinstallieren…**, zur Bestätigung den Rechnernamen eingeben. Der Agent
+  Kunde → Geräte → Gerät → Block Agent → **Deinstallieren…**, zur Bestätigung den Rechnernamen eingeben. Der Agent
   entfernt Dienst, Aufgaben, Registry-Einträge, Zugangsdaten und Programmdateien und meldet sich
   danach ab; in der Liste steht er dann auf „abgemeldet (deinstalliert)“. Das Gerät bleibt in der
   Dokumentation. Holt der Agent den Befehl nicht innerhalb von drei Tagen ab, verfällt er.

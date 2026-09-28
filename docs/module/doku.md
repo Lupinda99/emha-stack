@@ -29,12 +29,12 @@ der Wahrheit ist `doku/permissions.js`.
 | Bereich | Pfad in der Oberfläche | Was darin steht |
 |---|---|---|
 | Kundenliste | `#/kunden` | sortierbare Tabelle (Kunde, Kundennr., Doku-Stand, Geräte gesamt/offline, offene Alarme, letzte Änderung; Abläufe/Vorschläge klein unter dem Namen), Standard-Sortierung „Dringlichkeit" (`public/customer-list.js`); `.list-toolbar` mit einem Suchfeld für Kundenfilter **und** Volltextsuche, Sortierauswahl, im Kundenstamm inaktive Kunden ein-/ausblendbar. `GET /api/customer-risks` liefert dafür zusätzlich `agentsTotal` |
-| Kunde (Reiter) | `#/kunden/:id` · `/geraete` · `/it-doku` · `/tickets` · `/alarme` · `/rmm` | Navigations-Umbau 28.09.2026: Überblick, Geräte (eine Liste mit/ohne Agent, Compliance-Bericht unter `/geraete/bericht`), IT-Doku (Netzwerk, Standorte & Schränke, Benutzer, Microsoft 365, Zugänge, Lizenzen & Verträge, Assets, Dokumente), Tickets, Alarme (Offen/Vorfälle), **RMM-Einstellungen** (Richtlinie, Standorte, Geräte mit eigener Richtlinie, Agent installieren, Agenten mit Aktionen und Inventar, Windows Update, Wartungsfenster, Notaus des Kunden, Bedenkzeit, „Nur für diesen Kunden“ → Konfiguration mit `?kunde=`) |
+| Kunde (Reiter) | `#/kunden/:id` · `/geraete` · `/it-doku` · `/tickets` · `/alarme` · `/rmm` | Navigations-Umbau 28.09.2026: Überblick, Geräte (eine Liste: Doku-Geräte, „nur Agent“, „nur Schrank“ `/geraete/r<id>`; Typ-Filter, Überwachung/Tickets je Zeile; Hinweisleiste Freigeben/Neuanmeldungen/Inventar/Verknüpfungsvorschläge; Block „Agent“ mit allen Agent-Aktionen auf der Geräteseite; Pflege `?ansicht=pflege` mit Anlegen/Bearbeiten/Import/Sammelaktionen; Compliance-Bericht unter `/geraete/bericht`), IT-Doku (Netzwerk, Standorte & Schränke, Benutzer, Microsoft 365, Zugänge, Lizenzen & Verträge, Assets, Dokumente), Tickets, Alarme (Offen/Vorfälle/Erledigt, dieselbe Arbeitsliste wie RMM › Alarme, fest auf den Kunden), **RMM-Einstellungen** (Richtlinie, Standorte, Geräte mit eigener Richtlinie, Agent installieren, Agenten mit Aktionen und Inventar, Windows Update, Wartungsfenster, Notaus des Kunden, Bedenkzeit, „Nur für diesen Kunden“ → Konfiguration mit `?kunde=`) |
 | Einzelnes Dokument/Asset | `#/kunden/:id/dokumente/:did`, `#/kunden/:id/assets/:aid` | bleiben verlinkbar; Listen liegen in der IT-Doku |
 | Schrank | `#/schrank/:id` | Höheneinheiten, Ports, Verbindungen, Patchplan, QR-Codes |
-| **RMM › Lagebild** | `#/rmm` (`?ansicht=kunden` / `?ansicht=geraete`, `&liste=inventar`) | Kennzahlen; nach Kunden; alle Geräte als Zustand (Flottenliste) oder Inventar mit Sammelaktionen |
-| **RMM › Alarme** | `#/rmm/alarme` (`?ansicht=vorfaelle`, `?status=aufgeloest`), `#/rmm/vorfaelle/:id` | Offen · Vorfälle · Erledigt |
-| **RMM › Konfiguration** | `#/rmm/konfiguration` + `#/rmm/richtlinien`, `/checks`, `/benachrichtigungen`, `/wartung`, `/software`, `/updates`, `/skripte`, `/jobs`, `/agenten`, `/agent-versionen`, `/gruppen`, `/flags`, `/monatsberichte` | Seitenleiste ohne Kundenwähler; `?kunde=<id>` filtert auf kundeneigene Einträge |
+| **RMM › Lagebild** | `#/rmm` (`?ansicht=kunden` / `?ansicht=geraete`, `&zustand=`) | Kennzahlen, Bedenkzeit-Warteschlange (Abbrechen); nach Kunden; alle Geräte als EINE Liste mit Zustandsspalte/-filter (`GET /api/device-file-list-all?state=`) und Sammelaktionen |
+| **RMM › Alarme** | `#/rmm/alarme` (`?ansicht=vorfaelle`, `?status=aufgeloest`), `#/rmm/vorfaelle/:id` | Offen · Vorfälle · Erledigt, ohne Kundenauswahl (Kunde → Kunde › Alarme) |
+| **RMM › Konfiguration** | `#/rmm/konfiguration` + `#/rmm/richtlinien`, `/checks`, `/benachrichtigungen`, `/wartung`, `/software`, `/updates`, `/skripte`, `/jobs`, `/agenten`, `/agent-versionen`, `/gruppen`, `/flags`, `/monatsberichte` | Seitenleiste ohne Kundenwähler; `?kunde=<id>` filtert auf kundeneigene Einträge; Richtlinien bearbeitet nur Global/Rollen, Funktionsschalter-Notaus nur global (Kunde/Standort/Gerät beim Kunden) |
 | **Datenpflege** | `#/datenpflege` + `/papierkorb`, `/abgleich`, `/fristen` (`?einstellungen=1`), `/asset-typen`, `/ausscheiden`, `/vorlagen`, `/verlauf(/:kunde)` | vorher `#/verwaltung/*`, `#/ablauf`, `#/vorlagen`, `#/verlauf`; einziger Eintrag im Mehr-Menü der Startseite |
 
 Alte Adressen (`#/verwaltung/*`, `#/ablauf`, `#/geraete-alle`, `#/rmm/geraete`, `#/rmm/verwaltung(/kunde/:id(/agenten))`, `#/kunden/:id/agenten`, `#/kunden/:id?agent=1` …) leitet `public/nav-map.js` (`legacyRedirect`) samt Query um.
@@ -1047,7 +1047,7 @@ SSL-Zertifikat, Microsoft-365-Tenant, Backup-Job, Wartungsvertrag.
   44 px für einen schnellen Überblick über viele Geräte.
 - **Rack ↔ Inventar**: ein Rack-Gerät kann mit einem Inventar-Gerät (`general_devices`)
   verknüpft werden; die Gerätebox zeigt dessen IP, MAC/OS/Standort im Tooltip und einen Link
-  „Inventar öffnen" (`?tab=general-devices&open=<id>`).
+  „Inventar öffnen" (`#/kunden/:id/geraete/<id>`).
 - **Kabelliste**: „CSV herunterladen" (UTF-8 mit BOM, Semikolon, Formel-Schutz) und „Drucken" für
   `#/kunden/:id/verbindungen`.
 

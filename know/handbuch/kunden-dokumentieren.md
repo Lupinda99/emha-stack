@@ -14,16 +14,21 @@ die Auswahl „Sortierung" ordnet anders. Die ganze Zeile öffnet den Kunden.
 
 # Die sechs Reiter
 
-Die IT-Dokumentation eines Kunden hat sechs Reiter:
+Die Kundenseite hat die Reiter Überblick, **Geräte**, **IT-Doku**, Tickets, Alarme und
+RMM-Einstellungen. Die IT-Doku ist unterteilt:
 
-| Reiter | Inhalt |
+| Bereich | Inhalt |
 |---|---|
-| Netzwerk | Standorte, Internetanschluss, IP-Plan, VLANs |
-| Geräte | Server, Clients, Netzwerkgeräte, Drucker … mit Geräteakte |
+| Netzwerk | Internetanschluss, IP-Plan, VLANs, Netzwerkplan, Verbindungen |
+| Standorte & Schränke | Standorte anlegen und bearbeiten, Schränke |
 | Benutzer | Mitarbeiter des Kunden, mit Off-/Onboarding-Checkliste |
+| Microsoft 365 | synchronisierte Benutzer und Lizenzen |
 | Zugänge | Zugangsdaten und Provider in einer Liste, Kategorie Provider/Anwendung/Portal/Sonstiges |
-| Lizenzen & Verträge | Lizenzen mit Ablaufdatum, darunter Verträge und Dienste |
+| Lizenzen & Verträge | Lizenzen mit Ablaufdatum |
+| Assets | Verträge, Dienste und andere frei definierbare Datensätze |
 | Dokumente | Fließtext wie Netzwerkübersicht, Backup-Konzept, Notizen |
+
+Die Geräte (Server, Clients, Netzwerkgeräte, Drucker …) stehen im eigenen Reiter **Geräte**.
 
 Für alle Datensätze gilt dasselbe: Tags, Datei-Anhänge, Verknüpfungen mit anderen Datensätzen,
 Änderungsverlauf und Papierkorb. Ein gelöschter Datensatz liegt 30 Tage im Papierkorb, bevor er
@@ -32,7 +37,7 @@ Passwörtern), einzelne WLANs, Schränke, Schrankgeräte und getrennte Verbindun
 Werkzeuge → **Papierkorb**. Ein WLAN, dessen Standort selbst im Papierkorb liegt, kommt erst nach
 dem Standort zurück; der Papierkorb sagt dann, was zuerst dran ist.
 
-**Doppelte Geräte zusammenführen** (Werkzeuge → Doppel-Einträge): der behaltene Eintrag übernimmt
+**Doppelte Geräte zusammenführen** (Geräte → Pflege → Werkzeuge → Doppel-Einträge): der behaltene Eintrag übernimmt
 fehlende Felder, Verknüpfungen, Dokumente, Anhänge, Tags und einen RMM-Agenten der anderen. Die
 anderen Einträge liegen danach im Papierkorb. Alte Links auf ihre Geräteakte (etwa aus einem
 Ticket) führen automatisch zum behaltenen Gerät. Haben zwei Geräte je einen eigenen Agenten, lässt
@@ -76,19 +81,26 @@ Tickets, Runbooks, Notfallplan, Überwachung und passendes Wissen (siehe [So hä
 zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)). Oben legst du ein Ticket an;
 unter **Mehr** druckst du ein Etikett, lässt das Gerät überwachen oder zeigst es im Netzwerkplan.
 
-Die Geräte eines Kunden stehen beim Kunden im Reiter **Geräte** (eine Liste, mit und ohne Agent;
-Filter Alle, Mit Agent, Ohne Agent, Probleme). Über alle Kunden zeigt **RMM → Lagebild → Alle Geräte →
-Inventar und Sammelaktionen** jedes Gerät mit offenen Tickets, offenen Patches, Überwachung und
-Garantie. Diese Liste kommt seitenweise
+Die Geräte eines Kunden stehen beim Kunden im Reiter **Geräte**: eine Liste, in der jede Maschine
+genau einmal steht — dokumentierte Geräte, Agenten ohne Gerät („nur Agent“) und Schrankgeräte ohne
+eigenen Eintrag („nur Schrank“). Filter Alle, Mit Agent, Ohne Agent, Probleme und Typ; je Zeile
+Überwachung und offene Tickets. Darüber stehen Hinweise: Schrankgeräte, die zu einem Gerät passen
+könnten, Agenten, die auf **Freigabe** warten, Neuanmeldungen und eingegangenes Inventar zum Prüfen.
+Die Aktionen eines Agenten (Inventar/Messwerte jetzt, Dienst neu starten, Neustart, Quarantäne,
+Sperren, Deinstallieren, Befehle) stehen am Gerät im Block **Agent**. **Gerät erfassen** und die
+Umschaltung **Pflege** führen zur Tabelle mit Anlegen, Bearbeiten, Import (Netzwerk-Scan, Excel),
+Doppel-Einträgen, Typen aus MAC und Sammelaktionen (Standort, Tags, Papierkorb); „Bearbeiten“ am Gerät
+öffnet dort den Dialog. Den kombinierten Geräte-Import (Windows/Scan/RMM) startest du im Kundenkopf
+unter **Mehr → Daten importieren**.
+
+Über alle Kunden zeigt **RMM → Lagebild → Alle Geräte** jedes Gerät mit Zustand (Offline, Kritisch,
+Warnung, In Ordnung, mit Befunden), offenen Tickets, offenen Patches, Überwachung und Garantie. Diese
+Liste kommt seitenweise
 (100 je Seite); Suche (Name, IP, Seriennummer, Kunde) und Filter (Typ, Standort, Agent online oder
-offline, offener Alarm, Neustart ausstehend, nur mit Problemen) gelten für den ganzen Bestand und
+offline, offener Alarm, Neustart ausstehend, nur mit Problemen, Zustand) gelten für den ganzen Bestand und
 stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen kannst. Die Kachel
 „Neustart ausstehend“ im RMM-Lagebild führt direkt dorthin.
 
-Im RMM zeigt **Geräte** jedes Gerät mit Agent in einer Zeile: Zustand (Offline, Kritisch, Warnung,
-In Ordnung), Kunde und Standort, was gerade nicht stimmt (etwa „Laufwerk C: 94 % voll",
-„3 Updates offen"), Auslastung, Sicherheit und letzter Kontakt — das Dringendste oben. Die
-RMM-Übersicht zeigt die dringendsten davon gleich unter den Kacheln.
 
 # Schränke und Netzwerkplan
 
