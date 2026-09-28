@@ -348,25 +348,30 @@ async function renderCustomers() {
   });
   await loadListHelpers();
   view.innerHTML = `
-    <form class="toolbar filter-bar list-toolbar no-print" id="filter-form" role="search" aria-label="Kunden filtern">
-      <label class="sr-only" for="f-q">Suche</label>
-      <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort, Debitor, Ansprechpartner" value="${escapeHtml(filter.q)}">
+    <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Kunden filtern">
+      <div class="list-toolbar-filters">
       <label class="sr-only" for="f-status">Status</label>
       <select id="f-status"><option value="">Alle Status</option>${meta.statuses.map((s) => `<option value="${s}" ${filter.status === s ? "selected" : ""}>${escapeHtml(STATUS_LABELS[s] || s)}</option>`).join("")}</select>
       <label class="sr-only" for="f-tag">Tag</label>
       <select id="f-tag"><option value="">Alle Tags</option>${tagsCache.map((t) => `<option value="${escapeHtml(t.name)}" ${filter.tag === t.name ? "selected" : ""}>${escapeHtml(t.name)} (${t.count})</option>`).join("")}</select>
       <label class="sr-only" for="f-owner">Zuständig</label>
       <select id="f-owner">${ownerOptionsHtml(filter.owner)}</select>
+      </div>
+      <div class="list-toolbar-search">
+        <label class="sr-only" for="f-q">Suche</label>
+        <input id="f-q" type="search" placeholder="Suche: Name, Nummer, Ort, Debitor, Ansprechpartner" value="${escapeHtml(filter.q)}">
+      </div>
+      <div class="list-toolbar-actions">
       <button type="button" class="btn btn-ghost btn-sm" id="f-reset"${filterActive() ? "" : " hidden"}>Zurücksetzen</button>
-      <span class="spacer"></span>
       <span class="saved-filters">
         <label class="sr-only" for="f-saved">Gespeicherten Filter anwenden</label>
         <select id="f-saved">${savedFilterOptionsHtml()}</select>
         <button type="button" class="btn btn-ghost btn-sm" id="f-save">Filter speichern</button>
         <button type="button" class="btn btn-ghost btn-sm" id="f-saved-delete" hidden>Entfernen</button>
       </span>
-      <span class="muted small list-count" id="list-count" role="status"></span>
+      </div>
     </form>
+    <div class="list-head"><p class="list-count" id="list-count" role="status"></p></div>
     ${bulkBarHtml()}
     <div id="customers-body"></div>
   `;
@@ -476,30 +481,55 @@ async function loadCustomerList() {
   const selectable = bulkActions().length > 0;
   const pageIds = data.customers.map((c) => c.id);
   const allOnPage = selectable && pageIds.every((id) => selectedIds.has(id));
+  // Design-Runde 2: Spalten, die auf dieser Seite für KEINEN Kunden einen Wert haben (z. B. „Zuständig"
+  // in einem frisch importierten Bestand), fallen weg, statt eine Spalte voller „—" zu zeigen. Die
+  // Zeile auf dem Handy ist eine Karte mit Rollen (tokens.css 7c): Name als Überschrift, Status
+  // rechts, Nummer · Ort · Ansprechpartner · Zuständig als eine Metazeile.
+  const rows = data.customers;
+  const OPTIONAL = {
+    number: rows.some((c) => c.number),
+    city: rows.some((c) => c.city),
+    contact: rows.some((c) => c.primaryContact),
+    owner: rows.some((c) => c.owner),
+    tags: rows.some((c) => c.tags && c.tags.length),
+  };
+  const head = [
+    OPTIONAL.number ? sortHeadHtml("number") : "",
+    sortHeadHtml("name"),
+    OPTIONAL.city ? sortHeadHtml("city") : "",
+    OPTIONAL.contact ? `<th scope="col">Ansprechpartner</th>` : "",
+    OPTIONAL.owner ? `<th scope="col">Zuständig</th>` : "",
+    OPTIONAL.tags ? `<th scope="col">Tags</th>` : "",
+    `<th scope="col">Status</th>`,
+    sortHeadHtml("updated"),
+  ].join("");
+  const cells = (c) => [
+    OPTIONAL.number ? `<td class="mono num-cell" data-card="${c.number ? "meta" : "hide"}">${escapeHtml(c.number || "—")}</td>` : "",
+    `<td data-card="title"><a class="row-link" href="#/kunden/${encodeURIComponent(c.id)}">${escapeHtml(c.name)}</a>${c.shortName ? `<br><span class="muted small">${escapeHtml(c.shortName)}</span>` : ""}</td>`,
+    OPTIONAL.city ? `<td${c.city ? ' data-card="meta"' : ' data-card="hide"'}>${escapeHtml(c.city || "—")}</td>` : "",
+    OPTIONAL.contact ? `<td${c.primaryContact ? ' data-card="meta"' : ' data-card="hide"'}>${c.primaryContact ? `${escapeHtml(c.primaryContact.name)}${c.contactCount > 1 ? ` <span class="muted small">+${c.contactCount - 1}</span>` : ""}` : '<span class="is-empty">—</span>'}</td>` : "",
+    OPTIONAL.owner ? `<td${c.owner ? ' data-card="meta"' : ' data-card="hide"'}>${c.owner ? escapeHtml(c.owner) : '<span class="is-empty">—</span>'}</td>` : "",
+    OPTIONAL.tags ? `<td${c.tags && c.tags.length ? "" : ' data-card="hide"'}>${tagChips(c.tags)}</td>` : "",
+    `<td data-card="status">${statusBadge(c.status)}</td>`,
+    `<td class="small nowrap" data-card="hide">${fmtDay(c.updatedAt)}</td>`,
+  ].join("");
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
-    <caption class="sr-only">Kundenliste, Seite ${data.page} von ${data.pages}, ${data.customers.length} Einträge — Zeile öffnet die Kundenakte</caption>
-    <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="sel-all">Alle Kunden dieser Seite auswählen</label><input type="checkbox" id="sel-all" ${allOnPage ? "checked" : ""}></th>` : ""}${sortHeadHtml("number")}${sortHeadHtml("name")}${sortHeadHtml("city")}<th scope="col">Ansprechpartner</th><th scope="col">Zuständig</th><th scope="col">Tags</th><th scope="col">Status</th>${sortHeadHtml("updated")}<th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
-    <tbody>${data.customers.map((c) => `<tr class="customer-row" data-id="${escapeHtml(c.id)}" data-row-menu="customer">
+    <caption class="sr-only">Kundenliste, Seite ${data.page} von ${data.pages}, ${rows.length} Einträge — Zeile öffnet die Kundenakte</caption>
+    <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="sel-all">Alle Kunden dieser Seite auswählen</label><input type="checkbox" id="sel-all" ${allOnPage ? "checked" : ""}></th>` : ""}${head}<th scope="col" class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+    <tbody>${rows.map((c) => `<tr class="customer-row" data-id="${escapeHtml(c.id)}" data-row-menu="customer">
       ${selectable ? `<td class="select-cell"><label class="sr-only" for="sel-${escapeHtml(c.id)}">${escapeHtml(c.name)} auswählen</label><input type="checkbox" class="row-select" id="sel-${escapeHtml(c.id)}" data-id="${escapeHtml(c.id)}" ${selectedIds.has(c.id) ? "checked" : ""}></td>` : ""}
-      <td class="mono num-cell">${escapeHtml(c.number || "—")}</td>
-      <td><a class="row-link" href="#/kunden/${encodeURIComponent(c.id)}">${escapeHtml(c.name)}</a>${c.shortName ? `<br><span class="muted small">${escapeHtml(c.shortName)}</span>` : ""}</td>
-      <td>${escapeHtml(c.city || "—")}</td>
-      <td>${c.primaryContact ? `${escapeHtml(c.primaryContact.name)}${c.contactCount > 1 ? ` <span class="muted small">+${c.contactCount - 1}</span>` : ""}` : '<span class="is-empty">—</span>'}</td>
-      <td>${c.owner ? escapeHtml(c.owner) : '<span class="is-empty">—</span>'}</td>
-      <td>${tagChips(c.tags)}</td>
-      <td>${statusBadge(c.status)}</td>
-      <td class="small nowrap">${fmtDay(c.updatedAt)}</td>
+      ${cells(c)}
       <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}</td>
     </tr>`).join("")}</tbody>
   </table></div>
-  <nav class="toolbar pager no-print" aria-label="Seiten der Kundenliste">
+  ${data.pages > 1 ? `<nav class="toolbar pager no-print" aria-label="Seiten der Kundenliste">
     <span class="muted small">Seite ${data.page} von ${data.pages}</span>
     <button type="button" class="btn btn-ghost btn-sm" id="page-prev" ${data.page <= 1 ? "disabled" : ""}>Zurück</button>
     <button type="button" class="btn btn-ghost btn-sm" id="page-next" ${data.page >= data.pages ? "disabled" : ""}>Weiter</button>
     <span class="spacer"></span>
     <label class="muted small" for="page-size">Je Seite</label>
     <select id="page-size">${(meta.pageSizes || [25, 50, 100, 200]).map((n) => `<option value="${n}" ${n === listState.pageSize ? "selected" : ""}>${n}</option>`).join("")}</select>
-  </nav>`;
+  </nav>` : ""}`;
   body.querySelectorAll(".th-sort").forEach((b) => b.addEventListener("click", () => {
     const key = b.dataset.sort;
     listState.dir = listState.sort === key && listState.dir === "asc" ? "desc" : "asc";
@@ -507,9 +537,9 @@ async function loadCustomerList() {
     listState.page = 1;
     loadCustomerList().then(() => document.querySelector(`.th-sort[data-sort="${key}"]`)?.focus());
   }));
-  document.getElementById("page-prev").addEventListener("click", () => { listState.page = Math.max(1, listState.page - 1); loadCustomerList(); });
-  document.getElementById("page-next").addEventListener("click", () => { listState.page += 1; loadCustomerList(); });
-  document.getElementById("page-size").addEventListener("change", (e) => { listState.pageSize = Number(e.target.value) || 50; listState.page = 1; loadCustomerList(); });
+  document.getElementById("page-prev")?.addEventListener("click", () => { listState.page = Math.max(1, listState.page - 1); loadCustomerList(); });
+  document.getElementById("page-next")?.addEventListener("click", () => { listState.page += 1; loadCustomerList(); });
+  document.getElementById("page-size")?.addEventListener("change", (e) => { listState.pageSize = Number(e.target.value) || 50; listState.page = 1; loadCustomerList(); });
   body.querySelectorAll(".row-select").forEach((box) => box.addEventListener("change", () => {
     if (box.checked) selectedIds.add(box.dataset.id);
     else selectedIds.delete(box.dataset.id);
@@ -740,7 +770,7 @@ async function renderCustomerDetail(id) {
       <div class="card-head"><h2 id="overview-heading">Überblick</h2><span class="muted small" id="overview-note"></span></div>
       ${paused
         ? `<p class="muted">Im Papierkorb — Cockpit ausgesetzt.</p>`
-        : `<ul class="kpi-row" id="kpi-row" aria-busy="true">${KPI_TILES.map((t) => `<li class="kpi-tile is-loading"><span class="kpi-body"><span class="kpi-label">${escapeHtml(t.label)}</span><span class="skeleton-line"></span></span></li>`).join("")}</ul>
+        : `<ul class="kpi-grid" id="kpi-row" aria-label="Auf einen Blick" aria-busy="true">${KPI_TILES.map((t) => `<li><div class="kpi"><span class="skeleton-line"></span><span class="kpi-label">${escapeHtml(t.label)}</span></div></li>`).join("")}</ul>
           <div id="risk-list" class="risk-block"></div>`}
     </section>
     <div class="detail-layout">
@@ -1003,7 +1033,7 @@ async function loadCockpit(id) {
     if (note) note.textContent = "";
     if (kpiRow) {
       kpiRow.removeAttribute("aria-busy");
-      kpiRow.innerHTML = `<li class="kpi-tile is-down"><span class="kpi-body"><span class="kpi-label">Cockpit</span><span class="kpi-sub">✕ ${escapeHtml(err.message)}</span></span></li>`;
+      kpiRow.innerHTML = `<li><div class="kpi is-muted"><span class="kpi-value">—</span><span class="kpi-label">Cockpit</span><span class="kpi-meta">✕ ${escapeHtml(err.message)}</span></div></li>`;
     }
     return;
   }
@@ -1023,18 +1053,22 @@ async function loadCockpit(id) {
 
 // Kacheln „auf einen Blick": ganze Kachel ist der Link ins Modul (gleicher Tab — der Kundenkontext
 // ist gesetzt, das Modul zeigt denselben Kunden). Zustand als Zeichen + Wort, Farbe nur zusätzlich.
+// Kennzahlen-Kacheln aus shared/tokens.css (.kpi-grid/.kpi, Design-Runde 2): Zahl oben, Modul
+// darunter, Zustandswort als Metazeile. Bei crit/warn setzt tokens.css das Zeichen (✕ / !) vor das
+// Wort; die übrigen Zeichen aus kpi.js (✓, –) bleiben vor dem Wert.
+const KPI_TONE = { crit: "is-danger", warn: "is-warn", ok: "is-ok", neutral: "is-info", none: "is-muted", down: "is-muted" };
 function renderKpis(tiles) {
   const row = document.getElementById("kpi-row");
   if (!row) return;
   row.removeAttribute("aria-busy");
   row.innerHTML = tiles.map((t) => {
-    const inner = `<span class="kpi-label">${escapeHtml(t.label)}</span>
-      <span class="kpi-value">${t.sign ? `<span class="kpi-sign" aria-hidden="true">${escapeHtml(t.sign)}</span>` : ""}${escapeHtml(t.value)}</span>
-      ${t.sub ? `<span class="kpi-sub">${escapeHtml(t.sub)}</span>` : ""}`;
-    const body = t.url
-      ? `<a class="kpi-body kpi-link" href="${escapeHtml(t.url)}">${inner}</a>`
-      : `<span class="kpi-body">${inner}</span>`;
-    return `<li class="kpi-tile is-${escapeHtml(t.state)}">${body}</li>`;
+    const tone = KPI_TONE[t.state] || "";
+    const sign = t.sign && t.state !== "crit" && t.state !== "warn" ? `<span aria-hidden="true">${escapeHtml(t.sign)} </span>` : "";
+    const inner = `<span class="kpi-value">${sign}${escapeHtml(t.value)}</span>
+      <span class="kpi-label">${escapeHtml(t.label)}</span>
+      ${t.sub ? `<span class="kpi-meta">${escapeHtml(t.sub)}</span>` : ""}`;
+    const cls = `kpi${tone ? ` ${tone}` : ""}`;
+    return `<li>${t.url ? `<a class="${cls}" href="${escapeHtml(t.url)}">${inner}</a>` : `<div class="${cls}">${inner}</div>`}</li>`;
   }).join("");
 }
 

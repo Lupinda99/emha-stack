@@ -15,7 +15,9 @@ Status (aktiv, inaktiv, Interessent), Tag und **Zuständig** („Mir zugewiesen�
 Zuständigen“). Der Status steht immer als Wort in der Liste.
 
 - **Sortieren**: Klick auf die Spaltenköpfe Nummer, Name, Ort oder Geändert, ein zweiter Klick
-  dreht die Richtung. Unten wählt man die Seite und wie viele Kunden je Seite erscheinen.
+  dreht die Richtung. Gibt es mehr als eine Seite, wählt man unten die Seite und wie viele Kunden je
+  Seite erscheinen. Spalten, die auf der Seite bei keinem Kunden gefüllt sind (etwa Ort oder
+  Zuständig), blendet die Liste aus.
 - **Gespeicherte Filter**: „Filter speichern“ merkt sich Suche, Filter und Sortierung unter einem
   Namen — nur für Sie, auf jedem Gerät. Über die Auswahl daneben wieder anwenden oder entfernen.
 - **Massenaktionen**: Kunden über das Kästchen vorn auswählen (auch seitenübergreifend, das Kästchen

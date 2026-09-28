@@ -408,11 +408,13 @@ async function renderOverview() {
   const mineTotal = dash.mineTotal ?? dash.mine.length;
 
   view.innerHTML = `
+    <!-- Kennzahlen aus shared/tokens.css (.kpi-grid/.kpi): Zahl oben, Wort darunter; „Überfällig"
+         nur dann als Warnung (Zeichen + Kante), wenn wirklich etwas überfällig ist. -->
     <ul class="kpi-grid" aria-label="Kennzahlen">
-      <li><a class="kpi is-neutral" href="#/runs" data-filter="offen"><span class="kpi-label">Offen</span><span class="kpi-value">${dash.counts.offen}</span></a></li>
-      <li><a class="kpi" href="#/runs" data-filter="in_arbeit"><span class="kpi-label">In Arbeit</span><span class="kpi-value">${dash.counts.inArbeit}</span></a></li>
-      <li><a class="kpi is-warn" href="#/runs" data-filter="overdue"><span class="kpi-label">Überfällig</span><span class="kpi-value">${dash.counts.ueberfaellig}</span></a></li>
-      <li><a class="kpi is-ok" href="#/runs" data-filter="erledigt"><span class="kpi-label">Erledigt</span><span class="kpi-value">${dash.counts.erledigt}</span></a></li>
+      <li><a class="kpi" href="#/runs" data-filter="offen"><span class="kpi-value">${dash.counts.offen}</span><span class="kpi-label">Offen</span></a></li>
+      <li><a class="kpi is-info" href="#/runs" data-filter="in_arbeit"><span class="kpi-value">${dash.counts.inArbeit}</span><span class="kpi-label">In Arbeit</span></a></li>
+      <li><a class="kpi${dash.counts.ueberfaellig > 0 ? " is-warn" : ""}" href="#/runs" data-filter="overdue"><span class="kpi-value">${dash.counts.ueberfaellig}</span><span class="kpi-label">Überfällig</span></a></li>
+      <li><a class="kpi is-ok" href="#/runs" data-filter="erledigt"><span class="kpi-value">${dash.counts.erledigt}</span><span class="kpi-label">Erledigt</span></a></li>
     </ul>
 
     <section class="card" style="margin-top:var(--space-5);">

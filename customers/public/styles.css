@@ -50,12 +50,9 @@
 .nowrap { white-space: nowrap; }
 .plain-list { margin: var(--space-2) 0 0; padding-left: var(--space-4); }
 
-/* Filterleiste: Felder in einer umbrechenden Zeile, Suchfeld darf wachsen. */
-.filter-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-bottom: var(--space-4); }
-.filter-bar select, .filter-bar input { width: auto; min-width: 9rem; }
-.filter-bar input[type="search"] { flex: 1 1 18rem; max-width: 30rem; }
-.list-count { white-space: nowrap; }
-.filter-bar .btn[hidden] { display: none; }
+/* Kopf der Liste: Trefferzahl links (die Werkzeugleiste darüber ist .list-toolbar aus tokens.css). */
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: 0 0 var(--space-2); }
+.list-count { margin: 0; white-space: nowrap; color: var(--muted); font-size: var(--fs-sm); }
 
 /* Kundenliste: die ganze Zeile führt in die Akte. */
 .customer-row .num-cell { white-space: nowrap; font-size: var(--fs-xs); }
@@ -72,29 +69,6 @@
 .risk-head { margin: 0 0 var(--space-2); font-size: var(--fs-sm); }
 .risk-none { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 
-/* Kacheln „auf einen Blick" (public/kpi.js): Offene Tickets · Doku-Reifegrad · Monitoring ·
-   Verträge/Kontingent. Jede Kachel ist ganz ein Link ins Modul. Der Zustand steht als Zeichen +
-   Wort in der Kachel; der farbige Rand links trägt nur mit. Vier nebeneinander, schmaler zwei,
-   auf dem Telefon untereinander — die Spaltenzahl folgt der Breite, nichts wird gequetscht. */
-.kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--space-3); list-style: none; margin: 0; padding: 0; }
-.kpi-tile { border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: 0 var(--radius-md) var(--radius-md) 0; background: var(--card); min-width: 0; }
-.kpi-body { display: flex; flex-direction: column; gap: 2px; padding: var(--space-3) var(--space-4); height: 100%; color: inherit; text-decoration: none; min-height: 44px; }
-a.kpi-link:hover { background: var(--accent-wash); }
-a.kpi-link:hover .kpi-label { color: var(--accent); }
-a.kpi-link:focus-visible { outline: 2px solid var(--accent-solid); outline-offset: 2px; border-radius: inherit; }
-.kpi-label { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
-.kpi-value { font-size: var(--fs-xl, 1.5rem); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; line-height: 1.2; overflow-wrap: anywhere; }
-.kpi-sign { margin-right: .3em; }
-.kpi-sub { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
-.kpi-tile .skeleton-line { margin-top: var(--space-2); }
-.kpi-tile.is-ok { border-left-color: var(--ok); }
-.kpi-tile.is-ok .kpi-sign { color: var(--ok); }
-.kpi-tile.is-warn { border-left-color: var(--warn); }
-.kpi-tile.is-warn .kpi-sign, .kpi-tile.is-warn .kpi-sub { color: var(--warn); }
-.kpi-tile.is-crit { border-left-color: var(--danger); }
-.kpi-tile.is-crit .kpi-sign, .kpi-tile.is-crit .kpi-sub { color: var(--danger); }
-.kpi-tile.is-neutral { border-left-color: var(--accent); }
-.kpi-tile.is-none .kpi-value, .kpi-tile.is-down .kpi-value { color: var(--muted); }
 @media (max-width: 860px) { .detail-layout { grid-template-columns: 1fr; } }
 .detail-layout aside .facts dt { flex-basis: 6.5rem; }
 .notes { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--space-1) 0 0; }
@@ -203,7 +177,6 @@ tr.is-purged { opacity: 0.6; }
 .role-set .cluster { gap: var(--space-1) var(--space-4); }
 
 /* Änderungsprotokoll: je Eintrag aufklappbarer Feld-Diff. */
-.changes-filter { margin-bottom: var(--space-3); }
 .change-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1 1 auto; }
 .change-diff > summary { cursor: pointer; font-size: var(--fs-xs); color: var(--muted); }
 .change-diff > summary:hover { color: var(--text); }

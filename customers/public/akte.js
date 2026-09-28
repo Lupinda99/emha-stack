@@ -253,13 +253,17 @@ function changeLogFoldHtml(data) {
   return `<details class="fold" id="changes-fold">
     <summary>Änderungsprotokoll <span class="fold-count" id="changes-count">(${data.changes.length})</span></summary>
     <div class="fold-body">
-      <form class="toolbar filter-bar changes-filter no-print" id="changes-filter" role="search" aria-label="Änderungsprotokoll filtern">
+      <form class="list-toolbar no-print" id="changes-filter" role="search" aria-label="Änderungsprotokoll filtern">
+        <div class="list-toolbar-filters">
         <label class="sr-only" for="ch-kind">Bereich</label>
         <select id="ch-kind"><option value="">Alle Bereiche</option>${Object.entries(kinds).map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join("")}</select>
         ${contacts.length ? `<label class="sr-only" for="ch-contact">Ansprechpartner</label>
         <select id="ch-contact"><option value="">Alle Ansprechpartner</option>${contacts.map((k) => `<option value="${escapeHtml(k.id)}">${escapeHtml(k.name)}</option>`).join("")}</select>` : ""}
-        <label class="sr-only" for="ch-q">Im Protokoll suchen</label>
-        <input id="ch-q" type="search" placeholder="Suche: Feld, Wert, Person">
+        </div>
+        <div class="list-toolbar-search">
+          <label class="sr-only" for="ch-q">Im Protokoll suchen</label>
+          <input id="ch-q" type="search" placeholder="Suche: Feld, Wert, Person">
+        </div>
       </form>
       <div id="changes-body">${changeListHtml(data.changes)}</div>
     </div>
