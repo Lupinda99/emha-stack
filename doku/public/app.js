@@ -954,13 +954,17 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderDevicesView(parts[1], parts[3], query)));
   }
   // Geräteakte (Paket T, 2026-09-24, device-file-ui.js): EIN Gerät, ein Schlüssel (`g<id>`/`r<id>`,
-  // eindeutig über devices UND general_devices). `/geraete-alle` ist die kombinierte Liste beider
-  // Tabellen für diesen Kunden (Spec „Zentrale Geräteliste"). Eigene Routen statt einer Erweiterung
-  // von renderDevicesView oben: dieselbe Merge-Trennung wie device-file-ui.js selbst.
+  // eindeutig über devices UND general_devices). Task 3 (Navigations-Umbau Welle 1): g-Schlüssel
+  // laufen seit nav-map.js/legacyRedirect nie mehr hier an (Umleitung auf die neue Geräteliste,
+  // #/kunden/:id/geraete/:id, VOR dieser Zeile) — die Route bleibt trotzdem stehen, weil r-Schlüssel
+  // (Schrankgeräte ohne general_devices-Zeile: rmm-checks-ui.js, rmm-worklist-ui.js,
+  // rmm-patches-ui.js, rmm-incident-ui.js, network-plan-ui.js verlinken teils dorthin) in Welle 1
+  // noch keinen Ersatz in IT-Doku › Standorte & Schränke haben. Abweichung vom Brief, s. Bericht.
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraet")
     return dispatchRoute(renderDeviceFile(parts[1], parts[3]));
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete-alle")
-    return dispatchRoute(renderDeviceFileList(parts[1]));
+  // `/geraete-alle` (die frühere kombinierte Liste) läuft seit legacyRedirect (Task 1) auf die neue
+  // Geräteliste um; die Route selbst braucht es deshalb nicht mehr (renderDeviceFileList bleibt als
+  // Funktion stehen, falls sie an anderer Stelle noch gebraucht wird).
   // Netzwerkplan (Paket R, 2026-09-24, network-plan-ui.js): automatisch aus Schränken/
   // Verbindungen/Geräteliste erzeugte Grafik. ?location=<id> filtert auf einen Standort,
   // ?geraet=<key> kommt aus der Geräteakte ("Im Netzwerkplan zeigen") und hebt den Knoten hervor.
@@ -7505,7 +7509,7 @@ Promise.all([loadMe(), domReady]).then(() => route());
 // zurück zur Liste und erneut scrollen.
 // ============================================================================
 
-let deviceViewState = { customerId: null, items: [], filter: "", total: 0 };
+let deviceViewState = { customerId: null, items: [], filter: "", total: 0, agents: [], agentsAvailable: true, segment: "" };
 const DEVICE_PAGE_SIZE = 100;
 // Zeilenmenü der Geräteliste links (shared/row-menu.js) — Öffnen / neuer Tab / Link kopieren
 // kommen vom gemeinsamen Menü.
@@ -7562,29 +7566,87 @@ function relativeTimeDe(ms) {
   return `vor über einem Jahr`;
 }
 
-async function renderDevicesView(customerId, deviceId) {
-  view.innerHTML = loadingHtml("Lädt Geräte...");
-  // Seitenweise (Kap. 161): die erste Seite sofort, der Rest auf Knopfdruck. Bei den meisten Kunden
-  // ist die erste Seite bereits alles.
-  const { items, total } = await api(`/api/customers/${customerId}/devices-overview?limit=${DEVICE_PAGE_SIZE}`);
-  deviceViewState = { customerId, items, total, filter: deviceViewState.filter || "" };
+// Eine Geräteliste je Kunde (Task 3, Navigations-Umbau Welle 1, 2026-09-28): Doku-Geräte UND
+// RMM-Agenten in einer Zeile (device-list-merge.js, mergeDeviceRows) — ein Agent ohne verknüpftes
+// Doku-Gerät fällt nicht mehr weg, sondern erscheint als eigene Zeile ("nur Agent", Review Focus
+// 3). Agenten kommen best-effort dazu: ohne rmm.view liefert /agents 403 → keine Agent-Spalte,
+// keine Fehlerkarte (Review Focus 1).
+function toMergeDevice(d) {
+  return { id: d.id, name: d.name, type: d.geraetetyp || "", location: d.location_name || "" };
+}
+// Zustand des Agenten aus denselben Feldern, die renderAgentsView/agentContact schon nutzen — hier
+// nur auf die fünf groben Zustände von mergeDeviceRows verdichtet, keine neue Logik.
+function agentMergeState(a) {
+  if (a.approval_pending_at) return "pending";
+  if (a.status === "revoked") return "offline";
+  const c = agentContact(a);
+  if (c.dot === "is-ok") return "online";
+  if (c.dot === "is-stale") return "warn";
+  return "offline";
+}
+function toMergeAgent(a) {
+  return { id: a.id, general_device_id: a.general_device_id, hostname: a.hostname, state: agentMergeState(a), type: a.device_type || "", location: a.location_name || "" };
+}
+const DEVICE_ROW_AGENT_STATE = {
+  online: { dot: "is-ok", word: "Online" },
+  warn: { dot: "is-stale", word: "Kontakt unregelmäßig" },
+  offline: { dot: "is-never", word: "Offline" },
+  pending: { dot: "is-stale", word: "wartet auf Freigabe" },
+};
+const DEVICE_SEGMENTS = [["", "Alle"], ["agent", "Mit Agent"], ["ohne", "Ohne Agent"], ["probleme", "Probleme"]];
 
-  const { customer } = await api(`/api/customers/${customerId}`);
-  deviceViewState.customer = customer;
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Geräte");
+// Normiert die Auswahl aus der Route (Zahl = Doku-Gerät, "agent-<id>" = Agent ohne Gerät) auf den
+// Zeilenschlüssel aus mergeDeviceRows ("d<id>"/"a<id>").
+function deviceRowKeyFor(selection) {
+  if (selection == null) return null;
+  const m = /^agent-(\d+)$/.exec(String(selection));
+  return m ? `a${m[1]}` : `d${selection}`;
+}
+
+function deviceSegmentedHtml(customerId, selection, segment, rows) {
+  const M = window.dokuDeviceListMerge;
+  const hrefFor = (seg) => {
+    const p = new URLSearchParams();
+    if (seg) p.set("filter", seg);
+    const base = `#/kunden/${customerId}/geraete${selection != null ? `/${selection}` : ""}`;
+    const s = p.toString();
+    return s ? `${base}?${s}` : base;
+  };
+  return `<div class="segmented" role="group" aria-label="Geräte filtern">${DEVICE_SEGMENTS.map(([key, label]) => {
+    const n = M.filterRows(rows, key).length;
+    const on = segment === key;
+    return `<a class="seg-btn${on ? " is-active" : ""}" href="${hrefFor(key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(label)} <span class="chip-count">${n}</span></a>`;
+  }).join("")}</div>`;
+}
+
+async function renderDevicesView(customerId, deviceId, query) {
+  view.innerHTML = loadingHtml("Lädt Geräte...");
+  const segment = query && DEVICE_SEGMENTS.some(([k]) => k === query.get("filter")) ? query.get("filter") : "";
+  // Seitenweise (Kap. 161): die erste Seite sofort, der Rest auf Knopfdruck. Bei den meisten Kunden
+  // ist die erste Seite bereits alles. Agenten kommen in einem Rutsch dazu (kein Postgres-Deckel
+  // pro Kunde nötig) und dürfen scheitern (kein rmm.view) — dann bleibt die Agent-Spalte einfach leer.
+  const [{ items, total }, agentsRes, { customer }] = await Promise.all([
+    api(`/api/customers/${customerId}/devices-overview?limit=${DEVICE_PAGE_SIZE}`),
+    api(`/api/customers/${customerId}/agents`).catch(() => null),
+    api(`/api/customers/${customerId}`),
+  ]);
+  deviceViewState = {
+    customerId, items, total, filter: deviceViewState.customerId === customerId ? deviceViewState.filter || "" : "",
+    agents: agentsRes ? agentsRes.items : [], agentsAvailable: !!agentsRes, segment, customer,
+  };
+  setHeaderPath(customer.name, "Geräte");
   setShellCustomer(customer);
 
+  const mergedAll = window.dokuDeviceListMerge.mergeDeviceRows(items.map(toMergeDevice), deviceViewState.agents.map(toMergeAgent));
+
   view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
-    customer.name
-  )}</a></div>
-        <h1>Geräte</h1>
-      </div>
+    <div class="toolbar">
+      ${deviceSegmentedHtml(customerId, deviceId, segment, mergedAll)}
+      <span class="spacer"></span>
       <div class="cluster">
-        ${rmmButtonHtml(customerId)}
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku?tab=general-devices">Als Tabelle</a>
+        <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete/bericht">Compliance-Bericht</a>
+        ${meState.canWrite ? `<a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku?tab=general-devices">Gerät erfassen</a>` : ""}
+        ${can("rmm.view") ? `<a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>` : ""}
       </div>
     </div>
 
@@ -7639,13 +7701,16 @@ async function renderDevicesView(customerId, deviceId) {
     }, 250);
   });
 
-  if (deviceId) {
-    await renderDeviceDetail(deviceId);
-  } else {
+  const agentMatch = deviceId != null ? /^agent-(\d+)$/.exec(String(deviceId)) : null;
+  if (deviceId == null) {
     document.getElementById("dev-detail").innerHTML = `
       <div class="dev-placeholder">
         <p>Wähle links ein Gerät aus.</p>
       </div>`;
+  } else if (agentMatch) {
+    await renderUnlinkedAgentDetail(customerId, agentMatch[1]);
+  } else {
+    await renderDeviceDetail(deviceId);
   }
 }
 
@@ -7663,7 +7728,7 @@ function renderDeviceRail(selectedId) {
   // Serverseitig gefiltert: nicht noch einmal im Browser filtern, sonst fehlen Treffer über
   // Standortnamen, die der Server kennt und die Liste nicht anzeigt.
   const q = deviceViewState.serverFiltered ? "" : deviceViewState.filter.trim().toLowerCase();
-  const items = q
+  const devices = q
     ? deviceViewState.items.filter(
         (d) =>
           d.name.toLowerCase().includes(q) ||
@@ -7671,44 +7736,51 @@ function renderDeviceRail(selectedId) {
           (d.geraetetyp || "").toLowerCase().includes(q)
       )
     : deviceViewState.items;
+  // Agenten ohne Gerät bleiben eigene Zeilen (Review Focus 3) — auch bei aktiver Suche, solange
+  // ihr Rechnername passt. Ein Agent AN einem Gerät folgt der Gerätesuche (verschwindet mit ihm).
+  const deviceIds = new Set(devices.map((d) => d.id));
+  const agents = (deviceViewState.agents || []).filter((a) =>
+    a.general_device_id ? deviceIds.has(a.general_device_id) : !q || (a.hostname || "").toLowerCase().includes(q)
+  );
+  let rows = window.dokuDeviceListMerge.mergeDeviceRows(devices.map(toMergeDevice), agents.map(toMergeAgent));
+  rows = window.dokuDeviceListMerge.filterRows(rows, deviceViewState.segment);
 
-  document.getElementById("dev-count").textContent =
-    items.length === deviceViewState.items.length
-      ? `${items.length} ${items.length === 1 ? "Gerät" : "Geräte"}`
-      : `${items.length} von ${deviceViewState.items.length}`;
+  document.getElementById("dev-count").textContent = `${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"}`;
 
-  if (items.length === 0) {
+  if (rows.length === 0) {
     list.innerHTML = `<li class="dev-group">Kein Treffer</li>`;
     return;
   }
 
-  // Nach Standort gruppiert, Geräte ohne Standort am Ende — das ist die
-  // Reihenfolge, in der auch das Backend sortiert.
+  const selKey = deviceRowKeyFor(selectedId);
+  // Nach Standort gruppiert, ohne Standort am Ende — dieselbe Reihenfolge wie zuvor je Gerät.
   const groups = new Map();
-  for (const d of items) {
-    const key = d.location_name || "Ohne Standort";
+  for (const r of rows) {
+    const key = r.location || "Ohne Standort";
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(d);
+    groups.get(key).push(r);
   }
 
   list.innerHTML = [...groups.entries()]
-    .map(([location, devices]) => {
-      const rows = devices
-        .map((d) => {
-          const st = deviceStatus(d);
-          const selected = String(d.id) === String(selectedId);
-          return `<li><a class="dev-item" data-device-id="${d.id}" data-row-menu="doku-rmm-device"
-                       href="#/kunden/${deviceViewState.customerId}/geraete/${d.id}"
-                       aria-current="${selected}" title="${escapeHtml(st.label)}">
+    .map(([location, groupRows]) => {
+      const items = groupRows
+        .map((r) => {
+          const selected = r.key === selKey;
+          const href = r.deviceId != null
+            ? `#/kunden/${deviceViewState.customerId}/geraete/${r.deviceId}`
+            : `#/kunden/${deviceViewState.customerId}/geraete/agent-${r.agentId}`;
+          const st = r.deviceId != null ? deviceStatus(deviceViewState.items.find((d) => d.id === r.deviceId) || {}) : { dot: "is-never", label: "kein Doku-Gerät" };
+          const ag = DEVICE_ROW_AGENT_STATE[r.agentState];
+          return `<li><a class="dev-item" data-device-id="${r.deviceId != null ? r.deviceId : ""}" ${r.deviceId != null ? 'data-row-menu="doku-rmm-device"' : ""}
+                       href="${href}" aria-current="${selected}" title="${escapeHtml(r.deviceId != null ? st.label : "Agent ohne verknüpftes Doku-Gerät")}">
             <span class="dot ${st.dot}" aria-hidden="true"></span>
-            <span class="dev-item-name">${escapeHtml(d.name)}</span>
-            ${d.agent_id ? `<span class="dev-item-rmm" title="Im RMM (Agent)">${RMM_BTN_ICON}<span class="sr-only">im RMM</span></span>` : ""}
-            ${d.geraetetyp ? `<span class="dev-item-type">${escapeHtml(d.geraetetyp)}</span>` : ""}
-            ${d.pending_suggestions ? `<span class="dev-item-badge" title="${d.pending_suggestions} erkannte Änderungen">${d.pending_suggestions}</span>` : ""}
+            <span class="dev-item-name">${escapeHtml(r.name)}${r.deviceId == null ? ` <span class="muted">— nur Agent</span>` : ""}</span>
+            ${ag ? `<span class="dev-item-rmm"><span class="dot ${ag.dot}" aria-hidden="true"></span> ${escapeHtml(ag.word)}</span>` : ""}
+            ${r.type ? `<span class="dev-item-type">${escapeHtml(r.type)}</span>` : ""}
           </a></li>`;
         })
         .join("");
-      return `<li class="dev-group">${escapeHtml(location)}</li>${rows}`;
+      return `<li class="dev-group">${escapeHtml(location)}</li>${items}`;
     })
     .join("");
 
@@ -7725,6 +7797,53 @@ function renderDeviceRail(selectedId) {
     list.scrollTop = Math.max(0, top);
   }
 
+}
+
+// Detail einer Zeile ohne Doku-Gerät ("nur Agent"): dieselbe Karte wie im früheren Agenten-Reiter
+// (unlinkedAgentRowHtml, agentActionsHtml-Nachbarschaft) — Verknüpfen mit einem vorhandenen Gerät
+// oder als neues Gerät anlegen (linkAgentToDevice, /api/agents/:id/create-device, beide vorhanden).
+async function renderUnlinkedAgentDetail(customerId, agentId) {
+  const target = document.getElementById("dev-detail");
+  if (!target) return;
+  target.innerHTML = loadingHtml("Lädt Agent...");
+  const agent = (deviceViewState.agents || []).find((a) => String(a.id) === String(agentId));
+  if (!agent) {
+    target.innerHTML = `<div class="empty-state"><h2>Agent nicht gefunden</h2><p>Er wurde vielleicht inzwischen verknüpft oder entfernt.</p></div>`;
+    return;
+  }
+  target.innerHTML = `
+    <div class="dev-head"><h1 class="dev-title">${escapeHtml(agent.hostname)}</h1><p class="muted">Meldet sich, ist aber keinem Doku-Gerät zugeordnet.</p></div>
+    <ul class="rel-list">${unlinkedAgentRowHtml(agent, deviceViewState.items || [])}</ul>
+  `;
+  target.querySelectorAll(".agent-link-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.agentId;
+      const select = target.querySelector(`.agent-link-select[data-agent-id="${id}"]`);
+      const linkDeviceId = select?.value;
+      if (!linkDeviceId) { select?.focus(); return; }
+      btn.disabled = true;
+      try {
+        if (await linkAgentToDevice(id, linkDeviceId)) window.location.hash = `/kunden/${customerId}/geraete/${linkDeviceId}`;
+        else btn.disabled = false;
+      } catch (err) {
+        btn.disabled = false;
+        stackDialog.error(err.message || "Zuordnen fehlgeschlagen");
+      }
+    });
+  });
+  target.querySelectorAll(".agent-create-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!await stackDialog.confirm(`„${btn.dataset.name}" als neues Gerät in der Dokumentation anlegen?`)) return;
+      btn.disabled = true;
+      try {
+        const created = await api(`/api/agents/${btn.dataset.agentId}/create-device`, { method: "POST" });
+        window.location.hash = `/kunden/${customerId}/geraete/${created.id}`;
+      } catch (err) {
+        btn.disabled = false;
+        stackDialog.error(err.message || "Anlegen fehlgeschlagen");
+      }
+    });
+  });
 }
 
 // --- Detailansicht eines Geräts --------------------------------------------------------------
