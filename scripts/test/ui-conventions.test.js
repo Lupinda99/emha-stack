@@ -365,12 +365,13 @@ function countTablesWithoutDataTable(src) {
 }
 
 // Reiter in einer Karte: die Karte gehört unter die Reiter, nicht die Reiter in die Karte
-// (Playbook 7d). Gleiche Kartenerkennung wie h1InsideCard.
+// (Playbook 7d). Gleiche Kartenerkennung wie h1InsideCard. `form.card` zählt auch als Karte
+// (tickets-Kalender hatte den Umschalter in <form class="card"> versteckt — Nachbesserung e1-fix).
 // Auch per Hilfsfunktion eingesetzte Reiter zählen (`${tabsHtml()}` in lookup/pass).
 const TABS_MARK = /\brole=["']tablist["']|\bclass=["'](?:[^"']*\s)?tabs(?:\s[^"']*)?["']|\$\{\s*\w*[tT]abs\w*\(/;
 function countTabsInsideCard(src) {
   let n = 0;
-  const open = /<(div|section|article)\b[^>]*\bclass=["']([^"']*)["'][^>]*>/g;
+  const open = /<(div|section|article|form)\b[^>]*\bclass=["']([^"']*)["'][^>]*>/g;
   let m;
   while ((m = open.exec(src))) {
     if (!/(?:^|\s)card(?:\s|$)/.test(m[2])) continue;

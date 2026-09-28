@@ -910,8 +910,11 @@ const TICKET_COLUMNS = [
   { key: "updated", label: "Aktualisiert" },
 ];
 // Zwischen 640 und 1480 px (siehe tokens.css .col-mid): weniger wichtige Spalten aus, damit die
-// Liste ohne waagerechtes Scrollen passt — Zuständig/SLA-Rest/Aktualisiert bleiben über die
-// Spaltenauswahl bzw. in der Akte selbst einsehbar (Design-Runde „Einheitlich" 2026-09-28).
+// Liste in der Voreinstellung ohne waagerechtes Scrollen passt — Zuständig/SLA-Rest/Aktualisiert
+// bleiben über die Spaltenauswahl bzw. in der Akte selbst einsehbar (Design-Runde „Einheitlich"
+// 2026-09-28). Gilt nur, solange niemand in „Spalten und Dichte" war (tablePrefs.customized):
+// wer die Spaltenwahl einmal ausdrücklich gespeichert hat, wollte alle dort angehakten Spalten
+// sehen — die Liste darf ihm dann keine davon mehr wegnehmen (Nachbesserung e1-fix).
 const MID_HIDE = new Set(["assignee", "sla", "updated"]);
 const TABLE_PREFS_KEY = "tickets.table";
 // Spaltenwahl ist eine Bequemlichkeit dieses einen Browsers — sie gehört nicht in die
@@ -921,7 +924,7 @@ const TABLE_PREFS_KEY = "tickets.table";
 // Schalter für dieselbe Sache (Nachbesserung d2-fix). Die Ticketliste folgt jetzt nur noch dem
 // globalen Schalter, ganz ohne eigene Zeile in den Prefs.
 function loadTablePrefs() {
-  const fallback = { columns: TICKET_COLUMNS.filter((c) => !c.off).map((c) => c.key) };
+  const fallback = { columns: TICKET_COLUMNS.filter((c) => !c.off).map((c) => c.key), customized: false };
   try {
     const raw = JSON.parse(localStorage.getItem(TABLE_PREFS_KEY) || "null");
     if (!raw || typeof raw !== "object") return fallback;
@@ -931,7 +934,7 @@ function loadTablePrefs() {
     // sähe, wer die Spalten einmal angepasst hat, eine neue Spalte nie.
     const seen = Array.isArray(raw.known) ? raw.known : known.filter((k) => k !== "time");
     for (const c of TICKET_COLUMNS) if (!c.off && !seen.includes(c.key) && !columns.includes(c.key)) columns = [...columns, c.key];
-    return { columns: columns.length ? columns : fallback.columns };
+    return { columns: columns.length ? columns : fallback.columns, customized: true };
   } catch {
     return fallback;
   }
@@ -944,6 +947,11 @@ function saveTablePrefs(prefs) {
   }
 }
 let tablePrefs = loadTablePrefs();
+// Nur solange tablePrefs.customized false ist (siehe MID_HIDE-Kommentar oben) blendet die Liste
+// zwischen 640 und 1480 px etwas aus.
+function isMidHide(key) {
+  return !tablePrefs.customized && MID_HIDE.has(key);
+}
 
 // Handy-Karten (tokens.css 7c, data-card): Titel als Überschrift, Status rechts daneben, Nummer,
 // Kunde, Priorität und SLA als eine Metazeile — rund 70 px je Ticket statt sechs gestapelter Zeilen.
@@ -982,7 +990,7 @@ function ticketCellHtml(col, t) {
 const COLUMN_SORT = { number: "number", title: "title", customer: "customer", status: "status", priority: "priority", assignee: "assignee", sla: "due", updated: "updated" };
 function columnHeadHtml(c, sort) {
   const key = sort && COLUMN_SORT[c.key];
-  const names = [c.mobile ? "" : "col-desk", MID_HIDE.has(c.key) ? "col-mid" : "", c.key === "time" ? "num" : ""].filter(Boolean).join(" ");
+  const names = [c.mobile ? "" : "col-desk", isMidHide(c.key) ? "col-mid" : "", c.key === "time" ? "num" : ""].filter(Boolean).join(" ");
   const cls = names ? ` class="${names}"` : "";
   if (!key) return `<th scope="col"${cls}>${c.label}</th>`;
   const active = sort.sort === key;
@@ -1008,7 +1016,7 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
       ${selectable ? `<td class="select-cell"><label class="sr-only" for="bulk-${t.id}">${escapeHtml(t.label)} auswählen</label><input type="checkbox" id="bulk-${t.id}" class="bulk-box" data-id="${t.id}"></td>` : ""}
       ${cols
         .map((c) => {
-          const classes = [c.key === "number" ? "ticket-number" : "", c.key === "title" ? "title-cell" : "", c.key === "updated" ? "date-cell" : "", c.key === "time" ? "num" : "", c.key === "customer" ? "customer-cell" : "", c.key === "assignee" ? "assignee-cell" : "", c.mobile ? "" : "col-desk", MID_HIDE.has(c.key) ? "col-mid" : ""].filter(Boolean).join(" ");
+          const classes = [c.key === "number" ? "ticket-number" : "", c.key === "title" ? "title-cell" : "", c.key === "updated" ? "date-cell" : "", c.key === "time" ? "num" : "", c.key === "customer" ? "customer-cell" : "", c.key === "assignee" ? "assignee-cell" : "", c.mobile ? "" : "col-desk", isMidHide(c.key) ? "col-mid" : ""].filter(Boolean).join(" ");
           const card = CARD_ROLE[c.key] ? ` data-card="${CARD_ROLE[c.key]}"` : "";
           return `<td data-label="${escapeHtml(c.label)}"${card}${classes ? ` class="${classes}"` : ""}${c.key === "title" ? ` title="${escapeHtml(t.title)}"` : c.key === "customer" && t.customerName ? ` title="${escapeHtml(t.customerName)}"` : ""}>${ticketCellHtml(c, t)}</td>`;
         })
@@ -1067,6 +1075,8 @@ function wireTableMenu(onChange) {
     box.addEventListener("change", () => {
       const key = box.dataset.key;
       tablePrefs.columns = box.checked ? [...new Set([...tablePrefs.columns, key])] : tablePrefs.columns.filter((k) => k !== key);
+      // Ab hier gilt MID_HIDE nicht mehr (siehe isMidHide) — sofort, nicht erst nach Neuladen.
+      tablePrefs.customized = true;
       saveTablePrefs(tablePrefs);
       onChange();
     })
@@ -3960,21 +3970,19 @@ async function renderKalender(customerParam) {
   else if (customerParam) kalenderState.customerId = customerParam;
   const isWeek = kalenderState.view === "woche";
   view.innerHTML = `
+    <div class="tabs is-pills" role="tablist" aria-label="Ansicht">
+      <button type="button" role="tab" aria-selected="${!isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? "" : " active"}" id="cal-view-monat">Monat</button>
+      <button type="button" role="tab" aria-selected="${isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? " active" : ""}" id="cal-view-woche">Woche</button>
+    </div>
     <form class="card" id="cal-filter">
       <div class="field-row">
         ${field(`<label for="cal-customer">Kunde</label>`, `<select id="cal-customer">${customerOptionsHtml(kalenderState.customerId, { empty: "Alle Kunden" })}</select>`)}
         ${field(`<label for="cal-assignee">Zuständig</label>`, `<select id="cal-assignee">${userOptionsHtml(kalenderState.assignee, { empty: "Alle" })}</select>`)}
       </div>
-      <div class="actions" style="justify-content:space-between; flex-wrap:wrap; row-gap:var(--space-2);">
-        <div class="tabs is-pills m-0" role="tablist" aria-label="Ansicht">
-          <button type="button" role="tab" aria-selected="${!isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? "" : " active"}" id="cal-view-monat">Monat</button>
-          <button type="button" role="tab" aria-selected="${isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? " active" : ""}" id="cal-view-woche">Woche</button>
-        </div>
-        <div class="actions" style="justify-content:flex-start;">
-          <button type="button" class="btn btn-ghost btn-sm" id="cal-prev">${isWeek ? "‹ Vorwoche" : "‹ Vormonat"}</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="cal-today">Heute</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="cal-next">${isWeek ? "Folgewoche ›" : "Folgemonat ›"}</button>
-        </div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="cal-prev">${isWeek ? "‹ Vorwoche" : "‹ Vormonat"}</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="cal-today">Heute</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="cal-next">${isWeek ? "Folgewoche ›" : "Folgemonat ›"}</button>
       </div>
     </form>
     <div id="cal-body" class="mt-4"></div>
