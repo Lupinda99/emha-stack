@@ -242,7 +242,7 @@ function renderNetworkTool(panel, agent) {
             <div class="text-sm muted">MAC ${escapeHtml(wake.mac || "unbekannt")} · ${wake.relay
               ? `weckt über ${escapeHtml(wake.relay.hostname)}` : escapeHtml(wake.blocked || "kein anderer Agent an diesem Standort online")}</div></div>
         </div>
-        <p class="m-0 hint">Aufwecken: Knopf „Aufwecken“ oben im Kopf der Geräteseite (Abschluss-Fixrunde 3, ein Weg). Ein ausgeschaltetes Gerät kann keinen Auftrag abholen. Ein anderer Agent im selben Netz schickt das Weck-Paket; im BIOS und an der Netzwerkkarte muss Wake-on-LAN an sein.</p>
+        <p class="m-0 hint">Aufwecken: Knopf „Aufwecken“ oben im Kopf der Geräteseite. Ein ausgeschaltetes Gerät kann keinen Auftrag abholen. Ein anderer Agent im selben Netz schickt das Weck-Paket; im BIOS und an der Netzwerkkarte muss Wake-on-LAN an sein.</p>
       </section>
       <section class="mt-4 card stack">
         <div class="toolbar"><strong>Netzwerksuche von diesem Gerät aus</strong></div>

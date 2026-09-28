@@ -1358,16 +1358,17 @@ Notfallplan-Karte bleibt bei „kein System"/Ausfall ganz versteckt statt eine l
 **Zentrale Geräteliste.** `#/kunden/<id>/geraete-alle` (je Kunde) und `#/geraete-alle`
 (kundenübergreifend, Mehr-Menü „Alle Geräte“ der Startseite — Papierkorb immer raus, inaktive
 Kunden nur mit Schalter). Kundenübergreifend seit 26.09.2026 serverseitig:
-`GET /api/device-file-list-all?page=&pageSize=&q=&type=&location=&customer=&agent=any|none|online|offline&alerts=1&reboot=1&problems=1&activeOnly=1`
+`GET /api/device-file-list-all?page=&pageSize=&q=&type=&location=&customer=&agent=any|none|online&alerts=1&reboot=1&state=&sort=&activeOnly=1`
 → `{ items, total, page, pageSize, types, locations }` (EIN `UNION ALL` über `general_devices`
 und unverknüpfte Schrankgeräte, 100 je Seite, höchstens 500; vorher fester Deckel 500 mit
-Filtern nur auf den geladenen Zeilen). Die Filter stehen im Hash (`#/geraete-alle?agent=offline&
-alarme=1&neustart=1&probleme=1&typ=&standort=&kunde=&q=&seite=`); die KPI-Kacheln der
+Filtern nur auf den geladenen Zeilen). Die Filter stehen im Hash (`#/rmm?ansicht=geraete&zustand=&agent=mit|ohne|online&
+alarme=1&neustart=1&typ=&standort=&kunde=&q=&sortierung=&seite=`; alte Adressen mit `probleme=1`
+oder `agent=offline` landen im Zustandsfilter „Mit Befund“ bzw. „Offline“); die KPI-Kacheln der
 RMM-Übersicht verlinken dorthin, „Nicht zugeordnet“ auf die Agentenseite des (ersten) Kunden mit
 Agenten ohne Gerät, die Kundentabelle der Übersicht verlinkt Offline/Alerts gefiltert und hat eine
-Spalte „Ohne Gerät“. „Nur mit Problemen“ serverseitig = Alarm, Agent nicht online (> 10 min),
-Patches offen oder Garantie abgelaufen — der Überwachungszustand aus status zählt dort nicht
-(liegt in einer anderen App). Offline = dieselbe Regel wie die Kachel (> 30 min oder nie).
+Spalte „Ohne Gerät“. Der Zustandsfilter (Mit Befund, Offline, Kritisch, Warnung, In Ordnung)
+kommt aus dem Lagebild (`lib/rmm-fleet.js`) und ersetzt die früheren Filter „Nur mit Problemen“
+und „Agent offline“; der Überwachungszustand aus status zählt dort nicht (liegt in einer anderen App).
 Spalten: Name, [Kunde], Typ, Standort, IP, Online, Patches offen,
 Überwachung, Tickets offen, Garantie bis; Standort/Garantie fallen unter 640 px weg
 (`.data-table.is-cards .col-desk`, wie tickets' Spaltenwahl). Überwachungszustand und offene

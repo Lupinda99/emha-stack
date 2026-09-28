@@ -99,8 +99,9 @@ unter **Mehr → Daten importieren**.
 Über alle Kunden zeigt **RMM → Lagebild → Alle Geräte** jedes Gerät mit Zustand (Offline, Kritisch,
 Warnung, In Ordnung, mit Befunden), offenen Tickets, offenen Patches, Überwachung und Garantie. Diese
 Liste kommt seitenweise
-(100 je Seite); Suche (Name, IP, Seriennummer, Kunde) und Filter (Typ, Standort, Agent online oder
-offline, offener Alarm, Neustart ausstehend, nur mit Problemen, Zustand) gelten für den ganzen Bestand und
+(100 je Seite); Suche (Name, IP, Seriennummer, Kunde) und Filter (Zustand: Alle, Mit Befund, Offline,
+Kritisch, Warnung, In Ordnung; Typ, Standort, mit/ohne Agent bzw. Agent online, offener Alarm,
+Neustart ausstehend) gelten für den ganzen Bestand und
 stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen kannst. Die Kachel
 „Neustart ausstehend“ im RMM-Lagebild führt direkt dorthin.
 

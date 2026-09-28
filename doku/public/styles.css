@@ -1753,7 +1753,6 @@ a.tab-btn { display: inline-flex; align-items: center; }
 
 /* RMM-Kennzeichen an Geräten (2026-09-24): kleines Monitor-Symbol, Klick öffnet das Gerät im RMM. */
 .dev-item-rmm { display: inline-flex; color: var(--accent); flex: none; }
-.rmm-device-link { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; }
 
 /* Geräteakte (Paket T, 2026-09-24, device-file-ui.js): Kartenraster der Akte, Stammdaten als
    Zwei-Spalten-Definitionsliste, einfache Aufzählungen (Tickets/Dokumente/Verlauf) ohne Aufzählungszeichen. */
@@ -1767,7 +1766,6 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .def-row dd { margin: 0; word-break: break-word; }
 .plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .table-scroll { overflow-x: auto; }
-.rmm-device-link svg { flex: none; color: var(--accent); }
 
 /* Netzwerkplan (Paket R, Ausbau-Playbook 2026-09-24, network-plan-ui.js): selbst gerendertes SVG,
    Zoom/Pan über das viewBox-Attribut. Alle Farben über Tokens statt fester Werte — hell/dunkel

@@ -533,7 +533,7 @@ function moduleUrlDF(slug, path, params) {
 // die Tabelle zeigt bis dahin "…" in diesen Spalten statt zu warten.
 let deviceFileListState = {
   customerId: null, crossCustomer: false, activeOnly: false,
-  items: [], type: "", location: "", onlyProblems: false, extrasLoaded: false,
+  items: [], type: "", location: "", extrasLoaded: false,
 };
 
 // "Alle Geräte" (offener Punkt 7): die kundenübergreifende Geräteliste. Seit dem Navigations-Umbau
@@ -553,7 +553,7 @@ function allDevicesFiltersFromQuery(query) {
   return {
     q: q.get("q") || "", type: q.get("typ") || "", location: q.get("standort") || "", customer: q.get("kunde") || "",
     agent: q.get("agent") === "offline" ? "" : agentByHash[q.get("agent")] || "",
-    alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1", problems: false,
+    alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1",
     page: Math.min(999999, Math.max(1, Number.parseInt(q.get("seite"), 10) || 1)),
     // D1 (Abschluss-Fixrunde): Zustand aus dem Lagebild (lib/rmm-fleet.js), serverseitig gefiltert.
     state: ALL_DEVICES_STATES.some(([k]) => k === stateParam) ? stateParam : "",
@@ -572,7 +572,6 @@ function allDevicesHash(f) {
   if (f.agent) p.set("agent", ALL_DEVICES_AGENT_HASH[f.agent]);
   if (f.alerts) p.set("alarme", "1");
   if (f.reboot) p.set("neustart", "1");
-  if (f.problems) p.set("probleme", "1");
   if (f.state) p.set("zustand", f.state);
   if (f.sort) p.set("sortierung", f.sort);
   if (f.page > 1) p.set("seite", String(f.page));
@@ -583,7 +582,7 @@ function allDevicesHash(f) {
 function allDevicesApiUrl(f, activeOnly) {
   const p = new URLSearchParams({ activeOnly: activeOnly ? "1" : "0", page: String(f.page) });
   for (const k of ["q", "type", "location", "customer", "agent"]) if (f[k]) p.set(k, f[k]);
-  for (const k of ["alerts", "reboot", "problems"]) if (f[k]) p.set(k, "1");
+  for (const k of ["alerts", "reboot"]) if (f[k]) p.set(k, "1");
   if (f.state) p.set("state", f.state);
   if (f.sort) p.set("sort", f.sort);
   return `/api/device-file-list-all?${p}`;
@@ -668,7 +667,7 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
   setHeaderPath(...headerSegments);
   deviceFileListState = {
     customerId, crossCustomer, activeOnly: deviceFileListState.activeOnly,
-    items, type: "", location: "", onlyProblems: false, extrasLoaded: false, server,
+    items, type: "", location: "", extrasLoaded: false, server,
     // Mehrfachauswahl (Tiefe-Runde R3): nur kundenübergreifend, nur dokumentierte Geräte.
     selected: new Map(),
   };
@@ -897,7 +896,7 @@ function renderDeviceFileListTable() {
   const s = deviceFileListState;
   // Nur noch serverseitig (RMM › Lagebild › Alle Geräte): die Seite ist schon gefiltert.
   const rows = s.items;
-  const colCount = 10 + (s.crossCustomer ? 1 : 0) + (s.server ? 2 : 0);
+  const colCount = 12 + (s.crossCustomer ? 1 : 0);
   if (rows.length === 0) {
     tbody.innerHTML = `<tr><td colspan="${colCount}" class="muted">Kein Treffer.</td></tr>`;
     return;
@@ -913,13 +912,11 @@ function renderDeviceFileListTable() {
       );
       const ticketsCell = cell(() => (i.openTickets == null ? `<span class="muted">—</span>` : String(i.openTickets)));
       const warrantyExpired = i.warrantyUntil && new Date(i.warrantyUntil).getTime() < Date.now();
-      const selectCell = s.server
-        ? `<td class="select-cell">${i.source === "general" ? `<label class="check"><input type="checkbox" class="dfl-select" data-key="${escapeHtml(i.key)}"${s.selected && s.selected.has(i.key) ? " checked" : ""}> <span class="sr-only">${escapeHtml(i.name)} auswählen</span></label>` : ""}</td>`
-        : "";
+      const selectCell = `<td class="select-cell">${i.source === "general" ? `<label class="check"><input type="checkbox" class="dfl-select" data-key="${escapeHtml(i.key)}"${s.selected && s.selected.has(i.key) ? " checked" : ""}> <span class="sr-only">${escapeHtml(i.name)} auswählen</span></label>` : ""}</td>`;
       return `<tr data-row-menu="doku-device" data-customer-id="${i.customerId || s.customerId}" data-key="${escapeHtml(i.key)}">
         ${selectCell}
         <td data-label="Name"><a class="row-link" href="${deviceHref(i.customerId || s.customerId, i.key)}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}${i.pendingReboot ? ` <span class="badge">Neustart ausstehend</span>` : ""}${i.inMaintenance ? ` <span class="badge badge-info">‖ Wartung</span>` : ""}</td>
-        ${s.server ? `<td data-label="Zustand">${i.fleetState ? `${fleetStateHtml({ state: i.fleetState, inMaintenance: i.inMaintenance })}${(i.issues || []).length ? `<ul class="fleet-issues">${i.issues.slice(0, 3).map((x) => `<li class="is-${escapeHtml(x.level)}">${escapeHtml(x.text)}</li>`).join("")}</ul>` : ""}` : i.hasAgent ? `<span class="muted">–</span>` : `<span class="muted">kein Agent</span>`}</td>` : ""}
+        <td data-label="Zustand">${i.fleetState ? `${fleetStateHtml({ state: i.fleetState, inMaintenance: i.inMaintenance })}${(i.issues || []).length ? `<ul class="fleet-issues">${i.issues.slice(0, 3).map((x) => `<li class="is-${escapeHtml(x.level)}">${escapeHtml(x.text)}</li>`).join("")}</ul>` : ""}` : i.hasAgent ? `<span class="muted">–</span>` : `<span class="muted">kein Agent</span>`}</td>
         ${s.crossCustomer ? `<td data-label="Kunde">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
         <td data-label="Typ">${escapeHtml(typeLabel(i.kind) || "—")}</td>
         <td data-label="Standort" class="col-desk">${escapeHtml(i.location || "—")}</td>

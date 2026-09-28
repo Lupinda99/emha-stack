@@ -8050,10 +8050,10 @@ function renderDeviceRail(selectedId) {
   }
 }
 
-// Block „Agent" auf der Geräteseite (I1/D3): alle Agenten dieses Geräts bzw. der eine Agent einer
-// „nur Agent"-Zeile, mit denselben Knöpfen wie früher die Agentenliste (agentActionsHtml:
-// Inventar/Messwerte jetzt, Dienst neu starten, Neustart, Quarantäne, Sperren, Deinstallieren,
-// Befehle). Freigeben steht in der Hinweisleiste darüber.
+// Block „Agent" auf der Geräteseite: alle Agenten dieses Geräts bzw. der eine Agent einer
+// „nur Agent"-Zeile (agentActionsHtml: Inventar/Messwerte jetzt, Dienst neu starten, Quarantäne,
+// Sperren, Deinstallieren, Befehle). Neustart steht im Werkzeug „Benutzer" (renderUserTool),
+// Freigeben in der Hinweisleiste darüber.
 function deviceAgentBlockHtml(customerId, agents) {
   if (!agents.length) return "";
   return `<section class="dash-card mb-3" data-agent-block>
@@ -8086,8 +8086,16 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
     <div class="dev-head"><h1 class="dev-title">${escapeHtml(agent.hostname)}</h1><p class="muted">Meldet sich, ist aber keinem Doku-Gerät zugeordnet.</p></div>
     <ul class="rel-list mb-3">${unlinkedAgentRowHtml(agent, deviceViewState.items || [])}</ul>
     <div id="dev-agent-block"></div>
+    <section class="dash-card mb-3" id="dev-agent-user" hidden><header class="dash-card-head"><h2>Benutzer und Neustart</h2></header><div data-user-tool></div></section>
   `;
   mountDeviceAgentBlock(document.getElementById("dev-agent-block"), customerId, [agent]);
+  // Dasselbe Werkzeug wie im Reiter „Benutzer" der Geräteansicht (renderUserTool: Nachricht,
+  // Neustart mit Rückfrage oder sofort) — auch ohne Doku-Gerät erreichbar.
+  const userBox = document.getElementById("dev-agent-user");
+  if (userBox && can("rmm.view") && agent.status === "active" && typeof renderUserTool === "function") {
+    userBox.hidden = false;
+    renderUserTool(userBox.querySelector("[data-user-tool]"), agent);
+  }
   target.querySelectorAll(".agent-link-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.dataset.agentId;
@@ -9728,7 +9736,7 @@ function wireAgentsView(customerId, reload, root = view) {
   });
 
   // Befehle (Kap. 19): jeder Klick ist ein Eintrag in der Warteschlange, der Agent holt ihn beim
-  // nächsten Poll. Neustart und Dienst-Neustart fragen nach, alles andere geht sofort.
+  // nächsten Poll. Dienst neu starten fragt den Dienstnamen ab, alles andere geht sofort.
   root.querySelectorAll(".agent-cmd-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const type = btn.dataset.type;
