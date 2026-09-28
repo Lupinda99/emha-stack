@@ -5,6 +5,7 @@ const checks = require("./checks");
 const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("./lib/alive-customer");
+const fleet = require("./lib/rmm-fleet");
 const commandState = require("./command-state");
 const jobEngine = require("./job-engine");
 const policies = require("./policies");
@@ -1156,6 +1157,17 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   });
 
   // --- Globale Übersicht (Kap. 117) — fertige Zähler, keine Geräteliste ---------------------------
+  // Geräte-Lagebild (lib/rmm-fleet.js): jede Zeile mit Zustand und Befunden, Dringendstes zuerst.
+  app.get("/api/rmm/fleet", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const customerId = Number.parseInt(req.query.customer, 10);
+    const items = await fleet.loadFleet(pool, { customerId: Number.isInteger(customerId) && customerId > 0 ? customerId : null });
+    res.json(fleet.pageFleet(items, {
+      state: String(req.query.state || ""), q: String(req.query.q || "").slice(0, 100),
+      page: req.query.page, pageSize: req.query.pageSize,
+    }));
+  });
+
   app.get("/api/rmm/overview", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const [agents, alerts, groups, checksRes, matrix] = await Promise.all([

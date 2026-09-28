@@ -1872,3 +1872,19 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .mw-worklist-form { max-width: 48rem; }
 .perf-tip { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
 .agent-cmd-script { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Geräte-Lagebild #/rmm/geraete (rmm-fleet-ui.js, 2026-09-28). Balken wie die Ressourcen-Kacheln
+   (.health-bar), nur kompakt in der Tabellenzelle; Breite über --pct statt style="width". */
+.rmm-tabs { margin-bottom: var(--space-4); }
+.fleet-meter { display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-2); min-width: 7.5rem; font-size: var(--fs-xs); }
+.fleet-meter + .fleet-meter { margin-top: var(--space-1); }
+.fleet-meter-num { text-align: right; font-variant-numeric: tabular-nums; }
+.fleet-meter .fleet-bar { grid-column: 1 / -1; margin-top: 2px; }
+.fleet-bar > span { width: var(--pct, 0%); }
+.fleet-issues { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.fleet-issues li::before { content: "– "; color: var(--text-muted); }
+.fleet-issues li.is-critical { font-weight: 600; }
+.fleet-issues li.is-critical::before { content: "! "; color: var(--danger); }
+.fleet-secs { display: grid; gap: 2px; font-size: var(--fs-xs); white-space: nowrap; }
+.fleet-sec.is-bad { color: var(--danger); font-weight: 600; }
+.fleet-sec.is-unknown { color: var(--text-muted); }

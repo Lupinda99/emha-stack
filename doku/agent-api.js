@@ -715,7 +715,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     if (existing.rows.length > 0) {
       const prev = existing.rows[0];
 
-      if (prev.status === "revoked" || prev.status === "disabled") {
+      // Nur 'revoked' sperrt (Entscheidung eines Menschen). 'disabled' setzt allein die Abmeldung
+      // bei der Deinstallation; wer denselben Rechner danach mit gültigem Token neu installiert,
+      // übernimmt die Identität wieder (bis 2026-09-28 gab es hier 403, und ein einmal
+      // deinstalliertes Gerät kam ohne Handarbeit in der Datenbank nie mehr rein). Freigabepflicht
+      // des Profils gilt dabei wie bei jeder Wiederanmeldung.
+      if (prev.status === "revoked") {
         await logAudit(pool, {
           customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
           action: "enroll-denied", agentId: prev.id, result: "denied",

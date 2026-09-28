@@ -857,34 +857,36 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // offboarding-ui.js (Paket rmm-p1-offboarding): Techniker scheidet aus.
   if (parts[0] === "verwaltung" && parts[1] === "ausscheiden") return dispatchRoute(renderOffboarding(query));
   if (parts[0] === "verwaltung" && parts.length === 1) return dispatchRoute(renderVerwaltungView());
-  if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(renderRmmOverview());
-  if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(renderRmmChecks());
+  if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(withRmmTabs("uebersicht", renderRmmOverview()));
+  // rmm-fleet-ui.js (2026-09-28): Geräte-Lagebild — jedes Gerät mit Zustand und Befunden.
+  if (parts[0] === "rmm" && parts[1] === "geraete") return dispatchRoute(withRmmTabs("geraete", renderRmmFleet(query)));
+  if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(withRmmTabs("checks", renderRmmChecks()));
   // rmm-worklist-ui.js (Tiefe-Runde R4/R6): Alarm-Arbeitsliste und Wartungsfenster.
-  if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(renderRmmAlarms(query));
-  if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(renderRmmMaintenance(query));
+  if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(withRmmTabs("alarme", renderRmmAlarms(query)));
+  if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(withRmmTabs("", renderRmmMaintenance(query)));
   // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): Vorfall-Modus.
-  if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(renderRmmIncident(parts[2]));
-  if (parts[0] === "rmm" && parts[1] === "vorfaelle") return dispatchRoute(renderRmmIncidents(query));
-  if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(renderRmmAgentLifecycle(query));
-  if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(renderRmmGroups(parts[2] || null));
+  if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(withRmmTabs("", renderRmmIncident(parts[2])));
+  if (parts[0] === "rmm" && parts[1] === "vorfaelle") return dispatchRoute(withRmmTabs("", renderRmmIncidents(query)));
+  if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(withRmmTabs("", renderRmmAgentLifecycle(query)));
+  if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(withRmmTabs("", renderRmmGroups(parts[2] || null)));
   // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
-  if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(renderRmmMonthlyReports());
-  if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(renderAgentVersions());
-  if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(renderFeatureFlags());
+  if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(withRmmTabs("", renderRmmMonthlyReports()));
+  if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(withRmmTabs("", renderAgentVersions()));
+  if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(withRmmTabs("", renderFeatureFlags()));
   // rmm-tools-ui.js (Agent-Ausbau 2026-09-23)
-  if (parts[0] === "rmm" && parts[1] === "richtlinien") return dispatchRoute(renderRmmPolicies());
+  if (parts[0] === "rmm" && parts[1] === "richtlinien") return dispatchRoute(withRmmTabs("richtlinien", renderRmmPolicies()));
   // rmm-automation-ui.js: Skriptbibliothek, Jobs, Läufe
   // rmm-script-library-ui.js: Vorlagenbibliothek (Ausbau-Playbook 2026-09-24, Paket M) — eigene
   // Route VOR der generischen "skripte"-Route, sonst würde "bibliothek" als Skript-id gelesen.
-  if (parts[0] === "rmm" && parts[1] === "skripte" && parts[2] === "bibliothek") return dispatchRoute(renderScriptLibrary(parts[3] || null, parts[4] || null));
-  if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(renderRmmScripts(parts[2] || null));
-  if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(renderRmmJobRun(parts[3]));
-  if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(renderRmmJobs(parts[2] || null));
-  if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(renderRmmUpdates());
+  if (parts[0] === "rmm" && parts[1] === "skripte" && parts[2] === "bibliothek") return dispatchRoute(withRmmTabs("skripte", renderScriptLibrary(parts[3] || null, parts[4] || null)));
+  if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(withRmmTabs("skripte", renderRmmScripts(parts[2] || null)));
+  if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(withRmmTabs("jobs", renderRmmJobRun(parts[3])));
+  if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(withRmmTabs("jobs", renderRmmJobs(parts[2] || null)));
+  if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmTabs("updates", renderRmmUpdates()));
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
-  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(renderRmmSoftware());
+  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmTabs("software", renderRmmSoftware()));
   // rmm-notify-ui.js: Alarm-Benachrichtigungen
-  if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(renderRmmNotifications());
+  if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(withRmmTabs("", renderRmmNotifications()));
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -7598,6 +7600,7 @@ async function renderDevicesView(customerId, deviceId) {
   deviceViewState = { customerId, items, total, filter: deviceViewState.filter || "" };
 
   const { customer } = await api(`/api/customers/${customerId}`);
+  deviceViewState.customer = customer;
   setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Geräte");
   setShellCustomer(customer);
 
@@ -7778,13 +7781,22 @@ async function renderDeviceDetail(deviceId, keepTab) {
   const { device } = data;
   const st = deviceStatus(device);
   const customerId = deviceViewState.customerId || device.customer_id;
+  const deviceKey = `g${device.id}`;
+  const ip = (device.ip_adresse || "").trim();
+  const centralId = deviceViewState.customer && deviceViewState.customer.central_id;
+  const ticketHref = centralId
+    ? moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${device.name}`, source: "doku-geraeteakte", device: deviceKey })
+    : null;
 
   const tabs = [
     { key: "ueberblick", label: "Überblick" },
-    { key: "inventar", label: "Inventar" },
-    // Fernwartung (rmm-tools-ui.js): nur mit Agent. Richtlinie gibt es auch ohne — sie sagt, was
-    // gälte, sobald einer installiert ist.
+    // Fernwartung (rmm-tools-ui.js): nur mit Agent, gleich neben dem Überblick. Richtlinie gibt es
+    // auch ohne — sie sagt, was gälte, sobald einer installiert ist.
     ...(data.agent ? [{ key: "werkzeuge", label: "Werkzeuge" }] : []),
+    { key: "inventar", label: "Inventar" },
+    // Was früher nur die Geräteakte zeigte (Zugänge, Schrank, Tickets, Runbooks, Überwachung,
+    // Wissen) — seit 2026-09-28 gibt es für ein Doku-Gerät nur noch diese eine Ansicht.
+    { key: "doku", label: "Dokumentation" },
     { key: "richtlinie", label: "Richtlinie" },
     { key: "verlauf", label: "Verlauf" },
   ];
@@ -7810,9 +7822,19 @@ async function renderDeviceDetail(deviceId, keepTab) {
       </div>
       <div class="cluster">
         ${can("rmm.power.wake") && (device.mac_adresse || data.agent) ? `<button type="button" class="btn btn-ghost btn-sm" id="dev-wake-btn">Aufwecken</button>` : ""}
-        <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/it-doku?tab=general-devices">In der Tabelle bearbeiten</a>
+        ${ticketHref ? `<a class="btn btn-secondary btn-sm" href="${ticketHref}">Ticket anlegen</a>` : ""}
+        ${moreMenuHtml([
+          { label: "In der Tabelle bearbeiten", href: `#/kunden/${customerId}/it-doku?tab=general-devices` },
+          { label: "Etikett drucken", href: centralId ? moduleUrlDF("labels", "", { doku: centralId, devices: deviceKey }) : null },
+          ip ? { label: `In ${window.stack.appName("lookup")} prüfen`, href: moduleUrlDF("lookup", "", {}) } : null,
+          ip ? { label: `In ${window.stack.appName("status")} überwachen`, action: "monitor" } : null,
+          { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${deviceKey}` },
+        ])}
       </div>
     </div>
+
+    <div id="device-file-incident" class="mb-3 stack"></div>
+    <div id="device-file-maint" class="mb-3 stack"></div>
 
     <div class="tabs" role="tablist" aria-label="Geräteansicht">
       ${tabs
@@ -7840,6 +7862,22 @@ async function renderDeviceDetail(deviceId, keepTab) {
   wireDeviceWake(document.getElementById("dev-wake-btn"), device, data.agent);
   mountDeviceSnmp(document.getElementById("dev-snmp"), device);
   mountDevicePolicy(document.getElementById("rmm-policy"), data);
+  wireMoreMenuActions(customerId, deviceKey, { host: ip, deviceName: device.name, centralId });
+  // Wartungsmodus und Vorfall (rmm-worklist-ui.js / rmm-incident-ui.js) über allen Reitern,
+  // Leistungsverlauf im Überblick — vorher nur in der Geräteakte.
+  mountDeviceMaintenance(document.getElementById("device-file-maint"), customerId, device.id, device.name);
+  mountDeviceIncident(document.getElementById("device-file-incident"), customerId, device.id, device.name);
+  if (data.agent) mountDevicePerformance(document.getElementById("device-file-perf"), device.id);
+  if (deviceTab === "doku") {
+    wireFolds();
+    wireSensitiveDisplays(target);
+    loadRackLinkCard(customerId, deviceKey, device);
+    loadTicketsCard(customerId, deviceKey);
+    loadRunbooksCard(customerId, deviceKey);
+    loadEmergencyCard(customerId, deviceKey);
+    loadMonitorsCard(customerId, [ip, device.name].filter(Boolean));
+    loadKnowledgeCard(customerId, deviceKey, [device.name, device.geraetetyp, device.os].filter(Boolean).join(" "));
+  }
 
   // Nur im Überblick vorhanden — in den anderen Reitern gibt es den Behälter nicht, und
   // mountRelations steigt dann von selbst aus.
@@ -7881,7 +7919,22 @@ function deviceTabPanelHtml(data, customerId) {
   if (deviceTab === "verlauf") return deviceVerlaufHtml(data, customerId);
   if (deviceTab === "werkzeuge") return deviceToolsHtml(data);
   if (deviceTab === "richtlinie") return devicePolicyHtml(data);
+  if (deviceTab === "doku") return deviceDokuHtml(data);
   return deviceUeberblickHtml(data, customerId);
+}
+
+// Reiter „Dokumentation": die Karten der früheren Geräteakte (device-file-ui.js lädt sie nach).
+function deviceDokuHtml({ device }) {
+  return `
+    <div class="device-file-grid">
+      <section class="card" data-fold="zugaenge"><h2>Zugänge</h2>${renderAccessCard(device)}</section>
+      <section class="card" data-fold="verknuepfung"><h2>Schrank</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung...")}</div></section>
+      <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets...")}</div></section>
+      <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe...")}</div></section>
+      <section class="card" data-fold="notfallplan" id="device-file-emergency-card" hidden><h2>Notfallplan</h2><div id="device-file-emergency"></div></section>
+      <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung...")}</div></section>
+      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
+    </div>`;
 }
 
 // --- Überblick -------------------------------------------------------------------------------
@@ -7959,7 +8012,7 @@ function liveInventoryHtml(inv) {
   </div>`;
 }
 
-function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, liveInventory, alerts, documents }, customerId) {
+function deviceUeberblickHtml({ device, agent, metrics, relations, audit, suggestions, liveInventory, alerts, documents }, customerId) {
   return `
     ${alerts && alerts.length ? `<section class="dash-card alert-panel"><header class="dash-card-head"><h2>${alerts.length} ${alerts.length === 1 ? "offener Alarm" : "offene Alarme"}</h2></header>
       <ul class="alert-list">${alerts.map((a) => alertRowHtml({ ...a, customer_id: device.customer_id, general_device_id: device.id, device_name: device.name }, { showCustomer: false, showDevice: false })).join("")}</ul></section>` : ""}
@@ -7978,6 +8031,7 @@ function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, 
           ${factHtml("Seriennummer", device.serial, true)}
           ${metrics ? factHtml("Angemeldet", metrics.logged_on_user) : ""}
           ${metrics ? factHtml("Laufzeit", uptimeText(metrics.uptime_seconds)) : ""}
+          ${clockSkewFactHtml(metrics)}
           ${factHtml("Zuletzt gemeldet", device.last_seen_at ? window.stackFormat.dateTime(device.last_seen_at) : "")}
           ${factHtml("Quelle", device.last_source)}
           ${factHtml("Bemerkungen", device.bemerkungen)}
@@ -8013,7 +8067,8 @@ function deviceUeberblickHtml({ device, metrics, relations, audit, suggestions, 
         <!-- SNMP-Überwachung (Agent 2.6, rmm-device-ui.js): Drucker, USV, Switch über einen Agenten am Standort. -->
         <div class="dash-subsection" id="dev-snmp"></div>
       </section>
-    </div>`;
+    </div>
+    ${agent ? `<section class="dash-card mt-4"><header class="dash-card-head"><h2>Leistungsverlauf</h2></header><div id="device-file-perf"></div></section>` : ""}`;
 }
 
 // Die Bausteine links. Jeder beantwortet eine Frage, und zwar dieselbe Frage, die man auch bei
@@ -8082,6 +8137,16 @@ function resourcesHtml(device, metrics, customerId) {
                      metrics.pending_reboot === true ? "ja" : metrics.pending_reboot === false ? "nein" : "")}
       </ul>
     </section>`;
+}
+
+// Uhrzeit des Geräts (Tiefen-Audit A8, P1-5): erst ab 2 Minuten Abweichung erwähnenswert — eine
+// falsche Uhr lässt Befehle beim Agenten still verfallen. Zeichen + Wort, nicht nur Farbe.
+function clockSkewFactHtml(m) {
+  const s = m ? m.clock_skew_seconds : null;
+  if (s === null || s === undefined || Math.abs(s) < 120) return "";
+  const abs = Math.abs(s);
+  const amount = abs < 7200 ? `${Math.round(abs / 60)} min` : `ca. ${String(Math.round(abs / 360) / 10).replace(".", ",")} h`;
+  return factHtml("Uhrzeit", `${abs > 300 ? "!" : "–"} geht ${amount} ${s > 0 ? "nach" : "vor"}`);
 }
 
 function resCardHtml(title, value, unit, level, warnAt, failAt, sub) {
@@ -8905,13 +8970,15 @@ async function renderRmmOverview() {
     ${intakeBannerHtml(o.intake)}
     <div id="rmm-holds"></div>
     <div class="kpi-grid">
-      ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/geraete-alle?agent=mit", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
-      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/geraete-alle?agent=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, tone: a.offline ? "warn" : "" })}
+      ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/rmm/geraete?zustand=", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
+      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/rmm/geraete?zustand=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, tone: a.offline ? "warn" : "" })}
       ${kpiTileHtml({ label: "Alarme", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", tone: worst === "critical" || worst === "error" ? "danger" : worst ? "warn" : "" })}
       ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/geraete-alle?neustart=1", sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
       ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm", sub: `${o.groups.length} Gruppen` })}
     </div>
+
+    <div id="rmm-fleet-problems"></div>
 
     <section class="dash-card">
       <header class="dash-card-head"><h2>Offene Alarme</h2><span class="muted">${alerts.total > alerts.items.length ? `die ${alerts.items.length} wichtigsten von ${alerts.total}` : alerts.total}</span></header>
@@ -8945,6 +9012,8 @@ async function renderRmmOverview() {
   mountHoldsOverview(document.getElementById("rmm-holds"));
   // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit die Übersicht nicht darauf wartet.
   mountComplianceOverview(document.getElementById("rmm-compliance"));
+  // Geräte-Lagebild (rmm-fleet-ui.js): die dringendsten Geräte gleich hier.
+  mountFleetProblems(document.getElementById("rmm-fleet-problems"));
 }
 
 // Checks (#/rmm/checks): rmm-checks-ui.js (Formular statt JSON, Tiefe-Runde R5).

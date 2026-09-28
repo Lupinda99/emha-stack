@@ -8,7 +8,26 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Geändert
+- **doku: eine Geräteansicht statt zwei.** Ein Klick auf ein Doku-Gerät öffnet immer die Ansicht
+  mit der Geräteliste links; rechts Überblick (jetzt mit Leistungsverlauf), Werkzeuge, Inventar,
+  neuer Reiter **Dokumentation** (Zugänge, Schrank, Tickets, Runbooks, Notfallplan, Überwachung,
+  Wissen), Richtlinie, Verlauf; Ticket anlegen, Etikett, Überwachung, Netzwerkplan, Wartung und
+  Vorfall im Kopf. `#/kunden/:id/geraet/g<id>` leitet dorthin um; nur nicht verknüpfte
+  Schrankgeräte behalten die alte Akte.
+- **doku/RMM: Reiterleiste** über allen RMM-Seiten (Übersicht, Geräte, Alarme, Software,
+  Windows Update, Skripte, Jobs, Richtlinien, Checks — je nach Recht), Softwarekatalog damit
+  nicht mehr nur im Mehr-Menü.
+
+### Hinzugefügt
+- **doku/RMM: Geräte-Lagebild** `#/rmm/geraete` (`GET /api/rmm/fleet`, `lib/rmm-fleet.js`): je
+  Gerät Zustand, Kunde/Standort, Befunde als Sätze, Auslastung, Sicherheit, Kontakt; Filter nach
+  Zustand/Kunde/Suche, Dringendstes oben. Die RMM-Übersicht zeigt die dringendsten Geräte.
+
 ### Behoben
+- **doku/RMM: deinstallierte Geräte kamen nie wieder rein** (403 „Zugang gesperrt"): nach der
+  Abmeldung bei der Deinstallation ('disabled') darf derselbe Rechner mit gültigem Token neu
+  registrieren; nur 'revoked' sperrt.
 - **Agent 2.7.1: Deinstallation ging nicht** (Exitcode 1603): wixl ignorierte `Before="RemoveFiles"`
   und legte `RunUninstall` auf Sequence 1. Jetzt feste Nummer 3499, `agent/build.sh` prüft die
   Sequenzen nach jedem Bau. Umgehung für installierte Pakete ≤2.7.0 in `agent/README.md`.

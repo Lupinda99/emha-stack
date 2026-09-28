@@ -69,17 +69,24 @@ Speichern der übrigen Felder nicht — erst wenn du ihn änderst, muss er stimm
 
 # Geräte und Geräteakte
 
-Jedes Gerät hat eine **Geräteakte**, auf der Tickets, Überwachung, Runbooks, Notfallplan und
-passendes Wissen zu diesem Gerät zusammenlaufen (siehe [So hängt alles
-zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)). Von dort legst du ein Ticket
-an, druckst ein Etikett oder lässt das Gerät überwachen.
+Jedes Gerät hat eine **Geräteakte**: links die Liste aller Geräte des Kunden, rechts das gewählte
+Gerät. Der Reiter **Überblick** zeigt Zustand, Auslastung mit Leistungsverlauf, Sicherheit, Fakten
+und Aktivität; **Werkzeuge** (nur mit Agent) die Fernwartung; **Dokumentation** Zugänge, Schrank,
+Tickets, Runbooks, Notfallplan, Überwachung und passendes Wissen (siehe [So hängt alles
+zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)). Oben legst du ein Ticket an;
+unter **Mehr** druckst du ein Etikett, lässt das Gerät überwachen oder zeigst es im Netzwerkplan.
 
 **Alle Geräte** zeigt die Geräte eines Kunden oder aller Kunden in einer Liste, mit offenen
 Tickets, offenen Patches, Überwachung und Garantie. Die Liste über alle Kunden kommt seitenweise
 (100 je Seite); Suche (Name, IP, Seriennummer, Kunde) und Filter (Typ, Standort, Agent online oder
 offline, offener Alarm, Neustart ausstehend, nur mit Problemen) gelten für den ganzen Bestand und
 stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen kannst. Die Kacheln
-der RMM-Übersicht (Agenten, Offline, Alarme, Neustart ausstehend) führen direkt dorthin.
+der RMM-Übersicht zu Alarmen und Neustart führen direkt dorthin.
+
+Im RMM zeigt **Geräte** jedes Gerät mit Agent in einer Zeile: Zustand (Offline, Kritisch, Warnung,
+In Ordnung), Kunde und Standort, was gerade nicht stimmt (etwa „Laufwerk C: 94 % voll",
+„3 Updates offen"), Auslastung, Sicherheit und letzter Kontakt — das Dringendste oben. Die
+RMM-Übersicht zeigt die dringendsten davon gleich unter den Kacheln.
 
 # Schränke und Netzwerkplan
 

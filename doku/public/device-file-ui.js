@@ -21,6 +21,13 @@ function parseDeviceKey(key) {
 }
 
 // Status nie nur über Farbe (Bauregel 20/21): Zeichen + Wort, die Punktfarbe ist nur Zusatz.
+// Ziel eines Listeneintrags: Doku-Geräte (g) öffnen die Geräteansicht mit Liste und Werkzeugen,
+// nicht verknüpfte Schrankgeräte (r) weiter ihre Akte. Spart den Umweg über die Weiterleitung.
+function deviceHref(customerId, key) {
+  const m = /^g(\d+)$/.exec(String(key || ""));
+  return m ? `#/kunden/${customerId}/geraete/${m[1]}` : `#/kunden/${customerId}/geraet/${key}`;
+}
+
 function stateBadge(kind, label) {
   const dot = kind === "ok" ? "is-ok" : kind === "bad" ? "is-fail" : "is-stale";
   const sign = kind === "ok" ? "✓" : kind === "bad" ? "✕" : "—";
@@ -160,9 +167,15 @@ async function renderDeviceFile(customerId, key) {
     return;
   }
 
-  return parsed.source === "general"
-    ? renderGeneralDeviceFile(customerId, customer, parsed.key, detail)
-    : renderRackDeviceFile(customerId, customer, parsed.key, detail);
+  // Seit 2026-09-28 hat ein Gerät aus der Doku genau EINE Ansicht: Liste links, rechts alle Daten
+  // samt RMM-Werkzeugen (renderDevicesView in app.js). Die frühere Akte mit Leistungsverlauf,
+  // Tickets und Wissen lebt dort im Überblick bzw. im Reiter „Dokumentation". replace statt hash=,
+  // damit „Zurück" nicht wieder hier landet und sofort weiterleitet.
+  if (parsed.source === "general") {
+    window.location.replace(`#/kunden/${customerId}/geraete/${parsed.id}`);
+    return;
+  }
+  return renderRackDeviceFile(customerId, customer, parsed.key, detail);
 }
 
 function renderDeviceFileNotFound(customerId, customer) {
@@ -173,101 +186,6 @@ function renderDeviceFileNotFound(customerId, customer) {
       <p>Dieses Gerät gibt es nicht (mehr), oder der Schlüssel in der Adresse ist ungültig.</p>
       <a class="btn btn-primary" href="#/kunden/${customerId}/geraete-alle">Zur Geräteliste</a>
     </div>`;
-}
-
-// --- Karte: general_devices ------------------------------------------------------------------
-
-async function renderGeneralDeviceFile(customerId, customer, key, detail) {
-  const d = detail.device;
-  const centralId = customer && customer.central_id;
-  const ip = (d.ip_adresse || "").trim();
-  const agentState = detail.agent ? agentOnlineState(detail.agent.last_seen_at || detail.agent.last_heartbeat_at) : null;
-
-  setHeaderPath([customer ? customer.name : "Kunde", `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete-alle`], d.name);
-  setShellCustomer(customer);
-
-  const ticketHref = centralId
-    ? `${moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${d.name}`, source: "doku-geraeteakte", device: key })}`
-    : null;
-
-  view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer ? customer.name : "Kunde")}</a> / <a href="#/kunden/${customerId}/geraete-alle">Geräte</a></div>
-        <h1>${escapeHtml(d.name)}</h1>
-        <p>${[typeLabel(d.geraetetyp), d.location_name, ip].filter(Boolean).map(escapeHtml).join(" · ")}${agentState ? ` · ${stateBadge(agentState.kind, agentState.label)}` : " · " + stateBadge("unknown", "Kein Agent")}</p>
-      </div>
-      <div class="cluster">
-        ${ticketHref ? `<a class="btn btn-primary" href="${ticketHref}">Ticket anlegen</a>` : ""}
-        ${moreMenuHtml([
-          { label: "Etikett drucken", href: centralId ? `${moduleUrlDF("labels", "", { doku: centralId, devices: key })}` : null },
-          // lookup hat (Stand Paket T) keine eigene Deep-Link-Konvention zum Vorbelegen eines
-          // Ziels — der Menüpunkt öffnet die App, die IP muss dort von Hand eingetragen werden.
-          ip ? { label: `In ${window.stack.appName("lookup")} prüfen`, href: moduleUrlDF("lookup", "", {}) } : null,
-          ip ? { label: `In ${window.stack.appName("status")} überwachen`, action: "monitor" } : null,
-          detail.agent ? { label: "Im RMM öffnen", href: `#/kunden/${customerId}/geraete/${d.id}?tab=werkzeuge` } : null,
-          { label: "Bearbeiten", href: `#/kunden/${customerId}/geraete/${d.id}` },
-          // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.
-          { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${key}` },
-        ])}
-      </div>
-    </div>
-
-    <div id="device-file-incident" class="mb-3 stack"></div>
-    <div id="device-file-maint" class="mb-3 stack"></div>
-
-    <div class="device-file-grid">
-      <section class="card" data-fold="stammdaten">
-        <h2>Stammdaten</h2>
-        <dl class="def-list">
-          ${defRow("Typ", typeLabel(d.geraetetyp))}
-          ${defRow("Standort", d.location_name)}
-          ${defRow("IP-Adresse", d.ip_adresse)}
-          ${defRow("MAC-Adresse", d.mac_adresse)}
-          ${defRow("Betriebssystem", d.os)}
-          ${defRow("Seriennummer", d.serial)}
-          ${defRow("Garantie bis", formatDateDe(d.warranty_until))}
-          ${defRow("Notizen", d.bemerkungen)}
-          ${defRow("Zuletzt gemeldet", d.last_seen_at ? `${fmtDateTime(d.last_seen_at)} (${escapeHtml(d.last_source || "")})` : null)}
-        </dl>
-      </section>
-
-      <section class="card" data-fold="verknuepfung"><h2>Verknüpfung</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung...")}</div></section>
-
-      <section class="card" data-fold="zugaenge"><h2>Zugänge</h2>${renderAccessCard(d)}</section>
-
-      ${detail.agent ? renderRmmCard(customerId, d, detail) : ""}
-
-      ${detail.agent ? `<section class="card" data-fold="leistung"><h2>Leistungsverlauf</h2><div id="device-file-perf"></div></section>` : ""}
-
-      <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets...")}</div></section>
-
-      <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe...")}</div></section>
-
-      <section class="card" data-fold="notfallplan" id="device-file-emergency-card" hidden><h2>Notfallplan</h2><div id="device-file-emergency"></div></section>
-
-      <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung...")}</div></section>
-
-      <section class="card" data-fold="wissen"><h2>Wissen</h2><div id="device-file-knowledge">${loadingTextHtml("Sucht Wissenseinträge...")}</div></section>
-
-      ${renderDocumentsCard(detail.documents)}
-      ${renderAuditCard(detail.audit)}
-    </div>
-  `;
-  wireFolds();
-  wireMoreMenuActions(customerId, key, { host: ip, deviceName: d.name, centralId });
-  wireAccessCard(d);
-  loadTicketsCard(customerId, key);
-  loadRunbooksCard(customerId, key);
-  loadEmergencyCard(customerId, key);
-  loadMonitorsCard(customerId, [ip, d.name].filter(Boolean));
-  loadRackLinkCard(customerId, key, d);
-  loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.geraetetyp), d.os].filter(Boolean).join(" "));
-  // Tiefe-Runde (rmm-worklist-ui.js): Wartungsmodus (R6) und Leistungsverlauf (R8).
-  if (typeof mountDeviceMaintenance === "function") mountDeviceMaintenance(document.getElementById("device-file-maint"), customerId, d.id, d.name);
-  // Vorfall-Modus (rmm-incident-ui.js, P1-1): Banner bzw. Knopf „Vorfall melden …".
-  if (typeof mountDeviceIncident === "function") mountDeviceIncident(document.getElementById("device-file-incident"), customerId, d.id, d.name);
-  if (detail.agent && typeof mountDevicePerformance === "function") mountDevicePerformance(document.getElementById("device-file-perf"), d.id);
 }
 
 // --- Karte: Zugänge (general_devices' eigene Benutzername/Passwort-Felder) --------------------
@@ -291,44 +209,6 @@ function renderAccessCard(d) {
 // Der Wert kommt über data-reveal-url am Element (wireSensitiveDisplays), nicht aus `d`.
 function wireAccessCard() {
   wireSensitiveDisplays(view);
-}
-
-// Uhrzeit des Geräts (Tiefen-Audit A8, P1-5): erst ab 2 Minuten Abweichung erwähnenswert — eine
-// falsche Uhr lässt Befehle beim Agenten still verfallen. Zeichen + Wort, nicht nur Farbe.
-function clockSkewRow(m) {
-  const s = m ? m.clock_skew_seconds : null;
-  if (s === null || s === undefined || Math.abs(s) < 120) return "";
-  const abs = Math.abs(s);
-  const amount = abs < 7200 ? `${Math.round(abs / 60)} min` : `ca. ${String(Math.round(abs / 360) / 10).replace(".", ",")} h`;
-  return defRow("Uhrzeit", stateBadge(abs > 300 ? "bad" : "unknown", `geht ${amount} ${s > 0 ? "nach" : "vor"}`), true);
-}
-
-function renderRmmCard(customerId, d, detail) {
-  const a = detail.agent;
-  const m = detail.metrics;
-  const softwareHref = `#/kunden/${customerId}/geraete/${d.id}?tab=werkzeuge`;
-  const patches = Array.isArray(detail.suggestions) ? detail.suggestions.length : 0;
-  const openAlerts = (detail.alerts || []).filter((al) => al.status === "open" || al.status === "acknowledged");
-  return `
-    <section class="card" data-fold="rmm">
-      <h2>RMM</h2>
-      <dl class="def-list">
-        ${defRow("Betriebssystem", d.os)}
-        ${defRow("Letzter Kontakt", a.last_seen_at ? fmtDateTime(a.last_seen_at) : null)}
-        ${clockSkewRow(m)}
-        ${m ? defRow("CPU", m.cpu_percent != null ? `${m.cpu_percent}%` : null) : ""}
-        ${m ? defRow("RAM", m.ram_percent != null ? `${m.ram_percent}%` : null) : ""}
-        ${defRow("Offene Änderungsvorschläge", String(patches))}
-        ${defRow("Software", `<a href="${softwareHref}">Softwareansicht öffnen</a>`, true)}
-      </dl>
-      ${
-        openAlerts.length
-          ? `<p><strong>Aktive Alarme:</strong></p><ul class="plain-list">${openAlerts
-              .map((al) => `<li>${stateBadge("bad", al.title || "Alarm")}</li>`)
-              .join("")}</ul>`
-          : `<p class="muted">Keine aktiven Alarme.</p>`
-      }
-    </section>`;
 }
 
 function renderDocumentsCard(documents) {
@@ -1048,7 +928,7 @@ function renderSuggestBanner() {
   if (withSuggestion.length === 0) { el.innerHTML = ""; return; }
   el.innerHTML = `<p class="callout" role="status">${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"}
     könnte${withSuggestion.length === 1 ? "" : "n"} zu ${withSuggestion.length === 1 ? "einem Gerät" : "Geräten"} der Liste gehören —
-    <a href="#/kunden/${s.customerId}/geraet/${withSuggestion[0].key}">prüfen</a>.</p>`;
+    <a href="${deviceHref(s.customerId, withSuggestion[0].key)}">prüfen</a>.</p>`;
 }
 
 // EIN Sammelaufruf je App (Spec §3) statt eines Aufrufs je Zeile: Überwachungszustand über die
@@ -1128,7 +1008,7 @@ function renderDeviceFileListTable() {
         : "";
       return `<tr data-row-menu="doku-device" data-customer-id="${i.customerId || s.customerId}" data-key="${escapeHtml(i.key)}">
         ${selectCell}
-        <td data-label="Name"><a class="row-link" href="#/kunden/${i.customerId || s.customerId}/geraet/${i.key}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}${i.pendingReboot ? ` <span class="badge">Neustart ausstehend</span>` : ""}${i.inMaintenance ? ` <span class="badge badge-info">‖ Wartung</span>` : ""}</td>
+        <td data-label="Name"><a class="row-link" href="${deviceHref(i.customerId || s.customerId, i.key)}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}${i.pendingReboot ? ` <span class="badge">Neustart ausstehend</span>` : ""}${i.inMaintenance ? ` <span class="badge badge-info">‖ Wartung</span>` : ""}</td>
         ${s.crossCustomer ? `<td data-label="Kunde">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
         <td data-label="Typ">${escapeHtml(typeLabel(i.kind) || "—")}</td>
         <td data-label="Standort" class="col-desk">${escapeHtml(i.location || "—")}</td>
