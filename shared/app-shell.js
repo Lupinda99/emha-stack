@@ -146,10 +146,13 @@
   // ihn wie bei jedem Modullink vor das #. Gefiltert wird wie die Modulliste über moduleAllowed() —
   // was die Ziel-App an Einzelrechten verlangt, prüft sie selbst. Auch hier gilt: die Palette
   // navigiert nur, sie führt nichts aus.
-  // Bewusst NICHT im Register: „Zeit erfassen" (tickets kennt keine Route dafür — Tätigkeiten hängen
-  // an einem Ticket) und „DNS prüfen: <Host>" mit Eingabe (lookup liest keinen Host aus der Adresse).
+  // Seit Design-Runde 4 (Paket d4-rest) auch: „Zeit erfassen" (tickets liest jetzt #/zeit — mit
+  // eigenem Ticket-Bezug via ?ticket= sonst die Ticketliste) und „Domain prüfen: <Eingabe>" für
+  // lookup — letztere steht NICHT in dieser Liste, weil ihr Ziel (der eingegebene Host) erst aus
+  // dem Palettentext entsteht. Sie wird dynamisch angehängt, siehe dynamicHostAction() unten.
   const ACTIONS = [
     { slug: "tickets", label: "Ticket anlegen", hash: "#/new", customerInHash: true, words: "neues ticket störung auftrag anlegen" },
+    { slug: "tickets", label: "Zeit erfassen", hash: "#/zeit", words: "zeit tätigkeit stunden buchen timer erfassen" },
     { slug: "customers", label: "Kunde anlegen", hash: "#/kunden?neu=1", words: "neuer kunde kundenstamm anlegen" },
     { slug: "runbooks", label: "Runbook starten", hash: "#/runs/new", customerInHash: true, words: "durchlauf checkliste starten" },
     { slug: "status", label: "Monitor anlegen", hash: "#/monitors?neu=1", words: "überwachung monitoring neuer monitor" },
@@ -1158,9 +1161,34 @@
     }
     return withCustomer(href, moduleCustomerAware(a.slug, false));
   }
+  // Palettenaktion „Domain prüfen: <Eingabe>" (Design-Runde 4, Paket d4-rest): erscheint nur, wenn
+  // der Palettentext selbst wie ein Hostname/eine Domain oder eine IPv4-Adresse aussieht — anders
+  // als die Einträge in ACTIONS steht sie nicht in einer festen Liste, ihr Linkziel entsteht erst
+  // aus der Eingabe. Bewusst konservativ (Buchstaben/Ziffern/Bindestrich in Labels, mindestens ein
+  // Punkt, keine Leerzeichen), damit ein normaler Suchsatz die Aktion nicht vortäuscht. Dieselbe
+  // Prüfung (eigenständig, ohne Palettenkontext) validiert lookup/public/app.js für den
+  // Adressparameter ?host= — beide bewusst synchron halten.
+  const HOST_LIKE_RE = /^(?:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$|^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/i;
+  function hostLikeQuery(q) {
+    const v = String(q || "").trim();
+    if (!v || v.length > 253 || /\s/.test(v)) return "";
+    return HOST_LIKE_RE.test(v) ? v : "";
+  }
+  function dynamicHostAction(query) {
+    const host = hostLikeQuery(query);
+    if (!host || !moduleAllowed("lookup")) return [];
+    const base = moduleUrl("lookup");
+    if (base === "#") return [];
+    return [{
+      kind: "actions",
+      label: "Domain prüfen: " + host,
+      sub: moduleLabel("lookup", "lookup"),
+      url: base.replace(/\/+$/, "") + "/?host=" + encodeURIComponent(host),
+    }];
+  }
   function staticActionOptions(query) {
     const q = (query || "").toLowerCase();
-    return ACTIONS
+    const fixed = ACTIONS
       .filter((a) => moduleAllowed(a.slug))
       .filter((a) => !q || (a.label + " " + a.words + " " + moduleLabel(a.slug, a.slug)).toLowerCase().indexOf(q) >= 0)
       .map((a) => ({
@@ -1170,6 +1198,7 @@
         url: actionUrl(a),
       }))
       .filter((r) => r.url);
+    return dynamicHostAction(query).concat(fixed);
   }
 
   // Derselbe Kunde kommt aus zwei Quellen: Kundenstamm (mit Kennung und Nummer) und

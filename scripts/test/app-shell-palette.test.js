@@ -75,3 +75,18 @@ test("dedupeCustomers: zwei Kunden mit gleichem Namen und verschiedener Kennung 
   ]);
   assert.deepEqual(out.map((r) => r.sub), ["K-1005 · Ulm", "K-1006 · Berlin", ""]);
 });
+
+// hostLikeQuery (Design-Runde 4, Paket d4-rest): steuert, ob die Palette „Domain prüfen:
+// <Eingabe>" anbietet. Dieselbe Prüfung (eigenständig) steht in lookup/public/app.js für ?host= —
+// siehe lookup/test/host-param.test.js.
+test("hostLikeQuery: erkennt Domain/IPv4, lehnt Suchtext und Leerzeichen ab", () => {
+  const { hostLikeQuery } = load(["HOST_LIKE_RE", "hostLikeQuery"]);
+  assert.equal(hostLikeQuery("example.com"), "example.com");
+  assert.equal(hostLikeQuery("  example.com  "), "example.com");
+  assert.equal(hostLikeQuery("192.168.1.10"), "192.168.1.10");
+  assert.equal(hostLikeQuery("mail.sub.example.co.uk"), "mail.sub.example.co.uk");
+  assert.equal(hostLikeQuery("ticket anlegen"), "");
+  assert.equal(hostLikeQuery("a b.com"), "");
+  assert.equal(hostLikeQuery(""), "");
+  assert.equal(hostLikeQuery("https://example.com"), "");
+});
