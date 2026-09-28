@@ -61,39 +61,46 @@ function renderSecret() {
 function renderSecretForm() {
   const wrap = document.getElementById("secret-create");
   wrap.innerHTML = `
-    <div class="field">
-      <label for="secret-label">Bezeichnung <span aria-hidden="true">*</span></label>
-      <input id="secret-label" type="text" maxlength="${PASS_LABEL_MAX}" placeholder="z.B. WLAN-Passwort Musterbau GmbH" value="${escapeHtml(secretLabel)}">
-      <p class="hint">Damit findest du den Link später in „Meine Links" wieder — steht nicht im Link selbst und geht nicht an den Empfänger.</p>
-    </div>
-    <div class="field">
-      <label for="secret-text">Text / Passwort</label>
-      <textarea id="secret-text" rows="3" class="mono">${escapeHtml(secretText)}</textarea>
-    </div>
-    <div class="field-row">
+    <div class="tool-input">
       <div class="field">
-        <label for="secret-ttl">Gültig für</label>
-        <select id="secret-ttl">${Object.entries(TTL_LABELS).map(([id, label]) => `<option value="${id}" ${secretTtl === id ? "selected" : ""}>${label}</option>`).join("")}</select>
+        <label for="secret-label">Bezeichnung <span aria-hidden="true">*</span></label>
+        <input id="secret-label" type="text" maxlength="${PASS_LABEL_MAX}" placeholder="z.B. WLAN-Passwort Musterbau GmbH" value="${escapeHtml(secretLabel)}">
+        <p class="hint">Damit findest du den Link später in „Meine Links" wieder — steht nicht im Link selbst und geht nicht an den Empfänger.</p>
       </div>
       <div class="field">
-        <label for="secret-reads-mode">Lesbar</label>
-        <select id="secret-reads-mode">
-          <option value="1" ${secretMaxReadsMode === "1" ? "selected" : ""}>Einmal</option>
-          <option value="n" ${secretMaxReadsMode === "n" ? "selected" : ""}>Mehrfach</option>
-        </select>
+        <label for="secret-text">Text / Passwort</label>
+        <textarea id="secret-text" rows="3" class="mono">${escapeHtml(secretText)}</textarea>
       </div>
-    </div>
-    ${secretMaxReadsMode === "n" ? `<div class="field"><label for="secret-reads-n">Anzahl (max. ${PASS_MAX_READS_CAP})</label><input id="secret-reads-n" type="number" min="2" max="${PASS_MAX_READS_CAP}" value="${secretMaxReadsN}"></div>` : ""}
-    <div class="field">
-      <label for="secret-passphrase">Zusätzliche Passphrase (optional)</label>
-      <div class="input-with-actions">
-        <input id="secret-passphrase" type="password" autocomplete="off" value="${escapeHtml(secretPassphrase)}">
-        <button type="button" class="btn-icon" id="secret-pw-reveal" title="Anzeigen">${EYE_ICON}</button>
-      </div>
-      <p class="hint">Wird dem Empfänger auf einem anderen Weg mitgeteilt (Telefon, separate Nachricht) — steht nirgendwo neben dem Link.</p>
+      <button type="button" class="btn btn-primary" id="secret-create-btn" data-perm="pass.anlegen">Link erzeugen</button>
     </div>
     <p class="field-error" id="secret-error"></p>
-    <button type="button" class="btn btn-primary" id="secret-create-btn" data-perm="pass.anlegen">Link erzeugen</button>`;
+    <details class="fold">
+      <summary>Erweitert</summary>
+      <div class="fold-body">
+        <div class="field-row">
+          <div class="field">
+            <label for="secret-ttl">Gültig für</label>
+            <select id="secret-ttl">${Object.entries(TTL_LABELS).map(([id, label]) => `<option value="${id}" ${secretTtl === id ? "selected" : ""}>${label}</option>`).join("")}</select>
+          </div>
+          <div class="field">
+            <label for="secret-reads-mode">Lesbar</label>
+            <select id="secret-reads-mode">
+              <option value="1" ${secretMaxReadsMode === "1" ? "selected" : ""}>Einmal</option>
+              <option value="n" ${secretMaxReadsMode === "n" ? "selected" : ""}>Mehrfach</option>
+            </select>
+          </div>
+        </div>
+        ${secretMaxReadsMode === "n" ? `<div class="field"><label for="secret-reads-n">Anzahl (max. ${PASS_MAX_READS_CAP})</label><input id="secret-reads-n" type="number" min="2" max="${PASS_MAX_READS_CAP}" value="${secretMaxReadsN}"></div>` : ""}
+        <div class="field">
+          <label for="secret-passphrase">Zusätzliche Passphrase (optional)</label>
+          <div class="input-with-actions">
+            <input id="secret-passphrase" type="password" autocomplete="off" value="${escapeHtml(secretPassphrase)}">
+            <button type="button" class="btn-icon" id="secret-pw-reveal" title="Anzeigen">${EYE_ICON}</button>
+          </div>
+          <p class="hint">Wird dem Empfänger auf einem anderen Weg mitgeteilt (Telefon, separate Nachricht) — steht nirgendwo neben dem Link.</p>
+        </div>
+      </div>
+    </details>`;
 
   document.getElementById("secret-label").addEventListener("input", (ev) => (secretLabel = ev.target.value));
   document.getElementById("secret-text").addEventListener("input", (ev) => (secretText = ev.target.value));
@@ -163,12 +170,17 @@ function renderSecretResult() {
   }
   const r = secretLastResult;
   wrap.innerHTML = `
-    <div class="secret-result-card">
-      <p class="checker-label">Link erzeugt — <strong>nur jetzt sichtbar</strong>, wird nirgendwo gespeichert:</p>
-      <div class="input-with-actions">
+    <div class="secret-result-card tool-result">
+      <div class="tool-result-head">
+        <h2>Link erzeugt</h2>
+        <div class="tool-result-actions">
+          <button type="button" class="btn-icon" id="secret-link-copy" title="Kopieren">${COPY_ICON}</button>
+          <button type="button" class="btn-icon" id="secret-link-qr" title="Als QR-Code anzeigen">${QR_ICON}</button>
+        </div>
+      </div>
+      <p class="checker-label"><strong>Nur jetzt sichtbar</strong>, wird nirgendwo gespeichert:</p>
+      <div class="tool-result-body">
         <input type="text" id="secret-link-value" class="mono" readonly value="${escapeHtml(r.fullUrl)}">
-        <button type="button" class="btn-icon" id="secret-link-copy" title="Kopieren">${COPY_ICON}</button>
-        <button type="button" class="btn-icon" id="secret-link-qr" title="Als QR-Code anzeigen">${QR_ICON}</button>
       </div>
       <p class="muted">Gültig bis ${new Date(r.expiresAt).toLocaleString("de-DE")} · ${r.maxReads === 1 ? "einmal lesbar" : `bis zu ${r.maxReads}× lesbar`}${r.hasPassphrase ? " · mit Passphrase" : ""}</p>
     </div>`;

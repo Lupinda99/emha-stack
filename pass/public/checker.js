@@ -111,19 +111,28 @@ function renderChecker() {
     <div class="card">
       <h2>Passwort-Prüfer</h2>
       <p class="muted">Prüft ein eingegebenes Passwort offline im Browser — nichts wird gesendet oder gespeichert. Grobe Heuristik; ob ein Passwort bereits in einem Datenleck aufgetaucht ist, zeigt erst der optionale Abgleich unten.</p>
-      <div class="field">
-        <label for="checker-input">Zu prüfendes Passwort</label>
-        <div class="input-with-actions">
-          <input id="checker-input" type="password" class="mono" autocomplete="off" spellcheck="false">
-          <button type="button" class="btn-icon" id="checker-reveal-btn" title="Anzeigen">${EYE_ICON}</button>
+      <div class="tool-input">
+        <div class="field">
+          <label for="checker-input">Zu prüfendes Passwort</label>
+          <div class="input-with-actions">
+            <input id="checker-input" type="password" class="mono" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn-icon" id="checker-reveal-btn" title="Anzeigen">${EYE_ICON}</button>
+          </div>
         </div>
       </div>
-      <label class="switch-row">
-        <input type="checkbox" id="hibp-toggle" aria-describedby="hibp-hint"${hibpEnabled ? " checked" : ""}> Gegen Have I Been Pwned prüfen (k-Anonymity)
-      </label>
-      <p class="muted" id="hibp-hint">Übertragen werden dabei nur die ersten 5 Zeichen des SHA-1-Hashes (von 40) — an diesen Server und von dort an Have I Been Pwned. Das Passwort selbst und der vollständige Hash bleiben im Browser; der Vergleich der zurückgelieferten Hash-Suffixe passiert lokal.</p>
-      <div id="hibp-result"></div>
-      <div id="checker-result"></div>
+      <section class="tool-result">
+        <div id="hibp-result"></div>
+        <div id="checker-result"></div>
+      </section>
+      <details class="fold">
+        <summary>Erweitert</summary>
+        <div class="fold-body">
+          <label class="switch-line">
+            <input type="checkbox" role="switch" id="hibp-toggle" aria-describedby="hibp-hint"${hibpEnabled ? " checked" : ""}> Gegen Have I Been Pwned prüfen (k-Anonymity)
+          </label>
+          <p class="muted" id="hibp-hint">Übertragen werden dabei nur die ersten 5 Zeichen des SHA-1-Hashes (von 40) — an diesen Server und von dort an Have I Been Pwned. Das Passwort selbst und der vollständige Hash bleiben im Browser; der Vergleich der zurückgelieferten Hash-Suffixe passiert lokal.</p>
+        </div>
+      </details>
     </div>`;
 
   const input = document.getElementById("checker-input");
