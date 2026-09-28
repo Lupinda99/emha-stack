@@ -416,8 +416,8 @@ test("Zähler-Helfer: Farben, style-Attribute, Tabellen, Reiter in Karten", () =
 const COLOR_ALLOWLIST = {
   "customers/public/styles.css": 1,
   "dashboard/dashboard.css": 1, // Abdunklung hinter dem Dialog (Übergabe d3-dashboard)
-  "doku/public/styles.css": 22,
-  "emergency/public/styles.css": 13,
+  "doku/public/styles.css": 18, // Rest: --type-*-Kennfarben (bewusst themenunabhängig), .dev-group-Schatten, Druck-Marken-Reset (#fff/#111/#444/#999, muss die Werte selbst definieren) und .terminal-screen (feste Konsolenfarbe)
+  "emergency/public/styles.css": 13, // komplett der Druck-Marken-Reset (@media print: --bg/--card/--text/--muted/--border/--danger/--ok/--warn/--accent/--accent-solid auf #fff/#000, dazu html/body und .data-table-Rand) — analog doku
   "go/public/styles.css": 4,
   "pass/public/styles.css": 3,
   "runbooks/public/styles.css": 6,
@@ -445,18 +445,9 @@ const STYLE_ALLOWLIST = {
   "convert/public/tools/pdf.js": 13,
   "convert/public/tools/quick.js": 16,
   "customers/public/app.js": 3,
-  "doku/public/app.js": 41,
-  "doku/public/documents-ui.js": 1,
-  "doku/public/index.html": 2,
-  "doku/public/offboarding-ui.js": 7,
-  "doku/public/rack-tools.js": 1,
-  "doku/public/rmm-access-ui.js": 1,
-  "doku/public/rmm-automation-ui.js": 3,
-  "doku/public/rmm-checks-ui.js": 2,
-  "doku/public/rmm-incident-ui.js": 4,
-  "doku/public/rmm-monthly-report-ui.js": 1,
-  "doku/public/rmm-worklist-ui.js": 3,
-  "emergency/public/app.js": 8,
+  "doku/public/app.js": 14, // Rest: Balken-/Legendenfarben und -breiten aus Gerätedaten (Rack, Dashboard, Ressourcen), keine festen Werte
+  "doku/public/documents-ui.js": 1, // Baumtiefe der Dokumente (padding-left aus f.depth)
+  "doku/public/rack-tools.js": 1, // Fortschrittsbalken-Breite aus Daten
   "go/public/charts.js": 2,
   "go/public/index.html": 2,
   "go/public/views-campaigns.js": 1,
@@ -491,9 +482,9 @@ test("kein style=\"\" mit Farbe/Größe/Abstand in */public/*.{html,js} — Zäh
 
 const TABLE_ALLOWLIST = {
   "authbrand/qrcode.js": 1, // Fremdbibliothek (QR-Code als Tabelle)
-  "doku/public/app.js": 3,
+  "doku/public/app.js": 3, // 2× .print-table (reines Druck-Layout, @media print), 1× sectionTableHtml(sec, tableClass) — Aufrufer übergeben "data-table" oder "print-table", von der Zählung nicht auflösbar
   "doku/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
-  "doku/public/rack-tools.js": 1,
+  "doku/public/rack-tools.js": 1, // .print-table, Patchliste zum Ausdrucken
   "go/public/views-mailings.js": 1,
   "know/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
   "lookup/public/app.js": 2,

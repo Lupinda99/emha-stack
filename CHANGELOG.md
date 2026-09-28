@@ -475,6 +475,13 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **doku, emergency: Design vereinheitlicht** (Runde „Einheitlich", Paket e1-doku, keine
+  Funktionsänderung): `style=""` mit Farb-/Größen-/Abstandsangaben in doku/app.js, offboarding-ui.js,
+  rmm-access/-automation/-checks/-incident/-monthly-report/-worklist-ui.js, index.html und
+  emergency/app.js durch Hilfsklassen aus `shared/tokens.css` §9/§10a oder App-Klassen ersetzt (nur
+  Balken-/Legendenfarben und -breiten aus Geräte-/Rackdaten sowie die Baumtiefe der Dokumente bleiben
+  echte Laufzeitwerte); Hex-/rgb()-Farben in doku/styles.css auf Tokens umgestellt, wo kein Druck-
+  oder Konsolen-Sonderfall vorliegt.
 - **Deep-Links, Leerzustände, Speicher-Rückmeldung** (Design-Runde 4, Paket d4-rest): lookup öffnet
   mit `?host=<Eingabe>` (streng geprüft — nur Hostname/Domain/IPv4, sonst ignoriert, kein
   Auto-Start) vorbelegt und startet den Gesamt-Check; die Befehlspalette bietet dazu passend
