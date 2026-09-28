@@ -235,7 +235,7 @@ async function renderRmmIncident(id) {
           ${t.status ? incBadge(INC_STATUS_BADGE, t.status) : ""}
           ${t.hasData && data.mayEvidence ? `<button type="button" class="btn btn-ghost btn-sm" data-evidence="${escapeHtml(t.id.slice(1))}">Beweis ansehen</button>` : ""}
         </div>
-        ${t.detail ? `<div style="font-size:var(--fs-sm); white-space:pre-line;">${escapeHtml(t.detail)}</div>` : ""}
+        ${t.detail ? `<div class="text-sm pre-line">${escapeHtml(t.detail)}</div>` : ""}
         ${t.actor ? `<div class="text-xs muted">${escapeHtml(t.actor)}</div>` : ""}
       </li>`).join("")}</ol>` : `<p class="m-0 muted">Noch nichts.</p>`}
     </section>`;
@@ -382,7 +382,7 @@ function renderIncidentDuties(container, incidentId, data) {
         <td data-label="Stand">${dutyStateHtml(r)}</td>
         <td>${may && r.state !== "gemeldet" && r.state !== "entfaellt" ? `<button type="button" class="btn btn-secondary btn-sm" data-duty-log="${escapeHtml(r.key)}">Protokollieren …</button>` : ""}</td>
       </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 muted">Für diesen Kunden sind keine Meldepflichten hinterlegt.</p>`}
-    <h3 style="margin:var(--space-4) 0 var(--space-2); font-size:var(--fs-md);">Meldeprotokoll</h3>
+    <h3 class="log-heading">Meldeprotokoll</h3>
     ${data.log.length ? `<div class="table-wrap"><table class="data-table">
       <caption class="sr-only">Meldeprotokoll</caption>
       <thead><tr><th scope="col">Gemeldet am</th><th scope="col">Meldung</th><th scope="col">An / Begründung</th><th scope="col">Referenz</th><th scope="col">Wer</th></tr></thead>
@@ -469,8 +469,8 @@ async function openIncidentEvidence(incidentId, eventId) {
     <h2>${escapeHtml(e.title)}</h2>
     <div class="stack">
       <p class="m-0 muted">${escapeHtml(wlDateTime(e.finished_at || e.at))} · ${incBadge(INC_STATUS_BADGE, e.status)}${d.exitCode !== null && d.exitCode !== undefined ? ` · Exit ${escapeHtml(String(d.exitCode))}` : ""}</p>
-      ${d.output ? `<pre class="mono" style="white-space:pre-wrap; max-width:100%; overflow-x:auto;">${escapeHtml(d.output)}</pre>` : ""}
-      ${result ? `<details class="fold"${d.output ? "" : " open"}><summary>Daten (${Math.round(result.length / 1024)} KB)</summary><pre class="mono" style="white-space:pre-wrap; max-width:100%; overflow-x:auto;">${escapeHtml(result.slice(0, 400000))}</pre></details>` : ""}
+      ${d.output ? `<pre class="mono pre-scroll">${escapeHtml(d.output)}</pre>` : ""}
+      ${result ? `<details class="fold"${d.output ? "" : " open"}><summary>Daten (${Math.round(result.length / 1024)} KB)</summary><pre class="mono pre-scroll">${escapeHtml(result.slice(0, 400000))}</pre></details>` : ""}
       <div class="cluster"><button type="button" class="btn btn-ghost" id="inc-ev-close">Schließen</button></div>
     </div>`);
   document.getElementById("inc-ev-close").addEventListener("click", closeDialog);

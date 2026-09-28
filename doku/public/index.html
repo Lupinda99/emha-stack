@@ -18,7 +18,7 @@
 <!-- Shell der Ops-Console (Vertrag 2.5). Die Datei gehört dem Shell/Design-Agenten; fehlt sie,
      lädt der Browser sie einfach nicht und doku sieht aus wie bisher. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260928-d2">
+<link rel="stylesheet" href="/styles.css?v=20260928-e1">
 </head>
 <body>
   <!-- Erstes fokussierbares Element der Seite (Vertrag 2.5). Ziel ist die bestehende id des
@@ -55,9 +55,9 @@
   <main class="page-wide" id="view">
     <div class="loading-state" role="status" aria-busy="true">
       <span class="sr-only">Lädt...</span>
-      <div class="skeleton-line" style="width:35%"></div>
+      <div class="skeleton-line is-w35"></div>
       <div class="skeleton-block"></div>
-      <div class="skeleton-line" style="width:55%"></div>
+      <div class="skeleton-line is-w55"></div>
     </div>
   </main>
 
@@ -95,7 +95,7 @@
   <script src="/deep-link.js"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
   <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20260928-d4b"></script>
+  <script src="/app.js?v=20260928-e1"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
   <script src="/documents-ui.js?v=20260928-d4"></script>
@@ -130,7 +130,7 @@
   <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
   <script src="/rmm-hold-ui.js?v=20260928-d1"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-automation-ui.js?v=20260928-d3"></script>
+  <script src="/rmm-automation-ui.js?v=20260928-e1"></script>
   <!-- Skript-Vorlagenbibliothek "Bibliothek" innerhalb von #/rmm/skripte (Ausbau-Playbook
        2026-09-24, Paket M): fertige PowerShell-Bausteine zum Übernehmen. Nach rmm-automation-ui.js
        (dieselben globalen Helfer: api, escapeHtml, can, loadingHtml) und nach documents-ui.js
@@ -139,23 +139,23 @@
   <!-- Windows Update am Gerät und Freigaben (Agent-Ausbau 2026-09-23). -->
   <script src="/rmm-patches-ui.js?v=20260928-d3"></script>
   <!-- Dateien, Registry, Live-Terminal am Gerät (Agent-Ausbau 2026-09-23). -->
-  <script src="/rmm-access-ui.js?v=20260928-d3"></script>
+  <script src="/rmm-access-ui.js?v=20260928-e1"></script>
   <script src="/rmm-software-ui.js?v=20260928-d4"></script>
   <script src="/rmm-notify-ui.js?v=20260928-d4"></script>
   <script src="/rmm-device-ui.js?v=20260928-d3"></script>
   <!-- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): Monat wählen, PDF/ZIP herunterladen.
        Nach rmm-tools-ui.js (rmmDialog) und app.js; der Aufruf aus rmm-software-ui.js passiert erst
        beim Klick, die Reihenfolge der beiden Dateien untereinander ist also nur Ordnung. -->
-  <script src="/rmm-monthly-report-ui.js?v=20260928-d3"></script>
+  <script src="/rmm-monthly-report-ui.js?v=20260928-e1"></script>
   <!-- RMM-Arbeitslisten (Tiefe-Runde, Paket rmm-tiefe): Alarm-Arbeitsliste #/rmm/alarme, Wartungs-
        fenster #/rmm/wartung, Checks per Formular #/rmm/checks. Nach rmm-tools-ui.js (rmmDialog,
        rmmStatusBadge) und app.js (severityBadgeHtml, SEVERITY_LABELS). -->
-  <script src="/rmm-worklist-ui.js?v=20260928-d3"></script>
-  <script src="/rmm-incident-ui.js?v=20260928-d3"></script>
-  <script src="/rmm-checks-ui.js?v=20260928-d3"></script>
+  <script src="/rmm-worklist-ui.js?v=20260928-e1"></script>
+  <script src="/rmm-incident-ui.js?v=20260928-e1"></script>
+  <script src="/rmm-checks-ui.js?v=20260928-e1"></script>
   <!-- Offboarding (Paket rmm-p1-offboarding): #/verwaltung/ausscheiden, #/kunden/:id/abbau und
        „Rotieren empfohlen" an Kennwortfeldern. Nach app.js und rmm-tools-ui.js (rmmStatusBadge). -->
-  <script src="/offboarding-ui.js?v=20260928-d3"></script>
+  <script src="/offboarding-ui.js?v=20260928-e1"></script>
   <!-- Geräteakte (Paket T, Ausbau-Playbook 2026-09-24): #/kunden/:id/geraet/:key und
        #/kunden/:id/geraete-alle. Eigene Datei statt eines Blocks in app.js (Merge-Trennung zu
        Paket „Fristen-Erinnerungen", das zeitgleich an app.js/server.js arbeitet). -->

@@ -1030,7 +1030,7 @@ function alarmLevelCardHtml(l) {
       <button type="button" class="btn btn-ghost btn-sm" data-alarm-edit="${escapeHtml(l.level)}" data-perm="emergency.bearbeiten">${ICON_EDIT} Bearbeiten</button>
     </div>
     ${!l.defined ? `<p class="mt-2 mb-0 mx-0 muted">Noch nicht festgelegt.</p>` : `
-      <div class="grid-auto" style="--col-min: 260px; margin-top:var(--space-2)">
+      <div class="grid-auto mt-2" style="--col-min: 260px">
         <div><p class="m-0 section-label">Woran erkennbar</p>${listHtml(l.criteria, "ul")}</div>
         <div><p class="m-0 section-label">Was dann passiert</p>${listHtml(l.actions, "ol")}</div>
       </div>
@@ -1062,8 +1062,8 @@ function openAlarmDialog(customer, level) {
             const cur = inChain.get(c.id);
             return `<tr>
               <td><label class="check"><input type="checkbox" name="al-contact" value="${c.id}" ${cur ? "checked" : ""}> ${escapeHtml(c.name)} <span class="muted">(${escapeHtml(c.role)})</span></label></td>
-              <td class="num"><input type="number" min="1" max="99" style="width:5em" aria-label="Position ${escapeHtml(c.name)}" id="al-pos-${c.id}" value="${cur ? cur.pos : ""}"></td>
-              <td class="num"><input type="number" min="0" max="10080" style="width:6em" aria-label="Erreichbar binnen Minuten, ${escapeHtml(c.name)}" id="al-reach-${c.id}" value="${cur && cur.reachMinutes != null ? cur.reachMinutes : ""}"></td>
+              <td class="num"><input type="number" min="1" max="99" class="emg-pos-input" aria-label="Position ${escapeHtml(c.name)}" id="al-pos-${c.id}" value="${cur ? cur.pos : ""}"></td>
+              <td class="num"><input type="number" min="0" max="10080" class="emg-reach-input" aria-label="Erreichbar binnen Minuten, ${escapeHtml(c.name)}" id="al-reach-${c.id}" value="${cur && cur.reachMinutes != null ? cur.reachMinutes : ""}"></td>
               <td><input maxlength="200" aria-label="Hinweis ${escapeHtml(c.name)}" id="al-note-${c.id}" value="${escapeHtml(cur ? cur.note : "")}"></td>
             </tr>`;
           }).join("")}</tbody></table></div>`}
@@ -1705,14 +1705,14 @@ function dokuImportItemHtml(it) {
   const summary = dokuFieldSummary(it.table, it.fields);
   const before = it.existing ? dokuFieldSummary(it.table, it.existing) : null;
   const badge = it.status === "neu" ? `<span class="badge badge-info">neu</span>` : `<span class="badge badge-warn">! geändert</span>`;
-  return `<li class="doku-import-item" style="padding:var(--space-2) 0; border-bottom:1px solid var(--border)">
+  return `<li class="doku-import-item">
     <label class="check">
       <input type="checkbox" name="doku-import-key" value="${escapeHtml(key)}" checked>
       <span>${escapeHtml(summary)}</span>
     </label>
     ${badge}
-    ${before ? `<p class="muted" style="margin:2px 0 0 28px; font-size:var(--fs-xs)">Bisher hier: ${escapeHtml(before)}</p>` : ""}
-    ${it.source_url ? `<p style="margin:2px 0 0 28px; font-size:var(--fs-xs)"><a href="${escapeHtml(it.source_url)}" target="_blank" rel="noopener">In ${DOKU_NAME} ansehen ↗</a></p>` : ""}
+    ${before ? `<p class="muted doku-import-sub">Bisher hier: ${escapeHtml(before)}</p>` : ""}
+    ${it.source_url ? `<p class="doku-import-sub"><a href="${escapeHtml(it.source_url)}" target="_blank" rel="noopener">In ${DOKU_NAME} ansehen ↗</a></p>` : ""}
   </li>`;
 }
 
@@ -1726,7 +1726,7 @@ function orphanedContactsHtml(orphaned) {
     <div class="card-head"><h2>Nicht mehr in der Quelle</h2></div>
     <p class="mt-2 mb-2 mx-0 muted">Diese Kontakte kamen früher aus dem Domänen-Admin-Konto je Standort — ${DOKU_NAME} liefert sie seither nicht mehr. Sie werden nicht automatisch entfernt; bei Bedarf bitte selbst im Reiter „Kontakte" löschen.</p>
     <ul class="list-plain">${orphaned
-      .map((c) => `<li style="padding:var(--space-2) 0; border-bottom:1px solid var(--border)">${escapeHtml(c.name || "—")} — ${escapeHtml(c.role || "—")}</li>`)
+      .map((c) => `<li class="doku-import-item">${escapeHtml(c.name || "—")} — ${escapeHtml(c.role || "—")}</li>`)
       .join("")}</ul>
   </section>`;
 }
@@ -1757,7 +1757,7 @@ async function openDokuImportDialog(customerId) {
          .map(
            (g) => `<section class="mb-3 card">
               <div class="card-head"><h2>${escapeHtml(g.label)}</h2></div>
-              <ul style="list-style:none; margin:var(--space-2) 0 0; padding:0">${g.items.map(dokuImportItemHtml).join("")}</ul>
+              <ul class="doku-import-list">${g.items.map(dokuImportItemHtml).join("")}</ul>
             </section>`
          )
          .join("")}

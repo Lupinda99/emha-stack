@@ -56,7 +56,7 @@ async function renderRmmMonthlyReports() {
     </div>
     <section class="card">
       <form id="rmm-monthly-zip-form" class="items-end field-row" method="get" action="/api/rmm/monthly-reports.zip">
-        <div class="field" style="max-width:220px;">
+        <div class="field field-month">
           <label for="rmm-monthly-zip-month">Monat</label>
           <input id="rmm-monthly-zip-month" name="month" type="month" required value="${def}" max="${def}">
         </div>

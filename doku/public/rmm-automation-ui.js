@@ -345,7 +345,7 @@ async function renderScriptDetail(view, id) {
   if (hint) {
     api(`/api/rmm/script-library/${encodeURIComponent(s.library_id)}`).then((entry) => {
       if (entry.version > s.library_version) {
-        hint.innerHTML = `<section class="card" style="margin-top:var(--space-4); border-color:var(--warn);">
+        hint.innerHTML = `<section class="card is-warn mt-4">
           <div class="justify-between cluster">
             <span>${rmmStatusBadge("warn", "Neue Bibliotheksversion verfügbar")} Bibliothek „${escapeHtml(entry.name)}" ist jetzt bei Version ${entry.version} (übernommen: ${s.library_version}).</span>
             <a class="btn btn-ghost btn-sm" href="#/rmm/skripte/bibliothek/${encodeURIComponent(s.library_id)}">Unterschied ansehen</a>
@@ -672,7 +672,7 @@ async function renderJobEditor(view, id) {
   }
   function drawSteps() {
     stepsBox.innerHTML = steps.map((s, i) => `
-      <div class="step-row stack" data-i="${i}" style="border-left:3px solid var(--border); padding-left:var(--space-3);">
+      <div class="step-row stack" data-i="${i}">
         <div class="field-row">
           <div class="field"><label for="st-type-${i}">Schritt ${i + 1}</label>
             <select id="st-type-${i}" data-type>${types.map(([k, d]) => `<option value="${k}" ${s.type === k ? "selected" : ""}>${escapeHtml(d.label)}</option>`).join("")}</select></div>
@@ -897,7 +897,7 @@ async function openMassAction(catalog, preset = null) {
       <div id="ma-power" class="stack" hidden>
         <label class="check"><input type="checkbox" id="ma-servers"> Server und Domänencontroller einschließen</label>
         <p class="m-0 field-hint">Ohne Haken werden Server, Domänencontroller, Terminalserver und Hyper-V-Hosts ausgelassen. Mit Haken nur mit dem Recht „Massen-Neustarts ohne Obergrenze“.</p>
-        <div class="field"><label for="ma-delay">Vorlauf (Minuten)</label><input id="ma-delay" type="number" min="0" max="60" value="5" style="max-width:8rem;">
+        <div class="field"><label for="ma-delay">Vorlauf (Minuten)</label><input id="ma-delay" type="number" min="0" max="60" value="5" class="rmm-delay-input">
           <span class="field-hint">So lange wird nichts ausgeliefert — in der Laufansicht lässt sich der Lauf bis dahin abbrechen.</span></div>
       </div>
       ${preset ? `<p class="m-0"><strong>Ziel:</strong> ${escapeHtml(preset.label)}</p>` : `<div class="field"><label for="ma-target">Ziel</label><select id="ma-target">

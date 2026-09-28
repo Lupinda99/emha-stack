@@ -509,7 +509,7 @@ async function renderRmmMaintenance(query) {
           </tr>`;
         }).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>Keine Wartung ${all ? "eingetragen" : "aktiv oder geplant"}</h2><p>Alle Geräte melden Alarme wie gewohnt.</p></div>`}
     </section>
-    ${may ? `<section class="card" style="margin-top:var(--space-4); max-width:48rem;">
+    ${may ? `<section class="card mt-4 mw-worklist-form">
       <h2>Kunde oder Standort in Wartung setzen</h2>
       <form id="mw-new" class="stack">
         <div class="field-row">
@@ -624,7 +624,7 @@ function perfChartHtml(series, points, threshold, range) {
           <path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
           <line class="perf-cross" x1="0" x2="0" y1="0" y2="${H}" stroke="var(--text-muted, var(--muted))" stroke-width="1" vector-effect="non-scaling-stroke" visibility="hidden"></line>
         </svg>
-        <div class="perf-tip badge" role="status" hidden style="position:absolute; top:0; transform:translateX(-50%); white-space:nowrap; pointer-events:none;"></div>
+        <div class="perf-tip badge" role="status" hidden></div>
       </div>
       <div class="justify-between text-xs cluster muted">
         <span>${escapeHtml(wlDateTime(points[0].t))}</span>
@@ -805,7 +805,7 @@ function lcShowRecoveryScripts(out) {
         <h3 class="enroll-step">${escapeHtml(g.customerName)} · ${g.agents.length} ${g.agents.length === 1 ? "Agent" : "Agenten"}</h3>
         <p class="mt-0 mb-1 mx-0 text-sm muted">${escapeHtml(g.agents.map((a) => a.hostname + (a.meshReady ? "" : " (ohne MeshCentral)")).join(", "))}</p>
         <div class="agent-cmd">
-          <pre id="rc-script-${i}" style="margin:0; white-space:pre-wrap; overflow-wrap:anywhere;">${escapeHtml(g.script)}</pre>
+          <pre id="rc-script-${i}" class="agent-cmd-script">${escapeHtml(g.script)}</pre>
           <button type="button" class="btn btn-ghost btn-sm copy-cmd" data-target="rc-script-${i}">Kopieren</button>
         </div>`).join("")}
       ${out.skipped ? `<p class="text-sm muted">${out.skipped} gewählte Agenten sind nicht mehr aktiv und wurden übersprungen.</p>` : ""}

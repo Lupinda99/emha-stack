@@ -667,7 +667,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 /* Kopfknöpfe einer Karte (Standorte: „Daten importieren", „+ Standort") umbrechen auf schmalen
    Schirmen, statt über den Kartenrand zu laufen (offene Punkte 2026-09-22). */
 .dash-card-head { flex-wrap: wrap; row-gap: var(--space-2); }
-.dash-card-head > div { flex-wrap: wrap; }
+.dash-card-head > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .dash-subsection { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .dash-subsection h3 { margin: 0 0 var(--space-2); font-size: var(--fs-sm); color: var(--muted); }
 
@@ -1225,9 +1225,9 @@ button.summary-row:hover { background: var(--accent-wash); }
   #patchlist-print { display: block; }
   .patchlist-sheet { padding: 10mm; }
   .patchlist-sheet h1 { font-size: 16pt; margin: 0 0 2mm; }
-  .pl-head { font-size: 10pt; color: #444; margin-bottom: 4mm; }
+  .pl-head { font-size: 10pt; color: var(--muted); margin-bottom: 4mm; }
   /* Kabelliste: die Bildschirmtabelle selbst wird gedruckt. */
-  .print-only-head { display: block; font-size: 10pt; color: #444; margin-bottom: 3mm; }
+  .print-only-head { display: block; font-size: 10pt; color: var(--muted); margin-bottom: 3mm; }
   .table-wrap { overflow-x: visible; overflow-y: visible; }
   .data-table { width: 100%; border-collapse: collapse; font-size: 8pt; }
   .data-table th, .data-table td { border: 1px solid #ccc; padding: 1mm 1.5mm; text-align: left; }
@@ -1237,12 +1237,12 @@ button.summary-row:hover { background: var(--accent-wash); }
   .device-label-sheet { display: flex; align-items: center; gap: 8mm; padding: 10mm; }
   .device-label-sheet img { width: 30mm; height: 30mm; }
   .dl-title { font-weight: 700; font-size: 13pt; }
-  .dl-subtitle { font-size: 10pt; color: #444; }
+  .dl-subtitle { font-size: 10pt; color: var(--muted); }
 
   #itdoku-print-area { display: block; padding: 10mm; }
   #import-summary-print { display: block; padding: 10mm; }
   .itdoku-print h1 { font-size: 16pt; margin: 0 0 2mm; }
-  .itdoku-print h3 { font-size: 12pt; margin: 6mm 0 2mm; border-bottom: 1px solid #999; padding-bottom: 1mm; }
+  .itdoku-print h3 { font-size: 12pt; margin: 6mm 0 2mm; border-bottom: 1px solid var(--border); padding-bottom: 1mm; }
   /* Zwischenüberschrift einer Gruppe innerhalb eines Abschnitts — die Kategorien der Zugänge
      (Provider, Anwendung, Portal, Sonstiges), seit die Provider dort aufgegangen sind. */
   .itdoku-print h4 { font-size: 10pt; margin: 4mm 0 1.5mm; break-after: avoid; }
@@ -1325,7 +1325,7 @@ button.summary-row:hover { background: var(--accent-wash); }
 .sugg-old { text-decoration: line-through; color: var(--text-muted); overflow-wrap: anywhere; }
 .sugg-new { font-weight: 600; overflow-wrap: anywhere; }
 .sugg-arrow { color: var(--text-muted); }
-.dev-item-badge { margin-left: auto; min-width: 1.4em; padding: 0 0.4em; border-radius: 999px; text-align: center;
+.dev-item-badge { margin-left: auto; min-width: 1.4em; padding: 0 0.4em; border-radius: var(--radius-pill); text-align: center;
   font-size: var(--fs-xs, 0.75rem); font-weight: 700; line-height: 1.5; background: var(--accent); color: var(--on-accent); }
 .live-inv h3 .muted { font-weight: 400; font-size: var(--fs-xs, 0.75rem); margin-left: var(--space-2); }
 @media (max-width: 720px) {
@@ -1548,7 +1548,7 @@ tr.is-disabled td { opacity: .55; }
 
 /* Bereichsgruppe der Kundenakte mit Zählern. */
 .akte-bereiche { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.bereich-zahl { display: inline-block; margin-left: var(--space-1); padding: 0 0.4em; border-radius: 999px;
+.bereich-zahl { display: inline-block; margin-left: var(--space-1); padding: 0 0.4em; border-radius: var(--radius-pill);
   background: var(--surface-2); font-size: var(--fs-xs, 0.75rem); font-weight: 700; }
 
 /* Ersetzt das frühere Inline-`style="border-left:3px solid …"` (Frontend-Befund 2). */
@@ -1885,3 +1885,36 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .hold-intro { margin: 0 0 var(--space-3); max-width: 70ch; }
 .hold-subhead { margin: var(--space-4) 0 var(--space-2); }
 .hold-cell-actions { text-align: right; }
+
+/* ============================================================================
+   Vereinheitlichung Runde „Einheitlich" (2026-09-28, Paket e1-doku) — style=""
+   abgebaut. Verbliebene Reste sind echte dynamische Werte (Balken-/Legenden-
+   farben und -breiten aus Gerätedaten, Baumtiefe in documents-ui.js, Prozent-
+   breite in rack-tools.js) — Begründung im Baubericht.
+   ========================================================================= */
+.skeleton-line.is-w35 { width: 35%; }
+.skeleton-line.is-w55 { width: 55%; }
+#link-customer-list { max-height: min(50vh, 340px); overflow: auto; margin-top: var(--space-3); }
+.qr-dialog-body { display: flex; justify-content: center; padding: var(--space-4) 0; }
+.field-group-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--space-2); }
+.rt-table-empty { padding: var(--space-5); text-align: center; }
+.kunden-search-wrap.is-narrow { max-width: 420px; }
+.field.is-narrow { max-width: 320px; }
+.dash-card.is-accent-edge { border-left: 3px solid var(--accent); }
+.w-7 { width: 7rem; }
+.mw-agentver { max-width: 40rem; }
+.list-indent { padding-left: 1.2rem; }
+.ob-indent { margin-left: 1.8rem; }
+#ob-manual { max-width: 32rem; }
+#dc-uninstall { max-width: 36rem; }
+.rmm-reg-path { flex: 1; min-width: 16rem; }
+.card.is-warn { border-color: var(--warn); }
+.step-row { border-left: 3px solid var(--border); padding-left: var(--space-3); }
+.rmm-delay-input { max-width: 8rem; }
+#ck-form-card { max-width: 52rem; }
+.log-heading { margin: var(--space-4) 0 var(--space-2); font-size: var(--fs-md); }
+.pre-scroll { white-space: pre-wrap; max-width: 100%; overflow-x: auto; }
+.field-month { max-width: 220px; }
+.mw-worklist-form { max-width: 48rem; }
+.perf-tip { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
+.agent-cmd-script { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

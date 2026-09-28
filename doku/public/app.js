@@ -25,9 +25,9 @@ function loadingHtml(label) {
   return `
     <div class="loading-state" role="status" aria-busy="true">
       <span class="sr-only">${escapeHtml(label || "Lädt...")}</span>
-      <div class="skeleton-line" style="width:35%"></div>
+      <div class="skeleton-line is-w35"></div>
       <div class="skeleton-block"></div>
-      <div class="skeleton-line" style="width:55%"></div>
+      <div class="skeleton-line is-w55"></div>
     </div>`;
 }
 
@@ -1432,7 +1432,7 @@ function openLinkCustomerDialog() {
     </p>
     <label for="link-customer-search">Kunde suchen</label>
     <input id="link-customer-search" type="text" autofocus placeholder="Name oder Kundennummer">
-    <div id="link-customer-list" style="max-height:min(50vh, 340px); overflow:auto; margin-top:var(--space-3);">
+    <div id="link-customer-list">
       ${loadingTextHtml("Lädt Kundenstamm …")}
     </div>
     <div id="link-customer-error" class="field-error"></div>
@@ -1559,46 +1559,34 @@ async function renderVerwaltungView() {
   view.innerHTML = `
     <div class="view-header"><h1>Verwaltung</h1></div>
     <div class="list">
-      <div class="list-row">
-        <a href="#/verwaltung/papierkorb" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+      <a class="list-row" href="#/verwaltung/papierkorb"><div>
           <div class="name">Papierkorb</div>
           <div class="meta">Gelöschte Kunden 30 Tage lang zurückholen</div>
-        </a>
-      </div>
-      <div class="list-row">
-        <a href="#/verwaltung/abgleich" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+        </div></a>
+      <a class="list-row" href="#/verwaltung/abgleich"><div>
           <div class="name">Abgleich mit dem Kundenstamm</div>
           <div class="meta">Zusammenführungen nachziehen, nicht übernommene Kunden sehen</div>
-        </a>
-      </div>
-      <div class="list-row">
-        <a href="#/verwaltung/asset-typen" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+        </div></a>
+      <a class="list-row" href="#/verwaltung/asset-typen"><div>
           <div class="name">Asset-Typen</div>
           <div class="meta">Felder und Ablaufdaten der flexiblen Assets</div>
-        </a>
-      </div>
+        </div></a>
       ${
         meState.isAdmin
-          ? `<div class="list-row">
-        <a href="#/verwaltung/fristen-erinnerungen" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+          ? `<a class="list-row" href="#/verwaltung/fristen-erinnerungen"><div>
           <div class="name">Fristen-Erinnerungen</div>
           <div class="meta">Vorlaufstufen je Fristart, zusätzlich zum Wochen-Digest</div>
-        </a>
-      </div>
-      <div class="list-row">
-        <a href="#/verwaltung/ausscheiden" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+        </div></a>
+      <a class="list-row" href="#/verwaltung/ausscheiden"><div>
           <div class="name">Ausscheiden (Offboarding)</div>
           <div class="meta">Fernsteuerung entziehen, Jobs und Zuständigkeiten übergeben, gesehene Kennwörter wechseln</div>
-        </a>
-      </div>`
+        </div></a>`
           : ""
       }
-      <div class="list-row">
-        <a href="#/verlauf" style="text-decoration:none; color:inherit; flex:1; min-width:0;">
+      <a class="list-row" href="#/verlauf"><div>
           <div class="name">Änderungsverlauf</div>
           <div class="meta">Wer hat wann was geändert — einschließlich aufgedeckter Passwörter</div>
-        </a>
-      </div>
+        </div></a>
     </div>`;
 }
 
@@ -2069,7 +2057,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       <section class="dash-card dash-locations">
         <header class="dash-card-head">
           <h2>Standorte</h2>
-          <div style="display:flex; gap:6px;">
+          <div>
             ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dash-import-btn-2">Daten importieren</button>` : ""}
             ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dash-add-location">+ Standort</button>` : ""}
           </div>
@@ -2326,7 +2314,7 @@ function openQrDialog(rack) {
   openDialog(`
     <h2>QR-Code · ${escapeHtml(rack.name)}</h2>
     <p class="muted">Zum Ausdrucken und am Schrank anbringen — führt direkt zu dieser Ansicht.</p>
-    <div style="display:flex; justify-content:center; padding:var(--space-4) 0;">
+    <div class="qr-dialog-body">
       <img src="/api/racks/${rack.id}/qrcode.svg" alt="QR-Code für ${escapeHtml(rack.name)}" width="176" height="176">
     </div>
     <div class="actions"><button type="button" class="btn btn-ghost" id="qr-close">Schließen</button></div>
@@ -2647,7 +2635,7 @@ function renderRackView(rack, devices, connections, templates) {
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${rack.customer_id}/it-doku">${escapeHtml(
     rack.customer_name
   )}</a> / <a href="#/kunden/${rack.customer_id}/it-doku?tab=racks">Schränke</a></div>
-        <h1>${escapeHtml(rack.name)} <span class="muted" style="font-size:1rem; font-weight:400;">· ${
+        <h1>${escapeHtml(rack.name)} <span class="muted text-base fw-normal">· ${
     rack.height_u
   } HE</span></h1>
         ${rackUsageHtml(usedU, rack.height_u)}
@@ -4742,7 +4730,7 @@ async function renderWlanSection(container, locationId) {
   // Anzahl in den Titel des aufklappbaren WLAN-Abschnitts (drawItDoku); ohne Kasten folgenlos.
   setNetzFoldCount("wlan", items.length);
   container.innerHTML = `
-    <div class="field-group-header" style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:0.5rem;">
+    <div class="field-group-header">
       <span></span>
       ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="wlan-add-btn">+ WLAN hinzufügen</button>` : ""}
     </div>
@@ -4845,7 +4833,7 @@ async function renderWlanSection(container, locationId) {
       openDialog(`
         <h2>QR-Code · ${escapeHtml(btn.dataset.ssid)}</h2>
         <p class="muted">Zum Scannen mit dem Handy — verbindet direkt mit diesem WLAN.</p>
-        <div style="display:flex; justify-content:center; padding:var(--space-4) 0;">
+        <div class="qr-dialog-body">
           <img src="/api/wlans/${btn.dataset.id}/qrcode.svg" alt="WLAN-QR-Code für ${escapeHtml(btn.dataset.ssid)}" width="220" height="220">
         </div>
         <div class="actions"><button type="button" class="btn btn-ghost" id="wlan-qr-close">Schließen</button></div>
@@ -5668,7 +5656,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
             ? ""
             : `${rt.key === "general-devices" ? `<button class="btn btn-ghost" id="rt-bulk-location-btn" style="display:none;">Standort zuweisen</button>` : ""}
         ${rt.taggable ? `<button class="btn btn-ghost" id="rt-bulk-tag-btn" style="display:none;">Tags vergeben</button>` : ""}
-        <button class="btn btn-ghost" id="rt-bulk-delete-btn" style="color:var(--danger); display:none;">Ausgewählte löschen</button>
+        <button class="btn btn-danger" id="rt-bulk-delete-btn" style="display:none;">Ausgewählte löschen</button>
         ${
           itDokuHost
             ? ""
@@ -5682,7 +5670,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       items.length === 0
         ? ""
         : `<div class="rt-toolbar">
-      <div class="kunden-search-wrap" style="max-width:420px;">
+      <div class="kunden-search-wrap is-narrow">
         <svg class="kunden-search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
         <input id="rt-filter" class="kunden-search-input" type="text" placeholder="${escapeHtml(rt.tabLabel)} durchsuchen..." value="${escapeHtml(state.query)}">
       </div>
@@ -5767,7 +5755,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       )
       .join("");
     if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${columns.length + (meState.canWrite ? 2 : 1)}" class="muted" style="padding:var(--space-5); text-align:center;">
+      tbody.innerHTML = `<tr><td colspan="${columns.length + (meState.canWrite ? 2 : 1)}" class="muted rt-table-empty">
         Keine Einträge passen zu Suche und Filtern.</td></tr>`;
     }
     if (resultCountEl) {
@@ -6570,13 +6558,13 @@ async function renderScanImportStep1(container, customerId, rt) {
     </p>
     ${
       locations.length > 1
-        ? `<div class="field" style="max-width:320px;">
+        ? `<div class="field is-narrow">
              <label for="scan-location">Standort <span class="muted">(für DHCP-Filter)</span></label>
              <select id="scan-location">${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}</select>
            </div>`
         : ""
     }
-    <div style="display:flex; align-items:center; gap:12px;">
+    <div class="toolbar">
       <input type="file" id="scan-file-input" accept=".csv,.xml,.txt,.html,.htm" hidden>
       <button type="button" class="btn btn-primary" id="scan-choose-btn">Datei auswählen</button>
       <span id="scan-filename" class="muted"></span>
@@ -6796,7 +6784,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
     </p>
     ${
       locations.length > 1
-        ? `<div class="field" style="max-width:320px;">
+        ? `<div class="field is-narrow">
              <label for="ci-location">Standort <span class="muted">(für DHCP-Filter &amp; Netzwerk-Übersicht)</span></label>
              <select id="ci-location">${locations
                .map(
@@ -6945,7 +6933,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
     </table></div>`
     }
     <h2>Netzwerk-Übersicht</h2>
-    <label style="display:flex; align-items:center; gap:6px; font-weight:normal;">
+    <label class="check">
       <input type="checkbox" id="ci-network-include" ${hasNetworkData ? "checked" : ""}>
       Erkannte Werte in die Netzwerk-Übersicht des Kunden übernehmen (überschreibt nur leere Felder, nie bereits vorhandene Angaben)
     </label>
@@ -8468,7 +8456,7 @@ async function renderAgentsView(customerId) {
 
     ${
       unlinked.length > 0
-        ? `<section class="dash-card" style="border-left:3px solid var(--accent);">
+        ? `<section class="dash-card is-accent-edge">
              <header class="dash-card-head">
                <h2>${unlinked.length} ${unlinked.length === 1 ? "Gerät meldet sich" : "Geräte melden sich"} ohne Zuordnung</h2>
              </header>
@@ -8589,7 +8577,7 @@ async function renderFeatureFlags() {
             <option value="customer">Kunde</option><option value="location">Standort (ID)</option><option value="device">Gerät (ID)</option>
           </select>
           <select name="customer_id" aria-label="Kunde">${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>
-          <input name="scope_id" type="number" min="1" placeholder="ID" aria-label="Kennung" style="width:7rem;" class="hidden">
+          <input name="scope_id" type="number" min="1" placeholder="ID" aria-label="Kennung" class="hidden w-7">
           <select name="enabled" aria-label="Zustand"><option value="true">an</option><option value="false">aus</option></select>
           <button type="submit" class="btn btn-ghost btn-sm">Ausnahme hinzufügen</button>
         </form>` : ""}
@@ -9066,7 +9054,7 @@ async function renderAgentVersions() {
     <div class="view-header">
       <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>Agent-Versionen</h1></div>
     </div>
-    <section class="dash-card" style="max-width:40rem;">
+    <section class="dash-card mw-agentver">
       <form id="ver-form" class="form-grid">
         ${field("current_version", "Aktuelle Version", m.current_version, "Was heute gebaut wird. Agenten darunter zeigen „Update verfügbar“.")}
         ${field("recommended_version", "Empfohlene Version", m.recommended_version, "Ab hier gilt ein Agent als in Ordnung; darunter „veraltet“.")}
@@ -9145,7 +9133,7 @@ function reenrollmentsSectionHtml(items) {
             </span>
             ${
               mayDecide
-                ? `<span style="margin-left:auto; display:flex; gap:6px;">
+                ? `<span class="cluster ml-auto">
                      <button type="button" class="btn btn-primary btn-sm reenroll-approve-btn"
                              data-id="${r.id}" data-name="${escapeHtml(r.hostname)}">Freigeben</button>
                      <button type="button" class="btn btn-ghost btn-sm reenroll-reject-btn"
@@ -9339,7 +9327,7 @@ function uploadRowHtml(customerId, upload) {
     <span class="text-xs muted">
       ${window.stackFormat.dateTime(upload.received_at)}${parts.length ? " · " + escapeHtml(parts.join(" · ")) : ""}
     </span>
-    <span style="margin-left:auto; display:flex; gap:6px;">
+    <span class="cluster ml-auto">
       <button type="button" class="btn btn-primary btn-sm upload-review-btn" data-id="${upload.id}">Prüfen</button>
       <button type="button" class="btn btn-ghost btn-sm upload-discard-btn" data-id="${upload.id}"
               data-name="${escapeHtml(upload.source_host)}">Verwerfen</button>
@@ -9689,7 +9677,7 @@ function showEnrollToken(token, profileId, onCreated) {
         von dort, nichts wird pro Gerät aus dem Internet geladen. Das Skript darf als Startskript
         bei jedem Rechnerstart laufen; auf einem bereits eingerichteten Gerät tut es nichts.
       </p>
-      <div style="margin-top:var(--space-3); display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cluster mt-3">
         <a class="btn btn-primary" id="enroll-package-link" href="#" download>Paket herunterladen (ZIP)</a>
         <a class="btn btn-ghost" id="enroll-script-link" href="#" download>nur das Skript</a>
       </div>
