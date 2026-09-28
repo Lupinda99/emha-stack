@@ -704,7 +704,7 @@ async function render() {
     // Umfang aus LIST_PREFS_KEY (localStorage) — der Umschalter zeigte dann keinen Knopf gedrückt,
     // obwohl heimlich „Mir zugewiesen" griff. „Alle" ausdrücklich in die Adresse schreiben: der
     // Kundenkontext will alle Tickets des Kunden zeigen, nicht nur die eigenen.
-    else if (!umfangRaw && !qp.get("view") && !qp.get("sla") && !qp.get("assignee") && qp.get("unassigned") !== "1") { qp.set("umfang", "alle"); legacy = qp; }
+    else if (!umfangRaw && !qp.get("view") && !qp.get("sla") && !qp.get("assignee") && qp.get("unassigned") !== "1" && !qp.get("timeDay")) { qp.set("umfang", "alle"); legacy = qp; }
     if (legacy) {
       history.replaceState(null, "", `#/tickets${legacy.toString() ? `?${legacy}` : ""}`);
       return render();
@@ -831,6 +831,14 @@ async function renderPage(tab, query) {
     setPageHeader(tab, { primary: { id: "hdr-new-plan", label: "Wartungsplan anlegen", icon: PLUS_ICON } });
     document.getElementById("hdr-new-plan").addEventListener("click", () => openRecurringDialog(null));
     await renderAdmin(["rec"]);
+    // F5 (Fix-Runde): Klick auf eine Wartung in der Planung öffnet genau diesen Plan
+    // (#/wartungsplaene?plan=<id>) — wie früher openPlanFromCalendar() auf der Kalenderseite.
+    const planId = Number(params.get("plan"));
+    if (Number.isInteger(planId) && planId > 0) {
+      const list = await api("/api/recurring");
+      const plan = list.recurring.find((p) => p.id === planId);
+      if (plan) openRecurringDialog(plan);
+    }
   } else if (tab === "kategorien") {
     setPageHeader(tab, { primary: { id: "hdr-new-template", label: "Vorlage anlegen", icon: PLUS_ICON } });
     document.getElementById("hdr-new-template").addEventListener("click", () => openTemplateDialog(null));
@@ -1117,6 +1125,7 @@ function ticketKpiStripHtml(stats) {
     ${kpi("Nicht zugewiesen", stats.unassignedCount, "", "#/tickets?umfang=alle&unassigned=1")}
     ${kpi("SLA gerissen", stats.slaViolatedCount, stats.slaViolatedCount > 0 ? "is-danger" : "is-ok", "#/tickets?umfang=alle&sla=gerissen", stats.slaSoonCount > 0 ? `${stats.slaSoonCount} bald fällig` : "")}
     ${kpi("Heute geplant", stats.todayPlannedCount, "", "#/planung")}
+    ${kpi("Heute erfasst", `${fmtHm(stats.todayMinutes)} h`, "", `#/tickets?umfang=alle&timeDay=${encodeURIComponent(stats.today)}&timeAuthor=me`)}
   </ul>`;
 }
 function wireKpiStrip(scope) {

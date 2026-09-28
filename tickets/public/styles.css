@@ -591,10 +591,26 @@ textarea.inline-editor { resize: vertical; }
 .plan-day p { margin: 0; font-size: var(--fs-sm); }
 .plan-day .plan-card { font-size: var(--fs-sm); }
 .plan-day .plan-card-title { white-space: normal; }
+/* Monatsansicht der Planung (Woche/Monat-Umschalter, F5 Fix-Runde: nichts vom alten
+   Wartungskalender darf fehlen) — klassisches Kalenderraster statt Technikerzeilen, Termine und
+   Wartungen als kompakte Zeile je Tag (respektieren denselben Zuständig-/Wartungen-Filter). */
+.plan-month-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); margin-bottom: var(--space-1); }
+.plan-month-weekday { font-size: var(--fs-xs); color: var(--muted); text-align: center; padding: var(--space-1); }
+.plan-month-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); }
+.plan-month-cell { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-1); min-height: 6rem; display: flex; flex-direction: column; gap: 2px; background: var(--card); }
+.plan-month-cell.is-outside { opacity: .45; }
+.plan-month-cell.is-today { border-color: var(--accent); background: var(--accent-wash); }
+.plan-month-cell-head { font-size: var(--fs-xs); font-weight: 600; display: flex; gap: var(--space-1); align-items: baseline; }
+.plan-month-event { display: block; width: 100%; text-align: left; font-size: var(--fs-xs); text-decoration: none; color: var(--text); background: var(--accent-wash); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 2px var(--space-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-month-event:hover, .plan-month-event:focus-visible { background: var(--accent); color: var(--accent-contrast); outline: none; }
+.plan-month-event.is-wartung { border-style: dashed; }
 @media (max-width: 640px) {
   .plan-scroll { display: none; }
   .plan-days { display: grid; gap: var(--space-2); }
   .plan-week { margin-left: 0; flex-basis: 100%; }
+  .plan-month-weekdays { display: none; }
+  .plan-month-days { grid-template-columns: 1fr; }
+  .plan-month-cell.is-outside { display: none; }
 }
 
 @media print {

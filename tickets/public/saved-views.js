@@ -58,10 +58,13 @@ function scopeFilter(umfang, me) {
 // Listenfilter aus der Hash-Abfrage (Design-Runde 3, erweitert Navigation Welle 3): `umfang=` wird
 // zuerst ausgewertet (scopeFilter), danach legen sich `view=<Schlüssel einer eingebauten Ansicht>`,
 // `sla=` (gefaehrdet = verletzt ODER bald fällig wie die eingebaute Ansicht „SLA in Gefahr", gerissen
-// = verletzt, bald = bald fällig) und `unassigned=1` darüber. Liefert nur die Filterfelder (ohne
-// Kunde und ohne gespeicherte Zuständigkeit) oder null, wenn nichts passt — ein unbekannter Wert
-// bei view=/sla= ändert die Liste nicht, ein unbekannter Wert bei umfang= fällt auf „mir" zurück.
+// = verletzt, bald = bald fällig), `unassigned=1` und `timeDay=`/`timeAuthor=` (Kennzahl „Heute
+// erfasst", Fix-Runde: derselbe Filter wie die Chip „Tätigkeit am" darüber. Liefert nur die
+// Filterfelder (ohne Kunde und ohne gespeicherte Zuständigkeit) oder null, wenn nichts passt — ein
+// unbekannter Wert bei view=/sla= ändert die Liste nicht, ein unbekannter Wert bei umfang= fällt auf
+// „mir" zurück.
 const HASH_SLA = { gefaehrdet: "gefahr", "gefährdet": "gefahr", gefahr: "gefahr", gerissen: "verletzt", verletzt: "verletzt", bald: "bald_faellig", bald_faellig: "bald_faellig" };
+const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 function hashListFilter(query, views, me) {
   const params = new URLSearchParams(query || "");
   const out = {};
@@ -73,6 +76,9 @@ function hashListFilter(query, views, me) {
   const sla = HASH_SLA[(params.get("sla") || "").trim().toLowerCase()];
   if (sla) out.sla = sla;
   if (params.get("unassigned") === "1") out.unassigned = "1";
+  const timeDay = (params.get("timeDay") || "").trim();
+  if (ISO_DAY_RE.test(timeDay)) out.timeDay = timeDay;
+  if (params.get("timeAuthor") === "me") out.timeAuthor = "me";
   return Object.keys(out).length ? out : null;
 }
 

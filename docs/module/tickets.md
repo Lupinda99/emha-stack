@@ -57,9 +57,11 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
    Kundenstamm). Jede Seite steht direkt im Menü, kein Sammelreiter mehr davor.
 
 Start ist die Ticketliste, mit einer Kennzahlen-Leiste darüber: **Mir zugewiesen, Meine Gruppen,
-Nicht zugewiesen, SLA gerissen, Heute geplant** (Listen auf 50 Zeilen gekappt, die Zähler nicht).
-Jede Kachel ist ein Filter: der Klick setzt genau den Umfang/Filter, den die Kachel zählt, in der
-Adresse (kein In-Memory-Filter). Darunter der Umschalter **Mir zugewiesen · Meine Gruppen · Alle**
+Nicht zugewiesen, SLA gerissen, Heute geplant, Heute erfasst** (eigene Minuten des heutigen Tages,
+`fmtHm`; Listen auf 50 Zeilen gekappt, die Zähler nicht). Jede Kachel ist ein Filter: der Klick
+setzt genau den Umfang/Filter, den die Kachel zählt, in der Adresse (kein In-Memory-Filter) —
+„Heute erfasst“ setzt `?umfang=alle&timeDay=<heute>&timeAuthor=me`, denselben Filter wie der Chip
+„Tätigkeit am“ unter „Weitere Filter“. Darunter der Umschalter **Mir zugewiesen · Meine Gruppen · Alle**
 (`?umfang=mir|gruppen|alle`, Vorgabe „mir“) — „Meine Gruppen“ sind die Gruppen, in denen der
 Angemeldete Mitglied ist (siehe „Gruppenmitglieder“ unten); ohne Mitgliedschaft zeigt der
 Umschalter einen Hinweis mit Link zur Gruppenpflege statt einer leeren Liste.
@@ -80,6 +82,8 @@ Kunde, Status, Priorität, SLA-Rest — die übrigen Spalten sind dort ausgeblen
 | `#/board` | Board (Kanban), derselbe Umfang |
 | `#/planung` | Planung (Wochenansicht je Techniker/Gruppe), derselbe Umfang |
 | `#/planung?wartungen=1` | Planung mit eingeblendeten Wartungen (Ebene, ersetzt die frühere Kalenderseite) |
+| `#/planung?ansicht=monat` | Planung als Monatsraster statt Wochentabelle (F5, kombinierbar mit `wartungen=1`/`umfang=`) |
+| `#/wartungsplaene?plan=<id>` | Wartungspläne, öffnet direkt den Bearbeiten-Dialog dieses Plans (F5) |
 | `#/contracts` | Serviceverträge |
 | `#/customers` | Kunden-Meldeformulare |
 | `#/report` | Leistungsnachweis |
@@ -353,20 +357,33 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   (`aktiv` aus) laufen nicht mit, lassen sich aber weiterhin von Hand ausführen.
 - Eine Änderung am Takt setzt den nächsten Termin neu; eine Änderung nur am Titel lässt ihn stehen.
 
-### Wartungen in der Planung (Navigation Welle 3, 2026-09-28; ersetzt die frühere eigene Kalenderseite)
-- Keine eigene Seite mehr: die Wochenansicht **Planung** (`#/planung`) bekommt den Schalter
-  „Wartungen einblenden“ (`<label class="switch-line">`, Zustand `?wartungen=1`), der dieselbe
-  Quelle wie früher `#/kalender` lädt (`GET /api/recurring/calendar?from=&to=&customer=`, ISO-Tage
-  der angezeigten Woche; Planung schickt kein `assignee=` — die Route unterstützt es weiterhin für
-  andere Aufrufer). Die Rechnung bleibt die reine Funktion
-  `lib/recurring.js#occurrencesInRange` (wiederverwendet `firstRunAt()`/`advance()`, unabhängig
-  vom in der Datenbank gespeicherten `next_run_at`) mit **allen** Terminen der Wartungspläne im
-  Zeitraum, nicht nur dem je Plan nächsten.
-- Die Termine erscheinen als eigene, nicht ziehbare Zeile „Wartungen“ in der Wochentabelle (neben
-  den Zeilen je Techniker/Gruppe) und in der Tagesliste auf schmalen Schirmen; Karten mit
-  gestricheltem statt farbigem Rand (`.plan-card.is-wartung`) — eine eigene Terminart, kein
-  Techniker-Termin. Ein Klick führt auf die Seite **Wartungspläne** (Mehr-Menü → Arbeit); anders
-  als früher öffnet er nicht direkt den Bearbeiten-Dialog des einzelnen Plans.
+### Wartungen in der Planung (Navigation Welle 3, 2026-09-28, Fix-Runde F5; ersetzt die frühere eigene Kalenderseite)
+- Keine eigene Seite mehr: die **Planung** (`#/planung`) bekommt den Schalter „Wartungen
+  einblenden“ (`<label class="switch-line">`, Zustand `?wartungen=1`), der dieselbe Quelle wie
+  früher `#/kalender` lädt (`GET /api/recurring/calendar?from=&to=&customer=`, ISO-Tage des
+  angezeigten Zeitraums; kein `assignee=` von hier aus — die Route unterstützt es weiterhin für
+  andere Aufrufer). Die Rechnung bleibt die reine Funktion `lib/recurring.js#occurrencesInRange`
+  (wiederverwendet `firstRunAt()`/`advance()`, unabhängig vom gespeicherten `next_run_at`) mit
+  **allen** Terminen der Wartungspläne im Zeitraum, nicht nur dem je Plan nächsten.
+- **Woche/Monat-Umschalter** (`?ansicht=woche|monat`, Vorgabe Woche — Fix-Runde F5, „nichts vom
+  alten Wartungskalender darf fehlen“, der hatte beides): die Wochenansicht bleibt die
+  Technikertabelle (Zeile je Person/Gruppe, Spalte je Tag, ziehbar); die Monatsansicht ist ein
+  klassisches 6-Wochen-Kalenderraster (Montag zuerst, Tage aus dem Nachbarmonat gedimmt,
+  `.plan-month-*`) mit Terminen und Wartungen als kompakter, klickbarer Zeile je Tag — ohne Ziehen.
+  Beide Ansichten teilen sich Kundenfilter, „Zeigen“-Personenfilter und die Wartungen-Ebene; nur
+  der Zeitraum (Woche/Monat) und die Darstellung unterscheiden sich.
+- **Zuständig-Filter gilt auch für Wartungen**: eine Wartung mit eingetragenem Zuständigen
+  (`recurring_tickets.assignee`) erscheint in dessen Zeile wie ein normaler Termin — wählt „Zeigen“
+  nur eine Person, verschwinden fremde Wartungen mit. Nur Wartungen **ohne** Zuständigen landen in
+  der Sammelzeile „Wartungen ohne Zuständigen“ (unterliegt derselben Auswahl wie „Ohne Zuordnung“
+  bei Terminen). Karten mit gestricheltem statt farbigem Rand (`.plan-card.is-wartung` in der
+  Woche, `.plan-month-event.is-wartung` im Monat) — eine eigene Terminart, kein Ziehen.
+- **Klick auf eine Wartung öffnet den konkreten Plan**: die Karte verlinkt
+  `#/wartungsplaene?plan=<recurringId>`; die Seite **Wartungspläne** (Mehr-Menü → Arbeit) öffnet
+  bei `?plan=` automatisch den Bearbeiten-Dialog dieses Plans (wie früher
+  `openPlanFromCalendar()`). Nur erreichbar mit dem Recht `wartungsplaene.verwalten` — ohne das
+  Recht zeigt schon die Seite selbst „Kein Zugriff“ (gilt für jede Mehr-Menü-Seite gleich, seit die
+  frühere „Verwaltung“ kein gemeinsamer Reiter mehr ist).
 - Kunde oben in der Shell filtert die Ebene mit (`?customer=` reicht in `customer=` an die Route
   durch); pausierte Pläne und Pläne von Kunden im Papierkorb bleiben aus, wie überall sonst
   (`lib/visibility.js`).
