@@ -987,50 +987,15 @@ button.summary-row:hover { background: var(--accent-wash); }
   .dev-split.has-selection .dev-rail { display: none; }
 }
 
-/* --- Zustandsleiste ------------------------------------------------------
-   Das eine Element, das laut sein darf. Alles andere auf dieser Seite bleibt
-   ruhig, damit "wie geht es diesem Gerät" beim Öffnen sofort beantwortet ist.
-
-   Ziffern hier tabellarisch, anders als bei den Kennzahlen darüber: das sind nebeneinander
-   liegende Messwerte, die sich beim Aktualisieren ändern — proportionale Ziffern
-   würden die Spaltenbreite bei jedem Wert sichtbar verschieben. */
-.health-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-.health-cell { padding: var(--space-4); border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
-.health-cell:first-child { border-left: 0; }
-.health-label { font-size: var(--fs-xs); color: var(--muted); }
-.health-value {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-lg);
-  font-weight: var(--fw-medium);
-  line-height: var(--lh-tight);
-}
-.health-value .unit { font-size: var(--fs-sm); color: var(--muted); margin-left: 2px; }
+/* --- Zustandsleiste: Fortschrittsbalken unter Kennzahlen (dev-detail, rmm-device-ui). Die
+   frühere Kachel (.health-strip, .health-cell, .health-chip) ist raus — dieselbe Aussage steht
+   seit der Runde 2026-09-22 als .badge/.badge-warn/.badge-danger aus tokens.css (dort auch
+   vermerkt: „Ersetzt … .health-bar.is-warn, .sec-row.is-bad, .health-chip"). Nur der Balken
+   bleibt hier, weil es dafür kein Katalog-Äquivalent gibt. */
 .health-bar { height: 3px; margin-top: var(--space-2); background: var(--border); border-radius: var(--radius-pill); overflow: hidden; }
 .health-bar > span { display: block; height: 100%; background: var(--accent-solid); border-radius: inherit; }
 .health-bar.is-warn > span { background: var(--warn); }
 .health-bar.is-fail > span { background: var(--danger); }
-
-/* Kurzstatus unter der Zustandsleiste: nur was auffällig ist. Ein Etikett für
-   jeden denkbaren Zustand wäre eine Ampelwand, an der man nichts mehr abliest. */
-.health-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
-.health-chip {
-  font-size: var(--fs-xs);
-  padding: 3px var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  color: var(--muted);
-  background: var(--card);
-}
-.health-chip.is-warn { color: var(--warn); border-color: var(--warn); }
-.health-chip.is-fail { color: var(--danger); border-color: var(--danger); }
 
 /* --- Leerzustand der Geräteansicht ---------------------------------------
    Kein trauriges "keine Daten": das Gerät meldet sich nicht, weil noch kein
@@ -1143,7 +1108,6 @@ button.summary-row:hover { background: var(--accent-wash); }
 .token-actions { margin-left: auto; display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .token-meta { flex-basis: 100%; font-size: var(--fs-xs); color: var(--muted); }
 
-.agent-card-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .agent-hint { margin: var(--space-3) 0 0; font-size: var(--fs-xs); color: var(--muted); }
 .agent-cmd { display: flex; align-items: stretch; gap: var(--space-2); margin-top: var(--space-3); }
 .agent-cmd code {
@@ -1546,11 +1510,6 @@ tr.is-disabled td { opacity: .55; }
 
 /* --- Ops-Console 2026-09-22 ------------------------------------------------------------------ */
 
-/* Bereichsgruppe der Kundenakte mit Zählern. */
-.akte-bereiche { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.bereich-zahl { display: inline-block; margin-left: var(--space-1); padding: 0 0.4em; border-radius: var(--radius-pill);
-  background: var(--surface-2); font-size: var(--fs-xs, 0.75rem); font-weight: 700; }
-
 /* Ersetzt das frühere Inline-`style="border-left:3px solid …"` (Frontend-Befund 2). */
 .dash-card.is-danger-edge { border-left: 3px solid var(--danger); }
 
@@ -1727,14 +1686,11 @@ a.tab-btn { display: inline-flex; align-items: center; }
    ============================================================================ */
 .kunden-search-wrap { max-width: 760px; }
 .kunden-search-input { min-height: 56px; padding-left: 50px; border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
-.header-search { max-width: 360px; }
-.header-search-input { min-height: 44px; border-color: var(--border); border-radius: var(--radius-sm); }
 .rack-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-3); }
 .rack-card { min-height: 130px; padding: 20px; border-color: var(--border); border-radius: var(--radius-md); box-shadow: none; }
 .rack-card .name { font-size: var(--fs-md); }
 .alert-row { border-color: var(--border); border-radius: var(--radius-sm); }
 @media (max-width: 640px) {
-  .header-search { max-width: none; }
   /* Geräteliste (Paket T2, 2026-09-24): Standort/Garantie sind in der Kartenansicht verzichtbar —
      dieselbe Idee wie tickets' TICKET_COLUMNS/.col-desk (tickets/public/styles.css), hier auf die
      Geräteliste angewandt statt kopiert (eigene Datei, gleiche Klasse). */
@@ -1866,7 +1822,7 @@ a.tab-btn { display: inline-flex; align-items: center; }
 .netplan-icon { stroke: var(--accent); fill: none; stroke-width: 1.3px; stroke-linecap: round; stroke-linejoin: round; }
 .netplan-node-name { fill: var(--text); font-size: 10.5px; font-weight: 600; }
 .netplan-node-ip { fill: var(--muted); font-size: 9px; font-family: var(--font-mono); }
-.netplan-node-status, .netplan-node-type { fill: var(--muted); font-size: 9px; }
+.netplan-node-status { fill: var(--muted); font-size: 9px; }
 .netplan-node-status.is-ok { fill: var(--ok); }
 .netplan-node-status.is-fail { fill: var(--danger); }
 .netplan-node-status.is-stale { fill: var(--muted); }
