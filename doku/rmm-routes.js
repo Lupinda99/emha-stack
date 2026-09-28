@@ -5,6 +5,7 @@ const checks = require("./checks");
 const deviceGroups = require("./device-groups");
 const monitor = require("./rmm-monitor");
 const { alive, aliveOrGlobal } = require("./lib/alive-customer");
+const fleet = require("./lib/rmm-fleet");
 const commandState = require("./command-state");
 const jobEngine = require("./job-engine");
 const policies = require("./policies");
@@ -1156,6 +1157,17 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
   });
 
   // --- Globale Übersicht (Kap. 117) — fertige Zähler, keine Geräteliste ---------------------------
+  // Geräte-Lagebild (lib/rmm-fleet.js): jede Zeile mit Zustand und Befunden, Dringendstes zuerst.
+  app.get("/api/rmm/fleet", async (req, res) => {
+    if (!requirePermission(req, res, "rmm.view")) return;
+    const customerId = Number.parseInt(req.query.customer, 10);
+    const items = await fleet.loadFleet(pool, { customerId: Number.isInteger(customerId) && customerId > 0 ? customerId : null });
+    res.json(fleet.pageFleet(items, {
+      state: String(req.query.state || ""), q: String(req.query.q || "").slice(0, 100),
+      page: req.query.page, pageSize: req.query.pageSize,
+    }));
+  });
+
   app.get("/api/rmm/overview", async (req, res) => {
     if (!requirePermission(req, res, "rmm.view")) return;
     const [agents, alerts, groups, checksRes, matrix] = await Promise.all([
@@ -1171,7 +1183,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 count(*) FILTER (WHERE heartbeat_state = 'pending_reboot')::int AS pending_reboot,
                 count(*) FILTER (WHERE service_mode)::int AS service_mode,
                 array_remove(array_agg(DISTINCT agent_version), NULL) AS versions
-           FROM rmm_agents WHERE status <> 'revoked' AND ${alive("customer_id")}`
+           FROM rmm_agents WHERE status NOT IN ('revoked', 'disabled') AND ${alive("customer_id")}`
       ),
       pool.query(
         `SELECT severity, count(*)::int AS n FROM rmm_alerts WHERE status IN ('open','acknowledged') AND ${alive("customer_id")} GROUP BY severity`
@@ -1182,10 +1194,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     ]);
     const perCustomer = await pool.query(
       `SELECT c.id, c.name,
-              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked') AS agents,
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status NOT IN ('revoked', 'disabled')) AS agents,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged')) AS open_alerts,
-              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked' AND a.general_device_id IS NULL) AS unlinked,
-              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked'
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status NOT IN ('revoked', 'disabled') AND a.general_device_id IS NULL) AS unlinked,
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status NOT IN ('revoked', 'disabled')
                  AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at) < now() - interval '30 minutes' OR a.last_seen_at IS NULL)) AS offline
          FROM customers c WHERE c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
     );

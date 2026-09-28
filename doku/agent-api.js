@@ -683,7 +683,9 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     // Agent verlor still seinen Zugang, und eine ausgesprochene Sperre hob sich von selbst auf.
     //
     // Drei Stufen, in dieser Reihenfolge:
-    //   (a) gesperrt (revoked/disabled) — eine Sperre wird durch Enrollment NIE aufgehoben.
+    //   (a) gesperrt (revoked) — eine Sperre wird durch Enrollment NIE aufgehoben. Eine bei der
+    //       Deinstallation abgemeldete Identität ('disabled') darf neu registrieren, landet aber
+    //       IMMER in der Freigabe, auch bei einem Profil ohne Freigabepflicht (reuseApproval).
     //   (b) lebt gerade (active und vor weniger als 24 h gesehen) oder in Quarantäne — das
     //       Credential wird nicht getauscht, die Anmeldung wartet auf Freigabe durch einen
     //       Menschen. Der anfragende Rechner bekommt sein Credential trotzdem schon jetzt: es
@@ -715,7 +717,12 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
     if (existing.rows.length > 0) {
       const prev = existing.rows[0];
 
-      if (prev.status === "revoked" || prev.status === "disabled") {
+      // Nur 'revoked' sperrt (Entscheidung eines Menschen). 'disabled' setzt allein die Abmeldung
+      // bei der Deinstallation; wer denselben Rechner danach mit gültigem Token neu installiert,
+      // übernimmt die Identität wieder (bis 2026-09-28 gab es hier 403, und ein einmal
+      // deinstalliertes Gerät kam ohne Handarbeit in der Datenbank nie mehr rein). Freigabepflicht
+      // des Profils gilt dabei wie bei jeder Wiederanmeldung.
+      if (prev.status === "revoked") {
         await logAudit(pool, {
           customerId: profile.customer_id, entityType: "rmm_agents", entityName: hostname,
           action: "enroll-denied", agentId: prev.id, result: "denied",
@@ -821,7 +828,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           identity.serial, String(body.collectorVersion || "").slice(0, 40),
           profile.location_id, profile.id, existing.rows[0].id,
           basics.os, basics.device_type, basics.ip_address, basics.mac_address,
-          needsApproval, sourceIp,
+          needsApproval || existing.rows[0].status === "disabled", sourceIp,
         ]
       );
       agent = rows[0];
@@ -926,7 +933,7 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       credential,
       deviceLinked: agent.general_device_id !== null,
       metricsIntervalSeconds: 300,
-      ...(needsApproval ? { pendingApproval: true } : {}),
+      ...(agent.approval_pending_at ? { pendingApproval: true } : {}),
     });
   });
 
