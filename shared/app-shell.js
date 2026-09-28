@@ -1506,8 +1506,12 @@
     return !!(target.closest && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox'], .ProseMirror, .cm-editor"));
   }
   function modalOpen() {
-    return paletteIsOpen() || !!(window.stackDialog && window.stackDialog.isOpen()) ||
-      !!document.querySelector("dialog[open], .overlay:not(.hidden), .sheet-overlay:not(.hidden)");
+    if (paletteIsOpen() || (window.stackDialog && window.stackDialog.isOpen()) || document.querySelector("dialog[open]")) return true;
+    // Eigene Dialoge der Apps: .overlay (tokens.css) bzw. das Handy-Menü, sichtbar = offen.
+    for (const o of document.querySelectorAll(".overlay, .sheet-overlay")) {
+      if (!o.classList.contains("hidden") && !o.hidden && o.getClientRects().length) return true;
+    }
+    return false;
   }
 
   let keysOverlay = null;
