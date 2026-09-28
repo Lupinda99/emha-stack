@@ -1892,8 +1892,6 @@ a.tab-btn { display: inline-flex; align-items: center; }
    farben und -breiten aus Gerätedaten, Baumtiefe in documents-ui.js, Prozent-
    breite in rack-tools.js) — Begründung im Baubericht.
    ========================================================================= */
-.skeleton-line.is-w35 { width: 35%; }
-.skeleton-line.is-w55 { width: 55%; }
 #link-customer-list { max-height: min(50vh, 340px); overflow: auto; margin-top: var(--space-3); }
 .qr-dialog-body { display: flex; justify-content: center; padding: var(--space-4) 0; }
 .field-group-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: var(--space-2); }

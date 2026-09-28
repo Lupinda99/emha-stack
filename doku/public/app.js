@@ -25,9 +25,9 @@ function loadingHtml(label) {
   return `
     <div class="loading-state" role="status" aria-busy="true">
       <span class="sr-only">${escapeHtml(label || "Lädt...")}</span>
-      <div class="skeleton-line is-w35"></div>
+      <div class="skeleton-line w-35"></div>
       <div class="skeleton-block"></div>
-      <div class="skeleton-line is-w55"></div>
+      <div class="skeleton-line w-55"></div>
     </div>`;
 }
 
