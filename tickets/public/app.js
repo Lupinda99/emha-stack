@@ -471,15 +471,13 @@ function saveRecord(collectionPath, existing, body) {
 // Kurze Rückmeldung nach einer Aktion (z. B. „Antwort gesendet"). Bis Design-Runde 4 ein eigener,
 // view-lokaler Callout: pendingFlash/drainFlash mussten den Neuaufbau der Ansicht überleben, weil
 // der Callout Teil von view.innerHTML war. Jetzt derselbe Toast wie überall im Stack
-// (shared/dialog.js hängt ihn an document.body — der übersteht ein view.innerHTML von allein,
-// der Umweg über eine gemerkte, nach dem Rendern nachgetragene Nachricht entfällt). drainFlash()
-// bleibt als No-Op stehen, damit an den Aufrufstellen (app.js, saved-views.js, text-templates.js)
-// nichts geändert werden musste — sie rufen sie weiter nach jedem render() auf.
+// (shared/dialog.js hängt ihn an document.body — der übersteht ein view.innerHTML von allein).
+// Review-Nachbesserung: drainFlash() und alle Aufrufstellen entfernt, es gab dafür keinen Grund
+// mehr — der Toast läuft unabhängig vom Rendern.
 function flash(message, kind = "ok") {
   if (kind === "warn") window.stackDialog.warn(message);
   else window.stackDialog.notice("✓ " + message);
 }
-function drainFlash() {}
 
 // --- Routing (Hash) -----------------------------------------------------------------------------
 // Standardaufbau (Spec 2026-09-22-uebersicht-design.md, Abschnitt 1+2.5): drei Reiter für das
@@ -533,15 +531,18 @@ function navigate(hash) {
 // (Abschnitt 7a des Playbooks). Bewusst KEIN eigener Anlegen-Mechanismus: „Tätigkeit erfassen"
 // legt kein neues Ticket an (Abschnitt 1b) und bekommt deshalb kein `data-shortcut="new"` — anders
 // als `hdr-new-…`-Knöpfe holt sich dieser Knopf sein Klick-Ereignis nie über das Kürzel „n"/?neu=1.
+// Review-Nachbesserung: location.replace() statt navigate() — #/zeit ist nur ein Umweg, kein
+// eigener Zustand; mit navigate() (setzt location.hash, ein neuer Verlaufseintrag) müsste man beim
+// Zurück-Knopf erst durch #/zeit?… zurück, bevor man dort ankommt, wo man vorher war.
 let pendingActivityOpen = false;
 async function renderZeitRoute(query) {
   const ticketId = Number(new URLSearchParams(query || "").get("ticket") || "");
   if (Number.isInteger(ticketId) && ticketId > 0) {
     pendingActivityOpen = true;
-    navigate(`#/tickets/${ticketId}`);
+    location.replace(`#/tickets/${ticketId}`);
     return;
   }
-  navigate("#/tickets");
+  location.replace("#/tickets");
 }
 
 // Kundenparameter eines Deep-Links. Verbindlich ist seit dem Console-Vertrag die ZENTRALE Kennung
@@ -732,14 +733,18 @@ async function render() {
     if (tab === "new") { setModuleHeader(); await renderNewTicketRoute(query); }
     else if (tab === "zeit") { await renderZeitRoute(query); }
     else if (tab === "tickets" && activeTicketId) {
+      // Vor dem await übernehmen und sofort zurücksetzen (Review-Nachbesserung): render() ist
+      // re-entrant (hashchange kann mitten in einem laufenden renderTicketDetail() erneut feuern,
+      // z. B. schnelles Weiterklicken) — ein Zwischenstand in der Modulvariable, der erst NACH dem
+      // await gelesen und gelöscht wird, könnte von einem zweiten Durchlauf für ein anderes Ticket
+      // überschrieben oder doppelt ausgelöst werden.
+      const openActivityAfterLoad = pendingActivityOpen;
+      pendingActivityOpen = false;
       await renderTicketDetail(activeTicketId);
       // „Zeit erfassen" mit ?ticket= (siehe renderZeitRoute): der Umweg über #/tickets/<id> ist
       // schon fertig, jetzt derselbe Klick wie auf den Kopf-Knopf „Tätigkeit erfassen" — keine
       // eigene Dialoglogik, nur der vorhandene Knopf wird ausgelöst.
-      if (pendingActivityOpen) {
-        pendingActivityOpen = false;
-        document.getElementById("hdr-activity")?.click();
-      }
+      if (openActivityAfterLoad) document.getElementById("hdr-activity")?.click();
     }
     else if (DAILY_TABS.includes(tab)) {
       setModuleHeader();
@@ -756,7 +761,6 @@ async function render() {
       setModuleHeader();
       await renderOverview();
     }
-    drainFlash();
     restoreActivityFocus();
   } catch (err) {
     view.innerHTML = `<p class="field-error">Ansicht konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
@@ -1548,7 +1552,7 @@ function wireBulkBar(scope) {
     try {
       const r = await api("/api/tickets/bulk", { method: "POST", body });
       flash(`${r.changed} von ${r.requested} Ticket(s) geändert.`, r.changed === 0 ? "warn" : "ok");
-      render(); // über render(), damit die Rückmeldung oben in der Ansicht landet (drainFlash)
+      render(); // Liste neu laden, damit sie die geänderten Tickets zeigt
     } catch (err) {
       error.textContent = err.message;
       error.hidden = false;
@@ -3028,9 +3032,13 @@ async function renderTicketDetail(id) {
         method: "POST",
         body: { body, internal: document.getElementById("cf-internal").checked, sendMail: document.getElementById("cf-send").checked, attachmentIds },
       });
-      if (result.mail && result.mail.sent === false) flash("Der Kommentar ist gespeichert, die E-Mail konnte aber nicht versendet werden.", "warn");
+      // Direkt stackDialog.error statt flash(..., "warn") (Review-Nachbesserung): der Melder hat
+      // die erwartete Mail nicht bekommen — das darf nicht im 6-Sekunden-Toast der Warnung
+      // untergehen. warn() hat in shared/dialog.js keine eigene Standzeit-Option, error() bleibt
+      // 10 Sekunden stehen.
+      if (result.mail && result.mail.sent === false) window.stackDialog.error("Der Kommentar ist gespeichert, die E-Mail konnte aber nicht versendet werden.");
       else if (result.mail && result.mail.sent && result.mail.skipped && result.mail.skipped.length) {
-        flash(`Antwort gesendet. Zu groß für die E-Mail und nur am Ticket abgelegt: ${result.mail.skipped.join(", ")}.`, "warn");
+        window.stackDialog.error(`Antwort gesendet. Zu groß für die E-Mail und nur am Ticket abgelegt: ${result.mail.skipped.join(", ")}.`);
       } else if (result.mail && result.mail.sent) {
         flash(`Antwort an ${result.mail.to} gesendet.`, "ok");
       }
