@@ -475,6 +475,11 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **doku: CSS-Entschlackung** (Runde „CSS-Entschlackung", Paket c1-doku): `doku/public/styles.css`
+  1918 → 1874 Zeilen. Tote Regeln entfernt, die seit der Umstellung auf `.badge` (tokens.css)
+  nicht mehr referenziert werden (`.health-strip`/`.health-cell`/`.health-label`/`.health-value`/
+  `.health-chips`/`.health-chip`), dazu `.header-search(-input)`, `.agent-card-row`,
+  `.akte-bereiche`/`.bereich-zahl` und der tote Selektorteil `.netplan-node-type`.
 - **tickets/status/runbooks/go/customers/settings: Vereinheitlichung** (Design-Runde „Einheitlich",
   Paket e1-listen): `style=""` in tickets/status/runbooks/go durch Hilfsklassen aus
   `shared/tokens.css` ersetzt (neue `.mr-1`, `.mw-160`…`.mw-420`/`.mw-9rem`/`.mw-10rem`, `.pre-box`,
