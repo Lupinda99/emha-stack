@@ -203,6 +203,22 @@ Die **Glocke** („Heute" und Posteingang, `shared/bell.js`) setzt die Shell sel
 sobald die Console-API antwortet — keine App baut eine eigene. Sie zeigt eine Zahl (aria-hidden,
 Inhalt im aria-label) und bei Überfälligem ein „!" davor, nie nur Rot.
 
+**Befehlspalette und Tastenkürzel** (seit Design-Runde 3, 2026-09-28, alles in `shared/app-shell.js`):
+- Leerzustand: „Zuletzt geöffnet" (Kunden aus den Console-prefs), „Aktionen", „Module" (rechts die
+  Kategorie wie im Dashboard-Katalog, nie der technische Kurzname). Kundentreffer werden nach Name
+  zusammengefasst (Kundenstamm und Dokumentation liefern denselben Kunden); nennt das Beiwerk eines
+  Treffers den Kunden schon, wird er nicht noch einmal angehängt.
+- **Aktionsregister** `ACTIONS` in app-shell.js: eine Zeile je Aktion (App, Beschriftung, Suchwörter,
+  Deep-Link). Nur Routen eintragen, die die Ziel-App heute versteht; gefiltert wird wie die Modulliste
+  über `moduleAllowed()`. `?neu=1` (vor dem # oder in der Hash-Abfrage) löst nach dem Laden einmal den
+  Primärknopf im `.view-header` aus und verschwindet dann aus der Adresse — eine App braucht dafür
+  nichts weiter als einen Anlegen-Knopf nach Abschnitt 1b.
+- Kürzel: `/` fokussiert die Listensuche (`.list-toolbar-search input`, sonst `[data-page-search]`,
+  sonst das erste `input[type=search]` im `<main>`), `n` klickt den sichtbaren `.btn-primary` im
+  `.view-header`, `?` öffnet die Kürzel-Übersicht (auch im Kontomenü). Nie in Eingabefeldern/Editoren,
+  nie mit Strg/Alt/Meta, nie bei offenem Dialog. Eigene Tastenhandler einer App hängen an `document`
+  und rufen `preventDefault()` — die Shell hört am `window` und beachtet `defaultPrevented`.
+
 ## 7a. Listenzeilen: Klicken, Rechtsklick, Querverweise (seit 2026-09-25)
 
 Nutzerwunsch: in allen Apps dasselbe Klickverhalten. Deshalb gilt für jede Liste, deren Zeilen
@@ -336,6 +352,15 @@ Abschnitt 1) und zentrale Bausteine (`.badge`/`.icon-btn`/`.data-table`/`.chip`/
 Handy-Ausnahmen ohne Optikänderung). Seit Design-Runde 2 auch app-eigene Regeln für Kennzahlen,
 Listen-Werkzeugleiste und Segmente (7d). Schlägt die Prüfung fehl, wird der Code angepasst, nicht die
 Prüfung.
+
+Seit Design-Runde 3 vier **Drift-Zähler** mit Zähler-Allowlist je Datei (die Zahl darf nur sinken;
+wer eine Stelle bereinigt, senkt den Eintrag im selben Commit): Hex-/`rgb()`-Farben in App-CSS
+(Farben kommen als Variable aus `tokens.css`), `style=""` mit Farbe/Größe/Abstand in
+`*/public/*.{html,js}` (stattdessen die Hilfsklassen aus `tokens.css` Abschnitt 9 — `m-0`, `mt-1…6`,
+`mb-0…5`, `text-xs/sm/base`, `fw-normal`, `measure`, `justify-*`, `items-*`, `gap-1…4`,
+`list-plain`, `fieldset-plain` — oder eine App-Klasse; reine `display:none`-Umschalter zählen nicht,
+besser ist trotzdem `hidden`), `<table>` ohne `data-table` und Reiter (`.tabs`/`role=tablist`)
+innerhalb einer `.card`.
 
 ## 9. Ablauf für Änderungen
 

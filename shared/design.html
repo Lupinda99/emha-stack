@@ -111,6 +111,7 @@
     <a href="#laden">Laden und Leere</a>
     <a href="#konsole">Konsole — Toast, Teilausfall, Filter, Panel</a>
     <a href="#shell">App-Shell</a>
+    <a href="#hilfsklassen">Hilfsklassen</a>
     <a href="#begriffe">Begriffe und Formate</a>
     <a href="#bewegung">Bewegung</a>
     <a href="#barrierefrei">Barrierefreiheit</a>
@@ -974,11 +975,40 @@ window.stackDialog.release();                          // beim Schließen, gibt 
 window.stackShell.setCustomer({id,name,number} | null)
 window.stackShell.toast("Gespeichert", "ok")
 window.stackShell.refreshNav()
+window.stackShell.openShortcutHelp()       // Kürzel-Übersicht („?")
 window.stackShell.customer                 // {id,name,number} | null  (Getter)
 
 document.addEventListener("stack:customer", (ev) =&gt; ev.detail /* Kunde oder null */);</code></pre>
       <p><code>links.js</code> friert <code>window.stack</code> ein — verbindlich ist deshalb
          <code>window.stackShell</code>.</p>
+    </div>
+
+    <h3>Tastenkürzel und Aktionen</h3>
+    <div class="demo block">
+      <dl class="shell-keys-list">
+        <dt><kbd>Strg</kbd> + <kbd>K</kbd></dt><dd>Suche und Befehle; ohne Eingabe: Zuletzt geöffnet, Aktionen, Module</dd>
+        <dt><kbd>/</kbd></dt><dd>Listensuche der Seite (<code>.list-toolbar-search input</code> / <code>[data-page-search]</code>)</dd>
+        <dt><kbd>n</kbd></dt><dd>Primärknopf im <code>.view-header</code></dd>
+        <dt><kbd>?</kbd></dt><dd>Kürzel-Übersicht (auch Kontomenü „Tastenkürzel“)</dd>
+      </dl>
+      <p>Aktionen stehen im Register <code>ACTIONS</code> in <code>shared/app-shell.js</code> — nur
+         Deep-Links, die die Ziel-App versteht; <code>?neu=1</code> öffnet dort das Anlegen-Formular.</p>
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="hilfsklassen">
+    <h2>Hilfsklassen statt style=""</h2>
+    <p>Abschnitt 9 in <code>tokens.css</code>: Abstand und Textgröße aus der Skala, als Ersatz für
+       Inline-Stile. Neuer Code nutzt zuerst <code>.stack</code>, <code>.cluster</code> und
+       <code>gap</code>; die CI zählt <code>style=""</code> mit Farbe/Größe je Datei.</p>
+    <div class="demo block">
+      <p class="m-0 text-xs muted">m-0 text-xs muted</p>
+      <p class="mt-3 mb-0 text-sm measure">mt-3 mb-0 text-sm measure — Einleitungstext mit Lesebreite 62ch.</p>
+      <div class="cluster justify-between mt-2"><span>justify-between</span><span class="fw-normal">fw-normal</span></div>
+      <pre><code>m-0 · mx-0 · mt-0…6 · mb-0…5 · ml-auto · text-xs/sm/base · fw-normal · text-right/center
+break-all · measure · flex-wrap · justify-end/between/center · items-end/center/baseline
+gap-1…4 · list-plain · fieldset-plain</code></pre>
     </div>
   </section>
 

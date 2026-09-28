@@ -475,6 +475,17 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Befehlspalette, Kürzel, Drift-Zähler** (Design-Runde 3, Paket d3-palette): Strg+K zeigt ohne
+  Eingabe „Zuletzt geöffnet“ (Kunden), ein zentrales Aktionsregister (Ticket/Kunde/Monitor anlegen,
+  Runbook starten, Domain prüfen, Passwort erzeugen, Kurzlink, Datei freigeben, Etikett drucken,
+  Notfallkarte) und Module mit Kategorie statt Kurzname; doppelte Kundentreffer und doppelte
+  Kundennamen in Ticketzeilen entfallen. Neue Kürzel `/` (Listensuche), `n` (Anlegen-Knopf), `?`
+  (Übersicht, auch im Kontomenü); `?neu=1` öffnet das Anlegen-Formular. `ui-conventions.test.js`
+  zählt Hex-Farben in App-CSS, `style=""` mit Größe/Farbe, `<table>` ohne `data-table` und Reiter in
+  Karten je Datei (darf nur sinken). doku (561 → 86) und emergency (112 → 10) `style=`-Angaben auf
+  die neuen Hilfsklassen in `tokens.css` Abschnitt 9 umgestellt. Service Desk versteht
+  `#/tickets?sla=gefaehrdet|gerissen|bald` und `view=<Ansicht>`; das Dashboard verlinkt „SLA
+  gefährdet“ dorthin. sites-admin: Handy-Karten über die zentralen `data-card`-Rollen.
 - **Dashboard „Dein Arbeitsplatz“ (Design-Runde 3, Paket d3-dashboard)**: normale App-Shell statt
   eigener 72-px-Kopfleiste und Seitenleiste (`main.page-wide`, Kopfleisten-Stufen wie überall).
   Oben Kennzahlen (`.kpi-grid`: Meine Tickets, SLA gefährdet, Offene Alarme, Runbooks fällig,

@@ -278,11 +278,9 @@ test("zentrale Klassen (.badge/.icon-btn/.data-table/.chip/.view-header/.empty-s
 // (`.overview .kpi-value`): Abweichungen gehören als Modifikator nach tokens.css.
 test("Kennzahlen, Listen-Werkzeugleiste und Segmente nur zentral (.kpi*, .list-toolbar*, .segmented, .seg-btn)", () => {
   const CENTRAL = /\.(?:kpi(?:-[\w-]+)?|list-toolbar(?:-[\w-]+)?|segmented|seg-btn)(?![\w-])/;
-  // share hatte eine eigene .list-toolbar, bevor es die zentrale gab (Kopf der Dateiliste).
-  const ALLOWLIST = new Set(["share/public/styles.css"]);
+  // Keine Ausnahmen mehr: share hatte eine eigene .list-toolbar (Design-Runde 3 entfernt).
   const hits = [];
   for (const f of appCss) {
-    if (ALLOWLIST.has(rel(f))) continue;
     const css = fs.readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
     const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
     let m;
@@ -296,4 +294,213 @@ test("Kennzahlen, Listen-Werkzeugleiste und Segmente nur zentral (.kpi*, .list-t
     }
   }
   assert.deepEqual(hits, [], "Kennzahlen/Werkzeugleiste/Segmente kommen aus shared/tokens.css (siehe /shared/design.html) — App-Regel entfernen oder als Modifikator zentral aufnehmen");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Design-Runde 3 (2026-09-28): Drift-Zähler. Vier Regeln, die der Altbestand noch vielfach
+// bricht. Statt ihn auf einen Schlag umzubauen, steht je Datei die heutige Anzahl in einer
+// Zähler-Allowlist — die Zahl darf nur sinken. Mehr Treffer als erlaubt: neuer Verstoß, Code
+// anpassen. Weniger: die Allowlist im selben Commit auf den neuen Stand senken (sonst würde der
+// gewonnene Spielraum stillschweigend wieder verbraucht). Eine Datei ohne Eintrag hat Anzahl 0.
+function countsMatchAllowlist(counts, allow, fix) {
+  const problems = [];
+  for (const [file, n] of Object.entries(counts)) {
+    const max = allow[file] || 0;
+    if (n > max) problems.push(`${file}: ${n} Treffer, erlaubt ${max} — ${fix}`);
+    else if (n < max) problems.push(`${file}: nur noch ${n} statt ${max} — Allowlist in scripts/test/ui-conventions.test.js auf ${n} senken`);
+  }
+  for (const [file, max] of Object.entries(allow)) {
+    if (!(file in counts) && max > 0) problems.push(`${file}: 0 Treffer statt ${max} (oder Datei entfernt) — Eintrag aus der Allowlist löschen`);
+  }
+  return problems;
+}
+
+// Kommentare leeren (Zeilen bleiben), damit ein „#fff" im Kommentar nicht zählt.
+const stripCssComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+const publicMarkup = all.filter((p) => /^\w[\w-]*\/public\/.*\.(js|html)$/.test(rel(p)) && !/\.min\.js$/.test(p) && !/\/public\/(lib|vendor)\//.test(rel(p)));
+const colorCss = all.filter((p) => /\.css$/.test(p) && (/^\w[\w-]*\/public\//.test(rel(p)) || /^dashboard\//.test(rel(p))));
+
+function countColorLiterals(css) {
+  let n = 0;
+  const ruleRe = /\{([^{}]*)\}/g;
+  let m;
+  while ((m = ruleRe.exec(stripCssComments(css)))) {
+    for (const decl of m[1].split(";")) {
+      const i = decl.indexOf(":");
+      if (i < 0) continue;
+      const value = decl.slice(i + 1);
+      n += (value.match(/#[0-9a-fA-F]{3,8}\b/g) || []).length + (value.match(/\b(?:rgba?|hsla?)\(/g) || []).length;
+    }
+  }
+  return n;
+}
+
+const STYLE_SIZE_OR_COLOR = /(?:^|;)\s*(?:color|background(?:-color)?|border(?:-[a-z-]+)?|fill|stroke|outline(?:-color)?|box-shadow|(?:min-|max-)?(?:width|height)|font-size|font-weight|line-height|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|gap|top|left|right|bottom)\s*:/i;
+function countStyleAttrs(src) {
+  let n = 0;
+  const re = /\sstyle=\\?(["'])([\s\S]*?)\\?\1/g;
+  let m;
+  while ((m = re.exec(src))) if (STYLE_SIZE_OR_COLOR.test(m[2])) n++;
+  return n;
+}
+
+function countTablesWithoutDataTable(src) {
+  let n = 0;
+  const re = /<table\b([^>]*)>/g;
+  let m;
+  while ((m = re.exec(src))) {
+    const cls = /\bclass=\\?["']([^"'\\]*)/.exec(m[1]);
+    if (!cls || !/(?:^|\s)data-table(?:\s|$)/.test(cls[1])) n++;
+  }
+  return n;
+}
+
+// Reiter in einer Karte: die Karte gehört unter die Reiter, nicht die Reiter in die Karte
+// (Playbook 7d). Gleiche Kartenerkennung wie h1InsideCard.
+const TABS_MARK = /\brole=["']tablist["']|\bclass=["'](?:[^"']*\s)?tabs(?:\s[^"']*)?["']/;
+function countTabsInsideCard(src) {
+  let n = 0;
+  const open = /<(div|section|article)\b[^>]*\bclass=["']([^"']*)["'][^>]*>/g;
+  let m;
+  while ((m = open.exec(src))) {
+    if (!/(?:^|\s)card(?:\s|$)/.test(m[2])) continue;
+    const rest = src.slice(open.lastIndex, open.lastIndex + CARD_WINDOW);
+    const scan = new RegExp(`<(/?)${m[1]}\\b[^>]*>|\\brole=["']tablist["']|\\bclass=["'](?:[^"']*\\s)?tabs(?:\\s[^"']*)?["']`, "g");
+    let depth = 1;
+    let t;
+    while ((t = scan.exec(rest))) {
+      // Treffer ist entweder role/class außerhalb eines div-Tags, oder ein Tag desselben Namens,
+      // das die Reiter selbst tragen kann (<div class="tabs" role="tablist">).
+      if (!t[0].startsWith("<") || (!t[1] && TABS_MARK.test(t[0]))) { n++; break; }
+      depth += t[1] ? -1 : 1;
+      if (depth === 0) break;
+    }
+  }
+  return n;
+}
+
+function countPerFile(files, fn) {
+  const out = {};
+  for (const f of files) {
+    const n = fn(fs.readFileSync(f, "utf8"));
+    if (n) out[rel(f)] = n;
+  }
+  return out;
+}
+
+test("Zähler-Helfer: Farben, style-Attribute, Tabellen, Reiter in Karten", () => {
+  assert.equal(countColorLiterals(".a { color: #fff; background: rgb(0 0 0 / 50%); } /* #000 */ #id { top: 0 }"), 2);
+  assert.equal(countStyleAttrs('<p style="margin:0">x</p><div style="display:none"></div><i style=\\"color:red\\"></i>'), 2);
+  assert.equal(countTablesWithoutDataTable('<table class="data-table"></table><table></table><table class="x">'), 2);
+  assert.equal(countTabsInsideCard('<div class="card"><div class="tabs" role="tablist"></div></div>'), 1);
+  assert.equal(countTabsInsideCard('<div class="tabs" role="tablist"></div><div class="card"><p></p></div>'), 0);
+  assert.deepEqual(countsMatchAllowlist({ a: 2, b: 1 }, { a: 2, b: 3, c: 1 }, "x").length, 2);
+});
+
+// Farbwerte gehören als Variable nach shared/tokens.css (hell UND dunkel definiert); ein Hex-Wert
+// in App-CSS ist im dunklen Thema fast immer falsch.
+const COLOR_ALLOWLIST = {
+  "customers/public/styles.css": 1,
+  "dashboard/dashboard.css": 1, // Abdunklung hinter dem Dialog (Übergabe d3-dashboard)
+  "doku/public/styles.css": 22,
+  "emergency/public/styles.css": 13,
+  "go/public/styles.css": 4,
+  "pass/public/styles.css": 3,
+  "runbooks/public/styles.css": 6,
+  "settings/public/styles.css": 1,
+};
+test("keine Hex-/rgb()-Farben in App-CSS (Farben aus shared/tokens.css) — Zähler je Datei", () => {
+  assert.deepEqual(countsMatchAllowlist(countPerFile(colorCss, countColorLiterals), COLOR_ALLOWLIST, "Farbe als Token aus shared/tokens.css (var(--…)) statt Hex/rgb()"), []);
+});
+
+// style="" mit Farb-, Größen- oder Abstandsangaben: Klassen aus tokens.css (Abschnitt 9
+// HILFSKLASSEN, .stack, .cluster) oder eine App-Klasse. Reine display:none-Umschalter zählen nicht
+// (besser trotzdem das hidden-Attribut).
+const STYLE_ALLOWLIST = {
+  "convert/public/index.html": 2,
+  "convert/public/shared.js": 4,
+  "convert/public/tools/certs.js": 5,
+  "convert/public/tools/charset.js": 5,
+  "convert/public/tools/contacts-general.js": 6,
+  "convert/public/tools/contacts3cx.js": 2,
+  "convert/public/tools/data.js": 3,
+  "convert/public/tools/documents.js": 2,
+  "convert/public/tools/images.js": 2,
+  "convert/public/tools/media.js": 6,
+  "convert/public/tools/ocr.js": 2,
+  "convert/public/tools/pdf.js": 13,
+  "convert/public/tools/quick.js": 16,
+  "customers/public/app.js": 3,
+  "doku/public/app.js": 41,
+  "doku/public/documents-ui.js": 1,
+  "doku/public/index.html": 2,
+  "doku/public/offboarding-ui.js": 7,
+  "doku/public/rack-tools.js": 1,
+  "doku/public/rmm-access-ui.js": 1,
+  "doku/public/rmm-automation-ui.js": 3,
+  "doku/public/rmm-checks-ui.js": 2,
+  "doku/public/rmm-incident-ui.js": 4,
+  "doku/public/rmm-monthly-report-ui.js": 1,
+  "doku/public/rmm-worklist-ui.js": 3,
+  "emergency/public/app.js": 8,
+  "go/public/charts.js": 2,
+  "go/public/index.html": 2,
+  "go/public/views-campaigns.js": 1,
+  "go/public/views-carriers.js": 3,
+  "go/public/views-mailings.js": 1,
+  "know/public/app.js": 5,
+  "know/public/index.html": 2,
+  "labels/public/app.js": 1,
+  "lookup/public/app.js": 3,
+  "lookup/public/index.html": 2,
+  "pass/public/index.html": 2,
+  "pass/public/secret.js": 1,
+  "profile/public/index.html": 4,
+  "runbooks/public/app.js": 39,
+  "settings/public/app.js": 1,
+  "share/public/app.js": 8,
+  "share/public/index.html": 2,
+  "share/public/upload-request.js": 1,
+  "sites-admin/public/app.js": 2,
+  "sites-admin/public/index.html": 1,
+  "speak/public/app.js": 15,
+  "speak/public/index.html": 1,
+  "status/public/app.js": 39,
+  "status/public/public.js": 4,
+  "tickets/public/activities.js": 1,
+  "tickets/public/app.js": 46,
+  "tickets/public/status.js": 3,
+};
+test("kein style=\"\" mit Farbe/Größe/Abstand in */public/*.{html,js} — Zähler je Datei", () => {
+  assert.deepEqual(countsMatchAllowlist(countPerFile(publicMarkup, countStyleAttrs), STYLE_ALLOWLIST, "Hilfsklasse (tokens.css Abschnitt 9) oder App-Klasse statt style=\"\""), []);
+});
+
+const TABLE_ALLOWLIST = {
+  "authbrand/qrcode.js": 1, // Fremdbibliothek (QR-Code als Tabelle)
+  "doku/public/app.js": 3,
+  "doku/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
+  "doku/public/rack-tools.js": 1,
+  "go/public/views-mailings.js": 1,
+  "know/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
+  "lookup/public/app.js": 2,
+  "pass/public/checker.js": 1,
+  "pass/public/lib/qrcode.js": 1, // Fremdbibliothek (QR-Code als Tabelle)
+  "runbooks/public/app.js": 2,
+  "tickets/public/app.js": 1,
+  "tickets/public/planning.js": 1,
+};
+test("jede <table> trägt class=\"data-table\" (Playbook 7a) — Zähler je Datei", () => {
+  assert.deepEqual(countsMatchAllowlist(countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTablesWithoutDataTable), TABLE_ALLOWLIST, "class=\"data-table\" ergänzen (Druck-/Layouttabellen begründen)"), []);
+});
+
+const TABS_IN_CARD_ALLOWLIST = {
+  "convert/public/tools/certs.js": 1,
+  "convert/public/tools/images.js": 1,
+  "convert/public/tools/pdf.js": 1,
+  "convert/public/tools/quick.js": 1,
+  "pass/public/app.js": 1,
+  "speak/public/app.js": 1,
+};
+test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je Datei", () => {
+  assert.deepEqual(countsMatchAllowlist(countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt"), []);
 });
