@@ -51,15 +51,13 @@
     }
     return data;
   }
+  // Design-Runde 4 (Paket d4-rest): eigener Toast-Nachbau entfernt — shared/dialog.js liefert
+  // denselben Toast (dieselbe Region, dieselben Klassen) mit Zeichen bei Warnung/Fehler, ohne dass
+  // die rund 25 Aufrufstellen unten sich ändern mussten.
   function toast(message, variant) {
-    if (window.stackShell && typeof window.stackShell.toast === "function") return window.stackShell.toast(message, variant);
-    const region = document.getElementById("toast-region");
-    if (!region) return;
-    const t = document.createElement("div");
-    t.className = "toast" + (variant === "warn" ? " toast-warn" : variant === "danger" ? " toast-danger" : "");
-    t.textContent = message;
-    region.appendChild(t);
-    setTimeout(() => t.remove(), 5000);
+    if (variant === "warn") return window.stackDialog.warn(message);
+    if (variant === "danger") return window.stackDialog.error(message);
+    return window.stackDialog.notice("✓ " + message);
   }
 
   // Inline-SVG im Stil der übrigen Apps (24er Raster, currentColor), nie Emoji.
@@ -778,7 +776,7 @@
     if (!billingScript) {
       billingScript = new Promise((resolve) => {
         const s = document.createElement("script");
-        s.src = "/billing.js?v=20260926-ab";
+        s.src = "/billing.js?v=20260928-d4";
         s.onload = () => resolve(!!window.settingsBilling);
         s.onerror = () => resolve(false);
         document.body.appendChild(s);
