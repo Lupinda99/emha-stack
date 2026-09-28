@@ -8312,29 +8312,30 @@ function agentCardHtml(customerId, info, tokens, locations) {
       </header>
 
       <p class="mt-0 mb-4 mx-0 text-sm measure muted">
-        Eine Datei je Standort, der Zugang steckt darin. Auf den Rechner legen und doppelklicken,
-        oder per Gruppenrichtlinie zuweisen. Auf einem Domain Controller genügt ein Lauf für den
-        größten Teil der Dokumentation.
+        Eine Installationsdatei je Standort: auf den Rechner legen und doppelklicken, fertig. Der
+        Zugang steckt im Dateinamen — die Datei deshalb nicht umbenennen. Für die Verteilung per
+        Gruppenrichtlinie oder Freigabe gibt es das Paket (ZIP) mit Skript. Neue Rechner erscheinen
+        danach unter Agenten und warten dort auf Freigabe.
       </p>
 
       ${
         list.length === 0
           ? `<p class="m-0 text-sm muted">
                Dieser Kunde hat noch keinen Standort —
-               <a class="btn btn-primary btn-sm" href="/api/customers/${customerId}/agent-paket" download>Paket ohne Standortbezug (ZIP)</a>
+               <a class="btn btn-primary btn-sm" href="/api/customers/${customerId}/agent-msi" download>Installationsdatei (MSI)</a>
+               <a class="btn btn-ghost btn-sm" href="/api/customers/${customerId}/agent-paket" download>Paket für GPO (ZIP)</a>
              </p>`
           : `<ul class="agent-loc-list">
                ${list
                  .map(
-                   // Standardweg ist das ZIP (AP-1): es enthält die unveränderte MSI, der Token
-                   // steckt im Installationsskript daneben. Die token-gepatchte MSI bleibt als
-                   // Zweitweg — nach dem nächsten Agent-Build fehlt ihr der Platzhalter und sie
-                   // antwortet mit einem Fehler statt mit einer kaputten Datei.
+                   // Seit Agent 2.7.3 ist die MSI der Standardweg: unveränderte Datei, der Token
+                   // steht im Dateinamen (server.js sendMsiWithToken). Das ZIP mit Skript bleibt
+                   // für GPO und Freigaben, wo der Dateiname nicht mitreist.
                    (l) => `<li class="agent-loc">
                      <span class="agent-loc-name">${escapeHtml(l.name)}</span>
-                     <a class="btn btn-primary btn-sm" href="/api/locations/${l.id}/agent-paket" download>Paket (ZIP)</a>
-                     <a class="btn btn-ghost btn-sm" href="/api/locations/${l.id}/agent-msi" download
-                        title="Zweitweg: MSI mit eingebautem Token. Funktioniert nur mit älteren Agent-Ständen.">nur MSI</a>
+                     <a class="btn btn-primary btn-sm" href="/api/locations/${l.id}/agent-msi" download>Installationsdatei (MSI)</a>
+                     <a class="btn btn-ghost btn-sm" href="/api/locations/${l.id}/agent-paket" download
+                        title="MSI und Installieren.ps1 für Gruppenrichtlinie oder Freigabe">Paket für GPO (ZIP)</a>
                    </li>`
                  )
                  .join("")}
@@ -8342,7 +8343,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
       }
 
       ${agentDownloadWarnungHtml()}
-      ${size ? `<p class="agent-hint">Dateigröße: ${escapeHtml(size)}.</p>` : ""}
+      ${size ? `<p class="agent-hint">${info.version ? `Agent ${escapeHtml(info.version)}, ` : ""}${escapeHtml(size)}${info.files.msi.built ? `, bereitgestellt am ${escapeHtml(window.stackFormat.dateTime(info.files.msi.built))}` : ""}. Alle Kunden laden immer diese aktuelle Fassung.</p>` : ""}
 
       ${
         (tokens || []).length > 0 && meState.isAdmin
@@ -8916,11 +8917,13 @@ function intakeBannerHtml(intake) {
       Das liegt vermutlich an uns (Zertifikat, Proxy, Netz des Servers), nicht an den Kunden. Offline-Alarme sind angehalten.</p>
     </div>`);
   } else if (intake.graceUntil) {
-    parts.push(`<div class="mb-4 callout callout-warn" role="status">
-      <p><span aria-hidden="true">!</span> <strong>Schonfrist nach Wiederanlauf</strong> bis ${escapeHtml(time(intake.graceUntil))}:
-      die Agenten melden sich gerade zurück, bis dahin öffnen sich keine Offline-Alarme.
+    // Eingeklappt (Design-Prüfung 09-28): der Hinweis ist wichtig, aber kein Alarm — eine Zeile
+    // reicht, die Einzelheiten liegen hinter dem Aufklapper.
+    parts.push(`<details class="mb-4 callout callout-warn" role="status">
+      <summary><span aria-hidden="true">!</span> <strong>Schonfrist nach Wiederanlauf</strong> bis ${escapeHtml(time(intake.graceUntil))} — keine Offline-Alarme</summary>
+      <p>Die Agenten melden sich gerade zurück, bis dahin öffnen sich keine Offline-Alarme.
       ${intake.lastOutage ? `Unterbrechung ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.` : ""} ${link}</p>
-    </div>`);
+    </details>`);
   } else if (intake.lastOutage && Date.now() - new Date(intake.lastOutage.to).getTime() < 24 * 3600000) {
     parts.push(`<div class="mb-4 callout" role="status">
       <p><span aria-hidden="true">i</span> Letzte Unterbrechung des Agent-Eingangs: ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.
@@ -8981,7 +8984,7 @@ async function renderRmmOverview() {
     <div id="rmm-fleet-problems"></div>
 
     <section class="dash-card">
-      <header class="dash-card-head"><h2>Offene Alarme</h2><span class="muted">${alerts.total > alerts.items.length ? `die ${alerts.items.length} wichtigsten von ${alerts.total}` : alerts.total}</span></header>
+      <header class="dash-card-head"><h2>Aktuelle Alarme</h2><span class="muted">${alerts.total > alerts.items.length ? `die ${alerts.items.length} wichtigsten von ${alerts.total}` : alerts.total} · offen, bestätigt oder unterdrückt</span></header>
       ${mayBulk ? `<div class="toolbar alert-bulk" id="rmm-alert-bulk" role="region" aria-label="Sammelaktion" hidden>
         <span id="rmm-alert-bulk-count" role="status"></span>
         <button type="button" class="btn btn-primary btn-sm" id="rmm-alert-bulk-ack">Ausgewählte bestätigen</button>
@@ -9002,7 +9005,8 @@ async function renderRmmOverview() {
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>Gruppen</h2></header>
-        ${o.groups.length ? `<ul class="rel-list">${o.groups.map((g) => `<li class="rel-item"><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a><span class="muted rel-item-end">${g.count} Geräte</span></li>`).join("")}</ul>` : `<p class="muted dash-card-empty">Noch keine Gruppe. ${can("rmm.checks.edit") ? `<a href="#/rmm/gruppen">Anlegen</a>` : ""}</p>`}
+        ${o.groups.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Gruppe</th><th>Geräte</th></tr></thead>
+          <tbody>${o.groups.map((g) => `<tr><td><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a></td><td>${g.count}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted dash-card-empty">Noch keine Gruppe. ${can("rmm.checks.edit") ? `<a href="#/rmm/gruppen">Anlegen</a>` : ""}</p>`}
       </section>
     </div>
     <div id="rmm-compliance"></div>`;
@@ -9719,8 +9723,8 @@ function agentDownloadWarnungHtml() {
   return `<div class="agent-warnleiste" role="note">
     <p><strong>Diese Installationsdatei ist nicht digital signiert.</strong> Windows zeigt beim Start
     eine SmartScreen-Warnung; der Kunde kann die Herkunft der Datei nicht prüfen.</p>
-    <p>Die Datei enthält den Zugangsschlüssel dieses Standorts im Klartext — nach dem Rollout von
-    der Freigabe entfernen.</p>
+    <p>Der Dateiname enthält den Zugangsschlüssel dieses Standorts (30 Tage gültig) — die Datei nach
+    dem Rollout löschen bzw. von der Freigabe entfernen.</p>
     <p class="muted">Reifegrad: Pilotbetrieb, nicht freigegeben für Kundenverteilung in der Breite.</p>
   </div>`;
 }

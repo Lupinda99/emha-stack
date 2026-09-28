@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
 
-    <Version>2.7.2</Version>
+    <Version>2.7.3</Version>
     <!-- Sichtbarer Markenname (Whitelabel): build.sh setzt ihn aus AGENT_BRAND, Standard EMHA.
          Er steht in Produkt/Firma der EXE, in Tray, Dienst-Anzeigename und Meldungen an den
          Anwender. Technische Namen (Programmordner, Registry-Schlüssel, Dienstname „EmhaAgent",

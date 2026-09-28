@@ -41,7 +41,7 @@ async function refusal(db, agent, type, { source = "manual", powerOverride = fal
   // der auf Freigabe wartet. Zugestellt wird dort nur source 'incident' (agent-api.js).
   const incidentOk = source === commandGuard.INCIDENT_SOURCE && commandGuard.incidentReachable(agent);
   if (agent.status !== "active" && !incidentOk) {
-    return agent.status === "quarantined" && agent.approval_pending_at ? "Agent wartet auf Freigabe." : `Agent ist ${agent.status}.`;
+    return agentStatusSentence(agent);
   }
   if (!agent.service_mode && type !== "RUN_INVENTORY" && type !== "RUN_METRICS") return "Agent läuft nicht als Dienst.";
   if (def.minAgent && commandState.compareVersions(agent.agent_version || "0.0.0", def.minAgent) < 0) {
@@ -198,4 +198,13 @@ function openSecrets(row) {
   }
 }
 
-module.exports = { enqueue, refusal, openSecrets, secretAad };
+// Satz für die Oberfläche statt des rohen Status („Agent ist quarantined.", Browser-Prüfung 09-28).
+const AGENT_STATUS_WORDS = {
+  quarantined: "in Quarantäne", disabled: "abgemeldet (deinstalliert)", revoked: "gesperrt", retired: "außer Betrieb",
+};
+function agentStatusSentence(agent) {
+  if (agent.status === "quarantined" && agent.approval_pending_at) return "Agent wartet auf Freigabe (Kunde → Agenten → Freigeben).";
+  return `Agent ist ${AGENT_STATUS_WORDS[agent.status] || agent.status}.`;
+}
+
+module.exports = { enqueue, refusal, openSecrets, secretAad, agentStatusSentence };

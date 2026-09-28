@@ -191,7 +191,7 @@
          spaeter meldet. -->
     <CustomAction Id="RunSetup"
                   FileKey="EmhaCollectorExe"
-                  ExeCommand="--setup --quiet"
+                  ExeCommand="--setup --quiet --msi-path &quot;[OriginalDatabase]&quot;"
                   Execute="deferred"
                   Impersonate="no"
                   Return="ignore" />

@@ -3165,7 +3165,10 @@ app.get("/api/agent/info", async (req, res) => {
       sha256: nodeCrypto.createHash("sha256").update(fs.readFileSync(info.full)).digest("hex"),
     };
   }
-  res.json({ files: out, available: Object.keys(out).length > 0 });
+  // Versionsnummer der bereitgestellten Fassung: build.sh legt sie als VERSION neben die Dateien.
+  let version = "";
+  try { version = fs.readFileSync(path.join(AGENT_DIST_DIR, "VERSION"), "utf8").trim().slice(0, 20); } catch { /* ältere Bereitstellung ohne Datei */ }
+  res.json({ files: out, version, available: Object.keys(out).length > 0 });
 });
 
 // Die ROHE Datei, noch mit dem Platzhalter statt einem Token. Wird vom Installationsskript
@@ -3836,7 +3839,7 @@ app.post("/api/agents/:id/commands", rateLimit.perUser(30, "commands", currentUs
 
   const agent = (await pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [req.params.id])).rows[0];
   if (!agent) return res.status(404).json({ error: "Agent nicht gefunden" });
-  if (agent.status !== "active") return res.status(409).json({ error: `Agent ist ${agent.status}.` });
+  if (agent.status !== "active") return res.status(409).json({ error: commandQueue.agentStatusSentence(agent) });
   if (!agent.service_mode && type !== "RUN_INVENTORY" && type !== "RUN_METRICS") {
     return res.status(409).json({ error: "Dieser Agent läuft nur als geplante Aufgabe — für diesen Befehl ist der Dienst-Modus nötig." });
   }
@@ -4122,25 +4125,19 @@ app.get("/api/agent/v1/installer/:kind", async (req, res) => {
 // konnte — und merkte es erst, wenn nichts ankam. Die rohe Datei ist deshalb aus der Oberfläche
 // verschwunden.
 
-const MSI_TOKEN_PLACEHOLDER = "emha_TOKENPLACEHOLDER000000000000000000000000000";
-
-// Baut die Installationsdatei mit eingesetztem Token. Wirft, statt etwas Halbfertiges zu liefern:
-// eine beschädigte MSI beim Kunden kostet mehr als ein Fehler hier.
-function buildTokenizedMsi(token) {
-  const base = agentFileInfo("msi");
-  if (!base) throw new Error("Das Installationspaket steht auf dem Server gerade nicht bereit.");
-  if (token.length !== MSI_TOKEN_PLACEHOLDER.length) {
-    throw new Error(`Token hat ${token.length} statt ${MSI_TOKEN_PLACEHOLDER.length} Zeichen.`);
-  }
-
-  const buf = fs.readFileSync(base.full);
-  const needle = Buffer.from(MSI_TOKEN_PLACEHOLDER, "latin1");
-  const at = buf.indexOf(needle);
-  if (at === -1) throw new Error("Das Installationspaket enthält keinen Platzhalter — bitte neu bauen.");
-  if (buf.indexOf(needle, at + 1) !== -1) throw new Error("Der Platzhalter kommt mehrfach vor.");
-
-  buf.write(token, at, "latin1");
-  return buf;
+// Seit 2026-09-28 (Agent 2.7.3): die MSI bleibt byteidentisch (signierbar, AP-1), der Token
+// reist im DATEINAMEN mit („…_emha_<43 Zeichen>.msi"). Das Paket reicht seinen eigenen Pfad an
+// die Einrichtung weiter, die den Token dort herausliest — Doppelklick genügt, kein Skript. Vorher
+// wurde ein Platzhalter in den Bytes ersetzt; seit dessen Entfernung (AP-1) lieferte dieser Knopf
+// nur noch einen Fehler 500. Der Token ist 30 Tage gültig und neue Agenten warten auf Freigabe.
+function sendMsiWithToken(res, { customerName, locationName, token }) {
+  const msi = agentFileInfo("msi");
+  if (!msi) return res.status(503).json({ error: "Das Installationspaket steht auf dem Server gerade nicht bereit." });
+  const base = `Agent-${slugForFile(customerName)}${locationName ? "-" + slugForFile(locationName) : ""}`;
+  res.setHeader("Content-Type", "application/x-msi");
+  res.setHeader("Content-Disposition", `attachment; filename="${base}_${token}.msi"`);
+  res.setHeader("Content-Length", String(msi.size));
+  fs.createReadStream(msi.full).pipe(res);
 }
 
 // Holt den gültigen Token dieses Standorts oder legt einen an. Genau ein aktiver Token je
@@ -4240,10 +4237,9 @@ async function serveAgentMsi(req, res, { customerId, locationId }) {
     locationName = locRes.rows[0].name;
   }
 
-  let buf;
+  let token;
   try {
-    const token = await tokenForLocation(customerId, locationId, currentUser(req), hasPermission(req, "rmm.enrollment.manage"));
-    buf = buildTokenizedMsi(token);
+    token = await tokenForLocation(customerId, locationId, currentUser(req), hasPermission(req, "rmm.enrollment.manage"));
   } catch (err) {
     console.error("Agent-MSI:", err.message);
     return res.status(err.status || 500).json({ error: err.message });
@@ -4259,11 +4255,7 @@ async function serveAgentMsi(req, res, { customerId, locationId }) {
     actor: currentUser(req),
   });
 
-  const name = `EMHA-Collector-${slugForFile(customerName)}${locationName ? "-" + slugForFile(locationName) : ""}.msi`;
-  res.setHeader("Content-Type", "application/x-msi");
-  res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
-  res.setHeader("Content-Length", String(buf.length));
-  res.end(buf);
+  return sendMsiWithToken(res, { customerName, locationName, token });
 }
 
 app.get("/api/locations/:id/agent-msi", async (req, res) => {
@@ -4295,15 +4287,8 @@ app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
   }
   if (p.revoked_at || !p.enabled) return res.status(410).json({ error: "Dieser Zugang ist widerrufen." });
 
-  let buf;
-  try {
-    const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
-    if (!agentApi.isEnrollmentToken(token)) return res.status(409).json({ error: STALE_TOKEN_ERROR });
-    buf = buildTokenizedMsi(token);
-  } catch (err) {
-    console.error("Agent-MSI:", err.message);
-    return res.status(500).json({ error: err.message });
-  }
+  const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
+  if (!agentApi.isEnrollmentToken(token)) return res.status(409).json({ error: STALE_TOKEN_ERROR });
 
   // Als einzige der drei Download-Routen schrieb diese bisher keinen Verlaufseintrag — eine
   // herausgegebene Installationsdatei mit eingesetztem Token war damit nirgends nachvollziehbar.
@@ -4317,11 +4302,7 @@ app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
     actor: currentUser(req),
   });
 
-  const name = `EMHA-Collector-${slugForFile(p.customer_name)}${p.location_name ? "-" + slugForFile(p.location_name) : ""}.msi`;
-  res.setHeader("Content-Type", "application/x-msi");
-  res.setHeader("Content-Disposition", `attachment; filename="${name}"`);
-  res.setHeader("Content-Length", String(buf.length));
-  res.end(buf);
+  return sendMsiWithToken(res, { customerName: p.customer_name, locationName: p.location_name, token });
 });
 
 // Der Paket-Weg ist seit dem 2026-09-22 der STANDARDWEG (AP-1, Hinweis 5 des RMM-Agenten): die

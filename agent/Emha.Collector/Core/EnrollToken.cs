@@ -26,6 +26,19 @@ internal static class EnrollToken
 
     public static bool IsPlausible(string? token) => token is not null && Shape.IsMatch(token);
 
+    // Seit 2.7.3: der Token darf im DATEINAMEN der MSI stehen („…_emha_<43 Zeichen>.msi"), damit
+    // ein Doppelklick genuegt — ohne Skript und ohne msiexec-Eigenschaft. Die Datei selbst bleibt
+    // byteidentisch und damit signierbar (AP-1); das Paket reicht ihren Pfad als [OriginalDatabase]
+    // durch. Der letzte Treffer zaehlt; ein Zusatz des Browsers wie " (1)" stoert nicht.
+    private static readonly Regex InName = new("emha_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])", RegexOptions.Compiled);
+
+    public static string FromFileName(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        var matches = InName.Matches(Path.GetFileName(path.Trim().Trim('"')));
+        return matches.Count > 0 ? matches[^1].Value : "";
+    }
+
     // Erste nicht leere Zeile, BOM und Leerraum entfernt.
     internal static string FirstLine(string text) =>
         text.TrimStart('\uFEFF').Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
