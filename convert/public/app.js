@@ -29,9 +29,9 @@ function renderHome() {
     const groups = [...new Set(TOOLS.map((t) => t.group))];
     const visible = TOOLS.filter(matches);
     view.innerHTML = `
-      <div class="view-header"><div><h1>Was willst du umwandeln?</h1><p>Alle Werkzeuge laufen lokal im Container — nichts verlässt den Server, Dateien werden nach der Umwandlung automatisch gelöscht.</p></div></div>
+      <div class="view-header"><div><h1>Umwandeln</h1><p>Was willst du umwandeln? Alle Werkzeuge laufen lokal im Container — nichts verlässt den Server, Dateien werden nach der Umwandlung automatisch gelöscht.</p></div></div>
       <div class="card">
-        <div class="field" style="margin-top:var(--space-4);">
+        <div class="field">
           <label for="tool-search" class="sr-only">Werkzeug suchen</label>
           <input id="tool-search" type="search" placeholder="Werkzeug suchen — z. B. „pdf“, „vcard“, „ocr“" value="${escapeHtml(query)}">
         </div>
@@ -44,14 +44,14 @@ function renderHome() {
                 const inGroup = visible.filter((t) => t.group === g);
                 if (inGroup.length === 0) return "";
                 return `
-                <h2 style="margin-top:var(--space-6);">${escapeHtml(g)}</h2>
-                <div class="stack" style="gap:var(--space-2);">
+                <h2 class="tool-group-title">${escapeHtml(g)}</h2>
+                <div class="grid-auto" style="--col-min: 260px;">
                   ${inGroup
                     .map(
                       (t) => `
-                    <a class="list-row" href="#/${t.id}">
-                      <span><span class="name">${escapeHtml(t.title)}</span><span class="meta">${escapeHtml(t.desc)}</span></span>
-                      <span class="muted">→</span>
+                    <a class="card tool-tile" href="#/${t.id}">
+                      <span class="tool-tile-title">${escapeHtml(t.title)}</span>
+                      <span class="tool-tile-desc muted">${escapeHtml(t.desc)}</span>
                     </a>`
                     )
                     .join("")}
