@@ -301,8 +301,11 @@ if (!enabled) {
     assert.equal(row.credential_hash, agentApi.sha256(a.credential));
     assert.notEqual(row.hostname, "PC-LIVE-NEU");
     assert.equal((await json("POST", "/api/agent/v1/heartbeat", a.credential, {})).status, 200);
-    // … und das neu ausgegebene Credential ist wirkungslos, solange niemand freigegeben hat.
-    assert.equal((await json("POST", "/api/agent/v1/heartbeat", body.credential, {})).status, 401);
+    // … und das neu ausgegebene Credential ist wirkungslos, solange niemand freigegeben hat —
+    // als 429 mit Retry-After, damit der Agent nicht in die Stundenpause eines 401 fällt.
+    const waiting = await json("POST", "/api/agent/v1/heartbeat", body.credential, {});
+    assert.equal(waiting.status, 429);
+    assert.equal(waiting.headers.get("retry-after"), "60");
 
     const pend = (await db.pool.query(`SELECT * FROM rmm_agent_reenrollments WHERE agent_id = $1`, [a.agentId])).rows;
     assert.equal(pend.length, 1);
