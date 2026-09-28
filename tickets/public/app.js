@@ -687,8 +687,12 @@ async function render() {
   // und #/tickets?view=<Schlüssel einer eingebauten Ansicht> (mine, unassigned, sla, due …).
   const listHashFilter = tab === "tickets" && !activeTicketId && query ? hashListFilter(query, builtinViews()) : null;
   if (listHashFilter) {
-    // Ohne die gespeicherte Zuständigkeit/den Status: die Kachel verspricht genau diesen Ausschnitt.
-    ticketFilter = { ...EMPTY_FILTER, customerId: ticketFilter.customerId || "", ...listHashFilter };
+    // Wie bei assignee=: gespeicherte Listen-Einstellungen (Sortierung) bleiben. Zuständigkeit und
+    // Status legt dagegen allein die Adresse fest — die Kachel „SLA gefährdet" verspricht alle
+    // gefährdeten Tickets, nicht nur die der zuletzt gewählten Person.
+    const prefs = listPrefsOf(ticketFilter);
+    for (const k of ["assignee", "teamId", "unassigned", "status"]) prefs[k] = EMPTY_FILTER[k];
+    ticketFilter = { ...EMPTY_FILTER, ...prefs, customerId: ticketFilter.customerId || "", ...listHashFilter };
   }
 
   syncTabAttrs();
