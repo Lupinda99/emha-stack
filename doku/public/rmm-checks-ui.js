@@ -74,7 +74,7 @@ async function renderRmmChecks() {
             <button type="button" class="btn btn-danger btn-sm" data-ck-del="${c.id}">Löschen</button></div>` : ""}</td>
         </tr>`).join("")}</tbody></table></div>
     </section>
-    ${editable ? `<section class="card" id="ck-form-card" style="margin-top:var(--space-4); max-width:52rem;"></section>` : ""}`;
+    ${editable ? `<section class="card mt-4" id="ck-form-card"></section>` : ""}`;
   if (!editable) return;
   document.getElementById("ck-table").addEventListener("click", ckTableClick);
   document.getElementById("ck-new").addEventListener("click", () => { ckRenderForm(null); ckScrollToForm(); });
@@ -186,7 +186,7 @@ async function ckRenderForm(c) {
         <div class="field"><label for="ck-th">Fehl-Messungen bis Alarm</label><input id="ck-th" type="number" min="1" max="100" required value="${c ? c.failure_threshold : 3}"></div>
       </div>
       <fieldset class="fieldset-plain stack">
-        <legend style="font-weight:var(--fw-semibold);">Geltungsbereich</legend>
+        <legend class="fw-semibold">Geltungsbereich</legend>
         <div class="field-row">
           <div class="field"><label for="ck-cust">Kunde</label><select id="ck-cust"><option value="">alle Kunden</option>${customers.map((x) => `<option value="${x.id}"${sel(x.id, cust)}>${escapeHtml(x.name)}</option>`).join("")}</select></div>
           <div class="field" data-scope-extra><label for="ck-role">Geräterolle</label><select id="ck-role"><option value="">alle Rollen</option>

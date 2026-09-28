@@ -193,7 +193,7 @@ function renderRegistryTool(panel, agent) {
       <div class="toolbar">
         <label class="sr-only" for="reg-hive">Zweig</label>
         <select id="reg-hive">${["HKLM", "HKCU", "HKCR", "HKU", "HKCC"].map((x) => `<option ${x === hive ? "selected" : ""}>${x}</option>`).join("")}</select>
-        <input type="text" id="reg-path" class="mono" aria-label="Pfad" value="${escapeHtml(r.path)}" style="flex:1; min-width:16rem;">
+        <input type="text" id="reg-path" class="mono rmm-reg-path" aria-label="Pfad" value="${escapeHtml(r.path)}">
         <button type="button" class="btn btn-ghost btn-sm" data-goto>Öffnen</button>
         ${mayWrite ? `<button type="button" class="btn btn-ghost btn-sm" data-newkey>Neuer Schlüssel …</button><button type="button" class="btn btn-ghost btn-sm" data-newval>Neuer Wert …</button>` : ""}
       </div>

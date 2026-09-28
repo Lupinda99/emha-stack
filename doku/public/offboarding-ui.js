@@ -55,7 +55,7 @@ async function renderOffboarding(query) {
     ? obEmpty(`${label}: nicht erreichbar — bitte dort direkt nachsehen.`)
     : x.count
       ? `<p class="mt-0 mb-2 mx-0">${obBadge("warn", `${x.count} offen`)} ${x.listUrl ? `<a href="${escapeHtml(x.listUrl)}" target="_blank" rel="noopener">In ${escapeHtml(label)} gefiltert öffnen und per Sammelaktion umhängen</a>` : ""}</p>
-         <ul class="stack" style="margin:0; padding-left:1.2rem;">${x.items.slice(0, 10).map((i) => `<li><a href="${escapeHtml(i.url)}" target="_blank" rel="noopener">${escapeHtml(i.label || "")} ${escapeHtml(i.title)}</a>${i.customer ? ` <span class="muted">· ${escapeHtml(i.customer)}</span>` : ""} <span class="muted">· ${escapeHtml(i.statusWord || "")}</span></li>`).join("")}</ul>`
+         <ul class="stack m-0 list-indent">${x.items.slice(0, 10).map((i) => `<li><a href="${escapeHtml(i.url)}" target="_blank" rel="noopener">${escapeHtml(i.label || "")} ${escapeHtml(i.title)}</a>${i.customer ? ` <span class="muted">· ${escapeHtml(i.customer)}</span>` : ""} <span class="muted">· ${escapeHtml(i.statusWord || "")}</span></li>`).join("")}</ul>`
       : `<p class="m-0">${obBadge("ok", "nichts offen")}</p>`;
 
   view.innerHTML = `
@@ -104,7 +104,7 @@ async function renderOffboarding(query) {
       <h3>Tickets</h3>${ext("tickets", d.external.tickets)}
       <h3>Runbooks</h3>${ext("runbooks", d.external.runbooks)}
       <h3>Wartungsfenster und Ausnahmen</h3>
-      ${d.maintenance.length || d.overrides.length ? `<ul style="margin:0; padding-left:1.2rem;">
+      ${d.maintenance.length || d.overrides.length ? `<ul class="m-0 list-indent">
         ${d.maintenance.map((m) => `<li>Wartung ${escapeHtml(m.customer)}${m.target ? ` · ${escapeHtml(m.target)}` : ""} bis ${escapeHtml(obDate(m.ends_at))}${m.reason ? ` <span class="muted">(${escapeHtml(m.reason)})</span>` : ""}</li>`).join("")}
         ${d.overrides.map((o) => `<li>Ausnahme „${escapeHtml(o.check_name)}“ an ${escapeHtml(o.device)} <span class="muted">· ${escapeHtml(o.customer)} · ${o.mode === "exclude" ? "ausgenommen" : "eigene Schwelle"}</span></li>`).join("")}
       </ul><p class="muted">Laufen von selbst aus bzw. bleiben fachlich gültig — prüfen, nicht übergeben. <a href="#/rmm/wartung">Wartungsfenster</a> · <a href="#/rmm/checks">Checks</a></p>` : obEmpty("Keine laufenden Wartungsfenster oder Ausnahmen von ihm.")}
@@ -205,7 +205,7 @@ async function renderOffboardingPick() {
           <td data-label="Anmeldename">${escapeHtml(u.username)}</td><td data-label="Mail">${escapeHtml(u.email || "—")}</td>
           <td data-label="Konto">${u.active ? obBadge("ok", "aktiv") : obBadge("info", "deaktiviert")}</td></tr>`).join("")}</tbody></table></div>`
         : `<div class="empty-state"><h2>Keine Benutzer</h2></div>`)
-        : `<form id="ob-manual" class="stack" style="max-width:32rem;">
+        : `<form id="ob-manual" class="stack">
             <p class="m-0 muted">Die Einstellungen sind gerade nicht erreichbar — Anmeldenamen von Hand eingeben.</p>
             <div class="field"><label for="ob-user">Anmeldename oder Mail</label><input id="ob-user" required maxlength="150"></div>
             <div class="cluster"><button type="submit" class="btn btn-primary">Anzeigen</button></div></form>`}
@@ -243,8 +243,8 @@ async function renderDecommission(customerId) {
     }[s.key] || "";
     return `<li class="gap-1 stack">
       <label class="check"><input type="checkbox" data-dc-step="${s.key}"${done ? " checked" : ""}> ${escapeHtml(s.label)}</label>
-      <div class="cluster" style="padding-left:1.8rem;">${done ? obBadge("ok", `erledigt ${obDate(s.done_at)} · ${s.done_by}`) : obBadge("info", "offen")} ${extra}</div>
-      ${s.note ? `<p class="muted" style="margin:0 0 0 1.8rem;">${escapeHtml(s.note)}</p>` : ""}</li>`;
+      <div class="cluster ob-indent">${done ? obBadge("ok", `erledigt ${obDate(s.done_at)} · ${s.done_by}`) : obBadge("info", "offen")} ${extra}</div>
+      ${s.note ? `<p class="muted ob-indent">${escapeHtml(s.note)}</p>` : ""}</li>`;
   };
   view.innerHTML = `
     <div class="view-header">
@@ -253,7 +253,7 @@ async function renderDecommission(customerId) {
     </div>
     <section class="card">
       <h2>Checkliste</h2>
-      <ol class="stack" style="list-style:none; padding:0; margin:0;">${d.steps.map(stepHtml).join("")}</ol>
+      <ol class="stack list-plain">${d.steps.map(stepHtml).join("")}</ol>
     </section>
     <section class="mt-4 card">
       <h2>Agenten entfernen</h2>
@@ -265,7 +265,7 @@ async function renderDecommission(customerId) {
           <td data-label="Fernsteuerung">${a.mesh ? obBadge("warn", "eingerichtet") : obBadge("ok", "keine")}</td>
           <td data-label="Selbst deinstallieren">${a.uninstallReady ? obBadge("ok", "möglich") : obBadge("info", a.uninstallReason || "nicht möglich")}</td></tr>`).join("")}</tbody></table></div>` : obEmpty("Keine Agenten.")}
       ${d.uninstallCommands.length ? `<p class="muted">Bisher angelegt: ${d.uninstallCommands.map((x) => `${escapeHtml(x.type === "UNINSTALL_AGENT" ? "Agent deinstallieren" : "Fernsteuerung entfernen")} ${escapeHtml(x.status)} ${x.n}×`).join(", ")}</p>` : ""}
-      ${active.length ? `<form id="dc-uninstall" class="stack" style="max-width:36rem; margin-top:var(--space-3);">
+      ${active.length ? `<form id="dc-uninstall" class="stack mt-3">
         <label class="check"><input type="checkbox" id="dc-mesh" checked> Fernsteuerung entfernen (MeshCentral-Agent)</label>
         <label class="check"><input type="checkbox" id="dc-agent"${ready ? "" : " disabled"}> Agent deinstallieren${ready ? "" : " (kein Agent ab 2.7 dabei)"}</label>
         <div class="field"><label for="dc-confirm">Zur Bestätigung den Kundennamen eintippen</label><input id="dc-confirm" autocomplete="off" required maxlength="200" placeholder="${escapeHtml(c.name)}"></div>
