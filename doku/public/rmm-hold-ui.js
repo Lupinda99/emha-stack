@@ -6,7 +6,8 @@
 //   rmmHoldNotice(r)             Antwort einer Route mit held:true → Hinweis „wird um … ausgeführt"
 //   holdBadgeHtml(until)         Status mit Zeichen + Wort (nie nur Farbe) und Restzeit
 //   mountHoldsOverview(el)       RMM-Übersicht: alle wartenden Anträge (nur sichtbar, wenn es welche gibt)
-//   mountBedenkzeitCard(el, id)  Kunde › RMM-Einstellungen: Schalter je Kunde plus die wartenden Anträge
+//   mountBedenkzeitCard(el, id)  Kunde › RMM-Einstellungen: Schalter je Kunde, wartende Anträge nur als
+//                                Zahl + Link (D6: Abbrechen einzig im Lagebild, mountHoldsOverview)
 "use strict";
 
 function holdClock(iso) {
@@ -116,9 +117,9 @@ async function mountBedenkzeitCard(el, customerId) {
         unverändert; stattdessen wartet das Anlegen oder Ändern eines riskanten Jobs. Ausschalten wirkt erst nach der Bedenkzeit.
       </p>
       <label class="switch-line"><input type="checkbox" role="switch" id="hold-switch"${s.enabled ? " checked" : ""}${s.canEdit && !s.pendingOff ? "" : " disabled"}> Bedenkzeit bei diesem Kunden</label>
-      ${holds.items.length ? `<h3 class="hold-subhead">Wartet gerade</h3>${holdsTableHtml(holds.items, { showCustomer: false, focusId: holdFocusId() })}` : ""}
+      ${holds.items.length ? `<p class="mt-3 mb-0"><span class="badge badge-warn">◷ ${holds.items.length} ${holds.items.length === 1 ? "Aktion wartet" : "Aktionen warten"}</span>
+        <a href="#/rmm?bedenkzeit=${holds.items[0].id}">Im RMM-Lagebild ansehen und abbrechen</a></p>` : ""}
     </section>`;
-    wireHoldCancel(el, draw);
     const sw = el.querySelector("#hold-switch");
     sw.addEventListener("change", async () => {
       const on = sw.checked;

@@ -117,13 +117,23 @@ function rmmAdminApplyCustomerFilter() {
     if (keep) shown += 1;
     if (r.hidden === keep) r.hidden = !keep;
   }
+  // Review Welle 2 M4: Karten/Abschnitte, deren Zeilen alle ausgeblendet sind, ebenfalls ausblenden
+  // (z. B. Skript-Kategorien ohne kundeneigenes Skript).
+  for (const sec of main.querySelectorAll("section")) {
+    const own = [...sec.querySelectorAll("[data-customer-id]")];
+    if (!own.length) continue;
+    const empty = own.every((r) => r.hidden);
+    if (sec.hidden !== empty) sec.hidden = empty;
+  }
   let hint = main.querySelector(":scope > [data-kunde-filter]");
-  const text = `${rows.length ? `${shown} von ${rows.length} Einträgen · ` : ""}nur Einträge dieses Kunden`;
+  const text = rows.length && shown === 0
+    ? "keine kundeneigenen Einträge"
+    : `${rows.length ? `${shown} von ${rows.length} Einträgen · ` : ""}nur Einträge dieses Kunden`;
   if (!hint) {
     const path = window.location.hash.split("?")[0];
     main.insertAdjacentHTML("afterbegin", `<div class="callout mb-4" role="status" data-kunde-filter><p><span aria-hidden="true">i</span>
       Gefiltert auf <strong>${escapeHtml(rmmAdminKunde.name)}</strong> (<span data-kunde-filter-count>${escapeHtml(text)}</span>) ·
-      <a href="${path}">Filter entfernen</a> · <a href="#/kunden/${encodeURIComponent(want)}/rmm?abschnitt=kunde">Zurück zu den RMM-Einstellungen des Kunden</a></p></div>`);
+      <a href="${escapeHtml(path)}">Filter entfernen</a> · <a href="#/kunden/${encodeURIComponent(want)}/rmm?abschnitt=kunde">Zurück zu den RMM-Einstellungen des Kunden</a></p></div>`);
   } else {
     const c = hint.querySelector("[data-kunde-filter-count]");
     if (c && c.textContent !== text) c.textContent = text;
@@ -248,11 +258,12 @@ async function renderRmmAdmin() {
 //
 // Abschnitte, per ?abschnitt=<key> direkt anspringbar (Kacheln, „Agent installieren" in der
 // Geräteliste, alte Adresse #/kunden/:id?agent=1):
-//   richtlinie · installation · agenten · updates · notaus · bedenkzeit · kunde
+//   richtlinie · installation · updates · notaus · bedenkzeit · kunde
+// Die Agenten selbst (Aktionen, Freigabe, Neuanmeldungen, eingegangenes Inventar) liegen seit der
+// Abschluss-Fixrunde beim Gerät bzw. als Hinweisleiste über Kunde › Geräte — hier nur die Kennzahl.
 const RMM_SETTINGS_SECTIONS = {
   richtlinie: "rmm-sec-richtlinie",
   installation: "agent",
-  agenten: "rmm-sec-agenten",
   updates: "rmm-sec-updates",
   notaus: "rmm-sec-notaus",
   bedenkzeit: "rmm-bedenkzeit",
@@ -287,20 +298,45 @@ function rmmCustomerStopState(flag, own, stops) {
   return { ownOff, html: text + extra };
 }
 
+// D5: Notaus je Standort/Gerät des Kunden — aktive Stopps mit „Lösen", darunter Auslösen.
+function rmmPartStopsHtml(stops, { mayFlags, mayRelease, locations, devices }) {
+  const scopeWord = { location: "Standort", device: "Gerät" };
+  const list = stops.length ? `<ul class="rel-list mt-3">${stops.map((f) => {
+    const def = RMM_KILL_SWITCH_LABELS[f.flag];
+    const label = `${def.label} · ${scopeWord[f.scope]} ${f.scope_name || f.scope_id}`;
+    return `<li class="gap-3 flex-wrap rel-item">
+      <span class="status-fail"><span aria-hidden="true">✕</span> ausgelöst</span>
+      <span>${escapeHtml(label)}</span>
+      <span class="ml-auto">${mayFlags && mayRelease ? `<button type="button" class="btn btn-secondary btn-sm" data-part-release="${f.id}" data-label="${escapeHtml(label)}">Lösen …</button>` : ""}</span></li>`;
+  }).join("")}</ul>` : "";
+  const targets = [
+    ...locations.map((l) => ({ v: `location:${l.id}`, t: `Standort ${l.name}` })),
+    ...devices.map((d) => ({ v: `device:${d.id}`, t: `Gerät ${d.name}` })),
+  ];
+  const form = mayFlags && targets.length ? `<form class="mt-3 cluster flex-wrap gap-2" id="part-stop-form">
+      <label class="sr-only" for="part-stop-target">Standort oder Gerät</label>
+      <select id="part-stop-target">${targets.map((x) => `<option value="${x.v}">${escapeHtml(x.t)}</option>`).join("")}</select>
+      <label class="sr-only" for="part-stop-flag">Schalter</label>
+      <select id="part-stop-flag">${Object.entries(RMM_KILL_SWITCH_LABELS).map(([k, d]) => `<option value="${k}">${escapeHtml(d.label)}</option>`).join("")}</select>
+      <button type="submit" class="btn btn-danger btn-sm">Für Standort/Gerät auslösen …</button>
+    </form>` : "";
+  return list || form ? `<h3 class="mt-4">Einzelne Standorte und Geräte</h3>${list}${form}` : "";
+}
+
 async function renderCustomerRmmSettings(customerId) {
   view.innerHTML = loadingHtml("Lädt RMM-Einstellungen …");
   const cidParam = encodeURIComponent(customerId);
-  const [data, cust, s, agentInfo, tokenRes, agentsRes, uploadsRes, reenrollRes] = await Promise.all([
+  const [data, cust, s, agentInfo, tokenRes, flagState, gdList] = await Promise.all([
     api(`/api/rmm/policies?customerId=${cidParam}`),
     api(`/api/customers/${cidParam}`),
     api(`/api/rmm/admin/summary?customerId=${cidParam}`),
-    // Installation und Agenten (bisher #/kunden/:id?agent=1 und …/agenten): dürfen scheitern, ohne
-    // die Seite mitzunehmen — die Karte zeigt dann ihren Leerzustand.
+    // Installation (bisher #/kunden/:id?agent=1): darf scheitern, ohne die Seite mitzunehmen — die
+    // Karte zeigt dann ihren Leerzustand.
     api(`/api/agent/info`).catch(() => null),
     api(`/api/customers/${cidParam}/enrollment-profiles`).catch(() => ({ items: [] })),
-    api(`/api/customers/${cidParam}/agents`).catch(() => null),
-    api(`/api/customers/${cidParam}/inventory-uploads`).catch(() => null),
-    api(`/api/customers/${cidParam}/agent-reenrollments`).catch(() => ({ items: [] })),
+    // D5: Notaus je Standort/Gerät dieses Kunden (vorher nur auf der Seite Funktionsschalter).
+    api("/api/rmm/flags").catch(() => null),
+    api(`/api/customers/${cidParam}/general-devices-list`).catch(() => ({ items: [] })),
   ]);
   const customer = cust.customer;
   const cid = customer.id;
@@ -363,10 +399,9 @@ async function renderCustomerRmmSettings(customerId) {
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const ownText = (o, word) => (o.own ? `${o.own} ${word}` : `keine eigenen ${word}`);
   const base = `#/kunden/${cid}/rmm`;
-  const agents = agentsRes ? agentsRes.items : null;
-  const uploads = uploadsRes ? uploadsRes.items : null;
-  const reenrollments = reenrollRes.items || [];
   const mayFlags = can("rmm.flags.edit");
+  const partStops = ((flagState && flagState.items) || []).filter((f) => (f.scope === "location" || f.scope === "device")
+    && Number(f.owner_customer_id) === cid && f.enabled === false && RMM_KILL_SWITCH_LABELS[f.flag]);
   const mayRelease = can("rmm.notaus.loesen");
 
   // „Nur für diesen Kunden": bearbeitet wird in der Konfiguration, die Seite öffnet dort mit
@@ -398,6 +433,7 @@ async function renderCustomerRmmSettings(customerId) {
     </section>
     <section class="card mt-4" id="rmm-sec-richtlinie">
       <h2 class="mt-0">Richtlinie des Kunden</h2>
+      <p class="mt-0 muted measure">Was für die Geräte dieses Kunden gilt und wo er vom Standard abweicht. Reihenfolge der Richtlinien: Global → Geräterolle → Kunde → Standort → Gerät; die spezifischste gewinnt.</p>
       <p class="m-0 muted">${ownCount ? `${ownCount} ${ownCount === 1 ? "Einstellung weicht" : "Einstellungen weichen"} für diesen Kunden ab.` : "Dieser Kunde übernimmt alles von Global und den Geräterollen."}</p>
       ${policyTable(policyGroups(settings))}
       <details class="fold mt-4"><summary>Erweitert: Intervalle, Rollout-Ringe, Agent-Updates</summary>
@@ -426,22 +462,6 @@ async function renderCustomerRmmSettings(customerId) {
         : `<div class="empty-state"><p>Kein Gerät hat eine eigene Richtlinie. Das legt man in der Geräteansicht im Reiter Richtlinie fest.</p></div>`}
     </section>
     <div class="mt-4">${agentCardHtml(cid, agentInfo, tokenRes.items, locations)}</div>
-    ${reenrollments.length ? `<div class="mt-4">${reenrollmentsSectionHtml(reenrollments)}</div>` : ""}
-    <section class="dash-card mt-4" id="rmm-sec-agenten">
-      <header class="dash-card-head"><h2>Agenten</h2><span class="text-sm muted">${agents ? agents.length : ""}</span></header>
-      ${agents === null ? `<div class="empty-state"><p>Die Agenten dieses Kunden konnten nicht geladen werden.</p></div>`
-        : agents.length === 0 ? `<div class="empty-state"><p>Noch kein Agent registriert. Die Installationsdateien stehen oben unter „Agent installieren".</p></div>`
-        : `<p class="mt-0 mb-3 mx-0 text-sm measure muted">Die Software auf den Geräten: Version, Zustand, Freigabe, Quarantäne, Sperren und Befehle. Die Geräte selbst stehen im Reiter <a href="#/kunden/${cid}/geraete?filter=agent">Geräte</a>; ein Agent ohne Gerät dort als Zeile „nur Agent" zum Zuordnen.</p>
-          <div class="table-wrap"><table class="data-table">
-            <caption class="sr-only">Registrierte Agenten</caption>
-            <thead><tr><th>Rechner</th><th>Gerät</th><th>Standort</th><th>Version</th><th>Zustand</th><th><span class="sr-only">Aktionen</span></th></tr></thead>
-            <tbody>${agents.map((a) => agentRowHtml(cid, a)).join("")}</tbody>
-          </table></div>`}
-      ${uploads === null ? "" : `<div class="dash-subsection"><h3>Eingegangenes Inventar</h3>
-        ${uploads.length === 0
-          ? `<p class="m-0 text-sm muted">Nichts offen. Was ein Agent schickt, landet hier und wartet auf Prüfung — übernommen wird nichts von allein.</p>`
-          : `<ul class="rel-list">${uploads.map((u) => uploadRowHtml(cid, u)).join("")}</ul>`}</div>`}
-    </section>
     <div class="dash-grid mt-4">
       <section class="dash-card" id="rmm-sec-updates">
         <header class="dash-card-head"><h2>Windows Update</h2>${can("rmm.patch.approve") ? `<a class="btn btn-ghost btn-sm" href="#/rmm/updates?kunde=${cid}">Updates dieses Kunden</a>` : ""}</header>
@@ -458,7 +478,7 @@ async function renderCustomerRmmSettings(customerId) {
     </div>
     <section class="dash-card mt-4" id="rmm-sec-notaus">
       <header class="dash-card-head"><h2>Notaus des Kunden</h2></header>
-      <p class="mt-0 mb-3 mx-0 text-sm measure muted">Hält die Befehle, die Automatik oder die Updates nur bei diesem Kunden an. Ein AUS auf irgendeiner Ebene gewinnt immer${mayFlags ? "" : "; umschalten darf, wer das Recht „Funktionsschalter“ hat"}. Global und je Standort/Gerät: <a href="#/rmm/flags">Funktionsschalter und Notaus</a>.</p>
+      <p class="mt-0 mb-3 mx-0 text-sm measure muted">Hält die Befehle, die Automatik oder die Updates nur bei diesem Kunden, einem Standort oder einem Gerät an. Ein AUS auf irgendeiner Ebene gewinnt immer${mayFlags ? "" : "; umschalten darf, wer das Recht „Funktionsschalter“ hat"}. Für alle Kunden: <a href="#/rmm/flags">Funktionsschalter und Notaus</a>.</p>
       <ul class="rel-list">${(s.customerFlags || []).map((f) => {
         const def = RMM_KILL_SWITCH_LABELS[f.flag] || { label: f.flag, help: "" };
         const st = rmmCustomerStopState(f.flag, f, s.stops);
@@ -471,6 +491,7 @@ async function renderCustomerRmmSettings(customerId) {
           <span>${st.html}</span>
           <span class="ml-auto">${btn}</span></li>`;
       }).join("")}</ul>
+      ${rmmPartStopsHtml(partStops, { mayFlags, mayRelease, locations, devices: (gdList && gdList.items) || [] })}
     </section>
     <div class="mt-4" id="rmm-bedenkzeit"></div>
     ${onlyRows.length ? `<section class="card mt-4" id="rmm-sec-kunde">
@@ -480,6 +501,30 @@ async function renderCustomerRmmSettings(customerId) {
     </section>` : ""}`;
 
   const reload = () => renderCustomerRmmSettings(cid);
+  // D5: Standort-/Geräte-Notaus lösen (Zeile löschen) bzw. auslösen (PUT mit enabled:false).
+  view.querySelectorAll("[data-part-release]").forEach((btn) => btn.addEventListener("click", async () => {
+    if (!await stackDialog.confirm(`${btn.dataset.label} lösen?
+
+Danach gilt wieder, was für den Kunden und global eingestellt ist.`, { title: "Notaus", confirmLabel: "Lösen" })) return;
+    btn.disabled = true;
+    try { await api(`/api/rmm/flags/${encodeURIComponent(btn.dataset.partRelease)}`, { method: "DELETE" }); await reload(); }
+    catch (err) { btn.disabled = false; stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
+  }));
+  view.querySelector("#part-stop-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const [scope, id] = String(e.target.querySelector("#part-stop-target").value).split(":");
+    const flag = e.target.querySelector("#part-stop-flag").value;
+    if (!scope || !id) return;
+    const def = RMM_KILL_SWITCH_LABELS[flag] || { label: flag, help: "" };
+    const name = e.target.querySelector("#part-stop-target").selectedOptions[0].textContent;
+    if (!await stackDialog.confirm(`${def.label} für ${name} auslösen?
+
+${def.help}`, { title: "Notaus", confirmLabel: "Auslösen", danger: true })) return;
+    try {
+      await api("/api/rmm/flags", { method: "PUT", body: JSON.stringify({ flag, scope, scope_id: Number(id), enabled: false }) });
+      await reload();
+    } catch (err) { stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
+  });
   view.querySelector("[data-edit-customer]")?.addEventListener("click", async () => {
     const saved = await rmmEditPolicyLayer({
       title: `Richtlinie für ${customer.name}`, scope: "customer", ref: { customerId: cid },
@@ -516,9 +561,8 @@ async function renderCustomerRmmSettings(customerId) {
       await reload();
     } catch (err) { btn.disabled = false; stackDialog.error(err.message || "Konnte nicht gespeichert werden."); }
   }));
-  // Installation (vorher Karte auf dem Kunden-Dashboard) und Agenten (vorher …/agenten).
+  // Installation (vorher Karte auf dem Kunden-Dashboard).
   wireAgentCard(cid, locations, reload);
-  wireAgentsView(cid, reload);
   // Bedenkzeit je Kunde (rmm-hold-ui.js) — lädt nach, die Seite wartet nicht darauf.
   mountBedenkzeitCard(document.getElementById("rmm-bedenkzeit"), cid);
 }

@@ -44,7 +44,7 @@ function ipPlanDeviceLinkHtml(customerId, device) {
   // die Kennung, damit sie überhaupt anklickbar ist.
   const name = (device.name || "").trim() || `Gerät ${device.id}`;
   if (!device.id || !customerId) return escapeHtml(name);
-  const href = `#/kunden/${encodeURIComponent(customerId)}/it-doku?tab=general-devices&amp;open=${encodeURIComponent(device.id)}`;
+  const href = `#/kunden/${encodeURIComponent(customerId)}/geraete/${encodeURIComponent(device.id)}`;
   return `<a href="${href}">${escapeHtml(name)}</a>`;
 }
 

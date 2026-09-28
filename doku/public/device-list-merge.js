@@ -3,6 +3,10 @@
 // zusammen. Ein Agent ohne verknüpftes Doku-Gerät fällt nicht weg (Review Focus 3), sondern
 // erscheint als eigene Zeile mit `deviceId: null` — „nur Agent", bis jemand ihn verknüpft.
 //
+// Abschluss-Fixrunde (F1): dazu Schrankgeräte ohne Doku-Datensatz (devices, Schlüssel r<id>) als
+// eigene Zeile „nur Schrank" — jede Maschine genau einmal. Ein Schrankgerät, das mit einem geladenen
+// Doku-Gerät verknüpft ist (linkedDeviceId), erscheint nicht zusätzlich.
+//
 // Rein, ohne DOM — getestet in doku/device-list-merge.test.js.
 (function (root) {
   const PROBLEM_STATES = new Set(["offline", "warn", "pending"]);
@@ -12,7 +16,7 @@
   const STATE_PRIORITY = { online: 4, warn: 3, pending: 2, offline: 1, none: 0 };
   const statePriority = (s) => (Object.prototype.hasOwnProperty.call(STATE_PRIORITY, s) ? STATE_PRIORITY[s] : 0);
 
-  function mergeDeviceRows(devices, agents) {
+  function mergeDeviceRows(devices, agents, racks) {
     const byDeviceId = new Map();
     const rows = [];
     for (const d of devices || []) {
@@ -31,6 +35,9 @@
     for (const a of agents || []) {
       const linked = a.general_device_id != null ? byDeviceId.get(a.general_device_id) : null;
       const state = a.state || "none";
+      // Re-Review I4 (Abschluss-Fixrunde): ein gesperrter/abgemeldeter Agent macht ein Gerät nicht
+      // zu einem „Offline-Gerät mit Agent“ — er zählt am Gerät gar nicht.
+      if (linked && a.retired) continue;
       if (linked) {
         // Erster Agent gewinnt automatisch (kein bisheriger), sonst nur bei einem ECHT besseren
         // Zustand — ein gesperrter/deinstallierter Zweitagent darf einen aktiven nicht verdrängen.
@@ -53,6 +60,19 @@
         });
       }
     }
+    for (const r of racks || []) {
+      if (r.linkedDeviceId != null && byDeviceId.has(Number(r.linkedDeviceId))) continue;
+      rows.push({
+        key: `r${r.id}`,
+        name: r.name,
+        type: r.type || r.kind || "",
+        location: r.location || "",
+        agentState: "none",
+        agentId: null,
+        deviceId: null,
+        rackDeviceId: r.id,
+      });
+    }
     rows.sort((x, y) => String(x.name || "").localeCompare(String(y.name || ""), "de"));
     return rows;
   }
@@ -70,7 +90,21 @@
     }
   }
 
-  const api = { mergeDeviceRows, filterRows, PROBLEM_STATES };
+  // F3: Typ-Filter der Kunden-Geräteliste (leer = alle), Groß-/Kleinschreibung egal.
+  function filterByType(rows, type) {
+    const t = String(type || "").trim().toLowerCase();
+    return t ? rows.filter((r) => String(r.type || "").trim().toLowerCase() === t) : rows;
+  }
+  function typesOf(rows) {
+    const seen = new Map();   // gleich geschrieben bis auf Groß/klein = ein Eintrag
+    for (const r of rows) {
+      const t = String(r.type || "").trim();
+      if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+    }
+    return [...seen.values()].sort((a, b) => a.localeCompare(b, "de"));
+  }
+
+  const api = { mergeDeviceRows, filterRows, filterByType, typesOf, PROBLEM_STATES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceListMerge = api;
 })(typeof window !== "undefined" ? window : globalThis);

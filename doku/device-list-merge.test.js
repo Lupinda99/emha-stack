@@ -57,3 +57,34 @@ test("mehrere Agenten je Gerät: bester Zustand gewinnt, unabhängig von der Rei
   ]);
   assert.equal(rowsThree.find((r) => r.name === "NAS").agentState, "warn");
 });
+
+// Abschluss-Fixrunde F1: Schrankgeräte ohne Doku-Datensatz — jede Maschine genau einmal.
+test("Schrankgeräte ohne Doku-Datensatz als eigene Zeile, verknüpfte nicht doppelt", () => {
+  const racks = [
+    { id: 5, name: "Switch Keller", kind: "Switch", location: "Rack 1" },
+    { id: 6, name: "SRV01 (Schrank)", kind: "Server", location: "Rack 1", linkedDeviceId: 1 },
+  ];
+  const rows = mergeDeviceRows(devices, agents, racks);
+  assert.deepEqual(rows.map((r) => r.key), ["d2", "a11", "d1", "r5"]);
+  const r5 = rows.find((r) => r.key === "r5");
+  assert.equal(r5.rackDeviceId, 5);
+  assert.equal(r5.deviceId, null);
+  assert.equal(r5.agentId, null);
+  assert.equal(filterRows(rows, "ohne").map((r) => r.key).join(), "d2,r5");
+  assert.equal(filterRows(rows, "probleme").map((r) => r.key).join(), "a11");
+  // Ohne Schrankliste (alte Aufrufer) unverändert.
+  assert.equal(mergeDeviceRows(devices, agents).length, 3);
+});
+test("Typ-Filter und Typenliste", () => {
+  const { filterByType, typesOf } = require("./public/device-list-merge.js");
+  const rows = mergeDeviceRows([{ id: 1, name: "A", type: "Server" }, { id: 2, name: "B", type: "PC" }], [], [{ id: 9, name: "C", kind: "server" }]);
+  assert.deepEqual(typesOf(rows), ["PC", "Server"]);
+  assert.equal(filterByType(rows, "Server").length, 2);
+  assert.equal(filterByType(rows, "").length, 3);
+});
+test("Gerät nur mit gesperrtem Agenten zählt nicht als „mit Agent“ (Re-Review I4)", () => {
+  const rows = mergeDeviceRows([{ id: 1, name: "PC" }], [{ id: 5, general_device_id: 1, state: "offline", retired: true }]);
+  assert.equal(rows[0].agentId, null);
+  assert.equal(rows[0].agentState, "none");
+  assert.equal(filterRows(rows, "probleme").length, 0);
+});

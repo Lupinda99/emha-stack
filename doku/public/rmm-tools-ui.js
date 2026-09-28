@@ -798,12 +798,14 @@ async function renderRmmPolicies() {
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Richtlinien</h1></div>
-      ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Neue Ebene …</button></div>` : ""}
+      ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Neue Rollen-Ebene …</button></div>` : ""}
     </div>
     <section class="card stack">
       <p class="m-0">Jedes Gerät bekommt seine Einstellungen aus bis zu fünf Ebenen: <strong>Global → Geräterolle → Kunde → Standort → Gerät</strong>.
         Jede Ebene enthält nur, was sie überschreibt; die spezifischste gewinnt. Die Fernwartung stellt man als Stufe ein —
         <strong>Eingeschränkt</strong>, <strong>Standard</strong> (Vorgabe) oder <strong>Voll</strong> — oder individuell je Schalter.</p>
+      <p class="m-0 muted">Hier bearbeitet werden die Vorgabe (Global) und die Geräterollen. Kunden- und Standort-Ebenen
+        stehen beim Kunden (RMM-Einstellungen), Geräte-Ebenen am Gerät (Reiter Richtlinie) — die Liste unten führt dorthin.</p>
     </section>
     <section class="mt-4 card">
       <table class="data-table is-cards">
@@ -813,11 +815,20 @@ async function renderRmmPolicies() {
           <th scope="row" data-label="Ebene">${escapeHtml(label(p))}</th>
           <td data-label="Überschreibt" class="text-sm">${summary(p)}</td>
           <td data-label="Geändert" class="text-xs muted">${escapeHtml(p.updated_by || "–")}<br>${escapeHtml(new Date(p.updated_at).toLocaleString("de-DE"))}</td>
-          ${mayEdit ? `<td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-edit="${p.id}">Bearbeiten …</button></td>` : ""}
+          ${mayEdit ? `<td data-label="Aktionen">${policyEditCellHtml(p)}</td>` : ""}
         </tr>`).join("")}</tbody>
       </table>
     </section>`;
 
+  // D4 (Abschluss-Fixrunde): bearbeitet wird eine Ebene an genau einem Ort — Global und Rollen
+  // hier, Kunde/Standort in Kunde › RMM-Einstellungen, Gerät auf der Geräteseite (Reiter Richtlinie).
+  function policyEditCellHtml(p) {
+    if (p.scope === "global" || p.scope === "role") return `<button type="button" class="btn btn-ghost btn-sm" data-edit="${p.id}">Bearbeiten …</button>`;
+    const cid = p.owner_customer_id;
+    if (!cid) return "";
+    if (p.scope === "device") return `<a class="btn btn-ghost btn-sm" href="#/kunden/${cid}/geraete/${p.general_device_id}?tab=richtlinie">Am Gerät öffnen</a>`;
+    return `<a class="btn btn-ghost btn-sm" href="#/kunden/${cid}/rmm?abschnitt=richtlinie">Beim Kunden öffnen</a>`;
+  }
   const refFor = (p) =>
     p.scope === "role" ? { role: p.role }
     : p.scope === "customer" ? { customerId: p.customer_id }
@@ -834,7 +845,7 @@ async function renderRmmPolicies() {
   }));
 
   view.querySelector("[data-new]")?.addEventListener("click", async () => {
-    const target = await rmmChooseLayerTarget(roles);
+    const target = await rmmChooseRoleTarget(roles);
     if (!target) return;
     const existing = data.items.find((p) => p.scope === target.scope &&
       ((target.scope === "role" && p.role === target.ref.role) ||
@@ -848,64 +859,20 @@ async function renderRmmPolicies() {
   });
 }
 
-// Neue Ebene: Rolle, Kunde oder Standort wählen. Geräte-Ebenen entstehen in der Geräteansicht.
-async function rmmChooseLayerTarget(roles) {
-  let customers = [];
-  try { customers = (await api("/api/customers")).customers || []; } catch { /* dann nur Rollen */ }
+// Neue Rollen-Ebene (D4): Kunden-, Standort- und Geräte-Ebenen entstehen beim Kunden bzw. am Gerät.
+async function rmmChooseRoleTarget(roles) {
   return rmmDialog(`
-    <h2>Neue Richtlinien-Ebene</h2>
+    <h2>Neue Rollen-Ebene</h2>
     <form id="layer-form" class="stack">
-      <div class="field"><label for="layer-scope">Ebene</label>
-        <select id="layer-scope">
-          <option value="role">Geräterolle</option>
-          <option value="customer">Kunde</option>
-          <option value="location">Standort</option>
-        </select>
-        <p class="hint">Eine Ebene für ein einzelnes Gerät legt man in dessen Ansicht an (Reiter Richtlinie).</p></div>
-      <div class="field" id="layer-role-field"><label for="layer-role">Rolle</label>
-        <select id="layer-role">${Object.entries(roles).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select></div>
-      <div class="field" id="layer-customer-field" hidden><label for="layer-customer">Kunde</label>
-        <select id="layer-customer">${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
-      <div class="field" id="layer-location-field" hidden><label for="layer-location">Standort</label>
-        <select id="layer-location"></select></div>
+      <div class="field"><label for="layer-role">Geräterolle</label>
+        <select id="layer-role">${Object.entries(roles).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select>
+        <p class="hint">Eine Ebene für einen Kunden oder Standort legt man beim Kunden an (RMM-Einstellungen), für ein Gerät in dessen Ansicht (Reiter Richtlinie).</p></div>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Weiter</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
       </div>
     </form>`, "layer-form", (form) => {
-    const s = form.querySelector("#layer-scope").value;
-    const custSel = form.querySelector("#layer-customer");
-    const locSel = form.querySelector("#layer-location");
-    if (s === "role") {
-      const r = form.querySelector("#layer-role").value;
-      return { scope: "role", ref: { role: r }, title: `Rolle: ${roles[r]}` };
-    }
-    if (s === "customer") {
-      if (!custSel.value) return undefined;
-      return { scope: "customer", ref: { customerId: Number(custSel.value) }, title: `Kunde: ${custSel.selectedOptions[0].textContent}` };
-    }
-    if (!locSel.value) return undefined;
-    return { scope: "location", ref: { locationId: Number(locSel.value) }, title: `Standort: ${locSel.selectedOptions[0].textContent}` };
-  }, (form) => {
-    const scopeSel = form.querySelector("#layer-scope");
-    const custSel = form.querySelector("#layer-customer");
-    const locSel = form.querySelector("#layer-location");
-    async function loadLocations() {
-      locSel.innerHTML = "";
-      if (!custSel.value) return;
-      try {
-        const res = await api(`/api/customers/${custSel.value}/locations`);
-        locSel.innerHTML = (res.locations || []).map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("");
-      } catch { /* bleibt leer */ }
-    }
-    const sync = () => {
-      const v = scopeSel.value;
-      form.querySelector("#layer-role-field").hidden = v !== "role";
-      form.querySelector("#layer-customer-field").hidden = v === "role";
-      form.querySelector("#layer-location-field").hidden = v !== "location";
-      if (v === "location") loadLocations();
-    };
-    scopeSel.addEventListener("change", sync);
-    custSel.addEventListener("change", () => { if (scopeSel.value === "location") loadLocations(); });
+    const r = form.querySelector("#layer-role").value;
+    return { scope: "role", ref: { role: r }, title: `Rolle: ${roles[r]}` };
   });
 }

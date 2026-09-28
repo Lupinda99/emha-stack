@@ -956,7 +956,7 @@ async function renderAblaufView(query) {
       const it = data.items.find(
         (i) => i.kind === btn.dataset.kind && String(i.id) === btn.dataset.id && (i.fieldKey || "") === btn.dataset.field
       );
-      if (it) openFristUeberschreibungDialog(it, () => dispatchRoute(renderAblaufView(query)));
+      if (it) openFristUeberschreibungDialog(it, () => route());   // Review Welle 2 M1: ganze Seite samt Fristen-Karte
     });
   });
 

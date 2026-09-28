@@ -207,7 +207,7 @@ async function renderRmmIncident(id) {
       <section class="card" data-fold="vorfall-ueberblick">
         <h2>Überblick</h2>
         <dl class="def-list">
-          <dt>Gerät</dt><dd>${inc.general_device_id ? `<a href="#/kunden/${inc.customer_id}/geraet/g${inc.general_device_id}">${escapeHtml(inc.device_name)}</a>` : escapeHtml(inc.device_name)}</dd>
+          <dt>Gerät</dt><dd>${inc.general_device_id ? `<a href="#/kunden/${inc.customer_id}/geraete/${inc.general_device_id}">${escapeHtml(inc.device_name)}</a>` : escapeHtml(inc.device_name)}</dd>
           <dt>Kunde</dt><dd><a href="#/kunden/${inc.customer_id}">${escapeHtml(inc.customer_name)}</a></dd>
           ${inc.summary ? `<dt>Beobachtung</dt><dd>${escapeHtml(inc.summary)}</dd>` : ""}
           <dt>Isolierung</dt><dd>${incIsolationText(inc)}</dd>

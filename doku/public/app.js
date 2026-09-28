@@ -958,15 +958,6 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     if (query.get("tab")) { deviceTab = query.get("tab"); deviceTabFromLink = true; }
     return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderDevicesView(parts[1], parts[3], query)));
   }
-  // Geräteakte (Paket T, 2026-09-24, device-file-ui.js): EIN Gerät, ein Schlüssel (`g<id>`/`r<id>`,
-  // eindeutig über devices UND general_devices). Task 3 (Navigations-Umbau Welle 1): g-Schlüssel
-  // laufen seit nav-map.js/legacyRedirect nie mehr hier an (Umleitung auf die neue Geräteliste,
-  // #/kunden/:id/geraete/:id, VOR dieser Zeile) — die Route bleibt trotzdem stehen, weil r-Schlüssel
-  // (Schrankgeräte ohne general_devices-Zeile: rmm-checks-ui.js, rmm-worklist-ui.js,
-  // rmm-patches-ui.js, rmm-incident-ui.js, network-plan-ui.js verlinken teils dorthin) in Welle 1
-  // noch keinen Ersatz in IT-Doku › Standorte & Schränke haben. Abweichung vom Brief, s. Bericht.
-  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraet")
-    return dispatchRoute(renderDeviceFile(parts[1], parts[3]));
   // `/geraete-alle`, `/netzwerkplan`, `/verbindungen`, `/vlans`, `/schraenke`, `/dokumente` und
   // `/assets` (je ohne weiteres Segment) waren eigene Seiten. legacyRedirect (nav-map.js) leitet
   // jedes alte Lesezeichen an den neuen Ort (IT-Doku-Reiter bzw. RMM-Lagebild „alle Geräte").
@@ -1030,18 +1021,20 @@ function stackModuleUrl(slug, path, centralId) {
   const base = window.stack && window.stack.url ? window.stack.url(slug) : "";
   return base ? `${String(base).replace(/\/+$/, "")}${path}${centralId ? `?customer=${encodeURIComponent(centralId)}` : ""}` : "";
 }
-function customerModuleItems(centralId) {
+// D8 (Abschluss-Fixrunde): im Kundenkopf ohne die tickets-Einträge (die stehen im Reiter Tickets);
+// das Zeilenmenü der Kundenliste behält sie (dort gibt es keinen Reiter).
+function customerModuleItems(centralId, { tickets = true } = {}) {
   if (!centralId) return [];
   return [
     { group: "In anderen Modulen" },
     { label: "Kundenakte (Kundenstamm)", href: stackModuleUrl("customers", `/#/kunden/${encodeURIComponent(centralId)}`) },
-    { label: "Tickets dieses Kunden", href: stackModuleUrl("tickets", "/#/tickets", centralId) },
-    { label: "Neues Ticket", href: stackModuleUrl("tickets", "/#/new", centralId) },
-  ].filter((it) => it.group || it.href);
+    tickets && { label: "Tickets dieses Kunden", href: stackModuleUrl("tickets", "/#/tickets", centralId) },
+    tickets && { label: "Neues Ticket", href: stackModuleUrl("tickets", "/#/new", centralId) },
+  ].filter((it) => it && (it.group || it.href));
 }
 if (window.stackRowMenu) {
   window.stackRowMenu.define("doku-customer", (row) => [
-    { label: "Übersicht (Kennzahlen, Standorte, Agent)", href: `#/kunden/${row.dataset.customerId}` },
+    { label: "Überblick", href: `#/kunden/${row.dataset.customerId}` },
     { label: "Geräte", href: `#/kunden/${row.dataset.customerId}/geraete` },
     ...customerModuleItems(row.dataset.central).filter((it) => !it.group),
   ]);
@@ -1150,10 +1143,10 @@ function kundenHintsHtml(risk) {
 // statt der Agenten-Seite. Ersetzt den früheren Reiter „Kunden · RMM".
 const RMM_BTN_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path><path d="M7 11l2-2 2 3 2-4 2 3h2"></path></svg>';
-function rmmButtonHtml(customerId) {
+// Nur noch auf der Kundenliste (Review Welle 2 M12): je Kunde führen die Reiter ins RMM.
+function rmmButtonHtml() {
   if (!can("rmm.view")) return "";
-  const href = customerId ? `#/kunden/${customerId}/geraete?filter=agent` : "#/rmm";
-  return `<a class="btn btn-secondary" href="${href}" title="${customerId ? "RMM dieses Kunden" : "RMM-Übersicht"}">${RMM_BTN_ICON} RMM</a>`;
+  return `<a class="btn btn-secondary" href="#/rmm" title="RMM-Lagebild">${RMM_BTN_ICON} RMM</a>`;
 }
 
 // Kleines Symbol „im RMM" an Geräten mit Agent; Klick öffnet das Gerät mit seinen Werkzeugen. Der
@@ -1603,7 +1596,8 @@ function withDatenpflege(key, rendering) {
 // zur Karte.
 async function renderFristenPage(query) {
   await renderAblaufView(query);
-  if (!meState.isAdmin) return;
+  // Review Welle 2 M2: nur einfügen, wenn wir noch auf dieser Seite sind.
+  if (!meState.isAdmin || !window.location.hash.startsWith("#/datenpflege/fristen")) return;
   view.insertAdjacentHTML("beforeend", `<div class="mt-4" id="fristen-einstellungen"></div>`);
   const el = document.getElementById("fristen-einstellungen");
   await mountFristenEinstellungenCard(el);
@@ -1877,7 +1871,10 @@ function openImportStartDialog(customerId, customerName, options) {
   document.getElementById("setup-doku-go").addEventListener("click", () => {
     closeDialog();
     pendingCombinedImport = { locationId: opts.locationId || null };
-    window.location.hash = `#/kunden/${customerId}/it-doku?tab=general-devices`;
+    // Der Import läuft in Kunde › Geräte › Pflege (D2); steht man schon dort, neu zeichnen.
+    const target = `#/kunden/${customerId}/geraete?ansicht=pflege`;
+    if (window.location.hash === target) route();
+    else window.location.hash = target;
   });
 }
 
@@ -2043,10 +2040,7 @@ async function renderCustomerDashboard(customerId) {
       <section class="dash-card dash-locations">
         <header class="dash-card-head">
           <h2>Standorte</h2>
-          <div>
-            ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dash-import-btn-2">Daten importieren</button>` : ""}
-            ${meState.canWrite ? `<button type="button" class="btn btn-ghost btn-sm" id="dash-add-location">+ Standort</button>` : ""}
-          </div>
+          <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/it-doku?tab=racks">Standorte &amp; Schränke</a>
         </header>
         ${
           locations.length === 0
@@ -2083,7 +2077,7 @@ async function renderCustomerDashboard(customerId) {
               counts.devices_without_location > 0
                 ? `<li class="loc-item loc-item-unassigned">
                      <div class="loc-main">
-                       <a class="loc-name" href="#/kunden/${customerId}/it-doku?tab=general-devices">Ohne Standort</a>
+                       <a class="loc-name" href="#/kunden/${customerId}/geraete">Ohne Standort</a>
                        <div class="loc-stats"><span>${counts.devices_without_location} Geräte noch keinem Standort zugeordnet</span></div>
                      </div>
                    </li>`
@@ -2181,14 +2175,11 @@ async function renderCustomerDashboard(customerId) {
   mountCompletenessCard(document.getElementById("dash-completeness-mount"), customerId);
   // Bearbeiten/Löschen/Exportieren/kundenweit Importieren kommen seit dem Navigations-Umbau aus
   // dem gemeinsamen Kopf (customer-tabs-ui.js); hier bleibt nur, was standort-spezifisch ist.
-  const redrawDashboard = () => renderCustomerDashboard(customerId);
-  document.getElementById("dash-add-location")?.addEventListener("click", () => openLocationDialog(customerId, null, redrawDashboard));
   // Der Import-Einstieg: einmal je Standort (Kopfzeile der Standorte-Karte) — der Standort wird
   // dann im Import vorausgewählt, damit die importierten Geräte gleich dort landen statt ohne
   // Zuordnung. Der kundenweite Import steht im Kopf (ctabs-import-btn, ohne Standortvorwahl).
   const openImport = (locationId, locationName) =>
     openImportStartDialog(customerId, customer.name, { locationId, locationName });
-  document.getElementById("dash-import-btn-2")?.addEventListener("click", () => openImport(null, ""));
   view.querySelectorAll(".loc-import-btn").forEach((btn) => {
     btn.addEventListener("click", () => openImport(btn.dataset.id, btn.dataset.name));
   });
@@ -2760,7 +2751,7 @@ function renderRackView(rack, devices, connections, templates) {
       if (device.inventory) {
         items.push({
           label: "Inventar öffnen",
-          href: `#/kunden/${rack.customer_id}/it-doku?tab=general-devices&open=${device.inventory.id}`,
+          href: `#/kunden/${rack.customer_id}/geraete/${device.inventory.id}`,
         });
       }
       items.push({ label: "Asset-Label drucken (QR)", onClick: () => printDeviceLabel(device.id) });
@@ -3122,7 +3113,7 @@ function renderDevice(device, connections, rack, showPortLabels) {
             ? `<span class="device-ip" title="${escapeHtml(inventoryTitle(device.inventory))}">${escapeHtml(
                 device.inventory.ip_adresse || "ohne IP"
               )}</span>
-               <a class="device-know-link device-inv-link" href="#/kunden/${rack.customer_id}/it-doku?tab=general-devices&open=${
+               <a class="device-know-link device-inv-link" href="#/kunden/${rack.customer_id}/geraete/${
                 device.inventory.id
               }" title="Inventar öffnen">INV</a>`
             : ""
@@ -3607,37 +3598,19 @@ async function renderTemplates() {
 // statt eigener Seite (`opts.embedded`) — Kopf, Krümel und Werkzeuge-Menü kommen dann vom Rahmen
 // der IT-Dokumentation, nur die Tabelle selbst zeichnet hierher. Die eigene Seite (`#/verbindungen`
 // existiert nicht mehr, legacyRedirect leitet um) bleibt als Funktion für den eingebetteten Fall.
+// Verbindungen: nur noch als Abschnitt in IT-Doku › Netzwerk (Review Welle 2 M12: die eigene Seite
+// mit Kopf hatte keinen Aufrufer mehr).
 async function renderConnections(customerId, opts = {}) {
   const container = opts.container || view;
-  if (!opts.embedded) container.innerHTML = loadingHtml("Lädt Verbindungen...");
   const [{ customer }, { connections }] = await Promise.all([
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/connections`),
   ]);
-  if (!opts.embedded) {
-    setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Verbindungen");
-    setShellCustomer(customer);
-  }
   container.innerHTML = `
-    ${opts.embedded ? "" : `<div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
-    customer.name
-  )}</a></div>
-        <h1>Verbindungen</h1>
-      </div>
-      <div class="cluster no-print">
-        ${rmmButtonHtml(customerId)}
-        ${toolsMenuHtml([
-          { label: "CSV herunterladen", id: "conn-csv-btn" },
-          { label: "Drucken", id: "conn-print-btn" },
-        ])}
-      </div>
-    </div>`}
-    ${opts.embedded ? `<div class="cluster no-print mb-2">
+    <div class="cluster no-print mb-2">
       <button type="button" class="btn btn-ghost btn-sm" id="conn-csv-btn">CSV herunterladen</button>
       <button type="button" class="btn btn-ghost btn-sm" id="conn-print-btn">Drucken</button>
-    </div>` : ""}
+    </div>
     <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach Schrank, Gerät, Notiz...">
     <div class="print-only-head">${escapeHtml(customer.name)} · Kabelliste · Stand ${new Date().toLocaleDateString(
     "de-DE"
@@ -3709,7 +3682,6 @@ async function renderConnections(customerId, opts = {}) {
     downloadConnectionsCsv(customer.name, visibleConnections());
   });
   document.getElementById("conn-print-btn").addEventListener("click", () => window.print());
-  if (!opts.embedded) wireToolsMenu();
 }
 
 // --- Kunden-IT-Dokumentation ---
@@ -3945,7 +3917,8 @@ const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents
 // von Benutzer bzw. Lizenzen (Migration 021) — jetzt eigene Reiter (dieselben Bausteine,
 // window.dokuM365.mountUsers/mountLicenses bzw. renderAssetsSection, nur an einem eigenen Ort).
 function itDokuTabKeys() {
-  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key), "m365", "assets", "documents", "racks"];
+  // D2 (Abschluss-Fixrunde): „general-devices" gehört zu Kunde › Geräte (Ansicht Pflege), nicht mehr hierher.
+  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key).filter((k) => k !== "general-devices"), "m365", "assets", "documents", "racks"];
 }
 
 async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId, initialGeraet) {
@@ -4000,7 +3973,6 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
           [
             { label: "Fristen dieses Kunden", href: `#/datenpflege/fristen?tage=90&kunde=${customerId}` },
             { label: "IP-Plan", id: "itdoku-ipplan-btn" },
-            { label: "Doku-Reifegrad", id: "itdoku-reifegrad-btn" },
             { label: "Checklisten (On-/Offboarding)", id: "itdoku-checklists-btn" },
             { label: "Drucken / Exportieren", id: "itdoku-print-btn" },
             { label: "Papierkorb", id: "itdoku-trash-btn" },
@@ -4195,13 +4167,6 @@ function wireItDokuMoreMenu(customerId, customer, locations) {
     itDokuActiveTab = "documents";
     drawItDoku(customerId, locations);
   });
-  on("itdoku-reifegrad-btn", () => {
-    openDialog(`
-      <div id="itdoku-reifegrad-mount"></div>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="itdoku-reifegrad-close">Schließen</button></div>`);
-    document.getElementById("itdoku-reifegrad-close").addEventListener("click", closeDialog);
-    mountCompletenessCard(document.getElementById("itdoku-reifegrad-mount"), customerId);
-  });
 }
 
 // Whole-customer printable export — everything the IT-Dokumentation page holds (every Standort's
@@ -4389,11 +4354,14 @@ function drawItDoku(customerId, locations) {
     const focusIpPlan = itDokuFocusIpPlan;
     itDokuFocusIpPlan = false;
     if (!itDokuActiveLocationId) {
+      // Re-Review I6: die einmaligen Merker auch hier verbrauchen, sonst öffnen sie später unerwartet.
+      itDokuFocusNetzFold = null;
+      itDokuFocusGeraet = null;
       // Ohne Standort gibt es keine Netzwerkübersicht — die VLANs hängen am Kunden und stehen
       // trotzdem da, sonst wäre der Reiter hier komplett leer.
       const vlanOpenNoStandort = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-vlan", true) : true;
       contentEl.innerHTML = `
-        <p class="muted">Noch kein Standort angelegt — über „Mehr → Standort anlegen" einen anlegen.</p>
+        <p class="muted">Noch kein Standort angelegt — unter „Standorte &amp; Schränke" einen anlegen.</p>
         <div class="netz-folds">${netzFoldHtml("vlan", "VLANs", vlanOpenNoStandort)}</div>`;
       renderVlanSummarySection(document.getElementById("netz-fold-vlan-body"), customerId, { fold: "vlan" });
       wireNetzFoldPersistence(contentEl);
@@ -4458,7 +4426,7 @@ function drawItDoku(customerId, locations) {
     const loadConnIfOpen = () => {
       if (connLoaded || !document.getElementById("netz-fold-conn")?.open) return;
       connLoaded = true;
-      renderConnections(customerId, { embedded: true, container: document.getElementById("netz-fold-conn-body") });
+      renderConnections(customerId, { container: document.getElementById("netz-fold-conn-body") });
     };
     document.getElementById("netz-fold-plan")?.addEventListener("toggle", loadPlanIfOpen);
     document.getElementById("netz-fold-conn")?.addEventListener("toggle", loadConnIfOpen);
@@ -4540,7 +4508,13 @@ async function renderRacksSection(container, customerId) {
   const { racks, locations } = await api(`/api/customers/${customerId}`);
   if (tabToken !== itDokuTabToken()) return;
   const redraw = () => renderRacksSection(container, customerId);
-  setItDokuTabActions({ token: tabToken, primary: { label: "Schrank anlegen", run: () => openNewRackDialog(customerId, locations) } });
+  // D9 (Abschluss-Fixrunde): „Standort anlegen" hat genau diesen einen Ort (Reiter Standorte & Schränke).
+  setItDokuTabActions({
+    token: tabToken,
+    primary: { label: "Schrank anlegen", run: () => openNewRackDialog(customerId, locations) },
+    groupLabel: "Standorte & Schränke",
+    items: [meState.canWrite && { label: "Standort anlegen", id: "itdoku-new-location-btn", run: () => openLocationDialog(customerId, null, redraw) }],
+  });
   const racksByLocation = new Map(locations.map((l) => [l.id, []]));
   const unassigned = [];
   racks.forEach((r) => {
@@ -5290,7 +5264,7 @@ function linkedGeneralDeviceBadge(linkedId, customerId) {
   if (!linkedId) return "—";
   const d = generalDevicesCache.find((gd) => String(gd.id) === String(linkedId));
   if (!d) return `<span class="muted">(gelöscht)</span>`;
-  return `<a href="#/kunden/${customerId}/it-doku?tab=general-devices" class="device-know-link" title="In IT-Dokumentation anzeigen">${escapeHtml(
+  return `<a href="#/kunden/${customerId}/geraete/${d.id}" class="device-know-link" title="Gerät öffnen">${escapeHtml(
     d.name
   )}</a>`;
 }
@@ -5481,7 +5455,8 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     ...(rt.key === "general-devices"
       ? [
           { label: "Netzwerk-Scan / Re-Scan", id: "rt-import-btn" },
-          { label: "Geräte-Import (Windows/Scan/RMM)", id: "rt-combined-import-btn" },
+          // Der kombinierte Geräte-Import (Windows/Scan/RMM) startet über „Daten importieren" im
+          // Kundenkopf (D9, Abschluss-Fixrunde) — hier nicht noch einmal.
           { label: "Doppel-Einträge finden", id: "rt-duplicates-btn" },
           { label: "Gerätetypen aus MAC nachtragen", id: "rt-fill-types-btn" },
         ]
@@ -5588,7 +5563,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     if (rt.key === "general-devices") {
       const a = rmmAgentsByDevice.get(item.id);
       const rmm = a ? ` ${rmmDeviceLinkHtml(customerId, item.id, `Agent ${a.agent_version || ""}`.trim())}` : "";
-      return `<a class="row-link" href="#/kunden/${customerId}/geraet/g${item.id}">${label}</a>${rmm}`;
+      return `<a class="row-link" href="#/kunden/${customerId}/geraete/${item.id}">${label}</a>${rmm}`;
     }
     if (rt.key === "users") return `<button type="button" class="row-link rt-row-open">${label}</button>`;
     return meState.canWrite ? `<button type="button" class="row-link rt-row-edit">${label}</button>` : label;
@@ -7525,7 +7500,7 @@ if (window.stackRowMenu) {
     const id = row.dataset.deviceId;
     return [
       { label: "Werkzeuge (Fernzugriff, Skripte)", href: `#/kunden/${cid}/geraete/${id}?tab=werkzeuge` },
-      { label: "In der Tabelle bearbeiten", href: `#/kunden/${cid}/it-doku?tab=general-devices&open=${id}` },
+      { label: "Bearbeiten", href: `#/kunden/${cid}/geraete?ansicht=pflege&open=${id}` },
     ];
   });
 }
@@ -7617,7 +7592,10 @@ const DEVICE_SEGMENTS = [["", "Alle"], ["agent", "Mit Agent"], ["ohne", "Ohne Ag
 function deviceRowKeyFor(selection) {
   if (selection == null) return null;
   const m = /^agent-(\d+)$/.exec(String(selection));
-  return m ? `a${m[1]}` : `d${selection}`;
+  if (m) return `a${m[1]}`;
+  // F1: "r<id>" = Schrankgerät ohne Doku-Datensatz (Zeilenschlüssel ebenfalls r<id>).
+  if (/^r\d+$/.test(String(selection))) return String(selection);
+  return `d${selection}`;
 }
 
 function deviceSegmentedHtml(customerId, selection, segment, rows) {
@@ -7651,36 +7629,79 @@ function updateDeviceSegmentedCounts(rows) {
   });
 }
 
+// Kunde › Geräte (Abschluss-Fixrunde): EINE Liste je Kunde — Doku-Geräte, Agenten ohne Gerät und
+// Schrankgeräte ohne Doku-Datensatz (F1), mit Typ-Filter und je Zeile Überwachung/offene Tickets
+// (F3, wie früher „Alle Geräte" des Kunden). Darüber die Hinweisleiste: Verknüpfungsvorschläge
+// Schrank ↔ Gerät (F2), wartende Agenten (Freigeben), Neuanmeldungen, eingegangenes Inventar (I1).
+// Die Pflege-Werkzeuge der Doku-Geräte (Anlegen, Bearbeiten, Importieren, Dubletten, Typen aus MAC,
+// Sammel-Standort/Tags/Papierkorb) leben unter ?ansicht=pflege (D2, vorher der verdeckte IT-Doku-
+// Reiter „Geräte").
+const GENERAL_DEVICES_RT = () => RECORD_TYPES.find((r) => r.key === "general-devices");
+
+function deviceViewModeHtml(customerId, mode) {
+  const items = [["", "Übersicht"], ["pflege", "Pflege (Tabelle, Import, Sammelaktionen)"]];
+  return `<div class="segmented" role="group" aria-label="Darstellung">${items.map(([k, label]) =>
+    `<a class="seg-btn${k === mode ? " is-active" : ""}" href="#/kunden/${customerId}/geraete${k ? `?ansicht=${k}` : ""}"${k === mode ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
+}
+
 async function renderDevicesView(customerId, deviceId, query) {
   view.innerHTML = loadingHtml("Lädt Geräte...");
-  const segment = query && DEVICE_SEGMENTS.some(([k]) => k === query.get("filter")) ? query.get("filter") : "";
-  // Seitenweise (Kap. 161): die erste Seite sofort, der Rest auf Knopfdruck. Bei den meisten Kunden
-  // ist die erste Seite bereits alles. Agenten kommen in einem Rutsch dazu (kein Postgres-Deckel
-  // pro Kunde nötig) und dürfen scheitern (kein rmm.view) — dann bleibt die Agent-Spalte einfach leer.
-  const [{ items, total }, agentsRes, { customer }] = await Promise.all([
+  const q0 = query || new URLSearchParams();
+  // D2: Pflege-Ansicht = die generische Datensatzliste der Doku-Geräte (renderRecordListSection),
+  // eingebettet in den Reiter Geräte. ?open=<id> öffnet den Bearbeiten-Dialog, ?neu=1 den Anlegen-Dialog.
+  if (q0.get("ansicht") === "pflege" && deviceId == null) {
+    const { customer } = await api(`/api/customers/${customerId}`);
+    setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
+    setShellCustomer(customer);
+    view.innerHTML = `
+      <div class="toolbar">${deviceViewModeHtml(customerId, "pflege")}</div>
+      <div id="dev-pflege"></div>`;
+    await renderRecordListSection(document.getElementById("dev-pflege"), customerId, GENERAL_DEVICES_RT(), q0.get("open"));
+    if (q0.get("neu") === "1") document.getElementById("rt-add-btn")?.click();
+    return;
+  }
+  const segment = DEVICE_SEGMENTS.some(([k]) => k === q0.get("filter")) ? q0.get("filter") : "";
+  const agentsWanted = can("rmm.view");
+  // Seitenweise (Kap. 161): die erste Seite sofort, der Rest auf Knopfdruck. Agenten, Schrankgeräte
+  // und Hinweise kommen in einem Rutsch dazu und dürfen scheitern — dann fehlt nur dieser Teil.
+  const [{ items, total }, agentsRes, { customer }, fileList, reenrollRes, uploadsRes] = await Promise.all([
     api(`/api/customers/${customerId}/devices-overview?limit=${DEVICE_PAGE_SIZE}`),
-    api(`/api/customers/${customerId}/agents`).catch(() => null),
+    agentsWanted ? api(`/api/customers/${customerId}/agents`).catch(() => null) : Promise.resolve(null),
     api(`/api/customers/${customerId}`),
+    api(`/api/customers/${customerId}/device-file-list`).catch(() => null),
+    agentsWanted ? api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
+    agentsWanted ? api(`/api/customers/${customerId}/inventory-uploads`).catch(() => null) : Promise.resolve(null),
   ]);
+  const sameCustomer = deviceViewState.customerId === customerId;
+  const fileItems = fileList ? fileList.items || [] : [];
   deviceViewState = {
-    customerId, items, total, filter: deviceViewState.customerId === customerId ? deviceViewState.filter || "" : "",
+    customerId, items, total, filter: sameCustomer ? deviceViewState.filter || "" : "",
+    type: sameCustomer ? deviceViewState.type || "" : "",
     agents: agentsRes ? agentsRes.items : [], agentsAvailable: !!agentsRes, segment: agentsRes ? segment : "", customer,
+    racks: fileItems.filter((i) => i.source === "rack").map((i) => ({ id: Number(String(i.key).slice(1)), name: i.name, kind: i.kind, location: i.location })),
+    fileItems,
+    extras: sameCustomer && deviceViewState.extras ? deviceViewState.extras : null,
   };
   setHeaderPath(customer.name, "Geräte");
   setShellCustomer(customer);
 
-  const mergedAll = window.dokuDeviceListMerge.mergeDeviceRows(items.map(toMergeDevice), deviceViewState.agents.map(toMergeAgent));
+  const M = window.dokuDeviceListMerge;
+  const mergedAll = M.mergeDeviceRows(items.map(toMergeDevice), deviceViewState.agents.map(toMergeAgent), deviceViewState.racks);
+  const types = M.typesOf(mergedAll);
 
   view.innerHTML = `
     <div class="toolbar">
+      ${deviceViewModeHtml(customerId, "")}
       ${deviceSegmentedHtml(customerId, deviceId, segment, mergedAll)}
+      ${types.length > 1 ? `<label class="sr-only" for="dev-type">Typ</label><select id="dev-type" aria-label="Typ"><option value="">Alle Typen</option>${types.map((t) => `<option value="${escapeHtml(t)}"${t.toLowerCase() === deviceViewState.type.toLowerCase() ? " selected" : ""}>${escapeHtml(t)}</option>`).join("")}</select>` : ""}
       <span class="spacer"></span>
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete/bericht">Compliance-Bericht</a>
-        ${meState.canWrite ? `<a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku?tab=general-devices">Gerät erfassen</a>` : ""}
+        ${meState.canWrite ? `<a class="btn btn-ghost" href="#/kunden/${customerId}/geraete?ansicht=pflege&amp;neu=1">Gerät erfassen</a>` : ""}
         ${can("rmm.view") ? `<a class="btn btn-primary" href="#/kunden/${customerId}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
       </div>
     </div>
+    <div id="dev-hints" class="stack mb-3">${deviceHintsHtml(customerId, reenrollRes.items || [], uploadsRes ? uploadsRes.items : [])}</div>
 
     <div class="dev-split ${deviceId ? "has-selection" : ""}" id="dev-split">
       <aside class="dev-rail">
@@ -7696,8 +7717,13 @@ async function renderDevicesView(customerId, deviceId, query) {
     </div>
   `;
 
+  const reload = () => route();
+  wireDeviceHints(customerId, reload);
+  document.getElementById("dev-type")?.addEventListener("change", (e) => { deviceViewState.type = e.target.value; renderDeviceRail(deviceId); });
+
   renderDeviceRail(deviceId);
   updateDeviceMoreButton();
+  loadDeviceRowExtras();
 
   const moreBtn = document.getElementById("dev-more");
   moreBtn.addEventListener("click", async () => {
@@ -7734,6 +7760,7 @@ async function renderDevicesView(customerId, deviceId, query) {
   });
 
   const agentMatch = deviceId != null ? /^agent-(\d+)$/.exec(String(deviceId)) : null;
+  const rackMatch = deviceId != null ? /^r(\d+)$/.exec(String(deviceId)) : null;
   if (deviceId == null) {
     document.getElementById("dev-detail").innerHTML = `
       <div class="dev-placeholder">
@@ -7741,9 +7768,113 @@ async function renderDevicesView(customerId, deviceId, query) {
       </div>`;
   } else if (agentMatch) {
     await renderUnlinkedAgentDetail(customerId, agentMatch[1]);
+  } else if (rackMatch) {
+    // F1: Schrankgerät ohne Doku-Datensatz — die bisherige Akte, eingebettet als Geräteseite.
+    await renderRackDeviceDetail(customerId, rackMatch[1]);
   } else {
     await renderDeviceDetail(deviceId);
   }
+}
+
+// --- Hinweisleiste über Kunde › Geräte ---------------------------------------------------------
+function deviceHintsHtml(customerId, reenrollments, uploads) {
+  const parts = [];
+  // F2: Schrankgerät könnte zu einem Doku-Gerät gehören (dieselbe Ähnlichkeitsfunktion wie das
+  // Verknüpfen-Formular der Schrankgeräte-Seite, device-file-ui.js suggestLinkCandidates).
+  const fileItems = deviceViewState.fileItems || [];
+  const rackItems = fileItems.filter((i) => i.source === "rack");
+  const generalItems = fileItems.filter((i) => i.source === "general");
+  const withSuggestion = rackItems.filter((r) => suggestLinkCandidates(r.name, generalItems, 1).length > 0);
+  if (withSuggestion.length) {
+    parts.push(`<div class="callout" role="status"><p><span aria-hidden="true">i</span> ${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"}
+      könnte${withSuggestion.length === 1 ? "" : "n"} zu ${withSuggestion.length === 1 ? "einem Gerät" : "Geräten"} der Liste gehören —
+      <a href="#/kunden/${customerId}/geraete/${escapeHtml(withSuggestion[0].key)}">prüfen und verknüpfen</a>.</p></div>`);
+  }
+  // I1: wartende Agenten freigeben — je Kunde nur hier (approveAgents, dieselbe Funktion wie
+  // Konfiguration › Freigaben und Lebenszyklus kundenübergreifend).
+  const pending = (deviceViewState.agents || []).filter((a) => a.approval_pending_at && a.status !== "revoked" && a.status !== "disabled");
+  if (pending.length) {
+    const mayApprove = can("rmm.agent.quarantine");
+    parts.push(`<section class="dash-card is-accent-edge">
+      <header class="dash-card-head"><h2>${pending.length} ${pending.length === 1 ? "Agent wartet" : "Agenten warten"} auf Freigabe</h2>
+        ${mayApprove && pending.length > 1 ? `<button type="button" class="btn btn-primary btn-sm" data-approve-all>Alle ${pending.length} freigeben …</button>` : ""}</header>
+      <p class="mt-0 mb-3 mx-0 text-sm measure muted">Sie melden schon, bekommen aber keine Befehle, keine Onboarding-Jobs und keine geheimen Parameter. Nur freigeben, was wirklich zu diesem Kunden gehört.</p>
+      <ul class="rel-list">${pending.map((a) => `<li class="gap-3 flex-wrap rel-item">
+        <a href="#/kunden/${customerId}/geraete/${a.general_device_id ? a.general_device_id : `agent-${a.id}`}"><strong>${escapeHtml(a.hostname || `Agent #${a.id}`)}</strong></a>
+        <span class="text-xs muted">${escapeHtml([a.location_name, a.ip_address, a.agent_version].filter(Boolean).join(" · "))}</span>
+        ${mayApprove ? `<button type="button" class="ml-auto btn btn-primary btn-sm" data-approve="${a.id}">Freigeben …</button>` : `<span class="ml-auto text-xs muted">Zum Freigeben fehlt das Recht.</span>`}
+      </li>`).join("")}</ul>
+    </section>`);
+  }
+  if (reenrollments.length) parts.push(reenrollmentsSectionHtml(reenrollments));
+  if (uploads && uploads.length) {
+    parts.push(`<section class="dash-card">
+      <header class="dash-card-head"><h2>${uploads.length} eingegangene${uploads.length === 1 ? "s Inventar wartet" : " Inventare warten"} auf Prüfung</h2></header>
+      <p class="mt-0 mb-3 mx-0 text-sm measure muted">Was ein Agent schickt, wartet hier — übernommen wird nichts von allein.</p>
+      <ul class="rel-list">${uploads.map((u) => uploadRowHtml(customerId, u)).join("")}</ul>
+    </section>`);
+  }
+  return parts.join("");
+}
+
+function wireDeviceHints(customerId, reload) {
+  const root = document.getElementById("dev-hints");
+  if (!root) return;
+  root.querySelectorAll("[data-approve]").forEach((b) => b.addEventListener("click", async () => {
+    if (await approveAgents([Number(b.dataset.approve)])) reload();
+  }));
+  root.querySelector("[data-approve-all]")?.addEventListener("click", async () => {
+    const ids = [...root.querySelectorAll("[data-approve]")].map((b) => Number(b.dataset.approve));
+    if (await approveAgents(ids)) reload();
+  });
+  // Neuanmeldungen (Freigeben/Ablehnen) und Inventar (Prüfen/Verwerfen): wireAgentsView auf die Leiste.
+  wireAgentsView(customerId, reload, root);
+}
+
+// F3: Überwachungszustand und offene Tickets je Zeile — EIN Sammelaufruf je App (wie früher die
+// Geräteliste des Kunden, device-file-ui.js loadDeviceListExtras), danach die Liste neu zeichnen.
+async function loadDeviceRowExtras() {
+  const s = deviceViewState;
+  if (s.extras) return;
+  const rows = s.fileItems || [];
+  if (!rows.length) return;
+  const targets = [...new Set(rows.flatMap((i) => [i.ip, i.name]).filter(Boolean).map((t) => t.toLowerCase()))].slice(0, 200);
+  const keys = rows.map((i) => i.key).slice(0, 200);
+  const [monitorsData, ticketsData] = await Promise.all([
+    targets.length ? api(`/api/customers/${s.customerId}/device-file-monitors?targets=${encodeURIComponent(targets.join(","))}`).catch(() => null) : null,
+    api(`/api/customers/${s.customerId}/device-file-tickets-batch?keys=${encodeURIComponent(keys.join(","))}`).catch(() => null),
+  ]);
+  if (deviceViewState !== s) return;   // inzwischen neu geladen
+  const monitorByTarget = new Map();
+  if (monitorsData && monitorsData.available !== false) {
+    for (const m of monitorsData.items || []) monitorByTarget.set(String(m.target || "").toLowerCase(), m);
+  }
+  const ticketsByKey = new Map();
+  if (ticketsData && ticketsData.available !== false) {
+    for (const t of ticketsData.items || []) ticketsByKey.set(t.device, t.open);
+  }
+  const byKey = new Map();
+  for (const i of rows) {
+    const m = (i.ip && monitorByTarget.get(i.ip.toLowerCase())) || (i.name && monitorByTarget.get(i.name.toLowerCase())) || null;
+    byKey.set(i.key, { monitor: m ? m.state : null, tickets: ticketsByKey.has(i.key) ? ticketsByKey.get(i.key) : 0 });
+  }
+  s.extras = byKey;
+  renderDeviceRail(s.selectedId);
+}
+
+function deviceRowExtrasHtml(row) {
+  const ex = deviceViewState.extras;
+  if (!ex) return "";
+  const key = row.deviceId != null ? `g${row.deviceId}` : row.rackDeviceId != null ? `r${row.rackDeviceId}` : null;
+  const e = key ? ex.get(key) : null;
+  if (!e) return "";
+  const out = [];
+  if (e.monitor) {
+    const ok = e.monitor === "up";
+    out.push(`<span class="dev-item-type ${ok ? "status-ok" : "status-fail"}" title="Überwachung"><span aria-hidden="true">${ok ? "✓" : "✕"}</span> Überwachung ${ok ? "ok" : escapeHtml(e.monitor)}</span>`);
+  }
+  if (e.tickets) out.push(`<span class="dev-item-type" title="Offene Tickets">${e.tickets} ${e.tickets === 1 ? "Ticket" : "Tickets"} offen</span>`);
+  return out.join("");
 }
 
 function updateDeviceMoreButton() {
@@ -7757,6 +7888,8 @@ function updateDeviceMoreButton() {
 function renderDeviceRail(selectedId) {
   const list = document.getElementById("dev-list");
   if (!list) return;
+  deviceViewState.selectedId = selectedId;
+  const M = window.dokuDeviceListMerge;
   // Serverseitig gefiltert: nicht noch einmal im Browser filtern, sonst fehlen Treffer über
   // Standortnamen, die der Server kennt und die Liste nicht anzeigt.
   const q = deviceViewState.serverFiltered ? "" : deviceViewState.filter.trim().toLowerCase();
@@ -7774,16 +7907,17 @@ function renderDeviceRail(selectedId) {
   const agents = (deviceViewState.agents || []).filter((a) =>
     a.general_device_id ? deviceIds.has(a.general_device_id) : !q || (a.hostname || "").toLowerCase().includes(q)
   );
-  const allRows = window.dokuDeviceListMerge.mergeDeviceRows(devices.map(toMergeDevice), agents.map(toMergeAgent));
+  const racks = (deviceViewState.racks || []).filter((r) => !q || String(r.name || "").toLowerCase().includes(q) || String(r.kind || "").toLowerCase().includes(q));
+  const allRows = M.filterByType(M.mergeDeviceRows(devices.map(toMergeDevice), agents.map(toMergeAgent), racks), deviceViewState.type);
   // I5: aus denselben (such-gefilterten) Zeilen wie die Liste selbst, bei jedem Neuzeichnen.
   updateDeviceSegmentedCounts(allRows);
-  const rows = window.dokuDeviceListMerge.filterRows(allRows, deviceViewState.segment);
+  const rows = M.filterRows(allRows, deviceViewState.segment);
 
   document.getElementById("dev-count").textContent = `${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"}`;
 
   if (rows.length === 0) {
     // Review Focus 2: Leerzustand statt einer nackten Zeile.
-    list.innerHTML = `<li class="empty-state"><p>${deviceViewState.items.length || (deviceViewState.agents || []).length ? "Kein Gerät passt zu Suche oder Filter." : "Für diesen Kunden ist noch kein Gerät erfasst."}</p></li>`;
+    list.innerHTML = `<li class="empty-state"><p>${deviceViewState.items.length || (deviceViewState.agents || []).length || (deviceViewState.racks || []).length ? "Kein Gerät passt zu Suche oder Filter." : "Für diesen Kunden ist noch kein Gerät erfasst."}</p></li>`;
     return;
   }
 
@@ -7796,22 +7930,27 @@ function renderDeviceRail(selectedId) {
     groups.get(key).push(r);
   }
 
+  const cid = deviceViewState.customerId;
   list.innerHTML = [...groups.entries()]
     .map(([location, groupRows]) => {
       const items = groupRows
         .map((r) => {
           const selected = r.key === selKey;
-          const href = r.deviceId != null
-            ? `#/kunden/${deviceViewState.customerId}/geraete/${r.deviceId}`
-            : `#/kunden/${deviceViewState.customerId}/geraete/agent-${r.agentId}`;
-          const st = r.deviceId != null ? deviceStatus(deviceViewState.items.find((d) => d.id === r.deviceId) || {}) : { dot: "is-never", label: "kein Doku-Gerät" };
+          const href = r.deviceId != null ? `#/kunden/${cid}/geraete/${r.deviceId}`
+            : r.rackDeviceId != null ? `#/kunden/${cid}/geraete/r${r.rackDeviceId}`
+            : `#/kunden/${cid}/geraete/agent-${r.agentId}`;
+          const st = r.deviceId != null ? deviceStatus(deviceViewState.items.find((d) => d.id === r.deviceId) || {})
+            : r.rackDeviceId != null ? { dot: "is-never", label: "Schrankgerät ohne Doku-Datensatz" }
+            : { dot: "is-never", label: "kein Doku-Gerät" };
           const ag = DEVICE_ROW_AGENT_STATE[r.agentState];
+          const suffix = r.deviceId != null ? "" : r.rackDeviceId != null ? " — nur Schrank" : " — nur Agent";
           return `<li><a class="dev-item" data-device-id="${r.deviceId != null ? r.deviceId : ""}" ${r.deviceId != null ? 'data-row-menu="doku-rmm-device"' : ""}
-                       href="${href}" aria-current="${selected}" title="${escapeHtml(r.deviceId != null ? st.label : "Agent ohne verknüpftes Doku-Gerät")}">
+                       href="${href}" aria-current="${selected}" title="${escapeHtml(st.label)}">
             <span class="dot ${st.dot}" aria-hidden="true"></span>
-            <span class="dev-item-name">${escapeHtml(r.name)}${r.deviceId == null ? ` <span class="muted">— nur Agent</span>` : ""}</span>
+            <span class="dev-item-name">${escapeHtml(r.name)}${suffix ? ` <span class="muted">${suffix}</span>` : ""}</span>
             ${ag ? `<span class="dev-item-rmm"><span class="dot ${ag.dot}" aria-hidden="true"></span> ${escapeHtml(ag.word)}</span>` : ""}
             ${r.type ? `<span class="dev-item-type">${escapeHtml(r.type)}</span>` : ""}
+            ${deviceRowExtrasHtml(r)}
           </a></li>`;
         })
         .join("");
@@ -7819,24 +7958,38 @@ function renderDeviceRail(selectedId) {
     })
     .join("");
 
-  // Ein Direktlink auf ein Gerät soll die Liste dorthin mitnehmen — sonst steht links der
-  // Anfang des Alphabets, während rechts ein Gerät aus der Mitte steht, und man sucht sich
-  // die Auswahl von Hand zusammen. "nearest" statt "center", damit die Liste nicht springt,
-  // wenn der Eintrag ohnehin schon sichtbar ist.
-  // scrollIntoView war hier falsch: es scrollt auch alle übergeordneten Container mit, und damit
-  // rutschte die Seitenüberschrift aus dem Bild — man landete auf einem Gerät, dessen Name man
-  // nicht mehr sah. Stattdessen gezielt nur den Scrollbereich der Liste setzen.
+  // Ein Direktlink auf ein Gerät soll die Liste dorthin mitnehmen — nur den Scrollbereich der
+  // Liste setzen (scrollIntoView verschöbe auch die Seite und damit die Überschrift).
   const current = list.querySelector('.dev-item[aria-current="true"]');
   if (current) {
     const top = current.offsetTop - list.clientHeight / 2 + current.offsetHeight / 2;
     list.scrollTop = Math.max(0, top);
   }
-
 }
 
-// Detail einer Zeile ohne Doku-Gerät ("nur Agent"): dieselbe Karte wie im früheren Agenten-Reiter
-// (unlinkedAgentRowHtml, agentActionsHtml-Nachbarschaft) — Verknüpfen mit einem vorhandenen Gerät
-// oder als neues Gerät anlegen (linkAgentToDevice, /api/agents/:id/create-device, beide vorhanden).
+// Block „Agent" auf der Geräteseite (I1/D3): alle Agenten dieses Geräts bzw. der eine Agent einer
+// „nur Agent"-Zeile, mit denselben Knöpfen wie früher die Agentenliste (agentActionsHtml:
+// Inventar/Messwerte jetzt, Dienst neu starten, Neustart, Quarantäne, Sperren, Deinstallieren,
+// Befehle). Freigeben steht in der Hinweisleiste darüber.
+function deviceAgentBlockHtml(customerId, agents) {
+  if (!agents.length) return "";
+  return `<section class="dash-card mb-3" data-agent-block>
+    <header class="dash-card-head"><h2>Agent</h2></header>
+    <div class="table-wrap"><table class="data-table">
+      <caption class="sr-only">Agent dieses Geräts</caption>
+      <thead><tr><th>Rechner</th><th>Gerät</th><th>Standort</th><th>Version</th><th>Zustand</th><th><span class="sr-only">Aktionen</span></th></tr></thead>
+      <tbody>${agents.map((a) => agentRowHtml(customerId, a)).join("")}</tbody>
+    </table></div>
+  </section>`;
+}
+function mountDeviceAgentBlock(el, customerId, agents) {
+  if (!el) return;
+  el.innerHTML = deviceAgentBlockHtml(customerId, agents);
+  if (agents.length) wireAgentsView(customerId, () => route(), el);
+}
+
+// Detail einer Zeile ohne Doku-Gerät ("nur Agent"): Verknüpfen mit einem vorhandenen Gerät oder als
+// neues Gerät anlegen (linkAgentToDevice, /api/agents/:id/create-device), darunter der Block „Agent".
 async function renderUnlinkedAgentDetail(customerId, agentId) {
   const target = document.getElementById("dev-detail");
   if (!target) return;
@@ -7848,8 +8001,10 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
   }
   target.innerHTML = `
     <div class="dev-head"><h1 class="dev-title">${escapeHtml(agent.hostname)}</h1><p class="muted">Meldet sich, ist aber keinem Doku-Gerät zugeordnet.</p></div>
-    <ul class="rel-list">${unlinkedAgentRowHtml(agent, deviceViewState.items || [])}</ul>
+    <ul class="rel-list mb-3">${unlinkedAgentRowHtml(agent, deviceViewState.items || [])}</ul>
+    <div id="dev-agent-block"></div>
   `;
+  mountDeviceAgentBlock(document.getElementById("dev-agent-block"), customerId, [agent]);
   target.querySelectorAll(".agent-link-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.dataset.agentId;
@@ -7881,6 +8036,26 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
   });
 }
 
+// F1: Schrankgerät ohne Doku-Datensatz im Detailbereich (device-file-ui.js renderRackDeviceFile,
+// eingebettet). Ein verknüpftes Schrankgerät leitet auf sein Doku-Gerät um.
+async function renderRackDeviceDetail(customerId, rackDeviceId) {
+  const target = document.getElementById("dev-detail");
+  if (!target) return;
+  target.innerHTML = loadingHtml("Lädt Schrankgerät...");
+  let detail;
+  try {
+    detail = await api(`/api/devices/${rackDeviceId}/detail`);
+  } catch {
+    target.innerHTML = `<div class="empty-state"><h2>Gerät nicht gefunden</h2><p>Dieses Schrankgerät gibt es nicht (mehr).</p></div>`;
+    return;
+  }
+  if (detail.linkedGeneralDevice && detail.linkedGeneralDevice.id) {
+    window.location.replace(`#/kunden/${customerId}/geraete/${detail.linkedGeneralDevice.id}`);
+    return;
+  }
+  await renderRackDeviceFile(customerId, deviceViewState.customer, `r${rackDeviceId}`, detail, { container: target });
+}
+
 // --- Detailansicht eines Geräts --------------------------------------------------------------
 //
 // Aufbau nach dem Muster der großen RMM-Werkzeuge, weil es sich bewährt hat: Reiter oben,
@@ -7901,7 +8076,18 @@ async function renderDeviceDetail(deviceId, keepTab) {
   if (!keepTab && !deviceTabFromLink) deviceTab = "ueberblick";
   deviceTabFromLink = false;
 
-  const data = await api(`/api/general-devices/${deviceId}/detail`);
+  let data;
+  try {
+    data = await api(`/api/general-devices/${deviceId}/detail`);
+  } catch (err) {
+    // Alter Link auf ein zusammengeführtes Gerät (device_key_aliases, Migration 034): zum
+    // behaltenen Gerät weiter (vorher in der Geräteakte, device-file-ui.js renderDeviceFile).
+    const cid = deviceViewState.customerId;
+    const resolved = cid ? await api(`/api/customers/${cid}/device-file/g${encodeURIComponent(deviceId)}/resolve`).catch(() => null) : null;
+    const m = resolved && /^g(\d+)$/.exec(String(resolved.key || ""));
+    if (m && m[1] !== String(deviceId)) { window.location.replace(`#/kunden/${cid}/geraete/${m[1]}`); return; }
+    throw err;
+  }
   const { device } = data;
   const st = deviceStatus(device);
   const customerId = deviceViewState.customerId || device.customer_id;
@@ -7948,7 +8134,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
         ${can("rmm.power.wake") && (device.mac_adresse || data.agent) ? `<button type="button" class="btn btn-ghost btn-sm" id="dev-wake-btn">Aufwecken</button>` : ""}
         ${ticketHref ? `<a class="btn btn-secondary btn-sm" href="${ticketHref}">Ticket anlegen</a>` : ""}
         ${moreMenuHtml([
-          { label: "In der Tabelle bearbeiten", href: `#/kunden/${customerId}/it-doku?tab=general-devices` },
+          meState.canWrite ? { label: "Bearbeiten (Stammdaten, Standort)", href: `#/kunden/${customerId}/geraete?ansicht=pflege&open=${device.id}` } : null,
           { label: "Etikett drucken", href: centralId ? moduleUrlDF("labels", "", { doku: centralId, devices: deviceKey }) : null },
           ip ? { label: `In ${window.stack.appName("lookup")} prüfen`, href: moduleUrlDF("lookup", "", {}) } : null,
           ip ? { label: `In ${window.stack.appName("status")} überwachen`, action: "monitor" } : null,
@@ -7957,6 +8143,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
       </div>
     </div>
 
+    <div id="dev-agent-block"></div>
     <div id="device-file-incident" class="mb-3 stack"></div>
     <div id="device-file-maint" class="mb-3 stack"></div>
 
@@ -7982,6 +8169,9 @@ async function renderDeviceDetail(deviceId, keepTab) {
 
   // Nur im jeweiligen Reiter vorhanden; ohne Behälter steigen beide von selbst aus.
   mountDeviceTools(document.getElementById("rmm-tools"), data);
+  // I1/D3: Agent-Aktionen am Gerät (seine Agenten aus der schon geladenen Agentenliste des Kunden).
+  mountDeviceAgentBlock(document.getElementById("dev-agent-block"), customerId,
+    (deviceViewState.agents || []).filter((a) => a.general_device_id === device.id && a.status !== "revoked"));
   // Wake-on-LAN über einen Agenten am Standort (rmm-software-ui.js)
   wireDeviceWake(document.getElementById("dev-wake-btn"), device, data.agent);
   mountDeviceSnmp(document.getElementById("dev-snmp"), device);
@@ -8438,7 +8628,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
         Eine Installationsdatei je Standort: auf den Rechner legen und doppelklicken, fertig. Der
         Zugang steckt im Dateinamen — die Datei deshalb nicht umbenennen. Für die Verteilung per
         Gruppenrichtlinie oder Freigabe gibt es das Paket (ZIP) mit Skript. Neue Rechner erscheinen
-        danach unten unter Agenten und warten dort auf Freigabe.
+        danach im Reiter Geräte und warten dort auf Freigabe.
       </p>
 
       ${
@@ -8588,6 +8778,20 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
   });
 }
 
+// D5 (Abschluss-Fixrunde): Notaus je Kunde/Standort/Gerät schaltet man beim Kunden (Kunde ›
+// RMM-Einstellungen › Notaus des Kunden). Hier nur global; die aktiven Ausnahmen stehen lesend mit
+// Link zum Kunden da.
+function killSwitchOverridesHtml(overrides) {
+  const scopeLabel = { customer: "Kunde", location: "Standort", device: "Gerät" };
+  const active = overrides.filter((o) => !o.enabled);
+  if (!active.length) return `<p class="text-sm muted">Bei keinem Kunden, Standort oder Gerät ausgelöst. Auslösen je Kunde: Kunde › RMM-Einstellungen › Notaus des Kunden.</p>`;
+  return `<ul class="rel-list">${active.map((o) => `<li class="gap-3 rel-item">
+    <span class="status-fail"><span aria-hidden="true">✕</span> aus</span>
+    <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong></span>
+    ${o.owner_customer_id ? `<a class="ml-auto btn btn-ghost btn-sm" href="#/kunden/${o.owner_customer_id}/rmm?abschnitt=notaus">Beim Kunden öffnen</a>` : ""}
+  </li>`).join("")}</ul>`;
+}
+
 // Feature Flags (Kap. 154): eine Tabelle je Flag — globaler Schalter plus Ausnahmen je Kunde,
 // Standort oder Gerät. Die spezifischste Ebene gewinnt.
 async function renderFeatureFlags() {
@@ -8643,12 +8847,12 @@ async function renderFeatureFlags() {
             : ""
         }
         <p class="mt-0 mb-3 mx-0 text-sm muted">${escapeHtml(def.description)}</p>
-        ${overrides.length ? `<ul class="rel-list">${overrides.map((o) => `<li class="gap-3 rel-item">
+        ${def.killSwitch ? killSwitchOverridesHtml(overrides) : overrides.length ? `<ul class="rel-list">${overrides.map((o) => `<li class="gap-3 rel-item">
             <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong> <span class="muted">(#${o.scope_id})</span>: ${o.enabled ? "an" : "aus"}</span>
             <span class="text-xs muted">${escapeHtml(o.updated_by || "")}</span>
             ${editable && !(def.killSwitch && !o.enabled && !can("rmm.notaus.loesen")) ? `<button type="button" class="ml-auto btn btn-ghost btn-sm flag-del-btn" data-id="${o.id}">Entfernen</button>` : ""}
           </li>`).join("")}</ul>` : `<p class="text-sm muted">Keine Ausnahmen.</p>`}
-        ${editable ? `<form class="mt-3 flex-wrap gap-2 flag-add-form cluster" data-flag="${key}">
+        ${editable && !def.killSwitch ? `<form class="mt-3 flex-wrap gap-2 flag-add-form cluster" data-flag="${key}">
           <select name="scope" aria-label="Ebene">
             <option value="customer">Kunde</option><option value="location">Standort (ID)</option><option value="device">Gerät (ID)</option>
           </select>
@@ -8933,19 +9137,20 @@ function unlinkedTileHtml(count, customers) {
 // Glocken-Links #/rmm?bedenkzeit=<id> landen weiter hier: mountHoldsOverview hebt den Antrag hervor.
 const RMM_LAGE_VIEWS = [["kunden", "Nach Kunden"], ["geraete", "Alle Geräte"]];
 function rmmLageViewsHtml(ansicht) {
-  return `<div class="segmented mb-3" role="group" aria-label="Ansicht">${RMM_LAGE_VIEWS.map(([k, label]) =>
+  return `<div class="segmented mb-3" role="group" aria-label="Ansicht" data-lage-views>${RMM_LAGE_VIEWS.map(([k, label]) =>
     `<a class="seg-btn${k === ansicht ? " is-active" : ""}" href="#/rmm${k === "kunden" ? "" : `?ansicht=${k}`}"${k === ansicht ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
 }
 
 async function renderRmmOverview(query) {
   const q = query || new URLSearchParams();
   const ansicht = q.get("ansicht") === "geraete" ? "geraete" : "kunden";
-  // „Alle Geräte · Inventar" (vorher #/geraete-alle): die volle Liste mit eigenen Filtern und
-  // Sammelaktionen (device-file-ui.js) — ohne Kennzahlen darüber, nur mit den Umschaltern.
-  if (ansicht === "geraete" && q.get("liste") === "inventar") {
+  // „Alle Geräte" (D1, Abschluss-Fixrunde): EINE Liste — Inventar mit Sammelaktionen, Spalte und
+  // Filter „Zustand" aus dem Lagebild (device-file-ui.js renderAllDevicesList; vorher zwei
+  // Darstellungen). Ohne Kennzahlen darüber, nur mit dem Umschalter.
+  if (ansicht === "geraete") {
     await renderAllDevicesList(q);
     const anchor = view.querySelector(":scope > .rmm-tabs") || view.querySelector(":scope > .view-header");
-    if (anchor) anchor.insertAdjacentHTML("afterend", rmmLageViewsHtml("geraete") + rmmGeraeteModeHtml("inventar"));
+    if (anchor && !view.querySelector("[data-lage-views]")) anchor.insertAdjacentHTML("afterend", rmmLageViewsHtml("geraete"));
     return;
   }
   view.innerHTML = loadingHtml("Lädt RMM-Lagebild...");
@@ -8973,20 +9178,17 @@ async function renderRmmOverview(query) {
       ${kpiTileHtml({ label: "Alarme", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", tone: worst === "critical" || worst === "error" ? "danger" : worst ? "warn" : "" })}
       ${kpiTileHtml({ label: "Warten auf Freigabe", value: a.pending_approval || 0, href: "#/rmm/agenten", sub: a.quarantined ? `${a.quarantined} in Quarantäne` : "neue Agenten", tone: a.pending_approval ? "warn" : "" })}
       ${kpiTileHtml({ label: "Updates ausstehend", value: updatesPending, href: can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm?ansicht=kunden", sub: "Gerät × Update" })}
-      ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: geraeteHref({ liste: "inventar", neustart: "1" }), sub: "laut Heartbeat" })}
+      ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: geraeteHref({ neustart: "1" }), sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
-      ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm/konfiguration", sub: `${o.groups.length} Gruppen` })}
+      ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm/konfiguration", sub: "global und kundeneigen" })}
+      ${kpiTileHtml({ label: "Gerätegruppen", value: o.groups.length, href: can("rmm.checks.edit") ? "#/rmm/gruppen" : "#/rmm/konfiguration", sub: "dynamisch, je Regel" })}
     </div>
     <div class="mt-4">${rmmLageViewsHtml(ansicht)}</div>
-    <div id="rmm-lage-body">${ansicht === "kunden" ? rmmLageCustomersHtml(o) : loadingHtml("Lädt Geräte...")}</div>`;
+    <div id="rmm-lage-body">${rmmLageCustomersHtml(o)}</div>`;
   // Bedenkzeit (rmm-hold-ui.js): wartende riskante Aktionen, nur sichtbar, wenn es welche gibt.
   mountHoldsOverview(document.getElementById("rmm-holds"));
-  if (ansicht === "kunden") {
-    // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit das Lagebild nicht darauf wartet.
-    mountComplianceOverview(document.getElementById("rmm-compliance"));
-  } else {
-    await renderRmmFleet(q, document.getElementById("rmm-lage-body"));
-  }
+  // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit das Lagebild nicht darauf wartet.
+  mountComplianceOverview(document.getElementById("rmm-compliance"));
 }
 
 // „Nach Kunden": je Kunde eine Zeile; die Zeile führt in Kunde › Geräte › Probleme, die Zahlen
@@ -8998,24 +9200,19 @@ function rmmLageCustomersHtml(o) {
       <header class="dash-card-head"><h2>Kunden</h2><span class="muted">${o.customers.length}</span></header>
       ${o.customers.length ? `<div class="table-wrap"><table class="data-table">
         <caption class="sr-only">Kunden mit Agent</caption>
-        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Warnungen</th><th class="num">Kritisch</th><th class="num">Updates ausstehend</th><th class="num">Ohne Gerät</th></tr></thead>
+        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Hinweise</th><th class="num">Warnungen</th><th class="num">Fehler/Kritisch</th><th class="num">Updates ausstehend</th><th class="num">Ohne Gerät</th></tr></thead>
         <tbody>${o.customers.map((c) => `<tr data-row-menu="">
           <td data-label="Kunde"><a class="row-link" href="#/kunden/${c.id}/geraete?filter=probleme">${escapeHtml(c.name)}</a></td>
           <td data-label="Agenten" class="num">${c.agents}</td>
           <td data-label="Offline" class="num">${num(c.offline, `#/kunden/${c.id}/geraete?filter=probleme`, "warn")}</td>
+          <td data-label="Hinweise" class="num">${num(c.hints, `#/kunden/${c.id}/alarme`, "")}</td>
           <td data-label="Warnungen" class="num">${num(c.warnings, `#/kunden/${c.id}/alarme`, "warn")}</td>
-          <td data-label="Kritisch" class="num">${num(c.critical, `#/kunden/${c.id}/alarme`, "fail")}</td>
+          <td data-label="Fehler/Kritisch" class="num">${num(c.critical, `#/kunden/${c.id}/alarme`, "fail")}</td>
           <td data-label="Updates ausstehend" class="num">${num(c.updates_pending, `#/kunden/${c.id}/rmm?abschnitt=updates`, "")}</td>
           <td data-label="Ohne Gerät" class="num">${num(c.unlinked, `#/kunden/${c.id}/geraete?filter=agent`, "warn")}</td>
         </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><p>Noch kein Kunde mit Agent.</p></div>`}
     </section>
     <div class="rmm-grid">
-      <section class="dash-card">
-        <header class="dash-card-head"><h2>Gerätegruppen</h2></header>
-        ${o.groups.length ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Gerätegruppen</caption><thead><tr><th>Gruppe</th><th class="num">Geräte</th></tr></thead>
-          <tbody>${o.groups.map((g) => `<tr><td><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a></td><td class="num">${g.count}</td></tr>`).join("")}</tbody></table></div>`
-          : `<div class="empty-state"><p>Noch keine Gruppe.${can("rmm.checks.edit") ? ` <a href="#/rmm/gruppen">Anlegen</a>` : ""}</p></div>`}
-      </section>
       <div id="rmm-compliance"></div>
     </div>`;
 }
@@ -9151,31 +9348,6 @@ async function renderAgentVersions() {
       stackDialog.error(err.message || "Konnte nicht gespeichert werden.");
     }
   });
-}
-
-async function renderCustomerAlerts(customerId) {
-  view.innerHTML = loadingHtml("Lädt Alarme...");
-  const [{ customer }, live, done] = await Promise.all([
-    api(`/api/customers/${customerId}`), api(`/api/customers/${customerId}/alerts`), api(`/api/customers/${customerId}/alerts?status=resolved&limit=20`),
-  ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Alarme");
-  setShellCustomer(customer);
-  view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div><h1>Alarme</h1></div>
-      <div class="cluster">${rmmButtonHtml(customerId)}</div>
-    </div>
-    <section class="dash-card"><header class="dash-card-head"><h2>Offen</h2></header>
-      ${live.items.length ? `<ul class="alert-list">${live.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="m-0 muted">Nichts offen.</p>`}</section>
-    <section class="mt-4 dash-card"><header class="dash-card-head"><h2>Zuletzt aufgelöst</h2></header>
-      ${done.items.length ? `<ul class="alert-list">${done.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="m-0 muted">Noch nichts.</p>`}</section>`;
-  // Fix-Runde 1 (I3): über renderCustomerAlertsTab neu zeichnen, nicht direkt — sonst verliert der
-  // Offen/Vorfälle-Umschalter (customer-tabs-ui.js) sich selbst nach jeder Alarmaktion.
-  wireAlertActions(view, () =>
-    window.renderCustomerAlertsTab
-      ? window.renderCustomerAlertsTab(customerId, new URLSearchParams())
-      : renderCustomerAlerts(customerId)
-  );
 }
 
 // Befund 4: eine Wiederanmeldung auf eine Identität, die gerade noch produktiv ist, tauscht das
@@ -9327,10 +9499,12 @@ function agentActionsHtml(agent) {
     if (agent.service_mode && can("rmm.command.service")) b.push(cmd("RESTART_SERVICE", "Dienst neu starten…"));
     if (agent.service_mode && can("rmm.command.reboot")) b.push(cmd("REBOOT", "Neustart…", 'data-danger="1"'));
   }
-  if (can("rmm.agent.quarantine")) {
+  // Wartende Agenten gibt die Hinweisleiste über Kunde › Geräte frei (approveAgents) — hier kein
+  // zweiter Freigeben-Knopf.
+  if (can("rmm.agent.quarantine") && !agent.approval_pending_at) {
     b.push(`<button type="button" class="btn btn-ghost btn-sm agent-quarantine-btn" data-agent-id="${agent.id}"
-              data-on="${agent.status === "quarantined" ? "0" : "1"}" data-pending="${agent.approval_pending_at ? "1" : "0"}" data-name="${escapeHtml(agent.hostname)}">
-              ${agent.approval_pending_at ? "Freigeben" : agent.status === "quarantined" ? "Quarantäne aufheben" : "Quarantäne"}</button>`);
+              data-on="${agent.status === "quarantined" ? "0" : "1"}" data-name="${escapeHtml(agent.hostname)}">
+              ${agent.status === "quarantined" ? "Quarantäne aufheben" : "Quarantäne"}</button>`);
   }
   if (can("rmm.agent.revoke")) {
     b.push(`<button type="button" class="btn btn-ghost btn-sm agent-revoke-btn" data-agent-id="${agent.id}"
@@ -9414,10 +9588,11 @@ function uploadRowHtml(customerId, upload) {
   </li>`;
 }
 
-// Aktionen der Karte „Agenten" in Kunde › RMM-Einstellungen (rmm-admin-ui.js, Welle 2; vorher die
-// Seite …/agenten): Neuanmeldungen, Befehle, Quarantäne/Freigabe, Sperren, Deinstallieren,
-// Befehlsverlauf, eingegangenes Inventar. Zuordnen eines Agenten ohne Gerät: Geräte › „nur Agent".
-function wireAgentsView(customerId, reload) {
+// Agent-Aktionen (Abschluss-Fixrunde): Befehle, Quarantäne, Sperren, Deinstallieren, Befehlsverlauf
+// am Gerät (Geräteseite bzw. „nur Agent"-Detail, Block „Agent"); Neuanmeldungen und eingegangenes
+// Inventar in der Hinweisleiste über Kunde › Geräte. `root` = der Block, der gerade gezeichnet wurde
+// (nie doppelt verdrahten).
+function wireAgentsView(customerId, reload, root = view) {
   const decideReenroll = (btn, decision, question) => {
     btn.addEventListener("click", async () => {
       if (!await stackDialog.confirm(question(btn.dataset.name))) return;
@@ -9434,16 +9609,16 @@ function wireAgentsView(customerId, reload) {
       }
     });
   };
-  view.querySelectorAll(".reenroll-approve-btn").forEach((btn) =>
+  root.querySelectorAll(".reenroll-approve-btn").forEach((btn) =>
     decideReenroll(btn, "approve", (n) =>
       `Neuanmeldung von „${n}“ freigeben?\n\nDer bisherige Zugang dieses Agenten wird damit ungültig; der neu angemeldete Rechner übernimmt ihn.`)
   );
-  view.querySelectorAll(".reenroll-reject-btn").forEach((btn) =>
+  root.querySelectorAll(".reenroll-reject-btn").forEach((btn) =>
     decideReenroll(btn, "reject", (n) =>
       `Neuanmeldung von „${n}“ ablehnen?\n\nDer bisherige Agent behält seinen Zugang. Der anfragende Rechner bekommt keinen.`)
   );
 
-  view.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
+  root.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!await stackDialog.confirm(`Agent „${btn.dataset.name}" sperren?\n\nDas Credential wird sofort ungültig (beim Kunden mit Bedenkzeit erst nach deren Ablauf). Das Gerät meldet sich dann nicht mehr, bis es neu registriert wird.`)) return;
       try {
@@ -9457,7 +9632,7 @@ function wireAgentsView(customerId, reload) {
 
   // Befehle (Kap. 19): jeder Klick ist ein Eintrag in der Warteschlange, der Agent holt ihn beim
   // nächsten Poll. Neustart und Dienst-Neustart fragen nach, alles andere geht sofort.
-  view.querySelectorAll(".agent-cmd-btn").forEach((btn) => {
+  root.querySelectorAll(".agent-cmd-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const type = btn.dataset.type;
       const params = {};
@@ -9480,7 +9655,7 @@ function wireAgentsView(customerId, reload) {
 
   // Agent 2.7: Deinstallation per Befehl. Bestätigung mit dem Rechnernamen — der Agent prüft ihn
   // noch einmal gegen seinen eigenen und entfernt sonst nichts.
-  view.querySelectorAll(".agent-uninstall-btn").forEach((btn) => {
+  root.querySelectorAll(".agent-uninstall-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const name = btn.dataset.name;
       const typed = await stackDialog.prompt(
@@ -9499,13 +9674,10 @@ function wireAgentsView(customerId, reload) {
     });
   });
 
-  view.querySelectorAll(".agent-quarantine-btn").forEach((btn) => {
+  root.querySelectorAll(".agent-quarantine-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const on = btn.dataset.on === "1";
       if (on && !await stackDialog.confirm(`„${btn.dataset.name}" in Quarantäne?\n\nDas Gerät meldet weiter Zustand und Inventar, führt aber keine Befehle mehr aus.`)) return;
-      // P0-5: Freigabe eines neuen Agenten — danach bekommt er Befehle, Onboarding-Jobs und ihre
-      // geheimen Parameter. Hardware- und Netzdaten stehen in der Freigabeliste (Agent-Lebenszyklus).
-      if (btn.dataset.pending === "1" && !await stackDialog.confirm(`„${btn.dataset.name}" freigeben?\n\nDanach bekommt der Agent Befehle, Onboarding-Jobs und deren geheime Parameter. Nur freigeben, wenn das Gerät wirklich zu diesem Kunden gehört.`, { title: "Agent freigeben", confirmLabel: "Freigeben" })) return;
       try {
         await api(`/api/agents/${btn.dataset.agentId}/quarantine`, { method: "POST", body: JSON.stringify({ quarantined: on }) });
         await reload();
@@ -9515,10 +9687,10 @@ function wireAgentsView(customerId, reload) {
     });
   });
 
-  view.querySelectorAll(".agent-history-btn").forEach((btn) => {
+  root.querySelectorAll(".agent-history-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.dataset.agentId;
-      const row = view.querySelector(`.agent-history-row[data-history-for="${id}"]`);
+      const row = root.querySelector(`.agent-history-row[data-history-for="${id}"]`);
       if (!row) return;
       const open = btn.getAttribute("aria-expanded") === "true";
       if (open) { row.classList.add("hidden"); btn.setAttribute("aria-expanded", "false"); return; }
@@ -9547,7 +9719,7 @@ function wireAgentsView(customerId, reload) {
     });
   });
 
-  view.querySelectorAll(".upload-discard-btn").forEach((btn) => {
+  root.querySelectorAll(".upload-discard-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!await stackDialog.confirm(`Eingegangenes Inventar von „${btn.dataset.name}" verwerfen?`)) return;
       await api(`/api/inventory-uploads/${btn.dataset.id}/status`, {
@@ -9558,7 +9730,7 @@ function wireAgentsView(customerId, reload) {
     });
   });
 
-  view.querySelectorAll(".upload-review-btn").forEach((btn) => {
+  root.querySelectorAll(".upload-review-btn").forEach((btn) => {
     btn.addEventListener("click", () => openUploadReview(customerId, btn.dataset.id, reload));
   });
 }

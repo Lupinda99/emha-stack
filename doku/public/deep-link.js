@@ -22,15 +22,15 @@
   const CUSTOMER_CONTEXT_ROUTES = {
     "/kunde": (id) => `/kunden/${id}`,
     "/geraete": (id) => `/kunden/${id}/geraete`,
-    "/dokumente": (id) => `/kunden/${id}/dokumente`,
-    "/assets": (id) => `/kunden/${id}/assets`,
-    "/agenten": (id) => `/kunden/${id}/agenten`,
-    "/alarme": (id) => `/kunden/${id}/alerts`,
+    "/dokumente": (id) => `/kunden/${id}/it-doku?tab=dokumente`,
+    "/assets": (id) => `/kunden/${id}/it-doku?tab=assets`,
+    "/agenten": (id) => `/kunden/${id}/geraete?filter=agent`,
+    "/alarme": (id) => `/kunden/${id}/alarme`,
     "/it-doku": (id) => `/kunden/${id}/it-doku`,
     // „Zugangsdaten öffnen" aus dem Kundenchip: die vorhandene Ansicht, nicht eine neue. Die
     // Rechteprüfung bleibt serverseitig — dieser Link öffnet nur einen Reiter.
     "/zugangsdaten": (id) => `/kunden/${id}/it-doku?tab=access-credentials`,
-    "/ablauf": (id) => `/ablauf?kunde=${id}`,
+    "/ablauf": (id) => `/datenpflege/fristen?kunde=${id}`,
     // Ein einzelnes Gerät (Geräteakte, Paket T 2026-09-24) — von labels' "Etiketten drucken"
     // gebaut (central-customers.js buildDevices, `key`), von doku selbst ("Etikett drucken" im
     // Mehr-Menü eines Geräts) und von jeder anderen App, die einen Deep-Link auf ein Gerät baut
@@ -41,7 +41,8 @@
     // Links, z. B. labels vor Paket T) bleibt rückwärtskompatibel: sie gilt als `g<id>`, denn nur
     // general_devices hatte vorher einen eigenen Datensatz-Dialog.
     "/geraet": (id, deviceKey) =>
-      deviceKey ? `/kunden/${id}/geraet/${normalizeDeviceKey(deviceKey)}` : `/kunden/${id}/geraete-alle`,
+      // Seit dem Navigations-Umbau: g<id> = Geräteseite, r<id> = Schrankgerät als Zeile der Geräteliste.
+      deviceKey ? `/kunden/${id}/geraete/${normalizeDeviceKey(deviceKey).replace(/^g/, "")}` : `/kunden/${id}/geraete`,
   };
 
   // `g<id>`/`r<id>` bleibt unverändert (klein geschrieben); eine nackte Zahl wird zu `g<id>` (siehe

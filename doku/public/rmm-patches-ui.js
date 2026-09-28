@@ -404,7 +404,7 @@ async function openPatchDevices(u) {
         <thead><tr>${mayInstall ? `<th class="select-cell"><input type="checkbox" id="pd-all" aria-label="Alle ausstehenden Geräte auswählen"></th>` : ""}<th scope="col">Gerät</th><th scope="col">Kunde</th><th scope="col">Stand</th><th scope="col">Fehler</th></tr></thead>
         <tbody>${data.items.map((i) => `<tr>
           ${mayInstall ? `<td class="select-cell">${pending(i) ? `<input type="checkbox" class="pd-select" data-agent="${i.agent_id}" aria-label="${escapeHtml(i.hostname)} auswählen">` : ""}</td>` : ""}
-          <td>${i.general_device_id ? `<a href="#/kunden/${i.customer_id}/geraet/g${i.general_device_id}" target="_blank" rel="noopener">${escapeHtml(i.hostname)}</a>` : escapeHtml(i.hostname)}</td>
+          <td>${i.general_device_id ? `<a href="#/kunden/${i.customer_id}/geraete/${i.general_device_id}">${escapeHtml(i.hostname)}</a>` : escapeHtml(i.hostname)}</td>
           <td>${escapeHtml(i.customer_name)}</td>
           <td>${patchBadge(PATCH_STATUS, i.status)}${i.attempts ? ` <span class="text-xs muted">${i.attempts}×</span>` : ""}</td>
           <td>${i.status === "failed" ? `${i.errorText ? `<strong>${escapeHtml(i.errorText)}</strong><br>` : ""}<span class="text-xs muted mono">${escapeHtml(i.last_result || "")}</span>` : '<span class="muted">–</span>'}</td>

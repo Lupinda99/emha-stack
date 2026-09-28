@@ -59,13 +59,12 @@ function customerTabsNavHtml() {
 function customerHeaderHtml(customer) {
   const id = customer.id;
   const items = [
-    ...(meState.canWrite ? [{ label: "Standort anlegen", id: "ctabs-new-location-btn" }] : []),
     // Review M14: wie vorher in der IT-Doku nur mit Schreibrecht.
     ...(meState.canWrite ? [{ label: "Daten importieren", id: "ctabs-import-btn" }] : []),
     ...(can("doku.export") ? [{ label: "Alles exportieren", id: "ctabs-export-all-btn" }] : []),
     { label: "Änderungsverlauf", href: `#/datenpflege/verlauf/${id}` },
     ...notfallblattMenuItems(id),
-    ...customerModuleItems(customer.central_id),
+    ...customerModuleItems(customer.central_id, { tickets: false }),
     ...(meState.isAdmin ? [{ label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),
     ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "ctabs-delete-btn", danger: true }] : []),
   ];
@@ -86,7 +85,6 @@ function wireCustomerHeader(customer) {
   const id = customer.id;
   wireToolsMenu("ctabs");
   document.getElementById("ctabs-edit-btn")?.addEventListener("click", () => openCustomerDialog(customer, () => route()));
-  document.getElementById("ctabs-new-location-btn")?.addEventListener("click", () => openLocationDialog(id, null, () => route()));
   document.getElementById("ctabs-import-btn")?.addEventListener("click", () => openImportStartDialog(id, customer.name, {}));
   wireExportAllButton("ctabs-export-all-btn", id, customer.name);
   document.getElementById("ctabs-delete-btn")?.addEventListener("click", async () => {
@@ -256,33 +254,23 @@ async function renderCustomerTickets(customerId) {
     </section>`;
 }
 
-// --- Reiter „Alarme" (Task 2, Schritt 5): Offen/Vorfälle -----------------------------------------
-function alarmModeToggleHtml(customerId, mode) {
-  const hrefFor = (m) => `#/kunden/${customerId}/alarme${m === "vorfaelle" ? "?ansicht=vorfaelle" : ""}`;
-  return `<div class="segmented" role="group" aria-label="Ansicht">
-    <a class="seg-btn${mode === "offen" ? " is-active" : ""}" href="${hrefFor("offen")}"${mode === "offen" ? ' aria-current="page"' : ""}>Offen</a>
-    <a class="seg-btn${mode === "vorfaelle" ? " is-active" : ""}" href="${hrefFor("vorfaelle")}"${mode === "vorfaelle" ? ' aria-current="page"' : ""}>Vorfälle</a>
-  </div>`;
-}
-
+// --- Reiter „Alarme": Offen · Vorfälle · Erledigt -----------------------------------------------
+// D7 (Abschluss-Fixrunde): dieselben Komponenten wie RMM › Alarme (Arbeitsliste mit Filtern und
+// Sammelaktionen, rmm-worklist-ui.js; Vorfälle, rmm-incident-ui.js), fest auf diesen Kunden und mit
+// Adressen unter #/kunden/:id/alarme. Die frühere eigene Liste (renderCustomerAlerts) ist entfallen.
 async function renderCustomerAlertsTab(customerId, query) {
-  const mode = query && query.get("ansicht") === "vorfaelle" ? "vorfaelle" : "offen";
+  const q = new URLSearchParams(query || "");
+  const baseHash = `#/kunden/${customerId}/alarme`;
+  const mode = q.get("ansicht") === "vorfaelle" ? "vorfaelle" : q.get("status") === WL_STATUS_HASH.resolved ? "erledigt" : "offen";
   if (mode === "vorfaelle") {
-    const q = new URLSearchParams(query || "");
-    q.set("kunde", String(customerId));
-    // Fix-Runde 1 (I3): eingebettet, mit festem Kunden und eigenem Ziel-Hash — der Statusfilter
-    // bleibt damit im Kundenkontext statt auf der globalen RMM-Vorfälle-Seite zu landen.
-    await renderRmmIncidents(q, { embedded: true, fixedCustomer: String(customerId), baseHash: `#/kunden/${customerId}/alarme` });
+    // Fix-Runde 1 (I3): eingebettet, mit festem Kunden und eigenem Ziel-Hash.
+    await renderRmmIncidents(q, { embedded: true, fixedCustomer: String(customerId), baseHash });
   } else {
-    await renderCustomerAlerts(customerId);
+    await renderRmmAlarms(q, { embedded: true, fixedCustomer: String(customerId), baseHash });
   }
-  // Umschalter über den Inhalt setzen (nicht in eine .card — Playbook 7d): nach einem evtl.
-  // vorhandenen .view-header (Offen-Ansicht, renderCustomerAlerts baut noch einen — withCustomerTabs
-  // ersetzt ihn gleich wieder), sonst an den Anfang (Vorfälle, eingebettet ohne eigenen Kopf,
-  // Fix-Runde 1 I3).
-  // Re-Review N3: unter die Reiterleiste, falls der Beobachter den Kundenkopf schon eingesetzt hat
-  // (nach einer Alarmaktion läuft er vor dieser Fortsetzung) — sonst hinter den eigenen Kopf.
+  // Re-Review N3: unter die Reiterleiste, falls der Beobachter den Kundenkopf schon eingesetzt hat.
   const anchor = view.querySelector(":scope > nav.customer-tabs") || view.querySelector(":scope > .view-header");
-  if (anchor) anchor.insertAdjacentHTML("afterend", alarmModeToggleHtml(customerId, mode));
-  else view.insertAdjacentHTML("afterbegin", alarmModeToggleHtml(customerId, mode));
+  const html = rmmAlarmSegmentHtml(mode, baseHash);
+  if (anchor) anchor.insertAdjacentHTML("afterend", html);
+  else view.insertAdjacentHTML("afterbegin", html);
 }

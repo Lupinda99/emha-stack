@@ -238,7 +238,7 @@ function netplanNodeEl(customerId, n) {
   g.appendChild(title);
 
   if (n.key) {
-    const go = () => { window.location.hash = `/kunden/${customerId}/geraet/${n.key}`; };
+    const go = () => { window.location.hash = `/kunden/${customerId}/geraete/${String(n.key).replace(/^g/, "")}`; };
     g.addEventListener("click", go);
     g.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); }

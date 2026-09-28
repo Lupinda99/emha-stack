@@ -370,7 +370,7 @@ async function ckOverridesDialog(c) {
       <div class="stack">
         <p class="m-0">Ein ausgenommenes Gerät prüft dieser Check nicht mehr; ein dort offener Alarm schließt sich beim nächsten Lauf. Eine eigene Schwelle gilt nur für dieses Gerät.</p>
         ${items.length ? `<ul class="plain-list">${items.map((o) => `<li class="justify-between cluster">
-            <span><a href="#/kunden/${o.customer_id}/geraet/g${o.general_device_id}">${escapeHtml(o.device_name)}</a> <span class="muted">(${escapeHtml(o.customer_name)})</span> —
+            <span><a href="#/kunden/${o.customer_id}/geraete/${o.general_device_id}">${escapeHtml(o.device_name)}</a> <span class="muted">(${escapeHtml(o.customer_name)})</span> —
               ${o.mode === "exclude" ? rmmStatusBadge("info", "ausgenommen") : rmmStatusBadge("warn", `eigene Schwelle ${Object.entries(o.params || {}).map(([k, v]) => `${meta.paramFields[k]?.label || k} ${v}`).join(", ")}${o.failure_threshold ? `, ${o.failure_threshold}×` : ""}`)}
               ${o.note ? `<span class="muted">· ${escapeHtml(o.note)}</span>` : ""}</span>
             <button type="button" class="btn btn-ghost btn-sm" data-ovr-del="${o.general_device_id}">Entfernen</button></li>`).join("")}</ul>` : `<p class="m-0 muted">Noch keine Ausnahme.</p>`}

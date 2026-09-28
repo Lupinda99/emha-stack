@@ -60,17 +60,20 @@ function wlFiltersFromQuery(query) {
     page: Math.max(1, Number.parseInt(q.get("seite"), 10) || 1), alarm: q.get("alarm") || "",
   };
 }
+// D7 (Abschluss-Fixrunde): dieselbe Arbeitsliste auch in Kunde › Alarme, fest auf den Kunden
+// (wlState.opts.fixedCustomer); die Adresse bleibt dann beim Kunden (opts.baseHash). RMM › Alarme
+// selbst hat keine Kundenauswahl mehr.
 function wlHash(f) {
+  const opts = (wlState && wlState.opts) || {};
   const p = new URLSearchParams();
   if (f.q) p.set("q", f.q);
-  if (f.customer) p.set("kunde", f.customer);
   if (f.type) p.set("art", f.type);
   if (f.severity.length) p.set("schwere", f.severity.join(","));
   if (f.status !== "live") p.set("status", WL_STATUS_HASH[f.status]);
   if (f.age) p.set("alter", f.age);
   if (f.page > 1) p.set("seite", String(f.page));
   const qs = p.toString();
-  return `#/rmm/alarme${qs ? `?${qs}` : ""}`;
+  return `${opts.baseHash || "#/rmm/alarme"}${qs ? `?${qs}` : ""}`;
 }
 function wlApiUrl(f) {
   const p = new URLSearchParams({ meta: "1", limit: String(WL_PAGE), offset: String((f.page - 1) * WL_PAGE), status: f.status });
@@ -85,8 +88,8 @@ function wlApiUrl(f) {
 // RMM › Alarme (Navigations-Umbau Welle 2): Segment Offen · Vorfälle · Erledigt über der Liste.
 // Offen = Arbeitsliste (Status offen/bestätigt/unterdrückt), Erledigt = dieselbe Liste mit
 // status=aufgeloest, Vorfälle = renderRmmIncidents (rmm-incident-ui.js; vorher #/rmm/vorfaelle).
-function rmmAlarmSegmentHtml(mode) {
-  const items = [["offen", "Offen", "#/rmm/alarme"], ["vorfaelle", "Vorfälle", "#/rmm/alarme?ansicht=vorfaelle"], ["erledigt", "Erledigt", "#/rmm/alarme?status=aufgeloest"]];
+function rmmAlarmSegmentHtml(mode, base = "#/rmm/alarme") {
+  const items = [["offen", "Offen", base], ["vorfaelle", "Vorfälle", `${base}?ansicht=vorfaelle`], ["erledigt", "Erledigt", `${base}?status=${WL_STATUS_HASH.resolved}`]];
   return `<div class="segmented mb-3" role="group" aria-label="Alarme" data-alarm-segment>${items.map(([k, label, href]) =>
     `<a class="seg-btn${k === mode ? " is-active" : ""}" href="${href}"${k === mode ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
 }
@@ -100,29 +103,27 @@ async function renderRmmAlarmsPage(query) {
   if (anchor && !view.querySelector("[data-alarm-segment]")) anchor.insertAdjacentHTML("afterend", rmmAlarmSegmentHtml(mode));
 }
 
-async function renderRmmAlarms(query) {
+async function renderRmmAlarms(query, opts = {}) {
   view.innerHTML = loadingHtml("Lädt Alarme …");
-  setHeaderPath(["RMM", "#/rmm"], "Alarme");
+  if (!opts.embedded) setHeaderPath(["RMM", "#/rmm"], "Alarme");
   const filters = wlFiltersFromQuery(query);
-  const [data, customers] = await Promise.all([
-    api(wlApiUrl(filters)),
-    api("/api/customers").then((r) => r.customers).catch(() => []),
-  ]);
-  wlState = { filters, data, customers, selected: new Set() };
+  filters.customer = opts.fixedCustomer ? String(opts.fixedCustomer) : "";
+  const data = await api(wlApiUrl(filters));
+  wlState = { filters, data, customers: [], selected: new Set(), opts };
+  const resolvedMode = filters.status === "resolved";
   const f = filters;
   const sel = (a, b) => (String(a) === String(b) ? " selected" : "");
   const mayAck = can("rmm.alerts.ack");
   view.innerHTML = `
-    <div class="view-header">
+    ${opts.embedded ? "" : `<div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Alarme</h1>
-        <p>Alle Alarme aller Kunden. Filter stehen in der Adresse; mehrere Alarme lassen sich gemeinsam bestätigen, unterdrücken oder auflösen.</p></div>
+        <p>Alle Alarme aller Kunden. Filter stehen in der Adresse; mehrere Alarme lassen sich gemeinsam bestätigen, unterdrücken oder auflösen. Die Alarme eines Kunden: Kundenname anklicken.</p></div>
       <div class="cluster"><a class="btn btn-secondary" href="#/rmm/wartung">Wartungsfenster</a></div>
-    </div>
+    </div>`}
     <div class="toolbar">
       <input type="search" id="wl-q" value="${escapeHtml(f.q)}" placeholder="Alarm, Gerät, Kunde, Notiz" aria-label="Alarme durchsuchen">
-      <select id="wl-customer" aria-label="Kunde"><option value="">Alle Kunden</option>${customers.map((c) => `<option value="${c.id}"${sel(c.id, f.customer)}>${escapeHtml(c.name)}</option>`).join("")}</select>
       <select id="wl-type" aria-label="Check-Art"><option value="">Alle Check-Arten</option>${Object.entries(data.types || {}).map(([k, label]) => `<option value="${k}"${sel(k, f.type)}>${escapeHtml(label)}</option>`).join("")}</select>
-      <select id="wl-status" aria-label="Status">${Object.entries(WL_STATUS_LABEL).map(([k, label]) => `<option value="${k}"${sel(k, f.status)}>${label}</option>`).join("")}</select>
+      ${resolvedMode ? "" : `<select id="wl-status" aria-label="Status">${Object.entries(WL_STATUS_LABEL).filter(([k]) => k !== "resolved" && k !== "all").map(([k, label]) => `<option value="${k}"${sel(k, f.status)}>${label}</option>`).join("")}</select>`}
       <select id="wl-age" aria-label="Alter">${WL_AGES.map(([v, label]) => `<option value="${v}"${sel(v, f.age)}>${label}</option>`).join("")}</select>
     </div>
     <div class="mb-3 cluster scroll-row" role="group" aria-label="Schwere">
@@ -155,9 +156,9 @@ async function renderRmmAlarms(query) {
   const set = (key, value) => { f[key] = value; f.page = 1; wlReload(); };
   let timer = null;
   document.getElementById("wl-q").addEventListener("input", (e) => { clearTimeout(timer); timer = setTimeout(() => set("q", e.target.value.trim()), 300); });
-  document.getElementById("wl-customer").addEventListener("change", (e) => set("customer", e.target.value));
   document.getElementById("wl-type").addEventListener("change", (e) => set("type", e.target.value));
-  document.getElementById("wl-status").addEventListener("change", (e) => set("status", e.target.value));
+  // Review Welle 2 M10: „Aufgelöst"/„Alle" nicht mehr in der Auswahl — Erledigt ist das Segment.
+  document.getElementById("wl-status")?.addEventListener("change", (e) => set("status", e.target.value));
   document.getElementById("wl-age").addEventListener("change", (e) => set("age", e.target.value));
   view.querySelectorAll("[data-sev]").forEach((chip) => chip.addEventListener("click", () => {
     const on = chip.getAttribute("aria-pressed") !== "true";
@@ -237,7 +238,7 @@ function wlRenderTable() {
   const mayAck = can("rmm.alerts.ack");
   const cols = mayAck ? 9 : 8;
   if (!s.data.items.length) {
-    tbody.innerHTML = `<tr><td colspan="${cols}" class="muted">${s.filters.status === "live" && !s.filters.q && !s.filters.customer ? "✓ Kein offener Alarm." : "Kein Alarm passt zu den Filtern."}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${cols}" class="muted">${s.filters.status === "live" && !s.filters.q ? "✓ Kein offener Alarm." : "Kein Alarm passt zu den Filtern."}</td></tr>`;
   } else {
     tbody.innerHTML = s.data.items.map((a) => {
       const acts = mayAck ? [
@@ -537,7 +538,12 @@ async function renderRmmMaintenance(query) {
         <div class="cluster"><button type="submit" class="btn btn-primary">Weiter …</button></div>
       </form>
     </section>` : ""}`;
-  document.getElementById("mw-all").addEventListener("change", (e) => { location.hash = e.target.checked ? "#/rmm/wartung?alle=1" : "#/rmm/wartung"; });
+  // Review Welle 2 M3: vorhandene Query (z. B. ?kunde=) behalten, nur „alle" setzen oder löschen.
+  document.getElementById("mw-all").addEventListener("change", (e) => {
+    const p = new URLSearchParams(String(location.hash).split("?")[1] || "");
+    if (e.target.checked) p.set("alle", "1"); else p.delete("alle");
+    location.hash = `#/rmm/wartung${p.toString() ? `?${p}` : ""}`;
+  });
   view.querySelectorAll("[data-end]").forEach((b) => b.addEventListener("click", async () => { if (await endMaintenance(b.dataset.end)) renderRmmMaintenance(query); }));
   const form = document.getElementById("mw-new");
   if (form) {
@@ -715,7 +721,7 @@ function lcAgentRow(a, { select = true, extra = "" } = {}) {
   const seen = a.seen_at ? `${wlAge(a.seen_at)} her` : "nie";
   return `<tr data-row-menu="">
     ${select ? `<td class="select-cell"><input type="checkbox" class="lc-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}
-    <td data-label="Agent">${a.general_device_id ? `<a class="row-link" href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>` : `<a class="row-link" href="#/kunden/${a.customer_id}/agenten">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a> ${rmmStatusBadge("info", "ohne Gerät")}`}</td>
+    <td data-label="Agent">${a.general_device_id ? `<a class="row-link" href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>` : `<a class="row-link" href="#/kunden/${a.customer_id}/geraete/agent-${a.id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a> ${rmmStatusBadge("info", "ohne Gerät")}`}</td>
     <td data-label="Kunde">${escapeHtml(a.customer_name)}</td>
     <td data-label="Zuletzt gesehen" title="${escapeHtml(wlDateTime(a.seen_at))}">${a.seen_at ? escapeHtml(seen) : rmmStatusBadge("warn", "nie")}</td>
     <td data-label="Version">${escapeHtml(a.agent_version || "—")}</td>
@@ -935,16 +941,26 @@ function wireLcPending(query) {
     view.querySelectorAll(".ap-select").forEach((cb) => { if (cb.checked !== e.target.checked) { cb.checked = e.target.checked; cb.dispatchEvent(new Event("change")); } });
   });
   document.getElementById("ap-approve")?.addEventListener("click", async () => {
-    const ok = await stackDialog.confirm(`${picked.size} ${picked.size === 1 ? "Agent" : "Agenten"} freigeben? Danach bekommen sie Befehle, Onboarding-Jobs und deren geheime Parameter; ein über MachineGuid, SMBIOS-UUID oder AD-Konto erkanntes Gerät wird verknüpft.`,
-      { title: "Agenten freigeben", confirmLabel: "Freigeben" });
-    if (!ok) return;
-    try {
-      const out = await api("/api/rmm/agents/approve", { method: "POST", body: JSON.stringify({ agentIds: [...picked] }) });
-      stackDialog.notice(`${out.approved} freigegeben${out.linked ? `, ${out.linked} mit ihrem Gerät verknüpft` : ""}${out.conflicts ? `, ${out.conflicts} als Dublette (Gerät hat schon einen Agenten)` : ""}${out.skipped ? `, ${out.skipped} übersprungen (nicht mehr wartend)` : ""}.`);
-      renderRmmAgentLifecycle(query);
-    } catch (err) { stackDialog.error(err.message); }
+    if (await approveAgents([...picked])) renderRmmAgentLifecycle(query);
   });
 }
+
+// Wartende Agenten freigeben — EINE Funktion für beide Einstiege (Navigations-Umbau Abschluss-
+// Fixrunde): kundenübergreifend hier (Konfiguration › Freigaben und Lebenszyklus) und je Kunde in
+// der Hinweisleiste über Kunde › Geräte. Rückfrage, Aufruf, Meldung; true = etwas freigegeben.
+async function approveAgents(agentIds) {
+  const n = agentIds.length;
+  if (!n) return false;
+  const ok = await stackDialog.confirm(`${n} ${n === 1 ? "Agent" : "Agenten"} freigeben? Danach bekommen sie Befehle, Onboarding-Jobs und deren geheime Parameter; ein über MachineGuid, SMBIOS-UUID oder AD-Konto erkanntes Gerät wird verknüpft.`,
+    { title: "Agenten freigeben", confirmLabel: "Freigeben" });
+  if (!ok) return false;
+  try {
+    const out = await api("/api/rmm/agents/approve", { method: "POST", body: JSON.stringify({ agentIds }) });
+    stackDialog.notice(`${out.approved} freigegeben${out.linked ? `, ${out.linked} mit ihrem Gerät verknüpft` : ""}${out.conflicts ? `, ${out.conflicts} als Dublette (Gerät hat schon einen Agenten)` : ""}${out.skipped ? `, ${out.skipped} übersprungen (nicht mehr wartend)` : ""}.`);
+    return true;
+  } catch (err) { stackDialog.error(err.message); return false; }
+}
+
 
 async function renderRmmAgentLifecycle(query) {
   view.innerHTML = loadingHtml("Lädt Agenten …");

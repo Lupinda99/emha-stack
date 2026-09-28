@@ -7,25 +7,16 @@
 // Lädt als klassisches (nicht-Modul-)Skript nach app.js: `view`, `api`, `escapeHtml`,
 // `loadingHtml`, `dispatchRoute`, `setHeaderPath`, `setShellCustomer`, `relativeTimeDe` sind
 // globale Bindungen aus app.js und hier direkt nutzbar (die Ladereihenfolge der beiden Dateien
-// untereinander ist egal — `routeAfterCustomer` ruft `renderDeviceFile`
+// untereinander ist egal — `routeAfterCustomer` ruft `renderAllDevicesList`
 // erst beim ersten hashchange auf, wenn beide Skripte längst ausgeführt sind).
 "use strict";
-
-// --- Schlüssel ----------------------------------------------------------------------------------
-// `g<id>` (general_devices) / `r<id>` (Schrankgerät aus devices) — die nackte id ist über beide
-// Tabellen NICHT eindeutig (Spec), deshalb ist der Schlüssel der einzige verlässliche Bezug.
-function parseDeviceKey(key) {
-  const m = /^([gr])([1-9][0-9]*)$/i.exec(String(key || "").trim());
-  if (!m) return null;
-  return { source: m[1].toLowerCase() === "g" ? "general" : "rack", id: Number(m[2]), key: `${m[1].toLowerCase()}${m[2]}` };
-}
 
 // Status nie nur über Farbe (Bauregel 20/21): Zeichen + Wort, die Punktfarbe ist nur Zusatz.
 // Ziel eines Listeneintrags: Doku-Geräte (g) öffnen die Geräteansicht mit Liste und Werkzeugen,
 // nicht verknüpfte Schrankgeräte (r) weiter ihre Akte. Spart den Umweg über die Weiterleitung.
 function deviceHref(customerId, key) {
   const m = /^g(\d+)$/.exec(String(key || ""));
-  return m ? `#/kunden/${customerId}/geraete/${m[1]}` : `#/kunden/${customerId}/geraet/${key}`;
+  return m ? `#/kunden/${customerId}/geraete/${m[1]}` : `#/kunden/${customerId}/geraete/${key}`;
 }
 
 function stateBadge(kind, label) {
@@ -132,62 +123,6 @@ function moreMenuHtml(items) {
     </div>`;
 }
 
-// --- Übersicht: Route ------------------------------------------------------------------------
-
-async function renderDeviceFile(customerId, key) {
-  view.innerHTML = loadingHtml("Lädt Geräteakte...");
-  const parsed = parseDeviceKey(key);
-  const customer = await api(`/api/customers/${customerId}`).then((r) => r.customer).catch(() => null);
-  if (!parsed) return renderDeviceFileNotFound(customerId, customer);
-  setShellCustomer(customer);
-
-  let detail;
-  try {
-    detail =
-      parsed.source === "general"
-        ? await api(`/api/general-devices/${parsed.id}/detail`)
-        : await api(`/api/devices/${parsed.id}/detail`);
-  } catch {
-    // Alter Link auf ein zusammengeführtes Gerät (g<alt>, z. B. aus einem Ticket): zur Akte des
-    // behaltenen Geräts weiterleiten (device_key_aliases, Tiefen-Audit A1).
-    if (parsed.source === "general") {
-      const resolved = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(parsed.key)}/resolve`).catch(() => null);
-      if (resolved && resolved.key && resolved.key !== parsed.key) {
-        window.location.replace(`#/kunden/${customerId}/geraet/${resolved.key}`);
-        return;
-      }
-    }
-    return renderDeviceFileNotFound(customerId, customer);
-  }
-
-  // Ein verknüpftes Schrankgerät leitet auf die Akte seines general_devices-Datensatzes um (Spec:
-  // "r<id> leitet auf g<id> um") — EIN Gerät, eine Akte.
-  if (parsed.source === "rack" && detail.linkedGeneralDevice && detail.linkedGeneralDevice.id) {
-    window.location.replace(`#/kunden/${customerId}/geraete/${detail.linkedGeneralDevice.id}`);
-    return;
-  }
-
-  // Seit 2026-09-28 hat ein Gerät aus der Doku genau EINE Ansicht: Liste links, rechts alle Daten
-  // samt RMM-Werkzeugen (renderDevicesView in app.js). Die frühere Akte mit Leistungsverlauf,
-  // Tickets und Wissen lebt dort im Überblick bzw. im Reiter „Dokumentation". replace statt hash=,
-  // damit „Zurück" nicht wieder hier landet und sofort weiterleitet.
-  if (parsed.source === "general") {
-    window.location.replace(`#/kunden/${customerId}/geraete/${parsed.id}`);
-    return;
-  }
-  return renderRackDeviceFile(customerId, customer, parsed.key, detail);
-}
-
-function renderDeviceFileNotFound(customerId, customer) {
-  setHeaderPath(...(customer ? [[customer.name, `#/kunden/${customerId}`]] : []), "Gerät");
-  view.innerHTML = `
-    <div class="empty-state">
-      <h2>Gerät nicht gefunden</h2>
-      <p>Dieses Gerät gibt es nicht (mehr), oder der Schlüssel in der Adresse ist ungültig.</p>
-      <a class="btn btn-primary" href="#/kunden/${customerId}/geraete">Zur Geräteliste</a>
-    </div>`;
-}
-
 // --- Karte: Zugänge (general_devices' eigene Benutzername/Passwort-Felder) --------------------
 // access_credentials (die "Zugänge" der übrigen doku-Ansichten) hat KEIN Gerätefeld (geprüft:
 // migrations/001/021) — ein Zugang lässt sich dort nicht an ein Gerät hängen. Was es gibt, ist das
@@ -248,21 +183,23 @@ function defRow(label, value, html) {
 
 // --- Karte: Schrankgerät (devices) -------------------------------------------------------------
 
-async function renderRackDeviceFile(customerId, customer, key, detail) {
+// Seit der Abschluss-Fixrunde (F1) nur noch eingebettet: Kunde › Geräte › Zeile „nur Schrank"
+// (#/kunden/:id/geraete/r<id>, app.js renderRackDeviceDetail) zeichnet hier in opts.container.
+async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}) {
   const d = detail.device;
-  setHeaderPath([customer ? customer.name : "Kunde", `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`], d.name);
+  const target = opts.container || view;
 
   const centralId = customer && customer.central_id;
   const ticketHref = centralId
     ? moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${d.name}`, source: "doku-geraeteakte", device: key })
     : null;
 
-  view.innerHTML = `
-    <div class="view-header">
+  target.innerHTML = `
+    <a class="btn btn-ghost btn-sm dev-back" href="#/kunden/${customerId}/geraete">Zurück zur Liste</a>
+    <div class="dev-head">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer ? customer.name : "Kunde")}</a> / <a href="#/kunden/${customerId}/geraete">Geräte</a></div>
-        <h1>${escapeHtml(d.name)}</h1>
-        <p>${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")} · ${stateBadge("unknown", "Kein RMM-Agent")}</p>
+        <h1 class="dev-title">${escapeHtml(d.name)}</h1>
+        <div class="dev-meta">${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")} · ${stateBadge("unknown", "Kein RMM-Agent")} · Schrankgerät ohne Doku-Datensatz</div>
       </div>
       <div class="cluster">
         ${ticketHref ? `<a class="btn btn-primary" href="${ticketHref}">Ticket anlegen</a>` : ""}
@@ -376,7 +313,7 @@ async function linkRackDevice(customerId, rackDeviceId, generalDeviceId) {
     if (window.stackDialog) window.stackDialog.error(err.message || "Verknüpfung fehlgeschlagen.");
     return;
   }
-  window.location.hash = `/kunden/${customerId}/geraet/g${generalDeviceId}`;
+  window.location.hash = `/kunden/${customerId}/geraete/${generalDeviceId}`;
 }
 
 // --- Fan-out-Karten: Tickets / Überwachung --------------------------------------------------
@@ -611,8 +548,11 @@ function allDevicesFiltersFromQuery(query) {
     agent: agentByHash[q.get("agent")] || "",
     alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1", problems: q.get("probleme") === "1",
     page: Math.min(999999, Math.max(1, Number.parseInt(q.get("seite"), 10) || 1)),
+    // D1 (Abschluss-Fixrunde): Zustand aus dem Lagebild (lib/rmm-fleet.js), serverseitig gefiltert.
+    state: ALL_DEVICES_STATES.some(([k]) => k === q.get("zustand")) ? q.get("zustand") : "",
   };
 }
+const ALL_DEVICES_STATES = [["", "Alle"], ["problems", "Mit Befund"], ["offline", "Offline"], ["critical", "Kritisch"], ["warning", "Warnung"], ["ok", "In Ordnung"]];
 
 function allDevicesHash(f) {
   const p = new URLSearchParams();
@@ -624,15 +564,17 @@ function allDevicesHash(f) {
   if (f.alerts) p.set("alarme", "1");
   if (f.reboot) p.set("neustart", "1");
   if (f.problems) p.set("probleme", "1");
+  if (f.state) p.set("zustand", f.state);
   if (f.page > 1) p.set("seite", String(f.page));
   const qs = p.toString();
-  return `#/rmm?ansicht=geraete&liste=inventar${qs ? `&${qs}` : ""}`;
+  return `#/rmm?ansicht=geraete${qs ? `&${qs}` : ""}`;
 }
 
 function allDevicesApiUrl(f, activeOnly) {
   const p = new URLSearchParams({ activeOnly: activeOnly ? "1" : "0", page: String(f.page) });
   for (const k of ["q", "type", "location", "customer", "agent"]) if (f[k]) p.set(k, f[k]);
   for (const k of ["alerts", "reboot", "problems"]) if (f[k]) p.set(k, "1");
+  if (f.state) p.set("state", f.state);
   return `/api/device-file-list-all?${p}`;
 }
 
@@ -644,7 +586,7 @@ async function renderAllDevicesList(query) {
   renderDeviceListShell({
     customerId: null, crossCustomer: true, items: data.items, server: { filters, data },
     crumb: `<div class="crumb"><a href="#/rmm">RMM</a></div>`,
-    intro: "Alle Geräte aller Kunden, seitenweise. Suche und Filter gelten für den ganzen Bestand; Kunden im Papierkorb sind ausgeblendet.",
+    intro: "Alle Geräte aller Kunden, mit und ohne Agent, seitenweise — Zustand aus dem Lagebild, Filter für den ganzen Bestand, Sammelaktionen über die Auswahl. Die Geräte eines Kunden stehen beim Kunden unter Geräte.",
     headerSegments: [["RMM", "#/rmm"], "Alle Geräte"],
   });
 }
@@ -670,8 +612,27 @@ async function reloadAllDevices() {
   s.items = data.items;
   s.extrasLoaded = false;
   renderAllDevicesPager();
+  renderAllDevicesStates();
   renderDeviceFileListTable();
   loadDeviceListExtras();
+}
+
+// D1: Zustandsfilter (Segment mit Zählern aus dem Lagebild) über der einen Geräteliste.
+function renderAllDevicesStates() {
+  const el = document.getElementById("dfl-states");
+  const s = deviceFileListState;
+  if (!el || !s.server) return;
+  const counts = s.server.data.stateCounts;
+  if (!counts) { el.innerHTML = ""; return; }
+  const f = s.server.filters;
+  el.innerHTML = `<div class="segmented" role="group" aria-label="Nach Zustand filtern">${ALL_DEVICES_STATES.map(([k, label]) => {
+    const on = f.state === k;
+    const n = k ? counts[k] : null;
+    return `<button type="button" class="seg-btn${on ? " is-active" : ""}" data-state="${k}"${on ? ' aria-pressed="true"' : ' aria-pressed="false"'}>${escapeHtml(label)}${n == null ? "" : ` <span class="chip-count">${n}</span>`}</button>`;
+  }).join("")}</div>`;
+  el.querySelectorAll("[data-state]").forEach((b) => b.addEventListener("click", () => {
+    f.state = b.dataset.state; f.page = 1; reloadAllDevices();
+  }));
 }
 
 function renderAllDevicesPager() {
@@ -727,7 +688,7 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
           : ""
       }
     </div>
-    <div id="dfl-suggest-banner"></div>
+    ${f ? `<div id="dfl-states" class="mb-3"></div>` : ""}
     <div class="toolbar">
       ${f ? `<input type="search" id="dfl-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, Seriennummer, Kunde" aria-label="Geräte suchen">` : ""}
       <select id="dfl-type" aria-label="Typ">
@@ -766,6 +727,7 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
         <thead><tr>
           ${bulk ? `<th class="select-cell"><input type="checkbox" id="dfl-all" aria-label="Alle Geräte dieser Seite auswählen"></th>` : ""}
           <th>Name</th>
+          ${bulk ? "<th>Zustand</th>" : ""}
           ${crossCustomer ? "<th>Kunde</th>" : ""}
           <th>Typ</th>
           <th class="col-desk">Standort</th>
@@ -798,6 +760,7 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
     byId("dfl-problems").addEventListener("change", (e) => set("problems", e.target.checked));
     byId("dfl-active-only").addEventListener("change", (e) => { deviceFileListState.activeOnly = e.target.checked; f.page = 1; reloadAllDevices(); });
     renderAllDevicesPager();
+    renderAllDevicesStates();
   } else {
     const rerender = () => renderDeviceFileListTable();
     byId("dfl-type").addEventListener("change", (e) => { deviceFileListState.type = e.target.value; rerender(); });
@@ -805,7 +768,6 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
     byId("dfl-problems").addEventListener("change", (e) => { deviceFileListState.onlyProblems = e.target.checked; rerender(); });
   }
   if (bulk) wireDeviceBulk();
-  renderSuggestBanner();
   renderDeviceFileListTable();
   loadDeviceListExtras();
 }
@@ -900,24 +862,6 @@ async function dflBulk(action) {
   } catch (err) { stackDialog.error(err.message); }
 }
 
-// Live-Befund 4: Hinweis, wenn unverknüpfte Schrankgeräte nach Namen zu Geräten der Liste passen
-// könnten — dieselbe Ähnlichkeitsfunktion wie das Verknüpfen-Formular der Rack-Akte
-// (suggestLinkCandidates). Nur in der Kunden-Liste (kundenübergreifend wäre ein Treffer über zwei
-// verschiedene Kunden hinweg unsinnig).
-function renderSuggestBanner() {
-  const el = document.getElementById("dfl-suggest-banner");
-  if (!el) return;
-  const s = deviceFileListState;
-  if (s.crossCustomer) { el.innerHTML = ""; return; }
-  const rackItems = s.items.filter((i) => i.source === "rack");
-  const generalItems = s.items.filter((i) => i.source === "general");
-  const withSuggestion = rackItems.filter((r) => suggestLinkCandidates(r.name, generalItems, 1).length > 0);
-  if (withSuggestion.length === 0) { el.innerHTML = ""; return; }
-  el.innerHTML = `<p class="callout" role="status">${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"}
-    könnte${withSuggestion.length === 1 ? "" : "n"} zu ${withSuggestion.length === 1 ? "einem Gerät" : "Geräten"} der Liste gehören —
-    <a href="${deviceHref(s.customerId, withSuggestion[0].key)}">prüfen</a>.</p>`;
-}
-
 // EIN Sammelaufruf je App (Spec §3) statt eines Aufrufs je Zeile: Überwachungszustand über die
 // IPs/Namen aller geladenen Zeilen, offene Tickets über deren Schlüssel — je einmal, nach dem
 // ersten Rendern der Tabelle. Kundenübergreifend bleibt die Tickets-Spalte leer (tickets' interner
@@ -974,7 +918,7 @@ function renderDeviceFileListTable() {
     if (s.onlyProblems && !deviceHasProblem(i)) return false;
     return true;
   });
-  const colCount = 10 + (s.crossCustomer ? 1 : 0) + (s.server ? 1 : 0);
+  const colCount = 10 + (s.crossCustomer ? 1 : 0) + (s.server ? 2 : 0);
   if (rows.length === 0) {
     tbody.innerHTML = `<tr><td colspan="${colCount}" class="muted">Kein Treffer.</td></tr>`;
     return;
@@ -996,6 +940,7 @@ function renderDeviceFileListTable() {
       return `<tr data-row-menu="doku-device" data-customer-id="${i.customerId || s.customerId}" data-key="${escapeHtml(i.key)}">
         ${selectCell}
         <td data-label="Name"><a class="row-link" href="${deviceHref(i.customerId || s.customerId, i.key)}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}${i.pendingReboot ? ` <span class="badge">Neustart ausstehend</span>` : ""}${i.inMaintenance ? ` <span class="badge badge-info">‖ Wartung</span>` : ""}</td>
+        ${s.server ? `<td data-label="Zustand">${i.fleetState ? `${fleetStateHtml({ state: i.fleetState, inMaintenance: i.inMaintenance })}${(i.issues || []).length ? `<ul class="fleet-issues">${i.issues.slice(0, 3).map((x) => `<li class="is-${escapeHtml(x.level)}">${escapeHtml(x.text)}</li>`).join("")}</ul>` : ""}` : i.hasAgent ? `<span class="muted">–</span>` : `<span class="muted">kein Agent</span>`}</td>` : ""}
         ${s.crossCustomer ? `<td data-label="Kunde">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
         <td data-label="Typ">${escapeHtml(typeLabel(i.kind) || "—")}</td>
         <td data-label="Standort" class="col-desk">${escapeHtml(i.location || "—")}</td>

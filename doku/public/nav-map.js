@@ -20,6 +20,18 @@
     const s = p.toString();
     return s ? `${path}?${s}` : path;
   };
+  // Segment der Kunden-Geräteliste aus alten Filtern (Lagebild/„Alle Geräte"): alles, was einen
+  // Befund meint, → Probleme; „mit Agent" → agent; „ohne Agent" → ohne.
+  function kundeGeraeteFilter(p) {
+    const z = p.get("zustand");
+    if (["problems", "offline", "critical", "warning"].includes(z)) return "probleme";
+    if (["1"].includes(p.get("probleme")) || p.get("alarme") === "1" || p.get("neustart") === "1") return "probleme";
+    const agent = p.get("agent");
+    if (agent === "offline") return "probleme";
+    if (agent === "mit" || agent === "online" || agent === "any") return "agent";
+    if (agent === "ohne" || agent === "none") return "ohne";
+    return "";
+  }
   const RULES = [
     // Welle 2: „Agent installieren" lebt in Kunde › RMM-Einstellungen (Karte Installation); die
     // alte Dashboard-Adresse ?agent=1 springt dorthin. Ohne agent=1 bleibt #/kunden/:id unberührt.
@@ -29,51 +41,83 @@
       p.delete("agent");
       return withQuery(`/kunden/${m[1]}/rmm`, p.toString(), { abschnitt: "installation" });
     }],
-    // Welle 2: die Agentenseite (Liste mit Aktionen, Neuanmeldungen, Inventar; Installation) ist die
-    // Karte „Agenten" in Kunde › RMM-Einstellungen — dort liegen ihre Funktionen (Welle 1 hatte
-    // noch auf die Geräteliste umgeleitet, die Sperren/Quarantäne/Befehle aber nicht kennt).
-    [/^kunden\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/rmm`, q, { abschnitt: "agenten" })],
+    // Agentenseite (…/agenten, …/verwaltung/kunde/:id/agenten): seit der Abschluss-Fixrunde (I1/D3)
+    // liegen Agent-Aktionen auf der Geräteseite, Freigabe/Neuanmeldungen/Inventar als Hinweisleiste
+    // über Kunde › Geräte — Ziel ist deshalb Geräte › Mit Agent (wie in Welle 1).
+    [/^kunden\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q, { filter: "agent" })],
     [/^kunden\/(\d+)\/geraete-alle$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q)],
     [/^kunden\/(\d+)\/alerts$/, (m, q) => withQuery(`/kunden/${m[1]}/alarme`, q)],
     // Compliance-Bericht: seit Fix-Runde 1 unter Geräte (Reiter bleibt aktiv) — eine Adresse.
     [/^kunden\/(\d+)\/bericht$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete/bericht`, q)],
-    // I6 (Fix-Runde 1): `open` sagt renderItDoku, welcher Abschnitt im Netzwerk-Reiter aufgeht
-    // (vorher landete jede der drei alten Seiten nur auf dem Reiter, zu — Fold blieb geschlossen).
-    // `geraet` (Hervorhebung aus der Geräteakte, nur bei netzwerkplan) bleibt über den Spread der
-    // ursprünglichen Query erhalten wie zuvor.
+    // I6 (Fix-Runde 1): `open` sagt renderItDoku, welcher Abschnitt im Netzwerk-Reiter aufgeht.
+    // `geraet` (Hervorhebung „Im Netzwerkplan zeigen") bleibt über den Spread der Query erhalten.
     [/^kunden\/(\d+)\/(vlans|verbindungen|netzwerkplan)$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, null, {
       tab: "netzwerk",
       open: { vlans: "vlan", verbindungen: "conn", netzwerkplan: "plan" }[m[2]],
       ...Object.fromEntries(new URLSearchParams(q || "")),
     })],
     [/^kunden\/(\d+)\/(assets|dokumente)$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, q, { tab: m[2] })],
+    // D2: der verdeckte IT-Doku-Reiter „Geräte" ist weg — Liste und Pflege liegen unter Kunde › Geräte
+    // (?open=<id> → das Gerät). Andere IT-Doku-Reiter bleiben unberührt.
+    [/^kunden\/(\d+)\/it-doku$/, (m, q) => {
+      const p = new URLSearchParams(q || "");
+      if (p.get("tab") !== "general-devices") return null;
+      const open = p.get("open");
+      return /^\d+$/.test(open || "") ? `/kunden/${m[1]}/geraete/${open}` : `/kunden/${m[1]}/geraete`;
+    }],
+    // Geräteakte: g<id> = Geräteseite, r<id> = Schrankgerät ohne Doku-Datensatz (F1: jetzt ebenfalls
+    // eine Zeile in Kunde › Geräte).
     [/^kunden\/(\d+)\/geraet\/g(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete/${m[2]}`, q)],
-    [/^rmm\/verwaltung\/kunde\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/rmm`, q, { abschnitt: "agenten" })],
+    [/^kunden\/(\d+)\/geraet\/r(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete/r${m[2]}`, q)],
+    [/^rmm\/verwaltung\/kunde\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q, { filter: "agent" })],
     [/^rmm\/verwaltung\/kunde\/(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/rmm`, q)],
     [/^rmm\/verwaltung$/, (m, q) => withQuery("/rmm/konfiguration", q)],
-    // Geräte-Lagebild: mit Kunde → Kunde › Geräte (ein Zustand ≠ „alle"/„ok" wird zu Probleme, M3),
-    // ohne → Lagebild „alle Geräte"; zustand/q/seite versteht die Flottenliste weiter.
+    // D1: Lagebild mit Kunde = die Geräte dieses Kunden → Kunde › Geräte (kein zweiter
+    // kundengefilterter Ort). `liste=inventar` aus Welle 2 ist gegenstandslos (eine Liste).
+    [/^rmm$/, (m, q) => {
+      const p = new URLSearchParams(q || "");
+      const kunde = p.get("kunde");
+      if (kunde) return `/kunden/${kunde}/geraete${kundeGeraeteFilter(p) ? `?filter=${kundeGeraeteFilter(p)}` : ""}`;
+      if (!p.has("liste")) return null;
+      p.delete("liste");
+      return withQuery("/rmm", p.toString());
+    }],
+    // Geräte-Lagebild (#/rmm/geraete): Zustandsfilter heißt in der einen Liste genauso (zustand=),
+    // Vorgabe war „Mit Befund". Mit Kunde → Kunde › Geräte.
     [/^rmm\/geraete$/, (m, q) => {
       const p = new URLSearchParams(q || "");
       const kunde = p.get("kunde");
       if (kunde) {
-        const z = p.has("zustand") ? p.get("zustand") : "problems";
-        return `/kunden/${kunde}/geraete${z && z !== "ok" ? "?filter=probleme" : ""}`;
+        if (!p.has("zustand")) p.set("zustand", "problems");
+        return `/kunden/${kunde}/geraete${kundeGeraeteFilter(p) ? `?filter=${kundeGeraeteFilter(p)}` : ""}`;
       }
-      return withQuery("/rmm", q, { ansicht: "geraete" });
+      if (!p.has("zustand")) p.set("zustand", "problems");
+      if (p.get("zustand") === "") p.delete("zustand");
+      return withQuery("/rmm", null, { ansicht: "geraete", ...Object.fromEntries(p) });
     }],
-    // „Alle Geräte" (device-file-ui.js) ist die Darstellung „Inventar" des Lagebilds „alle Geräte";
-    // alle Filter (agent, neustart, alarme, typ …) bleiben erhalten. Mit Kunde → Kunde › Geräte.
+    // „Alle Geräte" (device-file-ui.js) = die eine Geräteliste im Lagebild; alle Filter bleiben
+    // erhalten. Mit Kunde → Kunde › Geräte (Filter so nah wie möglich; die Adress-Suche `q` kennt
+    // die Kunden-Geräteliste nicht, Review Welle 2 M5).
     [/^geraete-alle$/, (m, q) => {
       const p = new URLSearchParams(q || "");
       const kunde = p.get("kunde");
-      if (kunde) {
-        const filter = { offline: "probleme", mit: "agent", online: "agent", ohne: "ohne" }[p.get("agent")];
-        return `/kunden/${kunde}/geraete${filter ? `?filter=${filter}` : ""}`;
-      }
-      return withQuery("/rmm", null, { ansicht: "geraete", liste: "inventar", ...Object.fromEntries(p) });
+      if (kunde) return `/kunden/${kunde}/geraete${kundeGeraeteFilter(p) ? `?filter=${kundeGeraeteFilter(p)}` : ""}`;
+      return withQuery("/rmm", null, { ansicht: "geraete", ...Object.fromEntries(p) });
     }],
-    [/^rmm\/vorfaelle$/, (m, q) => withQuery("/rmm/alarme", q, { ansicht: "vorfaelle" })],
+    // D7: RMM › Alarme hat keine Kundenauswahl mehr — Alarme/Vorfälle eines Kunden = Kunde › Alarme.
+    [/^rmm\/alarme$/, (m, q) => {
+      const p = new URLSearchParams(q || "");
+      const kunde = p.get("kunde");
+      if (!kunde) return null;
+      p.delete("kunde");
+      return withQuery(`/kunden/${kunde}/alarme`, p.toString());
+    }],
+    [/^rmm\/vorfaelle$/, (m, q) => {
+      const p = new URLSearchParams(q || "");
+      const kunde = p.get("kunde");
+      p.delete("kunde");
+      return withQuery(kunde ? `/kunden/${kunde}/alarme` : "/rmm/alarme", p.toString(), { ansicht: "vorfaelle" });
+    }],
     [/^verwaltung$/, (m, q) => withQuery("/datenpflege", q)],
     [/^verwaltung\/(papierkorb|abgleich|asset-typen|ausscheiden)$/, (m, q) => withQuery(`/datenpflege/${m[1]}`, q)],
     [/^verwaltung\/fristen-erinnerungen$/, (m, q) => withQuery("/datenpflege/fristen", q, { einstellungen: "1" })],
