@@ -50,7 +50,8 @@
           hit_delete_days: document.getElementById("s-delete").value,
           privacy_text: document.getElementById("s-privacy").value,
         });
-        document.getElementById("s-result").innerHTML = `<p class="muted">Gespeichert.</p>`;
+        window.stackDialog.notice("✓ Gespeichert");
+        document.getElementById("s-result").innerHTML = "";
       } catch (e) {
         document.getElementById("s-result").innerHTML = `<p class="field-error">${esc(e.message)}</p>`;
       }
