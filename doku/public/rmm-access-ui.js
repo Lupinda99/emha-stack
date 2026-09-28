@@ -53,13 +53,13 @@ function renderFilesTool(panel, agent) {
     const isDrives = !result.path;
     panel.innerHTML = `
       <div class="toolbar">
-        <nav aria-label="Pfad" class="cluster" style="gap:var(--space-1);">${crumbs(result.path)}</nav>
+        <nav aria-label="Pfad" class="gap-1 cluster">${crumbs(result.path)}</nav>
         <span class="spacer"></span>
         <button type="button" class="btn btn-ghost btn-sm" data-reload>Aktualisieren</button>
         ${!isDrives && mayWrite ? `<button type="button" class="btn btn-ghost btn-sm" data-mkdir>Neuer Ordner …</button>
           <label class="btn btn-ghost btn-sm" style="cursor:pointer;">Hochladen …<input type="file" data-upload hidden></label>` : ""}
       </div>
-      <p class="muted" style="font-size:var(--fs-sm); margin:var(--space-2) 0;">${entries.length} Einträge · Zugriff als SYSTEM</p>
+      <p class="mt-2 mb-2 mx-0 text-sm muted">${entries.length} Einträge · Zugriff als SYSTEM</p>
       <div class="table-scroll">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">${isDrives ? "Laufwerke" : `Inhalt von ${escapeHtml(result.path)}`}</caption>
@@ -68,11 +68,11 @@ function renderFilesTool(panel, agent) {
           ${result.parent !== undefined && result.path ? `<tr><th scope="row" data-label="Name"><button type="button" class="btn btn-ghost btn-sm" data-go="${escapeHtml(result.parent)}">${FOLDER_ICON} ..</button></th><td></td><td></td><td></td></tr>` : ""}
           ${entries.map((e) => `<tr>
             <th scope="row" data-label="Name">${e.type === "file"
-              ? `<span class="cluster" style="gap:var(--space-1);">${FILE_ICON} ${escapeHtml(e.name)}</span>`
+              ? `<span class="gap-1 cluster">${FILE_ICON} ${escapeHtml(e.name)}</span>`
               : `<button type="button" class="btn btn-ghost btn-sm" data-go="${escapeHtml(e.path)}">${e.type === "drive" ? DRIVE_ICON : FOLDER_ICON} ${escapeHtml(e.name)}${e.label ? ` (${escapeHtml(e.label)})` : ""}</button>`}
-              ${e.hidden || e.system || e.link ? `<span class="muted" style="font-size:var(--fs-xs);">${[e.hidden && "versteckt", e.system && "System", e.link && "Verknüpfung"].filter(Boolean).join(", ")}</span>` : ""}</th>
+              ${e.hidden || e.system || e.link ? `<span class="text-xs muted">${[e.hidden && "versteckt", e.system && "System", e.link && "Verknüpfung"].filter(Boolean).join(", ")}</span>` : ""}</th>
             <td data-label="Größe" class="num">${e.type === "drive" ? `${fmtBytes(e.free)} frei von ${fmtBytes(e.size)}` : e.type === "file" ? fmtBytes(e.size) : ""}</td>
-            <td data-label="Geändert" style="font-size:var(--fs-xs);">${e.modified ? escapeHtml(window.stackFormat.dateTime(e.modified)) : ""}</td>
+            <td data-label="Geändert" class="text-xs">${e.modified ? escapeHtml(window.stackFormat.dateTime(e.modified)) : ""}</td>
             <td data-label="Aktionen"><div class="cluster">
               ${e.type === "file" ? `<button type="button" class="btn btn-ghost btn-sm" data-download="${escapeHtml(e.path)}">Herunterladen</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-hash="${escapeHtml(e.path)}">SHA-256</button>` : ""}
@@ -83,7 +83,7 @@ function renderFilesTool(panel, agent) {
         </tbody>
       </table>
       </div>
-      <p id="files-status" role="status" class="muted" style="font-size:var(--fs-sm);"></p>`;
+      <p id="files-status" role="status" class="text-sm muted"></p>`;
     const status = panel.querySelector("#files-status");
     panel.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => open(b.dataset.go)));
     panel.querySelector("[data-reload]").addEventListener("click", () => open(current));
@@ -197,10 +197,10 @@ function renderRegistryTool(panel, agent) {
         <button type="button" class="btn btn-ghost btn-sm" data-goto>Öffnen</button>
         ${mayWrite ? `<button type="button" class="btn btn-ghost btn-sm" data-newkey>Neuer Schlüssel …</button><button type="button" class="btn btn-ghost btn-sm" data-newval>Neuer Wert …</button>` : ""}
       </div>
-      <p class="muted" style="font-size:var(--fs-sm);">HKCU ist die Registry des Agenten (SYSTEM). Die Einstellungen angemeldeter Benutzer stehen unter HKU\\&lt;SID&gt;.</p>
+      <p class="text-sm muted">HKCU ist die Registry des Agenten (SYSTEM). Die Einstellungen angemeldeter Benutzer stehen unter HKU\\&lt;SID&gt;.</p>
       <div class="grid-auto" style="grid-template-columns:minmax(12rem,1fr) 2fr; align-items:start;">
         <section class="card">
-          <h3 style="margin-top:0;">Schlüssel</h3>
+          <h3 class="mt-0">Schlüssel</h3>
           <ul class="run-list">
             ${parts.length ? `<li><button type="button" class="btn btn-ghost btn-sm" data-key="${escapeHtml(parts.slice(0, -1).join("\\"))}">..</button></li>` : ""}
             ${r.subkeys.map((k) => `<li><button type="button" class="btn btn-ghost btn-sm" data-key="${escapeHtml(r.path ? `${r.path}\\${k}` : k)}">${FOLDER_ICON} ${escapeHtml(k)}</button></li>`).join("") || '<li class="muted">keine Unterschlüssel</li>'}
@@ -208,14 +208,14 @@ function renderRegistryTool(panel, agent) {
           ${mayWrite && r.path ? `<button type="button" class="btn btn-ghost btn-sm" data-delkey>Diesen Schlüssel löschen …</button>` : ""}
         </section>
         <section class="card">
-          <h3 style="margin-top:0;">Werte</h3>
+          <h3 class="mt-0">Werte</h3>
           <div class="table-scroll"><table class="data-table is-compact is-cards">
             <caption class="sr-only">Werte</caption>
             <thead><tr><th scope="col">Name</th><th scope="col">Typ</th><th scope="col">Daten</th>${mayWrite ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
             <tbody>${r.values.map((v) => `<tr>
               <th scope="row" data-label="Name" class="mono">${escapeHtml(v.name || "(Standard)")}</th>
-              <td data-label="Typ" class="mono" style="font-size:var(--fs-xs);">${escapeHtml(v.type)}</td>
-              <td data-label="Daten" class="mono" style="font-size:var(--fs-xs); word-break:break-all;">${escapeHtml(v.data)}</td>
+              <td data-label="Typ" class="text-xs mono">${escapeHtml(v.type)}</td>
+              <td data-label="Daten" class="text-xs break-all mono">${escapeHtml(v.data)}</td>
               ${mayWrite ? `<td data-label="Aktionen"><div class="cluster"><button type="button" class="btn btn-ghost btn-sm" data-edit="${escapeHtml(v.name)}" data-type="${escapeHtml(v.type)}">Ändern …</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-delval="${escapeHtml(v.name)}">Löschen</button></div></td>` : ""}
             </tr>`).join("") || `<tr><td colspan="4" class="muted">keine Werte</td></tr>`}</tbody>
@@ -287,7 +287,7 @@ function renderTerminalTool(panel, agent) {
         <button type="button" class="btn btn-primary btn-sm" data-open>Terminal öffnen</button>
         <button type="button" class="btn btn-ghost btn-sm" data-close hidden>Beenden</button>
         <span class="spacer"></span>
-        <span id="term-state" role="status" class="muted" style="font-size:var(--fs-sm);">nicht verbunden</span>
+        <span id="term-state" role="status" class="text-sm muted">nicht verbunden</span>
       </div>
       <pre id="term-out" class="terminal-screen" aria-live="polite" aria-label="Terminal-Ausgabe"></pre>
       <form id="term-form" class="cluster" style="flex-wrap:nowrap;">
@@ -295,7 +295,7 @@ function renderTerminalTool(panel, agent) {
         <input id="term-in" class="mono" autocomplete="off" spellcheck="false" disabled placeholder="Befehl eingeben, Enter sendet" style="flex:1;">
         <button type="submit" class="btn btn-ghost btn-sm" disabled>Senden</button>
       </form>
-      <p class="hint" style="margin:0;">Läuft als SYSTEM. Jede Eingabe wird protokolliert. Programme, die ein eigenes Konsolenfenster brauchen, gehen hier nicht — dafür gibt es Remote Desktop.</p>
+      <p class="m-0 hint">Läuft als SYSTEM. Jede Eingabe wird protokolliert. Programme, die ein eigenes Konsolenfenster brauchen, gehen hier nicht — dafür gibt es Remote Desktop.</p>
     </section>`;
   const out = panel.querySelector("#term-out");
   const input = panel.querySelector("#term-in");
@@ -409,7 +409,7 @@ function renderRemoteTool(panel, agent) {
       <section class="card stack">
         <div class="toolbar">
           <div><strong>Fernsteuerung</strong> ${r.installed ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("info", "nicht eingerichtet")}
-            <div class="muted" style="font-size:var(--fs-sm);">Richtlinie: ${escapeHtml(CONSENT_TEXT[r.consent] || r.consent)} (${escapeHtml(r.consentSource)})</div></div>
+            <div class="text-sm muted">Richtlinie: ${escapeHtml(CONSENT_TEXT[r.consent] || r.consent)} (${escapeHtml(r.consentSource)})</div></div>
           <span class="spacer"></span>
           ${may && r.installed && !disabled ? `${openBtn("desktop", "Bildschirm", "btn-primary")}
             ${openBtn("terminal", "Konsole", "btn-ghost")}
@@ -419,13 +419,13 @@ function renderRemoteTool(panel, agent) {
         </div>
         ${!r.configured ? `<div class="callout callout-warn">Auf diesem Server ist die Fernsteuerung noch nicht eingerichtet (scripts/remote-setup.sh).</div>` : ""}
         ${disabled ? `<div class="callout">Die Richtlinie sperrt die Fernsteuerung für dieses Gerät.</div>` : ""}
-        ${may && r.installed && !disabled && blockedList.length ? `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Eingeschränkt:</strong></p>
-          <ul style="margin:var(--space-1) 0 0;">${blockedList.map(([mode, why]) => `<li>${escapeHtml(MODE_NAMES[mode] || mode)}: ${escapeHtml(why)}</li>`).join("")}</ul></div>` : ""}
-        ${cmd && !["success", "failed", "expired", "cancelled"].includes(cmd.status) ? `<p class="muted" role="status" style="margin:0;">${escapeHtml(cmd.type === "REMOTE_INSTALL" ? "Einrichtung" : "Entfernen")} läuft …</p>` : ""}
+        ${may && r.installed && !disabled && blockedList.length ? `<div class="callout callout-warn"><p class="m-0"><span aria-hidden="true">!</span> <strong>Eingeschränkt:</strong></p>
+          <ul class="mt-1 mb-0 mx-0">${blockedList.map(([mode, why]) => `<li>${escapeHtml(MODE_NAMES[mode] || mode)}: ${escapeHtml(why)}</li>`).join("")}</ul></div>` : ""}
+        ${cmd && !["success", "failed", "expired", "cancelled"].includes(cmd.status) ? `<p class="m-0 muted" role="status">${escapeHtml(cmd.type === "REMOTE_INSTALL" ? "Einrichtung" : "Entfernen")} läuft …</p>` : ""}
         ${cmd && cmd.status === "failed" ? rmmErrorHtml(`Letzter Versuch fehlgeschlagen: ${cmd.output || ""}`, false) : ""}
-        <p class="hint" style="margin:0;">Die Sitzung öffnet sich in einem neuen Fenster auf remote-Server. Jede Sitzung wird protokolliert${r.consent !== "unattended" ? "; der angemeldete Benutzer muss zustimmen" : ""}.</p>
+        <p class="m-0 hint">Die Sitzung öffnet sich in einem neuen Fenster auf remote-Server. Jede Sitzung wird protokolliert${r.consent !== "unattended" ? "; der angemeldete Benutzer muss zustimmen" : ""}.</p>
       </section>
-      ${r.sessions.length ? `<section class="card" style="margin-top:var(--space-4);"><h3 style="margin-top:0;">Letzte Sitzungen</h3>
+      ${r.sessions.length ? `<section class="mt-4 card"><h3 class="mt-0">Letzte Sitzungen</h3>
         <ul class="run-list">${r.sessions.map((s) => `<li>${escapeHtml(window.stackFormat.dateTime(s.opened_at))} · ${escapeHtml(s.opened_by)} · ${escapeHtml(s.mode)}</li>`).join("")}</ul></section>` : ""}`;
     panel.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", async () => {
       // Das Fenster sofort öffnen (sonst blockiert der Browser es als Popup), die Adresse folgt.

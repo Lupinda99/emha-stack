@@ -32,25 +32,25 @@ function renderUpdatesTool(panel, agent) {
       <section class="card stack">
         <div class="toolbar">
           <div><strong>${open.length}</strong> ausstehend${data.agent.pendingReboot ? ` · ${rmmStatusBadge("warn", "Neustart ausstehend")}` : ""}
-            <div class="muted" style="font-size:var(--fs-sm);">Zuletzt gesucht: ${escapeHtml(data.agent.lastScanAt ? window.stackFormat.dateTime(data.agent.lastScanAt) : "noch nie")}</div></div>
+            <div class="text-sm muted">Zuletzt gesucht: ${escapeHtml(data.agent.lastScanAt ? window.stackFormat.dateTime(data.agent.lastScanAt) : "noch nie")}</div></div>
           <span class="spacer"></span>
           ${can("rmm.patch.scan") ? `<button type="button" class="btn btn-ghost btn-sm" data-scan>Jetzt suchen</button>` : ""}
           ${mayInstall && open.length ? `<button type="button" class="btn btn-primary btn-sm" data-install>Ausgewählte installieren …</button>` : ""}
         </div>
-        <p class="muted" style="margin:0; font-size:var(--fs-sm);">${escapeHtml(patchPolicyText(data.policy))} — <a href="#/rmm/updates">Freigaben</a></p>
+        <p class="m-0 text-sm muted">${escapeHtml(patchPolicyText(data.policy))} — <a href="#/rmm/updates">Freigaben</a></p>
       </section>
-      ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Keine Updates bekannt</h2><p>Nach der ersten Suche stehen hier die ausstehenden Windows-Updates.</p></div>` : `
-      <section class="card" style="margin-top:var(--space-4);">
+      ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Keine Updates bekannt</h2><p>Nach der ersten Suche stehen hier die ausstehenden Windows-Updates.</p></div>` : `
+      <section class="mt-4 card">
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">Windows-Updates dieses Geräts</caption>
           <thead><tr>${mayInstall ? '<th scope="col"><span class="sr-only">Auswahl</span></th>' : ""}<th scope="col">Update</th><th scope="col">Schwere</th><th scope="col">Stand</th><th scope="col">Freigabe</th></tr></thead>
           <tbody>${data.items.map((p) => `<tr>
             ${mayInstall ? `<td data-label="Auswahl">${p.status === "detected" || p.status === "failed" ? `<input type="checkbox" data-upd="${escapeHtml(p.update_id)}" aria-label="${escapeHtml(p.title)} auswählen" ${p.decision === "approved" ? "checked" : ""}>` : ""}</td>` : ""}
             <th scope="row" data-label="Update">${escapeHtml(p.title)}
-              <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${p.kb ? `KB${escapeHtml(p.kb)} · ` : ""}${escapeHtml((p.categories || []).join(", "))}${p.size_mb ? ` · ${p.size_mb} MB` : ""}${p.last_result && p.status === "failed" ? ` · ${escapeHtml(p.last_result)}` : ""}</div></th>
+              <div class="text-xs fw-normal muted">${p.kb ? `KB${escapeHtml(p.kb)} · ` : ""}${escapeHtml((p.categories || []).join(", "))}${p.size_mb ? ` · ${p.size_mb} MB` : ""}${p.last_result && p.status === "failed" ? ` · ${escapeHtml(p.last_result)}` : ""}</div></th>
             <td data-label="Schwere">${p.severity ? escapeHtml(SEVERITY_DE[p.severity] || p.severity) : '<span class="muted">–</span>'}</td>
             <td data-label="Stand">${patchBadge(PATCH_STATUS, p.status)}</td>
-            <td data-label="Freigabe">${patchBadge(PATCH_DECISION, p.decision)}${p.held ? ` ${rmmStatusBadge("danger", "zurückgehalten")}` : p.decision === "approved" && !p.ringReady ? ` ${rmmStatusBadge("info", "wartet")} <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(p.waitReason || "wartet auf Ring")}</span>` : ""}${p.gateNote ? ` <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(p.gateNote)}</span>` : ""}</td>
+            <td data-label="Freigabe">${patchBadge(PATCH_DECISION, p.decision)}${p.held ? ` ${rmmStatusBadge("danger", "zurückgehalten")}` : p.decision === "approved" && !p.ringReady ? ` ${rmmStatusBadge("info", "wartet")} <span class="text-xs muted">${escapeHtml(p.waitReason || "wartet auf Ring")}</span>` : ""}${p.gateNote ? ` <span class="text-xs muted">${escapeHtml(p.gateNote)}</span>` : ""}</td>
           </tr>`).join("")}</tbody>
         </table>
       </section>`}`;
@@ -95,27 +95,27 @@ async function mountAgentReleases(container) {
   try { data = await api("/api/rmm/agent-releases"); } catch (err) { container.innerHTML = rmmErrorHtml(err.message, false); return; }
   const may = can("rmm.agent.update");
   container.innerHTML = `
-    <section class="card stack" style="margin-top:var(--space-4);">
-      <h2 style="margin:0;">Selbstupdate der Agenten</h2>
-      <p style="margin:0;">Ein Release besteht aus MSI, Manifest und Signatur. Signiert wird auf dem Arbeitsplatz mit
+    <section class="mt-4 card stack">
+      <h2 class="m-0">Selbstupdate der Agenten</h2>
+      <p class="m-0">Ein Release besteht aus MSI, Manifest und Signatur. Signiert wird auf dem Arbeitsplatz mit
         <code>agent/release/sign-release.mjs</code> — der Schlüssel liegt nie auf dem Server. Jeder Agent prüft die Signatur, die Prüfsumme
         und die <strong>Authenticode-Signatur</strong> der MSI; ohne sie installiert er nicht. Angeboten wird bis zum gewählten Ring
         (0 intern, 1 Pilot, 2 Teilmenge, 3 alle) im Kanal der Richtlinie.</p>
-      <p class="muted" style="margin:0; font-size:var(--fs-sm);">Im Einsatz: ${data.fleet.map((f) => `${escapeHtml(f.agent_version || "?")} × ${f.n}`).join(" · ") || "keine Agenten"}</p>
+      <p class="m-0 text-sm muted">Im Einsatz: ${data.fleet.map((f) => `${escapeHtml(f.agent_version || "?")} × ${f.n}`).join(" · ") || "keine Agenten"}</p>
       ${data.items.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">
         <caption class="sr-only">Releases</caption>
         <thead><tr><th scope="col">Version</th><th scope="col">Kanal</th><th scope="col">Authenticode</th><th scope="col">Ring</th><th scope="col">Stand der Geräte</th>${may ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${data.items.map((r) => `<tr>
           <th scope="row" data-label="Version">${escapeHtml(r.version)}${r.withdrawn_at ? ` ${rmmStatusBadge("warn", "zurückgezogen")}` : ""}
-            <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(window.stackFormat.dateTime(r.published_at))} · ${escapeHtml(r.published_by)}</div></th>
+            <div class="text-xs fw-normal muted">${escapeHtml(window.stackFormat.dateTime(r.published_at))} · ${escapeHtml(r.published_by)}</div></th>
           <td data-label="Kanal">${escapeHtml(r.channel)}</td>
           <td data-label="Authenticode">${r.authenticode ? rmmStatusBadge("ok", "signiert") : rmmStatusBadge("danger", "fehlt — wird nicht installiert")}</td>
           <td data-label="Ring">${may ? `<select data-ring="${r.id}" aria-label="Ring für ${escapeHtml(r.version)}">${[0, 1, 2, 3].map((n) => `<option value="${n}" ${n === r.rollout_ring ? "selected" : ""}>bis Ring ${n}</option>`).join("")}</select>` : `bis Ring ${r.rollout_ring}`}</td>
           <td data-label="Stand der Geräte"><div class="cluster">${Object.entries(r.states || {}).map(([k, n]) => { const [kind, t] = UPDATE_STATE[k] || ["info", k]; return `${rmmStatusBadge(kind, t)} ${n}`; }).join(" ") || '<span class="muted">–</span>'}</div></td>
           ${may ? `<td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-withdraw="${r.id}" data-on="${r.withdrawn_at ? 0 : 1}">${r.withdrawn_at ? "Wieder anbieten" : "Zurückziehen"}</button></td>` : ""}
-        </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch kein Release hochgeladen.</p>`}
+        </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 muted">Noch kein Release hochgeladen.</p>`}
       ${may ? `<form id="rel-form" class="stack">
-        <h3 style="margin:0;">Release hochladen</h3>
+        <h3 class="m-0">Release hochladen</h3>
         <div class="field-row">
           <div class="field"><label for="rel-msi">MSI</label><input id="rel-msi" type="file" accept=".msi" required></div>
           <div class="field"><label for="rel-manifest">Manifest (.manifest.json)</label><input id="rel-manifest" type="file" accept=".json" required></div>
@@ -162,22 +162,22 @@ function patchBrakeHtml(brake, mayApprove) {
   const SOURCE = { gate: "Gesundheits-Tor", manual: "von Hand", withdraw: "Freigabe zurückgezogen" };
   return `
     <section class="card stack" id="upd-brake">
-      <div class="cluster" style="justify-content:space-between;">
-        <h2 style="margin:0;">Notbremse</h2>
+      <div class="justify-between cluster">
+        <h2 class="m-0">Notbremse</h2>
         ${stopped ? rmmStatusBadge("danger", `gezogen für alle Kunden — ${stopped.by}, ${window.stackFormat.dateTime(stopped.at)}`)
           : brake.customers.length ? rmmStatusBadge("warn", `gezogen für ${brake.customers.length} ${brake.customers.length === 1 ? "Kunde" : "Kunden"}`) : rmmStatusBadge("ok", "nicht gezogen")}
       </div>
-      <p style="margin:0;">Hält jede Update-Installation sofort an — automatisch wie von Hand — und bricht wartende Installationen ab. Schon laufende Installationen laufen zu Ende. Suchen laufen weiter.</p>
-      ${brake.customers.length ? `<p style="margin:0;">Gezogen für: ${brake.customers.map((c) => `<strong>${escapeHtml(c.customerName)}</strong> <span class="muted">(${escapeHtml(c.by)})</span>${mayApprove ? ` <button type="button" class="btn btn-ghost btn-sm" data-brake-release="${c.customerId}">lösen</button>` : ""}`).join(" · ")}</p>` : ""}
+      <p class="m-0">Hält jede Update-Installation sofort an — automatisch wie von Hand — und bricht wartende Installationen ab. Schon laufende Installationen laufen zu Ende. Suchen laufen weiter.</p>
+      ${brake.customers.length ? `<p class="m-0">Gezogen für: ${brake.customers.map((c) => `<strong>${escapeHtml(c.customerName)}</strong> <span class="muted">(${escapeHtml(c.by)})</span>${mayApprove ? ` <button type="button" class="btn btn-ghost btn-sm" data-brake-release="${c.customerId}">lösen</button>` : ""}`).join(" · ")}</p>` : ""}
       ${mayApprove ? `<div class="cluster">
         ${stopped ? `<button type="button" class="btn btn-primary" data-brake="release">Notbremse lösen (alle Kunden) …</button>` : `<button type="button" class="btn btn-danger" data-brake="stop">Notbremse ziehen …</button>`}
       </div>` : ""}
-      ${holds.length ? `<h3 style="margin:var(--space-2) 0 0;">Zurückgehaltene Updates</h3>
+      ${holds.length ? `<h3 class="mt-2 mb-0 mx-0">Zurückgehaltene Updates</h3>
         <ul class="plain-list">${holds.map((h) => `<li>
-          <div class="cluster" style="align-items:baseline;">${rmmStatusBadge(h.source === "gate" ? "danger" : "warn", SOURCE[h.source] || h.source)}
+          <div class="items-baseline cluster">${rmmStatusBadge(h.source === "gate" ? "danger" : "warn", SOURCE[h.source] || h.source)}
             <strong>${h.kb ? `KB${escapeHtml(h.kb)}` : ""} ${escapeHtml(h.title)}</strong> <span class="muted">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"} · ${escapeHtml(window.stackFormat.dateTime(h.heldAt))} · ${escapeHtml(h.heldBy)}</span>
             ${mayApprove ? `<button type="button" class="btn btn-ghost btn-sm" data-hold-release="${escapeHtml(h.updateId)}" data-hold-customer="${h.customerId || ""}">Halt aufheben …</button>` : ""}</div>
-          <div style="font-size:var(--fs-sm);">${escapeHtml(h.reason)}</div></li>`).join("")}</ul>` : ""}
+          <div class="text-sm">${escapeHtml(h.reason)}</div></li>`).join("")}</ul>` : ""}
     </section>`;
 }
 
@@ -186,7 +186,7 @@ function wirePatchBrake(root, customers, rerender) {
     const answer = await rmmDialog(`
       <h2>Patch-Notbremse ziehen</h2>
       <form id="brake-form" class="stack">
-        <p style="margin:0;">Keine neuen Update-Installationen mehr, wartende werden abgebrochen. Lösen geht jederzeit hier.</p>
+        <p class="m-0">Keine neuen Update-Installationen mehr, wartende werden abgebrochen. Lösen geht jederzeit hier.</p>
         <div class="field"><label for="brake-scope">Gilt für</label><select id="brake-scope"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
         <div class="field"><label for="brake-note">Grund</label><input id="brake-note" maxlength="300" placeholder="z. B. Bluescreen nach KB… auf Testgeräten"></div>
         <div class="cluster"><button type="submit" class="btn btn-danger">Notbremse ziehen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
@@ -231,7 +231,7 @@ async function renderRmmUpdates() {
         <p>Ausstehende Updates über alle Geräte, Freigaben, Notbremse und zurückgehaltene Updates. Rollout-Ringe: Ring 0 sofort, Ring 1 nach 2, Ring 2 nach 5, Ring 3 nach 7 Tagen — und erst, wenn der Ring darunter das Update seit der Beobachtungszeit der Richtlinie hat (Gesundheits-Tor).</p></div>
     </div>
     ${patchBrakeHtml(brake, mayApprove)}
-    ${mayApprove ? `<div class="toolbar" style="margin-top:var(--space-4);">
+    ${mayApprove ? `<div class="mt-4 toolbar">
       <button type="button" class="btn btn-secondary" data-quick>Sicherheits- und kritische Updates des Monats freigeben …</button>
     </div>
     <div class="toolbar" id="upd-bulk" role="region" aria-label="Sammelfreigabe" hidden>
@@ -240,25 +240,25 @@ async function renderRmmUpdates() {
       <button type="button" class="btn btn-secondary btn-sm" data-bulk-decide="deferred">Zurückstellen …</button>
       <button type="button" class="btn btn-secondary btn-sm" data-bulk-decide="declined">Ablehnen …</button>
     </div>` : ""}
-    <section class="card stack" style="margin-top:var(--space-4);">
-      <p style="margin:0;">Freigaben gelten für alle Kunden oder für einen; die Kundenfreigabe gewinnt.
+    <section class="mt-4 card stack">
+      <p class="m-0">Freigaben gelten für alle Kunden oder für einen; die Kundenfreigabe gewinnt.
         Installiert wird im Wartungsfenster aus der <a href="#/rmm/richtlinien">Richtlinie</a> — bei „automatisch nach Regel" auch ohne ausdrückliche Freigabe, je nach Einstellung.
         Gehen nach einer Installation auffällig viele Geräte offline, scheitern oder bekommen einen Fehler-Alarm, hält das Gesundheits-Tor das Update überall an.</p>
     </section>
-    ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Nichts ausstehend</h2><p>Kein Gerät meldet fehlende Updates — oder es hat noch keines gesucht.</p></div>` : `
-    <section class="card" style="margin-top:var(--space-4);">
+    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Nichts ausstehend</h2><p>Kein Gerät meldet fehlende Updates — oder es hat noch keines gesucht.</p></div>` : `
+    <section class="mt-4 card">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Ausstehende Updates</caption>
         <thead><tr>${mayApprove ? `<th class="select-cell"><input type="checkbox" id="upd-all" aria-label="Alle Updates auswählen"></th>` : ""}<th scope="col">Update</th><th scope="col">Schwere</th><th scope="col" class="num">Fehlt</th><th scope="col" class="num">Fehlgeschl.</th><th scope="col" class="num">Installiert</th><th scope="col">Freigabe</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${data.items.map((u) => `<tr data-row-menu="">
           ${mayApprove ? `<td class="select-cell"><input type="checkbox" class="upd-select" data-id="${escapeHtml(u.update_id)}" aria-label="${escapeHtml(u.title)} auswählen"></td>` : ""}
           <th scope="row" data-label="Update"><button type="button" class="row-link" data-devices="${escapeHtml(u.update_id)}">${escapeHtml(u.title)}</button>
-            <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${u.kb ? `KB${escapeHtml(u.kb)} · ` : ""}${escapeHtml((u.categories || []).join(", "))}${u.released_at ? ` · ${escapeHtml(new Date(u.released_at).toLocaleDateString("de-DE"))}` : ""}</div></th>
+            <div class="text-xs fw-normal muted">${u.kb ? `KB${escapeHtml(u.kb)} · ` : ""}${escapeHtml((u.categories || []).join(", "))}${u.released_at ? ` · ${escapeHtml(new Date(u.released_at).toLocaleDateString("de-DE"))}` : ""}</div></th>
           <td data-label="Schwere">${u.severity ? escapeHtml(SEVERITY_DE[u.severity] || u.severity) : '<span class="muted">–</span>'}</td>
           <td data-label="Fehlt" class="num">${u.missing}</td>
           <td data-label="Fehlgeschl." class="num">${u.failed ? rmmStatusBadge("danger", String(u.failed)) : "0"}</td>
           <td data-label="Installiert" class="num">${u.installed}</td>
-          <td data-label="Freigabe"><div class="cluster">${(u.holds || []).map((h) => `${rmmStatusBadge("danger", "zurückgehalten")}<span style="font-size:var(--fs-xs);">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"}</span>`).join(" ")}${u.approvals.length ? u.approvals.map((a) => `${patchBadge(PATCH_DECISION, a.decision)}<span style="font-size:var(--fs-xs);">${a.customerName ? escapeHtml(a.customerName) : "alle Kunden"}</span>`).join(" ") : '<span class="muted">nach Richtlinie</span>'}</div></td>
+          <td data-label="Freigabe"><div class="cluster">${(u.holds || []).map((h) => `${rmmStatusBadge("danger", "zurückgehalten")}<span class="text-xs">${h.customerName ? escapeHtml(h.customerName) : "alle Kunden"}</span>`).join(" ")}${u.approvals.length ? u.approvals.map((a) => `${patchBadge(PATCH_DECISION, a.decision)}<span class="text-xs">${a.customerName ? escapeHtml(a.customerName) : "alle Kunden"}</span>`).join(" ") : '<span class="muted">nach Richtlinie</span>'}</div></td>
           <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${u.title}`) : ""}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm" data-devices="${escapeHtml(u.update_id)}">Geräte anzeigen</button>
             ${mayApprove ? `<button type="button" class="btn btn-ghost btn-sm" data-decide="${escapeHtml(u.update_id)}">Entscheiden …</button>
@@ -307,12 +307,12 @@ async function renderRmmUpdates() {
     const answer = await rmmDialog(`
       <h2>Sicherheits- und kritische Updates freigeben</h2>
       <form id="quick-form" class="stack">
-        <p style="margin:0;">Gibt alle ausstehenden Updates mit Schwere kritisch/wichtig oder der Kategorie Sicherheit/kritisch frei, die im gewählten Zeitraum erschienen sind. Bestehende Entscheidungen (auch Ablehnungen) bleiben unberührt.</p>
+        <p class="m-0">Gibt alle ausstehenden Updates mit Schwere kritisch/wichtig oder der Kategorie Sicherheit/kritisch frei, die im gewählten Zeitraum erschienen sind. Bestehende Entscheidungen (auch Ablehnungen) bleiben unberührt.</p>
         <div class="field-row">
           <div class="field"><label for="q-scope">Gilt für</label><select id="q-scope"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
           <div class="field"><label for="q-days">Erschienen in den letzten … Tagen</label><input id="q-days" type="number" min="1" max="365" value="31"></div>
         </div>
-        <p class="muted" id="q-preview" role="status" style="margin:0;"></p>
+        <p class="m-0 muted" id="q-preview" role="status"></p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Freigeben</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "quick-form", (form) => ({ customerId: form.querySelector("#q-scope").value || null, days: Number(form.querySelector("#q-days").value) }), (form) => {
       const preview = async () => {
@@ -338,11 +338,11 @@ async function renderRmmUpdates() {
     const answer = await rmmDialog(`
       <h2>${escapeHtml(u.title)} zurückhalten</h2>
       <form id="hold-form" class="stack">
-        <p style="margin:0;">Ein zurückgehaltenes Update installiert die Automatik nirgends mehr, bis jemand den Halt aufhebt — auch wenn es freigegeben ist.</p>
+        <p class="m-0">Ein zurückgehaltenes Update installiert die Automatik nirgends mehr, bis jemand den Halt aufhebt — auch wenn es freigegeben ist.</p>
         <div class="field"><label for="hold-scope">Gilt für</label><select id="hold-scope"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
         <div class="field"><label for="hold-reason">Grund</label><input id="hold-reason" maxlength="500" required placeholder="z. B. Bluescreen auf zwei Testgeräten"></div>
         <label class="check"><input type="checkbox" id="hold-withdraw" checked> Freigabe zurückziehen: wartende Installationen abbrechen</label>
-        <p class="muted" style="margin:0;">Schon installiert? Bibliotheksskript „Windows-Update (KB) deinstallieren“ als Job auf die betroffenen Geräte.</p>
+        <p class="m-0 muted">Schon installiert? Bibliotheksskript „Windows-Update (KB) deinstallieren“ als Job auf die betroffenen Geräte.</p>
         <div class="cluster"><button type="submit" class="btn btn-danger">Zurückhalten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "hold-form", (form) => {
       const reason = form.querySelector("#hold-reason").value.trim();
@@ -395,7 +395,7 @@ async function openPatchDevices(u) {
   openDialog(`
     <h2>${escapeHtml(u.title)}</h2>
     <div class="stack">
-      <p class="muted" style="margin:0;">${u.kb ? `KB${escapeHtml(u.kb)} · ` : ""}${data.items.length} ${data.items.length === 1 ? "Gerät" : "Geräte"} kennen dieses Update.</p>
+      <p class="m-0 muted">${u.kb ? `KB${escapeHtml(u.kb)} · ` : ""}${data.items.length} ${data.items.length === 1 ? "Gerät" : "Geräte"} kennen dieses Update.</p>
       ${data.items.length ? `<div class="table-scroll"><table class="data-table is-compact no-cards">
         <caption class="sr-only">Geräte zu diesem Update</caption>
         <thead><tr>${mayInstall ? `<th class="select-cell"><input type="checkbox" id="pd-all" aria-label="Alle ausstehenden Geräte auswählen"></th>` : ""}<th scope="col">Gerät</th><th scope="col">Kunde</th><th scope="col">Stand</th><th scope="col">Fehler</th></tr></thead>
@@ -403,12 +403,12 @@ async function openPatchDevices(u) {
           ${mayInstall ? `<td class="select-cell">${pending(i) ? `<input type="checkbox" class="pd-select" data-agent="${i.agent_id}" aria-label="${escapeHtml(i.hostname)} auswählen">` : ""}</td>` : ""}
           <td>${i.general_device_id ? `<a href="#/kunden/${i.customer_id}/geraet/g${i.general_device_id}" target="_blank" rel="noopener">${escapeHtml(i.hostname)}</a>` : escapeHtml(i.hostname)}</td>
           <td>${escapeHtml(i.customer_name)}</td>
-          <td>${patchBadge(PATCH_STATUS, i.status)}${i.attempts ? ` <span class="muted" style="font-size:var(--fs-xs);">${i.attempts}×</span>` : ""}</td>
-          <td>${i.status === "failed" ? `${i.errorText ? `<strong>${escapeHtml(i.errorText)}</strong><br>` : ""}<span class="muted mono" style="font-size:var(--fs-xs);">${escapeHtml(i.last_result || "")}</span>` : '<span class="muted">–</span>'}</td>
+          <td>${patchBadge(PATCH_STATUS, i.status)}${i.attempts ? ` <span class="text-xs muted">${i.attempts}×</span>` : ""}</td>
+          <td>${i.status === "failed" ? `${i.errorText ? `<strong>${escapeHtml(i.errorText)}</strong><br>` : ""}<span class="text-xs muted mono">${escapeHtml(i.last_result || "")}</span>` : '<span class="muted">–</span>'}</td>
         </tr>`).join("")}</tbody></table></div>` : ""}
       ${mayInstall ? `<label class="check"><input type="checkbox" id="pd-reboot"> Falls nötig, danach neu starten (5 Minuten Vorwarnung)</label>
         <label class="check"><input type="checkbox" id="pd-servers"> Server und Domänencontroller einschließen (nur mit dem Recht „Massen-Neustarts ohne Obergrenze“)</label>
-        <p class="field-hint" style="margin:0;">Mit Neustart — oder wenn die Richtlinie nach Frist neu startet — gelten die Regeln des Massen-Neustarts: Server werden ohne Haken ausgelassen, die Zahl der Geräte wird eingetippt, 5 Minuten Vorlauf.</p>` : ""}
+        <p class="m-0 field-hint">Mit Neustart — oder wenn die Richtlinie nach Frist neu startet — gelten die Regeln des Massen-Neustarts: Server werden ohne Haken ausgelassen, die Zahl der Geräte wird eingetippt, 5 Minuten Vorlauf.</p>` : ""}
       <div class="cluster">
         ${mayInstall ? `<button type="button" class="btn btn-primary" id="pd-install">Auf ausgewählten Geräten jetzt installieren</button>` : ""}
         <button type="button" class="btn btn-ghost" id="pd-close">Schließen</button>

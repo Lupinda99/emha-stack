@@ -141,7 +141,7 @@ async function renderFristenEinstellungenView() {
       <div>
         <div class="crumb"><a href="#/verwaltung">Verwaltung</a></div>
         <h1>Fristen-Erinnerungen</h1>
-        <p class="muted" style="margin:0.2rem 0 0;">
+        <p class="mt-1 mb-0 mx-0 muted">
           Standard-Vorlaufstufen je Fristart (z. B. ${escapeHtml(data.defaultStages.join("/"))} Tage vorher). Der
           tägliche Takt meldet jede erreichte Stufe einmal per Mail an tool-doku, zusätzlich zum
           bestehenden Wochen-Digest. Einzelne Fristen lassen sich in der

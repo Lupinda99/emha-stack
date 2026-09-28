@@ -14,7 +14,7 @@ function libCategoryOptions(items) {
 }
 
 function libMetaLine(entry) {
-  return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+  return `<p class="m-0 text-sm muted">
     <strong>Benötigte Rechte:</strong> ${escapeHtml(entry.requiredRights)} ·
     <strong>Laufzeit:</strong> ${escapeHtml(entry.estimatedRuntime)} ·
     <strong>Mindestens:</strong> ${escapeHtml(entry.minWindowsVersion)}</p>`;
@@ -38,7 +38,7 @@ async function renderScriptLibraryList(view) {
       <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/skripte">Skripte</a></div><h1>Bibliothek</h1></div>
     </div>
     <section class="card stack">
-      <p style="margin:0;">Fertige, geprüfte PowerShell-Bausteine aus dem Alltag eines Systemhauses. Direkt ausführen geht von hier
+      <p class="m-0">Fertige, geprüfte PowerShell-Bausteine aus dem Alltag eines Systemhauses. Direkt ausführen geht von hier
         nicht — erst „Als eigenes Skript übernehmen" legt ein eigenes, veröffentlichtes Skript an (dieselbe Prüfung und Versionierung
         wie bei jedem selbst geschriebenen Skript).</p>
       <div class="field-row">
@@ -57,7 +57,7 @@ async function renderScriptLibraryList(view) {
       (!q || e.name.toLowerCase().includes(q) || e.description.toLowerCase().includes(q))
     );
     if (filtered.length === 0) {
-      listEl.innerHTML = `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Nichts gefunden</h2><p>Andere Suche oder Kategorie versuchen.</p></div>`;
+      listEl.innerHTML = `<div class="mt-4 empty-state"><h2>Nichts gefunden</h2><p>Andere Suche oder Kategorie versuchen.</p></div>`;
       return;
     }
     const byCat = new Map();
@@ -66,8 +66,8 @@ async function renderScriptLibraryList(view) {
       byCat.get(e.category).push(e);
     }
     listEl.innerHTML = [...byCat].map(([cat2, entries]) => `
-      <section class="card" style="margin-top:var(--space-4);">
-        <h2 style="margin-top:0;">${escapeHtml(cat2)}</h2>
+      <section class="mt-4 card">
+        <h2 class="mt-0">${escapeHtml(cat2)}</h2>
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">${escapeHtml(cat2)}</caption>
           <thead><tr><th scope="col">Baustein</th><th scope="col">Ändert System</th><th scope="col">Übernommen</th></tr></thead>
@@ -80,7 +80,7 @@ async function renderScriptLibraryList(view) {
                 : rmmStatusBadge("ok", `${e.adopted.length}x, aktuell`);
             return `<tr>
               <th scope="row" data-label="Baustein"><a class="row-link" href="#/rmm/skripte/bibliothek/${encodeURIComponent(e.id)}">${escapeHtml(e.name)}</a>
-                <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(e.description.slice(0, 140))}</div></th>
+                <div class="text-xs fw-normal muted">${escapeHtml(e.description.slice(0, 140))}</div></th>
               <td data-label="Ändert System">${e.changesSystem ? rmmStatusBadge("warn", "ja") : rmmStatusBadge("ok", "nein")}</td>
               <td data-label="Übernommen">${status}</td>
             </tr>`;
@@ -112,22 +112,22 @@ async function renderScriptLibraryDetail(view, id) {
       <div class="cluster">${rmmStatusBadge("info", entry.category)} ${rmmStatusBadge("info", entry.language === "cmd" ? "CMD" : "PowerShell")}
         ${entry.changesSystem ? rmmStatusBadge("warn", "ändert das System") : rmmStatusBadge("ok", "verändert nichts")}
         ${rmmStatusBadge("info", `Bibliotheksversion ${entry.version}`)}</div>
-      <p style="margin:0;">${escapeHtml(entry.description)}</p>
+      <p class="m-0">${escapeHtml(entry.description)}</p>
       ${libMetaLine(entry)}
       ${(entry.parameters || []).length
-        ? `<p style="font-size:var(--fs-sm); margin:0;"><strong>Parameter:</strong> ${entry.parameters.map((p) =>
+        ? `<p class="m-0 text-sm"><strong>Parameter:</strong> ${entry.parameters.map((p) =>
             `${escapeHtml(p.label || p.name)} (${escapeHtml(p.type)}${p.required ? ", Pflicht" : ""}${p.default !== undefined ? `, Vorgabe ${escapeHtml(String(p.default))}` : ""})`
           ).join(", ")}</p>`
-        : `<p class="muted" style="margin:0;">Keine Parameter.</p>`}
+        : `<p class="m-0 muted">Keine Parameter.</p>`}
     </section>
-    <section class="card" style="margin-top:var(--space-4);">
-      <h2 style="margin-top:0;">Code</h2>
+    <section class="mt-4 card">
+      <h2 class="mt-0">Code</h2>
       ${entry.bodyVisible
         ? `<pre class="run-output is-command">${escapeHtml(entry.body)}</pre>`
         : `<p class="muted">Den Code sieht nur, wer Skripte ausführen oder bearbeiten darf.</p>`}
     </section>
-    ${entry.adopted.length ? `<section class="card" style="margin-top:var(--space-4);">
-      <h2 style="margin-top:0;">Bereits übernommen</h2>
+    ${entry.adopted.length ? `<section class="mt-4 card">
+      <h2 class="mt-0">Bereits übernommen</h2>
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Aus diesem Bibliothekseintrag übernommene Skripte</caption>
         <thead><tr><th scope="col">Skript</th><th scope="col">Gilt für</th><th scope="col">Fassung</th><th scope="col"></th></tr></thead>
@@ -165,7 +165,7 @@ async function toggleLibraryDiff(view, entry, scriptId) {
     } else {
       const rows = window.DokuDiff.collapse(result.rows, 2);
       out.innerHTML = `
-        <p class="muted" style="font-size:var(--fs-sm); margin:0;">${escapeHtml(window.DokuDiff.summarize(result.stats))}</p>
+        <p class="m-0 text-sm muted">${escapeHtml(window.DokuDiff.summarize(result.stats))}</p>
         <div class="doc-diff" role="table" aria-label="Unterschiede zur Bibliotheksfassung">${rows.map(docDiffRowHtml).join("")}</div>
         <div class="cluster"><button type="button" class="btn btn-primary btn-sm" data-adopt-version="${scriptId}">Als neue Version übernehmen</button></div>`;
       out.querySelector("[data-adopt-version]").addEventListener("click", async (e) => {
@@ -211,7 +211,7 @@ async function renderScriptLibraryAdoptForm(view, id) {
       </div>
       <div class="field"><label for="la-cat">Kategorie</label><input id="la-cat" maxlength="60" value="${escapeHtml(entry.category)}"></div>
       <div class="field"><label for="la-desc">Beschreibung</label><textarea id="la-desc" rows="3" maxlength="2000">${escapeHtml(entry.description)}</textarea></div>
-      <p class="muted" style="margin:0;">Code, Parameter und Zeitlimit kommen unverändert aus der Bibliothek (Version ${entry.version}).
+      <p class="m-0 muted">Code, Parameter und Zeitlimit kommen unverändert aus der Bibliothek (Version ${entry.version}).
         Nach dem Anlegen lässt sich wie bei jedem eigenen Skript eine neue Version veröffentlichen.</p>
       <p class="field-error" id="la-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Übernehmen</button>

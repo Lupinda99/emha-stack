@@ -57,13 +57,13 @@ async function renderRmmChecks() {
         <thead><tr><th scope="col">Name</th><th scope="col">Art und Werte</th><th scope="col">Schwere</th><th scope="col" class="num">Schwelle</th><th scope="col">Gilt für</th><th scope="col" class="num">Trifft</th><th scope="col">Behebung</th><th scope="col">Ticket</th><th scope="col" class="num">Offen</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}" data-row-menu="">
           <td data-label="Name">${editable ? `<button type="button" class="row-link" data-ck-edit="${c.id}">${escapeHtml(c.name)}</button>` : `<strong>${escapeHtml(c.name)}</strong>`}${c.enabled ? "" : ` ${rmmStatusBadge("info", "aus")}`}</td>
-          <td data-label="Art und Werte">${escapeHtml(meta.types[c.type]?.label || c.type)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(ckParamText(meta, c))}</div></td>
+          <td data-label="Art und Werte">${escapeHtml(meta.types[c.type]?.label || c.type)}<div class="text-xs muted">${escapeHtml(ckParamText(meta, c))}</div></td>
           <td data-label="Schwere">${severityBadgeHtml(c.severity)}</td>
           <td data-label="Schwelle" class="num">${c.failure_threshold}×</td>
           <td data-label="Gilt für">${ckScopeText(meta, c)}${c.scope_broken ? ` ${rmmStatusBadge("warn", "Bezug gelöscht — trifft nichts")}` : ""}</td>
-          <td data-label="Trifft" class="num">${c.matches} ${c.matches === 1 ? "Gerät" : "Geräte"}${c.override_count ? `<div class="muted" style="font-size:var(--fs-xs);">${c.override_count} ${c.override_count === 1 ? "Ausnahme" : "Ausnahmen"}</div>` : ""}</td>
+          <td data-label="Trifft" class="num">${c.matches} ${c.matches === 1 ? "Gerät" : "Geräte"}${c.override_count ? `<div class="text-xs muted">${c.override_count} ${c.override_count === 1 ? "Ausnahme" : "Ausnahmen"}</div>` : ""}</td>
           <td data-label="Behebung">${c.remediation ? escapeHtml(c.remediation.label || c.remediation.type) : `<span class="muted">—</span>`}</td>
-          <td data-label="Ticket">${c.create_ticket ? `<span class="status-ok">✓ bei Alarm</span>` : `<span class="muted">– aus</span>`}${c.ignore_maintenance ? `<div class="muted" style="font-size:var(--fs-xs);">meldet auch in Wartung</div>` : ""}</td>
+          <td data-label="Ticket">${c.create_ticket ? `<span class="status-ok">✓ bei Alarm</span>` : `<span class="muted">– aus</span>`}${c.ignore_maintenance ? `<div class="text-xs muted">meldet auch in Wartung</div>` : ""}</td>
           <td data-label="Offen" class="num">${c.open_alerts ? `<a href="#/rmm/alarme?q=${encodeURIComponent(c.name)}">${c.open_alerts}</a>` : ""}</td>
           <td class="row-menu-cell">${editable ? `${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${c.name}`) : ""}<div data-row-actions hidden>
             <button type="button" class="btn btn-ghost btn-sm" data-ck-edit="${c.id}">Bearbeiten</button>
@@ -118,7 +118,7 @@ function ckParamFieldsHtml(type, values, customerId) {
   const def = meta.types[type];
   if (!def) return "";
   const entries = Object.entries(def.params);
-  if (!entries.length) return `<p class="muted" style="margin:0;">Diese Art braucht keine weiteren Angaben.</p>`;
+  if (!entries.length) return `<p class="m-0 muted">Diese Art braucht keine weiteren Angaben.</p>`;
   return `<div class="field-row">${entries.map(([name, kind]) => {
     const f = meta.paramFields[name] || { label: name };
     const optional = kind.endsWith("?");
@@ -143,7 +143,7 @@ function ckParamFieldsHtml(type, values, customerId) {
 function ckRemediationHtml(rem, customerId) {
   const { meta, scripts } = ckState;
   if (!can("rmm.automation.edit")) {
-    return rem ? `<p class="muted" style="margin:0;">Behebung: ${escapeHtml(rem.label || rem.type)} (ändern nur mit dem Recht „Automatik bearbeiten")</p>` : "";
+    return rem ? `<p class="m-0 muted">Behebung: ${escapeHtml(rem.label || rem.type)} (ändern nur mit dem Recht „Automatik bearbeiten")</p>` : "";
   }
   const type = rem ? rem.type : "";
   const list = scripts.filter((s) => !s.customer_id || String(s.customer_id) === String(customerId || ""));
@@ -185,7 +185,7 @@ async function ckRenderForm(c) {
         <div class="field"><label for="ck-sev">Schwere</label><select id="ck-sev">${meta.severities.map((s) => `<option value="${s}"${sel(s, c ? c.severity : "warning")}>${SEVERITY_LABELS[s]}</option>`).join("")}</select></div>
         <div class="field"><label for="ck-th">Fehl-Messungen bis Alarm</label><input id="ck-th" type="number" min="1" max="100" required value="${c ? c.failure_threshold : 3}"></div>
       </div>
-      <fieldset class="stack" style="border:0; padding:0; margin:0;">
+      <fieldset class="fieldset-plain stack">
         <legend style="font-weight:var(--fw-semibold);">Geltungsbereich</legend>
         <div class="field-row">
           <div class="field"><label for="ck-cust">Kunde</label><select id="ck-cust"><option value="">alle Kunden</option>${customers.map((x) => `<option value="${x.id}"${sel(x.id, cust)}>${escapeHtml(x.name)}</option>`).join("")}</select></div>
@@ -197,12 +197,12 @@ async function ckRenderForm(c) {
           <div class="field"><label for="ck-group">Dynamische Gruppe</label><select id="ck-group"></select></div>
           <div class="field"><label for="ck-loc">Standort</label><select id="ck-loc"></select><span class="hint">Nur mit einem Kunden.</span></div>
         </div>
-        <p class="muted" id="ck-snmp-hint" style="margin:0;" hidden>SNMP-Checks gelten für die SNMP-Ziele des Kunden; Rolle, Gruppe und Standort gibt es dort nicht.</p>
+        <p class="m-0 muted" id="ck-snmp-hint" hidden>SNMP-Checks gelten für die SNMP-Ziele des Kunden; Rolle, Gruppe und Standort gibt es dort nicht.</p>
       </fieldset>
       <div id="ck-rem">${ckRemediationHtml(c ? c.remediation : null, cust)}</div>
       <label class="switch-line"><input type="checkbox" role="switch" id="ck-ticket"${c && c.create_ticket ? " checked" : ""}> Bei Alarm ein Ticket im Service Desk anlegen</label>
       <label class="switch-line"><input type="checkbox" role="switch" id="ck-maint" aria-describedby="ck-maint-hint"${(c ? c.ignore_maintenance : CK_ALWAYS_REPORT_TYPES.has(type)) ? " checked" : ""}> Auch im Wartungsfenster melden</label>
-      <p class="hint" id="ck-maint-hint" style="margin:0;">Für Sicherheits- und Backup-Prüfungen: Alarm und Benachrichtigung auch während einer Wartung. Eine automatische Behebung startet in der Wartung trotzdem nicht.</p>
+      <p class="m-0 hint" id="ck-maint-hint">Für Sicherheits- und Backup-Prüfungen: Alarm und Benachrichtigung auch während einer Wartung. Eine automatische Behebung startet in der Wartung trotzdem nicht.</p>
       <p class="field-error" id="ck-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">${ckState.editing ? "Speichern" : "Check anlegen"}</button>
@@ -345,7 +345,7 @@ async function ckTemplatesDialog() {
   const answer = await rmmDialog(`
     <h2>Vorlage anwenden</h2>
     <form id="ck-tpl-form" class="stack">
-      ${Object.entries(meta.templates).map(([k, t], i) => `<label class="check"><input type="radio" name="tpl" value="${k}"${i === 0 ? " checked" : ""}> <span><strong>${escapeHtml(t.label)}</strong> (${t.count} Checks)<br><span class="muted" style="font-size:var(--fs-sm);">${escapeHtml(t.description)}</span></span></label>`).join("")}
+      ${Object.entries(meta.templates).map(([k, t], i) => `<label class="check"><input type="radio" name="tpl" value="${k}"${i === 0 ? " checked" : ""}> <span><strong>${escapeHtml(t.label)}</strong> (${t.count} Checks)<br><span class="text-sm muted">${escapeHtml(t.description)}</span></span></label>`).join("")}
       <div class="field"><label for="ck-tpl-cust">Für</label><select id="ck-tpl-cust"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select>
         <span class="hint">Was es aus dieser Vorlage für diesen Bereich schon gibt, wird nicht doppelt angelegt. Die Checks lassen sich danach einzeln ändern oder abschalten.</span></div>
       <div class="cluster"><button type="submit" class="btn btn-primary">Anwenden</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
@@ -368,14 +368,14 @@ async function ckOverridesDialog(c) {
     openDialog(`
       <h2>Ausnahmen: ${escapeHtml(c.name)}</h2>
       <div class="stack">
-        <p style="margin:0;">Ein ausgenommenes Gerät prüft dieser Check nicht mehr; ein dort offener Alarm schließt sich beim nächsten Lauf. Eine eigene Schwelle gilt nur für dieses Gerät.</p>
-        ${items.length ? `<ul class="plain-list">${items.map((o) => `<li class="cluster" style="justify-content:space-between;">
+        <p class="m-0">Ein ausgenommenes Gerät prüft dieser Check nicht mehr; ein dort offener Alarm schließt sich beim nächsten Lauf. Eine eigene Schwelle gilt nur für dieses Gerät.</p>
+        ${items.length ? `<ul class="plain-list">${items.map((o) => `<li class="justify-between cluster">
             <span><a href="#/kunden/${o.customer_id}/geraet/g${o.general_device_id}">${escapeHtml(o.device_name)}</a> <span class="muted">(${escapeHtml(o.customer_name)})</span> —
               ${o.mode === "exclude" ? rmmStatusBadge("info", "ausgenommen") : rmmStatusBadge("warn", `eigene Schwelle ${Object.entries(o.params || {}).map(([k, v]) => `${meta.paramFields[k]?.label || k} ${v}`).join(", ")}${o.failure_threshold ? `, ${o.failure_threshold}×` : ""}`)}
               ${o.note ? `<span class="muted">· ${escapeHtml(o.note)}</span>` : ""}</span>
-            <button type="button" class="btn btn-ghost btn-sm" data-ovr-del="${o.general_device_id}">Entfernen</button></li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Ausnahme.</p>`}
+            <button type="button" class="btn btn-ghost btn-sm" data-ovr-del="${o.general_device_id}">Entfernen</button></li>`).join("")}</ul>` : `<p class="m-0 muted">Noch keine Ausnahme.</p>`}
         <form id="ovr-form" class="stack">
-          <h3 style="margin:0;">Ausnahme hinzufügen</h3>
+          <h3 class="m-0">Ausnahme hinzufügen</h3>
           <div class="field"><label for="ovr-search">Gerät suchen</label><input id="ovr-search" type="search" placeholder="Name, IP, Seriennummer" autocomplete="off"></div>
           <div class="field"><label for="ovr-device">Gerät</label><select id="ovr-device"><option value="">erst suchen …</option></select></div>
           <div class="field"><span class="label">Art</span>

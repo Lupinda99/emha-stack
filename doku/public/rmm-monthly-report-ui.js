@@ -52,10 +52,10 @@ async function renderRmmMonthlyReports() {
   view.innerHTML = `
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Monatsberichte</h1>
-        <p class="muted" style="margin:0;">Geräte, Patchstand, Alarme und Speicherplatz je Kunde — als PDF, oder für alle Kunden gesammelt als ZIP.</p></div>
+        <p class="m-0 muted">Geräte, Patchstand, Alarme und Speicherplatz je Kunde — als PDF, oder für alle Kunden gesammelt als ZIP.</p></div>
     </div>
     <section class="card">
-      <form id="rmm-monthly-zip-form" class="field-row" method="get" action="/api/rmm/monthly-reports.zip" style="align-items:flex-end;">
+      <form id="rmm-monthly-zip-form" class="items-end field-row" method="get" action="/api/rmm/monthly-reports.zip">
         <div class="field" style="max-width:220px;">
           <label for="rmm-monthly-zip-month">Monat</label>
           <input id="rmm-monthly-zip-month" name="month" type="month" required value="${def}" max="${def}">
@@ -63,7 +63,7 @@ async function renderRmmMonthlyReports() {
         <button type="submit" class="btn btn-primary">Alle als ZIP</button>
       </form>
     </section>
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="mt-4 card">
       <div class="table-wrap"><table class="data-table">
         <caption class="sr-only">Kunden mit Agenten</caption>
         <thead><tr><th scope="col">Kunde</th><th scope="col">Agenten</th><th scope="col">Einzelbericht</th></tr></thead>

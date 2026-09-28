@@ -36,17 +36,17 @@ async function renderRmmNotifications() {
       ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Regel anlegen</button></div>` : ""}
     </div>
     <section class="card stack">
-      <p style="margin:0;">Offene Alarme gehen je Regel per E-Mail, Teams, Push (ntfy) oder Webhook raus — sobald sie entstehen, bei Eskalation,
+      <p class="m-0">Offene Alarme gehen je Regel per E-Mail, Teams, Push (ntfy) oder Webhook raus — sobald sie entstehen, bei Eskalation,
         auf Wunsch als Erinnerung, solange niemand sie bestätigt hat, und wenn sie behoben sind. Eine neue Regel gilt für Alarme ab ihrem Anlegen.</p>
       ${data.mailConfigured ? "" : `<div class="callout callout-warn">Der E-Mail-Konnektor ist noch nicht eingerichtet (Einstellungen → E-Mail). Mail-Regeln scheitern bis dahin; Teams, ntfy und Webhook gehen trotzdem.</div>`}
     </section>
-    ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Noch keine Regel</h2><p>Ohne Regel sieht man Alarme nur hier in der Oberfläche.</p></div>` : `
-    <section class="card" style="margin-top:var(--space-4);"><div class="table-scroll">
+    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Regel</h2><p>Ohne Regel sieht man Alarme nur hier in der Oberfläche.</p></div>` : `
+    <section class="mt-4 card"><div class="table-scroll">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Alarmregeln</caption>
         <thead><tr><th scope="col">Regel</th><th scope="col">Kanal</th><th scope="col">Ab Schwere</th><th scope="col">Gilt für</th><th scope="col">Ruhezeit</th><th scope="col">Status</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${data.items.map((r) => `<tr>
-          <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(r.channel === "email" ? r.recipients : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.repeat_minutes} min` : ""}</div></th>
+          <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(r.channel === "email" ? r.recipients : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.repeat_minutes} min` : ""}</div></th>
           <td data-label="Kanal">${escapeHtml(NOTIFY_CHANNELS[r.channel] || r.channel)}</td>
           <td data-label="Ab Schwere">${escapeHtml(NOTIFY_SEVERITY[r.min_severity] || r.min_severity)}</td>
           <td data-label="Gilt für">${r.customer_name ? escapeHtml(r.customer_name) : "alle Kunden"}</td>
@@ -59,8 +59,8 @@ async function renderRmmNotifications() {
         </tr>`).join("")}</tbody>
       </table></div>
     </section>`}
-    <section class="card" style="margin-top:var(--space-4);">
-      <h2 style="margin-top:0;">Versandprotokoll</h2>
+    <section class="mt-4 card">
+      <h2 class="mt-0">Versandprotokoll</h2>
       ${log.items.length ? `<div class="table-scroll"><table class="data-table is-compact is-cards">
         <caption class="sr-only">Zuletzt versandte Benachrichtigungen</caption>
         <thead><tr><th scope="col">Zeit</th><th scope="col">Regel</th><th scope="col">Art</th><th scope="col">Alarm</th><th scope="col">Ergebnis</th></tr></thead>
@@ -69,8 +69,8 @@ async function renderRmmNotifications() {
           <th scope="row" data-label="Regel">${escapeHtml(l.rule_name)}</th>
           <td data-label="Art">${escapeHtml(NOTIFY_KIND[l.kind] || l.kind)}</td>
           <td data-label="Alarm">${l.alert_title ? `${escapeHtml(l.device_name || "")}: ${escapeHtml(l.alert_title)}` : '<span class="muted">–</span>'}</td>
-          <td data-label="Ergebnis">${l.ok ? rmmStatusBadge("ok", "gesendet") : rmmStatusBadge("danger", "fehlgeschlagen")} <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(l.detail)}</span></td>
-        </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch nichts versandt.</p>`}
+          <td data-label="Ergebnis">${l.ok ? rmmStatusBadge("ok", "gesendet") : rmmStatusBadge("danger", "fehlgeschlagen")} <span class="text-xs muted">${escapeHtml(l.detail)}</span></td>
+        </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 muted">Noch nichts versandt.</p>`}
     </section>`;
 
   view.querySelector("[data-new]")?.addEventListener("click", () => editNotifyRule(null, customers));
@@ -114,7 +114,7 @@ async function editNotifyRule(rule, customers) {
         <div class="input-with-actions"><input id="nr-token" type="password" class="mono" autocomplete="off" maxlength="500">
           <button type="button" class="btn-icon pw-reveal-btn" data-target="nr-token" title="Anzeigen">${EYE_ICON}</button>
           <button type="button" class="btn-icon pw-copy-btn" data-target="nr-token" title="Kopieren">${COPY_ICON}</button></div></div>
-      <p class="hint" data-hint style="margin:0;"></p>
+      <p class="m-0 hint" data-hint></p>
       <div class="field"><label for="nr-customer">Gilt für</label><select id="nr-customer"><option value="">alle Kunden</option>
         ${customers.map((c) => `<option value="${c.id}" ${r.customer_id === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
       <div class="field-row">

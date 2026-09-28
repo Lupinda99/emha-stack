@@ -49,7 +49,7 @@ function renderSoftwareTool(panel, agent) {
   function upgradesHtml() {
     if (state.upgradesBusy) return `<p class="muted" role="status">WinGet sucht nach Aktualisierungen … (bis zu einer Minute)</p>`;
     if (!state.upgrades) return "";
-    if (!state.upgrades.length) return `<p class="muted" style="margin:0;">${rmmStatusBadge("ok", "alles aktuell")} WinGet kennt keine neueren Versionen.</p>`;
+    if (!state.upgrades.length) return `<p class="m-0 muted">${rmmStatusBadge("ok", "alles aktuell")} WinGet kennt keine neueren Versionen.</p>`;
     return `
       <div class="toolbar"><strong>${state.upgrades.length} Aktualisierungen verfügbar</strong><span class="spacer"></span>
         ${mayInstall ? `<button type="button" class="btn btn-ghost btn-sm" data-upgrade="--all">Alle aktualisieren</button>` : ""}</div>
@@ -57,7 +57,7 @@ function renderSoftwareTool(panel, agent) {
         <caption class="sr-only">Verfügbare Aktualisierungen</caption>
         <thead><tr><th scope="col">Programm</th><th scope="col">Installiert</th><th scope="col">Verfügbar</th>${mayInstall ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${state.upgrades.map((u) => `<tr>
-          <th scope="row" data-label="Programm">${escapeHtml(u.name)}<div class="muted mono" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(u.id)}</div></th>
+          <th scope="row" data-label="Programm">${escapeHtml(u.name)}<div class="text-xs fw-normal muted mono">${escapeHtml(u.id)}</div></th>
           <td data-label="Installiert" class="mono">${escapeHtml(u.version)}</td>
           <td data-label="Verfügbar" class="mono">${escapeHtml(u.available)}</td>
           ${mayInstall ? `<td data-label="Aktionen"><div class="cluster">
@@ -71,27 +71,27 @@ function renderSoftwareTool(panel, agent) {
     const q = state.filter.trim().toLowerCase();
     const list = state.items.filter((s) => !q || `${s.name} ${s.publisher}`.toLowerCase().includes(q));
     panel.innerHTML = `
-      ${state.message ? `<div class="callout" role="status" style="margin-bottom:var(--space-3);">${escapeHtml(state.message)}</div>` : ""}
-      ${!state.winget ? `<div class="callout callout-warn" style="margin-bottom:var(--space-3);">WinGet ist auf diesem Gerät nicht verfügbar (ältere Windows-Server- oder LTSC-Versionen). Die Liste der Programme geht trotzdem; installieren und aktualisieren nicht.</div>` : ""}
-      <section class="card stack" style="margin-bottom:var(--space-4);">
+      ${state.message ? `<div class="mb-3 callout" role="status">${escapeHtml(state.message)}</div>` : ""}
+      ${!state.winget ? `<div class="mb-3 callout callout-warn">WinGet ist auf diesem Gerät nicht verfügbar (ältere Windows-Server- oder LTSC-Versionen). Die Liste der Programme geht trotzdem; installieren und aktualisieren nicht.</div>` : ""}
+      <section class="mb-4 card stack">
         <div class="toolbar">
           <strong>Aktualisierungen</strong><span class="spacer"></span>
           ${state.winget ? `<button type="button" class="btn btn-ghost btn-sm" data-check-upgrades ${state.upgradesBusy ? "disabled" : ""}>${RMM_ICON_REFRESH} Prüfen</button>` : ""}
           ${state.winget && mayInstall ? `<button type="button" class="btn btn-primary btn-sm" data-catalog>Aus Katalog installieren …</button>` : ""}
         </div>
-        <div data-upgrades>${upgradesHtml() || `<p class="muted" style="margin:0;">Noch nicht geprüft.</p>`}</div>
+        <div data-upgrades>${upgradesHtml() || `<p class="m-0 muted">Noch nicht geprüft.</p>`}</div>
       </section>
       <div class="toolbar">
         <input type="search" class="tool-search" aria-label="Programme durchsuchen" placeholder="Programm suchen" value="${escapeHtml(state.filter)}">
         <span class="spacer"></span>
-        <span class="muted" style="font-size:var(--fs-sm);">${list.length} von ${state.items.length}</span>
+        <span class="text-sm muted">${list.length} von ${state.items.length}</span>
         <button type="button" class="btn btn-ghost btn-sm" data-reload>${RMM_ICON_REFRESH} Aktualisieren</button>
       </div>
       <div class="table-scroll"><table class="data-table is-compact is-cards">
         <caption class="sr-only">Installierte Programme</caption>
         <thead><tr><th scope="col">Programm</th><th scope="col">Version</th><th scope="col">Herausgeber</th><th scope="col">Installiert am</th><th scope="col" class="num">Größe</th></tr></thead>
         <tbody>${list.map((s) => `<tr>
-          <th scope="row" data-label="Programm">${escapeHtml(s.name)}${s.arch === "x86" ? ' <span class="muted" style="font-size:var(--fs-xs); font-weight:normal;">32 Bit</span>' : ""}</th>
+          <th scope="row" data-label="Programm">${escapeHtml(s.name)}${s.arch === "x86" ? ' <span class="text-xs fw-normal muted">32 Bit</span>' : ""}</th>
           <td data-label="Version" class="mono">${escapeHtml(s.version || "–")}</td>
           <td data-label="Herausgeber">${escapeHtml(s.publisher || "–")}</td>
           <td data-label="Installiert am">${fmtInstallDate(s.installDate)}</td>
@@ -161,7 +161,7 @@ function renderSoftwareTool(panel, agent) {
         ${items.length ? `<div class="field"><label for="swcat-select">Paket</label><select id="swcat-select">
           ${items.map((k) => `<option value="${k.id}">${escapeHtml(k.name)} — ${escapeHtml(k.winget_id)}${k.version ? ` ${escapeHtml(k.version)}` : ""}${k.customer_name ? ` (nur ${escapeHtml(k.customer_name)})` : ""}</option>`).join("")}
         </select></div>
-        <p class="hint" style="margin:0;">WinGet installiert still für alle Benutzer. Die Geräterichtlinie muss „Software installieren/entfernen" erlauben.</p>`
+        <p class="m-0 hint">WinGet installiert still für alle Benutzer. Die Geräterichtlinie muss „Software installieren/entfernen" erlauben.</p>`
         : `<p>Der Katalog ist leer.${can("rmm.software.catalog") ? ` <a href="#/rmm/software">Pakete aufnehmen</a>` : ""}</p>`}
         <div class="cluster">${items.length ? `<button type="submit" class="btn btn-primary">Installieren</button>` : ""}<button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "swcat-form", (form) => Number(form.querySelector("#swcat-select")?.value) || null);
@@ -218,10 +218,10 @@ function renderNetworkTool(panel, agent) {
         <caption class="sr-only">Gefundene Geräte</caption>
         <thead><tr><th scope="col">Adresse</th><th scope="col">MAC</th><th scope="col">Name</th><th scope="col">SNMP</th><th scope="col">Doku</th></tr></thead>
         <tbody>${list.map((d) => `<tr>
-          <th scope="row" data-label="Adresse" class="mono">${escapeHtml(d.ip)}${d.ping ? "" : ' <span class="muted" style="font-size:var(--fs-xs); font-weight:normal;">(kein Ping)</span>'}</th>
-          <td data-label="MAC"><span class="mono">${escapeHtml(d.mac || "–")}</span>${d.vendor ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(d.vendor)}</div>` : ""}</td>
+          <th scope="row" data-label="Adresse" class="mono">${escapeHtml(d.ip)}${d.ping ? "" : ' <span class="text-xs fw-normal muted">(kein Ping)</span>'}</th>
+          <td data-label="MAC"><span class="mono">${escapeHtml(d.mac || "–")}</span>${d.vendor ? `<div class="text-xs muted">${escapeHtml(d.vendor)}</div>` : ""}</td>
           <td data-label="Name">${escapeHtml(d.name || "–")}</td>
-          <td data-label="SNMP">${d.snmpName || d.snmpDescr ? `${escapeHtml(d.snmpName)}<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml((d.snmpDescr || "").slice(0, 120))}</div>` : "–"}</td>
+          <td data-label="SNMP">${d.snmpName || d.snmpDescr ? `${escapeHtml(d.snmpName)}<div class="text-xs muted">${escapeHtml((d.snmpDescr || "").slice(0, 120))}</div>` : "–"}</td>
           <td data-label="Doku">${d.known
             ? `${rmmStatusBadge("ok", d.known.kind === "agent" ? "Agent" : "dokumentiert")} ${d.known.kind === "device"
               ? `<a href="#/kunden/${agent.customer_id}/geraete/${d.known.id}">${escapeHtml(d.known.name)}</a>` : escapeHtml(d.known.name)}`
@@ -236,20 +236,20 @@ function renderNetworkTool(panel, agent) {
     const last = scan.lastCommand;
     const running = last && ["queued", "delivered", "running"].includes(last.status);
     panel.innerHTML = `
-      ${state.message ? `<div class="callout" role="status" style="margin-bottom:var(--space-3);">${escapeHtml(state.message)}</div>` : ""}
+      ${state.message ? `<div class="mb-3 callout" role="status">${escapeHtml(state.message)}</div>` : ""}
       <section class="card stack">
         <div class="toolbar">
           <div><strong>Aufwecken (Wake-on-LAN)</strong>
-            <div class="muted" style="font-size:var(--fs-sm);">MAC ${escapeHtml(wake.mac || "unbekannt")} · ${wake.relay
+            <div class="text-sm muted">MAC ${escapeHtml(wake.mac || "unbekannt")} · ${wake.relay
               ? `weckt über ${escapeHtml(wake.relay.hostname)}` : "kein anderer Agent an diesem Standort online"}</div></div>
           <span class="spacer"></span>
           ${mayWake ? `<button type="button" class="btn btn-ghost btn-sm" data-wake ${wake.relay && wake.mac ? "" : "disabled"}>Aufwecken</button>` : ""}
         </div>
-        <p class="hint" style="margin:0;">Ein ausgeschaltetes Gerät kann keinen Auftrag abholen. Ein anderer Agent im selben Netz schickt das Weck-Paket; im BIOS und an der Netzwerkkarte muss Wake-on-LAN an sein.</p>
+        <p class="m-0 hint">Ein ausgeschaltetes Gerät kann keinen Auftrag abholen. Ein anderer Agent im selben Netz schickt das Weck-Paket; im BIOS und an der Netzwerkkarte muss Wake-on-LAN an sein.</p>
       </section>
-      <section class="card stack" style="margin-top:var(--space-4);">
+      <section class="mt-4 card stack">
         <div class="toolbar"><strong>Netzwerksuche von diesem Gerät aus</strong></div>
-        ${mayScan ? `<form data-scan class="cluster" style="align-items:flex-end;">
+        ${mayScan ? `<form data-scan class="items-end cluster">
           <div class="field"><label for="scan-cidr">Netz</label><input id="scan-cidr" class="mono" placeholder="eigenes Netz" pattern="(\\d{1,3}\\.){3}\\d{1,3}/(2[2-9]|30)" title="z. B. 192.168.1.0/24 (/22 bis /30)"></div>
           <div class="field"><label for="scan-community">SNMP-Community (optional)</label>
             <div class="input-with-actions"><input id="scan-community" type="password" class="mono" autocomplete="off" maxlength="64">
@@ -257,10 +257,10 @@ function renderNetworkTool(panel, agent) {
               <button type="button" class="btn-icon pw-copy-btn" data-target="scan-community" title="Kopieren">${COPY_ICON}</button></div></div>
           <button type="submit" class="btn btn-primary btn-sm" ${running || state.busy ? "disabled" : ""}>Suchen</button>
         </form>` : ""}
-        ${running || state.busy ? `<p class="muted" role="status" style="margin:0;">Suche läuft … (bei einem /24 etwa eine Minute)</p>` : ""}
+        ${running || state.busy ? `<p class="m-0 muted" role="status">Suche läuft … (bei einem /24 etwa eine Minute)</p>` : ""}
         ${last && last.status === "failed" && !state.busy ? rmmErrorHtml("Letzte Suche fehlgeschlagen.", false) : ""}
-        ${scan.scan ? scanTable(scan.scan) : `<p class="muted" style="margin:0;">Noch keine Suche.</p>`}
-        <p class="hint" style="margin:0;">Gefundene Geräte werden nicht automatisch in die Doku übernommen. Abgeglichen wird über MAC-Adresse, sonst IP.
+        ${scan.scan ? scanTable(scan.scan) : `<p class="m-0 muted">Noch keine Suche.</p>`}
+        <p class="m-0 hint">Gefundene Geräte werden nicht automatisch in die Doku übernommen. Abgeglichen wird über MAC-Adresse, sonst IP.
           SNMP v2c schickt die Community unverschlüsselt an jedes Gerät im Netz — nur eine reine Lese-Community verwenden.</p>
       </section>`;
     if (mayScan) wirePasswordInputs(panel);
@@ -324,17 +324,17 @@ async function renderRmmSoftwareCatalog() {
       ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Paket aufnehmen</button></div>` : ""}
     </div>
     <section class="card stack">
-      <p style="margin:0;">Welche Programme sich mit einem Klick auf Geräte verteilen lassen (über WinGet). Nur was hier steht, kann installiert werden;
+      <p class="m-0">Welche Programme sich mit einem Klick auf Geräte verteilen lassen (über WinGet). Nur was hier steht, kann installiert werden;
         Aktualisieren und Entfernen gehen für alles, was WinGet auf dem Gerät kennt. Zusätzlich muss die <a href="#/rmm/richtlinien">Richtlinie</a>
         „Software installieren/entfernen" für das Gerät erlauben. Paket-IDs findet man mit <span class="mono">winget search</span> oder auf winget.run.</p>
     </section>
-    ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Noch leer</h2><p>Typische erste Pakete: Mozilla.Firefox, Google.Chrome, 7zip.7zip, Adobe.Acrobat.Reader.64-bit, Notepad++.Notepad++.</p></div>` : `
-    <section class="card" style="margin-top:var(--space-4);"><div class="table-scroll">
+    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch leer</h2><p>Typische erste Pakete: Mozilla.Firefox, Google.Chrome, 7zip.7zip, Adobe.Acrobat.Reader.64-bit, Notepad++.Notepad++.</p></div>` : `
+    <section class="mt-4 card"><div class="table-scroll">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Softwarekatalog</caption>
         <thead><tr><th scope="col">Programm</th><th scope="col">WinGet-ID</th><th scope="col">Version</th><th scope="col">Gilt für</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${data.items.map((k) => `<tr>
-          <th scope="row" data-label="Programm">${escapeHtml(k.name)}${k.description ? `<div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(k.description)}</div>` : ""}</th>
+          <th scope="row" data-label="Programm">${escapeHtml(k.name)}${k.description ? `<div class="text-xs fw-normal muted">${escapeHtml(k.description)}</div>` : ""}</th>
           <td data-label="WinGet-ID" class="mono">${escapeHtml(k.winget_id)}</td>
           <td data-label="Version" class="mono">${escapeHtml(k.version || "neueste")}</td>
           <td data-label="Gilt für">${k.customer_name ? escapeHtml(k.customer_name) : "alle Kunden"}</td>
@@ -403,7 +403,7 @@ async function renderRmmReport(customerId) {
     <div class="view-header">
       <div><div class="crumb"><a href="#/kunden/${r.customer.id}">${escapeHtml(r.customer.name)}</a> / <a href="#/kunden/${r.customer.id}/agenten">Agenten</a></div>
         <h1>Compliance-Bericht</h1>
-        <p class="muted" style="margin:0;">Stand ${escapeHtml(window.stackFormat.dateTime(r.generatedAt))}${r.recommended ? ` · empfohlene Agent-Version ${escapeHtml(r.recommended)}` : ""}</p></div>
+        <p class="m-0 muted">Stand ${escapeHtml(window.stackFormat.dateTime(r.generatedAt))}${r.recommended ? ` · empfohlene Agent-Version ${escapeHtml(r.recommended)}` : ""}</p></div>
       <div class="cluster no-print">
         <a class="btn btn-ghost" href="/api/customers/${r.customer.id}/rmm-report?format=csv" download>CSV</a>
         <button type="button" class="btn btn-ghost" data-print>Drucken</button>
@@ -419,12 +419,12 @@ async function renderRmmReport(customerId) {
           tone: s.fail ? "danger" : s.warn ? "warn" : "" });
       }).join("")}
     </section>
-    <section class="card" style="margin-top:var(--space-4);"><div class="table-scroll">
+    <section class="mt-4 card"><div class="table-scroll">
       <table class="data-table is-compact is-cards report-table">
         <caption class="sr-only">Compliance je Gerät</caption>
         <thead><tr><th scope="col">Gerät</th><th scope="col">Gesamt</th>${r.criteria.map((c) => `<th scope="col">${escapeHtml(c.label)}</th>`).join("")}</tr></thead>
         <tbody>${r.devices.map((d) => `<tr>
-          <th scope="row" data-label="Gerät">${escapeHtml(d.hostname)}<div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml([d.location, d.os].filter(Boolean).join(" · "))}</div></th>
+          <th scope="row" data-label="Gerät">${escapeHtml(d.hostname)}<div class="text-xs fw-normal muted">${escapeHtml([d.location, d.os].filter(Boolean).join(" · "))}</div></th>
           <td data-label="Gesamt">${d.compliant ? rmmStatusBadge("ok", "konform") : rmmStatusBadge("danger", "nicht konform")}</td>
           ${r.criteria.map((c) => `<td data-label="${escapeHtml(c.label)}">${cell(d.checks[c.key])}</td>`).join("")}
         </tr>`).join("")}</tbody>
@@ -448,7 +448,7 @@ async function adoptScannedDevice(agent, d, scan) {
   return rmmDialog(`
     <h2>Gerät übernehmen</h2>
     <form id="adopt-form" class="stack">
-      <p class="muted" style="margin:0;"><span class="mono">${escapeHtml(d.ip)}</span>${d.mac ? ` · <span class="mono">${escapeHtml(d.mac)}</span>` : ""}${d.vendor ? ` · ${escapeHtml(d.vendor)}` : ""}</p>
+      <p class="m-0 muted"><span class="mono">${escapeHtml(d.ip)}</span>${d.mac ? ` · <span class="mono">${escapeHtml(d.mac)}</span>` : ""}${d.vendor ? ` · ${escapeHtml(d.vendor)}` : ""}</p>
       <div class="field"><label for="adopt-name">Name</label><input id="adopt-name" required maxlength="200" value="${escapeHtml(suggestedName)}"></div>
       <div class="field"><label for="adopt-type">Gerätetyp</label><input id="adopt-type" list="adopt-types" maxlength="80">
         <datalist id="adopt-types">${ADOPT_TYPES.map((t) => `<option value="${t}"></option>`).join("")}</datalist></div>
@@ -507,7 +507,7 @@ async function mountComplianceOverview(el) {
   }
   if (!items.length) return;
   el.innerHTML = `
-    <section class="dash-card" style="margin-top:var(--space-4);">
+    <section class="mt-4 dash-card">
       <header class="dash-card-head"><h2>Compliance je Kunde</h2></header>
       <div class="table-wrap"><table class="data-table is-compact is-cards">
         <caption class="sr-only">Anteil konformer Geräte je Kunde</caption>

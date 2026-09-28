@@ -442,7 +442,7 @@ function drawAssetPage(data) {
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${asset.customer_id}">${escapeHtml(asset.customer_name)}</a> / <a href="${backHref}">Assets</a></div>
         <h1>${assetIconHtml(type.icon, 20)} ${escapeHtml(asset.name || "(ohne Namen)")}</h1>
-        <p class="muted" style="margin:0.2rem 0 0;">
+        <p class="mt-1 mb-0 mx-0 muted">
           ${escapeHtml(type.name)} · zuletzt geändert ${escapeHtml(assetDateTime(asset.updated_at))}${asset.updated_by ? ` von ${escapeHtml(asset.updated_by)}` : ""}
         </p>
       </div>
@@ -494,7 +494,7 @@ function drawAssetPage(data) {
         </section>
         ${
           asset.notes
-            ? `<section class="dash-card" style="margin-top:var(--space-4);">
+            ? `<section class="mt-4 dash-card">
                  <header class="dash-card-head"><h2>Bemerkung</h2></header>
                  <p class="asset-multiline">${escapeHtml(asset.notes)}</p>
                </section>`
@@ -889,7 +889,7 @@ async function renderAblaufView(query) {
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a></div>
         <h1>Abläufe</h1>
-        <p class="muted" style="margin:0.2rem 0 0;">
+        <p class="mt-1 mb-0 mx-0 muted">
           Alles, was in den nächsten ${days} Tagen abläuft oder schon abgelaufen ist — Ablauffelder der Assets,
           Ablaufdaten der Lizenzen und fällige Erneuerungen von Zugangsdaten, über alle Kunden.
         </p>
@@ -1001,7 +1001,7 @@ async function renderAssetTypesView() {
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a></div>
         <h1>Asset-Typen</h1>
-        <p class="muted" style="margin:0.2rem 0 0;">
+        <p class="mt-1 mb-0 mx-0 muted">
           Ein Typ gilt für ALLE Kunden. Wer hier ein Feld ändert, ändert es überall
           — bestehende Werte bleiben erhalten, auch wenn ihr Feld verschwindet.
         </p>

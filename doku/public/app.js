@@ -412,7 +412,7 @@ function passwordInputHtml(id, name, value, opts = {}) {
     <button type="button" class="btn-icon pw-copy-btn" data-target="${id}" title="Kopieren" aria-label="Passwort kopieren">${COPY_ICON}</button>
     <button type="button" class="btn-icon pw-generate-btn" data-target="${id}" title="Neues Passwort erzeugen" aria-label="Neues Passwort erzeugen">${KEY_ICON}</button>
   </div>
-  <p id="${id}-hint" class="muted" style="margin-top:4px">Leer lassen, um das gespeicherte Passwort zu behalten.
+  <p id="${id}-hint" class="mt-1 muted">Leer lassen, um das gespeicherte Passwort zu behalten.
     <button type="button" class="btn btn-ghost btn-sm pw-clear-btn" data-target="${id}">Passwort entfernen</button></p>`;
   }
   if (isDecryptFailure(value)) {
@@ -1426,7 +1426,7 @@ function openLinkCustomerDialog() {
   const customersUrl = window.stack && window.stack.url ? window.stack.url("customers") : "";
   openDialog(`
     <h2>Kunde anbinden</h2>
-    <p class="muted" style="font-size:var(--fs-sm); max-width:58ch;">
+    <p class="text-sm measure muted">
       Kunden werden im Kundenstamm gepflegt. Wähle hier den Kunden aus, dessen IT-Dokumentation
       du hier führen möchtest.
     </p>
@@ -1457,13 +1457,13 @@ function openLinkCustomerDialog() {
     listEl.innerHTML = `<ul class="rel-list">${hits
       .slice(0, 100)
       .map(
-        (c) => `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+        (c) => `<li class="gap-3 flex-wrap rel-item">
           <strong>${escapeHtml(c.name)}</strong>
-          <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(c.number || "ohne Nummer")} · ${
+          <span class="text-xs muted">${escapeHtml(c.number || "ohne Nummer")} · ${
             c.device_count + c.rack_count > 0 ? `${c.device_count} Geräte, ${c.rack_count} Schränke dokumentiert` : "noch nichts dokumentiert"
           }${c.active === false ? " · im Kundenstamm inaktiv" : ""}</span>
-          <button type="button" class="btn btn-primary btn-sm link-customer-pick" data-central="${escapeHtml(c.central_id)}"
-                  data-leer="${c.device_count + c.rack_count === 0 ? "1" : "0"}" style="margin-left:auto;">Anbinden</button>
+          <button type="button" class="ml-auto btn btn-primary btn-sm link-customer-pick" data-central="${escapeHtml(c.central_id)}"
+                  data-leer="${c.device_count + c.rack_count === 0 ? "1" : "0"}">Anbinden</button>
         </li>`
       )
       .join("")}</ul>`;
@@ -1515,7 +1515,7 @@ function openCustomerDialog(customer, onSaved) {
     <form id="customer-form">
       <label for="c-name">Name</label>
       <input id="c-name" name="name" type="text" required autofocus value="${escapeHtml(customer.name)}">
-      <p class="muted" style="margin:0.2rem 0 0.6rem; font-size:var(--fs-xs);">
+      <p class="mt-1 mb-2 mx-0 text-xs muted">
         Anschrift und Ansprechpartner werden im Kundenstamm gepflegt${
           customer.central_id
             ? ` — <a href="${escapeHtml(window.stack && window.stack.url ? window.stack.url("customers") : "")}#/kunden/${encodeURIComponent(customer.central_id)}" target="_blank" rel="noopener">dort öffnen</a>`
@@ -1621,10 +1621,10 @@ async function renderTrashView() {
              <p>Gelöschte Kunden erscheinen hier und lassen sich 30 Tage lang zurückholen.</p></div>`
         : `<ul class="rel-list">${items
             .map(
-              (c) => `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+              (c) => `<li class="gap-3 flex-wrap rel-item">
           <strong>${escapeHtml(c.name)}</strong>
-          <span class="muted" style="font-size:var(--fs-xs);">gelöscht ${window.stackFormat.dateTime(c.deleted_at)} · ${escapeHtml(c.deleted_by)} · ${c.device_count} Geräte · endgültig am ${window.stackFormat.date(c.purge_at)}</span>
-          <button type="button" class="btn btn-ghost btn-sm customer-restore-btn" data-id="${c.id}" data-name="${escapeHtml(c.name)}" style="margin-left:auto;">Wiederherstellen</button>
+          <span class="text-xs muted">gelöscht ${window.stackFormat.dateTime(c.deleted_at)} · ${escapeHtml(c.deleted_by)} · ${c.device_count} Geräte · endgültig am ${window.stackFormat.date(c.purge_at)}</span>
+          <button type="button" class="ml-auto btn btn-ghost btn-sm customer-restore-btn" data-id="${c.id}" data-name="${escapeHtml(c.name)}">Wiederherstellen</button>
         </li>`
             )
             .join("")}</ul>`
@@ -1651,13 +1651,13 @@ async function renderReconcileView() {
   const findings = data.mergedSourcesWithData || [];
   view.innerHTML = `
     <div class="view-header"><h1>Abgleich mit dem Kundenstamm</h1></div>
-    <p class="muted" style="max-width:70ch;">
+    <p class="measure muted">
       Führt der Kundenstamm zwei Kunden zusammen, bleiben die Datensätze in der Dokumentation beim bisherigen
       Kunden stehen. Das ist Absicht: hinter Geräten, Dokumenten und Zugangsdaten liegen echte
       Kundendaten, und ein automatisches Umhängen wäre nicht zurückzunehmen. Hier steht, was
       nachzuziehen ist.
     </p>
-    <section class="dash-card" style="margin-top:var(--space-4);">
+    <section class="mt-4 dash-card">
       <header class="dash-card-head"><h2>Nicht im Kundenstamm übernommen</h2>
         <span class="${data.unadopted > 0 ? "status-warn" : "status-ok"}"><span aria-hidden="true">${data.unadopted > 0 ? "!" : "✓"}</span> ${data.unadopted}</span>
       </header>
@@ -1668,7 +1668,7 @@ async function renderReconcileView() {
              <ul class="rel-list">${(data.unadoptedNames || []).map((n) => `<li class="rel-item"><strong>${escapeHtml(n)}</strong></li>`).join("")}</ul>`
       }
     </section>
-    <section class="dash-card" style="margin-top:var(--space-4);">
+    <section class="mt-4 dash-card">
       <header class="dash-card-head"><h2>Zusammenführungen mit Datenbestand</h2>
         <span class="${findings.length > 0 ? "status-warn" : "status-ok"}"><span aria-hidden="true">${findings.length > 0 ? "!" : "✓"}</span> ${findings.length}</span>
       </header>
@@ -1713,14 +1713,14 @@ async function openTakeoverDialog(sourceId, targetId) {
   }
   openDialog(`
     <h2>Datensätze von „${escapeHtml(data.source.name)}" nach „${escapeHtml(data.target.name)}" übernehmen</h2>
-    <p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">
+    <p class="text-sm measure muted">
       <strong>${data.total} ${data.total === 1 ? "Datensatz ist" : "Datensätze sind"} betroffen.</strong>
       Sie wechseln dauerhaft zum Zielkunden. Der Quellkunde bleibt als inaktive Zeile stehen, damit
       nichts verschwindet — rückgängig macht das nur ein Zurückspielen der Sicherung.
     </p>
     ${
       data.encrypted && data.encrypted.total > 0
-        ? `<p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">
+        ? `<p class="text-sm measure muted">
              <strong>${data.encrypted.total} ${data.encrypted.total === 1 ? "verschlüsseltes Feld wird" : "verschlüsselte Felder werden"} umgeschlüsselt</strong>
              (${escapeHtml(data.encrypted.perColumn.map((c) => `${c.column}: ${c.n}`).join(", "))}).
              Passwörter sind an ihren Kunden gebunden; ohne diesen Schritt wären sie nach der
@@ -1731,7 +1731,7 @@ async function openTakeoverDialog(sourceId, targetId) {
     }
     ${
       data.encrypted && data.encrypted.trashRows > 0
-        ? `<p class="muted" style="font-size:var(--fs-sm); max-width:60ch;">
+        ? `<p class="text-sm measure muted">
              ${data.encrypted.trashRows} ${
                data.encrypted.trashRows === 1 ? "Eintrag im Papierkorb wechselt" : "Einträge im Papierkorb wechseln"
              } mit zum Zielkunden und ${data.encrypted.trashRows === 1 ? "wird" : "werden"} mit umgeschlüsselt.
@@ -1778,11 +1778,11 @@ function openNewCustomerSetupWizard(customerId, customerName) {
   openDialog(`
     <h2>${escapeHtml(customerName)} — Einrichtung</h2>
     <p class="muted">Kurz die Schränke anlegen (Name + HE-Höhe), dann optional direkt mit der Geräte-Dokumentation loslegen. Beides lässt sich jederzeit überspringen und später nachholen.</p>
-    <h3 style="font-size:0.95rem; margin:1rem 0 0.5rem;">Schränke</h3>
+    <h3 class="mt-4 mb-2 mx-0 text-base">Schränke</h3>
     <div id="setup-racks-rows"></div>
-    <button type="button" class="btn btn-ghost" id="setup-add-rack" style="margin-top:0.3rem;">+ Schrank</button>
+    <button type="button" class="mt-1 btn btn-ghost" id="setup-add-rack">+ Schrank</button>
     <div class="field-error" id="setup-error"></div>
-    <div class="actions" style="margin-top:1.2rem;">
+    <div class="mt-5 actions">
       <button type="button" class="btn btn-ghost" id="setup-skip">Überspringen</button>
       <button type="button" class="btn btn-primary" id="setup-continue">Weiter</button>
     </div>
@@ -1846,7 +1846,7 @@ function openImportStartDialog(customerId, customerName, options) {
   const opts = options || {};
   openDialog(`
     <h2>${escapeHtml(customerName)} — Geräte-Dokumentation</h2>
-    ${opts.locationName ? `<p class="muted" style="margin-top:0;">Standort: <strong>${escapeHtml(opts.locationName)}</strong></p>` : ""}
+    ${opts.locationName ? `<p class="mt-0 muted">Standort: <strong>${escapeHtml(opts.locationName)}</strong></p>` : ""}
     <p class="muted">
       Windows-Server-Export-Skript auf dem Server laufen lassen, optional einen Netzwerk-Scan
       (Advanced IP Scanner) oder RMM-Export dazu vorbereiten, dann alles zusammen hochladen —
@@ -1857,7 +1857,7 @@ function openImportStartDialog(customerId, customerName, options) {
       Das Skript liest auch DHCP-Reservierungen, DNS-Einträge, virtuelle Maschinen und
       Netzwerkdrucker aus — also die Geräte, die in keiner Domäne stehen.
     </p>
-    <div class="actions" style="margin-top:1rem; justify-content:flex-end;">
+    <div class="mt-4 justify-end actions">
       <button type="button" class="btn btn-ghost" id="setup-doku-skip">${opts.onSkip ? "Später" : "Abbrechen"}</button>
       <button type="button" class="btn btn-primary" id="setup-doku-go">Geräte-Import starten</button>
     </div>
@@ -1956,7 +1956,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
         <h1>Übersicht${customer.number ? ` <span class="muted kunde-kopf-nr">${escapeHtml(customer.number)}</span>` : ""}${customer.active === false ? ` <span class="status-fail kunde-kopf-nr"><span aria-hidden="true">–</span> inaktiv</span>` : ""}</h1>
-        ${customer.notes ? `<p class="muted" style="margin:0.2rem 0 0;">${escapeHtml(customer.notes)}</p>` : ""}
+        ${customer.notes ? `<p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.notes)}</p>` : ""}
       </div>
       <div class="cluster">
         <!-- Übersicht-Runde 2026-09-22: eine Hauptaktion (zur Kundenseite) und ein Mehr-Menü. Die
@@ -3343,7 +3343,7 @@ function openCreateConnectionDialog(rack, devices, connections, templates, aId, 
         <input id="conn-tagged" name="tagged_vlans" type="text" placeholder="z.B. 10,20,30">
         ${
           rackVlansCache.length > 0
-            ? `<p class="muted" style="margin:0.3rem 0 0; font-size:0.78rem;">Angelegte VLANs: ${rackVlansCache
+            ? `<p class="mt-1 mb-0 mx-0 text-xs muted">Angelegte VLANs: ${rackVlansCache
                 .map((v) => `${escapeHtml(v.vlan_id)}${v.name ? " (" + escapeHtml(v.name) + ")" : ""}`)
                 .join(", ")}</p>`
             : ""
@@ -3709,7 +3709,7 @@ async function renderConnections(customerId) {
             <td>${
               c.trunk
                 ? `<span class="vlan-tag">Trunk ${c.vlan || "—"}</span>${
-                    c.tagged_vlans ? `<div class="meta" style="margin-top:2px;">getaggt: ${escapeHtml(c.tagged_vlans)}</div>` : ""
+                    c.tagged_vlans ? `<div class="mt-1 meta">getaggt: ${escapeHtml(c.tagged_vlans)}</div>` : ""
                   }`
                 : c.vlan
                 ? `<span class="vlan-tag">${c.vlan}</span>`
@@ -4789,7 +4789,7 @@ async function renderWlanSection(container, locationId) {
         ${
           meState.canViewSecrets
             ? passwordInputHtml("wlan-passwort", "passwort", "", { revealUrl: isEdit ? `/api/wlans/${wlan.id}/reveal` : "", hasValue: !!wlan?.has_secret })
-            : `${passwordInputHtml("wlan-passwort", "passwort", "")}<p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern.</p>`
+            : `${passwordInputHtml("wlan-passwort", "passwort", "")}<p class="mt-1 muted">Leer lassen, um das bestehende Passwort nicht zu ändern.</p>`
         }
         ${isEdit ? secretHistoryHtml(`/api/wlans/${wlan.id}/secret-history`) : ""}
         <label for="wlan-verschluesselung">Verschlüsselung</label>
@@ -4957,14 +4957,14 @@ function drawNetworkOverviewForm(container, locationId, overview) {
                           hasValue: !!overview.has_secret,
                         })}${secretHistoryHtml(`/api/locations/${locationId}/network-overview/secret-history`)}`
                       : `${passwordInputHtml(`no-${f.name}`, f.name, "")}
-                         <p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
+                         <p class="mt-1 muted">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
                     : f.options
                     ? `<select id="no-${f.name}" name="${f.name}">${networkSelectOptions(f.options, overview[f.name])}</select>`
                     : `<input id="no-${f.name}" name="${f.name}" type="text" value="${escapeHtml(overview[f.name] || "")}">`
                 }
                 ${
                   f.linkField
-                    ? `<label for="no-${f.linkField}" style="margin-top:6px;">Link ${escapeHtml(f.label)}</label>
+                    ? `<label for="no-${f.linkField}" class="mt-2">Link ${escapeHtml(f.label)}</label>
                        <input id="no-${f.linkField}" name="${f.linkField}" type="url" placeholder="https://..." value="${escapeHtml(overview[f.linkField] || "")}">`
                     : ""
                 }
@@ -5244,7 +5244,7 @@ async function renderDeviceRelations(containerEl, device, customerId) {
   containerEl.innerHTML = `
     ${
       data.items.length === 0
-        ? `<p class="muted" style="margin-top:0;">Noch keine Verknüpfungen.</p>`
+        ? `<p class="mt-0 muted">Noch keine Verknüpfungen.</p>`
         : `<ul class="relation-list">
             ${data.items
               .map(
@@ -5652,7 +5652,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // getElementById, ohne zu wissen, wo sie stehen. Auf der VLAN-Seite bleibt alles, wie es war.
   const itDokuHost = !!container.closest("#itdoku-content") && !!document.getElementById("itdoku-tab-menu");
   container.innerHTML = `
-    <div class="view-header rt-section-head" style="margin-top:0;">
+    <div class="mt-0 view-header rt-section-head">
       <div></div>
       <div class="cluster">
         ${
@@ -5847,7 +5847,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
                     hasValue: !!(item && item.has_secret),
                   }) + (item ? secretHistoryHtml(`/api/${rt.key}/${item.id}/secret-history`) : "")
                 : `${passwordInputHtml(`rt-${f.name}`, f.name, "")}
-                   <p class="muted" style="margin-top:4px">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
+                   <p class="mt-1 muted">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
               : f.type === "device-select"
               ? `<select id="rt-${f.name}" name="${f.name}">
                   <option value="">— kein Rack-Gerät —</option>
@@ -6277,9 +6277,9 @@ async function openUserDetail(item, customerId, onEdit) {
     </div>
     ${
       !item.linked_general_device_id
-        ? `<p class="muted" style="margin-top:1rem;">Kein Server/Gerät verknüpft.</p>`
+        ? `<p class="mt-4 muted">Kein Server/Gerät verknüpft.</p>`
         : !device
-        ? `<p class="muted" style="margin-top:1rem;">Verknüpftes Gerät wurde gelöscht.</p>`
+        ? `<p class="mt-4 muted">Verknüpftes Gerät wurde gelöscht.</p>`
         : `<h3>Verknüpftes Gerät: ${escapeHtml(device.name)}</h3>
            <div class="field-grid">
              ${USER_DETAIL_DEVICE_FIELDS.map(
@@ -6290,7 +6290,7 @@ async function openUserDetail(item, customerId, onEdit) {
              ).join("")}
            </div>`
     }
-    <div class="actions" style="margin-top:1.2rem;">
+    <div class="mt-5 actions">
       <button type="button" class="btn btn-ghost" id="ud-close">Schließen</button>
       ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="ud-edit">Bearbeiten</button>` : ""}
     </div>
@@ -6376,9 +6376,9 @@ async function printImportSummary(customerId, title, sections) {
 function renderImportSummaryScreen(container, customerId, rt, { title, sections }) {
   const totalCount = sections.reduce((sum, sec) => sum + sec.rows.length, 0);
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="mt-0 view-header">
       <div>
-        <h2 style="margin:0;">${escapeHtml(title)}</h2>
+        <h2 class="m-0">${escapeHtml(title)}</h2>
         <p class="muted">${totalCount} ${totalCount === 1 ? "Eintrag" : "Einträge"} importiert.</p>
       </div>
       <div class="cluster">
@@ -6408,7 +6408,7 @@ function renderImportSummaryScreen(container, customerId, rt, { title, sections 
 // upload → server does fuzzy header matching → editable preview table → explicit commit.
 async function renderExcelImportStep1(container, customerId, rt) {
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="mt-0 view-header">
       <div><a href="#" id="excel-import-back">← Zurück zur Liste</a></div>
     </div>
     <h2>Excel-Import: ${escapeHtml(rt.tabLabel)}</h2>
@@ -6457,7 +6457,7 @@ function excelSelectCellHtml(f, rawValue) {
 
 function renderExcelImportStep2(container, customerId, rt, data) {
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="mt-0 view-header">
       <div><a href="#" id="excel-import-back">← Zurück zur Liste</a></div>
       <div>
         <button type="button" class="btn btn-ghost" id="excel-import-cancel">Abbrechen</button>
@@ -6554,7 +6554,7 @@ const ALIVE_STATUS_VALUES = new Set(["on", "alive", "up", "1", "true", "ja", "ei
 async function renderScanImportStep1(container, customerId, rt) {
   const { locations } = await api(`/api/customers/${customerId}/locations`);
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="mt-0 view-header">
       <div>
         <div class="crumb"><a href="#" id="scan-import-back">← Zurück zur Liste</a></div>
         <h1>Import / Re-Scan aus Netzwerk-Scan</h1>
@@ -6623,7 +6623,7 @@ function renderScanImportStep2(container, customerId, rt, newRows, changedRows, 
   if (unchangedCount) summaryParts.push(`${unchangedCount} unverändert`);
 
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="mt-0 view-header">
       <div>
         <h1>Import-Vorschau (${summaryParts.join(", ")})</h1>
         <p class="muted">Gerätetyp ist ein Vorschlag anhand des MAC-Herstellers — bitte prüfen.</p>
@@ -6782,7 +6782,7 @@ function diffCellHtml(change, currentValue) {
 async function renderCombinedImportStep1(container, customerId, rt, preselectLocationId) {
   const { locations } = await api(`/api/customers/${customerId}/locations`);
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="mt-0 view-header">
       <div>
         <div class="crumb"><a href="#" id="ci-back">← Zurück zur Liste</a></div>
         <h1>Geräte-Import</h1>
@@ -6809,7 +6809,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
     <div class="field-grid">
       <div class="field">
         <label>Windows-Server-Export</label>
-        <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Server, Netzwerk-Daten, Benutzer, ggf. Domänen-PCs (PowerShell-Skript).</p>
+        <p class="mt-0 mb-2 mx-0 text-sm muted">Server, Netzwerk-Daten, Benutzer, ggf. Domänen-PCs (PowerShell-Skript).</p>
         <div class="cluster">
           <a class="btn btn-ghost" href="/export-windows-server.ps1" download>Skript herunterladen</a>
           <input type="file" id="ci-windows-input" accept=".json" hidden>
@@ -6819,7 +6819,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
       </div>
       <div class="field">
         <label>Netzwerk-Scan (Advanced IP Scanner)</label>
-        <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Findet auch Geräte ohne Windows/Domäne (Drucker, NAS, PCs in Arbeitsgruppen ...).</p>
+        <p class="mt-0 mb-2 mx-0 text-sm muted">Findet auch Geräte ohne Windows/Domäne (Drucker, NAS, PCs in Arbeitsgruppen ...).</p>
         <div class="cluster">
           <input type="file" id="ci-scan-input" accept=".csv,.xml,.html,.htm,.txt" hidden>
           <button type="button" class="btn btn-ghost" id="ci-scan-choose">Datei wählen</button>
@@ -6828,7 +6828,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
       </div>
       <div class="field">
         <label>RMM-Export</label>
-        <p class="muted" style="margin:0 0 0.4rem; font-size:0.82rem;">Nicht jeder Kunde hat unser RMM-Tool — falls ja, liefert es die reichhaltigsten Daten (Seriennummer, Garantie, letzter Benutzer).</p>
+        <p class="mt-0 mb-2 mx-0 text-sm muted">Nicht jeder Kunde hat unser RMM-Tool — falls ja, liefert es die reichhaltigsten Daten (Seriennummer, Garantie, letzter Benutzer).</p>
         <div class="cluster">
           <input type="file" id="ci-rmm-input" accept=".csv" hidden>
           <button type="button" class="btn btn-ghost" id="ci-rmm-choose">Datei wählen</button>
@@ -6836,7 +6836,7 @@ async function renderCombinedImportStep1(container, customerId, rt, preselectLoc
         </div>
       </div>
     </div>
-    <div style="margin-top:1.2rem;">
+    <div class="mt-5">
       <button type="button" class="btn btn-primary" id="ci-continue" disabled>Weiter</button>
     </div>
     <div class="field-error" id="ci-error"></div>
@@ -6912,7 +6912,7 @@ function renderCombinedImportStep2(container, customerId, rt, data) {
   const conflictCount = devices.reduce((n, d) => n + (d.defaultMode === "update" ? d.conflicts.length : 0), 0);
   const skippedCount = devices.filter((d) => d.skipReason).length;
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="mt-0 view-header">
       <div>
         <h1>Import-Vorschau</h1>
         <p class="muted">${devices.length} Gerät(e)${users.length ? `, ${users.length} Benutzer` : ""} gefunden.</p>
@@ -7317,7 +7317,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
   container.innerHTML = loadingHtml("Suche Doppel-Einträge...");
   const { groups } = await api(`/api/customers/${customerId}/general-devices/duplicates`);
   container.innerHTML = `
-    <div class="view-header" style="margin-top:0;">
+    <div class="mt-0 view-header">
       <div>
         <div class="crumb"><a href="#" id="dup-back">← Zurück zur Liste</a></div>
         <h1>Doppel-Einträge</h1>
@@ -7374,7 +7374,7 @@ async function renderDuplicatesScreen(container, customerId, rt) {
           ${
             Object.keys(g.fills).length === 0
               ? ""
-              : `<p class="muted" style="margin:0.3rem 0 0;">Wird übernommen: ${Object.entries(g.fills)
+              : `<p class="mt-1 mb-0 mx-0 muted">Wird übernommen: ${Object.entries(g.fills)
                   .map(([field, value]) => `${escapeHtml(field)} → ${escapeHtml(value)}`)
                   .join(" · ")}</p>`
           }
@@ -7937,7 +7937,7 @@ function suggestionsPanelHtml(suggestions) {
                 <button type="button" class="btn btn-sm btn-ghost" data-decide="ignore">Ignorieren</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-decide="accept_always"
                         title="Dieses Feld künftig ohne Rückfrage vom Agenten übernehmen">Künftig automatisch</button>
-              </div>` : `<div class="muted" style="font-size:var(--fs-xs);">Zum Übernehmen fehlt das Recht.</div>`}
+              </div>` : `<div class="text-xs muted">Zum Übernehmen fehlt das Recht.</div>`}
             </li>`
           )
           .join("")}
@@ -8065,7 +8065,7 @@ function resourcesHtml(device, metrics, customerId) {
       <h3 class="res-title">Laufwerke</h3>
       ${
         disks.length === 0
-          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">keine erfasst</p>`
+          ? `<p class="m-0 text-sm muted">keine erfasst</p>`
           : disks
               .map((d) => {
                 const used = d.totalGb ? ((d.totalGb - d.freeGb) / d.totalGb) * 100 : 0;
@@ -8156,12 +8156,12 @@ function deviceInventarHtml({ device, tags, canViewSecrets }, customerId) {
       <header class="dash-card-head"><h2>Identität</h2></header>
       ${
         identity.length === 0
-          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm); max-width:60ch;">
+          ? `<p class="m-0 text-sm measure muted">
                Für dieses Gerät ist noch keine Identität hinterlegt. Sie entsteht beim ersten Lauf
                des Collectors — ab dann wird das Gerät auch nach Umbenennung oder Hardwaretausch
                wiedererkannt statt doppelt angelegt.
              </p>`
-          : `<p class="agent-hint" style="margin-top:0;">Woran dieses Gerät wiedererkannt wird.</p>
+          : `<p class="mt-0 agent-hint">Woran dieses Gerät wiedererkannt wird.</p>
              <dl class="facts-grid">${identity.map(([l, v]) => fieldHtml(l, v, "mono")).join("")}</dl>`
       }
     </section>`;
@@ -8182,7 +8182,7 @@ function deviceVerlaufHtml({ audit }, customerId) {
 
 function activityHtml(audit, limit) {
   if (!audit || audit.length === 0) {
-    return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+    return `<p class="m-0 text-sm muted">
       Für dieses Gerät wurde noch nichts aufgezeichnet.
     </p>`;
   }
@@ -8239,7 +8239,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
     return `
       <section class="dash-card" id="agent">
         <header class="dash-card-head"><h2>Agent installieren</h2></header>
-        <p class="muted" style="margin:0; font-size:var(--fs-sm);">
+        <p class="m-0 text-sm muted">
           Die Installationsdatei steht auf diesem Server gerade nicht bereit.
           Sie entsteht mit <code>agent/build.sh</code>.
         </p>
@@ -8257,7 +8257,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
         <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/agenten">Agenten</a>
       </header>
 
-      <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:62ch;">
+      <p class="mt-0 mb-4 mx-0 text-sm measure muted">
         Eine Datei je Standort, der Zugang steckt darin. Auf den Rechner legen und doppelklicken,
         oder per Gruppenrichtlinie zuweisen. Auf einem Domain Controller genügt ein Lauf für den
         größten Teil der Dokumentation.
@@ -8265,7 +8265,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
 
       ${
         list.length === 0
-          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+          ? `<p class="m-0 text-sm muted">
                Dieser Kunde hat noch keinen Standort —
                <a class="btn btn-primary btn-sm" href="/api/customers/${customerId}/agent-paket" download>Paket ohne Standortbezug (ZIP)</a>
              </p>`
@@ -8294,7 +8294,7 @@ function agentCardHtml(customerId, info, tokens, locations) {
         (tokens || []).length > 0 && meState.isAdmin
           ? `<details class="agent-advanced">
                <summary>Zugänge verwalten</summary>
-               <p class="muted" style="margin:var(--space-3) 0; font-size:var(--fs-sm); max-width:60ch;">
+               <p class="mt-3 mb-3 mx-0 text-sm measure muted">
                  Je Standort gibt es genau einen Zugang; er entsteht beim ersten Download und wird
                  wiederverwendet. Widerrufen sperrt nur neue Installationen — bereits gemeldete
                  Geräte laufen weiter, und beim nächsten Download entsteht ein neuer Zugang.
@@ -8373,7 +8373,7 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
       }
       openDialog(`
         <h2>Agenten dieses Zugangs sperren</h2>
-        <p class="muted" style="font-size:var(--fs-sm); max-width:58ch;">
+        <p class="text-sm measure muted">
           <strong>${preview.agents} ${preview.agents === 1 ? "Agent ist" : "Agenten sind"} betroffen</strong>
           (Zugang „${escapeHtml(preview.profile.name)}"). Gesperrt heißt: das Credential ist sofort
           ungültig, wartende Befehle werden abgebrochen. Entsperren ist nicht vorgesehen — ein
@@ -8471,7 +8471,7 @@ async function renderAgentsView(customerId) {
              <header class="dash-card-head">
                <h2>${unlinked.length} ${unlinked.length === 1 ? "Gerät meldet sich" : "Geräte melden sich"} ohne Zuordnung</h2>
              </header>
-             <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:62ch;">
+             <p class="mt-0 mb-4 mx-0 text-sm measure muted">
                Diese Agenten konnten keinem dokumentierten Gerät sicher zugeordnet werden. Solange
                das offen ist, kommen ihre Messwerte nirgends an. Ordne sie einem vorhandenen
                Gerät zu — dessen Identität wird dabei ergänzt, sodass künftige Läufe es von selbst
@@ -8487,11 +8487,11 @@ async function renderAgentsView(customerId) {
     <section class="dash-card">
       <header class="dash-card-head">
         <h2>Registrierte Agenten</h2>
-        <span class="muted" style="font-size:var(--fs-sm);">${agents.length}</span>
+        <span class="text-sm muted">${agents.length}</span>
       </header>
       ${
         agents.length === 0
-          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+          ? `<p class="m-0 text-sm muted">
                Noch kein Agent registriert. Der Weg dahin steht unter „Agent installieren".
              </p>`
           : `<div class="table-wrap"><table class="data-table">
@@ -8508,7 +8508,7 @@ async function renderAgentsView(customerId) {
       <header class="dash-card-head"><h2>Eingegangenes Inventar</h2></header>
       ${
         uploads.length === 0
-          ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+          ? `<p class="m-0 text-sm muted">
                Nichts offen. Was ein Agent schickt, landet hier und wartet auf Prüfung — übernommen
                wird nichts von allein.
              </p>`
@@ -8535,7 +8535,7 @@ async function renderFeatureFlags() {
     <div class="view-header">
       <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>Feature Flags</h1></div>
     </div>
-    <p class="muted" style="max-width:62ch;">Riskante Funktionen sind aus, bis jemand sie freischaltet — global oder nur für einen
+    <p class="measure muted">Riskante Funktionen sind aus, bis jemand sie freischaltet — global oder nur für einen
       Kunden, Standort oder ein Gerät. Die spezifischste Ebene gewinnt.</p>
     ${Object.entries(flags).map(([key, def]) => {
       // Geplantes Flag (feature-flags.js, planned: true): sichtbar als Ankündigung, aber ohne
@@ -8544,9 +8544,9 @@ async function renderFeatureFlags() {
         return `<section class="dash-card flag-card" data-flag="${key}">
           <header class="dash-card-head">
             <h2>${escapeHtml(def.label)} <code class="muted">${key}</code></h2>
-            <span class="muted" style="font-size:var(--fs-sm);">geplant, noch kein Schalter</span>
+            <span class="text-sm muted">geplant, noch kein Schalter</span>
           </header>
-          <p class="muted" style="margin:0; font-size:var(--fs-sm);">${escapeHtml(def.description)}</p>
+          <p class="m-0 text-sm muted">${escapeHtml(def.description)}</p>
         </section>`;
       }
       const rows = items.filter((i) => i.flag === key);
@@ -8577,13 +8577,13 @@ async function renderFeatureFlags() {
                  ${can("rmm.notaus.loesen") ? "" : " Aufheben darf nur, wer das Recht „Notaus lösen“ hat (Standard: Admins)."}</p></div>`
             : ""
         }
-        <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm);">${escapeHtml(def.description)}</p>
-        ${overrides.length ? `<ul class="rel-list">${overrides.map((o) => `<li class="rel-item" style="gap:var(--space-3);">
+        <p class="mt-0 mb-3 mx-0 text-sm muted">${escapeHtml(def.description)}</p>
+        ${overrides.length ? `<ul class="rel-list">${overrides.map((o) => `<li class="gap-3 rel-item">
             <span>${scopeLabel[o.scope] || o.scope} <strong>${escapeHtml(o.scope_name || String(o.scope_id))}</strong> <span class="muted">(#${o.scope_id})</span>: ${o.enabled ? "an" : "aus"}</span>
-            <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(o.updated_by || "")}</span>
-            ${editable && !(def.killSwitch && !o.enabled && !can("rmm.notaus.loesen")) ? `<button type="button" class="btn btn-ghost btn-sm flag-del-btn" data-id="${o.id}" style="margin-left:auto;">Entfernen</button>` : ""}
-          </li>`).join("")}</ul>` : `<p class="muted" style="font-size:var(--fs-sm);">Keine Ausnahmen.</p>`}
-        ${editable ? `<form class="flag-add-form cluster" data-flag="${key}" style="margin-top:var(--space-3); flex-wrap:wrap; gap:var(--space-2);">
+            <span class="text-xs muted">${escapeHtml(o.updated_by || "")}</span>
+            ${editable && !(def.killSwitch && !o.enabled && !can("rmm.notaus.loesen")) ? `<button type="button" class="ml-auto btn btn-ghost btn-sm flag-del-btn" data-id="${o.id}">Entfernen</button>` : ""}
+          </li>`).join("")}</ul>` : `<p class="text-sm muted">Keine Ausnahmen.</p>`}
+        ${editable ? `<form class="mt-3 flex-wrap gap-2 flag-add-form cluster" data-flag="${key}">
           <select name="scope" aria-label="Ebene">
             <option value="customer">Kunde</option><option value="location">Standort (ID)</option><option value="device">Gerät (ID)</option>
           </select>
@@ -8836,7 +8836,7 @@ function notausBannerHtml(flagState) {
   const scripts = where("automation_commands");
   if (!all && !scripts) return "";
   const link = can("rmm.flags.edit") ? ` <a href="#/rmm/flags">Feature Flags öffnen</a>` : "";
-  return `<div class="callout callout-warn" role="status" style="margin-bottom:var(--space-4);">
+  return `<div class="mb-4 callout callout-warn" role="status">
     ${all ? `<p><span aria-hidden="true">!</span> <strong>Befehlsauslieferung angehalten</strong> ${all}.
     Die Agenten melden weiter, holen aber keine Befehle mehr ab — außer „Prozesse anzeigen“ und
     „Prozess beenden“; alles Wartende bleibt in der Warteschlange stehen.${link}</p>` : ""}
@@ -8854,7 +8854,7 @@ function intakeBannerHtml(intake) {
   const link = `<a href="#/rmm/agenten">Wiederanlauf prüfen</a>`;
   const parts = [];
   if (intake.gap) {
-    parts.push(`<div class="callout callout-danger" role="alert" style="margin-bottom:var(--space-4);">
+    parts.push(`<div class="mb-4 callout callout-danger" role="alert">
       <p><span aria-hidden="true">✕</span> <strong>Agent-Eingang gestört</strong> seit ${escapeHtml(time(intake.gap.since))}:
       ${intake.gap.kind === "total"
         ? `von ${intake.gap.total} zuvor aktiven Agenten kommt nichts an.`
@@ -8862,13 +8862,13 @@ function intakeBannerHtml(intake) {
       Das liegt vermutlich an uns (Zertifikat, Proxy, Netz des Servers), nicht an den Kunden. Offline-Alarme sind angehalten.</p>
     </div>`);
   } else if (intake.graceUntil) {
-    parts.push(`<div class="callout callout-warn" role="status" style="margin-bottom:var(--space-4);">
+    parts.push(`<div class="mb-4 callout callout-warn" role="status">
       <p><span aria-hidden="true">!</span> <strong>Schonfrist nach Wiederanlauf</strong> bis ${escapeHtml(time(intake.graceUntil))}:
       die Agenten melden sich gerade zurück, bis dahin öffnen sich keine Offline-Alarme.
       ${intake.lastOutage ? `Unterbrechung ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.` : ""} ${link}</p>
     </div>`);
   } else if (intake.lastOutage && Date.now() - new Date(intake.lastOutage.to).getTime() < 24 * 3600000) {
-    parts.push(`<div class="callout" role="status" style="margin-bottom:var(--space-4);">
+    parts.push(`<div class="mb-4 callout" role="status">
       <p><span aria-hidden="true">i</span> Letzte Unterbrechung des Agent-Eingangs: ${escapeHtml(time(intake.lastOutage.from))} bis ${escapeHtml(time(intake.lastOutage.to))}.
       Offline-Zeiten zählen ab dem Ende. ${link}</p>
     </div>`);
@@ -8876,7 +8876,7 @@ function intakeBannerHtml(intake) {
   // Nur Standorte mit Servern: ein reines Büro, das um 17 Uhr zentral herunterfährt, ist kein Befund.
   const sites = (intake.sitesOffline || []).filter((s) => s.servers > 0);
   if (!intake.gap && sites.length) {
-    parts.push(`<div class="callout callout-warn" role="status" style="margin-bottom:var(--space-4);">
+    parts.push(`<div class="mb-4 callout callout-warn" role="status">
       <p><span aria-hidden="true">!</span> <strong>${sites.length} ${sites.length === 1 ? "Standort ist" : "Standorte sind"} still</strong>
       (mehr als 60 % der Agenten gleichzeitig ohne Lebenszeichen). Statt Einzelalarmen gibt es je Standort einen Sammelalarm „Standort offline". <a href="#/rmm/alarme">Alarme öffnen</a></p>
     </div>`);
@@ -8990,14 +8990,14 @@ async function renderRmmGroups(groupId) {
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dynamische Gruppen</h1></div>
     </div>
-    <p class="muted" style="max-width:62ch;">Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder (Kap. 63).
+    <p class="measure muted">Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder (Kap. 63).
       Sie wird bei jeder Abfrage neu ausgewertet — ein Gerät gehört dazu, sobald es die Regel erfüllt.</p>
     <div class="ov-grid">
       <section class="dash-card">
         <header class="dash-card-head"><h2>Gruppen</h2></header>
         ${items.length ? `<ul class="rel-list">${items.map((g) => `<li class="rel-item" data-row-menu=""><a class="row-link" href="#/rmm/gruppen/${g.id}" ${selected && selected.id === g.id ? 'aria-current="true"' : ""}>${escapeHtml(g.name)}</a>
           <span class="muted">${escapeHtml(g.customer_name || "alle Kunden")}</span>
-          ${editable ? `<span style="margin-left:auto;">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${g.name}`) : ""}<span data-row-actions hidden><button type="button" class="btn btn-danger btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}">Löschen</button></span></span>` : ""}</li>`).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch keine Gruppe.</p>`}
+          ${editable ? `<span class="ml-auto">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${g.name}`) : ""}<span data-row-actions hidden><button type="button" class="btn btn-danger btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}">Löschen</button></span></span>` : ""}</li>`).join("")}</ul>` : `<p class="m-0 muted">Noch keine Gruppe.</p>`}
       </section>
       <section class="dash-card">
         <header class="dash-card-head"><h2>${selected ? escapeHtml(selected.name) : "Neue Gruppe"}</h2>${selected ? `<span class="muted">${members.total} Geräte</span>` : ""}</header>
@@ -9012,8 +9012,8 @@ async function renderRmmGroups(groupId) {
             <button type="submit" class="btn btn-primary">${selected ? "Speichern" : "Gruppe anlegen"}</button>
             ${selected ? `<a class="btn btn-ghost" href="#/rmm/gruppen">Neue Gruppe</a>` : ""}
           </div>
-          <p class="muted" id="group-preview-out" style="margin:0;"></p>
-        </form>` : selected ? `<pre class="mono" style="font-size:var(--fs-xs);">${escapeHtml(JSON.stringify(selected.rules, null, 2))}</pre>` : ""}
+          <p class="m-0 muted" id="group-preview-out"></p>
+        </form>` : selected ? `<pre class="text-xs mono">${escapeHtml(JSON.stringify(selected.rules, null, 2))}</pre>` : ""}
         ${selected ? `<div class="dash-subsection"><h3>Mitglieder</h3>${members.items.length ? `<ul class="rel-list">${members.items.map((d) => `<li class="rel-item"><a href="#/kunden/${d.customer_id}/geraete/${d.id}">${escapeHtml(d.name)}</a><span class="muted">${escapeHtml(d.customer_name)} · ${escapeHtml(d.os || "")}</span></li>`).join("")}</ul>` : `<p class="muted">Kein Gerät erfüllt die Regel.</p>`}</div>` : ""}
       </section>
     </div>`;
@@ -9059,7 +9059,7 @@ async function renderAgentVersions() {
     <div class="form-field">
       <label for="ver-${name}">${label}</label>
       <input id="ver-${name}" name="${name}" type="text" inputmode="numeric" pattern="\\d+\\.\\d+\\.\\d+" placeholder="z. B. 2.0.0" value="${escapeHtml(value || "")}">
-      <span class="muted" style="font-size:var(--fs-xs);">${hint}</span>
+      <span class="text-xs muted">${hint}</span>
     </div>`;
   view.innerHTML = `
     <div class="view-header">
@@ -9070,9 +9070,9 @@ async function renderAgentVersions() {
         ${field("current_version", "Aktuelle Version", m.current_version, "Was heute gebaut wird. Agenten darunter zeigen „Update verfügbar“.")}
         ${field("recommended_version", "Empfohlene Version", m.recommended_version, "Ab hier gilt ein Agent als in Ordnung; darunter „veraltet“.")}
         ${field("minimum_version", "Mindestversion", m.minimum_version, "Darunter „nicht unterstützt“ — Pflichtfeld.")}
-        <div class="cluster" style="margin-top:var(--space-3);">
+        <div class="mt-3 cluster">
           <button type="submit" class="btn btn-primary" ${can("rmm.versions.edit") ? "" : "disabled"}>Speichern</button>
-          <span class="muted" style="font-size:var(--fs-xs);">${m.updated_by ? `Zuletzt ${window.stackFormat.dateTime(m.updated_at)} · ${escapeHtml(m.updated_by)}` : ""}</span>
+          <span class="text-xs muted">${m.updated_by ? `Zuletzt ${window.stackFormat.dateTime(m.updated_at)} · ${escapeHtml(m.updated_by)}` : ""}</span>
         </div>
       </form>
     </section>
@@ -9104,9 +9104,9 @@ async function renderCustomerAlerts(customerId) {
       <div class="cluster">${rmmButtonHtml(customerId)}</div>
     </div>
     <section class="dash-card"><header class="dash-card-head"><h2>Offen</h2></header>
-      ${live.items.length ? `<ul class="alert-list">${live.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="muted" style="margin:0;">Nichts offen.</p>`}</section>
-    <section class="dash-card" style="margin-top:var(--space-4);"><header class="dash-card-head"><h2>Zuletzt aufgelöst</h2></header>
-      ${done.items.length ? `<ul class="alert-list">${done.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="muted" style="margin:0;">Noch nichts.</p>`}</section>`;
+      ${live.items.length ? `<ul class="alert-list">${live.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="m-0 muted">Nichts offen.</p>`}</section>
+    <section class="mt-4 dash-card"><header class="dash-card-head"><h2>Zuletzt aufgelöst</h2></header>
+      ${done.items.length ? `<ul class="alert-list">${done.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="m-0 muted">Noch nichts.</p>`}</section>`;
   wireAlertActions(view, () => renderCustomerAlerts(customerId));
 }
 
@@ -9121,7 +9121,7 @@ function reenrollmentsSectionHtml(items) {
     <header class="dash-card-head">
       <h2>${items.length} ${items.length === 1 ? "Neuanmeldung wartet" : "Neuanmeldungen warten"} auf Freigabe</h2>
     </header>
-    <p class="muted" style="margin:0 0 var(--space-4); font-size:var(--fs-sm); max-width:62ch;">
+    <p class="mt-0 mb-4 mx-0 text-sm measure muted">
       Ein Rechner hat sich mit der Identität eines Agenten angemeldet, der sich noch meldet.
       Das ist der normale Fall nach einem Neuaufsetzen oder Hardwaretausch — solange bis jemand
       freigibt, behält aber der bisherige Agent seinen Zugang. Gib nur frei, wenn du
@@ -9136,9 +9136,9 @@ function reenrollmentsSectionHtml(items) {
           const facts = [r.device_name || "ohne Gerät", r.location_name, r.ip_address, r.agent_version]
             .map((x) => String(x || "").trim())
             .filter(Boolean);
-          return `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+          return `<li class="gap-3 flex-wrap rel-item">
             <strong>${escapeHtml(r.hostname)}</strong>
-            <span class="muted" style="font-size:var(--fs-xs);">
+            <span class="text-xs muted">
               ${escapeHtml(facts.join(" · "))} · ${escapeHtml(seen)} · Anfrage von ${escapeHtml(r.source_ip || "unbekannt")}
               am ${window.stackFormat.dateTime(r.requested_at)}
             </span>
@@ -9150,7 +9150,7 @@ function reenrollmentsSectionHtml(items) {
                      <button type="button" class="btn btn-ghost btn-sm reenroll-reject-btn"
                              data-id="${r.id}" data-name="${escapeHtml(r.hostname)}">Ablehnen</button>
                    </span>`
-                : `<span class="muted" style="margin-left:auto; font-size:var(--fs-xs);">Zum Entscheiden fehlt das Recht.</span>`
+                : `<span class="ml-auto text-xs muted">Zum Entscheiden fehlt das Recht.</span>`
             }
           </li>`;
         })
@@ -9184,7 +9184,7 @@ function unlinkedAgentRowHtml(agent, devices) {
       ${agent.conflict_device_name ? `<span class="muted">Passt zu „${escapeHtml(agent.conflict_device_name)}“ — dort hängt schon ein aktiver Agent. Zuordnen bietet „Ersetzen“ an.</span>` : ""}
     </div>
     <div class="unlinked-actions">
-      ${!can("rmm.agent.link") ? `<span class="muted" style="font-size:var(--fs-xs);">Zum Zuordnen fehlt das Recht.</span>` : `
+      ${!can("rmm.agent.link") ? `<span class="text-xs muted">Zum Zuordnen fehlt das Recht.</span>` : `
       <select class="agent-link-select" data-agent-id="${agent.id}" aria-label="Gerät für ${escapeHtml(agent.hostname)}">
         <option value="">Vorhandenem Gerät zuordnen …</option>
         ${sorted
@@ -9237,9 +9237,9 @@ function agentFeaturesHtml(agent) {
   const f = agent.features;
   if (!f || !f.version) return "";
   if (f.cancel || f.uninstall) {
-    return `<br><span class="muted" style="font-size:var(--fs-xs);" title="${escapeHtml(f.list.join(" · "))}">${f.knownTypes} Befehlsarten · kann abbrechen und sich deinstallieren</span>`;
+    return `<br><span class="text-xs muted" title="${escapeHtml(f.list.join(" · "))}">${f.knownTypes} Befehlsarten · kann abbrechen und sich deinstallieren</span>`;
   }
-  return `<br><span class="muted" style="font-size:var(--fs-xs);" title="Laufende Befehle abbrechen, Deinstallation per Befehl, Postausgang mit Retry-After: ab Agent 2.7">${f.knownTypes} Befehlsarten · ohne Abbruch/Deinstallation (ab 2.7)</span>`;
+  return `<br><span class="text-xs muted" title="Laufende Befehle abbrechen, Deinstallation per Befehl, Postausgang mit Retry-After: ab Agent 2.7">${f.knownTypes} Befehlsarten · ohne Abbruch/Deinstallation (ab 2.7)</span>`;
 }
 function versionBadgeHtml(agent) {
   const v = VERSION_STATUS_LABELS[agent.version_status];
@@ -9284,7 +9284,7 @@ const COMMAND_STATUS_LABELS = {
 };
 // features (Agent 2.7): zugestellte und laufende Befehle lassen sich dann ebenfalls abbrechen.
 function commandHistoryHtml(items, types, features) {
-  if (items.length === 0) return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">Noch keine Befehle.</p>`;
+  if (items.length === 0) return `<p class="m-0 text-sm muted">Noch keine Befehle.</p>`;
   return `<ul class="cmd-list">${items
     .map((c) => {
       const label = (types && types[c.type] && types[c.type].label) || c.type;
@@ -9320,7 +9320,7 @@ function agentRowHtml(customerId, agent) {
     <td>${versionBadgeHtml(agent)}</td>
     <td><span class="dot ${st.dot}" aria-hidden="true"></span> ${escapeHtml(st.label)}${
       agent.heartbeat_state === "pending_reboot" ? ` <span class="muted">· Neustart ausstehend</span>` : ""}</td>
-    <td style="text-align:right;">${agentActionsHtml(agent)}</td>
+    <td class="text-right">${agentActionsHtml(agent)}</td>
   </tr>
   <tr class="agent-history-row hidden" data-history-for="${agent.id}"><td colspan="6"></td></tr>`;
 }
@@ -9333,9 +9333,9 @@ function uploadRowHtml(customerId, upload) {
     upload.n_printers ? `${upload.n_printers} Drucker` : "",
   ].filter(Boolean);
 
-  return `<li class="rel-item" style="gap:var(--space-3); flex-wrap:wrap;">
+  return `<li class="gap-3 flex-wrap rel-item">
     <strong>${escapeHtml(upload.source_host)}</strong>
-    <span class="muted" style="font-size:var(--fs-xs);">
+    <span class="text-xs muted">
       ${window.stackFormat.dateTime(upload.received_at)}${parts.length ? " · " + escapeHtml(parts.join(" · ")) : ""}
     </span>
     <span style="margin-left:auto; display:flex; gap:6px;">
@@ -9583,7 +9583,7 @@ function openEnrollTokenDialog(customerId, locations, onCreated) {
   openDialog(`
     <div class="dialog-card">
       <h2>Enrollment-Token erzeugen</h2>
-      <p class="muted" style="font-size:var(--fs-sm); max-width:56ch;">
+      <p class="text-sm measure muted">
         Mit diesem Token ordnet sich jedes damit installierte Gerät diesem Kunden zu.
         Er wird einmal angezeigt und danach nur noch als Prüfsumme gespeichert.
       </p>
@@ -9674,7 +9674,7 @@ function showEnrollToken(token, profileId, onCreated) {
   openDialog(`
     <div class="dialog-card">
       <h2>Token erzeugt</h2>
-      <p class="muted" style="font-size:var(--fs-sm); max-width:56ch;">
+      <p class="text-sm measure muted">
         Dieser Token wird <strong>nicht noch einmal angezeigt</strong>. Kopiere die Zeile, die
         du brauchst — verloren heißt neu erzeugen, nicht nachschlagen.
       </p>
@@ -9682,7 +9682,7 @@ function showEnrollToken(token, profileId, onCreated) {
       ${agentDownloadWarnungHtml()}
 
       <h3 class="enroll-step">Der Normalfall: ein Paket für diesen Standort</h3>
-      <p class="muted" style="margin:4px 0 0; font-size:var(--fs-sm); max-width:58ch;">
+      <p class="mt-1 mb-0 mx-0 text-sm measure muted">
         Installationsdatei, Skript mit dem Token und eine kurze Anleitung in einem ZIP.
         <strong>Einmal auf eine Freigabe legen</strong> — alle Rechner des Standorts installieren
         von dort, nichts wird pro Gerät aus dem Internet geladen. Das Skript darf als Startskript
@@ -9744,7 +9744,7 @@ function showEnrollToken(token, profileId, onCreated) {
 
 function enrollTokenListHtml(tokens) {
   if (tokens.length === 0) {
-    return `<p class="muted" style="margin:0; font-size:var(--fs-sm);">
+    return `<p class="m-0 text-sm muted">
       Noch kein Token ausgestellt. Ohne einen kann sich kein Gerät registrieren.
     </p>`;
   }

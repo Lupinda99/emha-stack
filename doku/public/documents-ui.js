@@ -440,7 +440,7 @@ async function openDocumentTemplatesDialog() {
           <div>
             ${canEdit ? `<button type="button" class="row-link doc-tpl-edit" data-id="${t.id}">${escapeHtml(t.name)}</button>` : `<strong>${escapeHtml(t.name)}</strong>`}
             ${t.folder ? ` <span class="badge">${escapeHtml(t.folder)}</span>` : ""}
-            ${t.description ? `<p class="muted" style="margin:0.15rem 0 0;">${escapeHtml(t.description)}</p>` : ""}
+            ${t.description ? `<p class="mt-1 mb-0 mx-0 muted">${escapeHtml(t.description)}</p>` : ""}
           </div>
         </div>`
               )
@@ -543,7 +543,7 @@ function drawDocumentPage(doc, versionCount) {
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${doc.customer_id}">${escapeHtml(doc.customer_name)}</a> / <a href="${backHref}">Dokumente</a></div>
         <h1 id="doc-heading">${escapeHtml(doc.title)}</h1>
-        <p class="muted" style="margin:0.2rem 0 0;">
+        <p class="mt-1 mb-0 mx-0 muted">
           ${doc.folder ? `${escapeHtml(doc.folder)} · ` : ""}Fassung ${doc.version} · zuletzt geändert ${docDateTime(doc.updated_at)}${doc.updated_by ? ` von ${escapeHtml(doc.updated_by)}` : ""}
         </p>
       </div>
@@ -1061,7 +1061,7 @@ async function drawDocumentHistory(container, doc) {
           <div class="list-row doc-version-row">
             <div>
               <strong>Fassung ${v.version}</strong>${v.version === current ? ` <span class="badge badge-ok">aktuell</span>` : ""}
-              <p class="muted" style="margin:0.15rem 0 0;">
+              <p class="mt-1 mb-0 mx-0 muted">
                 ${docDateTime(v.saved_at)}${v.saved_by ? ` · ${escapeHtml(v.saved_by)}` : ""}${v.summary ? ` · ${escapeHtml(v.summary)}` : ""}
               </p>
             </div>

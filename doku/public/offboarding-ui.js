@@ -14,7 +14,7 @@ function obBadge(kind, text) {
   return typeof rmmStatusBadge === "function" ? rmmStatusBadge(kind, text) : `<span class="badge">${escapeHtml(text)}</span>`;
 }
 function obEmpty(text) {
-  return `<p class="muted" style="margin:0;">${escapeHtml(text)}</p>`;
+  return `<p class="m-0 muted">${escapeHtml(text)}</p>`;
 }
 // Tabelle mit Ankreuzfeldern (zentral gestaltet) — `rows`: [{id, cells:[html…]}].
 function obTable(key, caption, heads, rows, { selectable = true } = {}) {
@@ -54,9 +54,9 @@ async function renderOffboarding(query) {
   const ext = (label, x) => !x.available
     ? obEmpty(`${label}: nicht erreichbar — bitte dort direkt nachsehen.`)
     : x.count
-      ? `<p style="margin:0 0 var(--space-2);">${obBadge("warn", `${x.count} offen`)} ${x.listUrl ? `<a href="${escapeHtml(x.listUrl)}" target="_blank" rel="noopener">In ${escapeHtml(label)} gefiltert öffnen und per Sammelaktion umhängen</a>` : ""}</p>
+      ? `<p class="mt-0 mb-2 mx-0">${obBadge("warn", `${x.count} offen`)} ${x.listUrl ? `<a href="${escapeHtml(x.listUrl)}" target="_blank" rel="noopener">In ${escapeHtml(label)} gefiltert öffnen und per Sammelaktion umhängen</a>` : ""}</p>
          <ul class="stack" style="margin:0; padding-left:1.2rem;">${x.items.slice(0, 10).map((i) => `<li><a href="${escapeHtml(i.url)}" target="_blank" rel="noopener">${escapeHtml(i.label || "")} ${escapeHtml(i.title)}</a>${i.customer ? ` <span class="muted">· ${escapeHtml(i.customer)}</span>` : ""} <span class="muted">· ${escapeHtml(i.statusWord || "")}</span></li>`).join("")}</ul>`
-      : `<p style="margin:0;">${obBadge("ok", "nichts offen")}</p>`;
+      : `<p class="m-0">${obBadge("ok", "nichts offen")}</p>`;
 
   view.innerHTML = `
     <div class="view-header">
@@ -68,39 +68,39 @@ async function renderOffboarding(query) {
       <h2>1. Anmeldung sperren</h2>
       <p>${account} <span class="muted">${escapeHtml([p.username, p.email].filter(Boolean).join(" · "))}</span></p>
       ${p.active === false ? obEmpty("Die Anmeldung ist gesperrt; doku, Fernsteuerung und alle Apps sind zu.")
-        : `<p style="margin:0;">Deaktiviert wird in den Einstellungen unter Benutzer &amp; Rechte (sperrt sofort alle Apps und beendet die Sitzungen).${settingsUrl ? ` <a href="${escapeHtml(settingsUrl)}" target="_blank" rel="noopener">Benutzer &amp; Rechte öffnen</a>` : ""}</p>`}
+        : `<p class="m-0">Deaktiviert wird in den Einstellungen unter Benutzer &amp; Rechte (sperrt sofort alle Apps und beendet die Sitzungen).${settingsUrl ? ` <a href="${escapeHtml(settingsUrl)}" target="_blank" rel="noopener">Benutzer &amp; Rechte öffnen</a>` : ""}</p>`}
     </section>
-    <section class="card" data-fold="ob-remote" style="margin-top:var(--space-4);">
+    <section class="mt-4 card" data-fold="ob-remote">
       <h2>2. Fernsteuerung entziehen</h2>
       <p>${remoteOpen ? obBadge("warn", `${d.remote.grants.length} gültige Rechte, ${d.remote.openSessions} offene Sitzungen`) : obBadge("ok", "keine offenen Rechte")}
         ${liveMesh.length ? `<span class="muted">MeshCentral-Konto ${escapeHtml(liveMesh.map((u) => u.meshUser).join(", "))}</span>` : ""}</p>
       ${obTable("grants", "Gültige Fernsteuerungs-Rechte", ["Gerät", "Kunde", "Modus", "seit", "bis"], d.remote.grants.map((g) => ({
         id: g.id, cells: [escapeHtml(g.hostname || "—"), escapeHtml(g.customer || "—"), escapeHtml(g.mode), escapeHtml(obDate(g.granted_at)), g.revoke_pending ? obBadge("warn", "Entzug noch nicht bestätigt") : escapeHtml(obDate(g.expires_at))],
       })), { selectable: false })}
-      ${remoteOpen ? `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-danger" id="ob-revoke">Alles entziehen und Konto löschen</button></div>` : ""}
+      ${remoteOpen ? `<div class="mt-3 cluster"><button type="button" class="btn btn-danger" id="ob-revoke">Alles entziehen und Konto löschen</button></div>` : ""}
     </section>
-    <section class="card" data-fold="ob-jobs" style="margin-top:var(--space-4);">
+    <section class="mt-4 card" data-fold="ob-jobs">
       <h2>3. Jobs mit Zeitplan</h2>
       ${d.jobs.length ? `<p class="muted">Laufen sonst weiter unter seinem Namen.</p>` : obEmpty("Keine Jobs mit Zeitplan.")}
       ${obTable("jobs", "Jobs mit Zeitplan", ["Job", "Kunde", "Zustand", "nächster Lauf"], d.jobs.map((j) => ({
         id: j.id, cells: [`<a href="#/rmm/jobs/${j.id}">${escapeHtml(j.name)}</a>`, escapeHtml(j.customer), j.enabled ? obBadge("warn", "aktiv") : obBadge("info", "pausiert"), escapeHtml(obDate(j.next_run_at))],
       })))}
-      ${d.jobs.length ? `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="jobs:transfer">Ausgewählte übergeben …</button><button type="button" class="btn btn-secondary" data-ob-act="jobs:pause">Ausgewählte pausieren</button></div>` : ""}
+      ${d.jobs.length ? `<div class="mt-3 cluster"><button type="button" class="btn btn-secondary" data-ob-act="jobs:transfer">Ausgewählte übergeben …</button><button type="button" class="btn btn-secondary" data-ob-act="jobs:pause">Ausgewählte pausieren</button></div>` : ""}
     </section>
-    <section class="card" data-fold="ob-rules" style="margin-top:var(--space-4);">
+    <section class="mt-4 card" data-fold="ob-rules">
       <h2>4. Alarmregeln und Bereitschaft</h2>
       ${d.rules.length ? `<p class="muted">Regeln, die er angelegt hat oder die an seine Adresse gehen. Ein ntfy-Thema oder Webhook von ihm kann auf ein privates Gerät zeigen.</p>` : obEmpty("Keine Alarmregeln von ihm oder an ihn.")}
       ${obTable("rules", "Alarmregeln", ["Regel", "Kunde", "Kanal", "Empfänger", "Zustand"], d.rules.map((r) => ({
         id: r.id, cells: [escapeHtml(r.name), escapeHtml(r.customer), escapeHtml(r.channel), `${escapeHtml(r.recipients || "—")}${r.matchesRecipient ? `<br>${obBadge("warn", "seine Adresse")}` : ""}${r.reviewRecipient ? `<br>${obBadge("warn", "Empfänger prüfen")}` : ""}`, r.enabled ? obBadge("warn", "aktiv") : obBadge("info", "aus")],
       })))}
-      ${d.rules.length ? `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="rules:replace">Seine Adresse ersetzen …</button><button type="button" class="btn btn-secondary" data-ob-act="rules:disable">Ausgewählte abschalten</button></div>` : ""}
+      ${d.rules.length ? `<div class="mt-3 cluster"><button type="button" class="btn btn-secondary" data-ob-act="rules:replace">Seine Adresse ersetzen …</button><button type="button" class="btn btn-secondary" data-ob-act="rules:disable">Ausgewählte abschalten</button></div>` : ""}
     </section>
-    <section class="card" data-fold="ob-alerts" style="margin-top:var(--space-4);">
+    <section class="mt-4 card" data-fold="ob-alerts">
       <h2>5. Zuständigkeiten</h2>
       <h3>Alarme</h3>
       ${d.alerts.length ? obTable("alerts", "Zugewiesene Alarme", ["Alarm", "Kunde", "Gerät", "Zustand"], d.alerts.map((a) => ({
         id: a.id, cells: [escapeHtml(a.title), escapeHtml(a.customer), escapeHtml(a.device_name || "—"), escapeHtml(a.status === "open" ? "offen" : "bestätigt")],
-      }))) + `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="alerts">Ausgewählte umhängen …</button></div>` : obEmpty("Keine offenen Alarme zugewiesen.")}
+      }))) + `<div class="mt-3 cluster"><button type="button" class="btn btn-secondary" data-ob-act="alerts">Ausgewählte umhängen …</button></div>` : obEmpty("Keine offenen Alarme zugewiesen.")}
       <h3>Tickets</h3>${ext("tickets", d.external.tickets)}
       <h3>Runbooks</h3>${ext("runbooks", d.external.runbooks)}
       <h3>Wartungsfenster und Ausnahmen</h3>
@@ -109,18 +109,18 @@ async function renderOffboarding(query) {
         ${d.overrides.map((o) => `<li>Ausnahme „${escapeHtml(o.check_name)}“ an ${escapeHtml(o.device)} <span class="muted">· ${escapeHtml(o.customer)} · ${o.mode === "exclude" ? "ausgenommen" : "eigene Schwelle"}</span></li>`).join("")}
       </ul><p class="muted">Laufen von selbst aus bzw. bleiben fachlich gültig — prüfen, nicht übergeben. <a href="#/rmm/wartung">Wartungsfenster</a> · <a href="#/rmm/checks">Checks</a></p>` : obEmpty("Keine laufenden Wartungsfenster oder Ausnahmen von ihm.")}
     </section>
-    <section class="card" data-fold="ob-secrets" style="margin-top:var(--space-4);">
+    <section class="mt-4 card" data-fold="ob-secrets">
       <h2>6. Kennwörter, die er kannte</h2>
       <p class="muted">In den letzten ${s.days} Tagen aufgedeckt oder kopiert (Änderungsverlauf). Markierte zeigen in der Doku „Rotieren empfohlen“, bis ein neuer Wert gespeichert ist.</p>
       ${s.records.length ? obTable("secrets", "Aufgedeckte Kennwörter", ["Datensatz", "Kunde", "wie oft", "zuletzt", "Zustand"], s.records.map((r) => ({
         id: `${r.table}:${r.recordId}`, cells: [`${escapeHtml(r.label)} „${escapeHtml(r.name)}“`, escapeHtml(r.customer || "—"), String(r.count), escapeHtml(obDate(r.lastAt)), r.flagged ? obBadge("warn", "rotieren empfohlen") : obBadge("info", "nicht markiert")],
-      }))) + `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-primary" data-ob-act="secrets">„Rotieren empfohlen“ markieren</button></div>` : obEmpty("Keine Kennwörter aus der Doku aufgedeckt.")}
+      }))) + `<div class="mt-3 cluster"><button type="button" class="btn btn-primary" data-ob-act="secrets">„Rotieren empfohlen“ markieren</button></div>` : obEmpty("Keine Kennwörter aus der Doku aufgedeckt.")}
       <h3>LAPS und BitLocker</h3>
       ${s.devices.length ? obTable("laps", "Aufgedeckte Geräte-Geheimnisse", ["Gerät", "Kunde", "Art", "zuletzt", "LAPS neu setzen"], s.devices.map((x) => ({
         id: x.agentId, cells: [escapeHtml(x.hostname), escapeHtml(x.customer || "—"), escapeHtml(x.kinds.map((k) => (k === "laps" ? "LAPS" : "BitLocker")).join(", ")), escapeHtml(obDate(x.lastAt)),
           x.lapsRotatable ? obBadge("ok", "möglich") : x.kinds.includes("laps") ? obBadge("warn", x.lapsReason || "nicht möglich") : obBadge("info", "BitLocker: Schlüssel am Gerät neu erzeugen")],
-      }))) + `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-secondary" data-ob-act="laps">LAPS für Ausgewählte neu setzen</button></div>` : obEmpty("Keine LAPS- oder BitLocker-Werte aufgedeckt.")}
-      ${s.unmatchedCount ? `<details class="fold" style="margin-top:var(--space-3);"><summary>${s.unmatchedCount} ältere Abrufe ohne Datensatzbezug</summary>
+      }))) + `<div class="mt-3 cluster"><button type="button" class="btn btn-secondary" data-ob-act="laps">LAPS für Ausgewählte neu setzen</button></div>` : obEmpty("Keine LAPS- oder BitLocker-Werte aufgedeckt.")}
+      ${s.unmatchedCount ? `<details class="mt-3 fold"><summary>${s.unmatchedCount} ältere Abrufe ohne Datensatzbezug</summary>
         <ul>${s.unmatched.map((u) => `<li>${escapeHtml(u.entity)} <span class="muted">· ${escapeHtml(u.customer || "—")} · ${u.count}× · ${escapeHtml(obDate(u.lastAt))}</span></li>`).join("")}</ul>
         <p class="muted">Vor dem Offboarding-Paket protokolliert: bitte von Hand prüfen und wechseln.</p></details>` : ""}
     </section>`;
@@ -206,7 +206,7 @@ async function renderOffboardingPick() {
           <td data-label="Konto">${u.active ? obBadge("ok", "aktiv") : obBadge("info", "deaktiviert")}</td></tr>`).join("")}</tbody></table></div>`
         : `<div class="empty-state"><h2>Keine Benutzer</h2></div>`)
         : `<form id="ob-manual" class="stack" style="max-width:32rem;">
-            <p class="muted" style="margin:0;">Die Einstellungen sind gerade nicht erreichbar — Anmeldenamen von Hand eingeben.</p>
+            <p class="m-0 muted">Die Einstellungen sind gerade nicht erreichbar — Anmeldenamen von Hand eingeben.</p>
             <div class="field"><label for="ob-user">Anmeldename oder Mail</label><input id="ob-user" required maxlength="150"></div>
             <div class="cluster"><button type="submit" class="btn btn-primary">Anzeigen</button></div></form>`}
     </section>`;
@@ -241,7 +241,7 @@ async function renderDecommission(customerId) {
       profiles: d.openProfiles ? `<button type="button" class="btn btn-secondary btn-sm" id="dc-profiles">${d.openProfiles} Profil(e) widerrufen</button>` : `<span class="muted">Keine offenen Profile.</span>`,
       trash: c.deleted_at ? `<span class="muted">Liegt seit ${escapeHtml(obDate(c.deleted_at))} im Papierkorb.</span>` : `<button type="button" class="btn btn-danger btn-sm" id="dc-trash">Kunde in den Papierkorb …</button>`,
     }[s.key] || "";
-    return `<li class="stack" style="gap:var(--space-1);">
+    return `<li class="gap-1 stack">
       <label class="check"><input type="checkbox" data-dc-step="${s.key}"${done ? " checked" : ""}> ${escapeHtml(s.label)}</label>
       <div class="cluster" style="padding-left:1.8rem;">${done ? obBadge("ok", `erledigt ${obDate(s.done_at)} · ${s.done_by}`) : obBadge("info", "offen")} ${extra}</div>
       ${s.note ? `<p class="muted" style="margin:0 0 0 1.8rem;">${escapeHtml(s.note)}</p>` : ""}</li>`;
@@ -255,7 +255,7 @@ async function renderDecommission(customerId) {
       <h2>Checkliste</h2>
       <ol class="stack" style="list-style:none; padding:0; margin:0;">${d.steps.map(stepHtml).join("")}</ol>
     </section>
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="mt-4 card">
       <h2>Agenten entfernen</h2>
       <p>Fernsteuerung entfernen geht heute auf jedem Agenten ab 2.4. Agenten ab Version 2.7 deinstallieren sich selbst (geplante Aufgabe, danach Abmeldung) — derselbe Befehl wie am einzelnen Gerät. Ältere Agenten bekommen nach dem Papierkorb nur noch Absagen (410) und müssen am Gerät entfernt werden.</p>
       <p>${obBadge(withMesh ? "warn" : "ok", `${withMesh} mit Fernsteuerung`)} ${obBadge(ready ? "warn" : "info", `${ready} von ${active.length} können sich selbst deinstallieren`)}</p>

@@ -136,7 +136,7 @@ function scenarioKindLabel(kind) {
 // Rückverweis (Auftrag Punkt 1): jeder aus doku übernommene Kontakt/System behält seinen Link.
 function dokuSourceLinkHtml(row) {
   if (!row.source_url) return "";
-  return `<br><a href="${escapeHtml(row.source_url)}" target="_blank" rel="noopener" class="muted" style="font-size:var(--fs-xs)">aus der Dokumentation ↗</a>`;
+  return `<br><a href="${escapeHtml(row.source_url)}" target="_blank" rel="noopener" class="text-xs muted">aus der Dokumentation ↗</a>`;
 }
 
 // --- Dialoge -----------------------------------------------------------------------------------
@@ -392,7 +392,7 @@ function openCustomerDialog(customer) {
     title: isEdit ? "Notfallhandbuch bearbeiten" : "Notfallhandbuch anlegen",
     bodyHtml: `
       ${field(`<label for="cf-name">${required("Name")}</label>`, `<input id="cf-name" required maxlength="120" value="${escapeHtml(customer?.name || "")}">`)}
-      ${!showAddress ? `<p class="hint" style="margin:0">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>` : field(`<label for="cf-address">Adresse</label>`, `<input id="cf-address" maxlength="500" value="${escapeHtml(customer?.address || "")}">`, "Erscheint auf der Notfallkarte.")}
+      ${!showAddress ? `<p class="m-0 hint">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>` : field(`<label for="cf-address">Adresse</label>`, `<input id="cf-address" maxlength="500" value="${escapeHtml(customer?.address || "")}">`, "Erscheint auf der Notfallkarte.")}
       ${field(`<label for="cf-notes">Notizen</label>`, `<textarea id="cf-notes" rows="3" maxlength="2000">${escapeHtml(customer?.notes || "")}</textarea>`, "Interne Hinweise, erscheinen nicht im Druck.")}
     `,
     submitLabel: isEdit ? "Speichern" : "Anlegen",
@@ -445,7 +445,7 @@ async function renderCustomer(id) {
       <div>
         <p class="crumb"><a href="#/">Kunden</a> / ${escapeHtml(customer.name)}</p>
         <h1>${customerNumberHtml(customer.number)}${escapeHtml(customer.name)}</h1>
-        <p class="muted" style="margin:var(--space-1) 0 0">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
+        <p class="mt-1 mb-0 mx-0 muted">${escapeHtml(customer.address || "Keine Adresse hinterlegt")} · <strong class="num">${comp.percent} %</strong> <span class="${comp.complete ? "status-ok" : "status-warn"}">${comp.complete ? "✓ vollständig" : "! lückenhaft"}</span> · ${releaseStatusHtml(customer.release)}${validityHtml(customer.meta.valid_until)}</p>
       </div>
       <div class="view-header-actions">
         <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${id}/karte">${ICON_PRINT} Notfallkarte</a>
@@ -458,7 +458,7 @@ async function renderCustomer(id) {
     <div class="tabs" role="tablist" aria-label="Bereich">
       ${TABS.map((t) => `<button type="button" role="tab" id="tab-${t.key}" aria-selected="${t.key === activeTab}" aria-controls="panel" class="tab-btn ${t.key === activeTab ? "active" : ""}" data-tab="${t.key}">${t.label}</button>`).join("")}
     </div>
-    <div id="panel" role="tabpanel" aria-labelledby="tab-${activeTab}" style="margin-top:var(--space-5)"></div>
+    <div id="panel" role="tabpanel" aria-labelledby="tab-${activeTab}" class="mt-5"></div>
   `;
   view.querySelector("#customer-edit").addEventListener("click", () => openCustomerDialog(customer));
   view.querySelector("#customer-delete")?.addEventListener("click", async () => {
@@ -510,22 +510,22 @@ function wireOrder(panel, customerId, kind, items) {
 // --- Kontakte ----------------------------------------------------------------------------------
 // E13: Einwilligung in „Mein Profil“ widerrufen — für Kunden geschwärzt, hier entscheiden.
 function consentRevokedHtml(c) {
-  const head = `<br><span class="status-warn">! Einwilligung widerrufen</span><br><span class="muted" style="font-size:var(--fs-xs)">für Kunden geschwärzt</span>`;
-  if (c.consent_reviewed_at) return `${head}<br><span class="status-ok" style="font-size:var(--fs-xs)">✓ geprüft</span>`;
+  const head = `<br><span class="status-warn">! Einwilligung widerrufen</span><br><span class="text-xs muted">für Kunden geschwärzt</span>`;
+  if (c.consent_reviewed_at) return `${head}<br><span class="text-xs status-ok">✓ geprüft</span>`;
   return `${head}<br><span class="cluster">${c.phone || c.phone_alt ? `<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="remove-number" data-id="${c.id}">Nummer entfernen</button>` : ""}<button type="button" class="btn btn-ghost btn-sm" data-perm="emergency.bearbeiten" data-consent="done" data-id="${c.id}">Erledigt</button></span>`;
 }
 function renderContacts(panel, customer) {
   const contacts = customer.contacts;
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted" style="margin:0">Reihenfolge = Anrufreihenfolge auf der Notfallkarte. Mindestens ein Kontakt mit Rolle „Bereitschaft“.</p>
+      <p class="m-0 muted">Reihenfolge = Anrufreihenfolge auf der Notfallkarte. Mindestens ein Kontakt mit Rolle „Bereitschaft“.</p>
       <span class="spacer"></span>
       <button type="button" class="btn btn-primary" id="contact-new" data-perm="emergency.bearbeiten">Kontakt anlegen</button>
     </div>
     ${
       contacts.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-primary" id="contact-new-empty" data-perm="emergency.bearbeiten">Ersten Kontakt anlegen</button></div>`
-        : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Kontakte</h2><p>Wer ist im Notfall zu erreichen — Systemhaus-Bereitschaft, IT-Verantwortliche(r) beim Kunden, Geschäftsführung, Internetanbieter, Versicherung?</p><button type="button" class="btn btn-primary" id="contact-new-empty" data-perm="emergency.bearbeiten">Ersten Kontakt anlegen</button></div>`
+        : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Kontakte</caption>
             <thead><tr><th scope="col" class="num">#</th><th scope="col">Rolle</th><th scope="col">Name</th><th scope="col">Telefon</th><th scope="col">E-Mail</th><th scope="col">Erreichbarkeit</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${contacts
@@ -534,7 +534,7 @@ function renderContacts(panel, customer) {
                   <td class="num">${i + 1}</td>
                   <td>${escapeHtml(c.role)}</td>
                   <td>${escapeHtml(c.name)}${c.is_primary ? ` <span class="badge badge-info">Hauptkontakt</span>` : ""}${dokuSourceLinkHtml(c)}</td>
-                  <td class="mono phone-cell">${escapeHtml(c.phone || "—")}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}${c.source_username && !c.consent_revoked_at ? `<br><span class="muted" style="font-size:var(--fs-xs)">aus „Mein Profil“</span>` : ""}${c.consent_revoked_at ? consentRevokedHtml(c) : ""}</td>
+                  <td class="mono phone-cell">${escapeHtml(c.phone || "—")}${c.phone_alt ? `<br>${escapeHtml(c.phone_alt)}` : ""}${c.source_username && !c.consent_revoked_at ? `<br><span class="text-xs muted">aus „Mein Profil“</span>` : ""}${c.consent_revoked_at ? consentRevokedHtml(c) : ""}</td>
                   <td>${escapeHtml(c.email || "—")}</td>
                   <td>${escapeHtml(c.availability || "—")}</td>
                   <td>${orderButtons("Kontakt", i, contacts.length)}</td>
@@ -621,7 +621,7 @@ function openContactDialog(customer, contact) {
       </div>
       ${field(`<label for="kf-email">E-Mail</label>`, `<input id="kf-email" type="email" maxlength="200" value="${escapeHtml(contact?.email || "")}">`)}
       ${field(`<label for="kf-avail">Erreichbarkeit</label>`, `<input id="kf-avail" maxlength="200" placeholder="z. B. rund um die Uhr, Mo–Fr 8–17 Uhr" value="${escapeHtml(contact?.availability || "")}">`)}
-      <label class="cluster" style="font-size:var(--fs-sm)"><input type="checkbox" id="kf-primary" ${contact?.is_primary ? "checked" : ""}> Hauptkontakt (wird auf der Notfallkarte hervorgehoben)</label>
+      <label class="text-sm cluster"><input type="checkbox" id="kf-primary" ${contact?.is_primary ? "checked" : ""}> Hauptkontakt (wird auf der Notfallkarte hervorgehoben)</label>
     `,
     submitLabel: contact ? "Speichern" : "Anlegen",
     onSubmit: async (o) => {
@@ -648,21 +648,21 @@ function renderSystems(panel, customer) {
   const systems = customer.systems;
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted" style="margin:0">Reihenfolge = Wiederanlauf-Reihenfolge (zuerst Netz und Speicher, dann Server, dann Dienste).</p>
+      <p class="m-0 muted">Reihenfolge = Wiederanlauf-Reihenfolge (zuerst Netz und Speicher, dann Server, dann Dienste).</p>
       <span class="spacer"></span>
       <button type="button" class="btn btn-primary" id="system-new" data-perm="emergency.bearbeiten">System anlegen</button>
     </div>
     ${
       systems.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-primary" id="system-new-empty" data-perm="emergency.bearbeiten">Erstes System anlegen</button></div>`
-        : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Systeme</h2><p>Welche Server, Dienste, Netzkomponenten und Cloud-Dienste sind für den Betrieb kritisch, und wie werden sie nach einem Ausfall wieder in Betrieb genommen?</p><button type="button" class="btn btn-primary" id="system-new-empty" data-perm="emergency.bearbeiten">Erstes System anlegen</button></div>`
+        : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Systeme</caption>
             <thead><tr><th scope="col" class="num">Reihenfolge</th><th scope="col">System</th><th scope="col">Art</th><th scope="col">Kritikalität</th><th scope="col">Standort</th><th scope="col" class="num">RTO</th><th scope="col" class="num">RPO</th><th scope="col">Wiederanlauf</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${systems
               .map(
                 (s, i) => `<tr>
                   <td class="num">${i + 1}</td>
-                  <td><strong>${escapeHtml(s.name)}</strong>${dokuSourceLinkHtml(s)}${s.depends_on ? `<br><span class="muted" style="font-size:var(--fs-xs)">abhängig von: ${escapeHtml(s.depends_on)}</span>` : ""}</td>
+                  <td><strong>${escapeHtml(s.name)}</strong>${dokuSourceLinkHtml(s)}${s.depends_on ? `<br><span class="text-xs muted">abhängig von: ${escapeHtml(s.depends_on)}</span>` : ""}</td>
                   <td>${escapeHtml(s.kind)}</td>
                   <td>${criticalityBadge(s.criticality)}</td>
                   <td>${escapeHtml(s.location || "—")}</td>
@@ -749,15 +749,15 @@ function renderScenarios(panel, customer) {
   const missingStandard = kinds.standardScenarioKinds.filter((k) => !scenarios.some((s) => s.kind === k));
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted" style="margin:0">Sofortmaßnahmen je Notfall — geschrieben für Menschen ohne IT-Kenntnisse.</p>
+      <p class="m-0 muted">Sofortmaßnahmen je Notfall — geschrieben für Menschen ohne IT-Kenntnisse.</p>
       <span class="spacer"></span>
       ${scenarios.length > 0 && missingStandard.length > 0 ? `<button type="button" class="btn btn-ghost" id="scenario-template" data-perm="emergency.bearbeiten">Fehlende Standard-Szenarien ergänzen (${missingStandard.length})</button>` : ""}
       <button type="button" class="btn btn-primary" id="scenario-new" data-perm="emergency.bearbeiten">Szenario anlegen</button>
     </div>
     ${
       scenarios.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Szenarien</h2><p>Die Standard-Szenarien Ransomware, Stromausfall, Internetausfall und Datenverlust bringen praxistaugliche Sofortmaßnahmen mit und lassen sich danach je Kunde anpassen.</p><div class="cluster" style="justify-content:center"><button type="button" class="btn btn-primary" id="scenario-template-empty" data-perm="emergency.bearbeiten">Standard-Szenarien einfügen</button><button type="button" class="btn btn-ghost" id="scenario-new-empty" data-perm="emergency.bearbeiten">Eigenes Szenario anlegen</button></div></div>`
-        : `<div class="stack" style="margin-top:var(--space-4)">${scenarios.map((s, i) => scenarioCardHtml(s, i, scenarios.length)).join("")}</div>`
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Szenarien</h2><p>Die Standard-Szenarien Ransomware, Stromausfall, Internetausfall und Datenverlust bringen praxistaugliche Sofortmaßnahmen mit und lassen sich danach je Kunde anpassen.</p><div class="justify-center cluster"><button type="button" class="btn btn-primary" id="scenario-template-empty" data-perm="emergency.bearbeiten">Standard-Szenarien einfügen</button><button type="button" class="btn btn-ghost" id="scenario-new-empty" data-perm="emergency.bearbeiten">Eigenes Szenario anlegen</button></div></div>`
+        : `<div class="mt-4 stack">${scenarios.map((s, i) => scenarioCardHtml(s, i, scenarios.length)).join("")}</div>`
     }
   `;
   panel.querySelectorAll("#scenario-new, #scenario-new-empty").forEach((b) => b.addEventListener("click", () => openScenarioDialog(customer, null)));
@@ -797,10 +797,10 @@ function scenarioCardHtml(s, i, total) {
         </span>
       </span>
     </div>
-    <p class="section-label" style="margin:var(--space-3) 0 0">Sofortmaßnahmen</p>
+    <p class="mt-3 mb-0 mx-0 section-label">Sofortmaßnahmen</p>
     ${listHtml(s.immediate_steps, "ol")}
-    ${s.dont_do ? `<p class="section-label dont-do" style="margin:var(--space-3) 0 0">Auf keinen Fall</p>${listHtml(s.dont_do, "ul")}` : ""}
-    ${s.escalation ? `<p class="section-label" style="margin:var(--space-3) 0 0">Eskalation</p><p style="margin:var(--space-1) 0 0;font-size:var(--fs-sm)">${escapeHtml(s.escalation)}</p>` : ""}
+    ${s.dont_do ? `<p class="mt-3 mb-0 mx-0 section-label dont-do">Auf keinen Fall</p>${listHtml(s.dont_do, "ul")}` : ""}
+    ${s.escalation ? `<p class="mt-3 mb-0 mx-0 section-label">Eskalation</p><p class="mt-1 mb-0 mx-0 text-sm">${escapeHtml(s.escalation)}</p>` : ""}
   </section>`;
 }
 
@@ -830,7 +830,7 @@ function openScenarioDialog(customer, scenario) {
 
 // === emergency-tiefe: BIA, Alarmierung, Meldepflichten, Vorfälle, Übungen =========================
 function disclaimerHtml() {
-  return kinds.disclaimer ? `<p class="callout" style="margin:0 0 var(--space-4)"><span aria-hidden="true">i</span> ${escapeHtml(kinds.disclaimer)}</p>` : "";
+  return kinds.disclaimer ? `<p class="mt-0 mb-4 mx-0 callout"><span aria-hidden="true">i</span> ${escapeHtml(kinds.disclaimer)}</p>` : "";
 }
 function optionMap(map, selected, { empty = null } = {}) {
   return (empty != null ? `<option value="">${escapeHtml(empty)}</option>` : "") +
@@ -866,8 +866,8 @@ async function mountBiaHints(panel, customer) {
   box.className = "callout callout-warn";
   box.style.marginTop = "var(--space-4)";
   box.innerHTML = `
-    ${warns.length ? `<p style="margin:0 0 var(--space-2)"><strong>Wiederanlauf passt nicht zu den Geschäftsprozessen</strong></p><ul class="plain-list" style="margin:0">${warns.map(findingHtml).join("")}</ul>` : ""}
-    ${suggest ? `<p style="margin:var(--space-3) 0 var(--space-2)">Vorschlag aus der kürzesten tolerierbaren Ausfallzeit (MTPD): ${bia.suggestion.ids.map((id) => escapeHtml(byId.get(id) || "")).join(" → ")}</p>
+    ${warns.length ? `<p class="mt-0 mb-2 mx-0"><strong>Wiederanlauf passt nicht zu den Geschäftsprozessen</strong></p><ul class="m-0 plain-list">${warns.map(findingHtml).join("")}</ul>` : ""}
+    ${suggest ? `<p class="mt-3 mb-2 mx-0">Vorschlag aus der kürzesten tolerierbaren Ausfallzeit (MTPD): ${bia.suggestion.ids.map((id) => escapeHtml(byId.get(id) || "")).join(" → ")}</p>
       <button type="button" class="btn btn-ghost btn-sm" id="apply-suggested-order" data-perm="emergency.bearbeiten">Vorschlag als Reihenfolge übernehmen</button>` : ""}`;
   panel.querySelector(".toolbar").after(box);
   box.querySelector("#apply-suggested-order")?.addEventListener("click", async () => {
@@ -892,21 +892,21 @@ async function renderProcesses(panel, customer) {
   const maxImpact = (p) => Math.max(0, ...["impact_finance", "impact_legal", "impact_reputation", "impact_operations"].map((k) => Number(p[k]) || 0));
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted" style="margin:0">Welche Abläufe des Kunden sind zeitkritisch, wie lange dürfen sie höchstens ausfallen (MTPD) — und schaffen die Systeme das?</p>
+      <p class="m-0 muted">Welche Abläufe des Kunden sind zeitkritisch, wie lange dürfen sie höchstens ausfallen (MTPD) — und schaffen die Systeme das?</p>
       <span class="spacer"></span>
       <button type="button" class="btn btn-primary" id="process-new" data-perm="emergency.bearbeiten">Prozess anlegen</button>
     </div>
-    ${warns.length ? `<div class="callout callout-warn" style="margin-top:var(--space-4)"><p style="margin:0 0 var(--space-2)"><strong>${warns.filter((f) => f.severity === "warn").length} Widersprüche</strong> zwischen Prozessen und Wiederanlauf</p><ul class="plain-list" style="margin:0">${warns.map(findingHtml).join("")}</ul></div>` : processes.length ? `<p style="margin:var(--space-4) 0 0"><span class="status-ok">✓ Wiederanlauf passt zu den Prozessen</span></p>` : ""}
+    ${warns.length ? `<div class="mt-4 callout callout-warn"><p class="mt-0 mb-2 mx-0"><strong>${warns.filter((f) => f.severity === "warn").length} Widersprüche</strong> zwischen Prozessen und Wiederanlauf</p><ul class="m-0 plain-list">${warns.map(findingHtml).join("")}</ul></div>` : processes.length ? `<p class="mt-4 mb-0 mx-0"><span class="status-ok">✓ Wiederanlauf passt zu den Prozessen</span></p>` : ""}
     ${
       processes.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Geschäftsprozesse</h2><p>Die Business-Impact-Analyse (BSI 200-4) fragt: Was kostet es den Kunden, wenn Auftragsannahme, Abrechnung oder Produktion stillstehen? Aus der tolerierbaren Ausfallzeit folgt, welches System zuerst wieder laufen muss.</p><button type="button" class="btn btn-primary" id="process-new-empty" data-perm="emergency.bearbeiten">Ersten Prozess anlegen</button></div>`
-        : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Geschäftsprozesse</h2><p>Die Business-Impact-Analyse (BSI 200-4) fragt: Was kostet es den Kunden, wenn Auftragsannahme, Abrechnung oder Produktion stillstehen? Aus der tolerierbaren Ausfallzeit folgt, welches System zuerst wieder laufen muss.</p><button type="button" class="btn btn-primary" id="process-new-empty" data-perm="emergency.bearbeiten">Ersten Prozess anlegen</button></div>`
+        : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Geschäftsprozesse</caption>
             <thead><tr><th scope="col">Prozess</th><th scope="col">Kritikalität</th><th scope="col" class="num">MTPD</th><th scope="col" class="num">RTO-/RPO-Ziel</th><th scope="col">Systeme</th><th scope="col">Schaden</th><th scope="col"><span class="sr-only">Reihenfolge</span></th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${processes
               .map(
                 (p, i) => `<tr>
-                  <td><strong>${escapeHtml(p.name)}</strong>${p.owner_contact_id && contactName.has(p.owner_contact_id) ? `<br><span class="muted" style="font-size:var(--fs-xs)">verantwortlich: ${escapeHtml(contactName.get(p.owner_contact_id))}</span>` : ""}${p.emergency_operation ? `<br><span class="muted" style="font-size:var(--fs-xs)">Notbetrieb beschrieben</span>` : ""}</td>
+                  <td><strong>${escapeHtml(p.name)}</strong>${p.owner_contact_id && contactName.has(p.owner_contact_id) ? `<br><span class="text-xs muted">verantwortlich: ${escapeHtml(contactName.get(p.owner_contact_id))}</span>` : ""}${p.emergency_operation ? `<br><span class="text-xs muted">Notbetrieb beschrieben</span>` : ""}</td>
                   <td>${criticalityBadge(p.criticality)}</td>
                   <td class="num">${fmtHours(p.mtpd_hours)}</td>
                   <td class="num">${fmtHours(p.rto_target_hours)} / ${fmtHours(p.rpo_target_hours)}</td>
@@ -965,7 +965,7 @@ function openProcessDialog(customer, process, bia) {
         </div>
       </fieldset>
       <fieldset class="field"><legend>Benötigte Systeme</legend>
-        ${customer.systems.length ? `<div class="stack" style="gap:var(--space-1)">${customer.systems.map((s) => `<label class="check"><input type="checkbox" name="pf-system" value="${s.id}" ${selected.has(s.id) ? "checked" : ""}> ${escapeHtml(s.name)} <span class="muted">(RTO ${escapeHtml(fmtHours(s.rto_hours))})</span></label>`).join("")}</div>` : `<p class="muted" style="margin:0">Noch keine Systeme erfasst (Reiter „Systeme“).</p>`}
+        ${customer.systems.length ? `<div class="gap-1 stack">${customer.systems.map((s) => `<label class="check"><input type="checkbox" name="pf-system" value="${s.id}" ${selected.has(s.id) ? "checked" : ""}> ${escapeHtml(s.name)} <span class="muted">(RTO ${escapeHtml(fmtHours(s.rto_hours))})</span></label>`).join("")}</div>` : `<p class="m-0 muted">Noch keine Systeme erfasst (Reiter „Systeme“).</p>`}
       </fieldset>
       ${field(`<label for="pf-emergency">Notbetrieb</label>`, `<textarea id="pf-emergency" rows="3" maxlength="5000" placeholder="Ein Schritt je Zeile, z. B. Aufträge auf Papierformular annehmen">${escapeHtml(process?.emergency_operation || "")}</textarea>`, "Wie läuft der Prozess ohne IT weiter? Steht im Handbuch.")}
       ${field(`<label for="pf-notes">Notizen</label>`, `<textarea id="pf-notes" rows="2" maxlength="2000">${escapeHtml(process?.notes || "")}</textarea>`)}
@@ -1000,14 +1000,14 @@ function renderAlarm(panel, customer) {
   const anyDefined = levels.some((l) => l.defined);
   panel.innerHTML = `
     <div class="toolbar">
-      <p class="muted" style="margin:0">Störung → Notfall → Krise (BSI 200-4): woran man die Stufe erkennt, wer sie ausruft und wer in welcher Reihenfolge alarmiert wird.</p>
+      <p class="m-0 muted">Störung → Notfall → Krise (BSI 200-4): woran man die Stufe erkennt, wer sie ausruft und wer in welcher Reihenfolge alarmiert wird.</p>
       <span class="spacer"></span>
       ${levels.some((l) => !l.defined) && anyDefined ? `<button type="button" class="btn btn-ghost" id="alarm-template" data-perm="emergency.bearbeiten">Fehlende Stufen aus Vorlage</button>` : ""}
     </div>
     ${
       !anyDefined
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Alarmierungsstufen</h2><p>Die Vorlage bringt Kriterien und Maßnahmen für Störung, Notfall und Krise mit; die Alarmierungskette stellst du danach aus den Kontakten zusammen.</p><button type="button" class="btn btn-primary" id="alarm-template-empty" data-perm="emergency.bearbeiten">Stufen aus Vorlage anlegen</button></div>`
-        : `<div class="stack" style="margin-top:var(--space-4)">${levels.map((l) => alarmLevelCardHtml(l)).join("")}</div>`
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Alarmierungsstufen</h2><p>Die Vorlage bringt Kriterien und Maßnahmen für Störung, Notfall und Krise mit; die Alarmierungskette stellst du danach aus den Kontakten zusammen.</p><button type="button" class="btn btn-primary" id="alarm-template-empty" data-perm="emergency.bearbeiten">Stufen aus Vorlage anlegen</button></div>`
+        : `<div class="mt-4 stack">${levels.map((l) => alarmLevelCardHtml(l)).join("")}</div>`
     }
   `;
   panel.querySelectorAll("#alarm-template, #alarm-template-empty").forEach((b) =>
@@ -1029,16 +1029,16 @@ function alarmLevelCardHtml(l) {
       <h3><span class="badge ${l.level === "krise" ? "badge-danger" : l.level === "notfall" ? "badge-warn" : ""}">${escapeHtml(l.label)}</span></h3>
       <button type="button" class="btn btn-ghost btn-sm" data-alarm-edit="${escapeHtml(l.level)}" data-perm="emergency.bearbeiten">${ICON_EDIT} Bearbeiten</button>
     </div>
-    ${!l.defined ? `<p class="muted" style="margin:var(--space-2) 0 0">Noch nicht festgelegt.</p>` : `
+    ${!l.defined ? `<p class="mt-2 mb-0 mx-0 muted">Noch nicht festgelegt.</p>` : `
       <div class="grid-auto" style="--col-min: 260px; margin-top:var(--space-2)">
-        <div><p class="section-label" style="margin:0">Woran erkennbar</p>${listHtml(l.criteria, "ul")}</div>
-        <div><p class="section-label" style="margin:0">Was dann passiert</p>${listHtml(l.actions, "ol")}</div>
+        <div><p class="m-0 section-label">Woran erkennbar</p>${listHtml(l.criteria, "ul")}</div>
+        <div><p class="m-0 section-label">Was dann passiert</p>${listHtml(l.actions, "ol")}</div>
       </div>
-      <p style="margin:var(--space-2) 0 0; font-size:var(--fs-sm)"><strong>Wer ruft aus:</strong> ${escapeHtml(l.decidedBy || "—")}</p>`}
-    <p class="section-label" style="margin:var(--space-3) 0 var(--space-1)">Alarmierungskette</p>
+      <p class="mt-2 mb-0 mx-0 text-sm"><strong>Wer ruft aus:</strong> ${escapeHtml(l.decidedBy || "—")}</p>`}
+    <p class="mt-3 mb-1 mx-0 section-label">Alarmierungskette</p>
     ${l.chain.length
       ? `<ol class="plain-list">${l.chain.map((c, i) => `<li><span class="num">${i + 1}.</span> <strong>${escapeHtml(c.name)}</strong> <span class="muted">${escapeHtml(c.role)}</span> · <span class="mono">${escapeHtml(c.phone)}</span>${c.reachMinutes != null ? ` · erreichbar binnen ${c.reachMinutes} min` : ""}${c.availability ? ` · ${escapeHtml(c.availability)}` : ""}${c.note ? ` · ${escapeHtml(c.note)}` : ""}</li>`).join("")}</ol>`
-      : `<p style="margin:0"><span class="status-warn">! keine Kette</span> <span class="muted">— wer wird angerufen?</span></p>`}
+      : `<p class="m-0"><span class="status-warn">! keine Kette</span> <span class="muted">— wer wird angerufen?</span></p>`}
   </section>`;
 }
 
@@ -1053,8 +1053,8 @@ function openAlarmDialog(customer, level) {
       ${field(`<label for="al-decided">Wer ruft die Stufe aus</label>`, `<input id="al-decided" maxlength="200" value="${escapeHtml(defaults.decidedBy || "")}">`)}
       ${field(`<label for="al-actions">Was dann passiert</label>`, `<textarea id="al-actions" rows="3" maxlength="5000" placeholder="Ein Schritt je Zeile">${escapeHtml(defaults.actions || "")}</textarea>`)}
       <fieldset class="field"><legend>Alarmierungskette</legend>
-        ${customer.contacts.length === 0 ? `<p class="muted" style="margin:0">Noch keine Kontakte (Reiter „Kontakte“).</p>` : `
-        <p class="hint" style="margin:0 0 var(--space-2)">Ankreuzen, wer alarmiert wird; die Position legt die Reihenfolge fest.</p>
+        ${customer.contacts.length === 0 ? `<p class="m-0 muted">Noch keine Kontakte (Reiter „Kontakte“).</p>` : `
+        <p class="mt-0 mb-2 mx-0 hint">Ankreuzen, wer alarmiert wird; die Position legt die Reihenfolge fest.</p>
         <div class="table-wrap"><table class="data-table">
           <caption class="sr-only">Kontakte für die Alarmierungskette</caption>
           <thead><tr><th scope="col">Kontakt</th><th scope="col" class="num">Position</th><th scope="col" class="num">Erreichbar binnen (min)</th><th scope="col">Hinweis</th></tr></thead>
@@ -1101,7 +1101,7 @@ function dutyStateHtml(r) {
   let extra = "";
   if (r.state === "offen" || r.state === "ueberfaellig") extra = ` ${r.remainingText.replace(/^überfällig /, "")} (Frist ${fmtDateTime(r.dueAt)})`;
   else if (r.state === "gemeldet" && r.last) extra = ` ${fmtDateTime(r.last.reportedAt)}${r.last.reference ? `, Az. ${r.last.reference}` : ""}`;
-  return `<span class="${cls}">${sign} ${escapeHtml(word)}</span>${escapeHtml(extra)}${r.check ? `<br><span class="muted" style="font-size:var(--fs-xs)">? ${escapeHtml(r.checkReason)}</span>` : ""}`;
+  return `<span class="${cls}">${sign} ${escapeHtml(word)}</span>${escapeHtml(extra)}${r.check ? `<br><span class="text-xs muted">? ${escapeHtml(r.checkReason)}</span>` : ""}`;
 }
 
 async function renderDuties(panel, customer) {
@@ -1114,10 +1114,10 @@ async function renderDuties(panel, customer) {
     <div class="grid-auto" style="--col-min: 340px">
       <section class="card">
         <div class="card-head"><h2>Einstufung</h2><span class="${s.classified ? "status-ok" : "status-warn"}">${s.classified ? "✓ eingestuft" : "! nicht eingestuft"}</span></div>
-        <form id="profile-form" class="field-group" novalidate style="margin-top:var(--space-3)">
+        <form id="profile-form" class="mt-3 field-group" novalidate>
           <div class="field-row">
             ${field(`<label for="pr-nis2">NIS2 (§ 28 BSIG)</label>`, `<select id="pr-nis2">${optionMap(kinds.nis2Classes, p.nis2_class || "")}</select>`, "Ob ein Kunde betroffen ist, hängt von Sektor und Größe ab — im Zweifel das BSI-Betroffenheitsprüfung-Werkzeug nutzen.")}
-            <div class="field" style="justify-content:flex-end"><label class="check"><input type="checkbox" id="pr-kritis" ${p.kritis ? "checked" : ""}> Betreiber kritischer Anlagen (KRITIS)</label></div>
+            <div class="justify-end field"><label class="check"><input type="checkbox" id="pr-kritis" ${p.kritis ? "checked" : ""}> Betreiber kritischer Anlagen (KRITIS)</label></div>
           </div>
           ${field(`<label for="pr-dpa">Datenschutz-Aufsicht (Bundesland)</label>`, `<select id="pr-dpa">${optionMap(dpaOptions, p.dpa_state || "", { empty: "— bitte wählen —" })}</select>`, s.dpaUrl ? `<a href="${escapeHtml(s.dpaUrl)}" target="_blank" rel="noopener">Website der Aufsicht</a> — Meldeformular und Adresse vor der Meldung prüfen.` : "Maßgeblich ist der Sitz des Kunden.")}
           ${field(`<label for="pr-dpa-contact">Hinweis zur Meldung (optional)</label>`, `<input id="pr-dpa-contact" maxlength="500" placeholder="z. B. Datenschutzbeauftragte(r) des Kunden, Kontakt" value="${escapeHtml(p.dpa_contact || "")}">`)}
@@ -1136,31 +1136,31 @@ async function renderDuties(panel, customer) {
       </section>
       <section class="card">
         <div class="card-head"><h2>Vorfälle und Fristen</h2><button type="button" class="btn btn-ghost btn-sm" id="incident-new" data-perm="emergency.bearbeiten">Vorfall erfassen …</button></div>
-        <p class="muted" style="margin:var(--space-2) 0 var(--space-3); font-size:var(--fs-sm)">Vorfälle aus dem Vorfall-Modus der IT-Dokumentation erscheinen hier von selbst; Anruf, Phishing-Meldung oder verlorenes Notebook erfasst du direkt. Die Fristen laufen ab Kenntnisnahme.</p>
-        ${inc.incidents.length === 0 ? `<p class="muted" style="margin:0">Keine Vorfälle.</p>` : `<ul class="plain-list">${inc.incidents.map((i) => `<li>
+        <p class="mt-2 mb-3 mx-0 text-sm muted">Vorfälle aus dem Vorfall-Modus der IT-Dokumentation erscheinen hier von selbst; Anruf, Phishing-Meldung oder verlorenes Notebook erfasst du direkt. Die Fristen laufen ab Kenntnisnahme.</p>
+        ${inc.incidents.length === 0 ? `<p class="m-0 muted">Keine Vorfälle.</p>` : `<ul class="plain-list">${inc.incidents.map((i) => `<li>
           <button type="button" class="btn btn-ghost btn-sm" data-incident="${i.id}">${escapeHtml(i.title || "Vorfall")}</button>
-          <span class="muted" style="font-size:var(--fs-xs)">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}${i.closedAt ? ` · abgeschlossen ${fmtDateTime(i.closedAt)}${i.continueDuties ? " (Fristen laufen weiter)" : ""}` : ""}</span><br>
-          ${i.summary.overdue ? `<span class="status-fail">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="status-warn">! ${i.summary.open} offen</span>` : `<span class="status-ok">✓ nichts offen</span>`}${i.summary.next ? ` <span class="muted" style="font-size:var(--fs-xs)">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
+          <span class="text-xs muted">Kenntnis ${fmtDateTime(i.awareAt)} · ${i.source === "doku" ? "aus dem Vorfall-Modus" : "manuell"}${i.closedAt ? ` · abgeschlossen ${fmtDateTime(i.closedAt)}${i.continueDuties ? " (Fristen laufen weiter)" : ""}` : ""}</span><br>
+          ${i.summary.overdue ? `<span class="status-fail">✕ ${i.summary.overdue} überfällig</span> ` : ""}${i.summary.open ? `<span class="status-warn">! ${i.summary.open} offen</span>` : `<span class="status-ok">✓ nichts offen</span>`}${i.summary.next ? ` <span class="text-xs muted">nächste: ${escapeHtml(i.summary.next.label)} bis ${fmtDateTime(i.summary.next.dueAt)}</span>` : ""}
         </li>`).join("")}</ul>`}
       </section>
     </div>
-    <section class="card" style="margin-top:var(--space-5)">
+    <section class="mt-5 card">
       <div class="card-head"><h2>Meldepflicht-Matrix</h2>
         <span class="cluster">
           ${d.customMatrix ? `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Fehlende Standardpflichten ergänzen</button><button type="button" class="btn btn-primary btn-sm" id="duty-new" data-perm="emergency.bearbeiten">Eigene Meldepflicht</button>`
             : `<button type="button" class="btn btn-ghost btn-sm" id="duty-standard" data-perm="emergency.bearbeiten">Standard übernehmen und anpassen</button>`}
         </span>
       </div>
-      <p class="muted" style="margin:var(--space-2) 0 var(--space-3); font-size:var(--fs-sm)">${d.customMatrix ? "Eigene Matrix dieses Kunden." : "Es gilt die Standard-Matrix (DSGVO, NIS2, Versicherung). Übernehmen, um sie für diesen Kunden anzupassen."} „Gilt“ folgt aus der Einstufung; ob eine Pflicht im Vorfall greift, aus der Einschätzung (personenbezogene Daten, erheblicher Vorfall).</p>
+      <p class="mt-2 mb-3 mx-0 text-sm muted">${d.customMatrix ? "Eigene Matrix dieses Kunden." : "Es gilt die Standard-Matrix (DSGVO, NIS2, Versicherung). Übernehmen, um sie für diesen Kunden anzupassen."} „Gilt“ folgt aus der Einstufung; ob eine Pflicht im Vorfall greift, aus der Einschätzung (personenbezogene Daten, erheblicher Vorfall).</p>
       <div class="table-wrap"><table class="data-table">
         <caption class="sr-only">Meldepflichten</caption>
         <thead><tr><th scope="col">Meldung</th><th scope="col">An / Weg</th><th scope="col">Frist</th><th scope="col">Auslöser</th><th scope="col">Gilt</th>${d.customMatrix ? `<th scope="col"><span class="sr-only">Aktionen</span></th>` : ""}</tr></thead>
         <tbody>${d.matrix.map((m) => `<tr>
-          <td><strong>${escapeHtml(m.label)}</strong><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(m.legalBasis)}</span></td>
-          <td>${escapeHtml(m.recipient)}${m.channel ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(m.channel)}</span>` : ""}</td>
+          <td><strong>${escapeHtml(m.label)}</strong><br><span class="text-xs muted">${escapeHtml(m.legalBasis)}</span></td>
+          <td>${escapeHtml(m.recipient)}${m.channel ? `<br><span class="text-xs muted">${escapeHtml(m.channel)}</span>` : ""}</td>
           <td>${escapeHtml(m.deadlineText)}</td>
           <td>${escapeHtml(m.triggerLabel)}</td>
-          <td>${m.applies ? (m.check ? `<span class="status-warn">? prüfen</span><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(m.reason)}</span>` : `<span class="status-ok">✓ gilt</span>`) : `<span class="muted">– entfällt</span><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(m.reason)}</span>`}</td>
+          <td>${m.applies ? (m.check ? `<span class="status-warn">? prüfen</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>` : `<span class="status-ok">✓ gilt</span>`) : `<span class="muted">– entfällt</span><br><span class="text-xs muted">${escapeHtml(m.reason)}</span>`}</td>
           ${d.customMatrix ? `<td><span class="row-actions">
             <button type="button" class="btn-icon" data-duty-edit="${m.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(m.label)} bearbeiten">${ICON_EDIT}</button>
             <button type="button" class="btn-icon is-danger" data-duty-delete="${m.id}" data-perm="emergency.bearbeiten" aria-label="Meldepflicht ${escapeHtml(m.label)} löschen">${ICON_TRASH}</button>
@@ -1282,12 +1282,12 @@ async function openIncidentDialog(customer, incidentId) {
     const inc = d.incident;
     body.innerHTML = `
       <h2>${escapeHtml(inc.title || "Vorfall")}</h2>
-      <p class="muted" style="margin:0 0 var(--space-2); font-size:var(--fs-sm)">${escapeHtml(d.disclaimer)}</p>
+      <p class="mt-0 mb-2 mx-0 text-sm muted">${escapeHtml(d.disclaimer)}</p>
       <dl class="facts">
         <div><dt>Kenntnisnahme</dt><dd>${fmtDateTime(inc.awareAt)}${inc.awareSetBy ? ` <span class="muted">(${escapeHtml(inc.awareSetBy)})</span>` : ""}</dd></div>
         ${inc.url ? `<div><dt>Vorfall</dt><dd><a href="${escapeHtml(inc.url)}" target="_blank" rel="noopener">in der IT-Dokumentation öffnen ↗</a></dd></div>` : ""}
       </dl>
-      <div class="field-row" style="margin:var(--space-3) 0">
+      <div class="mt-3 mb-3 mx-0 field-row">
         ${field(`<label for="ic-aware">Kenntnisnahme ändern</label>`, `<input id="ic-aware" type="datetime-local" data-perm="emergency.bearbeiten" value="${tsToLocalInput(inc.awareAt)}">`)}
         ${field(`<label for="ic-pd">Personenbezogene Daten betroffen?</label>`, `<select id="ic-pd" data-perm="emergency.bearbeiten">${optionMap(d.labels.personalData, inc.personalData)}</select>`)}
         ${field(`<label for="ic-sig">Erheblicher Sicherheitsvorfall (NIS2)?</label>`, `<select id="ic-sig" data-perm="emergency.bearbeiten">${optionMap(d.labels.significant, inc.significant)}</select>`)}
@@ -1296,13 +1296,13 @@ async function openIncidentDialog(customer, incidentId) {
         <caption class="sr-only">Meldepflichten mit Fristen</caption>
         <thead><tr><th scope="col">Meldung</th><th scope="col">Frist</th><th scope="col">Stand</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
         <tbody>${d.clock.rows.map((r) => `<tr>
-          <td><strong>${escapeHtml(r.label)}</strong><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml([r.recipient, r.legalBasis].filter(Boolean).join(" · "))}</span></td>
+          <td><strong>${escapeHtml(r.label)}</strong><br><span class="text-xs muted">${escapeHtml([r.recipient, r.legalBasis].filter(Boolean).join(" · "))}</span></td>
           <td>${escapeHtml(r.deadlineText)}</td>
           <td>${dutyStateHtml(r)}</td>
           <td>${r.state !== "gemeldet" && r.state !== "entfaellt" ? `<button type="button" class="btn btn-ghost btn-sm" data-log="${escapeHtml(r.key)}" data-perm="emergency.bearbeiten">Protokollieren …</button>` : ""}</td>
         </tr>`).join("")}</tbody>
       </table></div>
-      <h3 style="margin:var(--space-4) 0 var(--space-2)">Meldeprotokoll</h3>
+      <h3 class="mt-4 mb-2 mx-0">Meldeprotokoll</h3>
       ${d.log.length ? `<ul class="plain-list">${d.log.map((l) => `<li>${fmtDateTime(l.reportedAt)} · <strong>${escapeHtml(l.dutyLabel)}</strong> · <span class="${l.outcome === "gemeldet" ? "status-ok" : "muted"}">${l.outcome === "gemeldet" ? "✓" : "–"} ${escapeHtml(l.outcomeLabel)}</span> · ${escapeHtml(l.outcome === "gemeldet" ? [l.recipient, l.channel].filter(Boolean).join(", ") : l.note)}${l.reference ? ` · Az. ${escapeHtml(l.reference)}` : ""} <span class="muted">(${escapeHtml(l.reportedBy || l.createdBy)})</span></li>`).join("")}</ul>` : `<p class="muted">Noch keine Meldung protokolliert.</p>`}
       <div class="actions"><button type="button" class="btn btn-ghost" id="ic-close">Schließen</button></div>`;
     body.querySelector("#ic-close").addEventListener("click", () => overlay.close());
@@ -1358,25 +1358,25 @@ async function renderExercises(panel, customer) {
   const scenarioTitle = new Map(customer.scenarios.map((s) => [s.id, s.title]));
   panel.innerHTML = `
     <div class="toolbar">
-      <p style="margin:0"><span class="${cls}">${sign} ${word}</span> <span class="muted">${st.lastPerformed ? `Letzte Übung ${fmtIsoDay(st.lastPerformed)} · nächste fällig ${fmtIsoDay(st.nextDue)}` : st.planned ? `Geplant: ${fmtIsoDay(st.planned)}` : "Mindestens einmal im Jahr üben (BSI 200-4); Versicherer fragen nach dem Nachweis."}</span></p>
+      <p class="m-0"><span class="${cls}">${sign} ${word}</span> <span class="muted">${st.lastPerformed ? `Letzte Übung ${fmtIsoDay(st.lastPerformed)} · nächste fällig ${fmtIsoDay(st.nextDue)}` : st.planned ? `Geplant: ${fmtIsoDay(st.planned)}` : "Mindestens einmal im Jahr üben (BSI 200-4); Versicherer fragen nach dem Nachweis."}</span></p>
       <span class="spacer"></span>
       <button type="button" class="btn btn-primary" id="exercise-new" data-perm="emergency.bearbeiten">Übung planen oder erfassen</button>
     </div>
-    ${st.perScenario.length ? `<p class="muted" style="margin:var(--space-3) 0 0; font-size:var(--fs-sm)">Je Szenario: ${st.perScenario.map((s) => `${escapeHtml(s.title)} <span class="${EXERCISE_STATE[s.state][0]}">${EXERCISE_STATE[s.state][1]} ${s.nextDue ? `fällig ${fmtIsoDay(s.nextDue)}` : EXERCISE_STATE[s.state][2]}</span>`).join(" · ")}</p>` : ""}
-    ${st.openMeasures.length ? `<div class="callout callout-warn" style="margin-top:var(--space-3)"><strong>Offene Maßnahmen aus Übungen</strong><ul class="plain-list" style="margin:var(--space-1) 0 0">${st.openMeasures.map((m) => `<li><span class="${m.overdue ? "status-fail" : "status-warn"}">${m.overdue ? "✕ überfällig" : "! offen"}</span> ${escapeHtml(m.title)}${m.due ? ` — bis ${fmtIsoDay(m.due)}` : ""}</li>`).join("")}</ul></div>` : ""}
+    ${st.perScenario.length ? `<p class="mt-3 mb-0 mx-0 text-sm muted">Je Szenario: ${st.perScenario.map((s) => `${escapeHtml(s.title)} <span class="${EXERCISE_STATE[s.state][0]}">${EXERCISE_STATE[s.state][1]} ${s.nextDue ? `fällig ${fmtIsoDay(s.nextDue)}` : EXERCISE_STATE[s.state][2]}</span>`).join(" · ")}</p>` : ""}
+    ${st.openMeasures.length ? `<div class="mt-3 callout callout-warn"><strong>Offene Maßnahmen aus Übungen</strong><ul class="mt-1 mb-0 mx-0 plain-list">${st.openMeasures.map((m) => `<li><span class="${m.overdue ? "status-fail" : "status-warn"}">${m.overdue ? "✕ überfällig" : "! offen"}</span> ${escapeHtml(m.title)}${m.due ? ` — bis ${fmtIsoDay(m.due)}` : ""}</li>`).join("")}</ul></div>` : ""}
     ${
       d.exercises.length === 0
-        ? `<div class="empty-state" style="margin-top:var(--space-4)"><h2>Noch keine Übung</h2><p>Alarmierungstest (alle erreichbar?), Planspiel am Tisch (Ransomware durchspielen) oder Wiederherstellungstest (Backup zurückspielen) — mit Datum, Teilnehmenden, Ergebnis und Maßnahmen als Nachweis im Handbuch.</p><button type="button" class="btn btn-primary" id="exercise-new-empty" data-perm="emergency.bearbeiten">Erste Übung planen</button></div>`
-        : `<div class="table-wrap" style="margin-top:var(--space-4)"><table class="data-table">
+        ? `<div class="mt-4 empty-state"><h2>Noch keine Übung</h2><p>Alarmierungstest (alle erreichbar?), Planspiel am Tisch (Ransomware durchspielen) oder Wiederherstellungstest (Backup zurückspielen) — mit Datum, Teilnehmenden, Ergebnis und Maßnahmen als Nachweis im Handbuch.</p><button type="button" class="btn btn-primary" id="exercise-new-empty" data-perm="emergency.bearbeiten">Erste Übung planen</button></div>`
+        : `<div class="mt-4 table-wrap"><table class="data-table">
             <caption class="sr-only">Übungen</caption>
             <thead><tr><th scope="col">Datum</th><th scope="col">Übung</th><th scope="col">Teilnehmende</th><th scope="col">Ergebnis</th><th scope="col">Maßnahmen</th><th scope="col">Durchlauf</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
             <tbody>${d.exercises.map((e) => `<tr>
               <td>${e.performed_on ? fmtIsoDay(e.performed_on) : `<span class="muted">geplant ${fmtIsoDay(e.planned_on)}</span>`}</td>
-              <td><strong>${escapeHtml(e.title)}</strong><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(d.kinds[e.kind] || e.kind)}${e.scenario_id && scenarioTitle.has(e.scenario_id) ? ` · ${escapeHtml(scenarioTitle.get(e.scenario_id))}` : ""}</span></td>
+              <td><strong>${escapeHtml(e.title)}</strong><br><span class="text-xs muted">${escapeHtml(d.kinds[e.kind] || e.kind)}${e.scenario_id && scenarioTitle.has(e.scenario_id) ? ` · ${escapeHtml(scenarioTitle.get(e.scenario_id))}` : ""}</span></td>
               <td>${escapeHtml(e.participants || "—")}</td>
               <td>${e.result ? `<span class="${e.result === "erfolgreich" ? "status-ok" : e.result === "maengel" ? "status-warn" : "status-fail"}">${e.result === "erfolgreich" ? "✓" : e.result === "maengel" ? "!" : "✕"} ${escapeHtml(d.results[e.result])}</span>` : `<span class="muted">– offen</span>`}</td>
-              <td>${e.measures ? `${escapeHtml(e.measures)}${e.measures_due ? `<br><span class="muted" style="font-size:var(--fs-xs)">bis ${fmtIsoDay(e.measures_due)}${e.measures_done ? " · ✓ erledigt" : ""}</span>` : ""}` : "—"}</td>
-              <td>${e.run_url ? `<a href="${escapeHtml(e.run_url)}" target="_blank" rel="noopener">Durchlauf ↗</a><br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(RUN_STATUS[e.run_status] || e.run_status || "")}${e.run_progress != null ? ` · ${e.run_progress} %` : ""}${e.run_status === "erledigt" && !e.result ? " — Ergebnis eintragen" : ""}</span>` : d.runbooksAvailable && !e.performed_on ? `<button type="button" class="btn btn-ghost btn-sm" data-ex-run="${e.id}" data-perm="emergency.bearbeiten">Als Durchlauf starten …</button>` : "—"}</td>
+              <td>${e.measures ? `${escapeHtml(e.measures)}${e.measures_due ? `<br><span class="text-xs muted">bis ${fmtIsoDay(e.measures_due)}${e.measures_done ? " · ✓ erledigt" : ""}</span>` : ""}` : "—"}</td>
+              <td>${e.run_url ? `<a href="${escapeHtml(e.run_url)}" target="_blank" rel="noopener">Durchlauf ↗</a><br><span class="text-xs muted">${escapeHtml(RUN_STATUS[e.run_status] || e.run_status || "")}${e.run_progress != null ? ` · ${e.run_progress} %` : ""}${e.run_status === "erledigt" && !e.result ? " — Ergebnis eintragen" : ""}</span>` : d.runbooksAvailable && !e.performed_on ? `<button type="button" class="btn btn-ghost btn-sm" data-ex-run="${e.id}" data-perm="emergency.bearbeiten">Als Durchlauf starten …</button>` : "—"}</td>
               <td><span class="row-actions">
                 <button type="button" class="btn-icon" data-ex-edit="${e.id}" data-perm="emergency.bearbeiten" aria-label="Übung ${escapeHtml(e.title)} bearbeiten">${ICON_EDIT}</button>
                 <button type="button" class="btn-icon is-danger" data-ex-delete="${e.id}" data-perm="emergency.bearbeiten" aria-label="Übung ${escapeHtml(e.title)} löschen">${ICON_TRASH}</button>
@@ -1418,7 +1418,7 @@ function openExerciseDialog(customer, ex, d) {
       ${field(`<label for="ex-measures">Maßnahmen</label>`, `<textarea id="ex-measures" rows="2" maxlength="5000" placeholder="Was wird verbessert, von wem?">${escapeHtml(ex?.measures || "")}</textarea>`)}
       <div class="field-row">
         ${field(`<label for="ex-measures-due">Maßnahmen bis</label>`, `<input id="ex-measures-due" type="date" value="${escapeHtml(ex?.measures_due || "")}">`)}
-        <div class="field" style="justify-content:flex-end"><label class="check"><input type="checkbox" id="ex-measures-done" ${ex?.measures_done ? "checked" : ""}> Maßnahmen erledigt</label></div>
+        <div class="justify-end field"><label class="check"><input type="checkbox" id="ex-measures-done" ${ex?.measures_done ? "checked" : ""}> Maßnahmen erledigt</label></div>
       </div>
     `,
     submitLabel: ex ? "Speichern" : "Anlegen",
@@ -1450,7 +1450,7 @@ async function startExerciseRun(customer, ex) {
   formDialog({
     title: "Übung als Durchlauf starten",
     bodyHtml: `
-      <p class="muted" style="margin:0">Legt in den Prozessen einen Durchlauf für ${escapeHtml(customer.name)} an und verknüpft ihn mit dieser Übung. Das Ergebnis trägst du danach hier als Nachweis ein.</p>
+      <p class="m-0 muted">Legt in den Prozessen einen Durchlauf für ${escapeHtml(customer.name)} an und verknüpft ihn mit dieser Übung. Das Ergebnis trägst du danach hier als Nachweis ein.</p>
       ${field(`<label for="er-template">Vorlage</label>`, `<select id="er-template">${t.templates.map((x) => `<option value="${x.id}">${escapeHtml(x.name)}</option>`).join("")}</select>`)}
     `,
     submitLabel: "Durchlauf starten",
@@ -1511,10 +1511,10 @@ function releaseCardHtml(customer, releaseData) {
   const legacyOnly = list.length > 0 && realReleases.length === 0;
   return `<section class="card" id="release-card">
     <div class="card-head"><h2>Freigabe</h2><button type="button" class="btn btn-primary" id="release-btn" data-perm="emergency.freigeben">Freigeben …</button></div>
-    <p style="margin:var(--space-2) 0">${releaseStatusHtml(status)}</p>
-    <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-xs)">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
+    <p class="mt-2 mb-2 mx-0">${releaseStatusHtml(status)}</p>
+    <p class="mt-0 mb-3 mx-0 text-xs muted">Freigeben schreibt den aktuellen Stand als neue Version fest (Version, Freigegeben durch, Prüfdatum). Jede spätere Änderung zeigt „geändert seit Freigabe“; frühere Fassungen bleiben als PDF abrufbar.</p>
     <label class="switch-line"><input type="checkbox" role="switch" id="portal-visible" data-perm="emergency.freigeben"${customer.meta && customer.meta.portal_visible ? " checked" : ""}> Im Kundenportal zeigen</label>
-    <p class="muted" id="portal-visible-hint" style="margin:var(--space-1) 0 var(--space-3); font-size:var(--fs-xs)">Nur für Kontakte mit Zugang „alle Tickets“. Gezeigt werden Anrufliste und Handbuch-PDF der jüngsten <strong>freigegebenen</strong> Fassung, nie der Entwurf und nie das Änderungsprotokoll.${list.length === 0 ? " Noch keine Freigabe — im Portal erscheint erst nach der ersten Freigabe etwas." : ""}</p>
+    <p class="mt-1 mb-3 mx-0 text-xs muted" id="portal-visible-hint">Nur für Kontakte mit Zugang „alle Tickets“. Gezeigt werden Anrufliste und Handbuch-PDF der jüngsten <strong>freigegebenen</strong> Fassung, nie der Entwurf und nie das Änderungsprotokoll.${list.length === 0 ? " Noch keine Freigabe — im Portal erscheint erst nach der ersten Freigabe etwas." : ""}</p>
     ${legacyOnly ? `<div class="callout callout-warn legacy-release-note">Die vorhandene Fassung wurde bei der Umstellung auf Freigaben <strong>übernommen, nicht geprüft</strong>. Das Kundenportal zeigt nichts, bis das Handbuch einmal echt freigegeben ist.</div>` : ""}
     ${
       list.length === 0
@@ -1534,7 +1534,7 @@ function openReleaseDialog(customer) {
     title: "Notfallhandbuch freigeben",
     submitLabel: "Freigeben",
     bodyHtml: `
-      <p class="muted" style="margin:0">Der aktuelle Stand wird als neue Version festgeschrieben. Name und Datum der Freigabe beim Kunden stehen danach auf Deckblatt und Notfallkarte.</p>
+      <p class="m-0 muted">Der aktuelle Stand wird als neue Version festgeschrieben. Name und Datum der Freigabe beim Kunden stehen danach auf Deckblatt und Notfallkarte.</p>
       ${field(`<label for="rl-by">${required("Freigegeben durch (beim Kunden)")}</label>`, `<input id="rl-by" maxlength="120" required placeholder="Name, Funktion" value="${escapeHtml(m.approved_by || "")}">`)}
       ${field(`<label for="rl-on">Freigabedatum</label>`, `<input id="rl-on" type="date" value="${todayInputDate()}">`)}
       ${field(`<label for="rl-note">Bemerkung</label>`, `<textarea id="rl-note" rows="2" maxlength="1000" placeholder="z. B. Jahresprüfung mit Geschäftsführung"></textarea>`)}
@@ -1557,21 +1557,21 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
     <div class="grid-auto" style="--col-min: 320px">
       <section class="card">
         <div class="card-head"><h2>Handbuch-Angaben</h2></div>
-        <form id="meta-form" class="field-group" novalidate style="margin:var(--space-3) 0 0">
-          <dl class="facts" style="margin:0">
+        <form id="meta-form" class="mt-3 mb-0 mx-0 field-group" novalidate>
+          <dl class="m-0 facts">
             <div><dt>Version</dt><dd>${escapeHtml(m.version || "—")}</dd></div>
             <div><dt>Freigegeben durch</dt><dd>${escapeHtml(m.approved_by || "—")}</dd></div>
           </dl>
-          <p class="hint" style="margin:0">Version und „Freigegeben durch“ setzt die Freigabe (Karte „Freigabe“).</p>
+          <p class="m-0 hint">Version und „Freigegeben durch“ setzt die Freigabe (Karte „Freigabe“).</p>
           ${field(`<label for="mf-valid">Gültig bis</label>`, `<input id="mf-valid" type="date" value="${escapeHtml(m.valid_until || "")}">`, validityHtml(m.valid_until).trim() || undefined)}
           <div class="field-row">
             ${field(`<label for="mf-reviewed">Letzte Prüfung</label>`, `<input id="mf-reviewed" type="date" value="${tsToInputDate(m.last_reviewed_at)}">`)}
-            <div class="field" style="justify-content:flex-end"><button type="button" class="btn btn-ghost" id="mf-today" data-perm="emergency.bearbeiten">Heute geprüft</button></div>
+            <div class="justify-end field"><button type="button" class="btn btn-ghost" id="mf-today" data-perm="emergency.bearbeiten">Heute geprüft</button></div>
           </div>
           ${field(`<label for="mf-storage">Aufbewahrungsort der gedruckten Fassung</label>`, `<input id="mf-storage" maxlength="500" placeholder="z. B. roter Ordner im Sekretariat, Notfallkarte am Schwarzen Brett" value="${escapeHtml(m.storage_note || "")}">`)}
           ${field(`<label for="mf-intro">Einleitung (Deckblatt)</label>`, `<textarea id="mf-intro" rows="3" maxlength="5000">${escapeHtml(m.custom_intro || "")}</textarea>`)}
           <p id="meta-error" class="field-error" role="alert"></p>
-          <div class="cluster" style="margin-top:var(--space-3)">
+          <div class="mt-3 cluster">
             <button type="submit" class="btn btn-primary" data-perm="emergency.bearbeiten">Speichern</button>
             <span id="meta-saved" class="flash" hidden>✓ Gespeichert</span>
           </div>
@@ -1585,31 +1585,31 @@ function renderHandbookTab(panel, customer, revisions, releaseData) {
         </section>
         <section class="card">
           <div class="card-head"><h2>Drucken</h2></div>
-          <p class="muted" style="margin:var(--space-2) 0 var(--space-3)">Die Notfallkarte ist eine Seite zum Aushängen (A4 oder DIN lang); das Handbuch enthält alles inklusive Wiederanlaufplan und Änderungsprotokoll.</p>
+          <p class="mt-2 mb-3 mx-0 muted">Die Notfallkarte ist eine Seite zum Aushängen (A4 oder DIN lang); das Handbuch enthält alles inklusive Wiederanlaufplan und Änderungsprotokoll.</p>
           <div class="cluster">
             <a class="btn btn-primary" data-perm="emergency.exportieren" href="#/kunden/${customer.id}/karte">${ICON_PRINT} Notfallkarte drucken</a>
             <a class="btn btn-ghost" data-perm="emergency.exportieren" href="#/kunden/${customer.id}/handbuch">${ICON_PRINT} Handbuch drucken</a>
             <a class="btn btn-ghost" data-perm="emergency.exportieren" href="/api/customers/${customer.id}/handbook.pdf">${ICON_PRINT} Offline-PDF (mit Logos)</a>
           </div>
-          <p class="muted" style="margin:var(--space-2) 0 0; font-size:var(--fs-xs)">Das Offline-PDF ist druckfertig fürs Ordner im Serverraum — mit Deckblatt, Logos und großer Anrufliste, unabhängig vom Browser.</p>
+          <p class="mt-2 mb-0 mx-0 text-xs muted">Das Offline-PDF ist druckfertig fürs Ordner im Serverraum — mit Deckblatt, Logos und großer Anrufliste, unabhängig vom Browser.</p>
         </section>
         ${customer.dokuAvailable ? `
         <section class="card" id="doku-import-card">
           <div class="card-head"><h2>Aus ${DOKU_NAME} übernehmen</h2></div>
-          <p class="muted" style="margin:var(--space-2) 0 var(--space-3)">Holt Kontakte, kritische Systeme, Internetanschluss, Backup, Microsoft 365 und Dienstleister aus der IT-Dokumentation — nie Passwörter. Jede Übernahme mit Vorschau, nichts wird ohne Auswahl geschrieben.</p>
-          <div id="doku-freshness" class="hidden" style="margin-bottom:var(--space-3)"></div>
+          <p class="mt-2 mb-3 mx-0 muted">Holt Kontakte, kritische Systeme, Internetanschluss, Backup, Microsoft 365 und Dienstleister aus der IT-Dokumentation — nie Passwörter. Jede Übernahme mit Vorschau, nichts wird ohne Auswahl geschrieben.</p>
+          <div id="doku-freshness" class="mb-3 hidden"></div>
           <div class="cluster">
             <button type="button" class="btn btn-primary" id="doku-import-btn" data-perm="emergency.bearbeiten">Aus ${DOKU_NAME} übernehmen</button>
           </div>
         </section>` : ""}
       </div>
     </div>
-    <section class="card" style="margin-top:var(--space-5)">
+    <section class="mt-5 card">
       <div class="card-head"><h2>Änderungsprotokoll</h2></div>
       ${
         revisions.length === 0
-          ? `<p class="muted" style="margin:var(--space-2) 0 0">Noch keine Einträge.</p>`
-          : `<div class="table-wrap" style="margin-top:var(--space-3)"><table class="data-table"><caption class="sr-only">Änderungsprotokoll</caption><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Wer</th><th scope="col">Was</th></tr></thead><tbody>${revisions
+          ? `<p class="mt-2 mb-0 mx-0 muted">Noch keine Einträge.</p>`
+          : `<div class="mt-3 table-wrap"><table class="data-table"><caption class="sr-only">Änderungsprotokoll</caption><thead><tr><th scope="col">Zeitpunkt</th><th scope="col">Wer</th><th scope="col">Was</th></tr></thead><tbody>${revisions
               .map((r) => `<tr><td class="num">${fmtDateTime(r.created_at)}</td><td>${escapeHtml(r.actor)}</td><td>${escapeHtml(r.summary)}${revisionDiffHtml(r)}</td></tr>`)
               .join("")}</tbody></table></div>`
       }
@@ -1722,10 +1722,10 @@ function dokuImportItemHtml(it) {
 // entfernt so einen Kontakt bei Bedarf selbst über die reguläre Kontaktverwaltung (Reiter Kontakte).
 function orphanedContactsHtml(orphaned) {
   if (!orphaned || orphaned.length === 0) return "";
-  return `<section class="card" style="margin-bottom:var(--space-3)">
+  return `<section class="mb-3 card">
     <div class="card-head"><h2>Nicht mehr in der Quelle</h2></div>
-    <p class="muted" style="margin:var(--space-2) 0 var(--space-2)">Diese Kontakte kamen früher aus dem Domänen-Admin-Konto je Standort — ${DOKU_NAME} liefert sie seither nicht mehr. Sie werden nicht automatisch entfernt; bei Bedarf bitte selbst im Reiter „Kontakte" löschen.</p>
-    <ul style="list-style:none; margin:0; padding:0">${orphaned
+    <p class="mt-2 mb-2 mx-0 muted">Diese Kontakte kamen früher aus dem Domänen-Admin-Konto je Standort — ${DOKU_NAME} liefert sie seither nicht mehr. Sie werden nicht automatisch entfernt; bei Bedarf bitte selbst im Reiter „Kontakte" löschen.</p>
+    <ul class="list-plain">${orphaned
       .map((c) => `<li style="padding:var(--space-2) 0; border-bottom:1px solid var(--border)">${escapeHtml(c.name || "—")} — ${escapeHtml(c.role || "—")}</li>`)
       .join("")}</ul>
   </section>`;
@@ -1749,13 +1749,13 @@ async function openDokuImportDialog(customerId) {
     `<h2>Aus ${DOKU_NAME} übernehmen</h2>
      <form id="doku-import-form">
        <p class="muted">Vorschau der Fakten aus der Dokumentation — nie Passwörter. Ausgewählte Einträge werden als Kontakt bzw. System angelegt oder aktualisiert; alles andere bleibt unverändert.</p>
-       ${groups.length > 0 ? `<div class="cluster" style="margin:var(--space-2) 0">
+       ${groups.length > 0 ? `<div class="mt-2 mb-2 mx-0 cluster">
          <button type="button" class="btn btn-ghost" id="doku-select-all">Alle auswählen</button>
          <button type="button" class="btn btn-ghost" id="doku-select-none">Keine auswählen</button>
        </div>` : ""}
        ${groups
          .map(
-           (g) => `<section class="card" style="margin-bottom:var(--space-3)">
+           (g) => `<section class="mb-3 card">
               <div class="card-head"><h2>${escapeHtml(g.label)}</h2></div>
               <ul style="list-style:none; margin:var(--space-2) 0 0; padding:0">${g.items.map(dokuImportItemHtml).join("")}</ul>
             </section>`
@@ -1830,7 +1830,7 @@ async function renderCard(id, format) {
   const c = hb.customer;
   const isDl = format === "dl";
   view.innerHTML = `
-    ${printToolbar(id, `<nav class="tabs is-pills" aria-label="Format" style="margin:0">
+    ${printToolbar(id, `<nav class="m-0 tabs is-pills" aria-label="Format">
       <a class="tab-btn ${!isDl ? "active" : ""}" ${!isDl ? 'aria-current="page"' : ""} href="#/kunden/${id}/karte">A4</a>
       <a class="tab-btn ${isDl ? "active" : ""}" ${isDl ? 'aria-current="page"' : ""} href="#/kunden/${id}/karte/dl">DIN lang</a>
     </nav>`)}
@@ -1947,8 +1947,8 @@ async function renderHandbook(id) {
           <div><dt>Aufbewahrung</dt><dd class="${m.storage_note ? "" : "is-empty"}">${escapeHtml(m.storage_note || "nicht hinterlegt")}</dd></div>
           ${hb.brandName ? `<div><dt>Erstellt von</dt><dd>${escapeHtml(hb.brandName)}</dd></div>` : ""}
         </dl>
-        ${m.custom_intro ? `<p class="prewrap" style="margin-top:var(--space-5)">${escapeHtml(m.custom_intro)}</p>` : ""}
-        <p class="small" style="margin-top:var(--space-5)">Erstellt am ${fmtDateTime(hb.generatedAt)}. Vollständigkeit der Angaben: ${hb.completeness.percent} % (${hb.completeness.complete ? "vollständig" : "lückenhaft"}).</p>
+        ${m.custom_intro ? `<p class="mt-5 prewrap">${escapeHtml(m.custom_intro)}</p>` : ""}
+        <p class="mt-5 small">Erstellt am ${fmtDateTime(hb.generatedAt)}. Vollständigkeit der Angaben: ${hb.completeness.percent} % (${hb.completeness.complete ? "vollständig" : "lückenhaft"}).</p>
       </section>
 
       <section class="toc">
@@ -2002,7 +2002,7 @@ async function renderHandbook(id) {
                       ${s.backup_location ? `<div><dt>Sicherung</dt><dd>${escapeHtml(s.backup_location)}</dd></div>` : ""}
                       ${s.notes ? `<div><dt>Hinweise</dt><dd class="prewrap">${escapeHtml(s.notes)}</dd></div>` : ""}
                     </dl>
-                    <p class="section-label" style="margin-top:var(--space-2)">Wiederanlaufschritte</p>
+                    <p class="mt-2 section-label">Wiederanlaufschritte</p>
                     ${listHtml(s.recovery_steps, "ol")}
                   </div>`
                 )

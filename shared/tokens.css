@@ -3287,3 +3287,53 @@ input[type="range"]:disabled { cursor: not-allowed; opacity: 0.5; }
   font-variant-numeric: tabular-nums;
   font-weight: var(--fw-semibold);
 }
+
+
+/* ============================================================================
+   9  HILFSKLASSEN — Abstand und Textgröße ohne style="" (Design-Runde 3)
+   ========================================================================= */
+/* Ersatz für die Inline-Stile, die sich über die Jahre in doku und emergency gesammelt hatten
+   (style="margin:0", style="font-size:var(--fs-xs)" … über 600 Stellen). Nur Werte aus der
+   Skala (--space-*, --fs-*), keine freien Zahlen. `!important`, weil sie ein style-Attribut
+   ersetzen und wie dieses über Bausteinregeln (.card p, .hint …) stehen müssen — nur auf
+   Longhands (Bauregel 20). Für neuen Code gilt weiter: Abstand gehört zwischen die Dinge
+   (.stack, .cluster, gap), nicht an die Dinge; diese Klassen sind der Notbehelf für
+   Einzelfälle. Die CI (ui-conventions.test.js) zählt style="" mit Farb-/Größenangaben je Datei. */
+.m-0 { margin-top: 0 !important; margin-right: 0 !important; margin-bottom: 0 !important; margin-left: 0 !important; }
+.mx-0 { margin-left: 0 !important; margin-right: 0 !important; }
+.mt-0 { margin-top: 0 !important; }
+.mt-1 { margin-top: var(--space-1) !important; }
+.mt-2 { margin-top: var(--space-2) !important; }
+.mt-3 { margin-top: var(--space-3) !important; }
+.mt-4 { margin-top: var(--space-4) !important; }
+.mt-5 { margin-top: var(--space-5) !important; }
+.mt-6 { margin-top: var(--space-6) !important; }
+.mb-0 { margin-bottom: 0 !important; }
+.mb-1 { margin-bottom: var(--space-1) !important; }
+.mb-2 { margin-bottom: var(--space-2) !important; }
+.mb-3 { margin-bottom: var(--space-3) !important; }
+.mb-4 { margin-bottom: var(--space-4) !important; }
+.mb-5 { margin-bottom: var(--space-5) !important; }
+.ml-auto { margin-left: auto !important; }
+.text-xs { font-size: var(--fs-xs) !important; }
+.text-sm { font-size: var(--fs-sm) !important; }
+.text-base { font-size: var(--fs-base) !important; }
+.fw-normal { font-weight: var(--fw-normal, 400) !important; }
+.text-right { text-align: right !important; }
+.text-center { text-align: center !important; }
+.break-all { word-break: break-all !important; }
+/* Lesebreite für Einleitungs- und Hinweistexte (vorher 56–72ch je Stelle). */
+.measure { max-width: 62ch !important; }
+.flex-wrap { flex-wrap: wrap !important; }
+.justify-end { justify-content: flex-end !important; }
+.justify-between { justify-content: space-between !important; }
+.justify-center { justify-content: center !important; }
+.items-end { align-items: flex-end !important; }
+.items-center { align-items: center !important; }
+.items-baseline { align-items: baseline !important; }
+.gap-1 { row-gap: var(--space-1) !important; column-gap: var(--space-1) !important; }
+.gap-2 { row-gap: var(--space-2) !important; column-gap: var(--space-2) !important; }
+.gap-3 { row-gap: var(--space-3) !important; column-gap: var(--space-3) !important; }
+.gap-4 { row-gap: var(--space-4) !important; column-gap: var(--space-4) !important; }
+.list-plain { list-style-type: none !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 0 !important; padding-right: 0 !important; padding-bottom: 0 !important; padding-left: 0 !important; }
+.fieldset-plain { border-top-width: 0 !important; border-right-width: 0 !important; border-bottom-width: 0 !important; border-left-width: 0 !important; padding-top: 0 !important; padding-right: 0 !important; padding-bottom: 0 !important; padding-left: 0 !important; margin-top: 0 !important; margin-right: 0 !important; margin-bottom: 0 !important; margin-left: 0 !important; }

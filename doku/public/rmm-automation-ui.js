@@ -17,7 +17,7 @@ const RUN_TRIGGER = { manual: "von Hand", schedule: "Zeitplan", onboarding: "Onb
 // Stufenweise Ausrollung (Tiefe-Runde R9): Felder und Auslesen, gemeinsam für Job-Start und Massenaktion.
 function rolloutFieldsHtml(prefix) {
   return `<details class="fold" id="${prefix}-rollout"><summary>Stufenweise ausrollen</summary>
-    <div class="stack" style="margin-top:var(--space-2);">
+    <div class="mt-2 stack">
       <label class="check"><input type="checkbox" id="${prefix}-ro-on"> Erst eine Testgruppe, dann der Rest</label>
       <div class="field-row">
         <div class="field"><label for="${prefix}-ro-n">Testgruppe (Geräte)</label><input id="${prefix}-ro-n" type="number" min="1" max="1000" value="3"><span class="hint">Die ersten Geräte nach Name.</span></div>
@@ -43,7 +43,7 @@ const fmtTime = (t) => window.stackFormat.dateTimeSeconds(t);
 // Formularfelder für die Parameter einer Skriptversion. prefix trennt mehrere Formulare.
 // stored: Namen geheimer Parameter, für die ein Wert gespeichert ist (Job bearbeiten).
 function scriptArgsFieldsHtml(parameters, prefix, values = {}, stored = []) {
-  if (!parameters || parameters.length === 0) return `<p class="muted" style="margin:0;">Dieses Skript hat keine Parameter.</p>`;
+  if (!parameters || parameters.length === 0) return `<p class="m-0 muted">Dieses Skript hat keine Parameter.</p>`;
   return parameters.map((p) => {
     const id = `${prefix}-${p.name}`;
     const label = `${escapeHtml(p.label || p.name)}${p.required ? " *" : ""}`;
@@ -101,7 +101,7 @@ function localDateTimeValue(d) {
 }
 
 function outputBlockHtml(text) {
-  if (!text) return `<p class="muted" style="margin:0;">(keine Ausgabe)</p>`;
+  if (!text) return `<p class="m-0 muted">(keine Ausgabe)</p>`;
   return `<pre class="run-output">${escapeHtml(text)}</pre>`;
 }
 
@@ -125,19 +125,19 @@ function renderScriptsTool(panel, agent) {
   function draw(runs) {
     panel.innerHTML = `
       <section class="card stack">
-        <h2 style="margin:0;">Skript ausführen</h2>
-        ${list.length === 0 ? `<p class="muted" style="margin:0;">Die Bibliothek ist leer. ${can("rmm.scripts.edit") ? '<a href="#/rmm/skripte">Skript anlegen</a>' : ""}</p>` : `
+        <h2 class="m-0">Skript ausführen</h2>
+        ${list.length === 0 ? `<p class="m-0 muted">Die Bibliothek ist leer. ${can("rmm.scripts.edit") ? '<a href="#/rmm/skripte">Skript anlegen</a>' : ""}</p>` : `
         <form id="run-form" class="stack">
           <div class="field"><label for="run-script">Skript</label>
             <select id="run-script"><option value="">– wählen –</option>${list.map((s) => `<option value="${s.id}" ${selected && selected.id === s.id ? "selected" : ""}>${escapeHtml(s.name)} (v${s.version}, ${SCRIPT_LANG[s.language]})</option>`).join("")}</select></div>
           <div id="run-args" class="stack"></div>
           <p class="field-error" id="run-error" role="alert" hidden></p>
           <div class="cluster"><button type="submit" class="btn btn-primary" id="run-go" disabled>Ausführen</button>
-            <span class="muted" style="font-size:var(--fs-sm);">Läuft als SYSTEM. Nur wo die Richtlinie Skripte erlaubt.</span></div>
+            <span class="text-sm muted">Läuft als SYSTEM. Nur wo die Richtlinie Skripte erlaubt.</span></div>
         </form>`}
       </section>
-      <section class="card" style="margin-top:var(--space-4);">
-        <h2 style="margin-top:0;">Letzte Läufe</h2>
+      <section class="mt-4 card">
+        <h2 class="mt-0">Letzte Läufe</h2>
         ${runsListHtml(runs)}
       </section>`;
     const sel = panel.querySelector("#run-script");
@@ -179,14 +179,14 @@ function renderScriptsTool(panel, agent) {
 }
 
 function runsListHtml(runs) {
-  if (!runs || runs.length === 0) return `<p class="muted" style="margin:0;">Noch keine Läufe.</p>`;
+  if (!runs || runs.length === 0) return `<p class="m-0 muted">Noch keine Läufe.</p>`;
   return `<ul class="run-list">${runs.map((r) => {
     const what = r.type === "RUN_SCRIPT" ? `${escapeHtml(r.script_name || "Skript")} v${r.script_version || "?"}` : r.type === "RUN_POWERSHELL" ? "PowerShell" : "CMD";
     const cmd = r.type !== "RUN_SCRIPT" && r.params && r.params.command ? r.params.command.split(/\r?\n/)[0].slice(0, 80) : "";
     return `<li class="run-item">
       <details class="fold">
         <summary><span class="cluster" style="display:inline-flex;">${runBadge(r.status)} <strong>${what}</strong>${cmd ? ` <code>${escapeHtml(cmd)}</code>` : ""}
-          <span class="muted" style="font-size:var(--fs-xs);">${escapeHtml(fmtTime(r.created_at))} · ${escapeHtml(r.created_by || "")}${Number.isInteger(r.exit_code) ? ` · Exit ${r.exit_code}` : ""}</span></span></summary>
+          <span class="text-xs muted">${escapeHtml(fmtTime(r.created_at))} · ${escapeHtml(r.created_by || "")}${Number.isInteger(r.exit_code) ? ` · Exit ${r.exit_code}` : ""}</span></span></summary>
         ${r.type !== "RUN_SCRIPT" && r.params && r.params.command ? `<pre class="run-output is-command">${escapeHtml(r.params.command)}</pre>` : ""}
         ${outputBlockHtml(r.output)}
       </details></li>`;
@@ -216,7 +216,7 @@ function renderCommandTool(panel, agent) {
         <div class="cluster"><button type="submit" class="btn btn-primary" id="cmd-go">Ausführen</button></div>
       </form>
     </section>
-    <section class="card" style="margin-top:var(--space-4);"><h2 style="margin-top:0;">Verlauf</h2><div id="cmd-runs">${loadingHtml("Lädt …")}</div></section>`;
+    <section class="mt-4 card"><h2 class="mt-0">Verlauf</h2><div id="cmd-runs">${loadingHtml("Lädt …")}</div></section>`;
   const runsBox = panel.querySelector("#cmd-runs");
   const loadRuns = async () => {
     try { runsBox.innerHTML = runsListHtml((await api(`/api/agents/${agent.id}/script-runs`)).items.filter((r) => r.type !== "RUN_SCRIPT")); }
@@ -278,24 +278,24 @@ async function renderRmmScripts(id) {
       </div>
     </div>
     <section class="card stack">
-      <p style="margin:0;">Jede veröffentlichte Version ist unveränderlich. Ein Lauf merkt sich genau die Version und ihre Prüfsumme —
+      <p class="m-0">Jede veröffentlichte Version ist unveränderlich. Ein Lauf merkt sich genau die Version und ihre Prüfsumme —
         so bleibt nachvollziehbar, welcher Code wann auf welchem Gerät lief. Ausführen geht am Gerät (Werkzeuge → Skripte), in einem Job oder als Prüfskript.</p>
     </section>
-    ${data.items.length === 0 ? `<div class="empty-state" style="margin-top:var(--space-4);"><h2>Noch keine Skripte</h2><p>Leg das erste selbst an oder übernimm einen fertigen Baustein aus der Bibliothek — etwa „Temp-Ordner leeren" oder „Windows-Update-Cache zurücksetzen".</p>
+    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Skripte</h2><p>Leg das erste selbst an oder übernimm einen fertigen Baustein aus der Bibliothek — etwa „Temp-Ordner leeren" oder „Windows-Update-Cache zurücksetzen".</p>
       <div class="cluster"><a class="btn btn-ghost" href="#/rmm/skripte/bibliothek">Bibliothek durchsuchen</a>
       ${can("rmm.scripts.edit") ? `<a class="btn btn-primary" href="#/rmm/skripte/neu">Eigenes Skript anlegen</a>` : ""}</div></div>` : [...byCat].map(([cat, items]) => `
-      <section class="card" style="margin-top:var(--space-4);">
-        <h2 style="margin-top:0;">${escapeHtml(cat)}</h2>
+      <section class="mt-4 card">
+        <h2 class="mt-0">${escapeHtml(cat)}</h2>
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">${escapeHtml(cat)}</caption>
           <thead><tr><th scope="col">Skript</th><th scope="col">Sprache</th><th scope="col" class="num">Version</th><th scope="col">Gilt für</th><th scope="col">Veröffentlicht</th></tr></thead>
           <tbody>${items.map((s) => `<tr>
             <th scope="row" data-label="Skript"><a class="row-link" href="#/rmm/skripte/${s.id}">${escapeHtml(s.name)}</a>
-              ${s.description ? `<div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(s.description.slice(0, 140))}</div>` : ""}</th>
+              ${s.description ? `<div class="text-xs fw-normal muted">${escapeHtml(s.description.slice(0, 140))}</div>` : ""}</th>
             <td data-label="Sprache">${SCRIPT_LANG[s.language]}</td>
             <td data-label="Version" class="num">${s.version || "–"}</td>
             <td data-label="Gilt für">${s.customer_name ? escapeHtml(s.customer_name) : '<span class="muted">alle Kunden</span>'}</td>
-            <td data-label="Veröffentlicht" style="font-size:var(--fs-xs);">${escapeHtml(fmtTime(s.published_at))}<br>${escapeHtml(s.published_by || "")}</td>
+            <td data-label="Veröffentlicht" class="text-xs">${escapeHtml(fmtTime(s.published_at))}<br>${escapeHtml(s.published_by || "")}</td>
           </tr>`).join("")}</tbody>
         </table>
       </section>`).join("")}`;
@@ -317,17 +317,17 @@ async function renderScriptDetail(view, id) {
       <div class="cluster">${rmmStatusBadge("info", SCRIPT_LANG[s.language])} ${s.category ? rmmStatusBadge("info", s.category) : ""}
         ${s.customer_name ? rmmStatusBadge("info", `nur ${s.customer_name}`) : rmmStatusBadge("info", "alle Kunden")}
         ${s.archived_at ? rmmStatusBadge("warn", "archiviert") : ""}</div>
-      ${s.description ? `<p style="margin:0;">${escapeHtml(s.description)}</p>` : ""}
-      ${s.library_id ? `<p class="muted" style="margin:0; font-size:var(--fs-sm);">Herkunft: Bibliothek
+      ${s.description ? `<p class="m-0">${escapeHtml(s.description)}</p>` : ""}
+      ${s.library_id ? `<p class="m-0 text-sm muted">Herkunft: Bibliothek
         <a href="#/rmm/skripte/bibliothek/${encodeURIComponent(s.library_id)}">${escapeHtml(s.library_id)}</a>@${s.library_version}</p>` : ""}
     </section>
     ${s.library_id ? `<div id="library-outdated-hint"></div>` : ""}
     ${s.versions.map((v, i) => `
-      <section class="card" style="margin-top:var(--space-4);" ${i > 0 ? 'data-fold="v' + v.id + '" data-fold-default="closed"' : ""}>
-        <h2 style="margin-top:0;">Version ${v.version}${i === 0 ? " (aktuell)" : ""}</h2>
-        <p class="muted" style="font-size:var(--fs-sm);">${escapeHtml(fmtTime(v.published_at))} von ${escapeHtml(v.published_by || "–")} ·
+      <section class="mt-4 card" ${i > 0 ? 'data-fold="v' + v.id + '" data-fold-default="closed"' : ""}>
+        <h2 class="mt-0">Version ${v.version}${i === 0 ? " (aktuell)" : ""}</h2>
+        <p class="text-sm muted">${escapeHtml(fmtTime(v.published_at))} von ${escapeHtml(v.published_by || "–")} ·
           Zeitlimit ${v.timeout_seconds} s · SHA-256 <code>${escapeHtml(v.sha256.slice(0, 16))}…</code>${v.note ? ` · ${escapeHtml(v.note)}` : ""}</p>
-        ${(v.parameters || []).length ? `<p style="font-size:var(--fs-sm);"><strong>Parameter:</strong> ${v.parameters.map((p) => `${escapeHtml(p.name)} (${escapeHtml(p.type)}${p.required ? ", Pflicht" : ""})`).join(", ")}</p>` : ""}
+        ${(v.parameters || []).length ? `<p class="text-sm"><strong>Parameter:</strong> ${v.parameters.map((p) => `${escapeHtml(p.name)} (${escapeHtml(p.type)}${p.required ? ", Pflicht" : ""})`).join(", ")}</p>` : ""}
         ${s.bodyVisible ? `<pre class="run-output is-command">${escapeHtml(v.body)}</pre>` : `<p class="muted">Den Skripttext sieht nur, wer Skripte ausführen oder bearbeiten darf.</p>`}
       </section>`).join("")}`;
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
@@ -346,7 +346,7 @@ async function renderScriptDetail(view, id) {
     api(`/api/rmm/script-library/${encodeURIComponent(s.library_id)}`).then((entry) => {
       if (entry.version > s.library_version) {
         hint.innerHTML = `<section class="card" style="margin-top:var(--space-4); border-color:var(--warn);">
-          <div class="cluster" style="justify-content:space-between;">
+          <div class="justify-between cluster">
             <span>${rmmStatusBadge("warn", "Neue Bibliotheksversion verfügbar")} Bibliothek „${escapeHtml(entry.name)}" ist jetzt bei Version ${entry.version} (übernommen: ${s.library_version}).</span>
             <a class="btn btn-ghost btn-sm" href="#/rmm/skripte/bibliothek/${encodeURIComponent(s.library_id)}">Unterschied ansehen</a>
           </div></section>`;
@@ -383,7 +383,7 @@ async function renderScriptEditor(view, script, base) {
         <div class="field"><label for="sc-timeout">Zeitlimit (Sekunden)</label><input id="sc-timeout" type="number" min="10" max="14400" value="${base ? base.timeout_seconds : 300}"></div>
         <div class="field"><label for="sc-note">Änderungsnotiz</label><input id="sc-note" maxlength="500" placeholder="${isNew ? "Erste Fassung" : "Was ist neu?"}"></div>
       </div>
-      <fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>Parameter</strong></legend>
+      <fieldset class="fieldset-plain stack"><legend><strong>Parameter</strong></legend>
         <div id="sc-params" class="stack"></div>
         <div><button type="button" class="btn btn-ghost btn-sm" data-add-param>Parameter hinzufügen</button></div>
       </fieldset>
@@ -394,7 +394,7 @@ async function renderScriptEditor(view, script, base) {
   const box = view.querySelector("#sc-params");
   const types = { string: "Text", number: "Zahl", boolean: "Ja/Nein", choice: "Auswahl", secret: "Geheim" };
   function drawParams() {
-    box.innerHTML = params.length === 0 ? `<p class="muted" style="margin:0;">Keine Parameter.</p>` : params.map((p, i) => `
+    box.innerHTML = params.length === 0 ? `<p class="m-0 muted">Keine Parameter.</p>` : params.map((p, i) => `
       <div class="field-row param-row" data-i="${i}">
         <div class="field"><label for="p-name-${i}">Name</label><input id="p-name-${i}" data-k="name" value="${escapeHtml(p.name || "")}" maxlength="40"></div>
         <div class="field"><label for="p-label-${i}">Beschriftung</label><input id="p-label-${i}" data-k="label" value="${escapeHtml(p.label || "")}" maxlength="80"></div>
@@ -482,38 +482,38 @@ async function renderRmmJobs(id) {
         <button type="button" class="btn btn-ghost" data-mass>Massenaktion …</button></div>` : ""}
     </div>
     <section class="card">
-      <h2 style="margin-top:0;">Jobs</h2>
-      ${data.items.length === 0 ? `<p class="muted" style="margin:0;">Noch keine Jobs. Ein Job ist eine Folge von Schritten (Dienst anhalten → Skript → Dienst starten) für eine Gruppe von Geräten — von Hand, nach Zeitplan oder bei jedem neuen Agenten.</p>` : `
+      <h2 class="mt-0">Jobs</h2>
+      ${data.items.length === 0 ? `<p class="m-0 muted">Noch keine Jobs. Ein Job ist eine Folge von Schritten (Dienst anhalten → Skript → Dienst starten) für eine Gruppe von Geräten — von Hand, nach Zeitplan oder bei jedem neuen Agenten.</p>` : `
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Jobs</caption>
         <thead><tr><th scope="col">Job</th><th scope="col">Schritte</th><th scope="col">Zeitplan</th><th scope="col">Nächster Lauf</th><th scope="col">Letzter Lauf</th></tr></thead>
         <tbody>${data.items.map((j) => `<tr>
           <th scope="row" data-label="Job"><a class="row-link" href="#/rmm/jobs/${j.id}">${escapeHtml(j.name)}</a>
-            <div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${j.customer_name ? escapeHtml(j.customer_name) : "kundenübergreifend"}${j.enabled ? "" : " · ausgeschaltet"}${!j.enabled && j.paused_reason ? ` — ${escapeHtml(j.paused_reason)}` : ""}</div></th>
-          <td data-label="Schritte" style="font-size:var(--fs-sm);">${j.steps.map((s) => escapeHtml(s.label || s.type)).join(" → ")}</td>
+            <div class="text-xs fw-normal muted">${j.customer_name ? escapeHtml(j.customer_name) : "kundenübergreifend"}${j.enabled ? "" : " · ausgeschaltet"}${!j.enabled && j.paused_reason ? ` — ${escapeHtml(j.paused_reason)}` : ""}</div></th>
+          <td data-label="Schritte" class="text-sm">${j.steps.map((s) => escapeHtml(s.label || s.type)).join(" → ")}</td>
           <td data-label="Zeitplan">${escapeHtml(j.scheduleText)}</td>
-          <td data-label="Nächster Lauf" style="font-size:var(--fs-sm);">${escapeHtml(fmtTime(j.next_run_at))}</td>
+          <td data-label="Nächster Lauf" class="text-sm">${escapeHtml(fmtTime(j.next_run_at))}</td>
           <td data-label="Letzter Lauf">${j.last_run_id ? `<a href="#/rmm/jobs/lauf/${j.last_run_id}">${countsText(j.last_run_counts)}</a>` : '<span class="muted">–</span>'}</td>
         </tr>`).join("")}</tbody>
       </table>`}
     </section>
-    <section class="card" style="margin-top:var(--space-4);">
-      <div class="toolbar" style="margin-bottom:var(--space-2);">
-        <h2 style="margin:0;">Läufe</h2>
+    <section class="mt-4 card">
+      <div class="mb-2 toolbar">
+        <h2 class="m-0">Läufe</h2>
         <select id="runs-state" aria-label="Läufe filtern"><option value="">alle</option><option value="open"${runState === "open" ? " selected" : ""}>laufend</option><option value="finished"${runState === "finished" ? " selected" : ""}>beendet</option></select>
         <span class="spacer"></span>
         <span class="muted">${runs.total} ${runs.total === 1 ? "Lauf" : "Läufe"}</span>
         <button type="button" class="btn btn-secondary btn-sm" id="runs-prev"${runPage <= 1 ? " disabled" : ""}>Zurück</button>
         <button type="button" class="btn btn-secondary btn-sm" id="runs-next"${runPage * 25 >= runs.total ? " disabled" : ""}>Weiter</button>
       </div>
-      ${runs.items.length === 0 ? `<p class="muted" style="margin:0;">Noch keine Läufe.</p>` : `
+      ${runs.items.length === 0 ? `<p class="m-0 muted">Noch keine Läufe.</p>` : `
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Letzte Läufe</caption>
         <thead><tr><th scope="col">Lauf</th><th scope="col">Anlass</th><th scope="col">Gestartet</th><th scope="col">Stand</th></tr></thead>
         <tbody>${runs.items.map((r) => `<tr>
           <th scope="row" data-label="Lauf"><a class="row-link" href="#/rmm/jobs/lauf/${r.id}">#${r.id} ${escapeHtml(r.job_name)}</a></th>
           <td data-label="Anlass">${escapeHtml(RUN_TRIGGER[r.trigger] || r.trigger)}${r.rollout ? " · stufenweise" : ""}</td>
-          <td data-label="Gestartet" style="font-size:var(--fs-sm);">${escapeHtml(fmtTime(r.started_at))} · ${escapeHtml(r.started_by || "")}</td>
+          <td data-label="Gestartet" class="text-sm">${escapeHtml(fmtTime(r.started_at))} · ${escapeHtml(r.started_by || "")}</td>
           <td data-label="Stand">${countsText(r.counts)}${r.cancelled_at ? ` ${rmmStatusBadge("info", "abgebrochen")}` : r.finished_at ? "" : ` ${rmmStatusBadge("warn", "läuft")}`}</td>
         </tr>`).join("")}</tbody>
       </table>`}
@@ -611,12 +611,12 @@ async function renderJobEditor(view, id) {
       </div>
       <div class="field"><label for="jb-desc">Beschreibung</label><textarea id="jb-desc" rows="2">${escapeHtml(job ? job.description : "")}</textarea></div>
 
-      <fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>Schritte</strong> — nacheinander je Gerät</legend>
+      <fieldset class="fieldset-plain stack"><legend><strong>Schritte</strong> — nacheinander je Gerät</legend>
         <div id="jb-steps" class="stack"></div>
         <div><button type="button" class="btn btn-ghost btn-sm" data-add-step>Schritt hinzufügen</button></div>
       </fieldset>
 
-      <fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>Ziel</strong></legend>
+      <fieldset class="fieldset-plain stack"><legend><strong>Ziel</strong></legend>
         <div class="field"><label for="jb-tkind">Welche Geräte</label><select id="jb-tkind">
           <option value="group" ${targetKind === "group" ? "selected" : ""}>Dynamische Gruppe</option>
           <option value="customer" ${targetKind === "customer" ? "selected" : ""}>Alle Geräte eines Kunden</option>
@@ -624,10 +624,10 @@ async function renderJobEditor(view, id) {
         <div class="field" data-tk="group"><label for="jb-group">Gruppe</label><select id="jb-group">${groups.map((g) => `<option value="${g.id}" ${t.groupId === g.id ? "selected" : ""}>${escapeHtml(g.name)}${g.customer_name ? ` (${escapeHtml(g.customer_name)})` : ""}</option>`).join("")}</select></div>
         <div class="field" data-tk="customer"><label for="jb-tcust">Kunde</label><select id="jb-tcust">${customers.map((c) => `<option value="${c.id}" ${t.customerId === c.id ? "selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
         <div class="field" data-tk="agents"><label for="jb-agents">Agent-IDs (mit Komma)</label><input id="jb-agents" value="${escapeHtml((t.agentIds || []).join(", "))}"></div>
-        <div class="cluster"><button type="button" class="btn btn-ghost btn-sm" data-preview>Welche Geräte?</button><span id="jb-preview" class="muted" style="font-size:var(--fs-sm);" role="status"></span></div>
+        <div class="cluster"><button type="button" class="btn btn-ghost btn-sm" data-preview>Welche Geräte?</button><span id="jb-preview" class="text-sm muted" role="status"></span></div>
       </fieldset>
 
-      <fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>Zeitplan</strong></legend>
+      <fieldset class="fieldset-plain stack"><legend><strong>Zeitplan</strong></legend>
         <div class="field-row">
           <div class="field"><label for="jb-skind">Wann</label><select id="jb-skind">
             ${[["manual", "von Hand"], ["once", "einmalig"], ["hourly", "stündlich"], ["daily", "täglich"], ["weekly", "wöchentlich"], ["onboarding", "bei jedem neuen Agenten"]]
@@ -649,7 +649,7 @@ async function renderJobEditor(view, id) {
       <p class="field-error" id="jb-error" role="alert" hidden></p>
       ${mayEdit ? `<div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><a class="btn btn-ghost" href="#/rmm/jobs">Abbrechen</a></div>` : ""}
     </form>
-    ${job && job.runs && job.runs.length ? `<section class="card" style="margin-top:var(--space-4);"><h2 style="margin-top:0;">Läufe</h2>
+    ${job && job.runs && job.runs.length ? `<section class="mt-4 card"><h2 class="mt-0">Läufe</h2>
       <ul class="run-list">${job.runs.map((r) => `<li class="run-item"><a href="#/rmm/jobs/lauf/${r.id}">#${r.id} · ${escapeHtml(fmtTime(r.started_at))} · ${escapeHtml(r.started_by || "")}</a> ${countsText(r.counts)}</li>`).join("")}</ul></section>` : ""}`;
 
   const types = stepTypes(catalog);
@@ -768,7 +768,7 @@ async function renderJobEditor(view, id) {
     const answer = await rmmDialog(`
       <h2>„${escapeHtml(job.name)}" jetzt ausführen</h2>
       <form id="jr-form" class="stack">
-        <p style="margin:0;">Der Job läuft auf allen Zielgeräten — oder erst auf einer Testgruppe.</p>
+        <p class="m-0">Der Job läuft auf allen Zielgeräten — oder erst auf einer Testgruppe.</p>
         ${rolloutFieldsHtml("jr")}
         <div class="cluster"><button type="submit" class="btn btn-primary">Ausführen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "jr-form", (form) => ({ rollout: readRolloutFields(form, "jr") }));
@@ -810,21 +810,21 @@ async function renderRmmJobRun(id) {
       </div>
     </div>
     <section class="card stack">
-      <p style="margin:0;">Gestartet ${escapeHtml(fmtTime(run.started_at))} von ${escapeHtml(run.started_by || "–")} · gültig bis ${escapeHtml(fmtTime(run.expires_at))}
+      <p class="m-0">Gestartet ${escapeHtml(fmtTime(run.started_at))} von ${escapeHtml(run.started_by || "–")} · gültig bis ${escapeHtml(fmtTime(run.expires_at))}
         · ${open ? rmmStatusBadge("warn", "läuft") : run.cancelled_at ? rmmStatusBadge("info", `abgebrochen ${fmtTime(run.cancelled_at)} von ${run.cancelled_by || "–"}`) : rmmStatusBadge("ok", `abgeschlossen ${fmtTime(run.finished_at)}`)}
         ${run.retry_of ? ` · Wiederholung von <a href="#/rmm/jobs/lauf/${run.retry_of}">Lauf #${run.retry_of}</a>` : ""}</p>
-      ${roText ? `<p style="margin:0;">${escapeHtml(roText)}</p>` : ""}
-      ${run.not_before && open && new Date(run.not_before) > new Date() ? `<p style="margin:0;">${rmmStatusBadge("warn", "Vorlauf")} Ausgeliefert wird ab ${escapeHtml(fmtTime(run.not_before))} — bis dahin lässt sich der Lauf ohne Folgen abbrechen.</p>` : ""}
-      ${open ? `<p class="muted" style="margin:0; font-size:var(--fs-xs);">Aktualisiert sich alle 15 Sekunden.</p>` : ""}
-      <p style="margin:0; font-size:var(--fs-sm);">${run.steps.map((s, i) => `${i + 1}. ${escapeHtml(s.label || s.type)}`).join(" → ")}</p>
+      ${roText ? `<p class="m-0">${escapeHtml(roText)}</p>` : ""}
+      ${run.not_before && open && new Date(run.not_before) > new Date() ? `<p class="m-0">${rmmStatusBadge("warn", "Vorlauf")} Ausgeliefert wird ab ${escapeHtml(fmtTime(run.not_before))} — bis dahin lässt sich der Lauf ohne Folgen abbrechen.</p>` : ""}
+      ${open ? `<p class="m-0 text-xs muted">Aktualisiert sich alle 15 Sekunden.</p>` : ""}
+      <p class="m-0 text-sm">${run.steps.map((s, i) => `${i + 1}. ${escapeHtml(s.label || s.type)}`).join(" → ")}</p>
     </section>
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="mt-4 card">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Geräte dieses Laufs</caption>
         <thead><tr><th scope="col">Gerät</th><th scope="col">Stand</th><th scope="col">Schritt</th><th scope="col">Ausgabe</th></tr></thead>
         <tbody>${run.targets.map((t) => `<tr>
           <th scope="row" data-label="Gerät">${t.general_device_id ? `<a href="#/kunden/${t.customer_id}/geraete/${t.general_device_id}">${escapeHtml(t.hostname)}</a>` : escapeHtml(t.hostname)}</th>
-          <td data-label="Stand">${runBadge(t.status)}${t.detail ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(t.detail)}</div>` : ""}</td>
+          <td data-label="Stand">${runBadge(t.status)}${t.detail ? `<div class="text-xs muted">${escapeHtml(t.detail)}</div>` : ""}</td>
           <td data-label="Schritt">${t.step_index + 1} / ${run.steps.length}</td>
           <td data-label="Ausgabe">${t.output ? `<details class="fold"><summary>${escapeHtml(t.output.split(/\r?\n/)[0].slice(0, 100))}</summary>${outputBlockHtml(t.output)}</details>` : '<span class="muted">–</span>'}</td>
         </tr>`).join("")}</tbody>
@@ -896,15 +896,15 @@ async function openMassAction(catalog, preset = null) {
       <div id="ma-params"></div>
       <div id="ma-power" class="stack" hidden>
         <label class="check"><input type="checkbox" id="ma-servers"> Server und Domänencontroller einschließen</label>
-        <p class="field-hint" style="margin:0;">Ohne Haken werden Server, Domänencontroller, Terminalserver und Hyper-V-Hosts ausgelassen. Mit Haken nur mit dem Recht „Massen-Neustarts ohne Obergrenze“.</p>
+        <p class="m-0 field-hint">Ohne Haken werden Server, Domänencontroller, Terminalserver und Hyper-V-Hosts ausgelassen. Mit Haken nur mit dem Recht „Massen-Neustarts ohne Obergrenze“.</p>
         <div class="field"><label for="ma-delay">Vorlauf (Minuten)</label><input id="ma-delay" type="number" min="0" max="60" value="5" style="max-width:8rem;">
           <span class="field-hint">So lange wird nichts ausgeliefert — in der Laufansicht lässt sich der Lauf bis dahin abbrechen.</span></div>
       </div>
-      ${preset ? `<p style="margin:0;"><strong>Ziel:</strong> ${escapeHtml(preset.label)}</p>` : `<div class="field"><label for="ma-target">Ziel</label><select id="ma-target">
+      ${preset ? `<p class="m-0"><strong>Ziel:</strong> ${escapeHtml(preset.label)}</p>` : `<div class="field"><label for="ma-target">Ziel</label><select id="ma-target">
         ${groups.map((g) => `<option value="g${g.id}">Gruppe: ${escapeHtml(g.name)}</option>`).join("")}
         ${customers.map((c) => `<option value="c${c.id}">Kunde: ${escapeHtml(c.name)}</option>`).join("")}</select></div>`}
       ${rolloutFieldsHtml("ma")}
-      <p class="muted" id="ma-count" role="status" style="margin:0;"></p>
+      <p class="m-0 muted" id="ma-count" role="status"></p>
       <p class="field-error" id="ma-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-primary">Ausführen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
     </form>`, "mass-form", async (form) => {

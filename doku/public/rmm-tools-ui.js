@@ -48,8 +48,8 @@ function rmmStatusBadge(kind, text) {
 
 function rmmErrorHtml(message, retry = true) {
   return `<div class="callout callout-danger" role="alert">
-    <p style="margin:0;">${escapeHtml(message)}</p>
-    ${retry ? `<p style="margin:var(--space-2) 0 0;"><button type="button" class="btn btn-ghost btn-sm" data-tool-retry>Erneut versuchen</button></p>` : ""}
+    <p class="m-0">${escapeHtml(message)}</p>
+    ${retry ? `<p class="mt-2 mb-0 mx-0"><button type="button" class="btn btn-ghost btn-sm" data-tool-retry>Erneut versuchen</button></p>` : ""}
   </div>`;
 }
 
@@ -102,7 +102,7 @@ function mountDeviceTools(el, data) {
                        aria-selected="${t.key === rmmToolKey}" aria-controls="rmm-tool-panel">${escapeHtml(t.label)}</button>`)
         .join("")}`).join("")}
     </div>
-    <div id="rmm-tool-panel" role="tabpanel" aria-labelledby="rmmtool-${rmmToolKey}" style="margin-top:var(--space-4);"></div>`;
+    <div id="rmm-tool-panel" role="tabpanel" aria-labelledby="rmmtool-${rmmToolKey}" class="mt-4"></div>`;
 
   const tablist = el.querySelector('[role="tablist"]');
   window.wireTablist(tablist, (tab) => {
@@ -173,7 +173,7 @@ function renderServicesTool(panel, agent) {
           ${chip("problem", "Automatisch, läuft nicht", problems)}
         </div>
         <span class="spacer"></span>
-        <span class="muted" style="font-size:var(--fs-sm);">${list.length} von ${state.items.length} · Stand ${escapeHtml(state.at.toLocaleTimeString("de-DE"))}</span>
+        <span class="text-sm muted">${list.length} von ${state.items.length} · Stand ${escapeHtml(state.at.toLocaleTimeString("de-DE"))}</span>
         <button type="button" class="btn btn-ghost btn-sm" data-reload>${RMM_ICON_REFRESH} Aktualisieren</button>
       </div>
       <div class="table-scroll">
@@ -196,11 +196,11 @@ function renderServicesTool(panel, agent) {
             }
             return `<tr>
               <th scope="row" data-label="Dienst"><span>${escapeHtml(s.displayName || s.name)}</span>
-                <div class="muted mono" style="font-size:var(--fs-xs);">${escapeHtml(s.name)}${s.pid ? ` · PID ${s.pid}` : ""}</div></th>
+                <div class="text-xs muted mono">${escapeHtml(s.name)}${s.pid ? ` · PID ${s.pid}` : ""}</div></th>
               <td data-label="Status"><div class="cluster">${rmmStatusBadge(kind, text)}${autoStopped ? rmmStatusBadge("warn", "sollte laufen") : ""}</div></td>
               <td data-label="Starttyp">${escapeHtml(SERVICE_STARTUP[s.startup] || s.startup || "–")}</td>
-              <td data-label="Konto" class="mono" style="font-size:var(--fs-xs);">${escapeHtml(s.account || "–")}</td>
-              ${mayControl ? `<td data-label="Aktionen"><div class="cluster">${s.protected ? '<span class="muted" style="font-size:var(--fs-xs);">geschützt</span>' : actions.join("")}</div></td>` : ""}
+              <td data-label="Konto" class="text-xs mono">${escapeHtml(s.account || "–")}</td>
+              ${mayControl ? `<td data-label="Aktionen"><div class="cluster">${s.protected ? '<span class="text-xs muted">geschützt</span>' : actions.join("")}</div></td>` : ""}
             </tr>`;
           }).join("")}
         </tbody>
@@ -347,7 +347,7 @@ function renderProcessesTool(panel, agent) {
           <option value="name" ${state.sort === "name" ? "selected" : ""}>nach Name</option>
         </select>
         <span class="spacer"></span>
-        <span class="muted" style="font-size:var(--fs-sm);">${list.length} Prozesse · ${Math.round(totalMem / 1024 * 10) / 10} GB · ${state.cores} Kerne · Stand ${escapeHtml(state.at.toLocaleTimeString("de-DE"))}</span>
+        <span class="text-sm muted">${list.length} Prozesse · ${Math.round(totalMem / 1024 * 10) / 10} GB · ${state.cores} Kerne · Stand ${escapeHtml(state.at.toLocaleTimeString("de-DE"))}</span>
         <button type="button" class="btn btn-ghost btn-sm" data-reload>${RMM_ICON_REFRESH} Aktualisieren</button>
       </div>
       <div class="table-scroll">
@@ -358,15 +358,15 @@ function renderProcessesTool(panel, agent) {
         <tbody>
           ${list.slice(0, 400).map((p) => `<tr>
             <th scope="row" data-label="Prozess">${escapeHtml(p.name)}
-              ${p.path || p.commandLine ? `<details class="fold proc-details"><summary class="muted" style="font-size:var(--fs-xs);">Pfad und Befehlszeile</summary>
-                <div class="mono" style="font-size:var(--fs-xs); word-break:break-all;">${escapeHtml(p.path || "–")}</div>
-                ${p.commandLine ? `<div class="mono muted" style="font-size:var(--fs-xs); word-break:break-all;">${escapeHtml(p.commandLine)}</div>` : ""}
+              ${p.path || p.commandLine ? `<details class="fold proc-details"><summary class="text-xs muted">Pfad und Befehlszeile</summary>
+                <div class="text-xs break-all mono">${escapeHtml(p.path || "–")}</div>
+                ${p.commandLine ? `<div class="text-xs break-all mono muted">${escapeHtml(p.commandLine)}</div>` : ""}
               </details>` : ""}</th>
             <td data-label="PID" class="num">${p.pid}</td>
-            <td data-label="Benutzer" style="font-size:var(--fs-xs);">${escapeHtml(p.user || "–")}</td>
+            <td data-label="Benutzer" class="text-xs">${escapeHtml(p.user || "–")}</td>
             <td data-label="CPU %" class="num">${p.cpu == null ? "–" : p.cpu.toLocaleString("de-DE")}</td>
             <td data-label="RAM MB" class="num">${p.memMb == null ? "–" : Math.round(p.memMb).toLocaleString("de-DE")}</td>
-            ${mayKill ? `<td data-label="Aktionen">${p.critical ? '<span class="muted" style="font-size:var(--fs-xs);">System</span>'
+            ${mayKill ? `<td data-label="Aktionen">${p.critical ? '<span class="text-xs muted">System</span>'
               : `<button type="button" class="btn btn-ghost btn-sm" data-kill="${p.pid}" data-name="${escapeHtml(p.name)}">Beenden …</button>`}</td>` : ""}
           </tr>`).join("")}
         </tbody>
@@ -426,7 +426,7 @@ function renderEventsTool(panel, agent) {
   let logs = null;
 
   panel.innerHTML = `
-    <form id="ev-form" class="stack" style="gap:var(--space-3);">
+    <form id="ev-form" class="gap-3 stack">
       <div class="field-row">
         <div class="field"><label for="ev-log">Protokoll</label>
           <select id="ev-log"><option value="System">System</option><option value="Application">Application</option><option value="Security">Security</option></select></div>
@@ -445,9 +445,9 @@ function renderEventsTool(panel, agent) {
         <div class="field"><label for="ev-text">Text enthält</label><input id="ev-text" maxlength="200"></div>
       </div>
       <div class="cluster"><button type="submit" class="btn btn-primary">Abfragen</button>
-        <span class="muted" id="ev-logs-state" style="font-size:var(--fs-sm);"></span></div>
+        <span class="text-sm muted" id="ev-logs-state"></span></div>
     </form>
-    <div id="ev-result" style="margin-top:var(--space-4);"></div>`;
+    <div id="ev-result" class="mt-4"></div>`;
 
   const result = panel.querySelector("#ev-result");
   const logSelect = panel.querySelector("#ev-log");
@@ -484,7 +484,7 @@ function renderEventsTool(panel, agent) {
       const events = c.result.events || [];
       if (events.length === 0) { result.innerHTML = `<div class="empty-state"><h2>Keine Ereignisse</h2><p>Im gewählten Zeitraum passt nichts zu diesem Filter.</p></div>`; return; }
       result.innerHTML = `
-        <p class="muted" style="font-size:var(--fs-sm);">${escapeHtml(c.output || "")}${c.result.truncated ? " — gekürzt auf die neuesten 200" : ""}</p>
+        <p class="text-sm muted">${escapeHtml(c.output || "")}${c.result.truncated ? " — gekürzt auf die neuesten 200" : ""}</p>
         <div class="table-scroll">
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">Ereignisse aus ${escapeHtml(q.log)}</caption>
@@ -497,7 +497,7 @@ function renderEventsTool(panel, agent) {
               <td data-label="Zeit" style="white-space:nowrap;">${escapeHtml(ev.time ? new Date(ev.time).toLocaleString("de-DE") : "–")}</td>
               <td data-label="Stufe">${rmmStatusBadge(kind, label)}</td>
               <td data-label="ID" class="num">${ev.id}</td>
-              <td data-label="Quelle" style="font-size:var(--fs-xs);">${escapeHtml(ev.source)}</td>
+              <td data-label="Quelle" class="text-xs">${escapeHtml(ev.source)}</td>
               <td data-label="Meldung">${msg.length > firstLine.length
                 ? `<details class="fold"><summary>${escapeHtml(firstLine)}</summary><pre class="ev-message">${escapeHtml(msg)}</pre></details>`
                 : escapeHtml(msg || "–")}</td>
@@ -545,17 +545,17 @@ async function mountDevicePolicy(el, data) {
     <section class="card stack">
       <div class="toolbar">
         <div><strong>Geräterolle:</strong> ${escapeHtml(eff.roles[eff.role] || eff.role)}
-          <span class="muted" style="font-size:var(--fs-sm);">${eff.explicitRole ? "(ausdrücklich gesetzt)" : "(automatisch erkannt)"}</span></div>
+          <span class="text-sm muted">${eff.explicitRole ? "(ausdrücklich gesetzt)" : "(automatisch erkannt)"}</span></div>
         <span class="spacer"></span>
         ${mayEdit && eff.agentId ? `<button type="button" class="btn btn-ghost btn-sm" data-role>Rolle ändern …</button>` : ""}
         ${mayEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-device>Für dieses Gerät ändern …</button>` : ""}
         <a class="btn btn-ghost btn-sm" href="#/rmm/richtlinien">Alle Richtlinien</a>
       </div>
-      <p class="muted" style="margin:0; font-size:var(--fs-sm);">Jede Einstellung kommt von genau einer Ebene: Global → Rolle → Kunde → Standort → Gerät. Die spezifischste gewinnt.</p>
+      <p class="m-0 text-sm muted">Jede Einstellung kommt von genau einer Ebene: Global → Rolle → Kunde → Standort → Gerät. Die spezifischste gewinnt.</p>
     </section>
     ${groups.map((g) => `
-      <section class="card" style="margin-top:var(--space-4);">
-        <h2 style="margin-top:0;">${escapeHtml(g.name)}</h2>
+      <section class="mt-4 card">
+        <h2 class="mt-0">${escapeHtml(g.name)}</h2>
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">${escapeHtml(g.name)}</caption>
           <thead><tr><th scope="col">Einstellung</th><th scope="col">Wert</th><th scope="col">Herkunft</th></tr></thead>
@@ -564,7 +564,7 @@ async function mountDevicePolicy(el, data) {
             const src = eff.sources[k];
             const inherited = src.scope === "default" ? "Standard" : src.label;
             return `<tr>
-              <th scope="row" data-label="Einstellung">${escapeHtml(def.label)}${def.help ? `<div class="muted" style="font-size:var(--fs-xs); font-weight:normal;">${escapeHtml(def.help)}</div>` : ""}</th>
+              <th scope="row" data-label="Einstellung">${escapeHtml(def.label)}${def.help ? `<div class="text-xs fw-normal muted">${escapeHtml(def.help)}</div>` : ""}</th>
               <td data-label="Wert"><strong>${escapeHtml(policyValueText(def, eff.values[k]))}</strong></td>
               <td data-label="Herkunft"><div class="cluster">${escapeHtml(inherited)}${src.overrides ? ` ${rmmStatusBadge("info", "überschreibt")}` : ""}</div></td>
             </tr>`;
@@ -655,8 +655,8 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inheritedValues,
   const saved = await rmmDialog(`
     <h2>${escapeHtml(title)}</h2>
     <form id="pol-form" class="stack">
-      <p class="muted" style="margin:0;">Nur was hier einen eigenen Wert bekommt, überschreibt die höheren Ebenen.</p>
-      ${groups.map((g) => `<fieldset class="stack" style="border:0; padding:0; margin:0;"><legend><strong>${escapeHtml(g.name)}</strong></legend>
+      <p class="m-0 muted">Nur was hier einen eigenen Wert bekommt, überschreibt die höheren Ebenen.</p>
+      ${groups.map((g) => `<fieldset class="fieldset-plain stack"><legend><strong>${escapeHtml(g.name)}</strong></legend>
         ${g.keys.map(control).join("")}</fieldset>`).join("")}
       <p class="field-error" id="pol-error" role="alert" hidden></p>
       <div class="cluster">
@@ -714,17 +714,17 @@ async function renderRmmPolicies() {
       ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Neue Ebene …</button></div>` : ""}
     </div>
     <section class="card stack">
-      <p style="margin:0;">Jedes Gerät bekommt seine Einstellungen aus bis zu fünf Ebenen: <strong>Global → Geräterolle → Kunde → Standort → Gerät</strong>.
+      <p class="m-0">Jedes Gerät bekommt seine Einstellungen aus bis zu fünf Ebenen: <strong>Global → Geräterolle → Kunde → Standort → Gerät</strong>.
         Jede Ebene enthält nur, was sie überschreibt; die spezifischste gewinnt. Skripte, Terminal, Datei- und Registry-Zugriff sind standardmäßig aus.</p>
     </section>
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="mt-4 card">
       <table class="data-table is-cards">
         <caption class="sr-only">Richtlinien-Ebenen</caption>
         <thead><tr><th scope="col">Ebene</th><th scope="col">Überschreibt</th><th scope="col">Geändert</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
         <tbody>${data.items.map((p) => `<tr>
           <th scope="row" data-label="Ebene">${escapeHtml(label(p))}</th>
-          <td data-label="Überschreibt" style="font-size:var(--fs-sm);">${summary(p)}</td>
-          <td data-label="Geändert" style="font-size:var(--fs-xs);" class="muted">${escapeHtml(p.updated_by || "–")}<br>${escapeHtml(new Date(p.updated_at).toLocaleString("de-DE"))}</td>
+          <td data-label="Überschreibt" class="text-sm">${summary(p)}</td>
+          <td data-label="Geändert" class="text-xs muted">${escapeHtml(p.updated_by || "–")}<br>${escapeHtml(new Date(p.updated_at).toLocaleString("de-DE"))}</td>
           ${mayEdit ? `<td data-label="Aktionen"><button type="button" class="btn btn-ghost btn-sm" data-edit="${p.id}">Bearbeiten …</button></td>` : ""}
         </tr>`).join("")}</tbody>
       </table>

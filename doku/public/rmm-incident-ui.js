@@ -21,7 +21,7 @@ const INC_STATUS_BADGE = {
 const INC_SOURCE_LABEL = { incident: "Vorfall", alert: "Alarm", command: "Befehl", patch: "Update" };
 
 // Ehrlich (Review M4): nach dem Isolieren gibt es keine automatische Rücknahme (erst mit Agent 2.7).
-const INC_ROLLBACK_HTML = `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> <strong>Rücknahme nur per Totmannschalter oder vor Ort.</strong>
+const INC_ROLLBACK_HTML = `<div class="callout callout-warn"><p class="m-0"><span aria-hidden="true">!</span> <strong>Rücknahme nur per Totmannschalter oder vor Ort.</strong>
   Fällt der Server später aus oder ändert sich seine Adresse, hebt das Gerät die Isolierung erst nach der eingestellten Zeit ohne Server-Kontakt selbst auf (Vorgabe 24 Stunden) —
   schneller geht es mit dem <a href="/api/rmm/incidents/rollback-script" download>Rücknahme-Skript</a>, am Gerät als Administrator ausgeführt.</p></div>`;
 
@@ -43,8 +43,8 @@ async function mountDeviceIncident(container, customerId, deviceId, deviceName) 
   if (inc) {
     container.innerHTML = `
       <div class="callout callout-danger" role="status">
-        <p style="margin:0;"><span aria-hidden="true">✕</span> <strong>Vorfall offen seit ${escapeHtml(wlDateTime(inc.opened_at))}</strong> — ${escapeHtml(inc.kindLabel)}, gemeldet von ${escapeHtml(inc.opened_by)}.</p>
-        <p style="margin:var(--space-2) 0 0;" class="cluster">${incIsolationText(inc)}
+        <p class="m-0"><span aria-hidden="true">✕</span> <strong>Vorfall offen seit ${escapeHtml(wlDateTime(inc.opened_at))}</strong> — ${escapeHtml(inc.kindLabel)}, gemeldet von ${escapeHtml(inc.opened_by)}.</p>
+        <p class="mt-2 mb-0 mx-0 cluster">${incIsolationText(inc)}
           ${inc.automation_paused ? rmmStatusBadge("warn", "Automatik angehalten") : ""}
           ${inc.ticket_url ? `<a href="${escapeHtml(inc.ticket_url)}" target="_blank" rel="noopener">Ticket ${escapeHtml(inc.ticket_label)}</a>` : ""}
           <a class="btn btn-secondary btn-sm" href="#/rmm/vorfaelle/${inc.id}">Vorfall öffnen</a></p>
@@ -64,9 +64,9 @@ async function openIncidentDialog(deviceId, deviceName, p) {
   const answer = await rmmDialog(`
     <h2>Vorfall: ${escapeHtml(deviceName)}</h2>
     <form id="inc-form" class="stack">
-      <p style="margin:0;">Für einen Verdacht wie Ransomware: das Gerät vom Netz trennen, Beweise sichern, ein kritisches Ticket mit Link zum Notfallhandbuch anlegen und die Automatik für das Gerät anhalten. Jeder Schritt steht danach in der Zeitleiste des Vorfalls.</p>
-      ${p.reason ? `<div class="callout callout-warn"><p style="margin:0;"><span aria-hidden="true">!</span> ${escapeHtml(p.reason)}</p></div>` : ""}
-      ${p.haltNote ? `<p class="muted" style="margin:0;"><span aria-hidden="true">!</span> ${escapeHtml(p.haltNote)}</p>` : ""}
+      <p class="m-0">Für einen Verdacht wie Ransomware: das Gerät vom Netz trennen, Beweise sichern, ein kritisches Ticket mit Link zum Notfallhandbuch anlegen und die Automatik für das Gerät anhalten. Jeder Schritt steht danach in der Zeitleiste des Vorfalls.</p>
+      ${p.reason ? `<div class="callout callout-warn"><p class="m-0"><span aria-hidden="true">!</span> ${escapeHtml(p.reason)}</p></div>` : ""}
+      ${p.haltNote ? `<p class="m-0 muted"><span aria-hidden="true">!</span> ${escapeHtml(p.haltNote)}</p>` : ""}
       ${INC_ROLLBACK_HTML}
       <div class="field-row">
         <div class="field"><label for="inc-kind">Art</label><select id="inc-kind">${Object.entries(p.kinds).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select></div>
@@ -84,7 +84,7 @@ async function openIncidentDialog(deviceId, deviceName, p) {
         <div class="field"><label for="inc-deadman">Isolierung selbst aufheben nach … Stunden ohne Server-Kontakt</label><input id="inc-deadman" type="number" min="0" max="168" step="1" value="24" inputmode="numeric">
           <span class="hint">Eine geplante Aufgabe auf dem Gerät prüft alle 15 Minuten, ob der RMM-Server erreichbar ist. Ist er so lange nicht erreichbar (Serverausfall, neue Adresse), hebt sie die Isolierung auf — das Gerät bleibt nie dauerhaft ausgesperrt. 0 schaltet den Schalter ab.</span></div>
       </details>
-      ${p.handbook ? `<p class="muted" style="margin:0;">Notfallhandbuch des Kunden: <a href="${escapeHtml(p.handbook)}" target="_blank" rel="noopener">öffnen</a></p>` : ""}
+      ${p.handbook ? `<p class="m-0 muted">Notfallhandbuch des Kunden: <a href="${escapeHtml(p.handbook)}" target="_blank" rel="noopener">öffnen</a></p>` : ""}
       <div class="field"><label for="inc-confirm">Zur Bestätigung den Gerätenamen eintippen: <strong>${escapeHtml(deviceName)}</strong></label><input id="inc-confirm" autocomplete="off" required></div>
       <p class="field-error" id="inc-error" role="alert" hidden></p>
       <div class="cluster"><button type="submit" class="btn btn-danger">Vorfall starten</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
@@ -191,7 +191,7 @@ async function renderRmmIncident(id) {
       </div>
     </div>
     ${isolated && may ? INC_ROLLBACK_HTML : ""}
-    ${inc.isolation === "isolated" && open ? `<p class="hint" style="margin:var(--space-2) 0 0;"><span aria-hidden="true">!</span> „isoliert“ ist der zuletzt gemeldete Stand. Hat der Totmannschalter die Isolierung inzwischen selbst aufgehoben, erfährt doku das erst mit „Stand vor Ort prüfen“ (liest den Zustand am Gerät, ändert nichts).</p>` : ""}
+    ${inc.isolation === "isolated" && open ? `<p class="mt-2 mb-0 mx-0 hint"><span aria-hidden="true">!</span> „isoliert“ ist der zuletzt gemeldete Stand. Hat der Totmannschalter die Isolierung inzwischen selbst aufgehoben, erfährt doku das erst mit „Stand vor Ort prüfen“ (liest den Zustand am Gerät, ändert nichts).</p>` : ""}
     <div class="device-file-grid">
       <section class="card" data-fold="vorfall-ueberblick">
         <h2>Überblick</h2>
@@ -214,21 +214,21 @@ async function renderRmmIncident(id) {
             <button type="button" class="btn btn-secondary btn-sm" data-inc="note">Notiz …</button>
           </div>
           <label class="switch-line"><input type="checkbox" role="switch" id="inc-auto"${inc.automation_paused ? " checked" : ""}> Automatik für das Gerät angehalten</label>
-          <p class="muted" style="margin:0; font-size:var(--fs-sm);">Angehalten heißt: Jobs, Patch-Installationen, Prüfskripte, automatische Behebung und Neustart-Fristen reihen für dieses Gerät nichts ein. Werkzeuge von Hand gehen weiter.</p>
+          <p class="m-0 text-sm muted">Angehalten heißt: Jobs, Patch-Installationen, Prüfskripte, automatische Behebung und Neustart-Fristen reihen für dieses Gerät nichts ein. Werkzeuge von Hand gehen weiter.</p>
           <div class="cluster"><button type="button" class="btn btn-primary btn-sm" data-inc="close">Vorfall abschließen …</button></div>
         </div>
       </section>` : ""}
     </div>
-    <section class="card" data-fold="vorfall-meldepflichten" style="margin-top:var(--space-4);">
+    <section class="mt-4 card" data-fold="vorfall-meldepflichten">
       <h2>Meldepflichten und Fristen</h2>
-      <div id="inc-duties-body"><p class="muted" style="margin:0;" role="status">Lädt Fristen aus dem Notfallhandbuch …</p></div>
+      <div id="inc-duties-body"><p class="m-0 muted" role="status">Lädt Fristen aus dem Notfallhandbuch …</p></div>
     </section>
-    <section class="card" data-fold="vorfall-zeitleiste" style="margin-top:var(--space-4);">
+    <section class="mt-4 card" data-fold="vorfall-zeitleiste">
       <h2>Zeitleiste</h2>
-      <p class="muted" style="margin:0 0 var(--space-3);">Schritte des Vorfalls, dazu Alarme, Befehle und Updates des Geräts ab 24 Stunden vor dem Öffnen. Neueste zuerst.</p>
+      <p class="mt-0 mb-3 mx-0 muted">Schritte des Vorfalls, dazu Alarme, Befehle und Updates des Geräts ab 24 Stunden vor dem Öffnen. Neueste zuerst.</p>
       ${data.timeline.length ? `<ol class="plain-list">${data.timeline.map((t) => `<li>
-        <div class="cluster" style="align-items:baseline;">
-          <span class="muted" style="font-variant-numeric:tabular-nums;">${escapeHtml(wlDateTime(t.at))}</span>
+        <div class="items-baseline cluster">
+          <span class="num muted">${escapeHtml(wlDateTime(t.at))}</span>
           <span class="badge">${escapeHtml(INC_SOURCE_LABEL[t.source] || t.source)}</span>
           ${t.severity ? severityBadgeHtml(t.severity) : ""}
           <strong>${escapeHtml(t.title)}</strong>
@@ -236,8 +236,8 @@ async function renderRmmIncident(id) {
           ${t.hasData && data.mayEvidence ? `<button type="button" class="btn btn-ghost btn-sm" data-evidence="${escapeHtml(t.id.slice(1))}">Beweis ansehen</button>` : ""}
         </div>
         ${t.detail ? `<div style="font-size:var(--fs-sm); white-space:pre-line;">${escapeHtml(t.detail)}</div>` : ""}
-        ${t.actor ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(t.actor)}</div>` : ""}
-      </li>`).join("")}</ol>` : `<p class="muted" style="margin:0;">Noch nichts.</p>`}
+        ${t.actor ? `<div class="text-xs muted">${escapeHtml(t.actor)}</div>` : ""}
+      </li>`).join("")}</ol>` : `<p class="m-0 muted">Noch nichts.</p>`}
     </section>`;
   if (window.stackFold) window.stackFold.wire(view, { storageKey: "doku.folds" });
   const reload = () => { if (location.hash.startsWith(`#/rmm/vorfaelle/${id}`)) renderRmmIncident(id); };
@@ -288,7 +288,7 @@ async function renderRmmIncident(id) {
         <form id="inc-close" class="stack">
           <div class="field"><label for="inc-close-note">Ergebnis</label><textarea id="inc-close-note" rows="3" maxlength="4000" required placeholder="z. B. Fehlalarm; oder: Gerät neu aufgesetzt, Daten aus Sicherung vom …"></textarea></div>
           ${isolated ? `<label class="check"><input type="checkbox" id="inc-keep"> Gerät bleibt isoliert (z. B. wird neu aufgesetzt)</label>` : ""}
-          <p class="muted" style="margin:0;">Die Automatik für das Gerät läuft danach wieder; der Vorfall-Alarm wird geschlossen.</p>
+          <p class="m-0 muted">Die Automatik für das Gerät läuft danach wieder; der Vorfall-Alarm wird geschlossen.</p>
           <div class="cluster"><button type="submit" class="btn btn-primary">Abschließen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
         </form>`, "inc-close", (form) => ({ note: form.querySelector("#inc-close-note").value.trim(), keepIsolated: !!form.querySelector("#inc-keep")?.checked }));
       if (answer) await closeIncident(answer);
@@ -325,7 +325,7 @@ function dutyStateHtml(r) {
   let extra = "";
   if (r.state === "offen" || r.state === "ueberfaellig") extra = `${r.remainingText.replace(/^überfällig /, "")} (Frist ${wlDateTime(r.dueAt)})`;
   else if (r.state === "gemeldet" && r.last) extra = `${wlDateTime(r.last.reportedAt)}${r.last.reference ? `, Az. ${r.last.reference}` : ""}`;
-  return `${rmmStatusBadge(kind, word)}${extra ? ` <span style="font-size:var(--fs-sm);">${escapeHtml(extra)}</span>` : ""}${r.check ? `<div class="muted" style="font-size:var(--fs-xs);"><span aria-hidden="true">?</span> ${escapeHtml(r.checkReason)}</div>` : ""}`;
+  return `${rmmStatusBadge(kind, word)}${extra ? ` <span class="text-sm">${escapeHtml(extra)}</span>` : ""}${r.check ? `<div class="text-xs muted"><span aria-hidden="true">?</span> ${escapeHtml(r.checkReason)}</div>` : ""}`;
 }
 
 async function mountIncidentDuties(container, incidentId) {
@@ -345,7 +345,7 @@ async function mountIncidentDuties(container, incidentId) {
 
 function renderIncidentDuties(container, incidentId, data) {
   if (!data.available) {
-    container.innerHTML = `<p class="muted" style="margin:0;"><span aria-hidden="true">–</span> Keine Fristen-Uhr: ${escapeHtml(data.reason || "Notfallhandbuch nicht verfügbar.")}</p>`;
+    container.innerHTML = `<p class="m-0 muted"><span aria-hidden="true">–</span> Keine Fristen-Uhr: ${escapeHtml(data.reason || "Notfallhandbuch nicht verfügbar.")}</p>`;
     return;
   }
   const inc = data.incident;
@@ -355,7 +355,7 @@ function renderIncidentDuties(container, incidentId, data) {
   const options = (map, sel) => Object.entries(map).map(([k, v]) => `<option value="${escapeHtml(k)}" ${k === sel ? "selected" : ""}>${escapeHtml(v)}</option>`).join("");
   const rows = data.clock.rows;
   container.innerHTML = `
-    <p class="muted" style="margin:0 0 var(--space-3); font-size:var(--fs-sm);"><span aria-hidden="true">i</span> ${escapeHtml(data.disclaimer || "")}</p>
+    <p class="mt-0 mb-3 mx-0 text-sm muted"><span aria-hidden="true">i</span> ${escapeHtml(data.disclaimer || "")}</p>
     <dl class="def-list">
       <dt>Kenntnisnahme</dt>
       <dd>${escapeHtml(wlDateTime(inc.awareAt))}${inc.awareSetBy ? ` <span class="muted">(${escapeHtml(inc.awareSetBy)})</span>` : ""}
@@ -366,22 +366,22 @@ function renderIncidentDuties(container, incidentId, data) {
         ${p.insurer ? `<br>Cyberversicherung: ${escapeHtml(p.insurer)}${p.insurancePolicy ? `, Police ${escapeHtml(p.insurancePolicy)}` : ""}${p.insuranceHotline ? `, Hotline <a href="tel:${escapeHtml(p.insuranceHotline.replace(/[^\d+]/g, ""))}">${escapeHtml(p.insuranceHotline)}</a>` : ""}` : ""}
         ${data.handbookUrl ? `<br><a href="${escapeHtml(data.handbookUrl)}" target="_blank" rel="noopener">Einstufung und Meldepflichten im Notfallhandbuch</a>` : ""}</dd>
     </dl>
-    <div class="cluster" style="margin:var(--space-3) 0; align-items:flex-end;">
-      <div class="field" style="margin:0;"><label for="duty-pd">Personenbezogene Daten betroffen?</label>
+    <div class="mt-3 mb-3 mx-0 items-end cluster">
+      <div class="m-0 field"><label for="duty-pd">Personenbezogene Daten betroffen?</label>
         <select id="duty-pd" ${may ? "" : "disabled"}>${options(labels.personalData, inc.personalData)}</select></div>
-      <div class="field" style="margin:0;"><label for="duty-sig">Erheblicher Sicherheitsvorfall (NIS2)?</label>
+      <div class="m-0 field"><label for="duty-sig">Erheblicher Sicherheitsvorfall (NIS2)?</label>
         <select id="duty-sig" ${may ? "" : "disabled"}>${options(labels.significant, inc.significant)}</select></div>
     </div>
     ${rows.length ? `<div class="table-wrap"><table class="data-table">
       <caption class="sr-only">Meldepflichten mit Fristen</caption>
       <thead><tr><th scope="col">Meldung</th><th scope="col">An</th><th scope="col">Frist</th><th scope="col">Stand</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
       <tbody>${rows.map((r) => `<tr>
-        <td data-label="Meldung"><strong>${escapeHtml(r.label)}</strong><div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(r.legalBasis)}</div></td>
-        <td data-label="An">${escapeHtml(r.recipient)}${r.channel ? `<div class="muted" style="font-size:var(--fs-xs);">${escapeHtml(r.channel)}</div>` : ""}</td>
+        <td data-label="Meldung"><strong>${escapeHtml(r.label)}</strong><div class="text-xs muted">${escapeHtml(r.legalBasis)}</div></td>
+        <td data-label="An">${escapeHtml(r.recipient)}${r.channel ? `<div class="text-xs muted">${escapeHtml(r.channel)}</div>` : ""}</td>
         <td data-label="Frist">${escapeHtml(r.deadlineText)}</td>
         <td data-label="Stand">${dutyStateHtml(r)}</td>
         <td>${may && r.state !== "gemeldet" && r.state !== "entfaellt" ? `<button type="button" class="btn btn-secondary btn-sm" data-duty-log="${escapeHtml(r.key)}">Protokollieren …</button>` : ""}</td>
-      </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Für diesen Kunden sind keine Meldepflichten hinterlegt.</p>`}
+      </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 muted">Für diesen Kunden sind keine Meldepflichten hinterlegt.</p>`}
     <h3 style="margin:var(--space-4) 0 var(--space-2); font-size:var(--fs-md);">Meldeprotokoll</h3>
     ${data.log.length ? `<div class="table-wrap"><table class="data-table">
       <caption class="sr-only">Meldeprotokoll</caption>
@@ -392,7 +392,7 @@ function renderIncidentDuties(container, incidentId, data) {
         <td data-label="An / Begründung">${escapeHtml(l.outcome === "gemeldet" ? [l.recipient, l.channel].filter(Boolean).join(" · ") : l.note)}</td>
         <td data-label="Referenz">${escapeHtml(l.reference || "—")}</td>
         <td data-label="Wer">${escapeHtml(l.reportedBy || l.createdBy)}${l.createdBy && l.createdBy !== l.reportedBy ? ` <span class="muted">(erfasst: ${escapeHtml(l.createdBy)})</span>` : ""}</td>
-      </tr>`).join("")}</tbody></table></div>` : `<p class="muted" style="margin:0;">Noch keine Meldung protokolliert.</p>`}`;
+      </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 muted">Noch keine Meldung protokolliert.</p>`}`;
 
   const save = async (body) => {
     try {
@@ -414,7 +414,7 @@ function renderIncidentDuties(container, incidentId, data) {
       <form id="duty-aware" class="stack">
         <div class="field"><label for="duty-aware-at">Wann wurde der Vorfall bekannt?</label>
           <input type="datetime-local" id="duty-aware-at" required value="${escapeHtml(wlLocalInput(new Date(inc.awareAt)))}"></div>
-        <p class="muted" style="margin:0;">Alle Meldefristen (24 h, 72 h, Versicherung) rechnen ab diesem Zeitpunkt. Im Zweifel den früheren Zeitpunkt nehmen.</p>
+        <p class="m-0 muted">Alle Meldefristen (24 h, 72 h, Versicherung) rechnen ab diesem Zeitpunkt. Im Zweifel den früheren Zeitpunkt nehmen.</p>
         <div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
       </form>`, "duty-aware", (form) => {
       const v = form.querySelector("#duty-aware-at").value;
@@ -468,7 +468,7 @@ async function openIncidentEvidence(incidentId, eventId) {
   openDialog(`
     <h2>${escapeHtml(e.title)}</h2>
     <div class="stack">
-      <p class="muted" style="margin:0;">${escapeHtml(wlDateTime(e.finished_at || e.at))} · ${incBadge(INC_STATUS_BADGE, e.status)}${d.exitCode !== null && d.exitCode !== undefined ? ` · Exit ${escapeHtml(String(d.exitCode))}` : ""}</p>
+      <p class="m-0 muted">${escapeHtml(wlDateTime(e.finished_at || e.at))} · ${incBadge(INC_STATUS_BADGE, e.status)}${d.exitCode !== null && d.exitCode !== undefined ? ` · Exit ${escapeHtml(String(d.exitCode))}` : ""}</p>
       ${d.output ? `<pre class="mono" style="white-space:pre-wrap; max-width:100%; overflow-x:auto;">${escapeHtml(d.output)}</pre>` : ""}
       ${result ? `<details class="fold"${d.output ? "" : " open"}><summary>Daten (${Math.round(result.length / 1024)} KB)</summary><pre class="mono" style="white-space:pre-wrap; max-width:100%; overflow-x:auto;">${escapeHtml(result.slice(0, 400000))}</pre></details>` : ""}
       <div class="cluster"><button type="button" class="btn btn-ghost" id="inc-ev-close">Schließen</button></div>

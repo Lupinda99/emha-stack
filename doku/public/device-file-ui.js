@@ -213,8 +213,8 @@ async function renderGeneralDeviceFile(customerId, customer, key, detail) {
       </div>
     </div>
 
-    <div id="device-file-incident" class="stack" style="margin-bottom:var(--space-3);"></div>
-    <div id="device-file-maint" class="stack" style="margin-bottom:var(--space-3);"></div>
+    <div id="device-file-incident" class="mb-3 stack"></div>
+    <div id="device-file-maint" class="mb-3 stack"></div>
 
     <div class="device-file-grid">
       <section class="card" data-fold="stammdaten">
@@ -475,7 +475,7 @@ async function loadLinkForm(customerId, d) {
         ${rest.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("")}
       </optgroup>
     </select>
-    <div class="cluster" style="margin-top:var(--space-2)">
+    <div class="mt-2 cluster">
       <button type="button" class="btn btn-primary" id="dfl-link-btn" disabled>Verknüpfen</button>
     </div>
   `;
@@ -1007,7 +1007,7 @@ async function dflBulk(action) {
       const answer = await rmmDialog(`
         <h2>Richtlinie zuweisen: ${escapeHtml(label)}</h2>
         <form id="dfl-role-form" class="stack">
-          <p style="margin:0;">Die Geräterolle entscheidet, welche Rollen-Richtlinie gilt (Windows Update, Skripte, Neustart …). „Automatisch" leitet sie wieder aus dem Inventar ab.</p>
+          <p class="m-0">Die Geräterolle entscheidet, welche Rollen-Richtlinie gilt (Windows Update, Skripte, Neustart …). „Automatisch" leitet sie wieder aus dem Inventar ab.</p>
           <div class="field"><label for="dfl-role">Geräterolle</label><select id="dfl-role"><option value="">automatisch ableiten</option>${Object.entries(roles).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select></div>
           <div class="cluster"><button type="submit" class="btn btn-primary">Zuweisen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
         </form>`, "dfl-role-form", (form) => ({ role: form.querySelector("#dfl-role").value }));
