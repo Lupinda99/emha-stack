@@ -54,7 +54,14 @@
   // Kopf jeder Ansicht (docs/ui-playbook.md, Abschnitt 1): H1, höchstens zwei Knöpfe, genau EIN
   // Mehr-Menü, darunter höchstens fünf Reiter für Tägliches. Pixel, Bilder, Dateien, Websites und
   // die Einstellungen stehen im Mehr-Menü (vorher zehn Reiter in einer Leiste über jeder Seite).
-  const TABS = [["", "Übersicht"], ["links", "Links"], ["campaigns", "Kampagnen"], ["mailings", "Mailings"], ["live", "Live"]];
+  //
+  // "Kampagnen" (Gruppierung ueber alle Traeger) stand bis Design-Runde 2 selbst als Reiter in
+  // dieser Leiste -- direkt unter der H1, die auf jedem Hauptreiter den App-Namen "Kampagnen"
+  // zeigt (siehe pageHead unten). Aktiv auf genau diesem Reiter stand das Wort dadurch doppelt auf
+  // dem Bildschirm ("Kampagnen" / "Kampagnen"). Die App bleibt "Kampagnen" (Namensaenderung nur mit
+  // Nutzer), der Reiter zieht stattdessen ins Mehr-Menü -- "Links" bleibt der sichtbare Hauptreiter
+  // fuer die Linkliste, ohne die Dopplung.
+  const TABS = [["", "Übersicht"], ["links", "Links"], ["mailings", "Mailings"], ["live", "Live"]];
   const MORE_CARRIERS = [["pixels", "Pixel"], ["images", "Bilder"], ["files", "Dateien"], ["sites", "Websites"]];
   const MORE_ICON =
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>';
@@ -68,6 +75,8 @@
     const more =
       `<div class="more-menu"><button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="go-more">${MORE_ICON} Mehr</button>` +
       `<div class="menu more-menu-list" id="go-more" role="menu" aria-label="Weitere Bereiche" hidden>` +
+      `<a class="menu-item" role="menuitem" href="#/campaigns"${current("campaigns")}>Kampagnen</a>` +
+      `<div class="menu-sep" role="separator"></div>` +
       `<div class="menu-label">Weitere Träger</div>` +
       MORE_CARRIERS.map(([nav, label]) => `<a class="menu-item" role="menuitem" href="#/${nav}"${current(nav)}>${label}</a>`).join("") +
       `<div class="menu-sep" role="separator"></div><a class="menu-item" role="menuitem" href="#/settings"${current("settings")}>Einstellungen</a>` +

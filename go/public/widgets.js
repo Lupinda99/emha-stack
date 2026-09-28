@@ -43,13 +43,24 @@
       ["Mail-Client", stats.by_email_client], ["Netz-Typ", stats.by_ip_type],
     ];
     const colHtml = cols.map(([title, rows]) => `<div><h3>${title}</h3>${C.barList(rows)}</div>`).join("");
+    // Übersicht straffen (Design-Runde 2, Paket d2-klein): Verlauf/Heatmap und die acht
+    // Aufschlüsselungs-Spalten waren immer ausgeklappt -- auf der Kampagnen-Übersicht kamen so vier
+    // Bildschirmlängen zusammen, bevor "Top-Träger"/"Zuletzt" überhaupt sichtbar waren. Jetzt zwei
+    // Unterabschnitte in der Karte (Playbook Abschnitt 2), zu -- die Zahlen oben und Top-Träger/
+    // Zuletzt darunter bleiben sofort sichtbar, Details einen Klick entfernt.
     return `
       ${tiles}
-      <h3>Verlauf (${stats.range.bucket === "hour" ? "stündlich" : "täglich"})</h3>
-      <div class="chart-wrap">${C.svgLine(stats.series.map((s) => ({ count: s.count })))}</div>
-      <h3>Aktivität nach Wochentag &amp; Stunde</h3>
-      ${C.heatmap(stats.heatmap)}
-      <div class="stat-columns">${colHtml}</div>`;
+      <details class="fold">
+        <summary>Verlauf <span class="fold-count">${stats.range.bucket === "hour" ? "stündlich" : "täglich"} · Aktivität nach Wochentag &amp; Stunde</span></summary>
+        <div class="fold-body">
+          <div class="chart-wrap">${C.svgLine(stats.series.map((s) => ({ count: s.count })))}</div>
+          ${C.heatmap(stats.heatmap)}
+        </div>
+      </details>
+      <details class="fold">
+        <summary>Aufschlüsselung <span class="fold-count">Land, Stadt, Referrer, Browser, Betriebssystem, Gerät, Mail-Client, Netz-Typ</span></summary>
+        <div class="fold-body"><div class="stat-columns">${colHtml}</div></div>
+      </details>`;
   }
 
   const LABELS = { carrier_type: "Typ", event: "Ereignis", occurred_at: "Zeit", ip: "IP", ip_org: "Provider", ip_type: "Netz-Typ", ip_asn: "ASN", country: "Land", region: "Region", city: "Stadt", timezone: "Zeitzone", referrer_host: "Referrer", browser: "Browser", browser_version: "Browser-Version", os: "OS", os_version: "OS-Version", device_type: "Gerät", device_vendor: "Hersteller", device_model: "Modell", email_client: "Mail-Client", language: "Sprache", bot_reason: "Bot-Grund", page_url: "Seite", page_title: "Titel" };
