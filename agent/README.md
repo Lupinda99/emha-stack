@@ -46,6 +46,19 @@ msiexec /i EmhaCollector.msi /qn                     # nur installieren, Einrich
 msiexec /x EmhaCollector.msi /qn                     # deinstallieren
 ```
 
+**Pakete bis 2.7.0 lassen sich so nicht deinstallieren** (Exitcode 1603, Fehler 2731 im Protokoll):
+wixl hatte die Aufräumaktion vor `CostInitialize` einsortiert. Abhilfe: auf 2.7.1 aktualisieren
+(das Update läuft sauber durch) und danach normal deinstallieren — oder vor Ort als Administrator:
+
+```
+"C:\Program Files\EMHA\Collector\EmhaCollector.exe" --uninstall
+msiexec /x {ProductCode} /qn UPGRADINGPRODUCTCODE={ProductCode}
+```
+
+Der erste Aufruf räumt Dienst, Aufgaben, Daten und Registry ab und meldet beim Server ab; der
+zweite entfernt das Paket und überspringt dabei die defekte Aktion. Den Produktcode zeigt
+`Get-Package "EMHA Collector" | % { $_.TagId }` oder der Uninstall-Schlüssel in der Registry.
+
 Installiert nach `C:\Program Files\EMHA\Collector\` (per-machine), legt
 `HKLM\SOFTWARE\EMHA\Collector` an und startet danach einmalig die Einrichtung: registrieren und
 die beiden geplanten Aufgaben anlegen. Eine neue Version ersetzt die alte sauber, weil die

@@ -99,7 +99,7 @@ async function requestUninstall(db, { agent, confirm, user, logAudit }) {
   }
   if (!commandState.agentKnows(agent.agent_version, "UNINSTALL_AGENT")) {
     return ok(409, {
-      error: `Dieser Agent (Version ${agent.agent_version || "unbekannt"}) lässt sich erst ab 2.7.0 per Befehl deinstallieren — bis dahin über die Softwareverteilung (msiexec /x) oder vor Ort.`,
+      error: `Dieser Agent (Version ${agent.agent_version || "unbekannt"}) lässt sich erst ab 2.7.0 per Befehl deinstallieren. Besser zuerst auf 2.7.1 aktualisieren; sonst vor Ort als Administrator „EmhaCollector.exe --uninstall" und danach „msiexec /x {Produktcode} /qn UPGRADINGPRODUCTCODE={Produktcode}" — ein einfaches msiexec /x bricht bei Paketen bis 2.7.0 mit 1603 ab.`,
     });
   }
   const pending = (await db.query(
