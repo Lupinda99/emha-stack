@@ -9,6 +9,17 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Geändert
+- **remote (MeshCentral): Branding und moderne Oberfläche.** Eigenes Image (`remote/Dockerfile`,
+  rsvg-convert + Inter), `emha-init.sh` rendert Logo aus `shared/branding` zu Kopf-, PWA- und
+  Agent-Bild, Theme-Pack „emha" mit Akzentfarbe aus `brand.css`, Bootstrap-Oberfläche (siteStyle 3),
+  deutsche Rückfragetexte. Logo-Änderungen wirken nach `docker compose restart remote`.
+- **Fernsteuerung ohne Rückfrage, wenn niemand angemeldet ist** (`autoAcceptIfNoUser`); Server mit
+  der Vorgabe-Richtlinie kommen in die Gruppe ohne Rückfrage (ausdrücklich gesetzte Richtlinie gilt).
+- **Fernsteuerung wird automatisch eingerichtet**: beim ersten Heartbeat eines aktiven Agenten im
+  Dienstmodus ohne MeshAgent reiht doku REMOTE_INSTALL ein (höchstens alle 6 h, Richtlinie
+  „gesperrt"/Notaus/Vorfall halten auf; `REMOTE_AUTO_INSTALL=0` schaltet ab).
+
+### Geändert
 - **Agent 2.7.3 + doku: MSI per Doppelklick.** Der Knopf „Installationsdatei (MSI)" lieferte seit
   AP-1 nur Fehler 500 (Platzhalter entfernt). Jetzt kommt die unveränderte, signierbare MSI; der
   Token steht im Dateinamen, das Paket reicht `[OriginalDatabase]` an `--setup --msi-path` weiter.
