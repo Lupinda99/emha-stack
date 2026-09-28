@@ -60,6 +60,16 @@ test("ohne Recht 403, ungültige Namen 400, unbekanntes Team 404", async () => {
   assert.equal((await put(`/api/teams/9999/members`, { members: [] })).status, 404);
 });
 
+test("Fix-Runde 1: fehlendes members-Feld ist 400, nicht still „keine Mitglieder“", async () => {
+  const werkstatt = (await get("/api/teams")).data.teams.find((t) => t.name === "Werkstatt");
+  await put(`/api/teams/${werkstatt.id}/members`, { members: ["a.schmidt"] });
+  const r = await put(`/api/teams/${werkstatt.id}/members`, {});
+  assert.equal(r.status, 400);
+  // Die Mitgliedschaft von oben ist unangetastet — ein missglückter Aufruf löscht nichts still.
+  const after = (await get("/api/teams")).data.teams.find((t) => t.id === werkstatt.id);
+  assert.deepEqual(after.members, ["a.schmidt"]);
+});
+
 test("Mitgliedschaft in einer deaktivierten Gruppe zählt nicht für teamIds", async () => {
   const { id } = (await req("POST", "/api/teams", { name: "Auslaufmodell", sortOrder: 90, active: true })).data;
   await put(`/api/teams/${id}/members`, { members: ["a.schmidt"] });

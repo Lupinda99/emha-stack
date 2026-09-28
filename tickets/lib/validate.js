@@ -420,7 +420,10 @@ function validateCategory(body) {
 // Ganzes ab statt sie still auszusieben.
 function validateTeamMembers(body) {
   const raw = (body || {}).members;
-  if (raw == null) return { value: [] };
+  // Fix-Runde 1: ein fehlendes Feld (Tippfehler im Client) ist kein „keine Mitglieder" — das lehnt
+  // ab statt still die ganze Gruppe leerzuräumen. Wer wirklich alle entfernen will, schickt
+  // ausdrücklich `members: []`.
+  if (raw == null) return { error: "Mitglieder (members) müssen als Liste angegeben werden" };
   if (!Array.isArray(raw)) return { error: "Mitglieder müssen eine Liste sein" };
   if (raw.length > LIMITS.teamMembers) return { error: `Höchstens ${LIMITS.teamMembers} Mitglieder` };
   const out = [];

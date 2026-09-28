@@ -570,26 +570,6 @@ async function resolveCustomerParam(raw) {
   return hit ? String(hit.id) : "";
 }
 
-// Reiter: auf einer Seite aus dem Mehr-Menü ist keiner markiert; dann trägt der erste den
-// Tastaturfokus (tabindex 0), damit die Leiste per Tab erreichbar bleibt.
-function syncTabAttrs() {
-  const tabs = [...document.querySelectorAll('.tabs[role="tablist"] [role="tab"]')];
-  const current = DAILY_TABS.includes(activeTab) ? activeTab : null;
-  tabs.forEach((btn, i) => {
-    const selected = btn.dataset.tab === current;
-    btn.setAttribute("aria-selected", String(selected));
-    btn.classList.toggle("active", selected);
-    btn.tabIndex = selected || (!current && i === 0) ? 0 : -1;
-  });
-}
-function wireTabs() {
-  const tablist = document.querySelector('.tabs[role="tablist"]');
-  wireTablist(tablist, (tab) => {
-    navigate(`#/${tab.dataset.tab}`);
-    document.getElementById(tab.id)?.focus();
-  });
-}
-
 // --- Kopf der Ansicht ------------------------------------------------------------------------------
 // Links Brotkrume + H1 (+ optionale Etiketten), rechts höchstens zwei Knöpfe und genau ein
 // Mehr-Menü (shared/more-menu.js). Jede Ansicht ruft setHeader() genau einmal.
@@ -712,9 +692,19 @@ async function render() {
   if (tab === "tickets" && !activeTicketId) {
     const qp = new URLSearchParams(query || "");
     let legacy = null;
+    const umfangRaw = (qp.get("umfang") || "").trim();
     if (qp.get("view") === "mine") { qp.delete("view"); qp.set("umfang", "mir"); legacy = qp; }
     else if (qp.get("view") === "unassigned") { qp.delete("view"); qp.set("umfang", "alle"); qp.set("unassigned", "1"); legacy = qp; }
     else if (!query) { legacy = new URLSearchParams({ umfang: "mir" }); }
+    // Fix-Runde 1, M-1: ein unbekannter Wert filtert über scopeFilter() zwar wie „mir", ohne
+    // Normalisierung stünde dabei aber kein Knopf im Umschalter gedrückt.
+    else if (umfangRaw && !["mir", "gruppen", "alle"].includes(umfangRaw)) { qp.set("umfang", "mir"); legacy = qp; }
+    // Fix-Runde 1, I-1: eine Adresse ganz ohne eigenen Zuständigkeits-Parameter (Kunden-Cockpit
+    // „#/tickets?customer=5" aus customers/doku, o. Ä.) erbte sonst still den zuletzt gespeicherten
+    // Umfang aus LIST_PREFS_KEY (localStorage) — der Umschalter zeigte dann keinen Knopf gedrückt,
+    // obwohl heimlich „Mir zugewiesen" griff. „Alle" ausdrücklich in die Adresse schreiben: der
+    // Kundenkontext will alle Tickets des Kunden zeigen, nicht nur die eigenen.
+    else if (!umfangRaw && !qp.get("view") && !qp.get("sla") && !qp.get("assignee") && qp.get("unassigned") !== "1") { qp.set("umfang", "alle"); legacy = qp; }
     if (legacy) {
       history.replaceState(null, "", `#/tickets${legacy.toString() ? `?${legacy}` : ""}`);
       return render();
@@ -759,15 +749,6 @@ async function render() {
     ticketFilter = { ...EMPTY_FILTER, ...prefs, customerId: ticketFilter.customerId || "", ...listHashFilter };
   }
 
-  syncTabAttrs();
-  // Alle Reiter haben dieselbe Breite (<main class="page-full">, 1760px — die Ticketliste braucht mit
-  // allen Spalten rund 1450px). Bis 2026-09-28 schalteten nur Liste, Board, Planung und Akte hier
-  // auf 1760px um, Übersicht und die übrigen Seiten blieben bei 1280px — H1 und „Ticket anlegen"
-  // sprangen beim Reiterwechsel zur Seite (Design-Runde 2026-09-28).
-  // In der Ticketakte führt die Brotkrume „Tickets / T-…" zurück; die Reiter darunter standen dort
-  // nur verloren zwischen Titel und Inhalt.
-  const tablist = document.querySelector('.tabs[role="tablist"]');
-  if (tablist) tablist.classList.toggle("hidden", tab === "tickets" && !!id);
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
   closeAllDialogs();
   if (window.stackMoreMenu) window.stackMoreMenu.close();
@@ -883,7 +864,6 @@ async function renderNewTicketRoute(query) {
   // abgebrochen wird. Die Adresse wird dabei auf #/tickets gesetzt, damit ein Neuladen nicht
   // erneut den Dialog öffnet.
   activeTab = "tickets";
-  syncTabAttrs();
   if (customerId) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId };
   await renderTickets();
   history.replaceState(null, "", `#/tickets${customerId ? `?customer=${encodeURIComponent(customerParamRaw(query))}` : ""}`);
@@ -5041,7 +5021,6 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     meta = { ...meta, ...mt };
     if (["stammdaten.verwalten", "wartungsplaene.verwalten", "automatisierungen.verwalten", "einstellungen.verwalten"].some(can)) document.getElementById("admin-link")?.classList.remove("hidden");
   } catch {}
-  wireTabs();
   // Die App-Shell meldet einen Kundenwechsel. Die Ticketliste zieht dann mit; steht schon derselbe
   // Kunde im Filter, passiert nichts (kein unnötiges Neuladen).
   document.addEventListener("stack:customer", async (ev) => {
@@ -5051,7 +5030,10 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     boardFilter = { ...boardFilter, customerId: contextCustomerId };
     if (changedContext && !activeTicketId && (activeTab === "board" || activeTab === "planung")) render();
     if (String(ticketFilter.customerId || "") === String(localId || "")) return;
-    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
+    // Fix-Runde 1, M-8: listPrefsOf() kennt „sla" nicht (kein LIST_PREF_FIELD) — ohne die
+    // Ausnahme verschwände z. B. der Filter aus „#/tickets?umfang=alle&sla=gerissen" bei einer
+    // Kundenwahl oben in der Leiste, obwohl die Adresse ihn weiter behauptet.
+    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), sla: ticketFilter.sla, customerId: localId };
     contractFilter = { customerId: localId };
     if (activeTab === "tickets" && !activeTicketId) renderTickets();
     else if (activeTab === "contracts") renderContracts();

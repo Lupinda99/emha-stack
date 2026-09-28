@@ -77,10 +77,10 @@ Ein Durchlauf kann ein Gerät tragen. Er erscheint dann in dessen Geräteakte.
 
 # Wartungspläne im Service Desk
 
-Im [Service Desk](app:tickets) unter Verwaltung → Wartungspläne: Titel, Kunde, Takt (wöchentlich,
-monatlich, vierteljährlich, jährlich). Zum Termin entsteht ein Ticket mit der Quelle
-„wartungsplan“. Der **Kalender** im Service Desk zeigt alle geplanten Termine als Monats- oder
-Wochenansicht.
+Im [Service Desk](app:tickets) unter „Mehr“ → Arbeit → Wartungspläne: Titel, Kunde, Takt
+(wöchentlich, monatlich, vierteljährlich, jährlich). Zum Termin entsteht ein Ticket mit der Quelle
+„wartungsplan“. In der **Planung** zeigt der Schalter „Wartungen einblenden“ alle fälligen
+Wartungen der Woche als eigene Zeile neben den Terminen der Techniker.
 
 # Was nehme ich wann?
 

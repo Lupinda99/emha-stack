@@ -364,7 +364,15 @@ async function renderPlanning() {
   ]);
   const appts = data.appointments || [];
   const wartungen = wartungenData.events || [];
-  const selected = planFilterLoad();
+  // Fix-Runde 1, M-2: Planung wertet den Umfang wie Liste/Board aus, wenn er in der Adresse steht
+  // (Segment-Wechsel nimmt ihn mit) — „mir" wählt die eigene Zeile vor, „gruppen" die eigenen
+  // Gruppen, „alle" hebt eine gemerkte Auswahl auf. Ohne umfang= (Direktaufruf von #/planung ohne
+  // Segment-Wechsel) bleibt die zuletzt gemerkte Auswahl (planFilterLoad) wie bisher bestehen —
+  // die „Zeigen"-Chips sind ihr eigenes, unabhängiges Mehrfachfilter-System.
+  let selected = planFilterLoad();
+  if (currentUmfang === "mir" && me.username) selected = new Set([`user:${me.username}`]);
+  else if (currentUmfang === "gruppen") selected = new Set((me.teamIds || []).map((id) => `team:${id}`));
+  else if (currentUmfang === "alle") selected = new Set();
   const days = Array.from({ length: 7 }, (_, i) => planAddDays(from, i));
   const today = todayIso();
 
