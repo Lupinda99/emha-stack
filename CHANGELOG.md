@@ -475,6 +475,26 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Deep-Links, Leerzustände, Speicher-Rückmeldung** (Design-Runde 4, Paket d4-rest): lookup öffnet
+  mit `?host=<Eingabe>` (streng geprüft — nur Hostname/Domain/IPv4, sonst ignoriert, kein
+  Auto-Start) vorbelegt und startet den Gesamt-Check; die Befehlspalette bietet dazu passend
+  „Domain prüfen: <Eingabe>“ an, sobald der Suchtext wie ein Host aussieht (`hostLikeQuery`,
+  shared/app-shell.js). tickets bekommt `#/zeit` (mit `?ticket=` direkt zur Akte und zum Knopf
+  „Tätigkeit erfassen“, ohne Ticket zur Ticketliste) und die Palettenaktion „Zeit erfassen“ — kein
+  `data-shortcut="new"` daran, das bleibt echten Anlegen-Knöpfen vorbehalten. Leerzustände von
+  Listen mit Anlegen-Recht zeigen jetzt überall denselben Primärknopf statt nur eines Verweises auf
+  den Kopf (doku Schränke/Assets/Dokumente, status Monitore/Heartbeats/Kunden-Statusseiten,
+  settings Exportvorlagen); Filter-Leerzustände (doku Assets/Dokumente, lookup-Verlauf, customers)
+  bekommen „Filter zurücksetzen“. Speicher-Rückmeldung vereinheitlicht auf
+  `stackDialog.notice("✓ …")`: tickets' eigener `flash()`-Callout und settings' eigener
+  Toast-Nachbau delegieren jetzt an `shared/dialog.js` (keine Aufrufstelle musste sich ändern);
+  go und speak zeigten bisher nur unauffälligen Fließtext „Gespeichert.“ ohne Symbol. FAB-Überdeckung
+  in tickets (Audit-Befund „⚡ überdeckt ✓ erfüllt“) live geprüft (Playwright, 375px, echter
+  Viewport-Screenshot bis ans Listenende) — reproduziert nicht: `shared/tokens.css` reserviert
+  unter 640px bereits zentral Platz für den Assistenten (`:root main { padding-bottom: … }`); der
+  Befund war ein Full-Page-Screenshot-Artefakt (fixierte Elemente werden im Composite an ihrer
+  Viewport-Position eingefroren). `scripts/ci.sh` lief `scripts/test/app-shell-palette.test.js`
+  bisher gar nicht mit — nachgetragen, zusammen mit dem neuen `scripts/test/lookup-host-param.test.js`.
 - **Befehlspalette, Kürzel, Drift-Zähler** (Design-Runde 3, Paket d3-palette): Strg+K zeigt ohne
   Eingabe „Zuletzt geöffnet“ (Kunden), ein zentrales Aktionsregister (Ticket/Kunde/Monitor anlegen,
   Runbook starten, Domain prüfen, Passwort erzeugen, Kurzlink, Datei freigeben, Etikett drucken,

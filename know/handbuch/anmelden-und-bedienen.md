@@ -80,10 +80,13 @@ findest nur, was du auch sehen darfst.
 Ohne Eingabe zeigt die Suche zuerst **Zuletzt geöffnet** (deine zuletzt gewählten Kunden — ein
 Klick setzt den Kunden oben als aktiven Kunden), darunter **Aktionen** und die **Module** mit ihrer
 Kategorie. Aktionen sind Abkürzungen zu einem Formular, sie führen selbst nichts aus: Ticket
-anlegen, Kunde anlegen, Runbook starten, Monitor anlegen, Domain prüfen, Passwort erzeugen,
-Kurzlink anlegen, Datei freigeben, Etikett drucken, Notfallkarte öffnen. Ist ein Kunde gewählt,
-sind „Ticket anlegen“ und „Runbook starten“ für ihn vorbelegt. Du siehst nur Aktionen der Apps, die
-du öffnen darfst; tippst du z. B. „dns“ oder „ticket“, filtert die Liste mit.
+anlegen, Zeit erfassen, Kunde anlegen, Runbook starten, Monitor anlegen, Domain prüfen, Passwort
+erzeugen, Kurzlink anlegen, Datei freigeben, Etikett drucken, Notfallkarte öffnen. Ist ein Kunde
+gewählt, sind „Ticket anlegen“ und „Runbook starten“ für ihn vorbelegt. Tippst du einen Hostnamen
+oder eine IP-Adresse ein (z. B. „example.com“), bietet die Suche zusätzlich „Domain prüfen:
+<Eingabe>“ an — ein Klick öffnet die Netzwerkanalyse direkt mit diesem Wert und startet die
+Prüfung. Du siehst nur Aktionen der Apps, die du öffnen darfst; tippst du z. B. „dns“ oder
+„ticket“, filtert die Liste mit.
 
 # Tastenkürzel
 
