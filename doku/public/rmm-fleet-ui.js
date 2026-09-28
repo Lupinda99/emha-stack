@@ -1,21 +1,21 @@
 // rmm-fleet-ui.js — RMM-Reiter und Geräte-Lagebild (Auftrag 2026-09-28).
 //
-// „Auf einen Blick sehen, wie, wo und was geht — pro Gerät": #/rmm/geraete listet jedes Gerät mit
-// Agent als eine Zeile, das Dringendste oben (lib/rmm-fleet.js bewertet). Zustand immer als Wort
-// mit Zeichen, Befunde als kurze Sätze, Auslastung als Zahl mit Balken. Die Zeile öffnet die
-// Geräteansicht (Liste links, Daten und Werkzeuge rechts).
+// „Auf einen Blick sehen, wie, wo und was geht — pro Gerät": das Lagebild „alle Geräte"
+// (#/rmm?ansicht=geraete) listet jedes Gerät mit Agent als eine Zeile, das Dringendste oben
+// (lib/rmm-fleet.js bewertet), dazu alle dokumentierten Geräte mit und ohne Agent (Liste
+// der früheren Seite „Alle Geräte" — Darstellung „Inventar", device-file-ui.js). Zustand als Wort mit Zeichen,
+// Befunde als kurze Sätze, Auslastung als Zahl mit Balken. Die Zeile öffnet das Gerät beim Kunden.
 //
-// Dazu die Reiterleiste über allen RMM-Seiten: Übersicht | Geräte | Alarme | Verwaltung. Die
-// Einstellungsseiten (Softwarekatalog, Updates, Skripte …) hängen unter Verwaltung.
+// Dazu die Reiterleiste über allen RMM-Seiten (Navigations-Umbau Welle 2): Lagebild | Alarme |
+// Konfiguration. RMM oben ist nur noch kundenübergreifend; alles je Kunde liegt beim Kunden.
 
 function rmmTabsHtml(active) {
   const tabs = [
-    { key: "uebersicht", label: "Übersicht", href: "#/rmm" },
-    { key: "geraete", label: "Geräte", href: "#/rmm/geraete" },
+    { key: "lagebild", label: "Lagebild", href: "#/rmm" },
     { key: "alarme", label: "Alarme", href: "#/rmm/alarme" },
-    // Alles Einstellbare lebt seit 2026-09-28 in der Verwaltung (rmm-admin-ui.js, Seitenleiste).
-    { key: "verwaltung", label: "Verwaltung", href: "#/rmm/verwaltung" },
-  ];
+    // Alles Einstellbare (rmm-admin-ui.js, Seitenleiste).
+    can("rmm.view") && { key: "konfiguration", label: "Konfiguration", href: "#/rmm/konfiguration" },
+  ].filter(Boolean);
   return `<nav class="tabs rmm-tabs" aria-label="RMM-Bereiche">${tabs
     .map((t) => `<a class="tab-btn${t.key === active ? " active" : ""}" href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`)
     .join("")}</nav>`;
@@ -33,7 +33,7 @@ function ensureRmmTabs() {
 }
 function withRmmTabs(active, rendering) {
   rmmTabsActive = active;
-  // Seitenleiste der Verwaltung (rmm-admin-ui.js) nur, wenn withRmmAdmin sie gleich wieder setzt.
+  // Seitenleiste der Konfiguration (rmm-admin-ui.js) nur, wenn withRmmAdmin sie gleich wieder setzt.
   if (typeof rmmAdminActive !== "undefined") rmmAdminActive = null;
   if (!rmmTabsObserver) {
     rmmTabsObserver = new MutationObserver(ensureRmmTabs);
@@ -113,9 +113,20 @@ const FLEET_FILTERS = [
   { key: "", label: "Alle" },
 ];
 
-async function renderRmmFleet(query) {
-  view.innerHTML = loadingHtml("Lädt Geräte...");
-  setHeaderPath(["RMM", "#/rmm"], "Geräte");
+// Lagebild „Alle Geräte" hat zwei Darstellungen derselben Auswahl (Navigations-Umbau Welle 2):
+//   Zustand   — Geräte mit Agent, das Dringendste oben, mit Befunden/Auslastung/Sicherheit
+//               (vorher #/rmm/geraete)
+//   Inventar  — jedes dokumentierte Gerät mit UND ohne Agent, Filter und Sammelaktionen
+//               (vorher #/geraete-alle, device-file-ui.js renderAllDevicesList)
+function rmmGeraeteModeHtml(mode) {
+  const items = [["zustand", "Zustand (mit Agent)", "#/rmm?ansicht=geraete"], ["inventar", "Inventar und Sammelaktionen (mit und ohne Agent)", "#/rmm?ansicht=geraete&liste=inventar"]];
+  return `<div class="segmented mb-3" role="group" aria-label="Darstellung" data-geraete-mode>${items.map(([k, label, href]) =>
+    `<a class="seg-btn${k === mode ? " is-active" : ""}" href="${href}"${k === mode ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
+}
+
+// Lagebild „Alle Geräte · Zustand" (#/rmm?ansicht=geraete): in den Behälter des Lagebilds
+// (renderRmmOverview), ohne eigenen Kopf. Filter stehen in der Adresse (zustand, kunde, q, seite).
+async function renderRmmFleet(query, container) {
   const state = query.has("zustand") ? query.get("zustand") : "problems";
   const customer = query.get("kunde") || "";
   const q = query.get("q") || "";
@@ -126,7 +137,7 @@ async function renderRmmFleet(query) {
   const [data, { customers }] = await Promise.all([api(`/api/rmm/fleet?${params}`), api("/api/customers")]);
 
   const hashFor = (over) => {
-    const p = new URLSearchParams();
+    const p = new URLSearchParams({ ansicht: "geraete" });
     const s = over.zustand !== undefined ? over.zustand : state;
     if (s !== "problems") p.set("zustand", s);
     const k = over.kunde !== undefined ? over.kunde : customer;
@@ -134,23 +145,17 @@ async function renderRmmFleet(query) {
     const qq = over.q !== undefined ? over.q : q;
     if (qq) p.set("q", qq);
     if (over.seite && over.seite > 1) p.set("seite", String(over.seite));
-    const s2 = p.toString();
-    return `#/rmm/geraete${s2 ? `?${s2}` : ""}`;
+    return `#/rmm?${p}`;
   };
   const pages = Math.max(1, Math.ceil(data.total / data.pageSize));
 
-  view.innerHTML = `
-    <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Geräte</h1>
-        <p class="measure muted">Jedes Gerät mit Agent in einer Zeile: Zustand, Ort und was gerade nicht stimmt — das Dringendste oben. Ein Klick öffnet das Gerät mit allen Daten und Werkzeugen.</p></div>
-      ${customer ? `<div class="cluster"><a class="btn btn-ghost" href="#/kunden/${encodeURIComponent(customer)}">Zum Kunden</a>
-        <a class="btn btn-secondary" href="#/kunden/${encodeURIComponent(customer)}/agenten">Agenten und Installation</a></div>` : ""}
-    </div>
-    <nav class="tabs" aria-label="Nach Zustand filtern">${FLEET_FILTERS.map((f) => {
+  container.innerHTML = `
+    ${rmmGeraeteModeHtml("zustand")}
+    <div class="segmented mb-3" role="group" aria-label="Nach Zustand filtern">${FLEET_FILTERS.map((f) => {
       const n = f.key === "" ? data.counts.all : data.counts[f.key];
       const on = f.key === state;
-      return `<a class="tab-btn${on ? " active" : ""}" href="${hashFor({ zustand: f.key, seite: 1 })}"${on ? ' aria-current="page"' : ""}>${escapeHtml(f.label)} (${n})</a>`;
-    }).join("")}</nav>
+      return `<a class="seg-btn${on ? " is-active" : ""}" href="${hashFor({ zustand: f.key, seite: 1 })}"${on ? ' aria-current="page"' : ""}>${escapeHtml(f.label)} <span class="chip-count">${n}</span></a>`;
+    }).join("")}</div>
     <form class="toolbar" id="fleet-filter" role="search">
       <input type="search" id="fleet-q" placeholder="Gerät, Kunde, Standort, Betriebssystem" aria-label="Suchen" value="${escapeHtml(q)}">
       <select id="fleet-customer" aria-label="Kunde"><option value="">Alle Kunden</option>${customers
@@ -166,26 +171,8 @@ async function renderRmmFleet(query) {
         ${data.page < pages ? ` · <a href="${hashFor({ seite: data.page + 1 })}">weiter</a>` : ""}</p>` : ""}
     </section>`;
 
-  document.getElementById("fleet-filter").addEventListener("submit", (e) => {
+  container.querySelector("#fleet-filter").addEventListener("submit", (e) => {
     e.preventDefault();
-    window.location.hash = hashFor({ q: document.getElementById("fleet-q").value.trim(), kunde: document.getElementById("fleet-customer").value, seite: 1 }).slice(1);
+    window.location.hash = hashFor({ q: container.querySelector("#fleet-q").value.trim(), kunde: container.querySelector("#fleet-customer").value, seite: 1 }).slice(1);
   });
-}
-
-// Kachel auf der RMM-Übersicht: die dringendsten Geräte, damit man von dort nicht erst suchen muss.
-async function mountFleetProblems(container) {
-  if (!container) return;
-  let data;
-  try {
-    data = await api("/api/rmm/fleet?state=problems&pageSize=8");
-  } catch {
-    container.innerHTML = "";
-    return;
-  }
-  container.innerHTML = `
-    <section class="dash-card">
-      <header class="dash-card-head"><h2>Geräte mit Befund</h2><span class="muted">${data.counts.problems > data.items.length ? `die ${data.items.length} dringendsten von ${data.counts.problems}` : `${data.counts.problems} von ${data.counts.all} Geräten`}</span></header>
-      ${data.items.length ? fleetTableHtml(data.items) : `<p class="muted dash-card-empty">Alle ${data.counts.all} Geräte in Ordnung.</p>`}
-      <p class="doku-subsection-foot"><a href="#/rmm/geraete">Alle Geräte im Lagebild</a> · <a href="#/rmm/geraete?zustand=offline">nur offline</a></p>
-    </section>`;
 }

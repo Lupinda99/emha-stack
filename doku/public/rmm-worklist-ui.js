@@ -82,6 +82,24 @@ function wlApiUrl(f) {
   return `/api/rmm/alerts?${p}`;
 }
 
+// RMM › Alarme (Navigations-Umbau Welle 2): Segment Offen · Vorfälle · Erledigt über der Liste.
+// Offen = Arbeitsliste (Status offen/bestätigt/unterdrückt), Erledigt = dieselbe Liste mit
+// status=aufgeloest, Vorfälle = renderRmmIncidents (rmm-incident-ui.js; vorher #/rmm/vorfaelle).
+function rmmAlarmSegmentHtml(mode) {
+  const items = [["offen", "Offen", "#/rmm/alarme"], ["vorfaelle", "Vorfälle", "#/rmm/alarme?ansicht=vorfaelle"], ["erledigt", "Erledigt", "#/rmm/alarme?status=aufgeloest"]];
+  return `<div class="segmented mb-3" role="group" aria-label="Alarme" data-alarm-segment>${items.map(([k, label, href]) =>
+    `<a class="seg-btn${k === mode ? " is-active" : ""}" href="${href}"${k === mode ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
+}
+async function renderRmmAlarmsPage(query) {
+  const q = query || new URLSearchParams();
+  const mode = q.get("ansicht") === "vorfaelle" ? "vorfaelle" : q.get("status") === WL_STATUS_HASH.resolved ? "erledigt" : "offen";
+  if (mode === "vorfaelle") await renderRmmIncidents(q);
+  else await renderRmmAlarms(q);
+  // Unter die RMM-Reiterleiste (der Beobachter von withRmmTabs hat sie evtl. schon eingesetzt).
+  const anchor = view.querySelector(":scope > .rmm-tabs") || view.querySelector(":scope > .view-header");
+  if (anchor && !view.querySelector("[data-alarm-segment]")) anchor.insertAdjacentHTML("afterend", rmmAlarmSegmentHtml(mode));
+}
+
 async function renderRmmAlarms(query) {
   view.innerHTML = loadingHtml("Lädt Alarme …");
   setHeaderPath(["RMM", "#/rmm"], "Alarme");
@@ -236,7 +254,7 @@ function wlRenderTable() {
         ? `<div class="text-xs">${a.ticket_url && /^https?:\/\//.test(a.ticket_url) ? `<a href="${escapeHtml(a.ticket_url)}">Ticket ${escapeHtml(a.ticket_label)}</a>` : `Ticket ${escapeHtml(a.ticket_label)}`}</div>`
         : "";
       const device = a.general_device_id
-        ? `<a href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.device_name || "Gerät")}</a>`
+        ? `<a href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.device_name || "Gerät")}</a>`
         : escapeHtml(a.device_name || "—");
       return `<tr data-row-menu="" data-id="${a.id}">
         ${mayAck ? `<td class="select-cell"><input type="checkbox" class="wl-select" data-id="${a.id}" aria-label="${escapeHtml(a.title)} auf ${escapeHtml(a.device_name || "")} auswählen"${s.selected.has(a.id) ? " checked" : ""}></td>` : ""}
@@ -245,7 +263,7 @@ function wlRenderTable() {
         <td data-label="Schwere">${severityBadgeHtml(a.severity)}</td>
         <td data-label="Status"><div class="cluster">${wlStatusBadge(a)}${a.in_maintenance ? wlMaintBadge() : ""}</div></td>
         <td data-label="Gerät">${device}</td>
-        <td data-label="Kunde"><a href="#/kunden/${a.customer_id}">${escapeHtml(a.customer_name || "")}</a></td>
+        <td data-label="Kunde"><a href="#/kunden/${a.customer_id}/alarme">${escapeHtml(a.customer_name || "")}</a></td>
         <td data-label="Seit" title="${escapeHtml(wlDateTime(a.opened_at))}">${wlAge(a.opened_at)}</td>
         <td data-label="Notiz">${a.assignee ? `<strong>${escapeHtml(a.assignee)}</strong> ` : ""}${a.note ? `<span class="muted">${escapeHtml(a.note.slice(0, 80))}${a.note.length > 80 ? " …" : ""}</span>` : a.assignee ? "" : `<span class="muted">—</span>`}</td>
         <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${a.title}`) : ""}<div data-row-actions hidden>
@@ -377,7 +395,7 @@ async function wlOpenAlarm(id) {
     <div class="stack">
       <div class="cluster">${severityBadgeHtml(a.severity)}${wlStatusBadge(a)}</div>
       <dl class="def-list">
-        <dt>Gerät</dt><dd>${a.general_device_id ? `<a href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.device_name)}</a>` : escapeHtml(a.device_name || "—")}</dd>
+        <dt>Gerät</dt><dd>${a.general_device_id ? `<a href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.device_name)}</a>` : escapeHtml(a.device_name || "—")}</dd>
         <dt>Kunde</dt><dd>${escapeHtml(a.customer_name)}</dd>
         <dt>Geöffnet</dt><dd>${escapeHtml(wlDateTime(a.opened_at))} (${wlAge(a.opened_at)})</dd>
         ${a.detail ? `<dt>Detail</dt><dd>${escapeHtml(a.detail)}</dd>` : ""}
@@ -496,7 +514,7 @@ async function renderRmmMaintenance(query) {
         <thead><tr><th scope="col">Bereich</th><th scope="col">Kunde</th><th scope="col">Zustand</th><th scope="col">Beginn</th><th scope="col">Ende</th><th scope="col">Grund</th><th scope="col">Von</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${data.items.map((m) => {
           const state = m.active ? rmmStatusBadge("warn", "läuft") : m.ended_at || new Date(m.ends_at) <= new Date() ? rmmStatusBadge("ok", "beendet") : rmmStatusBadge("info", "geplant");
-          const target = m.scope === "device" ? `#/kunden/${m.customer_id}/geraet/g${m.general_device_id}` : `#/kunden/${m.customer_id}`;
+          const target = m.scope === "device" ? `#/kunden/${m.customer_id}/geraete/${m.general_device_id}` : `#/kunden/${m.customer_id}`;
           return `<tr data-row-menu="" data-customer-id="${m.customer_id || ""}">
             <td data-label="Bereich"><a class="row-link" href="${target}">${escapeHtml(maintenanceScopeText(m))}</a></td>
             <td data-label="Kunde">${escapeHtml(m.customer_name)}</td>
@@ -697,7 +715,7 @@ function lcAgentRow(a, { select = true, extra = "" } = {}) {
   const seen = a.seen_at ? `${wlAge(a.seen_at)} her` : "nie";
   return `<tr data-row-menu="">
     ${select ? `<td class="select-cell"><input type="checkbox" class="lc-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}
-    <td data-label="Agent">${a.general_device_id ? `<a class="row-link" href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>` : `<a class="row-link" href="#/kunden/${a.customer_id}/agenten">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a> ${rmmStatusBadge("info", "ohne Gerät")}`}</td>
+    <td data-label="Agent">${a.general_device_id ? `<a class="row-link" href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>` : `<a class="row-link" href="#/kunden/${a.customer_id}/agenten">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a> ${rmmStatusBadge("info", "ohne Gerät")}`}</td>
     <td data-label="Kunde">${escapeHtml(a.customer_name)}</td>
     <td data-label="Zuletzt gesehen" title="${escapeHtml(wlDateTime(a.seen_at))}">${a.seen_at ? escapeHtml(seen) : rmmStatusBadge("warn", "nie")}</td>
     <td data-label="Version">${escapeHtml(a.agent_version || "—")}</td>
@@ -747,7 +765,7 @@ function lcRecoveryHtml(rec, { mayEnroll, mayRemote }) {
   const sinceValue = rec.since ? new Date(new Date(rec.since).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
   const rows = rec.agents.map((a) => `<tr data-row-menu="">
       ${mayEnroll ? `<td class="select-cell"><input type="checkbox" class="rc-select" data-id="${a.id}" aria-label="${escapeHtml(a.hostname)} auswählen"></td>` : ""}
-      <td data-label="Agent">${a.general_device_id ? `<a class="row-link" href="#/kunden/${a.customer_id}/geraet/g${a.general_device_id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>` : escapeHtml(a.hostname || `Agent #${a.id}`)}</td>
+      <td data-label="Agent">${a.general_device_id ? `<a class="row-link" href="#/kunden/${a.customer_id}/geraete/${a.general_device_id}">${escapeHtml(a.hostname || `Agent #${a.id}`)}</a>` : escapeHtml(a.hostname || `Agent #${a.id}`)}</td>
       <td data-label="Kunde">${escapeHtml(a.customer_name)}${a.location_name ? ` <span class="muted">· ${escapeHtml(a.location_name)}</span>` : ""}</td>
       <td data-label="Zuletzt gesehen">${escapeHtml(lcTime(a.seen_at))}</td>
       <td data-label="MeshCentral">${a.mesh_ready ? rmmStatusBadge("ok", "eingerichtet") : rmmStatusBadge("warn", "fehlt — nur vor Ort")}</td>

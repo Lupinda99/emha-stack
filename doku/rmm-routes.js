@@ -1182,6 +1182,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 count(*) FILTER (WHERE general_device_id IS NULL AND (COALESCE(CASE WHEN service_mode THEN last_heartbeat_at ELSE last_seen_at END, last_seen_at) < now() - interval '30 minutes' OR last_seen_at IS NULL))::int AS offline_unlinked,
                 count(*) FILTER (WHERE heartbeat_state = 'pending_reboot')::int AS pending_reboot,
                 count(*) FILTER (WHERE service_mode)::int AS service_mode,
+                -- Lagebild-Kachel „Warten auf Freigabe“ (Navigations-Umbau Welle 2).
+                count(*) FILTER (WHERE approval_pending_at IS NOT NULL)::int AS pending_approval,
                 array_remove(array_agg(DISTINCT agent_version), NULL) AS versions
            FROM rmm_agents WHERE status NOT IN ('revoked', 'disabled') AND ${alive("customer_id")}`
       ),
@@ -1198,7 +1200,13 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged')) AS open_alerts,
               (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status NOT IN ('revoked', 'disabled') AND a.general_device_id IS NULL) AS unlinked,
               (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status NOT IN ('revoked', 'disabled')
-                 AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at) < now() - interval '30 minutes' OR a.last_seen_at IS NULL)) AS offline
+                 AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at) < now() - interval '30 minutes' OR a.last_seen_at IS NULL)) AS offline,
+              -- Lagebild „nach Kunden“ (Navigations-Umbau Welle 2): Warnungen, kritisch (Fehler +
+              -- kritisch) und ausstehende Updates (Gerät × Update, erkannt oder in Installation).
+              (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged') AND al.severity = 'warning') AS warnings,
+              (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged') AND al.severity IN ('error', 'critical')) AS critical,
+              (SELECT count(*)::int FROM rmm_device_patches p JOIN rmm_agents a ON a.id = p.agent_id AND a.status IN ('active', 'quarantined')
+                WHERE a.customer_id = c.id AND p.status IN ('detected', 'installing')) AS updates_pending
          FROM customers c WHERE c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
     );
     // Gruppen nacheinander, aber aus dem 60-s-Cache — der Schnappschuss wird je Gruppe höchstens

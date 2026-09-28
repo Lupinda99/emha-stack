@@ -1,6 +1,6 @@
 // Vorfall-Modus (Tiefen-Audit A8, P1-1, Szenario 1 „Ransomware-Verdacht"):
 //   Geräteakte   Banner „Vorfall offen seit …" bzw. Knopf „Vorfall melden …" (mountDeviceIncident)
-//   #/rmm/vorfaelle        Liste aller Vorfälle
+//   #/rmm/alarme?ansicht=vorfaelle  Liste aller Vorfälle (RMM › Alarme, Segment Vorfälle)
 //   #/rmm/vorfaelle/<id>   Vorfall mit Zeitleiste, Beweisen und Aktionen
 //
 // Geladen nach app.js, rmm-tools-ui.js und rmm-worklist-ui.js; nutzt deren Helfer (api,
@@ -113,7 +113,7 @@ async function openIncidentDialog(deviceId, deviceName, p) {
   } catch (err) { stackDialog.error(err.message); return null; }
 }
 
-// --- Liste (#/rmm/vorfaelle) -------------------------------------------------------------------
+// --- Liste (RMM › Alarme › Vorfälle, #/rmm/alarme?ansicht=vorfaelle) ------------------------------
 
 // Fix-Runde 1 (I3): eingebettet in Kunde › Alarme (opts.embedded) bleibt der Filter im
 // Kundenkontext — kein eigener .view-header (der Rahmen liefert ihn), keine Kundenauswahl (der
@@ -133,7 +133,6 @@ async function renderRmmIncidents(query, opts = {}) {
     ${opts.embedded ? "" : `<div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Vorfälle</h1>
         <p>Sicherheitsvorfälle je Gerät: Isolierung, Beweise, Ticket und Zeitleiste. Einen Vorfall meldet man in der Geräteakte („Vorfall melden …“).</p></div>
-      <div class="cluster"><a class="btn btn-secondary" href="#/rmm/alarme">Alarme</a></div>
     </div>`}
     <div class="toolbar">
       <div class="field"><label for="inc-f-status" class="sr-only">Status</label><select id="inc-f-status">
@@ -166,7 +165,9 @@ async function renderRmmIncidents(query, opts = {}) {
     }
     const c = document.getElementById("inc-f-cust").value;
     if (c) p.set("kunde", c);
-    location.hash = `#/rmm/vorfaelle${p.toString() ? `?${p}` : ""}`;
+    // Welle 2: die Liste ist das Segment „Vorfälle" von RMM › Alarme (renderRmmAlarmsPage).
+    p.set("ansicht", "vorfaelle");
+    location.hash = `#/rmm/alarme?${p}`;
   };
   document.getElementById("inc-f-status").addEventListener("change", go);
   document.getElementById("inc-f-cust")?.addEventListener("change", go);
@@ -181,16 +182,16 @@ async function renderRmmIncident(id) {
   view.innerHTML = loadingHtml("Lädt Vorfall …");
   let data;
   try { data = await api(`/api/rmm/incidents/${encodeURIComponent(id)}`); }
-  catch (err) { view.innerHTML = `<div class="empty-state"><h2>Vorfall nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-primary" href="#/rmm/vorfaelle">Zur Liste</a></div>`; return; }
+  catch (err) { view.innerHTML = `<div class="empty-state"><h2>Vorfall nicht gefunden</h2><p>${escapeHtml(err.message)}</p><a class="btn btn-primary" href="#/rmm/alarme?ansicht=vorfaelle">Zur Liste</a></div>`; return; }
   const inc = data.incident;
   const open = inc.status === "open";
   const may = data.may && open;
-  setHeaderPath(["RMM", "#/rmm"], ["Vorfälle", "#/rmm/vorfaelle"], inc.device_name || `#${inc.id}`);
+  setHeaderPath(["RMM", "#/rmm"], ["Vorfälle", "#/rmm/alarme?ansicht=vorfaelle"], inc.device_name || `#${inc.id}`);
   // Aufheben geht, solange etwas isoliert sein kann; nach einem Fehlschlag wird Isolieren wieder angeboten.
   const isolated = ["isolated", "requested", "release-requested"].includes(inc.isolation);
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/vorfaelle">Vorfälle</a></div>
+      <div><div class="crumb"><a href="#/rmm">RMM</a> / <a href="#/rmm/alarme?ansicht=vorfaelle">Vorfälle</a></div>
         <h1>Vorfall #${inc.id}: ${escapeHtml(inc.device_name)}</h1>
         <p>${escapeHtml(inc.kindLabel)} bei ${escapeHtml(inc.customer_name)}, geöffnet ${escapeHtml(wlDateTime(inc.opened_at))} von ${escapeHtml(inc.opened_by)}. ${open ? rmmStatusBadge("danger", "offen") : rmmStatusBadge("ok", `abgeschlossen ${wlDateTime(inc.closed_at)}`)}</p></div>
       <div class="cluster">

@@ -62,15 +62,16 @@
       }
       return withQuery("/rmm", q, { ansicht: "geraete" });
     }],
-    // „Alle Geräte" (device-file-ui.js) ist im Lagebild „alle Geräte" aufgegangen.
+    // „Alle Geräte" (device-file-ui.js) ist die Darstellung „Inventar" des Lagebilds „alle Geräte";
+    // alle Filter (agent, neustart, alarme, typ …) bleiben erhalten. Mit Kunde → Kunde › Geräte.
     [/^geraete-alle$/, (m, q) => {
       const p = new URLSearchParams(q || "");
       const kunde = p.get("kunde");
-      if (kunde) return `/kunden/${kunde}/geraete${p.get("agent") === "offline" ? "?filter=probleme" : ""}`;
-      const out = new URLSearchParams({ ansicht: "geraete" });
-      if (p.get("agent") === "offline") out.set("zustand", "offline");
-      if (p.get("q")) out.set("q", p.get("q"));
-      return `/rmm?${out}`;
+      if (kunde) {
+        const filter = { offline: "probleme", mit: "agent", online: "agent", ohne: "ohne" }[p.get("agent")];
+        return `/kunden/${kunde}/geraete${filter ? `?filter=${filter}` : ""}`;
+      }
+      return withQuery("/rmm", null, { ansicht: "geraete", liste: "inventar", ...Object.fromEntries(p) });
     }],
     [/^rmm\/vorfaelle$/, (m, q) => withQuery("/rmm/alarme", q, { ansicht: "vorfaelle" })],
     [/^verwaltung$/, (m, q) => withQuery("/datenpflege", q)],

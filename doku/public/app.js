@@ -871,19 +871,19 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // offboarding-ui.js (Paket rmm-p1-offboarding): Techniker scheidet aus.
   if (parts[0] === "verwaltung" && parts[1] === "ausscheiden") return dispatchRoute(renderOffboarding(query));
   if (parts[0] === "verwaltung" && parts.length === 1) return dispatchRoute(renderVerwaltungView());
-  if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(withRmmTabs("uebersicht", renderRmmOverview()));
-  // rmm-fleet-ui.js (2026-09-28): Geräte-Lagebild — jedes Gerät mit Zustand und Befunden.
-  if (parts[0] === "rmm" && parts[1] === "geraete") return dispatchRoute(withRmmTabs("geraete", renderRmmFleet(query)));
-  // rmm-worklist-ui.js (Tiefe-Runde R4/R6): Alarm-Arbeitsliste; Vorfälle gehören zu den Alarmen.
-  if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(withRmmTabs("alarme", renderRmmAlarms(query)));
-  // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): Vorfall-Modus.
+  // RMM oben (Navigations-Umbau Welle 2): Lagebild · Alarme · Konfiguration, nur kundenübergreifend.
+  // Lagebild mit ?ansicht=kunden|geraete (rmm-fleet-ui.js „alle Geräte"; #/rmm/geraete und
+  // #/geraete-alle leitet nav-map.js hierher um).
+  if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(withRmmTabs("lagebild", renderRmmOverview(query)));
+  // rmm-worklist-ui.js: Alarme mit Segment Offen · Vorfälle · Erledigt (#/rmm/vorfaelle → ?ansicht=vorfaelle).
+  if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(withRmmTabs("alarme", renderRmmAlarmsPage(query)));
+  // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): ein Vorfall.
   if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(withRmmTabs("alarme", renderRmmIncident(parts[2])));
-  if (parts[0] === "rmm" && parts[1] === "vorfaelle") return dispatchRoute(withRmmTabs("alarme", renderRmmIncidents(query)));
   // RMM-Verwaltung (rmm-admin-ui.js, 2026-09-28): alles Einstellbare mit Seitenleiste. Die
   // Bereiche sind die bisherigen Seiten unter ihren alten Adressen — Lesezeichen bleiben gültig.
   // Die Kundenseiten (…/verwaltung/kunde/:id und …/agenten) sind seit Welle 2 der Reiter
   // RMM-Einstellungen beim Kunden; legacyRedirect (nav-map.js) leitet dorthin um.
-  if (parts[0] === "rmm" && parts[1] === "verwaltung") return dispatchRoute(withRmmAdmin("start", renderRmmAdmin()));
+  if (parts[0] === "rmm" && parts[1] === "konfiguration") return dispatchRoute(withRmmAdmin("start", renderRmmAdmin()));
   if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(withRmmAdmin("checks", renderRmmChecks(), query));
   if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(withRmmAdmin("wartung", renderRmmMaintenance(query), query));
   if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(withRmmAdmin("agenten", renderRmmAgentLifecycle(query)));
@@ -967,17 +967,8 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraet")
     return dispatchRoute(renderDeviceFile(parts[1], parts[3]));
   // `/geraete-alle`, `/netzwerkplan`, `/verbindungen`, `/vlans`, `/schraenke`, `/dokumente` und
-  // `/assets` (je ohne weiteres Segment) waren eigene Seiten — Task 4 (Navigations-Umbau Welle 1,
-  // 2026-09-28) hat ihren Inhalt in die IT-Dokumentation gebündelt (Netzwerkplan/Verbindungen als
-  // aufklappbare Abschnitte im Reiter Netzwerk, Dokumente/Assets als eigene Reiter, Schränke schon
-  // seit der Übersicht-Runde 2026-09-22). legacyRedirect (Task 1, nav-map.js) leitet jedes alte
-  // Lesezeichen dorthin um, bevor diese Stelle hier überhaupt erreicht wird — die Routen selbst
-  // sind deshalb weg; renderDeviceFileList/renderDocumentsView/renderAssetsView/renderVlansPage
-  // bleiben als Funktionen stehen, falls sie an anderer Stelle noch gebraucht werden.
-  // "Alle Geräte" (Paket T2, Mehr-Menü der Startseite): dieselbe Liste kundenübergreifend, mit
-  // Kundenspalte — kein Kundenpfad davor, deshalb ein eigener Top-Level-Ast statt einer weiteren
-  // /kunden/…-Zeile oben.
-  if (parts[0] === "geraete-alle" && parts.length === 1) return dispatchRoute(renderAllDevicesList(query));
+  // `/assets` (je ohne weiteres Segment) waren eigene Seiten. legacyRedirect (nav-map.js) leitet
+  // jedes alte Lesezeichen an den neuen Ort (IT-Doku-Reiter bzw. RMM-Lagebild „alle Geräte").
   // Kundendokumente (2026-09-21): EIN Dokument bleibt verlinkbar (Suche, Verknüpfungen) — sein
   // Krümel zeigt in die IT-Dokumentation (documents-ui.js).
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "dokumente")
@@ -8872,40 +8863,6 @@ function wireAlertActions(root, onDone) {
   );
 }
 
-// Massenaktion „Ausgewählte bestätigen" über dieselbe Route wie die Arbeitsliste
-// (POST /api/rmm/alerts/bulk, action "ack"). Die Leiste steht nur, solange etwas gewählt ist.
-function wireAlertBulkAck(root, onDone) {
-  const bar = root.querySelector("#rmm-alert-bulk");
-  if (!bar) return;
-  const boxes = () => [...root.querySelectorAll(".alert-select-box")];
-  const countEl = bar.querySelector("#rmm-alert-bulk-count");
-  const update = () => {
-    const n = boxes().filter((b) => b.checked).length;
-    bar.hidden = n === 0;
-    countEl.textContent = `${n} ${n === 1 ? "Alarm" : "Alarme"} ausgewählt`;
-  };
-  root.querySelectorAll(".alert-select-box").forEach((b) => b.addEventListener("change", update));
-  bar.querySelector("#rmm-alert-bulk-clear").addEventListener("click", () => {
-    boxes().forEach((b) => (b.checked = false));
-    update();
-  });
-  bar.querySelector("#rmm-alert-bulk-ack").addEventListener("click", async (ev) => {
-    const btn = ev.currentTarget;
-    const ids = boxes().filter((b) => b.checked).map((b) => Number(b.dataset.id));
-    if (!ids.length) return;
-    btn.disabled = true;
-    try {
-      const out = await api("/api/rmm/alerts/bulk", { method: "POST", body: JSON.stringify({ ids, action: "ack" }) });
-      const skipped = ids.length - (out.updated || 0);
-      stackDialog.notice(`${out.updated} ${out.updated === 1 ? "Alarm" : "Alarme"} bestätigt${skipped > 0 ? `, ${skipped} übersprungen (Zustand passt nicht mehr)` : ""}.`);
-      await onDone();
-    } catch (err) {
-      btn.disabled = false;
-      stackDialog.error(err.message || "Konnte nicht gespeichert werden.");
-    }
-  });
-}
-
 // Notaus sichtbar machen (AP-2, Wunsch 6a des RMM-Agenten). `agent_commands` ist das einzige
 // Flag mit `defaultEnabled: true` — steht es global oder für einen Bereich auf AUS, holen die
 // betroffenen Agenten keine Befehle mehr ab. Das ist ein Zustand, in dem jemand auf einen
@@ -8983,83 +8940,107 @@ function intakeBannerHtml(intake) {
   return parts.join("");
 }
 
-// Kachel "Nicht zugeordnet": Agenten ohne Gerät stehen in keiner Geräteliste, sondern auf der
-// Agentenseite ihres Kunden. Ein Kunde → direkt dorthin; mehrere → die Kundentabelle unten
-// (Spalte "Ohne Gerät") nennt sie, die Kachel führt zum ersten.
+// Kachel "Nicht zugeordnet": Agenten ohne Gerät erscheinen beim Kunden unter Geräte als Zeile
+// „nur Agent". Ein Kunde → direkt dorthin; mehrere → das Lagebild „nach Kunden" (Spalte
+// "Ohne Gerät") nennt sie.
 function unlinkedTileHtml(count, customers) {
   const withUnlinked = (customers || []).filter((c) => c.unlinked > 0);
-  const href = withUnlinked.length ? `#/kunden/${withUnlinked[0].id}/agenten` : "#/geraete-alle?agent=mit";
+  const href = withUnlinked.length === 1 ? `#/kunden/${withUnlinked[0].id}/geraete?filter=agent` : "#/rmm?ansicht=kunden";
   const sub = withUnlinked.length > 1 ? `Agenten ohne Gerät bei ${withUnlinked.length} Kunden` : "Agenten ohne Gerät";
   return kpiTileHtml({ label: "Nicht zugeordnet", value: count, href, sub, tone: count ? "warn" : "" });
 }
 
-async function renderRmmOverview() {
-  view.innerHTML = loadingHtml("Lädt RMM-Übersicht...");
-  const [o, alerts, flagState] = await Promise.all([
+// RMM › Lagebild (#/rmm, Navigations-Umbau Welle 2): Kennzahlen + Umschalter „nach Kunden" /
+// „alle Geräte" (?ansicht=kunden|geraete). Die frühere Übersicht zeigte zusätzlich die aktuellen
+// Alarme (jetzt nur unter RMM › Alarme) und die dringendsten Geräte (= „alle Geräte", Mit Befund).
+// Glocken-Links #/rmm?bedenkzeit=<id> landen weiter hier: mountHoldsOverview hebt den Antrag hervor.
+const RMM_LAGE_VIEWS = [["kunden", "Nach Kunden"], ["geraete", "Alle Geräte"]];
+function rmmLageViewsHtml(ansicht) {
+  return `<div class="segmented mb-3" role="group" aria-label="Ansicht">${RMM_LAGE_VIEWS.map(([k, label]) =>
+    `<a class="seg-btn${k === ansicht ? " is-active" : ""}" href="#/rmm${k === "kunden" ? "" : `?ansicht=${k}`}"${k === ansicht ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
+}
+
+async function renderRmmOverview(query) {
+  const q = query || new URLSearchParams();
+  const ansicht = q.get("ansicht") === "geraete" ? "geraete" : "kunden";
+  // „Alle Geräte · Inventar" (vorher #/geraete-alle): die volle Liste mit eigenen Filtern und
+  // Sammelaktionen (device-file-ui.js) — ohne Kennzahlen darüber, nur mit den Umschaltern.
+  if (ansicht === "geraete" && q.get("liste") === "inventar") {
+    await renderAllDevicesList(q);
+    const anchor = view.querySelector(":scope > .rmm-tabs") || view.querySelector(":scope > .view-header");
+    if (anchor) anchor.insertAdjacentHTML("afterend", rmmLageViewsHtml("geraete") + rmmGeraeteModeHtml("inventar"));
+    return;
+  }
+  view.innerHTML = loadingHtml("Lädt RMM-Lagebild...");
+  const [o, flagState] = await Promise.all([
     api("/api/rmm/overview"),
-    api("/api/rmm/alerts?limit=10"),
     api("/api/rmm/flags").catch(() => null),
   ]);
   setHeaderPath("RMM");
   const a = o.agents;
   const alertTotal = Object.values(o.alerts).reduce((n, x) => n + x, 0);
   const worst = ["critical", "error", "warning", "info"].find((s) => o.alerts[s]);
-  // Ankreuzfelder nur, wenn es etwas zu bestätigen gibt (offene Alarme) und das Recht dazu.
-  const mayBulk = can("rmm.alerts.ack") && alerts.items.some((x) => x.status === "open");
+  const updatesPending = o.customers.reduce((n, c) => n + (c.updates_pending || 0), 0);
+  const geraeteHref = (extra) => `#/rmm?${new URLSearchParams({ ansicht: "geraete", ...extra })}`;
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>RMM</h1></div>
-      <div class="cluster">${dokuStartMoreMenuHtml()}</div>
+      <div><div class="crumb"><a href="#/kunden">Kunden</a></div><h1>RMM</h1>
+        <p class="measure muted">Alle Kunden auf einen Blick. Was einen Kunden betrifft, liegt bei ihm (Geräte, Alarme, RMM-Einstellungen).</p></div>
     </div>
     ${notausBannerHtml(flagState)}
     ${intakeBannerHtml(o.intake)}
     <div id="rmm-holds"></div>
     <div class="kpi-grid">
-      ${kpiTileHtml({ label: "Agenten", value: a.total, href: "#/rmm/geraete?zustand=", sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät (nicht in der Liste)` : ""}` })}
-      ${kpiTileHtml({ label: "Offline", value: a.offline, href: "#/rmm/geraete?zustand=offline", sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät (nicht in der Liste)` : ""}`, tone: a.offline ? "warn" : "" })}
+      ${kpiTileHtml({ label: "Agenten", value: a.total, href: geraeteHref({ zustand: "" }), sub: `${a.online} online · ${a.service_mode} als Dienst${a.unlinked ? ` · ${a.unlinked} ohne Gerät` : ""}` })}
+      ${kpiTileHtml({ label: "Offline", value: a.offline, href: geraeteHref({ zustand: "offline" }), sub: `länger als 30 min${a.offline_unlinked ? ` · ${a.offline_unlinked} ohne Gerät` : ""}`, tone: a.offline ? "warn" : "" })}
       ${kpiTileHtml({ label: "Alarme", value: alertTotal, href: "#/rmm/alarme", sub: worst ? `${SEVERITY_LABELS[worst]} als schlimmste` : "nichts offen", tone: worst === "critical" || worst === "error" ? "danger" : worst ? "warn" : "" })}
-      ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: "#/geraete-alle?neustart=1", sub: "laut Heartbeat" })}
+      ${kpiTileHtml({ label: "Warten auf Freigabe", value: a.pending_approval || 0, href: "#/rmm/agenten", sub: a.quarantined ? `${a.quarantined} in Quarantäne` : "neue Agenten", tone: a.pending_approval ? "warn" : "" })}
+      ${kpiTileHtml({ label: "Updates ausstehend", value: updatesPending, href: can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm?ansicht=kunden", sub: "Gerät × Update" })}
+      ${kpiTileHtml({ label: "Neustart ausstehend", value: a.pending_reboot, href: geraeteHref({ liste: "inventar", neustart: "1" }), sub: "laut Heartbeat" })}
       ${unlinkedTileHtml(a.unlinked, o.customers)}
-      ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm", sub: `${o.groups.length} Gruppen` })}
+      ${kpiTileHtml({ label: "Checks aktiv", value: o.checks, href: can("rmm.checks.edit") ? "#/rmm/checks" : "#/rmm/konfiguration", sub: `${o.groups.length} Gruppen` })}
     </div>
-
-    <div id="rmm-fleet-problems"></div>
-
-    <section class="dash-card">
-      <header class="dash-card-head"><h2>Aktuelle Alarme</h2><span class="muted">${alerts.total > alerts.items.length ? `die ${alerts.items.length} wichtigsten von ${alerts.total}` : alerts.total} · offen, bestätigt oder unterdrückt</span></header>
-      ${mayBulk ? `<div class="toolbar alert-bulk" id="rmm-alert-bulk" role="region" aria-label="Sammelaktion" hidden>
-        <span id="rmm-alert-bulk-count" role="status"></span>
-        <button type="button" class="btn btn-primary btn-sm" id="rmm-alert-bulk-ack">Ausgewählte bestätigen</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="rmm-alert-bulk-clear">Auswahl aufheben</button>
-      </div>` : ""}
-      ${alerts.items.length ? `<ul class="alert-list${mayBulk ? " has-select" : ""}" id="rmm-alerts">${alerts.items.map((x) => alertRowHtml(x, { select: mayBulk })).join("")}</ul>` : `<p class="muted dash-card-empty">Nichts offen.</p>`}
-      <p class="doku-subsection-foot"><a href="#/rmm/alarme">Alle Alarme anzeigen</a> · <a href="#/rmm/wartung">Wartungsfenster</a></p>
-    </section>
-
-    <div class="rmm-grid">
-      <section class="dash-card">
-        <header class="dash-card-head"><h2>Kunden</h2></header>
-        ${o.customers.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Kunde</th><th>Agenten</th><th>Offline</th><th>Alarme</th><th>Ohne Gerät</th></tr></thead>
-          <tbody>${o.customers.map((c) => `<tr><td><a href="#/kunden/${c.id}/agenten">${escapeHtml(c.name)}</a></td><td>${c.agents}</td>
-            <td>${c.offline ? `<a href="#/geraete-alle?kunde=${c.id}&agent=offline">${c.offline}</a>` : ""}</td>
-            <td>${c.open_alerts ? `<a href="#/rmm/alarme?kunde=${c.id}">${c.open_alerts}</a>` : ""}</td>
-            <td>${c.unlinked ? `<a href="#/kunden/${c.id}/agenten">${c.unlinked}</a>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted dash-card-empty">Noch kein Kunde mit Agent.</p>`}
-      </section>
-      <section class="dash-card">
-        <header class="dash-card-head"><h2>Gruppen</h2></header>
-        ${o.groups.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Gruppe</th><th>Geräte</th></tr></thead>
-          <tbody>${o.groups.map((g) => `<tr><td><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a></td><td>${g.count}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted dash-card-empty">Noch keine Gruppe. ${can("rmm.checks.edit") ? `<a href="#/rmm/gruppen">Anlegen</a>` : ""}</p>`}
-      </section>
-    </div>
-    <div id="rmm-compliance"></div>`;
-  wireAlertActions(view, renderRmmOverview);
-  wireAlertBulkAck(view, renderRmmOverview);
+    <div class="mt-4">${rmmLageViewsHtml(ansicht)}</div>
+    <div id="rmm-lage-body">${ansicht === "kunden" ? rmmLageCustomersHtml(o) : loadingHtml("Lädt Geräte...")}</div>`;
   // Bedenkzeit (rmm-hold-ui.js): wartende riskante Aktionen, nur sichtbar, wenn es welche gibt.
   mountHoldsOverview(document.getElementById("rmm-holds"));
-  // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit die Übersicht nicht darauf wartet.
-  mountComplianceOverview(document.getElementById("rmm-compliance"));
-  // Geräte-Lagebild (rmm-fleet-ui.js): die dringendsten Geräte gleich hier.
-  mountFleetProblems(document.getElementById("rmm-fleet-problems"));
+  if (ansicht === "kunden") {
+    // Compliance je Kunde (rmm-software-ui.js) — lädt nach, damit das Lagebild nicht darauf wartet.
+    mountComplianceOverview(document.getElementById("rmm-compliance"));
+  } else {
+    await renderRmmFleet(q, document.getElementById("rmm-lage-body"));
+  }
+}
+
+// „Nach Kunden": je Kunde eine Zeile; die Zeile führt in Kunde › Geräte › Probleme, die Zahlen
+// in den passenden Reiter des Kunden.
+function rmmLageCustomersHtml(o) {
+  const num = (n, href, tone) => (n ? `<a href="${href}"${tone ? ` class="status-${tone}"` : ""}>${tone ? `<span aria-hidden="true">${tone === "fail" ? "✕" : "!"}</span> ` : ""}${n}</a>` : `<span class="muted">0</span>`);
+  return `
+    <section class="dash-card">
+      <header class="dash-card-head"><h2>Kunden</h2><span class="muted">${o.customers.length}</span></header>
+      ${o.customers.length ? `<div class="table-wrap"><table class="data-table">
+        <caption class="sr-only">Kunden mit Agent</caption>
+        <thead><tr><th>Kunde</th><th class="num">Agenten</th><th class="num">Offline</th><th class="num">Warnungen</th><th class="num">Kritisch</th><th class="num">Updates ausstehend</th><th class="num">Ohne Gerät</th></tr></thead>
+        <tbody>${o.customers.map((c) => `<tr data-row-menu="">
+          <td data-label="Kunde"><a class="row-link" href="#/kunden/${c.id}/geraete?filter=probleme">${escapeHtml(c.name)}</a></td>
+          <td data-label="Agenten" class="num">${c.agents}</td>
+          <td data-label="Offline" class="num">${num(c.offline, `#/kunden/${c.id}/geraete?filter=probleme`, "warn")}</td>
+          <td data-label="Warnungen" class="num">${num(c.warnings, `#/kunden/${c.id}/alarme`, "warn")}</td>
+          <td data-label="Kritisch" class="num">${num(c.critical, `#/kunden/${c.id}/alarme`, "fail")}</td>
+          <td data-label="Updates ausstehend" class="num">${num(c.updates_pending, `#/kunden/${c.id}/rmm?abschnitt=updates`, "")}</td>
+          <td data-label="Ohne Gerät" class="num">${num(c.unlinked, `#/kunden/${c.id}/geraete?filter=agent`, "warn")}</td>
+        </tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><p>Noch kein Kunde mit Agent.</p></div>`}
+    </section>
+    <div class="rmm-grid">
+      <section class="dash-card">
+        <header class="dash-card-head"><h2>Gerätegruppen</h2></header>
+        ${o.groups.length ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Gerätegruppen</caption><thead><tr><th>Gruppe</th><th class="num">Geräte</th></tr></thead>
+          <tbody>${o.groups.map((g) => `<tr><td><a href="#/rmm/gruppen/${g.id}">${escapeHtml(g.name)}</a></td><td class="num">${g.count}</td></tr>`).join("")}</tbody></table></div>`
+          : `<div class="empty-state"><p>Noch keine Gruppe.${can("rmm.checks.edit") ? ` <a href="#/rmm/gruppen">Anlegen</a>` : ""}</p></div>`}
+      </section>
+      <div id="rmm-compliance"></div>
+    </div>`;
 }
 
 // Checks (#/rmm/checks): rmm-checks-ui.js (Formular statt JSON, Tiefe-Runde R5).

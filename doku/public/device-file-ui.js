@@ -7,7 +7,7 @@
 // Lädt als klassisches (nicht-Modul-)Skript nach app.js: `view`, `api`, `escapeHtml`,
 // `loadingHtml`, `dispatchRoute`, `setHeaderPath`, `setShellCustomer`, `relativeTimeDe` sind
 // globale Bindungen aus app.js und hier direkt nutzbar (die Ladereihenfolge der beiden Dateien
-// untereinander ist egal — `routeAfterCustomer` ruft `renderDeviceFile`/`renderDeviceFileList`
+// untereinander ist egal — `routeAfterCustomer` ruft `renderDeviceFile`
 // erst beim ersten hashchange auf, wenn beide Skripte längst ausgeführt sind).
 "use strict";
 
@@ -184,7 +184,7 @@ function renderDeviceFileNotFound(customerId, customer) {
     <div class="empty-state">
       <h2>Gerät nicht gefunden</h2>
       <p>Dieses Gerät gibt es nicht (mehr), oder der Schlüssel in der Adresse ist ungültig.</p>
-      <a class="btn btn-primary" href="#/kunden/${customerId}/geraete-alle">Zur Geräteliste</a>
+      <a class="btn btn-primary" href="#/kunden/${customerId}/geraete">Zur Geräteliste</a>
     </div>`;
 }
 
@@ -250,7 +250,7 @@ function defRow(label, value, html) {
 
 async function renderRackDeviceFile(customerId, customer, key, detail) {
   const d = detail.device;
-  setHeaderPath([customer ? customer.name : "Kunde", `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete-alle`], d.name);
+  setHeaderPath([customer ? customer.name : "Kunde", `#/kunden/${customerId}`], ["Geräte", `#/kunden/${customerId}/geraete`], d.name);
 
   const centralId = customer && customer.central_id;
   const ticketHref = centralId
@@ -260,7 +260,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail) {
   view.innerHTML = `
     <div class="view-header">
       <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer ? customer.name : "Kunde")}</a> / <a href="#/kunden/${customerId}/geraete-alle">Geräte</a></div>
+        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer ? customer.name : "Kunde")}</a> / <a href="#/kunden/${customerId}/geraete">Geräte</a></div>
         <h1>${escapeHtml(d.name)}</h1>
         <p>${[typeLabel(d.type), d.rack_name].filter(Boolean).map(escapeHtml).join(" · ")} · ${stateBadge("unknown", "Kein RMM-Agent")}</p>
       </div>
@@ -595,24 +595,11 @@ let deviceFileListState = {
   items: [], type: "", location: "", onlyProblems: false, extrasLoaded: false,
 };
 
-async function renderDeviceFileList(customerId) {
-  view.innerHTML = loadingHtml("Lädt Geräte...");
-  const [{ customer }, { items }] = await Promise.all([
-    api(`/api/customers/${customerId}`),
-    api(`/api/customers/${customerId}/device-file-list`),
-  ]);
-  setShellCustomer(customer);
-  renderDeviceListShell({
-    customerId, crossCustomer: false, items,
-    crumb: `<div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>`,
-    intro: "Schrank- und sonstige Geräte in einer Liste.",
-    headerSegments: [[customer.name, `#/kunden/${customerId}`], "Geräte"],
-  });
-}
-
-// "Alle Geräte" (offener Punkt 7): dieselbe Liste kundenübergreifend, Mehr-Menü der Startseite.
+// "Alle Geräte" (offener Punkt 7): die kundenübergreifende Geräteliste. Seit dem Navigations-Umbau
+// (Welle 2) die Darstellung „Inventar" im RMM-Lagebild (#/rmm?ansicht=geraete&liste=inventar);
+// #/geraete-alle leitet nav-map.js mit allen Filtern dorthin um.
 // Seit der Tiefe-Runde (2026-09-26) seitenweise vom Server: Suche und Filter gehen über den ganzen
-// Bestand und stehen in der Adresse (#/geraete-alle?agent=offline&seite=2), damit die Kacheln der
+// Bestand und stehen in der Adresse (#/rmm?ansicht=geraete&liste=inventar&agent=offline&seite=2), damit die Kacheln der
 // RMM-Übersicht direkt auf eine gefilterte Liste zeigen können.
 const ALL_DEVICES_AGENT_HASH = { any: "mit", none: "ohne", online: "online", offline: "offline" };
 
@@ -639,7 +626,7 @@ function allDevicesHash(f) {
   if (f.problems) p.set("probleme", "1");
   if (f.page > 1) p.set("seite", String(f.page));
   const qs = p.toString();
-  return `#/geraete-alle${qs ? `?${qs}` : ""}`;
+  return `#/rmm?ansicht=geraete&liste=inventar${qs ? `&${qs}` : ""}`;
 }
 
 function allDevicesApiUrl(f, activeOnly) {
@@ -656,9 +643,9 @@ async function renderAllDevicesList(query) {
   const data = await api(allDevicesApiUrl(filters, deviceFileListState.activeOnly));
   renderDeviceListShell({
     customerId: null, crossCustomer: true, items: data.items, server: { filters, data },
-    crumb: `<div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/rmm">RMM</a></div>`,
+    crumb: `<div class="crumb"><a href="#/rmm">RMM</a></div>`,
     intro: "Alle Geräte aller Kunden, seitenweise. Suche und Filter gelten für den ganzen Bestand; Kunden im Papierkorb sind ausgeblendet.",
-    headerSegments: ["Alle Geräte"],
+    headerSegments: [["RMM", "#/rmm"], "Alle Geräte"],
   });
 }
 
@@ -1032,7 +1019,7 @@ if (window.stackRowMenu) {
     const { customerId, key } = row.dataset;
     return [
       { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${encodeURIComponent(key)}` },
-      { label: "Alle Geräte dieses Kunden", href: `#/kunden/${customerId}/geraete-alle` },
+      { label: "Alle Geräte dieses Kunden", href: `#/kunden/${customerId}/geraete` },
       { label: "Kundenseite", href: `#/kunden/${customerId}/it-doku` },
     ];
   });

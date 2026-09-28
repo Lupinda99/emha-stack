@@ -44,7 +44,7 @@ test("alte RMM-Adressen", () => {
   // Ohne zustand zeigte die Flottenliste „Mit Befund" → Kunde › Geräte › Probleme.
   assert.equal(legacyRedirect("/rmm/geraete?kunde=7"), "/kunden/7/geraete?filter=probleme");
   assert.equal(legacyRedirect("/rmm/geraete"), "/rmm?ansicht=geraete");
-  assert.equal(legacyRedirect("/geraete-alle"), "/rmm?ansicht=geraete");
+  assert.equal(legacyRedirect("/geraete-alle"), "/rmm?ansicht=geraete&liste=inventar");
   assert.equal(legacyRedirect("/rmm/vorfaelle"), "/rmm/alarme?ansicht=vorfaelle");
 });
 test("alte Verwaltungsadressen", () => {
@@ -88,7 +88,8 @@ test("Welle 2: Query bleibt erhalten (M3)", () => {
   assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand="), "/kunden/7/geraete");
   assert.equal(legacyRedirect("/rmm/geraete?zustand=offline"), "/rmm?zustand=offline&ansicht=geraete");
   assert.equal(legacyRedirect("/geraete-alle?kunde=3&agent=offline"), "/kunden/3/geraete?filter=probleme");
-  assert.equal(legacyRedirect("/geraete-alle?agent=offline"), "/rmm?ansicht=geraete&zustand=offline");
+  assert.equal(legacyRedirect("/geraete-alle?agent=offline&neustart=1"), "/rmm?ansicht=geraete&liste=inventar&agent=offline&neustart=1");
+  assert.equal(legacyRedirect("/geraete-alle?kunde=3&agent=mit"), "/kunden/3/geraete?filter=agent");
   assert.equal(legacyRedirect("/verwaltung/fristen-erinnerungen"), "/datenpflege/fristen?einstellungen=1");
   assert.equal(legacyRedirect("/lizenzen-ablauf"), "/datenpflege/fristen?tage=60&art=license");
   assert.equal(legacyRedirect("/vorlagen?x=1"), "/datenpflege/vorlagen?x=1");

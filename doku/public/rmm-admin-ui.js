@@ -176,7 +176,7 @@ function rmmAdminSetCustomerFilter(query) {
 }
 
 function withRmmAdmin(key, rendering, query) {
-  const out = withRmmTabs("verwaltung", rendering);
+  const out = withRmmTabs("konfiguration", rendering);
   rmmAdminActive = key;
   rmmAdminSetCustomerFilter(query);
   if (!rmmAdminObserver) {
