@@ -223,6 +223,9 @@
     if (queue.preset === "mine" && username && moduleAllowed("tickets")) {
       return { href: appUrl("tickets") + "/#/tickets?assignee=" + encodeURIComponent(username), label: "Alle meine Tickets im Service Desk" };
     }
+    if (queue.preset === "sla" && moduleAllowed("tickets")) {
+      return { href: appUrl("tickets") + "/#/tickets?sla=gefaehrdet", label: "SLA-gefährdete Tickets im Service Desk" };
+    }
     if (queue.preset === "runbooks" && moduleAllowed("runbooks")) {
       return { href: appUrl("runbooks") + "/#/runs?overdue=true", label: "Überfällige Durchläufe in Runbooks" };
     }

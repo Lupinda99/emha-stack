@@ -682,6 +682,13 @@ async function render() {
   if (assigneeParam) {
     ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: ticketFilter.customerId || "", assignee: assigneeParam.slice(0, 150) };
   }
+  // Design-Runde 3: #/tickets?sla=<gefaehrdet|gerissen|bald> (Dashboard-Kachel „SLA gefährdet")
+  // und #/tickets?view=<Schlüssel einer eingebauten Ansicht> (mine, unassigned, sla, due …).
+  const listHashFilter = tab === "tickets" && !activeTicketId && query ? hashListFilter(query, builtinViews()) : null;
+  if (listHashFilter) {
+    // Ohne die gespeicherte Zuständigkeit/den Status: die Kachel verspricht genau diesen Ausschnitt.
+    ticketFilter = { ...EMPTY_FILTER, customerId: ticketFilter.customerId || "", ...listHashFilter };
+  }
 
   syncTabAttrs();
   // Alle Reiter haben dieselbe Breite (<main class="page-full">, 1760px — die Ticketliste braucht mit

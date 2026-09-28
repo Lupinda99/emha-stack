@@ -42,6 +42,23 @@ function builtinViews() {
   return views;
 }
 
+// Listenfilter aus der Hash-Abfrage (Design-Runde 3): `sla=` in den Wörtern des Dashboards
+// (gefaehrdet = verletzt ODER bald fällig, wie die eingebaute Ansicht „SLA in Gefahr"; gerissen =
+// verletzt; bald = bald fällig) und `view=<Schlüssel>` einer eingebauten Ansicht. Liefert nur die
+// Filterfelder (ohne Kunde und ohne gespeicherte Zuständigkeit) oder null, wenn nichts passt —
+// ein unbekannter Wert ändert die Liste nicht.
+const HASH_SLA = { gefaehrdet: "gefahr", "gefährdet": "gefahr", gefahr: "gefahr", gerissen: "verletzt", verletzt: "verletzt", bald: "bald_faellig", bald_faellig: "bald_faellig" };
+function hashListFilter(query, views) {
+  const params = new URLSearchParams(query || "");
+  const out = {};
+  const viewKey = (params.get("view") || "").trim();
+  const view = viewKey ? (views || []).find((v) => v.key === viewKey) : null;
+  if (view) Object.assign(out, view.filter);
+  const sla = HASH_SLA[(params.get("sla") || "").trim().toLowerCase()];
+  if (sla) out.sla = sla;
+  return Object.keys(out).length ? out : null;
+}
+
 function ownViews() {
   return savedViews.map((v) => ({ key: `own-${v.id}`, id: v.id, name: v.name, filter: pickViewQuery(v.query), own: true }));
 }
