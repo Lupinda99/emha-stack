@@ -176,12 +176,10 @@
 
   // --- Knopf und Zähler -----------------------------------------------------
   // Design-Runde 2: der Zähler an der Glocke soll nur Kritisch+Warnung zeigen, Hinweise nicht (die
-  // sind nicht dringend genug für den roten Punkt). Der leichte /api/console/bell-Aufruf, der den
-  // Zähler VOR dem ersten Öffnen des Panels füllt, liefert aber nur Fälligkeit je Bucket, keine
-  // Schwere je Eintrag (customers/lib/console/today.js counts kennt nur overdue/today/soon) — das
-  // wäre eine Server-Änderung (Datenlogik), die dieses Paket nicht macht. Bis zum ersten Öffnen
-  // zählt bell.due also noch alle Schweregrade mit; severeDue() unten schärft ihn nach, sobald die
-  // vollen Einträge (mit .severity je Eintrag) einmal geladen sind (loadToday/recount).
+  // sind nicht dringend genug für den roten Punkt). /api/console/bell liefert dafür seit der
+  // Nachbesserung d2-fix `due.severe` (overdue/today, nur Kritisch+Warnung, siehe
+  // customers/lib/console/today.js). dueFromBell() unten liest bevorzugt dieses Feld; fehlt es
+  // (alter Server-Stand), fällt es auf severeDue() der zuletzt geladenen „Heute"-Einträge zurück.
   function severeDue(items) {
     const c = { overdue: 0, today: 0 };
     (items || []).forEach((i) => {
@@ -190,6 +188,20 @@
       else if (i.bucket === "today") c.today += 1;
     });
     return c;
+  }
+  // Formt die Antwort von /api/console/bell auf bell.due: overdue/today nur Kritisch+Warnung.
+  function dueFromBell(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    if (raw.severe && typeof raw.severe === "object") {
+      return { overdue: raw.severe.overdue || 0, today: raw.severe.today || 0, soon: raw.soon, degraded: raw.degraded };
+    }
+    // Fallback für einen Server ohne `severe` (alter Stand): aus den zuletzt geladenen "Heute"-
+    // Einträgen nachschärfen, falls das Panel schon einmal geöffnet war.
+    if (todayData && Array.isArray(todayData.items)) {
+      const sev = severeDue(todayData.items);
+      return { overdue: sev.overdue, today: sev.today, soon: raw.soon, degraded: raw.degraded };
+    }
+    return raw;
   }
   function totalCount() {
     const due = bell.due ? bell.due.overdue + bell.due.today : 0;
@@ -217,7 +229,7 @@
     try {
       const data = await api("/api/console/bell");
       const unread = Number(data.unread) || 0;
-      bell = { unread, due: data.due && typeof data.due === "object" ? data.due : null };
+      bell = { unread, due: dueFromBell(data.due) };
       if (lastUnread !== null && unread > lastUnread) {
         announce(unread - lastUnread === 1 ? "Neue Meldung im Posteingang." : unread - lastUnread + " neue Meldungen im Posteingang.");
       }
@@ -542,8 +554,13 @@
         more.type = "button";
         more.setAttribute("data-focus-key", "more-" + key);
         more.addEventListener("click", () => {
+          // Der Knopf verschwindet nach dem Neuzeichnen (keepFocus() in render() findet ihn dann
+          // nicht mehr und springt auf den Reiter zurück) — der Fokus soll stattdessen auf die
+          // erste neu sichtbare Zeile, dieselbe Stelle wie nach Quittieren/Zurückstellen.
+          const firstNew = list[GROUP_LIMIT] ? list[GROUP_LIMIT].id : null;
           expandedGroups.add(key);
           render();
+          focusAfterChange(firstNew);
         });
         section.appendChild(more);
       }

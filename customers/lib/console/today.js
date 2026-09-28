@@ -33,7 +33,7 @@ function dueOf(item) {
 function selectToday(items, { states = new Map(), username = "", now = Date.now(), tz = zoneOf() } = {}) {
   const horizon = now + WINDOW_MS;
   const todayEnd = endOfDay(now, tz);
-  const counts = { overdue: 0, today: 0, soon: 0, total: 0, mine: 0, acked: 0, snoozed: 0 };
+  const counts = { overdue: 0, today: 0, soon: 0, total: 0, mine: 0, acked: 0, snoozed: 0, severe: { overdue: 0, today: 0 } };
   const out = [];
   for (const item of items) {
     const due = dueOf(item);
@@ -60,6 +60,11 @@ function selectToday(items, { states = new Map(), username = "", now = Date.now(
       counts[bucket] += 1;
       counts.total += 1;
       if (mine) counts.mine += 1;
+      // Zähler der Glocke (Design-Runde 2, Nachbesserung d2-fix): Kritisch+Warnung getrennt
+      // gezählt, damit der 60-s-Poll (/api/console/bell) nicht wieder alle Schweregrade mitzählt.
+      if ((bucket === "overdue" || bucket === "today") && (item.severity === "critical" || item.severity === "warning")) {
+        counts.severe[bucket] += 1;
+      }
     }
   }
   out.sort((a, b) => Date.parse(a.due) - Date.parse(b.due) || (SEVERITY_ORDER[a.severity] ?? 3) - (SEVERITY_ORDER[b.severity] ?? 3) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

@@ -89,8 +89,26 @@ test("selectToday: Fenster 48 h, Einteilung, Sortierung nach Fälligkeit, Alarm 
   assert.deepEqual(out.map((i) => i.id), ["m:alarm", "m:today", "m:later"]);
   assert.deepEqual(out.map((i) => i.bucket), ["overdue", "today", "soon"]);
   assert.equal(out[1].mine, true);
-  assert.deepEqual(counts, { overdue: 1, today: 1, soon: 1, total: 3, mine: 1, acked: 0, snoozed: 0 });
+  assert.deepEqual(counts, { overdue: 1, today: 1, soon: 1, total: 3, mine: 1, acked: 0, snoozed: 0, severe: { overdue: 1, today: 1 } });
   assert.equal(dueOf({ kind: "frist", since: "2026-01-01T00:00:00Z" }), null, "nur Alarme fallen auf since zurück");
+});
+
+// Nachbesserung d2-fix: der 60-s-Poll der Glocke (/api/console/bell) überschrieb bell.due mit
+// ALLEN Schweregraden statt nur Kritisch+Warnung — der Zähler sprang zwischen beiden Zuständen.
+// counts.severe zählt overdue/today getrennt nur für Kritisch+Warnung; bei gemischten Schweregraden
+// muss counts.severe von counts abweichen (ohne Fix wäre severe gleich counts, dieser Test rot).
+test("selectToday: counts.severe zählt overdue/today nur für Kritisch+Warnung, nicht Hinweise", () => {
+  const t0 = Date.parse("2026-09-26T08:00:00Z");
+  const items = [
+    { id: "m:crit-overdue", severity: "critical", problem: "kritisch überfällig", dueAt: new Date(t0 - HOUR).toISOString() },
+    { id: "m:info-overdue", severity: "info", problem: "Hinweis überfällig", dueAt: new Date(t0 - 2 * HOUR).toISOString() },
+    { id: "m:warn-today", severity: "warning", problem: "Warnung heute", dueAt: new Date(t0 + 2 * HOUR).toISOString() },
+    { id: "m:info-today", severity: "info", problem: "Hinweis heute", dueAt: new Date(t0 + 3 * HOUR).toISOString() },
+  ];
+  const { counts } = selectToday(items, { now: t0, tz: "Europe/Berlin" });
+  assert.equal(counts.overdue, 2, "beide überfälligen Einträge zählen für den Bucket");
+  assert.equal(counts.today, 2, "beide heutigen Einträge zählen für den Bucket");
+  assert.deepEqual(counts.severe, { overdue: 1, today: 1 }, "nur Kritisch/Warnung zählen für die Glocke");
 });
 
 test("selectToday: Quittung gilt nur für dieselbe Signatur, Zurückstellung nur bis zum Ablauf", () => {
@@ -165,7 +183,7 @@ test("GET /api/console/today: nur Fälliges, mine markiert, Zustand wirkt je Nut
 
   const bell = await call("GET", "/api/console/bell", { headers: TECH });
   assert.equal(bell.status, 200);
-  assert.deepEqual(bell.data.due, { overdue: 0, today: 0, soon: 0, degraded: 0 });
+  assert.deepEqual(bell.data.due, { overdue: 0, today: 0, soon: 0, degraded: 0, severe: { overdue: 0, today: 0 } });
 
   await call("POST", "/api/console/attention/state", { headers: TECH, body: { id: "tickets:ticket:1", action: "unack" } });
   await call("POST", "/api/console/attention/state", { headers: TECH, body: { id: "tickets:ticket:2", action: "unsnooze" } });

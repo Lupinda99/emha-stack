@@ -251,13 +251,15 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
 
   // Zähler der Glocke: ungelesen im Posteingang plus aktive „Heute"-Einträge (überfällig und heute
   // fällig). Die nächsten 48 h zählen nicht mit — sie stehen im Panel, sind aber noch nicht dran.
+  // `severe` (Design-Runde 2, Nachbesserung d2-fix) zählt dieselben zwei Buckets nur für
+  // Kritisch+Warnung — die Glocke zeigt im roten Punkt nur diese, Hinweise bleiben außen vor.
   router.get("/bell", limitBy(bellLimiter), safe(async (req, res) => {
     const c = ctx(req);
     const unread = inbox.unreadCount(db, c.username, { apps: allowedSlugs(c.groups) });
     let due = null;
     try {
       const t = await today(db, { ...fanoutOpts(c), username: c.username });
-      due = { overdue: t.counts.overdue, today: t.counts.today, soon: t.counts.soon, degraded: t.degraded.length };
+      due = { overdue: t.counts.overdue, today: t.counts.today, soon: t.counts.soon, degraded: t.degraded.length, severe: t.counts.severe };
     } catch {
       due = null; // Fan-out gescheitert: der Posteingang zählt trotzdem.
     }
