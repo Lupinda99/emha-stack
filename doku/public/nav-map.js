@@ -106,14 +106,12 @@
       return withQuery("/rmm", p.toString());
     }],
     // Geräte-Lagebild (#/rmm/geraete): Zustandsfilter heißt in der einen Liste genauso (zustand=),
-    // Vorgabe war „Mit Befund". Mit Kunde → Kunde › Geräte.
+    // Vorgabe war „Mit Befund". Mit Kunde → Kunde › Geräte, ohne ausdrücklichen Zustand mit
+    // Filter „Alle" (Live-Check N2: „Probleme" versteckte Geräte, die der Nutzer dort erwartet).
     [/^rmm\/geraete$/, (m, q) => {
       const p = new URLSearchParams(q || "");
       const kunde = kundeParam(p);
-      if (kunde) {
-        if (!p.has("zustand")) p.set("zustand", "problems");
-        return kundeGeraeteZiel(kunde, p);
-      }
+      if (kunde) return kundeGeraeteZiel(kunde, p);
       if (!p.has("zustand")) p.set("zustand", "problems");
       if (p.get("zustand") === "") p.delete("zustand");
       return withQuery("/rmm", null, { ansicht: "geraete", ...Object.fromEntries(p) });
@@ -148,7 +146,21 @@
     [/^lizenzen-ablauf$/, (m, q) => withQuery("/datenpflege/fristen", q, { tage: "60", art: "license" })],
     [/^vorlagen$/, (m, q) => withQuery("/datenpflege/vorlagen", q)],
     [/^verlauf(?:\/(.+))?$/, (m, q) => withQuery(`/datenpflege/verlauf${m[1] ? `/${m[1]}` : ""}`, q)],
+    // Live-Check N3: Alarme ohne Kunde = RMM › Alarme; die IT-Doku-Listen gab es nur je Kunde —
+    // ohne Kunde bleibt nur die Kundenliste (statt „Seite nicht gefunden").
+    [/^alerts$/, (m, q) => withQuery("/rmm/alarme", q)],
+    [/^(vlans|verbindungen|netzwerkplan|assets|dokumente)$/, () => "/kunden"],
   ];
+  // Live-Check N3: die App routet über den Hash. Ein alter Link als echter Pfad
+  // (https://doku…/kunden/7/vlans, /geraete-alle) bekommt vom Server index.html (SPA-Auffangpfad),
+  // route() las aber nur den (leeren) Hash und zeigte die Kundenliste. pathToHash macht aus dem Pfad
+  // den Hash, den legacyRedirect/route() danach wie gewohnt auflösen. null = nichts zu tun.
+  function pathToHash(pathname, hash) {
+    if (hash && hash !== "#") return null;
+    const p = String(pathname || "").replace(/\/+$/, "");
+    if (!p || p === "/index.html") return null;
+    return `#${p.startsWith("/") ? p : `/${p}`}`;
+  }
   function legacyRedirect(hash) {
     const raw = String(hash || "").replace(/^#?\/?/, "");
     if (!raw) return null;
@@ -167,7 +179,7 @@
     const m = /^kunden\/(\d+)(?:\/|$)/.exec(raw);
     return m ? m[1] : null;
   }
-  const api = { CUSTOMER_TABS, IT_DOKU_SECTIONS, customerTabHref, legacyRedirect, customerIdFromHash };
+  const api = { CUSTOMER_TABS, IT_DOKU_SECTIONS, customerTabHref, legacyRedirect, customerIdFromHash, pathToHash };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuNav = api;
 })(typeof window !== "undefined" ? window : globalThis);

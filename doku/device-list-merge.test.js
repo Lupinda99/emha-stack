@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { mergeDeviceRows, filterRows } = require("./public/device-list-merge.js");
+const { mergeDeviceRows, filterRows, groupRows, pendingAgentsFor, URGENT_GROUP } = require("./public/device-list-merge.js");
 const devices = [{ id: 1, name: "SRV01" }, { id: 2, name: "NAS" }];
 const agents = [
   { id: 10, general_device_id: 1, state: "online" },
@@ -103,4 +103,60 @@ test("Suche filtert „nur Agent“ und „nur Schrank“ immer mit (Fixrunde 3,
   assert.deepEqual(out.agents.map((a) => a.id), [2, 3]);   // Agent mit Gerät folgt der Gerätesuche (anderswo)
   assert.deepEqual(out.racks.map((r) => r.id), [6]);
   assert.equal(searchUnlinked([{ id: 1, hostname: "x" }], [{ id: 5, name: "y" }], "").racks.length, 1);
+});
+
+// --- Live-Check 2026-09-29 ------------------------------------------------------------------------
+// N1: ein Gerät, dessen Agent auf Freigabe wartet, gehört genau zu „Mit Agent“ (und „Probleme“),
+// nie zusätzlich zu „Ohne Agent“ — weder mit Doku-Gerät noch als „nur Agent“-Zeile.
+test("Live-Check N1: wartender Agent nur unter „Mit Agent“, nicht unter „Ohne Agent“", () => {
+  const pendingLinked = { id: 40, general_device_id: 1, state: "pending" };
+  const pendingAlone = { id: 41, general_device_id: null, hostname: "NB-NEU-01", state: "pending" };
+  const rows = mergeDeviceRows(devices, [pendingLinked, pendingAlone]);
+  const inSeg = (seg) => filterRows(rows, seg).map((r) => r.key);
+  for (const key of ["d1", "a41"]) {
+    assert.ok(inSeg("agent").includes(key), key);
+    assert.ok(!inSeg("ohne").includes(key), key);
+    assert.ok(inSeg("probleme").includes(key), key);
+  }
+  // Jede Zeile in genau einem der beiden Filter „Mit Agent“/„Ohne Agent“.
+  for (const r of rows) assert.equal(inSeg("agent").includes(r.key) + inSeg("ohne").includes(r.key), 1, r.key);
+  // Die Hinweisleiste „wartet auf Freigabe“ erscheint unter „Ohne Agent“ nicht.
+  const raw = [{ id: 40, approval_pending_at: "2026-09-29", status: "quarantined" }, { id: 42, approval_pending_at: "2026-09-29", status: "revoked" }];
+  assert.deepEqual(pendingAgentsFor(raw, "ohne"), []);
+  for (const seg of ["", "agent", "probleme"]) assert.deepEqual(pendingAgentsFor(raw, seg).map((a) => a.id), [40], seg);
+});
+
+// M2: Vorgabe Dringlichkeit — Befunde oben (offline vor unregelmäßig vor Freigabe), der Rest nach
+// Standort; „Name“ gruppiert nur nach Standort. „Ohne Standort“ immer am Ende.
+test("Live-Check M2: Sortierung Dringlichkeit (Vorgabe) und Name", () => {
+  const rows = mergeDeviceRows(
+    [
+      { id: 1, name: "AP-01", location: "Zentrale" },
+      { id: 2, name: "SRV-01", location: "Zentrale" },
+      { id: 3, name: "PC-B", location: "Bauhof" },
+      { id: 4, name: "NAS", location: "" },
+      { id: 5, name: "PC-A", location: "Bauhof" },
+    ],
+    [
+      { id: 10, general_device_id: 2, state: "online" },
+      { id: 11, general_device_id: 3, state: "pending" },
+      { id: 12, general_device_id: 5, state: "offline" },
+      { id: 13, general_device_id: 1, state: "warn" },
+    ]
+  );
+  const shape = (groups) => groups.map(([g, list]) => [g, list.map((r) => r.name)]);
+  const urgent = shape(groupRows(rows));
+  assert.deepEqual(urgent, [
+    [URGENT_GROUP, ["PC-A", "AP-01", "PC-B"]],
+    ["Zentrale", ["SRV-01"]],
+    ["Ohne Standort", ["NAS"]],
+  ]);
+  assert.deepEqual(shape(groupRows(rows, "dringlichkeit")), urgent);
+  assert.deepEqual(shape(groupRows(rows, "name")), [
+    ["Bauhof", ["PC-A", "PC-B"]],
+    ["Zentrale", ["AP-01", "SRV-01"]],
+    ["Ohne Standort", ["NAS"]],
+  ]);
+  // Ohne Befund keine leere Dringlichkeitsgruppe.
+  assert.deepEqual(groupRows(mergeDeviceRows(devices, [])).map(([g]) => g), ["Ohne Standort"]);
 });

@@ -4391,8 +4391,8 @@ function drawItDoku(customerId, locations) {
         ${netzFoldHtml("wlan", "WLAN", wlanOpen)}
         ${netzFoldHtml("ipplan", "IP-Plan", ipplanOpen)}
         ${netzFoldHtml("vlan", "VLANs", vlanOpen)}
-        ${netzFoldHtml("plan", "Netzwerkplan", planOpen)}
-        ${netzFoldHtml("conn", "Verbindungen", connOpen)}
+        ${netzFoldHtml("plan", "Netzwerkplan", planOpen, true)}
+        ${netzFoldHtml("conn", "Verbindungen", connOpen, true)}
       </div>`;
     wireNetzFoldPersistence(contentEl);
     renderNetworkOverviewSection(document.getElementById("netz-overview-mount"), itDokuActiveLocationId);
@@ -4415,12 +4415,13 @@ function drawItDoku(customerId, locations) {
       // renderNetworkPlan durch, statt beim Umbetten in den eingebetteten Abschnitt zu verschwinden.
       const params = { location: String(itDokuActiveLocationId || "") };
       if (focusGeraet) params.geraet = focusGeraet;
-      renderNetworkPlan(customerId, new URLSearchParams(params), { embedded: true, container: document.getElementById("netz-fold-plan-body") });
+      loadNetzFold("plan", "Netzwerkplan", (container) =>
+        renderNetworkPlan(customerId, new URLSearchParams(params), { embedded: true, container }));
     };
     const loadConnIfOpen = () => {
       if (connLoaded || !document.getElementById("netz-fold-conn")?.open) return;
       connLoaded = true;
-      renderConnections(customerId, { container: document.getElementById("netz-fold-conn-body") });
+      loadNetzFold("conn", "Verbindungen", (container) => renderConnections(customerId, { container }));
     };
     document.getElementById("netz-fold-plan")?.addEventListener("toggle", loadPlanIfOpen);
     document.getElementById("netz-fold-conn")?.addEventListener("toggle", loadConnIfOpen);
@@ -4468,11 +4469,26 @@ function drawItDoku(customerId, locations) {
 
 // Ein aufklappbarer Abschnitt im Netzwerk-Reiter (shared/tokens.css `.fold`). Die Anzahl setzt
 // der jeweilige Abschnitt nach dem Laden selbst (setNetzFoldCount).
-function netzFoldHtml(key, title, open) {
+// `lazy` (Netzwerkplan, Verbindungen): lädt erst beim Aufklappen. Bis dahin KEIN Ladezustand —
+// ein zugeklappter Abschnitt mit aria-busy="true" wäre ein Dauer-Spinner, der nie aufgelöst wird
+// (Live-Check M1). Den Ladezustand setzt erst der Start des Ladens (loadNetzFold).
+function netzFoldHtml(key, title, open, lazy = false) {
   return `<details class="fold" id="netz-fold-${key}"${open ? " open" : ""}>
     <summary>${escapeHtml(title)} <span class="fold-count" id="netz-fold-${key}-count"></span></summary>
-    <div class="fold-body" id="netz-fold-${key}-body">${loadingTextHtml(`Lädt ${title} …`)}</div>
+    <div class="fold-body" id="netz-fold-${key}-body">${lazy ? `<p class="muted">Wird beim Aufklappen geladen.</p>` : loadingTextHtml(`Lädt ${title} …`)}</div>
   </details>`;
+}
+// Lädt einen `lazy`-Abschnitt: erst Ladezustand, dann Inhalt — scheitert das Laden, steht der
+// Fehler im Abschnitt statt eines ewigen „Lädt …" (unbehandelte Ablehnung vorher).
+function loadNetzFold(key, title, run) {
+  const body = document.getElementById(`netz-fold-${key}-body`);
+  if (!body) return;
+  body.innerHTML = loadingTextHtml(`Lädt ${title} …`);
+  Promise.resolve()
+    .then(() => run(body))
+    .catch((err) => {
+      body.innerHTML = `<p class="muted">${escapeHtml(title)} konnte nicht geladen werden: ${escapeHtml(err.message)}</p>`;
+    });
 }
 function setNetzFoldCount(key, text) {
   const el = document.getElementById(`netz-fold-${key}-count`);
@@ -7430,6 +7446,10 @@ async function renderAuditLog(customerId, requestId = "") {
 const domReady = document.readyState === "loading"
   ? new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }))
   : Promise.resolve();
+// Live-Check N3: ein alter Link als echter Pfad (/kunden/7/vlans) — der Server liefert index.html,
+// gelesen wird aber nur der Hash. Pfad → Hash (nav-map.js), dann routet legacyRedirect weiter.
+const pathHash = window.dokuNav && window.dokuNav.pathToHash(window.location.pathname, window.location.hash);
+if (pathHash) history.replaceState(null, "", "/" + window.location.search + pathHash);
 Promise.all([loadMe(), domReady]).then(() => route());
 
 // ============================================================================
@@ -7644,6 +7664,8 @@ async function renderDevicesView(customerId, deviceId, query) {
     serverFiltered: !!qFromHash,
     type: sameCustomer ? deviceViewState.type || "" : "",
     tag: sameCustomer ? deviceViewState.tag || "" : "",
+    // Live-Check M2: Sortierung Dringlichkeit (Vorgabe) | Name, bleibt beim selben Kunden erhalten.
+    sort: sameCustomer && deviceViewState.sort === "name" ? "name" : "dringlichkeit",
     tagsById,
     selected: new Set(),
     agents: agentsRes ? agentsRes.items : [], agentsAvailable: !!agentsRes, segment: agentsRes ? segment : "", customer,
@@ -7664,6 +7686,7 @@ async function renderDevicesView(customerId, deviceId, query) {
     <div class="toolbar">
       ${deviceSegmentedHtml(customerId, deviceId, segment, mergedAll)}
       ${types.length > 1 ? `<label class="sr-only" for="dev-type">Typ</label><select id="dev-type" aria-label="Typ"><option value="">Alle Typen</option>${types.map((t) => `<option value="${escapeHtml(t)}"${t.toLowerCase() === deviceViewState.type.toLowerCase() ? " selected" : ""}>${escapeHtml(t)}</option>`).join("")}</select>` : ""}
+      <label class="sr-only" for="dev-sort">Sortierung</label><select id="dev-sort" aria-label="Sortierung"><option value="dringlichkeit"${deviceViewState.sort === "name" ? "" : " selected"}>Dringlichkeit</option><option value="name"${deviceViewState.sort === "name" ? " selected" : ""}>Name</option></select>
       ${allTags.length ? `<label class="sr-only" for="dev-tag">Tag</label><select id="dev-tag" aria-label="Tag"><option value="">Alle Tags</option>${allTags.map((t) => `<option value="${escapeHtml(t)}"${t.toLowerCase() === deviceViewState.tag.toLowerCase() ? " selected" : ""}>${escapeHtml(t)}</option>`).join("")}</select>` : ""}
       <span class="spacer"></span>
       <div class="cluster">
@@ -7710,6 +7733,7 @@ async function renderDevicesView(customerId, deviceId, query) {
   wireDeviceHints(customerId, reload);
   document.getElementById("dev-type")?.addEventListener("change", (e) => { deviceViewState.type = e.target.value; renderDeviceRail(deviceId); });
   document.getElementById("dev-tag")?.addEventListener("change", (e) => { deviceViewState.tag = e.target.value; renderDeviceRail(deviceId); });
+  document.getElementById("dev-sort")?.addEventListener("change", (e) => { deviceViewState.sort = e.target.value; renderDeviceRail(deviceId); });
   wireDevicePflege(customerId);
 
   renderDeviceRail(deviceId);
@@ -7860,7 +7884,8 @@ function deviceHintsHtml(customerId, reenrollments, uploads) {
   }
   // I1: wartende Agenten freigeben — je Kunde nur hier (approveAgents, dieselbe Funktion wie
   // Konfiguration › Freigaben und Lebenszyklus kundenübergreifend).
-  const pending = (deviceViewState.agents || []).filter((a) => a.approval_pending_at && a.status !== "revoked" && a.status !== "disabled");
+  // Live-Check N1: unter „Ohne Agent" keine Freigabe-Leiste (device-list-merge.js pendingAgentsFor).
+  const pending = window.dokuDeviceListMerge.pendingAgentsFor(deviceViewState.agents, deviceViewState.segment);
   if (pending.length) {
     const mayApprove = can("rmm.agent.quarantine");
     parts.push(`<section class="dash-card is-accent-edge">
@@ -7997,17 +8022,14 @@ function renderDeviceRail(selectedId) {
   }
 
   const selKey = deviceRowKeyFor(selectedId);
-  // Nach Standort gruppiert, ohne Standort am Ende — dieselbe Reihenfolge wie zuvor je Gerät.
-  const groups = new Map();
-  for (const r of rows) {
-    const key = r.location || "Ohne Standort";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(r);
-  }
+  // Live-Check M2: Vorgabe Dringlichkeit (Geräte mit Befund oben, eigene Gruppe), sonst nach
+  // Standort — ohne Standort am Ende (device-list-merge.js groupRows).
+  const groups = M.groupRows(rows, deviceViewState.sort);
 
   const cid = deviceViewState.customerId;
-  list.innerHTML = [...groups.entries()]
+  list.innerHTML = groups
     .map(([location, groupRows]) => {
+      const urgentGroup = location === M.URGENT_GROUP;
       const items = groupRows
         .map((r) => {
           const selected = r.key === selKey;
@@ -8019,7 +8041,10 @@ function renderDeviceRail(selectedId) {
             : { dot: "is-never", label: "kein Doku-Gerät" };
           const ag = DEVICE_ROW_AGENT_STATE[r.agentState];
           const rackName = r.rackDeviceId != null ? ((deviceViewState.racks || []).find((x) => x.id === r.rackDeviceId) || {}).rackName : "";
-          const suffix = r.deviceId != null ? "" : r.rackDeviceId != null ? ` — nur Schrank${rackName ? ` (${escapeHtml(rackName)})` : ""}` : " — nur Agent";
+          // In der Gruppe „Braucht Aufmerksamkeit" fehlt die Standort-Überschrift — der Standort
+          // steht dann an der Zeile.
+          const suffix = (r.deviceId != null ? "" : r.rackDeviceId != null ? ` — nur Schrank${rackName ? ` (${escapeHtml(rackName)})` : ""}` : " — nur Agent")
+            + (urgentGroup && r.location ? ` · ${escapeHtml(r.location)}` : "");
           // Ankreuzfeld für Doku-Geräte (Sammelaktionen wirken auf general_devices) — für alle, denn
           // „Etiketten drucken" braucht kein Schreibrecht (Review M3); schreibende Aktionen der Leiste
           // stehen weiter hinter meState.canWrite.
@@ -8745,7 +8770,9 @@ function agentCardHtml(customerId, info, tokens, locations) {
                    // Seit Agent 2.7.3 ist die MSI der Standardweg: unveränderte Datei, der Token
                    // steht im Dateinamen (server.js sendMsiWithToken). Das ZIP mit Skript bleibt
                    // für GPO und Freigaben, wo der Dateiname nicht mitreist.
-                   (l) => `<li class="agent-loc">
+                   // `cluster` (tokens.css): auf schmalen Schirmen brechen die Knöpfe um statt
+                   // die Seite zu verbreitern (Live-Check M3); am Desktop passt alles in eine Zeile.
+                   (l) => `<li class="agent-loc cluster">
                      <span class="agent-loc-name">${escapeHtml(l.name)}</span>
                      <a class="btn btn-primary btn-sm" href="/api/locations/${l.id}/agent-msi" download>Installationsdatei (MSI)</a>
                      <a class="btn btn-ghost btn-sm" href="/api/locations/${l.id}/agent-paket" download

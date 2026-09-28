@@ -307,9 +307,10 @@ function buildNetplanSvg(customerId, layout, { showLocationLabels }) {
   const groupsLayer = svgEl("g", { class: "netplan-layer-groups" });
   const edgesLayer = svgEl("g", { class: "netplan-layer-edges" });
   const nodesLayer = svgEl("g", { class: "netplan-layer-nodes" });
+  // Live-Check M1: `g` war const und wurde neu zugewiesen — TypeError bei nur einem Standort bzw.
+  // gewähltem Standort (showLocationLabels false), der Netzwerkplan kam nie an.
   for (const g of layout.groups) {
-    if (!showLocationLabels) g = Object.assign({}, g, { name: "" });
-    groupsLayer.appendChild(netplanGroupEl(g));
+    groupsLayer.appendChild(netplanGroupEl(showLocationLabels ? g : Object.assign({}, g, { name: "" })));
   }
   for (const e of layout.edges) edgesLayer.appendChild(netplanEdgeEl(e));
   for (const n of layout.nodes) nodesLayer.appendChild(netplanNodeEl(customerId, n));

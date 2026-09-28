@@ -122,7 +122,41 @@
     };
   }
 
-  const api = { mergeDeviceRows, filterRows, filterByType, filterByTag, typesOf, searchUnlinked, PROBLEM_STATES };
+  // Live-Check M2: Sortierung der Kunden-Geräteliste. Vorgabe „dringlichkeit": Geräte mit Befund
+  // (offline, Kontakt unregelmäßig, wartet auf Freigabe — in dieser Reihenfolge) oben in einer
+  // eigenen Gruppe, der Rest nach Standort. „name": nur nach Standort, darin alphabetisch.
+  // Standortgruppen alphabetisch, „Ohne Standort" am Ende. Ergebnis: [[Gruppenname, Zeilen], …].
+  const SORT_MODES = ["dringlichkeit", "name"];
+  const URGENCY = { offline: 0, warn: 1, pending: 2 };
+  const URGENT_GROUP = "Braucht Aufmerksamkeit";
+  const NO_LOCATION = "Ohne Standort";
+  const byName = (x, y) => String(x.name || "").localeCompare(String(y.name || ""), "de");
+  function groupRows(rows, mode) {
+    const urgentFirst = mode !== "name";
+    const urgent = [];
+    const groups = new Map();
+    for (const r of rows || []) {
+      if (urgentFirst && PROBLEM_STATES.has(r.agentState)) { urgent.push(r); continue; }
+      const key = r.location || NO_LOCATION;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r);
+    }
+    const out = [...groups.entries()]
+      .sort(([a], [b]) => (a === NO_LOCATION) - (b === NO_LOCATION) || a.localeCompare(b, "de"))
+      .map(([k, list]) => [k, list.slice().sort(byName)]);
+    if (urgent.length) out.unshift([URGENT_GROUP, urgent.sort((x, y) => URGENCY[x.agentState] - URGENCY[y.agentState] || byName(x, y))]);
+    return out;
+  }
+
+  // Live-Check N1: die Hinweisleiste „wartet auf Freigabe" gehört zu Agenten — unter „Ohne Agent"
+  // verlinkte sie ein Gerät, das die Liste darunter (richtig) nicht zeigt. Rein: welche wartenden
+  // Agenten die Leiste im jeweiligen Filter zeigt.
+  function pendingAgentsFor(agents, segment) {
+    if (segment === "ohne") return [];
+    return (agents || []).filter((a) => a.approval_pending_at && a.status !== "revoked" && a.status !== "disabled");
+  }
+
+  const api = { mergeDeviceRows, filterRows, filterByType, filterByTag, typesOf, searchUnlinked, groupRows, pendingAgentsFor, SORT_MODES, URGENT_GROUP, PROBLEM_STATES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceListMerge = api;
 })(typeof window !== "undefined" ? window : globalThis);
