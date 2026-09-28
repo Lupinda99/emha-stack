@@ -457,7 +457,7 @@ async function renderOverview() {
 
   const disk = extra.disk;
   const diskHtml = disk
-    ? `<div><dt>Festplatte (Host)</dt><dd class="${disk.usedPercent >= 90 ? "status-fail" : disk.usedPercent >= 75 ? "status-warn" : ""}">${disk.usedPercent >= 90 ? '<span aria-hidden="true">✕</span> ' : disk.usedPercent >= 75 ? '<span aria-hidden="true">!</span> ' : ""}${disk.usedPercent.toFixed(1)} % belegt (${(disk.usedBytes / 1e9).toFixed(0)} / ${(disk.totalBytes / 1e9).toFixed(0)} GB)</dd></div>`
+    ? `<div><dt>Festplatte (Host)</dt><dd class="${disk.usedPercent >= 90 ? "status-fail" : disk.usedPercent >= 75 ? "status-warn" : ""}">${disk.usedPercent >= 90 ? '<span aria-hidden="true">✕</span> ' : disk.usedPercent >= 75 ? '<span aria-hidden="true">!</span> ' : ""}${fmtPct(disk.usedPercent)} belegt (${(disk.usedBytes / 1e9).toFixed(0)} / ${(disk.totalBytes / 1e9).toFixed(0)} GB)</dd></div>`
     : `<div><dt>Festplatte (Host)</dt><dd class="is-empty">nicht verfügbar (kein Host-Mount konfiguriert)</dd></div>`;
 
   const criticalCount = groups.filter((g) => g.severity === "critical").length;
