@@ -484,14 +484,14 @@ function render() {
         </div>
       </div>
     </div>
+    <div class="tabs" role="tablist" aria-label="Bereich" id="page-tabs">
+      <button type="button" role="tab" id="ptab-erzeugen" aria-selected="${section === "erzeugen"}" aria-controls="section-view" class="tab-btn ${section === "erzeugen" ? "active" : ""}" data-section="erzeugen">Erzeugen</button>
+      <button type="button" role="tab" id="ptab-vorlagen" aria-selected="${section === "vorlagen"}" aria-controls="section-view" class="tab-btn ${section === "vorlagen" ? "active" : ""}" data-section="vorlagen">Vorlagen</button>
+      <button type="button" role="tab" id="ptab-feiertage" aria-selected="${section === "feiertage"}" aria-controls="section-view" class="tab-btn ${section === "feiertage" ? "active" : ""}" data-section="feiertage">Feiertage</button>
+      <button type="button" role="tab" id="ptab-zweisprachig" aria-selected="${section === "zweisprachig"}" aria-controls="section-view" class="tab-btn ${section === "zweisprachig" ? "active" : ""}" data-section="zweisprachig">Zweisprachig</button>
+      <button type="button" role="tab" id="ptab-bibliothek" aria-selected="${section === "bibliothek"}" aria-controls="section-view" class="tab-btn ${section === "bibliothek" ? "active" : ""}" data-section="bibliothek">Bibliothek</button>
+    </div>
     <div class="card">
-      <div class="tabs" role="tablist" aria-label="Bereich" id="page-tabs">
-        <button type="button" role="tab" id="ptab-erzeugen" aria-selected="${section === "erzeugen"}" aria-controls="section-view" class="tab-btn ${section === "erzeugen" ? "active" : ""}" data-section="erzeugen">Erzeugen</button>
-        <button type="button" role="tab" id="ptab-vorlagen" aria-selected="${section === "vorlagen"}" aria-controls="section-view" class="tab-btn ${section === "vorlagen" ? "active" : ""}" data-section="vorlagen">Vorlagen</button>
-        <button type="button" role="tab" id="ptab-feiertage" aria-selected="${section === "feiertage"}" aria-controls="section-view" class="tab-btn ${section === "feiertage" ? "active" : ""}" data-section="feiertage">Feiertage</button>
-        <button type="button" role="tab" id="ptab-zweisprachig" aria-selected="${section === "zweisprachig"}" aria-controls="section-view" class="tab-btn ${section === "zweisprachig" ? "active" : ""}" data-section="zweisprachig">Zweisprachig</button>
-        <button type="button" role="tab" id="ptab-bibliothek" aria-selected="${section === "bibliothek"}" aria-controls="section-view" class="tab-btn ${section === "bibliothek" ? "active" : ""}" data-section="bibliothek">Bibliothek</button>
-      </div>
       <div role="tabpanel" id="section-view" ${isTab ? `aria-labelledby="ptab-${section}"` : ""}></div>
     </div>
   `;
@@ -718,8 +718,8 @@ function renderErzeugen(panel) {
       const presetInfo = presetsById[presetId] || presetsById.generic;
       resultEl.innerHTML = `
         <p class="format-badge"><span class="badge badge-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>${escapeHtml(presetInfo.label)} · Format verifiziert</span></p>
-        <audio controls src="${url}" style="width:100%; margin-top:var(--space-2);"></audio>
-        <div style="display:flex; gap:var(--space-2); margin-top:var(--space-3); flex-wrap:wrap;">
+        <audio controls src="${url}" class="w-full mt-2"></audio>
+        <div class="cluster mt-3">
           <a class="btn btn-ghost" id="dl-link">Herunterladen</a>
           <button type="button" class="btn btn-ghost" id="save-lib-btn">In Bibliothek speichern</button>
         </div>
@@ -741,7 +741,7 @@ function renderErzeugen(panel) {
           </select>
           <label for="lib-tags">Tags (Komma-getrennt, optional)</label>
           <input id="lib-tags" type="text" placeholder="z.B. support, warteschleife">
-          <button type="button" class="btn btn-primary" id="lib-save-confirm" style="margin-top:var(--space-2);">Speichern</button>
+          <button type="button" class="btn btn-primary mt-2" id="lib-save-confirm">Speichern</button>
         `;
         document.getElementById("lib-save-confirm").addEventListener("click", async () => {
           const name = document.getElementById("lib-name").value.trim();
@@ -804,7 +804,7 @@ function renderVorlagenSection(panel) {
               <div class="tpl-item-name">${escapeHtml(t.name)}${t.builtin ? ` <span class="muted">(mitgeliefert)</span>` : ""}</div>
               <div class="muted tpl-item-body">${escapeHtml(t.body)}</div>
             </div>
-            ${t.builtin ? "" : `<button type="button" class="btn btn-ghost tpl-delete" data-id="${t.id}" style="color:var(--danger);">Löschen</button>`}
+            ${t.builtin ? "" : `<button type="button" class="btn btn-danger tpl-delete" data-id="${t.id}">Löschen</button>`}
           </div>`
                 )
                 .join("")
@@ -1199,7 +1199,7 @@ function renderZweisprachigSection(panel) {
             )
             .join("")}
         </div>
-        <div style="margin-top:var(--space-3);">${zipLink}</div>`;
+        <div class="mt-3">${zipLink}</div>`;
       await reloadTags();
     } catch (err) {
       resultEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
@@ -1227,7 +1227,7 @@ function pronunciationRowsHtml(entries) {
               <td>${escapeHtml(e.word)}</td>
               <td>${escapeHtml(e.replacement)}</td>
               <td>${e.caseSensitive ? "✓ beachten" : "– egal"}</td>
-              <td><button type="button" class="btn btn-ghost pron-delete" data-id="${e.id}" style="color:var(--danger);">Löschen</button></td>
+              <td><button type="button" class="btn btn-danger pron-delete" data-id="${e.id}">Löschen</button></td>
             </tr>`
             )
             .join("")}
@@ -1255,7 +1255,7 @@ function renderAusspracheSection(panel) {
       <label for="pron-replacement">Sprechweise</label>
       <input id="pron-replacement" type="text" maxlength="200" required placeholder="z.B. Emm-Ha">
       <label class="check"><input type="checkbox" id="pron-case"> Groß-/Kleinschreibung beachten</label>
-      <button type="submit" class="btn btn-primary" id="pron-submit" style="margin-top:var(--space-2);">Hinzufügen</button>
+      <button type="submit" class="btn btn-primary mt-2" id="pron-submit">Hinzufügen</button>
     </form>
     <div id="pron-form-result"></div>
   `;
@@ -1327,7 +1327,7 @@ function musicBedRowsHtml(beds) {
         <audio controls src="/api/music-beds/${b.id}/audio" style="width:100%; max-width:320px; margin-top:var(--space-1);"></audio>
       </div>
       <div class="library-item-actions">
-        <button type="button" class="btn btn-ghost music-delete" data-id="${b.id}" style="color:var(--danger);">Löschen</button>
+        <button type="button" class="btn btn-danger music-delete" data-id="${b.id}">Löschen</button>
       </div>
     </div>`
     )
@@ -1353,7 +1353,7 @@ function renderMusikSection(panel) {
       <input id="music-name" type="text" maxlength="100" required placeholder="z.B. Klassik leise">
       <label for="music-file">Datei (MP3 oder WAV)</label>
       <input id="music-file" type="file" accept="audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav" required>
-      <button type="submit" class="btn btn-primary" id="music-submit" style="margin-top:var(--space-2);">Hochladen</button>
+      <button type="submit" class="btn btn-primary mt-2" id="music-submit">Hochladen</button>
     </form>
     <div id="music-form-result"></div>
   `;
@@ -1516,7 +1516,7 @@ async function reloadLibraryTrash() {
       </div>
       <div class="library-item-actions">
         <button type="button" class="btn btn-ghost lib-trash-restore" data-id="${item.id}">Wiederherstellen</button>
-        <button type="button" class="btn btn-ghost lib-trash-purge" data-id="${item.id}" style="color:var(--danger);">Endgültig löschen</button>
+        <button type="button" class="btn btn-danger lib-trash-purge" data-id="${item.id}">Endgültig löschen</button>
       </div>
     </div>`
     )
@@ -1604,7 +1604,7 @@ function renderBibliothekSection(panel) {
       <label for="new-cust-name">Name des Kunden</label>
       <input id="new-cust-name" type="text" maxlength="100">
       <p class="muted">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
-      <button type="button" class="btn btn-primary" id="new-cust-confirm" style="margin-top:var(--space-2);">Anlegen</button>`;
+      <button type="button" class="btn btn-primary mt-2" id="new-cust-confirm">Anlegen</button>`;
     document.getElementById("new-cust-confirm").addEventListener("click", async () => {
       const name = document.getElementById("new-cust-name").value.trim();
       if (!name) return;
@@ -1648,7 +1648,7 @@ function renderLibraryList() {
         ${item.versionCount > 1 ? `<button type="button" class="btn btn-ghost lib-versions" data-id="${item.id}">Versionen (${item.versionCount})</button>` : ""}
         <button type="button" class="btn btn-ghost lib-newversion" data-id="${item.id}">Neue Version</button>
         <a class="btn btn-ghost" href="/api/library/${item.id}/download">Herunterladen</a>
-        <button type="button" class="btn btn-ghost lib-delete" data-id="${item.id}" style="color:var(--danger);">Löschen</button>
+        <button type="button" class="btn btn-danger lib-delete" data-id="${item.id}">Löschen</button>
       </div>
       <div class="lib-versions-panel" id="versions-${item.id}"></div>
       <div class="lib-newversion-panel" id="newversion-${item.id}"></div>
@@ -1703,7 +1703,7 @@ function renderLibraryList() {
       panelEl.innerHTML = `
         <label for="nv-text-${item.id}">Neuer Text</label>
         <textarea id="nv-text-${item.id}" rows="4">${escapeHtml(item.text)}</textarea>
-        <button type="button" class="btn btn-primary" id="nv-confirm-${item.id}" style="margin-top:var(--space-2);">Neue Version erzeugen</button>
+        <button type="button" class="btn btn-primary mt-2" id="nv-confirm-${item.id}">Neue Version erzeugen</button>
         <div id="nv-result-${item.id}"></div>`;
       panelEl.dataset.open = "1";
       document.getElementById(`nv-confirm-${item.id}`).addEventListener("click", async () => {

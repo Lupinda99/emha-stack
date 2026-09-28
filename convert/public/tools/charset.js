@@ -37,7 +37,7 @@
         ${toolHeader(escapeHtml(file.name), `Erkannt: ${escapeHtml(info.encodingLabel)} · Zeilenenden: ${LINE_ENDING_LABELS[info.lineEnding] || info.lineEnding} · ${formatBytes(info.sizeBytes)}`)}
         <div class="card">
           <div class="table-scroll" style="max-height:200px; overflow-y:auto;"><pre style="margin:0; padding:var(--space-3); font-family:var(--font-mono); font-size:var(--fs-sm); white-space:pre-wrap;">${escapeHtml(info.preview.slice(0, 1000))}</pre></div>
-          <div class="options-row" style="margin-top:var(--space-4);">
+          <div class="options-row mt-4">
             <label for="cs-to">Ziel-Zeichensatz</label>
             <select id="cs-to">${ENCODING_OPTIONS.map((o) => `<option value="${o.id}" ${o.id === "utf-8" ? "selected" : ""}>${o.label}</option>`).join("")}</select>
           </div>
@@ -53,8 +53,8 @@
             <input id="cs-bom" type="checkbox">
             <label for="cs-bom">BOM voranstellen</label>
           </div>
-          <button type="button" class="btn btn-primary" id="cs-go" style="margin-top:var(--space-4);">Umwandeln</button>
-          <button type="button" class="btn btn-ghost" id="cs-cancel" style="margin-top:var(--space-3);">Andere Datei wählen</button>
+          <button type="button" class="btn btn-primary mt-4" id="cs-go">Umwandeln</button>
+          <button type="button" class="btn btn-ghost mt-3" id="cs-cancel">Andere Datei wählen</button>
         </div>
       `;
       const toSelect = document.getElementById("cs-to");

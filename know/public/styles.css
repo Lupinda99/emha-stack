@@ -102,13 +102,9 @@ input[type="file"]::file-selector-button:hover { border-color: var(--accent-soli
 /* --- Suchen: Werkzeugleiste (Regel 3) --------------------------------------
    Suche zuerst und am breitesten (bis ~480 px), dann „Mit KI fragen", zwei
    Filter und die gespeicherten Suchen; bricht auf schmalen Schirmen um. */
-.know-toolbar {
-  gap: var(--space-2);
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--card);
-}
+/* Flaeche/Rand/Abstand kommen jetzt aus .filter-bar (siehe index.html); hier nur noch der
+   engere Reihenabstand, den know fuer diese dichte Werkzeugleiste braucht. */
+.know-toolbar { gap: var(--space-2); }
 .know-toolbar input[type="search"] { flex: 1 1 18rem; max-width: 30rem; margin: 0; }
 .know-toolbar select { width: auto; max-width: 200px; min-height: 44px; margin: 0; }
 .know-toolbar > .btn { min-height: 44px; white-space: nowrap; }

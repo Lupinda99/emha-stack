@@ -318,6 +318,7 @@ function render() {
   const recent = getRecentHosts();
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
+    ${tabsHtml()}
     <div class="card">
       ${CONTEXT_MODES.includes(mode) ? customerContextHtml() : ""}
       <form id="lookup-form" class="tool-input">
@@ -374,7 +375,6 @@ function render() {
               .join("")}</div>`
           : ""
       }
-      ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <section class="tool-result"><div id="lookup-result"></div></section>
       </div>
@@ -626,6 +626,7 @@ function wireTransferOffer(el, groups, reload) {
 async function renderWatchlistTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
+    ${tabsHtml()}
     <div class="card">
       ${monitoringHintHtml("Diese Watchlist prüft nur auf Zuruf.")}
       <form id="watchlist-add-form" class="tool-input">
@@ -642,7 +643,6 @@ async function renderWatchlistTab() {
           </select></div>
         <button type="submit" class="btn btn-primary" data-perm="lookup.watchlist">Hinzufügen</button>
       </form>
-      ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <p id="wl-status" class="muted" role="status"></p>
       <div class="toolbar wl-toolbar">
@@ -1002,8 +1002,8 @@ function renderBatchTable(el, results, checks) {
     checks.blacklist ? { label: "Blacklist", fn: batchBlacklistCell } : null,
   ].filter(Boolean);
   el.innerHTML = `
-    <div class="batch-table-wrap">
-    <table class="batch-table">
+    <div class="table-wrap batch-table-wrap">
+    <table class="batch-table data-table">
       <caption class="sr-only">Ergebnisse der Stapelprüfung</caption>
       <thead><tr><th scope="col">Domain</th>${cols.map((c) => `<th scope="col">${c.label}</th>`).join("")}</tr></thead>
       <tbody>
@@ -1044,6 +1044,7 @@ function buildBatchCsv(results, checks) {
 async function renderBatchTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
+    ${tabsHtml()}
     <div class="card">
       ${customerContextHtml()}
       <form id="batch-form" class="tool-input">
@@ -1053,7 +1054,6 @@ async function renderBatchTab() {
         </div>
         <button type="submit" class="btn btn-primary" id="batch-start-btn">Batch starten</button>
       </form>
-      ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <details class="fold">
         <summary>Erweitert</summary>
@@ -1222,6 +1222,7 @@ let historyFilter = { customer: null, type: "", host: "", user: "", offset: 0 };
 async function renderHistoryTab() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Netzwerkanalyse</h1><p>DNS, Erreichbarkeit, Zertifikate und E-Mail-Sicherheit einer Domain oder IP prüfen.</p></div></div>
+    ${tabsHtml()}
     <div class="card">
       <div class="history-toolbar">
         <p class="muted">Sicherheitsrelevante Prüfungen werden automatisch gesammelt und 180 Tage aufbewahrt. Zwei Einträge auswählen, um Änderungen zu vergleichen.</p>
@@ -1240,7 +1241,6 @@ async function renderHistoryTab() {
         <input id="hf-user" type="text" placeholder="Geprüft von" value="${escapeHtml(historyFilter.user)}">
         <button type="submit" class="btn btn-ghost">Filtern</button>
       </form>
-      ${tabsHtml()}
       <div role="tabpanel" id="lookup-panel" aria-labelledby="tab-${mode}">
       <div id="history-list"><p class="muted">Lädt...</p></div>
       <div class="toolbar history-pager" id="history-pager"></div>
@@ -1949,7 +1949,7 @@ function renderPathDiagnosisResult(el, data) {
     ${
       data.mtrError
         ? `<p class="muted">${escapeHtml(data.mtrError)}</p>`
-        : `<div class="batch-table-wrap"><table class="batch-table">
+        : `<div class="table-wrap batch-table-wrap"><table class="batch-table data-table">
       <caption class="sr-only">Pfad-Diagnose (Traceroute)</caption>
       <thead><tr><th scope="col">Hop</th><th scope="col">Host</th><th scope="col">Verlust</th><th scope="col">Latenz (avg)</th><th scope="col">Ort</th></tr></thead>
       <tbody>

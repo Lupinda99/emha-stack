@@ -14,7 +14,7 @@
      Agenten geliefert (shared/*) -- Verweis hier ist der Vertrag, kein Beleg dass die Datei schon
      existiert. -->
 <link rel="stylesheet" href="/shared/app-shell.css">
-<link rel="stylesheet" href="/styles.css?v=20260928-d2">
+<link rel="stylesheet" href="/styles.css?v=20260928-e1">
 </head>
 <body>
   <a class="skip-link" href="#main">Zum Hauptinhalt</a>
@@ -130,7 +130,7 @@
       <!-- Werkzeugleiste (Regel 3): Suche zuerst, „Mit KI fragen", zwei Filter, gespeicherte Suchen.
            Die Tag-Wolke ist eingeklappt („Tags (n)") und öffnet sich von selbst, wenn ein Tag-Filter
            aktiv ist. -->
-      <div class="toolbar know-toolbar" role="search">
+      <div class="toolbar filter-bar know-toolbar" role="search">
         <label for="search-input" class="sr-only">Suche</label>
         <input id="search-input" type="search" placeholder="Suche nach Fehlercode, Gerät, Symptom..."
           title='Operatoren: kategorie:, tag:, kunde: (Wert in "..." bei Leerzeichen), "exakte Phrase", -Ausschluss'>
@@ -251,7 +251,7 @@
   <div id="assistant-panel" class="assistant-panel hidden" role="dialog" aria-label="KI-Assistent">
     <div class="assistant-header">
       <strong>Assistent</strong>
-      <span class="muted" id="assistant-scope-note" style="font-size:0.78rem">durchsucht nur eure Einträge</span>
+      <span class="muted text-xs" id="assistant-scope-note">durchsucht nur eure Einträge</span>
       <button id="assistant-close" class="close" aria-label="Assistent schließen">×</button>
     </div>
     <div id="assistant-messages" class="assistant-messages">
@@ -282,7 +282,7 @@
   <script src="/consoleLink.js"></script>
   <script src="/sensitiveData.js"></script>
   <script src="/feedbackDisplay.js"></script>
-  <script src="/app.js?v=20260928-d2"></script>
+  <script src="/app.js?v=20260928-e1"></script>
   <script src="/portal.js?v=20260925-2"></script>
 </body>
 </html>

@@ -475,6 +475,17 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **Werkzeuge (convert/lookup/pass/share/speak/know): Reiter aus der Karte** (Design-Runde „Einheitlich“, Paket e1-werkzeuge): Werkzeug- und Betriebsart-Reiter (convert je Werkzeugseite,
+  lookup Diagnoseart, pass Generator-Art, share Art der Freigabe/Freigaben-Filter, speak
+  Bereich) stehen jetzt wie überall sonst über der Karte, nicht mehr darin — auch die
+  lookup-Ausnahme aus Runde 3 ist damit aufgehoben (`TABS_IN_CARD_ALLOWLIST` in
+  `scripts/test/ui-conventions.test.js` ist jetzt leer). Playbook (Abschnitt 7e) und Katalog
+  (`/shared/design.html#werkzeug-muster`) stellen klar, dass die Regel auch für Werkzeuge gilt.
+  Dazu style-Attribute abgebaut (Hilfsklassen `mt-1…6`/`mb-0…5`/`.w-full` neu, `.cluster`/`.mono`/
+  `.btn-danger` statt eigener Inline-Stile), pass' zwei QR-Weiß-Stellen auf `--qr-bg` (neu,
+  `shared/tokens.css` §10c) statt Hex-Wert, lookups Batch-Tabellen und pass' Crack-Zeiten-Tabelle
+  bekommen `data-table`, know/public/styles.css von einer doppelten Werkzeugleiste befreit
+  (`.filter-bar` statt eigener Kopie).
 - **Deep-Links, Leerzustände, Speicher-Rückmeldung** (Design-Runde 4, Paket d4-rest): lookup öffnet
   mit `?host=<Eingabe>` (streng geprüft — nur Hostname/Domain/IPv4, sonst ignoriert, kein
   Auto-Start) vorbelegt und startet den Gesamt-Check; die Befehlspalette bietet dazu passend

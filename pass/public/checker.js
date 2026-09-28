@@ -21,7 +21,7 @@ function ensureCheckerDict() {
 function crackTimesHtml(result) {
   if (!result.crackTimes.length) return "";
   return `
-    <table class="crack-times">
+    <table class="crack-times data-table">
       <caption class="muted">Geschätzte Zeit bis zum Erraten, je nach Angriffsart</caption>
       <tbody>
         ${result.crackTimes.map((c) => `<tr><th scope="row">${escapeHtml(c.label)}</th><td>${escapeHtml(c.duration)}</td></tr>`).join("")}

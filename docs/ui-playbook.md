@@ -335,9 +335,14 @@ profile) hat genau diesen Aufbau. Katalog mit Beispielen: `/shared/design.html#w
 5. **Range-Regler** (`input[type="range"]`) sind zentral gestaltet (Griff in `--accent-solid`,
    nie Browser-Blau) — App-CSS setzt daran nichts eigenes. Ein Wert daneben:
    `<div class="range-row"><input type="range">…<output>…</output></div>`.
-6. **Mehrere Werkzeuge in einer App** (z. B. convert, pass) bekommen einen kompakten
-   Kachel-Raster/Reiter-Umschalter — keine Werkzeugauswahl, die mit dem Ergebnis um den oberen
-   Platz konkurriert.
+6. **Mehrere Werkzeuge oder Betriebsarten in einer App** (z. B. convert: eine Reiterzeile je
+   Werkzeugseite für dessen Aktionen/Presets; pass: „Generator/Prüfer/…“ oben, darunter je
+   Werkzeug ggf. eine zweite Reiterzeile für die Art; lookup: Diagnoseart; share: Art der
+   Freigabe bzw. Freigaben-Filter; speak: Bereich) folgen **derselben Reiter-Regel wie jede
+   andere Ansicht** (Abschnitt 1, Punkt 2): die Reiter stehen als Geschwister ÜBER der Karte,
+   nie in ihr — auch wenn die Karte selbst das einzige Element auf der Seite ist. Kachel-Raster
+   nur, wenn es keine Reiterzeile sein kann (viele, kaum wechselnde Werkzeuge). Beispiel im
+   Katalog: `/shared/design.html#werkzeug-muster` („Reiter über mehreren Werkzeugen/Betriebsarten“).
 
 ## 8. Automatisch geprüft
 

@@ -419,7 +419,7 @@ const COLOR_ALLOWLIST = {
   "doku/public/styles.css": 22,
   "emergency/public/styles.css": 13,
   "go/public/styles.css": 4,
-  "pass/public/styles.css": 3,
+  "pass/public/styles.css": 1, // @media print: 1px dashed #999, wie shared/tokens.css eigener Druck-Block
   "runbooks/public/styles.css": 6,
   "settings/public/styles.css": 1,
 };
@@ -432,18 +432,9 @@ test("keine Hex-/rgb()-Farben in App-CSS (Farben aus shared/tokens.css) — Zäh
 // (besser trotzdem das hidden-Attribut).
 const STYLE_ALLOWLIST = {
   "convert/public/index.html": 2,
-  "convert/public/shared.js": 4,
-  "convert/public/tools/certs.js": 5,
-  "convert/public/tools/charset.js": 5,
-  "convert/public/tools/contacts-general.js": 6,
-  "convert/public/tools/contacts3cx.js": 2,
-  "convert/public/tools/data.js": 3,
-  "convert/public/tools/documents.js": 2,
-  "convert/public/tools/images.js": 2,
-  "convert/public/tools/media.js": 6,
-  "convert/public/tools/ocr.js": 2,
-  "convert/public/tools/pdf.js": 13,
-  "convert/public/tools/quick.js": 16,
+  "convert/public/shared.js": 3,
+  "convert/public/tools/charset.js": 2,
+  "convert/public/tools/pdf.js": 2,
   "customers/public/app.js": 3,
   "doku/public/app.js": 41,
   "doku/public/documents-ui.js": 1,
@@ -462,8 +453,8 @@ const STYLE_ALLOWLIST = {
   "go/public/views-campaigns.js": 1,
   "go/public/views-carriers.js": 3,
   "go/public/views-mailings.js": 1,
-  "know/public/app.js": 5,
-  "know/public/index.html": 2,
+  "know/public/app.js": 4,
+  "know/public/index.html": 1,
   "labels/public/app.js": 1,
   "lookup/public/app.js": 3,
   "lookup/public/index.html": 2,
@@ -472,12 +463,12 @@ const STYLE_ALLOWLIST = {
   "profile/public/index.html": 4,
   "runbooks/public/app.js": 39,
   "settings/public/app.js": 1,
-  "share/public/app.js": 8,
+  "share/public/app.js": 3,
   "share/public/index.html": 2,
   "share/public/upload-request.js": 1,
   "sites-admin/public/app.js": 2,
   "sites-admin/public/index.html": 1,
-  "speak/public/app.js": 15,
+  "speak/public/app.js": 2,
   "speak/public/index.html": 1,
   "status/public/app.js": 39,
   "status/public/public.js": 4,
@@ -496,8 +487,6 @@ const TABLE_ALLOWLIST = {
   "doku/public/rack-tools.js": 1,
   "go/public/views-mailings.js": 1,
   "know/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
-  "lookup/public/app.js": 2,
-  "pass/public/checker.js": 1,
   "pass/public/lib/qrcode.js": 1, // Fremdbibliothek (QR-Code als Tabelle)
   "runbooks/public/app.js": 2,
   "tickets/public/app.js": 1,
@@ -507,16 +496,10 @@ test("jede <table> trägt class=\"data-table\" (Playbook 7a) — Zähler je Date
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTablesWithoutDataTable), TABLE_ALLOWLIST, "class=\"data-table\" ergänzen (Druck-/Layouttabellen begründen)");
 });
 
-const TABS_IN_CARD_ALLOWLIST = {
-  "convert/public/tools/certs.js": 1,
-  "convert/public/tools/images.js": 1,
-  "convert/public/tools/pdf.js": 1,
-  "convert/public/tools/quick.js": 1,
-  "lookup/public/app.js": 3, // Diagnoseart-Reiter als zweite Zeile unter dem Formular (Review Runde 3)
-  "pass/public/app.js": 1,
-  "share/public/app.js": 2,
-  "speak/public/app.js": 1,
-};
+// Design-Runde „Einheitlich" (2026-09-28, Paket e1-werkzeuge): Reiter aus allen Werkzeugen in
+// die Reiter-Regel ueberfuehrt (auch die lookup-Ausnahme aus Review Runde 3). Allowlist bleibt
+// leer stehen, damit ein neuer Verstoss sofort auffaellt.
+const TABS_IN_CARD_ALLOWLIST = {};
 test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je Datei", (t) => {
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt");
 });

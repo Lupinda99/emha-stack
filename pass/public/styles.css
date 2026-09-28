@@ -106,7 +106,7 @@ label[for="opt-count"] {
 .history-value { font-family: var(--font-mono); flex: 1; word-break: break-all; }
 
 .qr-wrap { display: flex; justify-content: center; padding: var(--space-4) 0; }
-.qr-wrap svg { background: #fff; padding: var(--space-3); border-radius: var(--radius-sm); }
+.qr-wrap svg { background: var(--qr-bg); padding: var(--space-3); border-radius: var(--radius-sm); }
 
 /* --- Prüfer ---------------------------------------------------------------- */
 .checker-summary { margin: var(--space-4) 0; }
@@ -155,11 +155,13 @@ label[for="opt-count"] {
 }
 .handout-sheet-notes { font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-2); }
 .handout-sheet-qr { display: flex; justify-content: center; margin-top: var(--space-3); }
-.handout-sheet-qr svg { width: 96px; height: 96px; background: #fff; padding: 4px; border-radius: 4px; }
+.handout-sheet-qr svg { width: 96px; height: 96px; background: var(--qr-bg); padding: 4px; border-radius: 4px; }
 .handout-sheet-hint { margin-top: var(--space-3); font-size: var(--fs-xs); text-align: center; padding: 0.4rem; border-radius: var(--radius-sm); background: var(--bg); }
 
 @media print {
   .handout-preview { grid-template-columns: repeat(2, 1fr); gap: 0; }
+  /* #999 bewusst fest: Druck auf Papier ist immer hell, wie shared/tokens.css'
+     eigener @media print-Block (body { background: #fff; color: #000; }). */
   .handout-sheet { border: 1px dashed #999; border-radius: 0; break-inside: avoid; }
 }
 

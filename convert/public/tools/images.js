@@ -19,11 +19,11 @@
       view.innerHTML = `
         ${toolBackLink()}
         ${toolHeader("Bild-Presets & Wasserzeichen")}
+        <div class="tabs" role="tablist" aria-label="Bild-Aktion" id="img-tabs">
+          ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
+        </div>
         <div class="card">
-          <div class="tabs" role="tablist" aria-label="Bild-Aktion" id="img-tabs">
-            ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
-          </div>
-          <div id="img-panel" style="margin-top:var(--space-4);"></div>
+          <div class="mt-4" id="img-panel"></div>
         </div>
       `;
       wireTablist(document.getElementById("img-tabs"), (tab) => {
@@ -95,7 +95,7 @@
               <option value="center">Mitte</option>
             </select>
           </div>
-          <button type="button" class="btn btn-primary" id="wm-go" style="margin-top:var(--space-4);">Anwenden</button>
+          <button type="button" class="btn btn-primary mt-4" id="wm-go">Anwenden</button>
         `;
         panel.querySelectorAll("[data-type]").forEach((btn) => btn.addEventListener("click", () => { type = btn.dataset.type; draw(); }));
         document.getElementById("wm-go").addEventListener("click", async () => {

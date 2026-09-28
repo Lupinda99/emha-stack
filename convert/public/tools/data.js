@@ -51,7 +51,7 @@
                  </div>`
               : ""
           }
-          <div class="options-row" style="margin-top:var(--space-4);">
+          <div class="options-row mt-4">
             <label>Spalten <span class="muted">(abwählen, um sie wegzulassen)</span></label>
             <div class="chips">
               ${info.columns
@@ -63,8 +63,8 @@
           <div class="target-grid">
             ${FORMATS.map((f) => `<button type="button" class="btn ${f.id === target ? "btn-primary" : "btn-ghost"} target-btn" data-target="${f.id}">${f.label}</button>`).join("")}
           </div>
-          <button type="button" class="btn btn-primary" id="go-btn" style="margin-top:var(--space-4);">Umwandeln</button>
-          <button type="button" class="btn btn-ghost" id="cancel-btn" style="margin-top:var(--space-3);">Andere Datei wählen</button>
+          <button type="button" class="btn btn-primary mt-4" id="go-btn">Umwandeln</button>
+          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => btn.addEventListener("click", () => { target = btn.dataset.target; draw(); }));

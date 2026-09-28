@@ -659,9 +659,30 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <input id="demo-range" type="range" min="4" max="64" value="20">
         <output>20</output>
       </div>
-      <pre><code>&lt;div class="range-row"&gt;
-  &lt;input type="range" min="4" max="64" value="20"&gt;
-  &lt;output&gt;20&lt;/output&gt;
+    </div>
+
+    <h3>Reiter über mehreren Werkzeugen oder Betriebsarten</h3>
+    <p>Schaltet eine App zwischen mehreren Werkzeugen um (convert, pass) oder ein Werkzeug
+       zwischen mehreren Betriebsarten (lookup: Diagnoseart, speak: Bereich, share: Art der
+       Freigabe) — <strong>dieselbe Reiter-Regel wie überall</strong> (Abschnitt
+       <a href="#reiter">Reiter und Filter</a>): die Reiter stehen ÜBER der Karte, nie in ihr,
+       auch wenn die Karte das einzige Element der Ansicht ist. Vorher hatte lookup dafür eine
+       begründete Ausnahme — seit Design-Runde „Einheitlich" (2026-09-28) gilt die Regel ohne
+       Ausnahme.</p>
+    <div class="demo block">
+      <div class="tabs is-pills" role="tablist" aria-label="Beispiel: Werkzeug-Art">
+        <button class="tab-btn" role="tab" aria-selected="true">Zufällig</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Passphrase</button>
+        <button class="tab-btn" role="tab" aria-selected="false">Schablone</button>
+      </div>
+      <div class="card">
+        <section class="tool-result">
+          <div class="tool-result-body">— erzeugtes Ergebnis —</div>
+        </section>
+      </div>
+      <pre><code>&lt;div class="tabs is-pills" role="tablist"&gt;…&lt;/div&gt;   Reiter, Geschwister der Karte
+&lt;div class="card"&gt;
+  &lt;section class="tool-result"&gt;…&lt;/section&gt;          Karte ist der Reiterinhalt
 &lt;/div&gt;</code></pre>
     </div>
   </section>

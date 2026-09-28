@@ -14,11 +14,11 @@
       view.innerHTML = `
         ${toolBackLink()}
         ${toolHeader("Zertifikate")}
+        <div class="tabs" role="tablist" aria-label="Zertifikat-Aktion" id="certs-tabs">
+          ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
+        </div>
         <div class="card">
-          <div class="tabs" role="tablist" aria-label="Zertifikat-Aktion" id="certs-tabs">
-            ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
-          </div>
-          <div id="certs-panel" style="margin-top:var(--space-4);"></div>
+          <div class="mt-4" id="certs-panel"></div>
         </div>
       `;
       wireTablist(document.getElementById("certs-tabs"), (tab) => {
@@ -51,7 +51,7 @@
             <div><dt>SHA-256-Fingerabdruck</dt><dd class="mono">${escapeHtml(info.fingerprintSha256)}</dd></div>
             <div><dt>Seriennummer</dt><dd class="mono">${escapeHtml(info.serial)}</dd></div>
           </dl>
-          <button type="button" class="btn btn-ghost" id="another-btn" style="margin-top:var(--space-4);">Andere Datei</button>
+          <button type="button" class="btn btn-ghost mt-4" id="another-btn">Andere Datei</button>
         `;
         document.getElementById("another-btn").addEventListener("click", () => renderInfo(panel));
       } catch (err) {
@@ -77,7 +77,7 @@
           <label for="certconv-to">Zielformat</label>
           <select id="certconv-to"><option value="DER" ${looksPem ? "selected" : ""}>DER</option><option value="PEM" ${!looksPem ? "selected" : ""}>PEM</option></select>
         </div>
-        <button type="button" class="btn btn-primary" id="certconv-go" style="margin-top:var(--space-4);">Umwandeln</button>
+        <button type="button" class="btn btn-primary mt-4" id="certconv-go">Umwandeln</button>
       `;
       document.getElementById("certconv-go").addEventListener("click", async () => {
         const from = document.getElementById("certconv-from").value;
@@ -102,7 +102,7 @@
       <div class="options-row"><label for="pfx-key">Privater Schlüssel (PEM)</label><input id="pfx-key" type="file" accept=".pem,.key"></div>
       <div class="options-row"><label for="pfx-chain">Zertifikatkette <span class="muted">(optional)</span></label><input id="pfx-chain" type="file" accept=".pem,.crt,.cer"></div>
       ${passwordFieldHtml("pfx-pw", "Passwort für die PFX-Datei")}
-      <button type="button" class="btn btn-primary" id="topfx-go" style="margin-top:var(--space-4);">PFX erstellen</button>
+      <button type="button" class="btn btn-primary mt-4" id="topfx-go">PFX erstellen</button>
     `;
     wirePasswordToggle("pfx-pw");
     document.getElementById("topfx-go").addEventListener("click", async () => {
@@ -133,7 +133,7 @@
     panel.innerHTML = `
       <div class="options-row"><label for="frompfx-file">PFX/P12-Datei</label><input id="frompfx-file" type="file" accept=".pfx,.p12"></div>
       ${passwordFieldHtml("frompfx-pw", "Passwort")}
-      <button type="button" class="btn btn-primary" id="frompfx-go" style="margin-top:var(--space-4);">Zerlegen</button>
+      <button type="button" class="btn btn-primary mt-4" id="frompfx-go">Zerlegen</button>
     `;
     wirePasswordToggle("frompfx-pw");
     document.getElementById("frompfx-go").addEventListener("click", async () => {

@@ -39,8 +39,8 @@
           <div class="target-grid">
             ${info.targets.map((t) => `<button type="button" class="btn ${t === target ? "btn-primary" : "btn-ghost"} target-btn" data-target="${t}">${LABELS[t] || t.toUpperCase()}</button>`).join("")}
           </div>
-          <button type="button" class="btn btn-primary" id="go-btn" style="margin-top:var(--space-4);">Umwandeln</button>
-          <button type="button" class="btn btn-ghost" id="cancel-btn" style="margin-top:var(--space-3);">Andere Datei wählen</button>
+          <button type="button" class="btn btn-primary mt-4" id="go-btn">Umwandeln</button>
+          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => btn.addEventListener("click", () => { target = btn.dataset.target; draw(); }));

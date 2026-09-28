@@ -33,8 +33,8 @@
               <button type="button" class="btn ${outputType === "text" ? "btn-primary" : "btn-ghost"}" data-type="text">Reiner Text</button>
             </div>
           </div>
-          <button type="button" class="btn btn-primary" id="go-btn" style="margin-top:var(--space-4);">Erkennen</button>
-          <button type="button" class="btn btn-ghost" id="cancel-btn" style="margin-top:var(--space-3);">Andere Datei wählen</button>
+          <button type="button" class="btn btn-primary mt-4" id="go-btn">Erkennen</button>
+          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
         </div>
       `;
       view.querySelectorAll("[data-type]").forEach((btn) => btn.addEventListener("click", () => { outputType = btn.dataset.type; draw(); }));
