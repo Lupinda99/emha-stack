@@ -26,7 +26,7 @@
     if (th.querySelector("input, select")) return "";
     const copy = th.cloneNode(true);
     copy.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
-    return copy.textContent.replace(/s+/g, " ").trim();
+    return copy.textContent.replace(/\s+/g, " ").trim();
   }
 
   function labelCells(table) {
@@ -168,5 +168,6 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 
-  window.stackMobile = { refresh: schedule };
+  // _test: reine Hilfsfunktionen für shared/mobile.test.js (kein Teil der Schnittstelle).
+  window.stackMobile = { refresh: schedule, _test: { headText } };
 })();
