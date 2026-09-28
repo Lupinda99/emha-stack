@@ -21,9 +21,22 @@
     return s ? `${path}?${s}` : path;
   };
   const RULES = [
-    [/^kunden\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q, { filter: "agent" })],
+    // Welle 2: „Agent installieren" lebt in Kunde › RMM-Einstellungen (Karte Installation); die
+    // alte Dashboard-Adresse ?agent=1 springt dorthin. Ohne agent=1 bleibt #/kunden/:id unberührt.
+    [/^kunden\/(\d+)$/, (m, q) => {
+      const p = new URLSearchParams(q || "");
+      if (p.get("agent") !== "1") return null;
+      p.delete("agent");
+      return withQuery(`/kunden/${m[1]}/rmm`, p.toString(), { abschnitt: "installation" });
+    }],
+    // Welle 2: die Agentenseite (Liste mit Aktionen, Neuanmeldungen, Inventar; Installation) ist die
+    // Karte „Agenten" in Kunde › RMM-Einstellungen — dort liegen ihre Funktionen (Welle 1 hatte
+    // noch auf die Geräteliste umgeleitet, die Sperren/Quarantäne/Befehle aber nicht kennt).
+    [/^kunden\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/rmm`, q, { abschnitt: "agenten" })],
     [/^kunden\/(\d+)\/geraete-alle$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q)],
     [/^kunden\/(\d+)\/alerts$/, (m, q) => withQuery(`/kunden/${m[1]}/alarme`, q)],
+    // Compliance-Bericht: seit Fix-Runde 1 unter Geräte (Reiter bleibt aktiv) — eine Adresse.
+    [/^kunden\/(\d+)\/bericht$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete/bericht`, q)],
     // I6 (Fix-Runde 1): `open` sagt renderItDoku, welcher Abschnitt im Netzwerk-Reiter aufgeht
     // (vorher landete jede der drei alten Seiten nur auf dem Reiter, zu — Fold blieb geschlossen).
     // `geraet` (Hervorhebung aus der Geräteakte, nur bei netzwerkplan) bleibt über den Spread der
@@ -33,22 +46,39 @@
       open: { vlans: "vlan", verbindungen: "conn", netzwerkplan: "plan" }[m[2]],
       ...Object.fromEntries(new URLSearchParams(q || "")),
     })],
-    [/^kunden\/(\d+)\/(assets|dokumente)$/, (m) => `/kunden/${m[1]}/it-doku?tab=${m[2]}`],
+    [/^kunden\/(\d+)\/(assets|dokumente)$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, q, { tab: m[2] })],
     [/^kunden\/(\d+)\/geraet\/g(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete/${m[2]}`, q)],
-    [/^rmm\/verwaltung\/kunde\/(\d+)\/agenten$/, (m) => `/kunden/${m[1]}/geraete?filter=agent`],
-    [/^rmm\/verwaltung\/kunde\/(\d+)$/, (m) => `/kunden/${m[1]}/rmm`],
-    [/^rmm\/verwaltung$/, () => "/rmm/konfiguration"],
+    [/^rmm\/verwaltung\/kunde\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/rmm`, q, { abschnitt: "agenten" })],
+    [/^rmm\/verwaltung\/kunde\/(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/rmm`, q)],
+    [/^rmm\/verwaltung$/, (m, q) => withQuery("/rmm/konfiguration", q)],
+    // Geräte-Lagebild: mit Kunde → Kunde › Geräte (ein Zustand ≠ „alle"/„ok" wird zu Probleme, M3),
+    // ohne → Lagebild „alle Geräte"; zustand/q/seite versteht die Flottenliste weiter.
     [/^rmm\/geraete$/, (m, q) => {
-      const kunde = new URLSearchParams(q || "").get("kunde");
-      return kunde ? `/kunden/${kunde}/geraete` : "/rmm?ansicht=geraete";
+      const p = new URLSearchParams(q || "");
+      const kunde = p.get("kunde");
+      if (kunde) {
+        const z = p.has("zustand") ? p.get("zustand") : "problems";
+        return `/kunden/${kunde}/geraete${z && z !== "ok" ? "?filter=probleme" : ""}`;
+      }
+      return withQuery("/rmm", q, { ansicht: "geraete" });
     }],
-    [/^geraete-alle$/, () => "/rmm?ansicht=geraete"],
+    // „Alle Geräte" (device-file-ui.js) ist im Lagebild „alle Geräte" aufgegangen.
+    [/^geraete-alle$/, (m, q) => {
+      const p = new URLSearchParams(q || "");
+      const kunde = p.get("kunde");
+      if (kunde) return `/kunden/${kunde}/geraete${p.get("agent") === "offline" ? "?filter=probleme" : ""}`;
+      const out = new URLSearchParams({ ansicht: "geraete" });
+      if (p.get("agent") === "offline") out.set("zustand", "offline");
+      if (p.get("q")) out.set("q", p.get("q"));
+      return `/rmm?${out}`;
+    }],
     [/^rmm\/vorfaelle$/, (m, q) => withQuery("/rmm/alarme", q, { ansicht: "vorfaelle" })],
-    [/^verwaltung$/, () => "/datenpflege"],
+    [/^verwaltung$/, (m, q) => withQuery("/datenpflege", q)],
     [/^verwaltung\/(papierkorb|abgleich|asset-typen|ausscheiden)$/, (m, q) => withQuery(`/datenpflege/${m[1]}`, q)],
-    [/^verwaltung\/fristen-erinnerungen$/, () => "/datenpflege/fristen?einstellungen=1"],
+    [/^verwaltung\/fristen-erinnerungen$/, (m, q) => withQuery("/datenpflege/fristen", q, { einstellungen: "1" })],
     [/^ablauf$/, (m, q) => withQuery("/datenpflege/fristen", q)],
-    [/^vorlagen$/, () => "/datenpflege/vorlagen"],
+    [/^lizenzen-ablauf$/, (m, q) => withQuery("/datenpflege/fristen", q, { tage: "60", art: "license" })],
+    [/^vorlagen$/, (m, q) => withQuery("/datenpflege/vorlagen", q)],
     [/^verlauf(?:\/(.+))?$/, (m, q) => withQuery(`/datenpflege/verlauf${m[1] ? `/${m[1]}` : ""}`, q)],
   ];
   function legacyRedirect(hash) {

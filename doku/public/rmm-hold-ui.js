@@ -6,7 +6,7 @@
 //   rmmHoldNotice(r)             Antwort einer Route mit held:true → Hinweis „wird um … ausgeführt"
 //   holdBadgeHtml(until)         Status mit Zeichen + Wort (nie nur Farbe) und Restzeit
 //   mountHoldsOverview(el)       RMM-Übersicht: alle wartenden Anträge (nur sichtbar, wenn es welche gibt)
-//   mountBedenkzeitCard(el, id)  Kunde → Agenten: Schalter je Kunde plus die wartenden Anträge
+//   mountBedenkzeitCard(el, id)  Kunde › RMM-Einstellungen: Schalter je Kunde plus die wartenden Anträge
 "use strict";
 
 function holdClock(iso) {
@@ -34,7 +34,7 @@ function holdsTableHtml(items, { showCustomer = true, focusId = null } = {}) {
     <thead><tr><th>Aktion</th>${showCustomer ? "<th>Kunde</th>" : ""}<th>Warum</th><th>Ausgelöst von</th><th>Zustand</th><th></th></tr></thead>
     <tbody>${items.map((h) => `<tr data-hold-row="${h.id}"${String(h.id) === String(focusId) ? ' aria-current="true"' : ""}>
       <td>${escapeHtml(h.summary)}</td>
-      ${showCustomer ? `<td>${h.customer_id ? `<a href="#/kunden/${h.customer_id}/agenten">${escapeHtml(h.customer_name || "")}</a>` : "–"}</td>` : ""}
+      ${showCustomer ? `<td>${h.customer_id ? `<a href="#/kunden/${h.customer_id}/rmm?abschnitt=bedenkzeit">${escapeHtml(h.customer_name || "")}</a>` : "–"}</td>` : ""}
       <td>${escapeHtml(h.risk_label || h.risk_class)}</td>
       <td>${escapeHtml(h.requested_by)} <span class="muted">· ${window.stackFormat.dateTime(h.requested_at)}</span></td>
       <td>${holdBadgeHtml(h.hold_until)}${h.notify_error ? ` <span class="badge badge-danger" title="${escapeHtml(h.notify_error)}">! Nachricht nicht zugestellt</span>` : ""}</td>
@@ -90,7 +90,7 @@ async function mountHoldsOverview(el) {
   await draw();
 }
 
-// Kunde → Agenten: Schalter je Kunde (Standard aus) und die wartenden Anträge dieses Kunden.
+// Kunde › RMM-Einstellungen: Schalter je Kunde (Standard aus) und die wartenden Anträge dieses Kunden.
 async function mountBedenkzeitCard(el, customerId) {
   if (!el) return;
   const draw = async () => {

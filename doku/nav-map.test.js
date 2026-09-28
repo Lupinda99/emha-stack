@@ -23,7 +23,7 @@ test("customerTabHref", () => {
   assert.equal(customerTabHref(7, "geraete", "filter=probleme"), "#/kunden/7/geraete?filter=probleme");
 });
 test("alte Kundenadressen", () => {
-  assert.equal(legacyRedirect("/kunden/7/agenten"), "/kunden/7/geraete?filter=agent");
+  assert.equal(legacyRedirect("/kunden/7/agenten"), "/kunden/7/rmm?abschnitt=agenten");
   assert.equal(legacyRedirect("/kunden/7/geraete-alle"), "/kunden/7/geraete");
   assert.equal(legacyRedirect("/kunden/7/alerts"), "/kunden/7/alarme");
   // I6 (Fix-Runde 1): `open=vlan|conn|plan` öffnet den passenden Abschnitt im Netzwerk-Reiter statt
@@ -39,9 +39,10 @@ test("alte Kundenadressen", () => {
 });
 test("alte RMM-Adressen", () => {
   assert.equal(legacyRedirect("/rmm/verwaltung/kunde/7"), "/kunden/7/rmm");
-  assert.equal(legacyRedirect("/rmm/verwaltung/kunde/7/agenten"), "/kunden/7/geraete?filter=agent");
+  assert.equal(legacyRedirect("/rmm/verwaltung/kunde/7/agenten"), "/kunden/7/rmm?abschnitt=agenten");
   assert.equal(legacyRedirect("/rmm/verwaltung"), "/rmm/konfiguration");
-  assert.equal(legacyRedirect("/rmm/geraete?kunde=7"), "/kunden/7/geraete");
+  // Ohne zustand zeigte die Flottenliste „Mit Befund" → Kunde › Geräte › Probleme.
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=7"), "/kunden/7/geraete?filter=probleme");
   assert.equal(legacyRedirect("/rmm/geraete"), "/rmm?ansicht=geraete");
   assert.equal(legacyRedirect("/geraete-alle"), "/rmm?ansicht=geraete");
   assert.equal(legacyRedirect("/rmm/vorfaelle"), "/rmm/alarme?ansicht=vorfaelle");
@@ -71,4 +72,47 @@ test("unbekannt oder schon neu → null", () => {
   assert.equal(legacyRedirect("/kunden/7/geraete"), null);
   assert.equal(legacyRedirect("/rmm/richtlinien"), null);
   assert.equal(legacyRedirect(""), null);
+});
+
+// --- Welle 2 (Navigations-Umbau): neue Ziele, Query-Erhalt (Review M3), Schleifenschutz -----------
+test("Welle 2: Agent installieren und Agentenseite landen in RMM-Einstellungen", () => {
+  assert.equal(legacyRedirect("/kunden/7?agent=1"), "/kunden/7/rmm?abschnitt=installation");
+  assert.equal(legacyRedirect("/kunden/7"), null);
+  assert.equal(legacyRedirect("/kunden/7?tab=racks"), null);
+  assert.equal(legacyRedirect("/kunden/7/bericht"), "/kunden/7/geraete/bericht");
+});
+test("Welle 2: Query bleibt erhalten (M3)", () => {
+  assert.equal(legacyRedirect("/kunden/7/assets?open=3"), "/kunden/7/it-doku?open=3&tab=assets");
+  assert.equal(legacyRedirect("/rmm/verwaltung/kunde/7?x=1"), "/kunden/7/rmm?x=1");
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand=offline"), "/kunden/7/geraete?filter=probleme");
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand="), "/kunden/7/geraete");
+  assert.equal(legacyRedirect("/rmm/geraete?zustand=offline"), "/rmm?zustand=offline&ansicht=geraete");
+  assert.equal(legacyRedirect("/geraete-alle?kunde=3&agent=offline"), "/kunden/3/geraete?filter=probleme");
+  assert.equal(legacyRedirect("/geraete-alle?agent=offline"), "/rmm?ansicht=geraete&zustand=offline");
+  assert.equal(legacyRedirect("/verwaltung/fristen-erinnerungen"), "/datenpflege/fristen?einstellungen=1");
+  assert.equal(legacyRedirect("/lizenzen-ablauf"), "/datenpflege/fristen?tage=60&art=license");
+  assert.equal(legacyRedirect("/vorlagen?x=1"), "/datenpflege/vorlagen?x=1");
+  assert.equal(legacyRedirect("/verlauf/7?request=abc"), "/datenpflege/verlauf/7?request=abc");
+  assert.equal(legacyRedirect("/ablauf?kunde=7&tage=90"), "/datenpflege/fristen?kunde=7&tage=90");
+  assert.equal(legacyRedirect("/rmm/vorfaelle?status=open&kunde=7"), "/rmm/alarme?status=open&kunde=7&ansicht=vorfaelle");
+});
+test("Welle 2: Links aus anderen Apps und Glocke bleiben unverändert (Review Focus 5)", () => {
+  for (const h of ["/kunden/7/geraete/5?tab=werkzeuge", "/rmm?bedenkzeit=3", "/rmm/vorfaelle/9", "/kunden/7",
+    "/rmm/konfiguration", "/rmm/alarme?ansicht=vorfaelle", "/datenpflege", "/datenpflege/fristen?einstellungen=1",
+    "/kunden/7/rmm?abschnitt=installation", "/rmm/checks?kunde=7"]) {
+    assert.equal(legacyRedirect(h), null, h);
+  }
+});
+test("Schleifenschutz: kein Umleitungsziel wird erneut umgeleitet", () => {
+  const samples = ["/kunden/7?agent=1", "/kunden/7/agenten", "/kunden/7/geraete-alle", "/kunden/7/alerts", "/kunden/7/bericht",
+    "/kunden/7/vlans", "/kunden/7/verbindungen", "/kunden/7/netzwerkplan?geraet=r4", "/kunden/7/assets", "/kunden/7/dokumente",
+    "/kunden/7/geraet/g12", "/rmm/verwaltung/kunde/7/agenten", "/rmm/verwaltung/kunde/7", "/rmm/verwaltung",
+    "/rmm/geraete", "/rmm/geraete?kunde=7", "/geraete-alle", "/geraete-alle?kunde=3", "/rmm/vorfaelle", "/verwaltung",
+    "/verwaltung/papierkorb", "/verwaltung/abgleich", "/verwaltung/asset-typen", "/verwaltung/ausscheiden",
+    "/verwaltung/fristen-erinnerungen", "/ablauf", "/lizenzen-ablauf", "/vorlagen", "/verlauf", "/verlauf/7"];
+  for (const s of samples) {
+    const to = legacyRedirect(s);
+    assert.ok(to, s);
+    assert.equal(legacyRedirect(to), null, `${s} → ${to}`);
+  }
 });

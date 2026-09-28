@@ -68,7 +68,7 @@ async function renderRmmMonthlyReports() {
         <caption class="sr-only">Kunden mit Agenten</caption>
         <thead><tr><th scope="col">Kunde</th><th scope="col">Agenten</th><th scope="col">Einzelbericht</th></tr></thead>
         <tbody>${o.customers.length ? o.customers.map((c) => `<tr>
-          <th scope="row" data-label="Kunde"><a href="#/kunden/${c.id}/bericht">${escapeHtml(c.name)}</a></th>
+          <th scope="row" data-label="Kunde"><a href="#/kunden/${c.id}/geraete/bericht">${escapeHtml(c.name)}</a></th>
           <td data-label="Agenten">${c.agents}</td>
           <td data-label="Einzelbericht"><button type="button" class="btn btn-ghost btn-sm" data-report="${c.id}" data-name="${escapeHtml(c.name)}">Monatsbericht</button></td>
         </tr>`).join("") : `<tr><td colspan="3" class="muted">Noch kein Kunde mit Agent.</td></tr>`}</tbody>

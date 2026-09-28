@@ -333,7 +333,7 @@ async function renderRmmSoftwareCatalog() {
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Softwarekatalog</caption>
         <thead><tr><th scope="col">Programm</th><th scope="col">WinGet-ID</th><th scope="col">Version</th><th scope="col">Gilt für</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
-        <tbody>${data.items.map((k) => `<tr>
+        <tbody>${data.items.map((k) => `<tr data-customer-id="${k.customer_id || ""}">
           <th scope="row" data-label="Programm">${escapeHtml(k.name)}${k.description ? `<div class="text-xs fw-normal muted">${escapeHtml(k.description)}</div>` : ""}</th>
           <td data-label="WinGet-ID" class="mono">${escapeHtml(k.winget_id)}</td>
           <td data-label="Version" class="mono">${escapeHtml(k.version || "neueste")}</td>
@@ -517,7 +517,7 @@ async function mountComplianceOverview(el) {
         <tbody>${items.map((c) => {
           const pct = Math.round((c.compliant / c.total) * 100);
           return `<tr>
-            <th scope="row" data-label="Kunde"><a href="#/kunden/${c.id}/bericht">${escapeHtml(c.name)}</a></th>
+            <th scope="row" data-label="Kunde"><a href="#/kunden/${c.id}/geraete/bericht">${escapeHtml(c.name)}</a></th>
             <td data-label="Konform">${rmmStatusBadge(pct === 100 ? "ok" : pct >= 80 ? "warn" : "danger", `${pct} % (${c.compliant}/${c.total})`)}</td>
             <td data-label="Verstöße">${c.failing.length ? escapeHtml(c.failing.map((f) => `${f.label} ${f.n}`).join(" · ")) : '<span class="muted">keine</span>'}</td>
           </tr>`;

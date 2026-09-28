@@ -41,7 +41,7 @@ async function summary(db, customerId) {
   if (custRow) layers.push({ scope: "customer", label: "Kunde", settings: custRow.settings });
   const eff = policies.effectivePolicy(layers).values;
 
-  const [checks, templates, notify, groups, software, scripts, jobs, maintenance, versions, agents, flags, holds, profiles, bedenkzeit] = await Promise.all([
+  const [checks, templates, notify, groups, software, scripts, jobs, maintenance, versions, agents, flags, holds, profiles, bedenkzeit, customerFlags] = await Promise.all([
     owned("rmm_checks", "enabled"),
     one(`SELECT count(DISTINCT template_key)::int AS n FROM rmm_checks WHERE template_key IS NOT NULL AND ($1::int IS NULL OR customer_id IS NULL OR customer_id = $1)`, [c]),
     owned("rmm_notification_rules", "enabled"),
@@ -75,6 +75,10 @@ async function summary(db, customerId) {
                     count(*)::int AS total
                FROM rmm_enrollment_profiles WHERE customer_id = $1`, [c]) : null,
     c ? one(`SELECT enabled FROM rmm_hold_settings WHERE customer_id = $1`, [c]) : null,
+    // Kunde › RMM-Einstellungen, Karte „Notaus des Kunden" (Navigations-Umbau Welle 2): die eigene
+    // Zeile des Kunden je Notaus-Schalter. Zum Umschalten (PUT/DELETE /api/rmm/flags) braucht die
+    // Oberfläche id und Wert GENAU dieser Ebene, nicht nur das Veto-Ergebnis in `stops`.
+    c ? all(`SELECT id, flag, enabled FROM rmm_feature_flags WHERE scope = 'customer' AND scope_id = $1 AND flag = ANY($2::text[])`, [c, KILL_SWITCHES]) : null,
   ]);
 
   const byScope = (scope) => policyRows.filter((p) => p.scope === scope && (!c || Number(p.owner) === c));
@@ -105,6 +109,12 @@ async function summary(db, customerId) {
     patchHolds: n(holds),
     profiles: profiles ? { active: n(profiles, "active"), total: n(profiles, "total") } : null,
     bedenkzeit: c ? Boolean(bedenkzeit && bedenkzeit.enabled) : null,
+    // Je Notaus-Schalter die Kundenzeile: enabled false = beim Kunden ausgelöst, true = ausdrücklich
+    // an, null = keine eigene Zeile (es gilt, was darüber steht).
+    customerFlags: c ? KILL_SWITCHES.map((flag) => {
+      const r = (customerFlags || []).find((x) => x.flag === flag);
+      return { flag, id: r ? r.id : null, enabled: r ? r.enabled : null };
+    }) : null,
   };
 }
 

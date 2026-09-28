@@ -6,6 +6,33 @@ const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { enabled, freshDb } = require("./test-db");
 
+// Kunde › RMM-Einstellungen (Navigations-Umbau Welle 2): Karte „Notaus des Kunden" braucht die
+// eigene Kundenzeile je Notaus-Schalter. Läuft ohne Postgres über ein Pool-Double — geprüft wird,
+// dass die Abfrage auf Kunde + Notaus-Schalter eingegrenzt ist und fehlende Zeilen null ergeben.
+test("summary je Kunde: customerFlags aus der Kundenzeile, global ohne", async () => {
+  const admin = require("./rmm-admin-routes");
+  const calls = [];
+  const fake = {
+    query: async (sql, params = []) => {
+      calls.push({ sql, params });
+      if (/scope = 'customer' AND scope_id = \$1 AND flag = ANY/.test(sql)) {
+        return { rows: [{ id: 41, flag: "patch_rollout", enabled: false }, { id: 42, flag: "agent_commands", enabled: true }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const s = await admin.summary(fake, 7);
+  assert.deepEqual(s.customerFlags, [
+    { flag: "agent_commands", id: 42, enabled: true },
+    { flag: "automation_commands", id: null, enabled: null },
+    { flag: "patch_rollout", id: 41, enabled: false },
+  ]);
+  const flagCall = calls.find((c) => /scope = 'customer' AND scope_id = \$1 AND flag = ANY/.test(c.sql));
+  assert.deepEqual(flagCall.params, [7, admin.KILL_SWITCHES]);
+  const g = await admin.summary(fake, null);
+  assert.equal(g.customerFlags, null);
+});
+
 if (!enabled) {
   test("rmm-admin-db (übersprungen: TEST_DB=1 und Postgres nötig)", { skip: true }, () => {});
 } else {
@@ -48,5 +75,9 @@ if (!enabled) {
     assert.deepEqual(s.stops.map((x) => [x.flag, x.scope, x.where]), [["agent_commands", "location", "Lager"]]);
     assert.deepEqual(s.profiles, { active: 0, total: 0 });
     assert.equal(s.bedenkzeit, false);
+    // Notaus-Karte: der Standort-Notaus von A ist KEINE Kundenzeile; Bs Bremse erscheint nur bei B.
+    assert.ok(s.customerFlags.every((f) => f.id === null && f.enabled === null));
+    const sb = await admin.summary(db.pool, b);
+    assert.equal(sb.customerFlags.find((f) => f.flag === "patch_rollout").enabled, false);
   });
 }

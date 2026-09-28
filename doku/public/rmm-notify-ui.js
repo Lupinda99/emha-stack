@@ -45,7 +45,7 @@ async function renderRmmNotifications() {
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Alarmregeln</caption>
         <thead><tr><th scope="col">Regel</th><th scope="col">Kanal</th><th scope="col">Ab Schwere</th><th scope="col">Gilt für</th><th scope="col">Ruhezeit</th><th scope="col">Status</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
-        <tbody>${data.items.map((r) => `<tr>
+        <tbody>${data.items.map((r) => `<tr data-customer-id="${r.customer_id || ""}">
           <th scope="row" data-label="Regel">${escapeHtml(r.name)}<div class="text-xs fw-normal muted">${escapeHtml(r.channel === "email" ? r.recipients : r.target_host)}${r.repeat_minutes ? ` · Erinnerung alle ${r.repeat_minutes} min` : ""}</div></th>
           <td data-label="Kanal">${escapeHtml(NOTIFY_CHANNELS[r.channel] || r.channel)}</td>
           <td data-label="Ab Schwere">${escapeHtml(NOTIFY_SEVERITY[r.min_severity] || r.min_severity)}</td>

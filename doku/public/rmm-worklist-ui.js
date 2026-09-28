@@ -497,7 +497,7 @@ async function renderRmmMaintenance(query) {
         <tbody>${data.items.map((m) => {
           const state = m.active ? rmmStatusBadge("warn", "läuft") : m.ended_at || new Date(m.ends_at) <= new Date() ? rmmStatusBadge("ok", "beendet") : rmmStatusBadge("info", "geplant");
           const target = m.scope === "device" ? `#/kunden/${m.customer_id}/geraet/g${m.general_device_id}` : `#/kunden/${m.customer_id}`;
-          return `<tr data-row-menu="">
+          return `<tr data-row-menu="" data-customer-id="${m.customer_id || ""}">
             <td data-label="Bereich"><a class="row-link" href="${target}">${escapeHtml(maintenanceScopeText(m))}</a></td>
             <td data-label="Kunde">${escapeHtml(m.customer_name)}</td>
             <td data-label="Zustand">${state}</td>
@@ -976,7 +976,7 @@ async function renderRmmAgentLifecycle(query) {
         <caption class="sr-only">Aktive Enrollment-Profile</caption>
         <thead><tr><th scope="col">Profil</th><th scope="col">Kunde</th><th scope="col">Läuft ab</th><th scope="col" class="num">Benutzt</th><th scope="col">Neue Agenten</th><th scope="col">Rollout</th><th scope="col">Zuletzt benutzt</th></tr></thead>
         <tbody>${data.profiles.map((p) => `<tr data-row-menu="">
-          <td data-label="Profil"><a class="row-link" href="#/kunden/${p.customer_id}/agenten">${escapeHtml(p.name || `Profil #${p.id}`)}</a></td>
+          <td data-label="Profil"><a class="row-link" href="#/kunden/${p.customer_id}/rmm?abschnitt=installation">${escapeHtml(p.name || `Profil #${p.id}`)}</a></td>
           <td data-label="Kunde">${escapeHtml(p.customer_name)}</td>
           <td data-label="Läuft ab">${p.expires_at ? `${escapeHtml(wlDateTime(p.expires_at))} ${new Date(p.expires_at) < new Date() ? rmmStatusBadge("danger", "abgelaufen") : soon(p) ? rmmStatusBadge("warn", "bald") : ""}` : rmmStatusBadge("warn", "nie — unbefristet")}</td>
           <td data-label="Benutzt" class="num">${p.use_count}${p.max_uses ? ` / ${p.max_uses}` : ""}</td>

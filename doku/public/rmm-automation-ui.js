@@ -289,7 +289,7 @@ async function renderRmmScripts(id) {
         <table class="data-table is-compact is-cards">
           <caption class="sr-only">${escapeHtml(cat)}</caption>
           <thead><tr><th scope="col">Skript</th><th scope="col">Sprache</th><th scope="col" class="num">Version</th><th scope="col">Gilt für</th><th scope="col">Veröffentlicht</th></tr></thead>
-          <tbody>${items.map((s) => `<tr>
+          <tbody>${items.map((s) => `<tr data-customer-id="${s.customer_id || ""}">
             <th scope="row" data-label="Skript"><a class="row-link" href="#/rmm/skripte/${s.id}">${escapeHtml(s.name)}</a>
               ${s.description ? `<div class="text-xs fw-normal muted">${escapeHtml(s.description.slice(0, 140))}</div>` : ""}</th>
             <td data-label="Sprache">${SCRIPT_LANG[s.language]}</td>

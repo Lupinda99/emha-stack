@@ -881,19 +881,13 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts[1] === "vorfaelle") return dispatchRoute(withRmmTabs("alarme", renderRmmIncidents(query)));
   // RMM-Verwaltung (rmm-admin-ui.js, 2026-09-28): alles Einstellbare mit Seitenleiste. Die
   // Bereiche sind die bisherigen Seiten unter ihren alten Adressen — Lesezeichen bleiben gültig.
-  if (parts[0] === "rmm" && parts[1] === "verwaltung" && parts[2] === "kunde" && parts[3] && parts[4] === "agenten") {
-    rmmAdminSelectCustomer(parts[3]);
-    return dispatchRoute(withRmmAdmin("kunde-agenten", renderAgentsView(parts[3])));
-  }
-  if (parts[0] === "rmm" && parts[1] === "verwaltung" && parts[2] === "kunde" && parts[3]) {
-    rmmAdminSelectCustomer(parts[3]);
-    return dispatchRoute(withRmmAdmin("kunde", renderRmmAdminCustomer(parts[3])));
-  }
+  // Die Kundenseiten (…/verwaltung/kunde/:id und …/agenten) sind seit Welle 2 der Reiter
+  // RMM-Einstellungen beim Kunden; legacyRedirect (nav-map.js) leitet dorthin um.
   if (parts[0] === "rmm" && parts[1] === "verwaltung") return dispatchRoute(withRmmAdmin("start", renderRmmAdmin()));
-  if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(withRmmAdmin("checks", renderRmmChecks()));
-  if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(withRmmAdmin("wartung", renderRmmMaintenance(query)));
+  if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(withRmmAdmin("checks", renderRmmChecks(), query));
+  if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(withRmmAdmin("wartung", renderRmmMaintenance(query), query));
   if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(withRmmAdmin("agenten", renderRmmAgentLifecycle(query)));
-  if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(withRmmAdmin("gruppen", renderRmmGroups(parts[2] || null)));
+  if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(withRmmAdmin("gruppen", renderRmmGroups(parts[2] || null), query));
   // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
   if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(withRmmAdmin("monatsberichte", renderRmmMonthlyReports()));
   if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(withRmmAdmin("agent-versionen", renderAgentVersions()));
@@ -904,14 +898,14 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // rmm-script-library-ui.js: Vorlagenbibliothek (Ausbau-Playbook 2026-09-24, Paket M) — eigene
   // Route VOR der generischen "skripte"-Route, sonst würde "bibliothek" als Skript-id gelesen.
   if (parts[0] === "rmm" && parts[1] === "skripte" && parts[2] === "bibliothek") return dispatchRoute(withRmmAdmin("skripte", renderScriptLibrary(parts[3] || null, parts[4] || null)));
-  if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(withRmmAdmin("skripte", renderRmmScripts(parts[2] || null)));
+  if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(withRmmAdmin("skripte", renderRmmScripts(parts[2] || null), query));
   if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(withRmmAdmin("jobs", renderRmmJobRun(parts[3])));
   if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(withRmmAdmin("jobs", renderRmmJobs(parts[2] || null)));
-  if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmAdmin("updates", renderRmmUpdates()));
+  if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmAdmin("updates", renderRmmUpdates(), query));
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
-  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware()));
+  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware(), query));
   // rmm-notify-ui.js: Alarm-Benachrichtigungen
-  if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(withRmmAdmin("benachrichtigungen", renderRmmNotifications()));
+  if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(withRmmAdmin("benachrichtigungen", renderRmmNotifications(), query));
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -929,14 +923,16 @@ function routeAfterCustomer(hash, parts, query, queryString) {
       window.location.hash = `/kunden/${parts[1]}/it-doku?${queryString}`;
       return;
     }
-    return dispatchRoute(withCustomerTabs(parts[1], "ueberblick", renderCustomerDashboard(parts[1], { scrollToAgent: query.get("agent") === "1" })));
+    return dispatchRoute(withCustomerTabs(parts[1], "ueberblick", renderCustomerDashboard(parts[1])));
   }
-  // Kunde › RMM-Einstellungen (Task 2, Navigations-Umbau Welle 1): Welle 1 befüllt den Reiter mit
-  // dem vorhandenen renderRmmAdminCustomer (bisher nur unter der RMM-Verwaltung erreichbar) im
-  // Kundenrahmen statt in der RMM-Seitenleiste — Welle 2 räumt die Seite selbst noch auf
-  // (Abweichung von Welle-1-Entscheidung, s. Bericht).
+  // Kunde › RMM-Einstellungen (rmm-admin-ui.js, Welle 2): Richtlinie, Installation, Agenten,
+  // Windows Update, Notaus, Bedenkzeit, „Nur für diesen Kunden". ?abschnitt= springt erst NACH dem
+  // Einsetzen des Kundenkopfs an (sonst verschiebt der Kopf die Seite danach noch, Review M11).
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "rmm")
-    return dispatchRoute(withCustomerTabs(parts[1], "rmm", renderRmmAdminCustomer(parts[1])));
+    return dispatchRoute(withCustomerTabs(parts[1], "rmm", renderCustomerRmmSettings(parts[1])).then((r) => {
+      rmmSettingsScrollTo(query.get("abschnitt"));
+      return r;
+    }));
   // Kunde › Tickets (Task 2, Schritt 5): kein App-übergreifender Aufruf für die offenen Tickets
   // EINES Kunden vorhanden — renderCustomerTickets zeigt einen Link ins Modul statt einer Liste.
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "tickets")
@@ -947,8 +943,6 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // Geräteansicht: Liste links, gewähltes Gerät rechts. Die Geräte-ID steckt im Pfad und nicht in
   // einem Zustand im Speicher, damit ein Gerät verlinkbar bleibt — "schau dir mal DC01 an" ist der
   // häufigste Grund, warum jemand diese Seite überhaupt öffnet.
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "bericht")
-    return dispatchRoute(renderRmmReport(parts[1]));
   // Kunde kündigt (offboarding-ui.js, Paket rmm-p1-offboarding).
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "abbau")
     return dispatchRoute(renderDecommission(parts[1]));
@@ -1935,16 +1929,12 @@ function kpiTileHtml({ label, value, sub, tone, href }) {
   </a>`;
 }
 
-async function renderCustomerDashboard(customerId, opts = {}) {
+async function renderCustomerDashboard(customerId) {
   view.innerHTML = loadingHtml("Lädt Kunden-Dashboard...");
-  // Die Agent-Info kommt parallel mit und darf scheitern, ohne die Seite mitzunehmen: sie beschreibt
-  // nur, welche Installationsdateien bereitliegen.
-  const [{ customer, locations, counts, deviceTypes, expiringLicenses, expiring, recent, topTags }, agentInfo, tokenRes] =
-    await Promise.all([
-      api(`/api/customers/${customerId}/dashboard`),
-      api(`/api/agent/info`).catch(() => null),
-      api(`/api/customers/${customerId}/enrollment-profiles`).catch(() => ({ items: [] })),
-    ]);
+  // Die Karte „Agent installieren" (Installationsdateien je Standort) steht seit Welle 2 im Reiter
+  // RMM-Einstellungen (rmm-admin-ui.js) — hier nur noch der Überblick.
+  const { customer, locations, counts, deviceTypes, expiringLicenses, expiring, recent, topTags } =
+    await api(`/api/customers/${customerId}/dashboard`);
   // Die Kundenseite (#/kunden/:id) ist seit dem Navigations-Umbau selbst die Basis — kein eigenes
   // Ziel mehr dahinter (Konvention von setHeaderPath: das letzte Segment ohne href, wenn es auf
   // die Seite zeigen würde, auf der man schon steht).
@@ -1984,7 +1974,7 @@ async function renderCustomerDashboard(customerId, opts = {}) {
       ${kpiTileHtml({
         label: "Alarme",
         value: counts.open_alerts || 0,
-        href: `#/kunden/${customerId}/alerts`,
+        href: `#/kunden/${customerId}/alarme`,
         sub: counts.open_alerts ? `${SEVERITY_LABELS[counts.worst_alert] || counts.worst_alert} als schlimmste` : "nichts offen",
         tone: counts.worst_alert === "critical" || counts.worst_alert === "error" ? "danger" : counts.open_alerts ? "warn" : "",
       })}
@@ -2060,8 +2050,6 @@ async function renderCustomerDashboard(customerId, opts = {}) {
                 <div class="loc-main">
                   <div class="loc-head">
                     <a class="loc-name" href="#/kunden/${customerId}/it-doku?location=${l.id}">${escapeHtml(l.name)}</a>
-                    <a class="btn btn-ghost btn-sm" href="/api/locations/${l.id}/agent-msi"
-                       download title="Installationsdatei für diesen Standort">Agent</a>
                     ${
                       meState.canWrite
                         ? `<button type="button" class="btn btn-ghost btn-sm loc-import-btn" data-id="${l.id}" data-name="${escapeHtml(
@@ -2178,18 +2166,10 @@ async function renderCustomerDashboard(customerId, opts = {}) {
         }
       </section>
 
-      ${agentCardHtml(customerId, agentInfo, tokenRes.items, locations)}
     </div>
   `;
 
   mountCompletenessCard(document.getElementById("dash-completeness-mount"), customerId);
-  wireAgentCard(customerId, locations, () => renderCustomerDashboard(customerId, opts));
-  // Der Weg von "Dieses Gerät meldet sich noch nicht" zur Installationsdatei: die Geräteansicht
-  // verlinkt hierher mit ?agent=1, und dann soll die Karte auch im Blick sein und nicht irgendwo
-  // weiter unten auf der Seite stehen.
-  if (opts.scrollToAgent) {
-    document.getElementById("agent")?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
   // Bearbeiten/Löschen/Exportieren/kundenweit Importieren kommen seit dem Navigations-Umbau aus
   // dem gemeinsamen Kopf (customer-tabs-ui.js); hier bleibt nur, was standort-spezifisch ist.
   const redrawDashboard = () => renderCustomerDashboard(customerId);
@@ -7634,7 +7614,7 @@ function relativeTimeDe(ms) {
 function toMergeDevice(d) {
   return { id: d.id, name: d.name, type: d.geraetetyp || "", location: d.location_name || "" };
 }
-// Zustand des Agenten aus denselben Feldern, die renderAgentsView/agentContact schon nutzen — hier
+// Zustand des Agenten aus denselben Feldern, die agentContact schon nutzt — hier
 // nur auf die fünf groben Zustände von mergeDeviceRows verdichtet, keine neue Logik.
 function agentMergeState(a) {
   if (a.approval_pending_at) return "pending";
@@ -7731,7 +7711,7 @@ async function renderDevicesView(customerId, deviceId, query) {
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete/bericht">Compliance-Bericht</a>
         ${meState.canWrite ? `<a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku?tab=general-devices">Gerät erfassen</a>` : ""}
-        ${can("rmm.view") ? `<a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>` : ""}
+        ${can("rmm.view") ? `<a class="btn btn-primary" href="#/kunden/${customerId}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
       </div>
     </div>
 
@@ -8255,7 +8235,7 @@ function resourcesHtml(device, metrics, customerId) {
       <p><strong>Meldet sich noch nicht.</strong>
          Sobald der Collector darauf läuft, stehen hier Auslastung, Laufzeit und
          Sicherheitsstatus.</p>
-      <a class="btn btn-primary btn-sm" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
+      <a class="btn btn-primary btn-sm" href="#/kunden/${customerId}/rmm?abschnitt=installation">Agent installieren</a>
     </div>`;
   }
   if (!metrics) {
@@ -8484,14 +8464,13 @@ function agentCardHtml(customerId, info, tokens, locations) {
     <section class="dash-card" id="agent">
       <header class="dash-card-head">
         <h2>Agent installieren</h2>
-        <a class="btn btn-ghost btn-sm" href="#/kunden/${customerId}/agenten">Agenten</a>
       </header>
 
       <p class="mt-0 mb-4 mx-0 text-sm measure muted">
         Eine Installationsdatei je Standort: auf den Rechner legen und doppelklicken, fertig. Der
         Zugang steckt im Dateinamen — die Datei deshalb nicht umbenennen. Für die Verteilung per
         Gruppenrichtlinie oder Freigabe gibt es das Paket (ZIP) mit Skript. Neue Rechner erscheinen
-        danach unter Agenten und warten dort auf Freigabe.
+        danach unten unter Agenten und warten dort auf Freigabe.
       </p>
 
       ${
@@ -8640,119 +8619,6 @@ Bereits gemeldete Geräte laufen weiter — nur neue Installationen mit diesem Z
     });
   });
 }
-
-// ============================================================================
-// Agenten und eingegangenes Inventar
-// ----------------------------------------------------------------------------
-// Der Eingangskorb. Zwei Dinge landen hier, und beide warten auf genau eine
-// menschliche Entscheidung:
-//
-//   1. Ein Agent meldet sich, den das automatische Matching keinem
-//      dokumentierten Gerät zuordnen konnte. Bis das jemand tut, gehen seine
-//      Messwerte ins Leere — deshalb steht dieser Fall ganz oben.
-//   2. Ein Vollinventar ist eingegangen und wartet auf Prüfung. Übernommen
-//      wird nichts, bevor es jemand angesehen hat (Masterplan Kap. 54).
-// ============================================================================
-
-async function renderAgentsView(customerId) {
-  view.innerHTML = loadingHtml("Lädt Agenten...");
-  const [{ customer }, agentsRes, uploadsRes, devicesRes, reenrollRes, flagState] = await Promise.all([
-    api(`/api/customers/${customerId}`),
-    api(`/api/customers/${customerId}/agents`),
-    api(`/api/customers/${customerId}/inventory-uploads`),
-    api(`/api/customers/${customerId}/devices-overview`),
-    api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })),
-    api("/api/rmm/flags").catch(() => null),
-  ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Agenten");
-  setShellCustomer(customer);
-
-  const agents = agentsRes.items;
-  const uploads = uploadsRes.items;
-  const devices = devicesRes.items;
-  const reenrollments = reenrollRes.items || [];
-  const unlinked = agents.filter((a) => !a.general_device_id && a.status !== "revoked");
-
-  view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
-    customer.name
-  )}</a></div>
-        <h1>Agenten</h1>
-      </div>
-      <div class="cluster">
-        ${can("rmm.flags.edit") ? `<a class="btn btn-ghost" href="#/rmm/flags">Feature Flags</a>` : ""}
-        ${can("rmm.versions.edit") ? `<a class="btn btn-ghost" href="#/rmm/agent-versionen">Agent-Versionen</a>` : ""}
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/bericht">Compliance-Bericht</a>
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete">Geräte</a>
-        <a class="btn btn-primary" href="#/kunden/${customerId}?agent=1">Agent installieren</a>
-      </div>
-    </div>
-
-    ${notausBannerHtml(flagState)}
-
-    <div id="rmm-bedenkzeit"></div>
-
-    ${reenrollmentsSectionHtml(reenrollments)}
-
-    ${
-      unlinked.length > 0
-        ? `<section class="dash-card is-accent-edge">
-             <header class="dash-card-head">
-               <h2>${unlinked.length} ${unlinked.length === 1 ? "Gerät meldet sich" : "Geräte melden sich"} ohne Zuordnung</h2>
-             </header>
-             <p class="mt-0 mb-4 mx-0 text-sm measure muted">
-               Diese Agenten konnten keinem dokumentierten Gerät sicher zugeordnet werden. Solange
-               das offen ist, kommen ihre Messwerte nirgends an. Ordne sie einem vorhandenen
-               Gerät zu — dessen Identität wird dabei ergänzt, sodass künftige Läufe es von selbst
-               wiedererkennen.
-             </p>
-             <ul class="rel-list">
-               ${unlinked.map((a) => unlinkedAgentRowHtml(a, devices)).join("")}
-             </ul>
-           </section>`
-        : ""
-    }
-
-    <section class="dash-card">
-      <header class="dash-card-head">
-        <h2>Registrierte Agenten</h2>
-        <span class="text-sm muted">${agents.length}</span>
-      </header>
-      ${
-        agents.length === 0
-          ? `<p class="m-0 text-sm muted">
-               Noch kein Agent registriert. Der Weg dahin steht unter „Agent installieren".
-             </p>`
-          : `<div class="table-wrap"><table class="data-table">
-               <thead><tr>
-                 <th>Rechner</th><th>Gerät</th><th>Standort</th>
-                 <th>Version</th><th>Zustand</th><th></th>
-               </tr></thead>
-               <tbody>${agents.map((a) => agentRowHtml(customerId, a)).join("")}</tbody>
-             </table></div>`
-      }
-    </section>
-
-    <section class="dash-card">
-      <header class="dash-card-head"><h2>Eingegangenes Inventar</h2></header>
-      ${
-        uploads.length === 0
-          ? `<p class="m-0 text-sm muted">
-               Nichts offen. Was ein Agent schickt, landet hier und wartet auf Prüfung — übernommen
-               wird nichts von allein.
-             </p>`
-          : `<ul class="rel-list">${uploads.map((u) => uploadRowHtml(customerId, u)).join("")}</ul>`
-      }
-    </section>
-  `;
-
-  wireAgentsView(customerId);
-  // Bedenkzeit je Kunde (rmm-hold-ui.js) — lädt nach, die Agentenliste wartet nicht darauf.
-  mountBedenkzeitCard(document.getElementById("rmm-bedenkzeit"), customerId);
-}
-
 
 // Feature Flags (Kap. 154): eine Tabelle je Flag — globaler Schalter plus Ausnahmen je Kunde,
 // Standort oder Gerät. Die spezifischste Ebene gewinnt.
@@ -9233,7 +9099,7 @@ async function renderRmmGroups(groupId) {
     <div class="ov-grid">
       <section class="dash-card">
         <header class="dash-card-head"><h2>Gruppen</h2></header>
-        ${items.length ? `<ul class="rel-list">${items.map((g) => `<li class="rel-item" data-row-menu=""><a class="row-link" href="#/rmm/gruppen/${g.id}" ${selected && selected.id === g.id ? 'aria-current="true"' : ""}>${escapeHtml(g.name)}</a>
+        ${items.length ? `<ul class="rel-list">${items.map((g) => `<li class="rel-item" data-row-menu="" data-customer-id="${g.customer_id || ""}"><a class="row-link" href="#/rmm/gruppen/${g.id}" ${selected && selected.id === g.id ? 'aria-current="true"' : ""}>${escapeHtml(g.name)}</a>
           <span class="muted">${escapeHtml(g.customer_name || "alle Kunden")}</span>
           ${editable ? `<span class="ml-auto">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${g.name}`) : ""}<span data-row-actions hidden><button type="button" class="btn btn-danger btn-sm group-del" data-id="${g.id}" data-name="${escapeHtml(g.name)}">Löschen</button></span></span>` : ""}</li>`).join("")}</ul>` : `<p class="m-0 muted">Noch keine Gruppe.</p>`}
       </section>
@@ -9558,7 +9424,7 @@ function agentRowHtml(customerId, agent) {
     <td>${
       agent.general_device_id
         ? `<a href="#/kunden/${customerId}/geraete/${agent.general_device_id}">${escapeHtml(agent.device_name)}</a>`
-        : `<span class="muted">nicht zugeordnet</span>`
+        : agent.status === "revoked" || agent.status === "disabled" ? `<span class="muted">nicht zugeordnet</span>` : `<a href="#/kunden/${customerId}/geraete/agent-${agent.id}">nicht zugeordnet — zuordnen</a>`
     }</td>
     <td>${escapeHtml(agent.location_name || "—")}</td>
     <td>${versionBadgeHtml(agent)}</td>
@@ -9590,9 +9456,10 @@ function uploadRowHtml(customerId, upload) {
   </li>`;
 }
 
-function wireAgentsView(customerId) {
-  const reload = () => renderAgentsView(customerId);
-
+// Aktionen der Karte „Agenten" in Kunde › RMM-Einstellungen (rmm-admin-ui.js, Welle 2; vorher die
+// Seite …/agenten): Neuanmeldungen, Befehle, Quarantäne/Freigabe, Sperren, Deinstallieren,
+// Befehlsverlauf, eingegangenes Inventar. Zuordnen eines Agenten ohne Gerät: Geräte › „nur Agent".
+function wireAgentsView(customerId, reload) {
   const decideReenroll = (btn, decision, question) => {
     btn.addEventListener("click", async () => {
       if (!await stackDialog.confirm(question(btn.dataset.name))) return;
@@ -9617,42 +9484,6 @@ function wireAgentsView(customerId) {
     decideReenroll(btn, "reject", (n) =>
       `Neuanmeldung von „${n}“ ablehnen?\n\nDer bisherige Agent behält seinen Zugang. Der anfragende Rechner bekommt keinen.`)
   );
-
-  view.querySelectorAll(".agent-link-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.dataset.agentId;
-      const select = view.querySelector(`.agent-link-select[data-agent-id="${id}"]`);
-      const deviceId = select?.value;
-      if (!deviceId) {
-        select?.focus();
-        return;
-      }
-      btn.disabled = true;
-      try {
-        if (await linkAgentToDevice(id, deviceId)) await reload();
-        else btn.disabled = false;
-      } catch (err) {
-        btn.disabled = false;
-        stackDialog.error(err.message || "Zuordnen fehlgeschlagen");
-      }
-    });
-  });
-
-  view.querySelectorAll(".agent-create-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (!await stackDialog.confirm(`„${btn.dataset.name}" als neues Gerät in der Dokumentation anlegen?`)) return;
-      btn.disabled = true;
-      try {
-        const created = await api(`/api/agents/${btn.dataset.agentId}/create-device`, { method: "POST" });
-        window.location.hash = `/kunden/${customerId}/geraete/${created.id}`;
-      } catch (err) {
-        btn.disabled = false;
-        // Der haeufigste Fehlerfall ist "gibt es doch schon" — der Text nennt dann den Namen,
-        // also einfach durchreichen statt zu verallgemeinern.
-        stackDialog.error(err.message || "Anlegen fehlgeschlagen");
-      }
-    });
-  });
 
   view.querySelectorAll(".agent-revoke-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {

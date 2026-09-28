@@ -55,7 +55,7 @@ async function renderRmmChecks() {
       <div class="table-scroll"><table class="data-table is-cards" id="ck-table">
         <caption class="sr-only">Checks</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Art und Werte</th><th scope="col">Schwere</th><th scope="col" class="num">Schwelle</th><th scope="col">Gilt für</th><th scope="col" class="num">Trifft</th><th scope="col">Behebung</th><th scope="col">Ticket</th><th scope="col" class="num">Offen</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
-        <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}" data-row-menu="">
+        <tbody>${items.map((c) => `<tr class="${c.enabled ? "" : "is-disabled"}" data-row-menu="" data-customer-id="${c.customer_id || ""}">
           <td data-label="Name">${editable ? `<button type="button" class="row-link" data-ck-edit="${c.id}">${escapeHtml(c.name)}</button>` : `<strong>${escapeHtml(c.name)}</strong>`}${c.enabled ? "" : ` ${rmmStatusBadge("info", "aus")}`}</td>
           <td data-label="Art und Werte">${escapeHtml(meta.types[c.type]?.label || c.type)}<div class="text-xs muted">${escapeHtml(ckParamText(meta, c))}</div></td>
           <td data-label="Schwere">${severityBadgeHtml(c.severity)}</td>

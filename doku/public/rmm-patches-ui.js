@@ -220,8 +220,11 @@ function wirePatchBrake(root, customers, rerender) {
 async function renderRmmUpdates() {
   const view = document.getElementById("view");
   view.innerHTML = loadingHtml("Lädt Updates …");
+  // ?kunde=<id> (Kunde › RMM-Einstellungen, Welle 2): nur die ausstehenden Updates der Geräte dieses
+  // Kunden. Aus der Adresse gelesen, damit auch das Neuzeichnen nach einer Freigabe gefiltert bleibt.
+  const kunde = Number(new URLSearchParams(String(location.hash).split("?")[1] || "").get("kunde")) || 0;
   const [data, customers, brake] = await Promise.all([
-    api("/api/rmm/patches"), api("/api/customers").then((r) => r.customers).catch(() => []),
+    api(`/api/rmm/patches${kunde ? `?customerId=${kunde}` : ""}`), api("/api/customers").then((r) => r.customers).catch(() => []),
     api("/api/rmm/patches/brake").catch(() => ({ stopped: null, customers: [], holds: [] })),
   ]);
   const mayApprove = can("rmm.patch.approve");
