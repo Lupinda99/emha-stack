@@ -928,7 +928,7 @@
       '<div id="tag-list"></div>' +
       "</div>" +
       "</div>" +
-      '<div class="stack" style="margin-top:var(--space-5);">' +
+      '<div class="stack mt-5">' +
       "<h3>Zusatzfelder</h3>" +
       '<p class="muted small">Eigene Felder für die Kundenakte (Karte „Weitere Angaben“). Der Schlüssel wird aus der Bezeichnung gebildet und bleibt danach fest, auch wenn die Bezeichnung sich ändert.</p>' +
       fieldNewFormHtml() +

@@ -40,9 +40,9 @@ function render(data) {
       ${data.description ? `<h2>Ihre Meldung</h2><p class="status-description">${escapeHtml(data.description)}</p>` : ""}
     </div>
 
-    ${data.portalAvailable ? `<p class="callout callout-info" style="margin-top:var(--space-4);">Sie haben Zugang zum Kundenportal — dort sehen Sie alle Ihre Vorgänge. <a data-link="app:portal">Zum Kundenportal</a></p>` : ""}
+    ${data.portalAvailable ? `<p class="callout callout-info mt-4">Sie haben Zugang zum Kundenportal — dort sehen Sie alle Ihre Vorgänge. <a data-link="app:portal">Zum Kundenportal</a></p>` : ""}
 
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="card mt-4">
       <h2>Nachrichten</h2>
       ${data.comments.length === 0
         ? `<p class="muted">Noch keine Nachrichten. Sobald wir etwas mitteilen, steht es hier.</p>`
@@ -52,7 +52,7 @@ function render(data) {
           </li>`).join("")}</ul>`}
     </section>
 
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="card mt-4">
       <h2>Antwort schreiben</h2>
       <p class="muted">Ihre Antwort geht direkt an ${escapeHtml(data.brandName || "unseren Service Desk")}${data.closed ? " und öffnet den Vorgang wieder" : ""}.</p>
       <form id="reply-form" class="stack" novalidate>

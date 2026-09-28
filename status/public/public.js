@@ -56,14 +56,14 @@ async function init() {
 
     const maintenanceActive = data.maintenance.filter((m) => m.active);
     main.innerHTML = `
-      ${data.incidents.length > 0 ? `<div class="callout callout-danger" style="margin-bottom:var(--space-4);"><strong>Aktuelle Störung${data.incidents.length > 1 ? "en" : ""}</strong>${data.incidents.map((i) => `<div>${escapeHtml(i.title)}</div>`).join("")}</div>` : ""}
-      ${maintenanceActive.length > 0 ? `<div class="callout callout-warn" style="margin-bottom:var(--space-4);"><strong>Geplante Wartung läuft</strong>${maintenanceActive.map((m) => `<div>${escapeHtml(m.title)}</div>`).join("")}</div>` : ""}
+      ${data.incidents.length > 0 ? `<div class="callout callout-danger mb-4"><strong>Aktuelle Störung${data.incidents.length > 1 ? "en" : ""}</strong>${data.incidents.map((i) => `<div>${escapeHtml(i.title)}</div>`).join("")}</div>` : ""}
+      ${maintenanceActive.length > 0 ? `<div class="callout callout-warn mb-4"><strong>Geplante Wartung läuft</strong>${maintenanceActive.map((m) => `<div>${escapeHtml(m.title)}</div>`).join("")}</div>` : ""}
       ${
         data.monitors.length === 0
           ? `<div class="empty-state"><h2>Keine Dienste sichtbar</h2></div>`
           : data.monitors
               .map(
-                (m) => `<section class="card" style="margin-bottom:var(--space-3);">
+                (m) => `<section class="card mb-3">
           <div class="toolbar">
             <strong>${escapeHtml(m.name)}</strong>
             <span class="badge ${STATE_BADGE[m.state] || ""}">${STATE_LABELS[m.state] || m.state}</span>

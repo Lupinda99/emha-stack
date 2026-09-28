@@ -1,0 +1,9 @@
+shared: tokens.css Block 10b (e1-listen) - Hilfsklassen fuer style="" Abbau
+
+Rand rechts, feste Formularfeld-Breiten, vorformatierter Code-Block und zwei
+Skeleton-Breiten fuer tickets/status/runbooks/go - ersetzen style="" in Paket
+e1-listen (Runde "Einheitlich"). Nur Block 10b angefasst, wie im Auftrag
+vorgegeben.
+
+Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QzVxjz4fUjLqFV7UpZmxaF

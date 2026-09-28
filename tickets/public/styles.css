@@ -710,6 +710,14 @@ textarea.inline-editor { resize: vertical; }
   .data-table { min-width: 760px; }
   .data-table.is-cards { min-width: 0; }
 }
+/* Ticketliste zwischen Handy-Karten (640 px) und breitem Schirm (1480 px): mit allen Spalten
+   scrollte die Tabelle hier waagerecht (Befund Design-Runde „Einheitlich" 2026-09-28). Zuständig,
+   SLA-Rest und Aktualisiert (.col-mid, app.js MID_HIDE) blenden in dieser Breite aus — der Titel
+   bekommt den Platz, alle Spalten sind über „Spalten und Dichte" weiter abwählbar/zuschaltbar und
+   stehen in der Akte. Ab 1480 px wieder die volle Spaltenauswahl. */
+@media (min-width: 641px) and (max-width: 1480px) {
+  .data-table.is-cards .col-mid { display: none; }
+}
 
 /* --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24) -----
    Monat- oder Wochenraster ab 640 px, darunter eine chronologische Liste (siehe Auftrag "Liste auf

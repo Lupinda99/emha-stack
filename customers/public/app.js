@@ -1472,7 +1472,7 @@ async function renderReconcile() {
 
   const states = data.syncStates || [];
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-3);">
+    <div class="toolbar mb-3">
       <span class="muted" role="status">${data.open} ${data.open === 1 ? "offener Befund" : "offene Befunde"}</span>
       <span class="spacer"></span>
       ${me.isAdmin ? `<button type="button" class="btn btn-ghost btn-sm" id="rc-run">Jetzt prüfen</button>` : ""}
@@ -1488,7 +1488,7 @@ async function renderReconcile() {
               <ul class="list">${list.map((f) => (f.kind === "kontakt-dublette" ? contactFindingHtml(f) : renderFindingRow(f))).join("")}</ul>
             </section>`).join("")
     }</div>
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h3>Abgleich-Zustand der Apps</h3></div>
       ${states.length === 0
         ? `<p class="muted">Noch keine Meldung. Jede App meldet ihren Stand nach dem nächsten Abgleich (spätestens nach einer Minute).</p>`
@@ -1623,7 +1623,7 @@ async function renderImport() {
       const text = await file.text();
       const r = await api(`/api/import${dryRun ? "?dryRun=1" : ""}`, { method: "POST", body: text, contentType: "text/csv" });
       report.innerHTML = `
-        <div class="callout ${r.failed ? "callout-warn" : ""}" style="margin-top:var(--space-4);">
+        <div class="callout ${r.failed ? "callout-warn" : ""} mt-4">
           <strong>${r.dryRun ? "Prüflauf" : "Import"}: ${r.created} ${r.dryRun ? "anzulegen" : "angelegt"}, ${r.skipped} übersprungen, ${r.failed} fehlerhaft</strong>
           <span class="muted">(${r.rows} Zeilen, Trennzeichen „${r.delimiter === "\t" ? "Tabulator" : escapeHtml(r.delimiter)}“)</span>
         </div>

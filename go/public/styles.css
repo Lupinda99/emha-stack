@@ -231,9 +231,8 @@
 .heatmap-cell { aspect-ratio: 1; border-radius: 2px; min-height: 10px; }
 
 .table-scroll { overflow-x: auto; margin-top: var(--space-2); }
-.hits-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-.hits-table th, .hits-table td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
-.hits-table th { color: var(--muted); font-weight: var(--fw-semibold); }
+/* Aussehen kommt aus .data-table (shared/tokens.css) — hier nur, was data-table nicht abdeckt. */
+.hits-table th, .hits-table td { white-space: nowrap; }
 .hit-expand td { background: var(--bg); white-space: normal; }
 .hit-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-1) var(--space-4); font-size: var(--fs-sm); }
 .hit-detail .kv-block { grid-column: 1 / -1; margin-top: var(--space-2); }

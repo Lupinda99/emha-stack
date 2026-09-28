@@ -74,7 +74,7 @@
       </div>
       <div class="view-header"><h3>Empfänger</h3><a class="btn btn-ghost" id="export-btn" data-perm="go.links" href="/api/mailings/${id}/export.zip">Alle als ZIP</a></div>
       <div id="rec-list"><p class="muted">Lade …</p></div>
-      <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" data-perm="go.links" style="color:var(--danger)">Mailing löschen</button></div>`;
+      <div class="danger-zone"><button type="button" class="btn btn-danger" id="delete-btn" data-perm="go.links">Mailing löschen</button></div>`;
 
     const preview = async () => {
       try {
@@ -103,7 +103,7 @@
     const loadRecs = async () => {
       const { items } = await g.api("GET", `/api/mailings/${id}/recipients`);
       document.getElementById("rec-list").innerHTML = items.length
-        ? `<div class="table-scroll"><table class="hits-table"><caption class="sr-only">Empfänger</caption><thead><tr><th scope="col">E-Mail</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Öffnungen</th><th scope="col">Klicks</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>${items
+        ? `<div class="table-scroll"><table class="data-table hits-table"><caption class="sr-only">Empfänger</caption><thead><tr><th scope="col">E-Mail</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Öffnungen</th><th scope="col">Klicks</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead><tbody>${items
             .map((r) => `<tr><td><a href="#/mailing/${id}/recipient/${r.id}">${r.pseudonymized_at ? "Empfänger (pseudonymisiert)" : esc(r.email)}</a></td><td>${esc(r.name || "")}</td><td>${r.clicks ? g.badge("geklickt", "mode") : r.opens ? g.badge("geöffnet", "proxied") : '<span class="muted">—</span>'}</td><td>${r.opens}</td><td>${r.clicks}</td><td><button type="button" class="btn btn-ghost del-rec" data-perm="go.links" data-id="${r.id}">✕</button></td></tr>`)
             .join("")}</tbody></table></div>`
         : `<p class="muted">Noch keine Empfänger.</p>`;

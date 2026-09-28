@@ -281,7 +281,7 @@
           <label for="f-og-image">Bild-URL</label><input type="url" id="f-og-image" placeholder="https://…">
         </details>
         <details><summary>Weiterleitung nach Gerät/Land (optional)</summary>
-          <p class="muted" style="font-size:var(--fs-sm)">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
+          <p class="muted text-sm">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
           <div id="f-rules"></div>
           <button type="button" class="btn btn-ghost" id="f-rules-add">+ Regel</button>
         </details>
@@ -430,7 +430,7 @@
       <div class="danger-zone">
         ${type === "link" ? `<button type="button" class="btn btn-ghost" id="edit-btn" data-perm="go.links">Bearbeiten</button>` : ""}
         <button type="button" class="btn btn-ghost" id="archive-btn" data-perm="go.links">${item.archived_at ? "Wiederherstellen" : "Archivieren"}</button>
-        <button type="button" class="btn btn-ghost" id="delete-btn" data-perm="go.links" style="color:var(--danger)">Löschen</button>
+        <button type="button" class="btn btn-danger" id="delete-btn" data-perm="go.links">Löschen</button>
       </div>`;
     wireCopy(document.getElementById("detail"));
     const rangeSlot = document.getElementById(rangeId);
@@ -504,7 +504,7 @@
         <label for="e-og-image">Bild-URL</label><input type="url" id="e-og-image" value="${esc(item.og_image_url || "")}">
       </details>
       <details${rules.length ? " open" : ""}><summary>Weiterleitung nach Gerät/Land</summary>
-        <p class="muted" style="font-size:var(--fs-sm)">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
+        <p class="muted text-sm">Erste passende Regel gewinnt, sonst gilt die Ziel-URL oben.</p>
         <div id="e-rules"></div>
         <button type="button" class="btn btn-ghost" id="e-rules-add">+ Regel</button>
       </details>

@@ -444,7 +444,6 @@ const STYLE_ALLOWLIST = {
   "convert/public/tools/ocr.js": 2,
   "convert/public/tools/pdf.js": 13,
   "convert/public/tools/quick.js": 16,
-  "customers/public/app.js": 3,
   "doku/public/app.js": 41,
   "doku/public/documents-ui.js": 1,
   "doku/public/index.html": 2,
@@ -457,11 +456,7 @@ const STYLE_ALLOWLIST = {
   "doku/public/rmm-monthly-report-ui.js": 1,
   "doku/public/rmm-worklist-ui.js": 3,
   "emergency/public/app.js": 8,
-  "go/public/charts.js": 2,
-  "go/public/index.html": 2,
-  "go/public/views-campaigns.js": 1,
-  "go/public/views-carriers.js": 3,
-  "go/public/views-mailings.js": 1,
+  "go/public/charts.js": 2, // Diagrammfarbe/-breite pro Balken, aus Daten berechnet
   "know/public/app.js": 5,
   "know/public/index.html": 2,
   "labels/public/app.js": 1,
@@ -470,8 +465,6 @@ const STYLE_ALLOWLIST = {
   "pass/public/index.html": 2,
   "pass/public/secret.js": 1,
   "profile/public/index.html": 4,
-  "runbooks/public/app.js": 39,
-  "settings/public/app.js": 1,
   "share/public/app.js": 8,
   "share/public/index.html": 2,
   "share/public/upload-request.js": 1,
@@ -479,11 +472,8 @@ const STYLE_ALLOWLIST = {
   "sites-admin/public/index.html": 1,
   "speak/public/app.js": 15,
   "speak/public/index.html": 1,
-  "status/public/app.js": 39,
-  "status/public/public.js": 4,
-  "tickets/public/activities.js": 1,
-  "tickets/public/app.js": 46,
-  "tickets/public/status.js": 3,
+  "status/public/public.js": 1, // Uptime-Segmentfarbe pro Tag, aus Daten berechnet
+  "tickets/public/app.js": 1, // Fortschrittsbalken-Breite (Kontingent), aus Daten berechnet
 };
 test("kein style=\"\" mit Farbe/Größe/Abstand in */public/*.{html,js} — Zähler je Datei", (t) => {
   checkAllowlist(t, countPerFile(publicMarkup, countStyleAttrs), STYLE_ALLOWLIST, "Hilfsklasse (tokens.css Abschnitt 9) oder App-Klasse statt style=\"\"");
@@ -494,14 +484,12 @@ const TABLE_ALLOWLIST = {
   "doku/public/app.js": 3,
   "doku/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
   "doku/public/rack-tools.js": 1,
-  "go/public/views-mailings.js": 1,
   "know/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
   "lookup/public/app.js": 2,
   "pass/public/checker.js": 1,
   "pass/public/lib/qrcode.js": 1, // Fremdbibliothek (QR-Code als Tabelle)
-  "runbooks/public/app.js": 2,
-  "tickets/public/app.js": 1,
-  "tickets/public/planning.js": 1,
+  "runbooks/public/app.js": 2, // Druckansicht (Nachweis), .print-only — eigenes Print-Layout, keine Bildschirm-Tabelle
+  "tickets/public/planning.js": 1, // Planungsraster (plan-grid) — Kalenderraster mit sticky Kopf, keine Datenliste
 };
 test("jede <table> trägt class=\"data-table\" (Playbook 7a) — Zähler je Datei", (t) => {
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTablesWithoutDataTable), TABLE_ALLOWLIST, "class=\"data-table\" ergänzen (Druck-/Layouttabellen begründen)");

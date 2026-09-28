@@ -475,6 +475,15 @@ Re-Audit R4, Paket `shell-ux`:
   begründete Druck-/Handy-Ausnahmen).
 
 ### Geändert
+- **tickets/status/runbooks/go/customers/settings: Vereinheitlichung** (Design-Runde „Einheitlich",
+  Paket e1-listen): `style=""` in tickets/status/runbooks/go durch Hilfsklassen aus
+  `shared/tokens.css` ersetzt (neue `.mr-1`, `.mw-160`…`.mw-420`/`.mw-9rem`/`.mw-10rem`, `.pre-box`,
+  `.w-35`/`.w-55` in Block 10b), go-Löschknöpfe nutzen jetzt `.btn-danger` statt eigener Farbe;
+  `go/public/views-mailings.js` und `tickets` (Ticketliste, Planungsraster) bekommen
+  `class="data-table"` bzw. eine begründete Ausnahme, `go/public/styles.css` verliert die
+  Nachbau-Regeln von `.hits-table` (Aussehen kommt jetzt aus `.data-table`). Ticketliste: zwischen
+  641 und 1480 px blenden Zuständig/SLA-Rest/Aktualisiert aus (`.col-mid`), damit sie ohne
+  waagerechtes Scrollen passt (Handy-Karten unter 640 px unverändert).
 - **Deep-Links, Leerzustände, Speicher-Rückmeldung** (Design-Runde 4, Paket d4-rest): lookup öffnet
   mit `?host=<Eingabe>` (streng geprüft — nur Hostname/Domain/IPv4, sonst ignoriert, kein
   Auto-Start) vorbelegt und startet den Gesamt-Check; die Befehlspalette bietet dazu passend

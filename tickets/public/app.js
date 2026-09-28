@@ -909,6 +909,10 @@ const TICKET_COLUMNS = [
   { key: "source", label: "Quelle", off: true },
   { key: "updated", label: "Aktualisiert" },
 ];
+// Zwischen 640 und 1480 px (siehe tokens.css .col-mid): weniger wichtige Spalten aus, damit die
+// Liste ohne waagerechtes Scrollen passt — Zuständig/SLA-Rest/Aktualisiert bleiben über die
+// Spaltenauswahl bzw. in der Akte selbst einsehbar (Design-Runde „Einheitlich" 2026-09-28).
+const MID_HIDE = new Set(["assignee", "sla", "updated"]);
 const TABLE_PREFS_KEY = "tickets.table";
 // Spaltenwahl ist eine Bequemlichkeit dieses einen Browsers — sie gehört nicht in die
 // serverseitigen Prefs. Ein blockierter oder geleerter Speicher darf die Liste nie zerlegen.
@@ -978,7 +982,7 @@ function ticketCellHtml(col, t) {
 const COLUMN_SORT = { number: "number", title: "title", customer: "customer", status: "status", priority: "priority", assignee: "assignee", sla: "due", updated: "updated" };
 function columnHeadHtml(c, sort) {
   const key = sort && COLUMN_SORT[c.key];
-  const names = [c.mobile ? "" : "col-desk", c.key === "time" ? "num" : ""].filter(Boolean).join(" ");
+  const names = [c.mobile ? "" : "col-desk", MID_HIDE.has(c.key) ? "col-mid" : "", c.key === "time" ? "num" : ""].filter(Boolean).join(" ");
   const cls = names ? ` class="${names}"` : "";
   if (!key) return `<th scope="col"${cls}>${c.label}</th>`;
   const active = sort.sort === key;
@@ -993,8 +997,7 @@ function columnHeadHtml(c, sort) {
 function ticketTableHtml(tickets, { showCustomer = true, selectable = false, caption = "Ticketliste", sort = null } = {}) {
   rememberTickets(tickets);
   const cols = visibleColumns({ showCustomer, showTime: selectable });
-  const cls = `data-table is-cards`;
-  return `<div class="table-wrap"><table class="${cls}">
+  return `<div class="table-wrap"><table class="data-table is-cards">
     <caption class="sr-only">${escapeHtml(caption)}</caption>
     <thead><tr>${selectable ? `<th scope="col" class="select-cell"><label class="sr-only" for="bulk-all">Alle auswählen</label><input type="checkbox" id="bulk-all" class="bulk-all"></th>` : ""}${cols
       .map((c) => columnHeadHtml(c, sort))
@@ -1005,7 +1008,7 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
       ${selectable ? `<td class="select-cell"><label class="sr-only" for="bulk-${t.id}">${escapeHtml(t.label)} auswählen</label><input type="checkbox" id="bulk-${t.id}" class="bulk-box" data-id="${t.id}"></td>` : ""}
       ${cols
         .map((c) => {
-          const classes = [c.key === "number" ? "ticket-number" : "", c.key === "title" ? "title-cell" : "", c.key === "updated" ? "date-cell" : "", c.key === "time" ? "num" : "", c.key === "customer" ? "customer-cell" : "", c.key === "assignee" ? "assignee-cell" : "", c.mobile ? "" : "col-desk"].filter(Boolean).join(" ");
+          const classes = [c.key === "number" ? "ticket-number" : "", c.key === "title" ? "title-cell" : "", c.key === "updated" ? "date-cell" : "", c.key === "time" ? "num" : "", c.key === "customer" ? "customer-cell" : "", c.key === "assignee" ? "assignee-cell" : "", c.mobile ? "" : "col-desk", MID_HIDE.has(c.key) ? "col-mid" : ""].filter(Boolean).join(" ");
           const card = CARD_ROLE[c.key] ? ` data-card="${CARD_ROLE[c.key]}"` : "";
           return `<td data-label="${escapeHtml(c.label)}"${card}${classes ? ` class="${classes}"` : ""}${c.key === "title" ? ` title="${escapeHtml(t.title)}"` : c.key === "customer" && t.customerName ? ` title="${escapeHtml(t.customerName)}"` : ""}>${ticketCellHtml(c, t)}</td>`;
         })
@@ -1442,7 +1445,7 @@ async function renderTickets() {
     return;
   }
   const pager = data.pages > 1
-    ? `<div class="toolbar" style="margin-top:var(--space-3);"><span class="muted">Seite ${data.page} von ${data.pages}</span><span class="spacer"></span>
+    ? `<div class="toolbar mt-3"><span class="muted">Seite ${data.page} von ${data.pages}</span><span class="spacer"></span>
         <button type="button" class="btn btn-ghost btn-sm" id="pg-prev" ${data.page <= 1 ? "disabled" : ""}>← Zurück</button>
         <button type="button" class="btn btn-ghost btn-sm" id="pg-next" ${data.page >= data.pages ? "disabled" : ""}>Weiter →</button></div>`
     : "";
@@ -2586,7 +2589,7 @@ async function renderTicketDetail(id) {
               ${c.attachments && c.attachments.length ? `<ul class="file-list file-list-sm">${c.attachments.map((a) => attachmentItemHtml(a)).join("")}</ul>` : ""}
             </div>`).join("")}
           </div>
-          <form id="comment-form" class="stack no-print" style="margin-top:var(--space-4);">
+          <form id="comment-form" class="stack no-print mt-4">
             <p class="callout hidden" id="draft-note" role="status">Ein nicht abgeschickter Entwurf von diesem Rechner wurde wiederhergestellt. <button type="button" class="btn btn-ghost btn-sm" id="draft-discard">Entwurf verwerfen</button></p>
             ${field(`<label for="cf-body">Neuer Kommentar</label>`, `<textarea id="cf-body" rows="3" maxlength="20000" required placeholder="Antwort an den Melder oder interne Notiz"></textarea>`, `<span class="hint">Strg+Enter sendet. <span class="autosave-status" id="draft-status"></span></span>`)}
             <div class="comment-options">
@@ -3384,7 +3387,7 @@ async function renderCustomers() {
     <thead><tr><th scope="col">Nummer</th><th scope="col">Name</th><th scope="col">Kontakt</th><th scope="col" class="num">Offene Tickets</th><th scope="col" class="num">Aktive Verträge</th><th scope="col">Meldeformular</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
     <tbody>${rows.map((c) => `<tr data-row-menu="ticket-customer" data-id="${c.id}">
       <td class="mono">${c.number ? escapeHtml(c.number) : "—"}</td>
-      <td class="name-cell"><button type="button" class="row-link customer-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.active === false ? ` <span class="status-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted" style="font-size:var(--fs-xs)">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
+      <td class="name-cell"><button type="button" class="row-link customer-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${c.active === false ? ` <span class="status-warn">● im Papierkorb</span>` : ""}${c.notes ? `<br><span class="muted text-xs">${escapeHtml(c.notes.slice(0, 80))}${c.notes.length > 80 ? "…" : ""}</span>` : ""}${c.active === false ? `<br><span class="muted text-xs">Daten ausgeblendet · ${c.trashUrl ? `<a href="${escapeHtml(c.trashUrl)}">im Kundenstamm wiederherstellen</a>` : "im Kundenstamm wiederherstellen"}</span>` : ""}</td>
       <td>${c.contactName ? escapeHtml(c.contactName) : "—"}${c.contactEmail ? `<br><a href="mailto:${escapeHtml(c.contactEmail)}">${escapeHtml(c.contactEmail)}</a>` : ""}</td>
       <td class="num">${c.openTickets}</td>
       <td class="num">${c.activeContracts}</td>
@@ -3428,7 +3431,7 @@ function openCustomerDialog(existing) {
     <h2>${existing ? "Kunde bearbeiten" : "Kunde anlegen"}</h2>
     <form id="customer-form" class="stack">
       ${field(`<label for="cu-name">Name <span aria-hidden="true">*</span></label>`, `<input id="cu-name" required maxlength="120" value="${escapeHtml(c.name || "")}" placeholder="Kunde Beispiel GmbH">`)}
-      <p class="muted" style="font-size:var(--fs-xs)">Adresse, weitere Ansprechpartner, Tags und Notizen im Firmenstammdatensatz pflegst du im Kundenstamm${centralLink ? "." : " (Link erscheint hier, sobald der Kunde übernommen ist)."} Ansprechpartner-E-Mail unten nutzt tickets nur für die automatische Zuordnung eingehender Mails.</p>
+      <p class="muted text-xs">Adresse, weitere Ansprechpartner, Tags und Notizen im Firmenstammdatensatz pflegst du im Kundenstamm${centralLink ? "." : " (Link erscheint hier, sobald der Kunde übernommen ist)."} Ansprechpartner-E-Mail unten nutzt tickets nur für die automatische Zuordnung eingehender Mails.</p>
       ${c.active === false ? `<p class="status-unknown">● Dieser Kunde ist im Kundenstamm deaktiviert und steht in Auswahlfeldern nicht mehr zur Verfügung.</p>` : ""}
       ${centralLink ? `<div class="actions" style="justify-content:flex-start;">${centralLink}</div>` : ""}
       <div class="field-row">
@@ -3459,7 +3462,7 @@ async function openFormTokenDialog(customerId) {
     const body = overlay.querySelector("#ft-body");
     body.innerHTML = `
       <p class="muted">Über diesen Link melden Mitarbeiter des Kunden Störungen ohne Anmeldung. Der Link enthält ein Geheimnis — nur an den Kunden weitergeben.</p>
-      <div class="facts" style="margin:var(--space-3) 0;"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– Deaktiviert</span>`}</dd></div></div>
+      <div class="facts mt-3 mb-3 mx-0"><div><dt>Zustand</dt><dd>${c.formEnabled ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– Deaktiviert</span>`}</dd></div></div>
       ${c.formEnabled ? field(`<label for="ft-url">Formular-Link</label>`, maskedFieldHtml("ft-url", c.formUrl)) : ""}
       <p class="field-error form-error" hidden></p>
       <div class="actions">
@@ -3511,14 +3514,14 @@ async function renderContracts() {
     byCustomer.get(c.customerId).push(c);
   }
   body.innerHTML = [...byCustomer.entries()].map(([cid, list]) => `
-    <section class="card" style="margin-bottom:var(--space-4);">
+    <section class="card mb-4">
       <h3>${escapeHtml(customerName(cid))}</h3>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge</caption>
         <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Periode</th><th scope="col">Kontingent (laufende Periode)</th><th scope="col">Ablauf</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${list.map((c) => `<tr data-row-menu="">
           <td><button type="button" class="row-link contract-edit-btn" data-id="${c.id}">${escapeHtml(c.name)}</button>${contractMoneyHint(c)}</td>
-          <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted" style="font-size:var(--fs-xs)">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
-          <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted" style="font-size:var(--fs-xs)">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
+          <td>${KIND_LABELS[c.kind]}${c.hoursIncluded ? ` · ${c.hoursIncluded.toLocaleString("de-DE")} h` : ""}${c.defaultActivityType ? `<br><span class="muted text-xs">Vorgabe ${activityPillHtml(c.defaultActivityType, { withWord: false })}</span>` : ""}</td>
+          <td>${PERIOD_LABELS[c.period]}${c.usage && c.usage.window ? `<br><span class="muted text-xs">${fmtDay(c.usage.window.start)}${c.usage.window.end ? ` – ${fmtDay(c.usage.window.end)}` : " – offen"}</span>` : ""}</td>
           <td>${quotaHtml(c.usage)}</td>
           <td>${c.renewsAt ? `${fmtDay(c.renewsAt)}<br><span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : '<span class="muted">unbefristet</span>'}</td>
           <td>${c.active ? `<span class="status-ok">✓ Aktiv</span>` : `<span class="status-unknown">– Inaktiv</span>`}</td>
@@ -3546,7 +3549,7 @@ function contractMoneyHint(c) {
   if (c.overageRateCents) parts.push(`Mehrstunden ${fmtEuroCents(c.overageRateCents)}/h`);
   if (c.quotaCarryover) parts.push("mit Übertrag");
   if (c.slaPauseWaiting) parts.push("‖ SLA-Pause bei „Wartet auf Kunde“");
-  return parts.length ? `<br><span class="muted" style="font-size:var(--fs-xs)">${escapeHtml(parts.join(" · "))}</span>` : "";
+  return parts.length ? `<br><span class="muted text-xs">${escapeHtml(parts.join(" · "))}</span>` : "";
 }
 
 async function openContractDialog(existing) {
@@ -3660,7 +3663,7 @@ async function renderReport({ focusInvoice = false } = {}) {
         <button type="button" class="btn btn-ghost" id="rp-prev-month">Vormonat</button>
       </div>
     </form>
-    <div id="report-body" style="margin-top:var(--space-5);"></div>
+    <div id="report-body" class="mt-5"></div>
   `;
   const form = document.getElementById("report-form");
   const setRange = (from, to) => { document.getElementById("rp-from").value = from; document.getElementById("rp-to").value = to; };
@@ -3709,7 +3712,7 @@ async function loadReport({ focusInvoice = false } = {}) {
       <p>Zeitraum ${period} · erstellt ${fmtDate(r.generatedAt)} · ${escapeHtml(me.brandName || "")}</p>
     </div>
     <div class="toolbar no-print report-actions">
-      <h2 style="margin:0;">${escapeHtml(r.customer.name)} <span class="muted">${period}</span></h2>
+      <h2 class="m-0">${escapeHtml(r.customer.name)} <span class="muted">${period}</span></h2>
       <span class="spacer"></span>
       <a class="btn btn-ghost btn-sm" href="/api/reports/leistungsnachweis?${qs}&format=csv" download>${DOWNLOAD_ICON} CSV</a>
       <a class="btn btn-ghost btn-sm" id="rp-invoice" href="/api/reports/leistungsnachweis?${qs}&format=invoice-csv" download>${DOWNLOAD_ICON} Rechnungs-CSV</a>
@@ -3722,11 +3725,11 @@ async function loadReport({ focusInvoice = false } = {}) {
       <li><div class="kpi is-ok"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
       <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.nonBillableMinutes)} h</span><span class="kpi-label">ohne Berechnung</span></div></li>
     </ul>
-    ${r.contracts.length > 0 ? `<section class="card" style="margin-top:var(--space-4);"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge im Zeitraum</caption>
+    ${r.contracts.length > 0 ? `<section class="card mt-4"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge im Zeitraum</caption>
       <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col" class="num">Abgerechnet im Zeitraum</th><th scope="col">Laufende Periode</th><th scope="col">Ablauf</th></tr></thead>
       <tbody>${r.contracts.map((c) => `<tr><td>${escapeHtml(c.name)}${c.active ? "" : ' <span class="badge">inaktiv</span>'}</td><td>${KIND_LABELS[c.kind]}</td><td class="num">${fmtHm(c.billedMinutesInRange)} h${c.amountInRange != null ? `<br><span class="muted">${c.amountInRange.toLocaleString("de-DE", { style: "currency", currency: "EUR" })}</span>` : ""}</td><td>${quotaHtml(c.currentPeriod)}</td><td>${c.renewsAt ? `${fmtDay(c.renewsAt)} <span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : "—"}</td></tr>`).join("")}</tbody>
     </table></div></section>` : ""}
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="card mt-4">
       <h3>Leistungen je Zeitart</h3>
       ${groups.length === 0 ? `<p class="muted">Keine Tätigkeiten im Zeitraum.</p>` : `<div class="table-wrap"><table class="data-table report-table"><caption class="sr-only">Tätigkeiten im Zeitraum, nach Zeitart</caption>
         <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col">Mitarbeiter</th><th scope="col">Betrifft</th><th scope="col">Ort</th><th scope="col">Beschreibung</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
@@ -3737,7 +3740,7 @@ async function loadReport({ focusInvoice = false } = {}) {
         <tfoot><tr><th scope="row" colspan="6">Summe</th><td class="num"><strong>${fmtHm(r.totals.minutes)}</strong></td><td class="num"><strong>${fmtHm(r.totals.billedMinutes)}</strong></td></tr></tfoot>
       </table></div>`}
     </section>
-    ${r.materials && r.materials.length > 0 ? `<section class="card" style="margin-top:var(--space-4);">
+    ${r.materials && r.materials.length > 0 ? `<section class="card mt-4">
       <h3>Materialien</h3>
       <div class="table-wrap"><table class="data-table report-table"><caption class="sr-only">Materialien im Zeitraum</caption>
         <thead><tr><th scope="col">Datum</th><th scope="col">Ticket</th><th scope="col" class="num">Menge</th><th scope="col">Einheit</th><th scope="col">Bezeichnung</th><th scope="col">Seriennr.</th><th scope="col" class="num">Einzelpreis</th><th scope="col" class="num">Summe</th></tr></thead>
@@ -3778,7 +3781,7 @@ async function renderMonatsbericht(customerParam) {
         <a class="btn btn-ghost" id="mb-zip" href="/api/reports/monatsberichte.zip?month=${monatsberichtState.month}">${DOWNLOAD_ICON} Alle als ZIP</a>
       </div>
     </form>
-    <div id="mb-body" style="margin-top:var(--space-5);"></div>
+    <div id="mb-body" class="mt-5"></div>
   `;
   const form = document.getElementById("mb-form");
   form.addEventListener("submit", async (e) => {
@@ -3834,7 +3837,7 @@ async function loadMonatsbericht() {
       <p>${escapeHtml(r.monthLabel)} · erstellt ${fmtDate(r.generatedAt)} · ${escapeHtml(me.brandName || "")}</p>
     </div>
     <div class="toolbar no-print report-actions">
-      <h2 style="margin:0;">${escapeHtml(r.customer.name)} <span class="muted">${escapeHtml(r.monthLabel)}</span></h2>
+      <h2 class="m-0">${escapeHtml(r.customer.name)} <span class="muted">${escapeHtml(r.monthLabel)}</span></h2>
       <span class="spacer"></span>
       <a class="btn btn-ghost btn-sm" href="/api/reports/monatsbericht?${qs}&format=pdf" download>${DOWNLOAD_ICON} PDF</a>
       <button type="button" class="btn btn-ghost btn-sm" id="mb-print">${PRINT_ICON} Drucken</button>
@@ -3849,7 +3852,7 @@ async function loadMonatsbericht() {
       <li><div class="kpi is-ok"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
       <li><div class="kpi"><span class="kpi-value">${t.openNow}</span><span class="kpi-label">zurzeit offen (Stand: heute)</span></div></li>
     </ul>
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="card mt-4">
       <h3>Reaktions- und Lösungszeit</h3>
       <div class="facts">
         <div><dt>Reaktionszeit Median</dt><dd>${r.responseTime.medianHours != null ? `${r.responseTime.medianHours.toLocaleString("de-DE", { maximumFractionDigits: 1 })} h` : "keine Daten"}</dd></div>
@@ -3860,18 +3863,18 @@ async function loadMonatsbericht() {
         ${monthlySlaHtml(r.sla.resolve, "Lösung")}
       </div>
     </section>
-    ${r.contracts.length > 0 ? `<section class="card" style="margin-top:var(--space-4);"><h3>Kontingentverbrauch im Monat</h3><div class="table-wrap"><table class="data-table">
+    ${r.contracts.length > 0 ? `<section class="card mt-4"><h3>Kontingentverbrauch im Monat</h3><div class="table-wrap"><table class="data-table">
       <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col">Verbrauch im Monat</th><th scope="col" class="num">Betrag</th><th scope="col">Ablauf</th></tr></thead>
       <tbody>${r.contracts.map((c) => `<tr><td>${escapeHtml(c.name)}${c.active ? "" : ' <span class="badge">inaktiv</span>'}</td><td>${KIND_LABELS[c.kind]}</td><td>${quotaHtml(c.usageInMonth)}</td><td class="num">${c.amountInMonth != null ? c.amountInMonth.toLocaleString("de-DE", { style: "currency", currency: "EUR" }) : "—"}</td><td>${c.renewsAt ? `${fmtDay(c.renewsAt)} <span class="${RENEWAL_CLASS[c.renewalState] || ""}">${RENEWAL_LABELS[c.renewalState] || ""}</span>` : "—"}</td></tr>`).join("")}</tbody>
     </table></div></section>` : ""}
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="card mt-4">
       <h3>Tickets im Monat</h3>
       ${t.list.length === 0 ? `<p class="muted">Keine Tickets im Monat.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tickets im Berichtsmonat</caption>
         <thead><tr><th scope="col">Ticket</th><th scope="col">Kategorie</th><th scope="col">Priorität</th><th scope="col">Status</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
         <tbody>${t.list.map((tk) => `<tr><td><a href="#/tickets/${tk.ticketId}" class="mono">T-${tk.number}</a> ${escapeHtml(tk.title)}</td><td>${tk.category ? escapeHtml(tk.category) : "—"}</td><td>${priorityBadge(tk.priority)}</td><td>${statusBadge(tk.status)}</td><td class="num">${fmtHm(tk.minutes)}</td><td class="num">${fmtHm(tk.billableMinutes)}</td></tr>`).join("")}</tbody>
       </table></div>`}
     </section>
-    <section class="card" style="margin-top:var(--space-4);">
+    <section class="card mt-4">
       <h3>Tätigkeiten je Mitarbeiter und Zeitart</h3>
       ${activityRows.length === 0 ? `<p class="muted">Keine Tätigkeiten im Monat.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tätigkeiten je Mitarbeiter und Zeitart</caption>
         <thead><tr><th scope="col">Mitarbeiter</th><th scope="col">Zeitart</th><th scope="col">Abrechnung</th><th scope="col" class="num">Erfasst</th><th scope="col" class="num">Abgerechnet</th></tr></thead>
@@ -3963,7 +3966,7 @@ async function renderKalender(customerParam) {
         ${field(`<label for="cal-assignee">Zuständig</label>`, `<select id="cal-assignee">${userOptionsHtml(kalenderState.assignee, { empty: "Alle" })}</select>`)}
       </div>
       <div class="actions" style="justify-content:space-between; flex-wrap:wrap; row-gap:var(--space-2);">
-        <div class="tabs is-pills" role="tablist" aria-label="Ansicht" style="margin:0">
+        <div class="tabs is-pills m-0">
           <button type="button" role="tab" aria-selected="${!isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? "" : " active"}" id="cal-view-monat">Monat</button>
           <button type="button" role="tab" aria-selected="${isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? " active" : ""}" id="cal-view-woche">Woche</button>
         </div>
@@ -3974,7 +3977,7 @@ async function renderKalender(customerParam) {
         </div>
       </div>
     </form>
-    <div id="cal-body" style="margin-top:var(--space-4);"></div>
+    <div id="cal-body" class="mt-4"></div>
   `;
   document.getElementById("cal-customer").addEventListener("change", (e) => { kalenderState.customerId = e.target.value; loadKalender(); });
   document.getElementById("cal-assignee").addEventListener("change", (e) => { kalenderState.assignee = e.target.value; loadKalender(); });
@@ -4054,7 +4057,7 @@ async function loadKalender() {
     cellsHtml = cells.map((d) => dayCellHtml(d, d.getMonth() === kalenderState.month)).join("");
   }
   body.innerHTML = `
-    <h2 style="margin:0 0 var(--space-3);">${heading}${r.events.length ? "" : ` — keine Termine`}</h2>
+    <h2 class="m-0 mb-3">${heading}${r.events.length ? "" : ` — keine Termine`}</h2>
     <div class="cal-grid" role="table" aria-label="Wartungskalender ${heading}">
       <div class="cal-weekdays" role="row">${weekdayHead}</div>
       <div class="cal-days">${cellsHtml}</div>
@@ -4276,7 +4279,7 @@ async function renderStats() {
         <button type="button" class="btn btn-ghost" id="st-print">${PRINT_ICON} Drucken</button>
       </div>
     </form>
-    <div id="stats-body" style="margin-top:var(--space-5);"></div>
+    <div id="stats-body" class="mt-5"></div>
   `;
   const form = document.getElementById("stats-form");
   const setRange = (from, to) => { document.getElementById("st-from").value = from; document.getElementById("st-to").value = to; };
@@ -4298,7 +4301,7 @@ async function renderStats() {
 // tragen das Wort „ohne Berechnung" — nie nur eine Farbe.
 function activityStatsHtml(a) {
   if (!a || a.types.length === 0) {
-    return `<section class="card" style="margin-top:var(--space-5);"><div class="card-head"><h2>Tätigkeiten nach Zeitart</h2></div><p class="muted">Im Zeitraum wurde keine Tätigkeit erfasst.</p></section>`;
+    return `<section class="card mt-5"><div class="card-head"><h2>Tätigkeiten nach Zeitart</h2></div><p class="muted">Im Zeitraum wurde keine Tätigkeit erfasst.</p></section>`;
   }
   const typeOf = new Map(a.types.map((t) => [t.code, t]));
   const cell = (c, t) => {
@@ -4307,7 +4310,7 @@ function activityStatsHtml(a) {
     return `<td class="num">${fmtHm(c.minutes)}${billed}</td>`;
   };
   const cross = (title, csvTable, list, nameKey, caption) => `
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>${title}</h2><span class="no-print">${csvLink(csvTable, "CSV")}</span></div>
       <div class="table-wrap"><table class="data-table cross-table"><caption class="sr-only">${caption}</caption>
         <thead><tr><th scope="col">${nameKey === "authorName" ? "Mitarbeiter" : "Kunde"}</th>${a.codes.map((code) => `<th scope="col" class="num">${activityPillHtml(code, { label: typeOf.get(code).label, withWord: false })}<span class="sr-only"> ${escapeHtml(typeOf.get(code).label)}</span></th>`).join("")}<th scope="col" class="num">Gesamt</th></tr></thead>
@@ -4315,7 +4318,7 @@ function activityStatsHtml(a) {
       </table></div>
     </section>`;
   return `
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>Tätigkeiten nach Zeitart</h2><span class="no-print">${csvLink("zeitarten", "CSV")}</span></div>
       <p class="muted">Erfasst ist die echte Dauer; abgerechnet nach Takt und Faktor der Zeitart — dieselbe Rechnung wie im Leistungsnachweis.</p>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Tätigkeiten je Zeitart</caption>
@@ -4355,7 +4358,7 @@ async function loadStats() {
       ${statTile("Erfasste Zeit", fmtHours(r.utilization.totals.minutes), `${fmtHours(r.utilization.totals.billableMinutes)} abrechenbar`)}
     </ul>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>Tickets je Kunde und Monat</h2><span class="no-print">${csvLink("kunden", "CSV")}</span></div>
       ${r.byCustomerMonth.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde kein Ticket angelegt.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tickets je Kunde und Monat</caption>
         <thead><tr><th scope="col">Kunde</th>${months.map((m) => `<th scope="col" class="num">${escapeHtml(m)}</th>`).join("")}<th scope="col" class="num">Gesamt</th></tr></thead>
@@ -4363,7 +4366,7 @@ async function loadStats() {
       </table></div>`}
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>Durchlaufzeit (Median)</h2><span class="no-print">${csvLink("durchlaufzeit", "CSV")}</span></div>
       <p class="muted">Von der Anlage bis zur Lösung, gezählt über die im Zeitraum gelösten Tickets. Der Median sagt: die Hälfte war schneller, die Hälfte langsamer.</p>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">Lösungszeit je Priorität</caption>
@@ -4375,7 +4378,7 @@ async function loadStats() {
       </table></div>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>SLA-Quote</h2><span class="no-print">${csvLink("sla", "CSV")}</span></div>
       <p class="muted">Gezählt werden nur entschiedene Fristen: erfüllt oder verletzt. Noch laufende Fristen bleiben außen vor.</p>
       <div class="table-wrap"><table class="data-table"><caption class="sr-only">SLA-Einhaltung je Frist</caption>
@@ -4387,7 +4390,7 @@ async function loadStats() {
       </table></div>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>Auslastung je Techniker</h2><span class="no-print">${csvLink("auslastung", "CSV")}</span></div>
       ${r.utilization.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde keine Zeit erfasst.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Arbeitszeit je Mitarbeiter</caption>
         <thead><tr><th scope="col">Mitarbeiter</th><th scope="col" class="num">Einträge</th><th scope="col" class="num">Gesamt</th><th scope="col" class="num">Abrechenbar</th><th scope="col" class="num">Nicht abrechenbar</th><th scope="col" class="num">Anteil abrechenbar</th></tr></thead>
@@ -4398,7 +4401,7 @@ async function loadStats() {
 
     ${activityStatsHtml(r.activities)}
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>Häufigste Kategorien</h2><span class="no-print">${csvLink("kategorien", "CSV")}</span></div>
       ${r.topCategories.rows.length === 0 ? `<p class="muted">Im Zeitraum wurde kein Ticket angelegt.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Tickets je Kategorie</caption>
         <thead><tr><th scope="col">Kategorie</th><th scope="col" class="num">Tickets</th><th scope="col" class="num">Anteil</th></tr></thead>
@@ -4452,11 +4455,11 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>
-      <form class="toolbar" id="cat-form" style="margin-top:var(--space-3);">
+      <form class="toolbar mt-3">
         <label class="sr-only" for="cat-name">Neue Kategorie</label>
         <input id="cat-name" maxlength="60" placeholder="Neue Kategorie" style="flex:1;">
         <label class="sr-only" for="cat-sort">Reihenfolge</label>
-        <input id="cat-sort" type="number" min="0" step="10" placeholder="Reihenfolge" style="max-width:9rem;">
+        <input id="cat-sort" type="number" min="0" step="10" placeholder="Reihenfolge" class="mw-9rem">
         <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Anlegen</button>
       </form>
       <p class="field-error form-error" hidden></p>
@@ -4476,11 +4479,11 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <form class="toolbar" id="tag-form" style="margin-top:var(--space-3);">
+      <form class="toolbar mt-3">
         <label class="sr-only" for="tag-name">Neuer Tag</label>
         <input id="tag-name" maxlength="40" placeholder="Neuer Tag" style="flex:1;">
         <label class="sr-only" for="tag-color">Farbe</label>
-        <select id="tag-color" style="max-width:10rem;">${(tags.colors || meta.tagColors).map((c) => `<option value="${c}">${TAG_COLOR_LABELS[c] || c}</option>`).join("")}</select>
+        <select id="tag-color" class="mw-10rem">${(tags.colors || meta.tagColors).map((c) => `<option value="${c}">${TAG_COLOR_LABELS[c] || c}</option>`).join("")}</select>
         <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Anlegen</button>
       </form>
       <p class="field-error form-error" hidden></p>
@@ -4503,7 +4506,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <div class="toolbar hidden" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="tpl-new">${PLUS_ICON} Vorlage anlegen</button></div>
+      <div class="toolbar hidden mt-3"><button type="button" class="btn btn-ghost btn-sm" id="tpl-new">${PLUS_ICON} Vorlage anlegen</button></div>
     </section>
 
     <section class="card admin-sec" data-sec="rec">
@@ -4512,7 +4515,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       ${plans.recurring.length === 0 ? `<p class="muted">Noch keine Wartungspläne.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Wartungspläne</caption>
         <thead><tr><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Takt</th><th scope="col">Nächster Termin</th><th scope="col">Priorität</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${plans.recurring.map((p) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link rec-edit" data-id="${p.id}">${escapeHtml(p.title)}</button>${p.checklist.length ? `<br><span class="muted" style="font-size:var(--fs-xs)">${p.checklist.length} Checklistenpunkt(e)</span>` : ""}</td>
+          <td><button type="button" class="row-link rec-edit" data-id="${p.id}">${escapeHtml(p.title)}</button>${p.checklist.length ? `<br><span class="muted text-xs">${p.checklist.length} Checklistenpunkt(e)</span>` : ""}</td>
           <td>${escapeHtml(p.customerName || "—")}</td>
           <td>${escapeHtml(p.rhythm)}</td>
           <td class="date-cell">${fmtDate(p.nextRunAt)}</td>
@@ -4524,7 +4527,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <div class="toolbar hidden" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="rec-new">${PLUS_ICON} Wartungsplan anlegen</button></div>
+      <div class="toolbar hidden mt-3"><button type="button" class="btn btn-ghost btn-sm" id="rec-new">${PLUS_ICON} Wartungsplan anlegen</button></div>
       <p class="field-error form-error" hidden></p>
     </section>
 
@@ -4534,7 +4537,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
       ${rules.automations.length === 0 ? `<p class="muted">Noch keine Regeln.</p>` : `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Automatisierungsregeln</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Auslöser</th><th scope="col">Wirkung</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody>${rules.automations.map((a) => `<tr data-row-menu="">
-          <td><button type="button" class="row-link aut-edit" data-id="${a.id}">${escapeHtml(a.name)}</button>${a.customerName ? `<br><span class="muted" style="font-size:var(--fs-xs)">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
+          <td><button type="button" class="row-link aut-edit" data-id="${a.id}">${escapeHtml(a.name)}</button>${a.customerName ? `<br><span class="muted text-xs">nur ${escapeHtml(a.customerName)}</span>` : ""}</td>
           <td>${escapeHtml(TRIGGER_LABELS[a.trigger] || a.trigger)}</td>
           <td>${escapeHtml(a.summary)}</td>
           <td>${a.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Pausiert</span>'}</td>
@@ -4543,7 +4546,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <div class="toolbar hidden" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="aut-new">${PLUS_ICON} Regel anlegen</button></div>
+      <div class="toolbar hidden mt-3"><button type="button" class="btn btn-ghost btn-sm" id="aut-new">${PLUS_ICON} Regel anlegen</button></div>
       <p class="field-error form-error" hidden></p>
     </section>
 
@@ -4566,7 +4569,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
         <div><dt>Eigener Eingang (IMAP)</dt><dd>${cfg.mail.inbound.configured ? `<span class="status-ok">✓ eingerichtet</span> <span class="muted">${escapeHtml(cfg.mail.inbound.user || "")} auf ${escapeHtml(cfg.mail.inbound.host || "")}:${cfg.mail.inbound.port}${cfg.mail.inbound.secure ? ", TLS" : ""}, Ordner ${escapeHtml(cfg.mail.inbound.folder || "INBOX")}</span>` : '<span class="status-unknown">– nicht eingerichtet</span>'}</dd></div>
         <div><dt>Abruf</dt><dd>${cfg.mail.inbound.configured ? "alle 60 Sekunden, nur ungelesene Nachrichten; gelesen markiert, nie gelöscht" : "aus"}</dd></div>
       </dl>
-      ${cfg.mail.inbound.configured ? "" : `<p class="callout" style="margin-top:var(--space-3);">Eingehende Mails übernimmt sonst der zentrale Konnektor (Schalter „Eingehende Mails als Tickets übernehmen“ in den Einstellungen). Nur für ein eigenes Konto in der Umgebung setzen, Eingang: <code>TICKETS_IMAP_HOST</code>, <code>TICKETS_IMAP_USER</code>, <code>TICKETS_IMAP_PASS</code>, optional <code>TICKETS_IMAP_PORT</code>, <code>TICKETS_IMAP_SECURE</code>, <code>TICKETS_IMAP_FOLDER</code>. Versand: <code>TICKETS_SMTP_HOST</code>, <code>TICKETS_SMTP_PORT</code>, <code>TICKETS_SMTP_FROM</code>.</p>`}
+      ${cfg.mail.inbound.configured ? "" : `<p class="callout mt-3">Eingehende Mails übernimmt sonst der zentrale Konnektor (Schalter „Eingehende Mails als Tickets übernehmen“ in den Einstellungen). Nur für ein eigenes Konto in der Umgebung setzen, Eingang: <code>TICKETS_IMAP_HOST</code>, <code>TICKETS_IMAP_USER</code>, <code>TICKETS_IMAP_PASS</code>, optional <code>TICKETS_IMAP_PORT</code>, <code>TICKETS_IMAP_SECURE</code>, <code>TICKETS_IMAP_FOLDER</code>. Versand: <code>TICKETS_SMTP_HOST</code>, <code>TICKETS_SMTP_PORT</code>, <code>TICKETS_SMTP_FROM</code>.</p>`}
     </section>
 
     <section class="card admin-sec" data-sec="sig">
@@ -4801,11 +4804,11 @@ async function mountTeamsAdmin(afterEl) {
         </div></td>
       </tr>`).join("")}</tbody>
     </table></div>
-    <form class="toolbar" id="team-form" style="margin-top:var(--space-3);">
+    <form class="toolbar mt-3">
       <label class="sr-only" for="team-name">Neue Gruppe</label>
       <input id="team-name" maxlength="60" placeholder="Neue Gruppe" style="flex:1;">
       <label class="sr-only" for="team-sort">Reihenfolge</label>
-      <input id="team-sort" type="number" min="0" step="10" placeholder="Reihenfolge" style="max-width:9rem;">
+      <input id="team-sort" type="number" min="0" step="10" placeholder="Reihenfolge" class="mw-9rem">
       <button type="submit" class="btn btn-ghost btn-sm">${PLUS_ICON} Anlegen</button>
     </form>
     <p class="field-error form-error" hidden></p>`;

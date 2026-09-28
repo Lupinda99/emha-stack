@@ -417,19 +417,19 @@ async function renderOverview() {
       <li><a class="kpi is-ok" href="#/runs" data-filter="erledigt"><span class="kpi-value">${dash.counts.erledigt}</span><span class="kpi-label">Erledigt</span></a></li>
     </ul>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>Überfällig</h2><span class="muted">${overdueTotal} ${overdueTotal === 1 ? "Durchlauf" : "Durchläufe"}</span></div>
       ${dash.overdue.length ? runsTableHtml(dash.overdue) : `<p class="muted">Kein Durchlauf ist überfällig.</p>`}
       ${moreLink(dash.overdue.length, overdueTotal, "overdue")}
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>Meine Durchläufe</h2></div>
       ${dash.mine.length ? runsTableHtml(dash.mine, { showAssignee: false }) : `<p class="muted">Kein offener Durchlauf ist ${escapeHtml(me.name || "dir")} zugewiesen.</p>`}
       ${moreLink(dash.mine.length, mineTotal, "mine")}
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <h2>Offene Durchläufe je Zuständigem</h2>
       ${dash.byAssignee.length
         ? `<div class="table-wrap"><table class="data-table">
@@ -496,26 +496,26 @@ async function renderRuns() {
   runsSelected = new Set([...runsSelected].filter((id) => runs.some((r) => r.id === id)));
 
   view.innerHTML = `
-    <div class="toolbar no-print" style="margin-bottom:var(--space-4);">
+    <div class="toolbar no-print mb-4">
       <label class="sr-only" for="f-status">Status</label>
-      <select id="f-status" style="max-width:160px;">${selectOptions(
+      <select id="f-status" class="mw-160">${selectOptions(
         [{ value: "aktiv", label: "Offen + In Arbeit" }, { value: "offen", label: "Offen" }, { value: "in_arbeit", label: "In Arbeit" }, { value: "erledigt", label: "Erledigt" }, { value: "abgebrochen", label: "Abgebrochen" }],
         runsFilter.status,
         { emptyLabel: "Alle Status" }
       )}</select>
       <label class="sr-only" for="f-customer">Kunde</label>
-      <select id="f-customer" style="max-width:200px;">${selectOptions(activeCustomers().map((c) => ({ value: c.id, label: c.name })), runsFilter.customerId, { emptyLabel: "Alle Kunden" })}</select>
+      <select id="f-customer" class="mw-200">${selectOptions(activeCustomers().map((c) => ({ value: c.id, label: c.name })), runsFilter.customerId, { emptyLabel: "Alle Kunden" })}</select>
       <label class="sr-only" for="f-assignee">Zuständig</label>
-      <select id="f-assignee" style="max-width:200px;">${selectOptions([{ value: "none", label: "Nicht zugewiesen" }, ...usersCache.map((u) => ({ value: u.username, label: u.name || u.username }))], runsFilter.assignee, { emptyLabel: "Alle Zuständigen" })}</select>
+      <select id="f-assignee" class="mw-200">${selectOptions([{ value: "none", label: "Nicht zugewiesen" }, ...usersCache.map((u) => ({ value: u.username, label: u.name || u.username }))], runsFilter.assignee, { emptyLabel: "Alle Zuständigen" })}</select>
       <label class="sr-only" for="f-template">Vorlage</label>
-      <select id="f-template" style="max-width:200px;">${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), runsFilter.templateId, { emptyLabel: "Alle Vorlagen" })}</select>
+      <select id="f-template" class="mw-200">${selectOptions(templatesCache.map((t) => ({ value: t.id, label: t.name })), runsFilter.templateId, { emptyLabel: "Alle Vorlagen" })}</select>
       <label class="sr-only" for="f-source">Quelle</label>
-      <select id="f-source" style="max-width:220px;">${selectOptions(Object.entries(SOURCE_LABELS).map(([value, label]) => ({ value, label })), runsFilter.source, { emptyLabel: "Alle Quellen" })}</select>
+      <select id="f-source" class="mw-220">${selectOptions(Object.entries(SOURCE_LABELS).map(([value, label]) => ({ value, label })), runsFilter.source, { emptyLabel: "Alle Quellen" })}</select>
       <label class="sr-only" for="f-q">Suche</label>
-      <input id="f-q" type="search" placeholder="Suche …" value="${escapeHtml(runsFilter.q)}" style="max-width:200px;">
+      <input id="f-q" type="search" placeholder="Suche …" value="${escapeHtml(runsFilter.q)}" class="mw-200">
       <button type="button" class="chip" id="f-overdue" aria-pressed="${runsFilter.overdue}">! Überfällig</button>
       <label class="sr-only" for="f-sort">Sortierung</label>
-      <select id="f-sort" style="max-width:220px;">${selectOptions(RUNS_SORTS, runsFilter.sort || "status")}</select>
+      <select id="f-sort" class="mw-220">${selectOptions(RUNS_SORTS, runsFilter.sort || "status")}</select>
       <span class="spacer"></span>
       ${anyFilter ? `<button class="btn btn-ghost btn-sm" id="f-reset">Filter zurücksetzen</button>` : ""}
       <a class="btn btn-ghost" id="runs-export" href="/api/runs/export.csv?${runsParams()}" download>CSV exportieren</a>
@@ -615,7 +615,7 @@ async function renderRuns() {
     }
     bar.innerHTML = `<span class="bulk-count"><strong>${n}</strong> ausgewählt</span>
       <label class="sr-only" for="bulk-assignee">Zuständig setzen</label>
-      <select id="bulk-assignee" style="max-width:220px;">${selectOptions(usersCache.map((u) => ({ value: u.username, label: u.name || u.username })), "", { emptyLabel: "Zuständig setzen …" })}<option value="__none">— Zuweisung entfernen —</option></select>
+      <select id="bulk-assignee" class="mw-220">${selectOptions(usersCache.map((u) => ({ value: u.username, label: u.name || u.username })), "", { emptyLabel: "Zuständig setzen …" })}<option value="__none">— Zuweisung entfernen —</option></select>
       <label class="sr-only" for="bulk-due">Frist setzen</label>
       <input id="bulk-due" type="date" title="Frist setzen">
       <button type="button" class="btn btn-ghost btn-sm" id="bulk-due-apply">Frist setzen</button>
@@ -824,7 +824,7 @@ async function renderRunWorkMode(id, stepNumber) {
         ${step.description ? `<p class="step-desc-full">${escapeHtml(step.description)}</p>` : ""}
         ${stepFieldsHtml(run, step, runLocked)}
         ${stepProofHtml(step)}
-        <div class="field" style="margin-top:var(--space-3);">
+        <div class="field mt-3">
           <label for="wm-note">Notiz / Nachweis</label>
           <textarea id="wm-note" rows="3" maxlength="2000" ${locked ? "disabled" : ""}>${escapeHtml(step.note || "")}</textarea>
           <span class="hint step-note-status" id="wm-note-status">Wird beim Verlassen des Feldes gespeichert.</span>
@@ -841,7 +841,7 @@ async function renderRunWorkMode(id, stepNumber) {
           <button type="button" class="btn btn-ghost" id="wm-next" ${idx === total - 1 ? "disabled" : ""}>Weiter →</button>
         </div>
       </section>
-      <section class="card work-extra" style="margin-top:var(--space-4);">
+      <section class="card work-extra mt-4">
         <dl class="facts">
           <div class="fact"><dt>Zugangsdaten/Dokumente</dt><dd>${run.customerCentralId ? `<a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId)}" target="_blank" rel="noopener">Kundenakte in ${window.stack.appName("doku")} öffnen</a>` : "—"}</dd></div>
           <div class="fact"><dt>Verknüpftes Ticket</dt><dd><input id="wm-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${runLocked ? "disabled" : ""}>${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
@@ -975,7 +975,7 @@ async function renderRunDetail(id, { focusId } = {}) {
         <div class="run-head">
           <div>
             <h2>${escapeHtml(run.title)}</h2>
-            <div class="badges" style="margin-top:var(--space-2);">${statusBadge(run)} ${report.changesAfterCompletion ? `<span class="badge badge-warn">! nach Abschluss geändert (${report.changesAfterCompletion})</span>` : ""} <span class="muted">Vorlage „${escapeHtml(run.templateName || "gelöscht")}“ v${run.templateVersion}</span></div>
+            <div class="badges mt-2">${statusBadge(run)} ${report.changesAfterCompletion ? `<span class="badge badge-warn">! nach Abschluss geändert (${report.changesAfterCompletion})</span>` : ""} <span class="muted">Vorlage „${escapeHtml(run.templateName || "gelöscht")}“ v${run.templateVersion}</span></div>
           </div>
           <div class="actions-right">
             <button class="btn btn-ghost" id="rd-print" title="Nachweis drucken">${ICON_PRINT} Drucken</button>
@@ -984,12 +984,12 @@ async function renderRunDetail(id, { focusId } = {}) {
           </div>
         </div>
         <div class="run-progress">${progressHtml(run.progress, { large: true })}</div>
-        <dl class="facts" style="margin-top:var(--space-4);">
+        <dl class="facts mt-4">
           <div class="fact"><dt>Kunde</dt><dd>${escapeHtml(run.customerName || "—")}</dd></div>
           <div class="fact"><dt>Betreff</dt><dd>${escapeHtml(run.subject || "—")}</dd></div>
-          <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} style="max-width:260px;">${assigneeOptions(run.assignee, run.assigneeGroup)}</select>${run.assigneeGroup ? `<span class="hint">Gruppe ${escapeHtml(run.assigneeGroup)}${run.assignee ? " — von einer Person übernommen" : " — jede Person der Gruppe kann übernehmen"}</span>` : ""}</dd></div>
-          <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} style="max-width:200px;"> ${run.overdue ? `<span class="status-warn">! überfällig</span>` : ""}</dd></div>
-          <div class="fact"><dt>Ticket</dt><dd><input id="rd-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""} style="max-width:260px;">${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
+          <div class="fact"><dt>Zuständig</dt><dd><select id="rd-assignee" aria-label="Zuständig" ${locked ? "disabled" : ""} class="mw-260">${assigneeOptions(run.assignee, run.assigneeGroup)}</select>${run.assigneeGroup ? `<span class="hint">Gruppe ${escapeHtml(run.assigneeGroup)}${run.assignee ? " — von einer Person übernommen" : " — jede Person der Gruppe kann übernehmen"}</span>` : ""}</dd></div>
+          <div class="fact"><dt>Fällig am</dt><dd><input id="rd-due" type="date" aria-label="Fällig am" value="${dueAtToDay(run.dueAt)}" ${locked ? "disabled" : ""} class="mw-200"> ${run.overdue ? `<span class="status-warn">! überfällig</span>` : ""}</dd></div>
+          <div class="fact"><dt>Ticket</dt><dd><input id="rd-ticket" aria-label="Verknüpftes Ticket" maxlength="120" placeholder="z. B. T-1234 oder Link" value="${escapeHtml(run.ticketRef || "")}" ${locked ? "disabled" : ""} class="mw-260">${/^https?:\/\//.test(run.ticketRef || "") ? ` <a href="${escapeHtml(run.ticketRef)}" target="_blank" rel="noopener">öffnen</a>` : ""}</dd></div>
           ${run.ticketId ? ticketFeedbackFactHtml(run, report, locked) : ""}
           ${run.deviceKey ? `<div class="fact"><dt>Gerät</dt><dd><a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId || "")}&device=${escapeHtml(run.deviceKey)}#/geraet" target="_blank" rel="noopener">${escapeHtml(run.deviceName || run.deviceKey)}</a></dd></div>` : ""}
           <div class="fact"><dt>Zugangsdaten/Dokumente</dt><dd>${run.customerCentralId ? `<a href="${escapeHtml(window.stack.url("doku"))}/?customer=${escapeHtml(run.customerCentralId)}" target="_blank" rel="noopener">Kundenakte in ${window.stack.appName("doku")} öffnen</a>` : "—"}</dd></div>
@@ -998,12 +998,12 @@ async function renderRunDetail(id, { focusId } = {}) {
           ${run.completedAt ? `<div class="fact"><dt>Abgeschlossen</dt><dd>${fmtDate(run.completedAt)}</dd></div>` : ""}
           ${totalMinutes ? `<div class="fact"><dt>Geschätzt</dt><dd>${fmtMinutes(totalMinutes)}</dd></div>` : ""}
         </dl>
-        ${run.status === "erledigt" && run.customerId != null ? `<div class="portal-toggle" style="margin-top:var(--space-4);">
+        ${run.status === "erledigt" && run.customerId != null ? `<div class="portal-toggle mt-4">
           <label class="switch-line"><input type="checkbox" role="switch" id="rd-portal"${run.portalVisible ? " checked" : ""}${can("runbooks.portal") ? "" : " disabled"}> Wartungsnachweis im Kundenportal zeigen</label>
           <span class="hint">Kontakte des Kunden mit Zugang „alle Tickets“ sehen den festgeschriebenen Abschlussstand: Titel, Gerät, Datum und je Schritt Titel/Status/Datum — nie Notizen, Nachweis-Links oder Namen. Wird der Durchlauf wieder geöffnet, verschwindet er aus dem Portal, bis er neu freigegeben wird.</span>
           ${run.portalVisible && run.portalReleasedAt ? `<span class="hint">Freigegeben am ${fmtDate(run.portalReleasedAt)}${run.portalReleasedBy ? ` von ${escapeHtml(run.portalReleasedBy === "übernommen" ? "Übernahme (vor Einführung der Freigabe)" : run.portalReleasedBy)}` : ""}${run.portalSha256 ? ` · Prüfsumme ${escapeHtml(run.portalSha256.slice(0, 12))}…` : ""}</span>` : ""}
         </div>` : ""}
-        <div class="field" style="margin-top:var(--space-4);">
+        <div class="field mt-4">
           <label for="rd-notes">Notizen zum Durchlauf</label>
           <textarea id="rd-notes" rows="2" maxlength="4000" ${locked ? "disabled" : ""}>${escapeHtml(run.notes)}</textarea>
           <span class="hint" id="rd-notes-status">${locked ? "Abgebrochener Durchlauf — zum Bearbeiten wieder aufnehmen." : "Wird beim Verlassen des Feldes gespeichert."}</span>
@@ -1011,14 +1011,14 @@ async function renderRunDetail(id, { focusId } = {}) {
         <p id="rd-error" class="field-error" aria-live="polite"></p>
       </section>
 
-      <section class="card" style="margin-top:var(--space-5);">
+      <section class="card mt-5">
         <div class="card-head"><h2>Schritte</h2><span class="muted">${escapeHtml(run.progress.label)} abgeschlossen</span></div>
         <ol class="step-list" id="step-list">
           ${run.steps.map((s) => stepItemHtml(run, s, locked)).join("")}
         </ol>
       </section>
 
-      <section class="card" style="margin-top:var(--space-5);">
+      <section class="card mt-5">
         <details class="run-history">
           <summary><h2 style="display:inline;">Verlauf</h2> <span class="muted">${report.events.length} ${report.events.length === 1 ? "Eintrag" : "Einträge"}</span></summary>
           ${runHistoryHtml(report)}
@@ -1068,7 +1068,7 @@ function ticketFeedbackFactHtml(run, report, locked) {
         .map((f) => `<li><span class="${f.state === "fehlgeschlagen" ? "status-warn" : f.state === "zugestellt" ? "status-ok" : ""}">${FEEDBACK_MARK[f.state] || ""} ${escapeHtml(f.label)} — ${escapeHtml(f.state)}</span> <span class="muted">${fmtDate(f.deliveredAt || f.failedAt || f.createdAt)}${f.error && f.state !== "zugestellt" ? ` · ${escapeHtml(f.error)}` : ""}</span></li>`)
         .join("")}</ul>`
     : `<span class="hint">${report.ticketFeedbackEnabled ? "Noch keine Rückmeldung — Beginn, Abschluss und Abbruch erscheinen als interner Kommentar im Ticket." : "Rückkanal ins Ticket ist nicht eingerichtet (TICKETS_RUNBOOKS_SECRET fehlt)."}</span>`;
-  return `<div class="fact"><dt>Bei Abschluss</dt><dd><label class="sr-only" for="rd-close-status">Ticket-Status bei Abschluss</label><select id="rd-close-status" ${locked ? "disabled" : ""} style="max-width:260px;">${selectOptions(
+  return `<div class="fact"><dt>Bei Abschluss</dt><dd><label class="sr-only" for="rd-close-status">Ticket-Status bei Abschluss</label><select id="rd-close-status" ${locked ? "disabled" : ""} class="mw-260">${selectOptions(
     [{ value: "", label: "Ticket-Status nicht ändern" }, { value: "geloest", label: "Ticket auf „gelöst“ setzen" }, { value: "geschlossen", label: "Ticket auf „geschlossen“ setzen" }],
     run.ticketStatusOnComplete || ""
   )}</select></dd></div>
@@ -1526,7 +1526,7 @@ async function renderTemplates() {
   const archivedCount = templates.filter((t) => t.archived).length;
 
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-4);">
+    <div class="toolbar mb-4">
       ${archivedCount ? `<button type="button" class="chip" id="tpl-show-archived" aria-pressed="${showArchived}">Archivierte anzeigen <span class="chip-count">${archivedCount}</span></button>` : ""}
       <span class="spacer"></span>
     </div>
@@ -1624,7 +1624,7 @@ async function renderTemplateEditor(id) {
           <button type="button" class="btn btn-ghost btn-sm" id="tpl-archive" data-perm="runbooks.vorlagen">${tpl.archived ? "Reaktivieren" : "Archivieren"}</button>
         </div>` : ""}
       </div>
-      ${readOnly ? `<div class="callout callout-warn" style="margin-bottom:var(--space-4);">${can("runbooks.vorlagen") ? "Archivierte Vorlage — nur lesbar. Zum Bearbeiten reaktivieren oder duplizieren." : "Nur lesbar — Vorlagen bearbeiten erfordert das Recht „Vorlagen anlegen, bearbeiten und archivieren“ (Einstellungen → Rollen)."}</div>` : ""}
+      ${readOnly ? `<div class="callout callout-warn mb-4">${can("runbooks.vorlagen") ? "Archivierte Vorlage — nur lesbar. Zum Bearbeiten reaktivieren oder duplizieren." : "Nur lesbar — Vorlagen bearbeiten erfordert das Recht „Vorlagen anlegen, bearbeiten und archivieren“ (Einstellungen → Rollen)."}</div>` : ""}
       <fieldset class="field-group" ${readOnly ? "disabled" : ""}>
         <div class="field-row">
           ${field(`<label for="tf-name">Name *</label>`, `<input id="tf-name" required maxlength="120" value="${escapeHtml(tpl ? tpl.name : "")}" placeholder="z. B. Mitarbeiter-Onboarding">`)}
@@ -1639,9 +1639,9 @@ async function renderTemplateEditor(id) {
         <thead><tr><th scope="col" class="col-num">#</th><th scope="col" class="col-title">Titel *</th><th scope="col" class="col-desc">Beschreibung</th><th scope="col" class="col-role">Rolle</th><th scope="col" class="col-min">Minuten</th><th scope="col" class="col-req">Pflicht</th><th scope="col" class="col-logic">Felder &amp; Logik</th><th scope="col" class="col-tools"><span class="sr-only">Aktionen</span></th></tr></thead>
         <tbody id="steps-body"></tbody>
       </table></div>
-      ${readOnly ? "" : `<div class="cluster" style="margin-top:var(--space-3);"><button type="button" class="btn btn-ghost btn-sm" id="step-add">${ICON_PLUS} Schritt hinzufügen</button><span class="editor-hint">Tastatur in einer Zeile: <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> verschieben, <kbd>Alt</kbd>+<kbd>Entf</kbd> entfernen, <kbd>Alt</kbd>+<kbd>N</kbd> Schritt darunter einfügen.</span></div>`}
-      <p id="tf-error" class="field-error" aria-live="polite" style="margin-top:var(--space-3);"></p>
-      ${readOnly ? "" : `<div class="actions" style="margin-top:var(--space-4); display:flex; gap:var(--space-2); justify-content:flex-end;">
+      ${readOnly ? "" : `<div class="cluster mt-3"><button type="button" class="btn btn-ghost btn-sm" id="step-add">${ICON_PLUS} Schritt hinzufügen</button><span class="editor-hint">Tastatur in einer Zeile: <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> verschieben, <kbd>Alt</kbd>+<kbd>Entf</kbd> entfernen, <kbd>Alt</kbd>+<kbd>N</kbd> Schritt darunter einfügen.</span></div>`}
+      <p id="tf-error" class="field-error mt-3"></p>
+      ${readOnly ? "" : `<div class="actions mt-4 gap-2 justify-end" style="display:flex">
         <button type="button" class="btn btn-ghost" id="tf-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${tpl ? "Speichern" : "Vorlage anlegen"}</button>
       </div>`}
@@ -1987,16 +1987,16 @@ async function renderCustomers() {
   const visible = showInactiveCustomers ? customersCache : active;
   view.innerHTML = `
     <section class="card">
-      <form id="customer-add-form" class="toolbar" novalidate style="margin-bottom:var(--space-2);">
+      <form id="customer-add-form" class="toolbar mb-2">
         <label class="sr-only" for="customer-name">Neuer Kunde</label>
-        <input id="customer-name" required maxlength="120" placeholder="Neuer Kunde, z. B. Kunde Beispiel GmbH" style="max-width:360px;">
+        <input id="customer-name" required maxlength="120" placeholder="Neuer Kunde, z. B. Kunde Beispiel GmbH" class="mw-360">
         <button type="submit" class="btn btn-primary">Anlegen</button>
         <span class="spacer"></span>
         <span class="muted">${active.length} ${active.length === 1 ? "Kunde" : "Kunden"}</span>
       </form>
-      <p class="hint" style="margin-top:0;margin-bottom:var(--space-4);">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
+      <p class="hint mt-0 mb-4">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
       <p id="customer-error" class="field-error" aria-live="polite"></p>
-      <label class="toolbar" style="margin-bottom:var(--space-3);gap:var(--space-2);">
+      <label class="toolbar mb-3 gap-2">
         <input type="checkbox" id="customer-show-inactive" ${showInactiveCustomers ? "checked" : ""}>
         Auch inaktive anzeigen
       </label>
@@ -2175,7 +2175,7 @@ async function loadScheduleSection(tpl) {
   const draw = () => {
     section.innerHTML = `<section class="card">
       <div class="card-head"><h2>Zeitplan</h2><button type="button" class="btn btn-primary btn-sm" id="sched-add" data-perm="runbooks.automatik">+ Zeitplan</button></div>
-      <p class="hint" style="margin-top:0;">Legt automatisch einen Durchlauf an — monatlich, wöchentlich, quartalsweise oder jährlich, für eine Auswahl von Kunden.</p>
+      <p class="hint mt-0">Legt automatisch einen Durchlauf an — monatlich, wöchentlich, quartalsweise oder jährlich, für eine Auswahl von Kunden.</p>
       ${scheduleTableHtml(schedules)}
     </section>`;
     document.getElementById("sched-add").addEventListener("click", () =>
@@ -2218,17 +2218,17 @@ async function renderAutomation() {
   view.innerHTML = `
     <section class="card">
       <div class="card-head"><h2>Geplant</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-schedule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Zeitplan</button></div>
-      <p class="hint" style="margin-top:0;">Automatisch gestartete Durchläufe je Vorlage, mit dem nächsten Termin. Zum Ändern der Schrittliste selbst zur Vorlage wechseln.</p>
+      <p class="hint mt-0">Automatisch gestartete Durchläufe je Vorlage, mit dem nächsten Termin. Zum Ändern der Schrittliste selbst zur Vorlage wechseln.</p>
       <div id="auto-schedules-body">${scheduleTableHtml(schedData.schedules, { showTemplate: true })}</div>
     </section>
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <div class="card-head"><h2>Regeln: Ticket-Kategorie → Vorlage</h2><button type="button" class="btn btn-primary btn-sm" id="auto-add-rule" data-perm="runbooks.automatik" ${templatesCache.length === 0 ? "disabled" : ""}>+ Regel</button></div>
-      <p class="hint" style="margin-top:0;">Passt die Kategorie eines Tickets, schlägt tickets in der Ticketakte vor, diese Vorlage zu starten — nie von selbst, erst auf Klick.</p>
+      <p class="hint mt-0">Passt die Kategorie eines Tickets, schlägt tickets in der Ticketakte vor, diese Vorlage zu starten — nie von selbst, erst auf Klick.</p>
       <div id="auto-rules-body">${ruleTableHtml(ruleData.rules)}</div>
     </section>
-    ${can("runbooks.protokoll") ? `<section class="card" style="margin-top:var(--space-5);">
+    ${can("runbooks.protokoll") ? `<section class="card mt-5">
       <h2>Protokoll</h2>
-      <p class="hint" style="margin-top:0;">Wer hat Zeitpläne, Regeln und Vorlagen wann geändert — neueste zuerst.</p>
+      <p class="hint mt-0">Wer hat Zeitpläne, Regeln und Vorlagen wann geändert — neueste zuerst.</p>
       <div id="auto-log-body"><p class="muted">Wird geladen …</p></div>
     </section>` : ""}
   `;

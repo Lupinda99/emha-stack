@@ -474,7 +474,7 @@ async function renderOverview() {
         : `<div class="alert-list">${groups.map(alertCardHtml).join("")}</div>`}
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-customers">
+    <section class="card mt-5" aria-labelledby="ov-customers">
       <h2 id="ov-customers">Betroffene Kunden</h2>
       ${byCustomer.size === 0
         ? `<p class="muted">Kein Kunde ist von einem offenen Befund betroffen.</p>`
@@ -495,7 +495,7 @@ async function renderOverview() {
           </table></div>`}
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-backup">
+    <section class="card mt-5" aria-labelledby="ov-backup">
       <h2 id="ov-backup">Backup &amp; Heartbeat</h2>
       ${heartbeats.length === 0
         ? `<p class="muted">Kein Heartbeat eingerichtet.</p>`
@@ -515,7 +515,7 @@ async function renderOverview() {
           </table></div>`}
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-expiry">
+    <section class="card mt-5" aria-labelledby="ov-expiry">
       <h2 id="ov-expiry">Zertifikate &amp; Domains</h2>
       ${expiring.length === 0
         ? `<p class="muted">Keine Zertifikats- oder Domainüberwachung eingerichtet.</p>`
@@ -542,7 +542,7 @@ async function renderOverview() {
           </table></div>`}
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-healthy">
+    <section class="card mt-5" aria-labelledby="ov-healthy">
       <h2 id="ov-healthy">Ohne Befund</h2>
       <details class="healthy-details">
         <summary>${healthy.length === 1 ? "1 Dienst ohne Befund" : `${healthy.length} Dienste ohne Befund`}</summary>
@@ -552,7 +552,7 @@ async function renderOverview() {
       </details>
     </section>
 
-    <section class="card" style="margin-top:var(--space-5);" aria-labelledby="ov-details">
+    <section class="card mt-5" aria-labelledby="ov-details">
       <h2 id="ov-details">Details</h2>
       <h3>Stack-Dienste</h3>
       <ul class="status-grid" aria-busy="false">
@@ -567,9 +567,9 @@ async function renderOverview() {
           )
           .join("")}
       </ul>
-      <h3 style="margin-top:var(--space-5);">Speicher</h3>
+      <h3 class="mt-5">Speicher</h3>
       <dl class="facts">${diskHtml}</dl>
-      <h3 style="margin-top:var(--space-5);">Verfügbarkeit (7 Tage)</h3>
+      <h3 class="mt-5">Verfügbarkeit (7 Tage)</h3>
       <div class="table-wrap"><table class="data-table is-cards">
         <caption class="sr-only">Verfügbarkeit der Stack-Dienste über 24 Stunden, 7 und 30 Tage</caption>
         <thead><tr><th scope="col">Dienst</th><th scope="col" class="num">24 h</th><th scope="col" class="num">7 d</th><th scope="col" class="num">30 d</th></tr></thead>
@@ -698,8 +698,8 @@ async function renderMonitors() {
   const filtered = monitorsFilter.customerId ? monitors.filter((m) => String(m.customerId) === monitorsFilter.customerId) : monitors;
 
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-4);">
-      <select id="filter-customer" aria-label="Monitore nach Kunde filtern" style="max-width:220px;">
+    <div class="toolbar mb-4">
+      <select id="filter-customer" aria-label="Monitore nach Kunde filtern" class="mw-220">
         <option value="">Alle Kunden</option>
         ${customersCache
           .filter((c) => c.active)
@@ -839,11 +839,11 @@ function monitorFormFields(kind, m) {
       ) +
       field(
         `<label>DKIM verlangen</label>`,
-        `<label class="chip"><input type="checkbox" id="mf-requiredkim" ${cfg.requireDkim ? "checked" : ""} style="margin-right:5px;">Ohne gefundenen DKIM-Selektor gilt der Monitor als gestört</label>`
+        `<label class="chip"><input type="checkbox" id="mf-requiredkim" ${cfg.requireDkim ? "checked" : ""} class="mr-1">Ohne gefundenen DKIM-Selektor gilt der Monitor als gestört</label>`
       ) +
       field(
         `<label>DMARC-Durchsetzung verlangen</label>`,
-        `<label class="chip"><input type="checkbox" id="mf-requiredmarc" ${cfg.requireDmarcEnforce ? "checked" : ""} style="margin-right:5px;">p=none gilt als gestört statt nur als Warnung</label>`
+        `<label class="chip"><input type="checkbox" id="mf-requiredmarc" ${cfg.requireDmarcEnforce ? "checked" : ""} class="mr-1">p=none gilt als gestört statt nur als Warnung</label>`
       )
     );
   }
@@ -854,7 +854,7 @@ function monitorFormFields(kind, m) {
       field(
         `<label>Überwachte Eintragstypen</label>`,
         `<div class="chips" id="mf-drift-types">${DRIFT_TYPES.map(
-          (t) => `<label class="chip"><input type="checkbox" value="${t}" ${selected.includes(t) ? "checked" : ""} style="margin-right:5px;">${t}</label>`
+          (t) => `<label class="chip"><input type="checkbox" value="${t}" ${selected.includes(t) ? "checked" : ""} class="mr-1">${t}</label>`
         ).join("")}</div>
          <p class="muted">Die Basis wird beim Speichern erfasst. Ändern sich Ziel oder Typen, wird sie neu erfasst.</p>`
       )
@@ -871,7 +871,7 @@ function monitorFormFields(kind, m) {
       ) +
       field(
         `<label>STARTTLS</label>`,
-        `<label class="chip"><input type="checkbox" id="mf-starttls" ${cfg.starttls === false ? "" : "checked"} style="margin-right:5px;">STARTTLS nutzen, wenn der Server es anbietet</label>`
+        `<label class="chip"><input type="checkbox" id="mf-starttls" ${cfg.starttls === false ? "" : "checked"} class="mr-1">STARTTLS nutzen, wenn der Server es anbietet</label>`
       ) +
       // 180 wie beim tls-Monitor: darüber lehnt validateKindConfig serverseitig ab.
       field(`<label for="mf-smtpwarn">Warnung ab wie vielen Tagen vor Zertifikatsablauf</label>`, `<input id="mf-smtpwarn" type="number" min="1" max="180" value="${cfg.tlsWarnDays ?? 21}">`)
@@ -1025,13 +1025,13 @@ async function openCustomersDialog() {
   let showInactive = false;
   const overlay = openDialog(`
     <h2>Kunden verwalten</h2>
-    <label class="chip" style="margin-bottom:var(--space-2);">
-      <input type="checkbox" id="customers-show-inactive" style="margin-right:5px;">Inaktive anzeigen
+    <label class="chip mb-2">
+      <input type="checkbox" id="customers-show-inactive" class="mr-1">Inaktive anzeigen
     </label>
     <div id="customers-list"></div>
-    <form id="customer-add-form" class="field-group" style="margin-top:var(--space-4);">
+    <form id="customer-add-form" class="field-group mt-4">
       ${field(`<label for="customer-name">Neuer Kunde</label>`, `<input id="customer-name" required placeholder="Kunde Beispiel GmbH">`)}
-      <p class="muted" style="margin:0;">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
+      <p class="muted m-0">Adresse und Ansprechpartner pflegst du im Kundenstamm.</p>
       <p id="customer-error" class="field-error"></p>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="customers-close">Schließen</button>
@@ -1356,7 +1356,7 @@ function monitorMetaHtml(m, isAdmin) {
   else if (m.kind === "smtp") inner = smtpMetaHtml(meta);
   else if (m.kind === "dmarc") inner = dmarcMetaHtml(meta);
   if (!inner) return "";
-  return `<h3 style="margin-top:var(--space-4);">Letztes Ergebnis</h3>${inner}`;
+  return `<h3 class="mt-4">Letztes Ergebnis</h3>${inner}`;
 }
 
 async function openMonitorDetail(id) {
@@ -1364,7 +1364,7 @@ async function openMonitorDetail(id) {
   const overlay = openDialog(`
     <h2>${escapeHtml(m.name)}</h2>
     <p>${stateBadge(m.state.state)}${m.state.lastMeta?.warn ? ` <span class="badge badge-warn">Warnung</span>` : ""} <span class="muted">${escapeHtml(m.state.lastDetail || "")}</span></p>
-    <div class="table-wrap" style="margin:var(--space-3) 0;">${sparklineSvg(m.recentChecks)}</div>
+    <div class="table-wrap mt-3 mb-3 mx-0">${sparklineSvg(m.recentChecks)}</div>
     <dl class="facts">
       <div><dt>Letzte erfolgreiche Prüfung</dt><dd${m.state.lastOkAt ? "" : ' class="is-empty"'}>${m.state.lastOkAt ? escapeHtml(fmtDate(m.state.lastOkAt)) : "nicht bekannt"}</dd></div>
       <div><dt>Zuständig</dt><dd${m.ownerName ? "" : ' class="is-empty"'}>${m.ownerName ? escapeHtml(m.ownerName) : "nicht zugewiesen"}</dd></div>
@@ -1375,7 +1375,7 @@ async function openMonitorDetail(id) {
       <div><dt>Verfügbarkeit 90 Tage</dt><dd>${fmtPct(m.availability.d90)}</dd></div>
     </dl>
     ${monitorMetaHtml(m, can("status.monitore"))}
-    <h3 style="margin-top:var(--space-4);">Letzte Vorfälle</h3>
+    <h3 class="mt-4">Letzte Vorfälle</h3>
     ${
       m.incidents.length === 0
         ? `<p class="muted">Keine bekannten Ausfälle.</p>`
@@ -1537,10 +1537,10 @@ async function openHeartbeatUrlDialog(id) {
     <h2>Heartbeat-Adresse</h2>
     <p class="muted">Diese Adresse muss der Job/Cron/Agent regelmäßig aufrufen. Das Token ist geheim — wie ein Passwort behandeln.</p>
     ${maskedFieldHtml("hb-url-field", data.url, "Heartbeat-Adresse")}
-    <label style="margin-top:var(--space-3);">bash / cron</label>
-    <pre class="mono" style="white-space:pre-wrap; background:var(--card); border:1px solid var(--border); border-radius:var(--radius-sm); padding:var(--space-2);">${escapeHtml(data.snippets.bash)}</pre>
+    <label class="mt-3">bash / cron</label>
+    <pre class="mono pre-box">${escapeHtml(data.snippets.bash)}</pre>
     <label>PowerShell</label>
-    <pre class="mono" style="white-space:pre-wrap; background:var(--card); border:1px solid var(--border); border-radius:var(--radius-sm); padding:var(--space-2);">${escapeHtml(data.snippets.powershell)}</pre>
+    <pre class="mono pre-box">${escapeHtml(data.snippets.powershell)}</pre>
     <div class="actions"><button type="button" class="btn btn-primary" id="hb-url-close">Schließen</button></div>
   `);
   wireMaskedFields(overlay);
@@ -1581,7 +1581,7 @@ async function renderAlerts() {
   const monitors = monitorsData.monitors;
   view.innerHTML = `
     <section class="card">
-      <div class="toolbar"><h2 style="margin:0;">Kanäle</h2><span class="spacer"></span>${can("status.alarmregeln") ? `<button class="btn btn-primary" id="add-channel-btn">+ Kanal</button>` : ""}</div>
+      <div class="toolbar"><h2 class="m-0">Kanäle</h2><span class="spacer"></span>${can("status.alarmregeln") ? `<button class="btn btn-primary" id="add-channel-btn">+ Kanal</button>` : ""}</div>
       ${
         channels.channels.length === 0
           ? `<p class="muted">Noch kein Alarmkanal eingerichtet.</p>`
@@ -1599,8 +1599,8 @@ async function renderAlerts() {
       </tbody></table></div>`
       }
     </section>
-    <section class="card" style="margin-top:var(--space-5);">
-      <div class="toolbar"><h2 style="margin:0;">Regeln</h2></div>
+    <section class="card mt-5">
+      <div class="toolbar"><h2 class="m-0">Regeln</h2></div>
       ${
         rules.rules.length === 0
           ? `<p class="muted">Noch keine Alarmregel — ohne Regel wird kein Kanal benachrichtigt.</p>`
@@ -1615,7 +1615,7 @@ async function renderAlerts() {
       </tbody></table></div>`
       }
     </section>
-    <section class="card" style="margin-top:var(--space-5);">
+    <section class="card mt-5">
       <h2>Änderungslog</h2>
       <p class="muted">Gesendete Alarme und Bedienhandlungen an Alarmen (Quittieren, Zuweisen, Eskalieren, Ticketbezug).</p>
       ${
@@ -1774,7 +1774,7 @@ async function renderMaintenance() {
   const [windows, incidents, monitorsData] = await Promise.all([api("/api/maintenance"), api("/api/incidents/manual"), api("/api/monitors?locked=false&summary=0")]);
   view.innerHTML = `
     <section class="card">
-      <div class="toolbar"><h2 style="margin:0;">Wartungsfenster</h2><span class="spacer"></span>${can("status.wartung") ? `<button class="btn btn-primary" id="add-window-btn">+ Fenster</button>` : ""}</div>
+      <div class="toolbar"><h2 class="m-0">Wartungsfenster</h2><span class="spacer"></span>${can("status.wartung") ? `<button class="btn btn-primary" id="add-window-btn">+ Fenster</button>` : ""}</div>
       ${
         windows.windows.length === 0
           ? `<p class="muted">Keine Wartungsfenster eingerichtet.</p>`
@@ -1797,16 +1797,16 @@ async function renderMaintenance() {
       </tbody></table></div>`
       }
     </section>
-    <section class="card" style="margin-top:var(--space-5);">
-      <div class="toolbar"><h2 style="margin:0;">Störungsmeldungen</h2><span class="spacer"></span>${can("status.wartung") ? `<button class="btn btn-primary" id="add-incident-btn">+ Störung melden</button>` : ""}</div>
+    <section class="card mt-5">
+      <div class="toolbar"><h2 class="m-0">Störungsmeldungen</h2><span class="spacer"></span>${can("status.wartung") ? `<button class="btn btn-primary" id="add-incident-btn">+ Störung melden</button>` : ""}</div>
       ${
         incidents.incidents.length === 0
           ? `<p class="muted">Keine Störungsmeldungen.</p>`
           : incidents.incidents
               .map(
-                (i) => `<div class="card card-sm" style="margin-bottom:var(--space-3);">
+                (i) => `<div class="card card-sm mb-3">
           <div class="toolbar"><strong>${escapeHtml(i.title)}</strong><span class="badge ${i.status === "resolved" ? "badge-ok" : "badge-warn"}">${escapeHtml(INCIDENT_STATUS_LABELS[i.status] || i.status)}</span><span class="muted">${escapeHtml(customerName(i.customerId) || "")}</span><span class="spacer"></span>${can("status.wartung") && i.status !== "resolved" ? `<button class="btn btn-sm inc-update-btn" data-id="${i.id}">Update hinzufügen</button>` : ""}</div>
-          <div class="stack-sm" style="margin-top:var(--space-2);">${i.updates.map((u) => `<div class="muted mono" style="font-size:var(--fs-xs);">${fmtDate(u.ts)} — ${escapeHtml(INCIDENT_STATUS_LABELS[u.status] || u.status)}${u.message ? ": " + escapeHtml(u.message) : ""}</div>`).join("")}</div>
+          <div class="stack-sm mt-2">${i.updates.map((u) => `<div class="muted mono text-xs">${fmtDate(u.ts)} — ${escapeHtml(INCIDENT_STATUS_LABELS[u.status] || u.status)}${u.message ? ": " + escapeHtml(u.message) : ""}</div>`).join("")}</div>
         </div>`
               )
               .join("")
@@ -1953,7 +1953,7 @@ async function renderPublicPages() {
   await loadCustomers();
   const [pages, monitorsData] = await Promise.all([api("/api/public-pages"), api("/api/monitors?summary=0")]);
   view.innerHTML = `
-    <div class="toolbar" style="margin-bottom:var(--space-4);"><span class="spacer"></span>${can("status.statusseiten") ? `<button class="btn btn-primary" id="add-page-btn">+ Kunden-Statusseite</button>` : ""}</div>
+    <div class="toolbar mb-4"><span class="spacer"></span>${can("status.statusseiten") ? `<button class="btn btn-primary" id="add-page-btn">+ Kunden-Statusseite</button>` : ""}</div>
     <div id="pages-body"></div>
   `;
   // Locked monitors (this stack's own internal services, TLS-cert watches, the backup heartbeat)
@@ -1969,12 +1969,12 @@ async function renderPublicPages() {
   }
   body.innerHTML = pages.pages
     .map(
-      (p) => `<div class="card card-sm" style="margin-bottom:var(--space-3);">
+      (p) => `<div class="card card-sm mb-3">
       <div class="toolbar"><strong>${escapeHtml(p.title)}</strong>${p.revoked ? `<span class="badge">widerrufen</span>` : `<span class="badge badge-ok">aktiv</span>`}<span class="muted">${escapeHtml(customerName(p.customerId) || "")}</span><span class="spacer"></span>
         ${can("status.statusseiten") ? `<button class="btn btn-sm page-logo-btn" data-id="${p.id}">Logo-Einstellungen</button><button class="btn btn-sm page-revoke-btn" data-id="${p.id}" data-revoked="${p.revoked}">${p.revoked ? "Wieder freigeben" : "Widerrufen"}</button><button class="btn btn-sm page-delete-btn" data-id="${p.id}">Löschen</button>` : ""}
       </div>
-      <div style="margin-top:var(--space-2); max-width:420px;">${maskedFieldHtml(`page-url-${p.id}`, p.url, `Adresse der Statusseite „${p.title}"`)}</div>
-      <p class="muted" style="margin-top:var(--space-2);">${p.monitors.length} Monitor(e) sichtbar · IT-Betrieb-Logo ${p.showOperatorLogo ? "an" : "aus"}</p>
+      <div class="mt-2 mw-420">${maskedFieldHtml(`page-url-${p.id}`, p.url, `Adresse der Statusseite „${p.title}"`)}</div>
+      <p class="muted mt-2">${p.monitors.length} Monitor(e) sichtbar · IT-Betrieb-Logo ${p.showOperatorLogo ? "an" : "aus"}</p>
     </div>`
     )
     .join("");
@@ -2007,7 +2007,7 @@ function openPageDialog(monitors) {
       ${field(`<label for="page-customer">Kunde</label>`, `<select id="page-customer">${customerOptionsHtml(null)}</select>`)}
       ${field(
         `<label>Sichtbare Monitore</label>`,
-        `<div class="chips" id="page-monitor-chips">${monitors.map((m) => `<label class="chip"><input type="checkbox" value="${m.id}" style="margin-right:5px;">${escapeHtml(m.name)}</label>`).join("")}</div>`
+        `<div class="chips" id="page-monitor-chips">${monitors.map((m) => `<label class="chip"><input type="checkbox" value="${m.id}" class="mr-1">${escapeHtml(m.name)}</label>`).join("")}</div>`
       )}
       <label class="check"><input type="checkbox" id="page-operator-logo" checked> Logo des IT-Betriebs zeigen („betreut von …“)</label>
       <p class="muted">Nur Monitore dieses Kunden oder ohne Kunde (gemeinsame Infrastruktur) lassen sich zeigen.</p>
@@ -2140,7 +2140,7 @@ async function renderReports() {
     previewEl.innerHTML = `<div class="skeleton-line"></div>`;
     try {
       const report = await api(`/api/sla?customerId=${customerId}&from=${from}&to=${to}`);
-      previewEl.innerHTML = `<h3 style="margin-top:var(--space-4);">${escapeHtml(report.periodLabel)}</h3>
+      previewEl.innerHTML = `<h3 class="mt-4">${escapeHtml(report.periodLabel)}</h3>
         <div class="table-wrap"><table class="data-table"><caption class="sr-only">Vorschau des Leistungsnachweises</caption><thead><tr><th scope="col">Monitor</th><th scope="col" class="num">Verfügbarkeit</th><th scope="col">Vorfälle</th></tr></thead><tbody>
         ${report.monitors.map((m) => `<tr><td>${escapeHtml(m.name)}</td><td class="num">${fmtPct(m.availabilityPercent)}</td><td>${m.incidents.length}</td></tr>`).join("")}
         </tbody></table></div>`;

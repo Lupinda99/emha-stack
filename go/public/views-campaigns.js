@@ -61,7 +61,7 @@
     }
     if (data.mailings.length) sections += `<h3>Mailings (${data.mailings.length})</h3>` + data.mailings.map((m) => `<a class="link-row" href="#/mailing/${m.id}"><div class="link-row-main"><div class="link-row-code">${esc(m.name)}</div></div></a>`).join("");
     document.getElementById("d").innerHTML = `<div class="toolbar"><h2>${esc(data.item.name)}</h2><a class="btn btn-secondary" href="#/report?campaign=${encodeURIComponent(id)}" data-perm="go.statistiken">Bericht</a></div>${sections || `<p class="muted">Noch nichts zugeordnet.</p>`}
-      <div class="danger-zone"><button type="button" class="btn btn-ghost" id="delete-btn" data-perm="go.links" style="color:var(--danger)">Kampagne löschen</button></div>`;
+      <div class="danger-zone"><button type="button" class="btn btn-danger" id="delete-btn" data-perm="go.links">Kampagne löschen</button></div>`;
     document.getElementById("delete-btn").addEventListener("click", async () => {
       if (!await stackDialog.confirm("Kampagne löschen? Zugeordnete Träger bleiben bestehen.")) return;
       await g.api("DELETE", `/api/campaigns/${id}`);

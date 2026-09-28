@@ -485,7 +485,7 @@ async function renderActivityTypesPage() {
         </div></td>` : ""}
       </tr>`).join("")}</tbody>
     </table></div>
-    ${can("stammdaten.verwalten") ? "" : `<p class="muted" style="margin-top:var(--space-3)">Zeitarten pflegt die Administration.</p>`}
+    ${can("stammdaten.verwalten") ? "" : `<p class="muted mt-3">Zeitarten pflegt die Administration.</p>`}
     <p class="field-error" id="at-error" hidden></p>
   `;
   const error = document.getElementById("at-error");
