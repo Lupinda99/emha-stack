@@ -303,7 +303,7 @@ async function renderList() {
       <h1>Notfallhandbuch</h1>
       <div class="view-header-actions">
         ${hasInactive ? `<label class="check"><input type="checkbox" id="show-inactive" ${showInactive ? "checked" : ""}> Inaktive anzeigen</label>` : ""}
-        <button type="button" class="btn btn-primary" id="customer-new" data-perm="customers.anlegen emergency.bearbeiten">${ICON_PLUS} Notfallhandbuch anlegen</button>
+        <button type="button" class="btn btn-primary" id="customer-new" data-shortcut="new" data-perm="customers.anlegen emergency.bearbeiten">${ICON_PLUS} Notfallhandbuch anlegen</button>
       </div>
     </div>
     ${
@@ -520,7 +520,7 @@ function renderContacts(panel, customer) {
     <div class="toolbar">
       <p class="m-0 muted">Reihenfolge = Anrufreihenfolge auf der Notfallkarte. Mindestens ein Kontakt mit Rolle „Bereitschaft“.</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="contact-new" data-perm="emergency.bearbeiten">Kontakt anlegen</button>
+      <button type="button" class="btn btn-primary" id="contact-new" data-shortcut="new" data-perm="emergency.bearbeiten">Kontakt anlegen</button>
     </div>
     ${
       contacts.length === 0
@@ -650,7 +650,7 @@ function renderSystems(panel, customer) {
     <div class="toolbar">
       <p class="m-0 muted">Reihenfolge = Wiederanlauf-Reihenfolge (zuerst Netz und Speicher, dann Server, dann Dienste).</p>
       <span class="spacer"></span>
-      <button type="button" class="btn btn-primary" id="system-new" data-perm="emergency.bearbeiten">System anlegen</button>
+      <button type="button" class="btn btn-primary" id="system-new" data-shortcut="new" data-perm="emergency.bearbeiten">System anlegen</button>
     </div>
     ${
       systems.length === 0

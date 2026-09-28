@@ -92,7 +92,7 @@ Außerhalb von Eingabefeldern gelten in jeder App dieselben Einzeltasten:
 | Taste | Wirkung |
 |---|---|
 | <kbd>/</kbd> | springt in das Suchfeld der Liste auf der Seite |
-| <kbd>n</kbd> | löst den Hauptknopf oben rechts aus, z. B. „Ticket anlegen“ oder „Kunde anlegen“ |
+| <kbd>n</kbd> | öffnet das Anlegen-Formular der Seite, z. B. „Ticket anlegen“ oder „Kunde anlegen“ |
 | <kbd>?</kbd> | zeigt alle Kürzel (auch im Kontomenü unter „Tastenkürzel“) |
 | <kbd>Strg</kbd> + <kbd>K</kbd> | Suche und Befehle |
 

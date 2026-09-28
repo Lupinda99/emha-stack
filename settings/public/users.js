@@ -163,7 +163,7 @@
       renderList();
     });
     if (ctx.actionsEl) {
-      ctx.actionsEl.innerHTML = '<button type="button" class="btn btn-primary" id="su-new-hdr">' + ICON.plus + " Benutzer anlegen</button>";
+      ctx.actionsEl.innerHTML = '<button type="button" class="btn btn-primary" id="su-new-hdr" data-shortcut="new">' + ICON.plus + " Benutzer anlegen</button>";
       ctx.actionsEl.querySelector("#su-new-hdr").addEventListener("click", (e) => openPanel(null, e.currentTarget));
     }
 

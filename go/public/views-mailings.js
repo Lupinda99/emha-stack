@@ -5,7 +5,7 @@
   const esc = g.escapeHtml;
 
   window.renderMailingList = async function () {
-    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings", actions: `<button type="button" class="btn btn-primary" id="new-btn" data-perm="go.links">+ Neues Mailing</button>` })}<div class="card">
+    g.view.innerHTML = `${g.pageHead("Mailings", { active: "mailings", actions: `<button type="button" class="btn btn-primary" id="new-btn" data-shortcut="new" data-perm="go.links">+ Neues Mailing</button>` })}<div class="card">
       <p class="muted">Personalisierte E-Mails mit Pixel + Links pro Empfänger. Versand: fertiges HTML kopieren oder als ZIP herunterladen (SMTP-Versand folgt).</p>
       <div class="filter-bar"><label class="check"><input type="checkbox" id="show-inactive"> Inaktive Kunden</label></div>
       <div id="create-slot"></div>

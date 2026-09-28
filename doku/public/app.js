@@ -1229,7 +1229,7 @@ async function renderCustomerList() {
         <p class="muted">IT-Dokumentation je Kunde: Netzwerk, Geräte, Zugänge, Passwörter und Notizen an einem Ort.</p>
       </div>
       <div class="view-header-actions">
-        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn">${PLUS_ICON} Kunde anbinden</button>` : ""}
+        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="link-customer-btn" data-shortcut="new">${PLUS_ICON} Kunde anbinden</button>` : ""}
         ${rmmButtonHtml()}
         ${dokuStartMoreMenuHtml()}
       </div>

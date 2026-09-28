@@ -25,7 +25,7 @@ function setHeaderAction(action) {
     return;
   }
   const perm = action.perm ? ` data-perm="${action.perm}"` : "";
-  el.innerHTML = `<button type="button" class="btn btn-primary" id="hdr-new-btn"${perm}>${PLUS_ICON} ${escapeHtml(action.label)}</button>`;
+  el.innerHTML = `<button type="button" class="btn btn-primary" id="hdr-new-btn" data-shortcut="new"${perm}>${PLUS_ICON} ${escapeHtml(action.label)}</button>`;
   document.getElementById("hdr-new-btn").addEventListener("click", action.onClick);
 }
 

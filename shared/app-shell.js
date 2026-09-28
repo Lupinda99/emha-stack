@@ -141,7 +141,7 @@
   // Die „Aktionen" der Palette an EINER Stelle: je Eintrag die App, die Beschriftung, Suchwörter
   // und der Deep-Link. Jeder Link zeigt auf eine Route, die die Ziel-App heute versteht (je App
   // geprüft); `neu=1` wertet diese Datei selbst aus (openPrimaryFromUrl: löst nach dem Laden den
-  // Primärknopf im Seitenkopf aus — dasselbe wie das Kürzel „n"). `customerInHash`: die App liest
+  // Anlegen-Knopf (data-shortcut="new") im Seitenkopf aus — dasselbe wie das Kürzel „n"). `customerInHash`: die App liest
   // den Kunden aus der Hash-Abfrage (tickets #/new, runbooks #/runs/new); sonst hängt withCustomer()
   // ihn wie bei jedem Modullink vor das #. Gefiltert wird wie die Modulliste über moduleAllowed() —
   // was die Ziel-App an Einzelrechten verlangt, prüft sie selbst. Auch hier gilt: die Palette
@@ -1479,7 +1479,7 @@
   // Drei Einzeltasten, überall gleich:
   //   /   fokussiert die Listensuche der Seite (erstes .list-toolbar-search input,
   //       sonst [data-page-search], sonst das erste Suchfeld im <main>)
-  //   n   löst den Primärknopf im Seitenkopf aus (.view-header … .btn-primary)
+  //   n   löst den Anlegen-Knopf im Seitenkopf aus (.view-header [data-shortcut="new"])
   //   ?   zeigt diese Übersicht
   // Nie in Eingabefeldern oder Editoren, nie mit Strg/Alt/Meta, nie wenn schon ein Dialog offen ist.
   // Der Zuhörer hängt am window (Blasenphase): Apps mit eigener Taste (Dashboard: „/" für die
@@ -1494,9 +1494,13 @@
     for (const node of list) if (isVisible(node)) return node;
     return null;
   }
+  // NUR ausdrücklich markierte Anlegen-Knöpfe (data-shortcut="new"), nicht irgendein .btn-primary:
+  // im Seitenkopf stehen auch „Jetzt ausführen", „Rest freigeben" oder „Drucken" (Review Runde 3) —
+  // eine Taste bzw. ein präparierter Link mit ?neu=1 darf so etwas nie auslösen.
+  const SHORTCUT_NEW = '.view-header [data-shortcut="new"]';
   function primaryAction() {
     const main = document.querySelector("main") || document;
-    const list = main.querySelectorAll(".view-header .btn-primary");
+    const list = main.querySelectorAll(SHORTCUT_NEW);
     for (const node of list) if (isVisible(node)) return node;
     return null;
   }
@@ -1584,7 +1588,7 @@
   window.addEventListener("keydown", shortcutKeydown);
 
   // `?neu=1` (vor dem # oder in der Hash-Abfrage) aus dem Aktionsregister: sobald der Seitenkopf
-  // seinen Primärknopf zeigt, ihn einmal auslösen — öffnet das Anlegen-Formular, führt nichts aus.
+  // seinen Anlegen-Knopf (data-shortcut="new") zeigt, ihn einmal auslösen — öffnet das Anlegen-Formular, führt nichts aus.
   // Danach verschwindet der Parameter aus der Adresse, damit Neuladen oder Zurück nicht erneut
   // öffnet. Kommt der Knopf nicht binnen 8 s (fehlendes Recht, andere Ansicht), passiert nichts.
   function stripNewParam() {

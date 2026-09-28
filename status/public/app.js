@@ -54,7 +54,7 @@ function setHeaderAction(action) {
     el.innerHTML = "";
     return;
   }
-  el.innerHTML = `<button type="button" class="btn btn-primary" id="hdr-new-btn">${PLUS_ICON} ${escapeHtml(action.label)}</button>`;
+  el.innerHTML = `<button type="button" class="btn btn-primary" id="hdr-new-btn" data-shortcut="new">${PLUS_ICON} ${escapeHtml(action.label)}</button>`;
   document.getElementById("hdr-new-btn").addEventListener("click", action.onClick);
 }
 

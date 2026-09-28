@@ -573,7 +573,8 @@ const MORE_ICON =
 
 function headerButtonHtml(b, cls) {
   if (!b) return "";
-  const attrs = b.attrs ? ` ${b.attrs}` : "";
+  // Anlegen-Knöpfe (id hdr-new-…) tragen data-shortcut="new": Kürzel „n" und ?neu=1 der Shell.
+  const attrs = (b.attrs ? ` ${b.attrs}` : "") + (cls === "btn-primary" && String(b.id).startsWith("hdr-new") ? ' data-shortcut="new"' : "");
   return `<button type="button" class="btn ${cls}" id="${b.id}"${attrs}>${b.icon || ""}${escapeHtml(b.label)}</button>`;
 }
 

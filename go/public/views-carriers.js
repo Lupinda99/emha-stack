@@ -71,7 +71,7 @@
   window.renderCarrierList = async function (type, customerCentralId) {
     const c = CFG[type];
     g.view.innerHTML = `
-      ${g.pageHead(c.plural, { active: c.nav, actions: `<button type="button" class="btn btn-primary" id="new-btn" data-perm="go.links">+ Neu</button>` })}
+      ${g.pageHead(c.plural, { active: c.nav, actions: `<button type="button" class="btn btn-primary" id="new-btn" data-shortcut="new" data-perm="go.links">+ Neu</button>` })}
       <div class="card">
         <div class="filter-bar">
           <input type="search" id="q" placeholder="Suchen …" class="filter-input">

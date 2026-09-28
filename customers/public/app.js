@@ -343,7 +343,7 @@ async function loadListHelpers() {
 async function renderCustomers() {
   renderHead({
     title: "Kunden",
-    primary: `<button type="button" class="btn btn-primary" data-action="new-customer">${PLUS_ICON} Kunde anlegen</button>`,
+    primary: `<button type="button" class="btn btn-primary" data-action="new-customer" data-shortcut="new">${PLUS_ICON} Kunde anlegen</button>`,
     actions: { "new-customer": () => openCustomerDialog(null) },
   });
   await loadListHelpers();

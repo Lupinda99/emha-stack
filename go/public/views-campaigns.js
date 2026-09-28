@@ -7,7 +7,7 @@
   window.renderCampaignList = async function (customerCentralId) {
     // Mit Kundenfilter gibt es den Bericht über alle Träger dieses Kunden (G-5).
     const reportBtn = customerCentralId ? `<a class="btn btn-secondary" href="#/report?customer=${encodeURIComponent(customerCentralId)}" data-perm="go.statistiken">Kundenbericht</a>` : "";
-    g.view.innerHTML = `${g.pageHead("Kampagnen", { active: "campaigns", actions: `${reportBtn}<button type="button" class="btn btn-primary" id="new-btn" data-perm="go.links">+ Neue Kampagne</button>` })}<div class="card">
+    g.view.innerHTML = `${g.pageHead("Kampagnen", { active: "campaigns", actions: `${reportBtn}<button type="button" class="btn btn-primary" id="new-btn" data-shortcut="new" data-perm="go.links">+ Neue Kampagne</button>` })}<div class="card">
       <p class="muted">Gruppiert Links, Pixel, Bilder, Dateien, Websites und Mailings einer Aktion für gemeinsame Auswertung.</p>
       ${customerCentralId ? `<p class="muted">Gefiltert nach Kunde · <a href="#/campaigns">Filter aufheben</a></p>` : ""}
       <div class="filter-bar"><label class="check"><input type="checkbox" id="show-inactive"${customerCentralId ? " checked disabled" : ""}> Inaktive Kunden</label></div>
