@@ -137,6 +137,10 @@ if [ -z "$UNI" ] || [ -z "$SET" ] || [ "$UNI" -le "$INIT" ] || [ "$UNI" -ge "$RM
 fi
 echo "  Sequenzen geprueft: RunUninstall=$UNI, RunSetup=$SET"
 
+# Versionsnummer fuer doku (/api/agent/info zeigt sie im Download-Fenster). Beim Bereitstellen
+# zusammen mit EXE und MSI nach /opt/stack/agent/dist kopieren.
+echo "$VERSION" > dist/VERSION
+
 sign_if_possible dist/EmhaCollector.msi
 
 echo

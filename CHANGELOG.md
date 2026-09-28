@@ -9,6 +9,15 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Geändert
+- **Agent 2.7.3 + doku: MSI per Doppelklick.** Der Knopf „Installationsdatei (MSI)" lieferte seit
+  AP-1 nur Fehler 500 (Platzhalter entfernt). Jetzt kommt die unveränderte, signierbare MSI; der
+  Token steht im Dateinamen, das Paket reicht `[OriginalDatabase]` an `--setup --msi-path` weiter.
+  Das ZIP mit Skript bleibt für GPO/Freigaben. Download-Fenster zeigt die bereitgestellte Version
+  (`agent/dist/VERSION`).
+- doku/RMM: Wiederanlauf-Hinweis eingeklappt, „Aktuelle Alarme" statt „Offene Alarme" (enthält
+  unterdrückte), Gruppen als Tabelle, Agentenstatus als deutscher Satz statt „Agent ist quarantined.".
+
+### Geändert
 - **doku: eine Geräteansicht statt zwei.** Ein Klick auf ein Doku-Gerät öffnet immer die Ansicht
   mit der Geräteliste links; rechts Überblick (jetzt mit Leistungsverlauf), Werkzeuge, Inventar,
   neuer Reiter **Dokumentation** (Zugänge, Schrank, Tickets, Runbooks, Notfallplan, Überwachung,

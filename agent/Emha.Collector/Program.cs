@@ -111,7 +111,19 @@ internal static class Program
                 case Mode.Metrics:
                     return await Modes.SendMetricsAsync(serverUrl);
                 case Mode.Setup:
-                    return await Modes.SetupAsync(serverUrl, options.MetricsMinutes, options.EnrollToken, options.EnrollFile);
+                {
+                    // Doppelklick auf die MSI aus doku: kein ENROLLMENT_TOKEN, aber der Token steckt
+                    // im Dateinamen (Core/EnrollToken.FromFileName). Ein ausdruecklich uebergebener
+                    // Token hat immer Vorrang.
+                    var token = options.EnrollToken;
+                    if (token.Length == 0 && options.EnrollFile.Length == 0 && options.MsiPath.Length > 0
+                        && Config.ReadEnrollmentToken().Length == 0)
+                    {
+                        token = Core.EnrollToken.FromFileName(options.MsiPath);
+                        if (token.Length > 0) Config.Log("Enrollment-Token aus dem Dateinamen des Installationspakets gelesen.");
+                    }
+                    return await Modes.SetupAsync(serverUrl, options.MetricsMinutes, token, options.EnrollFile);
+                }
             }
         }
 
@@ -401,6 +413,7 @@ internal static class Program
         public string ServerUrl { get; private set; } = "";
         public string EnrollToken { get; private set; } = "";
         public string EnrollFile { get; private set; } = "";
+        public string MsiPath { get; private set; } = "";
         public int MetricsMinutes { get; private set; } = 5;
         public HashSet<string> Skip { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool PublicIp { get; private set; }
@@ -426,6 +439,9 @@ internal static class Program
                         // weitere Option ist.
                         if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
                             o.EnrollToken = args[++i];
+                        break;
+                    case "--msi-path" when i + 1 < args.Length:
+                        o.MsiPath = args[++i];
                         break;
                     case "--enroll-file" when i + 1 < args.Length:
                         if (o.Mode != Mode.Setup) o.Mode = Mode.Enroll;

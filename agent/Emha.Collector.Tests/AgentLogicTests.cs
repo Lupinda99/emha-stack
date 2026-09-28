@@ -182,6 +182,18 @@ public sealed class EnrollTokenTests : IDisposable
     }
 
     [Fact]
+    public void Token_from_msi_file_name()
+    {
+        const string tok = "emha_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCd";
+        Assert.Equal(43, tok.Length - 5);
+        Assert.Equal(tok, EnrollToken.FromFileName($@"C:\Users\x\Downloads\EMHA-Agent-Musterbau-Ulm_{tok}.msi"));
+        Assert.Equal(tok, EnrollToken.FromFileName($"\"D:\\share\\EMHA-Agent-Muster_{tok} (1).msi\""));
+        Assert.Equal("", EnrollToken.FromFileName(@"C:\x\EmhaCollector.msi"));
+        Assert.Equal("", EnrollToken.FromFileName($"EMHA_{tok}X.msi"));
+        Assert.Equal("", EnrollToken.FromFileName(null));
+    }
+
+    [Fact]
     public void Reads_the_token_and_deletes_the_file()
     {
         var f = Path.Combine(_dir, "token.txt");

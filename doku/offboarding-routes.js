@@ -412,7 +412,7 @@ function register(app, {
          FROM rmm_agents WHERE customer_id = $1 ORDER BY hostname`, [c.id])).rows;
     const out = [];
     for (const a of agents) {
-      const why = a.status !== "active" ? `Agent ist ${a.status}.`
+      const why = a.status !== "active" ? require("./command-queue").agentStatusSentence(a)
         : !commandState.agentKnows(a.agent_version, "UNINSTALL_AGENT") ? `Agent ${a.agent_version || "?"} kann sich erst ab 2.7.0 selbst deinstallieren.`
         : await commandQueue.refusal(pool, a, "UNINSTALL_AGENT");
       out.push({
