@@ -184,10 +184,14 @@
 
   const listBody = document.getElementById("list-body");
 
-  // Status nie nur ueber Farbe -- Zeichen + Wort auch hier (vorher ohne Zeichen).
+  // Status nie nur ueber Farbe -- Zeichen + Wort auch hier (vorher ohne Zeichen). "Geschuetzt" ist
+  // kein Fehlerzustand (ein Passwort ist eine bewusste Einstellung), deshalb neutral als
+  // badge-info mit Schloss statt "!"/badge-warn (Nachbesserung d2-fix).
+  const LOCK_ICON =
+    '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M7 10V7a5 5 0 0 1 10 0v3"></path></svg>';
   function statusBadge(hasPassword) {
     return hasPassword
-      ? `<span class="badge badge-warn">! Geschützt</span>`
+      ? `<span class="badge badge-info">${LOCK_ICON} Geschützt</span>`
       : `<span class="badge badge-ok">✓ Offen</span>`;
   }
 
@@ -631,14 +635,15 @@
           <td>${domainCellHtml(c)}</td>
           <td>${linkCellHtml(c.link)}</td>
           <td>${statusBadge(c.hasPassword)}</td>
+          <td>${fmtDate(c.createdAt)}</td>
           <td><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${TRASH_ICON}</button></td>
         </tr>
-        <tr class="detail-row"><td colspan="5">${manageBlockHtml(c)}</td></tr>`;
+        <tr class="detail-row"><td colspan="6">${manageBlockHtml(c)}</td></tr>`;
       })
       .join("");
     listBody.innerHTML = `<div class="table-wrap"><table class="data-table sites-list">
       <caption class="sr-only">Websites</caption>
-      <thead><tr><th scope="col">Website</th><th scope="col">Domain</th><th scope="col">Link</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <thead><tr><th scope="col">Website</th><th scope="col">Domain</th><th scope="col">Link</th><th scope="col">Status</th><th scope="col">Angelegt</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
 
