@@ -5,6 +5,9 @@
 // lädt und scheitert für sich — fällt die Attention Queue aus, bleibt der Katalog bedienbar.
 (function () {
   "use strict";
+  // Altlast der früheren Startseite (Zuletzt-Liste im Browser): einmal aufräumen. Die Liste kommt
+  // heute aus /api/console/nav. try/catch: gesperrter Speicher (privates Fenster) darf nichts stören.
+  try { localStorage.removeItem("emha_dashboard_recent"); } catch { /* egal */ }
   const $ = (id) => document.getElementById(id);
   const cards = Array.from(document.querySelectorAll(".app-card[data-slug]")); // Katalog-Reihenfolge, fest
   const bySlug = new Map(cards.map((card) => [card.dataset.slug, card]));
