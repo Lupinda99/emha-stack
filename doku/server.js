@@ -49,6 +49,7 @@ const requestContext = require("./request-context");
 const trash = require("./trash");
 const { idParam } = require("./id-param");
 const { parseBulkLocationTarget } = require("./lib/bulk-location");
+const { cancelQueuedInstalls, brakeScope } = require("./lib/patch-brake");
 const { parseModelJson } = require("./llm-json");
 const anthropicGuard = require("./lib/anthropic-guard");
 const { computeAssetVersion, versionAssetUrls } = require("./lib/asset-version");
@@ -3790,6 +3791,13 @@ app.put("/api/rmm/flags", async (req, res) => {
     deviceId: scope === "device" ? scopeId : undefined, locationId: scope === "location" ? scopeId : undefined,
     detail: `${scope}${scopeId ? " " + scopeId : ""}`, actor: currentUser(req),
   });
+  // Patch-Notbremse (Abschluss-Fixrunde 3, N1): derselbe Weg wie Windows Update — wartende
+  // Installationen des Bereichs werden abgebrochen, egal wo die Bremse gezogen wird.
+  if (flag === "patch_rollout" && !enabled) {
+    const out = await cancelQueuedInstalls(pool, brakeScope(scope, scopeId));
+    rows[0].cancelled = out.cancelled;
+    rows[0].running = out.running;
+  }
   // Re-Audit R1 (N12): der Notaus nimmt auch die Fernsteuerung mit — „alles" entzieht alle
   // laufenden Rechte und trennt den Bildschirm, „Skripte und Automatik" Konsole und Dateien.
   if (!enabled && (flag === "agent_commands" || flag === "automation_commands")) {

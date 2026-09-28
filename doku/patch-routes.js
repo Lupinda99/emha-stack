@@ -1,3 +1,4 @@
+const { cancelQueuedInstalls } = require("./lib/patch-brake");
 // Patchmanagement-Routen (Masterplan Kap. 90–94).
 //
 //   rmm.view          ausstehende Updates ansehen (je Gerät, über alle Geräte)
@@ -365,25 +366,8 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
   // auf „ausstehend" gesetzt; der Versuch zählt nicht. Schon zugestellte oder laufende
   // Installationen kann der Server nicht mehr zurückholen — die laufen zu Ende (die Antwort sagt,
   // wie viele das sind).
-  async function cancelQueuedInstalls(db, { customerId = null, updateId = null }) {
-    const { rows } = await db.query(
-      `UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = 'Abgebrochen: Patch-Notbremse bzw. Rückzug'
-        WHERE type = 'PATCH_INSTALL' AND status = 'queued'
-          AND ($1::int IS NULL OR customer_id = $1)
-          AND ($2::text IS NULL OR params->'updateIds' ? $2)
-        RETURNING id, agent_id, params`, [customerId, updateId]);
-    for (const c of rows) {
-      const ids = Array.isArray(c.params && c.params.updateIds) ? c.params.updateIds.map((x) => String(x).toLowerCase()) : [];
-      if (!ids.length) continue;
-      await db.query(
-        `UPDATE rmm_device_patches SET status = 'detected', attempts = GREATEST(attempts - 1, 0)
-          WHERE agent_id = $1 AND update_id = ANY($2::text[]) AND status = 'installing'`, [c.agent_id, ids]);
-    }
-    const running = (await db.query(
-      `SELECT count(*)::int AS n FROM rmm_commands WHERE type = 'PATCH_INSTALL' AND status IN ('delivered', 'running')
-          AND ($1::int IS NULL OR customer_id = $1) AND ($2::text IS NULL OR params->'updateIds' ? $2)`, [customerId, updateId])).rows[0].n;
-    return { cancelled: rows.length, running };
-  }
+  // Seit der Abschluss-Fixrunde 3 in lib/patch-brake.js — derselbe Weg für Windows Update und
+  // die Notaus-Karte beim Kunden (PUT /api/rmm/flags).
 
   // Stand der Notbremse und alle lebenden Halte (für den Kopf von Windows Update).
   app.get("/api/rmm/patches/brake", async (req, res) => {

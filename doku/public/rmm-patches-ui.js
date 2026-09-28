@@ -168,7 +168,7 @@ function patchBrakeHtml(brake, mayApprove) {
           : brake.customers.length ? rmmStatusBadge("warn", `gezogen für ${brake.customers.length} ${brake.customers.length === 1 ? "Kunde" : "Kunden"}`) : rmmStatusBadge("ok", "nicht gezogen")}
       </div>
       <p class="m-0">Hält jede Update-Installation sofort an — automatisch wie von Hand — und bricht wartende Installationen ab. Schon laufende Installationen laufen zu Ende. Suchen laufen weiter.</p>
-      ${brake.customers.length ? `<p class="m-0">Gezogen für: ${brake.customers.map((c) => `<strong>${escapeHtml(c.customerName)}</strong> <span class="muted">(${escapeHtml(c.by)})</span>${mayApprove ? ` <button type="button" class="btn btn-ghost btn-sm" data-brake-release="${c.customerId}">lösen</button>` : ""}`).join(" · ")}</p>` : ""}
+      ${brake.customers.length ? `<p class="m-0">Gezogen für: ${brake.customers.map((c) => `<a href="#/kunden/${c.customerId}/rmm?abschnitt=notaus"><strong>${escapeHtml(c.customerName)}</strong></a> <span class="muted">(${escapeHtml(c.by)})</span>`).join(" · ")} <span class="muted">— je Kunde ziehen und lösen: Kunde › RMM-Einstellungen › Notaus.</span></p>` : ""}
       ${mayApprove ? `<div class="cluster">
         ${stopped ? `<button type="button" class="btn btn-primary" data-brake="release">Notbremse lösen (alle Kunden) …</button>` : `<button type="button" class="btn btn-danger" data-brake="stop">Notbremse ziehen …</button>`}
       </div>` : ""}
@@ -187,10 +187,10 @@ function wirePatchBrake(root, customers, rerender) {
       <h2>Patch-Notbremse ziehen</h2>
       <form id="brake-form" class="stack">
         <p class="m-0">Keine neuen Update-Installationen mehr, wartende werden abgebrochen. Lösen geht jederzeit hier.</p>
-        <div class="field"><label for="brake-scope">Gilt für</label><select id="brake-scope"><option value="">alle Kunden</option>${customers.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join("")}</select></div>
+        <p class="m-0 muted">Gilt für alle Kunden. Für einen einzelnen Kunden, Standort oder ein Gerät: Kunde › RMM-Einstellungen › Notaus.</p>
         <div class="field"><label for="brake-note">Grund</label><input id="brake-note" maxlength="300" placeholder="z. B. Bluescreen nach KB… auf Testgeräten"></div>
         <div class="cluster"><button type="submit" class="btn btn-danger">Notbremse ziehen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
-      </form>`, "brake-form", (form) => ({ customerId: form.querySelector("#brake-scope").value || null, note: form.querySelector("#brake-note").value.trim() }));
+      </form>`, "brake-form", (form) => ({ note: form.querySelector("#brake-note").value.trim() }));
     if (!answer) return;
     try {
       const out = await api("/api/rmm/patches/brake", { method: "POST", body: JSON.stringify({ ...answer, stop: true }) });
@@ -198,16 +198,16 @@ function wirePatchBrake(root, customers, rerender) {
       rerender();
     } catch (err) { stackDialog.error(err.message); }
   });
-  const release = async (customerId) => {
-    if (!(await stackDialog.confirm(`Notbremse lösen${customerId ? " für diesen Kunden" : " für alle Kunden"}? Installationen laufen ab dem nächsten Wartungsfenster wieder.`, { title: "Notbremse lösen", confirmLabel: "Lösen" }))) return;
+  // Abschluss-Fixrunde 3 (N1): hier nur global; je Kunde in Kunde › RMM-Einstellungen.
+  const release = async () => {
+    if (!(await stackDialog.confirm("Notbremse für alle Kunden lösen? Installationen laufen ab dem nächsten Wartungsfenster wieder. Bremsen einzelner Kunden bleiben bestehen.", { title: "Notbremse lösen", confirmLabel: "Lösen" }))) return;
     try {
-      const out = await api("/api/rmm/patches/brake", { method: "POST", body: JSON.stringify({ customerId, stop: false }) });
+      const out = await api("/api/rmm/patches/brake", { method: "POST", body: JSON.stringify({ stop: false }) });
       if (out.stopped) stackDialog.warn("Gelöst — die Bremse für alle Kunden ist aber weiter gezogen.");
       rerender();
     } catch (err) { stackDialog.error(err.message); }
   };
-  root.querySelector('[data-brake="release"]')?.addEventListener("click", () => release(null));
-  root.querySelectorAll("[data-brake-release]").forEach((b) => b.addEventListener("click", () => release(Number(b.dataset.brakeRelease))));
+  root.querySelector('[data-brake="release"]')?.addEventListener("click", () => release());
   root.querySelectorAll("[data-hold-release]").forEach((b) => b.addEventListener("click", async () => {
     if (!(await stackDialog.confirm("Halt aufheben? Das Update wird danach wieder nach Freigabe und Ringen installiert. Ein Halt des Gesundheits-Tors zählt ab jetzt neu.", { title: "Halt aufheben", confirmLabel: "Aufheben" }))) return;
     try {
