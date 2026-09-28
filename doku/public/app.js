@@ -1104,6 +1104,22 @@ function kundenAlertsCell(risk) {
     ? `<span class="status-warn"><span aria-hidden="true">!</span> ${risk.openAlerts} ${risk.openAlerts === 1 ? "Alarm" : "Alarme"}</span>`
     : `<span class="muted">keine</span>`;
 }
+// Notiz und Schrankzahl klein unter dem Namen (Nachbesserung d2-fix: bei der Umstellung auf die
+// Tabelle in Runde 2 gingen beide Angaben aus der früheren Karte verloren, obwohl /api/customers
+// sie längst mitliefert — hier nur wieder anzeigen, nichts an der API ändern). Die Notiz bleibt
+// einzeilig und gekürzt, der volle Text steht als title-Tooltip.
+function kundenNoteHtml(r) {
+  const parts = [];
+  if (r.racks) parts.push(`${r.racks} ${r.racks === 1 ? "Schrank" : "Schränke"}`);
+  if (r.notes) {
+    const oneLine = String(r.notes).replace(/\s+/g, " ").trim();
+    if (oneLine) {
+      const short = oneLine.length > 60 ? oneLine.slice(0, 60) + "…" : oneLine;
+      parts.push(`<span title="${escapeHtml(oneLine)}">${escapeHtml(short)}</span>`);
+    }
+  }
+  return parts.length ? `<span class="kunden-hinweise">${parts.join('<span aria-hidden="true"> · </span>')}</span>` : "";
+}
 // Was es sonst zu tun gibt, klein unter dem Namen — nur, wenn es etwas gibt.
 function kundenHintsHtml(risk) {
   if (!risk) return "";
@@ -1195,7 +1211,7 @@ async function renderCustomerList() {
   const inactiveCount = allCustomers.filter((c) => c.active === false).length;
   const customers = kundenShowInactive ? allCustomers : allCustomers.filter((c) => c.active !== false);
   const L = window.dokuCustomerList;
-  const rows = customers.map((c) => ({ id: c.id, name: c.name, number: c.number, active: c.active, central: c.central_id, risk: undefined, score: undefined }));
+  const rows = customers.map((c) => ({ id: c.id, name: c.name, number: c.number, active: c.active, central: c.central_id, notes: c.notes, racks: c.rack_count, risk: undefined, score: undefined }));
   let risksFailed = false;
   let scoresFailed = false;
   let query = "";
@@ -1274,6 +1290,7 @@ async function renderCustomerList() {
       <td data-card="title" class="kunden-name-cell">
         <a class="row-link" href="#/kunden/${r.id}/it-doku">${escapeHtml(r.name)}</a>
         ${r.active === false ? `<span class="status-fail"><span aria-hidden="true">–</span> inaktiv</span>` : ""}
+        ${kundenNoteHtml(r)}
         ${kundenHintsHtml(risk)}
       </td>
       <td data-card="meta" class="muted">${r.number ? escapeHtml(r.number) : "–"}</td>
@@ -1286,10 +1303,22 @@ async function renderCustomerList() {
   };
 
   function draw() {
+    // Sortieren/Suchen/Nachladen bauen die tbody komplett neu — der Fokus (Zeile oder
+    // Zeilenmenü-Knopf) ginge sonst verloren. Über data-customer-id wiederfinden (Nachbesserung
+    // d2-fix), dieselbe Kennung wie im Zeilenmenü (data-row-menu="doku-customer").
+    const activeEl = document.activeElement;
+    const activeRow = activeEl && activeEl.closest ? activeEl.closest("tr[data-customer-id]") : null;
+    const focusId = activeRow ? activeRow.getAttribute("data-customer-id") : null;
+    const focusMenu = !!(focusId && activeEl.closest(".row-menu-cell"));
     const shown = L.sortCustomers(L.filterCustomers(rows, query), kundenSort.field, kundenSort.dir);
     tbody.innerHTML = rows.length
       ? shown.map(rowHtml).join("")
       : `<tr><td colspan="7" class="muted">Kein aktiver Kunde — die inaktiven blendet das Kästchen oben ein.</td></tr>`;
+    if (focusId) {
+      const row = tbody.querySelector(`tr[data-customer-id="${CSS.escape(focusId)}"]`);
+      const target = row && (focusMenu ? row.querySelector(".row-menu-btn") : row.querySelector(".row-link"));
+      if (target) target.focus();
+    }
     table.querySelectorAll("th[data-sort-field]").forEach((th) => {
       const active = th.dataset.sortField === kundenSort.field;
       th.setAttribute("aria-sort", active ? (kundenSort.dir === "asc" ? "ascending" : "descending") : "none");
@@ -1999,7 +2028,9 @@ async function renderCustomerDashboard(customerId, opts = {}) {
           label: "MFA (Microsoft 365)",
           value: allUnknown ? "?" : `${counts.m365_mfa}/${counts.m365_members}`,
           href: `#/kunden/${customerId}/it-doku?tab=users`,
-          sub: allUnknown ? "Status unbekannt (ohne Entra ID P1)" : missing > 0 ? `! ${missing} ohne MFA` : "✓ alle mit MFA",
+          // Kein "! " hier: bei tone "danger" setzt tokens.css das Zeichen (✕) schon vor das
+          // kpi-label, ein zweites vor den Zusatztext wäre ein doppeltes Zeichen (Nachbesserung d2-fix).
+          sub: allUnknown ? "Status unbekannt (ohne Entra ID P1)" : missing > 0 ? `${missing} ohne MFA` : "✓ alle mit MFA",
           tone: allUnknown ? "" : missing > 0 ? "danger" : "ok",
         });
       })() : ""}
