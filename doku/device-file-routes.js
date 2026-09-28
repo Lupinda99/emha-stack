@@ -30,6 +30,26 @@
 // Weiterleitung alter Schlüssel zusammengeführter Geräte (Migration 034, Tiefen-Audit A1).
 const deviceMerge = require("./device-merge");
 const { DEVICE_IN_MAINTENANCE_SQL } = require("./lib/maintenance");
+// Geräte-Lagebild (Zustand/Befunde je Gerät mit Agent) — seit der Abschluss-Fixrunde (D1) Spalte
+// und Filter der einen kundenübergreifenden Geräteliste (RMM › Lagebild › Alle Geräte).
+const rmmFleet = require("./lib/rmm-fleet");
+const FLEET_STATES = ["problems", "offline", "critical", "warning", "ok"];
+
+// Rein (getestet): Schlüssel g<id> der Geräte, deren Lagebild-Zustand zum Filter passt, und je
+// Schlüssel Zustand + Befundtexte für die Spalte „Zustand".
+function fleetStateIndex(fleetItems, state) {
+  const byKey = new Map();
+  const counts = { problems: 0, offline: 0, critical: 0, warning: 0, ok: 0 };
+  const keys = [];
+  for (const i of fleetItems || []) {
+    const key = `g${i.id}`;
+    byKey.set(key, { state: i.state, issues: (i.issues || []).map((x) => ({ level: x.level, text: x.text })), inMaintenance: !!i.inMaintenance });
+    if (counts[i.state] !== undefined) counts[i.state] += 1;
+    if (i.state !== "ok") counts.problems += 1;
+    if (state === "problems" ? i.state !== "ok" : i.state === state) keys.push(key);
+  }
+  return { byKey, counts, keys };
+}
 
 const DEFAULT_TIMEOUT_MS = 3000;
 const LIST_TARGET_LIMIT = 200; // Sammelaufrufe für die Liste (status/tickets) — s. Punkt 3/4 oben.
@@ -357,6 +377,8 @@ function allDevicesFilter(f) {
   else if (f.agent === "offline") where.push(`e.agent_id IS NOT NULL AND ${offline}`);
   if (f.alerts) where.push("e.open_alerts > 0");
   if (f.reboot) where.push("e.heartbeat_state = 'pending_reboot'");
+  // D1: Zustand aus dem Lagebild (vorberechnete Schlüsselliste, s. fleetStateIndex).
+  if (Array.isArray(f.keys)) where.push(`e.key = ANY(${add(f.keys)}::text[])`);
   if (f.problems) {
     where.push(`(e.open_alerts > 0 OR e.patches_open > 0
                  OR (e.agent_id IS NOT NULL AND (e.agent_seen IS NULL OR e.agent_seen <= now() - interval '10 minutes'))
@@ -447,7 +469,7 @@ function combineFanout(results, listFields) {
   return out;
 }
 
-function register(app, { pool, fetchImpl }) {
+function register(app, { pool, fetchImpl, hasPermission }) {
   // Der Schlüssel selbst plus alle alten Schlüssel, die nach einer Gerätezusammenführung auf ihn
   // weiterleiten (device-merge.js) — Tickets, Runbook-Läufe und der Notfallplan-Eintrag, die noch
   // unter g<alt> gespeichert sind, erscheinen so in der Akte des Behalters.
@@ -477,11 +499,24 @@ function register(app, { pool, fetchImpl }) {
     if (q.pageSize !== undefined && q.pageSize !== "" && !/^\d{1,4}$/.test(String(q.pageSize))) {
       return res.status(400).json({ error: "Ungültige Seitengröße." });
     }
-    res.json(await queryDeviceFileItemsAllCustomers(pool, {
+    // D1: Zustand/Befunde aus dem Lagebild nur mit rmm.view (wie /api/rmm/fleet), 30 s gecacht.
+    const withFleet = !hasPermission || hasPermission(req, "rmm.view");
+    const state = FLEET_STATES.includes(String(q.state || "")) ? String(q.state) : "";
+    const index = withFleet ? fleetStateIndex(await rmmFleet.loadFleet(pool), state) : null;
+    const out = await queryDeviceFileItemsAllCustomers(pool, {
       activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer,
       agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),
+      keys: index && state ? index.keys : undefined,
       page: q.page, pageSize: q.pageSize,
-    }));
+    });
+    if (index) {
+      for (const it of out.items) {
+        const f = index.byKey.get(it.key);
+        if (f) { it.fleetState = f.state; it.issues = f.issues; }
+      }
+      out.stateCounts = index.counts;
+    }
+    res.json(out);
   });
 
   // Dieselbe Überwachungs-Sammelabfrage wie /api/customers/:id/device-file-monitors, aber ohne
@@ -671,4 +706,6 @@ module.exports = {
   centralIdFor,
   queryDeviceFileItems,
   queryDeviceFileItemsAllCustomers,
+  fleetStateIndex,
+  allDevicesFilter,
 };

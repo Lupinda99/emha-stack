@@ -542,3 +542,25 @@ test("queryDeviceFileItemsAllCustomers: Seitengröße gedeckelt, unbekannte Filt
   assert.equal(out.total, 0);
   assert.doesNotMatch(pool.calls.find((c) => /OVER/.test(c.sql)).sql, /WHERE e\./);
 });
+
+// Abschluss-Fixrunde D1: Zustand aus dem Lagebild als Spalte und Filter der einen Geräteliste.
+test("fleetStateIndex: Schlüssel je Zustand, Zähler, Befunde", () => {
+  const { fleetStateIndex } = require("./device-file-routes");
+  const fleet = [
+    { id: 1, state: "offline", issues: [{ level: "fail", text: "Offline seit 2 h" }] },
+    { id: 2, state: "warning", issues: [{ level: "warn", text: "Neustart ausstehend" }] },
+    { id: 3, state: "ok", issues: [] },
+  ];
+  const all = fleetStateIndex(fleet, "");
+  assert.deepEqual(all.counts, { problems: 2, offline: 1, critical: 0, warning: 1, ok: 1 });
+  assert.deepEqual(all.byKey.get("g2").issues.map((x) => x.text), ["Neustart ausstehend"]);
+  assert.deepEqual(fleetStateIndex(fleet, "problems").keys, ["g1", "g2"]);
+  assert.deepEqual(fleetStateIndex(fleet, "ok").keys, ["g3"]);
+});
+test("allDevicesFilter: Zustands-Schlüssel als eigener Parameter", () => {
+  const { allDevicesFilter } = require("./device-file-routes");
+  const f = allDevicesFilter({ keys: ["g1", "g2"] });
+  assert.equal(f.where.length, 1);
+  assert.match(f.where[0], /e\.key = ANY\(\$1::text\[\]\)/);
+  assert.deepEqual(f.params, [["g1", "g2"]]);
+});

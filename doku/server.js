@@ -1595,7 +1595,7 @@ const { getRackFullData, racksForCustomer } = registerRackRoutes(app, {
 // tickets/status). Nur `pool` als Abhängigkeit: die beiden Fan-out-Routen lesen ihr Secret/ihre
 // Ziel-URL selbst aus der Umgebung (CUSTOMERS_INTERNAL_SECRET ist bereits im Stack vorhanden,
 // TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
-require("./device-file-routes").register(app, { pool });
+require("./device-file-routes").register(app, { pool, hasPermission });
 
 // --- Reiter-Zähler der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28) --------------
 // GET /api/customers/:id/tab-counts → { geraete, tickets, alarme }, s. customer-tab-counts.js.
@@ -3736,7 +3736,9 @@ app.post("/api/agents/:id/create-device", async (req, res) => {
 app.get("/api/rmm/flags", async (req, res) => {
   if (!requirePermission(req, res, "rmm.view")) return; // AP-9
   const { rows } = await pool.query(
-    `SELECT f.*, CASE f.scope WHEN 'customer' THEN c.name WHEN 'location' THEN l.name WHEN 'device' THEN g.name ELSE '' END AS scope_name
+    `SELECT f.*, CASE f.scope WHEN 'customer' THEN c.name WHEN 'location' THEN l.name WHEN 'device' THEN g.name ELSE '' END AS scope_name,
+            -- Abschluss-Fixrunde D5: Kunde der Ausnahme (für den Link „beim Kunden“ und die Notaus-Karte dort).
+            CASE f.scope WHEN 'customer' THEN f.scope_id WHEN 'location' THEN l.customer_id WHEN 'device' THEN g.customer_id END AS owner_customer_id
        FROM rmm_feature_flags f
        LEFT JOIN customers c ON f.scope = 'customer' AND c.id = f.scope_id
        LEFT JOIN locations l ON f.scope = 'location' AND l.id = f.scope_id

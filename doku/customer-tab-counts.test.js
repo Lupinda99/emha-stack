@@ -83,3 +83,22 @@ test("register(): hasPermission(req, 'rmm.view') entscheidet, ob alarme geliefer
   assert.equal(withoutRight.body.alarme, null);
   assert.deepEqual(calls, ["rmm.view", "rmm.view"]);
 });
+
+// Abschluss-Fixrunde (Review Welle 1 M7): Zähler passt zur Liste, unbekannter Kunde → 404.
+test("computeTabCounts: Geräte = Doku-Geräte + Schrankgeräte ohne Datensatz + Agenten ohne Gerät", async () => {
+  const pool = fakePool([[/FROM general_devices/, [{ found: true, geraete: 2, schrank: 3, nur_agent: 1, alarme: 0 }]]]);
+  assert.deepEqual(await computeTabCounts(pool, 7), { geraete: 6, tickets: null, alarme: 0 });
+  assert.match(pool.calls[0].sql, /status NOT IN \('revoked', 'disabled'\)/);
+  // ohne rmm.view keine Agentenzeilen (die Liste zeigt dann auch keine).
+  const pool2 = fakePool([[/FROM general_devices/, [{ found: true, geraete: 2, schrank: 3 }]]]);
+  assert.deepEqual(await computeTabCounts(pool2, 7, { canSeeAlarme: false }), { geraete: 5, tickets: null, alarme: null });
+  assert.doesNotMatch(pool2.calls[0].sql, /rmm_agents/);
+});
+test("register(): unbekannter oder gelöschter Kunde → 404", async () => {
+  const pool = fakePool([[/FROM general_devices/, [{ found: false, geraete: 0, schrank: 0, alarme: 0 }]]]);
+  const app = fakeApp();
+  register(app, { pool });
+  const res = mockRes();
+  await app.routes.get["/api/customers/:id/tab-counts"]({ params: { id: "99" } }, res);
+  assert.equal(res.statusCode, 404);
+});

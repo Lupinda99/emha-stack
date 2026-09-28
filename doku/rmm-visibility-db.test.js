@@ -114,6 +114,11 @@ if (!enabled) {
     const overview = await getJson("/api/rmm/overview");
     assert.ok(overview.json.agents.total >= 1);
     assert.ok(overview.json.customers.some((c) => c.id === customerId));
+    // Lagebild (Navigations-Umbau, Review Welle 2 M13): die neuen Spalten laufen gegen das echte
+    // Schema und sind Zahlen.
+    assert.equal(typeof overview.json.agents.pending_approval, "number");
+    const overviewRow = overview.json.customers.find((c) => c.id === customerId);
+    for (const k of ["hints", "warnings", "critical", "updates_pending"]) assert.equal(typeof overviewRow[k], "number", k);
   });
 
   test("Kunde löschen (soft-delete): verschwindet überall im RMM-Bereich", async () => {
@@ -175,6 +180,11 @@ if (!enabled) {
     const overview = await getJson("/api/rmm/overview");
     assert.ok(overview.json.agents.total >= 1);
     assert.ok(overview.json.customers.some((c) => c.id === customerId));
+    // Lagebild (Navigations-Umbau, Review Welle 2 M13): die neuen Spalten laufen gegen das echte
+    // Schema und sind Zahlen.
+    assert.equal(typeof overview.json.agents.pending_approval, "number");
+    const overviewRow = overview.json.customers.find((c) => c.id === customerId);
+    for (const k of ["hints", "warnings", "critical", "updates_pending"]) assert.equal(typeof overviewRow[k], "number", k);
   });
 
   // agent-api.js' requireAgent() (Heartbeat/Metrics/Inventory/Commands) entscheidet anhand
