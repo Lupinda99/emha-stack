@@ -5,21 +5,17 @@
 // mit Zeichen, Befunde als kurze Sätze, Auslastung als Zahl mit Balken. Die Zeile öffnet die
 // Geräteansicht (Liste links, Daten und Werkzeuge rechts).
 //
-// Dazu die Reiterleiste über allen RMM-Seiten, damit Softwarekatalog, Updates, Skripte usw. nicht
-// mehr nur im Mehr-Menü der Startseite stehen.
+// Dazu die Reiterleiste über allen RMM-Seiten: Übersicht | Geräte | Alarme | Verwaltung. Die
+// Einstellungsseiten (Softwarekatalog, Updates, Skripte …) hängen unter Verwaltung.
 
 function rmmTabsHtml(active) {
   const tabs = [
     { key: "uebersicht", label: "Übersicht", href: "#/rmm" },
     { key: "geraete", label: "Geräte", href: "#/rmm/geraete" },
     { key: "alarme", label: "Alarme", href: "#/rmm/alarme" },
-    can("rmm.software.read") ? { key: "software", label: "Software", href: "#/rmm/software" } : null,
-    can("rmm.patch.approve") ? { key: "updates", label: "Windows Update", href: "#/rmm/updates" } : null,
-    can("rmm.script.run") || can("rmm.scripts.edit") ? { key: "skripte", label: "Skripte", href: "#/rmm/skripte" } : null,
-    can("rmm.jobs.edit") ? { key: "jobs", label: "Jobs", href: "#/rmm/jobs" } : null,
-    can("rmm.policies.edit") ? { key: "richtlinien", label: "Richtlinien", href: "#/rmm/richtlinien" } : null,
-    can("rmm.checks.edit") ? { key: "checks", label: "Checks", href: "#/rmm/checks" } : null,
-  ].filter(Boolean);
+    // Alles Einstellbare lebt seit 2026-09-28 in der Verwaltung (rmm-admin-ui.js, Seitenleiste).
+    { key: "verwaltung", label: "Verwaltung", href: "#/rmm/verwaltung" },
+  ];
   return `<nav class="tabs rmm-tabs" aria-label="RMM-Bereiche">${tabs
     .map((t) => `<a class="tab-btn${t.key === active ? " active" : ""}" href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`)
     .join("")}</nav>`;
@@ -37,6 +33,8 @@ function ensureRmmTabs() {
 }
 function withRmmTabs(active, rendering) {
   rmmTabsActive = active;
+  // Seitenleiste der Verwaltung (rmm-admin-ui.js) nur, wenn withRmmAdmin sie gleich wieder setzt.
+  if (typeof rmmAdminActive !== "undefined") rmmAdminActive = null;
   if (!rmmTabsObserver) {
     rmmTabsObserver = new MutationObserver(ensureRmmTabs);
     rmmTabsObserver.observe(view, { childList: true });

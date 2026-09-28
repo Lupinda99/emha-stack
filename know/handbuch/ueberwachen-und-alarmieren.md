@@ -76,9 +76,9 @@ ist es zunächst **aus**:
 | Wo | Schalter |
 |---|---|
 | Monitoring, Monitor bearbeiten | „Ticket anlegen bei Störung“ |
-| Dokumentation, RMM → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
+| Dokumentation, RMM → Verwaltung → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
 | Dokumentation, an einem einzelnen RMM-Alarm | Knopf „Ticket anlegen“ |
-| Dokumentation, RMM → Feature Flags | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
+| Dokumentation, RMM → Verwaltung → Feature Flags | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
 | Netzwerkanalyse, Watchlist | „Ticket bei Befund“ (Zertifikat oder Domain läuft bald ab, Blacklist) |
 
 So verhält es sich:
@@ -187,7 +187,7 @@ DKIM dabei passen.
 # Checks auf Geräten mit Agent
 
 Neben den Monitoren prüft die [Dokumentation](app:doku) auf jedem Gerät mit Agent die
-eingerichteten **Checks** (RMM → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
+eingerichteten **Checks** (RMM → Verwaltung → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
 entsteht daraus ein Alarm:
 
 - Der Agent misst alle fünf Minuten. Die **Fehlerschwelle** zählt Messungen, nicht Minuten:
@@ -231,7 +231,7 @@ entsteht daraus ein Alarm:
 
 ## Checks anlegen und eingrenzen
 
-Einen Check legst du unter **RMM → Checks** per Formular an: Art wählen, die passenden Felder
+Einen Check legst du unter **RMM → Verwaltung → Checks** per Formular an: Art wählen, die passenden Felder
 erscheinen (Laufwerk und Grenze, Dienstname, Host und Port …) und werden vor dem Speichern
 geprüft. Die automatische Behebung wählst du aus einer Liste (Dienst starten oder ein Skript aus
 der Bibliothek). Über das Zeilenmenü lässt sich jeder Check **bearbeiten**, **duplizieren** oder
@@ -283,7 +283,7 @@ Adresse, ein Link führt also genau zu dieser Ansicht.
 
 Vor geplanten Arbeiten (Serverumzug, Updates) setzt du ein Gerät, einen Standort oder einen ganzen
 Kunden **in Wartung** — in der Geräteakte („Wartungsmodus …“), per Mehrfachauswahl in „Alle
-Geräte“ oder unter **RMM → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
+Geräte“ oder unter **RMM → Verwaltung → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
 öffnet sich aber kein Alarm, nichts eskaliert, keine automatische Behebung startet und keine
 Benachrichtigung geht hinaus. Geräte in Wartung tragen das Zeichen „‖ Wartung“. Ein Fenster endet
 von selbst (höchstens 30 Tage) oder vorzeitig über „Wartung beenden“; besteht ein Fehler danach
@@ -364,7 +364,7 @@ aufgesetzt wird).
 
 ## Windows Update: Notbremse und Gesundheits-Tor
 
-- **Notbremse** (RMM → Windows Update, oben): hält jede Update-Installation sofort an —
+- **Notbremse** (RMM → Verwaltung → Windows Update, oben): hält jede Update-Installation sofort an —
   automatisch wie von Hand — für alle Kunden oder einen. Wartende Installationen werden
   abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
   frei; installiert wird dann im nächsten Wartungsfenster.
@@ -398,10 +398,25 @@ aufgesetzt wird).
   deinstallieren“** als Job. Am Offline-Alarm eines Geräts steht, was kurz vorher installiert
   wurde („Zuletzt installiert: KB…, 20 min vor dem Alarm“).
 
+## RMM-Verwaltung
+
+Alles Einstellbare des RMM steht unter dem Reiter **Verwaltung** (RMM hat nur noch die Reiter
+Übersicht, Geräte, Alarme, Verwaltung). Links die Bereiche — Richtlinien; Checks und Vorlagen,
+Benachrichtigungen, Wartungsfenster, Gerätegruppen; Softwarekatalog, Windows Update; Skripte und
+Bibliothek, Jobs; Lebenszyklus und Freigaben, Agent-Versionen, Feature Flags und Notaus;
+Monatsberichte. Der **Überblick** zeigt den Stand jedes Bereichs: Vorgabe-Stufe der Fernwartung,
+ob ein Notaus oder die Patch-Notbremse greift, wer auf Freigabe wartet, laufende Wartungsfenster.
+
+Oben in der Leiste wählst du einen **Kunden**. Seine Seite zeigt die Richtlinie, die für ihn gilt
+(mit Herkunft je Einstellung), die Ausnahmen seiner Standorte und Geräte, seine
+Installationspakete, Bedenkzeit, Notbremse und alles, was nur ihm gehört (eigene Checks, Skripte,
+Software). Von dort bearbeitest du seine Richtlinie direkt; „Agenten und Installation“ öffnet
+seine Agenten-Seite in der Verwaltung. Vorfälle hängen am Reiter Alarme.
+
 ## Richtlinien und Fernwartungs-Stufen
 
 Was auf einem Gerät erlaubt ist, kommt aus bis zu fünf Ebenen: **Global → Geräterolle → Kunde →
-Standort → Gerät**; die spezifischste gewinnt. Die Ebenen bearbeitest du unter RMM → Richtlinien
+Standort → Gerät**; die spezifischste gewinnt. Die Ebenen bearbeitest du unter RMM → Verwaltung → Richtlinien
 („Neue Ebene …“ für Kunde, Standort oder Rolle), die Ebene eines einzelnen Geräts in dessen
 Reiter **Richtlinie**.
 
@@ -433,7 +448,7 @@ LAPS), blendet der Editor aus.
   Monatsfreigabe, ohne bestehende Ablehnungen anzutasten. Ein Klick auf ein Update zeigt, auf
   welchen Geräten es fehlt oder gescheitert ist (Fehlercode im Klartext), und installiert es dort
   auf Wunsch sofort.
-- **Agent-Lebenszyklus** (RMM → Agent-Lebenszyklus): Agenten, die seit 30/90/180 Tagen still sind,
+- **Agent-Lebenszyklus** (RMM → Verwaltung → Lebenszyklus und Freigaben): Agenten, die seit 30/90/180 Tagen still sind,
   doppelt registrierte Geräte (geklonte Images) und ablaufende Enrollment-Profile. Nicht mehr
   gebrauchte Agenten nimmst du dort **außer Betrieb**; sie liegen 30 Tage im Papierkorb und
   kommen beim Wiederherstellen erst einmal in Quarantäne.
@@ -461,7 +476,7 @@ LAPS), blendet der Editor aus.
   die Rückfrage auf die Geschäftszeit hin. Dasselbe gilt für **Updates mit Neustart** (auf vielen
   Geräten installieren) und für **Jobs mit Neustart-Schritt**: Server und DCs bleiben außen vor,
   außer der Job erlaubt sie ausdrücklich.
-- **Notaus in zwei Stufen** (RMM → Feature Flags): **„Skripte und Automatik ausliefern“ aus** hält
+- **Notaus in zwei Stufen** (RMM → Verwaltung → Feature Flags): **„Skripte und Automatik ausliefern“ aus** hält
   Skripte und alles an, was Jobs, Checks, Automatik und Patchverwaltung anlegen — die Werkzeuge am
   Gerät gehen weiter. **„Befehle ausliefern“ aus** hält alles an, außer **Prozesse anzeigen** und
   **Prozess beenden**: so lässt sich ein Skript, das auf vielen Geräten Amok läuft, trotzdem

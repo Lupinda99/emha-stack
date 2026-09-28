@@ -428,6 +428,26 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
       </div>
     </div>
 
+    <h3>Seitenleiste — ein Verwaltungsbereich mit vielen Unterseiten</h3>
+    <p>Erst ab etwa acht Unterseiten, die man selten wechselt (Einstellungen, Vorlagen, Kataloge) —
+       sonst Reiter. Kopf und Reiter bleiben über der vollen Breite, die Leiste steht darunter links;
+       unter 900 px wird sie eine wischbare Zeile. Jeder Eintrag ist ein Link mit eigener Adresse,
+       der aktive trägt <code>aria-current="page"</code>.</p>
+    <div class="demo block">
+      <div class="side-nav-layout">
+        <nav class="side-nav" aria-label="Beispiel-Verwaltung">
+          <div class="side-nav-group">
+            <a class="side-nav-link" href="#reiter" aria-current="page">Start</a>
+          </div>
+          <div class="side-nav-group"><p class="side-nav-title">Überwachung</p>
+            <a class="side-nav-link" href="#reiter">Checks <span class="side-nav-count">24</span></a>
+            <a class="side-nav-link" href="#reiter">Benachrichtigungen <span class="side-nav-count">3</span></a>
+          </div>
+        </nav>
+        <div class="side-nav-main"><section class="card"><p class="m-0">Inhalt des Bereichs</p></section></div>
+      </div>
+    </div>
+
     <h3>Filter — engt eine Liste ein</h3>
     <p>Sieht aus wie eine Pille und ist doch etwas anderes: ein Filter schaltet keine Ansicht um,
        und mehrere können gleichzeitig an sein. Deshalb <code>aria-pressed</code> statt

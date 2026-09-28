@@ -860,33 +860,44 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "rmm" && parts.length === 1) return dispatchRoute(withRmmTabs("uebersicht", renderRmmOverview()));
   // rmm-fleet-ui.js (2026-09-28): Geräte-Lagebild — jedes Gerät mit Zustand und Befunden.
   if (parts[0] === "rmm" && parts[1] === "geraete") return dispatchRoute(withRmmTabs("geraete", renderRmmFleet(query)));
-  if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(withRmmTabs("checks", renderRmmChecks()));
-  // rmm-worklist-ui.js (Tiefe-Runde R4/R6): Alarm-Arbeitsliste und Wartungsfenster.
+  // rmm-worklist-ui.js (Tiefe-Runde R4/R6): Alarm-Arbeitsliste; Vorfälle gehören zu den Alarmen.
   if (parts[0] === "rmm" && parts[1] === "alarme") return dispatchRoute(withRmmTabs("alarme", renderRmmAlarms(query)));
-  if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(withRmmTabs("", renderRmmMaintenance(query)));
   // rmm-incident-ui.js (Tiefen-Audit A8, P1-1): Vorfall-Modus.
-  if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(withRmmTabs("", renderRmmIncident(parts[2])));
-  if (parts[0] === "rmm" && parts[1] === "vorfaelle") return dispatchRoute(withRmmTabs("", renderRmmIncidents(query)));
-  if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(withRmmTabs("", renderRmmAgentLifecycle(query)));
-  if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(withRmmTabs("", renderRmmGroups(parts[2] || null)));
+  if (parts[0] === "rmm" && parts[1] === "vorfaelle" && parts[2]) return dispatchRoute(withRmmTabs("alarme", renderRmmIncident(parts[2])));
+  if (parts[0] === "rmm" && parts[1] === "vorfaelle") return dispatchRoute(withRmmTabs("alarme", renderRmmIncidents(query)));
+  // RMM-Verwaltung (rmm-admin-ui.js, 2026-09-28): alles Einstellbare mit Seitenleiste. Die
+  // Bereiche sind die bisherigen Seiten unter ihren alten Adressen — Lesezeichen bleiben gültig.
+  if (parts[0] === "rmm" && parts[1] === "verwaltung" && parts[2] === "kunde" && parts[3] && parts[4] === "agenten") {
+    rmmAdminSelectCustomer(parts[3]);
+    return dispatchRoute(withRmmAdmin("kunde-agenten", renderAgentsView(parts[3])));
+  }
+  if (parts[0] === "rmm" && parts[1] === "verwaltung" && parts[2] === "kunde" && parts[3]) {
+    rmmAdminSelectCustomer(parts[3]);
+    return dispatchRoute(withRmmAdmin("kunde", renderRmmAdminCustomer(parts[3])));
+  }
+  if (parts[0] === "rmm" && parts[1] === "verwaltung") return dispatchRoute(withRmmAdmin("start", renderRmmAdmin()));
+  if (parts[0] === "rmm" && parts[1] === "checks") return dispatchRoute(withRmmAdmin("checks", renderRmmChecks()));
+  if (parts[0] === "rmm" && parts[1] === "wartung") return dispatchRoute(withRmmAdmin("wartung", renderRmmMaintenance(query)));
+  if (parts[0] === "rmm" && parts[1] === "agenten") return dispatchRoute(withRmmAdmin("agenten", renderRmmAgentLifecycle(query)));
+  if (parts[0] === "rmm" && parts[1] === "gruppen") return dispatchRoute(withRmmAdmin("gruppen", renderRmmGroups(parts[2] || null)));
   // Monatsberichte (Ausbau-Playbook 2026-09-24, Paket E) — rmm-monthly-report-ui.js.
-  if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(withRmmTabs("", renderRmmMonthlyReports()));
-  if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(withRmmTabs("", renderAgentVersions()));
-  if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(withRmmTabs("", renderFeatureFlags()));
+  if (parts[0] === "rmm" && parts[1] === "monatsberichte") return dispatchRoute(withRmmAdmin("monatsberichte", renderRmmMonthlyReports()));
+  if (parts[0] === "rmm" && parts[1] === "agent-versionen") return dispatchRoute(withRmmAdmin("agent-versionen", renderAgentVersions()));
+  if (parts[0] === "rmm" && parts[1] === "flags") return dispatchRoute(withRmmAdmin("flags", renderFeatureFlags()));
   // rmm-tools-ui.js (Agent-Ausbau 2026-09-23)
-  if (parts[0] === "rmm" && parts[1] === "richtlinien") return dispatchRoute(withRmmTabs("richtlinien", renderRmmPolicies()));
+  if (parts[0] === "rmm" && parts[1] === "richtlinien") return dispatchRoute(withRmmAdmin("richtlinien", renderRmmPolicies()));
   // rmm-automation-ui.js: Skriptbibliothek, Jobs, Läufe
   // rmm-script-library-ui.js: Vorlagenbibliothek (Ausbau-Playbook 2026-09-24, Paket M) — eigene
   // Route VOR der generischen "skripte"-Route, sonst würde "bibliothek" als Skript-id gelesen.
-  if (parts[0] === "rmm" && parts[1] === "skripte" && parts[2] === "bibliothek") return dispatchRoute(withRmmTabs("skripte", renderScriptLibrary(parts[3] || null, parts[4] || null)));
-  if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(withRmmTabs("skripte", renderRmmScripts(parts[2] || null)));
-  if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(withRmmTabs("jobs", renderRmmJobRun(parts[3])));
-  if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(withRmmTabs("jobs", renderRmmJobs(parts[2] || null)));
-  if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmTabs("updates", renderRmmUpdates()));
+  if (parts[0] === "rmm" && parts[1] === "skripte" && parts[2] === "bibliothek") return dispatchRoute(withRmmAdmin("skripte", renderScriptLibrary(parts[3] || null, parts[4] || null)));
+  if (parts[0] === "rmm" && parts[1] === "skripte") return dispatchRoute(withRmmAdmin("skripte", renderRmmScripts(parts[2] || null)));
+  if (parts[0] === "rmm" && parts[1] === "jobs" && parts[2] === "lauf") return dispatchRoute(withRmmAdmin("jobs", renderRmmJobRun(parts[3])));
+  if (parts[0] === "rmm" && parts[1] === "jobs") return dispatchRoute(withRmmAdmin("jobs", renderRmmJobs(parts[2] || null)));
+  if (parts[0] === "rmm" && parts[1] === "updates") return dispatchRoute(withRmmAdmin("updates", renderRmmUpdates()));
   // rmm-software-ui.js: Softwarekatalog, Compliance-Bericht (Runde F)
-  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmTabs("software", renderRmmSoftware()));
+  if (parts[0] === "rmm" && parts[1] === "software") return dispatchRoute(withRmmAdmin("software", renderRmmSoftware()));
   // rmm-notify-ui.js: Alarm-Benachrichtigungen
-  if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(withRmmTabs("", renderRmmNotifications()));
+  if (parts[0] === "rmm" && parts[1] === "benachrichtigungen") return dispatchRoute(withRmmAdmin("benachrichtigungen", renderRmmNotifications()));
   // Search now lives inline on the Kunden page itself (a big, always-visible box) rather than a
   // separate page — redirect any old bookmark/link to #/suche there instead of a 404.
   if (parts[0] === "suche") {
@@ -1168,7 +1179,6 @@ function dokuStartTabsHtml(active) {
 
 // Mehr-Menü der Startansicht: alles, was nicht täglich gebraucht wird (Vertrag Regel 1/2).
 function dokuStartMoreMenuHtml() {
-  const rmmAdmin = can("rmm.checks.edit") || can("rmm.notifications.edit") || can("rmm.flags.edit") || can("rmm.versions.edit") || can("rmm.policies.edit") || can("rmm.jobs.edit") || can("rmm.scripts.edit") || can("rmm.patch.approve");
   return toolsMenuHtml([
     { group: "Werkzeuge" },
     { label: "Abläufe (Assets, Lizenzen, Zugangsdaten)", href: "#/ablauf" },
@@ -1176,27 +1186,16 @@ function dokuStartMoreMenuHtml() {
     { label: "Alle Geräte", href: "#/geraete-alle" },
     { label: "Geräte-Vorlagen", href: "#/vorlagen" },
     { label: "Änderungsverlauf", href: "#/verlauf" },
-    { label: "RMM-Monatsberichte", href: "#/rmm/monatsberichte" },
     { label: "RMM-Alarme", href: "#/rmm/alarme" },
     { label: "Vorfälle", href: "#/rmm/vorfaelle" },
-    { label: "Wartungsfenster", href: "#/rmm/wartung" },
-    { label: "Agent-Lebenszyklus", href: "#/rmm/agenten" },
+    // Alle RMM-Einstellungen (Richtlinien, Checks, Software, Skripte …) seit 2026-09-28 an einer Stelle.
+    ...(can("rmm.view") ? [{ label: "RMM-Verwaltung", href: "#/rmm/verwaltung" }] : []),
     { group: "Verwaltung" },
     { label: "Abgleich mit dem Kundenstamm", href: "#/verwaltung/abgleich" },
     { label: "Asset-Typen", href: "#/verwaltung/asset-typen" },
     ...(meState.isAdmin ? [{ label: "Fristen-Erinnerungen", href: "#/verwaltung/fristen-erinnerungen" }] : []),
     ...(meState.isAdmin ? [{ label: "Ausscheiden (Offboarding)", href: "#/verwaltung/ausscheiden" }] : []),
     { label: "Papierkorb", href: "#/verwaltung/papierkorb" },
-    ...(rmmAdmin ? [{ group: "RMM-Einstellungen" }] : []),
-    ...(can("rmm.policies.edit") ? [{ label: "Richtlinien", href: "#/rmm/richtlinien" }] : []),
-    ...(can("rmm.script.run") || can("rmm.scripts.edit") ? [{ label: "Skriptbibliothek", href: "#/rmm/skripte" }] : []),
-    ...(can("rmm.jobs.edit") ? [{ label: "Jobs und Massenaktionen", href: "#/rmm/jobs" }] : []),
-    ...(can("rmm.patch.approve") ? [{ label: "Windows Update", href: "#/rmm/updates" }] : []),
-    ...(can("rmm.software.read") ? [{ label: "Softwarekatalog", href: "#/rmm/software" }] : []),
-    ...(can("rmm.checks.edit") ? [{ label: "Checks", href: "#/rmm/checks" }, { label: "Gruppen", href: "#/rmm/gruppen" }] : []),
-    ...(can("rmm.notifications.edit") ? [{ label: "Benachrichtigungen", href: "#/rmm/benachrichtigungen" }] : []),
-    ...(can("rmm.versions.edit") ? [{ label: "Agent-Versionen", href: "#/rmm/agent-versionen" }] : []),
-    ...(can("rmm.flags.edit") ? [{ label: "Feature Flags", href: "#/rmm/flags" }] : []),
   ]);
 }
 

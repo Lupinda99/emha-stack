@@ -95,7 +95,7 @@
   <script src="/deep-link.js"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
   <script src="/customer-list.js?v=20260928-d2"></script>
-  <script src="/app.js?v=20260928-h1"></script>
+  <script src="/app.js?v=20260928-p1"></script>
   <!-- Nach app.js: documents-ui.js benutzt dessen Bausteine (escapeHtml, api, openDialog).
        Aufgerufen wird davon nichts beim Laden, sondern erst aus route(). -->
   <script src="/documents-ui.js?v=20260928-d4"></script>
@@ -126,7 +126,7 @@
        nach app.js und ebenfalls erst zur Laufzeit aufgerufen. -->
   <script src="/completeness-ui.js?v=20260928-d2"></script>
   <!-- Fernwartung am Gerät (Dienste, Prozesse, Ereignisse …) und Richtlinien — Agent-Ausbau 2026-09-23. -->
-  <script src="/rmm-tools-ui.js?v=20260928-d3"></script>
+  <script src="/rmm-tools-ui.js?v=20260928-p1"></script>
   <!-- Bedenkzeit für riskante RMM-Aktionen (Härtung Welle 3) -->
   <script src="/rmm-hold-ui.js?v=20260928-d1"></script>
   <!-- Skriptbibliothek, Jobs, Massenaktionen (Agent-Ausbau 2026-09-23). -->
@@ -140,9 +140,12 @@
   <script src="/rmm-patches-ui.js?v=20260928-d3"></script>
   <!-- Dateien, Registry, Live-Terminal am Gerät (Agent-Ausbau 2026-09-23). -->
   <script src="/rmm-access-ui.js?v=20260928-e1"></script>
-  <script src="/rmm-software-ui.js?v=20260928-d4"></script>
+  <script src="/rmm-software-ui.js?v=20260928-p1"></script>
   <!-- rmm-fleet-ui.js (2026-09-28): RMM-Reiter und Geräte-Lagebild #/rmm/geraete. Nach app.js. -->
-  <script src="/rmm-fleet-ui.js?v=20260928-f2"></script>
+  <script src="/rmm-fleet-ui.js?v=20260928-p1"></script>
+  <!-- rmm-admin-ui.js (2026-09-28): RMM-Verwaltung mit Seitenleiste #/rmm/verwaltung. Nach
+       rmm-fleet-ui.js (withRmmTabs) und rmm-tools-ui.js (Richtlinien-Editor, policyGroups). -->
+  <script src="/rmm-admin-ui.js?v=20260928-p1"></script>
   <script src="/rmm-notify-ui.js?v=20260928-d4"></script>
   <script src="/rmm-device-ui.js?v=20260928-d3"></script>
   <!-- RMM-Monatsbericht (Ausbau-Playbook 2026-09-24, Paket E): Monat wählen, PDF/ZIP herunterladen.

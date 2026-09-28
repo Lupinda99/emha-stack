@@ -4671,6 +4671,8 @@ setInterval(runJobOwnerGuard, 60 * 60 * 1000).unref();
 require("./agent-lifecycle").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./software-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./network-routes").register(app, { pool, requirePermission, logAudit, currentUser });
+// RMM-Verwaltung (Portal 2026-09-28): Stand aller Einstellungsbereiche für die Kacheln.
+require("./rmm-admin-routes").register(app, { pool, requirePermission });
 require("./rmm-report").register(app, { pool, requirePermission, logAudit, currentUser });
 require("./notification-routes").register(app, { pool, requirePermission, logAudit, currentUser });
 // Agent 2.6: Proben/SNMP/Hilfe/Geheimnisse vom Agenten, Neustart-Rückfragen, Softwarebestand, Schlüssel, SNMP

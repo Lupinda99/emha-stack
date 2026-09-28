@@ -1762,6 +1762,69 @@ a.tab-btn[aria-current="page"] { color: var(--text); border-bottom-color: var(--
 .fold-count { font-weight: 400; color: var(--muted); font-size: var(--fs-sm); }
 .fold > .fold-body { padding: 0 var(--space-4) var(--space-4); }
 
+/* Seitenleiste für Verwaltungsbereiche mit vielen Unterseiten (doku RMM-Verwaltung, 2026-09-28).
+   Kopf und Reiter bleiben über der vollen Breite; darunter Leiste | Inhalt. Unter 900 px wird die
+   Leiste eine wischbare Zeile über dem Inhalt.
+   <div class="side-nav-layout"><nav class="side-nav" aria-label="…">
+     <div class="side-nav-group"><p class="side-nav-title">Gruppe</p>
+       <a class="side-nav-link" href="…" aria-current="page">Eintrag <span class="side-nav-count">3</span></a>
+     </div></nav><div class="side-nav-main">…Karten…</div></div> */
+.side-nav-layout {
+  display: grid;
+  grid-template-columns: minmax(200px, 232px) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+.side-nav-main { min-width: 0; }
+.side-nav {
+  position: sticky;
+  top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.side-nav-group { display: flex; flex-direction: column; gap: 2px; }
+.side-nav-title {
+  margin: 0 0 var(--space-1);
+  padding: 0 var(--space-3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.side-nav-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border-left: 2px solid transparent;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  text-decoration: none;
+}
+.side-nav-link:hover { background: var(--surface-2); }
+.side-nav-link[aria-current="page"] {
+  border-left-color: var(--accent-solid);
+  background: var(--surface-2);
+  font-weight: var(--fw-semibold);
+}
+:root[data-theme="dark"] .side-nav-link[aria-current="page"] { border-left-color: var(--accent); }
+.side-nav-count { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); }
+.side-nav .field { margin: 0; padding: 0 var(--space-3); }
+@media (max-width: 900px) {
+  .side-nav-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .side-nav { position: static; flex-direction: row; overflow-x: auto; gap: var(--space-2); padding-bottom: var(--space-1); }
+  .side-nav-group { flex-direction: row; gap: var(--space-1); flex: none; }
+  .side-nav-title { display: none; }
+  .side-nav-link { flex: none; min-height: 44px; border-left: 0; border-bottom: 2px solid transparent; border-radius: 0; white-space: nowrap; }
+  .side-nav-link[aria-current="page"] { border-bottom-color: var(--accent-solid); }
+  :root[data-theme="dark"] .side-nav-link[aria-current="page"] { border-bottom-color: var(--accent); }
+  .side-nav .field { flex: none; padding: 0; }
+}
+
 /* Vorschlagsliste für <input list> (shared/combobox.js, geladen von app-shell.js).
    Sieht aus wie die aufgeklappte <select>-Liste: Karte, Rand, Schatten, Zeilen
    mit Hover- und Tastaturmarkierung. popover = Top-Layer, liegt auch über Dialogen. */
