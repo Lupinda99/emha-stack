@@ -335,7 +335,7 @@ if (!enabled) {
     const incCmds = (await q(`SELECT id FROM rmm_commands WHERE agent_id = $1 AND source = 'incident'`, [s.agent.id])).rows.map((x) => x.id);
     assert.equal(incCmds.length, 6, "Isolieren, Snapshot und vier Werkzeuge");
     // Von Hand geht an einen Agenten in Quarantäne weiterhin nichts.
-    assert.match((await commandQueue.enqueue(db.pool, { agent: { ...s.agent, status: "quarantined" }, type: "RUN_INVENTORY", params: {}, createdBy: "anna" })).error, /quarantined/);
+    assert.match((await commandQueue.enqueue(db.pool, { agent: { ...s.agent, status: "quarantined" }, type: "RUN_INVENTORY", params: {}, createdBy: "anna" })).error, /in Quarantäne/);
 
     const hb = await heartbeat(s);
     assert.equal(hb.quarantined, false, "Heartbeat lässt den Agenten abfragen");

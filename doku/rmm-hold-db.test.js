@@ -185,7 +185,7 @@ if (!enabled) {
     await q(`UPDATE rmm_agents SET status = 'revoked' WHERE id = $1`, [a.id]);
     await makeDue(out.holdId);
     const [r] = await rmmHold.releaseDue(db.pool);
-    assert.match(r.error, /revoked/);
+    assert.match(r.error, /gesperrt/);
     assert.equal(await status(out.id), "cancelled");
     assert.equal((await q(`SELECT status FROM rmm_holds WHERE id = $1`, [out.holdId])).rows[0].status, "failed");
   });
