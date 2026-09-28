@@ -28,6 +28,7 @@
         agentState: "none",
         agentId: null,
         deviceId: d.id,
+        tags: Array.isArray(d.tags) ? d.tags : [],
       };
       rows.push(row);
       byDeviceId.set(d.id, row);
@@ -104,7 +105,13 @@
     return [...seen.values()].sort((a, b) => a.localeCompare(b, "de"));
   }
 
-  const api = { mergeDeviceRows, filterRows, filterByType, typesOf, PROBLEM_STATES };
+  // Abschluss-Fixrunde 2: Tag-Filter (wie die Chips der früheren Geräte-Tabelle).
+  function filterByTag(rows, tag) {
+    const t = String(tag || "").trim().toLowerCase();
+    return t ? rows.filter((r) => (r.tags || []).some((x) => String(x).toLowerCase() === t)) : rows;
+  }
+
+  const api = { mergeDeviceRows, filterRows, filterByType, filterByTag, typesOf, PROBLEM_STATES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceListMerge = api;
 })(typeof window !== "undefined" ? window : globalThis);

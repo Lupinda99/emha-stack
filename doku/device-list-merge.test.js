@@ -88,3 +88,9 @@ test("Gerät nur mit gesperrtem Agenten zählt nicht als „mit Agent“ (Re-Rev
   assert.equal(rows[0].agentState, "none");
   assert.equal(filterRows(rows, "probleme").length, 0);
 });
+test("Tag-Filter (Abschluss-Fixrunde 2)", () => {
+  const { filterByTag } = require("./public/device-list-merge.js");
+  const rows = mergeDeviceRows([{ id: 1, name: "A", tags: ["Server", "Backup"] }, { id: 2, name: "B", tags: [] }], [], [{ id: 9, name: "C" }]);
+  assert.deepEqual(filterByTag(rows, "backup").map((r) => r.name), ["A"]);
+  assert.equal(filterByTag(rows, "").length, 3);
+});

@@ -1871,8 +1871,8 @@ function openImportStartDialog(customerId, customerName, options) {
   document.getElementById("setup-doku-go").addEventListener("click", () => {
     closeDialog();
     pendingCombinedImport = { locationId: opts.locationId || null };
-    // Der Import läuft in Kunde › Geräte › Pflege (D2); steht man schon dort, neu zeichnen.
-    const target = `#/kunden/${customerId}/geraete?ansicht=pflege`;
+    // Der Import läuft in Kunde › Geräte (Abschluss-Fixrunde 2); steht man schon dort, neu zeichnen.
+    const target = `#/kunden/${customerId}/geraete`;
     if (window.location.hash === target) route();
     else window.location.hash = target;
   });
@@ -3917,7 +3917,7 @@ const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents
 // von Benutzer bzw. Lizenzen (Migration 021) — jetzt eigene Reiter (dieselben Bausteine,
 // window.dokuM365.mountUsers/mountLicenses bzw. renderAssetsSection, nur an einem eigenen Ort).
 function itDokuTabKeys() {
-  // D2 (Abschluss-Fixrunde): „general-devices" gehört zu Kunde › Geräte (Ansicht Pflege), nicht mehr hierher.
+  // D2 (Abschluss-Fixrunde): „general-devices" gehört zu Kunde › Geräte (eine Liste mit Anlegen, Import und Sammelaktionen), nicht mehr hierher.
   return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key).filter((k) => k !== "general-devices"), "m365", "assets", "documents", "racks"];
 }
 
@@ -5397,10 +5397,265 @@ async function openLabelsForDevices(customerId, deviceIds) {
   window.open(`${base}/?${params.toString()}`, "_blank", "noopener");
 }
 
+// Anlegen/Bearbeiten-Dialog eines Datensatzes (herausgelöst aus renderRecordListSection, Abschluss-
+// Fixrunde 2): dieselbe Maske für die IT-Doku-Listen und für Kunde › Geräte („Gerät erfassen",
+// „Bearbeiten" auf der Geräteseite). Die Auswahllisten kommen aus den Caches, die
+// loadRecordDialogCaches bzw. renderRecordListSection füllen. onSaved läuft nach dem Speichern.
+function openRecordEditDialog(rt, customerId, item, onSaved) {
+  const isEdit = !!item;
+  function renderField(f) {
+    return `
+        <label for="rt-${f.name}">${escapeHtml(f.label)}</label>
+        ${
+          f.sensitive
+            ? meState.canViewSecrets
+              ? passwordInputHtml(`rt-${f.name}`, f.name, "", {
+                  revealUrl: item ? `/api/${rt.key}/${item.id}/reveal` : "",
+                  hasValue: !!(item && item.has_secret),
+                }) + (item ? secretHistoryHtml(`/api/${rt.key}/${item.id}/secret-history`) : "")
+              : `${passwordInputHtml(`rt-${f.name}`, f.name, "")}
+                 <p class="mt-1 muted">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
+            : f.type === "device-select"
+            ? `<select id="rt-${f.name}" name="${f.name}">
+                <option value="">— kein Rack-Gerät —</option>
+                ${rackDevicesCache
+                  .map(
+                    (d) =>
+                      `<option value="${d.id}" ${
+                        item && String(item[f.name]) === String(d.id) ? "selected" : ""
+                      }>${escapeHtml(d.rack_name)} · ${escapeHtml(d.name)}</option>`
+                  )
+                  .join("")}
+              </select>`
+            : f.type === "select"
+            ? `<select id="rt-${f.name}" name="${f.name}">
+                ${(f.options || [])
+                  .map((o) => {
+                    const current = item ? item[f.name] : f.default;
+                    return `<option value="${escapeHtml(o.value)}" ${String(current) === String(o.value) ? "selected" : ""}>${escapeHtml(
+                      o.label
+                    )}</option>`;
+                  })
+                  .join("")}
+              </select>`
+            : f.type === "general-device-select"
+            ? `<select id="rt-${f.name}" name="${f.name}">
+                <option value="">— kein Gerät —</option>
+                ${generalDevicesCache
+                  .map(
+                    (d) =>
+                      `<option value="${d.id}" ${
+                        item && String(item[f.name]) === String(d.id) ? "selected" : ""
+                      }>${escapeHtml(d.name)}</option>`
+                  )
+                  .join("")}
+              </select>`
+            : f.type === "location-select"
+            ? `<select id="rt-${f.name}" name="${f.name}">
+                <option value="">— kein Standort —</option>
+                ${locationsCache
+                  .map(
+                    (l) =>
+                      `<option value="${l.id}" ${
+                        item && String(item[f.name]) === String(l.id) ? "selected" : ""
+                      }>${escapeHtml(l.name)}</option>`
+                  )
+                  .join("")}
+              </select>`
+            : `<input id="rt-${f.name}" name="${f.name}" type="${f.type || "text"}" value="${escapeHtml(
+                (item && item[f.name]) || ""
+              )}">`
+        }
+      `;
+  }
+  // Record types with 6 or fewer fields stay a flat list; general-devices' 10 fields are
+  // clustered into fieldGroups (see RECORD_TYPES) so the dialog doesn't read as one
+  // undifferentiated wall of inputs — same pattern as NETWORK_OVERVIEW_LAYOUT's groups.
+  const dialogFields = rt.fields.filter((f) => !f.hidden);
+  const fieldsHtml = rt.fieldGroups
+    ? rt.fieldGroups
+        .map(
+          (g) => `
+        <fieldset class="field-group">
+          <legend>${escapeHtml(g.label)}</legend>
+          ${dialogFields
+            .filter((f) => f.group === g.key)
+            .map(renderField)
+            .join("")}
+        </fieldset>
+      `
+        )
+        .join("")
+    : dialogFields.map(renderField).join("");
+  openDialog(`
+    <h2>${isEdit ? "Eintrag bearbeiten" : "Neuer Eintrag"}</h2>
+    <form id="rt-form">
+      ${fieldsHtml}
+      ${rt.taggable ? tagInputHtml((item && item.tags) || []) : ""}
+      ${
+        // Geräte-Beziehungen only make sense for a device that already exists (both ends need an
+        // id), so a brand-new entry gets the section on its next open rather than a disabled one now.
+        rt.key === "general-devices" && isEdit
+          ? `<fieldset class="field-group">
+               <legend>Verknüpfte Geräte</legend>
+               <div id="rt-relations">${loadingTextHtml("Lädt Verknüpfungen...")}</div>
+             </fieldset>`
+          : ""
+      }
+      ${
+        // Verknüpfungen (2026-09-21) auf der Lizenz-Ansicht: eine Lizenz hat keine eigene
+        // Detailseite, ihre Ansicht IST dieser Dialog — deshalb sitzt der Baustein hier, genau
+        // wie die Geräte-Beziehungen darüber. Auch hier erst beim Bearbeiten: eine Kante braucht
+        // an beiden Enden eine ID.
+        // Benutzer seit Runde 3 (Spec §6.4) aus demselben Grund: ein Benutzer hat keine eigene
+        // Seite, und „wer hat welches Gerät, welchen Zugang, welche Lizenz" ist genau die Frage,
+        // die beim Offboarding gestellt wird — dieselben Kanten speisen auch die Checkliste.
+        (rt.key === "licenses" || rt.key === "users") && isEdit
+          ? `<fieldset class="field-group">
+               <legend>Verknüpfungen</legend>
+               <div id="rt-xrelations"></div>
+             </fieldset>`
+          : ""
+      }
+      ${
+        // Anhänge (Runde 3, Spec §4.2) an JEDEM Datensatztyp — Rechnung zur Lizenz, Foto vom
+        // Typenschild, Kündigungsschreiben zum Zugang. Erst beim Bearbeiten: eine Datei braucht
+        // eine Zeile, an der sie hängen kann. Das Auswahlfeld darin trägt bewusst kein `name`,
+        // damit das Absenden des Formulars es nicht mit in den Rumpf nimmt.
+        isEdit
+          ? `<fieldset class="field-group">
+               <legend>Anhänge</legend>
+               <div id="rt-attachments"></div>
+             </fieldset>`
+          : ""
+      }
+      <div class="field-error" id="rt-error"></div>
+      <div class="actions">
+        <button type="button" class="btn btn-ghost" id="rt-cancel">Abbrechen</button>
+        <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
+      </div>
+    </form>
+  `);
+  wirePasswordInputs(dialogContent);
+  wireSecretHistory(dialogContent);
+  const tagField = rt.taggable ? wireTagInput(dialogContent) : null;
+  if (rt.key === "general-devices" && isEdit) renderDeviceRelations(document.getElementById("rt-relations"), item, customerId);
+  if ((rt.key === "licenses" || rt.key === "users") && isEdit) {
+    mountRelations(document.getElementById("rt-xrelations"), {
+      customerId,
+      type: rt.key === "users" ? "it_user" : "license",
+      id: item.id,
+      canEdit: meState.canWrite,
+    });
+  }
+  if (isEdit) {
+    mountAttachments(document.getElementById("rt-attachments"), {
+      urlPrefix: rt.key,
+      id: item.id,
+      canWrite: meState.canWrite,
+    });
+  }
+  // Users only: picking a device in "Server/Gerät" also fills the plain-text "Gerät" field with
+  // its name, so the two stay in sync instead of reading as two unrelated fields (the free-text
+  // one stays editable/independent — e.g. for a device not documented in general_devices yet —
+  // this just saves retyping the name when a real link is being made).
+  const linkedDeviceSelect = document.getElementById("rt-linked_general_device_id");
+  const geraetInput = document.getElementById("rt-geraet");
+  if (linkedDeviceSelect && geraetInput) {
+    linkedDeviceSelect.addEventListener("change", () => {
+      if (!linkedDeviceSelect.value) return;
+      const d = generalDevicesCache.find((gd) => String(gd.id) === linkedDeviceSelect.value);
+      if (d) geraetInput.value = d.name;
+    });
+  }
+  document.getElementById("rt-cancel").addEventListener("click", closeDialog);
+  document.getElementById("rt-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const body = {};
+    // Versteckte Felder haben kein Eingabefeld — ihr bisheriger Wert wird unverändert
+    // mitgeschickt, sonst würde ihn jedes Speichern leeren.
+    // Passwortfelder nur, wenn sie angefasst wurden (secretBodyValue) — sonst fehlt das Feld im
+    // Rumpf und der Server lässt das gespeicherte Passwort stehen.
+    rt.fields.forEach((f) => {
+      if (f.sensitive) {
+        const v = secretBodyValue(ev.target, f.name);
+        if (v !== undefined) body[f.name] = v;
+        return;
+      }
+      body[f.name] = f.hidden ? (item && item[f.name]) || "" : fd.get(f.name);
+    });
+    if (tagField) body.tags = tagField.values();
+    try {
+      if (isEdit) {
+        await api(`/api/${rt.key}/${item.id}`, { method: "PATCH", body: JSON.stringify(body) });
+      } else {
+        await api(`/api/customers/${customerId}/${rt.key}`, { method: "POST", body: JSON.stringify(body) });
+      }
+      closeDialog();
+      if (onSaved) onSaved();
+    } catch (err) {
+      document.getElementById("rt-error").textContent = err.message;
+    }
+  });
+}
+
+// Mehrere Datensätze in den Papierkorb (herausgelöst, Abschluss-Fixrunde 2 — auch Sammelaktion in
+// Kunde › Geräte). Rückfrage, jede Zeile für sich (Tiefen-Audit A1, Befund 8: Teilerfolg wird
+// gemeldet). false = abgebrochen.
+async function trashRecordsBulk(rt, ids, items) {
+  if (!ids.length) return false;
+  // Seit Runde 3 ist Löschen nicht mehr endgültig: die Zeile landet samt Tags, Verknüpfungen
+  // und Anhängen 30 Tage lang im Papierkorb (Spec §4.2).
+  if (!await stackDialog.confirm(`${ids.length} Einträge in den Papierkorb legen? Sie lassen sich 30 Tage lang wiederherstellen.`)) return false;
+  const results = await Promise.allSettled(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
+  const failed = results.map((r, i) => ({ r, id: ids[i] })).filter(({ r }) => r.status === "rejected");
+  const done = ids.length - failed.length;
+  if (done > 0) showTrashToast(`${done} ${done === 1 ? "Eintrag" : "Einträge"} in den Papierkorb verschoben`);
+  if (failed.length > 0) {
+    const byId = new Map((items || []).map((it) => [String(it.id), it]));
+    const parts = failed.slice(0, 3).map(({ r, id }) => {
+      const it = byId.get(String(id));
+      const name = (it && it[rt.nameField]) || `${rt.entityLabel} ${id}`;
+      return `„${name}": ${(r.reason && r.reason.message) || "Fehler"}`;
+    });
+    if (failed.length > 3) parts.push(`und ${failed.length - 3} weitere`);
+    stackDialog.error(`${failed.length} von ${ids.length} Einträgen nicht in den Papierkorb gelegt — ${parts.join("; ")}`);
+  }
+  return true;
+}
+
+// „Gerätetypen aus MAC nachtragen" (herausgelöst, Abschluss-Fixrunde 2). Gibt die Zahl der
+// eingeordneten Geräte zurück; die Meldung erscheint hier.
+async function fillDeviceTypesFromMac(customerId) {
+  const { filled, checked } = await api(`/api/customers/${customerId}/general-devices/fill-types-from-mac`, { method: "POST" });
+  stackDialog.notice(
+    filled > 0
+      ? `${filled} von ${checked} Geräten ohne Typ wurden anhand ihrer MAC-Adresse eingeordnet.`
+      : checked === 0
+      ? "Alle Geräte mit MAC-Adresse haben bereits einen Typ."
+      : `Keiner der ${checked} Hersteller ließ sich einem Gerätetyp zuordnen.`
+  );
+  return filled;
+}
+
+// Dieselben Caches, die renderRecordListSection vor dem Zeichnen lädt — für den Dialog ohne Liste.
+async function loadRecordDialogCaches(rt, customerId) {
+  await Promise.all([
+    rt.key === "general-devices" ? api(`/api/customers/${customerId}/rack-devices`).then((r) => (rackDevicesCache = r.items)).catch(() => {}) : null,
+    rt.fields.some((f) => f.type === "location-select") ? api(`/api/customers/${customerId}/locations`).then((r) => (locationsCache = r.locations)).catch(() => {}) : null,
+    rt.taggable ? api(`/api/customers/${customerId}/tags`).then((r) => (customerTagsCache = r.tags)).catch(() => {}) : null,
+    rt.key === "general-devices" || rt.key === "users" ? api(`/api/customers/${customerId}/general-devices-list`).then((r) => (generalDevicesCache = r.items)).catch(() => {}) : null,
+  ]);
+}
+
 // `openId` (aus dem Deep-Link `?tab=<key>&open=<id>`) öffnet nach dem Zeichnen den
 // Bearbeiten-Dialog genau dieses Datensatzes — der Weg, auf dem ein Suchtreffer oder eine
 // Verknüpfung direkt in den Eintrag führt statt nur in die Liste.
 async function renderRecordListSection(container, customerId, rt, openId) {
+  // Kunde › Geräte (Abschluss-Fixrunde 2) nutzt die Import-/Werkzeug-Abläufe ohne Tabelle: ist der
+  // Behälter ein solcher Ablauf-Behälter, geht es nach dem Ablauf zurück zur Geräteliste.
+  if (container.__afterRecordFlow) return container.__afterRecordFlow();
   // `hidden` heißt: existiert in der Datenbank, aber nirgends auf dem Bildschirm (siehe users.geraet).
   const visibleFields = rt.fields.filter((f) => !f.compact && !f.hidden);
   const compactFields = rt.fields.filter((f) => f.compact && !f.hidden);
@@ -5780,203 +6035,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     });
   }
 
+  // Seit der Abschluss-Fixrunde 2 eine eigene Funktion (auch Kunde › Geräte und Geräteseite).
   function openRecordDialog(item) {
-    const isEdit = !!item;
-    function renderField(f) {
-      return `
-          <label for="rt-${f.name}">${escapeHtml(f.label)}</label>
-          ${
-            f.sensitive
-              ? meState.canViewSecrets
-                ? passwordInputHtml(`rt-${f.name}`, f.name, "", {
-                    revealUrl: item ? `/api/${rt.key}/${item.id}/reveal` : "",
-                    hasValue: !!(item && item.has_secret),
-                  }) + (item ? secretHistoryHtml(`/api/${rt.key}/${item.id}/secret-history`) : "")
-                : `${passwordInputHtml(`rt-${f.name}`, f.name, "")}
-                   <p class="mt-1 muted">Leer lassen, um das bestehende Passwort nicht zu ändern — du kannst es nicht einsehen.</p>`
-              : f.type === "device-select"
-              ? `<select id="rt-${f.name}" name="${f.name}">
-                  <option value="">— kein Rack-Gerät —</option>
-                  ${rackDevicesCache
-                    .map(
-                      (d) =>
-                        `<option value="${d.id}" ${
-                          item && String(item[f.name]) === String(d.id) ? "selected" : ""
-                        }>${escapeHtml(d.rack_name)} · ${escapeHtml(d.name)}</option>`
-                    )
-                    .join("")}
-                </select>`
-              : f.type === "select"
-              ? `<select id="rt-${f.name}" name="${f.name}">
-                  ${(f.options || [])
-                    .map((o) => {
-                      const current = item ? item[f.name] : f.default;
-                      return `<option value="${escapeHtml(o.value)}" ${String(current) === String(o.value) ? "selected" : ""}>${escapeHtml(
-                        o.label
-                      )}</option>`;
-                    })
-                    .join("")}
-                </select>`
-              : f.type === "general-device-select"
-              ? `<select id="rt-${f.name}" name="${f.name}">
-                  <option value="">— kein Gerät —</option>
-                  ${generalDevicesCache
-                    .map(
-                      (d) =>
-                        `<option value="${d.id}" ${
-                          item && String(item[f.name]) === String(d.id) ? "selected" : ""
-                        }>${escapeHtml(d.name)}</option>`
-                    )
-                    .join("")}
-                </select>`
-              : f.type === "location-select"
-              ? `<select id="rt-${f.name}" name="${f.name}">
-                  <option value="">— kein Standort —</option>
-                  ${locationsCache
-                    .map(
-                      (l) =>
-                        `<option value="${l.id}" ${
-                          item && String(item[f.name]) === String(l.id) ? "selected" : ""
-                        }>${escapeHtml(l.name)}</option>`
-                    )
-                    .join("")}
-                </select>`
-              : `<input id="rt-${f.name}" name="${f.name}" type="${f.type || "text"}" value="${escapeHtml(
-                  (item && item[f.name]) || ""
-                )}">`
-          }
-        `;
-    }
-    // Record types with 6 or fewer fields stay a flat list; general-devices' 10 fields are
-    // clustered into fieldGroups (see RECORD_TYPES) so the dialog doesn't read as one
-    // undifferentiated wall of inputs — same pattern as NETWORK_OVERVIEW_LAYOUT's groups.
-    const dialogFields = rt.fields.filter((f) => !f.hidden);
-    const fieldsHtml = rt.fieldGroups
-      ? rt.fieldGroups
-          .map(
-            (g) => `
-          <fieldset class="field-group">
-            <legend>${escapeHtml(g.label)}</legend>
-            ${dialogFields
-              .filter((f) => f.group === g.key)
-              .map(renderField)
-              .join("")}
-          </fieldset>
-        `
-          )
-          .join("")
-      : dialogFields.map(renderField).join("");
-    openDialog(`
-      <h2>${isEdit ? "Eintrag bearbeiten" : "Neuer Eintrag"}</h2>
-      <form id="rt-form">
-        ${fieldsHtml}
-        ${rt.taggable ? tagInputHtml((item && item.tags) || []) : ""}
-        ${
-          // Geräte-Beziehungen only make sense for a device that already exists (both ends need an
-          // id), so a brand-new entry gets the section on its next open rather than a disabled one now.
-          rt.key === "general-devices" && isEdit
-            ? `<fieldset class="field-group">
-                 <legend>Verknüpfte Geräte</legend>
-                 <div id="rt-relations">${loadingTextHtml("Lädt Verknüpfungen...")}</div>
-               </fieldset>`
-            : ""
-        }
-        ${
-          // Verknüpfungen (2026-09-21) auf der Lizenz-Ansicht: eine Lizenz hat keine eigene
-          // Detailseite, ihre Ansicht IST dieser Dialog — deshalb sitzt der Baustein hier, genau
-          // wie die Geräte-Beziehungen darüber. Auch hier erst beim Bearbeiten: eine Kante braucht
-          // an beiden Enden eine ID.
-          // Benutzer seit Runde 3 (Spec §6.4) aus demselben Grund: ein Benutzer hat keine eigene
-          // Seite, und „wer hat welches Gerät, welchen Zugang, welche Lizenz" ist genau die Frage,
-          // die beim Offboarding gestellt wird — dieselben Kanten speisen auch die Checkliste.
-          (rt.key === "licenses" || rt.key === "users") && isEdit
-            ? `<fieldset class="field-group">
-                 <legend>Verknüpfungen</legend>
-                 <div id="rt-xrelations"></div>
-               </fieldset>`
-            : ""
-        }
-        ${
-          // Anhänge (Runde 3, Spec §4.2) an JEDEM Datensatztyp — Rechnung zur Lizenz, Foto vom
-          // Typenschild, Kündigungsschreiben zum Zugang. Erst beim Bearbeiten: eine Datei braucht
-          // eine Zeile, an der sie hängen kann. Das Auswahlfeld darin trägt bewusst kein `name`,
-          // damit das Absenden des Formulars es nicht mit in den Rumpf nimmt.
-          isEdit
-            ? `<fieldset class="field-group">
-                 <legend>Anhänge</legend>
-                 <div id="rt-attachments"></div>
-               </fieldset>`
-            : ""
-        }
-        <div class="field-error" id="rt-error"></div>
-        <div class="actions">
-          <button type="button" class="btn btn-ghost" id="rt-cancel">Abbrechen</button>
-          <button type="submit" class="btn btn-primary">${isEdit ? "Speichern" : "Anlegen"}</button>
-        </div>
-      </form>
-    `);
-    wirePasswordInputs(dialogContent);
-    wireSecretHistory(dialogContent);
-    const tagField = rt.taggable ? wireTagInput(dialogContent) : null;
-    if (rt.key === "general-devices" && isEdit) renderDeviceRelations(document.getElementById("rt-relations"), item, customerId);
-    if ((rt.key === "licenses" || rt.key === "users") && isEdit) {
-      mountRelations(document.getElementById("rt-xrelations"), {
-        customerId,
-        type: rt.key === "users" ? "it_user" : "license",
-        id: item.id,
-        canEdit: meState.canWrite,
-      });
-    }
-    if (isEdit) {
-      mountAttachments(document.getElementById("rt-attachments"), {
-        urlPrefix: rt.key,
-        id: item.id,
-        canWrite: meState.canWrite,
-      });
-    }
-    // Users only: picking a device in "Server/Gerät" also fills the plain-text "Gerät" field with
-    // its name, so the two stay in sync instead of reading as two unrelated fields (the free-text
-    // one stays editable/independent — e.g. for a device not documented in general_devices yet —
-    // this just saves retyping the name when a real link is being made).
-    const linkedDeviceSelect = document.getElementById("rt-linked_general_device_id");
-    const geraetInput = document.getElementById("rt-geraet");
-    if (linkedDeviceSelect && geraetInput) {
-      linkedDeviceSelect.addEventListener("change", () => {
-        if (!linkedDeviceSelect.value) return;
-        const d = generalDevicesCache.find((gd) => String(gd.id) === linkedDeviceSelect.value);
-        if (d) geraetInput.value = d.name;
-      });
-    }
-    document.getElementById("rt-cancel").addEventListener("click", closeDialog);
-    document.getElementById("rt-form").addEventListener("submit", async (ev) => {
-      ev.preventDefault();
-      const fd = new FormData(ev.target);
-      const body = {};
-      // Versteckte Felder haben kein Eingabefeld — ihr bisheriger Wert wird unverändert
-      // mitgeschickt, sonst würde ihn jedes Speichern leeren.
-      // Passwortfelder nur, wenn sie angefasst wurden (secretBodyValue) — sonst fehlt das Feld im
-      // Rumpf und der Server lässt das gespeicherte Passwort stehen.
-      rt.fields.forEach((f) => {
-        if (f.sensitive) {
-          const v = secretBodyValue(ev.target, f.name);
-          if (v !== undefined) body[f.name] = v;
-          return;
-        }
-        body[f.name] = f.hidden ? (item && item[f.name]) || "" : fd.get(f.name);
-      });
-      if (tagField) body.tags = tagField.values();
-      try {
-        if (isEdit) {
-          await api(`/api/${rt.key}/${item.id}`, { method: "PATCH", body: JSON.stringify(body) });
-        } else {
-          await api(`/api/customers/${customerId}/${rt.key}`, { method: "POST", body: JSON.stringify(body) });
-        }
-        closeDialog();
-        renderRecordListSection(container, customerId, rt);
-      } catch (err) {
-        document.getElementById("rt-error").textContent = err.message;
-      }
-    });
+    openRecordEditDialog(rt, customerId, item, () => renderRecordListSection(container, customerId, rt));
   }
 
   const addBtn = document.getElementById("rt-add-btn");
@@ -6003,15 +6064,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       if (fillRunning) return;
       fillRunning = true;
       try {
-        const { filled, checked } = await api(`/api/customers/${customerId}/general-devices/fill-types-from-mac`, { method: "POST" });
-        stackDialog.notice(
-          filled > 0
-            ? `${filled} von ${checked} Geräten ohne Typ wurden anhand ihrer MAC-Adresse eingeordnet.`
-            : checked === 0
-            ? "Alle Geräte mit MAC-Adresse haben bereits einen Typ."
-            : `Keiner der ${checked} Hersteller ließ sich einem Gerätetyp zuordnen.`
-        );
-        if (filled > 0) renderRecordListSection(container, customerId, rt);
+        if ((await fillDeviceTypesFromMac(customerId)) > 0) renderRecordListSection(container, customerId, rt);
       } finally {
         fillRunning = false;
       }
@@ -6062,28 +6115,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       if (ids.length === 0) return;
       // Seit Runde 3 ist Löschen nicht mehr endgültig: die Zeile landet samt Tags, Verknüpfungen
       // und Anhängen 30 Tage lang im Papierkorb (Spec §4.2). Die Rückfrage sagt das jetzt auch.
-      if (!await stackDialog.confirm(`${ids.length} Einträge in den Papierkorb legen? Sie lassen sich 30 Tage lang wiederherstellen.`)) return;
       bulkDeleteBtn.disabled = true;
       try {
-        // Jede Zeile für sich (Tiefen-Audit A1, Befund 8): Promise.all brach beim ersten Fehler ab,
-        // ohne zu sagen, welche Einträge schon im Papierkorb lagen und welche nicht. Jetzt laufen
-        // alle, und ein Teilerfolg wird ausdrücklich gemeldet.
-        const results = await Promise.allSettled(ids.map((id) => api(`/api/${rt.key}/${id}`, { method: "DELETE" })));
-        const failed = results
-          .map((r, i) => ({ r, id: ids[i] }))
-          .filter(({ r }) => r.status === "rejected");
-        const done = ids.length - failed.length;
-        if (done > 0) showTrashToast(`${done} ${done === 1 ? "Eintrag" : "Einträge"} in den Papierkorb verschoben — Werkzeuge › Papierkorb`);
-        if (failed.length > 0) {
-          const byId = new Map(items.map((it) => [String(it.id), it]));
-          const parts = failed.slice(0, 3).map(({ r, id }) => {
-            const it = byId.get(String(id));
-            const name = (it && it[rt.nameField]) || `${rt.entityLabel} ${id}`;
-            return `„${name}": ${(r.reason && r.reason.message) || "Fehler"}`;
-          });
-          if (failed.length > 3) parts.push(`und ${failed.length - 3} weitere`);
-          stackDialog.error(`${failed.length} von ${ids.length} Einträgen nicht in den Papierkorb gelegt — ${parts.join("; ")}`);
-        }
+        if (!(await trashRecordsBulk(rt, ids, items))) return;
         renderRecordListSection(container, customerId, rt);
       } finally {
         bulkDeleteBtn.disabled = false;
@@ -7500,7 +7534,10 @@ if (window.stackRowMenu) {
     const id = row.dataset.deviceId;
     return [
       { label: "Werkzeuge (Fernzugriff, Skripte)", href: `#/kunden/${cid}/geraete/${id}?tab=werkzeuge` },
-      { label: "Bearbeiten", href: `#/kunden/${cid}/geraete?ansicht=pflege&open=${id}` },
+      meState.canWrite && { label: "Bearbeiten", run: () => openDeviceEditDialog(cid, id) },
+      meState.canWrite && { label: "Standort zuweisen", run: () => openBulkLocationDialog(cid, [Number(id)], () => route()) },
+      { label: "Etikett drucken", run: () => openLabelsForDevices(cid, [Number(id)]) },
+      can("doku.delete") && { label: "In den Papierkorb", danger: true, run: async () => { if (await trashRecordsBulk(GENERAL_DEVICES_RT(), [Number(id)], deviceViewState.items)) route(); } },
     ];
   });
 }
@@ -7552,7 +7589,8 @@ function relativeTimeDe(ms) {
 // 3). Agenten kommen best-effort dazu: ohne rmm.view liefert /agents 403 → keine Agent-Spalte,
 // keine Fehlerkarte (Review Focus 1).
 function toMergeDevice(d) {
-  return { id: d.id, name: d.name, type: d.geraetetyp || "", location: d.location_name || "" };
+  const tags = deviceViewState.tagsById ? deviceViewState.tagsById.get(d.id) || [] : [];
+  return { id: d.id, name: d.name, type: d.geraetetyp || "", location: d.location_name || "", tags };
 }
 // Zustand des Agenten aus denselben Feldern, die agentContact schon nutzt — hier
 // nur auf die fünf groben Zustände von mergeDeviceRows verdichtet, keine neue Logik.
@@ -7633,50 +7671,62 @@ function updateDeviceSegmentedCounts(rows) {
 // Schrankgeräte ohne Doku-Datensatz (F1), mit Typ-Filter und je Zeile Überwachung/offene Tickets
 // (F3, wie früher „Alle Geräte" des Kunden). Darüber die Hinweisleiste: Verknüpfungsvorschläge
 // Schrank ↔ Gerät (F2), wartende Agenten (Freigeben), Neuanmeldungen, eingegangenes Inventar (I1).
-// Die Pflege-Werkzeuge der Doku-Geräte (Anlegen, Bearbeiten, Importieren, Dubletten, Typen aus MAC,
-// Sammel-Standort/Tags/Papierkorb) leben unter ?ansicht=pflege (D2, vorher der verdeckte IT-Doku-
-// Reiter „Geräte").
+// Pflege der Doku-Geräte (Abschluss-Fixrunde 2, D2): alles in DERSELBEN Liste — „Gerät erfassen",
+// „Importieren" (Netzwerk-Scan, Excel; Werkzeuge Doppel-Einträge und Typen aus MAC), Ankreuzfelder
+// je Zeile mit Sammelaktionsleiste (Etiketten, Standort zuweisen, Tags, Papierkorb); „Bearbeiten"
+// und „Standort zuweisen" auf der Geräteseite. Dialoge und Abläufe sind aus der generischen
+// Datensatzliste herausgelöst (openRecordEditDialog, trashRecordsBulk, fillDeviceTypesFromMac, …).
 const GENERAL_DEVICES_RT = () => RECORD_TYPES.find((r) => r.key === "general-devices");
 
-function deviceViewModeHtml(customerId, mode) {
-  const items = [["", "Übersicht"], ["pflege", "Pflege (Tabelle, Import, Sammelaktionen)"]];
-  return `<div class="segmented" role="group" aria-label="Darstellung">${items.map(([k, label]) =>
-    `<a class="seg-btn${k === mode ? " is-active" : ""}" href="#/kunden/${customerId}/geraete${k ? `?ansicht=${k}` : ""}"${k === mode ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</div>`;
+// Import-/Werkzeug-Abläufe zeichnen sich in einen Behälter; nach dem Ablauf (renderRecordListSection
+// auf diesem Behälter) geht es zurück zur Geräteliste.
+function startDeviceFlow(customerId, run) {
+  const split = document.getElementById("dev-split");
+  const host = document.getElementById("dev-flow");
+  if (!split || !host) return;
+  split.hidden = true;
+  host.hidden = false;
+  host.__afterRecordFlow = () => route();
+  run(host, customerId, GENERAL_DEVICES_RT());
+}
+
+async function openDeviceEditDialog(customerId, deviceId) {
+  const rt = GENERAL_DEVICES_RT();
+  const [list] = await Promise.all([api(`/api/customers/${customerId}/${rt.key}`), loadRecordDialogCaches(rt, customerId)]);
+  const item = deviceId == null ? null : (list.items || []).find((d) => String(d.id) === String(deviceId));
+  if (deviceId != null && !item) { stackDialog.error("Gerät nicht gefunden."); return; }
+  openRecordEditDialog(rt, customerId, item, () => route());
 }
 
 async function renderDevicesView(customerId, deviceId, query) {
   view.innerHTML = loadingHtml("Lädt Geräte...");
   const q0 = query || new URLSearchParams();
-  // D2: Pflege-Ansicht = die generische Datensatzliste der Doku-Geräte (renderRecordListSection),
-  // eingebettet in den Reiter Geräte. ?open=<id> öffnet den Bearbeiten-Dialog, ?neu=1 den Anlegen-Dialog.
-  if (q0.get("ansicht") === "pflege" && deviceId == null) {
-    const { customer } = await api(`/api/customers/${customerId}`);
-    setHeaderPath([customer.name, `#/kunden/${customerId}`], "Geräte");
-    setShellCustomer(customer);
-    view.innerHTML = `
-      <div class="toolbar">${deviceViewModeHtml(customerId, "pflege")}</div>
-      <div id="dev-pflege"></div>`;
-    await renderRecordListSection(document.getElementById("dev-pflege"), customerId, GENERAL_DEVICES_RT(), q0.get("open"));
-    if (q0.get("neu") === "1") document.getElementById("rt-add-btn")?.click();
-    return;
-  }
   const segment = DEVICE_SEGMENTS.some(([k]) => k === q0.get("filter")) ? q0.get("filter") : "";
   const agentsWanted = can("rmm.view");
   // Seitenweise (Kap. 161): die erste Seite sofort, der Rest auf Knopfdruck. Agenten, Schrankgeräte
   // und Hinweise kommen in einem Rutsch dazu und dürfen scheitern — dann fehlt nur dieser Teil.
-  const [{ items, total }, agentsRes, { customer }, fileList, reenrollRes, uploadsRes] = await Promise.all([
-    api(`/api/customers/${customerId}/devices-overview?limit=${DEVICE_PAGE_SIZE}`),
+  // ?q= (Abschluss-Fixrunde 2): Suche aus der Adresse, auch von alten Links weitergereicht.
+  const qFromHash = (q0.get("q") || "").trim();
+  const [{ items, total }, agentsRes, { customer }, fileList, reenrollRes, uploadsRes, tagRes] = await Promise.all([
+    api(`/api/customers/${customerId}/devices-overview?limit=${DEVICE_PAGE_SIZE}${qFromHash ? `&q=${encodeURIComponent(qFromHash)}` : ""}`),
     agentsWanted ? api(`/api/customers/${customerId}/agents`).catch(() => null) : Promise.resolve(null),
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/device-file-list`).catch(() => null),
     agentsWanted ? api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
     agentsWanted ? api(`/api/customers/${customerId}/inventory-uploads`).catch(() => null) : Promise.resolve(null),
+    // Tags je Gerät für den Tag-Filter (wie die Chips der früheren Geräte-Tabelle).
+    api(`/api/customers/${customerId}/general-devices`).catch(() => null),
   ]);
+  const tagsById = new Map(((tagRes && tagRes.items) || []).map((d) => [d.id, (d.tags || []).map((t) => (typeof t === "string" ? t : t.name))]));
   const sameCustomer = deviceViewState.customerId === customerId;
   const fileItems = fileList ? fileList.items || [] : [];
   deviceViewState = {
-    customerId, items, total, filter: sameCustomer ? deviceViewState.filter || "" : "",
+    customerId, items, total, filter: qFromHash || (sameCustomer ? deviceViewState.filter || "" : ""),
+    serverFiltered: !!qFromHash,
     type: sameCustomer ? deviceViewState.type || "" : "",
+    tag: sameCustomer ? deviceViewState.tag || "" : "",
+    tagsById,
+    selected: new Set(),
     agents: agentsRes ? agentsRes.items : [], agentsAvailable: !!agentsRes, segment: agentsRes ? segment : "", customer,
     racks: fileItems.filter((i) => i.source === "rack").map((i) => ({ id: Number(String(i.key).slice(1)), name: i.name, kind: i.kind, location: i.location })),
     fileItems,
@@ -7688,24 +7738,44 @@ async function renderDevicesView(customerId, deviceId, query) {
   const M = window.dokuDeviceListMerge;
   const mergedAll = M.mergeDeviceRows(items.map(toMergeDevice), deviceViewState.agents.map(toMergeAgent), deviceViewState.racks);
   const types = M.typesOf(mergedAll);
+  const allTags = [...new Set([...tagsById.values()].flat())].sort((a, b) => a.localeCompare(b, "de"));
+  const mayWrite = meState.canWrite;
 
   view.innerHTML = `
     <div class="toolbar">
-      ${deviceViewModeHtml(customerId, "")}
       ${deviceSegmentedHtml(customerId, deviceId, segment, mergedAll)}
       ${types.length > 1 ? `<label class="sr-only" for="dev-type">Typ</label><select id="dev-type" aria-label="Typ"><option value="">Alle Typen</option>${types.map((t) => `<option value="${escapeHtml(t)}"${t.toLowerCase() === deviceViewState.type.toLowerCase() ? " selected" : ""}>${escapeHtml(t)}</option>`).join("")}</select>` : ""}
+      ${allTags.length ? `<label class="sr-only" for="dev-tag">Tag</label><select id="dev-tag" aria-label="Tag"><option value="">Alle Tags</option>${allTags.map((t) => `<option value="${escapeHtml(t)}"${t.toLowerCase() === deviceViewState.tag.toLowerCase() ? " selected" : ""}>${escapeHtml(t)}</option>`).join("")}</select>` : ""}
       <span class="spacer"></span>
       <div class="cluster">
         <a class="btn btn-ghost" href="#/kunden/${customerId}/geraete/bericht">Compliance-Bericht</a>
-        ${meState.canWrite ? `<a class="btn btn-ghost" href="#/kunden/${customerId}/geraete?ansicht=pflege&amp;neu=1">Gerät erfassen</a>` : ""}
+        ${mayWrite ? toolsMenuHtml([
+          { label: "Netzwerk-Scan / Re-Scan", id: "dev-scan-import-btn" },
+          { label: "Excel-Import", id: "dev-excel-import-btn" },
+          { group: "Werkzeuge" },
+          { label: "Doppel-Einträge finden", id: "dev-duplicates-btn" },
+          { label: "Gerätetypen aus MAC nachtragen", id: "dev-fill-types-btn" },
+        ], { id: "dev-import", label: "Importieren" }) : ""}
+        ${mayWrite ? `<button type="button" class="btn btn-secondary" id="dev-add-btn">Gerät erfassen</button>` : ""}
         ${can("rmm.view") ? `<a class="btn btn-primary" href="#/kunden/${customerId}/rmm?abschnitt=installation">Agent installieren</a>` : ""}
       </div>
     </div>
+    <div class="toolbar" id="dev-bulk" role="region" aria-label="Sammelaktionen" hidden>
+      <strong id="dev-bulk-count" role="status"></strong>
+      <button type="button" class="btn btn-secondary btn-sm" data-dev-bulk="labels">Etiketten drucken</button>
+      ${mayWrite ? `<button type="button" class="btn btn-secondary btn-sm" data-dev-bulk="location">Standort zuweisen …</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-dev-bulk="tags">Tags vergeben …</button>
+      <button type="button" class="btn btn-danger btn-sm" data-dev-bulk="trash">In den Papierkorb …</button>` : ""}
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-ghost btn-sm" data-dev-bulk="clear">Auswahl aufheben</button>
+    </div>
+    <div id="dev-flow" hidden></div>
     <div id="dev-hints" class="stack mb-3">${deviceHintsHtml(customerId, reenrollRes.items || [], uploadsRes ? uploadsRes.items : [])}</div>
 
     <div class="dev-split ${deviceId ? "has-selection" : ""}" id="dev-split">
       <aside class="dev-rail">
         <div class="dev-rail-head">
+          ${mayWrite ? `<label class="check"><input type="checkbox" id="dev-select-all"> <span class="sr-only">Alle sichtbaren Geräte auswählen</span></label>` : ""}
           <input type="search" id="dev-search" class="dev-search" placeholder="Gerät suchen" aria-label="Gerät suchen"
                  value="${escapeHtml(deviceViewState.filter)}">
           <span class="dev-rail-count" id="dev-count"></span>
@@ -7720,6 +7790,8 @@ async function renderDevicesView(customerId, deviceId, query) {
   const reload = () => route();
   wireDeviceHints(customerId, reload);
   document.getElementById("dev-type")?.addEventListener("change", (e) => { deviceViewState.type = e.target.value; renderDeviceRail(deviceId); });
+  document.getElementById("dev-tag")?.addEventListener("change", (e) => { deviceViewState.tag = e.target.value; renderDeviceRail(deviceId); });
+  wireDevicePflege(customerId);
 
   renderDeviceRail(deviceId);
   updateDeviceMoreButton();
@@ -7774,6 +7846,76 @@ async function renderDevicesView(customerId, deviceId, query) {
   } else {
     await renderDeviceDetail(deviceId);
   }
+}
+
+// Knöpfe „Gerät erfassen", „Importieren", Ankreuzfelder und Sammelaktionen (Abschluss-Fixrunde 2).
+function wireDevicePflege(customerId) {
+  const rt = GENERAL_DEVICES_RT();
+  wireToolsMenu("dev-import");
+  document.getElementById("dev-add-btn")?.addEventListener("click", () => openDeviceEditDialog(customerId, null));
+  document.getElementById("dev-scan-import-btn")?.addEventListener("click", () => startDeviceFlow(customerId, renderScanImportStep1));
+  document.getElementById("dev-excel-import-btn")?.addEventListener("click", () => startDeviceFlow(customerId, renderExcelImportStep1));
+  document.getElementById("dev-duplicates-btn")?.addEventListener("click", () => startDeviceFlow(customerId, renderDuplicatesScreen));
+  let fillRunning = false;
+  document.getElementById("dev-fill-types-btn")?.addEventListener("click", async () => {
+    if (fillRunning) return;
+    fillRunning = true;
+    try { if ((await fillDeviceTypesFromMac(customerId)) > 0) route(); } finally { fillRunning = false; }
+  });
+  // Kombinierter Import aus „Daten importieren" (Kundenkopf, openImportStartDialog): läuft hier.
+  if (pendingCombinedImport) {
+    const { locationId } = pendingCombinedImport;
+    pendingCombinedImport = null;
+    startDeviceFlow(customerId, (host, cid, r) => renderCombinedImportStep1(host, cid, r, locationId));
+  }
+  const list = document.getElementById("dev-list");
+  list?.addEventListener("change", (e) => {
+    const cb = e.target.closest(".dev-select");
+    if (!cb) return;
+    const id = Number(cb.dataset.id);
+    if (cb.checked) deviceViewState.selected.add(id); else deviceViewState.selected.delete(id);
+    updateDeviceBulkBar();
+  });
+  document.getElementById("dev-select-all")?.addEventListener("change", (e) => {
+    // „Alle" = alle gerade sichtbaren Zeilen (nach Suche/Filter), nie verborgene.
+    document.querySelectorAll("#dev-list .dev-select").forEach((cb) => {
+      cb.checked = e.target.checked;
+      const id = Number(cb.dataset.id);
+      if (cb.checked) deviceViewState.selected.add(id); else deviceViewState.selected.delete(id);
+    });
+    updateDeviceBulkBar();
+  });
+  const bar = document.getElementById("dev-bulk");
+  bar?.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-dev-bulk]");
+    if (!b) return;
+    const ids = [...deviceViewState.selected];
+    const action = b.dataset.devBulk;
+    if (action === "clear") {
+      deviceViewState.selected.clear();
+      document.querySelectorAll("#dev-list .dev-select").forEach((cb) => (cb.checked = false));
+      updateDeviceBulkBar();
+      return;
+    }
+    if (!ids.length) return;
+    if (action === "labels") openLabelsForDevices(customerId, ids);
+    else if (action === "location") openBulkLocationDialog(customerId, ids, () => route());
+    else if (action === "tags") openBulkTagDialog(customerId, rt, ids, () => route());
+    else if (action === "trash") {
+      b.disabled = true;
+      try { if (await trashRecordsBulk(rt, ids, deviceViewState.items)) route(); } finally { b.disabled = false; }
+    }
+  });
+  updateDeviceBulkBar();
+}
+
+function updateDeviceBulkBar() {
+  const bar = document.getElementById("dev-bulk");
+  if (!bar) return;
+  const n = deviceViewState.selected ? deviceViewState.selected.size : 0;
+  bar.hidden = n === 0;
+  const c = document.getElementById("dev-bulk-count");
+  if (c) c.textContent = `${n} ${n === 1 ? "Gerät" : "Geräte"} ausgewählt`;
 }
 
 // --- Hinweisleiste über Kunde › Geräte ---------------------------------------------------------
@@ -7908,7 +8050,7 @@ function renderDeviceRail(selectedId) {
     a.general_device_id ? deviceIds.has(a.general_device_id) : !q || (a.hostname || "").toLowerCase().includes(q)
   );
   const racks = (deviceViewState.racks || []).filter((r) => !q || String(r.name || "").toLowerCase().includes(q) || String(r.kind || "").toLowerCase().includes(q));
-  const allRows = M.filterByType(M.mergeDeviceRows(devices.map(toMergeDevice), agents.map(toMergeAgent), racks), deviceViewState.type);
+  const allRows = M.filterByTag(M.filterByType(M.mergeDeviceRows(devices.map(toMergeDevice), agents.map(toMergeAgent), racks), deviceViewState.type), deviceViewState.tag);
   // I5: aus denselben (such-gefilterten) Zeilen wie die Liste selbst, bei jedem Neuzeichnen.
   updateDeviceSegmentedCounts(allRows);
   const rows = M.filterRows(allRows, deviceViewState.segment);
@@ -7944,7 +8086,11 @@ function renderDeviceRail(selectedId) {
             : { dot: "is-never", label: "kein Doku-Gerät" };
           const ag = DEVICE_ROW_AGENT_STATE[r.agentState];
           const suffix = r.deviceId != null ? "" : r.rackDeviceId != null ? " — nur Schrank" : " — nur Agent";
-          return `<li><a class="dev-item" data-device-id="${r.deviceId != null ? r.deviceId : ""}" ${r.deviceId != null ? 'data-row-menu="doku-rmm-device"' : ""}
+          // Ankreuzfeld nur für Doku-Geräte (Sammelaktionen wirken auf general_devices), nur mit Schreibrecht.
+          const pick = meState.canWrite && r.deviceId != null
+            ? `<label class="check"><input type="checkbox" class="dev-select" data-id="${r.deviceId}"${deviceViewState.selected && deviceViewState.selected.has(r.deviceId) ? " checked" : ""}> <span class="sr-only">${escapeHtml(r.name)} auswählen</span></label>`
+            : "";
+          return `<li class="dev-row">${pick}<a class="dev-item" data-device-id="${r.deviceId != null ? r.deviceId : ""}" ${r.deviceId != null ? 'data-row-menu="doku-rmm-device"' : ""}
                        href="${href}" aria-current="${selected}" title="${escapeHtml(st.label)}">
             <span class="dot ${st.dot}" aria-hidden="true"></span>
             <span class="dev-item-name">${escapeHtml(r.name)}${suffix ? ` <span class="muted">${suffix}</span>` : ""}</span>
@@ -8132,9 +8278,10 @@ async function renderDeviceDetail(deviceId, keepTab) {
       </div>
       <div class="cluster">
         ${can("rmm.power.wake") && (device.mac_adresse || data.agent) ? `<button type="button" class="btn btn-ghost btn-sm" id="dev-wake-btn">Aufwecken</button>` : ""}
+        ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" id="dev-edit-btn">Bearbeiten</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="dev-location-btn">Standort zuweisen</button>` : ""}
         ${ticketHref ? `<a class="btn btn-secondary btn-sm" href="${ticketHref}">Ticket anlegen</a>` : ""}
         ${moreMenuHtml([
-          meState.canWrite ? { label: "Bearbeiten (Stammdaten, Standort)", href: `#/kunden/${customerId}/geraete?ansicht=pflege&open=${device.id}` } : null,
           { label: "Etikett drucken", href: centralId ? moduleUrlDF("labels", "", { doku: centralId, devices: deviceKey }) : null },
           ip ? { label: `In ${window.stack.appName("lookup")} prüfen`, href: moduleUrlDF("lookup", "", {}) } : null,
           ip ? { label: `In ${window.stack.appName("status")} überwachen`, action: "monitor" } : null,
@@ -8169,6 +8316,9 @@ async function renderDeviceDetail(deviceId, keepTab) {
 
   // Nur im jeweiligen Reiter vorhanden; ohne Behälter steigen beide von selbst aus.
   mountDeviceTools(document.getElementById("rmm-tools"), data);
+  // D2 (Abschluss-Fixrunde 2): Bearbeiten und Standort zuweisen am Gerät.
+  document.getElementById("dev-edit-btn")?.addEventListener("click", () => openDeviceEditDialog(customerId, device.id));
+  document.getElementById("dev-location-btn")?.addEventListener("click", () => openBulkLocationDialog(customerId, [device.id], () => route()));
   // I1/D3: Agent-Aktionen am Gerät (seine Agenten aus der schon geladenen Agentenliste des Kunden).
   mountDeviceAgentBlock(document.getElementById("dev-agent-block"), customerId,
     (deviceViewState.agents || []).filter((a) => a.general_device_id === device.id && a.status !== "revoked"));

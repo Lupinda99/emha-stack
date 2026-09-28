@@ -943,6 +943,11 @@ button.summary-row:hover { background: var(--accent-wash); }
 }
 .dev-item:hover { background: var(--accent-wash); }
 .dev-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Kunde › Geräte (Abschluss-Fixrunde 2): Ankreuzfeld vor der Zeile — nur die Zeilenaufteilung,
+   das Kästchen selbst gestaltet tokens.css (label.check). */
+.dev-row { display: flex; align-items: center; }
+.dev-row > .check { padding-left: var(--space-3); }
+.dev-row > .dev-item { flex: 1; min-width: 0; width: auto; }
 .dev-item[aria-current="true"] {
   border-left-color: var(--accent);
   background: var(--accent-wash-strong);

@@ -155,3 +155,19 @@ test("Abschluss: Schleifenschutz für die neuen Regeln", () => {
     assert.equal(legacyRedirect(to), null, `${s} → ${to}`);
   }
 });
+
+// --- Abschluss-Fixrunde 2 -------------------------------------------------------------------------
+test("Fixrunde 2: Suchbegriff alter Links landet in Kunde › Geräte (?q=)", () => {
+  assert.equal(legacyRedirect("/geraete-alle?kunde=3&q=srv"), "/kunden/3/geraete?q=srv");
+  assert.equal(legacyRedirect("/geraete-alle?kunde=3&q=srv&agent=offline"), "/kunden/3/geraete?filter=probleme&q=srv");
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand=&q=pc"), "/kunden/7/geraete?q=pc");
+  assert.equal(legacyRedirect("/rmm?ansicht=geraete&kunde=7&q=nas"), "/kunden/7/geraete?q=nas");
+  assert.equal(legacyRedirect("/kunden/7/agenten?q=pc"), "/kunden/7/geraete?q=pc&filter=agent");
+  assert.equal(legacyRedirect("/kunden/7/geraete?q=srv"), null);
+});
+test("Fixrunde 2: Umschaltung „Pflege“ entfällt", () => {
+  assert.equal(legacyRedirect("/kunden/7/geraete?ansicht=pflege"), "/kunden/7/geraete");
+  assert.equal(legacyRedirect("/kunden/7/geraete?ansicht=pflege&open=12"), "/kunden/7/geraete/12");
+  assert.equal(legacyRedirect("/kunden/7/geraete?ansicht=pflege&neu=1&filter=agent"), "/kunden/7/geraete?filter=agent");
+  for (const h of ["/kunden/7/geraete?ansicht=pflege", "/kunden/7/geraete?ansicht=pflege&open=12"]) assert.equal(legacyRedirect(legacyRedirect(h)), null, h);
+});

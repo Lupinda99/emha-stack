@@ -22,6 +22,16 @@
   };
   // Segment der Kunden-Geräteliste aus alten Filtern (Lagebild/„Alle Geräte"): alles, was einen
   // Befund meint, → Probleme; „mit Agent" → agent; „ohne Agent" → ohne.
+  // Ziel Kunde › Geräte mit Segment und Suchbegriff (Abschluss-Fixrunde 2: die Kunden-Geräteliste
+  // liest ?q=, alte Links mit Suchbegriff geben ihn weiter).
+  function kundeGeraeteZiel(kunde, p) {
+    const out = new URLSearchParams();
+    const f = kundeGeraeteFilter(p);
+    if (f) out.set("filter", f);
+    if (p.get("q")) out.set("q", p.get("q"));
+    const qs = out.toString();
+    return `/kunden/${kunde}/geraete${qs ? `?${qs}` : ""}`;
+  }
   function kundeGeraeteFilter(p) {
     const z = p.get("zustand");
     if (["problems", "offline", "critical", "warning"].includes(z)) return "probleme";
@@ -45,6 +55,14 @@
     // liegen Agent-Aktionen auf der Geräteseite, Freigabe/Neuanmeldungen/Inventar als Hinweisleiste
     // über Kunde › Geräte — Ziel ist deshalb Geräte › Mit Agent (wie in Welle 1).
     [/^kunden\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q, { filter: "agent" })],
+    // Abschluss-Fixrunde 2: die Umschaltung „Pflege" (?ansicht=pflege) gibt es nicht mehr — eine Liste.
+    [/^kunden\/(\d+)\/geraete$/, (m, q) => {
+      const p = new URLSearchParams(q || "");
+      if (p.get("ansicht") !== "pflege") return null;
+      const open = p.get("open");
+      p.delete("ansicht"); p.delete("open"); p.delete("neu");
+      return withQuery(/^\d+$/.test(open || "") ? `/kunden/${m[1]}/geraete/${open}` : `/kunden/${m[1]}/geraete`, p.toString());
+    }],
     [/^kunden\/(\d+)\/geraete-alle$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q)],
     [/^kunden\/(\d+)\/alerts$/, (m, q) => withQuery(`/kunden/${m[1]}/alarme`, q)],
     // Compliance-Bericht: seit Fix-Runde 1 unter Geräte (Reiter bleibt aktiv) — eine Adresse.
@@ -77,7 +95,7 @@
     [/^rmm$/, (m, q) => {
       const p = new URLSearchParams(q || "");
       const kunde = p.get("kunde");
-      if (kunde) return `/kunden/${kunde}/geraete${kundeGeraeteFilter(p) ? `?filter=${kundeGeraeteFilter(p)}` : ""}`;
+      if (kunde) return kundeGeraeteZiel(kunde, p);
       if (!p.has("liste")) return null;
       p.delete("liste");
       return withQuery("/rmm", p.toString());
@@ -89,7 +107,7 @@
       const kunde = p.get("kunde");
       if (kunde) {
         if (!p.has("zustand")) p.set("zustand", "problems");
-        return `/kunden/${kunde}/geraete${kundeGeraeteFilter(p) ? `?filter=${kundeGeraeteFilter(p)}` : ""}`;
+        return kundeGeraeteZiel(kunde, p);
       }
       if (!p.has("zustand")) p.set("zustand", "problems");
       if (p.get("zustand") === "") p.delete("zustand");
@@ -101,7 +119,7 @@
     [/^geraete-alle$/, (m, q) => {
       const p = new URLSearchParams(q || "");
       const kunde = p.get("kunde");
-      if (kunde) return `/kunden/${kunde}/geraete${kundeGeraeteFilter(p) ? `?filter=${kundeGeraeteFilter(p)}` : ""}`;
+      if (kunde) return kundeGeraeteZiel(kunde, p);
       return withQuery("/rmm", null, { ansicht: "geraete", ...Object.fromEntries(p) });
     }],
     // D7: RMM › Alarme hat keine Kundenauswahl mehr — Alarme/Vorfälle eines Kunden = Kunde › Alarme.
