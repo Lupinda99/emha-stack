@@ -89,9 +89,10 @@ Excel, **Drucken / PDF** den Bericht mit unserem Logo und dem des Kunden.
 
 **Link-Gesundheit**: Einmal am Tag wird das Ziel jedes aktiven Links angefragt. Am Link steht
 danach „✓ erreichbar“, „~ eingeschränkt“ (das Ziel lässt die Prüfung nicht zu, etwa wegen
-Bot-Schutz) oder „! kaputt“ mit Grund (Seite nicht gefunden, Serverfehler, Zertifikat,
-nicht erreichbar). Ist ein Ziel zweimal hintereinander kaputt, erscheint ein Hinweis unter „Heute“.
-„Jetzt prüfen“ am Link wartet nicht auf den Tageslauf.
+Bot-Schutz), „! kaputt“ mit Grund (Seite nicht gefunden, Serverfehler, Zertifikat,
+nicht erreichbar) oder „– nicht prüfbar“ (Test-/Beispieldomain wie `beispiel.example` — wird
+absichtlich nie angefragt und zählt nicht als Befund). Ist ein Ziel zweimal hintereinander kaputt,
+erscheint ein Hinweis unter „Heute“. „Jetzt prüfen“ am Link wartet nicht auf den Tageslauf.
 
 > [!hinweis] Der Reiter „Mailings“ legt nur Entwürfe an. Verschicken kann Kampagnen keine Mails.
 
@@ -99,7 +100,8 @@ nicht erreichbar). Ist ein Ziel zweimal hintereinander kaputt, erscheint ein Hin
 
 [Websites](app:sites) verwaltet die Websites, die wir für Kunden bauen und hosten: Adresse unter
 unserer Domain oder auf der eigenen Domain des Kunden, optionaler Passwortschutz (etwa für eine
-Vorschau), Veröffentlichen per ZIP mit Rückkehr zur vorigen Fassung, Kontaktformular.
+Vorschau), Veröffentlichen per ZIP mit Rückkehr zur vorigen Fassung, Kontaktformular. Eigene
+Domain, Passwortschutz, Kontaktformular und Veröffentlichen stehen je Website unter „Verwalten“.
 
 - **Löschen legt in den Papierkorb**: die Website ist sofort offline, lässt sich aber 30 Tage lang
   wiederherstellen (solange Adresse und Domain nicht neu vergeben sind). Danach ist sie endgültig weg.
