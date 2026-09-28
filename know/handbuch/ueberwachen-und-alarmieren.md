@@ -365,8 +365,9 @@ aufgesetzt wird).
 ## Windows Update: Notbremse und Gesundheits-Tor
 
 - **Notbremse** (RMM → Konfiguration → Windows Update, oben): hält jede Update-Installation sofort an —
-  automatisch wie von Hand — für alle Kunden oder einen. Wartende Installationen werden
-  abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
+  automatisch wie von Hand — für alle Kunden. Für einen einzelnen Kunden, Standort oder ein Gerät
+  ziehst du sie beim Kunden unter RMM-Einstellungen → Notaus. Wo immer sie gezogen wird: Wartende
+  Installationen werden abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
   frei; installiert wird dann im nächsten Wartungsfenster.
 - **Gesundheits-Tor** (je Kunde): scheitern bei einem Kunden nach einem Update mindestens zwei
   Geräte (und mindestens 10 % der Geräte, die es installiert haben), bekommen einen neuen

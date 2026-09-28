@@ -87,11 +87,12 @@ eigenen Eintrag („nur Schrank“). Filter Alle, Mit Agent, Ohne Agent, Problem
 (auch über die Adresse, `?q=`); je Zeile
 Überwachung und offene Tickets. Darüber stehen Hinweise: Schrankgeräte, die zu einem Gerät passen
 könnten, Agenten, die auf **Freigabe** warten, Neuanmeldungen und eingegangenes Inventar zum Prüfen.
-Die Aktionen eines Agenten (Inventar/Messwerte jetzt, Dienst neu starten, Neustart, Quarantäne,
-Sperren, Deinstallieren, Befehle) stehen am Gerät im Block **Agent**. Oben über der Liste: **Gerät
+Die Aktionen eines Agenten (Inventar/Messwerte jetzt, Dienst neu starten, Quarantäne,
+Sperren, Deinstallieren, Befehle) stehen am Gerät im Block **Agent**; einen Neustart (sofort oder mit
+Rückfrage an den Benutzer) startest du im Werkzeug **Benutzer › Neustart**, Aufwecken über den Knopf oben. Oben über der Liste: **Gerät
 erfassen** und **Importieren** (Netzwerk-Scan, Excel-Import; Werkzeuge Doppel-Einträge finden,
 Gerätetypen aus MAC nachtragen). Geräte ankreuzen öffnet die Sammelaktionen: Etiketten drucken,
-Standort zuweisen, Tags vergeben, in den Papierkorb. Am Gerät selbst: **Bearbeiten** und **Standort
+Standort zuweisen (Entfernen der Zuordnung nur ausdrücklich), Tags vergeben, in den Papierkorb. Am Gerät selbst: **Bearbeiten** und **Standort
 zuweisen**. Den kombinierten Geräte-Import (Windows/Scan/RMM) startest du im Kundenkopf
 unter **Mehr → Daten importieren**.
 

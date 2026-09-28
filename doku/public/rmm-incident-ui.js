@@ -124,11 +124,10 @@ async function renderRmmIncidents(query, opts = {}) {
   view.innerHTML = loadingHtml("Lädt Vorfälle …");
   if (!opts.embedded) setHeaderPath(["RMM", "#/rmm"], "Vorfälle");
   const status = query && ["open", "closed"].includes(query.get("status")) ? query.get("status") : "";
-  const customer = opts.fixedCustomer || (query && query.get("kunde")) || "";
-  const [data, customers] = await Promise.all([
-    api(`/api/rmm/incidents?${new URLSearchParams({ ...(status ? { status } : {}), ...(customer ? { customer_id: customer } : {}) })}`),
-    opts.embedded ? Promise.resolve([]) : api("/api/customers").then((r) => r.customers).catch(() => []),
-  ]);
+  // Inventar 2 H1: keine Kundenauswahl mehr in RMM › Alarme › Vorfälle — die Vorfälle eines Kunden
+  // stehen in Kunde › Alarme › Vorfälle (fester Kunde), der Kundenname in der Zeile führt dorthin.
+  const customer = opts.fixedCustomer || "";
+  const data = await api(`/api/rmm/incidents?${new URLSearchParams({ ...(status ? { status } : {}), ...(customer ? { customer_id: customer } : {}) })}`);
   view.innerHTML = `
     ${opts.embedded ? "" : `<div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Vorfälle</h1>
@@ -137,7 +136,6 @@ async function renderRmmIncidents(query, opts = {}) {
     <div class="toolbar">
       <div class="field"><label for="inc-f-status" class="sr-only">Status</label><select id="inc-f-status">
         <option value=""${!status ? " selected" : ""}>Alle</option><option value="open"${status === "open" ? " selected" : ""}>Offen</option><option value="closed"${status === "closed" ? " selected" : ""}>Abgeschlossen</option></select></div>
-      ${opts.embedded ? "" : `<div class="field"><label for="inc-f-cust" class="sr-only">Kunde</label><select id="inc-f-cust"><option value="">Alle Kunden</option>${customers.map((c) => `<option value="${c.id}"${String(c.id) === customer ? " selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>`}
       <span class="spacer"></span><span class="muted" role="status">${data.items.length} ${data.items.length === 1 ? "Vorfall" : "Vorfälle"}</span>
     </div>
     <section class="card">
@@ -146,7 +144,7 @@ async function renderRmmIncidents(query, opts = {}) {
         <thead><tr><th scope="col">Gerät</th><th scope="col">Kunde</th><th scope="col">Art</th><th scope="col">Stand</th><th scope="col">Isolierung</th><th scope="col">Geöffnet</th><th scope="col">Ticket</th></tr></thead>
         <tbody>${data.items.map((i) => `<tr>
           <td data-label="Gerät"><a class="row-link" href="#/rmm/vorfaelle/${i.id}">${escapeHtml(i.device_name || `Vorfall #${i.id}`)}</a></td>
-          <td data-label="Kunde">${escapeHtml(i.customer_name)}</td>
+          <td data-label="Kunde">${opts.embedded ? escapeHtml(i.customer_name) : `<a href="#/kunden/${i.customer_id}/alarme?ansicht=vorfaelle">${escapeHtml(i.customer_name)}</a>`}</td>
           <td data-label="Art">${escapeHtml(i.kindLabel)}</td>
           <td data-label="Stand">${i.status === "open" ? rmmStatusBadge("danger", "offen") : rmmStatusBadge("ok", `abgeschlossen ${wlDateTime(i.closed_at)}`)}</td>
           <td data-label="Isolierung">${incBadge(INC_ISOLATION_BADGE, i.isolation)}</td>
@@ -163,14 +161,11 @@ async function renderRmmIncidents(query, opts = {}) {
       location.hash = `${opts.baseHash}${p.toString() ? `?${p}` : ""}`;
       return;
     }
-    const c = document.getElementById("inc-f-cust").value;
-    if (c) p.set("kunde", c);
     // Welle 2: die Liste ist das Segment „Vorfälle" von RMM › Alarme (renderRmmAlarmsPage).
     p.set("ansicht", "vorfaelle");
     location.hash = `#/rmm/alarme?${p}`;
   };
   document.getElementById("inc-f-status").addEventListener("change", go);
-  document.getElementById("inc-f-cust")?.addEventListener("change", go);
 }
 
 // --- Vorfall (#/rmm/vorfaelle/<id>) ------------------------------------------------------------

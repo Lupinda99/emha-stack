@@ -205,7 +205,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
         ${ticketHref ? `<a class="btn btn-primary" href="${ticketHref}">Ticket anlegen</a>` : ""}
         ${moreMenuHtml([
           { label: "Im Schrank ansehen", href: `#/schrank/${d.rack_id}` },
-          { label: "Etikett drucken", href: centralId ? moduleUrlDF("labels", "", { doku: centralId, devices: key }) : null },
+          centralId ? { label: "Etikett drucken", action: "labels" } : null,
           { label: "Bearbeiten", href: `#/schrank/${d.rack_id}?geraet=${d.id}` },
           // Netzwerkplan (Paket R, 2026-09-24): hebt diesen Knoten in der Grafik hervor.
           { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${key}` },
@@ -241,6 +241,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
     </div>
   `;
   wireFolds();
+  target.querySelector('[data-action="labels"]')?.addEventListener("click", () => openLabelsForDevices(customerId, [key]));
   loadLinkForm(customerId, d);
   loadKnowledgeCard(customerId, key, [d.name, typeLabel(d.type)].filter(Boolean).join(" "));
 }
@@ -484,6 +485,9 @@ async function loadKnowledgeCard(customerId, key, query) {
 // --- Mehr-Menü: "In status überwachen" ----------------------------------------------------------
 
 function wireMoreMenuActions(customerId, key, { host, deviceName, centralId }) {
+  // Inventar 2 N2: „Etikett drucken" über dieselbe Funktion wie Zeilenmenü und Sammelaktion.
+  view.querySelector('[data-action="labels"]')?.addEventListener("click", () =>
+    openLabelsForDevices(customerId, [/^g\d+$/.test(key) ? Number(key.slice(1)) : key]));
   const btn = view.querySelector('[data-action="monitor"]');
   if (!btn) return;
   btn.addEventListener("click", async () => {
@@ -543,13 +547,16 @@ const ALL_DEVICES_AGENT_HASH = { any: "mit", none: "ohne", online: "online", off
 function allDevicesFiltersFromQuery(query) {
   const q = query || new URLSearchParams();
   const agentByHash = Object.fromEntries(Object.entries(ALL_DEVICES_AGENT_HASH).map(([k, v]) => [v, k]));
+  // Inventar 2 H2: „Nur mit Problemen" und „Agent offline" sind im Zustandsfilter aufgegangen —
+  // alte Adressen (probleme=1, agent=offline) landen dort.
+  const stateParam = q.get("zustand") || (q.get("agent") === "offline" ? "offline" : q.get("probleme") === "1" ? "problems" : "");
   return {
     q: q.get("q") || "", type: q.get("typ") || "", location: q.get("standort") || "", customer: q.get("kunde") || "",
-    agent: agentByHash[q.get("agent")] || "",
-    alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1", problems: q.get("probleme") === "1",
+    agent: q.get("agent") === "offline" ? "" : agentByHash[q.get("agent")] || "",
+    alerts: q.get("alarme") === "1", reboot: q.get("neustart") === "1", problems: false,
     page: Math.min(999999, Math.max(1, Number.parseInt(q.get("seite"), 10) || 1)),
     // D1 (Abschluss-Fixrunde): Zustand aus dem Lagebild (lib/rmm-fleet.js), serverseitig gefiltert.
-    state: ALL_DEVICES_STATES.some(([k]) => k === q.get("zustand")) ? q.get("zustand") : "",
+    state: ALL_DEVICES_STATES.some(([k]) => k === stateParam) ? stateParam : "",
     // Abschluss-Fixrunde 2: Vorgabe „Dringlichkeit" (dringendste zuerst), Alternative Name.
     sort: q.get("sortierung") === "name" ? "name" : "",
   };
@@ -684,13 +691,6 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
         <h1>${crossCustomer ? "Alle Geräte" : "Geräte"}</h1>
         <p>${escapeHtml(intro)}</p>
       </div>
-      ${
-        // Netzwerkplan (Paket R, 2026-09-24): nur je Kunde sinnvoll (die Grafik gruppiert nach
-        // Standort/Schrank EINES Kunden), deshalb nicht in der kundenübergreifenden Liste.
-        !crossCustomer
-          ? `<div class="cluster"><a class="btn btn-secondary" href="#/kunden/${customerId}/netzwerkplan">Netzwerkplan</a></div>`
-          : ""
-      }
     </div>
     ${f ? `<div id="dfl-states" class="mb-3"></div>` : ""}
     <div class="toolbar">
@@ -711,19 +711,17 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
         <option value="">Mit und ohne Agent</option>
         <option value="any"${sel("any", f.agent)}>Mit Agent</option>
         <option value="online"${sel("online", f.agent)}>Agent online</option>
-        <option value="offline"${sel("offline", f.agent)}>Agent offline (über 30 min)</option>
         <option value="none"${sel("none", f.agent)}>Ohne Agent</option>
       </select>
       <label class="check"><input type="checkbox" id="dfl-alerts"${chk(f.alerts)}> Mit offenem Alarm</label>
       <label class="check"><input type="checkbox" id="dfl-reboot"${chk(f.reboot)}> Neustart ausstehend</label>` : ""}
-      <label class="check"><input type="checkbox" id="dfl-problems"${chk(f?.problems)}> Nur mit Problemen</label>
       ${crossCustomer ? `<label class="check"><input type="checkbox" id="dfl-active-only"${deviceFileListState.activeOnly ? " checked" : ""}> Nur aktive Kunden</label>` : ""}
     </div>
     ${bulk ? `<div class="toolbar" id="dfl-bulk" role="region" aria-label="Sammelaktionen" hidden>
       <strong id="dfl-bulk-count" role="status"></strong>
       ${can("rmm.jobs.edit") ? `<button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="job">Skript oder Befehl starten …</button>` : ""}
       ${can("rmm.policies.edit") ? `<button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="role">Richtlinie (Geräterolle) zuweisen …</button>` : ""}
-      <button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="tag">Tag setzen …</button>
+      ${meState.canWrite ? `<button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="tag">Tags vergeben …</button>` : ""}
       ${can("rmm.alerts.ack") ? `<button type="button" class="btn btn-secondary btn-sm" data-dfl-bulk="maint">Wartungsmodus …</button>` : ""}
       <span class="spacer"></span>
       <button type="button" class="btn btn-ghost btn-sm" data-dfl-bulk="clear">Auswahl aufheben</button>
@@ -764,15 +762,9 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
     byId("dfl-agent").addEventListener("change", (e) => set("agent", e.target.value));
     byId("dfl-alerts").addEventListener("change", (e) => set("alerts", e.target.checked));
     byId("dfl-reboot").addEventListener("change", (e) => set("reboot", e.target.checked));
-    byId("dfl-problems").addEventListener("change", (e) => set("problems", e.target.checked));
     byId("dfl-active-only").addEventListener("change", (e) => { deviceFileListState.activeOnly = e.target.checked; f.page = 1; reloadAllDevices(); });
     renderAllDevicesPager();
     renderAllDevicesStates();
-  } else {
-    const rerender = () => renderDeviceFileListTable();
-    byId("dfl-type").addEventListener("change", (e) => { deviceFileListState.type = e.target.value; rerender(); });
-    byId("dfl-location").addEventListener("change", (e) => { deviceFileListState.location = e.target.value; rerender(); });
-    byId("dfl-problems").addEventListener("change", (e) => { deviceFileListState.onlyProblems = e.target.checked; rerender(); });
   }
   if (bulk) wireDeviceBulk();
   renderDeviceFileListTable();
@@ -851,17 +843,11 @@ async function dflBulk(action) {
       const out = await api("/api/rmm/agents/role", { method: "POST", body: JSON.stringify({ agentIds: agents.map((i) => i.agentId), role: answer.role }) });
       stackDialog.notice(`Geräterolle bei ${out.updated} ${out.updated === 1 ? "Gerät" : "Geräten"} gesetzt.`);
     } else if (action === "tag") {
-      const tag = await stackDialog.prompt(`Tag für ${label}:`, { title: "Tag setzen", value: "", confirmLabel: "Setzen" });
-      if (!tag || !tag.trim()) return;
-      let n = 0;
-      // Tags gehören je Kunde (tags.customer_id) — deshalb ein Aufruf je Kunde.
-      for (const cid of customers) {
-        const ids = items.filter((i) => i.customerId === cid && i.source === "general").map((i) => Number(i.key.slice(1)));
-        if (!ids.length) continue;
-        const out = await api(`/api/customers/${cid}/tags/bulk`, { method: "POST", body: JSON.stringify({ entity_type: "general_device", ids, add: [tag.trim()] }) });
-        n += out.updated || 0;
-      }
-      stackDialog.notice(`Tag „${tag.trim()}" an ${n} ${n === 1 ? "Gerät" : "Geräte"} gesetzt.`);
+      // Inventar 2 N3: derselbe Tag-Dialog wie in Kunde › Geräte (hinzufügen und entfernen), je Kunde ein Aufruf.
+      customerTagsCache = customers.length === 1 ? ((await api(`/api/customers/${customers[0]}/tags`).catch(() => null)) || {}).tags || [] : [];
+      openBulkTagDialogGroups(RECORD_TYPES.find((r) => r.key === "general-devices"),
+        customers.map((cid) => ({ customerId: cid, ids: items.filter((i) => i.customerId === cid && i.source === "general").map((i) => Number(i.key.slice(1))) })),
+        () => reloadAllDevices());
     } else if (action === "maint") {
       const ok = await openMaintenanceDialog({ deviceIds: items.map((i) => Number(i.key.slice(1))), label });
       if (ok) reloadAllDevices();
@@ -905,26 +891,12 @@ async function loadDeviceListExtras() {
   renderDeviceFileListTable();
 }
 
-function deviceHasProblem(i) {
-  if (i.openAlerts > 0) return true;
-  if (i.hasAgent && agentOnlineState(i.lastSeenAt).kind !== "ok") return true;
-  if (i.patchesOpen > 0) return true;
-  if (i.monitor && i.monitor.state && i.monitor.state !== "up") return true;
-  if (i.warrantyUntil && new Date(i.warrantyUntil).getTime() < Date.now()) return true;
-  return false;
-}
-
 function renderDeviceFileListTable() {
   const tbody = document.querySelector("#dfl-table tbody");
   if (!tbody) return;
   const s = deviceFileListState;
-  // Serverseitig (Alle Geräte) ist die Seite schon gefiltert.
-  const rows = s.server ? s.items : s.items.filter((i) => {
-    if (s.type && i.kind !== s.type) return false;
-    if (s.location && i.location !== s.location) return false;
-    if (s.onlyProblems && !deviceHasProblem(i)) return false;
-    return true;
-  });
+  // Nur noch serverseitig (RMM › Lagebild › Alle Geräte): die Seite ist schon gefiltert.
+  const rows = s.items;
   const colCount = 10 + (s.crossCustomer ? 1 : 0) + (s.server ? 2 : 0);
   if (rows.length === 0) {
     tbody.innerHTML = `<tr><td colspan="${colCount}" class="muted">Kein Treffer.</td></tr>`;

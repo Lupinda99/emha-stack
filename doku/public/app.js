@@ -1149,12 +1149,6 @@ function rmmButtonHtml() {
   return `<a class="btn btn-secondary" href="#/rmm" title="RMM-Lagebild">${RMM_BTN_ICON} RMM</a>`;
 }
 
-// Kleines Symbol „im RMM" an Geräten mit Agent; Klick öffnet das Gerät mit seinen Werkzeugen. Der
-// Name steht daneben als eigener Zeilen-Link (Geräteakte), deshalb hier nur das Symbol.
-function rmmDeviceLinkHtml(customerId, deviceId, agentLabel) {
-  return `<a class="rmm-device-link" href="#/kunden/${customerId}/geraete/${deviceId}?tab=werkzeuge" title="Im RMM öffnen${agentLabel ? ` (${escapeHtml(agentLabel)})` : ""}">${RMM_BTN_ICON}<span class="sr-only">Im RMM öffnen</span></a>`;
-}
-
 // Mehr-Menü der Startansicht (Navigations-Umbau Welle 2): nur noch „Datenpflege". Was hier früher
 // stand, liegt jetzt an genau einem Ort: Alle Geräte, RMM-Alarme, Vorfälle, RMM-Verwaltung unter
 // RMM (Knopf daneben); Abläufe, Geräte-Vorlagen, Änderungsverlauf, Abgleich, Asset-Typen,
@@ -5090,11 +5084,19 @@ function wireTagInput(scopeEl) {
 
 // Bulk tagging on top of the list's existing multi-select. Add and remove in one dialog rather than
 // two separate actions: "diese 30 Geräte sind jetzt Filiale-2, nicht mehr Zentrale" is one thought.
+// Ein Tag-Dialog für alle Sammelaktionen (Inventar 2 N3): Kunde › Geräte, IT-Doku-Listen und die
+// kundenübergreifende Liste (RMM › Lagebild › Alle Geräte, openBulkTagDialogGroups). Hinzufügen
+// und Entfernen; Tags gehören je Kunde, deshalb ein Aufruf je Kunde.
 function openBulkTagDialog(customerId, rt, ids, onDone) {
+  openBulkTagDialogGroups(rt, [{ customerId, ids }], onDone);
+}
+
+function openBulkTagDialogGroups(rt, groups, onDone) {
+  const total = groups.reduce((n, g) => n + g.ids.length, 0);
   openDialog(`
     <h2>Tags vergeben</h2>
-    <p><strong>${ids.length} ${ids.length === 1 ? "Objekt ist" : "Objekte sind"} betroffen</strong>
-       <span class="muted">(${escapeHtml(rt.tabLabel)}).</span></p>
+    <p><strong>${total} ${total === 1 ? "Objekt ist" : "Objekte sind"} betroffen</strong>
+       <span class="muted">(${escapeHtml(rt.tabLabel)}${groups.length > 1 ? `, ${groups.length} Kunden` : ""}).</span></p>
     <form id="bulk-tag-form">
       ${tagInputHtml([])}
       <label for="bulk-tag-remove">Tags entfernen (optional)</label>
@@ -5122,10 +5124,13 @@ function openBulkTagDialog(customerId, rt, ids, onDone) {
       return;
     }
     try {
-      await api(`/api/customers/${customerId}/tags/bulk`, {
-        method: "POST",
-        body: JSON.stringify({ entity_type: rt.taggable, ids, add, remove }),
-      });
+      for (const g of groups) {
+        if (!g.ids.length) continue;
+        await api(`/api/customers/${g.customerId}/tags/bulk`, {
+          method: "POST",
+          body: JSON.stringify({ entity_type: rt.taggable, ids: g.ids, add, remove }),
+        });
+      }
       closeDialog();
       onDone();
     } catch (err) {
@@ -5678,44 +5683,20 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // Only used to prefix "Benutzername" as "DOMAIN\user" on the Geräte-Tab (see username rendering
   // below) — left empty/unused for every other record type.
   const tabToken = container.closest("#itdoku-content") && typeof itDokuTabToken === "function" ? itDokuTabToken() : null;
-  let singleCustomerDomain = "";
-  const rmmAgentsByDevice = new Map();
   const needsLocations = rt.fields.some((f) => f.type === "location-select");
   const [{ items }] = await Promise.all([
     api(`/api/customers/${customerId}/${rt.key}`),
-    rt.key === "general-devices"
-      ? api(`/api/customers/${customerId}/rack-devices`).then((r) => (rackDevicesCache = r.items))
-      : Promise.resolve(),
     needsLocations ? api(`/api/customers/${customerId}/locations`).then((r) => (locationsCache = r.locations)) : Promise.resolve(),
     // The customer's whole tag vocabulary — the autocomplete needs every tag, including ones not
     // currently on any row of this tab, so it can't be derived from `items` alone.
     rt.taggable ? api(`/api/customers/${customerId}/tags`).then((r) => (customerTagsCache = r.tags)) : Promise.resolve(),
-    rt.key === "general-devices" || rt.key === "users"
+    rt.key === "users"
       ? api(`/api/customers/${customerId}/general-devices-list`).then((r) => (generalDevicesCache = r.items))
-      : Promise.resolve(),
-    // Only prefixed when there's exactly one documented domain for the customer — with several
-    // differently-domained Standorte, guessing which one a given device belongs to would be more
-    // likely wrong than just leaving the plain username alone.
-    rt.key === "general-devices"
-      ? api(`/api/customers/${customerId}/domains`).then((r) => {
-          if (r.domains.length === 1) singleCustomerDomain = r.domains[0];
-        })
-      : Promise.resolve(),
-    // Welche Geräte sind im RMM (haben einen Agenten)? Für das Symbol am Namen.
-    rt.key === "general-devices" && can("rmm.view")
-      ? api(`/api/customers/${customerId}/agents`).then((r) => {
-          for (const a of r.items || []) if (a.general_device_id && a.status !== "revoked") rmmAgentsByDevice.set(a.general_device_id, a);
-        }).catch(() => {})
       : Promise.resolve(),
   ]);
   // Auf der Kundenseite: kam die Antwort erst nach einem Reiterwechsel, gehört sie nicht mehr
   // hierher — weder ihr Inhalt noch ihre Menüeinträge (Review P3, siehe setItDokuTabActions).
   if (tabToken !== null && tabToken !== itDokuTabToken()) return;
-  function displayUsername(raw) {
-    const v = (raw || "").trim();
-    if (!v || !singleCustomerDomain || v.includes("\\") || v.includes("@")) return v;
-    return `${singleCustomerDomain}\\${v}`;
-  }
   // Import/bulk-maintenance actions are each reached for once in a while (initial setup, an
   // occasional re-scan), not on every visit — tucked into a Werkzeuge dropdown so the header stays
   // down to "+ Neuer Eintrag" for the record types where there'd otherwise be 3-4 buttons up top.
@@ -5723,15 +5704,6 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // — a one-item dropdown is just an extra click for no real decluttering benefit.
   const rtToolsItems = [
     ...(rt.key === "users" ? [{ label: "Geräte automatisch verknüpfen", id: "rt-auto-link-btn" }] : []),
-    ...(rt.key === "general-devices"
-      ? [
-          { label: "Netzwerk-Scan / Re-Scan", id: "rt-import-btn" },
-          // Der kombinierte Geräte-Import (Windows/Scan/RMM) startet über „Daten importieren" im
-          // Kundenkopf (D9, Abschluss-Fixrunde) — hier nicht noch einmal.
-          { label: "Doppel-Einträge finden", id: "rt-duplicates-btn" },
-          { label: "Gerätetypen aus MAC nachtragen", id: "rt-fill-types-btn" },
-        ]
-      : []),
     { label: "Excel-Import", id: "rt-excel-import-btn" },
   ];
   // Aktionen im "⋯"-Menü einer einzelnen Zeile (Spec §6.4). Seltene Handlungen, die genau EINEN
@@ -5743,9 +5715,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
           { label: "Offboarding-Checkliste", run: (item) => createItUserChecklist(item, "offboarding") },
           { label: "Onboarding-Checkliste", run: (item) => createItUserChecklist(item, "onboarding") },
         ]
-      : rt.key === "general-devices"
-        ? [{ label: "Etikett drucken", run: (item) => openLabelsForDevices(customerId, [item.id]) }]
-        : [];
+      : [];
   const state = listStateFor(rt.key);
   // Columns are the visible fields plus, for a taggable type, one synthetic "Tags" column. Sorting
   // is offered on everything except password columns (their displayed value is "••••••••" for
@@ -5828,14 +5798,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   // Ohne Schreibrecht, Detailfelder und Einzelaktionen hätte das Zeilenmenü nichts zu zeigen — dann
   // auch kein „⋯", das ins Leere klickt.
   const rowMenuHasEntries =
-    meState.canWrite || compactFields.length > 0 || rowActions.length > 0 || rt.key === "general-devices" || rt.key === "users";
+    meState.canWrite || compactFields.length > 0 || rowActions.length > 0 || rt.key === "users";
   function recordNameHtml(item) {
     const label = escapeHtml(item[rt.nameField] || rt.entityLabel || "—");
-    if (rt.key === "general-devices") {
-      const a = rmmAgentsByDevice.get(item.id);
-      const rmm = a ? ` ${rmmDeviceLinkHtml(customerId, item.id, `Agent ${a.agent_version || ""}`.trim())}` : "";
-      return `<a class="row-link" href="#/kunden/${customerId}/geraete/${item.id}">${label}</a>${rmm}`;
-    }
     if (rt.key === "users") return `<button type="button" class="row-link rt-row-open">${label}</button>`;
     return meState.canWrite ? `<button type="button" class="row-link rt-row-edit">${label}</button>` : label;
   }
@@ -5850,7 +5815,6 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     if (f.type === "general-device-select") return `<td>${linkedGeneralDeviceBadge(item[f.name], customerId)}</td>`;
     if (f.type === "location-select") return `<td>${locationBadge(item[f.name])}</td>`;
     if (f.name === rt.nameField) return `<td>${recordNameHtml(item)}</td>`;
-    if (rt.key === "general-devices" && f.name === "username") return `<td>${escapeHtml(displayUsername(item[f.name]))}</td>`;
     if (f.type === "url")
       return `<td>${
         item[f.name] ? `<a href="${escapeHtml(item[f.name])}" target="_blank" rel="noopener noreferrer" class="device-know-link">Öffnen</a>` : ""
@@ -5873,17 +5837,9 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       <div></div>
       <div class="cluster">
         ${
-          // Etiketten drucken ist rein lesend (kein Schreibzugriff auf doku nötig) — anders als die
-          // übrigen Sammel-Aktionen unten deshalb NICHT hinter meState.canWrite versteckt.
-          rt.key === "general-devices"
-            ? `<button class="btn btn-ghost" id="rt-bulk-labels-btn" style="display:none;">Etiketten drucken</button>`
-            : ""
-        }
-        ${
           !meState.canWrite
             ? ""
-            : `${rt.key === "general-devices" ? `<button class="btn btn-ghost" id="rt-bulk-location-btn" style="display:none;">Standort zuweisen</button>` : ""}
-        ${rt.taggable ? `<button class="btn btn-ghost" id="rt-bulk-tag-btn" style="display:none;">Tags vergeben</button>` : ""}
+            : `${rt.taggable ? `<button class="btn btn-ghost" id="rt-bulk-tag-btn" style="display:none;">Tags vergeben</button>` : ""}
         <button class="btn btn-danger" id="rt-bulk-delete-btn" style="display:none;">Ausgewählte löschen</button>
         ${
           itDokuHost
@@ -5928,7 +5884,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         ? `<div class="empty-state">
               <h2>Noch keine ${escapeHtml(rt.tabLabel)}</h2>
               <p>Leg den ersten Eintrag über „+ Neuer Eintrag" an${
-                rt.key === "general-devices" || rt.key === "users" ? " oder importiere ihn" : ""
+                rt.key === "users" ? " oder importiere ihn" : ""
               }.</p>
             </div>`
         : `<div class="table-wrap"><table class="data-table sortable-table" id="rt-table">
@@ -6059,40 +6015,13 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   const addBtn = document.getElementById("rt-add-btn");
   if (addBtn) addBtn.addEventListener("click", () => openRecordDialog(null));
 
-  const importBtn = document.getElementById("rt-import-btn");
-  if (importBtn) importBtn.addEventListener("click", () => renderScanImportStep1(container, customerId, rt));
-
-  const combinedImportBtn = document.getElementById("rt-combined-import-btn");
-  if (combinedImportBtn) combinedImportBtn.addEventListener("click", () => renderCombinedImportStep1(container, customerId, rt));
-
   const excelImportBtn = document.getElementById("rt-excel-import-btn");
   if (excelImportBtn) excelImportBtn.addEventListener("click", () => renderExcelImportStep1(container, customerId, rt));
-
-  const duplicatesBtn = document.getElementById("rt-duplicates-btn");
-  if (duplicatesBtn) duplicatesBtn.addEventListener("click", () => renderDuplicatesScreen(container, customerId, rt));
-
-  const fillTypesBtn = document.getElementById("rt-fill-types-btn");
-  if (fillTypesBtn) {
-    // Re-entrancy flag statt disabled-Zustand: der Eintrag sitzt im Werkzeuge-Menü, das sich beim
-    // Klick sofort schließt (siehe wireToolsMenu) — sichtbar wäre so ein Zustand also nie.
-    let fillRunning = false;
-    fillTypesBtn.addEventListener("click", async () => {
-      if (fillRunning) return;
-      fillRunning = true;
-      try {
-        if ((await fillDeviceTypesFromMac(customerId)) > 0) renderRecordListSection(container, customerId, rt);
-      } finally {
-        fillRunning = false;
-      }
-    });
-  }
 
   wireToolsMenu();
 
   const bulkDeleteBtn = document.getElementById("rt-bulk-delete-btn");
   const bulkTagBtn = document.getElementById("rt-bulk-tag-btn");
-  const bulkLocationBtn = document.getElementById("rt-bulk-location-btn");
-  const bulkLabelsBtn = document.getElementById("rt-bulk-labels-btn");
   function selectedIds() {
     if (!table) return [];
     return [...table.querySelectorAll(".rt-select:checked")].map((cb) => cb.closest("tr").dataset.id);
@@ -6106,14 +6035,6 @@ async function renderRecordListSection(container, customerId, rt, openId) {
     if (bulkTagBtn) {
       bulkTagBtn.style.display = checked > 0 ? "" : "none";
       bulkTagBtn.textContent = `Tags vergeben (${checked})`;
-    }
-    if (bulkLocationBtn) {
-      bulkLocationBtn.style.display = checked > 0 ? "" : "none";
-      bulkLocationBtn.textContent = `Standort zuweisen (${checked})`;
-    }
-    if (bulkLabelsBtn) {
-      bulkLabelsBtn.style.display = checked > 0 ? "" : "none";
-      bulkLabelsBtn.textContent = `Etiketten drucken (${checked})`;
     }
   }
   const selectAllBox = document.getElementById("rt-select-all");
@@ -6145,20 +6066,6 @@ async function renderRecordListSection(container, customerId, rt, openId) {
       const ids = selectedIds();
       if (ids.length === 0) return;
       openBulkTagDialog(customerId, rt, ids, () => renderRecordListSection(container, customerId, rt));
-    });
-  }
-  if (bulkLocationBtn) {
-    bulkLocationBtn.addEventListener("click", () => {
-      const ids = selectedIds();
-      if (ids.length === 0) return;
-      openBulkLocationDialog(customerId, ids, () => renderRecordListSection(container, customerId, rt));
-    });
-  }
-  if (bulkLabelsBtn) {
-    bulkLabelsBtn.addEventListener("click", () => {
-      const ids = selectedIds();
-      if (ids.length === 0) return;
-      openLabelsForDevices(customerId, ids);
     });
   }
 
@@ -6208,7 +6115,7 @@ async function renderRecordListSection(container, customerId, rt, openId) {
         .join("");
       // Wo die Zeile nicht selbst den Dialog öffnet (Gerät → Geräteakte, Benutzer → Detail),
       // steht Bearbeiten als eigener Eintrag.
-      const editSeparately = rt.key === "general-devices" || rt.key === "users";
+      const editSeparately = rt.key === "users";
       return {
         details,
         afterRender: (menu) => wireSensitiveDisplays(menu),
@@ -6229,12 +6136,6 @@ async function renderRecordListSection(container, customerId, rt, openId) {
   if (openId) {
     const wanted = items.find((it) => String(it.id) === String(openId));
     if (wanted) openRecordDialog(wanted);
-  }
-
-  if (pendingCombinedImport && rt.key === "general-devices") {
-    const { locationId } = pendingCombinedImport;
-    pendingCombinedImport = null;
-    renderCombinedImportStep1(container, customerId, rt, locationId);
   }
 }
 
@@ -8323,7 +8224,8 @@ async function renderDeviceDetail(deviceId, keepTab) {
           <button type="button" class="btn btn-ghost btn-sm" id="dev-location-btn">Standort zuweisen</button>` : ""}
         ${ticketHref ? `<a class="btn btn-secondary btn-sm" href="${ticketHref}">Ticket anlegen</a>` : ""}
         ${moreMenuHtml([
-          { label: "Etikett drucken", href: centralId ? moduleUrlDF("labels", "", { doku: centralId, devices: deviceKey }) : null },
+          // Inventar 2 N2: ein Weg zum Etikett (openLabelsForDevices), wie Zeilenmenü und Sammelaktion.
+          centralId ? { label: "Etikett drucken", action: "labels" } : null,
           ip ? { label: `In ${window.stack.appName("lookup")} prüfen`, href: moduleUrlDF("lookup", "", {}) } : null,
           ip ? { label: `In ${window.stack.appName("status")} überwachen`, action: "monitor" } : null,
           { label: "Im Netzwerkplan zeigen", href: `#/kunden/${customerId}/netzwerkplan?geraet=${deviceKey}` },
@@ -9020,10 +8922,14 @@ async function renderFeatureFlags() {
       return `<section class="dash-card flag-card" data-flag="${key}">
         <header class="dash-card-head">
           <h2>${escapeHtml(def.label)} <code class="muted">${key}</code></h2>
-          <label class="flag-global">
+          ${key === "patch_rollout"
+            // Abschluss-Fixrunde 3 (N1): die Patch-Notbremse schaltet man global in Windows Update, je Kunde
+            // beim Kunden — hier nur der Zustand mit Link.
+            ? `<span class="flag-global">${effectiveOn ? `<span class="status-ok"><span aria-hidden="true">✓</span> global an</span>` : `<span class="status-fail"><span aria-hidden="true">✕</span> Notbremse global gezogen</span>`} · <a href="#/rmm/updates">in Windows Update schalten</a></span>`
+            : `<label class="flag-global">
             <input type="checkbox" class="flag-global-toggle" data-flag="${key}" data-default-on="${defaultOn ? "1" : "0"}" ${effectiveOn ? "checked" : ""} ${editable && !(def.killSwitch && !effectiveOn && !can("rmm.notaus.loesen")) ? "" : "disabled"}>
             global ${effectiveOn ? "an" : "aus"} <span class="muted">(Standard: ${defaultOn ? "an" : "aus"})</span>
-          </label>
+          </label>`}
         </header>
         ${
           defaultOn && !effectiveOn
@@ -9688,7 +9594,7 @@ function agentActionsHtml(agent) {
   if (agent.status === "active") {
     if (can("rmm.command.inventory")) { b.push(cmd("RUN_INVENTORY", "Inventar jetzt")); b.push(cmd("RUN_METRICS", "Messwerte jetzt")); }
     if (agent.service_mode && can("rmm.command.service")) b.push(cmd("RESTART_SERVICE", "Dienst neu starten…"));
-    if (agent.service_mode && can("rmm.command.reboot")) b.push(cmd("REBOOT", "Neustart…", 'data-danger="1"'));
+    // Neustart (sofort oder mit Rückfrage) nur im Werkzeug „Benutzer › Neustart“ (Inventar 2 N4).
   }
   // Wartende Agenten gibt die Hinweisleiste über Kunde › Geräte frei (approveAgents) — hier kein
   // zweiter Freigeben-Knopf.
@@ -9832,7 +9738,6 @@ function wireAgentsView(customerId, reload, root = view) {
         if (!name) return;
         params.service = name.trim();
       }
-      if (type === "REBOOT" && !await stackDialog.confirm(`„${btn.dataset.name}" jetzt neu starten?\n\nDer Befehl gilt 10 Minuten; der Rechner startet 30 Sekunden nach Empfang neu.`)) return;
       btn.disabled = true;
       try {
         rmmHoldNotice(await api(`/api/agents/${btn.dataset.agentId}/commands`, { method: "POST", body: JSON.stringify({ type, params }) }));

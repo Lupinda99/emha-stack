@@ -93,8 +93,10 @@ function renderUserTool(panel, agent) {
         </form>
       </section>` : ""}
       <section class="mt-4 card stack">
-        <h3 class="m-0">Neustart mit Rückfrage</h3>
-        <p class="m-0 hint">Der Benutzer wird gefragt „Jetzt neu starten?“. Bei „Nein“ fragt der Agent nach der Aufschubzeit erneut; ist die Frist erreicht, startet der Rechner mit einer Minute Vorwarnung neu. Ohne angemeldeten Benutzer startet er sofort neu.</p>
+        <h3 class="m-0">Neustart</h3>
+        ${can("rmm.command.reboot") && agent.service_mode ? `<div class="cluster"><button type="button" class="btn btn-danger btn-sm" data-reboot-now>Sofort neu starten …</button>
+          <span class="text-sm muted">ohne Rückfrage, 30 Sekunden nach Empfang</span></div>` : ""}
+        <p class="m-0 hint"><strong>Mit Rückfrage:</strong> Der Benutzer wird gefragt „Jetzt neu starten?“. Bei „Nein“ fragt der Agent nach der Aufschubzeit erneut; ist die Frist erreicht, startet der Rechner mit einer Minute Vorwarnung neu. Ohne angemeldeten Benutzer startet er sofort neu.</p>
         ${open ? `<p class="m-0">${rmmStatusBadge(...(STATUS[open.status] || ["info", open.status]))} ${escapeHtml(open.reason)} · ${open.prompts} Rückfrage(n)${open.last_answer ? ` · zuletzt: ${escapeHtml(open.last_answer)}` : ""}${open.deadline_at ? ` · Frist ${escapeHtml(window.stackFormat.dateTime(open.deadline_at))}` : ""}
           ${can("rmm.command.reboot") ? `<button type="button" class="btn btn-ghost btn-sm" data-cancel-req="${open.id}">Abbrechen</button>` : ""}</p>`
           : can("rmm.command.reboot") ? `<form data-reboot class="items-end cluster">
@@ -122,6 +124,15 @@ function renderUserTool(panel, agent) {
         }) });
         // Bedenkzeit (Server): die Anfrage entsteht erst nach Ablauf.
         state.message = rr && rr.held ? rr.message : "Neustart angefragt — die erste Rückfrage kommt innerhalb einer Minute.";
+      } catch (err) { state.message = err.message; }
+      load();
+    });
+    // Inventar 2 N4: der Sofort-Neustart ist eine Option dieses Werkzeugs (vorher eigener Knopf im Block „Agent“).
+    panel.querySelector("[data-reboot-now]")?.addEventListener("click", async () => {
+      if (!await stackDialog.confirm(`„${agent.hostname}“ jetzt neu starten?\n\nDer Befehl gilt 10 Minuten; der Rechner startet 30 Sekunden nach Empfang neu.`, { title: "Sofort neu starten", confirmLabel: "Neu starten", danger: true })) return;
+      try {
+        const out = await api(`/api/agents/${agent.id}/commands`, { method: "POST", body: JSON.stringify({ type: "REBOOT", params: {} }) });
+        state.message = out && out.held ? out.message : "Neustart eingereiht — der Rechner startet, sobald der Agent den Befehl abholt.";
       } catch (err) { state.message = err.message; }
       load();
     });

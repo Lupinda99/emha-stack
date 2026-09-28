@@ -231,7 +231,6 @@ function renderNetworkTool(panel, agent) {
   }
 
   function draw(wake, scan) {
-    const mayWake = can("rmm.power.wake");
     const mayScan = can("rmm.network.scan");
     const last = scan.lastCommand;
     const running = last && ["queued", "delivered", "running"].includes(last.status);
@@ -239,13 +238,11 @@ function renderNetworkTool(panel, agent) {
       ${state.message ? `<div class="mb-3 callout" role="status">${escapeHtml(state.message)}</div>` : ""}
       <section class="card stack">
         <div class="toolbar">
-          <div><strong>Aufwecken (Wake-on-LAN)</strong>
+          <div><strong>Wake-on-LAN</strong>
             <div class="text-sm muted">MAC ${escapeHtml(wake.mac || "unbekannt")} · ${wake.relay
               ? `weckt über ${escapeHtml(wake.relay.hostname)}` : escapeHtml(wake.blocked || "kein anderer Agent an diesem Standort online")}</div></div>
-          <span class="spacer"></span>
-          ${mayWake ? `<button type="button" class="btn btn-ghost btn-sm" data-wake ${wake.relay && wake.mac ? "" : "disabled"}>Aufwecken</button>` : ""}
         </div>
-        <p class="m-0 hint">Ein ausgeschaltetes Gerät kann keinen Auftrag abholen. Ein anderer Agent im selben Netz schickt das Weck-Paket; im BIOS und an der Netzwerkkarte muss Wake-on-LAN an sein.</p>
+        <p class="m-0 hint">Aufwecken: Knopf „Aufwecken“ oben im Kopf der Geräteseite (Abschluss-Fixrunde 3, ein Weg). Ein ausgeschaltetes Gerät kann keinen Auftrag abholen. Ein anderer Agent im selben Netz schickt das Weck-Paket; im BIOS und an der Netzwerkkarte muss Wake-on-LAN an sein.</p>
       </section>
       <section class="mt-4 card stack">
         <div class="toolbar"><strong>Netzwerksuche von diesem Gerät aus</strong></div>
@@ -269,16 +266,6 @@ function renderNetworkTool(panel, agent) {
       const d = scan.scan.devices.find((x) => x.ip === b.dataset.adopt);
       if (await adoptScannedDevice(agent, d, scan.scan)) load();
     }));
-    panel.querySelector("[data-wake]")?.addEventListener("click", async () => {
-      try {
-        const out = await api(`/api/agents/${agent.id}/wake`, { method: "POST" });
-        const c = await rmmFollow(out.id, 2);
-        state.message = c.status === "success" ? `Weckruf über ${out.relay.hostname} gesendet. Das Gerät meldet sich in ein bis zwei Minuten.` : rmmFailureText(c);
-      } catch (err) {
-        state.message = err.message;
-      }
-      draw(wake, scan);
-    });
     panel.querySelector("[data-scan]")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const cidr = panel.querySelector("#scan-cidr").value.trim();
