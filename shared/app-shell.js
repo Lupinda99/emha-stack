@@ -124,6 +124,43 @@
   };
   const GROUP_ORDER = Object.keys(GROUP_LABELS);
 
+  // Kategorie eines Moduls — dieselben vier Gruppen wie im App-Katalog des Dashboards
+  // (dashboard/index.html, data-group). Die Palette zeigt sie rechts neben dem Modulnamen statt
+  // des technischen Kurznamens („tickets", „doku"), den niemand sucht.
+  const MODULE_CATEGORY = {
+    dashboard: "Start",
+    customers: "Kunden & Doku", doku: "Kunden & Doku",
+    tickets: "Service & Prozesse", know: "Service & Prozesse", runbooks: "Service & Prozesse", emergency: "Service & Prozesse",
+    status: "Infrastruktur", pass: "Infrastruktur", lookup: "Infrastruktur",
+  };
+  function moduleCategory(slug) {
+    return MODULE_CATEGORY[slug] || "Werkzeuge";
+  }
+
+  // --- Aktionsregister (Design-Runde 3) ---------------------------------------
+  // Die „Aktionen" der Palette an EINER Stelle: je Eintrag die App, die Beschriftung, Suchwörter
+  // und der Deep-Link. Jeder Link zeigt auf eine Route, die die Ziel-App heute versteht (je App
+  // geprüft); `neu=1` wertet diese Datei selbst aus (openPrimaryFromUrl: löst nach dem Laden den
+  // Primärknopf im Seitenkopf aus — dasselbe wie das Kürzel „n"). `customerInHash`: die App liest
+  // den Kunden aus der Hash-Abfrage (tickets #/new, runbooks #/runs/new); sonst hängt withCustomer()
+  // ihn wie bei jedem Modullink vor das #. Gefiltert wird wie die Modulliste über moduleAllowed() —
+  // was die Ziel-App an Einzelrechten verlangt, prüft sie selbst. Auch hier gilt: die Palette
+  // navigiert nur, sie führt nichts aus.
+  // Bewusst NICHT im Register: „Zeit erfassen" (tickets kennt keine Route dafür — Tätigkeiten hängen
+  // an einem Ticket) und „DNS prüfen: <Host>" mit Eingabe (lookup liest keinen Host aus der Adresse).
+  const ACTIONS = [
+    { slug: "tickets", label: "Ticket anlegen", hash: "#/new", customerInHash: true, words: "neues ticket störung auftrag anlegen" },
+    { slug: "customers", label: "Kunde anlegen", hash: "#/kunden?neu=1", words: "neuer kunde kundenstamm anlegen" },
+    { slug: "runbooks", label: "Runbook starten", hash: "#/runs/new", customerInHash: true, words: "durchlauf checkliste starten" },
+    { slug: "status", label: "Monitor anlegen", hash: "#/monitors?neu=1", words: "überwachung monitoring neuer monitor" },
+    { slug: "lookup", label: "Domain prüfen", hash: "", words: "dns mx spf dkim whois host domain prüfen" },
+    { slug: "pass", label: "Passwort erzeugen", hash: "", words: "kennwort generator passwort" },
+    { slug: "go", label: "Kurzlink anlegen", hash: "#/links?neu=1", words: "link url kurzlink" },
+    { slug: "share", label: "Datei freigeben", hash: "", words: "teilen upload freigabe datei" },
+    { slug: "labels", label: "Etikett drucken", hash: "", words: "label aufkleber etikett drucken" },
+    { slug: "emergency", label: "Notfallkarte öffnen", hash: "", words: "notfall notfallkarte" },
+  ];
+
   // --- Zeichen -------------------------------------------------------------
   // Inline-SVG im Stil der vorhandenen Kopfzeilen-Zeichen (24er Raster, Strich
   // 1.8, currentColor). Keine Emojis: die sehen auf jedem Betriebssystem anders
@@ -1104,10 +1141,56 @@
       .filter((m) => !q || moduleLabel(m.slug, m.label).toLowerCase().indexOf(q) >= 0 || m.slug.indexOf(q) >= 0)
       .map((m) => ({
         kind: "modules",
+        slug: m.slug,
         label: moduleLabel(m.slug, m.label),
-        sub: m.slug,
+        sub: moduleCategory(m.slug),
         url: withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)),
       }));
+  }
+
+  function actionUrl(a) {
+    const base = moduleUrl(a.slug);
+    if (base === "#") return "";
+    const href = base.replace(/\/+$/, "") + "/" + (a.hash || "");
+    if (a.customerInHash) {
+      if (!customer || !customer.id) return href;
+      return href + (href.indexOf("?") >= 0 ? "&" : "?") + "customer=" + encodeURIComponent(customer.id);
+    }
+    return withCustomer(href, moduleCustomerAware(a.slug, false));
+  }
+  function staticActionOptions(query) {
+    const q = (query || "").toLowerCase();
+    return ACTIONS
+      .filter((a) => moduleAllowed(a.slug))
+      .filter((a) => !q || (a.label + " " + a.words + " " + moduleLabel(a.slug, a.slug)).toLowerCase().indexOf(q) >= 0)
+      .map((a) => ({
+        kind: "actions",
+        label: a.label,
+        sub: moduleLabel(a.slug, a.slug) + (a.customerInHash && customer && customer.name ? " · für " + customer.name : ""),
+        url: actionUrl(a),
+      }))
+      .filter((r) => r.url);
+  }
+
+  // Derselbe Kunde kommt aus zwei Quellen (Kundenstamm mit Nummer, Dokumentation ohne) —
+  // einmal zeigen, und zwar den Treffer mit Kundenkennung bzw. Nummer.
+  function dedupeCustomers(results) {
+    const seen = new Map();
+    const out = [];
+    results.forEach((r) => {
+      const key = String(r.label || "").trim().toLowerCase();
+      if (!key) return;
+      const rank = (r.customer ? 2 : 0) + (r.sub ? 1 : 0);
+      const prev = seen.get(key);
+      if (!prev) {
+        seen.set(key, { rank: rank, index: out.length });
+        out.push(r);
+      } else if (rank > prev.rank) {
+        out[prev.index] = r;
+        prev.rank = rank;
+      }
+    });
+    return out;
   }
 
   function renderEmptyState() {
@@ -1131,18 +1214,19 @@
       return;
     }
 
-    const recentMods = Array.isArray(prefs.recentModules) ? prefs.recentModules : [];
-    const recentEntries = recentMods
-      .map((slug) => allModules().find((m) => m.slug === slug))
-      .filter((m) => m && moduleAllowed(m.slug))
-      .slice(0, 5)
-      .map((m) => ({
-        kind: "modules",
-        label: moduleLabel(m.slug, m.label),
-        sub: "zuletzt geöffnet",
-        url: withCustomer(moduleUrl(m.slug), moduleCustomerAware(m.slug, m.customerAware)),
-      }));
-    if (recentEntries.length) groups.push({ key: "modules", label: "Zuletzt geöffnet", results: recentEntries });
+    // Leerzustand (Design-Runde 3): zuerst die zuletzt geöffneten Kunden (Quelle: prefs der
+    // Console-API, dieselbe Liste wie „Zuletzt geöffnet" auf dem Dashboard) — Auswahl setzt den
+    // Kundenkontext wie ein Kundentreffer der Suche. Danach das Aktionsregister, dann die Module.
+    // Zuletzt geöffnete Tickets gibt es serverseitig nicht; sie erscheinen erst über die Suche.
+    const recent = Array.isArray(prefs.recentCustomers) ? prefs.recentCustomers : [];
+    const recentEntries = dedupeCustomers(recent.filter((c) => c && c.id).slice(0, 5).map((c) => ({
+      kind: "customers",
+      label: c.name || "",
+      sub: c.number || "Kunde",
+      customer: { id: c.id, name: c.name, number: c.number },
+    })));
+    if (recentEntries.length) groups.push({ key: "customers", label: "Zuletzt geöffnet", results: recentEntries });
+    groups.push({ key: "actions", label: GROUP_LABELS.actions, results: staticActionOptions("") });
     groups.push({ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions("") });
     renderGroups(groups, []);
   }
@@ -1194,7 +1278,10 @@
         // Der Kundenname steht in der Kundengruppe schon als Titel — ihn dort
         // noch einmal als Beiwerk zu wiederholen, macht die Zeile länger und
         // sagt nichts.
-        const showCustomer = r.kind !== "customers" && r.customer && r.customer.name;
+        // Dasselbe gilt für Treffer, deren Beiwerk den Kunden schon nennt (tickets liefert
+        // „Offen · Musterbau GmbH").
+        const showCustomer = r.kind !== "customers" && r.customer && r.customer.name &&
+          String(r.sub || "").indexOf(r.customer.name) < 0 && String(r.label || "").indexOf(r.customer.name) < 0;
         const subText = [r.sub, showCustomer ? r.customer.name : null].filter(Boolean).join(" · ");
         if (subText) {
           const sub = document.createElement("span");
@@ -1244,7 +1331,7 @@
     }
     const href = safeUrl(entry.url);
     if (href) {
-      const slug = entry.kind === "modules" ? entry.sub : null;
+      const slug = entry.kind === "modules" ? entry.slug : null;
       if (slug && apiAvailable) {
         api("/api/console/recent", {
           method: "POST",
@@ -1280,7 +1367,10 @@
         renderNote("Kundensuche auf dieser Seite nicht verfügbar.");
         return;
       }
-      renderGroups([{ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) }], []);
+      renderGroups([
+        { key: "actions", label: GROUP_LABELS.actions, results: staticActionOptions(q) },
+        { key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) },
+      ], []);
       renderNote("Suche auf dieser Seite nicht verfügbar.");
       return;
     }
@@ -1308,29 +1398,34 @@
       const ordered = [];
       GROUP_ORDER.forEach((key) => {
         if (paletteMode === "customer" && key !== "customers") return;
+        // Aktionen und Module kommen aus dem Register dieser Datei (gleiche Rechte über
+        // moduleAllowed, Kategorie statt Kurzname) — die Servergruppen gleichen Namens würden
+        // dieselben Einträge ein zweites Mal zeigen.
+        if (key === "actions" || key === "modules") {
+          const own = key === "actions" ? staticActionOptions(q) : staticModuleOptions(q);
+          if (own.length) ordered.push({ key: key, label: GROUP_LABELS[key], results: own });
+          return;
+        }
         const g = byKey[key];
         if (!g || !Array.isArray(g.results) || !g.results.length) return;
-        ordered.push({
-          key: key,
-          label: g.label || GROUP_LABELS[key] || key,
-          results: g.results.map((r) => ({
-            kind: key,
-            label: typeof r.label === "string" ? r.label : "",
-            sub: typeof r.sub === "string" ? r.sub : "",
-            url: typeof r.url === "string" ? r.url : "",
-            customer: r.customer && r.customer.id ? r.customer : null,
-          })),
-        });
+        let results = g.results.map((r) => ({
+          kind: key,
+          label: typeof r.label === "string" ? r.label : "",
+          sub: typeof r.sub === "string" ? r.sub : "",
+          url: typeof r.url === "string" ? r.url : "",
+          customer: r.customer && r.customer.id ? r.customer : null,
+        }));
+        if (key === "customers") results = dedupeCustomers(results);
+        ordered.push({ key: key, label: g.label || GROUP_LABELS[key] || key, results: results });
       });
-      if (paletteMode !== "customer") {
-        const mods = staticModuleOptions(q);
-        if (mods.length && !byKey.modules) ordered.push({ key: "modules", label: GROUP_LABELS.modules, results: mods });
-      }
       renderGroups(ordered, Array.isArray(data.degraded) ? data.degraded : []);
       if (!options.length) renderNote("Keine Treffer für „" + q + "“.");
     } catch (err) {
       if (seq !== searchSeq) return;
-      renderGroups([{ key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) }], []);
+      renderGroups([
+        { key: "actions", label: GROUP_LABELS.actions, results: staticActionOptions(q) },
+        { key: "modules", label: GROUP_LABELS.modules, results: staticModuleOptions(q) },
+      ], []);
       renderNote("Suche nicht erreichbar — nur Module werden angezeigt.");
     }
   }
@@ -1355,9 +1450,7 @@
     // Escape behandelt shared/dialog.js (capture) und ruft closePalette.
   }
 
-  // Strg/Cmd+K von überall. "/" bleibt bewusst frei: mehrere Apps benutzen es
-  // schon für ihre eigene Suche auf der Seite, und eine Taste, die je nach
-  // Modul etwas anderes tut, ist schlimmer als zwei Tasten.
+  // Strg/Cmd+K von überall. Die Einzeltasten „/", „n" und „?" regelt shortcutKeydown weiter unten.
   function paletteIsOpen() {
     return !!(paletteOverlay && !paletteOverlay.classList.contains("hidden"));
   }
@@ -1379,6 +1472,156 @@
       openPalette();
     }
   });
+
+  // ==========================================================================
+  // Tastenkürzel (Design-Runde 3)
+  // ==========================================================================
+  // Drei Einzeltasten, überall gleich:
+  //   /   fokussiert die Listensuche der Seite (erstes .list-toolbar-search input,
+  //       sonst [data-page-search], sonst das erste Suchfeld im <main>)
+  //   n   löst den Primärknopf im Seitenkopf aus (.view-header … .btn-primary)
+  //   ?   zeigt diese Übersicht
+  // Nie in Eingabefeldern oder Editoren, nie mit Strg/Alt/Meta, nie wenn schon ein Dialog offen ist.
+  // Der Zuhörer hängt am window (Blasenphase): Apps mit eigener Taste (Dashboard: „/" für die
+  // App-Suche) hängen an document, laufen also vorher und setzen defaultPrevented — dann tut die
+  // Shell nichts.
+  function isVisible(node) {
+    return !!(node && !node.disabled && !node.closest(".hidden, [hidden]") && node.getClientRects().length);
+  }
+  function pageSearchInput() {
+    const main = document.querySelector("main") || document;
+    const list = main.querySelectorAll(".list-toolbar-search input, [data-page-search], input[type='search']");
+    for (const node of list) if (isVisible(node)) return node;
+    return null;
+  }
+  function primaryAction() {
+    const main = document.querySelector("main") || document;
+    const list = main.querySelectorAll(".view-header .btn-primary");
+    for (const node of list) if (isVisible(node)) return node;
+    return null;
+  }
+  function typingTarget(target) {
+    if (!target || target === document.body) return false;
+    if (target.isContentEditable) return true;
+    return !!(target.closest && target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox'], .ProseMirror, .cm-editor"));
+  }
+  function modalOpen() {
+    return paletteIsOpen() || !!(window.stackDialog && window.stackDialog.isOpen()) ||
+      !!document.querySelector("dialog[open], .overlay:not(.hidden), .sheet-overlay:not(.hidden)");
+  }
+
+  let keysOverlay = null;
+  const SHORTCUTS = [
+    ["Strg + K", "Suche und Befehle (Kunden, Tickets, Aktionen, Module)"],
+    ["/", "Suchfeld der Liste auf dieser Seite"],
+    ["n", "Primäraktion der Seite, z. B. „Ticket anlegen“"],
+    ["?", "Diese Übersicht"],
+    ["Esc", "Dialog oder Menü schließen"],
+  ];
+  function closeShortcutHelp() {
+    if (!keysOverlay) return;
+    keysOverlay.remove();
+    keysOverlay = null;
+    releaseTrap();
+  }
+  function openShortcutHelp() {
+    if (keysOverlay) return;
+    keysOverlay = el(
+      '<div class="overlay shell-keys-overlay"><div class="dialog-card shell-keys" role="dialog" aria-modal="true" aria-labelledby="shell-keys-title">' +
+      '<h2 id="shell-keys-title">Tastenkürzel</h2><dl class="shell-keys-list"></dl>' +
+      '<p class="hint">Die Einzeltasten wirken nicht, solange ein Eingabefeld den Fokus hat.</p>' +
+      '<div class="actions"><button type="button" class="btn btn-secondary">Schließen</button></div>' +
+      "</div></div>"
+    );
+    const dl = keysOverlay.querySelector("dl");
+    SHORTCUTS.forEach(([keys, text]) => {
+      const dt = document.createElement("dt");
+      keys.split(" + ").forEach((k, i) => {
+        if (i) dt.appendChild(document.createTextNode(" + "));
+        const kbd = document.createElement("kbd");
+        kbd.textContent = k;
+        dt.appendChild(kbd);
+      });
+      const dd = document.createElement("dd");
+      dd.textContent = text;
+      dl.appendChild(dt);
+      dl.appendChild(dd);
+    });
+    keysOverlay.querySelector(".actions .btn").addEventListener("click", closeShortcutHelp);
+    keysOverlay.addEventListener("mousedown", (ev) => {
+      if (ev.target === keysOverlay) closeShortcutHelp();
+    });
+    document.body.appendChild(keysOverlay);
+    const card = keysOverlay.querySelector(".dialog-card");
+    trapIn(card, closeShortcutHelp);
+    keysOverlay.querySelector(".actions .btn").focus();
+  }
+
+  function shortcutKeydown(ev) {
+    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
+    if (ev.key !== "/" && ev.key !== "n" && ev.key !== "?") return;
+    if (typingTarget(ev.target) || typingTarget(document.activeElement) || modalOpen()) return;
+    if (ev.key === "?") {
+      ev.preventDefault();
+      openShortcutHelp();
+    } else if (ev.key === "/") {
+      const input = pageSearchInput();
+      if (!input) return;
+      ev.preventDefault();
+      input.focus();
+      if (typeof input.select === "function") input.select();
+    } else {
+      const btn = primaryAction();
+      if (!btn) return;
+      ev.preventDefault();
+      btn.click();
+    }
+  }
+  window.addEventListener("keydown", shortcutKeydown);
+
+  // `?neu=1` (vor dem # oder in der Hash-Abfrage) aus dem Aktionsregister: sobald der Seitenkopf
+  // seinen Primärknopf zeigt, ihn einmal auslösen — öffnet das Anlegen-Formular, führt nichts aus.
+  // Danach verschwindet der Parameter aus der Adresse, damit Neuladen oder Zurück nicht erneut
+  // öffnet. Kommt der Knopf nicht binnen 8 s (fehlendes Recht, andere Ansicht), passiert nichts.
+  function stripNewParam() {
+    const search = new URLSearchParams(location.search);
+    search.delete("neu");
+    let hash = location.hash;
+    const qi = hash.indexOf("?");
+    if (qi >= 0) {
+      const hp = new URLSearchParams(hash.slice(qi + 1));
+      hp.delete("neu");
+      const rest = hp.toString();
+      hash = hash.slice(0, qi) + (rest ? "?" + rest : "");
+    }
+    const s = search.toString();
+    history.replaceState(history.state, "", location.pathname + (s ? "?" + s : "") + hash);
+  }
+  function openPrimaryFromUrl() {
+    const qi = location.hash.indexOf("?");
+    const inHash = qi >= 0 && new URLSearchParams(location.hash.slice(qi + 1)).get("neu") === "1";
+    if (!inHash && new URLSearchParams(location.search).get("neu") !== "1") return;
+    const started = Date.now();
+    let observer = null;
+    const attempt = () => {
+      const btn = primaryAction();
+      if (btn) {
+        if (observer) observer.disconnect();
+        stripNewParam();
+        btn.click();
+        return true;
+      }
+      if (Date.now() - started > 8000) {
+        if (observer) observer.disconnect();
+        return true;
+      }
+      return false;
+    };
+    if (attempt()) return;
+    observer = new MutationObserver(() => attempt());
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
+    setTimeout(() => { if (observer) observer.disconnect(); }, 8500);
+  }
 
   // ==========================================================================
   // Mobiles Sheet
@@ -1613,6 +1856,25 @@
     announceCustomer();
     ensureDialog(); // im Hintergrund, damit das erste Strg+K sofort sitzt
     refreshNav();
+    addShortcutMenuEntry();
+    openPrimaryFromUrl();
+  }
+
+  // Hinweis auf die Kürzel im Kontomenü, vor „Handbuch"/„Abmelden" — wie account-menu.js seine
+  // Einträge selbst einhängt, damit keine index.html ihr Markup ändern muss.
+  function addShortcutMenuEntry() {
+    const dropdown = document.getElementById("account-dropdown");
+    if (!dropdown || dropdown.querySelector(".account-keys")) return;
+    const item = el('<button type="button" class="account-item account-keys">Tastenkürzel <kbd>?</kbd></button>');
+    item.addEventListener("click", () => {
+      dropdown.classList.add("hidden");
+      const btn = document.getElementById("account-btn");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+      openShortcutHelp();
+    });
+    const before = dropdown.querySelector('[data-link="help"]') || dropdown.querySelector('[data-link="logout"]');
+    if (before) before.before(item);
+    else dropdown.appendChild(item);
   }
 
   // Öffentliche Schnittstelle. window.stack ist von links.js eingefroren, also
@@ -1620,6 +1882,7 @@
   // ergänzen, ist nur Bequemlichkeit und darf scheitern.
   const shellApi = {
     openPalette: openPalette,
+    openShortcutHelp: openShortcutHelp,
     setCustomer: setCustomer,
     followCustomer: followCustomer,
     toast: toast,

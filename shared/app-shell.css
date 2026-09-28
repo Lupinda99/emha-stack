@@ -225,7 +225,9 @@
   white-space: nowrap;
 }
 .shell-search:hover { border-color: var(--action-primary); color: var(--text-primary); }
-.shell-search kbd {
+.shell-search kbd,
+.shell-keys kbd,
+.account-keys kbd {
   font-family: var(--font-mono);
   font-size: var(--fs-2xs);
   border: 1px solid var(--border-default);
@@ -236,6 +238,19 @@
 }
 
 .shell-burger { display: none; }
+
+/* --- Tastenkürzel-Hilfe („?", Design-Runde 3) --------------------------------
+   Ein .dialog-card aus tokens.css; hier nur die Zwei-Spalten-Liste Taste → Wirkung. */
+.shell-keys-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-3);
+  align-items: baseline;
+}
+.shell-keys-list dt { white-space: nowrap; color: var(--text-secondary); font-size: var(--fs-xs); }
+.shell-keys-list dd { margin: 0; font-size: var(--fs-sm); }
+.account-keys { display: flex; justify-content: space-between; align-items: center; }
 
 /* --- Glocke: „Heute" und Posteingang (shared/bell.js, 2026-09-26) ------------
    Der Knopf ist ein gewöhnlicher .icon-btn. Die Zahl ist Beiwerk fürs Auge —
@@ -622,7 +637,7 @@
 
   .shell-palette-overlay { padding: var(--space-3); align-items: flex-start; }
   .shell-palette { max-height: calc(100vh - 2 * var(--space-3)); }
-  .shell-palette-foot { display: none; }
+  .shell-palette-foot, .account-keys { display: none; }
 
   /* Glocke: das Panel nimmt die ganze Breite unter der Kopfleiste. Die
      Kürzel-Zeile im Fuß entfällt (keine Tastatur). */

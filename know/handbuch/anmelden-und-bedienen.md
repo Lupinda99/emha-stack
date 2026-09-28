@@ -2,7 +2,7 @@
 titel: Anmelden und bedienen
 teil: einstieg
 reihenfolge: 2
-kurz: Anmeldung mit zweitem Faktor, Kontomenü, Navigation, Suche mit Strg+K, die Glocke mit „Heute“ und Posteingang, Kundenauswahl und Zeilenmenüs.
+kurz: Anmeldung mit zweitem Faktor, Kontomenü, Navigation, Suche mit Strg+K, Tastenkürzel, die Glocke mit „Heute“ und Posteingang, Kundenauswahl und Zeilenmenüs.
 ---
 
 # Anmelden
@@ -76,6 +76,27 @@ die **globale Suche**. Sie findet Apps, Kunden und Treffer aus Tickets, Dokument
 den anderen angebundenen Apps. Mit der Maus erreichst du sie über die Lupe oben rechts (auf sehr
 breiten Bildschirmen steht dort „Suche“). Mit den Pfeiltasten auswählen, mit <kbd>Enter</kbd> öffnen. Du
 findest nur, was du auch sehen darfst.
+
+Ohne Eingabe zeigt die Suche zuerst **Zuletzt geöffnet** (deine zuletzt gewählten Kunden — ein
+Klick setzt den Kunden oben als aktiven Kunden), darunter **Aktionen** und die **Module** mit ihrer
+Kategorie. Aktionen sind Abkürzungen zu einem Formular, sie führen selbst nichts aus: Ticket
+anlegen, Kunde anlegen, Runbook starten, Monitor anlegen, Domain prüfen, Passwort erzeugen,
+Kurzlink anlegen, Datei freigeben, Etikett drucken, Notfallkarte öffnen. Ist ein Kunde gewählt,
+sind „Ticket anlegen“ und „Runbook starten“ für ihn vorbelegt. Du siehst nur Aktionen der Apps, die
+du öffnen darfst; tippst du z. B. „dns“ oder „ticket“, filtert die Liste mit.
+
+# Tastenkürzel
+
+Außerhalb von Eingabefeldern gelten in jeder App dieselben Einzeltasten:
+
+| Taste | Wirkung |
+|---|---|
+| <kbd>/</kbd> | springt in das Suchfeld der Liste auf der Seite |
+| <kbd>n</kbd> | löst den Hauptknopf oben rechts aus, z. B. „Ticket anlegen“ oder „Kunde anlegen“ |
+| <kbd>?</kbd> | zeigt alle Kürzel (auch im Kontomenü unter „Tastenkürzel“) |
+| <kbd>Strg</kbd> + <kbd>K</kbd> | Suche und Befehle |
+
+Solange du in einem Feld schreibst oder ein Dialog offen ist, tun die Einzeltasten nichts.
 
 # Glocke: Heute und Posteingang
 
