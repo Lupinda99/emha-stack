@@ -3346,6 +3346,8 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
    ========================================================================== */
 
 /* 10a e1-doku (doku, emergency) */
+.fw-semibold { font-weight: var(--fw-semibold) !important; }
+.pre-line { white-space: pre-line !important; }
 
 
 /* 10b e1-listen (tickets, status, runbooks, go, customers, settings) */
