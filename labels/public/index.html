@@ -37,7 +37,26 @@
   </header>
 
   <main class="page-narrow no-print" id="main">
-    <div class="view-header"><div><h1>Etiketten</h1><p>Asset-Etiketten, Kabel- und Patchfeldbeschriftung, WLAN-Zugangskarten, Link- oder Kontakt-QR-Codes — druckfertig, einzeln oder als Stapel.</p></div></div>
+    <div class="view-header">
+      <div><h1>Etiketten</h1><p>Asset-Etiketten, Kabel- und Patchfeldbeschriftung, WLAN-Zugangskarten, Link- oder Kontakt-QR-Codes — druckfertig, einzeln oder als Stapel.</p></div>
+      <div class="view-header-actions">
+        <div class="more-menu">
+          <button type="button" class="btn btn-secondary" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="labels-more-list">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
+            Mehr
+          </button>
+          <div class="menu more-menu-list" id="labels-more-list" role="menu" aria-label="Weitere Funktionen" hidden>
+            <span id="csv-import-wrap">
+              <button type="button" class="menu-item" role="menuitem" id="csv-import-btn" data-perm="labels.drucken" data-perm-mode="hide">CSV importieren</button>
+              <input type="file" id="csv-file" accept=".csv" hidden aria-label="CSV-Datei für Import auswählen">
+            </span>
+            <span id="doku-import-wrap">
+              <button type="button" class="menu-item" role="menuitem" id="doku-import-toggle-btn">Aus doku übernehmen</button>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
     <section class="card">
       <div class="type-picker">
         <label for="type-select">Art</label>
@@ -56,20 +75,12 @@
       <p id="codetype-note" class="muted hidden"></p>
 
       <div id="rows-wrap">
+        <div id="rows-header" class="label-row-header" aria-hidden="true"></div>
         <div id="rows"></div>
         <p id="rows-live-status" class="sr-only" role="status" aria-live="polite"></p>
         <div class="actions">
           <button type="button" class="btn btn-ghost" id="add-row-btn">+ Zeile</button>
           <button type="button" class="btn btn-ghost" id="series-toggle-btn">Serie erzeugen</button>
-          <span id="csv-import-wrap">
-            <label class="btn btn-ghost import-label" data-perm="labels.drucken" data-perm-mode="hide">
-              CSV importieren
-              <input type="file" id="csv-file" accept=".csv" class="sr-only" aria-label="CSV-Datei für Import auswählen">
-            </label>
-          </span>
-          <span id="doku-import-wrap">
-            <button type="button" class="btn btn-ghost" id="doku-import-toggle-btn">Aus doku übernehmen</button>
-          </span>
         </div>
 
         <div id="doku-import-panel" class="hidden">
@@ -95,11 +106,11 @@
 
         <div id="series-panel" class="hidden">
           <div class="label-row">
-            <input type="text" id="series-prefix" placeholder="Präfix (optional)">
-            <input type="number" id="series-start" placeholder="Start" value="1">
-            <input type="number" id="series-end" placeholder="Ende" value="10">
-            <input type="number" id="series-step" placeholder="Schrittweite" value="1" min="1">
-            <input type="number" id="series-padding" placeholder="Stellen (0 = ohne)" value="0" min="0" max="6">
+            <div class="field"><label for="series-prefix">Präfix <span class="muted">(optional)</span></label><input type="text" id="series-prefix"></div>
+            <div class="field"><label for="series-start">Start</label><input type="number" id="series-start" value="1"></div>
+            <div class="field"><label for="series-end">Ende</label><input type="number" id="series-end" value="10"></div>
+            <div class="field"><label for="series-step">Schrittweite</label><input type="number" id="series-step" value="1" min="1"></div>
+            <div class="field"><label for="series-padding">Stellen <span class="muted">(0 = ohne)</span></label><input type="number" id="series-padding" value="0" min="0" max="6"></div>
           </div>
           <p id="series-preview" class="muted"></p>
           <button type="button" class="btn btn-ghost btn-sm" id="series-apply-btn">Zeilen erzeugen</button>
@@ -119,10 +130,10 @@
 
       <div id="patch-fields" class="hidden">
         <div class="label-row">
-          <input type="text" id="patch-prefix" placeholder="Präfix (optional, z. B. „Port “)">
-          <input type="number" id="patch-start" placeholder="Start-Port" value="1" min="1" max="9999">
-          <input type="number" id="patch-count" placeholder="Anzahl" value="24" min="1" max="96">
-          <input type="number" id="patch-spacing" placeholder="Portabstand (mm)" value="12.5" min="6" max="50" step="0.5">
+          <div class="field"><label for="patch-prefix">Präfix <span class="muted">(optional, z. B. „Port “)</span></label><input type="text" id="patch-prefix"></div>
+          <div class="field"><label for="patch-start">Start-Port</label><input type="number" id="patch-start" value="1" min="1" max="9999"></div>
+          <div class="field"><label for="patch-count">Anzahl</label><input type="number" id="patch-count" value="24" min="1" max="96"></div>
+          <div class="field"><label for="patch-spacing">Portabstand (mm)</label><input type="number" id="patch-spacing" value="12.5" min="6" max="50" step="0.5"></div>
         </div>
       </div>
 
@@ -138,27 +149,33 @@
           </select>
         </span>
         <p id="format-note" class="muted hidden"></p>
-        <div id="calibration-wrap" class="hidden">
-          <label for="offset-x">Justierung X (mm)</label>
-          <input type="number" id="offset-x" value="0" step="0.5" min="-5" max="5">
-          <label for="offset-y">Justierung Y (mm)</label>
-          <input type="number" id="offset-y" value="0" step="0.5" min="-5" max="5">
-          <a id="calibration-link" class="btn btn-ghost btn-sm" href="#" download="kalibrierung.pdf">Kalibrierungsseite</a>
-        </div>
         <label class="row-checkbox" style="flex-basis:100%">
           <input type="checkbox" id="blackwhite-check">
           Schwarz-Weiß-Modus (für Thermodrucker, ohne Grautöne)
         </label>
       </div>
 
+      <details class="fold" id="calibration-wrap">
+        <summary>Erweitert <span class="muted">— Justierung für den Bogen</span></summary>
+        <div class="fold-body">
+          <div class="label-row">
+            <div class="field"><label for="offset-x">Justierung X (mm)</label><input type="number" id="offset-x" value="0" step="0.5" min="-5" max="5"></div>
+            <div class="field"><label for="offset-y">Justierung Y (mm)</label><input type="number" id="offset-y" value="0" step="0.5" min="-5" max="5"></div>
+            <a id="calibration-link" class="btn btn-ghost btn-sm" href="#" download="kalibrierung.pdf">Kalibrierungsseite</a>
+          </div>
+        </div>
+      </details>
+
       <div class="actions">
         <button type="button" class="btn btn-primary" id="generate-btn" data-perm="labels.drucken">Erzeugen</button>
       </div>
       <p id="form-status" class="muted" role="status"></p>
-      <div id="pdf-result" class="hidden">
-        <a id="pdf-download-link" class="btn btn-ghost" download="labels.pdf">PDF erneut herunterladen</a>
-      </div>
-      <div id="recent-labels"></div>
+      <section class="tool-result">
+        <div id="pdf-result" class="hidden">
+          <a id="pdf-download-link" class="btn btn-ghost" download="labels.pdf">PDF erneut herunterladen</a>
+        </div>
+        <div id="recent-labels"></div>
+      </section>
     </section>
 
     <section class="card">
@@ -186,15 +203,15 @@
 
       <div id="template-save-panel" class="hidden">
         <div class="label-row">
-          <input type="text" id="template-name" placeholder="Vorlagenname (z. B. Kundenname)">
+          <div class="field"><label for="template-name">Vorlagenname</label><input type="text" id="template-name" placeholder="z. B. Kundenname"></div>
           <label class="btn btn-ghost import-label">
             Logo wählen (PNG/JPG, optional)
             <input type="file" id="template-logo-file" accept="image/png,image/jpeg" class="sr-only">
           </label>
         </div>
         <div class="label-row">
-          <label for="template-customer" class="sr-only">Kunde</label>
-          <input type="text" id="template-customer" placeholder="Kunde (optional)" list="template-customer-options" autocomplete="off">
+          <div class="field"><label for="template-customer">Kunde <span class="muted">(optional)</span></label>
+            <input type="text" id="template-customer" placeholder="Kunde wählen" list="template-customer-options" autocomplete="off"></div>
           <datalist id="template-customer-options"></datalist>
         </div>
         <p id="template-logo-note" class="muted hidden"></p>
@@ -211,6 +228,7 @@
   </main>
 
   <script src="/shared/account-menu.js"></script>
+  <script src="/shared/more-menu.js"></script>
   <script src="/shared/row-menu.js"></script>
   <script src="/shared/dialog.js"></script>
   <script src="/shared/perms-ui.js"></script>
