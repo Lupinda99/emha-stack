@@ -395,7 +395,7 @@ async function renderRmmReport(customerId) {
   const view = document.getElementById("view");
   view.innerHTML = loadingHtml("Erstellt Bericht …");
   const r = await api(`/api/customers/${customerId}/rmm-report`);
-  setHeaderPath("Compliance-Bericht");
+  setHeaderPath([r.customer.name, `#/kunden/${r.customer.id}`], ["Geräte", `#/kunden/${r.customer.id}/geraete`], "Compliance-Bericht");
   const pct = r.total ? Math.round((r.compliant / r.total) * 100) : 0;
   const cell = ([s, text]) => {
     const [kind] = REPORT_STATE[s] || REPORT_STATE.unknown;
@@ -403,7 +403,7 @@ async function renderRmmReport(customerId) {
   };
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/kunden/${r.customer.id}">${escapeHtml(r.customer.name)}</a> / <a href="#/kunden/${r.customer.id}/agenten">Agenten</a></div>
+      <div><div class="crumb"><a href="#/kunden/${r.customer.id}">${escapeHtml(r.customer.name)}</a> / <a href="#/kunden/${r.customer.id}/geraete">Geräte</a></div>
         <h1>Compliance-Bericht</h1>
         <p class="m-0 muted">Stand ${escapeHtml(window.stackFormat.dateTime(r.generatedAt))}${r.recommended ? ` · empfohlene Agent-Version ${escapeHtml(r.recommended)}` : ""}</p></div>
       <div class="cluster no-print">
@@ -414,10 +414,10 @@ async function renderRmmReport(customerId) {
     </div>
     ${r.total === 0 ? `<div class="empty-state"><h2>Keine Agenten</h2><p>Für diesen Kunden meldet noch kein Gerät.</p></div>` : `
     <section class="kpi-grid">
-      ${kpiTileHtml({ label: "Konform", href: `#/kunden/${r.customer.id}/agenten`, value: `${pct} %`, sub: `${r.compliant} von ${r.total} Geräten`, tone: pct < 100 ? "warn" : "" })}
+      ${kpiTileHtml({ label: "Konform", href: `#/kunden/${r.customer.id}/geraete?filter=agent`, value: `${pct} %`, sub: `${r.compliant} von ${r.total} Geräten`, tone: pct < 100 ? "warn" : "" })}
       ${r.criteria.map((c) => {
         const s = r.summary[c.key];
-        return kpiTileHtml({ label: c.label, href: `#/kunden/${r.customer.id}/agenten`, value: `${s.ok}/${r.total}`, sub: [s.fail ? `${s.fail} Verstoß` : "", s.warn ? `${s.warn} prüfen` : "", s.unknown ? `${s.unknown} ohne Daten` : ""].filter(Boolean).join(" · ") || "alles in Ordnung",
+        return kpiTileHtml({ label: c.label, href: `#/kunden/${r.customer.id}/geraete?filter=agent`, value: `${s.ok}/${r.total}`, sub: [s.fail ? `${s.fail} Verstoß` : "", s.warn ? `${s.warn} prüfen` : "", s.unknown ? `${s.unknown} ohne Daten` : ""].filter(Boolean).join(" · ") || "alles in Ordnung",
           tone: s.fail ? "danger" : s.warn ? "warn" : "" });
       }).join("")}
     </section>

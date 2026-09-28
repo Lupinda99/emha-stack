@@ -60,7 +60,8 @@ function customerHeaderHtml(customer) {
   const id = customer.id;
   const items = [
     ...(meState.canWrite ? [{ label: "Standort anlegen", id: "ctabs-new-location-btn" }] : []),
-    { label: "Daten importieren", id: "ctabs-import-btn" },
+    // Review M14: wie vorher in der IT-Doku nur mit Schreibrecht.
+    ...(meState.canWrite ? [{ label: "Daten importieren", id: "ctabs-import-btn" }] : []),
     ...(can("doku.export") ? [{ label: "Alles exportieren", id: "ctabs-export-all-btn" }] : []),
     { label: "Änderungsverlauf", href: `#/datenpflege/verlauf/${id}` },
     ...notfallblattMenuItems(id),
@@ -76,7 +77,6 @@ function customerHeaderHtml(customer) {
     </div>
     <div class="cluster">
       ${meState.canWrite ? `<button type="button" class="btn btn-secondary" id="ctabs-edit-btn">Bearbeiten</button>` : ""}
-      ${rmmButtonHtml(id)}
       ${toolsMenuHtml(items, { id: "ctabs" })}
     </div>
   </div>`;
@@ -111,7 +111,33 @@ function wireCustomerHeader(customer) {
 // (das Werkzeuge-Menü von IT-Doku samt `#itdoku-tab-menu`-Einschub — more-menu.js selbst arbeitet
 // über Ereignisdelegation am document und ist deshalb unabhängig davon, wohin sein Wurzelknoten
 // wandert) und `[data-edit-customer]` ("Richtlinie bearbeiten …" der RMM-Einstellungen).
-const RESCUE_HEADER_SELECTORS = ["#itdoku-primary", ".more-menu", "[data-edit-customer]"];
+// Welle 2 (Re-Review N1): dazu Download-Links und Druckknöpfe der eingebetteten Seite
+// (Compliance-Bericht: CSV, Drucken). Ein gerettetes `.more-menu` wird NICHT als zweiter
+// „Mehr"-Knopf eingesetzt, sondern in das eine Menü des Kundenkopfs einsortiert (N2).
+const RESCUE_HEADER_SELECTORS = ["#itdoku-primary", "[data-edit-customer]", "a[download]", "[data-print]"];
+
+// N2: Einträge eines geretteten Menüs der eingebetteten Seite (IT-Doku: IP-Plan, Reifegrad,
+// Checklisten, Drucken, Papierkorb samt Reiter-Einschub #itdoku-tab-menu; Bericht: Monatsbericht)
+// wandern als eigene Gruppe an den Anfang des Kundenmenüs — dieselben Knoten, Listener und IDs
+// bleiben erhalten. Einträge, deren Text es im Kundenmenü schon gibt, entfallen (jeder nur einmal).
+function mergeEmbeddedMenu(headMenuList, embeddedMenu, groupLabel) {
+  const list = embeddedMenu.querySelector(".more-menu-list");
+  if (!headMenuList || !list) return;
+  const have = new Set([...headMenuList.querySelectorAll(".menu-item")].map((x) => x.textContent.trim()));
+  const moved = [...list.children].filter((n) => !(n.classList.contains("menu-item") && have.has(n.textContent.trim())));
+  if (!moved.some((n) => n.classList.contains("menu-item") || n.id)) return;
+  const frag = document.createDocumentFragment();
+  const label = document.createElement("div");
+  label.className = "menu-label";
+  label.setAttribute("role", "presentation");
+  label.textContent = groupLabel;
+  frag.append(label, ...moved);
+  const sep = document.createElement("div");
+  sep.className = "menu-sep";
+  sep.setAttribute("role", "separator");
+  frag.append(sep);
+  headMenuList.prepend(frag);
+}
 
 // Setzt Kopf+Reiter ein: ersetzt ein evtl. vorhandenes .view-header (das die eingebettete Ansicht
 // noch selbst baut) oder stellt sie an den Anfang. Einzige Stelle, die das DOM dafür anfasst —
@@ -121,16 +147,29 @@ function renderCustomerHeaderAndTabs() {
   setShellCustomer(customerTabsCustomer);
   const existing = view.querySelector(":scope > .view-header");
   const rescued = [];
+  const menus = [];
+  let subTitle = null;
   if (existing) {
     for (const sel of RESCUE_HEADER_SELECTORS) {
-      const node = existing.querySelector(sel);
-      if (node) {
+      for (const node of existing.querySelectorAll(sel)) {
+        if (node.closest(".more-menu")) continue;   // steckt im Menü, kommt mit dem Menü
         node.remove();
         rescued.push(node);
       }
     }
+    for (const m of existing.querySelectorAll(".more-menu")) { m.remove(); menus.push(m); }
+    // N1: Titel der eingebetteten Seite als Unterüberschrift erhalten, wenn er mehr sagt als der
+    // Reiter (Compliance-Bericht im Reiter Geräte) — nicht, wenn er nur den Kunden- oder
+    // Reiternamen wiederholt (IT-Doku, Alarme, RMM-Einstellungen).
+    const h1 = existing.querySelector("h1");
+    const tab = window.dokuNav.CUSTOMER_TABS.find((t) => t.key === customerTabsActive);
+    const title = h1 ? h1.textContent.trim() : "";
+    if (title && title !== customerTabsCustomer.name && !title.startsWith(customerTabsCustomer.name) && (!tab || tab.label !== title)) {
+      const intro = h1.parentElement.querySelector(":scope > p");
+      subTitle = `<div class="mb-3" data-embedded-title><h2 class="mt-0 mb-1">${escapeHtml(title)}</h2>${intro ? `<p class="m-0 muted">${intro.innerHTML}</p>` : ""}</div>`;
+    }
   }
-  const html = customerHeaderHtml(customerTabsCustomer) + customerTabsNavHtml();
+  const html = customerHeaderHtml(customerTabsCustomer) + customerTabsNavHtml() + (subTitle || "");
   if (existing) existing.outerHTML = html;
   else view.insertAdjacentHTML("afterbegin", html);
   const head = view.querySelector(":scope > .view-header");
@@ -141,6 +180,8 @@ function renderCustomerHeaderAndTabs() {
     // (Schrank/Datensatz anlegen, Richtlinie bearbeiten …) bleibt die auffälligste.
     for (let i = rescued.length - 1; i >= 0; i--) cluster.prepend(rescued[i]);
   }
+  const tabLabel = (window.dokuNav.CUSTOMER_TABS.find((t) => t.key === customerTabsActive) || {}).label || "Diese Seite";
+  for (const m of menus) mergeEmbeddedMenu(head.querySelector("#ctabs-dropdown"), m, tabLabel);
   wireCustomerHeader(customerTabsCustomer);
 }
 
@@ -208,8 +249,8 @@ async function renderCustomerTickets(customerId) {
         ? `<div class="empty-state">
              <h2>Tickets dieses Kunden</h2>
              <p>doku fragt die offenen Tickets eines Kunden (noch) nicht selbst ab — die Liste lebt in tickets.</p>
-             <div class="cluster"><a class="btn btn-primary" href="${openHref}" data-link="app:tickets">Tickets dieses Kunden in tickets öffnen</a>
-               ${newHref ? `<a class="btn btn-secondary" href="${newHref}" data-link="app:tickets">Neues Ticket</a>` : ""}</div>
+             <div class="cluster"><a class="btn btn-primary" href="${openHref}">Tickets dieses Kunden in tickets öffnen</a>
+               ${newHref ? `<a class="btn btn-secondary" href="${newHref}">Neues Ticket</a>` : ""}</div>
            </div>`
         : `<div class="empty-state"><h2>Kein Kundenstamm-Verweis</h2><p>Dieser Kunde ist nicht mit dem Kundenstamm verknüpft — tickets kann ihn nicht zuordnen.</p></div>`}
     </section>`;
@@ -239,7 +280,9 @@ async function renderCustomerAlertsTab(customerId, query) {
   // vorhandenen .view-header (Offen-Ansicht, renderCustomerAlerts baut noch einen — withCustomerTabs
   // ersetzt ihn gleich wieder), sonst an den Anfang (Vorfälle, eingebettet ohne eigenen Kopf,
   // Fix-Runde 1 I3).
-  const head = view.querySelector(":scope > .view-header");
-  if (head) head.insertAdjacentHTML("afterend", alarmModeToggleHtml(customerId, mode));
+  // Re-Review N3: unter die Reiterleiste, falls der Beobachter den Kundenkopf schon eingesetzt hat
+  // (nach einer Alarmaktion läuft er vor dieser Fortsetzung) — sonst hinter den eigenen Kopf.
+  const anchor = view.querySelector(":scope > nav.customer-tabs") || view.querySelector(":scope > .view-header");
+  if (anchor) anchor.insertAdjacentHTML("afterend", alarmModeToggleHtml(customerId, mode));
   else view.insertAdjacentHTML("afterbegin", alarmModeToggleHtml(customerId, mode));
 }

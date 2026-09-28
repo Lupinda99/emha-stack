@@ -1152,7 +1152,7 @@ const RMM_BTN_ICON =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path><path d="M7 11l2-2 2 3 2-4 2 3h2"></path></svg>';
 function rmmButtonHtml(customerId) {
   if (!can("rmm.view")) return "";
-  const href = customerId ? `#/rmm/geraete?zustand=&kunde=${customerId}` : "#/rmm";
+  const href = customerId ? `#/kunden/${customerId}/geraete?filter=agent` : "#/rmm";
   return `<a class="btn btn-secondary" href="${href}" title="${customerId ? "RMM dieses Kunden" : "RMM-Übersicht"}">${RMM_BTN_ICON} RMM</a>`;
 }
 
@@ -3929,10 +3929,6 @@ let itDokuActiveTab = "network-overview";
 // Reset in renderItDoku on every navigation to the page, from the ?location= query param or the
 // customer's first location.
 let itDokuActiveLocationId = null;
-// Ein `?tab=assets`-Link aus der Zeit vor Runde 3 meinte den eigenen Assets-Reiter — der ist
-// jetzt der untere Abschnitt des Lizenz-Reiters, also wird nach dem Zeichnen dorthin gesprungen.
-// Einmalig, deshalb ein Merker statt eines Zustands: der nächste Reiterwechsel springt nicht mehr.
-let itDokuScrollToVertraege = false;
 // `?open=<id>` aus einem Suchtreffer oder einer Verknüpfung: nach dem Zeichnen der Liste geht der
 // Bearbeiten-Dialog genau dieses Datensatzes auf. Ebenfalls einmalig.
 let itDokuOpenRecordId = null;
@@ -3943,7 +3939,8 @@ let itDokuOpenRecordId = null;
 // den alten Adressen `/vlans`, `/verbindungen`, `/netzwerkplan`, `/dokumente` dazu. `assets` zeigte
 // vor Task 4 auf den Lizenzen-Reiter (Migration 021 hatte Assets dort untergebracht) — jetzt gibt es
 // wieder einen eigenen Reiter, der Alias entfällt.
-const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents", netzwerk: "network-overview", dokumente: "documents" };
+// Review M4: auch die deutschen Schlüssel aus dokuNav.IT_DOKU_SECTIONS (standorte/benutzer/zugaenge/lizenzen).
+const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents", netzwerk: "network-overview", dokumente: "documents", standorte: "racks", benutzer: "users", zugaenge: "access-credentials", lizenzen: "licenses" };
 // Task 4 (Navigations-Umbau Welle 1, 2026-09-28): Microsoft 365 und Assets waren Unterabschnitte
 // von Benutzer bzw. Lizenzen (Migration 021) — jetzt eigene Reiter (dieselben Bausteine,
 // window.dokuM365.mountUsers/mountLicenses bzw. renderAssetsSection, nur an einem eigenen Ort).
@@ -3959,7 +3956,6 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
   const wantedTab = IT_DOKU_TAB_ALIASES[initialTab] || initialTab;
   if (wantedTab && itDokuTabKeys().includes(wantedTab)) {
     itDokuActiveTab = wantedTab;
-    itDokuScrollToVertraege = initialTab === "assets";
     // Fix-Runde 1 (I6): `open=plan|conn|vlan` (aus legacyRedirect, altes /netzwerkplan,
     // /verbindungen, /vlans) meint im Netzwerk-Reiter einen aufzuklappenden Abschnitt, nirgends
     // sonst einen Datensatz — die beiden Bedeutungen von `open` überschneiden sich nie: der
@@ -3996,29 +3992,18 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
       </div>
       <div class="cluster">
         <span id="itdoku-primary"></span>
-        ${rmmButtonHtml(customerId)}
         ${toolsMenuHtml(
+          // Re-Review N2 (Welle 2): nur noch, was die IT-Doku selbst kann. Kundenweites (Bearbeiten,
+          // Standort anlegen, Importieren, Alles exportieren, Notfallblatt, Module, Verlauf,
+          // Löschen) steht einmal im Kundenkopf; Verbindungen/Netzwerkplan sind Abschnitte im
+          // Reiter Netzwerk. Der Rahmen sortiert diese Einträge in das eine Menü des Kopfs ein.
           [
-            { group: "Kunde" },
-            { label: "Übersicht (Kennzahlen, Standorte, Agent)", href: `#/kunden/${customerId}` },
-            { label: "Verbindungen", href: `#/kunden/${customerId}/verbindungen` },
-            { label: "Netzwerkplan", href: `#/kunden/${customerId}/netzwerkplan` },
-            { label: "Verlauf", href: `#/datenpflege/verlauf/${customerId}` },
-            { label: "Fristen", href: `#/datenpflege/fristen?tage=90&kunde=${customerId}` },
+            { label: "Fristen dieses Kunden", href: `#/datenpflege/fristen?tage=90&kunde=${customerId}` },
             { label: "IP-Plan", id: "itdoku-ipplan-btn" },
             { label: "Doku-Reifegrad", id: "itdoku-reifegrad-btn" },
             { label: "Checklisten (On-/Offboarding)", id: "itdoku-checklists-btn" },
-            ...customerModuleItems(customer.central_id),
-            { group: "Ausgeben" },
             { label: "Drucken / Exportieren", id: "itdoku-print-btn" },
-            ...notfallblattMenuItems(customerId),
-            ...(can("doku.export") ? [{ label: "Alles exportieren (ZIP)", id: "itdoku-export-all-btn" }] : []),
-            { group: "Werkzeuge" },
-            ...(meState.canWrite ? [{ label: "Daten importieren", id: "itdoku-import-btn" }] : []),
-            ...(meState.canWrite ? [{ label: "Standort anlegen", id: "itdoku-new-location-btn" }] : []),
             { label: "Papierkorb", id: "itdoku-trash-btn" },
-            ...(meState.canWrite ? [{ label: "Kunde bearbeiten", id: "itdoku-edit-customer-btn" }] : []),
-            ...(meState.isAdmin ? [{ label: "Kunde löschen", id: "itdoku-delete-customer-btn", danger: true }] : []),
           ],
           { id: "itdoku-tools", slotId: "itdoku-tab-menu" }
         )}
@@ -4196,7 +4181,6 @@ async function confirmDeleteCustomer(customerId, customer) {
 
 function wireItDokuMoreMenu(customerId, customer, locations) {
   const on = (id, fn) => document.getElementById(id)?.addEventListener("click", fn);
-  const redraw = () => renderItDoku(customerId);
   on("itdoku-ipplan-btn", () => {
     itDokuActiveTab = "network-overview";
     itDokuFocusIpPlan = true;
@@ -4218,11 +4202,6 @@ function wireItDokuMoreMenu(customerId, customer, locations) {
     document.getElementById("itdoku-reifegrad-close").addEventListener("click", closeDialog);
     mountCompletenessCard(document.getElementById("itdoku-reifegrad-mount"), customerId);
   });
-  wireExportAllButton("itdoku-export-all-btn", customerId, customer.name);
-  on("itdoku-import-btn", () => openImportStartDialog(customerId, customer.name, { locationId: null, locationName: "" }));
-  on("itdoku-new-location-btn", () => openLocationDialog(customerId, null, redraw));
-  on("itdoku-edit-customer-btn", () => openCustomerDialog(customer, redraw));
-  on("itdoku-delete-customer-btn", () => confirmDeleteCustomer(customerId, customer));
 }
 
 // Whole-customer printable export — everything the IT-Dokumentation page holds (every Standort's
@@ -4377,7 +4356,6 @@ function drawItDoku(customerId, locations) {
   const activate = (key) => {
     itDokuActiveTab = key;
     // Ein Reiterwechsel von Hand ist kein Deep-Link: weder springen noch einen Dialog öffnen.
-    itDokuScrollToVertraege = false;
     itDokuOpenRecordId = null;
     drawItDoku(customerId, locations);
     document.getElementById(`itdoku-tab-${key}`)?.focus();
@@ -7546,7 +7524,6 @@ if (window.stackRowMenu) {
     const cid = deviceViewState.customerId;
     const id = row.dataset.deviceId;
     return [
-      { label: "Geräteakte", href: `#/kunden/${cid}/geraet/g${id}` },
       { label: "Werkzeuge (Fernzugriff, Skripte)", href: `#/kunden/${cid}/geraete/${id}?tab=werkzeuge` },
       { label: "In der Tabelle bearbeiten", href: `#/kunden/${cid}/it-doku?tab=general-devices&open=${id}` },
     ];
@@ -7652,10 +7629,12 @@ function deviceSegmentedHtml(customerId, selection, segment, rows) {
     const s = p.toString();
     return s ? `${base}?${s}` : base;
   };
+  // Review M6: ohne rmm.view (keine Agentendaten) gibt es nur „Alle" — dann keine Segmente.
+  if (!deviceViewState.agentsAvailable) return "";
   return `<div class="segmented" id="dev-segmented" role="group" aria-label="Geräte filtern">${DEVICE_SEGMENTS.map(([key, label]) => {
     const n = M.filterRows(rows, key).length;
     const on = segment === key;
-    return `<a class="seg-btn${on ? " is-active" : ""}" href="${hrefFor(key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(label)} <span class="chip-count">${n}</span></a>`;
+    return `<a class="seg-btn${on ? " is-active" : ""}" href="${hrefFor(key)}" data-seg="${key}"${on ? ' aria-current="page"' : ""}>${escapeHtml(label)} <span class="chip-count">${n}</span></a>`;
   }).join("")}</div>`;
 }
 // Fix-Runde 1 (I5): die Segmentzahlen aus DENSELBEN Zeilen wie renderDeviceRail neu setzen, statt
@@ -7665,8 +7644,8 @@ function updateDeviceSegmentedCounts(rows) {
   const el = document.getElementById("dev-segmented");
   if (!el) return;
   const M = window.dokuDeviceListMerge;
-  el.querySelectorAll(".seg-btn").forEach((a, i) => {
-    const key = DEVICE_SEGMENTS[i] ? DEVICE_SEGMENTS[i][0] : "";
+  el.querySelectorAll(".seg-btn").forEach((a) => {
+    const key = a.dataset.seg || "";
     const countEl = a.querySelector(".chip-count");
     if (countEl) countEl.textContent = String(M.filterRows(rows, key).length);
   });
@@ -7685,7 +7664,7 @@ async function renderDevicesView(customerId, deviceId, query) {
   ]);
   deviceViewState = {
     customerId, items, total, filter: deviceViewState.customerId === customerId ? deviceViewState.filter || "" : "",
-    agents: agentsRes ? agentsRes.items : [], agentsAvailable: !!agentsRes, segment, customer,
+    agents: agentsRes ? agentsRes.items : [], agentsAvailable: !!agentsRes, segment: agentsRes ? segment : "", customer,
   };
   setHeaderPath(customer.name, "Geräte");
   setShellCustomer(customer);
@@ -7803,7 +7782,8 @@ function renderDeviceRail(selectedId) {
   document.getElementById("dev-count").textContent = `${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"}`;
 
   if (rows.length === 0) {
-    list.innerHTML = `<li class="dev-group">Kein Treffer</li>`;
+    // Review Focus 2: Leerzustand statt einer nackten Zeile.
+    list.innerHTML = `<li class="empty-state"><p>${deviceViewState.items.length || (deviceViewState.agents || []).length ? "Kein Gerät passt zu Suche oder Filter." : "Für diesen Kunden ist noch kein Gerät erfasst."}</p></li>`;
     return;
   }
 
