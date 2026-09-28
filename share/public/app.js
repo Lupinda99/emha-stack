@@ -499,7 +499,25 @@ function wireFilterTabs() {
   });
 }
 
+// Datei auf die noch gesperrte Ablage gezogen (Freigabe noch nicht erstellt): der Browser würde die
+// Datei sonst selbst öffnen und die Seite samt Formular verlassen. Abfangen und sagen, was fehlt.
+function guardDisabledDropZone() {
+  const panel = document.getElementById("send-files-panel");
+  const zone = panel && panel.querySelector("#drop-zone");
+  if (!zone) return;
+  const locked = () => panel.classList.contains("is-disabled");
+  zone.addEventListener("dragover", (ev) => { if (locked()) ev.preventDefault(); });
+  zone.addEventListener("drop", (ev) => {
+    if (!locked()) return;
+    ev.preventDefault();
+    const hint = document.getElementById("send-files-hint");
+    if (hint) hint.textContent = "Erst Freigabe erstellen — danach die Datei(en) hierher ziehen.";
+    if (window.stackDialog) window.stackDialog.warn("Erst Freigabe erstellen, dann Dateien hochladen.");
+  });
+}
+
 function wireCreateForm() {
+  guardDisabledDropZone();
   document.getElementById("create-share-btn").addEventListener("click", async () => {
     const btn = document.getElementById("create-share-btn");
     const resultEl = document.getElementById("create-result");
