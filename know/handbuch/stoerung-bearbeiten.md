@@ -66,10 +66,16 @@ Mail, und zwar je Frist: erst zur Reaktion, später noch einmal zur Lösung. Än
 
 # Die Ticketliste
 
-Oben stehen gespeicherte Ansichten als Chips: *Meine offenen*, *Nicht zugewiesen*,
-*SLA kritisch*, *Wartet auf Kunde*, *Heute fällig*, *Gelöst, nicht abgerechnet*. Eigene Ansichten
-legst du über „Ansicht speichern“ an. Unter „Weitere Filter“ gibt es Priorität, Tag, Kategorie,
-Vertrag, Quelle und Zeitraum.
+Über der Liste steht eine Werkzeugleiste. Ganz links die Auswahl **Ansicht**: gespeicherte
+Ansichten (*Meine offenen*, *Nicht zugewiesen*, *SLA in Gefahr*, *Wartet auf Kunde > 3 Tage*,
+*Heute fällig*, *Gelöst, nicht abgerechnet*), deine eigenen Ansichten und darunter die Gruppen und
+Personen, nach denen du die Zuständigkeit filterst. Daneben der Status (*Aktiv*, einzelne Status
+oder *Alle*) und die Suche. Unter „Weitere Filter“ gibt es Kunde, Sortierung, Priorität, Tag,
+Kategorie, Vertrag, Quelle und Zeitraum. Eine eigene Ansicht legst du über **„⋯“ → Aktuellen
+Filter als Ansicht speichern** an; dort benennst du sie auch um oder löschst sie.
+
+*Tätigkeit erfassen* und *Zeit messen* für ein Ticket stehen im Zeilenmenü (**„⋯“** am
+Zeilenende oder Rechtsklick).
 
 Das **Board** zeigt dieselben Tickets als Spalten je Status. Karten lassen sich mit der Maus, der
 Tastatur oder über das Menü verschieben. Für viele Tickets auf einmal (Status, Zuständig, Tags …)

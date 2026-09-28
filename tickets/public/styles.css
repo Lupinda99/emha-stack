@@ -4,50 +4,21 @@
 
 #view { margin-top: var(--space-5); }
 
-/* Kennzahlen-Kacheln der Übersicht: Wort + Zahl, Streifen links wie beim .callout. Der Zustand
-   steht als Wort in der Kachel, die Streifenfarbe trägt nur mit. */
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--space-3);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.kpi {
-  display: block;
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--kpi-color, var(--accent));
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--card);
-  padding: var(--space-3) var(--space-4);
-}
-button.kpi { cursor: pointer; }
-button.kpi:hover { background: var(--accent-wash); }
-.kpi:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.kpi .kpi-value {
-  display: block;
-  font-size: var(--fs-2xl);
-  font-weight: var(--fw-semibold);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-}
-.kpi .kpi-label { display: block; font-size: var(--fs-xs); color: var(--muted); margin-top: var(--space-1); }
-.kpi.is-danger { --kpi-color: var(--danger); }
-.kpi.is-warn { --kpi-color: var(--warn); }
-.kpi.is-ok { --kpi-color: var(--ok); }
-.kpi.is-neutral { --kpi-color: var(--border); }
-
 /* Klickbare Ticketzeilen. */
 .ticket-row { cursor: pointer; }
 .ticket-row .ticket-number { font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; }
 /* Der Titel bleibt einzeilig und wird bei Bedarf gekürzt; Tags stehen darunter, damit sie nicht
    mit dem Titel um dieselbe Zeile ringen. */
-.ticket-row td.title-cell { max-width: 42ch; }
+/* Design-Runde 2: die Titelspalte nimmt, was die übrigen Spalten übrig lassen (width 100 % +
+   max-width 0 ist der Tabellen-Kniff dafür), statt mit 42ch fest zu stehen — so passt die Liste
+   bei 1280 px ohne waagerechtes Scrollen, und auf breiten Schirmen wird der Titel länger. */
+.ticket-row td.title-cell { width: 100%; max-width: 0; min-width: 12rem; }
+.ticket-row td.num { white-space: nowrap; }
+/* Kunde und Zuständig einzeilig (voller Kundenname im Tooltip): eine Ticketzeile bleibt eine Zeile,
+   auch in der kompakten Dichte. */
+.ticket-row td.customer-cell { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticket-row td.assignee-cell { white-space: nowrap; }
+.ticket-row td.select-cell { padding-inline: var(--space-3) var(--space-2); }
 .ticket-row .title-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket-row td.date-cell { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: var(--fs-xs); }
 
@@ -275,14 +246,6 @@ button.kpi:hover { background: var(--accent-wash); }
   margin: calc(-1 * var(--space-2)) 0 var(--space-3);
 }
 .filter-more .field-row { margin-bottom: var(--space-2); }
-.view-chips { margin-bottom: var(--space-3); }
-/* Ansichten (public/saved-views.js): gleiche Höhe wie die Zuständigkeitsleiste; das ⋯ der aktiven
-   eigenen Ansicht ist ein schmaler Chip direkt dahinter, „Ansicht speichern" gestrichelt. */
-.view-chips .chip { min-height: 34px; }
-.view-chips .view-menu { display: inline-flex; }
-.view-chips .view-more { padding-inline: 0.55rem; }
-.view-chips .view-save { border-style: dashed; color: var(--muted); }
-.view-chips .view-save:hover { color: var(--text); }
 .active-chips { margin-bottom: var(--space-3); }
 /* Textvorlagen (public/text-templates.js): Label links, Knopf „Vorlage" rechts in derselben Zeile. */
 .tpl-label-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 28px; }
@@ -391,22 +354,8 @@ button.kpi:hover { background: var(--accent-wash); }
   .view-actions > .btn-primary { flex: 1 1 auto; justify-content: center; }
 }
 
-/* --- Kennzahlen als EINE Zeile ---------------------------------------------------------------- */
-.kpi-row { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.kpi-row .kpi { padding: var(--space-2) var(--space-3); min-height: 44px; }
-.kpi-row .kpi .kpi-value { font-size: var(--fs-xl); }
-@media (max-width: 1000px) { .kpi-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 480px) { .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .overview-card { margin-top: var(--space-5); }
 
-/* --- Werkzeugleiste einer Liste: Suche zuerst, bis ~480 px breit ---------------------------------- */
-.list-toolbar { margin-bottom: var(--space-3); }
-.list-toolbar .list-search { flex: 1 1 16rem; max-width: 30rem; min-height: 44px; }
-.list-toolbar select { width: auto; min-width: 9rem; max-width: 16rem; min-height: 44px; }
-@media (max-width: 640px) {
-  .list-toolbar .list-search { max-width: none; flex-basis: 100%; }
-  .list-toolbar select { flex: 1 1 45%; max-width: none; }
-}
 .list-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-2) 0; }
 .list-count { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .list-count strong { color: var(--text); }
@@ -422,6 +371,10 @@ button.kpi:hover { background: var(--accent-wash); }
   border-radius: var(--radius-md);
   background: var(--card);
 }
+/* „Im Kundenportal" als eigene, flache Karte unter der Faktenzeile statt loser Textzeile. */
+.portal-mode-card { margin-top: var(--space-3); padding: var(--space-3) var(--space-4); }
+.portal-mode-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; font-size: var(--fs-sm); }
+.portal-mode-line > label { font-weight: var(--fw-semibold); }
 .fact-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .fact-label { font-size: var(--fs-xs); color: var(--muted); font-weight: var(--fw-medium); }
 .fact-value { font-size: var(--fs-sm); display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
@@ -432,29 +385,6 @@ button.kpi:hover { background: var(--accent-wash); }
 .fact-tags .fact-select { min-width: 7rem; }
 .autosave-line { display: flex; flex-wrap: wrap; gap: var(--space-3); min-height: 1.4em; margin: var(--space-1) 0 0; font-size: var(--fs-sm); }
 .autosave-line .field-error { margin: 0; }
-
-/* Status als Segmentleiste: das aktive Segment trägt Zeichen + Wort, die Füllung verstärkt nur. */
-.segmented { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
-.seg-btn {
-  font: inherit;
-  font-size: var(--fs-sm);
-  min-height: 36px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-right: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
-  cursor: pointer;
-}
-.seg-btn:last-child { border-right: 0; }
-.seg-btn:hover { background: var(--accent-wash); }
-.seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.seg-btn.is-active { background: var(--accent-solid); color: #fff; font-weight: var(--fw-semibold); }
-:root[data-theme="dark"] .seg-btn.is-active { color: var(--accent-contrast); }
-@media (max-width: 640px) {
-  .segmented { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
-  .seg-btn { border-bottom: 1px solid var(--border); min-height: 44px; }
-}
 
 /* Karten der Hauptspalte: Überschrift als h2 in Kartengröße (die Seite hat genau ein h1). */
 .card-title { margin: 0; font-size: var(--fs-md); }
@@ -571,22 +501,20 @@ tr.is-inactive td { color: var(--muted); }
 /* Leistungsnachweis-Kopf für den Druck. */
 .report-head { display: none; }
 
-/* Ticketliste (2026-09-23): Zuständigkeits- und Statusleiste über der Werkzeugleiste. Die gewählte
-   Schaltfläche trägt ein Häkchen bzw. Fettschrift — die Füllung verstärkt nur. */
+/* Board (2026-09-23): Zuständigkeitsleiste über der Werkzeugleiste. Die gewählte Schaltfläche
+   trägt ein Häkchen — die Füllung verstärkt nur. Die Ticketliste hat stattdessen das Select
+   „Ansicht" in der Werkzeugleiste (Design-Runde 2). */
 .bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
 .bar-sep { width: 1px; align-self: stretch; min-height: 1.5rem; background: var(--border); margin-inline: var(--space-1); }
 .resp-bar .chip { min-height: 34px; }
-.status-bar .seg-btn { display: inline-flex; align-items: center; gap: 6px; }
-.status-bar .seg-btn .chip-count { font-weight: var(--fw-normal); }
 .team-badge { margin-left: 6px; }
 .assignee-name + .team-badge { vertical-align: baseline; }
-/* Handy: Ansichten, Zuständig und Status je eine Zeile zum Wischen (.scroll-row, tokens.css 7c)
+/* Handy: Zuständig (Board) und Status je eine Zeile zum Wischen (.scroll-row, tokens.css 7c)
    statt zusammen rund zwölf Zeilen Filter vor dem ersten Ticket (Mobile-Runde 2026-09-25). */
 @media (max-width: 640px) {
   .bar-sep { display: none; }
   .bar-row.scroll-row { flex-wrap: nowrap; }
   .status-bar.scroll-row { display: flex; flex-wrap: nowrap; width: auto; max-width: 100%; }
-  .status-bar .seg-btn { border-bottom: 0; }
   /* Board: eine Spalte fast bildschirmbreit, die nächste lugt hervor; Wischen rastet je Spalte. */
   .board { grid-auto-columns: 85%; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
   .board-col { scroll-snap-align: start; }
@@ -595,10 +523,6 @@ tr.is-inactive td { color: var(--muted); }
 
 .scope-note { margin: 0 0 var(--space-3); }
 
-/* Zeitspalte der Liste: Summe plus zwei Schnellaktionen (Tätigkeit erfassen, Zeit messen). */
-.time-cell { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
-.time-sum { margin-right: 4px; font-variant-numeric: tabular-nums; }
-.row-act { width: 28px; height: 28px; font-size: 1rem; }
 
 /* Akte: Karten ein-/ausklappen kommt jetzt aus shared/fold.js + shared/tokens.css (.fold-head,
    .fold-toggle, .is-folded). Hier nur noch, was für .side-card zusätzlich gilt — andere Kopfstruktur
@@ -767,11 +691,11 @@ textarea.inline-editor { resize: vertical; }
 }
 
 @media print {
-  .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-toolbar, .list-head, .filter-more, .view-chips, .active-chips, .report-form, .no-print, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
+  .tabs, .view-header .crumb, .view-actions, .filter-bar, .bar-row, .list-head, .filter-more, .active-chips, .report-form, .no-print, .bulk-bar, .timer-bar, .detail-bar { display: none !important; }
   #view { margin-top: 0; }
   .report-head { display: block; margin-bottom: var(--space-4); }
   body:has(.report-head) .view-header { display: none !important; }
-  .act-form, .segmented { display: none !important; }
+  .act-form { display: none !important; }
   .card { border: 0; padding: 0; }
   .ticket-layout { padding-bottom: 0; }
   .data-table { font-size: 10pt; }

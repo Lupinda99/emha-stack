@@ -856,7 +856,9 @@ const TICKET_COLUMNS = [
   { key: "priority", label: "Priorität", mobile: true },
   { key: "assignee", label: "Zuständig" },
   { key: "sla", label: "SLA-Rest", mobile: true },
-  { key: "time", label: "Zeit" },
+  // Zeit seit Design-Runde 2 standardmäßig aus (über „Spalten und Dichte" zuschaltbar): mit ihr passte
+  // die Liste bei 1280 px nur in der kompakten Dichte ohne waagerechtes Scrollen.
+  { key: "time", label: "Zeit", off: true },
   { key: "category", label: "Kategorie", off: true },
   { key: "source", label: "Quelle", off: true },
   { key: "updated", label: "Aktualisiert" },
@@ -889,18 +891,20 @@ function saveTablePrefs(prefs) {
 }
 let tablePrefs = loadTablePrefs();
 
+// Handy-Karten (tokens.css 7c, data-card): Titel als Überschrift, Status rechts daneben, Nummer,
+// Kunde, Priorität und SLA als eine Metazeile — rund 70 px je Ticket statt sechs gestapelter Zeilen.
+const CARD_ROLE = { title: "title", status: "status", number: "meta", customer: "meta", priority: "meta", sla: "meta" };
+
 // Die Zeitspalte gibt es nur in der Ticketliste — die Übersicht-Tabellen kennen die Summe nicht.
 function visibleColumns({ showCustomer = true, showTime = false } = {}) {
   return TICKET_COLUMNS.filter((c) => (c.core || tablePrefs.columns.includes(c.key)) && (c.key !== "customer" || showCustomer) && (c.key !== "time" || showTime));
 }
 
-function ticketCellHtml(col, t, { actions = false } = {}) {
+// Die Schnellaktionen „Tätigkeit erfassen" und „Zeit messen" stehen im Zeilenmenü „⋯" (und per
+// Rechtsklick) — seit Design-Runde 2 nicht mehr als zwei Knöpfe in jeder Zeile der Zeitspalte.
+function ticketCellHtml(col, t) {
   if (col.key === "time") {
-    const sum = t.totalMinutes == null ? "—" : t.totalMinutes ? `${fmtHm(t.totalMinutes)} h` : '<span class="muted">0:00 h</span>';
-    if (!actions) return sum;
-    return `<span class="time-cell"><span class="time-sum">${sum}</span>
-      <button type="button" class="icon-btn row-act" data-act="add" data-id="${t.id}" aria-label="Tätigkeit zu ${escapeHtml(t.label)} erfassen" title="Tätigkeit erfassen">${PLUS_ICON}</button>
-      <button type="button" class="icon-btn row-act" data-act="timer" data-id="${t.id}" aria-label="Zeit für ${escapeHtml(t.label)} messen" title="Zeit messen">${CLOCK_ICON}</button></span>`;
+    return t.totalMinutes == null ? "—" : t.totalMinutes ? `${fmtHm(t.totalMinutes)} h` : '<span class="muted">0:00 h</span>';
   }
   if (col.key === "number") return `<a href="#/tickets/${t.id}" class="row-link">${escapeHtml(t.label)}</a>`;
   if (col.key === "title") return `<span class="title-text">${escapeHtml(t.title)}</span>${tagListHtml(t.tags)}${nextAppointmentHtml(t)}`;
@@ -914,7 +918,9 @@ function ticketCellHtml(col, t, { actions = false } = {}) {
   if (col.key === "sla") return slaCell(t);
   if (col.key === "category") return escapeHtml(t.category || "—");
   if (col.key === "source") return escapeHtml(SOURCE_LABELS[t.source] || t.source || "—");
-  return fmtDate(t.updatedAt);
+  // Nur das Datum — die Uhrzeit im Tooltip. Spart rund 50 px, damit die Liste bei 1280 px ohne
+  // waagerechtes Scrollen auskommt (Design-Runde 2).
+  return `<span title="${escapeHtml(fmtDate(t.updatedAt))}">${fmtDay(t.updatedAt)}</span>`;
 }
 
 // Spalte → Sortierschlüssel des Servers (SORTABLE in server.js). Spalten ohne Eintrag sind nicht
@@ -922,7 +928,8 @@ function ticketCellHtml(col, t, { actions = false } = {}) {
 const COLUMN_SORT = { number: "number", title: "title", customer: "customer", status: "status", priority: "priority", assignee: "assignee", sla: "due", updated: "updated" };
 function columnHeadHtml(c, sort) {
   const key = sort && COLUMN_SORT[c.key];
-  const cls = c.mobile ? "" : ' class="col-desk"';
+  const names = [c.mobile ? "" : "col-desk", c.key === "time" ? "num" : ""].filter(Boolean).join(" ");
+  const cls = names ? ` class="${names}"` : "";
   if (!key) return `<th scope="col"${cls}>${c.label}</th>`;
   const active = sort.sort === key;
   const ariaSort = active ? (sort.dir === "asc" ? "ascending" : "descending") : "none";
@@ -948,8 +955,9 @@ function ticketTableHtml(tickets, { showCustomer = true, selectable = false, cap
       ${selectable ? `<td class="select-cell"><label class="sr-only" for="bulk-${t.id}">${escapeHtml(t.label)} auswählen</label><input type="checkbox" id="bulk-${t.id}" class="bulk-box" data-id="${t.id}"></td>` : ""}
       ${cols
         .map((c) => {
-          const classes = [c.key === "number" ? "ticket-number" : "", c.key === "title" ? "title-cell" : "", c.key === "updated" ? "date-cell" : "", c.mobile ? "" : "col-desk"].filter(Boolean).join(" ");
-          return `<td data-label="${escapeHtml(c.label)}"${classes ? ` class="${classes}"` : ""}${c.key === "title" ? ` title="${escapeHtml(t.title)}"` : ""}>${ticketCellHtml(c, t, { actions: selectable })}</td>`;
+          const classes = [c.key === "number" ? "ticket-number" : "", c.key === "title" ? "title-cell" : "", c.key === "updated" ? "date-cell" : "", c.key === "time" ? "num" : "", c.key === "customer" ? "customer-cell" : "", c.key === "assignee" ? "assignee-cell" : "", c.mobile ? "" : "col-desk"].filter(Boolean).join(" ");
+          const card = CARD_ROLE[c.key] ? ` data-card="${CARD_ROLE[c.key]}"` : "";
+          return `<td data-label="${escapeHtml(c.label)}"${card}${classes ? ` class="${classes}"` : ""}${c.key === "title" ? ` title="${escapeHtml(t.title)}"` : c.key === "customer" && t.customerName ? ` title="${escapeHtml(t.customerName)}"` : ""}>${ticketCellHtml(c, t)}</td>`;
         })
         .join("")}
       <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${t.label}`)}</td>
@@ -1054,8 +1062,9 @@ async function renderOverview() {
     document.getElementById("empty-ticket-btn")?.addEventListener("click", () => openTicketDialog());
     return;
   }
-  // Die Farbe der Kachel ist Verstärkung; die Aussage steht im Wort darunter.
-  const kpi = (label, value, cls, filter) => `<li><button type="button" class="kpi ${cls}" data-filter="${escapeHtml(JSON.stringify(filter))}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span></button></li>`;
+  // Kennzahlen-Kacheln aus shared/tokens.css (.kpi-grid/.kpi): die Farbe der Kante ist Verstärkung,
+  // die Aussage steht im Wort (bei is-danger/is-warn mit Zeichen davor, das setzt tokens.css).
+  const kpi = (label, value, cls, filter, meta = "") => `<li><button type="button" class="kpi${cls ? ` ${cls}` : ""}" data-filter="${escapeHtml(JSON.stringify(filter))}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span>${meta ? `<span class="kpi-meta">${meta}</span>` : ""}</button></li>`;
   const section = (title, count, list, empty, word = "") => `<section class="card overview-card">
       <div class="card-head"><h2>${title}</h2><span class="muted">${count}${word}${listCap(count, list)}</span></div>
       ${list.length === 0 ? `<p class="muted">${empty}</p>` : ticketTableHtml(list)}
@@ -1063,13 +1072,13 @@ async function renderOverview() {
   const slaCount = dash.slaViolatedCount + dash.slaSoonCount;
   view.innerHTML = `
     ${scopeName ? `<p class="muted scope-note">Nur Tickets von <strong>${escapeHtml(scopeName)}</strong> — Kunde oben in der Leiste ändern oder abwählen.</p>` : ""}
-    <ul class="kpi-grid kpi-row" aria-label="Kennzahlen">
-      ${kpi("Offen", dash.openTotal, "is-neutral", { status: "open" })}
-      ${kpi("Neu", dash.byStatus.neu, dash.byStatus.neu > 0 ? "is-warn" : "is-neutral", { status: "neu" })}
-      ${kpi("Mir zugewiesen", dash.mineCount, "is-neutral", { status: "open", assignee: me.username || "" })}
-      ${kpi("Wartet auf Kunde", dash.byStatus.wartet_kunde, "is-neutral", { status: "wartet_kunde" })}
-      ${kpi(dash.slaViolatedCount > 0 ? "SLA verletzt" : "SLA verletzt: keins", dash.slaViolatedCount, dash.slaViolatedCount > 0 ? "is-danger" : "is-ok", { sla: "verletzt" })}
-      ${kpi("Heute erfasst", `${fmtHm(dash.todayMinutes)} h`, "is-neutral", { timeDay: dash.today, timeAuthor: "me" })}
+    <ul class="kpi-grid" aria-label="Kennzahlen">
+      ${kpi("Offen", dash.openTotal, "", { status: "open" })}
+      ${kpi("Neu", dash.byStatus.neu, dash.byStatus.neu > 0 ? "is-warn" : "", { status: "neu" })}
+      ${kpi("Mir zugewiesen", dash.mineCount, "", { status: "open", assignee: me.username || "" })}
+      ${kpi("Wartet auf Kunde", dash.byStatus.wartet_kunde, "", { status: "wartet_kunde" })}
+      ${kpi("SLA verletzt", dash.slaViolatedCount, dash.slaViolatedCount > 0 ? "is-danger" : "is-ok", { sla: "verletzt" }, dash.slaSoonCount > 0 ? `${dash.slaSoonCount} bald fällig` : "")}
+      ${kpi("Heute erfasst", `${fmtHm(dash.todayMinutes)} h`, "", { timeDay: dash.today, timeAuthor: "me" })}
     </ul>
     ${section("Mir zugewiesen", dash.mineCount, dash.mine, `Keine offenen Tickets für ${escapeHtml(me.name || me.username || "mich")}.`, " offen")}
     ${section("SLA verletzt oder bald fällig", slaCount, dash.slaAttention, "✓ Keine Frist verletzt oder knapp.", "")}
@@ -1220,15 +1229,18 @@ function statusBarHtml(facets) {
   const active = (st.neu || 0) + (st.offen || 0) + (st.wartet_kunde || 0);
   const raw = ticketFilter.status || "all";
   const picked = raw === "all" || raw === "open" ? [raw] : splitList(raw);
-  const seg = (key, label, n) => {
+  const seg = (key, label, n, full = "") => {
     const on = picked.includes(key);
-    return `<button type="button" class="seg-btn status-seg${on ? " is-active" : ""}" data-key="${key}" aria-pressed="${on}">${label} <span class="chip-count">${n}</span></button>`;
+    return `<button type="button" class="seg-btn status-seg${on ? " is-active" : ""}" data-key="${key}" aria-pressed="${on}"${full ? ` title="${escapeHtml(full)}"` : ""}>${label} <span class="chip-count">${n}</span></button>`;
   };
-  return `<div class="bar-row no-print"><div class="segmented status-bar scroll-row" role="group" aria-label="Status">
+  // In der Werkzeugleiste zählt jede Breite: „Wartet auf Kunde" heißt hier kurz „Wartet" (voll im
+  // Tooltip, in der Tabelle und im Filter-Klartext).
+  const short = (s) => (s === "wartet_kunde" ? "Wartet" : STATUS_LABELS[s]);
+  return `<div class="segmented status-bar scroll-row" role="group" aria-label="Status">
     ${seg("open", "Aktiv", active)}
-    ${meta.statuses.map((s) => seg(s, `${STATUS_SIGN[s]} ${STATUS_LABELS[s]}`, st[s] || 0)).join("")}
+    ${meta.statuses.map((s) => seg(s, `${STATUS_SIGN[s]} ${short(s)}`, st[s] || 0, short(s) !== STATUS_LABELS[s] ? STATUS_LABELS[s] : "")).join("")}
     ${seg("all", "Alle", (facets && facets.statusAll) || 0)}
-  </div></div>`;
+  </div>`;
 }
 const SORT_OPTIONS = [
   ["updated", "Zuletzt aktualisiert"], ["created", "Anlage"], ["number", "Nummer"], ["title", "Titel"], ["status", "Status"],
@@ -1253,27 +1265,36 @@ async function renderTickets() {
   // Regel 1.7: Liste auf einen Kunden gefiltert → Kundenchip der Shell zieht mit.
   if (ticketFilter.customerId) syncShellCustomer(customersCache.find((c) => String(c.id) === String(ticketFilter.customerId)));
 
-  // Ganz oben die Ansichten (ein Klick statt Filter zusammenklicken), dann die zwei Leisten
-  // (Zuständigkeit, Status) mit Zählern, darunter die Werkzeugleiste: Suche,
-  // Kunde, Sortierung, „Weitere Filter", „Zurücksetzen" nur, wenn etwas gefiltert ist. Spalten &
-  // Dichte sitzen als Symbolknopf am Kopf der Tabelle.
+  // EINE Werkzeugleiste (Design-Runde 2, shared/tokens.css .list-toolbar): links Ansicht (gespeicherte
+  // Ansichten + Zuständigkeit, public/saved-views.js) und Status-Segmente, dann die Suche, rechts
+  // „Weitere Filter" (dort Kunde und Sortierung — der Kunde wird meist oben über den Kundenchip der
+  // Shell gewählt, der die Liste mitfiltert), „Zurücksetzen" nur, wenn etwas gefiltert
+  // ist, und „⋯" für Ansichten speichern/verwalten. Spalten & Dichte sitzen als Symbolknopf am Kopf
+  // der Tabelle. Vorher standen hier vier Reihen übereinander.
   const dirAsc = ticketFilter.dir === "asc";
+  const moreCount = chips.length + (ticketFilter.customerId ? 1 : 0);
   view.innerHTML = `
-    ${savedViewsHtml()}
-    ${respBarHtml(data.facets)}
-    ${statusBarHtml(data.facets)}
-    <form class="toolbar list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
-      <label class="sr-only" for="f-q">Suche</label>
-      <input id="f-q" class="list-search" type="search" placeholder="Suchen: Titel, Text, Melder, T-1001" value="${escapeHtml(ticketFilter.q)}">
-      <label class="sr-only" for="f-customer">Kunde</label>
-      <select id="f-customer">${customerOptionsHtml(ticketFilter.customerId, { empty: "Alle Kunden" })}</select>
-      <label class="sr-only" for="f-sort">Sortierung</label>
-      <select id="f-sort">${SORT_OPTIONS.map(([v, l]) => `<option value="${v}" ${ticketFilter.sort === v ? "selected" : ""}>Sortierung: ${l}</option>`).join("")}</select>
-      <button type="button" class="btn btn-secondary btn-sm" id="f-dir" aria-label="Richtung: ${dirAsc ? "aufsteigend" : "absteigend"}, umschalten" title="Richtung umschalten">${dirAsc ? "↑ aufsteigend" : "↓ absteigend"}</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${chips.length ? ` (${chips.length})` : ""}</button>
-      ${filterActive(ticketFilter) ? `<button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>` : ""}
+    <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
+      <div class="list-toolbar-filters">
+        ${viewSelectHtml(data.facets)}
+        ${statusBarHtml(data.facets)}
+      </div>
+      <div class="list-toolbar-search">
+        <label class="sr-only" for="f-q">Suche</label>
+        <input id="f-q" type="search" placeholder="Suchen: Titel, Text, Melder, T-1001" value="${escapeHtml(ticketFilter.q)}">
+      </div>
+      <div class="list-toolbar-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="more-btn" aria-expanded="${filterPanelOpen}" aria-controls="more-panel">Weitere Filter${moreCount ? ` (${moreCount})` : ""}</button>
+        ${filterActive(ticketFilter) ? `<button type="button" class="btn btn-ghost btn-sm" id="f-reset">Zurücksetzen</button>` : ""}
+        ${viewMenuHtml()}
+      </div>
     </form>
     <div class="filter-more${filterPanelOpen ? "" : " hidden"}" id="more-panel">
+      <div class="field-row">
+        ${field(`<label for="f-customer">Kunde</label>`, `<select id="f-customer">${customerOptionsHtml(ticketFilter.customerId, { empty: "Alle Kunden" })}</select>`)}
+        ${field(`<label for="f-sort">Sortierung</label>`, `<select id="f-sort">${SORT_OPTIONS.map(([v, l]) => `<option value="${v}" ${ticketFilter.sort === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+        ${field(`<label for="f-dir">Richtung</label>`, `<select id="f-dir"><option value="desc" ${dirAsc ? "" : "selected"}>↓ absteigend</option><option value="asc" ${dirAsc ? "selected" : ""}>↑ aufsteigend</option></select>`)}
+      </div>
       <div class="field-row">
         ${field(`<label for="f-priority">Priorität</label>`, `<select id="f-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${ticketFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>`)}
         ${field(`<label for="f-tag">Tag</label>`, `<select id="f-tag">${tagOptionsHtml(ticketFilter.tagId, { empty: "Alle Tags" })}</select>`)}
@@ -1319,11 +1340,7 @@ async function renderTickets() {
   );
   const setSort = (sort, dir) => { ticketFilter = { ...ticketFilter, sort, dir, page: 1 }; renderTickets(); };
   document.getElementById("f-sort").addEventListener("change", (e) => setSort(e.target.value, SORT_DEFAULT_DIR[e.target.value] || "asc"));
-  document.getElementById("f-dir").addEventListener("click", () => setSort(ticketFilter.sort, dirAsc ? "desc" : "asc"));
-  view.querySelectorAll(".resp-chip").forEach((b) => b.addEventListener("click", () => {
-    ticketFilter = { ...ticketFilter, ...toggleResp(b.dataset.key), page: 1 };
-    renderTickets();
-  }));
+  document.getElementById("f-dir").addEventListener("change", (e) => setSort(ticketFilter.sort, e.target.value === "asc" ? "asc" : "desc"));
   view.querySelectorAll(".status-seg").forEach((b) => b.addEventListener("click", () => {
     ticketFilter = { ...ticketFilter, status: toggleStatus(b.dataset.key), page: 1 };
     renderTickets();
@@ -1343,8 +1360,8 @@ async function renderTickets() {
     renderTickets();
   }));
 
-  // Gespeicherte Ansichten (public/saved-views.js)
-  wireSavedViews(view);
+  // Ansicht-Select und „⋯" (public/saved-views.js)
+  wireViewSelect(view);
 
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
@@ -1360,12 +1377,6 @@ async function renderTickets() {
     : "";
   body.innerHTML = bulkBarHtml() + ticketTableHtml(data.tickets, { selectable: true, sort: { sort: ticketFilter.sort, dir: ticketFilter.dir } }) + pager;
   wireBulkBar(body);
-  body.querySelectorAll(".row-act").forEach((b) => b.addEventListener("click", () => {
-    const row = data.tickets.find((x) => String(x.id) === b.dataset.id);
-    if (!row) return;
-    if (b.dataset.act === "add") addActivityFromList(row);
-    else startTimerFromList(row);
-  }));
   body.querySelectorAll(".th-sort").forEach((b) => b.addEventListener("click", () => {
     const key = b.dataset.sort;
     if (ticketFilter.sort === key) setSort(key, ticketFilter.dir === "asc" ? "desc" : "asc");
@@ -1539,15 +1550,21 @@ async function renderBoard() {
   const boardFiltered = Object.values(boardFilter).some(Boolean) || respKeys(ticketFilter).size > 0;
   view.innerHTML = `
     ${respBarHtml(facets)}
-    <form class="toolbar list-toolbar no-print" id="board-filter" role="search" aria-label="Board filtern">
-      <label class="sr-only" for="b-q">Suche</label>
-      <input id="b-q" class="list-search" type="search" placeholder="Suchen: Titel, Text, Melder, T-1001" value="${escapeHtml(boardFilter.q)}">
-      <label class="sr-only" for="b-customer">Kunde</label>
-      <select id="b-customer">${customerOptionsHtml(boardFilter.customerId, { empty: "Alle Kunden" })}</select>
-      <label class="sr-only" for="b-priority">Priorität</label>
-      <select id="b-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${boardFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>
-      ${tagsCache.length ? `<button type="button" class="btn btn-secondary btn-sm" id="b-more" aria-expanded="${!!boardFilter.tagId}" aria-controls="b-more-panel">Weitere Filter${boardFilter.tagId ? " (1)" : ""}</button>` : ""}
-      ${boardFiltered ? `<button type="button" class="btn btn-ghost btn-sm" id="b-reset">Zurücksetzen</button>` : ""}
+    <form class="list-toolbar no-print" id="board-filter" role="search" aria-label="Board filtern">
+      <div class="list-toolbar-filters">
+        <label class="sr-only" for="b-customer">Kunde</label>
+        <select id="b-customer">${customerOptionsHtml(boardFilter.customerId, { empty: "Alle Kunden" })}</select>
+        <label class="sr-only" for="b-priority">Priorität</label>
+        <select id="b-priority"><option value="">Alle Prioritäten</option>${meta.priorities.map((p) => `<option value="${p}" ${boardFilter.priority === p ? "selected" : ""}>${PRIORITY_LABELS[p]}</option>`).join("")}</select>
+      </div>
+      <div class="list-toolbar-search">
+        <label class="sr-only" for="b-q">Suche</label>
+        <input id="b-q" type="search" placeholder="Suchen: Titel, Text, Melder, T-1001" value="${escapeHtml(boardFilter.q)}">
+      </div>
+      <div class="list-toolbar-actions">
+        ${tagsCache.length ? `<button type="button" class="btn btn-secondary btn-sm" id="b-more" aria-expanded="${!!boardFilter.tagId}" aria-controls="b-more-panel">Weitere Filter${boardFilter.tagId ? " (1)" : ""}</button>` : ""}
+        ${boardFiltered ? `<button type="button" class="btn btn-ghost btn-sm" id="b-reset">Zurücksetzen</button>` : ""}
+      </div>
     </form>
     ${tagsCache.length ? `<div class="filter-more${boardFilter.tagId ? "" : " hidden"}" id="b-more-panel"><div class="field-row">${field(`<label for="b-tag">Tag</label>`, `<select id="b-tag">${tagOptionsHtml(boardFilter.tagId, { empty: "Alle Tags" })}</select>`)}</div></div>` : ""}
     <p class="list-count" role="status"><strong>${totalAll}</strong> ${totalAll === 1 ? "Ticket" : "Tickets"}</p>
@@ -2415,7 +2432,8 @@ async function renderTicketDetail(id) {
     crumb: `<a href="#/tickets">Tickets</a> / ${escapeHtml(t.label)}`,
     title: t.title,
     titleHtml: `<span class="sr-only">${escapeHtml(t.label)}: </span><span class="inline-field" ${inlineAttrs("title")}>${escapeHtml(t.title)}</span>`,
-    after: `${statusBadge(t.status)} ${priorityBadge(t.priority)}`,
+    // Status und Priorität stehen als änderbare Auswahl in der Faktenzeile darunter — ein zweites
+    // Etikett unter dem Titel wiederholte nur dasselbe (Design-Runde 2).
     primary: { id: "hdr-activity", label: "Tätigkeit erfassen", icon: PLUS_ICON },
     secondary: { id: "hdr-timer", label: timerRunning ? "Stoppen" : "Zeit messen", icon: CLOCK_ICON, attrs: `aria-pressed="${timerRunning}"` },
     menuHtml: ticketMenuItemsHtml(t, { knowUrl, runbooksUrl }),
@@ -2459,12 +2477,12 @@ async function renderTicketDetail(id) {
     <span class="sr-only" id="inline-help">Mit F2 direkt bearbeiten.</span>
     <datalist id="inline-categories">${meta.categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
     <p class="autosave-line"><span class="muted inline-tip no-print">Strg+Klick auf Titel, Beschreibung oder die Angaben rechts ändert sie direkt.</span><span class="autosave-status" id="autosave" role="status" aria-live="polite"></span><span class="field-error" id="status-error" hidden></span><span class="field-error" id="tag-error" hidden></span><span class="field-error" id="device-error" hidden></span></p>
-    ${t.customerPortalEnabled ? `<p class="no-print portal-mode-line">
+    ${t.customerPortalEnabled ? `<section class="card no-print portal-mode-card" aria-label="Sichtbarkeit im Kundenportal"><p class="portal-mode-line">
       <label for="td-portal-mode">Im Kundenportal</label>
       <select id="td-portal-mode" class="fact-select">${Object.entries(PORTAL_MODE_LABELS).map(([v, label]) => `<option value="${v}" ${t.portalMode === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
       <span class="badge ${t.portalVisibility === "stichtag" || t.portalVisibility === "freigegeben" ? "badge-ok" : ""}">${PORTAL_VISIBILITY_LABELS[t.portalVisibility] || "– nicht sichtbar"}</span>
       <span class="muted small">${t.portalVisibility === "verborgen" ? "Der Kunde sieht dieses Ticket nie, auch nicht nach dem Stichtag." : t.portalVisibility === "stichtag" ? "Seit dem Einschalten des Portals sind neue Tickets automatisch sichtbar. „Verborgen“ nimmt dieses Ticket heraus." : "Ältere Tickets sind erst sichtbar, wenn sie freigegeben werden."}</span>
-    </p>` : ""}
+    </p></section>` : ""}
 
     <div class="ticket-layout">
       <div class="stack">
@@ -3623,11 +3641,11 @@ async function loadReport({ focusInvoice = false } = {}) {
       <a class="btn btn-ghost btn-sm" href="/api/reports/leistungsnachweis?${qs}&format=pdf" download>${DOWNLOAD_ICON} PDF</a>
       <button type="button" class="btn btn-ghost btn-sm" id="rp-print">${PRINT_ICON} Drucken</button>
     </div>
-    <ul class="kpi-grid kpi-row" aria-label="Summen">
-      <li><div class="kpi is-neutral"><span class="kpi-value">${fmtHm(r.totals.minutes)} h</span><span class="kpi-label">Erfasst (${r.totals.entries} Tätigkeiten)</span></div></li>
+    <ul class="kpi-grid" aria-label="Summen">
+      <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.minutes)} h</span><span class="kpi-label">Erfasst (${r.totals.entries} Tätigkeiten)</span></div></li>
       <li><div class="kpi is-ok"><span class="kpi-value">${fmtHm(r.totals.billableMinutes)} h</span><span class="kpi-label">davon abrechenbar</span></div></li>
       <li><div class="kpi is-ok"><span class="kpi-value">${fmtHm(r.totals.billedMinutes)} h</span><span class="kpi-label">abgerechnet (Takt und Faktor)</span></div></li>
-      <li><div class="kpi is-neutral"><span class="kpi-value">${fmtHm(r.totals.nonBillableMinutes)} h</span><span class="kpi-label">ohne Berechnung</span></div></li>
+      <li><div class="kpi"><span class="kpi-value">${fmtHm(r.totals.nonBillableMinutes)} h</span><span class="kpi-label">ohne Berechnung</span></div></li>
     </ul>
     ${r.contracts.length > 0 ? `<section class="card" style="margin-top:var(--space-4);"><h3>Verträge und Kontingent</h3><div class="table-wrap"><table class="data-table"><caption class="sr-only">Verträge im Zeitraum</caption>
       <thead><tr><th scope="col">Vertrag</th><th scope="col">Art</th><th scope="col" class="num">Abgerechnet im Zeitraum</th><th scope="col">Laufende Periode</th><th scope="col">Ablauf</th></tr></thead>
@@ -3751,10 +3769,10 @@ async function loadMonatsbericht() {
       <label class="check"><input type="checkbox" id="mb-portal-techs"> Techniker anzeigen</label>
       <span class="muted" id="mb-portal-state" role="status"></span>
     </div>` : ""}
-    <ul class="kpi-grid kpi-row" aria-label="Tickets im Monat">
-      <li><div class="kpi is-neutral"><span class="kpi-value">${t.new}</span><span class="kpi-label">neu</span></div></li>
+    <ul class="kpi-grid" aria-label="Tickets im Monat">
+      <li><div class="kpi"><span class="kpi-value">${t.new}</span><span class="kpi-label">neu</span></div></li>
       <li><div class="kpi is-ok"><span class="kpi-value">${t.closed}</span><span class="kpi-label">gelöst</span></div></li>
-      <li><div class="kpi is-neutral"><span class="kpi-value">${t.openNow}</span><span class="kpi-label">zurzeit offen (Stand: heute)</span></div></li>
+      <li><div class="kpi"><span class="kpi-value">${t.openNow}</span><span class="kpi-label">zurzeit offen (Stand: heute)</span></div></li>
     </ul>
     <section class="card" style="margin-top:var(--space-4);">
       <h3>Reaktions- und Lösungszeit</h3>
@@ -4155,8 +4173,8 @@ function pct(value) {
   return value == null ? "—" : `${value.toLocaleString("de-DE")} %`;
 }
 // Jede Zahl bekommt ihr Wort: „3 Tickets", „66,7 % eingehalten" — nie eine nackte Ziffer.
-function statTile(label, value, word, cls = "is-neutral") {
-  return `<li><div class="kpi ${cls}"><span class="kpi-value">${value}</span><span class="kpi-label">${escapeHtml(label)}${word ? ` · ${escapeHtml(word)}` : ""}</span></div></li>`;
+function statTile(label, value, word, cls = "") {
+  return `<li><div class="kpi${cls ? ` ${cls}` : ""}"><span class="kpi-value">${value}</span><span class="kpi-label">${escapeHtml(label)}</span>${word ? `<span class="kpi-meta">${escapeHtml(word)}</span>` : ""}</div></li>`;
 }
 
 function csvLink(table, label) {

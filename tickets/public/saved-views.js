@@ -1,6 +1,6 @@
-// Gespeicherte Ansichten der Ticketliste (2026-09-23): eine Chipreihe „Ansichten" über der
-// Zuständigkeitsleiste. Ein Klick setzt eine fertige Filterkombination, statt sie aus Zuständigkeit,
-// Status und weiteren Filtern zusammenzuklicken.
+// Gespeicherte Ansichten der Ticketliste (2026-09-23; seit Design-Runde 2 als Select „Ansicht"
+// in der Listen-Werkzeugleiste, zusammen mit der Zuständigkeit). Eine Auswahl setzt eine fertige
+// Filterkombination, statt sie aus Zuständigkeit, Status und weiteren Filtern zusammenzuklicken.
 //
 //   - Eingebaute Ansichten stehen hier im Code und gelten für alle.
 //   - Eigene Ansichten liegen serverseitig je Benutzer (GET/POST /api/views, PUT/DELETE
@@ -150,41 +150,97 @@ async function importLegacyViews() {
   return created > 0;
 }
 
-function savedViewsHtml() {
+// Auswahl „Ansicht" (Design-Runde 2, 2026-09-28): eingebaute und eigene Ansichten und die
+// Zuständigkeit stehen in EINEM Select der Listen-Werkzeugleiste — vorher waren es zwei Chipreihen
+// („Ansichten", „Zuständig"), in denen „Nicht zugewiesen" zweimal stand. Die Ansicht setzt eine
+// fertige Filterkombination; ein Zuständiger ersetzt nur die Zuständigkeit und lässt Status, Kunde
+// und Suche stehen. Passt der Filter zu keinem Eintrag (mehrere Zuständige aus einer alten
+// Einstellung, „Mir zugewiesen" in allen Status …), steht er als eigener, nicht wählbarer Eintrag
+// oben, damit das Select nie etwas Falsches anzeigt.
+function viewSelectState(facets) {
+  const f = facets || { all: 0, unassigned: 0, assignees: {}, teams: {} };
+  const count = (map, k) => (map && map[k]) || 0;
+  const resp = respKeys(ticketFilter);
+  // Personen wie bisher in der Zuständigkeitsleiste: nur wer im Service Desk arbeitet oder in den
+  // Treffern Tickets hat; der Angemeldete steckt in „Meine offenen".
+  const people = usersCache
+    .filter((u) => u.workCount > 0 || resp.has(`user:${u.username}`) || count(f.assignees, u.username) > 0)
+    .map((u) => ({ username: u.username, name: u.name || u.username }));
+  for (const username of Object.keys(f.assignees || {})) if (!people.some((p) => p.username === username)) people.push({ username, name: username });
+  const respOptions = [
+    ...teamsCache.filter((t) => t.active || resp.has(`team:${t.id}`)).map((t) => ({ value: `resp:team:${t.id}`, label: `${t.name} (${count(f.teams, t.id)})` })),
+    ...people.filter((p) => p.username !== me.username).map((p) => ({ value: `resp:user:${p.username}`, label: `${p.name} (${count(f.assignees, p.username)})` })),
+  ];
   const active = activeViewKey();
-  const chip = (v) => {
-    const on = v.key === active;
-    return `<button type="button" class="chip view-chip" data-view="${escapeHtml(v.key)}" aria-pressed="${on}">${on ? CHECK_ICON : ""}${escapeHtml(v.name)}</button>`;
-  };
-  // Das ⋯-Menü sitzt direkt hinter der aktiven eigenen Ansicht.
-  const menu = (v) => `<div class="more-menu view-menu">
-      <button type="button" class="chip view-more" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-list" aria-label="Ansicht „${escapeHtml(v.name)}“: Umbenennen oder Löschen" title="Umbenennen oder Löschen">${MORE_ICON}</button>
-      <div class="menu more-menu-list is-left" id="view-menu-list" role="menu" hidden>
-        <button type="button" class="menu-item" role="menuitem" data-view-act="rename" data-view-id="${v.id}">Umbenennen</button>
-        <button type="button" class="menu-item" role="menuitem" data-view-act="delete" data-view-id="${v.id}">Löschen</button>
-      </div>
-    </div>`;
-  const own = ownViews();
-  return `<div class="chips view-chips scroll-row no-print" role="group" aria-label="Ansichten">
-    <span class="chip-group-label">Ansichten</span>
-    ${builtinViews().map(chip).join("")}
-    ${own.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Eigene</span>${own.map((v) => chip(v) + (v.key === active ? menu(v) : "")).join("")}` : ""}
-    <button type="button" class="chip view-save" id="save-view-btn">${PLUS_ICON} Ansicht speichern</button>
-    ${savedViewsError ? `<span class="hint">! Eigene Ansichten gerade nicht erreichbar.</span>` : ""}
-  </div>`;
+  let current;
+  if (active) current = `view:${active}`;
+  else if (resp.size === 0) current = "resp:all";
+  else if (resp.size === 1) current = `resp:${[...resp][0]}`;
+  else current = "custom";
+  return { f, resp, respOptions, current };
 }
 
-function wireSavedViews(scope) {
-  const all = [...builtinViews(), ...ownViews()];
-  scope.querySelectorAll(".view-chip").forEach((b) =>
-    b.addEventListener("click", () => {
-      const v = all.find((x) => x.key === b.dataset.view);
+function respDescription(resp) {
+  return [...resp].map((k) => {
+    if (k === "none") return "nicht zugewiesen";
+    if (k.startsWith("team:")) return (teamsCache.find((t) => String(t.id) === k.slice(5)) || {}).name || k.slice(5);
+    const u = k.slice(5);
+    return u === me.username ? "mir" : userLabel(u);
+  }).join(" + ");
+}
+
+function viewSelectHtml(facets) {
+  const { f, resp, respOptions, current } = viewSelectState(facets);
+  const own = ownViews();
+  const opt = (value, label) => `<option value="${escapeHtml(value)}"${value === current ? " selected" : ""}>${escapeHtml(label)}</option>`;
+  const known = new Set(["resp:all", ...builtinViews().map((v) => `view:${v.key}`), ...own.map((v) => `view:${v.key}`), ...respOptions.map((o) => o.value)]);
+  const extra = known.has(current) ? "" : `<option value="" selected disabled>Zuständig: ${escapeHtml(respDescription(resp))}</option>`;
+  return `<label class="sr-only" for="f-view">Ansicht</label>
+    <select id="f-view" class="view-select">
+      ${extra}
+      ${opt("resp:all", `Alle Tickets (${f.all || 0})`)}
+      <optgroup label="Ansichten">${builtinViews().map((v) => opt(`view:${v.key}`, v.name)).join("")}</optgroup>
+      ${own.length ? `<optgroup label="Eigene Ansichten">${own.map((v) => opt(`view:${v.key}`, v.name)).join("")}</optgroup>` : ""}
+      ${respOptions.length ? `<optgroup label="Zuständig">${respOptions.map((o) => opt(o.value, o.label)).join("")}</optgroup>` : ""}
+    </select>`;
+}
+
+// Zusatzaktionen rechts in der Werkzeugleiste: „⋯" mit Ansicht speichern und — ist gerade eine
+// eigene Ansicht gewählt — Umbenennen und Löschen.
+function viewMenuHtml() {
+  const active = activeViewKey();
+  const ownActive = active && active.startsWith("own-") ? ownViews().find((v) => v.key === active) : null;
+  return `<div class="more-menu view-menu">
+      <button type="button" class="btn btn-secondary btn-sm" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="view-menu-list" aria-label="Ansichten verwalten" title="Ansichten verwalten">${MORE_ICON}</button>
+      <div class="menu more-menu-list" id="view-menu-list" role="menu" hidden>
+        <button type="button" class="menu-item" role="menuitem" data-view-act="save">Aktuellen Filter als Ansicht speichern …</button>
+        ${ownActive ? `<button type="button" class="menu-item" role="menuitem" data-view-act="rename" data-view-id="${ownActive.id}">„${escapeHtml(ownActive.name)}“ umbenennen …</button>
+        <button type="button" class="menu-item is-danger" role="menuitem" data-view-act="delete" data-view-id="${ownActive.id}">„${escapeHtml(ownActive.name)}“ löschen</button>` : ""}
+      </div>
+    </div>
+    ${savedViewsError ? `<span class="hint">! Eigene Ansichten gerade nicht erreichbar.</span>` : ""}`;
+}
+
+function wireViewSelect(scope) {
+  const select = scope.querySelector("#f-view");
+  select?.addEventListener("change", () => {
+    const value = select.value;
+    if (value.startsWith("view:")) {
+      const v = [...builtinViews(), ...ownViews()].find((x) => `view:${x.key}` === value);
       if (v) applyView(v);
-    })
-  );
-  scope.querySelector("#save-view-btn")?.addEventListener("click", () => openSaveViewDialog());
+      return;
+    }
+    if (value === "resp:all") {
+      // Eine Ansicht verlassen heißt: zurück auf die ungefilterte Liste (Kunde aus der Shell bleibt).
+      ticketFilter = activeViewKey() ? { ...EMPTY_FILTER, customerId: contextCustomerId || "" } : { ...ticketFilter, ...respFilter(new Set()), page: 1 };
+    } else if (value.startsWith("resp:")) {
+      ticketFilter = { ...ticketFilter, ...respFilter(new Set([value.slice(5)])), page: 1 };
+    }
+    renderTickets();
+  });
   scope.querySelectorAll("[data-view-act]").forEach((b) =>
     b.addEventListener("click", () => {
+      if (b.dataset.viewAct === "save") { openSaveViewDialog(); return; }
       const v = savedViews.find((x) => String(x.id) === b.dataset.viewId);
       if (!v) return;
       if (b.dataset.viewAct === "rename") openRenameViewDialog(v);
