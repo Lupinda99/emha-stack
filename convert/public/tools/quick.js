@@ -14,11 +14,11 @@
       view.innerHTML = `
         ${toolBackLink()}
         ${toolHeader("Schnellwerkzeuge")}
+        <div class="tabs" role="tablist" aria-label="Werkzeug" id="quick-tabs">
+          ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
+        </div>
         <div class="card">
-          <div class="tabs" role="tablist" aria-label="Werkzeug" id="quick-tabs">
-            ${OPS.map((o) => `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`).join("")}
-          </div>
-          <div id="quick-panel" style="margin-top:var(--space-4);"></div>
+          <div class="mt-4" id="quick-panel"></div>
         </div>
       `;
       wireTablist(document.getElementById("quick-tabs"), (tab) => {
@@ -41,14 +41,14 @@
 
   function renderBase64(panel) {
     panel.innerHTML = `
-      <div class="options-row"><label for="b64-in">Text</label><textarea id="b64-in" rows="4" style="width:100%; font-family:var(--font-mono);"></textarea></div>
-      <div class="cluster" style="margin-top:var(--space-3);">
+      <div class="options-row"><label for="b64-in">Text</label><textarea class="w-full mono" id="b64-in" rows="4"></textarea></div>
+      <div class="cluster mt-3">
         <button type="button" class="btn btn-primary" id="b64-enc">Kodieren →</button>
         <button type="button" class="btn btn-ghost" id="b64-dec">← Dekodieren</button>
       </div>
-      <div class="options-row" style="margin-top:var(--space-4);">
+      <div class="options-row mt-4">
         <label for="b64-out">Ergebnis</label>
-        <div style="display:flex; gap:var(--space-2);"><textarea id="b64-out" rows="4" readonly style="width:100%; font-family:var(--font-mono);"></textarea>${copyButtonHtml("b64-copy")}</div>
+        <div class="cluster"><textarea class="w-full mono" id="b64-out" rows="4" readonly></textarea>${copyButtonHtml("b64-copy")}</div>
       </div>
       <p class="field-error" id="b64-err" style="display:none;"></p>
     `;
@@ -71,14 +71,14 @@
 
   function renderUrl(panel) {
     panel.innerHTML = `
-      <div class="options-row"><label for="url-in">Text</label><textarea id="url-in" rows="4" style="width:100%; font-family:var(--font-mono);"></textarea></div>
-      <div class="cluster" style="margin-top:var(--space-3);">
+      <div class="options-row"><label for="url-in">Text</label><textarea class="w-full mono" id="url-in" rows="4"></textarea></div>
+      <div class="cluster mt-3">
         <button type="button" class="btn btn-primary" id="url-enc">Kodieren →</button>
         <button type="button" class="btn btn-ghost" id="url-dec">← Dekodieren</button>
       </div>
-      <div class="options-row" style="margin-top:var(--space-4);">
+      <div class="options-row mt-4">
         <label for="url-out">Ergebnis</label>
-        <div style="display:flex; gap:var(--space-2);"><textarea id="url-out" rows="4" readonly style="width:100%; font-family:var(--font-mono);"></textarea>${copyButtonHtml("url-copy")}</div>
+        <div class="cluster"><textarea class="w-full mono" id="url-out" rows="4" readonly></textarea>${copyButtonHtml("url-copy")}</div>
       </div>
     `;
     document.getElementById("url-enc").addEventListener("click", () => {
@@ -96,13 +96,13 @@
 
   function renderHash(panel) {
     panel.innerHTML = `
-      <div class="options-row"><label for="hash-text">Text</label><textarea id="hash-text" rows="3" style="width:100%; font-family:var(--font-mono);"></textarea></div>
+      <div class="options-row"><label for="hash-text">Text</label><textarea class="w-full mono" id="hash-text" rows="3"></textarea></div>
       ${dropzoneHtml("hash-input", "…oder eine Datei hierher ziehen", "beliebige Datei — Hash läuft im Browser, nichts wird hochgeladen")}
       <p class="muted" id="hash-file-name"></p>
-      <div class="cluster" style="margin-top:var(--space-3);">
+      <div class="cluster mt-3">
         <button type="button" class="btn btn-primary" id="hash-go">Berechnen</button>
       </div>
-      <dl class="facts" id="hash-results" style="margin-top:var(--space-4);"></dl>
+      <dl class="facts mt-4" id="hash-results"></dl>
     `;
     let fileBytes = null;
     wireDropzone(document.getElementById("hash-input-zone"), document.getElementById("hash-input"), async (files) => {
@@ -181,9 +181,9 @@
     const now = Math.floor(Date.now() / 1000);
     panel.innerHTML = `
       <div class="options-row"><label for="ts-in">Unix-Zeitstempel (Sekunden)</label><input id="ts-in" type="number" value="${now}"></div>
-      <button type="button" class="btn btn-ghost" id="ts-now" style="margin-bottom:var(--space-3);">Jetzt einsetzen</button>
+      <button type="button" class="btn btn-ghost mb-3" id="ts-now">Jetzt einsetzen</button>
       <dl class="facts" id="ts-out"></dl>
-      <div class="options-row" style="margin-top:var(--space-4);">
+      <div class="options-row mt-4">
         <label for="dt-in">…oder Datum/Uhrzeit</label>
         <input id="dt-in" type="datetime-local">
       </div>

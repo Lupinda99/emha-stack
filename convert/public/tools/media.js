@@ -173,7 +173,7 @@
           ${notice && notice.ok ? `<p class="callout callout-ok" role="status"><strong>✓ Heruntergeladen.</strong> Weiteres Format wählen oder eine andere Datei nehmen.</p>` : ""}
           ${
             job.category === "audio"
-              ? `<button type="button" class="btn btn-ghost" id="preset-3cx-btn" style="margin-bottom:var(--space-4);">3CX-Ansage (WAV, 8 kHz, Mono, 8 Bit)</button>`
+              ? `<button type="button" class="btn btn-ghost mb-4" id="preset-3cx-btn">3CX-Ansage (WAV, 8 kHz, Mono, 8 Bit)</button>`
               : ""
           }
           <p class="muted">In welches Format umwandeln?</p>
@@ -190,10 +190,10 @@
           ${
             selectedTarget
               ? `${optionsPanelHtml(job, selectedTarget)}
-                 <button type="button" class="btn btn-primary" id="go-btn" style="margin-top:var(--space-4);">Umwandeln</button>`
+                 <button type="button" class="btn btn-primary mt-4" id="go-btn">Umwandeln</button>`
               : ""
           }
-          <button type="button" class="btn btn-ghost" id="cancel-btn" style="margin-top:var(--space-3);">Andere Datei wählen</button>
+          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => {
@@ -318,7 +318,7 @@
         ${toolBackLink()}
         ${toolHeader(`${batch.jobs.length} Dateien (${CATEGORY_LABELS[batch.category]})`)}
         <div class="card">
-          <ul class="result-list" style="margin-bottom:var(--space-4);">
+          <ul class="result-list mb-4">
             ${batch.jobs.map((j) => `<li>${escapeHtml(j.originalName)}</li>`).join("")}
           </ul>
           <p class="muted">In welches Format umwandeln? (gilt für alle Dateien, Ergebnis als ZIP)</p>
@@ -339,10 +339,10 @@
                    <label for="opt-rename">Stapel-Umbenennung <span class="muted">(optional, {n} = Position)</span></label>
                    <input id="opt-rename" type="text" placeholder="z. B. Rechnung-{n}">
                  </div>
-                 <button type="button" class="btn btn-primary" id="go-btn" style="margin-top:var(--space-4);">Alle umwandeln</button>`
+                 <button type="button" class="btn btn-primary mt-4" id="go-btn">Alle umwandeln</button>`
               : ""
           }
-          <button type="button" class="btn btn-ghost" id="cancel-btn" style="margin-top:var(--space-3);">Andere Dateien wählen</button>
+          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Dateien wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => {

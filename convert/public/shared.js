@@ -116,7 +116,7 @@ function passwordFieldHtml(id, label) {
   return `
     <div class="options-row">
       <label for="${id}">${escapeHtml(label)}</label>
-      <div style="display:flex; gap:var(--space-2);">
+      <div class="cluster">
         <input id="${id}" type="password" autocomplete="new-password" style="flex:1;">
         <button type="button" class="icon-btn" id="${id}-toggle" aria-label="Passwort anzeigen">${EYE_SVG}</button>
       </div>

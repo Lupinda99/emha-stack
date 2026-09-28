@@ -419,7 +419,7 @@ const COLOR_ALLOWLIST = {
   "doku/public/styles.css": 18, // Rest: --type-*-Kennfarben (bewusst themenunabhängig), .dev-group-Schatten, Druck-Marken-Reset (#fff/#111/#444/#999, muss die Werte selbst definieren) und .terminal-screen (feste Konsolenfarbe)
   "emergency/public/styles.css": 13, // komplett der Druck-Marken-Reset (@media print: --bg/--card/--text/--muted/--border/--danger/--ok/--warn/--accent/--accent-solid auf #fff/#000, dazu html/body und .data-table-Rand) — analog doku
   "go/public/styles.css": 4,
-  "pass/public/styles.css": 3,
+  "pass/public/styles.css": 1, // @media print: 1px dashed #999, wie shared/tokens.css eigener Druck-Block
   "runbooks/public/styles.css": 6,
   "settings/public/styles.css": 1,
 };
@@ -432,36 +432,27 @@ test("keine Hex-/rgb()-Farben in App-CSS (Farben aus shared/tokens.css) — Zäh
 // (besser trotzdem das hidden-Attribut).
 const STYLE_ALLOWLIST = {
   "convert/public/index.html": 2,
-  "convert/public/shared.js": 4,
-  "convert/public/tools/certs.js": 5,
-  "convert/public/tools/charset.js": 5,
-  "convert/public/tools/contacts-general.js": 6,
-  "convert/public/tools/contacts3cx.js": 2,
-  "convert/public/tools/data.js": 3,
-  "convert/public/tools/documents.js": 2,
-  "convert/public/tools/images.js": 2,
-  "convert/public/tools/media.js": 6,
-  "convert/public/tools/ocr.js": 2,
-  "convert/public/tools/pdf.js": 13,
-  "convert/public/tools/quick.js": 16,
+  "convert/public/shared.js": 3,
+  "convert/public/tools/charset.js": 2,
+  "convert/public/tools/pdf.js": 2,
   "doku/public/app.js": 14, // Rest: Balken-/Legendenfarben und -breiten aus Gerätedaten (Rack, Dashboard, Ressourcen), keine festen Werte
   "doku/public/documents-ui.js": 1, // Baumtiefe der Dokumente (padding-left aus f.depth)
   "doku/public/rack-tools.js": 1, // Fortschrittsbalken-Breite aus Daten
   "go/public/charts.js": 2, // Diagrammfarbe/-breite pro Balken, aus Daten berechnet
-  "know/public/app.js": 5,
-  "know/public/index.html": 2,
+  "know/public/app.js": 4,
+  "know/public/index.html": 1,
   "labels/public/app.js": 1,
   "lookup/public/app.js": 3,
   "lookup/public/index.html": 2,
   "pass/public/index.html": 2,
   "pass/public/secret.js": 1,
   "profile/public/index.html": 4,
-  "share/public/app.js": 8,
+  "share/public/app.js": 3,
   "share/public/index.html": 2,
   "share/public/upload-request.js": 1,
   "sites-admin/public/app.js": 2,
   "sites-admin/public/index.html": 1,
-  "speak/public/app.js": 15,
+  "speak/public/app.js": 2,
   "speak/public/index.html": 1,
   "status/public/public.js": 1, // Uptime-Segmentfarbe pro Tag, aus Daten berechnet
   "tickets/public/app.js": 1, // Fortschrittsbalken-Breite (Kontingent), aus Daten berechnet
@@ -476,8 +467,6 @@ const TABLE_ALLOWLIST = {
   "doku/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
   "doku/public/rack-tools.js": 1, // .print-table, Patchliste zum Ausdrucken
   "know/public/markdown.js": 1, // Markdown-Tabellen im Fließtext
-  "lookup/public/app.js": 2,
-  "pass/public/checker.js": 1,
   "pass/public/lib/qrcode.js": 1, // Fremdbibliothek (QR-Code als Tabelle)
   "runbooks/public/app.js": 2, // Druckansicht (Nachweis), .print-only — eigenes Print-Layout, keine Bildschirm-Tabelle
   "tickets/public/planning.js": 1, // Planungsraster (plan-grid) — Kalenderraster mit sticky Kopf, keine Datenliste
@@ -486,16 +475,10 @@ test("jede <table> trägt class=\"data-table\" (Playbook 7a) — Zähler je Date
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTablesWithoutDataTable), TABLE_ALLOWLIST, "class=\"data-table\" ergänzen (Druck-/Layouttabellen begründen)");
 });
 
-const TABS_IN_CARD_ALLOWLIST = {
-  "convert/public/tools/certs.js": 1,
-  "convert/public/tools/images.js": 1,
-  "convert/public/tools/pdf.js": 1,
-  "convert/public/tools/quick.js": 1,
-  "lookup/public/app.js": 3, // Diagnoseart-Reiter als zweite Zeile unter dem Formular (Review Runde 3)
-  "pass/public/app.js": 1,
-  "share/public/app.js": 2,
-  "speak/public/app.js": 1,
-};
+// Design-Runde „Einheitlich" (2026-09-28, Paket e1-werkzeuge): Reiter aus allen Werkzeugen in
+// die Reiter-Regel ueberfuehrt (auch die lookup-Ausnahme aus Review Runde 3). Allowlist bleibt
+// leer stehen, damit ein neuer Verstoss sofort auffaellt.
+const TABS_IN_CARD_ALLOWLIST = {};
 test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je Datei", (t) => {
   checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt");
 });

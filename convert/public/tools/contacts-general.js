@@ -36,18 +36,18 @@
           </div>
           ${
             target === "vcard"
-              ? `<div class="options-row" style="margin-top:var(--space-4);">
+              ? `<div class="options-row mt-4">
                    <label for="opt-version">vCard-Version</label>
                    <select id="opt-version"><option value="3.0">3.0 (breite Kompatibilität)</option><option value="4.0">4.0</option></select>
                  </div>`
               : ""
           }
-          <div class="checkbox-row" style="margin-top:var(--space-3);">
+          <div class="checkbox-row mt-3">
             <input id="opt-dedupe" type="checkbox" checked>
             <label for="opt-dedupe">Dubletten zusammenführen (gleicher Name + Firma)</label>
           </div>
-          <button type="button" class="btn btn-primary" id="go-btn" style="margin-top:var(--space-4);">Umwandeln</button>
-          <button type="button" class="btn btn-ghost" id="cancel-btn" style="margin-top:var(--space-3);">Andere Datei wählen</button>
+          <button type="button" class="btn btn-primary mt-4" id="go-btn">Umwandeln</button>
+          <button type="button" class="btn btn-ghost mt-3" id="cancel-btn">Andere Datei wählen</button>
         </div>
       `;
       view.querySelectorAll(".target-btn").forEach((btn) => btn.addEventListener("click", () => { target = btn.dataset.target; draw(); }));
@@ -94,8 +94,8 @@
                ${data.count > rows.length ? `<p class="muted">… und ${data.count - rows.length} weitere.</p>` : ""}`
             : `<p class="field-error">Keine verwertbaren Kontakte gefunden.</p>`
         }
-        <button type="button" class="btn btn-primary" id="dl-btn" style="margin-top:var(--space-4);" ${data.count === 0 ? "disabled" : ""}>Herunterladen</button>
-        <button type="button" class="btn btn-ghost" id="another-btn" style="margin-top:var(--space-3);">Andere Datei</button>
+        <button type="button" class="btn btn-primary mt-4" id="dl-btn" ${data.count === 0 ? "disabled" : ""}>Herunterladen</button>
+        <button type="button" class="btn btn-ghost mt-3" id="another-btn">Andere Datei</button>
       </div>
     `;
     const dlBtn = document.getElementById("dl-btn");

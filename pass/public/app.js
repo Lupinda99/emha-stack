@@ -498,14 +498,14 @@ const MODE_LABELS = { random: "Zufällig", passphrase: "Passphrase", template: "
 function renderGenerator() {
   const panel = document.getElementById("tool-panel");
   panel.innerHTML = `
+    <div class="tabs is-pills" role="tablist" aria-label="Generator-Art">
+      ${Object.entries(MODE_LABELS)
+        .map(([id, label]) => `<button type="button" role="tab" id="mode-tab-${id}" aria-selected="${mode === id}" aria-controls="pass-panel" class="tab-btn ${mode === id ? "active" : ""}" data-mode="${id}">${label}</button>`)
+        .join("")}
+    </div>
     <div class="card">
       <h2>Passwort-Generator</h2>
       <p class="muted">Erzeugt Passwörter, Passphrasen und Benutzernamen-Vorschläge direkt im Browser — nichts wird an den Server gesendet.</p>
-      <div class="tabs is-pills" role="tablist" aria-label="Generator-Art">
-        ${Object.entries(MODE_LABELS)
-          .map(([id, label]) => `<button type="button" role="tab" id="mode-tab-${id}" aria-selected="${mode === id}" aria-controls="pass-panel" class="tab-btn ${mode === id ? "active" : ""}" data-mode="${id}">${label}</button>`)
-          .join("")}
-      </div>
 
       <section class="tool-result">
         <div id="pass-output">

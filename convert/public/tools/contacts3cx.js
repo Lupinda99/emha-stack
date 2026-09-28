@@ -51,8 +51,8 @@
                ${data.count > data.preview.length ? `<p class="muted">… und ${data.count - data.preview.length} weitere.</p>` : ""}`
             : `<p class="field-error">Keine verwertbaren Kontakte gefunden — passt das Dateiformat?</p>`
         }
-        <button type="button" class="btn btn-primary" id="dl-btn" style="margin-top:var(--space-4);" ${data.count === 0 ? "disabled" : ""}>3CX-CSV herunterladen</button>
-        <button type="button" class="btn btn-ghost" id="another-btn" style="margin-top:var(--space-3);">Andere Datei</button>
+        <button type="button" class="btn btn-primary mt-4" id="dl-btn" ${data.count === 0 ? "disabled" : ""}>3CX-CSV herunterladen</button>
+        <button type="button" class="btn btn-ghost mt-3" id="another-btn">Andere Datei</button>
       </div>
     `;
     const dlBtn = document.getElementById("dl-btn");

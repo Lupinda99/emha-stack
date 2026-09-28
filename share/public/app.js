@@ -210,7 +210,7 @@ function renderCreatePanel() {
       </div>
       <label for="opt-password" class="label">Passwortschutz <span class="muted">(optional)</span></label>
       ${passwordFieldHtml("opt-password", "Ohne Passwort leer lassen")}
-      <p class="label" style="margin-top:var(--space-4);">Zuordnung <span class="muted">(optional)</span></p>
+      <p class="label mt-4">Zuordnung <span class="muted">(optional)</span></p>
       <div class="opt-row">
         <div>
           <label for="opt-customer" class="label">Kunde</label>
@@ -229,7 +229,7 @@ function renderCreatePanel() {
           ? `<label class="checkbox-row-single"><input type="checkbox" id="opt-notify-download"> Per E-Mail benachrichtigen${isSend ? ", wenn heruntergeladen wird" : ", wenn eine Datei eingeht"}</label>`
           : ""
       }
-      <button type="button" class="btn btn-primary" id="create-share-btn" data-perm="share.anlegen" style="margin-top:var(--space-4);width:100%;">${isSend ? "Freigabe erstellen" : "Anfrage erstellen"}</button>
+      <button type="button" class="btn btn-primary mt-4 w-full" id="create-share-btn" data-perm="share.anlegen">${isSend ? "Freigabe erstellen" : "Anfrage erstellen"}</button>
       <div id="create-result"></div>
       ${
         isSend
@@ -374,8 +374,8 @@ function renderShareDetail(s) {
         ${
           s.status === "trash"
             ? `<button type="button" class="btn btn-ghost btn-xs" data-perm="share.anlegen" data-restore="${s.id}">Wiederherstellen</button>
-               <button type="button" class="btn btn-ghost btn-xs" style="color:var(--danger);" data-perm="share.loeschen" data-purge="${s.id}">Endgültig löschen</button>`
-            : `<button type="button" class="btn btn-ghost btn-xs" style="color:var(--danger);" data-perm="share.loeschen" data-revoke="${s.id}">In Papierkorb</button>`
+               <button type="button" class="btn btn-danger btn-xs" data-perm="share.loeschen" data-purge="${s.id}">Endgültig löschen</button>`
+            : `<button type="button" class="btn btn-danger btn-xs" data-perm="share.loeschen" data-revoke="${s.id}">In Papierkorb</button>`
         }
       </div>
       <input type="file" id="branding-input-${s.id}" class="sr-only" accept="image/png,image/jpeg,image/gif,image/webp">
@@ -412,11 +412,12 @@ function currentQueueOptions() {
 function render() {
   view.innerHTML = `
     <div class="view-header"><div><h1>Dateiversand</h1><p>Dateien senden oder anfordern, Link erhalten, an Kunden schicken statt E-Mail-Anhang.</p></div></div>
+    ${createTabsHtml()}
     <div class="card">
-      ${createTabsHtml()}
       ${renderCreatePanel()}
     </div>
-    <div class="card" style="margin-top:var(--space-4);">
+    ${tabsHtml()}
+    <div class="card mt-4">
       <div class="list-header">
         <h2 class="list-heading-flat">Freigaben</h2>
         <p class="muted" id="storage-line"></p>
@@ -427,7 +428,6 @@ function render() {
           : ""
       }
       <div class="list-toolbar">
-        <div class="list-toolbar-filters">${tabsHtml()}</div>
         <div class="list-toolbar-search"><input type="search" id="search-input" placeholder="Suchen…" aria-label="Freigaben durchsuchen" value="${escapeHtml(filters.q)}"></div>
       </div>
       <div id="share-list" class="loading-state" role="status" aria-busy="true">

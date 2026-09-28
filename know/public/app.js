@@ -1393,7 +1393,7 @@ async function openDetail(id) {
       ${canShare ? `<button class="btn btn-ghost" id="detail-share-btn">Freigeben</button>` : ""}
       ${canWrite ? `<button class="btn btn-ghost" id="detail-pin-btn">${e.pinned ? "Lösen" : "Anpinnen"}</button>` : ""}
       <button class="btn btn-ghost" id="detail-portal-btn">Zum Portal</button>
-      ${canDelete ? `<button class="btn btn-ghost" style="color:var(--danger)" id="detail-delete-btn">Löschen</button>` : ""}
+      ${canDelete ? `<button class="btn btn-danger" id="detail-delete-btn">Löschen</button>` : ""}
     </div>
   `;
   // Wired here rather than with onclick= attributes: inline handlers count as inline script

@@ -23,20 +23,20 @@
       view.innerHTML = `
         ${toolBackLink()}
         ${toolHeader("PDF-Werkzeuge")}
+        <div class="tabs is-pills" role="tablist" aria-label="PDF-Aktion" id="pdf-tabs">
+          ${GROUPS.map(
+            (g) => `
+            <p class="tab-group-label">${escapeHtml(g)}</p>
+            ${OPS.filter((o) => o.group === g)
+              .map(
+                (o) =>
+                  `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`
+              )
+              .join("")}`
+          ).join("")}
+        </div>
         <div class="card">
-          <div class="tabs is-pills" role="tablist" aria-label="PDF-Aktion" id="pdf-tabs">
-            ${GROUPS.map(
-              (g) => `
-              <p class="tab-group-label">${escapeHtml(g)}</p>
-              ${OPS.filter((o) => o.group === g)
-                .map(
-                  (o) =>
-                    `<button class="tab-btn" role="tab" id="tab-${o.id}" aria-selected="${o.id === activeOp}" data-op="${o.id}">${escapeHtml(o.label)}</button>`
-                )
-                .join("")}`
-            ).join("")}
-          </div>
-          <div id="pdf-panel" style="margin-top:var(--space-4);"></div>
+          <div class="mt-4" id="pdf-panel"></div>
         </div>
       `;
       wireTablist(document.getElementById("pdf-tabs"), (tab) => {
@@ -81,7 +81,7 @@
         <p class="muted">Mindestens zwei PDFs hochladen. Reihenfolge per Ziehen ändern.</p>
         ${dropzoneHtml("merge-input", "PDFs hierher ziehen oder klicken", "PDF, mehrere möglich", 'accept="application/pdf" multiple')}
         ${list.getFiles().length > 0 ? list.html("merge-list") : ""}
-        <button type="button" class="btn btn-primary" id="merge-go" style="margin-top:var(--space-4);" ${list.getFiles().length < 2 ? "disabled" : ""}>Zusammenführen</button>
+        <button type="button" class="btn btn-primary mt-4" id="merge-go" ${list.getFiles().length < 2 ? "disabled" : ""}>Zusammenführen</button>
       `;
       wireDropzone(document.getElementById("merge-input-zone"), document.getElementById("merge-input"), (files) => {
         list.addFiles(Array.from(files));
@@ -110,7 +110,7 @@
         <p class="muted">Ein PDF mit einer Seite pro Bild. Reihenfolge per Ziehen ändern.</p>
         ${dropzoneHtml("fromimg-input", "Bilder hierher ziehen oder klicken", "JPG, PNG, WebP, TIFF — mehrere möglich", 'accept="image/*" multiple')}
         ${list.getFiles().length > 0 ? list.html("fromimg-list") : ""}
-        <button type="button" class="btn btn-primary" id="fromimg-go" style="margin-top:var(--space-4);" ${list.getFiles().length < 1 ? "disabled" : ""}>PDF erstellen</button>
+        <button type="button" class="btn btn-primary mt-4" id="fromimg-go" ${list.getFiles().length < 1 ? "disabled" : ""}>PDF erstellen</button>
       `;
       wireDropzone(document.getElementById("fromimg-input-zone"), document.getElementById("fromimg-input"), (files) => {
         list.addFiles(Array.from(files));
@@ -146,7 +146,7 @@
             <label for="split-ranges">Seitenbereiche <span class="muted">(z. B. 1-3,5,7-9)</span></label>
             <input id="split-ranges" type="text" placeholder="1-${info.pageCount}">
           </div>
-          <button type="button" class="btn btn-primary" id="split-go" style="margin-top:var(--space-4);">Teilen</button>
+          <button type="button" class="btn btn-primary mt-4" id="split-go">Teilen</button>
         `;
         document.getElementById("split-go").addEventListener("click", async () => {
           const ranges = document.getElementById("split-ranges").value.trim();
@@ -182,7 +182,7 @@
             <div class="preset-grid" style="flex-wrap:wrap;">
               ${pages.map((sel, i) => `<button type="button" class="btn ${sel ? "btn-primary" : "btn-ghost"} page-btn" data-i="${i}" style="min-width:44px;">${i + 1}</button>`).join("")}
             </div>
-            <button type="button" class="btn btn-primary" id="remove-go" style="margin-top:var(--space-4);" ${pages.every((p) => !p) ? "disabled" : ""}>Ausgewählte entfernen</button>
+            <button type="button" class="btn btn-primary mt-4" id="remove-go" ${pages.every((p) => !p) ? "disabled" : ""}>Ausgewählte entfernen</button>
           `;
           panel.querySelectorAll(".page-btn").forEach((btn) => {
             btn.addEventListener("click", () => {
@@ -228,7 +228,7 @@
           <label for="toimg-dpi">Auflösung (DPI)</label>
           <select id="toimg-dpi"><option value="100">100</option><option value="150" selected>150</option><option value="300">300</option></select>
         </div>
-        <button type="button" class="btn btn-primary" id="toimg-go" style="margin-top:var(--space-4);">Seiten als Bilder</button>
+        <button type="button" class="btn btn-primary mt-4" id="toimg-go">Seiten als Bilder</button>
       `;
       document.getElementById("toimg-go").addEventListener("click", async () => {
         busyPanel("Wandle Seiten um...");
@@ -262,7 +262,7 @@
             <div class="preset-grid" style="flex-wrap:wrap;">
               ${rotations.map((deg, i) => `<button type="button" class="btn ${deg ? "btn-primary" : "btn-ghost"} page-btn" data-i="${i}" style="min-width:60px;">${i + 1}${deg ? ` (${deg}°)` : ""}</button>`).join("")}
             </div>
-            <button type="button" class="btn btn-primary" id="rotate-go" style="margin-top:var(--space-4);" ${rotations.every((d) => !d) ? "disabled" : ""}>Drehung anwenden</button>
+            <button type="button" class="btn btn-primary mt-4" id="rotate-go" ${rotations.every((d) => !d) ? "disabled" : ""}>Drehung anwenden</button>
           `;
           panel.querySelectorAll(".page-btn").forEach((btn) => {
             btn.addEventListener("click", () => {
@@ -310,7 +310,7 @@
             <option value="printer">Druck — beste Qualität, größere Datei</option>
           </select>
         </div>
-        <button type="button" class="btn btn-primary" id="compress-go" style="margin-top:var(--space-4);">Komprimieren</button>
+        <button type="button" class="btn btn-primary mt-4" id="compress-go">Komprimieren</button>
       `;
       document.getElementById("compress-go").addEventListener("click", async () => {
         busyPanel("Komprimiere...");
@@ -340,7 +340,7 @@
           <div class="options-row"><label for="meta-author">Autor</label><input id="meta-author" type="text" value="${escapeHtml(meta.author)}"></div>
           <div class="options-row"><label for="meta-subject">Betreff</label><input id="meta-subject" type="text" value="${escapeHtml(meta.subject)}"></div>
           <div class="options-row"><label for="meta-keywords">Schlagworte</label><input id="meta-keywords" type="text" value="${escapeHtml(meta.keywords)}"></div>
-          <div class="cluster" style="margin-top:var(--space-4);">
+          <div class="cluster mt-4">
             <button type="button" class="btn btn-primary" id="meta-save">Speichern</button>
             <button type="button" class="btn btn-ghost" id="meta-strip">Alle Metadaten entfernen</button>
           </div>
@@ -388,7 +388,7 @@
       panel.innerHTML = `
         <p class="muted">${escapeHtml(file.name)}</p>
         ${passwordFieldHtml("protect-pw", "Neues Passwort")}
-        <button type="button" class="btn btn-primary" id="protect-go" style="margin-top:var(--space-4);">Passwort setzen</button>
+        <button type="button" class="btn btn-primary mt-4" id="protect-go">Passwort setzen</button>
       `;
       wirePasswordToggle("protect-pw");
       document.getElementById("protect-go").addEventListener("click", async () => {
@@ -415,7 +415,7 @@
       panel.innerHTML = `
         <p class="muted">${escapeHtml(file.name)}</p>
         ${passwordFieldHtml("unprotect-pw", "Aktuelles Passwort")}
-        <button type="button" class="btn btn-primary" id="unprotect-go" style="margin-top:var(--space-4);">Passwort entfernen</button>
+        <button type="button" class="btn btn-primary mt-4" id="unprotect-go">Passwort entfernen</button>
       `;
       wirePasswordToggle("unprotect-pw");
       document.getElementById("unprotect-go").addEventListener("click", async () => {

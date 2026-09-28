@@ -3373,3 +3373,13 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
 
 /* 10c e1-werkzeuge (convert, lookup, pass, share, speak, know) */
 
+
+/* Immer-weiss fuer QR-Code-Module (pass): ein QR-Code braucht echten Kontrast zum
+   Scannen, unabhaengig vom Theme -- kein Bezug zu --card/--bg, die im dunklen Theme
+   dunkel sind. Kein Hex-Wert mehr direkt in App-CSS (pass/public/styles.css). */
+:root { --qr-bg: #fff; }
+
+/* style="width:100%" an einzelnen Knoepfen (share: "Freigabe erstellen" ueber der ganzen
+   Kartenbreite) -- Abschnitt 9 hatte noch keine Breiten-Hilfsklasse. */
+.w-full { width: 100% !important; }
+
