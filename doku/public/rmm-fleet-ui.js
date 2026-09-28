@@ -77,7 +77,7 @@ function fleetSecurityHtml(i) {
 
 function fleetContactText(i) {
   if (!i.lastSeenAt) return "nie";
-  return i.online ? "online" : `vor ${relativeTimeDe(Date.now() - new Date(i.lastSeenAt).getTime())}`;
+  return i.online ? "online" : relativeTimeDe(Date.now() - new Date(i.lastSeenAt).getTime());
 }
 
 function fleetRowHtml(i, { showCustomer = true } = {}) {

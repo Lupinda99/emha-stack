@@ -105,10 +105,23 @@ const FLEET_SQL = `
     LEFT JOIN LATERAL (SELECT count(*)::int AS n FROM rmm_device_patches dp
                         WHERE dp.agent_id = a.id AND dp.status IN ('detected', 'installing')) pt ON true
    WHERE a.status NOT IN ('revoked', 'disabled') AND ${alive("gd.customer_id")}
-   ORDER BY gd.id
-   LIMIT 5000`;
+   ORDER BY gd.id`;
 
-async function loadFleet(pool, { customerId = null, now = Date.now() } = {}) {
+// Übersicht, Filter und Blättern laden dasselbe Lagebild; 30 s Zwischenspeicher je Kunde (bzw.
+// alle) halten das bei ein paar tausend Agenten bei einer Abfrage pro halbe Minute.
+const CACHE_MS = 30000;
+const cache = new Map();
+
+async function loadFleet(pool, opts = {}) {
+  const key = String(opts.customerId || "all");
+  const hit = cache.get(key);
+  if (!opts.now && hit && Date.now() - hit.at < CACHE_MS) return hit.items;
+  const items = await queryFleet(pool, opts);
+  cache.set(key, { at: Date.now(), items });
+  return items;
+}
+
+async function queryFleet(pool, { customerId = null, now = Date.now() } = {}) {
   const sql = customerId ? FLEET_SQL.replace("ORDER BY gd.id", "AND gd.customer_id = $1 ORDER BY gd.id") : FLEET_SQL;
   const { rows } = await pool.query(sql, customerId ? [customerId] : []);
   return rows.map((r) => {

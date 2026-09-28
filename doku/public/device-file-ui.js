@@ -153,7 +153,7 @@ async function renderDeviceFile(customerId, key) {
     if (parsed.source === "general") {
       const resolved = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(parsed.key)}/resolve`).catch(() => null);
       if (resolved && resolved.key && resolved.key !== parsed.key) {
-        window.location.hash = `/kunden/${customerId}/geraet/${resolved.key}`;
+        window.location.replace(`#/kunden/${customerId}/geraet/${resolved.key}`);
         return;
       }
     }
@@ -163,7 +163,7 @@ async function renderDeviceFile(customerId, key) {
   // Ein verknüpftes Schrankgerät leitet auf die Akte seines general_devices-Datensatzes um (Spec:
   // "r<id> leitet auf g<id> um") — EIN Gerät, eine Akte.
   if (parsed.source === "rack" && detail.linkedGeneralDevice && detail.linkedGeneralDevice.id) {
-    window.location.hash = `/kunden/${customerId}/geraet/g${detail.linkedGeneralDevice.id}`;
+    window.location.replace(`#/kunden/${customerId}/geraete/${detail.linkedGeneralDevice.id}`);
     return;
   }
 

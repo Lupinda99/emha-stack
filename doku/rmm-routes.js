@@ -1183,7 +1183,7 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
                 count(*) FILTER (WHERE heartbeat_state = 'pending_reboot')::int AS pending_reboot,
                 count(*) FILTER (WHERE service_mode)::int AS service_mode,
                 array_remove(array_agg(DISTINCT agent_version), NULL) AS versions
-           FROM rmm_agents WHERE status <> 'revoked' AND ${alive("customer_id")}`
+           FROM rmm_agents WHERE status NOT IN ('revoked', 'disabled') AND ${alive("customer_id")}`
       ),
       pool.query(
         `SELECT severity, count(*)::int AS n FROM rmm_alerts WHERE status IN ('open','acknowledged') AND ${alive("customer_id")} GROUP BY severity`
@@ -1194,10 +1194,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, isAdmin
     ]);
     const perCustomer = await pool.query(
       `SELECT c.id, c.name,
-              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked') AS agents,
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status NOT IN ('revoked', 'disabled')) AS agents,
               (SELECT count(*)::int FROM rmm_alerts al WHERE al.customer_id = c.id AND al.status IN ('open','acknowledged')) AS open_alerts,
-              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked' AND a.general_device_id IS NULL) AS unlinked,
-              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status <> 'revoked'
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status NOT IN ('revoked', 'disabled') AND a.general_device_id IS NULL) AS unlinked,
+              (SELECT count(*)::int FROM rmm_agents a WHERE a.customer_id = c.id AND a.status NOT IN ('revoked', 'disabled')
                  AND (COALESCE(CASE WHEN a.service_mode THEN a.last_heartbeat_at ELSE a.last_seen_at END, a.last_seen_at) < now() - interval '30 minutes' OR a.last_seen_at IS NULL)) AS offline
          FROM customers c WHERE c.deleted_at IS NULL AND EXISTS (SELECT 1 FROM rmm_agents a WHERE a.customer_id = c.id) ORDER BY c.name`
     );

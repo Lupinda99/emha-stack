@@ -4598,6 +4598,10 @@ $exe = Join-Path $exePath 'EmhaCollector.exe'
 if (-not (Test-Path $credential) -and (Test-Path $exe)) {
     Write-Host 'Paket war schon installiert — richte die Registrierung ein ...'
     & $exe --setup --enroll $Token --server $Server --quiet
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Registrierung fehlgeschlagen (Code $LASTEXITCODE) — Protokoll: $(Join-Path $emhaData 'collector.log')"
+        exit 3
+    }
 }
 
 Write-Host ''

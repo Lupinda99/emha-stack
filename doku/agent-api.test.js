@@ -533,7 +533,12 @@ if (!enabled) {
     assert.equal(again.status, 200);
     const body = await again.json();
     assert.equal(body.agentId, a.agentId);
-    assert.equal((await json("POST", "/api/agent/v1/heartbeat", body.credential, {})).status, 200);
+    // Auch ohne Freigabepflicht des Profils: eine abgemeldete Identität kommt erst nach Freigabe
+    // zurück (wer Token und MachineGuid kennt, soll kein abgebautes Gerät still übernehmen).
+    assert.equal(body.pendingApproval, true);
+    const row = (await db.pool.query(`SELECT status, approval_pending_at FROM rmm_agents WHERE id = $1`, [a.agentId])).rows[0];
+    assert.equal(row.status, "quarantined");
+    assert.ok(row.approval_pending_at);
 
     await db.pool.query(`UPDATE rmm_agents SET status = 'revoked' WHERE id = $1`, [a.agentId]);
     const locked = await json("POST", "/api/agent/v1/enroll", await profile(c), { hostname: "PC-RE", machineGuid: "guid-re", smbiosUuid: "uuid-re" });
