@@ -634,6 +634,9 @@ function renderErzeugen(panel) {
   panel.querySelector("#engine-select").addEventListener("change", (ev) => {
     engine = ev.target.value;
     rerenderErzeugen();
+    // Neu gezeichnet: ohne das stünde der Tastaturfokus nach dem Wechsel auf <body>.
+    const select = document.getElementById("engine-select");
+    if (select) select.focus();
   });
 
   document.getElementById("tpl-select").addEventListener("change", (ev) => {
