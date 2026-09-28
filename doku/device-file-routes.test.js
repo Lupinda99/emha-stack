@@ -564,3 +564,15 @@ test("allDevicesFilter: Zustands-Schlüssel als eigener Parameter", () => {
   assert.match(f.where[0], /e\.key = ANY\(\$1::text\[\]\)/);
   assert.deepEqual(f.params, [["g1", "g2"]]);
 });
+test("allDevicesOrder: Dringlichkeit als Vorgabe, Name als Alternative (Abschluss-Fixrunde 2)", () => {
+  const { allDevicesOrder, fleetStateIndex } = require("./device-file-routes");
+  const params = ["x"];
+  const idx = fleetStateIndex([{ id: 1, state: "offline", issues: [] }, { id: 2, state: "critical", issues: [] }, { id: 3, state: "ok", issues: [] }], "");
+  const sql = allDevicesOrder({ rankKeys: idx.rankKeys }, params);
+  assert.match(sql, /^CASE WHEN e\.key = ANY\(\$2::text\[\]\) THEN 0/);
+  assert.match(sql, /lower\(e\.name\), e\.key$/);
+  assert.deepEqual(params.slice(1), [["g1"], ["g2"], []]);
+  const p2 = [];
+  assert.equal(allDevicesOrder({ sort: "name" }, p2), "lower(e.name), e.key");
+  assert.equal(p2.length, 0);
+});

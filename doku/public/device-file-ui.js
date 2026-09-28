@@ -550,6 +550,8 @@ function allDevicesFiltersFromQuery(query) {
     page: Math.min(999999, Math.max(1, Number.parseInt(q.get("seite"), 10) || 1)),
     // D1 (Abschluss-Fixrunde): Zustand aus dem Lagebild (lib/rmm-fleet.js), serverseitig gefiltert.
     state: ALL_DEVICES_STATES.some(([k]) => k === q.get("zustand")) ? q.get("zustand") : "",
+    // Abschluss-Fixrunde 2: Vorgabe „Dringlichkeit" (dringendste zuerst), Alternative Name.
+    sort: q.get("sortierung") === "name" ? "name" : "",
   };
 }
 const ALL_DEVICES_STATES = [["", "Alle"], ["problems", "Mit Befund"], ["offline", "Offline"], ["critical", "Kritisch"], ["warning", "Warnung"], ["ok", "In Ordnung"]];
@@ -565,6 +567,7 @@ function allDevicesHash(f) {
   if (f.reboot) p.set("neustart", "1");
   if (f.problems) p.set("probleme", "1");
   if (f.state) p.set("zustand", f.state);
+  if (f.sort) p.set("sortierung", f.sort);
   if (f.page > 1) p.set("seite", String(f.page));
   const qs = p.toString();
   return `#/rmm?ansicht=geraete${qs ? `&${qs}` : ""}`;
@@ -575,6 +578,7 @@ function allDevicesApiUrl(f, activeOnly) {
   for (const k of ["q", "type", "location", "customer", "agent"]) if (f[k]) p.set(k, f[k]);
   for (const k of ["alerts", "reboot", "problems"]) if (f[k]) p.set(k, "1");
   if (f.state) p.set("state", f.state);
+  if (f.sort) p.set("sort", f.sort);
   return `/api/device-file-list-all?${p}`;
 }
 
@@ -690,6 +694,8 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
     </div>
     ${f ? `<div id="dfl-states" class="mb-3"></div>` : ""}
     <div class="toolbar">
+      ${f ? `<label class="sr-only" for="dfl-sort">Sortierung</label><select id="dfl-sort" aria-label="Sortierung">
+        <option value=""${f.sort ? "" : " selected"}>Dringlichkeit</option><option value="name"${f.sort === "name" ? " selected" : ""}>Name</option></select>` : ""}
       ${f ? `<input type="search" id="dfl-search" value="${escapeHtml(f.q)}" placeholder="Name, IP, Seriennummer, Kunde" aria-label="Geräte suchen">` : ""}
       <select id="dfl-type" aria-label="Typ">
         <option value="">Alle Typen</option>
@@ -753,6 +759,7 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
       allDevicesSearchTimer = setTimeout(() => set("q", e.target.value.trim()), 300);
     });
     byId("dfl-type").addEventListener("change", (e) => set("type", e.target.value));
+    byId("dfl-sort").addEventListener("change", (e) => set("sort", e.target.value));
     byId("dfl-location").addEventListener("change", (e) => set("location", e.target.value));
     byId("dfl-agent").addEventListener("change", (e) => set("agent", e.target.value));
     byId("dfl-alerts").addEventListener("change", (e) => set("alerts", e.target.checked));

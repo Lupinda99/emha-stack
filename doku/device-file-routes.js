@@ -41,14 +41,16 @@ function fleetStateIndex(fleetItems, state) {
   const byKey = new Map();
   const counts = { problems: 0, offline: 0, critical: 0, warning: 0, ok: 0 };
   const keys = [];
+  const rankKeys = { offline: [], critical: [], warning: [] };
   for (const i of fleetItems || []) {
     const key = `g${i.id}`;
     byKey.set(key, { state: i.state, issues: (i.issues || []).map((x) => ({ level: x.level, text: x.text })), inMaintenance: !!i.inMaintenance });
     if (counts[i.state] !== undefined) counts[i.state] += 1;
     if (i.state !== "ok") counts.problems += 1;
     if (state === "problems" ? i.state !== "ok" : i.state === state) keys.push(key);
+    if (rankKeys[i.state]) rankKeys[i.state].push(key);
   }
-  return { byKey, counts, keys };
+  return { byKey, counts, keys, rankKeys };
 }
 
 const DEFAULT_TIMEOUT_MS = 3000;
@@ -387,13 +389,29 @@ function allDevicesFilter(f) {
   return { where, params };
 }
 
+// Sortierung der einen Geräteliste (Abschluss-Fixrunde 2, D1): Vorgabe „Dringlichkeit" —
+// offline, kritisch, Warnung (Lagebild), dann offene Alarme, offene Patches, dann Name; Alternative
+// „name". Rein, hängt die Schlüssellisten an params an (getestet).
+function allDevicesOrder(opts, params) {
+  if (opts.sort === "name") return "lower(e.name), e.key";
+  const add = (v) => { params.push(v); return `$${params.length}`; };
+  // Ohne Lagebild (kein rmm.view) nur Alarme und Patches.
+  const r = opts.rankKeys;
+  const fleetArms = r ? `WHEN e.key = ANY(${add(r.offline)}::text[]) THEN 0
+                 WHEN e.key = ANY(${add(r.critical)}::text[]) THEN 1
+                 WHEN e.key = ANY(${add(r.warning)}::text[]) THEN 2 ` : "";
+  return `CASE ${fleetArms}WHEN e.open_alerts > 0 THEN 3
+                 WHEN e.patches_open > 0 THEN 4 ELSE 5 END, lower(e.name), e.key`;
+}
+
 async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
   const pageSize = Math.min(DEVICE_PAGE_SIZE_MAX, Math.max(1, Number.parseInt(opts.pageSize, 10) || DEVICE_PAGE_SIZE));
   const page = Math.max(1, Number.parseInt(opts.page, 10) || 1);
   const base = allDevicesBaseSql(!!opts.activeOnly);
   const { where, params } = allDevicesFilter(opts);
-  const limitP = `$${params.length + 1}`;
-  const offsetP = `$${params.length + 2}`;
+  const orderSql = allDevicesOrder(opts, params);
+  const limitP = `${params.length + 1}`;
+  const offsetP = `${params.length + 2}`;
   const listSql = `WITH base AS (${base}),
             e AS (
               SELECT b.*, COALESCE(al.n, 0) AS open_alerts, COALESCE(pt.n, 0) AS patches_open
@@ -405,7 +423,7 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
                             WHERE dp.status IN ('detected', 'installing') GROUP BY 1) pt ON pt.general_device_id = b.gid)
        SELECT e.*, count(*) OVER ()::int AS total_count FROM e
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-        ORDER BY lower(e.name), e.key
+        ORDER BY ${orderSql}
         LIMIT ${limitP} OFFSET ${offsetP}`;
   const [listRes, facetRes] = await Promise.all([
     pool.query(listSql, [...params, pageSize, (page - 1) * pageSize]),
@@ -507,6 +525,8 @@ function register(app, { pool, fetchImpl, hasPermission }) {
       activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer,
       agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),
       keys: index && state ? index.keys : undefined,
+      sort: q.sort === "name" ? "name" : "dringlichkeit",
+      rankKeys: index ? index.rankKeys : undefined,
       page: q.page, pageSize: q.pageSize,
     });
     if (index) {
@@ -708,4 +728,5 @@ module.exports = {
   queryDeviceFileItemsAllCustomers,
   fleetStateIndex,
   allDevicesFilter,
+  allDevicesOrder,
 };
