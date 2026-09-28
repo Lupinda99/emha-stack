@@ -44,6 +44,8 @@ let rmmAdminCustomer = null;         // {id, name} — gewählter Kunde, bleibt 
 let rmmAdminObserver = null;
 let rmmAdminCustomers = null;        // Kundenliste für den Wähler (einmal je Sitzung)
 let rmmAdminSummary = { at: 0, customerId: undefined, data: null };
+let rmmAdminNavEl = null;            // zuletzt gebaute Leiste, wiederverwendet beim Neuzeichnen
+let rmmAdminNavKey = "";
 
 function rmmAdminNavHtml() {
   const c = rmmAdminCustomer;
@@ -104,9 +106,19 @@ function ensureRmmAdmin() {
   let layout = view.querySelector(":scope > .side-nav-layout.rmm-admin");
   const stray = [...view.children].filter((el) => !el.matches(".view-header, .rmm-tabs, .side-nav-layout.rmm-admin"));
   if (!layout) {
-    view.insertAdjacentHTML("beforeend", `<div class="side-nav-layout rmm-admin">${rmmAdminNavHtml()}<div class="side-nav-main"></div></div>`);
+    // Zeichnet eine Seite sich neu (Filter, Aktualisieren), bleibt die Leiste dieselbe — samt
+    // Auswahl und Zählern, ohne erneutes Laden.
+    const key = `${rmmAdminActive}|${rmmAdminCustomer ? rmmAdminCustomer.id : ""}|${rmmAdminCustomers ? rmmAdminCustomers.length : -1}`;
+    view.insertAdjacentHTML("beforeend", `<div class="side-nav-layout rmm-admin"><div class="side-nav-main"></div></div>`);
     layout = view.lastElementChild;
-    rmmAdminWireNav(layout.querySelector(".side-nav"));
+    if (rmmAdminNavEl && rmmAdminNavKey === key) {
+      layout.prepend(rmmAdminNavEl);
+    } else {
+      layout.insertAdjacentHTML("afterbegin", rmmAdminNavHtml());
+      rmmAdminNavEl = layout.querySelector(".side-nav");
+      rmmAdminNavKey = key;
+      rmmAdminWireNav(rmmAdminNavEl);
+    }
   }
   if (stray.length) layout.querySelector(".side-nav-main").append(...stray);
 }
@@ -123,12 +135,16 @@ function withRmmAdmin(key, rendering) {
       rmmAdminCustomers = (customers || []).filter((k) => k.active !== false).map((k) => ({ id: k.id, name: k.name }));
       if (rmmAdminCustomer) {
         const k = rmmAdminCustomers.find((x) => x.id === rmmAdminCustomer.id);
-        if (k) rmmAdminCustomer = { id: k.id, name: k.name };
+        rmmAdminCustomer = k ? { id: k.id, name: k.name } : null;
       }
+      rmmAdminNavKey = "";           // Liste da: Leiste mit Kundenwähler neu bauen
       const nav = view.querySelector(".rmm-admin .side-nav");
-      if (nav) nav.outerHTML = rmmAdminNavHtml();
-      const fresh = view.querySelector(".rmm-admin .side-nav");
-      if (fresh) rmmAdminWireNav(fresh);
+      if (nav) {
+        nav.outerHTML = rmmAdminNavHtml();
+        rmmAdminNavEl = view.querySelector(".rmm-admin .side-nav");
+        rmmAdminNavKey = `${rmmAdminActive}|${rmmAdminCustomer ? rmmAdminCustomer.id : ""}|${rmmAdminCustomers.length}`;
+        rmmAdminWireNav(rmmAdminNavEl);
+      }
     }).catch(() => { rmmAdminCustomers = []; });
   }
   ensureRmmAdmin();
@@ -141,6 +157,8 @@ function rmmAdminSelectCustomer(id) {
   const n = Number(id);
   if (!Number.isInteger(n) || n <= 0) return;
   if (rmmAdminCustomer && rmmAdminCustomer.id === n) return;
+  // Liste schon da: nur bekannte Kunden (sonst bliebe eine Gruppe mit toten Links stehen).
+  if (rmmAdminCustomers && !rmmAdminCustomers.some((x) => x.id === n)) return;
   const k = (rmmAdminCustomers || []).find((x) => x.id === n);
   rmmAdminCustomer = { id: n, name: k ? k.name : "Kunde" };
 }
@@ -149,7 +167,19 @@ function rmmAdminSelectCustomer(id) {
 
 function rmmAdminStopsText(stops) {
   const names = { agent_commands: "Notaus (alle Befehle)", automation_commands: "Notaus (Skripte und Automatik)", patch_rollout: "Patch-Notbremse" };
-  return stops.map((s) => `${names[s.flag] || s.flag}${s.scope === "global" ? " für alle" : s.customerName ? ` bei ${s.customerName}` : ` (${s.scope})`}`).join(" · ");
+  return stops.map((s) => {
+    const where = s.scope === "global" ? " für alle"
+      : [s.customerName, s.where].filter(Boolean).length ? ` bei ${[s.customerName, s.where].filter(Boolean).join(", ")}` : "";
+    return `${names[s.flag] || s.flag}${where}`;
+  }).join(" · ");
+}
+
+// Wohin die Notaus-Kachel führt — nur auf Seiten, die man auch öffnen darf.
+function rmmAdminStopHref(stops) {
+  const onlyBrake = stops.length && stops.every((x) => x.flag === "patch_rollout");
+  if (onlyBrake && can("rmm.patch.approve")) return "#/rmm/updates";
+  if (can("rmm.flags.edit")) return "#/rmm/flags";
+  return can("rmm.patch.approve") ? "#/rmm/updates" : "#/rmm/verwaltung";
 }
 
 function rmmAdminLevelText(level) {
@@ -184,7 +214,7 @@ async function renderRmmAdmin() {
       <h2 class="mt-0">Zustand</h2>
       <div class="kpi-grid">
         ${kpiTileHtml({ label: "Fernwartung (Vorgabe)", value: rmmAdminLevelText(p.level), sub: p.customers ? `${plural(p.customers, "Kunde weicht", "Kunden weichen")} ab` : "kein Kunde weicht ab", href: "#/rmm/richtlinien" })}
-        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: can("rmm.flags.edit") ? "#/rmm/flags" : "#/rmm/updates" })}
+        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: rmmAdminStopHref(s.stops) })}
         ${kpiTileHtml({ label: "Warten auf Freigabe", value: String(s.agents.pending), sub: `${s.agents.active} Agenten aktiv${s.agents.quarantined ? `, ${s.agents.quarantined} in Quarantäne` : ""}`, tone: s.agents.pending ? "warn" : "", href: "#/rmm/agenten" })}
         ${kpiTileHtml({ label: "Wartungsfenster aktiv", value: String(s.maintenanceActive), sub: s.maintenanceActive ? "Alarme ruhen dort" : "keins", href: "#/rmm/wartung" })}
       </div>
@@ -249,11 +279,16 @@ async function renderRmmAdminCustomer(customerId) {
   // Herkunft auf Kundenebene. Rollen liegen darüber (Global → Rolle → Kunde): sie gelten nur, wo
   // der Kunde nichts Eigenes setzt — dann steht die Abweichung je Rolle dabei.
   const originHtml = (k) => {
-    const ownHere = k === "remoteLevel" ? has(custOwn, "remoteLevel") || Object.keys(custOwn).some((x) => settings[x]?.level) : has(custExpanded, k);
-    if (ownHere) return rmmStatusBadge("info", "eigener Wert");
-    const base = globalRow && (has(policyExpand(settings, globalRow.settings), k) || (k === "remoteLevel" && has(globalRow.settings, k))) ? "geerbt: Global" : "Standard";
-    const byRole = roleRows.filter((r) => has(policyExpand(settings, r.settings), k))
-      .map((r) => `${roles[r.role] || r.role}: ${policyValueText(settings[k], policyExpand(settings, r.settings)[k])}`);
+    // Die Stufe setzt eine Ebene, wenn sie remoteLevel ODER einen der Einzelschalter trägt.
+    const sets = (layer) => k === "remoteLevel"
+      ? has(layer, "remoteLevel") || Object.keys(layer || {}).some((x) => settings[x]?.level)
+      : has(policyExpand(settings, layer), k);
+    const valueIn = (layer) => k === "remoteLevel"
+      ? (has(layer, "remoteLevel") ? rmmAdminLevelText(layer.remoteLevel) : "Individuell")
+      : policyValueText(settings[k], policyExpand(settings, layer)[k]);
+    if (sets(custOwn)) return rmmStatusBadge("info", "eigener Wert");
+    const base = globalRow && sets(globalRow.settings) ? "geerbt: Global" : "Standard";
+    const byRole = roleRows.filter((r) => sets(r.settings)).map((r) => `${roles[r.role] || r.role}: ${valueIn(r.settings)}`);
     return `${escapeHtml(base)}${byRole.length ? `<div class="text-xs muted">${escapeHtml(byRole.join(" · "))}</div>` : ""}`;
   };
   const summary = (obj) => {
@@ -278,7 +313,6 @@ async function renderRmmAdminCustomer(customerId) {
     </table>`).join("");
   const ownCount = Object.keys(custOwn).length;
   const brake = s.stops.find((x) => x.flag === "patch_rollout");
-  const halted = s.stops.filter((x) => x.flag !== "patch_rollout");
   const ownText = (o, word) => (o.own ? `${o.own} ${word}` : `keine eigenen ${word}`);
 
   view.innerHTML = `
@@ -297,7 +331,7 @@ async function renderRmmAdminCustomer(customerId) {
         ${kpiTileHtml({ label: "Fernwartung", value: rmmAdminLevelText(s.policy.level), sub: ownCount ? `${ownCount} eigene ${ownCount === 1 ? "Einstellung" : "Einstellungen"}` : "wie die Vorgabe", href: `#/rmm/verwaltung/kunde/${cid}` })}
         ${kpiTileHtml({ label: "Agenten", value: String(s.agents.active), sub: s.agents.pending ? `${s.agents.pending} warten auf Freigabe` : "keiner wartet", tone: s.agents.pending ? "warn" : "", href: `#/rmm/verwaltung/kunde/${cid}/agenten` })}
         ${kpiTileHtml({ label: "Installationspakete", value: String(s.profiles.active), sub: s.profiles.active ? "gültig" : "keins gültig — für neue Geräte eins anlegen", tone: s.profiles.active ? "" : "warn", href: `#/rmm/verwaltung/kunde/${cid}/agenten` })}
-        ${kpiTileHtml({ label: brake || halted.length ? "Angehalten" : "Befehle und Updates", value: brake || halted.length ? String((brake ? 1 : 0) + halted.length) : "laufen", sub: brake || halted.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: brake || halted.length ? "danger" : "ok", href: brake ? "#/rmm/updates" : "#/rmm/flags" })}
+        ${kpiTileHtml({ label: s.stops.length ? "Angehalten" : "Befehle und Updates", value: s.stops.length ? String(s.stops.length) : "laufen", sub: s.stops.length ? rmmAdminStopsText(s.stops) : "kein Notaus, keine Notbremse", tone: s.stops.length ? "danger" : "ok", href: rmmAdminStopHref(s.stops) })}
       </div>
     </section>
     <section class="card mt-4">

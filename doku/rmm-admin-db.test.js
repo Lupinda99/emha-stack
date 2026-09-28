@@ -24,21 +24,28 @@ if (!enabled) {
              VALUES (NULL, 'global', 'offline', '{}', 'warning', 1, true, 't'), ($1, 'eigen', 'offline', '{}', 'warning', 1, true, 't'),
                     ($2, 'fremd', 'offline', '{}', 'warning', 1, false, 't')`, [a, b]);
     await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ('patch_rollout', 'customer', $1, false, 't')`, [b]);
+    const loc = (await q(`INSERT INTO locations (customer_id, name) VALUES ($1, 'Lager') RETURNING id`, [a])).rows[0].id;
+    await q(`INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ('agent_commands', 'location', $1, false, 't')`, [loc]);
+    // Kunde im Papierkorb zählt nicht.
+    const gone = (await q(`INSERT INTO customers (name, deleted_at) VALUES ('Weg', now()) RETURNING id`)).rows[0].id;
+    await q(`INSERT INTO rmm_checks (customer_id, name, type, params, severity, failure_threshold, enabled, created_by)
+             VALUES ($1, 'weg', 'offline', '{}', 'warning', 1, true, 't')`, [gone]);
 
     const g = await admin.summary(db.pool, null);
     assert.equal(g.policy.level, "standard");
     assert.equal(g.policy.customers, 1);
     assert.equal(g.checks.global, 1);
     assert.equal(g.checks.customers, 1);            // der deaktivierte zählt nicht
-    assert.equal(g.stops.length, 1);
-    assert.equal(g.stops[0].customerName, "Admin B");
+    assert.equal(g.stops.length, 2);
+    assert.ok(g.stops.some((x) => x.flag === "patch_rollout" && x.customerName === "Admin B"));
     assert.equal(g.profiles, null);
 
     const s = await admin.summary(db.pool, a);
     assert.equal(s.policy.level, "full");
     assert.equal(s.policy.customerOverrides, 1);
     assert.equal(s.checks.own, 1);
-    assert.equal(s.stops.length, 0);               // die Bremse von B betrifft A nicht
+    // Die Bremse von B betrifft A nicht, der Notaus an As Standort schon.
+    assert.deepEqual(s.stops.map((x) => [x.flag, x.scope, x.where]), [["agent_commands", "location", "Lager"]]);
     assert.deepEqual(s.profiles, { active: 0, total: 0 });
     assert.equal(s.bedenkzeit, false);
   });

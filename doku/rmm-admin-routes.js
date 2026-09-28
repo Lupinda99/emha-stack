@@ -18,19 +18,23 @@ async function summary(db, customerId) {
   const all = async (sql, params = []) => (await db.query(sql, params)).rows;
   // Kundeneigenes (customer_id = c) bzw. ohne Kunde: global (customer_id IS NULL) und
   // kundeneigen (IS NOT NULL) getrennt.
+  // Kunden im Papierkorb zählen nicht mit.
   const owned = (table, extra = "TRUE") => one(
-    `SELECT count(*) FILTER (WHERE customer_id IS NULL AND ${extra})::int AS global,
-            count(*) FILTER (WHERE customer_id IS NOT NULL AND ${extra})::int AS customers,
-            count(DISTINCT customer_id) FILTER (WHERE customer_id IS NOT NULL AND ${extra})::int AS customer_count,
-            count(*) FILTER (WHERE customer_id = $1 AND ${extra})::int AS own
-       FROM ${table}`, [c]);
+    `SELECT count(*) FILTER (WHERE t.customer_id IS NULL AND ${extra})::int AS global,
+            count(*) FILTER (WHERE t.customer_id IS NOT NULL AND ${extra})::int AS customers,
+            count(DISTINCT t.customer_id) FILTER (WHERE t.customer_id IS NOT NULL AND ${extra})::int AS customer_count,
+            count(*) FILTER (WHERE t.customer_id = $1 AND ${extra})::int AS own
+       FROM ${table} t LEFT JOIN customers k ON k.id = t.customer_id
+      WHERE t.customer_id IS NULL OR k.deleted_at IS NULL`, [c]);
 
   const policyRows = await all(
     `SELECT p.scope, p.customer_id, p.location_id, p.general_device_id, p.settings,
             COALESCE(p.customer_id, l.customer_id, d.customer_id) AS owner
        FROM rmm_policies p
        LEFT JOIN locations l ON l.id = p.location_id
-       LEFT JOIN general_devices d ON d.id = p.general_device_id`);
+       LEFT JOIN general_devices d ON d.id = p.general_device_id
+       LEFT JOIN customers k ON k.id = COALESCE(p.customer_id, l.customer_id, d.customer_id)
+      WHERE p.scope IN ('global', 'role') OR k.deleted_at IS NULL`);
   const globalRow = policyRows.find((p) => p.scope === "global");
   const layers = [{ scope: "global", label: "Global", settings: globalRow ? globalRow.settings : {} }];
   const custRow = c ? policyRows.find((p) => p.scope === "customer" && p.customer_id === c) : null;
@@ -57,10 +61,15 @@ async function summary(db, customerId) {
                 count(*) FILTER (WHERE status = 'quarantined')::int AS quarantined
            FROM rmm_agents a WHERE ($1::int IS NULL OR a.customer_id = $1)
             AND EXISTS (SELECT 1 FROM customers k WHERE k.id = a.customer_id AND k.deleted_at IS NULL)`, [c]),
-    all(`SELECT f.flag, f.scope, f.scope_id, k.name AS customer_name FROM rmm_feature_flags f
-           LEFT JOIN customers k ON f.scope = 'customer' AND k.id = f.scope_id
-          WHERE f.enabled = false AND f.flag = ANY($1::text[])
-            AND ($2::int IS NULL OR f.scope = 'global' OR (f.scope = 'customer' AND f.scope_id = $2))`, [KILL_SWITCHES, c]),
+    // Notaus/Notbremse sind ein Veto (feature-flags.js resolve): jedes AUS auf einer passenden
+    // Ebene gilt — für einen Kunden also global, seine eigene Zeile und die seiner Standorte/Geräte.
+    all(`SELECT f.flag, f.scope, f.scope_id, k.name AS customer_name, l.name AS location_name, d.name AS device_name
+           FROM rmm_feature_flags f
+           LEFT JOIN locations l ON f.scope = 'location' AND l.id = f.scope_id
+           LEFT JOIN general_devices d ON f.scope = 'device' AND d.id = f.scope_id
+           LEFT JOIN customers k ON k.id = CASE f.scope WHEN 'customer' THEN f.scope_id WHEN 'location' THEN l.customer_id WHEN 'device' THEN d.customer_id END
+          WHERE f.enabled = false AND f.flag = ANY($1::text[]) AND (f.scope = 'global' OR (f.scope_id IS NOT NULL AND k.deleted_at IS NULL))
+            AND ($2::int IS NULL OR f.scope = 'global' OR k.id = $2)`, [KILL_SWITCHES, c]),
     one(`SELECT count(*)::int AS n FROM rmm_patch_holds WHERE lifted_at IS NULL AND ($1::int IS NULL OR customer_id IS NULL OR customer_id = $1)`, [c]),
     c ? one(`SELECT count(*) FILTER (WHERE enabled AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))::int AS active,
                     count(*)::int AS total
@@ -92,7 +101,7 @@ async function summary(db, customerId) {
       current: versions.current_version, recommended: versions.recommended_version, minimum: versions.minimum_version,
     } : null,
     agents: { active: n(agents, "active"), pending: n(agents, "pending"), quarantined: n(agents, "quarantined") },
-    stops: flags.map((f) => ({ flag: f.flag, scope: f.scope, customerId: f.scope_id, customerName: f.customer_name || "" })),
+    stops: flags.map((f) => ({ flag: f.flag, scope: f.scope, customerName: f.customer_name || "", where: f.location_name || f.device_name || "" })),
     patchHolds: n(holds),
     profiles: profiles ? { active: n(profiles, "active"), total: n(profiles, "total") } : null,
     bedenkzeit: c ? Boolean(bedenkzeit && bedenkzeit.enabled) : null,
