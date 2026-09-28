@@ -184,3 +184,13 @@
   .data-table th, .data-table td { border-color: #000; }
   a[href]::after { content: none; }
 }
+
+/* ============================================================================
+   Vereinheitlichung Runde „Einheitlich" (2026-09-28, Paket e1-doku) — style=""
+   abgebaut.
+   ========================================================================= */
+.emg-pos-input { width: 5em; }
+.emg-reach-input { width: 6em; }
+.doku-import-item { padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+.doku-import-sub { margin: 2px 0 0 28px; font-size: var(--fs-xs); }
+.doku-import-list { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
