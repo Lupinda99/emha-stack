@@ -6,8 +6,11 @@
 .legacy-release-note { margin: 0 0 var(--space-3); }
 
 /* --- Kundenliste ---------------------------------------------------------------------------- */
-/* Seit Design-Runde 2 eine .data-table aus tokens.css; hier nur die Zeile im Papierkorb. */
+/* Seit Design-Runde 2 eine .data-table aus tokens.css; hier nur die Zeile im Papierkorb und die
+   Adresse klein unter dem Namen (Nachbesserung d2-fix: ging beim Umbau auf die Tabelle verloren,
+   obwohl /api/customers sie längst mitliefert). */
 .customer-table tr.is-trashed td { color: var(--muted); }
+.customer-hint { display: block; font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
 
 /* --- Prüfliste ------------------------------------------------------------------------------ */
 .checklist { list-style: none; margin: 0; padding: 0; }

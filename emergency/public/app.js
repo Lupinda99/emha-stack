@@ -317,7 +317,7 @@ async function renderList() {
         : `<div class="table-wrap"><table class="data-table customer-table">
              <caption class="sr-only">Notfallhandbücher je Kunde</caption>
              <thead><tr>
-               <th scope="col">Kunde</th><th scope="col">Kundennr.</th><th scope="col">Freigabe</th>
+               <th scope="col">Kunde</th><th scope="col">Kundennr.</th><th scope="col">Inhalt</th><th scope="col">Freigabe</th>
                <th scope="col">Vollständigkeit</th><th scope="col">Gültig bis</th><th scope="col">Letzte Prüfung</th>
                <th scope="col"><span class="sr-only">Aktionen</span></th>
              </tr></thead>
@@ -340,15 +340,27 @@ function rowMenuCellHtml(label) {
 // Ein Kunde im Papierkorb (active = false) ist über die Kundenliste nicht mehr in die App hinein
 // verlinkt — GET /api/customers/:id würde 404 "Kunde im Papierkorb" liefern. Die Zeile zeigt nur
 // das Nötigste zum Wiedererkennen; Wiederherstellen geht ausschließlich im Kundenstamm.
+// data-card-Rollen (Nachbesserung d2-fix) statt einer nackten colspan-Zelle: die war auf dem Handy
+// (.data-table.is-cards) eine leere volle Breite ohne Rolle — jetzt "hide" (kein Menü/Inhalt) bzw.
+// "meta" fürs Kundenstamm-Link, passend zu den 8 Spalten seit der Inhalt-Spalte.
 function trashedCustomerRowHtml(c) {
   const centralLink = c.centralId ? `${window.stack.url("customers")}#/kunden/${encodeURIComponent(c.centralId)}` : null;
   return `<tr class="is-trashed">
     <td data-card="title">${escapeHtml(c.name)}</td>
     <td data-card="meta">${escapeHtml(c.number || "–")}</td>
+    <td data-card="hide"></td>
     <td data-card="status"><span class="status-warn">! im Papierkorb</span></td>
-    <td colspan="3">${centralLink ? `<a href="${centralLink}">Im Kundenstamm öffnen</a>` : ""}</td>
-    <td></td>
+    <td colspan="3" data-card="${centralLink ? "meta" : "hide"}">${centralLink ? `<a href="${centralLink}">Im Kundenstamm öffnen</a>` : ""}</td>
+    <td data-card="hide"></td>
   </tr>`;
+}
+
+// Kontakte/Systeme/Szenarien als eine kompakte Spalte statt drei (Nachbesserung d2-fix: die Zahlen
+// kommen von der API schon mit /api/customers → counts, gingen beim Umbau auf die Tabelle in
+// Runde 2 im Frontend nur verloren).
+function contentCountsHtml(counts) {
+  if (!counts) return "";
+  return `<span class="muted">${counts.contacts} ${counts.contacts === 1 ? "Kontakt" : "Kontakte"} · ${counts.systems} ${counts.systems === 1 ? "System" : "Systeme"} · ${counts.scenarios} ${counts.scenarios === 1 ? "Szenario" : "Szenarien"}</span>`;
 }
 
 function customerRowHtml(c) {
@@ -356,8 +368,12 @@ function customerRowHtml(c) {
   const pct = c.completeness.percent;
   const complete = c.completeness.complete;
   return `<tr>
-    <td data-card="title"><a class="row-link" href="#/kunden/${c.id}">${escapeHtml(c.name)}</a></td>
+    <td data-card="title">
+      <a class="row-link" href="#/kunden/${c.id}">${escapeHtml(c.name)}</a>
+      ${c.address ? `<span class="customer-hint">${escapeHtml(c.address)}</span>` : ""}
+    </td>
     <td data-card="meta">${escapeHtml(c.number || "–")}</td>
+    <td data-card="meta">${contentCountsHtml(c.counts)}</td>
     <td data-card="meta">${releaseStatusHtml(c.release)}</td>
     <td data-card="status"><span class="num">${pct}&nbsp;%</span> <span class="${complete ? "status-ok" : "status-warn"}">${complete ? "✓ vollständig" : "! lückenhaft"}</span></td>
     <td data-card="meta">${fmtIsoDay(c.valid_until)}${validityHtml(c.valid_until)}</td>
