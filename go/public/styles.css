@@ -59,12 +59,20 @@
   color: inherit;
 }
 .link-row:first-child { border-top: none; }
-.link-row:hover .link-row-code { color: var(--accent); }
+.link-row:hover .link-row-code, .link-row:hover .row-link { color: var(--accent); }
 .link-row-code {
   font-family: var(--font-mono);
   font-weight: var(--fw-semibold);
   font-size: var(--fs-base);
 }
+.link-row-code .row-link { color: inherit; }
+/* Playbook 7a (Nachbesserung d2-fix): der Kopieren-Knopf lag als <button> IN der klickbaren
+   .link-row (ungueltiges HTML, kaputte Fokusreihenfolge). Jetzt traegt nur der Titel .row-link,
+   dessen ::after die ganze Zeile ueberdeckt -- dieselbe Ueberlagerung wie shared/tokens.css bei
+   .list-row/.board-card/.card, hier lokal fuer .link-row nachgebaut. */
+.link-row:has(.row-link) { position: relative; cursor: pointer; }
+.link-row:has(.row-link) .row-link::after { content: ""; position: absolute; inset: 0; }
+.link-row:has(.row-link) :where(button, input, select, a:not(.row-link)) { position: relative; z-index: 1; }
 .link-row-target {
   font-size: var(--fs-sm);
   color: var(--muted);

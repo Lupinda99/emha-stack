@@ -14,9 +14,12 @@
     check: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
   };
 
-  // Kopieren-Knopf INNERHALB der klickbaren .link-row (Kurzlink je Zeile, Design-Runde 2): Klick
-  // darf die Zeile nicht oeffnen, deshalb hier eigens mit stopPropagation statt des allgemeinen
-  // wireCopy() weiter unten (das sitzt nur in nicht-verlinkten Kontexten wie dem Erstellen-Dialog).
+  // Kopieren-Knopf in der klickbaren .link-row (Kurzlink je Zeile, Design-Runde 2, seit d2-fix
+  // Playbook 7a: nur der Titel ist .row-link, die Zeile bleibt per CSS-Ueberlagerung klickbar).
+  // stopPropagation ist defensiv, falls das Zeilenmenü (Rechtsklick) denselben Klick spaeter
+  // auswertet — anders als vorher (Knopf <button> IN der <a>) noetig ist es nicht mehr, schadet
+  // aber nicht; eigens statt des allgemeinen wireCopy() weiter unten (nur nicht-verlinkte Kontexte
+  // wie der Erstellen-Dialog).
   function wireRowCopyButtons(root) {
     root.querySelectorAll(".link-row-shorturl .copy-btn").forEach((btn) => {
       if (btn.dataset.wired) return;
@@ -170,7 +173,10 @@
     const shortLink = type === "link" && it.short_url
       ? `<div class="link-row-shorturl"><span class="mono muted">${esc(it.short_url)}</span><button type="button" class="btn-icon copy-btn" data-copy="${esc(it.short_url)}" title="Kurzlink kopieren" aria-label="Kurzlink kopieren">${ICON.copy}</button></div>`
       : "";
-    return `<a class="link-row" href="#/${type}/${it.id}"><div class="link-row-main"><div class="link-row-code">${title}</div>${shortLink}<div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} eindeutig</span></div></a>`;
+    // Playbook 7a: .row-link nur am Titel statt der ganzen Zeile als <a> — der Kopieren-Knopf lag
+    // vorher als <button> IN dieser <a> (ungueltiges HTML, kaputte Fokusreihenfolge). Die Flaeche
+    // bleibt trotzdem klickbar (go/public/styles.css: .link-row:has(.row-link)::after).
+    return `<div class="link-row" data-row-menu=""><div class="link-row-main"><div class="link-row-code"><a class="row-link" href="#/${type}/${it.id}">${title}</a></div>${shortLink}<div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} eindeutig</span></div></div>`;
   }
 
   // Eine Weiterleitungsregel-Zeile (device/country → eigene Ziel-URL). `country` in Grossbuchstaben
