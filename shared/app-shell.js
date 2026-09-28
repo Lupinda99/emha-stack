@@ -1509,8 +1509,9 @@
   }
   function modalOpen() {
     if (paletteIsOpen() || (window.stackDialog && window.stackDialog.isOpen()) || document.querySelector("dialog[open]")) return true;
-    // Eigene Dialoge der Apps: .overlay (tokens.css) bzw. das Handy-Menü, sichtbar = offen.
-    for (const o of document.querySelectorAll(".overlay, .sheet-overlay")) {
+    // Eigene Dialoge der Apps: .overlay (tokens.css) bzw. das Handy-Menü, sichtbar = offen. Dazu
+    // offene Aufklappmenüs (Mehr-Menü, Kontomenü, Zeilenmenü): dort gehören Tasten dem Menü.
+    for (const o of document.querySelectorAll(".overlay, .sheet-overlay, .more-menu-list, .account-dropdown, .menu[role='menu']")) {
       if (!o.classList.contains("hidden") && !o.hidden && o.getClientRects().length) return true;
     }
     return false;
@@ -1875,7 +1876,12 @@
     item.addEventListener("click", () => {
       dropdown.classList.add("hidden");
       const btn = document.getElementById("account-btn");
-      if (btn) btn.setAttribute("aria-expanded", "false");
+      if (btn) {
+        btn.setAttribute("aria-expanded", "false");
+        // Fokus vorher auf den Kontoknopf: trapIn() merkt sich den Öffner und gibt ihn beim
+        // Schließen zurück — sonst landete der Fokus auf <body> (der Menüeintrag ist dann versteckt).
+        btn.focus();
+      }
       openShortcutHelp();
     });
     const before = dropdown.querySelector('[data-link="help"]') || dropdown.querySelector('[data-link="logout"]');
