@@ -4781,13 +4781,13 @@ async function mountTeamsAdmin(afterEl) {
   }));
   sec.querySelectorAll(".team-members").forEach((b) => b.addEventListener("click", async () => {
     const g = data.teams.find((x) => String(x.id) === b.dataset.id);
-    const users = await loadUsers();
-    const current = new Set(g.members);
+    // Live-Check M4: je Konto ein Eintrag, gleiche Namen mit Benutzernamen (saved-views.js).
+    const choices = teamMemberChoices(await loadUsers(), g.members);
     const overlay = openDialog(`
       <h2>Mitglieder von „${escapeHtml(g.name)}“</h2>
       <p class="muted">Wer hier steht, sieht die Gruppe unter „Meine Gruppen“.</p>
       <form id="team-members-form" class="stack">
-        <div class="prot-pick">${users.length ? users.map((u) => `<label class="check"><input type="checkbox" value="${escapeHtml(u.username)}" ${current.has(u.username) ? "checked" : ""}> ${escapeHtml(u.name || u.username)}</label>`).join("") : '<p class="muted">Noch niemand in der Nutzerliste.</p>'}</div>
+        <div class="prot-pick">${choices.length ? choices.map((c) => `<label class="check"><input type="checkbox" value="${escapeHtml(c.username)}" ${c.checked ? "checked" : ""}> ${escapeHtml(c.label)}</label>`).join("") : '<p class="muted">Noch niemand in der Nutzerliste.</p>'}</div>
         <p class="field-error form-error" hidden></p>
         <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
       </form>`);

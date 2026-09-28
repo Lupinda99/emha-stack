@@ -367,3 +367,30 @@ async function deleteSavedView(v) {
   }
   await renderTickets();
 }
+
+// Mitglieder-Auswahl einer Gruppe (Live-Check M4, 2026-09-29). Zwei verschiedene Konten können
+// denselben Anzeigenamen tragen (etwa ein Admin- und ein Arbeitskonto derselben Person) — die
+// Liste zeigte dann zweimal denselben Namen ohne Unterschied. Rein, ohne DOM:
+//   - je Benutzername genau ein Eintrag (auch wenn die Nutzerliste ihn doppelt liefert),
+//   - gleiche Anzeigenamen bekommen den Benutzernamen dazu: „Name (username)",
+//   - Mitglieder, die (noch) nicht in der Nutzerliste stehen, bleiben als Eintrag erhalten —
+//     sonst entfernte sie das nächste Speichern still aus der Gruppe.
+function teamMemberChoices(users, members) {
+  const current = new Set((members || []).map(String));
+  const byUser = new Map();
+  for (const u of users || []) {
+    if (!u || !u.username || byUser.has(u.username)) continue;
+    byUser.set(u.username, { username: u.username, name: String(u.name || "").trim() || u.username });
+  }
+  for (const m of current) if (!byUser.has(m)) byUser.set(m, { username: m, name: m });
+  const list = [...byUser.values()];
+  const seen = new Map();
+  for (const e of list) { const k = e.name.toLowerCase(); seen.set(k, (seen.get(k) || 0) + 1); }
+  return list
+    .map((e) => ({
+      username: e.username,
+      label: seen.get(e.name.toLowerCase()) > 1 && e.name !== e.username ? `${e.name} (${e.username})` : e.name,
+      checked: current.has(e.username),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, "de") || a.username.localeCompare(b.username, "de"));
+}
