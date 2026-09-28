@@ -7,6 +7,10 @@
 //                  kein Alarm, sonst meldete jede Cloudflare-Seite einen kaputten Link
 //   kaputt      404/410/5xx, TLS-Fehler, Name nicht auflösbar, Zeitüberschreitung
 //   übersprungen  Ziel zeigt ins interne Netz (wird nie angefragt)
+//   nicht_pruefbar  Ziel liegt in einer reservierten Testdomain (RFC 2606: .example/.test/.invalid,
+//                  example.com) — wird nie angefragt (löst ohnehin nicht auf) und zählt nicht als
+//                  Alarm; Design-Runde 2, Paket d2-klein — vorher liefen Demo-/Beispiel-Links als
+//                  "! Ziel kaputt", was in Vorführungen/Schulungen wie ein echter Fehler aussah.
 //
 // Hinweis in „Heute“ (routes/internal.js buildAttention): erst ab der ZWEITEN kaputten Prüfung in
 // Folge — ein einzelner Aussetzer des Ziels ist kein Befund.
@@ -128,6 +132,18 @@ function classifyStatus(code) {
 }
 
 const SKIPPED = { status: "übersprungen", detail: "Ziel im internen Netz — nicht geprüft" };
+const NOT_CHECKABLE = { status: "nicht_pruefbar", code: null, detail: "Testdomain (RFC 2606) — nicht öffentlich erreichbar, wird nicht geprüft" };
+
+// Reservierte Testdomains (RFC 2606) und die eine Adresse, die Beispiele in diesem Stack tatsächlich
+// benutzen (example.com selbst, nicht nur *.example.com): Vorschauen, Demo-Daten und Musterlinks
+// zeigen häufig dorthin. Diese lösen entweder gar nicht auf oder absichtlich nirgendwohin — beides
+// sähe wie "kaputt" aus, ist aber gewollt und kein Befund.
+const TEST_DOMAIN_SUFFIXES = [".example", ".test", ".invalid"];
+function isTestDomain(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  if (h === "example.com" || h.endsWith(".example.com")) return true;
+  return TEST_DOMAIN_SUFFIXES.some((suf) => h === suf.slice(1) || h.endsWith(suf));
+}
 
 function classifyError(err) {
   const code = (err && (err.cause && err.cause.code)) || (err && err.code) || "";
@@ -155,6 +171,7 @@ async function checkUrl(url, { request = null, resolve = defaultResolve, timeout
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { status: "kaputt", code: null, detail: "Kein http(s)-Ziel" };
     const host = parsed.hostname.replace(/^\[|\]$/g, "");
+    if (isTestDomain(host)) return { ...NOT_CHECKABLE };
     let addrs;
     try {
       addrs = await resolve(host);
@@ -251,4 +268,4 @@ function createHealthJob({ pool, intervalMs = 24 * 3600 * 1000, firstDelayMs = 1
   };
 }
 
-module.exports = { checkUrl, createGuardedLookup, requestOnce, classifyStatus, classifyError, isPrivateIp, recordResult, resetHealth, runPass, createHealthJob, BROKEN_ALERT_AFTER };
+module.exports = { checkUrl, createGuardedLookup, requestOnce, classifyStatus, classifyError, isPrivateIp, isTestDomain, recordResult, resetHealth, runPass, createHealthJob, BROKEN_ALERT_AFTER };

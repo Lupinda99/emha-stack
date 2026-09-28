@@ -11,7 +11,29 @@
     eye: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
     eyeOff: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>',
     copy: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
+    check: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>',
   };
+
+  // Kopieren-Knopf INNERHALB der klickbaren .link-row (Kurzlink je Zeile, Design-Runde 2): Klick
+  // darf die Zeile nicht oeffnen, deshalb hier eigens mit stopPropagation statt des allgemeinen
+  // wireCopy() weiter unten (das sitzt nur in nicht-verlinkten Kontexten wie dem Erstellen-Dialog).
+  function wireRowCopyButtons(root) {
+    root.querySelectorAll(".link-row-shorturl .copy-btn").forEach((btn) => {
+      if (btn.dataset.wired) return;
+      btn.dataset.wired = "1";
+      btn.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          await navigator.clipboard.writeText(btn.dataset.copy || "");
+          btn.innerHTML = ICON.check;
+          setTimeout(() => (btn.innerHTML = ICON.copy), 1200);
+        } catch (err) {
+          btn.title = "Kopieren fehlgeschlagen";
+        }
+      });
+    });
+  }
 
   const CFG = {
     link: { plural: "Links", singular: "Link", nav: "links", api: "links", hasUpload: false },
@@ -78,6 +100,7 @@
         ? `<div class="list-more"><span class="muted">${g.fmtNum(loaded.length)} von ${g.fmtNum(total)}</span> <button type="button" class="btn btn-ghost" id="load-more">Weitere laden</button></div>`
         : "";
       listEl.innerHTML = loaded.map((it) => rowHtml(type, it)).join("") + more;
+      wireRowCopyButtons(listEl);
       const btn = document.getElementById("load-more");
       if (btn) {
         btn.addEventListener("click", async () => {
@@ -108,7 +131,7 @@
   }
 
   // Link-Gesundheit (G-6): Zeile unter dem Ziel mit Statuswort, Zeitpunkt und „Jetzt prüfen“.
-  const HEALTH_WORDS = { ok: "✓ erreichbar", "eingeschränkt": "~ eingeschränkt", kaputt: "! kaputt", "übersprungen": "– nicht geprüft (internes Ziel)" };
+  const HEALTH_WORDS = { ok: "✓ erreichbar", "eingeschränkt": "~ eingeschränkt", kaputt: "! kaputt", "übersprungen": "– nicht geprüft (internes Ziel)", nicht_pruefbar: "– nicht prüfbar (Testdomain)" };
   function healthLine(it) {
     const word = it.health_status ? HEALTH_WORDS[it.health_status] || it.health_status : "noch nicht geprüft";
     const cls = it.health_status === "kaputt" ? "status-fail" : it.health_status === "ok" ? "status-ok" : "muted";
@@ -126,9 +149,12 @@
     if (it.click_limit) flags.push(`<span class="badge">Limit ${g.fmtNum(it.click_limit)}</span>`);
     if (Array.isArray(it.rules) && it.rules.length) flags.push(`<span class="badge">${it.rules.length} Regel${it.rules.length === 1 ? "" : "n"}</span>`);
     if (it.weekly_report) flags.push(`<span class="badge">Wochenbericht</span>`);
-    // Link-Gesundheit (G-6): nur Auffälliges in der Liste, immer mit Zeichen und Wort.
+    // Link-Gesundheit (G-6): nur Auffälliges in der Liste, immer mit Zeichen und Wort. Testdomains
+    // (*.example/.test/.invalid/example.com, RFC 2606) checkUrl() in link-health.js prüft nie und
+    // meldet sie nicht als "kaputt" — sonst würden Demo-/Beispiel-Links jede Nacht als Alarm laufen.
     if (it.health_status === "kaputt") flags.push(`<span class="badge badge-danger">! Ziel kaputt</span>`);
     else if (it.health_status === "eingeschränkt") flags.push(`<span class="badge">Ziel eingeschränkt</span>`);
+    else if (it.health_status === "nicht_pruefbar") flags.push(`<span class="badge">– nicht prüfbar</span>`);
     return flags.join(" ");
   }
 
@@ -137,7 +163,14 @@
     const base = type === "link" ? esc(it.target_url) : type === "site" ? esc(it.domain || "—") : `erstellt ${g.formatDate(it.created_at)}`;
     const sub = base + customerSuffix(it);
     const flags = type === "link" ? linkFlags(it) : "";
-    return `<a class="link-row" href="#/${type}/${it.id}"><div class="link-row-main"><div class="link-row-code">${title}</div><div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} eindeutig</span></div></a>`;
+    // Kurzlink je Zeile sichtbar + Kopieren-Knopf (vorher nur im Erstellen-/Detail-Dialog zu sehen,
+    // in der Liste musste man dafuer erst in die Zeile klicken). Der Kopieren-Knopf liegt IN der
+    // Zeilenflaeche (.row-link-Regel in tokens.css hebt Buttons/Inputs dafuer per z-index heraus,
+    // siehe "Listenzeilen: Klicken" im Playbook), Klick auf den Knopf oeffnet die Zeile also nicht.
+    const shortLink = type === "link" && it.short_url
+      ? `<div class="link-row-shorturl"><span class="mono muted">${esc(it.short_url)}</span><button type="button" class="btn-icon copy-btn" data-copy="${esc(it.short_url)}" title="Kurzlink kopieren" aria-label="Kurzlink kopieren">${ICON.copy}</button></div>`
+      : "";
+    return `<a class="link-row" href="#/${type}/${it.id}"><div class="link-row-main"><div class="link-row-code">${title}</div>${shortLink}<div class="muted link-row-target">${sub}</div>${flags ? `<div class="link-row-flags">${flags}</div>` : ""}</div><div class="link-row-stats"><span>${g.fmtNum(it.hit_count)} Treffer</span><span class="muted">${g.fmtNum(it.unique_count)} eindeutig</span></div></a>`;
   }
 
   // Eine Weiterleitungsregel-Zeile (device/country → eigene Ziel-URL). `country` in Grossbuchstaben

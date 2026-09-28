@@ -73,6 +73,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Kurzlink je Zeile (Design-Runde 2): eigene Zeile unter dem Titel, kein Kuerzen wie beim Ziel
+   darueber -- sonst verschwindet der Kopieren-Knopf mit unter der Ellipse. Der Knopf sitzt in der
+   klickbaren .link-row; wireRowCopyButtons() (views-carriers.js) stoppt die Weiterleitung. */
+.link-row-shorturl {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+  margin-top: 2px;
+}
+.link-row-shorturl .btn-icon { flex: none; }
 .link-row-stats {
   text-align: right;
   display: flex;

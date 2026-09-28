@@ -943,6 +943,22 @@ Re-Audit R4, Paket `shell-ux`:
 - **share**: eigene `.badge`-Basisregel entfernt, Status läuft über das zentrale `.badge` samt
   `badge-info`/`badge-danger`/`badge-solid`. **dashboard**: `.icon-btn`-Basisregel auf
   `.app-header .icon-btn` gescoped, statt jeden Icon-Knopf im Dashboard umzufärben.
+- **Design-Runde 2, Paket d2-klein — sites/go/Glocke**: sites-admin: Websiteliste jetzt
+  `.data-table` (Website, Domain, Link als Text + Kopieren-Icon, Status), Passwortfeld/„Übernehmen"
+  aus der Zeile in einen eigenen „Zugriffsschutz“-Block im „Verwalten“-Panel verschoben (Domain/
+  Zugriffsschutz/Kontaktformular/Veröffentlichen); Statuswörter jetzt mit Zeichen (`✓ Offen`/
+  `! Geschützt`), Datum/Zeit über `shared/format.js`. go: Kurzlink je Zeile sichtbar + Kopieren-
+  Knopf in der Linkliste; Reiter „Kampagnen“ (Gruppierung) stand direkt unter der H1 „Kampagnen“
+  (App-Name) und las sich doppelt — Reiter zieht ins Mehr-Menü, „Links“ bleibt der sichtbare
+  Hauptreiter, App-Name unverändert; `*.example`/`example.com`/`.test`/`.invalid`-Ziele laufen als
+  „– nicht prüfbar“ statt „! Ziel kaputt“ (`lib/link-health.js`, neuer Status `nicht_pruefbar`,
+  kein Alarm); Übersicht: Verlauf/Heatmap und die acht Aufschlüsselungs-Spalten jetzt zwei
+  einklappbare Unterabschnitte statt immer ausgeklappt. Glocke (`shared/bell.js`): „Heute“
+  gruppiert jetzt nach Schwere (Kritisch/Warnung/Hinweis, mit Zeichen) statt nach Fälligkeit, je
+  Gruppe höchstens 5 Einträge + „Alle anzeigen“; der Zähler an der Glocke zählt nur Kritisch+
+  Warnung (Hinweise nicht im roten Punkt) — vor dem ersten Öffnen des Panels zeigt er noch den
+  groben, ungefilterten Wert aus `/api/console/bell` (die Schwere je Eintrag liefert erst
+  `/api/console/today`, keine Serveränderung in diesem Paket).
 
 ### Behoben
 - **shared/mobile.js**: automatische Kartenbeschriftungen verloren jedes „s" (`/s+/` statt `/\s+/`).

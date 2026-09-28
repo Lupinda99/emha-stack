@@ -24,28 +24,32 @@ function fakeRequest(map) {
 }
 const publicResolve = async () => ["93.184.216.34"];
 
+// Mock-Hostnamen unten: `.mockhost` statt `.example` (Design-Runde 2, Paket d2-klein) — seit
+// isTestDomain() in link-health.js wird `.example`/`.test`/`.invalid`/`example.com` gar nicht mehr
+// angefragt ("nicht_pruefbar"), das würde diese Tests hier (die genau die Anfrage-Attrappen prüfen
+// wollen) am eigentlichen Prüfpfad vorbeilaufen lassen. `.mockhost` ist keine reservierte Domain.
 test("G-6 checkUrl: ok, Weiterleitung selbst verfolgt, HEAD→GET bei 405", async () => {
   const f = fakeRequest({
-    "HEAD https://a.example/x": { status: 301, location: "/y" },
-    "HEAD https://a.example/y": { status: 405 },
-    "GET https://a.example/y": { status: 200 },
+    "HEAD https://a.mockhost/x": { status: 301, location: "/y" },
+    "HEAD https://a.mockhost/y": { status: 405 },
+    "GET https://a.mockhost/y": { status: 200 },
   });
-  const r = await health.checkUrl("https://a.example/x", { request: f.impl, resolve: publicResolve });
+  const r = await health.checkUrl("https://a.mockhost/x", { request: f.impl, resolve: publicResolve });
   assert.deepEqual([r.status, r.code], ["ok", 200]);
-  assert.deepEqual(f.calls.map((c) => `${c.method} ${c.url}`), ["HEAD https://a.example/x", "HEAD https://a.example/y", "GET https://a.example/y"]);
+  assert.deepEqual(f.calls.map((c) => `${c.method} ${c.url}`), ["HEAD https://a.mockhost/x", "HEAD https://a.mockhost/y", "GET https://a.mockhost/y"]);
 });
 
 test("G-6 checkUrl: 404/5xx kaputt, 403 eingeschränkt, DNS/TLS/Timeout als Wort", async () => {
-  const check = (status) => health.checkUrl("https://a.example/", { request: fakeRequest({ "https://a.example/": { status } }).impl, resolve: publicResolve });
+  const check = (status) => health.checkUrl("https://a.mockhost/", { request: fakeRequest({ "https://a.mockhost/": { status } }).impl, resolve: publicResolve });
   assert.equal((await check(404)).status, "kaputt");
   assert.match((await check(404)).detail, /nicht gefunden/);
   assert.equal((await check(503)).status, "kaputt");
   assert.equal((await check(403)).status, "eingeschränkt");
-  const dnsFail = await health.checkUrl("https://gibt-es-nicht.example/", { resolve: async () => { throw Object.assign(new Error("x"), { code: "ENOTFOUND" }); } });
+  const dnsFail = await health.checkUrl("https://gibt-es-nicht.mockhost/", { resolve: async () => { throw Object.assign(new Error("x"), { code: "ENOTFOUND" }); } });
   assert.deepEqual([dnsFail.status, dnsFail.detail], ["kaputt", "Domain nicht auflösbar"]);
-  const tls = await health.checkUrl("https://a.example/", { request: fakeRequest({ "https://a.example/": Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" }) }).impl, resolve: publicResolve });
+  const tls = await health.checkUrl("https://a.mockhost/", { request: fakeRequest({ "https://a.mockhost/": Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" }) }).impl, resolve: publicResolve });
   assert.equal(tls.detail, "TLS-Fehler (Zertifikat)");
-  const slow = await health.checkUrl("https://a.example/", { request: fakeRequest({ "https://a.example/": Object.assign(new Error("t"), { name: "TimeoutError" }) }).impl, resolve: publicResolve });
+  const slow = await health.checkUrl("https://a.mockhost/", { request: fakeRequest({ "https://a.mockhost/": Object.assign(new Error("t"), { name: "TimeoutError" }) }).impl, resolve: publicResolve });
   assert.equal(slow.detail, "Zeitüberschreitung");
 });
 
@@ -62,8 +66,8 @@ test("G-6 checkUrl: interne Ziele (auch über Weiterleitung) werden nie angefrag
   const r1 = await health.checkUrl("http://postgresql:5432/", { request: direct.impl, resolve: async () => ["172.18.0.4"] });
   assert.equal(r1.status, "übersprungen");
   assert.equal(direct.calls.length, 0);
-  const redirect = fakeRequest({ "https://a.example/": { status: 302, location: "http://intern.local/" } });
-  const r2 = await health.checkUrl("https://a.example/", {
+  const redirect = fakeRequest({ "https://a.mockhost/": { status: 302, location: "http://intern.local/" } });
+  const r2 = await health.checkUrl("https://a.mockhost/", {
     request: redirect.impl,
     resolve: async (h) => (h === "intern.local" ? ["10.0.0.9"] : ["93.184.216.34"]),
   });
@@ -75,14 +79,14 @@ test("G-6 DNS-Rebinding: Vorprüfung öffentlich, beim Verbindungsaufbau intern 
   // Attrappe: erste Auflösung (Vorprüfung) öffentlich, jede weitere (lookup des Sockets) intern.
   let calls = 0;
   const rebinding = async () => (++calls === 1 ? ["93.184.216.34"] : ["127.0.0.1"]);
-  const r = await health.checkUrl("http://rebind.example:9/", { resolve: rebinding, timeoutMs: 2000 });
+  const r = await health.checkUrl("http://rebind.mockhost:9/", { resolve: rebinding, timeoutMs: 2000 });
   assert.equal(r.status, "übersprungen");
   assert.equal(calls, 2, "der Socket hat selbst noch einmal aufgelöst");
   // Die Sperre selbst: lookup liefert einen Fehler, keine Adresse — auch für { all: true }.
   const lookup = health.createGuardedLookup(async () => ["::ffff:127.0.0.1"]);
-  const err = await new Promise((res) => lookup("x.example", { all: true }, (e) => res(e)));
+  const err = await new Promise((res) => lookup("x.mockhost", { all: true }, (e) => res(e)));
   assert.equal(err.code, "EPRIVATETARGET");
-  const ok = await new Promise((res) => health.createGuardedLookup(publicResolve)("x.example", {}, (e, addr, fam) => res([e, addr, fam])));
+  const ok = await new Promise((res) => health.createGuardedLookup(publicResolve)("x.mockhost", {}, (e, addr, fam) => res([e, addr, fam])));
   assert.deepEqual(ok, [null, "93.184.216.34", 4]);
 });
 

@@ -64,15 +64,17 @@ findest nur, was du auch sehen darfst.
 # Glocke: Heute und Posteingang
 
 Neben der Suche sitzt in jeder App eine **Glocke**. Die Zahl daran zählt, was dich gerade angeht:
-ungelesene Meldungen plus alles, was überfällig oder heute fällig ist. Ist etwas überfällig, steht
-ein Ausrufezeichen vor der Zahl. Ein Klick (oder <kbd>Alt</kbd> + <kbd>Umschalt</kbd> +
-<kbd>N</kbd> aus jeder App) öffnet ein Fenster mit zwei Reitern:
+ungelesene Meldungen plus alles Überfällige oder heute Fällige mit der Schwere *Kritisch* oder
+*Warnung* — bloße Hinweise stehen zwar in „Heute“, treiben die Zahl aber nicht hoch. Ist etwas
+überfällig, steht ein Ausrufezeichen vor der Zahl. Ein Klick (oder <kbd>Alt</kbd> +
+<kbd>Umschalt</kbd> + <kbd>N</kbd> aus jeder App) öffnet ein Fenster mit zwei Reitern:
 
 - **Heute**: alles, was fällig ist oder in den nächsten 48 Stunden fällig wird, quer über alle
-  Apps und nach Fälligkeit sortiert: gerissene oder bald reißende SLA-Fristen aus dem Service
-  Desk, ablaufende Lizenzen, Garantien und Zugangsdaten aus der Dokumentation, offene RMM- und
-  Monitoring-Alarme, überfällige Runbook-Durchläufe, fällige Prüfungen von Notfallkarten und
-  Wissenseinträgen. Gruppiert in *Überfällig*, *Heute fällig* und *Nächste 48 Stunden*. Oben
+  Apps: gerissene oder bald reißende SLA-Fristen aus dem Service Desk, ablaufende Lizenzen,
+  Garantien und Zugangsdaten aus der Dokumentation, offene RMM- und Monitoring-Alarme, überfällige
+  Runbook-Durchläufe, fällige Prüfungen von Notfallkarten und Wissenseinträgen. Gruppiert nach
+  Schwere — **Kritisch**, **Warnung**, **Hinweis** (jeweils mit Zeichen davor) —, innerhalb einer
+  Gruppe nach Fälligkeit sortiert; ab dem sechsten Eintrag einer Gruppe „Alle anzeigen“. Oben
   filterst du auf **Meine** (was dir zugewiesen ist) oder, wenn ein Kunde gewählt ist, auf diesen
   Kunden.
 - **Posteingang**: persönliche Meldungen, etwa „Ticket mir zugewiesen“, „Kunde hat geantwortet“,

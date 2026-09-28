@@ -43,11 +43,12 @@
     info: { word: "Hinweis", glyph: "i", cls: "badge-info" },
   };
   const KIND_WORDS = { sla: "SLA", frist: "Frist", alarm: "Alarm", runbook: "Runbook", pruefung: "Prüfung", eingang: "Eingang", abgleich: "Abgleich" };
-  const BUCKETS = [
-    { key: "overdue", label: "Überfällig" },
-    { key: "today", label: "Heute fällig" },
-    { key: "soon", label: "Nächste 48 Stunden" },
-  ];
+  // Design-Runde 2, Paket d2-klein: „Heute" gruppierte bisher nach Fälligkeit (Überfällig/Heute
+  // fällig/Nächste 48 Stunden, siehe BUCKETS weiter oben in der Git-Historie). Jetzt nach Schwere
+  // (Kritisch/Warnung/Hinweis) — die Fälligkeit steht weiter in jeder Zeile (dueText() in
+  // todayRow()), nur die Gruppierung selbst ist jetzt die Schwere. Reihenfolge = Dringlichkeit.
+  const SEVERITY_GROUPS = ["critical", "warning", "info"];
+  const GROUP_LIMIT = 5;
   const SNOOZE = [
     { key: "1h", label: "1 Stunde" },
     { key: "tomorrow", label: "Morgen 8 Uhr" },
@@ -81,6 +82,7 @@
   let inboxState = "idle";
   let bell = { unread: 0, due: null };
   let parkedOpen = new Set(); // aufgeklappte Blöcke „Quittiert"/„Zurückgestellt" über ein Neuzeichnen hinweg
+  let expandedGroups = new Set(); // Schwere-Gruppen mit „Alle anzeigen" aufgeklappt (mehr als GROUP_LIMIT)
 
   // --- Hilfen ---------------------------------------------------------------
   function node(tag, className, text) {
@@ -173,6 +175,22 @@
   }
 
   // --- Knopf und Zähler -----------------------------------------------------
+  // Design-Runde 2: der Zähler an der Glocke soll nur Kritisch+Warnung zeigen, Hinweise nicht (die
+  // sind nicht dringend genug für den roten Punkt). Der leichte /api/console/bell-Aufruf, der den
+  // Zähler VOR dem ersten Öffnen des Panels füllt, liefert aber nur Fälligkeit je Bucket, keine
+  // Schwere je Eintrag (customers/lib/console/today.js counts kennt nur overdue/today/soon) — das
+  // wäre eine Server-Änderung (Datenlogik), die dieses Paket nicht macht. Bis zum ersten Öffnen
+  // zählt bell.due also noch alle Schweregrade mit; severeDue() unten schärft ihn nach, sobald die
+  // vollen Einträge (mit .severity je Eintrag) einmal geladen sind (loadToday/recount).
+  function severeDue(items) {
+    const c = { overdue: 0, today: 0 };
+    (items || []).forEach((i) => {
+      if (i.state !== "open" || (i.severity !== "critical" && i.severity !== "warning")) return;
+      if (i.bucket === "overdue") c.overdue += 1;
+      else if (i.bucket === "today") c.today += 1;
+    });
+    return c;
+  }
   function totalCount() {
     const due = bell.due ? bell.due.overdue + bell.due.today : 0;
     return (bell.unread || 0) + due;
@@ -304,7 +322,8 @@
       todayState = "ready";
       todayLoadedAt = Date.now();
       if (todayData && todayData.counts) {
-        bell.due = { overdue: todayData.counts.overdue, today: todayData.counts.today, soon: todayData.counts.soon, degraded: (todayData.degraded || []).length };
+        const sev = severeDue(todayData.items);
+        bell.due = { overdue: sev.overdue, today: sev.today, soon: todayData.counts.soon, degraded: (todayData.degraded || []).length };
         renderButton();
       }
     } catch (err) {
@@ -503,17 +522,31 @@
       emptyState(body, filter === "all" ? "Nichts fällig" : "Nichts Passendes fällig",
         filter === "all" ? "Für heute und die nächsten 48 Stunden steht nichts an." : "Wähle „Alle“, um auch die übrigen Einträge zu sehen.");
     }
-    BUCKETS.forEach((b) => {
-      const list = visible.filter((i) => i.bucket === b.key);
+    // Nach Schwere gruppieren, nicht mehr nach Fälligkeit (Design-Runde 2) — je Gruppe höchstens
+    // GROUP_LIMIT Zeilen, Rest hinter „Alle anzeigen"; die Fälligkeit steht weiter in jeder Zeile.
+    SEVERITY_GROUPS.forEach((key) => {
+      const list = visible.filter((i) => (SEVERITY[i.severity] ? i.severity : "info") === key);
       if (!list.length) return;
+      const expanded = expandedGroups.has(key);
+      const shown = expanded ? list : list.slice(0, GROUP_LIMIT);
       const section = node("section", "shell-bell-group");
       const h = node("h3", "shell-bell-grouphead");
-      h.appendChild(node("span", "", b.label));
+      h.appendChild(severityBadge(key));
       h.appendChild(node("span", "shell-bell-groupcount", String(list.length)));
       section.appendChild(h);
       const ul = node("ul", "shell-bell-list");
-      list.forEach((item) => ul.appendChild(todayRow(item, now)));
+      shown.forEach((item) => ul.appendChild(todayRow(item, now)));
       section.appendChild(ul);
+      if (list.length > GROUP_LIMIT && !expanded) {
+        const more = node("button", "btn btn-ghost btn-sm shell-bell-more", "Alle anzeigen (" + list.length + ")");
+        more.type = "button";
+        more.setAttribute("data-focus-key", "more-" + key);
+        more.addEventListener("click", () => {
+          expandedGroups.add(key);
+          render();
+        });
+        section.appendChild(more);
+      }
       body.appendChild(section);
     });
 
@@ -688,7 +721,8 @@
       }
     });
     todayData.counts = c;
-    bell.due = { overdue: c.overdue, today: c.today, soon: c.soon, degraded: (todayData.degraded || []).length };
+    const sev = severeDue(todayData.items);
+    bell.due = { overdue: sev.overdue, today: sev.today, soon: c.soon, degraded: (todayData.degraded || []).length };
     renderButton();
   }
 
