@@ -142,10 +142,12 @@ function appointmentCardHtml(t) {
 }
 
 // Meldet eine Überschneidung nach dem Speichern — mit Zeichen und Wort, nicht nur als Farbe.
+// Kein "! " im Text (Review-Nachbesserung): flash(…, "warn") ruft stackDialog.warn() auf, das
+// setzt das Zeichen selbst — stand hier doppelt ("! ! Überschneidung: …").
 function flashAppointmentConflicts(conflicts, okText) {
   if (conflicts && conflicts.length) {
     const list = conflicts.slice(0, 3).map((c) => `T-${c.ticketNumber} ${apptClock(c.startsAt)}–${apptClock(c.endsAt)}`).join(", ");
-    flash(`! Überschneidung: ${conflicts[0].userName || "Der Techniker"} hat zur selben Zeit schon ${conflicts.length === 1 ? "einen Termin" : `${conflicts.length} Termine`} (${list}${conflicts.length > 3 ? ", …" : ""}). ${okText}`, "warn");
+    flash(`Überschneidung: ${conflicts[0].userName || "Der Techniker"} hat zur selben Zeit schon ${conflicts.length === 1 ? "einen Termin" : `${conflicts.length} Termine`} (${list}${conflicts.length > 3 ? ", …" : ""}). ${okText}`, "warn");
   } else flash(okText);
 }
 
