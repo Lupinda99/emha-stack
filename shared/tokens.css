@@ -3349,6 +3349,24 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
 
 
 /* 10b e1-listen (tickets, status, runbooks, go, customers, settings) */
+/* Ergänzt Abschnitt 9: Rest-Skala (Rand rechts) und feste Breiten, die dort fehlten — ersetzen
+   style="" in tickets/status/runbooks/go (Formularfelder, Auswahllisten, Checkbox-Abstand). */
+.mr-1 { margin-right: var(--space-1) !important; }
+/* max-width fester Formularfelder (Auswahllisten, kurze Eingaben) — vorher als style="" verstreut,
+   keine Skala vorhanden, Werte unverändert aus dem Bestand übernommen. */
+.mw-160 { max-width: 160px !important; }
+.mw-200 { max-width: 200px !important; }
+.mw-220 { max-width: 220px !important; }
+.mw-260 { max-width: 260px !important; }
+.mw-360 { max-width: 360px !important; }
+.mw-420 { max-width: 420px !important; }
+.mw-9rem { max-width: 9rem !important; }
+.mw-10rem { max-width: 10rem !important; }
+/* status: vorformatierter Code-Block (bash/cron-Snippet) — vorher style="" mit denselben Tokens. */
+.pre-box { white-space: pre-wrap !important; background: var(--card) !important; border: 1px solid var(--border) !important; border-radius: var(--radius-sm) !important; padding: var(--space-2) !important; }
+/* go: Skeleton-Ladezeilen unterschiedlicher Breite (rein optisch, keine Daten). */
+.w-35 { width: 35% !important; }
+.w-55 { width: 55% !important; }
 
 
 /* 10c e1-werkzeuge (convert, lookup, pass, share, speak, know) */
