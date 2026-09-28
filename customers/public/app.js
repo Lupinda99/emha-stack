@@ -471,10 +471,15 @@ async function loadCustomerList() {
     body.innerHTML = `<div class="empty-state">
       <h2>${filtered ? "Keine Kunden für diesen Filter" : "Noch keine Kunden"}</h2>
       <p>${filtered ? "Filter anpassen oder zurücksetzen." : "Der Kundenstamm ist die eine Kundenakte für alle Werkzeuge: Stammdaten, Ansprechpartner und Tags stehen hier einmal und werden von Service Desk, Dokumentation, Monitoring und den übrigen Apps mitbenutzt. Zuerst einen Kunden anlegen oder eine CSV-Liste importieren."}</p>
-      ${filtered ? "" : `<div class="cluster"><button type="button" class="btn btn-primary" id="empty-new">Ersten Kunden anlegen</button><button type="button" class="btn btn-ghost" id="empty-import">CSV importieren</button></div>`}
+      ${filtered
+        ? `<button type="button" class="btn btn-ghost" id="empty-filter-reset">Filter zurücksetzen</button>`
+        : `<div class="cluster"><button type="button" class="btn btn-primary" id="empty-new">Ersten Kunden anlegen</button><button type="button" class="btn btn-ghost" id="empty-import">CSV importieren</button></div>`}
     </div>`;
     document.getElementById("empty-new")?.addEventListener("click", () => openCustomerDialog(null));
     document.getElementById("empty-import")?.addEventListener("click", () => navigate("#/import"));
+    // Dieselbe Rückstellung wie der Werkzeugleisten-Knopf „Zurücksetzen" (#f-reset) — kein zweiter
+    // Weg, der Filter zurückzusetzen, nur ein zweiter Ort dafür.
+    document.getElementById("empty-filter-reset")?.addEventListener("click", () => document.getElementById("f-reset")?.click());
     updateBulkBar();
     return;
   }
