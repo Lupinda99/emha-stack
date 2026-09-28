@@ -250,18 +250,33 @@ let lastHost = "";
 
 // Deep-Link mit vorbelegtem Host (Design-Runde 4, Paket d4-rest): ?host=<Eingabe> aus der
 // Palettenaktion „Domain prüfen: …" (shared/app-shell.js, dieselbe Prüfung dort als
-// hostLikeQuery) oder einem externen Link. Streng geprüft, BEVOR der Wert das Feld füllt oder die
-// Prüfung losläuft — die Adresse kam nicht zwingend vom Nutzer selbst. Ein ungültiger Wert wird
-// stillschweigend ignoriert: kein Autostart, kein vorbelegtes Feld, keine Fehlermeldung (die
-// Adresse ist kein Formular, das der Nutzer gerade abgeschickt hat).
+// hostLikeQuery) oder einem externen Link. Streng geprüft, BEVOR der Wert das Feld füllt — die
+// Adresse kam nicht zwingend vom Nutzer selbst. Ein ungültiger Wert wird stillschweigend
+// ignoriert: kein vorbelegtes Feld, keine Fehlermeldung (die Adresse ist kein Formular, das der
+// Nutzer gerade abgeschickt hat).
+// Review-Nachbesserung: der Check startet nur automatisch, wenn zusätzlich &run=1 in der Adresse
+// steht — das setzt ausschließlich die eigene Palettenaktion. Ein fremder Link mit nur ?host=
+// (Chat, Mail, ein präparierter „Domain prüfen"-Link von außen) füllt das Feld vor, löst aber
+// keinen Netzwerk-Zugriff auf einen fremden Host mehr ohne bewussten Klick auf „Prüfen" aus.
+// Beide Parameter verschwinden danach aus der Adresse (wie ?neu=1 in shared/app-shell.js), damit
+// ein Neuladen nicht denselben Check wiederholt.
 const HOST_PARAM_RE = /^(?:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$|^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/i;
 function validHostParam(value) {
   const v = String(value || "").trim();
   if (!v || v.length > 253 || /\s/.test(v)) return "";
   return HOST_PARAM_RE.test(v) ? v : "";
 }
-const hostParam = validHostParam(new URLSearchParams(location.search).get("host"));
+const hostUrlParams = new URLSearchParams(location.search);
+const hostParam = validHostParam(hostUrlParams.get("host"));
+const hostAutoRun = Boolean(hostParam) && hostUrlParams.get("run") === "1";
 if (hostParam) lastHost = hostParam;
+function stripHostUrlParams() {
+  const search = new URLSearchParams(location.search);
+  search.delete("host");
+  search.delete("run");
+  const s = search.toString();
+  history.replaceState(history.state, "", location.pathname + (s ? "?" + s : "") + location.hash);
+}
 
 // Per-viewer convenience only (like the theme toggle) — never anything sensitive, just recently
 // queried hostnames so you don't have to retype them.
@@ -2211,8 +2226,12 @@ fetch("/api/me")
   })
   .finally(() => {
     render();
-    // ?host= startet nach dem ersten Zeichnen einmal den Standard-Check (mode ist zu diesem
-    // Zeitpunkt immer "full", außer #watchlist/#history stehen schon in der Adresse — dort gibt es
-    // kein lookup-form, der Aufruf bleibt dann ein no-op statt einen Fehler zu werfen).
-    if (hostParam) document.getElementById("lookup-form")?.requestSubmit();
+    // ?host=+&run=1 startet nach dem ersten Zeichnen einmal den Standard-Check (mode ist zu
+    // diesem Zeitpunkt immer "full", außer #watchlist/#history stehen schon in der Adresse — dort
+    // gibt es kein lookup-form, der Aufruf bleibt dann ein no-op statt einen Fehler zu werfen).
+    // Ohne run=1 wurde das Feld oben schon vorbelegt, hier passiert dann nichts mehr.
+    if (hostAutoRun) document.getElementById("lookup-form")?.requestSubmit();
+    // Adresse danach bereinigen (wie ?neu=1 in shared/app-shell.js) — sonst startete ein Neuladen
+    // denselben Check erneut bzw. bliebe ein &run=1 stehen, das ein geteilter Link nicht haben soll.
+    if (hostParam) stripHostUrlParams();
   });

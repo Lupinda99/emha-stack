@@ -78,7 +78,7 @@ test("dedupeCustomers: zwei Kunden mit gleichem Namen und verschiedener Kennung 
 
 // hostLikeQuery (Design-Runde 4, Paket d4-rest): steuert, ob die Palette „Domain prüfen:
 // <Eingabe>" anbietet. Dieselbe Prüfung (eigenständig) steht in lookup/public/app.js für ?host= —
-// siehe lookup/test/host-param.test.js.
+// siehe scripts/test/lookup-host-param.test.js.
 test("hostLikeQuery: erkennt Domain/IPv4, lehnt Suchtext und Leerzeichen ab", () => {
   const { hostLikeQuery } = load(["HOST_LIKE_RE", "hostLikeQuery"]);
   assert.equal(hostLikeQuery("example.com"), "example.com");
@@ -89,4 +89,30 @@ test("hostLikeQuery: erkennt Domain/IPv4, lehnt Suchtext und Leerzeichen ab", ()
   assert.equal(hostLikeQuery("a b.com"), "");
   assert.equal(hostLikeQuery(""), "");
   assert.equal(hostLikeQuery("https://example.com"), "");
+});
+
+// dynamicHostAction: der Link trägt &run=1 (Review-Nachbesserung) — NUR die Palette darf den
+// Check in lookup automatisch starten, ein weitergereichter Link mit bloßem ?host= nicht (siehe
+// lookup/public/app.js, hostAutoRun). nav=null hält moduleAllowed/moduleUrl/moduleLabel im
+// statischen Zweig (kein safeUrl/CORE/TOOLBOX nötig); window.stack ahmt nur nach, was moduleLabel
+// abfragt.
+test("dynamicHostAction: Link zu lookup trägt ?host=<Eingabe>&run=1", () => {
+  const { dynamicHostAction } = load(
+    ["HOST_LIKE_RE", "hostLikeQuery", "moduleAllowed", "moduleUrl", "moduleLabel", "dynamicHostAction"],
+    { nav: null, stack: { url: (slug) => `https://${slug}.emha.app` }, window: { stack: { appNames: {} } } }
+  );
+  const [entry] = dynamicHostAction("example.com");
+  assert.equal(entry.label, "Domain prüfen: example.com");
+  assert.equal(entry.url, "https://lookup.emha.app/?host=example.com&run=1");
+});
+
+test("dynamicHostAction: kein Treffer, wenn die Eingabe nicht wie ein Host aussieht", () => {
+  const { dynamicHostAction } = load(
+    ["HOST_LIKE_RE", "hostLikeQuery", "moduleAllowed", "moduleUrl", "moduleLabel", "dynamicHostAction"],
+    { nav: null, stack: { url: (slug) => `https://${slug}.emha.app` }, window: { stack: { appNames: {} } } }
+  );
+  // .length statt deepEqual([]) — das leere Array entsteht im vm-Kontext (anderes Realm), dessen
+  // Array.prototype ist nicht dasselbe Objekt wie hier, das lässt deepEqual/deepStrictEqual sonst
+  // scheitern, obwohl die Struktur gleich ist.
+  assert.equal(dynamicHostAction("ticket anlegen").length, 0);
 });

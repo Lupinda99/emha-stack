@@ -1167,7 +1167,10 @@
   // aus der Eingabe. Bewusst konservativ (Buchstaben/Ziffern/Bindestrich in Labels, mindestens ein
   // Punkt, keine Leerzeichen), damit ein normaler Suchsatz die Aktion nicht vortäuscht. Dieselbe
   // Prüfung (eigenständig, ohne Palettenkontext) validiert lookup/public/app.js für den
-  // Adressparameter ?host= — beide bewusst synchron halten.
+  // Adressparameter ?host= — beide bewusst synchron halten. `&run=1` (Review-Nachbesserung):
+  // NUR die Palette darf den Check automatisch starten — lookup prüft das selbst und startet ohne
+  // run=1 nicht, damit ein weitergereichter/gebookmarkter Link nicht lautlos einen Netzwerk-Zugriff
+  // auf einen fremden Host auslöst, sobald ihn jemand öffnet.
   const HOST_LIKE_RE = /^(?:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$|^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/i;
   function hostLikeQuery(q) {
     const v = String(q || "").trim();
@@ -1183,7 +1186,7 @@
       kind: "actions",
       label: "Domain prüfen: " + host,
       sub: moduleLabel("lookup", "lookup"),
-      url: base.replace(/\/+$/, "") + "/?host=" + encodeURIComponent(host),
+      url: base.replace(/\/+$/, "") + "/?host=" + encodeURIComponent(host) + "&run=1",
     }];
   }
   function staticActionOptions(query) {
