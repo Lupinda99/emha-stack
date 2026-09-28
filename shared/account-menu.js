@@ -15,6 +15,8 @@
 //     </div>
 //   </div>
 //
+// Selbst eingehängt (kein Markup nötig): „Handbuch" und der Schalter „Kompakte Tabellen".
+//
 // The hrefs are resolved at runtime by shared/links.js from the stack's base domain (data-link),
 // so no hostname lives in any app's markup. User info source: the hidden #user-data element
 // (injected server-side via Caddy templates), otherwise /api/me from the current origin's backend.
@@ -41,6 +43,25 @@
       const logout = accountDropdown.querySelector('[data-link="logout"]');
       if (logout) logout.before(help);
       else accountDropdown.append(help);
+    }
+
+    // „Kompakte Tabellen" (Design-Runde 2): ein Schalter für die Dichte aller Tabellen in allen
+    // Apps. Wert und Cookie verwaltet theme.js (window.stackDensity) — der Schalter erscheint nur,
+    // wenn es geladen ist. Der Klick darauf schließt das Menü nicht (Zustand soll sichtbar bleiben).
+    const density = window.stackDensity;
+    if (density && !accountDropdown.querySelector(".account-switch")) {
+      const line = document.createElement("label");
+      line.className = "switch-line account-switch";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.setAttribute("role", "switch");
+      box.checked = density.get() === "compact";
+      box.addEventListener("change", () => density.set(box.checked ? "compact" : "comfortable"));
+      line.append(box, document.createTextNode("Kompakte Tabellen"));
+      line.addEventListener("click", (ev) => ev.stopPropagation());
+      const before = accountDropdown.querySelector('[data-link="help"]') || accountDropdown.querySelector('[data-link="logout"]');
+      if (before) before.before(line);
+      else accountDropdown.append(line);
     }
 
     function render(data) {

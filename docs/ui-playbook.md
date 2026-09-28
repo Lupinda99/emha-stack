@@ -269,6 +269,36 @@ drückt, der ohnehin abgelehnt würde:
 4. Ist die Rechteverwaltung nicht erreichbar, blendet das Skript unter dem Seitenkopf einen
    `.callout-warn` ein — kein eigener Banner je App.
 
+## 7d. Arbeitslisten: Kennzahlen, Werkzeugleiste, Dichte, Handy-Karten (seit 2026-09-28)
+
+Eine Liste, in der gearbeitet wird (Tickets, Kunden, Durchläufe, Alarme), hat genau diesen Aufbau.
+Katalog mit Beispielen: `/shared/design.html#arbeitslisten`.
+
+1. **Kennzahlen** über der Liste: `<div class="kpi-grid">` (oder `<ul>` mit `<li>`), darin
+   `<a class="kpi [is-danger|is-warn|is-ok|is-info|is-muted]">` mit `.kpi-value` (Zahl, zuerst),
+   `.kpi-label` (Wort) und optional `.kpi-meta`. Eine Kachel, die zählt, ist ein Link auf genau den
+   Filter, den sie zählt. Das Zeichen vor dem Wort (✕ / !) setzt tokens.css — nicht ins Markup
+   schreiben. Ein Ton nur, wenn er stimmt („Überfällig 0" ist kein Warnton).
+2. **Eine Werkzeugleiste** statt mehrerer Filterreihen: `<form class="list-toolbar" role="search">`
+   mit `.list-toolbar-filters` (Selects, `.segmented`, Chips), `.list-toolbar-search`
+   (`<input type="search">`) und `.list-toolbar-actions` (Weitere Filter, Zurücksetzen nur bei
+   aktivem Filter, ⋯). Gespeicherte Ansichten und Zuständigkeit gehören in EIN Select „Ansicht",
+   seltene Filter und die Sortierung in „Weitere Filter" (die Spaltenköpfe sortieren ohnehin).
+3. **Dichte** wählt die Person, nicht die App: Kontomenü „Kompakte Tabellen" →
+   `html[data-density="compact"]` (Cookie `stack_density`, theme.js). Keine eigenen Zellpolster in
+   App-CSS; `.is-compact` nur für eine Tabelle, die immer dicht sein muss.
+4. **Spalten**: bei 1280 px kein waagerechtes Scrollen. Mittel: Spalten, die auf der Seite für keine
+   Zeile einen Wert haben, weglassen; Datum ohne Uhrzeit (Uhrzeit im `title`); Zeilenaktionen ins
+   Zeilenmenü „⋯" statt als Knöpfe in jeder Zeile; die Titelspalte nimmt den Rest
+   (`width: 100%; max-width: 0` + Ellipse).
+5. **Handy-Karten** mit Rollen: `data-card="title"` (Überschrift), `"status"` (Etikett rechts),
+   `"meta"` (eine Zeile mit „·"), `"hide"` (nur Desktop). Ziel ≤ 100 px je Eintrag. Tabellen mit
+   Rollen werden auf dem Handy immer zu Karten (mobile.js).
+6. **Paginierung** nur, wenn es mehr als eine Seite gibt.
+
+Die CI (`ui-conventions.test.js`) meldet app-eigene Regeln für `.kpi*`, `.list-toolbar*`,
+`.segmented` und `.seg-btn`.
+
 ## 8. Automatisch geprüft
 
 `scripts/test/ui-conventions.test.js` läuft in jeder CI (Abschnitt „Modulübergreifend") und
@@ -280,7 +310,8 @@ Seit Re-Audit R4 (Paket `shell-ux`, D4) zusätzlich je einzelner Ansicht statt n
 App": `<h1>` als erstes Element direkt in einer `.card` (gehört ins `.view-header` darüber, siehe
 Abschnitt 1) und zentrale Bausteine (`.badge`/`.icon-btn`/`.data-table`/`.chip`/`.view-header`/
 `.empty-state`) als blanke Basisregel in App-CSS (Allowlist im Test für begründete Druck-/
-Handy-Ausnahmen ohne Optikänderung). Schlägt die Prüfung fehl, wird der Code angepasst, nicht die
+Handy-Ausnahmen ohne Optikänderung). Seit Design-Runde 2 auch app-eigene Regeln für Kennzahlen,
+Listen-Werkzeugleiste und Segmente (7d). Schlägt die Prüfung fehl, wird der Code angepasst, nicht die
 Prüfung.
 
 ## 9. Ablauf für Änderungen

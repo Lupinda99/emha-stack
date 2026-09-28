@@ -119,6 +119,10 @@ In allen Listen gilt dieselbe Bedienung:
   mit *Öffnen*, *In neuem Tab öffnen* und *Link kopieren*, danach folgen die Aktionen der
   jeweiligen App. Löschen steht immer ganz unten.
 - <kbd>Umschalt</kbd> + Rechtsklick zeigt das normale Browsermenü.
+- Wer mehr Zeilen auf einmal sehen will, schaltet im Kontomenü (rechts oben) **„Kompakte
+  Tabellen“** ein. Die Wahl gilt für alle Apps und bleibt in diesem Browser gespeichert.
+- Auf dem Handy werden Listen zu Karten: oben der Name, rechts der Status, darunter eine Zeile mit
+  den wichtigsten Angaben.
 
 Links in eine andere App öffnen im selben Tab. Mit dem Zurück-Knopf des Browsers kommst du
 zurück.

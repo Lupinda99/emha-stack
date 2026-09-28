@@ -34,7 +34,7 @@ function fakeTh(text, { hasInput = false } = {}) {
   };
 }
 
-const { headText } = loadStackMobile();
+const { headText, hasCardRoles } = loadStackMobile();
 
 test("headText: Leerraum wird zusammengezogen, Buchstaben bleiben (Live-Bug: /s+/ fraß jedes „s“)", () => {
   assert.equal(headText(fakeTh("  Vollständigkeit\n   %  ")), "Vollständigkeit %");
@@ -46,3 +46,9 @@ test("headText: ein Kopf mit Eingabefeld (Alle auswählen) ist keine Beschriftun
   assert.equal(headText(fakeTh("Alle auswählen", { hasInput: true })), "");
 });
 
+test("hasCardRoles: nur Tabellen mit data-card-Zellen im Körper", () => {
+  const table = (hit) => ({ tBodies: [{ querySelector: (sel) => (hit && sel.includes("[data-card]") ? {} : null) }] });
+  assert.equal(hasCardRoles(table(true)), true);
+  assert.equal(hasCardRoles(table(false)), false);
+  assert.equal(hasCardRoles({ tBodies: [] }), false);
+});

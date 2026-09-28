@@ -11,6 +11,9 @@
 //    Apps von Hand setzen können. Die Beschriftung jeder Zelle kommt aus dem Tabellenkopf
 //    (data-label), wenn die App keine eigene gesetzt hat. Tabellen, die als Tabelle bleiben
 //    sollen (Matrix, Kalender), tragen .no-cards; sie scrollen dann in ihrem .table-wrap.
+//    Tragen Zellen Kartenrollen (data-card="title|status|meta", seit Design-Runde 2), wird die
+//    Tabelle immer zur Karte: Überschrift, Etikett rechts, eine Metazeile — Gestaltung in
+//    tokens.css 7c. Ohne data-card bleibt alles wie oben.
 // 2. Reiterleisten und .scroll-row-Reihen wischt man waagerecht (tokens.css); der aktive
 //    Eintrag wird ins Bild geholt, sobald er wechselt.
 // ============================================================================
@@ -81,12 +84,17 @@
     seen.set(table, { sig, first });
     return !!prev && prev.sig === sig && prev.first === first;
   }
+  // Eine Tabelle, deren Zellen Kartenrollen tragen (data-card="title|status|meta", tokens.css 7c),
+  // ist für die Kartenansicht gebaut — sie wird auf dem Handy immer zur Karte, auch wenn sie passt.
+  function hasCardRoles(table) {
+    return !!(table.tBodies[0] && table.tBodies[0].querySelector(":scope > tr > [data-card]"));
+  }
   function fitTables() {
     for (const table of document.querySelectorAll(".data-table:not(.no-cards)")) {
       if (unchanged(table)) continue;
       if (table.classList.contains("is-cards")) {
         labelCells(table);
-      } else if (tooWide(table)) {
+      } else if (hasCardRoles(table) || tooWide(table)) {
         labelCells(table);
         table.classList.add("is-cards");
         table.setAttribute(AUTO, "");
@@ -169,5 +177,5 @@
   else start();
 
   // _test: reine Hilfsfunktionen für shared/mobile.test.js (kein Teil der Schnittstelle).
-  window.stackMobile = { refresh: schedule, _test: { headText } };
+  window.stackMobile = { refresh: schedule, _test: { headText, hasCardRoles } };
 })();

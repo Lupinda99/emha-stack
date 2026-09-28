@@ -93,6 +93,34 @@
   applyTheme(current);
   setCookie(COOKIE_NAME, current);
 
+  // Tabellendichte (Design-Runde 2, 2026-09-28): dieselbe Mechanik wie das Thema — Cookie auf der
+  // Basisdomain, Attribut am <html> noch im <head>, damit eine kompakte Liste nicht erst luftig
+  // gezeichnet wird und dann springt. Gestaltung: tokens.css (html[data-density="compact"]),
+  // Schalter: Kontomenü „Kompakte Tabellen" (account-menu.js).
+  const DENSITY_COOKIE = "stack_density";
+  function readDensity() {
+    try {
+      return getCookie(DENSITY_COOKIE) === "compact" ? "compact" : "comfortable";
+    } catch {
+      return "comfortable";
+    }
+  }
+  function applyDensity(density) {
+    const root = document.documentElement;
+    if (density === "compact") root.dataset.density = "compact";
+    else delete root.dataset.density;
+  }
+  applyDensity(readDensity());
+  window.stackDensity = {
+    get: readDensity,
+    set(density) {
+      const value = density === "compact" ? "compact" : "comfortable";
+      setCookie(DENSITY_COOKIE, value);
+      applyDensity(value);
+      document.dispatchEvent(new CustomEvent("stack:density", { detail: { density: value } }));
+    },
+  };
+
   function wireButton() {
     const btn = document.getElementById("theme-toggle");
     if (!btn) return;

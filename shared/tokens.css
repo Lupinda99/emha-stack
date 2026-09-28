@@ -1950,6 +1950,11 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
   cursor: pointer;
 }
 .account-item:hover { background: var(--accent-wash); color: var(--accent); }
+/* Schalter im Kontomenü („Kompakte Tabellen", shared/account-menu.js): gleiche Einrückung und
+   Höhe wie ein Eintrag, der Schalter rechts. */
+.account-dropdown .account-switch { justify-content: space-between; min-height: 40px; padding: 0.3rem 0.6rem; border-radius: var(--radius-sm); }
+.account-dropdown .account-switch:hover { background: var(--accent-wash); }
+.account-dropdown .account-switch input { order: 1; }
 /* Ein Eintrag, der etwas löscht oder abmeldet, hebt sich vom Rest des Menüs ab. */
 .account-item.is-danger,
 .menu-item.is-danger { color: var(--danger); }
@@ -2065,6 +2070,142 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 @media (max-width: 640px) {
   .filterbar-reset { margin-left: 0; }
 }
+
+/* --- Listen-Werkzeugleiste (Design-Runde 2, 2026-09-28) ----------------------
+   EINE Zeile über jeder Arbeitsliste statt drei bis vier Filterreihen übereinander:
+     <div class="list-toolbar">
+       <div class="list-toolbar-filters">  Selects, .segmented, .chip — was die Menge eingrenzt
+       <div class="list-toolbar-search">   <input type="search"> — wächst in den freien Platz
+       <div class="list-toolbar-actions">  „Weitere Filter", „Zurücksetzen", ⋯ — ganz rechts
+   Ab rund 1024 px passt das in eine Zeile, darunter bricht es an den Gruppengrenzen um (nicht
+   mitten in einer Gruppe). Auf dem Handy steht die Suche zuerst und über die volle Breite — sie
+   ist dort das, was man zuerst braucht. Darf ein <form role="search"> sein. */
+.list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+.list-toolbar-filters,
+.list-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.list-toolbar-search { flex: 1 1 12rem; min-width: min(100%, 9rem); max-width: 28rem; }
+.list-toolbar-search :where(input) { width: 100%; }
+.list-toolbar-actions { margin-left: auto; }
+.list-toolbar :where(select, input[type="search"], input[type="text"], input:not([type])) { min-height: 40px; }
+.list-toolbar-filters :where(select) { width: auto; min-width: 8rem; max-width: 16rem; }
+@media (max-width: 640px) {
+  .list-toolbar-search { order: -1; flex-basis: 100%; max-width: none; }
+  .list-toolbar-filters { flex: 1 1 100%; }
+  .list-toolbar-filters :where(select) { flex: 1 1 40%; max-width: none; min-height: 44px; }
+  .list-toolbar-actions { margin-left: 0; }
+}
+
+/* Segmente: eine Wahl aus wenigen festen Werten mit Zähler (Status einer Liste). Das gewählte
+   Segment ist gefüllt UND fett, aria-pressed sagt es der Vorlesehilfe; das Zeichen vor dem Wort
+   (✓ Gelöst, ! Neu …) kommt aus dem Markup. Zuerst in tickets gebaut, seit Design-Runde 2 zentral.
+     <div class="segmented" role="group" aria-label="Status">
+       <button type="button" class="seg-btn is-active" aria-pressed="true">Aktiv <span class="chip-count">6</span></button> … */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--card);
+}
+.seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.seg-btn:last-child { border-right: 0; }
+.seg-btn:hover { background: var(--accent-wash); }
+.seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.seg-btn.is-active { background: var(--accent-solid); color: #fff; font-weight: var(--fw-semibold); }
+:root[data-theme="dark"] .seg-btn.is-active { color: var(--accent-contrast); }
+.seg-btn .chip-count { font-weight: var(--fw-normal); }
+
+/* --- Kennzahlen (Design-Runde 2, 2026-09-28) --------------------------------------------------
+   Zahl oben, Wort darunter, optional eine Metazeile. Der Ton steht als Kante links UND als Zeichen
+   vor dem Wort (✕ bei is-danger, ! bei is-warn) — Status nie nur Farbe. Als <a> (oder <button>)
+   ist die Kachel ein Filter-Deep-Link auf die passende Liste und bekommt Hover und Fokusring.
+     <div class="kpi-grid">
+       <a class="kpi is-danger" href="#/tickets?sla=verletzt"><span class="kpi-value">3</span>
+         <span class="kpi-label">SLA verletzt</span><span class="kpi-meta">1 seit heute</span></a>
+       <div class="kpi"><span class="kpi-value">12</span><span class="kpi-label">Offen</span></div>
+     </div>
+   Als Liste geht auch <ul class="kpi-grid"><li><a class="kpi">…</a></li></ul>. Die Kacheln
+   teilen sich die Zeile gleichmäßig; unter --kpi-min (10rem) Breite brechen sie um — auf dem
+   Handy zwei nebeneinander. Töne: is-danger · is-warn · is-ok · is-info, ohne Ton eine neutrale
+   Kante; is-muted graut die Zahl aus (Wert unbekannt, Modul nicht erreichbar). */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--kpi-min, 10rem)), 1fr));
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.kpi-grid > li { display: flex; min-width: 0; margin: 0; }
+.kpi {
+  --kpi-tone: var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--kpi-tone);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+:where(a, button).kpi { cursor: pointer; }
+:where(a, button).kpi:hover { background: var(--accent-wash); text-decoration: none; }
+.kpi:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kpi-value {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.kpi-label { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+:where(a, button).kpi:hover .kpi-label { color: var(--accent); }
+.kpi-meta { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.kpi.is-danger { --kpi-tone: var(--danger); }
+.kpi.is-warn { --kpi-tone: var(--warn); }
+.kpi.is-ok { --kpi-tone: var(--ok); }
+.kpi.is-info { --kpi-tone: var(--accent); }
+.kpi.is-danger .kpi-label::before { content: "✕ "; color: var(--danger); font-weight: var(--fw-semibold); }
+.kpi.is-warn .kpi-label::before { content: "! "; color: var(--warn); font-weight: var(--fw-semibold); }
+.kpi.is-danger .kpi-meta { color: var(--danger); }
+.kpi.is-warn .kpi-meta { color: var(--warn); }
+.kpi.is-muted .kpi-value { color: var(--muted); }
+.kpi .skeleton-line { margin-top: var(--space-1); }
 
 /* --- Sidepanel -------------------------------------------------------------
    Detail neben dem Zusammenhang, statt Detail anstelle des Zusammenhangs. Ein
@@ -2243,9 +2384,20 @@ section.is-folded > .fold-head { margin-bottom: 0; padding-bottom: 0; border-bot
 /* --- Dichte Tabelle --------------------------------------------------------
    Zum Anschalten, nicht als Vorgabe: dichter heißt mehr Zeilen im Blick und
    weniger Ruhe. Richtig für eine Liste, die man überfliegt; falsch für eine,
-   in der man liest. */
-.data-table.is-compact th,
-.data-table.is-compact td { padding: 0.3rem 0.5rem; }
+   in der man liest.
+   Zwei Schalter, dieselbe Wirkung (Zeilen rund 36–40 px statt 56–65 px):
+     html[data-density="compact"]  die Wahl der Person, für ALLE Tabellen aller Apps —
+                                   Kontomenü „Kompakte Tabellen", Cookie stack_density auf
+                                   der Basisdomain (shared/theme.js setzt das Attribut im <head>,
+                                   wie beim Thema, damit nichts springt)
+     .data-table.is-compact        eine einzelne Tabelle, die immer dicht ist
+   :where() um das html-Attribut, damit die Regel nicht schwerer wiegt als
+   `.data-table td`: die Handy-Karten (.is-cards) behalten ihr eigenes Polster. */
+:where(html[data-density="compact"]) .data-table :is(th, td),
+.data-table.is-compact :is(th, td) { padding: 0.5rem 0.625rem; vertical-align: middle; }
+/* Zeilenmenü „⋯" (30 px) und Auswahlkästchen (24 px) bestimmten sonst allein die Zeilenhöhe. */
+:where(html[data-density="compact"]) .data-table td:is(.row-menu-cell, .select-cell),
+.data-table.is-compact td:is(.row-menu-cell, .select-cell) { padding-block: 0.25rem; }
 .data-table.is-compact { line-height: var(--lh-snug); }
 
 /* --- Zeilen-Link -----------------------------------------------------------
@@ -2470,6 +2622,64 @@ button.row-link {
      Gruppenüberschrift („Service Desk") — bleibt ein Satz, keine Karte mit Rahmen. */
   .data-table.is-cards tbody tr:has(> :is(td, th)[colspan]:only-child) { border: 0; background: none; padding: var(--space-2) 0 0; }
   .data-table.is-cards tbody tr > :is(td, th)[colspan]:only-child { background: none; text-align: left; }
+
+  /* Karten mit Rollen (Design-Runde 2): statt jede Spalte als eigene Zeile „Beschriftung — Wert"
+     zu stapeln (bei neun Spalten 250 px je Eintrag), sagt die App, welche Zelle was ist:
+       data-card="title"   Überschrift der Karte, fett, ohne Beschriftung
+       data-card="status"  rechts neben der Überschrift (Etikett), vor dem „⋯"
+       data-card="meta"    alle zusammen EINE gedämpfte Zeile, getrennt mit „ · "
+       data-card="hide"    nur auf dem Desktop (leerer Wert, Nebensache)
+     Übrige Zellen bleiben, wie sie waren (Beschriftung links, Wert rechts), darunter; eine
+     Auswahlzelle (.select-cell) steht vorn in der Titelzeile. Ziel: höchstens 100 px je Eintrag.
+     Ohne data-card-Attribute greift nichts hiervon. Das ::after der Zeile ist der Umbruch
+     zwischen Titel- und Metazeile (ein Flex-Element mit voller Breite). */
+  .data-table.is-cards tbody tr:has(> [data-card]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    row-gap: 2px;
+    padding: var(--space-2) var(--space-3);
+  }
+  .data-table.is-cards tbody tr:has(> [data-card])::after { content: ""; order: 1; flex: 0 0 100%; height: 0; }
+  .data-table.is-cards tbody tr:has(> [data-card]) > :is(td, th) { order: 3; flex: 1 1 100%; padding-right: 0; }
+  /* Gegen die ältere Regel „erste Zelle 44 px Platz fürs ⋯" (oben), die hier nicht passt. */
+  .data-table.is-cards tbody tr:has(> [data-card]):has(> td.row-menu-cell) > :first-child:not([data-card="title"]) { padding-right: 0; }
+  .data-table.is-cards tbody tr:has(> [data-card]) > .select-cell { order: 0; flex: 0 0 auto; width: auto; padding: 0; margin-right: var(--space-2); }
+  .data-table.is-cards tbody tr:has(> [data-card]) > .select-cell::before { content: none; }
+  .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="title"] {
+    order: 0;
+    flex: 1 1 0;
+    min-width: 0;
+    display: block;
+    text-align: left;
+    font-weight: var(--fw-semibold);
+    overflow-wrap: anywhere;
+  }
+  .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="status"] {
+    order: 0;
+    flex: 0 0 auto;
+    display: block;
+    margin-left: var(--space-2);
+    text-align: right;
+  }
+  .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="meta"] {
+    order: 2;
+    flex: 0 1 auto;
+    display: block;
+    min-width: 0;
+    text-align: left;
+    font-size: var(--fs-xs);
+    font-weight: var(--fw-normal);
+    color: var(--muted);
+  }
+  .data-table.is-cards tbody tr:has(> [data-card]) > :is([data-card="title"], [data-card="status"], [data-card="meta"])::before { content: none; }
+  /* data-card="hide": gehört auf dem Desktop in die Spalte, auf der Karte aber nicht (leerer Wert,
+     Datum der letzten Änderung …). */
+  .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="hide"] { display: none; }
+  .data-table.is-cards tbody tr:has(> [data-card]) > [data-card="meta"] ~ [data-card="meta"]::before { content: "·"; margin: 0 0.4em; color: var(--muted); }
+  /* Das „⋯" oben rechts: Platz daneben lassen — am Etikett, sonst an der Überschrift. */
+  .data-table.is-cards tbody tr:has(> td.row-menu-cell) > [data-card="status"] { margin-right: 36px; }
+  .data-table.is-cards tbody tr:has(> td.row-menu-cell):not(:has(> [data-card="status"])) > [data-card="title"] { padding-right: 40px; }
 
   /* Zeilenmenü „⋯": volle Zielgröße. */
   .row-menu-btn { min-width: 44px; min-height: 44px; }

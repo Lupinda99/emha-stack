@@ -269,3 +269,31 @@ test("zentrale Klassen (.badge/.icon-btn/.data-table/.chip/.view-header/.empty-s
   }
   assert.deepEqual(hits, [], "Basisklasse app-eigen scopen (z.B. .app-header .icon-btn) oder auf einen Modifikator umstellen, statt die zentrale Klasse neu zu definieren");
 });
+
+// Design-Runde 2 (2026-09-28): Kennzahlen-Kacheln, Listen-Werkzeugleiste und Segmente gibt es
+// genau einmal, in shared/tokens.css (.kpi-grid/.kpi/.kpi-value/.kpi-label/.kpi-meta,
+// .list-toolbar*, .segmented/.seg-btn). Vorher hatte jede App ihre eigene Kachel (tickets, runbooks,
+// customers .kpi-tile, doku .kpi-row) — viermal anders groß, anders getönt, anders beschriftet.
+// Gemeldet wird jede App-Regel, deren Selektor eine dieser Klassen trifft, auch verschachtelt
+// (`.overview .kpi-value`): Abweichungen gehören als Modifikator nach tokens.css.
+test("Kennzahlen, Listen-Werkzeugleiste und Segmente nur zentral (.kpi*, .list-toolbar*, .segmented, .seg-btn)", () => {
+  const CENTRAL = /\.(?:kpi(?:-[\w-]+)?|list-toolbar(?:-[\w-]+)?|segmented|seg-btn)(?![\w-])/;
+  // share hatte eine eigene .list-toolbar, bevor es die zentrale gab (Kopf der Dateiliste).
+  const ALLOWLIST = new Set(["share/public/styles.css"]);
+  const hits = [];
+  for (const f of appCss) {
+    if (ALLOWLIST.has(rel(f))) continue;
+    const css = fs.readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    let m;
+    while ((m = ruleRe.exec(css))) {
+      for (const rawSel of m[1].split(",")) {
+        const sel = rawSel.trim();
+        if (!CENTRAL.test(sel)) continue;
+        const line = css.slice(0, m.index + m[0].indexOf(rawSel.trimStart())).split("\n").length;
+        hits.push(`${rel(f)}:${line}: ${sel}`);
+      }
+    }
+  }
+  assert.deepEqual(hits, [], "Kennzahlen/Werkzeugleiste/Segmente kommen aus shared/tokens.css (siehe /shared/design.html) — App-Regel entfernen oder als Modifikator zentral aufnehmen");
+});

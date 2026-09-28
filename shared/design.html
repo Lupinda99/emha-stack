@@ -105,6 +105,7 @@
     <a href="#reiter">Reiter und Filter</a>
     <a href="#etiketten">Etiketten und Zustand</a>
     <a href="#tabelle">Tabelle und Fakten</a>
+    <a href="#arbeitslisten">Arbeitslisten</a>
     <a href="#flaechen">Flächen</a>
     <a href="#laden">Laden und Leere</a>
     <a href="#konsole">Konsole — Toast, Teilausfall, Filter, Panel</a>
@@ -504,6 +505,95 @@ stackFold.wire(view, { storageKey: "&lt;app&gt;.folds" });</pre>
         <div><dt>Standort</dt><dd>Serverraum EG</dd></div>
         <div><dt>Gekauft</dt><dd class="is-empty">nicht hinterlegt</dd></div>
       </dl>
+    </div>
+  </section>
+
+  <!-- ================================================================== -->
+  <section id="arbeitslisten">
+    <h2>Arbeitslisten — Kennzahlen, Werkzeugleiste, Dichte, Handy-Karten</h2>
+    <p>Seit Design-Runde 2 (2026-09-28) die eine Fassung für jede Liste, in der gearbeitet wird
+       (Tickets, Kunden, Durchläufe, Alarme). Keine app-eigenen Kopien — die CI meldet
+       <code>.kpi*</code>, <code>.list-toolbar*</code>, <code>.segmented</code>/<code>.seg-btn</code>
+       in App-CSS.</p>
+
+    <h3>Kennzahlen</h3>
+    <p>Zahl oben, Wort darunter, optional eine Metazeile. Der Ton steht als Kante links <strong>und</strong>
+       als Zeichen vor dem Wort (<code>is-danger</code> ✕, <code>is-warn</code> !) — das Zeichen setzt
+       tokens.css, nicht das Markup. Als <code>&lt;a&gt;</code> ist die Kachel ein Filter-Deep-Link auf die
+       Liste, die sie zählt. Weitere Töne: <code>is-ok</code>, <code>is-info</code>, <code>is-muted</code>
+       (Wert unbekannt).</p>
+    <div class="demo block">
+      <div class="kpi-grid">
+        <a class="kpi" href="#arbeitslisten"><span class="kpi-value">12</span><span class="kpi-label">Offene Tickets</span></a>
+        <a class="kpi is-danger" href="#arbeitslisten"><span class="kpi-value">3</span><span class="kpi-label">SLA verletzt</span><span class="kpi-meta">2 bald fällig</span></a>
+        <a class="kpi is-warn" href="#arbeitslisten"><span class="kpi-value">5</span><span class="kpi-label">Überfällig</span></a>
+        <div class="kpi is-ok"><span class="kpi-value">41</span><span class="kpi-label">Gelöst</span><span class="kpi-meta">im Zeitraum</span></div>
+        <div class="kpi is-muted"><span class="kpi-value">—</span><span class="kpi-label">Monitoring</span><span class="kpi-meta">nicht angebunden</span></div>
+      </div>
+      <pre><code>&lt;div class="kpi-grid"&gt;            (oder &lt;ul class="kpi-grid"&gt;&lt;li&gt;…)
+  &lt;a class="kpi is-danger" href="#/tickets?sla=verletzt"&gt;
+    &lt;span class="kpi-value"&gt;3&lt;/span&gt;&lt;span class="kpi-label"&gt;SLA verletzt&lt;/span&gt;&lt;span class="kpi-meta"&gt;2 bald fällig&lt;/span&gt;
+  &lt;/a&gt;
+&lt;/div&gt;</code></pre>
+    </div>
+
+    <h3>Listen-Werkzeugleiste</h3>
+    <p>Eine Zeile statt drei, vier Filterreihen: links, was die Menge eingrenzt (Selects, Segmente,
+       Chips), dann die Suche, ganz rechts Zusatzaktionen (Weitere Filter, Zurücksetzen, ⋯). Sie bricht
+       an den Gruppengrenzen um; auf dem Handy steht die Suche zuerst und über die volle Breite.
+       Seltene Filter und die Sortierung gehören in „Weitere Filter", nicht in die Zeile.</p>
+    <div class="demo block">
+      <form class="list-toolbar" role="search" aria-label="Beispiel filtern">
+        <div class="list-toolbar-filters">
+          <label class="sr-only" for="demo-view">Ansicht</label>
+          <select id="demo-view"><option>Alle Tickets (15)</option><option>Meine offenen</option></select>
+          <div class="segmented" role="group" aria-label="Status">
+            <button type="button" class="seg-btn is-active" aria-pressed="true">Aktiv <span class="chip-count">6</span></button>
+            <button type="button" class="seg-btn" aria-pressed="false">✓ Gelöst <span class="chip-count">6</span></button>
+            <button type="button" class="seg-btn" aria-pressed="false">Alle <span class="chip-count">15</span></button>
+          </div>
+        </div>
+        <div class="list-toolbar-search">
+          <label class="sr-only" for="demo-q">Suche</label>
+          <input id="demo-q" type="search" placeholder="Suchen: Titel, Nummer">
+        </div>
+        <div class="list-toolbar-actions">
+          <button type="button" class="btn btn-secondary btn-sm">Weitere Filter</button>
+        </div>
+      </form>
+      <pre><code>&lt;form class="list-toolbar" role="search" aria-label="Tickets filtern"&gt;
+  &lt;div class="list-toolbar-filters"&gt; Selects · .segmented · .chip &lt;/div&gt;
+  &lt;div class="list-toolbar-search"&gt; &lt;input type="search"&gt; &lt;/div&gt;
+  &lt;div class="list-toolbar-actions"&gt; Weitere Filter · Zurücksetzen · ⋯ &lt;/div&gt;
+&lt;/form&gt;</code></pre>
+    </div>
+
+    <h3>Dichte</h3>
+    <p>Jede Person wählt im Kontomenü <strong>„Kompakte Tabellen"</strong>. Das setzt
+       <code>html[data-density="compact"]</code> (Cookie <code>stack_density</code> auf der
+       Basisdomain, gesetzt von theme.js im <code>&lt;head&gt;</code>) und macht jede
+       <code>.data-table</code> in allen Apps dicht: Zeilen rund 36–40&nbsp;px statt 56–65&nbsp;px.
+       Eine einzelne Tabelle, die immer dicht sein soll, trägt <code>.is-compact</code>. Apps setzen
+       kein eigenes Zellpolster.</p>
+
+    <h3>Handy-Karten mit Rollen</h3>
+    <p>Unter 640&nbsp;px wird eine <code>.data-table</code> zur Kartenliste (<code>.is-cards</code>,
+       shared/mobile.js). Ohne Angaben stapelt sie jede Spalte als „Beschriftung — Wert". Mit Rollen wird
+       daraus eine Karte von höchstens 100&nbsp;px: <code>data-card="title"</code> (Überschrift),
+       <code>data-card="status"</code> (rechts daneben), <code>data-card="meta"</code> (alle zusammen
+       eine Zeile mit „·"), <code>data-card="hide"</code> (nur Desktop). Übrige Zellen bleiben wie bisher.
+       Tabellen mit Rollen werden auf dem Handy immer zu Karten. Zum Ansehen das Fenster schmal ziehen.</p>
+    <div class="demo block">
+      <table class="data-table is-cards">
+        <caption class="sr-only">Tickets mit Kartenrollen</caption>
+        <thead><tr><th scope="col">Nr.</th><th scope="col">Titel</th><th scope="col">Kunde</th><th scope="col">Status</th><th scope="col">Aktualisiert</th></tr></thead>
+        <tbody>
+          <tr><td class="mono" data-card="meta">T-1001</td><td data-card="title">Drucker im Bauleiterbüro druckt nicht</td><td data-card="meta">Musterbau GmbH</td><td data-card="status"><span class="badge badge-warn">› Offen</span></td><td data-card="hide">26.09.2026</td></tr>
+          <tr><td class="mono" data-card="meta">T-1004</td><td data-card="title">Office-Lizenzen verlängern</td><td data-card="meta">Musterbau GmbH</td><td data-card="status"><span class="badge badge-ok">✓ Gelöst</span></td><td data-card="hide">26.09.2026</td></tr>
+        </tbody>
+      </table>
+      <pre><code>&lt;td data-card="meta"&gt;T-1001&lt;/td&gt;&lt;td data-card="title"&gt;…&lt;/td&gt;&lt;td data-card="meta"&gt;Musterbau GmbH&lt;/td&gt;
+&lt;td data-card="status"&gt;&lt;span class="badge"&gt;…&lt;/span&gt;&lt;/td&gt;&lt;td data-card="hide"&gt;26.09.2026&lt;/td&gt;</code></pre>
     </div>
   </section>
 
