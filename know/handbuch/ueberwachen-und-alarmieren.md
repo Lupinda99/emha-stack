@@ -408,7 +408,8 @@ RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei 
   öffnet den Kunden bei Geräte › Probleme. Darunter wartende Aktionen der **Bedenkzeit** (dort
   abbrechen). **Alle Geräte** ist eine Liste aller Geräte mit und ohne Agent: Spalte und Filter
   **Zustand** (Mit Befund, Offline, Kritisch, Warnung, In Ordnung) mit den Befunden, dazu Filter und
-  Mehrfachauswahl für Sammelaktionen. Die Geräte eines einzelnen Kunden stehen beim Kunden.
+  Mehrfachauswahl für Sammelaktionen; sortiert nach Dringlichkeit (dringendste zuerst) oder Name.
+  Die Geräte eines einzelnen Kunden stehen beim Kunden.
 - **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden; ein Klick auf den Kundennamen öffnet
   die Alarme dieses Kunden (dort dieselbe Liste mit Filtern und Sammelaktionen).
 - **Konfiguration**: links die Bereiche — Zustand; **Regeln** (Richtlinien, Checks und Vorlagen,

@@ -37,7 +37,7 @@ Passwörtern), einzelne WLANs, Schränke, Schrankgeräte und getrennte Verbindun
 Werkzeuge → **Papierkorb**. Ein WLAN, dessen Standort selbst im Papierkorb liegt, kommt erst nach
 dem Standort zurück; der Papierkorb sagt dann, was zuerst dran ist.
 
-**Doppelte Geräte zusammenführen** (Geräte → Pflege → Werkzeuge → Doppel-Einträge): der behaltene Eintrag übernimmt
+**Doppelte Geräte zusammenführen** (Geräte → Importieren → Doppel-Einträge finden): der behaltene Eintrag übernimmt
 fehlende Felder, Verknüpfungen, Dokumente, Anhänge, Tags und einen RMM-Agenten der anderen. Die
 anderen Einträge liegen danach im Papierkorb. Alte Links auf ihre Geräteakte (etwa aus einem
 Ticket) führen automatisch zum behaltenen Gerät. Haben zwei Geräte je einen eigenen Agenten, lässt
@@ -83,14 +83,16 @@ unter **Mehr** druckst du ein Etikett, lässt das Gerät überwachen oder zeigst
 
 Die Geräte eines Kunden stehen beim Kunden im Reiter **Geräte**: eine Liste, in der jede Maschine
 genau einmal steht — dokumentierte Geräte, Agenten ohne Gerät („nur Agent“) und Schrankgeräte ohne
-eigenen Eintrag („nur Schrank“). Filter Alle, Mit Agent, Ohne Agent, Probleme und Typ; je Zeile
+eigenen Eintrag („nur Schrank“). Filter Alle, Mit Agent, Ohne Agent, Probleme, Typ und Tag; Suche
+(auch über die Adresse, `?q=`); je Zeile
 Überwachung und offene Tickets. Darüber stehen Hinweise: Schrankgeräte, die zu einem Gerät passen
 könnten, Agenten, die auf **Freigabe** warten, Neuanmeldungen und eingegangenes Inventar zum Prüfen.
 Die Aktionen eines Agenten (Inventar/Messwerte jetzt, Dienst neu starten, Neustart, Quarantäne,
-Sperren, Deinstallieren, Befehle) stehen am Gerät im Block **Agent**. **Gerät erfassen** und die
-Umschaltung **Pflege** führen zur Tabelle mit Anlegen, Bearbeiten, Import (Netzwerk-Scan, Excel),
-Doppel-Einträgen, Typen aus MAC und Sammelaktionen (Standort, Tags, Papierkorb); „Bearbeiten“ am Gerät
-öffnet dort den Dialog. Den kombinierten Geräte-Import (Windows/Scan/RMM) startest du im Kundenkopf
+Sperren, Deinstallieren, Befehle) stehen am Gerät im Block **Agent**. Oben über der Liste: **Gerät
+erfassen** und **Importieren** (Netzwerk-Scan, Excel-Import; Werkzeuge Doppel-Einträge finden,
+Gerätetypen aus MAC nachtragen). Geräte ankreuzen öffnet die Sammelaktionen: Etiketten drucken,
+Standort zuweisen, Tags vergeben, in den Papierkorb. Am Gerät selbst: **Bearbeiten** und **Standort
+zuweisen**. Den kombinierten Geräte-Import (Windows/Scan/RMM) startest du im Kundenkopf
 unter **Mehr → Daten importieren**.
 
 Über alle Kunden zeigt **RMM → Lagebild → Alle Geräte** jedes Gerät mit Zustand (Offline, Kritisch,
