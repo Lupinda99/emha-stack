@@ -315,5 +315,9 @@ function activateProfileTab(id, { updateHash = false, focus = false } = {}) {
   if (focus) $("tab-" + id).focus();
 }
 wireTablist($("profile-tabs"), (tab) => activateProfileTab(tab.dataset.tab, { updateHash: true, focus: true }));
-window.addEventListener("hashchange", () => activateProfileTab(location.hash.slice(1)));
+// Nur bekannte Reiter: der Skip-Link springt nach #main — das darf nicht auf „Kontakt" zurückschalten.
+window.addEventListener("hashchange", () => {
+  const id = location.hash.slice(1);
+  if (PROFILE_TABS.includes(id)) activateProfileTab(id);
+});
 activateProfileTab(location.hash.slice(1));
