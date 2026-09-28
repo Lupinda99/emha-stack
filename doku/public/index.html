@@ -93,6 +93,10 @@
   <!-- Auswertung von ?customer=<zentrale uuid> (Ops-Console). Muss vor app.js stehen: route()
        greift beim ersten Lauf darauf zu. Eigene Datei, weil sie ohne DOM prüfbar sein soll. -->
   <script src="/deep-link.js"></script>
+  <!-- Routentabelle der Navigation (2026-09-28): Kundenreiter + Umleitung alter Adressen
+       (window.dokuNav). Reine Logik, geprüft in nav-map.test.js. Vor app.js: route() greift beim
+       ersten Lauf darauf zu. -->
+  <script src="/nav-map.js"></script>
   <!-- Sortierung/Filter der Kundenliste (reine Logik, customer-list.test.js). Vor app.js. -->
   <script src="/customer-list.js?v=20260928-d2"></script>
   <script src="/app.js?v=20260928-p1"></script>

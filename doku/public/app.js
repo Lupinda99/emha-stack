@@ -834,6 +834,14 @@ function route() {
 }
 
 function routeAfterCustomer(hash, parts, query, queryString) {
+  // Alte Adressen (Task 1, Navigations-Umbau 2026-09-28): nav-map.js kennt jede verschobene
+  // Route rein (ohne DOM, getestet in nav-map.test.js). Ein Treffer schreibt den neuen Hash und
+  // routet neu; kein Treffer läuft unverändert weiter (auch Adressen, die schon neu sind).
+  const legacyTo = window.dokuNav && window.dokuNav.legacyRedirect(hash + (queryString ? `?${queryString}` : ""));
+  if (legacyTo) {
+    history.replaceState(null, "", "#" + legacyTo);
+    return route();
+  }
   if (parts[0] === "kunden" && parts.length >= 2 && /^\d+$/.test(parts[1])) {
     window.opsAssistantContext = { customerId: Number(parts[1]), customer: activeCentralCustomerId || undefined };
   }
