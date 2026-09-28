@@ -18,3 +18,42 @@ test("Filter", () => {
   assert.equal(filterRows(rows, "probleme").map((r) => r.name).join(), "PC-LAGER");
   assert.equal(filterRows(rows, "quatsch").length, 3);
 });
+
+// Fix-Runde 1 (I4): gesperrte/deinstallierte Agenten OHNE Gerät bleiben sonst für immer als tote
+// "Probleme"-Zeile stehen.
+test("gesperrter/deinstallierter Agent ohne Gerät erscheint nicht als Zeile", () => {
+  const rows = mergeDeviceRows(devices, [
+    { id: 20, general_device_id: null, hostname: "ALT-PC", state: "offline", retired: true },
+    { id: 21, general_device_id: null, hostname: "NEU-PC", state: "offline", retired: false },
+  ]);
+  assert.deepEqual(rows.map((r) => r.name), ["NAS", "NEU-PC", "SRV01"]);
+});
+
+// Fix-Runde 1 (I4): mehrere Agenten an einem Gerät ergeben deterministisch den besten Zustand
+// (online > warn > pending > offline > none), unabhängig von der Reihenfolge im Array — nicht den
+// zuletzt gesehenen.
+test("mehrere Agenten je Gerät: bester Zustand gewinnt, unabhängig von der Reihenfolge", () => {
+  const rowsOldFirst = mergeDeviceRows(devices, [
+    { id: 30, general_device_id: 1, state: "offline" },
+    { id: 31, general_device_id: 1, state: "online" },
+  ]);
+  const srvOldFirst = rowsOldFirst.find((r) => r.name === "SRV01");
+  assert.equal(srvOldFirst.agentState, "online");
+  assert.equal(srvOldFirst.agentId, 31);
+
+  const rowsNewFirst = mergeDeviceRows(devices, [
+    { id: 31, general_device_id: 1, state: "online" },
+    { id: 30, general_device_id: 1, state: "offline" },
+  ]);
+  const srvNewFirst = rowsNewFirst.find((r) => r.name === "SRV01");
+  assert.equal(srvNewFirst.agentState, "online");
+  assert.equal(srvNewFirst.agentId, 31);
+
+  // Drei Stufen zur Sicherheit: warn schlägt pending, pending schlägt offline.
+  const rowsThree = mergeDeviceRows(devices, [
+    { id: 40, general_device_id: 2, state: "offline" },
+    { id: 41, general_device_id: 2, state: "pending" },
+    { id: 42, general_device_id: 2, state: "warn" },
+  ]);
+  assert.equal(rowsThree.find((r) => r.name === "NAS").agentState, "warn");
+});

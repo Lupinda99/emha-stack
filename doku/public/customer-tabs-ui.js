@@ -15,6 +15,29 @@ let customerTabsId = null;
 let customerTabsCustomer = null;
 let customerTabsCounts = null;
 let customerTabsObserver = null;
+// Fix-Runde 1 (C1): jeder Routenwechsel (routeAfterCustomer) zählt hoch und ruft resetCustomerTabs
+// — withCustomerTabs merkt sich den Stand VOR seinem Ladevorgang und setzt den Rahmen nach dem
+// Laden nur noch ein, wenn währenddessen kein neuerer Routenwechsel dazwischenkam. Ohne das würde
+// eine spät ankommende Antwort (Kunde 7 lädt langsam, man ist längst auf der Kundenliste) den Kopf
+// von Kunde 7 dort einsetzen.
+let customerTabsGeneration = 0;
+
+// Von jedem routeAfterCustomer-Aufruf gerufen (app.js), auch für Routen, die gar keine Kundenseite
+// sind: räumt den Rahmen ab, BEVOR die eigentliche Route etwas ins DOM schreibt. Trennt außerdem
+// den Beobachter — eine Route, die keine Kundenseite ist, braucht ihn nicht, und withCustomerTabs
+// baut ihn bei Bedarf neu auf.
+function resetCustomerTabs() {
+  customerTabsGeneration += 1;
+  customerTabsActive = null;
+  customerTabsId = null;
+  customerTabsCustomer = null;
+  customerTabsCounts = null;
+  if (customerTabsObserver) {
+    customerTabsObserver.disconnect();
+    customerTabsObserver = null;
+  }
+}
+window.resetCustomerTabs = resetCustomerTabs;
 
 function customerTabsNavHtml() {
   const tabs = window.dokuNav.CUSTOMER_TABS.filter((t) => !t.perm || can(t.perm));
@@ -82,6 +105,14 @@ function wireCustomerHeader(customer) {
   });
 }
 
+// Aktionsplätze der eingebetteten Seite, die beim Ersetzen ihres `.view-header` GERETTET
+// (verschoben, nicht neu gebaut) werden, damit ihre Listener erhalten bleiben (Fix-Runde 1, C2):
+// `#itdoku-primary` (Hauptaktion des jeweiligen IT-Doku-Reiters, setItDokuTabActions), `.more-menu`
+// (das Werkzeuge-Menü von IT-Doku samt `#itdoku-tab-menu`-Einschub — more-menu.js selbst arbeitet
+// über Ereignisdelegation am document und ist deshalb unabhängig davon, wohin sein Wurzelknoten
+// wandert) und `[data-edit-customer]` ("Richtlinie bearbeiten …" der RMM-Einstellungen).
+const RESCUE_HEADER_SELECTORS = ["#itdoku-primary", ".more-menu", "[data-edit-customer]"];
+
 // Setzt Kopf+Reiter ein: ersetzt ein evtl. vorhandenes .view-header (das die eingebettete Ansicht
 // noch selbst baut) oder stellt sie an den Anfang. Einzige Stelle, die das DOM dafür anfasst —
 // sowohl withCustomerTabs (frischer Aufruf) als auch ensureCustomerTabs (Beobachter) rufen sie.
@@ -89,17 +120,38 @@ function renderCustomerHeaderAndTabs() {
   if (!customerTabsCustomer) return;
   setShellCustomer(customerTabsCustomer);
   const existing = view.querySelector(":scope > .view-header");
+  const rescued = [];
+  if (existing) {
+    for (const sel of RESCUE_HEADER_SELECTORS) {
+      const node = existing.querySelector(sel);
+      if (node) {
+        node.remove();
+        rescued.push(node);
+      }
+    }
+  }
   const html = customerHeaderHtml(customerTabsCustomer) + customerTabsNavHtml();
   if (existing) existing.outerHTML = html;
   else view.insertAdjacentHTML("afterbegin", html);
-  view.querySelector(":scope > .view-header").classList.add("customer-view-header");
+  const head = view.querySelector(":scope > .view-header");
+  head.classList.add("customer-view-header");
+  if (rescued.length) {
+    const cluster = head.querySelector(".cluster");
+    // Vor den Rahmen-eigenen Aktionen (Bearbeiten/⋯ Mehr): die Hauptaktion des Reiters
+    // (Schrank/Datensatz anlegen, Richtlinie bearbeiten …) bleibt die auffälligste.
+    for (let i = rescued.length - 1; i >= 0; i--) cluster.prepend(rescued[i]);
+  }
   wireCustomerHeader(customerTabsCustomer);
 }
 
 // Fügt Kopf+Reiter ein, falls sie (noch) fehlen — z. B. nach einem Neuzeichnen der eingebetteten
-// Seite, das nicht über withCustomerTabs lief. Kein Aufwand, wenn schon alles da ist.
+// Seite, das nicht über withCustomerTabs lief. Kein Aufwand, wenn schon alles da ist. Zusätzliche
+// Absicherung gegen C1 (der Beobachter selbst wird bei jedem Routenwechsel schon getrennt,
+// s. resetCustomerTabs): ein Beobachter-Aufruf, der noch aus einer alten Kundenseite nachhängt,
+// setzt nichts mehr ein, sobald der Hash nicht mehr zu diesem Kunden passt.
 function ensureCustomerTabs() {
   if (customerTabsActive === null || !customerTabsCustomer) return;
+  if (window.dokuNav && window.dokuNav.customerIdFromHash(window.location.hash) !== String(customerTabsId)) return;
   if (view.querySelector(":scope > .view-header.customer-view-header")) return;
   renderCustomerHeaderAndTabs();
 }
@@ -108,6 +160,10 @@ function ensureCustomerTabs() {
 // bereits laufende Promise der eingebetteten Ansicht (sie setzt view.innerHTML selbst, OHNE
 // eigenen Kopf/Reiter — die liefert dieser Rahmen).
 async function withCustomerTabs(customerId, tabKey, rendering) {
+  // Fix-Runde 1 (C1): Stand VOR dem Laden merken. resetCustomerTabs (routeAfterCustomer, vor jeder
+  // Route) hat die Generation für DIESEN Aufruf schon hochgezählt — eine spätere Route bumpt sie
+  // erneut, und der Vergleich unten erkennt das zuverlässig, unabhängig vom Reiter/Kunden selbst.
+  const myGeneration = customerTabsGeneration;
   customerTabsActive = tabKey;
   customerTabsId = customerId;
   customerTabsCustomer = null;
@@ -124,9 +180,10 @@ async function withCustomerTabs(customerId, tabKey, rendering) {
     api(`/api/customers/${customerId}/tab-counts`).catch(() => null),
     rendering,
   ]);
-  // Ein Reiterwechsel während des Ladens (schneller zweiter Klick) darf den älteren Aufruf nicht
-  // mehr zeigen lassen, was der neuere schon überschrieben hat.
-  if (customerTabsId !== customerId || customerTabsActive !== tabKey) return result;
+  // Während des Ladens ist mindestens ein weiterer Routenwechsel passiert (schneller zweiter
+  // Klick, Navigation weg von der Kundenseite) — dessen Ergebnis darf diese späte Antwort nicht
+  // mehr überschreiben (C1).
+  if (customerTabsGeneration !== myGeneration) return result;
   customerTabsCustomer = customer;
   customerTabsCounts = counts;
   renderCustomerHeaderAndTabs();
@@ -172,13 +229,17 @@ async function renderCustomerAlertsTab(customerId, query) {
   if (mode === "vorfaelle") {
     const q = new URLSearchParams(query || "");
     q.set("kunde", String(customerId));
-    await renderRmmIncidents(q);
+    // Fix-Runde 1 (I3): eingebettet, mit festem Kunden und eigenem Ziel-Hash — der Statusfilter
+    // bleibt damit im Kundenkontext statt auf der globalen RMM-Vorfälle-Seite zu landen.
+    await renderRmmIncidents(q, { embedded: true, fixedCustomer: String(customerId), baseHash: `#/kunden/${customerId}/alarme` });
   } else {
     await renderCustomerAlerts(customerId);
   }
-  // Umschalter über den Inhalt setzen (nicht in eine .card — Playbook 7d); beide Ansichten oben
-  // haben ihr eigenes .view-header wieder verloren (withCustomerTabs ersetzt es), der Umschalter
-  // kommt direkt danach.
+  // Umschalter über den Inhalt setzen (nicht in eine .card — Playbook 7d): nach einem evtl.
+  // vorhandenen .view-header (Offen-Ansicht, renderCustomerAlerts baut noch einen — withCustomerTabs
+  // ersetzt ihn gleich wieder), sonst an den Anfang (Vorfälle, eingebettet ohne eigenen Kopf,
+  // Fix-Runde 1 I3).
   const head = view.querySelector(":scope > .view-header");
   if (head) head.insertAdjacentHTML("afterend", alarmModeToggleHtml(customerId, mode));
+  else view.insertAdjacentHTML("afterbegin", alarmModeToggleHtml(customerId, mode));
 }

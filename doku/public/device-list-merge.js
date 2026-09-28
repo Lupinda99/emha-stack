@@ -6,6 +6,11 @@
 // Rein, ohne DOM — getestet in doku/device-list-merge.test.js.
 (function (root) {
   const PROBLEM_STATES = new Set(["offline", "warn", "pending"]);
+  // Fix-Runde 1 (I4): mehrere Agenten an einem Gerät (z. B. ein gesperrter alter, ein aktiver
+  // neuer) ergeben deterministisch den BESTEN Zustand, unabhängig von der Reihenfolge im
+  // übergebenen Array — nicht mehr "wer zuletzt kommt gewinnt".
+  const STATE_PRIORITY = { online: 4, warn: 3, pending: 2, offline: 1, none: 0 };
+  const statePriority = (s) => (Object.prototype.hasOwnProperty.call(STATE_PRIORITY, s) ? STATE_PRIORITY[s] : 0);
 
   function mergeDeviceRows(devices, agents) {
     const byDeviceId = new Map();
@@ -25,18 +30,24 @@
     }
     for (const a of agents || []) {
       const linked = a.general_device_id != null ? byDeviceId.get(a.general_device_id) : null;
+      const state = a.state || "none";
       if (linked) {
-        linked.agentState = a.state || "none";
-        linked.agentId = a.id;
-      } else {
+        // Erster Agent gewinnt automatisch (kein bisheriger), sonst nur bei einem ECHT besseren
+        // Zustand — ein gesperrter/deinstallierter Zweitagent darf einen aktiven nicht verdrängen.
+        if (linked.agentId == null || statePriority(state) > statePriority(linked.agentState)) {
+          linked.agentState = state;
+          linked.agentId = a.id;
+        }
+      } else if (!a.retired) {
         // Agent ohne (mehr) verknüpftes Doku-Gerät: eigene Zeile, "nur Agent" — nicht gar nicht
-        // anzeigen (Review Focus 3).
+        // anzeigen (Review Focus 3). Gesperrte/deinstallierte Agenten OHNE Gerät bleiben aber
+        // draußen (I4): sie würden sonst für immer als tote "Probleme"-Zeile stehen bleiben.
         rows.push({
           key: `a${a.id}`,
           name: a.hostname || a.name || `Agent ${a.id}`,
           type: a.type || "",
           location: a.location || "",
-          agentState: a.state || "none",
+          agentState: state,
           agentId: a.id,
           deviceId: null,
         });

@@ -60,3 +60,26 @@ test("register(): DB-Fehler → 500 statt eines Absturzes", async () => {
   await app.routes.get["/api/customers/:id/tab-counts"]({ params: { id: "3" } }, res);
   assert.equal(res.statusCode, 500);
 });
+
+// Fix-Runde 1 (I2): alarme bleibt null ohne rmm.view — die Alarme-Route selbst verlangt das Recht
+// (rmm-routes.js), der Zähler darf die Zahl nicht ohne Prüfung verraten (AP-9).
+test("computeTabCounts: ohne canSeeAlarme bleibt alarme null, geraete unverändert", async () => {
+  const pool = fakePool([[/FROM general_devices/, [{ geraete: 2, alarme: 1 }]]]);
+  const counts = await computeTabCounts(pool, 7, { canSeeAlarme: false });
+  assert.deepEqual(counts, { geraete: 2, tickets: null, alarme: null });
+});
+
+test("register(): hasPermission(req, 'rmm.view') entscheidet, ob alarme geliefert wird", async () => {
+  const pool = fakePool([[/FROM general_devices/, [{ geraete: 5, alarme: 3 }]]]);
+  const app = fakeApp();
+  const calls = [];
+  const hasPermission = (req, perm) => { calls.push(perm); return req.params.id === "3"; };
+  register(app, { pool, hasPermission });
+  const withRight = mockRes();
+  await app.routes.get["/api/customers/:id/tab-counts"]({ params: { id: "3" } }, withRight);
+  assert.equal(withRight.body.alarme, 3);
+  const withoutRight = mockRes();
+  await app.routes.get["/api/customers/:id/tab-counts"]({ params: { id: "9" } }, withoutRight);
+  assert.equal(withoutRight.body.alarme, null);
+  assert.deepEqual(calls, ["rmm.view", "rmm.view"]);
+});

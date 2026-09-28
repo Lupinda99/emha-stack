@@ -1599,7 +1599,7 @@ require("./device-file-routes").register(app, { pool });
 
 // --- Reiter-Zähler der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28) --------------
 // GET /api/customers/:id/tab-counts → { geraete, tickets, alarme }, s. customer-tab-counts.js.
-require("./customer-tab-counts").register(app, { pool });
+require("./customer-tab-counts").register(app, { pool, hasPermission });
 
 // --- Kunden-IT-Dokumentation (Netzwerk-Übersicht, Geräte, Benutzer, Provider, Zugangsdaten, Lizenzen) ---
 // Ported from the customer's existing "neueVorlage040825.xlsx" spreadsheet template. Every entry

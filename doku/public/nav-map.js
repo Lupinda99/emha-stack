@@ -6,7 +6,9 @@
     { key: "geraete", label: "Geräte" },
     { key: "it-doku", label: "IT-Doku" },
     { key: "tickets", label: "Tickets" },
-    { key: "alarme", label: "Alarme" },
+    // Fix-Runde 1 (I2): die Alarme-API (`GET /api/customers/:id/alerts`, rmm-routes.js) verlangt
+    // rmm.view — ohne das Recht gäbe es sonst 403 statt eines Reiters.
+    { key: "alarme", label: "Alarme", perm: "rmm.view" },
     { key: "rmm", label: "RMM-Einstellungen", perm: "rmm.view" },
   ];
   const IT_DOKU_SECTIONS = ["netzwerk", "standorte", "benutzer", "m365", "zugaenge", "lizenzen", "assets", "dokumente"];
@@ -22,7 +24,15 @@
     [/^kunden\/(\d+)\/agenten$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q, { filter: "agent" })],
     [/^kunden\/(\d+)\/geraete-alle$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete`, q)],
     [/^kunden\/(\d+)\/alerts$/, (m, q) => withQuery(`/kunden/${m[1]}/alarme`, q)],
-    [/^kunden\/(\d+)\/(vlans|verbindungen|netzwerkplan)$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, null, { tab: "netzwerk", ...Object.fromEntries(new URLSearchParams(q || "")) })],
+    // I6 (Fix-Runde 1): `open` sagt renderItDoku, welcher Abschnitt im Netzwerk-Reiter aufgeht
+    // (vorher landete jede der drei alten Seiten nur auf dem Reiter, zu — Fold blieb geschlossen).
+    // `geraet` (Hervorhebung aus der Geräteakte, nur bei netzwerkplan) bleibt über den Spread der
+    // ursprünglichen Query erhalten wie zuvor.
+    [/^kunden\/(\d+)\/(vlans|verbindungen|netzwerkplan)$/, (m, q) => withQuery(`/kunden/${m[1]}/it-doku`, null, {
+      tab: "netzwerk",
+      open: { vlans: "vlan", verbindungen: "conn", netzwerkplan: "plan" }[m[2]],
+      ...Object.fromEntries(new URLSearchParams(q || "")),
+    })],
     [/^kunden\/(\d+)\/(assets|dokumente)$/, (m) => `/kunden/${m[1]}/it-doku?tab=${m[2]}`],
     [/^kunden\/(\d+)\/geraet\/g(\d+)$/, (m, q) => withQuery(`/kunden/${m[1]}/geraete/${m[2]}`, q)],
     [/^rmm\/verwaltung\/kunde\/(\d+)\/agenten$/, (m) => `/kunden/${m[1]}/geraete?filter=agent`],
@@ -51,7 +61,15 @@
     }
     return null;
   }
-  const api = { CUSTOMER_TABS, IT_DOKU_SECTIONS, customerTabHref, legacyRedirect };
+  // Fix-Runde 1 (C1): welcher Kunde (falls einer) zu einem Hash gehört — reine Hilfsfunktion für
+  // den MutationObserver von withCustomerTabs (customer-tabs-ui.js), der seinen Kopf/seine Reiter
+  // nur einsetzen darf, solange der aktuelle Hash noch zu genau diesem Kunden gehört.
+  function customerIdFromHash(hash) {
+    const raw = String(hash || "").replace(/^#?\/?/, "");
+    const m = /^kunden\/(\d+)(?:\/|$)/.exec(raw);
+    return m ? m[1] : null;
+  }
+  const api = { CUSTOMER_TABS, IT_DOKU_SECTIONS, customerTabHref, legacyRedirect, customerIdFromHash };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuNav = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -834,6 +834,12 @@ function route() {
 }
 
 function routeAfterCustomer(hash, parts, query, queryString) {
+  // Kundenrahmen (customer-tabs-ui.js) bei JEDER Route zurücksetzen (Fix-Runde 1, C1): sonst
+  // bleibt der MutationObserver von withCustomerTabs aktiv und setzt den Kopf/Reiter eines
+  // Kunden auf fremde Seiten (Kundenliste, RMM, Dokument-/Asset-Einzelseite, Schrank-Editor …).
+  // withCustomerTabs setzt den Rahmen im selben Aufruf gleich wieder, wenn die Route tatsächlich
+  // eine Kundenseite ist — kein Flackern, nur ein sauberer Zustand vor jedem Routenwechsel.
+  if (window.resetCustomerTabs) window.resetCustomerTabs();
   // Alte Adressen (Task 1, Navigations-Umbau 2026-09-28): nav-map.js kennt jede verschobene
   // Route rein (ohne DOM, getestet in nav-map.test.js). Ein Treffer schreibt den neuen Hash und
   // routet neu; kein Treffer läuft unverändert weiter (auch Adressen, die schon neu sind).
@@ -948,6 +954,10 @@ function routeAfterCustomer(hash, parts, query, queryString) {
     return dispatchRoute(renderDecommission(parts[1]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "geraete")
     return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderDevicesView(parts[1], null, query)));
+  // Compliance-Bericht (Fix-Runde 1, I1): eigene Route VOR der allgemeinen /geraete/:gid-Zeile
+  // unten, sonst liest die den Text "bericht" als Geräte-ID und zeigt eine Fehlerkarte.
+  if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete" && parts[3] === "bericht")
+    return dispatchRoute(withCustomerTabs(parts[1], "geraete", renderRmmReport(parts[1])));
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraete") {
     // ?tab=werkzeuge (RMM-Symbol an Geräten): gleich im Reiter Werkzeuge landen.
     if (query.get("tab")) { deviceTab = query.get("tab"); deviceTabFromLink = true; }
@@ -982,7 +992,7 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "assets")
     return dispatchRoute(renderAssetPage(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
-    return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"))));
+    return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"), query.get("geraet"))));
   if (parts[0] === "schrank" && parts.length === 2) {
     pendingPortId = null;
     return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet") }));
@@ -3952,7 +3962,7 @@ function itDokuTabKeys() {
   return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key), "m365", "assets", "documents", "racks"];
 }
 
-async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId) {
+async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId, initialGeraet) {
   view.innerHTML = loadingHtml("Lädt IT-Dokumentation...");
   const { customer, locations } = await api(`/api/customers/${customerId}`);
   // Only overrides the (otherwise sticky-across-visits) active tab when a specific one was asked
@@ -3961,7 +3971,19 @@ async function renderItDoku(customerId, initialTab, initialLocationId, initialOp
   if (wantedTab && itDokuTabKeys().includes(wantedTab)) {
     itDokuActiveTab = wantedTab;
     itDokuScrollToVertraege = initialTab === "assets";
-    itDokuOpenRecordId = initialOpenId || null;
+    // Fix-Runde 1 (I6): `open=plan|conn|vlan` (aus legacyRedirect, altes /netzwerkplan,
+    // /verbindungen, /vlans) meint im Netzwerk-Reiter einen aufzuklappenden Abschnitt, nirgends
+    // sonst einen Datensatz — die beiden Bedeutungen von `open` überschneiden sich nie: der
+    // Netzwerk-Reiter kennt keine RECORD_TYPES-Liste, die itDokuOpenRecordId läse.
+    if (wantedTab === "network-overview" && ["plan", "conn", "vlan"].includes(initialOpenId)) {
+      itDokuFocusNetzFold = initialOpenId;
+      itDokuFocusGeraet = initialGeraet || null;
+      itDokuOpenRecordId = null;
+    } else {
+      itDokuOpenRecordId = initialOpenId || null;
+      itDokuFocusNetzFold = null;
+      itDokuFocusGeraet = null;
+    }
   }
   const wantedLocationId = initialLocationId ? Number(initialLocationId) : null;
   if (wantedLocationId && locations.some((l) => l.id === wantedLocationId)) {
@@ -4160,6 +4182,11 @@ function setShellCustomer(customer) {
 
 // Einmaliger Merker: „IP-Plan" im Mehr-Menü öffnet den Netzwerk-Reiter mit aufgeklapptem IP-Plan.
 let itDokuFocusIpPlan = false;
+// Fix-Runde 1 (I6): welcher Abschnitt im Netzwerk-Reiter aufgehen soll ("plan"/"conn"/"vlan", aus
+// einer alten Adresse über legacyRedirect) und die Gerät-Hervorhebung für den Netzwerkplan
+// ("Im Netzwerkplan zeigen" aus der Geräteakte). Beide einmalig, wie itDokuFocusIpPlan oben.
+let itDokuFocusNetzFold = null;
+let itDokuFocusGeraet = null;
 // Ordner der Off-/Onboarding-Checklisten (tools-routes.js, CHECKLIST_FOLDER).
 const CHECKLIST_FOLDER = "Onboarding und Offboarding";
 
@@ -4411,15 +4438,24 @@ function drawItDoku(customerId, locations) {
     // trotzdem auf. Zustand je Abschnitt landet in localStorage (window.stackFold, shared/fold.js)
     // und bleibt so je Browser erhalten — jeweils mit Anzahl im Titel, damit man ohne Aufklappen
     // sieht, ob etwas drinsteht.
+    // Fix-Runde 1 (I6): `open=plan|conn|vlan` aus einer alten Adresse (legacyRedirect) öffnet den
+    // passenden Abschnitt zusätzlich zum gespeicherten Auf/Zu-Zustand — einmalig wie focusIpPlan.
+    const focusNetzFold = itDokuFocusNetzFold;
+    const focusGeraet = itDokuFocusGeraet;
+    itDokuFocusNetzFold = null;
+    itDokuFocusGeraet = null;
     const wlanOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-wlan", false) : false;
     const ipplanOpen =
       focusIpPlan || (window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-ipplan", false) : false);
-    const vlanOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-vlan", false) : false;
+    const vlanOpen =
+      focusNetzFold === "vlan" || (window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-vlan", false) : false);
     // Netzwerkplan und Verbindungen (Task 4, Schritt 2): standardmäßig zu, wie WLAN/IP-Plan/VLANs
     // — beide waren eigene Seiten (#/netzwerkplan, #/verbindungen), die legacyRedirect (Task 1)
     // jetzt hierher umleitet; ohne diese beiden Abschnitte liefe ein altes Lesezeichen ins Leere.
-    const planOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-plan", false) : false;
-    const connOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-conn", false) : false;
+    const planOpen =
+      focusNetzFold === "plan" || (window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-plan", false) : false);
+    const connOpen =
+      focusNetzFold === "conn" || (window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-conn", false) : false);
     contentEl.innerHTML = `
       <div id="netz-overview-mount"></div>
       <div class="netz-folds">
@@ -4446,7 +4482,11 @@ function drawItDoku(customerId, locations) {
     const loadPlanIfOpen = () => {
       if (planLoaded || !document.getElementById("netz-fold-plan")?.open) return;
       planLoaded = true;
-      renderNetworkPlan(customerId, new URLSearchParams({ location: String(itDokuActiveLocationId || "") }), { embedded: true, container: document.getElementById("netz-fold-plan-body") });
+      // I6: `geraet` (Hervorhebung aus der Geräteakte, "Im Netzwerkplan zeigen") geht an
+      // renderNetworkPlan durch, statt beim Umbetten in den eingebetteten Abschnitt zu verschwinden.
+      const params = { location: String(itDokuActiveLocationId || "") };
+      if (focusGeraet) params.geraet = focusGeraet;
+      renderNetworkPlan(customerId, new URLSearchParams(params), { embedded: true, container: document.getElementById("netz-fold-plan-body") });
     };
     const loadConnIfOpen = () => {
       if (connLoaded || !document.getElementById("netz-fold-conn")?.open) return;
@@ -4458,6 +4498,7 @@ function drawItDoku(customerId, locations) {
     loadPlanIfOpen();
     loadConnIfOpen();
     if (focusIpPlan) document.getElementById("netz-fold-ipplan")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (focusNetzFold) document.getElementById(`netz-fold-${focusNetzFold}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   } else if (itDokuActiveTab === "racks") {
     renderRacksSection(contentEl, customerId).catch((err) => {
       contentEl.innerHTML = `<div class="empty-state"><h2>Schränke konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
@@ -7604,7 +7645,19 @@ function agentMergeState(a) {
   return "offline";
 }
 function toMergeAgent(a) {
-  return { id: a.id, general_device_id: a.general_device_id, hostname: a.hostname, state: agentMergeState(a), type: a.device_type || "", location: a.location_name || "" };
+  return {
+    id: a.id,
+    general_device_id: a.general_device_id,
+    hostname: a.hostname,
+    state: agentMergeState(a),
+    type: a.device_type || "",
+    location: a.location_name || "",
+    // Fix-Runde 1 (I4): gesperrt/deinstalliert OHNE Gerät bekommt keine eigene "nur Agent"-Zeile
+    // mehr (device-list-merge.js filtert das). Mit Gerät zählt der Zustand trotzdem mit — ein
+    // gesperrter Zweitagent an einem sonst aktiven Gerät darf dessen Zeile nur dann verschlechtern,
+    // wenn er wirklich der bessere (oder einzige) Zustand ist (dieselbe Datei, statePriority).
+    retired: a.status === "revoked" || a.status === "disabled",
+  };
 }
 const DEVICE_ROW_AGENT_STATE = {
   online: { dot: "is-ok", word: "Online" },
@@ -7631,11 +7684,24 @@ function deviceSegmentedHtml(customerId, selection, segment, rows) {
     const s = p.toString();
     return s ? `${base}?${s}` : base;
   };
-  return `<div class="segmented" role="group" aria-label="Geräte filtern">${DEVICE_SEGMENTS.map(([key, label]) => {
+  return `<div class="segmented" id="dev-segmented" role="group" aria-label="Geräte filtern">${DEVICE_SEGMENTS.map(([key, label]) => {
     const n = M.filterRows(rows, key).length;
     const on = segment === key;
     return `<a class="seg-btn${on ? " is-active" : ""}" href="${hrefFor(key)}"${on ? ' aria-current="page"' : ""}>${escapeHtml(label)} <span class="chip-count">${n}</span></a>`;
   }).join("")}</div>`;
+}
+// Fix-Runde 1 (I5): die Segmentzahlen aus DENSELBEN Zeilen wie renderDeviceRail neu setzen, statt
+// sie nur einmal beim ersten Zeichnen zu berechnen — sonst weichen sie ab, sobald "Weitere laden"
+// oder die Suche greift (die Rail zeigt dann etwas anderes als die Zahlen daneben behaupten).
+function updateDeviceSegmentedCounts(rows) {
+  const el = document.getElementById("dev-segmented");
+  if (!el) return;
+  const M = window.dokuDeviceListMerge;
+  el.querySelectorAll(".seg-btn").forEach((a, i) => {
+    const key = DEVICE_SEGMENTS[i] ? DEVICE_SEGMENTS[i][0] : "";
+    const countEl = a.querySelector(".chip-count");
+    if (countEl) countEl.textContent = String(M.filterRows(rows, key).length);
+  });
 }
 
 async function renderDevicesView(customerId, deviceId, query) {
@@ -7761,8 +7827,10 @@ function renderDeviceRail(selectedId) {
   const agents = (deviceViewState.agents || []).filter((a) =>
     a.general_device_id ? deviceIds.has(a.general_device_id) : !q || (a.hostname || "").toLowerCase().includes(q)
   );
-  let rows = window.dokuDeviceListMerge.mergeDeviceRows(devices.map(toMergeDevice), agents.map(toMergeAgent));
-  rows = window.dokuDeviceListMerge.filterRows(rows, deviceViewState.segment);
+  const allRows = window.dokuDeviceListMerge.mergeDeviceRows(devices.map(toMergeDevice), agents.map(toMergeAgent));
+  // I5: aus denselben (such-gefilterten) Zeilen wie die Liste selbst, bei jedem Neuzeichnen.
+  updateDeviceSegmentedCounts(allRows);
+  const rows = window.dokuDeviceListMerge.filterRows(allRows, deviceViewState.segment);
 
   document.getElementById("dev-count").textContent = `${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"}`;
 
@@ -9277,7 +9345,13 @@ async function renderCustomerAlerts(customerId) {
       ${live.items.length ? `<ul class="alert-list">${live.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="m-0 muted">Nichts offen.</p>`}</section>
     <section class="mt-4 dash-card"><header class="dash-card-head"><h2>Zuletzt aufgelöst</h2></header>
       ${done.items.length ? `<ul class="alert-list">${done.items.map((a) => alertRowHtml(a, { showCustomer: false })).join("")}</ul>` : `<p class="m-0 muted">Noch nichts.</p>`}</section>`;
-  wireAlertActions(view, () => renderCustomerAlerts(customerId));
+  // Fix-Runde 1 (I3): über renderCustomerAlertsTab neu zeichnen, nicht direkt — sonst verliert der
+  // Offen/Vorfälle-Umschalter (customer-tabs-ui.js) sich selbst nach jeder Alarmaktion.
+  wireAlertActions(view, () =>
+    window.renderCustomerAlertsTab
+      ? window.renderCustomerAlertsTab(customerId, new URLSearchParams())
+      : renderCustomerAlerts(customerId)
+  );
 }
 
 // Befund 4: eine Wiederanmeldung auf eine Identität, die gerade noch produktiv ist, tauscht das

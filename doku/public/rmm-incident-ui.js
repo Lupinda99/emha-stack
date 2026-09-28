@@ -115,25 +115,30 @@ async function openIncidentDialog(deviceId, deviceName, p) {
 
 // --- Liste (#/rmm/vorfaelle) -------------------------------------------------------------------
 
-async function renderRmmIncidents(query) {
+// Fix-Runde 1 (I3): eingebettet in Kunde › Alarme (opts.embedded) bleibt der Filter im
+// Kundenkontext — kein eigener .view-header (der Rahmen liefert ihn), keine Kundenauswahl (der
+// Kunde steht schon fest, opts.fixedCustomer), und der Statusfilter navigiert auf opts.baseHash
+// statt auf die globale #/rmm/vorfaelle-Seite (die legacyRedirect ohnehin auf die RMM-Alarme ohne
+// Vorfälle umleiten würde — genau das Herausfallen aus dem Kundenkontext, das dieser Fix behebt).
+async function renderRmmIncidents(query, opts = {}) {
   view.innerHTML = loadingHtml("Lädt Vorfälle …");
-  setHeaderPath(["RMM", "#/rmm"], "Vorfälle");
+  if (!opts.embedded) setHeaderPath(["RMM", "#/rmm"], "Vorfälle");
   const status = query && ["open", "closed"].includes(query.get("status")) ? query.get("status") : "";
-  const customer = (query && query.get("kunde")) || "";
+  const customer = opts.fixedCustomer || (query && query.get("kunde")) || "";
   const [data, customers] = await Promise.all([
     api(`/api/rmm/incidents?${new URLSearchParams({ ...(status ? { status } : {}), ...(customer ? { customer_id: customer } : {}) })}`),
-    api("/api/customers").then((r) => r.customers).catch(() => []),
+    opts.embedded ? Promise.resolve([]) : api("/api/customers").then((r) => r.customers).catch(() => []),
   ]);
   view.innerHTML = `
-    <div class="view-header">
+    ${opts.embedded ? "" : `<div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Vorfälle</h1>
         <p>Sicherheitsvorfälle je Gerät: Isolierung, Beweise, Ticket und Zeitleiste. Einen Vorfall meldet man in der Geräteakte („Vorfall melden …“).</p></div>
       <div class="cluster"><a class="btn btn-secondary" href="#/rmm/alarme">Alarme</a></div>
-    </div>
+    </div>`}
     <div class="toolbar">
       <div class="field"><label for="inc-f-status" class="sr-only">Status</label><select id="inc-f-status">
         <option value=""${!status ? " selected" : ""}>Alle</option><option value="open"${status === "open" ? " selected" : ""}>Offen</option><option value="closed"${status === "closed" ? " selected" : ""}>Abgeschlossen</option></select></div>
-      <div class="field"><label for="inc-f-cust" class="sr-only">Kunde</label><select id="inc-f-cust"><option value="">Alle Kunden</option>${customers.map((c) => `<option value="${c.id}"${String(c.id) === customer ? " selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>
+      ${opts.embedded ? "" : `<div class="field"><label for="inc-f-cust" class="sr-only">Kunde</label><select id="inc-f-cust"><option value="">Alle Kunden</option>${customers.map((c) => `<option value="${c.id}"${String(c.id) === customer ? " selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></div>`}
       <span class="spacer"></span><span class="muted" role="status">${data.items.length} ${data.items.length === 1 ? "Vorfall" : "Vorfälle"}</span>
     </div>
     <section class="card">
@@ -153,13 +158,18 @@ async function renderRmmIncidents(query) {
   const go = () => {
     const p = new URLSearchParams();
     const s = document.getElementById("inc-f-status").value;
-    const c = document.getElementById("inc-f-cust").value;
     if (s) p.set("status", s);
+    if (opts.embedded) {
+      p.set("ansicht", "vorfaelle");
+      location.hash = `${opts.baseHash}${p.toString() ? `?${p}` : ""}`;
+      return;
+    }
+    const c = document.getElementById("inc-f-cust").value;
     if (c) p.set("kunde", c);
     location.hash = `#/rmm/vorfaelle${p.toString() ? `?${p}` : ""}`;
   };
   document.getElementById("inc-f-status").addEventListener("change", go);
-  document.getElementById("inc-f-cust").addEventListener("change", go);
+  document.getElementById("inc-f-cust")?.addEventListener("change", go);
 }
 
 // --- Vorfall (#/rmm/vorfaelle/<id>) ------------------------------------------------------------
