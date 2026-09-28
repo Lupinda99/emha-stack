@@ -3966,7 +3966,7 @@ async function renderKalender(customerParam) {
         ${field(`<label for="cal-assignee">Zuständig</label>`, `<select id="cal-assignee">${userOptionsHtml(kalenderState.assignee, { empty: "Alle" })}</select>`)}
       </div>
       <div class="actions" style="justify-content:space-between; flex-wrap:wrap; row-gap:var(--space-2);">
-        <div class="tabs is-pills m-0">
+        <div class="tabs is-pills m-0" role="tablist" aria-label="Ansicht">
           <button type="button" role="tab" aria-selected="${!isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? "" : " active"}" id="cal-view-monat">Monat</button>
           <button type="button" role="tab" aria-selected="${isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? " active" : ""}" id="cal-view-woche">Woche</button>
         </div>
@@ -4455,7 +4455,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>
-      <form class="toolbar mt-3">
+      <form class="toolbar mt-3" id="cat-form">
         <label class="sr-only" for="cat-name">Neue Kategorie</label>
         <input id="cat-name" maxlength="60" placeholder="Neue Kategorie" style="flex:1;">
         <label class="sr-only" for="cat-sort">Reihenfolge</label>
@@ -4479,7 +4479,7 @@ async function renderAdmin(sections = ["cat", "tag", "tpl", "rec", "aut", "sla",
           </div></td>
         </tr>`).join("")}</tbody>
       </table></div>`}
-      <form class="toolbar mt-3">
+      <form class="toolbar mt-3" id="tag-form">
         <label class="sr-only" for="tag-name">Neuer Tag</label>
         <input id="tag-name" maxlength="40" placeholder="Neuer Tag" style="flex:1;">
         <label class="sr-only" for="tag-color">Farbe</label>
@@ -4804,7 +4804,7 @@ async function mountTeamsAdmin(afterEl) {
         </div></td>
       </tr>`).join("")}</tbody>
     </table></div>
-    <form class="toolbar mt-3">
+    <form class="toolbar mt-3" id="team-form">
       <label class="sr-only" for="team-name">Neue Gruppe</label>
       <input id="team-name" maxlength="60" placeholder="Neue Gruppe" style="flex:1;">
       <label class="sr-only" for="team-sort">Reihenfolge</label>

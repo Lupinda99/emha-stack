@@ -1640,8 +1640,8 @@ async function renderTemplateEditor(id) {
         <tbody id="steps-body"></tbody>
       </table></div>
       ${readOnly ? "" : `<div class="cluster mt-3"><button type="button" class="btn btn-ghost btn-sm" id="step-add">${ICON_PLUS} Schritt hinzufügen</button><span class="editor-hint">Tastatur in einer Zeile: <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> verschieben, <kbd>Alt</kbd>+<kbd>Entf</kbd> entfernen, <kbd>Alt</kbd>+<kbd>N</kbd> Schritt darunter einfügen.</span></div>`}
-      <p id="tf-error" class="field-error mt-3"></p>
-      ${readOnly ? "" : `<div class="actions mt-4 gap-2 justify-end" style="display:flex">
+      <p id="tf-error" class="field-error mt-3" aria-live="polite"></p>
+      ${readOnly ? "" : `<div class="actions cluster mt-4 gap-2 justify-end">
         <button type="button" class="btn btn-ghost" id="tf-cancel">Abbrechen</button>
         <button type="submit" class="btn btn-primary">${tpl ? "Speichern" : "Vorlage anlegen"}</button>
       </div>`}
