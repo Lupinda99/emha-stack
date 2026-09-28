@@ -62,7 +62,7 @@ function customerHeaderHtml(customer) {
     ...(meState.canWrite ? [{ label: "Standort anlegen", id: "ctabs-new-location-btn" }] : []),
     { label: "Daten importieren", id: "ctabs-import-btn" },
     ...(can("doku.export") ? [{ label: "Alles exportieren", id: "ctabs-export-all-btn" }] : []),
-    { label: "Änderungsverlauf", href: `#/datenpflege/verlauf?kunde=${id}` },
+    { label: "Änderungsverlauf", href: `#/datenpflege/verlauf/${id}` },
     ...notfallblattMenuItems(id),
     ...customerModuleItems(customer.central_id),
     ...(meState.isAdmin ? [{ label: "Kunde abbauen (Kündigung)", href: `#/kunden/${id}/abbau` }] : []),

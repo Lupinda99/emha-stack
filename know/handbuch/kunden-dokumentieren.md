@@ -76,12 +76,14 @@ Tickets, Runbooks, Notfallplan, Überwachung und passendes Wissen (siehe [So hä
 zusammen](kapitel:zusammenhaenge#das-geraet-verbindet-die-technik)). Oben legst du ein Ticket an;
 unter **Mehr** druckst du ein Etikett, lässt das Gerät überwachen oder zeigst es im Netzwerkplan.
 
-**Alle Geräte** zeigt die Geräte eines Kunden oder aller Kunden in einer Liste, mit offenen
-Tickets, offenen Patches, Überwachung und Garantie. Die Liste über alle Kunden kommt seitenweise
+Die Geräte eines Kunden stehen beim Kunden im Reiter **Geräte** (eine Liste, mit und ohne Agent;
+Filter Alle, Mit Agent, Ohne Agent, Probleme). Über alle Kunden zeigt **RMM → Lagebild → Alle Geräte →
+Inventar und Sammelaktionen** jedes Gerät mit offenen Tickets, offenen Patches, Überwachung und
+Garantie. Diese Liste kommt seitenweise
 (100 je Seite); Suche (Name, IP, Seriennummer, Kunde) und Filter (Typ, Standort, Agent online oder
 offline, offener Alarm, Neustart ausstehend, nur mit Problemen) gelten für den ganzen Bestand und
-stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen kannst. Die Kacheln
-der RMM-Übersicht zu Alarmen und Neustart führen direkt dorthin.
+stehen in der Adresse, sodass du eine gefilterte Liste als Lesezeichen ablegen kannst. Die Kachel
+„Neustart ausstehend“ im RMM-Lagebild führt direkt dorthin.
 
 Im RMM zeigt **Geräte** jedes Gerät mit Agent in einer Zeile: Zustand (Offline, Kritisch, Warnung,
 In Ordnung), Kunde und Standort, was gerade nicht stimmt (etwa „Laufwerk C: 94 % voll",
@@ -101,8 +103,9 @@ RMM-Übersicht zeigt die dringendsten davon gleich unter den Kacheln.
 # Fristen im Blick
 
 Lizenzen, Verträge, Garantien und fällige Passwortwechsel haben Ablaufdaten. Die **Fristen-Leiste**
-über den Reitern zeigt, was in den nächsten 90 Tagen fällig ist. Die Ansicht **Abläufe** zeigt es
-über alle Kunden. Erinnerungen kommen gestaffelt vorher als Sammelmail.
+über den Reitern zeigt, was in den nächsten 90 Tagen fällig ist. Über alle Kunden zeigt es
+**Mehr → Datenpflege → Fristen und Abläufe**; darunter stellen Admins die Vorlaufstufen der
+Fristen-Erinnerungen ein. Erinnerungen kommen gestaffelt vorher als Sammelmail.
 
 Ablaufdatum und Garantie nehmen `2026-12-31` oder `31.12.2026` an und speichern immer das erste
 Format. Ein Datum, das es nicht gibt (etwa der 30. Februar), wird beim Speichern abgelehnt.
@@ -139,7 +142,7 @@ Entra ID P1, Microsoft liefert den MFA-Stand dann nicht.
 
 Unter **Lizenzen & Verträge** stehen die gekauften Abonnements mit Menge und Verlängerungsdatum.
 Die Übersicht des Kunden zeigt die Kachel **MFA x/y**, und Verlängerungen erscheinen unter
-**Abläufe** und in den Fristen-Erinnerungen.
+**Datenpflege → Fristen und Abläufe** und in den Fristen-Erinnerungen.
 
 Der Abgleich läuft jede Nacht und auf Knopfdruck (**Jetzt abgleichen**). Er ändert deine
 Dokumentation nie von selbst. Was abweicht, steht als **Vorschlag** da:

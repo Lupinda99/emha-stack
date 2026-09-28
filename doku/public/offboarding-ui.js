@@ -1,5 +1,5 @@
 // Offboarding (Paket rmm-p1-offboarding, Tiefe-Audit A8 Szenarien 7 und 8) — offboarding-routes.js.
-//   #/verwaltung/ausscheiden[?user=<Anmeldename>]  Techniker scheidet aus (nur Admins)
+//   #/datenpflege/ausscheiden[?user=<Anmeldename>]  Techniker scheidet aus (nur Admins)
 //   #/kunden/<id>/abbau                             Kunde kündigt: Checkliste + Massenaktion (nur Admins)
 // Außerdem „Rotieren empfohlen" an Kennwortfeldern (decorateRotationFlags, aus app.js aufgerufen).
 //
@@ -32,7 +32,7 @@ function obPicked(key) {
 // --- Techniker scheidet aus ------------------------------------------------------------------------
 
 async function renderOffboarding(query) {
-  setHeaderPath(["Verwaltung", "#/verwaltung"], "Ausscheiden");
+  setHeaderPath(["Datenpflege", "#/datenpflege"], "Ausscheiden");
   if (!meState.isAdmin) {
     view.innerHTML = `<div class="view-header"><div><h1>Ausscheiden</h1></div></div><div class="empty-state"><h2>Nur für Admins</h2><p>Das Offboarding greift in fremde Zuständigkeiten ein.</p></div>`;
     return;
@@ -60,9 +60,9 @@ async function renderOffboarding(query) {
 
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/verwaltung/ausscheiden">Ausscheiden</a></div><h1>${escapeHtml(who)} scheidet aus</h1>
+      <div><div class="crumb"><a href="#/datenpflege/ausscheiden">Ausscheiden</a></div><h1>${escapeHtml(who)} scheidet aus</h1>
         <p>Alles, was in doku an dieser Person hängt — entziehen, übergeben, Kennwörter wechseln. Jede Aktion steht im Änderungsverlauf.</p></div>
-      <div class="cluster"><a class="btn btn-secondary" href="#/verlauf">Änderungsverlauf</a></div>
+      <div class="cluster"><a class="btn btn-secondary" href="#/datenpflege/verlauf">Änderungsverlauf</a></div>
     </div>
     <section class="card" data-fold="ob-account">
       <h2>1. Anmeldung sperren</h2>
@@ -193,7 +193,7 @@ async function renderOffboardingPick() {
   const d = await api("/api/offboarding/people");
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/verwaltung">Verwaltung</a></div><h1>Ausscheiden</h1>
+      <div><div class="crumb"><a href="#/datenpflege">Datenpflege</a></div><h1>Ausscheiden</h1>
         <p>Scheidet jemand aus, zeigt diese Seite alles, was in doku an ihm hängt: Fernsteuerung, Jobs, Alarmregeln, Zuständigkeiten und Kennwörter, die er gesehen hat.</p></div>
     </div>
     <section class="card">
@@ -201,7 +201,7 @@ async function renderOffboardingPick() {
         <caption class="sr-only">Benutzer</caption>
         <thead><tr><th scope="col">Name</th><th scope="col">Anmeldename</th><th scope="col">Mail</th><th scope="col">Konto</th></tr></thead>
         <tbody>${d.people.map((u) => `<tr>
-          <td data-label="Name"><a class="row-link" href="#/verwaltung/ausscheiden?user=${encodeURIComponent(u.username)}&amp;email=${encodeURIComponent(u.email || "")}">${escapeHtml(u.name || u.username)}</a></td>
+          <td data-label="Name"><a class="row-link" href="#/datenpflege/ausscheiden?user=${encodeURIComponent(u.username)}&amp;email=${encodeURIComponent(u.email || "")}">${escapeHtml(u.name || u.username)}</a></td>
           <td data-label="Anmeldename">${escapeHtml(u.username)}</td><td data-label="Mail">${escapeHtml(u.email || "—")}</td>
           <td data-label="Konto">${u.active ? obBadge("ok", "aktiv") : obBadge("info", "deaktiviert")}</td></tr>`).join("")}</tbody></table></div>`
         : `<div class="empty-state"><h2>Keine Benutzer</h2></div>`)
@@ -213,7 +213,7 @@ async function renderOffboardingPick() {
   document.getElementById("ob-manual")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const v = document.getElementById("ob-user").value.trim();
-    if (v) location.hash = `#/verwaltung/ausscheiden?${v.includes("@") ? "email" : "user"}=${encodeURIComponent(v)}`;
+    if (v) location.hash = `#/datenpflege/ausscheiden?${v.includes("@") ? "email" : "user"}=${encodeURIComponent(v)}`;
   });
 }
 

@@ -2,7 +2,7 @@
 //
 // Eine Zeile, eine Zahl, ein Wort: wie viel bei diesem Kunden in den nächsten 90 Tagen abläuft und
 // wie viel davon schon überfällig ist. Mehr nicht — die Liste dahinter ist die Ablauf-Ansicht
-// (#/ablauf), und genau dorthin führt die Leiste. Sie ist ein Hinweis, keine Arbeitsfläche.
+// (#/datenpflege/fristen), und genau dorthin führt die Leiste. Sie ist ein Hinweis, keine Arbeitsfläche.
 //
 // Eigene Datei statt weiterer Zeilen in app.js (Hausregel aus Spec §7). Geladen NACH app.js;
 // beide sind klassische Skripte ohne Modulgrenze, `escapeHtml`/`api` kommen deshalb direkt aus
@@ -42,7 +42,7 @@ async function mountFristenBar(el, customerId) {
   // Zustand immer als Wort, nie nur über die Farbe (Hausregel).
   const word = overdue > 0 ? "überfällig" : "nichts überfällig";
   const badgeClass = overdue > 0 ? "badge badge-danger" : "badge badge-ok";
-  const href = `#/ablauf?tage=${FRISTEN_DAYS}&kunde=${encodeURIComponent(customerId)}`;
+  const href = `#/datenpflege/fristen?tage=${FRISTEN_DAYS}&kunde=${encodeURIComponent(customerId)}`;
 
   el.innerHTML = `
     <div class="callout ${overdue > 0 ? "callout-danger" : ""} fristen-bar" role="status">

@@ -10,7 +10,7 @@ Weil alle Apps am Kundenstamm hängen, wirkt Löschen **überall**. Deshalb gibt
 
 # Vorher: Kunde kündigt
 
-Kündigt ein Kunde, öffne in der Dokumentation an der Kundenübersicht im Mehr-Menü **„Kunde abbauen
+Kündigt ein Kunde, öffne in der Dokumentation im Kopf der Kundenseite im Mehr-Menü **„Kunde abbauen
 (Kündigung)“**. Die Seite ist eine Checkliste mit Haken und Notiz je Schritt:
 
 1. **Daten-Export** — die IT-Dokumentation als ZIP für den Kunden herunterladen.

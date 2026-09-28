@@ -144,28 +144,6 @@ function sortListItems(items, state, valueOf) {
 // Liste
 // ============================================================================
 
-// Eigenständige Seite (#/kunden/:id/dokumente) — dieselbe Liste steckt auch im Reiter
-// "Dokumente" der IT-Dokumentation, deshalb ist der eigentliche Inhalt eine Section-Funktion.
-async function renderDocumentsView(customerId) {
-  view.innerHTML = loadingHtml("Lädt Dokumente...");
-  const { customer } = await api(`/api/customers/${customerId}`);
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], ["Dokumente", `#/kunden/${customerId}/dokumente`]);
-  setShellCustomer(customer);
-  view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
-        <h1>Dokumente</h1>
-      </div>
-      <div class="cluster">
-        ${rmmButtonHtml(customerId)}
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku">IT-Dokumentation</a>
-      </div>
-    </div>
-    <div id="doc-section"></div>`;
-  await renderDocumentsSection(document.getElementById("doc-section"), customerId);
-}
-
 async function renderDocumentsSection(container, customerId) {
   const state = docListStateFor(customerId);
   // Auf der Kundenseite (Übersicht-Runde 2026-09-22) wandern die Knöpfe in den Seitenkopf.
@@ -544,7 +522,7 @@ async function renderDocumentPage(customerId, documentId, opts) {
 }
 
 function drawDocumentPage(doc, versionCount) {
-  const backHref = `#/kunden/${doc.customer_id}/dokumente`;
+  const backHref = `#/kunden/${doc.customer_id}/it-doku?tab=dokumente`;
   view.innerHTML = `
     <div class="view-header no-print">
       <div>
@@ -619,7 +597,7 @@ function drawDocumentActions(doc, versionCount) {
   document.getElementById("doc-delete-btn")?.addEventListener("click", async () => {
     if (!await stackDialog.confirm(`Dokument „${doc.title}" in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
     await api(`/api/documents/${doc.id}`, { method: "DELETE" });
-    window.location.hash = `/kunden/${doc.customer_id}/dokumente`;
+    window.location.hash = `/kunden/${doc.customer_id}/it-doku?tab=dokumente`;
   });
   document.getElementById("doc-restore-btn")?.addEventListener("click", async () => {
     await api(`/api/documents/${doc.id}/restore`, { method: "POST" });

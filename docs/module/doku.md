@@ -29,20 +29,15 @@ der Wahrheit ist `doku/permissions.js`.
 | Bereich | Pfad in der Oberfläche | Was darin steht |
 |---|---|---|
 | Kundenliste | `#/kunden` | sortierbare Tabelle (Kunde, Kundennr., Doku-Stand, Geräte gesamt/offline, offene Alarme, letzte Änderung; Abläufe/Vorschläge klein unter dem Namen), Standard-Sortierung „Dringlichkeit" (`public/customer-list.js`); `.list-toolbar` mit einem Suchfeld für Kundenfilter **und** Volltextsuche, Sortierauswahl, im Kundenstamm inaktive Kunden ein-/ausblendbar. `GET /api/customer-risks` liefert dafür zusätzlich `agentsTotal` |
-| **Verwaltung** | `#/verwaltung` | Papierkorb, Abgleich mit dem Kundenstamm, Asset-Typen, Änderungsverlauf |
-| **Papierkorb** | `#/verwaltung/papierkorb` | gelöschte Kunden 30 Tage lang zurückholen (nur `admins`) |
-| **Abgleich** | `#/verwaltung/abgleich` | nicht übernommene Kunden, Zusammenführungen des Kundenstamms mit Datenbestand, Übernahme mit Vorschau |
-| Kunden-Dashboard | `#/kunden/:id` | Kennzahlen, offene Alerts, ablaufende Lizenzen, letzte Änderungen |
-| **Dokumente** | `#/kunden/:id/dokumente` | Fließtext-Dokumente mit Ordnern, Schlagworten, Versionshistorie |
-| **Assets** | `#/kunden/:id/assets` | frei definierbare Datensatz-Arten (Drucker, Firewall, Domain, …) |
-| **Abläufe** | `#/ablauf` | alles, was demnächst abläuft — Assets und Lizenzen, über alle Kunden |
-| **Asset-Typen** | `#/verwaltung/asset-typen` | Feld-Editor der Asset-Arten (nur `admins`) |
-| IT-Dokumentation | `#/kunden/:id/it-doku` | sechs Reiter (seit 22.09.2026, siehe unten): Netzwerk (inkl. IP-Plan, VLANs), Geräte, Benutzer, Zugänge, Lizenzen & Verträge, Dokumente |
-| Geräteansicht | `#/kunden/:id/geraete` | Master-Detail je Gerät: Messwerte, Inventar, Beziehungen, Verlauf |
-| Schränke | `#/kunden/:id/schraenke`, `#/schrank/:id` | Höheneinheiten, Ports, Verbindungen, Patchplan, QR-Codes |
-| Agenten | `#/kunden/:id/agenten` | Enrollment-Token, gemeldete Agenten, Eingangskorb, Wiederanmeldungen |
-| RMM | `#/rmm`, `#/rmm/checks`, `#/rmm/gruppen` | Checks, Alerts, dynamische Gruppen, Agent-Versionen, Feature Flags |
-| Änderungsverlauf | `#/verlauf`, `#/verlauf/:kunde` | wer hat was wann geändert, inklusive abgelehnter Anfragen |
+| Kunde (Reiter) | `#/kunden/:id` · `/geraete` · `/it-doku` · `/tickets` · `/alarme` · `/rmm` | Navigations-Umbau 28.09.2026: Überblick, Geräte (eine Liste mit/ohne Agent, Compliance-Bericht unter `/geraete/bericht`), IT-Doku (Netzwerk, Standorte & Schränke, Benutzer, Microsoft 365, Zugänge, Lizenzen & Verträge, Assets, Dokumente), Tickets, Alarme (Offen/Vorfälle), **RMM-Einstellungen** (Richtlinie, Standorte, Geräte mit eigener Richtlinie, Agent installieren, Agenten mit Aktionen und Inventar, Windows Update, Wartungsfenster, Notaus des Kunden, Bedenkzeit, „Nur für diesen Kunden“ → Konfiguration mit `?kunde=`) |
+| Einzelnes Dokument/Asset | `#/kunden/:id/dokumente/:did`, `#/kunden/:id/assets/:aid` | bleiben verlinkbar; Listen liegen in der IT-Doku |
+| Schrank | `#/schrank/:id` | Höheneinheiten, Ports, Verbindungen, Patchplan, QR-Codes |
+| **RMM › Lagebild** | `#/rmm` (`?ansicht=kunden` / `?ansicht=geraete`, `&liste=inventar`) | Kennzahlen; nach Kunden; alle Geräte als Zustand (Flottenliste) oder Inventar mit Sammelaktionen |
+| **RMM › Alarme** | `#/rmm/alarme` (`?ansicht=vorfaelle`, `?status=aufgeloest`), `#/rmm/vorfaelle/:id` | Offen · Vorfälle · Erledigt |
+| **RMM › Konfiguration** | `#/rmm/konfiguration` + `#/rmm/richtlinien`, `/checks`, `/benachrichtigungen`, `/wartung`, `/software`, `/updates`, `/skripte`, `/jobs`, `/agenten`, `/agent-versionen`, `/gruppen`, `/flags`, `/monatsberichte` | Seitenleiste ohne Kundenwähler; `?kunde=<id>` filtert auf kundeneigene Einträge |
+| **Datenpflege** | `#/datenpflege` + `/papierkorb`, `/abgleich`, `/fristen` (`?einstellungen=1`), `/asset-typen`, `/ausscheiden`, `/vorlagen`, `/verlauf(/:kunde)` | vorher `#/verwaltung/*`, `#/ablauf`, `#/vorlagen`, `#/verlauf`; einziger Eintrag im Mehr-Menü der Startseite |
+
+Alte Adressen (`#/verwaltung/*`, `#/ablauf`, `#/geraete-alle`, `#/rmm/geraete`, `#/rmm/verwaltung(/kunde/:id(/agenten))`, `#/kunden/:id/agenten`, `#/kunden/:id?agent=1` …) leitet `public/nav-map.js` (`legacyRedirect`) samt Query um.
 
 ## Zentraler Kundenstamm (seit 21.09.2026)
 

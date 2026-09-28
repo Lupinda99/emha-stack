@@ -121,29 +121,8 @@ function expiryBadgeHtml(entry) {
 }
 
 // ============================================================================
-// Asset-Liste (eigene Seite und Reiter der IT-Dokumentation)
+// Asset-Liste (Reiter „Assets" der IT-Dokumentation)
 // ============================================================================
-
-async function renderAssetsView(customerId) {
-  view.innerHTML = loadingHtml("Lädt Assets...");
-  const { customer } = await api(`/api/customers/${customerId}`);
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], ["Assets", `#/kunden/${customerId}/assets`]);
-  setShellCustomer(customer);
-  view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}/it-doku">${escapeHtml(customer.name)}</a></div>
-        <h1>Assets</h1>
-      </div>
-      <div class="cluster">
-        ${rmmButtonHtml(customerId)}
-        <a class="btn btn-ghost" href="#/ablauf?kunde=${customerId}">Abläufe</a>
-        <a class="btn btn-ghost" href="#/kunden/${customerId}/it-doku">IT-Dokumentation</a>
-      </div>
-    </div>
-    <div id="asset-section"></div>`;
-  await renderAssetsSection(document.getElementById("asset-section"), customerId);
-}
 
 async function renderAssetsSection(container, customerId) {
   const state = assetListStateFor(customerId);
@@ -176,7 +155,7 @@ async function renderAssetsSection(container, customerId) {
                </button>`
             : ""
         }
-        ${meState.isAdmin && !itDokuHost ? `<a class="btn btn-ghost btn-sm" href="#/verwaltung/asset-typen">Asset-Typen verwalten</a>` : ""}
+        ${meState.isAdmin && !itDokuHost ? `<a class="btn btn-ghost btn-sm" href="#/datenpflege/asset-typen">Asset-Typen verwalten</a>` : ""}
       </aside>
       <div class="doc-main">
         <div class="toolbar doc-toolbar">
@@ -248,7 +227,7 @@ async function renderAssetsSection(container, customerId) {
       items: [
         writable && { label: "Asset anlegen", run: () => openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload) },
         activeType && !state.showDeleted && can("doku.export") && { label: `${activeType.name} als CSV`, href: `/api/customers/${customerId}/assets/export.csv?type=${activeType.id}`, download: true },
-        meState.isAdmin && { label: "Asset-Typen verwalten", href: "#/verwaltung/asset-typen" },
+        meState.isAdmin && { label: "Asset-Typen verwalten", href: "#/datenpflege/asset-typen" },
       ],
     });
   }
@@ -444,7 +423,7 @@ function drawAssetPage(data) {
   const asset = data.asset;
   const type = data.type;
   const canEdit = meState.canWrite && !asset.deleted_at;
-  const backHref = `#/kunden/${asset.customer_id}/assets`;
+  const backHref = `#/kunden/${asset.customer_id}/it-doku?tab=assets`;
 
   view.innerHTML = `
     <div class="view-header">
@@ -516,7 +495,7 @@ function drawAssetPage(data) {
   actions.innerHTML = `
     ${toolsMenuHtml([
       ...(can("doku.export") ? [{ label: "Alle Assets dieser Art als CSV", href: `/api/customers/${asset.customer_id}/assets/export.csv?type=${type.id}` }] : []),
-      { label: "Abläufe dieses Kunden", href: `#/ablauf?kunde=${asset.customer_id}` },
+      { label: "Abläufe dieses Kunden", href: `#/datenpflege/fristen?kunde=${asset.customer_id}` },
       ...(canEdit ? [{ label: "Löschen", id: "asset-delete-btn", danger: true }] : []),
       ...(meState.canWrite && asset.deleted_at ? [{ label: "Wiederherstellen", id: "asset-restore-page-btn" }] : []),
     ])}
@@ -532,7 +511,7 @@ function drawAssetPage(data) {
   document.getElementById("asset-delete-btn")?.addEventListener("click", async () => {
     if (!await stackDialog.confirm(`Asset „${asset.name}" in den Papierkorb legen? Es lässt sich dort wiederherstellen.`)) return;
     await api(`/api/assets/${asset.id}`, { method: "DELETE" });
-    window.location.hash = `/kunden/${asset.customer_id}/assets`;
+    window.location.hash = `/kunden/${asset.customer_id}/it-doku?tab=assets`;
   });
   document.getElementById("asset-restore-page-btn")?.addEventListener("click", async () => {
     await api(`/api/assets/${asset.id}/restore`, { method: "POST" });
@@ -865,7 +844,7 @@ function openRelationDialog(anchor, onDone) {
 }
 
 // ============================================================================
-// Ablauf-Dashboard (#/ablauf)
+// Ablauf-Dashboard (#/datenpflege/fristen)
 // ============================================================================
 
 const ABLAUF_RANGES = [30, 60, 90, 180, 365];
@@ -928,18 +907,18 @@ async function renderAblaufView(query) {
     </form>
 
     <div class="kpi-grid">
-      ${kpiTileHtml({ label: "Insgesamt", value: data.items.length, href: "#/ablauf", sub: `in ${days} Tagen` })}
+      ${kpiTileHtml({ label: "Insgesamt", value: data.items.length, href: "#/datenpflege/fristen", sub: `in ${days} Tagen` })}
       ${kpiTileHtml({
         label: "Abgelaufen",
         value: overdue,
-        href: "#/ablauf",
+        href: "#/datenpflege/fristen",
         sub: overdue > 0 ? "sofort ansehen" : "nichts überfällig",
         tone: overdue > 0 ? "danger" : "",
       })}
       ${kpiTileHtml({
         label: "Nächste 30 Tage",
         value: soon,
-        href: "#/ablauf?tage=30",
+        href: "#/datenpflege/fristen?tage=30",
         sub: soon > 0 ? "läuft demnächst ab" : "nichts in Sicht",
         tone: soon > 0 ? "warn" : "",
       })}
@@ -988,7 +967,7 @@ async function renderAblaufView(query) {
     if (k) p.set("kunde", k);
     const a = document.getElementById("ablauf-art").value;
     if (a) p.set("art", a);
-    window.location.hash = `/ablauf?${p.toString()}`;
+    window.location.hash = `/datenpflege/fristen?${p.toString()}`;
   }
   ["ablauf-tage", "ablauf-kunde", "ablauf-art"].forEach((id) =>
     document.getElementById(id).addEventListener("change", applyFilter)
@@ -997,7 +976,7 @@ async function renderAblaufView(query) {
 }
 
 // ============================================================================
-// Asset-Typen verwalten (#/verwaltung/asset-typen) — nur Administratoren
+// Asset-Typen verwalten (#/datenpflege/asset-typen) — nur Administratoren
 // ============================================================================
 
 async function renderAssetTypesView() {
@@ -1016,7 +995,7 @@ async function renderAssetTypesView() {
         </p>
       </div>
       <div class="cluster">
-        <a class="btn btn-ghost" href="#/ablauf">Abläufe</a>
+        <a class="btn btn-ghost" href="#/datenpflege/fristen">Abläufe</a>
         ${data.canEdit ? `<button type="button" class="btn btn-primary" id="asset-type-new">+ Neuer Typ</button>` : ""}
       </div>
     </div>

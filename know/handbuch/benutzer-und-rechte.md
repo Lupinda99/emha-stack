@@ -134,7 +134,7 @@ Selbstbedienung „Passwort vergessen“ gibt es bewusst nicht.
    trotzdem wechseln.
 
 Jeder Schritt steht im Änderungsverlauf der Dokumentation. Die Seite erreichst du auch direkt:
-Dokumentation → Verwaltung → **Ausscheiden (Offboarding)**.
+Dokumentation → Mehr → Datenpflege → **Ausscheiden (Offboarding)**.
 
 Jobs mit Zeitplan, deren Besitzer in Authentik **deaktiviert** ist, schaltet die Dokumentation
 stündlich selbst aus (Protokoll „Offboarding-Abgleich“, Grund in der Jobliste). Übergib sie im

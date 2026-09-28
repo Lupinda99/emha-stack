@@ -72,8 +72,8 @@ was die Kundenakte für einen Kunden ist: eine Seite, auf der alles zusammenläu
 
 Aus der Geräteakte heraus kannst du ein **Ticket anlegen** (Gerät ist schon ausgewählt), ein
 **Etikett drucken**, das Gerät **in der Netzwerkanalyse prüfen** oder **im Monitoring
-überwachen** lassen. Die Liste „Alle Geräte“ zeigt alle Geräte eines Kunden oder aller Kunden mit
-offenen Tickets, Überwachung und Garantie.
+überwachen** lassen. Die Geräte eines Kunden stehen beim Kunden unter „Geräte“; alle Geräte aller Kunden mit
+offenen Tickets, Überwachung und Garantie zeigt RMM → Lagebild → Alle Geräte → Inventar.
 
 Ein Gerät im Serverschrank und derselbe Eintrag in der Geräteliste lassen sich **verknüpfen**.
 Danach gibt es nur noch eine Akte dafür.

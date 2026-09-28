@@ -2,7 +2,7 @@
 //   1. In der Ablauf-Ansicht (assets-ui.js' renderAblaufView) je Frist eine Spalte, welche
 //      Vorlaufstufe als Nächstes kommt bzw. dass die Erinnerung abgeschaltet ist, mit einem
 //      Bearbeiten-Knopf für eine Überschreibung/Abschaltung genau dieser einen Frist.
-//   2. Die Admin-Ansicht der Fristart-Vorgaben (#/verwaltung/fristen-erinnerungen).
+//   2. Die Admin-Ansicht der Fristart-Vorgaben (#/datenpflege/fristen?einstellungen=1).
 //
 // Eigene Datei nach dem Muster von fristen-ui.js/trash-ui.js — geladen nach app.js/assets-ui.js,
 // benutzt deren globale Bausteine (escapeHtml, api, openDialog, closeDialog, dispatchRoute,
@@ -121,57 +121,60 @@ function openFristUeberschreibungDialog(item, onSaved) {
 }
 
 // ============================================================================
-// Fristart-Vorgaben (#/verwaltung/fristen-erinnerungen) — nur Administratoren
+// Fristart-Vorgaben — nur Administratoren. Seit dem Navigations-Umbau (Welle 2) eine Karte unter
+// den Abläufen in Datenpflege › Fristen und Abläufe (#/datenpflege/fristen, ?einstellungen=1
+// springt hierher); vorher eigene Seite #/verwaltung/fristen-erinnerungen.
 // ============================================================================
 
-async function renderFristenEinstellungenView() {
-  setHeaderPath(["Verwaltung", "#/verwaltung"], "Fristen-Erinnerungen");
-  view.innerHTML = loadingHtml("Lädt Fristen-Vorgaben …");
+let fristenCardEl = null;
+
+async function mountFristenEinstellungenCard(el) {
+  if (!el) return;
+  fristenCardEl = el;
+  el.innerHTML = loadingHtml("Lädt Fristen-Vorgaben …");
   let data;
   try {
     data = await api("/api/fristen/einstellungen");
   } catch (err) {
-    view.innerHTML = `<div class="view-header"><h1>Fristen-Erinnerungen</h1></div>
-      <div class="callout callout-warn"><p>${escapeHtml(err.message)}</p></div>`;
+    el.innerHTML = `<section class="card"><h2 class="mt-0">Fristen-Erinnerungen</h2>
+      <div class="callout callout-warn"><p>${escapeHtml(err.message)}</p></div></section>`;
     return;
   }
 
-  view.innerHTML = `
-    <div class="view-header">
-      <div>
-        <div class="crumb"><a href="#/verwaltung">Verwaltung</a></div>
-        <h1>Fristen-Erinnerungen</h1>
-        <p class="mt-1 mb-0 mx-0 muted">
-          Standard-Vorlaufstufen je Fristart (z. B. ${escapeHtml(data.defaultStages.join("/"))} Tage vorher). Der
-          tägliche Takt meldet jede erreichte Stufe einmal per Mail an tool-doku, zusätzlich zum
-          bestehenden Wochen-Digest. Einzelne Fristen lassen sich in der
-          <a href="#/ablauf">Ablauf-Ansicht</a> eigens einstellen oder abschalten.
-        </p>
-      </div>
-    </div>
-    <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Fristart</th><th>Vorlaufstufen</th><th>Zustand</th></tr></thead>
-      <tbody>
-        ${data.items
-          .map(
-            (i) => `
-          <tr>
-            <td>${assetIconHtml(i.icon, 15)} <button type="button" class="row-link frist-edit" data-fristart="${escapeHtml(i.fristart)}">${escapeHtml(i.label)}</button></td>
-            <td class="mono">${i.stages.length ? `${i.stages.join(" / ")} Tage` : "–"}${
-              i.custom ? ` <span class="muted">(eigene Vorgabe)</span>` : ""
-            }</td>
-            <td>${
-              i.enabled
-                ? `<span class="status-ok"><span aria-hidden="true">✓</span> aktiv</span>`
-                : `<span class="status-fail"><span aria-hidden="true">✕</span> abgeschaltet</span>`
-            }</td>
-          </tr>`
-          )
-          .join("")}
-      </tbody>
-    </table></div>`;
+  el.innerHTML = `
+    <section class="card">
+      <h2 class="mt-0">Fristen-Erinnerungen</h2>
+      <p class="mt-1 mb-3 mx-0 muted measure">
+        Standard-Vorlaufstufen je Fristart (z. B. ${escapeHtml(data.defaultStages.join("/"))} Tage vorher). Der
+        tägliche Takt meldet jede erreichte Stufe einmal per Mail an tool-doku, zusätzlich zum
+        bestehenden Wochen-Digest. Einzelne Fristen lassen sich oben in der Liste eigens einstellen
+        oder abschalten.
+      </p>
+      <div class="table-wrap"><table class="data-table">
+        <caption class="sr-only">Fristen-Erinnerungen je Fristart</caption>
+        <thead><tr><th>Fristart</th><th>Vorlaufstufen</th><th>Zustand</th></tr></thead>
+        <tbody>
+          ${data.items
+            .map(
+              (i) => `
+            <tr>
+              <td>${assetIconHtml(i.icon, 15)} <button type="button" class="row-link frist-edit" data-fristart="${escapeHtml(i.fristart)}">${escapeHtml(i.label)}</button></td>
+              <td class="mono">${i.stages.length ? `${i.stages.join(" / ")} Tage` : "–"}${
+                i.custom ? ` <span class="muted">(eigene Vorgabe)</span>` : ""
+              }</td>
+              <td>${
+                i.enabled
+                  ? `<span class="status-ok"><span aria-hidden="true">✓</span> aktiv</span>`
+                  : `<span class="status-fail"><span aria-hidden="true">✕</span> abgeschaltet</span>`
+              }</td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table></div>
+    </section>`;
 
-  view.querySelectorAll(".frist-edit").forEach((btn) => {
+  el.querySelectorAll(".frist-edit").forEach((btn) => {
     btn.addEventListener("click", () => {
       const item = data.items.find((i) => i.fristart === btn.dataset.fristart);
       if (item) openFristartDialog(item);
@@ -203,7 +206,7 @@ function openFristartDialog(item) {
     try {
       await api(`/api/fristen/einstellungen/${encodeURIComponent(item.fristart)}`, { method: "DELETE" });
       closeDialog();
-      dispatchRoute(renderFristenEinstellungenView());
+      mountFristenEinstellungenCard(fristenCardEl);
     } catch (err) {
       document.getElementById("fa-error").textContent = err.message || "Konnte nicht zurückgesetzt werden.";
     }
@@ -221,7 +224,7 @@ function openFristartDialog(item) {
         body: JSON.stringify({ stages, enabled: document.getElementById("fa-enabled").checked }),
       });
       closeDialog();
-      dispatchRoute(renderFristenEinstellungenView());
+      mountFristenEinstellungenCard(fristenCardEl);
     } catch (err) {
       document.getElementById("fa-error").textContent = err.message || "Konnte nicht gespeichert werden.";
     }
