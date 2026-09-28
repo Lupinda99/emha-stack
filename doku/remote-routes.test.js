@@ -89,6 +89,14 @@ test("Server mit der Vorgabe: ohne Rückfrage; ausdrücklich gesetzte Zustimmung
   assert.equal(remote.groupFor("user-consent-if-logged-in", client, true), "consent");
 });
 
+test("wantedGroup: Vorgabe erkennt man an der Herkunft \"default\", nicht am Fehlen der Herkunft", () => {
+  const server = { os: "Microsoft Windows Server 2022 Standard", device_type: "Server" };
+  const eff = require("./policies").effectivePolicy([]);
+  assert.equal(remote.wantedGroup(eff, server), "unattended");
+  const set = require("./policies").effectivePolicy([{ scope: "customer", label: "K", settings: { remoteConsent: "user-consent-if-logged-in" } }]);
+  assert.equal(remote.wantedGroup(set, server), "consent");
+});
+
 test("forwardedPath schneidet die Query (mit dem Token) ab", () => {
   const req = (v) => ({ header: (n) => (n === "X-Forwarded-Uri" ? v : undefined) });
   assert.equal(remote.forwardedPath(req("/?login=abc&gotonode=x")), "/");

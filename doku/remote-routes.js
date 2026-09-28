@@ -123,7 +123,10 @@ function groupFor(consent, agent = null, fromDefault = false) {
 }
 
 function wantedGroup(eff, agent) {
-  return groupFor(eff.values.remoteConsent, agent, !eff.sources.remoteConsent);
+  // sources.remoteConsent ist immer gesetzt ({scope: "default"} ohne Ebene) — der Vergleich mit
+  // !sources traf deshalb nie zu, Server mit Vorgabe landeten doch in der Gruppe mit Rückfrage.
+  const src = eff.sources && eff.sources.remoteConsent;
+  return groupFor(eff.values.remoteConsent, agent, !src || src.scope === "default");
 }
 
 // Die IDs liegen URL-kodiert in .env (remote-setup.sh: $ und @ wären dort sonst Variablen).
@@ -368,4 +371,4 @@ async function ingestResult(pool, agent, command, status, data) {
   }
 }
 
-module.exports = { register, ingestResult, loginToken, groupFor, autoInstall, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, TOKEN_MINUTES, MODES };
+module.exports = { register, ingestResult, loginToken, groupFor, wantedGroup, autoInstall, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, TOKEN_MINUTES, MODES };

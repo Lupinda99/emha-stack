@@ -72,7 +72,7 @@ const COMMAND_TYPES = {
   EVENTLOG_LOGS:   { label: "Protokolle auflisten", expiresMinutes: 5, params: {}, permission: "rmm.eventlog.read", lane: "interactive", capability: "toolsEnabled", audit: "read", result: true },
 
   // Skripte und Befehle (Kap. 20, 86 Job Mode, 87). Führen Code als SYSTEM aus — deshalb eigene
-  // Rechte je Shell und die Richtlinie scriptsEnabled, die standardmäßig AUS ist.
+  // Rechte je Shell und die Richtlinie scriptsEnabled (seit 2026-09-28 in der Vorgabe-Stufe an).
   //
   // RUN_SCRIPT läuft NICHT über die allgemeine Befehlsroute (dedicatedRoute): Version, Hash und
   // geheime Parameter prüft scripts-routes.js; die allgemeine Route würde geheime Werte in params

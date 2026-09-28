@@ -3,14 +3,40 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const p = require("./policies");
 
-test("ohne Ebenen gelten die Standardwerte — Skripte, Terminal, Dateien, Registry sind aus", () => {
+test("ohne Ebenen gilt die Stufe Standard — Terminal aus, Dateien und Registry nur lesen", () => {
   const { values, sources } = p.effectivePolicy([]);
-  assert.equal(values.scriptsEnabled, false);
+  assert.equal(values.remoteLevel, "standard");
+  assert.equal(values.scriptsEnabled, true);
+  assert.equal(values.softwareEnabled, true);
   assert.equal(values.terminalEnabled, false);
-  assert.equal(values.filesAccess, "none");
-  assert.equal(values.registryAccess, "none");
-  assert.equal(values.toolsEnabled, true);
+  assert.equal(values.filesAccess, "read");
+  assert.equal(values.registryAccess, "read");
+  assert.equal(values.remoteConsent, "user-consent-if-logged-in");
   assert.equal(sources.scriptsEnabled.scope, "default");
+  assert.equal(sources.remoteLevel.scope, "default");
+  // Die Vorgabewerte im Katalog SIND die Stufe Standard.
+  for (const k of p.REMOTE_KEYS) assert.equal(p.SETTINGS[k].default, p.REMOTE_LEVELS.standard[k], k);
+});
+
+test("Stufe setzt alle Schalter ihrer Ebene, Einzelwerte derselben und tieferer Ebenen gehen vor", () => {
+  const eff = p.effectivePolicy([
+    { scope: "customer", label: "Kunde A", settings: { remoteLevel: "full" } },
+    { scope: "location", label: "Standort B", settings: { remoteLevel: "restricted", softwareEnabled: true } },
+    { scope: "device", label: "Gerät C", settings: { filesAccess: "read" } },
+  ]);
+  assert.equal(eff.values.remoteConsent, "user-consent");
+  assert.equal(eff.sources.remoteConsent.label, "Standort B");
+  assert.equal(eff.values.softwareEnabled, true);
+  assert.equal(eff.values.filesAccess, "read");
+  assert.equal(eff.values.remoteLevel, "custom");
+  assert.equal(eff.sources.remoteLevel.label, "Gerät C");
+  const full = p.effectivePolicy([{ scope: "customer", label: "Kunde A", settings: { remoteLevel: "full" } }]);
+  assert.equal(full.values.remoteLevel, "full");
+  assert.equal(full.values.terminalEnabled, true);
+  assert.equal(full.values.remoteConsent, "unattended");
+  assert.equal(full.sources.remoteLevel.label, "Kunde A");
+  assert.equal("remoteLevel" in p.agentView(full.values), false);
+  assert.match(p.validateLayer({ remoteLevel: "custom" }).error, /unzulässig/);
 });
 
 test("die spezifischste Ebene gewinnt, unabhängig von der Reihenfolge der Eingabe", () => {
@@ -53,7 +79,7 @@ test("validateLayer lehnt Unbekanntes und Falsches ab", () => {
 test("agentView liefert nur, was der Agent braucht", () => {
   const { values } = p.effectivePolicy([]);
   const v = p.agentView(values);
-  assert.equal(v.scriptsEnabled, false);
+  assert.equal(v.terminalEnabled, false);
   assert.equal("patchAutoApprove" in v, false); // wertet nur der Server aus
 });
 

@@ -535,12 +535,28 @@ async function mountDevicePolicy(el, data) {
     return;
   }
   const mayEdit = can("rmm.policies.edit");
-  const groups = [];
-  for (const [key, def] of Object.entries(eff.settings)) {
-    let g = groups.find((x) => x.name === def.group);
-    if (!g) groups.push((g = { name: def.group, keys: [] }));
-    g.keys.push(key);
-  }
+  // Was gerade nichts bewirkt (LAPS-Konto bei LAPS aus …), bleibt weg; Technisches unter Erweitert.
+  const visible = (k) => policyShown(eff.settings[k], (key) => eff.values[key]);
+  const groupSection = (g) => `
+      <section class="mt-4 card">
+        <h2 class="mt-0">${escapeHtml(g.name)}</h2>
+        <table class="data-table is-compact is-cards">
+          <caption class="sr-only">${escapeHtml(g.name)}</caption>
+          <thead><tr><th scope="col">Einstellung</th><th scope="col">Wert</th><th scope="col">Herkunft</th></tr></thead>
+          <tbody>${g.keys.filter(visible).map((k) => {
+            const def = eff.settings[k];
+            const src = eff.sources[k];
+            const inherited = src.scope === "default" ? "Standard" : src.label;
+            const help = k === "remoteLevel" ? (def.valueHelp || {})[eff.values[k]] : def.help;
+            return `<tr>
+              <th scope="row" data-label="Einstellung">${escapeHtml(def.label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
+              <td data-label="Wert"><strong>${escapeHtml(policyValueText(def, eff.values[k]))}</strong></td>
+              <td data-label="Herkunft"><div class="cluster">${escapeHtml(inherited)}${src.overrides ? ` ${rmmStatusBadge("info", "überschreibt")}` : ""}</div></td>
+            </tr>`;
+          }).join("")}</tbody>
+        </table>
+      </section>`;
+  const advanced = policyGroups(eff.settings, { advanced: true });
   el.innerHTML = `
     <section class="card stack">
       <div class="toolbar">
@@ -553,24 +569,8 @@ async function mountDevicePolicy(el, data) {
       </div>
       <p class="m-0 text-sm muted">Jede Einstellung kommt von genau einer Ebene: Global → Rolle → Kunde → Standort → Gerät. Die spezifischste gewinnt.</p>
     </section>
-    ${groups.map((g) => `
-      <section class="mt-4 card">
-        <h2 class="mt-0">${escapeHtml(g.name)}</h2>
-        <table class="data-table is-compact is-cards">
-          <caption class="sr-only">${escapeHtml(g.name)}</caption>
-          <thead><tr><th scope="col">Einstellung</th><th scope="col">Wert</th><th scope="col">Herkunft</th></tr></thead>
-          <tbody>${g.keys.map((k) => {
-            const def = eff.settings[k];
-            const src = eff.sources[k];
-            const inherited = src.scope === "default" ? "Standard" : src.label;
-            return `<tr>
-              <th scope="row" data-label="Einstellung">${escapeHtml(def.label)}${def.help ? `<div class="text-xs fw-normal muted">${escapeHtml(def.help)}</div>` : ""}</th>
-              <td data-label="Wert"><strong>${escapeHtml(policyValueText(def, eff.values[k]))}</strong></td>
-              <td data-label="Herkunft"><div class="cluster">${escapeHtml(inherited)}${src.overrides ? ` ${rmmStatusBadge("info", "überschreibt")}` : ""}</div></td>
-            </tr>`;
-          }).join("")}</tbody>
-        </table>
-      </section>`).join("")}`;
+    ${policyGroups(eff.settings).map(groupSection).join("")}
+    ${advanced.length ? `<details class="fold mt-4"><summary>Erweitert: Intervalle, Rollout-Ringe, Agent-Updates</summary>${advanced.map(groupSection).join("")}</details>` : ""}`;
 
   el.querySelector("[data-edit-device]")?.addEventListener("click", async () => {
     const layer = eff.layers.find((l) => l.scope === "device");
@@ -602,7 +602,7 @@ function effectiveWithout(eff, scope) {
     if (s === scope) continue;
     const layer = eff.layers.find((l) => l.scope === s);
     if (!layer) continue;
-    for (const [k, v] of Object.entries(layer.settings || {})) if (v !== null && v !== undefined) values[k] = v;
+    for (const [k, v] of Object.entries(policyExpand(eff.settings, layer.settings))) if (v !== null && v !== undefined) values[k] = v;
   }
   return values;
 }
@@ -626,50 +626,103 @@ function rmmChooseRole(roles, explicitRole, detectedRole) {
     </form>`, "role-form", (form) => form.querySelector("#role-select").value);
 }
 
-// Editor für EINE Ebene. Jede Einstellung: "geerbt (Wert)" oder ein eigener Wert. Liefert true,
-// wenn gespeichert wurde.
-async function rmmEditPolicyLayer({ title, scope, ref, current, inheritedValues, settings }) {
+// Einstellungen gruppiert, ohne die abgeleitete Stufe; `advanced` getrennt (Erweitert).
+function policyGroups(settings, { advanced = false } = {}) {
   const groups = [];
   for (const [key, def] of Object.entries(settings)) {
+    if (Boolean(def.advanced) !== advanced) continue;
     let g = groups.find((x) => x.name === def.group);
     if (!g) groups.push((g = { name: def.group, keys: [] }));
     g.keys.push(key);
   }
+  return groups;
+}
+
+// Eine Ebene mit Stufe wie auf dem Server (policies.js expandLevel): die Stufe setzt die
+// Einzelschalter, Einzelwerte derselben Ebene gehen vor.
+function policyExpand(settings, layerSettings) {
+  const s = layerSettings || {};
+  const presets = (settings.remoteLevel && settings.remoteLevel.presets) || {};
+  const out = { ...(presets[s.remoteLevel] || {}), ...s };
+  delete out.remoteLevel;
+  return out;
+}
+
+function policyLevelValue(settings, level, key) {
+  const presets = (settings.remoteLevel && settings.remoteLevel.presets) || {};
+  return presets[level] ? presets[level][key] : undefined;
+}
+
+// showIf: {key: [Werte]} — wirkt die Einstellung bei diesen Werten überhaupt?
+function policyShown(def, valueOf) {
+  if (!def.showIf) return true;
+  return Object.entries(def.showIf).every(([k, allowed]) => allowed.includes(valueOf(k)));
+}
+
+// Editor für EINE Ebene. Fernwartung als Stufe (Eingeschränkt/Standard/Voll) oder Individuell mit
+// den Einzelschaltern; technische Einstellungen unter „Erweitert"; Einstellungen, die gerade nichts
+// bewirken, ausgeblendet. Liefert true, wenn gespeichert wurde.
+async function rmmEditPolicyLayer({ title, scope, ref, current, inheritedValues, settings }) {
+  const has = (key) => Object.prototype.hasOwnProperty.call(current, key);
+  const levelDef = settings.remoteLevel;
+  const levelKeys = Object.keys(settings).filter((k) => settings[k].level);
+  const inheritedLevel = levelDef ? (Object.keys(levelDef.valueHelp || {}).find((lvl) => levelKeys.every((k) => inheritedValues[k] === policyLevelValue(settings, lvl, k))) || "custom") : "";
+  const startLevel = has("remoteLevel") ? current.remoteLevel : levelKeys.some(has) ? "custom" : "";
+
   const control = (key) => {
     const def = settings[key];
-    const has = Object.prototype.hasOwnProperty.call(current, key);
     const inh = `geerbt (${policyValueText(def, inheritedValues[key])})`;
+    const showIf = def.showIf ? ` data-show-if="${escapeHtml(JSON.stringify(def.showIf))}"` : "";
     if (def.type === "int") {
-      return `<div class="field"><label for="pol-${key}">${escapeHtml(def.label)}</label>
+      return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
         <input id="pol-${key}" data-key="${key}" type="number" min="${def.min}" max="${def.max}" step="1"
-               value="${has ? current[key] : ""}" placeholder="${escapeHtml(inh)}">
-        <p class="hint">leer = ${escapeHtml(inh)}; erlaubt ${def.min}–${def.max}</p></div>`;
+               value="${has(key) ? current[key] : ""}" placeholder="${escapeHtml(inh)}">
+        <p class="hint">leer = ${escapeHtml(inh)}; erlaubt ${def.min}–${def.max}${def.help ? `. ${escapeHtml(def.help)}` : ""}</p></div>`;
     }
     const opts = def.type === "bool" ? [[true, "ja"], [false, "nein"]] : def.values.map((v) => [v, policyValueText(def, v)]);
-    return `<div class="field"><label for="pol-${key}">${escapeHtml(def.label)}</label>
+    return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
       <select id="pol-${key}" data-key="${key}">
         <option value="">${escapeHtml(inh)}</option>
-        ${opts.map(([v, label]) => `<option value="${escapeHtml(JSON.stringify(v))}" ${has && current[key] === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}
+        ${opts.map(([v, label]) => `<option value="${escapeHtml(JSON.stringify(v))}" ${has(key) && current[key] === v ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}
       </select>${def.help ? `<p class="hint">${escapeHtml(def.help)}</p>` : ""}</div>`;
   };
+  const levelControl = () => `
+    <div class="field"><label for="pol-level">Stufe</label>
+      <select id="pol-level">
+        <option value="">geerbt (${escapeHtml(levelDef.valueLabels[inheritedLevel] || inheritedLevel)})</option>
+        ${levelDef.values.map((v) => `<option value="${v}" ${startLevel === v ? "selected" : ""}>${escapeHtml(levelDef.valueLabels[v])}</option>`).join("")}
+        <option value="custom" ${startLevel === "custom" ? "selected" : ""}>Individuell …</option>
+      </select>
+      <p class="hint" id="pol-level-help"></p></div>
+    <div class="stack" id="pol-level-keys">${levelKeys.map(control).join("")}</div>`;
+  const groupHtml = (g) => `<fieldset class="fieldset-plain stack"><legend><strong>${escapeHtml(g.name)}</strong></legend>
+    ${g.name === levelDef?.group ? levelControl() : ""}
+    ${g.keys.filter((k) => k !== "remoteLevel" && !settings[k].level).map(control).join("")}</fieldset>`;
+  const advancedGroups = policyGroups(settings, { advanced: true });
+
   const saved = await rmmDialog(`
     <h2>${escapeHtml(title)}</h2>
     <form id="pol-form" class="stack">
       <p class="m-0 muted">Nur was hier einen eigenen Wert bekommt, überschreibt die höheren Ebenen.</p>
-      ${groups.map((g) => `<fieldset class="fieldset-plain stack"><legend><strong>${escapeHtml(g.name)}</strong></legend>
-        ${g.keys.map(control).join("")}</fieldset>`).join("")}
+      ${policyGroups(settings).map(groupHtml).join("")}
+      ${advancedGroups.length ? `<details class="fold"><summary>Erweitert: Intervalle, Rollout-Ringe, Agent-Updates</summary>
+        <div class="stack">${advancedGroups.map(groupHtml).join("")}</div></details>` : ""}
       <p class="field-error" id="pol-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Speichern</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
       </div>
     </form>`, "pol-form", async (form) => {
+    const level = form.querySelector("#pol-level")?.value || "";
     const next = {};
     for (const input of form.querySelectorAll("[data-key]")) {
       const key = input.dataset.key;
       if (input.value === "") continue;
+      // Stufe gewählt oder geerbt: die Einzelschalter gehören nicht in diese Ebene.
+      if (settings[key].level && level !== "custom") continue;
       next[key] = settings[key].type === "int" ? Number(input.value) : JSON.parse(input.value);
     }
+    if (level && level !== "custom") next.remoteLevel = level;
     const errEl = form.querySelector("#pol-error");
     try {
       await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify({ scope, ...ref, settings: next }) });
@@ -679,6 +732,40 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inheritedValues,
       errEl.hidden = false;
       return undefined;
     }
+  }, (form) => {
+    const levelSel = form.querySelector("#pol-level");
+    const valueOf = (key) => {
+      const input = form.querySelector(`[data-key="${key}"]`);
+      if (!input || input.value === "") return inheritedValues[key];
+      return settings[key].type === "int" ? Number(input.value) : JSON.parse(input.value);
+    };
+    const sync = () => {
+      for (const el of form.querySelectorAll("[data-show-if]")) el.hidden = !policyShown({ showIf: JSON.parse(el.dataset.showIf) }, valueOf);
+      if (!levelSel) return;
+      const lvl = levelSel.value;
+      form.querySelector("#pol-level-keys").hidden = lvl !== "custom";
+      const shown = lvl === "" ? inheritedLevel : lvl;
+      form.querySelector("#pol-level-help").textContent = shown === "custom"
+        ? "Jeder Schalter einzeln; leer = geerbt."
+        : (levelDef.valueHelp || {})[shown] || "";
+    };
+    levelSel?.addEventListener("change", () => {
+      // Von einer Stufe zu Individuell: mit den Werten der bisherigen Stufe beginnen.
+      if (levelSel.value === "custom") {
+        const from = levelSel.dataset.prev || inheritedLevel;
+        if (from && from !== "custom") {
+          for (const k of levelKeys) {
+            const input = form.querySelector(`[data-key="${k}"]`);
+            if (input && input.value === "") input.value = JSON.stringify(policyLevelValue(settings, from, k));
+          }
+        }
+      }
+      levelSel.dataset.prev = levelSel.value;
+      sync();
+    });
+    if (levelSel) levelSel.dataset.prev = levelSel.value;
+    form.addEventListener("change", sync);
+    sync();
   });
   return saved === true;
 }
@@ -706,7 +793,7 @@ async function renderRmmPolicies() {
   const defaults = {};
   for (const [k, def] of Object.entries(settings)) defaults[k] = def.default;
   const globalRow = data.items.find((p) => p.scope === "global");
-  const withGlobal = { ...defaults, ...(globalRow ? globalRow.settings : {}) };
+  const withGlobal = { ...defaults, ...policyExpand(settings, globalRow && globalRow.settings) };
 
   view.innerHTML = `
     <div class="view-header">
@@ -715,7 +802,8 @@ async function renderRmmPolicies() {
     </div>
     <section class="card stack">
       <p class="m-0">Jedes Gerät bekommt seine Einstellungen aus bis zu fünf Ebenen: <strong>Global → Geräterolle → Kunde → Standort → Gerät</strong>.
-        Jede Ebene enthält nur, was sie überschreibt; die spezifischste gewinnt. Skripte, Terminal, Datei- und Registry-Zugriff sind standardmäßig aus.</p>
+        Jede Ebene enthält nur, was sie überschreibt; die spezifischste gewinnt. Die Fernwartung stellt man als Stufe ein —
+        <strong>Eingeschränkt</strong>, <strong>Standard</strong> (Vorgabe) oder <strong>Voll</strong> — oder individuell je Schalter.</p>
     </section>
     <section class="mt-4 card">
       <table class="data-table is-cards">

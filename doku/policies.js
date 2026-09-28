@@ -27,71 +27,93 @@ const WEEKDAYS = ["daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // Der Katalog. `default` ist der Wert, wenn keine Ebene etwas sagt. `agent: true` heißt: diese
 // Einstellung reist in der Heartbeat-Antwort zum Agenten (alles andere wertet nur der Server aus).
 //
-// Sicherheitsrelevante Fähigkeiten stehen standardmäßig AUS (Nutzerentscheidung 2026-09-23:
-// Skripte/Terminal "da, aber je Richtlinie aus"). Datei- und Registry-Zugriff sind genauso heikel —
-// sie lesen im Zweifel private Daten eines Benutzers — und folgen deshalb derselben Regel.
+// Fernwartung in Stufen (Nutzerentscheidung 2026-09-28): statt sieben Einzelschaltern wählt eine
+// Ebene eine Stufe; „Individuell" heißt, die Ebene setzt die Einzelschalter selbst. Eine Stufe
+// setzt auf ihrer Ebene alle sieben Schalter — Einzelwerte in DERSELBEN Ebene gehen vor, tiefere
+// Ebenen überschreiben wie gewohnt. Der Standard ist die Stufe „Standard" (vorher war alles
+// Heikle aus: Nutzerentscheidung 2026-09-23, abgelöst). Das Terminal bleibt nur in „Voll".
+const REMOTE_LEVELS = {
+  restricted: { toolsEnabled: true, scriptsEnabled: false, terminalEnabled: false, filesAccess: "none", registryAccess: "none", softwareEnabled: false, remoteConsent: "user-consent" },
+  standard:   { toolsEnabled: true, scriptsEnabled: true, terminalEnabled: false, filesAccess: "read", registryAccess: "read", softwareEnabled: true, remoteConsent: "user-consent-if-logged-in" },
+  full:       { toolsEnabled: true, scriptsEnabled: true, terminalEnabled: true, filesAccess: "full", registryAccess: "full", softwareEnabled: true, remoteConsent: "unattended" },
+};
+const REMOTE_KEYS = Object.keys(REMOTE_LEVELS.standard);
+
+// Für den Editor: `advanced` steht eingeklappt unter „Erweitert"; `showIf` blendet eine
+// Einstellung aus, solange sie nichts bewirkt (z. B. LAPS-Konto bei ausgeschaltetem LAPS). Beides
+// ist nur Darstellung — gespeichert und ausgewertet wird alles wie bisher.
 const SETTINGS = {
-  heartbeatSeconds: { group: "Kommunikation", label: "Heartbeat-Intervall (Sekunden)", type: "int", min: 15, max: 600, default: 60, agent: true },
+  heartbeatSeconds: { advanced: true, group: "Kommunikation", label: "Heartbeat-Intervall (Sekunden)", type: "int", min: 15, max: 600, default: 60, agent: true },
   // Mindestens 300 s (Tiefe-Audit A8, Szenario 19): im Minutentakt wüchsen die Rohwerte bei 3.000
   // Geräten auf etwa 96 GB in 30 Tagen. Ältere Richtlinien mit kleinerem Wert hebt
   // effectivePolicy() auf 300 an; der Server nimmt zudem höchstens 30 Messpakete je Sammelstunde an.
-  metricsSeconds:   { group: "Kommunikation", label: "Messwert-Intervall (Sekunden)", type: "int", min: 300, max: 3600, default: 300, agent: true },
-  inventoryHour:    { group: "Kommunikation", label: "Inventar täglich um (Stunde)", type: "int", min: 0, max: 23, default: 3, agent: true },
+  metricsSeconds:   { advanced: true, group: "Kommunikation", label: "Messwert-Intervall (Sekunden)", type: "int", min: 300, max: 3600, default: 300, agent: true },
+  inventoryHour:    { advanced: true, group: "Kommunikation", label: "Inventar täglich um (Stunde)", type: "int", min: 0, max: 23, default: 3, agent: true },
 
-  toolsEnabled:     { group: "Fernwartung", label: "Dienste, Prozesse, Ereignisanzeige", type: "bool", default: true, agent: true,
+  remoteLevel:      { group: "Fernwartung", label: "Fernwartung", type: "enum", values: ["restricted", "standard", "full"], default: "standard",
+                      valueLabels: { restricted: "Eingeschränkt", standard: "Standard", full: "Voll", custom: "Individuell" },
+                      valueHelp: {
+                        restricted: "Dienste, Prozesse und Ereignisanzeige ansehen; Fernsteuerung nur mit Zustimmung.",
+                        standard: "Dazu Skripte, Software, Dateien und Registry lesen; Fernsteuerung ohne Rückfrage, wenn niemand angemeldet ist.",
+                        full: "Alles, auch Live-Terminal und Dateien/Registry ändern; Fernsteuerung immer ohne Rückfrage.",
+                      } },
+  toolsEnabled:     { group: "Fernwartung", label: "Dienste, Prozesse, Ereignisanzeige", type: "bool", default: true, agent: true, level: true,
                       help: "Hintergrund-Werkzeuge in der Geräteansicht (Kap. 79)." },
-  scriptsEnabled:   { group: "Fernwartung", label: "Skripte und Befehle (PowerShell/CMD)", type: "bool", default: false, agent: true,
-                      help: "Führt Code als SYSTEM aus. Nur einschalten, wo es gebraucht wird." },
-  terminalEnabled:  { group: "Fernwartung", label: "Live-Terminal", type: "bool", default: false, agent: true },
-  filesAccess:      { group: "Fernwartung", label: "Dateizugriff", type: "enum", values: ["none", "read", "full"], default: "none", agent: true,
+  scriptsEnabled:   { group: "Fernwartung", label: "Skripte und Befehle (PowerShell/CMD)", type: "bool", default: true, agent: true, level: true,
+                      help: "Führt Code als SYSTEM aus." },
+  terminalEnabled:  { group: "Fernwartung", label: "Live-Terminal", type: "bool", default: false, agent: true, level: true },
+  filesAccess:      { group: "Fernwartung", label: "Dateizugriff", type: "enum", values: ["none", "read", "full"], default: "read", agent: true, level: true,
                       valueLabels: { none: "keiner", read: "nur lesen/herunterladen", full: "lesen und ändern" } },
-  registryAccess:   { group: "Fernwartung", label: "Registry-Zugriff", type: "enum", values: ["none", "read", "full"], default: "none", agent: true,
+  registryAccess:   { group: "Fernwartung", label: "Registry-Zugriff", type: "enum", values: ["none", "read", "full"], default: "read", agent: true, level: true,
                       valueLabels: { none: "keiner", read: "nur lesen", full: "lesen und ändern" } },
-  softwareEnabled:  { group: "Fernwartung", label: "Software installieren/entfernen", type: "bool", default: false, agent: true },
+  softwareEnabled:  { group: "Fernwartung", label: "Software installieren/entfernen", type: "bool", default: true, agent: true, level: true },
   remoteConsent:    { group: "Fernwartung", label: "Fernsteuerung (Remote Desktop)", type: "enum",
-                      values: ["unattended", "user-consent", "user-consent-if-logged-in", "disabled"], default: "user-consent-if-logged-in", agent: true,
+                      values: ["unattended", "user-consent", "user-consent-if-logged-in", "disabled"], default: "user-consent-if-logged-in", agent: true, level: true,
                       valueLabels: { unattended: "ohne Rückfrage", "user-consent": "immer mit Zustimmung", "user-consent-if-logged-in": "Zustimmung, wenn jemand angemeldet ist", disabled: "gesperrt" } },
 
   patchMode:        { group: "Updates", label: "Windows Update", type: "enum", values: ["off", "scan", "approve", "auto"], default: "scan", agent: true,
                       valueLabels: { off: "nicht verwalten", scan: "nur erkennen", approve: "nach Freigabe installieren", auto: "automatisch nach Regel" } },
-  patchAutoApprove: { group: "Updates", label: "Automatisch freigeben", type: "enum", values: ["none", "critical", "security", "all"], default: "security",
+  patchAutoApprove: { showIf: { patchMode: ["auto"] }, group: "Updates", label: "Automatisch freigeben", type: "enum", values: ["none", "critical", "security", "all"], default: "security",
                       valueLabels: { none: "nichts", critical: "nur kritische", security: "Sicherheits- und kritische Updates", all: "alles außer Treibern" } },
-  patchDay:         { group: "Updates", label: "Wartungsfenster: Tag", type: "enum", values: WEEKDAYS, default: "sat", agent: true,
+  patchDay:         { showIf: { patchMode: ["approve", "auto"] }, group: "Updates", label: "Wartungsfenster: Tag", type: "enum", values: WEEKDAYS, default: "sat", agent: true,
                       valueLabels: { daily: "täglich", mon: "Montag", tue: "Dienstag", wed: "Mittwoch", thu: "Donnerstag", fri: "Freitag", sat: "Samstag", sun: "Sonntag" } },
-  patchHour:        { group: "Updates", label: "Wartungsfenster: Beginn (Stunde)", type: "int", min: 0, max: 23, default: 22, agent: true },
-  patchHours:       { group: "Updates", label: "Wartungsfenster: Dauer (Stunden)", type: "int", min: 1, max: 12, default: 4, agent: true },
-  rebootPolicy:     { group: "Updates", label: "Neustart nach Updates", type: "enum", values: ["never", "window", "notify", "force_after_deadline"], default: "window", agent: true,
+  patchHour:        { showIf: { patchMode: ["approve", "auto"] }, group: "Updates", label: "Wartungsfenster: Beginn (Stunde)", type: "int", min: 0, max: 23, default: 22, agent: true },
+  patchHours:       { showIf: { patchMode: ["approve", "auto"] }, group: "Updates", label: "Wartungsfenster: Dauer (Stunden)", type: "int", min: 1, max: 12, default: 4, agent: true },
+  rebootPolicy:     { showIf: { patchMode: ["approve", "auto"] }, group: "Updates", label: "Neustart nach Updates", type: "enum", values: ["never", "window", "notify", "force_after_deadline"], default: "window", agent: true,
                       valueLabels: { never: "nie automatisch", window: "im Wartungsfenster", notify: "Benutzer benachrichtigen", force_after_deadline: "nach Frist erzwingen" } },
-  rebootDeadlineHours: { group: "Updates", label: "Frist bis zum erzwungenen Neustart (Stunden)", type: "int", min: 1, max: 720, default: 72, agent: true },
-  patchRing:        { group: "Updates", label: "Rollout-Ring", type: "int", min: 0, max: 3, default: 3, agent: true,
+  rebootDeadlineHours: { showIf: { rebootPolicy: ["force_after_deadline"] }, group: "Updates", label: "Frist bis zum erzwungenen Neustart (Stunden)", type: "int", min: 1, max: 720, default: 72, agent: true },
+  patchRing:        { advanced: true, group: "Updates", label: "Rollout-Ring", type: "int", min: 0, max: 3, default: 3, agent: true,
                       help: "0 intern, 1 Pilot, 2 Teilmenge, 3 Rest (Kap. 92)." },
   // Gesundheits-Tor (Tiefen-Audit A8, P1-3): nur Server, geht nicht an den Agenten.
-  patchGateHours:   { group: "Updates", label: "Gesundheits-Tor: niedrigeren Ring … Stunden beobachten", type: "int", min: 0, max: 336, default: 24,
+  patchGateHours:   { advanced: true, group: "Updates", label: "Gesundheits-Tor: niedrigeren Ring … Stunden beobachten", type: "int", min: 0, max: 336, default: 24,
                       help: "Ein Gerät ab Ring 1 installiert ein Update erst, wenn der Ring darunter es seit so vielen Stunden hat. 0 = nur die Zeit nach der Freigabe zählt." },
   // Seit Agent 2.6 (Kap. 90/91): Treiber/Firmware und Funktionsupdates über Windows Update steuern.
-  driverUpdates:    { group: "Updates", label: "Treiber und Firmware über Windows Update", type: "enum", values: ["block", "approve", "auto"], default: "approve", agent: true,
+  driverUpdates:    { showIf: { patchMode: ["scan", "approve", "auto"] }, group: "Updates", label: "Treiber und Firmware über Windows Update", type: "enum", values: ["block", "approve", "auto"], default: "approve", agent: true,
                       valueLabels: { block: "nicht anbieten", approve: "anzeigen, nach Freigabe installieren", auto: "wie andere Updates automatisch freigeben" } },
-  featureUpdates:   { group: "Updates", label: "Funktionsupdates (neue Windows-Version)", type: "enum", values: ["pin", "target", "allow"], default: "allow", agent: true,
+  featureUpdates:   { showIf: { patchMode: ["scan", "approve", "auto"] }, group: "Updates", label: "Funktionsupdates (neue Windows-Version)", type: "enum", values: ["pin", "target", "allow"], default: "allow", agent: true,
                       valueLabels: { pin: "auf der installierten Version bleiben", target: "auf Zielversion (unten)", allow: "keine Vorgabe" },
                       help: "Funktionsupdates werden nie automatisch freigegeben — sie erscheinen unter Windows Update und brauchen eine Freigabe." },
-  featureTarget:    { group: "Updates", label: "Zielversion für Funktionsupdates", type: "enum", values: ["24H2", "25H2", "26H2"], default: "25H2", agent: true },
+  featureTarget:    { showIf: { featureUpdates: ["target"] }, group: "Updates", label: "Zielversion für Funktionsupdates", type: "enum", values: ["24H2", "25H2", "26H2"], default: "25H2", agent: true },
 
   // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
   bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,
                       help: "Verschlüsselt in der Doku, sichtbar nur mit Recht auf Kennwörter; jeder Abruf steht im Verlauf." },
   lapsEnabled:      { group: "Sicherheit", label: "Lokales Admin-Kennwort verwalten (LAPS)", type: "bool", default: false, agent: true,
                       help: "Setzt regelmäßig ein Zufallskennwort und legt es verschlüsselt ab. Nicht auf Domänencontrollern." },
-  lapsAccount:      { group: "Sicherheit", label: "LAPS-Konto", type: "enum", values: ["emha-admin", "builtin"], default: "emha-admin", agent: true,
+  lapsAccount:      { showIf: { lapsEnabled: [true] }, group: "Sicherheit", label: "LAPS-Konto", type: "enum", values: ["emha-admin", "builtin"], default: "emha-admin", agent: true,
                       valueLabels: { "emha-admin": "eigenes Konto emha-admin (wird angelegt)", builtin: "eingebautes Administratorkonto" } },
-  lapsRotateDays:   { group: "Sicherheit", label: "LAPS: neues Kennwort alle … Tage", type: "int", min: 1, max: 365, default: 30, agent: true },
+  lapsRotateDays:   { showIf: { lapsEnabled: [true] }, group: "Sicherheit", label: "LAPS: neues Kennwort alle … Tage", type: "int", min: 1, max: 365, default: 30, agent: true },
 
   // Seit Agent 2.6 (Kap. 99): Benutzer.
   trayEnabled:      { group: "Benutzer", label: "Symbol in der Taskleiste", type: "bool", default: true, agent: true },
-  userHelpEnabled:  { group: "Benutzer", label: "„Hilfe anfordern“ im Taskleistensymbol", type: "bool", default: true, agent: true },
+  userHelpEnabled:  { showIf: { trayEnabled: [true] }, group: "Benutzer", label: "„Hilfe anfordern“ im Taskleistensymbol", type: "bool", default: true, agent: true },
 
-  updateChannel:    { group: "Agent", label: "Update-Kanal", type: "enum", values: ["stable", "beta", "dev"], default: "stable", agent: true },
-  updateRing:       { group: "Agent", label: "Update-Ring", type: "int", min: 0, max: 3, default: 3, agent: true },
+  updateChannel:    { advanced: true, group: "Agent", label: "Update-Kanal", type: "enum", values: ["stable", "beta", "dev"], default: "stable", agent: true },
+  updateRing:       { advanced: true, group: "Agent", label: "Update-Ring", type: "int", min: 0, max: 3, default: 3, agent: true },
 };
+
+// Die Oberfläche braucht die Werte der Stufen (Wechsel zu „Individuell" beginnt mit ihnen).
+SETTINGS.remoteLevel.presets = REMOTE_LEVELS;
 
 // Prüft EINE Ebene (ein Teilobjekt) und liefert {settings, error}. Unbekannte Schlüssel sind ein
 // Fehler, kein stilles Weglassen — sonst tippt jemand "scriptEnabled" und wundert sich.
@@ -131,8 +153,9 @@ function effectivePolicy(layers) {
     sources[key] = { scope: "default", label: "Standard", overrides: false };
   }
   for (const layer of sorted) {
-    const s = layer.settings || {};
+    const s = expandLevel(layer.settings);
     for (const key of Object.keys(SETTINGS)) {
+      if (key === "remoteLevel") continue;
       if (!Object.prototype.hasOwnProperty.call(s, key) || s[key] === null || s[key] === undefined) continue;
       const previous = sources[key];
       const def = SETTINGS[key];
@@ -144,7 +167,23 @@ function effectivePolicy(layers) {
       sources[key] = { scope: layer.scope, label: layer.label || SCOPE_LABELS[layer.scope], overrides: previous.scope !== "default" };
     }
   }
+  // Die Stufe ist abgeleitet: passt das Ergebnis zu einer Stufe, heißt es so, sonst „Individuell".
+  // Herkunft = die spezifischste Ebene, die einen der sieben Schalter gesetzt hat.
+  values.remoteLevel = levelOf(values);
+  sources.remoteLevel = REMOTE_KEYS.map((k) => sources[k])
+    .reduce((a, b) => (SCOPES.indexOf(b.scope) > SCOPES.indexOf(a.scope) ? b : a));
   return { values, sources };
+}
+
+// Eine Ebene mit Stufe: die Stufe setzt alle sieben Schalter, Einzelwerte derselben Ebene gehen vor.
+function expandLevel(settings) {
+  const s = settings || {};
+  const preset = REMOTE_LEVELS[s.remoteLevel];
+  return preset ? { ...preset, ...s } : s;
+}
+
+function levelOf(values) {
+  return Object.keys(REMOTE_LEVELS).find((lvl) => REMOTE_KEYS.every((k) => values[k] === REMOTE_LEVELS[lvl][k])) || "custom";
 }
 
 // Erlaubt die effektive Richtlinie eine Fähigkeit? Eine Stelle für Server (Befehlsroute,
@@ -216,6 +255,6 @@ function inMaintenanceWindow(values, now) {
 }
 
 module.exports = {
-  SCOPES, SCOPE_LABELS, ROLES, SETTINGS, WEEKDAYS,
+  SCOPES, SCOPE_LABELS, ROLES, SETTINGS, WEEKDAYS, REMOTE_LEVELS, REMOTE_KEYS,
   validateLayer, effectivePolicy, agentView, deriveRole, inMaintenanceWindow, allows,
 };

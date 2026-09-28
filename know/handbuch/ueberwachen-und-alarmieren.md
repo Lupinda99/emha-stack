@@ -398,6 +398,26 @@ aufgesetzt wird).
   deinstallieren“** als Job. Am Offline-Alarm eines Geräts steht, was kurz vorher installiert
   wurde („Zuletzt installiert: KB…, 20 min vor dem Alarm“).
 
+## Richtlinien und Fernwartungs-Stufen
+
+Was auf einem Gerät erlaubt ist, kommt aus bis zu fünf Ebenen: **Global → Geräterolle → Kunde →
+Standort → Gerät**; die spezifischste gewinnt. Die Ebenen bearbeitest du unter RMM → Richtlinien
+(„Neue Ebene …“ für Kunde, Standort oder Rolle), die Ebene eines einzelnen Geräts in dessen
+Reiter **Richtlinie**.
+
+Die Fernwartung stellst du als **Stufe** ein:
+
+| Stufe | Was geht |
+| --- | --- |
+| Eingeschränkt | Dienste, Prozesse, Ereignisanzeige ansehen; Fernsteuerung nur mit Zustimmung |
+| Standard (Vorgabe) | dazu Skripte, Software, Dateien und Registry lesen; Fernsteuerung ohne Rückfrage, wenn niemand angemeldet ist |
+| Voll | alles, auch Live-Terminal und Dateien/Registry ändern; Fernsteuerung immer ohne Rückfrage |
+
+„Individuell …“ zeigt die einzelnen Schalter. Wählst du es nach einer Stufe, beginnen die Schalter
+mit deren Werten. Technisches (Intervalle, Rollout-Ringe, Agent-Updates) steht eingeklappt unter
+**Erweitert**; Einstellungen, die gerade nichts bewirken (etwa das LAPS-Konto bei ausgeschaltetem
+LAPS), blendet der Editor aus.
+
 ## Viele Geräte auf einmal
 
 - **Alle Geräte**: Geräte ankreuzen und gemeinsam ein Skript oder einen Befehl starten, die

@@ -1339,14 +1339,14 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       }
 
       // Kap. 61: der Agent bekommt die EFFEKTIVE Richtlinie, nicht die Ebenen. Scheitert das
-      // Laden, gelten die Standardwerte — ein Heartbeat soll nicht an einer Richtlinie sterben,
-      // und die Standardwerte sind die vorsichtigen (Skripte, Dateien, Registry aus).
+      // Laden, gilt die Stufe „Eingeschränkt" — ein Heartbeat soll nicht an einer Richtlinie
+      // sterben, und seit 2026-09-28 sind die Standardwerte nicht mehr die vorsichtigen.
       let effective;
       try {
         effective = await policyStore.effectiveForAgent(pool, agent);
       } catch (err) {
         console.error("Richtlinie für Agent", agent.id, "nicht ladbar:", err.message);
-        effective = { role: policyStore.roleOf(agent), ...policies.effectivePolicy([]) };
+        effective = { role: policyStore.roleOf(agent), ...policies.effectivePolicy([{ scope: "global", settings: { remoteLevel: "restricted" } }]) };
       }
       const pv = effective.values;
 
