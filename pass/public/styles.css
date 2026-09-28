@@ -167,3 +167,6 @@ label[for="opt-count"] {
 @media (max-width: 640px) {
   #save-preset-btn { white-space: normal; max-width: 100%; text-align: left; }
 }
+
+/* Optionen des Generators sichtbar unter dem Ergebnis (Review Runde 3). */
+.pass-options { margin-top: var(--space-4); }

@@ -286,7 +286,6 @@ function wirePresetsPanel() {
   });
 }
 let presetsWasOpen = false;
-let optionsWasOpen = false;
 
 // --- Verlauf (lib/history.js) ---
 let historyWasOpen = false;
@@ -534,14 +533,13 @@ function renderGenerator() {
         </div>
       </section>
 
-      <details class="fold" id="options-details">
-        <summary>Erweitert</summary>
-        <div class="fold-body" role="tabpanel" id="pass-panel" aria-labelledby="mode-tab-${mode}">
-          ${optionsHtml()}
-          ${mode !== "username" ? `<label for="opt-count">Anzahl <span class="muted" id="count-val">${batchCount}</span></label><input id="opt-count" type="range" min="1" max="50" step="1" value="${batchCount}">` : ""}
-          <label class="switch-line"><input type="checkbox" role="switch" id="clipboard-autoclear-toggle" ${clipboardAutoClearEnabled() ? "checked" : ""}> Zwischenablage nach 30 Sekunden automatisch leeren</label>
-        </div>
-      </details>
+      <!-- Länge und Zeichen gehören sichtbar zum Generator (Review Runde 3) — das Tabpanel der
+           Generator-Art. Zugeklappt sind nur Vorlagen und Verlauf darunter. -->
+      <div class="pass-options" role="tabpanel" id="pass-panel" aria-labelledby="mode-tab-${mode}">
+        ${optionsHtml()}
+        ${mode !== "username" ? `<label for="opt-count">Anzahl <span class="muted" id="count-val">${batchCount}</span></label><input id="opt-count" type="range" min="1" max="50" step="1" value="${batchCount}">` : ""}
+        <label class="switch-line"><input type="checkbox" role="switch" id="clipboard-autoclear-toggle" ${clipboardAutoClearEnabled() ? "checked" : ""}> Zwischenablage nach 30 Sekunden automatisch leeren</label>
+      </div>
 
       ${presetsPanelHtml()}
       ${historyPanelHtml()}
@@ -549,9 +547,6 @@ function renderGenerator() {
 
   wirePresetsPanel();
   wireHistoryPanel();
-  const optionsDetails = document.getElementById("options-details");
-  optionsDetails.open = optionsWasOpen;
-  optionsDetails.addEventListener("toggle", () => (optionsWasOpen = optionsDetails.open));
 
   wireTablist(panel.querySelector('[role="tablist"]'), (tab) => {
     mode = tab.dataset.mode;
