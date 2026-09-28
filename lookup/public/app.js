@@ -248,6 +248,21 @@ function wireTabs() {
 let mode = "full";
 let lastHost = "";
 
+// Deep-Link mit vorbelegtem Host (Design-Runde 4, Paket d4-rest): ?host=<Eingabe> aus der
+// Palettenaktion „Domain prüfen: …" (shared/app-shell.js, dieselbe Prüfung dort als
+// hostLikeQuery) oder einem externen Link. Streng geprüft, BEVOR der Wert das Feld füllt oder die
+// Prüfung losläuft — die Adresse kam nicht zwingend vom Nutzer selbst. Ein ungültiger Wert wird
+// stillschweigend ignoriert: kein Autostart, kein vorbelegtes Feld, keine Fehlermeldung (die
+// Adresse ist kein Formular, das der Nutzer gerade abgeschickt hat).
+const HOST_PARAM_RE = /^(?:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$|^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/i;
+function validHostParam(value) {
+  const v = String(value || "").trim();
+  if (!v || v.length > 253 || /\s/.test(v)) return "";
+  return HOST_PARAM_RE.test(v) ? v : "";
+}
+const hostParam = validHostParam(new URLSearchParams(location.search).get("host"));
+if (hostParam) lastHost = hostParam;
+
 // Per-viewer convenience only (like the theme toggle) — never anything sensitive, just recently
 // queried hostnames so you don't have to retype them.
 const RECENT_KEY = "lookup_recent_hosts";
@@ -1259,13 +1274,17 @@ async function renderHistoryTab() {
   const filtered = ["customer", "type", "host", "user"].some((k) => historyFilter[k]);
   if (data.entries.length === 0) {
     listEl.innerHTML = filtered
-      ? `<div class="empty-state"><h2>Keine Treffer</h2><p>Für diese Filter gibt es keine Prüfungen im Verlauf.</p></div>`
+      ? `<div class="empty-state"><h2>Keine Treffer</h2><p>Für diese Filter gibt es keine Prüfungen im Verlauf.</p><button type="button" class="btn btn-ghost" id="history-filter-reset">Filter zurücksetzen</button></div>`
       : `
       <div class="empty-state">
         <h2>Noch keine Abfragen</h2>
         <p>Gesamt-Check, E-Mail-Sicherheit, TLS-Tiefenprüfung, HTTP-Sicherheit, SSL-Zertifikat, Whois und Blacklist werden hier automatisch gesammelt.</p>
       </div>
     `;
+    document.getElementById("history-filter-reset")?.addEventListener("click", () => {
+      historyFilter = { customer: "", type: "", host: "", user: "", offset: 0 };
+      renderHistoryTab();
+    });
     return;
   }
   const from = data.offset + 1;
@@ -2190,4 +2209,10 @@ fetch("/api/me")
     watchlistMe = me;
     if (window.stackPerms) window.stackPerms.init(me);
   })
-  .finally(render);
+  .finally(() => {
+    render();
+    // ?host= startet nach dem ersten Zeichnen einmal den Standard-Check (mode ist zu diesem
+    // Zeitpunkt immer "full", außer #watchlist/#history stehen schon in der Adresse — dort gibt es
+    // kein lookup-form, der Aufruf bleibt dann ein no-op statt einen Fehler zu werfen).
+    if (hostParam) document.getElementById("lookup-form")?.requestSubmit();
+  });
