@@ -328,19 +328,42 @@ function planCardHtml(a, { withWho = false, draggable = false } = {}) {
   </a>`;
 }
 
+// Wartungen als Ebene (Task 11, Entscheidung Spec 2026-09-28 #2): dieselbe Quelle wie die frühere
+// eigene Kalenderseite (#/kalender, `/api/recurring/calendar`), zuschaltbar über „Wartungen
+// einblenden" statt einer eigenen Seite. Kein Techniker/keine Gruppe — eigene Zeile, kein Ziehen.
+function wartungCardHtml(e) {
+  return `<a class="plan-card is-wartung" href="#/wartungsplaene" title="${escapeHtml(`${e.title} · ${e.customerName} · ${e.rhythm}`)}">
+    <span class="plan-card-top"><span class="plan-card-time">Wartung</span></span>
+    <span class="plan-card-ticket">${escapeHtml(e.customerName || "—")}</span>
+    <span class="plan-card-title">${escapeHtml(e.title)}</span>
+  </a>`;
+}
+
 async function renderPlanning() {
+  // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): wie Liste/Board ein
+  // Hinweis statt einer leeren Woche ohne Erklärung.
+  if (scopeNoTeams) {
+    view.innerHTML = `<div class="list-toolbar-filters mb-3">${viewSegmentHtml("planung")}</div>${groupsEmptyStateHtml()}`;
+    wireViewSegment(view);
+    return;
+  }
   if (!planWeekStart) planWeekStart = planMonday(todayIso());
   const from = planWeekStart;
   const to = planAddDays(from, 6);
   // Kunde oben in der Shell filtert die Woche wie Liste und Board (Navigation Welle 3).
   const params = { from, to };
   if (contextCustomerId) params.customerId = contextCustomerId;
-  const [data] = await Promise.all([
+  const wartungenOn = new URLSearchParams(currentQuery || "").get("wartungen") === "1";
+  const [data, wartungenData] = await Promise.all([
     api(`/api/appointments?${new URLSearchParams(params)}`),
+    wartungenOn
+      ? api(`/api/recurring/calendar?${new URLSearchParams({ from, to, ...(contextCustomerId ? { customer: contextCustomerId } : {}) })}`).catch(() => ({ events: [] }))
+      : Promise.resolve({ events: [] }),
     usersCache.length ? null : loadUsers().catch(() => []),
     teamsCache.length ? null : loadTeams().catch(() => []),
   ]);
   const appts = data.appointments || [];
+  const wartungen = wartungenData.events || [];
   const selected = planFilterLoad();
   const days = Array.from({ length: 7 }, (_, i) => planAddDays(from, i));
   const today = todayIso();
@@ -364,6 +387,9 @@ async function renderPlanning() {
     rows.push({ key: `team:${id}`, label: `Gruppe ${team ? team.name : appts.find((a) => a.teamId === id).teamName || id}`, isTeam: true });
   }
   if (appts.some((a) => planRowKey(a) === "none")) rows.push({ key: "none", label: "Ohne Zuordnung", isTeam: true });
+  // Wartungen sind keine Person/Gruppe — eigene Zeile, immer sichtbar, wenn die Ebene an ist (auch
+  // bei einer Auswahl in „Zeigen", die ja nur Techniker/Gruppen meint).
+  if (wartungenOn) rows.push({ key: "wartungen", label: "Wartungen", isTeam: true });
   // Gewählte Personen/Gruppen ohne Termine diese Woche trotzdem zeigen — sonst wirkte der Filter kaputt.
   for (const key of selected) {
     if (rows.some((r) => r.key === key)) continue;
@@ -373,7 +399,9 @@ async function renderPlanning() {
       if (team) rows.push({ key, label: `Gruppe ${team.name}`, isTeam: true });
     }
   }
-  const shownRows = selected.size ? rows.filter((r) => selected.has(r.key)) : rows;
+  let shownRows = selected.size ? rows.filter((r) => selected.has(r.key)) : rows;
+  // Die „Zeigen"-Chips meinen Techniker/Gruppen; die Wartungs-Zeile bleibt unabhängig davon sichtbar.
+  if (wartungenOn && !shownRows.some((r) => r.key === "wartungen")) shownRows = [...shownRows, rows.find((r) => r.key === "wartungen")];
   const shownKeys = new Set(shownRows.map((r) => r.key));
   const shown = appts.filter((a) => shownKeys.has(planRowKey(a)));
 
@@ -388,6 +416,16 @@ async function renderPlanning() {
     const k = `${planRowKey(a)}|${i}`;
     if (!cell.has(k)) cell.set(k, []);
     cell.get(k).push(a);
+  }
+  // Wartungen je Tag (eigene Terminart, nicht Teil von `appts`/`cell`).
+  const wartungenByDay = new Map();
+  if (wartungenOn) {
+    for (const e of wartungen) {
+      const i = dayIndex(e.at);
+      if (i < 0) continue;
+      if (!wartungenByDay.has(i)) wartungenByDay.set(i, []);
+      wartungenByDay.get(i).push(e);
+    }
   }
 
   const chip = (key, label) => barChipHtml(key, label, counts.get(key) || 0, key === "all" ? selected.size === 0 : selected.has(key));
@@ -405,6 +443,10 @@ async function renderPlanning() {
   const rangeText = `${planDayDate(from).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}–${planDayDate(to).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}`;
 
   view.innerHTML = `
+    <div class="list-toolbar-filters mb-3">
+      ${viewSegmentHtml("planung")}
+      <label class="switch-line"><input type="checkbox" role="switch" id="plan-wartungen" ${wartungenOn ? "checked" : ""}> Wartungen einblenden</label>
+    </div>
     <div class="plan-toolbar no-print" role="group" aria-label="Woche wählen">
       <button type="button" class="btn btn-secondary btn-sm" id="plan-prev" aria-label="Vorige Woche">${PLAN_PREV_ICON} Zurück</button>
       <button type="button" class="btn btn-secondary btn-sm" id="plan-today"${from === planMonday(today) ? ' aria-pressed="true"' : ""}>Heute</button>
@@ -418,15 +460,19 @@ async function renderPlanning() {
       ${teams.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Gruppen</span>${teams.map((t) => chip(`team:${t.id}`, t.name)).join("")}` : ""}
       ${others.length ? `<span class="bar-sep" aria-hidden="true"></span><span class="chip-group-label">Personen</span>${others.map((u) => chip(`user:${u.username}`, u.name || u.username)).join("")}` : ""}
     </div>
-    <p class="list-count" role="status"><strong>${shown.length}</strong> ${shown.length === 1 ? "Termin" : "Termine"} in KW ${week}${selected.size ? " (gefiltert)" : ""}</p>
+    <p class="list-count" role="status"><strong>${shown.length}</strong> ${shown.length === 1 ? "Termin" : "Termine"} in KW ${week}${selected.size ? " (gefiltert)" : ""}${wartungenOn ? ` · ${wartungen.length} ${wartungen.length === 1 ? "Wartung" : "Wartungen"}` : ""}</p>
     ${shownRows.length === 0
       ? '<div class="empty-state"><h2>Niemand ausgewählt</h2><p>Oben „Alle" wählen oder eine Person/Gruppe.</p></div>'
       : `<div class="plan-scroll"><table class="plan-grid">
       <caption class="sr-only">Termine KW ${week}, ${rangeText}, je Techniker und Wochentag</caption>
       <thead><tr><th scope="col" class="plan-who-head">Techniker</th>${days.map((iso) => `<th scope="col" class="plan-day-head${iso === today ? " is-today" : ""}">${dayHead(iso)}</th>`).join("")}</tr></thead>
       <tbody>${shownRows.map((r) => `<tr class="${r.isTeam ? "is-team" : ""}">
-        <th scope="row" class="plan-who">${escapeHtml(r.label)} <span class="chip-count">${counts.get(r.key) || 0}</span></th>
+        <th scope="row" class="plan-who">${escapeHtml(r.label)} <span class="chip-count">${r.key === "wartungen" ? wartungen.length : counts.get(r.key) || 0}</span></th>
         ${days.map((iso, i) => {
+          if (r.key === "wartungen") {
+            const events = wartungenByDay.get(i) || [];
+            return `<td class="plan-cell${iso === today ? " is-today" : ""}" data-row="wartungen" data-day="${i}">${events.length ? `<ul class="plan-cards">${events.map((e) => `<li>${wartungCardHtml(e)}</li>`).join("")}</ul>` : '<span class="sr-only">keine Wartung</span>'}</td>`;
+          }
           const list = cell.get(`${r.key}|${i}`) || [];
           return `<td class="plan-cell${iso === today ? " is-today" : ""}" data-row="${escapeHtml(r.key)}" data-day="${i}">${list.length ? `<ul class="plan-cards">${list.map((a) => `<li>${planCardHtml(a, { draggable: true })}</li>`).join("")}</ul>` : '<span class="sr-only">frei</span>'}</td>`;
         }).join("")}
@@ -434,13 +480,22 @@ async function renderPlanning() {
     </table></div>
     <div class="plan-days">${days.map((iso, i) => {
       const list = shown.filter((a) => dayIndex(a.startsAt) === i);
+      const events = wartungenByDay.get(i) || [];
       return `<section class="plan-day${iso === today ? " is-today" : ""}" aria-labelledby="pd-${iso}">
         <h3 id="pd-${iso}">${dayHead(iso)}</h3>
         ${list.length ? `<ul class="plan-cards">${list.map((a) => `<li>${planCardHtml(a, { withWho: true })}</li>`).join("")}</ul>` : '<p class="muted">Keine Termine.</p>'}
+        ${events.length ? `<ul class="plan-cards">${events.map((e) => `<li>${wartungCardHtml(e)}</li>`).join("")}</ul>` : ""}
       </section>`;
     }).join("")}</div>`}
     <p class="hint">Termine werden in der Ticketakte unter „Planung" angelegt. In der Tabelle lässt sich ein Termin mit der Maus auf einen anderen Tag oder Techniker ziehen (per Tastatur: in der Ticketakte „Bearbeiten"). Zeichen: ${Object.values(APPT_STATUS).map((s) => `${s.sign} ${s.word}`).join(", ")}.</p>
   `;
+
+  document.getElementById("plan-wartungen").addEventListener("change", (e) => {
+    const qp = new URLSearchParams(currentQuery || "");
+    if (e.target.checked) qp.set("wartungen", "1"); else qp.delete("wartungen");
+    navigate(`#/planung${qp.toString() ? `?${qp}` : ""}`);
+  });
+  wireViewSegment(view);
 
   // Über render(): Ladezustand, Fehleranzeige und Kopf kommen so vom selben Weg wie beim Reiterwechsel.
   const go = (iso) => {
@@ -489,7 +544,9 @@ function wirePlanDragDrop(root, appts, days) {
   });
   const targetCell = (ev) => {
     const cell = ev.target.closest && ev.target.closest(".plan-cell[data-row]");
-    return cell && dragged && cell.dataset.row !== "none" ? cell : null;
+    // „Ohne Zuordnung" und „Wartungen" sind keine Ziele — Wartungen sind keine Person/Gruppe und
+    // werden in den Wartungsplänen gepflegt, nicht per Ziehen in der Planung.
+    return cell && dragged && cell.dataset.row !== "none" && cell.dataset.row !== "wartungen" ? cell : null;
   };
   grid.addEventListener("dragover", (ev) => {
     const cell = targetCell(ev);

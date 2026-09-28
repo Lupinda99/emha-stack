@@ -487,21 +487,21 @@ function flash(message, kind = "ok") {
 // (früherer Sammelreiter) führt zum Leistungsnachweis.
 const DAILY_TABS = ["tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
+// Gruppen (Task 11, Mehr-Menü neu gegliedert): Arbeit · Stammdaten · Auswertung · Einstellungen.
 const PAGES = {
-  abrechnung: { title: "Abrechnung", group: "Abrechnung", perm: "abrechnung.laeufe" },
-  report: { title: "Leistungsnachweis", group: "Abrechnung", perm: "abrechnung.sehen" },
-  monatsbericht: { title: "Monatsberichte", group: "Abrechnung", perm: "abrechnung.sehen" },
-  stats: { title: "Berichte", group: "Abrechnung", perm: "abrechnung.sehen" },
-  contracts: { title: "Verträge", group: "Stammdaten" },
-  customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
+  wartungsplaene: { title: "Wartungspläne", group: "Arbeit", perm: "wartungsplaene.verwalten" },
+  automationen: { title: "Automationen", group: "Arbeit", perm: "automatisierungen.verwalten" },
+  email: { title: "E-Mail-Eingang", group: "Arbeit", perm: "einstellungen.verwalten" },
+  kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
   textvorlagen: { title: "Textvorlagen", group: "Stammdaten" },
-  kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
-  kalender: { title: "Wartungskalender", group: "System" },
-  automationen: { title: "Automationen", group: "System", perm: "automatisierungen.verwalten" },
-  wartungsplaene: { title: "Wartungspläne", group: "System", perm: "wartungsplaene.verwalten" },
-  email: { title: "E-Mail-Eingang", group: "System", perm: "einstellungen.verwalten" },
-  admin: { title: "Einstellungen", group: "System", perm: "einstellungen.verwalten" },
+  contracts: { title: "Serviceverträge", group: "Stammdaten" },
+  customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
+  abrechnung: { title: "Abrechnung", group: "Auswertung", perm: "abrechnung.laeufe" },
+  report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
+  stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
+  monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
+  admin: { title: "Einstellungen", group: "Einstellungen", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
 const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new", "zeit"];
@@ -610,32 +610,34 @@ function moreMenuHtml(itemsHtml, { id = "hdr-more", label = "Mehr" } = {}) {
   </div>`;
 }
 
-// Das Mehr-Menü des Moduls: Abrechnung · Stammdaten · System (Spec 2.5). Verwaltungsseiten, die
-// nur Administratoren öffnen dürfen, erscheinen gar nicht erst für andere.
+// Das Mehr-Menü des Moduls: Arbeit · Stammdaten · Auswertung · Einstellungen (Task 11, Navigation
+// Welle 3). Verwaltungsseiten, die nur Administratoren öffnen dürfen, erscheinen gar nicht erst für
+// andere. Der Wartungskalender ist keine eigene Seite mehr (→ Planung, Ebene „Wartungen einblenden").
 function moduleMenuItemsHtml() {
   const link = (hash, label, hint) => `<a class="menu-item" role="menuitem" href="${hash}"${activeTab === hash.slice(2).split("?")[0] ? ' aria-current="page"' : ""}>${escapeHtml(label)}${hint ? `<span class="menu-hint">${escapeHtml(hint)}</span>` : ""}</a>`;
   const allowed = (key) => !PAGES[key].perm || can(PAGES[key].perm);
   const trashUrl = moduleUrl("customers", "/#/papierkorb");
   const groups = [
-    ["Abrechnung", [
+    ["Arbeit", [
+      allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
+      allowed("automationen") ? link("#/automationen", "Automationen") : "",
+      allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
+    ]],
+    ["Stammdaten", [
+      allowed("kategorien") ? link("#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen") : "",
+      link("#/zeitarten", "Zeitarten"),
+      link("#/textvorlagen", "Textvorlagen"),
+      link("#/contracts", "Serviceverträge"),
+      link("#/customers", "Kunden-Meldeformulare"),
+    ]],
+    ["Auswertung", [
       allowed("abrechnung") ? link("#/abrechnung", "Abrechnung", "Monatsabschluss, Läufe") : "",
       allowed("report") ? link("#/report", "Leistungsnachweis") : "",
       allowed("report") && can("abrechnung.export") && can("preise.sehen") ? link("#/report?export=invoice", "Rechnungs-Export (CSV)") : "",
       allowed("stats") ? link("#/stats", "Berichte") : "",
       allowed("monatsbericht") ? link("#/monatsbericht", "Monatsberichte", "SLA, Kennzahlen, PDF") : "",
     ]],
-    ["Stammdaten", [
-      link("#/contracts", "Verträge"),
-      link("#/customers", "Kunden-Meldeformulare"),
-      link("#/zeitarten", "Zeitarten"),
-      link("#/textvorlagen", "Textvorlagen"),
-      allowed("kategorien") ? link("#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen") : "",
-    ]],
-    ["System", [
-      allowed("automationen") ? link("#/automationen", "Automationen") : "",
-      link("#/kalender", "Wartungskalender"),
-      allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
-      allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
+    ["Einstellungen", [
       allowed("admin") ? link("#/admin", "Einstellungen") : "",
       trashUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(trashUrl)}">Papierkorb<span class="menu-hint">im Kundenstamm</span></a>` : "",
     ]],
@@ -687,6 +689,16 @@ function syncShellCustomer(customer) {
 }
 
 async function render() {
+  // Der Wartungskalender ist keine eigene Seite mehr (Task 11, Entscheidung Spec 2026-09-28 #2) —
+  // die Planung zeigt dieselben Wartungen als zuschaltbare Ebene. "kalender" steht nicht mehr in
+  // TABS, darum vor parseHash() prüfen (sonst ginge die Zielseite in der "tickets"-Ausweichadresse
+  // unter) und Query wie den alten "customer="-Parameter mitnehmen.
+  if (/^#\/?kalender(\?|$)/.test(location.hash)) {
+    const qp = new URLSearchParams(location.hash.split("?")[1] || "");
+    qp.set("wartungen", "1");
+    history.replaceState(null, "", `#/planung?${qp}`);
+    return render();
+  }
   const parsed = parseHash();
   const tab = PAGE_ALIASES[parsed.tab] || parsed.tab;
   const { id, query } = parsed;
@@ -726,12 +738,16 @@ async function render() {
   }
   // Design-Runde 3 + Navigation Welle 3: #/tickets?umfang=<mir|gruppen|alle> (Umfang-Umschalter,
   // Vorgabe „mir"), ?sla=<gefaehrdet|gerissen|bald> (Kennzahl „SLA gerissen"), ?unassigned=1
-  // (Kennzahl „Nicht zugewiesen") und ?view=<Schlüssel einer eingebauten Ansicht>.
-  currentUmfang = tab === "tickets" && !activeTicketId ? (new URLSearchParams(query || "").get("umfang") || "").trim() || null : null;
-  const rawListHashFilter = tab === "tickets" && !activeTicketId && query ? hashListFilter(query, builtinViews(), me) : null;
+  // (Kennzahl „Nicht zugewiesen") und ?view=<Schlüssel einer eingebauten Ansicht>. Liste · Board ·
+  // Planung sind Ansichten derselben Auswahl (Spec Abschnitt Tickets) — beim Wechsel (Segment
+  // „Ansicht") nimmt navigate() denselben Query-Teil mit, darum gilt das hier für alle drei Reiter.
+  const scopedTab = (tab === "tickets" || tab === "board" || tab === "planung") && !activeTicketId;
+  currentQuery = scopedTab ? query || "" : currentQuery;
+  currentUmfang = scopedTab ? (new URLSearchParams(query || "").get("umfang") || "").trim() || null : null;
+  const rawListHashFilter = scopedTab && query ? hashListFilter(query, builtinViews(), me) : null;
   // „Meine Gruppen" ohne Mitgliedschaft: kein sinnloser Team-Filter, sondern ein Hinweis mit Link zur
-  // Gruppenpflege statt einer leeren Liste ohne Erklärung (Review Focus 4) — renderTickets() prüft
-  // dieses Feld VOR dem API-Aufruf.
+  // Gruppenpflege statt einer leeren Liste ohne Erklärung (Review Focus 4) — renderTickets()/
+  // renderBoard()/renderPlanning() prüfen dieses Feld VOR dem API-Aufruf.
   scopeNoTeams = !!(rawListHashFilter && rawListHashFilter.noTeams);
   const listHashFilter = rawListHashFilter && !scopeNoTeams ? rawListHashFilter : (rawListHashFilter ? { status: rawListHashFilter.status } : null);
   if (listHashFilter) {
@@ -806,9 +822,6 @@ async function renderPage(tab, query) {
   } else if (tab === "monatsbericht") {
     setPageHeader(tab);
     await renderMonatsbericht(await resolveCustomerParam(params.get("customer")));
-  } else if (tab === "kalender") {
-    setPageHeader(tab);
-    await renderKalender(await resolveCustomerParam(params.get("customer")));
   } else if (tab === "stats") {
     setPageHeader(tab);
     await renderStats();
@@ -1143,6 +1156,29 @@ function wireScopeSwitch(scope) {
   scope.querySelectorAll("[data-scope]").forEach((b) => b.addEventListener("click", () => navigate(`#/tickets?umfang=${b.dataset.scope}`)));
 }
 
+// Liste · Board · Planung = Ansichten derselben Auswahl (Task 11): ein Segment in derselben
+// Werkzeugleiste wie der Umfang-Umschalter, wechselt die Seite und nimmt den Query-Teil
+// (umfang/sla/unassigned/wartungen) mit `currentQuery` mit.
+function viewSegmentHtml(current) {
+  const seg = (key, label) => `<button type="button" class="seg-btn${current === key ? " is-active" : ""}" data-view="${key}" aria-pressed="${current === key}">${label}</button>`;
+  return `<div class="segmented view-segment" role="group" aria-label="Ansicht">
+    ${seg("tickets", "Liste")}${seg("board", "Board")}${seg("planung", "Planung")}
+  </div>`;
+}
+function wireViewSegment(scope) {
+  scope.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => navigate(`#/${b.dataset.view}${currentQuery ? `?${currentQuery}` : ""}`)));
+}
+
+// „Meine Gruppen" ohne Mitgliedschaft (Review Focus 4): derselbe Hinweis auf Liste, Board und
+// Planung statt einer leeren Ansicht ohne Erklärung.
+function groupsEmptyStateHtml() {
+  return `<div class="empty-state">
+    <h2>Du bist in keiner Gruppe</h2>
+    <p>„Meine Gruppen" zeigt Tickets der Gruppen, in denen du Mitglied bist. Mitgliedschaften pflegt die Gruppenverwaltung.</p>
+    <a class="btn btn-primary" href="#/kategorien">Zur Gruppenpflege</a>
+  </div>`;
+}
+
 // --- Tickets ------------------------------------------------------------------------------------
 const EMPTY_FILTER = {
   status: "", customerId: "", assignee: "", teamId: "", q: "",
@@ -1195,6 +1231,9 @@ let contextCustomerId = "";
 // Umfang-Umschalter (Navigation Welle 3): aus der Adresse gelesen (?umfang=), nur für die Anzeige
 // im Umschalter (aria-pressed) — was gilt, steht in ticketFilter. null außerhalb der Ticketliste.
 let currentUmfang = null;
+// Query-Teil der Adresse auf Liste/Board/Planung (umfang, sla, unassigned, wartungen …) — das
+// Segment „Ansicht" nimmt ihn beim Wechsel mit (navigate("#/board?" + currentQuery)).
+let currentQuery = "";
 // „Meine Gruppen" ohne Mitgliedschaft: renderTickets() zeigt dann einen Hinweis mit Link zur
 // Gruppenpflege statt einer leeren Liste (Review Focus 4).
 let scopeNoTeams = false;
@@ -1332,13 +1371,10 @@ async function renderTickets() {
   if (scopeNoTeams) {
     view.innerHTML = `
       ${ticketKpiStripHtml(dash)}
-      <div class="list-toolbar-filters mb-3">${scopeSwitchHtml(currentUmfang)}</div>
-      <div class="empty-state">
-        <h2>Du bist in keiner Gruppe</h2>
-        <p>„Meine Gruppen" zeigt Tickets der Gruppen, in denen du Mitglied bist. Mitgliedschaften pflegt die Gruppenverwaltung.</p>
-        <a class="btn btn-primary" href="#/kategorien">Zur Gruppenpflege</a>
-      </div>`;
+      <div class="list-toolbar-filters mb-3">${viewSegmentHtml("tickets")}${scopeSwitchHtml(currentUmfang)}</div>
+      ${groupsEmptyStateHtml()}`;
     wireKpiStrip(view);
+    wireViewSegment(view);
     wireScopeSwitch(view);
     return;
   }
@@ -1371,6 +1407,7 @@ async function renderTickets() {
     ${ticketKpiStripHtml(dash)}
     <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
       <div class="list-toolbar-filters">
+        ${viewSegmentHtml("tickets")}
         ${scopeSwitchHtml(currentUmfang)}
         ${viewSelectHtml(data.facets)}
         ${statusBarHtml(data.facets)}
@@ -1469,6 +1506,7 @@ async function renderTickets() {
   wireViewSelect(view);
   wireKpiStrip(view);
   wireScopeSwitch(view);
+  wireViewSegment(view);
 
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
@@ -1631,6 +1669,13 @@ function boardCardHtml(t) {
 }
 
 async function renderBoard() {
+  // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): wie in der Liste ein
+  // Hinweis statt eines sinnlosen Team-Filters — Board/Liste/Planung sind dieselbe Auswahl.
+  if (scopeNoTeams) {
+    view.innerHTML = `<div class="list-toolbar-filters mb-3">${viewSegmentHtml("board")}</div>${groupsEmptyStateHtml()}`;
+    wireViewSegment(view);
+    return;
+  }
   await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags()]);
   const params = new URLSearchParams();
   for (const k of ["customerId", "priority", "tagId", "q"]) if (boardFilter[k]) params.set(k, boardFilter[k]);
@@ -1659,6 +1704,7 @@ async function renderBoard() {
     ${respBarHtml(facets)}
     <form class="list-toolbar no-print" id="board-filter" role="search" aria-label="Board filtern">
       <div class="list-toolbar-filters">
+        ${viewSegmentHtml("board")}
         <label class="sr-only" for="b-customer">Kunde</label>
         <select id="b-customer">${customerOptionsHtml(boardFilter.customerId, { empty: "Alle Kunden" })}</select>
         <label class="sr-only" for="b-priority">Priorität</label>
@@ -1720,6 +1766,7 @@ async function renderBoard() {
   });
 
   wireBoard();
+  wireViewSegment(view);
 }
 
 async function moveCard(ticketId, status, fromStatus) {
@@ -3960,146 +4007,6 @@ async function setupMonatsberichtPortal(qs) {
       box.disabled = false;
     }
   });
-}
-
-// --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24) ----------
-// Monat- ODER Wochenraster (Liste auf schmalen Schirmen per CSS, siehe .cal-list/.cal-grid),
-// Filter Kunde und Zuständig gelten für beide Ansichten, heute markiert (mit Wort, nicht nur
-// Farbe). Klick öffnet den Wartungsplan — bei Administratoren direkt im Bearbeiten-Dialog, sonst
-// auf der Verwaltungsseite (dort steht, warum sie ihn nicht ändern können). Runbook-Zeitpläne
-// stehen hier bewusst nicht drin (dokumentierte Grenze, siehe docs/module/tickets.md).
-let kalenderState = { customerId: "", assignee: "", view: "monat", year: 0, month: 0, weekAnchor: "" };
-
-function kalenderMonthBounds(year, month0) {
-  const from = new Date(year, month0, 1);
-  const to = new Date(year, month0 + 1, 1);
-  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  return { from: iso(from), to: iso(new Date(to.getTime() - 86400000)) };
-}
-
-// Woche Montag–Sonntag, die den übergebenen Tag (JJJJ-MM-TT) enthält.
-function kalenderWeekBounds(weekAnchorIso) {
-  const anchor = new Date(`${weekAnchorIso}T00:00:00`);
-  const offset = (anchor.getDay() + 6) % 7; // 0 = Montag
-  const monday = new Date(anchor.getTime() - offset * 86400000);
-  const sunday = new Date(monday.getTime() + 6 * 86400000);
-  return { from: localIsoDay(monday), to: localIsoDay(sunday), monday, sunday };
-}
-
-async function renderKalender(customerParam) {
-  await Promise.all([loadCustomers(), loadUsers()]);
-  const today = new Date();
-  if (!kalenderState.year) kalenderState = { customerId: customerParam || "", assignee: "", view: "monat", year: today.getFullYear(), month: today.getMonth(), weekAnchor: todayIso() };
-  else if (customerParam) kalenderState.customerId = customerParam;
-  const isWeek = kalenderState.view === "woche";
-  view.innerHTML = `
-    <div class="tabs is-pills" role="tablist" aria-label="Ansicht">
-      <button type="button" role="tab" aria-selected="${!isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? "" : " active"}" id="cal-view-monat">Monat</button>
-      <button type="button" role="tab" aria-selected="${isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? " active" : ""}" id="cal-view-woche">Woche</button>
-    </div>
-    <form class="card" id="cal-filter">
-      <div class="field-row">
-        ${field(`<label for="cal-customer">Kunde</label>`, `<select id="cal-customer">${customerOptionsHtml(kalenderState.customerId, { empty: "Alle Kunden" })}</select>`)}
-        ${field(`<label for="cal-assignee">Zuständig</label>`, `<select id="cal-assignee">${userOptionsHtml(kalenderState.assignee, { empty: "Alle" })}</select>`)}
-      </div>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-prev">${isWeek ? "‹ Vorwoche" : "‹ Vormonat"}</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-today">Heute</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-next">${isWeek ? "Folgewoche ›" : "Folgemonat ›"}</button>
-      </div>
-    </form>
-    <div id="cal-body" class="mt-4"></div>
-  `;
-  document.getElementById("cal-customer").addEventListener("change", (e) => { kalenderState.customerId = e.target.value; loadKalender(); });
-  document.getElementById("cal-assignee").addEventListener("change", (e) => { kalenderState.assignee = e.target.value; loadKalender(); });
-  document.getElementById("cal-view-monat").addEventListener("click", () => { if (kalenderState.view !== "monat") { kalenderState.view = "monat"; renderKalender(); } });
-  document.getElementById("cal-view-woche").addEventListener("click", () => { if (kalenderState.view !== "woche") { kalenderState.view = "woche"; renderKalender(); } });
-  document.getElementById("cal-prev").addEventListener("click", () => {
-    if (kalenderState.view === "woche") kalenderState.weekAnchor = localIsoDay(new Date(new Date(`${kalenderState.weekAnchor}T00:00:00`).getTime() - 7 * 86400000));
-    else { kalenderState.month -= 1; if (kalenderState.month < 0) { kalenderState.month = 11; kalenderState.year -= 1; } }
-    loadKalender();
-  });
-  document.getElementById("cal-next").addEventListener("click", () => {
-    if (kalenderState.view === "woche") kalenderState.weekAnchor = localIsoDay(new Date(new Date(`${kalenderState.weekAnchor}T00:00:00`).getTime() + 7 * 86400000));
-    else { kalenderState.month += 1; if (kalenderState.month > 11) { kalenderState.month = 0; kalenderState.year += 1; } }
-    loadKalender();
-  });
-  document.getElementById("cal-today").addEventListener("click", () => { kalenderState.year = today.getFullYear(); kalenderState.month = today.getMonth(); kalenderState.weekAnchor = todayIso(); loadKalender(); });
-  await loadKalender();
-}
-
-async function openPlanFromCalendar(recurringId) {
-  if (!can("wartungsplaene.verwalten")) { navigate("#/wartungsplaene"); return; }
-  const list = await api("/api/recurring");
-  const plan = list.recurring.find((p) => p.id === recurringId);
-  if (plan) openRecurringDialog(plan);
-}
-
-async function loadKalender() {
-  const body = document.getElementById("cal-body");
-  body.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Kalender …</span><div class="skeleton-block"></div></div>`;
-  const isWeek = kalenderState.view === "woche";
-  const bounds = isWeek ? kalenderWeekBounds(kalenderState.weekAnchor) : kalenderMonthBounds(kalenderState.year, kalenderState.month);
-  const params = new URLSearchParams({ from: bounds.from, to: bounds.to });
-  if (kalenderState.customerId) params.set("customer", kalenderState.customerId);
-  if (kalenderState.assignee) params.set("assignee", kalenderState.assignee);
-  let r;
-  try {
-    r = await api(`/api/recurring/calendar?${params.toString()}`);
-  } catch (err) {
-    body.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
-    return;
-  }
-  const byDay = new Map();
-  for (const e of r.events) {
-    const day = localIsoDay(new Date(e.at));
-    if (!byDay.has(day)) byDay.set(day, []);
-    byDay.get(day).push(e);
-  }
-  const todayStr = todayIso();
-  const dayCellHtml = (d, inRange) => {
-    const iso = localIsoDay(d);
-    const events = byDay.get(iso) || [];
-    const isToday = iso === todayStr;
-    const head = isWeek ? `${WEEKDAY_LABELS[((d.getDay() + 6) % 7) + 1]}, ${d.getDate()}.${d.getMonth() + 1}.` : String(d.getDate());
-    return `<div class="cal-cell${inRange ? "" : " is-outside"}${isToday ? " is-today" : ""}${isWeek ? " is-week" : ""}">
-      <div class="cal-cell-head">${head}${isToday ? ' <span class="status-ok">heute</span>' : ""}</div>
-      ${events.map((e) => `<button type="button" class="cal-event" data-id="${e.recurringId}" title="${escapeHtml(e.title)} · ${escapeHtml(e.customerName)}">${escapeHtml(e.customerName)}: ${escapeHtml(e.title)}</button>`).join("")}
-    </div>`;
-  };
-  const weekdayHead = WEEKDAY_LABELS ? [1, 2, 3, 4, 5, 6, 7].map((w) => `<div class="cal-weekday">${WEEKDAY_LABELS[w].slice(0, 2)}</div>`).join("") : "";
-  let heading, cellsHtml;
-  if (isWeek) {
-    const fmtShort = (d) => d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
-    heading = `Woche ${fmtShort(bounds.monday)} – ${fmtShort(bounds.sunday)} ${bounds.sunday.getFullYear()}`;
-    const cells = [];
-    for (let i = 0; i < 7; i += 1) cells.push(new Date(bounds.monday.getTime() + i * 86400000));
-    cellsHtml = cells.map((d) => dayCellHtml(d, true)).join("");
-  } else {
-    heading = new Date(kalenderState.year, kalenderState.month, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
-    // Monatsraster: Montag zuerst, volle Wochen (auch Tage aus dem Nachbarmonat, damit keine
-    // Woche abgeschnitten wirkt) — Termine dieser Tage bleiben leer, sie gehören nicht in diesen
-    // Monat.
-    const first = new Date(kalenderState.year, kalenderState.month, 1);
-    const startOffset = (first.getDay() + 6) % 7; // 0 = Montag
-    const gridStart = new Date(kalenderState.year, kalenderState.month, 1 - startOffset);
-    const cells = [];
-    for (let i = 0; i < 42; i += 1) cells.push(new Date(gridStart.getTime() + i * 86400000));
-    cellsHtml = cells.map((d) => dayCellHtml(d, d.getMonth() === kalenderState.month)).join("");
-  }
-  body.innerHTML = `
-    <h2 class="m-0 mb-3">${heading}${r.events.length ? "" : ` — keine Termine`}</h2>
-    <div class="cal-grid" role="table" aria-label="Wartungskalender ${heading}">
-      <div class="cal-weekdays" role="row">${weekdayHead}</div>
-      <div class="cal-days">${cellsHtml}</div>
-    </div>
-    <ul class="cal-list">
-      ${[...byDay.keys()].sort().map((day) => `<li class="cal-list-day"><strong>${fmtDay(day)}${day === todayStr ? " (heute)" : ""}</strong>
-        <ul>${byDay.get(day).map((e) => `<li><button type="button" class="cal-event" data-id="${e.recurringId}">${escapeHtml(e.customerName)}: ${escapeHtml(e.title)} <span class="muted">${e.assignee ? `· ${escapeHtml(userLabel(e.assignee))}` : ""} · ${escapeHtml(e.rhythm)}</span></button></li>`).join("")}</ul>
-      </li>`).join("") || `<li class="muted">Keine Termine in diesem Zeitraum.</li>`}
-    </ul>
-  `;
-  body.querySelectorAll(".cal-event").forEach((btn) => btn.addEventListener("click", () => openPlanFromCalendar(Number(btn.dataset.id))));
 }
 
 // --- Laufende Zeitmessung (Leiste am unteren Rand) ------------------------------------------------

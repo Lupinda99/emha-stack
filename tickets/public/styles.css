@@ -575,6 +575,9 @@ textarea.inline-editor { resize: vertical; }
 .plan-card.is-erledigt { border-left-color: var(--ok); }
 .plan-card.is-abgesagt { border-left-color: var(--border); color: var(--muted); }
 .plan-card.is-abgesagt .plan-card-title { text-decoration: line-through; }
+/* Wartungen (Task 11, Ebene „Wartungen einblenden"): eigene Terminart, gestrichelter Rand statt
+   nur einer anderen Farbe — bleibt auch ohne Farbwahrnehmung von einem Ticket-Termin unterscheidbar. */
+.plan-card.is-wartung { border-left-style: dashed; border-left-color: var(--muted); }
 .plan-card-top { display: flex; align-items: center; gap: 6px; }
 .plan-card-time { font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
 .plan-card-status { margin-left: auto; font-weight: var(--fw-semibold); }
@@ -651,30 +654,6 @@ textarea.inline-editor { resize: vertical; }
    MID_HIDE greift dann nicht (Nachbesserung e1-fix). Ab 1480 px wieder die volle Spaltenauswahl. */
 @media (min-width: 641px) and (max-width: 1480px) {
   .data-table.is-cards .col-mid { display: none; }
-}
-
-/* --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24) -----
-   Monat- oder Wochenraster ab 640 px, darunter eine chronologische Liste (siehe Auftrag "Liste auf
-   dem Handy") — dieselben Daten, zwei Auszeichnungen; keine Layout-Umschaltung per JS nötig. Die
-   Wochenansicht nutzt dieselben Bausteine (.cal-grid/.cal-cell/.cal-list), nur mit sieben statt
-   42 Zellen und mehr Platz je Tag (.is-week). */
-.cal-weekdays { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); margin-bottom: var(--space-1); }
-.cal-weekday { font-size: var(--fs-xs); color: var(--muted); text-align: center; padding: var(--space-1); }
-.cal-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); }
-.cal-cell { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-1); min-height: 6rem; display: flex; flex-direction: column; gap: var(--space-1); background: var(--card); }
-.cal-cell.is-week { min-height: 14rem; }
-.cal-cell.is-outside { opacity: .45; }
-.cal-cell.is-today { border-color: var(--accent); background: var(--accent-wash); }
-.cal-cell-head { font-size: var(--fs-xs); font-weight: 600; display: flex; gap: var(--space-1); align-items: baseline; }
-.cal-event { display: block; width: 100%; text-align: left; font-size: var(--fs-xs); background: var(--accent-wash); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 2px var(--space-1); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cal-event:hover, .cal-event:focus-visible { background: var(--accent); color: var(--accent-contrast); outline: none; }
-.cal-list { display: none; list-style: none; margin: 0; padding: 0; }
-.cal-list-day { border-top: 1px solid var(--border); padding: var(--space-2) 0; }
-.cal-list-day ul { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: grid; gap: var(--space-1); }
-.cal-list-day .cal-event { border-radius: var(--radius-sm); white-space: normal; }
-@media (max-width: 640px) {
-  .cal-grid { display: none; }
-  .cal-list { display: block; }
 }
 
 /* Abwesenheit aus „Mein Konto" beim Zuweisen (Re-Audit S4). */
