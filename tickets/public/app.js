@@ -4801,13 +4801,15 @@ async function mountTeamsAdmin(afterEl) {
     <div class="card-head"><h2>Gruppen</h2><span class="muted">${data.teams.length}</span></div>
     <p class="muted">Gruppen sind Warteschlangen neben der Person (z. B. „Ad-hoc“, „Werkstatt“). Ein Ticket kann eine Gruppe und zusätzlich einen Bearbeiter haben. Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
     <div class="table-wrap"><table class="data-table"><caption class="sr-only">Gruppen</caption>
-      <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col" class="num">Mitglieder</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${data.teams.map((g) => `<tr data-row-menu="">
         <td><button type="button" class="row-link team-edit" data-id="${g.id}">${escapeHtml(g.name)}</button></td>
         <td class="num">${g.sortOrder}</td>
         <td class="num">${g.ticketCount}</td>
+        <td class="num"><button type="button" class="row-link team-members" data-id="${g.id}">${g.members.length}</button></td>
         <td>${g.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Inaktiv</span>'}</td>
         <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${g.name}`)}<div data-row-actions hidden>
+          <button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}">Mitglieder</button>
           <button type="button" class="btn btn-danger btn-sm team-del" data-id="${g.id}" ${g.ticketCount ? `disabled title="Hängt an ${g.ticketCount} Ticket(s) — deaktivieren statt löschen"` : ""}>Löschen</button>
         </div></td>
       </tr>`).join("")}</tbody>
@@ -4857,6 +4859,25 @@ async function mountTeamsAdmin(afterEl) {
       await api(`/api/teams/${g.id}`, { method: "DELETE" });
       render();
     } catch (x) { fail(x.message); }
+  }));
+  sec.querySelectorAll(".team-members").forEach((b) => b.addEventListener("click", async () => {
+    const g = data.teams.find((x) => String(x.id) === b.dataset.id);
+    const users = await loadUsers();
+    const current = new Set(g.members);
+    const overlay = openDialog(`
+      <h2>Mitglieder von „${escapeHtml(g.name)}“</h2>
+      <p class="muted">Wer hier steht, sieht die Gruppe unter „Meine Gruppen“.</p>
+      <form id="team-members-form" class="stack">
+        <div class="prot-pick">${users.length ? users.map((u) => `<label class="check"><input type="checkbox" value="${escapeHtml(u.username)}" ${current.has(u.username) ? "checked" : ""}> ${escapeHtml(u.name || u.username)}</label>`).join("") : '<p class="muted">Noch niemand in der Nutzerliste.</p>'}</div>
+        <p class="field-error form-error" hidden></p>
+        <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
+      </form>`);
+    wireDialogForm(overlay, "#team-members-form", async () => {
+      const members = [...overlay.querySelectorAll('#team-members-form input[type="checkbox"]:checked')].map((c) => c.value);
+      await api(`/api/teams/${g.id}/members`, { method: "PUT", body: { members } });
+      overlay.remove();
+      render();
+    });
   }));
 }
 

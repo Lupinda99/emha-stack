@@ -1924,7 +1924,12 @@ function createApp(options = {}) {
   app.get("/api/me", (req, res) => {
     const u = authUser(req);
     if (u.username) q.touchUser.run(u.username, u.name || null, u.email || null, Date.now());
-    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], emailAvailable: emailAvailable(), brandName: BRAND_NAME });
+    // „Meine Gruppen“ (Navigation Welle 3): nur aktive Teams zählen, eine deaktivierte Gruppe
+    // verschwindet so ohne eigenen Aufräumschritt aus dem Umschalter.
+    const teamIds = u.username
+      ? db.prepare(`SELECT tm.team_id AS id FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE tm.username = ? AND t.active = 1 ORDER BY t.sort_order ASC, t.id ASC`).all(u.username).map((r) => r.id)
+      : [];
+    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], emailAvailable: emailAvailable(), brandName: BRAND_NAME, teamIds });
   });
 
   app.get("/api/users", async (req, res) => {
@@ -1950,7 +1955,26 @@ function createApp(options = {}) {
          (SELECT COUNT(*) FROM tickets t WHERE t.team_id = tm.id) AS ticketCount
        FROM teams tm ORDER BY tm.sort_order ASC, tm.name COLLATE NOCASE ASC`
     ).all();
-    res.json({ teams: rows.map((r) => ({ ...r, active: !!r.active })) });
+    // Mitglieder je Team dazuholen (eigene Abfrage statt GROUP_CONCAT: bleibt eine saubere Liste
+    // auch bei Namen mit Komma, und leere Teams brauchen kein Sonderfall-Parsing).
+    const members = db.prepare("SELECT team_id AS teamId, username FROM team_members ORDER BY username COLLATE NOCASE ASC").all();
+    const byTeam = new Map();
+    for (const m of members) { if (!byTeam.has(m.teamId)) byTeam.set(m.teamId, []); byTeam.get(m.teamId).push(m.username); }
+    res.json({ teams: rows.map((r) => ({ ...r, active: !!r.active, members: byTeam.get(r.id) || [] })) });
+  });
+  // Mitgliederliste einer Gruppe ersetzen (Navigation Welle 3, Voraussetzung „Meine Gruppen").
+  // Recht wie jede Stammdaten-Route über lib/permissions.js (Muster /api/teams/...).
+  app.put("/api/teams/:id/members", (req, res) => {
+    const row = q.team.get(req.params.id);
+    if (!row) return res.status(404).json({ error: "Nicht gefunden" });
+    const v = V.validateTeamMembers(req.body);
+    if (v.error) return res.status(400).json({ error: v.error });
+    db.transaction(() => {
+      db.prepare("DELETE FROM team_members WHERE team_id = ?").run(row.id);
+      const insert = db.prepare("INSERT INTO team_members (team_id, username) VALUES (?, ?)");
+      for (const username of v.value) insert.run(row.id, username);
+    })();
+    res.json({ ok: true, members: v.value });
   });
   // Dieselbe Form wie Kategorien (Name, Reihenfolge, aktiv) — also dieselbe Prüfung.
   app.post("/api/teams", (req, res) => {
