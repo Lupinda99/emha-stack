@@ -50,6 +50,7 @@ const trash = require("./trash");
 const { idParam } = require("./id-param");
 const { parseBulkLocationTarget } = require("./lib/bulk-location");
 const { cancelQueuedInstalls, brakeScope } = require("./lib/patch-brake");
+const { killSwitchRightsNeeded, missingRight } = require("./lib/brake-rights");
 const { parseModelJson } = require("./llm-json");
 const anthropicGuard = require("./lib/anthropic-guard");
 const { computeAssetVersion, versionAssetUrls } = require("./lib/asset-version");
@@ -3758,16 +3759,20 @@ app.get("/api/rmm/flags", async (req, res) => {
 });
 
 app.put("/api/rmm/flags", async (req, res) => {
-  if (!requirePermission(req, res, "rmm.flags.edit")) return;
   const flag = String(req.body?.flag || "");
+  // Fixrunde 4: Rechte je Schalter (lib/brake-rights.js) — Patch-Notbremse ziehen auch mit
+  // rmm.patch.approve, jeden Notaus LÖSEN nur mit rmm.notaus.loesen.
+  {
+    const def = featureFlags.FLAGS[flag];
+    const need = killSwitchRightsNeeded({ flag, killSwitch: !!(def && def.killSwitch), release: req.body?.enabled === true });
+    const miss = missingRight(need, (r) => hasPermission(req, r));
+    if (miss && !requirePermission(req, res, miss)) return;
+  }
   const scope = String(req.body?.scope || "global");
   const scopeId = scope === "global" ? null : Number(req.body?.scope_id);
   const enabled = req.body?.enabled === true;
   if (!featureFlags.FLAGS[flag]) return res.status(400).json({ error: "Unbekanntes Flag." });
   if (featureFlags.FLAGS[flag].planned) return res.status(400).json({ error: "Dieses Flag ist noch geplant und lässt sich nicht schalten." });
-  // Review M2: einen Notaus-Schalter wieder AN zu legen (= den Notaus lösen) braucht ein eigenes
-  // Recht, standardmäßig nur Admins. Auslösen darf weiter jeder mit rmm.flags.edit.
-  if (featureFlags.FLAGS[flag].killSwitch && enabled && !requirePermission(req, res, "rmm.notaus.loesen")) return;
   if (!featureFlags.SCOPES.includes(scope)) return res.status(400).json({ error: "Unbekannte Ebene." });
   if (scope !== "global" && !Number.isInteger(scopeId)) return res.status(400).json({ error: "Kennung der Ebene fehlt." });
   if (scope !== "global") {
@@ -3829,10 +3834,15 @@ function revokeRemoteForLock(opts, auditBase) {
 }
 
 app.delete("/api/rmm/flags/:id", async (req, res) => {
-  if (!requirePermission(req, res, "rmm.flags.edit")) return;
-  // Review M2: eine AUS-Zeile eines Notaus-Schalters zu entfernen löst den Notaus — eigenes Recht.
+  // Eine AUS-Zeile eines Notaus-Schalters zu entfernen löst den Notaus — rmm.notaus.loesen
+  // (lib/brake-rights.js, wie PUT).
   const cur = (await pool.query(`SELECT flag, enabled FROM rmm_feature_flags WHERE id = $1`, [Number(req.params.id) || 0])).rows[0];
-  if (cur && featureFlags.FLAGS[cur.flag]?.killSwitch && cur.enabled === false && !requirePermission(req, res, "rmm.notaus.loesen")) return;
+  {
+    const def = cur ? featureFlags.FLAGS[cur.flag] : null;
+    const need = killSwitchRightsNeeded({ flag: cur ? cur.flag : "", killSwitch: !!(def && def.killSwitch), release: !!(cur && cur.enabled === false) });
+    const miss = missingRight(need, (r) => hasPermission(req, r));
+    if (miss && !requirePermission(req, res, miss)) return;
+  }
   const { rows } = await pool.query(`DELETE FROM rmm_feature_flags WHERE id = $1 AND scope <> 'global' RETURNING flag, scope, scope_id`, [req.params.id]);
   if (rows.length === 0) return res.status(404).json({ error: "Ausnahme nicht gefunden (globale Einträge werden umgeschaltet, nicht gelöscht)." });
   await logAudit(pool, {

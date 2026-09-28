@@ -156,7 +156,12 @@ async function mountAgentReleases(container) {
 
 // Notbremse und Halte (Tiefen-Audit A8, P1-3). Steht über der Liste, damit ein gezogener
 // Bremshebel nicht übersehen wird.
+// Rechte (wie Notaus): ziehen mit rmm.patch.approve oder rmm.flags.edit, lösen nur mit
+// rmm.notaus.loesen — der Server erzwingt dasselbe (lib/brake-rights.js).
 function patchBrakeHtml(brake, mayApprove) {
+  const mayPull = can("rmm.patch.approve") || can("rmm.flags.edit");
+  const mayRelease = can("rmm.notaus.loesen");
+  const other = brake.other || 0;
   const holds = brake.holds || [];
   const stopped = brake.stopped;
   const SOURCE = { gate: "Gesundheits-Tor", manual: "von Hand", withdraw: "Freigabe zurückgezogen" };
@@ -165,13 +170,13 @@ function patchBrakeHtml(brake, mayApprove) {
       <div class="justify-between cluster">
         <h2 class="m-0">Notbremse</h2>
         ${stopped ? rmmStatusBadge("danger", `gezogen für alle Kunden — ${stopped.by}, ${window.stackFormat.dateTime(stopped.at)}`)
-          : brake.customers.length ? rmmStatusBadge("warn", `gezogen für ${brake.customers.length} ${brake.customers.length === 1 ? "Kunde" : "Kunden"}`) : rmmStatusBadge("ok", "nicht gezogen")}
+          : brake.customers.length || other ? rmmStatusBadge("warn", [brake.customers.length ? `gezogen für ${brake.customers.length} ${brake.customers.length === 1 ? "Kunde" : "Kunden"}` : "", other ? `${other} ${other === 1 ? "Standort/Gerät" : "Standorte/Geräte"}` : ""].filter(Boolean).join(" und ")) : rmmStatusBadge("ok", "nicht gezogen")}
       </div>
       <p class="m-0">Hält jede Update-Installation sofort an — automatisch wie von Hand — und bricht wartende Installationen ab. Schon laufende Installationen laufen zu Ende. Suchen laufen weiter.</p>
       ${brake.customers.length ? `<p class="m-0">Gezogen für: ${brake.customers.map((c) => `<a href="#/kunden/${c.customerId}/rmm?abschnitt=notaus"><strong>${escapeHtml(c.customerName)}</strong></a> <span class="muted">(${escapeHtml(c.by)})</span>`).join(" · ")} <span class="muted">— je Kunde ziehen und lösen: Kunde › RMM-Einstellungen › Notaus.</span></p>` : ""}
-      ${mayApprove ? `<div class="cluster">
-        ${stopped ? `<button type="button" class="btn btn-primary" data-brake="release">Notbremse lösen (alle Kunden) …</button>` : `<button type="button" class="btn btn-danger" data-brake="stop">Notbremse ziehen …</button>`}
-      </div>` : ""}
+      ${other ? `<p class="m-0">Außerdem bei <strong>${other} ${other === 1 ? "Standort oder Gerät" : "Standorten oder Geräten"}</strong> gezogen — zu sehen und zu lösen beim jeweiligen Kunden (RMM-Einstellungen › Notaus); die Liste steht unter <a href="#/rmm/flags">Funktionsschalter und Notaus</a>.</p>` : ""}
+      ${stopped ? (mayRelease ? `<div class="cluster"><button type="button" class="btn btn-primary" data-brake="release">Notbremse lösen (alle Kunden) …</button></div>` : `<p class="m-0 text-sm muted">Lösen darf nur, wer „Notaus lösen“ hat.</p>`)
+        : mayPull ? `<div class="cluster"><button type="button" class="btn btn-danger" data-brake="stop">Notbremse ziehen …</button></div>` : ""}
       ${holds.length ? `<h3 class="mt-2 mb-0 mx-0">Zurückgehaltene Updates</h3>
         <ul class="plain-list">${holds.map((h) => `<li>
           <div class="items-baseline cluster">${rmmStatusBadge(h.source === "gate" ? "danger" : "warn", SOURCE[h.source] || h.source)}
@@ -181,12 +186,12 @@ function patchBrakeHtml(brake, mayApprove) {
     </section>`;
 }
 
-function wirePatchBrake(root, customers, rerender) {
+function wirePatchBrake(root, rerender) {
   root.querySelector('[data-brake="stop"]')?.addEventListener("click", async () => {
     const answer = await rmmDialog(`
       <h2>Patch-Notbremse ziehen</h2>
       <form id="brake-form" class="stack">
-        <p class="m-0">Keine neuen Update-Installationen mehr, wartende werden abgebrochen. Lösen geht jederzeit hier.</p>
+        <p class="m-0">Keine neuen Update-Installationen mehr, wartende werden abgebrochen. Lösen darf nur, wer „Notaus lösen“ hat.</p>
         <p class="m-0 muted">Gilt für alle Kunden. Für einen einzelnen Kunden, Standort oder ein Gerät: Kunde › RMM-Einstellungen › Notaus.</p>
         <div class="field"><label for="brake-note">Grund</label><input id="brake-note" maxlength="300" placeholder="z. B. Bluescreen nach KB… auf Testgeräten"></div>
         <div class="cluster"><button type="submit" class="btn btn-danger">Notbremse ziehen</button><button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button></div>
@@ -334,7 +339,7 @@ async function renderRmmUpdates() {
     } catch (err) { stackDialog.error(err.message); }
   });
   view.querySelectorAll("[data-devices]").forEach((b) => b.addEventListener("click", () => openPatchDevices(data.items.find((x) => x.update_id === b.dataset.devices))));
-  wirePatchBrake(view, customers, renderRmmUpdates);
+  wirePatchBrake(view, renderRmmUpdates);
   // Halt bzw. Rückzug einer Freigabe (P1-3).
   view.querySelectorAll("[data-hold]").forEach((b) => b.addEventListener("click", async () => {
     const u = data.items.find((x) => x.update_id === b.dataset.hold);

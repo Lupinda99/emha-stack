@@ -300,6 +300,8 @@ function rmmCustomerStopState(flag, own, stops) {
 
 // D5: Notaus je Standort/Gerät des Kunden — aktive Stopps mit „Lösen", darunter Auslösen.
 function rmmPartStopsHtml(stops, { mayFlags, mayRelease, locations, devices }) {
+  const mayPatch = can("rmm.patch.approve");
+  const pullable = Object.keys(RMM_KILL_SWITCH_LABELS).filter((k) => mayFlags || (k === "patch_rollout" && mayPatch));
   const scopeWord = { location: "Standort", device: "Gerät" };
   const list = stops.length ? `<ul class="rel-list mt-3">${stops.map((f) => {
     const def = RMM_KILL_SWITCH_LABELS[f.flag];
@@ -307,17 +309,17 @@ function rmmPartStopsHtml(stops, { mayFlags, mayRelease, locations, devices }) {
     return `<li class="gap-3 flex-wrap rel-item">
       <span class="status-fail"><span aria-hidden="true">✕</span> ausgelöst</span>
       <span>${escapeHtml(label)}</span>
-      <span class="ml-auto">${!mayFlags ? "" : mayRelease ? `<button type="button" class="btn btn-secondary btn-sm" data-part-release="${f.id}" data-label="${escapeHtml(label)}">Lösen …</button>` : `<span class="text-xs muted">Lösen darf nur, wer „Notaus lösen“ hat.</span>`}</span></li>`;
+      <span class="ml-auto">${!pullable.includes(f.flag) ? "" : mayRelease ? `<button type="button" class="btn btn-secondary btn-sm" data-part-release="${f.id}" data-label="${escapeHtml(label)}">Lösen …</button>` : `<span class="text-xs muted">Lösen darf nur, wer „Notaus lösen“ hat.</span>`}</span></li>`;
   }).join("")}</ul>` : "";
   const targets = [
     ...locations.map((l) => ({ v: `location:${l.id}`, t: `Standort ${l.name}` })),
     ...devices.map((d) => ({ v: `device:${d.id}`, t: `Gerät ${d.name}` })),
   ];
-  const form = mayFlags && targets.length ? `<form class="mt-3 cluster flex-wrap gap-2" id="part-stop-form">
+  const form = pullable.length && targets.length ? `<form class="mt-3 cluster flex-wrap gap-2" id="part-stop-form">
       <label class="sr-only" for="part-stop-target">Standort oder Gerät</label>
       <select id="part-stop-target">${targets.map((x) => `<option value="${x.v}">${escapeHtml(x.t)}</option>`).join("")}</select>
       <label class="sr-only" for="part-stop-flag">Schalter</label>
-      <select id="part-stop-flag">${Object.entries(RMM_KILL_SWITCH_LABELS).map(([k, d]) => `<option value="${k}">${escapeHtml(d.label)}</option>`).join("")}</select>
+      <select id="part-stop-flag">${pullable.map((k) => `<option value="${k}">${escapeHtml(RMM_KILL_SWITCH_LABELS[k].label)}</option>`).join("")}</select>
       <button type="submit" class="btn btn-danger btn-sm">Für Standort/Gerät auslösen …</button>
     </form>` : "";
   return list || form ? `<h3 class="mt-4">Einzelne Standorte und Geräte</h3>${list}${form}` : "";
@@ -482,7 +484,9 @@ async function renderCustomerRmmSettings(customerId) {
       <ul class="rel-list">${(s.customerFlags || []).map((f) => {
         const def = RMM_KILL_SWITCH_LABELS[f.flag] || { label: f.flag, help: "" };
         const st = rmmCustomerStopState(f.flag, f, s.stops);
-        const btn = !mayFlags ? ""
+        // Patch-Notbremse ziehen auch mit rmm.patch.approve, lösen überall nur mit rmm.notaus.loesen.
+        const mayPullThis = mayFlags || (f.flag === "patch_rollout" && can("rmm.patch.approve"));
+        const btn = !mayPullThis ? ""
           : st.ownOff
             ? (mayRelease ? `<button type="button" class="btn btn-secondary btn-sm" data-flag-release="${escapeHtml(f.flag)}" data-flag-id="${f.id}">Lösen …</button>` : `<span class="text-xs muted">Lösen darf nur, wer „Notaus lösen“ hat.</span>`)
             : `<button type="button" class="btn btn-danger btn-sm" data-flag-trigger="${escapeHtml(f.flag)}">Auslösen …</button>`;

@@ -218,10 +218,9 @@ if (!enabled) {
     assert.ok(scan.id, "Suchen laufen weiter");
     assert.ok((await http("GET", "/api/rmm/patches/brake")).body.stopped);
     assert.ok(audit.some((e) => e.action === "patch-brake"));
-    // Kundenbremse lösen hilft nicht gegen die globale.
-    await http("POST", "/api/rmm/patches/brake", { stop: true, customerId: kunde });
-    const partly = await http("POST", "/api/rmm/patches/brake", { stop: false, customerId: kunde });
-    assert.equal(partly.body.stopped, true);
+    // Fixrunde 4: je Kunde schaltet man die Bremse beim Kunden (PUT /api/rmm/flags), nicht hier.
+    const perCustomer = await http("POST", "/api/rmm/patches/brake", { stop: true, customerId: kunde });
+    assert.equal(perCustomer.status, 400);
     const off = await http("POST", "/api/rmm/patches/brake", { stop: false });
     assert.equal(off.body.stopped, false);
     const again = await commandQueue.enqueue(db.pool, { agent: a, type: "PATCH_INSTALL", params: { updateIds: [U], reboot: "notify" }, createdBy: "anna" });

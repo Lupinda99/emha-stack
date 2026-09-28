@@ -1,4 +1,5 @@
 const { cancelQueuedInstalls } = require("./lib/patch-brake");
+const { killSwitchRightsNeeded, missingRight } = require("./lib/brake-rights");
 // Patchmanagement-Routen (Masterplan Kap. 90–94).
 //
 //   rmm.view          ausstehende Updates ansehen (je Gerät, über alle Geräte)
@@ -394,40 +395,30 @@ function register(app, { pool, requirePermission, hasPermission = () => false, l
 
   // Notbremse ziehen oder lösen. customerId null = alle Kunden. Lösen für einen Kunden entfernt
   // dessen Zeile (ein AN auf Kundenebene könnte ein globales AUS nicht überstimmen — Veto).
+  // Fixrunde 4: nur noch global. Je Kunde/Standort/Gerät schreibt EIN Weg die Bremse
+  // (PUT/DELETE /api/rmm/flags aus Kunde › RMM-Einstellungen). Rechte wie dort
+  // (lib/brake-rights.js): ziehen mit rmm.patch.approve oder rmm.flags.edit, lösen nur mit
+  // rmm.notaus.loesen.
   app.post("/api/rmm/patches/brake", async (req, res) => {
-    if (!requirePermission(req, res, "rmm.patch.approve")) return;
-    const customerId = intId(req.body?.customerId);
     const stop = req.body?.stop === true;
-    if (req.body?.customerId && !customerId) return res.status(400).json({ error: "Ungültiger Kunde." });
-    let customerName = "";
-    if (customerId) {
-      const c = (await pool.query(`SELECT name FROM customers WHERE id = $1 AND deleted_at IS NULL`, [customerId])).rows[0];
-      if (!c) return res.status(404).json({ error: "Kunde nicht gefunden." });
-      customerName = c.name;
+    const miss = missingRight(killSwitchRightsNeeded({ flag: "patch_rollout", killSwitch: true, release: !stop }), (r) => hasPermission(req, r));
+    if (miss && !requirePermission(req, res, miss)) return;
+    if (req.body?.customerId !== undefined && req.body?.customerId !== null && req.body?.customerId !== "") {
+      return res.status(400).json({ error: "Die Notbremse je Kunde schaltet man beim Kunden (RMM-Einstellungen › Notaus)." });
     }
     const note = String(req.body?.note || "").trim().slice(0, 300);
-    let out = { cancelled: 0, running: 0 };
-    if (!customerId) {
-      await pool.query(
-        `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ('patch_rollout', 'global', NULL, $1, $2)
-         ON CONFLICT (flag) WHERE scope = 'global' DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-        [!stop, currentUser(req)]);
-    } else if (stop) {
-      await pool.query(
-        `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ('patch_rollout', 'customer', $1, false, $2)
-         ON CONFLICT (flag, scope, scope_id) WHERE scope_id IS NOT NULL DO UPDATE SET enabled = false, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-        [customerId, currentUser(req)]);
-    } else {
-      await pool.query(`DELETE FROM rmm_feature_flags WHERE flag = 'patch_rollout' AND scope = 'customer' AND scope_id = $1`, [customerId]);
-    }
-    if (stop) out = await cancelQueuedInstalls(pool, { customerId });
+    await pool.query(
+      `INSERT INTO rmm_feature_flags (flag, scope, scope_id, enabled, updated_by) VALUES ('patch_rollout', 'global', NULL, $1, $2)
+       ON CONFLICT (flag) WHERE scope = 'global' DO UPDATE SET enabled = EXCLUDED.enabled, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [!stop, currentUser(req)]);
+    const out = stop ? await cancelQueuedInstalls(pool, {}) : { cancelled: 0, running: 0 };
     await logAudit(pool, {
-      customerId: customerId || undefined, entityType: "rmm_feature_flags", entityName: "patch_rollout", action: stop ? "patch-brake" : "patch-brake-released",
-      detail: `${stop ? "Patch-Notbremse gezogen" : "Patch-Notbremse gelöst"} (${customerId ? customerName : "alle Kunden"})${stop ? `: ${out.cancelled} wartende Installationen abgebrochen, ${out.running} laufen zu Ende` : ""}${note ? ` — ${note}` : ""}`,
+      entityType: "rmm_feature_flags", entityName: "patch_rollout", action: stop ? "patch-brake" : "patch-brake-released",
+      detail: `${stop ? "Patch-Notbremse gezogen" : "Patch-Notbremse gelöst"} (alle Kunden)${stop ? `: ${out.cancelled} wartende Installationen abgebrochen, ${out.running} laufen zu Ende` : ""}${note ? ` — ${note}` : ""}`,
       actor: currentUser(req),
     });
-    // Wirkt die Bremse jetzt für diesen Bereich? (Kundenbremse lösen hilft nicht gegen eine globale.)
-    res.json({ ok: true, stopped: !(await featureFlags.isEnabled(pool, "patch_rollout", { customerId })), ...out });
+    // Wirkt die Bremse jetzt (global)?
+    res.json({ ok: true, stopped: !(await featureFlags.isEnabled(pool, "patch_rollout", {})), ...out });
   });
 
   // Halt bzw. Rückzug einer Freigabe für ein Update. withdraw: zusätzlich wartende Installationen
