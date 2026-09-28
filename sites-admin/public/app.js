@@ -99,19 +99,33 @@
     return body;
   }
 
-  function copyLinkButtonHtml(id, link) {
-    return `<div class="input-with-actions">
-      <input id="${id}" type="text" class="mono" readonly value="${escapeHtml(link)}">
-      <button type="button" class="btn-icon link-copy-btn" data-target="${id}" title="Link kopieren">${COPY_ICON}</button>
-    </div>`;
+  // Link als Text + Kopieren-Icon (Design-Runde 2, Paket d2-klein): vorher ein schreibgeschuetztes
+  // Eingabefeld, das wie ein Formularfeld aussah, obwohl man darin nichts eintippt. Jetzt ein
+  // normaler Link zum Anklicken (neuer Tab -- Adresse nach aussen, Regel 7a.3) plus Kopieren-Knopf.
+  function linkCellHtml(link) {
+    return `<span class="link-cell"><a class="mono" href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(link)}</a>
+      <button type="button" class="btn-icon copy-text-btn" data-copy-text="${escapeHtml(link)}" title="Link kopieren" aria-label="Link kopieren">${COPY_ICON}</button></span>`;
   }
 
-  function wireLinkCopyButtons(scopeEl) {
-    scopeEl.querySelectorAll(".link-copy-btn").forEach((btn) => {
+  // Domain-Zelle der Liste: eigene Kundendomain (falls hinterlegt) mit demselben Status-Badge wie im
+  // Verwalten-Panel, sonst ein Gedankenstrich -- die Basisadresse steht schon in der Link-Spalte.
+  function domainCellHtml(client) {
+    const cd = client.customDomain;
+    if (!cd) return `<span class="muted">–</span>`;
+    return `<span class="mono">${escapeHtml(cd.host)}</span> ${verifyBadge(cd.hostVerified)}`;
+  }
+
+  // Ein Kopieren-Knopf fuer beliebigen Text ueber `data-copy-text` (statt einer Eingabefeld-ID wie
+  // bisher `wireLinkCopyButtons`/`wirePasswordInputs.pw-copy-btn`) -- fuer die Link-Spalte, die kein
+  // Feld mehr ist. `dataset.copyWired` verhindert doppelte Listener, weil loadList() bei jedem Reload
+  // neu rendert, aber wireCopyTextButtons() global auf listBody haengt.
+  function wireCopyTextButtons(scopeEl) {
+    scopeEl.querySelectorAll("[data-copy-text]").forEach((btn) => {
+      if (btn.dataset.copyWired) return;
+      btn.dataset.copyWired = "1";
       btn.addEventListener("click", async () => {
-        const input = document.getElementById(btn.dataset.target);
         try {
-          await navigator.clipboard.writeText(input.value || "");
+          await navigator.clipboard.writeText(btn.dataset.copyText || "");
           btn.innerHTML = CHECK_ICON;
           setTimeout(() => (btn.innerHTML = COPY_ICON), 1200);
         } catch (err) {
@@ -121,13 +135,9 @@
     });
   }
 
+  // Datum/Zeit ueber shared/format.js (Playbook 1c) statt eigener toLocaleString-Optionen.
   function fmtDate(iso) {
-    if (!iso) return "-";
-    try {
-      return new Date(iso).toLocaleDateString("de-DE", { year: "numeric", month: "2-digit", day: "2-digit" });
-    } catch (err) {
-      return iso;
-    }
+    return window.stackFormat ? window.stackFormat.date(iso) : (iso || "-");
   }
 
   const overlay = document.getElementById("dialog-overlay");
@@ -174,10 +184,11 @@
 
   const listBody = document.getElementById("list-body");
 
+  // Status nie nur ueber Farbe -- Zeichen + Wort auch hier (vorher ohne Zeichen).
   function statusBadge(hasPassword) {
     return hasPassword
-      ? `<span class="badge badge-warn">geschuetzt</span>`
-      : `<span class="badge badge-ok">offen</span>`;
+      ? `<span class="badge badge-warn">! Geschützt</span>`
+      : `<span class="badge badge-ok">✓ Offen</span>`;
   }
 
   // Status nie nur ueber Farbe: jedes Badge traegt zusaetzlich ein Zeichen/Wort.
@@ -438,12 +449,7 @@
     return `${(n / 1024 / 1024).toFixed(1)} MB`;
   }
   function fmtDateTime(iso) {
-    if (!iso) return "-";
-    try {
-      return new Date(iso).toLocaleString("de-DE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-    } catch (err) {
-      return iso;
-    }
+    return window.stackFormat ? window.stackFormat.dateTime(iso) : (iso || "-");
   }
 
   function publishBlockHtml(client) {
@@ -474,7 +480,7 @@
       <div class="actions">
         <button type="button" class="btn btn-sm btn-primary publish-btn" data-slug="${client.slug}">${UPLOAD_ICON} Veröffentlichen</button>
       </div>
-      ${versions.length ? `<div class="table-wrap"><table class="table"><caption class="sr-only">Versionen</caption>
+      ${versions.length ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Versionen</caption>
         <thead><tr><th scope="col">Version</th><th scope="col">Veröffentlicht</th><th scope="col">Umfang</th><th scope="col"><span class="sr-only">Aktion</span></th></tr></thead>
         <tbody>${rows}</tbody></table></div>` : `<p class="hint">Noch keine ZIP-Veröffentlichung — die Website liegt (falls vorhanden) noch im per scp befüllten Ordner.</p>`}`;
   }
@@ -525,15 +531,73 @@
     });
   }
 
+  // --- Ziel 4: Zugriffsschutz (Design-Runde 2, Paket d2-klein) -------------------------------------
+  // Vorher stand Passwortfeld + "Uebernehmen"/"Entfernen" direkt in der Listenzeile (eine Spalte
+  // "Passwort" neben Name/Link/Angelegt/Status/Aktionen) -- Credential-Regel 4 (maskiert, Auge,
+  // Kopieren) war zwar schon erfuellt, aber die Zeile war ueberladen. Jetzt ein eigener Block im
+  // "Verwalten"-Panel wie Domain/Kontaktformular/Veroeffentlichen.
+  function accessBlockHtml(client) {
+    return `
+      <h3>Zugriffsschutz</h3>
+      <p class="hint">${client.hasPassword ? "Diese Website ist mit einem Passwort geschützt." : "Diese Website ist ohne Passwort frei erreichbar."} ${statusBadge(client.hasPassword)}</p>
+      <div class="field-row">
+        <div class="field">
+          <label for="pw-${client.slug}">${client.hasPassword ? "Neues Passwort" : "Passwort"}</label>
+          ${passwordInputHtml(`pw-${client.slug}`)}
+        </div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-sm btn-primary access-save-btn" data-slug="${client.slug}">Übernehmen</button>
+        ${client.hasPassword ? `<button type="button" class="btn btn-sm btn-ghost access-remove-btn" data-slug="${client.slug}">Entfernen</button>` : ""}
+      </div>`;
+  }
+
+  function wireAccessBlock(scopeEl, client) {
+    wirePasswordInputs(scopeEl);
+    const pwId = `pw-${client.slug}`;
+    scopeEl.querySelector(".access-save-btn").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      const input = document.getElementById(pwId);
+      const password = input.value;
+      if (!password) return;
+      if (passwordTooShort(password)) {
+        stackDialog.warn(`Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        await api(`/api/clients/${encodeURIComponent(client.slug)}`, { method: "PATCH", body: JSON.stringify({ password }) });
+        await loadList();
+      } catch (err) {
+        stackDialog.error(err.message);
+        btn.disabled = false;
+      }
+    });
+    const removeBtn = scopeEl.querySelector(".access-remove-btn");
+    if (removeBtn) {
+      removeBtn.addEventListener("click", async () => {
+        removeBtn.disabled = true;
+        try {
+          await api(`/api/clients/${encodeURIComponent(client.slug)}`, { method: "PATCH", body: JSON.stringify({ password: null }) });
+          await loadList();
+        } catch (err) {
+          stackDialog.error(err.message);
+          removeBtn.disabled = false;
+        }
+      });
+    }
+  }
+
   function manageBlockHtml(client) {
     const ib = client.inbox || {};
     const flag = ib.failed
       ? ` <span class="badge badge-danger">! ${ib.failed} nicht gemailt</span>`
       : ib.unread ? ` <span class="badge badge-info">● ${ib.unread} neu</span>` : "";
     return `<details class="fold">
-      <summary>Verwalten <span class="fold-count">Domain · Kontaktformular · Veröffentlichen</span>${flag}</summary>
+      <summary>Verwalten <span class="fold-count">Domain · Zugriffsschutz · Kontaktformular · Veröffentlichen</span>${flag}</summary>
       <div class="fold-body manage-grid">
         <section class="manage-block" data-block="domain">${domainBlockHtml(client)}</section>
+        <section class="manage-block" data-block="access">${accessBlockHtml(client)}</section>
         <section class="manage-block" data-block="contact">${contactBlockHtml(client)}</section>
         <section class="manage-block" data-block="publish">${publishBlockHtml(client)}</section>
       </div>
@@ -542,6 +606,7 @@
 
   function wireManageBlock(rowEl, client) {
     wireDomainBlock(rowEl.querySelector('[data-block="domain"]'), client);
+    wireAccessBlock(rowEl.querySelector('[data-block="access"]'), client);
     wireContactBlock(rowEl.querySelector('[data-block="contact"]'), client);
     wirePublishBlock(rowEl.querySelector('[data-block="publish"]'), client);
   }
@@ -560,70 +625,26 @@
       return;
     }
     const rows = clients
-      .map((c, i) => {
-        const linkId = `link-${i}`;
-        const pwId = `pw-${i}`;
+      .map((c) => {
         return `<tr data-slug="${escapeHtml(c.slug)}">
           <td>${escapeHtml(c.label)}</td>
-          <td>${copyLinkButtonHtml(linkId, c.link)}</td>
-          <td>${fmtDate(c.createdAt)}</td>
+          <td>${domainCellHtml(c)}</td>
+          <td>${linkCellHtml(c.link)}</td>
           <td>${statusBadge(c.hasPassword)}</td>
-          <td class="col-pw">${passwordInputHtml(pwId)}
-            <button type="button" class="btn btn-sm btn-ghost pw-save-btn" data-slug="${escapeHtml(c.slug)}" data-target="${pwId}">Übernehmen</button>
-            ${c.hasPassword ? `<button type="button" class="btn btn-sm btn-ghost pw-remove-btn" data-slug="${escapeHtml(c.slug)}">Entfernen</button>` : ""}
-          </td>
           <td><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${TRASH_ICON}</button></td>
         </tr>
-        <tr class="detail-row"><td colspan="6">${manageBlockHtml(c)}</td></tr>`;
+        <tr class="detail-row"><td colspan="5">${manageBlockHtml(c)}</td></tr>`;
       })
       .join("");
-    listBody.innerHTML = `<div class="table-wrap"><table class="table sites-list">
+    listBody.innerHTML = `<div class="table-wrap"><table class="data-table sites-list">
       <caption class="sr-only">Websites</caption>
-      <thead><tr><th scope="col">Website</th><th scope="col">Link</th><th scope="col">Angelegt</th><th scope="col">Status</th><th scope="col">Passwort</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <thead><tr><th scope="col">Website</th><th scope="col">Domain</th><th scope="col">Link</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>`;
 
-    wireLinkCopyButtons(listBody);
-    wirePasswordInputs(listBody);
+    wireCopyTextButtons(listBody);
     listBody.querySelectorAll("tr.detail-row").forEach((row, i) => wireManageBlock(row, clients[i]));
 
-    listBody.querySelectorAll(".pw-save-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const input = document.getElementById(btn.dataset.target);
-        const password = input.value;
-        if (!password) return;
-        if (passwordTooShort(password)) {
-          stackDialog.warn(`Passwort muss mindestens ${PASSWORD_MIN} Zeichen haben.`);
-          return;
-        }
-        btn.disabled = true;
-        try {
-          await api(`/api/clients/${encodeURIComponent(btn.dataset.slug)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ password }),
-          });
-          await loadList();
-        } catch (err) {
-          stackDialog.error(err.message);
-          btn.disabled = false;
-        }
-      });
-    });
-    listBody.querySelectorAll(".pw-remove-btn").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        btn.disabled = true;
-        try {
-          await api(`/api/clients/${encodeURIComponent(btn.dataset.slug)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ password: null }),
-          });
-          await loadList();
-        } catch (err) {
-          stackDialog.error(err.message);
-          btn.disabled = false;
-        }
-      });
-    });
     listBody.querySelectorAll(".delete-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const ok = await confirmDelete(btn.dataset.slug, btn.dataset.label);
@@ -653,7 +674,7 @@
       trashBody.innerHTML = `<p class="hint">Der Papierkorb ist leer.</p>`;
       return;
     }
-    trashBody.innerHTML = `<div class="table-wrap"><table class="table">
+    trashBody.innerHTML = `<div class="table-wrap"><table class="data-table">
       <caption class="sr-only">Papierkorb</caption>
       <thead><tr><th scope="col">Website</th><th scope="col">Gelöscht</th><th scope="col">Frist</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${items.map((t) => `<tr data-id="${escapeHtml(t.id)}" data-slug="${escapeHtml(t.slug)}" data-label="${escapeHtml(t.label)}">
@@ -717,7 +738,7 @@
     try {
       const rows = await api("/api/log");
       logBody.innerHTML = rows.length
-        ? `<div class="table-wrap"><table class="table"><caption class="sr-only">Protokoll</caption>
+        ? `<div class="table-wrap"><table class="data-table"><caption class="sr-only">Protokoll</caption>
           <thead><tr><th scope="col">Zeit</th><th scope="col">Website</th><th scope="col">Aktion</th><th scope="col">Wer</th></tr></thead>
           <tbody>${rows.map((r) => `<tr><td>${fmtDateTime(r.ts)}</td><td class="mono">${escapeHtml(r.slug || "-")}</td><td>${escapeHtml(LOG_ACTIONS[r.action] || r.action)}${r.detail ? ` <span class="muted">(${escapeHtml(r.detail)})</span>` : ""}</td><td>${escapeHtml(r.by || "-")}</td></tr>`).join("")}</tbody>
         </table></div>`

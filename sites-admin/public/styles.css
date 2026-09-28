@@ -1,5 +1,5 @@
 /* sites.emha.app -- nur was es ausschliesslich hier gibt. Header, Konto, Karten, Felder,
-   .btn/.btn-icon/.badge/.table/.dialog-card kommen aus shared/tokens.css.
+   .btn/.btn-icon/.badge/.data-table/.dialog-card kommen aus shared/tokens.css.
    Siehe https://auth.emha.app/shared/design.html */
 
 main { padding: var(--space-5) var(--space-4); }
@@ -10,19 +10,25 @@ main { padding: var(--space-5) var(--space-4); }
 
 #create-card { margin-bottom: var(--space-6); }
 
-.col-pw { display: flex; flex-direction: column; gap: var(--space-1); min-width: 260px; }
-.col-pw .input-with-actions { max-width: 260px; }
+table.data-table td, table.data-table th { vertical-align: middle; }
 
-table.table td, table.table th { vertical-align: middle; }
+/* Platzhalter bleibt lesbar -- nur der eingegebene Wert (Passwort, Link) ist mono, der Hinweistext
+   davor nicht (Credential-Regel 4, Re-Audit Design-Runde 2). */
+.input-with-actions input.mono::placeholder { font-family: var(--font-sans); }
 
-/* Verwalten-Zeile je Kunde (Ziel 1/2/3, Ausbau-Runde 2026-09-24): drei Bloecke (Domain,
-   Kontaktformular, Veroeffentlichen) nebeneinander, auf schmalen Bildschirmen gestapelt. Die
-   .fold/.field/.switch-line/.check/.hint/.badge/.table-Bausteine selbst kommen aus
-   shared/tokens.css -- hier nur das Rasterlayout, keine eigene Kopie dieser Komponenten. */
+/* Link als Text + Kopieren-Icon in der Listenzeile (statt Eingabefeld-Attrappe). */
+.link-cell { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; word-break: break-all; }
+
+/* Verwalten-Zeile je Kunde (Ziel 1-4, zuletzt Zugriffsschutz in Design-Runde 2 aus der Listenzeile
+   hierher verschoben): vier Bloecke (Domain, Zugriffsschutz, Kontaktformular, Veroeffentlichen)
+   nebeneinander, auf schmalen Bildschirmen gestapelt. Die .fold/.field/.switch-line/.check/.hint/
+   .badge/.data-table-Bausteine selbst kommen aus shared/tokens.css -- hier nur das Rasterlayout,
+   keine eigene Kopie dieser Komponenten. auto-fit statt einer festen Spaltenzahl, damit ein
+   viertes Feld nicht in eine eigene, halb leere Reihe faellt. */
 tr.detail-row > td { padding: 0; border-top: none; }
 .manage-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: var(--space-5);
   align-items: start;
 }
@@ -43,13 +49,11 @@ tr.detail-row > td { padding: 0; border-top: none; }
   table.sites-list > tbody > tr:not(.detail-row) > td:first-child { font-weight: var(--fw-semibold); padding-right: 52px; }
   table.sites-list > tbody > tr:not(.detail-row) > td:last-child { position: absolute; top: var(--space-2); right: 0; width: auto; }
   table.sites-list > tbody > tr.detail-row > td { padding-bottom: var(--space-4); }
-  .col-pw { min-width: 0; }
-  .col-pw .input-with-actions { max-width: none; }
   .manage-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Papierkorb, Protokoll und Kontaktformular-Postfach (Re-Audit S4). Nur Abstände und das
-   Nachrichtenlayout -- Badges, .fold, .table, .hint kommen aus tokens.css. */
+   Nachrichtenlayout -- Badges, .fold, .data-table, .hint kommen aus tokens.css. */
 #trash-section, #log-section { margin-top: var(--space-6); }
 .trash-actions { white-space: nowrap; }
 .inbox-fold { margin-top: var(--space-3); }
