@@ -157,7 +157,6 @@ async function renderTextTemplatesPage() {
       flash(err.message, "warn");
     }
     await renderTextTemplatesPage();
-    drainFlash();
   }));
 }
 
@@ -186,6 +185,6 @@ function openTextTemplateDialog(existing, { kind = "reply" } = {}) {
     overlay.remove();
     loadTextTemplates({ force: true }).catch(() => {});
     flash(existing ? `Textvorlage „${body.title}“ gespeichert.` : `Textvorlage „${body.title}“ angelegt.`);
-    if (activeTab === "textvorlagen") { await renderTextTemplatesPage(); drainFlash(); }
+    if (activeTab === "textvorlagen") await renderTextTemplatesPage();
   });
 }

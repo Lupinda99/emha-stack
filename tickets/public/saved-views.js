@@ -308,7 +308,6 @@ function openSaveViewDialog() {
     await loadSavedViews({ force: true });
     flash(`Ansicht „${name}“ gespeichert.`);
     await renderTickets();
-    drainFlash();
   });
 }
 
@@ -331,7 +330,6 @@ function openRenameViewDialog(v) {
     await loadSavedViews({ force: true });
     flash(`Ansicht heißt jetzt „${name}“.`);
     await renderTickets();
-    drainFlash();
   });
 }
 
@@ -345,5 +343,4 @@ async function deleteSavedView(v) {
     flash(err.message, "warn");
   }
   await renderTickets();
-  drainFlash();
 }
