@@ -537,7 +537,7 @@ async function renderDocumentPage(customerId, documentId, opts) {
   }
   setHeaderPath(
     [doc.customer_name, `#/kunden/${doc.customer_id}`],
-    ["Dokumente", `#/kunden/${doc.customer_id}/dokumente`],
+    ["Dokumente", `#/kunden/${doc.customer_id}/it-doku?tab=dokumente`],
     doc.title
   );
   drawDocumentPage(doc, data.versionCount);

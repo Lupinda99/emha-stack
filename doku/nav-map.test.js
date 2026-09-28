@@ -37,6 +37,10 @@ test("alte Verwaltungsadressen", () => {
   assert.equal(legacyRedirect("/vorlagen"), "/datenpflege/vorlagen");
   assert.equal(legacyRedirect("/verlauf"), "/datenpflege/verlauf");
 });
+test("IT-Doku-Abschnitte (Task 4) in fester Reihenfolge", () => {
+  const { IT_DOKU_SECTIONS } = require("./public/nav-map.js");
+  assert.deepEqual(IT_DOKU_SECTIONS, ["netzwerk", "standorte", "benutzer", "m365", "zugaenge", "lizenzen", "assets", "dokumente"]);
+});
 test("unbekannt oder schon neu → null", () => {
   assert.equal(legacyRedirect("/kunden/7/geraete"), null);
   assert.equal(legacyRedirect("/rmm/richtlinien"), null);

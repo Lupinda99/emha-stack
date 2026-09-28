@@ -321,8 +321,12 @@ function buildNetplanSvg(customerId, layout, { showLocationLabels }) {
 
 // --- Route: #/kunden/:id/netzwerkplan[?location=<id>&geraet=<key>] ------------------------------
 
-async function renderNetworkPlan(customerId, query) {
-  view.innerHTML = loadingHtml("Lädt Netzwerkplan...");
+// IT-Doku › Netzwerk (Task 4, Navigations-Umbau Welle 1, 2026-09-28): eingebettet als Abschnitt
+// statt eigener Seite (`opts.embedded`), analog renderConnections in app.js. Die eigene Seite
+// (`#/netzwerkplan` existiert nicht mehr, legacyRedirect leitet um) bleibt als Funktion.
+async function renderNetworkPlan(customerId, query, opts = {}) {
+  const container = opts.container || view;
+  if (!opts.embedded) container.innerHTML = loadingHtml("Lädt Netzwerkplan...");
   const highlightKey = (query && query.get("geraet")) || null;
   // Ein Hervorhebungs-Sprung aus der Geräteakte soll das Gerät garantiert zeigen, unabhängig
   // davon, zu welchem Standort es gehört — deshalb ignoriert er einen Standort-Filter.
@@ -332,20 +336,22 @@ async function renderNetworkPlan(customerId, query) {
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/network-plan${wantedLocation ? `?location=${encodeURIComponent(wantedLocation)}` : ""}`),
   ]);
-  setShellCustomer(customer);
-  setHeaderPath([customer.name, `#/kunden/${customerId}`], "Netzwerkplan");
+  if (!opts.embedded) {
+    setShellCustomer(customer);
+    setHeaderPath([customer.name, `#/kunden/${customerId}`], "Netzwerkplan");
+  }
 
   const locations = plan.locations || [];
   const activeLocation = wantedLocation && locations.some((l) => String(l.id) === String(wantedLocation)) ? wantedLocation : "";
 
-  view.innerHTML = `
-    <div class="view-header">
+  container.innerHTML = `
+    ${opts.embedded ? `<div class="cluster no-print mb-2">` : `<div class="view-header">
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(customer.name)}</a></div>
         <h1>Netzwerkplan</h1>
         <p>Automatisch aus Schränken, Verbindungen und Geräteliste erzeugt — Internet, Firewalls/Router, Switches und Endgeräte, nach Standort und Schrank gruppiert.</p>
       </div>
-      <div class="cluster">
+      <div class="cluster">`}
         ${
           locations.length > 1
             ? `<select id="netplan-location" aria-label="Standort">
@@ -366,7 +372,7 @@ async function renderNetworkPlan(customerId, query) {
             : ""
         }
       </div>
-    </div>
+    ${opts.embedded ? "" : "</div>"}
     <p class="netplan-legend">
       <span><span class="dot is-ok" aria-hidden="true"></span> ✓ Online</span>
       <span><span class="dot is-stale" aria-hidden="true"></span> – Veraltet/kein Agent</span>

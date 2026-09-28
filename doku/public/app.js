@@ -962,43 +962,27 @@ function routeAfterCustomer(hash, parts, query, queryString) {
   // noch keinen Ersatz in IT-Doku › Standorte & Schränke haben. Abweichung vom Brief, s. Bericht.
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "geraet")
     return dispatchRoute(renderDeviceFile(parts[1], parts[3]));
-  // `/geraete-alle` (die frühere kombinierte Liste) läuft seit legacyRedirect (Task 1) auf die neue
-  // Geräteliste um; die Route selbst braucht es deshalb nicht mehr (renderDeviceFileList bleibt als
-  // Funktion stehen, falls sie an anderer Stelle noch gebraucht wird).
-  // Netzwerkplan (Paket R, 2026-09-24, network-plan-ui.js): automatisch aus Schränken/
-  // Verbindungen/Geräteliste erzeugte Grafik. ?location=<id> filtert auf einen Standort,
-  // ?geraet=<key> kommt aus der Geräteakte ("Im Netzwerkplan zeigen") und hebt den Knoten hervor.
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "netzwerkplan")
-    return dispatchRoute(renderNetworkPlan(parts[1], query));
+  // `/geraete-alle`, `/netzwerkplan`, `/verbindungen`, `/vlans`, `/schraenke`, `/dokumente` und
+  // `/assets` (je ohne weiteres Segment) waren eigene Seiten — Task 4 (Navigations-Umbau Welle 1,
+  // 2026-09-28) hat ihren Inhalt in die IT-Dokumentation gebündelt (Netzwerkplan/Verbindungen als
+  // aufklappbare Abschnitte im Reiter Netzwerk, Dokumente/Assets als eigene Reiter, Schränke schon
+  // seit der Übersicht-Runde 2026-09-22). legacyRedirect (Task 1, nav-map.js) leitet jedes alte
+  // Lesezeichen dorthin um, bevor diese Stelle hier überhaupt erreicht wird — die Routen selbst
+  // sind deshalb weg; renderDeviceFileList/renderDocumentsView/renderAssetsView/renderVlansPage
+  // bleiben als Funktionen stehen, falls sie an anderer Stelle noch gebraucht werden.
   // "Alle Geräte" (Paket T2, Mehr-Menü der Startseite): dieselbe Liste kundenübergreifend, mit
   // Kundenspalte — kein Kundenpfad davor, deshalb ein eigener Top-Level-Ast statt einer weiteren
   // /kunden/…-Zeile oben.
   if (parts[0] === "geraete-alle" && parts.length === 1) return dispatchRoute(renderAllDevicesList(query));
-  // Kundendokumente (2026-09-21). Eigener Pfad statt nur eines Reiters: ein Dokument muss
-  // verlinkbar sein — "schau dir mal das Backup-Konzept an" ist genau wie bei den Geräten der
-  // häufigste Grund, diese Seite zu öffnen. Der Reiter "Dokumente" in der IT-Dokumentation zeigt
-  // dieselbe Liste (renderDocumentsSection).
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "dokumente")
-    return dispatchRoute(renderDocumentsView(parts[1]));
+  // Kundendokumente (2026-09-21): EIN Dokument bleibt verlinkbar (Suche, Verknüpfungen) — sein
+  // Krümel zeigt in die IT-Dokumentation (documents-ui.js).
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "dokumente")
     return dispatchRoute(renderDocumentPage(parts[1], parts[3], { edit: query.get("bearbeiten") === "1" }));
-  // Flexible Assets (2026-09-21). Eigener Pfad aus demselben Grund wie bei Geräten und Dokumenten:
-  // ein Asset muss verlinkbar sein — die globale Suche und jede Verknüpfung zeigen hierher. Der
-  // Reiter „Assets" in der IT-Dokumentation zeigt dieselbe Liste (renderAssetsSection).
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "assets")
-    return dispatchRoute(renderAssetsView(parts[1]));
+  // Flexible Assets (2026-09-21): EIN Asset bleibt verlinkbar aus demselben Grund (assets-ui.js).
   if (parts[0] === "kunden" && parts.length === 4 && parts[2] === "assets")
     return dispatchRoute(renderAssetPage(parts[1], parts[3]));
   if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "it-doku")
     return dispatchRoute(withCustomerTabs(parts[1], "it-doku", renderItDoku(parts[1], query.get("tab"), query.get("location"), query.get("open"))));
-  // Die Schränke sind seit der Übersicht-Runde 2026-09-22 ein Reiter der Kundenseite; alte Lesezeichen
-  // und Links landen dort.
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "schraenke") {
-    window.location.hash = `/kunden/${parts[1]}/it-doku?tab=racks`;
-    return;
-  }
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "verbindungen") return dispatchRoute(renderConnections(parts[1]));
-  if (parts[0] === "kunden" && parts.length === 3 && parts[2] === "vlans") return dispatchRoute(renderVlansPage(parts[1]));
   if (parts[0] === "schrank" && parts.length === 2) {
     pendingPortId = null;
     return dispatchRoute(renderRackEditor(parts[1], { openDeviceId: query.get("geraet") }));
@@ -3620,16 +3604,23 @@ async function renderTemplates() {
 }
 
 // --- Verbindungs-Tabelle ---
-async function renderConnections(customerId) {
-  view.innerHTML = loadingHtml("Lädt Verbindungen...");
+// IT-Doku › Netzwerk (Task 4, Navigations-Umbau Welle 1, 2026-09-28): eingebettet als Abschnitt
+// statt eigener Seite (`opts.embedded`) — Kopf, Krümel und Werkzeuge-Menü kommen dann vom Rahmen
+// der IT-Dokumentation, nur die Tabelle selbst zeichnet hierher. Die eigene Seite (`#/verbindungen`
+// existiert nicht mehr, legacyRedirect leitet um) bleibt als Funktion für den eingebetteten Fall.
+async function renderConnections(customerId, opts = {}) {
+  const container = opts.container || view;
+  if (!opts.embedded) container.innerHTML = loadingHtml("Lädt Verbindungen...");
   const [{ customer }, { connections }] = await Promise.all([
     api(`/api/customers/${customerId}`),
     api(`/api/customers/${customerId}/connections`),
   ]);
-  setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Verbindungen");
-  setShellCustomer(customer);
-  view.innerHTML = `
-    <div class="view-header">
+  if (!opts.embedded) {
+    setHeaderPath([customer.name, `#/kunden/${customerId}/it-doku`], "Verbindungen");
+    setShellCustomer(customer);
+  }
+  container.innerHTML = `
+    ${opts.embedded ? "" : `<div class="view-header">
       <div>
         <div class="crumb"><a href="#/kunden">Kunden</a> / <a href="#/kunden/${customerId}">${escapeHtml(
     customer.name
@@ -3643,7 +3634,11 @@ async function renderConnections(customerId) {
           { label: "Drucken", id: "conn-print-btn" },
         ])}
       </div>
-    </div>
+    </div>`}
+    ${opts.embedded ? `<div class="cluster no-print mb-2">
+      <button type="button" class="btn btn-ghost btn-sm" id="conn-csv-btn">CSV herunterladen</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="conn-print-btn">Drucken</button>
+    </div>` : ""}
     <input id="conn-search" class="page-search-input no-print" type="text" placeholder="Suche nach Schrank, Gerät, Notiz...">
     <div class="print-only-head">${escapeHtml(customer.name)} · Kabelliste · Stand ${new Date().toLocaleDateString(
     "de-DE"
@@ -3715,7 +3710,7 @@ async function renderConnections(customerId) {
     downloadConnectionsCsv(customer.name, visibleConnections());
   });
   document.getElementById("conn-print-btn").addEventListener("click", () => window.print());
-  wireToolsMenu();
+  if (!opts.embedded) wireToolsMenu();
 }
 
 // --- Kunden-IT-Dokumentation ---
@@ -3943,12 +3938,18 @@ let itDokuScrollToVertraege = false;
 // Bearbeiten-Dialog genau dieses Datensatzes auf. Ebenfalls einmalig.
 let itDokuOpenRecordId = null;
 
-// Alte Reiterschlüssel (vor Migration 021) auf die heutigen sechs. Ein Lesezeichen, ein
-// Suchergebnis und jede gespeicherte URL aus der Zeit davor sollen weiter dort landen, wo der
-// Inhalt heute steht — siehe Spec §4.1.
-const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents", assets: "licenses" };
+// Alte Reiterschlüssel auf die heutigen. Ein Lesezeichen, ein Suchergebnis und jede gespeicherte
+// URL aus der Zeit davor sollen weiter dort landen, wo der Inhalt heute steht — siehe Spec §4.1.
+// `netzwerk`/`dokumente` kommen seit dem Navigations-Umbau (Task 1, nav-map.js legacyRedirect) von
+// den alten Adressen `/vlans`, `/verbindungen`, `/netzwerkplan`, `/dokumente` dazu. `assets` zeigte
+// vor Task 4 auf den Lizenzen-Reiter (Migration 021 hatte Assets dort untergebracht) — jetzt gibt es
+// wieder einen eigenen Reiter, der Alias entfällt.
+const IT_DOKU_TAB_ALIASES = { providers: "access-credentials", notes: "documents", netzwerk: "network-overview", dokumente: "documents" };
+// Task 4 (Navigations-Umbau Welle 1, 2026-09-28): Microsoft 365 und Assets waren Unterabschnitte
+// von Benutzer bzw. Lizenzen (Migration 021) — jetzt eigene Reiter (dieselben Bausteine,
+// window.dokuM365.mountUsers/mountLicenses bzw. renderAssetsSection, nur an einem eigenen Ort).
 function itDokuTabKeys() {
-  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key), "documents", "racks"];
+  return ["network-overview", ...RECORD_TYPES.map((rt) => rt.key), "m365", "assets", "documents", "racks"];
 }
 
 async function renderItDoku(customerId, initialTab, initialLocationId, initialOpenId) {
@@ -4332,15 +4333,22 @@ function drawItDoku(customerId, locations) {
   const tabsEl = document.getElementById("itdoku-tabs");
   const locationBarEl = document.getElementById("itdoku-location-bar");
   const contentEl = document.getElementById("itdoku-content");
-  // Sieben Reiter (Übersicht-Runde 2026-09-22): die sechs aus Runde 3 plus „Schränke". Die
-  // Schränke waren bis dahin eine eigene Seite, die man nur über einen Knopf im Kopf erreichte —
-  // für die tägliche Arbeit (Port suchen, Gerät im Schrank finden) ein Umweg. Alte Reiterschlüssel
-  // leiten weiter (IT_DOKU_TAB_ALIASES), #/kunden/:id/schraenke ebenso (route()).
+  // Acht Reiter (Task 4, Navigations-Umbau Welle 1, 2026-09-28 — vorher sieben, „Geräte" ist jetzt
+  // Reiter „Geräte" der Kundenseite (Task 3), Microsoft 365 und Assets waren Unterabschnitte von
+  // Benutzer/Lizenzen und sind jetzt eigene Reiter, dieselben Bausteine). Reihenfolge wie
+  // dokuNav.IT_DOKU_SECTIONS (nav-map.js). Alte Reiterschlüssel leiten weiter
+  // (IT_DOKU_TAB_ALIASES), #/kunden/:id/schraenke ebenso (route()). „Geräte" (general-devices)
+  // bleibt als Datensatztyp erreichbar (row-menu, Suche, Verknüpfungen setzen ?tab=general-devices),
+  // nur ohne eigenen Reiterknopf.
   const tabs = [
     { key: "network-overview", label: "Netzwerk" },
-    ...RECORD_TYPES.map((rt) => ({ key: rt.key, label: rt.navLabel || rt.tabLabel })),
+    { key: "racks", label: "Standorte & Schränke" },
+    { key: "users", label: "Benutzer" },
+    { key: "m365", label: "Microsoft 365" },
+    { key: "access-credentials", label: "Zugänge" },
+    { key: "licenses", label: "Lizenzen & Verträge" },
+    { key: "assets", label: "Assets" },
     { key: "documents", label: "Dokumente" },
-    { key: "racks", label: "Schränke" },
   ];
   tabsEl.innerHTML = tabs
     .map((t) => {
@@ -4407,12 +4415,19 @@ function drawItDoku(customerId, locations) {
     const ipplanOpen =
       focusIpPlan || (window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-ipplan", false) : false);
     const vlanOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-vlan", false) : false;
+    // Netzwerkplan und Verbindungen (Task 4, Schritt 2): standardmäßig zu, wie WLAN/IP-Plan/VLANs
+    // — beide waren eigene Seiten (#/netzwerkplan, #/verbindungen), die legacyRedirect (Task 1)
+    // jetzt hierher umleitet; ohne diese beiden Abschnitte liefe ein altes Lesezeichen ins Leere.
+    const planOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-plan", false) : false;
+    const connOpen = window.stackFold ? window.stackFold.isOpen("doku.folds", "netz-conn", false) : false;
     contentEl.innerHTML = `
       <div id="netz-overview-mount"></div>
       <div class="netz-folds">
         ${netzFoldHtml("wlan", "WLAN", wlanOpen)}
         ${netzFoldHtml("ipplan", "IP-Plan", ipplanOpen)}
         ${netzFoldHtml("vlan", "VLANs", vlanOpen)}
+        ${netzFoldHtml("plan", "Netzwerkplan", planOpen)}
+        ${netzFoldHtml("conn", "Verbindungen", connOpen)}
       </div>`;
     wireNetzFoldPersistence(contentEl);
     renderNetworkOverviewSection(document.getElementById("netz-overview-mount"), itDokuActiveLocationId);
@@ -4423,6 +4438,25 @@ function drawItDoku(customerId, locations) {
     // er sagt in seinem eigenen Kasten, was los ist.
     mountIpPlan(document.getElementById("netz-fold-ipplan-body"), itDokuActiveLocationId, { fold: "ipplan" });
     renderVlanSummarySection(document.getElementById("netz-fold-vlan-body"), customerId, { fold: "vlan" });
+    // Netzwerkplan/Verbindungen laden erst beim Aufklappen (können pro Standort/Kunde groß sein,
+    // anders als die kurzen Zusammenfassungen darüber) — Details-Element feuert "toggle" auch beim
+    // ersten programmatischen Öffnen über das open-Attribut nicht, deshalb hier einmalig anhand des
+    // schon berechneten offen/zu-Zustands direkt geladen.
+    let planLoaded = false, connLoaded = false;
+    const loadPlanIfOpen = () => {
+      if (planLoaded || !document.getElementById("netz-fold-plan")?.open) return;
+      planLoaded = true;
+      renderNetworkPlan(customerId, new URLSearchParams({ location: String(itDokuActiveLocationId || "") }), { embedded: true, container: document.getElementById("netz-fold-plan-body") });
+    };
+    const loadConnIfOpen = () => {
+      if (connLoaded || !document.getElementById("netz-fold-conn")?.open) return;
+      connLoaded = true;
+      renderConnections(customerId, { embedded: true, container: document.getElementById("netz-fold-conn-body") });
+    };
+    document.getElementById("netz-fold-plan")?.addEventListener("toggle", loadPlanIfOpen);
+    document.getElementById("netz-fold-conn")?.addEventListener("toggle", loadConnIfOpen);
+    loadPlanIfOpen();
+    loadConnIfOpen();
     if (focusIpPlan) document.getElementById("netz-fold-ipplan")?.scrollIntoView({ behavior: "smooth", block: "start" });
   } else if (itDokuActiveTab === "racks") {
     renderRacksSection(contentEl, customerId).catch((err) => {
@@ -4434,43 +4468,28 @@ function drawItDoku(customerId, locations) {
       contentEl.innerHTML = `<div class="empty-state"><h2>Dokumente konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
     });
   } else if (itDokuActiveTab === "licenses") {
-    // „Lizenzen & Verträge": oben die Lizenztabelle, darunter der frühere Assets-Reiter unverändert
-    // als zweiter Abschnitt (Spec §4.1). Der Anker #vertraege ist das Ziel von ?tab=assets.
+    // „Lizenzen & Verträge": nur noch die Lizenztabelle (Task 4: Microsoft 365 und Assets/Verträge
+    // sind eigene Reiter, s. u. — vorher hingen beide hier als Unterabschnitt, Migration 021/Spec
+    // §4.1). ?tab=assets zeigt seither direkt den Assets-Reiter statt hierher zu springen.
     const rt = RECORD_TYPES.find((r) => r.key === "licenses");
-    contentEl.innerHTML = `
-      <section class="doku-subsection">
-        <h2 class="doku-subsection-title">Lizenzen</h2>
-        <div id="lic-records-mount"></div>
-      </section>
-      <div id="lic-m365-mount"></div>
-      <section class="doku-subsection" id="vertraege">
-        <h2 class="doku-subsection-title">Verträge &amp; Dienste</h2>
-        <p class="muted doku-subsection-hint">Domains, Zertifikate, Microsoft-365-Tenants, Backup-Jobs und Wartungsverträge.</p>
-        <div id="lic-assets-mount"></div>
-      </section>`;
-    renderRecordListSection(document.getElementById("lic-records-mount"), customerId, rt, openId);
-    // Microsoft 365 (synchronisiert, m365-ui.js): erscheint nur, wenn ein Tenant verbunden ist.
-    if (window.dokuM365) window.dokuM365.mountLicenses(document.getElementById("lic-m365-mount"), customerId);
-    const assetsMount = document.getElementById("lic-assets-mount");
-    renderAssetsSection(assetsMount, customerId)
-      .then(() => {
-        if (!itDokuScrollToVertraege) return;
-        itDokuScrollToVertraege = false;
-        document.getElementById("vertraege")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      })
-      .catch((err) => {
-        // Auch der Fehlerfall verbraucht den Sprung-Merker: sonst hinge er am nächsten Besuch
-        // dieses Reiters und scrollte dann ohne Anlass nach unten.
-        itDokuScrollToVertraege = false;
-        assetsMount.innerHTML = `<div class="empty-state"><h2>Verträge &amp; Dienste konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
-      });
-  } else if (itDokuActiveTab === "users" && window.dokuM365) {
-    // Benutzer: die dokumentierte Liste wie bisher, darunter Microsoft 365 (synchronisiert) mit
-    // MFA/Lizenz-Spalten, Filtern und Vorschlägen (m365-ui.js) — nur, wenn ein Tenant verbunden ist.
-    const rt = RECORD_TYPES.find((r) => r.key === "users");
-    contentEl.innerHTML = `<div id="users-records-mount"></div><div id="users-m365-mount"></div>`;
-    renderRecordListSection(document.getElementById("users-records-mount"), customerId, rt, openId);
-    window.dokuM365.mountUsers(document.getElementById("users-m365-mount"), customerId);
+    renderRecordListSection(contentEl, customerId, rt, openId);
+  } else if (itDokuActiveTab === "assets") {
+    // Verträge & Dienste (Domains, Zertifikate, M365-Tenants, Backup-Jobs, Wartungsverträge) —
+    // bis Task 4 der zweite Abschnitt des Lizenzen-Reiters, jetzt eigener Reiter (renderAssetsSection
+    // unverändert, s. assets-ui.js — dieselbe Funktion, die auch renderAssetsView für die
+    // Einzeladresse #/kunden/:id/assets/:aid als Krümelziel nutzt).
+    renderAssetsSection(contentEl, customerId).catch((err) => {
+      contentEl.innerHTML = `<div class="empty-state"><h2>Assets konnten nicht geladen werden</h2><p>${escapeHtml(err.message)}</p></div>`;
+    });
+  } else if (itDokuActiveTab === "m365") {
+    // Microsoft 365 (synchronisiert, inkl. MFA) — bis Task 4 Unterabschnitt von Benutzer UND
+    // Lizenzen, jetzt ein eigener Reiter mit beiden Bausteinen unverändert (m365-ui.js). Ohne
+    // verbundenen Tenant zeigt mountUsers ggf. einen Verbinden-Hinweis, mountLicenses bleibt leer.
+    contentEl.innerHTML = `<div id="m365-users-mount"></div><div id="m365-licenses-mount"></div>`;
+    if (window.dokuM365) {
+      window.dokuM365.mountUsers(document.getElementById("m365-users-mount"), customerId);
+      window.dokuM365.mountLicenses(document.getElementById("m365-licenses-mount"), customerId);
+    }
   } else {
     const rt = RECORD_TYPES.find((r) => r.key === itDokuActiveTab);
     renderRecordListSection(contentEl, customerId, rt, openId);

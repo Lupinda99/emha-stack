@@ -434,7 +434,7 @@ async function renderAssetPage(customerId, assetId) {
   }
   setHeaderPath(
     [asset.customer_name, `#/kunden/${asset.customer_id}`],
-    ["Assets", `#/kunden/${asset.customer_id}/assets`],
+    ["Assets", `#/kunden/${asset.customer_id}/it-doku?tab=assets`],
     asset.name
   );
   drawAssetPage(data);
