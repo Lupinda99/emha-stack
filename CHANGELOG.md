@@ -8,6 +8,16 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 
 ## [Unreleased]
 
+### Behoben
+- **Agent 2.7.1: Deinstallation ging nicht** (Exitcode 1603): wixl ignorierte `Before="RemoveFiles"`
+  und legte `RunUninstall` auf Sequence 1. Jetzt feste Nummer 3499, `agent/build.sh` prüft die
+  Sequenzen nach jedem Bau. Umgehung für installierte Pakete ≤2.7.0 in `agent/README.md`.
+- **doku/RMM: neue Geräte kamen nicht rein**: das Installationspaket nahm das neueste Profil des
+  Standorts, bei Demo-Kunden eins mit Token ohne `emha_`-Präfix, den die Agent-API still verwirft.
+  Pakete, MSI und Skript liefern nur noch gültige Tokens (sonst wird ein neuer ausgestellt bzw.
+  409); der Demo-Seed erzeugt Tokens im richtigen Format. `Installieren.ps1` holt die Registrierung
+  nach, wenn das Paket schon installiert war.
+
 ### Hinzugefügt
 - **doku/RMM: Bedenkzeit für riskante Aktionen** (Härtung Welle 3, Paket w3-vieraugen, Migration
   051): je Kunde einschaltbar (Standard aus). PowerShell/CMD/Terminal und Neustart auf Servern, neue

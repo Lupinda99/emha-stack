@@ -142,6 +142,10 @@ function sha256(value) {
   return nodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
 }
 
+function isEnrollmentToken(token) {
+  return typeof token === "string" && token.startsWith(TOKEN_PREFIX);
+}
+
 function newToken() {
   // 32 Byte aus dem Systemzufall, base64url — 256 Bit Entropie. Der Präfix macht einen
   // versehentlich in ein Ticket kopierten Token als solchen erkennbar.
@@ -1693,6 +1697,6 @@ async function revokeAgentsByProfile(pool, profileId, { dryRun = false } = {}) {
 
 module.exports = {
   LONG_POLL_MAX_SECONDS, POLL_EXPIRE_SQL, ENDPOINT_LIMITS, normalizeWatch, invalidateWatchCache,
-  register, newToken, sha256, normalizeDisks, collectedAtOrNull, revokeAgentsByProfile,
+  register, newToken, isEnrollmentToken, sha256, normalizeDisks, collectedAtOrNull, revokeAgentsByProfile,
   CREDENTIAL_MAX_AGE_DAYS, CREDENTIAL_OVERLAP_HOURS,
 };

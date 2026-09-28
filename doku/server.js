@@ -4151,6 +4151,20 @@ function buildTokenizedMsi(token) {
 // jeden realen Rollout — läuft er länger, legt der nächste Download automatisch einen neuen an.
 const AUTO_TOKEN_DAYS = 30;
 
+// Ein Profil taugt nur, wenn sein Token die Form hat, die agent-api beim Registrieren annimmt.
+// Der Demo-Seed legte bis 2026-09-28 Tokens ohne "emha_" an; das neueste Profil eines Standorts
+// wanderte so ins Installationspaket, und jedes damit installierte Gerät wurde still abgewiesen.
+// Solche Profile werden übergangen — gibt es kein anderes, stellt der Aufrufer einen neuen aus.
+const STALE_TOKEN_ERROR = "Dieser Token hat ein veraltetes Format und würde bei der Registrierung abgewiesen — bitte einen neuen ausstellen.";
+
+function firstUsableProfile(rows) {
+  for (const row of rows) {
+    const token = decryptField(row.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", row.customer_id));
+    if (agentApi.isEnrollmentToken(token)) return { row, token };
+  }
+  return null;
+}
+
 async function tokenForLocation(customerId, locationId, actor, mayManage) {
   // Befund 2: die Rechteprüfung stand früher NACH dem Frühausstieg für bereits vorhandene
   // Profile — sie griff also nur beim allerersten Aufruf je Standort und danach nie wieder.
@@ -4172,12 +4186,11 @@ async function tokenForLocation(customerId, locationId, actor, mayManage) {
         AND enabled AND revoked_at IS NULL
         AND (expires_at IS NULL OR expires_at > now())
         AND token_enc <> ''
-      ORDER BY created_at DESC LIMIT 1`,
+      ORDER BY created_at DESC`,
     [customerId, locationId]
   );
-  if (rows.length > 0) {
-    return decryptField(rows[0].token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", customerId));
-  }
+  const usable = firstUsableProfile(rows);
+  if (usable) return usable.token;
 
   const token = agentApi.newToken();
   const name = locationId ? "Standort" : "Kundenweit";
@@ -4284,7 +4297,9 @@ app.get("/api/enrollment-profiles/:id/msi", async (req, res) => {
 
   let buf;
   try {
-    buf = buildTokenizedMsi(decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id)));
+    const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
+    if (!agentApi.isEnrollmentToken(token)) return res.status(409).json({ error: STALE_TOKEN_ERROR });
+    buf = buildTokenizedMsi(token);
   } catch (err) {
     console.error("Agent-MSI:", err.message);
     return res.status(500).json({ error: err.message });
@@ -4353,11 +4368,12 @@ async function servePackageForLocation(req, res, { customerId, locationId }) {
       WHERE p.customer_id = $1 AND p.location_id IS NOT DISTINCT FROM $2
         AND p.enabled AND p.revoked_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > now())
         AND p.token_enc <> ''
-      ORDER BY p.created_at DESC LIMIT 1`,
+      ORDER BY p.created_at DESC`,
     [customerId, locationId]
   );
-  if (rows.length === 0) return res.status(503).json({ error: "Es konnte kein Zugang für diesen Standort bereitgestellt werden." });
-  return sendAgentPackage(req, res, rows[0]);
+  const usable = firstUsableProfile(rows);
+  if (!usable) return res.status(503).json({ error: "Es konnte kein Zugang für diesen Standort bereitgestellt werden." });
+  return sendAgentPackage(req, res, usable.row);
 }
 
 app.get("/api/locations/:id/agent-paket", async (req, res) => {
@@ -4378,6 +4394,7 @@ async function sendAgentPackage(req, res, p) {
   if (!msi) return res.status(503).json({ error: "Das Installationspaket steht auf dem Server gerade nicht bereit." });
 
   const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
+  if (!agentApi.isEnrollmentToken(token)) return res.status(409).json({ error: STALE_TOKEN_ERROR });
   const label = [p.customer_name, p.location_name].filter(Boolean).join(" – ");
   const base = `EMHA-Collector-${slugForFile(p.customer_name)}${p.location_name ? "-" + slugForFile(p.location_name) : ""}`;
 
@@ -4465,6 +4482,7 @@ app.get("/api/enrollment-profiles/:id/script", async (req, res) => {
   if (p.revoked_at || !p.enabled) return res.status(410).json({ error: "Dieser Token ist widerrufen." });
 
   const token = decryptField(p.token_enc, fieldAad("rmm_enrollment_profiles", "token_enc", p.customer_id));
+  if (!agentApi.isEnrollmentToken(token)) return res.status(409).json({ error: STALE_TOKEN_ERROR });
   const label = [p.customer_name, p.location_name].filter(Boolean).join(" – ");
 
   await logAudit(pool, {
@@ -4572,10 +4590,19 @@ if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) {
     exit $p.ExitCode
 }
 
+$exePath = Join-Path (Join-Path $env:ProgramFiles 'EMHA') 'Collector'
+$exe = Join-Path $exePath 'EmhaCollector.exe'
+
+# War dieselbe Version schon installiert (etwa nach einem Versuch mit abgelaufenem Token), laeuft
+# msiexec nur als Wartung durch und die Einrichtung startet nicht. Dann hier nachholen.
+if (-not (Test-Path $credential) -and (Test-Path $exe)) {
+    Write-Host 'Paket war schon installiert — richte die Registrierung ein ...'
+    & $exe --setup --enroll $Token --server $Server --quiet
+}
+
 Write-Host ''
 Write-Host 'Fertig. Status:'
-$exePath = Join-Path (Join-Path $env:ProgramFiles 'EMHA') 'Collector'
-& (Join-Path $exePath 'EmhaCollector.exe') --status
+& $exe --status
 Write-Host ''
 Write-Host 'Der Rechner sollte jetzt in doku unter diesem Standort auftauchen.'
 `;

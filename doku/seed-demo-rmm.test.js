@@ -112,3 +112,12 @@ test("die Lebenszeichen der Demo-Agenten lösen weder Eingangslücke noch Stando
   const bad = events.filter((e) => e.type === "gap-start" || e.type === "site-offline");
   assert.deepStrictEqual(bad.map((e) => `${e.type} ${e.gap ? e.gap.kind : e.customerId}`), []);
 });
+
+test("Demo-Registrierungstoken haben die Form, die die Agent-API annimmt", () => {
+  // agent-api.profileFromToken verwirft alles ohne "emha_" — ein Paket mit Demo-Token hätte jedes
+  // damit installierte Gerät still abgewiesen (2026-09-28).
+  const token = rmm.enrollToken();
+  assert.ok(token.startsWith("emha_"), token.slice(0, 8));
+  assert.ok(token.length >= 40);
+  assert.notStrictEqual(token, rmm.enrollToken());
+});

@@ -38,6 +38,11 @@ const DAY = 24 * HOUR;
 // Erfundene Techniker-Kürzel für created_by/acknowledged_by & Co.
 const TECH = { a: "t.kaiser", b: "l.brenner", c: "j.albrecht" };
 
+// Gleiche Form wie agent-api.newToken(): ohne das Präfix verwirft der Server den Token beim
+// Registrieren stillschweigend — und das Installationspaket eines Demo-Standorts reicht genau
+// diesen Token weiter (2026-09-28: „neue Geräte kommen nicht rein").
+const enrollToken = () => "emha_" + nodeCrypto.randomBytes(32).toString("base64url");
+
 // --- Welche Tabellen der Seed füllt und welche bewusst nicht ------------------------------------
 //
 // seed-demo-rmm.test.js gleicht diese Listen mit allen rmm_*-Tabellen der Migrationen ab: eine neue
@@ -629,7 +634,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
 
   // --- Registrierungs-Profile -------------------------------------------------------------------
   const profile = await w.ins("rmm_enrollment_profiles", (() => {
-    const token = nodeCrypto.randomBytes(24).toString("base64url");
+    const token = enrollToken();
     return {
       customer_id: customerId, location_id: locations.get(sc.profile.location) || null, name: sc.profile.name,
       token_hash: nodeCrypto.createHash("sha256").update(token).digest("hex"),
@@ -639,7 +644,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
     };
   })());
   if (sc.revokedProfile) {
-    const token = nodeCrypto.randomBytes(24).toString("base64url");
+    const token = enrollToken();
     await w.ins("rmm_enrollment_profiles", {
       customer_id: customerId, location_id: locations.get(sc.revokedProfile.location) || null, name: sc.revokedProfile.name,
       token_hash: nodeCrypto.createHash("sha256").update(token).digest("hex"),
@@ -1284,5 +1289,5 @@ async function dryRunCounts(customers) {
 
 module.exports = {
   SCENARIOS, AGENT_STAMPS, SEEDED_TABLES, EXCLUDED_TABLES, EXCLUDED_OTHER, COUNT_LABELS, PATCHES,
-  seedRmmForCustomer, dryRunCounts, demoGuid,
+  seedRmmForCustomer, dryRunCounts, demoGuid, enrollToken,
 };

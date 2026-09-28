@@ -120,6 +120,23 @@ docker run --rm --entrypoint msibuild -v "$(pwd):/src" -w /src emha-wixl \
   dist/EmhaCollector.msi -q "UPDATE File SET Version = '$VERSION.0' WHERE File = 'EmhaCollectorExe'"
 echo "  File-Version gesetzt: $VERSION.0"
 
+# wixl wertet Before/After an Custom-Aktionen nicht aus (2.7.0: RunUninstall auf Sequence 1,
+# jede Deinstallation endete mit 1603). Deshalb die fertige Tabelle pruefen: beide Aktionen
+# muessen innerhalb des Installationsskripts liegen, RunUninstall vor RemoveFiles, RunSetup
+# nach WriteRegistryValues.
+SEQ="$(docker run --rm --entrypoint msiinfo -v "$(pwd):/src" -w /src emha-wixl \
+  export dist/EmhaCollector.msi InstallExecuteSequence | tr -d '\r')"
+seq_of() { printf '%s\n' "$SEQ" | awk -F'\t' -v a="$1" '$1 == a { print $3 }'; }
+INIT="$(seq_of InstallInitialize)"; RMF="$(seq_of RemoveFiles)"; WRV="$(seq_of WriteRegistryValues)"
+FIN="$(seq_of InstallFinalize)"; UNI="$(seq_of RunUninstall)"; SET="$(seq_of RunSetup)"
+if [ -z "$UNI" ] || [ -z "$SET" ] || [ "$UNI" -le "$INIT" ] || [ "$UNI" -ge "$RMF" ] \
+   || [ "$SET" -le "$WRV" ] || [ "$SET" -ge "$FIN" ]; then
+  echo "FEHLER: Custom-Aktionen falsch einsortiert (RunUninstall=$UNI, RunSetup=$SET," \
+       "InstallInitialize=$INIT, RemoveFiles=$RMF, WriteRegistryValues=$WRV, InstallFinalize=$FIN)" >&2
+  exit 1
+fi
+echo "  Sequenzen geprueft: RunUninstall=$UNI, RunSetup=$SET"
+
 sign_if_possible dist/EmhaCollector.msi
 
 echo

@@ -87,8 +87,14 @@
            ueber RemoveExistingProducts deinstalliert, und ohne "NOT UPGRADINGPRODUCTCODE" wuerde
            dabei das Credential dieses Rechners geloescht — mitten in einer Installation, die es
            anschliessend behalten will. UPGRADINGPRODUCTCODE setzt Windows Installer genau in
-           dieser Deinstallation und sonst nie. -->
-      <Custom Action="RunUninstall" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+           dieser Deinstallation und sonst nie.
+
+           Feste Nummer aus demselben Grund wie bei RemoveExistingProducts: wixl ignoriert
+           Before="RemoveFiles" und legte die Aktion bis 2.7.0 auf Sequence 1, also vor
+           CostInitialize. Jede echte Deinstallation brach dort mit 2731 ab und rollte zurueck
+           (Exitcode 1603); Upgrades fielen nicht auf, weil die Bedingung sie ausschliesst.
+           build.sh prueft die Lage jetzt nach jedem Bau. -->
+      <Custom Action="RunUninstall" Sequence="3499">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
 
     <!-- Zieladresse für Stufe 2. Schon jetzt setzbar, damit die Verteilung später nicht angefasst
