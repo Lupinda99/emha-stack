@@ -25,6 +25,8 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
   Zustand/Kunde/Suche, Dringendstes oben. Die RMM-Übersicht zeigt die dringendsten Geräte.
 
 ### Behoben
+- **Agent 2.7.2: Taskleistensymbol fehlte** auf deutschem Windows: die Anmelde-Aufgabe nutzte
+  `/RU "*S-1-5-32-545"`, das schtasks nicht auflöst; jetzt der lokalisierte Gruppenname aus der SID.
 - **doku/RMM: deinstallierte Geräte kamen nie wieder rein** (403 „Zugang gesperrt"): nach der
   Abmeldung bei der Deinstallation ('disabled') darf derselbe Rechner mit gültigem Token neu
   registrieren; nur 'revoked' sperrt.

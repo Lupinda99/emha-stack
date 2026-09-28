@@ -49,13 +49,15 @@ internal static class ScheduledTasks
 
         // Das Tray-Symbol bei jeder Anmeldung, in der Sitzung des angemeldeten Benutzers.
         // /RU "BUILTIN\Benutzer" gibt es nicht sprachunabhaengig — deshalb ueber die bekannte
-        // SID S-1-5-32-545 (Benutzer), die in jeder Sprachfassung dieselbe ist.
+        // SID S-1-5-32-545 (Benutzer), aufgeloest in den Namen dieser Sprachfassung
+        // (UsersGroupName). Die Form "*S-1-5-32-545" versteht schtasks nicht: bis 2.7.0 scheiterte
+        // die Aufgabe mit "Zuordnungen von Kontennamen ... nicht durchgefuehrt", das Symbol fehlte.
         //
         // Bewusst KEIN Eintrag unter HKLM\...\Run: dort startet das Programm mit sichtbarem
         // Konsolenfenster, weil es ein Konsolenprogramm ist. Die Aufgabenplanung startet es ohne.
         var ok3 = Run(
             $"/Create /F /TN \"{TrayTask}\" /TR \"\\\"{exe}\\\" --tray\" " +
-            "/SC ONLOGON /RU \"*S-1-5-32-545\" /RL LIMITED", out var e3);
+            $"/SC ONLOGON /RU \"{UsersGroupName()}\" /RL LIMITED", out var e3);
 
         error = string.Join(" | ", new[] { e1, e2, e3 }.Where(x => x.Length > 0));
         // Das Symbol ist Beiwerk: schlaegt nur diese Aufgabe fehl, gilt die Einrichtung trotzdem
@@ -72,12 +74,25 @@ internal static class ScheduledTasks
         Run($"/Delete /F /TN \"{InventoryTask}\"", out _);
     }
 
+    private static string UsersGroupName()
+    {
+        try
+        {
+            return new System.Security.Principal.SecurityIdentifier("S-1-5-32-545")
+                .Translate(typeof(System.Security.Principal.NTAccount)).Value;
+        }
+        catch
+        {
+            return @"BUILTIN\Users";
+        }
+    }
+
     public static bool InstallTrayOnly(out string error)
     {
         var exe = Environment.ProcessPath ?? "";
         return Run(
             $"/Create /F /TN \"{TrayTask}\" /TR \"\\\"{exe}\\\" --tray\" " +
-            "/SC ONLOGON /RU \"*S-1-5-32-545\" /RL LIMITED", out error);
+            $"/SC ONLOGON /RU \"{UsersGroupName()}\" /RL LIMITED", out error);
     }
 
     public static void Remove()
