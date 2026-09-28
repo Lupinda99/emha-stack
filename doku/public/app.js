@@ -9354,7 +9354,7 @@ async function renderRmmGroups(groupId) {
     <div class="view-header">
       <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Dynamische Gruppen</h1></div>
     </div>
-    <p class="measure muted">Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder (Kap. 63).
+    <p class="measure muted">Eine Gruppe ist eine gespeicherte Regel über Inventar-, Messwert- und Agentenfelder.
       Sie wird bei jeder Abfrage neu ausgewertet — ein Gerät gehört dazu, sobald es die Regel erfüllt.</p>
     <div class="ov-grid">
       <section class="dash-card">

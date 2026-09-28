@@ -642,7 +642,7 @@ async function renderJobEditor(view, id) {
         </div>
         <div class="field-row">
           <div class="field"><label for="jb-window">Gültig für (Minuten)</label><input id="jb-window" type="number" min="5" max="10080" value="${job ? job.window_minutes : 480}">
-            <p class="hint">Ein Gerät, das in dieser Zeit online kommt, holt den Lauf nach (Kap. 93).</p></div>
+            <p class="hint">Ein Gerät, das in dieser Zeit online kommt, holt den Lauf nach.</p></div>
           <div class="field"><label class="check"><input type="checkbox" id="jb-enabled" ${!job || job.enabled ? "checked" : ""}> Eingeschaltet</label></div>
         </div>
       </fieldset>

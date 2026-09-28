@@ -175,7 +175,7 @@ function patchBrakeHtml(brake, mayApprove) {
       <p class="m-0">Hält jede Update-Installation sofort an — automatisch wie von Hand — und bricht wartende Installationen ab. Schon laufende Installationen laufen zu Ende. Suchen laufen weiter.</p>
       ${brake.customers.length ? `<p class="m-0">Gezogen für: ${brake.customers.map((c) => `<a href="#/kunden/${c.customerId}/rmm?abschnitt=notaus"><strong>${escapeHtml(c.customerName)}</strong></a> <span class="muted">(${escapeHtml(c.by)})</span>`).join(" · ")} <span class="muted">— je Kunde ziehen und lösen: Kunde › RMM-Einstellungen › Notaus.</span></p>` : ""}
       ${other ? `<p class="m-0">Außerdem bei <strong>${other} ${other === 1 ? "Standort oder Gerät" : "Standorten oder Geräten"}</strong> gezogen — zu sehen und zu lösen beim jeweiligen Kunden (RMM-Einstellungen › Notaus); die Liste steht unter <a href="#/rmm/flags">Funktionsschalter und Notaus</a>.</p>` : ""}
-      ${stopped ? (mayRelease ? `<div class="cluster"><button type="button" class="btn btn-primary" data-brake="release">Notbremse lösen (alle Kunden) …</button></div>` : `<p class="m-0 text-sm muted">Lösen darf nur, wer „Notaus lösen“ hat.</p>`)
+      ${stopped ? (mayPull && mayRelease ? `<div class="cluster"><button type="button" class="btn btn-primary" data-brake="release">Notbremse lösen (alle Kunden) …</button></div>` : mayPull ? `<p class="m-0 text-sm muted">Lösen darf nur, wer „Notaus lösen“ hat.</p>` : "")
         : mayPull ? `<div class="cluster"><button type="button" class="btn btn-danger" data-brake="stop">Notbremse ziehen …</button></div>` : ""}
       ${holds.length ? `<h3 class="mt-2 mb-0 mx-0">Zurückgehaltene Updates</h3>
         <ul class="plain-list">${holds.map((h) => `<li>
