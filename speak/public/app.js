@@ -764,7 +764,8 @@ function renderErzeugen(panel) {
               const err = await saveRes.json().catch(() => ({}));
               throw new Error(err.error || "Speichern fehlgeschlagen");
             }
-            formEl.innerHTML = `<p class="muted">Gespeichert.</p>`;
+            window.stackDialog.notice("✓ Gespeichert");
+            formEl.innerHTML = "";
             await reloadTags();
           } catch (err) {
             formEl.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
