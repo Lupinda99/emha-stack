@@ -416,20 +416,20 @@ function render() {
     <div class="card">
       ${renderCreatePanel()}
     </div>
-    ${tabsHtml()}
-    <div class="card mt-4">
-      <div class="list-header">
-        <h2 class="list-heading-flat">Freigaben</h2>
-        <p class="muted" id="storage-line"></p>
-      </div>
+    <div class="list-header">
+      <h2 class="list-heading-flat">Freigaben</h2>
+      <p class="muted" id="storage-line"></p>
+    </div>
+    <div class="list-toolbar">
+      <div class="list-toolbar-filters">${tabsHtml()}</div>
+      <div class="list-toolbar-search"><input type="search" id="search-input" placeholder="Suchen…" aria-label="Freigaben durchsuchen" value="${escapeHtml(filters.q)}"></div>
+    </div>
+    <div class="card">
       ${
         filters.customer || filters.ticket || filters.share
           ? `<p class="muted">Gefiltert: ${filters.share ? "eine Freigabe (aus Heute/Posteingang/Suche)" : filters.customer ? `Kunde ${escapeHtml(filters.customerName || filters.customer)}` : `Ticket ${escapeHtml(filters.ticket)}`} <button type="button" class="btn btn-ghost btn-xs" id="clear-filter-btn">Filter aufheben</button></p>`
           : ""
       }
-      <div class="list-toolbar">
-        <div class="list-toolbar-search"><input type="search" id="search-input" placeholder="Suchen…" aria-label="Freigaben durchsuchen" value="${escapeHtml(filters.q)}"></div>
-      </div>
       <div id="share-list" class="loading-state" role="status" aria-busy="true">
         <div class="skeleton-line" style="width:40%"></div>
         <div class="skeleton-block"></div>
