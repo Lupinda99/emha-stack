@@ -468,18 +468,18 @@ function saveRecord(collectionPath, existing, body) {
   return api(collectionPath, { method: "POST", body });
 }
 
-// Kurze Rückmeldung, die einen Neuaufbau der Ansicht überlebt (z. B. „Antwort gesendet"). Wird
-// beim nächsten render() oben in die Ansicht gesetzt und dann verbraucht.
-let pendingFlash = null;
+// Kurze Rückmeldung nach einer Aktion (z. B. „Antwort gesendet"). Bis Design-Runde 4 ein eigener,
+// view-lokaler Callout: pendingFlash/drainFlash mussten den Neuaufbau der Ansicht überleben, weil
+// der Callout Teil von view.innerHTML war. Jetzt derselbe Toast wie überall im Stack
+// (shared/dialog.js hängt ihn an document.body — der übersteht ein view.innerHTML von allein,
+// der Umweg über eine gemerkte, nach dem Rendern nachgetragene Nachricht entfällt). drainFlash()
+// bleibt als No-Op stehen, damit an den Aufrufstellen (app.js, saved-views.js, text-templates.js)
+// nichts geändert werden musste — sie rufen sie weiter nach jedem render() auf.
 function flash(message, kind = "ok") {
-  pendingFlash = { message, kind };
+  if (kind === "warn") window.stackDialog.warn(message);
+  else window.stackDialog.notice("✓ " + message);
 }
-function drainFlash() {
-  if (!pendingFlash) return;
-  const { message, kind } = pendingFlash;
-  pendingFlash = null;
-  view.insertAdjacentHTML("afterbegin", `<p class="callout callout-${kind === "warn" ? "warn" : "ok"}" role="status">${escapeHtml(message)}</p>`);
-}
+function drainFlash() {}
 
 // --- Routing (Hash) -----------------------------------------------------------------------------
 // Standardaufbau (Spec 2026-09-22-uebersicht-design.md, Abschnitt 1+2.5): drei Reiter für das
@@ -506,7 +506,7 @@ const PAGES = {
   admin: { title: "Einstellungen", group: "System", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
-const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new"];
+const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new", "zeit"];
 let activeTab = "overview";
 let activeTicketId = null;
 
@@ -522,6 +522,26 @@ function parseHash() {
 function navigate(hash) {
   if (location.hash === hash) render();
   else location.hash = hash;
+}
+
+// „Zeit erfassen" (Design-Runde 4, Paket d4-rest): Route für die Palettenaktion (shared/
+// app-shell.js ACTIONS) und externe Links, die zum vorhandenen Zeiterfassungsdialog führt — ohne
+// neue Dialoglogik. `#/zeit?ticket=<Id>` öffnet die Ticketakte und klickt danach denselben Knopf
+// „Tätigkeit erfassen" im Kopf (id hdr-activity), den die Akte ohnehin hat (siehe render() oben,
+// pendingActivityOpen). Ohne `ticket=` — die Palette kennt beim Aufruf kein bestimmtes Ticket —
+// landet man auf der Ticketliste, wo Rechtsklick/„⋯" → „Tätigkeit erfassen" je Zeile funktioniert
+// (Abschnitt 7a des Playbooks). Bewusst KEIN eigener Anlegen-Mechanismus: „Tätigkeit erfassen"
+// legt kein neues Ticket an (Abschnitt 1b) und bekommt deshalb kein `data-shortcut="new"` — anders
+// als `hdr-new-…`-Knöpfe holt sich dieser Knopf sein Klick-Ereignis nie über das Kürzel „n"/?neu=1.
+let pendingActivityOpen = false;
+async function renderZeitRoute(query) {
+  const ticketId = Number(new URLSearchParams(query || "").get("ticket") || "");
+  if (Number.isInteger(ticketId) && ticketId > 0) {
+    pendingActivityOpen = true;
+    navigate(`#/tickets/${ticketId}`);
+    return;
+  }
+  navigate("#/tickets");
 }
 
 // Kundenparameter eines Deep-Links. Verbindlich ist seit dem Console-Vertrag die ZENTRALE Kennung
@@ -710,7 +730,17 @@ async function render() {
   view.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Service-Desk-Ansicht …</span><div class="skeleton-block"></div><div class="skeleton-line"></div><div class="skeleton-line"></div></div>`;
   try {
     if (tab === "new") { setModuleHeader(); await renderNewTicketRoute(query); }
-    else if (tab === "tickets" && activeTicketId) await renderTicketDetail(activeTicketId);
+    else if (tab === "zeit") { await renderZeitRoute(query); }
+    else if (tab === "tickets" && activeTicketId) {
+      await renderTicketDetail(activeTicketId);
+      // „Zeit erfassen" mit ?ticket= (siehe renderZeitRoute): der Umweg über #/tickets/<id> ist
+      // schon fertig, jetzt derselbe Klick wie auf den Kopf-Knopf „Tätigkeit erfassen" — keine
+      // eigene Dialoglogik, nur der vorhandene Knopf wird ausgelöst.
+      if (pendingActivityOpen) {
+        pendingActivityOpen = false;
+        document.getElementById("hdr-activity")?.click();
+      }
+    }
     else if (DAILY_TABS.includes(tab)) {
       setModuleHeader();
       if (tab === "tickets") await renderTickets();
