@@ -34,6 +34,8 @@ const { DEVICE_IN_MAINTENANCE_SQL } = require("./lib/maintenance");
 // und Filter der einen kundenübergreifenden Geräteliste (RMM › Lagebild › Alle Geräte).
 const rmmFleet = require("./lib/rmm-fleet");
 const FLEET_STATES = ["problems", "offline", "critical", "warning", "ok"];
+// Review M1: „Updates ausstehend" überall gleich (lib/patch-states.js).
+const { PENDING_PATCH_SQL } = require("./lib/patch-states");
 
 // Rein (getestet): Schlüssel g<id> der Geräte, deren Lagebild-Zustand zum Filter passt, und je
 // Schlüssel Zustand + Befundtexte für die Spalte „Zustand".
@@ -41,8 +43,17 @@ function fleetStateIndex(fleetItems, state) {
   const byKey = new Map();
   const counts = { problems: 0, offline: 0, critical: 0, warning: 0, ok: 0 };
   const keys = [];
-  const rankKeys = { offline: [], critical: [], warning: [] };
+  const rankKeys = { offline: [], critical: [], warning: [], ok: [] };
+  // Review M2: das Lagebild liefert je Agent eine Zeile — ein Gerät mit zwei Agenten zählt einmal,
+  // mit dem schlechteren Zustand.
+  const RANK = { offline: 0, critical: 1, warning: 2, ok: 3 };
+  const perKey = new Map();
   for (const i of fleetItems || []) {
+    const k = `g${i.id}`;
+    const prev = perKey.get(k);
+    if (!prev || (RANK[i.state] ?? 9) < (RANK[prev.state] ?? 9)) perKey.set(k, i);
+  }
+  for (const i of perKey.values()) {
     const key = `g${i.id}`;
     byKey.set(key, { state: i.state, issues: (i.issues || []).map((x) => ({ level: x.level, text: x.text })), inMaintenance: !!i.inMaintenance });
     if (counts[i.state] !== undefined) counts[i.state] += 1;
@@ -253,7 +264,7 @@ async function queryDeviceFileItems(pool, customerId) {
               (SELECT count(*)::int FROM rmm_device_patches dp
                 WHERE dp.agent_id IN (SELECT ra2.id FROM rmm_agents ra2
                                        WHERE ra2.general_device_id = gd.id AND ra2.status <> 'revoked')
-                  AND dp.status IN ('detected', 'installing')) AS patches_open
+                  AND dp.status IN (${PENDING_PATCH_SQL})) AS patches_open
          FROM general_devices gd
          LEFT JOIN locations l ON l.id = gd.location_id
          LEFT JOIN LATERAL (SELECT ra.id FROM rmm_agents ra
@@ -265,8 +276,12 @@ async function queryDeviceFileItems(pool, customerId) {
     ),
     pool.query(
       `SELECT d.id, 'r' || d.id AS key, d.name,
-              COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind, r.name AS location
+              COALESCE(NULLIF(btrim(d.type), ''), 'Rack-Gerät') AS kind,
+              -- Review Abschluss-Fixrunde 3 M8: Standort des Schranks (wie bei Doku-Geräten), der
+              -- Schrank selbst als Zusatz — sonst stünden Schränke als eigene „Standortgruppen“.
+              COALESCE(l.name, '') AS location, r.name AS rack_name
          FROM devices d JOIN racks r ON r.id = d.rack_id
+         LEFT JOIN locations l ON l.id = r.location_id
         WHERE r.customer_id = $1
           AND NOT EXISTS (
             SELECT 1 FROM general_devices gd2
@@ -295,6 +310,7 @@ async function queryDeviceFileItems(pool, customerId) {
       name: r.name,
       kind: r.kind || "",
       location: r.location || "",
+      rackName: r.rack_name || "",
       ip: "",
       source: "rack",
       hasAgent: false,
@@ -410,8 +426,10 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
   const base = allDevicesBaseSql(!!opts.activeOnly);
   const { where, params } = allDevicesFilter(opts);
   const orderSql = allDevicesOrder(opts, params);
-  const limitP = `${params.length + 1}`;
-  const offsetP = `${params.length + 2}`;
+  // Review Abschluss-Fixrunde C1: Platzhalter MIT `$` (sonst Literale → Postgres lehnt die
+  // Parameter ab). Test: höchster Platzhalter = Parameterzahl (device-file-routes.test.js).
+  const limitP = `$${params.length + 1}`;
+  const offsetP = `$${params.length + 2}`;
   const listSql = `WITH base AS (${base}),
             e AS (
               SELECT b.*, COALESCE(al.n, 0) AS open_alerts, COALESCE(pt.n, 0) AS patches_open
@@ -420,18 +438,22 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
                             WHERE status IN ('open', 'acknowledged') GROUP BY 1) al ON al.general_device_id = b.gid
                 LEFT JOIN (SELECT ra.general_device_id, count(*)::int AS n FROM rmm_device_patches dp
                              JOIN rmm_agents ra ON ra.id = dp.agent_id AND ra.status <> 'revoked'
-                            WHERE dp.status IN ('detected', 'installing') GROUP BY 1) pt ON pt.general_device_id = b.gid)
+                            WHERE dp.status IN (${PENDING_PATCH_SQL}) GROUP BY 1) pt ON pt.general_device_id = b.gid)
        SELECT e.*, count(*) OVER ()::int AS total_count FROM e
         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
         ORDER BY ${orderSql}
         LIMIT ${limitP} OFFSET ${offsetP}`;
-  const [listRes, facetRes] = await Promise.all([
+  // Review M2: Zähler je Zustand über DIESELBEN Filter wie die Liste (ohne den Zustandsfilter
+  // selbst), je Gerät einmal — sonst passten Segmentzahl und Trefferzahl nicht zusammen.
+  const countQuery = opts.rankKeys ? allDevicesStateCountsQuery(base, opts) : null;
+  const [listRes, facetRes, countRes] = await Promise.all([
     pool.query(listSql, [...params, pageSize, (page - 1) * pageSize]),
     // Auswahllisten für Typ und Standort über den GANZEN Bestand, nicht nur die Seite.
     pool.query(
       `WITH base AS (${base})
        SELECT array_remove(array_agg(DISTINCT kind), NULL) AS kinds, array_remove(array_agg(DISTINCT location), NULL) AS locations FROM base`
     ),
+    countQuery ? pool.query(countQuery.sql, countQuery.params) : null,
   ]);
   const rows = listRes.rows;
   let total = rows.length ? rows[0].total_count : 0;
@@ -463,7 +485,36 @@ async function queryDeviceFileItemsAllCustomers(pool, opts = {}) {
     pageSize,
     types: sortDe(facets.kinds),
     locations: sortDe(facets.locations),
+    ...(countRes ? { stateCounts: stateCountsFromRow(countRes.rows[0]) } : {}),
   };
+}
+
+function allDevicesStateCountsQuery(base, opts) {
+  const { where, params } = allDevicesFilter({ ...opts, keys: undefined });
+  const add = (v) => { params.push(v); return `$${params.length}`; };
+  const r = opts.rankKeys;
+  const off = add(r.offline), crit = add(r.critical), warn = add(r.warning), ok = add(r.ok || []);
+  const sql = `WITH base AS (${base}),
+            e AS (
+              SELECT b.*, COALESCE(al.n, 0) AS open_alerts, COALESCE(pt.n, 0) AS patches_open
+                FROM base b
+                LEFT JOIN (SELECT general_device_id, count(*)::int AS n FROM rmm_alerts
+                            WHERE status IN ('open', 'acknowledged') GROUP BY 1) al ON al.general_device_id = b.gid
+                LEFT JOIN (SELECT ra.general_device_id, count(*)::int AS n FROM rmm_device_patches dp
+                             JOIN rmm_agents ra ON ra.id = dp.agent_id AND ra.status <> 'revoked'
+                            WHERE dp.status IN (${PENDING_PATCH_SQL}) GROUP BY 1) pt ON pt.general_device_id = b.gid)
+       SELECT count(*) FILTER (WHERE e.key = ANY(${off}::text[]))::int AS offline,
+              count(*) FILTER (WHERE e.key = ANY(${crit}::text[]))::int AS critical,
+              count(*) FILTER (WHERE e.key = ANY(${warn}::text[]))::int AS warning,
+              count(*) FILTER (WHERE e.key = ANY(${ok}::text[]))::int AS ok
+         FROM e ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`;
+  return { sql, params };
+}
+
+function stateCountsFromRow(row) {
+  const r = row || {};
+  const c = { offline: r.offline || 0, critical: r.critical || 0, warning: r.warning || 0, ok: r.ok || 0 };
+  return { problems: c.offline + c.critical + c.warning, ...c };
 }
 
 // Mehrere Fan-out-Antworten (Schlüssel + alte Schlüssel zusammengeführter Geräte, Migration 034)
@@ -521,6 +572,7 @@ function register(app, { pool, fetchImpl, hasPermission }) {
     const withFleet = !hasPermission || hasPermission(req, "rmm.view");
     const state = FLEET_STATES.includes(String(q.state || "")) ? String(q.state) : "";
     const index = withFleet ? fleetStateIndex(await rmmFleet.loadFleet(pool), state) : null;
+    try {
     const out = await queryDeviceFileItemsAllCustomers(pool, {
       activeOnly: flag(q.activeOnly), q: q.q, type: q.type, location: q.location, customer: q.customer,
       agent: q.agent, alerts: flag(q.alerts), reboot: flag(q.reboot), problems: flag(q.problems),
@@ -534,9 +586,14 @@ function register(app, { pool, fetchImpl, hasPermission }) {
         const f = index.byKey.get(it.key);
         if (f) { it.fleetState = f.state; it.issues = f.issues; }
       }
-      out.stateCounts = index.counts;
+      if (!out.stateCounts) out.stateCounts = index.counts;
     }
     res.json(out);
+    } catch (err) {
+      // Review C1: ein Fehler beantwortet die Anfrage (500) statt sie hängen zu lassen.
+      console.error("device-file-list-all:", err.message);
+      res.status(500).json({ error: "Geräteliste nicht verfügbar." });
+    }
   });
 
   // Dieselbe Überwachungs-Sammelabfrage wie /api/customers/:id/device-file-monitors, aber ohne
@@ -729,4 +786,5 @@ module.exports = {
   fleetStateIndex,
   allDevicesFilter,
   allDevicesOrder,
+  allDevicesStateCountsQuery,
 };

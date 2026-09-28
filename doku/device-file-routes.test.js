@@ -576,3 +576,72 @@ test("allDevicesOrder: Dringlichkeit als Vorgabe, Name als Alternative (Abschlus
   assert.equal(allDevicesOrder({ sort: "name" }, p2), "lower(e.name), e.key");
   assert.equal(p2.length, 0);
 });
+
+// --- Abschluss-Fixrunde 3 -------------------------------------------------------------------------
+// C1: jeder Platzhalter im SQL-Text braucht einen Parameter und umgekehrt — genau dieser Fehler
+// (LIMIT/OFFSET ohne `$`) legte „Alle Geräte“ lahm.
+function placeholderCheck(sql, params) {
+  const nums = [...sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
+  const max = nums.length ? Math.max(...nums) : 0;
+  assert.equal(max, params.length, `höchster Platzhalter $${max}, aber ${params.length} Parameter`);
+  for (let i = 1; i <= max; i++) assert.ok(nums.includes(i), `Platzhalter $${i} fehlt`);
+  assert.match(sql, /LIMIT \$\d+ OFFSET \$\d+/);
+}
+test("queryDeviceFileItemsAllCustomers: Platzhalter passen zu den Parametern (jede Filter-/Sortierkombination)", async () => {
+  const combos = [
+    {},
+    { sort: "name" },
+    { q: "srv", type: "Server", location: "Büro", customer: 3, agent: "offline", alerts: true, reboot: true, problems: true },
+    { keys: ["g1"], rankKeys: { offline: ["g1"], critical: [], warning: [], ok: [] } },
+    { sort: "name", keys: [], rankKeys: { offline: [], critical: [], warning: [], ok: [] }, q: "x" },
+  ];
+  for (const opts of combos) {
+    const pool = fakePool([
+      [/array_agg\(DISTINCT kind\)/, [{ kinds: [], locations: [] }]],
+      [/count\(\*\) OVER/, []],
+      [/AS offline,/, [{ offline: 1, critical: 0, warning: 2, ok: 3 }]],
+    ]);
+    const out = await queryDeviceFileItemsAllCustomers(pool, { ...opts, page: 1, pageSize: 10 });
+    const list = pool.calls.find((c) => /OVER/.test(c.sql));
+    placeholderCheck(list.sql, list.params);
+    const counts = pool.calls.find((c) => /AS offline,/.test(c.sql));
+    if (opts.rankKeys) {
+      // M2: Zähler über dieselben Filter, ohne den Zustandsfilter selbst.
+      const nums = [...counts.sql.matchAll(/\$(\d+)/g)].map((m) => Number(m[1]));
+      assert.equal(Math.max(...nums), counts.params.length);
+      assert.ok(!counts.sql.split("FROM e ")[1].includes("e.key"), "Zustandsfilter nicht in den Zählern");
+      assert.deepEqual(out.stateCounts, { problems: 3, offline: 1, critical: 0, warning: 2, ok: 3 });
+    } else {
+      assert.equal(counts, undefined);
+    }
+  }
+});
+test("fleetStateIndex: Gerät mit zwei Agenten zählt einmal, der schlechtere Zustand gewinnt (M2)", () => {
+  const { fleetStateIndex } = require("./device-file-routes");
+  const idx = fleetStateIndex([{ id: 1, state: "ok", issues: [] }, { id: 1, state: "offline", issues: [] }], "");
+  assert.deepEqual(idx.counts, { problems: 1, offline: 1, critical: 0, warning: 0, ok: 0 });
+  assert.deepEqual(idx.rankKeys.offline, ["g1"]);
+});
+test("device-file-list-all: Datenbankfehler → 500 statt einer hängenden Anfrage (C1)", async () => {
+  const pool = { query: async () => { throw new Error("bind message supplies 2 parameters"); } };
+  const app = fakeApp();
+  register(app, { pool, hasPermission: () => false });
+  const res = mockRes();
+  await app.routes.get["/api/device-file-list-all"]({ query: {} }, res);
+  assert.equal(res.statusCode, 500);
+});
+test("device-file-list-all: ohne rmm.view weder Zustand noch Zähler, state wird ignoriert (M9)", async () => {
+  const pool = fakePool([
+    [/array_agg\(DISTINCT kind\)/, [{ kinds: [], locations: [] }]],
+    [/count\(\*\) OVER/, [{ key: "g1", name: "PC", source: "general", total_count: 1 }]],
+  ]);
+  const app = fakeApp();
+  register(app, { pool, hasPermission: () => false });
+  const res = mockRes();
+  await app.routes.get["/api/device-file-list-all"]({ query: { state: "offline" } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.stateCounts, undefined);
+  assert.equal(res.body.items[0].fleetState, undefined);
+  assert.ok(!pool.calls.some((c) => /FROM rmm_agents a\s+JOIN general_devices gd/.test(c.sql)), "kein Lagebild ohne rmm.view");
+  assert.ok(!pool.calls.find((c) => /OVER/.test(c.sql)).sql.includes("e.key = ANY"), "Zustandsfilter ignoriert");
+});

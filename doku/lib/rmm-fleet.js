@@ -83,6 +83,9 @@ function compareFleet(a, b) {
     || String(a.name).localeCompare(String(b.name), "de");
 }
 
+// Review Abschluss-Fixrunde 3 M1: „Updates offen“ wie überall (lib/patch-states.js).
+const { PENDING_PATCH_SQL } = require("./patch-states");
+
 const FLEET_SQL = `
   SELECT gd.id, gd.name, NULLIF(btrim(gd.os), '') AS os, NULLIF(btrim(gd.geraetetyp), '') AS kind,
          gd.customer_id, c.name AS customer_name,
@@ -103,7 +106,7 @@ const FLEET_SQL = `
                               (array_agg(severity ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'error' THEN 1 WHEN 'warning' THEN 2 ELSE 3 END))[1] AS worst
                          FROM rmm_alerts WHERE general_device_id = gd.id AND status IN ('open', 'acknowledged')) al ON true
     LEFT JOIN LATERAL (SELECT count(*)::int AS n FROM rmm_device_patches dp
-                        WHERE dp.agent_id = a.id AND dp.status IN ('detected', 'installing')) pt ON true
+                        WHERE dp.agent_id = a.id AND dp.status IN (${PENDING_PATCH_SQL})) pt ON true
    WHERE a.status NOT IN ('revoked', 'disabled') AND ${alive("gd.customer_id")}
    ORDER BY gd.id`;
 
