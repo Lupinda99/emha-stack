@@ -256,7 +256,7 @@ if (!enabled) {
   });
 
   test("Ohne Skript-Richtlinie: klarer Hinweis statt stiller Fehlschlag, Ticket trotzdem", async () => {
-    const s = await setup("Ohne Skripte", {});
+    const s = await setup("Ohne Skripte", { scriptsEnabled: false });
     const r = await http("POST", "/api/rmm/incidents", { deviceId: s.deviceId, confirmName: s.name });
     assert.equal(r.status, 201);
     const out = await r.json();

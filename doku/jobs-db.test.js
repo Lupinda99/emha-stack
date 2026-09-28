@@ -59,9 +59,9 @@ if (!enabled) {
     const r = await call("POST", "/api/agent/v1/enroll", token, { hostname: `PC-${seq}`, machineGuid: `G-${seq}`, smbiosUuid: `U-${seq}` });
     const enrolled = await r.json();
     await call("POST", "/api/agent/v1/heartbeat", enrolled.credential, { agentVersion: "2.2.0", serviceMode: true });
-    if (allowScripts) {
-      await db.pool.query(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, '{"scriptsEnabled":true}')`, [c]);
-    }
+    // Seit 2026-09-28 erlaubt die Vorgabe-Stufe Skripte — „aus" muss ausdrücklich gesetzt werden.
+    await db.pool.query(`INSERT INTO rmm_policies (scope, customer_id, settings) VALUES ('customer', $1, $2)`,
+      [c, JSON.stringify({ scriptsEnabled: Boolean(allowScripts) })]);
     const agent = (await db.pool.query(`SELECT * FROM rmm_agents WHERE id = $1`, [enrolled.agentId])).rows[0];
     return { customerId: c, agent, credential: enrolled.credential };
   }
