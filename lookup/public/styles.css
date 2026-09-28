@@ -10,19 +10,8 @@
    erzwingt den Zeilenumbruch, ohne die flache Knopfliste aufzubrechen, die für
    die Pfeiltastenbedienung eine einzige role="tablist" bleiben muss. */
 
-#lookup-form label {
-  display: block;
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  margin: var(--space-3) 0 5px;
-}
-#lookup-form input,
-#lookup-form select,
-#watchlist-add-form input { width: 100%; }
-#lookup-form .btn { margin-top: var(--space-4); }
-
 /* --- Ergebnis ------------------------------------------------------------- */
-#lookup-result { margin-top: var(--space-5); }
+#lookup-panel .tool-result { margin-top: var(--space-5); }
 #lookup-result h3 {
   margin: var(--space-5) 0 var(--space-1);
   padding-top: var(--space-4);
@@ -134,11 +123,9 @@
 #history-compare-result h4 { margin: var(--space-4) 0 var(--space-1); font-size: var(--fs-sm); color: var(--muted); }
 
 /* --- Batch-Modus --------------------------------------------------------- */
-#batch-form label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin: var(--space-3) 0 5px; }
 #batch-domains { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: inherit; padding: 0.5rem 0.7rem; resize: vertical; }
 .batch-checks { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-2) 0 var(--space-1); }
 .batch-check-label { display: flex !important; align-items: center; gap: 0.4rem; font-size: var(--fs-sm); font-weight: var(--fw-medium) !important; margin: 0 !important; }
-#batch-form .btn { margin-top: var(--space-3); margin-right: var(--space-2); }
 .batch-table-wrap { overflow-x: auto; margin-top: var(--space-3); }
 .batch-table { border-collapse: collapse; width: 100%; font-size: var(--fs-sm); }
 .batch-table th, .batch-table td { text-align: left; padding: 0.4rem 0.7rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
