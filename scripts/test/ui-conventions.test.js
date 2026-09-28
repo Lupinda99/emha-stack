@@ -299,20 +299,27 @@ test("Kennzahlen, Listen-Werkzeugleiste und Segmente nur zentral (.kpi*, .list-t
 // ---------------------------------------------------------------------------------------------
 // Design-Runde 3 (2026-09-28): Drift-Zähler. Vier Regeln, die der Altbestand noch vielfach
 // bricht. Statt ihn auf einen Schlag umzubauen, steht je Datei die heutige Anzahl in einer
-// Zähler-Allowlist — die Zahl darf nur sinken. Mehr Treffer als erlaubt: neuer Verstoß, Code
-// anpassen. Weniger: die Allowlist im selben Commit auf den neuen Stand senken (sonst würde der
-// gewonnene Spielraum stillschweigend wieder verbraucht). Eine Datei ohne Eintrag hat Anzahl 0.
+// Zähler-Allowlist — die Zahl darf nur sinken. Mehr Treffer als erlaubt: neuer Verstoß, Test rot,
+// Code anpassen. Weniger: Test bleibt grün, meldet aber per Diagnose, dass der Eintrag gesenkt
+// werden soll (im selben Commit — sonst würde der gewonnene Spielraum wieder verbraucht). Eine Datei
+// ohne Eintrag hat Anzahl 0.
 function countsMatchAllowlist(counts, allow, fix) {
-  const problems = [];
+  const over = [];
+  const lower = [];
   for (const [file, n] of Object.entries(counts)) {
     const max = allow[file] || 0;
-    if (n > max) problems.push(`${file}: ${n} Treffer, erlaubt ${max} — ${fix}`);
-    else if (n < max) problems.push(`${file}: nur noch ${n} statt ${max} — Allowlist in scripts/test/ui-conventions.test.js auf ${n} senken`);
+    if (n > max) over.push(`${file}: ${n} Treffer, erlaubt ${max} — ${fix}`);
+    else if (n < max) lower.push(`${file}: nur noch ${n} statt ${max} — Allowlist in scripts/test/ui-conventions.test.js auf ${n} senken`);
   }
   for (const [file, max] of Object.entries(allow)) {
-    if (!(file in counts) && max > 0) problems.push(`${file}: 0 Treffer statt ${max} (oder Datei entfernt) — Eintrag aus der Allowlist löschen`);
+    if (!(file in counts) && max > 0) lower.push(`${file}: 0 Treffer statt ${max} — Eintrag aus der Allowlist löschen`);
   }
-  return problems;
+  return { over, lower };
+}
+function checkAllowlist(t, counts, allow, fix) {
+  const { over, lower } = countsMatchAllowlist(counts, allow, fix);
+  for (const line of lower) t.diagnostic(line);
+  assert.deepEqual(over, []);
 }
 
 // Kommentare leeren (Zeilen bleiben), damit ein „#fff" im Kommentar nicht zählt.
@@ -335,6 +342,8 @@ function countColorLiterals(css) {
   return n;
 }
 
+// Eigenschaften, die Aussehen festlegen. Custom Properties (style="--col-min: 260px") zählen bewusst
+// NICHT: sie sind Parameter einer zentralen Klasse (z. B. .grid-auto), kein Aussehen am Element.
 const STYLE_SIZE_OR_COLOR = /(?:^|;)\s*(?:color|background(?:-color)?|border(?:-[a-z-]+)?|fill|stroke|outline(?:-color)?|box-shadow|(?:min-|max-)?(?:width|height)|font-size|font-weight|line-height|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|gap|top|left|right|bottom)\s*:/i;
 function countStyleAttrs(src) {
   let n = 0;
@@ -357,7 +366,8 @@ function countTablesWithoutDataTable(src) {
 
 // Reiter in einer Karte: die Karte gehört unter die Reiter, nicht die Reiter in die Karte
 // (Playbook 7d). Gleiche Kartenerkennung wie h1InsideCard.
-const TABS_MARK = /\brole=["']tablist["']|\bclass=["'](?:[^"']*\s)?tabs(?:\s[^"']*)?["']/;
+// Auch per Hilfsfunktion eingesetzte Reiter zählen (`${tabsHtml()}` in lookup/pass).
+const TABS_MARK = /\brole=["']tablist["']|\bclass=["'](?:[^"']*\s)?tabs(?:\s[^"']*)?["']|\$\{\s*\w*[tT]abs\w*\(/;
 function countTabsInsideCard(src) {
   let n = 0;
   const open = /<(div|section|article)\b[^>]*\bclass=["']([^"']*)["'][^>]*>/g;
@@ -365,7 +375,7 @@ function countTabsInsideCard(src) {
   while ((m = open.exec(src))) {
     if (!/(?:^|\s)card(?:\s|$)/.test(m[2])) continue;
     const rest = src.slice(open.lastIndex, open.lastIndex + CARD_WINDOW);
-    const scan = new RegExp(`<(/?)${m[1]}\\b[^>]*>|\\brole=["']tablist["']|\\bclass=["'](?:[^"']*\\s)?tabs(?:\\s[^"']*)?["']`, "g");
+    const scan = new RegExp(`<(/?)${m[1]}\\b[^>]*>|\\brole=["']tablist["']|\\bclass=["'](?:[^"']*\\s)?tabs(?:\\s[^"']*)?["']|\\$\\{\\s*\\w*[tT]abs\\w*\\(`, "g");
     let depth = 1;
     let t;
     while ((t = scan.exec(rest))) {
@@ -394,7 +404,11 @@ test("Zähler-Helfer: Farben, style-Attribute, Tabellen, Reiter in Karten", () =
   assert.equal(countTablesWithoutDataTable('<table class="data-table"></table><table></table><table class="x">'), 2);
   assert.equal(countTabsInsideCard('<div class="card"><div class="tabs" role="tablist"></div></div>'), 1);
   assert.equal(countTabsInsideCard('<div class="tabs" role="tablist"></div><div class="card"><p></p></div>'), 0);
-  assert.deepEqual(countsMatchAllowlist({ a: 2, b: 1 }, { a: 2, b: 3, c: 1 }, "x").length, 2);
+  const r = countsMatchAllowlist({ a: 2, b: 1, d: 1 }, { a: 2, b: 3, c: 1 }, "x");
+  assert.equal(r.over.length, 1); // d: neu
+  assert.equal(r.lower.length, 2); // b gesunken, c verschwunden — nur Hinweis
+  assert.equal(countTabsInsideCard('<div class="card">${customerHtml()}${tabsHtml()}<p></p></div>'), 1);
+  assert.equal(countStyleAttrs('<div class="grid-auto" style="--col-min: 260px"></div>'), 0);
 });
 
 // Farbwerte gehören als Variable nach shared/tokens.css (hell UND dunkel definiert); ein Hex-Wert
@@ -409,8 +423,8 @@ const COLOR_ALLOWLIST = {
   "runbooks/public/styles.css": 6,
   "settings/public/styles.css": 1,
 };
-test("keine Hex-/rgb()-Farben in App-CSS (Farben aus shared/tokens.css) — Zähler je Datei", () => {
-  assert.deepEqual(countsMatchAllowlist(countPerFile(colorCss, countColorLiterals), COLOR_ALLOWLIST, "Farbe als Token aus shared/tokens.css (var(--…)) statt Hex/rgb()"), []);
+test("keine Hex-/rgb()-Farben in App-CSS (Farben aus shared/tokens.css) — Zähler je Datei", (t) => {
+  checkAllowlist(t, countPerFile(colorCss, countColorLiterals), COLOR_ALLOWLIST, "Farbe als Token aus shared/tokens.css (var(--…)) statt Hex/rgb()");
 });
 
 // style="" mit Farb-, Größen- oder Abstandsangaben: Klassen aus tokens.css (Abschnitt 9
@@ -471,8 +485,8 @@ const STYLE_ALLOWLIST = {
   "tickets/public/app.js": 46,
   "tickets/public/status.js": 3,
 };
-test("kein style=\"\" mit Farbe/Größe/Abstand in */public/*.{html,js} — Zähler je Datei", () => {
-  assert.deepEqual(countsMatchAllowlist(countPerFile(publicMarkup, countStyleAttrs), STYLE_ALLOWLIST, "Hilfsklasse (tokens.css Abschnitt 9) oder App-Klasse statt style=\"\""), []);
+test("kein style=\"\" mit Farbe/Größe/Abstand in */public/*.{html,js} — Zähler je Datei", (t) => {
+  checkAllowlist(t, countPerFile(publicMarkup, countStyleAttrs), STYLE_ALLOWLIST, "Hilfsklasse (tokens.css Abschnitt 9) oder App-Klasse statt style=\"\"");
 });
 
 const TABLE_ALLOWLIST = {
@@ -489,8 +503,8 @@ const TABLE_ALLOWLIST = {
   "tickets/public/app.js": 1,
   "tickets/public/planning.js": 1,
 };
-test("jede <table> trägt class=\"data-table\" (Playbook 7a) — Zähler je Datei", () => {
-  assert.deepEqual(countsMatchAllowlist(countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTablesWithoutDataTable), TABLE_ALLOWLIST, "class=\"data-table\" ergänzen (Druck-/Layouttabellen begründen)"), []);
+test("jede <table> trägt class=\"data-table\" (Playbook 7a) — Zähler je Datei", (t) => {
+  checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTablesWithoutDataTable), TABLE_ALLOWLIST, "class=\"data-table\" ergänzen (Druck-/Layouttabellen begründen)");
 });
 
 const TABS_IN_CARD_ALLOWLIST = {
@@ -498,9 +512,11 @@ const TABS_IN_CARD_ALLOWLIST = {
   "convert/public/tools/images.js": 1,
   "convert/public/tools/pdf.js": 1,
   "convert/public/tools/quick.js": 1,
+  "lookup/public/app.js": 3, // Diagnoseart-Reiter als zweite Zeile unter dem Formular (Review Runde 3)
   "pass/public/app.js": 1,
+  "share/public/app.js": 2,
   "speak/public/app.js": 1,
 };
-test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je Datei", () => {
-  assert.deepEqual(countsMatchAllowlist(countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt"), []);
+test("keine Reiter (.tabs / role=tablist) innerhalb einer .card — Zähler je Datei", (t) => {
+  checkAllowlist(t, countPerFile([...publicMarkup, ...browserJs.filter((p) => !publicMarkup.includes(p))], countTabsInsideCard), TABS_IN_CARD_ALLOWLIST, "Reiter über die Karte setzen, die Karte ist der Reiterinhalt");
 });
