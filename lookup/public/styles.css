@@ -4,9 +4,10 @@
    Siehe https://auth.emha.app/shared/design.html */
 
 /* Die Reiterleiste steht hier in der Pillen-Bauform (.tabs.is-pills im Markup):
-   zwölf Diagnosearten in vier Fachgruppen stehen in mehreren Zeilen, und ein
-   Unterstrich wäre dort sinnlos — die Linie läge nur unter der letzten Zeile.
-   Die Gruppenbeschriftung .tab-group-label kommt ebenfalls aus tokens.css; sie
+   die Diagnosearten stehen in Fachgruppen (TAB_GROUPS in app.js, Anzahl ändert
+   sich mit dem Werkzeugangebot) je in einer eigenen Zeile, und ein Unterstrich
+   wäre dort sinnlos — die Linie läge nur unter der letzten Zeile. Die
+   Gruppenbeschriftung .tab-group-label kommt ebenfalls aus tokens.css; sie
    erzwingt den Zeilenumbruch, ohne die flache Knopfliste aufzubrechen, die für
    die Pfeiltastenbedienung eine einzige role="tablist" bleiben muss. */
 
@@ -145,13 +146,27 @@
 }
 
 /* Auswahl kompakt: je Fachgruppe eine Zeile "Beschriftung | Knöpfe" statt Beschriftung über den
-   Knöpfen — so steht das Eingabefeld ohne Scrollen im Bild. Die Knöpfe bleiben Kinder derselben
-   role="tablist" (Wrapper mit role="none"), Pfeiltasten laufen weiter über alle. */
+   Knöpfen. Die Knöpfe bleiben Kinder derselben role="tablist" (Wrapper mit role="none"),
+   Pfeiltasten laufen weiter über alle. Auf breiten Schirmen reicht das, damit das Eingabefeld
+   ohne Scrollen im Bild steht; unter 640 px reichen die Fachgruppen selbst mit gestapelter
+   Beschriftung nicht mehr aus (Nachbesserung e1-fix, Befund 375×812) — dort wird jede
+   Gruppenzeile zur wischbaren .scroll-row (tokens.css 7c), statt mehrzeilig umzubrechen. */
 #view .tabs.is-pills { display: grid; gap: var(--space-2); }
 #view .tab-group { display: grid; grid-template-columns: 9.5rem 1fr; align-items: center; gap: var(--space-2) var(--space-3); }
 #view .tab-group .tab-group-label { margin: 0; }
 #view .tab-group-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-@media (max-width: 560px) { #view .tab-group { grid-template-columns: 1fr; } }
+@media (max-width: 640px) {
+  #view .tab-group { grid-template-columns: 1fr; row-gap: var(--space-1); }
+  #view .tab-group-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  #view .tab-group-tabs::-webkit-scrollbar { display: none; }
+  #view .tab-group-tabs > .tab-btn { flex: 0 0 auto; white-space: nowrap; }
+}
 
 /* Tiefe-Paket lookup-go-tiefe: Kundenkontext (L-3), Übernahme nach status (L-1), Verlauf mit
    Filter und Seiten (L-2). Nur Abstände — Aussehen kommt aus tokens.css (.filter-bar, .toolbar,

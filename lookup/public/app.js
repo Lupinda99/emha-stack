@@ -226,7 +226,7 @@ function tabsHtml() {
     <div class="tabs is-pills" role="tablist" aria-label="Diagnoseart">
       ${TAB_GROUPS.map(
         (g) => `
-        <div class="tab-group" role="none"><span class="tab-group-label">${escapeHtml(g.label)}</span><div class="tab-group-tabs" role="none">${g.modes
+        <div class="tab-group" role="none"><span class="tab-group-label">${escapeHtml(g.label)}</span><div class="tab-group-tabs scroll-row" role="none">${g.modes
           .map(
             (m) => `<button type="button" role="tab" id="tab-${m}" aria-selected="${mode === m}" aria-controls="lookup-panel"
               class="tab-btn ${mode === m ? "active" : ""}" data-mode="${m}">${TAB_LABELS[m]}</button>`
