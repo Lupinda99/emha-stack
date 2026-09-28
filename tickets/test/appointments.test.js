@@ -137,6 +137,30 @@ test("Ablehnung: unbekannter Techniker, unbekannte/inaktive Gruppe, Ende vor Beg
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments WHERE ticket_id = ?").get(id).n, 0);
 });
 
+test("Wochenabfrage: customerId filtert wie der Kundenkontext der Shell (Navigation Welle 3)", async () => {
+  const other = db.prepare("INSERT INTO customers (name, active, created_at) VALUES (?, 1, ?)").run("Zweitkunde GmbH", Date.now()).lastInsertRowid;
+  const own = await newTicket({ title: "Eigener Kunde" });
+  const foreign = await newTicket({ title: "Anderer Kunde" }, other);
+  await call("POST", `/api/tickets/${own}/appointments`, appt({ startsAt: MON + 40 * H, endsAt: MON + 41 * H }));
+  await call("POST", `/api/tickets/${foreign}/appointments`, appt({ startsAt: MON + 40 * H, endsAt: MON + 41 * H }));
+  const from = "2026-09-28";
+  const to = "2026-10-04";
+  const scoped = (await call("GET", `/api/appointments?from=${from}&to=${to}&customerId=${customerId}`)).data.appointments;
+  assert.ok(scoped.some((a) => a.ticketId === own));
+  assert.ok(!scoped.some((a) => a.ticketId === foreign));
+});
+
+test("Dashboard-Kennzahl „Heute geplant“ (Navigation Welle 3): heutige Termine zählen, morgige nicht", async () => {
+  const id = await newTicket({ title: "Kennzahl" });
+  const before = (await call("GET", "/api/dashboard?today=2026-09-28")).data.todayPlannedCount;
+  await call("POST", `/api/tickets/${id}/appointments`, appt()); // MON 9–11 Uhr = heute
+  const afterToday = (await call("GET", "/api/dashboard?today=2026-09-28")).data.todayPlannedCount;
+  assert.equal(afterToday, before + 1);
+  await call("POST", `/api/tickets/${id}/appointments`, appt({ startsAt: MON + 30 * H, endsAt: MON + 31 * H })); // Folgetag
+  const afterTomorrow = (await call("GET", "/api/dashboard?today=2026-09-28")).data.todayPlannedCount;
+  assert.equal(afterTomorrow, afterToday);
+});
+
 test("Überschneidung: erlaubt, aber als conflicts gemeldet; abgesagte zählen nicht", async () => {
   const id1 = await newTicket({ title: "Konflikt A" });
   const id2 = await newTicket({ title: "Konflikt B" });

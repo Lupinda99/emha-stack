@@ -886,6 +886,22 @@ const MIGRATIONS = [
       `);
     },
   },
+  {
+    // Gruppenmitglieder: Voraussetzung für „Meine Gruppen“ in der Navigation-Welle 3. Eine Gruppe
+    // kann mehrere Personen haben, eine Person mehrere Gruppen — deshalb eine eigene Zuordnungs-
+    // tabelle statt einer Spalte an teams/users_seen.
+    version: 31,
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS team_members (
+          team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+          username TEXT NOT NULL,
+          PRIMARY KEY (team_id, username)
+        );
+        CREATE INDEX IF NOT EXISTS idx_team_members_user ON team_members(username);
+      `);
+    },
+  },
 ];
 
 // Statuslink-Token: 24 Byte Zufall (192 Bit) als base64url — weit über den geforderten 128 Bit

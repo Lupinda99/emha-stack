@@ -485,37 +485,41 @@ function flash(message, kind = "ok") {
 // Mehr-Menü im Kopf, mit Brotkrume „Service Desk / ‹Seite›" und ohne aktiven Reiter. Die alten
 // Adressen bleiben gültig: #/contracts, #/customers, #/report, #/stats, #/admin, und #/verwaltung
 // (früherer Sammelreiter) führt zum Leistungsnachweis.
-const DAILY_TABS = ["overview", "tickets", "board", "planung"];
+const DAILY_TABS = ["tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
+// Gruppen (Task 11, Mehr-Menü neu gegliedert): Arbeit · Stammdaten · Auswertung · Einstellungen.
 const PAGES = {
-  abrechnung: { title: "Abrechnung", group: "Abrechnung", perm: "abrechnung.laeufe" },
-  report: { title: "Leistungsnachweis", group: "Abrechnung", perm: "abrechnung.sehen" },
-  monatsbericht: { title: "Monatsberichte", group: "Abrechnung", perm: "abrechnung.sehen" },
-  stats: { title: "Berichte", group: "Abrechnung", perm: "abrechnung.sehen" },
-  contracts: { title: "Verträge", group: "Stammdaten" },
-  customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
+  wartungsplaene: { title: "Wartungspläne", group: "Arbeit", perm: "wartungsplaene.verwalten" },
+  automationen: { title: "Automationen", group: "Arbeit", perm: "automatisierungen.verwalten" },
+  email: { title: "E-Mail-Eingang", group: "Arbeit", perm: "einstellungen.verwalten" },
+  kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
   zeitarten: { title: "Zeitarten", group: "Stammdaten" },
   textvorlagen: { title: "Textvorlagen", group: "Stammdaten" },
-  kategorien: { title: "Kategorien, Gruppen, Tags & Vorlagen", group: "Stammdaten", perm: "stammdaten.verwalten" },
-  kalender: { title: "Wartungskalender", group: "System" },
-  automationen: { title: "Automationen", group: "System", perm: "automatisierungen.verwalten" },
-  wartungsplaene: { title: "Wartungspläne", group: "System", perm: "wartungsplaene.verwalten" },
-  email: { title: "E-Mail-Eingang", group: "System", perm: "einstellungen.verwalten" },
-  admin: { title: "Einstellungen", group: "System", perm: "einstellungen.verwalten" },
+  contracts: { title: "Serviceverträge", group: "Stammdaten" },
+  customers: { title: "Kunden-Meldeformulare", group: "Stammdaten" },
+  abrechnung: { title: "Abrechnung", group: "Auswertung", perm: "abrechnung.laeufe" },
+  report: { title: "Leistungsnachweis", group: "Auswertung", perm: "abrechnung.sehen" },
+  stats: { title: "Berichte", group: "Auswertung", perm: "abrechnung.sehen" },
+  monatsbericht: { title: "Monatsberichte", group: "Auswertung", perm: "abrechnung.sehen" },
+  admin: { title: "Einstellungen", group: "Einstellungen", perm: "einstellungen.verwalten" },
 };
 const PAGE_ALIASES = { verwaltung: "report" };
 const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new", "zeit"];
-let activeTab = "overview";
+let activeTab = "tickets";
 let activeTicketId = null;
 
 // Query-Teil (z. B. "?customer=5") getrennt vom Pfad, damit ein von außen geöffneter Link wie
-// "#/tickets?customer=5" (Cockpit-Kachel im Kundenstamm) nicht auf "overview" zurückfällt, weil
-// "tickets?customer=5" kein bekannter Tab ist.
+// "#/tickets?customer=5" (Cockpit-Kachel im Kundenstamm) nicht auf "tickets" zurückfällt, weil
+// "tickets?customer=5" kein bekannter Tab ist. Unbekannte/leere Pfade (auch die frühere Übersicht
+// "#/overview", Navigation Welle 3) fallen auf "tickets" zurück — render() leitet einen wirklich
+// leeren Aufruf zusätzlich auf "?umfang=mir" um (Startumleitung).
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [pathPart, queryPart] = raw.split("?");
-  const [tab, id] = pathPart.split("/");
-  return { tab: TABS.includes(tab) ? tab : "overview", id: id ? Number(id) : null, query: queryPart || "" };
+  const [rawTab, id] = pathPart.split("/");
+  // Nur ein wirkliches "#/tickets/<id>" öffnet eine Akte — ein unbekannter Pfad mit einem zweiten
+  // Segment (z. B. ein Tippfehler) fällt auf die Liste zurück, statt aus Versehen ein Ticket zu öffnen.
+  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: rawTab === "tickets" && id ? Number(id) : null, query: queryPart || "" };
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -566,26 +570,6 @@ async function resolveCustomerParam(raw) {
   return hit ? String(hit.id) : "";
 }
 
-// Reiter: auf einer Seite aus dem Mehr-Menü ist keiner markiert; dann trägt der erste den
-// Tastaturfokus (tabindex 0), damit die Leiste per Tab erreichbar bleibt.
-function syncTabAttrs() {
-  const tabs = [...document.querySelectorAll('.tabs[role="tablist"] [role="tab"]')];
-  const current = DAILY_TABS.includes(activeTab) ? activeTab : null;
-  tabs.forEach((btn, i) => {
-    const selected = btn.dataset.tab === current;
-    btn.setAttribute("aria-selected", String(selected));
-    btn.classList.toggle("active", selected);
-    btn.tabIndex = selected || (!current && i === 0) ? 0 : -1;
-  });
-}
-function wireTabs() {
-  const tablist = document.querySelector('.tabs[role="tablist"]');
-  wireTablist(tablist, (tab) => {
-    navigate(`#/${tab.dataset.tab}`);
-    document.getElementById(tab.id)?.focus();
-  });
-}
-
 // --- Kopf der Ansicht ------------------------------------------------------------------------------
 // Links Brotkrume + H1 (+ optionale Etiketten), rechts höchstens zwei Knöpfe und genau ein
 // Mehr-Menü (shared/more-menu.js). Jede Ansicht ruft setHeader() genau einmal.
@@ -606,32 +590,34 @@ function moreMenuHtml(itemsHtml, { id = "hdr-more", label = "Mehr" } = {}) {
   </div>`;
 }
 
-// Das Mehr-Menü des Moduls: Abrechnung · Stammdaten · System (Spec 2.5). Verwaltungsseiten, die
-// nur Administratoren öffnen dürfen, erscheinen gar nicht erst für andere.
+// Das Mehr-Menü des Moduls: Arbeit · Stammdaten · Auswertung · Einstellungen (Task 11, Navigation
+// Welle 3). Verwaltungsseiten, die nur Administratoren öffnen dürfen, erscheinen gar nicht erst für
+// andere. Der Wartungskalender ist keine eigene Seite mehr (→ Planung, Ebene „Wartungen einblenden").
 function moduleMenuItemsHtml() {
   const link = (hash, label, hint) => `<a class="menu-item" role="menuitem" href="${hash}"${activeTab === hash.slice(2).split("?")[0] ? ' aria-current="page"' : ""}>${escapeHtml(label)}${hint ? `<span class="menu-hint">${escapeHtml(hint)}</span>` : ""}</a>`;
   const allowed = (key) => !PAGES[key].perm || can(PAGES[key].perm);
   const trashUrl = moduleUrl("customers", "/#/papierkorb");
   const groups = [
-    ["Abrechnung", [
+    ["Arbeit", [
+      allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
+      allowed("automationen") ? link("#/automationen", "Automationen") : "",
+      allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
+    ]],
+    ["Stammdaten", [
+      allowed("kategorien") ? link("#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen") : "",
+      link("#/zeitarten", "Zeitarten"),
+      link("#/textvorlagen", "Textvorlagen"),
+      link("#/contracts", "Serviceverträge"),
+      link("#/customers", "Kunden-Meldeformulare"),
+    ]],
+    ["Auswertung", [
       allowed("abrechnung") ? link("#/abrechnung", "Abrechnung", "Monatsabschluss, Läufe") : "",
       allowed("report") ? link("#/report", "Leistungsnachweis") : "",
       allowed("report") && can("abrechnung.export") && can("preise.sehen") ? link("#/report?export=invoice", "Rechnungs-Export (CSV)") : "",
       allowed("stats") ? link("#/stats", "Berichte") : "",
       allowed("monatsbericht") ? link("#/monatsbericht", "Monatsberichte", "SLA, Kennzahlen, PDF") : "",
     ]],
-    ["Stammdaten", [
-      link("#/contracts", "Verträge"),
-      link("#/customers", "Kunden-Meldeformulare"),
-      link("#/zeitarten", "Zeitarten"),
-      link("#/textvorlagen", "Textvorlagen"),
-      allowed("kategorien") ? link("#/kategorien", "Kategorien, Gruppen, Tags & Vorlagen") : "",
-    ]],
-    ["System", [
-      allowed("automationen") ? link("#/automationen", "Automationen") : "",
-      link("#/kalender", "Wartungskalender"),
-      allowed("wartungsplaene") ? link("#/wartungsplaene", "Wartungspläne") : "",
-      allowed("email") ? link("#/email", "E-Mail-Eingang") : "",
+    ["Einstellungen", [
       allowed("admin") ? link("#/admin", "Einstellungen") : "",
       trashUrl ? `<a class="menu-item" role="menuitem" href="${escapeHtml(trashUrl)}">Papierkorb<span class="menu-hint">im Kundenstamm</span></a>` : "",
     ]],
@@ -670,7 +656,7 @@ function setModuleHeader() {
 // Kopf einer Seite aus dem Mehr-Menü: Brotkrume zurück zum Modul, H1 = Seitenname.
 function setPageHeader(key, { primary = null } = {}) {
   const page = PAGES[key];
-  setHeader({ crumb: `<a href="#/overview">Service Desk</a> / ${escapeHtml(page.group)}`, title: page.title, primary });
+  setHeader({ crumb: `<a href="#/tickets">Service Desk</a> / ${escapeHtml(page.group)}`, title: page.title, primary });
 }
 
 // Wer einen Kunden öffnet (Ticketliste mit Kundenfilter, Ticketakte), meldet ihn an die Shell.
@@ -683,11 +669,47 @@ function syncShellCustomer(customer) {
 }
 
 async function render() {
+  // Der Wartungskalender ist keine eigene Seite mehr (Task 11, Entscheidung Spec 2026-09-28 #2) —
+  // die Planung zeigt dieselben Wartungen als zuschaltbare Ebene. "kalender" steht nicht mehr in
+  // TABS, darum vor parseHash() prüfen (sonst ginge die Zielseite in der "tickets"-Ausweichadresse
+  // unter) und Query wie den alten "customer="-Parameter mitnehmen.
+  if (/^#\/?kalender(\?|$)/.test(location.hash)) {
+    const qp = new URLSearchParams(location.hash.split("?")[1] || "");
+    qp.set("wartungen", "1");
+    history.replaceState(null, "", `#/planung?${qp}`);
+    return render();
+  }
   const parsed = parseHash();
   const tab = PAGE_ALIASES[parsed.tab] || parsed.tab;
   const { id, query } = parsed;
   activeTab = tab;
   activeTicketId = tab === "tickets" ? id : null;
+
+  // Navigation Welle 3: Start = Liste, Vorgabe „mir". Alte Adressen laufen billig auf den
+  // Umfang-Umschalter um statt auf eine Fehlerseite (Review Focus 5, Spec Abschnitt Tickets):
+  // "?view=mine"/"?view=unassigned" gibt es als eingebaute Ansicht nicht mehr, und ein wirklich
+  // leerer Aufruf von "#/tickets" bekommt seinen Umfang explizit in die Adresse geschrieben.
+  if (tab === "tickets" && !activeTicketId) {
+    const qp = new URLSearchParams(query || "");
+    let legacy = null;
+    const umfangRaw = (qp.get("umfang") || "").trim();
+    if (qp.get("view") === "mine") { qp.delete("view"); qp.set("umfang", "mir"); legacy = qp; }
+    else if (qp.get("view") === "unassigned") { qp.delete("view"); qp.set("umfang", "alle"); qp.set("unassigned", "1"); legacy = qp; }
+    else if (!query) { legacy = new URLSearchParams({ umfang: "mir" }); }
+    // Fix-Runde 1, M-1: ein unbekannter Wert filtert über scopeFilter() zwar wie „mir", ohne
+    // Normalisierung stünde dabei aber kein Knopf im Umschalter gedrückt.
+    else if (umfangRaw && !["mir", "gruppen", "alle"].includes(umfangRaw)) { qp.set("umfang", "mir"); legacy = qp; }
+    // Fix-Runde 1, I-1: eine Adresse ganz ohne eigenen Zuständigkeits-Parameter (Kunden-Cockpit
+    // „#/tickets?customer=5" aus customers/doku, o. Ä.) erbte sonst still den zuletzt gespeicherten
+    // Umfang aus LIST_PREFS_KEY (localStorage) — der Umschalter zeigte dann keinen Knopf gedrückt,
+    // obwohl heimlich „Mir zugewiesen" griff. „Alle" ausdrücklich in die Adresse schreiben: der
+    // Kundenkontext will alle Tickets des Kunden zeigen, nicht nur die eigenen.
+    else if (!umfangRaw && !qp.get("view") && !qp.get("sla") && !qp.get("assignee") && qp.get("unassigned") !== "1" && !qp.get("timeDay")) { qp.set("umfang", "alle"); legacy = qp; }
+    if (legacy) {
+      history.replaceState(null, "", `#/tickets${legacy.toString() ? `?${legacy}` : ""}`);
+      return render();
+    }
+  }
 
   const rawCustomer = customerParamRaw(query);
   if (rawCustomer) {
@@ -704,9 +726,20 @@ async function render() {
   if (assigneeParam) {
     ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: ticketFilter.customerId || "", assignee: assigneeParam.slice(0, 150) };
   }
-  // Design-Runde 3: #/tickets?sla=<gefaehrdet|gerissen|bald> (Dashboard-Kachel „SLA gefährdet")
-  // und #/tickets?view=<Schlüssel einer eingebauten Ansicht> (mine, unassigned, sla, due …).
-  const listHashFilter = tab === "tickets" && !activeTicketId && query ? hashListFilter(query, builtinViews()) : null;
+  // Design-Runde 3 + Navigation Welle 3: #/tickets?umfang=<mir|gruppen|alle> (Umfang-Umschalter,
+  // Vorgabe „mir"), ?sla=<gefaehrdet|gerissen|bald> (Kennzahl „SLA gerissen"), ?unassigned=1
+  // (Kennzahl „Nicht zugewiesen") und ?view=<Schlüssel einer eingebauten Ansicht>. Liste · Board ·
+  // Planung sind Ansichten derselben Auswahl (Spec Abschnitt Tickets) — beim Wechsel (Segment
+  // „Ansicht") nimmt navigate() denselben Query-Teil mit, darum gilt das hier für alle drei Reiter.
+  const scopedTab = (tab === "tickets" || tab === "board" || tab === "planung") && !activeTicketId;
+  currentQuery = scopedTab ? query || "" : currentQuery;
+  currentUmfang = scopedTab ? (new URLSearchParams(query || "").get("umfang") || "").trim() || null : null;
+  const rawListHashFilter = scopedTab && query ? hashListFilter(query, builtinViews(), me) : null;
+  // „Meine Gruppen" ohne Mitgliedschaft: kein sinnloser Team-Filter, sondern ein Hinweis mit Link zur
+  // Gruppenpflege statt einer leeren Liste ohne Erklärung (Review Focus 4) — renderTickets()/
+  // renderBoard()/renderPlanning() prüfen dieses Feld VOR dem API-Aufruf.
+  scopeNoTeams = !!(rawListHashFilter && rawListHashFilter.noTeams);
+  const listHashFilter = rawListHashFilter && !scopeNoTeams ? rawListHashFilter : (rawListHashFilter ? { status: rawListHashFilter.status } : null);
   if (listHashFilter) {
     // Wie bei assignee=: gespeicherte Listen-Einstellungen (Sortierung) bleiben. Zuständigkeit und
     // Status legt dagegen allein die Adresse fest — die Kachel „SLA gefährdet" verspricht alle
@@ -716,15 +749,6 @@ async function render() {
     ticketFilter = { ...EMPTY_FILTER, ...prefs, customerId: ticketFilter.customerId || "", ...listHashFilter };
   }
 
-  syncTabAttrs();
-  // Alle Reiter haben dieselbe Breite (<main class="page-full">, 1760px — die Ticketliste braucht mit
-  // allen Spalten rund 1450px). Bis 2026-09-28 schalteten nur Liste, Board, Planung und Akte hier
-  // auf 1760px um, Übersicht und die übrigen Seiten blieben bei 1280px — H1 und „Ticket anlegen"
-  // sprangen beim Reiterwechsel zur Seite (Design-Runde 2026-09-28).
-  // In der Ticketakte führt die Brotkrume „Tickets / T-…" zurück; die Reiter darunter standen dort
-  // nur verloren zwischen Titel und Inhalt.
-  const tablist = document.querySelector('.tabs[role="tablist"]');
-  if (tablist) tablist.classList.toggle("hidden", tab === "tickets" && !!id);
   // Ein offener Dialog gehört zur vorigen Ansicht — beim Wechsel (auch per Zurück-Taste) schließen.
   closeAllDialogs();
   if (window.stackMoreMenu) window.stackMoreMenu.close();
@@ -750,16 +774,16 @@ async function render() {
       setModuleHeader();
       if (tab === "tickets") await renderTickets();
       else if (tab === "board") await renderBoard();
-      else if (tab === "planung") await renderPlanning(); // planning.js
-      else await renderOverview();
+      else await renderPlanning(); // planning.js
     } else if (PAGES[tab]) {
       if (PAGES[tab].perm && !can(PAGES[tab].perm)) {
         setPageHeader(tab);
         view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Seite fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
       } else await renderPage(tab, query);
     } else {
-      setModuleHeader();
-      await renderOverview();
+      // Unerreichbar, solange parseHash() jeden unbekannten Pfad auf "tickets" abbildet — als
+      // Sicherheitsnetz trotzdem lieber die Liste als eine leere Seite.
+      navigate("#/tickets");
     }
     restoreActivityFocus();
   } catch (err) {
@@ -779,9 +803,6 @@ async function renderPage(tab, query) {
   } else if (tab === "monatsbericht") {
     setPageHeader(tab);
     await renderMonatsbericht(await resolveCustomerParam(params.get("customer")));
-  } else if (tab === "kalender") {
-    setPageHeader(tab);
-    await renderKalender(await resolveCustomerParam(params.get("customer")));
   } else if (tab === "stats") {
     setPageHeader(tab);
     await renderStats();
@@ -810,6 +831,14 @@ async function renderPage(tab, query) {
     setPageHeader(tab, { primary: { id: "hdr-new-plan", label: "Wartungsplan anlegen", icon: PLUS_ICON } });
     document.getElementById("hdr-new-plan").addEventListener("click", () => openRecurringDialog(null));
     await renderAdmin(["rec"]);
+    // F5 (Fix-Runde): Klick auf eine Wartung in der Planung öffnet genau diesen Plan
+    // (#/wartungsplaene?plan=<id>) — wie früher openPlanFromCalendar() auf der Kalenderseite.
+    const planId = Number(params.get("plan"));
+    if (Number.isInteger(planId) && planId > 0) {
+      const list = await api("/api/recurring");
+      const plan = list.recurring.find((p) => p.id === planId);
+      if (plan) openRecurringDialog(plan);
+    }
   } else if (tab === "kategorien") {
     setPageHeader(tab, { primary: { id: "hdr-new-template", label: "Vorlage anlegen", icon: PLUS_ICON } });
     document.getElementById("hdr-new-template").addEventListener("click", () => openTemplateDialog(null));
@@ -843,7 +872,6 @@ async function renderNewTicketRoute(query) {
   // abgebrochen wird. Die Adresse wird dabei auf #/tickets gesetzt, damit ein Neuladen nicht
   // erneut den Dialog öffnet.
   activeTab = "tickets";
-  syncTabAttrs();
   if (customerId) ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId };
   await renderTickets();
   history.replaceState(null, "", `#/tickets${customerId ? `?customer=${encodeURIComponent(customerParamRaw(query))}` : ""}`);
@@ -1083,71 +1111,61 @@ function wireTableMenu(onChange) {
   );
 }
 
-// --- Übersicht ----------------------------------------------------------------------------------
-// Der Server kappt die Listen bei 50 Zeilen, die Zähler bleiben vollständig — das Suffix sagt es.
-function listCap(total, list) {
-  return total > list.length ? ` · erste ${list.length} angezeigt` : "";
+// --- Kennzahlen-Leiste + Umfang-Umschalter (Navigation Welle 3) ---------------------------------
+// Ersetzt die frühere eigene Übersichtsseite (Spec 2.5, Stand vor 2026-09-28): die Liste ist jetzt
+// die Startansicht, die Kennzahlen stehen darüber. Ein Klick setzt „umfang"/„sla"/„unassigned" in
+// der Adresse statt eines In-Memory-Filters — dieselbe Adresse liefert bei einem Neuladen dieselbe
+// Ansicht (Welle-3-Abschluss, Prüfpunkt „Umfang bleibt nach Neuladen").
+function ticketKpiStripHtml(stats) {
+  const kpi = (label, value, cls, hash, meta = "") =>
+    `<li><button type="button" class="kpi${cls ? ` ${cls}` : ""}" data-goto="${escapeHtml(hash)}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span>${meta ? `<span class="kpi-meta">${meta}</span>` : ""}</button></li>`;
+  return `<ul class="kpi-grid" aria-label="Kennzahlen">
+    ${kpi("Mir zugewiesen", stats.mineCount, "", "#/tickets?umfang=mir")}
+    ${kpi("Meine Gruppen", stats.groupsCount, "", "#/tickets?umfang=gruppen")}
+    ${kpi("Nicht zugewiesen", stats.unassignedCount, "", "#/tickets?umfang=alle&unassigned=1")}
+    ${kpi("SLA gerissen", stats.slaViolatedCount, stats.slaViolatedCount > 0 ? "is-danger" : "is-ok", "#/tickets?umfang=alle&sla=gerissen", stats.slaSoonCount > 0 ? `${stats.slaSoonCount} bald fällig` : "")}
+    ${kpi("Heute geplant", stats.todayPlannedCount, "", "#/planung")}
+    ${kpi("Heute erfasst", `${fmtHm(stats.todayMinutes)} h`, "", `#/tickets?umfang=alle&timeDay=${encodeURIComponent(stats.today)}&timeAuthor=me`)}
+  </ul>`;
+}
+function wireKpiStrip(scope) {
+  scope.querySelectorAll(".kpi[data-goto]").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.goto)));
 }
 
-// Startansicht (Spec 2.5): EINE Zeile kompakter Kacheln — jede ein Filter auf die Liste —, darunter
-// „Mir zugewiesen", „SLA verletzt/bald fällig" und „Neu, nicht zugewiesen".
-async function renderOverview() {
-  const [dash] = await Promise.all([api(`/api/dashboard?${new URLSearchParams({ today: todayIso(), customerId: contextCustomerId || "" })}`), loadCustomers(), loadUsers()]);
-  const scopeName = contextCustomerId ? customerName(Number(contextCustomerId)) : "";
-  const total = Object.values(dash.byStatus).reduce((a, b) => a + b, 0);
-  if (total === 0 && contextCustomerId) {
-    // Kundenkontext gesetzt: "Noch keine Tickets … zuerst einen Kunden anlegen" wäre falsch — es gibt
-    // nur für DIESEN Kunden keine. Kontext aufheben oder direkt für ihn anlegen.
-    view.innerHTML = `<div class="empty-state">
-      <h2>Keine Tickets für ${escapeHtml(scopeName)}</h2>
-      <p>Oben ist dieser Kunde als Kontext gewählt, deshalb zeigt die Übersicht nur seine Tickets.</p>
-      <div class="cluster"><button type="button" class="btn btn-primary" id="empty-ticket-btn">Ticket anlegen</button>
-      <button type="button" class="btn btn-secondary" id="empty-clear-ctx">Alle Kunden anzeigen</button></div>
-    </div>`;
-    document.getElementById("empty-ticket-btn")?.addEventListener("click", () => openTicketDialog());
-    document.getElementById("empty-clear-ctx")?.addEventListener("click", () => window.stackShell?.setCustomer?.(null));
-    return;
-  }
-  if (total === 0) {
-    view.innerHTML = `<div class="empty-state">
-      <h2>Noch keine Tickets</h2>
-      <p>Der Service Desk nimmt Leistungen für Kunden als Tickets auf — Störungen, Aufträge, Projektschritte —, überwacht Reaktions- und Lösungszeiten und hält jede Tätigkeit für den Leistungsnachweis fest. Zuerst einen Kunden anlegen, dann das erste Ticket.</p>
-      ${customersCache.length === 0 ? `<button type="button" class="btn btn-primary" id="empty-customer-btn">Ersten Kunden anlegen</button>` : `<button type="button" class="btn btn-primary" id="empty-ticket-btn">Erstes Ticket anlegen</button>`}
-    </div>`;
-    document.getElementById("empty-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
-    document.getElementById("empty-ticket-btn")?.addEventListener("click", () => openTicketDialog());
-    return;
-  }
-  // Kennzahlen-Kacheln aus shared/tokens.css (.kpi-grid/.kpi): die Farbe der Kante ist Verstärkung,
-  // die Aussage steht im Wort (bei is-danger/is-warn mit Zeichen davor, das setzt tokens.css).
-  const kpi = (label, value, cls, filter, meta = "") => `<li><button type="button" class="kpi${cls ? ` ${cls}` : ""}" data-filter="${escapeHtml(JSON.stringify(filter))}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span>${meta ? `<span class="kpi-meta">${meta}</span>` : ""}</button></li>`;
-  const section = (title, count, list, empty, word = "") => `<section class="card overview-card">
-      <div class="card-head"><h2>${title}</h2><span class="muted">${count}${word}${listCap(count, list)}</span></div>
-      ${list.length === 0 ? `<p class="muted">${empty}</p>` : ticketTableHtml(list)}
-    </section>`;
-  const slaCount = dash.slaViolatedCount + dash.slaSoonCount;
-  view.innerHTML = `
-    ${scopeName ? `<p class="muted scope-note">Nur Tickets von <strong>${escapeHtml(scopeName)}</strong> — Kunde oben in der Leiste ändern oder abwählen.</p>` : ""}
-    <ul class="kpi-grid" aria-label="Kennzahlen">
-      ${kpi("Offen", dash.openTotal, "", { status: "open" })}
-      ${kpi("Neu", dash.byStatus.neu, dash.byStatus.neu > 0 ? "is-warn" : "", { status: "neu" })}
-      ${kpi("Mir zugewiesen", dash.mineCount, "", { status: "open", assignee: me.username || "" })}
-      ${kpi("Wartet auf Kunde", dash.byStatus.wartet_kunde, "", { status: "wartet_kunde" })}
-      ${kpi("SLA verletzt", dash.slaViolatedCount, dash.slaViolatedCount > 0 ? "is-danger" : "is-ok", { sla: "verletzt" }, dash.slaSoonCount > 0 ? `${dash.slaSoonCount} bald fällig` : "")}
-      ${kpi("Heute erfasst", `${fmtHm(dash.todayMinutes)} h`, "", { timeDay: dash.today, timeAuthor: "me" })}
-    </ul>
-    ${section("Mir zugewiesen", dash.mineCount, dash.mine, `Keine offenen Tickets für ${escapeHtml(me.name || me.username || "mich")}.`, " offen")}
-    ${section("SLA verletzt oder bald fällig", slaCount, dash.slaAttention, "✓ Keine Frist verletzt oder knapp.", "")}
-    ${section("Neu, nicht zugewiesen", dash.newUnassignedCount, dash.newUnassigned, "✓ Kein neues Ticket wartet auf einen Zuständigen.")}
-  `;
-  // Eine Kennzahl ist ein Filter: der Klick setzt genau den Filter, den die Kachel zählt, und
-  // öffnet damit die Liste.
-  view.querySelectorAll(".kpi[data-filter]").forEach((b) => b.addEventListener("click", () => {
-    let filter = {};
-    try { filter = JSON.parse(b.dataset.filter); } catch { filter = {}; }
-    ticketFilter = { ...EMPTY_FILTER, ...filter, customerId: contextCustomerId || "" };
-    navigate("#/tickets");
-  }));
+// Umfang-Umschalter: Mir zugewiesen · Meine Gruppen · Alle, schreibt `?umfang=` (public/saved-
+// views.js: scopeFilter/hashListFilter werten es aus). `current` kommt aus `currentUmfang`
+// (render(), aus der Adresse gelesen) — ohne erkannten Wert ist keiner der drei gedrückt.
+function scopeSwitchHtml(current) {
+  const seg = (key, label) => `<button type="button" class="seg-btn${current === key ? " is-active" : ""}" data-scope="${key}" aria-pressed="${current === key}">${label}</button>`;
+  return `<div class="segmented scope-switch" role="group" aria-label="Umfang">
+    ${seg("mir", "Mir zugewiesen")}${seg("gruppen", "Meine Gruppen")}${seg("alle", "Alle")}
+  </div>`;
+}
+function wireScopeSwitch(scope) {
+  scope.querySelectorAll("[data-scope]").forEach((b) => b.addEventListener("click", () => navigate(`#/tickets?umfang=${b.dataset.scope}`)));
+}
+
+// Liste · Board · Planung = Ansichten derselben Auswahl (Task 11): ein Segment in derselben
+// Werkzeugleiste wie der Umfang-Umschalter, wechselt die Seite und nimmt den Query-Teil
+// (umfang/sla/unassigned/wartungen) mit `currentQuery` mit.
+function viewSegmentHtml(current) {
+  const seg = (key, label) => `<button type="button" class="seg-btn${current === key ? " is-active" : ""}" data-view="${key}" aria-pressed="${current === key}">${label}</button>`;
+  return `<div class="segmented view-segment" role="group" aria-label="Ansicht">
+    ${seg("tickets", "Liste")}${seg("board", "Board")}${seg("planung", "Planung")}
+  </div>`;
+}
+function wireViewSegment(scope) {
+  scope.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => navigate(`#/${b.dataset.view}${currentQuery ? `?${currentQuery}` : ""}`)));
+}
+
+// „Meine Gruppen" ohne Mitgliedschaft (Review Focus 4): derselbe Hinweis auf Liste, Board und
+// Planung statt einer leeren Ansicht ohne Erklärung.
+function groupsEmptyStateHtml() {
+  return `<div class="empty-state">
+    <h2>Du bist in keiner Gruppe</h2>
+    <p>„Meine Gruppen" zeigt Tickets der Gruppen, in denen du Mitglied bist. Mitgliedschaften pflegt die Gruppenverwaltung.</p>
+    <a class="btn btn-primary" href="#/kategorien">Zur Gruppenpflege</a>
+  </div>`;
 }
 
 // --- Tickets ------------------------------------------------------------------------------------
@@ -1197,8 +1215,17 @@ function saveListPrefs(filter) {
   try { localStorage.setItem(LIST_PREFS_KEY, JSON.stringify(listPrefsOf(filter))); } catch { /* nur diese Sitzung */ }
 }
 let ticketFilter = { ...EMPTY_FILTER, ...loadListPrefs() };
-// Oben in der Shell gewählter Kunde (lokale Kennung) — gilt für Übersicht, Liste und Board gleich.
+// Oben in der Shell gewählter Kunde (lokale Kennung) — gilt für Liste, Board und Planung gleich.
 let contextCustomerId = "";
+// Umfang-Umschalter (Navigation Welle 3): aus der Adresse gelesen (?umfang=), nur für die Anzeige
+// im Umschalter (aria-pressed) — was gilt, steht in ticketFilter. null außerhalb der Ticketliste.
+let currentUmfang = null;
+// Query-Teil der Adresse auf Liste/Board/Planung (umfang, sla, unassigned, wartungen …) — das
+// Segment „Ansicht" nimmt ihn beim Wechsel mit (navigate("#/board?" + currentQuery)).
+let currentQuery = "";
+// „Meine Gruppen" ohne Mitgliedschaft: renderTickets() zeigt dann einen Hinweis mit Link zur
+// Gruppenpflege statt einer leeren Liste (Review Focus 4).
+let scopeNoTeams = false;
 // Fenstertitel: derselbe App-Name wie in Navigation und Dashboard (shared/links.js).
 const APP_TITLE = (window.stack && typeof window.stack.appName === "function" && window.stack.appName("tickets")) || "Service Desk";
 let filterPanelOpen = false;
@@ -1322,7 +1349,24 @@ function personOptionsForFilter() {
 }
 
 async function renderTickets() {
-  await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews()]);
+  const [dash] = await Promise.all([
+    api(`/api/dashboard?${new URLSearchParams({ today: todayIso(), customerId: contextCustomerId || "" })}`),
+    loadCustomers(), loadUsers(), loadTeams(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews(),
+  ]);
+  // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): Kennzahlen und
+  // Umschalter bleiben da (man kann direkt umschalten), aber statt eines sinnlosen Team-Filters
+  // steht hier ein Hinweis mit Link zur Gruppenpflege — kein API-Aufruf, keine leere Liste ohne
+  // Erklärung.
+  if (scopeNoTeams) {
+    view.innerHTML = `
+      ${ticketKpiStripHtml(dash)}
+      <div class="list-toolbar-filters mb-3">${viewSegmentHtml("tickets")}${scopeSwitchHtml(currentUmfang)}</div>
+      ${groupsEmptyStateHtml()}`;
+    wireKpiStrip(view);
+    wireViewSegment(view);
+    wireScopeSwitch(view);
+    return;
+  }
   const params = new URLSearchParams();
   if (ticketFilter.status === "open") params.set("open", "1");
   else if (ticketFilter.status) params.set("status", ticketFilter.status);
@@ -1349,8 +1393,11 @@ async function renderTickets() {
   const comboActive = !!(ticketFilter.teamId && ticketFilter.assignee);
   const moreCount = chips.length + (ticketFilter.customerId ? 1 : 0) + (comboActive ? 1 : 0);
   view.innerHTML = `
+    ${ticketKpiStripHtml(dash)}
     <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
       <div class="list-toolbar-filters">
+        ${viewSegmentHtml("tickets")}
+        ${scopeSwitchHtml(currentUmfang)}
         ${viewSelectHtml(data.facets)}
         ${statusBarHtml(data.facets)}
       </div>
@@ -1446,6 +1493,9 @@ async function renderTickets() {
 
   // Ansicht-Select und „⋯" (public/saved-views.js)
   wireViewSelect(view);
+  wireKpiStrip(view);
+  wireScopeSwitch(view);
+  wireViewSegment(view);
 
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
@@ -1608,6 +1658,13 @@ function boardCardHtml(t) {
 }
 
 async function renderBoard() {
+  // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): wie in der Liste ein
+  // Hinweis statt eines sinnlosen Team-Filters — Board/Liste/Planung sind dieselbe Auswahl.
+  if (scopeNoTeams) {
+    view.innerHTML = `<div class="list-toolbar-filters mb-3">${viewSegmentHtml("board")}</div>${groupsEmptyStateHtml()}`;
+    wireViewSegment(view);
+    return;
+  }
   await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags()]);
   const params = new URLSearchParams();
   for (const k of ["customerId", "priority", "tagId", "q"]) if (boardFilter[k]) params.set(k, boardFilter[k]);
@@ -1636,6 +1693,7 @@ async function renderBoard() {
     ${respBarHtml(facets)}
     <form class="list-toolbar no-print" id="board-filter" role="search" aria-label="Board filtern">
       <div class="list-toolbar-filters">
+        ${viewSegmentHtml("board")}
         <label class="sr-only" for="b-customer">Kunde</label>
         <select id="b-customer">${customerOptionsHtml(boardFilter.customerId, { empty: "Alle Kunden" })}</select>
         <label class="sr-only" for="b-priority">Priorität</label>
@@ -1697,6 +1755,7 @@ async function renderBoard() {
   });
 
   wireBoard();
+  wireViewSegment(view);
 }
 
 async function moveCard(ticketId, status, fromStatus) {
@@ -3939,146 +3998,6 @@ async function setupMonatsberichtPortal(qs) {
   });
 }
 
-// --- Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24) ----------
-// Monat- ODER Wochenraster (Liste auf schmalen Schirmen per CSS, siehe .cal-list/.cal-grid),
-// Filter Kunde und Zuständig gelten für beide Ansichten, heute markiert (mit Wort, nicht nur
-// Farbe). Klick öffnet den Wartungsplan — bei Administratoren direkt im Bearbeiten-Dialog, sonst
-// auf der Verwaltungsseite (dort steht, warum sie ihn nicht ändern können). Runbook-Zeitpläne
-// stehen hier bewusst nicht drin (dokumentierte Grenze, siehe docs/module/tickets.md).
-let kalenderState = { customerId: "", assignee: "", view: "monat", year: 0, month: 0, weekAnchor: "" };
-
-function kalenderMonthBounds(year, month0) {
-  const from = new Date(year, month0, 1);
-  const to = new Date(year, month0 + 1, 1);
-  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  return { from: iso(from), to: iso(new Date(to.getTime() - 86400000)) };
-}
-
-// Woche Montag–Sonntag, die den übergebenen Tag (JJJJ-MM-TT) enthält.
-function kalenderWeekBounds(weekAnchorIso) {
-  const anchor = new Date(`${weekAnchorIso}T00:00:00`);
-  const offset = (anchor.getDay() + 6) % 7; // 0 = Montag
-  const monday = new Date(anchor.getTime() - offset * 86400000);
-  const sunday = new Date(monday.getTime() + 6 * 86400000);
-  return { from: localIsoDay(monday), to: localIsoDay(sunday), monday, sunday };
-}
-
-async function renderKalender(customerParam) {
-  await Promise.all([loadCustomers(), loadUsers()]);
-  const today = new Date();
-  if (!kalenderState.year) kalenderState = { customerId: customerParam || "", assignee: "", view: "monat", year: today.getFullYear(), month: today.getMonth(), weekAnchor: todayIso() };
-  else if (customerParam) kalenderState.customerId = customerParam;
-  const isWeek = kalenderState.view === "woche";
-  view.innerHTML = `
-    <div class="tabs is-pills" role="tablist" aria-label="Ansicht">
-      <button type="button" role="tab" aria-selected="${!isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? "" : " active"}" id="cal-view-monat">Monat</button>
-      <button type="button" role="tab" aria-selected="${isWeek}" aria-controls="cal-body" class="tab-btn${isWeek ? " active" : ""}" id="cal-view-woche">Woche</button>
-    </div>
-    <form class="card" id="cal-filter">
-      <div class="field-row">
-        ${field(`<label for="cal-customer">Kunde</label>`, `<select id="cal-customer">${customerOptionsHtml(kalenderState.customerId, { empty: "Alle Kunden" })}</select>`)}
-        ${field(`<label for="cal-assignee">Zuständig</label>`, `<select id="cal-assignee">${userOptionsHtml(kalenderState.assignee, { empty: "Alle" })}</select>`)}
-      </div>
-      <div class="actions">
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-prev">${isWeek ? "‹ Vorwoche" : "‹ Vormonat"}</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-today">Heute</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="cal-next">${isWeek ? "Folgewoche ›" : "Folgemonat ›"}</button>
-      </div>
-    </form>
-    <div id="cal-body" class="mt-4"></div>
-  `;
-  document.getElementById("cal-customer").addEventListener("change", (e) => { kalenderState.customerId = e.target.value; loadKalender(); });
-  document.getElementById("cal-assignee").addEventListener("change", (e) => { kalenderState.assignee = e.target.value; loadKalender(); });
-  document.getElementById("cal-view-monat").addEventListener("click", () => { if (kalenderState.view !== "monat") { kalenderState.view = "monat"; renderKalender(); } });
-  document.getElementById("cal-view-woche").addEventListener("click", () => { if (kalenderState.view !== "woche") { kalenderState.view = "woche"; renderKalender(); } });
-  document.getElementById("cal-prev").addEventListener("click", () => {
-    if (kalenderState.view === "woche") kalenderState.weekAnchor = localIsoDay(new Date(new Date(`${kalenderState.weekAnchor}T00:00:00`).getTime() - 7 * 86400000));
-    else { kalenderState.month -= 1; if (kalenderState.month < 0) { kalenderState.month = 11; kalenderState.year -= 1; } }
-    loadKalender();
-  });
-  document.getElementById("cal-next").addEventListener("click", () => {
-    if (kalenderState.view === "woche") kalenderState.weekAnchor = localIsoDay(new Date(new Date(`${kalenderState.weekAnchor}T00:00:00`).getTime() + 7 * 86400000));
-    else { kalenderState.month += 1; if (kalenderState.month > 11) { kalenderState.month = 0; kalenderState.year += 1; } }
-    loadKalender();
-  });
-  document.getElementById("cal-today").addEventListener("click", () => { kalenderState.year = today.getFullYear(); kalenderState.month = today.getMonth(); kalenderState.weekAnchor = todayIso(); loadKalender(); });
-  await loadKalender();
-}
-
-async function openPlanFromCalendar(recurringId) {
-  if (!can("wartungsplaene.verwalten")) { navigate("#/wartungsplaene"); return; }
-  const list = await api("/api/recurring");
-  const plan = list.recurring.find((p) => p.id === recurringId);
-  if (plan) openRecurringDialog(plan);
-}
-
-async function loadKalender() {
-  const body = document.getElementById("cal-body");
-  body.innerHTML = `<div class="loading-state" role="status"><span class="sr-only">Lädt Kalender …</span><div class="skeleton-block"></div></div>`;
-  const isWeek = kalenderState.view === "woche";
-  const bounds = isWeek ? kalenderWeekBounds(kalenderState.weekAnchor) : kalenderMonthBounds(kalenderState.year, kalenderState.month);
-  const params = new URLSearchParams({ from: bounds.from, to: bounds.to });
-  if (kalenderState.customerId) params.set("customer", kalenderState.customerId);
-  if (kalenderState.assignee) params.set("assignee", kalenderState.assignee);
-  let r;
-  try {
-    r = await api(`/api/recurring/calendar?${params.toString()}`);
-  } catch (err) {
-    body.innerHTML = `<p class="field-error">${escapeHtml(err.message)}</p>`;
-    return;
-  }
-  const byDay = new Map();
-  for (const e of r.events) {
-    const day = localIsoDay(new Date(e.at));
-    if (!byDay.has(day)) byDay.set(day, []);
-    byDay.get(day).push(e);
-  }
-  const todayStr = todayIso();
-  const dayCellHtml = (d, inRange) => {
-    const iso = localIsoDay(d);
-    const events = byDay.get(iso) || [];
-    const isToday = iso === todayStr;
-    const head = isWeek ? `${WEEKDAY_LABELS[((d.getDay() + 6) % 7) + 1]}, ${d.getDate()}.${d.getMonth() + 1}.` : String(d.getDate());
-    return `<div class="cal-cell${inRange ? "" : " is-outside"}${isToday ? " is-today" : ""}${isWeek ? " is-week" : ""}">
-      <div class="cal-cell-head">${head}${isToday ? ' <span class="status-ok">heute</span>' : ""}</div>
-      ${events.map((e) => `<button type="button" class="cal-event" data-id="${e.recurringId}" title="${escapeHtml(e.title)} · ${escapeHtml(e.customerName)}">${escapeHtml(e.customerName)}: ${escapeHtml(e.title)}</button>`).join("")}
-    </div>`;
-  };
-  const weekdayHead = WEEKDAY_LABELS ? [1, 2, 3, 4, 5, 6, 7].map((w) => `<div class="cal-weekday">${WEEKDAY_LABELS[w].slice(0, 2)}</div>`).join("") : "";
-  let heading, cellsHtml;
-  if (isWeek) {
-    const fmtShort = (d) => d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
-    heading = `Woche ${fmtShort(bounds.monday)} – ${fmtShort(bounds.sunday)} ${bounds.sunday.getFullYear()}`;
-    const cells = [];
-    for (let i = 0; i < 7; i += 1) cells.push(new Date(bounds.monday.getTime() + i * 86400000));
-    cellsHtml = cells.map((d) => dayCellHtml(d, true)).join("");
-  } else {
-    heading = new Date(kalenderState.year, kalenderState.month, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" });
-    // Monatsraster: Montag zuerst, volle Wochen (auch Tage aus dem Nachbarmonat, damit keine
-    // Woche abgeschnitten wirkt) — Termine dieser Tage bleiben leer, sie gehören nicht in diesen
-    // Monat.
-    const first = new Date(kalenderState.year, kalenderState.month, 1);
-    const startOffset = (first.getDay() + 6) % 7; // 0 = Montag
-    const gridStart = new Date(kalenderState.year, kalenderState.month, 1 - startOffset);
-    const cells = [];
-    for (let i = 0; i < 42; i += 1) cells.push(new Date(gridStart.getTime() + i * 86400000));
-    cellsHtml = cells.map((d) => dayCellHtml(d, d.getMonth() === kalenderState.month)).join("");
-  }
-  body.innerHTML = `
-    <h2 class="m-0 mb-3">${heading}${r.events.length ? "" : ` — keine Termine`}</h2>
-    <div class="cal-grid" role="table" aria-label="Wartungskalender ${heading}">
-      <div class="cal-weekdays" role="row">${weekdayHead}</div>
-      <div class="cal-days">${cellsHtml}</div>
-    </div>
-    <ul class="cal-list">
-      ${[...byDay.keys()].sort().map((day) => `<li class="cal-list-day"><strong>${fmtDay(day)}${day === todayStr ? " (heute)" : ""}</strong>
-        <ul>${byDay.get(day).map((e) => `<li><button type="button" class="cal-event" data-id="${e.recurringId}">${escapeHtml(e.customerName)}: ${escapeHtml(e.title)} <span class="muted">${e.assignee ? `· ${escapeHtml(userLabel(e.assignee))}` : ""} · ${escapeHtml(e.rhythm)}</span></button></li>`).join("")}</ul>
-      </li>`).join("") || `<li class="muted">Keine Termine in diesem Zeitraum.</li>`}
-    </ul>
-  `;
-  body.querySelectorAll(".cal-event").forEach((btn) => btn.addEventListener("click", () => openPlanFromCalendar(Number(btn.dataset.id))));
-}
-
 // --- Laufende Zeitmessung (Leiste am unteren Rand) ------------------------------------------------
 // Die Uhr zählt jede Sekunde sichtbar hoch, meldet sich aber nur alle 60 Sekunden bei
 // Screenreadern: eine Sekundenansage wäre unbenutzbar. Deshalb steht die Zahl im `aria-live`-
@@ -4801,13 +4720,15 @@ async function mountTeamsAdmin(afterEl) {
     <div class="card-head"><h2>Gruppen</h2><span class="muted">${data.teams.length}</span></div>
     <p class="muted">Gruppen sind Warteschlangen neben der Person (z. B. „Ad-hoc“, „Werkstatt“). Ein Ticket kann eine Gruppe und zusätzlich einen Bearbeiter haben. Deaktivierte stehen nicht mehr zur Auswahl, bleiben an bestehenden Tickets aber erhalten.</p>
     <div class="table-wrap"><table class="data-table"><caption class="sr-only">Gruppen</caption>
-      <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
+      <thead><tr><th scope="col">Name</th><th scope="col" class="num">Reihenfolge</th><th scope="col" class="num">Tickets</th><th scope="col" class="num">Mitglieder</th><th scope="col">Zustand</th><th scope="col"><span class="sr-only">Aktionen</span></th></tr></thead>
       <tbody>${data.teams.map((g) => `<tr data-row-menu="">
         <td><button type="button" class="row-link team-edit" data-id="${g.id}">${escapeHtml(g.name)}</button></td>
         <td class="num">${g.sortOrder}</td>
         <td class="num">${g.ticketCount}</td>
+        <td class="num"><button type="button" class="row-link team-members" data-id="${g.id}">${g.members.length}</button></td>
         <td>${g.active ? '<span class="status-ok">✓ Aktiv</span>' : '<span class="status-unknown">– Inaktiv</span>'}</td>
         <td class="row-menu-cell no-print">${rowMenuButtonHtml(`Aktionen für ${g.name}`)}<div data-row-actions hidden>
+          <button type="button" class="btn btn-ghost btn-sm team-members" data-id="${g.id}">Mitglieder</button>
           <button type="button" class="btn btn-danger btn-sm team-del" data-id="${g.id}" ${g.ticketCount ? `disabled title="Hängt an ${g.ticketCount} Ticket(s) — deaktivieren statt löschen"` : ""}>Löschen</button>
         </div></td>
       </tr>`).join("")}</tbody>
@@ -4857,6 +4778,25 @@ async function mountTeamsAdmin(afterEl) {
       await api(`/api/teams/${g.id}`, { method: "DELETE" });
       render();
     } catch (x) { fail(x.message); }
+  }));
+  sec.querySelectorAll(".team-members").forEach((b) => b.addEventListener("click", async () => {
+    const g = data.teams.find((x) => String(x.id) === b.dataset.id);
+    const users = await loadUsers();
+    const current = new Set(g.members);
+    const overlay = openDialog(`
+      <h2>Mitglieder von „${escapeHtml(g.name)}“</h2>
+      <p class="muted">Wer hier steht, sieht die Gruppe unter „Meine Gruppen“.</p>
+      <form id="team-members-form" class="stack">
+        <div class="prot-pick">${users.length ? users.map((u) => `<label class="check"><input type="checkbox" value="${escapeHtml(u.username)}" ${current.has(u.username) ? "checked" : ""}> ${escapeHtml(u.name || u.username)}</label>`).join("") : '<p class="muted">Noch niemand in der Nutzerliste.</p>'}</div>
+        <p class="field-error form-error" hidden></p>
+        <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
+      </form>`);
+    wireDialogForm(overlay, "#team-members-form", async () => {
+      const members = [...overlay.querySelectorAll('#team-members-form input[type="checkbox"]:checked')].map((c) => c.value);
+      await api(`/api/teams/${g.id}/members`, { method: "PUT", body: { members } });
+      overlay.remove();
+      render();
+    });
   }));
 }
 
@@ -5090,7 +5030,6 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     meta = { ...meta, ...mt };
     if (["stammdaten.verwalten", "wartungsplaene.verwalten", "automatisierungen.verwalten", "einstellungen.verwalten"].some(can)) document.getElementById("admin-link")?.classList.remove("hidden");
   } catch {}
-  wireTabs();
   // Die App-Shell meldet einen Kundenwechsel. Die Ticketliste zieht dann mit; steht schon derselbe
   // Kunde im Filter, passiert nichts (kein unnötiges Neuladen).
   document.addEventListener("stack:customer", async (ev) => {
@@ -5098,9 +5037,12 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     const changedContext = String(contextCustomerId || "") !== String(localId || "");
     contextCustomerId = localId ? String(localId) : "";
     boardFilter = { ...boardFilter, customerId: contextCustomerId };
-    if (changedContext && !activeTicketId && (activeTab === "overview" || activeTab === "board")) render();
+    if (changedContext && !activeTicketId && (activeTab === "board" || activeTab === "planung")) render();
     if (String(ticketFilter.customerId || "") === String(localId || "")) return;
-    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
+    // Fix-Runde 1, M-8: listPrefsOf() kennt „sla" nicht (kein LIST_PREF_FIELD) — ohne die
+    // Ausnahme verschwände z. B. der Filter aus „#/tickets?umfang=alle&sla=gerissen" bei einer
+    // Kundenwahl oben in der Leiste, obwohl die Adresse ihn weiter behauptet.
+    ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), sla: ticketFilter.sla, customerId: localId };
     contractFilter = { customerId: localId };
     if (activeTab === "tickets" && !activeTicketId) renderTickets();
     else if (activeTab === "contracts") renderContracts();
@@ -5121,6 +5063,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
       }
     } catch { /* ohne Kundenkontext weiter */ }
   }
-  if (!location.hash) history.replaceState(null, "", "#/overview");
+  // Start = Liste, Vorgabe „mir" (Navigation Welle 3, Spec Abschnitt Tickets).
+  if (!location.hash) history.replaceState(null, "", "#/tickets?umfang=mir");
   render();
 })();

@@ -59,15 +59,13 @@
     <div class="view-header" id="view-head">
       <div class="view-title"><h1>Service Desk</h1></div>
     </div>
-    <!-- Nur die täglichen Ansichten (Übersicht, Tickets, Board, Planung). Verträge, Leistungsnachweis, Berichte, Stammdaten und
-         System liegen im Mehr-Menü; ihre alten Hash-Adressen (#/contracts, #/report, #/stats,
-         #/customers, #/admin, #/verwaltung) bleiben gültig. -->
-    <div class="tabs tabs-scroll no-print" role="tablist" aria-label="Bereich">
-      <button type="button" role="tab" id="tab-overview" aria-selected="true" aria-controls="view" class="tab-btn active" data-tab="overview">Übersicht</button>
-      <button type="button" role="tab" id="tab-tickets" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="tickets">Tickets</button>
-      <button type="button" role="tab" id="tab-board" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="board">Board</button>
-      <button type="button" role="tab" id="tab-planung" aria-selected="false" aria-controls="view" class="tab-btn" data-tab="planung">Planung</button>
-    </div>
+    <!-- Nur die täglichen Ansichten (Tickets, Board, Planung — Start ist die Liste, Navigation Welle 3).
+         Der Umschalter zwischen ihnen ist das Segment "Liste · Board · Planung" in der Werkzeugleiste
+         jeder Ansicht (app.js, viewSegmentHtml) — kein eigener Kopf-Reiter mehr (Fix-Runde 1, I-2:
+         zwei gleichwertige Umschalter widersprachen sich, der Kopf-Reiter verwarf dabei die Adresse).
+         Serviceverträge, Leistungsnachweis, Berichte, Stammdaten und Einstellungen liegen im
+         Mehr-Menü (Arbeit/Stammdaten/Auswertung/Einstellungen); ihre alten Hash-Adressen
+         (#/contracts, #/report, #/stats, #/customers, #/admin, #/verwaltung) bleiben gültig. -->
     <div id="view"></div>
     <!-- Laufende Stoppuhr: sitzt am unteren Rand, bleibt beim Wechsel der Ansicht stehen und
          meldet sich höflich alle 60 Sekunden bei Screenreadern (siehe app.js). -->
@@ -86,7 +84,6 @@
 
   <script src="/shared/account-menu.js"></script>
   <script src="/shared/more-menu.js"></script>
-  <script src="/shared/tablist.js"></script>
   <!-- Die Fokusfalle der eigenen Dialoge kommt aus der geteilten Datei statt aus einer siebten
        Kopie (Review 1 Frontend, B10). Die Shell lädt sie sonst selbst nach und findet sie hier
        einfach vor. -->

@@ -1,5 +1,6 @@
-// Listenfilter aus der Hash-Abfrage (Design-Runde 3): #/tickets?sla=… und #/tickets?view=… —
-// hashListFilter() aus public/saved-views.js, im vm-Kontext geladen (Browser-Datei ohne Exporte).
+// Listenfilter aus der Hash-Abfrage (Design-Runde 3, erweitert Navigation Welle 3): #/tickets?
+// umfang=…, ?sla=…, ?view=… — scopeFilter()/hashListFilter() aus public/saved-views.js, im
+// vm-Kontext geladen (Browser-Datei ohne Exporte).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -8,14 +9,15 @@ const vm = require("vm");
 
 const src = fs.readFileSync(path.join(__dirname, "..", "public", "saved-views.js"), "utf8");
 const ctx = vm.createContext({ URLSearchParams });
-vm.runInContext(`${src}\nthis.hashListFilter = hashListFilter;`, ctx);
-const { hashListFilter } = ctx;
+vm.runInContext(`${src}\nthis.hashListFilter = hashListFilter;\nthis.scopeFilter = scopeFilter;`, ctx);
+const { hashListFilter, scopeFilter } = ctx;
 const plain = (v) => (v === null ? null : JSON.parse(JSON.stringify(v)));
 
 const VIEWS = [
   { key: "mine", filter: { status: "open", assignee: "a.schmidt" } },
   { key: "sla", filter: { sla: "gefahr" } },
 ];
+const ME = { username: "a.schmidt", teamIds: [2, 5] };
 
 test("sla= in den Wörtern des Dashboards", () => {
   assert.deepEqual(plain(hashListFilter("sla=gefaehrdet", VIEWS)), { sla: "gefahr" });
@@ -33,4 +35,27 @@ test("unbekannte oder fehlende Werte ändern nichts", () => {
   assert.equal(hashListFilter("", VIEWS), null);
   assert.equal(hashListFilter("assignee=x", VIEWS), null);
   assert.equal(hashListFilter("sla=irgendwas&view=gibtsnicht", VIEWS), null);
+});
+
+test("umfang= in der Adresse", () => {
+  assert.deepEqual(plain(scopeFilter("mir", ME)), { status: "open", assignee: "a.schmidt" });
+  assert.deepEqual(plain(scopeFilter("gruppen", ME)), { status: "open", teamId: "2,5" });
+  assert.deepEqual(plain(scopeFilter("alle", ME)), { status: "open" });
+  assert.deepEqual(plain(scopeFilter("unsinn", ME)), { status: "open", assignee: "a.schmidt" });
+  assert.deepEqual(plain(scopeFilter("gruppen", { username: "x", teamIds: [] })), { status: "open", noTeams: true });
+});
+
+test("umfang= kombiniert mit sla=", () => {
+  assert.deepEqual(plain(hashListFilter("umfang=gruppen&sla=gerissen", VIEWS, ME)), { status: "open", teamId: "2,5", sla: "verletzt" });
+});
+
+test("umfang= kombiniert mit unassigned=", () => {
+  assert.deepEqual(plain(hashListFilter("umfang=alle&unassigned=1", VIEWS, ME)), { status: "open", unassigned: "1" });
+});
+
+test("F4: timeDay=/timeAuthor= setzen die Kennzahl „Heute erfasst“", () => {
+  assert.deepEqual(plain(hashListFilter("umfang=alle&timeDay=2026-09-28&timeAuthor=me", VIEWS, ME)), { status: "open", timeDay: "2026-09-28", timeAuthor: "me" });
+  // Ungültiges Datum bzw. anderer Autor als "me" werden ignoriert statt ungeprüft übernommen.
+  assert.deepEqual(plain(hashListFilter("umfang=alle&timeDay=morgen&timeAuthor=x", VIEWS, ME)), { status: "open" });
+  assert.deepEqual(plain(hashListFilter("timeDay=2026-09-28", VIEWS, ME)), { timeDay: "2026-09-28" });
 });

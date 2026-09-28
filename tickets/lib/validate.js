@@ -31,6 +31,8 @@ const LIMITS = {
   attachmentsPerComment: 5,
   signature: 1000,
   bulkTickets: 200,
+  teamMembers: 200,
+  teamMemberName: 100,
   publicReply: 5000,
   automationName: 120,
   automationComment: 2000,
@@ -411,6 +413,28 @@ function validateCategory(body) {
   // welche der oft techniklastigen Kategorien ein Kunde überhaupt sehen soll.
   const portalVisible = b.portalVisible === true || b.portalVisible === 1 || b.portalVisible === "1" ? 1 : 0;
   return { value: { name, sortOrder, active: activeFlag(b.active), portalVisible } };
+}
+
+// Gruppenmitglieder (Navigation Welle 3, Voraussetzung „Meine Gruppen"): Liste von Benutzernamen,
+// getrimmt, dedupliziert, jeder darf nicht leer sein — leere oder zu lange Einträge lehnen als
+// Ganzes ab statt sie still auszusieben.
+function validateTeamMembers(body) {
+  const raw = (body || {}).members;
+  // Fix-Runde 1: ein fehlendes Feld (Tippfehler im Client) ist kein „keine Mitglieder" — das lehnt
+  // ab statt still die ganze Gruppe leerzuräumen. Wer wirklich alle entfernen will, schickt
+  // ausdrücklich `members: []`.
+  if (raw == null) return { error: "Mitglieder (members) müssen als Liste angegeben werden" };
+  if (!Array.isArray(raw)) return { error: "Mitglieder müssen eine Liste sein" };
+  if (raw.length > LIMITS.teamMembers) return { error: `Höchstens ${LIMITS.teamMembers} Mitglieder` };
+  const out = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") return { error: "Ungültiger Benutzername in der Liste" };
+    const name = line(entry, LIMITS.teamMemberName);
+    if (!name) return { error: "Benutzername darf nicht leer sein" };
+    if (tooLong(entry, LIMITS.teamMemberName)) return { error: `Ein Benutzername darf höchstens ${LIMITS.teamMemberName} Zeichen haben` };
+    if (!out.includes(name)) out.push(name);
+  }
+  return { value: out };
 }
 
 function validateChecklistText(input) {
@@ -834,6 +858,7 @@ module.exports = {
   validateBulk, validateLink, validateMerge, validateRecurring, validateAutomation, validatePublicReply,
   validateCustomer, validateContract, validateTicket, validateTicketPatch, validateComment, validateTimeEntry, validatePublicForm,
   validateTag, validateCategory, validateTemplate, validateChecklistText, validateSlaDefaults, validateSignature, idList,
+  validateTeamMembers,
   validateMaterial, MATERIAL_UNITS,
   LOCATIONS, SUBJECT_KINDS,
   validatePortalTicket, validatePortalReply,

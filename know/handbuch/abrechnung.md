@@ -20,7 +20,7 @@ daraus die Datei oder den Rechnungsentwurf.
   So sieht der Kunde, was wir für ihn getan haben.
 - Eine Zeitbuchung löschen verlangt eine Bestätigung und steht danach im Verlauf des Tickets.
 
-# Verträge und Kontingent
+# Serviceverträge und Kontingent
 
 | Vertragsart | Wie abgerechnet wird |
 |---|---|

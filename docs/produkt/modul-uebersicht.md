@@ -171,8 +171,9 @@ Kundenportal).
   Kontingentbalken mit Prozent und Wort („fast aufgebraucht“ ab 80 %), Ablauf-Hinweis
 - Leistungsnachweis je Kunde und Zeitraum mit Summen gesamt/abrechenbar/nicht abrechenbar, CSV
   (UTF-8 BOM, Semikolon) und Druckansicht
-- Übersicht mit Kennzahlen (offen je Status, SLA verletzt, bald fällig, nicht zugewiesen) und Listen
-  „SLA verletzt“ / „Mir zugewiesen“
+- Start ist die Ticketliste mit Kennzahlen-Leiste darüber (Mir zugewiesen, Meine Gruppen, Nicht
+  zugewiesen, SLA gerissen, Heute geplant) und dem Umschalter Mir zugewiesen / Meine Gruppen / Alle
+  in der Adresse; Liste, Board und Planung sind Ansichten derselben Auswahl (ein Segment)
 - Meldeformular je Kunde mit geheimem Link (aktivieren, deaktivieren, erneuern), Honeypot,
   Rate-Limit; optionale Eingangs- und Lösungs-E-Mail an den Melder
 - Board (Kanban) mit Verschieben per Maus, Tastatur oder Menü; Massenaktionen (Status, Zuständiger,
@@ -190,8 +191,9 @@ Kundenportal).
 - Statusseite für den Melder ohne Login mit eigener Antwortmöglichkeit; Leistungsnachweis
   zusätzlich als PDF und Rechnungsexport (CSV); KI-Assistent schlägt Aktionen vor, die erst nach
   Bestätigung ausgeführt werden
-- SLA-Uhr kann je Vertrag anhalten, solange ein Ticket „Wartet auf Kunde“ ist; Wartungspläne haben
-  einen eigenen Kalender (Monats-/Wochenansicht)
+- SLA-Uhr kann je Vertrag anhalten, solange ein Ticket „Wartet auf Kunde“ ist; fällige Wartungspläne
+  lassen sich in der Planung als eigene Ebene einblenden („Wartungen einblenden“, neben den
+  Terminen der Techniker in der Wochenansicht)
 - **Abrechnungslauf** zum Monatsende: Entwurf je Kunde, Hinweise klären, festschreiben (eigene
   Laufnummer, Zeiten/Material danach gesperrt), Storno mit Grund; Steuerfall je Kunde (Inland,
   EU-Reverse-Charge, Drittland) fließt in Beleg und DATEV-Konto ein; Export als PDF, CSV,

@@ -66,13 +66,21 @@ Mail, und zwar je Frist: erst zur Reaktion, später noch einmal zur Lösung. Än
 
 # Die Ticketliste
 
-Über der Liste steht eine Werkzeugleiste. Ganz links die Auswahl **Ansicht**: gespeicherte
-Ansichten (*Meine offenen*, *Nicht zugewiesen*, *SLA in Gefahr*, *Wartet auf Kunde > 3 Tage*,
-*Heute fällig*, *Gelöst, nicht abgerechnet*), deine eigenen Ansichten und darunter die Gruppen und
-Personen, nach denen du die Zuständigkeit filterst. Daneben der Status (*Aktiv*, einzelne Status
-oder *Alle*) und die Suche. Unter „Weitere Filter“ gibt es Kunde, Sortierung, Priorität, Tag,
-Kategorie, Vertrag, Quelle und Zeitraum. Eine eigene Ansicht legst du über **„⋯“ → Aktuellen
-Filter als Ansicht speichern** an; dort benennst du sie auch um oder löschst sie.
+Die Liste ist die Startseite des Service Desk. Darüber steht eine Kennzahlen-Leiste (*Mir
+zugewiesen*, *Meine Gruppen*, *Nicht zugewiesen*, *SLA gerissen*, *Heute geplant*, *Heute
+erfasst*) — ein Klick öffnet die Liste mit genau diesem Filter. Der Umschalter **Mir zugewiesen · Meine Gruppen · Alle**
+darunter legt fest, wessen Tickets du siehst; „Meine Gruppen“ meint die Gruppen, in denen du
+Mitglied bist (Kategorien, Gruppen, Tags & Vorlagen → Gruppen). Das Segment **Liste · Board ·
+Planung** wechselt zwischen den drei Ansichten derselben Auswahl — Umfang und Filter bleiben dabei
+erhalten.
+
+Über der Liste steht außerdem eine Werkzeugleiste. Die Auswahl **Ansicht**: gespeicherte Ansichten
+(*SLA in Gefahr*, *Wartet auf Kunde > 3 Tage*, *Heute fällig*, *Gelöst, nicht abgerechnet*), deine
+eigenen Ansichten und darunter die Gruppen und Personen, nach denen du zusätzlich zum Umfang
+filterst. Daneben der Status (*Aktiv*, einzelne Status oder *Alle*) und die Suche. Unter „Weitere
+Filter“ gibt es Kunde, Sortierung, Priorität, Tag, Kategorie, Vertrag, Quelle und Zeitraum. Eine
+eigene Ansicht legst du über **„⋯“ → Aktuellen Filter als Ansicht speichern** an; dort benennst du
+sie auch um oder löschst sie.
 
 *Tätigkeit erfassen* und *Zeit messen* für ein Ticket stehen im Zeilenmenü (**„⋯“** am
 Zeilenende oder Rechtsklick).
@@ -80,6 +88,12 @@ Zeilenende oder Rechtsklick).
 Das **Board** zeigt dieselben Tickets als Spalten je Status. Karten lassen sich mit der Maus, der
 Tastatur oder über das Menü verschieben. Für viele Tickets auf einmal (Status, Zuständig, Tags …)
 gibt es die **Mehrfachauswahl** in der Liste.
+
+Die **Planung** zeigt dieselben Termine je Techniker und Gruppe, wahlweise als Wochentabelle oder
+— Umschalter **Woche · Monat** — als Monatskalender. Der Schalter „Wartungen einblenden“ legt die
+fälligen Wartungspläne dazu: mit Zuständigem in dessen Zeile (der „Zeigen“-Filter greift also
+auch für sie), ohne Zuständigen in einer eigenen Sammelzeile. Ein Klick auf eine Wartung öffnet
+direkt ihren Wartungsplan zum Bearbeiten.
 
 > [!hinweis] Je nach Rolle siehst du nur Tickets, die dir oder deiner Gruppe zugewiesen sind oder
 > die du angelegt hast. Das stellt ein Administrator in den Rollen ein.

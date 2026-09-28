@@ -28,7 +28,7 @@ Kundenstamm**, alles Weitere hängt sich daran.
 
 # 2. Vertrag im Service Desk
 
-Im [Service Desk](app:tickets) unter **Verträge** → „Vertrag anlegen“: Art (Stundenpaket,
+Im [Service Desk](app:tickets) unter **Serviceverträge** → „Vertrag anlegen“: Art (Stundenpaket,
 Flatrate oder Einzelabrechnung), Periode, Beginn, Stundensatz und bei Bedarf eigene
 SLA-Fristen je Priorität. Leere Fristen übernehmen den Standard. Neue Tickets des Kunden bekommen
 den ersten aktiven Vertrag automatisch.
