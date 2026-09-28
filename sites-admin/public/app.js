@@ -631,12 +631,12 @@
     const rows = clients
       .map((c) => {
         return `<tr data-slug="${escapeHtml(c.slug)}">
-          <td>${escapeHtml(c.label)}</td>
-          <td>${domainCellHtml(c)}</td>
-          <td>${linkCellHtml(c.link)}</td>
-          <td>${statusBadge(c.hasPassword)}</td>
-          <td>${fmtDate(c.createdAt)}</td>
-          <td><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${TRASH_ICON}</button></td>
+          <td data-card="title">${escapeHtml(c.label)}</td>
+          <td data-card="${c.customDomain ? "meta" : "hide"}">${domainCellHtml(c)}</td>
+          <td data-card="meta">${linkCellHtml(c.link)}</td>
+          <td data-card="status">${statusBadge(c.hasPassword)}</td>
+          <td data-card="hide">${fmtDate(c.createdAt)}</td>
+          <td class="row-menu-cell"><button type="button" class="btn-icon is-danger delete-btn" data-slug="${escapeHtml(c.slug)}" data-label="${escapeHtml(c.label)}" title="In den Papierkorb" aria-label="${escapeHtml(c.label)} in den Papierkorb legen">${TRASH_ICON}</button></td>
         </tr>
         <tr class="detail-row"><td colspan="6">${manageBlockHtml(c)}</td></tr>`;
       })

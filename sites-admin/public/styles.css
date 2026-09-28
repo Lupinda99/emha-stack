@@ -38,18 +38,13 @@ tr.detail-row > td { padding: 0; border-top: none; }
   .manage-grid { grid-template-columns: 1fr; }
 }
 
-/* Handy (Mobile-Runde 2026-09-25): die Liste der Websites als Karten — jede Website ein Block,
-   darunter ihr Verwalten-Bereich. Nur unter 640px; die Tabelle darüber bleibt, wie sie ist. */
+/* Handy: die Websites-Liste wird über die zentralen Kartenrollen (data-card title/meta/status/hide,
+   tokens.css 7c) zur Karte; hier nur das Verwalten-Raster einspaltig. */
 @media (max-width: 640px) {
-  /* Kindkombinatoren: in der Verwalten-Zeile steckt eine zweite Tabelle (Versionen), die bleibt. */
-  table.sites-list, table.sites-list > tbody, table.sites-list > tbody > tr, table.sites-list > tbody > tr > td { display: block; width: 100%; }
-  table.sites-list > thead { display: none; }
-  table.sites-list > tbody > tr:not(.detail-row) { border-top: 1px solid var(--border); padding-top: var(--space-3); position: relative; }
-  table.sites-list > tbody > tr:not(.detail-row) > td { padding: var(--space-1) 0; border: 0; }
-  table.sites-list > tbody > tr:not(.detail-row) > td:first-child { font-weight: var(--fw-semibold); padding-right: 52px; }
-  table.sites-list > tbody > tr:not(.detail-row) > td:last-child { position: absolute; top: var(--space-2); right: 0; width: auto; }
-  table.sites-list > tbody > tr.detail-row > td { padding-bottom: var(--space-4); }
   .manage-grid { grid-template-columns: minmax(0, 1fr); }
+  /* „Verwalten" gehört sichtbar zur Karte darüber: eng daran, dann Luft bis zur nächsten Website. */
+  .sites-list.is-cards > tbody > tr.detail-row { margin-top: var(--space-1); }
+  .sites-list.is-cards > tbody > tr.detail-row + tr { margin-top: var(--space-5); }
 }
 
 /* Papierkorb, Protokoll und Kontaktformular-Postfach (Re-Audit S4). Nur Abstände und das
