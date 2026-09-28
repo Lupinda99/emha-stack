@@ -539,6 +539,17 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
           console.warn(`Agent-API: unbekanntes Credential ${hash.slice(0, 12)}… von ${sourceIp || "unbekannt"} (${req.path})`);
         }
         if (metrics && metrics.inc) metrics.inc("agent_auth_unknown_total");
+        // Wiederanmeldung wartet auf Freigabe: das Credential wird erst mit der Freigabe gültig.
+        // 429 statt 401, damit der Agent jede Minute weiter fragt — auf ein 401 wartet er (ab 2.7)
+        // eine Stunde, und ein gerade freigegebener Rechner blieb so bis zu 60 Minuten stumm
+        // (2026-09-28, Test-PC nach Neuinstallation).
+        const pending = await pool.query(
+          `SELECT 1 FROM rmm_agent_reenrollments WHERE credential_hash = $1 AND status = 'pending' LIMIT 1`, [hash]);
+        if (pending.rowCount > 0) {
+          res.set("Retry-After", "60");
+          res.status(429).json({ error: "Die Wiederanmeldung dieses Rechners wartet auf Freigabe in doku." });
+          return null;
+        }
       }
       res.status(401).json({ error: "Ungültiges oder gesperrtes Credential." });
       return null;
