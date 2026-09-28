@@ -277,7 +277,10 @@ async function renderBillingRun(id) {
     if (reason == null) return;
     try {
       const r = await api(`/api/billing/runs/${run.id}/cancel`, { method: "POST", body: { reason } });
-      flash(r.hint ? `Storniert. ${r.hint}` : "Storniert — die Positionen sind wieder frei.", r.hint ? "warn" : "ok");
+      // stackDialog.error statt flash(..., "warn") (Review-Nachbesserung): der Hinweis ist wichtig
+      // genug, um länger stehen zu bleiben als der 6-Sekunden-Toast einer Warnung.
+      if (r.hint) stackDialog.error(`Storniert. ${r.hint}`);
+      else flash("Storniert — die Positionen sind wieder frei.");
       render();
     } catch (err) { stackDialog.error(err.message); }
   });
