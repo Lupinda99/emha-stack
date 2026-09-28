@@ -2785,7 +2785,8 @@ button.row-link {
      (emergency und runbooks drucken ihre Ansichten wirklich). */
   .app-header, .no-print,
   .shell-nav, .shell-customer-bar, .shell-palette, .shell-palette-overlay,
-  .toast-region, .sheet, .sheet-overlay, .skip-link { display: none !important; }
+  .toast-region, .sheet, .sheet-overlay, .skip-link,
+  .ops-assistant-fab, .ops-assistant-panel { display: none !important; }
   body { background: #fff; color: #000; }
   .data-table, .data-table thead th, .empty-state { background: none; }
   main { max-width: none; padding: 0; }
