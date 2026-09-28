@@ -105,6 +105,8 @@ let holidayStates = [];
 let pronunciationGlobal = []; // globales Aussprache-Wörterbuch, für die Vorschau in "Erzeugen"
 let musicBedsGlobal = []; // globale Musikbetten, in "Erzeugen" wählbar (Kunde steht dort noch nicht fest)
 let translateAvailable = false; // ANTHROPIC_API_KEY gesetzt? (siehe /api/me)
+let isAdmin = false; // Design-Runde 3: die ElevenLabs-Kontingent-Fehlermeldung nennt einen API-Key-
+// Berechtigungsschritt, der nur Admins etwas angeht — für alle anderen wäre sie nur Rauschen.
 
 let section = "erzeugen"; // erzeugen | vorlagen | feiertage | zweisprachig | bibliothek | aussprache | musik
 let selectedTemplateId = "";
@@ -204,6 +206,7 @@ async function loadAll() {
   bilingualMusicBeds = musicBedsGlobal;
   feiertageMusicBeds = musicBedsGlobal;
   translateAvailable = !!meRes.translateAvailable;
+  isAdmin = !!meRes.isAdmin;
   if (!azureAvailable) engine = elevenlabsAvailable ? "elevenlabs" : "piper";
   holidayForm.engine = engine;
   bilingualForm.engineDe = engine;
@@ -408,8 +411,12 @@ function elevenlabsQuotaHtml() {
     const tier = elevenlabsQuota.tier ? ` · Tarif: ${escapeHtml(elevenlabsQuota.tier)}` : "";
     return `<p class="muted eleven-hint">ElevenLabs-Kontingent: ${used} von ${limit} Zeichen genutzt${tier}</p>`;
   }
+  // Nur Admins können die fehlende API-Key-Berechtigung überhaupt beheben (ElevenLabs-
+  // Kontoeinstellungen) — für alle anderen wäre der Hinweis nur eine unverständliche Fehlermeldung
+  // im Formular (Design-Runde 3, 2026-09-28).
   if (elevenlabsQuota.reason === "permission") {
-    return `<p class="muted eleven-hint">ElevenLabs-Kontingent: nicht abrufbar — der API-Key hat keine „user_read"-Berechtigung (in den ElevenLabs-Kontoeinstellungen ergänzen, um die Anzeige zu aktivieren).</p>`;
+    if (!isAdmin) return "";
+    return `<p class="callout callout-warn">ElevenLabs-Kontingent nicht abrufbar — der API-Key hat keine „user_read"-Berechtigung (in den ElevenLabs-Kontoeinstellungen ergänzen, um die Anzeige zu aktivieren).</p>`;
   }
   if (!elevenlabsQuota.available) {
     return `<p class="muted eleven-hint">ElevenLabs-Kontingent: aktuell nicht abrufbar.</p>`;
@@ -464,14 +471,16 @@ function render() {
   view.innerHTML = `
     <div class="view-header">
       <div><h1>Ansagen</h1><p>Vorlagen, TK-Anlagen-Presets, Kunden-Bibliothek und Feiertagsansagen — komplette Ansagen-Sets im Format der gewählten Telefonanlage.</p></div>
-      <div class="more-menu actions">
-        <button type="button" class="btn btn-secondary" id="speak-more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="speak-more-dropdown">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg>
-          Mehr
-        </button>
-        <div class="menu more-menu-list" id="speak-more-dropdown" role="menu" hidden>
-          <button type="button" class="menu-item" role="menuitem" data-more-section="aussprache">Aussprache-Wörterbuch</button>
-          <button type="button" class="menu-item" role="menuitem" data-more-section="musik">Musikbett-Bibliothek</button>
+      <div class="view-header-actions">
+        <div class="more-menu">
+          <button type="button" class="btn btn-secondary" id="speak-more-btn" data-more-menu aria-haspopup="true" aria-expanded="false" aria-controls="speak-more-dropdown">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" stroke="none" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
+            Mehr
+          </button>
+          <div class="menu more-menu-list" id="speak-more-dropdown" role="menu" aria-label="Weitere Funktionen" hidden>
+            <button type="button" class="menu-item" role="menuitem" data-more-section="aussprache">Aussprache-Wörterbuch</button>
+            <button type="button" class="menu-item" role="menuitem" data-more-section="musik">Musikbett-Bibliothek</button>
+          </div>
         </div>
       </div>
     </div>
@@ -560,12 +569,15 @@ function renderErzeugen(panel) {
     </div>
     <div id="placeholder-form">${placeholderFormHtml()}</div>
 
-    <div class="tabs" role="tablist" aria-label="Sprach-Engine" id="engine-tabs">
-      ${azureAvailable ? `<button type="button" role="tab" id="tab-azure" aria-selected="${engine === "azure"}" aria-controls="engine-panel" class="tab-btn ${engine === "azure" ? "active" : ""}" data-engine="azure">Azure</button>` : ""}
-      ${elevenlabsAvailable ? `<button type="button" role="tab" id="tab-elevenlabs" aria-selected="${engine === "elevenlabs"}" aria-controls="engine-panel" class="tab-btn ${engine === "elevenlabs" ? "active" : ""}" data-engine="elevenlabs">ElevenLabs</button>` : ""}
-      <button type="button" role="tab" id="tab-piper" aria-selected="${engine === "piper"}" aria-controls="engine-panel" class="tab-btn ${engine === "piper" ? "active" : ""}" data-engine="piper">Piper (offline)</button>
+    <div class="field" id="engine-field">
+      <label for="engine-select">Anbieter</label>
+      <select id="engine-select">
+        ${azureAvailable ? `<option value="azure" ${engine === "azure" ? "selected" : ""}>Azure</option>` : ""}
+        ${elevenlabsAvailable ? `<option value="elevenlabs" ${engine === "elevenlabs" ? "selected" : ""}>ElevenLabs</option>` : ""}
+        <option value="piper" ${engine === "piper" ? "selected" : ""}>Piper (offline)</option>
+      </select>
     </div>
-    <div role="tabpanel" id="engine-panel" aria-labelledby="tab-${engine}">
+    <div id="engine-panel">
     ${engineHintHtml()}
 
     <details class="tips-box">
@@ -619,11 +631,9 @@ function renderErzeugen(panel) {
     </div>
   `;
 
-  wireTablist(panel.querySelector("#engine-tabs"), (tab) => {
-    engine = tab.dataset.engine;
-    const targetId = tab.id;
+  panel.querySelector("#engine-select").addEventListener("change", (ev) => {
+    engine = ev.target.value;
     rerenderErzeugen();
-    document.getElementById(targetId)?.focus();
   });
 
   document.getElementById("tpl-select").addEventListener("change", (ev) => {
