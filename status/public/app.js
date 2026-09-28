@@ -722,7 +722,12 @@ async function renderMonitors() {
 
   const body = document.getElementById("monitors-body");
   if (filtered.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Keine Monitore</h2><p>Noch kein externer Monitor angelegt.</p></div>`;
+    const isFiltered = !!monitorsFilter.customerId;
+    body.innerHTML = isFiltered
+      ? `<div class="empty-state"><h2>Keine Monitore für diesen Kunden</h2><p>Anderen Kunden wählen oder den Filter zurücksetzen.</p><button type="button" class="btn btn-ghost" id="monitors-filter-reset">Filter zurücksetzen</button></div>`
+      : `<div class="empty-state"><h2>Keine Monitore</h2><p>Noch kein externer Monitor angelegt.</p>${can("status.monitore") ? `<button type="button" class="btn btn-primary" id="monitor-new-empty">Monitor anlegen</button>` : ""}</div>`;
+    document.getElementById("monitors-filter-reset")?.addEventListener("click", () => { monitorsFilter.customerId = ""; renderMonitors(); });
+    document.getElementById("monitor-new-empty")?.addEventListener("click", () => openMonitorDialog(null));
     return;
   }
   // Der Name ist ein echter Link, nicht nur eine klickbare Zeile: damit hat der Eintrag für
@@ -1466,7 +1471,8 @@ async function renderHeartbeats() {
   if (activeTab === "heartbeats") setHeaderAction(can("status.monitore") ? { label: "Heartbeat anlegen", onClick: () => openHeartbeatDialog(null) } : null);
   const body = document.getElementById("hb-body");
   if (data.monitors.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>Keine Heartbeats</h2><p>Für Backup-Jobs, Cron-Skripte oder Agenten, die sich selbst melden sollen.</p>${can("status.monitore") ? `<button type="button" class="btn btn-primary" id="heartbeat-new-empty">Heartbeat anlegen</button>` : ""}</div>`;
+    document.getElementById("heartbeat-new-empty")?.addEventListener("click", () => openHeartbeatDialog(null));
     return;
   }
   body.innerHTML = `<div class="table-wrap"><table class="data-table">
@@ -1957,7 +1963,8 @@ async function renderPublicPages() {
   if (can("status.statusseiten")) document.getElementById("add-page-btn").addEventListener("click", () => openPageDialog(selectableMonitors));
   const body = document.getElementById("pages-body");
   if (pages.pages.length === 0) {
-    body.innerHTML = `<div class="empty-state"><h2>Keine Kunden-Statusseiten</h2><p>Eine öffentliche Seite zeigt nur freigegebene Monitore mit freundlichen Namen — ohne Anmeldung.</p></div>`;
+    body.innerHTML = `<div class="empty-state"><h2>Keine Kunden-Statusseiten</h2><p>Eine öffentliche Seite zeigt nur freigegebene Monitore mit freundlichen Namen — ohne Anmeldung.</p>${can("status.statusseiten") ? `<button type="button" class="btn btn-primary" id="page-new-empty">Kunden-Statusseite anlegen</button>` : ""}</div>`;
+    document.getElementById("page-new-empty")?.addEventListener("click", () => openPageDialog(selectableMonitors));
     return;
   }
   body.innerHTML = pages.pages
