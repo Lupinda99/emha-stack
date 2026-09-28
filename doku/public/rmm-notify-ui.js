@@ -40,7 +40,7 @@ async function renderRmmNotifications() {
         auf Wunsch als Erinnerung, solange niemand sie bestätigt hat, und wenn sie behoben sind. Eine neue Regel gilt für Alarme ab ihrem Anlegen.</p>
       ${data.mailConfigured ? "" : `<div class="callout callout-warn">Der E-Mail-Konnektor ist noch nicht eingerichtet (Einstellungen → E-Mail). Mail-Regeln scheitern bis dahin; Teams, ntfy und Webhook gehen trotzdem.</div>`}
     </section>
-    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Regel</h2><p>Ohne Regel sieht man Alarme nur hier in der Oberfläche.</p></div>` : `
+    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch keine Regel</h2><p>Ohne Regel sieht man Alarme nur hier in der Oberfläche.</p>${mayEdit ? `<button type="button" class="btn btn-primary" data-new>Regel anlegen</button>` : ""}</div>` : `
     <section class="mt-4 card"><div class="table-scroll">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Alarmregeln</caption>
@@ -73,7 +73,9 @@ async function renderRmmNotifications() {
         </tr>`).join("")}</tbody></table></div>` : `<p class="m-0 muted">Noch nichts versandt.</p>`}
     </section>`;
 
-  view.querySelector("[data-new]")?.addEventListener("click", () => editNotifyRule(null, customers));
+  // querySelectorAll statt querySelector (Design-Runde 4, Paket d4-rest): der Leerzustand hat jetzt
+  // einen eigenen „Regel anlegen"-Knopf mit demselben Attribut wie der im Kopf.
+  view.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => editNotifyRule(null, customers)));
   view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => editNotifyRule(data.items.find((r) => r.id === Number(b.dataset.edit)), customers)));
   view.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", async () => {
     const r = data.items.find((x) => x.id === Number(b.dataset.del));

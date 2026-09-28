@@ -230,6 +230,15 @@ async function renderAssetsSection(container, customerId) {
   container.querySelector("#asset-new-btn")?.addEventListener("click", () =>
     openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload)
   );
+  container.querySelector("#asset-new-empty")?.addEventListener("click", () =>
+    openAssetDialog(customerId, data.types.filter((t) => !t.archived), activeType, null, reload)
+  );
+  container.querySelector("#asset-filter-reset")?.addEventListener("click", () => {
+    state.q = "";
+    state.typeId = "";
+    state.tag = "";
+    reload();
+  });
   if (itDokuHost) {
     const writable = meState.canWrite && !state.showDeleted;
     setItDokuTabActions({
@@ -304,13 +313,13 @@ function assetListHtml(data, customerId, state, activeType) {
       return `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Gelöschte Assets erscheinen hier und lassen sich wiederherstellen.</p></div>`;
     }
     if (state.q.length >= 2 || state.typeId || state.tag) {
-      return `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Asset passt zu diesem Filter. Suchbegriff oder Art ändern.</p></div>`;
+      return `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Asset passt zu diesem Filter. Suchbegriff oder Art ändern.</p><button type="button" class="btn btn-ghost" id="asset-filter-reset">Filter zurücksetzen</button></div>`;
     }
     return `<div class="empty-state">
         <h2>Noch keine Assets</h2>
         <p>Assets sind die Dinge, die keine eigene Tabelle haben: Drucker, Firewalls, Microsoft-365-Tenants,
            Backup-Jobs, Domänen, Zertifikate, Wartungsverträge, Telefonanlagen. Acht Arten sind mitgeliefert.</p>
-        ${meState.canWrite ? `<p class="muted">„+ Neues Asset" oben rechts.</p>` : ""}
+        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="asset-new-empty">Asset anlegen</button>` : ""}
       </div>`;
   }
 

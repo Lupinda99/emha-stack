@@ -328,7 +328,7 @@ async function renderRmmSoftwareCatalog() {
         Aktualisieren und Entfernen gehen für alles, was WinGet auf dem Gerät kennt. Zusätzlich muss die <a href="#/rmm/richtlinien">Richtlinie</a>
         „Software installieren/entfernen" für das Gerät erlauben. Paket-IDs findet man mit <span class="mono">winget search</span> oder auf winget.run.</p>
     </section>
-    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch leer</h2><p>Typische erste Pakete: Mozilla.Firefox, Google.Chrome, 7zip.7zip, Adobe.Acrobat.Reader.64-bit, Notepad++.Notepad++.</p></div>` : `
+    ${data.items.length === 0 ? `<div class="mt-4 empty-state"><h2>Noch leer</h2><p>Typische erste Pakete: Mozilla.Firefox, Google.Chrome, 7zip.7zip, Adobe.Acrobat.Reader.64-bit, Notepad++.Notepad++.</p>${mayEdit ? `<button type="button" class="btn btn-primary" data-new>Paket aufnehmen</button>` : ""}</div>` : `
     <section class="mt-4 card"><div class="table-scroll">
       <table class="data-table is-compact is-cards">
         <caption class="sr-only">Softwarekatalog</caption>
@@ -375,7 +375,9 @@ async function renderRmmSoftwareCatalog() {
     if (saved) renderRmmSoftware();
   }
 
-  view.querySelector("[data-new]")?.addEventListener("click", () => edit(null));
+  // querySelectorAll statt querySelector (Design-Runde 4, Paket d4-rest): der Leerzustand hat jetzt
+  // einen eigenen „Paket aufnehmen"-Knopf mit demselben Attribut wie der im Kopf.
+  view.querySelectorAll("[data-new]").forEach((b) => b.addEventListener("click", () => edit(null)));
   view.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => edit(data.items.find((k) => k.id === Number(b.dataset.edit)))));
   view.querySelectorAll("[data-archive]").forEach((b) => b.addEventListener("click", async () => {
     const k = data.items.find((x) => x.id === Number(b.dataset.archive));

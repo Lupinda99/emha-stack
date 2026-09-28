@@ -245,6 +245,13 @@ async function renderDocumentsSection(container, customerId) {
     reload();
   });
   container.querySelector("#doc-new-btn")?.addEventListener("click", () => openNewDocumentDialog(customerId, state.folder));
+  container.querySelector("#doc-new-empty")?.addEventListener("click", () => openNewDocumentDialog(customerId, state.folder));
+  container.querySelector("#doc-filter-reset")?.addEventListener("click", () => {
+    state.q = "";
+    state.folder = "";
+    state.tag = "";
+    reload();
+  });
   container.querySelector("#doc-templates-btn")?.addEventListener("click", () => openDocumentTemplatesDialog());
   if (itDokuHost) {
     const writable = meState.canWrite && !state.showDeleted;
@@ -315,13 +322,13 @@ function docListHtml(items, customerId, state) {
       return `<div class="empty-state"><h2>Der Papierkorb ist leer</h2><p>Gelöschte Dokumente erscheinen hier und lassen sich wiederherstellen.</p></div>`;
     }
     if (state.q.length >= 2 || state.folder || state.tag) {
-      return `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Dokument passt zu diesem Filter. Suchbegriff oder Ordner ändern.</p></div>`;
+      return `<div class="empty-state"><h2>Keine Treffer</h2><p>Kein Dokument passt zu diesem Filter. Suchbegriff oder Ordner ändern.</p><button type="button" class="btn btn-ghost" id="doc-filter-reset">Filter zurücksetzen</button></div>`;
     }
     return `<div class="empty-state">
         <h2>Noch keine Dokumente</h2>
         <p>Hier stehen die Texte zu diesem Kunden: Netzwerkübersicht, Backup-Konzept, Wartungsvertrag, Notfall-Kontakte.
            Am schnellsten geht es aus einer Vorlage.</p>
-        ${meState.canWrite ? `<p class="muted">„+ Neues Dokument" oben rechts.</p>` : ""}
+        ${meState.canWrite ? `<button type="button" class="btn btn-primary" id="doc-new-empty">Dokument anlegen</button>` : ""}
       </div>`;
   }
   return `<div class="list doc-items">

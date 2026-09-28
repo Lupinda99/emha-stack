@@ -4575,7 +4575,7 @@ async function renderRacksSection(container, customerId) {
     <div id="locations-list">
       ${
         locations.length === 0 && unassigned.length === 0
-          ? `<div class="empty-state"><h2>Noch keine Schränke</h2><p>Über „Schrank anlegen" oben rechts den ersten Schrank dokumentieren.</p></div>`
+          ? `<div class="empty-state"><h2>Noch keine Schränke</h2><p>Ein Schrank hält fest, welche Geräte wo im Rack stehen.</p><button type="button" class="btn btn-primary" id="rack-new-empty">Schrank anlegen</button></div>`
           : locations
               .map(
                 (l) => `
@@ -4601,6 +4601,7 @@ async function renderRacksSection(container, customerId) {
               : "")
       }
     </div>`;
+  container.querySelector("#rack-new-empty")?.addEventListener("click", () => openNewRackDialog(customerId, locations));
   container.querySelectorAll(".edit-location-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const loc = locations.find((l) => l.id === Number(btn.dataset.id));
