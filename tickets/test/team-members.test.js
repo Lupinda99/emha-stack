@@ -75,3 +75,13 @@ test("Array-Grenze: mehr als 200 Mitglieder wird abgelehnt", async () => {
   const many = Array.from({ length: 201 }, (_, i) => `user${i}`);
   assert.equal((await put(`/api/teams/${werkstatt.id}/members`, { members: many })).status, 400);
 });
+
+test("Dashboard-Kennzahl „Meine Gruppen“ (Navigation Welle 3): offene Tickets der eigenen Gruppen", async () => {
+  const werkstatt = (await get("/api/teams")).data.teams.find((t) => t.name === "Werkstatt");
+  await put(`/api/teams/${werkstatt.id}/members`, { members: ["a.schmidt"] });
+  const customerId = db.prepare("INSERT INTO customers (name, active, created_at) VALUES (?, 1, ?)").run("Kennzahl GmbH", Date.now()).lastInsertRowid;
+  const before = (await get("/api/dashboard")).data.groupsCount;
+  await req("POST", "/api/tickets", { customerId, title: "Gruppenkennzahl", priority: "normal", teamId: werkstatt.id });
+  const after = (await get("/api/dashboard")).data.groupsCount;
+  assert.equal(after, before + 1);
+});

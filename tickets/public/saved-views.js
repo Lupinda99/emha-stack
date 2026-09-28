@@ -27,8 +27,9 @@ let legacyViewsChecked = false;
 
 function builtinViews() {
   const views = [];
-  if (me.username) views.push({ key: "mine", name: "Meine offenen", filter: { status: "open", assignee: me.username } });
-  views.push({ key: "unassigned", name: "Nicht zugewiesen", filter: { status: "open", unassigned: "1" } });
+  // „Meine offenen" und „Nicht zugewiesen" gehen seit der Navigation Welle 3 im Umfang-Umschalter
+  // (?umfang=mir|alle) und der Kennzahlen-Leiste auf (public/app.js, ticketKpiStripHtml) — als
+  // Ansicht gäbe es sie doppelt.
   // Die Werkstatt-Gruppe gibt es nicht überall — die Ansicht erscheint nur, wenn sie gepflegt ist.
   const werkstatt = teamsCache.find((t) => t.active && String(t.name || "").trim().toLowerCase() === "werkstatt");
   if (werkstatt) views.push({ key: "werkstatt", name: "Werkstatt", filter: { status: "open", teamId: String(werkstatt.id) } });
@@ -42,20 +43,36 @@ function builtinViews() {
   return views;
 }
 
-// Listenfilter aus der Hash-Abfrage (Design-Runde 3): `sla=` in den Wörtern des Dashboards
-// (gefaehrdet = verletzt ODER bald fällig, wie die eingebaute Ansicht „SLA in Gefahr"; gerissen =
-// verletzt; bald = bald fällig) und `view=<Schlüssel>` einer eingebauten Ansicht. Liefert nur die
-// Filterfelder (ohne Kunde und ohne gespeicherte Zuständigkeit) oder null, wenn nichts passt —
-// ein unbekannter Wert ändert die Liste nicht.
+// Umfang-Umschalter (Navigation Welle 3, Voraussetzung „Meine Gruppen"): Mir zugewiesen · Meine
+// Gruppen · Alle als `?umfang=` in der Adresse, Vorgabe „mir" bei jedem unbekannten Wert. „Meine
+// Gruppen" ohne Mitgliedschaft liefert `noTeams: true` statt einer sinnlosen leeren Team-Auswahl —
+// die Oberfläche zeigt dafür einen Hinweis mit Link zur Gruppenpflege statt einer leeren Liste ohne
+// Erklärung (Review Focus 4).
+function scopeFilter(umfang, me) {
+  const teamIds = (me && me.teamIds) || [];
+  if (umfang === "gruppen") return teamIds.length ? { status: "open", teamId: teamIds.join(",") } : { status: "open", noTeams: true };
+  if (umfang === "alle") return { status: "open" };
+  return { status: "open", assignee: (me && me.username) || "" };
+}
+
+// Listenfilter aus der Hash-Abfrage (Design-Runde 3, erweitert Navigation Welle 3): `umfang=` wird
+// zuerst ausgewertet (scopeFilter), danach legen sich `view=<Schlüssel einer eingebauten Ansicht>`,
+// `sla=` (gefaehrdet = verletzt ODER bald fällig wie die eingebaute Ansicht „SLA in Gefahr", gerissen
+// = verletzt, bald = bald fällig) und `unassigned=1` darüber. Liefert nur die Filterfelder (ohne
+// Kunde und ohne gespeicherte Zuständigkeit) oder null, wenn nichts passt — ein unbekannter Wert
+// bei view=/sla= ändert die Liste nicht, ein unbekannter Wert bei umfang= fällt auf „mir" zurück.
 const HASH_SLA = { gefaehrdet: "gefahr", "gefährdet": "gefahr", gefahr: "gefahr", gerissen: "verletzt", verletzt: "verletzt", bald: "bald_faellig", bald_faellig: "bald_faellig" };
-function hashListFilter(query, views) {
+function hashListFilter(query, views, me) {
   const params = new URLSearchParams(query || "");
   const out = {};
+  const umfang = (params.get("umfang") || "").trim();
+  if (umfang) Object.assign(out, scopeFilter(umfang, me));
   const viewKey = (params.get("view") || "").trim();
   const view = viewKey ? (views || []).find((v) => v.key === viewKey) : null;
   if (view) Object.assign(out, view.filter);
   const sla = HASH_SLA[(params.get("sla") || "").trim().toLowerCase()];
   if (sla) out.sla = sla;
+  if (params.get("unassigned") === "1") out.unassigned = "1";
   return Object.keys(out).length ? out : null;
 }
 

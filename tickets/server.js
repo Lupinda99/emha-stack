@@ -1921,15 +1921,17 @@ function createApp(options = {}) {
 
   // --- Me / Users -----------------------------------------------------------------------------------
   branding.mountRoutes(app);
+  // „Meine Gruppen“ (Navigation Welle 3): nur aktive Teams zählen, eine deaktivierte Gruppe
+  // verschwindet so ohne eigenen Aufräumschritt aus dem Umschalter und der Kennzahl. Geteilt
+  // zwischen /api/me und /api/dashboard (Kennzahl „Meine Gruppen“), damit beide dieselbe Regel haben.
+  function teamIdsFor(username) {
+    if (!username) return [];
+    return db.prepare(`SELECT tm.team_id AS id FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE tm.username = ? AND t.active = 1 ORDER BY t.sort_order ASC, t.id ASC`).all(username).map((r) => r.id);
+  }
   app.get("/api/me", (req, res) => {
     const u = authUser(req);
     if (u.username) q.touchUser.run(u.username, u.name || null, u.email || null, Date.now());
-    // „Meine Gruppen“ (Navigation Welle 3): nur aktive Teams zählen, eine deaktivierte Gruppe
-    // verschwindet so ohne eigenen Aufräumschritt aus dem Umschalter.
-    const teamIds = u.username
-      ? db.prepare(`SELECT tm.team_id AS id FROM team_members tm JOIN teams t ON t.id = tm.team_id WHERE tm.username = ? AND t.active = 1 ORDER BY t.sort_order ASC, t.id ASC`).all(u.username).map((r) => r.id)
-      : [];
-    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], emailAvailable: emailAvailable(), brandName: BRAND_NAME, teamIds });
+    res.json({ username: u.username, name: u.name, email: u.email, isAdmin: u.isAdmin, permissions: [...(req.perms || [])], emailAvailable: emailAvailable(), brandName: BRAND_NAME, teamIds: teamIdsFor(u.username) });
   });
 
   app.get("/api/users", async (req, res) => {
@@ -4606,6 +4608,18 @@ function createApp(options = {}) {
     const todayMinutes = u.username
       ? db.prepare(`SELECT COALESCE(SUM(e.minutes), 0) AS m FROM time_entries e WHERE e.author = ? AND e.worked_on = ? AND ${VIS.activeCustomerSql("e.customer_id")}${scopeCustomer ? ` AND e.customer_id = ${scopeCustomer}` : ""}`).get(u.username, today).m
       : 0;
+    // Kennzahl „Meine Gruppen" (Navigation Welle 3): offene Tickets in einer Gruppe, in der der
+    // Angemeldete Mitglied ist.
+    const myTeamIds = teamIdsFor(u.username);
+    const groupsCount = myTeamIds.length ? open.filter((t) => t.teamId && myTeamIds.includes(t.teamId)).length : 0;
+    // Kennzahl „Heute geplant" (Navigation Welle 3): Termine (nicht abgesagt) des heutigen Tages,
+    // Ortszeit des Betriebs — dieselbe Tagesgrenze wie die Terminprüfung in lib/appointments.js.
+    const dayStart = APPT.zonedDayStart(today);
+    const dayEnd = dayStart + 24 * 3600 * 1000;
+    const todayPlannedCount = db.prepare(
+      `SELECT COUNT(*) AS n FROM ticket_appointments a JOIN tickets t ON t.id = a.ticket_id
+        WHERE a.status = 'geplant' AND a.starts_at < ? AND a.ends_at > ? AND ${visible}`
+    ).get(dayEnd, dayStart).n;
     // SLA verletzt zuerst, dann bald fällig — beide in einer Liste, die dringendsten oben.
     const slaAttention = [...slaViolated, ...slaSoon.sort((a, b) => (a.sla.remainingMs ?? 0) - (b.sla.remainingMs ?? 0))];
     // Die Listen sind auf 50 Zeilen gekappt, die Zähler nicht — die Kacheln lesen die Zähler.
@@ -4617,6 +4631,8 @@ function createApp(options = {}) {
       slaViolatedCount: slaViolated.length,
       slaSoonCount: slaSoon.length,
       mineCount: mine.length,
+      groupsCount,
+      todayPlannedCount,
       overdueCount: overdue.length,
       resolvedLast7,
       today,

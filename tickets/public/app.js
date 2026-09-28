@@ -485,7 +485,7 @@ function flash(message, kind = "ok") {
 // Mehr-Menü im Kopf, mit Brotkrume „Service Desk / ‹Seite›" und ohne aktiven Reiter. Die alten
 // Adressen bleiben gültig: #/contracts, #/customers, #/report, #/stats, #/admin, und #/verwaltung
 // (früherer Sammelreiter) führt zum Leistungsnachweis.
-const DAILY_TABS = ["overview", "tickets", "board", "planung"];
+const DAILY_TABS = ["tickets", "board", "planung"];
 // Seiten aus dem Mehr-Menü: Titel, Gruppe im Menü, ob nur für Administratoren.
 const PAGES = {
   abrechnung: { title: "Abrechnung", group: "Abrechnung", perm: "abrechnung.laeufe" },
@@ -505,17 +505,21 @@ const PAGES = {
 };
 const PAGE_ALIASES = { verwaltung: "report" };
 const TABS = [...DAILY_TABS, ...Object.keys(PAGES), ...Object.keys(PAGE_ALIASES), "new", "zeit"];
-let activeTab = "overview";
+let activeTab = "tickets";
 let activeTicketId = null;
 
 // Query-Teil (z. B. "?customer=5") getrennt vom Pfad, damit ein von außen geöffneter Link wie
-// "#/tickets?customer=5" (Cockpit-Kachel im Kundenstamm) nicht auf "overview" zurückfällt, weil
-// "tickets?customer=5" kein bekannter Tab ist.
+// "#/tickets?customer=5" (Cockpit-Kachel im Kundenstamm) nicht auf "tickets" zurückfällt, weil
+// "tickets?customer=5" kein bekannter Tab ist. Unbekannte/leere Pfade (auch die frühere Übersicht
+// "#/overview", Navigation Welle 3) fallen auf "tickets" zurück — render() leitet einen wirklich
+// leeren Aufruf zusätzlich auf "?umfang=mir" um (Startumleitung).
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [pathPart, queryPart] = raw.split("?");
-  const [tab, id] = pathPart.split("/");
-  return { tab: TABS.includes(tab) ? tab : "overview", id: id ? Number(id) : null, query: queryPart || "" };
+  const [rawTab, id] = pathPart.split("/");
+  // Nur ein wirkliches "#/tickets/<id>" öffnet eine Akte — ein unbekannter Pfad mit einem zweiten
+  // Segment (z. B. ein Tippfehler) fällt auf die Liste zurück, statt aus Versehen ein Ticket zu öffnen.
+  return { tab: TABS.includes(rawTab) ? rawTab : "tickets", id: rawTab === "tickets" && id ? Number(id) : null, query: queryPart || "" };
 }
 function navigate(hash) {
   if (location.hash === hash) render();
@@ -670,7 +674,7 @@ function setModuleHeader() {
 // Kopf einer Seite aus dem Mehr-Menü: Brotkrume zurück zum Modul, H1 = Seitenname.
 function setPageHeader(key, { primary = null } = {}) {
   const page = PAGES[key];
-  setHeader({ crumb: `<a href="#/overview">Service Desk</a> / ${escapeHtml(page.group)}`, title: page.title, primary });
+  setHeader({ crumb: `<a href="#/tickets">Service Desk</a> / ${escapeHtml(page.group)}`, title: page.title, primary });
 }
 
 // Wer einen Kunden öffnet (Ticketliste mit Kundenfilter, Ticketakte), meldet ihn an die Shell.
@@ -689,6 +693,22 @@ async function render() {
   activeTab = tab;
   activeTicketId = tab === "tickets" ? id : null;
 
+  // Navigation Welle 3: Start = Liste, Vorgabe „mir". Alte Adressen laufen billig auf den
+  // Umfang-Umschalter um statt auf eine Fehlerseite (Review Focus 5, Spec Abschnitt Tickets):
+  // "?view=mine"/"?view=unassigned" gibt es als eingebaute Ansicht nicht mehr, und ein wirklich
+  // leerer Aufruf von "#/tickets" bekommt seinen Umfang explizit in die Adresse geschrieben.
+  if (tab === "tickets" && !activeTicketId) {
+    const qp = new URLSearchParams(query || "");
+    let legacy = null;
+    if (qp.get("view") === "mine") { qp.delete("view"); qp.set("umfang", "mir"); legacy = qp; }
+    else if (qp.get("view") === "unassigned") { qp.delete("view"); qp.set("umfang", "alle"); qp.set("unassigned", "1"); legacy = qp; }
+    else if (!query) { legacy = new URLSearchParams({ umfang: "mir" }); }
+    if (legacy) {
+      history.replaceState(null, "", `#/tickets${legacy.toString() ? `?${legacy}` : ""}`);
+      return render();
+    }
+  }
+
   const rawCustomer = customerParamRaw(query);
   if (rawCustomer) {
     const localId = await resolveCustomerParam(rawCustomer);
@@ -704,9 +724,16 @@ async function render() {
   if (assigneeParam) {
     ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: ticketFilter.customerId || "", assignee: assigneeParam.slice(0, 150) };
   }
-  // Design-Runde 3: #/tickets?sla=<gefaehrdet|gerissen|bald> (Dashboard-Kachel „SLA gefährdet")
-  // und #/tickets?view=<Schlüssel einer eingebauten Ansicht> (mine, unassigned, sla, due …).
-  const listHashFilter = tab === "tickets" && !activeTicketId && query ? hashListFilter(query, builtinViews()) : null;
+  // Design-Runde 3 + Navigation Welle 3: #/tickets?umfang=<mir|gruppen|alle> (Umfang-Umschalter,
+  // Vorgabe „mir"), ?sla=<gefaehrdet|gerissen|bald> (Kennzahl „SLA gerissen"), ?unassigned=1
+  // (Kennzahl „Nicht zugewiesen") und ?view=<Schlüssel einer eingebauten Ansicht>.
+  currentUmfang = tab === "tickets" && !activeTicketId ? (new URLSearchParams(query || "").get("umfang") || "").trim() || null : null;
+  const rawListHashFilter = tab === "tickets" && !activeTicketId && query ? hashListFilter(query, builtinViews(), me) : null;
+  // „Meine Gruppen" ohne Mitgliedschaft: kein sinnloser Team-Filter, sondern ein Hinweis mit Link zur
+  // Gruppenpflege statt einer leeren Liste ohne Erklärung (Review Focus 4) — renderTickets() prüft
+  // dieses Feld VOR dem API-Aufruf.
+  scopeNoTeams = !!(rawListHashFilter && rawListHashFilter.noTeams);
+  const listHashFilter = rawListHashFilter && !scopeNoTeams ? rawListHashFilter : (rawListHashFilter ? { status: rawListHashFilter.status } : null);
   if (listHashFilter) {
     // Wie bei assignee=: gespeicherte Listen-Einstellungen (Sortierung) bleiben. Zuständigkeit und
     // Status legt dagegen allein die Adresse fest — die Kachel „SLA gefährdet" verspricht alle
@@ -750,16 +777,16 @@ async function render() {
       setModuleHeader();
       if (tab === "tickets") await renderTickets();
       else if (tab === "board") await renderBoard();
-      else if (tab === "planung") await renderPlanning(); // planning.js
-      else await renderOverview();
+      else await renderPlanning(); // planning.js
     } else if (PAGES[tab]) {
       if (PAGES[tab].perm && !can(PAGES[tab].perm)) {
         setPageHeader(tab);
         view.innerHTML = `<div class="empty-state"><h2>Kein Zugriff</h2><p>Für diese Seite fehlt dir ein Recht. Rechte vergibt die Administration in den Einstellungen unter „Rollen“.</p><a class="btn btn-ghost" href="#/tickets">Zur Ticketliste</a></div>`;
       } else await renderPage(tab, query);
     } else {
-      setModuleHeader();
-      await renderOverview();
+      // Unerreichbar, solange parseHash() jeden unbekannten Pfad auf "tickets" abbildet — als
+      // Sicherheitsnetz trotzdem lieber die Liste als eine leere Seite.
+      navigate("#/tickets");
     }
     restoreActivityFocus();
   } catch (err) {
@@ -1083,71 +1110,37 @@ function wireTableMenu(onChange) {
   );
 }
 
-// --- Übersicht ----------------------------------------------------------------------------------
-// Der Server kappt die Listen bei 50 Zeilen, die Zähler bleiben vollständig — das Suffix sagt es.
-function listCap(total, list) {
-  return total > list.length ? ` · erste ${list.length} angezeigt` : "";
+// --- Kennzahlen-Leiste + Umfang-Umschalter (Navigation Welle 3) ---------------------------------
+// Ersetzt die frühere eigene Übersichtsseite (Spec 2.5, Stand vor 2026-09-28): die Liste ist jetzt
+// die Startansicht, die Kennzahlen stehen darüber. Ein Klick setzt „umfang"/„sla"/„unassigned" in
+// der Adresse statt eines In-Memory-Filters — dieselbe Adresse liefert bei einem Neuladen dieselbe
+// Ansicht (Welle-3-Abschluss, Prüfpunkt „Umfang bleibt nach Neuladen").
+function ticketKpiStripHtml(stats) {
+  const kpi = (label, value, cls, hash, meta = "") =>
+    `<li><button type="button" class="kpi${cls ? ` ${cls}` : ""}" data-goto="${escapeHtml(hash)}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span>${meta ? `<span class="kpi-meta">${meta}</span>` : ""}</button></li>`;
+  return `<ul class="kpi-grid" aria-label="Kennzahlen">
+    ${kpi("Mir zugewiesen", stats.mineCount, "", "#/tickets?umfang=mir")}
+    ${kpi("Meine Gruppen", stats.groupsCount, "", "#/tickets?umfang=gruppen")}
+    ${kpi("Nicht zugewiesen", stats.unassignedCount, "", "#/tickets?umfang=alle&unassigned=1")}
+    ${kpi("SLA gerissen", stats.slaViolatedCount, stats.slaViolatedCount > 0 ? "is-danger" : "is-ok", "#/tickets?umfang=alle&sla=gerissen", stats.slaSoonCount > 0 ? `${stats.slaSoonCount} bald fällig` : "")}
+    ${kpi("Heute geplant", stats.todayPlannedCount, "", "#/planung")}
+  </ul>`;
+}
+function wireKpiStrip(scope) {
+  scope.querySelectorAll(".kpi[data-goto]").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.goto)));
 }
 
-// Startansicht (Spec 2.5): EINE Zeile kompakter Kacheln — jede ein Filter auf die Liste —, darunter
-// „Mir zugewiesen", „SLA verletzt/bald fällig" und „Neu, nicht zugewiesen".
-async function renderOverview() {
-  const [dash] = await Promise.all([api(`/api/dashboard?${new URLSearchParams({ today: todayIso(), customerId: contextCustomerId || "" })}`), loadCustomers(), loadUsers()]);
-  const scopeName = contextCustomerId ? customerName(Number(contextCustomerId)) : "";
-  const total = Object.values(dash.byStatus).reduce((a, b) => a + b, 0);
-  if (total === 0 && contextCustomerId) {
-    // Kundenkontext gesetzt: "Noch keine Tickets … zuerst einen Kunden anlegen" wäre falsch — es gibt
-    // nur für DIESEN Kunden keine. Kontext aufheben oder direkt für ihn anlegen.
-    view.innerHTML = `<div class="empty-state">
-      <h2>Keine Tickets für ${escapeHtml(scopeName)}</h2>
-      <p>Oben ist dieser Kunde als Kontext gewählt, deshalb zeigt die Übersicht nur seine Tickets.</p>
-      <div class="cluster"><button type="button" class="btn btn-primary" id="empty-ticket-btn">Ticket anlegen</button>
-      <button type="button" class="btn btn-secondary" id="empty-clear-ctx">Alle Kunden anzeigen</button></div>
-    </div>`;
-    document.getElementById("empty-ticket-btn")?.addEventListener("click", () => openTicketDialog());
-    document.getElementById("empty-clear-ctx")?.addEventListener("click", () => window.stackShell?.setCustomer?.(null));
-    return;
-  }
-  if (total === 0) {
-    view.innerHTML = `<div class="empty-state">
-      <h2>Noch keine Tickets</h2>
-      <p>Der Service Desk nimmt Leistungen für Kunden als Tickets auf — Störungen, Aufträge, Projektschritte —, überwacht Reaktions- und Lösungszeiten und hält jede Tätigkeit für den Leistungsnachweis fest. Zuerst einen Kunden anlegen, dann das erste Ticket.</p>
-      ${customersCache.length === 0 ? `<button type="button" class="btn btn-primary" id="empty-customer-btn">Ersten Kunden anlegen</button>` : `<button type="button" class="btn btn-primary" id="empty-ticket-btn">Erstes Ticket anlegen</button>`}
-    </div>`;
-    document.getElementById("empty-customer-btn")?.addEventListener("click", () => openCustomerDialog(null));
-    document.getElementById("empty-ticket-btn")?.addEventListener("click", () => openTicketDialog());
-    return;
-  }
-  // Kennzahlen-Kacheln aus shared/tokens.css (.kpi-grid/.kpi): die Farbe der Kante ist Verstärkung,
-  // die Aussage steht im Wort (bei is-danger/is-warn mit Zeichen davor, das setzt tokens.css).
-  const kpi = (label, value, cls, filter, meta = "") => `<li><button type="button" class="kpi${cls ? ` ${cls}` : ""}" data-filter="${escapeHtml(JSON.stringify(filter))}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span>${meta ? `<span class="kpi-meta">${meta}</span>` : ""}</button></li>`;
-  const section = (title, count, list, empty, word = "") => `<section class="card overview-card">
-      <div class="card-head"><h2>${title}</h2><span class="muted">${count}${word}${listCap(count, list)}</span></div>
-      ${list.length === 0 ? `<p class="muted">${empty}</p>` : ticketTableHtml(list)}
-    </section>`;
-  const slaCount = dash.slaViolatedCount + dash.slaSoonCount;
-  view.innerHTML = `
-    ${scopeName ? `<p class="muted scope-note">Nur Tickets von <strong>${escapeHtml(scopeName)}</strong> — Kunde oben in der Leiste ändern oder abwählen.</p>` : ""}
-    <ul class="kpi-grid" aria-label="Kennzahlen">
-      ${kpi("Offen", dash.openTotal, "", { status: "open" })}
-      ${kpi("Neu", dash.byStatus.neu, dash.byStatus.neu > 0 ? "is-warn" : "", { status: "neu" })}
-      ${kpi("Mir zugewiesen", dash.mineCount, "", { status: "open", assignee: me.username || "" })}
-      ${kpi("Wartet auf Kunde", dash.byStatus.wartet_kunde, "", { status: "wartet_kunde" })}
-      ${kpi("SLA verletzt", dash.slaViolatedCount, dash.slaViolatedCount > 0 ? "is-danger" : "is-ok", { sla: "verletzt" }, dash.slaSoonCount > 0 ? `${dash.slaSoonCount} bald fällig` : "")}
-      ${kpi("Heute erfasst", `${fmtHm(dash.todayMinutes)} h`, "", { timeDay: dash.today, timeAuthor: "me" })}
-    </ul>
-    ${section("Mir zugewiesen", dash.mineCount, dash.mine, `Keine offenen Tickets für ${escapeHtml(me.name || me.username || "mich")}.`, " offen")}
-    ${section("SLA verletzt oder bald fällig", slaCount, dash.slaAttention, "✓ Keine Frist verletzt oder knapp.", "")}
-    ${section("Neu, nicht zugewiesen", dash.newUnassignedCount, dash.newUnassigned, "✓ Kein neues Ticket wartet auf einen Zuständigen.")}
-  `;
-  // Eine Kennzahl ist ein Filter: der Klick setzt genau den Filter, den die Kachel zählt, und
-  // öffnet damit die Liste.
-  view.querySelectorAll(".kpi[data-filter]").forEach((b) => b.addEventListener("click", () => {
-    let filter = {};
-    try { filter = JSON.parse(b.dataset.filter); } catch { filter = {}; }
-    ticketFilter = { ...EMPTY_FILTER, ...filter, customerId: contextCustomerId || "" };
-    navigate("#/tickets");
-  }));
+// Umfang-Umschalter: Mir zugewiesen · Meine Gruppen · Alle, schreibt `?umfang=` (public/saved-
+// views.js: scopeFilter/hashListFilter werten es aus). `current` kommt aus `currentUmfang`
+// (render(), aus der Adresse gelesen) — ohne erkannten Wert ist keiner der drei gedrückt.
+function scopeSwitchHtml(current) {
+  const seg = (key, label) => `<button type="button" class="seg-btn${current === key ? " is-active" : ""}" data-scope="${key}" aria-pressed="${current === key}">${label}</button>`;
+  return `<div class="segmented scope-switch" role="group" aria-label="Umfang">
+    ${seg("mir", "Mir zugewiesen")}${seg("gruppen", "Meine Gruppen")}${seg("alle", "Alle")}
+  </div>`;
+}
+function wireScopeSwitch(scope) {
+  scope.querySelectorAll("[data-scope]").forEach((b) => b.addEventListener("click", () => navigate(`#/tickets?umfang=${b.dataset.scope}`)));
 }
 
 // --- Tickets ------------------------------------------------------------------------------------
@@ -1197,8 +1190,14 @@ function saveListPrefs(filter) {
   try { localStorage.setItem(LIST_PREFS_KEY, JSON.stringify(listPrefsOf(filter))); } catch { /* nur diese Sitzung */ }
 }
 let ticketFilter = { ...EMPTY_FILTER, ...loadListPrefs() };
-// Oben in der Shell gewählter Kunde (lokale Kennung) — gilt für Übersicht, Liste und Board gleich.
+// Oben in der Shell gewählter Kunde (lokale Kennung) — gilt für Liste, Board und Planung gleich.
 let contextCustomerId = "";
+// Umfang-Umschalter (Navigation Welle 3): aus der Adresse gelesen (?umfang=), nur für die Anzeige
+// im Umschalter (aria-pressed) — was gilt, steht in ticketFilter. null außerhalb der Ticketliste.
+let currentUmfang = null;
+// „Meine Gruppen" ohne Mitgliedschaft: renderTickets() zeigt dann einen Hinweis mit Link zur
+// Gruppenpflege statt einer leeren Liste (Review Focus 4).
+let scopeNoTeams = false;
 // Fenstertitel: derselbe App-Name wie in Navigation und Dashboard (shared/links.js).
 const APP_TITLE = (window.stack && typeof window.stack.appName === "function" && window.stack.appName("tickets")) || "Service Desk";
 let filterPanelOpen = false;
@@ -1322,7 +1321,27 @@ function personOptionsForFilter() {
 }
 
 async function renderTickets() {
-  await Promise.all([loadCustomers(), loadUsers(), loadTeams(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews()]);
+  const [dash] = await Promise.all([
+    api(`/api/dashboard?${new URLSearchParams({ today: todayIso(), customerId: contextCustomerId || "" })}`),
+    loadCustomers(), loadUsers(), loadTeams(), loadTags(), loadTemplates(), loadContracts(), loadSavedViews(),
+  ]);
+  // „Meine Gruppen" ohne Mitgliedschaft (Navigation Welle 3, Review Focus 4): Kennzahlen und
+  // Umschalter bleiben da (man kann direkt umschalten), aber statt eines sinnlosen Team-Filters
+  // steht hier ein Hinweis mit Link zur Gruppenpflege — kein API-Aufruf, keine leere Liste ohne
+  // Erklärung.
+  if (scopeNoTeams) {
+    view.innerHTML = `
+      ${ticketKpiStripHtml(dash)}
+      <div class="list-toolbar-filters mb-3">${scopeSwitchHtml(currentUmfang)}</div>
+      <div class="empty-state">
+        <h2>Du bist in keiner Gruppe</h2>
+        <p>„Meine Gruppen" zeigt Tickets der Gruppen, in denen du Mitglied bist. Mitgliedschaften pflegt die Gruppenverwaltung.</p>
+        <a class="btn btn-primary" href="#/kategorien">Zur Gruppenpflege</a>
+      </div>`;
+    wireKpiStrip(view);
+    wireScopeSwitch(view);
+    return;
+  }
   const params = new URLSearchParams();
   if (ticketFilter.status === "open") params.set("open", "1");
   else if (ticketFilter.status) params.set("status", ticketFilter.status);
@@ -1349,8 +1368,10 @@ async function renderTickets() {
   const comboActive = !!(ticketFilter.teamId && ticketFilter.assignee);
   const moreCount = chips.length + (ticketFilter.customerId ? 1 : 0) + (comboActive ? 1 : 0);
   view.innerHTML = `
+    ${ticketKpiStripHtml(dash)}
     <form class="list-toolbar no-print" id="filter-form" role="search" aria-label="Tickets filtern">
       <div class="list-toolbar-filters">
+        ${scopeSwitchHtml(currentUmfang)}
         ${viewSelectHtml(data.facets)}
         ${statusBarHtml(data.facets)}
       </div>
@@ -1446,6 +1467,8 @@ async function renderTickets() {
 
   // Ansicht-Select und „⋯" (public/saved-views.js)
   wireViewSelect(view);
+  wireKpiStrip(view);
+  wireScopeSwitch(view);
 
   const body = document.getElementById("tickets-body");
   if (data.tickets.length === 0) {
@@ -5119,7 +5142,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
     const changedContext = String(contextCustomerId || "") !== String(localId || "");
     contextCustomerId = localId ? String(localId) : "";
     boardFilter = { ...boardFilter, customerId: contextCustomerId };
-    if (changedContext && !activeTicketId && (activeTab === "overview" || activeTab === "board")) render();
+    if (changedContext && !activeTicketId && (activeTab === "board" || activeTab === "planung")) render();
     if (String(ticketFilter.customerId || "") === String(localId || "")) return;
     ticketFilter = { ...EMPTY_FILTER, ...listPrefsOf(ticketFilter), customerId: localId };
     contractFilter = { customerId: localId };
@@ -5142,6 +5165,7 @@ window.opsAssistantContext = () => (activeTicketId ? { ticketId: activeTicketId 
       }
     } catch { /* ohne Kundenkontext weiter */ }
   }
-  if (!location.hash) history.replaceState(null, "", "#/overview");
+  // Start = Liste, Vorgabe „mir" (Navigation Welle 3, Spec Abschnitt Tickets).
+  if (!location.hash) history.replaceState(null, "", "#/tickets?umfang=mir");
   render();
 })();

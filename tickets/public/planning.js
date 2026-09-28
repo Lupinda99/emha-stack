@@ -332,8 +332,11 @@ async function renderPlanning() {
   if (!planWeekStart) planWeekStart = planMonday(todayIso());
   const from = planWeekStart;
   const to = planAddDays(from, 6);
+  // Kunde oben in der Shell filtert die Woche wie Liste und Board (Navigation Welle 3).
+  const params = { from, to };
+  if (contextCustomerId) params.customerId = contextCustomerId;
   const [data] = await Promise.all([
-    api(`/api/appointments?${new URLSearchParams({ from, to })}`),
+    api(`/api/appointments?${new URLSearchParams(params)}`),
     usersCache.length ? null : loadUsers().catch(() => []),
     teamsCache.length ? null : loadTeams().catch(() => []),
   ]);

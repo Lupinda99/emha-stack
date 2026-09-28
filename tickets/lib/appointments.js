@@ -399,6 +399,9 @@ function registerAppointmentRoutes(app, deps) {
     if (end - start > RANGE_MAX_DAYS * DAY_MS + 2 * 3600 * 1000) return res.status(400).json({ error: `Höchstens ${RANGE_MAX_DAYS} Tage auf einmal` });
     const where = ["a.starts_at < ?", "a.ends_at > ?", VIS.activeCustomerSql("t.customer_id")];
     const params = [end, start];
+    // Kunde oben in der Shell filtert die Planung wie Liste und Board (Navigation Welle 3).
+    const customerId = Number(f.customerId);
+    if (Number.isInteger(customerId) && customerId > 0) { where.push("t.customer_id = ?"); params.push(customerId); }
     const parts = [];
     const users = listOf(f.username);
     if (users.length) { parts.push(`a.username IN (${users.map(() => "?").join(",")})`); params.push(...users); }
