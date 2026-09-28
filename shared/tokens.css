@@ -3339,3 +3339,17 @@ input:where([type="range"]):disabled { cursor: not-allowed; opacity: 0.5; }
 .gap-4 { row-gap: var(--space-4) !important; column-gap: var(--space-4) !important; }
 .list-plain { list-style-type: none !important; margin-top: 0 !important; margin-bottom: 0 !important; padding-top: 0 !important; padding-right: 0 !important; padding-bottom: 0 !important; padding-left: 0 !important; }
 .fieldset-plain { border-top-width: 0 !important; border-right-width: 0 !important; border-bottom-width: 0 !important; border-left-width: 0 !important; padding-top: 0 !important; padding-right: 0 !important; padding-bottom: 0 !important; padding-left: 0 !important; margin-top: 0 !important; margin-right: 0 !important; margin-bottom: 0 !important; margin-left: 0 !important; }
+
+/* ============================================================================
+   10. Ergänzungen Runde „Einheitlich" (2026-09-28) — je Paket ein eigener Block,
+       damit parallele Pakete ohne Merge-Konflikt anfügen können.
+   ========================================================================== */
+
+/* 10a e1-doku (doku, emergency) */
+
+
+/* 10b e1-listen (tickets, status, runbooks, go, customers, settings) */
+
+
+/* 10c e1-werkzeuge (convert, lookup, pass, share, speak, know) */
+
