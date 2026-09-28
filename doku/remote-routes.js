@@ -109,10 +109,47 @@ function configured() {
 }
 
 // Richtlinie → Gerätegruppe. "Zustimmung nur, wenn jemand angemeldet ist" landet in der Gruppe mit
-// Rückfrage: ohne angemeldeten Benutzer gibt es niemanden, der gefragt werden könnte, und
-// MeshCentral lässt die Verbindung dann zu.
-function groupFor(consent) {
-  return consent === "unattended" ? "unattended" : "consent";
+// Rückfrage; ist niemand angemeldet, nimmt MeshCentral die Verbindung ohne Rückfrage an
+// (consentMessages.autoAcceptIfNoUser in remote/emha-init.sh — vorher lief die Rückfrage dann ins
+// Leere).
+//
+// Server mit der VORGABE (nirgends ausdrücklich gesetzt) kommen in die Gruppe ohne Rückfrage
+// (Nutzerwunsch 2026-09-28: „am Server sitzt ja normalerweise niemand"). Wer für einen Server
+// ausdrücklich eine Zustimmung will, setzt die Richtlinie — die gilt dann.
+function groupFor(consent, agent = null, fromDefault = false) {
+  if (consent === "unattended") return "unattended";
+  if (fromDefault && agent && commandGuard.isServerAgent(agent)) return "unattended";
+  return "consent";
+}
+
+function wantedGroup(eff, agent) {
+  return groupFor(eff.values.remoteConsent, agent, !eff.sources.remoteConsent);
+}
+
+// Die IDs liegen URL-kodiert in .env (remote-setup.sh: $ und @ wären dort sonst Variablen).
+function installUrl(group) {
+  return `https://${HOST}/meshagents?id=4&meshid=${MESH[group]}&installflags=0`;
+}
+
+// Fernsteuerung gleich mit einrichten (Nutzerwunsch 2026-09-28): beim ersten Heartbeat im
+// Dienstmodus eines aktiven, freigegebenen Agenten ohne MeshAgent reiht der Server REMOTE_INSTALL
+// selbst ein — nicht erst, wenn jemand „Fernsteuerung einrichten" drückt und dann zwei Minuten
+// wartet. Höchstens ein Versuch je 6 Stunden; Richtlinie „gesperrt", Notaus und offene Vorfälle
+// halten ihn auf (source 'automation'). REMOTE_AUTO_INSTALL=0 schaltet das ab.
+async function autoInstall(pool, agent, { logAudit = null, serviceMode = false } = {}) {
+  if (process.env.REMOTE_AUTO_INSTALL === "0" || !configured() || !serviceMode) return null;
+  if (!agent || agent.mesh_node_id || agent.status !== "active" || agent.approval_pending_at) return null;
+  const recent = await pool.query(
+    `SELECT 1 FROM rmm_commands WHERE agent_id = $1 AND type = 'REMOTE_INSTALL' AND created_at > now() - interval '6 hours' LIMIT 1`,
+    [agent.id]);
+  if (recent.rowCount > 0) return null;
+  const eff = await policyStore.effectiveForAgent(pool, agent);
+  if (eff.values.remoteConsent === "disabled") return null;
+  const group = wantedGroup(eff, agent);
+  return commandQueue.enqueue(pool, {
+    agent, type: "REMOTE_INSTALL", params: { url: installUrl(group), group }, createdBy: "system", source: "automation", logAudit,
+    auditDetail: `Fernsteuerung automatisch eingerichtet (${group === "consent" ? "mit Zustimmung" : "ohne Rückfrage"})`,
+  });
 }
 
 // Pfad der Anfrage an MeshCentral, die Caddy gerade prüfen lässt (forward_auth setzt
@@ -178,7 +215,7 @@ function register(app, {
     res.json({
       configured: configured(), installed: Boolean(agent.mesh_node_id), group: agent.mesh_group,
       consent: eff.values.remoteConsent, consentSource: eff.sources.remoteConsent?.label || "Standard",
-      wantedGroup: groupFor(eff.values.remoteConsent), lastCommand: pending, sessions: last, blocked,
+      wantedGroup: wantedGroup(eff, agent), lastCommand: pending, sessions: last, blocked,
     });
   });
 
@@ -189,9 +226,8 @@ function register(app, {
     if (!agent) return;
     const eff = await policyStore.effectiveForAgent(pool, agent);
     if (eff.values.remoteConsent === "disabled") return res.status(403).json({ error: `Fernsteuerung ist für dieses Gerät gesperrt (Richtlinie, ${eff.sources.remoteConsent?.label}).` });
-    const group = groupFor(eff.values.remoteConsent);
-    // Die IDs liegen URL-kodiert in .env (remote-setup.sh: $ und @ wären dort sonst Variablen).
-    const url = `https://${HOST}/meshagents?id=4&meshid=${MESH[group]}&installflags=0`;
+    const group = wantedGroup(eff, agent);
+    const url = installUrl(group);
     const out = await commandQueue.enqueue(pool, {
       agent, type: "REMOTE_INSTALL", params: { url, group }, createdBy: currentUser(req), logAudit,
       auditDetail: `Fernsteuerung einrichten (${group === "consent" ? "mit Zustimmung" : "ohne Rückfrage"})`,
@@ -238,7 +274,7 @@ function register(app, {
     const consent = eff.values.remoteConsent;
     if (consent === "disabled") return res.status(403).json({ error: `Fernsteuerung ist für dieses Gerät gesperrt (Richtlinie, ${eff.sources.remoteConsent?.label}).` });
     // Richtlinie verschärft, Agent steckt noch in der Gruppe ohne Rückfrage → erst neu einrichten.
-    if (agent.mesh_group === "unattended" && groupFor(consent) === "consent") {
+    if (agent.mesh_group === "unattended" && wantedGroup(eff, agent) === "consent") {
       return res.status(409).json({ error: "Die Richtlinie verlangt jetzt eine Zustimmung — die Fernsteuerung auf diesem Gerät bitte neu einrichten." });
     }
     const mode = MODES.includes(req.body?.mode) ? req.body.mode : "desktop";
@@ -332,4 +368,4 @@ async function ingestResult(pool, agent, command, status, data) {
   }
 }
 
-module.exports = { register, ingestResult, loginToken, groupFor, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, TOKEN_MINUTES, MODES };
+module.exports = { register, ingestResult, loginToken, groupFor, autoInstall, configured, forwardedPath, sessionRefusal, disallowedModes, revokeByPolicy, TOKEN_MINUTES, MODES };

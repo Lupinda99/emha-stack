@@ -1185,6 +1185,11 @@ function register(app, { pool, express, deviceMatch, logAudit, syncSuggestions, 
       // Re-Audit R1: zurück nach Stille, Gerät laut Vorfall isoliert → Stand vor Ort prüfen lassen
       // (Totmannschalter). Im Hintergrund, der Heartbeat wartet nicht.
       require("./incident-routes").verifyAfterSilence(pool, agent, agent.last_heartbeat_at, { logAudit }).catch(() => {});
+      // Fernsteuerung gleich mit einrichten (remote-routes.js autoInstall) — nur solange sie fehlt.
+      if (!agent.mesh_node_id) {
+        require("./remote-routes").autoInstall(pool, agent, { logAudit, serviceMode: b.serviceMode === true })
+          .catch((err) => console.error("Fernsteuerung automatisch:", err.message));
+      }
       // Kap. 73: der erste Heartbeat im Dienstmodus ist der Moment, in dem ein Agent Befehle
       // annehmen kann — genau dann laufen die Onboarding-Jobs seines Kunden, einmal. Nur für
       // AKTIVE Agenten (P0-5): ein Agent, der auf Freigabe wartet (oder in Quarantäne steht),

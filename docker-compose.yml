@@ -76,7 +76,9 @@ services:
   # im doku-Prozess. Konfiguration aus remote/emha-init.sh; Ersteinrichtung scripts/remote-setup.sh.
   remote:
     <<: *service-hardening
-    image: ghcr.io/ylianst/meshcentral:1.2.5
+    # remote/Dockerfile: MeshCentral 1.2.5 plus rsvg-convert und Schrift für das Branding.
+    build: ./remote
+    image: emha-remote:1.2.5
     restart: unless-stopped
     logging: *default-logging
     entrypoint: ["/bin/bash", "/emha-init.sh"]
@@ -88,6 +90,7 @@ services:
     volumes:
       - remote_data:/opt/meshcentral/meshcentral-data
       - ./remote/emha-init.sh:/emha-init.sh:ro
+      - ./shared/branding:/branding:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:4430/health.ashx >/dev/null 2>&1 || wget -qO- http://localhost:4430/ >/dev/null"]
       start_period: 60s

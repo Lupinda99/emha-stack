@@ -80,6 +80,15 @@ test("Richtlinie → Gerätegruppe: nur 'ohne Rückfrage' landet in der Gruppe o
   assert.equal(remote.configured(), true);
 });
 
+test("Server mit der Vorgabe: ohne Rückfrage; ausdrücklich gesetzte Zustimmung gilt auch am Server", () => {
+  const server = { os: "Microsoft Windows Server 2022 Standard", device_type: "Server" };
+  const client = { os: "Microsoft Windows 11 Pro", device_type: "Desktop" };
+  assert.equal(remote.groupFor("user-consent-if-logged-in", server, true), "unattended");
+  assert.equal(remote.groupFor("user-consent-if-logged-in", server, false), "consent");
+  assert.equal(remote.groupFor("user-consent", server, false), "consent");
+  assert.equal(remote.groupFor("user-consent-if-logged-in", client, true), "consent");
+});
+
 test("forwardedPath schneidet die Query (mit dem Token) ab", () => {
   const req = (v) => ({ header: (n) => (n === "X-Forwarded-Uri" ? v : undefined) });
   assert.equal(remote.forwardedPath(req("/?login=abc&gotonode=x")), "/");
