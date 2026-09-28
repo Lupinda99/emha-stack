@@ -171,3 +171,13 @@ test("Fixrunde 2: Umschaltung „Pflege“ entfällt", () => {
   assert.equal(legacyRedirect("/kunden/7/geraete?ansicht=pflege&neu=1&filter=agent"), "/kunden/7/geraete?filter=agent");
   for (const h of ["/kunden/7/geraete?ansicht=pflege", "/kunden/7/geraete?ansicht=pflege&open=12"]) assert.equal(legacyRedirect(legacyRedirect(h)), null, h);
 });
+
+// --- Abschluss-Fixrunde 3 -------------------------------------------------------------------------
+test("Fixrunde 3: Kunde nur als Zahl (N3), Randfälle der Filterzuordnung (M9)", () => {
+  assert.equal(legacyRedirect("/geraete-alle?kunde=abc"), "/rmm?ansicht=geraete&kunde=abc");
+  assert.equal(legacyRedirect("/rmm?ansicht=geraete&kunde=abc"), null);
+  assert.equal(legacyRedirect("/rmm/alarme?kunde=abc"), null);
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand=ok"), "/kunden/7/geraete");
+  assert.equal(legacyRedirect("/rmm/geraete?kunde=7&zustand=critical"), "/kunden/7/geraete?filter=probleme");
+  assert.equal(legacyRedirect("/geraete-alle?kunde=3&agent=online"), "/kunden/3/geraete?filter=agent");
+});

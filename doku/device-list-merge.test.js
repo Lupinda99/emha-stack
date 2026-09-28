@@ -94,3 +94,13 @@ test("Tag-Filter (Abschluss-Fixrunde 2)", () => {
   assert.deepEqual(filterByTag(rows, "backup").map((r) => r.name), ["A"]);
   assert.equal(filterByTag(rows, "").length, 3);
 });
+test("Suche filtert „nur Agent“ und „nur Schrank“ immer mit (Fixrunde 3, I2)", () => {
+  const { searchUnlinked } = require("./public/device-list-merge.js");
+  const out = searchUnlinked(
+    [{ id: 1, general_device_id: null, hostname: "PC-LAGER" }, { id: 2, general_device_id: null, hostname: "SRV-X" }, { id: 3, general_device_id: 9, hostname: "egal" }],
+    [{ id: 5, name: "Switch Keller", kind: "Switch" }, { id: 6, name: "SRV-Rack", kind: "Server" }],
+    "srv");
+  assert.deepEqual(out.agents.map((a) => a.id), [2, 3]);   // Agent mit Gerät folgt der Gerätesuche (anderswo)
+  assert.deepEqual(out.racks.map((r) => r.id), [6]);
+  assert.equal(searchUnlinked([{ id: 1, hostname: "x" }], [{ id: 5, name: "y" }], "").racks.length, 1);
+});

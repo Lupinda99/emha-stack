@@ -731,7 +731,7 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
     <div class="table-scroll">
       <table class="data-table is-cards" id="dfl-table">
         <thead><tr>
-          ${bulk ? `<th class="select-cell"><input type="checkbox" id="dfl-all" aria-label="Alle Geräte dieser Seite auswählen"></th>` : ""}
+          ${bulk ? `<th class="select-cell"><label class="check"><input type="checkbox" id="dfl-all"> <span class="sr-only">Alle Geräte dieser Seite auswählen</span></label></th>` : ""}
           <th>Name</th>
           ${bulk ? "<th>Zustand</th>" : ""}
           ${crossCustomer ? "<th>Kunde</th>" : ""}
@@ -942,7 +942,7 @@ function renderDeviceFileListTable() {
       const ticketsCell = cell(() => (i.openTickets == null ? `<span class="muted">—</span>` : String(i.openTickets)));
       const warrantyExpired = i.warrantyUntil && new Date(i.warrantyUntil).getTime() < Date.now();
       const selectCell = s.server
-        ? `<td class="select-cell">${i.source === "general" ? `<input type="checkbox" class="dfl-select" data-key="${escapeHtml(i.key)}" aria-label="${escapeHtml(i.name)} auswählen"${s.selected && s.selected.has(i.key) ? " checked" : ""}>` : ""}</td>`
+        ? `<td class="select-cell">${i.source === "general" ? `<label class="check"><input type="checkbox" class="dfl-select" data-key="${escapeHtml(i.key)}"${s.selected && s.selected.has(i.key) ? " checked" : ""}> <span class="sr-only">${escapeHtml(i.name)} auswählen</span></label>` : ""}</td>`
         : "";
       return `<tr data-row-menu="doku-device" data-customer-id="${i.customerId || s.customerId}" data-key="${escapeHtml(i.key)}">
         ${selectCell}

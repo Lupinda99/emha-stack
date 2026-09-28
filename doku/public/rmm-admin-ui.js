@@ -307,7 +307,7 @@ function rmmPartStopsHtml(stops, { mayFlags, mayRelease, locations, devices }) {
     return `<li class="gap-3 flex-wrap rel-item">
       <span class="status-fail"><span aria-hidden="true">✕</span> ausgelöst</span>
       <span>${escapeHtml(label)}</span>
-      <span class="ml-auto">${mayFlags && mayRelease ? `<button type="button" class="btn btn-secondary btn-sm" data-part-release="${f.id}" data-label="${escapeHtml(label)}">Lösen …</button>` : ""}</span></li>`;
+      <span class="ml-auto">${!mayFlags ? "" : mayRelease ? `<button type="button" class="btn btn-secondary btn-sm" data-part-release="${f.id}" data-label="${escapeHtml(label)}">Lösen …</button>` : `<span class="text-xs muted">Lösen darf nur, wer „Notaus lösen“ hat.</span>`}</span></li>`;
   }).join("")}</ul>` : "";
   const targets = [
     ...locations.map((l) => ({ v: `location:${l.id}`, t: `Standort ${l.name}` })),

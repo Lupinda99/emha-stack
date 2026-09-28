@@ -111,7 +111,18 @@
     return t ? rows.filter((r) => (r.tags || []).some((x) => String(x).toLowerCase() === t)) : rows;
   }
 
-  const api = { mergeDeviceRows, filterRows, filterByType, filterByTag, typesOf, PROBLEM_STATES };
+  // Abschluss-Fixrunde 3 (I2): Agenten ohne Gerät und Schrankgeräte filtert der Suchbegriff immer,
+  // unabhängig davon, ob die Doku-Geräte schon serverseitig gefiltert sind.
+  function searchUnlinked(agents, racks, term) {
+    const t = String(term || "").trim().toLowerCase();
+    const hit = (vals) => !t || vals.some((v) => String(v || "").toLowerCase().includes(t));
+    return {
+      agents: (agents || []).filter((a) => a.general_device_id != null || hit([a.hostname])),
+      racks: (racks || []).filter((r) => hit([r.name, r.kind, r.location])),
+    };
+  }
+
+  const api = { mergeDeviceRows, filterRows, filterByType, filterByTag, typesOf, searchUnlinked, PROBLEM_STATES };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.dokuDeviceListMerge = api;
 })(typeof window !== "undefined" ? window : globalThis);

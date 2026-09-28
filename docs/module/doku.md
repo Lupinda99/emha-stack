@@ -928,7 +928,7 @@ Datensatztypen an und baut Schränke sowie drei neue Werkzeuge aus. Vertrag und 
 | Reiter (`?tab=`) | Bezeichnung | Inhalt |
 |---|---|---|
 | `network-overview` | Netzwerk | wie bisher je Standort, plus Abschnitt **IP-Plan** (siehe Werkzeuge unten) und ein **VLAN**-Abschnitt (Kurzliste, Link auf die eigene Seite `#/kunden/:id/vlans`) |
-| `general-devices` | Geräte | unverändert |
+| `general-devices` | Geräte | seit dem Navigations-Umbau kein IT-Doku-Reiter mehr: Kunde › Geräte (Liste, „Gerät erfassen“, „Importieren“, Sammelaktionen); `?tab=general-devices` leitet um |
 | `users` | Benutzer | unverändert, plus Tags, Verknüpfungen und die Off-/Onboarding-Checkliste (siehe unten) |
 | `access-credentials` | Zugänge | Zugangsdaten **und** die ehemaligen Provider in einer Liste, Feld `kategorie` |
 | `licenses` | Lizenzen & Verträge | oben die Lizenztabelle, darunter unverändert der frühere Assets-Reiter als Abschnitt „Verträge & Dienste" |
@@ -1327,9 +1327,9 @@ laufenden Pool/`app.listen()` mit `node --test` ladbar, `server.js` ist das nich
 **Geräteschlüssel.** `g<id>` für `general_devices`, `r<id>` für ein Schrankgerät (`devices`) — die
 nackte `id` ist über beide Tabellen NICHT eindeutig (Schrankgerät 50 und Gerät 50 können beide
 existieren), deshalb überall der Schlüssel statt der Zahl. Adresse in doku:
-`#/kunden/<id>/geraet/<key>`; Deep-Link von außen: `https://doku.<domain>/?customer=<centralId>&device=<key>#/geraet`
+`#/kunden/<id>/geraete/<id>` (Doku-Gerät) bzw. `#/kunden/<id>/geraete/r<id>` (Schrankgerät ohne Datensatz), alte `#/kunden/<id>/geraet/<key>` leiten um; Deep-Link von außen: `https://doku.<domain>/?customer=<centralId>&device=<key>#/geraet`
 (`doku/public/deep-link.js`, `normalizeDeviceKey` bildet eine alte nackte Zahl auf `g<Zahl>` ab,
-ohne `device` landet die Route auf der kombinierten Geräteliste).
+ohne `device` landet die Route auf Kunde › Geräte).
 
 **Ein Gerät, eine Akte.** Ein Schrankgerät lässt sich mit einem Eintrag aus der Geräteliste
 verknüpfen (`general_devices.linked_device_id`, additiv seit Migration 001, TEXT-Spalte ohne

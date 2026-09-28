@@ -48,6 +48,7 @@ const { createCustomerSync, pgAdapter, CustomersUnavailableError } = require("./
 const requestContext = require("./request-context");
 const trash = require("./trash");
 const { idParam } = require("./id-param");
+const { parseBulkLocationTarget } = require("./lib/bulk-location");
 const { parseModelJson } = require("./llm-json");
 const anthropicGuard = require("./lib/anthropic-guard");
 const { computeAssetVersion, versionAssetUrls } = require("./lib/asset-version");
@@ -2146,9 +2147,12 @@ app.post("/api/customers/:id/general-devices/bulk-location", async (req, res) =>
     .filter((n) => Number.isInteger(n) && n > 0)
     .slice(0, 1000);
   if (ids.length === 0) return res.status(400).json({ error: "Keine Geräte ausgewählt." });
-  let locationId;
+  // Abschluss-Fixrunde 3 (I1): leere/fehlende Auswahl löscht nie vorhandene Zuordnungen.
+  const target = parseBulkLocationTarget(req.body);
+  if (target.error) return res.status(400).json({ error: target.error });
+  let locationId = null;
   try {
-    locationId = await fkFieldValue("location_id", req.body.location_id, req.params.id);
+    if (!target.clear) locationId = await fkFieldValue("location_id", target.locationValue, req.params.id);
   } catch (err) {
     if (sendFieldError(res, err)) return;
     throw err;
@@ -2902,6 +2906,10 @@ app.get("/api/customers/:id/devices-overview", async (req, res) => {
             (SELECT count(*)::int FROM rmm_alerts al
               WHERE al.general_device_id = gd.id AND al.status IN ('open','acknowledged')) AS open_alerts,
             (SELECT a.id FROM rmm_agents a WHERE a.general_device_id = gd.id AND a.status <> 'revoked' LIMIT 1) AS agent_id,
+            -- Abschluss-Fixrunde 3 (Review M6): Tags für den Tag-Filter von Kunde › Geräte gleich mit,
+            -- statt die ganze Geräteliste ein zweites Mal zu laden.
+            COALESCE((SELECT array_agg(t.name ORDER BY lower(t.name)) FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id
+                       WHERE ta.entity_type = 'general_device' AND ta.entity_id = gd.id), '{}') AS tags,
             count(*) OVER ()::int AS total
        FROM general_devices gd
        LEFT JOIN locations l ON l.id = gd.location_id

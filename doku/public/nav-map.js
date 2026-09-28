@@ -24,6 +24,11 @@
   // Befund meint, → Probleme; „mit Agent" → agent; „ohne Agent" → ohne.
   // Ziel Kunde › Geräte mit Segment und Suchbegriff (Abschluss-Fixrunde 2: die Kunden-Geräteliste
   // liest ?q=, alte Links mit Suchbegriff geben ihn weiter).
+  // Review N3: nur eine Zahl gilt als Kunde (sonst wie ohne Kunde).
+  function kundeParam(p) {
+    const k = p.get("kunde");
+    return /^\d+$/.test(k || "") ? k : null;
+  }
   function kundeGeraeteZiel(kunde, p) {
     const out = new URLSearchParams();
     const f = kundeGeraeteFilter(p);
@@ -94,7 +99,7 @@
     // kundengefilterter Ort). `liste=inventar` aus Welle 2 ist gegenstandslos (eine Liste).
     [/^rmm$/, (m, q) => {
       const p = new URLSearchParams(q || "");
-      const kunde = p.get("kunde");
+      const kunde = kundeParam(p);
       if (kunde) return kundeGeraeteZiel(kunde, p);
       if (!p.has("liste")) return null;
       p.delete("liste");
@@ -104,7 +109,7 @@
     // Vorgabe war „Mit Befund". Mit Kunde → Kunde › Geräte.
     [/^rmm\/geraete$/, (m, q) => {
       const p = new URLSearchParams(q || "");
-      const kunde = p.get("kunde");
+      const kunde = kundeParam(p);
       if (kunde) {
         if (!p.has("zustand")) p.set("zustand", "problems");
         return kundeGeraeteZiel(kunde, p);
@@ -118,21 +123,21 @@
     // die Kunden-Geräteliste nicht, Review Welle 2 M5).
     [/^geraete-alle$/, (m, q) => {
       const p = new URLSearchParams(q || "");
-      const kunde = p.get("kunde");
+      const kunde = kundeParam(p);
       if (kunde) return kundeGeraeteZiel(kunde, p);
       return withQuery("/rmm", null, { ansicht: "geraete", ...Object.fromEntries(p) });
     }],
     // D7: RMM › Alarme hat keine Kundenauswahl mehr — Alarme/Vorfälle eines Kunden = Kunde › Alarme.
     [/^rmm\/alarme$/, (m, q) => {
       const p = new URLSearchParams(q || "");
-      const kunde = p.get("kunde");
+      const kunde = kundeParam(p);
       if (!kunde) return null;
       p.delete("kunde");
       return withQuery(`/kunden/${kunde}/alarme`, p.toString());
     }],
     [/^rmm\/vorfaelle$/, (m, q) => {
       const p = new URLSearchParams(q || "");
-      const kunde = p.get("kunde");
+      const kunde = kundeParam(p);
       p.delete("kunde");
       return withQuery(kunde ? `/kunden/${kunde}/alarme` : "/rmm/alarme", p.toString(), { ansicht: "vorfaelle" });
     }],

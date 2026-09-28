@@ -4298,8 +4298,8 @@ function drawItDoku(customerId, locations) {
   // Benutzer/Lizenzen und sind jetzt eigene Reiter, dieselben Bausteine). Reihenfolge wie
   // dokuNav.IT_DOKU_SECTIONS (nav-map.js). Alte Reiterschlüssel leiten weiter
   // (IT_DOKU_TAB_ALIASES), #/kunden/:id/schraenke ebenso (route()). „Geräte" (general-devices)
-  // bleibt als Datensatztyp erreichbar (row-menu, Suche, Verknüpfungen setzen ?tab=general-devices),
-  // nur ohne eigenen Reiterknopf.
+  // ist kein IT-Doku-Reiter mehr: Liste, Anlegen, Import und Sammelaktionen liegen in Kunde › Geräte;
+  // alte Links mit ?tab=general-devices leitet nav-map.js dorthin um.
   const tabs = [
     { key: "network-overview", label: "Netzwerk" },
     { key: "racks", label: "Standorte & Schränke" },
@@ -5138,7 +5138,17 @@ function openBulkTagDialog(customerId, rt, ids, onDone) {
 // practical way to sort an existing customer's already-imported devices onto their sites — an
 // import that ran before Standorte existed left every device unassigned, and there is no reliable
 // way to guess them (the free-text Standort field is empty on all of them).
-function openBulkLocationDialog(customerId, ids, onDone) {
+// Abschluss-Fixrunde 3 (I1): die Standorte kommen immer frisch vom Kunden (nicht aus einem
+// Zwischenspeicher, der zu einem anderen Kunden gehören oder leer sein kann), und eine leere Auswahl
+// wird abgelehnt — Entfernen der Zuordnung nur über den eigenen Eintrag mit Rückfrage.
+async function openBulkLocationDialog(customerId, ids, onDone) {
+  let locations;
+  try {
+    locations = (await api(`/api/customers/${customerId}/locations`)).locations || [];
+  } catch (err) {
+    stackDialog.error(err.message || "Standorte konnten nicht geladen werden.");
+    return;
+  }
   openDialog(`
     <h2>Standort zuweisen</h2>
     <p><strong>${ids.length} ${ids.length === 1 ? "Objekt ist" : "Objekte sind"} betroffen</strong>
@@ -5146,9 +5156,11 @@ function openBulkLocationDialog(customerId, ids, onDone) {
     <form id="bulk-loc-form">
       <label for="bulk-loc-select">Standort</label>
       <select id="bulk-loc-select" name="location_id">
-        <option value="">— kein Standort —</option>
-        ${locationsCache.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
+        <option value="">— bitte wählen —</option>
+        ${locations.map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`).join("")}
+        <option value="__none">Standortzuordnung entfernen</option>
       </select>
+      ${locations.length ? "" : `<p class="muted">Für diesen Kunden ist noch kein Standort angelegt (IT-Doku › Standorte &amp; Schränke).</p>`}
       <div class="field-error" id="bulk-loc-error"></div>
       <div class="actions">
         <button type="button" class="btn btn-ghost" id="bulk-loc-cancel">Abbrechen</button>
@@ -5159,10 +5171,14 @@ function openBulkLocationDialog(customerId, ids, onDone) {
   document.getElementById("bulk-loc-cancel").addEventListener("click", closeDialog);
   document.getElementById("bulk-loc-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    const value = document.getElementById("bulk-loc-select").value;
+    if (!value) { document.getElementById("bulk-loc-error").textContent = "Bitte einen Standort wählen."; return; }
+    const clear = value === "__none";
+    if (clear && !(await stackDialog.confirm(`Bei ${ids.length} ${ids.length === 1 ? "Gerät" : "Geräten"} die Standortzuordnung entfernen?`, { title: "Standort zuweisen", confirmLabel: "Entfernen" }))) return;
     try {
       await api(`/api/customers/${customerId}/general-devices/bulk-location`, {
         method: "POST",
-        body: JSON.stringify({ ids, location_id: document.getElementById("bulk-loc-select").value }),
+        body: JSON.stringify(clear ? { ids, clear: true } : { ids, location_id: value }),
       });
       closeDialog();
       onDone();
@@ -7714,10 +7730,12 @@ async function renderDevicesView(customerId, deviceId, query) {
     api(`/api/customers/${customerId}/device-file-list`).catch(() => null),
     agentsWanted ? api(`/api/customers/${customerId}/agent-reenrollments`).catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
     agentsWanted ? api(`/api/customers/${customerId}/inventory-uploads`).catch(() => null) : Promise.resolve(null),
-    // Tags je Gerät für den Tag-Filter (wie die Chips der früheren Geräte-Tabelle).
-    api(`/api/customers/${customerId}/general-devices`).catch(() => null),
+    // Tag-Vokabular des Kunden: Tag-Filter und Vorschläge im Sammel-Tag-Dialog (Fixrunde 3, I1).
+    api(`/api/customers/${customerId}/tags`).catch(() => null),
   ]);
-  const tagsById = new Map(((tagRes && tagRes.items) || []).map((d) => [d.id, (d.tags || []).map((t) => (typeof t === "string" ? t : t.name))]));
+  if (tagRes && tagRes.tags) customerTagsCache = tagRes.tags;
+  // Tags je Gerät kommen mit devices-overview (Review M6), nicht aus einer zweiten Vollliste.
+  const tagsById = new Map(items.map((d) => [d.id, d.tags || []]));
   const sameCustomer = deviceViewState.customerId === customerId;
   const fileItems = fileList ? fileList.items || [] : [];
   deviceViewState = {
@@ -7728,7 +7746,7 @@ async function renderDevicesView(customerId, deviceId, query) {
     tagsById,
     selected: new Set(),
     agents: agentsRes ? agentsRes.items : [], agentsAvailable: !!agentsRes, segment: agentsRes ? segment : "", customer,
-    racks: fileItems.filter((i) => i.source === "rack").map((i) => ({ id: Number(String(i.key).slice(1)), name: i.name, kind: i.kind, location: i.location })),
+    racks: fileItems.filter((i) => i.source === "rack").map((i) => ({ id: Number(String(i.key).slice(1)), name: i.name, kind: i.kind, location: i.location, rackName: i.rackName || "" })),
     fileItems,
     extras: sameCustomer && deviceViewState.extras ? deviceViewState.extras : null,
   };
@@ -7738,7 +7756,7 @@ async function renderDevicesView(customerId, deviceId, query) {
   const M = window.dokuDeviceListMerge;
   const mergedAll = M.mergeDeviceRows(items.map(toMergeDevice), deviceViewState.agents.map(toMergeAgent), deviceViewState.racks);
   const types = M.typesOf(mergedAll);
-  const allTags = [...new Set([...tagsById.values()].flat())].sort((a, b) => a.localeCompare(b, "de"));
+  const allTags = [...new Set([...((tagRes && tagRes.tags) || []).map((t) => t.name), ...[...tagsById.values()].flat()])].filter(Boolean).sort((a, b) => a.localeCompare(b, "de"));
   const mayWrite = meState.canWrite;
 
   view.innerHTML = `
@@ -7775,7 +7793,7 @@ async function renderDevicesView(customerId, deviceId, query) {
     <div class="dev-split ${deviceId ? "has-selection" : ""}" id="dev-split">
       <aside class="dev-rail">
         <div class="dev-rail-head">
-          ${mayWrite ? `<label class="check"><input type="checkbox" id="dev-select-all"> <span class="sr-only">Alle sichtbaren Geräte auswählen</span></label>` : ""}
+          <label class="check"><input type="checkbox" id="dev-select-all"> <span class="sr-only">Alle sichtbaren Geräte auswählen</span></label>
           <input type="search" id="dev-search" class="dev-search" placeholder="Gerät suchen" aria-label="Gerät suchen"
                  value="${escapeHtml(deviceViewState.filter)}">
           <span class="dev-rail-count" id="dev-count"></span>
@@ -7913,6 +7931,13 @@ function updateDeviceBulkBar() {
   const bar = document.getElementById("dev-bulk");
   if (!bar) return;
   const n = deviceViewState.selected ? deviceViewState.selected.size : 0;
+  // „Alle" spiegelt die sichtbaren Ankreuzfelder (auch teilweise).
+  const all = document.getElementById("dev-select-all");
+  const boxes = [...document.querySelectorAll("#dev-list .dev-select")];
+  if (all) {
+    all.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+    all.indeterminate = !all.checked && boxes.some((b) => b.checked);
+  }
   bar.hidden = n === 0;
   const c = document.getElementById("dev-bulk-count");
   if (c) c.textContent = `${n} ${n === 1 ? "Gerät" : "Geräte"} ausgewählt`;
@@ -8046,16 +8071,23 @@ function renderDeviceRail(selectedId) {
   // Agenten ohne Gerät bleiben eigene Zeilen (Review Focus 3) — auch bei aktiver Suche, solange
   // ihr Rechnername passt. Ein Agent AN einem Gerät folgt der Gerätesuche (verschwindet mit ihm).
   const deviceIds = new Set(devices.map((d) => d.id));
-  const agents = (deviceViewState.agents || []).filter((a) =>
-    a.general_device_id ? deviceIds.has(a.general_device_id) : !q || (a.hostname || "").toLowerCase().includes(q)
-  );
-  const racks = (deviceViewState.racks || []).filter((r) => !q || String(r.name || "").toLowerCase().includes(q) || String(r.kind || "").toLowerCase().includes(q));
+  // Review Abschluss-Fixrunde 3 (I2): „nur Agent" und „nur Schrank" filtert IMMER der Browser mit
+  // dem Suchbegriff — auch wenn die Doku-Geräte schon serverseitig gefiltert sind (?q=, >100 Geräte).
+  const term = deviceViewState.filter.trim().toLowerCase();
+  const found = M.searchUnlinked(deviceViewState.agents, deviceViewState.racks, term);
+  const agents = found.agents.filter((a) => a.general_device_id == null || deviceIds.has(a.general_device_id));
+  const racks = found.racks;
   const allRows = M.filterByTag(M.filterByType(M.mergeDeviceRows(devices.map(toMergeDevice), agents.map(toMergeAgent), racks), deviceViewState.type), deviceViewState.tag);
   // I5: aus denselben (such-gefilterten) Zeilen wie die Liste selbst, bei jedem Neuzeichnen.
   updateDeviceSegmentedCounts(allRows);
   const rows = M.filterRows(allRows, deviceViewState.segment);
 
   document.getElementById("dev-count").textContent = `${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"}`;
+  // Review M7: gewählt bleibt nur, was sichtbar ist — Sammelaktionen treffen nie verborgene Geräte.
+  if (deviceViewState.selected) {
+    const visible = new Set(rows.filter((r) => r.deviceId != null).map((r) => r.deviceId));
+    for (const id of [...deviceViewState.selected]) if (!visible.has(id)) deviceViewState.selected.delete(id);
+  }
 
   if (rows.length === 0) {
     // Review Focus 2: Leerzustand statt einer nackten Zeile.
@@ -8085,9 +8117,12 @@ function renderDeviceRail(selectedId) {
             : r.rackDeviceId != null ? { dot: "is-never", label: "Schrankgerät ohne Doku-Datensatz" }
             : { dot: "is-never", label: "kein Doku-Gerät" };
           const ag = DEVICE_ROW_AGENT_STATE[r.agentState];
-          const suffix = r.deviceId != null ? "" : r.rackDeviceId != null ? " — nur Schrank" : " — nur Agent";
-          // Ankreuzfeld nur für Doku-Geräte (Sammelaktionen wirken auf general_devices), nur mit Schreibrecht.
-          const pick = meState.canWrite && r.deviceId != null
+          const rackName = r.rackDeviceId != null ? ((deviceViewState.racks || []).find((x) => x.id === r.rackDeviceId) || {}).rackName : "";
+          const suffix = r.deviceId != null ? "" : r.rackDeviceId != null ? ` — nur Schrank${rackName ? ` (${escapeHtml(rackName)})` : ""}` : " — nur Agent";
+          // Ankreuzfeld für Doku-Geräte (Sammelaktionen wirken auf general_devices) — für alle, denn
+          // „Etiketten drucken" braucht kein Schreibrecht (Review M3); schreibende Aktionen der Leiste
+          // stehen weiter hinter meState.canWrite.
+          const pick = r.deviceId != null
             ? `<label class="check"><input type="checkbox" class="dev-select" data-id="${r.deviceId}"${deviceViewState.selected && deviceViewState.selected.has(r.deviceId) ? " checked" : ""}> <span class="sr-only">${escapeHtml(r.name)} auswählen</span></label>`
             : "";
           return `<li class="dev-row">${pick}<a class="dev-item" data-device-id="${r.deviceId != null ? r.deviceId : ""}" ${r.deviceId != null ? 'data-row-menu="doku-rmm-device"' : ""}
@@ -8106,6 +8141,7 @@ function renderDeviceRail(selectedId) {
 
   // Ein Direktlink auf ein Gerät soll die Liste dorthin mitnehmen — nur den Scrollbereich der
   // Liste setzen (scrollIntoView verschöbe auch die Seite und damit die Überschrift).
+  if (typeof updateDeviceBulkBar === "function") updateDeviceBulkBar();
   const current = list.querySelector('.dev-item[aria-current="true"]');
   if (current) {
     const top = current.offsetTop - list.clientHeight / 2 + current.offsetHeight / 2;
@@ -8197,6 +8233,11 @@ async function renderRackDeviceDetail(customerId, rackDeviceId) {
   }
   if (detail.linkedGeneralDevice && detail.linkedGeneralDevice.id) {
     window.location.replace(`#/kunden/${customerId}/geraete/${detail.linkedGeneralDevice.id}`);
+    return;
+  }
+  // Review N2: ein Schrankgerät eines anderen Kunden gehört in dessen Rahmen.
+  if (detail.device && detail.device.customer_id && String(detail.device.customer_id) !== String(customerId)) {
+    window.location.replace(`#/kunden/${detail.device.customer_id}/geraete/r${rackDeviceId}`);
     return;
   }
   await renderRackDeviceFile(customerId, deviceViewState.customer, `r${rackDeviceId}`, detail, { container: target });
