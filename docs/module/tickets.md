@@ -18,10 +18,12 @@ Wartungspläne, eine Stoppuhr, Berichte und ein Statuslink für den Melder.
 
 Alle angemeldeten Nutzer der Gruppe `tool-tickets` (und Superuser) dürfen Tickets, Kunden und
 Verträge anlegen und bearbeiten, Tags vergeben, Checklisten führen und Dateien anhängen. Nur
-Mitglieder der Gruppe `admins` dürfen Kunden und Verträge löschen und den Reiter „Verwaltung“
-öffnen (Kategorien, Tags, Vorlagen, Wartungspläne, Automatisierungsregeln, SLA-Standard,
-E-Mail-Konto, Signatur); Zeiteinträge und Anhänge löscht oder ändert nur der Ersteller oder ein
-Admin.
+Mitglieder der Gruppe `admins` dürfen Kunden und Verträge löschen und die Verwaltungsseiten im
+Mehr-Menü öffnen (Kategorien/Gruppen/Tags/Vorlagen, Wartungspläne, Automatisierungsregeln,
+Einstellungen mit SLA-Standard/E-Mail-Konto/Signatur); Zeiteinträge und Anhänge löscht oder ändert
+nur der Ersteller oder ein Admin. Fein einstellbar über Rollen (`stammdaten.verwalten`,
+`wartungsplaene.verwalten`, `automatisierungen.verwalten`, `einstellungen.verwalten` …) statt nur
+über die Gruppe `admins` (`lib/permissions.js`, Katalog in `lib/stack-perms.js`).
 
 Kunden kommen aus dem zentralen Kundenstamm (App `customers`) — tickets hält davon einen lokalen
 Zwischenspeicher (Cache), damit Tickets, Verträge und Zeiteinträge auch dann funktionieren, wenn
@@ -31,7 +33,7 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
 
 1. **Kunden** → „Kunde anlegen“ (nur der Name geht an den Kundenstamm; Ansprechpartner-E-Mail und
    Notizen bleiben App-eigene, lokale Felder).
-2. **Verträge** → „Vertrag anlegen“: Art (Stundenpaket, Flatrate, Einzelabrechnung), Periode
+2. **Serviceverträge** → „Vertrag anlegen“: Art (Stundenpaket, Flatrate, Einzelabrechnung), Periode
    (Monat, Quartal, Jahr, einmalig), Periodenbeginn, optional Ablaufdatum, Stundensatz und
    eigene SLA-Stunden je Priorität. Leere SLA-Felder übernehmen den Standard.
 3. **Tickets** → „Ticket anlegen“. Der erste aktive Vertrag des Kunden wird automatisch zugeordnet
@@ -47,38 +49,49 @@ der Kundenstamm gerade nicht erreichbar ist. Näheres im Abschnitt „Kundenstam
    Drucken.
 8. **Berichte** → Zeitraum wählen → Tickets je Kunde und Monat, Durchlaufzeit, SLA-Quote,
    Auslastung, Top-Kategorien, jede Tabelle einzeln als CSV.
-9. **Verwaltung** → Sammelreiter mit vier Unterpunkten (Pillen): Kunden, Leistungsnachweis,
-   Berichte und — nur für Administratoren — Einstellungen (Kategorien, Tags, Vorlagen,
-   Wartungspläne, Automatisierungsregeln, SLA-Standardwerte, Signatur, E-Mail-Konto).
+9. **Mehr-Menü** (Navigation Welle 3, 2026-09-28) → vier Gruppen: **Arbeit** (Wartungspläne,
+   Automationen, E-Mail-Eingang), **Stammdaten** (Kategorien/Gruppen/Tags/Vorlagen,
+   Zeitarten, Textvorlagen, Serviceverträge, Kunden-Meldeformulare), **Auswertung** (Abrechnung,
+   Leistungsnachweis, Rechnungs-Export, Berichte, Monatsberichte) und **Einstellungen**
+   (Einstellungen selbst — SLA-Standardwerte, E-Mail-Konto, Signatur — sowie „Papierkorb“ im
+   Kundenstamm). Jede Seite steht direkt im Menü, kein Sammelreiter mehr davor.
 
-Die Übersicht zeigt Kennzahlen (offen je Status, SLA verletzt, bald fällig, nicht zugewiesen,
-gelöst in 7 Tagen) sowie die Listen „SLA verletzt“ und „Mir zugewiesen“ (Listen auf 50 Zeilen
-gekappt, die Zähler nicht). Jede Kachel ist ein Filter: der Klick öffnet die Ticketliste mit
-genau dem Filter, den die Kachel zählt.
+Start ist die Ticketliste, mit einer Kennzahlen-Leiste darüber: **Mir zugewiesen, Meine Gruppen,
+Nicht zugewiesen, SLA gerissen, Heute geplant** (Listen auf 50 Zeilen gekappt, die Zähler nicht).
+Jede Kachel ist ein Filter: der Klick setzt genau den Umfang/Filter, den die Kachel zählt, in der
+Adresse (kein In-Memory-Filter). Darunter der Umschalter **Mir zugewiesen · Meine Gruppen · Alle**
+(`?umfang=mir|gruppen|alle`, Vorgabe „mir“) — „Meine Gruppen“ sind die Gruppen, in denen der
+Angemeldete Mitglied ist (siehe „Gruppenmitglieder“ unten); ohne Mitgliedschaft zeigt der
+Umschalter einen Hinweis mit Link zur Gruppenpflege statt einer leeren Liste.
 
 ### Ansichten und Adressen
 
-Sichtbar sind fünf Reiter: **Übersicht, Tickets, Board, Verträge** und der Sammelreiter
-**Verwaltung**. Unter 640 px wird die Reiterleiste zu einem waagerechten Scroller mit sichtbarem
-Rand; die Tabelle wird zur Kartenliste (Nr., Titel, Kunde, Status, Priorität, SLA-Rest — die
-übrigen Spalten sind dort ausgeblendet).
+Liste, Board und Planung sind **Ansichten derselben Auswahl**: ein Segment „Liste · Board ·
+Planung“ in der Werkzeugleiste wechselt zwischen ihnen und nimmt Umfang/Filter dabei mit. Kein
+eigener Kopf-Reiter mehr dafür. Unter 640 px wird die Ticketliste zur Kartenliste (Nr., Titel,
+Kunde, Status, Priorität, SLA-Rest — die übrigen Spalten sind dort ausgeblendet).
 
 | Adresse | Ansicht |
 |---|---|
-| `#/overview` | Übersicht (Kennzahlen, SLA verletzt, mir zugewiesen) |
-| `#/tickets` | Ticketliste |
+| `#/tickets` (leer) | Liste, Umfang „mir“ (Startumleitung) |
+| `#/tickets?umfang=mir\|gruppen\|alle` | Liste mit dem gewählten Umfang |
 | `#/tickets/12` | Ticketakte |
 | `#/new?customer=&title=&source=` | Anlegen-Formular mit vorbelegten Feldern (s. u.) |
-| `#/board` | Board (Kanban) |
-| `#/contracts` | Verträge |
-| `#/verwaltung` | Sammelreiter, zuletzt benutzter Unterpunkt |
-| `#/customers` | Verwaltung → Kunden (Pflegeliste) |
-| `#/report` | Verwaltung → Leistungsnachweis |
-| `#/stats` | Verwaltung → Berichte |
-| `#/admin` | Verwaltung → Einstellungen (nur Administratoren) |
+| `#/board` | Board (Kanban), derselbe Umfang |
+| `#/planung` | Planung (Wochenansicht je Techniker/Gruppe), derselbe Umfang |
+| `#/planung?wartungen=1` | Planung mit eingeblendeten Wartungen (Ebene, ersetzt die frühere Kalenderseite) |
+| `#/contracts` | Serviceverträge |
+| `#/customers` | Kunden-Meldeformulare |
+| `#/report` | Leistungsnachweis |
+| `#/stats` | Berichte |
+| `#/admin` | Einstellungen (nur Administratoren) |
 
-Die vier alten Adressen `#/customers`, `#/report`, `#/stats` und `#/admin` bleiben gültig — sie
-öffnen den Sammelreiter mit der passenden Pille. Lesezeichen und alte Links funktionieren weiter.
+Alte Adressen leiten billig um statt auf eine Fehlerseite zu laufen: `#/overview` und ein leerer
+Aufruf → `#/tickets?umfang=mir`; `#/tickets?view=mine` → `?umfang=mir`;
+`#/tickets?view=unassigned` → `?umfang=alle&unassigned=1`; `#/kalender` (auch mit `?customer=…`)
+→ `#/planung?wartungen=1`, Query bleibt erhalten; `#/verwaltung` → `#/report` (`PAGE_ALIASES`,
+unverändert). `#/customers`, `#/report`, `#/stats` und `#/admin` bleiben ohnehin gültig — sie sind
+jetzt reguläre, direkte Mehr-Menü-Adressen, kein Sammelreiter mit Pillen mehr dahinter.
 
 **Kundenparameter**: jede Ansicht mit Kundenbezug akzeptiert `?customer=` — sowohl im Hash
 (`#/tickets?customer=…`) als auch vor dem Rautezeichen (`/?customer=…`, so hängt die App-Shell ihn
@@ -107,16 +120,16 @@ Panel mit **Priorität, Tag, Kategorie, Vertrag, Quelle, Zeitraum (angelegt ab/b
 Richtung** auf; jeder gesetzte weitere Filter erscheint darunter als entfernbarer Chip.
 „Zurücksetzen“ räumt alles ab.
 
-Über der Leiste liegen **gespeicherte Ansichten** als Chip-Reihe:
+Im Auswahlfeld „Ansicht“ stehen die **eingebauten Ansichten** (`mine`/`unassigned` gehen seit
+Navigation Welle 3 im Umfang-Umschalter und der Kennzahlen-Leiste auf, siehe oben):
 
 | Ansicht | Filter |
 |---|---|
-| Meine offenen | alle offenen, Zuständig = ich |
-| Nicht zugewiesen | alle offenen ohne Zuständigen |
-| SLA kritisch | offen und mindestens eine Frist überschritten |
-| Wartet auf Kunde | Status „Wartet auf Kunde“ |
+| SLA in Gefahr | mindestens eine Frist bald fällig oder verletzt |
+| Wartet auf Kunde > 3 Tage | Status „Wartet auf Kunde“, seither mindestens 3 Tage |
 | Heute fällig | offen, Fälligkeitsdatum heute |
 | Gelöst, nicht abgerechnet | gelöst und mit abrechenbarer Zeit daran |
+| Werkstatt | offen, Gruppe „Werkstatt“ (nur, wenn diese Gruppe gepflegt ist) |
 
 „Ansicht speichern“ legt eine eigene Ansicht (Name + aktueller Filter) an. Gespeichert wird in den
 Console-Prefs (`PUT /api/console/prefs`, Feld `savedFilters.tickets`); gibt es die Console-API auf
@@ -227,7 +240,7 @@ Was im Kundenstamm gelöscht wird, ist hier sofort weg — auch während der 30 
 Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 
 - **Ausgeblendet** sind alle Datensätze eines Kunden mit `active = 0`: Tickets (Liste, Board,
-  Übersicht, Kennzahlen), Verträge, Zeiteinträge, Wartungspläne, Berichte, die Glocke und die
+  Planung, Kennzahlen-Leiste), Verträge, Zeiteinträge, Wartungspläne, Berichte, die Glocke und die
   Auswahlfelder. Der Kunde selbst zählt in jeder Kachel als 0.
 - **Ein zentraler Helfer** statt verstreuter Bedingungen: `lib/visibility.js` liefert das
   SQL-Fragment `activeCustomerSql(<Spalte>)` und die Prüffunktion `guardCustomer()`. Jede
@@ -266,7 +279,7 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 - **Kundenantwort** (Mail-Eingang, Statuslink, Kundenportal) läuft an EINER Stelle,
   `onCustomerReply()` in `server.js`, über `setStatus()` (Tiefe-Audit A3 Paket 4):
   `wartet_kunde` → `offen`, `geloest` → `offen`; `geschlossen` → wieder `offen`, solange das
-  Schließen höchstens N Tage zurückliegt (Verwaltung → SLA, „Kundenantwort auf erledigte Tickets",
+  Schließen höchstens N Tage zurückliegt (Mehr-Menü → Einstellungen, „Kundenantwort auf erledigte Tickets",
   Schlüssel `reopen_window_days`, Vorgabe 14, 0 = immer), sonst ein **Folgevorgang**
   („Folgevorgang zu T-…", Verknüpfung `bezug`, Quelle nach Kanal, gleicher Kunde/Vertrag/Zuständiger,
   Ereignis `folgevorgang` an beiden Tickets); die Antwort und ihre Anhänge hängen dann am
@@ -328,7 +341,7 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   derselben Quelle ist 409.
 
 ### Wartungspläne (wiederkehrende Tickets)
-- In der Verwaltung: Titel, Beschreibung, Kunde, Vertrag, Priorität, Kategorie, Zuständiger, Tags
+- Auf der Seite „Wartungspläne“ (Mehr-Menü → Arbeit): Titel, Beschreibung, Kunde, Vertrag, Priorität, Kategorie, Zuständiger, Tags
   und Checkliste, dazu ein Takt — **wöchentlich** (Wochentag) oder **monatlich / alle drei Monate
   / jährlich** (Tag im Monat).
 - Fälligkeit liegt immer auf **07:00 UTC**; ein Tag über der Monatslänge rutscht auf den letzten
@@ -340,29 +353,28 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   (`aktiv` aus) laufen nicht mit, lassen sich aber weiterhin von Hand ausführen.
 - Eine Änderung am Takt setzt den nächsten Termin neu; eine Änderung nur am Titel lässt ihn stehen.
 
-### Wartungskalender (Paket Q, Ausbau-Runde 2026-09-24; Wochenansicht Nachrunde 2026-09-24)
-- `#/kalender`: Umschalter Monat/Woche (`.tabs.is-pills`) — Monatsraster ODER Wochenraster
-  (Tagesspalten Mo–So), ab 640 px als Raster, darunter (schmale Schirme, dieselben Daten) eine
-  chronologische Liste — mit den vorberechneten Terminen **aller** Wartungspläne im gewählten
-  Zeitraum, nicht nur der je Plan nächste Termin. Die Rechnung liegt als reine Funktion
+### Wartungen in der Planung (Navigation Welle 3, 2026-09-28; ersetzt die frühere eigene Kalenderseite)
+- Keine eigene Seite mehr: die Wochenansicht **Planung** (`#/planung`) bekommt den Schalter
+  „Wartungen einblenden“ (`<label class="switch-line">`, Zustand `?wartungen=1`), der dieselbe
+  Quelle wie früher `#/kalender` lädt (`GET /api/recurring/calendar?from=&to=&customer=`, ISO-Tage
+  der angezeigten Woche; Planung schickt kein `assignee=` — die Route unterstützt es weiterhin für
+  andere Aufrufer). Die Rechnung bleibt die reine Funktion
   `lib/recurring.js#occurrencesInRange` (wiederverwendet `firstRunAt()`/`advance()`, unabhängig
-  vom in der Datenbank gespeicherten `next_run_at`) hinter `GET /api/recurring/calendar?from=&to=
-  &customer=&assignee=` (ISO-Tage, Fenster wie bei den Berichten) — dieselbe Route für beide
-  Ansichten, nur mit einem anderen Zeitfenster (Monatsgrenzen bzw. Montag–Sonntag der gewählten
-  Woche). „Vormonat/Folgemonat“ blättert im Monat, „Vorwoche/Folgewoche“ in der Woche; „Heute“
-  springt in beiden Ansichten auf den heutigen Tag zurück. „Heute“ ist zusätzlich zur Hervorhebung
-  mit dem Wort „heute“ markiert.
-- Filter Kunde und Zuständiger gelten für beide Ansichten. Klick auf einen Termin öffnet den
-  Wartungsplan (Administratoren direkt im Bearbeiten-Dialog, alle anderen auf der
-  Verwaltungsseite, die ihnen sagt, warum sie ihn nicht ändern dürfen — Pläne anlegen/ändern
-  bleibt admin-only, das Ansehen im Kalender nicht).
-- Pausierte Pläne und Pläne von Kunden im Papierkorb bleiben aus, wie überall sonst
+  vom in der Datenbank gespeicherten `next_run_at`) mit **allen** Terminen der Wartungspläne im
+  Zeitraum, nicht nur dem je Plan nächsten.
+- Die Termine erscheinen als eigene, nicht ziehbare Zeile „Wartungen“ in der Wochentabelle (neben
+  den Zeilen je Techniker/Gruppe) und in der Tagesliste auf schmalen Schirmen; Karten mit
+  gestricheltem statt farbigem Rand (`.plan-card.is-wartung`) — eine eigene Terminart, kein
+  Techniker-Termin. Ein Klick führt auf die Seite **Wartungspläne** (Mehr-Menü → Arbeit); anders
+  als früher öffnet er nicht direkt den Bearbeiten-Dialog des einzelnen Plans.
+- Kunde oben in der Shell filtert die Ebene mit (`?customer=` reicht in `customer=` an die Route
+  durch); pausierte Pläne und Pläne von Kunden im Papierkorb bleiben aus, wie überall sonst
   (`lib/visibility.js`).
-- **Nicht enthalten**: runbooks' automatisch gestartete Zeitpläne desselben Kunden. runbooks hat
-  (Stand 2026-09-24) keinen internen Endpunkt, der bevorstehende Zeitplan-Termine auflistet (nur
-  `GET /api/internal/rules?category=` und `.../tickets/:id/runs` für bereits gestartete
-  Durchläufe) — das anzulegen wäre eine Änderung an runbooks selbst und keine billige Ergänzung
-  hier, siehe Auftrag „sonst weglassen und im Bericht nennen“.
+- Alte Adresse `#/kalender` (auch mit `?customer=…`) leitet auf `#/planung?wartungen=1` um, Query
+  bleibt erhalten (`render()` prüft das vor `parseHash()`, da „kalender“ nicht mehr zu den
+  bekannten Adressen zählt).
+- **Nicht enthalten**: runbooks' automatisch gestartete Zeitpläne desselben Kunden — unverändert
+  gegenüber der früheren Kalenderseite (siehe Auftrag „sonst weglassen und im Bericht nennen“).
 
 ### Timer (Stoppuhr)
 - Im Ticketkopf „Zeit messen“. Je Nutzer läuft höchstens **eine** Uhr; ein Start auf einem anderen
@@ -393,7 +405,7 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 
 ### SLA
 - Fristen aus dem Vertrag (Stunden je Priorität, Reaktion und Lösung) oder aus dem Standard, der
-  im Reiter „Verwaltung“ gepflegt wird; ab Werk kritisch 1 h / 8 h, hoch 4 h / 24 h,
+  auf der Seite „Einstellungen“ (Mehr-Menü) gepflegt wird; ab Werk kritisch 1 h / 8 h, hoch 4 h / 24 h,
   normal 8 h / 72 h, niedrig 24 h / 168 h.
 - Berechnung ab Anlagezeit; Prioritätswechsel berechnet die Fristen neu.
 - **Basiszeit** (Re-Audit R2, R-T1, Migration 25): öffnet der Kunde ein erledigtes Ticket wieder,
@@ -418,7 +430,7 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
   Vertrags- oder Kundenwechsel beendet eine laufende Pause sauber. Offen: Obergrenze
   `sla_pause_max_days`, Spalte „davon pausiert“ im Monatsbericht.
 
-### Verträge und Kontingent
+### Serviceverträge und Kontingent
 - Periodenfenster aus Periode + Periodenbeginn (Monatstag bleibt, Ende exklusiv; `einmalig`
   läuft offen).
 - Verbrauch = Summe der Minuten mit Zeitart „zählt aufs Kontingent“ im Fenster. Nicht
@@ -467,7 +479,7 @@ Papierkorb liegt (`active = 0`), und erst recht danach (endgültiges Löschen).
 - Druckansicht über den Knopf „Drucken“ (`@media print` blendet Kopfzeile, Reiter und Formular aus).
 
 ### Abrechnungslauf (Tiefe-Audit A3, Pakete 1 und 2)
-Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechnung.laeufe` und
+Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Auswertung → Abrechnung; Rechte `abrechnung.laeufe` und
 `preise.sehen`, Storno zusätzlich `abrechnung.storno`, beide ab Werk aus).
 - Tabellen (Migration 22): `billing_runs` (Laufnummer, `customer_ref` **ohne** Fremdschlüssel und
   bewusst nicht in `CUSTOMER_REFS`, Kunde zusätzlich als `customer_json`, Zeitraum, Status
@@ -558,7 +570,7 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
   `lib/monthly-report-pdf.js`. Das ZIP baut `lib/simple-zip.js` (Methode „store“, keine
   Kompression) — bewusst ohne die npm-Abhängigkeit `archiver`, die anderen PDF-Berichte im Stack
   kommen ebenfalls ohne zusätzliche Pakete aus.
-- **Optionaler monatlicher Versand**: Verwaltung → Schalter „Monatsbericht automatisch versenden“
+- **Optionaler monatlicher Versand**: Einstellungen → Schalter „Monatsbericht automatisch versenden“
   (Vorgabe **aus**, `lib/settings.js#reportMonthlyAuto`). Eingeschaltet verschickt der Minutenjob
   am 1. jedes Monats, 06:00–07:59 Uhr Ortszeit, an `tool-tickets` je Kunde mit Aktivität im
   Vormonat ein Ereignis `tickets.report_monthly` mit dem PDF als Anhang (settings-notify kann seit
@@ -591,7 +603,7 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
 
 ### Tags, Kategorien, Vorlagen und Checklisten
 - **Tags** sind frei vergebbare Etiketten (Name + Farbe aus einer festen Palette: grau, blau,
-  grün, gelb, rot). Angelegt werden sie in der Verwaltung, vergeben im Ticket (Auswahlliste +
+  grün, gelb, rot). Angelegt werden sie auf der Seite „Kategorien, Gruppen, Tags & Vorlagen“ (Mehr-Menü → Stammdaten), vergeben im Ticket (Auswahlliste +
   „Hinzufügen“, Entfernen über das ✕ am Etikett, beides mit der Tastatur bedienbar). Die
   Ticketliste filtert nach Tag; in jeder Zeile stehen die Tags unter dem Titel. Die Farbe ist
   immer nur Verstärkung — der Name steht überall dabei. Höchstens 20 Tags je Ticket.
@@ -633,7 +645,7 @@ Seite **Abrechnung** (`#/abrechnung`, Mehr-Menü → Abrechnung; Rechte `abrechn
   E-Mail, Lösungsmeldung bei Status `geloest`, und **Antworten aus dem Ticket heraus**.
 - Antworten: öffentlicher Kommentar mit dem Schalter „An Melder senden“. Betreff
   `[T-1234] <Titel>` (die Nummer in Klammern ist der Anker, an dem eine Antwort des Kunden wieder
-  dem Ticket zugeordnet wird), Signatur aus der Verwaltung, Anhänge des Kommentars bis zu einer
+  dem Ticket zugeordnet wird), Signatur aus den Einstellungen, Anhänge des Kommentars bis zu einer
   Summe von 10 MB; `In-Reply-To`/`References` aus der letzten Mail des Ticketstrangs, damit die
   Antwort im Postfach des Kunden im selben Strang landet.
 - Eine interne Notiz lässt sich nicht an den Melder senden — der Versuch wird mit einer Meldung
@@ -815,7 +827,7 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
   sich Nummer und Link und zeigen sie am Alarm/Monitor/Eintrag (Rückverweis).
 - **Ticketakte:** Kasten „Aus Alarm entstanden“ (bzw. „Gesammelte Alarme“) mit Zustand (Zeichen +
   Wort), Quelle, Schwere, Zähler, Zeit und „Zum Alarm“.
-- **Einstellungen:** Verwaltung → Einstellungen → „Alarme als Tickets“ (`GET /api/settings` →
+- **Einstellungen:** Mehr-Menü → Einstellungen → „Alarme als Tickets“ (`GET /api/settings` →
   `alerts`, `PUT /api/settings/alerts`, Recht `einstellungen.verwalten`); zeigt auch, ob der
   Eingang bereit ist.
 - **Daten:** Tabelle `ticket_alerts` (Migration 23), eine Zeile je Alarm und Ticket; die
@@ -824,7 +836,7 @@ Ein zentraler Weg, auf dem status (Monitore), doku (RMM-Alarme, Tray-Hilfe) und 
 - Tests: `test/alerts.test.js`.
 
 ### Automatisierungsregeln
-- Regel = Name + Auslöser + Bedingungen + Aktionen, gepflegt in der Verwaltung.
+- Regel = Name + Auslöser + Bedingungen + Aktionen, gepflegt auf der Seite „Automationen“ (Mehr-Menü → Arbeit).
 - Auslöser **„Beim Anlegen“** (`anlage`) läuft synchron bei jeder Ticketanlage — intern, über das
   Meldeformular, per E-Mail und aus einem Wartungsplan. Das Ticket trägt seinen Zuständigen also
   schon, wenn es zum ersten Mal geöffnet wird.
@@ -893,19 +905,33 @@ Reaktionswarnung, nach einer Prioritätserhöhung oder Wiedereröffnung nie wied
 Fälligkeit, darf erneut gemeldet werden. Alteinträge ohne `frist` sperren die Frist, die damals
 lief (keine Mailwelle nach dem Update). Der Mail-`dedupeKey` enthält Frist und Fälligkeit.
 
-### Verwaltung (nur Administratoren)
-Eigener Reiter „Verwaltung“, für Mitglieder der Gruppe `admins`:
+### Verwaltungsseiten im Mehr-Menü
+Kein Sammelreiter mehr (Navigation Welle 3) — jede Seite steht direkt im Mehr-Menü, Recht
+`stammdaten.verwalten`/`wartungsplaene.verwalten`/`automatisierungen.verwalten`/
+`einstellungen.verwalten` (Admins immer):
+
+**Kategorien, Gruppen, Tags & Vorlagen** (Stammdaten):
 1. **Kategorien** pflegen (anlegen, umbenennen, Reihenfolge, aktiv/inaktiv, löschen).
-2. **Tags** pflegen (Name, Farbe aus der Palette, löschen).
-3. **Ticket-Vorlagen** pflegen (inkl. Tags und Checkliste, ein Punkt je Zeile).
-4. **Wartungspläne** pflegen (Takt, Inhalt, aktiv/pausiert, „Ausführen“ für den Probelauf).
-5. **Automatisierungsregeln** pflegen (Auslöser, Bedingungen, Aktionen, aktiv/pausiert).
-6. **SLA-Standardwerte** je Priorität für Reaktion und Lösung; gelten sofort für neue Tickets und
-   für Prioritäten, die ein Vertrag nicht regelt.
-7. **E-Mail-Konto**: nur der Zustand „eingerichtet / nicht eingerichtet“ samt Host, Benutzer und
-   Ordner. Zugangsdaten stehen ausschließlich in der Umgebung und werden **nie** angezeigt oder
-   über die Oberfläche geändert.
-8. **Signatur** unter allen E-Mails an den Melder (höchstens 1000 Zeichen).
+2. **Gruppen** pflegen (anlegen, umbenennen, Reihenfolge, aktiv/inaktiv, löschen) und ihre
+   **Mitglieder** (Migration 31, Tabelle `team_members`; `GET /api/teams` liefert je Team
+   `members: string[]`, `PUT /api/teams/:id/members` ersetzt sie — Mehrfachauswahl aus der
+   Nutzerliste, Validierung vorab: höchstens 200 Einträge, je 1–100 Zeichen, getrimmt,
+   dedupliziert). `GET /api/me` liefert `teamIds` (nur aktive Teams) — Grundlage für „Meine
+   Gruppen“ im Umfang-Umschalter und die gleichnamige Kennzahl.
+3. **Tags** pflegen (Name, Farbe aus der Palette, löschen).
+4. **Ticket-Vorlagen** pflegen (inkl. Tags und Checkliste, ein Punkt je Zeile).
+
+**Wartungspläne** (Arbeit): Takt, Inhalt, aktiv/pausiert, „Ausführen“ für den Probelauf.
+
+**Automationen** (Arbeit): Automatisierungsregeln (Auslöser, Bedingungen, Aktionen, aktiv/pausiert).
+
+**Einstellungen** (eigene Gruppe im Mehr-Menü):
+- **SLA-Standardwerte** je Priorität für Reaktion und Lösung; gelten sofort für neue Tickets und
+  für Prioritäten, die ein Vertrag nicht regelt.
+- **E-Mail-Konto**: nur der Zustand „eingerichtet / nicht eingerichtet“ samt Host, Benutzer und
+  Ordner. Zugangsdaten stehen ausschließlich in der Umgebung und werden **nie** angezeigt oder
+  über die Oberfläche geändert.
+- **Signatur** unter allen E-Mails an den Melder (höchstens 1000 Zeichen).
 
 ## Kundenportal: Ticketliste, Bestätigen/Schließen, Zufriedenheit, Monatsberichte (Tiefe-Runde portal-inhalte)
 
@@ -1015,8 +1041,8 @@ Anhang-Grenzen), `POST /tickets` (neues Ticket, `source='portal'`, Kunde/Kontakt
 dem signierten Kontext), `POST /tickets/:ref/replies` (Antwort, multipart mit Anhängen, nie
 `internal`, Status nach der Kundenantwort-Regel, bei einem Folgevorgang `{followUp: true, ref, label}`
 in der Antwort). Kategorie nur aus der vom
-Betreiber freigegebenen Liste (`categories.portal_visible`, Schalter „Im Kundenportal wählbar" in
-der Verwaltung → Kategorien). Ein Kommentar aus dem Portal trägt `ticket_comments.origin='portal'`
+Betreiber freigegebenen Liste (`categories.portal_visible`, Schalter „Im Kundenportal wählbar" auf
+der Seite „Kategorien, Gruppen, Tags & Vorlagen"). Ein Kommentar aus dem Portal trägt `ticket_comments.origin='portal'`
 und als Autor den Kontaktnamen (aus dem signierten Kontext, Feld `name`) — die Herkunftsmarkierung
 verhindert, dass `senderLabel()` ihn mit einer Mitarbeiterantwort verwechselt (die alte Heuristik
 „kein @, nicht 'melder' ⇒ Mitarbeiter" hätte sonst jeden Kontaktnamen als Mitarbeiter eingestuft).
@@ -1088,13 +1114,13 @@ kontaktbezogen). Mengenbremsen und Anhang-Prüfung laufen im Portal selbst (Spec
    `TICKETS_SMTP_USER`/`TICKETS_SMTP_PASS`; für den Eingang `TICKETS_IMAP_HOST`,
    `TICKETS_IMAP_USER`, `TICKETS_IMAP_PASS`, optional `TICKETS_IMAP_PORT`, `TICKETS_IMAP_SECURE`,
    `TICKETS_IMAP_FOLDER`.
-3. Dienst neu starten. Im Reiter „Verwaltung“ muss bei „E-Mail-Konto“ zweimal „✓ eingerichtet“
+3. Dienst neu starten. Auf der Seite „Einstellungen“ muss bei „E-Mail-Konto“ zweimal „✓ eingerichtet“
    stehen.
 4. Probe: von außen eine Mail an das Postfach schicken. Nach spätestens 60 Sekunden gibt es ein
    Ticket, die Mail im Postfach ist gelesen (nicht gelöscht), und der Absender hat eine
    Bestätigung mit Ticketnummer. Auf die Bestätigung antworten (Betreff behalten!) — die Antwort
    muss als Kommentar am selben Ticket landen.
-5. Signatur in der Verwaltung eintragen, sonst gehen die Mails ohne Absenderkennung raus.
+5. Signatur in den Einstellungen eintragen, sonst gehen die Mails ohne Absenderkennung raus.
 
 ## Datenhaltung und Backup
 
