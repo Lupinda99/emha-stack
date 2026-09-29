@@ -322,31 +322,16 @@ async function linkRackDevice(customerId, rackDeviceId, generalDeviceId) {
 
 // --- Fan-out-Karten: Tickets / Überwachung --------------------------------------------------
 
-async function loadTicketsCard(customerId, key) {
-  const el = document.getElementById("device-file-tickets");
+async function loadTicketsCard(customerId, key, targetId = "device-file-tickets") {
+  const el = document.getElementById(targetId);
   if (!el) return;
   let data;
   try {
     data = await api(`/api/customers/${customerId}/device-file/${encodeURIComponent(key)}/tickets`);
   } catch {
-    el.innerHTML = `<p class="muted">Nicht verfügbar.</p>`;
-    return;
+    data = null;
   }
-  if (!data || data.available === false) {
-    el.innerHTML = `<p class="muted">Nicht verfügbar.</p>`;
-    return;
-  }
-  const open = data.open || [];
-  const closed = data.closed || [];
-  if (open.length === 0 && closed.length === 0) {
-    el.innerHTML = `<p class="muted">Keine Tickets zu diesem Gerät.</p>`;
-    return;
-  }
-  const row = (t) => `<li><a href="${t.url}">${escapeHtml(t.label)}</a> ${escapeHtml(t.title)} <span class="muted">— ${escapeHtml(t.statusWord)}</span></li>`;
-  el.innerHTML = `
-    ${open.length ? `<p><strong>Offen</strong></p><ul class="plain-list">${open.map(row).join("")}</ul>` : `<p class="muted">Keine offenen Tickets.</p>`}
-    ${closed.length ? `<p><strong>Zuletzt erledigt</strong></p><ul class="plain-list">${closed.map(row).join("")}</ul>` : ""}
-  `;
+  el.innerHTML = window.deviceTickets.ticketsHtml(data);
 }
 
 // Karte "Runbooks" (Ausbau-Runde 2026-09-24 "Rückverweise", Auftrag Punkt 2): dieselbe Form wie

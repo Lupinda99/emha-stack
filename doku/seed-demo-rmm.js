@@ -184,7 +184,7 @@ const SCENARIOS = {
       { key: "reboot", check: "@global:pending_reboot", device: "PC-VOGEL", title: "Neustart ausstehend", detail: "Seit dem Patchtag wartet ein Neustart", severity: "warning", status: "acknowledged", openedMin: 30 * 60, ackMin: 26 * 60, ackBy: TECH.b, note: "Nutzer hat Neustart für heute Abend zugesagt", failures: 12, value: "true" },
       { key: "cpu", check: "cpu", device: "HV-01", title: "CPU dauerhaft über 90 %", detail: "Wert: 97 %", severity: "warning", status: "resolved", openedMin: 27 * 60, resolvedMin: 25 * 60, resolvedBy: "Check", failures: 0, value: "34" },
       { key: "defender", check: "@global:defender_off", device: "NB-HOFFMANN", title: "Defender ausgeschaltet", detail: "Echtzeitschutz aus (Drittanbieter-Test)", severity: "critical", status: "suppressed", openedMin: 4 * 24 * 60, ackMin: 4 * 24 * 60 - 30, ackBy: TECH.a, suppressDays: 14, note: "ESET-Umstellung läuft, Defender bewusst aus", failures: 3, value: "false" },
-      { key: "help", kind: "help", device: "PC-WEBER", title: "Hilfe angefordert: Anna Weber", detail: "„Der Plotter im Planungsbüro druckt seit heute Morgen nichts mehr.“", severity: "warning", status: "open", openedMin: 50, ticketLabel: "T-2026-0417" },
+      { key: "help", kind: "help", device: "PC-WEBER", title: "Hilfe angefordert: Anna Weber", detail: "„Der Plotter im Planungsbüro druckt seit heute Morgen nichts mehr.“", severity: "warning", status: "open", openedMin: 50 },
     ],
     notificationRules: [
       { name: "Bereitschaft Handy (ntfy)", channel: "ntfy", minSeverity: "error", secret: { url: "https://ntfy.invalid/musterbau-demo" }, quiet: [22, 6], repeat: 60 },
@@ -425,7 +425,7 @@ const SCENARIOS = {
     ],
     overrides: [],
     alerts: [
-      { key: "incident", kind: "incident", device: "PC-BUERO-03", title: "Sicherheitsvorfall: Ransomware-Verdacht", detail: "Viele umbenannte Dateien (*.lockdemo) auf dem Netzlaufwerk K:", severity: "critical", status: "open", openedMin: 200, assignee: TECH.a, ticketLabel: "T-2026-0421" },
+      { key: "incident", kind: "incident", device: "PC-BUERO-03", title: "Sicherheitsvorfall: Ransomware-Verdacht", detail: "Viele umbenannte Dateien (*.lockdemo) auf dem Netzlaufwerk K:", severity: "critical", status: "open", openedMin: 200, assignee: TECH.a },
       { key: "cert", check: "cert", device: "SRV-TS01", title: "Zertifikat Terminalserver", detail: "Läuft in 21 Tagen ab", severity: "warning", status: "acknowledged", openedMin: 2 * 24 * 60, ackMin: 2 * 24 * 60 - 60, ackBy: TECH.b, note: "Verlängerung beim Anbieter beauftragt", failures: 2, value: "21" },
       { key: "backup", check: "backup", device: "SRV-KANZLEI01", title: "Backup-Fehler im Ereignisprotokoll", detail: "Veeam Agent: Sicherung auf NAS-KANZLEI fehlgeschlagen (Ziel voll)", severity: "error", status: "resolved", openedMin: 4 * 24 * 60, resolvedMin: 3 * 24 * 60, resolvedBy: TECH.c, failures: 0, value: "0" },
     ],
@@ -493,7 +493,6 @@ const SCENARIOS = {
           ["command", 2, "Beweis-Snapshot (Skript)", "Prozessliste, Netzwerkverbindungen, geplante Aufgaben gesichert", TECH.a, "snapshot", "success"],
           ["command", 4, "Gerät isolieren", "Isolierung per Windows-Firewall", TECH.a, "isolate", "success"],
           ["isolation", 5, "isoliert", "Nur noch Verbindung zum Verwaltungsserver", "agent"],
-          ["ticket", 6, "Ticket angelegt", "T-2026-0421 (kritisch) mit Notfallhandbuch", TECH.a],
           ["command", 12, "Sicherheitsprotokoll (24 h)", "Anmeldung von Konto k.hartmann um 07:41 von 10.30.0.105", TECH.a, "events-security", "success"],
           ["note", 40, "Kanzlei informiert", "Frau Partner informiert, Netzlaufwerk K: vorsorglich getrennt", TECH.a],
         ],
@@ -1118,7 +1117,7 @@ async function seedRmmForCustomer(db, c, customerId, { now = Date.now(), counts 
       summary: inc.summary, isolation: inc.isolation, isolated_at: new Date(opened.getTime() + 4 * MIN),
       released_at: inc.isolation === "released" ? new Date(opened.getTime() + 240 * MIN) : null,
       automation_paused: inc.status === "open", alert_id: alerts.get(inc.alert) ? alerts.get(inc.alert).id : null,
-      ticket_label: inc.status === "open" ? "T-2026-0421" : "", opened_by: TECH.a, opened_at: opened,
+      ticket_label: "", opened_by: TECH.a, opened_at: opened,
       closed_by: inc.status === "closed" ? TECH.a : "", closed_at: inc.closedMin ? at(inc.closedMin) : null, close_note: inc.closeNote || "",
     });
     // Die Befehle eines Vorfalls sind Bibliotheksskripte mit fester Serveradresse; als Demo reicht
