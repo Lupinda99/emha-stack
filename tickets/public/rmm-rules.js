@@ -105,7 +105,6 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline" } = {}
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Regel anlegen"}</button></div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").classList.add("is-wide");
   const triggerSel = overlay.querySelector("#rr-trigger");
   const sync = () => {
     const t = triggerSel.value;

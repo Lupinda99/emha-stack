@@ -20,8 +20,6 @@
 #create-panel input[type="text"],
 #create-panel input[type="number"],
 #create-panel input[type="search"] { width: 100%; }
-.opt-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
-@media (max-width: 480px) { .opt-row { grid-template-columns: 1fr; } }
 
 .checkbox-row-single {
   display: flex !important;

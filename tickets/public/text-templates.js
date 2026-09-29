@@ -172,7 +172,6 @@ function openTextTemplateDialog(existing, { kind = "reply" } = {}) {
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Speichern</button></div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").classList.add("is-wide");
   wireDialogForm(overlay, "#tt-form", async () => {
     const body = {
       kind: overlay.querySelector("#tt-kind").value,

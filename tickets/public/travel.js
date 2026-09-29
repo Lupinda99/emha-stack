@@ -114,7 +114,6 @@ async function openTravelDialog({ ticketId, ticketLabel: label = "", entry = nul
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">${entry ? "Abbrechen" : "Verwerfen"}</button><button type="submit" class="btn btn-primary">${entry ? "Speichern" : "Erfassen"}</button></div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").classList.add("is-wide");
   wireActivityFields(overlay, "td");
   overlay.querySelectorAll("[data-fill]").forEach((b) => b.addEventListener("click", () => {
     const desc = overlay.querySelector("#td-desc");

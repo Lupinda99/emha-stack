@@ -214,7 +214,7 @@ function openBillingDialog(c) {
         ${field(`<label for="bf-terms">Zahlungsziel (Tage)</label>`, `<input id="bf-terms" type="number" min="0" max="365" step="1" value="${v(b.paymentTermsDays)}">`, '<span class="hint">Leer = Standard der Exportvorlage.</span>')}
         ${field(`<label for="bf-email">Rechnungs-E-Mail</label>`, `<input id="bf-email" type="email" maxlength="254" value="${v(b.billingEmail)}">`)}
       </div>
-      <fieldset class="field">
+      <fieldset class="field is-full">
         <legend class="field-label">Abweichende Rechnungsanschrift</legend>
         ${field(`<label for="bf-name">Rechnungsempfänger</label>`, `<input id="bf-name" maxlength="160" value="${v(b.billingName)}">`)}
         ${field(`<label for="bf-street">Straße</label>`, `<input id="bf-street" maxlength="120" value="${v(b.billingStreet)}">`)}
@@ -225,7 +225,7 @@ function openBillingDialog(c) {
         </div>
         <span class="hint">Leer lassen, wenn die Rechnung an die Firmenanschrift geht.</span>
       </fieldset>
-      <fieldset class="field">
+      <fieldset class="field is-full">
         <legend class="field-label">Kontakt im Buchhaltungssystem</legend>
         <div class="field-row">
           ${field(`<label for="bf-lex">lexoffice-Kontakt-Id</label>`, `<input id="bf-lex" maxlength="80" value="${v(b.lexofficeId)}" autocomplete="off">`)}
@@ -381,7 +381,7 @@ function contactsIoCardHtml() {
     <p class="muted">Zuordnung über die Spalte <strong>Kundennummer</strong> (sonst <strong>Kunde</strong> = Name). Doppelte erkennt der Import an der E-Mail-Adresse, ohne Adresse am Namen. Der Portalzugang kommt nie aus einer Datei; Hauptkontakte werden nur gesetzt, wo der Kunde noch keinen hat.</p>
     ${can("customers.import") ? `<form id="cimport-form" class="stack">
       ${field(`<label for="ci-file">CSV-Datei <span aria-hidden="true">*</span></label>`, `<input id="ci-file" type="file" accept=".csv,text/csv" required>`)}
-      <fieldset class="field">
+      <fieldset class="field is-full">
         <legend class="field-label">Vorhandene Ansprechpartner</legend>
         <label class="check"><input type="radio" name="ci-mode" value="neu" checked> nur neue anlegen, vorhandene überspringen</label>
         <label class="check"><input type="radio" name="ci-mode" value="ergaenzen"> zusätzlich leere Felder und fehlende Rollen ergänzen (nie überschreiben)</label>

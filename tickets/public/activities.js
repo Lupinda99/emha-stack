@@ -476,7 +476,6 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
         : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Erfassen</button></div>`}
     </form>
   `);
-  overlay.querySelector(".dialog-card").classList.add("is-wide");
   wireActivityFields(overlay, "actd");
   wireSubjectControl(overlay, "actd", `/api/tickets/${ticketId}/subjects`, entry ? entry.subject : null);
   wireTextTemplateButton(overlay.querySelector("#actd-desc"), "activity", { ticketId }); // text-templates.js

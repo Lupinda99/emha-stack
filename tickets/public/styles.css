@@ -418,6 +418,10 @@ tr.is-inactive td { color: var(--muted); }
 .at-table .act-type { flex-wrap: nowrap; }
 
 /* --- Anlegen-Dialog ----------------------------------------------------------------------------- */
+/* Nicht mehr an Formular-Dialogen setzen: form.form-grid (shared/tokens.css) macht Dialoge mit
+   fünf oder mehr Feldern selbst bis 960px breit (shared/form-layout.js), .is-wide (640px) würde das
+   wieder einfangen. Bleibt nur für Inhalt ohne genug Felder, der trotzdem Breite braucht (Protokoll:
+   Checklisten + Unterschriftsfeld, siehe protocol.js). */
 .dialog-card.is-wide { max-width: 640px; }
 .dialog-card > .dialog-subtitle { margin: calc(-1 * var(--space-3)) 0 var(--space-4); font-size: var(--fs-sm); }
 .dialog-card .fold > summary .fold-count { font-size: var(--fs-xs); }

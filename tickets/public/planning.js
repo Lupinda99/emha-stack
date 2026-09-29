@@ -271,7 +271,6 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${a ? "Speichern" : "Termin planen"}</button></div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").classList.add("is-wide");
   wireDialogForm(overlay, "#apd-form", async () => {
     const val = (id) => overlay.querySelector(`#${id}`)?.value ?? "";
     const date = val("apd-date");
