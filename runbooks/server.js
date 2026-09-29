@@ -839,6 +839,7 @@ function createApp() {
       `SELECT r.id, r.template_id, r.assignee, r.assignee_kind, r.due_days,
               c.id AS customer_id, c.name AS customer_name, c.central_id AS customer_central_id
        FROM customer_rules r
+       JOIN templates t ON t.id = r.template_id AND t.archived = 0
        JOIN customers c ON c.active = 1 AND c.created_at >= r.created_at
        WHERE r.active = 1
          AND NOT EXISTS (SELECT 1 FROM customer_rule_runs x WHERE x.rule_id = r.id AND x.customer_id = c.id)

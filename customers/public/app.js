@@ -354,7 +354,7 @@ function staffLabel(u) {
 function staffOptionsHtml(current, emptyLabel) {
   const list = (staffCache && staffCache.staff) || [];
   const dir = !!(staffCache && staffCache.directory);
-  const opt = (u) => `<option value="${escapeHtml(u.username)}"${u.username === current ? " selected" : ""}>${escapeHtml(staffLabel(u))}${dir && u.inDirectory === false ? " – nicht in Authentik" : ""}</option>`;
+  const opt = (u) => `<option value="${escapeHtml(u.username)}"${u.username === current ? " selected" : ""}>${escapeHtml(staffLabel(u))}${dir && u.inDirectory === false ? " – ohne aktiven Zugang" : ""}</option>`;
   const known = !current || list.some((u) => u.username === current);
   return `<option value="">${escapeHtml(emptyLabel)}</option>${known ? "" : opt({ username: current, name: "", inDirectory: false })}${list.map(opt).join("")}`;
 }

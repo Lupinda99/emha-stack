@@ -991,7 +991,7 @@ const POLICY_TARGETS = {
   role: { label: "Eine Geräterolle bei allen Kunden", hint: "z. B. alle Windows-Server: Updates nur nach Freigabe, kein automatischer Neustart." },
   customer: { label: "Alle Geräte eines Kunden", hint: "z. B. ein Kunde mit Vollbetreuung: voller Fernzugriff." },
   location: { label: "Alle Geräte an einem Standort", hint: "z. B. eine Filiale, die nur überwacht wird." },
-  device: { label: "Ein einzelnes Gerät", hint: "Ausnahme für genau ein Gerät, z. B. eine Maschinensteuerung ohne Updates." },
+  device: { label: "Ein einzelnes Gerät", hint: "Ausnahme für genau ein Gerät mit Agent, z. B. ein Server ohne automatische Updates." },
 };
 const POLICY_ROLE_TEMPLATE = {
   "windows-workstation": "workstation", "windows-notebook": "workstation",
@@ -1147,8 +1147,12 @@ async function rmmPolicyWizard({ catalog, rows, preset = null }) {
     },
     check(sec, state) {
       const errors = policyFieldsCheck(sec, state.ctx);
-      if (!errors.length && !Object.keys(policyFieldsCollect(sec, state.ctx)).length && !state.target.existing) {
-        errors.push("Die Richtlinie ändert noch nichts. Stell mindestens einen Wert ein oder geh zurück und wähl eine Vorlage.");
+      if (!errors.length && !Object.keys(policyFieldsCollect(sec, state.ctx)).length) {
+        // Leer gespeichert hieße beim Server: bestehende Richtlinie löschen — das geht nur bewusst
+        // über „Entfernen" mit Rückfrage, nie still aus dem Assistenten.
+        errors.push(state.target.existing
+          ? "Alle Werte sind leer. Zum Löschen der Richtlinie „Entfernen“ in der Übersicht verwenden."
+          : "Die Richtlinie ändert noch nichts. Stell mindestens einen Wert ein oder geh zurück und wähl eine Vorlage.");
       }
       return errors;
     },

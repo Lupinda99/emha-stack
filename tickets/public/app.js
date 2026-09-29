@@ -2868,6 +2868,11 @@ async function renderTicketDetail(id) {
   // läuft hier durch — Status-Select, Aktionsleisten-Knopf. Bricht der Nutzer ab, ändert sich nichts.
   async function confirmStatusIfNeeded(status) {
     if (status !== "geloest" && status !== "geschlossen") return true;
+    // Eine angefangene Tätigkeit steht nur als Entwurf im Browser (autosave.js) — nach dem Abschließen
+    // springt die Ansicht zur Liste, und sie fehlte im Leistungsnachweis.
+    const actForm = document.getElementById("act-form");
+    const pendingActivity = actForm && ["act-desc", "act-dur"].some((id) => String(actForm.querySelector(`#${id}`)?.value || "").trim());
+    if (pendingActivity && !(await window.stackDialog.confirm("Im Feld „Tätigkeit erfassen“ steht noch eine nicht erfasste Tätigkeit. Trotzdem abschließen? Der Entwurf bleibt erhalten, erscheint aber nicht im Leistungsnachweis.", { title: "Tätigkeit noch nicht erfasst", confirmLabel: "Trotzdem abschließen" }))) return false;
     return confirmCloseDialog({
       title: status === "geloest" ? "Ticket lösen?" : "Ticket schließen?",
       primaryLabel: status === "geloest" ? "Lösen" : "Schließen",

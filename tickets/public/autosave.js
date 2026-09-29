@@ -39,26 +39,32 @@ function createAutosave({ save, ready = () => true, statusEl = null, delay = 800
       clearTimeout(timer);
       timer = setTimeout(() => entry.flush(), delay);
     },
-    async flush() {
+    // running umfasst den ganzen Speichervorgang samt Statusanzeige: ein zweiter flush() während
+    // eines laufenden wartet ihn vollständig ab und liefert dessen Ergebnis bzw. speichert danach,
+    // was inzwischen dazukam. Ein Fehlschlag lässt die Änderung ausstehend (pending, beforeunload).
+    flush() {
       clearTimeout(timer);
       timer = null;
-      if (running) await running.catch(() => {});
-      if (!dirty) return true;
-      if (!ready()) return false;
+      if (running) return running.then((ok) => (ok ? entry.flush() : false));
+      if (!dirty) return Promise.resolve(true);
+      if (!ready()) return Promise.resolve(false);
       dirty = false;
       setAutosaveStatus(statusEl, "", "Speichert …");
-      running = (async () => save())();
-      try {
-        await running;
-        setAutosaveStatus(statusEl, "saved", `Gespeichert ✓ ${autosaveTime()}`);
-        return true;
-      } catch (err) {
-        setAutosaveStatus(statusEl, "error", "Speichern fehlgeschlagen ✕");
-        window.stackDialog.error(`Nicht gespeichert: ${err.message}`);
-        return false;
-      } finally {
-        running = null;
-      }
+      running = (async () => {
+        try {
+          await save();
+          setAutosaveStatus(statusEl, "saved", `Gespeichert ✓ ${autosaveTime()}`);
+          return true;
+        } catch (err) {
+          dirty = true;
+          setAutosaveStatus(statusEl, "error", "Speichern fehlgeschlagen ✕");
+          window.stackDialog.error(`Nicht gespeichert: ${err.message}`);
+          return false;
+        } finally {
+          running = null;
+        }
+      })();
+      return running;
     },
     // Ausstehendes verwerfen (Escape im Feld, Entwurf gelöscht). Bleibt im Register: eine spätere
     // Eingabe wird wieder gespeichert.

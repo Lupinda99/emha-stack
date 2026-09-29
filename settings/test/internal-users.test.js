@@ -53,6 +53,9 @@ test("interne Nutzerliste: Kundenstamm-Geheimnis bekommt nur Kennung und Namen a
   assert.equal(r.status, 200);
   assert.ok(r.data.users.length > 0);
   assert.ok(!r.data.users.some((u) => u.username === "c.wagner"), "deaktiviertes Konto fehlt");
+  // Nur wer den Kundenstamm öffnen darf (tool-customers, Admin-Gruppe, Superuser).
+  assert.ok(r.data.users.some((u) => u.username === "a.schmidt"), "Admin ist Zuständiger");
+  assert.ok(!r.data.users.some((u) => u.username === "b.keller"), "ohne tool-customers kein Zuständiger");
   for (const u of r.data.users) assert.deepEqual(Object.keys(u).sort(), ["name", "username"]);
   // Nur lesend und nur dieser Pfad.
   assert.equal((await call("GET", "/api/internal/mail/status", { headers: { "X-Internal-Auth": "customers-test" } })).status, 403);

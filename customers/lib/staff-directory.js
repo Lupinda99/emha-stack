@@ -51,7 +51,9 @@ function mergeStaff(directoryUsers, owners, me) {
   const byName = new Map();
   for (const u of directoryUsers || []) byName.set(u.username, { username: u.username, name: u.name || "", inDirectory: true });
   for (const o of owners || []) if (o && !byName.has(o)) byName.set(o, { username: o, name: "", inDirectory: false });
-  if (me && me.username && !byName.has(me.username)) byName.set(me.username, { username: me.username, name: me.name || "", inDirectory: false });
+  // Der Angemeldete kommt über Authentik herein — er fehlt nur, weil settings interne Konten wie
+  // akadmin ausblendet; „ohne aktiven Zugang" wäre bei ihm falsch.
+  if (me && me.username && !byName.has(me.username)) byName.set(me.username, { username: me.username, name: me.name || "", inDirectory: true });
   return [...byName.values()].sort((a, b) => (a.name || a.username).localeCompare(b.name || b.username, "de", { sensitivity: "base" }));
 }
 

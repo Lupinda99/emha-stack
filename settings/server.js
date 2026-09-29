@@ -275,7 +275,11 @@ function createApp(options = {}) {
       const dir = options.usersDirectory || require("./lib/authentik").getDirectory();
       const users = await dir.listUsers({ includeInternal: false });
       res.set("Cache-Control", "no-store");
-      if (req.staffOnly) return res.json({ users: users.filter((u) => u.active).map((u) => ({ username: u.username, name: u.name || "" })) });
+      // Zuständige im Kundenstamm: nur aktive interne Konten, die den Kundenstamm auch öffnen
+      // dürfen (tool-customers, Admin-Gruppe oder Superuser) — keine externen Konten.
+      const staff = (u) => u.active && (u.type || "internal") === "internal"
+        && (u.superuser || u.admin || (u.modules || []).includes("customers"));
+      if (req.staffOnly) return res.json({ users: users.filter(staff).map((u) => ({ username: u.username, name: u.name || "" })) });
       res.json({ users: users.map((u) => ({ uid: u.uid || "", username: u.username, name: u.name || "", email: u.email || "", active: Boolean(u.active) })) });
     } catch (err) {
       const code = err && err.code === "nicht-eingerichtet" ? 503 : 502;

@@ -526,7 +526,7 @@ async function openActivityDialog({ ticketId, ticketLabel: label = "", entry = n
       closing = true;
       const ok = await saver.flush();
       // Ungültiger Stand (z. B. Beschreibung geleert): offen lassen, der Fehler steht im Dialog.
-      if (!ok && saver.pending) { closing = false; return; }
+      if (!ok) { closing = false; return; }
       saver.dispose();
       closeOverlay();
       if (changed && onSaved) onSaved();

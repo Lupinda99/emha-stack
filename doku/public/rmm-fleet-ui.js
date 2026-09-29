@@ -12,7 +12,7 @@ function rmmTabsHtml(active) {
     { key: "lagebild", label: "Lagebild", href: "#/rmm" },
     { key: "alarme", label: "Alarme", href: "#/rmm/alarme" },
     // Alles Einstellbare (rmm-admin-ui.js, Seitenleiste).
-    can("rmm.view") && { key: "konfiguration", label: "Globale Einstellungen", href: "#/rmm/konfiguration" },
+    can("rmm.view") && { key: "konfiguration", label: "Globale RMM-Einstellungen", href: "#/rmm/konfiguration" },
   ].filter(Boolean);
   return `<nav class="tabs rmm-tabs" aria-label="RMM-Bereiche">${tabs
     .map((t) => `<a class="tab-btn${t.key === active ? " active" : ""}" href="${t.href}"${t.key === active ? ' aria-current="page"' : ""}>${escapeHtml(t.label)}</a>`)
