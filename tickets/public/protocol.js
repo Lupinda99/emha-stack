@@ -239,7 +239,7 @@ function openProtocolDialog(t, onSaved) {
         </div>
       </fieldset>
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Protokoll speichern</button></div>
+      <div class="actions"><span class="autosave-status" id="prot-draft-status" role="status" aria-live="polite"></span><span class="spacer"></span><button type="button" class="btn btn-ghost" id="dlg-cancel">Verwerfen</button><button type="submit" class="btn btn-primary">Protokoll speichern</button></div>
     </form>
   `);
   // is-wide bleibt hier bewusst (anders als die übrigen Dialoge): nur 3 echte .field (Datum,
@@ -263,6 +263,31 @@ function openProtocolDialog(t, onSaved) {
   };
   preselect();
   dateInput.addEventListener("change", preselect);
+
+  // Ein Protokoll ist ein unveränderlicher, unterschriebener Schnappschuss und wird deshalb nie
+  // von selbst angelegt. Ergebnis, Unterzeichner und Arbeitsdatum bleiben aber als Entwurf in
+  // diesem Browser erhalten (pro Ticket), damit ein Neuladen oder Seitenwechsel nichts kostet.
+  // Unterschrift und Auswahl werden bewusst nicht gesichert: die Auswahl folgt dem Datum, die
+  // Unterschrift gehört nur in das Protokoll, das sie auch bestätigt.
+  const defaultSigner = t.reporterName || "";
+  const draft = wireDraft(overlay.querySelector("#prot-form"), `tickets.protdraft.${t.id}`, {
+    statusEl: overlay.querySelector("#prot-draft-status"),
+    collect: () => ({
+      date: dateInput.value,
+      result: overlay.querySelector("#prot-result").value,
+      signer: overlay.querySelector("#prot-signer").value,
+    }),
+    isEmpty: (v) => !v.result.trim() && v.signer === defaultSigner && v.date === todayIso(),
+  });
+  const restored = draft.read();
+  if (restored) {
+    if (restored.date) dateInput.value = restored.date;
+    overlay.querySelector("#prot-result").value = restored.result || "";
+    overlay.querySelector("#prot-signer").value = restored.signer || "";
+    preselect();
+    setAutosaveStatus(overlay.querySelector("#prot-draft-status"), "saved", "Entwurf wiederhergestellt ✓");
+  }
+  overlay.querySelector("#dlg-cancel").addEventListener("click", () => draft.clear());
 
   const padEl = overlay.querySelector("#prot-sig-pad");
   const hint = overlay.querySelector("#prot-sig-hint");
@@ -308,6 +333,7 @@ function openProtocolDialog(t, onSaved) {
       signaturePng,
     };
     const saved = await api(`/api/tickets/${t.id}/protocols`, { method: "POST", body });
+    draft.clear();
     // Nach dem Speichern: im selben Dialog den PDF-Link anbieten — vor Ort will man das Dokument
     // meist gleich zeigen oder weitergeben. Die Akte baut sich beim Schließen neu auf.
     afterClose = () => { flash(`Einsatzprotokoll ${saved.label} angelegt.`); onSaved(); };

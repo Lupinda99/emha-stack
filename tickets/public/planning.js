@@ -268,22 +268,25 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
       </div>
       ${field('<label for="apd-note">Notiz</label>', `<textarea id="apd-note" rows="2" maxlength="2000" placeholder="z. B. Ansprechpartner, Zugang, mitzubringen">${escapeHtml(a && a.note ? a.note : "")}</textarea>`)}
       <p class="field-error form-error" hidden></p>
-      <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${a ? "Speichern" : "Termin planen"}</button></div>
+      ${a
+        ? `<div class="actions"><span class="autosave-status" id="apd-status-line" role="status" aria-live="polite">Änderungen werden automatisch gespeichert.</span><span class="spacer"></span><button type="submit" class="btn btn-primary">Fertig</button></div>`
+        : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Termin planen</button></div>`}
     </form>
   `);
-  wireDialogForm(overlay, "#apd-form", async () => {
+  // Liest die Felder und prüft sie (ablehnend): { error } oder { body }.
+  const readAppointment = () => {
     const val = (id) => overlay.querySelector(`#${id}`)?.value ?? "";
     const date = val("apd-date");
     const from = val("apd-from");
     const to = val("apd-to");
-    if (!date || !from || !to) { showFormError(overlay, "Datum, Von und Bis angeben."); return; }
+    if (!date || !from || !to) return { error: "Datum, Von und Bis angeben." };
     const start = new Date(`${date}T${from}:00`).getTime();
     let end = new Date(`${date}T${to}:00`).getTime();
-    if (!Number.isFinite(start) || !Number.isFinite(end)) { showFormError(overlay, "Datum oder Uhrzeit ungültig."); return; }
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return { error: "Datum oder Uhrzeit ungültig." };
     if (end <= start) end = new Date(`${planAddDays(date, 1)}T${to}:00`).getTime();
     const username = val("apd-user");
     const team = val("apd-team");
-    if (!username && !team) { showFormError(overlay, "Techniker oder Gruppe wählen."); return; }
+    if (!username && !team) return { error: "Techniker oder Gruppe wählen." };
     const loc = overlay.querySelector('input[name="apd-loc"]:checked');
     const body = {
       startsAt: start,
@@ -294,11 +297,39 @@ async function openAppointmentDialog({ ticket, appointment = null, onSaved = nul
       note: val("apd-note").trim(),
     };
     if (a) body.status = val("apd-status") || a.status;
-    const r = a
-      ? await api(`/api/appointments/${a.id}`, { method: "PATCH", body })
-      : await api(`/api/tickets/${ticket.id}/appointments`, { method: "POST", body });
+    return { body };
+  };
+
+  // Bestehender Termin: jede Änderung speichert sich selbst (Nutzerwunsch 2026-09-29). Der Server
+  // fasst Änderungen desselben Termins im Verlauf zusammen und benachrichtigt den Techniker nicht
+  // bei jedem Zwischenstand.
+  if (a) {
+    let lastResult = null;
+    wireAutosaveDialog(overlay, "#apd-form", {
+      validate: () => readAppointment().error || "",
+      save: async () => {
+        lastResult = await api(`/api/appointments/${a.id}`, { method: "PATCH", body: readAppointment().body, headers: { "X-Autosave": "1" } });
+        // Überschneidungen sind erlaubt, aber sichtbar: gleich im Dialog, nicht erst beim Schließen.
+        const hint = overlay.querySelector("#apd-span-hint");
+        if (hint) hint.textContent = lastResult.conflicts && lastResult.conflicts.length
+          ? `Achtung: überschneidet sich mit ${lastResult.conflicts.length} anderen Termin(en) dieser Person.`
+          : "Endet „Bis“ vor „Von“, gilt der Folgetag (z. B. Nachtarbeit 22:00–02:00). Höchstens 24 Stunden.";
+      },
+      afterClose: () => {
+        flashAppointmentConflicts(lastResult && lastResult.conflicts, "Termin gespeichert.");
+        if (onSaved) onSaved(lastResult);
+        else render();
+      },
+    });
+    return;
+  }
+
+  wireDialogForm(overlay, "#apd-form", async () => {
+    const r0 = readAppointment();
+    if (r0.error) { showFormError(overlay, r0.error); return; }
+    const r = await api(`/api/tickets/${ticket.id}/appointments`, { method: "POST", body: r0.body });
     overlay.remove();
-    flashAppointmentConflicts(r.conflicts, a ? "Termin gespeichert." : `Termin ${apptSpan(r.appointment)} geplant.`);
+    flashAppointmentConflicts(r.conflicts, `Termin ${apptSpan(r.appointment)} geplant.`);
     if (onSaved) onSaved(r);
     else render();
   });

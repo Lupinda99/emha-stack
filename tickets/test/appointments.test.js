@@ -310,3 +310,23 @@ test("Kaskade: wird das Ticket gelöscht, gehen seine Termine mit; gelöschte Gr
   db.prepare("DELETE FROM tickets WHERE id = ?").run(id);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments WHERE ticket_id = ?").get(id).n, 0);
 });
+
+test("Autosave: Änderungen desselben Termins ergeben einen Verlaufseintrag und eine Glocke; Ungültiges wird abgelehnt", async () => {
+  const id = await newTicket({ title: "Autosave-Termin" });
+  const r = await call("POST", `/api/tickets/${id}/appointments`, appt({ startsAt: MON + 70 * H, endsAt: MON + 71 * H }));
+  const aid = r.data.appointment.id;
+  const AUTO = { ...ADMIN, "X-Autosave": "1" };
+  assert.equal((await call("PATCH", `/api/appointments/${aid}`, { startsAt: MON + 72 * H, endsAt: MON + 73 * H }, AUTO)).status, 200);
+  assert.equal((await call("PATCH", `/api/appointments/${aid}`, { startsAt: MON + 72 * H, endsAt: MON + 74 * H }, AUTO)).status, 200);
+  assert.equal((await call("PATCH", `/api/appointments/${aid}`, { note: "Zugang beim Pförtner" }, AUTO)).status, 200);
+  // Ungültiger Zwischenstand (Ende vor Beginn) wird nicht gespeichert.
+  assert.equal((await call("PATCH", `/api/appointments/${aid}`, { endsAt: MON + 71 * H }, AUTO)).status, 400);
+  const t = (await call("GET", `/api/tickets/${id}`)).data;
+  const events = t.events.filter((e) => e.kind === "appointment_changed");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].payload.from.startsAt, MON + 70 * H); // erster Vorher-Stand bleibt
+  assert.equal(events[0].payload.endsAt, MON + 74 * H); // letzter Nachher-Stand gewinnt
+  assert.equal(t.appointments.find((a) => a.id === aid).note, "Zugang beim Pförtner");
+  const notes = (await call("GET", "/api/notifications", null, BERND)).data.notifications.filter((x) => x.ticketId === id && /verschoben/.test(x.text));
+  assert.equal(notes.length, 1, JSON.stringify(notes));
+});

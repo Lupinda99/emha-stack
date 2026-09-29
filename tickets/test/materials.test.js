@@ -258,3 +258,28 @@ test("Leistungsnachweis: Materialien stehen im JSON, in der CSV (Typ=material) u
   const pdf = await call("GET", `/api/reports/leistungsnachweis?customerId=${c2}&from=${from}&to=${to}&format=pdf`, {});
   assert.equal(pdf.status, 200);
 });
+
+// --- Automatisch speichern (Kopf X-Autosave): Verlauf wird zusammengefasst, nicht geflutet ---------
+
+test("Autosave: mehrere Änderungen derselben Materialzeile ergeben einen Verlaufseintrag; Ungültiges wird abgelehnt", async () => {
+  const c = await call("POST", `/api/tickets/${ticketId}/materials`, { body: { name: "Autosave-Netzteil", quantity: 1, unit: "Stk", unitPriceCents: 1000, usedOn: TODAY } });
+  const id = c.data.id;
+  const H = { ...ADMIN, "X-Autosave": "1" };
+  for (const q of [2, 3, 4]) {
+    assert.equal((await call("PATCH", `/api/materials/${id}`, { body: { quantity: q }, headers: H })).status, 200);
+  }
+  // Ungültiger Zwischenstand: abgelehnt, nichts gespeichert, Verlauf unberührt.
+  assert.equal((await call("PATCH", `/api/materials/${id}`, { body: { quantity: 0 }, headers: H })).status, 400);
+  assert.equal((await call("PATCH", `/api/materials/${id}`, { body: { name: "" }, headers: H })).status, 400);
+  const m = (await call("GET", `/api/tickets/${ticketId}/materials`)).data.materials.find((x) => x.id === id);
+  assert.equal(m.quantity, 4);
+  const t = (await call("GET", `/api/tickets/${ticketId}`)).data;
+  const ev = t.events.filter((e) => e.kind === "material_changed" && e.payload.material === id);
+  assert.equal(ev.length, 1);
+  assert.deepEqual(ev[0].payload.quantity, { from: 1, to: 4 }); // erster Vorher-, letzter Nachher-Wert
+  // Ohne Kopf bleibt jede Änderung ein eigener Eintrag (Verhalten wie bisher).
+  await call("PATCH", `/api/materials/${id}`, { body: { quantity: 5 } });
+  await call("PATCH", `/api/materials/${id}`, { body: { quantity: 6 } });
+  const t2 = (await call("GET", `/api/tickets/${ticketId}`)).data;
+  assert.equal(t2.events.filter((e) => e.kind === "material_changed" && e.payload.material === id).length, 3);
+});
