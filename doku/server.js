@@ -708,6 +708,15 @@ function hasPermission(req, name) {
   return getPermissions(req).set.has(name);
 }
 
+// Darf der Nutzer tickets nutzen? Dieselbe Gruppenlogik wie der App-Zugriff in Authentik
+// (Policy: Superuser oder tool-tickets; admins sind Superuser-Gruppe). Ticket-Titel und Links
+// auf tickets zeigt doku nur, wenn das zutrifft — doku fragt tickets mit dem internen Secret ab und
+// umgeht dessen Prüfung sonst.
+function canUseTickets(req) {
+  const groups = headerUtf8(req, "X-Authentik-Groups").split("|").filter(Boolean);
+  return groups.includes("admins") || groups.includes("tool-tickets");
+}
+
 // Prüft ein Recht, antwortet bei Ablehnung selbst (403) und schreibt die Ablehnung in den Verlauf
 // (Kap. 155.15). Rückgabe false = Handler muss sofort mit `return;` aussteigen.
 function requirePermission(req, res, name) {
@@ -852,6 +861,7 @@ app.get("/api/me", (req, res) => {
     isAdmin: perms.isAdmin,
     canWrite: perms.canWrite,
     canViewSecrets: perms.canViewSecrets,
+    canUseTickets: canUseTickets(req),
     // Nur zum Ein-/Ausblenden von Knöpfen — entscheiden tut jede Route selbst.
     permissions: [...perms.set].sort(),
   });
@@ -1604,7 +1614,7 @@ const { getRackFullData, racksForCustomer } = registerRackRoutes(app, {
 // tickets/status). Nur `pool` als Abhängigkeit: die beiden Fan-out-Routen lesen ihr Secret/ihre
 // Ziel-URL selbst aus der Umgebung (CUSTOMERS_INTERNAL_SECRET ist bereits im Stack vorhanden,
 // TICKETS_URL/STATUS_URL fallen wie KNOW_URL oben auf den Docker-Compose-Dienstnamen zurück).
-require("./device-file-routes").register(app, { pool, hasPermission });
+require("./device-file-routes").register(app, { pool, hasPermission, canUseTickets });
 
 // --- Reiter-Zähler der Kundenseite (Task 2, Navigations-Umbau Welle 1, 2026-09-28) --------------
 // GET /api/customers/:id/tab-counts → { geraete, tickets, alarme }, s. customer-tab-counts.js.

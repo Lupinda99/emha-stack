@@ -538,7 +538,7 @@ function combineFanout(results, listFields) {
   return out;
 }
 
-function register(app, { pool, fetchImpl, hasPermission }) {
+function register(app, { pool, fetchImpl, hasPermission, canUseTickets = () => false }) {
   // Der Schlüssel selbst plus alle alten Schlüssel, die nach einer Gerätezusammenführung auf ihn
   // weiterleiten (device-merge.js) — Tickets, Runbook-Läufe und der Notfallplan-Eintrag, die noch
   // unter g<alt> gespeichert sind, erscheinen so in der Akte des Behalters.
@@ -613,6 +613,9 @@ function register(app, { pool, fetchImpl, hasPermission }) {
   });
 
   app.get("/api/customers/:id/device-file/:key/tickets", async (req, res) => {
+    // Titel kommen per internem Secret aus tickets, ohne dessen Rechteprüfung: ohne tickets-Zugriff
+    // weder Liste noch Link (Oberfläche blendet den Abschnitt aus).
+    if (!canUseTickets(req)) return res.json({ available: false, restricted: true, open: [], closed: [] });
     const centralId = await centralIdFor(pool, req.params.id);
     const keys = await keysWithAliases(req.params.id, req.params.key);
     const results = await Promise.all(

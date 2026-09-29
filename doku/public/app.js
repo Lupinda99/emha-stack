@@ -1,12 +1,12 @@
 // Safest failure mode for a permission check: if /api/me fails, stay non-admin and assume the
 // most restrictive doku-readonly/doku-no-secrets state rather than the most permissive one.
-let meState = { isAdmin: false, canWrite: false, canViewSecrets: false, permissions: new Set() };
+let meState = { isAdmin: false, canWrite: false, canViewSecrets: false, canUseTickets: false, permissions: new Set() };
 // Nur fürs Ein-/Ausblenden — der Server prüft jede Aktion selbst (Kap. 124).
 function can(name) { return meState.permissions.has(name); }
 async function loadMe() {
   try {
     const data = await api("/api/me");
-    meState = { isAdmin: !!data.isAdmin, canWrite: !!data.canWrite, canViewSecrets: !!data.canViewSecrets,
+    meState = { isAdmin: !!data.isAdmin, canWrite: !!data.canWrite, canViewSecrets: !!data.canViewSecrets, canUseTickets: !!data.canUseTickets,
       permissions: new Set(Array.isArray(data.permissions) ? data.permissions : []) };
   } catch {
     // stays maximally restricted — see comment above
@@ -8584,7 +8584,7 @@ async function renderDeviceDetail(deviceId, keepTab) {
   const deviceKey = `g${device.id}`;
   const ip = (device.ip_adresse || "").trim();
   const centralId = deviceViewState.customer && deviceViewState.customer.central_id;
-  const ticketHref = centralId
+  const ticketHref = centralId && meState.canUseTickets
     ? moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${device.name}`, source: "doku-geraeteakte", device: deviceKey })
     : null;
 
@@ -8752,7 +8752,7 @@ function deviceDokuHtml({ device }) {
     <div class="device-file-grid">
       <section class="card" data-fold="zugaenge"><h2>Zugänge</h2>${renderAccessCard(device)}</section>
       <section class="card" data-fold="verknuepfung"><h2>Schrank</h2><div id="device-file-link">${loadingTextHtml("Lädt Verknüpfung...")}</div></section>
-      <section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets...")}</div></section>
+      ${meState.canUseTickets ? `<section class="card" data-fold="tickets"><h2>Tickets</h2><div id="device-file-tickets">${loadingTextHtml("Lädt Tickets...")}</div></section>` : ""}
       <section class="card" data-fold="runbooks"><h2>Runbooks</h2><div id="device-file-runbooks">${loadingTextHtml("Lädt Durchläufe...")}</div></section>
       <section class="card" data-fold="notfallplan" id="device-file-emergency-card" hidden><h2>Notfallplan</h2><div id="device-file-emergency"></div></section>
       <section class="card" data-fold="ueberwachung"><h2>Überwachung</h2><div id="device-file-monitors">${loadingTextHtml("Lädt Überwachung...")}</div></section>
@@ -8886,7 +8886,7 @@ function deviceUeberblickHtml({ device, agent, metrics, relations, audit, sugges
         <!-- Verknüpfungen (2026-09-21): derselbe Baustein wie auf Lizenz-, Dokument- und
              Asset-Ansicht. Nachgeladen statt mitgeliefert, damit die Geräte-Detailabfrage nicht um
              eine weitere Auflösung über acht Tabellen wächst. -->
-        <div class="dash-subsection"><h3>Tickets</h3><div id="dev-tickets">${loadingTextHtml("Lädt Tickets...")}</div></div>
+        ${meState.canUseTickets ? `<div class="dash-subsection"><h3>Tickets</h3><div id="dev-tickets">${loadingTextHtml("Lädt Tickets...")}</div></div>` : ""}
         <div class="dash-subsection" id="dev-relations"></div>
         <!-- SNMP-Überwachung (Agent 2.6, rmm-device-ui.js): Drucker, USV, Switch über einen Agenten am Standort. -->
         <div class="dash-subsection" id="dev-snmp"></div>
