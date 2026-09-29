@@ -20,4 +20,9 @@ function rackDeviceHitLink(customerId, rackDeviceId) {
   return `/kunden/${customerId}/geraete/r${rackDeviceId}`;
 }
 
-module.exports = { recordHitLink, rackDeviceHitLink };
+// Agent ohne Doku-Gerät: die Geräteansicht kennt ihn als „agent-<id>" (app.js, deviceRowKeyFor).
+function agentHitLink(customerId, agentId) {
+  return `/kunden/${customerId}/geraete/agent-${agentId}`;
+}
+
+module.exports = { recordHitLink, rackDeviceHitLink, agentHitLink };

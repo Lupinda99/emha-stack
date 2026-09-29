@@ -7970,7 +7970,7 @@ async function renderDevicesView(customerId, deviceId, query) {
       <button type="button" class="btn btn-ghost btn-sm" data-dev-bulk="clear">Auswahl aufheben</button>
     </div>
     <div id="dev-flow" hidden></div>
-    <div id="dev-hints" class="stack stack-sm mb-4">${deviceHintsHtml(customerId, reenrollRes.items || [], uploadsRes ? uploadsRes.items : [])}</div>
+    <div id="dev-hints" class="dev-hints mb-3">${deviceHintsHtml(customerId, reenrollRes.items || [], uploadsRes ? uploadsRes.items : [])}</div>
 
     <div class="dev-split ${deviceId ? "has-selection" : ""}" id="dev-split">
       <aside class="dev-rail">
@@ -8177,12 +8177,14 @@ function updateDeviceBulkBar() {
 const DEVICE_HINT_MARK = { warn: "!", danger: "!", info: "i" };
 function deviceHintLineHtml({ tone, title, body, action, more, moreLabel }) {
   const cls = tone === "warn" ? " callout-warn" : tone === "danger" ? " callout-danger" : "";
+  // Eine Zeile: Text, aufklappbare Einzelheiten (klein, direkt hinter dem Text), Aktion rechts.
+  // Aufgeklappt bricht die Einzelheiten-Fläche auf volle Breite unter die Zeile um (styles.css).
   return `<div class="callout dev-hint${cls}" role="status">
     <div class="dev-hint-line">
       <span class="dev-hint-text"><strong><span aria-hidden="true">${DEVICE_HINT_MARK[tone] || "i"}</span> ${escapeHtml(title)}:</strong> ${body}</span>
+      ${more ? `<details class="dev-hint-more"><summary>${escapeHtml(moreLabel || "Einzelheiten")}</summary>${more}</details>` : ""}
       ${action ? `<span class="cluster dev-hint-actions">${action}</span>` : ""}
     </div>
-    ${more ? `<details class="dev-hint-more"><summary>${escapeHtml(moreLabel || "Einzelheiten")}</summary>${more}</details>` : ""}
   </div>`;
 }
 // Bis zu drei Namen, danach „und N weitere".
@@ -8201,9 +8203,12 @@ function deviceHintsHtml(customerId, reenrollments, uploads) {
   const generalItems = fileItems.filter((i) => i.source === "general");
   const withSuggestion = rackItems.filter((r) => suggestLinkCandidates(r.name, generalItems, 1).length > 0);
   if (withSuggestion.length) {
-    parts.push(`<div class="callout dev-hint" role="status"><div class="dev-hint-line"><span class="dev-hint-text"><span aria-hidden="true">i</span> ${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"}
-      könnte${withSuggestion.length === 1 ? "" : "n"} zu ${withSuggestion.length === 1 ? "einem Gerät" : "Geräten"} der Liste gehören —
-      <a href="#/kunden/${customerId}/geraete/${escapeHtml(withSuggestion[0].key)}">prüfen und verknüpfen</a>.</span></div></div>`);
+    parts.push(deviceHintLineHtml({
+      tone: "info",
+      title: `${withSuggestion.length} Schrankgerät${withSuggestion.length === 1 ? "" : "e"} mit möglichem Gegenstück`,
+      body: `könnte${withSuggestion.length === 1 ? "" : "n"} zu ${withSuggestion.length === 1 ? "einem Gerät" : "Geräten"} der Liste gehören`,
+      action: `<a class="btn btn-secondary btn-sm" href="#/kunden/${customerId}/geraete/${escapeHtml(withSuggestion[0].key)}">Prüfen und verknüpfen</a>`,
+    }));
   }
   // I1: wartende Agenten freigeben — je Kunde nur hier (approveAgents, dieselbe Funktion wie
   // Konfiguration › Freigaben und Lebenszyklus kundenübergreifend).

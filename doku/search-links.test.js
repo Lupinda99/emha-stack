@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { recordHitLink, rackDeviceHitLink } = require("./lib/search-links");
+const { recordHitLink, rackDeviceHitLink, agentHitLink } = require("./lib/search-links");
 const nav = require("./public/nav-map.js");
 
 test("Suchtreffer Gerät führt direkt auf die Geräteseite, nicht in die Liste", () => {
@@ -14,4 +14,20 @@ test("Suchtreffer Gerät führt direkt auf die Geräteseite, nicht in die Liste"
 test("übrige Treffer: IT-Doku-Reiter bzw. VLANs wie bisher", () => {
   assert.equal(recordHitLink("access-credentials", 2, 5), "/kunden/2/it-doku?tab=access-credentials");
   assert.equal(recordHitLink("vlans", 2, 5), "/kunden/2/vlans");
+});
+
+test("Agent ohne Doku-Gerät: Treffer führt auf agent-<id>, ohne Umleitung", () => {
+  assert.equal(agentHitLink(4, 12), "/kunden/4/geraete/agent-12");
+  assert.equal(nav.legacyRedirect("/kunden/4/geraete/agent-12"), null);
+});
+
+test("globalSearch: Agent-Suche nur mit Recht, nur ohne verknüpftes Gerät", () => {
+  const fs = require("node:fs");
+  const src = fs.readFileSync(require("node:path").join(__dirname, "server.js"), "utf8");
+  const fn = src.slice(src.indexOf("async function globalSearch("), src.indexOf('app.get("/api/search"'));
+  assert.match(fn, /includeAgents = false/);
+  assert.match(fn, /a\.general_device_id IS NULL/);
+  assert.match(src, /includeAgents: hasPermission\(req, "rmm\.view"\)/);
+  // Die Console-Suche (ohne Nutzer) ruft ohne Option auf und bekommt keine Agenten.
+  assert.match(src, /search: \(q\) => globalSearch\(q\),/);
 });

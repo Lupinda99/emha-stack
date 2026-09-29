@@ -6278,7 +6278,7 @@ async function expiringCredentialRows(days, customerId, activeOnly) {
 // GET /api/internal/search des Kundenstamms muss GENAU diese Suche benutzen und nicht eine zweite
 // danebenstellen — die Redaktion für die Console (keine Zugangsdaten, keine Hardware-Kennungen)
 // sitzt danach in central-customers.js' redactConsoleSearch, nicht in einer Parallelabfrage.
-async function globalSearch(q) {
+async function globalSearch(q, { includeAgents = false } = {}) {
   if (String(q || "").trim().length < 2) return [];
   // Audit 2026-09-23: % und _ aus der Eingabe sind Text, keine Platzhalter; Länge begrenzt.
   const like = `%${String(q).trim().slice(0, 200).replace(/[\\%_]/g, (c) => "\\" + c)}%`;
@@ -6357,6 +6357,35 @@ async function globalSearch(q) {
     );
   }
 
+  // Reine Agent-Geräte (Nutzermeldung 2026-09-29): ein Rechner, der nur als RMM-Agent existiert, hat
+  // keine general_devices-Zeile und blieb deshalb unauffindbar. Nur Agenten OHNE verknüpftes
+  // Doku-Gerät (sonst doppelte Treffer neben dem Gerät) und nicht gesperrt/deinstalliert (die
+  // Geräteliste zeigt sie ebenfalls nicht, device-list-merge.js). Nur mit dem Recht rmm.view; die
+  // Console-Suche fragt ohne Nutzer und schließt sie aus. Nur der Hostname — keine Kennungen.
+  if (includeAgents) {
+    try {
+      const { rows } = await pool.query(
+        `SELECT a.id, a.customer_id, a.hostname, c.name AS customer_name
+         FROM rmm_agents a JOIN customers c ON c.id = a.customer_id AND c.deleted_at IS NULL
+         WHERE a.general_device_id IS NULL AND a.status NOT IN ('revoked', 'disabled') AND a.revoked_at IS NULL
+           AND a.hostname ILIKE $1
+         ORDER BY lower(a.hostname) LIMIT 10`,
+        [like]
+      );
+      rows.forEach((a) =>
+        results.push({
+          type: "Gerät (Agent)",
+          label: a.hostname,
+          customerId: a.customer_id,
+          customerName: a.customer_name,
+          link: searchLinks.agentHitLink(a.customer_id, a.id),
+        })
+      );
+    } catch (err) {
+      console.error("Agent-Suche fehlgeschlagen:", err.message);
+    }
+  }
+
   // Kundendokumente (2026-09-21): echte Volltextsuche über Titel UND Text, nicht ILIKE wie oben —
   // ein Dokument ist Fließtext, und "Backup" soll auch "Backups" und "Backup-Konzept" finden. Der
   // GIN-Index aus Migration 014 trägt das; siehe documents-routes.js, searchDocuments.
@@ -6380,7 +6409,7 @@ async function globalSearch(q) {
 }
 
 app.get("/api/search", async (req, res) => {
-  res.json({ results: await globalSearch(req.query.q) });
+  res.json({ results: await globalSearch(req.query.q, { includeAgents: hasPermission(req, "rmm.view") }) });
 });
 
 // --- Audit log ---
