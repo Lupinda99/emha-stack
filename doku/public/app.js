@@ -829,6 +829,8 @@ window.addEventListener("scroll", () => {
 }, { passive: true });
 
 function planRouteScroll() {
+  // Eine Route ohne dispatchRoute (Umleitung, „Seite nicht gefunden") ließ die Sperre sonst stehen.
+  view.style.minHeight = "";
   const M = window.dokuScrollMemory;
   const next = window.location.hash;
   const saved = history.state && typeof history.state.dokuScroll === "number" ? history.state.dokuScroll : null;
@@ -8160,8 +8162,12 @@ function selectDeviceInPlace(customerId, selection, query) {
   const list = document.getElementById("dev-list");
   if (!split || split.hidden || !list || String(deviceViewState.customerId) !== String(customerId)) return false;
   // Dieselbe Auswahl (Neuladen nach einer Aktion, route()) baut alles neu — Hinweise und Liste
-  // können sich geändert haben.
-  if (String(deviceViewState.selectedId) === String(selection)) return false;
+  // können sich geändert haben. Ebenso nach einer Änderung, die die Liste betrifft (Agent
+  // zugeordnet, Gerät angelegt, Schrankgerät verknüpft: deviceViewState.stale) und wenn die
+  // Zeile gar nicht in der Liste steht.
+  if (String(deviceViewState.selectedId) === String(selection) || deviceViewState.stale) return false;
+  const key = deviceRowKeyFor(selection);
+  if (![...list.querySelectorAll(".dev-item")].some((a) => a.dataset.rowKey === key)) return false;
   const segment = DEVICE_SEGMENTS.some(([k]) => k === query.get("filter")) ? query.get("filter") : "";
   if (segment !== (deviceViewState.hashSegment || "") || (query.get("q") || "").trim() !== (deviceViewState.hashQ || "")) return false;
   // Kein Neuaufbau, also auch kein Halten/Wiederherstellen der Seitenposition nötig.
@@ -8169,7 +8175,6 @@ function selectDeviceInPlace(customerId, selection, query) {
   view.style.minHeight = "";
   if (query.get("tab")) { deviceTab = query.get("tab"); deviceTabFromLink = true; }
   deviceViewState.selectedId = selection;
-  const key = deviceRowKeyFor(selection);
   list.querySelectorAll(".dev-item").forEach((a) => a.setAttribute("aria-current", String(a.dataset.rowKey === key)));
   split.classList.add("has-selection");
   const detail = document.getElementById("dev-detail");
@@ -8586,7 +8591,7 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
       if (!linkDeviceId) { select?.focus(); return; }
       btn.disabled = true;
       try {
-        if (await linkAgentToDevice(id, linkDeviceId)) window.location.hash = `/kunden/${customerId}/geraete/${linkDeviceId}`;
+        if (await linkAgentToDevice(id, linkDeviceId)) { deviceViewState.stale = true; window.location.hash = `/kunden/${customerId}/geraete/${linkDeviceId}`; }
         else btn.disabled = false;
       } catch (err) {
         btn.disabled = false;
@@ -8600,6 +8605,7 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
       btn.disabled = true;
       try {
         const created = await api(`/api/agents/${btn.dataset.agentId}/create-device`, { method: "POST" });
+        deviceViewState.stale = true;
         window.location.hash = `/kunden/${customerId}/geraete/${created.id}`;
       } catch (err) {
         btn.disabled = false;

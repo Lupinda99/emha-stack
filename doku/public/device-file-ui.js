@@ -315,6 +315,8 @@ async function linkRackDevice(customerId, rackDeviceId, generalDeviceId) {
     if (window.stackDialog) window.stackDialog.error(err.message || "Verknüpfung fehlgeschlagen.");
     return;
   }
+  // Die Geräteliste hat sich geändert (Schrankzeile fällt weg) — voller Neuaufbau statt Schnellweg.
+  if (typeof deviceViewState !== "undefined" && deviceViewState) deviceViewState.stale = true;
   window.location.hash = `/kunden/${customerId}/geraete/${generalDeviceId}`;
 }
 
