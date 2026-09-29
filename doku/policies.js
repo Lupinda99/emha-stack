@@ -120,7 +120,8 @@ const SETTINGS = {
                       help: "Diese Pakete nie aktualisieren (z. B. Fachsoftware mit fester Version)." },
   swUpdateReboot:   { showIf: { swUpdateMode: ["report", "auto"] }, group: "Software-Updates", label: "Neustart nach Software-Updates", type: "enum", values: ["never", "notify"], default: "notify",
                       valueLabels: { never: "nie, nur anzeigen", notify: "Benutzer fragen" }, help: "Ein Neustart wird nie erzwungen." },
-  swUpdateAlertAfter: { advanced: true, group: "Software-Updates", label: "Software-Updates: Alarm nach … Fehlschlägen in Folge", type: "int", min: 1, max: 10, default: 3 },
+  swUpdateAlertAfter: { advanced: true, group: "Software-Updates", label: "Software-Updates: Alarm nach … Fehlschlägen in Folge", type: "int", min: 1, max: 3, default: 3,
+                      help: "Höchstens 3: mehr als drei Versuche je Version macht die Richtlinie nicht." },
 
   // Seit Agent 2.6 (Kap. 100): Wiederherstellung.
   bitlockerBackup:  { group: "Sicherheit", label: "BitLocker-Wiederherstellungsschlüssel sichern", type: "bool", default: true, agent: true,

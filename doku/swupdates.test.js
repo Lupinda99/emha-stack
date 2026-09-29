@@ -129,6 +129,10 @@ test("Paket-ID: Whitelist-Form — keine Shell-Injection, keine Optionen, keine 
   assert.match(policies.validateLayer({ swUpdateBlock: ["Google.Chrome", "x; del"] }).error, /keine gültige Paket-ID/);
   assert.match(policies.validateLayer({ swUpdateAllow: "Google.Chrome" }).error, /Liste/);
   assert.match(policies.validateLayer({ swUpdateAllow: Array(201).fill("a.b") }).error, /höchstens/);
+  // Alarm-Schwelle höchstens 3 (= Versuche je Version), sonst käme der Alarm nie.
+  assert.match(policies.validateLayer({ swUpdateAlertAfter: 4 }).error, /erlaubt sind 1 bis 3/);
+  assert.equal(policies.validateLayer({ swUpdateAlertAfter: 3 }).error, undefined);
+  assert.ok(policies.SETTINGS.swUpdateAlertAfter.max <= swupdates.MAX_ATTEMPTS);
   assert.deepEqual(policies.validateLayer({ swUpdateAllow: ["Google.Chrome", "google.chrome", "7zip.7zip"] }).settings, { swUpdateAllow: ["google.chrome", "7zip.7zip"] });
 });
 
@@ -145,7 +149,9 @@ test("Ergebnis je Paket als Wort (WinGet- und Installer-Codes, Ausgabe englisch/
   assert.equal(c("failed", -1978335215 /* 0x8A150011 */).reason, "Prüfsumme des Installers stimmt nicht");
   assert.equal(c("failed", -1978335226 /* 0x8A150006 */, "Installer failed with exit code: 1603").reason, "Installationsfehler (MSI 1603)");
   assert.equal(c("failed", null, "Installationsprogramm ist mit Exitcode fehlgeschlagen: 1618").reason, "eine andere Installation läuft gerade");
-  assert.equal(c("failed", -1, "Zeitgrenze erreicht").reason, "Zeitgrenze überschritten");
+  assert.equal(c("failed", -1, "Zeitgrenze erreicht").reason, "Zeitüberschreitung");
+  assert.deepEqual(winget.classifyResult({ status: "expired", delivered: true }), { outcome: "failed", reason: "Zeitüberschreitung" });
+  assert.equal(winget.classifyResult({ status: "expired", delivered: false }).outcome, "cancelled");
   assert.equal(c("failed", 2, "WinGet ist auf diesem Gerät nicht verfügbar").reason, "WinGet fehlt auf dem Gerät");
   assert.equal(c("failed", 0x12345, "").reason, "Fehler 0x00012345");
   assert.equal(c("expired").outcome, "cancelled");

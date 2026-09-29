@@ -30,9 +30,9 @@ async function cancelQueuedInstalls(db, { customerId = null, locationId = null, 
   return { cancelled: rows.length, running };
 }
 
-// Dasselbe für Software-Updates (Drittanbieter, swupdate-engine.js): wartende WINGET_UPGRADE der
-// Richtlinie (source 'patch') abbrechen, die Pakete stehen wieder aus, der Versuch zählt nicht.
-// Von Hand eingereihte Aktualisierungen bleiben — die hält die Bremse beim Anlegen auf.
+// Dasselbe für Software-Updates (Drittanbieter, swupdate-engine.js): ALLE wartenden WINGET_UPGRADE
+// abbrechen — auch von Hand eingereihte (auch „--all"): die Bremse gilt „auch nicht von Hand".
+// Nur Richtlinien-Zeilen im Zustand 'installing' stehen danach wieder aus (Versuch zählt nicht).
 async function cancelQueuedSwUpdates(db, { customerId = null, locationId = null, deviceId = null } = {}) {
   const scopeSql = `($1::int IS NULL OR customer_id = $1)
           AND ($2::int IS NULL OR agent_id IN (SELECT id FROM rmm_agents WHERE location_id = $2))
@@ -40,7 +40,7 @@ async function cancelQueuedSwUpdates(db, { customerId = null, locationId = null,
   const params = [customerId, locationId, deviceId];
   const { rows } = await db.query(
     `UPDATE rmm_commands SET status = 'cancelled', finished_at = now(), output = 'Abgebrochen: Patch-Notbremse'
-      WHERE type = 'WINGET_UPGRADE' AND source = 'patch' AND status = 'queued' AND ${scopeSql}
+      WHERE type = 'WINGET_UPGRADE' AND status = 'queued' AND ${scopeSql}
       RETURNING id, agent_id, params`, params);
   for (const c of rows) {
     const pkg = c.params && c.params.packageId;

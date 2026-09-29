@@ -177,11 +177,10 @@ async function releaseStuck(db) {
     const agent = (await db.query(`SELECT * FROM rmm_agents WHERE id = $1`, [r.agent_id])).rows[0];
     if (!agent) continue;
     if (r.cmd_status === "expired" || r.cmd_status === "cancelled") {
-      const out = await ingestResult(db, agent, { id: r.command_id, status: r.cmd_status, output: r.output || "", exit_code: r.exit_code, params: r.params, created_by: r.created_by });
-      // Zugestellt und dann abgelaufen: das Gerät hat es versucht — zählt als Fehlschlag.
-      if (out && r.delivered && r.cmd_status === "expired") {
-        await db.query(`UPDATE rmm_swupdate_state SET status = 'failed', last_result = 'ohne Ergebnis abgebrochen (Zeit überschritten)' WHERE agent_id = $1 AND package_id = $2`, [r.agent_id, r.package_id]);
-      }
+      // Zugestellt und dann abgelaufen = Fehlschlag „Zeitüberschreitung" (Versuch zählt, Fehlerzähler
+      // steigt, Alarm möglich) — sonst reihte jedes Fenster ein hängendes Update endlos neu ein.
+      await ingestResult(db, agent, { id: r.command_id, status: r.cmd_status, delivered: r.delivered, output: r.output || "",
+        exit_code: r.exit_code, params: r.params, created_by: r.created_by });
     } else {
       await db.query(
         `UPDATE rmm_swupdate_state SET status = 'detected', last_result = $3 WHERE agent_id = $1 AND package_id = $2 AND status = 'installing'`,

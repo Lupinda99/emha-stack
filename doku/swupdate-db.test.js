@@ -181,6 +181,40 @@ if (!enabled) {
     assert.match(log[0].reason, /nicht erreichbar/);
   });
 
+  test("Zugestellt und dann abgelaufen = Fehlschlag „Zeitüberschreitung“: Versuch zählt, nach 3 Alarm, danach keine Einreihung mehr", async () => {
+    const pc = await agent(kunde, 0);
+    await scan(pc, [{ name: "Hängt", id: "Vendor.Hangs", version: "1.0", available: "2.0" }]);
+    for (let i = 1; i <= 3; i++) {
+      await reset(pc);
+      assert.equal((await engine.tick(db.pool, { logAudit })).installs >= 1, true, `Runde ${i} eingereiht`);
+      const cmd = (await upgradesFor(pc)).pop();
+      await q(`UPDATE rmm_commands SET status = 'expired', delivered_at = now() - interval '40 minutes', finished_at = now() - interval '10 minutes' WHERE id = $1`, [cmd.id]);
+      await engine.releaseStuck(db.pool);
+      const st = await state(pc, "Vendor.Hangs");
+      assert.equal(st.status, "failed");
+      assert.equal(st.attempts, i, "Versuch zählt");
+      assert.equal(st.fail_streak, i);
+      assert.equal(st.last_result, "Zeitüberschreitung");
+    }
+    const alerts = (await q(`SELECT * FROM rmm_alerts WHERE kind = 'swupdate' AND general_device_id = $1 AND status = 'open'`, [pc.general_device_id])).rows;
+    assert.equal(alerts.length, 1, "Alarm nach 3 Fehlschlägen");
+    await reset(pc);
+    await engine.tick(db.pool, { logAudit });
+    assert.equal((await upgradesFor(pc)).length, 3, "nach 3 Versuchen je Version nicht mehr eingereiht");
+  });
+
+  test("Notbremse bricht auch von Hand eingereihte Aktualisierungen ab (auch --all)", async () => {
+    const pc = await agent(kunde, 0);
+    const ins = (pkg) => q(`INSERT INTO rmm_commands (customer_id, agent_id, type, params, created_by, expires_at, source)
+      VALUES ($1, $2, 'WINGET_UPGRADE', $3, 'anna', now() + interval '1 hour', 'manual') RETURNING id`, [kunde, pc.id, JSON.stringify({ packageId: pkg })]);
+    const a1 = (await ins("Google.Chrome")).rows[0].id;
+    const a2 = (await ins("--all")).rows[0].id;
+    const out = await cancelQueuedSwUpdates(db.pool, { deviceId: pc.general_device_id });
+    assert.equal(out.cancelled, 2);
+    const st = (await q(`SELECT status FROM rmm_commands WHERE id = ANY($1::uuid[])`, [[a1, a2]])).rows.map((r) => r.status);
+    assert.deepEqual(st, ["cancelled", "cancelled"]);
+  });
+
   test("Nur melden: nichts wird installiert, bis jemand „Jetzt freigeben“ klickt (Recht rmm.patch.approve)", async () => {
     const k = await customer("Nur-Melden GmbH", { ...windowNow, swUpdateMode: "report", swUpdateRing: 3 });
     const pc = await agent(k);

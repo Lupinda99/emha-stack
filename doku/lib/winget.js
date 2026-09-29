@@ -257,6 +257,9 @@ function classifyResult(cmd) {
   const out = String(cmd && cmd.output || "");
   const raw = cmd && cmd.exit_code;
   const code = raw === null || raw === undefined || raw === "" ? null : Number(raw);
+  // Zugestellt und dann abgelaufen: das Gerät hat es versucht und kam nicht zu Ende — ein
+  // Fehlschlag (zählt für die 3-Versuche-Grenze und den Alarm). Nie zugestellt: kein Versuch.
+  if (status === "expired" && cmd.delivered) return { outcome: "failed", reason: "Zeitüberschreitung" };
   if (status === "expired") return { outcome: "cancelled", reason: "Gerät im Fenster nicht erreichbar" };
   if (status === "cancelled") return { outcome: "cancelled", reason: /notbremse/i.test(out) ? "abgebrochen (Patch-Notbremse)" : "abgebrochen" };
   // Code aus der Ausgabe, falls der Exitcode fehlt: „WinGet Exitcode 0x8A150101" (SoftwareTools.cs)
@@ -274,7 +277,7 @@ function classifyResult(cmd) {
     }
     return { outcome: "success", reason: "erfolgreich" };
   }
-  if (/Zeitgrenze erreicht|timed? ?out/i.test(out)) return { outcome: "failed", reason: "Zeitgrenze überschritten" };
+  if (/Zeitgrenze erreicht|timed? ?out/i.test(out)) return { outcome: "failed", reason: "Zeitüberschreitung" };
   if (/No installed package found|Kein installiertes Paket gefunden|Es wurde kein installiertes Paket gefunden/i.test(out)) {
     return { outcome: "failed", reason: "Paket nicht (mehr) installiert" };
   }
