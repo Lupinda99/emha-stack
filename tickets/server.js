@@ -3249,11 +3249,12 @@ function createApp(options = {}) {
     const now = Date.now();
     let resolvedNow = false;
     const notices = [];
+    let sendAppointmentNotices = null;
     db.transaction(() => {
       if (p.status !== undefined && p.status !== row.status) {
         resolvedNow = setStatus(row, p.status, u.username, now).resolvedNow;
         // Zukünftige Termine nur mit ausdrücklicher Zustimmung absagen (Rückfrage in der Akte).
-        if (p.appointmentsOnClose === "absagen" && (p.status === "geloest" || p.status === "geschlossen")) apptApi.cancelFutureOnClose(row, u, now);
+        if (p.appointmentsOnClose === "absagen" && (p.status === "geloest" || p.status === "geschlossen")) sendAppointmentNotices = apptApi.cancelFutureOnClose(row, u, now);
         if (viaAssistant(req)) addEvent(row.id, u.username, "assistant", { was: "status", to: p.status }, now);
         notices.push(statusNotice(p.status));
       }
@@ -3306,6 +3307,7 @@ function createApp(options = {}) {
         addEvent(row.id, u.username, "contact", { to: p.contactCentralId, name: contactEventName || null }, now);
       }
     })();
+    if (sendAppointmentNotices) sendAppointmentNotices(); // erst nach dem Commit
     const updated = q.ticket.get(row.id);
     res.json(ticketRow(updated, now, userDisplayNames()));
     afterTicketChangeInBackground(updated, { resolvedNow, notices, actor: u.username, now });

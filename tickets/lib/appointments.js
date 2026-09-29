@@ -414,16 +414,17 @@ function registerAppointmentRoutes(app, deps) {
   // Zukünftige geplante Termine eines gerade gelösten/geschlossenen Tickets absagen — nur mit
   // ausdrücklicher Zustimmung des Nutzers (Rückfrage in der Ticketakte). Meldet dem eingeplanten
   // Techniker die Absage wie jede andere manuelle Absage.
+  // Gibt die Benachrichtigungen als Funktion zurück: der Aufrufer sendet sie erst NACH dem Commit
+  // seiner Transaktion (bei Rollback darf keine Absage verschickt sein).
   function cancelFutureOnClose(ticket, actorUser, now) {
     const names = userDisplayNames();
-    let n = 0;
+    const rows = [];
     for (const r of plannedFor(db, ticket.id).filter((x) => x.ends_at > now)) {
       db.prepare("UPDATE ticket_appointments SET status = 'abgesagt', updated_at = ? WHERE id = ?").run(now, r.id);
       addEvent(ticket.id, actorUser.username || null, "appointment_changed", { ...eventFor(r, "abgesagt", "geplant", names), notified: false }, now);
-      notifyFormerTechnician(ticket, r, actorUser, "abgesagt (Ticket abgeschlossen)", now);
-      n += 1;
+      rows.push(r);
     }
-    return n;
+    return () => { for (const r of rows) notifyFormerTechnician(ticket, r, actorUser, "abgesagt (Ticket abgeschlossen)", now); };
   }
 
   app.delete("/api/appointments/:id", (req, res) => {

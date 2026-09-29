@@ -256,7 +256,10 @@ function registerPortalRoutes(
     if (search) {
       // "T-1001", "1001" oder ein Wort aus dem Titel.
       const digits = /^\s*(t-?)?\d+\s*$/i.test(search) ? search.replace(/\D/g, "").slice(0, NUMBER_FILTER_MAX) : "";
-      sql += digits ? " AND (t.title LIKE ? ESCAPE '\\' OR CAST(t.number AS TEXT) LIKE ?)" : " AND t.title LIKE ? ESCAPE '\\'";
+      // Alarm-/Regel-Tickets (source 'monitoring') sind nach ihrem angezeigten Titel suchbar, nicht nach dem
+      // rohen Alarmtitel: sonst ließen sich interne Texte und Gerätenamen per Suche erraten (siehe alarmView).
+      const titleSql = "CASE WHEN t.source = 'monitoring' AND NOT EXISTS (SELECT 1 FROM ticket_events e WHERE e.ticket_id = t.id AND e.kind = 'ticket_changed' AND e.payload LIKE '%\"titel\"%') THEN 'Hinweis unserer IT-Überwachung' || COALESCE(': ' || json_extract(t.device_ref_json, '$.name'), '') ELSE t.title END";
+      sql += digits ? ` AND (${titleSql} LIKE ? ESCAPE '\\' OR CAST(t.number AS TEXT) LIKE ?)` : ` AND ${titleSql} LIKE ? ESCAPE '\\'`;
       params.push(likePattern(search));
       if (digits) params.push(`%${digits}%`);
     }

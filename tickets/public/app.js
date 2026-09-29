@@ -3020,10 +3020,15 @@ async function renderTicketDetail(id) {
           fromTimer: true,
           onSaved: async () => {
             flash("Tätigkeit erfasst.");
-            await render();
-            // Frische Akte, keine Zeitmessung mehr: den Abschluss noch einmal anstoßen.
-            const again = document.querySelector(`#detail-bar [data-bar="status"][data-status="${status}"]`);
-            if (again) again.click();
+            // Frische Akte (keine Zeitmessung, neue Tätigkeit), dann den Abschluss direkt wiederholen —
+            // unabhängig davon, über welchen Weg (Select oder Leiste) der Status gewählt wurde.
+            try {
+              Object.assign(t, await api(`/api/tickets/${t.id}`));
+            } catch { /* alte Daten reichen, der Server prüft ohnehin */ }
+            t.timer = null;
+            const extra = await confirmStatusIfNeeded(status);
+            if (extra) await patch({ status, ...extra });
+            else render();
           },
         });
         return false;

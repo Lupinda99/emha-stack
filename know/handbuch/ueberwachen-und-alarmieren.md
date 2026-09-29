@@ -94,7 +94,7 @@ So verhält es sich:
 - Löst du einen RMM-Alarm in der Arbeitsliste von Hand auf, steht im Ticket „Aufgelöst um …“ mit
   deinem Namen und deiner Notiz; beim Abschluss eines Vorfalls steht dort sein Ausgang.
 - Umgekehrt: Mit dem Schalter „RMM-Alarm auflösen, wenn das Ticket gelöst oder geschlossen wird“
-  (Vorgabe aus, an derselben Stelle) löst das Schließen eines Alarm-Tickets die noch offenen
+  (Vorgabe: an, in den Alarm-Einstellungen; war der Schalter dort früher ausdrücklich ausgeschaltet, bleibt er aus, bitte prüfen) löst das Schließen eines Alarm-Tickets die noch offenen
   RMM-Alarme dazu mit auf. Was dabei offen bleibt (siehe Sonderalarme unten), steht als Notiz im
   Ticket.
 - Die Priorität folgt der Schwere des Alarms (einstellbar an derselben Stelle), Vertrag und SLA

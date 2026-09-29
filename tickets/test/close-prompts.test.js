@@ -75,7 +75,6 @@ test("Ablauf beim Abschließen: Zeitmessung stoppen (erfassen/verwerfen/abbreche
   assert.ok(body.indexOf("/api/timer/stop") < body.indexOf("confirmCloseDialog("));
   // „Erfassen“ öffnet den Tätigkeitsdialog mit der gemessenen Zeit und wiederholt danach den Abschluss.
   assert.match(body, /openActivityDialog\(\{[\s\S]*fromTimer: true[\s\S]*onSaved/);
-  assert.match(body, /data-bar="status"\]\[data-status="\$\{status\}"\]/);
   // Termine: die Antwort geht als appointmentsOnClose ans PATCH.
   assert.match(body, /extra\.appointmentsOnClose = choice/);
   assert.match(body, /return ok \? extra : false;/);
@@ -88,4 +87,13 @@ test("Der Auswahldialog löst bei Escape/Klick daneben als „abbrechen“ auf (
   const fn = extractFunction("choiceDialog");
   assert.match(fn, /overlay\.remove = \(\) => \{ if \(!done\) \{ done = true; resolve\("cancel"\); \} rm\(\); \};/);
   assert.doesNotMatch(fn, /\balert\(|\bconfirm\(|\bprompt\(/);
+});
+
+test("Nach „Erfassen“ wird der Abschluss direkt wiederholt (nicht über einen Knopf der Leiste)", () => {
+  const start = appJs.indexOf("async function confirmStatusIfNeeded(status)");
+  const body = appJs.slice(start, appJs.indexOf("// Statusauswahl statt Segmentleiste", start));
+  const onSaved = body.slice(body.indexOf("onSaved: async () =>"), body.indexOf('flash("Zeitmessung verworfen.'));
+  assert.doesNotMatch(onSaved, /\.click\(\)|querySelector/, "kein Umweg über die Aktionsleiste");
+  assert.match(onSaved, /Object\.assign\(t, await api\(`\/api\/tickets\/\$\{t\.id\}`\)\)/);
+  assert.match(onSaved, /t\.timer = null;[\s\S]*confirmStatusIfNeeded\(status\)[\s\S]*patch\(\{ status, \.\.\.extra \}\)/);
 });
