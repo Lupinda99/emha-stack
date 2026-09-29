@@ -6622,11 +6622,10 @@ async function renderWorkbookImportStep2(container, customerId, rt, data) {
       overviewKeys.length
         ? `<section class="wb-section mt-4" id="wb-overview">
       <h3>Netzwerkangaben</h3>
-      ${
-        locations.length === 0
-          ? `<p class="muted">Der Kunde hat noch keinen Standort. Die Netzwerkangaben werden deshalb nicht übernommen.</p>`
-          : `${
-              locations.length > 1
+      ${`${
+              locations.length === 0
+                ? `<p class="muted">Der Kunde hat noch keinen Standort — die Angaben kommen an einen neuen Standort „Hauptstandort“ (wie bei den übrigen Importen).</p>`
+                : locations.length > 1
                 ? `<div class="field"><label for="wb-location">Standort</label><select id="wb-location">${locations
                     .map((l) => `<option value="${l.id}">${escapeHtml(l.name)}</option>`)
                     .join("")}</select></div>`
@@ -6645,8 +6644,7 @@ async function renderWorkbookImportStep2(container, customerId, rt, data) {
         </tr>`
           )
           .join("")}</tbody>
-      </table></div>`
-      }
+      </table></div>`}
     </section>`
         : ""
     }
@@ -6715,8 +6713,8 @@ async function renderWorkbookImportStep2(container, customerId, rt, data) {
       if (el && el.value.trim()) overview[el.name] = el.value.trim();
     });
     const locSel = document.getElementById("wb-location");
-    const locationId = locSel ? locSel.value : locations[0] && locations[0].id;
-    const withOverview = Object.keys(overview).length > 0 && locationId;
+    let locationId = locSel ? locSel.value : locations[0] && locations[0].id;
+    const withOverview = Object.keys(overview).length > 0;
     if (!payload.length && !withOverview) {
       errEl.textContent = "Nichts ausgewählt.";
       return;
@@ -6731,6 +6729,9 @@ async function renderWorkbookImportStep2(container, customerId, rt, data) {
       let overviewNote = "";
       if (withOverview) {
         try {
+          if (!locationId) {
+            locationId = (await api(`/api/customers/${customerId}/locations`, { method: "POST", body: JSON.stringify({ name: "Hauptstandort" }) })).location.id;
+          }
           await api(`/api/locations/${locationId}/network-overview`, { method: "PUT", body: JSON.stringify(overview) });
           overviewNote = `${Object.keys(overview).length} Netzwerkangabe(n) übernommen`;
         } catch (err) {
