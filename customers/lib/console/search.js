@@ -130,7 +130,8 @@ function moduleResults(q, { groups, env = process.env }) {
 }
 
 function groupOf(result) {
-  const byType = TYPE_GROUP[String(result.type || "").toLowerCase()];
+  const type = String(result.type || "").toLowerCase();
+  const byType = TYPE_GROUP[type] || TYPE_GROUP[type.split(/[\s(]/)[0]];
   if (byType) return byType;
   return SEARCH_GROUP_OF_MODULE[result.module] || "docs";
 }

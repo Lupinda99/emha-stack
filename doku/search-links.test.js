@@ -28,6 +28,7 @@ test("globalSearch: Agent-Suche nur mit Recht, nur ohne verknüpftes Gerät", ()
   assert.match(fn, /includeAgents = false/);
   assert.match(fn, /a\.general_device_id IS NULL/);
   assert.match(src, /includeAgents: hasPermission\(req, "rmm\.view"\)/);
-  // Die Console-Suche (ohne Nutzer) ruft ohne Option auf und bekommt keine Agenten.
-  assert.match(src, /search: \(q\) => globalSearch\(q\),/);
+  // Die Console-Suche (Strg+K) prüft dasselbe Recht für den mitgeschickten Aufrufer (X-Console-Actor/-Groups).
+  assert.match(src, /includeAgents: await consoleMayViewAgents\(req\)/);
+  assert.match(src, /hasPermission\(view, "rmm\.view"\)/);
 });

@@ -27,6 +27,7 @@
 .su-table tbody tr { cursor: pointer; }
 .su-table tbody tr:hover { background: var(--hover, color-mix(in srgb, var(--accent) 6%, transparent)); }
 .su-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.su-modules + .hint { margin-top: var(--space-2); }
 .su-section .field-error:empty { display: none; }
 /* Anlegen: Knöpfe bleiben am unteren Panelrand sichtbar, auch wenn die Modulliste lang ist. */
 .su-create > .su-actions { position: sticky; bottom: calc(-1 * var(--space-4)); justify-content: flex-end; padding: var(--space-3) 0 var(--space-4); background: var(--surface-raised); border-top: 1px solid var(--border-default, var(--border)); }

@@ -193,7 +193,7 @@ app.use(
     getPool: () => pool,
     secret: CUSTOMERS_INTERNAL_SECRET,
     domain: DOMAIN,
-    search: (q) => globalSearch(q),
+    search: async (q, req) => globalSearch(q, { includeAgents: await consoleMayViewAgents(req) }),
     expiringAssets: assetsRoutes.expiringAssets,
     expiringLicenses: expiringLicenseRows,
     expiringCredentials: expiringCredentialRows,
@@ -6406,6 +6406,24 @@ async function globalSearch(q, { includeAgents = false } = {}) {
   }
 
   return results.slice(0, 60);
+}
+
+// Strg+K (Befehlspalette des Kundenstamms): der Aufrufer reist als X-Console-Actor/-Groups mit.
+// Dieselbe Rechteberechnung wie getPermissions() (Gruppen + Rolle aus den Einstellungen,
+// fail-closed) — nur für die reinen Agent-Treffer, die sonst an rmm.view hängen.
+async function consoleMayViewAgents(req) {
+  const username = headerUtf8(req, "X-Console-Actor");
+  if (!username) return false;
+  const rawGroups = req.header("X-Console-Groups") || "";
+  const view = { header: (name) => (/^x-authentik-groups$/i.test(name) ? rawGroups : "") };
+  if (!headerUtf8(view, "X-Authentik-Groups").split("|").includes("admins")) {
+    try {
+      view.rolePerms = await stackPerms.permissionsFor(username);
+    } catch {
+      view.rolePerms = { source: "gesperrt", roles: [], permissions: new Set(), reason: "fehler" };
+    }
+  }
+  return hasPermission(view, "rmm.view");
 }
 
 app.get("/api/search", async (req, res) => {

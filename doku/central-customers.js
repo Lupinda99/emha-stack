@@ -1121,7 +1121,7 @@ function internalConsoleRouter({ getPool, secret, domain, search, expiringAssets
     const q = String(req.query.q || "").trim();
     const limit = Math.min(20, Math.max(1, parseInt(req.query.limit, 10) || 20));
     if (q.length < 2) return res.json({ results: [] });
-    return Promise.all([Promise.resolve(search(q)), customerIndex(pool)])
+    return Promise.all([Promise.resolve(search(q, req)), customerIndex(pool)])
       .then(([results, index]) => res.json(redactConsoleSearch(results, domain, limit, index)))
       .catch(next);
   };

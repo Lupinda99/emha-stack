@@ -226,9 +226,10 @@ function groupHeader(groups, max = 500) {
 // dann wäre eine ungeteilte Zwischenablage die Antwort des ersten Anfragers für alle anderen.
 // Sortiert, damit die Reihenfolge im Header den Schlüssel nicht sprengt; gehasht, damit ein
 // Nutzer mit vielen Gruppen keine endlosen Schlüssel erzeugt.
-function groupScope(groups) {
+function groupScope(groups, actor = "") {
   const sorted = [...new Set((Array.isArray(groups) ? groups : []).map(String))].sort();
-  return crypto.createHash("sha256").update(sorted.join("|")).digest("hex").slice(0, 16);
+  // Seit 2026-09-29 auch der Nutzer: doku filtert Agent-Treffer nach seiner Rolle, nicht nur nach Gruppen.
+  return crypto.createHash("sha256").update(sorted.join("|") + "|@" + String(actor || "")).digest("hex").slice(0, 16);
 }
 
 // Ein Aufruf an ein Modul. Liefert nie einen Fehler zurück, sondern immer ein Ergebnis mit
@@ -270,7 +271,7 @@ async function fanout(mods, { capability, pathname, cache, ttlMs, keyOf, secret,
   const results = [];
   const degraded = [];
   // Der Aufrufer-Kontext steckt im Schlüssel, weil er auch im Aufruf steckt (siehe groupScope).
-  const scope = groupScope(groups);
+  const scope = groupScope(groups, actor);
 
   await Promise.all(mods.map(async (mod) => {
     if (cache && cache.isMissing(mod.slug, capability)) {
