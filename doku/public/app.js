@@ -8565,7 +8565,7 @@ async function renderUnlinkedAgentDetail(customerId, agentId) {
     return;
   }
   target.innerHTML = `
-    <div class="dev-head"><h1 class="dev-title">${escapeHtml(agent.hostname)}</h1><p class="muted">Meldet sich, ist aber keinem Doku-Gerät zugeordnet.</p></div>
+    <div class="dev-head"><div><h1 class="dev-title">${escapeHtml(agent.hostname)}</h1><p class="dev-meta m-0">Meldet sich, ist aber keinem Doku-Gerät zugeordnet.</p></div></div>
     <ul class="rel-list mb-3">${unlinkedAgentRowHtml(agent, deviceViewState.items || [])}</ul>
     <div id="dev-agent-block"></div>
     <section class="dash-card mb-3" id="dev-agent-user" hidden><header class="dash-card-head"><h2>Benutzer und Neustart</h2></header><div data-user-tool></div></section>
@@ -9827,7 +9827,7 @@ function groupRulesText(rules, fields) {
   return all.map((r) => {
     const f = (fields && fields[r.field] && fields[r.field].label) || r.field;
     const op = GROUP_OPERATOR_LABELS[r.operator] || r.operator;
-    const v = r.value === true ? "ja" : r.value === false ? "nein" : r.value === undefined ? "" : String(r.value);
+    const v = r.value === true || r.value === "true" ? "ja" : r.value === false || r.value === "false" ? "nein" : r.value === undefined ? "" : String(r.value);
     return r.operator === "is_empty" ? `${f} ${op}` : `${f} ${op} ${v}`;
   }).join(" und ");
 }

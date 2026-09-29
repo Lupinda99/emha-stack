@@ -1390,6 +1390,9 @@ button.summary-row:hover { background: var(--accent-wash); }
 /* Gerätegruppen: die Regel als Satz nimmt die Restbreite der Tabelle. */
 .group-rule { width: 100%; color: var(--muted); font-size: var(--fs-sm); }
 .data-table td.nowrap { white-space: nowrap; }
+/* Compliance-Bericht: der Gerätename bricht nie mitten im Namen um („PC-/BAUHOF-/01"). */
+.report-device { min-width: 11rem; }
+.report-device .nowrap { white-space: nowrap; }
 .rule-row { flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2); }
 .rule-row .rule-value { min-width: 8rem; }
 tr.is-disabled td { opacity: .55; }

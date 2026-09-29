@@ -967,6 +967,12 @@
     const startObserving = () => {
       const header = document.querySelector("header.app-header");
       if (header) ro.observe(header);
+      // Die Marke ändert sich je Ansicht (doku schreibt den Pfad „… / Kunde / Geräte" hinein),
+      // ohne dass die Kopfleiste ihre Größe ändert — dann meldet der ResizeObserver nichts.
+      const brand = header && header.querySelector(".brand");
+      if (brand && typeof MutationObserver === "function") {
+        new MutationObserver(() => fitNav()).observe(brand, { childList: true, subtree: true, characterData: true });
+      }
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", startObserving);
     else startObserving();

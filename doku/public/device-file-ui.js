@@ -736,11 +736,11 @@ function renderDeviceListShell({ customerId, crossCustomer, items, crumb, intro,
           <th>Typ</th>
           <th class="col-desk">Standort</th>
           <th>IP</th>
-          <th>Online</th>
-          <th>Patches offen</th>
-          <th>Überwachung</th>
-          <th>Tickets offen</th>
-          <th class="col-desk">Garantie bis</th>
+          ${bulk ? "" : "<th>Online</th>"}
+          <th data-col="patches">Patches offen</th>
+          <th data-col="monitor">Überwachung</th>
+          <th data-col="tickets">Tickets offen</th>
+          <th class="col-desk" data-col="warranty">Garantie bis</th>
           <th class="row-menu-cell"><span class="sr-only">Aktionen</span></th>
         </tr></thead>
         <tbody></tbody>
@@ -897,7 +897,7 @@ function renderDeviceFileListTable() {
   const s = deviceFileListState;
   // Nur noch serverseitig (RMM › Lagebild › Alle Geräte): die Seite ist schon gefiltert.
   const rows = s.items;
-  const colCount = 12 + (s.crossCustomer ? 1 : 0);
+  const colCount = 12 + (s.crossCustomer ? 1 : 0) - (s.server ? 1 : 0);
   if (rows.length === 0) {
     tbody.innerHTML = `<tr><td colspan="${colCount}" class="muted">Kein Treffer.</td></tr>`;
     return;
@@ -916,21 +916,31 @@ function renderDeviceFileListTable() {
       const selectCell = `<td class="select-cell">${i.source === "general" ? `<label class="check"><input type="checkbox" class="dfl-select" data-key="${escapeHtml(i.key)}"${s.selected && s.selected.has(i.key) ? " checked" : ""}> <span class="sr-only">${escapeHtml(i.name)} auswählen</span></label>` : ""}</td>`;
       return `<tr data-row-menu="doku-device" data-customer-id="${i.customerId || s.customerId}" data-key="${escapeHtml(i.key)}">
         ${selectCell}
-        <td data-label="Name"><a class="row-link" href="${deviceHref(i.customerId || s.customerId, i.key)}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}${i.pendingReboot ? ` <span class="badge">Neustart ausstehend</span>` : ""}${i.inMaintenance ? ` <span class="badge badge-info">‖ Wartung</span>` : ""}</td>
+        <td data-label="Name" class="nowrap"><a class="row-link" href="${deviceHref(i.customerId || s.customerId, i.key)}">${escapeHtml(i.name)}</a>${i.openAlerts ? ` <span class="badge">${i.openAlerts} Alarm${i.openAlerts === 1 ? "" : "e"}</span>` : ""}${i.pendingReboot ? ` <span class="badge">Neustart ausstehend</span>` : ""}${i.inMaintenance ? ` <span class="badge badge-info">‖ Wartung</span>` : ""}</td>
         <td data-label="Zustand">${i.fleetState ? `${fleetStateHtml({ state: i.fleetState, inMaintenance: i.inMaintenance })}${(i.issues || []).length ? `<ul class="fleet-issues">${i.issues.slice(0, 3).map((x) => `<li class="is-${escapeHtml(x.level)}">${escapeHtml(x.text)}</li>`).join("")}</ul>` : ""}` : i.hasAgent ? `<span class="muted">–</span>` : `<span class="muted">kein Agent</span>`}</td>
-        ${s.crossCustomer ? `<td data-label="Kunde">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
+        ${s.crossCustomer ? `<td data-label="Kunde" class="nowrap">${i.customerId ? `<a href="#/kunden/${i.customerId}">${escapeHtml(i.customerName || "")}</a>` : escapeHtml(i.customerName || "—")}</td>` : ""}
         <td data-label="Typ">${escapeHtml(typeLabel(i.kind) || "—")}</td>
         <td data-label="Standort" class="col-desk">${escapeHtml(i.location || "—")}</td>
-        <td data-label="IP">${escapeHtml(i.ip || "—")}</td>
-        <td data-label="Online">${online ? stateBadge(online.kind, online.label) : stateBadge("unknown", "Kein Agent")}</td>
-        <td data-label="Patches offen">${i.patchesOpen ? String(i.patchesOpen) : `<span class="muted">—</span>`}</td>
-        <td data-label="Überwachung">${monitorCell}</td>
-        <td data-label="Tickets offen">${ticketsCell}</td>
-        <td data-label="Garantie bis" class="col-desk">${i.warrantyUntil ? `${escapeHtml(formatDateDe(i.warrantyUntil))}${warrantyExpired ? ` ${stateBadge("bad", "abgelaufen")}` : ""}` : `<span class="muted">—</span>`}</td>
+        <td data-label="IP" class="nowrap">${escapeHtml(i.ip || "—")}</td>
+        ${s.server ? "" : `<td data-label="Online">${online ? stateBadge(online.kind, online.label) : stateBadge("unknown", "Kein Agent")}</td>`}
+        <td data-label="Patches offen" data-col="patches">${i.patchesOpen ? String(i.patchesOpen) : `<span class="muted">—</span>`}</td>
+        <td data-label="Überwachung" data-col="monitor">${monitorCell}</td>
+        <td data-label="Tickets offen" data-col="tickets">${ticketsCell}</td>
+        <td data-label="Garantie bis" class="col-desk" data-col="warranty">${i.warrantyUntil ? `${escapeHtml(formatDateDe(i.warrantyUntil))}${warrantyExpired ? ` ${stateBadge("bad", "abgelaufen")}` : ""}` : `<span class="muted">—</span>`}</td>
         <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${i.name}`) : ""}</td>
       </tr>`;
     })
     .join("");
+  // Playbook 7d (Nutzermeldung 2026-09-29, Tabelle lief bei 1440 px über): Spalten, die auf dieser
+  // Seite für KEIN Gerät einen Wert haben, fallen weg. Solange Überwachung/Tickets noch laden,
+  // bleiben sie stehen.
+  const has = {
+    patches: rows.some((i) => i.patchesOpen),
+    monitor: !s.extrasLoaded || rows.some((i) => i.monitor),
+    tickets: !s.extrasLoaded || rows.some((i) => i.openTickets),
+    warranty: rows.some((i) => i.warrantyUntil),
+  };
+  document.querySelectorAll("#dfl-table [data-col]").forEach((el) => { el.hidden = !has[el.dataset.col]; });
   if (s.server) renderDeviceBulkBar();
 }
 
