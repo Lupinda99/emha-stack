@@ -1052,6 +1052,68 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 .field-groups > .is-full { grid-column: 1 / -1; }
 .field-groups > .field-group:last-child { margin-bottom: 0; }
 
+/* Formular im Raster (2026-09-29, Nutzerwunsch „weg von schmalen, langen Listen"):
+   <form class="form-grid"> — die Felder (.field) stehen nebeneinander (je mindestens 240px),
+   alles andere (Überschrift, Hinweis, Gruppen, Schalter, Knöpfe, Tabellen) über die volle Breite;
+   .field-row löst sich im Raster auf (seine Felder werden Zellen). Über die volle Breite gehen auch
+   Felder mit Textbereich, Tag-Eingabe, Drop-Zone oder Tabelle und .field.is-full. Ein Dialog mit
+   so einem Formular wird breit.
+   Die Klasse setzt shared/form-layout.js von selbst an jedes Dialogformular mit fünf oder mehr
+   Feldern (und fasst nackte <label>+<input>-Folgen vorher zu .field zusammen); auf einer Seite
+   schreibt man sie selbst. Abschalten: <form data-form-layout="off">. Auf dem Handy bleibt es
+   eine Spalte. */
+.dialog-card:has(form.form-grid) { max-width: min(960px, 100%); }
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-4) var(--space-5);
+  align-items: start;
+}
+.form-grid > * {
+  grid-column: 1 / -1;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.form-grid > .field-row { display: contents; }
+/* Leere Platzhalter (Ergebnis-/Fehlerbereich, der erst später gefüllt wird) belegen keine Zeile. */
+.form-grid > div:empty,
+.form-grid > p:empty { display: none; }
+.form-grid > .field,
+.form-grid > .field-row > * { grid-column: auto; margin-top: 0; margin-bottom: 0; }
+.form-grid > .field.is-full,
+.form-grid > .field:has(textarea),
+.form-grid > .field:has(.taginput),
+.form-grid > .field:has(.drop-zone),
+.form-grid > .field:has(table),
+.form-grid > .field-row > .field:has(textarea) { grid-column: 1 / -1; }
+/* Ein Feld, dessen Teile die App einzeln versteckt (Beschriftung und Eingabe je mit hidden),
+   belegt keine leere Rasterzelle. */
+.form-grid > .field:not(:has(> :not([hidden]):not(.hidden):not(datalist))) { display: none; }
+/* In der Rasterzelle steht die Beschriftung direkt über dem Feld — App-Regeln wie
+   `.dialog-card label { margin: … }` (doku, know) sollen dort keinen Extra-Abstand setzen. */
+.dialog-card .form-grid .field > label:not(.check):not(.switch-line),
+.form-grid .field > label:not(.check):not(.switch-line) { margin-top: 0; margin-bottom: 0; }
+.dialog-card .form-grid .field > input,
+.dialog-card .form-grid .field > select,
+.dialog-card .form-grid .field > textarea,
+.form-grid .field > input,
+.form-grid .field > select,
+.form-grid .field > textarea { margin-top: 0; }
+
+/* Langes Formular auf einer Seite, in Bereiche gegliedert (2026-09-29): <form class="form-sections">
+   mit mehreren section.card — die Bereiche stehen auf breiten Bildschirmen nebeneinander (je
+   mindestens 460px), damit man nicht eine lange Spalte hinunterscrollt. Fehlermeldung und Knöpfe
+   (.form-actions/.actions) sowie section.card.is-full gehen über die volle Breite. */
+.form-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+.form-sections > * { margin-top: 0; margin-bottom: 0; }
+.form-sections > :not(.card):not(section),
+.form-sections > .is-full { grid-column: 1 / -1; }
+
 /* Eingabefeld mit Knöpfen daneben (aufdecken, kopieren, erzeugen). */
 .input-with-actions { display: flex; align-items: center; gap: var(--space-1); }
 .input-with-actions > input { flex: 1; min-width: 0; }

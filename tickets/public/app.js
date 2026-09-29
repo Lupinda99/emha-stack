@@ -3724,7 +3724,7 @@ async function openContractDialog(existing) {
       </div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").style.maxWidth = "640px";
+  overlay.querySelector(".dialog-card").classList.add("is-wide");
   const slaValues = (prefix) => {
     const out = {};
     for (const p of meta.priorities) {
@@ -4918,7 +4918,7 @@ function openTemplateDialog(existing) {
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Vorlage anlegen"}</button></div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").style.maxWidth = "640px";
+  overlay.querySelector(".dialog-card").classList.add("is-wide");
   wireDialogForm(overlay, "#tpl-form", async () => {
     const body = {
       name: overlay.querySelector("#tp-name").value,
@@ -4967,7 +4967,7 @@ function openRecurringDialog(existing) {
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Wartungsplan anlegen"}</button></div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").style.maxWidth = "680px";
+  overlay.querySelector(".dialog-card").classList.add("is-wide");
   const intervalSel = overlay.querySelector("#rc-interval");
   // Wöchentlich braucht einen Wochentag, alles andere einen Tag im Monat — es steht immer nur das
   // Feld da, das zum gewählten Takt gehört.
@@ -5040,7 +5040,7 @@ function openAutomationDialog(existing) {
       <div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">${existing ? "Speichern" : "Regel anlegen"}</button></div>
     </form>
   `);
-  overlay.querySelector(".dialog-card").style.maxWidth = "680px";
+  overlay.querySelector(".dialog-card").classList.add("is-wide");
   const triggerSel = overlay.querySelector("#au-trigger");
   // „Unverändert seit" ergibt nur bei „Bei Inaktivität" Sinn und ist dort Pflicht. Ein RMM-Auslöser
   // wechselt in die RMM-Maske und nimmt den schon getippten Namen mit.

@@ -355,7 +355,7 @@
       );
     }).join("");
     view.innerHTML =
-      '<form class="stack-lg" id="company-form" novalidate>' +
+      '<form class="form-sections" id="company-form" novalidate>' +
       '<section class="card stack"><h2>Firma</h2>' +
       textField("name", "Firmenname", c.name, { required: true, autocomplete: "organization" }) +
       '<div class="field-row">' + textField("street", "Straße und Hausnummer", c.street, { autocomplete: "street-address" }) + "</div>" +
@@ -524,8 +524,8 @@
     const imapSec = i.security || (i.tls === false ? "none" : "tls");
     const imapOpt = (val, label) => '<option value="' + val + '"' + (imapSec === val ? " selected" : "") + ">" + label + "</option>";
     return (
-      '<form class="stack-lg" id="mail-form" novalidate autocomplete="off">' +
-      '<section class="card stack"><h2>Art des Konnektors</h2>' +
+      '<form class="form-sections" id="mail-form" novalidate autocomplete="off">' +
+      '<section class="card stack is-full"><h2>Art des Konnektors</h2>' +
       '<fieldset class="kind-choice" data-error-for="kind"><legend class="sr-only">Art des Konnektors</legend>' +
       radio("none", "Kein Konnektor") + radio("smtp", "SMTP/IMAP (eigener Mailserver)") + radio("m365", "Microsoft 365 (OAuth)") +
       "</fieldset>" +

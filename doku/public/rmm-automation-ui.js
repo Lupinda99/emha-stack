@@ -616,6 +616,7 @@ async function renderJobEditor(view, id) {
         <div><button type="button" class="btn btn-ghost btn-sm" data-add-step>Schritt hinzufügen</button></div>
       </fieldset>
 
+      <div class="field-groups">
       <fieldset class="fieldset-plain stack"><legend><strong>Ziel</strong></legend>
         <div class="field"><label for="jb-tkind">Welche Geräte</label><select id="jb-tkind">
           <option value="group" ${targetKind === "group" ? "selected" : ""}>Dynamische Gruppe</option>
@@ -646,6 +647,7 @@ async function renderJobEditor(view, id) {
           <div class="field"><label class="check"><input type="checkbox" id="jb-enabled" ${!job || job.enabled ? "checked" : ""}> Eingeschaltet</label></div>
         </div>
       </fieldset>
+      </div>
       <p class="field-error" id="jb-error" role="alert" hidden></p>
       ${mayEdit ? `<div class="cluster"><button type="submit" class="btn btn-primary">Speichern</button><a class="btn btn-ghost" href="#/rmm/jobs">Abbrechen</a></div>` : ""}
     </form>
