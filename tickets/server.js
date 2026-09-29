@@ -359,7 +359,7 @@ function createApp(options = {}) {
   // Rückwärtskompatibilitätsregel wie sanitizeRef nach (ohne key gilt g<deviceId>), damit ein
   // Klassiker-Ticket ohne erneutes Speichern gefunden wird.
   const DEVICE_TICKET_CLOSED = new Set(["geloest", "geschlossen"]);
-  app.get("/api/internal/devices/tickets", (req, res) => {
+  app.get("/api/internal/devices/tickets", async (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
     const centralId = String(req.query.customer || "").trim();
     const deviceKey = String(req.query.device || "").trim().slice(0, 40);
@@ -367,6 +367,9 @@ function createApp(options = {}) {
     logConsoleCaller(req, "devices/tickets");
     const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
     if (!customer) return res.json({ open: [], closed: [] });
+    // Sichtbarkeit des Aufrufers (X-Console-Actor/-Groups): ohne „Alle Tickets sehen“ nur die eigenen
+    // bzw. die der Rolle — dieselbe Regel wie die Ticketliste.
+    const visible = await consoleVisibility(req);
     const rows = db
       .prepare(
         `SELECT id, number, title, status, updated_at, resolved_at, closed_at FROM tickets
@@ -374,7 +377,8 @@ function createApp(options = {}) {
             AND COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) = ?
           ORDER BY updated_at DESC`
       )
-      .all(customer.id, deviceKey);
+      .all(customer.id, deviceKey)
+      .filter((r) => !visible || visible(r.id));
     const toItem = (r) => ({
       id: r.id, number: r.number, label: ticketLabel(r.number), title: r.title,
       status: r.status, statusWord: STATUS_WORDS[r.status] || r.status, url: `${PUBLIC_BASE_URL}/#/tickets/${r.id}`,
@@ -421,7 +425,7 @@ function createApp(options = {}) {
   // Geräteakte-Schlüsseln (g<id>/r<id>), höchstens 200 — die Geräteliste eines oder aller Kunden
   // (Spec „Zentrale Geräteliste") braucht EINEN Sammelaufruf für die Spalte „offene Tickets" statt
   // eines Aufrufs je Zeile. Nur die Zahl, keine Titel/Nummern: mehr braucht die Listenspalte nicht.
-  app.get("/api/internal/devices/tickets-by-device", (req, res) => {
+  app.get("/api/internal/devices/tickets-by-device", async (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
     const centralId = String(req.query.customer || "").trim();
     const keys = String(req.query.devices || "")
@@ -434,9 +438,10 @@ function createApp(options = {}) {
     const customer = db.prepare("SELECT id FROM customers WHERE central_id = ?").get(centralId);
     if (!customer) return res.json({ items: keys.map((k) => ({ device: k, open: 0 })) });
     const placeholders = keys.map(() => "?").join(",");
+    const visible = await consoleVisibility(req);
     const rows = db
       .prepare(
-        `SELECT COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) AS device_key,
+        `SELECT id, COALESCE(NULLIF(json_extract(device_ref_json, '$.key'), ''), 'g' || json_extract(device_ref_json, '$.deviceId')) AS device_key,
                 status
            FROM tickets
           WHERE customer_id = ?
@@ -446,6 +451,7 @@ function createApp(options = {}) {
     const counts = new Map();
     for (const r of rows) {
       if (DEVICE_TICKET_CLOSED.has(r.status)) continue;
+      if (visible && !visible(r.id)) continue;
       counts.set(r.device_key, (counts.get(r.device_key) || 0) + 1);
     }
     res.json({ items: keys.map((k) => ({ device: k, open: counts.get(k) || 0 })) });

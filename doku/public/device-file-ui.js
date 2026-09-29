@@ -191,7 +191,7 @@ async function renderRackDeviceFile(customerId, customer, key, detail, opts = {}
   const target = opts.container || view;
 
   const centralId = customer && customer.central_id;
-  const ticketHref = centralId && meState.canUseTickets
+  const ticketHref = centralId
     ? moduleUrlDF("tickets", "/#/new", { customer: centralId, title: `Gerät: ${d.name}`, source: "doku-geraeteakte", device: key })
     : null;
 

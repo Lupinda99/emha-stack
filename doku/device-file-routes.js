@@ -82,12 +82,20 @@ async function timeoutFetch(url, opts, timeoutMs, fetchImpl) {
 // alles, was schiefgehen kann (kein Secret, tickets nicht erreichbar, Zeitüberschreitung) in
 // `{ available: false, open: [], closed: [] }` — nie in einer Ausnahme, die die Akte sprengt
 // (Spec: „nicht verfügbar“ statt die Seite zu blockieren).
-async function fetchDeviceTickets({ ticketsUrl, secret, centralId, deviceKey, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+// Aufrufer als Header (Vertrag 1.1, wie customers/lib/console/fanout.js): tickets filtert nach den
+// Rechten dieses Nutzers. UTF-8-Bytes als Latin-1 verpackt, Gegenstück headerUtf8().
+function callerHeaders(caller) {
+  const u8 = (v) => Buffer.from(String(v || ""), "utf8").toString("latin1");
+  const c = caller || {};
+  return { "X-Console-Actor": u8(String(c.actor || "").slice(0, 150)), "X-Console-Groups": u8((c.groups || []).join("|")) };
+}
+
+async function fetchDeviceTickets({ ticketsUrl, secret, centralId, deviceKey, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   if (!secret || !centralId || !deviceKey) return { available: false, open: [], closed: [] };
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/devices/tickets?customer=${encodeURIComponent(centralId)}&device=${encodeURIComponent(deviceKey)}`,
-      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" } },
+      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", ...callerHeaders(caller), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -195,14 +203,14 @@ async function fetchEmergencySystem({ emergencyUrl, secret, centralId, deviceKey
 // Offene-Tickets-Zahl zu bis zu 200 Geräteschlüsseln über tickets' `GET
 // /api/internal/devices/tickets-by-device` (Paket T2) — die Spalte „offene Tickets" der
 // Geräteliste. Dieselbe Rückwärtsregel bei Ausfall wie oben (nie eine Ausnahme).
-async function fetchTicketCountsByDevice({ ticketsUrl, secret, centralId, deviceKeys, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+async function fetchTicketCountsByDevice({ ticketsUrl, secret, centralId, deviceKeys, caller, fetchImpl, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   const keys = (deviceKeys || []).map((k) => String(k || "").trim()).filter(Boolean).slice(0, LIST_TARGET_LIMIT);
   if (!secret || !centralId) return { available: false, items: [] };
   if (keys.length === 0) return { available: true, items: [] };
   try {
     const res = await timeoutFetch(
       `${ticketsUrl}/api/internal/devices/tickets-by-device?customer=${encodeURIComponent(centralId)}&devices=${encodeURIComponent(keys.join(","))}`,
-      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", accept: "application/json" } },
+      { headers: { "X-Internal-Auth": secret, "X-Origin-App": "doku", ...callerHeaders(caller), accept: "application/json" } },
       timeoutMs,
       fetchImpl
     );
@@ -538,7 +546,7 @@ function combineFanout(results, listFields) {
   return out;
 }
 
-function register(app, { pool, fetchImpl, hasPermission, canUseTickets = () => false }) {
+function register(app, { pool, fetchImpl, hasPermission, callerOf = () => ({ actor: "", groups: [] }) }) {
   // Der Schlüssel selbst plus alle alten Schlüssel, die nach einer Gerätezusammenführung auf ihn
   // weiterleiten (device-merge.js) — Tickets, Runbook-Läufe und der Notfallplan-Eintrag, die noch
   // unter g<alt> gespeichert sind, erscheinen so in der Akte des Behalters.
@@ -613,9 +621,6 @@ function register(app, { pool, fetchImpl, hasPermission, canUseTickets = () => f
   });
 
   app.get("/api/customers/:id/device-file/:key/tickets", async (req, res) => {
-    // Titel kommen per internem Secret aus tickets, ohne dessen Rechteprüfung: ohne tickets-Zugriff
-    // weder Liste noch Link (Oberfläche blendet den Abschnitt aus).
-    if (!canUseTickets(req)) return res.json({ available: false, restricted: true, open: [], closed: [] });
     const centralId = await centralIdFor(pool, req.params.id);
     const keys = await keysWithAliases(req.params.id, req.params.key);
     const results = await Promise.all(
@@ -625,6 +630,7 @@ function register(app, { pool, fetchImpl, hasPermission, canUseTickets = () => f
           secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
           centralId,
           deviceKey,
+          caller: callerOf(req),
           fetchImpl,
         })
       )
@@ -695,6 +701,7 @@ function register(app, { pool, fetchImpl, hasPermission, canUseTickets = () => f
         secret: process.env.CUSTOMERS_INTERNAL_SECRET || "",
         centralId,
         deviceKeys: keys,
+        caller: callerOf(req),
         fetchImpl,
       })
     );

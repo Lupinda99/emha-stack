@@ -228,7 +228,7 @@ test("device-file/:key/tickets: ohne central_id (unbekannter Kunde) trotzdem ein
   const pool = fakePool([[/FROM customers/, []], [/device_key_aliases/, []]]);
   const app = fakeApp();
   const impl = fakeFetch(() => json(200, { open: [], closed: [] }));
-  register(app, { pool, fetchImpl: impl, canUseTickets: () => true });
+  register(app, { pool, fetchImpl: impl });
   const res = mockRes();
   await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "999", key: "g1" } }, res);
   assert.equal(res.body.available, false);
@@ -274,7 +274,7 @@ test("device-file/:key/tickets: fragt auch alte Schlüssel zusammengeführter Ge
       ? json(200, { open: [{ id: 1, title: "neu" }], closed: [] })
       : json(200, { open: [{ id: 1, title: "neu" }, { id: 2, title: "alt" }], closed: [{ id: 3 }] })
   );
-  register(app, { pool, fetchImpl: impl, canUseTickets: () => true });
+  register(app, { pool, fetchImpl: impl });
   const res = mockRes();
   await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "1", key: "g2" } }, res);
   assert.deepEqual(impl.calls.map((c) => new URL(c.url).searchParams.get("device")).sort(), ["g2", "g7"]);
@@ -646,16 +646,15 @@ test("device-file-list-all: ohne rmm.view weder Zustand noch Zähler, state wird
   assert.ok(!pool.calls.find((c) => /OVER/.test(c.sql)).sql.includes("e.key = ANY"), "Zustandsfilter ignoriert");
 });
 
-test("device-file/:key/tickets: ohne tickets-Zugriff weder Liste noch Abfrage an tickets", async () => {
+test("device-file/:key/tickets: reicht den Aufrufer als X-Console-Actor/-Groups an tickets weiter", async () => {
   process.env.CUSTOMERS_INTERNAL_SECRET = "s3cret";
   const pool = fakePool([[/FROM customers/, [{ central_id: "c-1" }]], [/device_key_aliases/, []]]);
   const app = fakeApp();
-  const impl = fakeFetch(() => json(200, { open: [{ id: 1, title: "geheim" }], closed: [] }));
-  register(app, { pool, fetchImpl: impl, canUseTickets: () => false });
-  const res = mockRes();
-  await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "1", key: "g1" } }, res);
-  assert.equal(res.body.restricted, true);
-  assert.deepEqual(res.body.open, []);
-  assert.equal(impl.calls.length, 0);
+  const impl = fakeFetch(() => json(200, { open: [], closed: [] }));
+  register(app, { pool, fetchImpl: impl, callerOf: () => ({ actor: "moritz.häberle", groups: ["admins", "x"] }) });
+  await app.routes.get["/api/customers/:id/device-file/:key/tickets"]({ params: { id: "1", key: "g1" } }, mockRes());
+  const h = impl.calls[0].options.headers;
+  assert.equal(Buffer.from(h["X-Console-Actor"], "latin1").toString("utf8"), "moritz.häberle");
+  assert.equal(h["X-Console-Groups"], "admins|x");
   delete process.env.CUSTOMERS_INTERNAL_SECRET;
 });
