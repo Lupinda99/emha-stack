@@ -47,6 +47,11 @@ const fakeFetch = async (url, opts) => {
       ],
     }), { headers: { "content-type": "application/json" } });
   }
+  if (u.includes("//tickets:") && u.includes("/my-tickets")) {
+    const actor = opts.headers["X-Console-Actor"];
+    if (actor === "k.kaputt") return new Response(JSON.stringify({ assigned: "viele" }), { headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ assigned: 4, groups: u.includes("customer=") ? 1 : 7, hasGroups: true, extra: "weg" }), { headers: { "content-type": "application/json" } });
+  }
   if (u.includes("//tickets:") && u.includes("/search")) {
     return new Response(JSON.stringify({ results: [{ type: "ticket", label: "T-42 Drucker", sub: "offen", url: "https://tickets.beispiel.test/#/tickets/42", score: 9 }, { type: "ticket", label: "ohne Link" }] }), { headers: { "content-type": "application/json" } });
   }
@@ -416,4 +421,21 @@ test("Fan-out: Aufrufer mit Zeichen außerhalb Latin-1 kommt beim Modul an (UTF-
   const decode = (v) => Buffer.from(v, "latin1").toString("utf8");
   assert.equal(decode(sent["X-Console-Actor"]), "łukasz.wójcik");
   assert.equal(decode(sent["X-Console-Groups"]), "tool-tickets|Büro");
+});
+
+// --- my-tickets (Startseite „Meine Tickets") ---------------------------------------------------
+test("my-tickets reicht Aufrufer und Kunde an tickets durch und liefert nur die zwei Zahlen", async () => {
+  const me = { ...CONSOLE, "X-Authentik-Username": "m.meier" };
+  asked.length = 0;
+  const r = await call("GET", "/api/console/my-tickets", { headers: me });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { assigned: 4, groups: 7, hasGroups: true });
+  const scoped = await call("GET", `/api/console/my-tickets?customer=${customerId}`, { headers: me });
+  assert.deepEqual(scoped.data, { assigned: 4, groups: 1, hasGroups: true });
+  assert.ok(asked.some((u) => u.includes("//tickets:") && u.includes(`/api/internal/my-tickets?customer=${customerId}`)));
+});
+
+test("my-tickets: eine Antwort ohne gültige Zahlen ist 502, keine falsche Null", async () => {
+  const kaputt = await call("GET", "/api/console/my-tickets", { headers: { ...CONSOLE, "X-Authentik-Username": "k.kaputt" } });
+  assert.equal(kaputt.status, 502);
 });

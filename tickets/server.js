@@ -249,6 +249,19 @@ function createApp(options = {}) {
     res.json({ items });
   });
 
+  // Startseite „Meine Tickets": zwei Zahlen für den Aufrufer (X-Console-Actor). Ohne Aufrufer gibt
+  // es nichts zu zählen — 404 wie bei jedem anderen Fehlschlag dieser Endpunkte.
+  app.get("/api/internal/my-tickets", async (req, res) => {
+    if (!consoleAuthOk(req)) return res.status(404).end();
+    const actor = headerUtf8(req, "X-Console-Actor");
+    if (!actor) return res.status(404).end();
+    const raw = String(req.query.customer || "").trim();
+    const customerCentralId = /^[0-9a-f-]{8,64}$/i.test(raw) ? raw : null;
+    if (raw && !customerCentralId) return res.status(400).json({ error: "Ungültiger Kunde" });
+    const visible = await consoleVisibility(req);
+    res.json(CONSOLE.myTicketCounts(db, { username: actor, customerCentralId, visible }));
+  });
+
   app.get("/api/internal/search", async (req, res) => {
     if (!consoleAuthOk(req)) return res.status(404).end();
     logConsoleCaller(req, "search");

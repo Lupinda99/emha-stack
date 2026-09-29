@@ -30,8 +30,11 @@ const attentionState = require("./lib/console/attention-state");
 const inbox = require("./lib/console/inbox");
 const { zoneOf } = require("./lib/console/clock");
 const { recordSyncStatus } = require("./lib/reconcile");
+const { callModule } = require("./lib/console/fanout");
 
 const QUICK_TTL_MS = 15000;
+// Startseite „Meine Tickets": zwei Zahlen je Nutzer, das Dashboard fragt sie einmal je Minute ab.
+const MY_TICKETS_TTL_MS = 15000;
 // Mengenbegrenzung je Nutzer. Jede Suchanfrage löst einen Fan-out an bis zu acht Dienste aus und
 // umgeht wegen der Suchzeichenkette im Schlüssel den Cache — ohne Bremse kann ein Skript im
 // Browser eines angemeldeten Nutzers den halben Stack fluten (Review 1, Sicherheit A6).
@@ -125,6 +128,7 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
 
   const searchLimiter = createRateLimiter({ limit: SEARCH_LIMIT_PER_MIN });
   const attentionLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
+  const myTicketsLimiter = createRateLimiter({ limit: ATTENTION_LIMIT_PER_MIN });
   // Ohne Benutzernamen (theoretisch: Caddy hat ihn nicht gesetzt) zählt die Anfrage auf einen
   // gemeinsamen Topf — nie gar nicht.
   const limitBy = (limiter) => (req, res, next) => {
@@ -166,6 +170,28 @@ function createConsoleRouter({ db, secret, consoleSecret, fetchImpl, timeoutMs, 
       username: c.username,
     });
     res.json(result);
+  }));
+
+  // Startseite „Meine Tickets" (2026-09-29): mir zugewiesen und in meinen Gruppen, gezählt vom
+  // Service Desk für den Aufrufer (X-Console-Actor). Ohne Recht auf tickets wird nicht gefragt (403),
+  // ein Ausfall ist 502 — das Dashboard zeigt dann „nicht verfügbar" statt einer falschen Null.
+  // Der Kunde ist wie überall nur ein Anzeige-Vorfilter (zentrale Kennung).
+  router.get("/my-tickets", limitBy(myTicketsLimiter), safe(async (req, res) => {
+    const c = ctx(req);
+    if (!needUser(c, res)) return;
+    if (!isAllowed(bySlug("tickets"), c.groups)) return res.status(403).json({ error: "Kein Zugriff auf den Service Desk" });
+    const customer = req.query.customer ? String(req.query.customer).trim().slice(0, 64) : "";
+    const key = `my-tickets:${c.username}:${customer}`;
+    const cached = cache.get(key);
+    if (cached !== undefined) return res.json(cached);
+    const pathname = `/api/internal/my-tickets${customer ? `?customer=${encodeURIComponent(customer)}` : ""}`;
+    const r = await callModule("tickets", pathname, { secret, actor: c.username, groups: c.groups, timeoutMs, fetchImpl });
+    const d = r.ok && r.data && typeof r.data === "object" ? r.data : null;
+    const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+    if (!d || count(d.assigned) === null || count(d.groups) === null) return res.status(502).json({ error: "Service Desk nicht erreichbar" });
+    const out = { assigned: d.assigned, groups: d.groups, hasGroups: d.hasGroups === true };
+    cache.set(key, out, MY_TICKETS_TTL_MS);
+    res.json(out);
   }));
 
   router.get("/search", limitBy(searchLimiter), safe(async (req, res) => {

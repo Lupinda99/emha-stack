@@ -9,6 +9,12 @@ Git-Historie zusammengestellt (`git log --since=2026-09-16`).
 ## [Unreleased]
 
 ### Geändert
+- **Dashboard kompakter:** „Offene Probleme" zeigt je Bereich (App) nur noch die Anzahl
+  Kritisch/Warnung/Info (Farbmarke am Rand, Zeichen + Wort), ein Klick öffnet den Dialog auf diesen
+  Bereich (`#bereich=<slug>`, neuer Filter „Bereich"). „Meine Tickets" zeigt nur noch „Mir
+  zugewiesen" und „In meinen Gruppen" mit Link auf `#/tickets?umfang=mir|gruppen` (neu:
+  `GET /api/console/my-tickets` → tickets `GET /api/internal/my-tickets`). „Zuletzt geöffnet" und
+  die Kachel „Meine Tickets" in der Kennzahlenleiste entfallen.
 - **remote (MeshCentral): Branding und moderne Oberfläche.** Eigenes Image (`remote/Dockerfile`,
   rsvg-convert + Inter), `emha-init.sh` rendert Logo aus `shared/branding` zu Kopf-, PWA- und
   Agent-Bild, Theme-Pack „emha" mit Akzentfarbe aus `brand.css`, Bootstrap-Oberfläche (siteStyle 3),

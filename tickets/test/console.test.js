@@ -521,3 +521,43 @@ test("tickets/by-know-entry: liefert Nummer/Titel/Status/URL des verknüpften Ti
   assert.equal(r.data.tickets[0].statusWord, "Neu");
   assert.ok(r.data.tickets[0].url.includes(`/#/tickets/${id}`));
 });
+
+// --- Startseite „Meine Tickets": GET /api/internal/my-tickets --------------------------------------
+
+test("my-tickets: ohne Secret oder ohne Aufrufer 404, ungültiger Kunde 400", async () => {
+  assert.equal((await call("GET", "/api/internal/my-tickets", { headers: { "X-Console-Actor": "m.meier" } })).status, 404);
+  assert.equal((await call("GET", "/api/internal/my-tickets", { headers: CONSOLE_AUTH })).status, 404);
+  assert.equal((await call("GET", "/api/internal/my-tickets?customer=1;drop", { headers: { ...CONSOLE_AUTH, "X-Console-Actor": "m.meier" } })).status, 400);
+});
+
+test("my-tickets: zählt offene Tickets mir zugewiesen und in meinen aktiven Gruppen, optional je Kunde", async () => {
+  const ME = { ...CONSOLE_AUTH, "X-Console-Actor": "m.meier" };
+  const now = Date.now();
+  const team = db.prepare("INSERT INTO teams (name, sort_order, active, created_at) VALUES ('Meine-Gruppe-Test', 90, 1, ?)").run(now).lastInsertRowid;
+  const inactive = db.prepare("INSERT INTO teams (name, sort_order, active, created_at) VALUES ('Alte-Gruppe-Test', 91, 0, ?)").run(now).lastInsertRowid;
+  db.prepare("INSERT INTO team_members (team_id, username) VALUES (?, 'm.meier'), (?, 'm.meier')").run(team, inactive);
+  const other = db
+    .prepare("INSERT INTO customers (name, contact_email, central_id, number, active, created_at) VALUES (?, ?, ?, ?, 1, ?)")
+    .run("Zweitkunde GmbH", "info@zweit.test", "99999999-2222-3333-4444-555555555555", "K-1002", now).lastInsertRowid;
+  const mk = async (cust, title, patch) => {
+    const id = (await call("POST", "/api/tickets", { body: { customerId: cust, title } })).data.id;
+    shiftTicket(id, patch);
+    return id;
+  };
+  await mk(customerId, "Mir A", { assignee: "m.meier" });
+  await mk(other, "Mir B", { assignee: "m.meier" });
+  await mk(customerId, "Mir, aber gelöst", { assignee: "m.meier", status: "geloest" });
+  await mk(customerId, "Gruppe A", { team_id: team });
+  await mk(customerId, "Gruppe und mir", { team_id: team, assignee: "m.meier" });
+  await mk(customerId, "Inaktive Gruppe", { team_id: inactive });
+
+  const r = await call("GET", "/api/internal/my-tickets", { headers: ME });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { assigned: 3, groups: 2, hasGroups: true });
+
+  const scoped = await call("GET", `/api/internal/my-tickets?customer=${CENTRAL}`, { headers: ME });
+  assert.deepEqual(scoped.data, { assigned: 2, groups: 2, hasGroups: true });
+
+  const lonely = await call("GET", "/api/internal/my-tickets", { headers: { ...CONSOLE_AUTH, "X-Console-Actor": "n.niemand" } });
+  assert.deepEqual(lonely.data, { assigned: 0, groups: 0, hasGroups: false });
+});
