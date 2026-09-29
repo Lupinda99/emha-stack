@@ -1086,7 +1086,8 @@ select:where(:hover:not(:disabled)) { border-color: var(--control-border); }
 .form-grid > .field:has(.taginput),
 .form-grid > .field:has(.drop-zone),
 .form-grid > .field:has(table),
-.form-grid > .field-row > .field:has(textarea) { grid-column: 1 / -1; }
+.form-grid > .field-row > .field:has(textarea),
+.form-grid > .field-row > .is-full { grid-column: 1 / -1; }
 /* Ein Feld, dessen Teile die App einzeln versteckt (Beschriftung und Eingabe je mit hidden),
    belegt keine leere Rasterzelle. */
 .form-grid > .field:not(:has(> :not([hidden]):not(.hidden):not(datalist))) { display: none; }
