@@ -72,6 +72,8 @@ function createAutosave({ save, ready = () => true, statusEl = null, delay = 800
       clearTimeout(timer);
       dirty = false;
     },
+    // Als ausstehend vormerken, ohne Timer: gespeichert wird erst beim nächsten flush() (Fertig).
+    markDirty() { dirty = true; },
     dispose() {
       clearTimeout(timer);
       autosaveRegistry.delete(entry);
@@ -81,12 +83,18 @@ function createAutosave({ save, ready = () => true, statusEl = null, delay = 800
   return entry;
 }
 
-// Vor jedem Ansichtswechsel: alles Ausstehende sofort speichern. Einträge, deren Felder nicht mehr
-// im Dokument stehen, fliegen danach aus dem Register.
+// Vor jedem Ansichtswechsel: alles Ausstehende sofort speichern. Erledigte Einträge fliegen aus dem
+// Register. Geliefert wird die Liste der Einträge, die sich NICHT speichern ließen (ungültiger Stand,
+// Serverfehler); sie bleiben im Register, bis der Aufrufer entscheidet (discardAutosaves).
 async function flushAllAutosaves() {
   const all = [...autosaveRegistry];
   await Promise.all(all.map((e) => e.flush().catch(() => false)));
-  for (const e of all) autosaveRegistry.delete(e);
+  const failed = all.filter((e) => e.pending);
+  for (const e of all) if (!failed.includes(e)) autosaveRegistry.delete(e);
+  return failed;
+}
+function discardAutosaves(entries) {
+  for (const e of entries) { e.cancel(); autosaveRegistry.delete(e); }
 }
 
 function hasPendingAutosave() {
@@ -104,31 +112,32 @@ window.addEventListener("beforeunload", (ev) => {
 // --- Entwürfe neuer Einträge (lokal in diesem Browser) --------------------------------------------
 // key: z. B. "tickets.actdraft.<ticketId>". Werte sind kleine Objekte/Strings; ein gesperrter
 // Speicher (privates Fenster) heißt nur: kein Entwurf.
-function readDraftValue(key) {
+function readDraftValue(key, store = localStorage) {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = store.getItem(key);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
-function writeDraftValue(key, value) {
+function writeDraftValue(key, value, store = localStorage) {
   try {
-    if (value == null || value === "") localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(value));
+    if (value == null || value === "") store.removeItem(key);
+    else store.setItem(key, JSON.stringify(value));
   } catch { /* nur diese Sitzung */ }
 }
 
 // Entwurf-Sicherung für ein Formular: sammelt bei jeder Eingabe (entprellt) die Werte über
 // collect(), schreibt sie weg und meldet „Entwurf gesichert ✓". Wird mit dem Register gespült,
 // damit auch ein schneller Seitenwechsel den letzten Tastendruck mitnimmt.
-function wireDraft(form, key, { collect, isEmpty, statusEl = null, delay = 600 }) {
+// store: standardmäßig localStorage; für Entwürfe mit Kundendaten sessionStorage (endet mit dem Tab).
+function wireDraft(form, key, { collect, isEmpty, statusEl = null, delay = 600, store = undefined }) {
   const saver = createAutosave({
     delay,
     statusEl: null,
     save: async () => {
       const value = collect();
-      writeDraftValue(key, isEmpty(value) ? null : value);
+      writeDraftValue(key, isEmpty(value) ? null : value, store);
       setAutosaveStatus(statusEl, isEmpty(value) ? "" : "saved", isEmpty(value) ? "" : `Entwurf gesichert ✓ ${autosaveTime()}`);
     },
   });
@@ -136,8 +145,8 @@ function wireDraft(form, key, { collect, isEmpty, statusEl = null, delay = 600 }
   form.addEventListener("change", () => saver.schedule());
   return {
     saver,
-    read: () => readDraftValue(key),
-    clear: () => { saver.cancel(); writeDraftValue(key, null); setAutosaveStatus(statusEl, "", ""); },
+    read: () => readDraftValue(key, store),
+    clear: () => { saver.cancel(); writeDraftValue(key, null, store); setAutosaveStatus(statusEl, "", ""); },
   };
 }
 
@@ -149,11 +158,15 @@ function wireDraft(form, key, { collect, isEmpty, statusEl = null, delay = 600 }
 // werfen). afterClose(changed): nach dem Schließen, nur wenn etwas gespeichert wurde, aufgerufen.
 // „Fertig", Escape und Klick daneben speichern Ausstehendes und schließen; geht das nicht
 // (ungültig/Fehler), bleibt der Dialog offen.
-function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, afterClose = null, delay = 1000 }) {
+// deferred (optional): Selektor von Feldern, die NICHT von selbst gespeichert werden, sondern erst
+// bei „Fertig" (z. B. ein Status mit Benachrichtigung); save({ final }) bekommt final = true, wenn
+// sie mitgeschickt werden sollen.
+function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, afterClose = null, delay = 1000, deferred = "" }) {
   const form = overlay.querySelector(formSelector);
   const closeOverlay = overlay.remove.bind(overlay);
   let changed = false;
   let closing = false;
+  let deferredDirty = false;
   const saver = createAutosave({
     statusEl: overlay.querySelector(".autosave-status"),
     delay,
@@ -164,7 +177,8 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     },
     save: async () => {
       try {
-        await save();
+        await save({ final: closing });
+        if (closing) deferredDirty = false;
         changed = true;
       } catch (err) {
         showFormError(overlay, err.message);
@@ -172,13 +186,24 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
       }
     },
   });
-  form.addEventListener("input", () => saver.schedule());
-  form.addEventListener("change", () => saver.schedule());
+  const onEdit = (ev) => {
+    if (deferred && ev.target.closest && ev.target.closest(deferred)) { deferredDirty = true; return; }
+    saver.schedule();
+  };
+  form.addEventListener("input", onEdit);
+  form.addEventListener("change", onEdit);
   const finish = async () => {
     if (closing) return;
     closing = true;
+    if (deferredDirty) saver.markDirty();
     const ok = await saver.flush();
-    if (!ok) { closing = false; return; }
+    if (!ok) {
+      // Ungültiger Stand oder Serverfehler (gesperrt, keine Berechtigung, Netz): nicht einsperren,
+      // sondern fragen, ob verworfen werden soll.
+      const discard = await window.stackDialog.confirm("Die letzte Änderung konnte nicht gespeichert werden. Änderungen verwerfen und schließen?", { title: "Nicht gespeichert", confirmLabel: "Verwerfen" });
+      if (!discard) { closing = false; return; }
+      saver.cancel();
+    }
     saver.dispose();
     closeOverlay();
     if (changed && afterClose) afterClose();

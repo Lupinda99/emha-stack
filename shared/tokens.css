@@ -565,7 +565,7 @@ main.page-full { --page-max: var(--w-full); }
   align-items: center;
   gap: var(--space-3);
 }
-.toolbar > .spacer { flex: 1; }
+.toolbar > .spacer, .actions > .spacer { flex: 1; }
 .toolbar > h2, .toolbar > h3 { margin: 0 auto 0 0; }
 
 /* Filterleiste über einer Liste: eine ruhige Fläche, Felder in Fingerhöhe. */

@@ -1136,14 +1136,17 @@ function createApp(options = {}) {
   // vom selben Nutzer innerhalb von 5 Minuten zusammen: merge(prev, next) liefert den gemeinsamen
   // Payload oder null (dann ein neuer Eintrag).
   const EVENT_MERGE_MS = 5 * 60 * 1000;
-  function addMergedEvent(ticketId, actor, kind, payload, now, merge) {
+  // isEmpty(payload) (optional): ergibt das Zusammenführen einen Payload ohne Änderung (Feld
+  // zurück auf den Ausgangswert), verschwindet der Eintrag, statt leer im Verlauf zu stehen.
+  function addMergedEvent(ticketId, actor, kind, payload, now, merge, isEmpty = null) {
     const last = db.prepare("SELECT id, actor, kind, payload, created_at FROM ticket_events WHERE ticket_id = ? ORDER BY id DESC LIMIT 1").get(ticketId);
     if (last && last.kind === kind && last.actor === (actor || null) && now - last.created_at < EVENT_MERGE_MS) {
       let prev = null;
       try { prev = JSON.parse(last.payload); } catch { prev = null; }
       const merged = prev && merge(prev, payload);
       if (merged) {
-        db.prepare("UPDATE ticket_events SET payload = ?, created_at = ? WHERE id = ?").run(JSON.stringify(merged), now, last.id);
+        if (isEmpty && isEmpty(merged) && !isEmpty(prev)) db.prepare("DELETE FROM ticket_events WHERE id = ?").run(last.id);
+        else db.prepare("UPDATE ticket_events SET payload = ?, created_at = ? WHERE id = ?").run(JSON.stringify(merged), now, last.id);
         return true;
       }
     }
@@ -4245,7 +4248,8 @@ function createApp(options = {}) {
         eintrag: row.id,
         minutes: row.minutes !== x.minutes ? { from: row.minutes, to: x.minutes } : undefined,
         zeitart: row.activity_type !== x.activityType ? { from: row.activity_type, to: x.activityType } : undefined,
-      }, now, (prev, next) => (prev.eintrag === next.eintrag ? mergeFieldChanges(prev, next) : null));
+      }, now, (prev, next) => (prev.eintrag === next.eintrag ? mergeFieldChanges(prev, next) : null),
+      (m) => !m.minutes && !m.zeitart);
       db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
     })();
     res.json({ ok: true });
@@ -4364,7 +4368,8 @@ function createApp(options = {}) {
       };
       if (req.header("X-Autosave") === "1") {
         addMergedEvent(row.ticket_id, u.username, "material_changed", materialEvent, now,
-          (prev, next) => (prev.material === next.material ? { ...mergeFieldChanges(prev, next), material: next.material } : null));
+          (prev, next) => (prev.material === next.material ? { ...mergeFieldChanges(prev, next), material: next.material } : null),
+          (m) => !m.name && !m.quantity);
       } else addEvent(row.ticket_id, u.username, "material_changed", materialEvent, now);
       db.prepare("UPDATE tickets SET updated_at = ? WHERE id = ?").run(now, row.ticket_id);
     })();

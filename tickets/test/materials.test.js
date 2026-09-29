@@ -283,3 +283,13 @@ test("Autosave: mehrere Änderungen derselben Materialzeile ergeben einen Verlau
   const t2 = (await call("GET", `/api/tickets/${ticketId}`)).data;
   assert.equal(t2.events.filter((e) => e.kind === "material_changed" && e.payload.material === id).length, 3);
 });
+
+test("Autosave: Zurücksetzen auf den Ausgangswert entfernt den Verlaufseintrag wieder", async () => {
+  const c = await call("POST", `/api/tickets/${ticketId}/materials`, { body: { name: "Rücksetz-Kabel", quantity: 2, unit: "Stk", usedOn: TODAY } });
+  const id = c.data.id;
+  const H = { ...ADMIN, "X-Autosave": "1" };
+  await call("PATCH", `/api/materials/${id}`, { body: { quantity: 7 }, headers: H });
+  await call("PATCH", `/api/materials/${id}`, { body: { quantity: 2 }, headers: H });
+  const t = (await call("GET", `/api/tickets/${ticketId}`)).data;
+  assert.equal(t.events.filter((e) => e.kind === "material_changed" && e.payload.material === id).length, 0);
+});

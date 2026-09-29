@@ -266,12 +266,14 @@ function openProtocolDialog(t, onSaved) {
 
   // Ein Protokoll ist ein unveränderlicher, unterschriebener Schnappschuss und wird deshalb nie
   // von selbst angelegt. Ergebnis, Unterzeichner und Arbeitsdatum bleiben aber als Entwurf in
-  // diesem Browser erhalten (pro Ticket), damit ein Neuladen oder Seitenwechsel nichts kostet.
+  // diesem Browser-Tab erhalten (sessionStorage, pro Ticket: Kundendaten, keine Dauerablage), damit
+  // ein Neuladen oder Seitenwechsel nichts kostet.
   // Unterschrift und Auswahl werden bewusst nicht gesichert: die Auswahl folgt dem Datum, die
   // Unterschrift gehört nur in das Protokoll, das sie auch bestätigt.
   const defaultSigner = t.reporterName || "";
   const draft = wireDraft(overlay.querySelector("#prot-form"), `tickets.protdraft.${t.id}`, {
     statusEl: overlay.querySelector("#prot-draft-status"),
+    store: sessionStorage,
     collect: () => ({
       date: dateInput.value,
       result: overlay.querySelector("#prot-result").value,
