@@ -3854,8 +3854,20 @@ async function openContractDialog(existing) {
   if (existing) {
     const HOLD = "#co-kind, #co-hours, #co-period, #co-start, #co-rate, #co-fee, #co-overage, #co-tax, #co-article, #co-carry, [id^=\"co-resp-\"], [id^=\"co-res-\"], #co-sla-pause, #co-active";
     const form = overlay.querySelector("#contract-form");
-    const held = deferredValues(() => { const r = readContract(true); if (r.error) throw new Error(r.error); return r.body; },
-      ["kind", "hoursIncluded", "period", "periodStart", "slaResponseHours", "slaResolveHours", "active", "slaPauseWaiting", "hourlyRateCents", "periodFeeCents", "overageRateCents", "taxRateBp", "billingArticle", "quotaCarryover"]);
+    // Zurückgehaltene Werte kommen aus dem geladenen Vertrag, nicht aus dem Formular (das schon
+    // getippt sein kann, oder dessen Lesen scheitert): Zwischenstände schicken immer den gespeicherten Stand.
+    const stored = {
+      kind: c.kind, hoursIncluded: c.hoursIncluded ?? "", period: c.period, periodStart: c.periodStart,
+      slaResponseHours: c.slaResponseHours || null, slaResolveHours: c.slaResolveHours || null,
+      active: c.active !== false, slaPauseWaiting: !!c.slaPauseWaiting,
+    };
+    if (can("preise.sehen")) {
+      Object.assign(stored, {
+        hourlyRateCents: c.hourlyRateCents ?? null, periodFeeCents: c.periodFeeCents ?? null, overageRateCents: c.overageRateCents ?? null,
+        taxRateBp: c.taxRateBp ?? 1900, billingArticle: c.billingArticle || "", quotaCarryover: !!c.quotaCarryover,
+      });
+    }
+    const held = deferredValues(null, Object.keys(stored), stored);
     wireAutosaveDialog(overlay, "#contract-form", {
       deferred: HOLD,
       validate: ({ final }) => {
@@ -5206,7 +5218,7 @@ function openAutomationDialog(existing) {
         ${field(`<label for="au-comment">Interne Notiz</label>`, `<textarea id="au-comment" rows="2" maxlength="2000" placeholder="Steht als interne Notiz am Ticket.">${escapeHtml(act.comment || "")}</textarea>`)}
       </fieldset>
       <label class="check-line"><input type="checkbox" id="au-active" ${a.active !== false ? "checked" : ""}> Aktiv</label>
-      ${existing ? `<p class="hint" id="au-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen wirken sofort. Ein- oder Ausschalten gilt erst mit „Fertig“.</p>` : ""}
+      ${existing ? `<p class="hint" id="au-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen an Auslöser, Bedingungen und Aktionen werden erst mit „Fertig“ gespeichert (der Name sofort), sonst würde sie schon mit jedem Zwischenstand auf alle Tickets wirken.</p>` : ""}
       <p class="field-error form-error" hidden></p>
       ${existing ? autosaveActionsHtml("au") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Regel anlegen</button></div>`}
     </form>
@@ -5221,7 +5233,7 @@ function openAutomationDialog(existing) {
       // Eine bestehende Regel wird zur RMM-Regel (gleiche Kennung, Bedingungen und Aktionen neu);
       // gespeichert wird das mit „Fertig". Die halb getippten Werte dieser Maske gehen nicht mit.
       if (overlay.forceRemove) overlay.forceRemove(); else overlay.remove();
-      if (existing) openRmmRuleDialog({ ...existing, name, trigger, conditions: {}, actions: {} }, { name, trigger, converted: true });
+      if (existing) openRmmRuleDialog({ ...existing, name, trigger, conditions: {}, actions: {} }, { name, trigger, converted: true, original: existing });
       else openRmmRuleDialog(null, { name, trigger });
       return;
     }
@@ -5254,15 +5266,22 @@ function openAutomationDialog(existing) {
   };
   if (existing) {
     const form = overlay.querySelector("#aut-form");
-    const held = deferredValues(readAutomation, ["active"]);
+    // Eine AKTIVE Regel wirkt mit jeder Änderung von Auslöser, Bedingungen oder Aktionen sofort (und
+    // vergisst dabei, was sie schon angewandt hat): dann nur der Name von selbst, der Rest erst mit
+    // „Fertig“. Eine ausgeschaltete Regel speichert alles selbst, nur der Aktiv-Schalter wartet.
+    const RULE_KEYS = ["trigger", "conditions", "actions", "active"];
+    const held = deferredValues(null, RULE_KEYS, { trigger: existing.trigger, conditions: existing.conditions || {}, actions: existing.actions || {}, active: existing.active !== false });
     let liveActive = a.active !== false;
     wireAutosaveDialog(overlay, "#aut-form", {
-      deferred: "#au-active",
+      deferred: () => (liveActive ? "input:not(#au-name), select, textarea" : "#au-active"),
       delay: () => (liveActive ? 2000 : 1000),
-      validate: () => formValidityMessage(form) || automationProblem(readAutomation()),
+      validate: ({ final }) => {
+        if (!final && liveActive) return overlay.querySelector("#au-name").value.trim() ? "" : "Name: erforderlich.";
+        return formValidityMessage(form) || automationProblem(readAutomation());
+      },
       save: async ({ final }) => {
-        const body = held.apply(readAutomation(), final);
-        await api(`/api/automations/${existing.id}`, { method: "PUT", body, headers: { "X-Autosave": "1" } });
+        const body = held.apply(readAutomation(), final, liveActive ? RULE_KEYS : ["active"]);
+        await api(`/api/automations/${existing.id}`, { method: "PUT", body, headers: final ? undefined : { "X-Autosave": "1" } });
         held.commit(body);
         liveActive = body.active;
       },

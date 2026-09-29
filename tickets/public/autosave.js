@@ -38,10 +38,12 @@ function createAutosave({ save, ready = () => true, statusEl = null, delay = 800
   let timer = null;
   let dirty = false;
   let running = null;
+  let disposed = false;
   const entry = {
     get pending() { return dirty || !!running; },
     lastError: "",
     schedule() {
+      if (disposed) return;
       dirty = true;
       clearTimeout(timer);
       timer = setTimeout(() => entry.flush(), typeof delay === "function" ? delay() : delay);
@@ -52,6 +54,8 @@ function createAutosave({ save, ready = () => true, statusEl = null, delay = 800
     flush() {
       clearTimeout(timer);
       timer = null;
+      // Nach dispose() (Dialog geschlossen/ersetzt) wirkt nichts mehr — auch kein nachlaufendes change-Ereignis.
+      if (disposed) return Promise.resolve(true);
       if (running) return running.then((ok) => (ok ? entry.flush() : false));
       if (!dirty) return Promise.resolve(true);
       if (!ready()) return Promise.resolve(false);
@@ -83,8 +87,10 @@ function createAutosave({ save, ready = () => true, statusEl = null, delay = 800
       dirty = false;
     },
     // Als ausstehend vormerken, ohne Timer: gespeichert wird erst beim nächsten flush() (Fertig).
-    markDirty() { dirty = true; },
+    markDirty() { if (!disposed) dirty = true; },
     dispose() {
+      disposed = true;
+      dirty = false;
       clearTimeout(timer);
       autosaveRegistry.delete(entry);
     },
@@ -174,12 +180,20 @@ function wireDraft(form, key, { collect, isEmpty, statusEl = null, delay = 600, 
 // von selbst: bis „Fertig" schickt jeder Zwischenstand für sie den zuletzt GESPEICHERTEN Wert mit.
 // read(): liest den vollständigen Stand aus den Feldern (Body); keys: die zurückgehaltenen Felder.
 // apply(body, final): der zu sendende Body; commit(body): nach erfolgreichem Speichern merken.
-function deferredValues(read, keys) {
+// initial (optional): der gespeicherte Stand aus dem geladenen Datensatz — hat Vorrang vor dem Formular
+// (das schon getippt sein kann, oder dessen Lesen scheitert). apply(body, final, only): only = Liste der
+// Felder, die JETZT zurückgehalten werden (Standard: alle keys).
+function deferredValues(read, keys, initial = null) {
   const pick = (b) => Object.fromEntries(keys.filter((k) => k in b).map((k) => [k, b[k]]));
   let saved = {};
-  try { saved = pick(read()); } catch { saved = {}; }
+  if (initial) saved = pick(initial);
+  else { try { saved = pick(read()); } catch { saved = {}; } }
   return {
-    apply: (body, final) => (final ? body : { ...body, ...saved }),
+    apply: (body, final, only = null) => {
+      if (final) return body;
+      const keep = only ? Object.fromEntries(only.filter((k) => k in saved).map((k) => [k, saved[k]])) : saved;
+      return { ...body, ...keep };
+    },
     commit: (body) => { saved = pick(body); },
   };
 }
@@ -192,7 +206,7 @@ function deferredValues(read, keys) {
 // werfen). afterClose(changed): nach dem Schließen, nur wenn etwas gespeichert wurde, aufgerufen.
 // „Fertig", Escape und Klick daneben speichern Ausstehendes und schließen; geht das nicht
 // (ungültig/Fehler), bleibt der Dialog offen.
-// deferred (optional): Selektor von Feldern, die NICHT von selbst gespeichert werden, sondern erst
+// deferred (optional): Selektor (oder Funktion, die ihn liefert) von Feldern, die NICHT von selbst gespeichert werden, sondern erst
 // bei „Fertig" (z. B. ein Status mit Benachrichtigung); save({ final }) bekommt final = true, wenn
 // sie mitgeschickt werden sollen (deferredValues() hält die alten Werte bereit). validate({ final })
 // prüft Zwischenstände ohne diese Felder.
@@ -227,7 +241,8 @@ function wireAutosaveDialog(overlay, formSelector, { validate = () => "", save, 
     },
   });
   const onEdit = (ev) => {
-    if (deferred && ev.target.closest && ev.target.closest(deferred)) { deferredDirty = true; return; }
+    const hold = typeof deferred === "function" ? deferred() : deferred;
+    if (hold && ev.target.closest && ev.target.closest(hold)) { deferredDirty = true; return; }
     saver.schedule();
   };
   form.addEventListener("input", onEdit);

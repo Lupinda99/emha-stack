@@ -281,13 +281,15 @@ function wireTabs() {
 
 // Reiterwechsel aus dem Code heraus (Alarmkarte „Zu den Störungsmeldungen", Deep-Link, Kunden-
 // wechsel der Shell) — muss dieselben ARIA-Attribute mitziehen wie ein Klick.
-function setActiveTab(tab) {
+function setActiveTab(tab, { fromHash = false } = {}) {
   if (!TABS.includes(tab)) return;
   activeTab = tab;
   // Jeder Reiter hat eine eigene Adresse (#/alerts, #/maintenance, …): direkt aufrufbar, und die
   // Zurück-Taste führt zum vorigen Reiter. pushState löst kein hashchange aus; kommt der Wechsel
   // selbst aus einem hashchange (Zurück-Taste), stimmt der Pfad schon und es wird nichts geschoben.
-  if (deepLinkParams().path !== tab) history.pushState(null, "", `#/${tab}`);
+  // Aus einem hashchange/popstate (Zurück, leerer Hash = Übersicht) nur ersetzen: pushState würde den
+  // Vorwärts-Verlauf abschneiden und einen Zusatzeintrag anlegen.
+  if (deepLinkParams().path !== tab) history[fromHash ? "replaceState" : "pushState"](null, "", `#/${tab}`);
   syncTabAttrs();
   render();
 }
@@ -2227,7 +2229,7 @@ function handleHashNavigation() {
   if (monitor && /^\d+$/.test(monitor)) {
     history.replaceState(null, "", `#/${targetTab}${customer ? `?customer=${encodeURIComponent(customer)}` : ""}`);
   }
-  if (targetTab !== activeTab) setActiveTab(targetTab);
+  if (targetTab !== activeTab) setActiveTab(targetTab, { fromHash: true });
   else if (customer && activeTab === "monitors") renderMonitors();
   if (monitor && /^\d+$/.test(monitor)) openMonitorDetail(Number(monitor));
 }

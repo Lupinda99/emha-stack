@@ -48,7 +48,7 @@ function rmmStatusHtml(status, hasRules) {
   return `<p class="muted">✓ Letzter RMM-Lauf ${escapeHtml(fmtDate(r.at))}: ${r.devices} Geräte geprüft, ${r.opened} Ticket(s) angelegt, ${r.closed} erledigt.</p>`;
 }
 
-function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline", converted = false } = {}) {
+function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline", converted = false, original = null } = {}) {
   const a = existing || { name, trigger, conditions: {}, actions: {}, active: true };
   const c = a.conditions || {};
   const act = a.actions || {};
@@ -101,7 +101,7 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline", conve
         <p class="hint">Keine Doppelten: solange die Bedingung anhält, entsteht für dasselbe Gerät kein zweites Ticket.</p>
       </fieldset>
       <label class="switch-line"><input type="checkbox" role="switch" id="rr-active" ${a.active !== false ? "checked" : ""}> Aktiv</label>
-      ${existing ? `<p class="hint" id="rr-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen wirken sofort (nächster Lauf in höchstens einer Minute). Ein- oder Ausschalten gilt erst mit „Fertig“.</p>` : ""}
+      ${existing ? `<p class="hint" id="rr-live"${a.active !== false ? "" : " hidden"}>! Die Regel ist aktiv: Änderungen an Auslöser, Bedingungen und Aktion werden erst mit „Fertig“ gespeichert (der Name sofort): jede Änderung wirkt sonst schon beim nächsten Minutenlauf auf alle Geräte.</p>` : ""}
       <p class="field-error form-error" hidden></p>
       ${existing ? autosaveActionsHtml("rr") : `<div class="actions"><button type="button" class="btn btn-ghost" id="dlg-cancel">Abbrechen</button><button type="submit" class="btn btn-primary">Regel anlegen</button></div>`}
     </form>
@@ -138,15 +138,24 @@ function openRmmRuleDialog(existing, { name = "", trigger = "rmm_offline", conve
   // 2 s Entprellung, weil jede Änderung schon beim nächsten Minutenlauf wirkt.
   if (existing) {
     const form = overlay.querySelector("#rmm-form");
-    const held = deferredValues(readRule, ["active"]);
-    let liveActive = a.active !== false;
+    // Aktive Regel (oder aus einer anderen Regel umgestellt): nur der Name von selbst, Auslöser,
+    // Bedingungen und Aktion erst mit „Fertig“ — jede Änderung setzt den Gerätezustand zurück und
+    // wirkt beim nächsten Minutenlauf. Der gespeicherte Stand kommt aus dem geladenen Datensatz.
+    const RULE_KEYS = ["trigger", "conditions", "actions", "active"];
+    const src = original || existing;
+    const held = deferredValues(null, RULE_KEYS, { trigger: src.trigger, conditions: src.conditions || {}, actions: src.actions || {}, active: src.active !== false });
+    let liveActive = src.active !== false;
+    const holdAll = () => converted || liveActive;
     const saver = wireAutosaveDialog(overlay, "#rmm-form", {
-      deferred: "#rr-active",
+      deferred: () => (holdAll() ? "input:not(#rr-name), select, textarea" : "#rr-active"),
       delay: () => (liveActive ? 2000 : 1000),
-      validate: () => formValidityMessage(form) || (!val("rr-name").trim() ? "Name: erforderlich." : ""),
+      validate: ({ final }) => {
+        if (!final && holdAll()) return val("rr-name").trim() ? "" : "Name: erforderlich.";
+        return formValidityMessage(form) || (!val("rr-name").trim() ? "Name: erforderlich." : "");
+      },
       save: async ({ final }) => {
-        const body = held.apply(readRule(), final);
-        await api(`/api/automations/${existing.id}`, { method: "PUT", body, headers: { "X-Autosave": "1" } });
+        const body = held.apply(readRule(), final, holdAll() ? RULE_KEYS : ["active"]);
+        await api(`/api/automations/${existing.id}`, { method: "PUT", body, headers: final ? undefined : { "X-Autosave": "1" } });
         held.commit(body);
         liveActive = body.active;
       },

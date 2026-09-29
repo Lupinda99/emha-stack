@@ -165,6 +165,7 @@ const DEMO_AUTOMATIONS = [
   {
     name: "Demo: Server länger offline",
     trigger: "rmm_offline",
+    customer: "Musterbau GmbH", // Bedingung Kunde: eingeschaltet träfe sie nie die Server echter Kunden
     conditions: { device: "server", skipMaintenance: true, minutes: 20, skipShutdown: true },
     actions: { priority: "kritisch", autoClose: true },
     active: false,
@@ -469,8 +470,16 @@ function run({ dryRun = false } = {}) {
 
   // Automatisierungsregeln: über den Namen erkannt.
   for (const rule of DEMO_AUTOMATIONS) {
-    if (db.prepare("SELECT id FROM automations WHERE name = ?").get(rule.name)) {
+    const scopeId = rule.customer && contractsByCustomer.get(rule.customer) ? contractsByCustomer.get(rule.customer).customerId : null;
+    if (scopeId) rule.conditions = { ...rule.conditions, customerId: scopeId };
+    const stored = db.prepare("SELECT id, conditions_json FROM automations WHERE name = ?").get(rule.name);
+    if (stored) {
       summary.automationsExisting++;
+      // Eine früher ohne Kundenbedingung angelegte Demo-Regel (nur diese, nur AUS) wird nachgezogen.
+      if (!dryRun && scopeId && rule.active === false) {
+        const cond = JSON.parse(stored.conditions_json || "{}");
+        if (!cond.customerId) db.prepare("UPDATE automations SET conditions_json = ? WHERE id = ? AND active = 0").run(JSON.stringify({ ...cond, customerId: scopeId }), stored.id);
+      }
       continue;
     }
     summary.automationsCreated++;

@@ -211,3 +211,23 @@ test("Seed bestückt kein Nicht-Demo-Ticket des Demo-Kunden", () => {
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_materials WHERE ticket_id = ?").get(info.lastInsertRowid).n, 0);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ticket_appointments WHERE ticket_id = ?").get(info.lastInsertRowid).n, 0);
 });
+
+test("Demo-RMM-Regel gilt nur für den Demo-Kunden (auch nachgezogen), Demo-Kunden sind vom Sammel-Abrechnungslauf ausgenommen", () => {
+  const db = getDb();
+  const B = require("../lib/billing");
+  const musterbau = db.prepare("SELECT id FROM customers WHERE name = 'Musterbau GmbH'").get().id;
+  const rule = db.prepare("SELECT id, conditions_json, active FROM automations WHERE \"trigger\" = 'rmm_offline'").get();
+  assert.equal(JSON.parse(rule.conditions_json).customerId, musterbau);
+  assert.equal(rule.active, 0);
+  // Alte Fassung ohne Kundenbedingung wird beim nächsten Lauf nachgezogen.
+  db.prepare("UPDATE automations SET conditions_json = ? WHERE id = ?").run(JSON.stringify({ device: "server", minutes: 20 }), rule.id);
+  run();
+  assert.equal(JSON.parse(db.prepare("SELECT conditions_json FROM automations WHERE id = ?").get(rule.id).conditions_json).customerId, musterbau);
+
+  assert.equal(B.isDemoCustomer(db, musterbau), true);
+  const real = db.prepare("INSERT INTO customers (name, created_at) VALUES ('Echte Firma GmbH', ?)").run(Date.now()).lastInsertRowid;
+  assert.equal(B.isDemoCustomer(db, real), false);
+  // Gleicher Name, aber ohne Demo-Ticket: kein Demo-Kunde.
+  const same = db.prepare("INSERT INTO customers (name, created_at) VALUES ('Kanzlei Muster & Partner ', ?)").run(Date.now()).lastInsertRowid;
+  assert.equal(B.isDemoCustomer(db, same), false);
+});

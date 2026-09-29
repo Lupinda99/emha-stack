@@ -516,7 +516,19 @@ function runRow(db, run, { withItems = false } = {}) {
   return out;
 }
 
+// Demo-Kunden (Demo-Seed, seed-demo.js): die drei fiktiven Kunden UND ein Demo-Ticket mit der Demo-Beschreibung.
+// Ein Sammellauf („alle mit Aktivität") nimmt sie nicht mit — sonst landeten Demo-Zeiten und -Material
+// (mit Preisen) in echten Rechnungsläufen. Ein bewusst gewählter Einzellauf bleibt möglich.
+const DEMO_CUSTOMER_NAMES = ["Musterbau GmbH", "Zahnarztpraxis Dr. Beispiel", "Kanzlei Muster & Partner"];
+const DEMO_TICKET_MARK = "Demo-Ticket: Beschreibung des gemeldeten Problems";
+function isDemoCustomer(db, customerId) {
+  const c = db.prepare("SELECT name FROM customers WHERE id = ?").get(customerId);
+  if (!c || !DEMO_CUSTOMER_NAMES.includes(c.name)) return false;
+  return !!db.prepare("SELECT 1 FROM tickets WHERE customer_id = ? AND instr(description, ?) > 0 LIMIT 1").get(customerId, DEMO_TICKET_MARK);
+}
+
 module.exports = {
+  isDemoCustomer, DEMO_CUSTOMER_NAMES, DEMO_TICKET_MARK,
   LOCKED_STATES, PUSH_LOCK_MS, BillingError, computeDraft, saveDraft, finalize, cancel, deleteDraft, purgeDraftsOf, remapCustomer, pushPending, nextRunNo,
   runRow, snapshotOf, intact, totalsOf, sha256, periodText, billingStart, contractHasBilledPeriods, contractHasBilledItems,
 };

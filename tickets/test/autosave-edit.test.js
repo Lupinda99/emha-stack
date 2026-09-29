@@ -161,7 +161,9 @@ test("Regel: Umbenennen und Zwischenstände ohne Inhaltsänderung lassen das Ged
   assert.equal((await call("PUT", `/api/automations/${id}`, { ...rule, name: "Liegengebliebene melden" }, AS)).status, 200);
   assert.equal(runs(), 1, "gleicher Stand noch einmal: unverändert");
   assert.equal((await call("PUT", `/api/automations/${id}`, { ...rule, name: "Liegengebliebene melden", actions: { comment: "Bitte prüfen!" } }, AS)).status, 200);
-  assert.equal(runs(), 0, "geänderte Aktion = andere Regel");
+  assert.equal(runs(), 1, "aktive Regel: Zwischenstand (X-Autosave) setzt nichts zurück");
+  assert.equal((await call("PUT", `/api/automations/${id}`, { ...rule, name: "Liegengebliebene melden", actions: { comment: "Bitte prüfen!!" } })).status, 200);
+  assert.equal(runs(), 0, "„Fertig“ ohne Kopf: geänderte Aktion = andere Regel");
 });
 
 test("Regel: unvollständiger Stand wird vom Server abgelehnt (Client sendet ihn nie)", async () => {
@@ -227,4 +229,50 @@ test("Wartungsplan: Titel-Zwischenstand verschiebt den nächsten Termin nicht", 
   const row = db.prepare("SELECT title, next_run_at FROM recurring_tickets WHERE id = ?").get(id);
   assert.equal(row.title, "Serverprüfung Quartal");
   assert.equal(row.next_run_at, next);
+});
+
+// --- Review Welle 4: aktive Regeln ---------------------------------------------------------------------
+test("X-Autosave leert bei einer AKTIVEN Regel weder Gedächtnis noch RMM-Zustand, „Fertig“ (ohne Kopf) schon", async () => {
+  const cust = (await call("POST", "/api/customers", { name: "Aktive Regeln GmbH" })).data.id;
+  const tid = (await call("POST", "/api/tickets", { customerId: cust, title: "T", priority: "normal" })).data.id;
+  const rule = { name: "Aktiv", trigger: "inaktiv", conditions: { days: 14 }, actions: { comment: "Nachfassen" }, active: true };
+  const id = (await call("POST", "/api/automations", rule)).data.id;
+  const rmm = { name: "Aktiv RMM", trigger: "rmm_offline", conditions: { device: "server", minutes: 20 }, actions: { priority: "kritisch", autoClose: true }, active: true };
+  const rid = (await call("POST", "/api/automations", rmm)).data.id;
+  db.prepare("INSERT INTO automation_runs (automation_id, ticket_id, run_at) VALUES (?, ?, ?)").run(id, tid, Date.now());
+  db.prepare("INSERT INTO automation_rmm_state (automation_id, device_key, ticket_id, device_name, detail, opened_at) VALUES (?, ?, ?, ?, ?, ?)").run(rid, "g1", tid, "SRV", "offline", Date.now());
+  const runs = () => db.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE automation_id = ?").get(id).n;
+  const states = () => db.prepare("SELECT COUNT(*) AS n FROM automation_rmm_state WHERE automation_id = ?").get(rid).n;
+  const AS = { ...AUTH, "X-Autosave": "1" };
+
+  assert.equal((await call("PUT", `/api/automations/${id}`, { ...rule, conditions: { days: 1 }, actions: { comment: "Nachfassen!" } }, AS)).status, 200);
+  assert.equal(runs(), 1, "Zwischenstand einer aktiven Regel lässt das Gedächtnis stehen");
+  assert.equal((await call("PUT", `/api/automations/${rid}`, { ...rmm, conditions: { device: "server", minutes: 5 } }, AS)).status, 200);
+  assert.equal(states(), 1, "Zwischenstand einer aktiven RMM-Regel lässt den Gerätezustand stehen");
+
+  assert.equal((await call("PUT", `/api/automations/${id}`, { ...rule, conditions: { days: 1 }, actions: { comment: "Nachfassen!!" } })).status, 200);
+  assert.equal(runs(), 0, "„Fertig“ (ohne Kopf) setzt zurück");
+  assert.equal((await call("PUT", `/api/automations/${rid}`, { ...rmm, conditions: { device: "server", minutes: 9 } })).status, 200);
+  assert.equal(states(), 0);
+});
+
+test("createAutosave nach dispose(): schedule/flush wirken nicht mehr (bubbelndes change-Ereignis)", async () => {
+  const { api, timers } = loadAutosave();
+  let saved = 0;
+  const saver = api.createAutosave({ save: async () => { saved += 1; } });
+  saver.dispose();
+  saver.schedule();
+  saver.markDirty();
+  assert.equal(timers.length, 0);
+  assert.equal(await saver.flush(), true);
+  assert.equal(saved, 0);
+});
+
+test("deferredValues: gespeicherter Stand aus dem Datensatz, only wählt die zurückgehaltenen Felder", () => {
+  const { api } = loadAutosave();
+  const held = api.deferredValues(null, ["trigger", "active"], { trigger: "inaktiv", active: true, name: "x" });
+  const edited = { trigger: "rmm_offline", active: false, name: "neu" };
+  assert.deepEqual({ ...held.apply(edited, false) }, { trigger: "inaktiv", active: true, name: "neu" });
+  assert.deepEqual({ ...held.apply(edited, false, ["active"]) }, { trigger: "rmm_offline", active: true, name: "neu" });
+  assert.deepEqual({ ...held.apply(edited, true) }, edited);
 });

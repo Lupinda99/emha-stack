@@ -136,7 +136,7 @@ function registerBillingRoutes(app, { db, authUser, sendAsAttachment, pdfBuffer,
     const u = authUser(req);
     const now = Date.now();
     let ids = v.value.customerIds;
-    if (v.value.all) ids = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")}`).all().map((r) => r.id);
+    if (v.value.all) ids = db.prepare(`SELECT id FROM customers WHERE ${VIS.activeCustomerSql("id")}`).all().map((r) => r.id).filter((id) => !B.isDemoCustomer(db, id));
     const created = [];
     for (const customerId of ids) {
       if (!v.value.all) {

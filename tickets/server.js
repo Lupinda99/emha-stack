@@ -4587,12 +4587,16 @@ function createApp(options = {}) {
       // Bedingungen oder Aktionen: Umbenennen und Ein-/Ausschalten (und jeder Autosave-Zwischenstand
       // ohne Inhaltsänderung) setzen das Gedächtnis nicht zurück — sonst liefe eine aktive Regel
       // bei jedem Speichern erneut über alle alten Tickets.
-      if (row.trigger !== a.trigger || row.conditions_json !== JSON.stringify(a.conditions) || row.actions_json !== JSON.stringify(a.actions)) {
+      // Zweite Sicherung zum Client: ein Autosave-Zwischenstand (X-Autosave) einer AKTIVEN Regel leert nie
+      // ein Gedächtnis — das täte der Minutenjob sonst als Neustart der Regel auf allen Tickets/Geräten.
+      // Eine ausgeschaltete Regel läuft nicht, dort ist das Zurücksetzen harmlos und nötig.
+      const keepState = req.header("X-Autosave") === "1" && row.active;
+      if (!keepState && (row.trigger !== a.trigger || row.conditions_json !== JSON.stringify(a.conditions) || row.actions_json !== JSON.stringify(a.actions))) {
         db.prepare("DELETE FROM automation_runs WHERE automation_id = ?").run(row.id);
       }
       // RMM-Regeln: mit geändertem Auslöser oder geänderten Bedingungen gilt der alte Gerätezustand
       // nicht mehr — sonst meldete der nächste Lauf „Wieder in Ordnung" und löste das alte Ticket.
-      if (row.trigger !== a.trigger || row.conditions_json !== JSON.stringify(a.conditions)) {
+      if (!keepState && (row.trigger !== a.trigger || row.conditions_json !== JSON.stringify(a.conditions))) {
         db.prepare("DELETE FROM automation_rmm_state WHERE automation_id = ?").run(row.id);
       }
     })();
