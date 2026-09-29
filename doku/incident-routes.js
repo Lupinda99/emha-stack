@@ -88,7 +88,7 @@ function register(app, { pool, requirePermission, hasPermission, logAudit, curre
     ].filter(Boolean).join(" ");
     return {
       agent: true, scripts: scriptsOk, tools: toolsOk, haltNote,
-      reason: scriptsOk ? "" : `Die Richtlinie erlaubt auf diesem Gerät keine Skripte (scriptsEnabled, ${eff.sources.scriptsEnabled?.label || "Standard"}). Isolieren und der Beweis-Snapshot brauchen das — Richtlinie für das Gerät ändern oder vor Ort vom Netz trennen.`,
+      reason: scriptsOk ? "" : `Die Richtlinie erlaubt auf diesem Gerät keine Skripte (scriptsEnabled, ${eff.sources.scriptsEnabled?.label || policies.DEFAULT_LABEL}). Isolieren und der Beweis-Snapshot brauchen das — Richtlinie für das Gerät ändern oder vor Ort vom Netz trennen.`,
     };
   }
 

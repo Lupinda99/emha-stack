@@ -217,7 +217,7 @@ function register(app, {
     }));
     res.json({
       configured: configured(), installed: Boolean(agent.mesh_node_id), group: agent.mesh_group,
-      consent: eff.values.remoteConsent, consentSource: eff.sources.remoteConsent?.label || "Standard",
+      consent: eff.values.remoteConsent, consentSource: eff.sources.remoteConsent?.label || policies.DEFAULT_LABEL,
       wantedGroup: wantedGroup(eff, agent), lastCommand: pending, sessions: last, blocked,
     });
   });

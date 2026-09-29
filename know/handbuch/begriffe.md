@@ -35,3 +35,9 @@ kurz: Kurze Erklärungen der Wörter, die in den Apps und in diesem Handbuch imm
 | Papierkorb | Gelöschte Kunden und Datensätze liegen dort 30 Tage, bevor sie endgültig verschwinden. |
 | Rolle | Bündel von Rechten („Techniker“, „Buchhaltung“ …), das ein Administrator Benutzern zuweist. |
 | Agent | Kleines Programm auf Windows-Geräten der Kunden, das Inventar und Messwerte an die Dokumentation meldet. Derzeit im Pilotbetrieb. |
+| Globale RMM-Einstellungen | Alles, was im RMM für alle Kunden gilt (Richtlinien, Checks, Benachrichtigungen, Skripte …). Dokumentation → RMM → Globale Einstellungen. |
+| Globale Einstellungen | Die Grund-Richtlinie für alle Geräte: was der Agent darf und wie Windows-Updates laufen. |
+| Richtlinie | Ändert einzelne Werte der Globalen Einstellungen für eine Geräterolle (z. B. alle Server), einen Kunden, einen Standort oder ein Gerät. |
+| geerbt | Ein Wert ist an dieser Stelle nicht eigens eingestellt und kommt von weiter oben. „geerbt von: …“ nennt die Stelle, ein Klick führt hin. |
+| Werkseinstellung | Der eingebaute Wert, solange weder die Globalen Einstellungen noch eine Richtlinie etwas sagen. |
+| Check | Eine regelmäßige Prüfung auf Geräten mit Agent (Plattenplatz, Dienst läuft …). Schlägt sie mehrmals hintereinander fehl, gibt es einen Alarm. |

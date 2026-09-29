@@ -215,6 +215,67 @@ RMM_TOOLS.push(
   { key: "schluessel", label: "Schlüssel", group: "Zugriff", perm: "rmm.view", render: renderKeysTool },
 );
 
+// --- Schnellaktionen am Gerät (Auftrag doku-rmm 2026-09-29) --------------------------------------
+//
+// Direkt unter dem Gerätekopf (neben „Aufwecken“ und „Bearbeiten“) die häufigen Befehle. Welche
+// davon gerade gehen, sagt der Server (GET /api/agents/:id/quick-actions, lib/quick-actions.js:
+// Recht, Agent, Feature Flag, Richtlinie, Notaus) — angeboten wird nur das; was fehlt, steht mit
+// Grund eingeklappt darunter. Werkzeuge öffnen den Reiter Werkzeuge beim passenden Werkzeug,
+// Befehle laufen sofort (Neustart und Herunterfahren nur nach Rückfrage).
+const QUICK_TOOL_KEYS = { terminal: "terminal", script: "skripte", services: "dienste", message: "benutzer", remote: "fernsteuerung" };
+
+async function mountDeviceQuickActions(el, agent, openTool) {
+  if (!el || !agent || agent.status === "revoked") return;
+  let data;
+  try { data = await api(`/api/agents/${agent.id}/quick-actions`); } catch { return; }
+  const items = data.items || [];
+  const ok = items.filter((i) => i.ok);
+  const missing = items.filter((i) => !i.ok);
+  if (!ok.length && !missing.length) return;
+  const label = (i) => (i.danger ? `${i.label} …` : i.label);
+  el.innerHTML = `<nav class="dev-quick" aria-label="Schnellaktionen">
+      <span class="dev-quick-label">Schnellaktionen</span>
+      ${ok.map((i) => `<button type="button" class="btn ${i.danger ? "btn-ghost" : "btn-secondary"} btn-sm" data-quick="${escapeHtml(i.key)}">${escapeHtml(label(i))}</button>`).join("")}
+      ${ok.length ? "" : `<span class="text-sm muted">Gerade keine verfügbar.</span>`}
+    </nav>
+    ${missing.length ? `<details class="dev-hint-more"><summary>Nicht verfügbar (${missing.length}) — warum?</summary>
+      <ul class="m-0 text-sm list-plain stack">${missing.map((i) => `<li><strong>${escapeHtml(i.label)}:</strong> ${escapeHtml(i.reason)}</li>`).join("")}</ul></details>` : ""}`;
+  el.hidden = false;
+  const host = agent.hostname || "dieses Gerät";
+  const done = (out, text) => { if (!rmmHoldNotice(out)) stackDialog.notice(text); };
+  const run = async (btn, fn) => {
+    btn.disabled = true;
+    try { await fn(); } catch (err) { stackDialog.error(err.message); }
+    btn.disabled = false;
+  };
+  el.querySelectorAll("[data-quick]").forEach((btn) => btn.addEventListener("click", () => run(btn, async () => {
+    const key = btn.dataset.quick;
+    const item = items.find((i) => i.key === key);
+    if (key === "remote" && item.installed) {
+      // Fenster sofort öffnen (sonst blockiert der Browser das Popup), die Adresse folgt.
+      const win = window.open("about:blank", "_blank");
+      try {
+        const s = await api(`/api/agents/${agent.id}/remote/session`, { method: "POST", body: JSON.stringify({ mode: "desktop" }) });
+        if (win) { win.opener = null; win.location.href = s.url; } else window.location.href = s.url;
+      } catch (err) { if (win) win.close(); throw err; }
+      return;
+    }
+    if (QUICK_TOOL_KEYS[key]) { openTool(QUICK_TOOL_KEYS[key]); return; }
+    if (key === "patchScan") {
+      const out = await api(`/api/agents/${agent.id}/patches/scan`, { method: "POST" });
+      done(out, "Suche nach Updates gestartet. Das Ergebnis steht in einigen Minuten unter Werkzeuge › Windows Update.");
+    } else if (key === "reboot") {
+      if (!await stackDialog.confirm(`„${host}“ jetzt neu starten?\n\nDer Rechner startet 30 Sekunden nach Empfang neu — ohne Rückfrage, nicht gespeicherte Arbeit geht verloren. Soll der Benutzer gefragt werden: Werkzeuge › Benutzer › Neustart anfragen.`, { title: "Neu starten", confirmLabel: "Neu starten", danger: true })) return;
+      const out = await api(`/api/agents/${agent.id}/commands`, { method: "POST", body: JSON.stringify({ type: "REBOOT", params: {} }) });
+      done(out, "Neustart eingereiht — der Rechner startet, sobald der Agent den Befehl abholt.");
+    } else if (key === "shutdown") {
+      if (!await stackDialog.confirm(`„${host}“ jetzt herunterfahren?\n\nDanach ist das Gerät aus und meldet sich nicht mehr. Wieder einschalten geht nur vor Ort oder mit „Aufwecken“ (Wake-on-LAN muss eingerichtet sein).`, { title: "Herunterfahren", confirmLabel: "Herunterfahren", danger: true })) return;
+      const out = await api(`/api/agents/${agent.id}/commands`, { method: "POST", body: JSON.stringify({ type: "SHUTDOWN", params: {} }) });
+      done(out, "Herunterfahren eingereiht — das Gerät schaltet ab, sobald der Agent den Befehl abholt.");
+    }
+  })));
+}
+
 // --- SNMP-Überwachung im Geräte-Überblick ----------------------------------------------------------------
 
 const SNMP_PROFILES = { generic: "Allgemein (Name, Laufzeit)", printer: "Drucker (Verbrauchsmaterial)", ups: "USV (Batterie, Netz)", switch: "Switch (Ports)" };

@@ -8,7 +8,10 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
 
   // Katalog für die Oberfläche: Einstellungen mit Typ, Grenzen, Standard, Gruppen.
   function catalog() {
-    return { settings: policies.SETTINGS, roles: policies.ROLES, scopes: policies.SCOPES, scopeLabels: policies.SCOPE_LABELS };
+    return {
+      settings: policies.SETTINGS, roles: policies.ROLES, scopes: policies.SCOPES, scopeLabels: policies.SCOPE_LABELS,
+      templates: policies.POLICY_TEMPLATES,
+    };
   }
 
   // Aus dem Request die Ebene lesen und prüfen. Liefert {scope, ref, where, values} oder {error}.
@@ -52,8 +55,8 @@ function register(app, { pool, requirePermission, logAudit, currentUser, onPolic
         [ref.value]);
       return r.rows[0] ? { id: r.rows[0].id, label: `Gerät ${r.rows[0].name}` } : null;
     }
-    if (ref.scope === "role") return { id: undefined, label: `Rolle ${policies.ROLES[ref.value]}` };
-    return { id: undefined, label: "Global" };
+    if (ref.scope === "role") return { id: undefined, label: `Geräterolle ${policies.ROLES[ref.value]}` };
+    return { id: undefined, label: policies.SCOPE_LABELS.global };
   }
 
   app.get("/api/rmm/policies", async (req, res) => {

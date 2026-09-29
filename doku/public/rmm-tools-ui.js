@@ -253,10 +253,10 @@ function renderServicesTool(panel, agent) {
 // Ein Dialog als Promise. `collect(form)` liefert den Wert (auch asynchron); `undefined` heißt
 // "bleib offen" (etwa nach einem Fehler, den collect selbst anzeigt). Abbrechen, Escape und ein
 // Klick daneben liefern null. Schließt NUR den eigenen Dialog: wird er durch einen anderen ersetzt,
-// endet das Promise still, ohne den neuen zu schließen.
-function rmmDialog(html, formId, collect, setup) {
+// endet das Promise still, ohne den neuen zu schließen. opts.wide: breiter Formulardialog.
+function rmmDialog(html, formId, collect, setup, opts = {}) {
   return new Promise((resolve) => {
-    openDialog(html);
+    openDialog(html, opts);
     const form = document.getElementById(formId);
     let answered = false;
     const observer = new MutationObserver(() => {
@@ -277,9 +277,73 @@ function rmmDialog(html, formId, collect, setup) {
       const v = await collect(form);
       if (v !== undefined) finish(v);
     });
-    if (setup) setup(form);
+    if (setup) setup(form, finish);
     observer.observe(document.body, { childList: true, subtree: true });
   });
+}
+
+// Schritt-für-Schritt-Dialog (Auftrag doku-rmm 2026-09-29: Checks und Richtlinien „Schritt für
+// Schritt, klare Texte"). Anlegen geht Schritt für Schritt mit Zurück/Weiter; Bearbeiten
+// (linear: false) zeigt alle Schritte untereinander mit einem Speichern-Knopf — derselbe Inhalt.
+//   steps: [{ title, hint?, html, enter?(section, state), check?(section, state) → [Fehlertexte] }]
+//   onSubmit(form, state) → Wert (schließt) oder undefined (bleibt offen, Fehler steht im Dialog)
+// Liefert wie rmmDialog den Wert oder null.
+function rmmWizard({ id = "wiz-form", title, intro = "", steps, submitLabel, onSubmit, state = {}, linear = true, startAt = 0 }) {
+  let at = linear ? startAt : steps.length - 1;
+  const html = `
+    <h2>${escapeHtml(title)}</h2>
+    <form id="${id}" class="stack" novalidate>
+      ${intro ? `<p class="m-0 muted measure">${intro}</p>` : ""}
+      ${linear ? `<p class="m-0 text-sm fw-semibold muted" data-wiz-pos aria-live="polite"></p>` : ""}
+      ${steps.map((st, i) => `<section class="stack" data-step="${i}"${linear ? " hidden" : ""}>
+        <h3 class="m-0">${linear ? "" : `${i + 1}. `}${escapeHtml(st.title)}</h3>
+        ${st.hint ? `<p class="m-0 text-sm muted measure">${st.hint}</p>` : ""}
+        <div class="stack" data-step-body>${st.html || ""}</div></section>`).join("")}
+      <p class="field-error" data-wiz-error role="alert" hidden></p>
+      <div class="cluster">
+        ${linear ? `<button type="button" class="btn btn-ghost" data-wiz-back hidden>Zurück</button>` : ""}
+        <button type="submit" class="btn btn-primary" data-wiz-next>${escapeHtml(linear && at < steps.length - 1 ? "Weiter" : submitLabel)}</button>
+        <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
+      </div>
+    </form>`;
+  let form = null;
+  const section = (i) => form.querySelector(`[data-step="${i}"]`);
+  const showErrors = (errors) => {
+    const el = form.querySelector("[data-wiz-error]");
+    el.textContent = errors.join(" ");
+    el.hidden = !errors.length;
+  };
+  async function go(i) {
+    at = i;
+    showErrors([]);
+    steps.forEach((_, n) => { section(n).hidden = n !== i; });
+    if (steps[i].enter) await steps[i].enter(section(i), state);
+    form.querySelector("[data-wiz-pos]").textContent = `Schritt ${i + 1} von ${steps.length}`;
+    form.querySelector("[data-wiz-back]").hidden = i === 0;
+    form.querySelector("[data-wiz-next]").textContent = i < steps.length - 1 ? "Weiter" : submitLabel;
+    section(i).querySelector("input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea")?.focus();
+  }
+  return rmmDialog(html, id, async () => {
+    const todo = linear ? [at] : steps.map((_, i) => i);
+    const errors = todo.flatMap((i) => (steps[i].check ? steps[i].check(section(i), state) || [] : []));
+    if (errors.length) { showErrors(errors); return undefined; }
+    if (linear && at < steps.length - 1) { await go(at + 1); return undefined; }
+    showErrors([]);
+    try {
+      return await onSubmit(form, state);
+    } catch (err) {
+      showErrors([err.message || "Konnte nicht gespeichert werden."]);
+      return undefined;
+    }
+  }, (f) => {
+    form = f;
+    if (linear) {
+      form.querySelector("[data-wiz-back]").addEventListener("click", () => go(at - 1));
+      go(at);
+    } else {
+      steps.forEach((st, i) => st.enter && st.enter(section(i), state));
+    }
+  }, { wide: true });
 }
 
 // Kleiner Auswahldialog für den Starttyp. Liefert den gewählten Wert oder null.
@@ -511,7 +575,21 @@ function renderEventsTool(panel, agent) {
   });
 }
 
-// --- Richtlinie am Gerät (Kap. 60/61) ------------------------------------------------------------
+// --- Richtlinien: Begriffe und Herkunft (Kap. 60/61) ---------------------------------------------
+//
+// Auftrag doku-rmm (2026-09-29, „ich blick da stand jetzt 0 durch"): wenige Begriffe, überall gleich.
+//   Globale Einstellungen  gelten für alle Geräte (die globale Ebene)
+//   Richtlinie             ändert einzelne Werte für eine Geräterolle, einen Kunden, einen Standort
+//                          oder ein Gerät — alles andere ist geerbt
+//   geerbt von: …          der Wert kommt von weiter oben; der Name führt zur Richtlinie (Link)
+//   Werkseinstellung       eingebauter Wert, solange nirgends etwas eingestellt ist
+// Die Reihenfolge Global → Geräterolle → Kunde → Standort → Gerät ist unverändert (policies.js);
+// die genaueste gewinnt.
+
+const POLICY_SCOPE_ORDER = ["global", "role", "customer", "location", "device"];
+const POLICY_INHERIT_TEXT = "Geerbt heißt: an dieser Stelle ist nichts Eigenes eingestellt, der Wert kommt von weiter oben. "
+  + "Oben stehen die Globalen Einstellungen (gelten für alle Geräte), darunter Richtlinien für eine Geräterolle, einen Kunden, "
+  + "einen Standort oder ein einzelnes Gerät. Die genaueste gewinnt: Gerät vor Standort vor Kunde vor Geräterolle vor Global.";
 
 function policyValueText(def, value) {
   if (!def) return String(value);
@@ -520,110 +598,73 @@ function policyValueText(def, value) {
   return String(value);
 }
 
-function devicePolicyHtml() {
-  return `<div id="rmm-policy"></div>`;
+// Eine Zeile aus /api/rmm/policies als Ebene — dieselbe Form wie `layers` aus
+// /api/rmm/policies/effective (policy-store.js loadLayers), samt Bezug für den Link.
+function policyLayerOf(row, roles = {}) {
+  const label = row.scope === "global" ? "Globale Einstellungen"
+    : row.scope === "role" ? `Richtlinie Geräterolle ${roles[row.role] || row.role}`
+    : row.scope === "customer" ? `Richtlinie Kunde ${row.customer_name || row.customer_id}`
+    : row.scope === "location" ? `Richtlinie Standort ${row.location_name || row.location_id}`
+    : `Richtlinie Gerät ${row.device_name || row.general_device_id}`;
+  return {
+    id: row.id, scope: row.scope, label, role: row.role || null,
+    customerId: row.owner_customer_id || row.customer_id || null, locationId: row.location_id || null,
+    deviceId: row.general_device_id || null, settings: row.settings || {},
+  };
 }
 
-async function mountDevicePolicy(el, data) {
-  if (!el) return;
-  el.innerHTML = loadingHtml("Lädt Richtlinie …");
-  let eff;
-  try {
-    eff = await api(`/api/rmm/policies/effective?deviceId=${data.device.id}`);
-  } catch (err) {
-    el.innerHTML = rmmErrorHtml(err.message, false);
-    return;
-  }
-  const mayEdit = can("rmm.policies.edit");
-  // Was gerade nichts bewirkt (LAPS-Konto bei LAPS aus …), bleibt weg; Technisches unter Erweitert.
-  const visible = (k) => policyShown(eff.settings[k], (key) => eff.values[key]);
-  const groupSection = (g) => `
-      <section class="mt-4 card">
-        <h2 class="mt-0">${escapeHtml(g.name)}</h2>
-        <table class="data-table is-compact is-cards">
-          <caption class="sr-only">${escapeHtml(g.name)}</caption>
-          <thead><tr><th scope="col">Einstellung</th><th scope="col">Wert</th><th scope="col">Herkunft</th></tr></thead>
-          <tbody>${g.keys.filter(visible).map((k) => {
-            const def = eff.settings[k];
-            const src = eff.sources[k];
-            const inherited = src.scope === "default" ? "Standard" : src.label;
-            const help = k === "remoteLevel" ? (def.valueHelp || {})[eff.values[k]] : def.help;
-            return `<tr>
-              <th scope="row" data-label="Einstellung">${escapeHtml(def.label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
-              <td data-label="Wert"><strong>${escapeHtml(policyValueText(def, eff.values[k]))}</strong></td>
-              <td data-label="Herkunft"><div class="cluster">${escapeHtml(inherited)}${src.overrides ? ` ${rmmStatusBadge("info", "überschreibt")}` : ""}</div></td>
-            </tr>`;
-          }).join("")}</tbody>
-        </table>
-      </section>`;
-  const advanced = policyGroups(eff.settings, { advanced: true });
-  el.innerHTML = `
-    <section class="card stack">
-      <div class="toolbar">
-        <div><strong>Geräterolle:</strong> ${escapeHtml(eff.roles[eff.role] || eff.role)}
-          <span class="text-sm muted">${eff.explicitRole ? "(ausdrücklich gesetzt)" : "(automatisch erkannt)"}</span></div>
-        <span class="spacer"></span>
-        ${mayEdit && eff.agentId ? `<button type="button" class="btn btn-ghost btn-sm" data-role>Rolle ändern …</button>` : ""}
-        ${mayEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-device>Für dieses Gerät ändern …</button>` : ""}
-        <a class="btn btn-ghost btn-sm" href="#/rmm/richtlinien">Alle Richtlinien</a>
-      </div>
-      <p class="m-0 text-sm muted">Jede Einstellung kommt von genau einer Ebene: Global → Rolle → Kunde → Standort → Gerät. Die spezifischste gewinnt.</p>
-    </section>
-    ${policyGroups(eff.settings).map(groupSection).join("")}
-    ${advanced.length ? `<details class="fold mt-4"><summary>Erweitert: Intervalle, Rollout-Ringe, Agent-Updates</summary>${advanced.map(groupSection).join("")}</details>` : ""}`;
-
-  el.querySelector("[data-edit-device]")?.addEventListener("click", async () => {
-    const layer = eff.layers.find((l) => l.scope === "device");
-    const saved = await rmmEditPolicyLayer({
-      title: `Richtlinie für ${data.device.name || "dieses Gerät"}`,
-      scope: "device", ref: { deviceId: data.device.id },
-      current: layer ? layer.settings : {}, inheritedValues: effectiveWithout(eff, "device"), settings: eff.settings,
-    });
-    if (saved) mountDevicePolicy(el, data);
-  });
-  el.querySelector("[data-role]")?.addEventListener("click", async () => {
-    const role = await rmmChooseRole(eff.roles, eff.explicitRole, eff.detectedRole);
-    if (role === null) return;
-    try {
-      await api(`/api/agents/${eff.agentId}/role`, { method: "PUT", body: JSON.stringify({ role }) });
-      mountDevicePolicy(el, data);
-    } catch (err) {
-      stackDialog.error(err.message);
-    }
-  });
+// Wo eine Ebene bearbeitet wird: Global und Geräterollen unter Richtlinien, Kunde und Standort
+// beim Kunden, ein Gerät an diesem.
+function policyLayerHref(layer) {
+  if (!layer) return "";
+  if (layer.scope === "global" || layer.scope === "role") return "#/rmm/richtlinien";
+  if (layer.scope === "device" && layer.customerId && layer.deviceId) return `#/kunden/${layer.customerId}/geraete/${layer.deviceId}?tab=richtlinie`;
+  if ((layer.scope === "customer" || layer.scope === "location") && layer.customerId) return `#/kunden/${layer.customerId}/rmm?abschnitt=richtlinie`;
+  return "";
 }
 
-// Was gälte, wenn es die Ebene `scope` nicht gäbe — für die Anzeige "geerbt: …" im Editor.
-function effectiveWithout(eff, scope) {
-  const order = ["global", "role", "customer", "location", "device"];
+// „geerbt von: <Link>" bzw. „Werkseinstellung". newTab: Links aus einem offenen Dialog (Playbook 7a).
+function policyOriginHtml(layer, { newTab = false } = {}) {
+  if (!layer) return `<span title="Eingebauter Wert — gilt, solange keine Richtlinie etwas anderes sagt.">Werkseinstellung</span>`;
+  const href = policyLayerHref(layer);
+  const name = escapeHtml(layer.label);
+  return `geerbt von: ${href ? `<a href="${href}"${newTab ? ' target="_blank" rel="noopener"' : ""}>${name}</a>` : name}`;
+}
+function policyOriginText(layer) {
+  return layer ? `von ${layer.label}` : "Werkseinstellung";
+}
+
+function policyInheritFoldHtml() {
+  return `<details class="fold"><summary>Was heißt „geerbt“?</summary><p class="m-0 text-sm measure">${escapeHtml(POLICY_INHERIT_TEXT)}</p></details>`;
+}
+
+// Werte und Herkunft aus Ebenen, wie policies.effectivePolicy auf dem Server. sources[k] ist die
+// Ebene, von der der Wert kommt, oder null (Werkseinstellung).
+function policyResolve(settings, layers) {
   const values = {};
-  for (const [k, def] of Object.entries(eff.settings)) values[k] = def.default;
-  for (const s of order) {
-    if (s === scope) continue;
-    const layer = eff.layers.find((l) => l.scope === s);
-    if (!layer) continue;
-    for (const [k, v] of Object.entries(policyExpand(eff.settings, layer.settings))) if (v !== null && v !== undefined) values[k] = v;
+  const sources = {};
+  for (const [k, def] of Object.entries(settings)) { values[k] = def.default; sources[k] = null; }
+  const rank = (l) => POLICY_SCOPE_ORDER.indexOf(l.scope);
+  for (const layer of [...(layers || [])].sort((a, b) => rank(a) - rank(b))) {
+    for (const [k, v] of Object.entries(policyExpand(settings, layer.settings))) {
+      if (!settings[k] || v === null || v === undefined) continue;
+      values[k] = v;
+      sources[k] = layer;
+    }
   }
-  return values;
+  if (settings.remoteLevel) {
+    const levelKeys = Object.keys(settings).filter((k) => settings[k].level);
+    values.remoteLevel = policyLevelOf(settings, values);
+    sources.remoteLevel = levelKeys.map((k) => sources[k])
+      .reduce((a, b) => (b && (!a || rank(b) > rank(a)) ? b : a), null);
+  }
+  return { values, sources };
 }
 
-function rmmChooseRole(roles, explicitRole, detectedRole) {
-  return rmmDialog(`
-    <h2>Geräterolle</h2>
-    <form id="role-form" class="stack">
-      <div class="field">
-        <label for="role-select">Rolle</label>
-        <select id="role-select">
-          <option value="">automatisch${detectedRole && roles[detectedRole] ? ` (erkannt: ${escapeHtml(roles[detectedRole])})` : ""}</option>
-          ${Object.entries(roles).map(([k, label]) => `<option value="${k}" ${k === explicitRole ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}
-        </select>
-        <p class="hint">Die Rolle wählt die Rollen-Ebene der Richtlinie (z. B. Server: kein automatischer Neustart).</p>
-      </div>
-      <div class="cluster">
-        <button type="submit" class="btn btn-primary">Speichern</button>
-        <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
-      </div>
-    </form>`, "role-form", (form) => form.querySelector("#role-select").value);
+function policyLevelOf(settings, values) {
+  const levelKeys = Object.keys(settings).filter((k) => settings[k].level);
+  const presets = (settings.remoteLevel && settings.remoteLevel.presets) || {};
+  return Object.keys(presets).find((lvl) => levelKeys.every((k) => values[k] === presets[lvl][k])) || "custom";
 }
 
 // Einstellungen gruppiert, ohne die abgeleitete Stufe; `advanced` getrennt (Erweitert).
@@ -659,25 +700,138 @@ function policyShown(def, valueOf) {
   return Object.entries(def.showIf).every(([k, allowed]) => allowed.includes(valueOf(k)));
 }
 
-// Editor für EINE Ebene. Fernwartung als Stufe (Eingeschränkt/Standard/Voll) oder Individuell mit
-// den Einzelschaltern; technische Einstellungen unter „Erweitert"; Einstellungen, die gerade nichts
-// bewirken, ausgeblendet. Liefert true, wenn gespeichert wurde.
-async function rmmEditPolicyLayer({ title, scope, ref, current, inheritedValues, settings }) {
+// Kurzfassung einer Richtlinie: „Windows Update: nach Freigabe · Neustart nach Updates: nie".
+function policySummaryHtml(settings, obj, empty = "ändert nichts") {
+  const entries = Object.entries(obj || {});
+  if (!entries.length) return `<span class="muted">${escapeHtml(empty)}</span>`;
+  return entries.map(([k, v]) => `${escapeHtml(settings[k]?.label || k)}: <strong>${escapeHtml(policyValueText(settings[k], v))}</strong>`).join(" · ");
+}
+
+// --- Richtlinie am Gerät (Reiter Richtlinie) -----------------------------------------------------
+
+function devicePolicyHtml() {
+  return `<div id="rmm-policy"></div>`;
+}
+
+async function mountDevicePolicy(el, data) {
+  if (!el) return;
+  el.innerHTML = loadingHtml("Lädt Richtlinie …");
+  let eff;
+  try {
+    eff = await api(`/api/rmm/policies/effective?deviceId=${data.device.id}`);
+  } catch (err) {
+    el.innerHTML = rmmErrorHtml(err.message, false);
+    return;
+  }
+  const mayEdit = can("rmm.policies.edit");
+  const layerOf = (src) => (!src || src.scope === "default" ? null : eff.layers.find((l) => l.scope === src.scope) || { scope: src.scope, label: src.label });
+  const ownLayer = eff.layers.find((l) => l.scope === "device");
+  // Was gerade nichts bewirkt (LAPS-Konto bei LAPS aus …), bleibt weg; Technisches unter Erweitert.
+  const visible = (k) => policyShown(eff.settings[k], (key) => eff.values[key]);
+  const groupSection = (g) => `
+      <section class="mt-4 card">
+        <h2 class="mt-0">${escapeHtml(g.name)}</h2>
+        <table class="data-table is-compact is-cards">
+          <caption class="sr-only">${escapeHtml(g.name)}</caption>
+          <thead><tr><th scope="col">Einstellung</th><th scope="col">Wert</th><th scope="col">Woher</th></tr></thead>
+          <tbody>${g.keys.filter(visible).map((k) => {
+            const def = eff.settings[k];
+            const src = eff.sources[k];
+            const help = k === "remoteLevel" ? (def.valueHelp || {})[eff.values[k]] : def.help;
+            return `<tr>
+              <th scope="row" data-label="Einstellung">${escapeHtml(def.label)}${help ? `<div class="text-xs fw-normal muted">${escapeHtml(help)}</div>` : ""}</th>
+              <td data-label="Wert"><strong>${escapeHtml(policyValueText(def, eff.values[k]))}</strong></td>
+              <td data-label="Woher">${src && src.scope === "device" ? rmmStatusBadge("info", "an diesem Gerät eingestellt") : policyOriginHtml(layerOf(src))}</td>
+            </tr>`;
+          }).join("")}</tbody>
+        </table>
+      </section>`;
+  const advanced = policyGroups(eff.settings, { advanced: true });
+  el.innerHTML = `
+    <section class="card stack">
+      <div class="toolbar">
+        <div><strong>Geräterolle:</strong> ${escapeHtml(eff.roles[eff.role] || eff.role)}
+          <span class="text-sm muted">${eff.explicitRole ? "(von Hand gesetzt)" : "(vom Agenten erkannt)"}</span></div>
+        <span class="spacer"></span>
+        ${mayEdit && eff.agentId ? `<button type="button" class="btn btn-ghost btn-sm" data-role>Rolle ändern …</button>` : ""}
+        ${mayEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-device>${ownLayer ? "Richtlinie dieses Geräts bearbeiten …" : "Richtlinie für dieses Gerät anlegen …"}</button>` : ""}
+        <a class="btn btn-ghost btn-sm" href="#/rmm/richtlinien">Alle Richtlinien</a>
+      </div>
+      <p class="m-0 text-sm muted measure">Was auf diesem Gerät gilt. Die Spalte „Woher“ zeigt, wo ein Wert eingestellt ist — ein Klick führt dorthin.
+        ${ownLayer ? `Dieses Gerät hat eine eigene Richtlinie: ${policySummaryHtml(eff.settings, ownLayer.settings)}.` : "Dieses Gerät hat keine eigene Richtlinie; alles ist geerbt."}</p>
+      ${policyInheritFoldHtml()}
+    </section>
+    ${policyGroups(eff.settings).map(groupSection).join("")}
+    ${advanced.length ? `<details class="fold mt-4"><summary>Erweitert: Intervalle, Rollout-Ringe, Agent-Updates</summary>${advanced.map(groupSection).join("")}</details>` : ""}`;
+
+  el.querySelector("[data-edit-device]")?.addEventListener("click", async () => {
+    const saved = await rmmEditPolicyLayer({
+      title: `Richtlinie für ${data.device.name || "dieses Gerät"}`,
+      scope: "device", ref: { deviceId: data.device.id }, target: `das Gerät ${data.device.name || ""}`.trim(),
+      current: ownLayer ? ownLayer.settings : {},
+      inherited: policyResolve(eff.settings, eff.layers.filter((l) => l.scope !== "device")), settings: eff.settings,
+      removable: Boolean(ownLayer),
+    });
+    if (saved) mountDevicePolicy(el, data);
+  });
+  el.querySelector("[data-role]")?.addEventListener("click", async () => {
+    const role = await rmmChooseRole(eff.roles, eff.explicitRole, eff.detectedRole);
+    if (role === null) return;
+    try {
+      await api(`/api/agents/${eff.agentId}/role`, { method: "PUT", body: JSON.stringify({ role }) });
+      mountDevicePolicy(el, data);
+    } catch (err) {
+      stackDialog.error(err.message);
+    }
+  });
+}
+
+function rmmChooseRole(roles, explicitRole, detectedRole) {
+  return rmmDialog(`
+    <h2>Geräterolle</h2>
+    <form id="role-form" class="stack">
+      <div class="field">
+        <label for="role-select">Rolle</label>
+        <select id="role-select">
+          <option value="">automatisch${detectedRole && roles[detectedRole] ? ` (erkannt: ${escapeHtml(roles[detectedRole])})` : ""}</option>
+          ${Object.entries(roles).map(([k, label]) => `<option value="${k}" ${k === explicitRole ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}
+        </select>
+        <p class="hint">Die Rolle entscheidet, welche Richtlinie für Geräterollen gilt (z. B. Server: kein automatischer Neustart).</p>
+      </div>
+      <div class="cluster">
+        <button type="submit" class="btn btn-primary">Speichern</button>
+        <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
+      </div>
+    </form>`, "role-form", (form) => form.querySelector("#role-select").value);
+}
+
+// --- Felder des Richtlinien-Editors --------------------------------------------------------------
+//
+// Einmal gebaut, zweimal genutzt: im Dialog „Richtlinie bearbeiten" (rmmEditPolicyLayer) und im
+// letzten Schritt von „Richtlinie anlegen" (rmmPolicyWizard). Fernwartung als Stufe
+// (Eingeschränkt/Standard/Voll) oder Individuell mit den Einzelschaltern; Technisches unter
+// „Erweitert"; Einstellungen, die gerade nichts bewirken, ausgeblendet. Jedes leere Feld sagt, was
+// dann gilt und woher: „geerbt: ja (von Globale Einstellungen)".
+//   ctx: { settings, current, inherited: {values, sources} }
+
+function policyFieldsHtml({ settings, current, inherited }) {
   const has = (key) => Object.prototype.hasOwnProperty.call(current, key);
   const levelDef = settings.remoteLevel;
   const levelKeys = Object.keys(settings).filter((k) => settings[k].level);
-  const inheritedLevel = levelDef ? (Object.keys(levelDef.valueHelp || {}).find((lvl) => levelKeys.every((k) => inheritedValues[k] === policyLevelValue(settings, lvl, k))) || "custom") : "";
+  const iv = inherited.values;
+  const inheritedLevel = levelDef ? policyLevelOf(settings, iv) : "";
   const startLevel = has("remoteLevel") ? current.remoteLevel : levelKeys.some(has) ? "custom" : "";
+  const inhText = (key, valueText) => `geerbt: ${valueText} (${policyOriginText(inherited.sources[key])})`;
 
   const control = (key) => {
     const def = settings[key];
-    const inh = `geerbt (${policyValueText(def, inheritedValues[key])})`;
+    const inh = inhText(key, policyValueText(def, iv[key]));
     const showIf = def.showIf ? ` data-show-if="${escapeHtml(JSON.stringify(def.showIf))}"` : "";
     if (def.type === "int") {
       return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
         <input id="pol-${key}" data-key="${key}" type="number" min="${def.min}" max="${def.max}" step="1"
                value="${has(key) ? current[key] : ""}" placeholder="${escapeHtml(inh)}">
-        <p class="hint">leer = ${escapeHtml(inh)}; erlaubt ${def.min}–${def.max}${def.help ? `. ${escapeHtml(def.help)}` : ""}</p></div>`;
+        <p class="hint">Leer lassen = ${escapeHtml(inh)}. Erlaubt ${def.min}–${def.max}${def.help ? `. ${escapeHtml(def.help)}` : ""}</p></div>`;
     }
     const opts = def.type === "bool" ? [[true, "ja"], [false, "nein"]] : def.values.map((v) => [v, policyValueText(def, v)]);
     return `<div class="field"${showIf}><label for="pol-${key}">${escapeHtml(def.label)}</label>
@@ -687,90 +841,350 @@ async function rmmEditPolicyLayer({ title, scope, ref, current, inheritedValues,
       </select>${def.help ? `<p class="hint">${escapeHtml(def.help)}</p>` : ""}</div>`;
   };
   const levelControl = () => `
-    <div class="field"><label for="pol-level">Stufe</label>
+    <div class="field"><label for="pol-level">Stufe der Fernwartung</label>
       <select id="pol-level">
-        <option value="">geerbt (${escapeHtml(levelDef.valueLabels[inheritedLevel] || inheritedLevel)})</option>
+        <option value="">${escapeHtml(inhText("remoteLevel", levelDef.valueLabels[inheritedLevel] || inheritedLevel))}</option>
         ${levelDef.values.map((v) => `<option value="${v}" ${startLevel === v ? "selected" : ""}>${escapeHtml(levelDef.valueLabels[v])}</option>`).join("")}
-        <option value="custom" ${startLevel === "custom" ? "selected" : ""}>Individuell …</option>
+        <option value="custom" ${startLevel === "custom" ? "selected" : ""}>Individuell — jeden Schalter einzeln …</option>
       </select>
       <p class="hint" id="pol-level-help"></p></div>
     <div class="stack" id="pol-level-keys">${levelKeys.map(control).join("")}</div>`;
-  const groupHtml = (g) => `<fieldset class="fieldset-plain stack"><legend><strong>${escapeHtml(g.name)}</strong></legend>
+  const groupHtml = (g) => `<fieldset class="field-group"><legend>${escapeHtml(g.name)}</legend>
     ${g.name === levelDef?.group ? levelControl() : ""}
     ${g.keys.filter((k) => k !== "remoteLevel" && !settings[k].level).map(control).join("")}</fieldset>`;
   const advancedGroups = policyGroups(settings, { advanced: true });
+  return `<div class="field-groups">${policyGroups(settings).map(groupHtml).join("")}</div>
+    ${advancedGroups.length ? `<details class="fold"><summary>Erweitert: Intervalle, Rollout-Ringe, Agent-Updates</summary>
+      <div class="field-groups">${advancedGroups.map(groupHtml).join("")}</div></details>` : ""}`;
+}
 
+function policyFieldsWire(root, { settings, inherited }) {
+  const levelSel = root.querySelector("#pol-level");
+  const levelDef = settings.remoteLevel;
+  const levelKeys = Object.keys(settings).filter((k) => settings[k].level);
+  const inheritedLevel = levelDef ? policyLevelOf(settings, inherited.values) : "";
+  const valueOf = (key) => {
+    const input = root.querySelector(`[data-key="${key}"]`);
+    if (!input || input.value === "") return inherited.values[key];
+    return settings[key].type === "int" ? Number(input.value) : JSON.parse(input.value);
+  };
+  const sync = () => {
+    for (const el of root.querySelectorAll("[data-show-if]")) el.hidden = !policyShown({ showIf: JSON.parse(el.dataset.showIf) }, valueOf);
+    if (!levelSel) return;
+    const lvl = levelSel.value;
+    root.querySelector("#pol-level-keys").hidden = lvl !== "custom";
+    const shown = lvl === "" ? inheritedLevel : lvl;
+    root.querySelector("#pol-level-help").textContent = shown === "custom"
+      ? "Jeder Schalter einzeln; leer = geerbt."
+      : (levelDef.valueHelp || {})[shown] || "";
+  };
+  levelSel?.addEventListener("change", () => {
+    // Von einer Stufe zu Individuell: mit den Werten der bisherigen Stufe beginnen.
+    if (levelSel.value === "custom") {
+      const from = levelSel.dataset.prev || inheritedLevel;
+      if (from && from !== "custom") {
+        for (const k of levelKeys) {
+          const input = root.querySelector(`[data-key="${k}"]`);
+          if (input && input.value === "") input.value = JSON.stringify(policyLevelValue(settings, from, k));
+        }
+      }
+    }
+    levelSel.dataset.prev = levelSel.value;
+    sync();
+  });
+  if (levelSel) levelSel.dataset.prev = levelSel.value;
+  root.addEventListener("change", sync);
+  sync();
+}
+
+// Was im Formular steht, als Ebene (nur Felder mit eigenem Wert).
+function policyFieldsCollect(root, { settings }) {
+  const level = root.querySelector("#pol-level")?.value || "";
+  const next = {};
+  for (const input of root.querySelectorAll("[data-key]")) {
+    const key = input.dataset.key;
+    if (input.value === "") continue;
+    // Stufe gewählt oder geerbt: die Einzelschalter gehören nicht in diese Ebene.
+    if (settings[key].level && level !== "custom") continue;
+    next[key] = settings[key].type === "int" ? Number(input.value) : JSON.parse(input.value);
+  }
+  if (level && level !== "custom") next.remoteLevel = level;
+  return next;
+}
+
+// Prüfung vor dem Speichern (der Server prüft dasselbe noch einmal: policies.validateLayer).
+function policyFieldsCheck(root, { settings }) {
+  const errors = [];
+  for (const input of root.querySelectorAll('input[type="number"][data-key]')) {
+    if (input.value === "") continue;
+    const def = settings[input.dataset.key];
+    const n = Number(input.value);
+    if (!Number.isInteger(n) || n < def.min || n > def.max) errors.push(`${def.label}: erlaubt sind ${def.min} bis ${def.max}.`);
+  }
+  return errors;
+}
+
+// Dialog „Richtlinie bearbeiten" für EINE Ebene. Liefert true, wenn gespeichert wurde.
+//   inherited  {values, sources} — was ohne diese Ebene gälte und woher (policyResolve)
+//   target     Wortlaut für den Hinweis („den Kunden Muster GmbH")
+//   removable  Knopf „Richtlinie entfernen" (nicht bei den Globalen Einstellungen)
+async function rmmEditPolicyLayer({ title, scope, ref, current, inherited, settings, target = "", removable = false }) {
+  const ctx = { settings, current: current || {}, inherited };
   const saved = await rmmDialog(`
     <h2>${escapeHtml(title)}</h2>
-    <form id="pol-form" class="stack">
-      <p class="m-0 muted">Nur was hier einen eigenen Wert bekommt, überschreibt die höheren Ebenen.</p>
-      ${policyGroups(settings).map(groupHtml).join("")}
-      ${advancedGroups.length ? `<details class="fold"><summary>Erweitert: Intervalle, Rollout-Ringe, Agent-Updates</summary>
-        <div class="stack">${advancedGroups.map(groupHtml).join("")}</div></details>` : ""}
+    <form id="pol-form" class="stack" novalidate>
+      <p class="m-0 muted measure">${scope === "global"
+        ? "Die Globalen Einstellungen gelten für alle Geräte, solange keine Richtlinie für eine Geräterolle, einen Kunden, einen Standort oder ein Gerät etwas anderes sagt. Leere Felder nehmen die Werkseinstellung."
+        : `Nur was hier einen eigenen Wert bekommt, gilt anders${target ? ` für ${escapeHtml(target)}` : ""}. Leere Felder bleiben geerbt — dahinter steht, welcher Wert dann gilt und woher er kommt.`}</p>
+      ${policyInheritFoldHtml()}
+      ${policyFieldsHtml(ctx)}
       <p class="field-error" id="pol-error" role="alert" hidden></p>
       <div class="cluster">
         <button type="submit" class="btn btn-primary">Speichern</button>
         <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
+        ${removable ? `<button type="button" class="btn btn-danger ml-auto" data-pol-remove>Richtlinie entfernen …</button>` : ""}
       </div>
     </form>`, "pol-form", async (form) => {
-    const level = form.querySelector("#pol-level")?.value || "";
-    const next = {};
-    for (const input of form.querySelectorAll("[data-key]")) {
-      const key = input.dataset.key;
-      if (input.value === "") continue;
-      // Stufe gewählt oder geerbt: die Einzelschalter gehören nicht in diese Ebene.
-      if (settings[key].level && level !== "custom") continue;
-      next[key] = settings[key].type === "int" ? Number(input.value) : JSON.parse(input.value);
-    }
-    if (level && level !== "custom") next.remoteLevel = level;
     const errEl = form.querySelector("#pol-error");
+    const errors = policyFieldsCheck(form, ctx);
+    if (errors.length) { errEl.textContent = errors.join(" "); errEl.hidden = false; return undefined; }
     try {
-      await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify({ scope, ...ref, settings: next }) });
+      await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify({ scope, ...ref, settings: policyFieldsCollect(form, ctx) }) });
       return true;
     } catch (err) {
       errEl.textContent = err.message;
       errEl.hidden = false;
       return undefined;
     }
-  }, (form) => {
-    const levelSel = form.querySelector("#pol-level");
-    const valueOf = (key) => {
-      const input = form.querySelector(`[data-key="${key}"]`);
-      if (!input || input.value === "") return inheritedValues[key];
-      return settings[key].type === "int" ? Number(input.value) : JSON.parse(input.value);
-    };
-    const sync = () => {
-      for (const el of form.querySelectorAll("[data-show-if]")) el.hidden = !policyShown({ showIf: JSON.parse(el.dataset.showIf) }, valueOf);
-      if (!levelSel) return;
-      const lvl = levelSel.value;
-      form.querySelector("#pol-level-keys").hidden = lvl !== "custom";
-      const shown = lvl === "" ? inheritedLevel : lvl;
-      form.querySelector("#pol-level-help").textContent = shown === "custom"
-        ? "Jeder Schalter einzeln; leer = geerbt."
-        : (levelDef.valueHelp || {})[shown] || "";
-    };
-    levelSel?.addEventListener("change", () => {
-      // Von einer Stufe zu Individuell: mit den Werten der bisherigen Stufe beginnen.
-      if (levelSel.value === "custom") {
-        const from = levelSel.dataset.prev || inheritedLevel;
-        if (from && from !== "custom") {
-          for (const k of levelKeys) {
-            const input = form.querySelector(`[data-key="${k}"]`);
-            if (input && input.value === "") input.value = JSON.stringify(policyLevelValue(settings, from, k));
-          }
-        }
-      }
-      levelSel.dataset.prev = levelSel.value;
-      sync();
+  }, (form, finish) => {
+    policyFieldsWire(form, ctx);
+    // Entfernen wirkt wie Speichern: der Dialog schließt, die Seite lädt neu.
+    form.querySelector("[data-pol-remove]")?.addEventListener("click", async () => {
+      if (await rmmRemovePolicy({ scope, ref, name: title })) finish(true);
     });
-    if (levelSel) levelSel.dataset.prev = levelSel.value;
-    form.addEventListener("change", sync);
-    sync();
-  });
+  }, { wide: true });
   return saved === true;
 }
 
+// Richtlinie entfernen = leere Ebene speichern (der Server löscht die Zeile). Liefert true.
+async function rmmRemovePolicy({ scope, ref, name }) {
+  if (!await stackDialog.confirm(`„${name}“ entfernen?\n\nDanach gelten dort wieder die geerbten Werte (Globale Einstellungen bzw. die nächste Richtlinie darüber).`, { title: "Richtlinie entfernen", confirmLabel: "Entfernen", danger: true })) return false;
+  try {
+    await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify({ scope, ...ref, settings: {} }) });
+    return true;
+  } catch (err) {
+    stackDialog.error(err.message);
+    return false;
+  }
+}
+
+// --- Richtlinie anlegen: Schritt für Schritt (Auftrag doku-rmm 2026-09-29) ----------------------
+//
+// Wie „Check anlegen": 1. Für welche Geräte? 2. Vorlage wählen 3. Werte prüfen und speichern.
+// Die Vorlagen kommen vom Server (policies.POLICY_TEMPLATES) und sind nur Startwerte im Formular.
+// Gibt es für das Ziel schon eine Richtlinie, sind ihre Werte vorausgefüllt (die Vorlage legt
+// sich darüber) — anlegen und ergänzen ist derselbe Weg.
+//   catalog  { settings, roles, templates } aus /api/rmm/policies
+//   rows     Zeilen aus /api/rmm/policies (bestehende Richtlinien, Vererbung für Kunde/Standort)
+//   preset   { scope, customerId, customerName, locationId? } — Ziel steht schon fest (Kundenseite)
+const POLICY_TARGETS = {
+  role: { label: "Eine Geräterolle bei allen Kunden", hint: "z. B. alle Windows-Server: Updates nur nach Freigabe, kein automatischer Neustart." },
+  customer: { label: "Alle Geräte eines Kunden", hint: "z. B. ein Kunde mit Vollbetreuung: voller Fernzugriff." },
+  location: { label: "Alle Geräte an einem Standort", hint: "z. B. eine Filiale, die nur überwacht wird." },
+  device: { label: "Ein einzelnes Gerät", hint: "Ausnahme für genau ein Gerät, z. B. eine Maschinensteuerung ohne Updates." },
+};
+const POLICY_ROLE_TEMPLATE = {
+  "windows-workstation": "workstation", "windows-notebook": "workstation",
+  "windows-server": "server", "domain-controller": "server", "terminal-server": "server", "hyper-v-host": "server",
+};
+
+async function rmmPolicyWizard({ catalog, rows, preset = null }) {
+  const { settings, roles, templates = {} } = catalog;
+  const layers = rows.map((r) => policyLayerOf(r, roles));
+  const globalLayer = layers.find((l) => l.scope === "global");
+  let customers = null;
+  const loadCustomers = async () => {
+    if (!customers) customers = await api("/api/customers").then((r) => r.customers || []).catch(() => []);
+    return customers;
+  };
+  const opt = (v, label, sel) => `<option value="${escapeHtml(String(v))}"${sel ? " selected" : ""}>${escapeHtml(label)}</option>`;
+
+  // Ziel aus Schritt 1 → { scope, ref, name, existing, inherited }
+  async function resolveTarget(sec, state) {
+    const scope = preset ? preset.scope : sec.querySelector("input[name=pw-scope]:checked")?.value;
+    const t = { scope };
+    if (scope === "role") {
+      const role = sec.querySelector("#pw-role").value;
+      Object.assign(t, { ref: { role }, name: `Geräterolle ${roles[role]}`, role });
+      t.existing = layers.find((l) => l.scope === "role" && l.role === role);
+      t.inherited = policyResolve(settings, globalLayer ? [globalLayer] : []);
+    } else if (scope === "customer") {
+      const cid = Number(preset ? preset.customerId : sec.querySelector("#pw-cust").value);
+      const name = preset ? preset.customerName : sec.querySelector("#pw-cust").selectedOptions[0]?.textContent;
+      Object.assign(t, { ref: { customerId: cid }, name: `Kunde ${name}`, customerId: cid });
+      t.existing = layers.find((l) => l.scope === "customer" && l.customerId === cid);
+      t.inherited = policyResolve(settings, globalLayer ? [globalLayer] : []);
+    } else if (scope === "location") {
+      const cid = Number(preset ? preset.customerId : sec.querySelector("#pw-cust").value);
+      const lid = Number(preset && preset.locationId ? preset.locationId : sec.querySelector("#pw-loc").value);
+      const lname = preset && preset.locationName ? preset.locationName : sec.querySelector("#pw-loc").selectedOptions[0]?.textContent;
+      Object.assign(t, { ref: { locationId: lid }, name: `Standort ${lname}`, customerId: cid });
+      t.existing = layers.find((l) => l.scope === "location" && l.locationId === lid);
+      t.inherited = policyResolve(settings, layers.filter((l) => l.scope === "global" || (l.scope === "customer" && l.customerId === cid)));
+    } else if (scope === "device") {
+      const did = Number(sec.querySelector("#pw-dev").value);
+      const dname = sec.querySelector("#pw-dev").selectedOptions[0]?.textContent || "";
+      const eff = await api(`/api/rmm/policies/effective?deviceId=${did}`);
+      Object.assign(t, { ref: { deviceId: did }, name: `Gerät ${dname.replace(/ \(.*\)$/, "")}` });
+      t.existing = eff.layers.find((l) => l.scope === "device");
+      t.inherited = policyResolve(settings, eff.layers.filter((l) => l.scope !== "device"));
+    }
+    state.target = t;
+  }
+
+  const step1 = {
+    title: "Für welche Geräte?",
+    hint: "Eine Richtlinie ändert einzelne Werte der Globalen Einstellungen für eine Auswahl von Geräten. Alles, was sie nicht ändert, bleibt geerbt.",
+    html: `
+      <fieldset class="fieldset-plain stack stack-sm"><legend class="sr-only">Für welche Geräte?</legend>
+        ${Object.entries(POLICY_TARGETS).map(([k, t], i) => `<label class="check"><input type="radio" name="pw-scope" value="${k}"${i === 0 ? " checked" : ""}>
+          <span><strong>${escapeHtml(t.label)}</strong><br><span class="text-sm muted">${escapeHtml(t.hint)}</span></span></label>`).join("")}
+      </fieldset>
+      <div class="field" data-pw-for="role"><label for="pw-role">Geräterolle</label>
+        <select id="pw-role">${Object.entries(roles).map(([k, l]) => opt(k, l, false)).join("")}</select>
+        <span class="hint">Die Rolle erkennt der Agent selbst (Server, Arbeitsplatz, Domain Controller …); ändern lässt sie sich am Gerät im Reiter Richtlinie.</span></div>
+      <div class="field" data-pw-for="customer location device"><label for="pw-cust">Kunde</label>
+        <select id="pw-cust" data-search><option value="">Lädt …</option></select></div>
+      <div class="field" data-pw-for="location"><label for="pw-loc">Standort</label><select id="pw-loc"></select></div>
+      <div class="field" data-pw-for="device"><label for="pw-dev-q">Gerät suchen</label>
+        <input id="pw-dev-q" type="search" placeholder="Name, IP, Seriennummer" autocomplete="off"></div>
+      <div class="field" data-pw-for="device"><label for="pw-dev">Gerät</label><select id="pw-dev"><option value="">erst suchen …</option></select></div>`,
+    async enter(sec) {
+      if (sec.dataset.wired) return;
+      sec.dataset.wired = "1";
+      const custSel = sec.querySelector("#pw-cust");
+      const locSel = sec.querySelector("#pw-loc");
+      const devSel = sec.querySelector("#pw-dev");
+      const scopeNow = () => sec.querySelector("input[name=pw-scope]:checked").value;
+      const fillLocations = async () => {
+        if (!custSel.value) { locSel.innerHTML = `<option value="">erst einen Kunden wählen</option>`; return; }
+        const r = await api(`/api/customers/${encodeURIComponent(custSel.value)}/locations`).catch(() => ({ locations: [] }));
+        const list = r.locations || [];
+        locSel.innerHTML = list.length ? list.map((l) => opt(l.id, l.name, false)).join("") : `<option value="">keine Standorte angelegt</option>`;
+      };
+      const sync = () => {
+        const sc = scopeNow();
+        sec.querySelectorAll("[data-pw-for]").forEach((el) => { el.hidden = !el.dataset.pwFor.split(" ").includes(sc); });
+        custSel.options[0].textContent = sc === "device" ? "alle Kunden" : "Kunde wählen …";
+      };
+      sec.querySelectorAll("input[name=pw-scope]").forEach((r) => r.addEventListener("change", sync));
+      sync();
+      custSel.addEventListener("change", () => { fillLocations(); devSel.innerHTML = `<option value="">erst suchen …</option>`; });
+      let timer = null;
+      sec.querySelector("#pw-dev-q").addEventListener("input", (e) => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const qv = e.target.value.trim();
+          const p = new URLSearchParams({ q: qv, agent: "any", pageSize: "20" });
+          if (custSel.value) p.set("customer", custSel.value);
+          const r = qv ? await api(`/api/device-file-list-all?${p}`).catch(() => ({ items: [] })) : { items: [] };
+          const list = (r.items || []).filter((i) => i.source === "general");
+          devSel.innerHTML = list.length
+            ? list.map((i) => opt(i.key.slice(1), `${i.name} (${i.customerName || ""})`, false)).join("")
+            : `<option value="">kein Treffer</option>`;
+        }, 250);
+      });
+      const list = await loadCustomers();
+      custSel.innerHTML = `<option value="">Kunde wählen …</option>${list.map((c) => opt(c.id, c.name, false)).join("")}`;
+      sync();
+      await fillLocations();
+    },
+    check(sec) {
+      const sc = sec.querySelector("input[name=pw-scope]:checked")?.value;
+      if (!sc) return ["Bitte wählen, für welche Geräte die Richtlinie gilt."];
+      if ((sc === "customer" || sc === "location") && !sec.querySelector("#pw-cust").value) return ["Bitte einen Kunden wählen."];
+      if (sc === "location" && !Number(sec.querySelector("#pw-loc").value)) return ["Bitte einen Standort wählen (der Kunde braucht dafür einen angelegten Standort)."];
+      if (sc === "device" && !Number(sec.querySelector("#pw-dev").value)) return ["Bitte ein Gerät suchen und wählen."];
+      return [];
+    },
+  };
+
+  const step2 = {
+    title: "Vorlage wählen",
+    hint: "Eine Vorlage füllt die Werte vor — im nächsten Schritt lässt sich alles ändern.",
+    html: `<div data-pw-templates class="stack stack-sm"></div>`,
+    async enter(sec, state) {
+      const t = state.target;
+      const fitting = Object.entries(templates).filter(([, tpl]) => !tpl.for || tpl.for.includes(t.scope));
+      const suggested = t.existing ? "empty" : (t.scope === "role" && POLICY_ROLE_TEMPLATE[t.role]) || "empty";
+      const chosen = state.template && fitting.some(([k]) => k === state.template) ? state.template : suggested;
+      sec.querySelector("[data-pw-templates]").innerHTML = `
+        <p class="m-0">Richtlinie für <strong>${escapeHtml(t.name)}</strong>${t.existing ? ` — gibt es schon (${policySummaryHtml(settings, t.existing.settings)}). Ihre Werte bleiben; eine Vorlage ersetzt nur, was sie selbst einstellt.` : "."}</p>
+        <fieldset class="fieldset-plain stack stack-sm"><legend class="sr-only">Vorlage</legend>
+        ${fitting.map(([k, tpl]) => `<label class="check"><input type="radio" name="pw-tpl" value="${escapeHtml(k)}"${k === chosen ? " checked" : ""}>
+          <span><strong>${escapeHtml(tpl.label)}</strong>${k === suggested && k !== "empty" ? ` ${rmmStatusBadge("ok", "empfohlen")}` : ""}<br>
+          <span class="text-sm muted">${escapeHtml(tpl.description)}</span></span></label>`).join("")}</fieldset>`;
+    },
+    check(sec, state) {
+      state.template = sec.querySelector("input[name=pw-tpl]:checked")?.value || "empty";
+      return [];
+    },
+  };
+
+  const step3 = {
+    title: "Werte prüfen und speichern",
+    hint: "Felder mit eigenem Wert gelten für diese Geräte. Leere Felder bleiben geerbt — dahinter steht, welcher Wert dann gilt und woher.",
+    html: `<div data-pw-fields></div>`,
+    async enter(sec, state) {
+      const t = state.target;
+      const tpl = templates[state.template] || { settings: {} };
+      state.ctx = { settings, current: { ...(t.existing ? t.existing.settings : {}), ...tpl.settings }, inherited: t.inherited };
+      const box = sec.querySelector("[data-pw-fields]");
+      box.classList.add("stack");
+      box.innerHTML = `<p class="m-0 text-sm">Richtlinie für <strong>${escapeHtml(t.name)}</strong> · Vorlage: ${escapeHtml(tpl.label || "keine")}</p>
+        ${policyInheritFoldHtml()}${policyFieldsHtml(state.ctx)}`;
+      policyFieldsWire(box, state.ctx);
+    },
+    check(sec, state) {
+      const errors = policyFieldsCheck(sec, state.ctx);
+      if (!errors.length && !Object.keys(policyFieldsCollect(sec, state.ctx)).length && !state.target.existing) {
+        errors.push("Die Richtlinie ändert noch nichts. Stell mindestens einen Wert ein oder geh zurück und wähl eine Vorlage.");
+      }
+      return errors;
+    },
+  };
+
+  // Schritt 1 entfällt, wenn das Ziel schon feststeht (Kundenseite): das Ziel wird dann in Schritt 2
+  // aufgelöst.
+  const steps = preset ? [step2, step3] : [step1, step2, step3];
+  if (!preset) {
+    const enter2 = step2.enter;
+    step2.enter = async (sec, state) => {
+      await resolveTarget(sec.closest("form").querySelector('[data-step="0"]'), state);
+      return enter2(sec, state);
+    };
+  } else {
+    const enter2 = step2.enter;
+    step2.enter = async (sec, state) => {
+      if (!state.target) await resolveTarget(null, state);
+      return enter2(sec, state);
+    };
+  }
+  return rmmWizard({
+    id: "pol-wiz", title: "Richtlinie anlegen", steps, submitLabel: "Richtlinie speichern",
+    async onSubmit(form, state) {
+      const sec = form.querySelector(`[data-step="${steps.length - 1}"]`);
+      const t = state.target;
+      await api("/api/rmm/policies", { method: "PUT", body: JSON.stringify({ scope: t.scope, ...t.ref, settings: policyFieldsCollect(sec, state.ctx) }) });
+      stackDialog.notice(`Richtlinie für ${t.name} gespeichert.`);
+      return t;
+    },
+  });
+}
+
 // --- Übersicht aller Richtlinien (#/rmm/richtlinien) ---------------------------------------------
+
+const RMM_ICON_PLUS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
 async function renderRmmPolicies() {
   const view = document.getElementById("view");
@@ -778,101 +1192,94 @@ async function renderRmmPolicies() {
   const data = await api("/api/rmm/policies");
   const mayEdit = can("rmm.policies.edit");
   const { settings, roles } = data;
-  const label = (p) =>
-    p.scope === "global" ? "Global"
-    : p.scope === "role" ? `Rolle: ${roles[p.role] || p.role}`
-    : p.scope === "customer" ? `Kunde: ${p.customer_name || p.customer_id}`
-    : p.scope === "location" ? `Standort: ${p.location_name || p.location_id}`
-    : `Gerät: ${p.device_name || p.general_device_id}`;
-  const summary = (p) => {
-    const entries = Object.entries(p.settings || {});
-    if (entries.length === 0) return `<span class="muted">nur Standardwerte</span>`;
-    return entries.map(([k, v]) => `${escapeHtml(settings[k]?.label || k)}: <strong>${escapeHtml(policyValueText(settings[k], v))}</strong>`).join(" · ");
-  };
-  // Standardwerte als Grundlage für "geerbt" im Editor einer Ebene ohne Gerätebezug.
-  const defaults = {};
-  for (const [k, def] of Object.entries(settings)) defaults[k] = def.default;
+  const layers = data.items.map((p) => policyLayerOf(p, roles));
   const globalRow = data.items.find((p) => p.scope === "global");
-  const withGlobal = { ...defaults, ...policyExpand(settings, globalRow && globalRow.settings) };
+  const others = data.items.filter((p) => p.scope !== "global");
+  const scopeWord = { role: "Geräterolle", customer: "Kunde", location: "Standort", device: "Gerät" };
+  const whoText = (p) =>
+    p.scope === "role" ? roles[p.role] || p.role
+    : p.scope === "customer" ? p.customer_name || `#${p.customer_id}`
+    : p.scope === "location" ? p.location_name || `#${p.location_id}`
+    : p.device_name || `#${p.general_device_id}`;
+  const changed = (p) => `${escapeHtml(p.updated_by || "–")} · ${escapeHtml(window.stackFormat.date(p.updated_at))}`;
 
   view.innerHTML = `
     <div class="view-header">
-      <div><div class="crumb"><a href="#/rmm">RMM</a></div><h1>Richtlinien</h1></div>
-      ${mayEdit ? `<div class="cluster"><button type="button" class="btn btn-primary" data-new>Neue Rollen-Ebene …</button></div>` : ""}
+      <div><div class="crumb"><a href="#/rmm/konfiguration">Globale RMM-Einstellungen</a></div><h1>Richtlinien</h1>
+        <p class="measure">Eine Richtlinie legt fest, was der Agent auf den Geräten darf und wie Windows-Updates laufen.
+          Die <strong>Globalen Einstellungen</strong> gelten für alle Geräte. Eine Richtlinie für eine Geräterolle, einen Kunden,
+          einen Standort oder ein einzelnes Gerät ändert davon nur einzelne Werte — alles andere wird <strong>geerbt</strong>.</p></div>
+      ${mayEdit ? `<div class="view-header-actions"><button type="button" class="btn btn-primary" data-new data-shortcut="new">${RMM_ICON_PLUS}Richtlinie anlegen</button></div>` : ""}
     </div>
     <section class="card stack">
-      <p class="m-0">Jedes Gerät bekommt seine Einstellungen aus bis zu fünf Ebenen: <strong>Global → Geräterolle → Kunde → Standort → Gerät</strong>.
-        Jede Ebene enthält nur, was sie überschreibt; die spezifischste gewinnt. Die Fernwartung stellt man als Stufe ein —
-        <strong>Eingeschränkt</strong>, <strong>Standard</strong> (Vorgabe) oder <strong>Voll</strong> — oder individuell je Schalter.</p>
-      <p class="m-0 muted">Hier bearbeitet werden die Vorgabe (Global) und die Geräterollen. Kunden- und Standort-Ebenen
-        stehen beim Kunden (RMM-Einstellungen), Geräte-Ebenen am Gerät (Reiter Richtlinie) — die Liste unten führt dorthin.</p>
+      <div class="card-head"><h2 class="m-0">Globale Einstellungen</h2>
+        ${mayEdit ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-global>Bearbeiten …</button>` : ""}</div>
+      <p class="m-0 text-sm">Gelten für alle Geräte aller Kunden. Geändert gegenüber der Werkseinstellung:
+        ${policySummaryHtml(settings, globalRow && globalRow.settings, "nichts — es gilt überall die Werkseinstellung")}</p>
+      <p class="m-0 text-sm muted">Reihenfolge: Globale Einstellungen → Geräterolle → Kunde → Standort → Gerät. Die genaueste Richtlinie gewinnt.</p>
+      ${policyInheritFoldHtml()}
     </section>
     <section class="mt-4 card">
-      <table class="data-table is-cards">
-        <caption class="sr-only">Richtlinien-Ebenen</caption>
-        <thead><tr><th scope="col">Ebene</th><th scope="col">Überschreibt</th><th scope="col">Geändert</th>${mayEdit ? '<th scope="col"><span class="sr-only">Aktionen</span></th>' : ""}</tr></thead>
-        <tbody>${data.items.map((p) => `<tr>
-          <th scope="row" data-label="Ebene">${escapeHtml(label(p))}</th>
-          <td data-label="Überschreibt" class="text-sm">${summary(p)}</td>
-          <td data-label="Geändert" class="text-xs muted">${escapeHtml(p.updated_by || "–")}<br>${escapeHtml(new Date(p.updated_at).toLocaleString("de-DE"))}</td>
-          ${mayEdit ? `<td data-label="Aktionen">${policyEditCellHtml(p)}</td>` : ""}
-        </tr>`).join("")}</tbody>
-      </table>
+      <h2 class="mt-0">Richtlinien</h2>
+      ${others.length ? `<div class="table-scroll"><table class="data-table is-cards" id="pol-table">
+        <caption class="sr-only">Richtlinien</caption>
+        <thead><tr><th scope="col">Gilt für</th><th scope="col">Art</th><th scope="col">Ändert</th><th scope="col">Geändert</th><th class="row-menu-cell"><span class="sr-only">Aktionen</span></th></tr></thead>
+        <tbody>${others.map((p) => {
+          const layer = policyLayerOf(p, roles);
+          const href = policyLayerHref(layer);
+          const name = escapeHtml(whoText(p));
+          const open = mayEdit ? `<button type="button" class="row-link" data-edit="${p.id}">${name}</button>` : href ? `<a class="row-link" href="${href}">${name}</a>` : name;
+          return `<tr data-row-menu="" data-customer-id="${p.owner_customer_id || ""}">
+            <th scope="row" data-label="Gilt für">${open}</th>
+            <td data-label="Art">${escapeHtml(scopeWord[p.scope] || p.scope)}${p.scope === "location" || p.scope === "device" ? `<div class="text-xs muted">${escapeHtml(p.customer_name || "")}</div>` : ""}</td>
+            <td data-label="Ändert" class="text-sm">${policySummaryHtml(settings, p.settings)}</td>
+            <td data-label="Geändert" class="text-xs muted">${changed(p)}</td>
+            <td class="row-menu-cell">${window.stackRowMenu ? window.stackRowMenu.buttonHtml(`Aktionen für ${whoText(p)}`) : ""}<div data-row-actions hidden>
+              ${mayEdit ? `<button type="button" class="btn btn-ghost btn-sm" data-edit="${p.id}">Bearbeiten</button>` : ""}
+              ${href && p.scope !== "role" ? `<a class="btn btn-ghost btn-sm" href="${href}">${p.scope === "device" ? "Am Gerät anzeigen" : "Beim Kunden anzeigen"}</a>` : ""}
+              ${mayEdit ? `<button type="button" class="btn btn-danger btn-sm" data-remove="${p.id}">Entfernen …</button>` : ""}</div></td>
+          </tr>`;
+        }).join("")}</tbody>
+      </table></div>` : `<div class="empty-state"><p>Noch keine Richtlinie — alle Geräte folgen den Globalen Einstellungen.</p>
+        ${mayEdit ? `<button type="button" class="btn btn-primary" data-new>${RMM_ICON_PLUS}Erste Richtlinie anlegen</button>` : ""}</div>`}
     </section>`;
 
-  // D4 (Abschluss-Fixrunde): bearbeitet wird eine Ebene an genau einem Ort — Global und Rollen
-  // hier, Kunde/Standort in Kunde › RMM-Einstellungen, Gerät auf der Geräteseite (Reiter Richtlinie).
-  function policyEditCellHtml(p) {
-    if (p.scope === "global" || p.scope === "role") return `<button type="button" class="btn btn-ghost btn-sm" data-edit="${p.id}">Bearbeiten …</button>`;
-    const cid = p.owner_customer_id;
-    if (!cid) return "";
-    if (p.scope === "device") return `<a class="btn btn-ghost btn-sm" href="#/kunden/${cid}/geraete/${p.general_device_id}?tab=richtlinie">Am Gerät öffnen</a>`;
-    return `<a class="btn btn-ghost btn-sm" href="#/kunden/${cid}/rmm?abschnitt=richtlinie">Beim Kunden öffnen</a>`;
-  }
   const refFor = (p) =>
     p.scope === "role" ? { role: p.role }
     : p.scope === "customer" ? { customerId: p.customer_id }
     : p.scope === "location" ? { locationId: p.location_id }
     : p.scope === "device" ? { deviceId: p.general_device_id } : {};
-
-  view.querySelectorAll("[data-edit]").forEach((btn) => btn.addEventListener("click", async () => {
+  // Was ohne diese Ebene gälte: Global für Rolle und Kunde, dazu der Kunde beim Standort; beim
+  // Gerät rechnet der Server (Rolle und Standort des Geräts kennt nur er).
+  const inheritedFor = async (p) => {
+    if (p.scope === "global") return policyResolve(settings, []);
+    if (p.scope === "device") {
+      const eff = await api(`/api/rmm/policies/effective?deviceId=${p.general_device_id}`);
+      return policyResolve(settings, eff.layers.filter((l) => l.scope !== "device"));
+    }
+    const up = layers.filter((l) => l.scope === "global" || (p.scope === "location" && l.scope === "customer" && l.customerId === p.owner_customer_id));
+    return policyResolve(settings, up);
+  };
+  const edit = async (p) => {
+    const layer = policyLayerOf(p, roles);
+    const saved = await rmmEditPolicyLayer({
+      title: p.scope === "global" ? "Globale Einstellungen" : layer.label, scope: p.scope, ref: refFor(p),
+      target: p.scope === "global" ? "" : `${scopeWord[p.scope]} ${whoText(p)}`,
+      current: p.settings || {}, inherited: await inheritedFor(p), settings, removable: p.scope !== "global",
+    });
+    if (saved) renderRmmPolicies();
+  };
+  view.querySelector("[data-edit-global]")?.addEventListener("click", () => edit(globalRow || { scope: "global", settings: {} }));
+  view.querySelectorAll("[data-edit]").forEach((btn) => btn.addEventListener("click", () => {
     const p = data.items.find((x) => String(x.id) === btn.dataset.edit);
-    const saved = await rmmEditPolicyLayer({
-      title: label(p), scope: p.scope, ref: refFor(p), current: p.settings || {},
-      inheritedValues: p.scope === "global" ? defaults : withGlobal, settings,
-    });
-    if (saved) renderRmmPolicies();
+    if (p) edit(p).catch((err) => stackDialog.error(err.message));
   }));
-
-  view.querySelector("[data-new]")?.addEventListener("click", async () => {
-    const target = await rmmChooseRoleTarget(roles);
-    if (!target) return;
-    const existing = data.items.find((p) => p.scope === target.scope &&
-      ((target.scope === "role" && p.role === target.ref.role) ||
-       (target.scope === "customer" && p.customer_id === target.ref.customerId) ||
-       (target.scope === "location" && p.location_id === target.ref.locationId)));
-    const saved = await rmmEditPolicyLayer({
-      title: target.title, scope: target.scope, ref: target.ref, current: existing ? existing.settings : {},
-      inheritedValues: withGlobal, settings,
-    });
-    if (saved) renderRmmPolicies();
-  });
-}
-
-// Neue Rollen-Ebene (D4): Kunden-, Standort- und Geräte-Ebenen entstehen beim Kunden bzw. am Gerät.
-async function rmmChooseRoleTarget(roles) {
-  return rmmDialog(`
-    <h2>Neue Rollen-Ebene</h2>
-    <form id="layer-form" class="stack">
-      <div class="field"><label for="layer-role">Geräterolle</label>
-        <select id="layer-role">${Object.entries(roles).map(([k, l]) => `<option value="${k}">${escapeHtml(l)}</option>`).join("")}</select>
-        <p class="hint">Eine Ebene für einen Kunden oder Standort legt man beim Kunden an (RMM-Einstellungen), für ein Gerät in dessen Ansicht (Reiter Richtlinie).</p></div>
-      <div class="cluster">
-        <button type="submit" class="btn btn-primary">Weiter</button>
-        <button type="button" class="btn btn-ghost" data-cancel>Abbrechen</button>
-      </div>
-    </form>`, "layer-form", (form) => {
-    const r = form.querySelector("#layer-role").value;
-    return { scope: "role", ref: { role: r }, title: `Rolle: ${roles[r]}` };
-  });
+  view.querySelectorAll("[data-remove]").forEach((btn) => btn.addEventListener("click", async () => {
+    const p = data.items.find((x) => String(x.id) === btn.dataset.remove);
+    if (p && await rmmRemovePolicy({ scope: p.scope, ref: refFor(p), name: policyLayerOf(p, roles).label })) renderRmmPolicies();
+  }));
+  view.querySelectorAll("[data-new]").forEach((btn) => btn.addEventListener("click", async () => {
+    const done = await rmmPolicyWizard({ catalog: data, rows: data.items });
+    if (done) renderRmmPolicies();
+  }));
 }

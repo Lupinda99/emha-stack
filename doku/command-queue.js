@@ -67,7 +67,9 @@ async function refusal(db, agent, type, { source = "manual", powerOverride = fal
   }
   if (def.capability) {
     const eff = await policyStore.effectiveForAgent(db, agent);
-    if (!policies.allows(eff.values, def.capability, def.capabilityLevel)) return `Richtlinie erlaubt das nicht (${def.capability}, ${eff.sources[def.capability]?.label || "Standard"}).`;
+    if (!policies.allows(eff.values, def.capability, def.capabilityLevel)) {
+      return `Die Richtlinie erlaubt das nicht (${policies.SETTINGS[def.capability]?.label || def.capability}; gesetzt durch: ${eff.sources[def.capability]?.label || policies.DEFAULT_LABEL}).`;
+    }
   }
   return null;
 }

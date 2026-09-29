@@ -76,9 +76,9 @@ ist es zunächst **aus**:
 | Wo | Schalter |
 |---|---|
 | Monitoring, Monitor bearbeiten | „Ticket anlegen bei Störung“ |
-| Dokumentation, RMM → Konfiguration → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
+| Dokumentation, RMM → Globale Einstellungen → Checks | im Zeilenmenü „Ticket bei Alarm anlegen“, oder beim Anlegen des Checks |
 | Dokumentation, an einem einzelnen RMM-Alarm | Knopf „Ticket anlegen“ |
-| Dokumentation, RMM → Konfiguration → Funktionsschalter und Notaus | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
+| Dokumentation, RMM → Globale Einstellungen → Funktionsschalter und Notaus | „Hilfe-Anfrage als Ticket“ (Hilfe aus dem Taskleistensymbol) |
 | Netzwerkanalyse, Watchlist | „Ticket bei Befund“ (Zertifikat oder Domain läuft bald ab, Blacklist) |
 
 So verhält es sich:
@@ -187,7 +187,7 @@ DKIM dabei passen.
 # Checks auf Geräten mit Agent
 
 Neben den Monitoren prüft die [Dokumentation](app:doku) auf jedem Gerät mit Agent die
-eingerichteten **Checks** (RMM → Konfiguration → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
+eingerichteten **Checks** (RMM → Globale Einstellungen → Checks), etwa Plattenplatz, CPU, Dienste oder Prüfskripte. So
 entsteht daraus ein Alarm:
 
 - Der Agent misst alle fünf Minuten. Die **Fehlerschwelle** zählt Messungen, nicht Minuten:
@@ -221,7 +221,7 @@ entsteht daraus ein Alarm:
 - **Fällt ein ganzer Standort aus** (Strom, Leitung), gibt es einen Alarm „Standort offline"
   statt eines Alarms je Server — und höchstens ein Ticket. Er nennt die betroffenen Server und
   schließt sich, sobald der Standort wieder meldet. Wer dann noch fehlt, alarmiert einzeln.
-- **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **RMM → Konfiguration →
+- **Nach einem Restore** kommen einzelne Agenten nicht von selbst zurück. Unter **RMM → Globale Einstellungen →
   Freigaben und Lebenszyklus → Wiederanlauf nach Ausfall** stehen sie in einer Liste; „Neu registrieren
   über MeshCentral" liefert ein Skript, das du in MeshCentral ausführst (der Token darin gilt
   4 Stunden und nur für die gewählten Geräte). Gerät, Verlauf und Checks bleiben erhalten. Einzelheiten stehen im Betriebshandbuch („Wiederanlauf nach Ausfall").
@@ -231,11 +231,22 @@ entsteht daraus ein Alarm:
 
 ## Checks anlegen und eingrenzen
 
-Einen Check legst du unter **RMM → Konfiguration → Checks** per Formular an: Art wählen, die passenden Felder
-erscheinen (Laufwerk und Grenze, Dienstname, Host und Port …) und werden vor dem Speichern
-geprüft. Die automatische Behebung wählst du aus einer Liste (Dienst starten oder ein Skript aus
-der Bibliothek). Über das Zeilenmenü lässt sich jeder Check **bearbeiten**, **duplizieren** oder
-abschalten.
+Am schnellsten geht es mit einer **Vorlage** (siehe unten). Einen einzelnen Check legst du unter
+**RMM → Globale Einstellungen → Checks** mit **Check anlegen** an. Ein Dialog führt in drei
+Schritten durch:
+
+1. **Was soll geprüft werden?** Art wählen; die passenden Felder erscheinen (Laufwerk und Grenze,
+   Dienstname, Host und Port …) und werden vor dem Weitergehen geprüft. Der Name ist freiwillig —
+   leer nimmt der Check Art und Werte.
+2. **Für welche Geräte?** Ohne Auswahl gilt der Check für alle Geräte aller Kunden. Eingrenzen
+   kannst du auf einen Kunden und eine Geräterolle, unter „Weiter eingrenzen“ auch auf eine
+   Gerätegruppe oder einen Standort.
+3. **Was passiert bei einem Problem?** Schwere, nach wie vielen Fehlern hintereinander ein Alarm
+   entsteht (Vorgabe 3, also rund 15 Minuten), Ticket bei Alarm, Melden im Wartungsfenster und
+   eine automatische Behebung (Dienst starten oder ein Skript aus der Bibliothek).
+
+Ein Klick auf den Namen oder **Bearbeiten** im Zeilenmenü öffnet denselben Dialog mit allen drei
+Abschnitten untereinander; dort lässt sich jeder Check auch **duplizieren** oder abschalten.
 
 - **Geltungsbereich**: Kunde, dazu wahlweise eine **Geräterolle** (etwa „alle Server“), eine
   dynamische **Gruppe** oder ein **Standort**. Die Spalte „Trifft“ zeigt, auf wie viele Geräte der
@@ -283,7 +294,7 @@ Adresse, ein Link führt also genau zu dieser Ansicht.
 
 Vor geplanten Arbeiten (Serverumzug, Updates) setzt du ein Gerät, einen Standort oder einen ganzen
 Kunden **in Wartung** — in der Geräteakte („Wartungsmodus …“), per Mehrfachauswahl in „Alle
-Geräte“ oder unter **RMM → Konfiguration → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
+Geräte“ oder unter **RMM → Globale Einstellungen → Wartungsfenster**. Während der Wartung zählen die Checks weiter, es
 öffnet sich aber kein Alarm, nichts eskaliert, keine automatische Behebung startet und keine
 Benachrichtigung geht hinaus. Geräte in Wartung tragen das Zeichen „‖ Wartung“. Ein Fenster endet
 von selbst (höchstens 30 Tage) oder vorzeitig über „Wartung beenden“; besteht ein Fehler danach
@@ -364,7 +375,7 @@ aufgesetzt wird).
 
 ## Windows Update: Notbremse und Gesundheits-Tor
 
-- **Notbremse** (RMM → Konfiguration → Windows Update, oben): hält jede Update-Installation sofort an —
+- **Notbremse** (RMM → Globale Einstellungen → Windows Update, oben): hält jede Update-Installation sofort an —
   automatisch wie von Hand — für alle Kunden. Für einen einzelnen Kunden, Standort oder ein Gerät
   ziehst du sie beim Kunden unter RMM-Einstellungen → Notaus. Wo immer sie gezogen wird: Wartende
   Installationen werden abgebrochen, schon laufende laufen zu Ende, Suchen laufen weiter. „Notbremse lösen“ gibt wieder
@@ -399,7 +410,7 @@ aufgesetzt wird).
   deinstallieren“** als Job. Am Offline-Alarm eines Geräts steht, was kurz vorher installiert
   wurde („Zuletzt installiert: KB…, 20 min vor dem Alarm“).
 
-## RMM: Lagebild, Alarme, Konfiguration
+## RMM: Lagebild, Alarme, Globale Einstellungen
 
 RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei Reiter:
 
@@ -413,47 +424,99 @@ RMM oben in der Dokumentation ist nur noch **kundenübergreifend** und hat drei 
   Die Geräte eines einzelnen Kunden stehen beim Kunden.
 - **Alarme**: Offen · Vorfälle · Erledigt über alle Kunden; ein Klick auf den Kundennamen öffnet
   die Alarme dieses Kunden (dort dieselbe Liste mit Filtern und Sammelaktionen).
-- **Konfiguration**: links die Bereiche — Zustand; **Regeln** (Richtlinien, Checks und Vorlagen,
+- **Globale Einstellungen** (bis September 2026 „Konfiguration“): alles, was für alle Kunden gilt,
+  links nach Bereichen — **Überblick**; **Regeln** (Richtlinien, Checks und Vorlagen,
   Benachrichtigungen, Wartungsfenster); **Software** (Softwarekatalog, Windows Update);
   **Automatisierung** (Skripte und Bibliothek, Jobs); **Agent** (Freigaben und Lebenszyklus,
   Agent-Versionen, Gerätegruppen, Funktionsschalter und Notaus); **Berichte** (Monatsberichte).
-  Der **Zustand** zeigt den Stand jedes Bereichs: Vorgabe-Stufe der Fernwartung, ob ein Notaus oder
-  die Patch-Notbremse greift, wer auf Freigabe wartet, laufende Wartungsfenster.
+  Der **Überblick** beginnt mit **„So richtest du das RMM ein“** — vier Schritte mit Zustand und
+  Link: Globale Einstellungen prüfen, Checks per Vorlage anlegen, Benachrichtigungen einrichten,
+  Agent beim Kunden installieren. Darunter der Stand jedes Bereichs: Stufe der Fernwartung, ob ein
+  Notaus oder die Patch-Notbremse greift, wer auf Freigabe wartet, laufende Wartungsfenster.
 
-Was nur für einen Kunden gilt, steht **beim Kunden im Reiter RMM-Einstellungen**: die Richtlinie
-mit Herkunft je Einstellung (dort auch **Richtlinie bearbeiten …**), die Ausnahmen seiner Standorte
-und Geräte, **Agent installieren** (Installationsdatei je Standort, Zugänge verwalten), die Zahl
-der Agenten (Link auf Geräte › Mit Agent), Windows Update (Modus, Notbremse, zurückgehaltene
-Updates), Wartungsfenster, **Notaus** des Kunden und einzelner Standorte oder Geräte (auslösen und
-lösen), die Bedenkzeit (an/aus) und „Nur für diesen Kunden“: eigene Checks, Benachrichtigungen,
-Software, Skripte und Gerätegruppen. Deren Links öffnen die Konfiguration **gefiltert auf den
-Kunden** („Filter entfernen“ zeigt wieder alles).
+Was nur für einen Kunden gilt, steht **beim Kunden im Reiter RMM-Einstellungen**: seine Richtlinie
+mit der Spalte **Woher** je Einstellung (dort **Richtlinie anlegen …** bzw. **Richtlinie bearbeiten
+…**), die Richtlinien seiner Standorte und Geräte, **Agent installieren** (Installationsdatei je
+Standort, Zugänge verwalten), die Zahl der Agenten (Link auf Geräte › Mit Agent), Windows Update
+(Modus, Notbremse, zurückgehaltene Updates), Wartungsfenster, **Notaus** des Kunden und einzelner
+Standorte oder Geräte (auslösen und lösen), die Bedenkzeit (an/aus) und „Nur für diesen Kunden“:
+eigene Checks, Benachrichtigungen, Software, Skripte und Gerätegruppen. Deren Links öffnen die
+Globalen Einstellungen **gefiltert auf den Kunden** („Filter entfernen“ zeigt wieder alles).
 
-## Richtlinien und Fernwartungs-Stufen
+## Schnellaktionen am Gerät
 
-Was auf einem Gerät erlaubt ist, kommt aus bis zu fünf Ebenen: **Global → Geräterolle → Kunde →
-Standort → Gerät**; die spezifischste gewinnt. Global und die Geräterollen bearbeitest du unter
-RMM → Konfiguration → Richtlinien („Neue Rollen-Ebene …“), Kunde und Standorte beim Kunden unter
-RMM-Einstellungen, ein einzelnes Gerät in dessen Reiter **Richtlinie**. Die Liste unter
-Konfiguration → Richtlinien zeigt alle Ebenen und führt zu diesem einen Ort.
+Auf der Geräteseite steht direkt unter „Aufwecken“ und „Bearbeiten“ die Zeile **Schnellaktionen**:
+**Fernsteuerung** (öffnet den Bildschirm sofort, ist sie noch nicht eingerichtet, das Werkzeug
+Fernsteuerung), **Terminal**, **Skript ausführen**, **Dienste**, **Nach Updates suchen**,
+**Nachricht an Benutzer**, **Neu starten …** und **Herunterfahren …**. Werkzeuge öffnen den Reiter
+Werkzeuge an der richtigen Stelle; Neu starten und Herunterfahren fragen vorher nach und laufen ohne
+Rückfrage an den Benutzer (mit Rückfrage: Werkzeuge → Benutzer → Neustart anfragen).
+
+Angeboten wird nur, was auf diesem Gerät gerade wirklich geht: dein Recht, der Agent (online, als
+Dienst, Version), der Funktionsschalter (Neustart und Herunterfahren sind standardmäßig aus), die
+Richtlinie des Geräts und ein Notaus. Was fehlt, steht unter **„Nicht verfügbar — warum?“** mit dem
+Grund, etwa „Die Richtlinie erlaubt das nicht (Live-Terminal; gesetzt durch: Globale
+Einstellungen)“.
+
+## Richtlinien: was der Agent darf
+
+Eine **Richtlinie** legt fest, was der Agent auf den Geräten darf (Fernwartung) und wie
+Windows-Updates, BitLocker, LAPS und das Taskleistensymbol laufen. Es gibt nur drei Begriffe:
+
+- **Globale Einstellungen** gelten für alle Geräte aller Kunden.
+- Eine **Richtlinie** für eine **Geräterolle** (z. B. alle Windows-Server), einen **Kunden**, einen
+  **Standort** oder ein einzelnes **Gerät** ändert davon nur einzelne Werte.
+- Alles, was eine Richtlinie nicht ändert, ist **geerbt**: der Wert kommt von weiter oben. Überall
+  steht dabei, woher — **„geerbt von: Globale Einstellungen“** oder **„geerbt von: Richtlinie Kunde
+  Muster GmbH“**, und ein Klick führt dorthin. Sagt niemand etwas, gilt die **Werkseinstellung**.
+
+Gibt es mehrere, gewinnt die genaueste: **Gerät vor Standort vor Kunde vor Geräterolle vor Globale
+Einstellungen**. Der Reiter **Richtlinie** am Gerät zeigt für jede Einstellung Wert und Herkunft
+(„an diesem Gerät eingestellt“ oder „geerbt von …“), beim Kunden unter RMM-Einstellungen dasselbe
+für den Kunden.
+
+**Richtlinie anlegen** (RMM → Globale Einstellungen → Richtlinien, beim Kunden „Richtlinie anlegen
+…“, am Gerät „Richtlinie für dieses Gerät anlegen …“) führt in drei Schritten durch:
+
+1. **Für welche Geräte?** Geräterolle bei allen Kunden, alle Geräte eines Kunden, ein Standort oder
+   ein einzelnes Gerät (suchen). Beim Kunden und am Gerät steht das schon fest.
+2. **Vorlage wählen** — nur die, die zum Ziel passen; die empfohlene ist markiert:
+
+   | Vorlage | Was sie einstellt | Gedacht für |
+   | --- | --- | --- |
+   | Leer | nichts — du änderst nur einzelne Werte | alles |
+   | Arbeitsplätze pflegeleicht | Fernwartung Standard, Sicherheits-Updates automatisch, Benutzer vor dem Neustart benachrichtigen | Geräterollen Arbeitsplatz und Notebook |
+   | Server vorsichtig | Updates nur nach Freigabe, nie automatischer Neustart, kein Taskleistensymbol | Server-Rollen, Standort, Gerät |
+   | Nur überwachen | Fernwartung eingeschränkt, Windows Update nur erkennen | Rolle, Kunde, Standort, Gerät |
+   | Voller Fernzugriff | Fernwartung Voll (auch Terminal, Dateien ändern, ohne Rückfrage) | Kunde, Standort, Gerät |
+   | Sicherheit verschärft | BitLocker-Schlüssel sichern, LAPS (alle 30 Tage), nicht für Domain Controller | Kunde, Standort, Gerät |
+
+3. **Werte prüfen und speichern.** Die Vorlage hat die Felder vorausgefüllt; jedes leere Feld sagt,
+   was dann gilt und woher („geerbt: ja (von Globale Einstellungen)“). Gibt es für das Ziel schon
+   eine Richtlinie, bleiben ihre Werte; die Vorlage ersetzt nur, was sie selbst einstellt.
+
+Die Liste unter **Richtlinien** zeigt oben die Globalen Einstellungen (**Bearbeiten …**), darunter
+alle Richtlinien mit dem, was sie ändern. Ein Klick öffnet sie zum Bearbeiten; im Zeilenmenü stehen
+außerdem „Beim Kunden anzeigen“ bzw. „Am Gerät anzeigen“ und **Entfernen …** — danach gelten dort
+wieder die geerbten Werte.
 
 Die Fernwartung stellst du als **Stufe** ein:
 
 | Stufe | Was geht |
 | --- | --- |
 | Eingeschränkt | Dienste, Prozesse, Ereignisanzeige ansehen; Fernsteuerung nur mit Zustimmung |
-| Standard (Vorgabe) | dazu Skripte, Software, Dateien und Registry lesen; Fernsteuerung ohne Rückfrage, wenn niemand angemeldet ist |
+| Standard (Werkseinstellung) | dazu Skripte, Software, Dateien und Registry lesen; Fernsteuerung ohne Rückfrage, wenn niemand angemeldet ist |
 | Voll | alles, auch Live-Terminal und Dateien/Registry ändern; Fernsteuerung immer ohne Rückfrage |
 
-„Individuell …“ zeigt die einzelnen Schalter. Wählst du es nach einer Stufe, beginnen die Schalter
-mit deren Werten. Technisches (Intervalle, Rollout-Ringe, Agent-Updates) steht eingeklappt unter
-**Erweitert**; Einstellungen, die gerade nichts bewirken (etwa das LAPS-Konto bei ausgeschaltetem
-LAPS), blendet der Editor aus.
+„Individuell — jeden Schalter einzeln …“ zeigt die einzelnen Schalter. Wählst du es nach einer
+Stufe, beginnen die Schalter mit deren Werten. Technisches (Intervalle, Rollout-Ringe,
+Agent-Updates) steht eingeklappt unter **Erweitert**; Einstellungen, die gerade nichts bewirken
+(etwa das LAPS-Konto bei ausgeschaltetem LAPS), blendet der Editor aus.
 
 ## Viele Geräte auf einmal
 
 - **Alle Geräte** (RMM → Lagebild → Alle Geräte): Geräte ankreuzen und gemeinsam ein Skript oder einen Befehl starten, die
-  Geräterolle (und damit die Rollen-Richtlinie) setzen, einen Tag vergeben oder sie in Wartung
+  Geräterolle (und damit die Richtlinie der Geräterolle) setzen, einen Tag vergeben oder sie in Wartung
   setzen.
 - **Stufenweise ausrollen** (bei Job-Start und Massenaktion): erst eine Testgruppe, der Rest wartet.
   Scheitern in der Testgruppe mehr Geräte als erlaubt, wird der Rest gestoppt; sonst gibst du ihn
@@ -465,13 +528,13 @@ LAPS), blendet der Editor aus.
   Monatsfreigabe, ohne bestehende Ablehnungen anzutasten. Ein Klick auf ein Update zeigt, auf
   welchen Geräten es fehlt oder gescheitert ist (Fehlercode im Klartext), und installiert es dort
   auf Wunsch sofort.
-- **Agent-Lebenszyklus** (RMM → Konfiguration → Freigaben und Lebenszyklus): Agenten, die seit 30/90/180 Tagen still sind,
+- **Agent-Lebenszyklus** (RMM → Globale Einstellungen → Freigaben und Lebenszyklus): Agenten, die seit 30/90/180 Tagen still sind,
   doppelt registrierte Geräte (geklonte Images) und ablaufende Enrollment-Profile. Nicht mehr
   gebrauchte Agenten nimmst du dort **außer Betrieb**; sie liegen 30 Tage im Papierkorb und
   kommen beim Wiederherstellen erst einmal in Quarantäne.
 - **Neue Agenten freigeben**: Ein neu angelegter Installationszugang lässt neue Agenten erst einmal
   **warten** („wartet auf Freigabe“). Sie melden schon, bekommen aber keine Befehle, keine
-  Onboarding-Jobs und keine Kennwörter und werden mit keinem Gerät verknüpft. Unter RMM → Konfiguration →
+  Onboarding-Jobs und keine Kennwörter und werden mit keinem Gerät verknüpft. Unter RMM → Globale Einstellungen →
   Freigaben und Lebenszyklus → **Wartet auf Freigabe** stehen Name, Kunde, Zugang, Netz (IP, MAC, Herkunft),
   Hardware und das vermutlich passende Gerät; ankreuzen und **Freigeben …** (auch gesammelt, bis
   1.000 auf einmal) oder beim Kunden im Reiter Geräte in der Hinweisleiste **Freigeben …**. Für einen geplanten Rollout
@@ -493,7 +556,7 @@ LAPS), blendet der Editor aus.
   die Rückfrage auf die Geschäftszeit hin. Dasselbe gilt für **Updates mit Neustart** (auf vielen
   Geräten installieren) und für **Jobs mit Neustart-Schritt**: Server und DCs bleiben außen vor,
   außer der Job erlaubt sie ausdrücklich.
-- **Notaus in zwei Stufen** (RMM → Konfiguration → Funktionsschalter und Notaus): **„Skripte und Automatik ausliefern“ aus** hält
+- **Notaus in zwei Stufen** (RMM → Globale Einstellungen → Funktionsschalter und Notaus): **„Skripte und Automatik ausliefern“ aus** hält
   Skripte und alles an, was Jobs, Checks, Automatik und Patchverwaltung anlegen — die Werkzeuge am
   Gerät gehen weiter. **„Befehle ausliefern“ aus** hält alles an, außer **Prozesse anzeigen** und
   **Prozess beenden**: so lässt sich ein Skript, das auf vielen Geräten Amok läuft, trotzdem
